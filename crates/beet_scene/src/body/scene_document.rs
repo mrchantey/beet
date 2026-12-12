@@ -355,7 +355,7 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 
 /// Every change one edit asks of an instance, validated and deserialized before
 /// anything is touched, so a refused edit leaves every instance exactly as it was.
-struct ScenePlan {
+pub(crate) struct ScenePlan {
 	/// Whether the edit passes through a template invocation, which nothing
 	/// patches through, so every instance reloads instead.
 	rebuilds_instances: bool,
@@ -614,10 +614,9 @@ impl ScenePlan {
 		next: &Value,
 		write_resources: bool,
 	) {
-		let Some(activation) = world.get::<Activation>(site) else {
+		let Some((root, mut entity_map)) = Self::built(world, site) else {
 			return;
 		};
-		let (root, mut entity_map) = (activation.root, activation.keys.clone());
 		// removed entities despawn with their subtrees, which the plan proved
 		// the document no longer references
 		for key in &self.removed {
@@ -702,9 +701,73 @@ impl ScenePlan {
 		for (parent, ordered) in children_of {
 			order_children(world, entity_map.world(&parent).unwrap(), &ordered);
 		}
-		if let Some(mut activation) = world.get_mut::<Activation>(site) {
-			activation.keys = entity_map;
+		Self::set_keys(world, site, entity_map);
+	}
+
+	/// The root and key map of the scene built at `site`, an activation's
+	/// or a live page's, whose root is its site.
+	fn built(
+		world: &World,
+		site: Entity,
+	) -> Option<(Entity, TemplateEntityMap)> {
+		let site_ref = world.get_entity(site).ok()?;
+		if let Some(activation) = site_ref.get::<Activation>() {
+			return Some((activation.root, activation.keys.clone()));
 		}
+		site_ref
+			.get::<TransientScene>()
+			.map(|scene| (site, scene.keys.clone()))
+	}
+
+	/// Record `keys` as the key map of the scene built at `site`.
+	fn set_keys(world: &mut World, site: Entity, keys: TemplateEntityMap) {
+		if let Some(mut activation) = world.get_mut::<Activation>(site) {
+			activation.keys = keys;
+		} else if let Some(mut scene) = world.get_mut::<TransientScene>(site) {
+			scene.keys = keys;
+		}
+	}
+
+	/// Bring the scene built at `site`, an activation or a live page, from
+	/// `from` to what `to` holds in place, as an edit reaches each instance
+	/// of its document: a plain component applied by key, a removed entity
+	/// despawned, an instance whose entry changed rebuilt. A change passing
+	/// through a template reloads an activation whole, and is refused for a
+	/// page, which only its next request builds again.
+	///
+	/// ## Errors
+	/// Errors when `to` does not plan against `from`, and when a reload
+	/// does not build.
+	pub(crate) fn show(
+		world: &mut World,
+		site: Entity,
+		from: &SceneBody,
+		to: &Arc<InstancePrefab>,
+	) -> Result {
+		let (from, next) = (from.to_value()?, to.body().to_value()?);
+		let app_registry = world.resource::<AppTypeRegistry>().clone();
+		let def_ids = world.resource::<DefIds>().clone();
+		let plan = {
+			let registry = app_registry.read();
+			Self::new(&registry, &def_ids, &from, &next)?
+		};
+		match (plan.rebuilds_instances, world.get::<Activation>(site)) {
+			(true, Some(_)) => {
+				Activation::reload(world, site, to.clone())?;
+			}
+			(true, None) => bevybail!(
+				"`{}` changes through a template, which a page only builds \
+				 again on its next request",
+				to.path()
+			),
+			(false, _) => {
+				let registry = app_registry.read();
+				plan.commit(world, site, &registry, &def_ids, &next, true);
+				drop(registry);
+				plan.rebuild_instances(world, site)?;
+			}
+		}
+		OK
 	}
 
 	/// Rebuild each instance within the instance at `site` whose [`Instance`] the edit
@@ -713,9 +776,8 @@ impl ScenePlan {
 	/// the instance within loading its scene as it builds.
 	fn rebuild_instances(&self, world: &mut World, site: Entity) -> Result {
 		for (key, instance) in &self.instances {
-			let Some(nested) = world
-				.get::<Activation>(site)
-				.and_then(|activation| activation.keys.world(key))
+			let Some(nested) =
+				Self::built(world, site).and_then(|(_, keys)| keys.world(key))
 			else {
 				continue;
 			};

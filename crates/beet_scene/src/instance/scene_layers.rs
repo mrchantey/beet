@@ -1,0 +1,926 @@
+//! [`SceneLayers`]: every layer above what a package shows, laid over each
+//! scene a runtime builds.
+use crate::prelude::*;
+use alloc::sync::Arc;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// The patches every layer above what a package shows lays over its scenes
+/// (design item 135), read from the [`Records`] each scene is built under
+/// and held until a write moves them, so a scene built after the read lays
+/// them over itself with no wait.
+///
+/// Over what a package shows (its release's scenes, or a branch's with its
+/// author's patches laid over them, [`BranchPatches`]) lie, in order: an
+/// author's patches entering an instance, which resolve with the document
+/// that instance shows; my home, a record whose collection is a component
+/// type's laying over every component of that type; and the package's
+/// records, my space for the package and the session, each its own patches
+/// and those entering the instance.
+///
+/// Each scene built, an [`Activation`] or a live page's [`TransientScene`],
+/// is brought to what its layers show in place ([`LayeredScene`]), as the
+/// scene editor brings every instance of a document to an edit: a
+/// component a patch sets is applied where it stands, so nothing reloads
+/// and no state is lost. A scene built before its layers were read shows
+/// its package's scene until they land, the entry above all, whose stores
+/// it declares itself.
+///
+/// A patch entering an instance is checked against the scene it is
+/// rooted in once resolved: [shadowed](PatchStatus::Shadowed) where a patch
+/// removed the instance, [orphaned](PatchStatus::Orphaned) where the scene
+/// lacks it or it shows no document, and otherwise resolved with the
+/// document it shows, so every patch has a status and none is dropped
+/// unlisted. An inline record's row is its record's to read
+/// ([`LayeredRecord`], [`Record::is_row_at`]), never laid over a scene.
+#[derive(Debug, Default, Resource)]
+pub struct SceneLayers {
+	/// What each set of stores holds, by their layers and identities.
+	reads: HashMap<LayersKey, LayerRead>,
+	/// Moved by every read landing and every table store attached, so each
+	/// built scene is laid again.
+	epoch: u64,
+}
+
+/// The stores a [`Records`] reads above the release, by layer and
+/// identity.
+type LayersKey = Vec<(Layer, usize)>;
+
+/// What one set of stores holds above a package's own.
+#[derive(Debug, Clone, Default)]
+struct LayerRead {
+	/// Whether a read is in flight.
+	reading: bool,
+	/// Each layer's patches once read, an inline record's rows among them.
+	patches: Option<Arc<Vec<LayerPatch>>>,
+	/// My home's record of each collection asked, `None` where it holds
+	/// none.
+	home: HashMap<Nsid, Option<Value>>,
+	/// The collections asked of my home and not yet answered.
+	asking: HashSet<Nsid>,
+}
+
+/// What [`SceneLayers`] laid over the scene built on this entity, an
+/// [`Activation`] or a live [`TransientScene`]: the scene its package
+/// shows, the one it shows with every layer over it, and what became of
+/// each patch.
+#[derive(Debug, Clone, Component, Get)]
+pub struct LayeredScene {
+	/// The content id of the scene its package shows.
+	base: Cid,
+	/// The content id of what it shows, `base` where nothing lays over it.
+	shown: Cid,
+	/// The epoch of [`SceneLayers`] it was laid at.
+	#[get(skip)]
+	epoch: u64,
+	/// Each patch reaching it, laid over it or entering an instance in it,
+	/// with what became of it.
+	statuses: Vec<LayeredPatch>,
+}
+
+/// One patch reaching a built scene, as [`LayeredScene`] lists it.
+#[derive(Debug, Clone, PartialEq, Get)]
+pub struct LayeredPatch {
+	/// The layer holding it.
+	#[get(copy)]
+	layer: Layer,
+	/// Its target as stored.
+	target: SceneAddress,
+	/// What became of it here.
+	status: PatchStatus,
+}
+
+/// The scene built at one site, an activation's or a live page's.
+struct BuiltAt {
+	site: Entity,
+	package: PackageKey,
+	path: FwdPath,
+	base: Cid,
+}
+
+/// The patches one built scene's layers lay over it, each beside the
+/// target it was stored at, and the statuses of those entering an
+/// instance within it, whose own scene lays them.
+#[derive(Default)]
+struct SiteLayers {
+	layers: Vec<(Layer, Vec<(SceneAddress, ScenePatch)>)>,
+	/// Patches entering an instance within, by the key of the instance.
+	entering: Vec<(Layer, SceneAddress, EntityKey)>,
+}
+
+impl SceneLayers {
+	/// Lay `patch` over a scene in the layer `subject`'s writes land in, my
+	/// space or the session ([`Records::put_patch`]), then read that layer
+	/// again, so every scene built under the same records shows it.
+	///
+	/// ## Errors
+	/// Errors when nothing keeps `subject`'s records, and as the write
+	/// does.
+	pub async fn put_patch(
+		subject: &AsyncEntity,
+		patch: PatchRecord,
+	) -> Result {
+		let records = Self::records(subject).await?;
+		records.put_patch(patch).await?;
+		Self::read_again(subject.world(), records).await
+	}
+
+	/// Discard the patch at `target` from the layer `subject`'s writes land
+	/// in, then read that layer again.
+	///
+	/// ## Errors
+	/// Errors when nothing keeps `subject`'s records, and as the write
+	/// does.
+	pub async fn remove_patch(
+		subject: &AsyncEntity,
+		target: &SceneAddress,
+	) -> Result {
+		let records = Self::records(subject).await?;
+		records.remove_patch(target).await?;
+		Self::read_again(subject.world(), records).await
+	}
+
+	/// Discard everything my space holds for `subject`'s package
+	/// ([`Records::reset`]), then read it again.
+	///
+	/// ## Errors
+	/// Errors when nothing keeps `subject`'s records, and as the reset
+	/// does.
+	pub async fn reset(subject: &AsyncEntity) -> Result {
+		let records = Self::records(subject).await?;
+		records.reset().await?;
+		Self::read_again(subject.world(), records).await
+	}
+
+	/// Read every layer again, for a write made around this cache, ie one
+	/// arriving from another device.
+	pub fn refresh(world: &mut World) {
+		let mut layers = world.get_resource_or_init::<Self>();
+		layers.reads.clear();
+		layers.epoch += 1;
+	}
+
+	/// The records `subject` writes, refused where nothing keeps them.
+	async fn records(subject: &AsyncEntity) -> Result<Records> {
+		let id = subject.id();
+		Records::of(subject).await?.ok_or_else(|| {
+			bevyhow!(
+				"nothing keeps the records of {id}: designate a \
+				 `UserTableStore`, or wrap it in a `SessionTableStore`"
+			)
+		})
+	}
+
+	/// Read the patches `records` holds again and lay them.
+	async fn read_again(world: &AsyncWorld, records: Records) -> Result {
+		// an inline record's rows among them, each scene telling its own
+		let patches = records.patches().await?;
+		let key = Self::key(&records);
+		world
+			.with(move |world: &mut World| {
+				let mut layers = world.get_resource_or_init::<Self>();
+				let read = layers.reads.entry(key).or_default();
+				read.patches = Some(Arc::new(patches));
+				read.reading = false;
+				layers.epoch += 1;
+			})
+			.await;
+		OK
+	}
+
+	/// The key `records`' reads are held under.
+	fn key(records: &Records) -> LayersKey {
+		records
+			.stores()
+			.into_iter()
+			.map(|(layer, store)| (layer, store.identity()))
+			.collect()
+	}
+
+	/// Lay every layer over each scene built since, or built before what it
+	/// reads moved: the system [`SceneStorePlugin`] runs each update.
+	pub(crate) fn lay(world: &mut World) {
+		world.init_resource::<Self>();
+		// a table store attaching may be a layer a scene reads
+		let attached = world
+			.query_filtered::<(), Added<TableStore>>()
+			.iter(world)
+			.next()
+			.is_some();
+		if attached {
+			world.resource_mut::<Self>().epoch += 1;
+		}
+		let epoch = world.resource::<Self>().epoch;
+		let built = Self::built(world)
+			.into_iter()
+			.filter(|built| {
+				world.get::<LayeredScene>(built.site).is_none_or(|layered| {
+					layered.base != built.base || layered.epoch != epoch
+				})
+			})
+			.collect::<Vec<_>>();
+		for built in built {
+			// laying a scene above may have removed or rebuilt this one
+			if Self::base_of(world, built.site).as_ref() != Some(&built.base) {
+				continue;
+			}
+			if let Err(err) = Self::lay_site(world, &built, epoch) {
+				world.handle_command_error::<Self>(err);
+			}
+		}
+	}
+
+	/// Every scene built in `world`, an activation's or a live page's.
+	fn built(world: &mut World) -> Vec<BuiltAt> {
+		let mut built = world
+			.query::<(Entity, &Activation)>()
+			.iter(world)
+			.map(|(site, activation)| BuiltAt {
+				site,
+				package: activation.package.clone(),
+				path: activation.path.clone(),
+				base: activation.cid.clone(),
+			})
+			.collect::<Vec<_>>();
+		built.extend(
+			world.query::<(Entity, &TransientScene)>().iter(world).map(
+				|(site, scene)| BuiltAt {
+					site,
+					package: scene.package.clone(),
+					path: scene.path.clone(),
+					base: scene.cid.clone(),
+				},
+			),
+		);
+		built
+	}
+
+	/// The content id of the scene its package shows at `site`, `None`
+	/// where none is built there.
+	fn base_of(world: &World, site: Entity) -> Option<Cid> {
+		let entity = world.get_entity(site).ok()?;
+		entity
+			.get::<Activation>()
+			.map(|activation| activation.cid.clone())
+			.or_else(|| {
+				entity
+					.get::<TransientScene>()
+					.map(|scene| scene.cid.clone())
+			})
+	}
+
+	/// Lay the layers of the scene built at `built.site` over it, where
+	/// they are read, asking for what is not.
+	fn lay_site(world: &mut World, built: &BuiltAt, epoch: u64) -> Result {
+		let Some(base) =
+			world.get_resource::<PrefabCache>().and_then(|cache| {
+				cache.get(&built.package, &built.path, &built.base)
+			})
+		else {
+			return OK;
+		};
+		let records =
+			world.with_state::<RecordsQuery, _>(|query| query.of(built.site));
+		let linked = world
+			.with_state::<LinkedPackageQuery, _>(|query| query.get(built.site))
+			.ok()
+			.filter(|linked| linked.key() == built.package);
+		// the layers read, or a read asked for and this scene left for it
+		let (patches, home) = match &records {
+			Some(records) => {
+				match Self::read_for(world, records, base.body()) {
+					Some(read) => read,
+					None => return OK,
+				}
+			}
+			None => (Arc::default(), HashMap::default()),
+		};
+		let chain = SceneTarget::chain(world, built.site);
+		let site_layers = SiteLayers::collect(
+			&built.path,
+			&chain,
+			linked.as_ref().map(|linked| linked.package().patches()),
+			&patches,
+			&home,
+			base.body(),
+		);
+		site_layers.show(world, built, &base, epoch)
+	}
+
+	/// What `records`' stores hold for a scene of `body`, asking for what
+	/// is not read yet: `None` while anything it needs is in flight.
+	fn read_for(
+		world: &mut World,
+		records: &Records,
+		body: &SceneBody,
+	) -> Option<(Arc<Vec<LayerPatch>>, HashMap<Nsid, Value>)> {
+		let key = Self::key(records);
+		let wanted = Self::home_collections(body, records);
+		let mut layers = world.resource_mut::<Self>();
+		let read = layers.reads.entry(key.clone()).or_default();
+		let ask_patches = read.patches.is_none() && !read.reading;
+		if ask_patches {
+			read.reading = true;
+		}
+		let ask_home = wanted
+			.into_iter()
+			.filter(|collection| {
+				!read.home.contains_key(collection)
+					&& !read.asking.contains(collection)
+			})
+			.collect::<Vec<_>>();
+		read.asking.extend(ask_home.iter().cloned());
+		let ready = read.patches.clone().filter(|_| read.asking.is_empty());
+		let home = read
+			.home
+			.iter()
+			.filter_map(|(collection, value)| {
+				value.clone().map(|value| (collection.clone(), value))
+			})
+			.collect::<HashMap<_, _>>();
+		if ask_patches {
+			let records = records.clone();
+			world.run_async_local(async move |world: AsyncWorld| -> Result {
+				Self::read_again(&world, records).await
+			});
+		}
+		if !ask_home.is_empty() {
+			let records = records.clone();
+			world.run_async_local(async move |world: AsyncWorld| -> Result {
+				let mut answered = Vec::new();
+				for collection in ask_home {
+					let value = records.home(&collection).await?;
+					answered.push((collection, value));
+				}
+				world
+					.with(move |world: &mut World| {
+						let mut layers = world.resource_mut::<Self>();
+						let read = layers.reads.entry(key).or_default();
+						for (collection, value) in answered {
+							read.asking.remove(&collection);
+							read.home.insert(collection, value);
+						}
+						layers.epoch += 1;
+					})
+					.await;
+				OK
+			});
+		}
+		ready.map(|patches| (patches, home))
+	}
+
+	/// The collection of each component type `body` holds, which a record
+	/// of my home may lay over: none where no home is read.
+	fn home_collections(body: &SceneBody, records: &Records) -> Vec<Nsid> {
+		if !records
+			.stores()
+			.iter()
+			.any(|(layer, _)| *layer == Layer::Home)
+		{
+			return Vec::new();
+		}
+		let inline = Record::inline_def();
+		body.entities
+			.values()
+			.chain(core::iter::once(&body.resources))
+			.flat_map(|components| components.keys())
+			.filter_map(|key| DefId::parse(key).ok())
+			.filter(|def| *def != inline)
+			.map(|def| def.collection())
+			.collect::<HashSet<_>>()
+			.into_iter()
+			.collect()
+	}
+}
+
+impl SiteLayers {
+	/// Every patch the layers lay over the scene of `path`, built at the
+	/// end of `chain`: an author's entering it from a scene it sits in
+	/// (`branch`), my home's over each component of a type it holds a
+	/// record of, and each read layer's own and entering ones. Within a
+	/// layer the document's own come first and an entering one after, the
+	/// outermost last, so the patch naming this one instance most exactly
+	/// wins.
+	fn collect(
+		path: &FwdPath,
+		chain: &[(FwdPath, EntityKey)],
+		branch: Option<&BranchPatches>,
+		patches: &[LayerPatch],
+		home: &HashMap<Nsid, Value>,
+		body: &SceneBody,
+	) -> Self {
+		let mut site = Self::default();
+		// an author's own are already in the scene the package shows
+		let mut author = Vec::new();
+		if let Some(branch) = branch {
+			for (outer, _) in chain {
+				for stored in branch.of(outer) {
+					author.push(stored.patch().clone());
+				}
+			}
+		}
+		site.add(Layer::Release, path, chain, body, author.iter(), false);
+		site.layers
+			.push((Layer::Home, Self::home(path, home, body)));
+		for layer in [Layer::Package, Layer::Mine, Layer::Session] {
+			let held = patches
+				.iter()
+				.filter(|patch| patch.layer() == layer)
+				.map(LayerPatch::patch);
+			site.add(layer, path, chain, body, held, true);
+		}
+		site
+	}
+
+	/// Add `layer`'s patches reaching the scene of `path`, its own where
+	/// `own` asks, each entering it through `chain` with its steps
+	/// stripped, and note each entering an instance within it.
+	fn add<'a>(
+		&mut self,
+		layer: Layer,
+		path: &FwdPath,
+		chain: &[(FwdPath, EntityKey)],
+		body: &SceneBody,
+		patches: impl Iterator<Item = &'a PatchRecord>,
+		own: bool,
+	) {
+		let document = DocPath::from(path.clone());
+		let inline = Record::inline_def();
+		// by how many steps each reaches it, its own at none
+		let mut reaching = Vec::<(usize, SceneAddress, ScenePatch)>::new();
+		for record in patches {
+			let target = record.target();
+			let Ok(scene) = BranchPatches::document_of(target) else {
+				continue;
+			};
+			let place = target.place();
+			// how many instances it enters before this scene: none where it
+			// is rooted here, or each of the last `depth` of `chain`
+			let depth = (0..=chain.len()).find(|depth| match *depth {
+				0 => scene == *path,
+				depth => {
+					let steps = &chain[chain.len() - depth..];
+					scene == steps[0].0
+						&& place.len() > depth
+						&& place
+							.iter()
+							.zip(steps)
+							.all(|(step, (_, key))| step == key)
+				}
+			});
+			let Some(depth) = depth else {
+				continue;
+			};
+			if let [first, _, ..] = &place[depth..] {
+				// entering an instance within, whose own scene lays it
+				self.entering.push((layer, target.clone(), first.clone()));
+				continue;
+			}
+			if depth == 0 && !own {
+				continue;
+			}
+			// an inline record's row, its record's to read
+			if target.def() == Some(&inline)
+				&& place[depth..]
+					.first()
+					.is_some_and(|key| Record::is_row_at(body, key))
+			{
+				continue;
+			}
+			let patch = match depth {
+				0 => ScenePatch::try_from(record.clone()),
+				depth => ScenePatch::entering(record, depth, document.clone()),
+			};
+			if let Ok(patch) = patch {
+				reaching.push((depth, target.clone(), patch));
+			}
+		}
+		reaching.sort_by_key(|(depth, _, _)| *depth);
+		self.layers.push((
+			layer,
+			reaching
+				.into_iter()
+				.map(|(_, target, patch)| (target, patch))
+				.collect(),
+		));
+	}
+
+	/// My home's set over each component of `body` whose type's collection
+	/// it holds a record of, its resources among them.
+	fn home(
+		path: &FwdPath,
+		home: &HashMap<Nsid, Value>,
+		body: &SceneBody,
+	) -> Vec<(SceneAddress, ScenePatch)> {
+		if home.is_empty() {
+			return Vec::new();
+		}
+		let document = DocPath::from(path.clone());
+		let over = |place: Option<&EntityKey>, key: &SmolStr| {
+			let def = DefId::parse(key).ok()?;
+			let value = home.get(&def.collection())?;
+			let target = SceneAddress::of_component(def)
+				.with_place(place.cloned())
+				.with_scene(document.clone());
+			ScenePatch::new(target.clone(), PatchOp::Set(value.clone()))
+				.ok()
+				.map(|patch| (target, patch))
+		};
+		body.resources
+			.keys()
+			.filter_map(|key| over(None, key))
+			.chain(body.entities.iter().flat_map(|(entity, components)| {
+				components
+					.keys()
+					.filter_map(|key| over(Some(entity), key))
+					.collect::<Vec<_>>()
+			}))
+			.collect()
+	}
+
+	/// Bring the scene built at `built.site` to what these layers show over
+	/// `base`, the prefab its package shows, and record what became of
+	/// each patch.
+	fn show(
+		self,
+		world: &mut World,
+		built: &BuiltAt,
+		base: &Arc<InstancePrefab>,
+		epoch: u64,
+	) -> Result {
+		let layers = self
+			.layers
+			.iter()
+			.map(|(_, patches)| {
+				patches.iter().map(|(_, patch)| patch.clone()).collect()
+			})
+			.collect::<Vec<Vec<ScenePatch>>>();
+		let shown = ResolveCache::shown(&built.base, &layers);
+		// a scene no patch reaches shows its package's unresolved
+		let resolved = (shown != built.base).then(|| {
+			ResolveCache::resolve_in(world, &built.base, base.body(), &layers)
+		});
+		let mut statuses = Vec::new();
+		if let Some(resolved) = &resolved {
+			for ((layer, patches), layer_statuses) in
+				self.layers.iter().zip(resolved.statuses())
+			{
+				for ((target, _), status) in patches.iter().zip(layer_statuses)
+				{
+					statuses.push(LayeredPatch {
+						layer: *layer,
+						target: target.clone(),
+						status: status.clone(),
+					});
+				}
+			}
+		}
+		let shown_body = resolved
+			.as_ref()
+			.map_or(base.body(), |resolved| resolved.body());
+		for (layer, target, key) in self.entering {
+			if let Err(status) =
+				ResolvedScene::instance_in(shown_body, base.body(), &key)
+			{
+				statuses.push(LayeredPatch {
+					layer,
+					target,
+					status,
+				});
+			}
+		}
+		let showing = world
+			.get::<LayeredScene>(built.site)
+			.filter(|layered| layered.base == built.base)
+			.map(|layered| layered.shown.clone())
+			.unwrap_or_else(|| built.base.clone());
+		if showing != shown {
+			let from = world
+				.resource::<PrefabCache>()
+				.get(&built.package, &built.path, &showing)
+				.unwrap_or_else(|| base.clone());
+			let held = world.resource::<PrefabCache>().get(
+				&built.package,
+				&built.path,
+				&shown,
+			);
+			let to = match (held, &resolved) {
+				(Some(held), _) => held,
+				(None, None) => base.clone(),
+				(None, Some(resolved)) => {
+					let mut prefab = InstancePrefab::new(
+						world,
+						built.package.clone(),
+						built.path.clone(),
+						shown.clone(),
+						Arc::new(resolved.body().clone()),
+					)?;
+					if let Some(source) = base.source() {
+						prefab = prefab.with_source(source.clone());
+					}
+					world.resource_mut::<PrefabCache>().insert(prefab)
+				}
+			};
+			ScenePlan::show(world, built.site, from.body(), &to)?;
+			// what its package shows stays its activation's, so a change
+			// to it reloads as any other
+			if let Some(mut activation) =
+				world.get_mut::<Activation>(built.site)
+			{
+				activation.cid = built.base.clone();
+			}
+		}
+		// a reload may have stood a fresh root up in its place
+		if let Ok(mut site) = world.get_entity_mut(built.site) {
+			site.insert(LayeredScene {
+				base: built.base.clone(),
+				shown,
+				epoch,
+				statuses,
+			});
+		}
+		OK
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Hue {
+		hue: u32,
+		depth: u32,
+	}
+
+	/// Runtime state beside a component, so an untouched one proves a
+	/// layer applies in place.
+	#[derive(Debug, Default, Clone, PartialEq, Component)]
+	struct Ticks(u32);
+
+	const MAIN: &str = "<main><a {Hue{hue:1,depth:2}}/></main>";
+	/// The key of the entity [`MAIN`] holds a [`Hue`] on.
+	const A: &str = "0/a.0";
+
+	fn tables() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
+
+	/// A world of `documents`, `main.bsx` built onto a root.
+	async fn load(documents: &[(&str, &str)]) -> (World, Entity) {
+		let mut app = App::new();
+		app.add_plugins((AsyncPlugin, RecordPlugin, SceneStorePlugin))
+			.register_type::<Hue>();
+		let mut world = core::mem::take(app.world_mut());
+		let store = BlobStore::temp();
+		for (path, text) in documents {
+			store
+				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		let root = world.spawn_empty().id();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::compile(
+					&world,
+					&store,
+					&fwd_path!("main.bsx"),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?
+				.build_entry(&world, root)
+				.await
+			})
+			.await
+			.unwrap();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		(world, root)
+	}
+
+	/// The entity built for `key` in the scene of `path`.
+	fn entity(world: &mut World, path: &str, key: &str) -> Entity {
+		world
+			.query_once::<&Activation>()
+			.into_iter()
+			.find(|activation| activation.path.as_str() == path)
+			.unwrap()
+			.keys
+			.world(EntityKey::parse(key).unwrap())
+			.unwrap()
+	}
+
+	/// The [`Hue`] built for `key` in `main.bsx`.
+	fn hue(world: &mut World, key: &str) -> Hue {
+		let entity = entity(world, "main.bsx", key);
+		world.get::<Hue>(entity).unwrap().clone()
+	}
+
+	/// The hue of each card built, in order.
+	fn card_hues(world: &mut World) -> Vec<u32> {
+		let mut hues = world
+			.query_once::<&Activation>()
+			.iter()
+			.filter(|activation| activation.path.as_str() == "Card.bsx")
+			.filter_map(|activation| activation.keys.world(EntityKey::ROOT))
+			.collect::<Vec<_>>()
+			.into_iter()
+			.map(|root| world.get::<Hue>(root).unwrap().hue)
+			.collect::<Vec<_>>();
+		hues.sort();
+		hues
+	}
+
+	fn hue_patch(target: &str, op: PatchOp) -> PatchRecord {
+		PatchRecord::new(
+			SceneAddress::parse(target, AddressRoot::Scene).unwrap(),
+			op,
+		)
+	}
+
+	/// Run `func` with the async entity of `subject`, then settle.
+	async fn with_entity<Fut: 'static + Future<Output = Result>>(
+		world: &mut World,
+		subject: Entity,
+		func: impl 'static + Send + FnOnce(AsyncEntity) -> Fut,
+	) {
+		world
+			.run_async_local_then(async move |world| {
+				func(world.entity(subject)).await
+			})
+			.await
+			.unwrap();
+		AsyncRunner::settle_async_tasks(world).await;
+	}
+
+	/// A session's patch shows in place, beside the runtime state of what
+	/// it sets, and discarding it shows the package's scene again.
+	#[beet_core::test]
+	async fn lays_a_session_patch_in_place() {
+		let (mut world, root) = load(&[("main.bsx", MAIN)]).await;
+		world.entity_mut(root).insert((tables(), SessionTableStore));
+		let a = entity(&mut world, "main.bsx", A);
+		world.entity_mut(a).insert(Ticks(5));
+		let target = "main.bsx#0/a.0/org.beet.scene#hue";
+		with_entity(&mut world, root, async move |root| {
+			SceneLayers::put_patch(
+				&root,
+				hue_patch(target, PatchOp::Set(value!({ "hue": 300 }))),
+			)
+			.await
+		})
+		.await;
+		hue(&mut world, A).xpect_eq(Hue { hue: 300, depth: 2 });
+		world.get::<Ticks>(a).unwrap().clone().xpect_eq(Ticks(5));
+		let layered = world.get::<LayeredScene>(root).unwrap();
+		(layered.shown() != layered.base()).xpect_true();
+		layered
+			.statuses()
+			.iter()
+			.map(|patch| (patch.layer(), patch.status().clone()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![(Layer::Session, PatchStatus::Applied)]);
+
+		with_entity(&mut world, root, async move |root| {
+			let target = SceneAddress::parse(target, AddressRoot::Scene)?;
+			SceneLayers::remove_patch(&root, &target).await
+		})
+		.await;
+		hue(&mut world, A).xpect_eq(Hue { hue: 1, depth: 2 });
+		world.get::<Ticks>(a).unwrap().clone().xpect_eq(Ticks(5));
+		let layered = world.get::<LayeredScene>(root).unwrap();
+		layered.shown().clone().xpect_eq(layered.base().clone());
+	}
+
+	/// An inline record's row, which a binding's record keeps among the
+	/// layer's patches, is its record's to read and never laid over the
+	/// scene it is homed in.
+	#[beet_core::test]
+	async fn an_inline_records_row_is_never_laid() {
+		let (mut world, root) = load(&[
+			("Counter.bsx", "<section><p>{$record:count=0}</p></section>"),
+			(
+				"main.bsx",
+				r#"<main><Instance document="./Counter"/></main>"#,
+			),
+		])
+		.await;
+		world.entity_mut(root).insert((tables(), SessionTableStore));
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		for mut record in world
+			.query_filtered::<&mut Record, With<LayeredRecord>>()
+			.iter_mut(&mut world)
+		{
+			record
+				.value
+				.set_path(&[FieldSegment::key("count")], 1)
+				.unwrap();
+		}
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		SceneLayers::refresh(&mut world);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world
+			.query_once::<&Value>()
+			.iter()
+			.any(|value| **value == value!({ "count": 1 }))
+			.xpect_false();
+		world
+			.query_once::<&LayeredScene>()
+			.iter()
+			.all(|layered| layered.statuses().is_empty())
+			.xpect_true();
+	}
+
+	/// A record of my home lays over every component of its type, in a
+	/// package that never named it.
+	#[beet_core::test]
+	async fn home_lays_over_every_component_of_its_type() {
+		let home = tables();
+		let collection = Nsid::parse("org.beet.scene.hue").unwrap();
+		Records::user(home.clone())
+			.with_collection(collection.clone(), Owner::User)
+			.put(
+				&RecordId::named(collection, Rkey::SELF),
+				value!({ "depth": 9 }),
+			)
+			.await
+			.unwrap();
+		let (mut world, root) = load(&[(
+			"main.bsx",
+			"<main><a {Hue{hue:1,depth:2}}/><b {Hue{hue:3,depth:4}}/></main>",
+		)])
+		.await;
+		world.global_mut().insert((home, HomeTableStore));
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		hue(&mut world, A).xpect_eq(Hue { hue: 1, depth: 9 });
+		hue(&mut world, "0/b.0").xpect_eq(Hue { hue: 3, depth: 9 });
+		world
+			.get::<LayeredScene>(root)
+			.unwrap()
+			.statuses()
+			.iter()
+			.all(|patch| {
+				patch.layer() == Layer::Home
+					&& patch.status() == &PatchStatus::Applied
+			})
+			.xpect_true();
+	}
+
+	/// A patch entering an instance lays over the document it shows, for
+	/// that instance alone.
+	#[beet_core::test]
+	async fn an_entering_patch_lays_over_its_instance() {
+		let (mut world, root) = load(&[
+			("Card.bsx", "<section {Hue{hue:1,depth:2}}/>"),
+			(
+				"main.bsx",
+				r#"<main><Instance document="./Card"/><Instance document="./Card"/></main>"#,
+			),
+		])
+		.await;
+		world.entity_mut(root).insert((tables(), SessionTableStore));
+		let target = "main.bsx#0/Instance.0>0/org.beet.scene#hue";
+		with_entity(&mut world, root, async move |root| {
+			SceneLayers::put_patch(
+				&root,
+				hue_patch(target, PatchOp::Set(value!({ "hue": 7 }))),
+			)
+			.await
+		})
+		.await;
+		card_hues(&mut world).xpect_eq(vec![1, 7]);
+	}
+
+	/// A patch entering an instance the session removed is shadowed, and
+	/// listed where the instance stood.
+	#[beet_core::test]
+	async fn an_entering_patch_into_a_removed_instance_is_shadowed() {
+		let (mut world, root) = load(&[
+			("Card.bsx", "<section {Hue{hue:1,depth:2}}/>"),
+			("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+		])
+		.await;
+		world.entity_mut(root).insert((tables(), SessionTableStore));
+		let entering = "main.bsx#0/Instance.0>0/org.beet.scene#hue";
+		let removing = "main.bsx#0/Instance.0";
+		with_entity(&mut world, root, async move |root| {
+			SceneLayers::put_patch(
+				&root,
+				hue_patch(entering, PatchOp::Set(value!({ "hue": 7 }))),
+			)
+			.await?;
+			SceneLayers::put_patch(&root, hue_patch(removing, PatchOp::Remove))
+				.await
+		})
+		.await;
+		card_hues(&mut world).xpect_empty();
+		world
+			.get::<LayeredScene>(root)
+			.unwrap()
+			.statuses()
+			.iter()
+			.any(|patch| patch.status() == &PatchStatus::Shadowed)
+			.xpect_true();
+	}
+}

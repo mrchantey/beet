@@ -98,6 +98,7 @@ pub use parse_context::*;
 pub(crate) use references::*;
 pub use saver::*;
 pub use scene_document::SceneDocument;
+pub(crate) use scene_document::ScenePlan;
 pub(crate) use scene_document::sync_scene_documents;
 pub(crate) use scene_document::write_scene_documents;
 pub use scene_meta_hoist::*;

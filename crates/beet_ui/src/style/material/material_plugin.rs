@@ -292,6 +292,69 @@ pub(crate) fn scheme_independent_declarations() -> Rule {
 mod tests {
 	use super::*;
 
+	/// A viewer's patch to the entry's theme sets the one field it names
+	/// in place, and my home's theme darkens a package never visited, each
+	/// leaving the author's other fields be.
+	#[cfg(all(feature = "scene", feature = "json"))]
+	#[beet_core::test]
+	async fn layers_lay_over_the_theme() {
+		use crate::widgets::scene_editor::test_ext::*;
+		use beet_net::prelude::*;
+		use beet_scene::prelude::*;
+		const MAIN: &str = r##"<main {Theme{color:"#9c1f4a", primary:"#006c4f"}}><p>hi</p></main>"##;
+		let black = value!({
+			"color": { "Srgba": { "red": 0.0, "green": 0.0, "blue": 0.0, "alpha": 1.0 } }
+		});
+		let tables = || TableStore::new(InMemoryTableStore::new());
+		let theme = |world: &mut World, root: Entity| {
+			let main = world
+				.get::<Activation>(root)
+				.unwrap()
+				.keys
+				.world(EntityKey::ROOT)
+				.unwrap();
+			world.get::<Theme>(main).unwrap().clone()
+		};
+		let primary = Color::srgb_u8(0x00, 0x6c, 0x4f);
+		let dark = Color::srgb(0.0, 0.0, 0.0);
+
+		// the session's patch
+		let (mut world, root) =
+			entry_of(editor_world(), &[("main.bsx", MAIN)]).await;
+		world.entity_mut(root).insert((tables(), SessionTableStore));
+		let patch = PatchRecord::parse(
+			"main.bsx#0/org.beet.ui#theme",
+			PatchOp::Set(black.clone()),
+		)
+		.unwrap();
+		world
+			.run_async_local_then(async move |world| {
+				SceneLayers::put_patch(&world.entity(root), patch).await
+			})
+			.await
+			.unwrap();
+		settle(&mut world).await;
+		let shown = theme(&mut world, root);
+		shown.color.xpect_eq(dark);
+		shown.primary.xpect_eq(Some(primary));
+
+		// my home's, read in a package never visited
+		let home = tables();
+		let collection = Nsid::parse("org.beet.ui.theme").unwrap();
+		Records::user(home.clone())
+			.with_collection(collection.clone(), Owner::User)
+			.put(&RecordId::named(collection, Rkey::SELF), black)
+			.await
+			.unwrap();
+		let mut world = editor_world();
+		world.global_mut().insert((home, HomeTableStore));
+		let (mut world, root) = entry_of(world, &[("main.bsx", MAIN)]).await;
+		settle(&mut world).await;
+		let shown = theme(&mut world, root);
+		shown.color.xpect_eq(dark);
+		shown.primary.xpect_eq(Some(primary));
+	}
+
 	#[beet_core::test]
 	fn material_rule_set() {
 		MaterialStylePlugin::world()

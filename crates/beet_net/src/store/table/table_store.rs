@@ -136,6 +136,13 @@ impl TableStore {
 		Arc::ptr_eq(&self.provider, &other.provider)
 	}
 
+	/// A number two handles share exactly when they are one store
+	/// ([`same`](Self::same)), for as long as one is held: a key for what
+	/// is read from it.
+	pub fn identity(&self) -> usize {
+		Arc::as_ptr(&self.provider) as *const () as usize
+	}
+
 	/// A typed view over one table of this store.
 	pub fn table<T: TableStoreRow>(&self) -> Table<T> {
 		Table {

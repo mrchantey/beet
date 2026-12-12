@@ -1132,7 +1132,12 @@ mod test {
 				("Card.bsx", &card("a", "")),
 				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
 			],
-			(Launched, UserTableStore, InMemoryTableStore::new()),
+			(
+				Launched,
+				PackageStore::root(BlobStore::temp()),
+				UserTableStore,
+				InMemoryTableStore::new(),
+			),
 		)
 		.await;
 		let record = |world: &mut World| {
@@ -1155,6 +1160,73 @@ mod test {
 		settle(&mut world).await;
 		edit(&mut world, &source, "Card.bsx", &card("b", "<footer/>")).await;
 		record(&mut world).xpect_eq(value!({ "count": 5, "label": "b" }));
+	}
+
+	/// A viewer's patch, written to my space on its first write and not
+	/// before, survives the author's next compile, which their new entity
+	/// arrives beside.
+	#[beet_core::test]
+	async fn a_viewers_patch_survives_the_authors_next_compile() {
+		let (mut world, source, _) = load(
+			&[("main.bsx", "<main><p>one</p></main>")],
+			(
+				Launched,
+				PackageStore::root(BlobStore::temp()),
+				UserTableStore,
+				InMemoryTableStore::new(),
+			),
+		)
+		.await;
+		let entry = root(&mut world);
+		let mine = world.get::<TableStore>(entry).unwrap().clone();
+		let upstream = async || {
+			mine.get(
+				UpstreamRecord::COLLECTION.as_str(),
+				UpstreamRecord::rkey(),
+			)
+			.await
+			.unwrap()
+		};
+		upstream().await.xpect_none();
+		let text = world
+			.query_once::<(Entity, &Value)>()
+			.into_iter()
+			.find(|(_, value)| **value == Value::str("one"))
+			.map(|(entity, _)| entity)
+			.unwrap();
+		let key = world
+			.get::<Activation>(entry)
+			.unwrap()
+			.keys
+			.get_file_key(text)
+			.unwrap()
+			.clone();
+		let target = SceneAddress::of_component(DefId::of::<Value>())
+			.with_place([key])
+			.with_scene(DocPath::parse("main.bsx").unwrap());
+		world
+			.run_async_local_then(async move |world| {
+				SceneLayers::put_patch(
+					&world.entity(entry),
+					PatchRecord::new(target, PatchOp::Set(Value::str("two"))),
+				)
+				.await
+			})
+			.await
+			.unwrap();
+		settle(&mut world).await;
+		outline(&world, entry).xpect_eq("<main><p>two</p></main>");
+		upstream().await.xpect_some();
+
+		edit(
+			&mut world,
+			&source,
+			"main.bsx",
+			"<main><p>one</p><b/></main>",
+		)
+		.await;
+		let entry = root(&mut world);
+		outline(&world, entry).xpect_eq("<main><p>two</p><b></b></main>");
 	}
 
 	/// A document referencing a changed plain file reloads with it, and one

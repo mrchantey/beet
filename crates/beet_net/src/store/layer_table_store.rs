@@ -1,0 +1,108 @@
+//! [`SessionTableStore`] and [`HomeTableStore`]: the two layers of
+//! [`Records`] found by ancestry, the nearest designation at or above the
+//! entity asking.
+use crate::prelude::*;
+use beet_core::prelude::*;
+use bevy::ecs::system::SystemParam;
+
+/// Designates the [`TableStore`] declared on this entity as a session layer
+/// for the subtree it wraps (design item 156): every record of its users
+/// beneath it, inline or of a collection theirs, is written here and read
+/// over what they keep, so it lives and dies with the session while what
+/// they kept before shows through until it is changed. A package's own
+/// records stay in its tables.
+///
+/// ```html
+/// <section {(InMemoryTableStore, SessionTableStore)}>..</section>
+/// ```
+///
+/// A record built by code names no place and so has no address: it stays
+/// on its entity, the session holding it as it holds the subtree's.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct SessionTableStore;
+
+/// Designates the [`TableStore`] declared on this entity as my home on this
+/// device (design items 135 and 140): records that apply in every package
+/// this runtime opens. A record whose collection is a component type's
+/// ([`DefId::collection`]) lays over every component of that type, ie
+/// `org.beet.ui.theme/self` holding `{ "scheme": "dark" }` over every
+/// `Theme`, in packages whose authors never thought of it.
+///
+/// Declared by the runtime above whatever package it opens, never by a
+/// package, since it is the viewer's and not the author's: on the global
+/// entity, which every subject reaches by ancestry, or on a launch's root.
+///
+/// ```html
+/// <LocalStorageStore store_name="home" {(JsonTableStore, HomeTableStore)}/>
+/// ```
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct HomeTableStore;
+
+/// Resolves the tables a designation `M` found by ancestry marks for an
+/// entity: the nearest designation at or above it, through a
+/// [`ScopeAnchor`] to the global entity.
+#[derive(SystemParam)]
+pub struct NearestTablesQuery<'w, 's, M: Component> {
+	nearest:
+		AncestorQuery<'w, 's, (Entity, Option<&'static TableStore>), With<M>>,
+}
+
+impl<M: Component> NearestTablesQuery<'_, '_, M> {
+	/// The tables designated nearest `subject` or why they cannot be had,
+	/// `None` where nothing at or above it designates any.
+	pub fn designated(&self, subject: Entity) -> Option<Result<TableStore>> {
+		let (entity, store) = self.nearest.get(subject).ok()?;
+		store
+			.cloned()
+			.ok_or_else(|| {
+				bevyhow!(
+					"`{}` at {entity}, nearest {subject}, never attached a \
+					 table store: give it a table store declaration, ie \
+					 `<InMemoryTableStore {{{}}}/>`",
+					ShortName::of::<M>(),
+					ShortName::of::<M>(),
+				)
+			})
+			.xsome()
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	fn tables() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
+
+	/// The nearest designation wins, a subtree's over the global entity's,
+	/// and one that never attached a store is refused by name.
+	#[beet_core::test]
+	fn finds_the_nearest() {
+		let mut world = StorePlugin.into_world();
+		let home = tables();
+		world.global_mut().insert((home.clone(), HomeTableStore));
+		let root = world.spawn_empty().id();
+		let section = world.spawn((ChildOf(root), SessionTableStore)).id();
+		let inside = world.spawn(ChildOf(section)).id();
+		world
+			.with_state::<NearestTablesQuery<HomeTableStore>, _>(|query| {
+				query.designated(inside).unwrap().unwrap()
+			})
+			.same(&home)
+			.xpect_true();
+		world
+			.with_state::<NearestTablesQuery<SessionTableStore>, _>(|query| {
+				(
+					query.designated(root).is_none(),
+					query.designated(inside).unwrap().unwrap_err().to_string(),
+				)
+			})
+			.xmap(|(none, err)| {
+				none.xpect_true();
+				err.xpect_contains("`SessionTableStore`")
+					.xpect_contains("never attached");
+			});
+	}
+}

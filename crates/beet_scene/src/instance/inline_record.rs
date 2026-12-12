@@ -539,8 +539,8 @@ pub(super) mod test {
 		world.xok()
 	}
 
-	/// `documents` compiled and their entry, `main.bsx`, booted onto a root
-	/// carrying `launch`, nothing run since.
+	/// `documents` compiled and their entry, `main.bsx`, booted onto the
+	/// root of the runtime's package carrying `launch`, nothing run since.
 	pub(in crate::instance) async fn unsettled(
 		documents: &[(&str, &str)],
 		launch: impl Bundle,
@@ -561,7 +561,10 @@ pub(super) mod test {
 				.await
 				.unwrap();
 		}
-		let root = world.spawn(launch).id();
+		// the runtime's own package, which its user tables are found in
+		let root = world
+			.spawn((PackageStore::root(source.clone()), launch))
+			.id();
 		world
 			.run_async_local_then(async move |world| {
 				LinkedPackage::compile(
@@ -839,8 +842,7 @@ pub(super) mod test {
 					r#"<PackageSpaceStore {UserTableStore}/><main><Instance document="./Counter"/></main>"#,
 				),
 			],
-			// the package a launch roots, which its designation is found by
-			PackageFiles::new(BlobStore::temp()),
+			(),
 		)
 		.await
 		.unwrap();
@@ -850,7 +852,7 @@ pub(super) mod test {
 			.loader()
 			.pds()
 			.clone();
-		pds.list_records(&Records::PATCH)
+		pds.list_records(&PatchRecord::COLLECTION)
 			.await
 			.unwrap()
 			.into_iter()
@@ -1021,9 +1023,9 @@ pub(super) mod test {
 		// an inline row naming another target
 		store
 			.apply(vec![TableWrite::Put {
-				table: Records::PATCH.as_str().into(),
+				table: PatchRecord::COLLECTION.as_str().into(),
 				row: StoredRow::new(
-					Rkey::digest(ROOT),
+					PatchRecord::rkey_of(&id.target().unwrap(), &None),
 					Row::from_value(value!({
 						"$type": "org.beet.patch",
 						"target": "elsewhere",

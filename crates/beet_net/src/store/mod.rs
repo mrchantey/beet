@@ -42,7 +42,9 @@
 //! store its declaration designates `PackageTableStore`, and its users'
 //! records in the one it designates `UserTableStore`, each resolved relative
 //! to the entity asking (`DesignatedTablesQuery`), only ever within the
-//! runtime's own package.
+//! runtime's own package. A session (`SessionTableStore`) and my home
+//! (`HomeTableStore`) are found by ancestry, and `Records` reads a record
+//! through all of them.
 //!
 //! Use [`StorePlugin`] to register store types for world serialization.
 //! Concrete store types (like [`FsStore`], [`S3Store`]) are Components whose
@@ -107,6 +109,10 @@ pub use table_designation::*;
 mod user_table_store;
 #[cfg(feature = "json")]
 pub use user_table_store::*;
+#[cfg(feature = "json")]
+mod layer_table_store;
+#[cfg(feature = "json")]
+pub use layer_table_store::*;
 #[cfg(feature = "json")]
 mod records;
 #[cfg(feature = "json")]
@@ -268,9 +274,12 @@ impl Plugin for StorePlugin {
 		#[cfg(feature = "json")]
 		app.register_type::<DurableObjectStore>()
 			// the package's own tables and its users', each designated on
-			// its declaration
+			// its declaration, and a session's and my home's, found by
+			// ancestry
 			.register_type::<PackageTableStore>()
 			.register_type::<UserTableStore>()
+			.register_type::<SessionTableStore>()
+			.register_type::<HomeTableStore>()
 			// tables over the nearest blob store, following it as it churns
 			.register_type::<JsonTableStore>()
 			.add_observer(on_insert_json_tables)

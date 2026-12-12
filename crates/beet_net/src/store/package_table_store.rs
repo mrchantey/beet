@@ -72,7 +72,6 @@ impl PackageTableStore {
 }
 
 impl TableDesignation for PackageTableStore {
-	type Declared = ();
 	const RUNTIME_ONLY: bool = true;
 	const TABLES: &'static str = "the package tables";
 	const EXAMPLE: &'static str = "`<DynamoTableBlock label=\"events\" \

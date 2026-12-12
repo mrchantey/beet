@@ -26,8 +26,17 @@ use bevy::ecs::system::SystemParam;
 ///
 /// On an entry's root it watches its package: a change to the record it was
 /// read from relinks it and reloads every instance of what changed (see
-/// [`PackageWatchPlugin`]).
+/// [`PackageWatchPlugin`]). Beside it lands the [`UpstreamRecord`] the
+/// records of the tree beneath it follow ([`upstream`](Self::upstream)).
 #[derive(Debug, Clone, Component)]
+#[component(on_insert = hook_ext::component_hook(|linked: &LinkedPackage| {
+	let upstream = linked.upstream().ok();
+	move |entity: &mut EntityCommands| {
+		if let Some(upstream) = upstream {
+			entity.insert(upstream);
+		}
+	}
+}))]
 pub struct LinkedPackage {
 	loader: PackageLoader,
 	package: Arc<LoadedPackage>,
@@ -322,6 +331,24 @@ impl LinkedPackage {
 	/// index: its repo's did, its name and its variant, so one path in two
 	/// packages, or in two versions of one, is two entries.
 	pub fn key(&self) -> PackageKey { self.package.key() }
+
+	/// The package my space for this one follows, by did: a branch's
+	/// package record its branch, anything else the package's `latest`
+	/// release.
+	///
+	/// ## Errors
+	/// Errors when its did and name form no address.
+	pub fn upstream(&self) -> Result<UpstreamRecord> {
+		let did = self.package.record().uri.did();
+		let name = &self.package.package().name;
+		match self.package.variant() {
+			PackageVariant::Branch(branch) => format!("@{did}/{name}#{branch}"),
+			_ => format!("@{did}/{name}"),
+		}
+		.xmap(|address| PackageAddress::parse(&address))?
+		.xmap(UpstreamRecord::new)
+		.xok()
+	}
 
 	/// The package `document` is of and its path there: this package's
 	/// own, else, through a dependency's prefix, the file the name after it

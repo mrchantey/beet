@@ -140,6 +140,52 @@ impl ResolvedScene {
 		}
 	}
 
+	/// What a patch entering the instance at `key` of this scene makes of
+	/// it (design item 135): the document the instance shows where the
+	/// resolved scene holds an `Instance` there, the patch resolving with
+	/// that document once its step is stripped ([`ScenePatch::entering`]),
+	/// else its status, [shadowed](PatchStatus::Shadowed) where a patch
+	/// removed an entity `compiled`, the scene as compiled, holds, and
+	/// [orphaned](PatchStatus::Orphaned) where the scene lacks it or it
+	/// shows no document. An instance nested deeper strips a step at each
+	/// level, asked again of the document this answers.
+	///
+	/// ## Errors
+	/// Errors with the status of a patch that resolves with no document.
+	pub fn instance_at(
+		&self,
+		compiled: &SceneBody,
+		key: &EntityKey,
+	) -> Result<DocPath, PatchStatus> {
+		Self::instance_in(&self.body, compiled, key)
+	}
+
+	/// [`instance_at`](Self::instance_at) over `shown`, a scene resolved or
+	/// one no patch reached.
+	///
+	/// ## Errors
+	/// Errors as [`instance_at`](Self::instance_at) does.
+	pub fn instance_in(
+		shown: &SceneBody,
+		compiled: &SceneBody,
+		key: &EntityKey,
+	) -> Result<DocPath, PatchStatus> {
+		let orphaned = || PatchStatus::Orphaned(Orphan::Entity(key.clone()));
+		let Some(components) = shown.entities.get(key) else {
+			return match compiled.entities.contains_key(key) {
+				true => Err(PatchStatus::Shadowed),
+				false => Err(orphaned()),
+			};
+		};
+		components
+			.get(DefId::of::<Instance>().as_str())
+			.ok()
+			.and_then(|instance| instance.get("document"))
+			.and_then(|document| document.as_str().ok())
+			.and_then(|document| DocPath::parse(document).ok())
+			.ok_or_else(orphaned)
+	}
+
 	/// Where `patch` falls in its layer's order.
 	fn order_of(patch: &ScenePatch) -> (u8, usize) {
 		match patch.op() {

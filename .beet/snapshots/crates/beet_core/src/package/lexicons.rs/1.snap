@@ -1100,7 +1100,8 @@
         "org.beet.release",
         "org.beet.scene",
         "org.beet.entity",
-        "org.beet.patch"
+        "org.beet.patch",
+        "org.beet.upstream"
       ],
       "key": "any",
       "title": "Beet package",
@@ -1108,5 +1109,26 @@
     }
   },
   "id": "org.beet.space.package",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "key": "literal:self",
+      "record": {
+        "properties": {
+          "package": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "package"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.upstream",
   "lexicon": 1
 }

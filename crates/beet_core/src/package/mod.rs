@@ -41,6 +41,8 @@
 //!   [`Collections`] with each collection's [`Grants`], its seed and its
 //!   lexicon
 //! - [`Home`], an account's home package by name
+//! - [`UpstreamRecord`], the package my space for someone else's package
+//!   follows, which names that space
 //! - beet's own lexicons, [`LexiconSet::beet`], and [`SceneLink`], the
 //!   pointer a standard site document carries to its post's scene record
 //! - the names, [`PackageName`], [`BranchName`], [`RuntimeName`], [`PackageKey`] and
@@ -81,6 +83,8 @@ mod scenes;
 #[cfg(feature = "serde")]
 mod type_schemas;
 #[cfg(feature = "serde")]
+mod upstream;
+#[cfg(feature = "serde")]
 pub use branch::*;
 #[cfg(feature = "serde")]
 pub use collection::*;
@@ -107,3 +111,5 @@ pub use scene_meta::*;
 pub use scenes::*;
 #[cfg(feature = "serde")]
 pub use type_schemas::*;
+#[cfg(feature = "serde")]
+pub use upstream::*;

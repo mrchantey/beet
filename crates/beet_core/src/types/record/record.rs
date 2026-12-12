@@ -42,6 +42,17 @@ impl Record {
 	/// own: [`Value`]'s own def id.
 	pub fn inline_def() -> DefId { DefId::of::<Value>() }
 
+	/// Whether a patch of [`inline_def`](Self::inline_def) at `key` in
+	/// `body` is an inline record's row rather than a scene patch: a text
+	/// node holds its own value there and is patched as any other
+	/// component, while a record's home holds none, its record authored or
+	/// made by a binding as it builds.
+	pub fn is_row_at(body: &SceneBody, key: &EntityKey) -> bool {
+		!body.entities.get(key).is_some_and(|components| {
+			components.contains(Self::inline_def().as_str())
+		})
+	}
+
 	/// An inline record holding `value`, named once its scene places it.
 	pub fn inline(value: impl Into<Value>) -> Self {
 		Self {

@@ -93,6 +93,31 @@ impl SceneTarget {
 	}
 }
 
+impl SceneTarget {
+	/// The instances the scene built at `site` sits in, outermost first:
+	/// each scene's document and the key of the instance in it entering the
+	/// next, the last the instance `site` is, in the scene that authored it.
+	/// Empty for a scene a launch or a route activated, the entry, a layout
+	/// or a page. What a patch entering an instance is matched against: one
+	/// rooted at the `i`th document whose place starts with the keys from
+	/// the `i`th on reaches the scene built at `site`.
+	pub fn chain(world: &World, site: Entity) -> Vec<(FwdPath, EntityKey)> {
+		let mut chain = Vec::new();
+		let mut next = world
+			.get::<Activation>(site)
+			.and_then(|activation| activation.author)
+			.map(|author| (author, site));
+		while let Some((author, entity)) = next {
+			let Some(scene) = BuiltScene::of_site(world, author, entity) else {
+				break;
+			};
+			next = scene.author.map(|above| (above, author));
+			chain.insert(0, (scene.path, scene.key));
+		}
+		chain
+	}
+}
+
 /// What the scenes running now say of a place, the inverse of
 /// [`SceneTarget::place`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

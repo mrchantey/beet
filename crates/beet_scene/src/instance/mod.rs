@@ -5,6 +5,7 @@ mod named_record;
 mod prefab_cache;
 mod record_recovery;
 mod reload;
+mod scene_layers;
 mod scene_target;
 
 pub use inline_record::LayeredRecord;
@@ -22,4 +23,7 @@ pub(crate) use named_record::NamedRecords;
 pub use prefab_cache::InstancePrefab;
 pub use prefab_cache::PrefabCache;
 pub(crate) use record_recovery::RecordRecovery;
+pub use scene_layers::LayeredPatch;
+pub use scene_layers::LayeredScene;
+pub use scene_layers::SceneLayers;
 pub use scene_target::*;

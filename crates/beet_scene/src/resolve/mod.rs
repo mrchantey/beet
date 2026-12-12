@@ -33,7 +33,15 @@
 //! An author's patches live on their branch in the package's space
 //! ([`BranchPatches`]): a branch's package record names the scenes its
 //! sources compile to, and each document shows its scene with the branch's
-//! patches laid over it as it loads.
+//! patches laid over it as it loads. Every layer above it, my home, my
+//! space for the package and the session among them, is laid over each
+//! scene a runtime builds by [`SceneLayers`], in place.
+//!
+//! A patch whose place enters an instance,
+//! `main.bsx#0/Instance.0>0/org.beet.ui#theme`, resolves with the document
+//! that instance shows ([`ScenePatch::entering`]), once the scene it is
+//! rooted in has resolved and still holds the instance
+//! ([`ResolvedScene::instance_at`]).
 //!
 //! A scene's resources are changed as its entities are, the target naming a
 //! component with no place, ie `main.bsx#org.beet.ui#theme` (design item

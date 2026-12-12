@@ -70,8 +70,12 @@ pub struct Activation {
 /// page live keeps it.
 #[derive(Debug, Component)]
 pub struct TransientScene {
+	/// The package the document is of, its [`LinkedPackage::key`].
+	pub package: PackageKey,
 	/// The document's path in its package.
 	pub path: FwdPath,
+	/// The cid of the scene body its package shows.
+	pub cid: Cid,
 	/// The document's entities by key.
 	pub keys: TemplateEntityMap,
 }
@@ -339,7 +343,9 @@ impl Activation {
 	) -> Result {
 		let keys = Self::build_scoped(world, root, root, prefab, true)?;
 		world.entity_mut(root).insert(TransientScene {
+			package: prefab.package().clone(),
 			path: prefab.path().clone(),
+			cid: prefab.cid().clone(),
 			keys,
 		});
 		OK

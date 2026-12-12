@@ -99,8 +99,7 @@ impl PatchRecord {
 	/// ## Errors
 	/// Errors when `target` is no scoped address.
 	pub fn parse(target: &str, op: PatchOp) -> Result<Self> {
-		Self::new(SceneAddress::parse(target, AddressRoot::Scene)?, op)
-			.xok()
+		Self::new(SceneAddress::parse(target, AddressRoot::Scene)?, op).xok()
 	}
 
 	/// This patch made against the scene record `scene`.
@@ -325,12 +324,7 @@ impl PatchWire {
 
 impl From<PatchRecord> for PatchWire {
 	fn from(patch: PatchRecord) -> Self {
-		Self::of(
-			&patch.target,
-			&patch.made_against,
-			&patch.branch,
-			&patch.op,
-		)
+		Self::of(&patch.target, &patch.made_against, &patch.branch, &patch.op)
 	}
 }
 

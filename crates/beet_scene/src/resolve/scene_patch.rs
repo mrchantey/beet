@@ -178,6 +178,45 @@ impl From<ScenePatch> for PatchRecord {
 	}
 }
 
+impl ScenePatch {
+	/// The patch `record` makes inside the document an instance shows, its
+	/// first `steps` steps stripped and rescoped to `document`, the
+	/// document the last of them enters: what resolve lays over that
+	/// document for the one instance its place reaches, ie
+	/// `routes/index.md#0/Instance.0>0/org.beet.ui#theme` entering
+	/// `Card.bsx` as `Card.bsx#0/org.beet.ui#theme`.
+	///
+	/// ## Errors
+	/// Errors when its place enters no further than `steps`, and as
+	/// [`new`](Self::new) refuses what is left.
+	pub fn entering(
+		record: &PatchRecord,
+		steps: usize,
+		document: DocPath,
+	) -> Result<Self> {
+		let target = record.target();
+		let place = target.place();
+		if place.len() <= steps {
+			bevybail!(
+				"the patch at `{target}` enters no instance {steps} steps down"
+			);
+		}
+		Self::new(
+			target
+				.clone()
+				.with_place(place[steps..].iter().cloned())
+				.with_scene(document),
+			record.op().clone(),
+		)
+	}
+
+	/// How many instances the place of `target` enters: a step past its
+	/// first is one entered.
+	pub fn steps_entered(target: &SceneAddress) -> usize {
+		target.place().len().saturating_sub(1)
+	}
+}
+
 impl TryFrom<PatchRecord> for ScenePatch {
 	type Error = BevyError;
 
@@ -217,13 +256,10 @@ mod test {
 			components: default(),
 		})
 		.xpect_contains("no device mints");
-		ScenePatch::parse(
-			"main.bsx#0/ul.0/+3lf2a7kq3xc2a",
-			PatchOp::Insert {
-				after: None,
-				components: default(),
-			},
-		)
+		ScenePatch::parse("main.bsx#0/ul.0/+3lf2a7kq3xc2a", PatchOp::Insert {
+			after: None,
+			components: default(),
+		})
 		.unwrap();
 	}
 

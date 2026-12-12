@@ -89,7 +89,8 @@ impl Plugin for ScenePlugin {
 /// ([`PackageWatchPlugin`]), a scene a [`SceneDocument`] edits written where
 /// its package is read from, each inline record kept by its place
 /// ([`LayeredRecord`]), and each named record and collection list kept by
-/// collection and key ([`CollectionRows`]).
+/// collection and key ([`CollectionRows`]), and every layer above what a
+/// package shows laid over each scene built ([`SceneLayers`]).
 #[derive(Default)]
 pub struct SceneStorePlugin;
 
@@ -104,6 +105,7 @@ impl Plugin for SceneStorePlugin {
 			.init_resource::<RecordOrphans>()
 			.init_resource::<RecordWrites>()
 			.init_resource::<RecordFailures>()
+			.init_resource::<SceneLayers>()
 			.register_type::<CollectionRows>()
 			.add_observer(CollectionRows::create)
 			.add_observer(CollectionRows::delete)
@@ -115,6 +117,7 @@ impl Plugin for SceneStorePlugin {
 					LayeredRecord::place_added,
 					crate::instance::NamedRecords::place_added,
 					CollectionRows::list_added,
+					SceneLayers::lay,
 				),
 			)
 			.add_systems(

@@ -26,7 +26,7 @@ pub(super) const PAGE_PATH: FwdPath = fwd_path!("page.bsx");
 /// A world with the widget set, the charcell renderer, the material rules
 /// and the package machinery, so a test renders the editor as the terminal
 /// paints it over a compiled package.
-fn editor_world() -> World {
+pub(crate) fn editor_world() -> World {
 	(
 		CorePlugin,
 		TemplatePlugin,
@@ -84,11 +84,25 @@ pub(super) async fn editor_over_files(
 
 /// The entry `main.bsx` of `files` compiled and built in `world`, the editor
 /// opened on the page: `(world, host)`.
-async fn editor_of(
+async fn editor_of(world: World, files: &[(&str, &str)]) -> (World, Entity) {
+	let mut world = world;
+	world.add_observer(open_as_its_route);
+	let (mut world, _) = entry_of(world, files).await;
+	let editor = editor_root(&mut world);
+	world
+		.entity_mut(editor)
+		.insert(SceneTarget::document(PAGE_PATH));
+	settle(&mut world).await;
+	let host = world.get::<RecordRef>(editor).unwrap().record();
+	(world, host)
+}
+
+/// The entry `main.bsx` of `files` compiled and built onto a root in
+/// `world`, then settled: `(world, root)`.
+pub(crate) async fn entry_of(
 	mut world: World,
 	files: &[(&str, &str)],
 ) -> (World, Entity) {
-	world.add_observer(open_as_its_route);
 	let store = BlobStore::temp();
 	for (path, text) in files.iter().copied() {
 		store
@@ -112,13 +126,7 @@ async fn editor_of(
 		.await
 		.unwrap();
 	settle(&mut world).await;
-	let editor = editor_root(&mut world);
-	world
-		.entity_mut(editor)
-		.insert(SceneTarget::document(PAGE_PATH));
-	settle(&mut world).await;
-	let host = world.get::<RecordRef>(editor).unwrap().record();
-	(world, host)
+	(world, root)
 }
 
 /// Open the editor on `document`, then settle.
@@ -131,7 +139,7 @@ pub(super) async fn open(world: &mut World, document: &str) {
 }
 
 /// Run frames and tasks until the editor settles.
-pub(super) async fn settle(world: &mut World) {
+pub(crate) async fn settle(world: &mut World) {
 	for _ in 0..3 {
 		AsyncRunner::settle_async_tasks(world).await;
 		settle_world(world);

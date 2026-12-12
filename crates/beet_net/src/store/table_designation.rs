@@ -10,9 +10,6 @@ use bevy::ecs::system::SystemParam;
 /// found per package ([`DesignatedTablesQuery`]), never as the nearest store
 /// above a consumer, so no other table consumer finds it by accident.
 pub trait TableDesignation: Component {
-	/// Which designations are the package's own, beside any that only
-	/// scope a subtree.
-	type Declared: 'static + QueryFilter;
 	/// Whether only the runtime's own package reaches them, a package loaded
 	/// beside it (a command rendering another entry, a hosted package)
 	/// finding none and its own designation inert.
@@ -30,12 +27,7 @@ pub trait TableDesignation: Component {
 #[derive(SystemParam)]
 pub struct DesignatedTablesQuery<'w, 's, M: TableDesignation> {
 	package: OwnPackageQuery<'w, 's>,
-	designations: Query<
-		'w,
-		's,
-		(Entity, Option<&'static TableStore>),
-		(With<M>, <M as TableDesignation>::Declared),
-	>,
+	designations: Query<'w, 's, (Entity, Option<&'static TableStore>), With<M>>,
 	unregistered: UnregisteredQuery<'w, 's>,
 	actions: AncestorQuery<'w, 's, (), With<PartitionActions>>,
 }

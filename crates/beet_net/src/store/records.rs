@@ -1,26 +1,38 @@
-//! [`Records`]: the one way a record is read and written.
+//! [`Records`]: the one way a record is read and written, through the
+//! layers it may live in.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 
-/// The one way a record is read and written: the layers an entity's records
-/// live in, resolved for it ([`Records::of`], [`RecordsQuery`]), taking a
-/// [`RecordId`] and completing every read from the default its declaration
-/// gives.
+/// The one way a record is read and written: the [`Layer`]s an entity's
+/// records live in, resolved for it ([`Records::of`], [`RecordsQuery`]),
+/// taking a [`RecordId`] and completing every read from the default its
+/// declaration gives (design item 135).
 ///
-/// One layer per [`Owner`], each a table store its package designates on the
-/// store's own declaration: its users' records in the [`UserTableStore`],
-/// the nearest designation above a subtree overriding the package's, and a
-/// `package` collection's in the [`PackageTableStore`]. Neither is opted
-/// into, so a package designating neither keeps every record in memory, and
-/// one designating either keeps its users' in memory where none is theirs,
-/// while a package record with no tables to live in is refused by name, as
-/// shared state kept by one process would be lost to every other.
+/// Five layers, later ones winning: the release, whose scenes give each
+/// record its default; the package's records, one shared copy kept in the
+/// [`PackageTableStore`] its package designates; my home
+/// ([`HomeTableStore`]), records applying in every package, read by resolve
+/// for the component types they lay over; my space for the package, kept on
+/// this device in the [`UserTableStore`] its package designates; and the
+/// session ([`SessionTableStore`]), nearest the entity asking.
+///
+/// A write lands in one layer, by whose the record is ([`Owner`]): the
+/// package's in its tables, mine in my space, or in the session where one
+/// scopes the entity asking, so it lives and dies with the session. The
+/// first write to my space creates it, writing beside it the
+/// [`UpstreamRecord`] naming the package it follows, so a visit that writes
+/// nothing creates nothing. Neither table store is opted into: a package
+/// designating neither keeps every record in memory, and one designating
+/// either keeps its users' in memory where none is theirs, while a package
+/// record with no tables to live in is refused by name, as shared state
+/// kept by one process would be lost to every other.
 ///
 /// A table is a collection's name and a row's key its record key, so a
 /// record table's checks hold, and an inline record is a [`PatchRecord`]
 /// keyed by the digest of its scoped address, its body `{ target, set }`:
-/// what the user set over the default its scene declares.
+/// what the user set over the default its scene declares. A layer's other
+/// patches are what resolve lays over a scene ([`patches`](Self::patches)).
 ///
 /// A read answers a value or a [`RecordFailure`], never folding one into the
 /// other: `None` is a layer that answered it holds nothing, and a layer that
@@ -44,12 +56,64 @@ use bevy::ecs::system::SystemParam;
 /// ```
 #[derive(Debug, Clone)]
 pub struct Records {
-	/// The user's records.
-	user: Layer,
 	/// The package's records.
-	package: Layer,
+	package: LayerStore,
+	/// My records and patches, my space for the package on this device.
+	user: LayerStore,
+	/// The session scoping the entity asking, which my writes land in.
+	session: Option<TableStore>,
+	/// My home on this device.
+	home: Option<TableStore>,
+	/// The package my space follows, written with its first record.
+	upstream: Option<UpstreamRecord>,
 	/// Each named collection's owner and seed, as its declaration says.
 	collections: HashMap<Nsid, Declared>,
+}
+
+/// One of the five layers a runtime reads through, in the order they lay
+/// over each other, later winning (design item 135).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Layer {
+	/// The release: its scenes and the defaults they declare.
+	Release,
+	/// The package's records, one shared copy.
+	Package,
+	/// My home, records applying in every package.
+	Home,
+	/// My space for the package, my patches and records.
+	Mine,
+	/// The session, gone when it ends.
+	Session,
+}
+
+/// Where a record stands across the layers (design item 135): what a lister
+/// shows beside it, and what discarding it would restore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordState {
+	/// No layer holds it: its default alone, for a named record nothing.
+	Absent,
+	/// Only the layers below mine hold it, the release's default or the
+	/// package's seed, so it reads as its author shipped it.
+	Upstream,
+	/// Only my layers hold it, nothing below.
+	Local,
+	/// My layers hold it over what a layer below holds, and it differs.
+	Changed,
+}
+
+/// One patch a layer holds: which layer, the row's key and version, and the
+/// record.
+#[derive(Debug, Clone, PartialEq, Get)]
+pub struct LayerPatch {
+	/// The layer holding it.
+	#[get(copy)]
+	layer: Layer,
+	/// Its record key, the digest of its target.
+	rkey: Rkey,
+	/// The version read, its row's content id.
+	cid: Cid,
+	/// The record.
+	patch: PatchRecord,
 }
 
 /// What [`Records`] knows of one declared collection.
@@ -99,7 +163,7 @@ impl Seed {
 
 /// Where one [`Owner`]'s records live.
 #[derive(Debug, Clone)]
-enum Layer {
+enum LayerStore {
 	/// In this table store.
 	Store(TableStore),
 	/// On their entities alone, nothing designating a store for them.
@@ -109,8 +173,8 @@ enum Layer {
 }
 
 impl Records {
-	/// The records `subject` reads and writes, `None` where its package
-	/// designates no table store for any.
+	/// The records `subject` reads and writes, `None` where nothing
+	/// designates a table store for any of its layers.
 	pub async fn of(subject: &AsyncEntity) -> Result<Option<Self>> {
 		subject
 			.with_state::<RecordsQuery, _>(|entity, query| query.of(entity))
@@ -120,15 +184,45 @@ impl Records {
 	/// Records whose users' are kept in `store`, the package's refused.
 	pub fn user(store: TableStore) -> Self {
 		Self {
-			user: Layer::Store(store),
-			package: Layer::Refused("no package tables are given".into()),
+			user: LayerStore::Store(store),
+			package: LayerStore::Refused("no package tables are given".into()),
+			session: None,
+			home: None,
+			upstream: None,
 			collections: default(),
 		}
 	}
 
 	/// These records with the package's kept in `store`.
 	pub fn with_package(mut self, store: TableStore) -> Self {
-		self.package = Layer::Store(store);
+		self.package = LayerStore::Store(store);
+		self
+	}
+
+	/// These records under a session kept in `store`, which every write of
+	/// the user's lands in.
+	pub fn with_session(mut self, store: TableStore) -> Self {
+		self.session = Some(store);
+		self
+	}
+
+	/// These records with no session over my space, so a write lands there,
+	/// ie discarding a patch an author adopted from it.
+	pub fn without_session(mut self) -> Self {
+		self.session = None;
+		self
+	}
+
+	/// These records reading my home from `store`.
+	pub fn with_home(mut self, store: TableStore) -> Self {
+		self.home = Some(store);
+		self
+	}
+
+	/// These records creating my space as following `upstream` on its
+	/// first write.
+	pub fn with_upstream(mut self, upstream: UpstreamRecord) -> Self {
+		self.upstream = Some(upstream);
 		self
 	}
 
@@ -183,12 +277,22 @@ impl Records {
 		}
 	}
 
-	/// Whether `other` keeps the user's records in this very store.
+	/// Whether `other` writes the user's records into this very store.
 	pub fn same_user(&self, other: &Self) -> bool {
-		matches!(
-			(&self.user, &other.user),
-			(Layer::Store(a), Layer::Store(b)) if a.same(b)
-		)
+		match (self.user_writes(), other.user_writes()) {
+			(Some(a), Some(b)) => a.same(b),
+			_ => false,
+		}
+	}
+
+	/// The store a write of the user's lands in: the session where one
+	/// scopes these records, else my space.
+	fn user_writes(&self) -> Option<&TableStore> {
+		match (&self.session, &self.user) {
+			(Some(session), _) => Some(session),
+			(None, LayerStore::Store(store)) => Some(store),
+			_ => None,
+		}
 	}
 
 	/// Who owns `id`: an inline record is its user's, a named one what its
@@ -210,34 +314,130 @@ impl Records {
 	}
 
 	/// Whether `id` lives on its entity alone, nothing designating a store
-	/// for its owner's records.
+	/// for its owner's records and no session scoping it.
 	pub fn in_memory(&self, id: &RecordId) -> bool {
-		self.owner(id)
-			.is_ok_and(|owner| matches!(self.layer(owner), Layer::Memory))
+		self.owner(id).is_ok_and(|owner| {
+			matches!(self.store_of(owner), LayerStore::Memory)
+				&& !(owner == Owner::User && self.session.is_some())
+		})
 	}
 
-	/// The value stored for `id`, `None` where its layer answered it holds
+	/// The layer a write of `id` lands in.
+	///
+	/// ## Errors
+	/// Errors when nothing declares its collection.
+	pub fn layer(&self, id: &RecordId) -> Result<Layer> {
+		match (self.owner(id)?, &self.session) {
+			(Owner::Package, _) => Layer::Package,
+			(Owner::User, Some(_)) => Layer::Session,
+			(Owner::User, None) => Layer::Mine,
+		}
+		.xok()
+	}
+
+	/// The value stored for `id`, `None` where its layers answered they hold
 	/// nothing: for an inline record what was set over its default, for a
-	/// named one the record itself, neither completed nor validated.
+	/// named one the record itself, neither completed nor validated. A
+	/// user's record reads my space, then the session over it.
 	pub async fn stored(
 		&self,
 		id: &RecordId,
 	) -> Result<Option<Value>, RecordFailure> {
-		let (table, _) = Self::table_key(id);
-		let Some(row) = self.row(id).await? else {
-			return self
-				.reading_seed(&table)
-				.await
-				.map_err(|err| {
-					self.failure(id, RecordFailureKind::Unreachable, err)
-				})?
-				.and_then(|seed| {
-					seed.records
-						.iter()
-						.find(|(seeded, _)| *seeded == Self::table_key(id).1)
-						.map(|(_, record)| record.clone())
-				})
-				.xok();
+		let mut value = self.stored_below(id).await?;
+		if let Some(session) = self.session_of(id)?
+			&& let Some(over) = self.read_row(session, id).await?
+		{
+			match &mut value {
+				Some(value) => value.merge(over),
+				None => value = Some(over),
+			}
+		}
+		value.xok()
+	}
+
+	/// What the owner's own layer stores for `id`, its seed read through
+	/// where it is still unseeded.
+	async fn stored_below(
+		&self,
+		id: &RecordId,
+	) -> Result<Option<Value>, RecordFailure> {
+		let store = match self.store_of(self.resolved_owner(id)?) {
+			LayerStore::Store(store) => store,
+			// held in a session alone
+			LayerStore::Memory if self.session_of(id)?.is_some() => {
+				return Ok(None);
+			}
+			_ => self.store(id)?,
+		};
+		if let Some(value) = self.read_row(store, id).await? {
+			return value.xsome().xok();
+		}
+		let (table, key) = Self::table_key(id);
+		self.reading_seed(store, &table)
+			.await
+			.map_err(|err| {
+				self.failure(id, RecordFailureKind::Unreachable, err)
+			})?
+			.and_then(|seed| {
+				seed.records
+					.iter()
+					.find(|(seeded, _)| *seeded == key)
+					.map(|(_, record)| record.clone())
+			})
+			.xok()
+	}
+
+	/// The session `id` is read from and written to, a user's record alone.
+	fn session_of(
+		&self,
+		id: &RecordId,
+	) -> Result<Option<&TableStore>, RecordFailure> {
+		match self.resolved_owner(id)? {
+			Owner::User => self.session.as_ref(),
+			Owner::Package => None,
+		}
+		.xok()
+	}
+
+	/// Who owns `id`, failing it `unresolved` where nothing declares its
+	/// collection.
+	fn resolved_owner(&self, id: &RecordId) -> Result<Owner, RecordFailure> {
+		self.owner(id).map_err(|err| {
+			RecordFailure::new(
+				id.clone(),
+				Owner::default(),
+				RecordFailureKind::Unresolved,
+				err,
+			)
+		})
+	}
+
+	/// The row `store` holds for `id` as written, its wire form.
+	async fn raw_row(
+		&self,
+		store: &TableStore,
+		id: &RecordId,
+	) -> Result<Option<Value>, RecordFailure> {
+		let (table, key) = Self::table_key(id);
+		store
+			.get(table.as_str(), key)
+			.await
+			.map_err(|err| {
+				self.failure(id, RecordFailureKind::Unreachable, err)
+			})?
+			.map(|row| row.into_row().into_json_form())
+			.xok()
+	}
+
+	/// The value `store` holds as the row of `id`, neither completed nor
+	/// validated.
+	async fn read_row(
+		&self,
+		store: &TableStore,
+		id: &RecordId,
+	) -> Result<Option<Value>, RecordFailure> {
+		let Some(row) = self.raw_row(store, id).await? else {
+			return Ok(None);
 		};
 		Self::decode(id, row)
 			.map_err(|err| {
@@ -253,31 +453,25 @@ impl Records {
 		&self,
 		id: &RecordId,
 	) -> Result<Option<Value>, RecordFailure> {
-		let (table, key) = Self::table_key(id);
-		self.store(id)?
-			.get(table.as_str(), key)
-			.await
-			.map_err(|err| {
-				self.failure(id, RecordFailureKind::Unreachable, err)
-			})?
-			.map(|row| row.into_row().into_json_form())
-			.xok()
+		self.raw_row(self.store(id)?, id).await
 	}
 
 	/// The value a row of `id` holds, its `$type` dropped.
 	fn decode(id: &RecordId, row: Value) -> Result<Value> {
 		let value = AtprotoValue::from_wire(row)?.decode();
 		match id.target() {
-			Some(_) => Self::inline_set(PatchRecord::read(&key, value)?)?,
-			None => {
-				let mut value = value;
-				if let Value::Map(map) = &mut value {
-					map.remove("$type");
-				}
-				value
-			}
+			Some(_) => Self::inline_set(PatchRecord::read(&Self::table_key(id).1, value)?)?,
+			None => Self::without_type(value),
 		}
 		.xok()
+	}
+
+	/// `value` less its `$type`.
+	fn without_type(mut value: Value) -> Value {
+		if let Value::Map(map) = &mut value {
+			map.remove("$type");
+		}
+		value
 	}
 
 	/// The record `id`, `default` completed by what is stored over it, so a
@@ -368,6 +562,57 @@ impl Records {
 		)
 	}
 
+	/// Where `id` stands across the layers ([`RecordState`]): an inline
+	/// record's default is the release's, a named record's upstream its
+	/// seed, and mine what my space or the session holds.
+	pub async fn state(&self, id: &RecordId) -> Result<RecordState> {
+		let (_, key) = Self::table_key(id);
+		let upstream = match id {
+			RecordId::Inline { .. } => Some(Value::Null),
+			RecordId::Named { collection, .. } => self
+				.collections
+				.get(collection)
+				.and_then(|declared| declared.seed.as_ref())
+				.and_then(|seed| {
+					seed.records.iter().find(|(seeded, _)| *seeded == key)
+				})
+				.map(|(_, record)| record.clone()),
+		};
+		let mut local = None;
+		for store in self.local_stores(id)? {
+			if let Some(value) = self.read_row(store, id).await? {
+				local = Some(value);
+			}
+		}
+		match (upstream, local) {
+			(None, None) => RecordState::Absent,
+			(Some(_), None) => RecordState::Upstream,
+			(None, Some(_)) => RecordState::Local,
+			// a seed record copied by the first write and left alone
+			(Some(upstream), Some(local)) if upstream == local => {
+				RecordState::Upstream
+			}
+			(Some(_), Some(_)) => RecordState::Changed,
+		}
+		.xok()
+	}
+
+	/// The stores of my own layers `id` may be held in, my space then the
+	/// session.
+	fn local_stores(&self, id: &RecordId) -> Result<Vec<&TableStore>> {
+		let mut stores = Vec::new();
+		match self.owner(id)? {
+			Owner::Package => {}
+			Owner::User => {
+				if let LayerStore::Store(store) = &self.user {
+					stores.push(store);
+				}
+				stores.extend(self.session.as_ref());
+			}
+		}
+		stores.xok()
+	}
+
 	/// Write `value` as the record `id`, for an inline record what the user
 	/// set over its default, a named one whose fields are given refused
 	/// `invalid` before the store sees it where they refuse it. A key the
@@ -382,55 +627,110 @@ impl Records {
 		self.apply(vec![LayerWrite::Put(id.clone(), value)]).await
 	}
 
-	/// Remove the record `id`, its reads answering the default again.
+	/// Remove the record `id` from the layer its writes land in, its reads
+	/// answering what the layers below hold again. Nothing is left behind
+	/// to say it was removed, so a record only a layer below holds, a
+	/// release's default, a seed's record copied into my space before a
+	/// session, cannot be removed from above it.
+	///
+	/// ## Errors
+	/// Errors when only a layer below the one written holds `id`, and as
+	/// [`apply`](Self::apply) does.
 	pub async fn remove(&self, id: &RecordId) -> Result {
+		let layer = self.layer(id)?;
+		// held where the write lands, a seed read through there included
+		let held = match layer {
+			Layer::Session => {
+				self.read_row(self.write_store(id)?, id).await?.is_some()
+			}
+			_ => self.stored_below(id).await?.is_some(),
+		};
+		if !held {
+			if self.stored(id).await?.is_some() {
+				bevybail!(
+					"the record `{id}` is held only below the {layer:?} layer \
+					 written, which nothing written there removes"
+				);
+			}
+			return OK;
+		}
 		self.apply(vec![LayerWrite::Remove(id.clone())]).await
 	}
 
-	/// Every record of `collection` by key, each read as [`get`](Self::get)
-	/// reads it, over its fields' defaults where they are given, so one row
-	/// that fails is that row's failure and never the list's.
+	/// Write a session's value of `id` to its owner's layer and drop it from
+	/// the session: an explicit save, the one way a session value stays.
+	///
+	/// ## Errors
+	/// Errors when no session scopes these records, and as
+	/// [`apply`](Self::apply) does.
+	pub async fn save(&self, id: &RecordId) -> Result {
+		let Some(session) = self.session_of(id)? else {
+			bevybail!("the record `{id}` is in no session to save from");
+		};
+		let Some(value) = self.read_row(session, id).await? else {
+			return OK;
+		};
+		let below = Self {
+			session: None,
+			..self.clone()
+		};
+		let mut saved = below.stored(id).await?.unwrap_or(Value::Null);
+		saved.merge(value);
+		below.put(id, saved).await?;
+		session
+			.apply(vec![Self::table_write(LayerWrite::Remove(id.clone()))?])
+			.await
+	}
+
+	/// Every record of `collection` by key, the session's over my space's,
+	/// each read as [`get`](Self::get) reads it, over its fields' defaults
+	/// where they are given, so one row that fails is that row's failure and
+	/// never the list's.
 	pub async fn list(
 		&self,
 		collection: &Nsid,
 	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
 		let all = RecordId::named(collection.clone(), Rkey::SELF);
-		let unreachable =
-			|err| self.failure(&all, RecordFailureKind::Unreachable, err);
-		let store = self.store(&all)?;
-		let mut rows = Vec::new();
-		let mut scan = Scan::default();
-		loop {
-			let page = store
-				.scan(collection.as_str(), scan.clone())
-				.await
-				.map_err(unreachable)?;
-			for row in page.rows {
-				let (key, _, row) = row.into_parts();
-				let key = Rkey::parse(key.as_str()).map_err(|err| {
-					self.failure(&all, RecordFailureKind::Unreadable, err)
-				})?;
-				let id = RecordId::named(collection.clone(), key.clone());
-				let value =
-					Self::decode(&id, row.into_json_form()).map_err(|err| {
-						self.failure(&id, RecordFailureKind::Unreadable, err)
-					});
-				rows.push((key, value));
+		let mut rows = match self.store_of(self.resolved_owner(&all)?) {
+			LayerStore::Memory if self.session.is_some() => Vec::new(),
+			_ => {
+				let store = self.store(&all)?;
+				let mut rows = self.scan(store, collection).await?;
+				if rows.is_empty()
+					&& let Some(seed) =
+						self.reading_seed(store, collection).await.map_err(
+							|err| {
+								self.failure(
+									&all,
+									RecordFailureKind::Unreachable,
+									err,
+								)
+							},
+						)? {
+					rows = seed
+						.records
+						.iter()
+						.map(|(key, record)| (key.clone(), Ok(record.clone())))
+						.collect();
+				}
+				rows
 			}
-			match page.cursor {
-				Some(cursor) => scan.cursor = Some(cursor),
-				None => break,
+		};
+		if let Some(session) = self.session_of(&all)? {
+			for (key, over) in self.scan(session, collection).await? {
+				match rows.iter_mut().find(|(held, _)| *held == key) {
+					Some((_, held)) => match over {
+						Ok(over) => {
+							if let Ok(value) = held {
+								value.merge(over);
+							}
+						}
+						Err(failure) => *held = Err(failure),
+					},
+					None => rows.push((key, over)),
+				}
 			}
-		}
-		if rows.is_empty()
-			&& let Some(seed) =
-				self.reading_seed(collection).await.map_err(unreachable)?
-		{
-			rows = seed
-				.records
-				.iter()
-				.map(|(key, record)| (key.clone(), Ok(record.clone())))
-				.collect();
+			rows.sort_by(|(a, _), (b, _)| a.cmp(b));
 		}
 		let default = self
 			.fields(&all)
@@ -450,9 +750,137 @@ impl Records {
 		listed.xok()
 	}
 
-	/// The seed of `collection` where its layer still reads it through:
+	/// Every record `store` holds of `collection` by key, a row that does
+	/// not decode that row's failure.
+	async fn scan(
+		&self,
+		store: &TableStore,
+		collection: &Nsid,
+	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
+		let all = RecordId::named(collection.clone(), Rkey::SELF);
+		let unreachable =
+			|err| self.failure(&all, RecordFailureKind::Unreachable, err);
+		let mut records = Vec::new();
+		let mut scan = Scan::default();
+		loop {
+			let page = store
+				.scan(collection.as_str(), scan.clone())
+				.await
+				.map_err(unreachable)?;
+			for row in page.rows {
+				let (key, _, row) = row.into_parts();
+				let key = Rkey::parse(key.as_str()).map_err(|err| {
+					self.failure(&all, RecordFailureKind::Unreadable, err)
+				})?;
+				let id = RecordId::named(collection.clone(), key.clone());
+				let value =
+					Self::decode(&id, row.into_json_form()).map_err(|err| {
+						self.failure(&id, RecordFailureKind::Unreadable, err)
+					});
+				records.push((key, value));
+			}
+			match page.cursor {
+				Some(cursor) => scan.cursor = Some(cursor),
+				None => return records.xok(),
+			}
+		}
+	}
+
+	/// Every patch the layers above the release hold, in layer order: the
+	/// package's tables, my space and the session, each in key order. An
+	/// author's patch, held on a branch, is the package's space's and never
+	/// read here.
+	///
+	/// ## Errors
+	/// Errors when a layer cannot be listed or a row is no patch.
+	pub async fn patches(&self) -> Result<Vec<LayerPatch>> {
+		let mut patches = Vec::new();
+		let layers = [
+			(Layer::Package, self.package_store()),
+			(Layer::Mine, self.user_store()),
+			(Layer::Session, self.session.as_ref()),
+		];
+		for (layer, store) in layers {
+			let Some(store) = store else {
+				continue;
+			};
+			let mut scan = Scan::default();
+			loop {
+				let page = store
+					.scan(PatchRecord::COLLECTION.as_str(), scan.clone())
+					.await?;
+				for row in page.rows {
+					let (key, cid, row) = row.into_parts();
+					let rkey = Rkey::parse(key.as_str())?;
+					let value =
+						AtprotoValue::from_wire(row.into_json_form())?.decode();
+					let patch = PatchRecord::read(&rkey, value)?;
+					if patch.branch().is_none() {
+						patches.push(LayerPatch {
+							layer,
+							rkey,
+							cid,
+							patch,
+						});
+					}
+				}
+				match page.cursor {
+					Some(cursor) => scan.cursor = Some(cursor),
+					None => break,
+				}
+			}
+		}
+		patches.xok()
+	}
+
+	/// The record my home holds of `collection` at `self`, which lays over
+	/// every component of the type whose collection it is, `None` where no
+	/// home is read or it holds none.
+	pub async fn home(&self, collection: &Nsid) -> Result<Option<Value>> {
+		let Some(home) = &self.home else {
+			return Ok(None);
+		};
+		self.read_row(home, &RecordId::named(collection.clone(), Rkey::SELF))
+			.await?
+			.xok()
+	}
+
+	/// The store of each layer read, beside its layer, release aside.
+	pub fn stores(&self) -> Vec<(Layer, &TableStore)> {
+		[
+			(Layer::Package, self.package_store()),
+			(Layer::Home, self.home.as_ref()),
+			(Layer::Mine, self.user_store()),
+			(Layer::Session, self.session.as_ref()),
+		]
+		.into_iter()
+		.filter_map(|(layer, store)| store.map(|store| (layer, store)))
+		.collect()
+	}
+
+	/// The package's tables, where it has any.
+	fn package_store(&self) -> Option<&TableStore> {
+		match &self.package {
+			LayerStore::Store(store) => Some(store),
+			_ => None,
+		}
+	}
+
+	/// My space's tables, where they are kept.
+	fn user_store(&self) -> Option<&TableStore> {
+		match &self.user {
+			LayerStore::Store(store) => Some(store),
+			_ => None,
+		}
+	}
+
+	/// The seed of `collection` where `store` still reads it through:
 	/// declared, the layer holding no record of the collection and no mark.
-	async fn reading_seed(&self, collection: &Nsid) -> Result<Option<&Seed>> {
+	async fn reading_seed(
+		&self,
+		store: &TableStore,
+		collection: &Nsid,
+	) -> Result<Option<&Seed>> {
 		let Some(seed) = self
 			.collections
 			.get(collection)
@@ -460,8 +888,6 @@ impl Records {
 		else {
 			return Ok(None);
 		};
-		let store =
-			self.store(&RecordId::named(collection.clone(), Rkey::SELF))?;
 		match Self::is_seeded(store, collection).await? {
 			true => Ok(None),
 			false => Ok(Some(seed)),
@@ -501,15 +927,15 @@ impl Records {
 		Rkey::parse(collection.as_str())
 	}
 
-	/// Every inline record stored in the user's layer, by its name.
+	/// Every inline record stored in my space, by its name.
 	pub async fn list_inline(&self) -> Result<Vec<RecordId>> {
 		let store = match &self.user {
-			Layer::Store(store) => store,
-			Layer::Memory => bevybail!(
+			LayerStore::Store(store) => store,
+			LayerStore::Memory => bevybail!(
 				"no inline record is stored: nothing designates a \
 				 `UserTableStore`"
 			),
-			Layer::Refused(reason) => {
+			LayerStore::Refused(reason) => {
 				bevybail!("no inline record has a store to live in: {reason}")
 			}
 		};
@@ -528,7 +954,10 @@ impl Records {
 					.ok_or_else(|| {
 						bevyhow!("an `org.beet.patch` row names no target")
 					})?;
-				ids.push(RecordId::parse(&target)?);
+				// a patch on a scene is no record
+				if let Ok(id) = RecordId::parse(&target) {
+					ids.push(id);
+				}
 			}
 			match page.cursor {
 				Some(cursor) => scan.cursor = Some(cursor),
@@ -538,36 +967,191 @@ impl Records {
 	}
 
 	/// Apply every write or none, all in one layer: writes spanning two are
-	/// refused, since no store applies across another.
+	/// refused, since no store applies across another. The first write to
+	/// my space writes the [`UpstreamRecord`] it follows beside it.
 	pub async fn apply(&self, writes: Vec<LayerWrite>) -> Result {
-		let Some(first) = writes.first().map(|write| write.id().clone()) else {
+		let Some(first) = writes.first() else {
 			return OK;
 		};
-		let owner = self.owner(&first)?;
+		let layer = self.write_layer(first)?;
 		let mut table_writes = Vec::with_capacity(writes.len());
 		for write in writes {
-			if self.owner(write.id())? != owner {
+			if self.write_layer(&write)? != layer {
 				bevybail!(
-					"one apply writes one layer, and `{}` is not {owner:?}'s \
-					 as `{}` is",
-					write.id(),
-					first
+					"one apply writes one layer, and {write} is not written to \
+					 the {layer:?} layer as the first write is"
 				);
 			}
 			table_writes.push(Self::table_write(write)?);
 		}
-		let store = self.store(&first)?;
-		let written = table_writes
-			.iter()
-			.map(|write| {
-				(
-					write.table().name.clone(),
-					SmolStr::from(write.key().as_str()),
-				)
-			})
-			.collect::<Vec<_>>();
-		table_writes.extend(self.seed_writes(store, &written).await?);
+		let store = self.layer_store(layer)?;
+		if layer != Layer::Session {
+			let written = table_writes
+				.iter()
+				.map(|write| {
+					(
+						write.table().name.clone(),
+						SmolStr::from(write.key().as_str()),
+					)
+				})
+				.collect::<Vec<_>>();
+			table_writes.extend(self.seed_writes(store, &written).await?);
+		}
+		if layer == Layer::Mine {
+			table_writes.extend(self.space_writes(store).await?);
+		}
 		store.apply(table_writes).await
+	}
+
+	/// Lay `patch` over a scene in the layer my writes land in, my space or
+	/// the session, replacing one at its target.
+	pub async fn put_patch(&self, patch: PatchRecord) -> Result {
+		self.apply(vec![LayerWrite::Patch(patch)]).await
+	}
+
+	/// Discard the patch at `target` from the layer my writes land in, the
+	/// scene showing what the layers below lay over it again.
+	///
+	/// ## Errors
+	/// Errors when that layer holds no patch there: only the layer holding
+	/// a patch discards it, so one a layer below holds is never removed
+	/// from above, and is named.
+	pub async fn remove_patch(&self, target: &SceneAddress) -> Result {
+		let write = LayerWrite::Unpatch(target.clone());
+		let layer = self.write_layer(&write)?;
+		let holding = self
+			.patches()
+			.await?
+			.into_iter()
+			.filter(|held| held.patch().target() == target)
+			.map(|held| held.layer())
+			.collect::<Vec<_>>();
+		match (holding.contains(&layer), holding.last()) {
+			(true, _) => self.apply(vec![write]).await,
+			(false, Some(below)) => bevybail!(
+				"the patch at `{target}` is held only in the {below:?} layer, \
+				 below the {layer:?} layer written, which nothing written there \
+				 discards"
+			),
+			(false, None) => bevybail!("no layer holds a patch at `{target}`"),
+		}
+	}
+
+	/// Discard everything my space on this device holds for the package,
+	/// its patches, its records of every collection mine, its seeds' marks
+	/// and the upstream it follows, so it reads as a visit that never
+	/// wrote: the package's records, my home and the session are left
+	/// alone.
+	///
+	/// ## Errors
+	/// Errors when no store keeps my space, or one cannot be listed.
+	pub async fn reset(&self) -> Result {
+		let Some(store) = self.user_store() else {
+			bevybail!(
+				"no store keeps my space: nothing designates a `UserTableStore`"
+			);
+		};
+		let mut tables = vec![
+			PatchRecord::COLLECTION,
+			UpstreamRecord::COLLECTION,
+			SeededMark::COLLECTION,
+		];
+		tables.extend(
+			self.collections
+				.iter()
+				.filter(|(_, declared)| declared.owner == Owner::User)
+				.map(|(collection, _)| collection.clone()),
+		);
+		let mut writes = Vec::new();
+		for table in tables {
+			let mut scan = Scan::default();
+			loop {
+				let page = store.scan(table.as_str(), scan.clone()).await?;
+				for row in page.rows {
+					writes.push(TableWrite::Remove {
+						table: table.as_str().into(),
+						key: row.into_parts().0,
+						precondition: Precondition::Any,
+					});
+				}
+				match page.cursor {
+					Some(cursor) => scan.cursor = Some(cursor),
+					None => break,
+				}
+			}
+		}
+		store.apply(writes).await
+	}
+
+	/// The layer `write` lands in: a record's by whose it is, a patch the
+	/// user's, in the session where one scopes these records.
+	fn write_layer(&self, write: &LayerWrite) -> Result<Layer> {
+		match write {
+			LayerWrite::Put(id, _) | LayerWrite::Remove(id) => self.layer(id),
+			LayerWrite::Patch(_) | LayerWrite::Unpatch(_) => {
+				match &self.session {
+					Some(_) => Layer::Session,
+					None => Layer::Mine,
+				}
+				.xok()
+			}
+		}
+	}
+
+	/// The store `layer`'s writes land in, refused by name when none keeps
+	/// it.
+	fn layer_store(&self, layer: Layer) -> Result<&TableStore> {
+		let store = match layer {
+			Layer::Package => &self.package,
+			Layer::Mine => &self.user,
+			Layer::Session => {
+				return self.session.as_ref().ok_or_else(|| {
+					bevyhow!("no session scopes these records")
+				});
+			}
+			Layer::Release | Layer::Home => {
+				bevybail!("nothing is written to the {layer:?} layer here")
+			}
+		};
+		match store {
+			LayerStore::Store(store) => store.xok(),
+			LayerStore::Memory => bevybail!(
+				"the {layer:?} layer is kept in memory: nothing designates a \
+				 `UserTableStore` for it"
+			),
+			LayerStore::Refused(reason) => bevybail!(
+				"the {layer:?} layer has no store to live in: {reason}"
+			),
+		}
+	}
+
+	/// The write creating my space in `store` where this is its first: the
+	/// [`UpstreamRecord`] it follows, where these records know it.
+	async fn space_writes(
+		&self,
+		store: &TableStore,
+	) -> Result<Vec<TableWrite>> {
+		let Some(upstream) = &self.upstream else {
+			return Ok(Vec::new());
+		};
+		let collection = UpstreamRecord::COLLECTION;
+		if store
+			.get(collection.as_str(), UpstreamRecord::rkey())
+			.await?
+			.is_some()
+		{
+			return Ok(Vec::new());
+		}
+		let row = AtprotoValue::try_from(Value::from_serde(upstream)?)?
+			.into_record(&collection)?
+			.into_wire()
+			.xmap(Row::from_value)?;
+		vec![TableWrite::Put {
+			table: collection.as_str().into(),
+			row: StoredRow::new(UpstreamRecord::rkey(), row)?,
+			precondition: Precondition::Any,
+		}]
+		.xok()
 	}
 
 	/// The writes marking each seed whose collection `written` writes for
@@ -645,14 +1229,30 @@ impl Records {
 
 	/// The table write `write` is.
 	fn table_write(write: LayerWrite) -> Result<TableWrite> {
-		let (table, key) = Self::table_key(write.id());
-		match write {
-			LayerWrite::Remove(_) => TableWrite::Remove {
+		let put = |table: Nsid, key: Rkey, body: Value| -> Result<TableWrite> {
+			let row = AtprotoValue::try_from(body)?
+				.into_record(&table)?
+				.into_wire()
+				.xmap(Row::from_value)?;
+			TableWrite::Put {
 				table: table.as_str().into(),
-				key: key.into(),
+				row: StoredRow::new(key, row)?,
 				precondition: Precondition::Any,
-			},
+			}
+			.xok()
+		};
+		let remove = |table: Nsid, key: Rkey| TableWrite::Remove {
+			table: table.as_str().into(),
+			key: key.into(),
+			precondition: Precondition::Any,
+		};
+		match write {
+			LayerWrite::Remove(id) => {
+				let (table, key) = Self::table_key(&id);
+				remove(table, key).xok()
+			}
 			LayerWrite::Put(id, value) => {
+				let (table, key) = Self::table_key(&id);
 				let body = match id.target() {
 					Some(target) => Value::from_serde(&PatchRecord::new(
 						target,
@@ -660,18 +1260,19 @@ impl Records {
 					))?,
 					None => value,
 				};
-				let row = AtprotoValue::try_from(body)?
-					.into_record(&table)?
-					.into_wire()
-					.xmap(Row::from_value)?;
-				TableWrite::Put {
-					table: table.as_str().into(),
-					row: StoredRow::new(key, row)?,
-					precondition: Precondition::Any,
-				}
+				put(table, key, body)
 			}
+			LayerWrite::Patch(patch) => put(
+				PatchRecord::COLLECTION,
+				patch.rkey(),
+				Value::from_serde(&patch)?,
+			),
+			LayerWrite::Unpatch(target) => remove(
+				PatchRecord::COLLECTION,
+				PatchRecord::rkey_of(&target, &None),
+			)
+			.xok(),
 		}
-		.xok()
 	}
 
 	/// What an inline record's patch set over its default, refusing a patch
@@ -686,24 +1287,27 @@ impl Records {
 		}
 	}
 
-	/// The layer `owner`'s records live in.
-	fn layer(&self, owner: Owner) -> &Layer {
+	/// The store `owner`'s records live in.
+	fn store_of(&self, owner: Owner) -> &LayerStore {
 		match owner {
 			Owner::User => &self.user,
 			Owner::Package => &self.package,
 		}
 	}
 
-	/// The store `id` lives in, refused by name when it has none.
+	/// The store a write of `id` lands in, refused by name when it has
+	/// none.
+	fn write_store(&self, id: &RecordId) -> Result<&TableStore> {
+		match self.session_of(id)? {
+			Some(session) => session.xok(),
+			None => self.store(id)?.xok(),
+		}
+	}
+
+	/// The store `id`'s owner keeps it in, refused by name when it has
+	/// none.
 	fn store(&self, id: &RecordId) -> Result<&TableStore, RecordFailure> {
-		let owner = self.owner(id).map_err(|err| {
-			RecordFailure::new(
-				id.clone(),
-				Owner::default(),
-				RecordFailureKind::Unresolved,
-				err,
-			)
-		})?;
+		let owner = self.resolved_owner(id)?;
 		let refused = |message: String| {
 			RecordFailure::new(
 				id.clone(),
@@ -712,13 +1316,13 @@ impl Records {
 				message,
 			)
 		};
-		match self.layer(owner) {
-			Layer::Store(store) => store.xok(),
-			Layer::Memory => Err(refused(format!(
+		match self.store_of(owner) {
+			LayerStore::Store(store) => store.xok(),
+			LayerStore::Memory => Err(refused(format!(
 				"it is kept in memory: nothing designates a `UserTableStore` \
 				 for it"
 			))),
-			Layer::Refused(reason) => {
+			LayerStore::Refused(reason) => {
 				Err(refused(format!("it has no store to live in: {reason}")))
 			}
 		}
@@ -732,51 +1336,75 @@ pub enum LayerWrite {
 	Put(RecordId, Value),
 	/// Remove the record, its reads answering the default again.
 	Remove(RecordId),
+	/// Lay a patch over a scene, replacing one at its target.
+	Patch(PatchRecord),
+	/// Discard the patch at a target.
+	Unpatch(SceneAddress),
 }
 
-impl LayerWrite {
-	/// The record written.
-	pub fn id(&self) -> &RecordId {
+impl core::fmt::Display for LayerWrite {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
-			Self::Put(id, _) | Self::Remove(id) => id,
+			Self::Put(id, _) => write!(f, "a write of `{id}`"),
+			Self::Remove(id) => write!(f, "a removal of `{id}`"),
+			Self::Patch(patch) => write!(f, "a patch at `{}`", patch.target()),
+			Self::Unpatch(target) => {
+				write!(f, "a discard of the patch at `{target}`")
+			}
 		}
 	}
 }
 
-/// Resolves the [`Records`] an entity reads and writes: its user tables
-/// ([`UserTableStoreQuery`]) and its package's ([`PackageTableStoreQuery`]).
+/// Resolves the [`Records`] an entity reads and writes: its package's
+/// tables ([`PackageTableStoreQuery`]) and its users'
+/// ([`UserTableStoreQuery`]), the session and home nearest it
+/// ([`NearestTablesQuery`]), and the package its space follows
+/// ([`UpstreamRecord`] on its linked package's root).
 #[derive(SystemParam)]
 pub struct RecordsQuery<'w, 's> {
 	user: UserTableStoreQuery<'w, 's>,
 	package: PackageTableStoreQuery<'w, 's>,
+	session: NearestTablesQuery<'w, 's, SessionTableStore>,
+	home: NearestTablesQuery<'w, 's, HomeTableStore>,
+	upstream: AncestorQuery<'w, 's, &'static UpstreamRecord>,
 }
 
 impl RecordsQuery<'_, '_> {
-	/// The records `subject` reads and writes, `None` where its package
-	/// designates no table store for any.
+	/// The records `subject` reads and writes, `None` where nothing
+	/// designates a table store for any of its layers.
 	pub fn of(&self, subject: Entity) -> Option<Records> {
-		let layer = |designated: Option<Result<TableStore>>, none: Layer| {
+		let layer = |designated: Option<Result<TableStore>>,
+		             none: LayerStore| {
 			match designated {
-				Some(Ok(store)) => Layer::Store(store),
-				Some(Err(err)) => Layer::Refused(err.to_string().into()),
+				Some(Ok(store)) => LayerStore::Store(store),
+				Some(Err(err)) => LayerStore::Refused(err.to_string().into()),
 				None => none,
 			}
 		};
-		let (user, package) = (
+		let (user, package, session, home) = (
 			self.user.designated(subject),
 			self.package.designated(subject),
+			self.session.designated(subject).and_then(Result::ok),
+			self.home.designated(subject).and_then(Result::ok),
 		);
-		if user.is_none() && package.is_none() {
+		if user.is_none()
+			&& package.is_none()
+			&& session.is_none()
+			&& home.is_none()
+		{
 			return None;
 		}
 		Records {
-			user: layer(user, Layer::Memory),
+			user: layer(user, LayerStore::Memory),
 			package: layer(
 				package,
-				Layer::Refused(
+				LayerStore::Refused(
 					"nothing designates a `PackageTableStore` for it".into(),
 				),
 			),
+			session,
+			home,
+			upstream: self.upstream.get(subject).ok().cloned(),
 			collections: default(),
 		}
 		.xsome()
@@ -834,7 +1462,7 @@ mod test {
 			.await
 			.unwrap();
 		let row = store
-			.get("org.beet.patch", Rkey::digest(&counter().to_string()))
+			.get("org.beet.patch", Records::table_key(&counter()).1)
 			.await
 			.unwrap()
 			.unwrap()
@@ -892,10 +1520,9 @@ mod test {
 			.xpect_contains("nothing declares");
 	}
 
-	/// A user record lives in its package's `UserTableStore`, in memory
-	/// under a subtree overriding it over memory alone and in a package
-	/// designating none, while a package record is refused by name where
-	/// no `PackageTableStore` is designated.
+	/// A user record lives in its package's `UserTableStore`, in a session
+	/// under a subtree wrapped in one, while a package record is refused by
+	/// name where no `PackageTableStore` is designated.
 	#[beet_core::test]
 	async fn resolves_a_layer_per_owner() {
 		let mut world = StorePlugin.into_world();
@@ -910,7 +1537,7 @@ mod test {
 		world.spawn((ChildOf(root), user.clone(), UserTableStore));
 		let session = tables();
 		let section = world
-			.spawn((ChildOf(page), session.clone(), UserTableStore))
+			.spawn((ChildOf(page), session.clone(), SessionTableStore))
 			.id();
 		let inside = world.spawn(ChildOf(section)).id();
 		let records = of(&mut world, page).unwrap();
@@ -1055,7 +1682,7 @@ mod test {
 			.xpect_eq(value!({ "count": 3 }));
 		records.list(&todos()).await.unwrap().len().xpect_eq(2);
 		for (collection, count) in [
-			(Records::PATCH, 1),
+			(PatchRecord::COLLECTION, 1),
 			(SeededMark::COLLECTION, 1),
 			(todos(), 2),
 		] {
@@ -1177,9 +1804,9 @@ mod test {
 		let store = tables();
 		store
 			.apply(vec![TableWrite::Put {
-				table: Records::PATCH.as_str().into(),
+				table: PatchRecord::COLLECTION.as_str().into(),
 				row: StoredRow::new(
-					Rkey::digest(&counter().to_string()),
+					Records::table_key(&counter()).1,
 					Row::from_value(value!({
 						"$type": "org.beet.patch",
 						"target": "elsewhere",
@@ -1262,5 +1889,320 @@ mod test {
 			.unwrap()
 			.in_memory(&counter())
 			.xpect_true();
+	}
+
+	fn upstream() -> UpstreamRecord {
+		UpstreamRecord::new(
+			PackageAddress::parse("@did:plc:7bxw2ljdoqcny4rio7oiqsru/site")
+				.unwrap(),
+		)
+	}
+
+	/// A session reads over my space, takes every write of mine, shows what
+	/// my space keeps until it is changed, refuses to remove what only my
+	/// space holds, and an explicit save moves its value down.
+	#[beet_core::test]
+	async fn a_session_lays_over_my_space() {
+		let (mine, session) = (tables(), tables());
+		Records::user(mine.clone())
+			.put(&counter(), value!({ "count": 1, "step": 2 }))
+			.await
+			.unwrap();
+		let records = Records::user(mine.clone()).with_session(session.clone());
+		records.layer(&counter()).unwrap().xpect_eq(Layer::Session);
+		records
+			.get(&counter(), value!({}))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "count": 1, "step": 2 }));
+		records
+			.remove(&counter())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("held only below the Session layer");
+
+		records
+			.put(&counter(), value!({ "count": 5 }))
+			.await
+			.unwrap();
+		records
+			.get(&counter(), value!({}))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "count": 5, "step": 2 }));
+		Records::user(mine.clone())
+			.stored(&counter())
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "count": 1, "step": 2 })));
+
+		records.save(&counter()).await.unwrap();
+		Records::user(mine)
+			.stored(&counter())
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "count": 5, "step": 2 })));
+		Records::user(session)
+			.stored(&counter())
+			.await
+			.unwrap()
+			.xpect_none();
+	}
+
+	/// My space is created by its first write, the upstream it follows
+	/// written beside it, and never by a read.
+	#[beet_core::test]
+	async fn creates_my_space_on_the_first_write() {
+		let mine = tables();
+		let records = Records::user(mine.clone()).with_upstream(upstream());
+		let held = async |store: &TableStore| {
+			store
+				.get("org.beet.upstream", UpstreamRecord::rkey())
+				.await
+				.unwrap()
+				.map(|row| row.into_row().field("package").cloned())
+		};
+		records.get(&counter(), value!({})).await.unwrap();
+		held(&mine).await.xpect_none();
+		records
+			.put(&counter(), value!({ "count": 1 }))
+			.await
+			.unwrap();
+		held(&mine).await.xpect_eq(Some(Some(Value::str(
+			"@did:plc:7bxw2ljdoqcny4rio7oiqsru/site",
+		))));
+		// a session's writes create nothing below it
+		let fresh = tables();
+		Records::user(fresh.clone())
+			.with_upstream(upstream())
+			.with_session(tables())
+			.put(&counter(), value!({ "count": 1 }))
+			.await
+			.unwrap();
+		held(&fresh).await.xpect_none();
+	}
+
+	/// Where a record stands: a default alone is the release's, a seed
+	/// record copied and left alone still upstream's, and what my space
+	/// changes or adds mine.
+	#[beet_core::test]
+	async fn tells_where_a_record_stands() {
+		let store = tables();
+		let records = seeded(&store, "plant");
+		records
+			.state(&counter())
+			.await
+			.unwrap()
+			.xpect_eq(RecordState::Upstream);
+		records
+			.state(&todo("3lf2a7kq3xc2a"))
+			.await
+			.unwrap()
+			.xpect_eq(RecordState::Upstream);
+		records
+			.state(&todo("3lf2a7kq3xd3b"))
+			.await
+			.unwrap()
+			.xpect_eq(RecordState::Absent);
+		records
+			.put(&todo("3lf2a7kq3xd3b"), value!({ "title": "water" }))
+			.await
+			.unwrap();
+		records
+			.state(&todo("3lf2a7kq3xd3b"))
+			.await
+			.unwrap()
+			.xpect_eq(RecordState::Local);
+		// the first write copied the seed record unchanged
+		records
+			.state(&todo("3lf2a7kq3xc2a"))
+			.await
+			.unwrap()
+			.xpect_eq(RecordState::Upstream);
+		records
+			.put(
+				&todo("3lf2a7kq3xc2a"),
+				value!({ "title": "harvest", "done": false }),
+			)
+			.await
+			.unwrap();
+		records
+			.state(&todo("3lf2a7kq3xc2a"))
+			.await
+			.unwrap()
+			.xpect_eq(RecordState::Changed);
+		records
+			.put(&counter(), value!({ "count": 1 }))
+			.await
+			.unwrap();
+		records
+			.state(&counter())
+			.await
+			.unwrap()
+			.xpect_eq(RecordState::Changed);
+	}
+
+	/// Write `patch` straight into `store` as a layer keeps it.
+	async fn put_patch_row(store: &TableStore, patch: PatchRecord) {
+		let row = AtprotoValue::try_from(Value::from_serde(&patch).unwrap())
+			.unwrap()
+			.into_record(&PatchRecord::COLLECTION)
+			.unwrap()
+			.into_wire()
+			.xmap(Row::from_value)
+			.unwrap();
+		store
+			.put(
+				PatchRecord::COLLECTION.as_str(),
+				StoredRow::new(patch.rkey(), row).unwrap(),
+				Precondition::Any,
+			)
+			.await
+			.unwrap();
+	}
+
+	/// Discarding one path restores what the layers below show there while
+	/// another keeps its patch, and a patch only a layer below holds is
+	/// never removed from above (item 73's discard and removal).
+	#[beet_core::test]
+	async fn discards_one_path_and_refuses_one_held_below() {
+		let (package, mine) = (tables(), tables());
+		let patch = |target: &str, hue: u32| {
+			PatchRecord::parse(target, PatchOp::Set(value!({ "hue": hue })))
+				.unwrap()
+		};
+		let theme = "main.bsx#router/org.beet.ui#theme";
+		let card = "main.bsx#card/org.beet.ui#theme";
+		put_patch_row(&package, patch(theme, 10)).await;
+		let records = Records::user(mine).with_package(package);
+		records.put_patch(patch(theme, 30)).await.unwrap();
+		records.put_patch(patch(card, 40)).await.unwrap();
+		let target =
+			|text: &str| SceneAddress::parse(text, AddressRoot::Scene).unwrap();
+		records.remove_patch(&target(theme)).await.unwrap();
+		records
+			.patches()
+			.await
+			.unwrap()
+			.iter()
+			.map(|held| (held.layer(), held.patch().target().to_string()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				(Layer::Package, theme.to_string()),
+				(Layer::Mine, card.to_string()),
+			]);
+		records
+			.remove_patch(&target(theme))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("held only in the Package layer");
+		records
+			.remove_patch(&target("main.bsx#gone/org.beet.ui#theme"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no layer holds");
+	}
+
+	/// Each layer's patches in layer order, an author's left to their
+	/// branch, and my home read by collection.
+	#[beet_core::test]
+	async fn lists_each_layers_patches() {
+		let (package, mine, session, home) =
+			(tables(), tables(), tables(), tables());
+		let theme = |hue: u32| {
+			PatchRecord::parse(
+				"main.bsx#router/org.beet.ui#theme",
+				PatchOp::Set(value!({ "hue": hue })),
+			)
+			.unwrap()
+		};
+		put_patch_row(&package, theme(10)).await;
+		put_patch_row(&package, theme(20).with_branch(BranchName::MAIN)).await;
+		put_patch_row(&mine, theme(30)).await;
+		put_patch_row(&session, theme(40)).await;
+		let records = Records::user(mine)
+			.with_package(package)
+			.with_session(session)
+			.with_home(home.clone());
+		records
+			.patches()
+			.await
+			.unwrap()
+			.iter()
+			.map(|patch| (patch.layer(), patch.patch().op().clone()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				(Layer::Package, PatchOp::Set(value!({ "hue": 10 }))),
+				(Layer::Mine, PatchOp::Set(value!({ "hue": 30 }))),
+				(Layer::Session, PatchOp::Set(value!({ "hue": 40 }))),
+			]);
+
+		let collection = Nsid::parse("org.beet.ui.theme").unwrap();
+		records.home(&collection).await.unwrap().xpect_none();
+		Records::user(home)
+			.with_collection(collection.clone(), Owner::User)
+			.put(
+				&RecordId::named(collection.clone(), Rkey::SELF),
+				value!({ "scheme": "dark" }),
+			)
+			.await
+			.unwrap();
+		records
+			.home(&collection)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "scheme": "dark" })));
+	}
+
+
+	/// A patch is written to my space like a record, creating it, and a
+	/// reset discards everything my space holds while the session and the
+	/// package's tables are left alone.
+	#[beet_core::test]
+	async fn resets_my_space() {
+		let (mine, package) = (tables(), tables());
+		let visits = Nsid::parse("org.beet.beetmania.visits").unwrap();
+		let records = Records::user(mine.clone())
+			.with_package(package.clone())
+			.with_upstream(upstream())
+			.with_collection(todos(), Owner::User)
+			.with_collection(visits.clone(), Owner::Package);
+		let hue = PatchRecord::parse(
+			"main.bsx#router/org.beet.ui#theme",
+			PatchOp::Set(value!({ "hue": 300 })),
+		)
+		.unwrap();
+		records.put_patch(hue.clone()).await.unwrap();
+		mine.get("org.beet.upstream", UpstreamRecord::rkey())
+			.await
+			.unwrap()
+			.xpect_some();
+		records
+			.put(&todo("3lf2a7kq3xc2a"), value!({ "title": "plant" }))
+			.await
+			.unwrap();
+		let count = RecordId::named(visits, Rkey::SELF);
+		records.put(&count, value!({ "count": 3 })).await.unwrap();
+		records.patches().await.unwrap().len().xpect_eq(1);
+
+		records.reset().await.unwrap();
+		records.patches().await.unwrap().xpect_empty();
+		records.list(&todos()).await.unwrap().xpect_empty();
+		mine.get("org.beet.upstream", UpstreamRecord::rkey())
+			.await
+			.unwrap()
+			.xpect_none();
+		records
+			.stored(&count)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "count": 3 })));
+
+		records.put_patch(hue.clone()).await.unwrap();
+		records.remove_patch(hue.target()).await.unwrap();
+		records.patches().await.unwrap().xpect_empty();
 	}
 }

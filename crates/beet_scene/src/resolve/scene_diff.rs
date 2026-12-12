@@ -25,7 +25,7 @@ use beet_core::prelude::*;
 /// let after = SceneBody::root(EntityBody::from(value!({ "org.beet.ui#theme": { "hue": 2 } }).as_map().unwrap().clone()));
 /// let diff = SceneDiff::new(&before, &after);
 /// diff.changes().len().xpect_eq(1);
-/// diff.changes()[0].to_string().xpect_eq("changed `org.beet.ui#theme` on `0`");
+/// diff.changes()[0].to_string().xpect_eq("changed `hue` of `org.beet.ui#theme` on `0`");
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Get)]
 pub struct SceneDiff {
@@ -96,6 +96,12 @@ pub enum SceneChange {
 		before: Value,
 		/// Its value in the second.
 		after: Value,
+		/// What the second sets over the first by field ([`Value::diff`]),
+		/// the whole value where either is no map, an empty map where it
+		/// only unsets.
+		fields: Value,
+		/// Each field path the first holds and the second drops, dotted.
+		unset: Vec<SmolStr>,
 	},
 }
 
@@ -184,6 +190,10 @@ impl SceneDiff {
 					key: key.clone(),
 					before: previous.clone(),
 					after: value.clone(),
+					fields: value
+						.diff(previous)
+						.unwrap_or_else(|| Value::Map(default())),
+					unset: Self::unset(previous, value),
 				}),
 				Err(_) => changes.push(SceneChange::ComponentAdded {
 					entity: entity(),
@@ -305,17 +315,18 @@ impl SceneDiff {
 			SceneChange::ComponentChanged {
 				entity,
 				key,
-				before,
-				after,
+				fields,
+				unset,
+				..
 			} => {
-				if let Some(path) = Self::unset(before, after) {
+				if let Some(path) = unset.first() {
 					bevybail!(
 						"unsets `{path}`, which a set merging by key cannot"
 					);
 				}
 				ScenePatch::parse(
 					&target(entity, key)?,
-					PatchOp::Set(after.clone()),
+					PatchOp::Set(fields.clone()),
 				)?
 			}
 			SceneChange::ComponentRemoved { entity, key } => {
@@ -434,23 +445,24 @@ impl SceneDiff {
 		}
 	}
 
-	/// The first field `after` drops that `before` holds, where both are
-	/// maps, so a set merging by key would keep it.
-	fn unset(before: &Value, after: &Value) -> Option<String> {
+	/// Each field `after` drops that `before` holds, where both are maps,
+	/// so a set merging by key would keep it, dotted.
+	fn unset(before: &Value, after: &Value) -> Vec<SmolStr> {
 		let (Value::Map(before), Value::Map(after)) = (before, after) else {
-			return None;
+			return Vec::new();
 		};
+		let mut paths = Vec::new();
 		for (key, value) in before.iter() {
 			match after.get(key) {
-				Err(_) => return Some(key.to_string()),
-				Ok(next) => {
-					if let Some(path) = Self::unset(value, next) {
-						return Some(format!("{key}.{path}"));
-					}
-				}
+				Err(_) => paths.push(key.clone()),
+				Ok(next) => paths.extend(
+					Self::unset(value, next)
+						.into_iter()
+						.map(|path| SmolStr::new(format!("{key}.{path}"))),
+				),
 			}
 		}
-		None
+		paths
 	}
 }
 
@@ -554,10 +566,68 @@ impl core::fmt::Display for SceneChange {
 			Self::ComponentRemoved { entity, key } => {
 				write!(f, "removed `{key}` {}", on(entity))
 			}
-			Self::ComponentChanged { entity, key, .. } => {
-				write!(f, "changed `{key}` {}", on(entity))
+			Self::ComponentChanged {
+				entity,
+				key,
+				fields,
+				unset,
+				..
+			} => {
+				let quoted = |paths: &[SmolStr]| {
+					paths
+						.iter()
+						.map(|path| format!("`{path}`"))
+						.collect::<Vec<_>>()
+						.join(", ")
+				};
+				let set = Self::leaves(fields);
+				match (set.is_empty(), unset.is_empty()) {
+					// a value that is no map changed whole
+					(true, true) => write!(f, "changed `{key}` {}", on(entity)),
+					(false, true) => write!(
+						f,
+						"changed {} of `{key}` {}",
+						quoted(&set),
+						on(entity)
+					),
+					(true, false) => write!(
+						f,
+						"unset {} of `{key}` {}",
+						quoted(unset),
+						on(entity)
+					),
+					(false, false) => write!(
+						f,
+						"changed {} and unset {} of `{key}` {}",
+						quoted(&set),
+						quoted(unset),
+						on(entity)
+					),
+				}
 			}
 		}
+	}
+}
+
+impl SceneChange {
+	/// The dotted path of each value a change's fields set, none for a
+	/// value set whole.
+	fn leaves(fields: &Value) -> Vec<SmolStr> {
+		let Value::Map(map) = fields else {
+			return Vec::new();
+		};
+		let mut paths = Vec::new();
+		for (key, value) in map.iter() {
+			match Self::leaves(value) {
+				nested if nested.is_empty() => paths.push(key.clone()),
+				nested => paths.extend(
+					nested
+						.into_iter()
+						.map(|path| SmolStr::new(format!("{key}.{path}"))),
+				),
+			}
+		}
+		paths
 	}
 }
 
@@ -704,8 +774,9 @@ mod test {
 			&after.body(value!({ THEME: { "hue": 2 } })),
 		);
 		described(&diff).xpect_eq(vec![
-			"changed `org.beet.ui#theme` among the resources".to_string(),
-			"changed `org.beet.scene#tint` on `0/h1.0`".into(),
+			"changed `hue` of `org.beet.ui#theme` among the resources"
+				.to_string(),
+			"changed `hue` of `org.beet.scene#tint` on `0/h1.0`".into(),
 			"removed `org.beet.scene#mark` on `0/ul.0/li.0`".into(),
 			"added `org.beet.scene#mark` on `0/p.0`".into(),
 		]);
@@ -763,6 +834,33 @@ mod test {
 			&resolve(&before.body(value!({})), &diff),
 			&after.body(value!({})),
 		);
+	}
+
+	/// A changed component names its fields, and its patch sets those
+	/// alone, so a later layer's set of another field keeps both.
+	#[beet_core::test]
+	fn sets_only_the_fields_that_changed() {
+		let before = page();
+		let mut after = page();
+		after.node(&[0]).components.insert(
+			TINT,
+			value!({ "hue": 1, "rows": [3], "edge": { "width": 2 } }),
+		);
+		after.node(&[1, 0]).components.insert(MARK, value!({}));
+		let diff = diff(&before, &after);
+		described(&diff).xpect_eq(vec![
+			"changed `rows`, `edge.width` of `org.beet.scene#tint` on `0/h1.0`"
+				.to_string(),
+			"unset `n` of `org.beet.scene#mark` on `0/ul.0/li.0`".into(),
+		]);
+		let patches = diff.patches("main.bsx");
+		patches.patches[0].op().clone().xpect_eq(PatchOp::Set(
+			value!({ "rows": [3], "edge": { "width": 2 } }),
+		));
+		patches.unspellable[0]
+			.1
+			.as_str()
+			.xpect_contains("unsets `n`");
 	}
 
 	/// What no patch spells is reported beside the patches.
