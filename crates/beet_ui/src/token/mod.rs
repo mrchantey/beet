@@ -8,6 +8,7 @@ pub use token::*;
 pub use token_key::*;
 pub use token_plugin::*;
 pub use token_value::*;
+pub use user_defaults::*;
 mod class;
 mod color_scheme;
 mod font_face;
@@ -20,5 +21,6 @@ mod token;
 mod token_key;
 mod token_plugin;
 mod token_value;
+mod user_defaults;
 #[cfg(feature = "serde")]
 pub use from_tokens::*;

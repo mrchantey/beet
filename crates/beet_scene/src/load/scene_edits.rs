@@ -351,7 +351,7 @@ impl LinkedPackage {
 	}
 
 	/// Adopt every patch my space keeps for this package into its branch,
-	/// its author taking a viewer's patches as their own (design item 109):
+	/// its author taking a user's patches as their own (design item 109):
 	/// each written again under the branch, made against the scene its
 	/// document compiles to now, then discarded from my space, so every
 	/// scene shows the same and the next release resolves them in. An
@@ -1549,11 +1549,11 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A viewer's patch adopted into the branch is its author's, made
+	/// A user's patch adopted into the branch is its author's, made
 	/// against the scene its document compiles to and gone from my space,
 	/// and the document shows the same.
 	#[beet_core::test]
-	async fn adopts_a_viewers_patch_into_the_branch() {
+	async fn adopts_a_users_patch_into_the_branch() {
 		let todos =
 			Todos::new(&[("main.bsx", "<main><p>one</p></main>")]).await;
 		let compiled = todos.compiled("main.bsx").await;

@@ -291,6 +291,40 @@ mod test {
 			.xpect_eq(Freshness::Fresh);
 	}
 
+	/// A derivation leaves the page, so it draws in its scope's tones even
+	/// on a surface whose user wears others.
+	#[beet_core::test]
+	async fn derives_in_its_scope_whatever_a_viewer_wears() {
+		let (mut world, _, store) = setup(
+			"const Swatch = { files: (input) => ({ 'swatch.svg': `<rect fill=\"${input.ThemeTones.primary[40]}\"/>` }) };",
+		);
+		let keys = ThemeKeys {
+			primary: Some(Color::srgb_u8(0xff, 0, 0)),
+			..default()
+		}
+		.fields(&world.resource::<AppTypeRegistry>().read())
+		.unwrap();
+		let surface = world.spawn(UserTheme::new(Value::Map(keys))).id();
+		let page = world
+			.spawn((RenderSurface(surface), children![ScriptDerivation {
+				src: src(),
+				call: "Swatch.files".into(),
+				dir: fwd_path!("viewed"),
+				resources: vec!["ThemeTones".into()],
+				fills: default(),
+			}]))
+			.flush();
+		world.run_schedule(PreUpdate);
+		world.get::<UserTheme>(surface).xpect_some();
+		let entity = world.entity(page).get::<Children>().unwrap()[0];
+		ensure(&mut world, entity, &store).await.unwrap();
+		str::from_utf8(
+			&store.get(&fwd_path!("viewed/swatch.svg")).await.unwrap(),
+		)
+		.unwrap()
+		.xpect_eq("<rect fill=\"#006C4F\"/>");
+	}
+
 	/// The logo the site publishes, drawn by its own script in its own theme
 	/// (`site/main.bsx`), with the pair a page places inline drawn in
 	/// variable fills beside it, so a change to `logo.js` that moves a

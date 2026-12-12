@@ -305,6 +305,12 @@ fn on_ssh_recv(
 /// until the pty timeout. Decided in a queued command, behind the pty's own
 /// insert: a trigger does not flush, so the surface may not have landed when
 /// the request arrives. `country` is the peer's, stamped on every page view.
+///
+/// The surface is the session's own layer ([`SessionTheme`]), its theme
+/// seeded by the path's `color-scheme` and `theme.<key>` params
+/// (`ssh -t <host> '/?theme.primary=%23ff0000'`) and read back before the
+/// first page, so one session's colors are no other's. A malformed key is
+/// told on stderr and exits 2, as a refused request.
 fn start_session(
 	commands: &mut Commands,
 	connection: Entity,
@@ -320,27 +326,78 @@ fn start_session(
 	};
 	commands.entity(connection).queue_silenced(
 		move |mut entity: EntityWorldMut| {
-			if entity.contains::<ChannelTerminal>() {
-				entity.insert(
-					Navigator::in_world(router, url).with_country(country),
+			if !entity.contains::<ChannelTerminal>() {
+				let usage = format!("ssh -t <host> {path}");
+				let hint = format!(
+					"a terminal is required, add -t: {}\n",
+					usage.trim_end()
 				);
+				close_with(&mut entity, hint, 1, "no pty");
 				return;
 			}
-			let usage = format!("ssh -t <host> {path}");
-			let hint = format!(
-				"a terminal is required, add -t: {}\n",
-				usage.trim_end()
+			let seed = entity.world_scope(|world| {
+				SessionTheme::seed(
+					url.params(),
+					world.resource::<AppTypeRegistry>(),
+				)
+			});
+			let seed = match seed {
+				Ok(seed) => seed,
+				Err(err) => {
+					close_with(
+						&mut entity,
+						format!("{err}\n"),
+						2,
+						"bad request",
+					);
+					return;
+				}
+			};
+			let navigator =
+				Navigator::in_world(router, SessionTheme::strip(url))
+					.with_country(country);
+			entity.insert(SessionTheme::layer()).run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let opened = SessionTheme::open(&entity, seed).await;
+					let id = entity.id();
+					// a client gone while its layers were read leaves
+					// nothing to open, and no error
+					entity
+						.world()
+						.with(move |world: &mut World| {
+							let Ok(mut entity) = world.get_entity_mut(id)
+							else {
+								return OK;
+							};
+							opened?;
+							entity.insert(navigator);
+							OK
+						})
+						.await
+				},
 			);
-			entity
-				.trigger_target(SshSend(SshEvent::stderr(hint)))
-				.trigger_target(SshSend(SshEvent::Close(Some(
-					SshCloseFrame {
-						code: 1,
-						reason: SmolStr::new_static("no pty"),
-					},
-				))));
 		},
 	);
+}
+
+/// Tell the client `message` on stderr and close its session with `code`,
+/// discarding any terminal setup its pty request queued, so a refused session
+/// leaves the client's screen as it was.
+fn close_with(
+	entity: &mut EntityWorldMut,
+	message: String,
+	code: u32,
+	reason: &'static str,
+) {
+	if let Some(mut terminal) = entity.get_mut::<ChannelTerminal>() {
+		terminal.drain_write();
+	}
+	entity
+		.trigger_target(SshSend(SshEvent::stderr(message)))
+		.trigger_target(SshSend(SshEvent::Close(Some(SshCloseFrame {
+			code,
+			reason: SmolStr::new_static(reason),
+		}))));
 }
 
 /// System: drain each connection surface's painted frame and send it to the
@@ -975,6 +1032,185 @@ mod test {
 			.xpect_contains("Alpha page")
 			.xnot()
 			.xpect_contains("Beta page");
+	}
+
+	/// An exec session opening `path`, its pty plain `xterm`.
+	fn exec_session(app: &mut App, server: Entity, path: &str) -> Entity {
+		let start = SshEvent::RequestExec(path.into());
+		open_session(app, server, UVec2::new(40, 8), "xterm", start)
+	}
+
+	/// The `<p>` the page bound to `connection` shows.
+	fn paragraph_on(app: &mut App, connection: Entity) -> Entity {
+		let page = bound_page(app, connection);
+		app.world_mut()
+			.with_state::<(RenderTreeQuery, ElementQuery), _>(
+				|(tree, elements)| {
+					tree.iter_descendants_inclusive(page)
+						.find(|entity| {
+							elements
+								.get(*entity)
+								.is_ok_and(|element| element.tag() == "p")
+						})
+						.expect("the page shows a paragraph")
+				},
+			)
+	}
+
+	/// `role` as the cascade resolves it for `entity`.
+	fn resolved(
+		app: &mut App,
+		entity: Entity,
+		role: impl Into<Token>,
+	) -> Color {
+		let role = role.into();
+		app.world_mut()
+			.with_state::<RuleSetQuery, _>(|rules| {
+				rules.resolve_untyped(
+					entity,
+					&role,
+					&mut CascadeMemo::default(),
+				)
+			})
+			.expect("the role resolves")
+			.into_serde::<Color>()
+			.unwrap()
+	}
+
+	/// The primary tone 40 of the theme seeded by `key`, the global one's
+	/// for `None`.
+	fn primary40(key: Option<Color>) -> Color {
+		ThemeTones::new(&Theme {
+			primary: key,
+			..default()
+		})
+		.tone(ThemePalette::Primary, 40)
+	}
+
+	/// Two sessions on one world each render one page in the colors their
+	/// requests set, a third setting none renders the scope's, and the
+	/// scope's own theme is left as it was.
+	#[beet_core::test]
+	async fn each_session_wears_its_own_theme() {
+		let mut app = ssh_tui_app();
+		let server = spawn_server(&mut app);
+		let red =
+			exec_session(&mut app, server, "/alpha?theme.primary=%23ff0000");
+		let blue =
+			exec_session(&mut app, server, "/alpha?theme.primary=%230000ff");
+		let plain = exec_session(&mut app, server, "/alpha");
+		for connection in [red, blue, plain] {
+			drive_until(&mut app, connection, "Alpha page").await;
+		}
+		let primary = |app: &mut App, connection: Entity| {
+			let paragraph = paragraph_on(app, connection);
+			resolved(app, paragraph, material::tones::Primary40)
+		};
+		primary(&mut app, red)
+			.xpect_eq(primary40(Some(Color::srgb_u8(0xff, 0, 0))));
+		primary(&mut app, blue)
+			.xpect_eq(primary40(Some(Color::srgb_u8(0, 0, 0xff))));
+		primary(&mut app, plain).xpect_eq(primary40(None));
+		app.world()
+			.global()
+			.get::<Theme>()
+			.unwrap()
+			.primary
+			.xpect_none();
+		// the page the session opens reads none of the keys its layer took
+		app.world()
+			.entity(red)
+			.get::<Navigator>()
+			.unwrap()
+			.current_url()
+			.params()
+			.contains("theme.primary")
+			.xpect_false();
+	}
+
+	/// One session's scheme pins every page it opens and leaves another
+	/// session's alone, which keeps the scope's.
+	#[beet_core::test]
+	async fn a_sessions_scheme_leaves_anothers_alone() {
+		let mut app = ssh_tui_app();
+		let server = app
+			.world_mut()
+			.spawn((
+				SshTuiServer::default(),
+				OpeningRoute(Url::coerce("alpha")),
+				children![(Router, Layout::of::<PageShell>(), children![
+					render_action::fixed_func_route("alpha", || {
+						rsx! { <p>"Alpha page"</p> }
+					}),
+					render_action::fixed_func_route("beta", || {
+						rsx! { <p>"Beta page"</p> }
+					}),
+				])],
+			))
+			.flush();
+		let light = exec_session(&mut app, server, "/alpha?color-scheme=light");
+		let dark = exec_session(&mut app, server, "/alpha");
+		drive_until(&mut app, light, "Alpha page").await;
+		drive_until(&mut app, dark, "Alpha page").await;
+		// a page opened later keeps the session's scheme, its url pinning none
+		let url = Url::coerce("beta");
+		app.world_mut()
+			.entity_mut(light)
+			.run_async_local(move |entity| Navigator::navigate_to(entity, url));
+		drive_until(&mut app, light, "Beta page").await;
+		let primary = |app: &mut App, connection: Entity| {
+			let paragraph = paragraph_on(app, connection);
+			resolved(app, paragraph, material::colors::Primary)
+		};
+		let tones = ThemeTones::default();
+		primary(&mut app, light).xpect_eq(
+			tones
+				.resolve(ColorScheme::Light, material::colors::Primary)
+				.unwrap(),
+		);
+		primary(&mut app, dark).xpect_eq(
+			tones
+				.resolve(ColorScheme::Dark, material::colors::Primary)
+				.unwrap(),
+		);
+		app.world()
+			.global()
+			.get::<Theme>()
+			.unwrap()
+			.scheme
+			.xpect_eq(ColorScheme::Dark);
+	}
+
+	/// A malformed key in a session's request is told on stderr and closes
+	/// the session as a refused request, opening no page.
+	#[beet_core::test]
+	async fn refuses_a_malformed_theme_key() {
+		let mut app = ssh_tui_app();
+		let server = spawn_server(&mut app);
+		let connection = app
+			.world_mut()
+			.spawn((SshPeerInfo::default(), ChildOf(server)))
+			.id();
+		let sent = record_sent(&mut app, connection);
+		request_session(
+			&mut app,
+			connection,
+			UVec2::new(40, 8),
+			"xterm",
+			SshEvent::RequestExec("/alpha?theme.primary=nope".into()),
+		);
+		let events = sent.lock().unwrap().clone();
+		let [SshEvent::Stderr(message), SshEvent::Close(Some(frame))] =
+			&events[..]
+		else {
+			panic!("expected a stderr message then a close, sent {events:?}");
+		};
+		String::from_utf8_lossy(message).xpect_contains("primary");
+		frame.code.xpect_eq(2);
+		app.world()
+			.entity(connection)
+			.contains::<Navigator>()
+			.xpect_false();
 	}
 
 	/// An ssh session's page views carry its peer's country, looked up in the

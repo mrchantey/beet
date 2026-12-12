@@ -36,14 +36,10 @@ pub struct Hyperlink(pub SmolStr);
 #[derive(Debug, Clone, Component)]
 pub struct Marker(pub SmolStr);
 
-/// Marks a [`Marker`] [`apply_markers`] led with a record's failure glyph, so
-/// the glyph goes once the record reads.
+/// Marks a [`Marker`] [`apply_markers`] led with a record's failure kind, so
+/// the label goes once the record reads.
 #[derive(Debug, Clone, Component)]
 pub(crate) struct FailureMarker;
-
-/// The glyph leading an element bound to a record whose read failed
-/// ([`RecordFailure`]), before its kind, ie `⚠ invalid`.
-const FAILURE_GLYPH: &str = "⚠";
 
 /// Width of the `<hr>` rule, matching the legacy visitor renderer.
 const HR_RULE: &str = "────────────────────";
@@ -76,7 +72,7 @@ pub(crate) fn apply_hyperlinks(mut commands: Commands, elements: ElementQuery) {
 /// track and a color's swatch.
 /// The `<blockquote>` callout draws its own thick left border via the box model,
 /// so no per-paragraph quote bar is added. An element bound to a record whose
-/// read failed leads with [`FAILURE_GLYPH`] and the failure's kind, after any
+/// read failed leads with the failure's kind in brackets, ie `[invalid]`, after any
 /// marker of its own, the terminal's mark where the web has the failure's
 /// classes ([`RecordFailure::classes`]).
 pub(crate) fn apply_markers(
@@ -115,7 +111,7 @@ pub(crate) fn apply_markers(
 				commands.entity(view.entity).insert((
 					Marker(
 						format!(
-							"{}{FAILURE_GLYPH} {} ",
+							"{}[{}] ",
 							marker.unwrap_or_default(),
 							failure.kind
 						)
@@ -606,10 +602,10 @@ mod tests {
 		.xpect_contains("Body");
 	}
 
-	/// An element bound to a record whose read failed leads with the glyph
-	/// and the failure's kind.
+	/// An element bound to a record whose read failed leads with the
+	/// failure's kind.
 	#[beet_core::test]
-	fn a_failed_record_leads_with_its_glyph() {
+	fn a_failed_record_leads_with_its_kind() {
 		let failure = RecordFailure::new(
 			RecordId::parse("org.beet.beetmania.todo/self").unwrap(),
 			Owner::User,
@@ -617,7 +613,7 @@ mod tests {
 			"done: expected bool, got string",
 		);
 		render(rsx! { <p {failure}>"plant"</p> })
-			.xpect_contains("⚠ invalid plant");
+			.xpect_contains("[invalid] plant");
 	}
 
 	#[beet_core::test]

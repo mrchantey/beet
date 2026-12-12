@@ -1162,11 +1162,11 @@ mod test {
 		record(&mut world).xpect_eq(value!({ "count": 5, "label": "b" }));
 	}
 
-	/// A viewer's patch, written to my space on its first write and not
+	/// A user's patch, written to my space on its first write and not
 	/// before, survives the author's next compile, which their new entity
 	/// arrives beside.
 	#[beet_core::test]
-	async fn a_viewers_patch_survives_the_authors_next_compile() {
+	async fn a_users_patch_survives_the_authors_next_compile() {
 		let (mut world, source, _) = load(
 			&[("main.bsx", "<main><p>one</p></main>")],
 			(

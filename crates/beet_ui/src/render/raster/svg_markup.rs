@@ -7,7 +7,7 @@ use beet_core::prelude::*;
 /// An `<svg>` and its tree written as a standalone file a rasterizer reads,
 /// which reads no css: each element's looks written in from the cascade as
 /// presentation attributes, each tone variable and color mix resolved to hex from the
-/// tones in scope, in svg's namespace, and sized from its view where it sets
+/// tones its user wears, in svg's namespace, and sized from its view where it sets
 /// no width or height. The terminal draws an inline `<svg>` from it, typed
 /// shapes and raw markup alike.
 #[derive(SystemParam)]
@@ -34,9 +34,9 @@ impl SvgRasterMarkup<'_, '_> {
 		});
 		let markup = Self::standalone(&element, markup);
 		// with no tones in scope, each variable's fallback
-		match self.looks.tones.get(entity) {
-			Ok(tones) => tones.resolve_variables(&markup),
-			Err(_) => Paint::resolve_text(&markup, &|_| None),
+		match self.looks.tones.tones(entity) {
+			Some(tones) => tones.resolve_variables(&markup),
+			None => Paint::resolve_text(&markup, &|_| None),
 		}
 		.xsome()
 	}
@@ -77,14 +77,15 @@ impl SvgRasterMarkup<'_, '_> {
 /// presentation attributes a rasterizer reads, since a raster reads no sheet,
 /// state or variable: each property the element's own cascade declares, a
 /// rule's, a class's or its [`InlineStyle`]'s, with every paint resolved to
-/// plain hex from the tones in scope. What an element inherits it reads from
+/// plain hex from the tones its user wears ([`UserTonesQuery`]). What an
+/// element inherits it reads from
 /// its parent as svg does, so only what it declares is written, and the root
 /// takes the face the page gives it, as an inline svg's text inherits it.
 #[derive(SystemParam)]
 struct SvgLooks<'w, 's> {
 	rules: RuleSetQuery<'w, 's>,
 	css_map: Res<'w, CssTokenMap>,
-	tones: AncestorQuery<'w, 's, &'static ThemeTones>,
+	tones: UserTonesQuery<'w, 's>,
 }
 
 impl SvgLooks<'_, '_> {
@@ -155,7 +156,7 @@ impl SvgLooks<'_, '_> {
 	}
 
 	/// `paint` as a color or none, its tokens resolved for `entity` and its
-	/// variables from the tones in scope, `None` where it resolves to
+	/// variables from the tones its user wears, `None` where it resolves to
 	/// nothing.
 	fn paint(
 		&self,
@@ -163,7 +164,7 @@ impl SvgLooks<'_, '_> {
 		paint: &Paint,
 		memo: &mut CascadeMemo,
 	) -> Option<Paint> {
-		let tones = self.tones.get(entity).ok();
+		let tones = self.tones.tones(entity);
 		let memo = core::cell::RefCell::new(memo);
 		paint.resolve(
 			&|token: &Token| {

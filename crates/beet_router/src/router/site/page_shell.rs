@@ -56,8 +56,8 @@ pub fn PageShell(
 	flow: ShellFlow,
 	entity: Entity,
 	stack: Res<RequestContextStack>,
-	// the scheme default a TUI session seeds from `--color-scheme` (see
-	// `TuiServer`), the theme of the shell's scope; the web ignores it and
+	// the scheme a terminal page defaults to, the theme of the shell's scope
+	// (a session's own arrives as its request's pin); the web ignores it and
 	// follows the OS.
 	themes: AncestorQuery<&Theme>,
 ) -> Result<impl Bundle> {

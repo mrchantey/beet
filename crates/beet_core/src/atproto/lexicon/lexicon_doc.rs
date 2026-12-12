@@ -255,6 +255,27 @@ impl LexiconSchema {
 		}
 	}
 
+	/// The `type` this schema is tagged by, as a lexicon spells it, ie
+	/// `cid-link`.
+	pub fn kind(&self) -> &'static str {
+		match self {
+			Self::Record { .. } => "record",
+			Self::Object(_) => "object",
+			Self::Null => "null",
+			Self::Boolean => "boolean",
+			Self::Integer { .. } => "integer",
+			Self::String { .. } => "string",
+			Self::Bytes => "bytes",
+			Self::CidLink => "cid-link",
+			Self::Blob => "blob",
+			Self::Array { .. } => "array",
+			Self::Ref { .. } => "ref",
+			Self::Union { .. } => "union",
+			Self::Unknown { .. } => "unknown",
+			Self::Space { .. } => "space",
+		}
+	}
+
 	/// The [`rewrite_nsids`](LexiconDoc::rewrite_nsids) of one def.
 	fn rewrite_nsids(
 		&mut self,

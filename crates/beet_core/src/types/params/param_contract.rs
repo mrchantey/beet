@@ -568,6 +568,26 @@ impl ParamField {
 		self.leaf_inner().map(TypeInfo::type_id)
 	}
 
+	/// The params of a dotted group, each keyed by its own name and landing
+	/// beneath this one, ie `primary` of `--theme.primary`; empty for a
+	/// leaf, which a struct spelled as text ([`LiteralParser`]) is.
+	pub fn members(&self) -> Vec<ParamField> {
+		let Some(TypeInfo::Struct(info)) = self.leaf_inner() else {
+			return Vec::new();
+		};
+		if LiteralParser::get(info.type_id()).is_some() {
+			return Vec::new();
+		}
+		info.iter()
+			.filter_map(|field| {
+				let mut target = self.target.clone();
+				target.push(Self::reflected_name(field.name()));
+				Self::reflected(field, &ParamOptions::of_field(field), target)
+					.ok()
+			})
+			.collect()
+	}
+
 	/// How the param is written, as `--help` names it: its type's authored
 	/// hint (`a YYYY-MM-DD date`), a unit enum's variants, else its type's
 	/// short name (`u16`), else its schema's kind.

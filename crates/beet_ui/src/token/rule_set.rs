@@ -492,6 +492,10 @@ pub struct CascadeMemo {
 	/// entity -> the [`Medium`] it renders under, the nearest self or
 	/// ancestor declaring one, so the surface walk runs once per entity.
 	mediums: HashMap<Entity, Medium>,
+	/// entity -> the surface it renders on, whose [`UserDefaults`] lay
+	/// over its scopes' own, so a value is cached per entity and so per
+	/// surface: one page shown on two surfaces is a page built for each.
+	surfaces: HashMap<Entity, Option<Entity>>,
 	values: HashMap<(Entity, TokenKey), Option<Value>>,
 	/// `(Entity, TokenKey)` -> the value declared at the entity or inherited
 	/// from a visual ancestor, the `:root` defaults aside, which each entity
@@ -547,6 +551,10 @@ pub struct RuleSetQuery<'w, 's> {
 	element_query: ElementQuery<'w, 's>,
 	// an element's own declarations, ranked above every rule
 	inline_styles: Query<'w, 's, &'static InlineStyle>,
+	// the surface a page renders on, and the defaults its user lays over
+	// the scopes the page resolves through
+	render_surfaces: Query<'w, 's, &'static RenderSurface>,
+	user_defaults: Query<'w, 's, &'static UserDefaults>,
 }
 
 impl RuleSetQuery<'_, '_> {
@@ -873,20 +881,60 @@ impl RuleSetQuery<'_, '_> {
 	/// Resolves `token` against the `:root` defaults of `entity`'s layers,
 	/// nearest first, so a scope's tones shadow the global ones: the
 	/// lowest-priority fallback consulted once the cascade and ancestor walk
-	/// find nothing.
+	/// find nothing. Each scope's defaults are read through the
+	/// [`UserDefaults`] of the surface `entity` renders on first, so a
+	/// user's tones shadow the scope's own.
 	fn resolve_default(
 		&self,
 		entity: Entity,
 		token: &Token,
 		memo: &mut CascadeMemo,
 	) -> Option<Value> {
-		let value = self
-			.layers(entity, memo)
-			.into_iter()
-			.rev()
-			.filter_map(|scope| self.layer(scope))
-			.find_map(|layer| layer.default_rule().get(token).ok().flatten())?;
+		// no user lays anything over a scope: walk to no surface
+		let user = match self.user_defaults.is_empty() {
+			true => None,
+			false => self
+				.surface(entity, memo)
+				.and_then(|surface| self.user_defaults.get(surface).ok()),
+		};
+		let value =
+			self.layers(entity, memo)
+				.into_iter()
+				.rev()
+				.find_map(|scope| {
+					user.and_then(|user| user.get(scope))
+						.and_then(|rule| rule.get(token).ok().flatten())
+						.or_else(|| {
+							self.layer(scope)?
+								.default_rule()
+								.get(token)
+								.ok()
+								.flatten()
+						})
+				})?;
 		self.follow(entity, value, memo)
+	}
+
+	/// The surface `entity` renders on: the one its nearest self or
+	/// [visual ancestor](RenderTreeQuery::visual_parent) carrying a
+	/// [`RenderSurface`] names, memoized so a tree walks each surface once.
+	fn surface(
+		&self,
+		entity: Entity,
+		memo: &mut CascadeMemo,
+	) -> Option<Entity> {
+		if let Some(surface) = memo.surfaces.get(&entity) {
+			return *surface;
+		}
+		let surface = match self.render_surfaces.get(entity) {
+			Ok(surface) => Some(surface.surface()),
+			Err(_) => self
+				.tree
+				.visual_parent(entity)
+				.and_then(|parent| self.surface(parent, memo)),
+		};
+		memo.surfaces.insert(entity, surface);
+		surface
 	}
 
 	/// The winning declaration of `token` for `entity`'s nearest element:

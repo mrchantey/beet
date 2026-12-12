@@ -94,9 +94,10 @@ mod test {
 	}
 
 	/// The page is themed per request, not per host: a `?color-scheme=` on the
-	/// navigated url pins the scheme class on the served `<body>`, the same two
-	/// hops the site uses (`TuiServer` seeds `Theme::scheme` from
-	/// `--color-scheme`, [`PageClasses`] pins it per request).
+	/// navigated url pins the scheme class on the served `<body>`, the hop a
+	/// session's own scheme takes too (`TuiServer` seeds its session from
+	/// `--color-scheme`, its navigator pins it on every request and
+	/// [`PageClasses`] reads it).
 	#[beet_core::test]
 	async fn page_pins_color_scheme() {
 		// the session default (dark) with no override ...

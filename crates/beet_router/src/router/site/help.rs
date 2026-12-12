@@ -78,9 +78,10 @@ fn launch_params() -> Vec<RouteParam> {
 					!BootstrapConfig::REQUEST_RANK
 						.contains(&field.flag().as_str())
 				})
-				.map(|field| RouteParam {
+				.flat_map(RouteParam::rows)
+				.map(|row| RouteParam {
 					required: false,
-					..RouteParam::from(field)
+					..row
 				})
 				.collect()
 		})
@@ -277,7 +278,7 @@ impl RouteEntry {
 			href: format!("/{path}"),
 			tag,
 			details,
-			params: own.into_iter().map(RouteParam::from).collect(),
+			params: own.into_iter().flat_map(RouteParam::rows).collect(),
 			inherited,
 		}
 	}
@@ -306,7 +307,7 @@ impl ParamsGroup {
 				let params = params
 					.into_iter()
 					.filter(|field| listed.insert(field.flag().to_string()))
-					.map(RouteParam::from)
+					.flat_map(RouteParam::rows)
 					.collect::<Vec<_>>();
 				(!params.is_empty()).then(|| Self {
 					extractor: extractor.name.to_string(),
@@ -333,15 +334,31 @@ pub(crate) struct RouteParam {
 	pub description: Option<String>,
 }
 
-impl From<&ParamField> for RouteParam {
-	fn from(field: &ParamField) -> Self {
-		Self {
+impl RouteParam {
+	/// The rows `field` lists as: itself, or for a dotted group one row per
+	/// member at any depth, ie `theme.primary`, required only where every
+	/// group above it is.
+	fn rows(field: &ParamField) -> Vec<Self> {
+		let row = Self {
 			name: field.flag().to_string(),
 			kind: field.kind().to_string(),
 			required: field.is_required(),
 			short: field.short().map(|short| short.to_string()),
 			description: field.description().map(String::from),
+		};
+		let members = field.members();
+		if members.is_empty() {
+			return vec![row];
 		}
+		members
+			.iter()
+			.flat_map(Self::rows)
+			.map(|member| Self {
+				name: format!("{}.{}", row.name, member.name),
+				required: row.required && member.required,
+				..member
+			})
+			.collect()
 	}
 }
 

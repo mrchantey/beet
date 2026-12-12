@@ -12,8 +12,9 @@ use beet_core::prelude::*;
 /// brand that has picked its own key colors overrides them individually, and
 /// the neutral key is split per mode so a light scheme can be cream while its
 /// dark twin is a near-black of its own (see [`ThemeTones`]). The scheme is
-/// the default a non-html target (the terminal) falls back to when a request
-/// pins none, eg seeded from a `--color-scheme` CLI argument by the live TUI.
+/// the default a non-html target (the terminal) falls back to when neither a
+/// request nor its user pins one, a terminal session's `--color-scheme`
+/// being its own layer ([`UserTheme`]) and never this.
 ///
 /// # Scope
 ///
@@ -49,7 +50,7 @@ pub struct Theme {
 	pub neutral_variant: Option<Color>,
 	/// The key color of the error palette.
 	pub error: Option<Color>,
-	/// The world-wide default color scheme for non-web targets.
+	/// The default color scheme of non-web targets under this scope.
 	pub scheme: ColorScheme,
 }
 
@@ -129,8 +130,8 @@ pub struct MaterialStylePlugin;
 
 impl Plugin for MaterialStylePlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(CorePlugin, CssPlugin)>()
-			.register_type::<(Theme, ThemeTones, StyleToken)>()
+		app.install_types::<(TokenPlugin, CssPlugin)>()
+			.register_type::<(Theme, ThemeTones, StyleToken, ThemeKeys)>()
 			.add_observer(derive_on_insert);
 		// Extend the global rule set rather than replacing it, so the prose
 		// `default_element_rules` seeded by `StylePlugin` (em → italic, h1 →
@@ -162,6 +163,7 @@ impl Plugin for MaterialStylePlugin {
 			(
 				derive_theme_tones,
 				rebuild_theme_tones,
+				UserScopes::derive,
 				StyleToken::check_declarations,
 				StyleToken::check_bindings,
 			)
@@ -293,7 +295,7 @@ pub(crate) fn scheme_independent_declarations() -> Rule {
 mod tests {
 	use super::*;
 
-	/// A viewer's patch to the entry's theme sets the one field it names
+	/// A user's patch to the entry's theme sets the one field it names
 	/// in place, and my home's theme darkens a package never visited, each
 	/// leaving the author's other fields be.
 	#[cfg(all(feature = "scene", feature = "json"))]

@@ -45,6 +45,18 @@
 //! tree that must not see the one it is mounted under, another package's
 //! hosted under a route of the host's, an anchor at the global entity.
 //!
+//! A scope is the package's, and a surface is its user's: what a user
+//! lays over every theme it is shown, a terminal session's own keys and its
+//! account's home record, is the surface's [`UserTheme`](material::UserTheme),
+//! never the scope's. Each scope's tones laid under that user land in the
+//! surface's [`UserDefaults`](crate::prelude::UserDefaults), which the
+//! cascade reads before the scope's own `:root` defaults for every element
+//! rendering on that surface, so two sessions showing one page each wear
+//! their own colors. Every reader of a user's colors (the cascade, a
+//! picture drawn of the tones, a raster) reads them through one
+//! [`UserTonesQuery`](material::UserTonesQuery), and what leaves the page
+//! (a derived file, an icon, a card) reads its scope's tones alone.
+//!
 //! A rule may also be gated on a color scheme ([`Rule::scheme`](crate::prelude::Rule),
 //! `<Rule scheme="dark">`): it applies where the element's nearest
 //! `.light-scheme`/`.dark-scheme` class names that scheme, the page's own on

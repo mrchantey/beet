@@ -12,4 +12,6 @@ pub use style_token::*;
 pub mod themes;
 pub mod tones;
 pub mod typography;
+mod user_theme;
 pub use material_plugin::*;
+pub use user_theme::*;

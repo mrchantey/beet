@@ -15,9 +15,10 @@ use beet_ui::prelude::*;
 /// [`Running<Response>`](beet_action::prelude::Running) parks the process up. The
 /// facet wires the live host: a [`StdioTerminal`] paired with a [`PageHost::bundle`]
 /// buffer, plus an in-world [`Navigator`] pointed at this router, started at the
-/// request path (`-- docs/design/form`, default home `/`). A
-/// `--color-scheme=light|dark` argument seeds the world-wide [`Theme::scheme`], the
-/// session's scheme on every page (layouts consult it). The surface then runs
+/// request path (`-- docs/design/form`, default home `/`). The surface is the
+/// session's own layer ([`SessionTheme`]): `--color-scheme=light|dark` and the
+/// keys `--theme.<key>=<color>` seed its theme, worn on every page it shows
+/// and by no other session, the scope's [`Theme`] left as it is. The surface then runs
 /// persistently, repainting reactively as navigation and input change the page;
 /// the `CharcellTuiPlugin` loop drives it and Ctrl+c exits. On the shutdown
 /// signal it despawns that host, so the terminal does not outlive the run.
@@ -77,13 +78,12 @@ async fn serve_tui(
 	parts: RequestParts,
 	shutdown: OnceValueRx<()>,
 ) -> Result {
-	let scheme = ColorSchemeParams::of(&parts);
 	// the opening route is recorded on the server (the shared mechanism the SSH
 	// server also reads), resolved against this server's own url space.
 	entity
 		.insert(OpeningRoute::resolve(&entity, &parts).await?)
 		.await?;
-	let Some(host) = start_tui(entity.clone(), scheme).await? else {
+	let Some(host) = start_tui(entity.clone(), parts).await? else {
 		return Ok(());
 	};
 	shutdown.wait().await;
@@ -103,7 +103,7 @@ async fn serve_tui(
 /// server was despawned before it could boot.
 async fn start_tui(
 	entity: AsyncEntity,
-	scheme: Option<ColorScheme>,
+	parts: RequestParts,
 ) -> Result<Option<Entity>> {
 	// a briefly-spawned server (eg during serialization) has no business booting
 	if !entity.is_alive().await {
@@ -129,33 +129,30 @@ async fn start_tui(
 	// "Loading…" placeholder and *without* the navigator yet, so the first frames
 	// paint loading rather than a blank screen. It reads through the router it
 	// browses, as the navigator would anchor it, so the loading page already
-	// wears the router's theme, and `--color-scheme` pins that theme's scheme.
+	// wears the router's theme. It is the session's own layer, which the
+	// request's theme seeds and is read back from before the first page.
 	let server = entity.id();
-	let host = entity
+	let (host, seed) = entity
 		.world()
-		.with(move |world: &mut World| -> Result<Entity> {
-			if let Some(scheme) = scheme {
-				AncestorQuery::world_entity::<Theme>(world, router)
-					.and_then(|scope| world.get_mut::<Theme>(scope))
-					.ok_or_else(|| {
-						bevyhow!(
-							"`--color-scheme` pins the theme of the router's scope, and none applies: `MaterialStylePlugin` installs the global one"
-						)
-					})?
-					.scheme = scheme;
-			}
+		.with(move |world: &mut World| -> Result<(Entity, Map)> {
+			let seed = SessionTheme::seed(
+				parts.params(),
+				world.resource::<AppTypeRegistry>(),
+			)?;
 			let host = world
 				.spawn((
 					StdioTerminal::default(),
 					PageHost::bundle(terminal_ext::size()),
+					SessionTheme::layer(),
 					ScopeAnchor(router),
 					ChildOf(server),
 				))
 				.id();
 			set_loading_page(world, host);
-			host.xok()
+			(host, seed).xok()
 		})
 		.await?;
+	SessionTheme::open(&entity.world().entity(host), seed).await?;
 	// `<RoutesDir>` discovery runs as an async task a few ticks behind boot, so the
 	// opening route is not in the tree the instant the navigator loads it. Settle it
 	// first so the home page resolves on the first load rather than flashing a
@@ -172,4 +169,43 @@ async fn start_tui(
 		})
 		.await;
 	Ok(Some(host))
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// A live terminal's routes take the session's theme keys beside its
+	/// scheme, so `--help` lists each.
+	#[beet_core::test]
+	async fn help_lists_the_session_theme() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let server = world
+			.spawn((
+				TuiServer {
+					default_boot: false,
+				},
+				children![(Router::with_defaults(), children![
+					render_action::fixed_func_route("alpha", || {
+						rsx! { <p>"Alpha page"</p> }
+					})
+				])],
+			))
+			.flush();
+		let router = world.entity(server).get::<Children>().unwrap()[0];
+		world
+			.entity_mut(router)
+			.exchange(
+				Request::from_cli_str("alpha --help")
+					.with_header::<header::Accept>(vec![MediaType::Markdown]),
+			)
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("theme.primary")
+			.xpect_contains("theme.neutral-light")
+			.xpect_contains("color-scheme");
+	}
 }

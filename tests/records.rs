@@ -2,7 +2,7 @@
 //! counter document placed twice on a page, each instance holding an inline
 //! record of its own, named by its place, and a user's todos, a seeded
 //! collection of named records, each kept on the user's device in the
-//! `UserTableStore` the package designates, beside the patches a viewer lays
+//! `UserTableStore` the package designates, beside the patches a user lays
 //! over the entry's theme. Every case runs on both surfaces: booted
 //! into an in-process terminal, where the device's store is the package
 //! store a reboot reads again, and served as the binary serves it to a real
@@ -106,9 +106,9 @@ async fn an_emptied_collection_stays_empty(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
-/// A viewer's patch to the entry's theme, kept on their device, repaints
+/// A user's patch to the entry's theme, kept on their device, repaints
 /// the page on the next session and the session after it.
-async fn a_viewers_theme_patch_repaints_the_page(mut host: impl DeviceHost) {
+async fn a_users_theme_patch_repaints_the_page(mut host: impl DeviceHost) {
 	host.wait_for("beets counted 0").await;
 	let authored = host.color_of("beets counted 0").await;
 	host.put_patch(
@@ -136,7 +136,7 @@ on_every_surface!(
 	two_counters_hold_two_counts,
 	todos_are_created_ticked_and_listed,
 	an_emptied_collection_stays_empty,
-	a_viewers_theme_patch_repaints_the_page,
+	a_users_theme_patch_repaints_the_page,
 );
 
 /// A surface whose device store a case writes as another session on the
@@ -229,13 +229,13 @@ mod terminal_only {
 		};
 		let mut host = TuiHost::boot(store, ENTRY, UVec2::new(100, 40)).await;
 		host.goto("/todos").await;
-		host.wait_for("⚠ invalid").await;
+		host.wait_for("[invalid]").await;
 		host.shows("plant done").await.xpect_false();
 		host.reload().await;
-		host.wait_for("⚠ invalid").await;
+		host.wait_for("[invalid]").await;
 		stored(&host).await.xpect_eq(planted);
 		host.click_text("Reset").await;
-		host.wait_for_absence("⚠ invalid").await;
+		host.wait_for_absence("[invalid]").await;
 		host.shows("done").await.xpect_false();
 		stored(&host).await.xnot().xpect_contains("3lf2a7kq3xc2a");
 		host.close().await;

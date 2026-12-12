@@ -341,6 +341,61 @@ mod test {
 			.xpect_contains(r#"width="12""#);
 	}
 
+	/// A surface whose user set a key rasterizes the `<svg>` in its
+	/// user's tone, the tone variable resolved as that user wears it.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	async fn a_terminal_rasterizes_in_its_users_tones() {
+		use crate::render::charcell::test_host::TestHost;
+		let mut host = TestHost::new();
+		host.app.add_plugins(material::MaterialStylePlugin);
+		host.app.install_types::<(AsyncPlugin, InlineSvg, Button)>();
+		host.app
+			.world_mut()
+			.entity_mut(host.host)
+			.insert(KittyGraphicsSupport { enabled: true });
+		let red = Color::srgb_u8(0xff, 0, 0);
+		let keys = ThemeKeys {
+			primary: Some(red),
+			..default()
+		}
+		.fields(&host.app.world().resource::<AppTypeRegistry>().read())
+		.unwrap();
+		let body = BsxParser::body(
+			host.app.world(),
+			r#"<InlineSvg src="art/dot.svg" width="12"/>"#,
+		)
+		.unwrap();
+		let store = store(&[("art/dot.svg", SVG)]).await;
+		host.spawn_content((
+			store,
+			Theme::default(),
+			UserTheme::new(Value::Map(keys)),
+		));
+		let host_id = host.host;
+		host.app
+			.world_mut()
+			.spawn_template(body)
+			.unwrap()
+			.insert(ChildOf(host_id));
+		host.rasterizes_at(24).await.xpect_true();
+		let tone = ThemeTones::new(&Theme {
+			primary: Some(red),
+			..default()
+		})
+		.tone(ThemePalette::Primary, 40)
+		.to_srgba()
+		.to_hex();
+		let world = host.app.world_mut();
+		world
+			.query::<&crate::render::charcell::SvgRaster>()
+			.single(world)
+			.unwrap()
+			.0
+			.clone()
+			.xpect_contains(format!("fill:{tone}"));
+	}
+
 	/// The error the build of an `<InlineSvg>` failed with.
 	fn build_error(world: &mut World) -> String {
 		world

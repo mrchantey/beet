@@ -68,11 +68,17 @@ pub mod prelude {
 	#[cfg(feature = "style")]
 	pub use crate::style::material::Theme;
 	#[cfg(feature = "style")]
+	pub use crate::style::material::ThemeKeys;
+	#[cfg(feature = "style")]
 	pub use crate::style::material::ThemePalette;
 	#[cfg(feature = "style")]
 	pub use crate::style::material::ThemeTints;
 	#[cfg(feature = "style")]
 	pub use crate::style::material::ThemeTones;
+	#[cfg(feature = "style")]
+	pub use crate::style::material::UserTheme;
+	#[cfg(feature = "style")]
+	pub use crate::style::material::UserTonesQuery;
 	/// The shared class-name vocabulary, reached through the `classes::` prefix.
 	#[cfg(feature = "style")]
 	pub use crate::style::material::classes;

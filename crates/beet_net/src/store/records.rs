@@ -905,6 +905,19 @@ impl Records {
 			.xok()
 	}
 
+	/// The record the session holds of `collection` at `self`, which lays
+	/// over every component of the type whose collection it is as my home's
+	/// does, nearer: what the session's own request set, ie a terminal's
+	/// `--theme.primary`. `None` where no session is read or it holds none.
+	pub async fn session(&self, collection: &Nsid) -> Result<Option<Value>> {
+		let Some(session) = &self.session else {
+			return Ok(None);
+		};
+		self.read_row(session, &RecordId::named(collection.clone(), Rkey::SELF))
+			.await?
+			.xok()
+	}
+
 	/// The store of each layer read, beside its layer, release aside.
 	pub fn stores(&self) -> Vec<(Layer, &TableStore)> {
 		[
@@ -2223,6 +2236,35 @@ mod test {
 			.xpect_eq(Some(value!({ "scheme": "dark" })));
 	}
 
+	/// A user's record of a collection written under a session lands in
+	/// the session and reads back as the session's own, my space untouched.
+	#[beet_core::test]
+	async fn reads_the_sessions_own_record() {
+		let (mine, session) = (tables(), tables());
+		let collection = Nsid::parse("org.beet.ui.theme").unwrap();
+		let records = Records::user(mine.clone())
+			.with_collection(collection.clone(), Owner::User);
+		records.session(&collection).await.unwrap().xpect_none();
+		let records = records.with_session(session);
+		records
+			.put(
+				&RecordId::named(collection.clone(), Rkey::SELF),
+				value!({ "scheme": "Light" }),
+			)
+			.await
+			.unwrap();
+		records
+			.session(&collection)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "scheme": "Light" })));
+		Records::user(mine)
+			.with_collection(collection.clone(), Owner::User)
+			.stored(&RecordId::named(collection, Rkey::SELF))
+			.await
+			.unwrap()
+			.xpect_none();
+	}
 
 	/// A patch is written to my space like a record, creating it, and a
 	/// reset discards everything my space holds while the session and the

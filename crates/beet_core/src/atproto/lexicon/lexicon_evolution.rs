@@ -125,7 +125,7 @@ fn compare(
 		(old, new)
 			if core::mem::discriminant(old) != core::mem::discriminant(new) =>
 		{
-			push(format!("changed from {} to {}", kind(old), kind(new)));
+			push(format!("changed from {} to {}", old.kind(), new.kind()));
 		}
 		_ => {}
 	}
@@ -188,26 +188,6 @@ fn tightened(
 		(None, Some(_)) => true,
 		(Some(old), Some(new)) => tighter(old, new),
 		_ => false,
-	}
-}
-
-/// The lexicon type `schema` is, as a lexicon spells it.
-fn kind(schema: &LexiconSchema) -> &'static str {
-	match schema {
-		LexiconSchema::Record { .. } => "record",
-		LexiconSchema::Object(_) => "object",
-		LexiconSchema::Null => "null",
-		LexiconSchema::Boolean => "boolean",
-		LexiconSchema::Integer { .. } => "integer",
-		LexiconSchema::String { .. } => "string",
-		LexiconSchema::Bytes => "bytes",
-		LexiconSchema::CidLink => "cid-link",
-		LexiconSchema::Blob => "blob",
-		LexiconSchema::Array { .. } => "array",
-		LexiconSchema::Ref { .. } => "ref",
-		LexiconSchema::Union { .. } => "union",
-		LexiconSchema::Unknown { .. } => "unknown",
-		LexiconSchema::Space { .. } => "space",
 	}
 }
 

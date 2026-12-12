@@ -29,10 +29,11 @@ impl PageClasses {
 	/// The page body classes for a request: [`classes::PAGE`] plus the resolved
 	/// color-scheme class.
 	///
-	/// An explicit `?color-scheme=light|dark` pins the scheme on both targets;
-	/// absent it, a non-html target (the terminal) uses the [`Theme::scheme`]
-	/// of the page's scope, and the web adds no class so its `color_scheme.js`
-	/// follows the OS. A bare-rendered page (eg the dev CLI help, with no
+	/// An explicit `?color-scheme=light|dark` pins the scheme on both targets,
+	/// a terminal session's own among them, which its navigator pins on every
+	/// request ([`SessionTheme`]); absent it, a non-html target uses the
+	/// [`Theme::scheme`] of the page's scope, and the web adds no class so its
+	/// `color_scheme.js` follows the OS. A bare-rendered page (eg the dev CLI help, with no
 	/// layout) is themed the same.
 	///
 	/// ## Errors
@@ -81,8 +82,8 @@ mod test {
 	/// negotiated scheme.
 	#[beet_core::test]
 	fn refuses_an_unknown_scheme() {
-		// the scheme's parser registers as the style plugin builds
-		StylePlugin.into_world();
+		// the scheme's parser registers as the token plugin builds
+		TokenPlugin::world();
 		let declaration =
 			ParamsDeclaration::new::<PageClasses, ColorSchemeParams>();
 		let validate = |query: &str| {

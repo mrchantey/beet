@@ -327,18 +327,22 @@ impl Plugin for RouterPlugin {
 					(BootParams, ServerParams),
 				>(),
 				PageClasses::declare_scheme_on::<TuiServer>(),
+				SessionTheme::declare_on::<TuiServer>(),
 			));
 			// the multi-tenant SSH-TUI server, likewise declarable in a markup
 			// spread. Registered by feature rather than by `SshTuiPlugin` (which
 			// adds the per-connection behavior), so an entry naming it resolves in
 			// any binary that linked the transport.
 			#[cfg(feature = "ssh")]
-			app.register_type::<SshTuiServer>().install(
+			app.register_type::<SshTuiServer>().install((
 				SubtreeParams::declare_on::<
 					SshTuiServer,
 					(BootParams, ServerParams),
 				>(),
-			);
+				// each session's request pins its scheme, ie the one its
+				// layer sets, on every page it opens
+				PageClasses::declare_scheme_on::<SshTuiServer>(),
+			));
 			// the scripted route marker in the one instantiation `<ScriptRoute>`
 			// builds: the whole request in, whatever the script returned out.
 			// `Script<Value, Value>` itself is registered upstream by

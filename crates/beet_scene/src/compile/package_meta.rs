@@ -670,7 +670,7 @@ mod test {
 	<F64Field name="flat" min={0} max={1} step={0.01} description="How much of the tip is cut flat, 0 pointed, 1 square across the shoulders"/>
 </GroupField>
 <GroupField name="colors" label="Colors">
-	<EnumField name="mode" variants={["light", "dark", "auto"]} description="Which of each part's two tones it wears, auto following the viewer's preferred scheme"/>
+	<EnumField name="mode" variants={["light", "dark", "auto"]} description="Which of each part's two tones it wears, auto following the user's preferred scheme"/>
 	<DocumentField name="left" document="./Part.bsx" default={{palette:"primary", tone_light:43, tone_dark:60}}/>
 	<DocumentField name="right" document="./Part.bsx" default={{palette:"primary", tone_light:65, tone_dark:90}}/>
 	<DocumentField name="bottom" document="./Part.bsx" default={{palette:"primary", tone_light:24, tone_dark:45}}/>

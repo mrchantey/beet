@@ -14,6 +14,9 @@ visibility = "unlisted"
 	<p>
 		Every tone 0 to 100 of each palette is a design token too, named by its palette then its tone, <code>$token:Primary24</code>. A page or a picture needing a name of its own declares it as an alias, <code>&lt;StyleToken name="LogoOld" value="$token:Primary24"/&gt;</code>, and binds it as it binds a role, <code>fill="$token:LogoOld"</code>. An alias is written as the tone's own variable, so it follows whatever palette the page wears, a key changed above included, and is declared again with <code>scheme="dark"</code> for the dark scheme's tone, so the logo's beets, declared in <code>site/templates/Styles.bsx</code>, age through their tones in either scheme on the web and the terminal alike. A token may hold any value a style does, ie <code>&lt;StyleToken name="LogoCorner" type=Length value=Px(8.0)/&gt;</code>.
 	</p>
+	<p>
+		A terminal session wears a theme of its own, laid over every theme it shows and seen by no other session: the live terminal's <code>--color-scheme=light</code> and <code>--theme.primary=#ff0000</code>, or the same params in an ssh session's path, <code>ssh -t &lt;host&gt; '/docs?theme.primary=%23ff0000'</code>, each key a field of the theme. A session whose surface carries an account's home wears that home's theme record beneath its own keys, so a terminal keeps nothing of its own. What leaves the page, the icons, the social cards and every derived file, keeps the site's own colors.
+	</p>
 	<ThemeData/>
 	<div class="design-row">
 		<div id="palette-editor" class="design-row"></div>

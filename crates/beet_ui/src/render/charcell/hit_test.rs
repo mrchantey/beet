@@ -1250,7 +1250,7 @@ mod test {
 		host.step();
 		host.step();
 
-		// the cell the value is painted in, found the way a viewer finds it
+		// the cell the value is painted in, found the way a user finds it
 		let frame = host.frame_plain();
 		let (row, col) = frame
 			.lines()

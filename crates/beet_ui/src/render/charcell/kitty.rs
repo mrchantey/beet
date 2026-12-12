@@ -415,6 +415,7 @@ pub(crate) fn svgs_may_have_changed(
 			Changed<ElementStateMap>,
 			Changed<RuleSet>,
 			Changed<ThemeTones>,
+			Changed<UserDefaults>,
 			Changed<KittyGraphicsSupport>,
 			Changed<KittyImage>,
 		)>,

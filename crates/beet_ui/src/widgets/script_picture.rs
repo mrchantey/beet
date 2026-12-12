@@ -179,10 +179,43 @@ impl ScriptPicture {
 		let resources = picture
 			.resources
 			.iter()
-			.map(|name| (name.clone(), name.read_scoped(world, entity)?).xok())
+			.map(|name| {
+				(name.clone(), Self::resource(world, entity, name)?).xok()
+			})
 			.collect::<Result<Vec<_>>>()?;
 		// an `<img>` reads no variable of the page, so its colors are literal
 		DrawingScript::input(props, DrawingFills::Literal, resources)
+	}
+
+	/// The resource `name` names for `entity`, read from its scope, but for
+	/// [`ThemeTones`], which are its user's ([`UserTonesQuery`]), so a
+	/// picture on a session's surface draws in the colors that session
+	/// sees.
+	fn resource(
+		world: &mut World,
+		entity: Entity,
+		name: &ReflectName,
+	) -> Result<Value> {
+		if !Self::names_tones(world, name) {
+			return name.read_scoped(world, entity);
+		}
+		let tones = world.with_state::<UserTonesQuery, _>(|user| {
+			user.tones(entity).cloned()
+		});
+		let Some(tones) = tones else {
+			return Value::Null.xok();
+		};
+		let registry = world.resource::<AppTypeRegistry>().read();
+		reflect_value_ext::reflect_to_value(&tones, &registry)
+			.ok_or_else(|| bevyhow!("`{name}` does not serialize"))
+	}
+
+	/// Whether `name` names [`ThemeTones`].
+	fn names_tones(world: &World, name: &ReflectName) -> bool {
+		name.carried_registration(&world.resource::<AppTypeRegistry>().read())
+			.is_some_and(|registration| {
+				registration.type_id() == core::any::TypeId::of::<ThemeTones>()
+			})
 	}
 
 	/// The entity holding the props `entity` draws.
@@ -361,12 +394,15 @@ impl ScriptPicture {
 		if changed(world.entity(instance).get_change_ticks::<Props>()) {
 			return true;
 		}
-		world
+		let resources = world
 			.get::<Self>(entity)
 			.map(|picture| picture.resources.clone())
-			.unwrap_or_default()
+			.unwrap_or_default();
+		resources
 			.iter()
 			.any(|name| changed(name.scoped_change_ticks(world, entity)))
+			|| resources.iter().any(|name| Self::names_tones(world, name))
+				&& UserTonesQuery::changed(world, entity, last_run, this_run)
 	}
 }
 
@@ -647,6 +683,76 @@ mod test {
 			.set_path(&FieldPath::parse("size").into_inner(), 30)
 			.unwrap();
 		host.rasterizes_at(60).await.xpect_true();
+	}
+
+	/// A picture taking [`ThemeTones`] draws in the tones its user wears:
+	/// its scope's off any surface, and drawn again in the user's once its
+	/// page is shown on a surface whose user set a key.
+	#[beet_core::test]
+	async fn draws_in_its_users_tones() {
+		let store = BlobStore::temp();
+		store
+			.insert(
+				&fwd_path!("scripts/tones.js"),
+				"const Tones = { svg: (input) => `<svg xmlns=\"http://www.w3.org/2000/svg\" fill=\"${input.ThemeTones.primary[40]}\"/>` };",
+			)
+			.await
+			.unwrap();
+		let mut world = (
+			TemplatePlugin,
+			RecordPlugin,
+			BsxDefaultsPlugin,
+			material::MaterialStylePlugin,
+		)
+			.into_world();
+		let site = world.spawn((store, Props(value!({})))).id();
+		let picture = world
+			.spawn((ChildOf(site), ScriptPicture {
+				src: DocPath::parse("scripts/tones.js").unwrap(),
+				call: "Tones.svg".into(),
+				resources: vec!["ThemeTones".into()],
+				overrides: default(),
+				alt: default(),
+			}))
+			.id();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		let svg = |world: &mut World| {
+			let image = world.get::<PictureDraws>(picture).unwrap().image;
+			let src = ElementWorldMut::new(world.entity_mut(image.unwrap()))
+				.attribute("src")
+				.unwrap()
+				.to_string();
+			Url::coerce(&src).media_bytes().unwrap().bytes().to_vec()
+		};
+		let fill = |theme: &Theme| {
+			format!(
+				"fill=\"{}\"",
+				ThemeTones::new(theme)
+					.tone(ThemePalette::Primary, 40)
+					.to_srgba()
+					.to_hex()
+			)
+		};
+		String::from_utf8(svg(&mut world))
+			.unwrap()
+			.xpect_contains(fill(&Theme::default()));
+		let red = Color::srgb_u8(0xff, 0, 0);
+		let keys = ThemeKeys {
+			primary: Some(red),
+			..default()
+		}
+		.fields(&world.resource::<AppTypeRegistry>().read())
+		.unwrap();
+		let surface = world.spawn(UserTheme::new(Value::Map(keys))).id();
+		world.entity_mut(site).insert(RenderSurface(surface));
+		world.run_schedule(PreUpdate);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		String::from_utf8(svg(&mut world))
+			.unwrap()
+			.xpect_contains(fill(&Theme {
+				primary: Some(red),
+				..default()
+			}));
 	}
 
 	#[beet_core::test]

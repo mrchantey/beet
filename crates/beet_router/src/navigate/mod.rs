@@ -45,6 +45,11 @@ pub use dom_server::*;
 mod dom_host;
 #[cfg(feature = "std")]
 pub use dom_host::*;
+// std: a terminal session's theme, the session layer its request seeds
+#[cfg(feature = "std")]
+mod session_theme;
+#[cfg(feature = "std")]
+pub use session_theme::*;
 // terminal-only: the live-TUI server entry (needs beet_ui StdioTerminal).
 #[cfg(feature = "tui")]
 mod tui_server;

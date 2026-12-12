@@ -30,7 +30,7 @@ pub struct SessionTableStore;
 /// `Theme`, in packages whose authors never thought of it.
 ///
 /// Declared by the runtime above whatever package it opens, never by a
-/// package, since it is the viewer's and not the author's: on the global
+/// package, since it is the user's and not the author's: on the global
 /// entity, which every subject reaches by ancestry, or on a launch's root.
 ///
 /// ```html

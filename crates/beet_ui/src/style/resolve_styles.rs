@@ -105,6 +105,9 @@ pub(crate) fn resolve_styles(
 	// so this fires on a real resize or first sight, not on paint's per-frame
 	// buffer writes.
 	resized: Query<Entity, Changed<MediaViewport>>,
+	// a surface whose user laid other defaults over its scopes re-resolves
+	// its whole tree, the tones it shows being its user's
+	reviewed: Query<Entity, Changed<UserDefaults>>,
 	// an element's own declarations re-resolve it and what inherits from it,
 	// never its whole tree, so a tween restyles one element each frame
 	restyled: Query<Entity, Changed<InlineStyle>>,
@@ -163,22 +166,27 @@ pub(crate) fn resolve_styles(
 		.collect::<HashSet<_>>();
 	// a resized surface seeds the traversal (its whole tree, portals included,
 	// re-resolves below) — only worth it when a width-gated rule exists to
-	// change the outcome. The seeds are the nearest nodes the cascade owns:
-	// a bare buffer host, or a text node carrying an authored style, is walked
-	// through rather than resolved, so a resize never touches a node nothing
-	// in the cascade would otherwise reach.
-	if !resized.is_empty() && cascade.rules().has_width_media() {
-		let mut pending = resized
-			.iter()
-			.map(|entity| tree.resolve(entity))
-			.collect::<Vec<_>>();
-		while let Some(entity) = pending.pop() {
-			if owned.contains(entity) {
-				roots.insert(entity);
-				continue;
-			}
-			pending.extend(tree.children(entity));
+	// change the outcome — as does a surface whose user's defaults moved.
+	// The seeds are the nearest nodes the cascade owns: a bare buffer host,
+	// or a text node carrying an authored style, is walked through rather
+	// than resolved, so a resize never touches a node nothing in the cascade
+	// would otherwise reach.
+	let resized = match resized.is_empty() || !cascade.rules().has_width_media()
+	{
+		true => Vec::new(),
+		false => resized.iter().collect(),
+	};
+	let mut pending = resized
+		.into_iter()
+		.chain(reviewed.iter())
+		.map(|entity| tree.resolve(entity))
+		.collect::<Vec<_>>();
+	while let Some(entity) = pending.pop() {
+		if owned.contains(entity) {
+			roots.insert(entity);
+			continue;
 		}
+		pending.extend(tree.children(entity));
 	}
 
 	// within-pass cascade memo, keyed by `(entity, token)`. Resolving the page

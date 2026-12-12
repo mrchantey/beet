@@ -18,6 +18,9 @@ pub struct ColorSchemeParams {
 }
 
 impl ColorSchemeParams {
+	/// The key a request pins its scheme by, ie `?color-scheme=light`.
+	pub const KEY: &str = "color-scheme";
+
 	/// The scheme `parts` pins, if any. Lenient: a scheme no page knows is
 	/// the negotiated one rather than a failed render.
 	pub fn of(parts: &RequestParts) -> Option<ColorScheme> {
@@ -53,6 +56,14 @@ impl ColorScheme {
 			"light" => Some(Self::Light),
 			"dark" => Some(Self::Dark),
 			_ => None,
+		}
+	}
+
+	/// The keyword [`parse`](Self::parse) reads, ie `light`.
+	pub fn keyword(self) -> &'static str {
+		match self {
+			Self::Light => "light",
+			Self::Dark => "dark",
 		}
 	}
 
