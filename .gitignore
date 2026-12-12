@@ -11,7 +11,9 @@ examples/beetmania/assets/logo/*
 !examples/beetmania/assets/logo/logo.svg
 .agents/*
 !.agents/skills
-.claude
+# Claude Code's local state, but its view of the project skills
+.claude/*
+!.claude/skills
 .playwright-cli
 .beet/infra
 # the browser runtimes built into a package, `runtime/<name>/<platform>/`
