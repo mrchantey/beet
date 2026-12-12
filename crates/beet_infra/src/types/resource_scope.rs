@@ -88,14 +88,7 @@ impl RenderScope {
 		world: &mut World,
 		stage: &StageName,
 	) -> Result<Vec<Self>> {
-		let previous = world.remove_resource::<RenderStage>();
-		world.insert_resource(RenderStage(stage.clone()));
-		let rendered = Self::render_all(world);
-		world.remove_resource::<RenderStage>();
-		if let Some(previous) = previous {
-			world.insert_resource(previous);
-		}
-		rendered
+		RenderStage::scoped(world, stage, Self::render_all)
 	}
 
 	/// Seed a scope on each of `roots`, run the schedule once, take each scope
@@ -305,6 +298,27 @@ pub(crate) fn related<'a, T: Component>(
 	relation: &str,
 	label: &str,
 ) -> Result<&'a T> {
+	let target = related_entity(scopes, consumer, target, relation, label)?;
+	blocks.get(target).map_err(|_| {
+		bevyhow!(
+			"the `{relation}` of '{label}' targets {target}, which carries \
+			 no `{}`",
+			TypeName::of::<T>().short()
+		)
+	})
+}
+
+/// The entity a consumer's relation `target` names, refused as [`related`]
+/// refuses a missing relation or a target outside the consumer's scope, for a
+/// relation whose target may carry one of several blocks.
+#[allow(unused)]
+pub(crate) fn related_entity(
+	scopes: &AncestorQuery<&mut RenderScope>,
+	consumer: Entity,
+	target: Option<Entity>,
+	relation: &str,
+	label: &str,
+) -> Result<Entity> {
 	let Some(target) = target else {
 		bevybail!(
 			"'{label}' declares no `{relation}`: relate it to the declaration \
@@ -325,13 +339,7 @@ pub(crate) fn related<'a, T: Component>(
 			 declared under this stack"
 		);
 	}
-	blocks.get(target).map_err(|_| {
-		bevyhow!(
-			"the `{relation}` of '{label}' targets {target}, which carries \
-			 no `{}`",
-			TypeName::of::<T>().short()
-		)
-	})
+	target.xok()
 }
 
 /// The one way a test renders blocks: through the same schedule and grant

@@ -169,15 +169,9 @@ impl DeployCredential {
 	pub fn render_stages(
 		world: &mut World,
 	) -> Result<Vec<(ResolvedStack, Deployment, terra::Config)>> {
-		let launch = BootstrapConfig::get().stage.clone();
-		let prod = StageName::PROD;
-		let mut stages = vec![launch];
-		if !stages.contains(&prod) {
-			stages.push(prod);
-		}
 		let mut rendered = Vec::new();
 		let mut seen = HashSet::<(StackName, StageName)>::default();
-		for stage in stages {
+		for stage in Self::lowered_stages() {
 			for scope in RenderScope::render_all_at(world, &stage)? {
 				let (stack, deployment, config) = scope.finish()?;
 				if seen.insert((stack.name().clone(), stack.stage().clone())) {
@@ -186,6 +180,18 @@ impl DeployCredential {
 			}
 		}
 		rendered.xok()
+	}
+
+	/// The stages a credential lowers what its entry declares at, the
+	/// launch's and `prod` ([`render_stages`](Self::render_stages)).
+	pub fn lowered_stages() -> Vec<StageName> {
+		let launch = BootstrapConfig::get().stage.clone();
+		let prod = StageName::PROD;
+		let mut stages = vec![launch];
+		if !stages.contains(&prod) {
+			stages.push(prod);
+		}
+		stages
 	}
 
 	/// The grants `secret` was converged with, one per line, empty for a

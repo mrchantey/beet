@@ -369,6 +369,15 @@ impl ReadSecret {
 		}
 	}
 
+	/// The environment variable, or a Worker's secret binding, the runtime
+	/// reads the value from.
+	pub fn env(&self) -> &SmolStr {
+		match self {
+			Self::Block(block) => block.env(),
+			Self::RuntimeKey(key) => key.env(),
+		}
+	}
+
 	/// The tofu address of the parameter in `stack`, what the compute boots
 	/// after: a `<SecretBlock/>`'s, and none for a runtime key, which no
 	/// apply writes since `<EnsureRuntimeKey/>` mints it before the first.
@@ -396,8 +405,8 @@ impl ReadsSecretsQuery<'_, '_> {
 		match self.reads.get(compute) {
 			Ok(reads) if !reads.0.is_empty() => bevybail!(
 				"this compute names secrets through `ReadsSecrets`, which only \
-				a `LightsailBlock` grants: no other compute lowers the read \
-				into its identity's policy yet"
+				a `LightsailBlock` grants and a `CloudflareWorkerBlock` binds: \
+				no other compute lowers the read into its identity's policy yet"
 			),
 			_ => Ok(()),
 		}

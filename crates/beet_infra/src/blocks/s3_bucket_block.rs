@@ -137,6 +137,7 @@ impl StoreBlock for S3BucketBlock {
 			path_prefix: None,
 			endpoint: None,
 			region: Some(stack.aws_region()?.clone()),
+			profile: None,
 		}
 		.xok()
 	}

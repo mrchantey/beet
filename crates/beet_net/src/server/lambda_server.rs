@@ -248,10 +248,9 @@ impl LambdaRuntime {
 		})
 	}
 
-	/// Dispatch a [`ScheduledInvoke`] and resolve the invocation with it,
-	/// through the same status ladder a one-shot command exits by. The body
-	/// is echoed back as the result so a run's report lands in the logs; the
-	/// outcome is the status.
+	/// Dispatch a [`ScheduledInvoke`] and resolve the invocation with it
+	/// ([`ScheduledInvoke::dispatch`]). The body is echoed back as the result
+	/// so a run's report lands in the logs; the outcome is the status.
 	async fn serve_scheduled<F, Fut>(
 		event: Value,
 		dispatch: &F,
@@ -263,16 +262,7 @@ impl LambdaRuntime {
 		let invoke =
 			ScheduledInvoke::from_payload(event.to_json_string().as_bytes())?;
 		let path = invoke.path().clone();
-		info!("⏱ scheduled invoke: {} {path}", invoke.method());
-		let (parts, body) = dispatch(invoke.into_request()).await.into_parts();
-		let body = body.into_bytes().await?;
-		let text = String::from_utf8_lossy(&body);
-		if parts.status_to_exit_code().is_err() {
-			bevybail!(
-				"the scheduled invoke of `{path}` failed with {}: {text}",
-				parts.status()
-			);
-		}
+		let text = invoke.dispatch(dispatch).await?;
 		value!({ "path": path, "result": text }).xok()
 	}
 

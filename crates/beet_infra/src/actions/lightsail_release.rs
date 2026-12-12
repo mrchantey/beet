@@ -81,6 +81,7 @@ impl LightsailRelease {
 			path_prefix: None,
 			endpoint: None,
 			region: Some(project.stack().aws_region()?.clone()),
+			profile: None,
 		};
 		BlobStore::from_uri(&machine)?
 			.insert(

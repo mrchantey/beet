@@ -30,7 +30,8 @@ use beet_net::prelude::Request;
 /// A bucket-scoped group (an object read or write over the S3 api) is granted
 /// over one bucket, which the declaration cannot know statically, so it names
 /// where the action keeps it: [`with_bucket`](Self::with_bucket), read off
-/// the action's own entity when the token is lowered.
+/// the action's own entity, at the stack it resolves, when the token is
+/// lowered.
 ///
 /// The converge of the deploy credential is the one reader of the token that
 /// does not go through this: it runs as the mint token, which no action
@@ -43,9 +44,14 @@ pub struct CloudflareAccess {
 	/// [`TokenPermission`] holds.
 	permissions: &'static [TokenPermission],
 	/// The bucket a bucket-scoped group is granted over, read off the action's
-	/// own entity, ie its `bucket` field.
-	bucket: Option<fn(EntityRef) -> Option<SmolStr>>,
+	/// own entity at the stack it resolves, ie its `bucket` field or the
+	/// composed name of the bucket it binds.
+	bucket: Option<BucketOf>,
 }
+
+/// Where a [`CloudflareAccess`] reads its bucket: the declaring entity in its
+/// world, at the stack it resolves.
+pub type BucketOf = fn(&World, Entity, &ResolvedStack) -> Option<SmolStr>;
 
 /// Two declarations are the same when they ask the same groups for the same
 /// action: the bucket is where a value is read from, not a value.
@@ -69,20 +75,22 @@ impl CloudflareAccess {
 	}
 
 	/// Where the action keeps the bucket its bucket-scoped groups are granted
-	/// over, ie `|entity| entity.get::<Self>().map(|sync| sync.bucket.clone())`
-	/// inside the action's own `#[require]`.
-	pub const fn with_bucket(
-		mut self,
-		bucket: fn(EntityRef) -> Option<SmolStr>,
-	) -> Self {
+	/// over, ie `|world, entity, _| world.get::<Self>(entity).map(|sync|
+	/// sync.bucket.clone())` inside the action's own `#[require]`.
+	pub const fn with_bucket(mut self, bucket: BucketOf) -> Self {
 		self.bucket = Some(bucket);
 		self
 	}
 
 	/// The bucket `entity`, the action declaring this, names for its
-	/// bucket-scoped groups, `None` when it names none.
-	pub fn bucket(&self, entity: EntityRef) -> Option<SmolStr> {
-		self.bucket.and_then(|bucket| bucket(entity))
+	/// bucket-scoped groups at `stack`, `None` when it names none.
+	pub fn bucket(
+		&self,
+		world: &World,
+		entity: Entity,
+		stack: &ResolvedStack,
+	) -> Option<SmolStr> {
+		self.bucket.and_then(|bucket| bucket(world, entity, stack))
 	}
 
 	/// The action's short name, ie `MtaStsPublish`.

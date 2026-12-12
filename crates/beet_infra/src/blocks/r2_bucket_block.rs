@@ -121,6 +121,11 @@ pub struct R2BucketBlock {
 	/// The bucket alone: its lifecycle and lock are configuration a create
 	/// writes over in place.
 	adopt: bool,
+	/// Park a pair that reads the bucket's objects and writes none
+	/// ([`item_permissions`](Self::item_permissions)), for a bucket its
+	/// readers never write, ie the package bucket a box boots from while the
+	/// deploy publishes into it as its own token.
+	read_only: bool,
 }
 
 impl Default for R2BucketBlock {
@@ -150,6 +155,17 @@ impl R2BucketBlock {
 			accept_data_loss: false,
 			expire_prefixes: Vec::new(),
 			adopt: false,
+			read_only: false,
+		}
+	}
+
+	/// The permission groups the bucket's own token holds:
+	/// [`ITEM_PERMISSIONS`](Self::ITEM_PERMISSIONS), or the read alone for a
+	/// [`read_only`](Self::read_only) bucket.
+	pub fn item_permissions(&self) -> &'static [TokenPermission] {
+		match self.read_only {
+			true => &[TokenPermission::BUCKET_ITEM_READ],
+			false => Self::ITEM_PERMISSIONS,
 		}
 	}
 
@@ -260,6 +276,57 @@ impl R2BucketBlock {
 			.xok()
 	}
 
+	/// The shell that writes the parked pair into the shared credentials
+	/// file at `file` as the profile its [`store_uri`](StoreBlock::store_uri)
+	/// signs as, the box's own AWS key staying the default: read from the
+	/// stack's parameters by the box's identity, which this block's
+	/// [grants](Block::grants) reach, before any beet code runs, and onto no
+	/// argv. A pair it cannot read is echoed as [`UNPARKED`](Self::UNPARKED)
+	/// and leaves `$r2_parked` empty, so the caller decides what an absence
+	/// stops; a profile written earlier is replaced, never duplicated.
+	pub fn credentials_stanza(
+		&self,
+		stack: &ResolvedStack,
+		file: &str,
+	) -> Result<String> {
+		let template = r#"# the `__PROFILE__` profile: the R2 pair parked for __BUCKET__
+r2_get() { aws ssm get-parameter --region '__REGION__' --name "$1" --with-decryption --query Parameter.Value --output text; }
+r2_parked=""
+if ! r2_access_key="$(r2_get '__ACCESS_KEY_SECRET__')"; then
+	echo "beet: no R2 credential at __ACCESS_KEY_SECRET__: __UNPARKED__" >&2
+elif ! r2_secret_key="$(r2_get '__SECRET_KEY_SECRET__')"; then
+	echo "beet: no R2 credential at __SECRET_KEY_SECRET__: __UNPARKED__" >&2
+else
+	mkdir -p "$(dirname '__FILE__')"
+	touch '__FILE__'
+	r2_file="$(mktemp '__FILE__.XXXXXX')"
+	awk -v section='[__PROFILE__]' '/^\[/ { skip = ($0 == section) } !skip' '__FILE__' > "$r2_file"
+	printf '[%s]\naws_access_key_id = %s\naws_secret_access_key = %s\n' '__PROFILE__' "$r2_access_key" "$r2_secret_key" >> "$r2_file"
+	chmod 600 "$r2_file"
+	mv -f "$r2_file" '__FILE__'
+	r2_parked=1
+fi
+unset r2_access_key r2_secret_key
+"#;
+		let bucket = self.bucket_name(stack);
+		let access_key = stack.secret_path(&self.access_key_secret());
+		let secret_key = stack.secret_path(&self.secret_key_secret());
+		[
+			("__PROFILE__", self.label.as_str()),
+			("__BUCKET__", bucket.as_str()),
+			("__REGION__", stack.aws_region()?.as_str()),
+			("__ACCESS_KEY_SECRET__", access_key.as_str()),
+			("__SECRET_KEY_SECRET__", secret_key.as_str()),
+			("__UNPARKED__", Self::UNPARKED),
+			("__FILE__", file),
+		]
+		.iter()
+		.fold(template.to_string(), |script, (token, value)| {
+			script.replace(token, value)
+		})
+		.xok()
+	}
+
 	/// The name the bucket's own token carries at the account, ie
 	/// `beetmash-mail--prod--cold-backups-token`: how the verb that mints finds
 	/// the one it already made.
@@ -268,15 +335,15 @@ impl R2BucketBlock {
 	}
 
 	/// The policy the bucket's own token carries, ready for
-	/// `POST /accounts/{id}/tokens`: read and write on the objects of this one
-	/// bucket, and nothing else in the account. One place says what the token
+	/// `POST /accounts/{id}/tokens`: the [`item_permissions`](Self::item_permissions)
+	/// on the objects of this one bucket, and nothing else in the account. One place says what the token
 	/// grants, so the verb that mints it posts a declaration rather than
 	/// composing one.
 	pub fn token_policies(&self, stack: &ResolvedStack) -> Result<Value> {
 		value!([{
 			"effect": "allow",
 			"resources": self.token_resources(stack)?,
-			"permission_groups": Self::ITEM_PERMISSIONS
+			"permission_groups": self.item_permissions()
 				.iter()
 				.map(|permission| value!({ "id": permission.id() }))
 				.collect::<Vec<_>>(),
@@ -456,13 +523,17 @@ impl Block for R2BucketBlock {
 
 impl StoreBlock for R2BucketBlock {
 	/// The bucket over the S3 api at the account's endpoint, which is how
-	/// every non-Worker client reaches R2.
+	/// every non-Worker client reaches R2, signed as the shared credentials
+	/// profile named by its label: the parked pair a box's fetch script
+	/// writes there ([`credentials_stanza`](Self::credentials_stanza)), its
+	/// own AWS key staying the default.
 	fn store_uri(&self, stack: &ResolvedStack) -> Result<StoreUri> {
 		StoreUri::S3 {
 			name: self.bucket_name(stack).into(),
 			path_prefix: None,
 			endpoint: Some(self.endpoint(stack)?.into()),
 			region: Some(CloudflareAccount::R2_REGION.into()),
+			profile: Some(self.label.clone()),
 		}
 		.xok()
 	}
@@ -522,6 +593,24 @@ impl EmitBlock for R2BucketBlock {
 		Ok(())
 	}
 }
+
+/// The R2 bucket a Worker binds: the source half of the
+/// [`R2BucketConsumers`] relationship, on the
+/// [`CloudflareWorkerBlock`]'s entity, targeting an [`R2BucketBlock`].
+/// Authored as `{R2BucketRef($entity:package)}` beside an `<R2BucketBlock
+/// bx:ref="package"/>`, so the bucket is declared, composed and created once,
+/// by its own block, and the Worker names it rather than a second literal.
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
+#[reflect(Component)]
+#[relationship(relationship_target = R2BucketConsumers)]
+pub struct R2BucketRef(#[entities] pub Entity);
+
+/// Every Worker binding an R2 bucket: the target half of the [`R2BucketRef`]
+/// relationship, on the bucket's declaration entity.
+#[derive(Debug, Default, Reflect, Component)]
+#[reflect(Component)]
+#[relationship_target(relationship = R2BucketRef)]
+pub struct R2BucketConsumers(Vec<Entity>);
 
 #[cfg(test)]
 mod tests {

@@ -398,18 +398,28 @@ impl CloudflareDeployCredential {
 				{
 					lowered = lowered.lower(stack, config)?;
 				}
-				for (entity, access) in Self::declared_access(world) {
-					// the action's OWN stack: a route's verbs may sit outside
-					// every `<Stack>`, resolving the addresses above them
-					let stack = world.with_state::<StackQuery, _>(|stacks| {
-						stacks.resolve(entity)
-					});
-					let bucket = access.bucket(world.entity(entity));
-					lowered = lowered.lower_access(
-						&stack,
-						&access,
-						bucket.as_deref(),
-					)?;
+				// at each stage, since a bucket an action names may compose
+				// through its stack
+				for stage in DeployCredential::lowered_stages() {
+					lowered = RenderStage::scoped(world, &stage, |world| {
+						let mut lowered = lowered;
+						for (entity, access) in Self::declared_access(world) {
+							// the action's OWN stack: a route's verbs may sit
+							// outside every `<Stack>`, resolving the addresses
+							// above them
+							let stack =
+								world.with_state::<StackQuery, _>(|stacks| {
+									stacks.resolve(entity)
+								});
+							let bucket = access.bucket(world, entity, &stack);
+							lowered = lowered.lower_access(
+								&stack,
+								&access,
+								bucket.as_deref(),
+							)?;
+						}
+						Ok::<_, BevyError>(lowered)
+					})?;
 				}
 				match lowered.is_empty() {
 					true => None,

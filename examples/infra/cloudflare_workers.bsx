@@ -16,13 +16,15 @@ binding="TABLES"/>` the site declares lives in: one object per partition, the
 class the Worker exports, bound with its `new_sqlite_classes` migration because
 the document declares the store. `examples/infra/cloudflare_tables.bsx` is a
 document mounting those tables, for a local `wrangler dev`. The bucket is one
-declaration every verb shares: `<CloudflareWorkerBlock>` is the stack's package
-store, the account's public repo. `deploy` creates it (`<CloudflareBucketEnsure/>`),
-publishes the package's release into it (`<PackagePush/>`, over R2's S3 api as
-the pair the deploy token derives, skipping every blob the bucket holds), then
-deploys the Worker with that release in its `vars`, read through the binding and
-pinned to its cid, so the Worker boots it exactly as a native binary boots from
-`--package`. A changed package is a new release and a new deploy of the vars,
+declaration every verb shares: `<R2BucketBlock label="package">` is the stack's
+package store, the account's public repo, and the Worker binds it by relation
+(`R2BucketRef`), each named through the stack per stage (`hello-workers--dev--site`
+over `hello-workers--dev--package`). `deploy` creates the bucket
+(`<TofuApply layer="storage"/>`), publishes the package's release into it
+(`<PackagePush/>`, over R2's S3 api as the pair the deploy token derives,
+skipping every blob the bucket holds), then deploys the Worker with that release
+in its `vars`, read through the binding and pinned to its cid, so the Worker
+boots it exactly as a native binary boots from `--package`. A changed package is a new release and a new deploy of the vars,
 its version picked by the push. `build` compiles the Worker alone, to inspect it
 before an upload; `deploy` builds it again and uploads what it just built, never
 an earlier build. The site's page boots `beet-ui.wasm` in the browser, so the
@@ -30,7 +32,7 @@ deploy builds that first (`<WasmRuntime/>`).
 
 `local` is the same deploy under a local `wrangler dev` (`{WranglerDev}`), with
 no account and no token: the push publishes into a directory standing for the
-bucket (`target/wrangler-dev/beet-hello-site`), and `<WranglerDevServe/>` builds
+bucket (`target/wrangler-dev/hello-workers--dev--package`), and `<WranglerDevServe/>` builds
 the Worker, starts the dev server with the release pinned in its `vars`, loads
 the directory into the dev server's bucket and serves until it exits, on
 `http://localhost:8787` or the port `--port` names.
@@ -68,33 +70,39 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler, CloudflareAccount("0123456789abcdef0123456789abcdef"))}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
-	<!-- the Worker and its bucket, the package store every verb reads -->
-	<CloudflareWorkerBlock name="beet-hello-worker" bucket="beet-hello-site"/>
-	<!-- the table namespace, its partitions Durable Objects -->
-	<DurableObjectStore binding="TABLES"/>
-	<!-- compile the wasm Worker to inspect it; artifacts land in `target/worker/` -->
-	<Route path="build" {ExchangeSequence}>
-		<CloudflareWorkerBuildAction/>
-	</Route>
-	<Route path="deploy" {ExchangeSequence}>
-		<CloudflareBucketEnsure/>
-		<!-- the wasm runtime the site's pages boot, built by this verb rather
-		     than borrowed: into the package's `runtime/`, which the push ships -->
-		<WasmRuntime package="examples/beetmania"/>
-		<PackagePush package="examples/beetmania"/>
-		<CloudflareWorkerDeployAction/>
-		<!-- the Cloudflare rollout is instant, so tail briefly then exit -->
-		<CloudflareWatch name="beet-hello-worker" timeout="10s"/>
-	</Route>
-	<!-- the deploy under a local `wrangler dev`, serving until it exits -->
-	<Route path="local" {(ExchangeSequence, WranglerDev)}>
-		<WasmRuntime package="examples/beetmania"/>
-		<PackagePush package="examples/beetmania"/>
-		<WranglerDevServe/>
-	</Route>
-	<Route path="destroy" {ExchangeSequence}>
-		<!-- empties the whole bucket before deleting it -->
-		<CloudflareDestroy name="beet-hello-worker" bucket="beet-hello-site"/>
-	</Route>
+	<Stack name="hello-workers">
+		<!-- the bucket, the package store every verb reads, and the Worker
+		     binding it; the bucket holds nothing but published releases -->
+		<R2BucketBlock bx:ref="package" label="package" accept_data_loss=true {PackageStoreBlock}/>
+		<CloudflareWorkerBlock label="site" {R2BucketRef($entity:package)}/>
+		<!-- the table namespace, its partitions Durable Objects -->
+		<DurableObjectStore binding="TABLES"/>
+		<!-- compile the wasm Worker to inspect it; artifacts land in `target/worker/` -->
+		<Route path="build" {ExchangeSequence}>
+			<CloudflareWorkerBuildAction/>
+		</Route>
+		<Route path="deploy" {ExchangeSequence}>
+			<TofuApply layer="storage"/>
+			<!-- the wasm runtime the site's pages boot, built by this verb rather
+			     than borrowed: into the package's `runtime/`, which the push ships -->
+			<WasmRuntime package="examples/beetmania"/>
+			<PackagePush package="examples/beetmania"/>
+			<CloudflareWorkerDeployAction/>
+			<!-- the Cloudflare rollout is instant, so tail briefly then exit -->
+			<CloudflareWatch timeout="10s"/>
+		</Route>
+		<!-- the deploy under a local `wrangler dev`, serving until it exits -->
+		<Route path="local" {(ExchangeSequence, WranglerDev)}>
+			<WasmRuntime package="examples/beetmania"/>
+			<PackagePush package="examples/beetmania"/>
+			<WranglerDevServe/>
+		</Route>
+		<Route path="destroy" {ExchangeSequence}>
+			<!-- deletes the Worker and empties its bucket, which the apply's
+			     destroy then deletes -->
+			<CloudflareDestroy/>
+			<TofuDestroy/>
+		</Route>
+	</Stack>
 </Router>
 </CliServer>

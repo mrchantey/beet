@@ -116,6 +116,22 @@ pub fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> FsResult<u64> {
 	fs::copy(from, to).map_err(|err| FsError::io(from, err))
 }
 
+/// Move the file at `from` to `to`, replacing any file there: atomic within
+/// one filesystem natively, a copy then a remove on wasm, whose runner has no
+/// rename.
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> FsResult {
+	let from = from.as_ref();
+	let to = to.as_ref();
+	cfg_if! {
+		if #[cfg(target_arch = "wasm32")] {
+			fs_ext::copy(from, to)?;
+			fs_ext::remove(from)
+		} else {
+			fs::rename(from, to).map_err(|err| FsError::io(from, err))
+		}
+	}
+}
+
 /// The size of a file in bytes, from its metadata.
 pub fn file_size(path: impl AsRef<Path>) -> FsResult<u64> {
 	let path = path.as_ref();

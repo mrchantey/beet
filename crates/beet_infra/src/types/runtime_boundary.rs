@@ -643,7 +643,7 @@ mod test {
 				.id();
 			parent.spawn((
 				ScheduledJobBlock::new("rollup-daily")
-					.with_schedule("cron(0 3 * * ? *)")
+					.with_schedule("0 3 * * *")
 					.with_path("analytics/rollup"),
 				InvokeTarget(lambda),
 			));

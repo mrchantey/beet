@@ -1,5 +1,6 @@
 //! The payload a scheduled invoke delivers, the one shape both a deploy
-//! declaration and a serverless adapter read.
+//! declaration and a serverless adapter read, and the table of them a cron
+//! trigger, which delivers only its expression, is looked up in.
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -48,6 +49,31 @@ impl ScheduledInvoke {
 		Request::new(self.method, self.path.as_str())
 	}
 
+	/// Dispatch this invoke through `dispatch`, answering the response body as
+	/// text, so a run's report lands in the logs. A response failing by the
+	/// status ladder a one-shot command exits by fails the invoke, naming its
+	/// path, status and body, so the platform marks the invocation failed.
+	pub async fn dispatch<Fut>(
+		self,
+		dispatch: impl FnOnce(Request) -> Fut,
+	) -> Result<String>
+	where
+		Fut: Future<Output = Response>,
+	{
+		let path = self.path.clone();
+		info!("⏱ scheduled invoke: {} {path}", self.method);
+		let (parts, body) = dispatch(self.into_request()).await.into_parts();
+		let text =
+			String::from_utf8_lossy(&body.into_bytes().await?).into_owned();
+		if parts.status_to_exit_code().is_err() {
+			bevybail!(
+				"the scheduled invoke of `{path}` failed with {}: {text}",
+				parts.status()
+			);
+		}
+		text.xok()
+	}
+
 	/// The invoke a delivered payload names, or a loud error naming what
 	/// arrived: an adapter that guessed here would dispatch some default route
 	/// on every event the function is ever sent.
@@ -72,6 +98,58 @@ pub enum ScheduledInvokeKind {
 	V1,
 }
 
+/// The invokes a runtime's cron triggers dispatch, by expression.
+///
+/// A platform cron trigger, ie a Cloudflare Worker's `triggers.crons`, carries
+/// no payload: the handler is told only which expression fired. So the deploy
+/// renders this table beside the triggers, from the same `ScheduledJobBlock`s,
+/// into the runtime's environment as [`VAR`](Self::VAR), and the handler
+/// dispatches every invoke its expression names. It is the counterpart of the
+/// payload an EventBridge schedule delivers verbatim, never a launch knob.
+#[derive(Debug, Clone, Default, PartialEq, Deref, Serialize, Deserialize)]
+pub struct CronInvokes(BTreeMap<SmolStr, Vec<ScheduledInvoke>>);
+
+impl CronInvokes {
+	/// The environment variable a deploy renders the table into.
+	pub const VAR: &'static str = "BEET_CRON_INVOKES";
+
+	/// Add `invoke` to the ones `cron` fires.
+	pub fn insert(
+		&mut self,
+		cron: impl Into<SmolStr>,
+		invoke: ScheduledInvoke,
+	) {
+		self.0.entry(cron.into()).or_default().push(invoke);
+	}
+
+	/// The invokes `cron` fires, refused naming the declared expressions when
+	/// it fires none: a trigger the table lacks is a deploy that drifted, and
+	/// answering it with nothing would hide a job that never runs.
+	pub fn fired_by(&self, cron: &str) -> Result<&[ScheduledInvoke]> {
+		self.0.get(cron).map(Vec::as_slice).ok_or_else(|| {
+			bevyhow!(
+				"the cron trigger `{cron}` fired, but `{}` names only {:?}",
+				Self::VAR,
+				self.0.keys().collect::<Vec<_>>()
+			)
+		})
+	}
+
+	/// The table this process was deployed with, empty when it was given
+	/// none.
+	#[cfg(feature = "json")]
+	pub fn from_env() -> Result<Self> {
+		match env_ext::var(Self::VAR) {
+			Ok(text) => json_ext::from_str(&text),
+			Err(_) => Self::default().xok(),
+		}
+	}
+
+	/// The table as its environment variable's value.
+	#[cfg(feature = "json")]
+	pub fn to_var(&self) -> Result<String> { json_ext::to_string(self) }
+}
+
 // the round trip is the payload's whole job, and both halves of it need json
 #[cfg(all(test, feature = "json"))]
 mod test {
@@ -93,6 +171,40 @@ mod test {
 		request.method().xpect_eq(HttpMethod::Post);
 		request.path().xpect_eq(&["analytics", "rollup"]);
 		request.get_param("full").unwrap().xpect_eq("true");
+	}
+
+	/// A failing route fails the invoke, naming its path and status.
+	#[beet_core::test]
+	async fn a_failing_route_fails_the_invoke() {
+		ScheduledInvoke::new("jobs/ok")
+			.dispatch(async |_| Response::ok_text("done"))
+			.await
+			.unwrap()
+			.xpect_eq("done");
+		ScheduledInvoke::new("jobs/missing")
+			.dispatch(async |_| Response::from_status(StatusCode::NOT_FOUND))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`jobs/missing` failed with 404");
+	}
+
+	/// The table round trips through its variable, and an expression it lacks
+	/// is refused naming the ones it has.
+	#[beet_core::test]
+	fn cron_invokes_round_trip() {
+		let mut invokes = CronInvokes::default();
+		invokes.insert("0 3 * * *", ScheduledInvoke::new("rollup"));
+		let read: CronInvokes =
+			json_ext::from_str(&invokes.to_var().unwrap()).unwrap();
+		read.fired_by("0 3 * * *")
+			.unwrap()
+			.xpect_eq(&[ScheduledInvoke::new("rollup")][..]);
+		read.fired_by("0 4 * * *")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`0 4 * * *` fired")
+			.xpect_contains("0 3 * * *");
 	}
 
 	/// A payload from some other event source never dispatches: the tag is

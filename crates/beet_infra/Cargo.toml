@@ -36,9 +36,10 @@ vault = ["beet_net/vault", "beet_router?/vault"]
 # artifact is compressed off the executor to size what the wire carries.
 beet_router = ["dep:beet_router", "dep:brotli", "dep:blocking"]
 lambda_block = ["bindings_aws_common","bindings_aws_lambda","bindings_aws_acm","bindings_aws_dns"]
-# The recurring timer (`ScheduledJobBlock`) and the lambda it invokes: the
-# schedule names its target through a relation to a `LambdaBlock` entity, so the
-# block that renders the target arn must be compiled beside it.
+# The recurring timer's EventBridge lowering (`ScheduledJobBlock` targeting a
+# `LambdaBlock`): the schedule names its target through a relation to the
+# lambda's entity, so the block that renders the target arn is compiled beside
+# it. The declaration itself, and its Worker cron triggers, need no feature.
 scheduled_job_block = ["bindings_aws_scheduler","bindings_aws_common","lambda_block"]
 lightsail_block = ["bindings_aws_common","bindings_aws_lightsail","bindings_aws_dns"]
 fargate_block = ["dep:base64", "bindings_aws_common","bindings_aws_dynamo","bindings_aws_fargate","bindings_aws_acm","bindings_aws_dns","vpc_block"]
@@ -55,10 +56,11 @@ sns_topic_block = ["bindings_aws_sns", "bindings_aws_common"]
 # Also pulls `bindings_aws_dns`: enabling this compiles the shared `dns` module
 # whose always-present `Route53` variant needs the Route53 binding.
 cloudflare_dns = ["bindings_cloudflare_common", "bindings_aws_dns"]
-# The Cloudflare Containers + Workers blocks/actions. Wrangler-provisioned, so no
-# terraform bindings; needs `deploy` (the actions) and `aws` (the container's
+# The Cloudflare Containers + Workers blocks/actions. Wrangler-provisioned, but a
+# Worker binds the `<R2BucketBlock/>` its stack's apply creates, hence
+# `cloudflare_dns`; needs `deploy` (the actions) and `aws` (the container's
 # `S3Store::r2` path) at the consumer.
-cloudflare_block = []
+cloudflare_block = ["cloudflare_dns"]
 # `<AtprotoHandleBlock/>`, the TXT records that make a domain's names atproto
 # handles, read off the `<AtprotoAccount/>`s it names, and `<AtprotoHandleProbe/>`,
 # the post-apply read asking the network whether each resolves.

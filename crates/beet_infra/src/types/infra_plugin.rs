@@ -170,10 +170,9 @@ impl Plugin for InfraPlugin {
 				),
 			);
 
-		// the recurring timer and the relation naming the lambda it invokes, ie
+		// the recurring timer and the relation naming the runtime it invokes, ie
 		// `<ScheduledJobBlock {InvokeTarget($entity:rollup)}
-		// schedule="cron(0 3 * * ? *)" path="analytics/rollup"/>`.
-		#[cfg(feature = "scheduled_job_block")]
+		// schedule="0 3 * * *" path="analytics/rollup"/>`.
 		app.register_type::<crate::prelude::ScheduledJobBlock>()
 			.register_type::<crate::prelude::InvokeTarget>()
 			.register_type::<crate::prelude::Invokers>()
@@ -339,7 +338,14 @@ impl Plugin for InfraPlugin {
 		// the cloudflare deploy blocks, spawned by tag. Definitions, so every target.
 		#[cfg(feature = "cloudflare_block")]
 		app.register_type::<crate::prelude::CloudflareWorkerBlock>()
-			.register_type::<crate::prelude::CloudflareContainerBlock>();
+			.register_type::<crate::prelude::R2BucketRef>()
+			.register_type::<crate::prelude::R2BucketConsumers>()
+			.register_type::<crate::prelude::CloudflareContainerBlock>()
+			.add_systems(
+				DeployRender,
+				crate::blocks::assert_one_owner_per_host
+					.in_set(DeployRenderSet::Render),
+			);
 
 		// the cloudflare config components + the directly-spawnable cloudflare
 		// deploy actions (`#[action]` + `#[reflect(Component,
@@ -351,7 +357,12 @@ impl Plugin for InfraPlugin {
 			.register_type::<crate::prelude::CloudflareWorkerBuildAction>()
 			.register_type::<crate::prelude::CloudflareWorkerDeployAction>()
 			.register_type::<crate::prelude::CloudflareContainerDeployAction>()
-			.register_type::<crate::prelude::WranglerDevServe>();
+			.register_type::<crate::prelude::WranglerDevServe>()
+			.add_systems(
+				DeployRender,
+				crate::actions::assert_apply_before_worker
+					.in_set(DeployRenderSet::Render),
+			);
 
 		// the tofu apply action + its layer settings (`<TofuApply layer="storage"/>`),
 		// and the zone edge setup/purge (the whole `actions` module is gated on
@@ -743,7 +754,7 @@ mod test {
 		let mut world = spawn(
 			r#"<Fragment>
 				<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup)}
-					schedule="cron(0 3 * * ? *)" path="analytics/rollup"/>
+					schedule="0 3 * * *" path="analytics/rollup"/>
 				<LambdaBlock bx:ref="rollup" label="rollup"/>
 			</Fragment>"#,
 		);
@@ -762,7 +773,7 @@ mod test {
 		// the defaults a declaration does not name still hold
 		schedule.method().xpect_eq(HttpMethod::Post);
 		schedule.timezone().as_str().xpect_eq("UTC");
-		schedule.validate().unwrap();
+		schedule.eventbridge_expression().unwrap();
 		// the relation resolves forwards to the entity carrying the lambda
 		world
 			.entity(target.0)

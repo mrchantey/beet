@@ -182,6 +182,10 @@ impl LightsailBlock {
 	/// [`release_pointer`]: Self::release_pointer
 	pub const RELEASE_POINTER: &'static str = "release.env";
 
+	/// The shared credentials file the box's identity is written into at
+	/// boot, and a package store's profile beside it by the fetch script.
+	pub const CREDENTIALS_FILE: &'static str = "/root/.aws/credentials";
+
 	/// The pointer's variable naming the runtime's blob in the package
 	/// bucket, the file the unit downloads and runs.
 	pub const RUNTIME_KEY_VAR: &'static str = "BEET_RUNTIME_KEY";
@@ -344,7 +348,7 @@ impl LightsailBlock {
 	fn runtime_policy(
 		&self,
 		stack: &ResolvedStack,
-		package_bucket: &str,
+		package: &PackageBucket,
 		access: &AccessGrants,
 		secrets: &[SecretRef],
 	) -> Result<String> {
@@ -361,8 +365,13 @@ impl LightsailBlock {
 			)
 		});
 		IamPolicy::new(region.clone(), "lightsail instance")
-			// seeded, since a bare `StoreUriBlock` package store declares no grant
-			.read_bucket(package_bucket)
+			// seeded, since a bare `StoreUriBlock` package store declares no
+			// grant; an R2 bucket answers to its parked pair instead, whose
+			// parameters its block grants
+			.xmap(|policy| match package.is_aws() {
+				true => policy.read_bucket(package.name.as_str()),
+				false => policy,
+			})
 			.read_bucket(&machine_bucket)
 			.lower(access)?
 			.xmap(|policy| match self.caddy_hostnames().is_empty() {
@@ -488,7 +497,7 @@ impl LightsailBlock {
 	fn build_user_data(
 		&self,
 		stack: &ResolvedStack,
-		package_bucket: &str,
+		package: &PackageBucket,
 		refs: &MachineRefs,
 	) -> Result<SmolStr> {
 		let service = Self::service_name(stack);
@@ -531,7 +540,16 @@ impl LightsailBlock {
 			.to_env()
 			.iter()
 			.map(|(key, value)| format!("Environment={key}={value}\n"))
-			.collect::<String>();
+			.collect::<String>()
+			// the file a profile the package store signs as is read from, named
+			// rather than left to a home directory a unit may not set
+			.xmap(|env| match package.profile.is_some() {
+				true => format!(
+					"{env}Environment=AWS_SHARED_CREDENTIALS_FILE={}\n",
+					Self::CREDENTIALS_FILE
+				),
+				false => env,
+			});
 		// free port 22 for the TUI: comment out any explicit `Port` in the main
 		// sshd config and declare the management port in a drop-in, ordered
 		// before the unit starts so 22 is unbound when the runtime claims it
@@ -729,7 +747,7 @@ fi
 
 		// the two release scripts, the whole of the machine's knowledge about
 		// finding its binary. Neither names a version.
-		let fetch_script = self.fetch_script(stack, package_bucket)?;
+		let fetch_script = self.fetch_script(stack, package)?;
 		let run_script = self.run_script(stack, &exec_args);
 
 		// uses __PLACEHOLDER__ tokens for terraform refs that contain ${}
@@ -846,7 +864,7 @@ systemctl enable --now {service}.service
 	fn fetch_script(
 		&self,
 		stack: &ResolvedStack,
-		package_bucket: &str,
+		package: &PackageBucket,
 	) -> Result<String> {
 		Self::render_script(
 			r#"#!/bin/bash
@@ -855,7 +873,7 @@ set -uo pipefail
 mkdir -p /opt/__APP__ /etc/__APP__
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-
+__PACKAGE_CREDENTIALS__
 if ! aws s3 cp --no-progress "s3://__MACHINE__/__POINTER__" "$tmp/release.env" >&2; then
 	echo "beet: no release pointer at s3://__MACHINE__/__POINTER__, keeping the installed binary" >&2
 elif ! . "$tmp/release.env"; then
@@ -864,7 +882,7 @@ elif [ -z "${__RUNTIME_KEY_VAR__:-}" ]; then
 	# guarded: under `set -u` a bare expansion of a missing var would abort the
 	# whole script instead of landing here
 	echo "beet: release pointer names no __RUNTIME_KEY_VAR__, keeping the installed binary" >&2
-elif ! aws s3 cp --no-progress "s3://__BUCKET__/$__RUNTIME_KEY_VAR__" "$tmp/app" >&2; then
+elif ! aws s3 cp --no-progress __PACKAGE_ARGS__"s3://__BUCKET__/$__RUNTIME_KEY_VAR__" "$tmp/app" >&2; then
 	echo "beet: cannot download $__RUNTIME_KEY_VAR__, keeping the installed binary" >&2
 else
 	# staged in the destination directory then renamed, so the swap is atomic
@@ -884,7 +902,9 @@ touch /etc/__APP__/release.env
 "#,
 			stack,
 			&[
-				("__BUCKET__", package_bucket),
+				("__PACKAGE_CREDENTIALS__", package.credentials.as_deref().unwrap_or_default()),
+				("__PACKAGE_ARGS__", &package.cp_args()),
+				("__BUCKET__", &package.name),
 				("__MACHINE__", &self.machine_bucket(stack)),
 				("__POINTER__", Self::RELEASE_POINTER),
 				("__RUNTIME_KEY_VAR__", Self::RUNTIME_KEY_VAR),
@@ -1133,6 +1153,87 @@ exit 1
 	}
 }
 
+/// The package store as a box's fetch script dials it: an S3 bucket by the
+/// box's own key, or one at another vendor (an [`R2BucketBlock`]) at its
+/// endpoint, signed as the profile its parked pair is written into first.
+#[derive(Debug, Clone)]
+pub(crate) struct PackageBucket {
+	/// The bucket's name.
+	name: SmolStr,
+	/// The S3-compatible endpoint, `None` for AWS's own.
+	endpoint: Option<SmolStr>,
+	/// The shared credentials profile the bucket is read as, `None` for the
+	/// box's own key.
+	profile: Option<SmolStr>,
+	/// The shell writing that profile before the fetch, ie
+	/// [`R2BucketBlock::credentials_stanza`].
+	credentials: Option<String>,
+}
+
+impl PackageBucket {
+	/// The bucket `decl` is, its profile written by `credentials`: a store
+	/// signing as a profile no declaration parks is refused, since nothing on
+	/// the box would write it.
+	fn new(
+		decl: &PackageStoreDecl,
+		credentials: Option<String>,
+	) -> Result<Self> {
+		let name = decl.bucket_name()?;
+		let StoreUri::S3 {
+			endpoint, profile, ..
+		} = decl.root()
+		else {
+			unreachable!("a bucket name is an s3 store's");
+		};
+		if let (Some(profile), None) = (profile, &credentials) {
+			bevybail!(
+				"the package store `{}` signs as the profile `{profile}`, \
+				 which nothing on the box writes: declare it as an \
+				 `<R2BucketBlock/>`, whose parked pair the fetch script writes \
+				 there",
+				decl.root()
+			);
+		}
+		Self {
+			name,
+			endpoint: endpoint.clone(),
+			profile: profile.clone(),
+			credentials,
+		}
+		.xok()
+	}
+
+	/// Whether the bucket is AWS's, read by the box's own key and so granted
+	/// in its policy.
+	fn is_aws(&self) -> bool { self.endpoint.is_none() }
+
+	/// The `aws s3 cp` arguments reaching the bucket, each trailed by a space:
+	/// the endpoint and its `auto` region, and the profile.
+	fn cp_args(&self) -> String {
+		let endpoint = self.endpoint.iter().map(|endpoint| {
+			format!("--endpoint-url '{endpoint}' --region auto ")
+		});
+		let profile = self
+			.profile
+			.iter()
+			.map(|profile| format!("--profile '{profile}' "));
+		endpoint.chain(profile).collect()
+	}
+}
+
+#[cfg(test)]
+impl PackageBucket {
+	/// The S3 bucket every render test boots from.
+	fn test() -> Self {
+		Self {
+			name: PackageStoreBlock::TEST_BUCKET.into(),
+			endpoint: None,
+			profile: None,
+			credentials: None,
+		}
+	}
+}
+
 /// The terraform interpolation expressions the machine config carries, ie
 /// `${aws_iam_access_key.xxx.id}`, resolved by terraform before the script
 /// runs on the box. Every other `${..}` in the script is escaped, see
@@ -1182,6 +1283,7 @@ impl LightsailBlock {
 		records: DnsRecords,
 		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
+		#[cfg(feature = "cloudflare_dns")] r2_buckets: Query<&R2BucketBlock>,
 	) {
 		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
@@ -1197,12 +1299,23 @@ impl LightsailBlock {
 					continue;
 				}
 			};
+			let stack = stacks.resolve(entity);
 			// the box pulls its release from the stack's package store
-			let package_bucket = match package_stores
-				.get(entity)
-				.and_then(|package_store| package_store.bucket_name())
-			{
-				Ok(bucket) => bucket,
+			let package = match package_stores.get(entity).and_then(|decl| {
+				#[cfg(feature = "cloudflare_dns")]
+				let credentials = r2_buckets
+					.get(decl.entity())
+					.ok()
+					.map(|bucket| {
+						bucket
+							.credentials_stanza(&stack, Self::CREDENTIALS_FILE)
+					})
+					.transpose()?;
+				#[cfg(not(feature = "cloudflare_dns"))]
+				let credentials = None;
+				PackageBucket::new(&decl, credentials)
+			}) {
+				Ok(package) => package,
 				Err(err) => {
 					scope.error(bevyhow!(
 						"LightsailBlock '{}': {err}",
@@ -1212,16 +1325,10 @@ impl LightsailBlock {
 				}
 			};
 			let access = scope.access();
-			let stack = stacks.resolve(entity);
 			let (deployment, config) = scope.cx();
 			if let Err(err) = reads.of(entity).and_then(|secrets| {
 				block.emit(
-					&stack,
-					&package_bucket,
-					deployment,
-					&access,
-					&secrets,
-					config,
+					&stack, &package, deployment, &access, &secrets, config,
 				)
 			}) {
 				scope.error(bevyhow!(
@@ -1237,7 +1344,7 @@ impl LightsailBlock {
 	fn emit(
 		&self,
 		stack: &ResolvedStack,
-		package_bucket: &str,
+		package: &PackageBucket,
 		deployment: &Deployment,
 		access: &AccessGrants,
 		secrets: &[ReadSecret],
@@ -1300,7 +1407,7 @@ impl LightsailBlock {
 				policy: self
 					.runtime_policy(
 						stack,
-						package_bucket,
+						package,
 						access,
 						&secrets
 							.iter()
@@ -1329,7 +1436,7 @@ impl LightsailBlock {
 
 		// the machine config, rendered once and used twice: as the instance's
 		// user data, and as the identity the key roll keys on.
-		let user_data = self.build_user_data(stack, package_bucket, &refs)?;
+		let user_data = self.build_user_data(stack, package, &refs)?;
 
 		// Roll the access key with every machine-config change, bounding a
 		// leaked credential to the next rebuild rather than forever (see
@@ -1594,7 +1701,7 @@ mod tests {
 		let script = block
 			.build_user_data(
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
+				&PackageBucket::test(),
 				&MachineRefs::test(),
 			)
 			.unwrap();
@@ -1673,6 +1780,100 @@ mod tests {
 		// but it still degrades rather than dying, and still leaves a reading
 		script.xpect_contains("mkswap /swapfile");
 		script.xpect_contains("beet-infra-mem.timer");
+	}
+
+	/// A box booting from an R2 package bucket reads it as the bucket's
+	/// parked read pair rather than its own AWS key: its policy names the two
+	/// parameters and no S3 grant on the bucket, its fetch script writes the
+	/// pair into the bucket's profile and dials the account's endpoint as it,
+	/// and its unit names the file that profile lives in.
+	#[cfg(feature = "cloudflare_dns")]
+	#[beet_core::test]
+	fn reads_an_r2_package_bucket_as_its_parked_pair() {
+		let bucket = R2BucketBlock::new("package")
+			.with_accept_data_loss(true)
+			.with_read_only(true);
+		let (scope, _dir) = RenderScope::test_render_zoned("example.org", {
+			let bucket = bucket.clone();
+			move |parent| {
+				parent.spawn(LightsailBlock::default());
+				parent.spawn((
+					bucket,
+					PackageStoreBlock,
+					CloudflareAccount::new("acct123"),
+				));
+			}
+		});
+		let (stack, _deployment, config) = scope.finish().unwrap();
+		let parameters =
+			[bucket.access_key_secret(), bucket.secret_key_secret()]
+				.map(|secret| stack.secret_path(&secret));
+		let policy = config
+			.resources_of_type("aws_iam_user_policy")
+			.map(|(_, body)| {
+				body.get("policy").unwrap().as_str().unwrap().to_string()
+			})
+			.collect::<Vec<_>>()
+			.join("\n");
+		let region = stack.aws_region().unwrap();
+		policy
+			.as_str()
+			.xpect_contains(&format!(
+				r#""Sid":"DeclaredParameters","Effect":"Allow","Action":["ssm:GetParameter"],"Resource":["arn:aws:ssm:{region}:*:parameter{}","arn:aws:ssm:{region}:*:parameter{}"]"#,
+				parameters[0], parameters[1]
+			))
+			.xnot()
+			.xpect_contains(&format!(
+				"arn:aws:s3:::{}",
+				bucket.bucket_name(&stack)
+			));
+		let user_data = config
+			.resources_of_type("aws_lightsail_instance")
+			.map(|(_, body)| {
+				body.get("user_data").unwrap().as_str().unwrap().to_string()
+			})
+			.collect::<String>();
+		user_data
+			.as_str()
+			.xpect_contains(&parameters[0])
+			.xpect_contains(&parameters[1])
+			.xpect_contains("awk -v section='[package]'")
+			.xpect_contains(&format!(
+				"aws s3 cp --no-progress --endpoint-url 'https://acct123.r2.cloudflarestorage.com' --region auto --profile 'package' \"s3://{}/",
+				bucket.bucket_name(&stack)
+			))
+			.xpect_contains(&format!(
+				"Environment=AWS_SHARED_CREDENTIALS_FILE={}",
+				LightsailBlock::CREDENTIALS_FILE
+			));
+	}
+
+	/// A package store signing as a profile nothing on the box writes is
+	/// refused at render, naming the declaration that would write it.
+	#[beet_core::test]
+	fn refuses_a_profile_nothing_parks() {
+		let (scope, _dir) = RenderScope::test_render_zoned(
+			"example.org",
+			|parent| {
+				parent.spawn(LightsailBlock::default());
+				parent.spawn((
+					StoreUriBlock::new(
+						"package",
+						StoreUri::parse(
+							"s3://package?endpoint=https://acct123.r2.cloudflarestorage.com&profile=package",
+						)
+						.unwrap(),
+					),
+					PackageStoreBlock,
+				));
+			},
+		);
+		scope
+			.finish()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("signs as the profile `package`")
+			.xpect_contains("R2BucketBlock");
 	}
 
 	/// The rendered terraform config json for a block.
@@ -1802,7 +2003,7 @@ mod tests {
 		block
 			.build_user_data(
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
+				&PackageBucket::test(),
 				&MachineRefs::test(),
 			)
 			.unwrap()
@@ -1994,7 +2195,7 @@ mod tests {
 		let script = LightsailBlock::default()
 			.build_user_data(
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
+				&PackageBucket::test(),
 				&MachineRefs::test(),
 			)
 			.unwrap();
@@ -2367,7 +2568,7 @@ mod tests {
 		let policy = LightsailBlock::default()
 			.runtime_policy(
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
+				&PackageBucket::test(),
 				&AccessGrants::new(vec![
 					AccessGrant::read_write(
 						S3BucketBlock::ACCESS_KIND,
@@ -2411,7 +2612,7 @@ mod tests {
 		LightsailBlock::default()
 			.runtime_policy(
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
+				&PackageBucket::test(),
 				&AccessGrants::new(vec![AccessGrant::read(
 					"gcs_bucket",
 					"some-bucket",
@@ -2434,7 +2635,7 @@ mod tests {
 		LightsailBlock::default()
 			.runtime_policy(
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
+				&PackageBucket::test(),
 				&AccessGrants::new(Block::grants(
 					&DynamoTableBlock::new("analytics"),
 					&stack,
@@ -2656,7 +2857,7 @@ mod tests {
 			.with_exec_route("serve")
 			.build_user_data(
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
+				&PackageBucket::test(),
 				&MachineRefs::test(),
 			)
 			.unwrap();
@@ -2683,7 +2884,7 @@ mod tests {
 			})
 			.build_user_data(
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
+				&PackageBucket::test(),
 				&MachineRefs::test(),
 			)
 			.unwrap()
@@ -2703,7 +2904,7 @@ mod tests {
 			})
 			.build_user_data(
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
+				&PackageBucket::test(),
 				&MachineRefs::test(),
 			)
 			.unwrap_err()

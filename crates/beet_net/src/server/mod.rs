@@ -71,6 +71,13 @@ mod scheduled_invoke;
 #[cfg(feature = "serde")]
 pub use scheduled_invoke::*;
 
+// The selector a purge of a Worker's cache takes, the body of its signed
+// purge route. Plain data, so a writer outside the Worker builds one.
+#[cfg(feature = "serde")]
+mod cache_purge;
+#[cfg(feature = "serde")]
+pub use cache_purge::*;
+
 // In-memory channel-backed HTTP server: shares `HttpServer`'s boot/park/dispatch
 // machinery over an `async_channel` instead of a socket. `std` for `async-channel`,
 // but deliberately not wasm-gated (the wasm-runnable server path).

@@ -163,10 +163,11 @@ lambda = ["scene", "beet/lambda", "aws"]
 # Build with: `cargo build --target wasm32-unknown-unknown -p beet-cli --lib \
 # --no-default-features --features cloudflare`.
 # `console_error_panic_hook` is an unconditional wasm dep (the standalone binary
-# uses it too), so it is not a `dep:` activation here. `aws` signs AWS calls
-# through fetch, so a Worker reaches S3, DynamoDB and the rest as its secret
-# bindings' credential.
-cloudflare = ["scene", "beet/cloudflare", "beet/compile", "dep:worker", "aws"]
+# uses it too), so it is not a `dep:` activation here. A Worker boots a
+# published release, so it carries no compiler, and its stores are its
+# bindings, so no AWS client: a Worker serving a document from source, ie a
+# test Worker, adds `beet/compile`, and one reaching AWS adds `aws`.
+cloudflare = ["scene", "beet/cloudflare", "dep:worker"]
 # The browser-wasm target (wasm32-only): builds the standalone `beet` binary for
 # the browser, which boots the launch its page's `<Wasm package entry server>`
 # describes (an http package store forked into IndexedDB, resolved through the one

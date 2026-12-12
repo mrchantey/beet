@@ -24,7 +24,7 @@ boots the bucket as a source directory where a deploy names a release. The
 runtime key is a ring of one generated in the shell that both starts the Worker
 and runs the tests, so the two hold the same key:
 
-    worker-build --release crates/beet-cli -- --no-default-features --features cloudflare,sqlite
+    worker-build --release crates/beet-cli -- --no-default-features --features cloudflare,sqlite,beet/compile
     wrangler r2 object put probe-site/main.bsx --file examples/infra/cloudflare_tables.bsx --local
     export BEET_RUNTIME_KEY=$(tr -dc 'a-km-zA-HJ-NP-Z2-9' < /dev/urandom | head -c 32)
     wrangler dev --local --port 8787 --var BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY

@@ -184,7 +184,7 @@ impl ChildProcess {
 	/// What a declared secret prints as.
 	pub const REDACTED: &'static str = "<redacted>";
 
-	/// Sets the arguments to pass to the command.
+	/// Sets the arguments to pass to the command, replacing any set before.
 	pub fn with_args(
 		mut self,
 		args: impl IntoIterator<Item = impl Into<SmolStr>>,

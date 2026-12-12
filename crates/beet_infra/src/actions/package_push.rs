@@ -12,8 +12,9 @@ use beet_scene::prelude::*;
 /// published into the stack's package store ([`PackageStoreBlock`]), the
 /// account's public repo laid out by [`EmulatorPds`], as the store's home
 /// package. Every scene and blob is written by cid and skipped where the
-/// store already holds it, the release is created and never put, then
-/// `latest` moves to it.
+/// store already holds it intact, a held blob that does not hash to its cid
+/// rewritten ([`EmulatorPds::repair_blobs`]), the release is created and
+/// never put, then `latest` moves to it.
 ///
 /// The push picks the version ([`PackageReleaser::release_next`]), the
 /// declared `<Package version>` a floor: content the newest release already
@@ -68,6 +69,7 @@ pub async fn PackagePush(
 	let entry = FwdPath::new(entry.as_deref().unwrap_or_default())?;
 	let entry = PackageCompiler::entry_in(&parsers, &source, &entry).await?;
 	let pds = PackageLoader::writable_pds(&source)?;
+	let pds_store = source.with_subdir(PackageLoader::PDS_DIR);
 	let compiled = PackageCompiler::new(parsers, pds.clone())
 		.with_directory(PdsDirectory::network_or_offline())
 		.with_registration(registration)
@@ -108,6 +110,14 @@ pub async fn PackagePush(
 				record
 			}
 		};
+
+	// a blob the publish skipped, the store holding its key, is checked
+	// against the copy compiled here, so an altered one is rewritten
+	let repaired =
+		EmulatorPds::repair_blobs(&reach.store(), &pds_store).await?;
+	if !repaired.is_empty() {
+		info!("rewrote {} altered blobs in `{reach}`", repaired.len());
+	}
 
 	let served = ServedRelease::read(&reach).await?.ok_or_else(|| {
 		bevyhow!("`{reach}` serves nothing after publishing to it")
@@ -173,33 +183,33 @@ mod test {
 
 	/// Run the push of `site` into the stack's memory package store.
 	async fn push(site: &WsPath, store: &StoreUri) -> Result<ServedRelease> {
-		push_into(
-			site,
-			(
-				StoreUriBlock::new("package", store.clone()),
+		let store = store.clone();
+		push_into(site, (), move |world, stack| {
+			world.spawn((
+				ChildOf(stack),
+				StoreUriBlock::new("package", store),
 				PackageStoreBlock,
-			),
-			(),
-		)
+			));
+		})
 		.await
 	}
 
-	/// Run the push of `site` into `package_store`, the stack carrying
-	/// `scope`.
+	/// Run the push of `site` into the package store `declare` spawns
+	/// beneath the stack, the stack carrying `scope`.
 	async fn push_into(
 		site: &WsPath,
-		package_store: impl Bundle,
 		scope: impl Bundle,
+		declare: impl FnOnce(&mut World, Entity),
 	) -> Result<ServedRelease> {
 		let mut world =
 			(AsyncPlugin, BootstrapPlugin, InfraPlugin).into_world();
+		let stack = world
+			.spawn((Stack::new(stack_name!("app")), ExchangeSequence, scope))
+			.id();
+		declare(&mut world, stack);
+		world.spawn((ChildOf(stack), PackagePush::new(site.clone())));
 		world
-			.spawn((
-				Stack::new(stack_name!("app")),
-				ExchangeSequence,
-				scope,
-				children![package_store, PackagePush::new(site.clone())],
-			))
+			.entity_mut(stack)
 			.call::<Request, Outcome<Request, Response>>(Request::get(""))
 			.await?;
 		world
@@ -226,6 +236,52 @@ mod test {
 		fs_ext::write(site.join("runtime/server/linux-x64/main"), "elf")
 			.unwrap();
 		let served = push(&site.into_ws_path().unwrap(), &store).await.unwrap();
+		served
+			.runtime_bytes(Platform::LinuxX64, None)
+			.await
+			.unwrap()
+			.1
+			.xpect_eq(b"elf".to_vec());
+	}
+
+	/// A push over a store whose blobs were altered rewrites each, so the
+	/// release it serves again reads back whole.
+	///
+	/// REGRESSION: a push skipped every blob whose key the store held, so an
+	/// unchanged release never repaired its bucket and every boot failed.
+	#[beet_core::test]
+	async fn repairs_altered_blobs() {
+		let store = StoreUri::parse("memory://package-push-repair").unwrap();
+		let held = BlobStore::from_uri(&store).unwrap();
+		let dir = TempDir::new_ws().unwrap();
+		let site = dir.path().join("site");
+		fs_ext::write(
+			site.join("main.bsx"),
+			r#"<Package name="site" version="1.0.0"><Runtime name="server" platform="linux-x64"/></Package><p>hi</p>"#,
+		)
+		.unwrap();
+		fs_ext::write(site.join("runtime/server/linux-x64/main"), "elf")
+			.unwrap();
+		let site = site.into_ws_path().unwrap();
+		let first = push(&site, &store).await.unwrap();
+		let blobs = held
+			.list()
+			.await
+			.unwrap()
+			.into_iter()
+			.filter(|path| path.as_str().starts_with("blobs/"))
+			.collect::<Vec<_>>();
+		blobs.len().xpect_greater_than(1);
+		for path in &blobs {
+			held.insert(path, "altered").await.unwrap();
+		}
+		let served = push(&site, &store).await.unwrap();
+		served.xpect_eq(first);
+		for path in &blobs {
+			let cid =
+				Cid::parse(path.as_str().trim_start_matches("blobs/")).unwrap();
+			Cid::new(cid.codec(), &held.get(path).await.unwrap()).xpect_eq(cid);
+		}
 		served
 			.runtime_bytes(Platform::LinuxX64, None)
 			.await
@@ -281,18 +337,32 @@ mod test {
 	}
 
 	/// Beneath a `WranglerDev` an R2 package store is the local bucket's
-	/// directory, reached with no account or token, while the release still
-	/// names the binding the Worker reads it through.
+	/// directory, reached with no token, while the release still names the
+	/// bucket by the uri a native compute reads it through.
 	#[cfg(feature = "cloudflare_block")]
 	#[beet_core::test]
 	async fn publishes_into_a_local_bucket() {
-		let (dir, site) = package("1.0.0", "hi");
-		let bucket = dir.path().file_name().unwrap().to_string();
-		let bucket_dir = WranglerDev::bucket_dir(&bucket).unwrap();
+		let (_dir, site) = package("1.0.0", "hi");
+		let label = "push-local";
+		let bucket_dir =
+			WranglerDev::bucket_dir(&format!("app--dev--{label}")).unwrap();
 		let served = push_into(
 			&site,
-			CloudflareWorkerBlock::new("hello").with_bucket(bucket.as_str()),
-			WranglerDev,
+			(WranglerDev, CloudflareAccount::new("acct123")),
+			|world, stack| {
+				let bucket = world
+					.spawn((
+						ChildOf(stack),
+						R2BucketBlock::new(label).with_accept_data_loss(true),
+						PackageStoreBlock,
+					))
+					.id();
+				world.spawn((
+					ChildOf(stack),
+					CloudflareWorkerBlock::new("hello"),
+					R2BucketRef(bucket),
+				));
+			},
 		)
 		.await;
 		let empty = fs_ext::is_dir_empty(&bucket_dir);
@@ -302,7 +372,8 @@ mod test {
 			.reach()
 			.uri()
 			.to_string()
-			.xpect_eq("r2://SITE_BUCKET");
+			.xpect_starts_with("s3://app--dev--push-local?endpoint=")
+			.xpect_contains("&profile=push-local");
 		empty.unwrap().xpect_false();
 	}
 }

@@ -616,7 +616,7 @@ binary serves the records and the comments (`atproto`).
 			     at 03:00 UTC, booting the `jobs` verb of this same document, given
 			     the service maximum since a sweep is not a request. -->
 			<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs"/>
-			<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
+			<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup_fn)} schedule="0 3 * * *" path="rollup"/>
 			<!-- 💡 what a deploy DOES, as an ordered group rather than a route: the
 			     `deploy` verb `<DeployRoutes/>` spawns runs this list forward. -->
 			<Group bx:ref="site_up">

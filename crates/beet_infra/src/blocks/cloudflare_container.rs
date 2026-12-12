@@ -31,8 +31,8 @@ use beet_core::prelude::*;
 	CloudflareAccess = CloudflareAccess::new::<Self>(&[
 		TokenPermission::BUCKET_ITEM_WRITE,
 	])
-	.with_bucket(|entity| {
-		entity.get::<Self>().map(|block| block.bucket.clone())
+	.with_bucket(|world, entity, _| {
+		world.get::<Self>(entity).map(|block| block.bucket.clone())
 	})
 )]
 #[component(immutable, on_insert = ErasedStoreBlock::on_insert::<Self>,
@@ -133,6 +133,7 @@ impl StoreBlock for CloudflareContainerBlock {
 			path_prefix: None,
 			endpoint: Some(stack.cloudflare_account()?.r2_endpoint().into()),
 			region: None,
+			profile: None,
 		}
 		.xok()
 	}

@@ -1038,7 +1038,7 @@ mod test {
 		/// The suite over http through a Worker under `wrangler dev`, each
 		/// partition a Durable Object: a document mounting
 		/// `<DurableObjectStore binding="TABLES"><ServeTables prefix="tables"/></DurableObjectStore>`,
-		/// the Worker built with `worker-build` (`--features cloudflare,sqlite`).
+		/// the Worker built with `worker-build` (`--features cloudflare,sqlite,beet/compile`).
 		/// In a partition of its own, since the suite removes the store it
 		/// is given and `archives_in_a_worker` records in the declaration's.
 		#[beet_core::test(timeout_ms = 600_000)]

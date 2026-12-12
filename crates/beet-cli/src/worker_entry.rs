@@ -1,6 +1,7 @@
 //! The Cloudflare Worker entry: a wasm `#[event(fetch)]` that serves a
-//! package release from an R2 bucket through the beet render router, and
-//! the handler its Durable Objects run their partition actions with.
+//! package release from an R2 bucket through the beet render router, the
+//! `scheduled` handler its cron triggers dispatch their jobs through, and the
+//! handler its Durable Objects run their partition actions with.
 //!
 //! The Worker boots exactly as the native binary does: its process config is
 //! [`BootstrapConfig::get`], read off the environment, which is the Worker's
@@ -31,6 +32,7 @@ use worker::Response as WorkerResponse;
 use worker::event;
 use worker::js_sys;
 use worker::wasm_bindgen::JsCast;
+use worker::wasm_bindgen::JsValue;
 
 /// The Worker's world.
 static WORKER_WORLD: FetchSlot = FetchSlot::new();
@@ -57,7 +59,7 @@ fn start() {
 async fn fetch(
 	req: WorkerRequest,
 	env: Env,
-	_ctx: Context,
+	ctx: Context,
 ) -> worker::Result<WorkerResponse> {
 	// the Worker's config is its `vars`: seed them before the first
 	// `BootstrapConfig::get()` memoizes, then stash the env so any binding (an
@@ -65,18 +67,63 @@ async fn fetch(
 	// for the duration of this invocation.
 	seed_env(&env);
 	WorkerEnv::set(env);
+	WorkerEnv::set_context(&ctx);
 
 	// convert, route, convert back; map any beet error to a 500. `error!` reaches
 	// `wrangler tail`: the site's `LogPlugin` installs a JS-console tracing
 	// subscriber on wasm (see `PrettyTracing`), so the whole stack's diagnostics
 	// surface, not just this entry.
-	match handle(req).await {
+	let response = handle(req).await;
+	// the work the request left in flight runs after the response, counted to
+	// this request rather than waiting for the next or lost with the isolate
+	ctx.wait_until(settle(&WORKER_WORLD));
+	match response {
 		Ok(response) => Ok(response),
 		Err(err) => {
 			error!("worker fetch failed: {err}");
 			WorkerResponse::error("Internal Server Error", 500)
 		}
 	}
+}
+
+/// The Worker `scheduled` handler: dispatch every [`ScheduledInvoke`] the
+/// deploy's [`CronInvokes`] names for the trigger that fired through the
+/// Worker's world, exactly as the Lambda adapter dispatches its payload, a
+/// failed invoke failing the invocation.
+// written out rather than `#[event(scheduled)]`, whose export resolves every
+// invocation as a success whatever the handler did
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn scheduled(
+	event: worker::worker_sys::ScheduledEvent,
+	env: Env,
+	_ctx: worker::worker_sys::ScheduleContext,
+) -> core::result::Result<JsValue, JsValue> {
+	seed_env(&env);
+	WorkerEnv::set(env);
+	let cron = worker::ScheduledEvent::from(event).cron();
+	match dispatch_scheduled(&cron).await {
+		Ok(()) => Ok(JsValue::UNDEFINED),
+		Err(err) => {
+			error!("the cron trigger `{cron}` failed: {err}");
+			Err(JsValue::from_str(&err.to_string()))
+		}
+	}
+}
+
+/// Dispatch each invoke `cron` fires, in the order its schedules were
+/// declared, stopping at the first to fail.
+async fn dispatch_scheduled(cron: &str) -> Result {
+	let invokes = CronInvokes::from_env()?;
+	for invoke in invokes.fired_by(cron)?.iter().cloned() {
+		let mut turn = turn(&WORKER_WORLD).await;
+		let world = turn.get_or_build(build_worker_world).await?;
+		let report = invoke
+			.dispatch(async |request| world.exchange(request).await)
+			.await?;
+		world.settle().await;
+		info!("⏱ {report}");
+	}
+	Ok(())
 }
 
 /// Copy every string-valued var off the Worker's [`Env`] into the agnostic
@@ -107,12 +154,14 @@ async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 	// one request at a time has the world, so a burst builds it once
 	let mut turn = turn(&WORKER_WORLD).await;
 	let response = turn
-		.get_or_build(async || build(CliApp::new(FetchRuntimePlugin)).await)
+		.get_or_build(build_worker_world)
 		.await?
 		.exchange(request)
 		.await;
 	drop(turn);
-	WorkerEnv::to_worker_response(response).await
+	// a response declaring no cache policy is stored by nothing, Workers
+	// Cache holding an undeclared one for hours
+	WorkerEnv::to_worker_response(CacheHeaders::or_no_store(response)).await
 }
 
 /// Answer an object's partition action through the objects' world, the
@@ -132,6 +181,11 @@ async fn object_action(request: Request) -> Result<Response> {
 	DurableObjectWorld::call(fetch_world.world_mut(), request).await
 }
 
+/// The Worker's world, over this binary's [`CliApp`].
+async fn build_worker_world() -> Result<FetchWorld> {
+	build(CliApp::new(FetchRuntimePlugin)).await
+}
+
 /// Build `app` over the release the launch names, pinned to its cid.
 async fn build(app: App) -> Result<FetchWorld> {
 	let config = BootstrapConfig::get();
@@ -143,6 +197,13 @@ async fn build(app: App) -> Result<FetchWorld> {
 	.await?
 	.pinned(config.package_cid.as_ref())?;
 	FetchWorld::build(app, resolved).await
+}
+
+/// Settle `slot`'s world once a turn with it comes, where it is built.
+async fn settle(slot: &'static FetchSlot) {
+	if let Some(world) = turn(slot).await.world() {
+		world.settle().await;
+	}
 }
 
 /// A turn with `slot`'s world, polled on this request's own timer. The

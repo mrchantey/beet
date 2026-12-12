@@ -1,0 +1,33 @@
+<!--
+# What a Worker's requests leave behind, under wrangler dev
+
+The document a Worker serves to prove what a request it answers does once
+answered: every request is recorded to the package's tables, `TABLES`, a
+`BeetTableObject` per partition mounted signed at `/tables`, with the country
+the edge names in `request.cf`, never the one a client sends. The write is
+the response's own work, run after it under `waitUntil`, so it is in the
+object before another request reaches the Worker.
+
+## Usage
+
+Build the Worker, put this document in the local site bucket as `main.bsx`,
+and start the dev server with the bindings of
+`examples/infra/cloudflare_tables.bsx`, from the shell that runs the test so
+both hold one runtime key:
+
+    worker-build --release crates/beet-cli -- --no-default-features --features cloudflare,sqlite,beet/compile
+    wrangler r2 object put probe-site/main.bsx --file crates/beet_router/tests/fixtures/worker_requests.bsx --local
+    export BEET_RUNTIME_KEY=$(tr -dc 'a-km-zA-HJ-NP-Z2-9' < /dev/urandom | head -c 32)
+    wrangler dev --local --port 8787 --var BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY
+
+Then the case:
+
+    cargo test -p beet_router --lib records_in_a_worker -- --ignored
+-->
+<Router {(AnalyticsMiddleware, AnalyticsConfig)}>
+	<RuntimeKey/>
+	<DurableObjectStore binding="TABLES" {PackageTableStore}>
+		<ServeTables prefix="tables"/>
+	</DurableObjectStore>
+	<Route path="visit" {FixedPage}><p>visited</p></Route>
+</Router>

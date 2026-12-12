@@ -26,10 +26,13 @@ use core::str::FromStr;
 /// 2. `memory://<name>[/<path_prefix>]`: an in-memory store, every handle on one
 ///    name sharing one backing for as long as any handle lives, so a store a
 ///    test seeds by name is the store the uri names.
-/// 3. `s3://<bucket>[/<path_prefix>][?endpoint=<url>][&region=<region>]`: an
-///    S3-compatible bucket, optionally rooted at a key prefix. With an
+/// 3. `s3://<bucket>[/<path_prefix>][?endpoint=<url>][&region=<region>][&profile=<profile>]`:
+///    an S3-compatible bucket, optionally rooted at a key prefix. With an
 ///    `endpoint` (eg a Cloudflare R2 account endpoint) the region defaults to
-///    `auto`; without one an unnamed region is the launch's (`AWS_REGION`).
+///    `auto`; without one an unnamed region is the launch's (`AWS_REGION`). A
+///    `profile` signs as that profile of the shared credentials file rather
+///    than the launch's own credential, ie a box reading an R2 bucket with
+///    the pair its fetch script wrote beside the box's AWS key.
 ///
 ///    The path prefix roots a store at one prefix of a bucket other stores
 ///    share.
@@ -101,6 +104,9 @@ pub enum StoreUri {
 		endpoint: Option<SmolStr>,
 		/// The bucket region, resolved at construction when absent.
 		region: Option<SmolStr>,
+		/// The shared credentials file profile requests are signed as, else
+		/// the launch's own credential.
+		profile: Option<SmolStr>,
 	},
 	/// A DynamoDB table.
 	Dynamo {
@@ -286,11 +292,13 @@ impl StoreUri {
 				}
 			}
 			S3_SCHEME => {
-				let tail =
-					ScopedTail::parse(scheme, rest, &["endpoint", "region"])?;
+				let tail = ScopedTail::parse(scheme, rest, &[
+					"endpoint", "region", "profile",
+				])?;
 				Self::S3 {
 					endpoint: tail.param("endpoint"),
 					region: tail.param("region"),
+					profile: tail.param("profile"),
 					name: tail.name,
 					path_prefix: tail.path_prefix,
 				}
@@ -480,11 +488,13 @@ impl StoreUri {
 				path_prefix,
 				endpoint,
 				region,
+				profile,
 			} => Self::S3 {
 				name: name.clone(),
 				path_prefix: nest(path_prefix),
 				endpoint: endpoint.clone(),
 				region: region.clone(),
+				profile: profile.clone(),
 			},
 			Self::LocalStorage { name, path_prefix } => Self::LocalStorage {
 				name: name.clone(),
@@ -625,9 +635,11 @@ impl fmt::Display for StoreUri {
 				path_prefix,
 				endpoint,
 				region,
+				profile,
 			} => fmt_scoped(f, S3_SCHEME, name, path_prefix, &[
 				("endpoint", endpoint),
 				("region", region),
+				("profile", profile),
 			]),
 			Self::Dynamo { name, region } => {
 				fmt_scoped(f, DYNAMO_SCHEME, name, &None, &[("region", region)])
@@ -716,6 +728,7 @@ mod test {
 			"s3://my-bucket?region=us-east-1",
 			"s3://my-bucket?endpoint=https://acc.r2.cloudflarestorage.com",
 			"s3://my-bucket?endpoint=https://acc.r2.cloudflarestorage.com&region=auto",
+			"s3://my-bucket?endpoint=https://acc.r2.cloudflarestorage.com&region=auto&profile=package",
 			"http",
 			"http:package",
 			"http:examples/wasm",
@@ -738,13 +751,14 @@ mod test {
 		StoreUri::parse("fs:site").unwrap().xpect_eq(StoreUri::Fs {
 			path_prefix: Some("site".into()),
 		});
-		StoreUri::parse("s3://b?endpoint=http://e&region=r")
+		StoreUri::parse("s3://b?endpoint=http://e&region=r&profile=p")
 			.unwrap()
 			.xpect_eq(StoreUri::S3 {
 				name: "b".into(),
 				path_prefix: None,
 				endpoint: Some("http://e".into()),
 				region: Some("r".into()),
+				profile: Some("p".into()),
 			});
 		StoreUri::parse("dynamo://t?region=r").unwrap().xpect_eq(
 			StoreUri::Dynamo {

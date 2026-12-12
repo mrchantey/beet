@@ -61,6 +61,13 @@ pub struct S3Store {
 	/// reflected, and printed as its key id alone.
 	#[reflect(ignore)]
 	credentials: Option<AwsCredentials>,
+	/// The shared credentials file profile requests are signed as, else the
+	/// launch's own credential: how a box reaches an R2 bucket with the pair
+	/// its fetch script wrote, its AWS key staying the default. Read on a
+	/// native target alone, since only there is there a file to read; an
+	/// explicit [`credentials`](Self::credentials) wins over it.
+	#[reflect(default)]
+	profile: Option<SmolStr>,
 }
 
 impl S3Store {
@@ -106,6 +113,7 @@ impl S3Store {
 			anonymous: false,
 			part_size: None,
 			credentials: None,
+			profile: None,
 		}
 	}
 
@@ -133,14 +141,17 @@ impl S3Store {
 	/// `endpoint` (eg `https://<account>.r2.cloudflarestorage.com`) switches
 	/// onto an S3-compatible service with region `auto`, so one binary serves
 	/// identically on AWS S3 and R2; otherwise an unnamed region is the
-	/// launch's, the process boundary's region convention (the deploy writes `Environment=AWS_REGION=..` into the
-	/// unit). A `path_prefix` roots the store at one prefix of the bucket.
+	/// launch's, the process boundary's region convention (the deploy writes
+	/// `Environment=AWS_REGION=..` into the unit). A `path_prefix` roots the
+	/// store at one prefix of the bucket, and a `profile` signs as that
+	/// profile ([`S3Store::profile`]).
 	pub fn from_uri(uri: &StoreUri) -> Result<Self> {
 		let StoreUri::S3 {
 			name,
 			path_prefix,
 			endpoint,
 			region,
+			profile,
 		} = uri
 		else {
 			bevybail!("store `{uri}` is not an s3:// bucket");
@@ -152,6 +163,10 @@ impl S3Store {
 			}
 			(None, Some(region)) => Self::new(name.clone(), region.clone()),
 			(None, None) => Self::new_default_region(name.clone()),
+		};
+		let store = Self {
+			profile: profile.clone(),
+			..store
 		};
 		match path_prefix {
 			Some(path_prefix) => store.with_subdir(path_prefix.clone()),
@@ -177,6 +192,13 @@ impl S3Store {
 	/// see [`S3Store::credentials`].
 	pub fn with_credentials(mut self, credentials: AwsCredentials) -> Self {
 		self.credentials = Some(credentials);
+		self
+	}
+
+	/// Sign every request as `profile` of the shared credentials file, see
+	/// [`S3Store::profile`].
+	pub fn with_profile(mut self, profile: impl Into<SmolStr>) -> Self {
+		self.profile = Some(profile.into());
 		self
 	}
 
@@ -463,12 +485,18 @@ impl S3Store {
 			Some(endpoint) => client.with_endpoint(endpoint),
 			None => client,
 		};
-		match (self.anonymous, &self.credentials) {
-			(true, _) => client.anonymous(),
-			(false, Some(credentials)) => {
+		match (self.anonymous, &self.credentials, &self.profile) {
+			(true, _, _) => client.anonymous(),
+			(false, Some(credentials), _) => {
 				client.with_credentials(credentials.clone())
 			}
-			(false, None) => client,
+			#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+			(false, None, Some(profile)) => {
+				client.with_credentials(AwsCredentialSource::new(
+					SharedFileCredentials::from_env_as(profile.clone()),
+				))
+			}
+			_ => client,
 		}
 	}
 
@@ -1324,6 +1352,47 @@ mod test {
 				)),
 		)
 		.await;
+	}
+
+	/// A store whose uri names a profile reaches its bucket as that profile
+	/// of the shared credentials file, the launch's own credential left as
+	/// the default, as a box reads an R2 package bucket with the pair its
+	/// fetch script wrote: against a local S3 server, see [`local_s3`].
+	#[beet_core::test(timeout_ms = 120_000)]
+	#[ignore = "needs a local S3 server on 127.0.0.1:8333"]
+	async fn local_s3_profile() {
+		let dir = TempDir::new_ws().unwrap();
+		let file = dir.path().join("credentials");
+		fs_ext::write(
+			&file,
+			"[default]\naws_access_key_id = nobody\naws_secret_access_key = nothing\n\
+			 [package]\naws_access_key_id = beetlocal\naws_secret_access_key = beetlocalsecret\n",
+		)
+		.unwrap();
+		// SAFETY: this ignored case runs alone, and nothing else in it reads
+		// the environment concurrently
+		unsafe {
+			env_ext::set_var("AWS_SHARED_CREDENTIALS_FILE", &file.to_string())
+				.unwrap();
+		}
+		let store = S3Store::from_uri(
+			&StoreUri::parse(
+				"s3://beet-local-bucket?endpoint=http://127.0.0.1:8333&region=us-east-1&profile=package",
+			)
+			.unwrap(),
+		)
+		.unwrap();
+		let path = fwd_path!("profile.txt");
+		store
+			.insert(&path, Bytes::from_static(b"read as package"))
+			.await
+			.unwrap();
+		store
+			.get(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Bytes::from_static(b"read as package"));
+		store.remove(&path).await.unwrap();
 	}
 
 	/// The table suite as json files in a bucket, every write an S3

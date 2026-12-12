@@ -138,11 +138,10 @@ mod test {
 			.unwrap()
 	}
 
-	/// The Worker example declares its package store once, on the Worker
-	/// block above its verbs, root `r2://<binding>`, so the release the deploy
-	/// and the local serve bake into the wrangler `vars` is read through the
-	/// binding wrangler bound, with no binding name in Rust; every push and
-	/// both Worker steps find it.
+	/// The Worker example declares its package store once, an R2 bucket
+	/// above its verbs that the Worker binds, so every push and both Worker
+	/// steps find it, a native compute would read it over the S3 api by its
+	/// own uri, and the Worker reads it through the binding wrangler bound.
 	#[beet_core::test]
 	fn the_worker_example_declares_its_package_store() {
 		let source = fs_ext::read_to_string(
@@ -164,13 +163,23 @@ mod test {
 			.collect::<Vec<_>>();
 		actions.len().xpect_eq(4);
 		for action in actions {
-			world
+			let decl = world
 				.with_state::<PackageStoreQuery, _>(|package_stores| {
-					package_stores.get(action).map(|decl| decl.root().clone())
+					package_stores.get(action)
 				})
+				.unwrap();
+			decl.root().to_string().xpect_eq(
+				"s3://hello-workers--dev--package?endpoint=https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com&region=auto&profile=package",
+			);
+			world
+				.get::<R2BucketConsumers>(decl.entity())
 				.unwrap()
-				.to_string()
-				.xpect_eq("r2://SITE_BUCKET");
+				.iter()
+				.filter(|worker| {
+					world.get::<CloudflareWorkerBlock>(*worker).is_some()
+				})
+				.count()
+				.xpect_eq(1);
 		}
 	}
 
@@ -595,7 +604,7 @@ mod test {
 					     document the site serves -->
 					<S3BucketBlock label="package" {PackageStoreBlock}/>
 					<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs"/>
-					<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
+					<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup_fn)} schedule="0 3 * * *" path="rollup"/>
 				</Stack>
 			</Fragment>"#,
 		);

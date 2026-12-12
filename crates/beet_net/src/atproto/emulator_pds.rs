@@ -251,6 +251,70 @@ impl EmulatorPds {
 	/// box fetching its runtime from a bucket before any beet code runs.
 	pub fn blob_key(cid: &Cid) -> FwdPath { Self::BLOBS.join(&cid.into()) }
 
+	/// Rewrite each blob the repo rooted at `repo` holds that differs from a
+	/// copy of it laid out under `source`, an emulator's root holding blobs
+	/// in its own repo and in each space beneath, answering the cids
+	/// rewritten. A writer skips a blob it already holds and an unchanged
+	/// record its blobs, so this is what repairs one a failed write or a hand
+	/// left altered, which every read of it would otherwise refuse. Compared
+	/// by the digest `repo`'s listing answers where its backend has one (an
+	/// S3 or R2 single-part object's etag is its MD5) and else by the bytes,
+	/// each rewrite logged naming its cid. A blob `repo` lacks is left to the
+	/// writer, and a copy whose own bytes do not hash to its cid repairs
+	/// nothing.
+	pub async fn repair_blobs(
+		repo: &BlobStore,
+		source: &BlobStore,
+	) -> Result<Vec<Cid>> {
+		let repo = repo.with_subdir(Self::BLOBS);
+		let held = repo
+			.list_stats()
+			.await?
+			.into_iter()
+			.collect::<HashMap<_, _>>();
+		let mut repaired = Vec::new();
+		for path in source.list().await? {
+			// a blob of the repo or of any space, `../blobs/<cid>`
+			let Some((dir, name)) = path.as_str().rsplit_once('/') else {
+				continue;
+			};
+			if dir != Self::BLOBS.as_str() && !dir.ends_with("/blobs") {
+				continue;
+			}
+			let (Ok(key), Ok(cid)) = (FwdPath::new(name), Cid::parse(name))
+			else {
+				continue;
+			};
+			let Some(found) = held.get(&key) else {
+				continue;
+			};
+			let bytes = source.get(&path).await?;
+			if Cid::new(cid.codec(), &bytes) != cid {
+				warn!(
+					"blob {path} in {} does not hash to its cid, so it repairs \
+					 nothing",
+					source.describe()
+				);
+				continue;
+			}
+			// a listing with no digest, ie a multipart object, is read
+			let whole = match found.md5 {
+				Some(_) => found.matches(&BlobStat::of(&bytes)),
+				None => repo.get(&key).await? == bytes,
+			};
+			if whole {
+				continue;
+			}
+			warn!(
+				"blob {cid} in {} does not hash to its cid, rewriting it",
+				repo.describe()
+			);
+			repo.insert(&key, bytes).await?;
+			repaired.push(cid);
+		}
+		repaired.xok()
+	}
+
 	/// The body stored at `path`, `None` when there is none.
 	async fn read(&self, path: &FwdPath) -> Result<Option<AtprotoValue>> {
 		if !self.store.exists(path).await? {
@@ -490,8 +554,28 @@ impl EmulatorPds {
 	) -> Result<BlobRef> {
 		let blob = BlobRef::of(&bytes, mime_type);
 		let path = Self::blob_path(&blob.cid);
-		if !self.store.exists(&path).await? {
-			self.store.insert(&path, bytes).await?;
+		// a blob already here is checked rather than trusted, so a push
+		// repairs one a failed write or a hand left altered, which every boot
+		// of a release naming it would otherwise refuse
+		let held = match self.store.stat(&path).await? {
+			None => None,
+			Some(stat) if stat.md5.is_some() => {
+				Some(stat.matches(&BlobStat::of(&bytes)))
+			}
+			// a backend with no digest for it is read
+			Some(_) => Some(self.store.get(&path).await? == bytes),
+		};
+		match held {
+			Some(true) => {}
+			Some(false) => {
+				warn!(
+					"blob {} in {} does not hash to its cid, rewriting it",
+					blob.cid,
+					self.store.describe()
+				);
+				self.store.insert(&path, bytes).await?;
+			}
+			None => self.store.insert(&path, bytes).await?,
 		}
 		blob.xok()
 	}
@@ -1173,6 +1257,68 @@ mod test {
 				.unwrap()
 				.xpect_none();
 		}
+	}
+
+	/// A repair reaches the blobs of a space as well as the repo's own, and
+	/// rewrites only the one that differs, whatever digest the source lists.
+	///
+	/// REGRESSION: a package's blobs are its space's, which a repair listing
+	/// only the source's top `blobs/` never saw.
+	#[beet_core::test]
+	async fn repairs_only_the_altered_blob_of_any_space() {
+		let source = BlobStore::temp();
+		let repo = BlobStore::temp();
+		let mut cids = Vec::new();
+		for (dir, body) in
+			[("blobs", "own"), ("space/self/pkg/self/blobs", "spaced")]
+		{
+			let cid = BlobRef::of(body.as_bytes(), MediaType::Text).cid;
+			source
+				.insert(&FwdPath::new(format!("{dir}/{cid}")).unwrap(), body)
+				.await
+				.unwrap();
+			repo.insert(&EmulatorPds::blob_key(&cid), body)
+				.await
+				.unwrap();
+			cids.push(cid);
+		}
+		EmulatorPds::repair_blobs(&repo, &source)
+			.await
+			.unwrap()
+			.xpect_empty();
+		repo.insert(&EmulatorPds::blob_key(&cids[1]), "altered")
+			.await
+			.unwrap();
+		EmulatorPds::repair_blobs(&repo, &source)
+			.await
+			.unwrap()
+			.xpect_eq(vec![cids[1].clone()]);
+		repo.get(&EmulatorPds::blob_key(&cids[1]))
+			.await
+			.unwrap()
+			.as_ref()
+			.xpect_eq(b"spaced");
+	}
+
+	/// An upload over a blob altered in the store rewrites it.
+	///
+	/// REGRESSION: an upload skipped every blob whose key existed, so a push
+	/// never repaired a corrupted bucket and every boot of its release failed.
+	#[beet_core::test]
+	async fn upload_repairs_an_altered_blob() {
+		let emulator = EmulatorPds::temp();
+		let pds = Pds::new(emulator.clone());
+		let blob = pds.upload_blob("png", MediaType::Png).await.unwrap();
+		let path = FwdPath::new(format!("blobs/{}", blob.cid)).unwrap();
+		emulator.store().insert(&path, "altered").await.unwrap();
+		pds.upload_blob("png", MediaType::Png).await.unwrap();
+		emulator
+			.store()
+			.get(&path)
+			.await
+			.unwrap()
+			.as_ref()
+			.xpect_eq(b"png");
 	}
 
 	/// A DAG-CBOR record file is exactly the block its cid hashes, and a

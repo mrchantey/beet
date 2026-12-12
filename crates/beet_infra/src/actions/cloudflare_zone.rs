@@ -200,7 +200,9 @@ fn redirect_rules(zone: &CloudflareZone, aliases: &[SmolStr]) -> Value {
 /// proxied is never cached), so the purge and the apply cannot disagree about
 /// what the stack serves, and a stack sharing its zone with another (the
 /// example beside the site, a dev stage beside prod) never cools the other's
-/// cache. A stack serving no proxied hostname purges nothing.
+/// cache. A stack serving no proxied hostname purges nothing, and a Worker's
+/// custom domain is no record here: Workers Cache is reached from inside the
+/// Worker alone, through its signed `<PurgeCache/>` route.
 ///
 /// A REST call (`POST zones/{zone}/purge_cache` with `hosts`), not tofu: a
 /// purge is an event, not a resource. The zone is the stack's

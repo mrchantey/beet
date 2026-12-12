@@ -473,6 +473,43 @@ mod test {
 			.xpect_empty();
 	}
 
+	/// The rollup fired by the Worker's cron trigger rather than a request:
+	/// under `wrangler dev`, whose `/cdn-cgi/local/scheduled` fires the
+	/// Worker's `scheduled` handler, with the test Worker's
+	/// `BEET_CRON_INVOKES` mapping `0 3 * * *` to `/rollup?keep_days=0` and
+	/// `0 4 * * *` to a route the document lacks. A failed invoke and a
+	/// trigger the table lacks each fail the invocation.
+	#[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
+	#[beet_core::test(timeout_ms = 600_000)]
+	#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
+	async fn rolls_up_from_a_cron_trigger() {
+		let fire = async |cron: &str| {
+			Request::get(table_test::wrangler_dev_url(&format!(
+				"cdn-cgi/local/scheduled?cron={}&format=json",
+				cron.replace(' ', "+")
+			)))
+			.send()
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap()
+		};
+		let store = AnalyticsStore::new(TableStore::new(
+			table_test::wrangler_dev("tables").await,
+		));
+		store.record(page_view(3, "/cron", 1)).await.unwrap();
+		fire("0 3 * * *").await.xpect_contains("\"outcome\":\"ok\"");
+		store
+			.day(Date::today().add_days(-3))
+			.await
+			.unwrap()
+			.xpect_empty();
+		for cron in ["0 4 * * *", "0 5 * * *"] {
+			fire(cron).await.xnot().xpect_contains("\"outcome\":\"ok\"");
+		}
+	}
+
 	/// A full run rebuilds an archived day from its archive, so a straggler
 	/// left in the table never overwrites the day's aggregate with itself.
 	#[cfg(feature = "sqlite")]

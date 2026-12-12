@@ -83,6 +83,21 @@ impl CacheHeaders {
 		}
 	}
 
+	/// `response` as an edge that stores what declares nothing should see
+	/// it: one declaring no `Cache-Control` gains `no-store`. Workers Cache
+	/// holds an undeclared response for hours (RFC 9111 heuristic freshness)
+	/// and keys it without `Accept`, so a route the site never declared
+	/// cacheable would be cached, and one content-negotiated variant would
+	/// answer for another; a Worker's fetch handler passes every response
+	/// through this, so what is cached is what a [`CacheHeaders`] declared.
+	pub fn or_no_store(mut response: Response) -> Response {
+		let headers = &mut response.parts.headers;
+		if headers.get::<header::CacheControl>().is_none() {
+			headers.set::<header::CacheControl>("no-store".to_string());
+		}
+		response
+	}
+
 	/// The `Cache-Control` value for a response of `media_type` under this
 	/// policy.
 	pub(crate) fn value(&self, media_type: Option<MediaType>) -> String {
@@ -211,6 +226,28 @@ mod test {
 			.await
 			.as_str()
 			.xpect_eq("no-store");
+	}
+
+	/// A response declaring nothing leaves as `no-store`, and one declaring
+	/// its own policy keeps it.
+	#[beet_core::test]
+	fn an_undeclared_response_stores_nothing() {
+		CacheHeaders::or_no_store(Response::ok_text("undeclared"))
+			.headers
+			.get::<header::CacheControl>()
+			.unwrap()
+			.unwrap()
+			.xpect_eq("no-store");
+		let declared = CacheHeaders::default().value(Some(MediaType::Html));
+		CacheHeaders::or_no_store(
+			Response::ok_text("declared")
+				.with_header(header::CacheControl::KEY, &declared),
+		)
+		.headers
+		.get::<header::CacheControl>()
+		.unwrap()
+		.unwrap()
+		.xpect_eq(declared);
 	}
 
 	/// The assets policy applies to every media type with a browser TTL.

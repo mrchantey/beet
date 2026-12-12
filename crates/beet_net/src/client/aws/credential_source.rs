@@ -278,6 +278,16 @@ impl SharedFileCredentials {
 	/// The launch's file and profile: `AWS_SHARED_CREDENTIALS_FILE` else
 	/// `~/.aws/credentials`, `AWS_PROFILE` else `default`.
 	pub fn from_env() -> Self {
+		Self::from_env_as(
+			env_ext::var("AWS_PROFILE")
+				.map(SmolStr::from)
+				.unwrap_or_else(|_| "default".into()),
+		)
+	}
+
+	/// `profile` of the launch's file, ie the `package` profile a box's fetch
+	/// script writes beside its own `default`.
+	pub fn from_env_as(profile: impl Into<SmolStr>) -> Self {
 		Self {
 			path: match env_ext::var("AWS_SHARED_CREDENTIALS_FILE") {
 				Ok(path) => Some(std::path::PathBuf::from(path.as_str())),
@@ -285,9 +295,7 @@ impl SharedFileCredentials {
 					.ok()
 					.map(|home| home.join(".aws").join("credentials")),
 			},
-			profile: env_ext::var("AWS_PROFILE")
-				.map(SmolStr::from)
-				.unwrap_or_else(|_| "default".into()),
+			profile: profile.into(),
 		}
 	}
 }

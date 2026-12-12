@@ -1,7 +1,8 @@
 //! The standalone middleware a router wraps its routes in, the dispatch guard
 //! a subtree declares its required features with, a strict url space's
 //! refusal of undeclared params, a mutation route's refusal of another
-//! site's page, and a mount's refusal of what its runtime key did not sign.
+//! site's page, a mount's refusal of what its runtime key did not sign, and
+//! the signed purge of a Worker's cache.
 
 mod cache_headers;
 #[cfg(feature = "scene")]
@@ -16,6 +17,9 @@ mod request_logger;
 // `RequireRuntimeKey`: a mount refusing what its runtime key did not sign
 #[cfg(all(feature = "std", feature = "json"))]
 mod require_runtime_key;
+// `<PurgeCache/>`: the signed route purging a Worker's cache
+#[cfg(all(feature = "std", feature = "json"))]
+mod purge_cache;
 // `SameOrigin`: a public mutation route refusing another site's page
 mod same_origin;
 
@@ -26,6 +30,8 @@ pub use cors::*;
 pub use interrupt::*;
 pub use middleware::*;
 pub use no_cache::*;
+#[cfg(all(feature = "std", feature = "json"))]
+pub use purge_cache::*;
 pub use redirect::*;
 pub use request_logger::*;
 #[cfg(all(feature = "std", feature = "json"))]

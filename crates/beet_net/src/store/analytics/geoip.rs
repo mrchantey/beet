@@ -25,9 +25,6 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use std::net::IpAddr;
 
-/// The header a fronting Cloudflare proxy names the client's country in.
-const PROXY_COUNTRY_HEADER: &str = "cf-ipcountry";
-
 /// Where a client connected from: its ip, and the country a fronting proxy
 /// named, see the [module docs](self) for the trust model.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -40,12 +37,16 @@ pub struct ClientOrigin {
 }
 
 impl ClientOrigin {
+	/// The header a fronting Cloudflare proxy names the client's country
+	/// in, which a Worker sets from its request's `cf` object.
+	pub const COUNTRY_HEADER: &'static str = "cf-ipcountry";
+
 	/// Reads the client ip and the proxy's country from request headers.
 	pub fn from_headers(headers: &HeaderMap) -> Self {
 		Self {
 			ip: analytics_ext::client_ip(headers),
 			proxy_country: headers
-				.first_raw(PROXY_COUNTRY_HEADER)
+				.first_raw(Self::COUNTRY_HEADER)
 				.map(Self::parse_proxy_country),
 		}
 	}
@@ -278,7 +279,7 @@ mod test {
 		let mut headers = HeaderMap::default();
 		headers.set_raw("cf-connecting-ip", ip);
 		if let Some(country) = country {
-			headers.set_raw(PROXY_COUNTRY_HEADER, country);
+			headers.set_raw(ClientOrigin::COUNTRY_HEADER, country);
 		}
 		headers
 	}

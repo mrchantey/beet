@@ -702,12 +702,12 @@ async fn load_secrets(linked: &LinkedPackage, package_store: &BlobStore) {
 
 /// Load a resolved entry into an owned world and settle it to readiness, so
 /// the documents its instances load land before the caller serves. The
-/// world-owning driver path (the wasm Worker, a one-shot build); an in-world
-/// caller settles via [`TemplatePending::settle`] instead. Returns the entry
-/// root.
+/// world-owning driver path of a [`FetchWorld`]; an in-world caller settles
+/// via [`TemplatePending::settle`] instead. Returns the entry root.
 ///
-/// The build is held [`Inert`]: this driver serves each
-/// request itself, so the entry's declared servers must not start.
+/// The build is held [`Inert`] and a [`RequestHost`]: this driver serves
+/// each request itself, so the entry's declared servers must not start,
+/// while what each request does is live.
 pub async fn load_entry_owned(
 	world: &mut World,
 	resolved: ResolvedEntry,
@@ -718,7 +718,7 @@ pub async fn load_entry_owned(
 				&world,
 				&resolved,
 				BlobCache::local(),
-				(Inert, PackageStore),
+				(Inert, RequestHost, PackageStore),
 			)
 			.await
 		})
@@ -768,8 +768,17 @@ pub(crate) mod test_package {
 		world: &mut World,
 		files: &[(&str, &str)],
 	) -> Entity {
+		load_own_files_as(world, files, (Inert, PackageStore)).await
+	}
+
+	/// [`load_own_files`] with `root` landing on the entry's root.
+	pub async fn load_own_files_as(
+		world: &mut World,
+		files: &[(&str, &str)],
+		root: impl 'static + Send + Bundle,
+	) -> Entity {
 		let store = store(files).await;
-		load_as(world, &store, (Inert, PackageStore)).await
+		load_as(world, &store, root).await
 	}
 
 	/// [`load`] with `root` landing on the entry's root.

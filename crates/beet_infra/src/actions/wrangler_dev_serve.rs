@@ -1,6 +1,5 @@
 //! Serving a Worker under a local `wrangler dev`, as a deploy would.
 use super::cloudflare::*;
-use super::wrangler_ext;
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
@@ -34,16 +33,14 @@ pub async fn WranglerDevServe(
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let port = port.unwrap_or(WranglerDevServe::PORT);
-	let block = package_store_block::<CloudflareWorkerBlock>(&cx).await?;
 	let served = served_or_err(&cx).await?;
-	build_worker_artifacts().await?;
-	let dir = wrangler_ext::project_dir(block.name())?;
-	write_worker_wrangler(
-		&dir,
-		&block,
-		&worker_vars(&cx, &block).await?,
-		&table_object_bindings(&cx).await?,
-	)?;
+	let project = WorkerProject::resolve(&cx).await?;
+	let artifacts = WorkerArtifacts::build(project.block()).await?;
+	artifacts.check_budget(project.block())?;
+	info!("built worker: {artifacts}");
+	let dir = project.write()?;
+	// held until the dev server exits, then removed
+	let _secrets = project.secrets().write_dev(&dir)?;
 
 	// the dev server binds the bucket before it answers, so fill it once the
 	// explorer lists it, ahead of the Worker's first request
@@ -52,16 +49,18 @@ pub async fn WranglerDevServe(
 		.with_cwd(dir)
 		.spawn()?;
 	let origin = Url::parse(format!("http://localhost:{port}"))?;
-	let bucket = R2LocalStore::new(origin.clone(), block.bucket().clone());
+	let bucket = R2LocalStore::new(origin.clone(), project.bucket().clone());
 	WranglerDevServe::ready(&mut child, &bucket).await?;
 	let report = BlobSync::new(
-		BlobStore::new(FsStore::new(WranglerDev::bucket_dir(block.bucket())?)),
+		BlobStore::new(FsStore::new(WranglerDev::bucket_dir(
+			project.bucket(),
+		)?)),
 		BlobStore::new(bucket),
 	)
 	.with_delete(true)
 	.run()
 	.await?;
-	info!("loaded the local bucket `{}`: {report}", block.bucket());
+	info!("loaded the local bucket `{}`: {report}", project.bucket());
 	info!("serving {} at {origin}", served.describe());
 
 	let status = child.status().await?;

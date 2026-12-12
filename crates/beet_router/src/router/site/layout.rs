@@ -322,7 +322,7 @@ mod test {
 	fn router_world() -> World {
 		let mut app = App::new().with_plugins((AsyncPlugin, RouterPlugin));
 		app.install_types::<(BareShell, ChromeShell, NavLayout, LateLayout)>();
-		#[cfg(feature = "json")]
+		#[cfg(all(feature = "compile", feature = "json"))]
 		app.install_types::<MetaLayout>();
 		core::mem::take(app.world_mut())
 	}
@@ -935,7 +935,7 @@ mod test {
 
 	/// The real site head/header layout: `RouteHead` owns the single `<title>`
 	/// bound to the route, `Header` owns the site-title link.
-	#[cfg(feature = "json")]
+	#[cfg(all(feature = "compile", feature = "json"))]
 	#[template]
 	fn MetaLayout() -> impl Bundle {
 		rsx! {
@@ -951,7 +951,7 @@ mod test {
 	/// route renders its *own* `<title>` (not the previous request's), the visible
 	/// header stays the site title, and the shared `RuntimeConfig.title` is never
 	/// polluted by a per-route title write-back.
-	#[cfg(feature = "json")]
+	#[cfg(all(feature = "compile", feature = "json"))]
 	#[beet_core::test]
 	async fn route_title_differs_per_request_and_header_stays_site_title() {
 		let mut world = router_world();
@@ -999,7 +999,7 @@ mod test {
 
 	/// A page names its own url as canonical, while the not-found page, whose
 	/// [`PageStatus`] is a `404`, claims no url at all rather than its own.
-	#[cfg(feature = "json")]
+	#[cfg(all(feature = "compile", feature = "json"))]
 	#[beet_core::test]
 	async fn error_page_claims_no_canonical() {
 		let mut world = router_world();

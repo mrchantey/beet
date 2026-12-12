@@ -117,11 +117,11 @@ pub use sns_topic_block::*;
 mod dynamo_table_block;
 #[cfg(feature = "bindings_aws_dynamo")]
 pub use dynamo_table_block::*;
-// The recurring timer: an EventBridge schedule invoking a `LambdaBlock`, so its
-// feature pulls the block whose function ident it composes.
-#[cfg(feature = "scheduled_job_block")]
+// The recurring timer, invoking a `LambdaBlock` or a `CloudflareWorkerBlock`.
+// The declaration is feature-free, so a Worker's stack declares one with no AWS
+// bindings; its EventBridge lowering is `scheduled_job_block`'s, which pulls the
+// lambda block whose function ident it composes.
 mod scheduled_job_block;
-#[cfg(feature = "scheduled_job_block")]
 pub use scheduled_job_block::*;
 // Cloudflare blocks are plain config components (wrangler-provisioned, not
 // terraform), so they need no bindings feature.

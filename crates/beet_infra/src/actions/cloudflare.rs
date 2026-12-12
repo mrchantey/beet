@@ -44,12 +44,11 @@ fn container_app_name(worker_name: &str) -> String {
 
 // ───────────────────────────── shared wrangler helpers ─────────────────────
 
-/// `<CloudflareBucketEnsure/>`: create the R2 bucket of the stack's package
-/// store, the Cloudflare counterpart of a storage layer apply, so the
-/// [`PackagePush`] after it has a bucket to publish into. Idempotent: an
-/// existing bucket is left as it is. The bucket is the one the package
-/// store's declaration ([`CloudflareWorkerBlock`],
-/// [`CloudflareContainerBlock`]) grants object write over.
+/// `<CloudflareBucketEnsure/>`: create the R2 bucket of the stack's
+/// [`CloudflareContainerBlock`], the Cloudflare counterpart of a storage layer
+/// apply, so the [`PackagePush`] after it has a bucket to publish into.
+/// Idempotent: an existing bucket is left as it is. A Worker's bucket is an
+/// [`R2BucketBlock`], which the stack's apply creates instead.
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -61,32 +60,10 @@ pub async fn CloudflareBucketEnsure(
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
-	let bucket = cx
-		.caller
-		.with_state::<(
-			PackageStoreQuery,
-			Query<&CloudflareAccess>,
-			Query<EntityRef>,
-		), _>(
-			|entity, (package_stores, declared, entities)| -> Result<_> {
-				let decl = package_stores.get(entity)?;
-				declared
-					.get(decl.entity())
-					.ok()
-					.and_then(|declared| {
-						declared.bucket(entities.get(decl.entity()).ok()?)
-					})
-					.ok_or_else(|| {
-						bevyhow!(
-							"the package store `{}` is no R2 bucket: declare a \
-							 `<CloudflareWorkerBlock/>` or \
-							 `<CloudflareContainerBlock/>`",
-							decl.root()
-						)
-					})
-			},
-		)
-		.await??;
+	let bucket = package_store_block::<CloudflareContainerBlock>(&cx)
+		.await?
+		.bucket()
+		.clone();
 	info!("ensuring R2 bucket `{bucket}`");
 	// `run_async` errors on a non-zero exit, folding wrangler's stderr into the
 	// error message, so match on that: `10004` / "already exists" / "already
@@ -412,47 +389,177 @@ pub async fn CloudflareWorkerBuildAction(
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let start = Instant::now();
-	let wasm_size = build_worker_artifacts().await?;
+	let (_, block) = WorkerProject::worker(&cx).await?;
+	let artifacts = WorkerArtifacts::build(&block).await?;
 	info!(
-		"built worker: {} wasm in {} (published to {WORKER_BUILD_DIR}/)",
-		fmt_bytes(wasm_size),
+		"built worker: {artifacts} in {} (published to {WORKER_BUILD_DIR}/)",
 		time_ext::pretty_print_duration(start.elapsed()),
 	);
 	Pass(cx.input).xok()
 }
 
-/// Compile the `beet-cli` crate to a wasm Worker with `worker-build` and copy the
-/// deployable artifacts into [`WORKER_BUILD_DIR`], returning the wasm size in
-/// bytes. `worker-build` wraps wasm-bindgen + wasm-opt and emits `index.js` +
-/// `index_bg.wasm` under `<crate>/build/`.
-pub(crate) async fn build_worker_artifacts() -> Result<u64> {
-	let cli_dir = AbsPath::new_workspace_rel("crates/beet-cli")?;
-	let cli_arg = cli_dir.to_string();
-	info!("building wasm worker (worker-build --release)");
-	ChildProcess::new("worker-build")
-		.with_args([
-			"--release",
-			cli_arg.as_str(),
-			"--",
-			"--no-default-features",
-			"--features",
-			"cloudflare",
-		])
-		.run_async()
-		.await?;
-	// worker-build emits `<crate>/build/{index.js,index_bg.wasm,package.json}`;
-	// the `worker/shim.mjs` it also writes is a backwards-compat re-export of
-	// `index.js`, so these three files are the whole deployable set.
-	let build_dir = cli_dir.join("build");
-	let out_dir = AbsPath::new_workspace_rel(WORKER_BUILD_DIR)?;
-	let mut wasm_size = 0;
-	for name in ["index.js", "index_bg.wasm", "package.json"] {
-		let bytes = fs_ext::copy(build_dir.join(name), out_dir.join(name))?;
-		if name == "index_bg.wasm" {
-			wasm_size = bytes;
+/// The deployable Worker in [`WORKER_BUILD_DIR`], ie the `index.js` and
+/// `index_bg.wasm` wrangler uploads, and their sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorkerArtifacts {
+	/// The wasm-bindgen glue's size in bytes.
+	js_size: u64,
+	/// The optimized wasm's size in bytes.
+	wasm_size: u64,
+}
+
+impl WorkerArtifacts {
+	/// The cargo profile the Worker builds under, `wasm-release` keeping the
+	/// `target_features` section wasm-bindgen needs (the root `Cargo.toml`).
+	const PROFILE: &'static str = "worker-release";
+
+	/// The oldest binaryen whose `wasm-opt` optimizes the Worker: an older one
+	/// on `PATH` rejects the features rustc emits.
+	const MIN_BINARYEN: u32 = 130;
+
+	/// The flags of the step's own `wasm-opt` pass: `-Oz` for size, measured
+	/// no slower than `-O` (`.agents/reports/workers-size.md`), and every name
+	/// and producer section stripped, which worker-build's own pass keeps.
+	const WASM_OPT_ARGS: [&'static str; 4] = [
+		"-Oz",
+		"--all-features",
+		"--strip-debug",
+		"--strip-producers",
+	];
+
+	/// Compile the `beet-cli` crate to `block`'s wasm Worker (`--features
+	/// cloudflare` and the block's own) with `worker-build` under
+	/// [`PROFILE`](Self::PROFILE), optimize it with
+	/// worker-build's own binaryen, and copy the deployable artifacts into
+	/// [`WORKER_BUILD_DIR`]. worker-build emits `index.js` + `index_bg.wasm`
+	/// under `<crate>/build/`; its own optimizer is skipped, since its flags
+	/// are fixed and keep every function name.
+	pub(crate) async fn build(block: &CloudflareWorkerBlock) -> Result<Self> {
+		let cli_dir = AbsPath::new_workspace_rel("crates/beet-cli")?;
+		let cli_arg = cli_dir.to_string();
+		let features = core::iter::once("cloudflare")
+			.chain(block.features().iter().map(SmolStr::as_str))
+			.collect::<Vec<_>>()
+			.join(",");
+		info!(
+			"building wasm worker (worker-build --profile {})",
+			Self::PROFILE
+		);
+		ChildProcess::new("worker-build")
+			.with_args([
+				"--profile",
+				Self::PROFILE,
+				"--no-opt",
+				cli_arg.as_str(),
+				"--",
+				"--no-default-features",
+				"--features",
+				features.as_str(),
+			])
+			.run_async()
+			.await?;
+		let build_dir = cli_dir.join("build");
+		let wasm = build_dir.join("index_bg.wasm");
+		let optimized = build_dir.join("index_bg.opt.wasm");
+		Self::optimize(&Self::wasm_opt()?, &wasm, &optimized)
+			.run_async()
+			.await?;
+		fs_ext::rename(&optimized, &wasm)?;
+		// the `worker/shim.mjs` worker-build also writes is a backwards-compat
+		// re-export of `index.js`, so these three files are the whole
+		// deployable set
+		let out_dir = AbsPath::new_workspace_rel(WORKER_BUILD_DIR)?;
+		let mut artifacts = Self {
+			js_size: 0,
+			wasm_size: 0,
+		};
+		for name in ["index.js", "index_bg.wasm", "package.json"] {
+			let bytes = fs_ext::copy(build_dir.join(name), out_dir.join(name))?;
+			match name {
+				"index.js" => artifacts.js_size = bytes,
+				"index_bg.wasm" => artifacts.wasm_size = bytes,
+				_ => {}
+			}
 		}
+		artifacts.xok()
 	}
-	Ok(wasm_size)
+
+	/// The uncompressed size of the upload, the one size Cloudflare limits.
+	pub(crate) fn upload_size(&self) -> u64 { self.js_size + self.wasm_size }
+
+	/// Refuse an upload over the budget `block` declares, naming both.
+	pub(crate) fn check_budget(&self, block: &CloudflareWorkerBlock) -> Result {
+		let budget = block.size_budget_mib() as u64 * 1024 * 1024;
+		if self.upload_size() > budget {
+			bevybail!(
+				"the worker `{}` is {} uncompressed, over its {} MiB budget \
+				 (`size_budget_mib`): cut what it ships, or raise the budget \
+				 up to Cloudflare's {} MiB limit",
+				block.label(),
+				fmt_bytes(self.upload_size()),
+				block.size_budget_mib(),
+				CloudflareWorkerBlock::SIZE_LIMIT_MIB
+			);
+		}
+		Ok(())
+	}
+
+	/// The `wasm-opt` pass over `wasm` into `optimized`, with the step's own
+	/// [`WASM_OPT_ARGS`](Self::WASM_OPT_ARGS).
+	fn optimize(
+		wasm_opt: &AbsPath,
+		wasm: &AbsPath,
+		optimized: &AbsPath,
+	) -> ChildProcess {
+		ChildProcess::new(wasm_opt.to_string()).with_args(
+			Self::WASM_OPT_ARGS.map(SmolStr::from).into_iter().chain(
+				[wasm.to_string(), "-o".into(), optimized.to_string()]
+					.map(SmolStr::from),
+			),
+		)
+	}
+
+	/// worker-build's own `wasm-opt`, the newest binaryen it downloaded,
+	/// refused when none is at least [`MIN_BINARYEN`](Self::MIN_BINARYEN).
+	fn wasm_opt() -> Result<AbsPath> {
+		let cache = fs_ext::home_dir()?.join(".cache/worker-build");
+		let (_, wasm_opt) = ReadDir::dirs(&cache)
+			.unwrap_or_default()
+			.into_iter()
+			.filter_map(|dir| {
+				let version = dir
+					.file_name()?
+					.to_str()?
+					.strip_prefix("wasm-opt-")?
+					.rsplit('-')
+					.next()?
+					.parse::<u32>()
+					.ok()?;
+				(version >= Self::MIN_BINARYEN)
+					.then(|| (version, dir.join("bin/wasm-opt")))
+			})
+			.max_by_key(|(version, _)| *version)
+			.ok_or_else(|| {
+				bevyhow!(
+					"no binaryen {} or newer in `{}`: run `worker-build \
+					 --release` once, which downloads it",
+					Self::MIN_BINARYEN,
+					cache.display()
+				)
+			})?;
+		AbsPath::new(wasm_opt)?.xok()
+	}
+}
+
+impl core::fmt::Display for WorkerArtifacts {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		write!(
+			f,
+			"{} uncompressed ({} wasm)",
+			fmt_bytes(self.upload_size()),
+			fmt_bytes(self.wasm_size)
+		)
+	}
 }
 
 /// Format a byte count as a human-readable size, eg `17.4 MB`.
@@ -478,9 +585,9 @@ fn fmt_bytes(bytes: u64) -> String {
 /// release is a new deploy of its vars, as a function's environment is.
 ///
 /// The build belongs to the step that uploads it: an earlier `build` (or a
-/// stale copy) is never reused. The artifact is produced from the `beet-cli`
-/// crate (`--features cloudflare`) by `worker-build` in
-/// [`build_worker_artifacts`].
+/// stale copy) is never reused, and one over the block's
+/// [`size_budget_mib`](CloudflareWorkerBlock::size_budget_mib) is refused
+/// before the upload ([`WorkerArtifacts`]).
 #[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -497,165 +604,502 @@ pub async fn CloudflareWorkerDeployAction(
 ) -> Result<Outcome<Request, Response>> {
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
 	let start = Instant::now();
-	let block = package_store_block::<CloudflareWorkerBlock>(&cx).await?;
 	let served = served_or_err(&cx).await?;
-	build_worker_artifacts().await?;
-	let dir = wrangler_ext::project_dir(block.name())?;
-	let objects = table_object_bindings(&cx).await?;
-	write_worker_wrangler(
-		&dir,
-		&block,
-		&worker_vars(&cx, &block).await?,
-		&objects,
-	)?;
+	let project = WorkerProject::resolve(&cx).await?;
+	let artifacts = WorkerArtifacts::build(project.block()).await?;
+	artifacts.check_budget(project.block())?;
+	info!("built worker: {artifacts}");
+	let dir = project.write()?;
+	let secrets = project.secrets().write_deploy(&dir)?;
 
-	wrangler_ext::deploy(&access, &dir, None).await?;
+	wrangler_ext::deploy(
+		&access,
+		&dir,
+		secrets.as_ref().map(PrivateFile::name),
+	)
+	.await?;
+	drop(secrets);
 	info!(
 		"deployed wasm worker `{}` serving {} in {}",
-		block.name(),
+		project.name(),
 		served.describe(),
 		time_ext::pretty_print_duration(start.elapsed()),
 	);
 	Pass(cx.input).xok()
 }
 
-/// The Worker's `vars`: the boot config the deploy bakes, ie the release its
-/// package store serves pinned to its cid ([`PackageStoreQuery::bootstrap`]),
-/// read through the binding the block names, under the names the runtime
-/// parses; then the block's own, resolved against the request.
-pub(crate) async fn worker_vars(
-	cx: &ActionContext<Request>,
-	block: &CloudflareWorkerBlock,
-) -> Result<BTreeMap<SmolStr, SmolStr>> {
-	let mut vars = cx
-		.caller
-		.with_state::<PackageStoreQuery, _>(|entity, package_stores| {
-			package_stores.bootstrap(entity)
-		})
-		.await??
+/// Render-set: a Worker deploy follows every apply of its sequence, so a
+/// record the apply removes is gone before wrangler adds the custom domain
+/// taking its name, and the bucket the Worker binds exists before the
+/// upload binds it ([`assert_one_owner_per_host`]).
+pub(crate) fn assert_apply_before_worker(
+	mut scopes: AncestorQuery<&mut RenderScope>,
+	deploys: Query<(Entity, &ChildOf), With<CloudflareWorkerDeployAction>>,
+	applies: Query<(), With<TofuApply>>,
+	children: Query<&Children>,
+) {
+	for (deploy, parent) in deploys.iter() {
+		let later_apply = children
+			.get(parent.parent())
+			.into_iter()
+			.flat_map(|siblings| siblings.iter())
+			.skip_while(|sibling| *sibling != deploy)
+			.any(|sibling| applies.contains(sibling));
+		if !later_apply {
+			continue;
+		}
+		if let Ok(mut scope) = scopes.get_mut(deploy) {
+			scope.error(bevyhow!(
+				"a `<CloudflareWorkerDeployAction/>` runs before a \
+				 `<TofuApply/>` of its sequence: declare the apply first, so a \
+				 record it removes is gone before wrangler adds the custom \
+				 domain taking its name"
+			));
+		}
+	}
+}
+
+/// Everything a Worker's `wrangler.jsonc` renders, read off its stack: the
+/// [`CloudflareWorkerBlock`] binding the package store's bucket, the names
+/// both compose to, the `vars` it boots from, the table object namespaces it
+/// binds and the cron triggers its schedules declare. The deploy and a local
+/// `wrangler dev` write the same project.
+#[derive(Get)]
+pub(crate) struct WorkerProject {
+	/// The stack's Worker.
+	block: CloudflareWorkerBlock,
+	/// The Worker's name at the account
+	/// ([`CloudflareWorkerBlock::worker_name`]).
+	name: SmolStr,
+	/// The name of the bucket it binds at the account.
+	bucket: SmolStr,
+	/// The `vars`: the release the package store serves pinned to its cid
+	/// ([`PackageStoreQuery::bootstrap`]), read through the binding the block
+	/// names, under the names the runtime parses; the stage it runs at; the
+	/// [`CronInvokes`] its triggers are looked up in; then the block's own,
+	/// resolved against the request.
+	vars: BTreeMap<SmolStr, SmolStr>,
+	/// The namespace binding of every [`DurableObjectStore`] the document
+	/// declares, each bound to the one object class the Worker exports: the
+	/// declaration is the store, so the deploy reads it rather than repeating
+	/// it.
+	objects: Vec<SmolStr>,
+	/// The schedules invoking the Worker, by cron trigger.
+	crons: CronInvokes,
+	/// The secret bindings, uploaded with the version and rendered nowhere.
+	secrets: WorkerSecrets,
+}
+
+impl WorkerProject {
+	/// The stack's Worker and its entity: the one [`CloudflareWorkerBlock`]
+	/// binding the bucket that is the stack's package store ([`R2BucketRef`]).
+	pub(crate) async fn worker(
+		cx: &ActionContext<Request>,
+	) -> Result<(Entity, CloudflareWorkerBlock)> {
+		cx.caller
+			.with_state::<(
+				PackageStoreQuery,
+				Query<&R2BucketConsumers>,
+				Query<&CloudflareWorkerBlock>,
+			), _>(
+				|entity, (package_stores, consumers, workers)| -> Result<_> {
+					let decl = package_stores.get(entity)?;
+					let mut bound = consumers
+						.get(decl.entity())
+						.into_iter()
+						.flat_map(|consumers| consumers.iter())
+						.filter_map(|worker| {
+							workers
+								.get(worker)
+								.ok()
+								.map(|block| (worker, block.clone()))
+						});
+					match (bound.next(), bound.next()) {
+						(Some(worker), None) => worker.xok(),
+						(None, _) => bevybail!(
+							"the package store `{}` is bound by no Worker: declare \
+						 the `<R2BucketBlock/>` it is with a `bx:ref` and bind \
+						 it, ie `<CloudflareWorkerBlock \
+						 {{R2BucketRef($entity:package)}}/>`",
+							decl.label()
+						),
+						(Some(_), Some(_)) => bevybail!(
+							"the package store `{}` is bound by more than one \
+						 Worker, and a deploy uploads one",
+							decl.label()
+						),
+					}
+				},
+			)
+			.await?
+	}
+
+	/// The project the stack `cx` runs in declares for its Worker.
+	pub(crate) async fn resolve(cx: &ActionContext<Request>) -> Result<Self> {
+		let (worker, block) = Self::worker(cx).await?;
+		let (bootstrap, stack, crons) = cx
+			.caller
+			.with_state::<(
+				PackageStoreQuery,
+				StackQuery,
+				Query<&Invokers>,
+				Query<&ScheduledJobBlock>,
+			), _>(
+				move |entity,
+				      (package_stores, stacks, invokers, schedules)|
+				      -> Result<_> {
+					let bootstrap = package_stores.bootstrap(entity)?;
+					let mut crons = CronInvokes::default();
+					for schedule in invokers
+						.get(worker)
+						.into_iter()
+						.flat_map(|invokers| invokers.iter())
+						.filter_map(|entity| schedules.get(entity).ok())
+					{
+						crons.insert(
+							schedule.cron_trigger()?,
+							schedule.invoke(),
+						);
+					}
+					(bootstrap, stacks.resolve(worker), crons).xok()
+				},
+			)
+			.await??;
+		let bucket = cx
+			.caller
+			.world()
+			.with({
+				let stack = stack.clone();
+				move |world: &mut World| {
+					CloudflareWorkerBlock::bound_bucket(world, worker)
+						.map(|bucket| bucket.bucket_name(&stack))
+				}
+			})
+			.await
+			.ok_or_else(|| {
+				bevyhow!(
+					"the Worker `{}` binds no `<R2BucketBlock/>`",
+					block.label()
+				)
+			})?;
+		// the stage it runs at and the services it reaches, as every compute
+		// is handed them
+		let mut vars = BootstrapConfig {
+			stage: stack.stage().clone(),
+			service_access: ServiceAccess::Remote,
+			..Self::through_binding(bootstrap, &block)
+		}
 		.to_env()
 		.into_iter()
 		.collect::<BTreeMap<_, _>>();
-	let parts = cx.input.parts();
-	for var in block.env_vars() {
-		vars.insert(var.key().clone(), var.resolve_value(parts)?);
-	}
-	vars.xok()
-}
-
-/// The namespace binding of every [`DurableObjectStore`] the document
-/// declares, each bound to the one object class the Worker exports: the
-/// declaration is the store, so the deploy reads it rather than repeating it.
-pub(crate) async fn table_object_bindings(
-	cx: &ActionContext<Request>,
-) -> Result<Vec<SmolStr>> {
-	let mut bindings = cx
-		.caller
-		.world()
-		.with_state::<Query<&DurableObjectStore>, _>(|stores| {
-			stores
-				.iter()
-				.map(|store| store.binding().clone())
-				.collect::<Vec<_>>()
-		})
-		.await;
-	bindings.sort();
-	bindings.dedup();
-	bindings.xok()
-}
-
-/// Write [`worker_wrangler_json`] into the wrangler project directory.
-pub(crate) fn write_worker_wrangler(
-	dir: &AbsPath,
-	block: &CloudflareWorkerBlock,
-	vars: &BTreeMap<SmolStr, SmolStr>,
-	objects: &[SmolStr],
-) -> Result {
-	// `main` is the built `index.js` (the wasm-bindgen entry; its `index_bg.wasm`
-	// sibling resolves by relative import). An absolute path outside this wrangler
-	// project dir is fine: wrangler bundles `main` and follows its wasm import.
-	let main_js =
-		AbsPath::new_workspace_rel(WORKER_BUILD_DIR)?.join("index.js");
-	fs_ext::write(
-		dir.join("wrangler.jsonc"),
-		worker_wrangler_json(block, &main_js.to_string(), vars, objects)?,
-	)?;
-	Ok(())
-}
-
-/// `wrangler.jsonc` for the wasm Worker: `main` points at the built artifacts
-/// (no `build.command`, so the deploy uploads them as-is), plus the R2 bucket
-/// bound by the block's [`binding`](CloudflareWorkerBlock::binding), the
-/// `vars` ([`worker_vars`]), any custom domains the block declares, and each
-/// table object namespace (`objects`) bound to [`DurableObjectStore::CLASS`]
-/// with the migration that makes it a SQLite class.
-fn worker_wrangler_json(
-	block: &CloudflareWorkerBlock,
-	main_js: &str,
-	vars: &BTreeMap<SmolStr, SmolStr>,
-	objects: &[SmolStr],
-) -> Result<String> {
-	// `custom_domain` rather than a route pattern: wrangler then provisions the
-	// zone record and the certificate, so a declared host is reachable over
-	// https with nothing else to publish.
-	let routes = block
-		.routes()
-		.iter()
-		.map(|host| {
-			value!({
-				"pattern": host,
-				"custom_domain": true,
-			})
-		})
-		.collect::<Vec<_>>();
-	let mut config = value!({
-		"name": block.name(),
-		"main": main_js,
-		"compatibility_date": wrangler_ext::COMPATIBILITY_DATE,
-		"compatibility_flags": ["nodejs_compat"],
-		"r2_buckets": [{
-			"binding": block.binding(),
-			"bucket_name": block.bucket(),
-		}],
-		"vars": Map::new(vars.clone()),
-	});
-	// omitted rather than empty: wrangler treats an empty `routes` as "serve
-	// nowhere" and unpublishes the `workers.dev` host.
-	if !routes.is_empty() {
-		config.insert("routes", routes)?;
-	}
-	// one class however many namespaces bind it; the migration tag is applied
-	// once and kept, as wrangler requires of every migration it has run
-	if !objects.is_empty() {
-		config.insert(
-			"durable_objects",
-			value!({
-				"bindings": objects
+		if !crons.is_empty() {
+			vars.insert(CronInvokes::VAR.into(), crons.to_var()?.into());
+		}
+		let parts = cx.input.parts();
+		for var in block.env_vars() {
+			vars.insert(var.key().clone(), var.resolve_value(parts)?);
+		}
+		let mut objects = cx
+			.caller
+			.world()
+			.with_state::<Query<&DurableObjectStore>, _>(|stores| {
+				stores
 					.iter()
-					.map(|binding| value!({
-						"name": binding,
-						"class_name": DurableObjectStore::CLASS,
-					}))
-					.collect::<Vec<_>>(),
-			}),
-		)?;
-		config.insert(
-			"migrations",
-			value!([{
-				"tag": "beet-table-object-v1",
-				"new_sqlite_classes": [DurableObjectStore::CLASS],
-			}]),
-		)?;
+					.map(|store| store.binding().clone())
+					.collect::<Vec<_>>()
+			})
+			.await;
+		objects.sort();
+		objects.dedup();
+		let secrets = WorkerSecrets::resolve(cx, worker).await?;
+		if let Some(name) =
+			secrets.names().find(|name| vars.contains_key(*name))
+		{
+			bevybail!(
+				"the Worker `{}` binds `{name}` both as a var and as a secret: \
+				 a binding has one value",
+				block.label()
+			);
+		}
+		Self {
+			name: block.worker_name(&stack).into(),
+			bucket: bucket.into(),
+			block,
+			vars,
+			objects,
+			crons,
+			secrets,
+		}
+		.xok()
 	}
-	config.to_json_pretty().xok()
+
+	/// The Worker's name at the account, for a step that needs no more of the
+	/// project, ie a watch or a teardown.
+	pub(crate) async fn worker_name(
+		cx: &ActionContext<Request>,
+	) -> Result<SmolStr> {
+		let (worker, block) = Self::worker(cx).await?;
+		cx.caller
+			.with_state::<StackQuery, _>(move |_, stacks| {
+				block.worker_name(&stacks.resolve(worker)).into()
+			})
+			.await
+	}
+
+	/// `bootstrap` with its release read through the Worker's binding rather
+	/// than the S3 api a native compute dials: one bucket, two ways in.
+	fn through_binding(
+		mut bootstrap: BootstrapConfig,
+		block: &CloudflareWorkerBlock,
+	) -> BootstrapConfig {
+		if let Some(StoreUri::Atproto(package)) = &mut bootstrap.package {
+			package.pds = Some(Box::new(block.binding_uri()));
+		}
+		bootstrap
+	}
+
+	/// Write `wrangler.jsonc` into the Worker's project directory, answering
+	/// the directory.
+	pub(crate) fn write(&self) -> Result<AbsPath> {
+		// `main` is the built `index.js` (the wasm-bindgen entry; its
+		// `index_bg.wasm` sibling resolves by relative import). An absolute path
+		// outside this wrangler project dir is fine: wrangler bundles `main` and
+		// follows its wasm import.
+		let main_js =
+			AbsPath::new_workspace_rel(WORKER_BUILD_DIR)?.join("index.js");
+		let dir = wrangler_ext::project_dir(&self.name)?;
+		fs_ext::write(
+			dir.join("wrangler.jsonc"),
+			self.to_json(&main_js.to_string())?,
+		)?;
+		dir.xok()
+	}
+
+	/// `wrangler.jsonc` for the wasm Worker: `main` points at the built
+	/// artifacts (no `build.command`, so the deploy uploads them as-is), plus
+	/// the bucket bound by the block's
+	/// [`binding`](CloudflareWorkerBlock::binding), the `vars`, Workers Cache,
+	/// any custom domains the block declares, each table object namespace
+	/// bound to [`DurableObjectStore::CLASS`] with the migration that makes it
+	/// a SQLite class, and the cron triggers.
+	fn to_json(&self, main_js: &str) -> Result<String> {
+		let block = &self.block;
+		// `custom_domain` rather than a route pattern: wrangler then provisions
+		// the zone record and the certificate, so a declared host is reachable
+		// over https with nothing else to publish.
+		let routes = block
+			.routes()
+			.iter()
+			.map(|host| {
+				value!({
+					"pattern": host,
+					"custom_domain": true,
+				})
+			})
+			.collect::<Vec<_>>();
+		let mut config = value!({
+			"name": self.name.as_str(),
+			"main": main_js,
+			"compatibility_date": wrangler_ext::COMPATIBILITY_DATE,
+			"compatibility_flags": ["nodejs_compat"],
+			"r2_buckets": [{
+				"binding": block.binding(),
+				"bucket_name": self.bucket.as_str(),
+			}],
+			"vars": Map::new(self.vars.clone()),
+			// Workers Cache, keyed per version (`cross_version_cache` left
+			// off), so each publish starts cold with no purge; what is cached
+			// is what the site's `CacheHeaders` declare, every other response
+			// leaving the Worker `no-store`
+			"cache": { "enabled": true },
+		});
+		// omitted rather than empty: wrangler treats an empty `routes` as
+		// "serve nowhere" and unpublishes the `workers.dev` host.
+		if !routes.is_empty() {
+			config.insert("routes", routes)?;
+		}
+		// one class however many namespaces bind it; the migration tag is
+		// applied once and kept, as wrangler requires of every migration it has
+		// run
+		if !self.objects.is_empty() {
+			config.insert(
+				"durable_objects",
+				value!({
+					"bindings": self.objects
+						.iter()
+						.map(|binding| value!({
+							"name": binding,
+							"class_name": DurableObjectStore::CLASS,
+						}))
+						.collect::<Vec<_>>(),
+				}),
+			)?;
+			config.insert(
+				"migrations",
+				value!([{
+					"tag": "beet-table-object-v1",
+					"new_sqlite_classes": [DurableObjectStore::CLASS],
+				}]),
+			)?;
+		}
+		// omitted rather than empty: an empty list removes every trigger, which
+		// is also what a Worker with none wants, but says nothing a reader needs
+		if !self.crons.is_empty() {
+			config.insert(
+				"triggers",
+				value!({
+					"crons": self.crons.keys().map(|cron| value!(cron)).collect::<Vec<_>>(),
+				}),
+			)?;
+		}
+		config.to_json_pretty().xok()
+	}
+}
+
+/// A Worker's secret bindings: the value of each secret its
+/// [`ReadsSecrets`] names, under the binding its runtime reads
+/// ([`ReadSecret::env`]), read from the stack's [`SecretStore`] as the step
+/// runs. Uploaded with the version they belong to (`wrangler deploy
+/// --secrets-file`), so a deploy after `<EnsureRuntimeKey/>` delivers or
+/// settles a ring hands the Worker the ring the box reads, and never written
+/// into `wrangler.jsonc`, a plan or a state: tofu's `secret_text` binding
+/// keeps its value in state with no write-only form.
+#[derive(Default)]
+pub(crate) struct WorkerSecrets(BTreeMap<SmolStr, SecretValue>);
+
+impl WorkerSecrets {
+	/// The file `wrangler deploy` uploads the values from.
+	const DEPLOY_FILE: &'static str = "secrets.json";
+	/// The file `wrangler dev` reads the values from, in the project dir.
+	const DEV_FILE: &'static str = ".dev.vars";
+
+	/// The secrets the Worker on `worker` reads, each required of the store,
+	/// absence naming the step that writes it.
+	pub(crate) async fn resolve(
+		cx: &ActionContext<Request>,
+		worker: Entity,
+	) -> Result<Self> {
+		let (reads, store) = cx
+			.caller
+			.with_state::<(ReadsSecretsQuery, StackQuery), _>(
+				move |_, (reads, stacks)| -> Result<_> {
+					let reads = reads.of(worker)?;
+					let store = match reads.is_empty() {
+						true => None,
+						false => Some(stacks.secret_store(worker)?),
+					};
+					(reads, store).xok()
+				},
+			)
+			.await??;
+		let Some(store) = store else {
+			return Self::default().xok();
+		};
+		let mut secrets = BTreeMap::new();
+		for read in &reads {
+			let value = store
+				.require(&read.secret(), || match read {
+					ReadSecret::Block(_) => {
+						"the stack's full `<TofuApply/>` writes it, ahead of \
+						 the Worker's deploy"
+							.into()
+					}
+					ReadSecret::RuntimeKey(_) => {
+						"the deploy's `<EnsureRuntimeKey/>` mints it, ahead of \
+						 the Worker's deploy"
+							.into()
+					}
+				})
+				.await?;
+			secrets.insert(read.env().clone(), value);
+		}
+		Self(secrets).xok()
+	}
+
+	/// The binding of every secret.
+	pub(crate) fn names(&self) -> impl Iterator<Item = &SmolStr> {
+		self.0.keys()
+	}
+
+	/// The json `wrangler deploy --secrets-file` uploads, written mode `0600`
+	/// into `dir` and removed when the answered file drops, `None` for a
+	/// Worker binding no secret.
+	pub(crate) fn write_deploy(
+		&self,
+		dir: &AbsPath,
+	) -> Result<Option<PrivateFile>> {
+		self.write(dir, Self::DEPLOY_FILE, || {
+			Map::new(
+				self.0
+					.iter()
+					.map(|(name, value)| (name.clone(), value.expose().into()))
+					.collect::<BTreeMap<SmolStr, SmolStr>>(),
+			)
+			.xmap(Value::from)
+			.to_json_pretty()
+		})
+	}
+
+	/// The `.dev.vars` a local `wrangler dev` binds the values from, written
+	/// and removed as [`write_deploy`](Self::write_deploy)'s file is. A stale
+	/// one is removed either way, so a Worker binding none reads none.
+	pub(crate) fn write_dev(
+		&self,
+		dir: &AbsPath,
+	) -> Result<Option<PrivateFile>> {
+		fs_ext::remove(dir.join(Self::DEV_FILE)).ok();
+		self.write(dir, Self::DEV_FILE, || {
+			self.0
+				.iter()
+				.map(|(name, value)| {
+					format!(
+						"{name}=\"{}\"\n",
+						value
+							.expose()
+							.replace('\\', "\\\\")
+							.replace('"', "\\\"")
+					)
+				})
+				.collect::<String>()
+		})
+	}
+
+	/// `contents` written privately into `dir` as `name`, none when there is
+	/// no secret.
+	fn write(
+		&self,
+		dir: &AbsPath,
+		name: &'static str,
+		contents: impl FnOnce() -> String,
+	) -> Result<Option<PrivateFile>> {
+		if self.0.is_empty() {
+			return Ok(None);
+		}
+		let path = dir.join(name);
+		fs_ext::write_private(&path, contents())?;
+		Some(PrivateFile { name, path }).xok()
+	}
+}
+
+/// A file of secret values a child process reads, removed when dropped, so
+/// the values outlive the step that needed them nowhere.
+pub(crate) struct PrivateFile {
+	/// Its name in the project dir, what the child is handed.
+	name: &'static str,
+	path: AbsPath,
+}
+
+impl PrivateFile {
+	/// The file's name in its directory.
+	pub(crate) fn name(&self) -> &str { self.name }
+}
+
+impl Drop for PrivateFile {
+	fn drop(&mut self) { fs_ext::remove(&self.path).ok(); }
 }
 
 // ───────────────────────────── watch + destroy ─────────────────────────────
 
-/// Polls a deployed Worker for readiness (the deploy + rollout is near-instant on
-/// Cloudflare, unlike an ECS rollout). Reads the host (`<name>.workers.dev`) it
-/// was constructed with.
-///
 /// Tails a deployed Worker's logs via `wrangler tail`, the Cloudflare analogue
 /// of [`AwsWatch`]. With a timeout it tails then stops; otherwise it follows.
 #[action]
@@ -669,15 +1113,20 @@ fn worker_wrangler_json(
 	TokenPermission::WORKERS_SCRIPTS_WRITE,
 ]))]
 pub async fn CloudflareWatch(
-	/// Worker name, used to list deployments and (optionally) poll the host.
+	/// The Worker to tail, the stack's own ([`WorkerProject::worker`]) when
+	/// absent.
 	#[field]
-	name: SmolStr,
+	name: Option<SmolStr>,
 	/// Optional poll timeout.
 	#[field]
 	timeout: Option<Duration>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
+	let name = match name {
+		Some(name) => name,
+		None => WorkerProject::worker_name(&cx).await?,
+	};
 	info!("tailing worker `{name}`");
 	// group: `wrangler` is a wrapper that spawns the real node process; a plain
 	// kill orphans it and the leaked tail holds stdio open past process exit.
@@ -699,19 +1148,22 @@ impl CloudflareWatch {
 	/// Watch the named Worker.
 	pub fn new(name: impl Into<SmolStr>) -> Self {
 		Self {
-			name: name.into(),
+			name: Some(name.into()),
 			timeout: None,
 		}
 	}
 }
 
 /// Tears down a Cloudflare deploy: deletes the Worker (and any container app +
-/// image), then empties and deletes its R2 bucket, by the names it is declared
-/// with; mandatory for the teardown gate.
+/// image), then empties its R2 bucket, deleting a bucket it names.
 ///
-/// `wrangler delete <worker>`, empty the bucket (deleting *every* object), then
-/// `wrangler r2 bucket delete <bucket>`. Missing resources are treated as
-/// already-destroyed.
+/// `wrangler delete <worker>`, then every object of the bucket removed. A
+/// bucket named here, a [`CloudflareContainerBlock`]'s, which a wrangler
+/// deploy created, is then deleted with `wrangler r2 bucket delete`; with
+/// neither named the stack's Worker is deleted and the [`R2BucketBlock`] it
+/// binds emptied, for the [`TofuDestroy`] after it to delete, since R2
+/// refuses to delete a bucket holding anything. Missing resources are treated
+/// as already-destroyed.
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -726,16 +1178,24 @@ impl CloudflareWatch {
 	TokenPermission::WORKERS_SCRIPTS_WRITE,
 ]))]
 pub async fn CloudflareDestroy(
-	/// Worker name to delete.
+	/// Worker name to delete, the stack's own when absent.
 	#[field]
-	name: SmolStr,
-	/// R2 bucket to empty + delete. Every object is removed regardless of prefix, so
-	/// no local-directory hint is needed to find the synced keys.
+	name: Option<SmolStr>,
+	/// R2 bucket to empty + delete, the stack's Worker's to empty alone when
+	/// absent. Every object is removed regardless of prefix, so no
+	/// local-directory hint is needed to find the synced keys.
 	#[field]
-	bucket: SmolStr,
+	bucket: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
+	let (name, emptied) = match (name, &bucket) {
+		(Some(name), Some(bucket)) => (name, bucket.clone()),
+		_ => {
+			let project = WorkerProject::resolve(&cx).await?;
+			(project.name().clone(), project.bucket().clone())
+		}
+	};
 	info!("deleting worker `{name}`");
 	access
 		.wrangler()
@@ -748,17 +1208,19 @@ pub async fn CloudflareDestroy(
 	// explicitly or they keep billing.
 	delete_container_app(&access, &name).await;
 	delete_container_images(&access, &name).await;
-	// empty the bucket first: `wrangler r2 bucket delete` refuses a non-empty bucket
-	// and `wrangler r2 object` cannot list, so clear *every* object (any prefix,
+	// empty the bucket first: a bucket delete refuses a non-empty bucket and
+	// `wrangler r2 object` cannot list, so clear *every* object (any prefix,
 	// eg `site/*` and `assets/*`) through the R2 S3 endpoint before deleting.
-	empty_bucket(&access, &cloudflare_account(&cx).await?, &bucket).await?;
-	info!("deleting r2 bucket `{bucket}`");
-	access
-		.wrangler()
-		.with_args(["r2", "bucket", "delete", bucket.as_str()])
-		.run_async()
-		.await
-		.ok();
+	empty_bucket(&access, &cloudflare_account(&cx).await?, &emptied).await?;
+	if let Some(bucket) = bucket {
+		info!("deleting r2 bucket `{bucket}`");
+		access
+			.wrangler()
+			.with_args(["r2", "bucket", "delete", bucket.as_str()])
+			.run_async()
+			.await
+			.ok();
+	}
 	Pass(cx.input).xok()
 }
 
@@ -766,8 +1228,8 @@ impl CloudflareDestroy {
 	/// Destroy the named Worker + bucket.
 	pub fn new(name: impl Into<SmolStr>, bucket: impl Into<SmolStr>) -> Self {
 		Self {
-			name: name.into(),
-			bucket: bucket.into(),
+			name: Some(name.into()),
+			bucket: Some(bucket.into()),
 		}
 	}
 }
@@ -885,6 +1347,131 @@ async fn empty_bucket(
 #[cfg(test)]
 mod test {
 	use super::*;
+	use beet_router::prelude::*;
+
+	impl WorkerProject {
+		/// The project of `block` alone, with no vars, objects or triggers.
+		fn test(block: CloudflareWorkerBlock) -> Self {
+			Self {
+				name: block.label().clone(),
+				bucket: "package".into(),
+				block,
+				vars: default(),
+				objects: default(),
+				crons: default(),
+				secrets: default(),
+			}
+		}
+
+		fn test_json(&self) -> String { self.to_json("index.js").unwrap() }
+	}
+
+	/// The `wrangler.jsonc`, or the refusal, of a `stage` stack whose
+	/// package bucket `block` binds, serving `served` where given, with
+	/// `extra` declared beside them by their entities, resolved by an action
+	/// beneath the stack as a deploy step is.
+	async fn worker_json(
+		stage: StageName,
+		block: CloudflareWorkerBlock,
+		served: Option<ServedRelease>,
+		extra: impl FnOnce(&mut World, Entity, Entity),
+	) -> String {
+		let mut world = (AsyncPlugin, InfraPlugin).into_world();
+		world.init_resource::<RuntimeConfig>();
+		let stack = world
+			.spawn((
+				Stack::new(stack_name!("beetmania")).with_stage(stage),
+				CloudflareAccount::new("acct123"),
+			))
+			.id();
+		let bucket = world
+			.spawn((
+				ChildOf(stack),
+				R2BucketBlock::new("package").with_accept_data_loss(true),
+				PackageStoreBlock,
+			))
+			.id();
+		if let Some(served) = served {
+			world.entity_mut(bucket).insert(served);
+		}
+		let worker = world
+			.spawn((ChildOf(stack), block, R2BucketRef(bucket)))
+			.id();
+		extra(&mut world, stack, worker);
+		let probe = world
+			.spawn((
+				ChildOf(stack),
+				Action::<Request, Response>::new_async(
+					async |cx: ActionContext<Request>| {
+						let json = match WorkerProject::resolve(&cx).await {
+							Ok(project) => project.to_json("index.js")?,
+							Err(err) => err.to_string(),
+						};
+						Response::ok_text(json).xok()
+					},
+				),
+			))
+			.flush();
+		world
+			.entity_mut(probe)
+			.exchange_str(Request::get("/"))
+			.await
+	}
+
+	/// Workers Cache is on and keyed per version, so a publish starts cold.
+	#[beet_core::test]
+	fn enables_the_cache_per_version() {
+		WorkerProject::test(CloudflareWorkerBlock::new("site"))
+			.test_json()
+			.as_str()
+			.xpect_contains("\"cache\": {\n    \"enabled\": true\n  }")
+			.xnot()
+			.xpect_contains("cross_version_cache");
+	}
+
+	/// The optimizer runs with the step's own flags, the features rustc
+	/// emits among them.
+	///
+	/// REGRESSION: a second `with_args` replaced the flags, so `wasm-opt`
+	/// refused the module's exception handling tags and no Worker built.
+	#[beet_core::test]
+	fn optimizes_with_every_flag() {
+		let dir = AbsPath::new_workspace_rel("target/worker").unwrap();
+		WorkerArtifacts::optimize(
+			&dir.join("wasm-opt"),
+			&dir.join("index_bg.wasm"),
+			&dir.join("index_bg.opt.wasm"),
+		)
+		.to_string()
+		.xpect_contains(" -Oz --all-features --strip-debug --strip-producers ")
+		.xpect_ends_with(format!(
+			"index_bg.wasm -o {}",
+			dir.join("index_bg.opt.wasm")
+		));
+	}
+
+	/// An upload over the block's budget is refused naming its size and the
+	/// budget, the glue counted with the wasm; one at the budget passes.
+	#[beet_core::test]
+	fn refuses_an_upload_over_its_budget() {
+		let block = CloudflareWorkerBlock::new("site").with_size_budget_mib(2);
+		let mib = 1024 * 1024;
+		WorkerArtifacts {
+			js_size: mib,
+			wasm_size: mib,
+		}
+		.check_budget(&block)
+		.unwrap();
+		WorkerArtifacts {
+			js_size: mib,
+			wasm_size: mib + 1,
+		}
+		.check_budget(&block)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("the worker `site` is")
+		.xpect_contains("over its 2 MiB budget");
+	}
 
 	/// A declared host lands as a wrangler custom domain, so wrangler creates
 	/// its record and certificate. Without one the key is absent entirely: an
@@ -893,50 +1480,77 @@ mod test {
 	#[beet_core::test]
 	fn routes_render_as_custom_domains() {
 		let block = CloudflareWorkerBlock::new("mta-sts");
-		worker_wrangler_json(&block, "index.js", &default(), &[])
-			.unwrap()
+		WorkerProject::test(block.clone())
+			.test_json()
 			.as_str()
 			.xnot()
 			.xpect_contains("routes");
-		worker_wrangler_json(
-			&block.with_route("mta-sts.stalwart.beetmash.com"),
-			"index.js",
-			&default(),
-			&[],
-		)
-		.unwrap()
-		.as_str()
-		.xpect_contains("\"pattern\": \"mta-sts.stalwart.beetmash.com\"")
-		.xpect_contains("\"custom_domain\": true");
+		WorkerProject::test(block.with_route("mta-sts.stalwart.beetmash.com"))
+			.test_json()
+			.as_str()
+			.xpect_contains("\"pattern\": \"mta-sts.stalwart.beetmash.com\"")
+			.xpect_contains("\"custom_domain\": true");
 	}
 
-	/// The bucket is bound under the block's binding, and the `vars` carry the
-	/// release read through that binding, pinned to its cid, so the Worker boots
-	/// the release from the same binding wrangler bound.
+	/// The bucket is bound under the block's binding by its composed name,
+	/// and the `vars` carry the release read through that binding rather than
+	/// the S3 api the bucket's own uri names, pinned to its cid, so the Worker
+	/// boots the release from the same binding wrangler bound.
 	#[beet_core::test]
 	async fn binds_the_bucket_and_bakes_the_release() {
-		let block = CloudflareWorkerBlock::new("hello")
-			.with_bucket("hello-site")
-			.with_binding("SITE");
 		let served = ServedRelease::test_at(
-			block
-				.store_uri(&Stack::default().resolve(&default()))
-				.unwrap(),
+			StoreUri::parse(
+				"s3://beetmania--prod--package?endpoint=https://acct123.r2.cloudflarestorage.com&region=auto&profile=package",
+			)
+			.unwrap(),
 		)
 		.await;
-		let vars = served.bootstrap().to_env().into_iter().collect();
-		worker_wrangler_json(&block, "index.js", &vars, &[])
-			.unwrap()
-			.as_str()
-			.xpect_contains("\"binding\": \"SITE\"")
-			.xpect_contains("\"bucket_name\": \"hello-site\"")
-			.xpect_contains(
-				"\"BEET_PACKAGE\": \"at://did:web:localhost/todos@1.0.0?pds=r2://SITE\"",
+		let cid = served.record().cid.clone();
+		worker_json(
+			StageName::PROD,
+			CloudflareWorkerBlock::new("site").with_binding("SITE"),
+			Some(served),
+			|_, _, _| {},
+		)
+		.await
+		.xpect_contains("\"name\": \"beetmania--prod--site\"")
+		.xpect_contains("\"binding\": \"SITE\"")
+		.xpect_contains("\"bucket_name\": \"beetmania--prod--package\"")
+		.xpect_contains(
+			"\"BEET_PACKAGE\": \"at://did:web:localhost/todos@1.0.0?pds=r2://SITE\"",
+		)
+		.xpect_contains(&format!("\"BEET_PACKAGE_CID\": \"{cid}\""));
+	}
+
+	/// Each stage deploys its own Worker over its own bucket, told the stage
+	/// it runs at and that its services are remote, so dev and prod name
+	/// nothing in common.
+	#[beet_core::test]
+	async fn each_stage_deploys_its_own_worker() {
+		let json = async |stage| {
+			worker_json(
+				stage,
+				CloudflareWorkerBlock::new("site"),
+				None,
+				|_, _, _| {},
 			)
-			.xpect_contains(&format!(
-				"\"BEET_PACKAGE_CID\": \"{}\"",
-				served.record().cid
-			));
+			.await
+		};
+		let dev = json(StageName::DEV).await;
+		let prod = json(StageName::PROD).await;
+		dev.as_str()
+			.xpect_contains("\"name\": \"beetmania--dev--site\"")
+			.xpect_contains("\"bucket_name\": \"beetmania--dev--package\"")
+			.xpect_contains("\"BEET_SERVICE_ACCESS\": \"remote\"")
+			.xnot()
+			.xpect_contains("prod");
+		prod.as_str()
+			.xpect_contains("\"name\": \"beetmania--prod--site\"")
+			.xpect_contains("\"bucket_name\": \"beetmania--prod--package\"")
+			.xpect_contains("\"BEET_STAGE\": \"prod\"")
+			.xpect_contains("\"BEET_SERVICE_ACCESS\": \"remote\"")
+			.xnot()
+			.xpect_contains("dev");
 	}
 
 	/// Each table object namespace is bound to the one class, made a SQLite
@@ -944,24 +1558,181 @@ mod test {
 	#[beet_core::test]
 	fn binds_table_objects() {
 		let block = CloudflareWorkerBlock::new("hello");
-		worker_wrangler_json(&block, "index.js", &default(), &[])
-			.unwrap()
+		WorkerProject::test(block.clone())
+			.test_json()
 			.as_str()
 			.xnot()
 			.xpect_contains("durable_objects");
-		worker_wrangler_json(
-			&block,
-			"index.js",
-			&default(),
-			&["TABLES".into()],
-		)
-		.unwrap()
+		WorkerProject {
+			objects: vec!["TABLES".into()],
+			..WorkerProject::test(block)
+		}
+		.test_json()
 		.as_str()
 		.xpect_contains("\"name\": \"TABLES\"")
 		.xpect_contains("\"class_name\": \"BeetTableObject\"")
 		.xpect_contains(
 			"\"new_sqlite_classes\": [\n        \"BeetTableObject\"",
 		);
+	}
+
+	/// The `wrangler.jsonc`, or the refusal, of a stack whose Worker a
+	/// schedule `schedule` invokes.
+	async fn scheduled_worker(schedule: &str) -> String {
+		worker_json(
+			StageName::PROD,
+			CloudflareWorkerBlock::new("site"),
+			None,
+			|world, stack, worker| {
+				world.spawn((
+					ChildOf(stack),
+					ScheduledJobBlock::new("rollup-daily")
+						.with_schedule(schedule)
+						.with_path("rollup"),
+					InvokeTarget(worker),
+				));
+			},
+		)
+		.await
+	}
+
+	/// A schedule invoking the Worker renders its cron trigger and the
+	/// table the handler looks it up in; one a Worker cannot express fails
+	/// the deploy naming it.
+	#[beet_core::test]
+	async fn renders_cron_triggers() {
+		scheduled_worker("0 3 * * *")
+			.await
+			.xpect_contains("\"crons\": [\n      \"0 3 * * *\"")
+			.xpect_contains(CronInvokes::VAR)
+			.xpect_contains("beet.scheduled_invoke.v1");
+		scheduled_worker("rate(1 day)")
+			.await
+			.xpect_contains("rollup-daily")
+			.xpect_contains("cannot express");
+	}
+
+	/// The runtime key a Worker reads goes up as a secret binding under its
+	/// env name, in a private file the deploy hands wrangler and removes
+	/// after, and is in no rendered config; a ring the store lacks fails the
+	/// deploy naming the step that mints it.
+	#[beet_core::test]
+	async fn binds_its_secrets_privately() {
+		use crate::types::test_support::*;
+		let render = async |stored: bool| -> String {
+			let mut world = infra_world();
+			let root = stack_root(
+				&mut world,
+				(
+					DocumentSecrets::new(fwd_path!("secrets.toml")),
+					CloudflareAccount::new("acct123"),
+				),
+			);
+			let key = world.spawn((ChildOf(root), RuntimeKey::default())).id();
+			let bucket = world
+				.spawn((
+					ChildOf(root),
+					R2BucketBlock::new("package").with_accept_data_loss(true),
+					PackageStoreBlock,
+				))
+				.id();
+			world.spawn((
+				ChildOf(root),
+				CloudflareWorkerBlock::new("site"),
+				R2BucketRef(bucket),
+				ReadsSecrets(vec![key]),
+			));
+			world.flush();
+			if stored {
+				world
+					.with_state::<StackQuery, _>(|stacks| {
+						stacks.secret_store(root)
+					})
+					.unwrap()
+					.create(
+						&SecretRef::new(RuntimeKey::LABEL),
+						"ring-value",
+						None,
+						SecretRoll::Remint,
+					)
+					.await
+					.unwrap();
+			}
+			let probe = world
+				.spawn((
+					ChildOf(root),
+					Action::<Request, Response>::new_async(
+						async |cx: ActionContext<Request>| {
+							let project = match WorkerProject::resolve(&cx)
+								.await
+							{
+								Ok(project) => project,
+								Err(err) => {
+									return Response::ok_text(err.to_string())
+										.xok();
+								}
+							};
+							let dir = TempDir::new()?;
+							let file = project
+								.secrets()
+								.write_deploy(dir.path())?
+								.unwrap();
+							let path = dir.path().join(file.name());
+							let private = fs_ext::is_private(&path)?;
+							let uploaded = fs_ext::read_to_string(&path)?;
+							drop(file);
+							Response::ok_text(format!(
+								"{}\n---\n{uploaded}\n---\nprivate {private}, removed {}",
+								project.to_json("index.js")?,
+								!fs_ext::exists(&path)?
+							))
+							.xok()
+						},
+					),
+				))
+				.flush();
+			world
+				.entity_mut(probe)
+				.exchange_str(Request::get("/"))
+				.await
+		};
+		let out = render(true).await;
+		let (config, rest) = out.split_once("\n---\n").unwrap();
+		config.xnot().xpect_contains("ring-value");
+		rest.xpect_contains("\"BEET_RUNTIME_KEY\": \"ring-value\"")
+			.xpect_contains("private true, removed true");
+		render(false)
+			.await
+			.xpect_contains("runtime-key")
+			.xpect_contains("<EnsureRuntimeKey/>");
+	}
+
+	/// A Worker deploy declared before an apply of its sequence is refused at
+	/// render; after it, it renders.
+	#[beet_core::test]
+	fn the_apply_precedes_the_worker_deploy() {
+		let render = |apply_first: bool| {
+			let (scope, _dir) =
+				RenderScope::test_render_zoned("example.org", move |parent| {
+					let mut sequence = parent.spawn(ExchangeSequence);
+					match apply_first {
+						true => sequence.with_children(|steps| {
+							steps.spawn(TofuApply::default());
+							steps.spawn(CloudflareWorkerDeployAction);
+						}),
+						false => sequence.with_children(|steps| {
+							steps.spawn(CloudflareWorkerDeployAction);
+							steps.spawn(TofuApply::default());
+						}),
+					};
+				});
+			scope.finish().map(|_| ())
+		};
+		render(true).unwrap();
+		render(false)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("runs before a `<TofuApply/>`");
 	}
 
 	#[beet_core::test]

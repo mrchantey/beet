@@ -17,11 +17,7 @@ opt-level = 3
 # LTO and a single codegen unit to let the linker drop dead code, abort on panic
 # (no unwinding tables), and strip symbols. A browser runtime under it is well
 # under half its `release` size (`beet build-wasm --profile=wasm-release`, the
-# `just build-wasm-*` recipes). The Cloudflare Worker cannot use it as is:
-# `strip = true` also drops the `target_features` section wasm-bindgen reads
-# `reference-types` from, and `worker-build`'s forced abort handler then fails
-# for want of the externref table, so the Worker deploys under `release`
-# (`worker-build --release`, `crates/beet_infra/src/actions/cloudflare.rs`).
+# `just build-wasm-*` recipes).
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"
@@ -29,6 +25,16 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The Cloudflare Worker's: `wasm-release` stripping debuginfo alone, since
+# `strip = true` also drops the `target_features` section wasm-bindgen reads
+# `reference-types` from, and `worker-build`'s forced abort handler then fails
+# for want of the externref table. The names it keeps are stripped by the
+# deploy's own `wasm-opt` pass (`build_worker_artifacts`,
+# `crates/beet_infra/src/actions/cloudflare.rs`).
+[profile.worker-release]
+inherits = "wasm-release"
+strip = "debuginfo"
 
 [workspace.package]
 version = "0.0.9"
@@ -559,9 +565,9 @@ mermaid_svg = ["mermaid", "beet_ui?/mermaid_svg"]
 # `BeetExtraPlugin` adds it; the `?` keeps it inert when `beet_extra` is not a dep.
 infra = ["dep:beet_infra", "beet_extra?/infra"]
 lambda_block = ["deploy", "aws", "bindings_aws_common", "beet_infra?/lambda_block", "fs", "rand"]
-# The recurring timer (`<ScheduledJobBlock/>`) and the lambda it invokes: the
-# schedule composes its target's function ident through a `LambdaRef`, so it
-# forwards `lambda_block` rather than standing alone.
+# The recurring timer's EventBridge lowering (`<ScheduledJobBlock/>` targeting a
+# lambda): the schedule composes its target's function ident, so it forwards
+# `lambda_block` rather than standing alone. A Worker's cron triggers need none.
 scheduled_job_block = ["lambda_block", "beet_infra?/scheduled_job_block"]
 lightsail_block = ["deploy", "aws", "bindings_aws_common", "beet_infra?/lightsail_block", "fs", "rand"]
 fargate_block = ["deploy", "aws", "bindings_aws_common", "beet_infra?/fargate_block", "fs", "rand"]

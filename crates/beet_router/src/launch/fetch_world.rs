@@ -14,7 +14,11 @@ use beet_scene::prelude::*;
 /// at a time and answers each, so the `App` gets a runner that returns at once
 /// ([`FetchRuntimePlugin`]) and the world is driven only while it answers.
 /// The entry loads held [`Inert`], so the servers it declares stay down,
-/// the host being the server. The host keeps it in a [`FetchSlot`].
+/// the host being the server, and a [`RequestHost`], so what a request does
+/// as it is answered (its analytics event) is live. The host keeps it in a
+/// [`FetchSlot`], and [`settles`](Self::settle) it after each answer, since
+/// the world runs only while driven: a task the request left in flight would
+/// otherwise wait for a later request, or be lost with the isolate.
 ///
 /// ## More than one world
 /// A host may stand several, ie a Worker's and the one its Durable Objects
@@ -197,6 +201,14 @@ impl FetchWorld {
 	pub async fn exchange(&mut self, request: Request) -> Response {
 		self.world.entity_mut(self.host).exchange(request).await
 	}
+
+	/// Drive the tasks the last exchange left in flight until the world
+	/// idles, ie the analytics push an observer spawned, so each lands with
+	/// the request that caused it. A host calls it once it has answered, a
+	/// Worker under `waitUntil`, so the visitor never waits on it.
+	pub async fn settle(&mut self) {
+		AsyncRunner::settle_async_tasks(&mut self.world).await;
+	}
 }
 
 /// Makes an [`App`] a [`FetchWorld`]'s: a runner that returns at once, since
@@ -254,6 +266,61 @@ mod test {
 		serves(HttpMethod::Get, "/_server-islands/about/visits").xpect_false();
 		serves(HttpMethod::Get, &IslandScript::src()).xpect_false();
 		serves(HttpMethod::Post, "/_server-islands/visits").xpect_false();
+	}
+
+	/// The analytics events of `world`'s package tables.
+	async fn recorded(world: &mut World) -> Vec<AnalyticsEvent> {
+		let store = world
+			.query_filtered::<&TableStore, With<PackageTableStore>>()
+			.single(world)
+			.unwrap()
+			.clone();
+		AnalyticsStore::new(store).day(Date::today()).await.unwrap()
+	}
+
+	/// An entry recording every request it answers to its package tables.
+	const RECORDING: &str = r#"<Router {(AnalyticsMiddleware, AnalyticsConfig)}>
+	<InMemoryTableStore {PackageTableStore}/>
+	<Route path="/" {FixedPage}><p>home</p></Route>
+</Router>"#;
+
+	/// A request a fetch world answers records its event to the package
+	/// tables once the world settles, while the same entry loaded for an
+	/// export records none.
+	///
+	/// REGRESSION: a fetch world loaded its entry [`Inert`] alone, so its
+	/// analytics config attached no store and every event was dropped.
+	#[beet_core::test]
+	async fn records_what_it_answers() {
+		let (mut fetch_world, _) =
+			fetch_world(&[("main.bsx", RECORDING)]).await;
+		fetch_world
+			.exchange(Request::get("/"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::OK);
+		fetch_world.settle().await;
+		let events = recorded(fetch_world.world_mut()).await;
+		events.len().xpect_eq(1);
+		events[0].path.as_str().xpect_eq("/");
+
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = entry_build::test_package::load_own_files_as(
+			&mut world,
+			&[("main.bsx", RECORDING)],
+			(Inert, PackageStore),
+		)
+		.await;
+		let router = world
+			.run_system_cached_with::<_, Result<Entity>, _, _>(
+				find_router,
+				root,
+			)
+			.unwrap()
+			.unwrap();
+		world.entity_mut(router).exchange(Request::get("/")).await;
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		recorded(&mut world).await.xpect_empty();
 	}
 
 	/// A world follows its package: once a compile moves the record, the

@@ -315,8 +315,13 @@ impl SceneLayers {
 		else {
 			return OK;
 		};
-		let records =
-			world.with_state::<RecordsQuery, _>(|query| query.of(built.site));
+		// a Durable Object's world answers partition actions and shows no
+		// scene to anyone, and its table stores refuse it by design
+		let records = match world.contains_resource::<DurableObjectWorld>() {
+			true => None,
+			false => world
+				.with_state::<RecordsQuery, _>(|query| query.of(built.site)),
+		};
 		let linked = world
 			.with_state::<LinkedPackageQuery, _>(|query| query.get(built.site))
 			.ok()
@@ -725,9 +730,18 @@ mod test {
 
 	/// A world of `documents`, `main.bsx` built onto a root.
 	async fn load(documents: &[(&str, &str)]) -> (World, Entity) {
+		load_with(documents, |_, _| {}).await
+	}
+
+	/// [`load`], `setup` run over the world and the root before the build.
+	async fn load_with(
+		documents: &[(&str, &str)],
+		setup: impl FnOnce(&mut World, Entity),
+	) -> (World, Entity) {
 		let mut world = hue_world();
 		let store = source(documents).await;
 		let root = world.spawn_empty().id();
+		setup(&mut world, root);
 		world
 			.run_async_local_then(async move |world| {
 				LinkedPackage::compile(
@@ -799,6 +813,32 @@ mod test {
 			.await
 			.unwrap();
 		AsyncRunner::settle_async_tasks(world).await;
+	}
+
+	/// A Durable Object's world builds its scenes reading no layer, its
+	/// table stores refusing every read by design.
+	///
+	/// REGRESSION: the object's world read the package's patches through
+	/// its own refusing store as its entry built, failing every partition
+	/// action.
+	#[beet_core::test]
+	async fn an_object_world_reads_no_layer() {
+		let refusing = FaultyTableStore::new(InMemoryTableStore::new())
+			.with_fault(TableOp::Get, TableFault::Unavailable)
+			.with_fault(TableOp::Scan, TableFault::Unavailable);
+		let (mut world, _root) = load_with(&[("main.bsx", MAIN)], {
+			let refusing = refusing.clone();
+			move |world, root| {
+				world.insert_resource(DurableObjectWorld);
+				world
+					.entity_mut(root)
+					.insert((TableStore::new(refusing), SessionTableStore));
+			}
+		})
+		.await;
+		hue(&mut world, A).xpect_eq(Hue { hue: 1, depth: 2 });
+		(refusing.calls(TableOp::Get) + refusing.calls(TableOp::Scan))
+			.xpect_eq(0);
 	}
 
 	/// A session's patch shows in place, beside the runtime state of what

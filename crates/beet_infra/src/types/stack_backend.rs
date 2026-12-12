@@ -292,6 +292,7 @@ impl S3Backend {
 					path_prefix: None,
 					endpoint: None,
 					region: Some(DEFAULT_STATE_REGION.into()),
+					profile: None,
 				})?
 				.bucket_region()
 				.await?;
@@ -339,6 +340,7 @@ impl ResolvedS3Backend {
 			path_prefix: None,
 			endpoint: None,
 			region: Some(self.region.clone()),
+			profile: None,
 		}
 	}
 

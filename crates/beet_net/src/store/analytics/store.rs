@@ -163,12 +163,13 @@ impl AnalyticsStore {
 }
 
 /// Observer: attach the [`AnalyticsStore`] over the package tables of an
-/// [`AnalyticsConfig`]'s entity to it, unless it is [`Inert`] or the process
-/// cannot reach them ([`PackageTableStore::reachable`]).
+/// [`AnalyticsConfig`]'s entity to it, unless it is [`Inert`] and no
+/// [`RequestHost`], ie an export, or the process cannot reach them
+/// ([`PackageTableStore::reachable`]).
 pub(super) fn spawn_store_on_config(
 	ev: On<Add<AnalyticsConfig>>,
 	stores: Query<&AnalyticsStore>,
-	inert: AncestorQuery<(), With<Inert>>,
+	inert: AncestorQuery<(), (With<Inert>, Without<RequestHost>)>,
 	commands: AsyncCommands,
 ) {
 	if stores.contains(ev.entity)
@@ -429,6 +430,35 @@ mod test {
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		world
 			.entity(config)
+			.contains::<AnalyticsStore>()
+			.xpect_false();
+	}
+
+	/// A config beneath a request host records, its host answering real
+	/// requests, while an inert subtree beneath the host stays silent.
+	#[beet_core::test]
+	async fn request_hosts_record() {
+		let mut world =
+			(AsyncPlugin, StorePlugin, analytics_plugin).into_world();
+		let root = world
+			.spawn((PackageStore::root(BlobStore::temp()), Inert, RequestHost))
+			.id();
+		world.spawn((
+			ChildOf(root),
+			TableStore::new(InMemoryTableStore::new()),
+			PackageTableStore,
+		));
+		let live = world
+			.spawn((ChildOf(root), AnalyticsConfig::default()))
+			.id();
+		let preview = world.spawn((ChildOf(root), Inert)).id();
+		let silent = world
+			.spawn((ChildOf(preview), AnalyticsConfig::default()))
+			.flush();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world.entity(live).contains::<AnalyticsStore>().xpect_true();
+		world
+			.entity(silent)
 			.contains::<AnalyticsStore>()
 			.xpect_false();
 	}

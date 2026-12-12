@@ -504,8 +504,10 @@ mod test {
 			let mut request = Request::get("about")
 				.with_header_raw("cf-connecting-ip", NZ_IP);
 			if let Some(proxy_country) = proxy_country {
-				request =
-					request.with_header_raw("cf-ipcountry", proxy_country);
+				request = request.with_header_raw(
+					ClientOrigin::COUNTRY_HEADER,
+					proxy_country,
+				);
 			}
 			let (_, events) = exchange(request).await;
 			events[0].country.as_deref().xpect_eq(expected);
@@ -518,5 +520,38 @@ mod test {
 	async fn skips_the_analytics_beacon_path() {
 		let (_, events) = exchange(Request::get("analytics")).await;
 		events.is_empty().xpect_true();
+	}
+
+	/// A request a Worker answers is recorded to its package tables with the
+	/// country the edge names, the client's forged one replaced, and lands
+	/// before the next request reaches the Worker: the fixture
+	/// `tests/fixtures/worker_requests.bsx` under `wrangler dev`, the Worker
+	/// started from the shell running this test.
+	#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "needs the fixture under `wrangler dev` on 127.0.0.1:8787"]
+	async fn records_in_a_worker() {
+		Request::get(table_test::wrangler_dev_url("visit"))
+			.with_header_raw(ClientOrigin::COUNTRY_HEADER, "ZZ")
+			.send()
+			.await
+			.unwrap()
+			.status()
+			.xpect_eq(StatusCode::OK);
+		// the write is the first request's, never the reading one's
+		time_ext::sleep_millis(1_000).await;
+		let events = AnalyticsStore::new(TableStore::new(
+			table_test::wrangler_dev("tables").await,
+		))
+		.day(Date::today())
+		.await
+		.unwrap()
+		.into_iter()
+		.filter(|event| event.path == "/visit")
+		.collect::<Vec<_>>();
+		events.len().xpect_eq(1);
+		// the edge's own country, never the forged header
+		let country = events[0].country.clone().unwrap();
+		(country != "ZZ").xpect_true();
 	}
 }

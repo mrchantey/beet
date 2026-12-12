@@ -10,6 +10,9 @@ thread_local! {
 	/// handler so a binding resolves for the invocation. The runtime is
 	/// single-threaded, so a thread-local is the isolate-global slot.
 	static WORKER_ENV: RefCell<Option<worker::Env>> = const { RefCell::new(None) };
+	/// The invocation's execution context, the `ctx` its cache is reached
+	/// through, set beside the env.
+	static WORKER_CONTEXT: RefCell<Option<wasm_bindgen::JsValue>> = const { RefCell::new(None) };
 }
 
 /// The ambient Worker runtime: the [`worker::Env`] an invocation carries, so
@@ -26,6 +29,85 @@ impl WorkerEnv {
 		WORKER_ENV.with(|slot| *slot.borrow_mut() = Some(env));
 	}
 
+	/// Stash the invocation's execution context, what
+	/// [`purge_cache`](Self::purge_cache) reaches the Worker's cache through.
+	/// Call beside [`set`](Self::set) in a fetch handler.
+	pub fn set_context(ctx: &worker::Context) {
+		let ctx: &wasm_bindgen::JsValue = ctx.as_ref().as_ref();
+		WORKER_CONTEXT.with(|slot| *slot.borrow_mut() = Some(ctx.clone()));
+	}
+
+	/// Purge what `selector` names from the Worker's cache
+	/// (`ctx.cache.purge`), refused when this Worker renders no
+	/// `cache.enabled` or Cloudflare answers a failure, naming its errors.
+	pub async fn purge_cache(selector: &CachePurge) -> Result {
+		use js_sys::Reflect;
+		use wasm_bindgen::JsCast;
+		use wasm_bindgen::JsValue;
+		selector.validate()?;
+		let ctx = WORKER_CONTEXT
+			.with(|slot| slot.borrow().clone())
+			.ok_or_else(|| {
+				bevyhow!(
+					"no Worker context set: call `WorkerEnv::set_context` at \
+					 the top of the Worker's fetch handler"
+				)
+			})?;
+		let cache = Reflect::get(&ctx, &"cache".into()).map_jserr()?;
+		if cache.is_undefined() {
+			bevybail!(
+				"this Worker has no cache to purge: its deploy renders \
+				 `cache.enabled`"
+			);
+		}
+		let purge = Reflect::get(&cache, &"purge".into())
+			.map_jserr()?
+			.dyn_into::<js_sys::Function>()
+			.map_err(|_| bevyhow!("`ctx.cache.purge` is no function"))?;
+		let strings = |values: &[SmolStr]| {
+			values
+				.iter()
+				.map(|value| JsValue::from_str(value))
+				.collect::<js_sys::Array>()
+		};
+		let options = js_sys::Object::new();
+		match selector {
+			CachePurge::Everything => {
+				Reflect::set(&options, &"purgeEverything".into(), &true.into())
+			}
+			CachePurge::Tags(tags) => {
+				Reflect::set(&options, &"tags".into(), &strings(tags))
+			}
+			CachePurge::PathPrefixes(prefixes) => Reflect::set(
+				&options,
+				&"pathPrefixes".into(),
+				&strings(prefixes),
+			),
+		}
+		.map_jserr()?;
+		let promise = purge
+			.call1(&cache, &options)
+			.map_jserr()?
+			.dyn_into::<js_sys::Promise>()
+			.map_err(|_| bevyhow!("`ctx.cache.purge` answered no promise"))?;
+		let result = wasm_bindgen_futures::JsFuture::from(promise)
+			.await
+			.map_jserr()?;
+		let success = Reflect::get(&result, &"success".into())
+			.map_jserr()?
+			.as_bool()
+			.unwrap_or(false);
+		if !success {
+			let errors = Reflect::get(&result, &"errors".into())
+				.ok()
+				.and_then(|errors| js_sys::JSON::stringify(&errors).ok())
+				.and_then(|errors| errors.as_string())
+				.unwrap_or_default();
+			bevybail!("the cache purge failed: {errors}");
+		}
+		OK
+	}
+
 	/// Run `func` with the ambient env, refused when no handler set one.
 	pub fn with<T>(func: impl FnOnce(&worker::Env) -> Result<T>) -> Result<T> {
 		WORKER_ENV.with(|slot| match slot.borrow().as_ref() {
@@ -38,9 +120,14 @@ impl WorkerEnv {
 	}
 
 	/// A [`worker::Request`] as a beet [`Request`]: method, full url,
-	/// headers and the body bytes.
+	/// headers and the body bytes. The [`ClientOrigin::COUNTRY_HEADER`] is
+	/// the edge's own `request.cf.country`, on every plan, replacing any the
+	/// client sent, since a Worker's request reaches it from no proxy that
+	/// would have overwritten a forged one; unset where the runtime gives no
+	/// `cf` object.
 	pub async fn to_request(mut req: worker::Request) -> Result<Request> {
 		let url = req.url()?;
+		let country = req.cf().and_then(|cf| cf.country());
 		// `worker::Method` displays as its uppercase name, which `HttpMethod` parses
 		let method = req.method().to_string().parse::<HttpMethod>()?;
 		// the body is read up front, a Worker request being consumed once
@@ -48,6 +135,10 @@ impl WorkerEnv {
 		let mut parts = RequestParts::new(method, Url::coerce(url.as_str()));
 		for (key, value) in req.headers() {
 			parts.headers.set_raw(key, value);
+		}
+		parts.headers.remove_raw(ClientOrigin::COUNTRY_HEADER);
+		if let Some(country) = country {
+			parts.headers.set_raw(ClientOrigin::COUNTRY_HEADER, country);
 		}
 		let body = match body.is_empty() {
 			true => Body::default(),

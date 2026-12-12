@@ -113,48 +113,45 @@ impl PackageStoreDecl {
 	}
 
 	/// The store as `caller`'s deploy reaches it. Its own uri where a deploy
-	/// can dial it, ie an `s3://` bucket. A declaration carrying a
-	/// [`CloudflareAccess`] over a bucket is an R2 bucket its computes read
-	/// through a binding or a pair of their own, so the deploy reaches it
-	/// over R2's S3 api as the deploy token's pair, at the stack's account,
-	/// or under a [`WranglerDev`] as the local bucket's directory.
+	/// can dial it, ie an `s3://` bucket. An R2 bucket (an [`R2BucketBlock`],
+	/// or a declaration carrying a [`CloudflareAccess`] over a bucket) is one
+	/// its computes read through a binding or a pair of their own, so the
+	/// deploy reaches it over R2's S3 api as the deploy token's pair, at the
+	/// stack's account, or under a [`WranglerDev`] as the local bucket's
+	/// directory.
 	///
 	/// ## Errors
 	/// Errors when the store has no backend in this build, and for an R2
-	/// bucket when the stack declares no account or the token derives no
-	/// pair.
+	/// bucket when no declaration grants the deploy its write, the stack
+	/// declares no account or the token derives no pair.
 	pub async fn reach(
 		&self,
 		caller: &AsyncEntity,
 	) -> Result<PackageStoreReach> {
 		let entity = self.entity;
 		let r2 = caller
-			.with_state::<(
-				Query<&CloudflareAccess>,
-				Query<EntityRef>,
-				StackQuery,
-				AncestorQuery<&WranglerDev>,
-			), _>(
-				move |caller,
-				      (access, entities, stacks, wrangler_dev)|
-				      -> Result<_> {
-					let Ok(access) = access.get(entity) else {
-						return Ok(None);
-					};
-					let Some(bucket) = access.bucket(entities.get(entity)?)
-					else {
-						return Ok(None);
-					};
-					if wrangler_dev.get(caller).is_ok() {
-						return R2Reach::Local(bucket).xsome().xok();
-					}
-					let account =
-						stacks.resolve(entity).cloudflare_account()?.clone();
-					R2Reach::Remote(access.clone(), account, bucket)
-						.xsome()
-						.xok()
-				},
-			)
+			.with_world(move |world, caller| -> Result<_> {
+				let (stack, local) =
+					world
+						.with_state::<(StackQuery, AncestorQuery<&WranglerDev>), _>(
+							|(stacks, wrangler_dev)| {
+								(
+									stacks.resolve(entity),
+									wrangler_dev.get(caller).is_ok(),
+								)
+							},
+						);
+				let Some((access, bucket)) =
+					Self::r2_bucket(world, entity, &stack)?
+				else {
+					return Ok(None);
+				};
+				if local {
+					return R2Reach::Local(bucket).xsome().xok();
+				}
+				let account = stack.cloudflare_account()?.clone();
+				R2Reach::Remote(access, account, bucket).xsome().xok()
+			})
 			.await??;
 		let store = match r2 {
 			None => BlobStore::from_uri(self.root())?,
@@ -178,6 +175,44 @@ impl PackageStoreDecl {
 			),
 		};
 		PackageStoreReach::new(self.root().clone(), store).xok()
+	}
+}
+
+impl PackageStoreDecl {
+	/// The R2 bucket the declaration `entity` is at `stack`, with the access
+	/// granting the deploy its write: an [`R2BucketBlock`] bound by a Worker,
+	/// whose declaration names the write, or a block naming its bucket on its
+	/// own [`CloudflareAccess`]. `None` for any other store.
+	fn r2_bucket(
+		world: &World,
+		entity: Entity,
+		stack: &ResolvedStack,
+	) -> Result<Option<(CloudflareAccess, SmolStr)>> {
+		if let Some(block) = world.get::<R2BucketBlock>(entity) {
+			let bucket = SmolStr::from(block.bucket_name(stack));
+			let access = world
+				.get::<R2BucketConsumers>(entity)
+				.into_iter()
+				.flat_map(|consumers| consumers.iter())
+				.find_map(|consumer| world.get::<CloudflareAccess>(consumer))
+				.cloned()
+				.ok_or_else(|| {
+					bevyhow!(
+						"the package store `{bucket}` is an R2 bucket no Worker \
+						 binds, and the Worker's declaration is what grants the \
+						 deploy its write: bind it, ie `<CloudflareWorkerBlock \
+						 {{R2BucketRef($entity:package)}}/>`"
+					)
+				})?;
+			return Some((access, bucket)).xok();
+		}
+		let Some(access) = world.get::<CloudflareAccess>(entity) else {
+			return Ok(None);
+		};
+		access
+			.bucket(world, entity, stack)
+			.map(|bucket| (access.clone(), bucket))
+			.xok()
 	}
 }
 

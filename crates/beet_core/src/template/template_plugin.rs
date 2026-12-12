@@ -47,6 +47,7 @@ impl Plugin for TemplatePlugin {
 			.register_type::<OnEvent>()
 			// a subtree that renders but does not behave
 			.register_type::<Inert>()
+			.register_type::<RequestHost>()
 			.register_type::<Comment>()
 			.register_type::<Doctype>()
 			.register_type::<CData>()

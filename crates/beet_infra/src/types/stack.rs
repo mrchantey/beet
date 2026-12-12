@@ -319,6 +319,25 @@ pub struct BoundedDeploy;
 #[derive(Debug, Clone, PartialEq, Eq, Resource)]
 pub struct RenderStage(pub StageName);
 
+impl RenderStage {
+	/// Run `func` with every stack that declares no stage resolving at
+	/// `stage`, restoring whatever stood before.
+	pub fn scoped<O>(
+		world: &mut World,
+		stage: &StageName,
+		func: impl FnOnce(&mut World) -> O,
+	) -> O {
+		let previous = world.remove_resource::<RenderStage>();
+		world.insert_resource(RenderStage(stage.clone()));
+		let out = func(world);
+		world.remove_resource::<RenderStage>();
+		if let Some(previous) = previous {
+			world.insert_resource(previous);
+		}
+		out
+	}
+}
+
 /// Resolves the [`Stack`] an entity belongs to and the provider addresses
 /// above it, and the deploy traversal that starts from it. Rendering the
 /// stack's config is not here: every caller, including tests and wasm
