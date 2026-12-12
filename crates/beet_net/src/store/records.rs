@@ -116,6 +116,32 @@ pub struct LayerPatch {
 	patch: PatchRecord,
 }
 
+/// Every row of the layers' patch tables, as [`Records::read_patches`]
+/// reads them.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PatchRead {
+	/// Each row read as a patch, in layer then key order.
+	pub patches: Vec<LayerPatch>,
+	/// Each row that reads as no patch, laid over no scene.
+	pub unreadable: Vec<UnreadablePatch>,
+}
+
+/// A row of a layer's patch table that reads as no patch, corrupt or
+/// written by a release that knows more: laid over no scene, and never
+/// failing the rest of its layer.
+#[derive(Debug, Clone, PartialEq, Get)]
+pub struct UnreadablePatch {
+	/// The layer holding it.
+	#[get(copy)]
+	layer: Layer,
+	/// Its key as stored.
+	key: TableKey,
+	/// The version read, its row's content id.
+	cid: Cid,
+	/// Why it reads as no patch.
+	message: SmolStr,
+}
+
 /// What [`Records`] knows of one declared collection.
 #[derive(Debug, Clone)]
 struct Declared {
@@ -641,12 +667,22 @@ impl Records {
 	/// [`apply`](Self::apply) does.
 	pub async fn remove(&self, id: &RecordId) -> Result {
 		let layer = self.layer(id)?;
-		// held where the write lands, a seed read through there included
+		// held where the write lands, a seed read through there included,
+		// and bytes that read as no value held all the same, so a reset
+		// removes them
 		let held = match layer {
 			Layer::Session => {
-				self.read_row(self.write_store(id)?, id).await?.is_some()
+				self.raw_row(self.write_store(id)?, id).await?.is_some()
 			}
-			_ => self.stored_below(id).await?.is_some(),
+			_ => match self.stored_below(id).await {
+				Ok(stored) => stored.is_some(),
+				Err(failure)
+					if failure.kind == RecordFailureKind::Unreadable =>
+				{
+					true
+				}
+				Err(failure) => return Err(failure.into()),
+			},
 		};
 		if !held {
 			if self.stored(id).await?.is_some() {
@@ -790,14 +826,24 @@ impl Records {
 	}
 
 	/// Every patch the layers above the release hold, in layer order: the
-	/// package's tables, my space and the session, each in key order. An
-	/// author's patch, held on a branch, is the package's space's and never
-	/// read here.
+	/// package's tables, my space and the session, each in key order, a row
+	/// that reads as no patch skipped ([`read_patches`](Self::read_patches)).
 	///
 	/// ## Errors
-	/// Errors when a layer cannot be listed or a row is no patch.
+	/// Errors when a layer cannot be listed.
 	pub async fn patches(&self) -> Result<Vec<LayerPatch>> {
-		let mut patches = Vec::new();
+		self.read_patches().await?.patches.xok()
+	}
+
+	/// Every row of the layers' patch tables, as [`patches`](Self::patches)
+	/// orders them, each read as a patch or listed as unreadable, so one
+	/// corrupt row never fails the rest of its layer. An author's patch,
+	/// held on a branch, is the package's space's and never read here.
+	///
+	/// ## Errors
+	/// Errors when a layer cannot be listed.
+	pub async fn read_patches(&self) -> Result<PatchRead> {
+		let mut read = PatchRead::default();
 		let layers = [
 			(Layer::Package, self.package_store()),
 			(Layer::Mine, self.user_store()),
@@ -814,17 +860,20 @@ impl Records {
 					.await?;
 				for row in page.rows {
 					let (key, cid, row) = row.into_parts();
-					let rkey = Rkey::parse(key.as_str())?;
-					let value =
-						AtprotoValue::from_wire(row.into_json_form())?.decode();
-					let patch = PatchRecord::read(&rkey, value)?;
-					if patch.branch().is_none() {
-						patches.push(LayerPatch {
+					match Self::read_patch(&key, row) {
+						Ok((_, patch)) if patch.branch().is_some() => {}
+						Ok((rkey, patch)) => read.patches.push(LayerPatch {
 							layer,
 							rkey,
 							cid,
 							patch,
-						});
+						}),
+						Err(err) => read.unreadable.push(UnreadablePatch {
+							layer,
+							key,
+							cid,
+							message: err.to_string().into(),
+						}),
 					}
 				}
 				match page.cursor {
@@ -833,7 +882,15 @@ impl Records {
 				}
 			}
 		}
-		patches.xok()
+		read.xok()
+	}
+
+	/// The patch a row of the patch table at `key` holds.
+	fn read_patch(key: &TableKey, row: Row) -> Result<(Rkey, PatchRecord)> {
+		let rkey = Rkey::parse(key.as_str())?;
+		let value = AtprotoValue::from_wire(row.into_json_form())?.decode();
+		let patch = PatchRecord::read(&rkey, value)?;
+		(rkey, patch).xok()
 	}
 
 	/// The record my home holds of `collection` at `self`, which lays over
@@ -1800,16 +1857,14 @@ mod test {
 			));
 	}
 
-	/// A row that does not decode is `unreadable`, and a layer with no store
-	/// `refused`, neither read as absence.
-	#[beet_core::test]
-	async fn a_failure_is_never_absence() {
-		let store = tables();
+	/// Store a patch row at `key` naming no scene address, as a corrupt
+	/// write or a release knowing more would.
+	async fn plant_corrupt_patch(store: &TableStore, key: Rkey) {
 		store
 			.apply(vec![TableWrite::Put {
 				table: PatchRecord::COLLECTION.as_str().into(),
 				row: StoredRow::new(
-					Records::table_key(&counter()).1,
+					key,
 					Row::from_value(value!({
 						"$type": "org.beet.patch",
 						"target": "elsewhere",
@@ -1822,6 +1877,14 @@ mod test {
 			}])
 			.await
 			.unwrap();
+	}
+
+	/// A row that does not decode is `unreadable`, and a layer with no store
+	/// `refused`, neither read as absence.
+	#[beet_core::test]
+	async fn a_failure_is_never_absence() {
+		let store = tables();
+		plant_corrupt_patch(&store, Records::table_key(&counter()).1).await;
 		Records::user(store)
 			.stored(&counter())
 			.await
@@ -2207,5 +2270,28 @@ mod test {
 		records.put_patch(hue.clone()).await.unwrap();
 		records.remove_patch(hue.target()).await.unwrap();
 		records.patches().await.unwrap().xpect_empty();
+	}
+
+	/// A row that reads as no patch is listed as unreadable, the rest of
+	/// its layer read as patches beside it.
+	#[beet_core::test]
+	async fn a_corrupt_patch_row_spares_its_layer() {
+		let store = tables();
+		let records = Records::user(store.clone());
+		records
+			.put_patch(
+				PatchRecord::parse(
+					"main.bsx#router/org.beet.ui#theme",
+					PatchOp::Set(value!({ "hue": 300 })),
+				)
+				.unwrap(),
+			)
+			.await
+			.unwrap();
+		plant_corrupt_patch(&store, Rkey::digest("corrupt")).await;
+		let read = records.read_patches().await.unwrap();
+		read.patches.len().xpect_eq(1);
+		read.unreadable.len().xpect_eq(1);
+		read.unreadable[0].layer().xpect_eq(Layer::Mine);
 	}
 }

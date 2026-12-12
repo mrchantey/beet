@@ -40,6 +40,9 @@ pub struct SceneLayers {
 	/// Moved by every read landing and every table store attached, so each
 	/// built scene is laid again.
 	epoch: u64,
+	/// Each patch row raised as unreadable, by layer, key and version, so a
+	/// read again raises it no more.
+	raised: HashSet<(Layer, TableKey, Cid)>,
 }
 
 /// The stores a [`Records`] reads above the release, by layer and
@@ -174,10 +177,14 @@ impl SceneLayers {
 	/// Read the patches `records` holds again and lay them.
 	async fn read_again(world: &AsyncWorld, records: Records) -> Result {
 		// an inline record's rows among them, each scene telling its own
-		let patches = records.patches().await?;
+		let PatchRead {
+			patches,
+			unreadable,
+		} = records.read_patches().await?;
 		let key = Self::key(&records);
 		world
 			.with(move |world: &mut World| {
+				Self::raise_unreadable(world, unreadable);
 				let mut layers = world.get_resource_or_init::<Self>();
 				let read = layers.reads.entry(key).or_default();
 				read.patches = Some(Arc::new(patches));
@@ -186,6 +193,35 @@ impl SceneLayers {
 			})
 			.await;
 		OK
+	}
+
+	/// Raise each row read as no patch once, but one at an inline record's
+	/// key, its record raising it as its own failure ([`RecordFailure`]).
+	fn raise_unreadable(world: &mut World, unreadable: Vec<UnreadablePatch>) {
+		let record_keys = world
+			.query_once::<&Record>()
+			.iter()
+			.filter_map(|record| record.id.as_ref()?.target())
+			.map(|target| PatchRecord::rkey_of(&target, &None))
+			.collect::<HashSet<_>>();
+		for row in unreadable {
+			let held = record_keys
+				.iter()
+				.any(|rkey| rkey.as_str() == row.key().as_str());
+			let raised = (row.layer(), row.key().clone(), row.cid().clone());
+			if held
+				|| !world.get_resource_or_init::<Self>().raised.insert(raised)
+			{
+				continue;
+			}
+			world.handle_command_error::<Self>(bevyhow!(
+				"the patch row `{}` in the {:?} layer is no patch, laid over \
+				 no scene: {}",
+				row.key(),
+				row.layer(),
+				row.message()
+			));
+		}
 	}
 
 	/// The key `records`' reads are held under.
