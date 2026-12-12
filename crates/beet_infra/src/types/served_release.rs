@@ -341,14 +341,25 @@ impl ServedRelease {
 		reach: &PackageStoreReach,
 		version: &str,
 	) -> StrongRef {
+		Self::publish_test_entry(
+			reach,
+			&format!(
+				r#"<Package name="todos" version="{version}"><Runtime name="server" platform="linux-x64"/></Package>"#
+			),
+		)
+		.await
+	}
+
+	/// Publish the package whose entry is `main`, beside a `linux-x64`
+	/// runtime whose build is the bytes `elf`, into `store` as its home,
+	/// answering the release.
+	pub(crate) async fn publish_test_entry(
+		reach: &PackageStoreReach,
+		main: &str,
+	) -> StrongRef {
 		let source = BlobStore::temp();
 		source
-			.insert(
-				&fwd_path!("todos/main.bsx"),
-				format!(
-					r#"<Package name="todos" version="{version}"><Runtime name="server" platform="linux-x64"/></Package>"#
-				),
-			)
+			.insert(&fwd_path!("todos/main.bsx"), main.to_string())
 			.await
 			.unwrap();
 		source
@@ -396,6 +407,8 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_router::prelude::*;
+	use beet_scene::prelude::*;
 
 	/// A store's home package at `latest` is what it serves, booted by its
 	/// package uri pinned to the release's cid, its native runtime's build a
@@ -462,5 +475,145 @@ mod test {
 			.clone()
 			.xpect_eq(first.cid);
 		served.releases().await.unwrap().len().xpect_eq(2);
+	}
+
+	/// A release booted as its computes boot it, from the bootstrap a deploy
+	/// hands them: its package uri over the package store and the cid it is
+	/// pinned to, answering the world and the entry's root.
+	async fn boot(bootstrap: &BootstrapConfig) -> Result<(World, Entity)> {
+		let resolved =
+			entry_build::resolve_entry(bootstrap.package.as_ref(), None, None)
+				.await?
+				.pinned(bootstrap.package_cid.as_ref())?;
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = world
+			.run_async_local_then(async move |world| {
+				entry_build::load_entry(
+					&world,
+					&resolved,
+					BlobCache::new(BlobStore::temp()),
+					Inert,
+				)
+				.await
+			})
+			.await?;
+		TemplatePending::settle_owned(&mut world).await;
+		(world, root).xok()
+	}
+
+	/// Every key of `store` with its bytes.
+	async fn contents(store: &BlobStore) -> Vec<(FwdPath, Vec<u8>)> {
+		let mut contents = Vec::new();
+		for key in store.list().await.unwrap() {
+			let bytes = store.get(&key).await.unwrap().to_vec();
+			contents.push((key, bytes));
+		}
+		contents
+	}
+
+	/// A compute boots the release a deploy published into a package store
+	/// laid out as the public repo, a bucket in memory and a directory, from
+	/// its records alone, compiling and writing nothing, and refuses bytes
+	/// that do not hash to the cid the release names: another release than
+	/// its pin, its runtime's build and a scene's body. A scene's record is
+	/// a copy for other readers of the repo, which a boot never reads.
+	#[beet_core::test]
+	async fn boots_the_release_and_refuses_altered_bytes() {
+		let dir = TempDir::new().unwrap();
+		for uri in [
+			format!("memory://served-boot-{}", uuid_ext::now_v7()),
+			format!("fs:{}", dir.path()),
+		] {
+			let reach =
+				PackageStoreReach::of_uri(StoreUri::parse(&uri).unwrap())
+					.unwrap();
+			ServedRelease::publish_test_entry(
+				&reach,
+				r#"<Package name="todos" version="1.0.0"><Runtime name="server" platform="linux-x64"/></Package>
+<Router><Route path="hello" {FixedPage}><p>hello from the release</p></Route></Router>"#,
+			)
+			.await;
+			let served = ServedRelease::read(&reach).await.unwrap().unwrap();
+			let bootstrap = served.bootstrap();
+			let store = reach.store();
+			// the public repo's layout, records and blobs by cid
+			for key in store.list().await.unwrap() {
+				(key.as_str().starts_with("records/")
+					|| key.as_str().starts_with("blobs/"))
+				.xpect_true();
+			}
+
+			// boots from its records alone, compiling and writing nothing
+			let before = contents(store).await;
+			let (mut world, root) = boot(&bootstrap).await.unwrap();
+			world.get::<TemplateError>(root).xpect_none();
+			world.entity(root).contains::<SourceCompile>().xpect_false();
+			let router = world
+				.run_system_cached_with::<_, Result<Entity>, _, _>(
+					find_router,
+					root,
+				)
+				.unwrap()
+				.unwrap();
+			world
+				.entity_mut(router)
+				.exchange_str(
+					Request::get("/hello")
+						.with_header::<header::Accept>(vec![MediaType::Html]),
+				)
+				.await
+				.xpect_contains("hello from the release");
+			contents(store).await.xpect_eq(before);
+
+			// pinned to another release
+			let other = Cid::new(served.record().cid.codec(), b"another");
+			boot(&BootstrapConfig {
+				package_cid: Some(other.clone()),
+				..bootstrap.clone()
+			})
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(served.record().cid.as_str())
+			.xpect_contains("pinned to");
+
+			// its runtime's build altered, before any beet code runs
+			let (_, runtime) =
+				served.runtime(Platform::LinuxX64, None).unwrap();
+			store
+				.insert(&ServedRelease::blob_key(&runtime), "altered")
+				.await
+				.unwrap();
+			served
+				.runtime_bytes(Platform::LinuxX64, None)
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(runtime.cid.as_str())
+				.xpect_contains("hashing to");
+
+			// a scene of its package altered
+			let (_, scene) = PackageLoader::new(reach.repo())
+				.read(
+					&served.package().name,
+					&PackageVariant::Version(served.package().version.clone()),
+				)
+				.await
+				.unwrap()
+				.scene(&DocPath::parse("main.bsx").unwrap())
+				.unwrap();
+			// the body a boot reads is the blob, its record a copy for other
+			// readers of the repo
+			store
+				.insert(&EmulatorPds::blob_key(&scene), "altered")
+				.await
+				.unwrap();
+			boot(&bootstrap)
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(scene.as_str())
+				.xpect_contains("hashing to");
+		}
 	}
 }

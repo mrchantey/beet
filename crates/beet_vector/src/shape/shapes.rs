@@ -380,7 +380,7 @@ mod test {
 	use beet_ui::style::material::ThemeTones;
 	use beet_ui::style::material::colors;
 	use beet_ui::style::material::typography;
-	use beet_ui::style::*;
+	use beet_ui::style::properties::*;
 
 	fn paint(text: &str) -> Paint { Paint::parse(text).unwrap() }
 

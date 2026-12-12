@@ -1,4 +1,5 @@
 use beet_core::prelude::*;
+use bevy::prelude::*;
 
 #[derive(Default, Component, Reflect)]
 #[reflect(Default, Component)]

@@ -1,10 +1,7 @@
-use crate::beet::prelude::*;
 use crate::components::DebugActionPlugin;
 use crate::components::OnLogMessage;
 use beet_core::prelude::*;
-use bevy::input::ButtonState;
-use bevy::input::keyboard::Key;
-use bevy::input::keyboard::KeyboardInput;
+use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use bevy::window::WindowResized;
 

@@ -1,4 +1,5 @@
 use beet_core::prelude::*;
+use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy::window::WindowResized;
 

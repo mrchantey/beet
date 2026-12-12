@@ -3,7 +3,7 @@
 use crate::prelude::*;
 use beet_ui::style::AlignSelf;
 use beet_ui::style::Length;
-use beet_ui::style::*;
+use beet_ui::style::properties::*;
 use bevy::shape::Aabb2d;
 
 /// Where a shape sits in its view, read from the cascade as an absolutely
@@ -136,6 +136,7 @@ mod test {
 	use super::super::test_ext::*;
 	use crate::prelude::*;
 	use beet_ui::style;
+	use beet_ui::style::properties::*;
 	use beet_ui::style::*;
 	// a shape's own transform, not the css value of the same name
 	use bevy::prelude::Transform;
