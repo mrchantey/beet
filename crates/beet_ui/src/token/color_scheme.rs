@@ -6,6 +6,27 @@
 //! the runtime handle: set it on an ancestor element and the style plugin
 //! mirrors it onto [`Classes`], re-running the cascade.
 use beet_core::prelude::*;
+use beet_net::prelude::RequestParts;
+
+/// The param pinning a request's color scheme, `--color-scheme=light`,
+/// read by whatever themes a render by request: a page's classes, a
+/// terminal session, a raster.
+#[derive(Debug, Default, Clone, Reflect)]
+pub struct ColorSchemeParams {
+	/// Pin the page's color scheme over the negotiated one.
+	pub color_scheme: Option<ColorScheme>,
+}
+
+impl ColorSchemeParams {
+	/// The scheme `parts` pins, if any. Lenient: a scheme no page knows is
+	/// the negotiated one rather than a failed render.
+	pub fn of(parts: &RequestParts) -> Option<ColorScheme> {
+		parts
+			.parse_params::<Self>()
+			.ok()
+			.and_then(|params| params.color_scheme)
+	}
+}
 
 /// The active color scheme on an element, the typed counterpart to the
 /// `.light-scheme`/`.dark-scheme` classes.

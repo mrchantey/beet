@@ -653,7 +653,7 @@ const SVG_SCALE: u32 = 2;
 fn svg_to_png(bytes: &[u8]) -> Result<Vec<u8>> {
 	SvgRasterizer::system()
 		.parse(core::str::from_utf8(bytes)?)?
-		.render(RasterFrame::Scale(SVG_SCALE as f32))?
+		.render(RasterFit::Scale(SVG_SCALE as f32))?
 		.to_png()
 }
 

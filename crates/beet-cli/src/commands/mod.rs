@@ -19,8 +19,6 @@ mod run_wasm;
 mod run_wasm_browser;
 mod schema;
 mod screenshot;
-#[cfg(feature = "vector")]
-mod still;
 mod store_sync;
 // the committed page-driving browser checks and what they share: the
 // bootstrap (`just check-wasm-boot`) and the render boot
@@ -46,8 +44,6 @@ pub use render_package::*;
 pub use run_wasm::*;
 pub use schema::*;
 pub use screenshot::*;
-#[cfg(feature = "vector")]
-pub use still::*;
 pub use store_sync::*;
 
 use beet::prelude::*;
@@ -79,9 +75,6 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<CaptureScreenshot>();
 		#[cfg(feature = "qrcode")]
 		app.register_type::<QrCode>();
-		#[cfg(feature = "vector")]
-		app.register_type::<ExportStill>()
-			.register_type::<ExportStoryboard>();
 		// NOTE: deploy tags are NOT allowlisted here. Structure is universal: a
 		// build without those features loads the same document and leaves an
 		// inert entity holding each as `Unregistered`, instead of relying on a

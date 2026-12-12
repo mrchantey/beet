@@ -352,7 +352,7 @@ mod test {
 				r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60"><rect x="{x}" y="{y}" width="20" height="20" fill="{fill}"/></svg>"#
 			))
 			.unwrap()
-			.render(RasterFrame::Scale(1.))
+			.render(RasterFit::Scale(1.))
 			.unwrap()
 	}
 

@@ -109,6 +109,10 @@ tui = ["style", "beet_ui/tui"]
 # A mermaid diagram (`beet_ui/mermaid`) read as the fence it was written as,
 # by a target that writes the source rather than the picture (Leaflet).
 mermaid = ["std", "beet_ui/mermaid"]
+# A picture drawn as `image/png` (`beet_vector/raster`): a page's `<svg>` at
+# an instant of its timeline, or a sheet of instants, through the
+# [`TimelineFrameParams`] flattened into every scene route's render params.
+vector = ["std", "dep:beet_vector", "beet_vector/raster"]
 # The multi-tenant SSH-TUI server (`SshTuiServer`): serves each SSH connection its
 # own navigable terminal, all browsing the same router, alongside the http server.
 ssh = ["tui", "beet_net/russh_server"]
@@ -156,6 +160,7 @@ beet_action = { workspace = true, default-features = false }
 beet_net = { workspace = true, default-features = false, features = ["action", "serde"] }
 # std-only: the template/render pipeline backing template routes, media, help, sidebar.
 beet_ui = { workspace = true, optional = true, features = ["std", "rsx", "style", "template", "scene", "action"] }
+beet_vector = { workspace = true, optional = true }
 # the documents a page, a layout or an entry is and instantiates
 beet_scene = { workspace = true, optional = true }
 bevy.workspace = true

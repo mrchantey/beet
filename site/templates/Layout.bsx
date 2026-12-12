@@ -5,7 +5,8 @@ document flow, which owns only the document itself (the route's `<head>`, the
 web head chrome and the body's `page` and color-scheme classes). The layout
 middleware transcludes each route's body into the `<slot/>` inside `<main>`.
 
-The `head` slot carries the self hosted Inter the brand type names. The icons
+The `head` slot preloads the self hosted Inter the brand type names, its faces
+declared once as `<FontFace>` in `Styles.bsx`, which the page sheet writes. The icons
 and the web app manifest are not listed here: the shell's head links them from
 the `<IconSet/>` `main.bsx` declares, so the links and the files cannot drift.
 The social card and the brand tint ride `<RuntimeConfig/>` and the `Theme` the
@@ -52,7 +53,6 @@ showing it. A terminal records at its navigator instead.
 	<Wasm package="/package" server="dom" route="serve" slot="head"/>
 	<Fragment slot="head">
 		<link rel="preload" href="/assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
-		<link rel="stylesheet" href="/assets/fonts/inter.css"/>
 		<script src="/scripts/analytics.js" defer></script>
 	</Fragment>
 	<Header>

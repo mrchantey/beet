@@ -1100,7 +1100,7 @@ impl Card {
 		}
 		rasterizer
 			.parse(&svg)?
-			.render(RasterFrame::Fit(UVec2::new(
+			.render(RasterFit::Within(UVec2::new(
 				CardLayout::WIDTH as u32,
 				CardLayout::HEIGHT as u32,
 			)))?

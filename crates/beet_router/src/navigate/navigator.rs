@@ -2,6 +2,7 @@ use crate::prelude::*;
 use alloc::collections::VecDeque;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_ui::prelude::ColorSchemeParams;
 
 /// Maximum number of history entries to retain.
 const HISTORY_LIMIT: usize = 100;

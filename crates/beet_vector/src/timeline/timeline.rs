@@ -98,7 +98,7 @@ impl<K: Eq + Hash> Timeline<K> {
 	pub fn edits(&self) -> &[(Duration, Vec<TimelineEdit<K>>)] { &self.edits }
 
 	/// Every instant something starts or ends, in order: its start, the
-	/// start and end of each edit, and its end, what a storyboard shows
+	/// start and end of each edit, and its end, what a timeline frame sheet shows
 	/// by default.
 	pub fn boundaries(&self) -> Vec<Duration> {
 		let mut times = self

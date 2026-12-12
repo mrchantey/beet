@@ -22,14 +22,20 @@ serde = ["dep:serde", "beet_core/serde", "indexmap/serde"]
 # Typed shapes, styled and placed by `beet_ui`'s style system, and paints
 # between two attribute values.
 ui = ["dep:beet_ui", "beet_ui/style"]
-# Stills and storyboards, a picture at an instant of its timeline drawn to
-# pixels by `beet_ui`'s raster.
-raster = ["std", "ui", "serde", "beet_ui/raster"]
+# A timeline written into the scenes running, each address resolved through
+# `beet_scene`'s activations.
+scene = ["std", "serde", "dep:beet_scene", "beet_scene/std"]
+# Timeline frames and their sheets, a picture at an instant of its timeline
+# drawn to pixels by `beet_ui`'s raster, and the `image/png` renderer.
+raster = ["std", "ui", "scene", "dep:beet_net", "beet_ui/raster"]
 
 [dependencies]
 # `bevy_curve` brings the fractions and eases a segment samples, and the
 # curves an ease is fitted from (`Curve`, `EaseFunction`, `Interval`).
 beet_core = { workspace = true, features = ["bevy_color", "bevy_curve"] }
+# the request a png render answers and its refusal
+beet_net = { workspace = true, optional = true }
+beet_scene = { workspace = true, optional = true }
 beet_ui = { workspace = true, optional = true }
 bevy = { workspace = true }
 # what a timeline changes, in the order it was first changed
@@ -40,5 +46,5 @@ serde = { workspace = true, optional = true }
 beet_core = { workspace = true, features = ["testing", "json", "postcard"] }
 # the request a shape test renders its page for
 beet_net = { workspace = true }
-# a still's png snapshot and the agreement matchers
+# a frame's png snapshot and the agreement matchers
 beet_ui = { workspace = true, features = ["testing"] }

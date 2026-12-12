@@ -113,6 +113,19 @@
 //! and every other tone something in it reads
 //! ([`AsCssRule::on_demand`]), while the terminal and a raster resolve any.
 //!
+//! # Fonts
+//!
+//! A typeface token names families, a face's files are declared like any
+//! rule: `<FontFace family="Inter" src={["assets/fonts/InterVariable.woff2",
+//! "assets/fonts/InterVariable.ttf"]} weight="100 900"/>`
+//! ([`FontFace`](crate::prelude::FontFace)) lands in the
+//! [`RuleSet`](crate::prelude::RuleSet) of its scope, owned by its entity and
+//! going with it. Each target takes what it reads: the web's page sheet
+//! writes an `@font-face` per face before every rule, a raster (the `raster`
+//! feature) loads each face's TrueType or OpenType file from the scope's
+//! `BlobStore` and sets text only in faces so declared (`ScopeFonts`), and
+//! the terminal, whose glyphs are its own, ignores them.
+//!
 //! Conventions:
 //! - Colocate a widget's own classes with the widget: a class only that widget
 //!   emits is declared and styled beside it, never in a central rules file.

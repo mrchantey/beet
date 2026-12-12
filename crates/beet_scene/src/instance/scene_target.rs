@@ -165,24 +165,17 @@ impl PlaceState {
 		}
 	}
 
-	/// The state of `steps` from the scene keyed by `keys`.
+	/// The state of `steps` from the scene keyed by `keys`
+	/// ([`SceneKeys::reach`]).
 	fn within(
 		world: &World,
 		keys: &TemplateEntityMap,
 		steps: &[EntityKey],
 	) -> Self {
-		let [step, rest @ ..] = steps else {
-			return Self::Present;
-		};
-		let Some(entity) = keys.world(step) else {
-			return Self::Missing;
-		};
-		if rest.is_empty() {
-			return Self::Present;
-		}
-		match world.get::<Activation>(entity) {
-			Some(activation) => Self::within(world, &activation.keys, rest),
-			None => Self::Unknown,
+		match steps {
+			[] => Self::Present,
+			steps => SceneKeys::reach(world, keys, steps)
+				.map_or_else(|state| state, |_| Self::Present),
 		}
 	}
 }

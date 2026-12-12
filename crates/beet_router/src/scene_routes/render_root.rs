@@ -79,6 +79,12 @@ pub struct RenderParams {
 	/// terminal or plain charcell render out at that width.
 	#[reflect(@ParamOptions::flatten())]
 	pub charcell: CharcellParams,
+	/// The `image/png` target's own params, flattened: `--at=1.2s` draws the
+	/// page's picture at that instant of its timeline, several `--at` or an
+	/// `--every` a sheet of them.
+	#[cfg(feature = "vector")]
+	#[reflect(@ParamOptions::flatten())]
+	pub frame: beet_vector::prelude::TimelineFrameParams,
 }
 
 impl RenderParams {
@@ -268,5 +274,52 @@ mod test {
 			.await
 			.xpect_contains("root")
 			.xpect_contains("one of: Main, Content");
+	}
+
+	/// A page's picture answers `image/png` at an instant, its frame params
+	/// on the route so a strict url space takes them and refuses a typo.
+	#[cfg(feature = "vector")]
+	#[beet_core::test]
+	async fn a_strict_page_answers_image_png_at_an_instant() {
+		let mut world = (
+			AsyncPlugin,
+			RouterPlugin,
+			beet_vector::prelude::VectorPlugin,
+		)
+			.into_world();
+		let router = world
+			.spawn((Router, RejectUnknownParams, children![
+				render_action::fixed_func_route("logo", || {
+					rsx! {
+						<svg viewBox="0 0 2 2">
+							<rect width="2" height="2" fill="#006C4F"/>
+						</svg>
+					}
+				}),
+			]))
+			.flush();
+		let mut get = async |url: &str| {
+			world
+				.entity_mut(router)
+				.exchange(
+					Request::get(url)
+						.with_header::<header::Accept>(vec![MediaType::Png]),
+				)
+				.await
+		};
+		get("/logo?at=1.2s&width=20")
+			.await
+			.into_result()
+			.await
+			.unwrap()
+			.bytes()
+			.await
+			.unwrap()
+			.starts_with(b"\x89PNG")
+			.xpect_true();
+		get("/logo?att=1.2s")
+			.await
+			.status()
+			.xpect_eq(StatusCode::BAD_REQUEST);
 	}
 }

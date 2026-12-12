@@ -589,17 +589,18 @@ mod test {
 			.by_prefix("card")
 			.unwrap()
 			.clone();
-		let keys = RouteInputs::new(
+		let fields = RouteInputs::new(
 			&node.params,
 			&node.path,
 			"card",
 			RequestParams::new(),
 		)
 		.schema()
-		.fields
-		.into_iter()
-		.map(|field| field.key)
-		.collect::<Vec<_>>();
+		.fields;
+		let keys = fields
+			.iter()
+			.map(|field| field.key.clone())
+			.collect::<Vec<_>>();
 		node.params
 			.own()
 			.map(|param| SmolStr::from(param.key()))
@@ -612,12 +613,25 @@ mod test {
 		let help =
 			text(&mut world, root, Request::from_cli_str("card --help")).await;
 		let form = text(&mut world, root, Request::get("form")).await;
-		for key in &keys {
+		for field in &fields {
 			help.as_str().xpect_contains(format!(
 				"<td>{}</td>",
-				field_name_ext::flag(key)
+				field_name_ext::flag(&field.key)
 			));
-			form.as_str().xpect_contains(format!("name=\"{key}\""));
+			// a value is one named control, a list its rows under a legend
+			let schema = match &field.schema {
+				ValueSchema::Optional(inner) => inner.as_ref(),
+				schema => schema,
+			};
+			match schema {
+				ValueSchema::List(_) => form.as_str().xpect_contains(format!(
+					">{}</legend>",
+					field_name_ext::humanize(&field.key)
+				)),
+				_ => form
+					.as_str()
+					.xpect_contains(format!("name=\"{}\"", field.key)),
+			};
 		}
 	}
 

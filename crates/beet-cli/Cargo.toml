@@ -40,8 +40,8 @@ geoip = ["beet/geoip"]
 # `TableArchive` builds, so a job archiving cold rows (the analytics rollup)
 # runs in this binary, a Worker's included.
 sqlite = ["beet/sqlite"]
-# The `still` and `storyboard` verbs, a document's picture drawn to a png at
-# an instant of its timeline, or a sheet of them.
+# `beet render --accept=image/png`, a page's or document's picture drawn to a
+# png at an instant of its timeline, or a sheet of them.
 vector = ["beet/vector_raster"]
 # `beet export-pdf` page concatenation: pulls `lopdf` to merge the per-route
 # prints into one document. Optional so a build that only emits separate

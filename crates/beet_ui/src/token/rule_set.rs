@@ -38,6 +38,20 @@ pub struct RuleSet {
 	/// Inline rules are only declared once. Calling [`Self::try_insert_inline`]
 	/// with a rule whose selector matches one of these does nothing.
 	registered_inline: HashSet<Selector>,
+	/// The faces declared for this scope, each with the entity that declared
+	/// it ([`FontFace`]).
+	font_faces: Vec<FaceEntry>,
+}
+
+/// A [`FontFace`] and the entity that declared it, owned as a [`RuleEntry`]
+/// is.
+#[derive(Debug, Clone, Reflect)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+struct FaceEntry {
+	#[reflect(ignore)]
+	#[cfg_attr(feature = "serde", serde(skip))]
+	owner: Option<Entity>,
+	face: FontFace,
 }
 
 /// A matching rule and the entity that declared it. A markup `<Rule>` is owned
@@ -68,6 +82,7 @@ impl RuleSet {
 			default_rule,
 			rules: VecDeque::new(),
 			registered_inline: default(),
+			font_faces: default(),
 		}
 	}
 
@@ -120,9 +135,42 @@ impl RuleSet {
 		}
 	}
 
-	/// Remove every rule `owner` declared, ie a despawned `<Rule>` element's.
+	/// Remove every rule and face `owner` declared, ie a despawned `<Rule>`
+	/// element's.
 	pub fn remove_owned(&mut self, owner: Entity) {
 		self.rules.retain(|entry| entry.owner != Some(owner));
+		self.font_faces.retain(|entry| entry.owner != Some(owner));
+	}
+
+	/// Replace the face `owner` declared here with `face`, else add it.
+	pub fn replace_owned_face(&mut self, owner: Entity, face: FontFace) {
+		match self
+			.font_faces
+			.iter_mut()
+			.find(|entry| entry.owner == Some(owner))
+		{
+			Some(entry) => entry.face = face,
+			None => self.font_faces.push(FaceEntry {
+				owner: Some(owner),
+				face,
+			}),
+		}
+	}
+
+	/// Every face declared here, with the entity that declared it, `None`
+	/// for one a plugin registered.
+	pub fn font_faces(
+		&self,
+	) -> impl Iterator<Item = (Option<Entity>, &FontFace)> {
+		self.font_faces
+			.iter()
+			.map(|entry| (entry.owner, &entry.face))
+	}
+
+	/// This with the unowned face `face`.
+	pub fn with_font_face(mut self, face: FontFace) -> Self {
+		self.font_faces.push(FaceEntry { owner: None, face });
+		self
 	}
 
 	/// The one rule set `layers` resolve as, outermost first: their matching
@@ -141,15 +189,20 @@ impl RuleSet {
 					flat.rules.extend(layer.rules.iter().cloned());
 					flat.registered_inline
 						.extend(layer.registered_inline.iter().cloned());
+					flat.font_faces.extend(layer.font_faces.iter().cloned());
 				}
 				Cow::Owned(flat)
 			}
 		}
 	}
 
-	/// Whether any rule here was declared by `owner`.
+	/// Whether any rule or face here was declared by `owner`.
 	pub fn owns(&self, owner: Entity) -> bool {
 		self.rules.iter().any(|entry| entry.owner == Some(owner))
+			|| self
+				.font_faces
+				.iter()
+				.any(|entry| entry.owner == Some(owner))
 	}
 
 	/// The rule set a rule `entity` declares lands in, its nearest scope's
@@ -190,8 +243,26 @@ impl RuleSet {
 		}
 	}
 
-	/// The discard of the component `C` that declared `owner`'s rule
-	/// ([`Self::declare_owned`]): its rule goes from wherever it landed,
+	/// Declares `face` as `owner`'s in its nearest scope's rule set, as
+	/// [`Self::declare_owned`] does a rule.
+	pub fn declare_face(
+		world: &mut DeferredWorld,
+		owner: Entity,
+		face: FontFace,
+	) {
+		match Self::scope_mut(world, owner) {
+			Some(mut rules) => rules.replace_owned_face(owner, face),
+			None => world.commands().queue(move |world: &mut World| {
+				world
+					.global_mut()
+					.get_or_init::<RuleSet>()
+					.replace_owned_face(owner, face);
+			}),
+		}
+	}
+
+	/// The discard of the component `C` that declared `owner`'s rule or face
+	/// ([`Self::declare_owned`]): it goes from wherever it landed,
 	/// since the walk that found its scope may already be torn down, unless
 	/// `C` was inserted again and so declared it again.
 	pub fn discard_owned<C: Component>(

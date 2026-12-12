@@ -7,7 +7,8 @@ use bevy::math::TryStableInterpolate;
 /// `f32`, the float vectors and lists of points, rotations, [`Color`] and
 /// every color space bevy interpolates alone, and `beet_ui`'s `Paint`
 /// (`ui`), each alone and as an option ([`ReflectInterpolate::optional`]).
-/// The others, ie `Hsla`, interpolate only as a [`Color`].
+/// The others, ie `Hsla`, interpolate only as a [`Color`]. With `raster` it
+/// answers `image/png` with a picture's frames ([`PngRenderer`]).
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -58,6 +59,9 @@ impl Plugin for VectorPlugin {
 			PathShape,
 			TextShape,
 		)>();
+		// a picture answered as `image/png`
+		#[cfg(feature = "raster")]
+		app.install(PngRenderer);
 	}
 }
 

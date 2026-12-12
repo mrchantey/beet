@@ -77,7 +77,7 @@ serde = ["dep:serde"]
 # Pictures drawn to pixels (`SvgRasterizer`), the one raster path of the
 # terminal, the social cards, the icon set and a still, with the metrics two
 # rasters of one scene are compared by.
-raster = ["std", "style", "dep:resvg"]
+raster = ["std", "style", "dep:resvg", "beet_core/bevy_async"]
 tui = ["style", "raster", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm", "beet_core/bevy_mouse", "beet_core/bevy_window"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]

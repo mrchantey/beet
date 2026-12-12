@@ -1,4 +1,5 @@
 //! Instantiating one document in another.
+mod address_target;
 mod inline_record;
 pub(crate) mod instance;
 mod named_record;
@@ -8,6 +9,7 @@ mod reload;
 mod scene_layers;
 mod scene_target;
 
+pub use address_target::*;
 pub use inline_record::LayeredRecord;
 pub use inline_record::RecordFailures;
 pub use inline_record::RecordOrphans;

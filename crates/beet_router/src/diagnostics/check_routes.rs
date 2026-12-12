@@ -1055,6 +1055,7 @@ mod test {
 	}
 
 	/// Each diagnostic of `kind` in `report`, its severity and message.
+	#[cfg(feature = "compile")]
 	fn of_kind(
 		report: &CheckReport,
 		kind: DiagnosticKind,

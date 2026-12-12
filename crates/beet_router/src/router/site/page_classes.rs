@@ -5,37 +5,6 @@ use beet_net::prelude::RequestParts;
 use beet_net::prelude::SubtreeParams;
 use beet_ui::prelude::*;
 
-/// The param [`PageClasses::resolve`] reads, declared under the name
-/// `PageClasses` ([`declare_on`](Self::declare_on)) by whatever themes a page
-/// through it: a [`Layout`], the [`HelpHandler`] page, a [`TuiServer`].
-#[derive(Debug, Default, Clone, Reflect)]
-pub struct ColorSchemeParams {
-	/// Pin the page's color scheme over the negotiated one.
-	pub color_scheme: Option<ColorScheme>,
-}
-
-impl ColorSchemeParams {
-	/// The [`Installer`] declaring the scheme at subtree scope on every
-	/// entity `Extractor` is inserted on, read by [`PageClasses`] beneath it:
-	/// leniently, so a scheme no page knows is the negotiated one rather than a
-	/// refused request.
-	pub fn declare_on<Extractor: Component>() -> impl Installer {
-		SubtreeParams::declare_on_with::<Extractor>(ParamsDeclaration::new::<
-			PageClasses,
-			Self,
-		>())
-	}
-
-	/// The scheme `parts` pins, if any. Lenient: a scheme no page knows is
-	/// the negotiated one rather than a failed render.
-	pub fn of(parts: &RequestParts) -> Option<ColorScheme> {
-		parts
-			.parse_params::<Self>()
-			.ok()
-			.and_then(|params| params.color_scheme)
-	}
-}
-
 /// The one page-body class resolution every layout shares: a document root is
 /// themed by request, not by host.
 ///
@@ -45,6 +14,18 @@ impl ColorSchemeParams {
 pub struct PageClasses;
 
 impl PageClasses {
+	/// The [`Installer`] declaring the scheme param ([`ColorSchemeParams`])
+	/// under the name `PageClasses` at subtree scope on every entity
+	/// `Extractor` is inserted on, read by [`PageClasses::resolve`] beneath
+	/// it: leniently, so a scheme no page knows is the negotiated one rather
+	/// than a refused request.
+	pub fn declare_scheme_on<Extractor: Component>() -> impl Installer {
+		SubtreeParams::declare_on_with::<Extractor>(ParamsDeclaration::new::<
+			PageClasses,
+			ColorSchemeParams,
+		>())
+	}
+
 	/// The page body classes for a request: [`classes::PAGE`] plus the resolved
 	/// color-scheme class.
 	///

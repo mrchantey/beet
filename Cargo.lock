@@ -1487,6 +1487,7 @@ dependencies = [
  "beet_net",
  "beet_scene",
  "beet_ui",
+ "beet_vector",
  "bevy",
  "bitflags 2.13.1",
  "extend",
@@ -1599,6 +1600,7 @@ version = "0.0.9"
 dependencies = [
  "beet_core",
  "beet_net",
+ "beet_scene",
  "beet_ui",
  "bevy",
  "indexmap",

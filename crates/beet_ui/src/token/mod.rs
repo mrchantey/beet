@@ -1,5 +1,6 @@
 pub use class::*;
 pub use color_scheme::*;
+pub use font_face::*;
 pub use inline_style::*;
 pub use rule::*;
 pub use rule_set::*;
@@ -9,6 +10,7 @@ pub use token_plugin::*;
 pub use token_value::*;
 mod class;
 mod color_scheme;
+mod font_face;
 #[cfg(feature = "serde")]
 mod from_tokens;
 mod inline_style;

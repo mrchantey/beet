@@ -10,16 +10,23 @@ use beet::prelude::*;
 /// accepts, a path matching nothing refused with the route it most plausibly
 /// misspells. A glob, or no `--route`, sweeps every public page it matches
 /// ([`RouteTree::public_pages`]), writing each to `<out>/<route>.<ext>` (the
-/// home page `index`) and answering the list written.
+/// home page `index`) and answering the list written. `--document` renders
+/// one document of the package instead of a page, built beneath its root
+/// and reading what applies at its router, so it wears the theme a site
+/// declares there.
 ///
 /// A review renders as `--accept=text/vnd.beet.charcell` (plain charcell,
 /// [`MediaType::Charcell`]) at a fixed `--cols` with `--island-fallbacks`, so
-/// the same commit renders the same bytes on every machine, offline included:
+/// the same commit renders the same bytes on every machine, offline included.
+/// `--accept=image/png` draws the page's or document's picture, its
+/// outermost `<svg>`, at `--at` of its timeline, or a sheet of instants
+/// ([`TimelineFrameParams`]):
 ///
 /// ```sh
 /// beet render examples/beetmania --route=/recipes/borscht --accept=text/markdown
 /// beet render examples/beetmania --accept=text/vnd.beet.charcell --cols=80 --island-fallbacks
 /// beet render examples/beetmania --route="recipes/*" --out=/tmp/recipes
+/// beet render examples/beetmania --document=logo.bsx --accept=image/png --at=1.2s > logo.png
 /// ```
 #[action(route = "render/*package")]
 #[derive(Component, Reflect)]
@@ -30,10 +37,10 @@ pub async fn RenderPackage(
 	/// page.
 	#[param]
 	route: Option<String>,
-	/// The width a charcell render lays out at, in columns; unset, the
-	/// terminal's.
+	/// A document of the package to render instead of a page, ie
+	/// `--document=logo.bsx`.
 	#[param]
-	cols: Option<u32>,
+	document: Option<String>,
 	/// Show each server island's fallback rather than fetch its content.
 	#[param]
 	island_fallbacks: bool,
@@ -41,6 +48,10 @@ pub async fn RenderPackage(
 	/// working directory.
 	#[param]
 	out: Option<SmolPath>,
+	// declared so `--help` lists what a render reads and a strict url space
+	// takes it, each forwarded to the page by `PageRender`
+	_render: Params<RenderParams>,
+	_scheme: Params<ColorSchemeParams>,
 	package_params: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
@@ -54,10 +65,25 @@ pub async fn RenderPackage(
 				root,
 			)
 		})
-		.await??;
-	let router = cx.world().entity(router);
+		.await;
+
+	// one document answers on stdout
+	if let Some(document) = document {
+		if route.is_some() {
+			bevybail!(
+				"`--route` and `--document` each name what to render, pass one"
+			);
+		}
+		let router = router.ok().and_then(Result::ok).unwrap_or(root);
+		let bytes =
+			render_document(&cx, root, router, DocPath::parse(&document)?)
+				.await?;
+		return Response::ok().with_media(bytes).xok();
+	}
+
+	let router = cx.world().entity(router??);
 	let render = PageRender::new(cx.input.accept())
-		.with_cols(cols)
+		.with_render_params(cx.input.params())
 		.with_island_fallbacks(island_fallbacks);
 	let route = route.map(|route| route.trim_start_matches('/').to_string());
 
@@ -107,6 +133,45 @@ pub async fn RenderPackage(
 	Response::ok_text(written).xok()
 }
 
+/// How long a document has to load.
+const DOCUMENT_DEADLINE: Duration = Duration::from_secs(30);
+
+/// `document` built beneath the package's `root`, reading what applies at
+/// its `router`, rendered as the request accepts and released.
+async fn render_document(
+	cx: &ActionContext<RequestParts>,
+	root: Entity,
+	router: Entity,
+	document: DocPath,
+) -> Result<MediaBytes> {
+	let world = cx.world();
+	let label = document.to_string();
+	let site = world
+		.with(move |world: &mut World| {
+			world
+				.spawn((
+					ChildOf(root),
+					ScopeAnchor(router),
+					Instance::new(document),
+				))
+				.id()
+		})
+		.await;
+	TemplatePending::settle_before(&world, DOCUMENT_DEADLINE).await?;
+	let parts = cx.input.clone();
+	world
+		.with(move |world: &mut World| -> Result<MediaBytes> {
+			if world.get::<Activation>(site).is_none() {
+				bevybail!("`{label}` did not load, see the log for why");
+			}
+			// a render's refusal keeps its status, ie a `406`
+			let rendered = DocRenderers::render(world, site, &parts)
+				.map_err(HttpError::from);
+			world.entity_mut(site).despawn();
+			rendered?.xok()
+		})
+		.await
+}
 #[cfg(test)]
 mod test {
 	use super::*;
@@ -249,5 +314,98 @@ mod test {
 			.iter(&world)
 			.count()
 			.xpect_eq(0);
+	}
+
+	/// A package drawing one picture, `logo.bsx`, beside a router serving it
+	/// as its `logo` page in a layout, with an `about` page holding no picture, its text in a face it declares from the workspace
+	/// assets, in a temporary directory.
+	#[cfg(feature = "vector")]
+	fn picture_package() -> TempDir {
+		let dir = TempDir::new().unwrap();
+		let logo = r##"<ShapeView size={[2, 2]}><CircleShape radius=0.8 {Fill{paint: "#006C4F"}}/></ShapeView>"##;
+		for (path, content) in [
+			(
+				"main.bsx",
+				r#"<Router {Layout(Document("Layout.bsx"))}>
+	<FontFace family="Fira Sans" src={["fonts/FiraSans-Bold.ttf"]}/>
+	<RoutesDir src="routes"/>
+</Router>"#,
+			),
+			("logo.bsx", logo),
+			("routes/logo.bsx", logo),
+			("routes/about.md", "# About"),
+			(
+				"Layout.bsx",
+				r#"<html lang="en"><RouteHead/><body><main><slot/></main></body></html>"#,
+			),
+		] {
+			fs_ext::write(dir.path().join(path), content).unwrap();
+		}
+		AbsPath::new_workspace_rel("assets/fonts/FiraSans-Bold.ttf")
+			.unwrap()
+			.xmap(fs_ext::read)
+			.unwrap()
+			.xmap(|bytes| {
+				fs_ext::write(dir.path().join("fonts/FiraSans-Bold.ttf"), bytes)
+			})
+			.unwrap();
+		dir
+	}
+
+	/// The png `args` render, accepting `image/png`.
+	#[cfg(feature = "vector")]
+	async fn png(dir: &TempDir, args: &str) -> Raster {
+		let response =
+			run(&format!("render {} {args}", dir.path()), MediaType::Png).await;
+		let bytes =
+			response.into_result().await.unwrap().bytes().await.unwrap();
+		Raster::from_png(&bytes).unwrap()
+	}
+
+	/// A document drawn as one png frame, its circle filled and its corners
+	/// transparent.
+	#[cfg(feature = "vector")]
+	#[beet::test]
+	async fn draws_a_document_as_a_png() {
+		let dir = picture_package();
+		let frame = png(&dir, "--document=logo.bsx --width=200").await;
+		(frame.width(), frame.height()).xpect_eq((200, 200));
+		frame.pixel(100, 100).xpect_eq([0x00, 0x6C, 0x4F, 255]);
+		frame.pixel(2, 2)[3].xpect_eq(0);
+	}
+
+	/// Several `--at` draw a sheet, a frame each.
+	#[cfg(feature = "vector")]
+	#[beet::test]
+	async fn draws_a_sheet_of_a_document() {
+		let dir = picture_package();
+		let sheet =
+			png(&dir, "--document=logo.bsx --at=0s --at=1s --width=100").await;
+		let gap = TimelineFrameSheet::GAP;
+		sheet.width().xpect_eq(gap + 2 * (100 + gap));
+	}
+
+	/// A page's picture is drawn as its document's is.
+	#[cfg(feature = "vector")]
+	#[beet::test]
+	async fn draws_a_page_as_a_png() {
+		let dir = picture_package();
+		png(&dir, "--route=logo --at=1.2s --width=200")
+			.await
+			.xpect_eq(png(&dir, "--document=logo.bsx --width=200").await);
+	}
+
+	/// A document or page with no picture is refused as unacceptable.
+	#[cfg(feature = "vector")]
+	#[beet::test]
+	async fn refuses_what_holds_no_picture() {
+		let dir = picture_package();
+		for args in ["--document=main.bsx", "--route=about"] {
+			let response =
+				run(&format!("render {} {args}", dir.path()), MediaType::Png)
+					.await;
+			response.status().xpect_eq(StatusCode::NOT_ACCEPTABLE);
+			response.text().await.unwrap().xpect_contains("no `<svg>`");
+		}
 	}
 }

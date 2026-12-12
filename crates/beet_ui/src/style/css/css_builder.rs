@@ -68,13 +68,24 @@ impl CssBuilder {
 			.with_format_variables(FormatVariables::short())
 	}
 
-	/// The stylesheet of every rule in `rule_set`, its `:root` default first.
+	/// The stylesheet of every rule in `rule_set`, its faces' `@font-face`
+	/// rules ([`FontFace`]) first, then its `:root` default.
 	pub fn build(
 		&self,
 		css_map: &CssTokenMap,
 		rule_set: &RuleSet,
 	) -> Result<String> {
-		self.build_where(css_map, rule_set, |_| true)
+		let sheet = self.build_where(css_map, rule_set, |_| true)?;
+		let faces = rule_set
+			.font_faces()
+			.map(|(_, face)| face.css(self.minify))
+			.collect::<Vec<_>>();
+		match (faces.is_empty(), self.minify) {
+			(true, _) => sheet,
+			(false, true) => faces.join("").xtend(sheet),
+			(false, false) => format!("\n{}\n{sheet}", faces.join("\n\n")),
+		}
+		.xok()
 	}
 
 	/// [`build`](Self::build) emitting only the rules `keep` admits. Every rule

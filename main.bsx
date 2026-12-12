@@ -117,8 +117,6 @@ stays, an inert tag in a lean build.
 	<EditsDiscard/>
 	<AnalyticsReport/>
 	<ExportPdf/>
-	<ExportStill/>
-	<ExportStoryboard/>
 	<CaptureScreenshot/>
 	<SyncStores/>
 	<VerifyStores/>

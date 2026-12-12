@@ -8,6 +8,24 @@ to a Material design token, a color role or a typography ref, resolving on both
 the web and terminal targets.
 -->
 
+<!-- Inter, self hosted. The brand type is Inter and a font a visitor may not
+     have installed is a font the page does not get, so the site serves it
+     rather than falling back to whatever sans the machine carries, and rather
+     than asking a third party CDN for it. Two variable faces cover the whole
+     range the tokens use (400 body through 900 wordmark), so the weights the
+     design calls for are real cuts rather than a browser's synthetic bold. The
+     web writes each as an `@font-face` in the page sheet, a picture drawn to a
+     png sets its text in the TrueType cut, and the terminal ignores both.
+     Inter is by Rasmus Andersson under the SIL Open Font License 1.1, the
+     licence travelling with the files in `assets/fonts/LICENSE.txt`. -->
+<FontFace family="Inter"
+          src={["assets/fonts/InterVariable.woff2", "assets/fonts/InterVariable.ttf"]}
+          weight="100 900" />
+<FontFace family="Inter"
+          src={["assets/fonts/InterVariable-Italic.woff2"]}
+          weight="100 900"
+          style="italic" />
+
 <!-- design_row_rule: the design-showcase rows that lay widget variants out side
      by side, wrapping and spaced on both targets, with the prose block gap
      below so a heading after a row clears it. -->

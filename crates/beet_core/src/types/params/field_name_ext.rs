@@ -79,6 +79,19 @@ pub fn nearest(name: &str) -> String {
 	}
 }
 
+/// A field name as a person reads it, as a generated form labels it:
+/// `on_missing` becomes `On missing`. Sentence case rather than title case,
+/// because a key is a phrase (`allow additional`), not a heading, and
+/// capitalizing every word reads as a menu.
+pub fn humanize(key: &str) -> String {
+	let spaced = key.replace(['_', '-'], " ");
+	let mut chars = spaced.chars();
+	match chars.next() {
+		Some(first) => first.to_uppercase().chain(chars).collect(),
+		None => spaced,
+	}
+}
+
 /// The flag spelling of a field name, its underscores as hyphens: `stem_at`
 /// as `stem-at`. A key the grammar does not govern is returned as it is.
 pub fn flag(name: &str) -> SmolStr {

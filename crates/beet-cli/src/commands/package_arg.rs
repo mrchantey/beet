@@ -266,7 +266,12 @@ pub(crate) async fn wait_for_port() -> Result<u16> {
 /// the inert build keeps the declared servers dormant anyway.
 #[cfg(test)]
 pub(crate) fn render_world() -> World {
-	(AsyncPlugin, BsxDefaultsPlugin, RouterPlugin).into_world()
+	// pictures drawn as `image/png`, as the binary's `BeetPlugins` draws them
+	#[cfg(feature = "vector")]
+	return (AsyncPlugin, BsxDefaultsPlugin, RouterPlugin, VectorPlugin)
+		.into_world();
+	#[cfg(not(feature = "vector"))]
+	return (AsyncPlugin, BsxDefaultsPlugin, RouterPlugin).into_world();
 }
 
 /// A small clean site in a temp dir: a router over its `routes/`, wrapped

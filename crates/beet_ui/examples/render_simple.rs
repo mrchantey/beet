@@ -4,8 +4,8 @@
 //! resolution rebuilds an element's [`BoxStyle`] from its rules, clobbering a
 //! hand-attached component.
 use beet_core::prelude::*;
-use beet_ui::style::properties::*;
 use beet_ui::prelude::*;
+use beet_ui::style::properties::*;
 use beet_ui::style::*;
 use bevy::math::UVec2;
 

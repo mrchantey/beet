@@ -5,16 +5,19 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 #[cfg(feature = "style")]
 use beet_ui::prelude::CharcellView;
+use beet_ui::prelude::ColorSchemeParams;
 
 /// Renders a router's pages once, in process, through its own routes and
 /// layouts, as `beet render` does: no server bound, no page held, the same
 /// body a client asking for the same media type receives from a scoped
 /// render ([`LivePage::scoped`]).
 ///
-/// Every page answers one request shape: its `Accept`, the charcell width
-/// (`--cols`, [`CharcellParams`]) and whether each server island shows its
-/// fallback ([`IslandFallbacks`]) rather than fetching its content. With all
-/// three set a render is the same on every machine, offline included.
+/// Every page answers one request shape: its `Accept`, the render params it
+/// carries ([`RenderParams`], ie the charcell width `--cols`, and the color
+/// scheme) and whether each server island shows its fallback
+/// ([`IslandFallbacks`]) rather than fetching its content. With a fixed
+/// width and fallbacks a render is the same on every machine, offline
+/// included.
 ///
 /// ```
 /// # use beet_router::prelude::*;
@@ -45,8 +48,8 @@ use beet_ui::prelude::CharcellView;
 pub struct PageRender {
 	/// The media types every page is asked for, preferred first.
 	accept: Vec<MediaType>,
-	/// The charcell width, unset for the terminal's.
-	cols: Option<u32>,
+	/// The render params every page is asked with, ie `cols`.
+	params: RequestParams,
 	/// Show each island's fallback rather than fetch its content.
 	island_fallbacks: bool,
 }
@@ -62,7 +65,25 @@ impl PageRender {
 
 	/// Lay a charcell render out at `cols` columns.
 	pub fn with_cols(mut self, cols: Option<u32>) -> Self {
-		self.cols = cols;
+		if let Some(cols) = cols {
+			self.params
+				.set("cols", ParamInput::Text(cols.to_string().into()));
+		}
+		self
+	}
+
+	/// Ask every page with each of `params` a render reads, its
+	/// [`RenderParams`] or color scheme, the rest dropped, so a command's
+	/// own flags never reach a page.
+	pub fn with_render_params(mut self, params: &RequestParams) -> Self {
+		let declaration =
+			ParamsDeclaration::new::<Self, (RenderParams, ColorSchemeParams)>();
+		for entry in params.iter().filter(|entry| {
+			let root = entry.key.split('.').next().unwrap_or_default();
+			declaration.fields().any(|field| field.matches(root))
+		}) {
+			self.params.push(entry.key.clone(), entry.input.clone());
+		}
 		self
 	}
 
@@ -76,8 +97,10 @@ impl PageRender {
 	fn request(&self, path: &FwdPath) -> Request {
 		let mut request = Request::get(path.with_leading_slash())
 			.with_header::<header::Accept>(self.accept.clone());
-		if let Some(cols) = self.cols {
-			request = request.with_param("cols", &cols.to_string());
+		for entry in self.params.iter() {
+			request
+				.params_mut()
+				.push(entry.key.clone(), entry.input.clone());
 		}
 		if self.island_fallbacks {
 			IslandFallbacks::insert(&mut request);

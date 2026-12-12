@@ -174,7 +174,7 @@ impl Plugin for RouterPlugin {
 				.register_type::<NavigateHandler>()
 				// the color scheme a page is themed by, read leniently by
 				// `PageClasses` beneath every extractor rendering through it
-				.install(ColorSchemeParams::declare_on::<HelpHandler>())
+				.install(PageClasses::declare_scheme_on::<HelpHandler>())
 				// the diagnostic pages: the help/not-found route list and the
 				// navigation-failure error page, both rendered through the layout.
 				.install_types::<(RouteList, NotFoundPage, ErrorPage)>()
@@ -194,7 +194,7 @@ impl Plugin for RouterPlugin {
 				// and the social cards it points each page's preview at
 				.register_type::<IconSet>()
 				.install_types::<SocialCards>()
-				.install(ColorSchemeParams::declare_on::<Layout>())
+				.install(PageClasses::declare_scheme_on::<Layout>())
 				.install_types::<(
 					RouteHead,
 					RouteSidebar,
@@ -326,7 +326,7 @@ impl Plugin for RouterPlugin {
 					TuiServer,
 					(BootParams, ServerParams),
 				>(),
-				ColorSchemeParams::declare_on::<TuiServer>(),
+				PageClasses::declare_scheme_on::<TuiServer>(),
 			));
 			// the multi-tenant SSH-TUI server, likewise declarable in a markup
 			// spread. Registered by feature rather than by `SshTuiPlugin` (which

@@ -643,7 +643,7 @@ impl IconSource {
 			}
 			Self::Svg(picture) => {
 				let pixels = picture
-					.render(RasterFrame::Fit(UVec2::splat(size)))?
+					.render(RasterFit::Within(UVec2::splat(size)))?
 					.to_rgba();
 				image::RgbaImage::from_raw(size, size, pixels)
 					.ok_or_else(|| bevyhow!("a {size}x{size} raster"))

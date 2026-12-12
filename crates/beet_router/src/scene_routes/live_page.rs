@@ -407,12 +407,14 @@ impl LivePage {
 
 	/// Render the page as `media_type`: this page's request, accepting only
 	/// that type, so the body is exactly the one a client asking for it gets.
+	/// A renderer's refusal keeps its status, ie a picture's `406`.
 	pub async fn render(&self, media_type: &MediaType) -> Result<MediaBytes> {
 		let root = self.root;
 		let request = self.request.clone().with_accept(media_type.clone());
 		self.world
 			.with(move |world: &mut World| {
 				DocRenderers::render(world, root, &request)
+					.map_err(HttpError::from)
 			})
 			.await?
 			.xok()

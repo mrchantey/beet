@@ -30,20 +30,21 @@ Shapes are the `ui` feature, a picture living in geometry, transforms and a hier
 
 A downstream shape implements `SvgShape`, requires its element and `ShapeWriter::of::<Self>()`, hooks `ShapeWriter::on_change` on insert, and installs by type with `SvgShape::install_shape`.
 
-## Stills
+## Timeline frames
 
-A still is one instant of something moving as an image, and a storyboard one sheet of a timeline's stills, each labeled with its time (the glossary's Still). Both are the `raster` feature, how a timeline is seen without a browser, by a person or a test.
+A timeline frame is one instant of a timeline drawn as an image, and a timeline frame sheet one image of several, each labeled with its time (the glossary's Timeline). Both are the `raster` feature, how a timeline is seen without a browser, by a person or a test.
 
-- **Applying an instant.** `TimelineSampler::apply` writes every address's value at a time into a world, each resolved through the document's keys (`SceneAddress::resolve`): an attribute set, added where absent and removed where the timeline has it absent, a field applied by reflection. Every address it cannot write is named in one error. A place entering an instance is refused, its scene keying its own entities.
-- **Drawing it.** `StillRenderer` draws one outermost `<svg>`, ie a `ShapeView`, at any instant: the sample applied, the tree synced, the picture written as a rasterizer reads it (`beet_ui`'s `SvgRasterMarkup`, its tones resolved from its scope in the renderer's `ColorScheme`) and drawn by `SvgRasterizer` to a `Raster` at a `RasterFrame`. With no timeline every still is the picture as it is. A still holds only the fonts it is given, none by default, so it is the same on every machine, and text with no font is refused rather than drawn blank.
-- **A storyboard.** `Storyboard` lays stills in a grid of `columns`, each labeled with its time in seconds, its times given, every so often or `Timeline::boundaries`, the instants an edit starts or ends.
-- **Tested by pixel.** A `Raster` is a file snapshot (`xpect_file_snapshot_as`) compared pixel for pixel, and `xpect_agrees_with` checks two drawings agree by the `unexplained` and `smeared` metrics (`Agreement`), so a still is checked against a browser's screenshot.
-- **From the CLI.** `beet still` and `beet storyboard` draw a package's document (`beet-cli`'s README).
+- **Applying an instant.** `TimelineSampler::apply` writes every address's value at a time into a world, each resolved through the scenes running at a site, an entity holding an `Activation` or a `TransientScene` (`beet_scene`'s `AddressTarget::resolve`): an attribute set, added where absent and removed where the timeline has it absent, a field applied by reflection. A place entering an instance resolves through the scene that instance activated, so a key names one entity however deep. Every address it cannot write is named in one error.
+- **Drawing it.** `TimelineRenderer` draws one outermost `<svg>`, ie a `ShapeView`, at any instant: the sample applied, the tree synced, the picture written as a rasterizer reads it (`beet_ui`'s `SvgRasterMarkup`, its tones resolved from its scope in the renderer's `ColorScheme`) and drawn by `SvgRasterizer` to a `Raster` at a `RasterFit`. With no timeline every frame is the picture as it is. Frames are transparent.
+- **Fonts.** A frame's text is set only in the faces its scope declares, each a `<FontFace>` (`beet_ui`'s style module docs, Fonts) whose TrueType or OpenType file the package's store holds, so a frame is the same on every machine, and text with no face is refused rather than drawn blank.
+- **A sheet.** `TimelineFrameSheet` lays frames in a grid of `columns` on the scheme's background, each labeled with its time in seconds as text in the scope's plain typeface, its times given, every so often or `Timeline::boundaries`, the instants an edit starts or ends.
+- **As `image/png`.** `PngRenderer`, installed by `VectorPlugin`, answers a render accepting `image/png` with a tree's outermost `<svg>`, one frame at `--at`, or a sheet for several `--at` or an `--every`, at `--width` and `--height` (`TimelineFrameParams`, flattened into every scene route's render params with `beet_router`'s `vector` feature), in `--color-scheme`. A tree holding no `<svg>` is refused with `406`. So `beet render --accept=image/png` draws a page or a document (`beet-cli`'s README), and a served route answers the same frame to a client accepting it.
+- **Tested by pixel.** A `Raster` is a file snapshot (`xpect_file_snapshot_as`) compared pixel for pixel, and `xpect_agrees_with` checks two drawings agree by the `unexplained` and `smeared` metrics (`Agreement`), so a frame is checked against a browser's screenshot.
 
 ## What it never holds
 
-A world, outside the shapes and stills. Everything else here is a value and everything done with one is arithmetic, so nothing else names an entity.
+A world, outside the shapes, their application and their frames. Everything else here is a value and everything done with one is arithmetic, so nothing else names an entity.
 
 ## Features
 
-With none the crate is `no_std` and needs only `beet_core`. `serde` adds a timeline's stored form and its sampler, the bridge from a stored value to a reflected type being serde's, `ui` the shapes and paints between two attribute values, on `beet_ui`'s style, and `raster` (`std`) stills and storyboards, on `beet_ui`'s `raster`. The umbrella crate's `vector` feature implies `ui`, and its `vector_raster` adds `raster`.
+With none the crate is `no_std` and needs only `beet_core`. `serde` adds a timeline's stored form and its sampler, the bridge from a stored value to a reflected type being serde's, `ui` the shapes and paints between two attribute values, on `beet_ui`'s style, `scene` a timeline applied through the scenes running, on `beet_scene`, and `raster` (`std`) timeline frames, their sheets and the `image/png` renderer, on `beet_ui`'s `raster`. The umbrella crate's `vector` feature implies `ui`, and its `vector_raster` adds `raster`.

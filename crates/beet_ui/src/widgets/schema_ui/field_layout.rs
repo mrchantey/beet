@@ -70,20 +70,7 @@ pub(super) fn field_label(named: &NamedFieldSchema) -> String {
 		.label
 		.as_ref()
 		.map(|label| label.to_string())
-		.unwrap_or_else(|| humanize(&named.key))
-}
-
-/// An identifier as a person reads it: `on_missing` becomes `On missing`.
-///
-/// Sentence case rather than title case, because a key is a phrase (`allow
-/// additional`), not a heading, and capitalising every word reads as a menu.
-pub(super) fn humanize(key: &str) -> String {
-	let spaced = key.replace(['_', '-'], " ");
-	let mut chars = spaced.chars();
-	match chars.next() {
-		Some(first) => first.to_uppercase().chain(chars).collect(),
-		None => spaced,
-	}
+		.unwrap_or_else(|| field_name_ext::humanize(&named.key))
 }
 
 /// Pair a generated field with its help text, rendered under the control.

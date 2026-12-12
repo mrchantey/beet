@@ -23,7 +23,7 @@ use std::sync::Arc;
 /// let raster = SvgRasterizer::default()
 /// 	.parse(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"><rect width="1" height="1" fill="red"/></svg>"#)
 /// 	.unwrap()
-/// 	.render(RasterFrame::Width(40))
+/// 	.render(RasterFit::Width(40))
 /// 	.unwrap();
 /// (raster.width(), raster.height()).xpect_eq((40, 20));
 /// raster.pixel(10, 10).xpect_eq([255, 0, 0, 255]);
@@ -41,15 +41,17 @@ pub struct SvgRasterizer {
 
 /// How large a picture is drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RasterFrame {
+pub enum RasterFit {
 	/// Its own size times this many pixels per unit, ie `2.` for a crisp
 	/// terminal raster.
 	Scale(f32),
 	/// This many pixels wide, as tall as its aspect makes it.
 	Width(u32),
+	/// This many pixels tall, as wide as its aspect makes it.
+	Height(u32),
 	/// Fit within this many pixels and centered, transparent around a
 	/// picture of another aspect.
-	Fit(UVec2),
+	Within(UVec2),
 }
 
 /// A picture read by [`SvgRasterizer::parse`], drawn at any size.
@@ -139,14 +141,19 @@ impl SvgRasterizer {
 	}
 
 	/// This, also setting text in the font in `bytes`, a TTF or OTF, the
-	/// first given the family unstyled text is set in.
+	/// first given the family unstyled text and each generic family
+	/// (`sans-serif`, ..) is set in, so a typeface naming faces this holds
+	/// not falls back to one it does.
+	///
+	/// Shared bytes are never copied, so a scope's faces are loaded once
+	/// however many pictures they set.
 	///
 	/// # Errors
 	/// Errors where `bytes` hold no face `fontdb` reads, ie a woff.
-	pub fn with_font(mut self, bytes: Vec<u8>) -> Result<Self> {
+	pub fn with_font(mut self, bytes: impl Into<Arc<Vec<u8>>>) -> Result<Self> {
 		let fonts = Arc::make_mut(&mut self.fonts);
-		let ids =
-			fonts.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+		let bytes: Arc<Vec<u8>> = bytes.into();
+		let ids = fonts.load_font_source(fontdb::Source::Binary(bytes));
 		let family = ids
 			.first()
 			.and_then(|id| fonts.face(*id))
@@ -158,7 +165,12 @@ impl SvgRasterizer {
 					 in a TTF or OTF, never a woff"
 				)
 			})?;
-		self.family.get_or_insert(family);
+		if self.family.is_none() {
+			fonts.set_serif_family(family.clone());
+			fonts.set_sans_serif_family(family.clone());
+			fonts.set_monospace_family(family.clone());
+			self.family = Some(family);
+		}
 		self.xok()
 	}
 
@@ -225,11 +237,11 @@ impl SvgPicture {
 		Vec2::new(size.width(), size.height())
 	}
 
-	/// Drawn as `frame` asks, transparent where it draws nothing.
+	/// Drawn as `fit` asks, transparent where it draws nothing.
 	///
 	/// # Errors
 	/// Errors where the picture has no size to draw.
-	pub fn render(&self, frame: RasterFrame) -> Result<Raster> {
+	pub fn render(&self, fit: RasterFit) -> Result<Raster> {
 		let size = self.size();
 		if size.x <= 0. || size.y <= 0. {
 			bevybail!("the picture is {}x{}, drawing nothing", size.x, size.y);
@@ -237,13 +249,13 @@ impl SvgPicture {
 		let side = |side: f32| {
 			(side.round().max(1.) as u32).min(SvgRasterizer::MAX_PX)
 		};
-		let (pixels, scale, offset) = match frame {
-			RasterFrame::Scale(scale) => {
+		let (pixels, scale, offset) = match fit {
+			RasterFit::Scale(scale) => {
 				let pixels =
 					UVec2::new(side(size.x * scale), side(size.y * scale));
 				(pixels, Vec2::splat(scale), Vec2::ZERO)
 			}
-			RasterFrame::Width(width) => {
+			RasterFit::Width(width) => {
 				let scale = width as f32 / size.x;
 				(
 					UVec2::new(side(width as f32), side(size.y * scale)),
@@ -251,7 +263,15 @@ impl SvgPicture {
 					Vec2::ZERO,
 				)
 			}
-			RasterFrame::Fit(box_size) => {
+			RasterFit::Height(height) => {
+				let scale = height as f32 / size.y;
+				(
+					UVec2::new(side(size.x * scale), side(height as f32)),
+					Vec2::splat(scale),
+					Vec2::ZERO,
+				)
+			}
+			RasterFit::Within(box_size) => {
 				let pixels = UVec2::new(
 					side(box_size.x as f32),
 					side(box_size.y as f32),
@@ -285,7 +305,7 @@ mod test {
 		let raster = SvgRasterizer::default()
 			.parse(SQUARE)
 			.unwrap()
-			.render(RasterFrame::Fit(UVec2::new(40, 20)))
+			.render(RasterFit::Within(UVec2::new(40, 20)))
 			.unwrap();
 		(raster.width(), raster.height()).xpect_eq((40, 20));
 		raster.pixel(5, 10).xpect_eq([0, 0, 0, 0]);
@@ -322,7 +342,7 @@ mod test {
 					r#"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20"><text x="0" y="16" font-size="16"{family}>beet</text></svg>"#
 				))
 				.unwrap()
-				.render(RasterFrame::Scale(1.))
+				.render(RasterFit::Scale(1.))
 				.unwrap()
 				.to_rgba()
 				.chunks_exact(4)

@@ -18,7 +18,6 @@
 //! through the [`SchemaRebuild`] it holds, so a committed schema edit grows the
 //! table a column.
 use super::field_layout::empty_note;
-use super::field_layout::humanize;
 use super::schema_rebuild::SchemaRebuild;
 use super::schema_rebuild::SchemaSource;
 use super::value_rebuild::RebuildKey;
@@ -39,7 +38,7 @@ fn column_label(named: &NamedFieldSchema) -> String {
 		.label
 		.as_ref()
 		.map(|label| label.to_string())
-		.unwrap_or_else(|| humanize(&named.key))
+		.unwrap_or_else(|| field_name_ext::humanize(&named.key))
 }
 
 /// Cap on nested [`ValueSchema::Struct`] recursion, the twin of

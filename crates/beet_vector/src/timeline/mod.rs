@@ -2,7 +2,7 @@
 mod reflect_interpolate;
 mod segment;
 mod timeline;
-#[cfg(feature = "serde")]
+#[cfg(feature = "scene")]
 mod timeline_apply;
 #[cfg(feature = "serde")]
 mod timeline_sampler;
