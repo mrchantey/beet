@@ -1,6 +1,7 @@
 <!-- a user's todos, a collection of their own records listed one row per
-     record, the seed's one todo shown until the first write copies it, and a
-     todo that fails to read reset by its user -->
+     record, the seed's one todo shown until the first write copies it, a
+     todo that fails to read reset by its user, and their whole space reset
+     or synced with their other devices -->
 <main>
 	<h1>Todos</h1>
 	<ul bx:for="$collection:org.beet.beetmania.todo">
@@ -12,4 +13,6 @@
 		</li>
 	</ul>
 	<button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'water'})">Add water</button>
+	<button bx:onclick="target.sync_space()">Sync my space</button>
+	<button bx:onclick="target.reset_space()">Reset my space</button>
 </main>

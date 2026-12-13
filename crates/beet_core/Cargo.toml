@@ -188,6 +188,9 @@ toml = ["serde", "dep:toml"]
 # stores a record as and hashes for its cid. Crosses through `ipld-core`'s
 # `Ipld` so a link is CBOR tag 42 and bytes a byte string (`atproto::dag_cbor`).
 dag_cbor = ["serde", "dep:serde_ipld_dagcbor", "dep:ipld-core"]
+# Automerge documents through `MediaType::Automerge` and `automerge_ext`: a
+# structured value in CRDT form, merged per field across devices.
+automerge = ["serde", "dep:automerge"]
 # The vault layer (`src/vault`: the identity a human holds, the recipients a
 # file is encrypted to, the identity file in the OS config, the passphrase
 # envelope an identity is backed up in) and the secrets document on it
@@ -290,6 +293,7 @@ semver = { version = "1", default-features = false }
 serde = { workspace = true, optional = true, features = ["alloc", "rc"] }
 serde_plain = { version = "1", optional = true }
 postcard = { workspace = true, optional = true }
+automerge = { workspace = true, optional = true }
 # TOML values only (`beet_core/toml`, `MediaType::Toml`): `parse` and
 # `display` are the two directions, `serde` the bridge to `Value`;
 # `preserve_order` so a table keeps its file order, and no `toml_edit` comment

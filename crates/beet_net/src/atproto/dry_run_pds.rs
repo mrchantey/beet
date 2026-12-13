@@ -507,6 +507,11 @@ impl PdsProvider for DryRunPds {
 		})
 	}
 
+	fn list_members(&self) -> SendBoxedFuture<Result<Vec<SpaceMember>>> {
+		let this = self.clone();
+		Box::pin(async move { this.repo.list_members().await })
+	}
+
 	fn list_writers(&self) -> SendBoxedFuture<Result<Vec<WriterState>>> {
 		let this = self.clone();
 		Box::pin(async move {

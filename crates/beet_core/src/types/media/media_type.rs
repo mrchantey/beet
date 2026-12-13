@@ -45,6 +45,9 @@ pub enum MediaType {
 	/// `application/vnd.ipld.dag-cbor`, the canonical CBOR an atproto repo
 	/// stores and hashes a record as.
 	DagCbor,
+	/// `application/vnd.automerge`, an Automerge document: a structured value
+	/// in CRDT form that two devices edit apart and merge (`automerge_ext`).
+	Automerge,
 	/// `application/vnd.dasl.star`, a STAR archive: DASL's streamable framing
 	/// of a metadata map then ordered key/value pairs, the archive a space
 	/// repo is served as. A format whose name fixes it, so no serde format.
@@ -183,6 +186,7 @@ impl MediaType {
 	const JSONL: &'static str = "application/jsonl";
 	const POSTCARD: &'static str = "application/vnd.postcard";
 	const DAG_CBOR: &'static str = "application/vnd.ipld.dag-cbor";
+	const AUTOMERGE: &'static str = "application/vnd.automerge";
 	const STAR: &'static str = "application/vnd.dasl.star";
 	const TEXT: &'static str = "text/plain";
 	const HTML: &'static str = "text/html";
@@ -277,6 +281,7 @@ impl MediaType {
 			val if val.contains(Self::JSON) => MediaType::Json,
 			val if val.contains(Self::POSTCARD) => MediaType::Postcard,
 			val if val.contains(Self::DAG_CBOR) => MediaType::DagCbor,
+			val if val.contains(Self::AUTOMERGE) => MediaType::Automerge,
 			val if val.contains(Self::STAR) => MediaType::Star,
 			val if val.contains(Self::HTML) => MediaType::Html,
 			val if val.contains(Self::BSX) => MediaType::Bsx,
@@ -381,6 +386,7 @@ impl MediaType {
 			"csv" => MediaType::Csv,
 			"toml" => MediaType::Toml,
 			"cbor" => MediaType::DagCbor,
+			"automerge" => MediaType::Automerge,
 			"star" => MediaType::Star,
 			"sql" => MediaType::Sql,
 			"graphql" | "gql" => MediaType::GraphQl,
@@ -489,6 +495,7 @@ impl MediaType {
 			MediaType::Wasm => Some("wasm"),
 			MediaType::Postcard => Some("postcard"),
 			MediaType::DagCbor => Some("cbor"),
+			MediaType::Automerge => Some("automerge"),
 			MediaType::Star => Some("star"),
 			MediaType::Protobuf => Some("proto"),
 			MediaType::MessagePack => Some("msgpack"),
@@ -535,6 +542,7 @@ impl MediaType {
 			MediaType::WebManifest => Self::WEB_MANIFEST,
 			MediaType::Postcard => Self::POSTCARD,
 			MediaType::DagCbor => Self::DAG_CBOR,
+			MediaType::Automerge => Self::AUTOMERGE,
 			MediaType::Star => Self::STAR,
 			MediaType::Markdown => Self::MARKDOWN,
 			MediaType::Mdx => Self::MDX,
@@ -598,7 +606,7 @@ impl MediaType {
 	}
 
 	/// Whether this is a structured serde format, ie json, jsonl, postcard,
-	/// toml or DAG-CBOR.
+	/// toml, DAG-CBOR or Automerge.
 	pub fn is_serializable(&self) -> bool {
 		matches!(
 			self,
@@ -607,6 +615,7 @@ impl MediaType {
 				| MediaType::Postcard
 				| MediaType::Toml
 				| MediaType::DagCbor
+				| MediaType::Automerge
 		)
 	}
 
@@ -957,6 +966,7 @@ mod test {
 			MediaType::Csv,
 			MediaType::Toml,
 			MediaType::DagCbor,
+			MediaType::Automerge,
 			MediaType::Star,
 			MediaType::Protobuf,
 			MediaType::MultipartMixed,

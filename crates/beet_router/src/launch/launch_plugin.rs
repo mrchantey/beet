@@ -28,7 +28,7 @@ impl Plugin for LaunchPlugin {
 }
 
 /// Positional commands that run ANOTHER program, so the `--entry`, `--package` and
-/// `--store-fork` on this process's argv belong to that program and are forwarded
+/// `--replica` on this process's argv belong to that program and are forwarded
 /// untouched rather than read as this launch's own.
 ///
 /// Absent by default: a binary whose commands all run in-process has nothing to
@@ -44,7 +44,7 @@ impl ArgvPassthrough {
 	}
 
 	/// Whether `args` names one of them, ie whether this launch's `--entry`,
-	/// `--package` and `--store-fork` are somebody else's.
+	/// `--package` and `--replica` are somebody else's.
 	pub fn forwards(&self, args: &CliArgs) -> bool {
 		args.path
 			.first()
@@ -91,18 +91,18 @@ fn load_entry(world: &mut World) {
 		// runner. When acting as the runner (first positional `run-wasm`), drop
 		// them and discover the workspace command entry; the `<RunWasm/>` route
 		// forwards the module's own config on via `ChildProcess::with_bootstrap`.
-		let (package_uri, store_fork, entry) = match forwards_argv {
+		let (package_uri, replica, entry) = match forwards_argv {
 			true => (None, None, None),
 			false => (
 				config.package.as_ref(),
-				config.store_fork.as_ref(),
+				config.replica.as_ref(),
 				config.entry.as_deref(),
 			),
 		};
 		// a browser resolves exactly as every other runtime: its served page's
-		// bootstrap named an http package store, which forks into IndexedDB.
+		// bootstrap named an http package store, which replicates into IndexedDB.
 		let resolved =
-			match entry_build::resolve_entry(package_uri, store_fork, entry)
+			match entry_build::resolve_entry(package_uri, replica, entry)
 				.await
 				.and_then(|resolved| {
 					resolved.pinned(match forwards_argv {

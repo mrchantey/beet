@@ -14,7 +14,7 @@
 //!   a tree row selects it and the inspector appears. The served entry's own
 //!   page adopts instead, which `tests/scene_editor.rs` proves in a tab;
 //! - the worker boot: `beet-sw`, registered by the page's
-//!   `<ServiceWorkerScript/>`, takes the tab, and once the browser's fork is
+//!   `<ServiceWorkerScript/>`, takes the tab, and once the browser's replica is
 //!   marked edited answers a navigation itself, rendering the scene editor
 //!   example's page from the package's compiled form with no compiler.
 //!
@@ -161,10 +161,10 @@ async fn browser_worker_boot() {
 		)
 		.await
 		.unwrap();
-	// the fork marked edited, as a tab's first write marks it, and announced
+	// the replica marked edited, as a tab's first edit marks it, and announced
 	let mark = StoreUri::http(&Url::coerce("/examples/ui"))
 		.unwrap()
-		.fork_mark();
+		.replica_mark();
 	browser
 		.evaluate_value(&format!(
 			"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
@@ -172,8 +172,8 @@ async fn browser_worker_boot() {
 			open.onsuccess = () => {{ const db = open.result; const tx = db.transaction({store:?}, 'readwrite'); \
 			tx.objectStore({store:?}).put(new Uint8Array([49]), {mark:?}); \
 			tx.oncomplete = () => {{ db.close(); new BroadcastChannel({mark:?}).postMessage('written'); done(true); }}; }}; }})",
-			db = StoreFork::MARK_DB,
-			store = StoreFork::MARK_STORE,
+			db = StoreReplica::MARK_DB,
+			store = StoreReplica::MARK_STORE,
 		))
 		.await
 		.unwrap();

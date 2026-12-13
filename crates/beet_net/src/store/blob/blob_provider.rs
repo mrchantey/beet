@@ -267,6 +267,44 @@ pub trait BlobProvider: StoreBackend {
 		})
 	}
 
+	/// Insert every one of `entries` at its path, relative to this store:
+	/// a directory written in one step where the backend can (the store
+	/// protocol's directory `PUT`, see [`StoreBatch`]). The default inserts
+	/// each in turn, a few at a time, so a failure may leave some written.
+	fn insert_many(
+		&self,
+		entries: Vec<(FwdPath, Bytes)>,
+	) -> SendBoxedFuture<Result> {
+		let this = self.box_clone();
+		Box::pin(async move {
+			async_ext::try_join_all_bounded(
+				16,
+				entries.into_iter().map(|(path, body)| {
+					let this = this.box_clone();
+					async move { this.insert(&path, body).await }
+				}),
+			)
+			.await?;
+			Ok(())
+		})
+	}
+
+	/// Remove every object beneath `path`, a missing directory removing
+	/// nothing, and never the store itself, which
+	/// [`store_remove`](StoreBackend::store_remove) is. The default lists
+	/// the directory and removes each object.
+	fn remove_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		let this = self.box_clone();
+		let path = path.clone();
+		Box::pin(async move {
+			let dir = this.with_subdir(path.clone());
+			for key in dir.list().await? {
+				this.remove(&path.join(&key)).await?;
+			}
+			Ok(())
+		})
+	}
+
 	/// List all objects in store.
 	///
 	/// # Example
@@ -413,6 +451,31 @@ pub trait BlobProvider: StoreBackend {
 	) -> SendBoxedFuture<Result<Option<(Bytes, BlobVersion)>>> {
 		let refusal = self.refuse_conditional(path);
 		Box::pin(async move { Err(refusal) })
+	}
+
+	/// The object's [`BlobVersion`] alone, `None` when it does not exist: what
+	/// a replica records an edit as made against. The default reads the
+	/// object, through [`get_versioned`](Self::get_versioned) where the
+	/// backend keeps versions; an `HttpStore` asks with a `HEAD`.
+	fn version(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobVersion>>> {
+		let this = self.box_clone();
+		let path = path.clone();
+		Box::pin(async move {
+			if this.conditional_writes() {
+				return this
+					.get_versioned(&path)
+					.await?
+					.map(|(_, version)| version)
+					.xok();
+			}
+			match this.exists(&path).await? {
+				true => Some(BlobVersion::of(&this.get(&path).await?)).xok(),
+				false => Ok(None),
+			}
+		})
 	}
 
 	/// Insert `body` when `condition` holds of the object there now, checked
@@ -596,6 +659,15 @@ impl BlobProvider for Box<dyn BlobProvider> {
 		file: &AbsPath,
 	) -> SendBoxedFuture<Result> {
 		self.as_ref().insert_file(path, file)
+	}
+	fn insert_many(
+		&self,
+		entries: Vec<(FwdPath, Bytes)>,
+	) -> SendBoxedFuture<Result> {
+		self.as_ref().insert_many(entries)
+	}
+	fn remove_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		self.as_ref().remove_dir(path)
 	}
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.as_ref().list()

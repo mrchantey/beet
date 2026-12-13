@@ -21,6 +21,9 @@ std = ["beet_core/std", "beet_net/std"]
 # `beet_core`'s features (`MediaType::structured`).
 json = ["beet_core/json"]
 toml = ["beet_core/toml"]
+# Automerge documents (`MediaType::Automerge`), a file several devices edit
+# offline and merge.
+automerge = ["beet_core/automerge"]
 # BSX, HTML and XML documents lowered to scene bodies, their directives and
 # the literal grammar, over `beet_core`'s syntax tree. Without it a build reads
 # the structured formats, plain text and scripts alone.

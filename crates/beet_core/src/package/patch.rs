@@ -45,6 +45,10 @@ pub struct PatchRecord {
 	/// The branch an author's patch belongs to, in a space holding branches
 	/// of its own, absent in every other layer.
 	branch: Option<BranchName>,
+	/// When it was written, which decides a field two devices both changed
+	/// when a sync merges them ([`merge`](Self::merge)). Absent from a patch
+	/// written before any sync, which loses to any written one.
+	written: Option<Timestamp>,
 	/// What the patch does at its target.
 	op: PatchOp,
 }
@@ -90,7 +94,88 @@ impl PatchRecord {
 			target,
 			made_against: None,
 			branch: None,
+			written: None,
 			op,
+		}
+	}
+
+	/// This patch written at `written`.
+	pub fn with_written(mut self, written: Timestamp) -> Self {
+		self.written = Some(written);
+		self
+	}
+
+	/// `ours` and `theirs`, two devices' versions of one patch, merged three
+	/// ways against `base`, the version both last synced, `None` where
+	/// neither had synced it: each field of a set from the side that changed
+	/// it, the later write's ([`written`](Self::written)) only where both
+	/// changed one field, so two devices changing different things never
+	/// collide below the record. Two different ops at one target, a set on
+	/// one device and a move on the other, take the later whole, as does
+	/// anything that is no set. A list is a field's value, replaced whole,
+	/// and text is never merged by character: ordered collaborative editing
+	/// is an Automerge document's.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let at = |secs| Timestamp::from_secs(secs);
+	/// let set = |value, secs| {
+	/// 	PatchRecord::parse("main.bsx#0/org.beet.ui#theme", PatchOp::Set(value))
+	/// 		.unwrap()
+	/// 		.with_written(at(secs))
+	/// };
+	/// let base = set(value!({ "hue": 1, "contrast": 1 }), 0);
+	/// let ours = set(value!({ "hue": 2, "contrast": 1 }), 1);
+	/// let theirs = set(value!({ "hue": 1, "contrast": 2 }), 2);
+	/// PatchRecord::merge(Some(&base), &ours, &theirs)
+	/// 	.op()
+	/// 	.clone()
+	/// 	.xpect_eq(PatchOp::Set(value!({ "hue": 2, "contrast": 2 })));
+	/// ```
+	pub fn merge(base: Option<&Self>, ours: &Self, theirs: &Self) -> Self {
+		let later = match ours.written >= theirs.written {
+			true => ours,
+			false => theirs,
+		};
+		if ours == theirs || base == Some(theirs) {
+			return ours.clone();
+		}
+		if base == Some(ours) {
+			return theirs.clone();
+		}
+		let (
+			PatchOp::Set(Value::Map(our_fields)),
+			PatchOp::Set(Value::Map(their_fields)),
+		) = (&ours.op, &theirs.op)
+		else {
+			return later.clone();
+		};
+		let base_fields = match base.map(|base| &base.op) {
+			Some(PatchOp::Set(Value::Map(fields))) => Some(fields),
+			_ => None,
+		};
+		let mut fields = Map::default();
+		for key in our_fields.keys().chain(their_fields.keys()) {
+			let (ours_field, theirs_field, base_field) = (
+				our_fields.get(key).ok(),
+				their_fields.get(key).ok(),
+				base_fields.and_then(|fields| fields.get(key).ok()),
+			);
+			let merged = match () {
+				_ if ours_field == theirs_field => ours_field,
+				_ if ours_field == base_field => theirs_field,
+				_ if theirs_field == base_field => ours_field,
+				_ if core::ptr::eq(later, ours) => ours_field,
+				_ => theirs_field,
+			};
+			if let Some(value) = merged {
+				fields.insert(key.clone(), value.clone());
+			}
+		}
+		Self {
+			op: PatchOp::Set(Value::Map(fields)),
+			written: ours.written.max(theirs.written),
+			..later.clone()
 		}
 	}
 
@@ -156,6 +241,7 @@ impl PatchRecord {
 			&self.target,
 			&None,
 			&None,
+			None,
 			&self.op,
 		))
 		.unwrap_or_default();
@@ -201,6 +287,13 @@ impl PatchRecord {
 				)
 				.optional(),
 				key("branch", "The branch an author's patch belongs to."),
+				field(
+					"written",
+					ValueSchema::string_format(StringFormat::Datetime),
+					"When it was written, deciding a field two devices both \
+					 changed.",
+				)
+				.optional(),
 				field(
 					"set",
 					ValueSchema::Any,
@@ -263,6 +356,12 @@ struct PatchWire {
 	made_against: Option<StrongRef>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	branch: Option<BranchName>,
+	#[serde(
+		default,
+		skip_serializing_if = "Option::is_none",
+		with = "timestamp_iso8601::option"
+	)]
+	written: Option<Timestamp>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	set: Option<Value>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,12 +396,14 @@ impl PatchWire {
 		target: &SceneAddress,
 		made_against: &Option<StrongRef>,
 		branch: &Option<BranchName>,
+		written: Option<Timestamp>,
 		op: &PatchOp,
 	) -> Self {
 		let mut wire = Self {
 			target: target.to_string().into(),
 			made_against: made_against.clone(),
 			branch: branch.clone(),
+			written,
 			set: None,
 			remove: None,
 			insert: None,
@@ -324,7 +425,13 @@ impl PatchWire {
 
 impl From<PatchRecord> for PatchWire {
 	fn from(patch: PatchRecord) -> Self {
-		Self::of(&patch.target, &patch.made_against, &patch.branch, &patch.op)
+		Self::of(
+			&patch.target,
+			&patch.made_against,
+			&patch.branch,
+			patch.written,
+			&patch.op,
+		)
 	}
 }
 
@@ -352,6 +459,7 @@ impl TryFrom<PatchWire> for PatchRecord {
 				target,
 				made_against: wire.made_against,
 				branch: wire.branch,
+				written: wire.written,
 				op,
 			}
 			.xok(),

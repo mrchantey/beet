@@ -132,6 +132,21 @@ pub enum WorldOp {
 		#[serde(with = "entity_id")]
 		entity: Entity,
 	},
+	/// `await world.reset_space(entity)`, replying with no value: everything
+	/// my space on this device holds for `entity`'s package discarded.
+	ResetSpace {
+		/// Any entity under the package, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
+	/// `await world.sync_space(entity)`, replying with no value: my space on
+	/// this device for `entity`'s package synced with the tables the package
+	/// designates for it.
+	SyncSpace {
+		/// Any entity under the package, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
 	/// `await world.export_record(entity)`, replying with
 	/// `{ row, failure }`: the record `entity` is bound to as its layer
 	/// stores it, and why it failed, each `null` where there is none.
@@ -347,6 +362,18 @@ impl WorldOp {
 			Self::ResetRecord { entity } => world
 				.with(move |world| {
 					WorldWrite::reset_record(world, entity, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::ResetSpace { entity } => world
+				.with(move |world| {
+					WorldWrite::reset_space(world, entity, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::SyncSpace { entity } => world
+				.with(move |world| {
+					WorldWrite::sync_space(world, entity, &config)
 				})
 				.await
 				.map(|_| None),

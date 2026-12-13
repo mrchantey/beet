@@ -36,8 +36,8 @@ use bytes::Bytes;
 ///   atomic and an index is a sort, both within the partition.
 /// - **Its files are not content**: a watched package store it sits in reloads
 ///   nothing on a write to one.
-/// - **It needs conditional writes**, so a blob store without them (one read
-///   over http, a [`StoreFork`]) is refused.
+/// - **It needs conditional writes**, so a blob store without them (a
+///   package's files on a PDS, a read-only projection) is refused.
 /// - **As safe as those writes are**: across processes on a filesystem (see
 ///   [`FsStore`]'s docs) and in a bucket, and within one tab in a browser's
 ///   storage, where two tabs writing one partition may erase each other's
@@ -879,8 +879,10 @@ mod test {
 	/// A blob store with no conditional writes is refused, naming the fix.
 	#[beet_core::test]
 	fn refuses_a_store_without_conditional_writes() {
-		JsonTableStore::over(BlobStore::new(HttpStore::new(
-			"https://beetmania.beet.org/package",
+		JsonTableStore::over(BlobStore::new(PdsStore::new(
+			Pds::temp(),
+			PackageName::parse("todos").unwrap(),
+			PackageVariant::Branch(BranchName::MAIN),
 		)))
 		.unwrap_err()
 		.to_string()

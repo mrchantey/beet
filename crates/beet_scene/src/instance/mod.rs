@@ -8,6 +8,7 @@ mod record_recovery;
 mod reload;
 mod scene_layers;
 mod scene_target;
+mod space_verbs;
 
 pub use address_target::*;
 pub use inline_record::LayeredRecord;
@@ -29,3 +30,4 @@ pub use scene_layers::LayeredPatch;
 pub use scene_layers::LayeredScene;
 pub use scene_layers::SceneLayers;
 pub use scene_target::*;
+pub(crate) use space_verbs::SpaceVerbs;

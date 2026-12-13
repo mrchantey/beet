@@ -143,18 +143,6 @@ impl SceneLayers {
 		Self::read_again(subject.world(), records).await
 	}
 
-	/// Discard everything my space holds for `subject`'s package
-	/// ([`Records::reset`]), then read it again.
-	///
-	/// ## Errors
-	/// Errors when nothing keeps `subject`'s records, and as the reset
-	/// does.
-	pub async fn reset(subject: &AsyncEntity) -> Result {
-		let records = Self::records(subject).await?;
-		records.reset().await?;
-		Self::read_again(subject.world(), records).await
-	}
-
 	/// Read every layer again, for a write made around this cache, ie one
 	/// arriving from another device.
 	pub fn refresh(world: &mut World) {

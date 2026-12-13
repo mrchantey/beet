@@ -14,12 +14,25 @@ fn unbooted(source: &str) -> String { source.replace(", CallOnReady", "") }
 
 /// Build `entry` from a compiled package holding the mocked agent.
 async fn load(entry: &str) -> App {
+	let mut app = app().await;
+	let package = package(entry).await;
+	build(&mut app, package).await;
+	app
+}
+
+/// An app registering what the entries name, nothing built.
+async fn app() -> App {
 	let mut app = App::new();
 	app.add_plugins(MinimalPlugins)
 		.install_types::<(ThreadPlugin, ThreadUiPlugin, CrateCheckPlugin)>()
 		.add_plugins(PerceiveActPlugin);
 	app.world_mut().spawn(cli_registration());
 	AsyncRunner::settle_async_tasks(app.world_mut()).await;
+	app
+}
+
+/// A source directory holding the mocked agent and `entry`.
+async fn package(entry: &str) -> BlobStore {
 	let package = BlobStore::temp();
 	package
 		.insert(
@@ -35,6 +48,11 @@ async fn load(entry: &str) -> App {
 		.insert(&fwd_path!("main.bsx"), unbooted(entry))
 		.await
 		.unwrap();
+	package
+}
+
+/// The entry of `package` compiled and built onto a root of `app`.
+async fn build(app: &mut App, package: BlobStore) {
 	let root = app
 		.world_mut()
 		.spawn((PackageFiles::new(package.clone()), package.clone()))
@@ -49,7 +67,6 @@ async fn load(entry: &str) -> App {
 		.await
 		.unwrap();
 	TemplatePending::settle_owned(app.world_mut()).await;
-	app
 }
 
 /// A stand-in for the `beet` binary the entries check against, declaring the cli
@@ -133,6 +150,39 @@ async fn v2_loads() {
 async fn v3_loads() {
 	let mut app =
 		load(include_str!("../examples/perceive_act/main-v3.bsx")).await;
+	assert_crate_check_passed(&mut app);
+	voices(&mut app).xpect_eq(vec![KOKORO.to_string()]);
+	cameras(&mut app).xpect_eq(vec![None]);
+}
+
+/// v3 pulled: its package pushed to its branch, then pulled into a fresh
+/// directory, which loads as the source did.
+#[beet::test]
+async fn v3_loads_pulled() {
+	let mut app = app().await;
+	let source =
+		package(include_str!("../examples/perceive_act/main-v3.bsx")).await;
+	let compiler = PackageCompiler::new(
+		DocParsers::of(app.world()).clone(),
+		PackageLoader::local_pds(&source),
+	);
+	compiler
+		.compile(&source, &fwd_path!("main.bsx"))
+		.await
+		.unwrap();
+	let (sync, space) = compiler
+		.sync(&source, &fwd_path!("main.bsx"))
+		.await
+		.unwrap();
+	let pulled = BlobStore::temp();
+	let written =
+		SourceSync::new(&pulled, &fwd_path!("main.bsx"), sync.branch().clone())
+			.pull(&space)
+			.await
+			.unwrap()
+			.written;
+	written.len().xpect_eq(2);
+	build(&mut app, pulled).await;
 	assert_crate_check_passed(&mut app);
 	voices(&mut app).xpect_eq(vec![KOKORO.to_string()]);
 	cameras(&mut app).xpect_eq(vec![None]);

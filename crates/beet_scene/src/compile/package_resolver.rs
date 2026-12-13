@@ -226,21 +226,13 @@ impl PackageResolver {
 
 	/// The package the home record of `did` names.
 	async fn home(&self, did: &Did) -> Result<PackageName> {
-		let public = self.directory.public_of(&self.pds, did)?;
-		let record = public
-			.get_record(
-				&HomeRecord::COLLECTION,
-				&Rkey::parse(HomeRecord::RKEY)?,
-			)
+		self.directory
+			.public_of(&self.pds, did)?
+			.home_package()
 			.await?
 			.ok_or_else(|| {
 				bevyhow!("{did} has no home record, so names no package")
-			})?;
-		HomeRecord::accept(EntityBodyRecord::try_from(record.value)?)?
-			.body()
-			.get::<Home>()?
-			.package
-			.xok()
+			})
 	}
 
 	/// `did`'s space of the package `name`, `None` without a credential.

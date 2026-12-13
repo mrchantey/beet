@@ -41,7 +41,7 @@ A runtime does nothing by default and assumes nothing about what you are making,
 
 A package belongs to an account and runs the same everywhere. Identity and sync sit above it as capabilities the package does not depend on, atproto first.
 
-- **Your account.** Your software is records and blobs in a package, kept on an atproto PDS once sync lands, one account among many.
+- **Your account.** Your software is records and blobs in a package, kept on your atproto PDS and synced with every device you run it on, one account among many.
 - **Local-first.** A package works with no network at all, on a plain directory or in a browser's storage, and syncs when a network appears.
 - **Honest formats.** Import is generous, so markdown, html, BSX or a whole directory come in, and export is honest, giving back the format you asked for without promising byte identity. A git repo can stay the source of truth for a large project, pushed into the package one way.
 - **An open format.** The [scene format](/docs/scenes) is designed to outgrow beet, so other software can read what you made.

@@ -7,8 +7,9 @@
 //! is the `Startup` system that drives it for a running runtime, and
 //! [`FetchWorld`] the world a fetch host builds once and drives a request at
 //! a time, and [`PackageRepo`] the repo a runtime booted from records
-//! publishes to the tabs its pages boot. A binary composes this with its
-//! chosen capability plugins.
+//! publishes to the tabs its pages boot. [`ServeHandles`] loads another
+//! account's home package the same way, at `/@<handle>`. A binary composes
+//! this with its chosen capability plugins.
 pub mod entry_build;
 pub use entry_build::EntryLink;
 pub use entry_build::EntrySource;
@@ -23,3 +24,5 @@ mod launch_plugin;
 pub use launch_plugin::*;
 mod package_repo;
 pub use package_repo::*;
+mod serve_handles;
+pub use serve_handles::*;

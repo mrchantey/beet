@@ -35,6 +35,38 @@ pub async fn Compile(
 		.xok()
 }
 
+/// Writes a package's branch back into its source directory
+/// ([`SourceSync::pull`]), each document the branch holds as Automerge
+/// projected into its file's format, the merge of every device's and
+/// member's edits. Refuses over a file changed since the last compile or
+/// pull, writing nothing, as git refuses to pull over a dirty tree: compile
+/// first to push it. The push is the compile, which applies each file held
+/// as Automerge as a change on the heads this directory last synced at:
+///
+/// ```sh
+/// beet pull site
+/// beet pull examples/beetmania --branch=dev
+/// ```
+#[action(route = "pull/*package")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn Pull(
+	/// The branch pulled, `main` when absent.
+	#[param]
+	branch: Option<BranchName>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let run = CompileRun::of_request(&cx, branch, false).await?;
+	let (sync, space) = run.compiler.sync(&run.root, &run.entry).await?;
+	let pulled = sync.pull(&space).await?;
+	format!(
+		"pulled {} written, {} removed\n",
+		pulled.written.len(),
+		pulled.removed.len()
+	)
+	.xok()
+}
+
 /// Freezes a package's branch as a release at its version, in the package's
 /// space ([`PackageReleaser::release`]): compiled first, which writes
 /// nothing when it is current, then its package record copied into a
@@ -374,6 +406,12 @@ pub(crate) mod test {
 		let host = world
 			.spawn((Router, children![
 				Compile,
+				Pull,
+				crate::commands::MembersList,
+				crate::commands::MembersInvite,
+				crate::commands::MembersRemove,
+				crate::commands::Branches,
+				crate::commands::MergeBranch,
 				Release,
 				Publish,
 				Verify,
@@ -424,6 +462,27 @@ pub(crate) mod test {
 			.await
 			.xpect_contains("0 written")
 			.xpect_contains("0 blobs uploaded");
+	}
+
+	/// A pull after a compile writes nothing, the directory being the
+	/// branch's projection, and refuses once a file changed since.
+	#[beet::test]
+	async fn pulls_a_package() {
+		let (mut world, host, site) = site_world();
+		run(&mut world, host, "compile .").await;
+		run(&mut world, host, "pull .")
+			.await
+			.xpect_contains("pulled 0 written, 0 removed");
+		let main = site.path().join("main.bsx");
+		let text = fs_ext::read_to_string(&main).unwrap();
+		fs_ext::write(&main, format!("{text}\n<p>edited</p>")).unwrap();
+		call(&mut world, host, "pull .")
+			.await
+			.into_result()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("changed `main.bsx` since the last sync");
 	}
 
 	/// A release then a publish, each a second time unchanged, and a dry

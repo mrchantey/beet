@@ -75,6 +75,7 @@ pub(crate) async fn run(
 							ServeBlobs {
 								prefix: default(),
 								cache: default(),
+								write: false,
 							}
 							.into_snippet_bundle()
 						],

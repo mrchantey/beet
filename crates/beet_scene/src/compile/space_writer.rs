@@ -70,10 +70,19 @@ pub(super) struct SpaceWriter {
 }
 
 impl SpaceWriter {
-	/// The writer into `space`, created first if it does not exist, since
-	/// the authority's own space must exist before its first write.
+	/// The writer into `space`, created first if it does not exist where it
+	/// is the authority's own repo, since the authority's space must exist
+	/// before its first write; a member's repo is created by its first write.
 	pub async fn open(space: Pds) -> Result<Self> {
-		space.create_space().await?;
+		if let RepoScope::Space {
+			space: space_ref,
+			author,
+		} = space.scope()
+			&& author == &space_ref.authority
+			&& author == space.did()
+		{
+			space.create_space().await?;
+		}
 		Self {
 			space,
 			written: default(),
@@ -81,18 +90,6 @@ impl SpaceWriter {
 			uploaded: default(),
 		}
 		.xok()
-	}
-
-	/// The `T` at `rkey`, `None` when there is none.
-	pub async fn existing<T: EntityCollection>(
-		&self,
-		rkey: &Rkey,
-	) -> Result<Option<T>> {
-		self.space
-			.get::<T>(rkey)
-			.await?
-			.map(|entry| entry.value)
-			.xok()
 	}
 
 	/// Upload `bytes`, which a record about to be written references.

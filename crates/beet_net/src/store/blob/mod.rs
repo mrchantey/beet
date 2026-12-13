@@ -11,10 +11,10 @@ mod blob_sync;
 // two blob stores compared object for object, read only
 mod blob_verify;
 mod in_memory_blob_store;
-// a local store forked off an upstream one: pure composition, so it rides the
-// core.
-mod store_fork;
+// a device's editable replica of an upstream store: pure composition, so it
+// rides the core.
 mod store_path;
+mod store_replica;
 // a store counting the operations made on it, for tests bounding work by calls
 #[cfg(any(test, feature = "testing"))]
 mod counting_blob_store;
@@ -27,14 +27,20 @@ pub use blob_verify::*;
 #[cfg(any(test, feature = "testing"))]
 pub use counting_blob_store::*;
 pub use in_memory_blob_store::*;
-pub use store_fork::*;
 pub use store_path::*;
+pub use store_replica::*;
 
 // the http-served store: its listing endpoint answers json.
 #[cfg(all(feature = "std", feature = "json"))]
 mod http_store;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use http_store::*;
+// several objects of a directory in one body, the store protocol's directory
+// `PUT`
+#[cfg(all(feature = "std", feature = "json"))]
+mod store_batch;
+#[cfg(all(feature = "std", feature = "json"))]
+pub use store_batch::*;
 // a local `wrangler dev`'s R2 bucket, through its json explorer api.
 #[cfg(all(feature = "std", feature = "json"))]
 mod r2_local_store;

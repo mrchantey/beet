@@ -188,6 +188,7 @@ impl PackageStoreDecl {
 		entity: Entity,
 		stack: &ResolvedStack,
 	) -> Result<Option<(CloudflareAccess, SmolStr)>> {
+		#[cfg(feature = "cloudflare_dns")]
 		if let Some(block) = world.get::<R2BucketBlock>(entity) {
 			let bucket = SmolStr::from(block.bucket_name(stack));
 			let access = world

@@ -1,8 +1,8 @@
 //! A record's lifecycle verbs as events, [`CreateRecord`], [`DeleteRecord`],
-//! [`ResetRecord`] and [`ExportRecord`]: triggered by whatever asks (a
-//! script's `target.create_record(..)`, a test, a widget) and answered by the
-//! runtime that keeps the package's records, which lists each changed
-//! collection again.
+//! [`ResetRecord`] and [`ExportRecord`], and my space's, [`ResetSpace`] and
+//! [`SyncSpace`]: triggered by whatever asks (a script's
+//! `target.create_record(..)`, a test, a widget) and answered by the runtime
+//! that keeps the package's records, which reads each changed record again.
 
 use crate::prelude::*;
 
@@ -49,4 +49,22 @@ pub struct ExportRecord {
 	pub entity: Entity,
 	/// Where the answer goes.
 	pub reply: EventReply<Result<Value>>,
+}
+
+/// Discard everything my space on this device holds for the package
+/// `entity` is under, so it reads as a visit that never wrote, or as the
+/// tables it syncs with until the next [`SyncSpace`].
+#[derive(Debug, Clone, EntityEvent)]
+pub struct ResetSpace {
+	/// Any entity under the package.
+	pub entity: Entity,
+}
+
+/// Sync my space on this device for the package `entity` is under with the
+/// tables the package designates for it, so what another device wrote
+/// reaches this one and this one's reaches the rest.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct SyncSpace {
+	/// Any entity under the package.
+	pub entity: Entity,
 }

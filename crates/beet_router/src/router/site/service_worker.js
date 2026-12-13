@@ -1,8 +1,8 @@
 // The service worker `<ServeRuntimes>` serves for a `<ServiceWorker>`, after the lines it
 // prepends: the import of the build's glue (`init`, `respond`), the launch
-// (`globalThis.beetBootstrap`), the build's wasm url (`WASM`), and the fork's
+// (`globalThis.beetBootstrap`), the build's wasm url (`WASM`), and the replica's
 // edited-state coordinates (`MARK`, `MARK_DB`, `MARK_STORE`, `MARK` null for a
-// launch reading no fork). Only navigations are answered here, every other
+// launch reading no replica). Only navigations are answered here, every other
 // request reaching the network untouched, and every decision about a page is
 // the world's: this script reads one bit and routes.
 
@@ -11,7 +11,7 @@ let booted;
 const boot = () => (booted ??= init({ module_or_path: WASM }));
 
 let edited;
-/** Whether this browser's fork holds writes of its own, read once per worker. */
+/** Whether this browser's replica holds edits of its own, read once per worker. */
 const isEdited = () =>
 	(edited ??= new Promise((done) => {
 		if (!MARK) return done(false);
@@ -48,10 +48,11 @@ const preload = async () => {
 	await ((await isEdited()) ? navigation.disable() : navigation.enable());
 };
 
-// the tab is the one writer, and says so after each write
+// the tab is the one writer, and says so after each change: `written`, or
+// `reset` once its last edit was pushed or discarded
 if (MARK) {
-	new BroadcastChannel(MARK).onmessage = () => {
-		edited = Promise.resolve(true);
+	new BroadcastChannel(MARK).onmessage = (ev) => {
+		edited = Promise.resolve(ev.data !== "reset");
 		preload();
 	};
 }

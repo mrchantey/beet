@@ -76,7 +76,7 @@ const RUNTIME: &[&str] = &[
 
 /// The key the browser's store keeps its edited state under, as the page
 /// names its package store.
-const FORK_MARK: &str = "beet:fork:http:package";
+const REPLICA_MARK: &str = "beet:replica:http:package";
 
 /// [`SHELL`] holding each page-load record in the tab until the case calls
 /// `releaseVisit()`, so it reads the page while the count is on its way.
@@ -267,10 +267,10 @@ async fn the_worker_answers_no_island() {
 		"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
 		open.onupgradeneeded = () => open.result.createObjectStore({store:?}); \
 		open.onsuccess = () => {{ const db = open.result; \
-		const put = db.transaction({store:?}, 'readwrite').objectStore({store:?}).put(1, {FORK_MARK:?}); \
-		put.onsuccess = () => {{ db.close(); new BroadcastChannel({FORK_MARK:?}).postMessage(1); done(); }}; }}; }})",
-		db = StoreFork::MARK_DB,
-		store = StoreFork::MARK_STORE,
+		const put = db.transaction({store:?}, 'readwrite').objectStore({store:?}).put(1, {REPLICA_MARK:?}); \
+		put.onsuccess = () => {{ db.close(); new BroadcastChannel({REPLICA_MARK:?}).postMessage(1); done(); }}; }}; }})",
+		db = StoreReplica::MARK_DB,
+		store = StoreReplica::MARK_STORE,
 	))
 	.await
 	.unwrap();

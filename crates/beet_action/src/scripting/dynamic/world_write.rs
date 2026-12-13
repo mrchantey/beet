@@ -95,6 +95,39 @@ impl WorldWrite {
 		Ok(())
 	}
 
+	/// Discard everything my space on this device holds for `subject`'s
+	/// package: a [`ResetSpace`] the runtime keeping the package's records
+	/// answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn reset_space(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| ResetSpace { entity });
+		Ok(())
+	}
+
+	/// Sync my space on this device for `subject`'s package: a
+	/// [`SyncSpace`] the runtime keeping the package's records answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn sync_space(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| SyncSpace { entity });
+		Ok(())
+	}
+
 	/// Ask for the stored row of the record `subject` is bound to: an
 	/// [`ExportRecord`] the runtime keeping the package's records answers
 	/// through the receiver returned, awaited with no world access held.

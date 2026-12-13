@@ -1022,6 +1022,54 @@ impl PdsProvider for XrpcPds {
 		})
 	}
 
+	fn put_members(
+		&self,
+		members: Vec<SpaceMember>,
+	) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.space_call(
+				"com.atproto.memberspace.putMembers",
+				value!({ "members": (Value::from_serde(&members)?) }),
+			)
+			.await?;
+			OK
+		})
+	}
+
+	fn remove_members(&self, members: Vec<Did>) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.space_call(
+				"com.atproto.memberspace.removeMembers",
+				value!({ "members": (Value::from_serde(&members)?) }),
+			)
+			.await?;
+			OK
+		})
+	}
+
+	fn list_members(&self) -> SendBoxedFuture<Result<Vec<SpaceMember>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			let Some(space) = this.space().map(ToString::to_string) else {
+				bevybail!("{} is scoped to the public repo", this.describe());
+			};
+			#[derive(Deserialize)]
+			struct Members {
+				members: Vec<SpaceMember>,
+			}
+			this.call("com.atproto.memberspace.listMembers", true, |url| {
+				Request::get(url).with_param("space", &space).xok()
+			})
+			.await?
+			.json::<Members>()
+			.await?
+			.members
+			.xok()
+		})
+	}
+
 	fn list_spaces(
 		&self,
 		r#type: Nsid,

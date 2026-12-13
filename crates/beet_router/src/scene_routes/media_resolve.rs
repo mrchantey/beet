@@ -333,6 +333,7 @@ mod test {
 				ServeBlobs {
 					prefix: "media".into(),
 					cache: default(),
+					write: false,
 				}
 				.into_snippet_bundle(),
 				render_action::fixed_func_route("blog/post", page),
@@ -657,6 +658,7 @@ mod test {
 						ServeBlobs {
 							prefix: "media".into(),
 							cache: default(),
+							write: false,
 						}
 						.into_snippet_bundle()
 					]

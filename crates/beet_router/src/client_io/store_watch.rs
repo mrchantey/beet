@@ -302,30 +302,31 @@ mod test {
 		world.get_entity(root).is_ok().xpect_true();
 	}
 
-	/// A browser's edits: a runtime reading a served package through a fork
-	/// of it writes an edit's patches into the fork's local half, beside the
+	/// A browser's edits: a runtime reading a served package through a replica
+	/// of it writes an edit's patches into the replica's local half, beside the
 	/// scene they resolve to and the package record, reading only the
 	/// records the edit touches from the server, never walking the package,
-	/// and a fresh fork over the same halves reads the edit back laid over
+	/// and a fresh replica over the same halves reads the edit back laid over
 	/// the published package, which the server holds as it was.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 60_000)]
-	async fn an_edit_through_a_served_fork_reads_back() {
+	async fn an_edit_through_a_served_replica_reads_back() {
 		use beet_scene::prelude::*;
 		let (origin, _) = serve_package(CARDS).await;
 		let counting =
 			CountingBlobStore::new(HttpStore::new(origin.push("package")));
 		let upstream = BlobStore::new(counting.clone());
 		let local = BlobStore::temp();
-		let fork =
-			|| BlobStore::new(StoreFork::new(local.clone(), upstream.clone()));
+		let replica = || {
+			BlobStore::new(StoreReplica::new(local.clone(), upstream.clone()))
+		};
 		let world = (AsyncPlugin, RouterPlugin).into_world();
 		let body = DocParsers::of(&world)
 			.body(&MediaBytes::new_bsx("<i>edited</i>"))
 			.unwrap();
 		let card = DocPath::from(fwd_path!("Card.bsx"));
 		let linked = entry_build::open_compiled(
-			&fork(),
+			&replica(),
 			&fwd_path!("main.bsx"),
 			BlobCache::new(BlobStore::temp()),
 		)
@@ -369,7 +370,7 @@ mod test {
 		count("/blobs/").xpect_eq(1);
 		edited.xpect_not_eq(original.clone());
 		entry_build::open_compiled(
-			&fork(),
+			&replica(),
 			&fwd_path!("main.bsx"),
 			BlobCache::new(BlobStore::temp()),
 		)

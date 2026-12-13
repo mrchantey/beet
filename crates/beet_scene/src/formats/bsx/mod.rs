@@ -89,7 +89,9 @@
 //!   record, which an event script deletes with `target.delete_record()` as
 //!   `target.create_record(collection, value)` creates one; a record that
 //!   fails to read is marked and kept, `target.reset_record()` and
-//!   `target.export_record()` its recovery (`RecordFailure`)
+//!   `target.export_record()` its recovery (`RecordFailure`), and my whole
+//!   space for the package reset or synced by `target.reset_space()` and
+//!   `target.sync_space()`
 //! - `$res:` a reflected resource, a [`ResourceFieldRef`], the whole of it
 //!   with no field
 //! - `$entity:` a reflected component, a [`ReflectFieldRef`] targeting the

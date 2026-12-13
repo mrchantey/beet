@@ -1506,6 +1506,61 @@ impl MockState {
 					.unwrap_or_default();
 				json(value!({ "repos": (Value::List(repos)) }))
 			}
+			"com.atproto.memberspace.putMembers"
+			| "com.atproto.memberspace.removeMembers"
+			| "com.atproto.memberspace.listMembers"
+				if !matches!(
+					pds.get_space().await?.map(|policy| policy.r#type()).transpose()?,
+					Some(r#type) if r#type == SpacePolicy::MEMBER
+				) =>
+			{
+				bad_request("PolicyMismatch", "the space is no memberspace")
+			}
+			"com.atproto.memberspace.removeMembers" => {
+				let Some(space) = &space else {
+					bevybail!("a member listing names its space");
+				};
+				if space.authority != did {
+					bad_request(
+						"NotAuthorized",
+						"only the authority removes members",
+					)
+				} else {
+					for member in call.body["members"].as_list()? {
+						let member_did = Did::parse(member.as_str()?)?;
+						if let Some(members) =
+							state.lock().unwrap().host.members.get_mut(space)
+						{
+							members.remove(&member_did);
+						}
+					}
+					json(value!({}))
+				}
+			}
+			"com.atproto.memberspace.listMembers" => {
+				let Some(space) = &space else {
+					bevybail!("a member listing names its space");
+				};
+				let mut members = state
+					.lock()
+					.unwrap()
+					.host
+					.members
+					.get(space)
+					.map(|members| {
+						members
+							.iter()
+							.map(|(member, (read, write))| SpaceMember {
+								did: member.clone(),
+								read: *read,
+								write: *write,
+							})
+							.collect::<Vec<_>>()
+					})
+					.unwrap_or_default();
+				members.sort();
+				json(value!({ "members": (Value::from_serde(&members)?) }))
+			}
 			"com.atproto.memberspace.putMembers" => {
 				let Some(space) = &space else {
 					bevybail!("a member listing names its space");

@@ -63,6 +63,11 @@
 //! [`ResetRecord`](beet_core::prelude::ResetRecord),
 //! [`ExportRecord`](beet_core::prelude::ExportRecord)) for the runtime keeping
 //! the package's records, checked against `Record` as the field helpers are.
+//! My space's pair takes any subject under the package:
+//! `target.reset_space()` discards everything my space on this device holds
+//! for it ([`ResetSpace`](beet_core::prelude::ResetSpace)), and
+//! `target.sync_space()` syncs it with the tables the package designates
+//! ([`SyncSpace`](beet_core::prelude::SyncSpace)).
 //!
 //! ## Vocabulary
 //!

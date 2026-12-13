@@ -82,6 +82,7 @@ impl Plugin for TemplatePlugin {
 			.register_type::<EntryDocument>()
 			.register_type::<EntrySecrets>()
 			.register_type::<PackageIgnore>()
+			.register_type::<AutomergeFiles>()
 			.register_type::<DerivedDir>()
 			.register_type::<DerivedDirs>()
 			.register_type::<Collection>()

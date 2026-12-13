@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Each format rides its own feature (`json`, `jsonl`, `toml`, `postcard`,
-//! `serde_plain`, `dag_cbor`), and a build without it answers the same
+//! `serde_plain`, `dag_cbor`, `automerge`), and a build without it answers the same
 //! "feature is required" error from every caller, so a disabled format fails
 //! identically everywhere. Why RON is none of them is written once, in
 //! `beet_scene`'s `StructuredParser` docs. [`MediaType::Yaml`] is beet's own, the subset a
@@ -86,12 +86,13 @@ impl MediaType {
 	}
 
 	/// The structured data formats this build reads, each behind its own
-	/// feature: json, postcard and toml.
+	/// feature: json, postcard, toml and Automerge.
 	pub fn structured() -> Vec<MediaType> {
 		[
 			cfg!(feature = "json").then_some(MediaType::Json),
 			cfg!(feature = "postcard").then_some(MediaType::Postcard),
 			cfg!(feature = "toml").then_some(MediaType::Toml),
+			cfg!(feature = "automerge").then_some(MediaType::Automerge),
 		]
 		.into_iter()
 		.flatten()
@@ -167,6 +168,7 @@ impl MediaType {
 	/// | `Toml`               | TOML     | `toml`          |
 	/// | `Yaml`               | YAML, frontmatter's subset | `serde` |
 	/// | `DagCbor`            | DAG-CBOR | `dag_cbor`      |
+	/// | `Automerge`          | an Automerge document's value | `automerge` |
 	/// | `Postcard` / `Bytes` | postcard | `postcard`      |
 	#[cfg(feature = "serde")]
 	pub fn serialize<T: serde::Serialize>(&self, value: &T) -> Result<Vec<u8>> {
@@ -251,6 +253,20 @@ impl MediaType {
 				let _ = options;
 				super::yaml::Yaml::write(&Value::from_serde(value)?)
 					.map(String::into_bytes)
+			}
+			// a new document holding the value, through the data model
+			MediaType::Automerge => {
+				cfg_if! {
+					if #[cfg(feature = "automerge")] {
+						let _ = options;
+						automerge_ext::create(&Value::from_serde(value)?)
+					} else {
+						let _ = (value, options);
+						bevybail!(
+							"The `automerge` feature is required for Automerge serialization"
+						)
+					}
+				}
 			}
 			MediaType::DagCbor => {
 				cfg_if! {
@@ -378,6 +394,19 @@ impl MediaType {
 			MediaType::Yaml => {
 				super::yaml::Yaml::read(core::str::from_utf8(bytes)?)?
 					.into_serde()
+			}
+			// the document's current value, through the data model
+			MediaType::Automerge => {
+				cfg_if! {
+					if #[cfg(feature = "automerge")] {
+						automerge_ext::read(bytes, None)?.into_serde()
+					} else {
+						let _ = bytes;
+						bevybail!(
+							"The `automerge` feature is required for Automerge deserialization"
+						)
+					}
+				}
 			}
 			MediaType::DagCbor => {
 				cfg_if! {

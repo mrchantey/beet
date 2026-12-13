@@ -902,6 +902,10 @@
           },
           "target": {
             "type": "string"
+          },
+          "written": {
+            "format": "datetime",
+            "type": "string"
           }
         },
         "required": [

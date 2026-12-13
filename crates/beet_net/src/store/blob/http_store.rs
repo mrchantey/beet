@@ -1,34 +1,51 @@
-//! [`HttpStore`]: a store read over http, the client half of a
-//! `<ServeBlobs>` mount.
+//! [`HttpStore`]: a store over http, the client half of a `<ServeBlobs>`
+//! mount, the store protocol's.
 
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
 
-/// A store published over http, read-only: a site's package store as its
-/// `<ServePackage/>` serves it, read by the browser process the
-/// site's page boots and by a native process pulling the site into a terminal
-/// (`beet --package=https://beetmania.beet.org/package --server=tui`).
+/// A store served over http by a `<ServeBlobs>` mount, the client half of
+/// beet's one store protocol: a site's package store as its
+/// `<ServePackage/>` serves it, read by the browser process the site's page
+/// boots and by a native process pulling the site into a terminal
+/// (`beet --package=https://beetmania.beet.org/package --server=tui`), and
+/// a device's store a host writes to.
 ///
-/// Every key is fetched at `{base}/{key}` through [`Request::send`], so an
-/// origin-relative base (`http:package`) resolves against the page's origin in a
-/// browser and the canonical loopback server natively. A miss is the mount's
-/// 404, so a consumer distinguishes an absent file from a broken store.
-/// [`list`](BlobProvider::list) asks the mount's listing endpoint
-/// ([`LIST_PARAM`](Self::LIST_PARAM)), which answers the keys under the
-/// requested prefix as a JSON array.
+/// | request | answer |
+/// | --- | --- |
+/// | `GET <path>` | the object, `ETag: "<version>"`; `404` for none |
+/// | `HEAD <path>` | the same headers, no body |
+/// | `GET <dir>?list` | the keys under `dir` as a json array, relative to it |
+/// | `PUT <path>` | `204`, `ETag`, the body stored as is |
+/// | `PUT <dir>?dir` | `204`, a [`StoreBatch`] written beneath `dir` |
+/// | `DELETE <path>` | `204`; `404` for none |
+/// | `DELETE <dir>?dir` | `204`, everything beneath `dir` removed |
 ///
-/// A write is an error: a process on a remote package store forks its edits into a
-/// [`StoreFork`] rather than writing back.
+/// A conditional write rides its headers, `If-Match: "<version>"` or
+/// `If-None-Match: *`, a failed one answering `412`, the
+/// [`BlobConflict`] a caller retries on. Every key is fetched at
+/// `{base}/{key}` through [`Request::send`], so an origin-relative base
+/// (`http:package`) resolves against the page's origin in a browser and the
+/// canonical loopback server natively. A miss is the mount's 404, so a
+/// consumer distinguishes an absent file from a broken store.
 ///
-/// Compiles wherever `json` does, so the mount's listing contract is one
-/// declaration; a read needs a transport (wasm's fetch api, or `ureq`/`reqwest`
+/// A mount serves writes only where it is declared to (`<ServeBlobs
+/// write/>`): a site's package mount refuses them with `405`, so a process
+/// on a remote package store keeps its edits in a [`StoreReplica`] rather than
+/// writing back.
+///
+/// Compiles wherever `json` does, so the protocol is one declaration; a
+/// request needs a transport (wasm's fetch api, or `ureq`/`reqwest`
 /// natively) and errors naming that without one.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[component(on_insert = BlobStore::on_insert::<Self>)]
 pub struct HttpStore {
-	/// The url the store is mounted at, absolute or origin-relative.
+	/// The url the store is mounted at, absolute (`https://beet.org/package`)
+	/// or origin-relative, a rooted path (`/sync`). As a url `http:sync`
+	/// names the host `sync`; only the [`StoreUri`] `http:sync` is
+	/// origin-relative.
 	base: Url,
 	/// Optional subdirectory prefix for all keys.
 	#[reflect(default)]
@@ -39,7 +56,8 @@ impl HttpStore {
 	/// The query flag that turns a mount request into a listing of the keys
 	/// under its path, `GET /package/docs?list` answering `["a.md", "b/c.md"]`
 	/// relative to `docs`: the `list` param `ServeBlobs` declares, which a
-	/// strict mount refuses under any other name.
+	/// strict mount refuses under any other name. A directory write's flag
+	/// is [`StoreBatch::DIR_PARAM`].
 	pub const LIST_PARAM: &'static str = "list";
 
 	/// A store mounted at `base`.
@@ -86,15 +104,6 @@ impl HttpStore {
 		};
 		push_segments(root, path)
 	}
-
-	/// A read-only store: every write is this error.
-	fn read_only(&self) -> BevyError {
-		bevyhow!(
-			"`http:{}` is served over http and read-only: fork it into a local \
-			 store (`--store-fork`) to write",
-			self.base
-		)
-	}
 }
 
 /// `url` extended by every segment of `path`, so a key with a `/` lands as
@@ -105,9 +114,54 @@ fn push_segments(url: Url, path: &FwdPath) -> Url {
 		.fold(url, |url, segment| url.push(segment))
 }
 
+/// Send `request`, a non-2xx status becoming its [`HttpError`].
+async fn send(request: Request) -> Result<Response> {
+	request.send().await?.into_result().await?.xok()
+}
+
 /// Fetch `url`, a non-2xx status becoming its [`HttpError`].
-async fn fetch(url: Url) -> Result<Response> {
-	Request::get(url).send().await?.into_result().await?.xok()
+async fn fetch(url: Url) -> Result<Response> { send(Request::get(url)).await }
+
+/// The quoted etag of a version, the token a mount answers and a
+/// conditional write names.
+pub(crate) fn etag(version: &BlobVersion) -> String {
+	format!("\"{}\"", version.as_str())
+}
+
+/// The version an `ETag` header names, its quotes and any weak prefix
+/// dropped.
+pub(crate) fn parse_etag(header: &str) -> BlobVersion {
+	BlobVersion::new(header.trim().trim_start_matches("W/").trim_matches('"'))
+}
+
+/// `request` carrying `condition` as its headers.
+fn with_condition(request: Request, condition: &BlobCondition) -> Request {
+	match condition {
+		BlobCondition::Any => request,
+		BlobCondition::Absent => request.with_header_raw("if-none-match", "*"),
+		BlobCondition::Matches(version) => {
+			request.with_header_raw("if-match", &etag(version))
+		}
+	}
+}
+
+/// The answer to a conditional write: a `412` is the [`BlobConflict`] at
+/// `path`, any other failure its [`HttpError`].
+async fn conditional(request: Request, path: &FwdPath) -> Result<Response> {
+	let response = request.send().await?;
+	match response.status() {
+		StatusCode::PRECONDITION_FAILED => Err(BlobConflict::error(path)),
+		_ => response.into_result().await?.xok(),
+	}
+}
+
+/// The version a write's answer names, else the digest of what was sent.
+fn answered_version(response: &Response, body: &[u8]) -> BlobVersion {
+	response
+		.headers()
+		.first_raw("etag")
+		.map(parse_etag)
+		.unwrap_or_else(|| BlobVersion::of(body))
 }
 
 impl StoreBackend for HttpStore {
@@ -124,14 +178,22 @@ impl StoreBackend for HttpStore {
 		Box::pin(async move { list.await.is_ok().xok() })
 	}
 
+	/// A mount's store is the server's: there is nothing to create, only a
+	/// mount to find, so creating one that does not answer is an error.
 	fn store_create(&self) -> SendBoxedFuture<Result> {
-		let err = self.read_only();
-		Box::pin(async move { Err(err) })
+		let exists = self.store_exists();
+		let describe = self.describe();
+		Box::pin(async move {
+			match exists.await? {
+				true => Ok(()),
+				false => bevybail!("`{describe}` is no mount that answers"),
+			}
+		})
 	}
 
+	/// Everything beneath this store's subdir, the mount itself staying.
 	fn store_remove(&self) -> SendBoxedFuture<Result> {
-		let err = self.read_only();
-		Box::pin(async move { Err(err) })
+		self.remove_dir(&FwdPath::default())
 	}
 }
 
@@ -159,9 +221,43 @@ impl BlobProvider for HttpStore {
 
 	fn subdir(&self) -> FwdPath { self.subdir.clone().unwrap_or_default() }
 
-	fn insert(&self, _path: &FwdPath, _body: Bytes) -> SendBoxedFuture<Result> {
-		let err = self.read_only();
-		Box::pin(async move { Err(err) })
+	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
+		let request = Request::put(self.url(path))
+			.with_body(body)
+			.with_content_type(MediaType::from_path(path.as_str()));
+		Box::pin(async move {
+			send(request).await?;
+			Ok(())
+		})
+	}
+
+	/// One directory `PUT` of a postcard [`StoreBatch`], the mount writing
+	/// every object.
+	fn insert_many(
+		&self,
+		entries: Vec<(FwdPath, Bytes)>,
+	) -> SendBoxedFuture<Result> {
+		let url = self
+			.url(&FwdPath::default())
+			.with_flag(StoreBatch::DIR_PARAM);
+		Box::pin(async move {
+			let body = StoreBatch::new(entries).encode(MediaType::Postcard)?;
+			send(
+				Request::put(url)
+					.with_header_raw("content-type", &body.content_type)
+					.with_body(body.body),
+			)
+			.await?;
+			Ok(())
+		})
+	}
+
+	fn remove_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		let url = self.url(path).with_flag(StoreBatch::DIR_PARAM);
+		Box::pin(async move {
+			send(Request::delete(url)).await?;
+			Ok(())
+		})
 	}
 
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
@@ -188,9 +284,100 @@ impl BlobProvider for HttpStore {
 		})
 	}
 
-	fn remove(&self, _path: &FwdPath) -> SendBoxedFuture<Result> {
-		let err = self.read_only();
-		Box::pin(async move { Err(err) })
+	fn remove(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		let url = self.url(path);
+		Box::pin(async move {
+			send(Request::delete(url)).await?;
+			Ok(())
+		})
+	}
+
+	fn conditional_writes(&self) -> bool { true }
+
+	fn get_versioned(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<(Bytes, BlobVersion)>>> {
+		let url = self.url(path);
+		Box::pin(async move {
+			let response = Request::get(url).send().await?;
+			if response.status() == StatusCode::NOT_FOUND {
+				return Ok(None);
+			}
+			let response = response.into_result().await?;
+			let version = response.headers().first_raw("etag").map(parse_etag);
+			let bytes = response.bytes().await?;
+			let version = version.unwrap_or_else(|| BlobVersion::of(&bytes));
+			Some((bytes, version)).xok()
+		})
+	}
+
+	/// A `HEAD`, its `ETag` the version: absence is a `404` asked without a
+	/// body, and only a mount keeping no versions sends the bytes after.
+	fn version(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobVersion>>> {
+		let url = self.url(path);
+		Box::pin(async move {
+			let response = Request::head(url.clone()).send().await?;
+			if response.status() == StatusCode::NOT_FOUND {
+				return Ok(None);
+			}
+			let response = response.into_result().await?;
+			match response.headers().first_raw("etag").map(parse_etag) {
+				Some(version) => Some(version).xok(),
+				None => {
+					Some(BlobVersion::of(&fetch(url).await?.bytes().await?))
+						.xok()
+				}
+			}
+		})
+	}
+
+	fn insert_if(
+		&self,
+		path: &FwdPath,
+		body: Bytes,
+		condition: BlobCondition,
+	) -> SendBoxedFuture<Result<BlobVersion>> {
+		let request = with_condition(
+			Request::put(self.url(path))
+				.with_body(body.clone())
+				.with_content_type(MediaType::from_path(path.as_str())),
+			&condition,
+		);
+		let path = path.clone();
+		Box::pin(async move {
+			let response = conditional(request, &path).await?;
+			answered_version(&response, &body).xok()
+		})
+	}
+
+	fn remove_if(
+		&self,
+		path: &FwdPath,
+		condition: BlobCondition,
+	) -> SendBoxedFuture<Result> {
+		let request =
+			with_condition(Request::delete(self.url(path)), &condition);
+		let path = path.clone();
+		Box::pin(async move {
+			let response = request.send().await?;
+			match response.status() {
+				StatusCode::PRECONDITION_FAILED => {
+					Err(BlobConflict::error(&path))
+				}
+				// removing a missing object under no condition succeeds
+				StatusCode::NOT_FOUND if condition == BlobCondition::Any => {
+					Ok(())
+				}
+				_ => {
+					response.into_result().await?;
+					Ok(())
+				}
+			}
+		})
 	}
 
 	/// The url a key is served at, absolute only: an origin-relative mount
@@ -233,16 +420,15 @@ mod test {
 			.url(&fwd_path!("main.bsx"))
 			.to_string()
 			.xpect_eq("/main.bsx");
-	}
-
-	/// The store is read-only: a write names the store fork as the way to write.
-	#[beet_core::test]
-	async fn writes_are_refused() {
-		HttpStore::new("https://beetmania.beet.org/package")
-			.insert(&fwd_path!("a.txt"), bytes::Bytes::from_static(b"hi"))
-			.await
-			.unwrap_err()
+		// a declared base is a url: origin-relative as a rooted path, while
+		// `http:sync` names the host `sync`, a fetch no origin answers
+		HttpStore::new(Url::parse("/sync").unwrap())
+			.url(&fwd_path!("@root.json"))
 			.to_string()
-			.xpect_contains("read-only");
+			.xpect_eq("/sync/@root.json");
+		Url::parse("http:sync")
+			.unwrap()
+			.authority()
+			.xpect_eq(Some("sync"));
 	}
 }

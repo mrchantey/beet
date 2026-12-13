@@ -119,6 +119,17 @@ impl Pds {
 	/// The account's public repo.
 	pub fn public(&self) -> Result<Self> { self.scoped(RepoScope::Public) }
 
+	/// `author`'s repo within the space this handle is scoped within: another
+	/// member's branches of the same package.
+	///
+	/// ## Errors
+	/// Errors when this handle is scoped to the public repo, or the provider
+	/// cannot reach that repo.
+	pub fn member(&self, author: Did) -> Result<Self> {
+		let space = self.space_of("reach a member's repo")?.clone();
+		self.scoped(RepoScope::space(space, author))
+	}
+
 	/// The account's own repo within the space of its package `name`, the
 	/// account the space's authority.
 	pub fn package_space(&self, name: &str) -> Result<Self> {
@@ -152,6 +163,30 @@ impl Pds {
 		self.provider
 			.get_record(collection.clone(), rkey.clone())
 			.await
+	}
+
+	/// The package this repo's [`HomeRecord`] names, `None` where it holds
+	/// none: what `@handle` alone means.
+	///
+	/// ## Errors
+	/// Errors when the repo does not read, or its home record is no
+	/// [`Home`].
+	pub async fn home_package(&self) -> Result<Option<PackageName>> {
+		let Some(record) = self
+			.get_record(
+				&HomeRecord::COLLECTION,
+				&Rkey::parse(HomeRecord::RKEY)?,
+			)
+			.await?
+		else {
+			return Ok(None);
+		};
+		HomeRecord::accept(EntityBodyRecord::try_from(record.value)?)?
+			.body()
+			.get::<Home>()?
+			.package
+			.xsome()
+			.xok()
 	}
 
 	/// Create or replace `record` at its rkey, answering the version
@@ -373,6 +408,31 @@ impl Pds {
 	pub async fn list_refs(&self) -> Result<Vec<StrongRef>> {
 		self.space_of("list a space repo's records")?;
 		self.provider.list_refs().await
+	}
+
+	/// List `members` in the memberspace this handle is scoped within, each
+	/// replacing an earlier listing of the same account. Only its authority
+	/// lists members, and a space of another policy refuses
+	/// (`PolicyMismatch`): migrate it first ([`update_space`](Self::update_space)
+	/// with [`SpacePolicy::member`]).
+	pub async fn put_members(&self, members: Vec<SpaceMember>) -> Result {
+		self.space_of("list its members")?;
+		self.provider.put_members(members).await
+	}
+
+	/// Remove `members` from the memberspace this handle is scoped within,
+	/// so their writes there are refused after. Their repos stay where they
+	/// are, a removal deciding only who the space takes writes from.
+	pub async fn remove_members(&self, members: Vec<Did>) -> Result {
+		self.space_of("remove its members")?;
+		self.provider.remove_members(members).await
+	}
+
+	/// The members the memberspace this handle is scoped within lists, by
+	/// did, its authority not among them.
+	pub async fn list_members(&self) -> Result<Vec<SpaceMember>> {
+		self.space_of("list its members")?;
+		self.provider.list_members().await
 	}
 
 	/// The writer set of the space this handle is scoped within, as its
@@ -598,6 +658,32 @@ pub trait PdsProvider: 'static + Send + Sync {
 
 	/// See [`Pds::list_writers`], called on a space scope alone.
 	fn list_writers(&self) -> SendBoxedFuture<Result<Vec<WriterState>>>;
+
+	/// See [`Pds::put_members`], called on a space scope alone; a provider
+	/// keeping no member list refuses, the default.
+	fn put_members(
+		&self,
+		members: Vec<SpaceMember>,
+	) -> SendBoxedFuture<Result> {
+		let describe = self.describe();
+		let _ = members;
+		Box::pin(async move { bevybail!("{describe} keeps no member list") })
+	}
+
+	/// See [`Pds::remove_members`], called on a space scope alone; a provider
+	/// keeping no member list refuses, the default.
+	fn remove_members(&self, members: Vec<Did>) -> SendBoxedFuture<Result> {
+		let describe = self.describe();
+		let _ = members;
+		Box::pin(async move { bevybail!("{describe} keeps no member list") })
+	}
+
+	/// See [`Pds::list_members`], called on a space scope alone; a provider
+	/// keeping no member list refuses, the default.
+	fn list_members(&self) -> SendBoxedFuture<Result<Vec<SpaceMember>>> {
+		let describe = self.describe();
+		Box::pin(async move { bevybail!("{describe} keeps no member list") })
+	}
 
 	/// See [`Pds::register_sync`], called on a space scope alone; a
 	/// provider that notifies nobody refuses, the default.

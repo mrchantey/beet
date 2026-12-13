@@ -66,6 +66,9 @@ pub struct Records {
 	home: Option<TableStore>,
 	/// The package my space follows, written with its first record.
 	upstream: Option<UpstreamRecord>,
+	/// The tables my space syncs with ([`SyncTableStore`]), or why there
+	/// are none.
+	sync: Result<TableStore, SmolStr>,
 	/// Each named collection's owner and seed, as its declaration says.
 	collections: HashMap<Nsid, Declared>,
 }
@@ -199,6 +202,11 @@ enum LayerStore {
 }
 
 impl Records {
+	/// Why my space syncs with nothing, where its package designates no
+	/// [`SyncTableStore`].
+	const NO_SYNC: &'static str = "my space syncs with nothing: nothing \
+	                               designates a `SyncTableStore`";
+
 	/// The records `subject` reads and writes, `None` where nothing
 	/// designates a table store for any of its layers.
 	pub async fn of(subject: &AsyncEntity) -> Result<Option<Self>> {
@@ -215,8 +223,15 @@ impl Records {
 			session: None,
 			home: None,
 			upstream: None,
+			sync: Err(Self::NO_SYNC.into()),
 			collections: default(),
 		}
+	}
+
+	/// These records with my space syncing with `store`.
+	pub fn with_sync(mut self, store: TableStore) -> Self {
+		self.sync = Ok(store);
+		self
 	}
 
 	/// These records with the package's kept in `store`.
@@ -1111,30 +1126,18 @@ impl Records {
 	}
 
 	/// Discard everything my space on this device holds for the package,
-	/// its patches, its records of every collection mine, its seeds' marks
-	/// and the upstream it follows, so it reads as a visit that never
-	/// wrote: the package's records, my home and the session are left
-	/// alone.
+	/// its patches, its records of every collection mine, its seeds' marks,
+	/// the upstream it follows and what it last synced, so it reads as a
+	/// visit that never wrote, or as the tables it syncs with until the
+	/// next [`sync`](Self::sync): the package's records, my home, the
+	/// session and the synced tables are left alone.
 	///
 	/// ## Errors
 	/// Errors when no store keeps my space, or one cannot be listed.
 	pub async fn reset(&self) -> Result {
-		let Some(store) = self.user_store() else {
-			bevybail!(
-				"no store keeps my space: nothing designates a `UserTableStore`"
-			);
-		};
-		let mut tables = vec![
-			PatchRecord::COLLECTION,
-			UpstreamRecord::COLLECTION,
-			SeededMark::COLLECTION,
-		];
-		tables.extend(
-			self.collections
-				.iter()
-				.filter(|(_, declared)| declared.owner == Owner::User)
-				.map(|(collection, _)| collection.clone()),
-		);
+		let store = self.space_store()?;
+		let mut tables = self.space_tables();
+		tables.push(LayerSync::BASE.into());
 		let mut writes = Vec::new();
 		for table in tables {
 			let mut scan = Scan::default();
@@ -1142,7 +1145,7 @@ impl Records {
 				let page = store.scan(table.as_str(), scan.clone()).await?;
 				for row in page.rows {
 					writes.push(TableWrite::Remove {
-						table: table.as_str().into(),
+						table: table.clone().into(),
 						key: row.into_parts().0,
 						precondition: Precondition::Any,
 					});
@@ -1154,6 +1157,49 @@ impl Records {
 			}
 		}
 		store.apply(writes).await
+	}
+
+	/// Sync my space on this device with the tables its package designates
+	/// [`SyncTableStore`], three ways ([`LayerSync`]): its patches, its
+	/// records of every collection mine, its seeds' marks and the upstream
+	/// it follows.
+	///
+	/// ## Errors
+	/// Errors when no store keeps my space or nothing designates the tables
+	/// it syncs with, and as the sync does.
+	pub async fn sync(&self) -> Result<LayerSyncReport> {
+		let upstream = self.sync.as_ref().map_err(|err| bevyhow!("{err}"))?;
+		LayerSync::new(self.space_store()?.clone(), upstream.clone())
+			.sync(&self.space_tables())
+			.await
+	}
+
+	/// My space's tables, refused where nothing keeps them.
+	fn space_store(&self) -> Result<&TableStore> {
+		self.user_store().ok_or_else(|| {
+			bevyhow!(
+				"no store keeps my space: nothing designates a `UserTableStore`"
+			)
+		})
+	}
+
+	/// Every table my space keeps: its patches, the upstream it follows,
+	/// its seeds' marks and each collection mine.
+	fn space_tables(&self) -> Vec<SmolStr> {
+		[
+			PatchRecord::COLLECTION,
+			UpstreamRecord::COLLECTION,
+			SeededMark::COLLECTION,
+		]
+		.into_iter()
+		.chain(
+			self.collections
+				.iter()
+				.filter(|(_, declared)| declared.owner == Owner::User)
+				.map(|(collection, _)| collection.clone()),
+		)
+		.map(|collection| SmolStr::from(collection.as_str()))
+		.collect()
 	}
 
 	/// The layer `write` lands in: a record's by whose it is, a patch the
@@ -1327,9 +1373,8 @@ impl Records {
 			LayerWrite::Put(id, value) => {
 				let (table, key) = Self::table_key(&id);
 				let body = match id.target() {
-					Some(target) => Value::from_serde(&PatchRecord::new(
-						target,
-						PatchOp::Set(value),
+					Some(target) => Value::from_serde(&Self::stamped(
+						PatchRecord::new(target, PatchOp::Set(value)),
 					))?,
 					None => value,
 				};
@@ -1338,13 +1383,23 @@ impl Records {
 			LayerWrite::Patch(patch) => put(
 				PatchRecord::COLLECTION,
 				patch.rkey(),
-				Value::from_serde(&patch)?,
+				Value::from_serde(&Self::stamped(patch))?,
 			),
 			LayerWrite::Unpatch(target) => remove(
 				PatchRecord::COLLECTION,
 				PatchRecord::rkey_of(&target, &None),
 			)
 			.xok(),
+		}
+	}
+
+	/// `patch` written now where it names no time of its own, so a sync
+	/// merging two devices' versions knows the later; a target with no
+	/// clock yet writes none.
+	fn stamped(patch: PatchRecord) -> PatchRecord {
+		match (patch.written(), Timestamp::try_now()) {
+			(None, Ok(now)) => patch.with_written(now),
+			_ => patch,
 		}
 	}
 
@@ -1440,6 +1495,7 @@ pub struct RecordsQuery<'w, 's> {
 	session: NearestTablesQuery<'w, 's, SessionTableStore>,
 	home: NearestTablesQuery<'w, 's, HomeTableStore>,
 	upstream: AncestorQuery<'w, 's, &'static UpstreamRecord>,
+	sync: SyncTableStoreQuery<'w, 's>,
 }
 
 impl RecordsQuery<'_, '_> {
@@ -1478,6 +1534,11 @@ impl RecordsQuery<'_, '_> {
 			session,
 			home,
 			upstream: self.upstream.get(subject).ok().cloned(),
+			sync: match self.sync.designated(subject) {
+				Some(Ok(store)) => Ok(store),
+				Some(Err(err)) => Err(err.to_string().into()),
+				None => Err(Records::NO_SYNC.into()),
+			},
 			collections: default(),
 		}
 		.xsome()
@@ -2312,6 +2373,53 @@ mod test {
 		records.put_patch(hue.clone()).await.unwrap();
 		records.remove_patch(hue.target()).await.unwrap();
 		records.patches().await.unwrap().xpect_empty();
+	}
+
+	/// My space on two devices syncing with one upstream: each one's todo
+	/// and the seed's mark reach the other, and a reset of one device reads
+	/// upstream's again by the next sync, writing nothing upstream.
+	#[beet_core::test]
+	async fn syncs_my_space_between_devices() {
+		let upstream = tables();
+		let device = |store: &TableStore| {
+			seeded(store, "plant").with_sync(upstream.clone())
+		};
+		let (first, second) = (tables(), tables());
+		let (first, second) = (device(&first), device(&second));
+		first
+			.put(&todo("3lf2a7kq3xc2b"), value!({ "title": "water" }))
+			.await
+			.unwrap();
+		first.sync().await.unwrap().pushed.len().xpect_eq(3);
+		second.sync().await.unwrap().pulled.len().xpect_eq(3);
+		let titles = async |records: &Records| {
+			records
+				.list(&todos())
+				.await
+				.unwrap()
+				.into_iter()
+				.map(|(_, todo)| {
+					todo.unwrap()["title"].as_str().unwrap().to_string()
+				})
+				.collect::<Vec<_>>()
+		};
+		titles(&second).await.xpect_eq(vec!["plant", "water"]);
+
+		second.reset().await.unwrap();
+		titles(&second).await.xpect_eq(vec!["plant"]);
+		second.sync().await.unwrap().pushed.xpect_empty();
+		titles(&second).await.xpect_eq(vec!["plant", "water"]);
+	}
+
+	/// A space syncing with nothing is refused by name.
+	#[beet_core::test]
+	async fn refuses_a_sync_with_nothing() {
+		records()
+			.sync()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`SyncTableStore`");
 	}
 
 	/// A row that reads as no patch is listed as unreadable, the rest of

@@ -199,6 +199,24 @@ mod test {
 			.xpect_eq(holding(value));
 	}
 
+	/// An Automerge document is a value or, naming the def, a body, like
+	/// any other structured format.
+	#[cfg(feature = "automerge")]
+	#[beet_core::test]
+	fn automerge_reads_both_ways() {
+		let parsers = DocParsers::of(&world());
+		let value = value!({ "hue": 120u64, "contrast": "high" });
+		parsers
+			.body(&MediaBytes::serialize(MediaType::Automerge, &value).unwrap())
+			.unwrap()
+			.xpect_eq(holding(value));
+		let body = holding(Value::Str("hi".into()));
+		parsers
+			.body(&body.to_bytes(MediaType::Automerge).unwrap())
+			.unwrap()
+			.xpect_eq(body);
+	}
+
 	#[beet_core::test]
 	fn javascript_is_one_script() {
 		DocParsers::of(&world())

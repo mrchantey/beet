@@ -63,6 +63,34 @@ impl SpacePolicy {
 	pub fn value(&self) -> &AtprotoValue { &self.0 }
 }
 
+/// One member of a memberspace as its host lists it: whether they read the
+/// space and whether they write their own repo within it
+/// ([`Pds::put_members`]). A member is never more than this: the authority
+/// alone lists members, and a package's branches by member are their repos
+/// within its space.
+#[derive(
+	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+pub struct SpaceMember {
+	/// The member.
+	pub did: Did,
+	/// Whether they read every repo in the space.
+	pub read: bool,
+	/// Whether they write their own repo in the space.
+	pub write: bool,
+}
+
+impl SpaceMember {
+	/// `did`, reading and writing: a collaborator on a package.
+	pub fn writer(did: Did) -> Self {
+		Self {
+			did,
+			read: true,
+			write: true,
+		}
+	}
+}
+
 /// One write of a batch a repo applies in one step, all or none
 /// ([`Pds::apply_writes`]).
 #[derive(Debug, Clone, PartialEq)]
@@ -283,6 +311,7 @@ pub(crate) mod suite {
 		public.get_blob(&blob.cid).await.unwrap().xpect_none();
 
 		commits(&space).await;
+		members(&space).await;
 
 		// emptied, then deleted, refusing every write after
 		space.clear_records().await.unwrap();
@@ -308,6 +337,36 @@ pub(crate) mod suite {
 			.xpect_empty();
 		public.clear_records().await.unwrap_err();
 		public.create_space().await.unwrap_err();
+	}
+
+	/// A personalspace lists no members; migrated to a memberspace, its
+	/// authority lists, reads back and removes them.
+	async fn members(space: &Pds) {
+		if space.is_dry_run() {
+			return;
+		}
+		let member = SpaceMember::writer(
+			Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap(),
+		);
+		space
+			.put_members(vec![member.clone()])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("PolicyMismatch");
+		space
+			.update_space(SpacePolicy::member(false))
+			.await
+			.unwrap();
+		space.put_members(vec![member.clone()]).await.unwrap();
+		space
+			.list_members()
+			.await
+			.unwrap()
+			.xpect_eq(vec![member.clone()]);
+		space.remove_members(vec![member.did]).await.unwrap();
+		space.list_members().await.unwrap().xpect_empty();
+		space.update_space(SpacePolicy::personal()).await.unwrap();
 	}
 
 	/// The commit digests every record, the log folds to it from empty and

@@ -6,9 +6,11 @@
 //!   [`ResetScene`] event and [`BeetSceneRoot::load`], which swaps the active
 //!   scene.
 //! - [`scene_server`]: an HTTP API (no_std-friendly) whose real routes arrive as
-//!   a POSTed scene; runs equally on a host or on bare-metal firmware.
+//!   a scene written to its scene mount, one object of beet's store protocol;
+//!   runs equally on a host or on bare-metal firmware.
 //! - [`scene_commands`]: the host push commands (load/clear/reset/dump/run), each
-//!   driving a remote scene-server device over HTTP.
+//!   driving a remote scene-server device over HTTP, `load`, `dump` and `clear`
+//!   through an `HttpStore` on its scene mount.
 //!
 //! The core and server need `scene`; the host push commands are std-only
 //! (an http client). The binary forces none of this on; a device or push host
@@ -47,8 +49,8 @@ pub use scene_commands::*;
 use beet_core::prelude::*;
 
 /// Registers the scene-management types a scene (or a `main.bsx`) can name:
-/// the [`BeetSceneRoot`] marker, the [`SceneServer`] meta-routes and the
-/// [`SpawnAction`] a pushed scene wires, [`ResetOnDisconnect`] with
+/// the [`BeetSceneRoot`] marker, the [`SceneServer`] meta-routes with their
+/// [`SceneStore`] and the [`SpawnAction`] a pushed scene wires, [`ResetOnDisconnect`] with
 /// `sockets`, and on a native std host the push commands
 /// ([`SceneCommandsPlugin`]).
 ///
@@ -61,6 +63,7 @@ impl Plugin for SceneManagementPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<BeetSceneRoot>()
 			.register_type::<SpawnAction>()
+			.register_type::<SceneStore>()
 			.install_types::<SceneServer>();
 		#[cfg(feature = "sockets")]
 		app.register_type::<ResetOnDisconnect>();

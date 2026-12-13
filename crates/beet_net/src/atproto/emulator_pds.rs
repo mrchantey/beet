@@ -20,6 +20,7 @@ use bytes::Bytes;
 /// records/<collection>/<rkey>.cbor           a record body in its storage format
 /// blobs/<cid>                                a blob's bytes
 /// space/<authority>/<type>/<key>/policy.cbor a space the account created
+/// space/<authority>/<type>/<key>/members.cbor its members, a memberspace's
 /// space/<authority>/<type>/<key>/<author>/   a member's repo in a space,
 ///                                            laid out as the public one,
 ///                                            and beside its records:
@@ -47,6 +48,10 @@ use bytes::Bytes;
 ///   uploaded;
 /// - the authority's own space exists before it writes there
 ///   ([`Pds::create_space`]), and once deleted refuses every write;
+/// - a space the account created takes another author's writes only from a
+///   writing member of its memberspace ([`Pds::put_members`]), every
+///   member's repo beneath it, so one root is the space's host and two
+///   members' branches of one package never meet in a repo;
 /// - a blob is retained exactly while a current record references it: a write
 ///   or delete that drops a record's last reference to a blob deletes the
 ///   blob, and [`sweep`](Self::sweep) collects uploads no record ever took up,
@@ -96,6 +101,9 @@ impl EmulatorPds {
 	const SPACES: FwdPath = fwd_path!("space");
 	/// The file stem a created space's policy is stored in, beside its repos.
 	const POLICY: &'static str = "policy";
+	/// The file stem a memberspace's member list is stored in, beside its
+	/// policy.
+	const MEMBERS: &'static str = "members";
 	/// The directory naming the account itself, as authority or author.
 	const SELF_DIR: PathSegment = path_segment!("self");
 	/// The file stem a space repo's commit state is stored in.
@@ -185,6 +193,15 @@ impl EmulatorPds {
 		))
 	}
 
+	/// Where `space`'s member list is stored.
+	fn members_path(&self, space: &SpaceRef) -> Result<FwdPath> {
+		self.space_dir(space).try_join(format!(
+			"{}{}",
+			Self::MEMBERS,
+			self.suffix()
+		))
+	}
+
 	/// The space this scope is within, else the error that `act` needs one.
 	fn scoped_space(&self, act: &str) -> Result<&SpaceRef> {
 		self.scope.space_ref().ok_or_else(|| {
@@ -209,7 +226,61 @@ impl EmulatorPds {
 				 cannot write there: create it first (`Pds::create_space`)"
 			);
 		}
+		// a space this root hosts takes another author's writes from a
+		// writing member alone
+		if author != &space.authority
+			&& let Some(policy) = self.space_policy().await?
+		{
+			let writes = policy.r#type()? == SpacePolicy::MEMBER
+				&& self
+					.members()
+					.await?
+					.iter()
+					.any(|member| &member.did == author && member.write);
+			if !writes {
+				bevybail!(
+					"NotAuthorized: `{author}` is no writing member of \
+					 `{space}`, so the space takes no write of theirs: its \
+					 authority lists members (`Pds::put_members`)"
+				);
+			}
+		}
 		OK
+	}
+
+	/// The member list of this scope's space, empty where none is kept.
+	async fn members(&self) -> Result<Vec<SpaceMember>> {
+		let space = self.scoped_space("list members")?;
+		self.read_root(&self.members_path(space)?)
+			.await?
+			.map(|value| value.into_serde::<MemberList>())
+			.transpose()?
+			.map(|list| list.members)
+			.unwrap_or_default()
+			.xok()
+	}
+
+	/// Write `members` as this scope's member list, refused for a space this
+	/// root does not hold under a memberspace policy.
+	async fn set_members(&self, members: Vec<SpaceMember>) -> Result {
+		let space = self.scoped_space("list members")?;
+		match self.space_policy().await? {
+			Some(policy) if policy.r#type()? == SpacePolicy::MEMBER => {}
+			Some(_) => bevybail!(
+				"PolicyMismatch: `{space}` is no memberspace, so it lists no \
+				 members: migrate it first (`SpacePolicy::member`)"
+			),
+			None => bevybail!("SpaceNotFound: `{space}` does not exist"),
+		}
+		let mut members = members;
+		members.sort();
+		let value = AtprotoValue::from_serde(&MemberList { members })?;
+		self.root
+			.insert(
+				&self.members_path(space)?,
+				self.storage_format.serialize(&value)?,
+			)
+			.await
 	}
 
 	/// A repo in a fresh in-memory store, answering for [`Self::TEST_DID`].
@@ -1143,6 +1214,35 @@ impl PdsProvider for EmulatorPds {
 		Box::pin(async move { this.remove_space().await })
 	}
 
+	fn put_members(
+		&self,
+		members: Vec<SpaceMember>,
+	) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			let mut listed = this.members().await?;
+			listed.retain(|member| {
+				!members.iter().any(|put| put.did == member.did)
+			});
+			listed.extend(members);
+			this.set_members(listed).await
+		})
+	}
+
+	fn remove_members(&self, members: Vec<Did>) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			let mut listed = this.members().await?;
+			listed.retain(|member| !members.contains(&member.did));
+			this.set_members(listed).await
+		})
+	}
+
+	fn list_members(&self) -> SendBoxedFuture<Result<Vec<SpaceMember>>> {
+		let this = self.clone();
+		Box::pin(async move { this.members().await })
+	}
+
 	fn list_spaces(
 		&self,
 		r#type: Nsid,
@@ -1192,6 +1292,14 @@ impl PdsProvider for EmulatorPds {
 		let this = self.clone();
 		Box::pin(async move { this.writers().await })
 	}
+}
+
+
+/// A memberspace's member list as the emulator stores it, an object since a
+/// record body is one.
+#[derive(Serialize, Deserialize)]
+struct MemberList {
+	members: Vec<SpaceMember>,
 }
 
 #[cfg(test)]

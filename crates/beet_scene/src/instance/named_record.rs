@@ -322,7 +322,7 @@ impl CollectionRows {
 	}
 
 	/// List the collection `entity` holds again, reconciling its rows.
-	fn list(world: &mut World, entity: Entity) {
+	pub(super) fn list(world: &mut World, entity: Entity) {
 		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
 			return;
 		};

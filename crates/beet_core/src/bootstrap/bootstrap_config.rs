@@ -33,7 +33,7 @@ use heck::ToShoutySnakeCase;
 /// One rule, derived from the reflected fields with no per-field exceptions:
 /// **a knob's flag is its kebab-case field name and its environment variable is
 /// `BEET_` plus its screaming snake field name, and argv wins**, so `--package` /
-/// `BEET_PACKAGE`, `--store-fork` / `BEET_STORE_FORK`. An unqualified `port` is
+/// `BEET_PACKAGE`, `--replica` / `BEET_REPLICA`. An unqualified `port` is
 /// the http port, everywhere: the field, the flag and the variable. A list knob
 /// is comma separated on either transport. Both channels exist because both are
 /// natural affordances: a human types argv, a platform writes env into a unit
@@ -90,12 +90,13 @@ pub struct BootstrapConfig {
 	/// any other: a deployed process runs exactly the release its deploy
 	/// published.
 	pub package_cid: Option<Cid>,
-	/// The local store the package store is forked into: reads fall through to
-	/// the package store, writes land here, so a process on a remote one forks
-	/// rather than writes back. Absent, a browser whose package store is remote
-	/// forks into IndexedDB; every other launch reads its own directly.
-	// the browser default is `entry_build::default_store_fork`
-	pub store_fork: Option<StoreUri>,
+	/// The local store the package store is replicated into: reads fall
+	/// through to the package store, edits land here until pushed, so a
+	/// process on a remote one keeps its edits rather than writing back.
+	/// Absent, a browser whose package store is remote replicates it into
+	/// IndexedDB; every other launch reads its own directly.
+	// the browser default is `entry_build::default_replica`
+	pub replica: Option<StoreUri>,
 	/// Watch the entry's sources and live-reload.
 	pub watch: bool,
 	/// Which declared servers boot.
@@ -138,7 +139,7 @@ impl Default for BootstrapConfig {
 			entry: None,
 			package: None,
 			package_cid: None,
-			store_fork: None,
+			replica: None,
 			watch: false,
 			server: None,
 			path: None,
@@ -227,13 +228,13 @@ impl BootstrapConfig {
 			.flat_map(|info| info.iter().map(|field| field.name()))
 	}
 
-	/// The environment variable a field reads, ie `BEET_STORE_FORK`.
+	/// The environment variable a field reads, ie `BEET_REPLICA`.
 	fn env_name(field: &str) -> SmolStr {
 		format!("BEET_{}", field.to_shouty_snake_case()).into()
 	}
 
 	/// Whether the request `key` names a knob, as its field or its flag, ie
-	/// `store_fork` or `store-fork`, derived from the field names.
+	/// `package_cid` or `package-cid`, derived from the field names.
 	pub fn is_knob(key: &str) -> bool {
 		Self::field_names().any(|field| field_name_ext::same_key(field, key))
 	}
@@ -505,7 +506,7 @@ impl BootstrapConfig {
 		push("entry", shown(self.entry.as_ref()));
 		push("package", shown(self.package.as_ref()));
 		push("package_cid", shown(self.package_cid.as_ref()));
-		push("store_fork", shown(self.store_fork.as_ref()));
+		push("replica", shown(self.replica.as_ref()));
 		push("server", shown(self.server.as_ref()));
 		push("path", shown(self.path.as_ref()));
 		push("host", shown(self.host.as_ref()));
@@ -568,7 +569,7 @@ impl BootstrapConfig {
 		let argv = Self {
 			package: self.package,
 			package_cid: self.package_cid,
-			store_fork: self.store_fork,
+			replica: self.replica,
 			server: self.server,
 			path: self.path,
 			..default()
@@ -732,7 +733,7 @@ mod test {
 				StoreUri::parse("s3://site?region=us-west-2").unwrap(),
 			),
 			package_cid: Some(Cid::raw(b"release")),
-			store_fork: Some(StoreUri::parse("fs:/tmp/fork").unwrap()),
+			replica: Some(StoreUri::parse("fs:/tmp/replica").unwrap()),
 			watch: true,
 			server: Some(ServerFilter::new("http,ssh")),
 			path: Some("/docs".into()),
@@ -869,7 +870,7 @@ mod test {
 		let (argv, env) = full().split_channels();
 		argv.to_argv().unwrap().join(" ").xpect_eq(format!(
 			"--package=s3://site?region=us-west-2 --package-cid={} \
-			 --store-fork=fs:/tmp/fork --server=http,ssh --path=/docs",
+			 --replica=fs:/tmp/replica --server=http,ssh --path=/docs",
 			Cid::raw(b"release")
 		));
 		env.to_env()
@@ -1019,7 +1020,7 @@ mod test {
 	#[crate::test]
 	fn strip_keeps_the_request_rank() {
 		let mut params = CliArgs::parse(
-			"--entry=site --store_fork=fs:/tmp --port=9090 --server=http --fix",
+			"--entry=site --replica=fs:/tmp --port=9090 --server=http --fix",
 		)
 		.params;
 		BootstrapConfig::strip(&mut params);
@@ -1035,11 +1036,11 @@ mod test {
 	/// `BEET_` screaming snake variable.
 	#[crate::test]
 	fn names_derive_from_the_fields() {
-		BootstrapConfig::is_knob("store-fork").xpect_true();
-		BootstrapConfig::is_knob("store_fork").xpect_true();
-		BootstrapConfig::is_knob("store-forks").xpect_false();
+		BootstrapConfig::is_knob("package-cid").xpect_true();
+		BootstrapConfig::is_knob("package_cid").xpect_true();
+		BootstrapConfig::is_knob("replicas").xpect_false();
 		BootstrapConfig::env_names()
-			.any(|name| name == "BEET_STORE_FORK")
+			.any(|name| name == "BEET_REPLICA")
 			.xpect_true();
 		BootstrapConfig::REQUEST_RANK
 			.iter()

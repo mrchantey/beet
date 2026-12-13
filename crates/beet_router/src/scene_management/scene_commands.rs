@@ -1,18 +1,20 @@
 //! The host scene-push commands: load, clear, reset, dump and run a scene on a
-//! *remote* scene-server device over HTTP. Each targets a device by its `--url`
-//! request param:
+//! *remote* scene-server device over HTTP. A device's scene is one object of
+//! beet's store protocol, so `load`, `dump` and `clear` are a write, a read and
+//! a removal through an [`HttpStore`] on its scene mount. Each targets a
+//! device by its `--url` request param:
 //!
 //! ```sh
 //! beet load scenes/led-script.json --url=http://device   # POST a scene file
 //! beet run led-script --url=http://device                # fire a route the scene installed
-//! beet dump --url=http://device                          # print the device's scene as JSON
+//! beet dump --url=http://device                          # print the scene the device runs
 //! beet clear --url=http://device                         # despawn the scene + reset
 //! beet reset --url=http://device                         # return the hardware to rest
 //! ```
 //!
 //! These are inert capabilities until a `main.bsx` wires them as routes (the
 //! device-push side of the unified model). The receiving counterpart is
-//! [`scene_server`](super::scene_server), which applies a pushed scene via
+//! [`SceneStore`](super::SceneStore), which applies a pushed scene via
 //! [`BeetSceneRoot::load`](super::BeetSceneRoot::load).
 
 use crate::prelude::*;
@@ -48,12 +50,20 @@ impl SceneTargetParams {
 			.clone()
 			.ok_or_else(|| bevyhow!("a device `--url` is required"))
 	}
+
+	/// The device's scene mount as a store.
+	fn scene_store(&self) -> Result<BlobStore> {
+		let url = self.device_url()?;
+		BlobStore::new(HttpStore::new(format!("{url}/{}", SceneServer::MOUNT)))
+			.xok()
+	}
 }
 
-/// `load <path> --url=<device>` — POST a scene file to the device's `/load`.
-/// `<path>` is greedy so a slash-bearing path is captured whole, and is read
-/// through the nearest ancestor [`BlobStore`] (the workspace store in dev, S3 in a
-/// deployed task), never the filesystem directly, so it works on every platform.
+/// `load <path> --url=<device>` — write a scene document to the device's scene
+/// mount under its file name, which loads it there. `<path>` is greedy so a
+/// slash-bearing path is captured whole, and is read through the nearest
+/// ancestor [`BlobStore`] (the workspace store in dev, S3 in a deployed task),
+/// never the filesystem directly, so it works on every platform.
 #[action(route = "load/*scene")]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
@@ -68,7 +78,8 @@ pub async fn SceneLoad(
 		)
 		.into());
 	}
-	let url = target.device_url()?;
+	let device = target.scene_store()?;
+	let path = FwdPath::new(path.as_str())?;
 	// read the scene through the nearest ancestor store (absent is an error).
 	let store = cx
 		.caller
@@ -76,28 +87,29 @@ pub async fn SceneLoad(
 			|entity, stores| stores.get(entity).cloned(),
 		)
 		.await??;
-	let media = store.get_media(&FwdPath::new(path.as_str())?).await?;
-	let res = Request::with_media(format!("{url}/load"), media)
-		.send()
-		.await?;
+	let bytes = store.get(&path).await?;
+	let name = FwdPath::new(path.file_name().unwrap_or("scene"))?;
 	// the device may accept the upload but reject the scene (eg an unsupported
-	// media type, or a tag its firmware does not register), so surface its status
-	// rather than always reporting success.
-	let status = res.status();
-	if !status.is_success() {
-		let body = res.text().await.unwrap_or_default();
-		bevybail!("device rejected scene ({status}): {body}");
-	}
-	Response::ok_text("uploaded scene\n").xok()
+	// media type, or a tag its firmware does not register), which its answer
+	// carries
+	device
+		.insert(&name, bytes)
+		.await
+		.map_err(|err| bevyhow!("device rejected scene: {err}"))?;
+	Response::ok_text(format!("loaded {name}\n")).xok()
 }
 
-/// `clear --url=<device>` — despawn the device's scene and reset.
+/// `clear --url=<device>` — remove the device's scene, which despawns it and
+/// resets the hardware.
 #[action(route = "clear")]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneClear(target: Params<SceneTargetParams>) -> Result<Response> {
-	let url = target.device_url()?;
-	Request::get(format!("{url}/clear")).send().await
+	target
+		.scene_store()?
+		.remove_dir(&FwdPath::default())
+		.await?;
+	Response::ok_text("scene cleared\n").xok()
 }
 
 /// `reset --url=<device>` — return the device hardware to its resting state.
@@ -109,13 +121,18 @@ pub async fn SceneReset(target: Params<SceneTargetParams>) -> Result<Response> {
 	Request::get(format!("{url}/reset")).send().await
 }
 
-/// `dump --url=<device>` — print the device's currently loaded scene as JSON.
+/// `dump --url=<device>` — print the scene document the device runs, as it
+/// was pushed.
 #[action(route = "dump")]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneDump(target: Params<SceneTargetParams>) -> Result<Response> {
-	let url = target.device_url()?;
-	Request::get(format!("{url}/dump")).send().await
+	let device = target.scene_store()?;
+	match device.list().await?.into_iter().next() {
+		Some(name) => Response::ok().with_media(device.get_media(&name).await?),
+		None => Response::ok_text("no scene loaded\n"),
+	}
+	.xok()
 }
 
 /// `run <route> --url=<device>` — fire an action route the device's scene

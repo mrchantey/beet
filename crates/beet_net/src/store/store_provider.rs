@@ -179,30 +179,31 @@ impl BlobStoreProvider {
 		.xok()
 	}
 
-	/// The store `uri` names forked into `store_fork` ([`StoreFork`]), or the
-	/// store alone. The composition behind `--package` + `--store-fork`, erased
-	/// since the pair has no single component. The fork is marked for the
-	/// package store it forks ([`StoreUri::fork_mark`]), so a browser's first
-	/// edit says so to its service worker, and keeps its upstream reads where
-	/// its local half names a cache ([`StoreUri::fork_cache`]).
+	/// The store `uri` names replicated into `replica` ([`StoreReplica`]), or
+	/// the store alone. The composition behind `--package` + `--replica`,
+	/// erased since the pair has no single component. The replica is marked
+	/// for the package store it replicates ([`StoreUri::replica_mark`]), so a
+	/// browser's first edit says so to its service worker, and keeps its upstream reads where
+	/// its local half names a cache ([`StoreUri::replica_cache`]).
 	pub fn compose(
 		uri: &StoreUri,
-		store_fork: Option<&StoreUri>,
+		replica: Option<&StoreUri>,
 	) -> Result<BlobStore> {
 		let upstream = Self::from_uri(uri)?.into_blob_store();
-		let Some(store_fork) = store_fork else {
+		let Some(replica) = replica else {
 			return upstream.xok();
 		};
-		let local = Self::from_uri(store_fork)?.into_blob_store();
-		let cache = store_fork
-			.fork_cache()
+		let local = Self::from_uri(replica)?.into_blob_store();
+		let cache = replica
+			.replica_cache()
 			.map(|cache| Self::from_uri(&cache))
 			.transpose()?
 			.map(Self::into_blob_store);
-		let fork = StoreFork::new(local, upstream).with_mark(uri.fork_mark());
+		let replica =
+			StoreReplica::new(local, upstream).with_mark(uri.replica_mark());
 		match cache {
-			Some(cache) => fork.with_cache(cache),
-			None => fork,
+			Some(cache) => replica.with_cache(cache),
+			None => replica,
 		}
 		.xmap(BlobStore::new)
 		.xok()
@@ -346,7 +347,8 @@ mod test {
 	}
 
 	/// A uri is the kind it is asked for: a database file either, a Dynamo
-	/// table rows alone, and a blob uri rows as json files in it.
+	/// table rows alone, and a blob uri rows as json files in it, a mount
+	/// over http among them.
 	#[cfg(feature = "json")]
 	#[beet_core::test]
 	fn a_uri_is_the_kind_asked_for() {
@@ -360,11 +362,11 @@ mod test {
 			.to_string()
 			.xpect_contains("holds no blobs")
 			.xpect_contains("s3://<bucket>");
+		// a mount answers conditional writes, so its rows are json files
 		TableStore::from_uri(&uri("http://localhost/package"))
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("conditional writes")
-			.xpect_contains("SqliteStore");
+			.unwrap()
+			.describe()
+			.xpect_starts_with("json:http:");
 		#[cfg(feature = "aws")]
 		TableStore::from_uri(&uri("dynamo://t"))
 			.unwrap()
@@ -446,10 +448,10 @@ mod test {
 		.xpect_contains("only available on wasm");
 	}
 
-	/// A store fork composes over the package store: the pair reads through and writes
+	/// A replica composes over the package store: the pair reads through and writes
 	/// local, by name so a test reaches each half.
 	#[beet_core::test]
-	async fn composes_a_store_fork() {
+	async fn composes_a_replica() {
 		let upstream = StoreUri::parse("memory://compose-upstream").unwrap();
 		let local = StoreUri::parse("memory://compose-local").unwrap();
 		// a memory backing lives as long as a handle does
@@ -457,7 +459,7 @@ mod test {
 		seeded.insert(&fwd_path!("a.txt"), "up").await.unwrap();
 		let store =
 			BlobStoreProvider::compose(&upstream, Some(&local)).unwrap();
-		store.id().xpect_eq("fork");
+		store.id().xpect_eq("replica");
 		store
 			.get(&fwd_path!("a.txt"))
 			.await

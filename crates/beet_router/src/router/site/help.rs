@@ -421,7 +421,7 @@ fn launch_list(params: Vec<RouteParam>) -> impl Bundle {
 	rsx! {
 		<>
 			<h2 {Classes::new([classes::TEXT_HEADLINE_SMALL])}>"Launch"</h2>
-			<p>"Read by the launch before the entry builds, each from its flag or its BEET_ variable, ie --store-fork or BEET_STORE_FORK."</p>
+			<p>"Read by the launch before the entry builds, each from its flag or its BEET_ variable, ie --replica or BEET_REPLICA."</p>
 			{params_table(params)}
 		</>
 	}
@@ -837,7 +837,7 @@ mod test {
 		let body = help_as(&mut world, router, "--help", MediaType::Markdown)
 			.await
 			.xpect_contains("## Launch")
-			.xpect_contains("| store-fork |");
+			.xpect_contains("| replica |");
 		body.matches("## Launch").count().xpect_eq(1);
 		body.matches("## Inherited params").count().xpect_eq(1);
 		help_as(&mut world, router, "stack --help", MediaType::Markdown)

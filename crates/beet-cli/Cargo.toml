@@ -285,6 +285,9 @@ beet = { workspace = true, features = [
 	# plaintext `MediaType::Text` serialization, so a scripted route's `String`
 	# output streams raw (`result: 7`) instead of JSON-quoted under the cli accept.
 	"serde_plain",
+	# automerge documents, so a source directory syncs a structured file
+	# several devices edit, and every build reads one
+	"automerge",
 ] }
 
 # the native binary's full surface: the std router + server, the dev-command

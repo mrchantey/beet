@@ -38,6 +38,8 @@
 //!   workspace's `.gitignore` leaves them out,
 //!   and the [`MissingDerivedFiles`] a compile found named but not made yet,
 //!   and the [`CompileWarnings`] it compiled anyway
+//! - [`AutomergeFiles`], the structured files its branch holds as Automerge
+//!   documents, which merge
 //! - [`Collection`], named state the entry declares, hoisted as
 //!   [`Collections`] with each collection's [`Grants`], its seed and its
 //!   lexicon
@@ -51,6 +53,8 @@
 //!   [`VersionReq`]
 // the names alone build without serde, since a store uri and the schema
 // registry name a package in every build; what a record is made of needs it
+#[cfg(feature = "serde")]
+mod automerge_files;
 #[cfg(feature = "serde")]
 mod branch;
 #[cfg(feature = "serde")]
@@ -87,6 +91,8 @@ mod scenes;
 mod type_schemas;
 #[cfg(feature = "serde")]
 mod upstream;
+#[cfg(feature = "serde")]
+pub use automerge_files::*;
 #[cfg(feature = "serde")]
 pub use branch::*;
 #[cfg(feature = "serde")]

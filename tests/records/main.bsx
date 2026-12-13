@@ -8,6 +8,10 @@ The user's table store is the device's: the browser's storage in a tab, where
 `<LocalStorageStore>` lands the blob store its tables are kept in, and in a
 terminal, where that tag is inert, the package store above it, so a reboot
 over the same store reads back what the last one wrote.
+
+The tables a user's space syncs with stand for every other device's: the
+server's `.sync` directory, mounted writable at `/sync`, in a tab, and in a
+terminal, where no server runs, the same directory of the package store.
 -->
 <Package name="records" version="0.1.0">
 	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
@@ -19,8 +23,11 @@ over the same store reads back what the last one wrote.
 <CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
 	<RequireCfg cfg="feature:tui || feature:web"/>
 	<LocalStorageStore store_name="records" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<HttpStore bx:cfg="!feature:tui" base="/sync" {(JsonTableStore, SyncTableStore)}/>
+	<JsonTableStore bx:cfg="feature:tui" path=".sync" {SyncTableStore}/>
 	<Router {(Layout(Document("templates/Shell.bsx")), Theme{color:"#9c1f4a"})}>
 		<ServePackage/>
+		<ServeBlobs prefix="sync" write {DirPath(".sync")}/>
 		<ServeRuntimes/>
 		<Route path="/" {ScenePage{document:"counters.bsx"}}/>
 		<Route path="todos" {ScenePage{document:"todos.bsx"}}/>

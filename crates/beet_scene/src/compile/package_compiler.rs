@@ -95,6 +95,12 @@ pub struct PackageCompiler {
 	/// The compiling binary's own registration, which a declared runtime's
 	/// crates are expanded through ([`Runtime::with_crates`]).
 	registration: Option<CrateRegistration>,
+	/// The account whose package spaces it compiles into, the handle's own
+	/// when `None`.
+	authority: Option<Did>,
+	/// The member whose repo within each space it writes, the handle's own
+	/// account when `None`.
+	author: Option<Did>,
 	/// Every document compiled so far, shared by clones.
 	compiled: Arc<Mutex<CompiledDocuments>>,
 }
@@ -138,8 +144,47 @@ impl PackageCompiler {
 			directory: default(),
 			update: false,
 			registration: None,
+			authority: None,
+			author: None,
 			compiled: default(),
 		}
+	}
+
+	/// Compile into `authority`'s package spaces rather than the handle's
+	/// own account's: a member's branch of another account's package.
+	pub fn with_authority(mut self, authority: Did) -> Self {
+		self.authority = Some(authority);
+		self
+	}
+
+	/// Write `author`'s repo within each package space rather than the
+	/// handle's own account's, so two members' branches of one name never
+	/// meet in a repo.
+	pub fn with_author(mut self, author: Did) -> Self {
+		self.author = Some(author);
+		self
+	}
+
+	/// The repo of the package `name` this compiler reads and writes: the
+	/// author's within the authority's space of it, each the handle's own
+	/// account unless set.
+	///
+	/// ## Errors
+	/// Errors when `name` is no space key or the handle cannot reach the
+	/// repo.
+	pub fn space_of(&self, name: &str) -> Result<Pds> {
+		let authority = self
+			.authority
+			.clone()
+			.unwrap_or_else(|| self.pds.did().clone());
+		let author = self
+			.author
+			.clone()
+			.unwrap_or_else(|| self.pds.did().clone());
+		self.pds.scoped(RepoScope::space(
+			SpaceRef::package(authority, name)?,
+			author,
+		))
 	}
 
 	/// Expand each declared runtime's features through `registration`, the
@@ -307,10 +352,94 @@ impl PackageCompiler {
 		)
 	}
 
+	/// Every branch of the package `name` across the members of its space,
+	/// by author then branch: a member's branches are the branch records of
+	/// their own repo within it, so two members' `main` are two branches.
+	///
+	/// ## Errors
+	/// Errors when the space's writers or a member's repo cannot be read.
+	pub async fn branches(&self, name: &str) -> Result<Vec<MemberBranch>> {
+		let space = self.space_of(name)?;
+		let mut branches = Vec::new();
+		for writer in space.list_writers().await? {
+			let repo = space.member(writer.repo.clone())?;
+			for entry in repo.list::<BranchRecord>().await? {
+				branches.push(MemberBranch {
+					author: writer.repo.clone(),
+					branch: entry.value.body().get::<Branch>()?,
+					record: entry.strong_ref(),
+				});
+			}
+		}
+		branches.sort_by(|left, right| {
+			(&left.author, left.branch.name.as_str())
+				.cmp(&(&right.author, right.branch.name.as_str()))
+		});
+		branches.xok()
+	}
+
+	/// The sync of the source directory `source` with this compiler's
+	/// branch of the package whose entry is `entry`, read from the entry's
+	/// declarations alone, nothing compiled: a pull writes the branch back
+	/// with no push first.
+	///
+	/// ## Errors
+	/// Errors when the entry does not read.
+	pub async fn sync(
+		&self,
+		source: &BlobStore,
+		entry: &FwdPath,
+	) -> Result<(SourceSync, Pds)> {
+		let (store, entry_path) = Self::package_root(source, entry);
+		let (declarations, _) = CompiledDocument::declarations(
+			&self.parsers,
+			&entry_path,
+			&store.get_media(&entry_path).await?,
+		)?;
+		let package = Self::declared_package(source, entry, &declarations)?;
+		let space = self.space_of(package.name.as_str())?;
+		(
+			SourceSync::new(
+				source,
+				entry,
+				Branch::new(package.name, self.branch.clone()),
+			),
+			space,
+		)
+			.xok()
+	}
+
+	/// The package the entry `entry` of `directory` declares, else one named
+	/// by its directory.
+	fn declared_package(
+		directory: &BlobStore,
+		entry: &FwdPath,
+		declarations: &EntityBodyRecord,
+	) -> Result<Package> {
+		match declarations.try_get::<Package>()? {
+			Some(package) => package,
+			None => Package::implicit(
+				entry
+					.parent()
+					.unwrap_or_default()
+					.file_name()
+					.map(str::to_string)
+					.or_else(|| {
+						directory
+							.base_dir()
+							.and_then(|dir| dir.file_name().map(str::to_string))
+					})
+					.unwrap_or_default()
+					.as_str(),
+			),
+		}
+		.xok()
+	}
+
 	/// Whether the package record of `branch` no longer matches the branch
 	/// record beside it, or is missing, read from the package's space.
 	pub async fn is_stale(&self, branch: &Branch) -> Result<bool> {
-		let space = self.pds.package_space(branch.package.as_str())?;
+		let space = self.space_of(branch.package.as_str())?;
 		let rkey = branch.rkey();
 		let (Some(branch_record), Some(package)) = (
 			space.get_record(&BranchRecord::COLLECTION, &rkey).await?,
@@ -391,7 +520,7 @@ impl PackageCompiler {
 				GitIgnore::parse(&ignore.paths.join("\n")),
 			)
 			.await?;
-			let source = PackageSource::index(
+			let mut source = PackageSource::index(
 				store,
 				&self.parsers,
 				&ignore,
@@ -434,20 +563,32 @@ impl PackageCompiler {
 				entry_bytes.bytes(),
 			)?;
 			drop(entry_bytes);
-			let package = match declarations.try_get::<Package>()? {
-				Some(package) => package,
-				None => Package::implicit(
-					dir.file_name()
-						.map(str::to_string)
-						.or_else(|| {
-							directory.base_dir().and_then(|dir| {
-								dir.file_name().map(str::to_string)
-							})
-						})
-						.unwrap_or_default()
-						.as_str(),
-				),
-			};
+			let package =
+				Self::declared_package(&directory, &entry, &declarations)?;
+
+			// the branch as it stands and what this directory last synced
+			// with it, each file held as Automerge applied as a change on
+			// the heads it synced at, so an edit made in the branch since
+			// merges rather than being reverted
+			let branch = Branch::new(package.name.clone(), self.branch.clone());
+			let space = self.space_of(package.name.as_str())?;
+			let sync = SourceSync::new(&directory, &entry, branch.clone());
+			let synced = sync.synced().await?;
+			let existing_files = space
+				.get::<BranchRecord>(&branch.rkey())
+				.await?
+				.map(|record| record.value.body().try_get::<Files>())
+				.transpose()?
+				.flatten()
+				.unwrap_or_default();
+			sync.hold(
+				&space,
+				&mut source,
+				declarations.try_get::<AutomergeFiles>()?.as_ref(),
+				&existing_files,
+				&synced,
+			)
+			.await?;
 
 			// what this package exports, every name over its own files
 			let types = self.parsers.types().clone();
@@ -474,8 +615,7 @@ impl PackageCompiler {
 			let mut dependencies =
 				declarations.try_get::<Dependencies>()?.unwrap_or_default();
 			let previous = self
-				.pds
-				.package_space(package.name.as_str())?
+				.space_of(package.name.as_str())?
 				.get::<PackageRecord>(
 					&Branch::new(package.name.clone(), self.branch.clone())
 						.rkey(),
@@ -636,7 +776,6 @@ impl PackageCompiler {
 			scenes.check_cycles()?;
 			// the branch's patches laid over the scenes its sources compile
 			// to, everything the record derives below derived from them
-			let space = self.pds.package_space(package.name.as_str())?;
 			let patched = {
 				let patches = BranchPatches::read(&space, &self.branch).await?;
 				let mut compiled = BTreeMap::new();
@@ -745,14 +884,6 @@ impl PackageCompiler {
 
 			// the writes, each only where its content moved
 			let mut writer = SpaceWriter::open(space.clone()).await?;
-			let branch = Branch::new(package.name.clone(), self.branch.clone());
-			let existing_files = writer
-				.existing::<BranchRecord>(&branch.rkey())
-				.await?
-				.and_then(|record| {
-					record.body().try_get::<Files>().ok().flatten()
-				})
-				.unwrap_or_default();
 			for (path, blob) in &source.files.0 {
 				if existing_files.0.get(path) != Some(blob) {
 					let bytes = source.read_file(path, blob).await?;
@@ -769,7 +900,7 @@ impl PackageCompiler {
 					meta: patched
 						.frontmatter(&registry, &document.path)
 						.unwrap_or_else(|| document.metadata(&registry)),
-					heads: default(),
+					heads: document.heads.clone(),
 					patched: written.remove(&document.path),
 				});
 			}
@@ -852,6 +983,16 @@ impl PackageCompiler {
 			}
 			let package_ref =
 				writer.write::<PackageRecord>(package_body).await?;
+			// what this directory now syncs as, kept where the source takes
+			// the write, a read only one compiling without it
+			let recorded =
+				match sync.record(&SourceSync::synced_of(&source)?).await {
+					Ok(()) => sync.clear_merged().await,
+					err => err,
+				};
+			if let Err(err) = recorded {
+				debug!("the sync state of `{entry}` was not kept: {err}");
+			}
 
 			writer
 				.report(
@@ -1101,7 +1242,7 @@ impl PackageCompiler {
 			)
 			.await?;
 		let name = report.package.name.clone();
-		let loader = PackageLoader::new(self.pds.package_space(name.as_str())?)
+		let loader = PackageLoader::new(self.space_of(name.as_str())?)
 			.with_directory(self.directory.clone());
 		let package = loader
 			.read(&name, &PackageVariant::Branch(report.branch.clone()))
@@ -1302,7 +1443,7 @@ impl PackageCompiler {
 		name: &str,
 		cache: BlobCache,
 	) -> Result<PackageLoader> {
-		PackageLoader::new(self.pds.package_space(name)?)
+		PackageLoader::new(self.space_of(name)?)
 			.with_cache(cache)
 			.with_directory(self.directory.clone())
 			.xok()
@@ -1453,10 +1594,26 @@ struct DependencyPackage {
 	report: Option<CompileReport>,
 }
 
+/// One member's branch of a package, as [`PackageCompiler::branches`] lists
+/// it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberBranch {
+	/// The member whose repo within the package's space holds it.
+	pub author: Did,
+	/// The package and the branch's name.
+	pub branch: Branch,
+	/// Its branch record.
+	pub record: StrongRef,
+}
+
 /// A package's content references, with file bytes read one at a time.
-struct PackageSource {
+pub(super) struct PackageSource {
 	store: BlobStore,
-	files: Files,
+	pub(super) files: Files,
+	/// The files the branch holds as Automerge, by path: the cid of the file
+	/// as the directory holds it and the document holding it, which
+	/// [`files`](Self::files) names in its place.
+	held: HashMap<FwdPath, (Cid, Bytes)>,
 	/// The declared runtimes' builds, files that are never documents.
 	runtimes: BTreeSet<FwdPath>,
 	/// The files packaged though the ignores leave them out, a declared
@@ -1554,10 +1711,26 @@ impl PackageSource {
 		Self {
 			store,
 			files,
+			held: default(),
 			runtimes: runtimes.into_iter().collect(),
 			ignored,
 		}
 		.xok()
+	}
+
+	/// Hold the file at `path`, whose cid in the directory is `file`, as the
+	/// Automerge `document`, which its files then name.
+	pub(super) fn hold(&mut self, path: FwdPath, file: Cid, document: Bytes) {
+		self.files
+			.0
+			.insert(path.clone(), BlobRef::of(&document, MediaType::Automerge));
+		self.held.insert(path, (file, document));
+	}
+
+	/// The directory's cid of the file at `path` and the document holding
+	/// it, where the branch holds it as Automerge.
+	pub(super) fn held(&self, path: &FwdPath) -> Option<(&Cid, &Bytes)> {
+		self.held.get(path).map(|(file, document)| (file, document))
 	}
 
 	/// The ignore file `ignore` names, read where `store` has a directory in
@@ -1612,9 +1785,17 @@ impl PackageSource {
 			.is_some_and(|media_type| parsers.reads(&media_type))
 	}
 
-	/// Reads a file again without mixing a changed source into this compile.
-	async fn read_file(&self, path: &FwdPath, blob: &BlobRef) -> Result<Bytes> {
-		let bytes = self.store.get(path).await?;
+	/// Reads a file again without mixing a changed source into this compile,
+	/// a held file as the document holding it.
+	pub(super) async fn read_file(
+		&self,
+		path: &FwdPath,
+		blob: &BlobRef,
+	) -> Result<Bytes> {
+		let bytes = match self.held.get(path) {
+			Some((_, document)) => document.clone(),
+			None => self.store.get(path).await?,
+		};
 		Self::check_bytes(path, blob, &bytes)?;
 		bytes.xok()
 	}
@@ -1737,7 +1918,7 @@ pub(super) mod test {
 	}
 
 	/// A world reading every format, with the test plugin's types.
-	fn world() -> World {
+	pub(in crate::compile) fn world() -> World {
 		let world = ScenePlugin.into_world();
 		{
 			let mut registry = world.resource::<AppTypeRegistry>().write();
@@ -1795,7 +1976,7 @@ pub(super) mod test {
 		files
 	}
 
-	fn space(source: &BlobStore, name: &str) -> Pds {
+	pub(in crate::compile) fn space(source: &BlobStore, name: &str) -> Pds {
 		PackageLoader::local_pds(source)
 			.package_space(name)
 			.unwrap()
@@ -2010,6 +2191,37 @@ pub(super) mod test {
 			.requires
 			.clone()
 			.xpect_none();
+	}
+
+	/// A scene compiled from an Automerge document records the heads it was
+	/// compiled at, a scene of any other format none.
+	#[cfg(feature = "automerge")]
+	#[beet_core::test]
+	async fn records_the_heads_of_an_automerge_scene() {
+		let source = todos().await;
+		let bytes = MediaBytes::serialize(
+			MediaType::Automerge,
+			&value!({ "title": "beets" }),
+		)
+		.unwrap();
+		source
+			.insert(&fwd_path!("todos/notes.automerge"), bytes.to_vec())
+			.await
+			.unwrap();
+		compile(&source).await.unwrap();
+		let scenes = package_record(&source, "todos:main")
+			.await
+			.body()
+			.get::<Scenes>()
+			.unwrap();
+		scenes.0[&fwd_path!("notes.automerge")]
+			.heads
+			.clone()
+			.xpect_eq(automerge_ext::heads(&bytes).unwrap());
+		scenes.0[&fwd_path!("main.bsx")]
+			.heads
+			.is_empty()
+			.xpect_true();
 	}
 
 	/// The record names the shape of each type its scenes hold, so a binary

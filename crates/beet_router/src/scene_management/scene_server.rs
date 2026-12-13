@@ -1,9 +1,12 @@
 //! The scene server: a bootstrap HTTP API whose *real* routes arrive over the
-//! wire as a beet scene. The meta-routes here ([`LoadScene`], [`ClearScene`],
-//! [`Reset`], [`DumpScene`]) load, swap and inspect that scene; the behaviors
-//! it wires ([`SpawnAction`] and any domain leaves) live elsewhere. The route
-//! listing / help is handled by the router's default not-found middleware, so
-//! there is no bespoke home route.
+//! wire as a beet scene. Its loaded scene is one object of beet's store
+//! protocol ([`SceneStore`]): a `PUT` of a scene document loads it, a `GET`
+//! reads it back and a `DELETE` clears it, so the host verbs push to a device
+//! through the same `HttpStore` any store is written through. [`Reset`]
+//! returns the hardware to rest, and the behaviors a scene wires
+//! ([`SpawnAction`] and any domain leaves) live elsewhere. The route listing /
+//! help is handled by the router's default not-found middleware, so there is
+//! no bespoke home route.
 //!
 //! Hardware-agnostic and no_std-friendly, so the same server runs on a host or
 //! on bare-metal firmware. Add [`SceneManagementPlugin`] to register the reflectable
@@ -15,22 +18,23 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_scene::prelude::*;
 
 extern crate alloc;
 use alloc::format;
-use alloc::string::String;
+use alloc::vec::Vec;
 
 /// The scene-server meta-routes as a markup-spawnable bundle: place
-/// `<SceneServer/>` under a `<Router>` inside an `<HttpServer>` to expose
-/// `POST /load`, `GET /clear`, `GET /reset` and `GET /dump` — the device side of
-/// a scene push, receiving a scene over the wire and swapping it via
-/// [`BeetSceneRoot::load`]. The host side is the `SceneLoad`/`SceneClear`/...
-/// push commands.
+/// `<SceneServer/>` under a `<Router>` inside an `<HttpServer>` to expose the
+/// device's scene at `/scene` ([`SceneStore`]) and `GET /reset` ([`Reset`]),
+/// the device side of a scene push. The host side is the
+/// `SceneLoad`/`SceneClear`/... push commands.
 #[template]
 pub fn SceneServer() -> impl Bundle { SceneServer::routes() }
 
 impl SceneServer {
+	/// The path the device's scene is mounted at, the store a host pushes to.
+	pub const MOUNT: &'static str = "scene";
+
 	/// The meta-routes as a plain bundle, the code counterpart of
 	/// `<SceneServer/>` for a server spawned in Rust:
 	///
@@ -43,10 +47,16 @@ impl SceneServer {
 	/// ```
 	pub fn routes() -> impl Bundle {
 		(
-			OnSpawn::insert_child(route::exchange("load", LoadScene)),
-			OnSpawn::insert_child(route::exchange("clear", ClearScene)),
+			OnSpawn::insert_child((
+				PathPartial::new(format!(
+					"{}/*{}?",
+					Self::MOUNT,
+					SceneStore::PATH_PARAM
+				)),
+				SceneStore::default(),
+				route::exchange_overload::<Request, Response, _, _>(),
+			)),
 			OnSpawn::insert_child(route::exchange("reset", Reset)),
-			OnSpawn::insert_child(route::exchange("dump", DumpScene)),
 		)
 	}
 }
@@ -82,26 +92,123 @@ pub async fn SpawnAction(cx: ActionContext<RequestParts>) -> Response {
 	}
 }
 
-/// `POST /load` — load a scene from the request body (JSON or postcard, per the
-/// `content-type`), replacing any previously loaded scene. The new roots are
-/// parented under the url space serving `/load`, ie its enclosing [`Router`],
-/// so that router serves them as routes. Its ancestors are the scene's too, so a
-/// loaded behavior still resolves an agent by root ancestor.
+/// The scene a device runs, as a store holding at most one object, its
+/// document by name (`led-script.bsx`), over the store protocol:
+///
+/// | request | does |
+/// | --- | --- |
+/// | `PUT /scene/<name>` | loads the document, its format by extension, replacing any scene |
+/// | `GET /scene/<name>` | the document as it was pushed; `404` for any other name |
+/// | `GET /scene?list` | the loaded document's name, or none |
+/// | `DELETE /scene/<name>`, `/scene?dir` | despawns the scene and resets the hardware |
+///
+/// The loaded roots are parented under the url space serving the mount, ie
+/// its enclosing [`Router`], so that router serves them as routes. Its
+/// ancestors are the scene's too, so a loaded behavior still resolves an
+/// agent by root ancestor.
 #[action]
-#[derive(Default, Clone, Component)]
-pub async fn LoadScene(cx: ActionContext<Request>) -> Response {
-	let media = match cx.input.into_media_bytes().await {
-		Ok(media) => media,
-		Err(err) => {
-			return Response::status_text(
-				StatusCode::BAD_REQUEST,
-				format!("failed to read scene body: {err}\n"),
-			);
-		}
+#[derive(Default, Clone, Component, Reflect)]
+#[reflect(Component)]
+pub async fn SceneStore(
+	/// Answer the loaded document's name as a JSON array, the listing an
+	/// `HttpStore` reads the mount through.
+	#[param]
+	list: bool,
+	/// The request names the whole mount, which a `DELETE` clears.
+	#[param]
+	dir: bool,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let path = match cx.input.captures().get(SceneStore::PATH_PARAM) {
+		Some(segments) => FwdPath::from_segments(segments).map_err(|err| {
+			HttpError::new(StatusCode::BAD_REQUEST, err.to_string())
+		})?,
+		None => FwdPath::default(),
 	};
+	let pushed = cx.caller.get_cloned::<PushedScene>().await.ok();
+	let method = *cx.input.method();
+	match method {
+		HttpMethod::Get | HttpMethod::Head
+			if list || path.as_str().is_empty() =>
+		{
+			list_scene(pushed.as_ref())
+		}
+		HttpMethod::Get | HttpMethod::Head => match pushed {
+			Some(pushed) if pushed.path == path => {
+				Response::ok().with_media(pushed.media).xok()
+			}
+			_ => Err(HttpError::new(
+				StatusCode::NOT_FOUND,
+				format!("no scene `{path}` is loaded"),
+			)
+			.into()),
+		},
+		HttpMethod::Put if dir || path.as_str().is_empty() => {
+			Err(HttpError::new(
+				StatusCode::BAD_REQUEST,
+				"a scene is one document: `PUT /scene/<name>`",
+			)
+			.into())
+		}
+		HttpMethod::Put => {
+			let media = MediaBytes::new(
+				path.extension()
+					.map(MediaType::from_extension)
+					.unwrap_or(MediaType::Bytes),
+				cx.input.into_parts().1.into_bytes().await?,
+			);
+			load_scene(&cx.caller, path, media).await
+		}
+		HttpMethod::Delete => match pushed {
+			Some(pushed) if dir || pushed.path == path => {
+				cx.caller
+					.with_world(|world, caller| {
+						BeetSceneRoot::despawn_all(world);
+						world.trigger(ResetScene);
+						world.entity_mut(caller).remove::<PushedScene>();
+					})
+					.await?;
+				Response::from_status(StatusCode::NO_CONTENT).xok()
+			}
+			None if dir => Response::from_status(StatusCode::NO_CONTENT).xok(),
+			_ => Err(HttpError::new(
+				StatusCode::NOT_FOUND,
+				format!("no scene `{path}` is loaded"),
+			)
+			.into()),
+		},
+		_ => Err(HttpError::new(
+			StatusCode::METHOD_NOT_ALLOWED,
+			format!("the store protocol has no `{method}`"),
+		)
+		.into()),
+	}
+}
 
-	cx.caller
-		.with_world(move |world, caller| -> Response {
+impl SceneStore {
+	/// The greedy segment the document's name is captured into.
+	pub const PATH_PARAM: &'static str = "scene_path";
+}
+
+/// The document a [`SceneStore`] loaded, as it was pushed, kept on the
+/// mount's route.
+#[derive(Debug, Clone, Component)]
+pub struct PushedScene {
+	/// The document's name in the mount.
+	pub path: FwdPath,
+	/// The document's bytes and format.
+	pub media: MediaBytes,
+}
+
+/// Load `media` as the device's scene, beneath the url space `caller` is
+/// dispatched from, keeping it as the mount's one document.
+async fn load_scene(
+	caller: &AsyncEntity,
+	path: FwdPath,
+	media: MediaBytes,
+) -> Result<Response> {
+	caller
+		.with_world(move |world, caller| -> Result<Response> {
 			// the router this route is dispatched from, not the root ancestor: a
 			// server's router is its child, and a scene loaded beside the router
 			// would sit outside every url space.
@@ -112,39 +219,43 @@ pub async fn LoadScene(cx: ActionContext<Request>) -> Response {
 					},
 				);
 			match BeetSceneRoot::load(world, &media, Some(space)) {
-				Ok(roots) => Response::ok_text(format!(
-					"loaded scene: {} root(s)\n",
-					roots.len()
-				)),
+				Ok(_) => {
+					world
+						.entity_mut(caller)
+						.insert(PushedScene { path, media });
+					Response::from_status(StatusCode::NO_CONTENT).xok()
+				}
 				Err(err) => {
 					error!("scene: failed to load: {err}");
-					Response::status_text(
+					world.entity_mut(caller).remove::<PushedScene>();
+					Err(HttpError::new(
 						StatusCode::BAD_REQUEST,
-						format!("invalid scene: {err}\n"),
+						format!("invalid scene: {err}"),
 					)
+					.into())
 				}
 			}
 		})
-		.await
-		.unwrap_or_else(|err| {
-			error!("scene: load failed: {err}");
-			Response::status_text(
-				StatusCode::INTERNAL_SERVER_ERROR,
-				"scene load failed\n",
-			)
-		})
+		.await?
 }
 
-/// `GET /clear` — despawn the loaded scene and reset the hardware. The route tree
-/// is rebuilt by [`BeetSceneRoot::despawn_all`], so the cleared routes drop out of dispatch.
-#[action]
-#[derive(Default, Clone, Component)]
-pub async fn ClearScene(cx: ActionContext<RequestParts>) -> Response {
-	cx.caller
-		.with_world(|world, _caller| BeetSceneRoot::despawn_all(world))
-		.await
-		.ok();
-	Response::ok_text("scene cleared\n")
+/// The mount's listing: the loaded document's name, or none.
+#[cfg(feature = "json")]
+fn list_scene(pushed: Option<&PushedScene>) -> Result<Response> {
+	pushed
+		.map(|pushed| pushed.path.clone())
+		.into_iter()
+		.collect::<Vec<_>>()
+		.xref()
+		.xmap(Response::with_json)
+}
+
+/// A listing answers json, so a build without it refuses one.
+#[cfg(not(feature = "json"))]
+fn list_scene(_pushed: Option<&PushedScene>) -> Result<Response> {
+	bevybail!(
+		"listing the scene answers json, which this build leaves out (the `json` feature)"
+	)
 }
 
 /// `GET /reset` — return the hardware to its resting state (motors stopped, LEDs
@@ -159,40 +270,6 @@ pub async fn Reset(cx: ActionContext<RequestParts>) -> Response {
 		.await
 		.ok();
 	Response::ok_text("reset\n")
-}
-
-/// `GET /dump` — serialize the currently loaded scene (the [`BeetSceneRoot`]
-/// trees) back to JSON. Empty when no scene is loaded.
-#[action]
-#[derive(Default, Clone, Component)]
-pub async fn DumpScene(cx: ActionContext<RequestParts>) -> Response {
-	cx.caller
-		.with_world(|world, _caller| -> Response {
-			match TemplateSaver::new()
-				.save_roots_filtered::<With<BeetSceneRoot>>(
-					world,
-					MediaType::Json,
-				)
-				.and_then(|bytes| bytes.as_utf8().map(String::from))
-			{
-				Ok(json) => Response::ok_body(json, MediaType::Json),
-				Err(err) => {
-					error!("scene: dump failed: {err}");
-					Response::status_text(
-						StatusCode::INTERNAL_SERVER_ERROR,
-						format!("dump failed: {err}\n"),
-					)
-				}
-			}
-		})
-		.await
-		.unwrap_or_else(|err| {
-			error!("scene: dump failed: {err}");
-			Response::status_text(
-				StatusCode::INTERNAL_SERVER_ERROR,
-				"dump failed\n",
-			)
-		})
 }
 
 #[cfg(all(test, feature = "quickjs"))]
@@ -235,8 +312,8 @@ mod test {
 			.unwrap()
 	}
 
-	/// POST `scene` to `router`'s `/load`, then assert its pushed `ping` route
-	/// answers live from that router.
+	/// PUT `scene` to `router`'s mount as `ping.json`, then assert its pushed
+	/// `ping` route answers live from that router.
 	async fn load_and_ping(
 		world: &mut World,
 		router: Entity,
@@ -244,10 +321,13 @@ mod test {
 	) {
 		world
 			.entity_mut(router)
-			.exchange(Request::with_media("load", scene))
+			.exchange(
+				Request::put("scene/ping.json")
+					.with_body(scene.bytes().clone()),
+			)
 			.await
 			.status()
-			.xpect_eq(StatusCode::OK);
+			.xpect_eq(StatusCode::NO_CONTENT);
 		world.flush();
 		world
 			.entity_mut(router)
@@ -259,8 +339,8 @@ mod test {
 	}
 
 	/// The device side of a scene push end to end: a host serializes a one-route
-	/// scene, POSTs it to the server's `/load`, and the route it carried answers
-	/// live: the server received the bytes, swapped them in via
+	/// scene, PUTs it to the server's scene mount, and the route it carried
+	/// answers live: the server received the bytes, swapped them in via
 	/// `BeetSceneRoot::load`, and now dispatches the pushed route.
 	#[beet_core::test(timeout_ms = 10000)]
 	async fn load_route_installs_pushed_scene() {
@@ -294,5 +374,52 @@ mod test {
 			))
 			.flush();
 		load_and_ping(&mut world, router, ping_scene()).await;
+	}
+
+	/// The scene mount is a store of one document: a read answers what was
+	/// pushed, a listing names it, any other name is absent, and a clear
+	/// despawns the scene's routes and empties the listing.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 10000)]
+	async fn the_scene_is_one_object_of_the_store_protocol() {
+		let mut world = server_world();
+		let router = world
+			.spawn((Router::with_defaults(), SceneServer::routes()))
+			.flush();
+		let scene = ping_scene();
+		load_and_ping(&mut world, router, scene.clone()).await;
+		let mut exchange = async |request: Request| {
+			world.entity_mut(router).exchange(request).await
+		};
+		exchange(Request::get("scene/ping.json"))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_eq(scene.as_utf8().unwrap());
+		exchange(Request::get("scene").with_flag("list"))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_eq(r#"["ping.json"]"#);
+		exchange(Request::get("scene/other.json"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
+		exchange(Request::delete("scene").with_flag("dir"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NO_CONTENT);
+		exchange(Request::get("scene").with_flag("list"))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_eq("[]");
+		world.flush();
+		world
+			.entity_mut(router)
+			.exchange(Request::get("ping"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
 	}
 }

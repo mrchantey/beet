@@ -135,7 +135,7 @@ impl ResolvedEntry {
 /// Resolve the package store and where its package comes from. The one
 /// launch resolution every world-owning driver runs: the binary's `Startup`
 /// loader (native, and the browser the served page boots) and the wasm
-/// Worker, each handing in the `--package`/`--store-fork`/`--entry` its
+/// Worker, each handing in the `--package`/`--replica`/`--entry` its
 /// process config carries.
 ///
 /// Resolution order:
@@ -152,15 +152,15 @@ impl ResolvedEntry {
 /// 4. otherwise: discovery walks the cwd and its ancestors through an `fs`
 ///    store for the first [`ENTRY_NAMES`] match.
 ///
-/// The [`StoreUri`] selects the backend (default `fs`), and a `store_fork`
-/// (else [`default_store_fork`]) forks a source store into a local one.
+/// The [`StoreUri`] selects the backend (default `fs`), and a `replica`
+/// (else [`default_replica`]) replicates a source store into a local one.
 ///
 /// Target-agnostic: wasm runs the same walk wherever the runtime has a
 /// filesystem (deno/node through the runner's fs globals); a fs-less runtime
 /// (a browser tab) errors with guidance when handed a dir-rooted package store.
 pub async fn resolve_entry(
 	package_uri: Option<&StoreUri>,
-	store_fork: Option<&StoreUri>,
+	replica: Option<&StoreUri>,
 	entry: Option<&str>,
 ) -> Result<ResolvedEntry> {
 	// a compiled package names its own entry
@@ -176,7 +176,7 @@ pub async fn resolve_entry(
 	// a self-rooted store: no local dir and no ancestor walk, so `entry` is a
 	// key within the store, defaulting to the entry-name probe.
 	if let Some(uri) = package_uri.filter(|uri| uri.is_self_rooted()) {
-		let package_store = compose_package_store(uri, store_fork)?;
+		let package_store = compose_package_store(uri, replica)?;
 		let entry = self_rooted_entry_name(&package_store, entry).await?;
 		return ResolvedEntry::source(package_store, FwdPath::new(entry)?)
 			.xok();
@@ -194,20 +194,20 @@ pub async fn resolve_entry(
 		);
 	}
 	match entry {
-		Some(entry) => resolve_entry_path(package_uri, store_fork, entry).await,
-		None => discover_entry(package_uri, store_fork).await,
+		Some(entry) => resolve_entry_path(package_uri, replica, entry).await,
+		None => discover_entry(package_uri, replica).await,
 	}
 }
 
-/// The store fork a launch naming none gets: a browser reading a remote package
-/// store forks into IndexedDB (`indexed-db://beet/<package prefix>`, one database
-/// per origin with the package store's own prefix telling its forks apart), so a visitor's
+/// The replica a launch naming none gets: a browser reading a remote package
+/// store replicates into IndexedDB (`indexed-db://beet/<package prefix>`, one database
+/// per origin with the package store's own prefix telling its replicas apart), so a visitor's
 /// first edit lands locally and every later boot reads it. A tab and its
-/// origin's service worker resolve the same fork, the tab writing it and the
+/// origin's service worker resolve the same replica, the tab writing it and the
 /// worker reading it. Every other launch reads its package store directly: a
-/// native process names its fork dir with `--store-fork=fs:<dir>` when it
+/// native process names its replica dir with `--replica=fs:<dir>` when it
 /// wants one.
-pub fn default_store_fork(package_uri: &StoreUri) -> Option<StoreUri> {
+pub fn default_replica(package_uri: &StoreUri) -> Option<StoreUri> {
 	#[cfg(target_arch = "wasm32")]
 	if package_uri.is_remote()
 		&& !matches!(package_uri, StoreUri::Atproto(_))
@@ -225,17 +225,14 @@ pub fn default_store_fork(package_uri: &StoreUri) -> Option<StoreUri> {
 	None
 }
 
-/// The package store `uri` names forked into `store_fork` (else
-/// [`default_store_fork`]), see [`BlobStoreProvider::compose`].
+/// The package store `uri` names replicated into `replica` (else
+/// [`default_replica`]), see [`BlobStoreProvider::compose`].
 fn compose_package_store(
 	uri: &StoreUri,
-	store_fork: Option<&StoreUri>,
+	replica: Option<&StoreUri>,
 ) -> Result<BlobStore> {
-	let default = store_fork
-		.is_none()
-		.then(|| default_store_fork(uri))
-		.flatten();
-	BlobStoreProvider::compose(uri, store_fork.or(default.as_ref()))
+	let default = replica.is_none().then(|| default_replica(uri)).flatten();
+	BlobStoreProvider::compose(uri, replica.or(default.as_ref()))
 }
 
 /// The entry document a self-rooted store serves: `entry` when the launch names
@@ -264,7 +261,7 @@ async fn self_rooted_entry_name(
 /// a filesystem walk makes sense; no match errors with guidance.
 async fn discover_entry(
 	package_uri: Option<&StoreUri>,
-	store_fork: Option<&StoreUri>,
+	replica: Option<&StoreUri>,
 ) -> Result<ResolvedEntry> {
 	let start = AbsPath::new(".")?;
 	let mut dir = Some(start.clone());
@@ -272,7 +269,7 @@ async fn discover_entry(
 		let package_store = BlobStore::new(FsStore::new(current.clone()));
 		if let Some(entry) = probe_entry_names(&package_store).await? {
 			let package_store =
-				resolve_package_store(package_uri, store_fork, current)?;
+				resolve_package_store(package_uri, replica, current)?;
 			return ResolvedEntry::source(package_store, FwdPath::new(entry)?)
 				.xok();
 		}
@@ -288,11 +285,11 @@ async fn discover_entry(
 /// positional): a path with an extension names the entry file itself, anything
 /// else is a directory probed for the first [`ENTRY_NAMES`] match. Either way
 /// the store roots at the entry's directory, the package's root; the
-/// `--package` param picks the backend and `--store-fork` forks it into a
+/// `--package` param picks the backend and `--replica` replicates it into a
 /// local store.
 pub async fn resolve_entry_path(
 	package_uri: Option<&StoreUri>,
-	store_fork: Option<&StoreUri>,
+	replica: Option<&StoreUri>,
 	entry: &str,
 ) -> Result<ResolvedEntry> {
 	let path = AbsPath::new(entry)?;
@@ -305,14 +302,14 @@ pub async fn resolve_entry_path(
 			.file_name()
 			.ok_or_else(|| bevyhow!("entry `{path}` has no file name"))?;
 		ResolvedEntry::source(
-			resolve_package_store(package_uri, store_fork, dir)?,
+			resolve_package_store(package_uri, replica, dir)?,
 			FwdPath::new(entry)?,
 		)
 		.xok()
 	} else {
 		// a directory: probe it for an entry document
 		let package_store =
-			resolve_package_store(package_uri, store_fork, path.clone())?;
+			resolve_package_store(package_uri, replica, path.clone())?;
 		let entry =
 			probe_entry_names(&package_store).await?.ok_or_else(|| {
 				bevyhow!(
@@ -338,19 +335,19 @@ pub async fn probe_entry_names(
 
 /// Build the [`BlobStore`] a `--package` [`StoreUri`] names, its filesystem root
 /// pinned to `dir` (the resolved entry directory, see [`StoreUri::rooted_at`])
-/// and defaulting to a filesystem store there, forked into the `--store-fork`
+/// and defaulting to a filesystem store there, replicated into the `--replica`
 /// store (likewise pinned). Shared by the binary's entry resolution
 /// (the launch config's `--package`) and the `check`/`serve`/`export-static`
 /// commands (each command's own `--entry-package` param) so every entry load is
 /// store-driven rather than filesystem-bound.
 pub fn resolve_package_store(
 	package_uri: Option<&StoreUri>,
-	store_fork: Option<&StoreUri>,
+	replica: Option<&StoreUri>,
 	dir: AbsPath,
 ) -> Result<BlobStore> {
 	let store = package_uri.cloned().unwrap_or_default().rooted_at(&dir);
-	let store_fork = store_fork.map(|fork| fork.rooted_at(&dir));
-	compose_package_store(&store, store_fork.as_ref())
+	let replica = replica.map(|replica| replica.rooted_at(&dir));
+	compose_package_store(&store, replica.as_ref())
 }
 
 /// How the package a resolved entry names is linked, every fetch through
@@ -359,10 +356,10 @@ pub fn resolve_package_store(
 /// - a source store the process owns (a directory, memory) compiles into the
 ///   PDS it keeps its compiled form in ([`compile_pds`]), through a
 ///   [`SourceCompile`] that compiles it again as a source changes;
-/// - a source store it only reads (a bucket, an http mount, a browser's fork
+/// - a source store it only reads (a bucket, an http mount, a browser's replica
 ///   of one) holds the compiled form its publisher wrote beside the sources,
 ///   read without fetching a source ([`open_compiled`]), and compiles only
-///   where it holds none ([`compile_pds`]); a fork, whose writes land in its
+///   where it holds none ([`compile_pds`]); a replica, whose writes land in its
 ///   local half, compiles again there as a source changes, so a document a
 ///   browser's editor creates joins its package;
 /// - a compiled package's record is read from its PDS.
@@ -397,10 +394,10 @@ impl EntryLink {
 					true => None,
 					false => open_compiled(store, entry, cache.clone()).await?,
 				};
-				// a store the process writes, its own or a fork's local half,
+				// a store the process writes, its own or a replica's local half,
 				// compiles there as its sources change
 				let compiles = linked.is_none()
-					|| matches!(store.id(), "fs" | "memory" | "fork");
+					|| matches!(store.id(), "fs" | "memory" | "replica");
 				let compile = match compiles {
 					true => {
 						let (parsers, registration) = world
@@ -561,7 +558,7 @@ pub async fn open_compiled(
 
 /// Where a source directory's package compiles to: the store's own
 /// `.beet/pds/` when the process owns the store (a directory, memory, a
-/// local fork), else an emulated PDS in memory, since a bucket or an http
+/// local replica), else an emulated PDS in memory, since a bucket or an http
 /// store is read, never written.
 ///
 /// ## Errors
@@ -570,7 +567,7 @@ pub async fn open_compiled(
 #[cfg(feature = "compile")]
 pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
 	match store.id() {
-		"fs" | "memory" | "fork" => PackageLoader::writable_pds(store),
+		"fs" | "memory" | "replica" => PackageLoader::writable_pds(store),
 		_ => Pds::new(EmulatorPds::new(
 			Did::parse(PackageLoader::LOCAL_DID).expect("a valid did"),
 			BlobStore::temp(),
@@ -760,6 +757,40 @@ pub(crate) mod test_package {
 	/// as a launch loads it, answering its root.
 	pub async fn load(world: &mut World, store: &BlobStore) -> Entity {
 		load_as(world, store, Inert).await
+	}
+
+	/// `files` written to the store `source` names, compiled by one runtime
+	/// as its launch compiles it, released and published into its own
+	/// `.beet/pds/` as its account's home, answering the store.
+	pub async fn published(
+		source: &StoreUri,
+		name: &str,
+		files: &[(&str, &str)],
+	) -> BlobStore {
+		let store = BlobStore::from_uri(source).unwrap();
+		for (path, text) in files {
+			store
+				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		load(&mut (AsyncPlugin, RouterPlugin).into_world(), &store).await;
+		let pds = PackageLoader::local_pds(&store);
+		let package = pds
+			.package_space(name)
+			.unwrap()
+			.get_record(
+				&PackageRecord::COLLECTION,
+				&PackageVariant::Branch(BranchName::MAIN)
+					.rkey(&PackageName::parse(name).unwrap()),
+			)
+			.await
+			.unwrap()
+			.unwrap();
+		let releaser = PackageReleaser::new(pds);
+		let release = releaser.release(&package.strong_ref()).await.unwrap();
+		releaser.publish(&release.record, true).await.unwrap();
+		store
 	}
 
 	/// [`load`] a store of `files` as the runtime's own package, the one
@@ -1105,13 +1136,13 @@ mod test {
 		resolved.package_store.watch_dir().xpect_eq(Some(entry_dir));
 	}
 
-	/// A store fork composes over the resolved package store: a launch on a
-	/// remote one with `--store-fork` composes the pair, reading the entry
-	/// through the upstream and holding the fork locally.
+	/// A replica composes over the resolved package store: a launch on a
+	/// remote one with `--replica` composes the pair, reading the entry
+	/// through the upstream and holding the replica locally.
 	#[beet_core::test]
-	async fn a_store_fork_composes_over_the_package() {
-		let upstream = StoreUri::parse("memory://fork-upstream").unwrap();
-		let local = StoreUri::parse("memory://fork-local").unwrap();
+	async fn a_replica_composes_over_the_package() {
+		let upstream = StoreUri::parse("memory://replica-upstream").unwrap();
+		let local = StoreUri::parse("memory://replica-local").unwrap();
 		let seeded = BlobStore::from_uri(&upstream).unwrap();
 		seeded
 			.insert(&fwd_path!("main.bsx"), "<Router/>")
@@ -1121,71 +1152,30 @@ mod test {
 			.await
 			.unwrap();
 		resolved.entry().unwrap().as_str().xpect_eq("main.bsx");
-		resolved.package_store.id().xpect_eq("fork");
+		resolved.package_store.id().xpect_eq("replica");
 		resolved
 			.package_store
-			.insert(&fwd_path!("fork.json"), "{}")
+			.insert(&fwd_path!("edit.json"), "{}")
 			.await
 			.unwrap();
 		BlobStore::from_uri(&local)
 			.unwrap()
-			.exists(&fwd_path!("fork.json"))
+			.exists(&fwd_path!("edit.json"))
 			.await
 			.unwrap()
 			.xpect_true();
 		seeded
-			.exists(&fwd_path!("fork.json"))
+			.exists(&fwd_path!("edit.json"))
 			.await
 			.unwrap()
 			.xpect_false();
-		// no store fork natively: the package store is read directly
+		// no replica natively: the package store is read directly
 		resolve_entry(Some(&upstream), None, None)
 			.await
 			.unwrap()
 			.package_store
 			.id()
 			.xpect_eq("memory");
-	}
-
-	/// `files` written to the store `source` names, compiled by one runtime
-	/// as its launch compiles it, released and published into its own
-	/// `.beet/pds/`, answering the store.
-	#[cfg(feature = "compile")]
-	async fn published(
-		source: &StoreUri,
-		name: &str,
-		files: &[(&str, &str)],
-	) -> BlobStore {
-		let store = BlobStore::from_uri(source).unwrap();
-		for (path, text) in files {
-			store
-				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
-				.await
-				.unwrap();
-		}
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		load(
-			&mut world,
-			ResolvedEntry::source(store.clone(), fwd_path!("main.bsx")),
-		)
-		.await
-		.unwrap();
-		let pds = PackageLoader::local_pds(&store);
-		let package = pds
-			.package_space(name)
-			.unwrap()
-			.get_record(
-				&PackageRecord::COLLECTION,
-				&PackageVariant::Branch(BranchName::MAIN)
-					.rkey(&PackageName::parse(name).unwrap()),
-			)
-			.await
-			.unwrap()
-			.unwrap();
-		let releaser = PackageReleaser::new(pds);
-		let release = releaser.release(&package.strong_ref()).await.unwrap();
-		releaser.publish(&release.record, false).await.unwrap();
-		store
 	}
 
 	/// A package someone compiled boots from its records alone through
@@ -1197,7 +1187,7 @@ mod test {
 	async fn boots_from_a_package_uri() {
 		let source = StoreUri::parse("memory://package-uri-source").unwrap();
 		// held: a named memory store lives while a handle to it does
-		let _source = published(&source, "todos", &[
+		let _source = test_package::published(&source, "todos", &[
 			(
 				"main.bsx",
 				r#"<Package name="todos" version="1.0.0"/><Router><Instance document="./hello"/></Router>"#,
@@ -1259,7 +1249,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_release_publishes_its_repo() {
 		let source = StoreUri::parse("memory://release-repo").unwrap();
-		let store = published(&source, "shop", &[(
+		let store = test_package::published(&source, "shop", &[(
 			"main.bsx",
 			r#"<Package name="shop" version="1.0.0"/><Router><ServePackage/></Router>"#,
 		)])
@@ -1333,7 +1323,7 @@ mod test {
 			.xpect_eq(StatusCode::OK);
 	}
 
-	/// A store the process only reads (a fork of a published one here) loads
+	/// A store the process only reads (a replica of a published one here) loads
 	/// the compiled form its publisher wrote beside the sources, compiling
 	/// nothing, so a browser reading a served package fetches no source.
 	#[cfg(feature = "compile")]
@@ -1354,11 +1344,11 @@ mod test {
 		)
 		.await
 		.unwrap();
-		// a reader over a fork of it links the same record, writing nothing
+		// a reader over a replica of it links the same record, writing nothing
 		let resolved = resolve_entry(Some(&upstream), Some(&local), None)
 			.await
 			.unwrap();
-		resolved.package_store.id().xpect_eq("fork");
+		resolved.package_store.id().xpect_eq("replica");
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = load(&mut world, resolved).await.unwrap();
 		world.entity(root).contains::<Router>().xpect_true();

@@ -52,7 +52,7 @@ const RUNTIME: &[&str] = &[
 ];
 /// The key the browser's store keeps its edited state under, as the page
 /// names its package store.
-const FORK_MARK: &str = "beet:fork:http:package";
+const REPLICA_MARK: &str = "beet:replica:http:package";
 
 /// The page booted into a terminal wide enough for the editor's four
 /// columns and tall enough that no case scrolls.
@@ -394,12 +394,12 @@ async fn is_marked(host: &BrowserHost) -> bool {
 		"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
 		open.onupgradeneeded = () => open.transaction.abort(); open.onerror = () => done(false); \
 		open.onsuccess = () => {{ const db = open.result; try {{ \
-		const get = db.transaction({store:?}).objectStore({store:?}).get({FORK_MARK:?}); \
+		const get = db.transaction({store:?}).objectStore({store:?}).get({REPLICA_MARK:?}); \
 		get.onsuccess = () => {{ db.close(); done(get.result != null); }}; \
 		get.onerror = () => {{ db.close(); done(false); }}; \
 		}} catch {{ db.close(); done(false); }} }}; }})",
-		db = StoreFork::MARK_DB,
-		store = StoreFork::MARK_STORE,
+		db = StoreReplica::MARK_DB,
+		store = StoreReplica::MARK_STORE,
 	))
 	.await
 	.unwrap()

@@ -21,10 +21,11 @@
 //! - [`DurableObjectStore`]: tables whose every partition is a Cloudflare
 //!   Durable Object, natively a [`PartitionHost`] of SQLite files (requires
 //!   `json`)
-//! - [`HttpStore`]: a store served over http (a `<ServeBlobs>` mount), read-only
+//! - [`HttpStore`]: a store served over http (a `<ServeBlobs>` mount), the
+//!   client half of beet's store protocol
 //!   (requires `json`; reads need a transport, wasm's fetch or `ureq`/`reqwest`)
-//! - [`StoreFork`]: a local store forked off an upstream one, the fork a
-//!   process keeps of a package store it reads but does not own
+//! - [`StoreReplica`]: a device's editable replica of a store it reads but
+//!   does not own, its edits kept local until pushed or reset
 //! - [`PackageProjection`]: a compiled package read as text, by path,
 //!   read-only (requires `json` and `postcard`)
 //!
@@ -44,7 +45,8 @@
 //! to the entity asking (`DesignatedTablesQuery`), only ever within the
 //! runtime's own package. A session (`SessionTableStore`) and my home
 //! (`HomeTableStore`) are found by ancestry, and `Records` reads a record
-//! through all of them.
+//! through all of them, syncing my space with the tables its package
+//! designates `SyncTableStore` (`LayerSync`).
 //!
 //! Use [`StorePlugin`] to register store types for world serialization.
 //! Concrete store types (like [`FsStore`], [`S3Store`]) are Components whose
@@ -110,6 +112,10 @@ mod user_table_store;
 #[cfg(feature = "json")]
 pub use user_table_store::*;
 #[cfg(feature = "json")]
+mod sync_table_store;
+#[cfg(feature = "json")]
+pub use sync_table_store::*;
+#[cfg(feature = "json")]
 mod layer_table_store;
 #[cfg(feature = "json")]
 pub use layer_table_store::*;
@@ -117,6 +123,10 @@ pub use layer_table_store::*;
 mod records;
 #[cfg(feature = "json")]
 pub use records::*;
+#[cfg(feature = "json")]
+mod layer_sync;
+#[cfg(feature = "json")]
+pub use layer_sync::*;
 #[cfg(feature = "json")]
 mod collection_lexicons;
 #[cfg(feature = "json")]
@@ -273,11 +283,12 @@ impl Plugin for StorePlugin {
 		// scene declares `<DurableObjectStore binding="TABLES"/>`
 		#[cfg(feature = "json")]
 		app.register_type::<DurableObjectStore>()
-			// the package's own tables and its users', each designated on
-			// its declaration, and a session's and my home's, found by
-			// ancestry
+			// the package's own tables, its users' and the ones they sync
+			// with, each designated on its declaration, and a session's and
+			// my home's, found by ancestry
 			.register_type::<PackageTableStore>()
 			.register_type::<UserTableStore>()
+			.register_type::<SyncTableStore>()
 			.register_type::<SessionTableStore>()
 			.register_type::<HomeTableStore>()
 			// tables over the nearest blob store, following it as it churns

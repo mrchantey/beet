@@ -104,6 +104,13 @@
 //! directory's compiled form reads exactly as a hosted one does. `beet
 //! compile`, `beet release`, `beet publish` and `beet verify` are the verbs.
 //!
+//! A compile is also the source directory's push to its branch, and `beet
+//! pull` the way back ([`SourceSync`]): a structured file the entry names in
+//! [`AutomergeFiles`] is held in the branch as an Automerge document, applied
+//! as a change on the heads the directory last synced at, so edits made in
+//! the branch from elsewhere merge, and a pull refuses over a file changed
+//! since the last sync ([`DirtySource`]).
+//!
 //! ```mermaid
 //! flowchart TD
 //!     files[the package's files] --> resolve_deps[each dependency resolved and pinned]
@@ -132,6 +139,7 @@ mod package_content;
 mod package_meta;
 mod package_releaser;
 mod package_resolver;
+mod source_sync;
 mod space_writer;
 use derived_files::*;
 use document::*;
@@ -142,4 +150,5 @@ pub use package_releaser::*;
 #[cfg(all(test, feature = "bsx"))]
 pub(crate) use package_resolver::test as dependency_fixtures;
 pub use package_resolver::*;
+pub use source_sync::*;
 pub use space_writer::*;

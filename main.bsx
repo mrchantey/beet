@@ -111,6 +111,12 @@ stays, an inert tag in a lean build.
 	<RenderPackage/>
 	<Schema/>
 	<Compile/>
+	<Pull/>
+	<MembersList/>
+	<MembersInvite/>
+	<MembersRemove/>
+	<Branches/>
+	<MergeBranch/>
 	<Release/>
 	<Publish/>
 	<Verify/>

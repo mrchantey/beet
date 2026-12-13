@@ -45,11 +45,11 @@ use core::str::FromStr;
 ///    Worker's binding of that name (a Worker), not the S3-compatible API,
 ///    which is an `s3://<bucket>?endpoint=..` uri.
 /// 7. `http://<host>[:port][/<path_prefix>]` / `https://..` / `http:[<path_prefix>]`:
-///    a store published over http (a site's `<ServePackage/>`),
-///    read-only. The scheme-only form is origin-relative, the `fs:<path>` of
+///    a store published over http (a site's `<ServePackage/>`), written
+///    only where its mount declares writes. The scheme-only form is origin-relative, the `fs:<path>` of
 ///    the web: a browser reads it against `location.origin`, a native process
-///    against its canonical loopback server. A process forks a remote package store
-///    into a local store (`--store-fork`) rather than writing to it.
+///    against its canonical loopback server. A process replicates a remote
+///    package store into a local store (`--replica`) rather than writing to it.
 /// 8. `sqlite:<path>`: a SQLite database file, a table store or a blob store by
 ///    which is asked for. Relative paths resolve against the context dir and `~`
 ///    expands exactly as for `fs:`. The file is a whole store: there is no key
@@ -422,8 +422,8 @@ impl StoreUri {
 	pub fn is_self_rooted(&self) -> bool { !matches!(self, Self::Fs { .. }) }
 
 	/// Whether this store is read through the network rather than owned by the
-	/// process: a process on such a package store forks its edits into a store fork
-	/// (`--store-fork`) rather than writing back.
+	/// process: a process on such a package store keeps its edits in a replica
+	/// (`--replica`) rather than writing back.
 	pub fn is_remote(&self) -> bool {
 		match self {
 			Self::Http { .. } => true,
@@ -434,20 +434,20 @@ impl StoreUri {
 		}
 	}
 
-	/// The key under which a browser holding a fork of this store keeps its
-	/// edited state: set by the fork's first write, read by the origin's
-	/// service worker before any runtime has booted, so a returning editor's
-	/// page is rendered from their fork and a first visitor's comes from the
-	/// network. Also the name of the channel the fork announces each write
-	/// on. Every side spells the store as the launch does (`--package`), so
+	/// The key under which a browser holding a replica of this store mirrors
+	/// its edited state: set by the replica's first edit and cleared with its
+	/// last, read by the origin's service worker before any runtime has
+	/// booted, so a returning editor's page is rendered from their replica and
+	/// a first visitor's comes from the network. Also the name of the channel
+	/// the replica announces each change on. Every side spells the store as the launch does (`--package`), so
 	/// they agree by construction.
-	pub fn fork_mark(&self) -> String { format!("beet:fork:{self}") }
+	pub fn replica_mark(&self) -> String { format!("beet:replica:{self}") }
 
-	/// Where a fork whose local half is this store keeps what it reads from
+	/// Where a replica whose local half is this store keeps what it reads from
 	/// its upstream, read when the upstream cannot be reached: a browser
 	/// database's sibling, `<name>-upstream` under the same prefix. Every
 	/// other kind keeps no cache.
-	pub fn fork_cache(&self) -> Option<Self> {
+	pub fn replica_cache(&self) -> Option<Self> {
 		match self {
 			Self::IndexedDb { name, path_prefix } => Some(Self::IndexedDb {
 				name: format!("{name}-upstream").into(),

@@ -3,7 +3,9 @@
 //! record of its own, named by its place, and a user's todos, a seeded
 //! collection of named records, each kept on the user's device in the
 //! `UserTableStore` the package designates, beside the patches a user lays
-//! over the entry's theme. Every case runs on both surfaces: booted
+//! over the entry's theme, the whole space reset or synced with the
+//! `SyncTableStore` that stands for the user's other devices. Every case
+//! runs on both surfaces: booted
 //! into an in-process terminal, where the device's store is the package
 //! store a reboot reads again, and served as the binary serves it to a real
 //! tab, whose runtime keeps the records in the browser's storage.
@@ -32,6 +34,8 @@ const SEEDED: &[&str] = &[
 ];
 /// The user's records, every table in one file of the device's store.
 const STORED: &str = ".records/@root.json";
+/// The tables the user's space syncs with, in the package store.
+const SYNCED: &str = ".sync/@root.json";
 /// The runtime a browser's page boots, as `just build-wasm-records` builds it
 /// into the fixture.
 const RUNTIME: &[&str] = &[
@@ -106,6 +110,70 @@ async fn an_emptied_collection_stays_empty(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
+/// Resetting my space shows the package's records again, the seed's todo
+/// read anew, across a reload.
+async fn a_reset_space_shows_the_seed_again(mut host: impl SurfaceHost) {
+	todos(&mut host).await;
+	host.click_text("Add water").await;
+	host.wait_for("water done false").await;
+	host.click_text("Tick plant").await;
+	host.wait_for("plant done true").await;
+	host.click_text("Reset my space").await;
+	host.wait_for("plant done false").await;
+	host.wait_for_absence("water done").await;
+	host.reload().await;
+	host.wait_for("plant done false").await;
+	host.shows("water done").await.xpect_false();
+	host.close().await;
+}
+
+/// What one device writes reaches another by a sync, and stays there
+/// across a reload.
+async fn todos_sync_between_devices(mut host: impl DeviceHost) {
+	todos(&mut host).await;
+	host.click_text("Add water").await;
+	host.wait_for("water done false").await;
+	host.click_text("Tick plant").await;
+	host.wait_for("plant done true").await;
+	host.click_text("Sync my space").await;
+	// water is the last record pushed, so the push is whole
+	synced(&mut host, "water").await;
+	host.forget_device().await;
+	host.wait_for("plant done false").await;
+	host.shows("water done").await.xpect_false();
+	host.click_text("Sync my space").await;
+	host.wait_for("water done false").await;
+	host.wait_for("plant done true").await;
+	host.reload().await;
+	host.wait_for("plant done true").await;
+	host.wait_for("water done false").await;
+	host.close().await;
+}
+
+/// Wait for the tables the fixture's space syncs with to hold `text`.
+async fn synced(host: &mut impl DeviceHost, text: &str) {
+	let path = fwd_path!(SYNCED);
+	poll_ext::poll_async_with(
+		async || {
+			host.step().await;
+			let held = match host.package_store().get(&path).await {
+				Ok(bytes) => String::from_utf8_lossy(&bytes).contains(text),
+				Err(_) => false,
+			};
+			match held {
+				true => ControlFlow::Break(()),
+				false => ControlFlow::Continue(()),
+			}
+			.xok()
+		},
+		Duration::from_secs(30),
+		poll_ext::DEFAULT_INTERVAL,
+	)
+	.await
+	.unwrap();
+	host.claim_absent_upstream();
+}
+
 /// A user's patch to the entry's theme, kept on their device, repaints
 /// the page on the next session and the session after it.
 async fn a_users_theme_patch_repaints_the_page(mut host: impl DeviceHost) {
@@ -137,6 +205,8 @@ on_every_surface!(
 	todos_are_created_ticked_and_listed,
 	an_emptied_collection_stays_empty,
 	a_users_theme_patch_repaints_the_page,
+	a_reset_space_shows_the_seed_again,
+	todos_sync_between_devices,
 );
 
 /// A surface whose device store a case writes as another session on the
@@ -157,6 +227,16 @@ trait DeviceHost: SurfaceHost {
 	}
 	/// Write `body` at `path` in the device's store.
 	async fn put_device(&mut self, path: &str, body: Vec<u8>);
+	/// Become another of the user's devices, holding nothing of theirs,
+	/// the current page loaded afresh.
+	async fn forget_device(&mut self);
+	/// The store the fixture is served from.
+	fn package_store(&self) -> &BlobStore;
+	/// Let the runtime's work run, between two looks at a store.
+	async fn step(&mut self);
+	/// Claim what a first sync's reads of tables not yet written were
+	/// refused: a tab sees each as a 404, a terminal sees nothing.
+	fn claim_absent_upstream(&mut self) {}
 }
 
 impl DeviceHost for TuiHost {
@@ -166,6 +246,16 @@ impl DeviceHost for TuiHost {
 			.insert(&FwdPath::new(path).unwrap(), body)
 			.await
 			.unwrap();
+	}
+	async fn forget_device(&mut self) {
+		self.settle_tasks().await;
+		self.store.remove_dir(&fwd_path!(".records")).await.unwrap();
+		self.reload().await;
+	}
+	fn package_store(&self) -> &BlobStore { &self.store }
+	async fn step(&mut self) {
+		self.settle_tasks().await;
+		self.settle(1);
 	}
 }
 
@@ -179,6 +269,31 @@ impl DeviceHost for BrowserHost {
 		))
 		.await
 		.unwrap();
+	}
+	/// A tab forgets the device's store once the page that wrote it is
+	/// gone, so nothing it had in flight lands after.
+	async fn forget_device(&mut self) {
+		self.reload().await;
+		self.evaluate(
+			"Object.keys(localStorage)\
+			 .filter(key => key.startsWith('store:records:'))\
+			 .forEach(key => localStorage.removeItem(key))",
+		)
+		.await
+		.unwrap();
+		self.reload().await;
+	}
+	fn package_store(&self) -> &BlobStore { &self.store }
+	/// A tab runs on its own.
+	async fn step(&mut self) {}
+	fn claim_absent_upstream(&mut self) {
+		self.failed_responses()
+			.into_iter()
+			.filter(|response| {
+				!(response.starts_with("404 ") && response.contains("/sync/"))
+			})
+			.collect::<Vec<_>>()
+			.xpect_empty();
 	}
 }
 

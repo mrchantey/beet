@@ -22,7 +22,7 @@ mod cli_app;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 mod worker_entry;
 
-// the service worker entry: a browser's navigations answered from the fork
+// the service worker entry: a browser's navigations answered from the replica
 // its tabs write. See [`sw_entry`].
 #[cfg(all(target_arch = "wasm32", feature = "web_sw"))]
 mod sw_entry;

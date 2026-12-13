@@ -158,6 +158,10 @@ rand = { version = "0.10", default-features = false }
 # 0.4: reached through `rand` 0.10, ie beet's own `rand` feature, and `bevy_math`,
 # `bevy_shape` and `bevy_ecs` under `bevy/default`.
 getrandom = { version = "0.4", features = ["wasm_js"] }
+# Automerge documents (`beet_core`'s `automerge_ext`, `MediaType::Automerge`),
+# the CRDT a structured document two devices edit apart is held as. Its
+# randomness rides getrandom 0.4, given its wasm backend above.
+automerge = { version = "0.12", default-features = false }
 variadics_please = "2"
 
 #💡 logging
@@ -365,6 +369,10 @@ geoip = ["beet_net?/geoip"]
 # on wasm).
 sqlite = ["net", "beet_net?/sqlite", "beet_router?/sqlite"]
 postcard = ["serde", "beet_core/postcard", "beet_net?/postcard", "beet_ui?/postcard"]
+# Automerge documents (`MediaType::Automerge`), a structured file several
+# devices and members edit offline and merge, read and written like any
+# other format.
+automerge = ["serde", "beet_core/automerge", "beet_scene?/automerge"]
 # Plaintext (de)serialization for `MediaType::Text`.
 serde_plain = ["serde", "beet_core/serde_plain"]
 # The vault layer and the secrets document on it: age identities, recipients

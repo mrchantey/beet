@@ -304,6 +304,7 @@ mod test {
 							ServeBlobs {
 								prefix: "appview".into(),
 								cache: default(),
+								write: false,
 							}
 							.into_snippet_bundle()
 						]

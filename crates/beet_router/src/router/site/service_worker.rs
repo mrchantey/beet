@@ -1,22 +1,22 @@
 //! `<ServiceWorker>` and `<ServiceWorkerScript>`: a browser's page load
 //! answered local first, by a beet runtime in the origin's service worker.
 //!
-//! A tab's runtime reads its package store through a fork, but a page load is
+//! A tab's runtime reads its package store through a replica, but a page load is
 //! a request the origin answers before any runtime exists. The service worker
 //! is the runtime that answers it: the entry, headless, under a server whose
-//! transport is the worker's `fetch` event, reading the same fork the tab
+//! transport is the worker's `fetch` event, reading the same replica the tab
 //! writes, linking and rendering and never compiling or writing (design item
 //! 125, which this module implements).
 //!
 //! ```mermaid
 //! flowchart TD
-//!     nav[a navigation] --> edited{this browser's fork edited?}
+//!     nav[a navigation] --> edited{this browser's replica edited?}
 //!     edited -->|no| network[the preload or the network answers]
 //!     network -->|unreachable| world
 //!     network --> warm[the world warms behind it]
 //!     edited -->|yes| world[the worker's world]
 //!     world --> serves{a page its router serves?}
-//!     serves -->|yes| render[rendered from the fork]
+//!     serves -->|yes| render[rendered from the replica]
 //!     serves -->|no| passthrough[the network]
 //! ```
 use beet_core::prelude::*;
@@ -27,7 +27,7 @@ use beet_net::prelude::*;
 /// script [`ServeRuntimes`](crate::prelude::ServeRuntimes) serves beside it at
 /// `/runtime/<runtime>/browser/worker.js`, sent with
 /// `Service-Worker-Allowed: /` so its scope is every page. The script is
-/// the launch the worker runs, its build and the edited state of the fork
+/// the launch the worker runs, its build and the edited state of the replica
 /// it reads, around the script that routes each navigation
 /// (`service_worker.js`). It names its build's glue and wasm by the cid its
 /// package record holds, so the script changes with every build and the browser, which
@@ -37,7 +37,7 @@ use beet_net::prelude::*;
 /// The worker answers only navigations, and only those its world serves as
 /// a page ([`FetchWorld::serves`](crate::prelude::FetchWorld::serves)): the package mount, the runtimes, the
 /// `ClientIo` socket, a route only the server has (a server island and its
-/// script among them) and every request but a read reach the network untouched. A browser whose fork holds no writes of
+/// script among them) and every request but a read reach the network untouched. A browser whose replica holds no edits of
 /// its own is answered by the network through the navigation preload, so a
 /// first visitor never waits on a cold worker, and the worker renders the
 /// same page behind it so a page visited serves offline. A returning
@@ -110,10 +110,10 @@ impl ServiceWorker {
 	}
 
 	/// The worker's script: its build's glue imported and its launch, its
-	/// wasm and its fork's edited state set, before `service_worker.js`.
+	/// wasm and its replica's edited state set, before `service_worker.js`.
 	fn script(&self, digest: &str) -> Result<String> {
 		let package = self.package.as_ref().map(StoreUri::http).transpose()?;
-		let mark = package.as_ref().map(StoreUri::fork_mark);
+		let mark = package.as_ref().map(StoreUri::replica_mark);
 		let launch = BootstrapConfig {
 			package,
 			entry: self.entry.clone(),
@@ -135,8 +135,8 @@ impl ServiceWorker {
 			 const MARK_STORE = {mark_store:?};\n\
 			 {body}",
 			global = BootstrapConfig::GLOBAL,
-			mark_db = StoreFork::MARK_DB,
-			mark_store = StoreFork::MARK_STORE,
+			mark_db = StoreReplica::MARK_DB,
+			mark_store = StoreReplica::MARK_STORE,
 			body = include_str!("./service_worker.js"),
 		)
 		.xok()
@@ -148,10 +148,10 @@ impl ServiceWorker {
 /// in a secure context (`localhost` and https), an insecure origin
 /// registering nothing and loading as a plain page does.
 ///
-/// The page also hears its fork's writes, so the first write turns the
+/// The page also hears its replica's changes, so the first edit turns the
 /// navigation preload off even while the worker is stopped (a broadcast
 /// wakes no worker), and a returning editor's next navigation never reaches
-/// the origin.
+/// the origin; a reset or a push of the last edit turns it back on.
 ///
 /// ```bsx
 /// <head><ServiceWorkerScript/></head>
@@ -167,8 +167,8 @@ pub fn ServiceWorkerScript(workers: Query<&ServiceWorker>) -> Result<Snippet> {
 	);
 	let hear = match worker.package.as_ref().map(StoreUri::http).transpose()? {
 		Some(package) => format!(
-			"new BroadcastChannel({:?}).onmessage=()=>navigator.serviceWorker.ready.then(r=>r.navigationPreload?.disable());",
-			package.fork_mark()
+			"new BroadcastChannel({:?}).onmessage=e=>navigator.serviceWorker.ready.then(r=>e.data===\"reset\"?r.navigationPreload?.enable():r.navigationPreload?.disable());",
+			package.replica_mark()
 		),
 		None => String::new(),
 	};
@@ -199,7 +199,7 @@ mod test {
 	}
 
 	/// The script imports its build's glue and boots its wasm, each named by
-	/// the cid its package record holds for the wasm, with the launch and the fork's edited state the
+	/// the cid its package record holds for the wasm, with the launch and the replica's edited state the
 	/// worker reads, never cached and scoped to every page; the files it
 	/// names are cached for good.
 	#[beet_core::test]
@@ -232,8 +232,8 @@ mod test {
 			.xpect_contains(
 				"globalThis.beetBootstrap = \"--entry=main.bsx --package=http:package\"",
 			)
-			.xpect_contains("const MARK = \"beet:fork:http:package\"")
-			.xpect_contains("const MARK_DB = \"beet-fork\"")
+			.xpect_contains("const MARK = \"beet:replica:http:package\"")
+			.xpect_contains("const MARK_DB = \"beet-replica\"")
 			.xpect_contains("self.addEventListener(\"fetch\"");
 		let wasm = world
 			.entity_mut(router)
@@ -261,7 +261,7 @@ mod test {
 
 	/// A page registers the worker only where its entry serves one, scoped
 	/// to every page and only in a secure context, and turns the preload
-	/// off on its fork's first write.
+	/// off on its replica's first write.
 	#[beet_core::test]
 	async fn registers_only_a_served_worker() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -283,7 +283,7 @@ mod test {
 				"navigator.serviceWorker.register(\"/runtime/beet-sw/browser/worker.js\",{type:\"module\",scope:\"/\"})",
 			)
 			.xpect_contains(
-				"new BroadcastChannel(\"beet:fork:http:package\").onmessage",
+				"new BroadcastChannel(\"beet:replica:http:package\").onmessage",
 			)
 			.xpect_contains("navigationPreload?.disable()");
 	}

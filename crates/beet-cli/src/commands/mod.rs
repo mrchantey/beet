@@ -9,6 +9,7 @@ mod diff;
 mod diff_png;
 mod edits;
 mod export_pdf;
+mod members;
 mod package_arg;
 #[cfg(feature = "pdf")]
 pub mod pdf_ext;
@@ -37,6 +38,7 @@ pub use compile::*;
 pub use diff::*;
 pub use edits::*;
 pub use export_pdf::*;
+pub use members::*;
 pub(crate) use package_arg::*;
 #[cfg(feature = "qrcode")]
 pub use qrcode::*;
@@ -61,6 +63,12 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<RenderPackage>()
 			.register_type::<Schema>()
 			.register_type::<Compile>()
+			.register_type::<Pull>()
+			.register_type::<MembersList>()
+			.register_type::<MembersInvite>()
+			.register_type::<MembersRemove>()
+			.register_type::<Branches>()
+			.register_type::<MergeBranch>()
 			.register_type::<Release>()
 			.register_type::<Publish>()
 			.register_type::<Verify>()

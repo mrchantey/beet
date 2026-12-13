@@ -36,6 +36,9 @@ pub(super) struct CompiledDocument {
 	/// Every file of an output dir the body names that is not made
 	/// yet, for the package's [`MissingDerivedFiles`].
 	pub missing: BTreeSet<FwdPath>,
+	/// The heads of the Automerge document it compiled from, none for any
+	/// other format.
+	pub heads: Vec<ChangeHash>,
 }
 
 impl CompiledDocument {
@@ -374,6 +377,7 @@ impl CompiledDocument {
 		let types = Self::types(&registry, def_ids, &body)?;
 		let blob = MediaType::Postcard.serialize(&body)?;
 		record.insert(&BlobRef::of(&blob, MediaType::Postcard))?;
+		let heads = Self::heads(bytes)?;
 		Self {
 			path: path.clone(),
 			source,
@@ -384,8 +388,24 @@ impl CompiledDocument {
 			field_documents,
 			types,
 			missing,
+			heads,
 		}
 		.xok()
+	}
+
+	/// The heads of `bytes` when they are an Automerge document.
+	fn heads(bytes: &MediaBytes) -> Result<Vec<ChangeHash>> {
+		cfg_if! {
+			if #[cfg(feature = "automerge")] {
+				match bytes.media_type() {
+					MediaType::Automerge => automerge_ext::heads(bytes),
+					_ => Vec::new().xok(),
+				}
+			} else {
+				let _ = bytes;
+				Vec::new().xok()
+			}
+		}
 	}
 
 	/// The scene meta of the document at `path` as written, nothing resolved:

@@ -282,6 +282,9 @@ impl Plugin for RouterPlugin {
 			// and the package a page's tab boots, at `/package`
 			.install_types::<(ServeBlobs, ServePackage)>()
 			.register_type::<ServeBlobsHandler>()
+			// each account's home package at `/@<handle>`, middleware on the
+			// host's router (`<Router {ServeHandles}>`)
+			.register_type::<ServeHandles>()
 			// any document in the store a request names, rendered as it
 			// accepts (`<DocumentView/>`, `view docs/plan.docx`)
 			.register_type::<DocumentView>()

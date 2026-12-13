@@ -30,6 +30,10 @@ pub mod digest_ext;
 pub mod display_ext;
 // Cross-platform env access; no_std reads return "not found" so callers fall
 // back to defaults (it does not need std like the rest of `path_utils`).
+/// Automerge documents as values, created, applied on synced heads and
+/// merged.
+#[cfg(feature = "automerge")]
+pub mod automerge_ext;
 pub mod env_ext;
 mod file_span;
 mod glob_filter;

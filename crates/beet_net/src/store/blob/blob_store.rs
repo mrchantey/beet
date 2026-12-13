@@ -335,6 +335,15 @@ impl BlobProvider for BlobStore {
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		self.provider.insert(path, body)
 	}
+	fn insert_many(
+		&self,
+		entries: Vec<(FwdPath, Bytes)>,
+	) -> SendBoxedFuture<Result> {
+		self.provider.insert_many(entries)
+	}
+	fn remove_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		self.provider.remove_dir(path)
+	}
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.provider.list()
 	}
@@ -375,6 +384,12 @@ impl BlobProvider for BlobStore {
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<(Bytes, BlobVersion)>>> {
 		self.provider.get_versioned(path)
+	}
+	fn version(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobVersion>>> {
+		self.provider.version(path)
 	}
 	fn insert_if(
 		&self,

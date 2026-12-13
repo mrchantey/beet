@@ -1,0 +1,222 @@
+//! My space's verbs, [`ResetSpace`] and [`SyncSpace`], each moving what is
+//! stored around every record shown, so each is read again.
+use super::inline_record::LayeredRecord;
+use super::named_record::PackageCollections;
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// Answers [`ResetSpace`] and [`SyncSpace`] for the package an entity is
+/// under, then reads every record and layer shown again
+/// ([`read_again`](Self::read_again)).
+pub(crate) struct SpaceVerbs;
+
+/// Which of my space's verbs to run.
+#[derive(Debug, Clone, Copy)]
+enum SpaceOp {
+	/// [`Records::reset`].
+	Reset,
+	/// [`Records::sync`].
+	Sync,
+}
+
+impl SpaceVerbs {
+	/// Discard everything my space holds for the package a [`ResetSpace`]
+	/// reaches ([`Records::reset`]).
+	pub(crate) fn reset(ev: On<ResetSpace>, mut commands: Commands) {
+		Self::run(&mut commands, ev.entity, SpaceOp::Reset);
+	}
+
+	/// Sync my space for the package a [`SyncSpace`] reaches with the tables
+	/// it designates ([`Records::sync`]).
+	pub(crate) fn sync(ev: On<SyncSpace>, mut commands: Commands) {
+		Self::run(&mut commands, ev.entity, SpaceOp::Sync);
+	}
+
+	/// Run `op` over the records of `entity`'s package, then read what it
+	/// moved again.
+	fn run(commands: &mut Commands, entity: Entity, op: SpaceOp) {
+		commands.queue(move |world: &mut World| {
+			let Ok(mut entity) = world.get_entity_mut(entity) else {
+				return;
+			};
+			entity.run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let records =
+						PackageCollections::of(&entity).await?.records;
+					match op {
+						SpaceOp::Reset => records.reset().await?,
+						SpaceOp::Sync => {
+							let report = records.sync().await?;
+							debug!("synced my space: {report:?}");
+						}
+					}
+					entity.world().with(Self::read_again).await;
+					OK
+				},
+			);
+		});
+	}
+
+	/// Read every layer, list and record shown again from what is stored,
+	/// for a change made around them: each list's rows cloned afresh, each
+	/// bound record read over its default, no edit of it kept, since what
+	/// is stored now holds every edit made before.
+	pub(crate) fn read_again(world: &mut World) {
+		SceneLayers::refresh(world);
+		let rows = world
+			.query_filtered::<Entity, With<CollectionRow>>()
+			.iter(world)
+			.collect::<Vec<_>>();
+		for row in rows {
+			world.entity_mut(row).despawn();
+		}
+		let lists = world
+			.query_filtered::<Entity, With<CollectionRows>>()
+			.iter(world)
+			.collect::<Vec<_>>();
+		for list in lists {
+			CollectionRows::list(world, list);
+		}
+		let bound = world
+			.query_filtered::<
+				(Entity, &Record, Option<&RecordDefault>),
+				With<LayeredRecord>,
+			>()
+			.iter(world)
+			.filter_map(|(entity, record, default)| {
+				let default = default.map(|default| default.0.clone());
+				(entity, record.id.clone()?, default.unwrap_or_default())
+					.xsome()
+			})
+			.collect::<Vec<_>>();
+		for (entity, id, default) in bound {
+			// reading the default back is no edit, so nothing writes it
+			if let Some(mut record) = world.get_mut::<Record>(entity) {
+				record.bypass_change_detection().value = default;
+			}
+			match id {
+				RecordId::Inline { .. } => LayeredRecord::place(world, entity),
+				RecordId::Named { .. } => {
+					world.entity_mut(entity).run_async_local(
+						async move |entity: AsyncEntity| -> Result {
+							NamedRecords::place(&entity, id).await
+						},
+					);
+				}
+			}
+		}
+	}
+}
+
+#[cfg(all(test, feature = "compile", feature = "bsx"))]
+mod test {
+	use super::super::inline_record::test::*;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// A count, an inline record, beside a seeded collection of todos.
+	const MAIN: &str = r#"<main>
+	<Collection name="org.beet.beetmania.todo" key="tid" seed="seeds/todos.json">
+		<StringField name="title"/>
+	</Collection>
+	<p>{$record:count=0}</p>
+	<ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:title}</li></ul>
+</main>"#;
+
+	/// The one todo every user starts with.
+	const SEED: &str = r#"{"3lf2a7kq3xc2a": {"title": "plant"}}"#;
+
+	/// A runtime on `device`, my space synced with `upstream`.
+	async fn boot_synced(
+		device: &Device,
+		upstream: &InMemoryTableStore,
+	) -> World {
+		try_boot(
+			&[("main.bsx", MAIN), ("seeds/todos.json", SEED)],
+			(UserTableStore, device.0.clone(), children![(
+				SyncTableStore,
+				upstream.clone()
+			)]),
+		)
+		.await
+		.unwrap()
+	}
+
+	/// Each listed todo's title, sorted.
+	fn titles(world: &mut World) -> Vec<String> {
+		let mut titles = world
+			.query_once::<(&CollectionRow, &Record)>()
+			.into_iter()
+			.map(|(_, record)| {
+				record.value["title"].as_str().unwrap().to_string()
+			})
+			.collect::<Vec<_>>();
+		titles.sort();
+		titles
+	}
+
+	/// The inline record holding the count.
+	fn counter(world: &mut World) -> Entity {
+		world
+			.query_once::<(Entity, &Record)>()
+			.into_iter()
+			.find(|(_, record)| record.is_inline())
+			.unwrap()
+			.0
+	}
+
+	fn count(world: &mut World) -> i64 {
+		let entity = counter(world);
+		world
+			.get::<Record>(entity)
+			.unwrap()
+			.read_field::<i64>(&FieldPath::parse("count"))
+			.unwrap()
+	}
+
+	/// Trigger one of my space's verbs from the list, then settle.
+	async fn trigger<E: for<'a> EntityEvent<Trigger<'a>: Default>>(
+		world: &mut World,
+		event: impl FnOnce(Entity) -> E,
+	) {
+		let list = world.query_once::<(Entity, &CollectionRows)>()[0].0;
+		world.entity_mut(list).trigger(event);
+		settle(world).await;
+	}
+
+	/// What one device wrote reaches another by a sync, every record shown
+	/// read again, and a reset of the second shows the seed and the
+	/// default again.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn syncs_and_resets_what_is_shown() {
+		let upstream = InMemoryTableStore::new();
+		let mut first = boot_synced(&Device::default(), &upstream).await;
+		let entity = counter(&mut first);
+		first
+			.get_mut::<Record>(entity)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("count")], 2)
+			.unwrap();
+		settle(&mut first).await;
+		trigger(&mut first, |entity| CreateRecord {
+			entity,
+			collection: Nsid::parse("org.beet.beetmania.todo").unwrap(),
+			value: value!({ "title": "water" }),
+		})
+		.await;
+		trigger(&mut first, |entity| SyncSpace { entity }).await;
+
+		let mut second = boot_synced(&Device::default(), &upstream).await;
+		titles(&mut second).xpect_eq(vec!["plant"]);
+		count(&mut second).xpect_eq(0);
+		trigger(&mut second, |entity| SyncSpace { entity }).await;
+		titles(&mut second).xpect_eq(vec!["plant", "water"]);
+		count(&mut second).xpect_eq(2);
+
+		trigger(&mut second, |entity| ResetSpace { entity }).await;
+		titles(&mut second).xpect_eq(vec!["plant"]);
+		count(&mut second).xpect_eq(0);
+	}
+}

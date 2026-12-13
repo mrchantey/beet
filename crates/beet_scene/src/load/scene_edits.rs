@@ -882,12 +882,12 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// An edit written through a fork of a published package lands in the
-	/// fork's local half as patches, and a fresh fork over the same halves
+	/// An edit written through a replica of a published package lands in the
+	/// replica's local half as patches, and a fresh replica over the same halves
 	/// reads them back over the published scene, which is untouched: a
 	/// browser's edits surviving its reload.
 	#[beet_core::test]
-	async fn an_edit_through_a_fork_reads_back() {
+	async fn an_edit_through_a_replica_reads_back() {
 		let world = (AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
 		let upstream = BlobStore::temp();
 		for (path, text) in [
@@ -909,8 +909,9 @@ mod test {
 			.unwrap();
 		let name = report.package.name.clone();
 		let local = BlobStore::temp();
-		let fork =
-			|| BlobStore::new(StoreFork::new(local.clone(), upstream.clone()));
+		let replica = || {
+			BlobStore::new(StoreReplica::new(local.clone(), upstream.clone()))
+		};
 		let open = async |store: BlobStore| {
 			LinkedPackage::open(
 				PackageLoader::new(
@@ -925,7 +926,7 @@ mod test {
 			.unwrap()
 		};
 		let card = DocPath::from(fwd_path!("Card.bsx"));
-		let linked = open(fork()).await;
+		let linked = open(replica()).await;
 		let original = linked.package().scene(&card).unwrap().1;
 		let body = DocParsers::of(&world)
 			.body(&MediaBytes::new_bsx("<i>two</i>"))
@@ -939,7 +940,7 @@ mod test {
 			.await
 			.unwrap();
 		edited.xpect_not_eq(original.clone());
-		open(fork())
+		open(replica())
 			.await
 			.package()
 			.scene(&card)
@@ -955,12 +956,12 @@ mod test {
 			.xpect_eq(original);
 	}
 
-	/// An edit in a browser's fork is kept across a source change on the
+	/// An edit in a browser's replica is kept across a source change on the
 	/// server: the server's compile moves the published package, and the
-	/// tab's compile of the fork lays the edit's patches over it, saying the
+	/// tab's compile of the replica lays the edit's patches over it, saying the
 	/// source moved under them.
 	#[beet_core::test]
-	async fn an_edit_through_a_fork_survives_an_upstream_compile() {
+	async fn an_edit_through_a_replica_survives_an_upstream_compile() {
 		let world = (AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
 		let parsers = DocParsers::of(&world).clone();
 		let upstream = BlobStore::temp();
@@ -981,8 +982,9 @@ mod test {
 		);
 		let name = server.compile(&upstream, &main).await.unwrap().package.name;
 		let local = BlobStore::temp();
-		let fork =
-			|| BlobStore::new(StoreFork::new(local.clone(), upstream.clone()));
+		let replica = || {
+			BlobStore::new(StoreReplica::new(local.clone(), upstream.clone()))
+		};
 		let open = async |store: BlobStore| {
 			LinkedPackage::open(
 				PackageLoader::new(
@@ -997,7 +999,7 @@ mod test {
 			.unwrap()
 		};
 		let body = parsers.body(&MediaBytes::new_bsx("<i>two</i>")).unwrap();
-		let edited = open(fork())
+		let edited = open(replica())
 			.await
 			.write_patches(&parsers, &card, &body)
 			.await
@@ -1015,11 +1017,11 @@ mod test {
 			.unwrap()
 			.1;
 		published.xpect_not_eq(edited.clone());
-		PackageCompiler::new(parsers, PackageLoader::local_pds(&fork()))
-			.compile(&fork(), &main)
+		PackageCompiler::new(parsers, PackageLoader::local_pds(&replica()))
+			.compile(&replica(), &main)
 			.await
 			.unwrap();
-		let tab = open(fork()).await;
+		let tab = open(replica()).await;
 		tab.package().scenes().0[&card]
 			.body_cid()
 			.unwrap()

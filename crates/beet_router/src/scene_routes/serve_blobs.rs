@@ -18,10 +18,18 @@ pub(crate) const STORE_PATH_PARAM: &str = "store_path";
 /// co-locate a store of its own. The greedy trailing capture and the
 /// request/response adapter are private details ServeBlobs inserts for itself.
 ///
-/// The mount is also a store another process reads, an `HttpStore` reading it
-/// key for key; its listing rides the same route under `json`: `GET
-/// /assets/docs?list` answers the keys under `docs` as a JSON array, relative
-/// to it. The package a page's tab boots is published by [`ServePackage`].
+/// The mount is also the server half of beet's one store protocol, the store
+/// another process reads and, where declared `write`, writes through an
+/// `HttpStore`, key for key: its listing rides the same route under `json`
+/// (`GET /assets/docs?list` answers the keys under `docs` as a JSON array,
+/// relative to it), and the protocol's table is `HttpStore`'s docs. Without
+/// `write` every write answers `405`, so a published site is never written
+/// through its own mount. The package a page's tab boots is published by
+/// [`ServePackage`].
+///
+/// ```bsx
+/// <ServeBlobs prefix="store" write/>
+/// ```
 #[template]
 pub fn ServeBlobs(
 	/// The mount path the static files are served under, eg `assets`.
@@ -31,8 +39,12 @@ pub fn ServeBlobs(
 	/// edge TTL is the [`CacheHeaders`] default, refreshed early by a deploy
 	/// purge. Unset serves with no cache header (a live dev mount).
 	cache: Option<Duration>,
+	/// Answer the store protocol's writes, `PUT` and `DELETE` on a path or a
+	/// directory, into the served store.
+	#[prop(default)]
+	write: bool,
 ) -> impl Bundle {
-	serve_blobs(prefix, cache)
+	serve_blobs(prefix, cache, write)
 }
 
 /// Publishes the package the runtime serves at `/package`, the store a
@@ -58,16 +70,23 @@ pub fn ServePackage(
 	repos: AncestorQuery<&PackageRepo>,
 ) -> impl Bundle {
 	let repo = repos.get(entity).ok().map(|repo| repo.store().clone());
-	(serve_blobs(prefix, cache), OnSpawn::insert_option(repo))
+	(
+		serve_blobs(prefix, cache, false),
+		OnSpawn::insert_option(repo),
+	)
 }
 
 /// A static-file route under `prefix` serving its nearest self-or-ancestor
 /// [`BlobStore`], the bundle [`ServeBlobs`] and [`ServePackage`] share.
-fn serve_blobs(prefix: String, cache: Option<Duration>) -> impl Bundle {
+fn serve_blobs(
+	prefix: String,
+	cache: Option<Duration>,
+	write: bool,
+) -> impl Bundle {
 	(
 		PathPartial::new(format!("{prefix}/*{STORE_PATH_PARAM}?")),
-		ServeBlobsHandler,
-		route::exchange_overload::<RequestParts, Response, _, _>(),
+		ServeBlobsHandler { write },
+		route::exchange_overload::<Request, Response, _, _>(),
 		OnSpawn::new(move |entity: &mut EntityWorldMut| {
 			if let Some(browser_max_age) = cache {
 				entity.insert(CacheHeaders {
@@ -79,23 +98,31 @@ fn serve_blobs(prefix: String, cache: Option<Duration>) -> impl Bundle {
 	)
 }
 
-/// The static-file handler behind [`ServeBlobs`]: serves the greedy
-/// [`STORE_PATH_PARAM`] capture from the nearest self-or-ancestor [`BlobStore`].
+/// The handler behind [`ServeBlobs`]: answers the store protocol over the
+/// greedy [`STORE_PATH_PARAM`] capture from the nearest self-or-ancestor
+/// [`BlobStore`], a read by static-host rules (see [`serve_blob`]) and, where
+/// `write` is declared, a `PUT` or `DELETE` of a path or a directory.
 ///
 /// Resolves the store by composition rather than constructing one, so any adjacent
 /// store (filesystem, S3, in-memory) backs the route. A co-located [`DirPath`] has
-/// already scoped that store to its subdir, so this just reads the resolved store;
-/// serving rules mirror a static host (see [`serve_blob`]).
+/// already scoped that store to its subdir, so this just reads the resolved store.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub(crate) async fn ServeBlobsHandler(
+	/// Whether the store protocol's writes reach the store, else `405`.
+	#[field]
+	write: bool,
 	/// Answer the keys under the path as a JSON array, relative to it, rather
 	/// than the file: the listing an `HttpStore` reads the mount through, its
 	/// `LIST_PARAM`.
 	#[param]
 	list: bool,
-	cx: ActionContext<RequestParts>,
+	/// The request names a directory: a `PUT` writes the batch its body
+	/// holds beneath it, a `DELETE` removes everything there.
+	#[param]
+	dir: bool,
+	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	// the nearest self-or-ancestor store (a `DirPath` co-located on this route has
 	// already scoped it to the served subdir).
@@ -113,8 +140,8 @@ pub(crate) async fn ServeBlobsHandler(
 		})?,
 		None => FwdPath::default(),
 	};
-	// a secrets document sitting in the served store is never served or
-	// listed, however the store is mounted
+	// a secrets document sitting in the served store is never served,
+	// listed or written, however the store is mounted
 	let documents = cx
 		.caller
 		.with_state::<Query<&Secrets>, _>(|_, documents| {
@@ -122,13 +149,179 @@ pub(crate) async fn ServeBlobsHandler(
 		})
 		.await?;
 	let hidden = |key: &str| documents.iter().any(|doc| doc.lands_at(key));
-	if list {
-		return list_blobs(&store, &path, &hidden).await;
+	let method = *cx.input.method();
+	match method {
+		HttpMethod::Get | HttpMethod::Head if list => {
+			list_blobs(&store, &path, &hidden).await
+		}
+		HttpMethod::Get | HttpMethod::Head => {
+			if hidden(path.as_str()) {
+				return Err(HttpError::new(StatusCode::NOT_FOUND, "").into());
+			}
+			read_blob(&store, &path).await
+		}
+		HttpMethod::Put | HttpMethod::Delete if !write => Err(HttpError::new(
+			StatusCode::METHOD_NOT_ALLOWED,
+			"this mount is read only: declare `<ServeBlobs write/>` to accept writes",
+		)
+		.into()),
+		HttpMethod::Put | HttpMethod::Delete => {
+			write_blobs(&store, &path, dir, &hidden, cx.input).await
+		}
+		_ => Err(HttpError::new(
+			StatusCode::METHOD_NOT_ALLOWED,
+			format!("the store protocol has no `{method}`"),
+		)
+		.into()),
 	}
-	if hidden(path.as_str()) {
-		return Err(HttpError::new(StatusCode::NOT_FOUND, "").into());
+}
+
+/// A read of `path`: by static-host rules, carrying the object's version as
+/// its `ETag` where the store keeps versions, which a conditional write
+/// names.
+async fn read_blob(store: &BlobStore, path: &FwdPath) -> Result<Response> {
+	if store.conditional_writes() && !path.as_str().is_empty() {
+		if let Some((bytes, version)) = store.get_versioned(path).await? {
+			return Response::ok()
+				.with_media(MediaBytes::new(
+					MediaType::from_path(path.as_str()),
+					bytes,
+				))
+				.with_header("etag", &format!("\"{}\"", version.as_str()))
+				.xok();
+		}
 	}
-	serve_blob(&store, &path).await
+	serve_blob(store, path).await
+}
+
+/// A `PUT` or `DELETE` of `path`, or of the directory there when `dir`,
+/// under the condition its headers name.
+async fn write_blobs(
+	store: &BlobStore,
+	path: &FwdPath,
+	dir: bool,
+	hidden: &(dyn Fn(&str) -> bool + Sync),
+	request: Request,
+) -> Result<Response> {
+	let refuse_hidden = |key: &FwdPath| -> Result {
+		match hidden(key.as_str()) {
+			true => Err(HttpError::new(
+				StatusCode::FORBIDDEN,
+				format!(
+					"`{key}` is a secrets document, never written through a mount"
+				),
+			)
+			.into()),
+			false => Ok(()),
+		}
+	};
+	let condition = request_condition(request.headers())?;
+	let method = *request.method();
+	match (method, dir) {
+		(HttpMethod::Put, true) => {
+			let content_type = request
+				.headers()
+				.first_raw("content-type")
+				.unwrap_or_default()
+				.to_string();
+			let body = request.into_parts().1.into_bytes().await?;
+			let entries = StoreBatch::decode(&content_type, &body)
+				.map_err(|err| {
+					HttpError::new(StatusCode::BAD_REQUEST, err.to_string())
+				})?
+				.into_entries()
+				.into_iter()
+				.map(|(key, bytes)| {
+					let key = path.join(&key);
+					refuse_hidden(&key)?;
+					Ok((key, bytes))
+				})
+				.collect::<Result<Vec<_>>>()?;
+			store.insert_many(entries).await?;
+			Response::from_status(StatusCode::NO_CONTENT).xok()
+		}
+		(HttpMethod::Put, false) => {
+			refuse_hidden(path)?;
+			let body = request.into_parts().1.into_bytes().await?;
+			match condition {
+				BlobCondition::Any => {
+					store.insert(path, body).await?;
+					Response::from_status(StatusCode::NO_CONTENT).xok()
+				}
+				condition => match store.insert_if(path, body, condition).await
+				{
+					Ok(version) => {
+						Response::from_status(StatusCode::NO_CONTENT)
+							.with_header(
+								"etag",
+								&format!("\"{}\"", version.as_str()),
+							)
+							.xok()
+					}
+					Err(err) => conflict_status(err),
+				},
+			}
+		}
+		(_, true) => {
+			store.remove_dir(path).await?;
+			Response::from_status(StatusCode::NO_CONTENT).xok()
+		}
+		(_, false) => {
+			refuse_hidden(path)?;
+			if condition == BlobCondition::Any {
+				if !store.exists(path).await? {
+					return Err(HttpError::new(
+						StatusCode::NOT_FOUND,
+						format!("no file at `{path}`"),
+					)
+					.into());
+				}
+				store.remove(path).await?;
+				return Response::from_status(StatusCode::NO_CONTENT).xok();
+			}
+			match store.remove_if(path, condition).await {
+				Ok(()) => Response::from_status(StatusCode::NO_CONTENT).xok(),
+				Err(err) => conflict_status(err),
+			}
+		}
+	}
+}
+
+/// The condition a write's `If-Match` or `If-None-Match: *` names.
+fn request_condition(headers: &HeaderMap) -> Result<BlobCondition> {
+	match (
+		headers.first_raw("if-match"),
+		headers.first_raw("if-none-match"),
+	) {
+		(Some(_), Some(_)) => Err(HttpError::new(
+			StatusCode::BAD_REQUEST,
+			"a write takes `If-Match` or `If-None-Match`, not both",
+		)
+		.into()),
+		(Some(tag), None) => BlobCondition::Matches(BlobVersion::new(
+			tag.trim().trim_start_matches("W/").trim_matches('"'),
+		))
+		.xok(),
+		(None, Some("*")) => BlobCondition::Absent.xok(),
+		(None, Some(other)) => Err(HttpError::new(
+			StatusCode::BAD_REQUEST,
+			format!("`If-None-Match: {other}`: a write names `*` alone"),
+		)
+		.into()),
+		(None, None) => BlobCondition::Any.xok(),
+	}
+}
+
+/// A conditional write's failure as its answer: a [`BlobConflict`] is `412`.
+fn conflict_status(err: BevyError) -> Result<Response> {
+	match err.downcast_ref::<BlobConflict>() {
+		Some(conflict) => Err(HttpError::new(
+			StatusCode::PRECONDITION_FAILED,
+			conflict.to_string(),
+		)
+		.into()),
+		None => Err(err),
+	}
 }
 
 /// The keys under `path` as a JSON array, relative to it: the mount's root
@@ -193,7 +386,12 @@ pub fn AssetsDir(
 	// the props struct directly rather than `rsx!`: an already-`Option` prop has no
 	// call-site conversion, only the bare inner value does.
 	(
-		ServeBlobs { prefix, cache }.into_snippet_bundle(),
+		ServeBlobs {
+			prefix,
+			cache,
+			write: false,
+		}
+		.into_snippet_bundle(),
 		DirPath(src),
 	)
 }
@@ -225,6 +423,7 @@ mod test {
 		ServeBlobs {
 			prefix: mount.into(),
 			cache: default(),
+			write: false,
 		}
 		.into_snippet_bundle()
 	}
@@ -386,11 +585,44 @@ mod test {
 			.xpect_eq(vec![fwd_path!("a.md"), fwd_path!("b/c.md")]);
 	}
 
+	/// `store` mounted at `/package` on a real loopback listener, strict as a
+	/// served site's url space is, so every flag the protocol names must be
+	/// one the route declares; answers the mount's url.
+	#[cfg(all(
+		feature = "json",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	fn serve_store(store: BlobStore, write: bool) -> String {
+		let (mut server, on_spawn) =
+			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+		// leave the process-global loopback port to whoever owns it
+		server.canonical = false;
+		let url = server.local_url();
+		std::thread::spawn(move || {
+			App::new()
+				.add_plugins((MinimalPlugins, RouterPlugin))
+				.spawn((server, on_spawn, store, children![(
+					Router::default(),
+					RejectUnknownParams,
+					children![
+						ServeBlobs {
+							prefix: "package".into(),
+							cache: default(),
+							write,
+						}
+						.into_snippet_bundle()
+					]
+				)]))
+				.run();
+		});
+		format!("{url}/package")
+	}
+
 	/// The mount read back through an [`HttpStore`] over a real listener: a
 	/// key reads, a listing lists (the root and a subdir), and a missing key is
 	/// absent rather than an error, the miss a store fork reads through to
-	/// its upstream on. The url space is strict, as a served site's is, so the listing's
-	/// flag must be one the route declares.
+	/// its upstream on.
 	#[cfg(all(
 		feature = "json",
 		feature = "http",
@@ -409,22 +641,7 @@ mod test {
 				.await
 				.unwrap();
 		}
-		let (mut server, on_spawn) =
-			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
-		// leave the process-global loopback port to whoever owns it
-		server.canonical = false;
-		let url = server.local_url();
-		std::thread::spawn(move || {
-			App::new()
-				.add_plugins((MinimalPlugins, RouterPlugin))
-				.spawn((server, on_spawn, store, children![(
-					Router::default(),
-					RejectUnknownParams,
-					children![serve_route("package")]
-				)]))
-				.run();
-		});
-		let http = BlobStore::new(HttpStore::new(format!("{url}/package")));
+		let http = BlobStore::new(HttpStore::new(serve_store(store, false)));
 		http.get_media(&fwd_path!("main.bsx"))
 			.await
 			.unwrap()
@@ -463,6 +680,106 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(vec![fwd_path!("a.md"), fwd_path!("b/c.md")]);
+		// a mount not declared `write` refuses every write
+		http.insert(&fwd_path!("main.bsx"), "<Router/>")
+			.await
+			.unwrap_err()
+			.downcast_ref::<HttpError>()
+			.unwrap()
+			.status_code
+			.xpect_eq(StatusCode::METHOD_NOT_ALLOWED);
+		http.remove(&fwd_path!("main.bsx"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("read only");
+	}
+
+	/// A mount declared `write` is the whole store protocol through an
+	/// [`HttpStore`]: a put, a remove, a directory written in one request and
+	/// removed in another, and a conditional write on the version a read
+	/// answered, a stale one refused as the conflict a caller retries on.
+	#[cfg(all(
+		feature = "json",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn an_http_store_writes_a_writable_mount() {
+		let store = BlobStore::temp();
+		let http =
+			BlobStore::new(HttpStore::new(serve_store(store.clone(), true)));
+		http.insert(&fwd_path!("scene.json"), "{}").await.unwrap();
+		store
+			.get(&fwd_path!("scene.json"))
+			.await
+			.unwrap()
+			.to_vec()
+			.xpect_eq(b"{}".to_vec());
+		// a directory in one request, and out again in another
+		http.insert_many(vec![
+			(fwd_path!("docs/a.md"), "# a".into()),
+			(fwd_path!("docs/b/c.md"), "# c".into()),
+		])
+		.await
+		.unwrap();
+		store
+			.with_subdir(fwd_path!("docs"))
+			.list()
+			.await
+			.unwrap()
+			.xpect_eq(vec![fwd_path!("a.md"), fwd_path!("b/c.md")]);
+		http.remove_dir(&fwd_path!("docs")).await.unwrap();
+		store
+			.list()
+			.await
+			.unwrap()
+			.xpect_eq(vec![fwd_path!("scene.json")]);
+		// a write on the version read lands, a second on the same is stale
+		let (_, version) = http
+			.get_versioned(&fwd_path!("scene.json"))
+			.await
+			.unwrap()
+			.unwrap();
+		// the version alone is asked by a `HEAD`, the same token
+		http.version(&fwd_path!("scene.json"))
+			.await
+			.unwrap()
+			.xpect_eq(Some(version.clone()));
+		http.version(&fwd_path!("absent.json"))
+			.await
+			.unwrap()
+			.xpect_none();
+		http.insert_if(
+			&fwd_path!("scene.json"),
+			"{\"a\":1}".into(),
+			BlobCondition::Matches(version.clone()),
+		)
+		.await
+		.unwrap();
+		http.insert_if(
+			&fwd_path!("scene.json"),
+			"{\"a\":2}".into(),
+			BlobCondition::Matches(version),
+		)
+		.await
+		.unwrap_err()
+		.downcast_ref::<BlobConflict>()
+		.xpect_some();
+		http.insert_if(
+			&fwd_path!("scene.json"),
+			"{}".into(),
+			BlobCondition::Absent,
+		)
+		.await
+		.unwrap_err()
+		.downcast_ref::<BlobConflict>()
+		.xpect_some();
+		http.remove(&fwd_path!("scene.json")).await.unwrap();
+		http.exists(&fwd_path!("scene.json"))
+			.await
+			.unwrap()
+			.xpect_false();
 	}
 
 	/// An extensionless path serves `<path>/index.html`, the static-host fallback.

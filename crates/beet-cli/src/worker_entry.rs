@@ -191,7 +191,7 @@ async fn build(app: App) -> Result<FetchWorld> {
 	let config = BootstrapConfig::get();
 	let resolved = entry_build::resolve_entry(
 		config.package.as_ref(),
-		config.store_fork.as_ref(),
+		config.replica.as_ref(),
 		config.entry.as_deref(),
 	)
 	.await?

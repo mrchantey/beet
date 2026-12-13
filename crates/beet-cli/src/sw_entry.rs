@@ -1,5 +1,5 @@
 //! The service worker entry: the binary built for a browser's service worker
-//! (`web_sw`) answers its origin's navigations from the same fork the tab
+//! (`web_sw`) answers its origin's navigations from the same replica the tab
 //! writes.
 //!
 //! Its script (`<ServiceWorker>`) routes each navigation and calls the
@@ -79,7 +79,7 @@ impl ServiceWorkerEntry {
 		let config = BootstrapConfig::get();
 		let resolved = entry_build::resolve_entry(
 			config.package.as_ref(),
-			config.store_fork.as_ref(),
+			config.replica.as_ref(),
 			config.entry.as_deref(),
 		)
 		.await?;

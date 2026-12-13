@@ -54,19 +54,9 @@ impl ServedRelease {
 			return Ok(None);
 		}
 		let repo = reach.repo();
-		let Some(home) = repo
-			.get_record(
-				&HomeRecord::COLLECTION,
-				&Rkey::parse(HomeRecord::RKEY)?,
-			)
-			.await?
-		else {
+		let Some(name) = repo.home_package().await? else {
 			return Ok(None);
 		};
-		let name = HomeRecord::accept(EntityBodyRecord::try_from(home.value)?)?
-			.body()
-			.get::<Home>()?
-			.package;
 		match repo
 			.get_record(
 				&ReleaseRecord::COLLECTION,
