@@ -116,32 +116,33 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 			.entity(cx.entity)
 			.insert(ScopeAnchor(router));
 	}
+	// the opening load begins here rather than in the task, so it is the
+	// first load whatever order the tasks run in, and a navigation made before
+	// its page lands is newer and wins
+	let load = world
+		.get_mut::<Navigator>(cx.entity)
+		.unwrap()
+		.begin_navigation(None);
 	world
 		.commands()
 		.entity(cx.entity)
 		.queue_async(async |entity| {
 			let navigator = entity.id();
-			// a session can close (despawning its co-located navigator) before this
-			// boot task runs or between its await points, eg a multi-tenant SSH
-			// client that connects and immediately disconnects. A despawned entity is
-			// a clean exit, not an error to surface to the command error handler.
-			let Ok(home_url) =
-				entity.get(|nav: &Navigator| nav.home_url.clone()).await
-			else {
-				return Ok(());
-			};
-			// world handle kept before `navigate_to` consumes `entity`, for the
+			let home_url = load.url.clone();
+			// world handle kept before the load consumes `entity`, for the
 			// error-page render below.
 			let world = entity.world().clone();
 			// a failed opening load (eg network down) renders a user-facing
 			// error page in place of the missing page rather than crashing the
-			// host or leaving it blank, while still logging the cause.
-			if let Err(err) = Navigator::navigate_with(
-				entity,
-				home_url.clone(),
-				LoadCause::Open,
-			)
-			.await
+			// host or leaving it blank, while still logging the cause. A
+			// session can close (despawning its co-located navigator) before
+			// this task runs, eg a multi-tenant SSH client that connects and
+			// immediately disconnects, which is a clean exit.
+			if let Err(err) =
+				Navigator::fetch_and_render(entity, load, LoadCause::Open).await
+				&& world
+					.with(move |world| world.get_entity(navigator).is_ok())
+					.await
 			{
 				error!("Navigator failed to open {home_url}: {err}");
 				let message = err.to_string();
@@ -319,12 +320,33 @@ impl Navigator {
 		self.history_cursor = self.history.len() - 1;
 	}
 
-	/// Begin a page load, making it the newest so any load still in flight
-	/// will throw its page away, and answer its id.
-	fn begin_load(&mut self) -> LoadId {
+	/// Begin loading `url`, making it the newest load so any still in flight
+	/// will throw its page away.
+	fn begin_load(&mut self, url: Url) -> PageLoad {
 		self.loading = true;
 		self.newest_load = LoadId(self.newest_load.0 + 1);
-		self.newest_load
+		PageLoad {
+			id: self.newest_load,
+			transport: self.transport.clone(),
+			user_agent: self.user_agent.clone(),
+			url,
+			accepts: self.accepts.clone(),
+		}
+	}
+
+	/// Push `url`, resolved against the current page, onto history and begin
+	/// loading it, the home url where `None`.
+	fn begin_navigation(&mut self, url: Option<Url>) -> PageLoad {
+		let url = url.unwrap_or_else(|| self.home_url.clone());
+		let resolved = self.resolve(url);
+		self.push_history(resolved.clone());
+		self.begin_load(resolved)
+	}
+
+	/// Begin loading the current history entry.
+	fn begin_current(&mut self) -> PageLoad {
+		let url = self.current_url().clone();
+		self.begin_load(url)
 	}
 
 	/// Replace the current history entry with `url`, so a followed redirect
@@ -365,91 +387,44 @@ impl Navigator {
 		cause: LoadCause,
 	) -> Result {
 		let url = url.into();
-		// resolve relative url and push history
-		let (load_id, transport, user_agent, resolved, accepts) = entity
+		let load = entity
 			.get_mut(move |mut nav: Mut<Navigator>| {
-				let resolved = nav.resolve(url);
-				nav.push_history(resolved.clone());
-				(
-					nav.begin_load(),
-					nav.transport.clone(),
-					nav.user_agent.clone(),
-					resolved,
-					nav.accepts.clone(),
-				)
+				nav.begin_navigation(Some(url))
 			})
 			.await?;
-
-		Self::fetch_and_render(
-			entity, load_id, transport, user_agent, resolved, accepts, cause,
-		)
-		.await
+		Self::fetch_and_render(entity, load, cause).await
 	}
 
 	/// Navigate one step back in history, if possible.
 	pub async fn back(entity: AsyncEntity) -> Result {
-		let nav_state = entity
+		let load = entity
 			.get_mut(|mut nav: Mut<Navigator>| {
 				if !nav.can_go_back() {
 					return None;
 				}
 				nav.history_cursor -= 1;
-				Some((
-					nav.begin_load(),
-					nav.transport.clone(),
-					nav.user_agent.clone(),
-					nav.current_url().clone(),
-					nav.accepts.clone(),
-				))
+				Some(nav.begin_current())
 			})
 			.await?;
-
-		if let Some((load_id, transport, user_agent, url, accepts)) = nav_state
-		{
-			Self::fetch_and_render(
-				entity,
-				load_id,
-				transport,
-				user_agent,
-				url,
-				accepts,
-				LoadCause::History,
-			)
-			.await?;
+		if let Some(load) = load {
+			Self::fetch_and_render(entity, load, LoadCause::History).await?;
 		}
 		Ok(())
 	}
 
 	/// Navigate one step forward in history, if possible.
 	pub async fn forward(entity: AsyncEntity) -> Result {
-		let nav_state = entity
+		let load = entity
 			.get_mut(|mut nav: Mut<Navigator>| {
 				if !nav.can_go_forward() {
 					return None;
 				}
 				nav.history_cursor += 1;
-				Some((
-					nav.begin_load(),
-					nav.transport.clone(),
-					nav.user_agent.clone(),
-					nav.current_url().clone(),
-					nav.accepts.clone(),
-				))
+				Some(nav.begin_current())
 			})
 			.await?;
-
-		if let Some((load_id, transport, user_agent, url, accepts)) = nav_state
-		{
-			Self::fetch_and_render(
-				entity,
-				load_id,
-				transport,
-				user_agent,
-				url,
-				accepts,
-				LoadCause::History,
-			)
-			.await?;
+		if let Some(load) = load {
+			Self::fetch_and_render(entity, load, LoadCause::History).await?;
 		}
 		Ok(())
 	}
@@ -481,27 +456,10 @@ impl Navigator {
 	/// store change its [`ClientIoScript`](crate::prelude::ClientIoScript)
 	/// hears instead).
 	pub async fn reload(entity: AsyncEntity) -> Result {
-		let (load_id, transport, user_agent, url, accepts) = entity
-			.get_mut(|mut nav: Mut<Navigator>| {
-				(
-					nav.begin_load(),
-					nav.transport.clone(),
-					nav.user_agent.clone(),
-					nav.current_url().clone(),
-					nav.accepts.clone(),
-				)
-			})
+		let load = entity
+			.get_mut(|mut nav: Mut<Navigator>| nav.begin_current())
 			.await?;
-		Self::fetch_and_render(
-			entity,
-			load_id,
-			transport,
-			user_agent,
-			url,
-			accepts,
-			LoadCause::Reload,
-		)
-		.await
+		Self::fetch_and_render(entity, load, LoadCause::Reload).await
 	}
 
 	/// Shared fetch → render → clear-loading path used by all navigation
@@ -517,13 +475,16 @@ impl Navigator {
 	/// is untouched.
 	async fn fetch_and_render(
 		entity: AsyncEntity,
-		load_id: LoadId,
-		transport: NavigatorTransport,
-		user_agent: SmolStr,
-		url: Url,
-		accepts: Vec<MediaType>,
+		load: PageLoad,
 		cause: LoadCause,
 	) -> Result {
+		let PageLoad {
+			id: load_id,
+			transport,
+			user_agent,
+			url,
+			accepts,
+		} = load;
 		let navigator = entity.id();
 		// `about:` urls (eg the default `about:blank` home) are empty documents:
 		// render nothing without touching the network or router.
@@ -852,6 +813,16 @@ impl OpeningRoute {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct LoadId(u64);
 
+/// One page load a [`Navigator`] began ([`Navigator::begin_load`]): what it
+/// fetches and how, and its id, so it shows its page only while the newest.
+struct PageLoad {
+	id: LoadId,
+	transport: NavigatorTransport,
+	user_agent: SmolStr,
+	url: Url,
+	accepts: Vec<MediaType>,
+}
+
 /// Where one in-world build of a load ended.
 enum Built {
 	/// The page was shown on the surface.
@@ -1023,6 +994,20 @@ pub(crate) mod test {
 	async fn opens_an_unknown_url_on_not_found() {
 		let (mut app, host) = navigator_app("nowhere");
 		drive_until(&mut app, host, "/nowhere not found.").await;
+	}
+
+	/// The opening load begins as the navigator is inserted rather than in
+	/// its task, so a navigation made before that task runs is the newer
+	/// load and wins.
+	///
+	/// Regression: under `bevy_multithreaded` a navigation could begin its
+	/// load before the opening one, which then painted over it.
+	#[beet_core::test]
+	fn begins_its_opening_load_as_it_is_inserted() {
+		let (app, host) = navigator_app("alpha");
+		let navigator = app.world().get::<Navigator>(host).unwrap();
+		navigator.is_loading().xpect_true();
+		navigator.current_url().path_string().xpect_eq("/alpha");
 	}
 
 	/// A page that finishes loading after the user navigated on is thrown

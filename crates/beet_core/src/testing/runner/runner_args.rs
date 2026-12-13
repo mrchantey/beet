@@ -84,9 +84,27 @@ impl TestRunnerConfig {
 	}
 
 	/// Creates a config from a [`CliArgs`] instance.
+	///
+	/// A test is selected by positional args and `--include`, and dropped by
+	/// `--exclude` or libtest's `--skip`, each a glob over its name or source
+	/// file.
+	///
+	/// ## Errors
+	///
+	/// Errors on a bare `--skip`: libtest's `--skip NAME` would read here as
+	/// a flag then a filter, running only `NAME`, so its pattern is written
+	/// `--skip=NAME`, which libtest reads alike.
 	#[cfg(feature = "std")]
-	pub fn from_cli_args(args: CliArgs) -> Self {
+	pub fn from_cli_args(args: CliArgs) -> Result<Self> {
 		let params = args.params;
+		if params
+			.inputs("skip")
+			.any(|input| matches!(input, ParamInput::Bare))
+		{
+			bevybail!(
+				"`--skip` takes its pattern as `--skip=NAME`: `--skip NAME` runs only `NAME`"
+			);
+		}
 
 		// read raw rather than through a contract: the runner merges
 		// positional args into its include filter
@@ -115,13 +133,13 @@ impl TestRunnerConfig {
 			.unwrap_or_else(Self::default_test_threads)
 			.max(1);
 
-		// Build the glob filter from named params and positional args
-		let mut filter = GlobFilter::default();
-		filter = filter.extend_include(params.get_all("include"));
-		filter = filter.extend_exclude(params.get_all("exclude"));
-
-		// Extend include by positional args
-		filter = filter.extend_include(&args.path);
+		// Build the glob filter: the selection, named then positional, then
+		// the exclusions, last so a skip always beats a selection
+		let mut filter = GlobFilter::default()
+			.extend_include(params.get_all("include"))
+			.extend_include(&args.path)
+			.extend_exclude(params.get_all("exclude"))
+			.extend_exclude(params.get_all("skip"));
 		// Wrap patterns in wildcards unless exact mode
 		if !exact {
 			filter.wrap_all_with_wildcard();
@@ -142,18 +160,21 @@ impl TestRunnerConfig {
 			timeout_ms,
 			test_threads,
 		}
+		.xok()
 	}
 
 	/// Creates a config by parsing a CLI-style string. The test-only entry
 	/// point: a real run reads the process args through [`Self::from_env`].
 	#[cfg(all(test, feature = "std"))]
-	pub fn from_cli_str(args: &str) -> Self {
+	pub fn from_cli_str(args: &str) -> Result<Self> {
 		Self::from_cli_args(CliArgs::parse(args))
 	}
 
 	/// Creates a config from environment CLI arguments.
 	#[cfg(feature = "std")]
-	pub fn from_env() -> Self { Self::from_cli_args(CliArgs::parse_env()) }
+	pub fn from_env() -> Self {
+		Self::from_cli_args(CliArgs::parse_env()).unwrap_or_exit()
+	}
 
 	/// Returns the instant this was created.
 	pub fn started(&self) -> Instant { self.started }
@@ -161,10 +182,12 @@ impl TestRunnerConfig {
 	/// Timeout per test.
 	pub fn timeout(&self) -> Duration { Duration::from_millis(self.timeout_ms) }
 
-	/// Returns true if the given test passes the filter.
+	/// Whether `test` passes the filter, the last rule matching its name or
+	/// its source file deciding, so excluding a name drops it from a file
+	/// that is included.
 	pub(crate) fn passes_filter(&self, test: &super::Test) -> bool {
-		self.filter.passes(test.name.to_string())
-			|| self.filter.passes(test.source_file)
+		let name = test.name.to_string();
+		self.filter.passes_any([name.as_str(), test.source_file])
 	}
 }
 
@@ -177,7 +200,7 @@ mod test {
 	/// value.
 	#[crate::test]
 	fn a_flag_never_takes_the_next_token() {
-		let args = TestRunnerConfig::from_cli_str("--watch src");
+		let args = TestRunnerConfig::from_cli_str("--watch src").unwrap();
 		args.watch.xpect_true();
 		args.filter
 			.passes("crates/beet_core/src/lib.rs")

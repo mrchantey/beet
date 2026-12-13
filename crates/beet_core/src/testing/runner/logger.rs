@@ -432,7 +432,7 @@ mod tests {
 			TestPlugin,
 		));
 		app.world_mut().spawn((
-			TestRunnerConfig::from_cli_str("--quiet"),
+			TestRunnerConfig::from_cli_str("--quiet").unwrap(),
 			tests_bundle(tests),
 		));
 		app.run();

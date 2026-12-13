@@ -356,6 +356,7 @@ pub(crate) fn pass_person_turns(
 #[cfg(all(test, feature = "agent"))]
 mod test {
 	use crate::prelude::*;
+	use crate::types::hold_thread::held_test::pump_until;
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
@@ -436,17 +437,6 @@ mod test {
 				Ok(())
 			});
 		done
-	}
-
-	/// Update `app` until `holds`, naming `what` if it never does.
-	fn pump_until(app: &mut App, what: &str, holds: impl Fn(&World) -> bool) {
-		for _ in 0..500 {
-			if holds(app.world()) {
-				return;
-			}
-			app.update();
-		}
-		panic!("never {what}");
 	}
 
 	fn pump(app: &mut App) {

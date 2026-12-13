@@ -21,8 +21,10 @@ pub async fn run_all(
 	} else {
 		"--quiet".into()
 	};
-	app.world_mut()
-		.spawn((TestRunnerConfig::from_cli_str(&args), tests_bundle(tests)));
+	app.world_mut().spawn((
+		TestRunnerConfig::from_cli_str(&args).unwrap(),
+		tests_bundle(tests),
+	));
 	let outcomes = Arc::new(Mutex::new(Vec::new()));
 	let landed = outcomes.clone();
 	app.add_observer(

@@ -181,7 +181,7 @@ impl Agreement {
 }
 
 /// Asserting two pictures of one scene agree.
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "testing"))]
 #[extend::ext(name=MatcherRaster)]
 pub impl Raster {
 	/// Asserts this and `other` agree as two pictures of shapes do, by both

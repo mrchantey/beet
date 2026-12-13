@@ -29,8 +29,15 @@ pub struct RaisedErrors;
 
 impl RaisedErrors {
 	/// Record every error `world` raises through its handler.
+	///
+	/// An error is attributed to the test on the thread raising it, so under
+	/// `bevy_multithreaded` the schedules `world` holds now run single
+	/// threaded, a system's error raised on the test's thread rather than an
+	/// executor's, where no test would take it.
 	pub fn record(world: &mut World) {
 		world.insert_resource(FallbackErrorHandler(Self::handle));
+		#[cfg(feature = "bevy_multithreaded")]
+		world.force_single_threaded_schedules();
 	}
 
 	/// The errors raised in the calling test since its last take, oldest

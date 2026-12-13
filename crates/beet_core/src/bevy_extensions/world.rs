@@ -180,17 +180,18 @@ pub impl World {
 		}
 	}
 
-	/// Forces all schedules in the world to use single-threaded execution.
+	/// Forces all schedules in the world to use single-threaded execution,
+	/// none where it holds no schedules yet.
 	///
 	/// This is necessary when running schedules from within async tasks
 	/// to avoid deadlocks with bevy's parallel schedule executor.
 	#[cfg(feature = "bevy_multithreaded")]
 	fn force_single_threaded_schedules(&mut self) {
-		self.resource_scope(|_world, mut schedules: Mut<Schedules>| {
+		if let Some(mut schedules) = self.get_resource_mut::<Schedules>() {
 			for (_label, schedule) in schedules.iter_mut() {
 				schedule.set_executor(SingleThreadedExecutor::new());
 			}
-		});
+		}
 	}
 
 	/// The world equivalent of [`App::should_exit`].
