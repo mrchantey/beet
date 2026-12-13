@@ -81,6 +81,8 @@ mod test {
 	/// negotiated scheme.
 	#[beet_core::test]
 	fn refuses_an_unknown_scheme() {
+		// the scheme's parser registers as the style plugin builds
+		StylePlugin.into_world();
 		let declaration =
 			ParamsDeclaration::new::<PageClasses, ColorSchemeParams>();
 		let validate = |query: &str| {
