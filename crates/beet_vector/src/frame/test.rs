@@ -317,7 +317,7 @@ fn answers_image_png() {
 	let sheet = DocRenderers::render(
 		&mut world,
 		root,
-		&png_request(&[("at", "0s"), ("at", "1s"), ("width", "60")]),
+		&png_request(&[("time", "0s"), ("time", "1s"), ("width", "60")]),
 	)
 	.unwrap();
 	let sheet = Raster::from_png(sheet.bytes()).unwrap();

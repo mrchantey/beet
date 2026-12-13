@@ -17,27 +17,36 @@ pub fn csv(list: &str) -> impl Iterator<Item = &str> {
 		.filter(|item| !item.is_empty())
 }
 
-/// The Levenshtein distance between `a` and `b`: the fewest single-char
-/// insertions, deletions and substitutions turning one into the other.
+/// The edit distance between `a` and `b`: the fewest single-char
+/// insertions, deletions, substitutions and swaps of two adjacent chars
+/// turning one into the other (optimal string alignment), so a transposed
+/// pair, the commonest typo, costs one edit.
 ///
 /// ```rust
 /// # use beet_core::prelude::*;
 /// str_ext::edit_distance("elevate", "elevated").xpect_eq(1);
 /// str_ext::edit_distance("stage", "stag").xpect_eq(1);
+/// str_ext::edit_distance("titel", "title").xpect_eq(1);
 /// str_ext::edit_distance("", "abc").xpect_eq(3);
 /// ```
 pub fn edit_distance(a: &str, b: &str) -> usize {
+	let a = a.chars().collect::<Vec<_>>();
 	let b = b.chars().collect::<Vec<_>>();
-	// one row of the dynamic programming table, rolled forward per char of `a`
+	// the dynamic programming table's last two rows and the one being filled
+	let mut before = Vec::new();
 	let mut row = (0..=b.len()).collect::<Vec<_>>();
-	for (i, a_char) in a.chars().enumerate() {
-		let mut diagonal = row[0];
-		row[0] = i + 1;
+	for (i, a_char) in a.iter().enumerate() {
+		let mut next = alloc::vec![i + 1; b.len() + 1];
 		for (j, b_char) in b.iter().enumerate() {
-			let substitution = diagonal + usize::from(a_char != *b_char);
-			diagonal = row[j + 1];
-			row[j + 1] = substitution.min(row[j] + 1).min(diagonal + 1);
+			let substitution = row[j] + usize::from(a_char != b_char);
+			let mut distance =
+				substitution.min(row[j + 1] + 1).min(next[j] + 1);
+			if i > 0 && j > 0 && *a_char == b[j - 1] && a[i - 1] == *b_char {
+				distance = distance.min(before[j - 1] + 1);
+			}
+			next[j + 1] = distance;
 		}
+		before = core::mem::replace(&mut row, next);
 	}
 	row[b.len()]
 }
@@ -51,6 +60,7 @@ pub fn edit_distance(a: &str, b: &str) -> usize {
 /// # use beet_core::prelude::*;
 /// str_ext::closest("elevate", ["roll", "elevated", "dry-run"])
 /// 	.xpect_eq(Some("elevated"));
+/// str_ext::closest("titel", ["time", "title"]).xpect_eq(Some("title"));
 /// str_ext::closest("verbose", ["roll", "elevated"]).xpect_none();
 /// ```
 pub fn closest<'a>(

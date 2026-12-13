@@ -19,14 +19,14 @@ use beet::prelude::*;
 /// [`MediaType::Charcell`]) at a fixed `--cols` with `--island-fallbacks`, so
 /// the same commit renders the same bytes on every machine, offline included.
 /// `--accept=image/png` draws the page's or document's picture, its
-/// outermost `<svg>`, at `--at` of its timeline, or a sheet of instants
+/// outermost `<svg>`, at `--time` of its timeline, or a sheet of instants
 /// ([`TimelineFrameParams`]):
 ///
 /// ```sh
 /// beet render examples/beetmania --route=/recipes/borscht --accept=text/markdown
 /// beet render examples/beetmania --accept=text/vnd.beet.charcell --cols=80 --island-fallbacks
 /// beet render examples/beetmania --route="recipes/*" --out=/tmp/recipes
-/// beet render examples/beetmania --document=logo.bsx --accept=image/png --at=1.2s > logo.png
+/// beet render examples/beetmania --document=logo.bsx --accept=image/png --time=1.2s > logo.png
 /// ```
 #[action(route = "render/*package")]
 #[derive(Component, Reflect)]
@@ -374,13 +374,14 @@ mod test {
 		frame.pixel(2, 2)[3].xpect_eq(0);
 	}
 
-	/// Several `--at` draw a sheet, a frame each.
+	/// Several `--time` draw a sheet, a frame each.
 	#[cfg(feature = "vector")]
 	#[beet::test]
 	async fn draws_a_sheet_of_a_document() {
 		let dir = picture_package();
 		let sheet =
-			png(&dir, "--document=logo.bsx --at=0s --at=1s --width=100").await;
+			png(&dir, "--document=logo.bsx --time=0s --time=1s --width=100")
+				.await;
 		let gap = TimelineFrameSheet::GAP;
 		sheet.width().xpect_eq(gap + 2 * (100 + gap));
 	}
@@ -390,7 +391,7 @@ mod test {
 	#[beet::test]
 	async fn draws_a_page_as_a_png() {
 		let dir = picture_package();
-		png(&dir, "--route=logo --at=1.2s --width=200")
+		png(&dir, "--route=logo --time=1.2s --width=200")
 			.await
 			.xpect_eq(png(&dir, "--document=logo.bsx --width=200").await);
 	}

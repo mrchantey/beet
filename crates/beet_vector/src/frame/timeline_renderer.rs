@@ -102,15 +102,15 @@ impl TimelineRenderer {
 	/// The `<svg>` drawn.
 	pub fn view(&self) -> Entity { self.view }
 
-	/// The picture at `at`, the timeline's values then written into
+	/// The picture at `time`, the timeline's values then written into
 	/// `world` and left there.
 	///
 	/// # Errors
-	/// Errors where the timeline cannot be written at `at`, the view is no
+	/// Errors where the timeline cannot be written at `time`, the view is no
 	/// `<svg>`, or the raster refuses the picture.
-	pub fn frame(&self, world: &mut World, at: Duration) -> Result<Raster> {
+	pub fn frame(&self, world: &mut World, time: Duration) -> Result<Raster> {
 		if let Some((sampler, site)) = &self.timeline {
-			sampler.apply(world, *site, at)?;
+			sampler.apply(world, *site, time)?;
 		}
 		if let Some(scheme) = self.scheme
 			&& world.get::<ColorScheme>(self.view) != Some(&scheme)

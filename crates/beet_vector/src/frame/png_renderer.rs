@@ -7,12 +7,12 @@ use core::time::Duration;
 /// them: one frame, or a sheet of them.
 #[derive(Debug, Default, Clone, Reflect)]
 pub struct TimelineFrameParams {
-	/// The instant a png frame shows, unit suffixed, ie `--at=1.2s`;
+	/// The instant a png frame shows, unit suffixed, ie `--time=1.2s`;
 	/// repeated, a sheet of frames at each; unset, `0s`.
-	pub at: Vec<Duration>,
+	pub time: Vec<Duration>,
 	/// A sheet of png frames this far apart through the timeline, ie
-	/// `--every=250ms`.
-	pub every: Option<Duration>,
+	/// `--interval=250ms`.
+	pub interval: Option<Duration>,
 	/// The width of a png frame in pixels; unset, 1280, or 480 on a sheet.
 	pub width: Option<u32>,
 	/// The height of a png frame in pixels; unset, as its picture's aspect
@@ -24,11 +24,15 @@ pub struct TimelineFrameParams {
 
 impl TimelineFrameParams {
 	/// The sheet these params ask for, `None` for one frame: several times,
-	/// or a frame `every` so often through `duration`.
+	/// or a frame each `interval` through `duration`.
 	pub fn sheet(&self, duration: Duration) -> Option<TimelineFrameSheet> {
-		let sheet = match (self.at.as_slice(), self.every) {
-			([_, _, ..], _) => TimelineFrameSheet::new(self.at.iter().copied()),
-			(_, Some(every)) => TimelineFrameSheet::every(every, duration),
+		let sheet = match (self.time.as_slice(), self.interval) {
+			([_, _, ..], _) => {
+				TimelineFrameSheet::new(self.time.iter().copied())
+			}
+			(_, Some(interval)) => {
+				TimelineFrameSheet::every(interval, duration)
+			}
 			_ => return None,
 		};
 		self.columns
@@ -37,8 +41,8 @@ impl TimelineFrameParams {
 	}
 
 	/// The instant one frame shows.
-	pub fn at(&self) -> Duration {
-		self.at.first().copied().unwrap_or_default()
+	pub fn time(&self) -> Duration {
+		self.time.first().copied().unwrap_or_default()
 	}
 
 	/// How large each frame is drawn, `default_width` wide where neither
@@ -107,7 +111,7 @@ impl DocRenderer for PngRenderer {
 		}
 		let raster = match sheet {
 			Some(sheet) => renderer.sheet(cx.world, &sheet)?,
-			None => renderer.frame(cx.world, params.at())?,
+			None => renderer.frame(cx.world, params.time())?,
 		};
 		MediaBytes::new(MediaType::Png, raster.to_png()?).xok()
 	}
