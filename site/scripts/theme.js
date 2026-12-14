@@ -1,9 +1,8 @@
-// The site theme as a page's scripts edit it: the palettes the server derived
-// (`<ThemeData/>`), overridden by the visitor's stored keys
-// (`beetPreferences`, the color preferences `ColorSchemeScript` applies).
+// The site theme as the logo designer draws it: the palettes the server
+// derived (`<ThemeData/>`), and the tones a key the designer changes seeds.
 //
-// A key the visitor has not changed reads the server's tones, so only a page
-// editing a key loads the color maths: the Material color utilities, the
+// A key the designer has not changed reads the server's tones, so only a
+// changed key loads the color maths: the Material color utilities, the
 // library beet's own `Theme` mirrors, from `assets/vendor`. That file is a
 // site asset rather than source, fetched once from
 // https://esm.sh/@material/material-color-utilities@0.3.0/es2022/material-color-utilities.bundle.mjs
@@ -30,36 +29,11 @@ const BeetTheme = (() => {
 		return JSON.parse(element.textContent);
 	}
 
-	/** The stored theme, `{}` when the visitor stored none. */
-	function stored() {
-		const preferences = globalThis.beetPreferences;
-		return preferences ? preferences.themeOf(preferences.read()) : {};
-	}
-
-	/**
-	 * A picked `#rrggbb` as the `Color` beet stores, the color space enum
-	 * (`{"Srgba": {"red": .., ..}}`), never the hex: a hex is only how a
-	 * picker shows a color.
-	 */
-	function toColor(hex) {
-		const channel = at => parseInt(hex.slice(at, at + 2), 16) / 255;
-		return { Srgba: { red: channel(1), green: channel(3), blue: channel(5), alpha: 1 } };
-	}
-
-	/** A stored sRGB `Color` as the `#rrggbb` a picker shows, `null` for another space. */
-	function toHex(color) {
-		const srgba = color?.Srgba;
-		if (!srgba) return null;
-		const channel = value => Math.round(value * 255).toString(16).padStart(2, "0");
-		return `#${channel(srgba.red)}${channel(srgba.green)}${channel(srgba.blue)}`;
-	}
-
-	/** Each palette's key color as a hex, the visitor's where they stored one. */
+	/** Each palette's key color as a lowercase hex, the server's. */
 	function keys() {
 		const theme = server();
-		const own = stored();
 		return Object.fromEntries(
-			PALETTES.map(palette => [palette, toHex(own[palette]) ?? theme.keys[palette].toLowerCase()]),
+			PALETTES.map(palette => [palette, theme.keys[palette].toLowerCase()]),
 		);
 	}
 
@@ -82,44 +56,5 @@ const BeetTheme = (() => {
 		return computed;
 	}
 
-	/**
-	 * The css declaring every tone 0 to 100 of each palette whose key differs
-	 * from the server's, by its address (`--org-beet-ui-themeTones-primary-43`), from
-	 * `tones`: the `tones.css` `ColorSchemeScript` applies before paint.
-	 * Every tone, not only those the sheet declares, so a drawing in variable
-	 * fills at an in-between tone (the inline logo) follows too, and an
-	 * unchanged palette is left to the sheet. Doubled `:root` so it outranks
-	 * the sheet's own declarations.
-	 */
-	function css(keys, tones) {
-		const theme = server();
-		const declarations = PALETTES
-			.filter(palette => keys[palette] !== theme.keys[palette].toLowerCase())
-			.flatMap(palette =>
-				tones[palette].map((hex, tone) => `--org-beet-ui-themeTones-${palette}-${tone}:${hex};`)
-			);
-		return `:root:root{${declarations.join("")}}`;
-	}
-
-	/**
-	 * Store `keys`, each a hex, as the visitor's theme, keeping only those that
-	 * differ from the server's, each a `Color`, and the tones they derive.
-	 */
-	async function store(keys) {
-		const theme = server();
-		const body = beetPreferences.read();
-		const own = beetPreferences.themeOf(body);
-		for (const palette of PALETTES) {
-			if (keys[palette] === theme.keys[palette].toLowerCase()) delete own[palette];
-			else own[palette] = toColor(keys[palette]);
-		}
-		const changed = PALETTES.some(palette => palette in own);
-		beetPreferences.setThemeOf(body, own);
-		// the tones first, so the write announcing the change applies them
-		const derived = changed ? css(keys, await tones(keys)) : null;
-		beetPreferences.setTones(derived);
-		beetPreferences.write(body);
-	}
-
-	return { PALETTES, server, keys, tones, css, store };
+	return { PALETTES, server, keys, tones };
 })();

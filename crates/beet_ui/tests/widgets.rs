@@ -682,15 +682,15 @@ fn color_scheme_script_emits_scheme_classes() {
 			.iter_descendant_values(root)
 			.filter_map(|v| v.as_str().ok())
 			.collect::<String>();
-		// the script references both scheme classes and keeps its pin in
-		// the `preferences` store's layout, keyed by the short theme path
+		// the script references both scheme classes and reads the pin its
+		// writer keeps, and nothing of the old preferences store
 		body.as_str()
 			.xpect_contains(&*classes::LIGHT_SCHEME.as_selector())
 			.xpect_contains(&*classes::DARK_SCHEME.as_selector())
 			.xpect_contains("prefers-color-scheme")
-			.xpect_contains("setColorScheme")
-			.xpect_contains("store:preferences:")
-			.xpect_contains(DefId::of::<Theme>().as_str());
+			.xpect_contains(SchemePin::KEY)
+			.xnot()
+			.xpect_contains("store:preferences:");
 	});
 }
 

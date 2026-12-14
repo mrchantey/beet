@@ -123,6 +123,8 @@ pub use layer_table_store::*;
 mod records;
 #[cfg(feature = "json")]
 pub use records::*;
+mod records_channel;
+pub use records_channel::*;
 #[cfg(feature = "json")]
 mod layer_sync;
 #[cfg(feature = "json")]

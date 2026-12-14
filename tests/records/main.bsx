@@ -2,7 +2,8 @@
 The records acceptance fixture: one counter document placed twice on a page,
 each instance holding its own inline record, and a user's todos, a seeded
 collection of named records, all kept on the user's device in the
-`UserTableStore` the package designates, and a theme a user patches there.
+`UserTableStore` the package designates, and a theme a user patches there,
+by hand or through the inspector the theme page carries.
 
 The user's table store is the device's: the browser's storage in a tab, where
 `<LocalStorageStore>` lands the blob store its tables are kept in, and in a
@@ -31,5 +32,6 @@ terminal, where no server runs, the same directory of the package store.
 		<ServeRuntimes/>
 		<Route path="/" {ScenePage{document:"counters.bsx"}}/>
 		<Route path="todos" {ScenePage{document:"todos.bsx"}}/>
+		<Route path="theme" {ScenePage{document:"theme.bsx"}}/>
 	</Router>
 </CallOnReady>

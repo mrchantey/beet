@@ -593,12 +593,39 @@ impl<'w> DomPainter<'w> {
 		self.adoption.patched += 1;
 	}
 
-	/// An adopted control's value is read, never written: the served markup
-	/// already carries the world's, and what the user changed before the
-	/// world existed is the world's to take.
-	fn adopt_value(&mut self, entity: Entity, element: &web_sys::Element) {
+	/// An adopted control's value: what the user changed before the world
+	/// existed is the world's to take, and a control the served markup
+	/// shows otherwise than the world, a page served before its form was
+	/// filled, takes the world's, counted.
+	fn adopt_value(
+		&mut self,
+		entity: Entity,
+		element: &web_sys::Element,
+		view: &ElementView,
+	) {
 		if let Some(live) = LiveValue::edited(element) {
 			self.edits.push((entity, live));
+			return;
+		}
+		let Some(value) =
+			view.value.filter(|value| !matches!(value, Value::Bool(_)))
+		else {
+			return;
+		};
+		let text = DomRenderer::text_of(value);
+		let served = element
+			.dyn_ref::<web_sys::HtmlInputElement>()
+			.map(|input| input.value())
+			.or_else(|| {
+				element
+					.dyn_ref::<web_sys::HtmlTextAreaElement>()
+					.map(|area| area.value())
+			});
+		if let Some(served) = served
+			&& served != text
+		{
+			self.patched(view.tag(), "value", Some(&served), &text);
+			DomRenderer::set_control_value(element, value);
 		}
 	}
 
@@ -749,7 +776,7 @@ impl NodeVisitor for DomPainter<'_> {
 				let element = node.unchecked_into::<web_sys::Element>();
 				self.adopt_attributes(cx.entity, &element, &view);
 				if view.element.displays_value() {
-					self.adopt_value(cx.entity, &element);
+					self.adopt_value(cx.entity, &element, &view);
 				}
 				// a textarea's served child is its value, never surplus
 				self.frames.push(match view.tag() {
@@ -912,6 +939,67 @@ mod test {
 		let first = element(app.world_mut(), "li");
 		node_of(app.world(), first)
 			.xpect_eq(kept.dyn_into::<web_sys::Node>().unwrap());
+	}
+
+	/// A control served before its world filled it takes the world's value,
+	/// counted, while one the user typed into keeps theirs for the world.
+	///
+	/// REGRESSION: beet.org's palette editor served its pickers empty, and
+	/// the tab adopting them never wrote the colors its world held.
+	#[beet_core::test(browser)]
+	fn a_stale_served_control_takes_the_worlds_value() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! { <input type="text"/> });
+		let input = element(app.world_mut(), "input");
+		app.world_mut()
+			.entity_mut(input)
+			.insert(Value::str("garden"));
+		let target = container();
+		target.set_inner_html("<input type=\"text\">");
+		let adoption = adopt(&mut app, host, &target);
+		adoption.patched.xpect_eq(1);
+		target
+			.query_selector("input")
+			.unwrap()
+			.unwrap()
+			.dyn_into::<web_sys::HtmlInputElement>()
+			.unwrap()
+			.value()
+			.xpect_eq("garden");
+	}
+
+	/// A served control showing only what its type makes of no value, a
+	/// color input's `#000000`, holds no edit of its user's: it takes the
+	/// world's value, which stays the world's.
+	///
+	/// REGRESSION: beet.org's color schemes page served its pickers empty,
+	/// and the tab adopting them stored every key of its user's theme as
+	/// black.
+	#[beet_core::test(browser)]
+	fn a_served_colors_blank_is_no_edit() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! { <input type="color"/> });
+		let input = element(app.world_mut(), "input");
+		app.world_mut()
+			.entity_mut(input)
+			.insert(Value::str("#9c1f4a"));
+		let target = container();
+		target.set_inner_html("<input type=\"color\">");
+		adopt(&mut app, host, &target).patched.xpect_eq(1);
+		app.update();
+		app.world()
+			.get::<Value>(input)
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::str("#9c1f4a"));
+		target
+			.query_selector("input")
+			.unwrap()
+			.unwrap()
+			.dyn_into::<web_sys::HtmlInputElement>()
+			.unwrap()
+			.value()
+			.xpect_eq("#9c1f4a");
 	}
 
 	/// Adjacent text entities serve as one text node, which adoption splits

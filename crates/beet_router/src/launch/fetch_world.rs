@@ -304,6 +304,31 @@ mod test {
 		serves(HttpMethod::Post, "/_server-islands/visits").xpect_false();
 	}
 
+	/// A page waiting on a frame's work, an inspector's first aim, is
+	/// answered with it done and its form filled, though a fetch host runs
+	/// no update loop and renders no input.
+	///
+	/// REGRESSION: beet.org's service worker served the color schemes
+	/// page's every picker empty, its world installing no form plugin.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn answers_a_page_waiting_on_a_frame() {
+		let (mut fetch_world, _) = fetch_world(&[(
+			"main.bsx",
+			r##"<Router {Theme{color:"#9c1f4a"}}>
+	<Route path="/" {FixedPage}><ComponentInspector component="Theme"/></Route>
+</Router>"##,
+		)])
+		.await;
+		let text = fetch_world
+			.exchange(Request::get("/"))
+			.await
+			.text()
+			.await
+			.unwrap();
+		text.xpect_contains("Applies to")
+			.xpect_contains(r##"value="#9c1f4a""##);
+	}
+
 	/// The analytics events of `world`'s package tables.
 	async fn recorded(world: &mut World) -> Vec<AnalyticsEvent> {
 		let store = world

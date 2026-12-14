@@ -6,7 +6,7 @@ visibility = "unlisted"
 <article>
 	<h1>Color Schemes</h1>
 	<p>
-		Every role below is a tone of a palette seeded by one of the theme's key colors. Change a key to recolor the whole site in this browser: the keys and the tones they derive are kept in your color preferences and applied on every page before it paints, and the header's scheme button cycles between auto, light and dark.
+		Every role below is a tone of a palette seeded by one of the theme's key colors. The form below is the site's theme as you wear it: change a key to recolor every page of this site, or choose everywhere to recolor every package you open. A key you set is yours until you reset it, so a key you never set follows the site's next release. What you change is a patch of the theme in your own space, the same as any edit you make to a page, and the header's scheme button sets the scheme the same way.
 	</p>
 	<p>
 		Each tone is a css variable whose name never changes between builds, the address of the tone it holds: the NSID of the record holding every tone, <code>org.beet.ui#themeTones</code>, then the palette and the tone, every separator a hyphen, ie <code>--org-beet-ui-themeTones-primary-40</code> or <code>--org-beet-ui-themeTones-neutral_light-94</code>, so a stylesheet or a drawing can name a tone directly and follow whatever palette the page wears.
@@ -17,18 +17,7 @@ visibility = "unlisted"
 	<p>
 		A terminal session wears a theme of its own, laid over every theme it shows and seen by no other session: the live terminal's <code>--color-scheme=light</code> and <code>--theme.primary=#ff0000</code>, or the same params in an ssh session's path, <code>ssh -t &lt;host&gt; '/docs?theme.primary=%23ff0000'</code>, each key a field of the theme. A session whose surface carries an account's home wears that home's theme record beneath its own keys, so a terminal keeps nothing of its own. What leaves the page, the icons, the social cards and every derived file, keeps the site's own colors.
 	</p>
-	<ThemeData/>
-	<div class="design-row">
-		<div id="palette-editor" class="design-row"></div>
-		<Button id="palette-reset" variant=ButtonVariant::Outlined action>Reset to the site theme</Button>
-	</div>
-	<p id="palette-note" class="text-label-medium"></p>
-	<!-- the script's prototypes, never shown -->
-	<div id="palette-prototypes" class="hidden">
-		<label data-prototype="key" class="palette-key"><ColorField/></label>
-	</div>
-	<script src="/scripts/theme.js"></script>
-	<script src="/scripts/palette-editor.js"></script>
+	<ComponentInspector component="Theme"/>
 	<h2>Light</h2>
 	<div class="light-scheme">
 		<div>

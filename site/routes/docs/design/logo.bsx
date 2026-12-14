@@ -2,10 +2,8 @@
 The logo designer: `site/scripts/logo.js` draws the logo from a handful of
 parameters, the same file the entry's `<ScriptDerivation>` runs to write the
 published `assets/logo` files, and this page puts a control on each. Colors
-are tones of the theme's palettes, which `<ThemeData/>` hands the page, over
-any keys the visitor stored with the palette editor (`color_schemes`).
-Favorites are entities of the visitor's color preferences document, beside
-the theme they wear.
+are tones of the theme's palettes, which `<ThemeData/>` hands the page.
+Favorites are entities of the browser's `preferences` document.
 
 Every element the script builds is a clone of a `data-prototype` below, so the
 page's widgets decide its classes and `beet check` sees each one. The rules

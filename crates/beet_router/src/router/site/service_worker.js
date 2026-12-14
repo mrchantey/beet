@@ -1,8 +1,9 @@
 // The service worker `<ServeRuntimes>` serves for a `<ServiceWorker>`, after the lines it
 // prepends: the import of the build's glue (`init`, `respond`), the launch
-// (`globalThis.beetBootstrap`), the build's wasm url (`WASM`), and the replica's
-// edited-state coordinates (`MARK`, `MARK_DB`, `MARK_STORE`, `MARK` null for a
-// launch reading no replica). Only navigations are answered here, every other
+// (`globalThis.beetBootstrap`), the build's wasm url (`WASM`), and the keys
+// this browser's own writes are marked under (`MARKS`, `MARK_DB`,
+// `MARK_STORE`): the replica's, where the launch reads one, and the user's
+// records'. Only navigations are answered here, every other
 // request reaching the network untouched, and every decision about a page is
 // the world's: this script reads one bit and routes.
 
@@ -11,10 +12,9 @@ let booted;
 const boot = () => (booted ??= init({ module_or_path: WASM }));
 
 let edited;
-/** Whether this browser's replica holds edits of its own, read once per worker. */
+/** Whether this browser holds writes of its own, read once per worker. */
 const isEdited = () =>
 	(edited ??= new Promise((done) => {
-		if (!MARK) return done(false);
 		const open = indexedDB.open(MARK_DB);
 		// a database nobody wrote stays uncreated, so its writer creates it
 		open.onupgradeneeded = () => open.transaction.abort();
@@ -22,14 +22,17 @@ const isEdited = () =>
 		open.onsuccess = () => {
 			const db = open.result;
 			try {
-				const get = db.transaction(MARK_STORE).objectStore(MARK_STORE).get(MARK);
-				get.onsuccess = () => {
+				const store = db.transaction(MARK_STORE).objectStore(MARK_STORE);
+				let found = false;
+				for (const mark of MARKS) {
+					const get = store.get(mark);
+					get.onsuccess = () => (found ||= get.result != null);
+					get.onerror = () => {};
+				}
+				// one transaction reads every mark, completing after the last
+				store.transaction.oncomplete = store.transaction.onerror = () => {
 					db.close();
-					done(get.result != null);
-				};
-				get.onerror = () => {
-					db.close();
-					done(false);
+					done(found);
 				};
 			} catch {
 				db.close();
@@ -48,11 +51,11 @@ const preload = async () => {
 	await ((await isEdited()) ? navigation.disable() : navigation.enable());
 };
 
-// the tab is the one writer, and says so after each change: `written`, or
-// `reset` once its last edit was pushed or discarded
-if (MARK) {
-	new BroadcastChannel(MARK).onmessage = (ev) => {
-		edited = Promise.resolve(ev.data !== "reset");
+// a tab says so after each change under a mark: `written`, or `reset` once
+// its last edit was pushed or discarded, so every mark is read again
+for (const mark of MARKS) {
+	new BroadcastChannel(mark).onmessage = (ev) => {
+		edited = ev.data === "reset" ? undefined : Promise.resolve(true);
 		preload();
 	};
 }

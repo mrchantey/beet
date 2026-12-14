@@ -920,6 +920,63 @@ impl Records {
 			.xok()
 	}
 
+	/// Write `value` as my home's record of `collection` at `self`, laid
+	/// over every component of the type whose collection it is in every
+	/// package this runtime opens.
+	///
+	/// ## Errors
+	/// Errors when no home is read, and as the write does.
+	pub async fn put_home(&self, collection: &Nsid, value: Value) -> Result {
+		let id = RecordId::named(collection.clone(), Rkey::SELF);
+		self.home_store()?
+			.apply(vec![Self::table_write(LayerWrite::Put(id, value))?])
+			.await?;
+		RecordsChannel::announce().await;
+		OK
+	}
+
+	/// Remove my home's record of `collection`, every component of its
+	/// type showing what its package lays again.
+	///
+	/// ## Errors
+	/// Errors when no home is read, and as the write does.
+	pub async fn remove_home(&self, collection: &Nsid) -> Result {
+		let id = RecordId::named(collection.clone(), Rkey::SELF);
+		self.home_store()?
+			.apply(vec![Self::table_write(LayerWrite::Remove(id))?])
+			.await?;
+		RecordsChannel::announce().await;
+		OK
+	}
+
+	/// My home's tables, refused where none is read.
+	fn home_store(&self) -> Result<&TableStore> {
+		self.home.as_ref().ok_or_else(|| {
+			bevyhow!(
+				"no home keeps a record for every package: the runtime \
+				 designates none, ie `<IndexedDbStore db_name=\"home\" \
+				 {{(JsonTableStore, HomeTableStore)}}/>`"
+			)
+		})
+	}
+
+	/// The patch at `target` in the layer my writes land in, my space or the
+	/// session, `None` where it holds none there.
+	pub async fn patch_at(
+		&self,
+		target: &SceneAddress,
+	) -> Result<Option<PatchRecord>> {
+		let layer = self.write_layer(&LayerWrite::Unpatch(target.clone()))?;
+		self.patches()
+			.await?
+			.into_iter()
+			.find(|held| {
+				held.layer() == layer && held.patch().target() == target
+			})
+			.map(|held| held.patch().clone())
+			.xok()
+	}
+
 	/// The record the session holds of `collection` at `self`, which lays
 	/// over every component of the type whose collection it is as my home's
 	/// does, nearer: what the session's own request set, ie a terminal's
@@ -1056,7 +1113,8 @@ impl Records {
 
 	/// Apply every write or none, all in one layer: writes spanning two are
 	/// refused, since no store applies across another. The first write to
-	/// my space writes the [`UpstreamRecord`] it follows beside it.
+	/// my space writes the [`UpstreamRecord`] it follows beside it. Every
+	/// write here is announced ([`RecordsChannel::announce`]).
 	pub async fn apply(&self, writes: Vec<LayerWrite>) -> Result {
 		let Some(first) = writes.first() else {
 			return OK;
@@ -1088,7 +1146,9 @@ impl Records {
 		if layer == Layer::Mine {
 			table_writes.extend(self.space_writes(store).await?);
 		}
-		store.apply(table_writes).await
+		store.apply(table_writes).await?;
+		RecordsChannel::announce().await;
+		OK
 	}
 
 	/// Lay `patch` over a scene in the layer my writes land in, my space or
@@ -1156,7 +1216,9 @@ impl Records {
 				}
 			}
 		}
-		store.apply(writes).await
+		store.apply(writes).await?;
+		RecordsChannel::announce().await;
+		OK
 	}
 
 	/// Sync my space on this device with the tables its package designates

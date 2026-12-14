@@ -1,106 +1,28 @@
-// Applies the visitor's color preferences before first paint, and keeps
-// every tab applying them as they change.
+// Applies the color scheme before first paint, and keeps every tab applying
+// it as it changes.
 //
-// The preferences are a scene body in localStorage, laid out as the
-// `LocalStorageStore` named `preferences` lays out its files (the key
-// `store:preferences:<path>`, the value base64), so a wasm runtime reads the
-// same document as an ordinary store file:
-// - `scene.json`: the scene body. The `scheme` of the `org.beet.ui#theme` an
-//   entity of it carries pins the scheme, `Light` or `Dark`; absent, the page
-//   follows the OS.
-// - `tones.css`: palette tones a palette editor derived from the theme keys it
-//   stored, as css variable overrides, injected as written so applying them
-//   needs no color maths.
+// The scheme is the `scheme` the user's theme sets, a record their runtime
+// writes. Whatever writes it copies it to `localStorage` under `PIN`, `light`
+// or `dark`, absent to follow the OS, so a page applies it with one
+// synchronous read before any runtime could; the copy is never read back as
+// a source. A `?color-scheme=light|dark` query param pins the scheme for the
+// page, mirroring the CLI `--color-scheme` flag on the terminal target, over
+// the stored copy.
 //
-// A `?color-scheme=light|dark` query param pins the scheme for the page,
-// mirroring the CLI `--color-scheme` flag on the terminal target, over any
-// stored pin. A `[data-color-scheme-toggle]` button cycles the stored pin
-// through auto, light and dark, showing whichever of its
-// `[data-color-scheme-icon]` children names the pin. A favicon link with a
+// Until the runtime boots, a `[data-color-scheme-toggle]` button shows
+// whichever of its `[data-color-scheme-icon]` children names the stored
+// copy; the runtime owns it from then on. A favicon link with a
 // `data-dark-href` twin follows the system's scheme alone, as the browser
 // chrome it sits in does.
 //
-// `globalThis.beetPreferences` is the document's api for a page's scripts:
-// `read()`/`write(body)` the scene body, `themeOf(body)`/`setThemeOf(body,
-// theme)` its theme, `setScheme("light" | "dark" | null)`,
-// `tones()`/`setTones(css | null)`, and `THEME`, the theme's key.
-// Every change, a write in another tab included, dispatches
-// `beet-preferences` on `document`, and a change of the applied scheme, the
-// OS's included, `beet-color-scheme` with the `scheme` as its detail.
-// `LIGHT_SCHEME`, `DARK_SCHEME` and `THEME`, the theme's def id, are
-// injected by the `ColorSchemeScript` widget.
+// The copy changing in this tab (`PIN_EVENT` on `document`) or another (a
+// `storage` event) applies again, and a change of the applied scheme, the
+// OS's included, dispatches `beet-color-scheme` on `document` with the
+// `scheme` as its detail. `LIGHT_SCHEME`, `DARK_SCHEME`, `PIN` and
+// `PIN_EVENT` are injected by the `ColorSchemeScript` widget.
 (function () {
 	const root = document.documentElement;
 	const media = globalThis.matchMedia("(prefers-color-scheme: dark)");
-	const STORE = "store:preferences:";
-	const SCENE = STORE + "scene.json";
-	const TONES = STORE + "tones.css";
-	const CYCLE = { auto: "light", light: "dark", dark: "auto" };
-
-	// a store file as text, `null` when absent or unreadable (storage denied)
-	function readFile(key) {
-		try {
-			const raw = localStorage.getItem(key);
-			if (raw === null) return null;
-			const bytes = Uint8Array.from(atob(raw), (char) => char.charCodeAt(0));
-			return new TextDecoder().decode(bytes);
-		} catch {
-			return null;
-		}
-	}
-
-	// write a store file, `null` removing it
-	function writeFile(key, text) {
-		try {
-			if (text === null) return localStorage.removeItem(key);
-			let binary = "";
-			for (const byte of new TextEncoder().encode(text)) {
-				binary += String.fromCharCode(byte);
-			}
-			localStorage.setItem(key, btoa(binary));
-		} catch (err) {
-			console.warn("preferences not stored:", err);
-		}
-	}
-
-	function read() {
-		try {
-			const body = JSON.parse(readFile(SCENE));
-			if (body && typeof body === "object") {
-				body.resources ??= {};
-				body.entities ??= {};
-				return body;
-			}
-		} catch { /* an unreadable document reads as empty */ }
-		return { $type: "org.beet.scene#body", resources: {}, entities: {} };
-	}
-
-	function write(body) {
-		writeFile(SCENE, JSON.stringify(body, null, "\t"));
-		changed();
-	}
-
-	// the key of the entity carrying the theme, `undefined` when none does
-	function themeKey(body) {
-		return Object.keys(body.entities).find((key) => THEME in body.entities[key]);
-	}
-
-	// a copy of the stored theme, `{}` when the visitor stored none
-	function themeOf(body) {
-		return { ...body.entities[themeKey(body)]?.[THEME] };
-	}
-
-	// set the stored theme on its entity, an empty one removing it
-	function setThemeOf(body, theme) {
-		const key = themeKey(body);
-		if (Object.keys(theme).length) {
-			const next = Math.max(-1, ...Object.keys(body.entities).map(Number).filter(Number.isInteger)) + 1;
-			body.entities[key ?? String(next)] = { ...body.entities[key], [THEME]: theme };
-		} else if (key !== undefined) {
-			delete body.entities[key][THEME];
-			if (!Object.keys(body.entities[key]).length) delete body.entities[key];
-		}
-	}
 
 	// the page's own pin, `?color-scheme=light|dark`
 	function queryScheme() {
@@ -110,25 +32,15 @@
 		return value === "light" || value === "dark" ? value : null;
 	}
 
-	// the stored pin, `null` to follow the OS
+	// the stored copy of the user's scheme, `null` to follow the OS or where
+	// storage is denied
 	function storedScheme() {
-		const scheme = themeOf(read()).scheme;
-		return scheme === "Light" ? "light" : scheme === "Dark" ? "dark" : null;
-	}
-
-	function setScheme(scheme) {
-		const body = read();
-		const theme = themeOf(body);
-		if (scheme === "light" || scheme === "dark") {
-			theme.scheme = scheme === "dark" ? "Dark" : "Light";
-		} else delete theme.scheme;
-		setThemeOf(body, theme);
-		write(body);
-	}
-
-	function setTones(css) {
-		writeFile(TONES, css || null);
-		changed();
+		try {
+			const value = localStorage.getItem(PIN);
+			return value === "light" || value === "dark" ? value : null;
+		} catch {
+			return null;
+		}
 	}
 
 	// the browser chrome wears a pinned scheme too: each `<Head>` tint names
@@ -159,19 +71,7 @@
 		}
 	}
 
-	function applyTones() {
-		const css = readFile(TONES);
-		let style = document.getElementById("beet-preferences-tones");
-		if (!css) return style?.remove();
-		if (!style) {
-			style = document.createElement("style");
-			style.id = "beet-preferences-tones";
-			document.head.append(style);
-		}
-		style.textContent = css;
-	}
-
-	// each toggle shows the icon of the stored pin, one of the three it holds
+	// each toggle shows the icon of the stored copy, one of the three it holds
 	function labelToggles() {
 		const stored = storedScheme() ?? "auto";
 		for (const toggle of document.querySelectorAll("[data-color-scheme-toggle]")) {
@@ -204,12 +104,10 @@
 		const restyle = () => {
 			root.classList.remove(LIGHT_SCHEME, DARK_SCHEME);
 			root.classList.add(scheme === "dark" ? DARK_SCHEME : LIGHT_SCHEME);
-			applyTones();
 		};
 		if (applied === null) restyle();
-		else snap(restyle);
+		else if (applied !== scheme) snap(restyle);
 		tint(pinned);
-		labelToggles();
 		if (applied !== null && applied !== scheme) {
 			document.dispatchEvent(
 				new CustomEvent("beet-color-scheme", { detail: { scheme } }),
@@ -218,35 +116,18 @@
 		applied = scheme;
 	}
 
-	function changed() {
-		apply();
-		document.dispatchEvent(new CustomEvent("beet-preferences"));
-	}
-
-	globalThis.beetPreferences = {
-		THEME,
-		read,
-		write,
-		themeOf,
-		setThemeOf,
-		setScheme,
-		tones: () => readFile(TONES),
-		setTones,
-	};
-	globalThis.setColorScheme = setScheme;
-
 	media.addEventListener("change", () => {
 		apply();
 		followSystemIcons();
 	});
-	// another tab wrote the document
+	// this tab's runtime wrote the copy
+	document.addEventListener(PIN_EVENT, apply);
+	// another tab's did
 	globalThis.addEventListener("storage", (event) => {
-		if (event.key === null || event.key.startsWith(STORE)) changed();
-	});
-	document.addEventListener("click", (event) => {
-		if (!event.target.closest?.("[data-color-scheme-toggle]")) return;
-		const next = CYCLE[storedScheme() ?? "auto"];
-		setScheme(next === "auto" ? null : next);
+		if (event.key === null || event.key === PIN) {
+			apply();
+			labelToggles();
+		}
 	});
 	document.addEventListener("DOMContentLoaded", () => {
 		labelToggles();

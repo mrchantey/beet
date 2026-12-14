@@ -29,12 +29,12 @@ impl PageClasses {
 	/// The page body classes for a request: [`classes::PAGE`] plus the resolved
 	/// color-scheme class.
 	///
-	/// An explicit `?color-scheme=light|dark` pins the scheme on both targets,
-	/// a terminal session's own among them, which its navigator pins on every
-	/// request ([`SessionTheme`]); absent it, a non-html target uses the
-	/// [`Theme::scheme`] of the page's scope, and the web adds no class so its
-	/// `color_scheme.js` follows the OS. A bare-rendered page (eg the dev CLI help, with no
-	/// layout) is themed the same.
+	/// An explicit `?color-scheme=light|dark` pins the scheme on both targets;
+	/// absent it, a non-html target uses the [`Theme::scheme`] of the page's
+	/// scope, which its user's then replaces as it changes
+	/// ([`user_scheme`](Self::user_scheme)), and the web adds no class so its
+	/// `color_scheme.js` follows the OS or its user's pin. A bare-rendered
+	/// page (eg the dev CLI help, with no layout) is themed the same.
 	///
 	/// ## Errors
 	/// Errors when a non-html request pins no scheme and no theme applies.
@@ -59,6 +59,17 @@ impl PageClasses {
 			classes.insert_class(scheme.class());
 		}
 		classes.xok()
+	}
+
+	/// The [`UserScheme`] of a page body `parts` requests: a terminal page
+	/// its request pins no scheme for wears the scheme its user's theme
+	/// sets, live, so a scheme its session sets after the page is built
+	/// shows on it. `None` on the web, whose scheme its `color_scheme.js`
+	/// applies to the document.
+	pub fn user_scheme(parts: &RequestParts) -> Option<UserScheme> {
+		(!parts.accepts(MediaType::Html)
+			&& ColorSchemeParams::of(parts).is_none())
+		.then_some(UserScheme)
 	}
 }
 

@@ -1181,6 +1181,64 @@ mod test {
 			.xpect_eq(ColorScheme::Dark);
 	}
 
+	/// A scheme a session's toggle sets after its page is built shows on
+	/// the page shown, and another session's stays the scope's.
+	#[beet_core::test]
+	async fn a_toggled_scheme_shows_on_the_page_shown() {
+		let mut app = ssh_tui_app();
+		let server = app
+			.world_mut()
+			.spawn((
+				SshTuiServer::default(),
+				OpeningRoute(Url::coerce("alpha")),
+				children![(Router, Layout::of::<PageShell>(), children![
+					render_action::fixed_func_route("alpha", || {
+						rsx! { <div><p>"Alpha page"</p><ColorSchemeToggle/></div> }
+					}),
+				])],
+			))
+			.flush();
+		let toggled = exec_session(&mut app, server, "/alpha");
+		let other = exec_session(&mut app, server, "/alpha");
+		drive_until(&mut app, toggled, "Alpha page").await;
+		drive_until(&mut app, other, "Alpha page").await;
+		let primary = |app: &mut App, connection: Entity| {
+			let paragraph = paragraph_on(app, connection);
+			resolved(app, paragraph, material::colors::Primary)
+		};
+		let tones = ThemeTones::default();
+		let light = tones
+			.resolve(ColorScheme::Light, material::colors::Primary)
+			.unwrap();
+		let dark = tones
+			.resolve(ColorScheme::Dark, material::colors::Primary)
+			.unwrap();
+		primary(&mut app, toggled).xpect_eq(dark);
+		// auto to light, on the page already shown
+		let page = bound_page(&app, toggled);
+		let toggle =
+			app.world_mut()
+				.with_state::<(RenderTreeQuery, Query<(), With<SchemeToggle>>), _>(
+					|(tree, toggles)| {
+						tree.iter_descendants_inclusive(page)
+							.find(|entity| toggles.contains(*entity))
+							.expect("the page shows the toggle")
+					},
+				);
+		app.world_mut()
+			.entity_mut(toggle)
+			.trigger(PointerUp::new(toggle));
+		for _ in 0..200 {
+			app.update();
+			if primary(&mut app, toggled) == light {
+				break;
+			}
+			time_ext::sleep_millis(0).await;
+		}
+		primary(&mut app, toggled).xpect_eq(light);
+		primary(&mut app, other).xpect_eq(dark);
+	}
+
 	/// A malformed key in a session's request is told on stderr and closes
 	/// the session as a refused request, opening no page.
 	#[beet_core::test]

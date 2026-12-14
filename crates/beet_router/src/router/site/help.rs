@@ -624,6 +624,7 @@ fn spawn_page(
 			parts,
 			AncestorQuery::world_get::<Theme>(world, anchor),
 		)?,
+		OnSpawn::insert_option(PageClasses::user_scheme(parts)),
 		ScopeAnchor(anchor),
 	);
 	let mut entity = world.spawn_template(rsx! { <div {page}>{body}</div> })?;

@@ -143,11 +143,12 @@ async fn counter_page_renders_its_bindings() {
 }
 
 /// A page holding something a live world runs boots the runtime its package
-/// declares, and one holding nothing ships no loader at all, both from the
-/// one layout: the counter's stored document and event scripts against the
-/// home page's prose.
+/// declares on load, and one whose only live part is the header's scheme
+/// toggle holds its loader until its user reaches for it, both from the one
+/// layout: the counter's stored document and event scripts against the home
+/// page's prose.
 #[beet::test]
-async fn only_a_live_page_ships_a_loader() {
+async fn only_a_live_page_boots_on_load() {
 	let (mut world, _root, router) = site_world().await;
 	render(&mut world, router, "counter")
 		.await
@@ -160,12 +161,9 @@ async fn only_a_live_page_ships_a_loader() {
 	render(&mut world, router, "")
 		.await
 		.xpect_contains("The home of the humble beet")
+		.xpect_contains(PreBoot::INTENT)
 		.xnot()
-		.xpect_contains("/runtime/beet-ui/")
-		.xnot()
-		.xpect_contains(PreBoot::GLOBAL)
-		.xnot()
-		.xpect_contains(BootstrapConfig::SCRIPT_TYPE);
+		.xpect_contains("<script type=\"module\">");
 }
 
 #[beet::test]

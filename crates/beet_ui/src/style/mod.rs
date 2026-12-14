@@ -57,6 +57,17 @@
 //! [`UserTonesQuery`](material::UserTonesQuery), and what leaves the page
 //! (a derived file, an icon, a card) reads its scope's tones alone.
 //!
+//! On the web a user's theme is the scene's: a patch of the package's
+//! `Theme` in their space, or their home's theme record, laid over the scene
+//! by whichever runtime renders the page, the origin's service worker for a
+//! returning user and the tab's own once booted, so the page's sheet bakes
+//! their tones and the browser paints them first. The scene editor's
+//! inspector aimed at the theme (`<ComponentInspector component="Theme"/>`)
+//! writes either, and the scheme toggle (`<ColorSchemeToggle/>`) its
+//! `scheme`. A tone only a drawing names, an inline svg's fill, is declared
+//! by the page's sheet beside the tones its rules read
+//! ([`StyleQuery::markup_variables`]), so the drawing follows the user too.
+//!
 //! A rule may also be gated on a color scheme ([`Rule::scheme`](crate::prelude::Rule),
 //! `<Rule scheme="dark">`): it applies where the element's nearest
 //! `.light-scheme`/`.dark-scheme` class names that scheme, the page's own on

@@ -62,6 +62,19 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		SliderField,
 		ColorField,
 	)>();
+	// a form's controls follow their fields wherever a form renders, a
+	// server's or a service worker's page as much as a tab's or a
+	// terminal's, so the set registering the controls installs what fills
+	// them; what input does to a form is the renderers' (`FormPlugin`)
+	app.install_types::<FormSyncPlugin>();
+	// the scheme toggle shows the scheme set, and reaching for it boots a
+	// served page's runtime
+	app.register_type_data::<ColorSchemeToggle, ReflectNeedsRuntime>()
+		.add_systems(
+			Update,
+			super::SchemeToggle::label
+				.run_if(any_with_component::<super::SchemeToggle>),
+		);
 	// a baked `<Stylesheet/>` follows rules registered after it baked; gated on
 	// a sheet existing, as a sheet only bakes where the style resources are
 	// (a world without them, ie a bare markdown parse, has no `StyleQuery`).
@@ -71,6 +84,16 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::refresh_stylesheets
 			.run_if(any_with_component::<super::BakedStylesheet>)
 			.after(crate::style::ResolveStylesSet),
+	);
+	// a tab never runs `PostParseTree`: its sheets re-bake beside the DOM
+	// pass, which carries them into the served head
+	#[cfg(target_arch = "wasm32")]
+	app.add_systems(
+		PostUpdate,
+		(super::refresh_stylesheets, super::paint_stylesheets)
+			.chain()
+			.run_if(any_with_component::<super::BakedStylesheet>)
+			.before(crate::prelude::DomRenderSet),
 	);
 	// a schema-driven widget regenerates its subtree when the schema it renders
 	// changes, so a committed schema edit reaches every form and view of it —

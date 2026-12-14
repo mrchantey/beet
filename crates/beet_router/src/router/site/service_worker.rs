@@ -27,8 +27,8 @@ use beet_net::prelude::*;
 /// script [`ServeRuntimes`](crate::prelude::ServeRuntimes) serves beside it at
 /// `/runtime/<runtime>/browser/worker.js`, sent with
 /// `Service-Worker-Allowed: /` so its scope is every page. The script is
-/// the launch the worker runs, its build and the edited state of the replica
-/// it reads, around the script that routes each navigation
+/// the launch the worker runs, its build and the marks of this browser's own
+/// writes, its replica's and its user's records', around the script that routes each navigation
 /// (`service_worker.js`). It names its build's glue and wasm by the cid its
 /// package record holds, so the script changes with every build and the browser, which
 /// checks the script on each navigation, installs the new worker, which
@@ -37,12 +37,13 @@ use beet_net::prelude::*;
 /// The worker answers only navigations, and only those its world serves as
 /// a page ([`FetchWorld::serves`](crate::prelude::FetchWorld::serves)): the package mount, the runtimes, the
 /// `ClientIo` socket, a route only the server has (a server island and its
-/// script among them) and every request but a read reach the network untouched. A browser whose replica holds no edits of
-/// its own is answered by the network through the navigation preload, so a
-/// first visitor never waits on a cold worker, and the worker renders the
-/// same page behind it so a page visited serves offline. A returning
-/// editor's navigation waits for the worker's world instead, and never
-/// reaches the origin. The tab stays the one writer and announces each
+/// script among them) and every request but a read reach the network untouched. A browser holding no writes of
+/// its own, in its replica or its user's records, is answered by the network
+/// through the navigation preload, so a first visitor never waits on a cold
+/// worker, and the worker renders the same page behind it so a page visited
+/// serves offline. A returning editor's navigation, or that of a user who
+/// set a theme, waits for the worker's world instead, which renders the
+/// page in what they set (design item 315), and never reaches the origin. The tab stays the one writer and announces each
 /// write, and the worker reads its package record again on every navigation
 /// it answers.
 ///
@@ -109,11 +110,28 @@ impl ServiceWorker {
 			.xok()
 	}
 
+	/// The keys this browser's writes of its own are marked under in
+	/// [`StoreReplica::MARK_DB`], each also the `BroadcastChannel` a write is
+	/// announced on: its replica's, where the worker reads one, and its user's
+	/// records' ([`RecordsChannel`]), so a user who set a theme is answered
+	/// in it as an editor is in their edits.
+	fn marks(&self) -> Result<Vec<SmolStr>> {
+		self.package
+			.as_ref()
+			.map(StoreUri::http)
+			.transpose()?
+			.map(|package| SmolStr::from(package.replica_mark()))
+			.into_iter()
+			.chain([SmolStr::new(RecordsChannel::NAME)])
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
 	/// The worker's script: its build's glue imported and its launch, its
-	/// wasm and its replica's edited state set, before `service_worker.js`.
+	/// wasm and the marks of its edited state set, before
+	/// `service_worker.js`.
 	fn script(&self, digest: &str) -> Result<String> {
 		let package = self.package.as_ref().map(StoreUri::http).transpose()?;
-		let mark = package.as_ref().map(StoreUri::replica_mark);
 		let launch = BootstrapConfig {
 			package,
 			entry: self.entry.clone(),
@@ -122,15 +140,17 @@ impl ServiceWorker {
 		.to_script("")?;
 		let glue = format!("/{}?build={digest}", self.file(Platform::JS));
 		let wasm = format!("/{}?build={digest}", self.file(Platform::WASM));
-		let mark = match mark {
-			Some(mark) => format!("{mark:?}"),
-			None => "null".into(),
-		};
+		let marks = self
+			.marks()?
+			.iter()
+			.map(|mark| format!("{mark:?}"))
+			.collect::<Vec<_>>()
+			.join(",");
 		format!(
 			"import init, {{ respond }} from {glue:?};\n\
 			 globalThis.{global} = {launch:?};\n\
 			 const WASM = {wasm:?};\n\
-			 const MARK = {mark};\n\
+			 const MARKS = [{marks}];\n\
 			 const MARK_DB = {mark_db:?};\n\
 			 const MARK_STORE = {mark_store:?};\n\
 			 {body}",
@@ -165,13 +185,16 @@ pub fn ServiceWorkerScript(workers: Query<&ServiceWorker>) -> Result<Snippet> {
 		"navigator.serviceWorker.register({:?},{{type:\"module\",scope:\"/\"}}).catch(e=>console.warn(\"beet service worker:\",e));",
 		format!("/{}", worker.script_path())
 	);
-	let hear = match worker.package.as_ref().map(StoreUri::http).transpose()? {
-		Some(package) => format!(
-			"new BroadcastChannel({:?}).onmessage=e=>navigator.serviceWorker.ready.then(r=>e.data===\"reset\"?r.navigationPreload?.enable():r.navigationPreload?.disable());",
-			package.replica_mark()
-		),
-		None => String::new(),
-	};
+	// a write under any mark turns the preload off at once, a cold worker
+	// hearing nothing; a reset is the worker's to weigh, reading every
+	// mark again, since another may still hold writes
+	let hear = worker
+		.marks()?
+		.iter()
+		.map(|mark| format!(
+			"new BroadcastChannel({mark:?}).onmessage=e=>e.data!==\"reset\"&&navigator.serviceWorker.ready.then(r=>r.navigationPreload?.disable());"
+		))
+		.collect::<String>();
 	let body = format!(
 		"if(isSecureContext&&\"serviceWorker\"in navigator){{{register}{hear}}}"
 	);
@@ -199,7 +222,7 @@ mod test {
 	}
 
 	/// The script imports its build's glue and boots its wasm, each named by
-	/// the cid its package record holds for the wasm, with the launch and the replica's edited state the
+	/// the cid its package record holds for the wasm, with the launch and the marks of the edited state the
 	/// worker reads, never cached and scoped to every page; the files it
 	/// names are cached for good.
 	#[beet_core::test]
@@ -232,7 +255,9 @@ mod test {
 			.xpect_contains(
 				"globalThis.beetBootstrap = \"--entry=main.bsx --package=http:package\"",
 			)
-			.xpect_contains("const MARK = \"beet:replica:http:package\"")
+			.xpect_contains(
+				"const MARKS = [\"beet:replica:http:package\",\"beet:records\"]",
+			)
 			.xpect_contains("const MARK_DB = \"beet-replica\"")
 			.xpect_contains("self.addEventListener(\"fetch\"");
 		let wasm = world

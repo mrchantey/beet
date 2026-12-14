@@ -37,7 +37,8 @@ provides and a deploy builds before publishing (`<WasmRuntime/>`). A page
 holding something a live world runs, the counter's event scripts, boots this
 same entry in the tab through the layout's `<Wasm route="serve"/>`, dispatching
 `serve` with the page's own url as the opening route, and every other page
-ships no loader (see `templates/Layout.bsx`).
+holds its loader until its user reaches for the header's scheme toggle (see
+`templates/Layout.bsx`).
 
 ## The assets
 
@@ -187,6 +188,10 @@ judge or delete.
 		did="did:plc:xfhml5eyathkdgloyiresv4d" display_name="Beet Lover"
 		secret="BEETLOVER_BEET_ORG_OAUTH" session_store="User" auto_repost=true
 		client="https://beetmania.beet.org" client_key="BEETMANIA_CLIENT_KEY"/>
+	<!-- a user's own tables in a browser, what they set for this site (the
+	     scheme the header's toggle sets), kept in this browser's IndexedDB;
+	     a terminal session keeps its own in its session layer -->
+	<IndexedDbStore bx:cfg="feature:web" db_name="beetmania" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer)}>
 		<!-- the theme covers every page the router serves -->
 		<Router {(RequestLogger, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")), Theme{color:"#9c1f4a"})}>

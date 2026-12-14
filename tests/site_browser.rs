@@ -3,13 +3,14 @@
 //! drive the live site through the webdriver, fail on any client error, and
 //! prove the counter page's first paint and its click round trip through the
 //! runtime it boots, the logo designer's controls, the palette editor's
-//! stored key, the header logo following the page's tone variables, the home
+//! stored key (the inspector aimed at the site's theme), the header logo
+//! following the page's tone variables, the home
 //! page's visit count, in-page navigability, stage-specific visibility of the
 //! unlisted docs, asset store topology and the desktop and mobile layouts.
 //!
-//! The counter is the one page booting the site's runtime; `tests/site.rs`
-//! holds the in-process suite proving its adoption and that no other page
-//! ships a loader.
+//! The counter and the color schemes page boot the site's runtime on load;
+//! `tests/site.rs` holds the in-process suite proving their adoption and that
+//! every other page boots only on intent.
 //!
 //! Three collectors gate the whole run, attached before the first navigation
 //! so nothing slips past: console errors (which include uncaught exceptions,
@@ -61,26 +62,7 @@ async fn verifies_client() {
 	// the sentence, since the locator is an exact innerText match
 	page.find_text("You have clicked 0 times.").await;
 	page.find_text("Less").await;
-	// the boot: the world takes the pre-boot queue once it has adopted the
-	// page, a 15 MB module on a cold cache
-	poll_ext::poll_async_with(
-		async || {
-			Ok(
-				match page
-					.evaluate_value(&format!("!globalThis.{}", PreBoot::GLOBAL))
-					.await?
-					.as_bool()?
-				{
-					true => core::ops::ControlFlow::Break(()),
-					false => core::ops::ControlFlow::Continue(()),
-				},
-			)
-		},
-		Duration::from_secs(120),
-		Duration::from_millis(250),
-	)
-	.await
-	.unwrap();
+	until_booted(&mut page).await;
 	cross_log!("stage: counter booted");
 	// the round trip: a click runs the button's script, the count
 	// repainting in place
@@ -446,37 +428,64 @@ async fn verify_logo_designer(page: &mut Page, base: &str) {
 	.xpect_empty();
 }
 
-/// The palette editor: a changed key recolors the page through the tone
-/// variable it overrides, and the header logo with it, whose fills are
-/// in-between tones the sheet never declares; the change survives a reload,
-/// and the reset restores the server's tones.
+/// Wait until the page's runtime has booted: the world takes the pre-boot
+/// queue once it has adopted the page, a 15 MB module on a cold cache.
+async fn until_booted(page: &mut Page) {
+	poll_ext::poll_async_with(
+		async || {
+			Ok(
+				match page
+					.evaluate_value(&format!("!globalThis.{}", PreBoot::GLOBAL))
+					.await?
+					.as_bool()?
+				{
+					true => core::ops::ControlFlow::Break(()),
+					false => core::ops::ControlFlow::Continue(()),
+				},
+			)
+		},
+		Duration::from_secs(120),
+		Duration::from_millis(250),
+	)
+	.await
+	.unwrap();
+}
+
+/// The palette editor, the inspector aimed at the site's theme: a changed
+/// key recolors the page through the tone variables it moves, and the header
+/// logo with it, whose fills are in-between tones no rule names; the change
+/// survives a reload, and the reset of the whole restores the server's
+/// tones, leaving the browser as found.
 async fn verify_palette_editor(page: &mut Page, base: &str) {
 	let url = format!("{base}/docs/design/color_schemes");
-	// the page's primary tone, once `changed` says it moved from `from`
-	let variable = ThemeTones::variable(ThemePalette::Primary, 40);
+	// the page's secondary tone, once `changed` says it moved from `from`
+	let variable = ThemeTones::variable(ThemePalette::Secondary, 40);
 	let tone = format!(
 		r#"const tone = () => getComputedStyle(document.documentElement)
 		.getPropertyValue('{variable}').trim();
 	const until = async (changed) => {{
-		for (let i = 0; i < 50 && !changed(tone()); i++)
+		for (let i = 0; i < 100 && !changed(tone()); i++)
 			await new Promise(resolve => setTimeout(resolve, 100));
 		return tone();
 	}};"#
 	);
 	page.navigate(&url).await.unwrap();
-	page.find("#palette-primary").await;
+	page.find_text("Applies to").await;
+	until_booted(page).await;
 	let server = page
 		.evaluate_value(&format!(
 			r#"(async () => {{
 				{tone}
 				const logo = () => getComputedStyle(
-					document.querySelector('header svg.beet-logo-light [id$="-beet-left"]')
+					document.querySelector('header svg.beet-logo-light [id$="-stem"]')
 				).fill;
 				const server = tone();
 				const logoBefore = logo();
-				const input = document.querySelector('#palette-primary');
-				input.value = '#ff0000';
+				const input = [...document.querySelectorAll('input[type=color]')]
+					.find(input => input.value === '#f028a8');
+				input.value = '#0000ff';
 				input.dispatchEvent(new Event('input', {{ bubbles: true }}));
+				input.dispatchEvent(new Event('change', {{ bubbles: true }}));
 				const changed = await until(now => now !== server);
 				return [server, changed, logoBefore, logo()];
 			}})()"#
@@ -490,25 +499,33 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 	);
 	original.is_empty().xpect_false();
 	changed.xref().xpect_not_eq(original.clone());
-	// the logo's primary fill follows the changed key
+	// the logo's secondary fill follows the changed key
 	server[3]
 		.as_str()
 		.unwrap()
 		.xpect_not_eq(server[2].as_str().unwrap());
-	// stored, so the reloaded page paints the visitor's tone
+	// stored, so the reloaded page paints the user's tone
 	page.navigate(&url).await.unwrap();
-	page.find("#palette-primary").await;
-	page.evaluate_value(&format!("(() => {{ {tone} return tone(); }})()"))
-		.await
-		.unwrap()
-		.as_str()
-		.unwrap()
-		.xpect_eq(changed.as_str());
-	// the reset restores the server's tones, leaving the browser as found
+	page.find_text("Applies to").await;
 	page.evaluate_value(&format!(
 		r#"(async () => {{
 			{tone}
-			document.querySelector('#palette-reset').click();
+			return await until(now => now === {changed:?});
+		}})()"#
+	))
+	.await
+	.unwrap()
+	.as_str()
+	.unwrap()
+	.xpect_eq(changed.as_str());
+	// the reset restores the server's tones, leaving the browser as found
+	until_booted(page).await;
+	page.evaluate_value(&format!(
+		r#"(async () => {{
+			{tone}
+			[...document.querySelectorAll('button')]
+				.find(button => button.innerText.trim() === 'Reset all')
+				.click();
 			return await until(now => now === {original:?});
 		}})()"#
 	))
@@ -519,9 +536,10 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 	.xpect_eq(original.as_str());
 }
 
-/// The header logo is drawn inline: with no tone variable declared for its
-/// fills it shows the published file's literal colors, a tone variable
-/// declared on `:root` recolors it, and its ids are unique on the page.
+/// The header logo is drawn inline: in the server's theme its fills show
+/// the published file's literal colors, the tones the page declares for it
+/// being the server's own, a tone variable declared on `:root` recolors it,
+/// and its ids are unique on the page.
 async fn verify_inline_logo(page: &mut Page, base: &str) {
 	page.navigate(&format!("{base}/?color-scheme=light"))
 		.await

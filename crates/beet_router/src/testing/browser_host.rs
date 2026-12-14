@@ -397,6 +397,19 @@ impl BrowserHost {
 		.unwrap_or_else(|err| panic!("no service worker took the tab: {err}"));
 	}
 
+	/// Whether the page boots its runtime on load: its loader a module script
+	/// of the page's own, rather than held by the pre-boot script for an
+	/// intent ([`PreBoot::INTENT`]) or absent.
+	pub async fn boots_on_load(&self) -> bool {
+		self.evaluate_value(
+			"[...document.scripts].some(script => script.type === 'module' && script.textContent.includes('module_or_path'))",
+		)
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+	}
+
 	/// Take every request the page made since the last take, by url, so a
 	/// case can say a page was served with no request reaching the origin.
 	pub fn requested(&mut self) -> Vec<String> {
@@ -661,6 +674,30 @@ impl SurfaceHost for BrowserHost {
 		))
 		.await;
 		self.page.press(Key::End).await.unwrap();
+	}
+
+	async fn set_color(&mut self, current: &str, next: &str) {
+		// a picker's choice reaches the page as its `input` and `change`,
+		// once a picker shows `current`, which a form its runtime fills
+		// shows only once booted
+		poll_ext::poll_async_with(
+			async || {
+				let set = self
+					.evaluate_value(&format!(
+						"(() => {{ const el = [...document.querySelectorAll('input[type=color]')].find((el) => el.value === {current:?}); if (!el) return false; el.value = {next:?}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
+					))
+					.await?
+					.as_bool()?;
+				Ok(match set {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				})
+			},
+			Self::PAINT_DEADLINE,
+			Duration::from_millis(100),
+		)
+		.await
+		.unwrap_or_else(|err| panic!("no color picker showed {current}: {err}"));
 	}
 
 	async fn click_control_of(&mut self, label: &str, nth: usize) {

@@ -1,7 +1,7 @@
 //! The browser half of the no-code `examples/beetmania` example: a served page
 //! needing a live world boots the runtime the package declares on the same
 //! entry it was rendered by, the world adopts it as it stands, every other
-//! page ships no loader, and the counter counts again through the world
+//! page holds its loader for an intent, and the counter counts again through the world
 //! running in the tab.
 //!
 //! The site is served exactly as `beet --entry=examples/beetmania` serves it
@@ -101,9 +101,39 @@ async fn a_pinned_scheme_tints_the_browser() {
 	host.close().await;
 }
 
+/// A click on the header's scheme toggle is its user changing their mind,
+/// so it gives up the page's `?color-scheme` pin: the scheme it sets shows
+/// at once, the address and the body lose the pin, and the next page wears
+/// the scheme set with no pin at all.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn the_toggle_gives_up_a_pinned_scheme() {
+	let mut host = serve_site().await;
+	host.load("/counter?color-scheme=dark").await;
+	host.painted("/counter?color-scheme=dark").await;
+	host.find("html.dark-scheme").await;
+	// auto, its user having set none, to light
+	host.click("[data-color-scheme-toggle]").await.unwrap();
+	host.find("html.light-scheme").await;
+	host.find("body:not(.dark-scheme)").await;
+	host.evaluate_value("location.search")
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string()
+		.xnot()
+		.xpect_contains("color-scheme");
+	host.load("/counter").await;
+	host.find("html.light-scheme").await;
+	host.find(r#"[data-color-scheme-toggle="light"]"#).await;
+	host.close().await;
+}
+
 /// The conformance probe over the whole site: every route whose page needs a
 /// live world is adopted by the world that boots on it with nothing replaced
-/// or patched, every other ships no loader at all, both from the one layout,
+/// or patched, every other holds its loader until its user reaches for the
+/// header's scheme toggle, both from the one layout,
 /// and the served chrome keeps working through the boot (the sidebar's menu
 /// button binds its own script to the served node, which adoption keeps).
 #[beet_core::test(timeout_ms = 600_000)]
@@ -115,20 +145,13 @@ async fn every_route_adopts_untouched() {
 	let mut booted = Vec::new();
 	for route in &routes {
 		host.load(route).await;
-		// the pre-boot queue is the first script a booting page carries
-		let boots = host
-			.evaluate_value(&format!("!!globalThis.{}", PreBoot::GLOBAL))
-			.await
-			.unwrap()
-			.as_bool()
-			.unwrap();
-		if boots {
+		if host.boots_on_load().await {
 			host.painted_clean(route).await;
 			booted.push(route.clone());
 		}
 	}
 	// the counter's stored document and scripts boot it, and the prose of
-	// the rest boots nothing
+	// the rest boots nothing on load
 	booted.xpect_eq(vec!["/counter".to_string()]);
 	// the served menu button's own script survives the boot: a click still
 	// flips the rail

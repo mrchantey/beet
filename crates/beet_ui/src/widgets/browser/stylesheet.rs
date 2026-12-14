@@ -14,9 +14,12 @@
 //! ([`StyleQuery::inline_rules`]), again before a one-shot render
 //! ([`settle_stylesheets`]) where one changed since. A live page leaves them
 //! be, its DOM setting each element's own properties as they change.
-use crate::prelude::InlineStyle;
-use crate::prelude::RuleSet;
-use crate::prelude::Selector;
+//!
+//! In a tab the served head is the page's own, which the DOM sink never
+//! paints, so a sheet re-baked there (a theme its user's layer recolors) is
+//! carried into the served sheet it baked ([`BakedStylesheet::ATTRIBUTE`]) by
+//! `paint_stylesheets`.
+use crate::prelude::*;
 use crate::style::CssBuilder;
 use crate::style::CssTokenMap;
 use crate::style::StyleQuery;
@@ -38,7 +41,7 @@ pub fn Stylesheet(
 	let css =
 		StylesheetBakes::bake(bakes.as_deref_mut(), &style, entity, minify);
 	rsx! {
-		<style {BakedStylesheet { minify }}>{css}</style>
+		<style {BakedStylesheet { minify }} data-beet-sheet>{css}</style>
 	}
 }
 
@@ -47,6 +50,12 @@ pub fn Stylesheet(
 #[derive(Component)]
 pub struct BakedStylesheet {
 	minify: bool,
+}
+
+impl BakedStylesheet {
+	/// The attribute a baked sheet is served with, by which a tab finds the
+	/// served sheets its page's re-bakes land in, in document order.
+	pub const ATTRIBUTE: &'static str = "data-beet-sheet";
 }
 
 /// The css each scope's sheet last baked, keyed by its layers
@@ -186,6 +195,57 @@ fn rebake(
 	}
 }
 
+/// System: carry the css each painted page's sheets bake into the served
+/// head, the page's sheets in tree order matched to the served
+/// [`BakedStylesheet::ATTRIBUTE`] sheets in document order. Runs where a sheet
+/// re-baked, a page landed or a page was first painted, so a theme recolored
+/// in the tab recolors the page it shows. A world painting no page into a
+/// document, a service worker's, has no head to carry them into and leaves
+/// them be.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn paint_stylesheets(
+	changed: Query<&ChildOf, Changed<Value>>,
+	landed: Query<(), Or<(Changed<RenderSurfaceOf>, Added<DomNode>)>>,
+	surfaces: Query<&RenderSurfaceOf, With<DomNode>>,
+	tree: RenderTreeQuery,
+	sheets: Query<&Children, With<BakedStylesheet>>,
+	texts: Query<&Value>,
+) {
+	let rebaked = changed
+		.iter()
+		.any(|parent| sheets.contains(parent.parent()));
+	if surfaces.is_empty() || (!rebaked && landed.is_empty()) {
+		return;
+	}
+	let Some(Ok(served)) = web_sys::window()
+		.and_then(|window| window.document())
+		.and_then(|document| document.head())
+		.map(|head| {
+			head.query_selector_all(&format!(
+				"style[{}]",
+				BakedStylesheet::ATTRIBUTE
+			))
+		})
+	else {
+		return;
+	};
+	let baked = surfaces.iter().flat_map(|surface| {
+		tree.iter_descendants_inclusive_depth_first(surface.page())
+			.filter_map(|entity| sheets.get(entity).ok())
+			.filter_map(|children| texts.get(*children.first()?).ok())
+			.collect::<Vec<_>>()
+	});
+	for (index, css) in baked.enumerate() {
+		let Some(sheet) = served.item(index as u32) else {
+			break;
+		};
+		let css = css.to_string();
+		if sheet.text_content().as_deref() != Some(css.as_str()) {
+			sheet.set_text_content(Some(&css));
+		}
+	}
+}
+
 /// Bring every [`BakedStylesheet`] up to its rule set before a one-shot
 /// render. A no-op in a world without one.
 pub(crate) fn settle_stylesheets(world: &mut World) {
@@ -205,7 +265,6 @@ pub(crate) fn settle_stylesheets(world: &mut World) {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use crate::prelude::*;
 	use crate::style::Length;
 	use crate::style::material::MaterialStylePlugin;
 	use crate::style::properties::MaxWidth;
@@ -230,6 +289,24 @@ mod test {
 		)]));
 	}
 
+	/// A sheet re-baking in a world painting no page, a service worker's
+	/// with no `window`, is left be rather than carried into a head.
+	///
+	/// REGRESSION: beet.org's service worker panicked reaching for the head
+	/// as a page it rendered re-baked its sheet, and hung every navigation
+	/// after.
+	#[cfg(target_arch = "wasm32")]
+	#[beet_core::test]
+	fn a_sheet_rebaked_with_no_page_paints_nothing() {
+		let mut world = style_world();
+		let sheet = spawn_sheet(&mut world);
+		world.run_system_cached(paint_stylesheets).unwrap();
+		spawn_late_rule(&mut world);
+		settle_stylesheets(&mut world);
+		world.run_system_cached(paint_stylesheets).unwrap();
+		html(&mut world, sheet).xpect_contains("42px");
+	}
+
 	/// A rule registered after the sheet baked (an async widget's) is in the
 	/// sheet once it settles, and a settle with nothing new leaves it be.
 	#[beet_core::test]
@@ -240,7 +317,7 @@ mod test {
 		let baked = html(&mut world);
 		baked
 			.xref()
-			.xpect_contains("<style>")
+			.xpect_contains("<style data-beet-sheet>")
 			.xnot()
 			.xpect_contains("max-width: 42px");
 		spawn_late_rule(&mut world);

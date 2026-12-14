@@ -143,12 +143,75 @@ impl SceneLayers {
 		Self::read_again(subject.world(), records).await
 	}
 
+	/// Write `value` as my home's record of `collection`, laid over every
+	/// component of its type ([`Records::put_home`]), then read it again.
+	///
+	/// ## Errors
+	/// Errors when nothing keeps `subject`'s records, and as the write
+	/// does.
+	pub async fn put_home(
+		subject: &AsyncEntity,
+		collection: &Nsid,
+		value: Value,
+	) -> Result {
+		let records = Self::records(subject).await?;
+		records.put_home(collection, value).await?;
+		Self::read_home_again(subject.world(), collection.clone()).await;
+		OK
+	}
+
+	/// Remove my home's record of `collection`, then read it again.
+	///
+	/// ## Errors
+	/// Errors when nothing keeps `subject`'s records, and as the write
+	/// does.
+	pub async fn remove_home(
+		subject: &AsyncEntity,
+		collection: &Nsid,
+	) -> Result {
+		let records = Self::records(subject).await?;
+		records.remove_home(collection).await?;
+		Self::read_home_again(subject.world(), collection.clone()).await;
+		OK
+	}
+
+	/// Drop every read of my home's `collection`, so each scene asks again.
+	async fn read_home_again(world: &AsyncWorld, collection: Nsid) {
+		world
+			.with(move |world: &mut World| {
+				let mut layers = world.get_resource_or_init::<Self>();
+				for read in layers.reads.values_mut() {
+					read.home.remove(&collection);
+				}
+				layers.epoch += 1;
+			})
+			.await;
+	}
+
 	/// Read every layer again, for a write made around this cache, ie one
 	/// arriving from another device.
 	pub fn refresh(world: &mut World) {
 		let mut layers = world.get_resource_or_init::<Self>();
 		layers.reads.clear();
 		layers.epoch += 1;
+	}
+
+	/// System: read every layer again each time another runtime of this
+	/// origin writes its user's records ([`RecordsChannel`]), so a tab
+	/// shows what another tab wrote. Only a browser's runtimes share a
+	/// user's records, so elsewhere it listens for nothing.
+	pub(crate) fn follow_other_runtimes(mut commands: Commands) {
+		#[cfg(all(target_arch = "wasm32", feature = "std"))]
+		commands.queue_async_local(async move |world: AsyncWorld| -> Result {
+			let mut written = RecordsChannel::listen()?;
+			// parked on another runtime's write, so a settle reads it idle
+			while AsyncSpawner::idle(written.next()).await.is_some() {
+				world.with(Self::refresh).await;
+			}
+			OK
+		});
+		#[cfg(not(all(target_arch = "wasm32", feature = "std")))]
+		let _ = &mut commands;
 	}
 
 	/// The records `subject` writes, refused where nothing keeps them.
@@ -673,16 +736,16 @@ impl SiteLayers {
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
 	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 	#[reflect(Component, Default)]
-	struct Hue {
-		hue: u32,
-		depth: u32,
+	pub(crate) struct Hue {
+		pub hue: u32,
+		pub depth: u32,
 	}
 
 	/// Runtime state beside a component, so an untouched one proves a
@@ -690,11 +753,13 @@ mod test {
 	#[derive(Debug, Default, Clone, PartialEq, Component)]
 	struct Ticks(u32);
 
-	const MAIN: &str = "<main><a {Hue{hue:1,depth:2}}/></main>";
+	pub(crate) const MAIN: &str = "<main><a {Hue{hue:1,depth:2}}/></main>";
 	/// The key of the entity [`MAIN`] holds a [`Hue`] on.
-	const A: &str = "0/a.0";
+	pub(crate) const A: &str = "0/a.0";
 
-	fn tables() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
+	pub(crate) fn tables() -> TableStore {
+		TableStore::new(InMemoryTableStore::new())
+	}
 
 	/// A world reflecting [`Hue`], with nothing loaded.
 	fn hue_world() -> World {
@@ -717,7 +782,7 @@ mod test {
 	}
 
 	/// A world of `documents`, `main.bsx` built onto a root.
-	async fn load(documents: &[(&str, &str)]) -> (World, Entity) {
+	pub(crate) async fn load(documents: &[(&str, &str)]) -> (World, Entity) {
 		load_with(documents, |_, _| {}).await
 	}
 
@@ -727,9 +792,20 @@ mod test {
 		setup: impl FnOnce(&mut World, Entity),
 	) -> (World, Entity) {
 		let mut world = hue_world();
-		let store = source(documents).await;
 		let root = world.spawn_empty().id();
 		setup(&mut world, root);
+		build_onto(&mut world, documents, root).await;
+		(world, root)
+	}
+
+	/// The package of `documents` compiled and its `main.bsx` built onto
+	/// `root`, settled.
+	pub(crate) async fn build_onto(
+		world: &mut World,
+		documents: &[(&str, &str)],
+		root: Entity,
+	) {
+		let store = source(documents).await;
 		world
 			.run_async_local_then(async move |world| {
 				LinkedPackage::compile(
@@ -744,12 +820,11 @@ mod test {
 			})
 			.await
 			.unwrap();
-		AsyncRunner::settle_async_tasks(&mut world).await;
-		(world, root)
+		AsyncRunner::settle_async_tasks(world).await;
 	}
 
 	/// The entity built for `key` in the scene of `path`.
-	fn entity(world: &mut World, path: &str, key: &str) -> Entity {
+	pub(crate) fn entity(world: &mut World, path: &str, key: &str) -> Entity {
 		world
 			.query_once::<&Activation>()
 			.into_iter()
@@ -761,7 +836,7 @@ mod test {
 	}
 
 	/// The [`Hue`] built for `key` in `main.bsx`.
-	fn hue(world: &mut World, key: &str) -> Hue {
+	pub(crate) fn hue(world: &mut World, key: &str) -> Hue {
 		let entity = entity(world, "main.bsx", key);
 		world.get::<Hue>(entity).unwrap().clone()
 	}
@@ -789,7 +864,7 @@ mod test {
 	}
 
 	/// Run `func` with the async entity of `subject`, then settle.
-	async fn with_entity<Fut: 'static + Future<Output = Result>>(
+	pub(crate) async fn with_entity<Fut: 'static + Future<Output = Result>>(
 		world: &mut World,
 		subject: Entity,
 		func: impl 'static + Send + FnOnce(AsyncEntity) -> Fut,

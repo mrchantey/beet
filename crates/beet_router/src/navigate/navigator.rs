@@ -555,9 +555,9 @@ impl Navigator {
 	/// navigator began a newer load before this one finished.
 	///
 	/// Each request carries the navigator's host as its [`LiveSurface`], so
-	/// the page knows at its build that a surface will hold it, and the
-	/// scheme its user pins ([`SessionTheme`]) where its url pins none, so
-	/// the page is themed by the session's request as by its own.
+	/// the page knows at its build that a surface will hold it. The scheme
+	/// its user wears is no part of the request: the page follows it as it
+	/// changes ([`UserScheme`]).
 	async fn follow_in_world(
 		entity: &AsyncEntity,
 		load_id: LoadId,
@@ -567,25 +567,12 @@ impl Navigator {
 		accepts: Vec<MediaType>,
 	) -> Result<Option<Url>> {
 		let navigator = entity.id();
-		let (host, scheme) = entity
+		let host = entity
 			.world()
-			.with(move |world: &mut World| {
-				let host = PageHost::of(world, navigator);
-				let scheme =
-					host.and_then(|host| SessionTheme::scheme(world, host));
-				(host, scheme)
-			})
+			.with(move |world: &mut World| PageHost::of(world, navigator))
 			.await;
 		for _ in 0..=REDIRECT_LIMIT {
-			let mut pinned = url.clone();
-			if let Some(scheme) = scheme
-				&& !pinned.params().contains(ColorSchemeParams::KEY)
-			{
-				pinned
-					.params_mut()
-					.push_text(ColorSchemeParams::KEY, scheme.keyword());
-			}
-			let mut request = Request::get(&pinned)
+			let mut request = Request::get(&url)
 				.with_header::<header::UserAgent>(user_agent.clone())
 				.with_header::<header::Accept>(accepts.clone());
 			if let Some(host) = host {

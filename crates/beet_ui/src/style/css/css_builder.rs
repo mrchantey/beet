@@ -32,11 +32,15 @@ impl Plugin for CssPlugin {
 	}
 }
 
-#[derive(Get, SetWith)]
+#[derive(Clone, Get, SetWith)]
 pub struct CssBuilder {
 	minify: bool,
 	max_iterations: usize,
 	format_variables: FormatVariables,
+	/// The variables markup reads apart from every rule, ie an inline
+	/// drawing's tone fills ([`StyleQuery::markup_variables`]), declared
+	/// though no rule reads them.
+	markup_variables: HashSet<CssVariable>,
 }
 impl Default for CssBuilder {
 	fn default() -> Self {
@@ -46,12 +50,14 @@ impl Default for CssBuilder {
 					minify: false,
 					max_iterations: 8,
 					format_variables: FormatVariables::Full,
+					markup_variables: default(),
 				}
 			} else {
 				Self {
 					minify: true,
 					max_iterations: 8,
 					format_variables: FormatVariables::Hash { min_len: 4 },
+					markup_variables: default(),
 				}
 			}
 		}
@@ -158,7 +164,8 @@ impl CssBuilder {
 			.collect::<Result<Vec<_>>>()?
 			.into_iter()
 			.unzip();
-		let css_rules = Self::prune_on_demand(css_map, css_rules);
+		let css_rules =
+			Self::prune_on_demand(css_map, &self.markup_variables, css_rules);
 
 		// iteration variables
 		let mut declared = HashMap::default();
@@ -201,15 +208,16 @@ impl CssBuilder {
 		)
 	}
 	/// `css_rules` without the declaration of each
-	/// [on demand](AsCssRule::on_demand) token no rule among them reads, so a
-	/// sheet declares the palette tones it uses and no other. A read is
-	/// counted across every rule, kept or not, so a fragment's sheet and its
-	/// page's agree.
+	/// [on demand](AsCssRule::on_demand) token neither a rule among them nor
+	/// the markup reads, so a sheet declares the palette tones its page uses
+	/// and no other. A read is counted across every rule, kept or not, so a
+	/// fragment's sheet and its page's agree.
 	fn prune_on_demand(
 		css_map: &CssTokenMap,
+		markup: &HashSet<CssVariable>,
 		mut css_rules: Vec<CssRule>,
 	) -> Vec<CssRule> {
-		let mut read = HashSet::default();
+		let mut read = markup.clone();
 		for value in css_rules
 			.iter()
 			.flat_map(|rule| rule.declarations().values())
@@ -630,11 +638,9 @@ mod tests {
 	}
 
 	fn test_builder() -> CssBuilder {
-		CssBuilder {
-			minify: false,
-			max_iterations: 8,
-			format_variables: FormatVariables::Full,
-		}
+		CssBuilder::default()
+			.with_minify(false)
+			.with_format_variables(FormatVariables::Full)
 	}
 
 	#[beet_core::test]

@@ -403,6 +403,17 @@ impl SurfaceHost for TuiHost {
 		self.settle_tasks().await;
 	}
 
+	async fn set_color(&mut self, current: &str, next: &str) {
+		// the hex text field beside the swatch, its caret at the end
+		self.click_control(current).await;
+		for _ in current.chars() {
+			self.press(Key::Backspace).await;
+		}
+		self.type_text(next).await;
+		// the field writes as its focus leaves
+		self.press(Key::Tab).await;
+	}
+
 	async fn click_control(&mut self, value: &str) {
 		// a control boxes its value, so the occurrence a border precedes,
 		// whatever padding sits between, is the control's and not a view's

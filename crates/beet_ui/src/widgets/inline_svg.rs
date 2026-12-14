@@ -252,6 +252,8 @@ fn prefix_ids(svg: &str, prefix: &str) -> String {
 mod test {
 	use super::*;
 	use crate::prelude::Button;
+	use crate::style::CssBuilder;
+	use crate::style::StyleQuery;
 
 	const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2" width="9">
 	<defs><linearGradient id="fade"/></defs>
@@ -285,6 +287,10 @@ mod test {
 		spawned: usize,
 	) -> (World, Entity) {
 		let mut world = crate::world_ext::ui_app()
+			.add_plugins((
+				crate::style::material::MaterialStylePlugin::default(),
+				crate::style::StylePlugin,
+			))
 			.install_types::<(AsyncPlugin, InlineSvg, Button)>()
 			.world_mut()
 			.xmap(core::mem::take);
@@ -440,6 +446,28 @@ mod test {
 		for id in ids.iter().filter(|id| id.ends_with("-fade")) {
 			html.xref().xpect_contains(format!("url(#{id})"));
 		}
+	}
+
+	/// The page's sheet declares each tone the drawing names, one no rule
+	/// reads included, so the drawing follows the tones the page resolves.
+	#[beet_core::test]
+	async fn the_sheet_declares_its_tones() {
+		let tone = "--org-beet-ui-themeTones-primary-43:";
+		let sheet = |world: &mut World, root: Entity| {
+			world
+				.with_state::<StyleQuery, _>(|query| {
+					query.build_css(root, &CssBuilder::default())
+				})
+				.unwrap()
+		};
+		let (mut world, root) = build(&[], "<div/>").await;
+		sheet(&mut world, root).xnot().xpect_contains(tone);
+		let (mut world, root) = build(
+			&[("art/dot.svg", &SVG.replace("primary-40", "primary-43"))],
+			r#"<div><InlineSvg src="art/dot.svg"/></div>"#,
+		)
+		.await;
+		sheet(&mut world, root).xpect_contains(tone);
 	}
 
 	/// The ids are the same in every world building the same tree, so a tab

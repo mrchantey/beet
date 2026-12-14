@@ -35,8 +35,11 @@ browser boots the runtime the package declares on this same entry, read
 through the `/package` store `main.bsx` publishes, and dispatches its `serve`
 command under `--server=dom` at the page's own url, so the page's world runs
 in the tab and its event scripts run on click (`routes/docs/design/counter.bsx`).
-A page holding nothing a live world runs, the posts and nearly every doc,
-ships no loader at all.
+A page holding nothing else a live world runs, the posts and nearly every
+doc, holds its loader until its user reaches for the header's scheme toggle.
+<ServiceWorkerScript/> registers the origin's
+service worker `main.bsx` declares, which answers a returning user's pages
+in the theme they set.
 
 `scripts/analytics.js` is the page-view beacon, posting to `main.bsx`'s
 `<AnalyticsBeacon/>` (web only; a terminal ignores a `<script>`, its page
@@ -51,6 +54,7 @@ showing it. A terminal records at its navigator instead.
 -->
 <PageShell flow=ShellFlow::Document>
 	<Wasm package="/package" server="dom" route="serve" slot="head"/>
+	<ServiceWorkerScript slot="head"/>
 	<Fragment slot="head">
 		<link rel="preload" href="/assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
 		<script src="/scripts/analytics.js" defer></script>

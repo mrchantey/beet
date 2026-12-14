@@ -214,12 +214,51 @@ pub struct NativeSubmit;
 ///
 /// Backend-agnostic: the generic gathering and firing live here; a consumer
 /// observes [`Submit`] to do something with the values (eg render them).
+/// Installed by a renderer delivering input; the controls following their
+/// fields is [`FormSyncPlugin`]'s, which it installs.
 #[derive(Default)]
 pub struct FormPlugin;
 
+/// Makes a bound control follow its field and write it back, where no
+/// ordinary binding does (a color field's inputs, a payload-enum's select,
+/// an entity picker), in [`FormSyncSet`]. Installed by the widget set, so a
+/// form renders filled wherever it renders, a server's or a service
+/// worker's page as much as a tab's or a terminal's.
+#[derive(Default)]
+pub struct FormSyncPlugin;
+
+/// The [`Update`] set in which a bound control writes and follows its
+/// field, for a system generating a form to order before, so the frame
+/// that builds a control fills it and a page rendered after that frame
+/// shows its values.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub struct FormSyncSet;
+
+impl Plugin for FormSyncPlugin {
+	fn build(&self, app: &mut App) {
+		// the payload-enum control's select edits which variant its field
+		// carries, the entity picker's which entity its field references,
+		// and a color field's inputs the color as a hex: writes no ordinary
+		// binding makes for them
+		app.add_systems(
+			Update,
+			(
+				crate::widgets::schema_ui::variant_select::write_selected_variant,
+				crate::widgets::schema_ui::entity_picker::write_picked_entity,
+				crate::widgets::schema_ui::entity_picker::follow_picked_entity,
+				super::color_field::write_color_input,
+				super::color_field::follow_color_input,
+			)
+				.chain()
+				.in_set(FormSyncSet),
+		);
+	}
+}
+
 impl Plugin for FormPlugin {
 	fn build(&self, app: &mut App) {
-		app.add_observer(fire_form_submit)
+		app.install_types::<FormSyncPlugin>()
+			.add_observer(fire_form_submit)
 			.add_observer(super::checkbox::toggle_checkbox_on_activate)
 			// a `Blur` control's write is held while it has the focus and
 			// released, at once, by the blur that ends it: the policy rides
@@ -227,25 +266,7 @@ impl Plugin for FormPlugin {
 			.install_types::<FocusPlugin>()
 			.add_observer(super::write_policy::hold_write_on_focus)
 			.add_observer(super::write_policy::release_write_on_blur)
-			.add_systems(
-				Update,
-				ensure_form_field_value,
-			)
-			// the payload-enum control's select edits which variant its field
-			// carries, the entity picker's which entity its field references,
-			// and a color field's inputs the color as a hex: writes no ordinary
-			// binding makes for them
-			.add_systems(
-				Update,
-				(
-					crate::widgets::schema_ui::variant_select::write_selected_variant,
-					crate::widgets::schema_ui::entity_picker::write_picked_entity,
-					crate::widgets::schema_ui::entity_picker::follow_picked_entity,
-					super::color_field::write_color_input,
-					super::color_field::follow_color_input,
-				)
-					.chain(),
-			)
+			.add_systems(Update, ensure_form_field_value)
 			// a `Submit` handler doing real work is async by nature (the
 			// `SchemaEditor`'s commit evolves data through a js seam), so the
 			// plugin that fires the event declares the bridge that carries it.

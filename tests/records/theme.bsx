@@ -1,0 +1,5 @@
+<!-- the entry's theme as its user wears it, edited through the inspector -->
+<main>
+	<p>themed text</p>
+	<ComponentInspector component="Theme"/>
+</main>

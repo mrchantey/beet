@@ -83,6 +83,11 @@ impl ServiceWorkerEntry {
 			config.entry.as_deref(),
 		)
 		.await?;
-		FetchWorld::build(CliApp::new(FetchRuntimePlugin), resolved).await
+		let mut app = CliApp::new(FetchRuntimePlugin);
+		// the tab's home, so the page renders in what its user set everywhere
+		if let Some(home) = HomeTableStore::device()? {
+			app.world_mut().global_mut().insert(home);
+		}
+		FetchWorld::build(app, resolved).await
 	}
 }

@@ -50,6 +50,10 @@ pub trait SurfaceHost {
 	/// Choose `option` in the select the first label `label` names, typing
 	/// to refine it as a keyboard user does.
 	async fn choose_of(&mut self, label: &str, option: &str);
+	/// Set the first color field showing `current`, a lowercase `#rrggbb`,
+	/// to `next` as its user does: the picker on the web, its hex text
+	/// field on the terminal.
+	async fn set_color(&mut self, current: &str, next: &str);
 	/// Type `text` into the focused element.
 	async fn type_text(&mut self, text: &str);
 	/// Press `key` on the focused element.
@@ -76,6 +80,31 @@ pub trait SurfaceHost {
 	/// the surface paints it in its own default, read for a change of
 	/// style no text shows, ie a theme's.
 	async fn color_of(&mut self, text: &str) -> Option<Color>;
+	/// Wait until the first text showing `text` is painted in a color other
+	/// than `from`, answering it: a style its surface lands after the text
+	/// shows, ie a tab's runtime laying its user's layer over the served
+	/// page.
+	async fn wait_for_recolor(
+		&mut self,
+		text: &str,
+		from: Option<Color>,
+	) -> Option<Color> {
+		poll_ext::poll_async_with(
+			async || {
+				let color = self.color_of(text).await;
+				Ok(match color != from {
+					true => ControlFlow::Break(color),
+					false => ControlFlow::Continue(()),
+				})
+			},
+			Duration::from_secs(30),
+			Duration::from_millis(100),
+		)
+		.await
+		.unwrap_or_else(|err| {
+			panic!("{text:?} stayed painted in {from:?}: {err}")
+		})
+	}
 	/// The element holding the keyboard focus.
 	async fn focused(&mut self) -> Self::Focus;
 	/// The seed at `path` as the published store holds it: the store a

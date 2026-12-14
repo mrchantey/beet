@@ -45,15 +45,48 @@ impl StyleQuery<'_, '_> {
 		RuleSet::flatten(&layers)
 	}
 
+	/// Every variable a `style` attribute in the tree `entity` is part of
+	/// reads, ie the tone fills of a drawing `<InlineSvg>` places, so the
+	/// page's sheet declares a tone no rule names and the drawing follows
+	/// the tones the page resolves.
+	pub fn markup_variables(&self, entity: Entity) -> HashSet<CssVariable> {
+		let mut read = HashSet::default();
+		for attribute in self
+			.tree
+			.iter_descendants_inclusive_depth_first(self.tree_root(entity))
+			.filter_map(|node| self.elements.get(node).ok())
+			.flat_map(|element| element.attributes)
+			.filter(|attribute| attribute.attribute.as_str() == "style")
+		{
+			if let Ok(text) = attribute.value.as_str()
+				&& text.contains("var(")
+			{
+				CssValue::Expression(text.into()).read_variables(&mut read);
+			}
+		}
+		read
+	}
+
+	/// `builder` reading the variables the page's markup reads.
+	fn page_builder(&self, entity: Entity, builder: &CssBuilder) -> CssBuilder {
+		builder
+			.clone()
+			.with_markup_variables(self.markup_variables(entity))
+	}
+
+	/// The outermost node of the render tree `entity` is part of.
+	fn tree_root(&self, entity: Entity) -> Entity {
+		self.tree
+			.iter_ancestors_inclusive(entity)
+			.last()
+			.unwrap_or(entity)
+	}
+
 	/// The rule of each distinct [`InlineStyle`] in the tree `entity` is
 	/// part of, in document order, each selecting the class the html writer
 	/// adds to the elements carrying it ([`InlineStyle::class`]).
 	pub fn inline_rules(&self, entity: Entity) -> Vec<Rule> {
-		let root = self
-			.tree
-			.iter_ancestors_inclusive(entity)
-			.last()
-			.unwrap_or(entity);
+		let root = self.tree_root(entity);
 		let mut classes = HashSet::<ClassName>::default();
 		self.tree
 			.iter_descendants_inclusive_depth_first(root)
@@ -84,7 +117,8 @@ impl StyleQuery<'_, '_> {
 		entity: Entity,
 		builder: &CssBuilder,
 	) -> Result<String> {
-		builder.build(&self.css_map, &self.page_rule_set(entity))
+		self.page_builder(entity, builder)
+			.build(&self.css_map, &self.page_rule_set(entity))
 	}
 
 	/// The name each variable takes in the sheet `builder` builds from the
@@ -94,7 +128,8 @@ impl StyleQuery<'_, '_> {
 		entity: Entity,
 		builder: &CssBuilder,
 	) -> Result<HashMap<CssVariable, CssVariable>> {
-		builder.variable_names(&self.css_map, &self.page_rule_set(entity))
+		self.page_builder(entity, builder)
+			.variable_names(&self.css_map, &self.page_rule_set(entity))
 	}
 
 	/// The CSS of only the rules selecting one of `classes`: the sheet a
@@ -107,7 +142,7 @@ impl StyleQuery<'_, '_> {
 		builder: &CssBuilder,
 		classes: &HashSet<SmolStr>,
 	) -> Result<String> {
-		builder.build_where(
+		self.page_builder(entity, builder).build_where(
 			&self.css_map,
 			&self.page_rule_set(entity),
 			|rule| rule.selector().any_class(|class| classes.contains(class)),

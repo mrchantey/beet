@@ -48,7 +48,7 @@ impl LiveValue {
 			match Self::toggles_on_click(input) {
 				true => (input.checked() != input.default_checked())
 					.then(|| Self::Checked(input.checked())),
-				false => (input.value() != input.default_value())
+				false => (input.value() != Self::untouched(input))
 					.then(|| Self::Text(input.value())),
 			}
 		} else if let Some(area) =
@@ -70,6 +70,31 @@ impl LiveValue {
 		} else {
 			None
 		}
+	}
+
+	/// What `input` shows untouched: its served markup's value as its type
+	/// sanitizes it, read off a fresh input carrying the same attributes,
+	/// so a color input served with none (`#000000`) or a range served
+	/// with none (its midpoint) is never taken for the user's edit.
+	fn untouched(input: &web_sys::HtmlInputElement) -> String {
+		let Some(probe) = input
+			.owner_document()
+			.and_then(|document| document.create_element("input").ok())
+			.and_then(|probe| {
+				probe.dyn_into::<web_sys::HtmlInputElement>().ok()
+			})
+		else {
+			return input.default_value();
+		};
+		let attributes = input.attributes();
+		for attribute in
+			(0..attributes.length()).filter_map(|index| attributes.item(index))
+		{
+			probe
+				.set_attribute(&attribute.name(), &attribute.value())
+				.ok();
+		}
+		probe.value()
 	}
 
 	/// Whether an input's click is what changes its value (a checkbox, a

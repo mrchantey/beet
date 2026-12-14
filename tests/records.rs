@@ -3,9 +3,9 @@
 //! record of its own, named by its place, and a user's todos, a seeded
 //! collection of named records, each kept on the user's device in the
 //! `UserTableStore` the package designates, beside the patches a user lays
-//! over the entry's theme, the whole space reset or synced with the
-//! `SyncTableStore` that stands for the user's other devices. Every case
-//! runs on both surfaces: booted
+//! over the entry's theme, by hand or through its inspector, the whole
+//! space reset or synced with the `SyncTableStore` that stands for the
+//! user's other devices. Every case runs on both surfaces: booted
 //! into an in-process terminal, where the device's store is the package
 //! store a reboot reads again, and served as the binary serves it to a real
 //! tab, whose runtime keeps the records in the browser's storage.
@@ -29,6 +29,7 @@ const SEEDED: &[&str] = &[
 	"counters.bsx",
 	"Counter.bsx",
 	"todos.bsx",
+	"theme.bsx",
 	"seeds/todos.json",
 	"templates/Shell.bsx",
 ];
@@ -183,8 +184,10 @@ async fn a_users_theme_patch_repaints_the_page(mut host: impl DeviceHost) {
 		PatchRecord::parse(
 			// the entry's `<Router>`, its theme the pages' nearest
 			"main.bsx#0/CallOnReady.0/Router.0/org.beet.ui#theme",
+			// a blue seed, whose neutrals the text wears are plainly unlike
+			// the author's crimson
 			PatchOp::Set(value!({
-				"color": { "Srgba": { "red": 0.0, "green": 0.0, "blue": 0.0, "alpha": 1.0 } }
+				"color": { "Srgba": { "red": 0.0, "green": 0.0, "blue": 1.0, "alpha": 1.0 } }
 			})),
 		)
 		.unwrap(),
@@ -192,11 +195,42 @@ async fn a_users_theme_patch_repaints_the_page(mut host: impl DeviceHost) {
 	.await;
 	host.reload().await;
 	host.wait_for("beets counted 0").await;
-	let patched = host.color_of("beets counted 0").await;
-	(patched != authored).xpect_true();
+	let patched = host.wait_for_recolor("beets counted 0", authored).await;
 	host.reload().await;
 	host.wait_for("beets counted 0").await;
-	host.color_of("beets counted 0").await.xpect_eq(patched);
+	host.wait_for_recolor("beets counted 0", authored)
+		.await
+		.xpect_eq(patched);
+	host.close().await;
+}
+
+/// The entry's seed color as the theme page's inspector shows it.
+const AUTHORED: &str = "#9c1f4a";
+
+/// A key changed in the inspector recolors the page live and survives a
+/// reload, its reset shows the author's key again, and so does the reset
+/// of the whole.
+async fn the_inspector_recolors_the_page(mut host: impl SurfaceHost) {
+	host.goto("/theme").await;
+	host.wait_for("Applies to").await;
+	let authored = host.color_of("themed text").await;
+	host.set_color(AUTHORED, "#0000ff").await;
+	let patched = host.wait_for_recolor("themed text", authored).await;
+	host.reload().await;
+	host.wait_for("Applies to").await;
+	host.wait_for_recolor("themed text", authored)
+		.await
+		.xpect_eq(patched);
+	host.click_text("Reset color").await;
+	host.wait_for_recolor("themed text", patched)
+		.await
+		.xpect_eq(authored);
+	host.set_color(AUTHORED, "#0000ff").await;
+	host.wait_for_recolor("themed text", authored).await;
+	host.click_text("Reset all").await;
+	host.wait_for_recolor("themed text", patched)
+		.await
+		.xpect_eq(authored);
 	host.close().await;
 }
 
@@ -207,6 +241,7 @@ on_every_surface!(
 	a_users_theme_patch_repaints_the_page,
 	a_reset_space_shows_the_seed_again,
 	todos_sync_between_devices,
+	the_inspector_recolors_the_page,
 );
 
 /// A surface whose device store a case writes as another session on the

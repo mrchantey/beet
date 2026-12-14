@@ -4,14 +4,17 @@
 //! page needing a live world boots the site's declared runtime on the same
 //! entry and adopts the served page untouched.
 //!
-//! The counter is the site's one live page: its buttons run event scripts in
+//! The counter is the site's live page: its buttons run event scripts in
 //! QuickJS, the engine the terminal runs them in too, and the count they
-//! write repaints in place. Every other page ships no loader, which the
-//! browser's sweep over every page the site serves proves, its console and
-//! responses free of errors throughout. The site is served as the binary
-//! serves it, its package tables the `PartitionHost` its
-//! `<DurableObjectStore/>` resolves to locally, so a page's visit records as
-//! it does there.
+//! write repaints in place. The color schemes page boots too, its inspector
+//! editing the user's theme, and every other page boots only on intent, the
+//! header's scheme toggle clicked, which the browser's sweep over every page
+//! the site serves proves, its console and responses free of errors
+//! throughout. A user who set a theme is answered by the site's service
+//! worker, each page arriving in their tones before any runtime boots. The
+//! site is served as the binary serves it, its package tables the
+//! `PartitionHost` its `<DurableObjectStore/>` resolves to locally, so a
+//! page's visit records as it does there.
 //! The tab also drives the site's own chrome: the app bar at every width and
 //! the sidebar's drawer on a phone. Beside them the entry's deploy
 //! declarations are read from its source, what the lean binary must still
@@ -35,8 +38,10 @@ const ENTRY_DIR: &str = "site";
 const ENTRY: &str = "main.bsx";
 /// The command serving the site's pages.
 const SERVE: &str = "serve";
-/// The site's one live page.
+/// The site's live page.
 const COUNTER: &str = "/docs/design/counter";
+/// The page editing the user's theme, the inspector aimed at the site's.
+const COLOR_SCHEMES: &str = "/docs/design/color_schemes";
 
 /// The site booted into a terminal tall enough that no case scrolls.
 async fn terminal() -> TuiHost {
@@ -148,32 +153,108 @@ mod browser_only {
 		host.close().await;
 	}
 
-	/// The sweep over every page the site serves: only the counter ships a
-	/// loader, adopted with nothing replaced or patched, every other page
-	/// none at all, and no page that boots hosts a server island, whose
-	/// content a booted world would build in the tab.
+	/// The sweep over every page the site serves: only the counter and the
+	/// color schemes page boot on load, each adopted with nothing replaced
+	/// or patched, every other page holding its loader until an intent, and
+	/// no page that boots hosts a server island, whose content a booted
+	/// world would build in the tab.
 	#[beet_core::test(timeout_ms = 900_000)]
 	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
-	async fn only_the_live_page_ships_a_loader() {
+	async fn only_the_live_pages_boot_on_load() {
 		let paths = terminal().await.page_paths();
 		paths.len().xpect_greater_than(20);
 		let mut host = browser().await;
 		let mut booted = Vec::new();
 		for path in &paths {
 			host.load(path).await;
-			let boots = host
-				.evaluate_value(&format!("!!globalThis.{}", PreBoot::GLOBAL))
-				.await
-				.unwrap()
-				.as_bool()
-				.unwrap();
-			if boots {
+			if host.boots_on_load().await {
 				host.painted_clean(path).await;
 				host.count_tag("beet-island").await.xpect_eq(0);
 				booted.push(path.clone());
 			}
 		}
-		booted.xpect_eq(vec![COUNTER.to_string()]);
+		booted.sort();
+		booted.xpect_eq(vec![COLOR_SCHEMES.to_string(), COUNTER.to_string()]);
+		host.close().await;
+	}
+
+	/// The tone `variable` the page's root declares, as the tab computes it.
+	async fn root_tone(host: &BrowserHost, variable: &str) -> String {
+		host.evaluate_value(&format!(
+			"getComputedStyle(document.documentElement).getPropertyValue('{variable}').trim()"
+		))
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string()
+	}
+
+	/// The computed fill of the header logo's stem, a tone no rule names.
+	async fn logo_stem(host: &BrowserHost) -> String {
+		host.evaluate_value(
+			"getComputedStyle(document.querySelector('header svg.beet-logo-light [id$=\"-stem\"]')).fill",
+		)
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string()
+	}
+
+	/// A user who set a key on the color schemes page, which asks for no
+	/// color library, is answered by the service worker: another page
+	/// arrives in their tones, the header logo with it, before any runtime
+	/// boots and without reaching the origin.
+	#[beet_core::test(timeout_ms = 600_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
+	async fn a_returning_users_page_arrives_in_their_tones() {
+		let variable =
+			ThemeTones::variable(ThemePalette::Secondary, 40).to_string();
+		let mut host = browser().await;
+		host.load(COLOR_SCHEMES).await;
+		host.wait_for("Applies to").await;
+		// the page loads no color library, though its runtime reads the
+		// package's copy as a file
+		host.requested()
+			.iter()
+			.any(|url| {
+				url.contains("material-color-utilities")
+					&& !url.contains("/package/")
+			})
+			.xpect_false();
+		let (published, published_stem) =
+			(root_tone(&host, &variable).await, logo_stem(&host).await);
+		// the site's secondary key, the user's blue
+		host.set_color("#f028a8", "#0000ff").await;
+		let changed = poll_ext::poll_async(async || {
+			let tone = root_tone(&host, &variable).await;
+			Ok(match tone != published {
+				true => core::ops::ControlFlow::Break(tone),
+				false => core::ops::ControlFlow::Continue(()),
+			})
+		})
+		.await
+		.unwrap();
+		host.worker_ready().await;
+		host.quiesce().await;
+		host.origin_requests();
+		host.load("/docs/about").await;
+		host.wait_for("About").await;
+		root_tone(&host, &variable).await.xpect_eq(changed);
+		logo_stem(&host).await.xpect_not_eq(published_stem);
+		// no runtime booted, the page holding its loader for an intent
+		host.evaluate_value(&format!("!!globalThis.{}", PreBoot::GLOBAL))
+			.await
+			.unwrap()
+			.as_bool()
+			.unwrap()
+			.xpect_true();
+		host.quiesce().await;
+		host.origin_requests()
+			.iter()
+			.any(|request| request == "/docs/about")
+			.xpect_false();
 		host.close().await;
 	}
 

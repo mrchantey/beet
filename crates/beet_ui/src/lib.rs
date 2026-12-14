@@ -76,6 +76,8 @@ pub mod prelude {
 	#[cfg(feature = "style")]
 	pub use crate::style::material::ThemeTones;
 	#[cfg(feature = "style")]
+	pub use crate::style::material::UserScheme;
+	#[cfg(feature = "style")]
 	pub use crate::style::material::UserTheme;
 	#[cfg(feature = "style")]
 	pub use crate::style::material::UserTonesQuery;

@@ -47,10 +47,6 @@ impl SessionTheme {
 		>())
 	}
 
-	/// The collection a session's theme is a record of, the collection name
-	/// of [`Theme`], whose record lays over every theme.
-	pub fn collection() -> Nsid { DefId::of::<Theme>().collection() }
-
 	/// A session's own layer, the bundle its surface carries: an in-memory
 	/// table store designated the session's, gone when the session ends.
 	pub fn layer() -> impl Bundle {
@@ -84,11 +80,14 @@ impl SessionTheme {
 		fields.xok()
 	}
 
-	/// `url` without the theme keys a session's request seeds its layer
-	/// with, so the page it opens reads none: what is left is the page's.
+	/// `url` without the scheme and theme keys a session's request seeds
+	/// its layer with, so the page it opens pins none and follows the
+	/// session's layer as it changes: what is left is the page's.
 	pub fn strip(mut url: Url) -> Url {
-		url.params_mut()
-			.retain(|entry| entry.key.split('.').next() != Some("theme"));
+		url.params_mut().retain(|entry| {
+			entry.key != ColorSchemeParams::KEY
+				&& entry.key.split('.').next() != Some("theme")
+		});
 		url
 	}
 
@@ -100,79 +99,15 @@ impl SessionTheme {
 	/// as the write and read do.
 	pub async fn open(surface: &AsyncEntity, seed: Map) -> Result {
 		if !seed.is_empty() {
-			Self::records(surface)
+			UserTheme::records(surface)
 				.await?
 				.put(
-					&RecordId::named(Self::collection(), Rkey::SELF),
+					&RecordId::named(UserTheme::collection(), Rkey::SELF),
 					Value::Map(seed),
 				)
 				.await?;
 		}
-		Self::read(surface).await
-	}
-
-	/// Read `surface`'s layers into its [`UserTheme`] again: the
-	/// account's home record, then the session's over it.
-	///
-	/// ## Errors
-	/// Errors when `surface` keeps no session, and as a read fails.
-	pub async fn read(surface: &AsyncEntity) -> Result {
-		let records = Self::records(surface).await?;
-		let collection = Self::collection();
-		let mut fields = Value::Map(default());
-		for layer in [
-			records.home(&collection).await?,
-			records.session(&collection).await?,
-		]
-		.into_iter()
-		.flatten()
-		{
-			fields.merge(layer);
-		}
-		// a session that ended while its layers were read has no surface
-		// left to wear them
-		let id = surface.id();
-		surface
-			.world()
-			.with(move |world: &mut World| {
-				if let Ok(mut surface) = world.get_entity_mut(id) {
-					surface.insert(UserTheme::new(fields));
-				}
-			})
-			.await;
-		OK
-	}
-
-	/// The records `surface`'s session is kept in, its theme collection
-	/// declared its user's.
-	async fn records(surface: &AsyncEntity) -> Result<Records> {
-		let id = surface.id();
-		Records::of(surface)
-			.await?
-			.ok_or_else(|| {
-				bevyhow!(
-					"the surface {id} keeps no session: give it \
-					 `SessionTheme::layer()`"
-				)
-			})?
-			.with_collection(Self::collection(), Owner::User)
-			.xok()
-	}
-
-	/// The scheme the user of `surface` pins, which a navigator's request
-	/// carries so the page it builds is themed by it, `None` where its
-	/// layers pin none and the page's scope decides.
-	pub(crate) fn scheme(
-		world: &World,
-		surface: Entity,
-	) -> Option<ColorScheme> {
-		world
-			.get::<UserTheme>(surface)?
-			.fields()
-			.get("scheme")?
-			.clone()
-			.into_serde::<ColorScheme>()
-			.ok()
+		UserTheme::read(surface).await
 	}
 }
 
@@ -237,7 +172,7 @@ mod test {
 	async fn a_signed_in_session_wears_its_home_under_its_flags() {
 		let mut world = RouterPlugin::world();
 		let home = TableStore::new(InMemoryTableStore::new());
-		let collection = SessionTheme::collection();
+		let collection = UserTheme::collection();
 		let blue = Color::srgb_u8(0, 0, 0xff);
 		let registry = world.resource::<AppTypeRegistry>().clone();
 		let record = ThemeKeys {

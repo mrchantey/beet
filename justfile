@@ -643,8 +643,10 @@ test-records-browser *args:
 	just build-wasm-records
 	just _test-records-browser {{ args }}
 
+# one case at a time, as the site's: tabs booting the 15 MB runtime side by side
+# outlast the paint deadline
 _test-records-browser *args:
-	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
+	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored --test-threads=1
 
 # The `Script` backends are mutually exclusive at compile time, so the browser
 # fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate
@@ -684,11 +686,12 @@ build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") 
 # The records acceptance fixture's runtime, `beet-ui` built into `tests/records`.
 build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")
 
-# beet.org's runtime (`beet-site`): the editor middle with the embedded
+# beet.org's runtimes: `beet-site`, the editor middle with the embedded
 # JavaScript engine, so the site's scripts run in the one engine its build
-# and its terminal run them in; see the `quickjs` comment in
-# crates/beet-cli/Cargo.toml. A deploy builds it with `<WasmRuntime/>`.
-build-wasm-site: (build-runtimes "site" "--name=beet-site")
+# and its terminal run them in (see the `quickjs` comment in
+# crates/beet-cli/Cargo.toml), and `beet-sw`, its service worker answering a
+# returning user's pages. A deploy builds both with `<WasmRuntime/>`.
+build-wasm-site: (build-runtimes "site" "--name=beet-site") (build-runtimes "site" "--name=beet-sw")
 
 # The service worker (`beet-sw`): the browser binary answering its origin's
 # navigations from the fork its tabs write, linking and rendering and never

@@ -108,6 +108,9 @@ pub(crate) fn resolve_styles(
 	// a surface whose user laid other defaults over its scopes re-resolves
 	// its whole tree, the tones it shows being its user's
 	reviewed: Query<Entity, Changed<UserDefaults>>,
+	// a scope whose tones moved, its theme patched or reset, re-resolves
+	// every tree the cascade owns, whatever scope each reads through
+	retoned: Query<(), Changed<crate::style::material::ThemeTones>>,
 	// an element's own declarations re-resolve it and what inherits from it,
 	// never its whole tree, so a tween restyles one element each frame
 	restyled: Query<Entity, Changed<InlineStyle>>,
@@ -124,15 +127,20 @@ pub(crate) fn resolve_styles(
 	values: Query<(&AttributeOf, &Attribute, Ref<Value>), Changed<Value>>,
 	// and one removed, ie `open` toggled off, which leaves its element's
 	// attributes changed, or removes them with the last
-	removed: Query<Entity, (With<Element>, Changed<Attributes>)>,
-	mut emptied: RemovedComponents<Attributes>,
+	(removed, mut emptied): (
+		Query<Entity, (With<Element>, Changed<Attributes>)>,
+		RemovedComponents<Attributes>,
+	),
 	ancestors: Query<&ChildOf>,
 	// content transcluded by reference has no `ChildOf` edge to the layout, so the
 	// traversal follows holders to re-resolve referenced content under the layout's
 	// cascade (eg the color scheme), even when the content itself is unchanged.
 	tree: RenderTreeQuery,
 	// the nodes the cascade owns: what the change filters above watch
-	owned: Query<(), Or<(With<Element>, With<Classes>, With<ElementStateMap>)>>,
+	owned: Query<
+		Entity,
+		Or<(With<Element>, With<Classes>, With<ElementStateMap>)>,
+	>,
 	mut styles: Query<(
 		Option<&mut VisualStyle>,
 		Option<&mut LayoutStyle>,
@@ -156,12 +164,17 @@ pub(crate) fn resolve_styles(
 		}
 		None => Vec::new(),
 	};
+	let retoned = match retoned.is_empty() {
+		true => Vec::new(),
+		false => owned.iter().collect(),
+	};
 	let mut roots = query
 		.iter()
 		.chain(attributes.iter().map(|attribute| attribute.get()))
 		.chain(written)
 		.chain(removed.iter())
 		.chain(emptied.read())
+		.chain(retoned)
 		.map(|entity| ancestors.root_ancestor(entity))
 		.collect::<HashSet<_>>();
 	// a resized surface seeds the traversal (its whole tree, portals included,
@@ -621,6 +634,24 @@ mod test {
 			})
 			.xpect_eq(light_live.foreground);
 		live(&world, dark).xpect_eq(dark_live);
+	}
+
+	/// A scope's theme changed after its page resolved recolors the page,
+	/// ie a user's patch reset, though no node of the page changed.
+	#[beet_core::test]
+	fn a_retoned_scope_recolors_its_page() {
+		let mut world =
+			(MaterialStylePlugin::default(), StylePlugin).into_world();
+		let page = page(&mut world, ColorScheme::Light);
+		world.run_schedule(PostParseTree);
+		let background = |world: &World| {
+			world.entity(page).get::<VisualStyle>().unwrap().background
+		};
+		let authored = background(&world);
+		world.global_mut().get_mut::<Theme>().unwrap().color =
+			Color::srgb(0., 0., 1.);
+		world.run_schedule(PostParseTree);
+		(background(&world) != authored).xpect_true();
 	}
 
 	/// The cascade never runs on the web: a world painting no charcell

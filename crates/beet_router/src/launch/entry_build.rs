@@ -502,13 +502,14 @@ impl EntryLink {
 }
 
 /// The package record of `main` a source store's compiled form holds for the
-/// entry at `entry`, `None` where it holds none, or several packages entered
-/// by a document of that name: the form a runtime publishing the store wrote
-/// at its own launch, so it is current with the sources beside it.
+/// entry at `entry`, `None` where it holds none: the form a runtime
+/// publishing the store wrote at its own launch, so it is current with the
+/// sources beside it.
 ///
 /// ## Errors
 /// Errors when the compiled form holds the package but its record does not
-/// read or verify.
+/// read or verify, and when several packages there are entered by a
+/// document of that name, ie one compiled before its package was renamed.
 pub async fn open_compiled(
 	store: &BlobStore,
 	entry: &FwdPath,
@@ -541,8 +542,20 @@ pub async fn open_compiled(
 			found.push(name);
 		}
 	}
-	let [name] = found.as_slice() else {
-		return Ok(None);
+	let name = match found.as_slice() {
+		[] => return Ok(None),
+		[name] => name,
+		several => bevybail!(
+			"`{}` holds {} compiled packages entered by `{entry_name}`, {}: \
+			 remove the stale ones from its `.beet/pds/`",
+			store.describe(),
+			several.len(),
+			several
+				.iter()
+				.map(|name| format!("`{name}`"))
+				.collect::<Vec<_>>()
+				.join(", ")
+		),
 	};
 	LinkedPackage::open(
 		PackageLoader::new(pds.package_space(name.as_str())?)
@@ -958,6 +971,47 @@ mod test {
 			.unwrap()
 			.find(&["status"])
 			.xpect_some();
+	}
+
+	/// A compiled form holding two packages entered by the one document, one
+	/// compiled before the package was renamed, is refused by both names,
+	/// never read as holding none.
+	///
+	/// REGRESSION: beet.org's service worker, which has no compiler, read a
+	/// checkout holding the site compiled as `site` and as `beet-site`, and
+	/// reported its entry had no compiled form.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn refuses_a_stale_package_beside_its_rename() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let store = test_package::store(&[]).await;
+		for name in ["old", "new"] {
+			store
+				.insert(
+					&fwd_path!("main.bsx"),
+					format!(
+						r#"<Package name="{name}" version="0.1.0"/><Router/>"#
+					),
+				)
+				.await
+				.unwrap();
+			load(
+				&mut world,
+				ResolvedEntry::source(store.clone(), fwd_path!("main.bsx")),
+			)
+			.await
+			.unwrap();
+		}
+		open_compiled(
+			&store,
+			&fwd_path!("main.bsx"),
+			BlobCache::new(BlobStore::temp()),
+		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`new`")
+		.xpect_contains("`old`");
 	}
 
 	/// The readiness gate settles and returns once the entry has nothing pending.

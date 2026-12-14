@@ -56,9 +56,9 @@ pub fn PageShell(
 	flow: ShellFlow,
 	entity: Entity,
 	stack: Res<RequestContextStack>,
-	// the scheme a terminal page defaults to, the theme of the shell's scope
-	// (a session's own arrives as its request's pin); the web ignores it and
-	// follows the OS.
+	// the scheme a terminal page defaults to, the theme of the shell's scope,
+	// its user's laid over it as it changes; the web ignores it and follows
+	// the OS or its user's pin.
 	themes: AncestorQuery<&Theme>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current();
@@ -95,7 +95,11 @@ pub fn PageShell(
 		}
 		ShellFlow::Document => (body_classes, None),
 	};
-	let body = (body_classes, OnSpawn::insert_option(column));
+	let body = (
+		body_classes,
+		OnSpawn::insert_option(column),
+		OnSpawn::insert_option(PageClasses::user_scheme(cx.parts())),
+	);
 	rsx! {
 		<!DOCTYPE html>
 		<html lang="en">

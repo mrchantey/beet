@@ -119,7 +119,7 @@ the web and terminal targets.
      of primary aging from the youngest on the right to the oldest at the
      bottom, the stem one of secondary: the light scheme's, then the dark
      scheme's in its place. Each is an alias of its tone, so a picture binding
-     `$token:LogoOld` follows the theme, the visitor's own included. -->
+     `$token:LogoOld` follows the theme, the user's own included. -->
 <StyleToken name="LogoYoung" value="$token:Primary65" />
 <StyleToken name="LogoMiddle" value="$token:Primary43" />
 <StyleToken name="LogoOld" value="$token:Primary24" />
@@ -128,9 +128,3 @@ the web and terminal targets.
 <StyleToken name="LogoMiddle" value="$token:Primary60" scheme="dark" />
 <StyleToken name="LogoOld" value="$token:Primary45" scheme="dark" />
 <StyleToken name="LogoStem" value="$token:Secondary65" scheme="dark" />
-
-<!-- a palette editor key: its color field, then the palette it seeds -->
-<Rule class="palette-key"
-      display=Flex
-      align-items=Center
-      column-gap=Rem(0.5) />

@@ -21,6 +21,13 @@
 //! navigating there ([`OpenSceneEditor`]), and it previews the running tree
 //! held [`Inert`](beet_core::prelude::Inert), input on it selecting. Selection is a [`SceneSelection`] on the open
 //! scene's host, per document rather than global.
+//!
+//! One inspector leaves the editor: the [`ComponentInspector`], placed in a
+//! page, is one component as its user wears it, the nearest carrying it, a
+//! form of its fields whose edits are the user's own ([`UserFields`](beet_scene::prelude::UserFields)), at
+//! the reach they choose, this site or everywhere. It is the color schemes
+//! page's palette editor, aimed at the site's `Theme`.
+mod component_inspector;
 mod document_picker;
 mod edit_button;
 mod edit_status;
@@ -32,6 +39,7 @@ mod style;
 #[cfg(test)]
 pub(crate) mod test_ext;
 
+pub use component_inspector::*;
 pub use document_picker::*;
 pub use edit_button::*;
 pub use edit_status::*;
@@ -55,12 +63,28 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 		ScenePreview,
 		EditButton,
 		SceneEditStatus,
+		ComponentInspector,
 	)>()
 	// reaching for one boots a page's runtime ([`PreBoot::INTENT`])
 	.register_type_data::<EditButton, ReflectNeedsRuntime>()
+	// its form is generated in the runtime, from the component it finds
+	.register_type_data::<ComponentInspector, ReflectNeedsRuntime>()
 	.add_observer(select_in_preview)
 	.add_observer(point_and_edit)
 	.add_observer(follow_package_reload)
+	// an inspector is aimed once what it inspects is built, then sends its
+	// edits and follows its component, before its controls follow it
+	.add_systems(
+		Update,
+		(
+			(Inspection::aim, Inspection::sync)
+				.chain()
+				.before(crate::prelude::FormSyncSet),
+			// a page renders once its controls hold what the aim filled
+			Inspection::release.after(crate::prelude::FormSyncSet),
+		)
+			.run_if(any_with_component::<Inspection>),
+	)
 	// generations of the open scene, run in the document sync's rebuild phase
 	// so a control's edit and the widgets reading it agree within a pass, and
 	// in a schedule of their own a route runs once it opened an editor

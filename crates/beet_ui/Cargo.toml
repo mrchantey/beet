@@ -215,6 +215,7 @@ beet_net = { workspace = true, features = ["webdriver", "testing"] }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+	"Attr",
 	"CharacterData",
 	"Comment",
 	"CssStyleDeclaration",
@@ -229,6 +230,7 @@ web-sys = { workspace = true, features = [
 	"HtmlCollection",
 	"HtmlElement",
 	"HtmlFormElement",
+	"HtmlHeadElement",
 	"HtmlInputElement",
 	"HtmlOptionElement",
 	"HtmlOptionsCollection",
@@ -239,6 +241,7 @@ web-sys = { workspace = true, features = [
 	"Location",
 	"MouseEvent",
 	"MouseEventInit",
+	"NamedNodeMap",
 	"Node",
 	"NodeList",
 	"SubmitEvent",

@@ -120,12 +120,17 @@ the tab boots that same release by record and compiles nothing, and
 the package record holds. The layout's `<Wasm/>` (`templates/Layout.bsx`)
 is the loader: the served page boots under `--server=dom` at its own url and
 is adopted as it stands, so a visitor never waits on wasm for a page that is
-not blank. Today that is the counter (`/docs/design/counter`) alone; every
-other page needs no live world and ships no loader. No page declares the
-service worker (`<ServiceWorker/>`): the site keeps no visitor documents, so
-there is no edit for a returning visitor to see before the tab boots. In the
-tab the package tables are the origin's, so its `AnalyticsConfig` records
-nothing there and the page's beacon reports what it navigates to.
+not blank. Today that is the counter (`/docs/design/counter`) and the color
+schemes page's inspector (`/docs/design/color_schemes`), and the header's
+scheme toggle on every page, which boots on intent, the first click; beyond
+it, no other page needs a live world. A user's theme lives in
+their records, a patch for this site in the IndexedDB user tables the entry
+declares for a browser or one for everywhere in their home, and the service
+worker (`<ServiceWorker/>`, runtime `beet-sw`) answers the pages of a user
+who set one, rendering each in their tones, so a returning user's page
+arrives in them with no script reading a store before paint. In the tab the
+package tables are the origin's, so its `AnalyticsConfig` records nothing
+there and the page's beacon reports what it navigates to.
 
     just build-wasm-site                         # the runtime, before a local serve boots a live page
     just test-site-browser                       # the counter counting in a tab, every page swept for its loader
@@ -366,11 +371,13 @@ binary serves the records and the comments (`atproto`).
      browser runtime its live pages boot (`just build-wasm-site`, or the
      deploy's `<WasmRuntime/>`), the page set with the embedded engine, so a
      page's scripts run in the one engine the build and the terminal run them
-     in; and the server the box runs (the deploy's `<NativeRuntime/>`). The
-     Worker is no runtime of the package: its deploy builds it, with the
-     features its `<CloudflareWorkerBlock>` names -->
+     in; the service worker answering a returning user's pages; and the
+     server the box runs (the deploy's `<NativeRuntime/>`). The Worker is no
+     runtime of the package: its deploy builds it, with the features its
+     `<CloudflareWorkerBlock>` names -->
 <Package name="beet-site" version="0.0.9">
 	<Runtime name="beet-site" platform="browser" features={["web_ui", "quickjs"]}/>
+	<Runtime name="beet-sw" platform="browser" features={["web_sw"]}/>
 	<Runtime name="beet-site-server" platform="linux-x64" features={["aws", "ssh", "geoip", "atproto", "sqlite"]}/>
 </Package>
 <!-- `assets/` is hydrated from the shared bucket and gitignored, and still
@@ -441,6 +448,11 @@ binary serves the records and the comments (`atproto`).
 	<!-- the ssh terminal presents the host key `$entity:ssh_host_key` declares: the
 	     launch's `secrets.toml` record locally, the stack's secret store on
 	     the box, failing the serve rather than presenting a stranger's key -->
+	<!-- a user's own tables in a browser, what they set for this site (a
+	     theme patched on the color schemes page), kept in this browser's
+	     IndexedDB, which the tab and the service worker both read; a
+	     terminal session keeps its own in its session layer -->
+	<IndexedDbStore bx:cfg="feature:web" db_name="beet-site" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer, SshHostKeyRef($entity:ssh_host_key))}>
 		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Instance document="templates/Styles.bsx"/>
@@ -521,6 +533,13 @@ binary serves the records and the comments (`atproto`).
 			     through, and the runtime itself, see "Live pages" above -->
 			<ServePackage/>
 			<ServeRuntimes cache="1h"/>
+			<!-- the origin's service worker, this entry again with no DOM,
+			     registered by the layout's `<ServiceWorkerScript/>`: a user
+			     who set a theme, here or everywhere, is answered by it, the
+			     page rendered in their tones before any tab boots; everyone
+			     else by the network. Its script is
+			     `/runtime/beet-sw/browser/worker.js` -->
+			<ServiceWorker runtime="beet-sw" package="/package" entry="main.bsx"/>
 		</Router>
 	</Route>
 	<!-- the report reads this package's tables, the ones the serving

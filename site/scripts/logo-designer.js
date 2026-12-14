@@ -1,6 +1,9 @@
 // The logo designer on `docs/design/logo`: a control per `BeetLogo` parameter
-// and per theme key, a live preview, and favorites kept in the visitor's
-// color preferences document as entities, each a `Name` and a `Logo`.
+// and per theme key, a live preview, and favorites kept in the browser's
+// `preferences` document as entities, each a `Name` and a `Logo`: a scene
+// body in localStorage laid out as the `LocalStorageStore` named
+// `preferences` lays out `scene.json` (the key `store:preferences:<path>`,
+// the value base64), so a wasm runtime reads it as an ordinary store file.
 //
 // Every element built here is a clone of one of the page's `data-prototype`
 // widgets, so the page decides every class and this script names none.
@@ -10,6 +13,35 @@
 	const LOGO = "org.beet.site#logo";
 	// favorites the standalone designer kept, adopted once
 	const LEGACY_FAVORITES = "beet-logo-favorites";
+	// the favorites' document, a scene body
+	const SCENE = "store:preferences:scene.json";
+
+	/** the favorites' document, empty when absent or unreadable */
+	function readScene() {
+		try {
+			const raw = localStorage.getItem(SCENE);
+			const bytes = Uint8Array.from(atob(raw ?? ""), char => char.charCodeAt(0));
+			const body = JSON.parse(new TextDecoder().decode(bytes));
+			if (body && typeof body === "object") {
+				body.entities ??= {};
+				return body;
+			}
+		} catch { /* an unreadable document reads as empty */ }
+		return { $type: "org.beet.scene#body", entities: {} };
+	}
+
+	/** write the favorites' document */
+	function writeScene(body) {
+		try {
+			let binary = "";
+			for (const byte of new TextEncoder().encode(JSON.stringify(body, null, "\t"))) {
+				binary += String.fromCharCode(byte);
+			}
+			localStorage.setItem(SCENE, btoa(binary));
+		} catch (err) {
+			console.warn("favorites not stored:", err);
+		}
+	}
 
 	const range = (min, max, step) => ({ type: "range", min, max, step });
 	const select = options => ({ type: "select", options });
@@ -219,7 +251,7 @@
 	/** favorites by name, in the order they were saved */
 	function favorites() {
 		return Object.fromEntries(
-			Object.values(beetPreferences.read().entities)
+			Object.values(readScene().entities)
 				.filter(entity => LOGO in entity)
 				.map(entity => [entity[NAME], entity[LOGO]]),
 		);
@@ -227,11 +259,14 @@
 
 	/** store `saved` as the favorites, leaving every other entity be */
 	function storeFavorites(saved) {
-		const body = beetPreferences.read();
+		const body = readScene();
 		const others = Object.values(body.entities).filter(entity => !(LOGO in entity));
 		const logos = Object.entries(saved).map(([name, values]) => ({ [NAME]: name, [LOGO]: values }));
 		body.entities = Object.fromEntries([...others, ...logos].map((entity, i) => [String(i), entity]));
-		beetPreferences.write(body);
+		writeScene(body);
+		// another tab hears the write as a `storage` event, this one here
+		renderFavorites();
+		draw();
 	}
 
 	function renderFavorites() {
@@ -338,7 +373,8 @@
 		URL.revokeObjectURL(link.href);
 	};
 	// a favorite saved here or in another tab
-	document.addEventListener("beet-preferences", () => {
+	globalThis.addEventListener("storage", event => {
+		if (event.key !== null && event.key !== SCENE) return;
 		renderFavorites();
 		draw();
 	});

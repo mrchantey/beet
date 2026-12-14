@@ -148,6 +148,15 @@ async fn launch(
 			})
 			.await;
 	}
+	// a browser keeps its user's home on the device, under every package
+	// it opens
+	if let Some(home) = HomeTableStore::device()? {
+		world
+			.with(move |world: &mut World| {
+				world.global_mut().insert(home);
+			})
+			.await;
+	}
 	entry_build::load_launch(
 		world,
 		&resolved,

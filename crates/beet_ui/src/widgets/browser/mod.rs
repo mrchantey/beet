@@ -3,8 +3,8 @@
 //!
 //! [`Preflight`]/[`Reset`] normalize browser defaults, [`Stylesheet`] bakes the
 //! active rule set into the document, [`ColorSchemeScript`] applies the
-//! stored color preferences before first paint, and [`ThemeData`] hands a
-//! page's scripts the theme's palettes.
+//! user's color scheme before first paint, and [`ThemeData`] hands the logo
+//! designer's script the theme's palettes.
 mod browser_reset;
 mod color_scheme;
 #[cfg(feature = "style")]

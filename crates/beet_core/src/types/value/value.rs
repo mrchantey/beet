@@ -173,6 +173,17 @@ impl Value {
 		}
 	}
 
+	/// This value as the map it is.
+	pub fn into_map(self) -> Result<Map, ValueError> {
+		match self {
+			Self::Map(map) => Ok(map),
+			other => Err(ValueError::KindMismatch {
+				expected: ValueKind::Map,
+				actual: other.kind(),
+			}),
+		}
+	}
+
 	/// Returns this value as a mutable map reference.
 	pub fn as_map_mut(&mut self) -> Result<&mut Map, ValueError> {
 		match self {

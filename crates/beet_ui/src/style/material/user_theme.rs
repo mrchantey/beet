@@ -3,6 +3,8 @@
 use crate::prelude::*;
 use crate::style::material::*;
 use beet_core::prelude::*;
+#[cfg(feature = "json")]
+use beet_net::prelude::*;
 use bevy::ecs::change_detection::ComponentTicks;
 use bevy::ecs::change_detection::Tick;
 use bevy::ecs::system::SystemParam;
@@ -74,6 +76,100 @@ impl UserTheme {
 				self.fields
 			)
 		})
+	}
+}
+
+#[cfg(feature = "json")]
+impl UserTheme {
+	/// The collection a user's theme is a record of, the collection name of
+	/// [`Theme`], whose record lays over every theme.
+	pub fn collection() -> Nsid { DefId::of::<Theme>().collection() }
+
+	/// The scheme it sets, `None` where it sets none and each scope's own
+	/// shows.
+	pub fn scheme(&self) -> Option<ColorScheme> {
+		self.fields
+			.get("scheme")?
+			.clone()
+			.into_serde::<ColorScheme>()
+			.ok()
+	}
+
+	/// Read `surface`'s layers into its [`UserTheme`] again: its user's
+	/// home record of [`Theme`], then its session's over it.
+	///
+	/// ## Errors
+	/// Errors when nothing keeps `surface`'s records, and as a read fails.
+	pub async fn read(surface: &AsyncEntity) -> Result {
+		let records = Self::records(surface).await?;
+		let collection = Self::collection();
+		let mut fields = Value::Map(default());
+		for layer in [
+			records.home(&collection).await?,
+			records.session(&collection).await?,
+		]
+		.into_iter()
+		.flatten()
+		{
+			fields.merge(layer);
+		}
+		// a session that ended while its layers were read has no surface
+		// left to wear them
+		let id = surface.id();
+		surface
+			.world()
+			.with(move |world: &mut World| {
+				if let Ok(mut surface) = world.get_entity_mut(id) {
+					surface.insert(UserTheme::new(fields));
+				}
+			})
+			.await;
+		OK
+	}
+
+	/// The records `surface`'s user keeps, the theme's collection declared
+	/// theirs.
+	///
+	/// ## Errors
+	/// Errors when nothing keeps them, ie a surface with no session.
+	pub async fn records(surface: &AsyncEntity) -> Result<Records> {
+		let id = surface.id();
+		Records::of(surface)
+			.await?
+			.ok_or_else(|| {
+				bevyhow!(
+					"nothing keeps the records of the surface {id}: give it a \
+					 session layer, ie a `SessionTableStore`"
+				)
+			})?
+			.with_collection(Self::collection(), Owner::User)
+			.xok()
+	}
+}
+
+/// An element whose [`ColorScheme`] is the one the theme its user wears
+/// sets, following it as it changes: a terminal page's body, whose scheme
+/// class the charcell cascade reads, where its request pinned none.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct UserScheme;
+
+impl UserScheme {
+	/// System: bring each [`UserScheme`] element's [`ColorScheme`] to the
+	/// scheme its user wears.
+	pub(crate) fn follow(
+		mut commands: Commands,
+		elements: Query<(Entity, Option<&ColorScheme>), With<UserScheme>>,
+		users: UserTonesQuery,
+	) {
+		for (entity, current) in elements.iter() {
+			let Some(theme) = users.theme(entity) else {
+				continue;
+			};
+			if current != Some(&theme.scheme) {
+				commands.entity(entity).try_insert(theme.scheme);
+			}
+		}
 	}
 }
 

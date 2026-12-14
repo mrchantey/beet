@@ -773,7 +773,7 @@ mod test {
 			.xnot()
 			.xpect_contains("<head>")
 			.xnot()
-			.xpect_contains("<style>")
+			.xpect_contains("<style")
 			.xnot()
 			.xpect_contains("<nav>");
 		get(&mut world, router, rooted(POST, "content"), MediaType::Html)

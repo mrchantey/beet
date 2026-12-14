@@ -40,6 +40,36 @@ pub struct SessionTableStore;
 #[reflect(Component, Default)]
 pub struct HomeTableStore;
 
+impl HomeTableStore {
+	/// The IndexedDB database a browser runtime keeps its user's home in.
+	pub const DEVICE_DB: &'static str = "beet:home";
+
+	/// The home a runtime keeps on its device, for the global entity: in a
+	/// browser, tables in IndexedDB, which the tab and its service worker
+	/// both read, held as tables alone so no blob lookup ever finds them.
+	/// `None` elsewhere, where a home is an account's, ie a signed in
+	/// runtime's root.
+	///
+	/// ## Errors
+	/// Errors as the tables do over their store.
+	pub fn device() -> Result<Option<(TableStore, Self)>> {
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+				(
+					JsonTableStore::over(BlobStore::new(IndexedDbStore::new(
+						Self::DEVICE_DB,
+					)))?,
+					Self,
+				)
+					.xsome()
+					.xok()
+			} else {
+				Ok(None)
+			}
+		}
+	}
+}
+
 /// Resolves the tables a designation `M` found by ancestry marks for an
 /// entity: the nearest designation at or above it, through a
 /// [`ScopeAnchor`] to the global entity.

@@ -106,6 +106,7 @@ impl Plugin for SceneStorePlugin {
 			.init_resource::<RecordWrites>()
 			.init_resource::<RecordFailures>()
 			.init_resource::<SceneLayers>()
+			.add_systems(Startup, SceneLayers::follow_other_runtimes)
 			.register_type::<CollectionRows>()
 			.add_observer(CollectionRows::create)
 			.add_observer(CollectionRows::delete)
