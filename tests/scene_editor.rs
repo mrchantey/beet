@@ -409,7 +409,7 @@ async fn is_marked(host: &BrowserHost) -> bool {
 
 /// Wait until the browser's store holds a write of its own.
 async fn marked(host: &BrowserHost) {
-	poll_ext::poll_async(async || match is_marked(host).await {
+	BrowserHost::poll_work(async || match is_marked(host).await {
 		true => Ok(ControlFlow::Break(())),
 		false => Ok(ControlFlow::Continue(())),
 	})
@@ -637,7 +637,7 @@ async fn a_new_build_replaces_the_worker() {
 	)
 	.await
 	.unwrap();
-	poll_ext::poll_async(async || {
+	BrowserHost::poll_work(async || {
 		Ok(
 			match host
 				.evaluate_value("globalThis.beetWorkerChanged")
@@ -691,7 +691,7 @@ async fn a_visited_page_serves_offline() {
 	host.goto("/").await;
 	// the worker renders the page behind the network's answer, reading the
 	// package through the origin
-	poll_ext::poll_async(async || {
+	BrowserHost::poll_work(async || {
 		Ok(
 			match host
 				.origin_requests()

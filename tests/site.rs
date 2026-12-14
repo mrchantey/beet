@@ -132,7 +132,7 @@ mod browser_only {
 		host.click_link("Blog").await;
 		host.wait_for("The Full Moon Harvest").await;
 		host.location().await.xpect_eq("/blog");
-		let views = poll_ext::poll_async(async || {
+		let views = BrowserHost::poll_work(async || {
 			let views = host
 				.evaluate_value(
 					"beacons.map(text => JSON.parse(text)).filter(post => post.kind === 'page_view')",
@@ -227,7 +227,7 @@ mod browser_only {
 			(root_tone(&host, &variable).await, logo_stem(&host).await);
 		// the site's secondary key, the user's blue
 		host.set_color("#f028a8", "#0000ff").await;
-		let changed = poll_ext::poll_async(async || {
+		let changed = BrowserHost::poll_work(async || {
 			let tone = root_tone(&host, &variable).await;
 			Ok(match tone != published {
 				true => core::ops::ControlFlow::Break(tone),

@@ -346,7 +346,7 @@ async fn a_runtime_follows_an_edit_in_place() {
 	.await
 	.unwrap();
 	page.evaluate("window.kept = true").await.unwrap();
-	poll_ext::poll_async(async || {
+	BrowserHost::poll_work(async || {
 		Ok(match records_sent(&page).await {
 			0 => ControlFlow::Continue(()),
 			_ => ControlFlow::Break(()),

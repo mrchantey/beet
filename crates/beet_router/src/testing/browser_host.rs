@@ -57,6 +57,10 @@ impl BrowserHost {
 	const PAINT_DEADLINE: Duration = Duration::from_secs(120);
 	/// How long a wait for text polls before it fails.
 	const TEXT_DEADLINE: Duration = Duration::from_secs(30);
+	/// How long a case waits on the tab's runtime or worker doing what it
+	/// was asked, a write, a recolor, a worker's warm read: seconds of a
+	/// debug runtime's computing, generous for a loaded host.
+	pub const WORK_DEADLINE: Duration = Duration::from_secs(60);
 	/// The attribute a gesture marks the element it found with, so the
 	/// trusted click aims at exactly that one.
 	const TARGET: &'static str = "data-surface-target";
@@ -300,6 +304,19 @@ impl BrowserHost {
 	/// Drain the console until `needle` appears in the log.
 	pub async fn console_until(&mut self, needle: &str) {
 		self.console_until_with(needle, async |_| {}).await
+	}
+
+	/// Poll `func` until it breaks, within [`Self::WORK_DEADLINE`], for a
+	/// case waiting on what the tab's runtime or worker does.
+	pub async fn poll_work<T>(
+		func: impl AsyncFnMut() -> Result<ControlFlow<T>>,
+	) -> Result<T> {
+		poll_ext::poll_async_with(
+			func,
+			Self::WORK_DEADLINE,
+			poll_ext::DEFAULT_INTERVAL,
+		)
+		.await
 	}
 
 	/// Wait for the DOM host to paint `path`, returning the line it logged
