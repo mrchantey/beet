@@ -98,4 +98,30 @@ mod tests {
 		test_support::settle(&mut world, 80).await;
 		slow.get().xpect_false();
 	}
+
+	/// A parked loser is interrupted with its dropped call, never left
+	/// running.
+	#[beet_core::test]
+	async fn interrupts_a_parked_loser() {
+		let mut world = AsyncPlugin::world();
+		let parked = world.spawn(ContinueRun::<(), Outcome>::default()).id();
+		let race = world
+			.spawn(Race::new())
+			.add_child(parked)
+			.with_child(Action::<(), Outcome>::new_async(
+				|_: ActionContext| async {
+					time_ext::sleep_millis(10).await;
+					Outcome::PASS.xok::<BevyError>()
+				},
+			))
+			.id();
+		world
+			.entity_mut(race)
+			.call::<(), Outcome<(), ()>>(())
+			.await
+			.unwrap()
+			.xpect_eq(Outcome::PASS);
+		test_support::settle(&mut world, 20).await;
+		world.get::<Running<Outcome>>(parked).xpect_none();
+	}
 }

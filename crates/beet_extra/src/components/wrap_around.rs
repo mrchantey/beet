@@ -1,5 +1,5 @@
 use beet_core::prelude::*;
-use bevy::prelude::*;
+use bevy::window::Window;
 
 const DEFAULT_WRAPAROUND_HALF_EXTENTS: f32 = 1.;
 

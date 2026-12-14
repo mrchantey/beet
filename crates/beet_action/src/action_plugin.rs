@@ -50,10 +50,20 @@ impl Plugin for ActionPlugin {
 		.register_type::<AngularVelocity>()
 		.register_type::<SucceedTimes>()
 		.register_type::<RunTimer>()
+		.register_type::<RunClock>()
+		.register_type::<RunLoop>()
 		.register_type::<RunNext>()
 		.register_type::<NoInterrupt>()
-		// long-running action lifecycle
-		.add_systems(Update, tick_run_timers)
+		// every run has a clock, the global entity's where none is above it
+		.add_plugins(|app: &mut App| {
+			app.world_mut().global_mut().insert(RunClock::default());
+		})
+		// long-running action lifecycle: the clocks, then the timers ticking
+		// by them
+		.add_systems(
+			Update,
+			(RunClock::advance.in_set(RunClockSet), tick_run_timers).chain(),
+		)
 		.add_plugins(running_plugin::<(), Outcome>);
 		// the world bridge: the vocabulary a scene mints and the envelope it
 		// grants a script, then the behavior-tree leaf every `RunScript` is

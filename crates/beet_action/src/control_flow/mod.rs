@@ -18,6 +18,8 @@ mod repeat;
 pub use repeat::*;
 mod run_group;
 pub use run_group::*;
+mod run_clock;
+pub use run_clock::*;
 mod running;
 pub use running::*;
 mod running_set;

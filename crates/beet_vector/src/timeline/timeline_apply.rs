@@ -1,9 +1,15 @@
 //! [`TimelineSampler::apply`], one instant of a timeline written into the
-//! scene it changes.
+//! scene it changes, and [`BakedTimeline`], the timeline a site was baked
+//! into.
 use crate::prelude::*;
-use beet_core::prelude::reflect_value_ext;
 use beet_scene::prelude::*;
 use core::time::Duration;
+
+/// The timeline the document activated at this site was baked into, its
+/// addresses in that document: what a frame of any picture beneath the site
+/// samples, ie a png render's `--time`.
+#[derive(Debug, Clone, Deref, Component)]
+pub struct BakedTimeline(pub Timeline);
 
 impl TimelineSampler<SceneAddress> {
 	/// Writes the value of every address at `time` into `world`, each
@@ -56,22 +62,18 @@ impl TimelineSampler<SceneAddress> {
 		site: Entity,
 		time: Duration,
 	) -> Result {
-		let registry = world.resource::<AppTypeRegistry>().clone();
-		let def_ids = world.resource::<DefIds>().clone();
 		let samples = self
 			.sample(time)
 			.map(|(address, value)| (address.clone(), value))
 			.collect::<Vec<_>>();
-		let writer = ValueWriter {
-			registry: &registry,
-			def_ids: &def_ids,
-		};
 		let failures = samples
 			.into_iter()
 			.filter_map(|(address, value)| {
-				match AddressTarget::resolve(world, site, &address) {
-					Ok(target) => writer
-						.write(world, target, value)
+				match AddressTarget::resolve(world, site, &address)
+					.and_then(ValueTarget::try_from)
+				{
+					Ok(target) => target
+						.write(world, value)
 						.err()
 						.map(|err| format!("`{address}` {err}")),
 					Err(err) => Some(err.to_string()),
@@ -88,90 +90,33 @@ impl TimelineSampler<SceneAddress> {
 	}
 }
 
-/// Writes a sampled value where an address resolved.
-struct ValueWriter<'a> {
-	registry: &'a AppTypeRegistry,
-	def_ids: &'a DefIds,
-}
+/// The value an address resolved to, refusing an entity alone, which holds
+/// no value.
+impl TryFrom<AddressTarget> for ValueTarget {
+	type Error = BevyError;
 
-impl ValueWriter<'_> {
-	fn write(
-		&self,
-		world: &mut World,
-		target: AddressTarget,
-		value: SampledValue,
-	) -> Result {
-		match (target, value) {
-			(
-				AddressTarget::Attribute(attribute),
-				SampledValue::Attribute(value),
-			) => match attribute.entity {
-				Some(entity) => {
-					if let Some(mut current) = world.get_mut::<Value>(entity) {
-						current.set_if_neq(value);
-					}
-				}
-				None => {
-					ElementWorldMut::new(world.entity_mut(attribute.element))
-						.set_attribute(attribute.name, value);
-				}
-			},
-			(AddressTarget::Attribute(attribute), SampledValue::Absent) => {
-				if let Some(entity) = attribute.entity {
-					world.despawn(entity);
-				}
+	fn try_from(target: AddressTarget) -> Result<Self> {
+		match target {
+			AddressTarget::Attribute(attribute) => Self::Attribute {
+				element: attribute.element,
+				name: attribute.name,
+				entity: attribute.entity,
 			}
-			(
-				AddressTarget::Component {
-					entity,
-					component: AddressComponent::Def(def),
-					field,
-				},
-				SampledValue::Field(value),
-			) => {
-				let registry = self.registry.read();
-				let Some(registration) =
-					self.def_ids.registration(&registry, &def)?
-				else {
-					bevybail!("names a component nothing registers");
-				};
-				let Some(reflect) = registration.data::<ReflectComponent>()
-				else {
-					bevybail!("names a type that is no component");
-				};
-				let mut entity = world.entity_mut(entity);
-				let value = value.as_ref().as_partial_reflect();
-				match (field.is_empty(), reflect.reflect_mut(&mut entity)) {
-					(true, Some(mut component)) => {
-						component.try_apply(value)?
-					}
-					(true, None) => {
-						reflect.insert(&mut entity, value, &registry)
-					}
-					(false, Some(mut component)) => {
-						let access =
-							reflect_value_ext::field_access(&field.to_string());
-						let Ok(field_mut) =
-							component.reflect_path_mut(access.as_str())
-						else {
-							bevybail!(
-								"names `{field}`, which the component has not"
-							);
-						};
-						field_mut.try_apply(value)?;
-					}
-					(false, None) => {
-						bevybail!(
-							"names a field of a component the entity lacks"
-						)
-					}
-				}
+			.xok(),
+			AddressTarget::Component {
+				entity,
+				component,
+				field,
+			} => Self::Component {
+				entity,
+				component,
+				field,
 			}
-			(target, value) => {
-				bevybail!("cannot write {value:?} at {target:?}")
+			.xok(),
+			AddressTarget::Entity(entity) => {
+				bevybail!("{entity} is an entity alone, which holds no value")
 			}
 		}
-		Ok(())
 	}
 }
 
@@ -207,7 +152,7 @@ mod test {
 	/// A world holding `Transform` and a sampler growing `leaf`'s scale from
 	/// nothing to one over a second.
 	fn growing_leaf() -> (World, TimelineSampler) {
-		let mut world = (MinimalPlugins, VectorPlugin).into_world();
+		let world = (MinimalPlugins, VectorPlugin).into_world();
 		world
 			.resource::<AppTypeRegistry>()
 			.write()

@@ -29,27 +29,106 @@ use core::marker::PhantomData;
 /// [`SparseSet`](bevy::ecs::component::StorageType::SparseSet) since it is
 /// frequently added and removed. It is a call in flight, so it registers with
 /// the entity's [`ActionCalls`] and an [`InterruptRun`] above it resolves it
-/// whatever `T` is.
+/// whatever `T` is. A caller dropping its future interrupts the run as it
+/// cancels an async call (see [`CancelToken`]), so a race's loser never stays
+/// parked.
 #[derive(Component)]
-#[component(storage = "SparseSet", on_add = ActionCalls::register_running::<T>)]
+#[component(
+	storage = "SparseSet",
+	on_add = ActionCalls::register_running::<T>,
+	on_insert = Self::on_insert,
+)]
 #[require(RunTimer, ActionCalls)]
-pub struct Running<T = Outcome>(OutHandler<T>)
+pub struct Running<T = Outcome>
 where
-	T: 'static + Send + Sync;
+	T: 'static + Send + Sync,
+{
+	out_handler: OutHandler<T>,
+	/// Ends the watch of its caller as the run ends.
+	stop_watch: Option<CancelGuard>,
+}
 
 impl<T> Running<T>
 where
 	T: 'static + Send + Sync,
 {
 	/// Wrap the deferred [`OutHandler`].
-	pub fn new(out_handler: OutHandler<T>) -> Self { Self(out_handler) }
+	pub fn new(out_handler: OutHandler<T>) -> Self {
+		Self {
+			out_handler,
+			stop_watch: None,
+		}
+	}
+
+	/// Queues the watch of a run its caller can cancel.
+	fn on_insert(mut world: DeferredWorld, cx: HookContext) {
+		world
+			.commands()
+			.entity(cx.entity)
+			.queue_silenced(Self::watch);
+	}
+
+	/// Watches the caller of the entity's run, interrupting the run once the
+	/// caller is gone. The watch is an idle wait held by the entity's
+	/// [`ActionCalls`], so its tree is working from the moment the caller
+	/// goes until the run is interrupted, and it ends with the run.
+	fn watch(mut entity: EntityWorldMut) {
+		let Some(token) = entity
+			.get::<Self>()
+			.filter(|running| running.stop_watch.is_none())
+			.map(|running| running.out_handler.cancel_token())
+			.filter(CancelToken::can_cancel)
+		else {
+			return;
+		};
+		let (stop_watch, stopped) = CancelGuard::new();
+		let task =
+			entity.run_task(async move |entity: AsyncEntity| -> Result {
+				let cancelled = token.clone().cancelled();
+				let stopped = async move {
+					stopped.cancelled().await;
+					false
+				};
+				let cancelled = async move {
+					cancelled.await;
+					true
+				};
+				let cancelled = AsyncSpawner::idle(
+					beet_core::exports::futures_lite::future::or(
+						cancelled, stopped,
+					),
+				)
+				.await;
+				if !cancelled {
+					return Ok(());
+				}
+				entity
+					.with_world(move |world, entity| {
+						let current = world
+							.get::<Self>(entity)
+							.map(|running| running.out_handler.cancel_token());
+						if current
+							.is_some_and(|current| current.same_call(&token))
+						{
+							ActionCalls::interrupt_running::<T>(world, entity)
+						} else {
+							Ok(())
+						}
+					})
+					.await?
+			});
+		if let Some(mut running) = entity.get_mut::<Self>() {
+			running.stop_watch = Some(stop_watch);
+		}
+		ActionCalls::hold_watch(&mut entity, task);
+	}
 
 	/// Resolve the deferred handler with `value`, completing the call.
 	///
 	/// # Errors
 	/// Propagates any error from the [`OutHandler`].
 	pub fn end(self, world: &mut World, value: T) -> Result {
-		self.0.call_world(world, Ok(value))
+		self.out_handler.call_world(world, Ok(value))
 	}
 
 	/// Resolve the deferred handler with `error`, completing the call as failed.
@@ -57,7 +136,7 @@ where
 	/// # Errors
 	/// Propagates any error from the [`OutHandler`].
 	pub fn fail(self, world: &mut World, error: BevyError) -> Result {
-		self.0.call_world(world, Err(error))
+		self.out_handler.call_world(world, Err(error))
 	}
 
 	/// Resolve the deferred handler with [`ControlFlowError::Interrupted`],
@@ -272,6 +351,7 @@ where
 	type Out = Result;
 
 	fn apply(self, mut entity: EntityWorldMut) -> Result {
+		entity.remove::<RunWake>();
 		let running = entity.take::<Running<T>>().ok_or_else(|| {
 			bevyhow!(
 				"EndRun expected a Running<{}> component",
@@ -314,6 +394,7 @@ where
 	type Out = Result;
 
 	fn apply(self, mut entity: EntityWorldMut) -> Result {
+		entity.remove::<RunWake>();
 		match entity.take::<Running<T>>() {
 			Some(running) => running.fail(entity.into_world_mut(), self.error),
 			None => Err(self.error),
@@ -394,8 +475,8 @@ impl EntityCommand for InterruptRun {
 }
 
 /// Registers the long-running action lifecycle for an `In`/`Out` pair:
-/// [`EndInDuration`] reflection and its tick system, plus the [`RunTimer`]
-/// reset observers keyed on [`Running<Out>`].
+/// [`EndInDuration`] reflection and its start, plus the [`RunTimer`] reset
+/// observers keyed on [`Running<Out>`].
 ///
 /// [`tick_run_timers`] and [`RunTimer`] itself are registered once by
 /// [`ActionPlugin`] since they are not generic.
@@ -418,12 +499,13 @@ where
 		// the concrete type (the derive can't carry `#[reflect(Default)]`, since not
 		// every `Out` is `Default`).
 		.register_type_data::<EndInDuration<In, Out>, ReflectDefault>()
-		.add_systems(Update, end_in_duration::<In, Out>.after(tick_run_timers))
+		.add_observer(EndInDuration::<In, Out>::start)
 		.add_observer(reset_run_time_started::<Out>)
 		.add_observer(reset_run_timer_stopped::<Out>);
 }
 
-/// Tracks elapsed time since an action last started and last ended.
+/// Tracks elapsed time since an action last started and last ended, on its
+/// [`RunClock`].
 ///
 /// Both timers tick continuously, even when the action is not [`Running`],
 /// enabling patterns like "run if inactive for duration".
@@ -436,14 +518,15 @@ pub struct RunTimer {
 	pub last_end: Stopwatch,
 }
 
-/// Ticks all [`RunTimer`] components.
+/// Ticks every [`RunTimer`] by how far its [`RunClock`] moved.
 pub(crate) fn tick_run_timers(
-	time: When<Res<Time>>,
-	mut timers: Populated<&mut RunTimer>,
+	mut timers: Populated<(Entity, &mut RunTimer)>,
+	clocks: AncestorQuery<&RunClock>,
 ) {
-	for mut timer in timers.iter_mut() {
-		timer.last_run.tick(time.delta());
-		timer.last_end.tick(time.delta());
+	for (entity, mut timer) in timers.iter_mut() {
+		let delta = clocks.get(entity).map(RunClock::delta).unwrap_or_default();
+		timer.last_run.tick(delta);
+		timer.last_end.tick(delta);
 	}
 }
 

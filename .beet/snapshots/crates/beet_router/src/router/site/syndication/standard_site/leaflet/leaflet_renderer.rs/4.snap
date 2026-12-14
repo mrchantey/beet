@@ -8,11 +8,11 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/yI9tuBsrW1M",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/yI9tuBsrW1M"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
@@ -34,53 +34,53 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "The Bevy 0.17 release introduces event triggers, which I used as an opportunity to dramatically clean up the beet_flow integration, leaning into a simple request-response format. beet_flow will play a critical role in the next pass at beet_router, which is gonna be a behavior tree router! Can't wait.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 9,
+                  "byteEnd": 13
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 13,
-                  "byteStart": 9
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 109,
+                  "byteEnd": 118
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 118,
-                  "byteStart": 109
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 179,
+                  "byteEnd": 188
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 188,
-                  "byteStart": 179
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 235,
+                  "byteEnd": 246
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 246,
-                  "byteStart": 235
-                }
+                ]
               }
-            ],
-            "plaintext": "The Bevy 0.17 release introduces event triggers, which I used as an opportunity to dramatically clean up the beet_flow integration, leaning into a simple request-response format. beet_flow will play a critical role in the next pass at beet_router, which is gonna be a behavior tree router! Can't wait."
+            ]
           }
         },
         {
@@ -95,20 +95,20 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "beet_net now has full cross-platform support for websockets, and we have an initial integration of WebDriver BiDi, the new standard set to replace Chrome DevTools Protocol. This will allow testing in an actual browser instead of just the html output (which in fairness has served pretty well so far!).",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 8
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 8,
-                  "byteStart": 0
-                }
+                ]
               }
-            ],
-            "plaintext": "beet_net now has full cross-platform support for websockets, and we have an initial integration of WebDriver BiDi, the new standard set to replace Chrome DevTools Protocol. This will allow testing in an actual browser instead of just the html output (which in fairness has served pretty well so far!)."
+            ]
           }
         },
         {
@@ -130,20 +130,20 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Also partial initial support for DynamoDB which will likely be the place where this data is going to be stored. For now it lives locally in target/analytics.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 140,
+                  "byteEnd": 156
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 156,
-                  "byteStart": 140
-                }
+                ]
               }
-            ],
-            "plaintext": "Also partial initial support for DynamoDB which will likely be the place where this data is going to be stored. For now it lives locally in target/analytics."
+            ]
           }
         },
         {
@@ -165,21 +165,21 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.header",
+            "level": 2,
+            "plaintext": "Preparing for bsn!",
             "facets": [
               {
+                "index": {
+                  "byteStart": 14,
+                  "byteEnd": 18
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 18,
-                  "byteStart": 14
-                }
+                ]
               }
-            ],
-            "level": 2,
-            "plaintext": "Preparing for bsn!"
+            ]
           }
         },
         {

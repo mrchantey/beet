@@ -127,11 +127,15 @@ The set owns the entity's single parked action: calling it parks a `Running<Out>
 
 Servers (`HttpServer`, `CliServer`, `TuiServer`, ...) are just facets, with no exceptions: see `beet_net` for the server topology and the lifecycle verbs (`CallOnReady`, `CallOnStart`) that call these actions. A behavior a load runs with no process answer, ie a windowed scene's endless `Repeat`, takes `RunOnReady`, the load verb that writes no exit and the gate (`LoadGate`) `CallOnReady` shares.
 
+## Waiting: the run clock
+
+A run waits on its [`RunClock`], the nearest at or above it, else the global entity's, by parking with a [`RunWake`], never by sleeping, so a picture's own clock pauses or speeds everything beneath it, and a bake runs the same actions on a clock jumping from wake to wake ([`EndInDuration`] is one). A clock holds still until the work its wakes set off has settled ([`ActionCalls::is_settled`]), so a run following another starts the instant the first ended. The `run_clock` module docs hold the whole model.
+
 ## Stopping work: a dropped future
 
 Stopping work is one idea, a dropped future, as it already is for every other task in beet (an [`AsyncTask`] cancels on drop). The future of `entity.call(..)` owns the work it asked for: dropped before it resolves, it cancels the call's [`CancelToken`], the callee's task for that call ends at its next await, and so do the calls that task was awaiting, so a `timeout` around a call, a [`Race`] or a failing [`Parallel`] stops what it gave up on. A stopped call's awaiting caller, if any, reads [`ControlFlowError::Interrupted`].
 
-Each async call in flight is its own entry in the callee's [`ActionCalls`], held apart from the entity's other tasks ([`EntityTasks`], ie a server's connections), and a despawn ends both. A parked [`Running`] is a call in flight too, registered there by type. A call made with a handler of its own, `commands.entity(entity).call(input, OutHandler::default())`, has no caller to leave, so it runs until it resolves or is stopped from above: that is how work outlives whoever started it, ie `CallOnStart`'s behavior.
+Each async call in flight is its own entry in the callee's [`ActionCalls`], held apart from the entity's other tasks ([`EntityTasks`], ie a server's connections), and a despawn ends both. A parked [`Running`] is a call in flight too, registered there by type, and its caller leaving interrupts it as it ends an async call, so a race's parked loser never stays running. A call made with a handler of its own, `commands.entity(entity).call(input, OutHandler::default())`, has no caller to leave, so it runs until it resolves or is stopped from above: that is how work outlives whoever started it, ie `CallOnStart`'s behavior.
 
 Stopping a subtree takes one of three scopes, each queued on the entity whose descendants should stop, the entity itself left alone:
 

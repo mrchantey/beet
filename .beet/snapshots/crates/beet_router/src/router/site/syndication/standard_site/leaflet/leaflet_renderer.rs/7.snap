@@ -8,32 +8,32 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/ycOUd6f0XRw",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/ycOUd6f0XRw"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "This post and pr #75 mark the completion of the great ECS-ification. The test runner was the final crate built in the haphazard 'c++ style oop' and now that it has been converted the beet repo is entirely ECS.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 14,
+                  "byteEnd": 20
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://github.com/mrchantey/beet/pull/75"
                   }
-                ],
-                "index": {
-                  "byteEnd": 20,
-                  "byteStart": 14
-                }
+                ]
               }
-            ],
-            "plaintext": "This post and pr #75 mark the completion of the great ECS-ification. The test runner was the final crate built in the haphazard 'c++ style oop' and now that it has been converted the beet repo is entirely ECS."
+            ]
           }
         },
         {
@@ -62,8 +62,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "pub fn test_runner(tests: &[&TestDescAndFn]) {\t\n\t#[cfg(target_arch = \"wasm32\")]\n\ttest_runner_wasm(tests);\n\t#[cfg(not(target_arch = \"wasm32\"))]\n\ttest_runner_native(tests);\n}"
+            "plaintext": "pub fn test_runner(tests: &[&TestDescAndFn]) {\t\n\t#[cfg(target_arch = \"wasm32\")]\n\ttest_runner_wasm(tests);\n\t#[cfg(not(target_arch = \"wasm32\"))]\n\ttest_runner_native(tests);\n}",
+            "language": "rust"
           }
         },
         {
@@ -85,8 +85,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "pub fn test_runner(tests: &[&TestDescAndFn]) {\n\tApp::new()\n\t\t.add_plugins(TestPlugin)\n\t\t.spawn(tests_bundle(tests))\n\t\t.run();\n}"
+            "plaintext": "pub fn test_runner(tests: &[&TestDescAndFn]) {\n\tApp::new()\n\t\t.add_plugins(TestPlugin)\n\t\t.spawn(tests_bundle(tests))\n\t\t.run();\n}",
+            "language": "rust"
           }
         },
         {
@@ -108,8 +108,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "struct TestHarness {\n\tsuites: Vec<TestSuite>,\n\trunner: Box<dyn Runner>,\n\tcase_logger: Box<dyn CaseLogger>,\n\tsuite_logger: Box<dyn SuiteLogger>,\n}\n\nstruct TestSuite {\n\tcases: Vec<TestCase>,\n\trunner: Box<dyn Runner>,\n\tcase_logger: Box<dyn CaseLogger>,\n\tsuite_logger: Box<dyn SuiteLogger>,\n}"
+            "plaintext": "struct TestHarness {\n\tsuites: Vec<TestSuite>,\n\trunner: Box<dyn Runner>,\n\tcase_logger: Box<dyn CaseLogger>,\n\tsuite_logger: Box<dyn SuiteLogger>,\n}\n\nstruct TestSuite {\n\tcases: Vec<TestCase>,\n\trunner: Box<dyn Runner>,\n\tcase_logger: Box<dyn CaseLogger>,\n\tsuite_logger: Box<dyn SuiteLogger>,\n}",
+            "language": "rust"
           }
         },
         {
@@ -124,39 +124,39 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "The flat architecture of ECS systems is much easier to reason about. For instance the log_case_outcomes system is right there in plain sight, no longer buried under layers of traits and indirection. This also trivializes modding, to use a parallel runner we'd just replace the run_tests_series system.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 86,
+                  "byteEnd": 103
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 103,
-                  "byteStart": 86
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 277,
+                  "byteEnd": 293
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 293,
-                  "byteStart": 277
-                }
+                ]
               }
-            ],
-            "plaintext": "The flat architecture of ECS systems is much easier to reason about. For instance the log_case_outcomes system is right there in plain sight, no longer buried under layers of traits and indirection. This also trivializes modding, to use a parallel runner we'd just replace the run_tests_series system."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "impl Plugin for TestPlugin {\n\tfn build(&self, app: &mut App) {\n\t\tapp.add_systems(\n\t\t\t\tUpdate,\n\t\t\t\t(\n\t\t\t\t\tlog_suite_running,\n\t\t\t\t\tfilter_tests,\n\t\t\t\t\tlog_case_running,\n\t\t\t\t\t(run_tests_series, run_non_send_tests_series),\n\t\t\t\t\ttrigger_timeouts,\n\t\t\t\t\tinsert_suite_outcome,\n\t\t\t\t\tlog_case_outcomes,\n\t\t\t\t\tlog_suite_outcome,\n\t\t\t\t\texit_on_suite_outcome,\n\t\t\t\t)\n\t\t\t\t\t.chain(),\n\t\t\t);\n\t}\n}"
+            "plaintext": "impl Plugin for TestPlugin {\n\tfn build(&self, app: &mut App) {\n\t\tapp.add_systems(\n\t\t\t\tUpdate,\n\t\t\t\t(\n\t\t\t\t\tlog_suite_running,\n\t\t\t\t\tfilter_tests,\n\t\t\t\t\tlog_case_running,\n\t\t\t\t\t(run_tests_series, run_non_send_tests_series),\n\t\t\t\t\ttrigger_timeouts,\n\t\t\t\t\tinsert_suite_outcome,\n\t\t\t\t\tlog_case_outcomes,\n\t\t\t\t\tlog_suite_outcome,\n\t\t\t\t\texit_on_suite_outcome,\n\t\t\t\t)\n\t\t\t\t\t.chain(),\n\t\t\t);\n\t}\n}",
+            "language": "rust"
           }
         },
         {
@@ -205,42 +205,42 @@
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "Essay",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 0,
+                        "byteEnd": 5
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#link",
                           "uri": "https://usermodifiable.codingitwrong.com/"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 5,
-                        "byteStart": 0
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "Essay"
+                  ]
                 }
               },
               {
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "YouTube",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 0,
+                        "byteEnd": 7
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#link",
                           "uri": "https://youtu.be/x-FkNd5DkOQ?si=yXyLtS1k0Cs5TpKO"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 7,
-                        "byteStart": 0
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "YouTube"
+                  ]
                 }
               }
             ]
@@ -250,31 +250,31 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "This is a great breakdown of two pioneers in malleable applications: smalltalk and hypercard.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 69,
+                  "byteEnd": 78
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 78,
-                  "byteStart": 69
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 83,
+                  "byteEnd": 92
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 92,
-                  "byteStart": 83
-                }
+                ]
               }
-            ],
-            "plaintext": "This is a great breakdown of two pioneers in malleable applications: smalltalk and hypercard."
+            ]
           }
         },
         {
@@ -294,21 +294,21 @@
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "Essay",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 0,
+                        "byteEnd": 5
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#link",
                           "uri": "https://www.inkandswitch.com/essay/malleable-software/"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 5,
-                        "byteStart": 0
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "Essay"
+                  ]
                 }
               }
             ]
@@ -338,42 +338,42 @@
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "Blog Post",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 0,
+                        "byteEnd": 9
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#link",
                           "uri": "https://maggieappleton.com/home-cooked-software"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 9,
-                        "byteStart": 0
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "Blog Post"
+                  ]
                 }
               },
               {
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "YouTube",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 0,
+                        "byteEnd": 7
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#link",
                           "uri": "https://youtu.be/qo5m92-9_QI"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 7,
-                        "byteStart": 0
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "YouTube"
+                  ]
                 }
               }
             ]

@@ -15,6 +15,7 @@ use beet_core::prelude::*;
 #[action]
 #[derive(Debug, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(RunLoop)]
 pub async fn Repeat<Input = (), Output = ()>(
 	cx: ActionContext<Input>,
 ) -> Result<Outcome<Input, Output>>
@@ -55,6 +56,7 @@ impl Repeat {
 #[action]
 #[derive(Debug, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(RunLoop)]
 pub async fn RepeatTimes<Input = (), Output = ()>(
 	/// Maximum number of iterations.
 	#[field]

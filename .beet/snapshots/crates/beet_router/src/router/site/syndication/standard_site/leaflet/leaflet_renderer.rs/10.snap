@@ -8,31 +8,31 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/D-d_mJ9N5mA",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/D-d_mJ9N5mA"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "As much as I'd like to be I'm not a lisp guy, when somebody tells me (+ 1 2) is so cool because it's all just data, I believe them and can admire the symmetry but have not yet built up an intuition for why that's useful.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 69,
+                  "byteEnd": 76
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 76,
-                  "byteStart": 69
-                }
+                ]
               }
-            ],
-            "plaintext": "As much as I'd like to be I'm not a lisp guy, when somebody tells me (+ 1 2) is so cool because it's all just data, I believe them and can admire the symmetry but have not yet built up an intuition for why that's useful."
+            ]
           }
         },
         {
@@ -46,48 +46,48 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "The core idea of beet 0.0.1 was an application level homoiconicity, piggybacking the exact same scene hierarchies we're already using for scene layouts and UI to describe control flow patterns like behavior trees.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 17,
+                  "byteEnd": 27
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 27,
-                  "byteStart": 17
-                }
+                ]
               }
-            ],
-            "plaintext": "The core idea of beet 0.0.1 was an application level homoiconicity, piggybacking the exact same scene hierarchies we're already using for scene layouts and UI to describe control flow patterns like behavior trees."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "fn enemy_ai() -> impl Bundle {\n\t(\n\t\tFallback,\n\t\tchildren![\n\t\t\tAttack,\n\t\t\tPatrol,\n\t\t]\n\t)\n}"
+            "plaintext": "fn enemy_ai() -> impl Bundle {\n\t(\n\t\tFallback,\n\t\tchildren![\n\t\t\tAttack,\n\t\t\tPatrol,\n\t\t]\n\t)\n}",
+            "language": "rust"
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "In bevy this translates to Behavior Expressed as Entity Trees, a backronym I thought of soon after releasing beet. Technically the control flow patterns aren't limited to just trees, although they are strongly preferred over looser patterns like state machines for the same reasons that GOTO is considered an antipattern.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 27,
+                  "byteEnd": 61
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 61,
-                  "byteStart": 27
-                }
+                ]
               }
-            ],
-            "plaintext": "In bevy this translates to Behavior Expressed as Entity Trees, a backronym I thought of soon after releasing beet. Technically the control flow patterns aren't limited to just trees, although they are strongly preferred over looser patterns like state machines for the same reasons that GOTO is considered an antipattern."
+            ]
           }
         },
         {
@@ -101,50 +101,50 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "In the last month I've fully rewritten the implementation into what feels very close to the ideal form. beet_flow will be deprecated in favour of beet_tool, instead of juggling multiple observers and a dangerous Arc<Mutex<Option<T>>>::take pattern for non-clone types, the api is now just an async function.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 104,
+                  "byteEnd": 113
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 113,
-                  "byteStart": 104
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 146,
+                  "byteEnd": 155
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 155,
-                  "byteStart": 146
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 212,
+                  "byteEnd": 239
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 239,
-                  "byteStart": 212
-                }
+                ]
               }
-            ],
-            "plaintext": "In the last month I've fully rewritten the implementation into what feels very close to the ideal form. beet_flow will be deprecated in favour of beet_tool, instead of juggling multiple observers and a dangerous Arc<Mutex<Option<T>>>::take pattern for non-clone types, the api is now just an async function."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "/// run all children in sequence,\n/// propagating the input or short-circuiting\n/// with the 'output' if one fails.\nasync fn sequence::<In,Out>(mut input: In, entity: AsyncEntity) -> Outcome<In,Out> {\n\tfor child in entity.children().await {\n\t\tmatch child.call.await {\n\t\t\tOutcome::Pass(next_input) => {\n\t\t\t\t*input = next_input;\n\t\t\t}\n\t\t\tOutcome::Fail(fail) => {\n\t\t\t\treturn Outcome::Fail(fail)\n\t\t\t}\n\t\t}\n\t}\n\tOutcome::Pass(input)\n}"
+            "plaintext": "/// run all children in sequence,\n/// propagating the input or short-circuiting\n/// with the 'output' if one fails.\nasync fn sequence::<In,Out>(mut input: In, entity: AsyncEntity) -> Outcome<In,Out> {\n\tfor child in entity.children().await {\n\t\tmatch child.call.await {\n\t\t\tOutcome::Pass(next_input) => {\n\t\t\t\t*input = next_input;\n\t\t\t}\n\t\t\tOutcome::Fail(fail) => {\n\t\t\t\treturn Outcome::Fail(fail)\n\t\t\t}\n\t\t}\n\t}\n\tOutcome::Pass(input)\n}",
+            "language": "rust"
           }
         },
         {
@@ -159,42 +159,42 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "For many behavior tree usages both the input and output are just a unit type (), but the propagation pattern is extremely useful for patterns like routers, where the Request and Response types are not clone, and we want to fall back to a 404 handler.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 77,
+                  "byteEnd": 79
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 79,
-                  "byteStart": 77
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 166,
+                  "byteEnd": 173
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 173,
-                  "byteStart": 166
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 178,
+                  "byteEnd": 186
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 186,
-                  "byteStart": 178
-                }
+                ]
               }
-            ],
-            "plaintext": "For many behavior tree usages both the input and output are just a unit type (), but the propagation pattern is extremely useful for patterns like routers, where the Request and Response types are not clone, and we want to fall back to a 404 handler."
+            ]
           }
         },
         {
@@ -208,8 +208,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "fn default_router() -> impl Bundle {\n\t(\n\t\tFallback::<Request, Response>::default(),\n\t\tchildren![\n\t\t\t// short circuit on `help` query param\n\t\t\tHelpHandler,\n\t\t\t// try to find a matching route\n\t\t\tRouteHandler,\n\t\t\t// finally fall back to not found\n\t\t\tNotFoundHandler,\n\t\t]\n\t)\n}"
+            "plaintext": "fn default_router() -> impl Bundle {\n\t(\n\t\tFallback::<Request, Response>::default(),\n\t\tchildren![\n\t\t\t// short circuit on `help` query param\n\t\t\tHelpHandler,\n\t\t\t// try to find a matching route\n\t\t\tRouteHandler,\n\t\t\t// finally fall back to not found\n\t\t\tNotFoundHandler,\n\t\t]\n\t)\n}",
+            "language": "rust"
           }
         },
         {
@@ -231,8 +231,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "\nfn chat_agent() -> impl Bundle{\n\t(Repeat::new(), children![(\n\t\tThread::default(),\n\t\tSequence::new()\n\t\t\t// skip static actors like the system\n\t\t\t.allow_no_tool(),\n\t\tchildren![\n\t\t\t(\n\t\t\t\tActor::new(\"BeepBot\", ActorKind::System), \n\t\t\t\tchildren![\n\t\t\t\t\tPost::spawn(\"you are robot, make beep boop noises\")\n\t\t\t\t]),\n\t\t\t(\n\t\t\t\tActor::new(\"BeepBot\", ActorKind::Agent),\n\t\t\t\t// tool calls are just nested actions\n\t\t\t\tOpenAiProvider::gpt_5_mini().unwrap(),\n\t\t\t\tchildren![add_tool()]\n\t\t\t),\n\t\t\t(\n\t\t\t\tActor::new(\"User\", ActorKind::User), \n\t\t\t\t// this action just gets user input\n\t\t\t\tStdinPost\n\t\t\t),\n\t\t]\n\t)])\n}"
+            "plaintext": "\nfn chat_agent() -> impl Bundle{\n\t(Repeat::new(), children![(\n\t\tThread::default(),\n\t\tSequence::new()\n\t\t\t// skip static actors like the system\n\t\t\t.allow_no_tool(),\n\t\tchildren![\n\t\t\t(\n\t\t\t\tActor::new(\"BeepBot\", ActorKind::System), \n\t\t\t\tchildren![\n\t\t\t\t\tPost::spawn(\"you are robot, make beep boop noises\")\n\t\t\t\t]),\n\t\t\t(\n\t\t\t\tActor::new(\"BeepBot\", ActorKind::Agent),\n\t\t\t\t// tool calls are just nested actions\n\t\t\t\tOpenAiProvider::gpt_5_mini().unwrap(),\n\t\t\t\tchildren![add_tool()]\n\t\t\t),\n\t\t\t(\n\t\t\t\tActor::new(\"User\", ActorKind::User), \n\t\t\t\t// this action just gets user input\n\t\t\t\tStdinPost\n\t\t\t),\n\t\t]\n\t)])\n}",
+            "language": "rust"
           }
         },
         {
@@ -305,65 +305,65 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "As a concrete example, I am currently rewriting the web ui layer of beet to be target agnostic. I just finished building the parsers and renderers for various formats: html, markdown, ratatui etc, and realized I could view example.com in ratatui by combining the html parser and tui renderer. A few hours twiddling with the Navigator, Scrollbar and UrlBar components, and there you have it! A crude sans-js/css web browser.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 223,
+                  "byteEnd": 234
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 234,
-                  "byteStart": 223
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 324,
+                  "byteEnd": 333
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 333,
-                  "byteStart": 324
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 335,
+                  "byteEnd": 344
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 344,
-                  "byteStart": 335
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 349,
+                  "byteEnd": 355
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 355,
-                  "byteStart": 349
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 393,
+                  "byteEnd": 422
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://github.com/mrchantey/beet/blob/1dcd4d8574b8ec254623a0c99bc3dc586c65a65b/examples/router/mini_browser.rs#L1"
                   }
-                ],
-                "index": {
-                  "byteEnd": 422,
-                  "byteStart": 393
-                }
+                ]
               }
-            ],
-            "plaintext": "As a concrete example, I am currently rewriting the web ui layer of beet to be target agnostic. I just finished building the parsers and renderers for various formats: html, markdown, ratatui etc, and realized I could view example.com in ratatui by combining the html parser and tui renderer. A few hours twiddling with the Navigator, Scrollbar and UrlBar components, and there you have it! A crude sans-js/css web browser."
+            ]
           }
         },
         {

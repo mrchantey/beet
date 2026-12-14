@@ -8,11 +8,11 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/YKiHKQJmEoU",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/YKiHKQJmEoU"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
@@ -41,39 +41,39 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "beet_net addresses the ergonomics of web framework routing with features like multiple rendering strategies (ssr,ssg) and middleware beyond opaque Request/Response types.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 8
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 8,
-                  "byteStart": 0
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 147,
+                  "byteEnd": 163
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 163,
-                  "byteStart": 147
-                }
+                ]
               }
-            ],
-            "plaintext": "beet_net addresses the ergonomics of web framework routing with features like multiple rendering strategies (ssr,ssg) and middleware beyond opaque Request/Response types."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "\nfn routes() -> impl Bundle {\n  children![\n    (\n      PathFilter::new(\"/hello\"),\n      bundle_endpoint( || rsx!{<div>hello world!</div>}),\n    ),\n    (\n      HandlerConditions::fallback(),\n      bundle_endpoint( || rsx!{<div>fallback</div>}),\n    )\n  ]\n}"
+            "plaintext": "\nfn routes() -> impl Bundle {\n  children![\n    (\n      PathFilter::new(\"/hello\"),\n      bundle_endpoint( || rsx!{<div>hello world!</div>}),\n    ),\n    (\n      HandlerConditions::fallback(),\n      bundle_endpoint( || rsx!{<div>fallback</div>}),\n    )\n  ]\n}",
+            "language": "rust"
           }
         },
         {
@@ -95,8 +95,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "// add.rs\npub fn get(params: In<(i32, i32)>) -> i32 {\n  params.0 + params.1\n}"
+            "plaintext": "// add.rs\npub fn get(params: In<(i32, i32)>) -> i32 {\n  params.0 + params.1\n}",
+            "language": "rust"
           }
         },
         {
@@ -118,8 +118,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "html",
-            "plaintext": "<script type=\"beet/client-islands\">(\n  ...\n  components: {\n    \"NodeTag\": (\"ServerCounter\"),\n    \"ClientLoadDirective\": (),\n    \"DomIdx\": (3),\n    \"ServerCounter\": (\n      value: (initial: 0)\n    ),\n  },\n</script>"
+            "plaintext": "<script type=\"beet/client-islands\">(\n  ...\n  components: {\n    \"NodeTag\": (\"ServerCounter\"),\n    \"ClientLoadDirective\": (),\n    \"DomIdx\": (3),\n    \"ServerCounter\": (\n      value: (initial: 0)\n    ),\n  },\n</script>",
+            "language": "html"
           }
         },
         {
@@ -141,8 +141,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "// crates/beet_site/src/routes.rs\nfn bucket_fallback() -> impl Bundle {\n\t(\n\t\tHandlerConditions::fallback(),\n\t\tbucket_file_handler(),\n\t\tAsyncAction::new(async move |mut world, entity| {\n\t\t\tlet provider = S3Provider::create().await;\n\t\t\tworld\n\t\t\t\t.entity_mut(entity)\n\t\t\t\t.insert(Bucket::new(provider, \"beet-site-bucket-prod\"));\n\t\t\tworld\n\t\t}),\n\t)\n}"
+            "plaintext": "// crates/beet_site/src/routes.rs\nfn bucket_fallback() -> impl Bundle {\n\t(\n\t\tHandlerConditions::fallback(),\n\t\tbucket_file_handler(),\n\t\tAsyncAction::new(async move |mut world, entity| {\n\t\t\tlet provider = S3Provider::create().await;\n\t\t\tworld\n\t\t\t\t.entity_mut(entity)\n\t\t\t\t.insert(Bucket::new(provider, \"beet-site-bucket-prod\"));\n\t\t\tworld\n\t\t}),\n\t)\n}",
+            "language": "rust"
           }
         },
         {
@@ -157,39 +157,39 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Config files are a bug not a feature, even I found the beet.toml hard to work with and I'm the one who wrote it! Previously the cli would load the config file into a tree of entities, now these are declared directly by the user, gated behind the launch feature.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 55,
+                  "byteEnd": 64
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 64,
-                  "byteStart": 55
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 246,
+                  "byteEnd": 252
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 252,
-                  "byteStart": 246
-                }
+                ]
               }
-            ],
-            "plaintext": "Config files are a bug not a feature, even I found the beet.toml hard to work with and I'm the one who wrote it! Previously the cli would load the config file into a tree of entities, now these are declared directly by the user, gated behind the launch feature."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "// crates/beet_site/src/collections.rs\n#[cfg(feature = \"launch\")]\nfn pages_collection() -> impl Bundle {\n\t(\n\t\tRouteFileCollection {\n\t\t\tsrc: AbsPath::new_workspace_rel(\"crates/beet_site/src/pages\").unwrap(),\n\t\t\t..default()\n\t\t},\n\t\tModifyRoutePath::default().base_route(\"/docs\"),\n\t\tMetaType::new(syn::parse_quote!(beet::prelude::PageMeta)),\n\t\tCodegenFile::new(\n\t\t\tAbsPath::new_workspace_rel(\"crates/beet_site/src/codegen/pages.rs\").unwrap(),\n\t\t),\n\t)\n}"
+            "plaintext": "// crates/beet_site/src/collections.rs\n#[cfg(feature = \"launch\")]\nfn pages_collection() -> impl Bundle {\n\t(\n\t\tRouteFileCollection {\n\t\t\tsrc: AbsPath::new_workspace_rel(\"crates/beet_site/src/pages\").unwrap(),\n\t\t\t..default()\n\t\t},\n\t\tModifyRoutePath::default().base_route(\"/docs\"),\n\t\tMetaType::new(syn::parse_quote!(beet::prelude::PageMeta)),\n\t\tCodegenFile::new(\n\t\t\tAbsPath::new_workspace_rel(\"crates/beet_site/src/codegen/pages.rs\").unwrap(),\n\t\t),\n\t)\n}",
+            "language": "rust"
           }
         },
         {
@@ -204,20 +204,20 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Last but not least we now have an integration with syntect, which provides all the syntax highlighting in this post :)",
             "facets": [
               {
+                "index": {
+                  "byteStart": 51,
+                  "byteEnd": 58
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 58,
-                  "byteStart": 51
-                }
+                ]
               }
-            ],
-            "plaintext": "Last but not least we now have an integration with syntect, which provides all the syntax highlighting in this post :)"
+            ]
           }
         },
         {

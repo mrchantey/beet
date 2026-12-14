@@ -51,7 +51,19 @@ use indexmap::IndexMap;
 /// 	.xpect_eq(Vec3::splat(0.5));
 /// ```
 pub struct TimelineSampler<K = SceneAddress> {
-	tracks: IndexMap<K, Track<TrackValue>, FixedHasher>,
+	tracks: IndexMap<K, SampledTrack, FixedHasher>,
+}
+
+/// One address's changes, read as the type it points at.
+struct SampledTrack {
+	/// What the address points at.
+	target: TimelineTarget,
+	/// Its changes, every value read.
+	track: Track<TrackValue>,
+}
+
+impl<K> Default for TimelineSampler<K> {
+	fn default() -> Self { Self { tracks: default() } }
 }
 
 /// The value of one address at one instant.
@@ -100,33 +112,21 @@ impl<K: TimelineAddress> TimelineSampler<K> {
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
 	) -> Result<Self> {
-		let mut failures = Vec::new();
-
-		// 1. a track from each base
-		let mut readers = IndexMap::<&K, TrackReader, FixedHasher>::default();
-		let mut tracks =
-			IndexMap::<K, Track<TrackValue>, FixedHasher>::default();
-		for (address, base) in timeline.base() {
-			let track = TrackReader::new(address, registry, def_ids).and_then(
-				|reader| {
-					let base = reader.read_base(base)?;
-					readers.insert(address, reader);
-					Track::new(base).xok()
-				},
-			);
-			match track {
-				Ok(track) => {
-					tracks.insert(address.clone(), track);
-				}
-				Err(err) => failures.push(format!("`{address}` {err}")),
-			}
-		}
-
-		// 2. every change onto its address's track, one whose base failed
-		// having been named already
+		let mut sampler = Self::default();
+		// 1. a track from each base, then every change onto its address's
+		// track, one whose base failed having been named already
+		let mut failures = timeline
+			.base()
+			.filter_map(|(address, base)| {
+				sampler
+					.insert_base(address.clone(), base, registry, def_ids)
+					.err()
+					.map(|err| format!("`{address}` {err}"))
+			})
+			.collect::<Vec<_>>();
 		for (start, edit) in
 			timeline.edits().iter().flat_map(|(start, edits)| {
-				edits.iter().map(move |edit| (start, edit))
+				edits.iter().map(move |edit| (*start, edit))
 			}) {
 			let TimelineEdit::Change {
 				address,
@@ -138,24 +138,18 @@ impl<K: TimelineAddress> TimelineSampler<K> {
 			else {
 				continue;
 			};
-			let (Some(reader), Some(track)) =
-				(readers.get(address), tracks.get_mut(address))
-			else {
+			if !sampler.tracks.contains_key(address) {
 				continue;
+			}
+			let segment = Segment {
+				start,
+				duration: *duration,
+				from: from.clone(),
+				to: to.clone(),
+				ease: *ease,
 			};
-			match reader.read_ends(from, to) {
-				Ok((from, to)) => {
-					track.push(Segment {
-						start: *start,
-						duration: *duration,
-						from,
-						to,
-						ease: *ease,
-					});
-				}
-				Err(err) => {
-					failures.push(format!("`{address}` at {start:?} {err}"))
-				}
+			if let Err(err) = sampler.push_change(address, segment, registry) {
+				failures.push(format!("`{address}` at {start:?} {err}"));
 			}
 		}
 
@@ -165,7 +159,62 @@ impl<K: TimelineAddress> TimelineSampler<K> {
 				failures.join("\n")
 			);
 		}
-		Self { tracks }.xok()
+		sampler.xok()
+	}
+
+	/// Begins the track of `address` at `base`, `None` for an attribute not
+	/// there, unless it already has one.
+	///
+	/// # Errors
+	/// Errors where the address points at no value, or its type cannot read
+	/// `base`.
+	pub fn insert_base(
+		&mut self,
+		address: K,
+		base: Option<&TimelineValue>,
+		registry: &TypeRegistry,
+		def_ids: &DefIds,
+	) -> Result<&mut Self> {
+		if self.tracks.contains_key(&address) {
+			return self.xok();
+		}
+		let target = address.target(registry, def_ids)?;
+		let base = TrackReader { registry, target }.read_base(base)?;
+		self.tracks.insert(address, SampledTrack {
+			target,
+			track: Track::new(base),
+		});
+		self.xok()
+	}
+
+	/// Adds `segment` as a change of `address`, read as its type.
+	///
+	/// # Errors
+	/// Errors where `address` has no track yet ([`Self::insert_base`]), its
+	/// type cannot read either end, or nothing lies between them, ie a length
+	/// in pixels to one in percent.
+	pub fn push_change(
+		&mut self,
+		address: &K,
+		segment: Segment<TimelineValue>,
+		registry: &TypeRegistry,
+	) -> Result<&mut Self> {
+		let Some(sampled) = self.tracks.get_mut(address) else {
+			bevybail!("changes with no base, its value before any change");
+		};
+		let reader = TrackReader {
+			registry,
+			target: sampled.target,
+		};
+		let (from, to) = reader.read_ends(&segment.from, &segment.to)?;
+		sampled.track.push(Segment {
+			start: segment.start,
+			duration: segment.duration,
+			from,
+			to,
+			ease: segment.ease,
+		});
+		self.xok()
 	}
 }
 
@@ -175,9 +224,51 @@ impl<K: Eq + Hash> TimelineSampler<K> {
 		&self,
 		time: Duration,
 	) -> impl ExactSizeIterator<Item = (&K, SampledValue)> {
+		self.tracks.iter().map(move |(address, sampled)| {
+			(address, Self::value(&sampled.track, time))
+		})
+	}
+
+	/// The value at `time` of every address changing since `since`: each
+	/// with a change begun by `time` and not over before `since`, so a
+	/// change that ended between the two is answered once more, at its end.
+	pub fn changing(
+		&self,
+		since: Duration,
+		time: Duration,
+	) -> impl Iterator<Item = (&K, SampledValue)> {
 		self.tracks
 			.iter()
-			.map(move |(address, track)| (address, Self::value(track, time)))
+			.filter(move |(_, sampled)| {
+				sampled.track.segments().iter().any(|segment| {
+					segment.start <= time && segment.end() >= since
+				})
+			})
+			.map(move |(address, sampled)| {
+				(address, Self::value(&sampled.track, time))
+			})
+	}
+
+	/// Drops every address whose changes are all over by `time`, so the
+	/// value there holds alone and a loop never grows the sampler.
+	pub fn remove_finished(&mut self, time: Duration) -> &mut Self {
+		self.tracks
+			.retain(|_, sampled| sampled.track.duration() > time);
+		self
+	}
+
+	/// When the change of `address` in effect at `time` began, `None` where
+	/// none has.
+	pub fn active_start(
+		&self,
+		address: &K,
+		time: Duration,
+	) -> Option<Duration> {
+		self.tracks
+			.get(address)?
+			.track
+			.active(time)
+			.map(|segment| segment.start)
 	}
 
 	/// The value of `address` at `time`, `None` where the timeline never
@@ -189,7 +280,7 @@ impl<K: Eq + Hash> TimelineSampler<K> {
 	) -> Option<SampledValue> {
 		self.tracks
 			.get(address)
-			.map(|track| Self::value(track, time))
+			.map(|sampled| Self::value(&sampled.track, time))
 	}
 
 	fn value(track: &Track<TrackValue>, time: Duration) -> SampledValue {
@@ -235,7 +326,10 @@ impl TimelineAddress for SceneAddress {
 /// The type at `path` within `info`, reached as
 /// [`GetPath`](bevy::reflect::GetPath) reaches a value: a field by its name,
 /// or by its number where it has none, and an item by its index.
-fn field_type(info: &'static TypeInfo, path: &FieldPath) -> Result<TypeId> {
+pub(crate) fn field_type(
+	info: &'static TypeInfo,
+	path: &FieldPath,
+) -> Result<TypeId> {
 	let mut info = info;
 	let mut type_id = info.type_id();
 	for (index, segment) in path.iter().enumerate() {
@@ -343,19 +437,7 @@ struct TrackReader<'a> {
 	target: TimelineTarget,
 }
 
-impl<'a> TrackReader<'a> {
-	fn new(
-		address: &impl TimelineAddress,
-		registry: &'a TypeRegistry,
-		def_ids: &DefIds,
-	) -> Result<Self> {
-		Self {
-			registry,
-			target: address.target(registry, def_ids)?,
-		}
-		.xok()
-	}
-
+impl TrackReader<'_> {
 	fn read_base(&self, base: Option<&TimelineValue>) -> Result<TrackValue> {
 		match (base, self.target) {
 			(Some(value), _) => self.read(value),

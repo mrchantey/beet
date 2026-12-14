@@ -537,8 +537,9 @@ perceive_act_web = ["web", "extra", "beet_extra?/perceive_act_web"]
 
 # When beet_net is also present (eg `router_embedded`), turn on its no_std
 # action/exchange integration so `exchange_handler` / `AsyncEntity::exchange`
-# are available on bare-metal targets too.
-action = ["dep:beet_action","beet_ui?/action","beet_net?/action"]
+# are available on bare-metal targets too. With `vector`, its tweens, live
+# player and baker.
+action = ["dep:beet_action","beet_ui?/action","beet_net?/action","beet_vector?/action"]
 # The typed `Script`, plus its route registrations where `std` is on, with no
 # backend compiled in: a script-bearing world builds and serializes, and only
 # errors if a script is actually run. Pair with `quickjs` for the embedded engine.

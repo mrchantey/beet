@@ -1,0 +1,654 @@
+//! Tweens played live and baked, each a run of actions on one document.
+use crate::prelude::*;
+use beet_action::prelude::*;
+use beet_scene::prelude::*;
+use bevy::time::TimeUpdateStrategy;
+use core::any::TypeId;
+use core::time::Duration;
+
+fn millis(millis: u64) -> Duration { Duration::from_millis(millis) }
+
+/// How far a live test's world moves each update.
+const STEP: Duration = Duration::from_millis(16);
+
+/// A world playing tweens of `Transform`, its time stepped by [`STEP`].
+fn world() -> World {
+	let mut world = (MinimalPlugins, VectorPlugin).into_world();
+	world
+		.resource::<AppTypeRegistry>()
+		.write()
+		.register::<Transform>();
+	world.insert_resource(TimeUpdateStrategy::ManualDuration(STEP));
+	world
+}
+
+/// A document's site keying `leaf`, an element at no scale, with the run
+/// `actions` makes of it beneath the site as its load verb, answering the
+/// site, the leaf and the run's root.
+fn picture<B: Bundle>(
+	world: &mut World,
+	actions: impl FnOnce(Entity) -> B,
+) -> (Entity, Entity, Entity) {
+	let leaf = world
+		.spawn((Element::new("rect"), Transform::from_scale(Vec3::ZERO)))
+		.id();
+	let site = world
+		.spawn(TransientScene {
+			package: PackageKey::parse(
+				"did:web:beetmania.beet.org/beetmania#main",
+			)
+			.unwrap(),
+			path: fwd_path!("garden.bsx"),
+			cid: Cid::raw(b"garden"),
+			keys: TemplateEntityMap::from_pairs([(
+				EntityKey::parse("leaf").unwrap(),
+				leaf,
+			)]),
+		})
+		.id();
+	let root = world.spawn((ChildOf(site), RunOnReady, actions(leaf))).id();
+	(site, leaf, root)
+}
+
+/// A scale growing `leaf` from nothing to `to` over `duration`, linearly.
+fn grow(leaf: Entity, to: f32, duration: u64) -> impl Bundle {
+	(
+		Tween::new("Transform.scale", value!([to, to, to]))
+			.unwrap()
+			.lasting(millis(duration))
+			.eased(EaseFunction::Linear),
+		ActionOf(leaf),
+	)
+}
+
+/// Bakes the document at `site`.
+async fn bake(world: &mut World, site: Entity) -> Result<Timeline> {
+	bake_with(world, site, TimelineBaker::default()).await
+}
+
+/// Bakes the document at `site` with `baker`.
+async fn bake_with(
+	world: &mut World,
+	site: Entity,
+	baker: TimelineBaker,
+) -> Result<Timeline> {
+	world
+		.run_async_local_then(move |world: AsyncWorld| async move {
+			baker.bake(&world, site).await
+		})
+		.await
+}
+
+/// The address a stored timeline holds for `field` of `T` on `leaf`.
+fn address<T: 'static>(world: &World, field: &str) -> SceneAddress {
+	let registry = world.resource::<AppTypeRegistry>().read();
+	world
+		.resource::<DefIds>()
+		.of(&registry, TypeId::of::<T>())
+		.unwrap()
+		.xmap(SceneAddress::of_component)
+		.with_place([EntityKey::parse("leaf").unwrap()])
+		.with_field(FieldPath::parse(field))
+}
+
+/// `timeline`'s value of `address` at `time`, as `T`.
+fn sample<T: Clone + Reflect>(
+	world: &World,
+	timeline: &Timeline,
+	address: &SceneAddress,
+	time: Duration,
+) -> T {
+	TimelineSampler::new(
+		timeline,
+		&world.resource::<AppTypeRegistry>().read(),
+		world.resource::<DefIds>(),
+	)
+	.unwrap()
+	.sample_address(address, time)
+	.unwrap()
+	.field::<T>()
+	.unwrap()
+}
+
+/// The scale `timeline` gives the leaf at `time`.
+fn scale_at(world: &World, timeline: &Timeline, time: u64) -> f32 {
+	let scale = address::<Transform>(world, "scale");
+	sample::<Vec3>(world, timeline, &scale, millis(time)).x
+}
+
+/// Each change's start and duration, in milliseconds.
+fn changes(timeline: &Timeline) -> Vec<(u128, u128)> {
+	timeline
+		.edits()
+		.iter()
+		.flat_map(|(start, edits)| {
+			edits.iter().map(move |edit| {
+				(start.as_millis(), edit.duration().as_millis())
+			})
+		})
+		.collect()
+}
+
+/// Calls `root`, answering a store set once its run ends.
+fn call(world: &mut World, root: Entity) -> Store<Option<Outcome>> {
+	let ended = Store::<Option<Outcome>>::default();
+	let store = ended.clone();
+	world.commands().entity(root).call(
+		(),
+		OutHandler::<Outcome>::new(move |_, result| {
+			store.set(Some(result?));
+			Ok(())
+		}),
+	);
+	ended
+}
+
+/// Steps `world` `updates` times, letting its tasks run between.
+async fn step(world: &mut World, updates: usize) {
+	for _ in 0..updates {
+		world.update_local();
+		AsyncRunner::tick(world).await;
+	}
+}
+
+/// The leaf's scale on one axis.
+fn scale_of(world: &World, leaf: Entity) -> f32 {
+	world.get::<Transform>(leaf).unwrap().scale.x
+}
+
+#[beet_core::test]
+async fn plays_live_with_no_setup() {
+	let mut world = world();
+	let (_, leaf, root) = picture(&mut world, |leaf| grow(leaf, 1., 160));
+	let ended = call(&mut world, root);
+	step(&mut world, 4).await;
+	let midway = scale_of(&world, leaf);
+	(midway > 0. && midway < 1.).xpect_true();
+	step(&mut world, 16).await;
+	ended.get().xpect_eq(Some(Outcome::PASS));
+	scale_of(&world, leaf).xpect_eq(1.);
+	// the live player is beside the clock, the global entity's
+	world.global().contains::<TimelinePlayer>().xpect_true();
+}
+
+#[beet_core::test]
+async fn bakes_a_tween() {
+	let mut world = world();
+	let (site, _, _) = picture(&mut world, |leaf| grow(leaf, 1., 1000));
+	let timeline = bake(&mut world, site).await.unwrap();
+	timeline.duration().xpect_eq(millis(1000));
+	changes(&timeline).xpect_eq(vec![(0, 1000)]);
+	scale_at(&world, &timeline, 0).xpect_eq(0.);
+	scale_at(&world, &timeline, 250).xpect_close(0.25);
+	scale_at(&world, &timeline, 1000).xpect_eq(1.);
+	// a bake leaves no clock of its own behind
+	world.get::<RunClock>(site).xpect_none();
+}
+
+/// A tween with only its field and `to` lasts a second, eased in and out,
+/// from the value there.
+#[beet_core::test]
+async fn defaults() {
+	let mut world = world();
+	let (site, leaf, _) = picture(&mut world, |leaf| {
+		(
+			Tween::new("Transform.scale", value!([1., 1., 1.])).unwrap(),
+			ActionOf(leaf),
+		)
+	});
+	world.get_mut::<Transform>(leaf).unwrap().scale = Vec3::splat(0.5);
+	let timeline = bake(&mut world, site).await.unwrap();
+	changes(&timeline).xpect_eq(vec![(0, 1000)]);
+	let TimelineEdit::Change { ease, from, .. } = &timeline.edits()[0].1[0]
+	else {
+		panic!("a change");
+	};
+	ease.xpect_eq(EaseFunction::CubicInOut);
+	from.clone()
+		.xpect_eq(TimelineValue::Value(value!([0.5, 0.5, 0.5])));
+}
+
+/// A spin turns past a full turn, which a rotation's own interpolation
+/// cannot.
+#[beet_core::test]
+async fn spins_past_a_full_turn() {
+	let mut world = world();
+	let (site, leaf, _) = picture(&mut world, |leaf| {
+		(
+			Spin::new(450.)
+				.lasting(millis(1000))
+				.eased(EaseFunction::Linear),
+			ActionOf(leaf),
+		)
+	});
+	let timeline = bake(&mut world, site).await.unwrap();
+	let rotation = address::<Transform>(&world, "rotation");
+	sample::<Quat>(&world, &timeline, &rotation, millis(400))
+		.angle_between(Quat::from_rotation_z(180f32.to_radians()))
+		.xpect_close_within(0., 1e-3);
+	world
+		.get::<Transform>(leaf)
+		.unwrap()
+		.rotation
+		.angle_between(Quat::from_rotation_z(90f32.to_radians()))
+		.xpect_close_within(0., 1e-3);
+}
+
+/// A spin off Z is refused, naming the tween.
+#[beet_core::test]
+async fn refuses_a_spin_off_z() {
+	let mut world = world();
+	let (site, leaf, _) =
+		picture(&mut world, |leaf| (Spin::new(90.), ActionOf(leaf)));
+	world.get_mut::<Transform>(leaf).unwrap().rotation =
+		Quat::from_rotation_y(1.);
+	bake(&mut world, site)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("the tween at")
+		.xpect_contains("turned about another axis than Z");
+}
+
+/// A set passes at the instant it starts, the next change starting there.
+#[beet_core::test]
+async fn a_set_passes_at_once() {
+	let mut world = world();
+	let (site, _, _) = picture(&mut world, |leaf| {
+		(Sequence::new(), children![
+			(
+				Tween::new("Transform.scale", value!([0.5, 0.5, 0.5]))
+					.unwrap()
+					.lasting(Duration::ZERO),
+				ActionOf(leaf)
+			),
+			grow(leaf, 1., 100),
+		])
+	});
+	let timeline = bake(&mut world, site).await.unwrap();
+	changes(&timeline).xpect_eq(vec![(0, 0), (0, 100)]);
+	scale_at(&world, &timeline, 50).xpect_close(0.75);
+}
+
+/// Of two changes of one value at once, the later called wins, and the
+/// older still completes at its own end, changing nothing.
+#[beet_core::test]
+async fn the_newest_change_wins() {
+	let mut world = world();
+	let (site, _, _) = picture(&mut world, |leaf| {
+		(Parallel::new(), children![
+			grow(leaf, 1., 400),
+			grow(leaf, 2., 200)
+		])
+	});
+	let timeline = bake(&mut world, site).await.unwrap();
+	timeline.duration().xpect_eq(millis(400));
+	scale_at(&world, &timeline, 100).xpect_close(1.);
+	scale_at(&world, &timeline, 300).xpect_close(2.);
+	scale_at(&world, &timeline, 400).xpect_close(2.);
+}
+
+/// Tweens compose with every control flow action: a sequence, a fallback
+/// past a failure, a parallel and a loop.
+#[beet_core::test]
+async fn nests_under_control_flow() {
+	let mut world = world();
+	let (site, _, _) = picture(&mut world, |leaf| {
+		(Sequence::new(), children![
+			grow(leaf, 1., 100),
+			(Fallback::new(), children![
+				EndWith::new(Outcome::FAIL),
+				grow(leaf, 2., 100)
+			]),
+			(Parallel::new(), children![
+				grow(leaf, 3., 100),
+				EndInDuration::pass(millis(150)),
+			]),
+			(RepeatTimes::new(3), children![grow(leaf, 4., 50)]),
+		])
+	});
+	let timeline = bake(&mut world, site).await.unwrap();
+	changes(&timeline).xpect_eq(vec![
+		(0, 100),
+		(100, 100),
+		(200, 100),
+		(350, 50),
+		(400, 50),
+		(450, 50),
+	]);
+	timeline.duration().xpect_eq(millis(500));
+}
+
+/// A marker a branch reads.
+#[derive(Component)]
+struct Ripe;
+
+/// A run branching on the world, growing only a ripe leaf.
+#[beet_core::test]
+async fn branches_on_world_state() {
+	for ripe in [false, true] {
+		let mut world = world();
+		let (site, leaf, _) = picture(&mut world, |leaf| {
+			(Sequence::new(), children![
+				Action::<(), Outcome>::new_system(
+					|_: In<ActionContext>, ripe: Query<(), With<Ripe>>| {
+						match ripe.is_empty() {
+							true => Outcome::FAIL,
+							false => Outcome::PASS,
+						}
+					}
+				),
+				grow(leaf, 1., 100),
+			])
+		});
+		if ripe {
+			world.entity_mut(leaf).insert(Ripe);
+		}
+		bake(&mut world, site)
+			.await
+			.unwrap()
+			.edits()
+			.len()
+			.xpect_eq(ripe as usize);
+	}
+}
+
+/// A tween interrupted, here by a race, freezes where it was.
+#[beet_core::test]
+async fn an_interrupted_tween_freezes() {
+	let mut world = world();
+	let (site, leaf, _) = picture(&mut world, |leaf| {
+		(Race::new(), children![
+			grow(leaf, 1., 1000),
+			EndInDuration::pass(millis(400)),
+		])
+	});
+	let timeline = bake(&mut world, site).await.unwrap();
+	changes(&timeline).xpect_eq(vec![(0, 1000), (400, 0)]);
+	scale_at(&world, &timeline, 400).xpect_close(0.4);
+	scale_at(&world, &timeline, 1000).xpect_close(0.4);
+	step(&mut world, 2).await;
+	scale_of(&world, leaf).xpect_close(0.4);
+}
+
+/// A tween of an attribute not there yet adds it, from the value it gives.
+#[beet_core::test]
+async fn sets_an_absent_attribute() {
+	let mut world = world();
+	let (site, leaf, _) = picture(&mut world, |leaf| {
+		(
+			Tween::new("@opacity", "1")
+				.unwrap()
+				.from("0")
+				.lasting(millis(100)),
+			ActionOf(leaf),
+		)
+	});
+	let timeline = bake(&mut world, site).await.unwrap();
+	let opacity =
+		SceneAddress::parse("leaf/@opacity", AddressRoot::Compiled).unwrap();
+	timeline
+		.base()
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![(&opacity, None)]);
+	ElementWorldMut::new(world.entity_mut(leaf))
+		.attribute("opacity")
+		.cloned()
+		.xpect_eq(Some(Value::str("1")));
+}
+
+/// One with no `from` is refused, there being nothing to start from.
+#[beet_core::test]
+async fn refuses_an_absent_attribute_with_no_from() {
+	let mut world = world();
+	let (site, _, _) = picture(&mut world, |leaf| {
+		(Tween::new("@opacity", "1").unwrap(), ActionOf(leaf))
+	});
+	bake(&mut world, site)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("of `@opacity`")
+		.xpect_contains("needs a `from`");
+}
+
+/// The entity changed is the one `ActionOf` relates the tween, or a group
+/// above it, to.
+#[beet_core::test]
+async fn targets_by_action_of() {
+	let mut world = world();
+	let (site, leaf, _) = picture(&mut world, |leaf| {
+		(Sequence::new(), ActionOf(leaf), children![
+			Tween::new("Transform.scale", value!([2., 2., 2.]))
+				.unwrap()
+				.lasting(millis(100))
+		])
+	});
+	bake(&mut world, site).await.unwrap();
+	scale_of(&world, leaf).xpect_eq(2.);
+}
+
+/// A type or field that does not exist is named with its tween.
+#[beet_core::test]
+async fn names_an_unknown_type_or_field() {
+	for (field, refusal) in [
+		("Nothing.scale", "names a component nothing registers"),
+		(
+			"Transform.girth",
+			"names `girth`, which the component has not",
+		),
+	] {
+		let mut world = world();
+		let (site, _, _) = picture(&mut world, |leaf| {
+			(Tween::new(field, 1.).unwrap(), ActionOf(leaf))
+		});
+		bake(&mut world, site)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(format!("of `{field}`"))
+			.xpect_contains(refusal);
+	}
+}
+
+/// Two pictures on the global clock, one paused by its own clock while the
+/// other plays on.
+#[beet_core::test]
+async fn pauses_by_its_own_clock() {
+	let mut world = world();
+	let (_, playing, playing_root) =
+		picture(&mut world, |leaf| grow(leaf, 1., 1000));
+	let (_, paused, paused_root) = picture(&mut world, |leaf| {
+		(Sequence::new(), RunClock::paused(), children![grow(
+			leaf, 1., 1000
+		)])
+	});
+	call(&mut world, playing_root);
+	call(&mut world, paused_root);
+	step(&mut world, 10).await;
+	(scale_of(&world, playing) > 0.).xpect_true();
+	scale_of(&world, paused).xpect_eq(0.);
+	world
+		.entity_mut(paused_root)
+		.get_mut::<RunClock>()
+		.unwrap()
+		.speed = 1.;
+	step(&mut world, 4).await;
+	(scale_of(&world, paused) > 0.).xpect_true();
+}
+
+/// Work beside an animation on the global clock that never settles, ie a
+/// busy server, never holds it.
+#[beet_core::test]
+async fn a_busy_server_never_holds_an_animation() {
+	let mut world = world();
+	let server = world
+		.spawn(Action::<(), Outcome>::new_async(|_: ActionContext| async {
+			loop {
+				async_ext::yield_now().await;
+			}
+			#[allow(unreachable_code)]
+			Outcome::PASS
+		}))
+		.id();
+	let (_, leaf, root) = picture(&mut world, |leaf| {
+		(Sequence::new(), children![
+			grow(leaf, 1., 48),
+			grow(leaf, 2., 48)
+		])
+	});
+	call(&mut world, server);
+	let ended = call(&mut world, root);
+	step(&mut world, 12).await;
+	ended.get().xpect_eq(Some(Outcome::PASS));
+	scale_of(&world, leaf).xpect_eq(2.);
+}
+
+/// A run waiting on what a bake cannot supply is refused naming it.
+#[beet_core::test]
+async fn refuses_a_wait_on_a_person() {
+	let mut world = world();
+	let (site, _, _) = picture(&mut world, |leaf| {
+		(Sequence::new(), children![
+			grow(leaf, 1., 100),
+			ContinueRun::<(), Outcome>::default(),
+		])
+	});
+	bake(&mut world, site)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("nothing left to wake")
+		.xpect_contains("ContinueRun");
+}
+
+/// Work that never settles, ie a network answer, is refused naming it.
+#[beet_core::test]
+async fn refuses_work_that_never_settles() {
+	let mut world = world();
+	let (site, _, _) = picture(&mut world, |_| {
+		Action::<(), Outcome>::new_async(|_: ActionContext| async {
+			time_ext::sleep_millis(5000).await;
+			Outcome::PASS
+		})
+	});
+	bake_with(
+		&mut world,
+		site,
+		TimelineBaker::default().with_work_limit(millis(50)),
+	)
+	.await
+	.unwrap_err()
+	.to_string()
+	.xpect_contains("never settled");
+}
+
+/// A timeline with no end is refused naming its loop.
+#[beet_core::test]
+async fn refuses_an_endless_timeline() {
+	let mut world = world();
+	let (site, _, _) = picture(&mut world, |leaf| {
+		(Repeat::new(), children![grow(leaf, 1., 60_000)])
+	});
+	bake(&mut world, site)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("never ends")
+		.xpect_contains("Repeat");
+}
+
+/// An entity no scene keys, ie one the run spawned, is refused naming the
+/// action that changed it.
+#[beet_core::test]
+async fn refuses_an_entity_with_no_key() {
+	let mut world = world();
+	let stray = world.spawn(Transform::default()).id();
+	let (site, _, _) = picture(&mut world, |_| grow(stray, 1., 100));
+	bake(&mut world, site)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`Tween`")
+		.xpect_contains("has no place in the document");
+}
+
+/// Minutes of timeline bake without waiting on them.
+#[beet_core::test]
+async fn bakes_a_long_timeline_at_once() {
+	let mut world = world();
+	let (site, _, _) = picture(&mut world, |leaf| {
+		(Sequence::new(), children![
+			grow(leaf, 1., 5 * 60_000),
+			grow(leaf, 2., 4 * 60_000),
+		])
+	});
+	let started = Instant::now();
+	bake(&mut world, site)
+		.await
+		.unwrap()
+		.duration()
+		.xpect_eq(millis(9 * 60_000));
+	(started.elapsed() < Duration::from_secs(5)).xpect_true();
+}
+
+/// The live player and a bake of one run agree at every instant the live
+/// clock showed.
+#[beet_core::test]
+async fn a_bake_and_a_live_run_agree() {
+	let run = |leaf: Entity| {
+		(Sequence::new(), children![
+			(
+				Tween::new("Transform.scale", value!([1., 1., 1.]))
+					.unwrap()
+					.lasting(millis(200))
+					.eased(EaseFunction::BackOut),
+				ActionOf(leaf)
+			),
+			(Parallel::new(), children![
+				(Spin::new(90.).lasting(millis(130)), ActionOf(leaf)),
+				EndInDuration::pass(millis(70)),
+			]),
+			grow(leaf, 0.5, 90),
+		])
+	};
+	let mut baked_world = world();
+	let (site, _, _) = picture(&mut baked_world, run);
+	let timeline = bake(&mut baked_world, site).await.unwrap();
+
+	let mut world = world();
+	let (_, leaf, root) = picture(&mut world, run);
+	// its own clock, recording, so the instant its first change began is known
+	world
+		.entity_mut(root)
+		.insert((RunClock::default(), TimelinePlayer::recording()));
+	let ended = call(&mut world, root);
+	let scale = address::<Transform>(&baked_world, "scale");
+	let rotation = address::<Transform>(&baked_world, "rotation");
+	let mut compared = 0;
+	for _ in 0..80 {
+		step(&mut world, 1).await;
+		let Some(started) = world
+			.get::<TimelinePlayer>(root)
+			.and_then(TimelinePlayer::recorded)
+			.and_then(|recording| recording.timeline().edits().first())
+			.map(|(start, _)| *start)
+		else {
+			continue;
+		};
+		let time = world.get::<RunClock>(root).unwrap().now() - started;
+		let transform = world.get::<Transform>(leaf).unwrap();
+		sample::<Vec3>(&baked_world, &timeline, &scale, time)
+			.distance(transform.scale)
+			.xpect_close_within(0., 1e-4);
+		sample::<Quat>(&baked_world, &timeline, &rotation, time)
+			.angle_between(transform.rotation)
+			.xpect_close_within(0., 1e-3);
+		compared += 1;
+		if ended.get().is_some() {
+			break;
+		}
+	}
+	ended.get().xpect_eq(Some(Outcome::PASS));
+	(compared > 10).xpect_true();
+}

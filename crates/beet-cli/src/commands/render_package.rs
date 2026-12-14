@@ -137,7 +137,8 @@ pub async fn RenderPackage(
 const DOCUMENT_DEADLINE: Duration = Duration::from_secs(30);
 
 /// `document` built beneath the package's `root`, reading what applies at
-/// its `router`, rendered as the request accepts and released.
+/// its `router`, its actions baked into its timeline, rendered as the
+/// request accepts and released.
 async fn render_document(
 	cx: &ActionContext<RequestParts>,
 	root: Entity,
@@ -157,20 +158,45 @@ async fn render_document(
 				.id()
 		})
 		.await;
-	TemplatePending::settle_before(&world, DOCUMENT_DEADLINE).await?;
-	let parts = cx.input.clone();
+	let rendered = async {
+		TemplatePending::settle_before(&world, DOCUMENT_DEADLINE).await?;
+		let loaded = world
+			.with(move |world: &mut World| {
+				world.get::<Activation>(site).is_some()
+			})
+			.await;
+		if !loaded {
+			bevybail!("`{label}` did not load, see the log for why");
+		}
+		// its actions baked, so a frame is of the timeline they make
+		#[cfg(feature = "vector")]
+		{
+			let timeline = TimelineBaker::default().bake(&world, site).await?;
+			world
+				.with(move |world: &mut World| {
+					world.entity_mut(site).insert(BakedTimeline(timeline));
+				})
+				.await;
+		}
+		let parts = cx.input.clone();
+		world
+			.with(move |world: &mut World| {
+				// a render's refusal keeps its status, ie a `406`
+				DocRenderers::render(world, site, &parts)
+					.map_err(HttpError::from)?
+					.xok()
+			})
+			.await
+	}
+	.await;
 	world
-		.with(move |world: &mut World| -> Result<MediaBytes> {
-			if world.get::<Activation>(site).is_none() {
-				bevybail!("`{label}` did not load, see the log for why");
+		.with(move |world: &mut World| {
+			if let Ok(entity) = world.get_entity_mut(site) {
+				entity.despawn();
 			}
-			// a render's refusal keeps its status, ie a `406`
-			let rendered = DocRenderers::render(world, site, &parts)
-				.map_err(HttpError::from);
-			world.entity_mut(site).despawn();
-			rendered?.xok()
 		})
-		.await
+		.await;
+	rendered
 }
 #[cfg(test)]
 mod test {
@@ -317,8 +343,10 @@ mod test {
 	}
 
 	/// A package drawing one picture, `logo.bsx`, beside a router serving it
-	/// as its `logo` page in a layout, with an `about` page holding no picture, its text in a face it declares from the workspace
-	/// assets, in a temporary directory.
+	/// as its `logo` page in a layout, with an `about` page holding no
+	/// picture, its text in a face it declares from the workspace assets, and
+	/// `grow.bsx`, a dot whose fill a tween turns from black to white over its
+	/// first second, in a temporary directory.
 	#[cfg(feature = "vector")]
 	fn picture_package() -> TempDir {
 		let dir = TempDir::new().unwrap();
@@ -332,6 +360,14 @@ mod test {
 </Router>"#,
 			),
 			("logo.bsx", logo),
+			(
+				"grow.bsx",
+				r##"<ShapeView size={[2, 2]}>
+	<CircleShape radius=0.8 bx:ref="dot" {Fill{paint: "#000000"}}/>
+</ShapeView>
+<Tween field="Fill.paint" to="#FFFFFF" duration="1s"
+	ease=EaseFunction::Linear {(RunOnReady, ActionOf($entity:dot))}/>"##,
+			),
 			("routes/logo.bsx", logo),
 			("routes/about.md", "# About"),
 			(
@@ -384,6 +420,33 @@ mod test {
 				.await;
 		let gap = TimelineFrameSheet::GAP;
 		sheet.width().xpect_eq(gap + 2 * (100 + gap));
+	}
+
+	/// A document's actions are baked, so each `--time` is of the timeline
+	/// they make and an `--interval` runs through it.
+	#[cfg(feature = "vector")]
+	#[beet::test]
+	async fn draws_a_document_at_a_time_of_its_actions() {
+		let dir = picture_package();
+		let center = async |time: &str| {
+			png(
+				&dir,
+				&format!("--document=grow.bsx --time={time} --width=100"),
+			)
+			.await
+			.pixel(50, 50)
+		};
+		center("0s").await.xpect_eq([0, 0, 0, 255]);
+		let midway = center("500ms").await;
+		(midway[0] > 0 && midway[0] < 255).xpect_true();
+		center("1s").await.xpect_eq([255, 255, 255, 255]);
+		center("2s").await.xpect_eq([255, 255, 255, 255]);
+		let gap = TimelineFrameSheet::GAP;
+		png(&dir, "--document=grow.bsx --interval=500ms --width=100")
+			.await
+			.width()
+			// 0s, 500ms and 1s
+			.xpect_eq(gap + 3 * (100 + gap));
 	}
 
 	/// A page's picture is drawn as its document's is.

@@ -3,13 +3,14 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use core::marker::PhantomData;
 
-/// Runs for a duration, then ends with the stored value.
+/// Runs for a duration on its [`RunClock`], then ends with the stored value:
+/// a wait.
 ///
-/// A long-running action: [`ContinueRun`] keeps the call pending while the
-/// [`end_in_duration`] system watches its [`RunTimer`]. Once `duration`
-/// elapses the run is ended with `value`. Because it stays [`Running`] it can
-/// be interrupted by another system removing [`Running`] first. Pair with
-/// [`Fallback`] to race a timeout against a child.
+/// A long-running action: [`ContinueRun`] keeps the call pending, and as it
+/// starts a [`RunWake`] says when on its clock it ends, exactly `duration`
+/// later, so a run following it starts at that instant. Because it stays
+/// [`Running`] it can be interrupted first. Pair with [`Fallback`] to race a
+/// timeout against a child.
 ///
 /// # Example
 /// ```
@@ -68,22 +69,35 @@ impl EndInDuration<(), Outcome> {
 	}
 }
 
-/// Ends any [`Running`] [`EndInDuration`] whose [`RunTimer`] has reached its
-/// configured duration.
-pub(crate) fn end_in_duration<In, Out>(
-	mut commands: Commands,
-	query: Populated<
-		(Entity, &RunTimer, &EndInDuration<In, Out>),
-		With<Running<Out>>,
-	>,
-) where
+impl<In, Out> EndInDuration<In, Out>
+where
 	In: 'static + Send + Sync,
 	Out: 'static + Send + Sync + Clone,
 {
-	for (entity, timer, action) in query.iter() {
-		if timer.last_run.elapsed() >= action.duration {
-			commands.entity(entity).queue(EndRun(action.value.clone()));
-		}
+	/// As a run starts, says when on its clock it ends.
+	pub(crate) fn start(
+		ev: On<StartRunning<In>>,
+		mut commands: Commands,
+		actions: Query<&Self, With<Running<Out>>>,
+		clocks: ClockQuery,
+	) -> Result {
+		let entity = ev.event().entity;
+		let Ok(action) = actions.get(entity) else {
+			return Ok(());
+		};
+		let at = clocks.now(entity)? + action.duration;
+		commands.entity(entity).insert(RunWake::new(at, Self::end));
+		Ok(())
+	}
+
+	/// Ends the run with its value.
+	fn end(entity: EntityWorldMut) -> Result {
+		let Some(value) =
+			entity.get::<Self>().map(|action| action.value.clone())
+		else {
+			bevybail!("the run's `EndInDuration` was removed before it ended");
+		};
+		EndRun(value).apply(entity)
 	}
 }
 

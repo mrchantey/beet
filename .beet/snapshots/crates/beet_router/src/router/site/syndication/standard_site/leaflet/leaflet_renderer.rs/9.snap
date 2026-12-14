@@ -8,63 +8,63 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/MIlRSPAZ1Fo",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/MIlRSPAZ1Fo"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Last month I began exploring an agnostic Request/Response pattern so I could use the same router library for both a cli and a server.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 13,
+                  "byteEnd": 28
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://beetmania.beet.org/blog/its-all-been-done-before"
                   }
-                ],
-                "index": {
-                  "byteEnd": 28,
-                  "byteStart": 13
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 41,
+                  "byteEnd": 57
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 57,
-                  "byteStart": 41
-                }
+                ]
               }
-            ],
-            "plaintext": "Last month I began exploring an agnostic Request/Response pattern so I could use the same router library for both a cli and a server."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Request",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 7
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 7,
-                  "byteStart": 0
-                }
+                ]
               }
-            ],
-            "plaintext": "Request"
+            ]
           }
         },
         {
@@ -78,21 +78,21 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "This is how beet.org works currently, the cli that builds the server and static html uses the same router as the server itself. A single project often contains several applications and using the same primitives reduces complexity.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 12,
+                  "byteEnd": 36
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://github.com/mrchantey/beet/blob/83c8feb5ce60b64417baf97c0f2000c5cda09d5e/crates/beet_build/src/actions/beet_cli.rs#L14"
                   }
-                ],
-                "index": {
-                  "byteEnd": 36,
-                  "byteStart": 12
-                }
+                ]
               }
-            ],
-            "plaintext": "This is how beet.org works currently, the cli that builds the server and static html uses the same router as the server itself. A single project often contains several applications and using the same primitives reduces complexity."
+            ]
           }
         },
         {
@@ -114,49 +114,49 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Ever heard of content negotiation? I'm embarrassed to say that I only discovered it last week. The original vision for the web was so cool! Servers that treat clients as individuals who maintain maximum control, deciding how they'd like their content delivered:",
             "facets": [
               {
+                "index": {
+                  "byteStart": 14,
+                  "byteEnd": 33
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Content_negotiation"
                   }
-                ],
-                "index": {
-                  "byteEnd": 33,
-                  "byteStart": 14
-                }
+                ]
               }
-            ],
-            "plaintext": "Ever heard of content negotiation? I'm embarrassed to say that I only discovered it last week. The original vision for the web was so cool! Servers that treat clients as individuals who maintain maximum control, deciding how they'd like their content delivered:"
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "sh",
-            "plaintext": "# browser wants html\n\nGET /users/42\nUser-Agent: Mozilla/5.0\nAccept: text/html\n\n# api wants json\n\nGET /users/42\nUser-Agent: curl/8.0\nAccept: application/json"
+            "plaintext": "# browser wants html\n\nGET /users/42\nUser-Agent: Mozilla/5.0\nAccept: text/html\n\n# api wants json\n\nGET /users/42\nUser-Agent: curl/8.0\nAccept: application/json",
+            "language": "sh"
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "All kinds of Accept- headers exist, even for spoken languages!",
             "facets": [
               {
+                "index": {
+                  "byteStart": 13,
+                  "byteEnd": 20
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 20,
-                  "byteStart": 13
-                }
+                ]
               }
-            ],
-            "plaintext": "All kinds of Accept- headers exist, even for spoken languages!"
+            ]
           }
         },
         {
@@ -171,52 +171,52 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Content negotiation fell out of favor for a variety of reasons, but the rise of clankers seems to have driven a bit of a resurgence. WordPress recently announced support for the Accept: text/markdown header in their api docs:",
             "facets": [
               {
+                "index": {
+                  "byteStart": 44,
+                  "byteEnd": 62
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://wiki.whatwg.org/wiki/Why_not_conneg"
                   }
-                ],
-                "index": {
-                  "byteEnd": 62,
-                  "byteStart": 44
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 143,
+                  "byteEnd": 161
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://make.wordpress.org/meta/2026/03/03/markdown-now-available-on-wordpress-org/"
                   }
-                ],
-                "index": {
-                  "byteEnd": 161,
-                  "byteStart": 143
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 178,
+                  "byteEnd": 199
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 199,
-                  "byteStart": 178
-                }
+                ]
               }
-            ],
-            "plaintext": "Content negotiation fell out of favor for a variety of reasons, but the rise of clankers seems to have driven a bit of a resurgence. WordPress recently announced support for the Accept: text/markdown header in their api docs:"
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "sh",
-            "plaintext": "curl -sH 'Accept: text/markdown' https://developer.wordpress.org/reference/functions/get_permalink"
+            "plaintext": "curl -sH 'Accept: text/markdown' https://developer.wordpress.org/reference/functions/get_permalink",
+            "language": "sh"
           }
         },
         {
@@ -245,8 +245,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "fn render_page(request: Request, page: Page) -> Response {\n\tmatch request.header(\"User-Agent\"){\n\t\t\"Mozilla/5.0\"     => into_html(page),\n\t\t\"openclaw/2026.3\" => into_markdown(page),\n\t\t\"curl/8.0\"        => into_ansi(page),\n\t\t\"bevy/0.18\"       => into_scene(page),\n\t}\n}"
+            "plaintext": "fn render_page(request: Request, page: Page) -> Response {\n\tmatch request.header(\"User-Agent\"){\n\t\t\"Mozilla/5.0\"     => into_html(page),\n\t\t\"openclaw/2026.3\" => into_markdown(page),\n\t\t\"curl/8.0\"        => into_ansi(page),\n\t\t\"bevy/0.18\"       => into_scene(page),\n\t}\n}",
+            "language": "rust"
           }
         },
         {
@@ -268,53 +268,53 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Take ThePrimeagen's very cool ssh terminal.shop idea. Currently visiting terminal.shop in the browser simply tells you to go to your terminal, but with this technique a single server could be used to ssh into as a TUI, and also serve that exact same application as a web app. Heck while we're at it why not also spin up a native app using bevy_ui!",
             "facets": [
               {
+                "index": {
+                  "byteStart": 30,
+                  "byteEnd": 47
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 47,
-                  "byteStart": 30
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 73,
+                  "byteEnd": 86
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 86,
-                  "byteStart": 73
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 234,
+                  "byteEnd": 261
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 261,
-                  "byteStart": 234
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 339,
+                  "byteEnd": 346
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 346,
-                  "byteStart": 339
-                }
+                ]
               }
-            ],
-            "plaintext": "Take ThePrimeagen's very cool ssh terminal.shop idea. Currently visiting terminal.shop in the browser simply tells you to go to your terminal, but with this technique a single server could be used to ssh into as a TUI, and also serve that exact same application as a web app. Heck while we're at it why not also spin up a native app using bevy_ui!"
+            ]
           }
         },
         {

@@ -147,16 +147,8 @@ impl ::serde::Serialize for Value {
 				}
 				seq.end()
 			}
-			Value::Map(map) => {
-				use ::serde::ser::SerializeMap;
-				let mut sorted: Vec<_> = map.iter().collect();
-				sorted.sort_by_key(|(k, _)| k.as_str());
-				let mut m = serializer.serialize_map(Some(sorted.len()))?;
-				for (k, v) in sorted {
-					m.serialize_entry(k.as_str(), v)?;
-				}
-				m.end()
-			}
+			// in insertion order, see [`Map`]
+			Value::Map(map) => ::serde::Serialize::serialize(map, serializer),
 		}
 	}
 }
@@ -305,7 +297,7 @@ mod test {
 	}
 
 	#[crate::test]
-	fn serializes_maps_in_key_order() {
+	fn serializes_maps_in_insertion_order() {
 		let mut map = Map::default();
 		map.insert("z", 1_i64);
 		map.insert("a", 2_i64);
@@ -314,6 +306,6 @@ mod test {
 			.unwrap()
 			.as_utf8()
 			.unwrap()
-			.xpect_eq(r#"{"a":2,"z":1}"#);
+			.xpect_eq(r#"{"z":1,"a":2}"#);
 	}
 }

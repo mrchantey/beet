@@ -61,7 +61,9 @@ impl TimelineFrameParams {
 /// Answers `image/png`, a tree's outermost `<svg>` drawn by
 /// [`TimelineRenderer`]: one timeline frame, or a sheet of them where the
 /// request asks for several ([`TimelineFrameParams`]), in the scheme it
-/// pins (`--color-scheme`). So `beet render --accept=image/png` draws a
+/// pins (`--color-scheme`). Its instants are of the timeline the site
+/// above the picture was baked into ([`BakedTimeline`]), and with none every
+/// frame is the picture as it is. So `beet render --accept=image/png` draws a
 /// picture, and a served route answers the same frame to a client accepting
 /// `image/png`. A tree with no `<svg>` is refused with `406`.
 #[derive(Debug, Default, Clone)]
@@ -82,6 +84,20 @@ impl PngRenderer {
 			},
 		)
 	}
+
+	/// The site above `view` its document was baked at, and the timeline
+	/// it was baked into, `None` where none was, so a frame is the picture as
+	/// it is.
+	fn baked(world: &mut World, view: Entity) -> Option<(Entity, Timeline)> {
+		world.with_state::<AncestorQuery<(Entity, &BakedTimeline)>, _>(
+			|baked| {
+				baked
+					.get(view)
+					.ok()
+					.map(|(site, baked)| (site, baked.0.clone()))
+			},
+		)
+	}
 }
 
 impl DocRenderer for PngRenderer {
@@ -99,13 +115,20 @@ impl DocRenderer for PngRenderer {
 			))
 			.into());
 		};
-		let sheet = params.sheet(Duration::ZERO);
+		let baked = Self::baked(cx.world, view);
+		let duration = baked
+			.as_ref()
+			.map_or(Duration::ZERO, |(_, timeline)| timeline.duration());
+		let sheet = params.sheet(duration);
 		let width = match sheet {
 			Some(_) => TimelineFrameSheet::WIDTH,
 			None => TimelineRenderer::WIDTH,
 		};
 		let mut renderer =
 			TimelineRenderer::new(view).with_fit(params.fit(width));
+		if let Some((site, timeline)) = &baked {
+			renderer = renderer.with_timeline(cx.world, timeline, *site)?;
+		}
 		if let Some(scheme) = ColorSchemeParams::of(cx.request) {
 			renderer = renderer.with_scheme(scheme);
 		}

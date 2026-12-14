@@ -11,6 +11,8 @@ mod frame;
 mod shape;
 mod svg;
 mod timeline;
+#[cfg(feature = "action")]
+mod tween;
 mod vector_plugin;
 
 /// The beet_vector prelude.
@@ -22,6 +24,8 @@ pub mod prelude {
 	pub use crate::svg::PathData;
 	pub use crate::svg::SvgValue;
 	pub use crate::timeline::*;
+	#[cfg(feature = "action")]
+	pub use crate::tween::*;
 	pub use crate::vector_plugin::*;
 	pub(crate) use beet_core::prelude::*;
 	#[cfg(feature = "ui")]

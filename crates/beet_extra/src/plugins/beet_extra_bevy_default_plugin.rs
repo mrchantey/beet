@@ -1,7 +1,8 @@
 use crate::beet::prelude::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bevy::prelude::*;
+use bevy::window::MonitorSelection;
+use bevy::window::Window;
 
 /// The render example capabilities (the `bevy_default` set): the action + spatial
 /// systems, the 2d/3d helper systems, the terminal UI, and the window conveniences

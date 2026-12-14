@@ -22,6 +22,8 @@ pub struct ActionCalls {
 	tasks: Vec<AsyncTask>,
 	/// How to interrupt each kind of [`Running`] the entity has parked.
 	parked: Vec<(TypeId, fn(&mut World, Entity) -> Result)>,
+	/// One per parked [`Running`] a caller can cancel, watching the caller.
+	watches: Vec<AsyncTask>,
 }
 
 impl ActionCalls {
@@ -33,6 +35,17 @@ impl ActionCalls {
 
 	/// Whether no async call is in flight.
 	pub fn is_empty(&self) -> bool { self.len() == 0 }
+
+	/// Whether every async call is finished or waiting on something outside
+	/// it ([`AsyncTask::is_idle`]), ie a caller awaiting its callee, so the
+	/// entity is doing no work of its own. A parked [`Running`] is waiting,
+	/// so it never unsettles.
+	pub fn is_settled(&self) -> bool {
+		self.tasks
+			.iter()
+			.chain(&self.watches)
+			.all(|task| task.is_finished() || task.is_idle())
+	}
 
 	/// Stop every call in flight on `entity`: each async call ends at its next
 	/// await and each parked [`Running`] resolves, both reaching their callers
@@ -46,11 +59,20 @@ impl ActionCalls {
 		};
 		// dropping the handles cancels the tasks
 		calls.tasks.clear();
+		calls.watches.clear();
 		let parked = calls.parked.clone();
 		for (_, interrupt) in parked {
 			interrupt(world, entity)?;
 		}
 		Ok(())
+	}
+
+	/// Hold the watch of a parked [`Running`]'s caller.
+	pub(crate) fn hold_watch(entity: &mut EntityWorldMut, task: AsyncTask) {
+		let mut entry = entity.entry::<Self>().or_default();
+		let mut calls = entry.get_mut();
+		calls.watches.retain(|task| !task.is_finished());
+		calls.watches.push(task);
 	}
 
 	/// Spawn one async call of `entity` through `spawn` and hold its task.
@@ -75,7 +97,7 @@ impl ActionCalls {
 				None => {
 					entity_mut.insert(Self {
 						tasks: vec![task],
-						parked: default(),
+						..default()
 					});
 				}
 			}
@@ -117,22 +139,22 @@ impl ActionCalls {
 		};
 		let id = TypeId::of::<T>();
 		if !calls.parked.iter().any(|(parked, _)| *parked == id) {
-			calls.parked.push((id, interrupt_running::<T>));
+			calls.parked.push((id, Self::interrupt_running::<T>));
 		}
 	}
-}
 
-/// Resolve `entity`'s [`Running<T>`] as interrupted, if it still holds one.
-fn interrupt_running<T: 'static + Send + Sync>(
-	world: &mut World,
-	entity: Entity,
-) -> Result {
-	match world
-		.get_entity_mut(entity)
-		.ok()
-		.and_then(|mut entity| entity.take::<Running<T>>())
-	{
-		Some(running) => running.interrupt(world),
-		None => Ok(()),
+	/// Resolve `entity`'s [`Running<T>`] as interrupted, if it still holds
+	/// one.
+	pub(crate) fn interrupt_running<T: 'static + Send + Sync>(
+		world: &mut World,
+		entity: Entity,
+	) -> Result {
+		match world.get_entity_mut(entity).ok().and_then(|mut entity| {
+			entity.remove::<RunWake>();
+			entity.take::<Running<T>>()
+		}) {
+			Some(running) => running.interrupt(world),
+			None => Ok(()),
+		}
 	}
 }

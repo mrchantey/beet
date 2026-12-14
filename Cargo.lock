@@ -1623,6 +1623,7 @@ dependencies = [
 name = "beet_vector"
 version = "0.0.9"
 dependencies = [
+ "beet_action",
  "beet_core",
  "beet_net",
  "beet_scene",

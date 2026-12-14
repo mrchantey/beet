@@ -8,7 +8,9 @@ use bevy::math::TryStableInterpolate;
 /// every color space bevy interpolates alone, and `beet_ui`'s `Paint`
 /// (`ui`), each alone and as an option ([`ReflectInterpolate::optional`]).
 /// The others, ie `Hsla`, interpolate only as a [`Color`]. With `raster` it
-/// answers `image/png` with a picture's frames ([`PngRenderer`]).
+/// answers `image/png` with a picture's frames ([`PngRenderer`]), and with
+/// `action` plays every [`Tween`] and [`Spin`] on its clock
+/// ([`TimelinePlayer`]).
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -59,6 +61,25 @@ impl Plugin for VectorPlugin {
 			PathShape,
 			TextShape,
 		)>();
+		// tweens, played live on their clock
+		#[cfg(feature = "action")]
+		{
+			Self::register_text(
+				"a tween field, ie `Transform.scale` or `@fill`",
+				TweenField::parse,
+			);
+			app.install_types::<beet_action::prelude::ActionPlugin>()
+				.register_type::<TweenField>()
+				.register_type::<EaseFunction>()
+				.register_type::<Option<Value>>()
+				.register_type::<Option<f32>>()
+				.add_plugins(Tween::register)
+				.add_systems(
+					Update,
+					TimelinePlayer::play
+						.after(beet_action::prelude::RunClockSet),
+				);
+		}
 		// a picture answered as `image/png`
 		#[cfg(feature = "raster")]
 		app.install(PngRenderer);

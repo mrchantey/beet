@@ -624,7 +624,7 @@ impl AsyncSpawner {
 		// a test's fault on whatever thread polls this is still that test's
 		#[cfg(feature = "testing")]
 		let fut = TestScope::propagate(fut);
-		let fut: SpawnFut = Box::pin(self.count(task.wrap(fut)));
+		let fut: SpawnFut = Box::pin(self.count(&task, task.wrap(fut)));
 		match &self.0.backend {
 			#[cfg(feature = "std")]
 			SpawnBackend::World(executor) => {
@@ -654,7 +654,7 @@ impl AsyncSpawner {
 		let task = AsyncTask::new();
 		#[cfg(feature = "testing")]
 		let fut = TestScope::propagate(fut);
-		let fut: SpawnLocalFut = Box::pin(self.count(task.wrap(fut)));
+		let fut: SpawnLocalFut = Box::pin(self.count(&task, task.wrap(fut)));
 		match &self.0.backend {
 			#[cfg(feature = "std")]
 			SpawnBackend::World(executor) => executor.spawn_local(fut),
@@ -663,12 +663,14 @@ impl AsyncSpawner {
 		task
 	}
 
-	/// Wraps `fut` so it counts in flight for as long as it lives.
+	/// Wraps `fut` so it counts in flight for as long as it lives, its idle
+	/// waits read through `task`.
 	fn count<Fut: Future<Output = ()>>(
 		&self,
+		task: &AsyncTask,
 		fut: Fut,
 	) -> impl Future<Output = ()> + use<Fut> {
-		Counted::new(fut, &self.0.in_flight)
+		Counted::new(fut, &self.0.in_flight, task.idle_depth())
 	}
 }
 

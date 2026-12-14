@@ -301,10 +301,9 @@ fn reads_the_edges_alike() {
 }
 
 /// What beet writes, serde reads back as the value written, and lays out
-/// byte for byte as serde does but for a float's text, which serde writes
-/// with `ryu` (`1e-5` is its `0.00001`). Serde writes a [`Map`] sorted, its
-/// generic form, so the bytes compare against beet writing the value serde
-/// sees.
+/// byte for byte as serde does, a [`Map`] in its insertion order, but for a
+/// float's text, which serde writes with `ryu` (`1e-5` is its `0.00001`).
+/// Beet writing the value through serde ([`json_ext`]) is beet's own text.
 #[crate::test]
 fn writes_what_serde_writes() {
 	let mut fuzz = JsonFuzz::new();
@@ -313,7 +312,7 @@ fn writes_what_serde_writes() {
 		let Ok(value) = Value::parse_json(&fuzz.document(0)) else {
 			continue;
 		};
-		for (ours, theirs, sorted) in [
+		for (ours, theirs, through_serde) in [
 			(
 				value.to_json_string(),
 				serde_json::to_string(&value).unwrap(),
@@ -327,8 +326,9 @@ fn writes_what_serde_writes() {
 		] {
 			serde_reads(&ours).unwrap().xpect_eq(value.clone());
 			Value::parse_json(&theirs).unwrap().xpect_eq(value.clone());
+			through_serde.xpect_eq(ours.clone());
 			if !holds_float(&value) {
-				sorted.xpect_eq(theirs);
+				theirs.xpect_eq(ours);
 			}
 		}
 	}

@@ -91,6 +91,38 @@ impl SceneTarget {
 			.with_scene(DocPath::from(scene.path))
 			.xok()
 	}
+
+	/// The place of `entity` within the scene activated at `site`, unscoped:
+	/// its key there, or the chain of keys down to it through the instances
+	/// that scene holds, as [`AddressTarget::resolve`] reads one back.
+	///
+	/// ## Errors
+	/// Errors when no scene built `entity`, or the scene that did is not
+	/// `site`'s nor one within it.
+	pub fn place_within(
+		world: &World,
+		site: Entity,
+		entity: Entity,
+	) -> Result<SceneAddress> {
+		let Some(mut scene) = BuiltScene::holding(world, entity) else {
+			bevybail!("no scene built {entity}, so it has no place");
+		};
+		let mut steps = vec![scene.key.clone()];
+		while scene.site != site {
+			let Some(next) = scene.author.and_then(|author| {
+				BuiltScene::of_site(world, author, scene.site)
+			}) else {
+				bevybail!(
+					"{entity} was built in `{}`, which is not the scene \
+					 activated at {site} nor one within it",
+					scene.path
+				);
+			};
+			steps.insert(0, next.key.clone());
+			scene = next;
+		}
+		SceneAddress::of_place(steps).xok()
+	}
 }
 
 impl SceneTarget {

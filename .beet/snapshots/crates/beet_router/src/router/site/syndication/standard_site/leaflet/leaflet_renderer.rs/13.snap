@@ -8,11 +8,11 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/TVPtTf-ThjM",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/TVPtTf-ThjM"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
@@ -31,60 +31,60 @@
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "The ECS and scene architecture make it very malleable",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 44,
+                        "byteEnd": 53
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#bold"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 53,
-                        "byteStart": 44
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "The ECS and scene architecture make it very malleable"
+                  ]
                 }
               },
               {
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "The entrypoint is literally a Bevy App",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 35,
+                        "byteEnd": 38
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#bold"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 38,
-                        "byteStart": 35
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "The entrypoint is literally a Bevy App"
+                  ]
                 }
               },
               {
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "Beet offers features usually associated with frameworks",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 45,
+                        "byteEnd": 55
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#bold"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 55,
-                        "byteStart": 45
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "Beet offers features usually associated with frameworks"
+                  ]
                 }
               }
             ]
@@ -131,21 +131,21 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "In construction, a framework provides the predetermined structure of the building. The building has been designed and partially built with a specific purpose in mind. If apps are avocado slicers, it makes sense that the frameworks used to build them share the same philosophy.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 167,
+                  "byteEnd": 194
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://www.inkandswitch.com/essay/malleable-software/#apps-are-avocado-slicers"
                   }
-                ],
-                "index": {
-                  "byteEnd": 194,
-                  "byteStart": 167
-                }
+                ]
               }
-            ],
-            "plaintext": "In construction, a framework provides the predetermined structure of the building. The building has been designed and partially built with a specific purpose in mind. If apps are avocado slicers, it makes sense that the frameworks used to build them share the same philosophy."
+            ]
           }
         },
         {
@@ -182,20 +182,20 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "The Doom Engine was the first instance of cleanly separating the executable from the application. doom.exe contains capabilities but is entirely driven by a serializable WAD file. As a result doom is still being modified and hacked at even thirty years later.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 98,
+                  "byteEnd": 106
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 106,
-                  "byteStart": 98
-                }
+                ]
               }
-            ],
-            "plaintext": "The Doom Engine was the first instance of cleanly separating the executable from the application. doom.exe contains capabilities but is entirely driven by a serializable WAD file. As a result doom is still being modified and hacked at even thirty years later."
+            ]
           }
         },
         {
@@ -210,40 +210,40 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "A game engine is like a collection of mini engines working together: rendering, UI, physics, networking. Often this broad scope results in game engines having massive binaries and heavy editors. Bevy is an outlier here, simultaneously offering rendering features like Unreal nanite, and running on a no_std microcontroller. This uniquely positions Bevy to be the best pick for an extremely broad range of usages. That said, there's still a lot of work to be done to bring those capabilities up to industry standard expectations across all these domains, and that's where Beet comes in.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 283,
+                  "byteEnd": 286
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 286,
-                  "byteStart": 283
-                }
+                ]
               }
-            ],
-            "plaintext": "A game engine is like a collection of mini engines working together: rendering, UI, physics, networking. Often this broad scope results in game engines having massive binaries and heavy editors. Bevy is an outlier here, simultaneously offering rendering features like Unreal nanite, and running on a no_std microcontroller. This uniquely positions Bevy to be the best pick for an extremely broad range of usages. That said, there's still a lot of work to be done to bring those capabilities up to industry standard expectations across all these domains, and that's where Beet comes in."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "The engine model is a natural fit for tools, not apps, providing generalized architectural decisions not found in frameworks.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 38,
+                  "byteEnd": 53
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 53,
-                  "byteStart": 38
-                }
+                ]
               }
-            ],
-            "plaintext": "The engine model is a natural fit for tools, not apps, providing generalized architectural decisions not found in frameworks."
+            ]
           }
         },
         {
@@ -272,28 +272,28 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "As you can see, the inheritance model that html/xml is built on isn't a perfect fit for ECS, we end up heavily leaning into this spread <Comp1 {(Comp2,Comp3)}/> syntax, but at least it's somewhat familiar.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 136,
+                  "byteEnd": 160
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 160,
-                  "byteStart": 136
-                }
+                ]
               }
-            ],
-            "plaintext": "As you can see, the inheritance model that html/xml is built on isn't a perfect fit for ECS, we end up heavily leaning into this spread <Comp1 {(Comp2,Comp3)}/> syntax, but at least it's somewhat familiar."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "jsx",
-            "plaintext": "<Name(\"Malenia\") {(Health(100.0), HealingPotions(2), Repeat, CallOnReady)}>\n\t<Fallback>\n\t\t<TryHealSelf/>\n\t\t<HighestScore>\n\t\t\t<Name(\"Waterfowl Dance\") {(AttackPlayer{max_damage:15.0,max_recoil:30.0}, RandomScore)}/>\n\t\t\t<Name(\"Scarlet Aeonia\") {(AttackPlayer{max_damage:10000.0,max_recoil:10.0}, Score(0.05))}/>\n\t\t</HighestScore>\n\t</Fallback>\n\t<Name(\"Elden Lord\") {(Health(100.0), AttackTarget)}/>\n</Name>"
+            "plaintext": "<Name(\"Malenia\") {(Health(100.0), HealingPotions(2), Repeat, CallOnReady)}>\n\t<Fallback>\n\t\t<TryHealSelf/>\n\t\t<HighestScore>\n\t\t\t<Name(\"Waterfowl Dance\") {(AttackPlayer{max_damage:15.0,max_recoil:30.0}, RandomScore)}/>\n\t\t\t<Name(\"Scarlet Aeonia\") {(AttackPlayer{max_damage:10000.0,max_recoil:10.0}, Score(0.05))}/>\n\t\t</HighestScore>\n\t</Fallback>\n\t<Name(\"Elden Lord\") {(Health(100.0), AttackTarget)}/>\n</Name>",
+            "language": "jsx"
           }
         }
       ]

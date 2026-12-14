@@ -8,11 +8,11 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/3V4-WM6Pc-4",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/3V4-WM6Pc-4"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
@@ -26,42 +26,42 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "In malleable software we talk about the gentle slope from user to creator, starting in userland and making our way up a (hopefully gentle) slope to some higher level of capability.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 40,
+                  "byteEnd": 73
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://www.inkandswitch.com/essay/malleable-software/#a-gentle-slope-from-user-to-creator"
                   }
-                ],
-                "index": {
-                  "byteEnd": 73,
-                  "byteStart": 40
-                }
+                ]
               }
-            ],
-            "plaintext": "In malleable software we talk about the gentle slope from user to creator, starting in userland and making our way up a (hopefully gentle) slope to some higher level of capability."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "There's a bit of a catch though, often these user friendly tools trade vertical malleability for horizontal. Squarespace makes web dev accessible to users but may make game development even harder than a more generic tool, Excel helps accountants get into coding but is no good for robotics etc. This high level tooling seems to necessitate specialization, resulting in gentle slopes that lead to lonely mountain peaks. To cross domains we need to walk all the way back down the mountain and start climbing an entirely new one, or delicately traverse narrow bridges like react-three-fiber.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 571,
+                  "byteEnd": 588
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://r3f.docs.pmnd.rs/"
                   }
-                ],
-                "index": {
-                  "byteEnd": 588,
-                  "byteStart": 571
-                }
+                ]
               }
-            ],
-            "plaintext": "There's a bit of a catch though, often these user friendly tools trade vertical malleability for horizontal. Squarespace makes web dev accessible to users but may make game development even harder than a more generic tool, Excel helps accountants get into coding but is no good for robotics etc. This high level tooling seems to necessitate specialization, resulting in gentle slopes that lead to lonely mountain peaks. To cross domains we need to walk all the way back down the mountain and start climbing an entirely new one, or delicately traverse narrow bridges like react-three-fiber."
+            ]
           }
         },
         {
@@ -82,40 +82,40 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "A notable exception is the Bevy engine, its modular no_std architecture makes it trivial to compile to web assembly, arduinos and everything in between, a true swiss army knife. While many niche projects can boast the same broad capabilities, Bevy is way ahead of the pack in terms of ergonomics and adoption. The binary is small, the community is large, and the architecture is beautiful.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 52,
+                  "byteEnd": 58
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 58,
-                  "byteStart": 52
-                }
+                ]
               }
-            ],
-            "plaintext": "A notable exception is the Bevy engine, its modular no_std architecture makes it trivial to compile to web assembly, arduinos and everything in between, a true swiss army knife. While many niche projects can boast the same broad capabilities, Bevy is way ahead of the pack in terms of ergonomics and adoption. The binary is small, the community is large, and the architecture is beautiful."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "So that's why I'm building my cross-domain malleable application framework on the Bevy engine, and it's why I can comfortably work on Beet for years assured that it's the right direction. In order to build a true escarpment technology it's the only direction.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 244,
+                  "byteEnd": 248
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 248,
-                  "byteStart": 244
-                }
+                ]
               }
-            ],
-            "plaintext": "So that's why I'm building my cross-domain malleable application framework on the Bevy engine, and it's why I can comfortably work on Beet for years assured that it's the right direction. In order to build a true escarpment technology it's the only direction."
+            ]
           }
         },
         {

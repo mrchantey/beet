@@ -15,38 +15,39 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.orderedList",
+            "startIndex": 1,
             "children": [
               {
                 "$type": "pub.leaflet.blocks.orderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "Developing the storytelling of my work by presenting at DevOps Days Wollongong and Local-First Conf '26.",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 56,
+                        "byteEnd": 78
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#link",
                           "uri": "https://youtu.be/a-Sx0aEhDhc?list=PLKIKuXdn4ZMjKxet6G2oQkdIZqsKXLit7"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 78,
-                        "byteStart": 56
-                      }
+                      ]
                     },
                     {
+                      "index": {
+                        "byteStart": 83,
+                        "byteEnd": 103
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#link",
                           "uri": "https://youtu.be/eRpMQhOR93U?si=6SMyrZWDEOyQFphS"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 103,
-                        "byteStart": 83
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "Developing the storytelling of my work by presenting at DevOps Days Wollongong and Local-First Conf '26."
+                  ]
                 }
               },
               {
@@ -56,8 +57,7 @@
                   "plaintext": "Meeting and hearing from other people who are rethinking software from first principles in adjacent fields like the Decentralized Web."
                 }
               }
-            ],
-            "startIndex": 1
+            ]
           }
         },
         {
@@ -79,107 +79,107 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "In my last blog post, ATProto isn't malleable yet, I argued that sovereign protocols like ATProto are missing a truly malleable application layer.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 22,
+                  "byteEnd": 49
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://beetmania.beet.org/blog/atproto-isnt-malleable-yet"
                   }
-                ],
-                "index": {
-                  "byteEnd": 49,
-                  "byteStart": 22
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 112,
+                  "byteEnd": 127
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 127,
-                  "byteStart": 112
-                }
+                ]
               }
-            ],
-            "plaintext": "In my last blog post, ATProto isn't malleable yet, I argued that sovereign protocols like ATProto are missing a truly malleable application layer."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Over the decades we have seen many genuinely awesome solutions to malleable software but none have been standardized in the same way other technologies have. It seems interoperability is not a priority at the application layer like it is for protocols, but it should be! In my favorite panel discussion of all time Robin Berjon advocates for sync standards, another application layer problem, and similar arguments can be made for malleability.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 257,
+                  "byteEnd": 270
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 270,
-                  "byteStart": 257
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 315,
+                  "byteEnd": 356
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://youtu.be/gjG_cUx_ueU?t=1013"
                   }
-                ],
-                "index": {
-                  "byteEnd": 356,
-                  "byteStart": 315
-                }
+                ]
               }
-            ],
-            "plaintext": "Over the decades we have seen many genuinely awesome solutions to malleable software but none have been standardized in the same way other technologies have. It seems interoperability is not a priority at the application layer like it is for protocols, but it should be! In my favorite panel discussion of all time Robin Berjon advocates for sync standards, another application layer problem, and similar arguments can be made for malleability."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "There is plenty of discussion within the Local-First community about data standards, the malleable software essay itself calls for tools that operate on shared data, not apps that silo it. The call for malleable standards takes this idea further: the tools themselves are data, agnostic to the client used to run them.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 69,
+                  "byteEnd": 83
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 83,
-                  "byteStart": 69
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 89,
+                  "byteEnd": 120
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://www.inkandswitch.com/essay/malleable-software/#tools-not-apps"
                   }
-                ],
-                "index": {
-                  "byteEnd": 120,
-                  "byteStart": 89
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 202,
+                  "byteEnd": 221
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 221,
-                  "byteStart": 202
-                }
+                ]
               }
-            ],
-            "plaintext": "There is plenty of discussion within the Local-First community about data standards, the malleable software essay itself calls for tools that operate on shared data, not apps that silo it. The call for malleable standards takes this idea further: the tools themselves are data, agnostic to the client used to run them."
+            ]
           }
         },
         {
@@ -194,20 +194,20 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Bevy's killer feature is its layers of malleability, each targeting a different role:",
             "facets": [
               {
+                "index": {
+                  "byteStart": 29,
+                  "byteEnd": 51
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 51,
-                  "byteStart": 29
-                }
+                ]
               }
-            ],
-            "plaintext": "Bevy's killer feature is its layers of malleability, each targeting a different role:"
+            ]
           }
         },
         {
@@ -237,32 +237,32 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Application code has unrestricted access to the filesystem, network and computer hardware, making it unsuitable for running untrusted code. Deno solves this at the executable level but that's a coarse instrument, permissions apply to the whole process rather than the individual scripts we may or may not trust. Lua, Rhai and QuickJS enable sandboxed scripting, but these are only as powerful as the parameters and methods an application is capable of exposing. Bevy's Dynamic API allows for fine-grained exposure of application behavior at engine, library and application levels.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 469,
+                  "byteEnd": 480
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://github.com/bevyengine/bevy/blob/main/examples/ecs/dynamic.rs"
                   }
-                ],
-                "index": {
-                  "byteEnd": 480,
-                  "byteStart": 469
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 492,
+                  "byteEnd": 513
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 513,
-                  "byteStart": 492
-                }
+                ]
               }
-            ],
-            "plaintext": "Application code has unrestricted access to the filesystem, network and computer hardware, making it unsuitable for running untrusted code. Deno solves this at the executable level but that's a coarse instrument, permissions apply to the whole process rather than the individual scripts we may or may not trust. Lua, Rhai and QuickJS enable sandboxed scripting, but these are only as powerful as the parameters and methods an application is capable of exposing. Bevy's Dynamic API allows for fine-grained exposure of application behavior at engine, library and application levels."
+            ]
           }
         },
         {
@@ -292,20 +292,20 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Bevy's ECS architecture makes its serialized representation very simple, and basically already interoperable with other ECS engines. This can be seen by comparing three data-driven engines:",
             "facets": [
               {
+                "index": {
+                  "byteStart": 87,
+                  "byteEnd": 108
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 108,
-                  "byteStart": 87
-                }
+                ]
               }
-            ],
-            "plaintext": "Bevy's ECS architecture makes its serialized representation very simple, and basically already interoperable with other ECS engines. This can be seen by comparing three data-driven engines:"
+            ]
           }
         },
         {
@@ -326,70 +326,70 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "The missing piece for true engine interoperability is standardization around components. This is the application layer equivalent of an ATProto lexicon and means representing components via namespaced identities extensible beyond the cargo/crates ecosystem:",
             "facets": [
               {
+                "index": {
+                  "byteStart": 136,
+                  "byteEnd": 151
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://atproto.com/specs/lexicon"
                   }
-                ],
-                "index": {
-                  "byteEnd": 151,
-                  "byteStart": 136
-                }
+                ]
               }
-            ],
-            "plaintext": "The missing piece for true engine interoperability is standardization around components. This is the application layer equivalent of an ATProto lexicon and means representing components via namespaced identities extensible beyond the cargo/crates ecosystem:"
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "jsonc",
-            "plaintext": "{\n  \"0\": {\n    // Closed: cargo/rust module path convention\n    \"bevy_ecs::Name\": \"Billy\",\n    // Open: reverse domain name notation prefix\n    \"org.bevy.bevy_ecs.Name\": \"Billy\"\n  }\n}"
+            "plaintext": "{\n  \"0\": {\n    // Closed: cargo/rust module path convention\n    \"bevy_ecs::Name\": \"Billy\",\n    // Open: reverse domain name notation prefix\n    \"org.bevy.bevy_ecs.Name\": \"Billy\"\n  }\n}",
+            "language": "jsonc"
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "The standard specifies how components are defined but implementation is optional. Applications only implement the component definitions they care about and silently carry the rest, respecting round-trip data retention in a similar spirit to the USD spec. In this way the standard is a method for resolving component schemas and semantics, not the schemas themselves. This reflects how ATProto defines the spec but not the actual lexicons, Bluesky lexicons are no more standardized than any others.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 285,
+                  "byteEnd": 337
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 337,
-                  "byteStart": 285
-                }
+                ]
               }
-            ],
-            "plaintext": "The standard specifies how components are defined but implementation is optional. Applications only implement the component definitions they care about and silently carry the rest, respecting round-trip data retention in a similar spirit to the USD spec. In this way the standard is a method for resolving component schemas and semantics, not the schemas themselves. This reflects how ATProto defines the spec but not the actual lexicons, Bluesky lexicons are no more standardized than any others."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "This is one area I'm excited to explore further over the next year, perhaps by writing a scene adaptor for some other ecosystem like Patchwork. Thank you Cart, Alice and the bevy of people who created this incredible community and technological playground! 🐦",
             "facets": [
               {
+                "index": {
+                  "byteStart": 133,
+                  "byteEnd": 142
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://www.inkandswitch.com/patchwork/notebook/"
                   }
-                ],
-                "index": {
-                  "byteEnd": 142,
-                  "byteStart": 133
-                }
+                ]
               }
-            ],
-            "plaintext": "This is one area I'm excited to explore further over the next year, perhaps by writing a scene adaptor for some other ecosystem like Patchwork. Thank you Cart, Alice and the bevy of people who created this incredible community and technological playground! 🐦"
+            ]
           }
         }
       ]

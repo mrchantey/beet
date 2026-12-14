@@ -8,66 +8,66 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/BhLvfvw1rgw",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/BhLvfvw1rgw"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.blockquote",
+            "plaintext": "Update, December 2026. The verb model this post explores has since been retired. A page's state is a document its elements bind to, and its behavior is event scripts, ie bx:onclick=\"target.with_field('count', count => count + 1)\", run sandboxed in QuickJS on every surface, so a page is no longer limited to the verbs a client library ships. See scenes and scripts for how it works today.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 22
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 22,
-                  "byteStart": 0
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 170,
+                  "byteEnd": 229
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 229,
-                  "byteStart": 170
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 346,
+                  "byteEnd": 352
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://beetmania.beet.org/docs/scenes"
                   }
-                ],
-                "index": {
-                  "byteEnd": 352,
-                  "byteStart": 346
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 357,
+                  "byteEnd": 364
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://beetmania.beet.org/docs/scripts"
                   }
-                ],
-                "index": {
-                  "byteEnd": 364,
-                  "byteStart": 357
-                }
+                ]
               }
-            ],
-            "plaintext": "Update, December 2026. The verb model this post explores has since been retired. A page's state is a document its elements bind to, and its behavior is event scripts, ie bx:onclick=\"target.with_field('count', count => count + 1)\", run sandboxed in QuickJS on every surface, so a page is no longer limited to the verbs a client library ships. See scenes and scripts for how it works today."
+            ]
           }
         },
         {
@@ -95,6 +95,7 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.orderedList",
+            "startIndex": 1,
             "children": [
               {
                 "$type": "pub.leaflet.blocks.orderedList#listItem",
@@ -110,50 +111,49 @@
                   "plaintext": "Wasm binary sizes are quite large, big enough to present a noticeable hydration lag."
                 }
               }
-            ],
-            "startIndex": 1
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "The creators of dioxus and leptos are working hard to overcome these issues with projects like subsecond and wasm bundle splitting but I feel like we're fixing symptoms of a deeper underlying issue, so for the past month I've taken a step back and started researching alternative approaches from first principles.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 16,
+                  "byteEnd": 22
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 22,
-                  "byteStart": 16
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 27,
+                  "byteEnd": 33
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 33,
-                  "byteStart": 27
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 95,
+                  "byteEnd": 104
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 104,
-                  "byteStart": 95
-                }
+                ]
               }
-            ],
-            "plaintext": "The creators of dioxus and leptos are working hard to overcome these issues with projects like subsecond and wasm bundle splitting but I feel like we're fixing symptoms of a deeper underlying issue, so for the past month I've taken a step back and started researching alternative approaches from first principles."
+            ]
           }
         },
         {
@@ -175,51 +175,51 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "// app.rs\nfn Counter() -> impl Template {\n  const (count, set_count) = signal(0);\n  rsx!{\n    <button onclick={|| set_count(count() + 1)}>\n      Clicked {count} Times\n    </button>\n  }\n}"
+            "plaintext": "// app.rs\nfn Counter() -> impl Template {\n  const (count, set_count) = signal(0);\n  rsx!{\n    <button onclick={|| set_count(count() + 1)}>\n      Clicked {count} Times\n    </button>\n  }\n}",
+            "language": "rust"
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Imperative state binding in general is error-prone, all the best engineering practices in the world couldn't save Cloudflare from DDoSing itself two months ago due to a classic useEffect bug we can all relate to, I clearly remember my boss helping me debug a pesky spinner useEffect I wrote that was causing a 60fps full page rerender.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 125,
+                  "byteEnd": 144
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://blog.cloudflare.com/deep-dive-into-cloudflares-sept-12-dashboard-and-api-outage/"
                   }
-                ],
-                "index": {
-                  "byteEnd": 144,
-                  "byteStart": 125
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 177,
+                  "byteEnd": 186
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 186,
-                  "byteStart": 177
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 273,
+                  "byteEnd": 282
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 282,
-                  "byteStart": 273
-                }
+                ]
               }
-            ],
-            "plaintext": "Imperative state binding in general is error-prone, all the best engineering practices in the world couldn't save Cloudflare from DDoSing itself two months ago due to a classic useEffect bug we can all relate to, I clearly remember my boss helping me debug a pesky spinner useEffect I wrote that was causing a 60fps full page rerender."
+            ]
           }
         },
         {
@@ -240,28 +240,28 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "// index.html\n<button hx-post=\"/clicked\" hx-swap=\"innerHTML\">Clicked 0 Times</button>\n// server.rs\nRouter::new().route(\"/clicked\", |mut state: State<u32>| {\n  state += 1;\n  format!(\"Clicked {state} Times\")\n});"
+            "plaintext": "// index.html\n<button hx-post=\"/clicked\" hx-swap=\"innerHTML\">Clicked 0 Times</button>\n// server.rs\nRouter::new().route(\"/clicked\", |mut state: State<u32>| {\n  state += 1;\n  format!(\"Clicked {state} Times\")\n});",
+            "language": "rust"
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Now we have a gloriously thin client and the surface-area for bugs has largely been constrained to the server, but it does come at a cost. We've broken colocation as our counter is now spread across two files, and we've introduced a 200ms server trip for every interaction.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 251,
+                  "byteEnd": 272
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 272,
-                  "byteStart": 251
-                }
+                ]
               }
-            ],
-            "plaintext": "Now we have a gloriously thin client and the surface-area for bugs has largely been constrained to the server, but it does come at a cost. We've broken colocation as our counter is now spread across two files, and we've introduced a 200ms server trip for every interaction."
+            ]
           }
         },
         {
@@ -290,8 +290,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "jsx",
-            "plaintext": "// client.jsx\nfunction App() {\n  const [count] = useQuery(zero.query.counter.get());\n\n  const increment = () => {\n    zero.mutate.counter.update(count + 1);\n  };\n\n  return <button onClick={increment}>Clicked {count} Times</button>\n}"
+            "plaintext": "// client.jsx\nfunction App() {\n  const [count] = useQuery(zero.query.counter.get());\n\n  const increment = () => {\n    zero.mutate.counter.update(count + 1);\n  };\n\n  return <button onClick={increment}>Clicked {count} Times</button>\n}",
+            "language": "jsx"
           }
         },
         {
@@ -313,216 +313,216 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "What if we combined these patterns, could we get the best of both worlds? This has been my focus of research in the last few weeks, the idea is for the framework to generate a declarative manifest of all state and templates, and for a pre-compiled client library to use the manifest for all state and rendering operations:",
             "facets": [
               {
+                "index": {
+                  "byteStart": 235,
+                  "byteEnd": 247
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 247,
-                  "byteStart": 235
-                }
+                ]
               }
-            ],
-            "plaintext": "What if we combined these patterns, could we get the best of both worlds? This has been my focus of research in the last few weeks, the idea is for the framework to generate a declarative manifest of all state and templates, and for a pre-compiled client library to use the manifest for all state and rendering operations:"
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "rust",
-            "plaintext": "// client.rs\nfn Counter()-> impl Template {\n  let count = State::new(\"count\", 0);\n  rsx!{\n \t  <button bx:click={count.increment}>Clicked {count} Times</button>\n  }\n}"
+            "plaintext": "// client.rs\nfn Counter()-> impl Template {\n  let count = State::new(\"count\", 0);\n  rsx!{\n \t  <button bx:click={count.increment}>Clicked {count} Times</button>\n  }\n}",
+            "language": "rust"
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "At a glance this looks almost identical to your garden variety solidjs component, but now let's see the html this compiles to:",
             "facets": [
               {
+                "index": {
+                  "byteStart": 63,
+                  "byteEnd": 70
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 70,
-                  "byteStart": 63
-                }
+                ]
               }
-            ],
-            "plaintext": "At a glance this looks almost identical to your garden variety solidjs component, but now let's see the html this compiles to:"
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "html",
-            "plaintext": "// index.html\n<button id=\"counter\" type=\"button\" data-state-id=\"0\">Clicked 0 Times</button>\n<script data-state-manifest type=\"application/json\">\n{\n\"directives\": [\n  {\n    \"kind\": \"handle_event\",\n    \"el_state_id\": 0,\n    \"field_path\": \"count\",\n    \"event\": \"click\",\n    \"action\": \"increment\",\n  },\n  {\n    \"kind\": \"render_text_content\",\n    \"el_state_id\": 0,\n    \"field_path\": \"count\",\n    \"template\": \"Clicked %VALUE% Times\",\n  }\n]\n}\n</script>"
+            "plaintext": "// index.html\n<button id=\"counter\" type=\"button\" data-state-id=\"0\">Clicked 0 Times</button>\n<script data-state-manifest type=\"application/json\">\n{\n\"directives\": [\n  {\n    \"kind\": \"handle_event\",\n    \"el_state_id\": 0,\n    \"field_path\": \"count\",\n    \"event\": \"click\",\n    \"action\": \"increment\",\n  },\n  {\n    \"kind\": \"render_text_content\",\n    \"el_state_id\": 0,\n    \"field_path\": \"count\",\n    \"template\": \"Clicked %VALUE% Times\",\n  }\n]\n}\n</script>",
+            "language": "html"
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Importantly notice what is missing from the output: No js, no wasm, just some json directives to be fed to a (theoretically) battle-hardened client library, resulting in a kind of local-first HTMX.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 27,
+                  "byteEnd": 34
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 34,
-                  "byteStart": 27
-                }
+                ]
               }
-            ],
-            "plaintext": "Importantly notice what is missing from the output: No js, no wasm, just some json directives to be fed to a (theoretically) battle-hardened client library, resulting in a kind of local-first HTMX."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Automerge is an excellent sync-engine (with a very stylish new website), and some initial prototypes with its solidjs layer have shown promise. The next iteration will likely be written in rust/bevy like the rest of beet is, automerge is already a rust wasm binary so we'd just be adding the dom binding layer on top of that. The key difference between this approach and client islands is that this wasm binary is pre-compiled, the user will rarely need to refetch it, even if the site content or behavior changes.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 9
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://automerge.org/"
                   }
-                ],
-                "index": {
-                  "byteEnd": 9,
-                  "byteStart": 0
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 82,
+                  "byteEnd": 100
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://github.com/mrchantey/beet/blob/beet_state/packages/beet_state/src/demos/RenderListDemo.ts"
                   }
-                ],
-                "index": {
-                  "byteEnd": 100,
-                  "byteStart": 82
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 110,
+                  "byteEnd": 117
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 117,
-                  "byteStart": 110
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 494,
+                  "byteEnd": 505
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 505,
-                  "byteStart": 494
-                }
+                ]
               }
-            ],
-            "plaintext": "Automerge is an excellent sync-engine (with a very stylish new website), and some initial prototypes with its solidjs layer have shown promise. The next iteration will likely be written in rust/bevy like the rest of beet is, automerge is already a rust wasm binary so we'd just be adding the dom binding layer on top of that. The key difference between this approach and client islands is that this wasm binary is pre-compiled, the user will rarely need to refetch it, even if the site content or behavior changes."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Of course there are limitations to this approach. State mutations are constrained to specific verbs like increment, push_form_data, set_from_target_value in a similar way to the HTMX rendering verbs of innerHTML, outerHTML, etc. Here we're counting on the HTMX insight: 80% of reactive operations are CRUD-like and do not require custom client code. We can use Astro-style JS sprinkling for special cases and we still have client islands in the back pocket for inherently heavy applications like 3D rendering or robotics dashboards.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 105,
+                  "byteEnd": 114
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 114,
-                  "byteStart": 105
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 116,
+                  "byteEnd": 130
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 130,
-                  "byteStart": 116
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 132,
+                  "byteEnd": 153
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 153,
-                  "byteStart": 132
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 202,
+                  "byteEnd": 211
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 211,
-                  "byteStart": 202
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 213,
+                  "byteEnd": 222
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 222,
-                  "byteStart": 213
-                }
+                ]
               }
-            ],
-            "plaintext": "Of course there are limitations to this approach. State mutations are constrained to specific verbs like increment, push_form_data, set_from_target_value in a similar way to the HTMX rendering verbs of innerHTML, outerHTML, etc. Here we're counting on the HTMX insight: 80% of reactive operations are CRUD-like and do not require custom client code. We can use Astro-style JS sprinkling for special cases and we still have client islands in the back pocket for inherently heavy applications like 3D rendering or robotics dashboards."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "There are still a lot of questions around both performance and developer experience that can only be answered by hacking away at something like this but I think it looks promising. If you'd like to nerd out on this and other metaframework stuff please come and say hi in the Beet Roomy space.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 275,
+                  "byteEnd": 291
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://roomy.space/did:plc:ldv7dtcgryzerqtffzmleeqm"
                   }
-                ],
-                "index": {
-                  "byteEnd": 291,
-                  "byteStart": 275
-                }
+                ]
               }
-            ],
-            "plaintext": "There are still a lot of questions around both performance and developer experience that can only be answered by hacking away at something like this but I think it looks promising. If you'd like to nerd out on this and other metaframework stuff please come and say hi in the Beet Roomy space."
+            ]
           }
         },
         {
@@ -537,53 +537,53 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Aside from this exploration the stack bevyfication continues. Axum has now been entirely replaced by our own hyper layer using beet_flow for the router control flow, and inserting the Request and Response as entities. The page you're viewing now is compiled, routed and rendered with ecs technology. Still a super experimental space but a fully ECS router allows for some really fun and interesting patterns, for example the outer content for this blog post is inserted by a render-aware middleware layer, an alternative to Astro's collection-template binding pattern.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 109,
+                  "byteEnd": 114
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 114,
-                  "byteStart": 109
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 127,
+                  "byteEnd": 136
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 136,
-                  "byteStart": 127
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 184,
+                  "byteEnd": 191
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 191,
-                  "byteStart": 184
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 196,
+                  "byteEnd": 204
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 204,
-                  "byteStart": 196
-                }
+                ]
               }
-            ],
-            "plaintext": "Aside from this exploration the stack bevyfication continues. Axum has now been entirely replaced by our own hyper layer using beet_flow for the router control flow, and inserting the Request and Response as entities. The page you're viewing now is compiled, routed and rendered with ecs technology. Still a super experimental space but a fully ECS router allows for some really fun and interesting patterns, for example the outer content for this blog post is inserted by a render-aware middleware layer, an alternative to Astro's collection-template binding pattern."
+            ]
           }
         }
       ]

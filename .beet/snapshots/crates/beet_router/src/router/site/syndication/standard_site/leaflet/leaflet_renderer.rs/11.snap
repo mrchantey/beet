@@ -8,31 +8,31 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/iDhZLY5WvlM",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/iDhZLY5WvlM"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.blockquote",
+            "plaintext": "Computers aren’t the thing. They’re the thing that gets us to the thing.\n\nJoe MacMillan — Halt and Catch Fire",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 76
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 76,
-                  "byteStart": 0
-                }
+                ]
               }
-            ],
-            "plaintext": "Computers aren’t the thing. They’re the thing that gets us to the thing.\n\nJoe MacMillan — Halt and Catch Fire"
+            ]
           }
         },
         {
@@ -97,21 +97,21 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "As a concrete example let's look at the content side of my dopamine stacking habit: engagement based recommendation algorithms. My knee-jerk reaction to this problem is to take control of the algorithm by replacing YouTube with some local-first, source-agnostic feed aggregator. It certainly seems like a step in the right direction, but could also be treating the symptom, not the cause. Perhaps the deeper issue is some other system or lack thereof in my life, unrelated to the interface itself.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 246,
+                  "byteEnd": 277
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://youtu.be/l9CPmPk2R-M?t=935"
                   }
-                ],
-                "index": {
-                  "byteEnd": 277,
-                  "byteStart": 246
-                }
+                ]
               }
-            ],
-            "plaintext": "As a concrete example let's look at the content side of my dopamine stacking habit: engagement based recommendation algorithms. My knee-jerk reaction to this problem is to take control of the algorithm by replacing YouTube with some local-first, source-agnostic feed aggregator. It certainly seems like a step in the right direction, but could also be treating the symptom, not the cause. Perhaps the deeper issue is some other system or lack thereof in my life, unrelated to the interface itself."
+            ]
           }
         },
         {
@@ -133,29 +133,29 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.orderedList",
+            "startIndex": 1,
             "children": [
               {
                 "$type": "pub.leaflet.blocks.orderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "Self-understanding",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 0,
+                        "byteEnd": 18
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#bold"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 18,
-                        "byteStart": 0
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "Self-understanding"
+                  ]
                 }
               }
-            ],
-            "startIndex": 1
+            ]
           }
         },
         {
@@ -176,29 +176,29 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.orderedList",
+            "startIndex": 2,
             "children": [
               {
                 "$type": "pub.leaflet.blocks.orderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "The Scientific Method",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 0,
+                        "byteEnd": 21
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#bold"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 21,
-                        "byteStart": 0
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "The Scientific Method"
+                  ]
                 }
               }
-            ],
-            "startIndex": 2
+            ]
           }
         },
         {
@@ -212,29 +212,29 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.orderedList",
+            "startIndex": 3,
             "children": [
               {
                 "$type": "pub.leaflet.blocks.orderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "Supportive Environment",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 0,
+                        "byteEnd": 22
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#bold"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 22,
-                        "byteStart": 0
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "Supportive Environment"
+                  ]
                 }
               }
-            ],
-            "startIndex": 3
+            ]
           }
         },
         {
@@ -285,8 +285,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "json",
-            "plaintext": "// typed_value.json\n{\n\t\"value\": 42,\n\t\"schema\": {\n\t\t\"type\": \"number\",\n\t}\n}"
+            "plaintext": "// typed_value.json\n{\n\t\"value\": 42,\n\t\"schema\": {\n\t\t\"type\": \"number\",\n\t}\n}",
+            "language": "json"
           }
         },
         {
@@ -300,25 +300,26 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.orderedList",
+            "startIndex": 1,
             "children": [
               {
                 "$type": "pub.leaflet.blocks.orderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "It's big: now every value needs an associated schema, creating duplication. We could use the json schema external $ref features but that means sourcing the reference file every time we want to validate.",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 114,
+                        "byteEnd": 118
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#code"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 118,
-                        "byteStart": 114
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "It's big: now every value needs an associated schema, creating duplication. We could use the json schema external $ref features but that means sourcing the reference file every time we want to validate."
+                  ]
                 }
               },
               {
@@ -335,8 +336,7 @@
                   "plaintext": "Value referencing: There's no built-in way to point one value to another."
                 }
               }
-            ],
-            "startIndex": 1
+            ]
           }
         },
         {
@@ -358,50 +358,50 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "json",
-            "plaintext": "{\n\t// 1. declare the tone\n\t\"io.crates/beet_node/style/material/tones/Primary20\": {\n\t\t\"schema\": \"io.crates/bevy_color/color/Color\",\n\t\t\"value\": {\n\t\t\t\"red\": 0.0,\n\t\t\t\"green\": 0.2,\n\t\t\t\"blue\": 0.0\n\t\t},\n\t},\n\t// 2. rules modify the token, ie point OnPrimary to the light tone\n\t\"io.crates/beet_node/style/material/themes/DarkScheme\": {\n\t\t\"schema\": \"io.crates/beet_node/style/rule/Rule\",\n\t\t\"predicate\": {\n\t\t\t\"Class\": \"dark-scheme\"\n\t\t},\n\t\t\"tokens\": {\n\t\t\t\"io.crates/beet_node/style/material/colors/OnPrimary\": {\n\t\t\t\t\"key\": \"io.crates/beet_node/style/material/tones/Primary20\",\n\t\t\t\t\"schema\": \"io.crates/bevy_color/color/Color\"\n\t\t\t}\n\t\t}\n\t},\n\t// 3. components point to whatever the current OnPrimary value is\n\t\"io.crates/beet_node/style/material/rules/ButtonFilled\": {\n\t\t\"schema\": \"io.crates/beet_node/style/rule/Rule\"\n\t\t\"predicate\": {\n\t\t\t\"Class\": \"btn-filled\"\n\t\t},\n\t\t\"tokens\": {\n\t\t\t\"io.crates/beet_node/style/common_props/ForegroundColor\": {\n\t\t\t\t\"key\": \"io.crates/beet_node/style/material/colors/OnPrimary\",\n\t\t\t\t\"schema\": \"io.crates/bevy_color/color/Color\"\n\t\t\t},\n\t\t}\n\t}\n}"
+            "plaintext": "{\n\t// 1. declare the tone\n\t\"io.crates/beet_node/style/material/tones/Primary20\": {\n\t\t\"schema\": \"io.crates/bevy_color/color/Color\",\n\t\t\"value\": {\n\t\t\t\"red\": 0.0,\n\t\t\t\"green\": 0.2,\n\t\t\t\"blue\": 0.0\n\t\t},\n\t},\n\t// 2. rules modify the token, ie point OnPrimary to the light tone\n\t\"io.crates/beet_node/style/material/themes/DarkScheme\": {\n\t\t\"schema\": \"io.crates/beet_node/style/rule/Rule\",\n\t\t\"predicate\": {\n\t\t\t\"Class\": \"dark-scheme\"\n\t\t},\n\t\t\"tokens\": {\n\t\t\t\"io.crates/beet_node/style/material/colors/OnPrimary\": {\n\t\t\t\t\"key\": \"io.crates/beet_node/style/material/tones/Primary20\",\n\t\t\t\t\"schema\": \"io.crates/bevy_color/color/Color\"\n\t\t\t}\n\t\t}\n\t},\n\t// 3. components point to whatever the current OnPrimary value is\n\t\"io.crates/beet_node/style/material/rules/ButtonFilled\": {\n\t\t\"schema\": \"io.crates/beet_node/style/rule/Rule\"\n\t\t\"predicate\": {\n\t\t\t\"Class\": \"btn-filled\"\n\t\t},\n\t\t\"tokens\": {\n\t\t\t\"io.crates/beet_node/style/common_props/ForegroundColor\": {\n\t\t\t\t\"key\": \"io.crates/beet_node/style/material/colors/OnPrimary\",\n\t\t\t\t\"schema\": \"io.crates/bevy_color/color/Color\"\n\t\t\t},\n\t\t}\n\t}\n}",
+            "language": "json"
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Token keys can be universally unique, using urls or reverse domain name notation, and possibly even versioned for integration with document migration projects like Cambria.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 164,
+                  "byteEnd": 171
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://www.inkandswitch.com/cambria/"
                   }
-                ],
-                "index": {
-                  "byteEnd": 171,
-                  "byteStart": 164
-                }
+                ]
               }
-            ],
-            "plaintext": "Token keys can be universally unique, using urls or reverse domain name notation, and possibly even versioned for integration with document migration projects like Cambria."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "I'm currently exploring using this same pattern for state, a typed version of my declarative state proposal from post 5.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 113,
+                  "byteEnd": 119
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://beet.org/blog/declarative-state"
                   }
-                ],
-                "index": {
-                  "byteEnd": 119,
-                  "byteStart": 113
-                }
+                ]
               }
-            ],
-            "plaintext": "I'm currently exploring using this same pattern for state, a typed version of my declarative state proposal from post 5."
+            ]
           }
         }
       ]

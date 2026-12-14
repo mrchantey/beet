@@ -22,6 +22,18 @@ impl CancelToken {
 	/// A token that is never cancelled.
 	pub fn never() -> Self { Self(None) }
 
+	/// Whether a caller can cancel the call, false for
+	/// [`never`](Self::never).
+	pub fn can_cancel(&self) -> bool { self.0.is_some() }
+
+	/// Whether both tokens are one call's.
+	pub fn same_call(&self, other: &Self) -> bool {
+		match (&self.0, &other.0) {
+			(Some(state), Some(other)) => Arc::ptr_eq(state, other),
+			_ => false,
+		}
+	}
+
 	/// Whether the call has been cancelled.
 	pub fn is_cancelled(&self) -> bool {
 		self.0

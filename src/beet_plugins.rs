@@ -296,7 +296,7 @@ fn asset_plugin() -> AssetPlugin {
 fn winit_default_plugins() -> PluginGroupBuilder {
 	use bevy::window::ExitCondition;
 	use bevy::window::WindowPlugin;
-	let plugins = DefaultPlugins.set(asset_plugin());
+	let plugins = bevy::DefaultPlugins.set(asset_plugin());
 	#[cfg(all(feature = "net", not(target_arch = "wasm32")))]
 	let plugins = plugins.add_before::<AssetPlugin>(
 		crate::package_assets::PackageAssets::default(),

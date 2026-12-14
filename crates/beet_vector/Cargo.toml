@@ -15,7 +15,7 @@ harness = false
 
 [features]
 default = ["std"]
-std = ["beet_core/std", "beet_ui?/std"]
+std = ["beet_core/std", "beet_ui?/std", "beet_action?/std"]
 # A timeline stored and sampled, the bridge from a stored value to a reflected
 # type being serde's.
 serde = ["dep:serde", "beet_core/serde", "indexmap/serde"]
@@ -25,6 +25,9 @@ ui = ["dep:beet_ui", "beet_ui/style"]
 # A timeline written into the scenes running, each address resolved through
 # `beet_scene`'s activations.
 scene = ["std", "serde", "dep:beet_scene", "beet_scene/std"]
+# Tweens, the live player and the baker: actions changing values over time,
+# played on their clock or baked into a timeline keyed by its document.
+action = ["scene", "dep:beet_action"]
 # Timeline frames and their sheets, a picture at an instant of its timeline
 # drawn to pixels by `beet_ui`'s raster, and the `image/png` renderer.
 raster = ["std", "ui", "scene", "dep:beet_net", "beet_ui/raster"]
@@ -33,6 +36,8 @@ raster = ["std", "ui", "scene", "dep:beet_net", "beet_ui/raster"]
 # `bevy_curve` brings the fractions and eases a segment samples, and the
 # curves an ease is fitted from (`Curve`, `EaseFunction`, `Interval`).
 beet_core = { workspace = true, features = ["bevy_color", "bevy_curve"] }
+# the clock tweens keep, and the actions they compose with
+beet_action = { workspace = true, optional = true }
 # the request a png render answers and its refusal
 beet_net = { workspace = true, optional = true }
 beet_scene = { workspace = true, optional = true }

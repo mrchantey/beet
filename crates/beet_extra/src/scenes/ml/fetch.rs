@@ -8,6 +8,7 @@
 use crate::beet::prelude::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::prelude::*;
 
 /// World-space offset of each item from the origin, shared by [`FetchItems`] and
 /// the camera so the four collectibles frame the fox at the center.
@@ -229,6 +230,7 @@ mod test {
 	use super::FetchFox;
 	use crate::beet::prelude::*;
 	use beet_core::prelude::*;
+	use bevy::prelude::*;
 	use bevy::world_serialization::WorldSerializationPlugin;
 
 	/// The fox idles through [`RunOnReady`], the one load verb that writes no

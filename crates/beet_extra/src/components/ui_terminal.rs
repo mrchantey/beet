@@ -1,6 +1,14 @@
 use crate::components::DebugActionPlugin;
 use crate::components::OnLogMessage;
 use beet_core::prelude::*;
+#[cfg(feature = "ml")]
+use beet_ml::prelude::UserMessage;
+#[cfg(feature = "ml")]
+use bevy::input::ButtonState;
+#[cfg(feature = "ml")]
+use bevy::input::keyboard::Key;
+#[cfg(feature = "ml")]
+use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use bevy::window::WindowResized;

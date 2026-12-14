@@ -8,11 +8,11 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.iframe",
+            "url": "https://www.youtube.com/embed/8nokKDoz2_4",
             "aspectRatio": {
-              "height": 9,
-              "width": 16
-            },
-            "url": "https://www.youtube.com/embed/8nokKDoz2_4"
+              "width": 16,
+              "height": 9
+            }
           }
         },
         {
@@ -26,31 +26,31 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.blockquote",
+            "plaintext": "Chill out, what ya yellin' for?\n\nLay back, it's all been done before\n\n— Avril Lavigne, Complicated",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 31
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 31,
-                  "byteStart": 0
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 33,
+                  "byteEnd": 68
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#italic"
                   }
-                ],
-                "index": {
-                  "byteEnd": 68,
-                  "byteStart": 33
-                }
+                ]
               }
-            ],
-            "plaintext": "Chill out, what ya yellin' for?\n\nLay back, it's all been done before\n\n— Avril Lavigne, Complicated"
+            ]
           }
         },
         {
@@ -79,8 +79,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "c",
-            "plaintext": "int main(int argc, char *argv[]) {\n\tprintf(\"Hello %s\", argv[1]);\n\treturn 0;\n}"
+            "plaintext": "int main(int argc, char *argv[]) {\n\tprintf(\"Hello %s\", argv[1]);\n\treturn 0;\n}",
+            "language": "c"
           }
         },
         {
@@ -94,8 +94,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "sh",
-            "plaintext": "10 INPUT \"ENTER YOUR NAME\"; N$\n20 PRINT \"Hello \"; N$\n30 GOTO 10"
+            "plaintext": "10 INPUT \"ENTER YOUR NAME\"; N$\n20 PRINT \"Hello \"; N$\n30 GOTO 10",
+            "language": "sh"
           }
         },
         {
@@ -109,8 +109,8 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "sh",
-            "plaintext": "#!/usr/bin/perl\nuse CGI;\n\nmy $q = CGI->new;\nmy $name = $q->param('name');\n\nprint $q->header;\nprint \"<html><body><h1>Hello $name</h1></body></html>\";"
+            "plaintext": "#!/usr/bin/perl\nuse CGI;\n\nmy $q = CGI->new;\nmy $name = $q->param('name');\n\nprint $q->header;\nprint \"<html><body><h1>Hello $name</h1></body></html>\";",
+            "language": "sh"
           }
         },
         {
@@ -124,48 +124,48 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.code",
-            "language": "sh",
-            "plaintext": "Private Sub btnSayHello_Click()\n  lblOutput.Caption = \"Hello \" & txtName.Text\nEnd Sub"
+            "plaintext": "Private Sub btnSayHello_Click()\n  lblOutput.Caption = \"Hello \" & txtName.Text\nEnd Sub",
+            "language": "sh"
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "As each of these interfaces has been introduced the input-process-output paradigm has remained the same, and will continue to do so with newer interfaces like voice assistants, XR and humanoid robots.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 52,
+                  "byteEnd": 72
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 72,
-                  "byteStart": 52
-                }
+                ]
               }
-            ],
-            "plaintext": "As each of these interfaces has been introduced the input-process-output paradigm has remained the same, and will continue to do so with newer interfaces like voice assistants, XR and humanoid robots."
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "So if that's true the question is what ya yellin' for?, why do these changes cause so much disruption? To software the difference between a CLI, Server or GUI is simply a matter of I/O, or at least it should be. Instead we usually find ourselves in a tech stack that does not translate well to the new interface: C is too verbose for UI, BASIC is too heavy for browsers, javascript is too slow for XR, etc, so we start again from scratch.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 34,
+                  "byteEnd": 54
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 54,
-                  "byteStart": 34
-                }
+                ]
               }
-            ],
-            "plaintext": "So if that's true the question is what ya yellin' for?, why do these changes cause so much disruption? To software the difference between a CLI, Server or GUI is simply a matter of I/O, or at least it should be. Instead we usually find ourselves in a tech stack that does not translate well to the new interface: C is too verbose for UI, BASIC is too heavy for browsers, javascript is too slow for XR, etc, so we start again from scratch."
+            ]
           }
         },
         {
@@ -201,20 +201,20 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Parts",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 5
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 5,
-                  "byteStart": 0
-                }
+                ]
               }
-            ],
-            "plaintext": "Parts"
+            ]
           }
         },
         {
@@ -224,6 +224,23 @@
             "children": [
               {
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
+                "content": {
+                  "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "headers: HashMap<String, Vec<String>>",
+                  "facets": [
+                    {
+                      "index": {
+                        "byteStart": 9,
+                        "byteEnd": 37
+                      },
+                      "features": [
+                        {
+                          "$type": "pub.leaflet.richtext.facet#code"
+                        }
+                      ]
+                    }
+                  ]
+                },
                 "children": [
                   {
                     "$type": "pub.leaflet.blocks.unorderedList#listItem",
@@ -232,27 +249,27 @@
                       "plaintext": "ie http headers, tool caching instructions"
                     }
                   }
-                ],
+                ]
+              },
+              {
+                "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "body: Vec<u8>",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 6,
+                        "byteEnd": 13
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#code"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 37,
-                        "byteStart": 9
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "headers: HashMap<String, Vec<String>>"
-                }
-              },
-              {
-                "$type": "pub.leaflet.blocks.unorderedList#listItem",
+                  ]
+                },
                 "children": [
                   {
                     "$type": "pub.leaflet.blocks.unorderedList#listItem",
@@ -261,24 +278,7 @@
                       "plaintext": "ie http body, tool call payload"
                     }
                   }
-                ],
-                "content": {
-                  "$type": "pub.leaflet.blocks.text",
-                  "facets": [
-                    {
-                      "features": [
-                        {
-                          "$type": "pub.leaflet.richtext.facet#code"
-                        }
-                      ],
-                      "index": {
-                        "byteEnd": 13,
-                        "byteStart": 6
-                      }
-                    }
-                  ],
-                  "plaintext": "body: Vec<u8>"
-                }
+                ]
               }
             ]
           }
@@ -287,20 +287,20 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Request",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 7
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 7,
-                  "byteStart": 0
-                }
+                ]
               }
-            ],
-            "plaintext": "Request"
+            ]
           }
         },
         {
@@ -310,6 +310,23 @@
             "children": [
               {
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
+                "content": {
+                  "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "path: Vec<String>",
+                  "facets": [
+                    {
+                      "index": {
+                        "byteStart": 6,
+                        "byteEnd": 17
+                      },
+                      "features": [
+                        {
+                          "$type": "pub.leaflet.richtext.facet#code"
+                        }
+                      ]
+                    }
+                  ]
+                },
                 "children": [
                   {
                     "$type": "pub.leaflet.blocks.unorderedList#listItem",
@@ -318,27 +335,27 @@
                       "plaintext": "ie http url, cli positional arguments, tool name"
                     }
                   }
-                ],
+                ]
+              },
+              {
+                "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "params: HashMap<String, Vec<String>>",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 8,
+                        "byteEnd": 36
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#code"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 17,
-                        "byteStart": 6
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "path: Vec<String>"
-                }
-              },
-              {
-                "$type": "pub.leaflet.blocks.unorderedList#listItem",
+                  ]
+                },
                 "children": [
                   {
                     "$type": "pub.leaflet.blocks.unorderedList#listItem",
@@ -347,43 +364,26 @@
                       "plaintext": "ie http query params, cli flags"
                     }
                   }
-                ],
-                "content": {
-                  "$type": "pub.leaflet.blocks.text",
-                  "facets": [
-                    {
-                      "features": [
-                        {
-                          "$type": "pub.leaflet.richtext.facet#code"
-                        }
-                      ],
-                      "index": {
-                        "byteEnd": 36,
-                        "byteStart": 8
-                      }
-                    }
-                  ],
-                  "plaintext": "params: HashMap<String, Vec<String>>"
-                }
+                ]
               },
               {
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "parts: Parts",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 7,
+                        "byteEnd": 12
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#code"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 12,
-                        "byteStart": 7
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "parts: Parts"
+                  ]
                 }
               }
             ]
@@ -393,20 +393,20 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "Response",
             "facets": [
               {
+                "index": {
+                  "byteStart": 0,
+                  "byteEnd": 8
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#bold"
                   }
-                ],
-                "index": {
-                  "byteEnd": 8,
-                  "byteStart": 0
-                }
+                ]
               }
-            ],
-            "plaintext": "Response"
+            ]
           }
         },
         {
@@ -416,6 +416,23 @@
             "children": [
               {
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
+                "content": {
+                  "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "status_code: u32",
+                  "facets": [
+                    {
+                      "index": {
+                        "byteStart": 13,
+                        "byteEnd": 16
+                      },
+                      "features": [
+                        {
+                          "$type": "pub.leaflet.richtext.facet#code"
+                        }
+                      ]
+                    }
+                  ]
+                },
                 "children": [
                   {
                     "$type": "pub.leaflet.blocks.unorderedList#listItem",
@@ -424,43 +441,26 @@
                       "plaintext": "ie http status, cli exit code, tool error"
                     }
                   }
-                ],
-                "content": {
-                  "$type": "pub.leaflet.blocks.text",
-                  "facets": [
-                    {
-                      "features": [
-                        {
-                          "$type": "pub.leaflet.richtext.facet#code"
-                        }
-                      ],
-                      "index": {
-                        "byteEnd": 16,
-                        "byteStart": 13
-                      }
-                    }
-                  ],
-                  "plaintext": "status_code: u32"
-                }
+                ]
               },
               {
                 "$type": "pub.leaflet.blocks.unorderedList#listItem",
                 "content": {
                   "$type": "pub.leaflet.blocks.text",
+                  "plaintext": "parts: Parts",
                   "facets": [
                     {
+                      "index": {
+                        "byteStart": 7,
+                        "byteEnd": 12
+                      },
                       "features": [
                         {
                           "$type": "pub.leaflet.richtext.facet#code"
                         }
-                      ],
-                      "index": {
-                        "byteEnd": 12,
-                        "byteStart": 7
-                      }
+                      ]
                     }
-                  ],
-                  "plaintext": "parts: Parts"
+                  ]
                 }
               }
             ]
@@ -470,63 +470,63 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "With this generalization things can get very weird, for example an http sitemap, cli --help flag and clanker tool definition list are now the same thing. Visit https://beet.org/?help to see it in action!",
             "facets": [
               {
+                "index": {
+                  "byteStart": 85,
+                  "byteEnd": 91
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 91,
-                  "byteStart": 85
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 160,
+                  "byteEnd": 182
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 182,
-                  "byteStart": 160
-                }
+                ]
               },
               {
+                "index": {
+                  "byteStart": 160,
+                  "byteEnd": 182
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
                     "uri": "https://beet.org/?help"
                   }
-                ],
-                "index": {
-                  "byteEnd": 182,
-                  "byteStart": 160
-                }
+                ]
               }
-            ],
-            "plaintext": "With this generalization things can get very weird, for example an http sitemap, cli --help flag and clanker tool definition list are now the same thing. Visit https://beet.org/?help to see it in action!"
+            ]
           }
         },
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.text",
+            "plaintext": "The change has removed some massive dependencies from beet alongside their bespoke architectures. The website, cli and clanker tools now all share the same exchange and routing patterns.",
             "facets": [
               {
+                "index": {
+                  "byteStart": 54,
+                  "byteEnd": 58
+                },
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#code"
                   }
-                ],
-                "index": {
-                  "byteEnd": 58,
-                  "byteStart": 54
-                }
+                ]
               }
-            ],
-            "plaintext": "The change has removed some massive dependencies from beet alongside their bespoke architectures. The website, cli and clanker tools now all share the same exchange and routing patterns."
+            ]
           }
         },
         {
