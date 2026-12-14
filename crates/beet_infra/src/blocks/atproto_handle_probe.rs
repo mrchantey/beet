@@ -35,7 +35,7 @@ pub async fn AtprotoHandleProbe(
 		bevybail!(
 			"no atproto handle is published by this stage, so the probe would \
 			 assert nothing: declare an <AtprotoHandleBlock/> naming at least \
-			 one account, or run the probe from the stage its `dns_stage` names"
+			 one account, or run the probe from the stage its `stage` names"
 		);
 	}
 
@@ -85,7 +85,7 @@ impl AtprotoHandleQuery<'_, '_> {
 
 	/// Every handle declared under `entity`'s stack that this stage publishes.
 	///
-	/// A block guarded by another stage's `dns_stage` emitted no record at all,
+	/// A block guarded by another stage's `stage` emitted no record at all,
 	/// so it is filtered out rather than asserted: probing it would fail a
 	/// deploy that behaved exactly as declared.
 	fn resolve(&self, entity: Entity) -> Result<Vec<(String, Did)>> {

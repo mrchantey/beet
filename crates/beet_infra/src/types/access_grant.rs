@@ -1,6 +1,7 @@
 //! What a deployed process is allowed to do with the resources declared
 //! alongside it, stated by the resource and lowered by the compute.
 
+use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// A permission a running process needs on one declared resource.
@@ -56,11 +57,11 @@ pub enum AccessPermissions {
 	ReadWrite,
 }
 
-/// Every grant the blocks of one stack declared, collected once per deploy and
-/// handed to the compute blocks that lower them.
+/// A set of grants, ie those a compute lowers: what the resources it reaches
+/// declared ([`ReachesQuery::access`]).
 ///
 /// A sorted set by construction (ordered by kind, name, permissions, exact
-/// duplicates removed): the pool is semantically a set, so making it one is
+/// duplicates removed): the grants are semantically a set, so making them one is
 /// what guarantees a policy renders identically across runs. Contribution
 /// order can never matter, and a reordering of declarations in markup never
 /// shows a spurious plan diff.
@@ -78,5 +79,66 @@ impl AccessGrants {
 		});
 		grants.dedup();
 		Self(grants)
+	}
+}
+
+/// The resources a compute's runtime reaches beyond the package store it
+/// boots from, each named by `bx:ref`:
+/// `<LambdaBlock {Reaches([$entity:events, $entity:archive])}/>`. The compute
+/// lowers exactly the grants those declare and no other's, so two computes
+/// of one stack reach only what each names. The package store, a
+/// [`DatabaseRef`](crate::prelude::DatabaseRef) target and what a compute
+/// names in its own fields (a mail box's buckets) need no entry here.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Reflect, Component)]
+#[reflect(Component, Default)]
+pub struct Reaches(#[entities] pub Vec<Entity>);
+
+/// The grants a compute lowers: those the resources it reaches declared.
+#[derive(SystemParam)]
+pub struct ReachesQuery<'w, 's> {
+	reaches: Query<'w, 's, &'static Reaches>,
+	#[cfg(feature = "rds_postgres_block")]
+	databases: Query<'w, 's, &'static crate::prelude::DatabaseRef>,
+}
+
+impl ReachesQuery<'_, '_> {
+	/// The grants `scope`'s declarations lowered for `compute`: what it
+	/// declares itself, what each [`Reaches`] target and its
+	/// [`DatabaseRef`](crate::prelude::DatabaseRef) target declare, and what
+	/// each of `implicit` declares, ie the package store it boots from. A
+	/// [`Reaches`] target declaring no grant in `scope` is an error naming
+	/// it, since it is a resource of another stack or none at all.
+	pub fn access(
+		&self,
+		scope: &RenderScope,
+		compute: Entity,
+		implicit: impl IntoIterator<Item = Entity>,
+	) -> Result<AccessGrants> {
+		let named = self
+			.reaches
+			.get(compute)
+			.map(|reaches| reaches.0.clone())
+			.unwrap_or_default();
+		if let Some(target) =
+			named.iter().find(|target| !scope.declares(**target))
+		{
+			bevybail!(
+				"`Reaches` names entity {target}, which declares no grant in \
+				 this stack: name a resource of the compute's own stack, ie \
+				 an `<S3BucketBlock bx:ref=..>`"
+			);
+		}
+		#[cfg(feature = "rds_postgres_block")]
+		let database = self.databases.get(compute).ok().map(|db| db.0);
+		#[cfg(not(feature = "rds_postgres_block"))]
+		let database = None;
+		scope
+			.access_of(
+				core::iter::once(compute)
+					.chain(named)
+					.chain(database)
+					.chain(implicit),
+			)
+			.xok()
 	}
 }

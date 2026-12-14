@@ -131,6 +131,7 @@ impl Plugin for InfraPlugin {
 			);
 		#[cfg(feature = "lightsail_block")]
 		app.register_type::<crate::prelude::LightsailBlock>()
+			.register_type::<crate::prelude::CaddyHost>()
 			.register_type::<crate::prelude::LightsailNetworking>()
 			.add_systems(
 				DeployRender,
@@ -148,7 +149,12 @@ impl Plugin for InfraPlugin {
 			feature = "lightsail_block",
 			feature = "cloudflare_dns"
 		))]
-		app.register_type::<crate::prelude::DnsRecord>();
+		app.register_type::<crate::prelude::DnsRecord>()
+			.add_systems(
+				DeployRender,
+				crate::prelude::DnsRecords::assert_one_owner
+					.in_set(DeployRenderSet::Render),
+			);
 		#[cfg(feature = "cloudflare_dns")]
 		app.add_systems(
 			DeployRender,
@@ -260,6 +266,7 @@ impl Plugin for InfraPlugin {
 			.add_observer(crate::types::attach_ssm_secrets)
 			.register_type::<crate::prelude::SecretBlock>()
 			.register_type::<crate::prelude::ReadsSecrets>()
+			.register_type::<crate::prelude::Reaches>()
 			.add_observer(crate::blocks::attach_secret_block);
 		// the package's runtime key a deployed box reads from the same store
 		#[cfg(not(target_arch = "wasm32"))]
@@ -340,12 +347,7 @@ impl Plugin for InfraPlugin {
 		app.register_type::<crate::prelude::CloudflareWorkerBlock>()
 			.register_type::<crate::prelude::R2BucketRef>()
 			.register_type::<crate::prelude::R2BucketConsumers>()
-			.register_type::<crate::prelude::CloudflareContainerBlock>()
-			.add_systems(
-				DeployRender,
-				crate::blocks::assert_one_owner_per_host
-					.in_set(DeployRenderSet::Render),
-			);
+			.register_type::<crate::prelude::CloudflareContainerBlock>();
 
 		// the cloudflare config components + the directly-spawnable cloudflare
 		// deploy actions (`#[action]` + `#[reflect(Component,

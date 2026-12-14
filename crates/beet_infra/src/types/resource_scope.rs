@@ -18,8 +18,8 @@ use beet_core::prelude::*;
 pub struct DeployRender;
 
 /// The two-stage ordering the render's one constraint lives in: a compute block
-/// lowers the grants its *siblings* declared, so every declaration must land
-/// before any render reads the pool. Order within the pool is no constraint at
+/// lowers the grants the resources it reaches declared, so every declaration
+/// must land before any render reads the pool. Order within the pool is no constraint at
 /// all: [`AccessGrants`] is a sorted set by construction.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub enum DeployRenderSet {
@@ -27,7 +27,7 @@ pub enum DeployRenderSet {
 	/// tofu [`Variable`]s they declare.
 	Declare,
 	/// Blocks emit their resources into the config; computes lower the
-	/// declared pool.
+	/// grants they reach ([`ReachesQuery::access`]).
 	Render,
 }
 
@@ -45,7 +45,9 @@ pub enum DeployRenderSet {
 pub struct RenderScope {
 	stack: ResolvedStack,
 	deployment: Deployment,
-	grants: Vec<AccessGrant>,
+	/// Each grant by the entity whose declaration states it, so a compute
+	/// lowers only those of the resources it reaches.
+	grants: Vec<(Entity, AccessGrant)>,
 	variables: Vec<Variable>,
 	config: terra::Config,
 	/// Errors collected across the whole run rather than short-circuited, so
@@ -204,21 +206,46 @@ impl RenderScope {
 		(&self.deployment, &mut self.config)
 	}
 
-	/// Contribute a block's declarations to the pools.
+	/// Contribute the declarations of the block on `entity` to the pools.
 	pub fn declare(
 		&mut self,
+		entity: Entity,
 		grants: Vec<AccessGrant>,
 		variables: Vec<Variable>,
 	) {
-		self.grants.extend(grants);
+		self.grants
+			.extend(grants.into_iter().map(|grant| (entity, grant)));
 		self.variables.extend(variables);
 	}
 
 	/// Every grant the stack's blocks declared, as the sorted set it is:
 	/// contribution order can never matter, so a reordering of declarations
-	/// never diffs a rendered policy.
+	/// never diffs a rendered policy. A compute lowers only those it reaches
+	/// ([`ReachesQuery::access`]).
 	pub fn access(&self) -> AccessGrants {
-		AccessGrants::new(self.grants.clone())
+		AccessGrants::new(
+			self.grants.iter().map(|(_, grant)| grant.clone()).collect(),
+		)
+	}
+
+	/// The grants the blocks on `entities` declared, as a sorted set.
+	pub fn access_of(
+		&self,
+		entities: impl IntoIterator<Item = Entity>,
+	) -> AccessGrants {
+		let entities = entities.into_iter().collect::<HashSet<_>>();
+		AccessGrants::new(
+			self.grants
+				.iter()
+				.filter(|(entity, _)| entities.contains(entity))
+				.map(|(_, grant)| grant.clone())
+				.collect(),
+		)
+	}
+
+	/// Whether the block on `entity` declared any grant into this run.
+	pub fn declares(&self, entity: Entity) -> bool {
+		self.grants.iter().any(|(declared, _)| *declared == entity)
 	}
 
 	/// Every tofu [`Variable`] the stack's blocks declared.
@@ -249,7 +276,7 @@ pub fn declare<T: Block>(
 		let stack = stacks.resolve(entity);
 		let grants = block.grants(&stack);
 		let variables = block.variables(&stack);
-		scope.declare(grants, variables);
+		scope.declare(entity, grants, variables);
 	}
 }
 

@@ -9,7 +9,8 @@ S3 credentials at runtime), renders per request, and serves on `<name>.workers.d
 
 The two resources are the Worker and the R2 bucket holding the release:
 `<R2BucketBlock label="package">` is the stack's package store, the account's
-public repo, and the Worker binds it (`R2BucketRef`), both named through the stack
+public repo, and the Worker binds it (`R2BucketRef`) under the name it spreads
+(`R2Binding("PACKAGE")`), both named through the stack
 per stage. `deploy` creates the bucket (`<TofuApply layer="storage"/>`), publishes
 the site's release into it
 (`<PackagePush/>`, its `assets/` among the release's files, so hydrate them first
@@ -58,7 +59,7 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 <Router {(RequestLogger, HelpHandler, CloudflareAccount("0123456789abcdef0123456789abcdef"))}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
 	<Stack name="hello-site">
-		<R2BucketBlock bx:ref="package" label="package" accept_data_loss=true {PackageStoreBlock}/>
+		<R2BucketBlock bx:ref="package" label="package" accept_data_loss=true {(PackageStoreBlock, R2Binding("PACKAGE"))}/>
 		<CloudflareWorkerBlock label="site" {R2BucketRef($entity:package)}/>
 		<!-- compile the wasm Worker to inspect it; artifacts land in `target/worker/` -->
 		<Route path="build" {ExchangeSequence}>

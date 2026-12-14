@@ -142,7 +142,7 @@ pub struct MailDomainBlock {
 	/// infrastructure and touches no record at all. Empty means no guard,
 	/// which is right for a stack whose domain nothing else serves.
 	#[set_with(unwrap_option, into)]
-	dns_stage: Option<StageName>,
+	stage: Option<StageName>,
 }
 
 impl Default for MailDomainBlock {
@@ -193,7 +193,7 @@ impl MailDomainBlock {
 			members: Vec::new(),
 			catch_all: None,
 			alarms_topic: None,
-			dns_stage: None,
+			stage: None,
 			domain,
 		}
 	}
@@ -230,9 +230,9 @@ impl MailDomainBlock {
 	}
 
 	/// Whether this stage may publish these names, ie whether it is the
-	/// [`dns_stage`](Self::dns_stage) (or none was declared).
+	/// [`stage`](Self::stage) (or none was declared).
 	pub fn owns_names(&self, stack: &ResolvedStack) -> bool {
-		self.dns_stage
+		self.stage
 			.as_ref()
 			.is_none_or(|owner| owner == stack.stage())
 	}
@@ -549,7 +549,7 @@ impl MailDomainBlock {
 							variables.extend(block.relay_variables(&relay));
 							variables
 						});
-					scope.declare(grants, variables);
+					scope.declare(entity, grants, variables);
 				}
 			}
 		}
@@ -661,7 +661,7 @@ impl MailDomainBlock {
 		};
 		// declared whenever a variable resolves, not only when the record that
 		// reads it is published: a `-var` for a variable the config never
-		// declared fails the apply, and a stage outside `dns_stage` still
+		// declared fails the apply, and a stage outside `stage` still
 		// resolves them.
 		for variable in self
 			.variables(stack)
@@ -1608,7 +1608,7 @@ mod tests {
 			let (scope, _dir) =
 				RenderScope::test_render_stack(sydney_stage(stage), |parent| {
 					parent.spawn((
-						staging().with_dns_stage(StageName::PROD),
+						staging().with_stage(StageName::PROD),
 						SesRelay::default(),
 					));
 				});
@@ -1658,13 +1658,13 @@ mod tests {
 			.variables(&stack)
 			.len()
 			.xpect_eq(0);
-		// ..and a stage outside `dns_stage` publishes no record but still
+		// ..and a stage outside `stage` publishes no record but still
 		// declares the variable, since a `-var` for a variable the config never
 		// declared fails the apply
 		let (scope, _dir) =
 			RenderScope::test_render_stack(sydney_stage("drill"), |parent| {
 				parent.spawn((
-					staging().with_dns_stage(StageName::PROD),
+					staging().with_stage(StageName::PROD),
 					SesRelay::default(),
 				));
 			});

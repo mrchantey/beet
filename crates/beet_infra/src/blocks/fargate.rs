@@ -259,6 +259,7 @@ impl FargateBlock {
 		records: DnsRecords,
 		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
+		reaches: ReachesQuery,
 	) {
 		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
@@ -274,13 +275,24 @@ impl FargateBlock {
 					continue;
 				}
 			};
-			let access = scope.access();
 			let stack = stacks.resolve(entity);
-			let served = package_stores
-				.find(entity)
-				.ok()
-				.flatten()
-				.and_then(|decl| decl.served().clone());
+			let package = package_stores.find(entity).ok().flatten();
+			let served =
+				package.as_ref().and_then(|decl| decl.served().clone());
+			let access = match reaches.access(
+				&scope,
+				entity,
+				package.map(|decl| decl.entity()),
+			) {
+				Ok(access) => access,
+				Err(err) => {
+					scope.error(bevyhow!(
+						"FargateBlock '{}': {err}",
+						block.label()
+					));
+					continue;
+				}
+			};
 			let (_, config) = scope.cx();
 			if let Err(err) = reads.refuse(entity).and_then(|()| {
 				block.emit(&stack, served.as_ref(), &access, config)
@@ -1127,9 +1139,15 @@ mod tests {
 	#[beet_core::test]
 	fn grants_only_least_privilege_policies() {
 		let (scope, _dir) = RenderScope::test_render(|parent| {
-			parent.spawn(FargateBlock::default());
-			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
-			parent.spawn(DynamoTableBlock::new("analytics"));
+			let app = parent
+				.spawn(S3BucketBlock::new("app").with_accept_data_loss(true))
+				.id();
+			let analytics =
+				parent.spawn(DynamoTableBlock::new("analytics")).id();
+			parent.spawn((
+				FargateBlock::default(),
+				Reaches(vec![app, analytics]),
+			));
 		});
 		let stack = scope.stack().clone();
 		let json = scope.finish().unwrap().2.to_json_string();
@@ -1155,20 +1173,26 @@ mod tests {
 	#[beet_core::test]
 	fn lowers_permissions_per_grant() {
 		RenderScope::test_json(|parent| {
-			parent.spawn(FargateBlock::default());
-			parent.spawn(
-				S3BucketBlock::new("assets")
-					.with_runtime_write(true)
-					.with_object_versioning(true),
-			);
-			parent.spawn(DynamoTableBlock::new("analytics"));
+			let assets = parent
+				.spawn(
+					S3BucketBlock::new("assets")
+						.with_runtime_write(true)
+						.with_object_versioning(true),
+				)
+				.id();
+			let analytics =
+				parent.spawn(DynamoTableBlock::new("analytics")).id();
+			parent.spawn((
+				FargateBlock::default(),
+				Reaches(vec![assets, analytics]),
+			));
 		})
 		.as_str()
 		.xpect_contains("s3:PutObject")
 		.xpect_contains("dynamodb:PutItem");
 		RenderScope::test_json(|parent| {
-			parent.spawn(FargateBlock::default());
-			parent.spawn(S3BucketBlock::new("assets"));
+			let assets = parent.spawn(S3BucketBlock::new("assets")).id();
+			parent.spawn((FargateBlock::default(), Reaches(vec![assets])));
 		})
 		.as_str()
 		.xpect_contains("s3:GetObject")

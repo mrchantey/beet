@@ -9,12 +9,13 @@
 //! write repaints in place. Every other page ships no loader, which the
 //! browser's sweep over every page the site serves proves, its console and
 //! responses free of errors throughout. The site is served as the binary
-//! serves it, its package tables the local stand-in its
-//! `<DynamoTableBlock/>` binds, so a page's visit records as it does there.
+//! serves it, its package tables the `PartitionHost` its
+//! `<DurableObjectStore/>` resolves to locally, so a page's visit records as
+//! it does there.
 //! The tab also drives the site's own chrome: the app bar at every width and
 //! the sidebar's drawer on a phone. Beside them the entry's deploy
 //! declarations are read from its source, what the lean binary must still
-//! bind and which stage claims which hostname.
+//! bind and which compute publishes which hostname at which stage.
 //!
 //! Every case compiles the one `site/` directory, so the recipes run them
 //! one at a time: a compile retires the blobs its own record no longer
@@ -389,10 +390,10 @@ mod deploy {
 			})
 	}
 
-	/// The declarations the served site reaches (its package tables, its
-	/// archive, its ssh host key) are declared OUTSIDE every
+	/// The declarations the served site reaches (its package tables, the
+	/// buckets, its ssh host key and runtime key) are declared OUTSIDE every
 	/// `bx:cfg`-excluded branch of the entry, so the lean binary still binds
-	/// them.
+	/// them, as does the Worker, which links no deploy machinery.
 	///
 	/// REGRESSION: the entry carried its `bx:cfg` on the `<Stack>` itself,
 	/// excluding the analytics store along with the deploy verbs. The served
@@ -409,8 +410,15 @@ mod deploy {
 				.unwrap()
 				.1
 		};
-		guarded(&|element| element.tag == "DynamoTableBlock").xpect_false();
-		for name in ["archive", "ssh_host_key"] {
+		guarded(&|element| element.tag == "DurableObjectStore").xpect_false();
+		guarded(&|element| element.tag == "ServeTables").xpect_false();
+		for name in [
+			"tables",
+			"package",
+			"archive",
+			"ssh_host_key",
+			"runtime_key",
+		] {
 			guarded(&|element| {
 				attr(element, "bx:ref").as_deref() == Some(name)
 			})
@@ -418,38 +426,73 @@ mod deploy {
 		}
 	}
 
-	/// The box's hostnames each name the one stage that publishes them, and
-	/// only `prod` claims the production names, so a `dev` deploy never
-	/// touches the apex.
-	#[beet_core::test]
-	fn only_prod_claims_the_production_names() {
-		let records = entry_elements()
+	/// Every host of a compute, the box's or the Worker's, by the compute,
+	/// the host's tag, its authority and its stage.
+	fn hosts() -> Vec<(String, String, String, String)> {
+		entry_elements()
 			.into_iter()
-			.filter(|(element, _)| element.tag == "LightsailBlock")
-			.flat_map(|(element, _)| element.children)
-			.filter_map(|node| match node {
-				BsxNode::Element(element) if element.tag == "DnsRecord" => {
-					Some((
-						attr(&element, "authority").unwrap(),
-						attr(&element, "stage").unwrap(),
-					))
-				}
-				_ => None,
+			.filter(|(element, _)| {
+				["LightsailBlock", "CloudflareWorkerBlock"]
+					.contains(&element.tag.as_str())
 			})
-			.collect::<Vec<_>>();
-		let of_stage = |stage: &str| {
-			records
-				.iter()
-				.filter(|(_, of)| of == stage)
-				.map(|(authority, _)| authority.as_str())
-				.collect::<Vec<_>>()
-		};
-		of_stage("prod").xpect_eq(vec![
-			"beet.org",
-			"www.beet.org",
-			"app.beet.org",
-		]);
-		of_stage("dev").xpect_eq(vec!["dev.beet.org", "app.dev.beet.org"]);
-		records.len().xpect_eq(5);
+			.flat_map(|(compute, _)| {
+				compute
+					.children
+					.iter()
+					.filter_map(|node| match node {
+						BsxNode::Element(host)
+							if ["DnsRecord", "CaddyHost"]
+								.contains(&host.tag.as_str()) =>
+						{
+							Some((
+								compute.tag.clone(),
+								host.tag.clone(),
+								attr(host, "authority").unwrap(),
+								attr(host, "stage").unwrap(),
+							))
+						}
+						_ => None,
+					})
+					.collect::<Vec<_>>()
+			})
+			.collect()
+	}
+
+	/// The authorities `compute` publishes at `stage` as `tag`.
+	fn published(compute: &str, tag: &str, stage: &str) -> Vec<String> {
+		hosts()
+			.into_iter()
+			.filter(|host| {
+				host.0 == compute && host.1 == tag && host.3 == stage
+			})
+			.map(|host| host.2)
+			.collect()
+	}
+
+	/// Every host names the one stage that publishes it, so a `dev` deploy
+	/// never touches the apex: the Worker answers the web names, the box
+	/// the ssh ones, and keeps the apexes in its Caddyfile alone, for a
+	/// rollback.
+	#[beet_core::test]
+	fn each_stage_claims_its_own_names() {
+		published("CloudflareWorkerBlock", "DnsRecord", "prod")
+			.xpect_eq(vec!["beet.org", "www.beet.org"]);
+		published("CloudflareWorkerBlock", "DnsRecord", "dev")
+			.xpect_eq(vec!["dev.beet.org"]);
+		published("LightsailBlock", "DnsRecord", "prod")
+			.xpect_eq(vec!["app.beet.org"]);
+		published("LightsailBlock", "DnsRecord", "dev")
+			.xpect_eq(vec!["app.dev.beet.org"]);
+		published("LightsailBlock", "CaddyHost", "prod")
+			.xpect_eq(vec!["beet.org"]);
+		published("LightsailBlock", "CaddyHost", "dev")
+			.xpect_eq(vec!["dev.beet.org"]);
+		hosts().len().xpect_eq(7);
+		// dev names nothing of prod's
+		hosts()
+			.iter()
+			.filter(|host| host.3 == "dev")
+			.all(|host| host.2.ends_with("dev.beet.org"))
+			.xpect_true();
 	}
 }

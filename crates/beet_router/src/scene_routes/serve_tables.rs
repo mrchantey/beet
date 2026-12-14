@@ -7,10 +7,11 @@ use beet_net::prelude::*;
 /// The greedy segment [`ServeTables`] captures the protocol path into.
 const TABLE_PATH_PARAM: &str = "table_path";
 
-/// Mounts the [`TableWire`] protocol under `prefix`, serving the nearest
-/// self-or-ancestor [`TableStore`], every row of every partition of it, to a
-/// [`TableWireClient`] in another process. Declaring none is an error naming
-/// how ([`TableStore::missing`]): a blob store is not one.
+/// Mounts the [`TableWire`] protocol under `prefix`, serving the
+/// [`TableStore`] its [`StoreRef`] names, else the nearest self-or-ancestor
+/// one, every row of every partition of it, to a [`TableWireClient`] in
+/// another process. Declaring none is an error naming how
+/// ([`TableStore::missing`]): a blob store is not one.
 ///
 /// Beside [`ServeBlobs`] rather than merged with it: that route serves bytes
 /// as a static host does (an `index.html` for a directory, a redirect to a
@@ -38,6 +39,13 @@ const TABLE_PATH_PARAM: &str = "table_path";
 /// 	<ServeTables prefix="tables"/>
 /// </SqliteStore>
 /// ```
+///
+/// A store declared elsewhere, ie under the stack that deploys it, is named
+/// from the url space that serves it:
+///
+/// ```html
+/// <ServeTables prefix="_tables" {StoreRef($entity:tables)}/>
+/// ```
 #[template]
 pub fn ServeTables(
 	/// The mount path the protocol is served under, eg `tables`.
@@ -53,14 +61,21 @@ pub fn ServeTables(
 }
 
 /// The handler behind [`ServeTables`]: answers the captured protocol path
-/// from the nearest self-or-ancestor [`TableStore`].
+/// from the [`TableStore`] its [`StoreRef`] names, else the nearest
+/// self-or-ancestor one.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub(crate) async fn ServeTablesHandler(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let store = TableStore::nearest(&cx.caller, "`<ServeTables/>`").await?;
+	let asker = "`<ServeTables/>`";
+	let store = match cx.caller.get::<StoreRef, _>(StoreRef::store).await {
+		Ok(target) => {
+			TableStore::declared(&cx.caller.world(), target, asker).await?
+		}
+		Err(_) => TableStore::nearest(&cx.caller, asker).await?,
+	};
 	let path = cx
 		.input
 		.captures()
@@ -125,8 +140,11 @@ mod test {
 		Request::new(method, path).with_header_raw("host", "tables.test")
 	}
 
-	fn put() -> Request {
-		request(HttpMethod::Put, "/tables/named_rows/k").with_body(
+	fn put() -> Request { put_at("tables") }
+
+	/// A put of [`row`] to the mount at `prefix`.
+	fn put_at(prefix: &str) -> Request {
+		request(HttpMethod::Put, &format!("/{prefix}/named_rows/k")).with_body(
 			value!({ "row": Value::from_serde(&row()).unwrap() })
 				.to_json_string(),
 		)
@@ -193,6 +211,30 @@ mod test {
 			.await
 			.status()
 			.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	/// A mount names a store declared outside its url space by `StoreRef`
+	/// and serves it, not the one its ancestors carry.
+	#[beet_core::test]
+	async fn serves_the_store_it_names() {
+		let named = memory();
+		let (mut world, router, keyring) = mount(memory(), true);
+		let target = world.spawn(named.clone()).id();
+		world.spawn((
+			ChildOf(router),
+			ServeTables {
+				prefix: "named".into(),
+			}
+			.into_snippet_bundle(),
+			StoreRef(target),
+		));
+		world.flush();
+		let signed = keyring.unwrap().sign(put_at("named")).await.unwrap();
+		exchange(&mut world, router, signed)
+			.await
+			.status()
+			.xpect_eq(StatusCode::NO_CONTENT);
+		named.get("named_rows", "k").await.unwrap().xpect_some();
 	}
 
 	/// Every way a request fails its signature is refused with its typed

@@ -260,6 +260,10 @@ impl Plugin for StorePlugin {
 			.add_observer(add_local_storage_store_watcher)
 			.add_observer(remove_local_storage_store_watcher);
 
+		// the Worker binding an R2 bucket's declaration names, on every target
+		// so the declaration loads anywhere, its store in a Worker alone
+		app.register_type::<R2Binding>();
+
 		// the Cloudflare R2 binding store, registered so a deployed Worker can
 		// resolve `<.. R2WorkersStore>` from markup and serialize it.
 		#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
@@ -283,6 +287,7 @@ impl Plugin for StorePlugin {
 		// scene declares `<DurableObjectStore binding="TABLES"/>`
 		#[cfg(feature = "json")]
 		app.register_type::<DurableObjectStore>()
+			.register_type::<TableMount>()
 			// the package's own tables, its users' and the ones they sync
 			// with, each designated on its declaration, and a session's and
 			// my home's, found by ancestry

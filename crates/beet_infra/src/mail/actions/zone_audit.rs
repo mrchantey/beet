@@ -159,7 +159,9 @@ pub async fn ZoneAudit(
 	/// Every entry is a decision with a reason, which is why they are declared
 	/// rather than inferred. The apex mail records of a provider still serving
 	/// the domain belong here until its cutover; so does the record wrangler
-	/// creates for a worker custom domain, which terraform never sees.
+	/// creates for a custom domain of a Worker this entry does not declare.
+	/// A declared Worker's are its `<DnsRecord>` children, counted as
+	/// declared though terraform never sees them.
 	///
 	/// The list belongs to the STACK rather than to the verb that reads it: an
 	/// audit run at the tail of a deploy and one run on its own are asking the
@@ -310,7 +312,9 @@ fn audit_inputs(
 				)?;
 			// unfiltered: a stack-scoped audit is asking about its own records,
 			// and it has always answered for whichever zone they name.
-			(declared_records(&config, None), allowed)
+			let mut declared = declared_records(&config, None);
+			declared.extend(worker_domains(world, Some(entity), None)?);
+			(declared, allowed)
 		}
 		ZoneAuditScope::Zone => {
 			// every stack in the world, each seeded its own scope, so a block
@@ -320,6 +324,7 @@ fn audit_inputs(
 				let (.., config) = scope.finish()?;
 				declared.extend(declared_records(&config, Some(zone_id)));
 			}
+			declared.extend(worker_domains(world, None, Some(zone_id))?);
 			// and every allowlist in the world, for the same reason the stack
 			// scope reads every audit under its stack: an entry is a decision
 			// about the ZONE, so it counts wherever it reads best.
@@ -345,7 +350,7 @@ struct ZoneRecord {
 }
 
 /// One record as the stack declares it: a name that may carry an interpolation,
-/// and a type.
+/// and a type, empty for any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DeclaredRecord {
 	name: String,
@@ -354,7 +359,56 @@ struct DeclaredRecord {
 
 impl DeclaredRecord {
 	fn matches(&self, name: &str, kind: &str) -> bool {
-		self.kind == kind && name_matches(&self.name, name)
+		(self.kind.is_empty() || self.kind == kind)
+			&& name_matches(&self.name, name)
+	}
+}
+
+/// The hosts each `CloudflareWorkerBlock` publishes as custom domains, its
+/// [`DnsRecord`] children the stage names, which the apply never emits:
+/// wrangler creates each with the upload, of whatever type it chooses, so a
+/// declared host matches any. Those under `scope`'s stack when given, those
+/// whose stack's zone is `zone_id` when given.
+fn worker_domains(
+	world: &mut World,
+	scope: Option<Entity>,
+	zone_id: Option<&str>,
+) -> Result<Vec<DeclaredRecord>> {
+	cfg_if! {
+		if #[cfg(feature = "cloudflare_block")] {
+			world.with_state::<(
+				StackQuery,
+				DnsRecords,
+				Query<Entity, With<CloudflareWorkerBlock>>,
+			), _>(|(stacks, records, workers)| -> Result<_> {
+				let in_scope = scope
+					.map(|entity| stacks.declared(entity))
+					.transpose()?;
+				workers
+					.iter()
+					.filter(|worker| {
+						in_scope.as_ref().is_none_or(|set| set.contains(worker))
+					})
+					.filter(|worker| {
+						zone_id.is_none_or(|zone_id| {
+							stacks
+								.resolve(*worker)
+								.cloudflare_zone()
+								.is_ok_and(|zone| zone.id == zone_id)
+						})
+					})
+					.flat_map(|worker| records.published(worker))
+					.map(|record| DeclaredRecord {
+						name: record.authority.to_string(),
+						kind: String::new(),
+					})
+					.collect::<Vec<_>>()
+					.xok()
+			})
+		} else {
+			let _ = (world, scope, zone_id);
+			Vec::new().xok()
+		}
 	}
 }
 

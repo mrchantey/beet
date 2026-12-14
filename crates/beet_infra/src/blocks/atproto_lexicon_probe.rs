@@ -32,7 +32,7 @@ pub async fn AtprotoLexiconProbe(
 		bevybail!(
 			"no lexicons are published by this stage, so the probe would \
 			 assert nothing: declare an <AtprotoLexiconBlock/>, or run the \
-			 probe from the stage its `dns_stage` names"
+			 probe from the stage its `stage` names"
 		);
 	}
 	let resolver = LexiconResolver::default();

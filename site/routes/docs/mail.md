@@ -264,7 +264,7 @@ Now the automated part. One `.bsx` file declares the whole system, and the bound
 		object_versioning=true expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}/>
 
 	<StalwartBlock label="mail" hostname="mail.example.com"
-		blob_bucket="mail-blobs" backup_bucket="archive" dns_stage="prod"
+		blob_bucket="mail-blobs" backup_bucket="archive" stage="prod"
 		{VpcRef($entity:net)}/>
 
 	<MailDomainBlock
@@ -272,7 +272,7 @@ Now the automated part. One `.bsx` file declares the whole system, and the bound
 		mail_host="mail.example.com"
 		alarms_topic="acme-ses-events"
 		{SesRelay{events_topic:"acme-ses-events"}}
-		dns_stage="prod"
+		stage="prod"
 		mailboxes={[
 			{localpart:"pete", admin:true},
 			{localpart:"probe"},
@@ -306,7 +306,7 @@ Some notes on the declarations that are not obvious from reading them:
 
 **The ports are 22, 25, 443, 465, 587 and 993, and nothing else.** The management HTTP port is deliberately *not* among them: provisioning reaches it through an SSH tunnel, and the listener that serves it is destroyed at the end of the first provision.
 
-**`dns_stage` is not decoration.** A mail name is not stack-composed: `mail.example.com` is the real name of real mail, so a second stage deploying the same declaration publishes a *second* record at that name and receivers round-robin between your live box and your experiment, taking production mail down without erroring anywhere. `dns_stage` names the one stage that owns the shared names; outside it the blocks emit their infrastructure and touch no record.
+**`stage` is not decoration.** A mail name is not stack-composed: `mail.example.com` is the real name of real mail, so a second stage deploying the same declaration publishes a *second* record at that name and receivers round-robin between your live box and your experiment, taking production mail down without erroring anywhere. `stage` names the one stage that owns the shared names; outside it the blocks emit their infrastructure and touch no record.
 
 The deploy route is a sequence, and its order is the design:
 
@@ -563,7 +563,7 @@ The drill refuses to restore a stage over itself, since replacing the live datab
 
 Three things about building one over a shared zone, each of which is a consequence rather than a preference:
 
-**The drill stage must not own any shared DNS name.** That is what `dns_stage` is for, and it is why the drill needs its own entry file with drill-scoped names, including a throwaway mail domain that exists only so that the box can obtain a certificate.
+**The drill stage must not own any shared DNS name.** That is what `stage` is for, and it is why the drill needs its own entry file with drill-scoped names, including a throwaway mail domain that exists only so that the box can obtain a certificate.
 
 **The drill entry must not declare production's mail domains at all**, even guarded. An SES identity is account-global, so a second stack naming a domain the live stack owns fails its apply outright. Name the source domain as a *parameter* instead.
 

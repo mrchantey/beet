@@ -18,7 +18,7 @@ use beet_net::prelude::*;
 ///
 /// ```html
 /// <AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org" did="did:plc:.." display_name="Beetmania"/>
-/// <AtprotoLexiconBlock domain="beetmania.beet.org" dns_stage="prod" account={$entity:beetmania}/>
+/// <AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account={$entity:beetmania}/>
 /// ```
 ///
 /// `beet.org` names beet's own `org.beet.*`; any other domain the same
@@ -47,7 +47,7 @@ pub struct AtprotoLexiconBlock {
 	/// them: a second stage publishing a second `did=` record at a name is a
 	/// lexicon that resolves to neither. Empty means no guard.
 	#[set_with(unwrap_option, into)]
-	dns_stage: Option<StageName>,
+	stage: Option<StageName>,
 }
 
 impl Default for AtprotoLexiconBlock {
@@ -56,7 +56,7 @@ impl Default for AtprotoLexiconBlock {
 			domain: default(),
 			account: Entity::PLACEHOLDER,
 			dns: None,
-			dns_stage: None,
+			stage: None,
 		}
 	}
 }
@@ -98,7 +98,7 @@ impl AtprotoLexiconBlock {
 
 	/// Whether this stage may publish these names.
 	pub fn owns_names(&self, stack: &ResolvedStack) -> bool {
-		self.dns_stage
+		self.stage
 			.as_ref()
 			.is_none_or(|owner| owner == stack.stage())
 	}
@@ -332,7 +332,7 @@ mod test {
 		let records = rendered(
 			Stack::new(stack_name!("social")).with_stage(StageName::PROD),
 			"beetmania.beet.org",
-			|block| block.with_dns_stage(StageName::PROD),
+			|block| block.with_stage(StageName::PROD),
 		);
 		records
 			.iter()
@@ -369,7 +369,7 @@ mod test {
 	#[beet_core::test]
 	fn only_the_owning_stage_publishes() {
 		let owned =
-			|block: AtprotoLexiconBlock| block.with_dns_stage(StageName::PROD);
+			|block: AtprotoLexiconBlock| block.with_stage(StageName::PROD);
 		rendered(
 			Stack::new(stack_name!("social")).with_stage(StageName::DEV),
 			"beet.org",
@@ -400,7 +400,7 @@ mod test {
 			&format!(
 				r#"<Fragment>
 					<AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org" did="{PUBLISHER}"/>
-					<AtprotoLexiconBlock domain="beetmania.beet.org" dns_stage="prod" account={{$entity:beetmania}}/>
+					<AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account={{$entity:beetmania}}/>
 					<AtprotoLexiconPublish/>
 					<AtprotoLexiconProbe/>
 				</Fragment>"#

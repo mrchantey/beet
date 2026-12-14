@@ -537,6 +537,13 @@ fn quote_txt_value(value: &str) -> String {
 /// alone, so a `dev` deploy never takes a production name; one naming none
 /// is published by every stage. Read by the block's render through
 /// [`DnsRecords`], after the block's own [`DnsProvider`]s.
+///
+/// The parent decides the lowering: a record under a box is the apply's,
+/// an `A` record at its address, while one under a `CloudflareWorkerBlock`
+/// is a custom domain its upload creates and certifies, always proxied, so
+/// [`proxied`](Self::proxied) is not read there. Either way one authority
+/// is published by one compute at a stage ([`DnsRecords::assert_one_owner`]),
+/// so the cutover of a host is its record moving from one parent to another.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct DnsRecord {
@@ -551,6 +558,11 @@ pub struct DnsRecord {
 }
 
 impl DnsRecord {
+	/// Whether a deploy at `stage` publishes this record.
+	pub fn published_at(&self, stage: &StageName) -> bool {
+		self.stage.as_ref().is_none_or(|owner| owner == stage)
+	}
+
 	/// The provider this record publishes through.
 	///
 	/// ## Errors
@@ -579,6 +591,19 @@ pub struct DnsRecords<'w, 's> {
 }
 
 impl DnsRecords<'_, '_> {
+	/// The records declared beneath `block` that its stack's stage
+	/// publishes, in declaration order.
+	pub fn published(&self, block: Entity) -> Vec<&DnsRecord> {
+		let stack = self.stacks.resolve(block);
+		self.children
+			.get(block)
+			.into_iter()
+			.flatten()
+			.filter_map(|child| self.records.get(*child).ok())
+			.filter(|record| record.published_at(stack.stage()))
+			.collect()
+	}
+
 	/// The providers of the records declared beneath `block` that its
 	/// stack's stage publishes.
 	///
@@ -586,20 +611,75 @@ impl DnsRecords<'_, '_> {
 	/// Errors where a published record has no provider, see
 	/// [`DnsRecord::provider`].
 	pub fn of(&self, block: Entity) -> Result<Vec<DnsProvider>> {
-		let stack = self.stacks.resolve(block);
-		self.children
-			.get(block)
+		self.published(block)
 			.into_iter()
-			.flatten()
-			.filter_map(|child| self.records.get(*child).ok())
-			.filter(|record| {
-				record
-					.stage
-					.as_ref()
-					.is_none_or(|stage| stage == stack.stage())
-			})
 			.map(DnsRecord::provider)
 			.collect()
+	}
+
+	/// Render-set: one authority is published by one compute at a stage.
+	/// Two records naming it in one stack would publish two answers, two
+	/// boxes' `A` records round-robin, or a Worker's custom domain
+	/// overriding a box's record silently without a terminal, leaving the
+	/// apply's state naming a record the zone no longer holds: refused,
+	/// naming both parents.
+	pub(crate) fn assert_one_owner(
+		mut scopes: AncestorQuery<&mut RenderScope>,
+		stacks: StackQuery,
+		records: Query<(Entity, &DnsRecord, &ChildOf)>,
+		blocks: Query<&ErasedBlock>,
+		// a Worker deploys through wrangler, so it is no tofu block
+		#[cfg(feature = "cloudflare_block")] workers: Query<
+			&crate::prelude::CloudflareWorkerBlock,
+		>,
+	) {
+		let label = |entity: Entity| -> String {
+			if let Ok(block) = blocks.get(entity) {
+				return format!("`{}`", block.label);
+			}
+			#[cfg(feature = "cloudflare_block")]
+			if let Ok(worker) = workers.get(entity) {
+				return format!("`{}`", worker.label());
+			}
+			format!("{entity}")
+		};
+		let mut owners = HashMap::<(Entity, SmolStr), Entity>::default();
+		let mut clashes = Vec::new();
+		for (record, decl, parent) in records.iter() {
+			let Ok((root, stack)) = stacks.root(record) else {
+				continue;
+			};
+			if !decl.published_at(stack.stage()) {
+				continue;
+			}
+			let key = (root, decl.authority.clone());
+			match owners.get(&key) {
+				Some(first) => clashes.push((
+					record,
+					decl.authority.clone(),
+					*first,
+					parent.parent(),
+					stack.stage().clone(),
+				)),
+				None => {
+					owners.insert(key, parent.parent());
+				}
+			}
+		}
+		for (record, authority, first, second, stage) in clashes {
+			let Ok(mut scope) = scopes.get_mut(record) else {
+				continue;
+			};
+			scope.error(bevyhow!(
+				"`{authority}` is published twice at `{stage}`: by {} and by \
+				 {}, each `<DnsRecord authority=\"{authority}\"/>`. One \
+				 compute publishes a host at a stage, so move the record \
+				 rather than declaring it again, or name another `stage` on \
+				 one of them",
+				label(first),
+				label(second),
+			));
+		}
 	}
 }
 

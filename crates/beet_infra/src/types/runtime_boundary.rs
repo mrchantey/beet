@@ -480,8 +480,10 @@ mod test {
 	fn lowers_a_lambda_stack() {
 		let (scope, _dir) = RenderScope::test_render(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
-			parent.spawn(LambdaBlock::default());
-			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
+			let app = parent
+				.spawn(S3BucketBlock::new("app").with_accept_data_loss(true))
+				.id();
+			parent.spawn((LambdaBlock::default(), Reaches(vec![app])));
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
 		let boundary =

@@ -89,7 +89,9 @@ async fn fetch(
 /// The Worker `scheduled` handler: dispatch every [`ScheduledInvoke`] the
 /// deploy's [`CronInvokes`] names for the trigger that fired through the
 /// Worker's world, exactly as the Lambda adapter dispatches its payload, a
-/// failed invoke failing the invocation.
+/// failed invoke failing the invocation. An invoke runs one of the entry's
+/// commands ([`FetchWorld::exchange_command`]), which no fetch reaches, as
+/// a function runs the command it launches on.
 // written out rather than `#[event(scheduled)]`, whose export resolves every
 // invocation as a success whatever the handler did
 #[wasm_bindgen::prelude::wasm_bindgen]
@@ -118,7 +120,7 @@ async fn dispatch_scheduled(cron: &str) -> Result {
 		let mut turn = turn(&WORKER_WORLD).await;
 		let world = turn.get_or_build(build_worker_world).await?;
 		let report = invoke
-			.dispatch(async |request| world.exchange(request).await)
+			.dispatch(async |request| world.exchange_command(request).await)
 			.await?;
 		world.settle().await;
 		info!("⏱ {report}");

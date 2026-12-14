@@ -39,6 +39,10 @@ impl Plugin for RouterPlugin {
 			.register_type::<VerifyTables>()
 			.register_type::<VerifyStores>()
 			.register_type::<ExportTables>();
+		// the signed purge of a Worker's cache (`<PurgeCache path=".."/>`)
+		#[cfg(all(feature = "std", feature = "json"))]
+		app.install_types::<PurgeCache>()
+			.register_type::<PurgeCacheHandler>();
 		app.install_types::<(
 			ActionPlugin,
 			AsyncPlugin,
@@ -765,6 +769,36 @@ mod test {
 			.entity(declared[0])
 			.contains::<Unregistered>()
 			.xpect_false();
+		world.entity(root).get::<TemplateError>().xpect_none();
+	}
+
+	/// REGRESSION: beet.org's entry mounting `<PurgeCache/>` failed its lint
+	/// as unregistered, the template having no installer. Each route kept to
+	/// a package's own runtimes is authored by its tag.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	fn the_signed_routes_are_authorable() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let mut root = world.spawn(Router);
+		ParseContext::new(
+			&mut root,
+			&MediaBytes::new_bsx(
+				r#"<ServeTables prefix="_tables"/><PurgeCache path="_cache/purge"/>"#,
+			),
+		)
+		.parse()
+		.unwrap();
+		let root = root.flush();
+		world
+			.query_filtered::<(), With<Unregistered>>()
+			.iter(&world)
+			.count()
+			.xpect_eq(0);
+		world
+			.query_filtered::<(), With<RequireRuntimeKey>>()
+			.iter(&world)
+			.count()
+			.xpect_eq(2);
 		world.entity(root).get::<TemplateError>().xpect_none();
 	}
 

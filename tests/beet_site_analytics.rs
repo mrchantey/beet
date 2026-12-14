@@ -6,16 +6,32 @@
 //!
 //! This exercises the full path the unit tests only touch in pieces: emitter ->
 //! the `On<AnalyticsEvent>` observer -> the `AnalyticsStore` over the package's
-//! designated tables (`PackageTableStore`). The deploy skill's
-//! check `e` verifies the same flow against the live remote store.
+//! designated tables (`PackageTableStore`), declared as the site declares
+//! them, a `<DurableObjectStore>` a local launch hosts in a `PartitionHost`,
+//! each partition a SQLite file as each is an object in the Worker. The
+//! deploy skill's check `e` verifies the same flow against the live remote
+//! store.
 beet::test_main!();
 
 use beet::prelude::*;
 
-/// An analytics store seeded with one prior event (to prove new events are added,
-/// not a fresh store), returned alongside its prior event's id.
-async fn seeded_store() -> (AnalyticsStore, Uuid) {
-	let store = AnalyticsStore::new(TableStore::new(InMemoryTableStore::new()));
+/// A router with analytics enabled, its beacon route and one content route,
+/// in a package whose tables are the site's declaration.
+struct AnalyticsWorld {
+	world: World,
+	/// The router.
+	root: Entity,
+	/// The package's tables, which the config resolves too.
+	store: AnalyticsStore,
+	/// The event recorded before the world served anything.
+	prior_id: Uuid,
+	/// Where the partition host keeps its files.
+	_dir: TempDir,
+}
+
+/// Records one prior event into `store`, to prove new events are added to
+/// what the tables hold rather than to a fresh store, returning its id.
+async fn seed(store: &AnalyticsStore) -> Uuid {
 	let prior = AnalyticsEvent::new("/old", AnalyticsEventData::PageView {
 		duration_ms: 500,
 		referrer: None,
@@ -25,26 +41,26 @@ async fn seeded_store() -> (AnalyticsStore, Uuid) {
 	.with_client_kind(ClientKind::Web);
 	let prior_id = prior.id;
 	store.record(prior).await.unwrap();
-	(store, prior_id)
+	prior_id
 }
 
-/// A router with analytics enabled, its beacon route and one content route,
-/// in a package designating `store`'s tables as its own, so the config
-/// resolves exactly the store the test reads back.
-async fn analytics_world(store: AnalyticsStore) -> (World, Entity) {
-	analytics_world_with(store, ()).await
-}
-
-/// [`analytics_world`] with `route` beside its own, an empty child when
-/// none.
-async fn analytics_world_with(
-	store: AnalyticsStore,
-	route: impl Bundle,
-) -> (World, Entity) {
+/// The world with `route` beside its own routes, an empty child when none.
+async fn analytics_world(route: impl Bundle) -> AnalyticsWorld {
+	let dir = TempDir::new_ws().unwrap();
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
 	world.insert_resource(pkg_config!());
 	let package = world.spawn(PackageStore::root(BlobStore::temp())).id();
-	world.spawn((ChildOf(package), store.store().clone(), PackageTableStore));
+	let tables = world
+		.spawn((
+			ChildOf(package),
+			DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
+			PackageTableStore,
+		))
+		.flush();
+	let store = AnalyticsStore::new(
+		world.entity(tables).get::<TableStore>().unwrap().clone(),
+	);
+	let prior_id = seed(&store).await;
 	let root = world
 		.spawn((
 			ChildOf(package),
@@ -69,16 +85,26 @@ async fn analytics_world_with(
 		.store()
 		.same(store.store())
 		.xpect_true();
-	(world, root)
+	AnalyticsWorld {
+		world,
+		root,
+		store,
+		prior_id,
+		_dir: dir,
+	}
 }
 
 /// A web page request records a `Request` event and the client beacon records a
 /// `PageView`, both landing in the store alongside the retained prior event.
 #[beet::test]
 async fn web_flow_records_and_retains_prior() {
-	let (store, prior_id) = seeded_store().await;
-	let readback = store.clone();
-	let (mut world, root) = analytics_world(store).await;
+	let AnalyticsWorld {
+		mut world,
+		root,
+		store: readback,
+		prior_id,
+		_dir,
+	} = analytics_world(()).await;
 
 	// a web page request -> a Request event (carrying the user agent).
 	world
@@ -133,9 +159,13 @@ async fn web_flow_records_and_retains_prior() {
 /// view, however many loads the counter advances by.
 #[beet::test]
 async fn page_loads_share_the_package_tables() {
-	let (store, _) = seeded_store().await;
-	let readback = store.clone();
-	let (mut world, root) = analytics_world_with(store, RecordVisit).await;
+	let AnalyticsWorld {
+		mut world,
+		root,
+		store: readback,
+		_dir,
+		..
+	} = analytics_world(RecordVisit).await;
 	let session = Uuid::new_v4();
 	for _ in 0..2 {
 		let body =

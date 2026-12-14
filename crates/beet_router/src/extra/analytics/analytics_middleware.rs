@@ -9,7 +9,8 @@
 //! [`AnalyticsConfig`] with `record_requests` set (the default). The `/analytics`
 //! beacon and `/health` check are skipped, so the log never feedback-loops on
 //! itself or fills with load-balancer pings, as are unreferred 404s, which are
-//! scanner probes rather than traffic.
+//! scanner probes rather than traffic, and every route carrying
+//! [`RequireRuntimeKey`], which only the package's own runtimes call.
 use super::router_analytics_ext;
 use crate::prelude::*;
 use beet_action::prelude::*;
@@ -39,10 +40,24 @@ pub async fn AnalyticsMiddleware(
 	let (request, next) = cx.take();
 
 	// the config gates recording; without it (or with requests disabled) this is a
-	// plain pass-through with no per-request analytics work.
+	// plain pass-through with no per-request analytics work. A route kept to
+	// the package's own runtimes (`<ServeTables/>`, `<PurgeCache/>`) is no
+	// visitor's traffic, and recording its requests would double every write a
+	// runtime sends through it.
+	let signed = {
+		cfg_if! {
+			if #[cfg(all(feature = "std", feature = "json"))] {
+				caller.with(|entity| entity.contains::<RequireRuntimeKey>()).await?
+			} else {
+				false
+			}
+		}
+	};
 	let config = world
 		.with_state::<AncestorQuery<&AnalyticsConfig>, Option<AnalyticsConfig>>(
-			move |query| query.get(caller_id).ok().cloned(),
+			move |configs| {
+				configs.get(caller_id).ok().filter(|_| !signed).cloned()
+			},
 		)
 		.await;
 	let Some(config) = config.filter(|config| config.record_requests) else {
@@ -366,7 +381,8 @@ mod test {
 	const NZ_IP: &str = "203.0.113.7";
 
 	/// A router carrying the config + middleware, a [`GeoIp`] stand-in, a
-	/// capturing observer, and one route. Returns the root entity.
+	/// capturing observer, a page and a route kept to the package's own
+	/// runtimes. Returns the root entity.
 	fn analytics_router(world: &mut World) -> Entity {
 		world.init_resource::<Captured>();
 		let captured = world.resource::<Captured>().0.clone();
@@ -381,7 +397,7 @@ mod test {
 			InMemoryTableStore::new(),
 			PackageTableStore,
 		));
-		world
+		let router = world
 			.spawn((
 				ChildOf(root),
 				Router,
@@ -390,9 +406,20 @@ mod test {
 				AnalyticsMiddleware::default(),
 				children![render_action::fixed_func_route("about", || rsx! {
 					<p>"About"</p>
-				})],
+				}),],
 			))
-			.flush()
+			.flush();
+		#[cfg(feature = "json")]
+		world.spawn((
+			ChildOf(router),
+			render_action::fixed_func_route("signed", || {
+				rsx! {
+					<p>"Signed"</p>
+				}
+			}),
+			RequireRuntimeKey,
+		));
+		router
 	}
 
 	/// Exchange `request` against a fresh analytics router, returning the response
@@ -514,6 +541,16 @@ mod test {
 			// the raw ip stays out by default
 			events[0].ip.xpect_none();
 		}
+	}
+
+	/// A route only the package's own runtimes call is no visitor's
+	/// traffic, answered or refused.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn skips_a_route_kept_to_its_runtimes() {
+		let (status, events) = exchange(Request::get("signed")).await;
+		status.xpect_eq(StatusCode::UNAUTHORIZED);
+		events.xpect_empty();
 	}
 
 	#[beet_core::test]

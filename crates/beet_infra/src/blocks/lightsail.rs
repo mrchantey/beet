@@ -59,7 +59,7 @@ pub struct LightsailBlock {
 	/// DNS records published at the instance's public address: an `A` record
 	/// per provider (`AAAA` under [`Ipv6`](LightsailNetworking::Ipv6)
 	/// networking). Each authority also lands in the Caddyfile, so declaring
-	/// any records turns on HTTPS for them (see [`domain`](Self::with_domain)).
+	/// any records turns on HTTPS for them (see [`hosts`](Self::with_host)).
 	#[get(skip)]
 	#[serde(default)]
 	#[set_with(skip)]
@@ -84,13 +84,15 @@ pub struct LightsailBlock {
 	/// merged in at render time.
 	#[serde(default)]
 	bootstrap: BootstrapConfig,
-	/// Optional manually-routed domain for HTTPS via Caddy reverse proxy with
-	/// automatic Let's Encrypt certificates: external DNS must point it at the
-	/// instance's public IP. For records this block manages, declare
-	/// [`dns`](Self::with_dns) providers instead; Caddy serves the union. With
-	/// neither, the runtime's own port is opened for plain HTTP.
-	#[set_with(unwrap_option, into)]
-	domain: Option<SmolStr>,
+	/// Hostnames Caddy serves over HTTPS, with automatic Let's Encrypt
+	/// certificates, that this block publishes no record for: its
+	/// [`CaddyHost`] children the stage names, served ahead of the
+	/// [`dns`](Self::with_dns) authorities. With neither, the runtime's own
+	/// port is opened for plain HTTP.
+	#[get(skip)]
+	#[serde(default)]
+	#[set_with(skip)]
+	hosts: Vec<SmolStr>,
 	/// AWS availability zone. Defaults to the stack's region with suffix 'a', ie `us-west-2a`.
 	#[set_with(unwrap_option, into)]
 	availability_zone: Option<SmolStr>,
@@ -129,7 +131,7 @@ impl Default for LightsailBlock {
 	fn default() -> Self {
 		Self {
 			label: "main-lightsail".into(),
-			domain: None,
+			hosts: Vec::new(),
 			availability_zone: None,
 			blueprint_id: "amazon_linux_2023".into(),
 			bundle_id: "nano_3_0".into(),
@@ -143,6 +145,59 @@ impl Default for LightsailBlock {
 			exec_route: None,
 			runtime: None,
 		}
+	}
+}
+
+/// A hostname a box's Caddy serves that the box publishes no record for,
+/// declared as a child of the [`LightsailBlock`]: a host another compute
+/// answers at this stage, kept while a rollback may move its record back,
+/// since a change to the Caddyfile's names changes the box's `user_data`
+/// and so replaces it. A host naming a [`stage`](Self::stage) is served at
+/// that stage alone, as a [`DnsRecord`] is published.
+///
+/// ```bsx
+/// <LightsailBlock allow_ssh=true>
+/// 	<CaddyHost authority="example.org" stage="prod"/>
+/// 	<DnsRecord authority="app.example.org" stage="prod"/>
+/// </LightsailBlock>
+/// ```
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct CaddyHost {
+	/// Fully-qualified hostname, eg `example.org`.
+	pub authority: SmolStr,
+	/// The one stage that serves this host, every stage when absent.
+	pub stage: Option<StageName>,
+}
+
+/// What a [`LightsailBlock`]'s stage serves beneath it: the [`DnsRecord`]
+/// children it publishes and the [`CaddyHost`] children it serves without
+/// one.
+#[derive(SystemParam)]
+pub struct LightsailHosts<'w, 's> {
+	records: DnsRecords<'w, 's>,
+	stacks: StackQuery<'w, 's>,
+	children: Query<'w, 's, &'static Children>,
+	hosts: Query<'w, 's, &'static CaddyHost>,
+}
+
+impl LightsailHosts<'_, '_> {
+	/// The [`CaddyHost`] authorities beneath `block` its stack's stage
+	/// serves, in declaration order.
+	pub fn served(&self, block: Entity) -> Vec<SmolStr> {
+		let stack = self.stacks.resolve(block);
+		self.children
+			.get(block)
+			.into_iter()
+			.flatten()
+			.filter_map(|child| self.hosts.get(*child).ok())
+			.filter(|host| {
+				host.stage
+					.as_ref()
+					.is_none_or(|stage| stage == stack.stage())
+			})
+			.map(|host| host.authority.clone())
+			.collect()
 	}
 }
 
@@ -273,28 +328,47 @@ impl LightsailBlock {
 		self
 	}
 
+	/// Serve `host` through Caddy with no record published for it (repeatable,
+	/// see [`hosts`](Self::hosts)).
+	pub fn with_host(mut self, host: impl Into<SmolStr>) -> Self {
+		self.hosts.push(host.into());
+		self
+	}
+
 	/// This block as its stage publishes it: its own records, then the
-	/// [`DnsRecord`] children of `entity` the stage names.
+	/// [`DnsRecord`] children of `entity` the stage names, and the
+	/// [`CaddyHost`] children it names.
 	pub fn published(
 		&self,
-		records: &DnsRecords,
+		hosts: &LightsailHosts,
 		entity: Entity,
 	) -> Result<Self> {
-		records
+		let block = hosts
+			.served(entity)
+			.into_iter()
+			.fold(self.clone(), Self::with_host);
+		hosts
+			.records
 			.of(entity)?
 			.into_iter()
-			.fold(self.clone(), Self::with_dns)
+			.fold(block, Self::with_dns)
 			.xok()
 	}
 
-	/// Every hostname Caddy serves: the manual [`domain`](Self::with_domain)
-	/// plus each [`dns`](Self::with_dns) authority. Non-empty means Caddy
-	/// terminates TLS on 80/443 and the runtime's port stays private.
+	/// Every hostname Caddy serves, each [`host`](Self::with_host) and
+	/// [`dns`](Self::with_dns) authority, sorted and unique so a host moving
+	/// between the two leaves the Caddyfile, and with it the box, as it was.
+	/// Non-empty means Caddy terminates TLS on 80/443 and the runtime's port
+	/// stays private.
 	fn caddy_hostnames(&self) -> Vec<&SmolStr> {
-		self.domain
+		let mut hostnames = self
+			.hosts
 			.iter()
 			.chain(self.dns.iter().map(|dns| dns.authority()))
-			.collect()
+			.collect::<Vec<_>>();
+		hostnames.sort();
+		hostnames.dedup();
+		hostnames
 	}
 
 	/// The Caddyfile: one site block serving every hostname.
@@ -401,7 +475,7 @@ impl LightsailBlock {
 	/// [`runtime_port`](Self::with_runtime_port) if set, else `--port` /
 	/// `BEET_PORT`, else
 	/// [`DEFAULT_HTTP_PORT`](beet_net::prelude::DEFAULT_HTTP_PORT) (8337). Must
-	/// match the served site's markup port. With a domain Caddy reverse-proxies
+	/// match the served site's markup port. With a hostname Caddy reverse-proxies
 	/// 443 -> this port; without one the instance opens this port publicly.
 	pub fn runtime_port(&self) -> u16 {
 		beet_net::prelude::resolve_server_port(self.runtime_port)
@@ -569,7 +643,7 @@ systemctl restart sshd
 		};
 
 		// build optional HTTPS setup via Caddy, serving every hostname (the
-		// manual domain + the dns authorities)
+		// hosts + the dns authorities)
 		let https_setup = if self.caddy_hostnames().is_empty() {
 			String::new()
 		} else {
@@ -955,7 +1029,7 @@ exec /opt/__APP__/app__EXEC_ARGS__
 	///    restarts; only the restart counter tells that box apart from a
 	///    healthy one.
 	///
-	/// The request targets loopback deliberately. With a domain declared the
+	/// The request targets loopback deliberately. With a hostname declared the
 	/// firewall opens 80/443 only and Caddy fronts the runtime's port, so that
 	/// port is reachable from the box alone, which is exactly "the runtime
 	/// itself serves", independent of Caddy, DNS and certificate state.
@@ -1274,22 +1348,24 @@ impl Block for LightsailBlock {
 /// The [`DeployRender`] render system, registered by [`InfraPlugin`] beside
 /// the type registration.
 impl LightsailBlock {
-	/// Render the box, lowering the stack's declared grants and the secrets
-	/// it reads into its runtime policy.
+	/// Render the box, lowering the grants of what it reaches (its package
+	/// store and its [`Reaches`]) and the secrets it reads into its runtime
+	/// policy.
 	pub(crate) fn render(
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
 		blocks: Query<(Entity, &LightsailBlock)>,
-		records: DnsRecords,
+		hosts: LightsailHosts,
 		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
+		reaches: ReachesQuery,
 		#[cfg(feature = "cloudflare_dns")] r2_buckets: Query<&R2BucketBlock>,
 	) {
 		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
 				continue;
 			};
-			let block = match block.published(&records, entity) {
+			let block = match block.published(&hosts, entity) {
 				Ok(block) => block,
 				Err(err) => {
 					scope.error(bevyhow!(
@@ -1314,6 +1390,7 @@ impl LightsailBlock {
 				#[cfg(not(feature = "cloudflare_dns"))]
 				let credentials = None;
 				PackageBucket::new(&decl, credentials)
+					.map(|package| (decl.entity(), package))
 			}) {
 				Ok(package) => package,
 				Err(err) => {
@@ -1324,7 +1401,18 @@ impl LightsailBlock {
 					continue;
 				}
 			};
-			let access = scope.access();
+			let (package_entity, package) = package;
+			let access = match reaches.access(&scope, entity, [package_entity])
+			{
+				Ok(access) => access,
+				Err(err) => {
+					scope.error(bevyhow!(
+						"LightsailBlock '{}': {err}",
+						block.label()
+					));
+					continue;
+				}
+			};
 			let (deployment, config) = scope.cx();
 			if let Err(err) = reads.of(entity).and_then(|secrets| {
 				block.emit(
@@ -1976,6 +2064,49 @@ mod tests {
 			.xpect_contains("\"example.org\"");
 	}
 
+	/// A `CaddyHost` child is served and publishes no record, so a host
+	/// moving between it and a `DnsRecord`, to another compute or back,
+	/// leaves the Caddyfile, and with it the box, as it was; one naming
+	/// another stage is not served.
+	#[cfg(feature = "cloudflare_dns")]
+	#[beet_core::test]
+	fn serves_a_host_it_publishes_no_record_for() {
+		let json = |stage: &str, published: bool| {
+			RenderScope::test_json_staged("example.org", stage, |parent| {
+				parent.spawn(PackageStoreBlock::test_store());
+				let mut block =
+					parent.spawn((LightsailBlock::default(), children![
+						DnsRecord {
+							authority: "app.example.org".into(),
+							..default()
+						},
+					]));
+				match published {
+					true => block.with_child(DnsRecord {
+						authority: "example.org".into(),
+						stage: Some(StageName::PROD),
+						..default()
+					}),
+					false => block.with_child(CaddyHost {
+						authority: "example.org".into(),
+						stage: Some(StageName::PROD),
+					}),
+				};
+			})
+		};
+		json("prod", false)
+			.xpect_contains("app.example.org, example.org {")
+			.xnot()
+			.xpect_contains("\"example.org\"");
+		json("prod", true)
+			.xpect_contains("app.example.org, example.org {")
+			.xpect_contains("\"example.org\"");
+		json("dev", false)
+			.xpect_contains("app.example.org {")
+			.xnot()
+			.xpect_contains("example.org, ");
+	}
+
 	/// A code-only deploy renders the SAME box, so terraform plans no change to
 	/// the instance and the running unit is rolled onto the new binary instead
 	/// (`<LightsailRelease/>`).
@@ -2518,12 +2649,15 @@ mod tests {
 		let (scope, _dir) = RenderScope::test_render({
 			let block = block.clone();
 			move |parent| {
-				parent.spawn(block);
 				parent.spawn(PackageStoreBlock::test_store());
-				parent.spawn(
-					S3BucketBlock::new("app").with_accept_data_loss(true),
-				);
-				parent.spawn(DynamoTableBlock::new("analytics"));
+				let app = parent
+					.spawn(
+						S3BucketBlock::new("app").with_accept_data_loss(true),
+					)
+					.id();
+				let analytics =
+					parent.spawn(DynamoTableBlock::new("analytics")).id();
+				parent.spawn((block, Reaches(vec![app, analytics])));
 			}
 		});
 		let stack = scope.stack().clone();
@@ -2678,7 +2812,7 @@ mod tests {
 		script
 			.as_str()
 			// one site block per certificate source
-			.xpect_contains("example.org, app.example.org {");
+			.xpect_contains("app.example.org, example.org {");
 	}
 
 	/// A rebuilt box restores the certificate store the last box saved, before

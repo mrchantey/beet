@@ -11,11 +11,12 @@ repository.workspace = true
 
 
 [features]
-# The two blocks that carry a runtime meaning as well as a deploy one (a package
-# bucket the binary reads, an analytics table it writes) are declared in the
-# package's markup, so they must resolve in an ordinary build rather than only
-# in a deploy build. `--no-default-features` still strips them.
-default = ["bindings_aws_common", "bindings_aws_dynamo"]
+# The blocks that carry a runtime meaning as well as a deploy one (a package
+# bucket the binary reads, an analytics table it writes, an R2 archive a local
+# rollup writes) are declared in the package's markup, so they must resolve in
+# an ordinary build rather than only in a deploy build. `--no-default-features`
+# still strips them.
+default = ["bindings_aws_common", "bindings_aws_dynamo", "cloudflare_dns"]
 bindings_generator = ["tokens","prettyplease","beet_core/tokens"]
 tokens = ["proc-macro2", "quote", "syn"]
 # The S3 bucket declaration's runtime half: a `<StoreSync>` reaches its bucket

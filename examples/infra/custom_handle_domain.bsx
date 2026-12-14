@@ -45,7 +45,7 @@ passphrase. Only the apply inside `deploy` authenticates, so `validate` and
    `alice.example.com` (or the bare `example.com` for the apex) -> Verify DNS
    Record. Manual, once. The temporary handle is released back to bsky.social.
 
-`--stage=prod` is not decoration, see the `dns_stage` note on the block below.
+`--stage=prod` is not decoration, see the `stage` note on the block below.
 Replace the zone id on the stack with your zone's, from its Cloudflare
 dashboard url: it is an identifier, not a secret.
 
@@ -122,7 +122,7 @@ so it can be authored wherever the zone's owner is.
 		     Note that this is still a name UNDER the apex, not a record AT it,
 		     so an apex handle costs the zone's apex nothing.
 
-		     `dns_stage="prod"` because a handle record is a REAL global name,
+		     `stage="prod"` because a handle record is a REAL global name,
 		     exactly like a mail name: `_atproto.alice.example.com` is the only
 		     record that makes that handle work, so a second stage deploying this
 		     same declaration would publish a second TXT record at it and the
@@ -130,7 +130,7 @@ so it can be authored wherever the zone's owner is.
 		     block therefore publishes nothing at all, which is why every command
 		     above passes `--stage=prod`. The records land in the
 		     `CloudflareZone` declared on the stack. -->
-		<AtprotoHandleBlock domain="example.com" dns_stage="prod"
+		<AtprotoHandleBlock domain="example.com" stage="prod"
 			accounts={[$entity:org, $entity:alice]}/>
 
 		<!-- the probe on its own: cheap, read-only and the honest answer to "is

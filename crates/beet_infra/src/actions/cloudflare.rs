@@ -602,30 +602,105 @@ fn fmt_bytes(bytes: u64) -> String {
 pub async fn CloudflareWorkerDeployAction(
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
-	let access = CloudflareAccess::resolve(&cx.caller).await?;
-	let start = Instant::now();
-	let served = served_or_err(&cx).await?;
-	let project = WorkerProject::resolve(&cx).await?;
-	let artifacts = WorkerArtifacts::build(project.block()).await?;
-	artifacts.check_budget(project.block())?;
-	info!("built worker: {artifacts}");
-	let dir = project.write()?;
-	let secrets = project.secrets().write_deploy(&dir)?;
-
-	wrangler_ext::deploy(
-		&access,
-		&dir,
-		secrets.as_ref().map(PrivateFile::name),
-	)
-	.await?;
-	drop(secrets);
-	info!(
-		"deployed wasm worker `{}` serving {} in {}",
-		project.name(),
-		served.describe(),
-		time_ext::pretty_print_duration(start.elapsed()),
-	);
+	CloudflareWorkerDeployAction::deploy(&cx).await?;
 	Pass(cx.input).xok()
+}
+
+impl CloudflareWorkerDeployAction {
+	/// Moves the Worker of the stack `cx` runs in onto the release its
+	/// package store serves now, ie after a `rollback`, through the stack's
+	/// own `<CloudflareWorkerDeployAction/>`, so the move needs nothing of
+	/// the deploy token a deploy does not. `false` for a stack declaring no
+	/// Worker.
+	///
+	/// ## Errors
+	/// Errors for a stack declaring a Worker but no deploy step for it, and
+	/// as the deploy does.
+	pub(crate) async fn redeploy(cx: &ActionContext<Request>) -> Result<bool> {
+		let Some(deploy) = Self::declared_step(&cx.caller).await? else {
+			return false.xok();
+		};
+		cx.caller
+			.world()
+			.entity(deploy)
+			.call::<Request, Outcome<Request, Response>>(Request::from_parts(
+				cx.input.parts().clone(),
+				default(),
+			))
+			.await?;
+		true.xok()
+	}
+
+	/// The deploy step of the Worker the stack `caller` runs in declares,
+	/// `None` where it declares no Worker, refused where it declares one
+	/// and no step to deploy it, since a moved release would then leave
+	/// the Worker serving the old one.
+	pub(crate) async fn declared_step(
+		caller: &AsyncEntity,
+	) -> Result<Option<Entity>> {
+		caller
+			.with_state::<(
+				StackQuery,
+				Query<(), With<CloudflareWorkerBlock>>,
+				Query<Entity, With<CloudflareWorkerDeployAction>>,
+			), _>(|entity, (stacks, workers, deploys)| -> Result<_> {
+				let (root, _) = stacks.root(entity)?;
+				if !stacks
+					.declared(entity)?
+					.iter()
+					.any(|child| workers.contains(*child))
+				{
+					return None.xok();
+				}
+				deploys
+					.iter()
+					.find(|deploy| {
+						stacks
+							.root(*deploy)
+							.is_ok_and(|(other, _)| other == root)
+					})
+					.ok_or_else(|| {
+						bevyhow!(
+							"the stack declares a `<CloudflareWorkerBlock/>` \
+							 but no `<CloudflareWorkerDeployAction/>`, so its \
+							 Worker cannot follow the release: declare one in \
+							 its deploy"
+						)
+					})?
+					.xsome()
+					.xok()
+			})
+			.await?
+	}
+
+	/// Builds and uploads the Worker of the stack `cx` runs in, with the
+	/// release its package store serves pinned in its `vars`.
+	async fn deploy(cx: &ActionContext<Request>) -> Result {
+		let access = CloudflareAccess::resolve(&cx.caller).await?;
+		let start = Instant::now();
+		let served = served_or_err(cx).await?;
+		let project = WorkerProject::resolve(cx).await?;
+		let artifacts = WorkerArtifacts::build(project.block()).await?;
+		artifacts.check_budget(project.block())?;
+		info!("built worker: {artifacts}");
+		let dir = project.write()?;
+		let secrets = project.secrets().write_deploy(&dir)?;
+
+		wrangler_ext::deploy(
+			&access,
+			&dir,
+			secrets.as_ref().map(PrivateFile::name),
+		)
+		.await?;
+		drop(secrets);
+		info!(
+			"deployed wasm worker `{}` serving {} in {}",
+			project.name(),
+			served.describe(),
+			time_ext::pretty_print_duration(start.elapsed()),
+		);
+		Ok(())
+	}
 }
 
 /// Render-set: a Worker deploy follows every apply of its sequence, so a
@@ -659,6 +734,17 @@ pub(crate) fn assert_apply_before_worker(
 	}
 }
 
+/// The names a teardown removes the stack's Worker by
+/// ([`WorkerProject::names`]).
+pub(crate) struct WorkerNames {
+	/// The Worker's name at the account.
+	worker: SmolStr,
+	/// Its package bucket's name, emptied for the apply's destroy.
+	bucket: SmolStr,
+	/// The custom domains the launch's stage publishes for it.
+	domains: Vec<SmolStr>,
+}
+
 /// Everything a Worker's `wrangler.jsonc` renders, read off its stack: the
 /// [`CloudflareWorkerBlock`] binding the package store's bucket, the names
 /// both compose to, the `vars` it boots from, the table object namespaces it
@@ -671,11 +757,19 @@ pub(crate) struct WorkerProject {
 	/// The Worker's name at the account
 	/// ([`CloudflareWorkerBlock::worker_name`]).
 	name: SmolStr,
-	/// The name of the bucket it binds at the account.
+	/// The name of the package bucket it binds at the account.
 	bucket: SmolStr,
+	/// Every bucket of its stack it binds, by binding name: each
+	/// [`R2BucketBlock`] spread with an [`R2Binding`], the package bucket it
+	/// boots from and ie the archive its objects write cold days to, under
+	/// its composed name.
+	bound: BTreeMap<SmolStr, SmolStr>,
+	/// The hosts it answers on as custom domains, its [`DnsRecord`]
+	/// children the stage publishes.
+	domains: Vec<SmolStr>,
 	/// The `vars`: the release the package store serves pinned to its cid
-	/// ([`PackageStoreQuery::bootstrap`]), read through the binding the block
-	/// names, under the names the runtime parses; the stage it runs at; the
+	/// ([`PackageStoreQuery::bootstrap`]), read through the package bucket's
+	/// binding, under the names the runtime parses; the stage it runs at; the
 	/// [`CronInvokes`] its triggers are looked up in; then the block's own,
 	/// resolved against the request.
 	vars: BTreeMap<SmolStr, SmolStr>,
@@ -737,16 +831,23 @@ impl WorkerProject {
 	/// The project the stack `cx` runs in declares for its Worker.
 	pub(crate) async fn resolve(cx: &ActionContext<Request>) -> Result<Self> {
 		let (worker, block) = Self::worker(cx).await?;
-		let (bootstrap, stack, crons) = cx
+		let (bootstrap, stack, crons, domains) = cx
 			.caller
 			.with_state::<(
 				PackageStoreQuery,
 				StackQuery,
 				Query<&Invokers>,
 				Query<&ScheduledJobBlock>,
+				DnsRecords,
 			), _>(
 				move |entity,
-				      (package_stores, stacks, invokers, schedules)|
+				      (
+					package_stores,
+					stacks,
+					invokers,
+					schedules,
+					records,
+				)|
 				      -> Result<_> {
 					let bootstrap = package_stores.bootstrap(entity)?;
 					let mut crons = CronInvokes::default();
@@ -761,33 +862,24 @@ impl WorkerProject {
 							schedule.invoke(),
 						);
 					}
-					(bootstrap, stacks.resolve(worker), crons).xok()
+					let domains = records
+						.published(worker)
+						.into_iter()
+						.map(|record| record.authority.clone())
+						.collect::<Vec<_>>();
+					(bootstrap, stacks.resolve(worker), crons, domains).xok()
 				},
 			)
 			.await??;
-		let bucket = cx
-			.caller
-			.world()
-			.with({
-				let stack = stack.clone();
-				move |world: &mut World| {
-					CloudflareWorkerBlock::bound_bucket(world, worker)
-						.map(|bucket| bucket.bucket_name(&stack))
-				}
-			})
-			.await
-			.ok_or_else(|| {
-				bevyhow!(
-					"the Worker `{}` binds no `<R2BucketBlock/>`",
-					block.label()
-				)
-			})?;
+		let (bucket, binding) =
+			Self::package_bucket(cx, worker, &block, &stack).await?;
+		let bound = Self::bound_buckets(cx, worker, &block).await?;
 		// the stage it runs at and the services it reaches, as every compute
 		// is handed them
 		let mut vars = BootstrapConfig {
 			stage: stack.stage().clone(),
 			service_access: ServiceAccess::Remote,
-			..Self::through_binding(bootstrap, &block)
+			..Self::through_binding(bootstrap, &binding)
 		}
 		.to_env()
 		.into_iter()
@@ -824,6 +916,8 @@ impl WorkerProject {
 		Self {
 			name: block.worker_name(&stack).into(),
 			bucket: bucket.into(),
+			bound,
+			domains,
 			block,
 			vars,
 			objects,
@@ -833,27 +927,136 @@ impl WorkerProject {
 		.xok()
 	}
 
-	/// The Worker's name at the account, for a step that needs no more of the
-	/// project, ie a watch or a teardown.
-	pub(crate) async fn worker_name(
+	/// The name at the account of the package bucket `worker` binds
+	/// ([`R2BucketRef`]), and the [`R2Binding`] it boots its release
+	/// through, refusing a bucket naming none.
+	async fn package_bucket(
 		cx: &ActionContext<Request>,
-	) -> Result<SmolStr> {
-		let (worker, block) = Self::worker(cx).await?;
+		worker: Entity,
+		block: &CloudflareWorkerBlock,
+		stack: &ResolvedStack,
+	) -> Result<(SmolStr, R2Binding)> {
+		let label = block.label().clone();
+		let stack = stack.clone();
 		cx.caller
-			.with_state::<StackQuery, _>(move |_, stacks| {
-				block.worker_name(&stacks.resolve(worker)).into()
+			.world()
+			.with(move |world: &mut World| -> Result<_> {
+				let Some(bucket) = world.get::<R2BucketRef>(worker) else {
+					bevybail!(
+						"the Worker `{label}` binds no `<R2BucketBlock/>`"
+					);
+				};
+				let (Some(block), Some(binding)) = (
+					world.get::<R2BucketBlock>(bucket.0),
+					world.get::<R2Binding>(bucket.0),
+				) else {
+					bevybail!(
+						"the package bucket the Worker `{label}` binds names no \
+						 binding to boot its release through: spread one on \
+						 its declaration, ie `{{(PackageStoreBlock, \
+						 R2Binding(\"PACKAGE\"))}}`"
+					);
+				};
+				(block.bucket_name(&stack).into(), binding.clone()).xok()
 			})
 			.await
 	}
 
-	/// `bootstrap` with its release read through the Worker's binding rather
-	/// than the S3 api a native compute dials: one bucket, two ways in.
+	/// The buckets of `worker`'s stack spread with an [`R2Binding`], the
+	/// package bucket among them, by binding, refusing a binding named
+	/// twice.
+	async fn bound_buckets(
+		cx: &ActionContext<Request>,
+		worker: Entity,
+		block: &CloudflareWorkerBlock,
+	) -> Result<BTreeMap<SmolStr, SmolStr>> {
+		let label = block.label().clone();
+		cx.caller
+			.with_state::<(StackQuery, Query<(&R2BucketBlock, &R2Binding)>), _>(
+				move |_, (stacks, buckets)| -> Result<_> {
+					let stack = stacks.resolve(worker);
+					let mut bound = BTreeMap::new();
+					for (bucket, binding) in stacks
+						.declared(worker)?
+						.into_iter()
+						.filter_map(|entity| buckets.get(entity).ok())
+					{
+						if bound.contains_key(binding.name()) {
+							bevybail!(
+								"the Worker `{label}` binds `{}` twice: name \
+								 each `{{R2Binding(..)}}` apart",
+								binding.name()
+							);
+						}
+						bound.insert(
+							binding.name().clone(),
+							bucket.bucket_name(&stack).into(),
+						);
+					}
+					bound.xok()
+				},
+			)
+			.await?
+	}
+
+	/// The Worker's name at the account, for a step that needs no more of the
+	/// project, ie a watch.
+	pub(crate) async fn worker_name(
+		cx: &ActionContext<Request>,
+	) -> Result<SmolStr> {
+		Self::names(cx).await.map(|names| names.worker)
+	}
+
+	/// What the stack's Worker is called at the account, read off the
+	/// declarations alone, so a teardown reaches it whatever a failed
+	/// deploy left: no release, no secret, no bucket.
+	pub(crate) async fn names(
+		cx: &ActionContext<Request>,
+	) -> Result<WorkerNames> {
+		let (worker, block) = Self::worker(cx).await?;
+		cx.caller
+			.world()
+			.with(move |world: &mut World| -> Result<_> {
+				let stack = world.with_state::<StackQuery, _>(|stacks| {
+					stacks.resolve(worker)
+				});
+				let bucket = CloudflareWorkerBlock::bound_bucket(world, worker)
+					.map(|bucket| bucket.bucket_name(&stack))
+					.ok_or_else(|| {
+						bevyhow!(
+							"the Worker `{}` binds no `<R2BucketBlock/>`",
+							block.label()
+						)
+					})?;
+				let domains = world.with_state::<DnsRecords, _>(|records| {
+					records
+						.published(worker)
+						.into_iter()
+						.map(|record| record.authority.clone())
+						.collect()
+				});
+				WorkerNames {
+					worker: block.worker_name(&stack).into(),
+					bucket: bucket.into(),
+					domains,
+				}
+				.xok()
+			})
+			.await
+	}
+
+	/// `bootstrap` with its release read through the package bucket's
+	/// `binding`, `r2://<binding>`, rather than the S3 api a native compute
+	/// dials: one bucket, two ways in.
 	fn through_binding(
 		mut bootstrap: BootstrapConfig,
-		block: &CloudflareWorkerBlock,
+		binding: &R2Binding,
 	) -> BootstrapConfig {
 		if let Some(StoreUri::Atproto(package)) = &mut bootstrap.package {
-			package.pds = Some(Box::new(block.binding_uri()));
+			package.pds = Some(Box::new(StoreUri::R2 {
+				name: binding.name().clone(),
+				path_prefix: None,
+			}));
 		}
 		bootstrap
 	}
@@ -877,18 +1080,17 @@ impl WorkerProject {
 
 	/// `wrangler.jsonc` for the wasm Worker: `main` points at the built
 	/// artifacts (no `build.command`, so the deploy uploads them as-is), plus
-	/// the bucket bound by the block's
-	/// [`binding`](CloudflareWorkerBlock::binding), the `vars`, Workers Cache,
-	/// any custom domains the block declares, each table object namespace
+	/// every bucket its stack binds by an [`R2Binding`], the `vars`, Workers
+	/// Cache,
+	/// a custom domain per host it publishes, each table object namespace
 	/// bound to [`DurableObjectStore::CLASS`] with the migration that makes it
 	/// a SQLite class, and the cron triggers.
 	fn to_json(&self, main_js: &str) -> Result<String> {
-		let block = &self.block;
 		// `custom_domain` rather than a route pattern: wrangler then provisions
 		// the zone record and the certificate, so a declared host is reachable
 		// over https with nothing else to publish.
-		let routes = block
-			.routes()
+		let routes = self
+			.domains
 			.iter()
 			.map(|host| {
 				value!({
@@ -902,10 +1104,11 @@ impl WorkerProject {
 			"main": main_js,
 			"compatibility_date": wrangler_ext::COMPATIBILITY_DATE,
 			"compatibility_flags": ["nodejs_compat"],
-			"r2_buckets": [{
-				"binding": block.binding(),
-				"bucket_name": self.bucket.as_str(),
-			}],
+			"r2_buckets": self.bound.iter().map(|(binding, bucket)| value!({
+				"binding": binding.as_str(),
+				"bucket_name": bucket.as_str(),
+			}))
+			.collect::<Vec<_>>(),
 			"vars": Map::new(self.vars.clone()),
 			// Workers Cache, keyed per version (`cross_version_cache` left
 			// off), so each publish starts cold with no purge; what is cached
@@ -1189,13 +1392,29 @@ pub async fn CloudflareDestroy(
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
-	let (name, emptied) = match (name, &bucket) {
-		(Some(name), Some(bucket)) => (name, bucket.clone()),
-		_ => {
-			let project = WorkerProject::resolve(&cx).await?;
-			(project.name().clone(), project.bucket().clone())
-		}
+	let account = cloudflare_account(&cx).await?;
+	let WorkerNames {
+		worker: name,
+		bucket: emptied,
+		domains,
+	} = match (name, &bucket) {
+		(Some(name), Some(bucket)) => WorkerNames {
+			worker: name,
+			bucket: bucket.clone(),
+			domains: default(),
+		},
+		_ => WorkerProject::names(&cx).await?,
 	};
+	// each custom domain the stage publishes, with the record and the
+	// certificate its upload made, so none outlives a Worker that is gone
+	for domain in &domains {
+		match wrangler_ext::delete_custom_domain(&access, &account, domain)
+			.await?
+		{
+			true => info!("removed the custom domain at {domain}"),
+			false => info!("no custom domain at {domain}"),
+		}
+	}
 	info!("deleting worker `{name}`");
 	access
 		.wrangler()
@@ -1211,7 +1430,7 @@ pub async fn CloudflareDestroy(
 	// empty the bucket first: a bucket delete refuses a non-empty bucket and
 	// `wrangler r2 object` cannot list, so clear *every* object (any prefix,
 	// eg `site/*` and `assets/*`) through the R2 S3 endpoint before deleting.
-	empty_bucket(&access, &cloudflare_account(&cx).await?, &emptied).await?;
+	empty_bucket(&access, &account, &emptied).await?;
 	if let Some(bucket) = bucket {
 		info!("deleting r2 bucket `{bucket}`");
 		access
@@ -1355,6 +1574,8 @@ mod test {
 			Self {
 				name: block.label().clone(),
 				bucket: "package".into(),
+				bound: default(),
+				domains: default(),
 				block,
 				vars: default(),
 				objects: default(),
@@ -1376,6 +1597,34 @@ mod test {
 		served: Option<ServedRelease>,
 		extra: impl FnOnce(&mut World, Entity, Entity),
 	) -> String {
+		probe_worker(stage, block, served, extra, async |cx| {
+			let json = match WorkerProject::resolve(&cx).await {
+				Ok(project) => project.to_json("index.js")?,
+				Err(err) => err.to_string(),
+			};
+			Response::ok_text(json).xok()
+		})
+		.await
+	}
+
+	/// The answer of `probe`, run as an action of a stack at `stage`
+	/// declaring `block` over its package bucket, `served` the release the
+	/// bucket serves and `extra` given the world, the stack and the Worker.
+	async fn probe_worker<Func, Fut>(
+		stage: StageName,
+		block: CloudflareWorkerBlock,
+		served: Option<ServedRelease>,
+		extra: impl FnOnce(&mut World, Entity, Entity),
+		probe: Func,
+	) -> String
+	where
+		Func: 'static
+			+ Send
+			+ Sync
+			+ Clone
+			+ FnOnce(ActionContext<Request>) -> Fut,
+		Fut: 'static + MaybeSend + Future<Output = Result<Response>>,
+	{
 		let mut world = (AsyncPlugin, InfraPlugin).into_world();
 		world.init_resource::<RuntimeConfig>();
 		let stack = world
@@ -1389,6 +1638,7 @@ mod test {
 				ChildOf(stack),
 				R2BucketBlock::new("package").with_accept_data_loss(true),
 				PackageStoreBlock,
+				R2Binding("PACKAGE".into()),
 			))
 			.id();
 		if let Some(served) = served {
@@ -1401,15 +1651,7 @@ mod test {
 		let probe = world
 			.spawn((
 				ChildOf(stack),
-				Action::<Request, Response>::new_async(
-					async |cx: ActionContext<Request>| {
-						let json = match WorkerProject::resolve(&cx).await {
-							Ok(project) => project.to_json("index.js")?,
-							Err(err) => err.to_string(),
-						};
-						Response::ok_text(json).xok()
-					},
-				),
+				Action::<Request, Response>::new_async(probe),
 			))
 			.flush();
 		world
@@ -1473,26 +1715,85 @@ mod test {
 		.xpect_contains("over its 2 MiB budget");
 	}
 
-	/// A declared host lands as a wrangler custom domain, so wrangler creates
-	/// its record and certificate. Without one the key is absent entirely: an
-	/// empty `routes` array means "serve nowhere" and takes the `workers.dev`
-	/// host down with it.
+	/// Each record the stage publishes lands as a wrangler custom domain, so
+	/// wrangler creates its record and certificate, and a record naming
+	/// another stage lands nowhere. Without one the key is absent entirely:
+	/// an empty `routes` array means "serve nowhere" and takes the
+	/// `workers.dev` host down with it.
 	#[beet_core::test]
-	fn routes_render_as_custom_domains() {
-		let block = CloudflareWorkerBlock::new("mta-sts");
-		WorkerProject::test(block.clone())
-			.test_json()
-			.as_str()
+	async fn records_render_as_custom_domains() {
+		let json = async |stage| {
+			worker_json(
+				stage,
+				CloudflareWorkerBlock::new("site"),
+				None,
+				|world, _, worker| {
+					world.spawn((ChildOf(worker), DnsRecord {
+						authority: "beetmania.org".into(),
+						stage: Some(StageName::PROD),
+						..default()
+					}));
+					world.spawn((ChildOf(worker), DnsRecord {
+						authority: "dev.beetmania.org".into(),
+						stage: Some(StageName::DEV),
+						..default()
+					}));
+				},
+			)
+			.await
+		};
+		json(StageName::PROD)
+			.await
+			.xpect_contains("\"pattern\": \"beetmania.org\"")
+			.xpect_contains("\"custom_domain\": true")
+			.xnot()
+			.xpect_contains("dev.beetmania.org");
+		json(StageName::DEV)
+			.await
+			.xpect_contains("\"pattern\": \"dev.beetmania.org\"");
+		json(StageName::parse("staging").unwrap())
+			.await
 			.xnot()
 			.xpect_contains("routes");
-		WorkerProject::test(block.with_route("mta-sts.stalwart.beetmash.com"))
-			.test_json()
-			.as_str()
-			.xpect_contains("\"pattern\": \"mta-sts.stalwart.beetmash.com\"")
-			.xpect_contains("\"custom_domain\": true");
 	}
 
-	/// The bucket is bound under the block's binding by its composed name,
+	/// A teardown names the Worker, its bucket and the custom domains its
+	/// stage publishes off the declarations alone, with no release served,
+	/// so it reaches what a failed deploy left.
+	#[beet_core::test]
+	async fn a_teardown_names_what_it_removes() {
+		probe_worker(
+			StageName::PROD,
+			CloudflareWorkerBlock::new("site"),
+			None,
+			|world, _, worker| {
+				for (authority, stage) in [
+					("beetmania.org", StageName::PROD),
+					("dev.beetmania.org", StageName::DEV),
+				] {
+					world.spawn((ChildOf(worker), DnsRecord {
+						authority: authority.into(),
+						stage: Some(stage),
+						..default()
+					}));
+				}
+			},
+			async |cx| {
+				let names = WorkerProject::names(&cx).await?;
+				Response::ok_text(format!(
+					"{} {} {:?}",
+					names.worker, names.bucket, names.domains
+				))
+				.xok()
+			},
+		)
+		.await
+		.xpect_eq(
+			"beetmania--prod--site beetmania--prod--package [\"beetmania.org\"]",
+		);
+	}
+
+	/// The package bucket is bound under its binding by its composed name,
 	/// and the `vars` carry the release read through that binding rather than
 	/// the S3 api the bucket's own uri names, pinned to its cid, so the Worker
 	/// boots the release from the same binding wrangler bound.
@@ -1508,9 +1809,12 @@ mod test {
 		let cid = served.record().cid.clone();
 		worker_json(
 			StageName::PROD,
-			CloudflareWorkerBlock::new("site").with_binding("SITE"),
+			CloudflareWorkerBlock::new("site"),
 			Some(served),
-			|_, _, _| {},
+			|world, _, worker| {
+				let bucket = world.get::<R2BucketRef>(worker).unwrap().0;
+				world.entity_mut(bucket).insert(R2Binding("SITE".into()));
+			},
 		)
 		.await
 		.xpect_contains("\"name\": \"beetmania--prod--site\"")
@@ -1520,6 +1824,53 @@ mod test {
 			"\"BEET_PACKAGE\": \"at://did:web:localhost/todos@1.0.0?pds=r2://SITE\"",
 		)
 		.xpect_contains(&format!("\"BEET_PACKAGE_CID\": \"{cid}\""));
+	}
+
+	/// A bucket of the stack spread with an `R2Binding` is bound beside the
+	/// package bucket under that name, by its composed name; a binding named
+	/// twice is refused, the package bucket's included.
+	#[beet_core::test]
+	async fn binds_each_named_bucket() {
+		let json = async |binding: &'static str| {
+			worker_json(
+				StageName::PROD,
+				CloudflareWorkerBlock::new("site"),
+				None,
+				move |world, stack, _| {
+					world.spawn((
+						ChildOf(stack),
+						R2BucketBlock::new("archive").with_retain_days(30),
+						R2Binding(binding.into()),
+					));
+				},
+			)
+			.await
+		};
+		json("ARCHIVE")
+			.await
+			.xpect_contains("\"binding\": \"PACKAGE\"")
+			.xpect_contains("\"binding\": \"ARCHIVE\"")
+			.xpect_contains("\"bucket_name\": \"beetmania--prod--archive\"");
+		json("PACKAGE")
+			.await
+			.xpect_contains("binds `PACKAGE` twice");
+	}
+
+	/// A package bucket naming no binding is refused, naming the spread that
+	/// binds it: the Worker would have no way to its release.
+	#[beet_core::test]
+	async fn refuses_a_package_bucket_bound_by_no_name() {
+		worker_json(
+			StageName::PROD,
+			CloudflareWorkerBlock::new("site"),
+			None,
+			|world, _, worker| {
+				let bucket = world.get::<R2BucketRef>(worker).unwrap().0;
+				world.entity_mut(bucket).remove::<R2Binding>();
+			},
+		)
+		.await
+		.xpect_contains("names no binding to boot its release through");
 	}
 
 	/// Each stage deploys its own Worker over its own bucket, told the stage
@@ -1634,6 +1985,7 @@ mod test {
 					ChildOf(root),
 					R2BucketBlock::new("package").with_accept_data_loss(true),
 					PackageStoreBlock,
+					R2Binding("PACKAGE".into()),
 				))
 				.id();
 			world.spawn((

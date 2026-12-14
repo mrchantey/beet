@@ -163,7 +163,7 @@ inbound assertion rather than failing the deploy.
 		     by default; the relay is AGPL, so a self-hosted one is
 		     `{ComailRelay{host:"..", relay_domain:".."}}` and nothing else
 		     changes. -->
-		<MailDomainBlock
+		<MailDomainBlock bx:ref="news"
 			domain="news.example.com"
 			mail_host="mail.example.com"
 			alarms_topic="mail-example-alarms"
@@ -179,8 +179,10 @@ inbound assertion rather than failing the deploy.
 			]}/>
 
 		<!-- the observability pair. The function is invoke-only (no gateway), so
-		     nothing but the timer can reach a job that publishes metrics. -->
-		<LambdaBlock bx:ref="observer" label="mail-observer" http=false timeout_secs=900 exec_route="jobs"/>
+		     nothing but the timer can reach a job that publishes metrics. It
+		     reaches the domain, whose relay grants the metric namespace, so
+		     the box beside it never holds that grant. -->
+		<LambdaBlock bx:ref="observer" label="mail-observer" http=false timeout_secs=900 exec_route="jobs" {Reaches([$entity:news])}/>
 		<ScheduledJobBlock label="comail-deliverability" {InvokeTarget($entity:observer)}
 			schedule="rate(30 minutes)" path="comail-deliverability"/>
 

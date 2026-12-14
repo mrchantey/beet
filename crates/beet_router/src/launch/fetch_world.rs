@@ -62,6 +62,9 @@ pub struct FetchWorld {
 	world: World,
 	/// The router exchanges dispatch to.
 	host: Entity,
+	/// The entry's own url space, its commands where its root is a
+	/// `CliServer`, else the host.
+	commands: Entity,
 }
 
 /// Where a fetch host keeps a [`FetchWorld`] between requests, in a
@@ -159,7 +162,15 @@ impl FetchWorld {
 			find_router,
 			root,
 		)??;
-		Self { world, host }.xok()
+		let commands = world
+			.run_system_cached_with(Self::outermost_router, root)?
+			.unwrap_or(host);
+		Self {
+			world,
+			host,
+			commands,
+		}
+		.xok()
 	}
 
 	/// The built world.
@@ -200,6 +211,31 @@ impl FetchWorld {
 	/// Answer `request` through the host's router.
 	pub async fn exchange(&mut self, request: Request) -> Response {
 		self.world.entity_mut(self.host).exchange(request).await
+	}
+
+	/// Answer `request` through the entry's own url space, the commands of
+	/// a `CliServer` root, which no fetch reaches: how a host runs what a
+	/// timer invokes, as a function launched on a command does, ie a Worker's
+	/// cron trigger running `analytics/rollup`. An entry with no commands
+	/// answers through the host.
+	pub async fn exchange_command(&mut self, request: Request) -> Response {
+		self.world.entity_mut(self.commands).exchange(request).await
+	}
+
+	/// The url space nearest `root`, at or under it, breadth first.
+	fn outermost_router(
+		In(root): In<Entity>,
+		trees: Query<(), With<RouteTree>>,
+		children: Query<&Children>,
+	) -> Option<Entity> {
+		let mut queue = alloc::collections::VecDeque::from([root]);
+		while let Some(entity) = queue.pop_front() {
+			if trees.contains(entity) {
+				return Some(entity);
+			}
+			queue.extend(children.get(entity).into_iter().flatten());
+		}
+		None
 	}
 
 	/// Drive the tasks the last exchange left in flight until the world
@@ -356,5 +392,39 @@ mod test {
 		fetch_world
 			.serves(&RequestParts::new(HttpMethod::Get, Url::coerce("/notes")))
 			.xpect_true();
+	}
+
+	/// A command is answered through the entry's own url space, which no
+	/// fetch reaches, and a page through the host beneath it: a timer runs
+	/// what a visitor never can.
+	#[beet_core::test]
+	async fn answers_a_command_no_fetch_reaches() {
+		let entry = r#"<Router>
+	<Redirect path="job" redirect="/done"/>
+	<Route path="serve">
+		<Router>
+			<RoutesDir src="pages"/>
+		</Router>
+	</Route>
+</Router>"#;
+		let (mut fetch_world, _) =
+			fetch_world(&[("main.bsx", entry), ("pages/about.md", "# About")])
+				.await;
+		fetch_world
+			.exchange_command(Request::get("/job"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::MOVED_PERMANENTLY);
+		fetch_world
+			.exchange(Request::get("/job"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
+		fetch_world
+			.exchange(Request::get("/about"))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("About");
 	}
 }

@@ -130,11 +130,16 @@ impl terra::Project {
 
 /// Serve the release `pick` chooses among the releases the stack's package
 /// store holds, oldest first, and the index of the one it serves now, then
-/// re-apply so every compute boots it, and roll a box onto it.
+/// re-apply so every compute boots it, and move a Worker and roll a box onto
+/// it, the Worker first as a deploy does.
 async fn serve_release(
-	caller: &AsyncEntity,
+	cx: &ActionContext<Request>,
 	pick: impl FnOnce(&[ServedRelease], usize) -> Result<usize>,
 ) -> Result<ServedRelease> {
+	let caller = &cx.caller;
+	// refused before `latest` moves, so a Worker never misses the move
+	#[cfg(feature = "cloudflare_block")]
+	CloudflareWorkerDeployAction::declared_step(caller).await?;
 	let served = ServedRelease::ensure(caller).await?.ok_or_else(|| {
 		bevyhow!("the stack's package store serves no release to move from")
 	})?;
@@ -164,6 +169,8 @@ async fn serve_release(
 	LambdaBlock::prepare(caller).await?;
 	let result = terra::Project::resolve(caller).await?.apply().await?;
 	info!("{result}");
+	#[cfg(feature = "cloudflare_block")]
+	CloudflareWorkerDeployAction::redeploy(cx).await?;
 	#[cfg(feature = "lightsail_block")]
 	if caller
 		.with_state::<(StackQuery, Query<&LightsailBlock>), _>(
@@ -304,7 +311,7 @@ pub async fn Rollback(
 	cx: ActionContext<Request>,
 ) -> Result<String> {
 	let count = count.unwrap_or(1);
-	let target = serve_release(&cx.caller, |_, current| {
+	let target = serve_release(&cx, |_, current| {
 		current.checked_sub(count).ok_or_else(|| {
 			bevyhow!(
 				"cannot roll back {count} versions, only {current} are older"
@@ -321,8 +328,7 @@ pub async fn Rollback(
 #[derive(Component)]
 pub async fn Rollforward(cx: ActionContext<Request>) -> Result<String> {
 	let target =
-		serve_release(&cx.caller, |releases, _| (releases.len() - 1).xok())
-			.await?;
+		serve_release(&cx, |releases, _| (releases.len() - 1).xok()).await?;
 	format!("Rolled forward to {}\n", target.describe()).xok()
 }
 

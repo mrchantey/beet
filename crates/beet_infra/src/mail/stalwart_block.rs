@@ -104,7 +104,7 @@ pub struct StalwartBlock {
 	/// infrastructure and touches no record at all. Empty means no guard,
 	/// which is right for a stack whose domain nothing else serves.
 	#[set_with(unwrap_option, into)]
-	dns_stage: Option<StageName>,
+	stage: Option<StageName>,
 	instance_type: SmolStr,
 	/// Root EBS volume size in GB, encrypted gp3.
 	volume_gb: i64,
@@ -284,7 +284,7 @@ impl StalwartBlock {
 			backup_bucket: SmolStr::default(),
 			cold_bucket: SmolStr::default(),
 			dns: None,
-			dns_stage: None,
+			stage: None,
 			instance_type: Self::INSTANCE_TYPE.into(),
 			volume_gb: 30,
 			data_volume_gb: 20,
@@ -310,14 +310,14 @@ impl StalwartBlock {
 	}
 
 	/// Whether this stage may publish the box's name, ie whether it is the
-	/// [`dns_stage`](Self::dns_stage) (or none was declared).
+	/// [`stage`](Self::stage) (or none was declared).
 	///
 	/// A stage that is not gets no address record, and therefore no
 	/// certificate, so its deploy fails at provision — which is the right place
 	/// for it to fail, rather than at the point where a second `A` record has
 	/// already sent half the world's mail to the wrong box.
 	pub fn owns_names(&self, stack: &ResolvedStack) -> bool {
-		self.dns_stage
+		self.stage
 			.as_ref()
 			.is_none_or(|owner| owner == stack.stage())
 	}
@@ -550,7 +550,7 @@ impl StalwartBlock {
 impl StalwartBlock {
 	/// Renders the box and its secondaries into the config, resolving the
 	/// [`VpcRef`] relation, reaching up to the mail domains declared beside it,
-	/// and lowering the grants the stack's declarations contributed.
+	/// and lowering the grants of the buckets it names and its [`Reaches`].
 	///
 	/// The domains are a cross-entity input like the relations are: the SES
 	/// sending identity exists exactly when SOME domain relays through SES, and
@@ -563,11 +563,35 @@ impl StalwartBlock {
 		domains: Query<(Entity, &MailDomainBlock)>,
 		relays: RelayQuery,
 		cold_stores: Query<(Entity, &R2BucketBlock)>,
+		buckets: Query<(Entity, &S3BucketBlock)>,
+		reaches: ReachesQuery,
 	) {
 		for (entity, block, vpc_ref) in blocks.iter() {
 			let Ok(root) = scopes.get_entity(entity) else {
 				continue;
 			};
+			// the buckets the box names by label in this scope, whose grants
+			// it lowers: its blobs, its backups and its cold copy
+			let named = buckets
+				.iter()
+				.filter(|(_, bucket)| {
+					[&block.blob_bucket, &block.backup_bucket]
+						.contains(&bucket.label())
+				})
+				.map(|(bucket, _)| bucket)
+				.chain(
+					cold_stores
+						.iter()
+						.filter(|(_, store)| {
+							!block.cold_bucket.is_empty()
+								&& store.label() == &block.cold_bucket
+						})
+						.map(|(store, _)| store),
+				)
+				.filter(|bucket| {
+					scopes.get_entity(*bucket).is_ok_and(|scope| scope == root)
+				})
+				.collect::<Vec<_>>();
 			// the cold store by label, in this scope: the box renders its
 			// endpoint into the copy script, and the block owns that
 			// composition
@@ -614,7 +638,16 @@ impl StalwartBlock {
 							relays
 						},
 					);
-					let access = scope.access();
+					let access = match reaches.access(&scope, entity, named) {
+						Ok(access) => access,
+						Err(err) => {
+							scope.error(bevyhow!(
+								"StalwartBlock '{}': {err}",
+								block.label
+							));
+							continue;
+						}
+					};
 					let stack = stacks.resolve(entity);
 					let (_deployment, config) = scope.cx();
 					if let Err(err) =
@@ -747,7 +780,8 @@ impl StalwartBlock {
 	}
 
 	/// The instance role: what a compromised box can do, in full. Lowered from
-	/// the [`AccessGrants`] the stack's blocks declared, plus the two grants
+	/// the [`AccessGrants`] of what it reaches (the buckets it names and its
+	/// [`Reaches`]), plus the two grants
 	/// nothing declares because this block owns them (its bootstrap-admin
 	/// parameter and log group).
 	///

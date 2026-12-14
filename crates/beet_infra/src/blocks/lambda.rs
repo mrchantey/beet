@@ -221,6 +221,7 @@ impl LambdaBlock {
 		records: DnsRecords,
 		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
+		reaches: ReachesQuery,
 	) {
 		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
@@ -241,17 +242,21 @@ impl LambdaBlock {
 				continue;
 			}
 			let stack = stacks.resolve(entity);
-			let served = match package_stores.get(entity) {
-				Ok(decl) => decl.served().clone(),
-				Err(err) => {
-					scope.error(bevyhow!(
-						"LambdaBlock '{}': {err}",
-						block.label()
-					));
-					continue;
-				}
-			};
-			let access = scope.access();
+			let (served, access) =
+				match package_stores.get(entity).and_then(|decl| {
+					reaches
+						.access(&scope, entity, [decl.entity()])
+						.map(|access| (decl.served().clone(), access))
+				}) {
+					Ok(lowered) => lowered,
+					Err(err) => {
+						scope.error(bevyhow!(
+							"LambdaBlock '{}': {err}",
+							block.label()
+						));
+						continue;
+					}
+				};
 			let (deployment, config) = scope.cx();
 			if let Err(err) = deployment
 				.work_directory(&stack)
@@ -930,8 +935,10 @@ mod tests {
 	fn grants_only_least_privilege_policies() {
 		let (scope, _dir) = RenderScope::test_render(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
-			parent.spawn(LambdaBlock::default());
-			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
+			let app = parent
+				.spawn(S3BucketBlock::new("app").with_accept_data_loss(true))
+				.id();
+			parent.spawn((LambdaBlock::default(), Reaches(vec![app])));
 		});
 		let stack = scope.stack().clone();
 		scope
@@ -958,26 +965,86 @@ mod tests {
 	fn lowers_permissions_per_grant() {
 		RenderScope::test_json(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
-			parent.spawn(LambdaBlock::default());
-			parent.spawn(
-				S3BucketBlock::new("assets")
-					.with_runtime_write(true)
-					.with_object_versioning(true),
-			);
-			parent.spawn(DynamoTableBlock::new("analytics"));
+			let assets = parent
+				.spawn(
+					S3BucketBlock::new("assets")
+						.with_runtime_write(true)
+						.with_object_versioning(true),
+				)
+				.id();
+			let analytics =
+				parent.spawn(DynamoTableBlock::new("analytics")).id();
+			parent.spawn((
+				LambdaBlock::default(),
+				Reaches(vec![assets, analytics]),
+			));
 		})
 		.as_str()
 		.xpect_contains("s3:PutObject")
 		.xpect_contains("dynamodb:PutItem");
 		RenderScope::test_json(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
-			parent.spawn(LambdaBlock::default());
-			parent.spawn(S3BucketBlock::new("assets"));
+			let assets = parent.spawn(S3BucketBlock::new("assets")).id();
+			parent.spawn((LambdaBlock::default(), Reaches(vec![assets])));
 		})
 		.as_str()
 		.xpect_contains("s3:GetObject")
 		.xnot()
 		.xpect_contains("s3:PutObject");
+	}
+
+	/// Two functions of one stack each lower only what they reach: the
+	/// bucket one names is in its policy and in no other's.
+	#[beet_core::test]
+	fn each_function_lowers_only_what_it_reaches() {
+		let (scope, _dir) = RenderScope::test_render(|parent| {
+			parent.spawn(PackageStoreBlock::test_store());
+			let events = parent
+				.spawn(S3BucketBlock::new("events").with_accept_data_loss(true))
+				.id();
+			parent.spawn((
+				LambdaBlock::default().with_label("writer"),
+				Reaches(vec![events]),
+			));
+			parent.spawn(LambdaBlock::default().with_label("reader"));
+		});
+		let stack = scope.stack().clone();
+		let config = scope.finish().unwrap().2.to_json();
+		let policies = config["resource"]["aws_iam_role_policy"]
+			.as_map()
+			.unwrap()
+			.iter()
+			.map(|(ident, policy)| {
+				(
+					ident.to_string(),
+					policy["policy"].as_str().unwrap().to_string(),
+				)
+			})
+			.collect::<Vec<_>>();
+		let events = format!("arn:aws:s3:::{}", stack.resource_name("events"));
+		policies
+			.iter()
+			.filter(|(_, policy)| policy.contains(&events))
+			.map(|(ident, _)| ident.contains("writer"))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![true]);
+	}
+
+	/// A `Reaches` naming an entity that declares no grant in the stack is
+	/// refused at render rather than lowered to nothing.
+	#[beet_core::test]
+	fn refuses_reaching_what_declares_no_grant() {
+		let (scope, _dir) = RenderScope::test_render(|parent| {
+			parent.spawn(PackageStoreBlock::test_store());
+			let nothing = parent.spawn(Name::new("nothing")).id();
+			parent.spawn((LambdaBlock::default(), Reaches(vec![nothing])));
+		});
+		scope
+			.finish()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`Reaches` names entity")
+			.xpect_contains("declares no grant in this stack");
 	}
 
 	/// A stack declaring nothing the function reaches emits no runtime policy at

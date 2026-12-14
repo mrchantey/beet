@@ -18,7 +18,7 @@ use beet_net::prelude::*;
 /// ```html
 /// <AtprotoAccount bx:ref="beet_org" handle="beet.org" did="did:plc:.." display_name="Beet"/>
 /// <AtprotoAccount bx:ref="pete" handle="pete.beet.org" did="did:plc:.." display_name="Pete"/>
-/// <AtprotoHandleBlock domain="beet.org" dns_stage="prod" accounts={[$entity:beet_org, $entity:pete]}/>
+/// <AtprotoHandleBlock domain="beet.org" stage="prod" accounts={[$entity:beet_org, $entity:pete]}/>
 /// ```
 ///
 /// One TXT record per account, `_atproto.<name>.<domain>` holding
@@ -66,7 +66,7 @@ pub struct AtprotoHandleBlock {
 	/// So a stage that is not this one publishes nothing. Empty means no guard,
 	/// which is right for a domain no other stage deploys.
 	#[set_with(unwrap_option, into)]
-	dns_stage: Option<StageName>,
+	stage: Option<StageName>,
 }
 
 impl AtprotoHandleBlock {
@@ -100,9 +100,9 @@ impl AtprotoHandleBlock {
 	}
 
 	/// Whether this stage may publish these names, ie whether it is the
-	/// [`dns_stage`](Self::dns_stage) (or none was declared).
+	/// [`stage`](Self::stage) (or none was declared).
 	pub fn owns_names(&self, stack: &ResolvedStack) -> bool {
-		self.dns_stage
+		self.stage
 			.as_ref()
 			.is_none_or(|owner| owner == stack.stage())
 	}
@@ -452,7 +452,7 @@ mod test {
 	fn only_the_owning_stage_publishes() {
 		let accounts = [("alice.example.com", ALICE)];
 		let owned =
-			|block: AtprotoHandleBlock| block.with_dns_stage(StageName::PROD);
+			|block: AtprotoHandleBlock| block.with_stage(StageName::PROD);
 		rendered(
 			Stack::new(stack_name!("atproto")).with_stage(StageName::PROD),
 			&accounts,
@@ -502,7 +502,7 @@ mod test {
 				r#"<Fragment>
 					<AtprotoAccount bx:ref="company" handle="example.com" did="{COMPANY}"/>
 					<AtprotoAccount bx:ref="alice" handle="alice.example.com" did="{ALICE}"/>
-					<AtprotoHandleBlock domain="example.com" dns_stage="prod"
+					<AtprotoHandleBlock domain="example.com" stage="prod"
 						accounts={{[$entity:company, $entity:alice]}}/>
 					<AtprotoHandleProbe/>
 				</Fragment>"#

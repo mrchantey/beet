@@ -158,7 +158,7 @@ async fn run_gate_script(
 struct ReleaseQuery<'w, 's> {
 	stacks: StackQuery<'w, 's>,
 	blocks: Query<'w, 's, &'static LightsailBlock>,
-	records: DnsRecords<'w, 's>,
+	hosts: LightsailHosts<'w, 's>,
 }
 
 impl ReleaseQuery<'_, '_> {
@@ -188,7 +188,7 @@ impl ReleaseQuery<'_, '_> {
 			);
 		}
 		(
-			block.published(&self.records, block_entity)?,
+			block.published(&self.hosts, block_entity)?,
 			self.stacks.secret_store(entity)?,
 		)
 			.xok()

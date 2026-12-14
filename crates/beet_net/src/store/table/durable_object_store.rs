@@ -26,9 +26,10 @@ use beet_core::prelude::*;
 ///   Its [`PartitionHandlerCell`] lands beside the table store, for the
 ///   `<PartitionRouter>` beneath the declaration to fill;
 /// - natively, with remote service access, the same client over http to
-///   [`mount`](Self::mount), the `<ServeTables/>` its Worker serves it under,
-///   each request signed with the package's [`RuntimeKey`] once it resolves,
-///   and without a mount a client refusing every request naming the field;
+///   the [`mount`](Self::mounts) of the launch's stage, the `<ServeTables/>`
+///   its Worker serves it under, each request signed with the package's
+///   [`RuntimeKey`] once it resolves, and without one a client refusing
+///   every request naming the field;
 /// - in a [`DurableObjectWorld`], the world a Worker's objects run their
 ///   actions in, a client refusing every request naming [`PartitionScope`],
 ///   beside the [`PartitionHandlerCell`] the `<PartitionRouter>` fills.
@@ -46,7 +47,10 @@ use beet_core::prelude::*;
 /// class beet exports, [`DurableObjectStore::CLASS`].
 ///
 /// ```html
-/// <DurableObjectStore bx:ref="tables" binding="TABLES" mount="https://beet.org/tables"/>
+/// <DurableObjectStore bx:ref="tables" binding="TABLES" mounts={[
+/// 	{url:"https://beetmania.beet.org/_tables", stage:"prod"},
+/// 	{url:"https://dev.beetmania.beet.org/_tables", stage:"dev"},
+/// ]}/>
 /// ```
 ///
 /// Rows alone: bytes belong in a bucket (`R2WorkersStore`), a Durable Object's
@@ -61,11 +65,25 @@ pub struct DurableObjectStore {
 	/// workspace's `target/stores/<binding>`.
 	#[reflect(default)]
 	dir: Option<AbsPath>,
-	/// The url of the `<ServeTables/>` the Worker serves this store under,
-	/// ie `https://beet.org/tables`: how a native runtime under remote access
-	/// reaches the deployed objects.
+	/// Where the Worker serves this store, by stage: how a native runtime
+	/// under remote access reaches the deployed objects of its own stage
+	/// ([`mount_at`](Self::mount_at)).
 	#[reflect(default)]
-	mount: Option<Url>,
+	mounts: Vec<TableMount>,
+}
+
+/// The url of the `<ServeTables/>` a Worker serves a [`DurableObjectStore`]
+/// under, ie `https://beet.org/_tables`, at the one [`stage`](Self::stage)
+/// whose Worker answers there, every stage when absent, as a
+/// `<DnsRecord>` is published: so each stage's native runtimes reach their
+/// own stage's objects and never another's.
+#[derive(Debug, Clone, PartialEq, Reflect)]
+pub struct TableMount {
+	/// The mount's url.
+	pub url: Url,
+	/// The one stage whose Worker serves the mount, every stage when absent.
+	#[reflect(default)]
+	pub stage: Option<StageName>,
 }
 
 impl Default for DurableObjectStore {
@@ -92,7 +110,7 @@ impl DurableObjectStore {
 		Self {
 			binding: binding.into(),
 			dir: None,
-			mount: None,
+			mounts: Vec::new(),
 		}
 	}
 
@@ -102,11 +120,25 @@ impl DurableObjectStore {
 		self
 	}
 
-	/// Reach the deployed objects through the `<ServeTables/>` at `mount`
-	/// under remote access.
-	pub fn with_mount(mut self, mount: Url) -> Self {
-		self.mount = Some(mount);
+	/// Reach the deployed objects through the `<ServeTables/>` at `url`
+	/// under remote access, at every stage.
+	pub fn with_mount(self, url: Url) -> Self { self.with_mount_at(url, None) }
+
+	/// Reach the deployed objects through the `<ServeTables/>` at `url`
+	/// under remote access, at `stage` alone where given.
+	pub fn with_mount_at(mut self, url: Url, stage: Option<StageName>) -> Self {
+		self.mounts.push(TableMount { url, stage });
 		self
+	}
+
+	/// The mount a runtime at `stage` reaches the objects through: the first
+	/// naming the stage, else the first naming none.
+	pub fn mount_at(&self, stage: &StageName) -> Option<&Url> {
+		self.mounts
+			.iter()
+			.find(|mount| mount.stage.as_ref() == Some(stage))
+			.or_else(|| self.mounts.iter().find(|mount| mount.stage.is_none()))
+			.map(|mount| &mount.url)
 	}
 
 	/// The client of this store under `access`, resolved once, and the cell
@@ -114,14 +146,15 @@ impl DurableObjectStore {
 	/// process: in a [`DurableObjectWorld`] a client refusing naming
 	/// [`PartitionScope`] and the cell the objects' actions run from; in a
 	/// Worker the object client whatever `access`; natively local the
-	/// [`PartitionHost`]; and remote `None` when a [`mount`](Self::mount) is
-	/// declared, its signed client ([`remote_client`](Self::remote_client))
+	/// [`PartitionHost`]; and remote `None` when a mount is declared for
+	/// `stage`, its signed client ([`remote_client`](Self::remote_client))
 	/// waiting on the package's runtime key, else a client refusing naming
 	/// the field. A build with neither backend refuses every request, so a
 	/// document declaring the store loads in any build, a deploy's included.
 	fn resolve(
 		&self,
 		access: ServiceAccess,
+		stage: &StageName,
 		object_world: bool,
 	) -> Option<(TableWireClient, Option<PartitionHandlerCell>)> {
 		if object_world {
@@ -138,35 +171,36 @@ impl DurableObjectStore {
 		}
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))] {
-				let _ = access;
+				let _ = (access, stage);
 				(Self::object_client(self.binding.clone()), None).xsome()
 			} else {
-				match (access, &self.mount) {
+				match (access, self.mount_at(stage)) {
 					(ServiceAccess::Local, _) => self.local().xsome(),
 					(ServiceAccess::Remote, Some(_)) => None,
 					(ServiceAccess::Remote, None) => {
-						(self.refusing(&self.no_mount()), None).xsome()
+						(self.refusing(&self.no_mount(stage)), None).xsome()
 					}
 				}
 			}
 		}
 	}
 
-	/// The client of the deployed objects through [`mount`](Self::mount),
-	/// each request signed with `keyring`: how a native runtime under remote
-	/// access reaches them.
+	/// The client of the deployed objects through the mount of `stage`
+	/// ([`mount_at`](Self::mount_at)), each request signed with `keyring`:
+	/// how a native runtime under remote access reaches them.
 	///
 	/// ## Errors
-	/// Errors naming the field when the declaration has no mount.
+	/// Errors naming the field when the declaration has no mount for
+	/// `stage`.
 	#[cfg(feature = "std")]
 	pub fn remote_client(
 		&self,
+		stage: &StageName,
 		keyring: RuntimeKeyring,
 	) -> Result<TableWireClient> {
 		let mount = self
-			.mount
-			.as_ref()
-			.ok_or_else(|| bevyhow!("{}", self.no_mount()))?;
+			.mount_at(stage)
+			.ok_or_else(|| bevyhow!("{}", self.no_mount(stage)))?;
 		TableWireTransport::http(
 			mount.to_string(),
 			RuntimeKeyClient::new(keyring),
@@ -176,12 +210,13 @@ impl DurableObjectStore {
 		.xok()
 	}
 
-	/// Why a store with no mount refuses under remote access.
-	fn no_mount(&self) -> String {
+	/// Why a store with no mount for `stage` refuses under remote access.
+	fn no_mount(&self, stage: &StageName) -> String {
 		format!(
 			"`DurableObjectStore` `{}` is reached under remote access through \
-			 its Worker's `<ServeTables/>`, and declares no `mount`: set it to \
-			 that mount's url, ie `mount=\"https://beet.org/tables\"`",
+			 its Worker's `<ServeTables/>`, and declares no `mounts` entry for \
+			 the stage `{stage}`: add that mount's url, ie \
+			 `mounts={{[{{url:\"https://beet.org/_tables\", stage:\"{stage}\"}}]}}`",
 			self.binding
 		)
 	}
@@ -241,13 +276,16 @@ impl DurableObjectStore {
 	fn on_insert(mut world: DeferredWorld, cx: HookContext) {
 		if let Some(store) = world.entity(cx.entity).get::<Self>().cloned() {
 			#[cfg(feature = "std")]
-			let access = BootstrapConfig::get().service_access;
+			let (access, stage) = {
+				let config = BootstrapConfig::get();
+				(config.service_access, config.stage.clone())
+			};
 			#[cfg(not(feature = "std"))]
-			let access = ServiceAccess::Local;
+			let (access, stage) = (ServiceAccess::Local, StageName::default());
 			let object_world = world.contains_resource::<DurableObjectWorld>();
 			world.commands().entity(cx.entity).queue_silenced(
 				move |mut entity: EntityWorldMut| {
-					store.land(access, object_world, &mut entity)
+					store.land(access, stage, object_world, &mut entity)
 				},
 			);
 		}
@@ -262,10 +300,11 @@ impl DurableObjectStore {
 	fn land(
 		self,
 		access: ServiceAccess,
+		stage: StageName,
 		object_world: bool,
 		entity: &mut EntityWorldMut,
 	) {
-		match self.resolve(access, object_world) {
+		match self.resolve(access, &stage, object_world) {
 			Some((client, cell)) => {
 				if let Some(cell) = cell {
 					entity.insert(cell);
@@ -275,8 +314,10 @@ impl DurableObjectStore {
 			#[cfg(feature = "std")]
 			None => {
 				entity.run_async(async move |entity| -> Result {
-					let client = self
-						.remote_client(RuntimeKey::resolve(&entity).await?)?;
+					let client = self.remote_client(
+						&stage,
+						RuntimeKey::resolve(&entity).await?,
+					)?;
 					entity
 						.with(move |mut entity| {
 							TableStore::new(client).land(&mut entity)
@@ -488,7 +529,12 @@ mod test {
 		let tables = world.spawn((ChildOf(root), PackageTableStore)).id();
 		DurableObjectStore::new("TABLES")
 			.with_mount(Url::parse(&url).unwrap())
-			.land(ServiceAccess::Remote, false, &mut world.entity_mut(tables));
+			.land(
+				ServiceAccess::Remote,
+				StageName::DEV,
+				false,
+				&mut world.entity_mut(tables),
+			);
 		let key = world.spawn((ChildOf(root), RuntimeKey::default())).id();
 		world.flush();
 		world.entity_mut(key).insert(keyring);
@@ -524,7 +570,7 @@ mod test {
 		let rows = TableStore::new(
 			DurableObjectStore::new("TABLES")
 				.with_mount(Url::parse(&url).unwrap())
-				.remote_client(keyring)
+				.remote_client(&StageName::DEV, keyring)
 				.unwrap(),
 		)
 		.partition("lobby")
@@ -536,7 +582,10 @@ mod test {
 		TableStore::new(
 			DurableObjectStore::new("TABLES")
 				.with_mount(Url::parse(&url).unwrap())
-				.remote_client(RuntimeKeyring::memory("runtime-key").unwrap())
+				.remote_client(
+					&StageName::DEV,
+					RuntimeKeyring::memory("runtime-key").unwrap(),
+				)
 				.unwrap(),
 		)
 		.partition("lobby")
@@ -548,10 +597,37 @@ mod test {
 		.to_string()
 		.xpect_contains("runtime key");
 		DurableObjectStore::new("TABLES")
-			.remote_client(RuntimeKeyring::memory("runtime-key").unwrap())
+			.remote_client(
+				&StageName::DEV,
+				RuntimeKeyring::memory("runtime-key").unwrap(),
+			)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("declares no `mount`");
+			.xpect_contains("declares no `mounts` entry for the stage `dev`");
+	}
+
+	/// A runtime reaches the mount its stage names, else the one naming no
+	/// stage, and never another stage's.
+	#[beet_core::test]
+	fn mounts_by_stage() {
+		let url = |host: &str| {
+			Url::parse(&format!("https://{host}/_tables")).unwrap()
+		};
+		let store = DurableObjectStore::new("TABLES")
+			.with_mount_at(url("example.org"), Some(StageName::PROD))
+			.with_mount_at(url("dev.example.org"), Some(StageName::DEV));
+		store
+			.mount_at(&StageName::PROD)
+			.xpect_eq(Some(&url("example.org")));
+		store
+			.mount_at(&StageName::DEV)
+			.xpect_eq(Some(&url("dev.example.org")));
+		let staging = StageName::parse("staging").unwrap();
+		store.mount_at(&staging).xpect_none();
+		store
+			.with_mount(url("any.example.org"))
+			.mount_at(&staging)
+			.xpect_eq(Some(&url("any.example.org")));
 	}
 
 	/// The address crosses to the object in two headers the object strips,

@@ -423,7 +423,7 @@ Some of a package's routes are for its own runtimes alone: its tables served ove
 
 ```jsx
 <Router>
-	<DurableObjectStore binding="TABLES" mount="https://beet.org/_tables" {PackageTableStore}>
+	<DurableObjectStore binding="TABLES" mounts={[{url:"https://beet.org/_tables"}]} {PackageTableStore}>
 		<ServeTables prefix="_tables"/>
 	</DurableObjectStore>
 	<Stack>

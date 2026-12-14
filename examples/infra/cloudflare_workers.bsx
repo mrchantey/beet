@@ -18,7 +18,7 @@ the document declares the store. `examples/infra/cloudflare_tables.bsx` is a
 document mounting those tables, for a local `wrangler dev`. The bucket is one
 declaration every verb shares: `<R2BucketBlock label="package">` is the stack's
 package store, the account's public repo, and the Worker binds it by relation
-(`R2BucketRef`), each named through the stack per stage (`hello-workers--dev--site`
+(`R2BucketRef`) under the name it spreads (`R2Binding("PACKAGE")`), each named through the stack per stage (`hello-workers--dev--site`
 over `hello-workers--dev--package`). `deploy` creates the bucket
 (`<TofuApply layer="storage"/>`), publishes the package's release into it
 (`<PackagePush/>`, over R2's S3 api as the pair the deploy token derives,
@@ -73,7 +73,7 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 	<Stack name="hello-workers">
 		<!-- the bucket, the package store every verb reads, and the Worker
 		     binding it; the bucket holds nothing but published releases -->
-		<R2BucketBlock bx:ref="package" label="package" accept_data_loss=true {PackageStoreBlock}/>
+		<R2BucketBlock bx:ref="package" label="package" accept_data_loss=true {(PackageStoreBlock, R2Binding("PACKAGE"))}/>
 		<CloudflareWorkerBlock label="site" {R2BucketRef($entity:package)}/>
 		<!-- the table namespace, its partitions Durable Objects -->
 		<DurableObjectStore binding="TABLES"/>

@@ -74,6 +74,9 @@ mod local_storage_store;
 pub use indexed_db_store::*;
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
 pub use local_storage_store::*;
+// the Worker binding an R2 bucket is read through, inert but in a Worker
+mod r2_binding;
+pub use r2_binding::*;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 mod r2_workers_store;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]

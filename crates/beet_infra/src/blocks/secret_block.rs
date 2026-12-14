@@ -341,8 +341,7 @@ pub(crate) fn attach_secret_block(
 /// a [`SecretBlock`] or the package's [`RuntimeKey`] named by `bx:ref`:
 /// `<LightsailBlock {ReadsSecrets([$entity:ssh_host_key, $entity:runtime_key])}/>`. The
 /// compute grants read on exactly those addresses and no other compute in
-/// the stack is granted them, which is why neither declares a stack-wide
-/// grant. Lowered by `LightsailBlock`, whose IAM user policy it extends;
+/// the stack is granted them, as [`Reaches`] scopes a resource's grants. Lowered by `LightsailBlock`, whose IAM user policy it extends;
 /// another compute refuses it at render until it lowers the grant too.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Default)]

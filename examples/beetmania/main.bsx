@@ -287,11 +287,11 @@ judge or delete.
 				<TofuDestroy/>
 			</Group>
 			<DeployRoutes deploy={$entity:social_up} destroy={$entity:social_down}/>
-			<AtprotoHandleBlock domain="beet.org" dns_stage="prod" accounts={[$entity:beetmania, $entity:beetlover]}/>
+			<AtprotoHandleBlock domain="beet.org" stage="prod" accounts={[$entity:beetmania, $entity:beetlover]}/>
 			<!-- beet's lexicons rehearsed as `org.beet.beetmania.*`, the
 			     publisher named by `_lexicon.beetmania.beet.org` and, for the
 			     space type, `_lexicon.space.beetmania.beet.org` -->
-			<AtprotoLexiconBlock domain="beetmania.beet.org" dns_stage="prod" account={$entity:beetmania}/>
+			<AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account={$entity:beetmania}/>
 			<Route path="publish" {(ExchangeSequence, PublicationRef($entity:blog))}>
 				<AtprotoLexiconPublish/>
 				<StandardSitePublish/>

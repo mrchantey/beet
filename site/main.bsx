@@ -1,10 +1,11 @@
 <!--
 The single canonical entry for the beet website, and the one place its cloud
 resources are declared. Discovery loads it locally when the `beet` binary runs
-from the `site/` directory (`cd site && beet serve --server=http`), and the
-deployed Lightsail box loads the same entry from the release its deploy
-published into the package store, which its bootstrap pointer names at every
-start.
+from the `site/` directory (`cd site && beet serve --server=http`), and both
+deployed runtimes load the same entry from the release its deploy published
+into the package store: the Cloudflare Worker serving the web, pinned to the
+release by its `vars`, and the Lightsail box serving ssh, by the bootstrap
+pointer it reads at every start.
 The workspace commands that take a package as an argument (`beet check site`,
 `beet export-pdf site`) load it from the workspace root.
 
@@ -30,7 +31,7 @@ command route.
 
 ## One declaration, two meanings
 
-`<DynamoTableBlock label="events" {PackageTableStore}/>` is declared once under the stage `<Stack>`. The deploy provisions it into that stack, and the runtime attaches a table store for it, which the spread designates as this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Both sides compose `<stack-name>--<stage>--events` through the one resolved `Stack`, whose name comes from this entry's `<RuntimeConfig/>`, so they cannot disagree.
+`<DurableObjectStore bx:ref="tables" binding="TABLES" {PackageTableStore}/>` is declared once under the stage `<Stack>`, and the spread designates it this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Each runtime resolves it by where it runs. In the Worker every partition is a Durable Object, beet.org's own database the declaration's own partition, bound by the Worker's deploy with the migration that makes it SQLite. On the box, whose access is remote, it is the signed table client at the Worker's `<ServeTables/>`, the mount its stage names. A local launch keeps each partition as a SQLite file under `target/stores/TABLES`, its partition actions run one at a time as an object runs them. A bucket composes `<stack-name>--<stage>--<label>` through the one resolved `Stack`, whose name comes from this entry's `<RuntimeConfig/>`, so the deploy and the runtime cannot disagree.
 
 A resource belongs to the stack it is authored under and to no other. There is no
 adoption: a declaration outside every `<Stack>` still resolves its runtime name,
@@ -39,20 +40,14 @@ this?" rather than one inferred from the process stage.
 
 ## Analytics, and what outlives it
 
-Every event is a row of the `org.beet.net.analyticsEvent` table in the `events` Dynamo table the moment it happens, written by whichever process saw it, with nothing buffered, so the box and any other writer record at once and nothing is lost when one stops. The nightly job reduces each complete day to `org.beet.net.analyticsRollup` rows in the same table, then moves each day older than thirty to the `archive` bucket as one SQLite file, `analytics/events/<date>.db`, before retiring its rows (stamped with the table's `ttl`, so Dynamo deletes them for free). The aggregates are the long history and the archives the raw one; nothing in the `archive` bucket expires.
+Every event is a row of the `org.beet.net.analyticsEvent` table in the package's tables the moment it happens, written by whichever runtime saw it, with nothing buffered: the Worker writes its object directly and the box through the Worker's mount, so both record at once and nothing is lost when one stops. The nightly job reduces each complete day to `org.beet.net.analyticsRollup` rows in the same table, then moves each day older than thirty to the `cold-archive` R2 bucket as one SQLite file, `analytics/events/<date>.db`, before retiring its rows. The aggregates are the long history and the archives the raw one; nothing in the archive expires, and its lock refuses a delete or an overwrite of a file younger than thirty days.
 
-The job is a partition action, `analytics/rollup` in the `<PartitionRouter>` beneath the tables' declaration: it runs where the tables' partition is hosted, holding it from its first read to its last write, so two runs never interleave. Every caller is a `PartitionCall` sending it a request through the tables. Dynamo hosts no partition, so while the tables are a `<DynamoTableBlock>` every call is refused, naming `<DurableObjectStore/>`, the declaration that hosts one.
+The job is a partition action, `analytics/rollup` in the `<PartitionRouter>` beneath the tables' declaration: it runs where the tables' partition is hosted, inside the object in the Worker, holding it from its first read to its last write, so two runs never interleave. Every caller is a `PartitionCall` sending it a request through the tables. Its archive is the bucket by `bx:ref`, which the object reaches through the Worker's binding (`{R2Binding("ARCHIVE")}`) and a local launch through its stand-in.
 
-`<Route path="jobs">` calls that job and the deployed `rollup` lambda is the only
-thing that boots it: the schedule invokes the function, the function's `bootstrap`
-loads THIS document out of the package store and dispatches `rollup` into the `jobs`
-router. The function publishes no url, no gateway and no hostname, so a sweep
-that rolls up and archives the analytics is reachable by nothing but its timer, and
-the site's own router is a different url space entirely. `analytics rollup` calls it by hand, its params (`--full`, `--keep-days`) forwarded to the job.
+`analytics rollup` is that call, its params (`--full`, `--keep-days`) forwarded to the job, and the Worker's cron trigger runs the same command at 03:00 UTC (`<ScheduledJobBlock {InvokeTarget($entity:site_worker)}/>`), dispatched into this entry's commands, a url space no fetch reaches, as a function runs the command it launches on. So a sweep that rolls up and archives the analytics is reachable by nothing but its timer and the package's own operators.
 
-    beet --entry=site jobs                        # the job host, over http
     beet --entry=site analytics summary           # the aggregates + the raws after them, from the store the site writes to
-    beet --entry=site --stage=prod --service-access=remote analytics summary   # the same config, deployed
+    beet --entry=site --stage=prod --service-access=remote analytics summary   # the same config, deployed, through the Worker's mount
     beet --entry=site analytics rollup --full     # rebuild every day, archived ones included
 
 ## The served site
@@ -63,15 +58,22 @@ parks and starts the three long-running servers (`HttpServer`, the local live
 `TuiServer`, and the multi-tenant `SshTuiServer`). They dispatch into the content
 `Router` child, whose middleware and layout attach as component spreads: request
 logging, analytics, `--help`, terminal link navigation, the layout, and the cache
-policy (`CacheHeadersMiddleware` + `CacheHeaders` mark html pages edge-cacheable,
-which the Cloudflare proxy honors and the deploy/sync purge refreshes).
+policy (`CacheHeadersMiddleware` + `CacheHeaders` mark html pages cacheable,
+which the Worker's Workers Cache honors, every other response leaving it
+`no-store`; the cache is partitioned by Worker version, so a deploy or sync
+starts cold with no purge).
 Every route the site serves is one it names: `<Status/>` answers the runtime's
 state at `/status` (a page, or json for the health check),
 `<AnalyticsBeacon/>` takes the page views the analytics script posts,
 `<RecordVisit/>` the page loads the layout's recorder posts, counted in the
 package tables apart from analytics, and
 `<ClientIoRoute/>` is the channel `--watch` reloads a browser over, in a binary
-that has one. `<RoutesDir/>` serves the `routes/` pages, listed when the
+that has one. Two routes are kept to the package's own runtimes, each refusing
+a request the runtime key did not sign and recording no analytics:
+`<ServeTables prefix="_tables"/>` serves the package's tables, which the box
+reads and writes through, and `<PurgeCache path="_cache/purge"/>` purges the
+Worker's cache, for a writer outside it whose change no release pins (a record
+in a PDS a page renders). `<RoutesDir/>` serves the `routes/` pages, listed when the
 package compiles, and `<AssetsDir
 src="assets" cache="1h"/>` mounts the assets the site and blog reference,
 browser-cacheable for an hour, beside `scripts`, the site's own tracked
@@ -162,7 +164,7 @@ with the verbs it hosts) adds the tofu lifecycle routes
 stack hosts it, plus the two lifecycle verbs that run the `<Group>`s it names:
 `deploy` forward and `destroy` in reverse.
 
-The deploy publishes a version. Its group applies once per layer, and the order is the point: `<TofuApply layer="storage"/>` brings up the package store, the analytics table, the archive bucket and the box's machine bucket. `<NativeRuntime/>` and `<WasmRuntime/>` build the runtimes into the site, the borrowed and derived files land in its tree, and `<PackagePush/>` compiles the site into `site/.beet/pds/` (where a local `serve` compiles too, so an edit made there ships, each scene resolved), releases it at the version the push picks and publishes the release into the package store: the account's public repo, records and blobs by cid, so an unchanged file or runtime is never sent again. A release is created and never rewritten, so the push picks the version: the `<Package>` version is a floor, changed content ships as the next patch, an unchanged site publishes nothing, and a minor or major bump is declared there. A bare `<TofuApply/>` then converges the whole stack, the rollup function's code and environment naming the release, and `<LightsailRelease/>` points the box at it and rolls the unit onto it. Naming a layer no block declares is a loud error, never a silent skip.
+The deploy publishes a version. Its group applies once per layer, and the order is the point: `<EnsureRuntimeKey/>` mints the package's runtime key ahead of the first apply that renders a reader of it, and `<TofuApply layer="storage"/>` brings up the package store, the archive buckets, the analytics table the migration reads and the box's machine bucket. `<NativeRuntime/>` and `<WasmRuntime/>` build the runtimes into the site, the borrowed and derived files land in its tree, and `<PackagePush/>` compiles the site into `site/.beet/pds/` (where a local `serve` compiles too, so an edit made there ships, each scene resolved), releases it at the version the push picks and publishes the release into the package store: the account's public repo, records and blobs by cid, so an unchanged file or runtime is never sent again. A release is created and never rewritten, so the push picks the version: the `<Package>` version is a floor, changed content ships as the next patch, an unchanged site publishes nothing, and a minor or major bump is declared there. A bare `<TofuApply/>` then converges the whole stack, removing any record a Worker's custom domain now holds, `<CloudflareWorkerDeployAction/>` builds the Worker and uploads it with the release pinned in its `vars`, its custom domains, its cron trigger and its secrets, and `<LightsailRelease/>` points the box at the release and rolls the unit onto it, the Worker first so the box's tables are reachable when it boots. Naming a layer no block declares is a loud error, never a silent skip.
 
 Most deploys do NOT replace the box. The instance's cloud-init renders machine
 config only (Caddy, the sshd relocation, the CloudWatch agent, the unit), never a
@@ -178,20 +180,19 @@ ssh host key is a `<SecretBlock/>`, a parameter of the stack whose write-only
 value the full apply writes from this entry's `secrets.toml`, and the box reads it from
 there at every start, so it is in no rendered config, plan, state or disk.
 
-Cloudflare fronts the box: http hostnames are proxied and edge-cached `A` records
-at the static IP, ssh (and future live runtimes) ride the DNS-only `app.beet.org` /
-`app.dev.beet.org` hostnames straight to it. Caddy's Let's Encrypt certificates
+Each host is a `<DnsRecord>` beneath the compute that publishes it, at the stage it names, and the parent decides the lowering: under the Worker a custom domain wrangler creates and certifies, under the box an `A` record at its static IP. One authority is published by one compute at a stage, so moving a host between them is its record moving from one parent to the other, which the cutover is. The Worker answers the web names, `beet.org`, `www.beet.org` and `dev.beet.org`. ssh (and future live runtimes) ride the DNS-only `app.beet.org` / `app.dev.beet.org` hostnames straight to the box, which still serves `beet.org` and `dev.beet.org` through Caddy (`<CaddyHost/>`), unreached, so a rollback moving their records back finds it answering: the Caddyfile serves its names sorted, whichever declares them, so the move leaves the box as it was. `www` never reaches an origin, since the redirect answers ahead of one. Caddy's Let's Encrypt certificates
 are saved to the machine bucket's `caddy/` prefix and restored on a rebuild, so a replaced box
 serves on the certificate the last one held rather than issuing at boot.
-`<CloudflareZoneSetup/>` converges the zone-level edge config,
+`<CloudflareZoneSetup/>` converges the zone-level edge config, and
 `<CloudflareApexRedirect aliases=["www"]/>` answers every `www.beet.org` url with a
-`301` to the same path on `beet.org`, so a page has one address, and every deploy or sync ends with a
-`<CloudflarePurgeCache/>`, purging the stage's own proxied hostnames and no other stack's, after `<LightsailRelease/>` has proven the box serves the new release.
+`301` to the same path on `beet.org` at the edge, ahead of the Worker its custom domain names, so a page has one address.
 
 `rollback` moves the stage back to an older release, `latest` in the package
 store rewritten as a copy of it, then applies and rolls the box onto it as a
 deploy does; `rollforward` moves it to the newest. Nothing a release names is
 ever deleted, so either reaches every version the stage has served.
+
+The previous backend stays declared beside the new one until its data has moved and been verified: the `events` Dynamo table the box wrote, the S3 `archive` bucket its cold days went to and the S3 `package` bucket it boots from, which the box keeps reaching (`Reaches`) until the deploy that replaces its process, and which `tables/copy`, `tables/verify` and `store-verify` read as the migration's source. A rollback past that deploy is a rollback of this document too, since the release it moves to names the backend it was built against.
 
 The assets bucket lives on its own `shared` stage under the `shared/` route
 prefix, provisioned as its own stack since a source shared by developers is a
@@ -222,7 +223,7 @@ deploy verbs read them, and they are plain data in every build.
 `<Stack name="beet-social">`, since they share nothing with the site but the
 zone: no compute, no region, one record per account its
 `<AtprotoHandleBlock accounts={[..]}/>` names, and the probe that asks Bluesky's
-own resolver whether each answers with its account's did. `dns_stage="prod"`
+own resolver whether each answers with its account's did. `stage="prod"`
 guards the names exactly as the mail blocks do, so only `--stage=prod`
 publishes them. The block links behind `beet-cli`'s `atproto` feature with
 `infra`, so the route is gated on that pair too: a binary that never linked the block
@@ -257,8 +258,8 @@ beetmania audit --stage=prod`), so a stray under them is still found.
     just site-audit --stage=prod           # the zone holds exactly what we declare
 
     just beet-deploy [--stage=prod]        # the package: site, shared (and its asset push), social, in that order
-    just site-stage deploy [--stage=prod]  # the stage stack alone: stores -> runtimes -> push -> apply -> release -> watch -> purge
-    just beet-sync --stage=prod            # release what changed, no zone or storage layer
+    just site-stage deploy [--stage=prod]  # the stage stack alone: key -> stores -> runtimes -> push -> apply -> worker -> release -> watch
+    just beet-sync --stage=prod            # release what changed to the Worker and the box, no zone or storage layer
     just beet-watch                        # tail the instance logs
     just site-shared apply                 # provision the site assets bucket
     just site-shared pull                  # hydrate site/assets from it (no credentials)
@@ -315,7 +316,7 @@ announced in one run, a dry run first:
 
     just site-social publish --only=<slug> --announce=<slug> --dry-run   # read every line first
     just site-social publish --only=<slug> --announce=<slug>             # the week's post, its announcement and the reposts
-    just beet-sync --stage=prod                                          # promptly: release the index, roll the box, purge
+    just beet-sync --stage=prod                                          # promptly: release the index to the Worker and the box
     just site-social probe --stage=prod                                  # the handles, then the live site against the public repo
     just site-social publish                                             # update what is published, create nothing
 
@@ -325,7 +326,7 @@ will log, and an already published document reads `unchanged` exactly when its
 record matches the page. Nothing needs syncing between the publish and the
 announcement, but the document's `<link>` tag, a pasted url's card and the
 comments island all read the served index, so the sync follows the run in the
-same session, and it is live only once its release and its purge have run.
+same session, and it is live only once its release has run.
 The index changing is a change to the package, so the sync ships it as the
 next patch release.
 
@@ -365,12 +366,12 @@ binary serves the records and the comments (`atproto`).
      browser runtime its live pages boot (`just build-wasm-site`, or the
      deploy's `<WasmRuntime/>`), the page set with the embedded engine, so a
      page's scripts run in the one engine the build and the terminal run them
-     in; and the server the box and the rollup function both run (the
-     deploy's `<NativeRuntime/>`), a lambda-featured binary serving plainly
-     anywhere but a function -->
+     in; and the server the box runs (the deploy's `<NativeRuntime/>`). The
+     Worker is no runtime of the package: its deploy builds it, with the
+     features its `<CloudflareWorkerBlock>` names -->
 <Package name="beet-site" version="0.0.9">
 	<Runtime name="beet-site" platform="browser" features={["web_ui", "quickjs"]}/>
-	<Runtime name="beet-site-server" platform="linux-x64" features={["aws", "ssh", "geoip", "atproto", "lambda", "sqlite"]}/>
+	<Runtime name="beet-site-server" platform="linux-x64" features={["aws", "ssh", "geoip", "atproto", "sqlite"]}/>
 </Package>
 <!-- `assets/` is hydrated from the shared bucket and gitignored, and still
      files of the package, so a release serves them -->
@@ -476,6 +477,11 @@ binary serves the records and the comments (`atproto`).
 			     metadata, naming the public key `atproto/client-key` wrote
 			     to `atproto/client-keys.json`, and the consent's landing page -->
 			<Fragment bx:cfg="feature:atproto"><AtprotoClientRoutes/></Fragment>
+			<!-- kept to the package's own runtimes, see "The served site"
+			     above: the tables the box reads and writes through, and the
+			     purge of the Worker's cache -->
+			<ServeTables prefix="_tables" {StoreRef($entity:tables)}/>
+			<PurgeCache path="_cache/purge"/>
 			<RoutesDir src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
 			<!-- the blog is its own url subtree so it can wear its own chrome: the
 			     posts are discovered here rather than by the root dir (which excludes
@@ -517,16 +523,6 @@ binary serves the records and the comments (`atproto`).
 			<ServeRuntimes cache="1h"/>
 		</Router>
 	</Route>
-	<!-- the nightly job host: its own url space and its own process. The rollup
-	     lambda is the only thing that ever boots this verb, so compaction is
-	     unreachable from the served site even though both live in this file.
-	     The job itself is a partition action beneath the tables, see "Analytics,
-	     and what outlives it" above. -->
-	<Route path="jobs" {HttpServer}>
-		<Router>
-			<Route path="rollup" {PartitionCall{path: "analytics/rollup"}}/>
-		</Router>
-	</Route>
 	<!-- the report reads this package's tables, the ones the serving
 	     router's `AnalyticsConfig` writes to, so `beet --entry=site analytics
 	     summary` reads exactly what the served site wrote, locally or
@@ -539,7 +535,10 @@ binary serves the records and the comments (`atproto`).
 	<CopyTables/>
 	<VerifyTables/>
 	<ExportTables/>
-	<!-- the same job by hand, through the same tables -->
+	<!-- the nightly job, by hand or by the Worker's cron trigger, which
+	     dispatches it into this url space, one no fetch reaches. The job
+	     itself is a partition action beneath the tables, see "Analytics, and
+	     what outlives it" above. -->
 	<Route path="analytics/rollup" {PartitionCall{path: "analytics/rollup"}}/>
 	<!-- the deploy credentials this entry deploys with, one per provider,
 	     `beet-site-deploy` at each, sealed in this entry's own document:
@@ -565,27 +564,50 @@ binary serves the records and the comments (`atproto`).
 	     excluded declaration binds to nothing (see "The deploy" above). -->
 	<Route path="site">
 		<Stack>
+			<!-- the key the package's runtimes sign each other's requests with:
+			     the box's to the Worker's `<ServeTables/>`, an operator's to
+			     its `<PurgeCache/>`. Minted by the deploy's `<EnsureRuntimeKey/>`
+			     into the stack's secret store, read by the box and bound into
+			     the Worker. -->
+			<RuntimeKey bx:ref="runtime_key"/>
 			<!-- the analytics database: raw events and their daily aggregates,
-			     each event a row written as it happens, in Dynamo's single-table
-			     layout. Granted to the box that records and the job that rolls up
-			     and archives, the two computes of this stack. Its partition router
-			     holds the job, refused while the tables host no partition. -->
-			<DynamoTableBlock label="events" {PackageTableStore}>
+			     each event a row written as it happens. In the Worker every
+			     partition is a Durable Object in the `TABLES` namespace, on the
+			     box the signed client at the Worker's mount its stage names, and
+			     locally a SQLite file per partition. Its partition router holds
+			     the job, run inside the partition it reads. -->
+			<DurableObjectStore bx:ref="tables" binding="TABLES"
+				mounts={[{url:"https://beet.org/_tables", stage:"prod"}, {url:"https://dev.beet.org/_tables", stage:"dev"}]}
+				{PackageTableStore}>
 				<PartitionRouter>
 					<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 				</PartitionRouter>
-			</DynamoTableBlock>
+			</DurableObjectStore>
 			<!-- the PACKAGE STORE, the public repo every release of the site is
-			     published into, records and blobs by cid. The box does not bake
-			     the release into its `user_data` (that would rebuild it every
-			     deploy); its bootstrap pointer names it, resolved at every start,
-			     so a rollback moves the binary and its scenes together. -->
-			<S3BucketBlock label="package" {PackageStoreBlock}/>
-			<!-- the `archive` profile: append-only cold data, the inverse of the package
-			     bucket by lifecycle. Never touched by a deploy sync, which would prune
-			     it. Analytics owns the `analytics/` prefix: each cold day's events as
-			     one SQLite file, the primary raw history, so nothing here expires. -->
-			<S3BucketBlock bx:ref="archive" label="archive" runtime_write=true object_versioning=true/>
+			     published into, records and blobs by cid: the Worker reads it
+			     through its `PACKAGE` binding, the box as the bucket's parked read pair.
+			     Neither bakes the release in; the Worker's `vars` and the box's
+			     bootstrap pointer name it, so a rollback moves the binary and its
+			     scenes together. Every byte is rebuilt from the source of record,
+			     and a lock would refuse the push's move of `latest`, so it admits
+			     the loss rather than locking. -->
+			<R2BucketBlock bx:ref="package" label="package" accept_data_loss=true read_only=true {(PackageStoreBlock, R2Binding("PACKAGE"))}/>
+			<!-- the archive: append-only cold data, the inverse of the package
+			     bucket by lifecycle. Never touched by a deploy sync, which would
+			     prune it. Analytics owns the `analytics/` prefix: each cold day's
+			     events as one SQLite file, the primary raw history, so nothing
+			     here expires, and the lock refuses a delete or an overwrite of a
+			     file younger than thirty days. The objects write it through the
+			     Worker's `ARCHIVE` binding. -->
+			<R2BucketBlock bx:ref="archive" label="cold-archive" retain_days=30 {R2Binding("ARCHIVE")}/>
+			<!-- the previous backend, kept declared for the migration window:
+			     the box serving now boots from the S3 package bucket and records
+			     to the Dynamo table, so both keep their grants until a deploy
+			     replaces it, and the copy and the verify read them as the
+			     migration's source. Nothing designates them. -->
+			<DynamoTableBlock bx:ref="dynamo_events" label="events"/>
+			<S3BucketBlock bx:ref="s3_package" label="package"/>
+			<S3BucketBlock bx:ref="s3_archive" label="archive" runtime_write=true object_versioning=true/>
 			<!-- the box's ssh host key, so every start presents one fingerprint: the
 			     `BEET_SSH_HOST_KEY` record, written by the full apply into this
 			     stack's parameter `/beet-site/<stage>/ssh-host-key` as a write-only
@@ -597,32 +619,44 @@ binary serves the records and the comments (`atproto`).
 			<!-- everything from here down is the deploy machinery, absent from the lean binary -->
 			<Fragment bx:cfg="feature:infra">
 			<!-- the box: one `small_3_0` (2 GB, a known monthly price, no load
-			     balancer) running the release the stack serves, http behind
-			     Caddy and the beet ssh terminal on 22, its own sshd moved to
-			     2222. It alone is granted read on the host key. Each record is
+			     balancer) running the release the stack serves, the beet ssh
+			     terminal on 22 and http behind Caddy, its own sshd moved to
+			     2222. It reads the host key and the runtime key, and reaches
+			     the previous backend the running box still writes (`Reaches`),
+			     its package bucket implied, nothing else. Each host is
 			     published by the one stage it names, so a `dev` deploy never
-			     touches the production apex: the http names proxied and
-			     edge-cached, ssh on the DNS-only `app` names, since Cloudflare
-			     does not proxy raw TCP. -->
-			<LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve" {ReadsSecrets([$entity:ssh_host_key])}>
-				<DnsRecord authority="beet.org" proxied=true stage="prod"/>
-				<DnsRecord authority="www.beet.org" proxied=true stage="prod"/>
+			     touches the production apex: ssh on the DNS-only `app` names,
+			     since Cloudflare does not proxy raw TCP. The web names are the
+			     Worker's, the apexes kept in the Caddyfile alone
+			     (`<CaddyHost/>`), see "Cloudflare fronts the box" above. -->
+			<LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve" {(ReadsSecrets([$entity:ssh_host_key, $entity:runtime_key]), Reaches([$entity:dynamo_events, $entity:s3_package, $entity:s3_archive]))}>
+				<CaddyHost authority="beet.org" stage="prod"/>
 				<DnsRecord authority="app.beet.org" stage="prod"/>
-				<DnsRecord authority="dev.beet.org" proxied=true stage="dev"/>
+				<CaddyHost authority="dev.beet.org" stage="dev"/>
 				<DnsRecord authority="app.dev.beet.org" stage="dev"/>
 			</LightsailBlock>
-			<!-- the box is replaceable, so it owns no durable timer: the rollup runs
-			     as an invoke-only lambda (no url, no gateway) the schedule calls
-			     at 03:00 UTC, booting the `jobs` verb of this same document, given
-			     the service maximum since a sweep is not a request. -->
-			<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs"/>
-			<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup_fn)} schedule="0 3 * * *" path="rollup"/>
+			<!-- the Worker: `beet-cli` compiled to wasm, serving the web from the
+			     release in the package bucket it binds, its tables' objects
+			     exported beside it, and bound to the runtime key it verifies the
+			     box's requests with. Its hosts are custom domains, each at the
+			     stage it names, `www` among them so the edge's redirect has
+			     proxied traffic to answer. -->
+			<CloudflareWorkerBlock bx:ref="site_worker" label="site" features={["sqlite", "atproto"]} {(R2BucketRef($entity:package), ReadsSecrets([$entity:runtime_key]))}>
+				<DnsRecord authority="beet.org" stage="prod"/>
+				<DnsRecord authority="www.beet.org" stage="prod"/>
+				<DnsRecord authority="dev.beet.org" stage="dev"/>
+			</CloudflareWorkerBlock>
+			<!-- the nightly rollup, a cron trigger on the Worker at 03:00 UTC
+			     dispatching `analytics/rollup` into this entry's commands -->
+			<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:site_worker)} schedule="0 3 * * *" path="analytics/rollup"/>
 			<!-- 💡 what a deploy DOES, as an ordered group rather than a route: the
 			     `deploy` verb `<DeployRoutes/>` spawns runs this list forward. -->
 			<Group bx:ref="site_up">
 				<!-- the ssh authority the box's management sshd trusts, before
 				     the first apply renders the box that reads it -->
 				<EnsureSshAuthority/>
+				<!-- the runtime key, before the first apply renders a reader -->
+				<EnsureRuntimeKey/>
 				<TofuApply layer="storage"/>
 				<!-- the runtimes this release ships, built into the package -->
 				<NativeRuntime package="site"/>
@@ -634,25 +668,29 @@ binary serves the records and the comments (`atproto`).
 				<!-- compiled into `site/.beet/pds/`, released, and published
 				     into the package store as the release the stage serves -->
 				<PackagePush package="site"/>
+				<!-- the apply removes any record a custom domain now takes,
+				     then the Worker uploads with the release in its `vars`,
+				     ahead of the box, which reads its tables through it -->
 				<TofuApply/>
+				<CloudflareWorkerDeployAction/>
 				<LightsailRelease/>
 				<CloudflareZoneSetup/>
 				<CloudflareApexRedirect aliases=["www"]/>
 				<LightsailWatch timeout="300s"/>
-				<CloudflarePurgeCache/>
 			</Group>
 			<!-- 💡 ..and the teardown, authored in the same CONVERGENCE order so
-			     `destroy` running it backwards takes the state carriers off last.
-			     This stack owns nothing outside terraform, so there is nothing
-			     between the two. -->
+			     `destroy` running it backwards takes the state carriers off last:
+			     the Worker first, with its custom domains, cron and secrets,
+			     emptying the package bucket the destroy then removes. -->
 			<Group bx:ref="site_down">
 				<StackTeardown/>
 				<TofuDestroy/>
+				<CloudflareDestroy/>
 			</Group>
 			<DeployRoutes deploy={$entity:site_up} destroy={$entity:site_down}/>
 			<!-- a release of what changed without the zone or the storage
 			     layer: the deploy's steps from the runtimes to the box, the
-			     apply moving the rollup function's environment onto it -->
+			     Worker's upload pinning the release in its `vars` -->
 			<Route path="sync" {ExchangeSequence}>
 				<NativeRuntime package="site"/>
 				<WasmRuntime package="site"/>
@@ -660,8 +698,8 @@ binary serves the records and the comments (`atproto`).
 				<Derive/>
 				<PackagePush package="site"/>
 				<TofuApply/>
+				<CloudflareWorkerDeployAction/>
 				<LightsailRelease/>
-				<CloudflarePurgeCache/>
 			</Route>
 			<Route path="watch" {ExchangeSequence}>
 				<LightsailWatch timeout="300s"/>
@@ -744,12 +782,12 @@ binary serves the records and the comments (`atproto`).
 			     `did=<did>`. `beet.org`'s handle is the APEX, the domain
 			     itself. No `dns` attribute: the records land in the
 			     `CloudflareZone` declared on the root. -->
-			<AtprotoHandleBlock domain="beet.org" dns_stage="prod"
+			<AtprotoHandleBlock domain="beet.org" stage="prod"
 				accounts={[$entity:beet_org, $entity:pete]}/>
 			<!-- beet's lexicons, `org.beet.*`, published by `beet.org`: one
 			     TXT record per authority, `_lexicon.beet.org` and
 			     `_lexicon.space.beet.org`, see "The lexicons" above -->
-			<AtprotoLexiconBlock domain="beet.org" dns_stage="prod" account={$entity:beet_org}/>
+			<AtprotoLexiconBlock domain="beet.org" stage="prod" account={$entity:beet_org}/>
 			<!-- the lexicons, then the blog's records on `beet.org`'s public
 			     repo, published on purpose and one post at a time, see "The
 			     publication" above -->
