@@ -1405,8 +1405,9 @@ pub async fn CloudflareDestroy(
 		},
 		_ => WorkerProject::names(&cx).await?,
 	};
-	// each custom domain the stage publishes, with the record and the
-	// certificate its upload made, so none outlives a Worker that is gone
+	// each custom domain the stage publishes, with the record its upload
+	// made, so none outlives a Worker that is gone (an advanced certificate
+	// issued for the hostname is not removed with it)
 	for domain in &domains {
 		match wrangler_ext::delete_custom_domain(&access, &account, domain)
 			.await?

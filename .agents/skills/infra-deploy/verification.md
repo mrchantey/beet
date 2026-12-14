@@ -1,6 +1,15 @@
 # Verify the live site
 
-Run the same checks on each target. For local, use the ports from `serve` and `BEET_STAGE=dev`. For dev, use `https://dev.beet.org`, `app.dev.beet.org:22`, and `BEET_STAGE=dev`. For prod, use `https://beet.org`, `app.beet.org:22`, and `BEET_STAGE=prod`. Take the analytics baseline in [check e](#e-cross-transport-analytics) **before** the browser, screenshot, and SSH visits. Check f is cloud-only; report an expected limitation separately from a pass.
+Run the same checks on each target. The web half is the Worker's and the ssh half the box's, and both write one database.
+
+| target | web base url | ssh | stage |
+| --- | --- | --- | --- |
+| local, native | `http://localhost:<http_port>` from `serve` | `127.0.0.1:<ssh_port>` | `dev` |
+| local, Worker | `http://127.0.0.1:8787` under `wrangler dev` | the native runtime in the box's role | `dev` |
+| dev | `https://dev.beet.org` | `app.dev.beet.org:22` | `dev` |
+| prod | `https://beet.org` | `app.beet.org:22` | `prod` |
+
+Take the analytics baseline in [check e](#e-cross-transport-analytics) **before** the browser, screenshot and SSH visits. Prod is checked read-only: no fixture events, no rollup overrides, no conformance tables and no tampering, each check naming its prod form. Report an accepted limitation separately from a pass.
 
 ## a. Raw HTTP
 
@@ -19,8 +28,13 @@ Use `curl` without following redirects when asserting a status or `Location`. Ve
 | `/deploy` | `404`, deploy verbs are not reachable on the served router |
 | `/runtime/beet-full.wasm`, `/wasm/beet-full.wasm`, `/assets/wasm/beet-full.wasm` | `404`, old workspace build outputs must not ship |
 | `/` and an unknown path with `Accept: application/json` | `200` with JSON for `/`, `404` for the miss, never `500` |
+| `/_tables` and `/_cache/purge` unsigned, any method | `401`, kept to the package's runtimes |
+| dev and prod: `www.<apex>/blog?x=1` (prod `https://www.beet.org/blog?x=1`) | `301` to `https://beet.org/blog?x=1`, the same path and query on the apex |
+| dev and prod: `/` twice | the second answers `cf-cache-status: HIT` |
 
-The counter carries an `application/vnd.beet.bootstrap` script and imports `/runtime/beet-site/browser/main.js?build=<cid>`. Fetch the referenced URL and confirm `200`. Other pages must not include a bootstrap script or `.wasm` URL. [`tests/site.rs`](../../../tests/site.rs) covers the in-process wiring. A legacy wasm path serving successfully suggests a stale or incorrectly borrowed file under `site/assets`; pulling assets does not prune that tree.
+The counter carries an `application/vnd.beet.bootstrap` script and imports `/runtime/beet-site/browser/main.js?build=<cid>`. Fetch the referenced URL and confirm `200`. Other pages must not include a bootstrap script or `.wasm` URL. [`tests/site.rs`](../../../tests/site.rs) covers the in-process wiring. A legacy wasm path serving successfully suggests a stale or incorrectly borrowed file under `site/assets`, since pulling assets does not prune that tree.
+
+A cache hit never runs the Worker, so a header the Worker sets is proven on a miss, and a row asserting what leaves the edge reads it on a `HIT`. A `HIT` on a response the site declares no `Cache-Control` for is a failure, since such a response leaves the Worker `no-store`.
 
 ## b. Browser
 
@@ -31,7 +45,7 @@ BEET_STAGE=<stage> BEET_BASE_URL=<BASE_URL> cargo test --test site_browser \
   --features router,json,testing,webdriver -- --include-ignored
 ```
 
-Use `cargo-queue` for the test when available. Confirm the case actually ran: it skips when `BEET_BASE_URL` is unset. On local, rebuild with `just build-wasm-site` before testing. [`tests/site_browser.rs`](../../../tests/site_browser.rs) is the source of truth for live counter clicks, link navigation, asset responses, stage-specific docs visibility, desktop layout, and mobile overflow. Do not ignore client errors or failed subresources; extend the test rather than adding an ad hoc duplicate.
+Use `cargo-queue` for the test when available. Confirm the case actually ran: it skips when `BEET_BASE_URL` is unset. On local, rebuild with `just build-wasm-site` before testing. [`tests/site_browser.rs`](../../../tests/site_browser.rs) is the source of truth for live counter clicks, link navigation, asset responses, stage-specific docs visibility, desktop layout, and mobile overflow. Do not ignore client errors or failed subresources. Extend the test rather than adding an ad hoc duplicate.
 
 ## c. Screenshots
 
@@ -47,25 +61,42 @@ Check typography, controls, and layout, and verify that light and dark differ. D
 
 ## d. SSH
 
-Follow [SSH verification](ssh-verification.md) on the TUI port. Check the pinned fingerprint and run `ssh.sh` for navigation, concurrent sessions, counter state, no-PTY behavior, and images. The management port is not a substitute for this check.
+Follow [SSH verification](ssh-verification.md) on the TUI port. Check the pinned fingerprint and run `ssh.sh` for navigation, concurrent sessions, counter state, no-PTY behavior, and images. The management port is not a substitute for this check. Across a deploy that replaces the box, the fingerprint read after must equal the one read before, and both the site record's.
 
 ## e. Cross-transport analytics
 
-Query the summary before checks b–d and again afterwards. On local, query the table from the workspace entry while the server holds the site-entry lock. On dev and prod, wait until any running deploy exits before querying through the site entry.
+One database, two writers: the Worker records `Web` events into its object directly, and the box records `Terminal` events into the same object through the Worker's signed mount. Query the summary before checks b to d and again afterwards, through the same signed mount the box writes through:
 
 ```sh
-cargo run -p beet-cli -- analytics summary --store=fs:target/stores/beet-site--dev--events
-just beet-site --stage=<stage> --service-access=remote analytics summary
+cargo run -p beet-cli -- analytics summary --store=sqlite:target/stores/TABLES/root.db   # local, native, while serve holds the site lock
+just beet-site --stage=<stage> --service-access=remote analytics summary                     # local Worker, dev and prod
 ```
 
-The event total must increase and prior events must remain visible. Confirm the summary contains page views for the paths visited, both `Web` and `Terminal` client kinds, and a country for web visits on dev/prod. A fresh cloud stage can already have events from internet probes, so check the delta rather than assuming a zero baseline. For missing countries, check that `assets/databases/country.mmdb` was pulled and borrowed into the published site. For zero events or 5xx responses, inspect the runtime logs for analytics writes and table names; search request status lines such as `-> 5[0-9][0-9]`, not a bare `500` that also matches durations.
+On local, query from the workspace entry while the server holds the site-entry lock. On dev and prod, wait until any running deploy exits before querying through the site entry. The event total must increase and prior events must remain visible. The summary must contain page views for the paths visited, both `Web` and `Terminal` client kinds landing after the baseline, and a country for web visits on dev and prod, which the Worker reads from `request.cf.country`. A fresh cloud stage can already have events from internet probes, so check the delta rather than assuming a zero baseline. For zero events or 5xx responses, read the Worker's log (`wrangler tail beet-site--<stage>--site`) and the box's (`just beet-watch --stage=<stage>`) for the analytics writes, searching request status lines such as `-> 5[0-9][0-9]` rather than a bare `500`, which also matches durations. A `401` from `_tables` in the box's log means the box and the Worker hold different runtime keys.
 
-The fast in-process check is `cargo test --test beet_site_analytics --features router,json,fs,testing`. It does not replace the live cross-transport check.
+The fast in-process check is `just test-site` and `cargo test --test beet_site_analytics --features router,json,fs,testing,sqlite`. It does not replace the live cross-transport check.
 
 ## f. Nightly rollup
 
-The `beet-site--<stage>--rollup-daily` schedule invokes `beet-site--<stage>--rollup-function` at 03:00 UTC. Verify the schedule is enabled and targets that function with the `rollup` payload. The function is invoke-only; its logs are `/aws/lambda/beet-site--<stage>--rollup-function`.
+The `rollup-daily` cron trigger on the Worker (`0 3 * * *`, UTC) dispatches `analytics/rollup` into the entry's commands, a partition action that runs inside the tables' object. `analytics rollup` by hand sends the same request to the same object.
 
-[`site/main.bsx`](../../../site/main.bsx) currently declares a `DynamoTableBlock`, which cannot host the partition action. The resulting `TableError::Unsupported` naming `DurableObjectStore` is a known limitation, not a passing rollup. Record the operator's acceptance before deployment and confirm any failure you see matches that limitation. Skip this check locally, where there is no scheduled Lambda.
+- **The trigger.** Confirm the Worker's deployed config lists the trigger (the `triggers.crons` of the `wrangler.jsonc` the deploy wrote, or the dashboard's Triggers settings), and after the next 03:00 UTC that the run succeeded: the dashboard's past cron events show it with no error, and the summary gains the aggregate for the day just completed. Under `wrangler dev`, fire the real handler with the schedule's own expression (`curl 'http://127.0.0.1:8787/cdn-cgi/local/scheduled?cron=0+3+*+*+*&format=json'`, as `rolls_up_from_a_cron_trigger` does). A deployed trigger cannot be fired on demand, so on dev the check spans one 03:00 UTC.
+- **The job, by hand,** on local and dev: with a fixture event dated yesterday, `just beet-site --stage=<stage> --service-access=remote analytics rollup --keep-days=0` writes the day's aggregate rows, archives `analytics/events/<date>.db` to the cold archive and retires the archived rows. Reopen the archive (`analytics summary --store=sqlite:<downloaded file>`) and confirm it holds the day's events. A repeat reports `0 days`. The cold archive's lock refuses an overwrite of a file younger than 30 days, so `--full` over an archived day fails within that window by design.
+- **Prod** is read-only: confirm the trigger exists and that the last night's run wrote its aggregate. Never inject test events or run with `--full` or `--keep-days` on prod.
 
-When verifying a deployment that supports rollup, look for `Post /rollup -> 200` in the latest log stream and confirm `analytics summary` spans the aggregate days. `--raw-only` reads only raw events. On dev, exercise a complete UTC day: with a fixture event dated yesterday, verify aggregate rows, then `analytics/events/<date>.db` in the archive bucket and the archived rows marked for expiration if testing with `keep_days=0`. Use the schedule's `ScheduledInvoke` payload for manual invocations. A repeat should report `0 days`. On prod, verify read-only by default. Never inject test events or run with `full` or `keep_days` overrides on prod.
+A failed cron, error `1102` or "Worker exceeded resource limits" on any run is the Workers Free plan breaking (the `workers-deploy` plan's decision D13). Record which duty broke and do not retry it into a pass.
+
+## g. The object path
+
+Each partition is its own Durable Object, and the mount refuses what the runtime key did not sign.
+
+- **Local Worker and dev:** run the table conformance suite through the stage's signed mount, the `durable_objects` and `wrangler_dev_refuses_unsigned` cases of `beet_net` and `runs_in_an_object` of `beet_router` (the `workers-deploy` plan's `scripts/` has `run.sh` and `run_router.sh`), each partition a separate object, an in-partition action run under concurrency with every write landing once, and an unsigned request refused `401`.
+- **Prod:** a signed read only (`analytics summary` through the mount, check e) and an unsigned request refused (check a's row). The conformance suite writes partitions of its own, which would stay in prod's namespace, so it never runs there.
+
+## h. The PDS boundary
+
+A published release is the account's public repo, readable with no credential and verified by cid.
+
+- **Anonymous fetch.** Read the release record from the Worker's public `/package` mount with no credential (`curl <base>/package/records/org.beet.release/<package>:latest.cbor`), then boot a native runtime from that url alone, pinned to the cid the deploy logged (`--package='<the deploy's BEET_PACKAGE, its pds= replaced by <base>/package>' --package-cid=<cid>`), and confirm it serves `/`.
+- **Refusal.** Local and dev: a runtime refuses a release whose scene blob was altered in the store, naming the cid and what the bytes hash to (natively, `boots_the_release_and_refuses_altered_bytes`; through the Worker, an altered blob in the local bucket). Prod: the same boot pinned to a cid the release does not have is refused naming both cids. Nothing in prod's bucket is altered.
+- **Export.** `just beet-site --stage=<stage> --service-access=remote tables/export --dest=fs:.agents/tmp/<step> --path=tables.db` writes the declaration's own partition as one SQLite file, and `analytics summary --store=sqlite:.agents/tmp/<step>/tables.db` reads the same totals as check e's last read.

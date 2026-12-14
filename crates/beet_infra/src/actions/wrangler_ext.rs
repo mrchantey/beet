@@ -59,8 +59,9 @@ pub async fn deploy(
 ///
 /// REST rather than wrangler, which has no verb for removing one custom domain.
 ///
-/// Deleting the custom domain also removes the zone record and the certificate
-/// wrangler provisioned with it, since the upload created all three together.
+/// Deleting the custom domain also removes the zone record wrangler made for
+/// it, but not an advanced certificate Cloudflare issued for the hostname,
+/// which outlives it (Cloudflare's custom domains docs).
 pub async fn delete_custom_domain(
 	access: &CloudflareAccess,
 	account: &CloudflareAccount,

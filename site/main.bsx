@@ -647,7 +647,7 @@ binary serves the records and the comments (`atproto`).
 			     touches the production apex: ssh on the DNS-only `app` names,
 			     since Cloudflare does not proxy raw TCP. The web names are the
 			     Worker's, the apexes kept in the Caddyfile alone
-			     (`<CaddyHost/>`), see "Cloudflare fronts the box" above. -->
+			     (`<CaddyHost/>`), see "The deploy" above. -->
 			<LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve" {(ReadsSecrets([$entity:ssh_host_key, $entity:runtime_key]), Reaches([$entity:dynamo_events, $entity:s3_package, $entity:s3_archive]))}>
 				<CaddyHost authority="beet.org" stage="prod"/>
 				<DnsRecord authority="app.beet.org" stage="prod"/>
