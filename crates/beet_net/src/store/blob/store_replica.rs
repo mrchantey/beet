@@ -77,16 +77,12 @@ pub struct StoreReplica {
 
 impl StoreReplica {
 	/// The IndexedDB database a browser mirrors every replica's edited state
-	/// in, one key per mark in its `blobs` object store
-	/// ([`IndexedDbStore::OBJECT_STORE`]).
+	/// in, one key per mark in [`MARK_STORE`](Self::MARK_STORE).
 	pub const MARK_DB: &'static str = "beet-replica";
-	/// The object store [`MARK_DB`](Self::MARK_DB) keeps the marks in.
-	#[cfg(all(target_arch = "wasm32", feature = "std"))]
-	pub const MARK_STORE: &'static str = IndexedDbStore::OBJECT_STORE;
 	/// The object store [`MARK_DB`](Self::MARK_DB) keeps the marks in, the
-	/// one every browser store database holds.
-	#[cfg(not(all(target_arch = "wasm32", feature = "std")))]
-	pub const MARK_STORE: &'static str = "blobs";
+	/// one every database holds ([`IndexedDbProtocol::OBJECT_STORE`]).
+	#[cfg(feature = "std")]
+	pub const MARK_STORE: &'static str = IndexedDbProtocol::OBJECT_STORE;
 	/// The key at the local half's base the edits are journaled under, never
 	/// listed: one line per edited path, `w` or `r` (written or removed), the
 	/// upstream's version it was made against or `-` for none, and the path

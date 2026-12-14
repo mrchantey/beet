@@ -1,18 +1,27 @@
+//! [`IndexedDbStore`]: a blob store in the browser's IndexedDB, every open
+//! of its database following [`IndexedDbProtocol`].
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
 use js_sys::Uint8Array;
 use send_wrapper::SendWrapper;
+use std::cell::Cell;
+use std::cell::RefCell;
+use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::IdbDatabase;
+use web_sys::IdbObjectStore;
+use web_sys::IdbRequest;
 use web_sys::IdbTransactionMode;
 
 /// A store provider backed by browser IndexedDB.
 ///
 /// Suited to large binary payloads (ie ML model weights) that exceed the
 /// per-origin `localStorage` quota. Each store uses a dedicated database
-/// with a single object store keyed by [`FwdPath`] strings.
+/// with a single object store keyed by [`FwdPath`] strings, opened as
+/// [`IndexedDbProtocol`] says: under its lock, one connection per database
+/// for this runtime.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[component(on_insert = BlobStore::on_insert::<Self>)]
@@ -24,12 +33,9 @@ pub struct IndexedDbStore {
 	subfolder: Option<FwdPath>,
 }
 
-const STORE_NAME: &str = IndexedDbStore::OBJECT_STORE;
+const STORE_NAME: &str = IndexedDbProtocol::OBJECT_STORE;
 
 impl IndexedDbStore {
-	/// The one object store each database holds, its keys the stored paths.
-	pub const OBJECT_STORE: &'static str = "blobs";
-
 	/// Creates a new IndexedDB-backed store provider.
 	pub fn new(db_name: impl Into<SmolStr>) -> Self {
 		Self {
@@ -52,17 +58,59 @@ impl IndexedDbStore {
 	}
 }
 
-/// An open connection that closes on [`Drop`], so no code path can leak a
-/// handle (an open handle blocks a later `deleteDatabase` indefinitely).
-struct Db(IdbDatabase);
-
-impl Drop for Db {
-	fn drop(&mut self) { self.0.close(); }
+/// What an open does where its database is uncreated.
+#[derive(Clone, Copy)]
+enum Upgrade {
+	/// Create it with its object store.
+	Create,
+	/// Abort the creation, so the database stays uncreated.
+	Probe,
 }
 
-impl core::ops::Deref for Db {
-	type Target = IdbDatabase;
-	fn deref(&self) -> &Self::Target { &self.0 }
+/// One connection of this runtime's, closed on `versionchange` so another
+/// opener's delete proceeds, and dropped at its next use once closed.
+struct Connection {
+	db: IdbDatabase,
+	/// Set once the connection closed, by a `versionchange` or the browser.
+	closed: Rc<Cell<bool>>,
+	_versionchange: HtmlEventHandler,
+	_close: HtmlEventHandler,
+}
+
+impl Connection {
+	fn new(db: IdbDatabase) -> Self {
+		let closed = Rc::new(Cell::new(false));
+		// a handler never drops itself: it only marks the connection closed
+		let versionchange =
+			HtmlEventHandler::new("versionchange", db.clone(), {
+				let db = db.clone();
+				let closed = closed.clone();
+				move |_: web_sys::Event| {
+					db.close();
+					closed.set(true);
+				}
+			});
+		let close = HtmlEventHandler::new("close", db.clone(), {
+			let closed = closed.clone();
+			move |_: web_sys::Event| closed.set(true)
+		});
+		Self {
+			db,
+			closed,
+			_versionchange: versionchange,
+			_close: close,
+		}
+	}
+}
+
+impl Drop for Connection {
+	fn drop(&mut self) { self.db.close(); }
+}
+
+std::thread_local! {
+	/// This runtime's connections, one per database.
+	static CONNECTIONS: RefCell<HashMap<SmolStr, Connection>> =
+		RefCell::default();
 }
 
 /// The `indexedDB` factory of this global scope, a tab's window or a
@@ -76,98 +124,6 @@ fn factory() -> Result<web_sys::IdbFactory> {
 		.map_err(|_| bevyhow!("idb: `indexedDB` is not a factory"))
 }
 
-/// Await an idb request through its `success`/`error` events. The handler
-/// closures are held across the await (never forgotten) and detached before
-/// they drop.
-async fn await_idb_request(req: web_sys::IdbRequest) -> Result<JsValue> {
-	// a oneshot: a bounded channel of one, sent at most once
-	let (sender, receiver) = async_channel::bounded(1);
-	let sender = std::rc::Rc::new(std::cell::RefCell::new(Some(sender)));
-	let onsuccess = Closure::from_func({
-		let req = req.clone();
-		let sender = sender.clone();
-		move |_: web_sys::Event| {
-			if let Some(tx) = sender.borrow_mut().take() {
-				let _ = tx.try_send(req.result());
-			}
-		}
-	});
-	let onerror = Closure::from_func({
-		let sender = sender.clone();
-		move |ev: web_sys::Event| {
-			// swallow the event so it does not reach the global handler
-			ev.prevent_default();
-			if let Some(tx) = sender.borrow_mut().take() {
-				let _ = tx.try_send(Err("idb request failed".into()));
-			}
-		}
-	});
-	req.set_onsuccess(Some(onsuccess.as_ref().unchecked_ref()));
-	req.set_onerror(Some(onerror.as_ref().unchecked_ref()));
-	let result = receiver
-		.recv()
-		.await
-		.map_err(|e| bevyhow!("idb request cancelled: {e}"));
-	req.set_onsuccess(None);
-	req.set_onerror(None);
-	result?.map_jserr()
-}
-
-/// Open (creating on first use) the named database, with the single
-/// `blobs` object store.
-async fn open_db(db_name: &str) -> Result<Db> {
-	let req = factory()?.open(db_name).map_jserr()?;
-	let onupgrade = Closure::from_func({
-		let req = req.clone();
-		move |_: web_sys::Event| {
-			if let Ok(db) = req.result() {
-				let db: IdbDatabase = db.unchecked_into();
-				// `create_object_store` errors if it already exists, which we
-				// can ignore: this hook only fires on schema upgrade.
-				let _ = db.create_object_store(STORE_NAME);
-			}
-		}
-	});
-	req.set_onupgradeneeded(Some(onupgrade.as_ref().unchecked_ref()));
-	let db = await_idb_request(req.clone().unchecked_into()).await;
-	req.set_onupgradeneeded(None);
-	db?.dyn_into::<IdbDatabase>()
-		.map(Db)
-		.map_err(|e| bevyhow!("idb db cast: {e:?}"))
-}
-
-/// Probe whether `db_name` exists without creating it: `open` implicitly
-/// creates a missing database, but aborting the `versionchange` transaction
-/// inside `onupgradeneeded` cancels that creation, so a fresh-created probe
-/// resolves through `onerror` (AbortError) and reports absence.
-async fn db_exists(db_name: &str) -> Result<bool> {
-	let req = factory()?.open(db_name).map_jserr()?;
-	let fresh = std::rc::Rc::new(std::cell::Cell::new(false));
-	let onupgrade = Closure::from_func({
-		let req = req.clone();
-		let fresh = fresh.clone();
-		move |_: web_sys::Event| {
-			fresh.set(true);
-			if let Some(txn) = req.transaction() {
-				let _ = txn.abort();
-			}
-		}
-	});
-	req.set_onupgradeneeded(Some(onupgrade.as_ref().unchecked_ref()));
-	let result = await_idb_request(req.clone().unchecked_into()).await;
-	req.set_onupgradeneeded(None);
-	match result {
-		// opened an existing db: close the probe connection via the guard
-		Ok(db) => {
-			let _ = db.dyn_into::<IdbDatabase>().map(Db);
-			Ok(!fresh.get())
-		}
-		// the aborted fresh creation rejects: absence, not an error
-		Err(_) if fresh.get() => Ok(false),
-		Err(err) => Err(err),
-	}
-}
-
 /// The lock a conditional write holds while it checks then writes, one for
 /// every database in this tab: a check and a write span two idb transactions,
 /// which another write could land between. Per tab, so two tabs writing one
@@ -175,26 +131,211 @@ async fn db_exists(db_name: &str) -> Result<bool> {
 static CONDITIONAL_LOCK: async_lock::Mutex<()> = async_lock::Mutex::new(());
 
 impl IndexedDbStore {
+	/// This runtime's open connection to `db_name`, a closed one dropped.
+	fn cached(db_name: &str) -> Option<IdbDatabase> {
+		CONNECTIONS.with_borrow_mut(|connections| {
+			match connections.get(db_name) {
+				Some(connection) if !connection.closed.get() => {
+					Some(connection.db.clone())
+				}
+				Some(_) => {
+					connections.remove(db_name);
+					None
+				}
+				None => None,
+			}
+		})
+	}
+
+	/// Keep `db` as this runtime's connection to `db_name`.
+	fn keep(db_name: &str, db: IdbDatabase) -> IdbDatabase {
+		CONNECTIONS.with_borrow_mut(|connections| {
+			connections.insert(db_name.into(), Connection::new(db.clone()))
+		});
+		db
+	}
+
+	/// The protocol's lock on `db_name`, `None` where this scope has no
+	/// lock manager (an insecure origin).
+	async fn lock(db_name: &str) -> Result<Option<WebLock>> {
+		match WebLock::is_supported() {
+			true => WebLock::acquire(&IndexedDbProtocol::lock_name(db_name))
+				.await?
+				.xsome()
+				.xok(),
+			false => Ok(None),
+		}
+	}
+
+	/// This runtime's connection to `db_name`, opened, creating the
+	/// database, where it holds none.
+	async fn connection(db_name: &str) -> Result<IdbDatabase> {
+		if let Some(db) = Self::cached(db_name) {
+			return Ok(db);
+		}
+		let _lock = Self::lock(db_name).await?;
+		// another open of this runtime's may have settled while this waited
+		if let Some(db) = Self::cached(db_name) {
+			return Ok(db);
+		}
+		Self::open(db_name, Upgrade::Create)
+			.await?
+			.ok_or_else(|| bevyhow!("idb: `{db_name}` was not created"))?
+			.xmap(|db| Self::keep(db_name, db))
+			.xok()
+	}
+
+	/// Whether `db_name` exists, probed without creating it.
+	async fn db_exists(db_name: &str) -> Result<bool> {
+		if Self::cached(db_name).is_some() {
+			return Ok(true);
+		}
+		let _lock = Self::lock(db_name).await?;
+		if Self::cached(db_name).is_some() {
+			return Ok(true);
+		}
+		Self::open(db_name, Upgrade::Probe)
+			.await?
+			.map(|db| Self::keep(db_name, db))
+			.is_some()
+			.xok()
+	}
+
+	/// Delete `db_name`, this runtime's own connection closed first, since
+	/// it would block the delete.
+	async fn remove_db(db_name: &str) -> Result {
+		let _lock = Self::lock(db_name).await?;
+		CONNECTIONS.with_borrow_mut(|connections| connections.remove(db_name));
+		let req = factory()?.delete_database(db_name).map_jserr()?;
+		Self::settle(db_name, &req).await?;
+		Ok(())
+	}
+
+	/// Open `db_name` at the protocol's version, its lock held by the
+	/// caller: `None` where `upgrade` probes and the database is uncreated.
+	async fn open(
+		db_name: &str,
+		upgrade: Upgrade,
+	) -> Result<Option<IdbDatabase>> {
+		let req = factory()?
+			.open_with_u32(db_name, IndexedDbProtocol::VERSION)
+			.map_jserr()?;
+		let fresh = Rc::new(Cell::new(false));
+		// run inside the event, the one place the version change
+		// transaction can be used
+		let _upgrade = HtmlEventHandler::new("upgradeneeded", req.clone(), {
+			let req = req.clone();
+			let fresh = fresh.clone();
+			move |_: web_sys::Event| {
+				fresh.set(true);
+				match upgrade {
+					Upgrade::Create => {
+						if let Ok(db) = req.result() {
+							db.unchecked_into::<IdbDatabase>()
+								.create_object_store(STORE_NAME)
+								.ok();
+						}
+					}
+					Upgrade::Probe => {
+						if let Some(txn) = req.transaction() {
+							txn.abort().ok();
+						}
+					}
+				}
+			}
+		});
+		match Self::settle(db_name, &req).await {
+			Ok(db) => db
+				.dyn_into::<IdbDatabase>()
+				.map(Some)
+				.map_err(|_| bevyhow!("idb: `{db_name}` opened no database")),
+			// the aborted creation rejects: absence, not an error
+			Err(_) if fresh.get() && matches!(upgrade, Upgrade::Probe) => {
+				Ok(None)
+			}
+			Err(err) => Err(err),
+		}
+	}
+
+	/// Await `req`'s `success`, as its result, its `error` or a `blocked`,
+	/// both errors.
+	async fn settle(db_name: &str, req: &IdbRequest) -> Result<JsValue> {
+		let mut events = HtmlEventListener::<web_sys::Event>::queue()
+			.listen("success", req.clone())
+			// handled here, so it never reaches the global handler
+			.listen_filtered("error", req.clone(), |ev: &web_sys::Event| {
+				ev.prevent_default();
+				true
+			})
+			.listen("blocked", req.clone());
+		let ev = events.next_event().await.ok_or_else(|| {
+			bevyhow!("idb: `{db_name}`'s request was cancelled")
+		})?;
+		match ev.type_().as_str() {
+			"success" => req.result().map_jserr(),
+			"blocked" => Err(IndexedDbProtocol::blocked(db_name)),
+			_ => bevybail!(
+				"idb: `{db_name}`'s request failed: {}",
+				req.error()
+					.ok()
+					.flatten()
+					.map(|err| err.message())
+					.unwrap_or_default()
+			),
+		}
+	}
+
+	/// The object store of a fresh `mode` transaction on `db_name`, a
+	/// connection the browser closed before its `close` arrived opened again.
+	async fn object_store(
+		db_name: &str,
+		mode: IdbTransactionMode,
+	) -> Result<IdbObjectStore> {
+		let tx = match Self::connection(db_name)
+			.await?
+			.transaction_with_str_and_mode(STORE_NAME, mode)
+		{
+			Ok(tx) => tx,
+			Err(_) => {
+				CONNECTIONS
+					.with_borrow_mut(|connections| connections.remove(db_name));
+				Self::connection(db_name)
+					.await?
+					.transaction_with_str_and_mode(STORE_NAME, mode)
+					.map_jserr()?
+			}
+		};
+		tx.object_store(STORE_NAME).map_jserr()
+	}
+
 	/// The object at `key` in `db_name`, `None` where there is none.
 	pub(crate) async fn read(
 		db_name: &str,
 		key: &str,
 	) -> Result<Option<Bytes>> {
-		let db = open_db(db_name).await?;
-		let tx = db
-			.transaction_with_str_and_mode(
-				STORE_NAME,
-				IdbTransactionMode::Readonly,
-			)
+		let req = Self::object_store(db_name, IdbTransactionMode::Readonly)
+			.await?
+			.get(&JsValue::from_str(key))
 			.map_jserr()?;
-		let store = tx.object_store(STORE_NAME).map_jserr()?;
-		let req = store.get(&JsValue::from_str(key)).map_jserr()?;
-		let value = await_idb_request(req).await?;
+		let value = Self::settle(db_name, &req).await?;
 		match value.is_undefined() || value.is_null() {
 			true => None,
 			false => Some(Bytes::from(Uint8Array::new(&value).to_vec())),
 		}
 		.xok()
+	}
+
+	/// Whether `db_name` holds an object at `key`, read without its bytes.
+	async fn contains(db_name: &str, key: &str) -> Result<bool> {
+		let req = Self::object_store(db_name, IdbTransactionMode::Readonly)
+			.await?
+			.count_with_key(&JsValue::from_str(key))
+			.map_jserr()?;
+		Self::settle(db_name, &req)
+			.await?
+			.as_f64()
+			.is_some_and(|count| count > 0.)
+			.xok()
 	}
 
 	/// Write `body` at `key` in `db_name`, or delete it for `None`.
@@ -203,14 +344,8 @@ impl IndexedDbStore {
 		key: &str,
 		body: Option<&[u8]>,
 	) -> Result {
-		let db = open_db(db_name).await?;
-		let tx = db
-			.transaction_with_str_and_mode(
-				STORE_NAME,
-				IdbTransactionMode::Readwrite,
-			)
-			.map_jserr()?;
-		let store = tx.object_store(STORE_NAME).map_jserr()?;
+		let store =
+			Self::object_store(db_name, IdbTransactionMode::Readwrite).await?;
 		let req = match body {
 			Some(body) => {
 				let arr = Uint8Array::new_with_length(body.len() as u32);
@@ -221,7 +356,7 @@ impl IndexedDbStore {
 			}
 			None => store.delete(&JsValue::from_str(key)).map_jserr()?,
 		};
-		await_idb_request(req).await?;
+		Self::settle(db_name, &req).await?;
 		Ok(())
 	}
 }
@@ -235,24 +370,24 @@ impl StoreBackend for IndexedDbStore {
 
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		let db_name = self.db_name.clone();
-		Box::pin(SendWrapper::new(async move { db_exists(&db_name).await }))
+		Box::pin(SendWrapper::new(
+			async move { Self::db_exists(&db_name).await },
+		))
 	}
 
 	fn store_create(&self) -> SendBoxedFuture<Result> {
 		let db_name = self.db_name.clone();
 		Box::pin(SendWrapper::new(async move {
-			open_db(&db_name).await?;
+			Self::connection(&db_name).await?;
 			Ok(())
 		}))
 	}
 
 	fn store_remove(&self) -> SendBoxedFuture<Result> {
 		let db_name = self.db_name.clone();
-		Box::pin(SendWrapper::new(async move {
-			let req = factory()?.delete_database(&db_name).map_jserr()?;
-			await_idb_request(req.unchecked_into()).await?;
-			Ok(())
-		}))
+		Box::pin(SendWrapper::new(
+			async move { Self::remove_db(&db_name).await },
+		))
 	}
 }
 
@@ -288,21 +423,7 @@ impl BlobProvider for IndexedDbStore {
 		let db_name = self.db_name.clone();
 		let key = self.effective_key(path);
 		Box::pin(SendWrapper::new(async move {
-			let db = open_db(&db_name).await?;
-			let tx = db
-				.transaction_with_str_and_mode(
-					STORE_NAME,
-					IdbTransactionMode::Readwrite,
-				)
-				.map_jserr()?;
-			let store = tx.object_store(STORE_NAME).map_jserr()?;
-			let arr = Uint8Array::new_with_length(body.len() as u32);
-			arr.copy_from(&body);
-			let req = store
-				.put_with_key(&arr, &JsValue::from_str(&key))
-				.map_jserr()?;
-			await_idb_request(req).await?;
-			Ok(())
+			Self::write(&db_name, &key, Some(&body)).await
 		}))
 	}
 
@@ -310,17 +431,7 @@ impl BlobProvider for IndexedDbStore {
 		let db_name = self.db_name.clone();
 		let key = self.effective_key(path);
 		Box::pin(SendWrapper::new(async move {
-			let db = open_db(&db_name).await?;
-			let tx = db
-				.transaction_with_str_and_mode(
-					STORE_NAME,
-					IdbTransactionMode::Readonly,
-				)
-				.map_jserr()?;
-			let store = tx.object_store(STORE_NAME).map_jserr()?;
-			let req = store.get(&JsValue::from_str(&key)).map_jserr()?;
-			let value = await_idb_request(req).await?;
-			(!value.is_undefined() && !value.is_null()).xok()
+			Self::contains(&db_name, &key).await
 		}))
 	}
 
@@ -329,17 +440,13 @@ impl BlobProvider for IndexedDbStore {
 		let subfolder_prefix =
 			self.subfolder.as_ref().map(|s| format!("{}/", s));
 		Box::pin(SendWrapper::new(async move {
-			let db = open_db(&db_name).await?;
-			let tx = db
-				.transaction_with_str_and_mode(
-					STORE_NAME,
-					IdbTransactionMode::Readonly,
-				)
-				.map_jserr()?;
-			let store = tx.object_store(STORE_NAME).map_jserr()?;
-			let req = store.get_all_keys().map_jserr()?;
-			let keys_val = await_idb_request(req).await?;
-			let keys: js_sys::Array = keys_val.unchecked_into();
+			let req =
+				Self::object_store(&db_name, IdbTransactionMode::Readonly)
+					.await?
+					.get_all_keys()
+					.map_jserr()?;
+			let keys: js_sys::Array =
+				Self::settle(&db_name, &req).await?.unchecked_into();
 			(0..keys.length())
 				.filter_map(|i| keys.get(i).as_string())
 				.filter_map(|key| match &subfolder_prefix {
@@ -356,20 +463,9 @@ impl BlobProvider for IndexedDbStore {
 		let db_name = self.db_name.clone();
 		let key = self.effective_key(path);
 		Box::pin(SendWrapper::new(async move {
-			let db = open_db(&db_name).await?;
-			let tx = db
-				.transaction_with_str_and_mode(
-					STORE_NAME,
-					IdbTransactionMode::Readonly,
-				)
-				.map_jserr()?;
-			let store = tx.object_store(STORE_NAME).map_jserr()?;
-			let req = store.get(&JsValue::from_str(&key)).map_jserr()?;
-			let value = await_idb_request(req).await?;
-			if value.is_undefined() || value.is_null() {
-				return Err(BlobStore::not_found(&key));
-			}
-			Bytes::from(Uint8Array::new(&value).to_vec()).xok()
+			Self::read(&db_name, &key)
+				.await?
+				.ok_or_else(|| BlobStore::not_found(&key))
 		}))
 	}
 
@@ -378,29 +474,10 @@ impl BlobProvider for IndexedDbStore {
 		let key = self.effective_key(path);
 		let path = path.clone();
 		Box::pin(SendWrapper::new(async move {
-			let db = open_db(&db_name).await?;
-			let tx = db
-				.transaction_with_str_and_mode(
-					STORE_NAME,
-					IdbTransactionMode::Readonly,
-				)
-				.map_jserr()?;
-			let store = tx.object_store(STORE_NAME).map_jserr()?;
-			let req = store.get(&JsValue::from_str(&key)).map_jserr()?;
-			let value = await_idb_request(req).await?;
-			if value.is_undefined() || value.is_null() {
+			if !Self::contains(&db_name, &key).await? {
 				return Err(BlobStore::not_found(&path));
 			}
-			let tx = db
-				.transaction_with_str_and_mode(
-					STORE_NAME,
-					IdbTransactionMode::Readwrite,
-				)
-				.map_jserr()?;
-			let store = tx.object_store(STORE_NAME).map_jserr()?;
-			let req = store.delete(&JsValue::from_str(&key)).map_jserr()?;
-			await_idb_request(req).await?;
-			Ok(())
+			Self::write(&db_name, &key, None).await
 		}))
 	}
 
@@ -480,7 +557,7 @@ impl BlobProvider for IndexedDbStore {
 
 #[cfg(test)]
 mod test {
-	use crate::prelude::*;
+	use super::*;
 
 	// IndexedDB requires a browser environment; the beet wasm test runner
 	// uses Deno which has no `window.indexedDB`.
@@ -499,5 +576,68 @@ mod test {
 			.unwrap(),
 		)
 		.await;
+	}
+
+	/// A bare delete of `db_name`, as another opener's: `blocked` an error.
+	async fn delete(db_name: &str) -> Result {
+		let req = factory()?.delete_database(db_name).map_jserr()?;
+		IndexedDbStore::settle(db_name, &req).await?;
+		Ok(())
+	}
+
+	/// The store opens under the protocol's lock, so the frozen page holding
+	/// it is the one the browser evicts.
+	#[beet_core::test(browser)]
+	async fn opens_under_the_lock() {
+		let db_name = "test-locked";
+		let lock = WebLock::acquire(&IndexedDbProtocol::lock_name(db_name))
+			.await
+			.unwrap();
+		let opened = Store::new(false);
+		let open = async_ext::spawn_local({
+			let opened = opened.clone();
+			async move {
+				IndexedDbStore::new(db_name).store_create().await.unwrap();
+				opened.set(true);
+			}
+		});
+		time_ext::sleep(Duration::from_millis(100)).await;
+		opened.get().xpect_false();
+		drop(lock);
+		open.await;
+		opened.get().xpect_true();
+	}
+
+	/// The store's kept connection closes for another opener's delete, and
+	/// the store opens again after it.
+	#[beet_core::test(browser)]
+	async fn yields_to_a_delete() {
+		let db_name = "test-yields";
+		let store = IndexedDbStore::new(db_name);
+		let path = FwdPath::new("a").unwrap();
+		store.insert(&path, Bytes::from_static(b"1")).await.unwrap();
+		delete(db_name).await.unwrap();
+		store.exists(&path).await.unwrap().xpect_false();
+		store.insert(&path, Bytes::from_static(b"2")).await.unwrap();
+		store.exists(&path).await.unwrap().xpect_true();
+	}
+
+	/// A connection ignoring `versionchange` blocks a delete, which errors
+	/// rather than waiting on it.
+	#[beet_core::test(browser)]
+	async fn a_blocked_delete_errors() {
+		let db_name = "test-blocked";
+		let req = factory().unwrap().open(db_name).unwrap();
+		let held: IdbDatabase = IndexedDbStore::settle(db_name, &req)
+			.await
+			.unwrap()
+			.unchecked_into();
+		IndexedDbStore::new(db_name)
+			.store_remove()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(IndexedDbProtocol::BLOCKED);
+		held.close();
 	}
 }

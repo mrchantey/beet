@@ -128,8 +128,8 @@ impl ServiceWorker {
 	}
 
 	/// The worker's script: its build's glue imported and its launch, its
-	/// wasm and the marks of its edited state set, before
-	/// `service_worker.js`.
+	/// wasm and the marks of its edited state set, and
+	/// [`IndexedDbProtocol::script`], before `service_worker.js`.
 	fn script(&self, digest: &str) -> Result<String> {
 		let package = self.package.as_ref().map(StoreUri::http).transpose()?;
 		let launch = BootstrapConfig {
@@ -153,10 +153,12 @@ impl ServiceWorker {
 			 const MARKS = [{marks}];\n\
 			 const MARK_DB = {mark_db:?};\n\
 			 const MARK_STORE = {mark_store:?};\n\
+			 {indexed_db}\n\
 			 {body}",
 			global = BootstrapConfig::GLOBAL,
 			mark_db = StoreReplica::MARK_DB,
 			mark_store = StoreReplica::MARK_STORE,
+			indexed_db = IndexedDbProtocol::script(),
 			body = include_str!("./service_worker.js"),
 		)
 		.xok()

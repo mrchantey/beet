@@ -404,6 +404,7 @@ web-sys = { workspace = true, features = [
 	"IdbRequest",
 	"IdbTransaction",
 	"IdbTransactionMode",
+	"DomException",
 	"Event",
 	"EventTarget",
 	# sockets

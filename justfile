@@ -645,10 +645,8 @@ test-records-browser *args:
 	just build-wasm-records
 	just _test-records-browser {{ args }}
 
-# one case at a time, as the site's: tabs booting the 15 MB runtime side by side
-# outlast the paint deadline
 _test-records-browser *args:
-	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored --test-threads=1
+	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the browser
 # fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate

@@ -64,6 +64,12 @@ mod fs_store;
 pub use fs_blob_watchers::*;
 #[cfg(feature = "std")]
 pub use fs_store::*;
+// how every opener of a beet IndexedDB database opens it, on every target so
+// a server can hand the service worker its JS form
+#[cfg(feature = "std")]
+mod indexed_db_protocol;
+#[cfg(feature = "std")]
+pub use indexed_db_protocol::*;
 // the browser stores ride the `std` store surface (`BlobEventBus`, the
 // send_wrapper/async-channel bridge, and the base64 blob encoding).
 #[cfg(all(target_arch = "wasm32", feature = "std"))]

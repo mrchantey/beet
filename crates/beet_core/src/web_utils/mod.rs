@@ -36,6 +36,8 @@ crate::cfg_if! {
 		pub mod search_params_ext;
 		mod time_ext;
 		pub use self::time_ext::*;
+		mod web_lock;
+		pub use self::web_lock::*;
 		mod result;
 		pub use result::*;
 		mod closure;

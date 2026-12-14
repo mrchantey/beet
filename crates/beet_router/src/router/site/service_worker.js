@@ -3,7 +3,8 @@
 // (`globalThis.beetBootstrap`), the build's wasm url (`WASM`), and the keys
 // this browser's own writes are marked under (`MARKS`, `MARK_DB`,
 // `MARK_STORE`): the replica's, where the launch reads one, and the user's
-// records'. Only navigations are answered here, every other
+// records', and `IndexedDbProtocol`'s `openIndexedDb`, the one way it opens a
+// database. Only navigations are answered here, every other
 // request reaching the network untouched, and every decision about a page is
 // the world's: this script reads one bit and routes.
 
@@ -14,32 +15,35 @@ const boot = () => (booted ??= init({ module_or_path: WASM }));
 let edited;
 /** Whether this browser holds writes of its own, read once per worker. */
 const isEdited = () =>
-	(edited ??= new Promise((done) => {
-		const open = indexedDB.open(MARK_DB);
+	(edited ??= openIndexedDb(
+		MARK_DB,
 		// a database nobody wrote stays uncreated, so its writer creates it
-		open.onupgradeneeded = () => open.transaction.abort();
-		open.onerror = () => done(false);
-		open.onsuccess = () => {
-			const db = open.result;
-			try {
-				const store = db.transaction(MARK_STORE).objectStore(MARK_STORE);
+		(open) => open.transaction.abort(),
+	).then(
+		(db) =>
+			new Promise((done) => {
 				let found = false;
-				for (const mark of MARKS) {
-					const get = store.get(mark);
-					get.onsuccess = () => (found ||= get.result != null);
-					get.onerror = () => {};
-				}
-				// one transaction reads every mark, completing after the last
-				store.transaction.oncomplete = store.transaction.onerror = () => {
+				const settle = () => {
 					db.close();
 					done(found);
 				};
-			} catch {
-				db.close();
-				done(false);
-			}
-		};
-	}));
+				try {
+					const store = db.transaction(MARK_STORE).objectStore(MARK_STORE);
+					for (const mark of MARKS) {
+						const get = store.get(mark);
+						get.onsuccess = () => (found ||= get.result != null);
+						get.onerror = () => {};
+					}
+					// one transaction reads every mark, settling after the last
+					const txn = store.transaction;
+					txn.oncomplete = txn.onerror = txn.onabort = settle;
+				} catch {
+					settle();
+				}
+			}),
+		// uncreated, blocked or refused its lock: nothing of this browser's
+		() => false,
+	));
 
 /**
  * A first visitor's navigations race the network through the preload; a
