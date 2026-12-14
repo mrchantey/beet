@@ -30,6 +30,15 @@ use beet_core::prelude::*;
 pub struct PackageTableStore;
 
 impl PackageTableStore {
+	/// Why a visitor's records hold no package layer
+	/// ([`reachable`](Self::reachable)): the package's records are one shared
+	/// copy its server writes, which a visitor reaches through its origin's
+	/// routes, never the tables.
+	pub const UNREACHABLE: &'static str = "a visitor's runtime, a browser \
+	                                       tab or its service worker, reaches \
+	                                       its package's records through its \
+	                                       origin's routes, never its tables";
+
 	/// Whether this process reaches its package's tables: every runtime but
 	/// a visitor's (`JsEnvironment::is_visitor`), a browser tab or its
 	/// service worker, which holds no credential for them, so a row it would

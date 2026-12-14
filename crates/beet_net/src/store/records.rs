@@ -1587,12 +1587,20 @@ impl RecordsQuery<'_, '_> {
 		}
 		Records {
 			user: layer(user, LayerStore::Memory),
-			package: layer(
-				package,
-				LayerStore::Refused(
-					"nothing designates a `PackageTableStore` for it".into(),
+			// a visitor's package layer is its origin's, refused here
+			// whatever its declaration attaches in this build
+			package: match PackageTableStore::reachable() {
+				true => layer(
+					package,
+					LayerStore::Refused(
+						"nothing designates a `PackageTableStore` for it"
+							.into(),
+					),
 				),
-			),
+				false => {
+					LayerStore::Refused(PackageTableStore::UNREACHABLE.into())
+				}
+			},
 			session,
 			home,
 			upstream: self.upstream.get(subject).ok().cloned(),
