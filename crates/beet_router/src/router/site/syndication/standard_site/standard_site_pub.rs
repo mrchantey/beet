@@ -164,11 +164,11 @@ impl StandardSitePub {
 	}
 }
 
-/// The index's output dir is the directory holding it, the index itself the manifest,
+/// The index's output folder is the folder holding it, the index itself the manifest,
 /// listing nothing beside it.
 impl DerivedOutput for StandardSitePub {
-	fn derived_dir(&self) -> Result<DerivedDir> {
-		DerivedDir::new(
+	fn derived_folder(&self) -> Result<DerivedFolder> {
+		DerivedFolder::new(
 			self.index.parent().unwrap_or_default(),
 			self.index.clone(),
 		)

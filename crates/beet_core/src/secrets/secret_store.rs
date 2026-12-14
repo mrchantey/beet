@@ -17,7 +17,7 @@ use core::fmt;
 /// from the pair, so a label (`dkim-example-com`) never couples to a
 /// provider and an export restores into a different provider or region
 /// unchanged. Another scope of the same provider is
-/// [`for_scope`](Self::for_scope), the `with_subdir` of the seam.
+/// [`for_scope`](Self::for_scope), the `with_subfolder` of the seam.
 ///
 /// The erased-provider pattern (`AGENTS.md`): an `Arc<dyn SecretStoreProvider>`
 /// cloned by every consumer, landed on the declaring entity by the attach

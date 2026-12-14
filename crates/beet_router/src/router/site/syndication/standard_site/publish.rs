@@ -416,7 +416,7 @@ mod test {
 	async fn links_the_scene_record_of_a_package_page() {
 		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let router = test_package::load_files(&mut world, &[
-			("main.bsx", "<Router><RoutesDir/></Router>"),
+			("main.bsx", "<Router><RoutesFolder/></Router>"),
 			(
 				"blog/full-stack-bevy.md",
 				"+++\ntitle = \"Full Stack Bevy\"\ncreated = \"2025-07-11\"\n+++\n\nA **post**.",

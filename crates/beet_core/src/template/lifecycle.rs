@@ -152,7 +152,7 @@ struct PendingEntry {
 	kind: PendingKind,
 	/// Short, specific description of the dependency, named at the park site.
 	/// The only thing a bounded settle has to report when it gives up, so it
-	/// identifies the *source*, eg `<RoutesDir src="routes">` or
+	/// identifies the *source*, eg `<RoutesFolder src="routes">` or
 	/// `asset "logo.png"`, not the mechanism.
 	label: SmolStr,
 }
@@ -791,7 +791,7 @@ mod test {
 			.entry::<TemplatePending>()
 			.or_default()
 			.get_mut()
-			.register(PendingKind::Passive, "<RoutesDir src=\"routes\">");
+			.register(PendingKind::Passive, "<RoutesFolder src=\"routes\">");
 
 		let err = app
 			.world_mut()
@@ -805,7 +805,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string();
-		err.clone().xpect_contains("<RoutesDir src=\"routes\">");
+		err.clone().xpect_contains("<RoutesFolder src=\"routes\">");
 		err.xpect_contains(root.to_string());
 	}
 

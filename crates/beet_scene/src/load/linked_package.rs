@@ -127,7 +127,7 @@ impl SourceCompile {
 			&& event
 				.root_relative_path()
 				.as_str()
-				.strip_prefix(self.source.subdir().as_str())
+				.strip_prefix(self.source.subfolder().as_str())
 				.is_some_and(|path| {
 					!path.split('/').any(|segment| segment.starts_with('.'))
 				})
@@ -970,7 +970,7 @@ mod test {
 			.await
 			.unwrap();
 		let records = BlobStore::temp();
-		let compiled = source.with_subdir(PackageLoader::PDS_DIR);
+		let compiled = source.with_subfolder(PackageLoader::PDS_FOLDER);
 		for path in compiled.list().await.unwrap() {
 			records
 				.insert(&path, compiled.get(&path).await.unwrap())

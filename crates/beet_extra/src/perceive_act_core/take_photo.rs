@@ -42,7 +42,7 @@ pub async fn TakePhoto(
 }
 
 impl TakePhoto {
-	/// The store-relative directory of the floor-photo fixtures a camera named by no
+	/// The store-relative folder of the floor-photo fixtures a camera named by no
 	/// one plays.
 	pub const FIXTURES: &str = "assets/floor-photos";
 	/// The longest edge of a photo, what vision models resolve well while keeping
@@ -58,7 +58,7 @@ impl TakePhoto {
 			let store = caller
 				.get_in_ancestors_cloned::<BlobStore>()
 				.await?
-				.with_subdir(FwdPath::new(Self::FIXTURES)?);
+				.with_subfolder(FwdPath::new(Self::FIXTURES)?);
 			return Self::fixtures(&store).await;
 		};
 		let input = VideoInput::open(&camera).await?;
@@ -164,7 +164,7 @@ mod test {
 	}
 
 	#[beet_core::test]
-	async fn refuses_an_empty_fixture_dir() {
+	async fn refuses_an_empty_fixture_folder() {
 		let mut world = AsyncPlugin::world();
 		let root = world.spawn(TakePhoto::fixture_store(0).await).id();
 		world

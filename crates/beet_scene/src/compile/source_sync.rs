@@ -84,7 +84,7 @@ impl DirtySource {
 impl SourceSync {
 	/// Where the source directory keeps what last synced, one file per
 	/// package and branch beneath.
-	pub const DIR: &'static str = ".beet/sync";
+	pub const FOLDER: &'static str = ".beet/sync";
 
 	/// The sync of the package whose entry is `entry` in `directory` with
 	/// `branch`.
@@ -100,7 +100,7 @@ impl SourceSync {
 	fn state_path(&self) -> Result<FwdPath> {
 		FwdPath::new(format!(
 			"{}/{}/{}.json",
-			Self::DIR,
+			Self::FOLDER,
 			self.branch.package,
 			self.branch.name
 		))
@@ -327,10 +327,10 @@ impl SourceSync {
 	/// Where a merge stashes each document it merged, by path, until the
 	/// push merges it into the branch.
 	fn merged(&self) -> BlobStore {
-		self.directory.with_subdir(
+		self.directory.with_subfolder(
 			FwdPath::new(format!(
 				"{}/{}/{}.merged",
-				Self::DIR,
+				Self::FOLDER,
 				self.branch.package,
 				self.branch.name
 			))

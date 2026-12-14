@@ -1015,7 +1015,7 @@ mod test {
 	}
 
 	/// The readiness gate settles and returns once the entry has nothing pending.
-	/// This entry has no `<RoutesDir>` and uses nothing, so it is ready the
+	/// This entry has no `<RoutesFolder>` and uses nothing, so it is ready the
 	/// moment the load returns; the gate must return rather than hang.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]

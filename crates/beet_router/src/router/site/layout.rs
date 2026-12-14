@@ -55,7 +55,7 @@ use beet_net::prelude::*;
 ///
 /// ```bsx
 /// <Router {Layout(Document("templates/Layout.bsx"))}>
-///     <RoutesDir src="routes"/>
+///     <RoutesFolder src="routes"/>
 ///     <Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>..</Route>
 /// </Router>
 /// ```

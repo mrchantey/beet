@@ -31,8 +31,8 @@ pub struct R2LocalStore {
 	origin: Url,
 	/// The bucket's name, as the Worker's `r2_buckets` declares it.
 	bucket: SmolStr,
-	/// Optional subdirectory prefix for all keys.
-	subdir: Option<FwdPath>,
+	/// Optional subfolder prefix for all keys.
+	subfolder: Option<FwdPath>,
 }
 
 impl R2LocalStore {
@@ -44,7 +44,7 @@ impl R2LocalStore {
 		Self {
 			origin,
 			bucket: bucket.into(),
-			subdir: None,
+			subfolder: None,
 		}
 	}
 
@@ -67,10 +67,10 @@ impl R2LocalStore {
 			.push("objects")
 	}
 
-	/// The key `path` is stored under, the subdir prefixed.
+	/// The key `path` is stored under, the subfolder prefixed.
 	fn key(&self, path: &FwdPath) -> FwdPath {
-		match &self.subdir {
-			Some(subdir) => subdir.join(path),
+		match &self.subfolder {
+			Some(subfolder) => subfolder.join(path),
 			None => path.clone(),
 		}
 	}
@@ -81,12 +81,12 @@ impl R2LocalStore {
 		self.objects_url().push(self.key(path).to_string())
 	}
 
-	/// Every object under the subdir with its stat, a page at a time.
+	/// Every object under the subfolder with its stat, a page at a time.
 	async fn list_objects(&self) -> Result<Vec<(FwdPath, BlobStat)>> {
 		let prefix = self
-			.subdir
+			.subfolder
 			.as_ref()
-			.map(|subdir| format!("{subdir}/"))
+			.map(|subfolder| format!("{subfolder}/"))
 			.unwrap_or_default();
 		let mut objects = Vec::new();
 		let mut cursor: Option<SmolStr> = None;
@@ -229,16 +229,16 @@ struct BucketName {
 impl BlobProvider for R2LocalStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(Self {
-			subdir: Some(self.key(&path)),
+			subfolder: Some(self.key(&path)),
 			..self.clone()
 		})
 	}
 
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(Self {
-			subdir: None,
+			subfolder: None,
 			..self.clone()
 		})
 	}
@@ -247,7 +247,9 @@ impl BlobProvider for R2LocalStore {
 		format!("r2-local:{}@{}", self.bucket, self.origin).into()
 	}
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone().unwrap_or_default() }
+	fn subfolder(&self) -> FwdPath {
+		self.subfolder.clone().unwrap_or_default()
+	}
 
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let url = self.object_url(path);
@@ -334,7 +336,7 @@ mod test {
 	use beet_core::prelude::*;
 
 	/// A key's `/` is escaped into one segment, as the explorer api routes
-	/// an object by one, and the subdir prefixes it.
+	/// an object by one, and the subfolder prefixes it.
 	#[beet_core::test]
 	fn addresses_an_object() {
 		let store = R2LocalStore::new(
@@ -348,7 +350,7 @@ mod test {
 				"http://localhost:8787/cdn-cgi/local/explorer/api/r2/buckets/beetmania-site/objects/records%2Fa%2Fb.cbor",
 			);
 		R2LocalStore {
-			subdir: Some(fwd_path!("blobs")),
+			subfolder: Some(fwd_path!("blobs")),
 			..store
 		}
 		.object_url(&fwd_path!("x"))

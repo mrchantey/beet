@@ -97,18 +97,18 @@ impl EmulatorPds {
 
 	const RECORDS: FwdPath = fwd_path!("records");
 	const BLOBS: FwdPath = fwd_path!("blobs");
-	/// The directory every space sits beneath, the protocol's `at:space/`.
+	/// The folder every space sits beneath, the protocol's `at:space/`.
 	const SPACES: FwdPath = fwd_path!("space");
 	/// The file stem a created space's policy is stored in, beside its repos.
 	const POLICY: &'static str = "policy";
 	/// The file stem a memberspace's member list is stored in, beside its
 	/// policy.
 	const MEMBERS: &'static str = "members";
-	/// The directory naming the account itself, as authority or author.
-	const SELF_DIR: PathSegment = path_segment!("self");
+	/// The folder naming the account itself, as authority or author.
+	const SELF_FOLDER: PathSegment = path_segment!("self");
 	/// The file stem a space repo's commit state is stored in.
 	const COMMIT: &'static str = "commit";
-	/// The directory a space repo's operation log is kept in.
+	/// The folder a space repo's operation log is kept in.
 	const LOG: FwdPath = fwd_path!("log");
 
 	/// The public repo of `did` laid out in `store`, its records in DAG-CBOR.
@@ -138,7 +138,7 @@ impl EmulatorPds {
 		let Some(base) = self.root.base_dir() else {
 			return self.xok();
 		};
-		let root = base.join(self.root.subdir().as_str());
+		let root = base.join(self.root.subfolder().as_str());
 		let path = AbsPath::new(format!("{root}.lock"))?;
 		match fs_ext::try_lock_file(&path)? {
 			Some(lock) => self.writer = Some(lock),
@@ -157,8 +157,9 @@ impl EmulatorPds {
 	pub fn with_scope(&self, scope: RepoScope) -> Self {
 		let store = match &scope {
 			RepoScope::Public => self.root.clone(),
-			RepoScope::Space { space, author } => self.root.with_subdir(
-				self.space_dir(space).join_segment(&self.dir_of(author)),
+			RepoScope::Space { space, author } => self.root.with_subfolder(
+				self.space_folder(space)
+					.join_segment(&self.folder_of(author)),
 			),
 		};
 		Self {
@@ -168,25 +169,25 @@ impl EmulatorPds {
 		}
 	}
 
-	/// `did`'s directory name, [`SELF_DIR`](Self::SELF_DIR) for the account.
-	fn dir_of(&self, did: &Did) -> PathSegment {
+	/// `did`'s folder name, [`SELF_FOLDER`](Self::SELF_FOLDER) for the account.
+	fn folder_of(&self, did: &Did) -> PathSegment {
 		match did == &self.did {
-			true => Self::SELF_DIR,
+			true => Self::SELF_FOLDER,
 			false => PathSegment::of(did),
 		}
 	}
 
-	/// The directory `space` sits in beneath the root.
-	fn space_dir(&self, space: &SpaceRef) -> FwdPath {
+	/// The folder `space` sits in beneath the root.
+	fn space_folder(&self, space: &SpaceRef) -> FwdPath {
 		Self::SPACES
-			.join_segment(&self.dir_of(&space.authority))
+			.join_segment(&self.folder_of(&space.authority))
 			.join_segment(&PathSegment::of(&space.r#type))
 			.join_segment(&PathSegment::of(&space.key))
 	}
 
 	/// Where `space`'s policy is stored once it is created.
 	fn policy_path(&self, space: &SpaceRef) -> Result<FwdPath> {
-		self.space_dir(space).try_join(format!(
+		self.space_folder(space).try_join(format!(
 			"{}{}",
 			Self::POLICY,
 			self.suffix()
@@ -195,7 +196,7 @@ impl EmulatorPds {
 
 	/// Where `space`'s member list is stored.
 	fn members_path(&self, space: &SpaceRef) -> Result<FwdPath> {
-		self.space_dir(space).try_join(format!(
+		self.space_folder(space).try_join(format!(
 			"{}{}",
 			Self::MEMBERS,
 			self.suffix()
@@ -296,7 +297,7 @@ impl EmulatorPds {
 	pub async fn sweep(&self) -> Result<Vec<Cid>> {
 		let blobs = self
 			.store
-			.list_dir(&Self::BLOBS)
+			.list_folder(&Self::BLOBS)
 			.await?
 			.files
 			.into_iter()
@@ -337,7 +338,7 @@ impl EmulatorPds {
 		repo: &BlobStore,
 		source: &BlobStore,
 	) -> Result<Vec<Cid>> {
-		let repo = repo.with_subdir(Self::BLOBS);
+		let repo = repo.with_subfolder(Self::BLOBS);
 		let held = repo
 			.list_stats()
 			.await?
@@ -346,10 +347,10 @@ impl EmulatorPds {
 		let mut repaired = Vec::new();
 		for path in source.list().await? {
 			// a blob of the repo or of any space, `../blobs/<cid>`
-			let Some((dir, name)) = path.as_str().rsplit_once('/') else {
+			let Some((folder, name)) = path.as_str().rsplit_once('/') else {
 				continue;
 			};
-			if dir != Self::BLOBS.as_str() && !dir.ends_with("/blobs") {
+			if folder != Self::BLOBS.as_str() && !folder.ends_with("/blobs") {
 				continue;
 			}
 			let (Ok(key), Ok(cid)) = (FwdPath::new(name), Cid::parse(name))
@@ -600,7 +601,7 @@ impl EmulatorPds {
 		let suffix = self.suffix();
 		let mut rkeys = self
 			.store
-			.list_dir(&Self::RECORDS.try_join(collection.to_string())?)
+			.list_folder(&Self::RECORDS.try_join(collection.to_string())?)
 			.await?
 			.files
 			.into_iter()
@@ -849,7 +850,7 @@ impl EmulatorPds {
 		let suffix = self.suffix();
 		let mut revs = self
 			.store
-			.list_dir(&Self::LOG)
+			.list_folder(&Self::LOG)
 			.await?
 			.files
 			.into_iter()
@@ -910,12 +911,16 @@ impl EmulatorPds {
 	/// commit.
 	async fn writers(&self) -> Result<Vec<WriterState>> {
 		let space = self.scoped_space("list writers")?.clone();
-		let dirs = self.root.list_dir(&self.space_dir(&space)).await?.dirs;
+		let folders = self
+			.root
+			.list_folder(&self.space_folder(&space))
+			.await?
+			.folders;
 		let mut writers = Vec::new();
-		for dir in dirs {
-			let author = match dir == Self::SELF_DIR.as_str() {
+		for folder in folders {
+			let author = match folder == Self::SELF_FOLDER.as_str() {
 				true => self.did.clone(),
-				false => Did::parse(&dir)?,
+				false => Did::parse(&folder)?,
 			};
 			if let Some(commit) = self
 				.with_scope(RepoScope::space(space.clone(), author))
@@ -937,7 +942,7 @@ impl EmulatorPds {
 	async fn blobs(&self) -> Result<Vec<Cid>> {
 		let mut cids = self
 			.store
-			.list_dir(&Self::BLOBS)
+			.list_folder(&Self::BLOBS)
 			.await?
 			.files
 			.into_iter()
@@ -987,9 +992,9 @@ impl EmulatorPds {
 		{
 			bevybail!("SpaceNotFound: `{space}` does not exist");
 		}
-		let dir = self.root.with_subdir(self.space_dir(space));
-		for path in dir.list().await? {
-			dir.remove(&path).await?;
+		let folder = self.root.with_subfolder(self.space_folder(space));
+		for path in folder.list().await? {
+			folder.remove(&path).await?;
 		}
 		OK
 	}
@@ -998,13 +1003,13 @@ impl EmulatorPds {
 	async fn spaces(&self, r#type: Nsid) -> Result<Vec<SpaceRef>> {
 		let keys = self
 			.root
-			.list_dir(
+			.list_folder(
 				&Self::SPACES
-					.join_segment(&Self::SELF_DIR)
+					.join_segment(&Self::SELF_FOLDER)
 					.join_segment(&PathSegment::of(&r#type)),
 			)
 			.await?
-			.dirs;
+			.folders;
 		let mut spaces = Vec::with_capacity(keys.len());
 		for key in keys {
 			let space =
@@ -1377,12 +1382,12 @@ mod test {
 		let source = BlobStore::temp();
 		let repo = BlobStore::temp();
 		let mut cids = Vec::new();
-		for (dir, body) in
+		for (folder, body) in
 			[("blobs", "own"), ("space/self/pkg/self/blobs", "spaced")]
 		{
 			let cid = BlobRef::of(body.as_bytes(), MediaType::Text).cid;
 			source
-				.insert(&FwdPath::new(format!("{dir}/{cid}")).unwrap(), body)
+				.insert(&FwdPath::new(format!("{folder}/{cid}")).unwrap(), body)
 				.await
 				.unwrap();
 			repo.insert(&EmulatorPds::blob_key(&cid), body)

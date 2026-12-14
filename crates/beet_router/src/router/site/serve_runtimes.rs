@@ -36,7 +36,7 @@ pub fn ServeRuntimes(
 	cache: Option<Duration>,
 ) -> impl Bundle {
 	(
-		PathPartial::new(format!("{}/*{STORE_PATH_PARAM}?", Runtime::DIR)),
+		PathPartial::new(format!("{}/*{STORE_PATH_PARAM}?", Runtime::FOLDER)),
 		ServeRuntimesHandler,
 		route::exchange_overload::<RequestParts, Response, _, _>(),
 		OnSpawn::new(move |entity: &mut EntityWorldMut| {
@@ -95,7 +95,7 @@ pub(crate) async fn ServeRuntimesHandler(
 		);
 	}
 	// the runtime the path is under, and the package shipping it
-	let path = FwdPath::new(format!("{}/{path}", Runtime::DIR))?;
+	let path = FwdPath::new(format!("{}/{path}", Runtime::FOLDER))?;
 	let not_found = || -> BevyError {
 		HttpError::new(
 			StatusCode::NOT_FOUND,
@@ -119,7 +119,7 @@ pub(crate) async fn ServeRuntimesHandler(
 	let Some((shipper, runtime)) = linked.runtime(&name, platform)? else {
 		return Err(not_found());
 	};
-	if path.parent().as_ref() != Some(&runtime.dir()) {
+	if path.parent().as_ref() != Some(&runtime.folder()) {
 		return Err(not_found());
 	}
 	let store = shipper.store();

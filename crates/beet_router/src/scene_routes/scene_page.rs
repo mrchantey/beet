@@ -11,7 +11,7 @@ use beet_scene::prelude::*;
 /// its scene activated onto a fresh root per request as a transient use
 /// ([`InstanceTemplate::transient`]): fetched once with its load set, held as
 /// a prefab and never parsed again, and despawned with the root after its
-/// render. What a [`RoutesDir`] spawns per row.
+/// render. What a [`RoutesFolder`] spawns per row.
 ///
 /// ```bsx
 /// <Route path="guide" {ScenePage{document:"guide.md"}}/>

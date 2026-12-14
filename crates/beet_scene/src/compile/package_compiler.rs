@@ -46,21 +46,21 @@ use bytes::Bytes;
 /// reused. A file added or removed changes what a reference may name, so the
 /// next compile of that package lowers everything once more.
 ///
-/// A package's files are what its directory holds and nothing else: no
+/// A package's files are what its folder holds and nothing else: no
 /// hidden path, nothing its entry's [`PackageIgnore`] leaves out (the
 /// workspace's `.gitignore` by default, and any paths it names), and no
-/// directory holding a manifest of its own, another entry or a `Cargo.toml`,
+/// folder holding a manifest of its own, another entry or a `Cargo.toml`,
 /// each another package, so a source directory holding several (the
 /// workspace root beside `site/` and `examples/`) lists only its own.
 ///
 /// What a derivation declared in the entry made is a file of the package
 /// however the workspace's `.gitignore` leaves it out, as a declared
-/// runtime's build is: its output dir ([`DerivedDir`]) holds its manifest,
-/// and each file the manifest lists joins the listing, unless the entry's own
-/// [`PackageIgnore::paths`] leave it out. A reference into an output dir
-/// resolves before the first derive, recorded on the package record as a
-/// [`MissingDerivedFiles`] warning, and once every manifest of an output dir
-/// holding it exists, one naming a file none lists is refused.
+/// runtime's build is: its output folder ([`DerivedFolder`]) holds its
+/// manifest, and each file the manifest lists joins the listing, unless the
+/// entry's own [`PackageIgnore::paths`] leave it out. A reference into an
+/// output folder resolves before the first derive, recorded on the package
+/// record as a [`MissingDerivedFiles`] warning, and once every manifest of an
+/// output folder holding it exists, one naming a file none lists is refused.
 ///
 /// A path dependency within the same source directory compiles first into its
 /// own space, and its documents are named through its prefix.
@@ -125,7 +125,7 @@ impl PackageCompiler {
 	/// The stem an entry document is named by, ie `main.bsx`, which is how a
 	/// dependency's and a sub package's entry are found.
 	pub const ENTRY_STEM: &'static str = "main";
-	/// The top level directories a package's file listing never holds beside
+	/// The top level folders a package's file listing never holds beside
 	/// its hidden paths: a cargo build.
 	const EXCLUDED: &'static [&'static str] = &["target"];
 	/// The committed pins of a package's dependencies, beside its entry:
@@ -224,7 +224,7 @@ impl PackageCompiler {
 	}
 
 	/// Compile the package whose entry is `entry` in the source directory
-	/// `source`: the entry's directory is the package's root.
+	/// `source`: the entry's folder is the package's root.
 	pub async fn compile(
 		&self,
 		source: &BlobStore,
@@ -261,7 +261,7 @@ impl PackageCompiler {
 	}
 
 	/// The entry `path` of `source` names: the document itself, or the one entry
-	/// of the directory it names ([`ENTRY_STEM`](Self::ENTRY_STEM)).
+	/// of the folder it names ([`ENTRY_STEM`](Self::ENTRY_STEM)).
 	pub async fn entry_of(
 		&self,
 		source: &BlobStore,
@@ -285,7 +285,7 @@ impl PackageCompiler {
 		}
 	}
 
-	/// The directory of the package whose entry is `entry` in `source`, as a
+	/// The folder of the package whose entry is `entry` in `source`, as a
 	/// store of its own, and the entry within it: the root its compiled form
 	/// lives under ([`PackageLoader::writable_pds`]), whoever compiles it, a
 	/// launch, an editor or a verb.
@@ -293,12 +293,12 @@ impl PackageCompiler {
 		source: &BlobStore,
 		entry: &FwdPath,
 	) -> (BlobStore, FwdPath) {
-		let dir = entry.parent().unwrap_or_default();
-		match dir.is_empty() {
+		let folder = entry.parent().unwrap_or_default();
+		match folder.is_empty() {
 			true => (source.clone(), entry.clone()),
 			false => (
-				source.with_subdir(dir.clone()),
-				entry.strip_prefix(&dir).unwrap_or_else(|| entry.clone()),
+				source.with_subfolder(folder.clone()),
+				entry.strip_prefix(&folder).unwrap_or_else(|| entry.clone()),
 			),
 		}
 	}
@@ -306,7 +306,7 @@ impl PackageCompiler {
 	/// The runtimes the package `path` of `source` names declares, read off
 	/// its entry's declarations with nothing compiled, and the entry: what a
 	/// build of them reads, since the builds are what a compile then lists.
-	/// `path` is an entry or the directory holding one, as
+	/// `path` is an entry or the folder holding one, as
 	/// [`entry_of`](Self::entry_of) takes it, read through `parsers`.
 	///
 	/// ## Errors
@@ -327,28 +327,28 @@ impl PackageCompiler {
 	}
 
 	/// The entry of the package holding `document` in `source`: the entry of
-	/// the nearest directory at or above the document's holding one.
+	/// the nearest folder at or above the document's holding one.
 	///
 	/// ## Errors
-	/// Errors when no directory above holds an entry, or the nearest holds
+	/// Errors when no folder above holds an entry, or the nearest holds
 	/// several.
 	pub async fn entry_above(
 		&self,
 		source: &BlobStore,
 		document: &FwdPath,
 	) -> Result<FwdPath> {
-		let mut dir = document.parent();
-		while let Some(current) = dir {
+		let mut folder = document.parent();
+		while let Some(current) = folder {
 			if !Self::entries_in(source, &current, &self.parsers)
 				.await?
 				.is_empty()
 			{
 				return Self::find_entry(source, &current, &self.parsers).await;
 			}
-			dir = current.parent();
+			folder = current.parent();
 		}
 		bevybail!(
-			"no package holds `{document}`: no directory above it holds an entry"
+			"no package holds `{document}`: no folder above it holds an entry"
 		)
 	}
 
@@ -410,7 +410,7 @@ impl PackageCompiler {
 	}
 
 	/// The package the entry `entry` of `directory` declares, else one named
-	/// by its directory.
+	/// by its folder.
 	fn declared_package(
 		directory: &BlobStore,
 		entry: &FwdPath,
@@ -476,7 +476,7 @@ impl PackageCompiler {
 				);
 			}
 			visiting.push(entry.clone());
-			let dir = entry.parent().unwrap_or_default();
+			let folder = entry.parent().unwrap_or_default();
 			let (store, entry_path) = Self::package_root(&directory, &entry);
 			// the entry's declarations, read before anything else, so they
 			// say what the package holds and what it depends on
@@ -512,11 +512,12 @@ impl PackageCompiler {
 				.unwrap_or_default();
 			// so is what a declared derivation made, its manifest read first,
 			// unless the entry's own patterns leave it out
-			let derived_dirs =
-				declarations.try_get::<DerivedDirs>()?.unwrap_or_default();
+			let derived_folders = declarations
+				.try_get::<DerivedFolders>()?
+				.unwrap_or_default();
 			let derived = DerivedFiles::read(
 				&store,
-				&derived_dirs,
+				&derived_folders,
 				GitIgnore::parse(&ignore.paths.join("\n")),
 			)
 			.await?;
@@ -601,7 +602,7 @@ impl PackageCompiler {
 					entry_source.body(),
 				)? {
 					export
-						.check(&source.files, &derived_dirs)
+						.check(&source.files, &derived_folders)
 						.and_then(|()| names.insert(&export, &source.files))
 						.map_err(|err| match entry_source.position(&key) {
 							Some(position) => bevyhow!("{position}: {err}"),
@@ -652,7 +653,7 @@ impl PackageCompiler {
 						&& path.as_str().contains('/')
 				}) {
 					return Err(placed(bevyhow!(
-						"the dependency `{key}` collides with the directory \
+						"the dependency `{key}` collides with the folder \
 						 `{key}/` of `{}`: both claim the first segment of a \
 						 path, so alias the dependency",
 						package.name
@@ -661,7 +662,7 @@ impl PackageCompiler {
 				let opened = match &dependency.path {
 					Some(path) => {
 						self.path_dependency(
-							&directory, &dir, key, path, &visiting,
+							&directory, &folder, key, path, &visiting,
 						)
 						.await
 					}
@@ -699,7 +700,7 @@ impl PackageCompiler {
 			}
 
 			// every name a reference may take: own files and the derivations'
-			// output dirs, each dependency's exports under its prefix,
+			// output folders, each dependency's exports under its prefix,
 			// and the preludes
 			let mut namespace = Namespace::new(
 				source.files.clone(),
@@ -715,7 +716,7 @@ impl PackageCompiler {
 								.try_get::<Exports>()?
 								.unwrap_or_default(),
 							derived: body
-								.try_get::<DerivedDirs>()?
+								.try_get::<DerivedFolders>()?
 								.unwrap_or_default(),
 						})
 							.xok()
@@ -934,7 +935,11 @@ impl PackageCompiler {
 				&mut branch_body,
 				None,
 			)?;
-			Self::copy::<DerivedDirs>(&declarations, &mut branch_body, None)?;
+			Self::copy::<DerivedFolders>(
+				&declarations,
+				&mut branch_body,
+				None,
+			)?;
 			Self::copy::<Collections>(&declarations, &mut branch_body, None)?;
 			let branch_ref = writer.write::<BranchRecord>(branch_body).await?;
 
@@ -950,7 +955,11 @@ impl PackageCompiler {
 				package_body.insert(&dependencies)?;
 			}
 			Self::copy::<Exports>(&declarations, &mut package_body, None)?;
-			Self::copy::<DerivedDirs>(&declarations, &mut package_body, None)?;
+			Self::copy::<DerivedFolders>(
+				&declarations,
+				&mut package_body,
+				None,
+			)?;
 			Self::copy::<Collections>(&declarations, &mut package_body, None)?;
 			if !missing.0.is_empty() {
 				package_body.insert(&missing)?;
@@ -1213,27 +1222,28 @@ impl PackageCompiler {
 		chosen.xok()
 	}
 
-	/// The path dependency `key` at `path` relative to the package at `dir`
+	/// The path dependency `key` at `path` relative to the package at `folder`
 	/// of `directory`, compiled into its own space first and read from it,
 	/// pinned to the package record it compiled to.
 	async fn path_dependency(
 		&self,
 		directory: &BlobStore,
-		dir: &FwdPath,
+		folder: &FwdPath,
 		key: &PackageName,
 		path: &SmolPath,
 		visiting: &[FwdPath],
 	) -> Result<DependencyPackage> {
-		let joined = dir.as_smol_path().join(path.as_str());
+		let joined = folder.as_smol_path().join(path.as_str());
 		if joined.as_str().split('/').next() == Some("..") {
 			bevybail!(
 				"the dependency `{key}` at `{path}` is outside the source \
 				 directory: a path dependency is a package beside this one"
 			);
 		}
-		let dependency_dir = FwdPath::new(joined.as_str())?;
+		let dependency_folder = FwdPath::new(joined.as_str())?;
 		let dependency_entry =
-			Self::find_entry(directory, &dependency_dir, &self.parsers).await?;
+			Self::find_entry(directory, &dependency_folder, &self.parsers)
+				.await?;
 		let report = self
 			.compile_package(
 				directory.clone(),
@@ -1537,23 +1547,23 @@ impl PackageCompiler {
 		}
 	}
 
-	/// The entry of the package in `dir` of `source`: its one document named
+	/// The entry of the package in `folder` of `source`: its one document named
 	/// [`ENTRY_STEM`](Self::ENTRY_STEM).
 	async fn find_entry(
 		source: &BlobStore,
-		dir: &FwdPath,
+		folder: &FwdPath,
 		parsers: &DocParsers,
 	) -> Result<FwdPath> {
-		match Self::entries_in(source, dir, parsers).await?.as_slice() {
+		match Self::entries_in(source, folder, parsers).await?.as_slice() {
 			[entry] => entry.clone().xok(),
 			[] => bevybail!(
-				"`{dir}` holds no entry: a package's entry is its `{}` \
+				"`{folder}` holds no entry: a package's entry is its `{}` \
 				 document, ie `{}.bsx`",
 				Self::ENTRY_STEM,
 				Self::ENTRY_STEM
 			),
 			many => bevybail!(
-				"`{dir}` holds {} entries, {}: a package has one",
+				"`{folder}` holds {} entries, {}: a package has one",
 				many.len(),
 				many.iter()
 					.map(|path| format!("`{path}`"))
@@ -1563,18 +1573,18 @@ impl PackageCompiler {
 		}
 	}
 
-	/// Every entry document directly in `dir`.
+	/// Every entry document directly in `folder`.
 	async fn entries_in(
 		source: &BlobStore,
-		dir: &FwdPath,
+		folder: &FwdPath,
 		parsers: &DocParsers,
 	) -> Result<Vec<FwdPath>> {
 		source
-			.list_dir(dir)
+			.list_folder(folder)
 			.await?
 			.files
 			.iter()
-			.map(|file| dir.try_join(file.as_str()))
+			.map(|file| folder.try_join(file.as_str()))
 			.collect::<Result<Vec<_>>>()?
 			.into_iter()
 			.filter(|path| PackageSource::is_entry(path, parsers))
@@ -1611,7 +1621,7 @@ pub(super) struct PackageSource {
 	store: BlobStore,
 	pub(super) files: Files,
 	/// The files the branch holds as Automerge, by path: the cid of the file
-	/// as the directory holds it and the document holding it, which
+	/// as the source holds it and the document holding it, which
 	/// [`files`](Self::files) names in its place.
 	held: HashMap<FwdPath, (Cid, Bytes)>,
 	/// The declared runtimes' builds, files that are never documents.
@@ -1623,15 +1633,15 @@ pub(super) struct PackageSource {
 
 impl PackageSource {
 	/// Indexes the package's files without retaining their bytes. Walks one
-	/// directory at a time so nothing outside the package is read:
+	/// folder at a time so nothing outside the package is read:
 	///
-	/// - never a hidden path (a dot file or directory, `.git`, `.beet`'s
+	/// - never a hidden path (a dot file or folder, `.git`, `.beet`'s
 	///   compiled form, an `.env`, an editor's settings), the machine's;
-	/// - never a top level [`EXCLUDED`](PackageCompiler::EXCLUDED) directory,
+	/// - never a top level [`EXCLUDED`](PackageCompiler::EXCLUDED) folder,
 	///   nor a path the entry's [`PackageIgnore`] leaves out: its
 	///   `gitignore`, the workspace's `.gitignore` by default, then its own
 	///   `paths`, which win;
-	/// - never a directory holding a manifest of its own, an entry (a second
+	/// - never a folder holding a manifest of its own, an entry (a second
 	///   entry is a package, design item 71, compiled on its own or as a
 	///   path dependency) or a `Cargo.toml` (a crate, cargo's to build).
 	///
@@ -1649,20 +1659,20 @@ impl PackageSource {
 		let mut files = Files::default();
 		let gitignore = Self::gitignore(&store, ignore)?;
 		let paths = GitIgnore::parse(&ignore.paths.join("\n"));
-		let ignores = |path: &FwdPath, is_dir: bool| {
+		let ignores = |path: &FwdPath, is_folder: bool| {
 			paths
-				.decide(path.as_str(), is_dir)
-				.or_else(|| gitignore.decide(path.as_str(), is_dir))
+				.decide(path.as_str(), is_folder)
+				.or_else(|| gitignore.decide(path.as_str(), is_folder))
 				.unwrap_or(false)
 		};
-		let mut dirs = vec![FwdPath::default()];
-		while let Some(dir) = dirs.pop() {
-			let listed = store.list_dir(&dir).await?;
-			// a directory below the root holding a manifest is another package
-			if !dir.is_empty()
+		let mut folders = vec![FwdPath::default()];
+		while let Some(folder) = folders.pop() {
+			let listed = store.list_folder(&folder).await?;
+			// a folder below the root holding a manifest is another package
+			if !folder.is_empty()
 				&& listed.files.iter().any(|file| {
 					file == Self::CARGO_MANIFEST
-						|| dir
+						|| folder
 							.try_join(file.as_str())
 							.is_ok_and(|path| Self::is_entry(&path, parsers))
 				}) {
@@ -1672,19 +1682,19 @@ impl PackageSource {
 				.files
 				.iter()
 				.filter(|file| !file.starts_with('.'))
-				.map(|file| dir.try_join(file.as_str()))
+				.map(|file| folder.try_join(file.as_str()))
 				.collect::<Result<Vec<_>>>()?
 				.into_iter()
 				.filter(|path| !ignores(path, false))
 				.collect::<Vec<_>>();
-			for dir_name in listed.dirs.iter().filter(|name| {
+			for folder_name in listed.folders.iter().filter(|name| {
 				!name.starts_with('.')
-					&& !(dir.is_empty()
+					&& !(folder.is_empty()
 						&& PackageCompiler::EXCLUDED.contains(&name.as_str()))
 			}) {
-				let child = dir.try_join(dir_name.as_str())?;
+				let child = folder.try_join(folder_name.as_str())?;
 				if !ignores(&child, true) {
-					dirs.push(child);
+					folders.push(child);
 				}
 			}
 			for path in included {
@@ -1718,7 +1728,7 @@ impl PackageSource {
 		.xok()
 	}
 
-	/// Hold the file at `path`, whose cid in the directory is `file`, as the
+	/// Hold the file at `path`, whose cid in the source is `file`, as the
 	/// Automerge `document`, which its files then name.
 	pub(super) fn hold(&mut self, path: FwdPath, file: Cid, document: Bytes) {
 		self.files
@@ -1727,7 +1737,7 @@ impl PackageSource {
 		self.held.insert(path, (file, document));
 	}
 
-	/// The directory's cid of the file at `path` and the document holding
+	/// The source's cid of the file at `path` and the document holding
 	/// it, where the branch holds it as Automerge.
 	pub(super) fn held(&self, path: &FwdPath) -> Option<(&Cid, &Bytes)> {
 		self.held.get(path).map(|(file, document)| (file, document))
@@ -1746,7 +1756,7 @@ impl PackageSource {
 				let Some(base) = store.base_dir() else {
 					return GitIgnore::default().xok();
 				};
-				let package = base.join(store.subdir().as_str());
+				let package = base.join(store.subfolder().as_str());
 				let file =
 					AbsPath::workspace_root().join(ignore.gitignore.to_string());
 				let (Some(dir), true) = (file.parent(), fs_ext::exists(&file)?)
@@ -1767,7 +1777,7 @@ impl PackageSource {
 		}
 	}
 
-	/// The manifest marking a directory as a crate of its own.
+	/// The manifest marking a folder as a crate of its own.
 	const CARGO_MANIFEST: &'static str = "Cargo.toml";
 
 	/// Whether `path` names an entry: a document whose stem is
@@ -2559,7 +2569,7 @@ pub(super) mod test {
 	}
 
 	/// A declaration naming no version compiles at the implicit one, as a
-	/// directory declaring nothing does, rather than failing to reflect.
+	/// folder declaring nothing does, rather than failing to reflect.
 	#[beet_core::test]
 	async fn compiles_a_declaration_naming_no_version() {
 		let source = source(&[(
@@ -3040,7 +3050,7 @@ pub(super) mod test {
 			("todos/widgets/Card.bsx", "<p/>"),
 		])
 		.await
-		.xpect_contains("collides with the directory `widgets/`");
+		.xpect_contains("collides with the folder `widgets/`");
 	}
 
 	#[beet_core::test]

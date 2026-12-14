@@ -3,7 +3,7 @@
 
      Ｔｈｅ　ｆｉｌｅｓ
 
-     A beet site is a directory:
+     A beet site is a folder:
 
 
      beetmania/
@@ -16,7 +16,7 @@
 
 
      <Router {(RequestLogger, HelpHandler, Layout(Document("templates/Layou
-         <RoutesDir src="routes"/>
+         <RoutesFolder src="routes"/>
      </Router>
 
 

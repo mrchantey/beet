@@ -93,13 +93,13 @@ use beet_ui::prelude::*;
 /// ([`DerivationOutputs`]), so `<Derive/>` regenerates a stale or incomplete
 /// set and `beet check` reports a missing one. [`RouteHead`] links the set
 /// from the declaration, each file at the url its store path serves at (`/`
-/// joined to the path, as `<AssetsDir src="assets"/>` serves `assets/`).
+/// joined to the path, as `<AssetsFolder src="assets"/>` serves `assets/`).
 ///
 /// Each source is a file of the package, often itself derived (a logo a
 /// `ScriptDerivation` draws), which compiles before its first derive since
-/// it is in an output dir. Declared in its package's entry, the set declares
-/// the directory beside its source as its own output dir in turn
-/// ([`DerivedDir`]), its document the manifest.
+/// it is in an output folder. Declared in its package's entry, the set declares
+/// the folder beside its source as its own output folder in turn
+/// ([`DerivedFolder`]), its document the manifest.
 ///
 /// Deriving needs the `site_images` feature; a binary without it, ie a served
 /// site, still links the set it declares.
@@ -350,14 +350,14 @@ impl IconSet {
 	/// The url a file at `path` in the store serves at.
 	pub(crate) fn href(path: &FwdPath) -> SmolStr { format!("/{path}").into() }
 
-	/// The directory beside the source, which the set writes into.
-	fn dir(&self) -> Result<FwdPath> {
+	/// The folder beside the source, which the set writes into.
+	fn folder(&self) -> Result<FwdPath> {
 		Self::file(&self.src)?.parent().unwrap_or_default().xok()
 	}
 
 	/// The file `name` beside the source.
 	fn path(&self, name: &FwdPath) -> Result<FwdPath> {
-		self.dir()?.join(name).xok()
+		self.folder()?.join(name).xok()
 	}
 
 	/// The unpadded png of `size`.
@@ -380,8 +380,8 @@ impl IconSet {
 }
 
 impl DerivedOutput for IconSet {
-	fn derived_dir(&self) -> Result<DerivedDir> {
-		DerivedDir::new(self.dir()?, self.path(&Self::DOCUMENT)?)
+	fn derived_folder(&self) -> Result<DerivedFolder> {
+		DerivedFolder::new(self.folder()?, self.path(&Self::DOCUMENT)?)
 	}
 }
 

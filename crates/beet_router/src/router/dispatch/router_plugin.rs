@@ -131,7 +131,7 @@ impl Plugin for RouterPlugin {
 			app.install_types::<material::MaterialStylePlugin>();
 			app
 				// every beet_net registration: the store types + the store-path
-				// resolution observers (`DirPath` / `BlobPath` -> scoped
+				// resolution observers (`FolderPath` / `BlobPath` -> scoped
 				// `BlobStore` / `Blob`), which `ServeBlobs` resolves by
 				// ancestry, and the vault declarations.
 				.install_types::<(
@@ -240,12 +240,12 @@ impl Plugin for RouterPlugin {
 			// middleware recording page views
 			#[cfg(feature = "json")]
 			app.register_type::<AnalyticsBeacon>();
-			// `<RoutesDir src=".."/>`: its pages read off the package record's
+			// `<RoutesFolder src=".."/>`: its pages read off the package record's
 			// metadata as it lands, and again as its package is linked again
-			app.register_type::<RoutesDir>()
+			app.register_type::<RoutesFolder>()
 				.register_type::<ScenePage>()
-				.add_observer(RoutesDir::spawn_on_insert)
-				.add_observer(RoutesDir::respawn_on_relink)
+				.add_observer(RoutesFolder::spawn_on_insert)
+				.add_observer(RoutesFolder::respawn_on_relink)
 				// a reloaded package's pages checked and repainted
 				.add_observer(follow_package_reload)
 				// the scene editor's route, opened by navigating to its url
@@ -258,7 +258,7 @@ impl Plugin for RouterPlugin {
 			app.register_type::<RequireCfg>().register_type::<Secrets>();
 			// the no-code static-asset mount: `ServeBlobs` owns its mount prefix and
 			// inserts its own greedy capture + handler, serving from the nearest
-			// self-or-ancestor store, eg `<AssetsDir src="assets"/>`.
+			// self-or-ancestor store, eg `<AssetsFolder src="assets"/>`.
 			// Cross-platform, so the wasm Worker resolves a served site's asset routes.
 			app.install_types::<(
 				Route,
@@ -292,10 +292,10 @@ impl Plugin for RouterPlugin {
 			// any document in the store a request names, rendered as it
 			// accepts (`<DocumentView/>`, `view docs/plan.docx`)
 			.register_type::<DocumentView>()
-			// the markup-declared directory mount (`<AssetsDir src=.. prefix=..>`):
-			// `ServeBlobs` scoped to a subdir of the inherited store.
+			// the markup-declared folder mount (`<AssetsFolder src=.. prefix=..>`):
+			// `ServeBlobs` scoped to a subfolder of the inherited store.
 			.install_types::<(
-				AssetsDir,
+				AssetsFolder,
 				// the browser runtimes a page boots, at `/runtime`
 				ServeRuntimes,
 				// the browser-wasm page template: the module loader plus the launch

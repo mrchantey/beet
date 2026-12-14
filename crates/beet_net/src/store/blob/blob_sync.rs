@@ -26,7 +26,7 @@ use beet_core::prelude::*;
 /// local end that skips symbolic links is an
 /// [`FsStore::with_follow_symlinks`], a storage class or an unsigned read of
 /// a public bucket an [`S3Store`](crate::prelude::S3Store) option, a prefix a
-/// subdir.
+/// subfolder.
 #[derive(Debug, Clone, Get, SetWith)]
 pub struct BlobSync {
 	/// The end read from.

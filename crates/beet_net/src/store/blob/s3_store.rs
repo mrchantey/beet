@@ -27,9 +27,9 @@ pub struct S3Store {
 	/// resolved.
 	#[reflect(default)]
 	region: Option<SmolStr>,
-	/// Optional subdirectory prefix for all keys.
+	/// Optional subfolder prefix for all keys.
 	#[reflect(default)]
-	subdir: Option<FwdPath>,
+	subfolder: Option<FwdPath>,
 	/// Optional S3 endpoint override. Unset uses the default AWS endpoint;
 	/// set (with path-style addressing) targets an S3-compatible service such as
 	/// Cloudflare R2. See [`S3Store::r2`].
@@ -106,7 +106,7 @@ impl S3Store {
 		Self {
 			bucket_name: bucket_name.into(),
 			region: None,
-			subdir: None,
+			subfolder: None,
 			endpoint: None,
 			public: false,
 			storage_class: None,
@@ -169,15 +169,15 @@ impl S3Store {
 			..store
 		};
 		match path_prefix {
-			Some(path_prefix) => store.with_subdir(path_prefix.clone()),
+			Some(path_prefix) => store.with_subfolder(path_prefix.clone()),
 			None => store,
 		}
 		.xok()
 	}
 
-	/// Set the subdirectory prefix for all keys.
-	pub fn with_subdir(mut self, subdir: impl Into<FwdPath>) -> Self {
-		self.subdir = Some(subdir.into());
+	/// Set the subfolder prefix for all keys.
+	pub fn with_subfolder(mut self, subfolder: impl Into<FwdPath>) -> Self {
+		self.subfolder = Some(subfolder.into());
 		self
 	}
 
@@ -551,7 +551,10 @@ impl S3Store {
 	/// through `ListObjectsV2`. A listing carries no metadata, so each
 	/// multipart object is asked for its recorded MD5 by `HeadObject`.
 	async fn list_objects(&self) -> Result<Vec<(FwdPath, BlobStat)>> {
-		let prefix = self.subdir.as_ref().map(|subdir| format!("{subdir}/"));
+		let prefix = self
+			.subfolder
+			.as_ref()
+			.map(|subfolder| format!("{subfolder}/"));
 		let listed = self
 			.list_pages(prefix.as_deref(), None)
 			.await?
@@ -592,10 +595,12 @@ impl S3Store {
 		.await
 	}
 
-	/// Construct the full S3 URI including optional subdir.
+	/// Construct the full S3 URI including optional subfolder.
 	pub fn s3_uri(&self) -> String {
-		match &self.subdir {
-			Some(subdir) => format!("s3://{}/{}/", self.bucket_name, subdir),
+		match &self.subfolder {
+			Some(subfolder) => {
+				format!("s3://{}/{}/", self.bucket_name, subfolder)
+			}
 			None => format!("s3://{}/", self.bucket_name),
 		}
 	}
@@ -651,7 +656,10 @@ impl S3Store {
 	/// `DeleteObjects` (the most one takes), answering how many went. A bucket
 	/// that does not exist holds nothing, so it answers zero.
 	pub async fn clear(&self) -> Result<usize> {
-		let prefix = self.subdir.as_ref().map(|subdir| format!("{subdir}/"));
+		let prefix = self
+			.subfolder
+			.as_ref()
+			.map(|subfolder| format!("{subfolder}/"));
 		let pages = match self.list_pages(prefix.as_deref(), None).await {
 			Ok(pages) => pages,
 			Err(err) if AwsError::is(&err, &["NoSuchBucket"]) => return Ok(0),
@@ -757,7 +765,7 @@ impl S3Store {
 
 	/// Resolve the S3 object key from a [`FwdPath`].
 	fn resolve_key(&self, path: &FwdPath) -> String {
-		match &self.subdir {
+		match &self.subfolder {
 			Some(sub) => format!("{}/{}", sub, path),
 			None => path.to_string(),
 		}
@@ -825,7 +833,7 @@ impl StoreBackend for S3Store {
 		Box::pin(async move {
 			// only empty buckets can be deleted, so remove all objects first
 			S3Store {
-				subdir: None,
+				subfolder: None,
 				..this.clone()
 			}
 			.clear()
@@ -839,9 +847,9 @@ impl StoreBackend for S3Store {
 impl BlobProvider for S3Store {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(S3Store {
-			subdir: Some(match &self.subdir {
+			subfolder: Some(match &self.subfolder {
 				Some(existing) => existing.join(&path),
 				None => path,
 			}),
@@ -851,7 +859,7 @@ impl BlobProvider for S3Store {
 
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(S3Store {
-			subdir: None,
+			subfolder: None,
 			..self.clone()
 		})
 	}
@@ -922,11 +930,17 @@ impl BlobProvider for S3Store {
 	}
 
 	/// `ListObjectsV2` with a `/` delimiter: the common prefixes are the
-	/// directories, the contents the files, one page per thousand.
-	fn list_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result<BlobDir>> {
+	/// folders, the contents the files, one page per thousand.
+	fn list_folder(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<BlobFolder>> {
 		let this = self.clone();
 		let prefix = match path.as_str().is_empty() {
-			true => this.subdir.as_ref().map(|subdir| format!("{subdir}/")),
+			true => this
+				.subfolder
+				.as_ref()
+				.map(|subfolder| format!("{subfolder}/")),
 			false => Some(format!("{}/", this.resolve_key(path))),
 		};
 		Box::pin(async move {
@@ -937,9 +951,9 @@ impl BlobProvider for S3Store {
 				};
 				rest.trim_end_matches('/').xmap(SmolStr::new).xsome()
 			};
-			let mut listing = BlobDir::default();
+			let mut listing = BlobFolder::default();
 			for page in this.list_pages(prefix.as_deref(), Some("/")).await? {
-				listing.dirs.extend(
+				listing.folders.extend(
 					page.children_named("CommonPrefixes")
 						.filter_map(|common| strip(common.text_at("Prefix")?)),
 				);
@@ -1255,11 +1269,11 @@ mod test {
 		.await;
 	}
 
-	/// The test bucket under `subdir`, its parts the 5 MiB S3's minimum.
-	fn multipart_store(subdir: FwdPath) -> BlobStore {
+	/// The test bucket under `subfolder`, its parts the 5 MiB S3's minimum.
+	fn multipart_store(subfolder: FwdPath) -> BlobStore {
 		BlobStore::new(
 			S3Store::new("beet--test--store", "us-west-2")
-				.with_subdir(subdir)
+				.with_subfolder(subfolder)
 				.with_part_size(5 * 1024 * 1024),
 		)
 	}

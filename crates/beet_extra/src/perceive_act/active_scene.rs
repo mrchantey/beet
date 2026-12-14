@@ -1,5 +1,5 @@
 //! Scene rotation for the perceive-act demo. The agent is one continuous creature
-//! that rotates through scenes discovered in the blob store, each a directory with a
+//! that rotates through scenes discovered in the blob store, each a folder with a
 //! `main.bsx` character prompt and an `images/` set it can display. Rotation is an
 //! in-place content swap: the fixed system prompt, socket server, capability routes
 //! and head connection all survive, and each new character is *appended* as a user
@@ -28,8 +28,8 @@ use beet_scene::prelude::*;
 #[reflect(Component, Default)]
 #[require(ActiveScene, SceneCatalog)]
 pub struct SceneRotation {
-	/// The scenes directory in the blob store.
-	pub dir: FwdPath,
+	/// The scenes folder in the blob store.
+	pub folder: FwdPath,
 	/// Perceive-act cycles between rotations.
 	pub every_cycles: u32,
 	/// Sequential vs random (shuffle-bag) order.
@@ -43,7 +43,7 @@ pub struct SceneRotation {
 impl Default for SceneRotation {
 	fn default() -> Self {
 		Self {
-			dir: fwd_path!("assets/extra/perceive-act"),
+			folder: fwd_path!("assets/extra/perceive-act"),
 			every_cycles: 8,
 			order: SceneOrder::default(),
 			initial: Some(SmolStr::new("explorer")),
@@ -82,7 +82,7 @@ pub async fn RotateScene(cx: ActionContext) -> Result<Outcome> {
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct SceneCatalog {
-	/// Scene names (dirs under [`SceneRotation::dir`] holding a `main.bsx`).
+	/// Scene names (folders under [`SceneRotation::folder`] holding a `main.bsx`).
 	pub scenes: Vec<SmolStr>,
 	/// Whether discovery has run.
 	pub discovered: bool,
@@ -200,7 +200,7 @@ async fn maybe_rotate_scene(caller: &AsyncEntity) -> Result {
 	// discover the catalog on the first run, writing it back for later cycles.
 	if !gathered.discovered {
 		gathered.scenes =
-			discover_scenes(&gathered.store, &gathered.rotation.dir).await?;
+			discover_scenes(&gathered.store, &gathered.rotation.folder).await?;
 		let scenes = gathered.scenes.clone();
 		caller
 			.with_state::<AncestorQuery<&mut SceneCatalog>, _>(
@@ -213,7 +213,10 @@ async fn maybe_rotate_scene(caller: &AsyncEntity) -> Result {
 			)
 			.await??;
 		if gathered.scenes.is_empty() {
-			warn!("no perceive-act scenes found in {}", gathered.rotation.dir);
+			warn!(
+				"no perceive-act scenes found in {}",
+				gathered.rotation.folder
+			);
 		}
 	}
 
@@ -312,14 +315,14 @@ async fn apply_scene(
 	plan: &Plan,
 ) -> Result {
 	let SceneRotation {
-		dir,
+		folder,
 		fallback_image,
 		..
 	} = &gathered.rotation;
 	// read the scene's `main.bsx` and extract its `<ScenePrompt>` text.
 	// the plan's scene name is a model's answer, so it is refused rather than
-	// read from outside the rotation's directory
-	let main_path = dir.try_join(format!("{}/main.bsx", plan.name))?;
+	// read from outside the rotation's folder
+	let main_path = folder.try_join(format!("{}/main.bsx", plan.name))?;
 	let source =
 		String::from_utf8(gathered.store.get(&main_path).await?.to_vec())?;
 	let prompt = caller
@@ -328,7 +331,7 @@ async fn apply_scene(
 		.await?;
 	// list the scene's displayable images, falling back to the configured image.
 	let images =
-		list_scene_images(&gathered.store, dir, &plan.name, fallback_image)
+		list_scene_images(&gathered.store, folder, &plan.name, fallback_image)
 			.await?;
 	let fallback_url = to_url(fallback_image);
 	let name = plan.name.clone();
@@ -388,14 +391,14 @@ fn extract_scene_prompt(world: &mut World, source: &str) -> Result<String> {
 	text
 }
 
-/// Discover scene names: list the rotation dir and keep each first path segment
+/// Discover scene names: list the rotation folder and keep each first path segment
 /// that has a `main.bsx`.
 async fn discover_scenes(
 	store: &BlobStore,
-	dir: &FwdPath,
+	folder: &FwdPath,
 ) -> Result<Vec<SmolStr>> {
 	let mut scenes: Vec<SmolStr> = store
-		.with_subdir(dir.clone())
+		.with_subfolder(folder.clone())
 		.list()
 		.await
 		.unwrap_or_default()
@@ -412,16 +415,16 @@ async fn discover_scenes(
 }
 
 /// List a scene's `images/`, mapping each image file to a [`SceneImage`]. An empty or
-/// missing dir yields a single option from the configured fallback image.
+/// missing folder yields a single option from the configured fallback image.
 async fn list_scene_images(
 	store: &BlobStore,
-	dir: &FwdPath,
+	folder: &FwdPath,
 	name: &str,
 	fallback_image: &FwdPath,
 ) -> Result<Vec<SceneImage>> {
-	let images_dir = dir.try_join(format!("{name}/images"))?;
+	let images_folder = folder.try_join(format!("{name}/images"))?;
 	let mut files = store
-		.with_subdir(images_dir.clone())
+		.with_subfolder(images_folder.clone())
 		.list()
 		.await
 		.unwrap_or_default();
@@ -433,7 +436,7 @@ async fn list_scene_images(
 		.map(|file| -> Result<SceneImage> {
 			SceneImage {
 				title: SmolStr::from(image_title(&file)),
-				url: to_url(&images_dir.try_join(&file)?),
+				url: to_url(&images_folder.try_join(&file)?),
 			}
 			.xok()
 		})
@@ -584,7 +587,7 @@ mod test {
 		plan.name.xpect_eq(SmolStr::new("grumpy"));
 	}
 
-	/// Discovery lists only scene dirs that have a `main.bsx`; image listing maps files
+	/// Discovery lists only scene folders that have a `main.bsx`; image listing maps files
 	/// to titles + served urls, and an empty scene falls back to the configured image.
 	#[beet_core::test]
 	async fn discovers_scenes_and_images() {
@@ -605,15 +608,15 @@ mod test {
 			.insert(&fwd_path!("scenes/bar/main.bsx"), "<ScenePrompt/>")
 			.await
 			.unwrap();
-		let dir = fwd_path!("scenes");
-		// only dirs with a main.bsx, sorted.
-		discover_scenes(&store, &dir)
+		let folder = fwd_path!("scenes");
+		// only folders with a main.bsx, sorted.
+		discover_scenes(&store, &folder)
 			.await
 			.unwrap()
 			.xpect_eq(vec![SmolStr::new("bar"), SmolStr::new("foo")]);
 		// images mapped to title (stem) + served url.
 		let fallback = fwd_path!("scenes/foo/images/happy.png");
-		let images = list_scene_images(&store, &dir, "foo", &fallback)
+		let images = list_scene_images(&store, &folder, "foo", &fallback)
 			.await
 			.unwrap();
 		images
@@ -626,7 +629,7 @@ mod test {
 			.clone()
 			.xpect_eq(SmolStr::new("/scenes/foo/images/happy.png"));
 		// an empty scene falls back to the configured image.
-		let bar = list_scene_images(&store, &dir, "bar", &fallback)
+		let bar = list_scene_images(&store, &folder, "bar", &fallback)
 			.await
 			.unwrap();
 		bar.len().xpect_eq(1);

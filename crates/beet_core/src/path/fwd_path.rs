@@ -296,12 +296,12 @@ mod test {
 
 	#[crate::test]
 	fn join_stays_within() {
-		let dir = fwd_path!("a/b");
-		dir.join(&fwd_path!("c")).as_str().xpect_eq("a/b/c");
-		dir.join(&FwdPath::default()).xpect_eq(dir.clone());
-		FwdPath::default().join(&dir).xpect_eq(dir.clone());
-		dir.try_join("../c").unwrap_err();
-		dir.try_join("/c").unwrap_err();
+		let folder = fwd_path!("a/b");
+		folder.join(&fwd_path!("c")).as_str().xpect_eq("a/b/c");
+		folder.join(&FwdPath::default()).xpect_eq(folder.clone());
+		FwdPath::default().join(&folder).xpect_eq(folder.clone());
+		folder.try_join("../c").unwrap_err();
+		folder.try_join("/c").unwrap_err();
 	}
 
 	#[crate::test]
@@ -326,10 +326,10 @@ mod test {
 
 	#[crate::test]
 	fn derefs_to_smol_path() {
-		let path = fwd_path!("dir/file.txt");
+		let path = fwd_path!("folder/file.txt");
 		path.extension().xpect_eq(Some("txt"));
-		path.parent().unwrap().as_str().xpect_eq("dir");
-		path.strip_prefix(&fwd_path!("dir"))
+		path.parent().unwrap().as_str().xpect_eq("folder");
+		path.strip_prefix(&fwd_path!("folder"))
 			.unwrap()
 			.as_str()
 			.xpect_eq("file.txt");

@@ -9,10 +9,10 @@ use beet_core::prelude::*;
 /// part of its package, so the compiler lists none of them.
 ///
 /// The grammar is git's, for one file: blank lines and `#`
-/// comments skipped, `!` re-including, a trailing `/` matching a directory
+/// comments skipped, `!` re-including, a trailing `/` matching a folder
 /// alone, a pattern with a `/` before its end anchored to the root and any
 /// other matching a name at any depth, `*` and `?` within a segment and `**`
-/// across them. The last pattern matching a path decides it, and a directory
+/// across them. The last pattern matching a path decides it, and a folder
 /// ignored is never walked, so nothing beneath it is re-included, as in git.
 #[derive(Debug, Default, Clone)]
 pub(super) struct GitIgnore {
@@ -27,8 +27,8 @@ struct Pattern {
 	glob: SmolStr,
 	/// Whether it re-includes what an earlier pattern ignored.
 	negated: bool,
-	/// Whether it matches a directory alone.
-	dir_only: bool,
+	/// Whether it matches a folder alone.
+	folder_only: bool,
 	/// Whether it matches from the root rather than a name at any depth.
 	anchored: bool,
 }
@@ -53,7 +53,7 @@ impl GitIgnore {
 					Some(rest) => (true, rest),
 					None => (false, line.strip_prefix('\\').unwrap_or(line)),
 				};
-				let (dir_only, line) = match line.strip_suffix('/') {
+				let (folder_only, line) = match line.strip_suffix('/') {
 					Some(rest) => (true, rest),
 					None => (false, line),
 				};
@@ -61,7 +61,7 @@ impl GitIgnore {
 				Pattern {
 					glob: line.trim_start_matches('/').into(),
 					negated,
-					dir_only,
+					folder_only,
 					anchored,
 				}
 			})
@@ -72,9 +72,9 @@ impl GitIgnore {
 		}
 	}
 
-	/// Whether `path`, a package path, is ignored, `is_dir` saying whether it
-	/// names a directory: `None` where no pattern matches it.
-	pub fn decide(&self, path: &str, is_dir: bool) -> Option<bool> {
+	/// Whether `path`, a package path, is ignored, `is_folder` saying whether
+	/// it names a folder: `None` where no pattern matches it.
+	pub fn decide(&self, path: &str, is_folder: bool) -> Option<bool> {
 		let path = match self.prefix.is_empty() {
 			true => path.to_string(),
 			false => format!("{}/{path}", self.prefix),
@@ -82,7 +82,7 @@ impl GitIgnore {
 		let name = path.rsplit('/').next().unwrap_or(&path);
 		self.patterns
 			.iter()
-			.filter(|pattern| is_dir || !pattern.dir_only)
+			.filter(|pattern| is_folder || !pattern.folder_only)
 			.filter(|pattern| match pattern.anchored {
 				true => glob_match(&pattern.glob, &path),
 				false => glob_match(&pattern.glob, name),
@@ -91,7 +91,7 @@ impl GitIgnore {
 			.map(|pattern| !pattern.negated)
 	}
 
-	/// Whether `path`, a package path naming a file, is left out: a directory
+	/// Whether `path`, a package path naming a file, is left out: a folder
 	/// above it ignored, which a listing never walks, or the file itself.
 	pub fn excludes(&self, path: &FwdPath) -> bool {
 		let segments = path.as_str().split('/').collect::<Vec<_>>();
@@ -102,8 +102,8 @@ impl GitIgnore {
 
 	/// Whether `path` is ignored, as [`decide`](Self::decide) answers.
 	#[cfg(test)]
-	fn ignores(&self, path: &str, is_dir: bool) -> bool {
-		self.decide(path, is_dir).unwrap_or(false)
+	fn ignores(&self, path: &str, is_folder: bool) -> bool {
+		self.decide(path, is_folder).unwrap_or(false)
 	}
 }
 

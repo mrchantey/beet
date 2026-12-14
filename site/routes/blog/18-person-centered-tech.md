@@ -1,12 +1,12 @@
 +++
-title = "Architecture of a person-centered OS"
+title = "Person-centered Tech"
 description = "Exploring the requirements for a tech stack oriented around people, not machines, and certainly not platforms."
 tags = ["malleable-software", "atproto"]
 created = "2026-11-24"
 authors = ["Pete Hayman"]
 
 [RouteMeta]
-slug = "architecture-of-a-person-centered-os"
+slug = "person-centered-tech"
 visibility = "draft"
 +++
 

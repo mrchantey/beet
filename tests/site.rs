@@ -1,6 +1,6 @@
 //! The acceptance suite for beet.org, the `site/` package, every shared case
 //! run on both surfaces: booted into an in-process terminal over the site's
-//! own directory, and served as the binary serves it to a real tab, where a
+//! own folder, and served as the binary serves it to a real tab, where a
 //! page needing a live world boots the site's declared runtime on the same
 //! entry and adopts the served page untouched.
 //!
@@ -20,7 +20,7 @@
 //! declarations are read from its source, what the lean binary must still
 //! bind and which compute publishes which hostname at which stage.
 //!
-//! Every case compiles the one `site/` directory, so the recipes run them
+//! Every case compiles the one `site/` folder, so the recipes run them
 //! one at a time: a compile retires the blobs its own record no longer
 //! names, which a concurrent one's world may still be reading.
 //!

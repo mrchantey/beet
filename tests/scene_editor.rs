@@ -34,7 +34,7 @@ const ENTRY_DIR: &str = "examples/ui";
 const ENTRY: &str = "scene_editor.bsx";
 /// The page's document, as the entry names it.
 const SCENE: &str = "scene_editor/scene.bsx";
-/// What a store must hold: the entry, the page, the routes directory's page
+/// What a store must hold: the entry, the page, the routes folder's page
 /// and the document shell.
 const SEEDED: &[&str] = &[
 	ENTRY,
@@ -229,7 +229,7 @@ async fn a_discarded_edit_restores_the_source(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
-/// Route creation: a document the editor creates under the routes directory
+/// Route creation: a document the editor creates under the routes folder
 /// compiles where the surface writes, serves as a route the shell's sidebar
 /// links, and following the link shows it in world, with no page load.
 async fn a_created_document_serves_as_a_route(mut host: impl SurfaceHost) {

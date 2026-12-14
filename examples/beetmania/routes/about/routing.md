@@ -7,7 +7,7 @@ order = 1
 
 # Routing
 
-`<RoutesDir src="routes"/>` serves one route per page under its directory, mirroring the file tree:
+`<RoutesFolder src="routes"/>` serves one route per page under its folder, mirroring the file tree:
 
 | file | route |
 | --- | --- |

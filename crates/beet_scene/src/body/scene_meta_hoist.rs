@@ -102,11 +102,11 @@ impl<'a> SceneMetaHoist<'a> {
 		}
 
 		// only the components taking part in compilation, so no other hook
-		// runs, the eagerest runtime any type needs, and the directories its
+		// runs, the eagerest runtime any type needs, and the folders its
 		// derivations write into, read off the values alone
 		let mut applies = Vec::new();
 		let mut need = BootPolicy::Never;
-		let mut derived = DerivedDirs::default();
+		let mut derived = DerivedFolders::default();
 		for (key, entity_body) in &body.entities {
 			for (name, value) in entity_body.iter() {
 				let Some(registration) =
@@ -127,7 +127,7 @@ impl<'a> SceneMetaHoist<'a> {
 					keys.deserialize(registration, &registry, value)
 						.and_then(|reflected| {
 							derived.insert(
-								declares.derived_dir(reflected.as_ref())?,
+								declares.derived_folder(reflected.as_ref())?,
 							)
 						})
 						.map_err(|err| SceneMetaError::new(key.clone(), err))?;

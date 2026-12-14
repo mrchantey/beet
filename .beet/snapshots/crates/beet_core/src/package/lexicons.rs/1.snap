@@ -16,8 +16,8 @@
             "ref": "org.beet.core#dependencies",
             "type": "ref"
           },
-          "org.beet.core#derivedDirs": {
-            "ref": "org.beet.core#derivedDirs",
+          "org.beet.core#derivedFolders": {
+            "ref": "org.beet.core#derivedFolders",
             "type": "ref"
           },
           "org.beet.core#entryDocument": {
@@ -174,7 +174,7 @@
       },
       "type": "object"
     },
-    "derivedDirs": {
+    "derivedFolders": {
       "items": {
         "type": "unknown"
       },
@@ -790,8 +790,8 @@
             "ref": "org.beet.core#dependencies",
             "type": "ref"
           },
-          "org.beet.core#derivedDirs": {
-            "ref": "org.beet.core#derivedDirs",
+          "org.beet.core#derivedFolders": {
+            "ref": "org.beet.core#derivedFolders",
             "type": "ref"
           },
           "org.beet.core#entryDocument": {
@@ -970,8 +970,8 @@
             "ref": "org.beet.core#dependencies",
             "type": "ref"
           },
-          "org.beet.core#derivedDirs": {
-            "ref": "org.beet.core#derivedDirs",
+          "org.beet.core#derivedFolders": {
+            "ref": "org.beet.core#derivedFolders",
             "type": "ref"
           },
           "org.beet.core#entryDocument": {
@@ -1101,8 +1101,8 @@
             "ref": "org.beet.core#dependencies",
             "type": "ref"
           },
-          "org.beet.core#derivedDirs": {
-            "ref": "org.beet.core#derivedDirs",
+          "org.beet.core#derivedFolders": {
+            "ref": "org.beet.core#derivedFolders",
             "type": "ref"
           },
           "org.beet.core#documentSchema": {

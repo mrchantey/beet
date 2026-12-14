@@ -19,13 +19,13 @@ runtime, so its entry sticks to the core vocabulary), `/render` boots
 `just build-wasm-render` first), and `/scripting` boots `beet-full`
 (`web_full`, the kitchen sink, so `just build-wasm-full` first). Any
 `examples/action/*.bsx` runs off the full binary: point a page's `<Wasm package
-entry>` at eg `package="/examples/action" entry="malenia.bsx"`. This directory is
+entry>` at eg `package="/examples/action" entry="malenia.bsx"`. This folder is
 the package: its `<Package>` declares the three runtimes, each built under
 `runtime/` and served at `/runtime` by `<ServeRuntimes>`, while the examples tree
 a browser reads as its package store is a plain store of the workspace's own, a
 `<ServeBlobs>` over an `<FsStore>`, and `--watch` live-reloads on any edit here.
 
-`<RoutesDir>` serves `routes/` (the pages), `<ServeRuntimes>` the runtimes at
+`<RoutesFolder>` serves `routes/` (the pages), `<ServeRuntimes>` the runtimes at
 /runtime, and `<ServeBlobs>` the examples tree at /examples.
 The server owns the boot (`CallOnReady` calls it with the process request the
 moment the entry loads) and the router is its dispatch child.
@@ -46,7 +46,7 @@ moment the entry loads) and the router is its dispatch child.
 	     the console panel. -->
 	<Rule tag="html" background-color="$token:Surface" color="$token:OnSurface"/>
 	<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
-	<RoutesDir src="routes"/>
+	<RoutesFolder src="routes"/>
 	<!-- the runtimes the pages boot at /runtime, and the examples tree at
 	     /examples, the package store a page's `<Wasm package="/examples/..">`
 	     names, read over http, which sits outside this package, so is a store of

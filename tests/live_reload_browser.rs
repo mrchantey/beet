@@ -1,7 +1,7 @@
 //! Live reload round-tripped through a real browser: a [`PageHarness`] serves a
 //! watched on-disk site shaped like `site/` (a `main.bsx` entry themed by a `Theme`,
-//! a `templates/` dir holding the layout document and the `<Rule>` styles,
-//! a `routes/` dir of markdown), the browser opens it, the test edits the files,
+//! a `templates/` folder holding the layout document and the `<Rule>` styles,
+//! a `routes/` folder of markdown), the browser opens it, the test edits the files,
 //! and the page's [`ClientIoScript`] reloads into the edited content with no
 //! navigation from the test, hearing the store change over `/__client_io`.
 //!
@@ -34,7 +34,7 @@ fn main_bsx(port: u16, primary: &str) -> String {
 	<RuntimeConfig title="Live"/>
 	<Instance document="templates/Styles.bsx"/>
 	<ClientIoRoute/>
-	<RoutesDir src="routes"/>
+	<RoutesFolder src="routes"/>
 </Router>
 </CallOnReady>"#
 	)
@@ -76,7 +76,7 @@ fn runtime_bsx(port: u16) -> String {
 	<ClientIoRoute/>
 	<ServerIslands/>
 	<RecordVisit/>
-	<RoutesDir src="routes"/>
+	<RoutesFolder src="routes"/>
 </Router>
 </CallOnReady>"#
 	)

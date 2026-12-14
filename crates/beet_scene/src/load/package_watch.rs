@@ -13,7 +13,7 @@
 //!    once one succeeds.
 //! 2. **The linker watches the package record.** A change to the record the
 //!    package was read from reads it again, relinks it, so every
-//!    [`RoutesDir`](https://docs.rs/beet_router) and lister reads the new
+//!    [`RoutesFolder`](https://docs.rs/beet_router) and lister reads the new
 //!    metadata, and reloads every live instance of a document whose scene changed,
 //!    or which references a changed plain file (a stylesheet, a seed),
 //!    outermost first, so an instance nested in another goes with it
@@ -413,7 +413,9 @@ async fn reload_package(
 				.into_iter()
 				.flatten()
 				.filter_map(move |path| {
-					FwdPath::new(prefix.as_str()).ok().map(|dir| dir.join(path))
+					FwdPath::new(prefix.as_str())
+						.ok()
+						.map(|folder| folder.join(path))
 				})
 				.collect::<Vec<_>>()
 		})

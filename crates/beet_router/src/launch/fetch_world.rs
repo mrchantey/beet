@@ -277,7 +277,7 @@ mod test {
 	<ServerIslands/>
 	<ServePackage/>
 	<Route path="/" {FixedPage}><p>home</p></Route>
-	<RoutesDir src="pages"/>
+	<RoutesFolder src="pages"/>
 </Router>"#;
 
 	/// A world answers a read of a page it routes, and leaves the rest to
@@ -428,7 +428,7 @@ mod test {
 	<Redirect path="job" redirect="/done"/>
 	<Route path="serve">
 		<Router>
-			<RoutesDir src="pages"/>
+			<RoutesFolder src="pages"/>
 		</Router>
 	</Route>
 </Router>"#;

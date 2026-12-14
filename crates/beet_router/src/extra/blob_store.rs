@@ -23,7 +23,7 @@ pub(crate) async fn serve_blob(
 				.map(|media| Response::ok().with_media(media))
 		}
 	} else {
-		// a directory's `index.html`, the static-host fallback, else the
+		// a folder's `index.html`, the static-host fallback, else the
 		// extensionless file itself, ie a blob an emulated PDS keeps by cid
 		let index = path.join(&fwd_path!("index.html"));
 		match store.exists(&index).await? {
@@ -47,7 +47,7 @@ mod test {
 	use beet_net::prelude::*;
 
 	/// An extensionless file is served as itself where no `index.html` sits
-	/// beneath it, as a blob of an emulated PDS is, and a directory with
+	/// beneath it, as a blob of an emulated PDS is, and a folder with
 	/// neither answers 404.
 	#[beet_core::test]
 	async fn serves_an_extensionless_file() {

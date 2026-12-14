@@ -3,7 +3,7 @@ use beet::prelude::*;
 
 /// Renders a package's pages once, in process, through its own router and
 /// layouts ([`PageRender`]), and exits: no server, nothing left bound. The
-/// package loads as `check` loads it, from its directory or a release
+/// package loads as `check` loads it, from its folder or a release
 /// (`--package-store=at://..`).
 ///
 /// `--route` names one page, answered on stdout in the format the request
@@ -354,7 +354,7 @@ mod test {
 				"main.bsx",
 				r#"<Router {Layout(Document("Layout.bsx"))}>
 	<FontFace family="Fira Sans" src={["fonts/FiraSans-Bold.ttf"]}/>
-	<RoutesDir src="routes"/>
+	<RoutesFolder src="routes"/>
 </Router>"#,
 			),
 			("logo.bsx", logo),

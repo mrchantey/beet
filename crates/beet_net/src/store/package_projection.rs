@@ -45,8 +45,8 @@ pub struct PackageProjection {
 	pds: Pds,
 	name: PackageName,
 	variant: PackageVariant,
-	/// The directory this view is scoped to within the projection.
-	subdir: FwdPath,
+	/// The folder this view is scoped to within the projection.
+	subfolder: FwdPath,
 	/// The record once read, shared by every view of one projection.
 	record: Arc<RwLock<Option<ProjectedRecord>>>,
 }
@@ -79,15 +79,15 @@ impl PackageProjection {
 	pub const ID: &'static str = "projection";
 	/// The package record, as json.
 	pub const PACKAGE: FwdPath = fwd_path!("package.json");
-	/// The directory every file of the branch is under.
+	/// The folder every file of the branch is under.
 	pub const FILES: FwdPath = fwd_path!("files");
-	/// The directory every document's scene is under.
+	/// The folder every document's scene is under.
 	pub const SCENES: FwdPath = fwd_path!("scenes");
-	/// The directory every document's resolved scene is under.
+	/// The folder every document's resolved scene is under.
 	pub const RESOLVED: FwdPath = fwd_path!("resolved");
-	/// The directory every kept patch is under, by target.
+	/// The folder every kept patch is under, by target.
 	pub const PATCHES: FwdPath = fwd_path!("patches");
-	/// The directory every other record of the repo is under.
+	/// The folder every other record of the repo is under.
 	pub const RECORDS: FwdPath = fwd_path!("records");
 	/// The collections of the compiled package itself, projected by path
 	/// rather than as records.
@@ -104,7 +104,7 @@ impl PackageProjection {
 			pds,
 			name,
 			variant,
-			subdir: default(),
+			subfolder: default(),
 			record: default(),
 		}
 	}
@@ -340,8 +340,8 @@ impl PackageProjection {
 		Bytes::from(json)
 	}
 
-	/// `path` within the projection, this view's directory joined.
-	fn resolve(&self, path: &FwdPath) -> FwdPath { self.subdir.join(path) }
+	/// `path` within the projection, this view's folder joined.
+	fn resolve(&self, path: &FwdPath) -> FwdPath { self.subfolder.join(path) }
 
 	/// The error a path the projection holds nothing at reads as: a 404, as
 	/// every backend answers one.
@@ -400,23 +400,23 @@ impl StoreBackend for PackageProjection {
 impl BlobProvider for PackageProjection {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(Self {
-			subdir: self.subdir.join(&path),
+			subfolder: self.subfolder.join(&path),
 			..self.clone()
 		})
 	}
 
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(Self {
-			subdir: default(),
+			subfolder: default(),
 			..self.clone()
 		})
 	}
 
 	fn root_key(&self) -> SmolStr { self.describe().into() }
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone() }
+	fn subfolder(&self) -> FwdPath { self.subfolder.clone() }
 
 	fn insert(&self, path: &FwdPath, _body: Bytes) -> SendBoxedFuture<Result> {
 		let refusal = self.refuse_write(path);
@@ -429,10 +429,10 @@ impl BlobProvider for PackageProjection {
 			this.paths()
 				.await?
 				.into_iter()
-				.filter_map(|path| match this.subdir.is_empty() {
+				.filter_map(|path| match this.subfolder.is_empty() {
 					true => Some(path),
 					false => path
-						.strip_prefix(&this.subdir)
+						.strip_prefix(&this.subfolder)
 						.filter(|path| !path.is_empty()),
 				})
 				.collect::<Vec<_>>()

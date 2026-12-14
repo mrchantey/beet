@@ -1,20 +1,20 @@
-//! [`DerivedDir`]: the directory of its package a derivation writes into,
+//! [`DerivedFolder`]: the folder of its package a derivation writes into,
 //! declared so a compile sees it before anything is derived.
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use bevy::reflect::CreateTypeData;
 
-/// A directory of its package a derivation writes into, and its manifest,
+/// A folder of its package a derivation writes into, and its manifest,
 /// the derived document listing what it made there (`DerivationOutputs`).
 /// Declaring one is no lock: several derivations may write into one
-/// directory, or one beneath another's, each with its own manifest.
+/// folder, or one beneath another's, each with its own manifest.
 ///
-/// A document's reference into an output dir is valid at compile whether or
+/// A document's reference into an output folder is valid at compile whether or
 /// not the file exists yet, since whether it exists is a freshness question:
 /// a file not made yet is a warning, as a stale one is, which is what lets a
 /// fresh checkout compile before its first derive. Once every manifest of an
-/// output dir holding it exists, a reference none of them lists is refused,
+/// output folder holding it exists, a reference none of them lists is refused,
 /// so a typo there is caught only after the derivation has run.
 ///
 /// What a manifest lists is a file of the package like any other, however
@@ -38,75 +38,75 @@ use bevy::reflect::CreateTypeData;
 	Deserialize,
 )]
 #[reflect(Default, Serialize, Deserialize)]
-pub struct DerivedDir {
-	/// The directory, every file the derivation writes beneath it.
-	pub dir: FwdPath,
+pub struct DerivedFolder {
+	/// The folder, every file the derivation writes beneath it.
+	pub folder: FwdPath,
 	/// The manifest within it.
 	pub manifest: FwdPath,
 }
 
-impl DerivedDir {
-	/// The output dir `dir`, its manifest at `manifest`.
+impl DerivedFolder {
+	/// The output folder `folder`, its manifest at `manifest`.
 	///
 	/// ## Errors
-	/// Errors when the manifest is outside the directory.
-	pub fn new(dir: FwdPath, manifest: FwdPath) -> Result<Self> {
-		let output = Self { dir, manifest };
+	/// Errors when the manifest is outside the folder.
+	pub fn new(folder: FwdPath, manifest: FwdPath) -> Result<Self> {
+		let output = Self { folder, manifest };
 		if !output.holds(&output.manifest) {
 			bevybail!(
-				"the manifest `{}` is outside its output dir `{}`",
+				"the manifest `{}` is outside its output folder `{}`",
 				output.manifest,
-				output.dir
+				output.folder
 			);
 		}
 		output.xok()
 	}
 
-	/// Whether `path` is beneath the directory.
+	/// Whether `path` is beneath the folder.
 	pub fn holds(&self, path: &FwdPath) -> bool {
-		path.strip_prefix(&self.dir).is_some()
+		path.strip_prefix(&self.folder).is_some()
 	}
 }
 
 /// A derivation's declaration whose outputs a compile sees: registered as
-/// type data (`#[reflect(DerivedOutput)]`), its [`DerivedDir`] is read off
+/// type data (`#[reflect(DerivedOutput)]`), its [`DerivedFolder`] is read off
 /// the value as written in the entry, with no hook run, and hoisted into
-/// [`DerivedDirs`].
+/// [`DerivedFolders`].
 ///
 /// A derivation reads its sources from the store it is ensured in, when it
 /// derives, never as its document loads, so the references it holds are lazy
 /// edges, out of every load set.
 pub trait DerivedOutput: FromReflect {
-	/// The directory this declaration writes into.
+	/// The folder this declaration writes into.
 	///
 	/// ## Errors
-	/// Errors when the declaration names no directory.
-	fn derived_dir(&self) -> Result<DerivedDir>;
+	/// Errors when the declaration names no folder.
+	fn derived_folder(&self) -> Result<DerivedFolder>;
 }
 
 /// The type data of [`DerivedOutput`], read by the compiler's hoist.
 #[derive(Debug, Clone, Copy)]
 pub struct ReflectDerivedOutput {
-	derived_dir: fn(&dyn PartialReflect) -> Result<DerivedDir>,
+	derived_folder: fn(&dyn PartialReflect) -> Result<DerivedFolder>,
 }
 
 impl ReflectDerivedOutput {
-	/// The output dir `value`, one of the type, declares.
+	/// The output folder `value`, one of the type, declares.
 	///
 	/// ## Errors
-	/// Errors when it does not read as one, or names no directory.
-	pub fn derived_dir(
+	/// Errors when it does not read as one, or names no folder.
+	pub fn derived_folder(
 		&self,
 		value: &dyn PartialReflect,
-	) -> Result<DerivedDir> {
-		(self.derived_dir)(value)
+	) -> Result<DerivedFolder> {
+		(self.derived_folder)(value)
 	}
 }
 
 impl<T: DerivedOutput> CreateTypeData<T> for ReflectDerivedOutput {
 	fn create_type_data(_input: ()) -> Self {
 		Self {
-			derived_dir: |value| {
+			derived_folder: |value| {
 				T::from_reflect(value)
 					.ok_or_else(|| {
 						bevyhow!(
@@ -114,14 +114,14 @@ impl<T: DerivedOutput> CreateTypeData<T> for ReflectDerivedOutput {
 							ShortName::of::<T>()
 						)
 					})?
-					.derived_dir()
+					.derived_folder()
 			},
 		}
 	}
 }
 
-/// `org.beet.core#derivedDirs`, hoisted from the declarations an entry holds
-/// that declare an output dir ([`DerivedOutput`]), each by its manifest, and
+/// `org.beet.core#derivedFolders`, hoisted from the declarations an entry holds
+/// that declare an output folder ([`DerivedOutput`]), each by its manifest, and
 /// copied onto the branch and package records so a dependent sees what its
 /// dependency derives.
 #[derive(
@@ -137,14 +137,14 @@ impl<T: DerivedOutput> CreateTypeData<T> for ReflectDerivedOutput {
 	Deserialize,
 )]
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct DerivedDirs(pub BTreeSet<DerivedDir>);
+pub struct DerivedFolders(pub BTreeSet<DerivedFolder>);
 
-impl DerivedDirs {
+impl DerivedFolders {
 	/// Add `output`.
 	///
 	/// ## Errors
-	/// Errors when another output dir already keeps its manifest there.
-	pub fn insert(&mut self, output: DerivedDir) -> Result {
+	/// Errors when another output folder already keeps its manifest there.
+	pub fn insert(&mut self, output: DerivedFolder) -> Result {
 		if let Some(other) = self
 			.0
 			.iter()
@@ -152,27 +152,27 @@ impl DerivedDirs {
 		{
 			bevybail!(
 				"`{}` is the manifest of two derivations, into `{}` and `{}`: \
-				 give each its own directory",
+				 give each its own folder",
 				output.manifest,
-				other.dir,
-				output.dir
+				other.folder,
+				output.folder
 			);
 		}
 		self.0.insert(output);
 		Ok(())
 	}
 
-	/// Every output dir holding `path`.
+	/// Every output folder holding `path`.
 	pub fn holding<'a>(
 		&'a self,
 		path: &'a FwdPath,
-	) -> impl Iterator<Item = &'a DerivedDir> {
+	) -> impl Iterator<Item = &'a DerivedFolder> {
 		self.0.iter().filter(move |output| output.holds(path))
 	}
 }
 
 /// `org.beet.core#missingDerivedFiles`, on a package record: each document
-/// naming a file of an output dir ([`DerivedDir`]) that is not made
+/// naming a file of an output folder ([`DerivedFolder`]) that is not made
 /// yet, by its path, with the files it names. A warning, as a stale derived
 /// file is, which `beet check` reports and the next derive clears.
 #[derive(
@@ -209,12 +209,12 @@ mod test {
 	use crate::prelude::*;
 
 	#[crate::test]
-	fn refuses_a_manifest_outside_its_dir() {
-		DerivedDir::new(fwd_path!("assets/logo"), fwd_path!("logo.json"))
+	fn refuses_a_manifest_outside_its_folder() {
+		DerivedFolder::new(fwd_path!("assets/logo"), fwd_path!("logo.json"))
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("outside its output dir");
-		DerivedDir::new(
+			.xpect_contains("outside its output folder");
+		DerivedFolder::new(
 			fwd_path!("assets/logo"),
 			fwd_path!("assets/logo/a.json"),
 		)
@@ -225,16 +225,17 @@ mod test {
 
 	#[crate::test]
 	fn refuses_one_manifest_declared_twice() {
-		let output = |dir: &str| {
-			DerivedDir::new(
-				FwdPath::new(dir).unwrap(),
+		let output = |folder: &str| {
+			DerivedFolder::new(
+				FwdPath::new(folder).unwrap(),
 				fwd_path!("out/manifest.json"),
 			)
 			.unwrap()
 		};
-		let mut dirs = DerivedDirs::default();
-		dirs.insert(output("out")).unwrap();
-		dirs.insert(output(""))
+		let mut folders = DerivedFolders::default();
+		folders.insert(output("out")).unwrap();
+		folders
+			.insert(output(""))
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("the manifest of two derivations");

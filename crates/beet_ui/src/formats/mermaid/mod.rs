@@ -9,7 +9,7 @@
 //!   or markdown: the default slot's text as the source
 //!   (`<Mermaid form="text">graph LR; A --> B</Mermaid>`) or a file read
 //!   through the nearest `BlobStore` (`<Mermaid src="docs/pipeline.mmd"/>`,
-//!   the path relative to the store, ie the routes dir). It builds the same
+//!   the path relative to the store, ie the routes folder). It builds the same
 //!   figure a fence does and materialises inline when its source lands, so it
 //!   renders where no post-parse pass runs (a BSX page on the string sink).
 //!   A brace in BSX text opens an expression, so a `{Decision}` node needs

@@ -168,10 +168,10 @@ impl PageRuntime {
 		launch: &BootstrapConfig,
 		route: &str,
 	) -> Result<Snippet> {
-		let dir = Runtime::dir_of(&self.name, Platform::Browser);
+		let folder = Runtime::folder_of(&self.name, Platform::Browser);
 		let url = |file: &str, cid: &Option<Cid>| match cid {
-			Some(cid) => format!("/{dir}/{file}?build={cid}"),
-			None => format!("/{dir}/{file}"),
+			Some(cid) => format!("/{folder}/{file}?build={cid}"),
+			None => format!("/{folder}/{file}"),
 		};
 		let src = url(Platform::WASM, &self.wasm);
 		let js = url(Platform::JS, &self.js);
@@ -290,7 +290,7 @@ impl PageRuntimeQuery<'_, '_> {
 			);
 		};
 		let file = |name: &'static str| {
-			let path = Runtime::dir_of(&runtime.name, Platform::Browser)
+			let path = Runtime::folder_of(&runtime.name, Platform::Browser)
 				.join(&FwdPath::from_canonical(name));
 			shipper
 				.package()

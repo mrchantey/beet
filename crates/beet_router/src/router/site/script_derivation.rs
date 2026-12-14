@@ -5,30 +5,30 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// `<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files"
-/// dir="assets/logo" resources={["ThemeTones"]}/>`: the text files a
-/// [`DrawingScript`] answers, derived into `dir` in the store this entity
+/// folder="assets/logo" resources={["ThemeTones"]}/>`: the text files a
+/// [`DrawingScript`] answers, derived into `folder` in the store this entity
 /// resolves by ancestry.
 ///
 /// The drawing is called with an empty `props`, so it draws its defaults,
 /// `fills` ([`DrawingFills`], literal unless set), and each of `resources`
 /// beside it, and answers an object of file path, relative
-/// to `dir`, to text. A page can load the same script with `<script src>` and
+/// to `folder`, to text. A page can load the same script with `<script src>` and
 /// draw live what is derived here, or show it as a `ScriptPicture`. Each
 /// resource is read from the declaration's scope, never from a page, so a
 /// file is drawn in the published colors whatever a page shows; a file drawn
 /// in variable fills carries them as its fallbacks.
 ///
 /// The declaration is its own producing action. Its [`Derivation`] is
-/// `<dir>/<src stem>.derived.json`, listing every file written, its input the
+/// `<folder>/<src stem>.derived.json`, listing every file written, its input the
 /// script, its values `call` and `fills`, and its resources the ones handed
 /// to it, read as the file's freshness is checked, so editing the script or
 /// the declaration, or a change to a resource, regenerates the files at the
 /// next `<Derive/>`. Two declarations drawing one script write into two
-/// `dir`s, since each keeps its record there. Declare it before a
+/// `folder`s, since each keeps its record there. Declare it before a
 /// declaration reading its files (an [`IconSet`](crate::prelude::IconSet)
 /// drawn from the svg), since `<Derive/>` ensures in document order.
 ///
-/// Declared in its package's entry, `dir` is its output dir ([`DerivedDir`]), its
+/// Declared in its package's entry, `folder` is its output folder ([`DerivedFolder`]), its
 /// record the manifest, so a document names a file it draws before the
 /// first `<Derive/>` writes it: `<InlineSvg src="assets/logo/logo.svg"/>`.
 #[action(no_default)]
@@ -42,9 +42,9 @@ pub async fn ScriptDerivation(
 	/// The function the script draws with, ie `BeetLogo.files`.
 	#[field]
 	call: SmolStr,
-	/// The directory the files are written into.
+	/// The folder the files are written into.
 	#[field]
-	dir: FwdPath,
+	folder: FwdPath,
 	/// The resources the script is handed, each by a short or full type path.
 	#[field]
 	#[reflect(default)]
@@ -59,7 +59,7 @@ pub async fn ScriptDerivation(
 	let declaration = ScriptDerivation {
 		src,
 		call,
-		dir,
+		folder,
 		resources,
 		fills,
 	};
@@ -116,7 +116,7 @@ impl ScriptDerivation {
 			.xok()
 	}
 
-	/// The derivation's record, `<dir>/<src stem>.derived.json`, which lists
+	/// The derivation's record, `<folder>/<src stem>.derived.json`, which lists
 	/// what it drew. Read off the script's last segment, so a reference
 	/// relative to its document names the same record.
 	fn manifest(&self) -> Result<FwdPath> {
@@ -125,20 +125,20 @@ impl ScriptDerivation {
 			.file_stem()
 			.map(str::to_string)
 			.ok_or_else(|| bevyhow!("script `{src}` has no file name"))?;
-		self.dir.try_join(format!("{stem}.derived.json"))
+		self.folder.try_join(format!("{stem}.derived.json"))
 	}
 
-	/// The store path of the file at `path` in `dir` the script answered. A
-	/// [`FwdPath`] cannot climb out of `dir`, and an empty one names no file.
+	/// The store path of the file at `path` in `folder` the script answered. A
+	/// [`FwdPath`] cannot climb out of `folder`, and an empty one names no file.
 	fn output(&self, path: &FwdPath) -> Result<FwdPath> {
 		if path.as_str().is_empty() {
 			bevybail!(
 				"script `{}` answered a file with no path within `{}`",
 				self.src,
-				self.dir
+				self.folder
 			);
 		}
-		self.dir.join(path).xok()
+		self.folder.join(path).xok()
 	}
 
 	/// The hook landing this declaration's [`Derivation`] on its entity.
@@ -156,8 +156,8 @@ impl ScriptDerivation {
 }
 
 impl DerivedOutput for ScriptDerivation {
-	fn derived_dir(&self) -> Result<DerivedDir> {
-		DerivedDir::new(self.dir.clone(), self.manifest()?)
+	fn derived_folder(&self) -> Result<DerivedFolder> {
+		DerivedFolder::new(self.folder.clone(), self.manifest()?)
 	}
 }
 
@@ -202,7 +202,7 @@ mod test {
 			.spawn(ScriptDerivation {
 				src: src(),
 				call: call.into(),
-				dir: fwd_path!("out"),
+				folder: fwd_path!("out"),
 				resources: vec!["ThemeTones".into()],
 				fills: default(),
 			})
@@ -271,7 +271,7 @@ mod test {
 			.spawn((theme, children![ScriptDerivation {
 				src: src(),
 				call: "Swatch.files".into(),
-				dir: fwd_path!("scoped"),
+				folder: fwd_path!("scoped"),
 				resources: vec!["ThemeTones".into()],
 				fills: default(),
 			}]))
@@ -309,7 +309,7 @@ mod test {
 			.spawn((RenderSurface(surface), children![ScriptDerivation {
 				src: src(),
 				call: "Swatch.files".into(),
-				dir: fwd_path!("viewed"),
+				folder: fwd_path!("viewed"),
 				resources: vec!["ThemeTones".into()],
 				fills: default(),
 			}]))
@@ -351,7 +351,7 @@ mod test {
 			.spawn(ScriptDerivation {
 				src: src(),
 				call: "BeetLogo.files".into(),
-				dir: fwd_path!("out/page"),
+				folder: fwd_path!("out/page"),
 				resources: vec!["ThemeTones".into()],
 				fills: DrawingFills::Variables,
 			})

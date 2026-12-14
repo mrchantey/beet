@@ -5,7 +5,7 @@ use crate::components::OnLogMessage;
 use beet_core::prelude::*;
 
 /// A sentence-matching agent: a prompt [`Sentence`] plus a [`BertHandle`] over the
-/// [`Bert`] model in the package store's `model` directory, eg
+/// [`Bert`] model in the package store's `model` folder, eg
 /// `<NearestSentenceAgent prompt="please kill the baddies"><SentenceOption text="heal"/>
 /// <SentenceOption text="attack"/></NearestSentenceAgent>`. The candidate sentences
 /// are children (via `<slot/>`); the model loads through [`StoreAsset`], so `Ready`
@@ -14,7 +14,7 @@ use beet_core::prelude::*;
 #[template(system)]
 pub fn NearestSentenceAgent(
 	#[prop] prompt: String,
-	/// The model's directory in the package store, seeded once by `Bert::seed`.
+	/// The model's folder in the package store, seeded once by `Bert::seed`.
 	#[prop(default = String::from(DEFAULT_MODEL))]
 	model: String,
 	berts: Res<Assets<Bert>>,
@@ -31,7 +31,7 @@ pub fn NearestSentenceAgent(
 	}
 }
 
-/// The model directory the ml examples read, relative to their package store.
+/// The model folder the ml examples read, relative to their package store.
 pub(crate) const DEFAULT_MODEL: &str = "minilm";
 
 /// A candidate sentence child for a [`NearestSentenceAgent`], eg
@@ -47,10 +47,10 @@ pub fn SentenceOption(#[prop] text: String) -> impl Bundle {
 /// overwrites the agent's prompt [`Sentence`] with the typed text and calls
 /// [`chat_nearest_sentence`], which logs the closest child [`Sentence`] back to the
 /// terminal. Candidate sentences are children (via `<slot/>`); the model loads from
-/// the package store's `model` directory through [`StoreAsset`].
+/// the package store's `model` folder through [`StoreAsset`].
 #[template(system)]
 pub fn ChatSentenceAgent(
-	/// The model's directory in the package store, seeded once by `Bert::seed`.
+	/// The model's folder in the package store, seeded once by `Bert::seed`.
 	#[prop(default = String::from(DEFAULT_MODEL))]
 	model: String,
 	berts: Res<Assets<Bert>>,

@@ -66,7 +66,9 @@ fn render(count: i32, mut writer: impl std::io::Write) -> Result {
 	writer.write_all(escape::CURSOR_HOME.as_bytes())?;
 	writer.write_all(escape::ERASE_ALL.as_bytes())?;
 	// Write foreground color and reset background.
-	escape::foreground(&mut writer, color)?;
+	let mut foreground = String::new();
+	escape::foreground(&mut foreground, color)?;
+	writer.write_all(foreground.as_bytes())?;
 	writer.write_all(escape::RESET_BG.as_bytes())?;
 	// Write the frame content.
 	write!(

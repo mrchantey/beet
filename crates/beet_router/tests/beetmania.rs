@@ -1,6 +1,6 @@
 //! End-to-end test of the no-code site path (the `beetmania` example's shape):
 //! a `main.bsx` entry declaring the router with middleware spreads, runtime
-//! route discovery from a content directory, and a BSX layout composing the
+//! route discovery from a content folder, and a BSX layout composing the
 //! route-aware widgets (`RouteHead`, `RouteSidebar`).
 beet_core::test_main!();
 
@@ -15,8 +15,8 @@ const MAIN_BSX: &str = r#"
 the package resource patched from markup -->
 <Router {(RequestLogger, Layout(Document("templates/Layout.bsx")))}>
 	<RuntimeConfig title="Beet Test Site" description="markup declared"/>
-	<RoutesDir src="routes"/>
-	<ServeBlobs prefix="assets" {DirPath("assets")}/>
+	<RoutesFolder src="routes"/>
+	<ServeBlobs prefix="assets" {FolderPath("assets")}/>
 </Router>
 "#;
 
@@ -82,7 +82,7 @@ async fn site_store() -> BlobStore {
 /// package config (the title/description come from `MAIN_BSX`), then the
 /// launch's own load: the package compiled, its record linked and the entry
 /// activated onto a root carrying the package store and the linked package,
-/// which the markup-declared `<RoutesDir>` spawns its rows from.
+/// which the markup-declared `<RoutesFolder>` spawns its rows from.
 async fn spawn_site(world: &mut World) -> Entity {
 	world.insert_resource(pkg_config!());
 	let store = site_store().await;
@@ -157,9 +157,9 @@ async fn entry_components_land_on_root() {
 	tree.find(&["docs", "intro"]).is_some().xpect_true();
 }
 
-/// The markup `<ServeBlobs prefix="assets" {DirPath("assets")}/>`
-/// mounts the on-disk `assets/` directory (the `DirPath` scopes the package store to
-/// that subdir, resolved at insert time) and streams files beneath it.
+/// The markup `<ServeBlobs prefix="assets" {FolderPath("assets")}/>`
+/// mounts the package's `assets/` folder (the `FolderPath` scopes the package store to
+/// that subfolder, resolved at insert time) and streams files beneath it.
 #[beet_core::test]
 async fn serve_blobs_serves_assets() {
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();

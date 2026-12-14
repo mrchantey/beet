@@ -13,9 +13,9 @@ use js_sys::wasm_bindgen::JsCast;
 pub struct LocalStorageStore {
 	/// The store name used as part of the localStorage key prefix.
 	store_name: SmolStr,
-	/// Optional subdirectory prefix for all keys.
+	/// Optional subfolder prefix for all keys.
 	#[reflect(default)]
-	subdir: Option<FwdPath>,
+	subfolder: Option<FwdPath>,
 }
 
 impl LocalStorageStore {
@@ -23,13 +23,13 @@ impl LocalStorageStore {
 	pub fn new(store_name: impl Into<SmolStr>) -> Self {
 		Self {
 			store_name: store_name.into(),
-			subdir: None,
+			subfolder: None,
 		}
 	}
 
-	/// Set the subdirectory prefix for all keys.
-	pub fn with_subdir(mut self, subdir: impl Into<FwdPath>) -> Self {
-		self.subdir = Some(subdir.into());
+	/// Set the subfolder prefix for all keys.
+	pub fn with_subfolder(mut self, subfolder: impl Into<FwdPath>) -> Self {
+		self.subfolder = Some(subfolder.into());
 		self
 	}
 
@@ -37,7 +37,7 @@ impl LocalStorageStore {
 
 	/// Compose the localStorage key for the store and path.
 	fn storage_key(&self, path: &FwdPath) -> String {
-		let effective = match &self.subdir {
+		let effective = match &self.subfolder {
 			Some(sub) => format!("{}/{}", sub, path),
 			None => path.to_string(),
 		};
@@ -100,10 +100,10 @@ impl StoreBackend for LocalStorageStore {
 impl BlobProvider for LocalStorageStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(LocalStorageStore {
 			store_name: self.store_name.clone(),
-			subdir: Some(match &self.subdir {
+			subfolder: Some(match &self.subfolder {
 				Some(existing) => existing.join(&path),
 				None => path,
 			}),
@@ -112,7 +112,7 @@ impl BlobProvider for LocalStorageStore {
 
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(LocalStorageStore {
-			subdir: None,
+			subfolder: None,
 			..self.clone()
 		})
 	}
@@ -121,7 +121,9 @@ impl BlobProvider for LocalStorageStore {
 		format!("localstorage:{}", self.store_name).into()
 	}
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone().unwrap_or_default() }
+	fn subfolder(&self) -> FwdPath {
+		self.subfolder.clone().unwrap_or_default()
+	}
 
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let key = self.storage_key(path);
@@ -143,14 +145,15 @@ impl BlobProvider for LocalStorageStore {
 
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		let prefix = self.store_prefix();
-		let subdir_prefix = self.subdir.as_ref().map(|s| format!("{}/", s));
+		let subfolder_prefix =
+			self.subfolder.as_ref().map(|s| format!("{}/", s));
 		Box::pin(async move {
 			let storage = Self::local_storage();
 			(0..storage.length().unwrap_or(0))
 				.filter_map(|i| storage.key(i).ok().flatten())
 				.filter_map(|key| {
 					let raw = key.strip_prefix(&prefix)?;
-					let rel = match &subdir_prefix {
+					let rel = match &subfolder_prefix {
 						Some(p) => raw.strip_prefix(p.as_str())?,
 						None => raw,
 					};

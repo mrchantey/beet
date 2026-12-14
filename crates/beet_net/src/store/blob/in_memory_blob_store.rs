@@ -41,11 +41,11 @@ static REGISTRY: LazyLock<Mutex<HashMap<SmolStr, Weak<InMemoryInner>>>> =
 /// isolated. The backing lives as long as any handle does.
 ///
 /// Inner state is `None` when the store has not been created, and `Some(map)`
-/// when it exists. An optional `subdir` scopes all operations to a key prefix.
+/// when it exists. An optional `subfolder` scopes all operations to a key prefix.
 ///
 /// Spawned as a [`Component`] (its `on_insert` inserts a [`BlobStore`]), it becomes
 /// reactive: `insert` / `remove` emit a [`BlobEvent`] on the subscribed bus, and
-/// every handle on one name (including [`with_subdir`](BlobProvider::with_subdir))
+/// every handle on one name (including [`with_subfolder`](BlobProvider::with_subfolder))
 /// shares one backing `Arc`, so the bus subscription is shared.
 #[derive(Debug, Clone, Get, Component, Reflect)]
 // `inner` is rebuilt from the registry by name, see the manual `FromReflect`.
@@ -58,9 +58,9 @@ pub struct InMemoryBlobStore {
 	#[reflect(ignore)]
 	#[get(skip)]
 	inner: Arc<InMemoryInner>,
-	/// Optional subdirectory prefix for all keys.
+	/// Optional subfolder prefix for all keys.
 	#[get(skip)]
-	subdir: Option<FwdPath>,
+	subfolder: Option<FwdPath>,
 }
 
 /// Backing state shared across every handle on one name.
@@ -115,12 +115,12 @@ impl FromReflect for InMemoryBlobStore {
 			return None;
 		};
 		let name = SmolStr::from_reflect(dyn_struct.field("name")?)?;
-		let subdir = dyn_struct
-			.field("subdir")
+		let subfolder = dyn_struct
+			.field("subfolder")
 			.and_then(Option::<FwdPath>::from_reflect)
 			.flatten();
 		let mut store = Self::named(name);
-		store.subdir = subdir;
+		store.subfolder = subfolder;
 		Some(store)
 	}
 }
@@ -152,15 +152,15 @@ impl InMemoryBlobStore {
 			Some(inner) => Self {
 				name,
 				inner,
-				subdir: None,
+				subfolder: None,
 			},
 			None => Self::register(&mut registry, name, Some(HashMap::new())),
 		}
 	}
 
-	/// Set the subdirectory prefix for all keys.
-	pub fn with_subdir(mut self, subdir: impl Into<FwdPath>) -> Self {
-		self.subdir = Some(subdir.into());
+	/// Set the subfolder prefix for all keys.
+	pub fn with_subfolder(mut self, subfolder: impl Into<FwdPath>) -> Self {
+		self.subfolder = Some(subfolder.into());
 		self
 	}
 
@@ -194,13 +194,13 @@ impl InMemoryBlobStore {
 		Self {
 			name,
 			inner,
-			subdir: None,
+			subfolder: None,
 		}
 	}
 
-	/// Resolve an external path to the internal key by prepending the subdir.
+	/// Resolve an external path to the internal key by prepending the subfolder.
 	fn resolve_key(&self, path: &FwdPath) -> FwdPath {
-		match &self.subdir {
+		match &self.subfolder {
 			Some(sub) => sub.join(path),
 			None => path.clone(),
 		}
@@ -276,11 +276,11 @@ impl StoreBackend for InMemoryBlobStore {
 impl BlobProvider for InMemoryBlobStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(InMemoryBlobStore {
 			name: self.name.clone(),
 			inner: self.inner.clone(),
-			subdir: Some(match &self.subdir {
+			subfolder: Some(match &self.subfolder {
 				Some(existing) => existing.join(&path),
 				None => path,
 			}),
@@ -289,14 +289,16 @@ impl BlobProvider for InMemoryBlobStore {
 
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(InMemoryBlobStore {
-			subdir: None,
+			subfolder: None,
 			..self.clone()
 		})
 	}
 
 	fn root_key(&self) -> SmolStr { format!("memory:{}", self.name).into() }
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone().unwrap_or_default() }
+	fn subfolder(&self) -> FwdPath {
+		self.subfolder.clone().unwrap_or_default()
+	}
 
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let this = self.clone();
@@ -340,7 +342,7 @@ impl BlobProvider for InMemoryBlobStore {
 			let map = guard
 				.as_ref()
 				.ok_or_else(|| bevyhow!("store not created"))?;
-			match &this.subdir {
+			match &this.subfolder {
 				Some(sub) => {
 					// filter keys by prefix, segment-wise so `sub` never
 					// matches `subway`, and strip it
@@ -477,7 +479,7 @@ impl BlobProvider for InMemoryBlobStore {
 
 /// Subscribe the added [`InMemoryBlobStore`] to the [`BlobEventBus`], so its
 /// `insert` / `remove` emit [`BlobEvent`]s. Refcounted per backing `Arc`, so a
-/// `with_subdir` clone adds no duplicate sends.
+/// `with_subfolder` clone adds no duplicate sends.
 #[cfg(feature = "std")]
 pub(crate) fn add_memory_store_watcher(
 	ev: On<Add<InMemoryBlobStore>>,
@@ -514,7 +516,7 @@ mod test {
 		store_test::run(provider).await;
 	}
 
-	/// Two handles on one name are one store, and a subdir view keeps the
+	/// Two handles on one name are one store, and a subfolder view keeps the
 	/// backing.
 	#[beet_core::test]
 	async fn handles_by_name_share_a_backing() {
@@ -533,7 +535,7 @@ mod test {
 			.xpect_eq(Bytes::from_static(b"hi"));
 		first
 			.clone()
-			.with_subdir(fwd_path!("sub"))
+			.with_subfolder(fwd_path!("sub"))
 			.root_key()
 			.xpect_eq(first.root_key());
 	}
@@ -581,7 +583,7 @@ mod test {
 	#[beet_core::test]
 	async fn from_reflect_joins_the_backing() {
 		let store = InMemoryBlobStore::named("reflected")
-			.with_subdir(fwd_path!("docs"));
+			.with_subfolder(fwd_path!("docs"));
 		store
 			.insert(&fwd_path!("a.txt"), Bytes::from_static(b"hi"))
 			.await
@@ -590,7 +592,7 @@ mod test {
 		let rebuilt =
 			InMemoryBlobStore::from_reflect(dynamic.as_ref()).unwrap();
 		rebuilt.name().xpect_eq("reflected");
-		rebuilt.subdir().xpect_eq(fwd_path!("docs"));
+		rebuilt.subfolder().xpect_eq(fwd_path!("docs"));
 		rebuilt
 			.get(&fwd_path!("a.txt"))
 			.await

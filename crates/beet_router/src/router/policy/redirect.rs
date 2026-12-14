@@ -217,7 +217,7 @@ mod test {
 			.unwrap();
 		world.flush();
 		// the page the prefix collides with, discovered separately (as a
-		// `<RoutesDir>` scan would spawn it)
+		// `<RoutesFolder>` scan would spawn it)
 		world.spawn((
 			ChildOf(root),
 			render_action::fixed_func_route("blog", || rsx! { <p>"index"</p> }),

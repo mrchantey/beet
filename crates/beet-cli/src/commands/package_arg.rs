@@ -1,7 +1,7 @@
 //! Resolving and loading the package a command names, shared by the
 //! [`Check`] and [`ExportPdf`] commands.
 //!
-//! A package is named by its directory, holding an entry document
+//! A package is named by its folder, holding an entry document
 //! ([`entry_build::ENTRY_NAMES`], eg `main.bsx`), or by the entry file
 //! itself, and compiled, its entry activated as the root. The entry declares
 //! its own servers and routes; these helpers only resolve and load it.
@@ -222,7 +222,7 @@ pub(crate) fn package_name(package_path: &str) -> Result<String> {
 /// The `*package` path argument, joined back into a path. Errors with usage
 /// if empty.
 pub(crate) fn package_arg(parts: &RequestParts) -> Result<String> {
-	path_arg(parts, "package", "package-dir")
+	path_arg(parts, "package", "package-folder")
 }
 
 /// The `*name` path argument, joined back into a path. Errors with usage,
@@ -286,7 +286,7 @@ pub(crate) fn clean_site() -> TempDir {
 			"main.bsx",
 			r#"<Router {Layout(Document("templates/Layout.bsx"))}>
 	<RuntimeConfig title="Clean Site"/>
-	<RoutesDir src="routes"/>
+	<RoutesFolder src="routes"/>
 </Router>"#,
 		),
 		(
@@ -390,7 +390,7 @@ mod test {
 	/// `<HttpServer>` over the site's router, plus the routes it names,
 	/// `<Status/>` among them, its pages cacheable at the edge.
 	///
-	/// The one case building the example: a build compiles its directory and
+	/// The one case building the example: a build compiles its folder and
 	/// retires the blobs its own record no longer names, which a concurrent
 	/// one's world may still be reading.
 	#[beet::test]

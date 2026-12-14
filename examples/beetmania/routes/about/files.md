@@ -7,7 +7,7 @@ order = 0
 
 # The files
 
-A beet site is a directory:
+A beet site is a folder:
 
 ```
 beetmania/
@@ -20,7 +20,7 @@ The entrypoint declares the served site as a router:
 
 ```html
 <Router {(RequestLogger, HelpHandler, Layout(Document("templates/Layout.bsx")))}>
-	<RoutesDir src="routes"/>
+	<RoutesFolder src="routes"/>
 </Router>
 ```
 

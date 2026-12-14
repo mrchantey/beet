@@ -16,11 +16,11 @@ use bytes::Bytes;
 /// | --- | --- |
 /// | `GET <path>` | the object, `ETag: "<version>"`; `404` for none |
 /// | `HEAD <path>` | the same headers, no body |
-/// | `GET <dir>?list` | the keys under `dir` as a json array, relative to it |
+/// | `GET <folder>?list` | the keys under `folder` as a json array, relative to it |
 /// | `PUT <path>` | `204`, `ETag`, the body stored as is |
-/// | `PUT <dir>?dir` | `204`, a [`StoreBatch`] written beneath `dir` |
+/// | `PUT <folder>?folder` | `204`, a [`StoreBatch`] written beneath `folder` |
 /// | `DELETE <path>` | `204`; `404` for none |
-/// | `DELETE <dir>?dir` | `204`, everything beneath `dir` removed |
+/// | `DELETE <folder>?folder` | `204`, everything beneath `folder` removed |
 ///
 /// A conditional write rides its headers, `If-Match: "<version>"` or
 /// `If-None-Match: *`, a failed one answering `412`, the
@@ -47,24 +47,24 @@ pub struct HttpStore {
 	/// names the host `sync`; only the [`StoreUri`] `http:sync` is
 	/// origin-relative.
 	base: Url,
-	/// Optional subdirectory prefix for all keys.
+	/// Optional subfolder prefix for all keys.
 	#[reflect(default)]
-	subdir: Option<FwdPath>,
+	subfolder: Option<FwdPath>,
 }
 
 impl HttpStore {
 	/// The query flag that turns a mount request into a listing of the keys
 	/// under its path, `GET /package/docs?list` answering `["a.md", "b/c.md"]`
 	/// relative to `docs`: the `list` param `ServeBlobs` declares, which a
-	/// strict mount refuses under any other name. A directory write's flag
-	/// is [`StoreBatch::DIR_PARAM`].
+	/// strict mount refuses under any other name. A folder write's flag
+	/// is [`StoreBatch::FOLDER_PARAM`].
 	pub const LIST_PARAM: &'static str = "list";
 
 	/// A store mounted at `base`.
 	pub fn new(base: impl Into<Url>) -> Self {
 		Self {
 			base: base.into().with_rooted(true),
-			subdir: None,
+			subfolder: None,
 		}
 	}
 
@@ -90,16 +90,16 @@ impl HttpStore {
 		.xok()
 	}
 
-	/// Set the subdirectory prefix for all keys.
-	pub fn with_subdir(mut self, subdir: impl Into<FwdPath>) -> Self {
-		self.subdir = Some(subdir.into());
+	/// Set the subfolder prefix for all keys.
+	pub fn with_subfolder(mut self, subfolder: impl Into<FwdPath>) -> Self {
+		self.subfolder = Some(subfolder.into());
 		self
 	}
 
-	/// The url `path` is fetched at: the base, the subdir, then the key.
+	/// The url `path` is fetched at: the base, the subfolder, then the key.
 	fn url(&self, path: &FwdPath) -> Url {
-		let root = match &self.subdir {
-			Some(subdir) => push_segments(self.base.clone(), subdir),
+		let root = match &self.subfolder {
+			Some(subfolder) => push_segments(self.base.clone(), subfolder),
 			None => self.base.clone(),
 		};
 		push_segments(root, path)
@@ -191,19 +191,19 @@ impl StoreBackend for HttpStore {
 		})
 	}
 
-	/// Everything beneath this store's subdir, the mount itself staying.
+	/// Everything beneath this store's subfolder, the mount itself staying.
 	fn store_remove(&self) -> SendBoxedFuture<Result> {
-		self.remove_dir(&FwdPath::default())
+		self.remove_folder(&FwdPath::default())
 	}
 }
 
 impl BlobProvider for HttpStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(HttpStore {
 			base: self.base.clone(),
-			subdir: Some(match &self.subdir {
+			subfolder: Some(match &self.subfolder {
 				Some(existing) => existing.join(&path),
 				None => path,
 			}),
@@ -213,13 +213,15 @@ impl BlobProvider for HttpStore {
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(HttpStore {
 			base: self.base.clone(),
-			subdir: None,
+			subfolder: None,
 		})
 	}
 
 	fn root_key(&self) -> SmolStr { format!("http:{}", self.base).into() }
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone().unwrap_or_default() }
+	fn subfolder(&self) -> FwdPath {
+		self.subfolder.clone().unwrap_or_default()
+	}
 
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let request = Request::put(self.url(path))
@@ -231,7 +233,7 @@ impl BlobProvider for HttpStore {
 		})
 	}
 
-	/// One directory `PUT` of a postcard [`StoreBatch`], the mount writing
+	/// One folder `PUT` of a postcard [`StoreBatch`], the mount writing
 	/// every object.
 	fn insert_many(
 		&self,
@@ -239,7 +241,7 @@ impl BlobProvider for HttpStore {
 	) -> SendBoxedFuture<Result> {
 		let url = self
 			.url(&FwdPath::default())
-			.with_flag(StoreBatch::DIR_PARAM);
+			.with_flag(StoreBatch::FOLDER_PARAM);
 		Box::pin(async move {
 			let body = StoreBatch::new(entries).encode(MediaType::Postcard)?;
 			send(
@@ -252,8 +254,8 @@ impl BlobProvider for HttpStore {
 		})
 	}
 
-	fn remove_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
-		let url = self.url(path).with_flag(StoreBatch::DIR_PARAM);
+	fn remove_folder(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		let url = self.url(path).with_flag(StoreBatch::FOLDER_PARAM);
 		Box::pin(async move {
 			send(Request::delete(url)).await?;
 			Ok(())
@@ -398,14 +400,14 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// Keys land below the mount and the subdir, each segment its own.
+	/// Keys land below the mount and the subfolder, each segment its own.
 	#[beet_core::test]
 	fn builds_key_urls() {
 		HttpStore::from_uri(
 			&StoreUri::parse("https://beetmania.beet.org/package").unwrap(),
 		)
 		.unwrap()
-		.with_subdir(fwd_path!("docs"))
+		.with_subfolder(fwd_path!("docs"))
 		.url(&fwd_path!("a/b.md"))
 		.to_string()
 		.xpect_eq("https://beetmania.beet.org/package/docs/a/b.md");

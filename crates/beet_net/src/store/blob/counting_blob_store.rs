@@ -11,7 +11,7 @@ use core::sync::atomic::Ordering;
 /// it asks of a store, never by how long it takes.
 ///
 /// Its counts are shared by every clone and every scope of it
-/// ([`with_subdir`](BlobProvider::with_subdir), [`base`](BlobProvider::base)),
+/// ([`with_subfolder`](BlobProvider::with_subfolder), [`base`](BlobProvider::base)),
 /// so a test keeps a clone and reads what a runtime holding another did.
 ///
 /// ```
@@ -61,8 +61,8 @@ pub enum BlobOp {
 	Size,
 	/// [`BlobProvider::list`].
 	List,
-	/// [`BlobProvider::list_dir`].
-	ListDir,
+	/// [`BlobProvider::list_folder`].
+	ListFolder,
 	/// [`BlobProvider::list_stats`].
 	ListStats,
 	/// [`BlobProvider::store_is_empty`].
@@ -161,8 +161,8 @@ impl StoreBackend for CountingBlobStore {
 
 impl BlobProvider for CountingBlobStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
-		Box::new(self.scoped(self.inner.with_subdir(path)))
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+		Box::new(self.scoped(self.inner.with_subfolder(path)))
 	}
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(self.scoped(self.inner.base()))
@@ -180,7 +180,7 @@ impl BlobProvider for CountingBlobStore {
 			.xok()
 	}
 	fn root_key(&self) -> SmolStr { self.inner.root_key() }
-	fn subdir(&self) -> FwdPath { self.inner.subdir() }
+	fn subfolder(&self) -> FwdPath { self.inner.subfolder() }
 	fn watch_dir(&self) -> Option<AbsPath> { self.inner.watch_dir() }
 	fn base_dir(&self) -> Option<AbsPath> { self.inner.base_dir() }
 	fn did_change(&self, event: &BlobEvent) -> bool {
@@ -208,9 +208,12 @@ impl BlobProvider for CountingBlobStore {
 		self.call(BlobOp::List);
 		self.inner.list()
 	}
-	fn list_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result<BlobDir>> {
-		self.call(BlobOp::ListDir);
-		self.inner.list_dir(path)
+	fn list_folder(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<BlobFolder>> {
+		self.call(BlobOp::ListFolder);
+		self.inner.list_folder(path)
 	}
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		self.call(BlobOp::Get);
@@ -296,7 +299,7 @@ mod tests {
 	async fn scopes_share_counts() {
 		let counting = CountingBlobStore::new(InMemoryBlobStore::new());
 		let docs =
-			BlobStore::new(counting.clone()).with_subdir(fwd_path!("docs"));
+			BlobStore::new(counting.clone()).with_subfolder(fwd_path!("docs"));
 		docs.insert(&fwd_path!("a.md"), "a").await.unwrap();
 		docs.list().await.unwrap();
 		counting.calls(BlobOp::Insert).xpect_eq(1);

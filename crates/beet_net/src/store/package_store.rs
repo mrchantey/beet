@@ -17,8 +17,8 @@ use bevy::ecs::world::DeferredWorld;
 /// one package store. Inserting a second anywhere in the world is an error, so
 /// "the package store" is always unambiguous. Every other [`BlobStore`] is a
 /// plain store, declared for a purpose and reached by name through a
-/// `StoreRef` or scoped out of an ancestor by a [`DirPath`]; the files a
-/// [`DocPath`] names are [`PackageFiles`], scoped to the entry's directory.
+/// `StoreRef` or scoped out of an ancestor by a [`FolderPath`]; the files a
+/// [`DocPath`] names are [`PackageFiles`], scoped to the entry's folder.
 ///
 /// Consumers usually resolve it by ancestry (the `AncestorQuery<&BlobStore>`
 /// idiom), which finds the nearest store and so honors any intervening scope;

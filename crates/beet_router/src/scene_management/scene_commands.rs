@@ -107,7 +107,7 @@ pub async fn SceneLoad(
 pub async fn SceneClear(target: Params<SceneTargetParams>) -> Result<Response> {
 	target
 		.scene_store()?
-		.remove_dir(&FwdPath::default())
+		.remove_folder(&FwdPath::default())
 		.await?;
 	Response::ok_text("scene cleared\n").xok()
 }

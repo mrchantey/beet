@@ -1,10 +1,10 @@
-//! `<RoutesDir>`: a directory of the package served as one route per page,
+//! `<RoutesFolder>`: a folder of the package served as one route per page,
 //! read off the package record with no page fetched.
 //!
 //! The compiler copies every document's frontmatter components onto its entry
 //! in the package record's [`Scenes`] ([`SceneRef::meta`]), whether or not
 //! anything routes it, so anything listing a package's documents reads them
-//! with its title, dates and order in one read. A [`RoutesDir`] is one such
+//! with its title, dates and order in one read. A [`RoutesFolder`] is one such
 //! lister: as it lands it takes the documents under `src` passing its filter,
 //! applies the url rules (the extension dropped, a trailing `index` collapsed,
 //! a `slug` renaming the last segment, a numbered prefix setting the order and
@@ -13,15 +13,15 @@
 //! the feed know every page without fetching one, and a page's body is
 //! activated per request from its cached prefab.
 //!
-//! A relinked package (a content reload's recompile) spawns every dir's
+//! A relinked package (a content reload's recompile) spawns every folder's
 //! routes again, retiring the old before the new ones show, so a request in
 //! flight keeps its route.
 //!
 //! ```mermaid
 //! flowchart TD
 //!     compile[compile] --> scenes[each document's metadata on its SceneRef]
-//!     scenes --> dir[RoutesDir lands: documents under src, url rules]
-//!     dir --> spawn[one ScenePage route per page, its metadata inserted]
+//!     scenes --> folder[RoutesFolder lands: documents under src, url rules]
+//!     folder --> spawn[one ScenePage route per page, its metadata inserted]
 //!     spawn --> request[a request activates the page's prefab]
 //! ```
 use crate::prelude::*;
@@ -33,11 +33,11 @@ use bevy::ecs::reflect::ReflectComponent;
 use bevy::reflect::serde::TypedReflectDeserializer;
 use serde::de::DeserializeSeed;
 
-/// Serves one route per page under `src`, a directory of the package, read
+/// Serves one route per page under `src`, a folder of the package, read
 /// off the package record (see the module docs).
 ///
 /// Route paths mirror the file tree: `docs/intro.md` serves at `docs/intro`,
-/// and an `index.*` file collapses to its directory (`docs/index.md` serves at
+/// and an `index.*` file collapses to its folder (`docs/index.md` serves at
 /// `docs`). A page's [`RouteMeta`] then has the last word on both the url and
 /// the ordering: a `slug` renames the final segment and a leading `<number>-`
 /// on the filename sets the nav order, so `blog/1-full-stack-bevy.md`
@@ -45,21 +45,21 @@ use serde::de::DeserializeSeed;
 /// `blog/full-stack-bevy`. Add a [`PathPartial`] alongside to prefix every
 /// route.
 ///
-/// A [`filter`](Self::filter) narrows which pages are served, so one directory
-/// can be served by several dirs: the root excludes a subtree another serves
+/// A [`filter`](Self::filter) narrows which pages are served, so one folder
+/// can be served by several declarations: the root excludes a subtree another serves
 /// under its own [`Route`](crate::prelude::route), giving that subtree its own
 /// layout and redirects while the urls stay where they were.
 ///
 /// ```bsx
-/// <RoutesDir src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
+/// <RoutesFolder src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
 /// <Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
-///     <RoutesDir src="routes/blog"/>
+///     <RoutesFolder src="routes/blog"/>
 /// </Route>
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
-pub struct RoutesDir {
-	/// The pages' directory, a path in the package.
+pub struct RoutesFolder {
+	/// The pages' folder, a path in the package.
 	pub src: FwdPath,
 	/// Which of `src`'s pages to serve, matched against each page's path
 	/// relative to `src` (eg `blog/1-post.md`). Open by default.
@@ -70,7 +70,7 @@ pub struct RoutesDir {
 	pub filter: GlobFilter,
 }
 
-/// The page file extensions a [`RoutesDir`] serves, an Office file's among
+/// The page file extensions a [`RoutesFolder`] serves, an Office file's among
 /// them where the formats are linked.
 #[cfg(not(feature = "ooxml"))]
 const PAGE_EXTENSIONS: &[&str] = &["md", "mdx", "markdown", "html", "bsx"];
@@ -79,8 +79,8 @@ const PAGE_EXTENSIONS: &[&str] = &[
 	"md", "mdx", "markdown", "html", "bsx", "docx", "pptx", "xlsx",
 ];
 
-impl RoutesDir {
-	/// Serve the pages under `src`, a directory of the package.
+impl RoutesFolder {
+	/// Serve the pages under `src`, a folder of the package.
 	pub fn new(src: impl Into<FwdPath>) -> Self {
 		Self {
 			src: src.into(),
@@ -95,11 +95,11 @@ impl RoutesDir {
 		self
 	}
 
-	/// Observer: spawn the routes of a landed dir from the package linked
+	/// Observer: spawn the routes of a landed folder from the package linked
 	/// above it, swapping out any it spawned before, as one [`WorldBatch`] so
 	/// its url space rebuilds once rather than twice per page.
 	pub(crate) fn spawn_on_insert(
-		ev: On<Insert<RoutesDir>>,
+		ev: On<Insert<RoutesFolder>>,
 		mut commands: Commands,
 	) {
 		let entity = ev.entity;
@@ -109,36 +109,36 @@ impl RoutesDir {
 	}
 
 	/// Observer: a package linked again, ie recompiled by a content reload,
-	/// respawns every dir beneath it. A first link has no dir beneath it yet,
+	/// respawns every folder beneath it. A first link has no folder beneath it yet,
 	/// so this is the relink alone.
 	pub(crate) fn respawn_on_relink(
 		ev: On<Insert<LinkedPackage>>,
 		children: Query<&Children>,
-		dirs: Query<(Entity, &RoutesDir)>,
+		folders: Query<(Entity, &RoutesFolder)>,
 		mut commands: Commands,
 	) {
-		for (dir, declaration) in children
+		for (folder, declaration) in children
 			.iter_descendants(ev.entity)
-			.filter_map(|entity| dirs.get(entity).ok())
+			.filter_map(|entity| folders.get(entity).ok())
 		{
-			commands.entity(dir).insert(declaration.clone());
+			commands.entity(folder).insert(declaration.clone());
 		}
 	}
 
-	/// Spawn a route per page of `dir` and swap out the set before them. A
+	/// Spawn a route per page of `folder` and swap out the set before them. A
 	/// page whose url cannot apply (a slug on an index) gets no route and is
 	/// raised by name, its siblings serving.
-	fn spawn_routes(world: &mut World, dir: Entity) -> Result {
-		let Ok(entity) = world.get_entity(dir) else {
+	fn spawn_routes(world: &mut World, folder: Entity) -> Result {
+		let Ok(entity) = world.get_entity(folder) else {
 			return Ok(());
 		};
 		let declaration = entity
-			.get::<RoutesDir>()
+			.get::<RoutesFolder>()
 			.cloned()
-			.ok_or_else(|| bevyhow!("no `RoutesDir` on {dir}"))?;
-		let label = format!("<RoutesDir src=\"{}\">", declaration.src);
+			.ok_or_else(|| bevyhow!("no `RoutesFolder` on {folder}"))?;
+		let label = format!("<RoutesFolder src=\"{}\">", declaration.src);
 		let linked = world
-			.with_state::<LinkedPackageQuery, _>(|linked| linked.get(dir))
+			.with_state::<LinkedPackageQuery, _>(|linked| linked.get(folder))
 			.map_err(|err| bevyhow!("{label}: {err}"))?;
 		let package = linked.package();
 		let mut spawned = Vec::new();
@@ -146,12 +146,18 @@ impl RoutesDir {
 		for (document, within, scene) in
 			declaration.pages(package.scenes(), package.entry())
 		{
-			match Self::spawn_page(world, dir, document, &within, &scene.meta) {
+			match Self::spawn_page(
+				world,
+				folder,
+				document,
+				&within,
+				&scene.meta,
+			) {
 				Ok(route) => spawned.push(route),
 				Err(err) => failed.push(format!("`{document}`: {err}")),
 			}
 		}
-		Self::swap_routes(world, dir, &spawned);
+		Self::swap_routes(world, folder, &spawned);
 		match failed.is_empty() {
 			true => Ok(()),
 			// reported, never fatal: the healthy siblings are already serving
@@ -164,11 +170,11 @@ impl RoutesDir {
 		}
 	}
 
-	/// Every page this dir serves of a package's documents, `scenes` by path,
+	/// Every page this folder serves of a package's documents, `scenes` by path,
 	/// in lexical path order, each with its path relative to
 	/// [`src`](Self::src): a page file under it passing the
 	/// [`filter`](Self::filter). The package's `entry` is its runtime's root,
-	/// never a page, so a dir over the package's own directory leaves it out.
+	/// never a page, so a folder over the package's own root leaves it out.
 	fn pages<'a>(
 		&'a self,
 		scenes: &'a Scenes,
@@ -188,14 +194,14 @@ impl RoutesDir {
 			})
 	}
 
-	/// Spawn the page `document`, at `within` this dir, as a hidden
-	/// [`ScenePage`] route child of `dir`, its metadata inserted, for
+	/// Spawn the page `document`, at `within` this folder, as a hidden
+	/// [`ScenePage`] route child of `folder`, its metadata inserted, for
 	/// [`swap_routes`](Self::swap_routes) to unhide. Its [`RouteMeta`] is
 	/// always among them, the default where it declares none, with the
 	/// filename's order applied.
 	fn spawn_page(
 		world: &mut World,
-		dir: Entity,
+		folder: Entity,
 		document: &FwdPath,
 		within: &FwdPath,
 		meta: &Map,
@@ -209,7 +215,7 @@ impl RoutesDir {
 		let types = world.resource::<AppTypeRegistry>().clone();
 		let registry = types.read();
 		let mut route = world.spawn((
-			ChildOf(dir),
+			ChildOf(folder),
 			route::new(path.as_str(), ScenePage::new(document.clone())),
 			HttpMethod::Get,
 			// a page is user facing, so it carries `PageRoute` and appears in
@@ -243,15 +249,15 @@ impl RoutesDir {
 		route.id().xok()
 	}
 
-	/// Swap `dir`'s routes for the ones just `spawned`: every route a previous
+	/// Swap `folder`'s routes for the ones just `spawned`: every route a previous
 	/// spawn left (a child carrying a [`PathPattern`] not among them) is
 	/// retired first, then the new set is unhidden, so old and new paths never
 	/// coexist in the tree (a duplicate fails the rebuild). Runs in one world
 	/// access, so no request observes the window between; a route already
 	/// [`Retired`] by an earlier swap is left to its sweep.
-	fn swap_routes(world: &mut World, dir: Entity, spawned: &[Entity]) {
+	fn swap_routes(world: &mut World, folder: Entity, spawned: &[Entity]) {
 		let previous = world
-			.entity(dir)
+			.entity(folder)
 			.get::<Children>()
 			.map(|children| {
 				children
@@ -280,7 +286,7 @@ impl RoutesDir {
 	}
 
 	/// The url a page serves at before its slug: the extension dropped and a
-	/// trailing `index` collapsed to its directory, ie `docs/index.md` serves
+	/// trailing `index` collapsed to its folder, ie `docs/index.md` serves
 	/// at `docs`.
 	fn route_path_of(within: &FwdPath) -> Result<FwdPath> {
 		let mut segments = within.segments();
@@ -300,8 +306,8 @@ impl RoutesDir {
 	///
 	/// ## Errors
 	/// Errors when an `index` page declares a slug. Such a page collapses into
-	/// its directory, so the segment a slug would rename belongs to the
-	/// DIRECTORY: `blog/index.md` with `slug = "journal"` would serve at
+	/// its folder, so the segment a slug would rename belongs to the
+	/// FOLDER: `blog/index.md` with `slug = "journal"` would serve at
 	/// `/journal` while every sibling post stayed under `/blog`.
 	fn route_path_for(within: &FwdPath, meta: &RouteMeta) -> Result<FwdPath> {
 		let route_path = Self::route_path_of(within)?;
@@ -311,7 +317,7 @@ impl RoutesDir {
 		if within.file_stem() == Some("index") {
 			bevybail!(
 				"`{within}` declares a slug, but an index page collapses into its \
-				 directory, so it has no page segment of its own to rename"
+				 folder, so it has no page segment of its own to rename"
 			);
 		}
 		meta.apply_slug(&route_path)
@@ -372,30 +378,30 @@ mod test {
 
 	#[beet_core::test]
 	fn route_path_of() {
-		RoutesDir::route_path_of(&fwd_path!("docs/intro.md"))
+		RoutesFolder::route_path_of(&fwd_path!("docs/intro.md"))
 			.unwrap()
 			.xpect_eq(fwd_path!("docs/intro"));
-		RoutesDir::route_path_of(&fwd_path!("index.md"))
+		RoutesFolder::route_path_of(&fwd_path!("index.md"))
 			.unwrap()
 			.xpect_eq(FwdPath::default());
-		RoutesDir::route_path_of(&fwd_path!("docs/index.md"))
+		RoutesFolder::route_path_of(&fwd_path!("docs/index.md"))
 			.unwrap()
 			.xpect_eq(fwd_path!("docs"));
-		RoutesDir::route_path_of(&fwd_path!("about.bsx"))
+		RoutesFolder::route_path_of(&fwd_path!("about.bsx"))
 			.unwrap()
 			.xpect_eq(fwd_path!("about"));
 	}
 
-	/// Every page under the dir serves its activated scene at the url its path
-	/// implies, an index collapsing to its directory.
+	/// Every page under the folder serves its activated scene at the url its path
+	/// implies, an index collapsing to its folder.
 	#[beet_core::test]
 	async fn serves_each_page() {
 		let mut world = world();
-		let root = site(&mut world, r#"<RoutesDir src="routes"/>"#, &[
+		let root = site(&mut world, r#"<RoutesFolder src="routes"/>"#, &[
 			("routes/index.md", "# Home\n\nwelcome"),
 			("routes/docs/intro.md", "# Intro\n\nthe intro"),
 			("routes/about.bsx", "<main><h1>About</h1></main>"),
-			// outside the dir, so no page
+			// outside the folder, so no page
 			("notes.md", "# Notes"),
 		])
 		.await;
@@ -419,7 +425,7 @@ mod test {
 	#[beet_core::test]
 	async fn slug_and_number() {
 		let mut world = world();
-		let root = site(&mut world, r#"<RoutesDir src="routes"/>"#, &[
+		let root = site(&mut world, r#"<RoutesFolder src="routes"/>"#, &[
 			(
 				"routes/blog/1-full-stack-bevy.md",
 				"+++\n[RouteMeta]\nslug = \"full-stack-bevy\"\n+++\n\n# Post",
@@ -449,7 +455,7 @@ mod test {
 	async fn a_slug_on_an_index_is_refused() {
 		let mut world = world();
 		RaisedErrors::record(&mut world);
-		let root = site(&mut world, r#"<RoutesDir src="routes"/>"#, &[
+		let root = site(&mut world, r#"<RoutesFolder src="routes"/>"#, &[
 			(
 				"routes/blog/index.md",
 				"+++\n[RouteMeta]\nslug = \"journal\"\n+++\n\n# Blog",
@@ -469,7 +475,7 @@ mod test {
 	#[beet_core::test]
 	async fn rows_in_path_order() {
 		let mut world = world();
-		let root = site(&mut world, r#"<RoutesDir src="slides"/>"#, &[
+		let root = site(&mut world, r#"<RoutesFolder src="slides"/>"#, &[
 			("slides/03-gamma.md", "# Gamma"),
 			("slides/01-alpha.md", "# Alpha"),
 			("slides/02-beta.md", "# Beta"),
@@ -482,15 +488,15 @@ mod test {
 		]);
 	}
 
-	/// A filtered root dir and a scoped dir under a `<Route>` compose to the
-	/// urls one unfiltered dir would serve, the excluded subtree listed once.
+	/// A filtered root folder and a scoped folder under a `<Route>` compose to the
+	/// urls one unfiltered folder would serve, the excluded subtree listed once.
 	#[beet_core::test]
-	async fn a_filter_splits_a_dir() {
+	async fn a_filter_splits_a_folder() {
 		let mut world = world();
 		let root = site(
 			&mut world,
-			r#"<RoutesDir src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
-			<Route path="blog"><RoutesDir src="routes/blog"/></Route>"#,
+			r#"<RoutesFolder src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
+			<Route path="blog"><RoutesFolder src="routes/blog"/></Route>"#,
 			&[
 				("routes/index.md", "# Home"),
 				("routes/docs/intro.md", "# Intro"),
@@ -514,7 +520,7 @@ mod test {
 	#[beet_core::test]
 	async fn routes_carry_their_meta_without_a_fetch() {
 		let mut world = world();
-		let root = site(&mut world, r#"<RoutesDir src="routes"/>"#, &[
+		let root = site(&mut world, r#"<RoutesFolder src="routes"/>"#, &[
 			(
 				"routes/docs/intro.md",
 				"+++\ntitle = \"Getting Started\"\n\n[RouteMeta]\norder = 2\n+++\n\n# Intro",
@@ -571,7 +577,7 @@ mod test {
 		let root = test_package::load_files(&mut world, &[
 			(
 				"main.bsx",
-				r#"<Router {Layout(Document("Layout.bsx"))}><RoutesDir src="routes"/></Router>"#,
+				r#"<Router {Layout(Document("Layout.bsx"))}><RoutesFolder src="routes"/></Router>"#,
 			),
 			(
 				"Layout.bsx",
@@ -598,7 +604,7 @@ mod test {
 	#[beet_core::test]
 	async fn an_unknown_section_keeps_the_page() {
 		let mut world = world();
-		let root = site(&mut world, r#"<RoutesDir src="routes"/>"#, &[(
+		let root = site(&mut world, r#"<RoutesFolder src="routes"/>"#, &[(
 			"routes/post.md",
 			"+++\ntitle = \"Post\"\n[NotInThisBinary]\nfoo = \"bar\"\n+++\n\n# Post",
 		)])
@@ -643,7 +649,7 @@ mod test {
 		world.resource::<PrefabCache>().len().xpect_eq(1);
 	}
 
-	/// A dir's pages land as one batch, so respawning them rebuilds the url
+	/// A folder's pages land as one batch, so respawning them rebuilds the url
 	/// space once, where each page used to rebuild it twice, spawned and
 	/// unhidden.
 	#[beet_core::test]
@@ -659,14 +665,14 @@ mod test {
 			.map(|(path, body)| (path.as_str(), body.as_str()))
 			.collect::<Vec<_>>();
 		let root =
-			site(&mut world, r#"<RoutesDir src="routes"/>"#, &files).await;
-		let (dir, declaration) = world
-			.query::<(Entity, &RoutesDir)>()
+			site(&mut world, r#"<RoutesFolder src="routes"/>"#, &files).await;
+		let (folder, declaration) = world
+			.query::<(Entity, &RoutesFolder)>()
 			.single(&world)
-			.map(|(dir, declaration)| (dir, declaration.clone()))
+			.map(|(folder, declaration)| (folder, declaration.clone()))
 			.unwrap();
 		RouteTree::count_rebuilds(&mut world);
-		world.entity_mut(dir).insert(declaration);
+		world.entity_mut(folder).insert(declaration);
 		world.flush();
 		RouteTree::rebuilds(&world).xpect_eq(1);
 		paths(&world, root).len().xpect_eq(10);
@@ -681,7 +687,10 @@ mod test {
 			(MinimalPlugins, AsyncPlugin, RouterPlugin).into_world();
 		let store = test_package::store(&[
 			("routes/about.md", "# About"),
-			("main.bsx", r#"<Router><RoutesDir src="routes"/></Router>"#),
+			(
+				"main.bsx",
+				r#"<Router><RoutesFolder src="routes"/></Router>"#,
+			),
 		])
 		.await;
 		let root = test_package::load(&mut world, &store).await;

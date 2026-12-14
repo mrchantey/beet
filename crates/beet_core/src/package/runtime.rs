@@ -24,10 +24,10 @@ use bevy::reflect::CreateTypeData;
 /// One binary the package ships, a child of [`Package`], hoisted into
 /// [`ExportRuntimes`], the manifest of what the package runs as.
 ///
-/// Its build lives at a fixed place in the package, [`dir`](Self::dir),
+/// Its build lives at a fixed place in the package, [`folder`](Self::folder),
 /// `runtime/<name>/<platform>/`, holding the files its platform names
 /// ([`Platform::files`]), and a package serving its runtimes serves that
-/// directory at the same url path, so a runtime's name and platform are all
+/// folder at the same url path, so a runtime's name and platform are all
 /// a page or a loader needs to find it:
 ///
 /// ```text
@@ -71,28 +71,30 @@ pub struct Runtime {
 }
 
 impl Runtime {
-	/// The directory a package keeps its built runtimes in, one
+	/// The folder a package keeps its built runtimes in, one
 	/// `<name>/<platform>/` each, and the url path they are served at.
-	pub const DIR: &'static str = "runtime";
+	pub const FOLDER: &'static str = "runtime";
 
-	/// The directory this runtime's build lives in, `runtime/<name>/<platform>`,
+	/// The folder this runtime's build lives in, `runtime/<name>/<platform>`,
 	/// relative to the package root and as a url path.
-	pub fn dir(&self) -> FwdPath { Self::dir_of(&self.name, self.platform) }
+	pub fn folder(&self) -> FwdPath {
+		Self::folder_of(&self.name, self.platform)
+	}
 
-	/// The [`dir`](Self::dir) of runtime `name` for `platform`.
-	pub fn dir_of(name: &RuntimeName, platform: Platform) -> FwdPath {
-		FwdPath::new(format!("{}/{name}/{platform}", Self::DIR))
+	/// The [`folder`](Self::folder) of runtime `name` for `platform`.
+	pub fn folder_of(name: &RuntimeName, platform: Platform) -> FwdPath {
+		FwdPath::new(format!("{}/{name}/{platform}", Self::FOLDER))
 			// a runtime name is one segment by its parse
 			.unwrap_or_default()
 	}
 
-	/// The files of this runtime's build, in its [`dir`](Self::dir).
+	/// The files of this runtime's build, in its [`folder`](Self::folder).
 	pub fn files(&self) -> Vec<FwdPath> {
-		let dir = self.dir();
+		let folder = self.folder();
 		self.platform
 			.files()
 			.iter()
-			.map(|file| dir.join(&FwdPath::from_canonical(file)))
+			.map(|file| folder.join(&FwdPath::from_canonical(file)))
 			.collect()
 	}
 
@@ -205,7 +207,7 @@ impl RuntimeCrate {
 
 /// What a [`Runtime`] runs on: one variant per target, so an arm64 and an
 /// x64 linux are two runtimes, as they are two binaries. Written as its
-/// directory is named, `browser`, `linux-x64`, `linux-arm64`, `macos-arm64`
+/// folder is named, `browser`, `linux-x64`, `linux-arm64`, `macos-arm64`
 /// or `esp32`.
 #[derive(
 	Debug,
@@ -294,7 +296,7 @@ impl Platform {
 		)
 	}
 
-	/// How it is written, the name of its directory under a runtime's.
+	/// How it is written, the name of its folder under a runtime's.
 	pub fn as_str(&self) -> &'static str {
 		match self {
 			Self::Browser => "browser",
@@ -306,7 +308,7 @@ impl Platform {
 	}
 
 	/// The files a build for this platform holds, by name in its runtime's
-	/// directory: a browser's module and glue, else the one binary.
+	/// folder: a browser's module and glue, else the one binary.
 	pub fn files(&self) -> &'static [&'static str] {
 		match self {
 			Self::Browser => &[Self::WASM, Self::JS],

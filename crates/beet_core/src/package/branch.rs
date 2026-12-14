@@ -100,7 +100,7 @@ impl core::fmt::Display for SourceCommit {
 /// `org.beet.core#entryDocument`, on a branch record, a package record and a
 /// release: the document a runtime activates, its path in [`Files`], ie
 /// `main.bsx`. Named because a runtime given a scope and a package name has
-/// nothing else to find it by, and because one directory may hold several
+/// nothing else to find it by, and because one folder may hold several
 /// entries (`main-v1.bsx`, `main-v2.bsx`), the one compiled being the one
 /// named.
 #[derive(

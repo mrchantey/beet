@@ -70,8 +70,8 @@ pub struct PdsStore {
 	pds: Pds,
 	name: PackageName,
 	variant: PackageVariant,
-	/// The directory this view is scoped to within the package.
-	subdir: FwdPath,
+	/// The folder this view is scoped to within the package.
+	subfolder: FwdPath,
 	/// The record's files once read, shared by every view of one store.
 	files: Arc<RwLock<Option<Files>>>,
 	/// Where fetched blobs are kept, `None` to fetch every read.
@@ -98,7 +98,7 @@ impl PdsStore {
 			pds,
 			name,
 			variant,
-			subdir: default(),
+			subfolder: default(),
 			files: default(),
 			cache: None,
 		}
@@ -199,8 +199,8 @@ impl PdsStore {
 			.xok()
 	}
 
-	/// `path` within the package, this view's directory joined.
-	fn resolve(&self, path: &FwdPath) -> FwdPath { self.subdir.join(path) }
+	/// `path` within the package, this view's folder joined.
+	fn resolve(&self, path: &FwdPath) -> FwdPath { self.subfolder.join(path) }
 
 	/// The reference `path` names, `None` where the package holds none.
 	async fn blob_ref(&self, path: &FwdPath) -> Result<Option<BlobRef>> {
@@ -290,16 +290,16 @@ impl StoreBackend for PdsStore {
 impl BlobProvider for PdsStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(Self {
-			subdir: self.subdir.join(&path),
+			subfolder: self.subfolder.join(&path),
 			..self.clone()
 		})
 	}
 
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(Self {
-			subdir: default(),
+			subfolder: default(),
 			..self.clone()
 		})
 	}
@@ -308,7 +308,7 @@ impl BlobProvider for PdsStore {
 		format!("{}:{}", Self::ID, self.record_uri()).into()
 	}
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone() }
+	fn subfolder(&self) -> FwdPath { self.subfolder.clone() }
 
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let this = self.clone();
@@ -330,10 +330,10 @@ impl BlobProvider for PdsStore {
 				.await?
 				.0
 				.into_keys()
-				.filter_map(|path| match this.subdir.is_empty() {
+				.filter_map(|path| match this.subfolder.is_empty() {
 					true => Some(path),
 					false => path
-						.strip_prefix(&this.subdir)
+						.strip_prefix(&this.subfolder)
 						.filter(|path| !path.is_empty()),
 				})
 				.collect::<Vec<_>>()
@@ -688,7 +688,7 @@ mod test {
 			.to_vec()
 			.xpect_eq(b"# hi".to_vec());
 		store
-			.with_subdir(fwd_path!("routes"))
+			.with_subfolder(fwd_path!("routes"))
 			.list()
 			.await
 			.unwrap()

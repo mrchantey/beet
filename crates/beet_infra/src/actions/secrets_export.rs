@@ -23,7 +23,7 @@ use beet_net::prelude::*;
 ///
 /// Not dated, the export overwrites the declared path, and skips the write
 /// when nothing but the timestamp changed so a no-op deploy is a no-op
-/// commit. Dated, it writes `<dir>/YYYY/MM/DD/HHMMSSZ.<ext>` beside the
+/// commit. Dated, it writes `<folder>/YYYY/MM/DD/HHMMSSZ.<ext>` beside the
 /// declared path, the shape a snapshot series has so one listing reads
 /// either. It runs at the end of every deploy and provision, which is when a
 /// secret changes, so the export is complete at the moment it matters. The

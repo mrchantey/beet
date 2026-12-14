@@ -598,7 +598,7 @@ mod test {
 		for (path, text) in [
 			(
 				"main.bsx",
-				r#"<CallOnReady><Router><RoutesDir src="routes"/></Router></CallOnReady>"#,
+				r#"<CallOnReady><Router><RoutesFolder src="routes"/></Router></CallOnReady>"#,
 			),
 			(
 				"routes/index.bsx",

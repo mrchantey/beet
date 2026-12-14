@@ -315,7 +315,7 @@ fn held<T: Component>(app: &mut App) -> Vec<Entity> {
 		.to_vec()
 }
 
-/// Two page routes on one directory, each page's window declaring its own
+/// Two page routes on one folder, each page's window declaring its own
 /// person and its composer posting as them, with no behavior anywhere.
 #[beet::test]
 async fn group_chat_scene_serves_two_pages() {

@@ -82,7 +82,7 @@ pub(crate) fn broadcast_store_changes(
 		let Some(path) = ev
 			.root_relative_path()
 			.as_str()
-			.strip_prefix(store.subdir().as_str())
+			.strip_prefix(store.subfolder().as_str())
 			.map(|path| path.trim_start_matches('/'))
 			.and_then(|path| FwdPath::new(path).ok())
 		else {
@@ -139,7 +139,7 @@ mod test {
 	fn broadcasts_package_store_changes() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let base = BlobStore::temp();
-		world.spawn((PackageStore, base.with_subdir(fwd_path!("site"))));
+		world.spawn((PackageStore, base.with_subfolder(fwd_path!("site"))));
 		let channel = world.spawn(ClientIo).id();
 		let sent = Store::<Vec<Message>>::default();
 		let captor = sent.clone();
@@ -339,7 +339,7 @@ mod test {
 		// objects than the package holds
 		let objects = upstream.list().await.unwrap().len();
 		let listings = |counting: &CountingBlobStore| {
-			[BlobOp::List, BlobOp::ListDir, BlobOp::ListStats]
+			[BlobOp::List, BlobOp::ListFolder, BlobOp::ListStats]
 				.map(|op| counting.calls(op))
 				.into_iter()
 				.sum::<usize>()

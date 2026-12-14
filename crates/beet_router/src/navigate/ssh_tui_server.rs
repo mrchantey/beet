@@ -1325,7 +1325,7 @@ mod test {
 	}
 
 	/// Regression: the real beet-site path, a [`Layout`]-wrapped [`ScenePage`]
-	/// route (a `RoutesDir` page + `Layout(Document("Layout.bsx"))`), must render
+	/// route (a `RoutesFolder` page + `Layout(Document("Layout.bsx"))`), must render
 	/// once per SSH session: each session activates its own page, transcluded
 	/// into its own layout, so a second session must not double it.
 	#[cfg(feature = "scene")]

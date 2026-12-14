@@ -32,9 +32,9 @@ fn setup(mut commands: Commands) {
 }
 ```
 
-Routing is where one set of routes serving many interfaces becomes concrete, and it does more than dispatch. It can serve a package's pages as routes (`<RoutesDir>`), render route output into [beet_ui](/docs/crates/beet_ui) scene trees, export a static site, and run on `no_std` targets through an embedded route core. The website you are reading is one such router rendered to HTML.
+Routing is where one set of routes serving many interfaces becomes concrete, and it does more than dispatch. It can serve a package's pages as routes (`<RoutesFolder>`), render route output into [beet_ui](/docs/crates/beet_ui) scene trees, export a static site, and run on `no_std` targets through an embedded route core. The website you are reading is one such router rendered to HTML.
 
-A route answers a page per request, a package document's scene (`ScenePage`, one per page a `<RoutesDir/>` serves, read off the package record) or the route's own `<template>` (`PrefabPage`, one per surface viewing it), or one live tree every request shares (`FixedPage`). A page built for a navigator's surface is live, held and repainted, and one built for an http request is rendered once and released. The crate's README, "Page routes", is the reference.
+A route answers a page per request, a package document's scene (`ScenePage`, one per page a `<RoutesFolder/>` serves, read off the package record) or the route's own `<template>` (`PrefabPage`, one per surface viewing it), or one live tree every request shares (`FixedPage`). A page built for a navigator's surface is live, held and repainted, and one built for an http request is rendered once and released. The crate's README, "Page routes", is the reference.
 
 In a browser, a page boots a runtime only where it needs a live world. A page holding an event script, a binding to a document or a stored document carries a loader, the `<Wasm/>` its layout places, and the runtime booting on it adopts the served page as it stands, so a visitor never waits on wasm for a page that is not blank. A page of prose boots nothing on load, though a live control it carries, ie a header's scheme toggle, holds its loader until its user reaches for it. On this site the [counter](/docs/design/counter) is such a page: its buttons run their scripts in the tab, in the same engine the terminal runs them in.
 

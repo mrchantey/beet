@@ -23,10 +23,10 @@ use send_wrapper::SendWrapper;
 pub struct R2WorkersStore {
 	/// The R2 binding name, as declared in `wrangler.toml`.
 	binding: SmolStr,
-	/// Optional subdirectory prefix for all keys, absent from markup that
+	/// Optional subfolder prefix for all keys, absent from markup that
 	/// names only the binding.
 	#[reflect(default)]
-	subdir: Option<FwdPath>,
+	subfolder: Option<FwdPath>,
 }
 
 impl R2WorkersStore {
@@ -34,7 +34,7 @@ impl R2WorkersStore {
 	pub fn new(binding: impl Into<SmolStr>) -> Self {
 		Self {
 			binding: binding.into(),
-			subdir: None,
+			subfolder: None,
 		}
 	}
 
@@ -47,22 +47,22 @@ impl R2WorkersStore {
 		};
 		match path_prefix {
 			Some(path_prefix) => {
-				Self::new(name.clone()).with_subdir(path_prefix.clone())
+				Self::new(name.clone()).with_subfolder(path_prefix.clone())
 			}
 			None => Self::new(name.clone()),
 		}
 		.xok()
 	}
 
-	/// Set the subdirectory prefix for all keys.
-	pub fn with_subdir(mut self, subdir: impl Into<FwdPath>) -> Self {
-		self.subdir = Some(subdir.into());
+	/// Set the subfolder prefix for all keys.
+	pub fn with_subfolder(mut self, subfolder: impl Into<FwdPath>) -> Self {
+		self.subfolder = Some(subfolder.into());
 		self
 	}
 
-	/// Prefix `path` with this store's subdir, yielding the full object key.
+	/// Prefix `path` with this store's subfolder, yielding the full object key.
 	fn effective_key(&self, path: &FwdPath) -> String {
-		match &self.subdir {
+		match &self.subfolder {
 			Some(sub) => format!("{}/{}", sub, path),
 			None => path.to_string(),
 		}
@@ -106,10 +106,10 @@ impl StoreBackend for R2WorkersStore {
 impl BlobProvider for R2WorkersStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(R2WorkersStore {
 			binding: self.binding.clone(),
-			subdir: Some(match &self.subdir {
+			subfolder: Some(match &self.subfolder {
 				Some(existing) => existing.join(&path),
 				None => path,
 			}),
@@ -118,7 +118,7 @@ impl BlobProvider for R2WorkersStore {
 
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(R2WorkersStore {
-			subdir: None,
+			subfolder: None,
 			..self.clone()
 		})
 	}
@@ -127,7 +127,9 @@ impl BlobProvider for R2WorkersStore {
 		format!("r2_workers:{}", self.binding).into()
 	}
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone().unwrap_or_default() }
+	fn subfolder(&self) -> FwdPath {
+		self.subfolder.clone().unwrap_or_default()
+	}
 
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let bucket = self.bucket();
@@ -148,12 +150,12 @@ impl BlobProvider for R2WorkersStore {
 
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		let bucket = self.bucket();
-		let prefix = self.subdir.as_ref().map(|sub| format!("{sub}/"));
+		let prefix = self.subfolder.as_ref().map(|sub| format!("{sub}/"));
 		Box::pin(SendWrapper::new(async move {
 			let bucket = bucket?;
 			let mut paths = Vec::new();
 			let mut cursor = None;
-			// page through every object, stripping the subdir prefix off each key.
+			// page through every object, stripping the subfolder prefix off each key.
 			loop {
 				let mut req = bucket.list();
 				if let Some(prefix) = &prefix {
@@ -309,7 +311,7 @@ mod test {
 
 	/// Markup naming only the binding builds the store.
 	///
-	/// REGRESSION: without a default for `subdir`, reflection could not build
+	/// REGRESSION: without a default for `subfolder`, reflection could not build
 	/// `<R2WorkersStore binding="ARCHIVE"/>` and the Worker panicked loading
 	/// any document declaring one.
 	#[beet_core::test]

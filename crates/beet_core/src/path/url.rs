@@ -442,7 +442,7 @@ impl Url {
 		self
 	}
 
-	/// Whether the path names a directory, ie `/blog/` rather than `/blog`.
+	/// Whether the path names a folder, ie `/blog/` rather than `/blog`.
 	///
 	/// Never for an empty path: the root `/` is a rooted empty path, not a
 	/// slash after nothing. The two addresses are distinct urls, so a server
@@ -603,7 +603,7 @@ impl Url {
 			true => other.path,
 			false => {
 				// merge beside the base's last segment, as a relative `href`
-				// does, or inside it when the base names a directory
+				// does, or inside it when the base names a folder
 				let mut merged = self.path.clone();
 				if !self.has_trailing_slash() {
 					merged.pop();
@@ -1315,7 +1315,7 @@ mod test {
 			.xpect_eq("https://beetmania.beet.org/docs/intro?stale=1#top");
 		join("?fresh=1")
 			.xpect_eq("https://beetmania.beet.org/docs/intro?fresh=1");
-		// a slashed base is a directory, so a reference resolves inside it
+		// a slashed base is a folder, so a reference resolves inside it
 		Url::coerce("/docs/")
 			.join(Url::coerce("next/"))
 			.to_string()

@@ -8,7 +8,7 @@ use core::fmt;
 /// One repo of an account: a real PDS over xrpc, an emulated one in a
 /// [`BlobStore`], or anything else downstream. A handle is scoped to the one
 /// repo it was resolved for, the account's public repo or a member's within one
-/// space ([`RepoScope`]), exactly as a [`BlobStore`] is scoped to a directory,
+/// space ([`RepoScope`]), exactly as a [`BlobStore`] is scoped to a folder,
 /// so every method takes a collection and an rkey and the provider composes
 /// the address. A caller (the converge, the compiler) works on a scope without
 /// knowing which it holds; [`scoped`](Self::scoped) and

@@ -12,7 +12,7 @@ use beet_net::prelude::*;
 ///
 /// The path names the thread. Each `{param}` is filled from the request
 /// entering it ([`ThreadEntry::fill_path`]), and the newest thread in the
-/// filled directory continues, so `threads/coach/{claim}` continues a thread
+/// filled folder continues, so `threads/coach/{claim}` continues a thread
 /// per claim. The records are rows of the [`TableStore`] at or above the
 /// thread, each thread its own partition, listed under the filled path
 /// ([`ThreadStore`]).
@@ -37,7 +37,7 @@ use beet_net::prelude::*;
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct MountThreadStore {
-	/// The directory the thread's records persist under, each `{param}` the
+	/// The folder the thread's records persist under, each `{param}` the
 	/// entering request's value for it.
 	pub path: FwdPath,
 	/// Persist and never continue: every entry creates a thread, as if it
@@ -110,7 +110,7 @@ impl MountThreadStore {
 #[derive(Debug, Default, Clone, Reflect)]
 pub struct ThreadEntryParams {
 	/// Create a thread rather than continuing the newest in the mount's
-	/// directory.
+	/// folder.
 	pub new: bool,
 	/// Continue this stored thread rather than the newest.
 	pub thread: Option<ThreadId>,
@@ -431,7 +431,7 @@ impl ThreadEntry {
 pub struct ResolvedThread {
 	/// The mount, `None` for a thread mounting no store.
 	mount: Option<MountThreadStore>,
-	/// The store the mount's filled path names: its table store, directory
+	/// The store the mount's filled path names: its table store, folder
 	/// and blob store.
 	store: Option<ThreadStore>,
 	/// The request entering.
@@ -457,12 +457,12 @@ impl ResolvedThread {
 		Ok(())
 	}
 
-	/// The key every window resolving the same directory of the same table
+	/// The key every window resolving the same folder of the same table
 	/// store shares, `None` for a thread mounting no store.
-	pub(crate) fn directory(&self) -> Option<(String, FwdPath)> {
+	pub(crate) fn folder(&self) -> Option<(String, FwdPath)> {
 		self.store
 			.as_ref()
-			.map(|store| (store.describe(), store.dir().clone()))
+			.map(|store| (store.describe(), store.folder().clone()))
 	}
 }
 
@@ -479,7 +479,7 @@ impl Thread {
 	/// 1. fill the mount's path from the request, refusing an escaping
 	///    value;
 	/// 2. find the stored thread it selects ([`ThreadEntryParams`],
-	///    [`MountThreadStore::new`], else the newest in the directory), none
+	///    [`MountThreadStore::new`], else the newest in the folder), none
 	///    when joining creates one.
 	///
 	/// The stores are the nearest `anchor`'s: the thread entity itself, or
@@ -1284,7 +1284,7 @@ mod test {
 		enter(&[("branch-of", &lost_thread.to_string())])
 			.await
 			.xpect_contains("names a thread the mount `threads` lacks");
-		// a thread of the same store, but listed in another directory: its
+		// a thread of the same store, but listed in another folder: its
 		// partition reads as any other, so the index is what refuses it
 		let (elsewhere, records) = enter_helper(&store, "elsewhere").await;
 		let unlisted = PostRef::new(elsewhere.id(), records.posts()[0].id());

@@ -135,7 +135,7 @@ impl SecretsHandle {
 	}
 
 	/// The document of a dated series beside this path, taken at `now`:
-	/// `<dir>/YYYY/MM/DD/HHMMSSZ.<ext>`, the shape a snapshot series has so
+	/// `<folder>/YYYY/MM/DD/HHMMSSZ.<ext>`, the shape a snapshot series has so
 	/// one listing reads either. An export with `dated=true` writes here; the
 	/// declared path itself is never written.
 	pub fn dated(&self, now: Timestamp) -> Result<Self> {
@@ -143,7 +143,7 @@ impl SecretsHandle {
 		let secs = now.secs().rem_euclid(86_400);
 		let path = format!(
 			"{}{year:04}/{month:02}/{day:02}/{:02}{:02}{:02}Z.{}",
-			self.dir_prefix(),
+			self.folder_prefix(),
 			secs / 3600,
 			secs % 3600 / 60,
 			secs % 60,
@@ -156,13 +156,13 @@ impl SecretsHandle {
 
 	/// The newest document of the dated series beside this path, `None`
 	/// when none has been written: the one a restore and a probe read.
-	/// Descends year, month and day newest first by one directory listing
+	/// Descends year, month and day newest first by one folder listing
 	/// each, so a document at a source directory's root never walks the directory.
 	pub async fn newest_dated(&self) -> Result<Option<Self>> {
 		let suffix = SmolStr::new(format!("Z.{}", self.extension()?));
 		Self::newest_in(
 			self.store.clone(),
-			FwdPath::new(self.dir_prefix())?,
+			FwdPath::new(self.folder_prefix())?,
 			&[4, 2, 2],
 			suffix,
 		)
@@ -174,17 +174,17 @@ impl SecretsHandle {
 		.transpose()
 	}
 
-	/// The newest dated file under `dir`: at each level the digit
-	/// directories of the next `width`, newest first, backtracking past one
+	/// The newest dated file under `folder`: at each level the digit
+	/// folders of the next `width`, newest first, backtracking past one
 	/// holding no series; at the leaf the newest `HHMMSSZ.<ext>` file.
 	fn newest_in(
 		store: BlobStore,
-		dir: FwdPath,
+		folder: FwdPath,
 		widths: &'static [usize],
 		suffix: SmolStr,
 	) -> SendBoxedFuture<Result<Option<FwdPath>>> {
 		Box::pin(async move {
-			let listing = store.list_dir(&dir).await?;
+			let listing = store.list_folder(&folder).await?;
 			let Some((&width, rest)) = widths.split_first() else {
 				return listing
 					.files
@@ -194,18 +194,18 @@ impl SecretsHandle {
 							.is_some_and(|clock| Self::is_digits(clock, 6))
 					})
 					.max()
-					.map(|name| dir.try_join(name))
+					.map(|name| folder.try_join(name))
 					.transpose();
 			};
 			for name in listing
-				.dirs
+				.folders
 				.into_iter()
 				.filter(|name| Self::is_digits(name, width))
 				.rev()
 			{
 				let found = Self::newest_in(
 					store.clone(),
-					dir.try_join(name)?,
+					folder.try_join(name)?,
 					rest,
 					suffix.clone(),
 				)
@@ -218,7 +218,7 @@ impl SecretsHandle {
 		})
 	}
 
-	/// Whether `path` (relative to the series dir) has the dated shape,
+	/// Whether `path` (relative to the series folder) has the dated shape,
 	/// `YYYY/MM/DD/HHMMSSZ.<extension>`.
 	pub fn is_dated(path: &str, extension: &str) -> bool {
 		let Some(stem) = path.strip_suffix(&format!("Z.{extension}")) else {
@@ -235,13 +235,13 @@ impl SecretsHandle {
 		text.len() == width && text.chars().all(|char| char.is_ascii_digit())
 	}
 
-	/// The directory the path sits in, with its trailing slash, empty at
+	/// The folder the path sits in, with its trailing slash, empty at
 	/// the store root.
-	fn dir_prefix(&self) -> String {
+	fn folder_prefix(&self) -> String {
 		self.path
 			.as_str()
 			.rsplit_once('/')
-			.map(|(dir, _)| format!("{dir}/"))
+			.map(|(folder, _)| format!("{folder}/"))
 			.unwrap_or_default()
 	}
 
@@ -363,7 +363,7 @@ mod test {
 	}
 
 	/// A document at a store root (the package store's `secrets.toml`) looks
-	/// for its series by descending dated directories, so a sibling tree
+	/// for its series by descending dated folders, so a sibling tree
 	/// (`target/`) is never walked and never mistaken for one.
 	#[beet_core::test]
 	async fn finds_a_root_series_among_siblings() {
@@ -405,10 +405,11 @@ mod test {
 	#[beet_core::test]
 	fn resolves_a_path_or_uri() {
 		let handle =
-			SecretsHandle::from_uri("memory://documents/dir/x.json").unwrap();
+			SecretsHandle::from_uri("memory://documents/folder/x.json")
+				.unwrap();
 		handle.path.as_str().xpect_eq("x.json");
-		handle.store.subdir().as_str().xpect_eq("dir");
+		handle.store.subfolder().as_str().xpect_eq("folder");
 		handle.describe().xpect_eq("`x.json`");
-		SecretsHandle::from_uri("dir/x.age").unwrap_err();
+		SecretsHandle::from_uri("folder/x.age").unwrap_err();
 	}
 }

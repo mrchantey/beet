@@ -3,7 +3,7 @@ use beet::prelude::*;
 /// Builds the runtimes a package declares into the package, each at
 /// `runtime/<name>/<platform>/` at the features its `<Runtime>` names
 /// ([`RuntimeBuild`]), so a compile lists them as files of the package. The
-/// entry is a document or the directory holding it, relative to the package
+/// entry is a document or the folder holding it, relative to the package
 /// store; `--name` builds the one runtime of that name:
 ///
 /// ```sh
@@ -46,7 +46,7 @@ pub async fn BuildRuntimes(
 				source.describe()
 			)
 		})?
-		.join(source.subdir().as_str())
+		.join(source.subfolder().as_str())
 		.join(entry.parent().unwrap_or_default().as_str());
 	RuntimeBuild::default().build(&package, &runtimes).await
 }

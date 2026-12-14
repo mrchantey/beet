@@ -258,7 +258,7 @@ mod test {
 	async fn lists_discovered_posts() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = test_package::load_files(&mut world, &[
-			("main.bsx", "<Router><RoutesDir/></Router>"),
+			("main.bsx", "<Router><RoutesFolder/></Router>"),
 			(
 				"blog/index.bsx",
 				r#"<Fragment {DocMeta{title: "Blog"}}><h1>Blog</h1><RouteIndex reverse="true"/></Fragment>"#,

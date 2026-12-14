@@ -184,7 +184,7 @@ fn build_and_resolve(
 	})
 	// step 2: slot resolution, only when the build itself succeeded.
 	.and_then(|()| {
-		// apply queued dependency registrations (a routes-dir gate, a scene
+		// apply queued dependency registrations (a routes-folder gate, a scene
 		// gate) so the deferral decision sees every parked dependency.
 		world.flush();
 		let structural_pending = world

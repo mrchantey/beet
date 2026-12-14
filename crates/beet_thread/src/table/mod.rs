@@ -32,7 +32,7 @@
 //! The store path names the thread. `MountThreadStore{path:"threads/coach/{claim}"}`
 //! fills each `{param}` from the request entering the thread, a greedy path
 //! param as the path it captured joined with `/`, so a filled path may nest.
-//! The directory is the key: the newest thread there continues, `--new`
+//! The folder is the key: the newest thread there continues, `--new`
 //! starts another and `--thread=<id>` names one ([`ThreadEntryParams`]).
 //! Nothing matches on metadata. A param value holding a `..` segment, a
 //! leading `/` or nothing is refused, naming the param, so no request reaches
@@ -50,19 +50,19 @@
 //!
 //! A thread is a partition of that store ([`ThreadStore`]), named by its
 //! thread id, its own isolated database. The root partition holds each
-//! directory's index. No query or atomic batch spans two threads.
+//! folder's index. No query or atomic batch spans two threads.
 //!
 //! | partition | table | key | holds |
 //! | --- | --- | --- | --- |
-//! | root | `thread_index` | `{dir}//{thread}` | the thread is listed in the directory |
+//! | root | `thread_index` | `{folder}//{thread}` | the thread is listed in the folder |
 //! | thread | `thread` | thread id | the [`Thread`] row |
 //! | thread | `actor` | actor id | an [`Actor`] |
 //! | thread | `post` | post id | a [`Post`] |
 //! | thread | `response_meta` | post id | a [`ResponseMeta`] |
 //!
-//! A directory never holds an empty segment, so no param can spell the `//`,
-//! and a directory's own threads are contiguous in the index, apart from a
-//! nested directory's: its newest is one reverse scan of one row. Creating a
+//! A folder never holds an empty segment, so no param can spell the `//`,
+//! and a folder's own threads are contiguous in the index, apart from a
+//! nested folder's: its newest is one reverse scan of one row. Creating a
 //! thread writes its actors, seed and thread row in one batch, then its index
 //! row, so a listed thread is whole and a crash between the two leaves an
 //! unlisted orphan. A write is a row, never a rewrite of the thread, so two
@@ -224,7 +224,7 @@
 //!   chosen by navigating ([`HoldThread`](crate::prelude::HoldThread)),
 //!   declared on a route beside its mount. The first window joining it,
 //!   ie a page's, builds the behavior beneath the route and starts it, and
-//!   every window after joins the same canonical window. Windows of one directory join
+//!   every window after joins the same canonical window. Windows of one folder join
 //!   one at a time ([`ThreadJoins`](crate::prelude::ThreadJoins)), each
 //!   resolving again, so two first joins never both create a thread.
 //!
@@ -264,7 +264,7 @@
 //! - **Resolve** ([`Thread::resolve`], a [`ResolvedThread`]), reading only:
 //!   1. fill the mount's path from the request, refusing an escaping value;
 //!   2. find the stored thread (`--thread`, `--new`, the mount's `new`, else
-//!      the newest in the directory), none when joining creates it, a store
+//!      the newest in the folder), none when joining creates it, a store
 //!      not created yet holding none.
 //! - **Open** ([`Thread::open`]), reading only: load the newest stored posts
 //!   a view shows, with no seed, the scene's actors waiting for the join.
@@ -495,7 +495,7 @@
 //!   until its author removes it;
 //! - an agent holding a tool over the blob store a `JsonTableStore` sits in,
 //!   or one reaching `ServeTables`, reads the rows themselves, so such a
-//!   thread is declared over a directory of its own;
+//!   thread is declared over a folder of its own;
 //! - a summary leaves out what was deleted because its model is told to,
 //!   which nothing can prove;
 //! - a `JsonTableStore` rewrites its partition on each write, and a browser's

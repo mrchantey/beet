@@ -1,9 +1,9 @@
 use beet::prelude::*;
 
 /// Compiles a package's branch into scene records and a package record, in
-/// the package's space under its own directory's `.beet/pds/`
+/// the package's space under its own folder's `.beet/pds/`
 /// ([`PackageCompiler`]), the one a launch of it compiles into. The entry is
-/// a document or the directory holding it, relative to the package store,
+/// a document or the folder holding it, relative to the package store,
 /// which the launch's `--package` selects, and a second run over unchanged
 /// files writes nothing. Each dependency by address keeps the release its
 /// last compile pinned, refusing one rewritten since; `--update` resolves
@@ -220,11 +220,11 @@ pub async fn Verify(
 }
 
 /// One package the verbs over a compiled form act on: its entry resolved
-/// in the package store, its own directory, the `.beet/pds/` there that a
+/// in the package store, its own folder, the `.beet/pds/` there that a
 /// launch of it compiles into too, held as its one writer, and a compiler of
 /// it.
 pub(crate) struct CompileRun {
-	/// The package's directory, a store of its own.
+	/// The package's folder, a store of its own.
 	pub root: BlobStore,
 	/// The entry within [`root`](Self::root).
 	pub entry: FwdPath,
@@ -236,7 +236,7 @@ pub(crate) struct CompileRun {
 
 impl CompileRun {
 	/// The package the request's `package` names, an entry or the
-	/// directory holding one.
+	/// folder holding one.
 	pub(crate) async fn of_request(
 		cx: &ActionContext<RequestParts>,
 		branch: Option<BranchName>,
@@ -269,7 +269,7 @@ impl CompileRun {
 	}
 
 	/// The package whose entry `path` names, compiled into the [`Pds`]
-	/// `pds` answers for the package's directory.
+	/// `pds` answers for the package's folder.
 	pub(crate) async fn with_pds(
 		cx: &ActionContext<RequestParts>,
 		path: &FwdPath,
@@ -282,7 +282,7 @@ impl CompileRun {
 
 	/// The package whose entry `path` names in `source`, another copy of the
 	/// sources than the package store's, compiled into the [`Pds`] `pds`
-	/// answers for the package's directory.
+	/// answers for the package's folder.
 	pub(crate) async fn with_source(
 		cx: &ActionContext<RequestParts>,
 		source: BlobStore,
@@ -464,7 +464,7 @@ pub(crate) mod test {
 			.xpect_contains("0 blobs uploaded");
 	}
 
-	/// A pull after a compile writes nothing, the directory being the
+	/// A pull after a compile writes nothing, the source directory being the
 	/// branch's projection, and refuses once a file changed since.
 	#[beet::test]
 	async fn pulls_a_package() {

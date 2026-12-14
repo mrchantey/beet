@@ -10,7 +10,7 @@ use serde::Serialize;
 ///
 /// A provider is one database with one writer, atomic within itself:
 /// [`partition`](Self::partition) scopes another one out of the same
-/// declaration, the way [`with_subdir`](BlobProvider::with_subdir) scopes
+/// declaration, the way [`with_subfolder`](BlobProvider::with_subfolder) scopes
 /// a blob store, and [`apply`](Self::apply) is atomic across this partition's
 /// tables and never beyond them.
 ///

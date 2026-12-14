@@ -36,7 +36,7 @@ impl Plugin for ThreadPlugin {
 			// a route building a thread per request
 			.register_type::<ThreadRoute>()
 			// a route holding its thread's behavior while it is attended,
-			// joined one window at a time per directory, and the facts a
+			// joined one window at a time per folder, and the facts a
 			// held tree reads
 			.register_type::<HoldThread>()
 			.register_type::<HoldUntil>()

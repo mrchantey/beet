@@ -36,7 +36,7 @@ impl Blob {
 	/// Create a new [`Blob`] from a provider and path.
 	pub fn new(store: BlobStore, path: FwdPath) -> Self { Self { path, store } }
 
-	/// Whether `other` targets the same object: same backing store, subdir, and
+	/// Whether `other` targets the same object: same backing store, subfolder, and
 	/// path. The [`BlobPath`] change-detection uses it to skip a no-op re-resolve.
 	pub fn same_target(&self, other: &Blob) -> bool {
 		self.path == other.path && self.store.same_scope(&other.store)
@@ -58,15 +58,15 @@ impl Blob {
 		if self.exists().await? {
 			return self.clone().xok();
 		}
-		let dir = self.path.parent().unwrap_or_default();
+		let folder = self.path.parent().unwrap_or_default();
 		let name = self.path.file_name().unwrap_or_default();
 		let found = self
 			.store
-			.list_dir(&dir)
+			.list_folder(&folder)
 			.await?
 			.files
 			.into_iter()
-			.map(|file| dir.try_join(file))
+			.map(|file| folder.try_join(file))
 			.collect::<Result<Vec<_>>>()?
 			.into_iter()
 			.filter(|file| file.file_stem() == Some(name))

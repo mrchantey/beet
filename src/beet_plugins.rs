@@ -261,7 +261,7 @@ fn wasm_render_runner() -> PluginGroupBuilder {
 /// added before it, where the binary links a store at all, else the workspace
 /// root's `assets/`); a browser has no filesystem, so bevy's http reader
 /// fetches the origin-rooted `/assets` url the serving site mounts (eg
-/// `<AssetsDir src="assets" prefix="assets"/>`).
+/// `<AssetsFolder src="assets" prefix="assets"/>`).
 #[cfg(feature = "winit")]
 fn asset_plugin() -> AssetPlugin {
 	use bevy::asset::AssetMetaCheck;

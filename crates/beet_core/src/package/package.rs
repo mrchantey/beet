@@ -5,7 +5,7 @@
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 
-/// `org.beet.core#package`, authored on the entry document's root: a directory
+/// `org.beet.core#package`, authored on the entry document's root: a folder
 /// holding one is a package, named whatever this says. The identity of a
 /// release, and hoisted beside `Branch` on a branch record and a package
 /// record: one component, every level.
@@ -47,10 +47,13 @@ impl Package {
 		}
 	}
 
-	/// The package a directory with no declaration compiles as, named for the
-	/// directory at [`Version::IMPLICIT`].
-	pub fn implicit(dir_name: &str) -> Self {
-		Self::new(PackageName::from_dir_name(dir_name), Version::IMPLICIT)
+	/// The package a folder with no declaration compiles as, named for the
+	/// folder at [`Version::IMPLICIT`].
+	pub fn implicit(folder_name: &str) -> Self {
+		Self::new(
+			PackageName::from_folder_name(folder_name),
+			Version::IMPLICIT,
+		)
 	}
 
 	/// The meta entity's `Package`, cloned from the declaration at `entity`
@@ -111,11 +114,11 @@ impl SceneMeta for Package {
 ///   alone, or a path below it, extension kept: `Card.bsx`, `icons/*`.
 /// - `path` is one file of the package, or a pattern holding one `*`, which
 ///   matches one or more characters, `/` among them. A `path` ending in `/`
-///   is a directory, every file beneath it, the same as `<dir>/*`.
+///   is a folder, every file beneath it, the same as `<folder>/*`.
 /// - A pattern's `name` holds the `*` its match fills, or is a prefix the
 ///   match is written under, `.` writing it at the top.
 /// - An unwritten `name` is the path's last segment: a file's name, a
-///   directory's name, or for a pattern, the segment holding its `*` and
+///   folder's name, or for a pattern, the segment holding its `*` and
 ///   those after, so `foo/*` writes each match at the top
 ///   ([`exported_name`](Self::exported_name)).
 ///
@@ -225,13 +228,13 @@ impl Export {
 	}
 
 	/// Refuse this export where it names no file of `files`, unless what it
-	/// names lies in an output dir of one of the package's derivations
+	/// names lies in an output folder of one of the package's derivations
 	/// (`derived`), which a fresh checkout has not derived yet.
 	///
 	/// ## Errors
 	/// Errors as [`names`](Self::names) does, and on an export naming no
-	/// file outside every output dir.
-	pub fn check(&self, files: &Files, derived: &DerivedDirs) -> Result {
+	/// file outside every output folder.
+	pub fn check(&self, files: &Files, derived: &DerivedFolders) -> Result {
 		if !self.names(files)?.is_empty() {
 			return Ok(());
 		}
@@ -299,7 +302,7 @@ impl Export {
 		FwdPath::new(format!("{before}{capture}{after}")).ok()
 	}
 
-	/// The path, a directory written as every file beneath it.
+	/// The path, a folder written as every file beneath it.
 	fn pattern(&self) -> String {
 		match self.path.ends_with('/') {
 			true => format!("{}*", self.path),
@@ -307,13 +310,13 @@ impl Export {
 		}
 	}
 
-	/// What the path names before any `*`: its one file, or the directory a
+	/// What the path names before any `*`: its one file, or the folder a
 	/// pattern matches beneath.
 	fn literal(&self) -> Result<FwdPath> {
 		match self.pattern().split_once('*') {
-			Some((before, _)) => {
-				FwdPath::new(before.rsplit_once('/').map_or("", |(dir, _)| dir))
-			}
+			Some((before, _)) => FwdPath::new(
+				before.rsplit_once('/').map_or("", |(folder, _)| folder),
+			),
 			None => FwdPath::new(self.path.as_str()),
 		}
 	}

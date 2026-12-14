@@ -284,7 +284,10 @@ impl DeviceHost for TuiHost {
 	}
 	async fn forget_device(&mut self) {
 		self.settle_tasks().await;
-		self.store.remove_dir(&fwd_path!(".records")).await.unwrap();
+		self.store
+			.remove_folder(&fwd_path!(".records"))
+			.await
+			.unwrap();
 		self.reload().await;
 	}
 	fn package_store(&self) -> &BlobStore { &self.store }

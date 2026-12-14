@@ -106,7 +106,7 @@ impl CheckReport {
 	/// loads held in an [`Unregistered`] in every binary, so this, run by a
 	/// binary that registers everything, is where the typo it might be surfaces
 	/// as an error. It closes on the derived files the document declares, each
-	/// missing or stale one a diagnostic, on the files of an output dir
+	/// missing or stale one a diagnostic, on the files of an output folder
 	/// its package names before they are made, and on what its package's
 	/// compile warns of, ie a patch whose source changed under it, which a
 	/// narrowed pass skips since no page edit changes them, and on the binary's
@@ -324,7 +324,7 @@ async fn derived_file_diagnostics(
 /// changed under it, the count of patches the branch keeps
 /// ([`KeptPatches`](DiagnosticKind::KeptPatches)), and a
 /// [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile) for every file
-/// of an output dir its compile found named but not made yet.
+/// of an output folder its compile found named but not made yet.
 fn package_diagnostics(
 	world: &mut World,
 	root: Entity,
@@ -907,7 +907,7 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A scene route (a `ScenePage`, as `RoutesDir` spawns) survives a
+	/// A scene route (a `ScenePage`, as `RoutesFolder` spawns) survives a
 	/// `check_routes` pass and still renders afterwards: the scan despawns only
 	/// the page it built for the request, never the persistent route node.
 	/// Regression for a boot-time check pass that despawned every route node,
@@ -1195,7 +1195,7 @@ mod test {
 		.xpect_empty();
 	}
 
-	/// A file of a derivation's output dir, named before the first
+	/// A file of a derivation's output folder, named before the first
 	/// derive, compiles and is a warning naming the document until the derive
 	/// makes it and the package compiles again.
 	#[cfg(all(feature = "compile", feature = "quickjs"))]
@@ -1205,7 +1205,7 @@ mod test {
 		let store = test_package::store(&[
 			(
 				"main.bsx",
-				r#"<ScriptDerivation src="scripts/swatch.js" call="Swatch.files" dir="art"/><Router/>"#,
+				r#"<ScriptDerivation src="scripts/swatch.js" call="Swatch.files" folder="art"/><Router/>"#,
 			),
 			(
 				"scripts/swatch.js",

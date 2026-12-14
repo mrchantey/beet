@@ -376,7 +376,7 @@ mod test {
 		response
 			.unwrap_str()
 			.await
-			// the uri's store is the file's directory, so the series is bare
+			// the uri's store is the file's folder, so the series is bare
 			.xpect_contains(
 				"a dated series, checking the newest (2026/09/15/000000Z.toml)",
 			)

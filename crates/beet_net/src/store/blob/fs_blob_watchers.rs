@@ -4,8 +4,8 @@ use beet_core::prelude::*;
 /// Registers a single directory to be watched for live reload, keyed to the
 /// [`base`](BlobStore::base) of its owning [`BlobStore`].
 ///
-/// Each mount that exposes a directory (a `RoutesDir`/`AssetsDir`
-/// [`DirPath`] scope, the entry document's own dir) carries one, so only those
+/// Each mount that exposes a directory (a `RoutesFolder`/`AssetsFolder`
+/// [`FolderPath`] scope, the entry document's own dir) carries one, so only those
 /// subtrees are watched, never the whole store root (a recursive watch over the
 /// workspace exceeds the inotify limit and dies silently).
 ///
@@ -296,9 +296,9 @@ mod native {
 		fn derives_minimal_roots() {
 			let mut world = watcher_world();
 			let store = fs_store("fs_blob_watchers_roots");
-			let routes = store.with_subdir(fwd_path!("routes"));
-			let templates = store.with_subdir(fwd_path!("templates"));
-			let blog = store.with_subdir(fwd_path!("routes/blog"));
+			let routes = store.with_subfolder(fwd_path!("routes"));
+			let templates = store.with_subfolder(fwd_path!("templates"));
+			let blog = store.with_subfolder(fwd_path!("routes/blog"));
 
 			// descendants first: two roots ...
 			let routes_watch = watch(&mut world, &routes);
@@ -329,7 +329,7 @@ mod native {
 		fn shared_dir_forwards_per_base() {
 			let mut world = watcher_world();
 			let outer = fs_store("fs_blob_watchers_bases");
-			let scoped = outer.with_subdir(fwd_path!("inner"));
+			let scoped = outer.with_subfolder(fwd_path!("inner"));
 			let inner = fs_store("fs_blob_watchers_bases/inner");
 			watch(&mut world, &outer);
 			watch(&mut world, &scoped);
@@ -352,24 +352,24 @@ mod native {
 			bases("other.txt").xpect_eq(vec![outer.root_key()]);
 		}
 
-		/// A [`WatchDir`] over a subdir emits a BASE-relative, base-keyed
-		/// [`BlobEvent`] when a file in the subdir changes, so it routes through the
+		/// A [`WatchDir`] over a subfolder emits a BASE-relative, base-keyed
+		/// [`BlobEvent`] when a file in the subfolder changes, so it routes through the
 		/// base store's [`did_change`](BlobProvider::did_change) and matches
 		/// a [`Blob`] of the scoped store.
 		#[beet_core::test]
-		async fn subdir_watcher_emits_base_relative_event() {
+		async fn subfolder_watcher_emits_base_relative_event() {
 			let mut app = App::new();
 			app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
-			// a clean base dir with a `sub/` subdir the watcher covers
+			// a clean base dir with a `sub/` subdirectory the watcher covers
 			let base = AbsPath::new(
 				std::env::temp_dir().join("beet_net_watch_subdir"),
 			)
 			.unwrap();
 			fs_ext::remove(&base).ok();
 			fs_ext::create_dir_all(base.join("sub")).unwrap();
-			// the base store keys events; the watcher covers only its `sub/` subdir
+			// the base store keys events; the watcher covers only its `sub/` subfolder
 			let store = BlobStore::new(FsStore::new(base.clone()));
-			let scoped = store.with_subdir(fwd_path!("sub"));
+			let scoped = store.with_subfolder(fwd_path!("sub"));
 			app.world_mut()
 				.spawn(WatchDir::from_store(&scoped).unwrap());
 

@@ -16,7 +16,7 @@ use beet_scene::prelude::*;
 ///
 /// Below the rows, a new document: a path typed into its labelled field and
 /// written into the package store as an authored document, a page under a
-/// routes directory serving at once, since the package compiles again and
+/// routes folder serving at once, since the package compiles again and
 /// links, and nothing compiled is ever edited for it.
 #[template]
 pub fn DocumentPicker() -> impl Bundle {
@@ -107,7 +107,7 @@ fn open_on_activate(
 /// and signals the store change itself, as any writer in
 /// the process does where its store has no watch of its own (a browser's).
 /// The change compiles and links the package again, so a page under a
-/// routes directory serves as the next request's.
+/// routes folder serves as the next request's.
 fn create_on_activate(
 	ev: On<PointerUp>,
 	buttons: Query<(), With<NewDocument>>,

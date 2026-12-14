@@ -41,7 +41,7 @@
 //! [`DocMeta::social_image_url`](beet_ui::prelude::DocMeta::social_image_url):
 //! the page's own image, else its video's poster. A site-rooted image
 //! (`/assets/..`) is read from the store the cards are derived in, at the path
-//! `<AssetsDir>` serves it from, a page-relative one resolved against the
+//! `<AssetsFolder>` serves it from, a page-relative one resolved against the
 //! page's url first, as a browser resolves it. A remote one is fetched once
 //! per derivation. An image that cannot be read or fetched fails the set
 //! naming the page and the url, never a card silently without its media.
@@ -91,7 +91,7 @@ use beet_ui::prelude::*;
 /// ([`DerivationOutputs`]), so `<Derive/>` regenerates a stale or incomplete
 /// set and `beet check` reports a missing one. It covers its router's whole
 /// url space wherever it sits, and a world declares at most one. Declared in
-/// its package's entry its output dir is `assets/og` ([`DerivedDir`]), so the cards
+/// its package's entry its output folder is `assets/og` ([`DerivedFolder`]), so the cards
 /// are files of the package wherever they are ignored.
 ///
 /// `font` stays a store path, since a site borrows its font from elsewhere
@@ -129,8 +129,8 @@ pub async fn SocialCards(
 }
 
 impl SocialCards {
-	/// The directory the set is written to, in the store.
-	const DIR: FwdPath = fwd_path!("assets/og");
+	/// The folder the set is written to, in the store.
+	const FOLDER: FwdPath = fwd_path!("assets/og");
 	/// The derived document listing the set.
 	const DOCUMENT: FwdPath = fwd_path!("social-cards.json");
 
@@ -142,7 +142,7 @@ impl SocialCards {
 	/// the pages and their values join it as the world names them
 	/// ([`refresh_inputs`](Self::refresh_inputs)).
 	pub fn derivation(&self) -> Derivation {
-		Derivation::new(Self::DIR.join(&Self::DOCUMENT))
+		Derivation::new(Self::FOLDER.join(&Self::DOCUMENT))
 			.with_input(self.font.clone())
 			.with_resource_type::<ThemeTones>()
 			.with_resource_type::<RuntimeConfig>()
@@ -153,14 +153,14 @@ impl SocialCards {
 	}
 
 	/// The store path of the card for the page at route `path`: the route's
-	/// path with `.png` appended below [`DIR`](Self::DIR), the root's
+	/// path with `.png` appended below [`FOLDER`](Self::FOLDER), the root's
 	/// `index.png`.
 	pub fn card(path: &FwdPath) -> FwdPath {
 		match path.split_last() {
-			Some((parent, last)) => Self::DIR
+			Some((parent, last)) => Self::FOLDER
 				.join(&parent)
 				.join_segment(&path_segment!("{}.png", last)),
-			None => Self::DIR.join_segment(&path_segment!("index.png")),
+			None => Self::FOLDER.join_segment(&path_segment!("index.png")),
 		}
 	}
 
@@ -422,7 +422,7 @@ impl SocialCardsQuery<'_, '_> {
 
 	/// `page`'s source file relative to `store`, the one the cards are
 	/// derived in: its [`ScenePage`] document's file in its package, joined
-	/// onto the subdirectory the package is scoped to beneath `store`. `None`
+	/// onto the subfolder the package is scoped to beneath `store`. `None`
 	/// for a page declared in code.
 	///
 	/// # Errors
@@ -439,8 +439,8 @@ impl SocialCardsQuery<'_, '_> {
 		let blob = self
 			.packages
 			.resolve(page.route, &DocPath::from(scene_page.document.clone()))?;
-		let subdir = (blob.store().root_key() == store.root_key())
-			.then(|| blob.store().subdir().strip_prefix(&store.subdir()))
+		let subfolder = (blob.store().root_key() == store.root_key())
+			.then(|| blob.store().subfolder().strip_prefix(&store.subfolder()))
 			.flatten()
 			.ok_or_else(|| {
 				bevyhow!(
@@ -450,7 +450,7 @@ impl SocialCardsQuery<'_, '_> {
 					blob.path()
 				)
 			})?;
-		subdir.join(blob.path()).xmap(Some).xok()
+		subfolder.join(blob.path()).xmap(Some).xok()
 	}
 }
 
@@ -508,8 +508,8 @@ impl CardSet {
 }
 
 impl DerivedOutput for SocialCards {
-	fn derived_dir(&self) -> Result<DerivedDir> {
-		DerivedDir::new(Self::DIR, Self::DIR.join(&Self::DOCUMENT))
+	fn derived_folder(&self) -> Result<DerivedFolder> {
+		DerivedFolder::new(Self::FOLDER, Self::FOLDER.join(&Self::DOCUMENT))
 	}
 }
 
@@ -1280,7 +1280,7 @@ mod test {
 	}
 
 	/// A router over the package's `routes` beside a set of cards, the
-	/// package holding the font and `files`, its entry declaring the dir and
+	/// package holding the font and `files`, its entry declaring the folder and
 	/// its record linked as a launch links it.
 	async fn setup(files: &[(&str, Vec<u8>)]) -> (World, Entity, BlobStore) {
 		let inner = InMemoryBlobStore::new();
@@ -1289,7 +1289,7 @@ mod test {
 			[
 				(
 					fwd_path!("main.bsx"),
-					br#"<RoutesDir src="routes"/>"#.to_vec(),
+					br#"<RoutesFolder src="routes"/>"#.to_vec(),
 				),
 				(FONT_PATH, FONT.to_vec()),
 			]
@@ -1303,7 +1303,7 @@ mod test {
 		let (compile, linked) = test_package::compile(&mut world, &store).await;
 		world
 			.spawn((inner, linked, compile, Router, children![
-				RoutesDir::new(fwd_path!("routes")),
+				RoutesFolder::new(fwd_path!("routes")),
 				SocialCards::new(FONT_PATH),
 			]))
 			.flush();

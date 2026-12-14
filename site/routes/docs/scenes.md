@@ -12,7 +12,7 @@ A scene is beet's unit of everything. It describes structure and behavior as dat
 
 ## Files, documents and scenes
 
-A package is a directory, its root the directory holding its entry document (`main.bsx`), and everything in it is a file. A file a parser reads is a document: BSX, HTML, markdown, the structured formats and plain text all are. Compiling a package turns each document into a scene, and any other file, an image or a font, stays a blob the scenes reference by path.
+A package is a folder, its root the folder holding its entry document (`main.bsx`), and everything in it is a file. A file a parser reads is a document: BSX, HTML, markdown, the structured formats and plain text all are. Compiling a package turns each document into a scene, and any other file, an image or a font, stays a blob the scenes reference by path.
 
 A scene is pure content. It is keyed by the content id of its body, so two packages, two branches or two versions whose document did not change share one scene, and nothing about where it came from is folded into it.
 

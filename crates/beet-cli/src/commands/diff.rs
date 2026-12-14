@@ -26,7 +26,7 @@ use beet::prelude::*;
 /// `--resolved` compares the package's sources with themselves as its
 /// branch's patches leave them, in place of `--before` and `--after`: the
 /// sources compiled with no patches against the compile laying the patches
-/// the author keeps in the entry directory's `.beet/pds/`, each scene and
+/// the author keeps in the entry folder's `.beet/pds/`, each scene and
 /// route a patch changes, then every patch with what it made of its scene,
 /// the orphaned and shadowed among them ([`KeptPatches`]). The layers above
 /// the branch's (my home, my space, the session) are each viewer's, never
@@ -628,7 +628,7 @@ impl DiffSide {
 	}
 
 	/// The package at `path` of the package store, compiled into its entry
-	/// directory's `.beet/pds/` as a launch compiles it, laying the patches
+	/// folder's `.beet/pds/` as a launch compiles it, laying the patches
 	/// its author keeps there.
 	async fn patched(
 		cx: &ActionContext<RequestParts>,

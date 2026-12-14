@@ -9,7 +9,7 @@ use beet::prelude::*;
 /// target and change, whether it applied, is shadowed or is orphaned, and
 /// the scene it was made against beside the one it resolves against, so a
 /// source that changed under it says so. The package is compiled first, as a
-/// launch compiles it, into the entry directory's `.beet/pds/`:
+/// launch compiles it, into the entry folder's `.beet/pds/`:
 ///
 /// ```sh
 /// beet edits/list examples/ui/scene_editor.bsx
@@ -143,7 +143,7 @@ struct PackageEdits;
 
 impl PackageEdits {
 	/// The package entered at `entry` in the package store, its `branch`
-	/// compiled as a launch compiles it, into its own directory's
+	/// compiled as a launch compiles it, into its own folder's
 	/// `.beet/pds/` where a runtime writes its patches, which the compile
 	/// lays over its scenes, then linked.
 	async fn open(
@@ -205,7 +205,7 @@ impl PackageEdit {
 		let linked = PackageEdits::open(cx, &entry, branch).await?;
 		let document = entry
 			.parent()
-			.and_then(|dir| document.strip_prefix(&dir))
+			.and_then(|folder| document.strip_prefix(&folder))
 			.unwrap_or(document);
 		let target = match &scope {
 			Some(scope) => format!("{document}#{scope}"),
@@ -274,7 +274,7 @@ mod test {
 			.xpect_contains("keeps no edits");
 
 		// an edit, as the scene editor writes one
-		let card = source.with_subdir(fwd_path!("card"));
+		let card = source.with_subfolder(fwd_path!("card"));
 		let linked = world
 			.run_async_local_then(async move |world| {
 				LinkedPackage::compile(

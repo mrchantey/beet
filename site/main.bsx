@@ -73,8 +73,8 @@ a request the runtime key did not sign and recording no analytics:
 `<ServeTables prefix="_tables"/>` serves the package's tables, which the box
 reads and writes through, and `<PurgeCache path="_cache/purge"/>` purges the
 Worker's cache, for a writer outside it whose change no release pins (a record
-in a PDS a page renders). `<RoutesDir/>` serves the `routes/` pages, listed when the
-package compiles, and `<AssetsDir
+in a PDS a page renders). `<RoutesFolder/>` serves the `routes/` pages, listed when the
+package compiles, and `<AssetsFolder
 src="assets" cache="1h"/>` mounts the assets the site and blog reference,
 browser-cacheable for an hour, beside `scripts`, the site's own tracked
 scripts.
@@ -88,7 +88,7 @@ every page the sitemap lists, a derived png per page under `assets/og` that
 each page's head names as its `og:image`.
 
 Layouts nest, so the blog is a subtree with its own chrome: the root
-`<RoutesDir/>` excludes `blog/**` and a second, scoped one under `<Route
+`<RoutesFolder/>` excludes `blog/**` and a second, scoped one under `<Route
 path="blog">` serves those posts instead, wrapping them in `ArticleLayout`
 INSIDE the site `Layout`. Urls are unchanged, since a listed route composes
 its ancestors' paths either way.
@@ -112,7 +112,7 @@ page set with the embedded QuickJS engine (`web_ui` and `quickjs`), so a
 page's event scripts run in the one engine the build and the terminal run
 them in. `just build-wasm-site` builds it into `runtime/beet-site/browser/`,
 gitignored, and the deploy's `<WasmRuntime/>` before it publishes.
-`<ServePackage/>` publishes this directory at `/package`, the
+`<ServePackage/>` publishes this folder at `/package`, the
 store the tab reads this entry through (never the secrets document), and on
 the deployed box, which runs from the release, the public repo it read, so
 the tab boots that same release by record and compiles nothing, and
@@ -138,7 +138,7 @@ there and the page's beacon reports what it navigates to.
 A derived file (one computed from declared sources and stored beside the
 provenance naming them, regenerated only when stale) is ensured the same way,
 by `<Derive/>` beside each borrow, into the site's own tree. Each declaration
-names its output dir, so a page names a file it makes (the
+names its output folder, so a page names a file it makes (the
 header's `<InlineSvg src="assets/logo/page/logo-light.svg"/>`) before the first
 derive, and what it made is a file of the package whatever the ignores say.
 `beet check site` reports a declared one that is missing, or named before it
@@ -416,8 +416,8 @@ binary serves the records and the comments (`atproto`).
 	     tabs, and in `page` the pair the header places inline, whose fills
 	     read the page's tone variables. Declared before the icon set, which
 	     reads both. -->
-	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" dir="assets/logo" resources={["ThemeTones"]}/>
-	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" dir="assets/logo/page" resources={["ThemeTones"]} fills=DrawingFills::Variables/>
+	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo" resources={["ThemeTones"]}/>
+	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo/page" resources={["ThemeTones"]} fills=DrawingFills::Variables/>
 	<!-- Browser tabs use the square-fitted drawing, while launcher and
 	     publication icons use the regular logo. -->
 	<IconSet src="assets/logo/logo.svg" dark="assets/logo/logo-dark.svg"
@@ -494,9 +494,9 @@ binary serves the records and the comments (`atproto`).
 			     purge of the Worker's cache -->
 			<ServeTables prefix="_tables" {StoreRef($entity:tables)}/>
 			<PurgeCache path="_cache/purge"/>
-			<RoutesDir src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
+			<RoutesFolder src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
 			<!-- the blog is its own url subtree so it can wear its own chrome: the
-			     posts are discovered here rather than by the root dir (which excludes
+			     posts are discovered here rather than by the root folder (which excludes
 			     them), so they render inside `ArticleLayout` nested within the site
 			     `Layout`, and their urls are unchanged (`routes/blog/x.md` under
 			     `<Route path="blog">` still serves at `/blog/x`).
@@ -505,7 +505,7 @@ binary serves the records and the comments (`atproto`).
 			     named: the files stay numbered so they read in order, and every link
 			     ever published keeps resolving, with a 301 to the name. -->
 			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
-				<RoutesDir src="routes/blog"/>
+				<RoutesFolder src="routes/blog"/>
 				<!-- the feed belongs to the blog, so it is declared in the blog:
 				     it serves at /blog/rss.xml and carries these posts alone. -->
 				<RssFeed title="The Full Moon Harvest"/>
@@ -525,10 +525,10 @@ binary serves the records and the comments (`atproto`).
 				<Redirect path="post-14" redirect="atproto-isnt-malleable-yet"/>
 				<Redirect path="post-15" redirect="bevy-standardizes-malleable-software"/>
 			</Route>
-			<AssetsDir src="assets" cache="1h"/>
+			<AssetsFolder src="assets" cache="1h"/>
 			<!-- the site's own scripts, tracked source unlike `assets`: the
 			     logo generator and the theme and logo editors -->
-			<AssetsDir src="scripts" cache="1h"/>
+			<AssetsFolder src="scripts" cache="1h"/>
 			<!-- the package store a live page's runtime reads this entry
 			     through, and the runtime itself, see "Live pages" above -->
 			<ServePackage/>
@@ -765,7 +765,7 @@ binary serves the records and the comments (`atproto`).
 			</Route>
 			<!-- `push` made a mirror: what `site/assets` no longer holds is
 			     pruned from the bucket, for a rename or a removal. Guarded
-			     against an unhydrated dir, and object versioning keeps every
+			     against an unhydrated folder, and object versioning keeps every
 			     pruned object recoverable; run `pull` first. -->
 			<Route path="mirror" {ExchangeSequence}>
 				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>

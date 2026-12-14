@@ -72,15 +72,15 @@ pub struct ServiceWorker {
 }
 
 impl ServiceWorker {
-	/// The script's name in its runtime's directory.
+	/// The script's name in its runtime's folder.
 	pub const SCRIPT: &'static str = "worker.js";
 
-	/// The script's path, in its runtime's directory and as a url path.
+	/// The script's path, in its runtime's folder and as a url path.
 	pub fn script_path(&self) -> FwdPath { self.file(Self::SCRIPT) }
 
-	/// `file` in the runtime's directory.
+	/// `file` in the runtime's folder.
 	fn file(&self, file: &'static str) -> FwdPath {
-		Runtime::dir_of(&self.runtime, Platform::Browser)
+		Runtime::folder_of(&self.runtime, Platform::Browser)
 			.join(&FwdPath::from_canonical(file))
 	}
 

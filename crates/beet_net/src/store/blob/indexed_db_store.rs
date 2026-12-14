@@ -19,9 +19,9 @@ use web_sys::IdbTransactionMode;
 pub struct IndexedDbStore {
 	/// The IndexedDB database name.
 	db_name: SmolStr,
-	/// Optional subdirectory prefix for all keys.
+	/// Optional subfolder prefix for all keys.
 	#[reflect(default)]
-	subdir: Option<FwdPath>,
+	subfolder: Option<FwdPath>,
 }
 
 const STORE_NAME: &str = IndexedDbStore::OBJECT_STORE;
@@ -34,18 +34,18 @@ impl IndexedDbStore {
 	pub fn new(db_name: impl Into<SmolStr>) -> Self {
 		Self {
 			db_name: db_name.into(),
-			subdir: None,
+			subfolder: None,
 		}
 	}
 
-	/// Set the subdirectory prefix for all keys.
-	pub fn with_subdir(mut self, subdir: impl Into<FwdPath>) -> Self {
-		self.subdir = Some(subdir.into());
+	/// Set the subfolder prefix for all keys.
+	pub fn with_subfolder(mut self, subfolder: impl Into<FwdPath>) -> Self {
+		self.subfolder = Some(subfolder.into());
 		self
 	}
 
 	fn effective_key(&self, path: &FwdPath) -> String {
-		match &self.subdir {
+		match &self.subfolder {
 			Some(sub) => format!("{}/{}", sub, path),
 			None => path.to_string(),
 		}
@@ -259,10 +259,10 @@ impl StoreBackend for IndexedDbStore {
 impl BlobProvider for IndexedDbStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(IndexedDbStore {
 			db_name: self.db_name.clone(),
-			subdir: Some(match &self.subdir {
+			subfolder: Some(match &self.subfolder {
 				Some(existing) => existing.join(&path),
 				None => path,
 			}),
@@ -271,7 +271,7 @@ impl BlobProvider for IndexedDbStore {
 
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(IndexedDbStore {
-			subdir: None,
+			subfolder: None,
 			..self.clone()
 		})
 	}
@@ -280,7 +280,9 @@ impl BlobProvider for IndexedDbStore {
 		format!("indexeddb:{}", self.db_name).into()
 	}
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone().unwrap_or_default() }
+	fn subfolder(&self) -> FwdPath {
+		self.subfolder.clone().unwrap_or_default()
+	}
 
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let db_name = self.db_name.clone();
@@ -324,7 +326,8 @@ impl BlobProvider for IndexedDbStore {
 
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		let db_name = self.db_name.clone();
-		let subdir_prefix = self.subdir.as_ref().map(|s| format!("{}/", s));
+		let subfolder_prefix =
+			self.subfolder.as_ref().map(|s| format!("{}/", s));
 		Box::pin(SendWrapper::new(async move {
 			let db = open_db(&db_name).await?;
 			let tx = db
@@ -339,7 +342,7 @@ impl BlobProvider for IndexedDbStore {
 			let keys: js_sys::Array = keys_val.unchecked_into();
 			(0..keys.length())
 				.filter_map(|i| keys.get(i).as_string())
-				.filter_map(|key| match &subdir_prefix {
+				.filter_map(|key| match &subfolder_prefix {
 					Some(p) => key
 						.strip_prefix(p.as_str())
 						.map(|rest| FwdPath::new(rest)),

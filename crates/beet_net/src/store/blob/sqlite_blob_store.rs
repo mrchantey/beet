@@ -25,7 +25,7 @@ pub struct SqliteBlobStore {
 	/// Optional key prefix for every blob.
 	#[get(skip)]
 	#[reflect(default)]
-	subdir: Option<FwdPath>,
+	subfolder: Option<FwdPath>,
 }
 
 /// [`SqliteStore`]'s own default, so the two tags alone share one file.
@@ -42,13 +42,13 @@ impl SqliteBlobStore {
 	pub fn new(path: impl Into<AbsPath>) -> Self {
 		Self {
 			path: path.into(),
-			subdir: None,
+			subfolder: None,
 		}
 	}
 
 	/// Set the key prefix for all blobs.
-	pub fn with_subdir(mut self, subdir: impl Into<FwdPath>) -> Self {
-		self.subdir = Some(subdir.into());
+	pub fn with_subfolder(mut self, subfolder: impl Into<FwdPath>) -> Self {
+		self.subfolder = Some(subfolder.into());
 		self
 	}
 
@@ -94,9 +94,9 @@ impl SqliteBlobStore {
 		.xok()
 	}
 
-	/// The `path` column `path` keys to: the path under this store's subdir.
+	/// The `path` column `path` keys to: the path under this store's subfolder.
 	fn qualify(&self, path: &FwdPath) -> String {
-		match &self.subdir {
+		match &self.subfolder {
 			Some(sub) => format!("{sub}/{path}"),
 			None => path.to_string(),
 		}
@@ -104,7 +104,7 @@ impl SqliteBlobStore {
 
 	/// The `path` prefix every blob in this scope shares, empty at the root.
 	fn prefix(&self) -> String {
-		self.subdir
+		self.subfolder
 			.as_ref()
 			.map(|sub| format!("{sub}/"))
 			.unwrap_or_default()
@@ -183,10 +183,10 @@ impl StoreBackend for SqliteBlobStore {
 impl BlobProvider for SqliteBlobStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(Self {
 			path: self.path.clone(),
-			subdir: Some(match &self.subdir {
+			subfolder: Some(match &self.subfolder {
 				Some(existing) => existing.join(&path),
 				None => path,
 			}),
@@ -199,7 +199,9 @@ impl BlobProvider for SqliteBlobStore {
 
 	fn root_key(&self) -> SmolStr { format!("sqlite:{}", self.path).into() }
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone().unwrap_or_default() }
+	fn subfolder(&self) -> FwdPath {
+		self.subfolder.clone().unwrap_or_default()
+	}
 
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let key = self.qualify(path);
@@ -395,9 +397,10 @@ mod test {
 
 	/// A blob scope is a key prefix, and the base store lists through it.
 	#[beet_core::test]
-	async fn subdir_scopes_blobs() {
-		let store = BlobStore::new(SqliteBlobStore::from(database("subdir")));
-		let docs = store.with_subdir(fwd_path!("docs"));
+	async fn subfolder_scopes_blobs() {
+		let store =
+			BlobStore::new(SqliteBlobStore::from(database("subfolder")));
+		let docs = store.with_subfolder(fwd_path!("docs"));
 		docs.insert(&fwd_path!("a.txt"), "a").await.unwrap();
 		store.insert(&fwd_path!("b.txt"), "b").await.unwrap();
 		docs.list()

@@ -7,7 +7,7 @@ is adding a file.
 
 The `{DocMeta{..}}` spread is a ROOT DECLARATION, what frontmatter is in a
 markdown page: document metadata as a component, copied onto the package record
-when the package compiles, which `<RoutesDir/>` reads (so the nav knows this
+when the package compiles, which `<RoutesFolder/>` reads (so the nav knows this
 page before anyone visits it), and on the rendered page as well (so the
 document title binds to it).
 

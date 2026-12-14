@@ -15,7 +15,7 @@ pub struct BlobEvent {
 	pub path: FwdPath,
 	/// Handle to the originating store, so a subscriber can fetch bytes and so
 	/// routing can read its [`root_key`](BlobProvider::root_key) /
-	/// [`subdir`](BlobProvider::subdir).
+	/// [`subfolder`](BlobProvider::subfolder).
 	pub store: BlobStore,
 	/// What happened to the object.
 	pub kind: BlobEventKind,
@@ -41,10 +41,10 @@ impl BlobEvent {
 	}
 
 	/// The event's location relative to its `root_key`, ie
-	/// `store.subdir().join(&path)`. This is the routing key compared against a
-	/// store's [`subdir`](BlobProvider::subdir).
+	/// `store.subfolder().join(&path)`. This is the routing key compared against a
+	/// store's [`subfolder`](BlobProvider::subfolder).
 	pub fn root_relative_path(&self) -> FwdPath {
-		self.store.subdir().join(&self.path)
+		self.store.subfolder().join(&self.path)
 	}
 }
 
@@ -145,7 +145,7 @@ pub(crate) fn drain_blob_events(
 /// Deliberately asymmetric with [`propagate_blob_changes`]: a store's observable
 /// surface is its *listing*, and only `Created` / `Removed` change that. Rewritten
 /// bytes leave the listing identical, so marking every covering store on every
-/// write would re-run each listing consumer (a `<RoutesDir>` scan, a directory
+/// write would re-run each listing consumer (a `<RoutesFolder>` scan, a folder
 /// render) for a set that did not change. A consumer that wants the bytes watches
 /// the [`Blob`] instead.
 ///
@@ -201,34 +201,34 @@ mod test {
 	}
 
 	/// `did_change` / `matches_event` truth table across distinct instances,
-	/// nested subdirs (same backing, covering), and a mismatched backing.
+	/// nested subfolders (same backing, covering), and a mismatched backing.
 	#[beet_core::test]
 	fn routing_truth_table() {
 		let base = BlobStore::temp();
 		let other = BlobStore::temp();
-		let sub = base.with_subdir(fwd_path!("dir"));
+		let sub = base.with_subfolder(fwd_path!("folder"));
 		let ev = BlobEvent::new(
 			base.clone(),
-			fwd_path!("dir/x.txt"),
+			fwd_path!("folder/x.txt"),
 			BlobEventKind::Created,
 		);
 
 		// base covers the event (root scope covers all)
 		base.did_change(&ev).xpect_true();
-		// the matching subdir store covers it
+		// the matching subfolder store covers it
 		sub.did_change(&ev).xpect_true();
-		// a non-covering sibling subdir does not
-		base.with_subdir(fwd_path!("other"))
+		// a non-covering sibling subfolder does not
+		base.with_subfolder(fwd_path!("other"))
 			.did_change(&ev)
 			.xpect_false();
 		// a different backing instance never matches
 		other.did_change(&ev).xpect_false();
 
 		// blob object-exact match
-		base.blob(fwd_path!("dir/x.txt"))
+		base.blob(fwd_path!("folder/x.txt"))
 			.matches_event(&ev)
 			.xpect_true();
-		base.blob(fwd_path!("dir/y.txt"))
+		base.blob(fwd_path!("folder/y.txt"))
 			.matches_event(&ev)
 			.xpect_false();
 	}

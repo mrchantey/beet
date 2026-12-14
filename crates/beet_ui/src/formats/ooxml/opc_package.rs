@@ -46,7 +46,7 @@ pub struct OpcRelationship {
 	/// Its type, a uri, ie [`OpcRelationship::IMAGE`].
 	pub kind: SmolStr,
 	/// The path of the part it targets, resolved against its source part's
-	/// directory, ie `word/media/image1.png`, or an external target as
+	/// folder, ie `word/media/image1.png`, or an external target as
 	/// written, ie a hyperlink's url.
 	pub target: SmolStr,
 	/// Whether the target lies outside the package.
@@ -419,17 +419,19 @@ impl OpcPackage {
 
 	/// The source a relationships part at `path` describes: `Some(None)` for
 	/// the package's `_rels/.rels`, `Some(Some(part))` for a part's
-	/// `<dir>/_rels/<name>.rels`, `None` for any other path.
+	/// `<folder>/_rels/<name>.rels`, `None` for any other path.
 	fn rels_source(path: &str) -> Option<Option<SmolStr>> {
 		let rest = path.strip_suffix(".rels")?;
-		let (dir, name) = match rest.rsplit_once("/_rels/") {
-			Some((dir, name)) => (Some(dir), name),
+		let (folder, name) = match rest.rsplit_once("/_rels/") {
+			Some((folder, name)) => (Some(folder), name),
 			None => (None, rest.strip_prefix("_rels/")?),
 		};
-		match (dir, name) {
+		match (folder, name) {
 			(None, "") => Some(None),
 			(None, name) => Some(Some(name.into())),
-			(Some(dir), name) => Some(Some(format!("{dir}/{name}").into())),
+			(Some(folder), name) => {
+				Some(Some(format!("{folder}/{name}").into()))
+			}
 		}
 	}
 
@@ -438,14 +440,14 @@ impl OpcPackage {
 		match source {
 			None => "_rels/.rels".into(),
 			Some(source) => match source.rsplit_once('/') {
-				Some((dir, name)) => format!("{dir}/_rels/{name}.rels"),
+				Some((folder, name)) => format!("{folder}/_rels/{name}.rels"),
 				None => format!("_rels/{source}.rels"),
 			},
 		}
 	}
 
 	/// Reads a relationships part of `source`, each internal target resolved
-	/// against the source's directory.
+	/// against the source's folder.
 	fn read_relationships(
 		source: Option<&str>,
 		data: &[u8],
@@ -454,7 +456,7 @@ impl OpcPackage {
 		let Some(root) = BsxNode::document_element(&nodes) else {
 			return Ok(Vec::new());
 		};
-		let base = Self::directory(source);
+		let base = Self::folder(source);
 		root.children_named("Relationship")
 			.filter_map(|relationship| {
 				let target = relationship.attribute("Target")?;
@@ -474,15 +476,15 @@ impl OpcPackage {
 			.xok()
 	}
 
-	/// The directory of `source`'s path, `""` for the package or a part at
+	/// The folder of `source`'s path, `""` for the package or a part at
 	/// its root.
-	fn directory(source: Option<&str>) -> &str {
+	fn folder(source: Option<&str>) -> &str {
 		source
 			.and_then(|source| source.rsplit_once('/'))
-			.map_or("", |(dir, _)| dir)
+			.map_or("", |(folder, _)| folder)
 	}
 
-	/// `target` resolved against the directory `base`, `..` and `.`
+	/// `target` resolved against the folder `base`, `..` and `.`
 	/// segments applied and a leading `/` meaning the package's root.
 	fn resolve(base: &str, target: &str) -> SmolStr {
 		let mut segments = match target.starts_with('/') {
@@ -504,7 +506,7 @@ impl OpcPackage {
 		segments.join("/").into()
 	}
 
-	/// `target`, a part's path, relative to the directory `base`.
+	/// `target`, a part's path, relative to the folder `base`.
 	fn relative(base: &str, target: &str) -> String {
 		let base = base
 			.split('/')
@@ -575,12 +577,12 @@ impl OpcPackage {
 	}
 
 	/// A relationships part of `source`, each internal target written
-	/// relative to the source's directory.
+	/// relative to the source's folder.
 	fn relationships_xml(
 		source: Option<&str>,
 		relationships: &[OpcRelationship],
 	) -> Vec<u8> {
-		let base = Self::directory(source);
+		let base = Self::folder(source);
 		let mut xml = XmlPart::new();
 		xml.open("Relationships", &[(
 			"xmlns",
@@ -632,7 +634,7 @@ mod test {
 
 	/// A package written and read back holds its parts, their types and
 	/// their relationships, a relative target resolving against its source's
-	/// directory and an external one staying as written.
+	/// folder and an external one staying as written.
 	#[beet_core::test]
 	fn round_trips_parts_and_relationships() {
 		let mut package = OpcPackage::default();

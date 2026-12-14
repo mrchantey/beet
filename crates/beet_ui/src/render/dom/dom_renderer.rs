@@ -1132,7 +1132,7 @@ mod test {
 		let mut app = dom_app();
 		let host = app.world_mut().spawn_empty().id();
 		let markdown = MediaBytes::new_markdown(
-			"# Routing\n\n`<RoutesDir/>` scans:\n\n| file | route |\n| --- | --- |\n| `a.md` | `/a` |\n| `b/c.md` | `/b/c` |\n\nFrontmatter:\n\n```toml\n+++\ntitle = \"Routing\"\n+++\n```\n\n- one\n- two\n",
+			"# Routing\n\n`<RoutesFolder/>` scans:\n\n| file | route |\n| --- | --- |\n| `a.md` | `/a` |\n| `b/c.md` | `/b/c` |\n\nFrontmatter:\n\n```toml\n+++\ntitle = \"Routing\"\n+++\n```\n\n- one\n- two\n",
 		);
 		ParseContext::new(&mut app.world_mut().entity_mut(host), &markdown)
 			.parse()

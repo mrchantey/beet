@@ -31,7 +31,7 @@ pub async fn SecretsRestore(
 	#[param]
 	document: Option<String>,
 	/// One document of a dated series, as its key relative to the series
-	/// dir (`2026/09/15/010101Z.toml`); absent, the newest when the declared
+	/// folder (`2026/09/15/010101Z.toml`); absent, the newest when the declared
 	/// path itself is not written.
 	#[param]
 	from: Option<FwdPath>,
@@ -133,15 +133,15 @@ impl SecretsRestore {
 			None => declared,
 		};
 		if let Some(from) = from {
-			let dir = handle
+			let folder = handle
 				.path
 				.as_str()
 				.rsplit_once('/')
-				.map(|(dir, _)| format!("{dir}/"))
+				.map(|(folder, _)| format!("{folder}/"))
 				.unwrap_or_default();
 			return SecretsHandle::new(
 				handle.store.clone(),
-				format!("{dir}{from}"),
+				format!("{folder}{from}"),
 			)?
 			.with_label(handle.label.clone().unwrap_or_default())
 			.xok();

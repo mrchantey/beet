@@ -3,13 +3,13 @@
 //! instead of walking the ancestor path and re-scoping per call.
 //!
 //! The author declares intent by which component they use:
-//! - [`DirPath`] scopes the nearest ancestor store to a subdirectory, inserting the
+//! - [`FolderPath`] scopes the nearest ancestor store to a subfolder, inserting the
 //!   scoped [`BlobStore`] on the same entity. That scoped store then becomes the
-//!   ancestor store for the entity's descendants, so nested [`DirPath`]/[`BlobPath`]
+//!   ancestor store for the entity's descendants, so nested [`FolderPath`]/[`BlobPath`]
 //!   resolve through it.
 //! - [`BlobPath`] resolves a single [`Blob`] in the nearest ancestor store.
 //!
-//! A [`DirPath`] resolves against the nearest *ancestor* store (exclusive of
+//! A [`FolderPath`] resolves against the nearest *ancestor* store (exclusive of
 //! self): it produces a store on its own entity, so resolving inclusively would
 //! re-scope its own output. A [`BlobPath`] resolves inclusively, so a file
 //! declared beside its store (`<SeedFile path=".." {FsStore{..}}>`) reads
@@ -24,26 +24,26 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Scopes the nearest ancestor [`BlobStore`] to a subdirectory, inserting the scoped
+/// Scopes the nearest ancestor [`BlobStore`] to a subfolder, inserting the scoped
 /// store on the same entity (which then backs that entity's descendants).
 ///
 /// The markup-spawnable "serve/read this subtree of the package store", eg a
-/// `ServeBlobs` route paired with `DirPath("assets")` to serve the store's
-/// `assets/` subdir.
+/// `ServeBlobs` route paired with `FolderPath("assets")` to serve the store's
+/// `assets/` subfolder.
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
-pub struct DirPath(pub FwdPath);
+pub struct FolderPath(pub FwdPath);
 
-impl DirPath {
-	/// The `on_insert` hook body for a component declaring a `src` dir
-	/// (`<RoutesDir src="routes"/>`): derive this scope onto its entity, so the
-	/// component's store and [`WatchDir`] resolve like any other [`DirPath`].
+impl FolderPath {
+	/// The `on_insert` hook body for a component declaring a `src` folder
+	/// (`<RoutesFolder src="routes"/>`): derive this scope onto its entity, so the
+	/// component's store and [`WatchDir`] resolve like any other [`FolderPath`].
 	///
-	/// `#[component(on_insert = hook_ext::component_hook(|dir: &RoutesDir| DirPath::derive(&dir.src)))]`
+	/// `#[component(on_insert = hook_ext::component_hook(|folder: &RoutesFolder| FolderPath::derive(&folder.src)))]`
 	pub fn derive(src: &FwdPath) -> impl FnOnce(&mut EntityCommands) + use<> {
 		let src = src.clone();
 		move |entity| {
-			entity.insert(DirPath(src));
+			entity.insert(FolderPath(src));
 		}
 	}
 }
@@ -72,7 +72,7 @@ impl BlobPath {
 }
 
 /// The nearest *ancestor* [`BlobStore`] (exclusive of `entity`) and the entity that
-/// holds it: the parent store a [`DirPath`]/[`BlobPath`] resolves against. Exclusive
+/// holds it: the parent store a [`FolderPath`]/[`BlobPath`] resolves against. Exclusive
 /// so a re-resolution starts from the ancestor and never compounds the store this
 /// entity itself produced.
 fn nearest_store<'a>(
@@ -85,28 +85,30 @@ fn nearest_store<'a>(
 	})
 }
 
-/// (Re)compute a [`DirPath`] entity's scoped store from its nearest ancestor store,
+/// (Re)compute a [`FolderPath`] entity's scoped store from its nearest ancestor store,
 /// inserting it only when the scope changes so a cascade of ancestor inserts settles.
-fn resolve_dir_path(
+fn resolve_folder_path(
 	entity: Entity,
-	dirs: &Query<&DirPath>,
+	folders: &Query<&FolderPath>,
 	parents: &Query<&ChildOf>,
 	stores: &Query<&BlobStore>,
 	commands: &mut Commands,
 ) {
-	let Ok(dir) = dirs.get(entity) else { return };
+	let Ok(folder) = folders.get(entity) else {
+		return;
+	};
 	let Some((_, store)) = nearest_store(entity, parents, stores) else {
 		return;
 	};
-	let scoped = store.with_subdir(dir.0.clone());
+	let scoped = store.with_subfolder(folder.0.clone());
 	if stores
 		.get(entity)
 		.is_ok_and(|current| current.same_scope(&scoped))
 	{
 		return;
 	}
-	// watch the scoped subdir for live reload (keyed to its base store), so a
-	// `RoutesDir`/`AssetsDir` mount's dir reloads; inert on a non-fs
+	// watch the scoped subfolder for live reload (keyed to its base store), so a
+	// `RoutesFolder`/`AssetsFolder` mount's folder reloads; inert on a non-fs
 	// store / on wasm. `WatchDir` is notify-backed and std-only, so a no_std target
 	// just mounts the scoped store with no live-reload watcher.
 	#[cfg(feature = "std")]
@@ -147,15 +149,15 @@ fn resolve_blob_path(
 	commands.entity(entity).insert(blob);
 }
 
-/// On [`DirPath`] insert, scope the nearest ancestor store onto the entity.
-pub(crate) fn on_insert_dir_path(
-	ev: On<Insert<DirPath>>,
-	dirs: Query<&DirPath>,
+/// On [`FolderPath`] insert, scope the nearest ancestor store onto the entity.
+pub(crate) fn on_insert_folder_path(
+	ev: On<Insert<FolderPath>>,
+	folders: Query<&FolderPath>,
 	parents: Query<&ChildOf>,
 	stores: Query<&BlobStore>,
 	mut commands: Commands,
 ) {
-	resolve_dir_path(ev.entity, &dirs, &parents, &stores, &mut commands);
+	resolve_folder_path(ev.entity, &folders, &parents, &stores, &mut commands);
 }
 
 /// On [`BlobPath`] insert, resolve the [`Blob`] from the nearest ancestor store.
@@ -177,11 +179,11 @@ pub(crate) fn on_insert_blob_path(
 	);
 }
 
-/// (Re)compute every [`DirPath`]/[`BlobPath`] in `entities` against its nearest
+/// (Re)compute every [`FolderPath`]/[`BlobPath`] in `entities` against its nearest
 /// ancestor store, inserting only where the scope or target changed.
 fn resolve_paths(
 	entities: impl IntoIterator<Item = Entity>,
-	dirs: &Query<&DirPath>,
+	folders: &Query<&FolderPath>,
 	blob_paths: &Query<&BlobPath>,
 	parents: &Query<&ChildOf>,
 	stores: &Query<&BlobStore>,
@@ -189,8 +191,8 @@ fn resolve_paths(
 	commands: &mut Commands,
 ) {
 	for entity in entities {
-		if dirs.contains(entity) {
-			resolve_dir_path(entity, dirs, parents, stores, commands);
+		if folders.contains(entity) {
+			resolve_folder_path(entity, folders, parents, stores, commands);
 		} else if blob_paths.contains(entity) {
 			resolve_blob_path(
 				entity, blob_paths, parents, stores, blobs, commands,
@@ -199,15 +201,15 @@ fn resolve_paths(
 	}
 }
 
-/// On [`BlobStore`] insert, re-resolve every descendant [`DirPath`]/[`BlobPath`]
+/// On [`BlobStore`] insert, re-resolve every descendant [`FolderPath`]/[`BlobPath`]
 /// against its nearest ancestor store (this entity, or a nearer scoped store),
-/// and a [`BlobPath`] on this entity itself. Never a [`DirPath`] on self: the
+/// and a [`BlobPath`] on this entity itself. Never a [`FolderPath`] on self: the
 /// scoped store this fired on is its own output, so re-resolving would compound
 /// it.
 pub(crate) fn on_insert_store(
 	ev: On<Insert<BlobStore>>,
 	children: Query<&Children>,
-	dirs: Query<&DirPath>,
+	folders: Query<&FolderPath>,
 	blob_paths: Query<&BlobPath>,
 	parents: Query<&ChildOf>,
 	stores: Query<&BlobStore>,
@@ -226,7 +228,7 @@ pub(crate) fn on_insert_store(
 	}
 	resolve_paths(
 		children.iter_descendants(ev.entity),
-		&dirs,
+		&folders,
 		&blob_paths,
 		&parents,
 		&stores,
@@ -236,12 +238,12 @@ pub(crate) fn on_insert_store(
 }
 
 /// On [`ChildOf`] insert, re-resolve the parented entity and its subtree: a
-/// [`DirPath`]/[`BlobPath`] spawned first and parented under a store after
+/// [`FolderPath`]/[`BlobPath`] spawned first and parented under a store after
 /// (`add_children`, a reparent) resolves like one spawned in place.
 pub(crate) fn on_insert_child_of(
 	ev: On<Insert<ChildOf>>,
 	children: Query<&Children>,
-	dirs: Query<&DirPath>,
+	folders: Query<&FolderPath>,
 	blob_paths: Query<&BlobPath>,
 	parents: Query<&ChildOf>,
 	stores: Query<&BlobStore>,
@@ -250,7 +252,7 @@ pub(crate) fn on_insert_child_of(
 ) {
 	resolve_paths(
 		children.iter_descendants_inclusive(ev.entity),
-		&dirs,
+		&folders,
 		&blob_paths,
 		&parents,
 		&stores,
@@ -266,7 +268,7 @@ pub(crate) fn on_insert_child_of(
 pub(crate) fn on_remove_store(
 	ev: On<Remove<BlobStore>>,
 	children: Query<&Children>,
-	dirs: Query<&DirPath>,
+	folders: Query<&FolderPath>,
 	blob_paths: Query<&BlobPath>,
 	parents: Query<&ChildOf>,
 	stores: Query<&BlobStore>,
@@ -284,7 +286,7 @@ pub(crate) fn on_remove_store(
 		}
 		// `try_`: the removal is usually a teardown despawning the whole subtree,
 		// so the descendant is routinely gone by the time this command lands.
-		if dirs.contains(descendant) {
+		if folders.contains(descendant) {
 			// drop the scoped store *and* its watcher registration, so a re-resolve
 			// re-registers a `WatchDir` cleanly rather than leaving a stale one.
 			// `WatchDir` is std-only; nothing to drop on no_std.
@@ -306,7 +308,7 @@ mod test {
 	/// A world whose observers are the store-path resolution pair under test.
 	fn store_app() -> App {
 		let mut app = App::new();
-		app.add_observer(on_insert_dir_path)
+		app.add_observer(on_insert_folder_path)
 			.add_observer(on_insert_blob_path)
 			.add_observer(on_insert_child_of)
 			.add_observer(on_insert_store)
@@ -319,20 +321,20 @@ mod test {
 		world.entity(entity).get::<Children>().unwrap()[0]
 	}
 
-	/// A [`DirPath`] under a store resolves to a subdir-scoped store sharing the
+	/// A [`FolderPath`] under a store resolves to a subfolder-scoped store sharing the
 	/// ancestor's backing.
 	#[beet_core::test]
-	fn dir_path_scopes_ancestor_store() {
+	fn folder_path_scopes_ancestor_store() {
 		let mut app = store_app();
 		let store = BlobStore::temp();
 		let root = app
 			.world_mut()
-			.spawn((store.clone(), children![DirPath(fwd_path!("assets"))]))
+			.spawn((store.clone(), children![FolderPath(fwd_path!("assets"))]))
 			.id();
 		app.update();
 		let child = child_of(app.world(), root);
 		let scoped = app.world().entity(child).get::<BlobStore>().unwrap();
-		scoped.subdir().xpect_eq(fwd_path!("assets"));
+		scoped.subfolder().xpect_eq(fwd_path!("assets"));
 		// same backing store, just scoped
 		scoped.root_key().xpect_eq(store.root_key());
 	}
@@ -353,14 +355,14 @@ mod test {
 		blob.path().to_string().xpect_eq("notes.md");
 	}
 
-	/// A [`DirPath`] whose ancestor store arrives later still resolves: the
+	/// A [`FolderPath`] whose ancestor store arrives later still resolves: the
 	/// [`on_insert_store`] churn re-resolves descendants.
 	#[beet_core::test]
 	fn resolves_when_store_arrives_later() {
 		let mut app = store_app();
 		let root = app
 			.world_mut()
-			.spawn(children![DirPath(fwd_path!("assets"))])
+			.spawn(children![FolderPath(fwd_path!("assets"))])
 			.id();
 		app.update();
 		let child = child_of(app.world(), root);
@@ -373,7 +375,7 @@ mod test {
 			.entity(child)
 			.get::<BlobStore>()
 			.unwrap()
-			.subdir()
+			.subfolder()
 			.xpect_eq(fwd_path!("assets"));
 	}
 
@@ -419,16 +421,16 @@ mod test {
 			.xpect_eq("notes.md");
 	}
 
-	/// Nested [`DirPath`]s compose: the inner store is the ancestor scoped by both
-	/// subdirs, proving the cascade (the outer's produced store backs the inner).
+	/// Nested [`FolderPath`]s compose: the inner store is the ancestor scoped by both
+	/// subfolders, proving the cascade (the outer's produced store backs the inner).
 	#[beet_core::test]
-	fn nested_dir_paths_compose() {
+	fn nested_folder_paths_compose() {
 		let mut app = store_app();
 		let root = app
 			.world_mut()
 			.spawn((BlobStore::temp(), children![(
-				DirPath(fwd_path!("a")),
-				children![DirPath(fwd_path!("b"))]
+				FolderPath(fwd_path!("a")),
+				children![FolderPath(fwd_path!("b"))]
 			)]))
 			.id();
 		app.update();
@@ -438,17 +440,19 @@ mod test {
 			.entity(inner)
 			.get::<BlobStore>()
 			.unwrap()
-			.subdir()
+			.subfolder()
 			.xpect_eq(fwd_path!("a/b"));
 	}
 
-	/// Removing the backing store drops the scoped store a [`DirPath`] produced.
+	/// Removing the backing store drops the scoped store a [`FolderPath`] produced.
 	#[beet_core::test]
 	fn remove_store_drops_scoped() {
 		let mut app = store_app();
 		let root = app
 			.world_mut()
-			.spawn((BlobStore::temp(), children![DirPath(fwd_path!("assets"))]))
+			.spawn((BlobStore::temp(), children![FolderPath(fwd_path!(
+				"assets"
+			))]))
 			.id();
 		app.update();
 		let child = child_of(app.world(), root);
@@ -464,7 +468,9 @@ mod test {
 		let mut app = store_app();
 		let root = app
 			.world_mut()
-			.spawn((BlobStore::temp(), children![DirPath(fwd_path!("assets"))]))
+			.spawn((BlobStore::temp(), children![FolderPath(fwd_path!(
+				"assets"
+			))]))
 			.id();
 		app.update();
 		app.world_mut().entity_mut(root).despawn();

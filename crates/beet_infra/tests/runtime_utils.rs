@@ -64,7 +64,7 @@ impl TestPackage {
 		<Route path="serve" {{HttpServer}}>
 			<Router>
 				<Status/>
-				<RoutesDir src="routes"/>
+				<RoutesFolder src="routes"/>
 			</Router>
 		</Route>
 	</Router>

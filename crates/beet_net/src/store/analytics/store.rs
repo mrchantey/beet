@@ -520,7 +520,7 @@ mod test {
 
 	impl BlobProvider for FailingStore {
 		fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
-		fn with_subdir(&self, _path: FwdPath) -> Box<dyn BlobProvider> {
+		fn with_subfolder(&self, _path: FwdPath) -> Box<dyn BlobProvider> {
 			Box::new(self.clone())
 		}
 		fn base(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }

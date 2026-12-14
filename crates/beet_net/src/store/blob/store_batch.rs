@@ -1,11 +1,11 @@
 //! [`StoreBatch`]: several objects written in one request, the body of a
-//! directory `PUT` on the store protocol.
+//! folder `PUT` on the store protocol.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
 
-/// Several objects of one directory, keyed by their path relative to it: the
-/// body a directory `PUT` on the store protocol carries (`ServeBlobs` with
+/// Several objects of one folder, keyed by their path relative to it: the
+/// body a folder `PUT` on the store protocol carries (`ServeBlobs` with
 /// `write`, read through [`HttpStore`]), and what
 /// [`BlobProvider::insert_many`] writes.
 ///
@@ -30,10 +30,10 @@ use bytes::Bytes;
 pub struct StoreBatch(Vec<(FwdPath, Bytes)>);
 
 impl StoreBatch {
-	/// The query flag marking a request as a directory's rather than one
-	/// object's, `PUT /package/docs?dir` writing a batch beneath `docs` and
-	/// `DELETE /package/docs?dir` removing everything there.
-	pub const DIR_PARAM: &'static str = "dir";
+	/// The query flag marking a request as a folder's rather than one
+	/// object's, `PUT /package/docs?folder` writing a batch beneath `docs` and
+	/// `DELETE /package/docs?folder` removing everything there.
+	pub const FOLDER_PARAM: &'static str = "folder";
 
 	/// A batch of `entries`.
 	pub fn new(entries: Vec<(FwdPath, Bytes)>) -> Self { Self(entries) }
@@ -83,7 +83,7 @@ impl StoreBatch {
 			)
 			.xok(),
 			other => bevybail!(
-				"a directory body is postcard, json or multipart, not `{other}`"
+				"a folder body is postcard, json or multipart, not `{other}`"
 			),
 		}
 	}
@@ -93,7 +93,7 @@ impl StoreBatch {
 	///
 	/// ## Errors
 	/// Errors on a body that does not parse as its content type, a part with
-	/// no filename, or a path climbing out of the directory.
+	/// no filename, or a path climbing out of the folder.
 	pub fn decode(content_type: &str, body: &[u8]) -> Result<Self> {
 		match MediaType::from_content_type(content_type) {
 			MediaType::MultipartMixed | MediaType::FormData => {
@@ -102,9 +102,7 @@ impl StoreBatch {
 					.into_iter()
 					.map(|part| {
 						let path = part.filename().ok_or_else(|| {
-							bevyhow!(
-								"a part of a directory body has no filename"
-							)
+							bevyhow!("a part of a folder body has no filename")
 						})?;
 						(FwdPath::new(path)?, part.media().bytes().clone())
 							.xok()
@@ -305,7 +303,7 @@ mod test {
 		}
 	}
 
-	/// A path climbing out of the directory is refused as it is read.
+	/// A path climbing out of the folder is refused as it is read.
 	#[beet_core::test]
 	fn refuses_a_path_climbing_out() {
 		StoreBatch::decode(

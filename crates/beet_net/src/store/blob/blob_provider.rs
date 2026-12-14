@@ -36,21 +36,21 @@ impl BlobStat {
 	}
 }
 
-/// One directory's immediate children, by name, see
-/// [`BlobProvider::list_dir`].
+/// One folder's immediate children, by name, see
+/// [`BlobProvider::list_folder`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct BlobDir {
-	/// The subdirectories, sorted, no trailing slash.
-	pub dirs: Vec<SmolStr>,
+pub struct BlobFolder {
+	/// The subfolders, sorted, no trailing slash.
+	pub folders: Vec<SmolStr>,
 	/// The files, sorted.
 	pub files: Vec<SmolStr>,
 }
 
-impl BlobDir {
+impl BlobFolder {
 	/// Sorted and unique on both sides, the shape every provider returns.
 	pub fn dedup(mut self) -> Self {
-		self.dirs.sort();
-		self.dirs.dedup();
+		self.folders.sort();
+		self.folders.dedup();
 		self.files.sort();
 		self.files.dedup();
 		self
@@ -142,10 +142,10 @@ pub trait BlobProvider: StoreBackend {
 	/// Returns a boxed clone of this provider.
 	fn box_clone(&self) -> Box<dyn BlobProvider>;
 
-	/// Returns a new provider scoped to the given subdirectory.
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider>;
+	/// Returns a new provider scoped to the given subfolder.
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider>;
 
-	/// The unscoped store at this store's root: the same backing with no subdir,
+	/// The unscoped store at this store's root: the same backing with no subfolder,
 	/// the one [`root_key`](Self::root_key) names. A watcher keys its events to it
 	/// so they route through [`did_change`](Self::did_change) whichever scope
 	/// registered the watch.
@@ -157,7 +157,7 @@ pub trait BlobProvider: StoreBackend {
 	/// [`BlobStore::rebase_at`].
 	///
 	/// The default is the key-prefix view every provider supports
-	/// ([`with_subdir`](Self::with_subdir)), erroring loudly when `root` walks
+	/// ([`with_subfolder`](Self::with_subfolder)), erroring loudly when `root` walks
 	/// above the store (`..`): a store with no parent universe cannot widen,
 	/// so a path climbing above it names nothing it holds. A provider whose
 	/// backing *does* have a parent universe (an [`FsStore`]'s filesystem)
@@ -181,12 +181,12 @@ pub trait BlobProvider: StoreBackend {
 		})?;
 		let provider = match root.is_empty() {
 			true => self.box_clone(),
-			false => self.with_subdir(root),
+			false => self.with_subfolder(root),
 		};
 		(provider, entry_name).xok()
 	}
 
-	/// [`id`](StoreBackend::id) plus the backing-instance identity, *without* the subdir.
+	/// [`id`](StoreBackend::id) plus the backing-instance identity, *without* the subfolder.
 	/// Two stores with the same `root_key` are the same effective store:
 	/// - fs:           `"fs:{path}"`             (the base store directory)
 	/// - memory:       `"memory:{name}"`         (the backing's name)
@@ -194,12 +194,12 @@ pub trait BlobProvider: StoreBackend {
 	/// - s3:           `"s3:{bucket}"`           (unwatchable)
 	fn root_key(&self) -> SmolStr;
 
-	/// This store's `subdir` within its [`root_key`](Self::root_key), empty for
+	/// This store's `subfolder` within its [`root_key`](Self::root_key), empty for
 	/// the root. Used for per-event routing.
-	fn subdir(&self) -> FwdPath { FwdPath::default() }
+	fn subfolder(&self) -> FwdPath { FwdPath::default() }
 
 	/// The precise directory a native watcher should observe for this store, ie an
-	/// [`FsStore`]'s `effective_root` (base joined with subdir). `None` for a store
+	/// [`FsStore`]'s `effective_root` (base joined with subfolder). `None` for a store
 	/// with no watchable directory (memory, S3). Drives [`WatchDir`](crate::prelude::WatchDir),
 	/// so only the mounted subtree is watched, never the whole store root.
 	fn watch_dir(&self) -> Option<AbsPath> { None }
@@ -214,7 +214,7 @@ pub trait BlobProvider: StoreBackend {
 	/// of it.
 	fn did_change(&self, event: &BlobEvent) -> bool {
 		self.root_key() == event.store.root_key()
-			&& key_covers(&self.subdir(), &event.root_relative_path())
+			&& key_covers(&self.subfolder(), &event.root_relative_path())
 	}
 
 	/// True if `event` is exactly the object at `path` in this store: same
@@ -224,7 +224,7 @@ pub trait BlobProvider: StoreBackend {
 	/// its parts.
 	fn matches_object(&self, event: &BlobEvent, path: &FwdPath) -> bool {
 		self.root_key() == event.store.root_key()
-			&& self.subdir().join(path) == event.root_relative_path()
+			&& self.subfolder().join(path) == event.root_relative_path()
 	}
 
 	/// Check if store is empty (contains no objects).
@@ -268,8 +268,8 @@ pub trait BlobProvider: StoreBackend {
 	}
 
 	/// Insert every one of `entries` at its path, relative to this store:
-	/// a directory written in one step where the backend can (the store
-	/// protocol's directory `PUT`, see [`StoreBatch`]). The default inserts
+	/// a folder written in one step where the backend can (the store
+	/// protocol's folder `PUT`, see [`StoreBatch`]). The default inserts
 	/// each in turn, a few at a time, so a failure may leave some written.
 	fn insert_many(
 		&self,
@@ -289,16 +289,16 @@ pub trait BlobProvider: StoreBackend {
 		})
 	}
 
-	/// Remove every object beneath `path`, a missing directory removing
+	/// Remove every object beneath `path`, a missing folder removing
 	/// nothing, and never the store itself, which
 	/// [`store_remove`](StoreBackend::store_remove) is. The default lists
-	/// the directory and removes each object.
-	fn remove_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+	/// the folder and removes each object.
+	fn remove_folder(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
 		let this = self.box_clone();
 		let path = path.clone();
 		Box::pin(async move {
-			let dir = this.with_subdir(path.clone());
-			for key in dir.list().await? {
+			let folder = this.with_subfolder(path.clone());
+			for key in folder.list().await? {
 				this.remove(&path.join(&key)).await?;
 			}
 			Ok(())
@@ -320,8 +320,8 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>>;
 
-	/// The immediate children of one directory (the root for an empty
-	/// `path`), as names: a missing directory is empty. The default derives
+	/// The immediate children of one folder (the root for an empty
+	/// `path`), as names: a missing folder is empty. The default derives
 	/// it from a whole [`list`](Self::list); the filesystem reads the one
 	/// directory and S3 lists with a delimiter, so a caller narrowing a large
 	/// store (a dated series beside a document at the source directory's root) never walks
@@ -333,25 +333,28 @@ pub trait BlobProvider: StoreBackend {
 	/// # use beet_net::prelude::*;
 	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
-	/// let listing = store.list_dir(&fwd_path!("2026")).await?;
-	/// for month in listing.dirs {
+	/// let listing = store.list_folder(&fwd_path!("2026")).await?;
+	/// for month in listing.folders {
 	/// 	println!("{month}");
 	/// }
 	/// # Ok::<_, BevyError>(())
 	/// # })
 	/// # .unwrap();
 	/// ```
-	fn list_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result<BlobDir>> {
+	fn list_folder(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<BlobFolder>> {
 		let this = self.box_clone();
 		let path = path.clone();
 		Box::pin(async move {
-			let mut listing = BlobDir::default();
+			let mut listing = BlobFolder::default();
 			for child in this.list().await? {
 				let Some(rest) = child.strip_prefix(&path) else {
 					continue;
 				};
 				match rest.as_str().split_once('/') {
-					Some((dir, _)) => listing.dirs.push(dir.into()),
+					Some((folder, _)) => listing.folders.push(folder.into()),
 					None if rest.as_str().is_empty() => {}
 					None => listing.files.push(rest.as_str().into()),
 				}
@@ -628,8 +631,8 @@ impl StoreBackend for Box<dyn BlobProvider> {
 
 impl BlobProvider for Box<dyn BlobProvider> {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { self.as_ref().box_clone() }
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
-		self.as_ref().with_subdir(path)
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+		self.as_ref().with_subfolder(path)
 	}
 	fn base(&self) -> Box<dyn BlobProvider> { self.as_ref().base() }
 	fn rebase(
@@ -640,7 +643,7 @@ impl BlobProvider for Box<dyn BlobProvider> {
 		self.as_ref().rebase(entry_name, root)
 	}
 	fn root_key(&self) -> SmolStr { self.as_ref().root_key() }
-	fn subdir(&self) -> FwdPath { self.as_ref().subdir() }
+	fn subfolder(&self) -> FwdPath { self.as_ref().subfolder() }
 	fn watch_dir(&self) -> Option<AbsPath> { self.as_ref().watch_dir() }
 	fn base_dir(&self) -> Option<AbsPath> { self.as_ref().base_dir() }
 	fn did_change(&self, event: &BlobEvent) -> bool {
@@ -666,14 +669,17 @@ impl BlobProvider for Box<dyn BlobProvider> {
 	) -> SendBoxedFuture<Result> {
 		self.as_ref().insert_many(entries)
 	}
-	fn remove_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
-		self.as_ref().remove_dir(path)
+	fn remove_folder(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		self.as_ref().remove_folder(path)
 	}
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.as_ref().list()
 	}
-	fn list_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result<BlobDir>> {
-		self.as_ref().list_dir(path)
+	fn list_folder(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<BlobFolder>> {
+		self.as_ref().list_folder(path)
 	}
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		self.as_ref().get(path)

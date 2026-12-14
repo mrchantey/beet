@@ -11,7 +11,7 @@ use tokenizers::Tokenizer;
 
 /// A loaded bert encoder + tokenizer bundled as a bevy [`Asset`].
 ///
-/// Read from a store by [`Bert::load`], the directory holding
+/// Read from a store by [`Bert::load`], the folder holding
 /// [`Bert::CONFIG`], [`Bert::WEIGHTS`] and [`Bert::TOKENIZER`], or built by
 /// [`Bert::from_bytes`] from bytes already on hand. A scene loads one into a
 /// reserved handle through [`StoreAsset`] with [`Bert::loader`]; a store is
@@ -32,11 +32,11 @@ pub struct Bert {
 }
 
 impl Bert {
-	/// The HuggingFace model config, in a model's directory.
+	/// The HuggingFace model config, in a model's folder.
 	pub const CONFIG: &str = "config.json";
-	/// The safetensors weights, in a model's directory.
+	/// The safetensors weights, in a model's folder.
 	pub const WEIGHTS: &str = "model.safetensors";
-	/// The tokenizer, in a model's directory.
+	/// The tokenizer, in a model's folder.
 	pub const TOKENIZER: &str = "tokenizer.json";
 
 	/// Read the model at the root of `store` onto the [`default_device`].
@@ -63,25 +63,26 @@ impl Bert {
 		)
 	}
 
-	/// A [`StoreAsset`] load of the model in `dir` of the store, under the
+	/// A [`StoreAsset`] load of the model in `folder` of the store, under the
 	/// default [`BertConfig`]. Local, since [`StoreAsset`] loads in a local task.
 	pub fn loader(
-		dir: impl Into<SmolStr>,
+		folder: impl Into<SmolStr>,
 	) -> impl 'static
 	+ Send
 	+ Sync
 	+ FnOnce(BlobStore) -> LocalBoxedFuture<'static, Result<Self>> {
-		let dir = dir.into();
+		let folder = folder.into();
 		move |store: BlobStore| {
 			Box::pin(async move {
-				let store = store.with_subdir(FwdPath::new(dir.as_str())?);
+				let store =
+					store.with_subfolder(FwdPath::new(folder.as_str())?);
 				Self::load(&store, BertConfig::default()).await
 			})
 		}
 	}
 
 	/// Download the model `source` names from HuggingFace into the root of
-	/// `store`, the one-shot seed a package's model directory starts from;
+	/// `store`, the one-shot seed a package's model folder starts from;
 	/// [`Bert::load`] reads it from there ever after.
 	pub async fn seed(store: &BlobStore, source: &BertSourceConfig) -> Result {
 		for file in [Self::CONFIG, Self::WEIGHTS, Self::TOKENIZER] {

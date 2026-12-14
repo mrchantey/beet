@@ -13,7 +13,7 @@ use crate::prelude::*;
 /// PackageName::parse("todo-list").unwrap();
 /// PackageName::parse("Todo").unwrap_err();
 /// PackageName::parse("todo--list").unwrap_err();
-/// PackageName::from_dir_name("My Site 2").as_str().xpect_eq("my-site-2");
+/// PackageName::from_folder_name("My Site 2").as_str().xpect_eq("my-site-2");
 /// ```
 #[derive(
 	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, StringPrimitive,
@@ -96,12 +96,12 @@ impl PackageName {
 		true
 	}
 
-	/// The name an implicit package takes from its directory: lowercased,
+	/// The name an implicit package takes from its folder: lowercased,
 	/// every run of other characters one dash, its leading digits and both
 	/// ends' dashes trimmed, `package` when nothing is left.
-	pub fn from_dir_name(dir: &str) -> Self {
+	pub fn from_folder_name(folder: &str) -> Self {
 		let mut name = String::new();
-		for char in dir.chars().map(|char| char.to_ascii_lowercase()) {
+		for char in folder.chars().map(|char| char.to_ascii_lowercase()) {
 			match char.is_ascii_lowercase() || char.is_ascii_digit() {
 				true => name.push(char),
 				false if !name.is_empty() && !name.ends_with('-') => {
@@ -578,11 +578,12 @@ mod test {
 		BranchName::parse("fix--it").unwrap_err();
 	}
 
-	/// A directory name becomes a valid package name, its runs of other
+	/// A folder name becomes a valid package name, its runs of other
 	/// characters one dash and its ends trimmed.
 	#[crate::test]
-	fn names_a_directory() {
-		let name = |dir: &str| PackageName::from_dir_name(dir).to_string();
+	fn names_a_folder() {
+		let name =
+			|folder: &str| PackageName::from_folder_name(folder).to_string();
 		name("--My  Site--2--").xpect_eq("my-site-2");
 		name("a__b").xpect_eq("a-b");
 		name("12 -- ").xpect_eq("package");

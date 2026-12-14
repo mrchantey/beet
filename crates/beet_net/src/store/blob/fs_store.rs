@@ -25,8 +25,8 @@ pub struct FsStore {
 	/// The full path to the store directory. Coerces from a workspace-relative
 	/// string attribute in markup, ie `<FsStore path="assets"/>`.
 	path: AbsPath,
-	/// Optional subdirectory from which all paths are resolved.
-	subdir: Option<FwdPath>,
+	/// Optional subfolder from which all paths are resolved.
+	subfolder: Option<FwdPath>,
 	/// Whether a listing reads through symbolic links, materializing a linked
 	/// directory's files as the store's own. On by default, as a path read
 	/// is; off, a link is invisible to [`list`](BlobProvider::list).
@@ -37,7 +37,7 @@ impl Default for FsStore {
 	fn default() -> Self {
 		Self {
 			path: WsPath::default().into(),
-			subdir: None,
+			subfolder: None,
 			follow_symlinks: true,
 		}
 	}
@@ -66,14 +66,14 @@ impl FsStore {
 		self.follow_symlinks = follow_symlinks;
 		self
 	}
-	/// Set the subdirectory from which all paths are resolved.
-	pub fn with_subdir(mut self, subdir: impl Into<FwdPath>) -> Self {
-		self.subdir = Some(subdir.into());
+	/// Set the subfolder from which all paths are resolved.
+	pub fn with_subfolder(mut self, subfolder: impl Into<FwdPath>) -> Self {
+		self.subfolder = Some(subfolder.into());
 		self
 	}
-	/// Resolve the effective root directory, including subdir if set.
+	/// Resolve the effective root directory, including subfolder if set.
 	pub fn effective_root(&self) -> AbsPath {
-		match &self.subdir {
+		match &self.subfolder {
 			Some(sub) => self.path.join(sub),
 			None => self.path.clone(),
 		}
@@ -187,9 +187,9 @@ impl StoreBackend for FsStore {
 impl BlobProvider for FsStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
 		Box::new(FsStore {
-			subdir: Some(match &self.subdir {
+			subfolder: Some(match &self.subfolder {
 				Some(existing) => existing.join(&path),
 				None => path,
 			}),
@@ -199,7 +199,7 @@ impl BlobProvider for FsStore {
 
 	fn base(&self) -> Box<dyn BlobProvider> {
 		Box::new(FsStore {
-			subdir: None,
+			subfolder: None,
 			..self.clone()
 		})
 	}
@@ -227,7 +227,7 @@ impl BlobProvider for FsStore {
 		(
 			(Box::new(FsStore {
 				path: abs_root,
-				subdir: None,
+				subfolder: None,
 				..self.clone()
 			}) as Box<dyn BlobProvider>),
 			entry_name,
@@ -237,7 +237,9 @@ impl BlobProvider for FsStore {
 
 	fn root_key(&self) -> SmolStr { format!("fs:{}", self.path).into() }
 
-	fn subdir(&self) -> FwdPath { self.subdir.clone().unwrap_or_default() }
+	fn subfolder(&self) -> FwdPath {
+		self.subfolder.clone().unwrap_or_default()
+	}
 
 	fn watch_dir(&self) -> Option<AbsPath> { Some(self.effective_root()) }
 
@@ -280,7 +282,7 @@ impl BlobProvider for FsStore {
 
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		let root = self.effective_root();
-		let scoped = self.subdir.is_some();
+		let scoped = self.subfolder.is_some();
 		let read = ReadDir {
 			files: true,
 			recursive: true,
@@ -288,7 +290,7 @@ impl BlobProvider for FsStore {
 			..default()
 		};
 		Box::pin(async move {
-			// a subdir never written to holds no files, as a missing prefix in
+			// a subfolder never written to holds no files, as a missing prefix in
 			// an object store does; only a missing root is an error
 			if scoped && !fs_ext::exists_async(&root).await? {
 				return Vec::new().xok();
@@ -309,18 +311,21 @@ impl BlobProvider for FsStore {
 	}
 
 	/// One `read_dir`, a missing directory empty.
-	fn list_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result<BlobDir>> {
+	fn list_folder(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<BlobFolder>> {
 		let dir = self.resolve_path(path);
 		Box::pin(async move {
 			if !fs_ext::exists_async(&dir).await? {
-				return BlobDir::default().xok();
+				return BlobFolder::default().xok();
 			}
 			let name_of = |path: std::path::PathBuf| {
 				path.file_name()
 					.map(|name| SmolStr::new(name.to_string_lossy()))
 			};
-			BlobDir {
-				dirs: ReadDir::dirs_async(&dir)
+			BlobFolder {
+				folders: ReadDir::dirs_async(&dir)
 					.await?
 					.into_iter()
 					.filter_map(name_of)
@@ -562,13 +567,13 @@ mod test {
 		futures_lite::future::zip(writer, reader).await;
 	}
 
-	/// A subdir never written to lists empty, as a missing prefix in an object
+	/// A subfolder never written to lists empty, as a missing prefix in an object
 	/// store does, so a table that has no rows yet reads as empty.
 	#[beet_core::test]
-	async fn lists_a_missing_subdir_as_empty() {
+	async fn lists_a_missing_subfolder_as_empty() {
 		let dir = TempDir::new_ws().unwrap();
 		BlobStore::new(FsStore::new(dir.path().clone()))
-			.with_subdir(fwd_path!("never/written"))
+			.with_subfolder(fwd_path!("never/written"))
 			.list()
 			.await
 			.unwrap()

@@ -136,7 +136,7 @@ impl RouteMeta {
 	/// declares one. The filename is itself a route declaration, so a numbered
 	/// page is ordered whatever else it declares.
 	///
-	/// So a numbered directory keeps its reading order in the nav and in a
+	/// So a numbered folder keeps its reading order in the nav and in a
 	/// generated page index even once a [`slug`](Self::slug) has taken the number
 	/// out of the url, and `10-` sorts after `2-` where a string compare of the
 	/// url would not.

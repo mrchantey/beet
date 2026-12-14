@@ -1,7 +1,7 @@
 //! The vocabulary a package is compiled in: what an author declares, what the
 //! compiler hoists, and the components beet's records are made of.
 //!
-//! A package is a directory whose entry document declares [`Package`]; a
+//! A package is a folder whose entry document declares [`Package`]; a
 //! *branch* is its files ([`Files`], keyed by path), and compiling one turns
 //! each document into a scene and writes a package record pointing at them.
 //! The records themselves (branch, package, release, scene, home) are here
@@ -33,7 +33,7 @@
 //!   and [`PatchRecord`], one stored edit to a scene, a branch's copied
 //!   onto its package record as [`KeptPatches`]
 //! - [`PackageIgnore`], what an entry's package listing leaves out, and
-//!   [`DerivedDirs`], the directories its derivations write into
+//!   [`DerivedFolders`], the folders its derivations write into
 //!   ([`DerivedOutput`]), which every listing holds however the
 //!   workspace's `.gitignore` leaves them out,
 //!   and the [`MissingDerivedFiles`] a compile found named but not made yet,
@@ -62,7 +62,7 @@ mod collection;
 #[cfg(feature = "serde")]
 mod compile_warnings;
 #[cfg(feature = "serde")]
-mod derived_dirs;
+mod derived_folders;
 #[cfg(feature = "serde")]
 mod field_fold;
 #[cfg(feature = "serde")]
@@ -100,7 +100,7 @@ pub use collection::*;
 #[cfg(feature = "serde")]
 pub use compile_warnings::*;
 #[cfg(feature = "serde")]
-pub use derived_dirs::*;
+pub use derived_folders::*;
 #[cfg(feature = "serde")]
 pub use home::*;
 #[cfg(feature = "serde")]

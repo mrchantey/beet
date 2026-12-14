@@ -26,7 +26,7 @@ pub(crate) fn load_on_insert(
 	let label = declared.get(entity)?.label.clone();
 	let root = build_root.map(|root| **root);
 	// one queued command parks the guard and spawns the load holding it, so
-	// however the task ends the guard resolves (see `RoutesDir`)
+	// however the task ends the guard resolves (see `RoutesFolder`)
 	commands.queue(move |world: &mut World| {
 		let guard = TemplatePending::park_on(
 			world,

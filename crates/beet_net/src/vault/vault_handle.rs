@@ -166,10 +166,10 @@ mod test {
 	#[beet_core::test]
 	fn resolves_a_path_or_uri() {
 		let vault =
-			VaultHandle::from_uri("memory://vaults/dir/x.pem.age").unwrap();
+			VaultHandle::from_uri("memory://vaults/folder/x.pem.age").unwrap();
 		vault.path.as_str().xpect_eq("x.pem.age");
-		vault.store.subdir().as_str().xpect_eq("dir");
+		vault.store.subfolder().as_str().xpect_eq("folder");
 		VaultHandle::from_uri("memory://x.age").unwrap_err();
-		VaultHandle::from_uri("dir/x.txt").unwrap_err();
+		VaultHandle::from_uri("folder/x.txt").unwrap_err();
 	}
 }

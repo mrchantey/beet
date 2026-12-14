@@ -202,7 +202,7 @@
 //! patches the live resource's named fields, producing no markup). Another
 //! *document* is never a tag: it is an [`Instance`], naming it by a [`DocPath`],
 //! relative to the document it is written in when it starts with `./` or `../`
-//! and to the package (the directory the entry is in) otherwise, the extension
+//! and to the package (the folder the entry is in) otherwise, the extension
 //! optional where one file matches and written by convention.
 //!
 //! ```text

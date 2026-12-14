@@ -13,8 +13,8 @@ pub(crate) const STORE_PATH_PARAM: &str = "store_path";
 ///
 /// `prefix` is the mount path, and the *only* thing it scopes: the greedy capture
 /// excludes it, so an unpaired `<ServeBlobs prefix="assets"/>` serves the store
-/// *root* under `/assets`. Serving a subdir is composition: pair with a co-located
-/// [`DirPath`] scoping the inherited store (which is exactly [`AssetsDir`]), or
+/// *root* under `/assets`. Serving a subfolder is composition: pair with a co-located
+/// [`FolderPath`] scoping the inherited store (which is exactly [`AssetsFolder`]), or
 /// co-locate a store of its own. The greedy trailing capture and the
 /// request/response adapter are private details ServeBlobs inserts for itself.
 ///
@@ -40,7 +40,7 @@ pub fn ServeBlobs(
 	/// purge. Unset serves with no cache header (a live dev mount).
 	cache: Option<Duration>,
 	/// Answer the store protocol's writes, `PUT` and `DELETE` on a path or a
-	/// directory, into the served store.
+	/// folder, into the served store.
 	#[prop(default)]
 	write: bool,
 ) -> impl Bundle {
@@ -52,7 +52,7 @@ pub fn ServeBlobs(
 /// reads: a source launch's directory, with the compiled form the launch
 /// wrote beside its sources, or, for a runtime booted from records, the repo
 /// they were read from ([`PackageRepo`]), its records and blobs by cid, so the
-/// tab boots the same release by record. A secrets document in the directory
+/// tab boots the same release by record. A secrets document in the package
 /// is never served.
 ///
 /// ```bsx
@@ -101,11 +101,11 @@ fn serve_blobs(
 /// The handler behind [`ServeBlobs`]: answers the store protocol over the
 /// greedy [`STORE_PATH_PARAM`] capture from the nearest self-or-ancestor
 /// [`BlobStore`], a read by static-host rules (see [`serve_blob`]) and, where
-/// `write` is declared, a `PUT` or `DELETE` of a path or a directory.
+/// `write` is declared, a `PUT` or `DELETE` of a path or a folder.
 ///
 /// Resolves the store by composition rather than constructing one, so any adjacent
-/// store (filesystem, S3, in-memory) backs the route. A co-located [`DirPath`] has
-/// already scoped that store to its subdir, so this just reads the resolved store.
+/// store (filesystem, S3, in-memory) backs the route. A co-located [`FolderPath`] has
+/// already scoped that store to its subfolder, so this just reads the resolved store.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component)]
@@ -118,14 +118,14 @@ pub(crate) async fn ServeBlobsHandler(
 	/// `LIST_PARAM`.
 	#[param]
 	list: bool,
-	/// The request names a directory: a `PUT` writes the batch its body
+	/// The request names a folder: a `PUT` writes the batch its body
 	/// holds beneath it, a `DELETE` removes everything there.
 	#[param]
-	dir: bool,
+	folder: bool,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	// the nearest self-or-ancestor store (a `DirPath` co-located on this route has
-	// already scoped it to the served subdir).
+	// the nearest self-or-ancestor store (a `FolderPath` co-located on this route has
+	// already scoped it to the served subfolder).
 	let store = cx
 		.caller
 		.with_state::<AncestorQuery<&BlobStore>, Result<BlobStore>>(
@@ -166,7 +166,7 @@ pub(crate) async fn ServeBlobsHandler(
 		)
 		.into()),
 		HttpMethod::Put | HttpMethod::Delete => {
-			write_blobs(&store, &path, dir, &hidden, cx.input).await
+			write_blobs(&store, &path, folder, &hidden, cx.input).await
 		}
 		_ => Err(HttpError::new(
 			StatusCode::METHOD_NOT_ALLOWED,
@@ -194,12 +194,12 @@ async fn read_blob(store: &BlobStore, path: &FwdPath) -> Result<Response> {
 	serve_blob(store, path).await
 }
 
-/// A `PUT` or `DELETE` of `path`, or of the directory there when `dir`,
+/// A `PUT` or `DELETE` of `path`, or of the folder there when `folder`,
 /// under the condition its headers name.
 async fn write_blobs(
 	store: &BlobStore,
 	path: &FwdPath,
-	dir: bool,
+	folder: bool,
 	hidden: &(dyn Fn(&str) -> bool + Sync),
 	request: Request,
 ) -> Result<Response> {
@@ -217,7 +217,7 @@ async fn write_blobs(
 	};
 	let condition = request_condition(request.headers())?;
 	let method = *request.method();
-	match (method, dir) {
+	match (method, folder) {
 		(HttpMethod::Put, true) => {
 			let content_type = request
 				.headers()
@@ -263,7 +263,7 @@ async fn write_blobs(
 			}
 		}
 		(_, true) => {
-			store.remove_dir(path).await?;
+			store.remove_folder(path).await?;
 			Response::from_status(StatusCode::NO_CONTENT).xok()
 		}
 		(_, false) => {
@@ -325,7 +325,7 @@ fn conflict_status(err: BevyError) -> Result<Response> {
 }
 
 /// The keys under `path` as a JSON array, relative to it: the mount's root
-/// lists every key, a subdir the keys beneath it, none that is `hidden`.
+/// lists every key, a subfolder the keys beneath it, none that is `hidden`.
 #[cfg(feature = "json")]
 async fn list_blobs(
 	store: &BlobStore,
@@ -334,7 +334,7 @@ async fn list_blobs(
 ) -> Result<Response> {
 	match path.as_str().is_empty() {
 		true => store.list().await?,
-		false => store.with_subdir(path.clone()).list().await?,
+		false => store.with_subfolder(path.clone()).list().await?,
 	}
 	.xmap(|mut keys| {
 		keys.retain(|key| !hidden(path.join(key).as_str()));
@@ -357,19 +357,19 @@ async fn list_blobs(
 	)
 }
 
-/// Mounts a named directory as static-file routes: serves the files under `src`
+/// Mounts a named folder as static-file routes: serves the files under `src`
 /// (resolved against the nearest ancestor [`BlobStore`]) at the url `prefix`.
 ///
-/// Pairs [`ServeBlobs`] (the mount path) with a [`DirPath`] (scoping the inherited
-/// store to `src`), so `<AssetsDir src="examples/wasm/assets" prefix="assets"/>`
+/// Pairs [`ServeBlobs`] (the mount path) with a [`FolderPath`] (scoping the inherited
+/// store to `src`), so `<AssetsFolder src="examples/wasm/assets" prefix="assets"/>`
 /// serves `examples/wasm/assets/…` at `/assets/…`. `prefix` defaults to `src`.
 ///
 /// One store, no env: the deployed package bucket is a replica of the checkout, so
-/// `<AssetsDir src="assets"/>` resolves the same relative path either side of a
+/// `<AssetsFolder src="assets"/>` resolves the same relative path either side of a
 /// deploy.
 #[template]
-pub fn AssetsDir(
-	/// The directory to mount, relative to the nearest ancestor store root.
+pub fn AssetsFolder(
+	/// The folder to mount, relative to the nearest ancestor store root.
 	#[prop]
 	src: FwdPath,
 	/// The url prefix to serve under; defaults to `src`.
@@ -392,7 +392,7 @@ pub fn AssetsDir(
 			write: false,
 		}
 		.into_snippet_bundle(),
-		DirPath(src),
+		FolderPath(src),
 	)
 }
 
@@ -418,7 +418,7 @@ mod test {
 
 	/// A serve route mounted at `mount`, serving the captured path from a
 	/// self-or-ancestor [`BlobStore`] (the [`ServeBlobs`] template expansion; the
-	/// `DirPath`-scoped subdir case is covered by `beetmania` end to end).
+	/// `FolderPath`-scoped subfolder case is covered by `beetmania` end to end).
 	fn serve_route(mount: &str) -> impl Bundle {
 		ServeBlobs {
 			prefix: mount.into(),
@@ -518,13 +518,13 @@ mod test {
 			.xpect_contains("secrets");
 	}
 
-	/// The real `site/` layout: a store rooted at the entry's dir plus
-	/// `<AssetsDir src="assets"/>` serves a blog image out of `site/assets`, the
+	/// The real `site/` layout: a store rooted at the entry's directory plus
+	/// `<AssetsFolder src="assets"/>` serves a blog image out of `site/assets`, the
 	/// one resolution dev and the deployed package bucket share. Skipped on a
 	/// checkout without hydrated site assets (a fresh clone before
 	/// `just site-shared pull`).
 	#[beet_core::test]
-	async fn site_assets_dir_serves_blog_image() {
+	async fn site_assets_folder_serves_blog_image() {
 		let Ok(site) = AbsPath::new_workspace_rel("site") else {
 			return;
 		};
@@ -535,7 +535,7 @@ mod test {
 		}
 		router_world()
 			.spawn((Router::with_defaults(), FsStore::new(site), children![
-				AssetsDir {
+				AssetsFolder {
 					src: fwd_path!("assets"),
 					prefix: default(),
 					cache: default(),
@@ -620,7 +620,7 @@ mod test {
 	}
 
 	/// The mount read back through an [`HttpStore`] over a real listener: a
-	/// key reads, a listing lists (the root and a subdir), and a missing key is
+	/// key reads, a listing lists (the root and a subfolder), and a missing key is
 	/// absent rather than an error, the miss a store fork reads through to
 	/// its upstream on.
 	#[cfg(all(
@@ -675,7 +675,7 @@ mod test {
 			fwd_path!("docs/b/c.md"),
 			fwd_path!("main.bsx"),
 		]);
-		http.with_subdir(fwd_path!("docs"))
+		http.with_subfolder(fwd_path!("docs"))
 			.list()
 			.await
 			.unwrap()
@@ -696,7 +696,7 @@ mod test {
 	}
 
 	/// A mount declared `write` is the whole store protocol through an
-	/// [`HttpStore`]: a put, a remove, a directory written in one request and
+	/// [`HttpStore`]: a put, a remove, a folder written in one request and
 	/// removed in another, and a conditional write on the version a read
 	/// answered, a stale one refused as the conflict a caller retries on.
 	#[cfg(all(
@@ -716,7 +716,7 @@ mod test {
 			.unwrap()
 			.to_vec()
 			.xpect_eq(b"{}".to_vec());
-		// a directory in one request, and out again in another
+		// a folder in one request, and out again in another
 		http.insert_many(vec![
 			(fwd_path!("docs/a.md"), "# a".into()),
 			(fwd_path!("docs/b/c.md"), "# c".into()),
@@ -724,12 +724,12 @@ mod test {
 		.await
 		.unwrap();
 		store
-			.with_subdir(fwd_path!("docs"))
+			.with_subfolder(fwd_path!("docs"))
 			.list()
 			.await
 			.unwrap()
 			.xpect_eq(vec![fwd_path!("a.md"), fwd_path!("b/c.md")]);
-		http.remove_dir(&fwd_path!("docs")).await.unwrap();
+		http.remove_folder(&fwd_path!("docs")).await.unwrap();
 		store
 			.list()
 			.await

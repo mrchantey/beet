@@ -8,16 +8,16 @@ use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::DeferredWorld;
 
-/// A package's files: the store rooted at the directory holding its entry,
+/// A package's files: the store rooted at the folder holding its entry,
 /// which every [`DocPath`] at or under this entity resolves in
 /// ([`PackageFilesQuery::resolve`]). The runtime's own package is the
-/// [`PackageStore`] scoped to its entry's directory; a package loaded beside
+/// [`PackageStore`] scoped to its entry's folder; a package loaded beside
 /// it carries its own.
 ///
 /// A field's type says which store its path is of: a [`DocPath`] names a file
 /// of the package, whatever scoped store it is written under, and any other
 /// path one in the nearest [`BlobStore`], ie what a toolset reads and writes
-/// beneath a [`DirPath`]. Nothing hands out the package's files as a store, so no
+/// beneath a [`FolderPath`]. Nothing hands out the package's files as a store, so no
 /// reader picks between them.
 ///
 /// Landed on an entry's root by its load; a tree built apart from it (a page
@@ -37,7 +37,7 @@ use bevy::ecs::world::DeferredWorld;
 #[derive(Debug, Clone, Component)]
 #[component(on_insert = PackageFiles::claim_root)]
 pub struct PackageFiles {
-	/// The store rooted at the package's entry directory.
+	/// The store rooted at the package's entry folder.
 	store: BlobStore,
 	/// The entity the package was loaded onto, `None` until first inserted.
 	root: Option<Entity>,
@@ -52,8 +52,8 @@ pub struct PackageFiles {
 impl PackageFiles {
 	/// The package whose entry is at `entry` in `package_store`.
 	pub fn of_entry(package_store: &BlobStore, entry: &FwdPath) -> Self {
-		match entry.parent().filter(|dir| !dir.is_empty()) {
-			Some(dir) => Self::new(package_store.with_subdir(dir)),
+		match entry.parent().filter(|folder| !folder.is_empty()) {
+			Some(folder) => Self::new(package_store.with_subfolder(folder)),
 			None => Self::new(package_store.clone()),
 		}
 	}
@@ -106,12 +106,12 @@ impl PackageFiles {
 
 	/// Where the package's files live, for an error naming the package.
 	pub fn describe(&self) -> String {
-		match self.store.subdir().is_empty() {
+		match self.store.subfolder().is_empty() {
 			true => self.store.describe(),
 			false => format!(
 				"{} at `{}`",
 				self.store.describe(),
-				self.store.subdir()
+				self.store.subfolder()
 			),
 		}
 	}
@@ -158,12 +158,12 @@ impl PackageFiles {
 	/// The path of `blob` in the package, its path in its own store when that
 	/// store is elsewhere: the inverse of [`resolve`](Self::resolve).
 	pub fn path_of(&self, blob: &Blob) -> FwdPath {
-		let subdir = self.store.subdir();
-		let full = blob.store().subdir().join(blob.path());
+		let subfolder = self.store.subfolder();
+		let full = blob.store().subfolder().join(blob.path());
 		(blob.store().root_key() == self.store.root_key())
-			.then(|| match subdir.is_empty() {
+			.then(|| match subfolder.is_empty() {
 				true => Some(full.clone()),
-				false => full.strip_prefix(&subdir),
+				false => full.strip_prefix(&subfolder),
 			})
 			.flatten()
 			.unwrap_or_else(|| blob.path().clone())
@@ -173,7 +173,7 @@ impl PackageFiles {
 /// The package an entity's references resolve against: the nearest
 /// [`PackageFiles`] at or above it, else, for a tree no entry loaded, the
 /// outermost [`BlobStore`], since one nearer is scoped within it (a
-/// [`DirPath`]).
+/// [`FolderPath`]).
 #[derive(SystemParam)]
 pub struct PackageFilesQuery<'w, 's> {
 	packages: AncestorQuery<'w, 's, &'static PackageFiles>,
@@ -229,12 +229,15 @@ mod test {
 			.spawn((PackageFiles::of_entry(&store, &entry), store.clone()))
 			.id();
 		let scoped = world
-			.spawn((ChildOf(root), store.with_subdir(fwd_path!("elsewhere"))))
+			.spawn((
+				ChildOf(root),
+				store.with_subfolder(fwd_path!("elsewhere")),
+			))
 			.id();
 		let document = DocPath::parse("widgets/Card.bsx").unwrap();
 		world.with_state::<PackageFilesQuery, _>(|packages| {
 			let blob = packages.resolve(scoped, &document).unwrap();
-			blob.store().subdir().xpect_eq(fwd_path!("app"));
+			blob.store().subfolder().xpect_eq(fwd_path!("app"));
 			packages
 				.get(scoped)
 				.unwrap()

@@ -35,7 +35,7 @@ pub use store_replica::*;
 mod http_store;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use http_store::*;
-// several objects of a directory in one body, the store protocol's directory
+// several objects of a folder in one body, the store protocol's folder
 // `PUT`
 #[cfg(all(feature = "std", feature = "json"))]
 mod store_batch;

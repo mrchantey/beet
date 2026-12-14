@@ -153,7 +153,7 @@ async fn start_tui(
 		})
 		.await?;
 	SessionTheme::open(&entity.world().entity(host), seed).await?;
-	// `<RoutesDir>` discovery runs as an async task a few ticks behind boot, so the
+	// `<RoutesFolder>` discovery runs as an async task a few ticks behind boot, so the
 	// opening route is not in the tree the instant the navigator loads it. Settle it
 	// first so the home page resolves on the first load rather than flashing a
 	// "no route matched /" error; the loading placeholder shows in the meantime.

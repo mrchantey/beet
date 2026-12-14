@@ -457,25 +457,25 @@ impl StoreUri {
 		}
 	}
 
-	/// This store rooted at `subdir` below its current root, the uri form of
-	/// `BlobStore::with_subdir`: every kind nests `subdir` under its path
+	/// This store rooted at `subfolder` below its current root, the uri form of
+	/// `BlobStore::with_subfolder`: every kind nests `subfolder` under its path
 	/// prefix, which as a [`FwdPath`] cannot climb above it. A whole-store kind
 	/// (`dynamo:`, `sqlite:`, a package) has no prefix to nest under and is
 	/// returned as is.
-	pub fn with_subdir(&self, subdir: impl Into<FwdPath>) -> Self {
-		let subdir = subdir.into();
+	pub fn with_subfolder(&self, subfolder: impl Into<FwdPath>) -> Self {
+		let subfolder = subfolder.into();
 		let nest = |path_prefix: &Option<FwdPath>| -> Option<FwdPath> {
 			match path_prefix {
-				Some(path_prefix) => path_prefix.join(&subdir),
-				None => subdir.clone(),
+				Some(path_prefix) => path_prefix.join(&subfolder),
+				None => subfolder.clone(),
 			}
 			.xmap(non_empty)
 		};
 		match self {
 			Self::Fs { path_prefix } => Self::Fs {
 				path_prefix: match path_prefix {
-					Some(path_prefix) => path_prefix.join(&subdir),
-					None => subdir.clone().into_smol_path(),
+					Some(path_prefix) => path_prefix.join(&subfolder),
+					None => subfolder.clone().into_smol_path(),
 				}
 				.xmap(non_empty),
 			},
@@ -987,14 +987,14 @@ mod test {
 			.xpect_contains("missing a database path");
 	}
 
-	/// A subdir nests below whatever root the uri already has, uniformly
+	/// A subfolder nests below whatever root the uri already has, uniformly
 	/// across every kind.
 	#[crate::test]
-	fn with_subdir_nests_below_the_root() {
-		let nested = |uri: &str, subdir: &str| {
+	fn with_subfolder_nests_below_the_root() {
+		let nested = |uri: &str, subfolder: &str| {
 			StoreUri::parse(uri)
 				.unwrap()
-				.with_subdir(FwdPath::new(subdir).unwrap())
+				.with_subfolder(FwdPath::new(subfolder).unwrap())
 				.to_string()
 		};
 		nested("memory://m", "v1").xpect_eq("memory://m/v1");

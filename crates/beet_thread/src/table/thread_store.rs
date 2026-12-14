@@ -8,15 +8,15 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
-/// The stored threads of one directory, the truth every window of them is
+/// The stored threads of one folder, the truth every window of them is
 /// open onto, in the table store declared at or above the mount.
 ///
 /// A thread is a partition of that store, named by its [`ThreadId`], its own
 /// isolated database holding the `thread`, `actor`, `post` and
 /// `response_meta` tables ([`Thread`], [`Actor`], [`Post`],
 /// [`ResponseMeta`]), each row keyed by its bare id. The root partition holds
-/// the `thread_index`, one row a thread keyed `{dir}//{thread}`, so a
-/// directory's own threads are contiguous apart from a nested directory's and
+/// the `thread_index`, one row a thread keyed `{folder}//{thread}`, so a
+/// folder's own threads are contiguous apart from a nested folder's and
 /// its newest is one reverse scan of one row. No query or atomic batch spans
 /// two threads.
 ///
@@ -50,8 +50,8 @@ pub struct ThreadStore {
 	/// Where the bytes of a post's file are written, `None` to hold them in
 	/// memory.
 	blobs: Option<BlobStore>,
-	/// The mount's filled directory, the prefix of every index key.
-	dir: FwdPath,
+	/// The mount's filled folder, the prefix of every index key.
+	folder: FwdPath,
 	/// How many posts a window without an agent opens on, and how many
 	/// more each read of older posts takes.
 	load: usize,
@@ -84,13 +84,13 @@ pub enum Reach {
 }
 
 impl ThreadStore {
-	/// The threads kept under `dir` in `root`.
+	/// The threads kept under `folder` in `root`.
 	///
 	/// ## Errors
 	///
 	/// Errors when `root` lacks atomic batches or indexes, naming it and the
 	/// fix.
-	pub fn new(root: TableStore, dir: FwdPath) -> Result<Self> {
+	pub fn new(root: TableStore, folder: FwdPath) -> Result<Self> {
 		for capability in [Capability::AtomicApply, Capability::Indexes] {
 			if !root.supports(capability) {
 				bevybail!(
@@ -102,7 +102,7 @@ impl ThreadStore {
 		Self {
 			root,
 			blobs: None,
-			dir,
+			folder,
 			load: MountThreadStore::DEFAULT_LOAD,
 			in_flight: default(),
 		}
@@ -126,8 +126,8 @@ impl ThreadStore {
 		self
 	}
 
-	/// The directory this store's threads are listed under.
-	pub fn dir(&self) -> &FwdPath { &self.dir }
+	/// The folder this store's threads are listed under.
+	pub fn folder(&self) -> &FwdPath { &self.folder }
 
 	/// The blob store the bytes of posts' files are written to, if any.
 	pub fn blobs(&self) -> Option<&BlobStore> { self.blobs.as_ref() }
@@ -147,8 +147,8 @@ impl ThreadStore {
 	/// onto it.
 	pub fn describe(&self) -> String { self.root.describe() }
 
-	/// Every thread listed in this directory, by id, never one of a nested
-	/// directory.
+	/// Every thread listed in this folder, by id, never one of a nested
+	/// folder.
 	pub async fn threads(&self) -> Result<Vec<Thread>> {
 		let mut threads = Vec::new();
 		for id in self.listed(Scan::default()).await? {
@@ -159,7 +159,7 @@ impl ThreadStore {
 		threads.xok()
 	}
 
-	/// The newest thread listed in this directory, the one an entry
+	/// The newest thread listed in this folder, the one an entry
 	/// continues: one reverse scan of one index row.
 	pub async fn newest(&self) -> Result<Option<Thread>> {
 		match self
@@ -172,7 +172,7 @@ impl ThreadStore {
 		}
 	}
 
-	/// The thread `id`, if this directory lists it.
+	/// The thread `id`, if this folder lists it.
 	pub async fn thread(&self, id: ThreadId) -> Result<Option<Thread>> {
 		match self.index().exists(self.index_key(id)).await? {
 			true => self.read_thread(id).await,
@@ -731,22 +731,22 @@ impl ThreadStore {
 		self.root.partition(thread.to_string())
 	}
 
-	/// The directory index, in the root partition.
+	/// The folder index, in the root partition.
 	fn index(&self) -> Table<ThreadIndex> { self.root.table() }
 
-	/// The key listing `thread` in this directory, `{dir}//{thread}`: a
-	/// directory never holds an empty segment, so no param spells the `//`.
+	/// The key listing `thread` in this folder, `{folder}//{thread}`: a
+	/// folder never holds an empty segment, so no param spells the `//`.
 	fn index_key(&self, thread: ThreadId) -> TableKey {
-		format!("{}//{thread}", self.dir).into()
+		format!("{}//{thread}", self.folder).into()
 	}
 
-	/// The ids this directory lists within `scan`'s paging, its bounds the
-	/// directory's own rows.
+	/// The ids this folder lists within `scan`'s paging, its bounds the
+	/// folder's own rows.
 	async fn listed(&self, scan: Scan) -> Result<Vec<ThreadId>> {
-		// `0` is the byte after `/`, so the range holds `{dir}//..` alone
+		// `0` is the byte after `/`, so the range holds `{folder}//..` alone
 		let scan = scan
-			.from(format!("{}//", self.dir))
-			.before(format!("{}/0", self.dir));
+			.from(format!("{}//", self.folder))
+			.before(format!("{}/0", self.folder));
 		let limited = scan.limit.is_some();
 		let rows = match limited {
 			true => self.index().scan(scan).await?.rows,
@@ -888,7 +888,7 @@ impl ThreadStore {
 	}
 }
 
-/// A row of the directory index: the thread `{dir}//{thread}` lists.
+/// A row of the folder index: the thread `{folder}//{thread}` lists.
 #[derive(Clone, Serialize, Deserialize, TypePath)]
 struct ThreadIndex {
 	#[serde(skip, default = "ThreadIndex::unkeyed")]
@@ -1184,7 +1184,7 @@ pub(crate) mod thread_store_test {
 		store.write(flush).await.unwrap();
 	}
 
-	/// Exercises a [`ThreadStore`] over `table`: directories, ordering,
+	/// Exercises a [`ThreadStore`] over `table`: folders, ordering,
 	/// actors and metadata per thread, branches, two writers on one thread,
 	/// a retried flush and an orphan.
 	pub async fn run(table: TableStore) {
@@ -1209,16 +1209,16 @@ pub(crate) mod thread_store_test {
 		store.actors(thread.id()).await.unwrap().len().xpect_eq(1);
 		store.posts(ThreadId::now()).await.unwrap().xpect_empty();
 
-		// a directory lists its own threads, never a nested or a sibling
-		// directory's, though they share its name as a prefix
-		for dir in ["threads/a/nested", "threads/ab"] {
-			let other = Thread::new(dir);
+		// a folder lists its own threads, never a nested or a sibling
+		// folder's, though they share its name as a prefix
+		for folder in ["threads/a/nested", "threads/ab"] {
+			let other = Thread::new(folder);
 			create(
-				&ThreadStore::new(table.clone(), FwdPath::new(dir).unwrap())
+				&ThreadStore::new(table.clone(), FwdPath::new(folder).unwrap())
 					.unwrap(),
 				&other,
 				&actor,
-				vec![post(&actor_id, other.id(), dir)],
+				vec![post(&actor_id, other.id(), folder)],
 			)
 			.await;
 		}
@@ -1233,7 +1233,7 @@ pub(crate) mod thread_store_test {
 		store.thread(thread.id()).await.unwrap().xpect_some();
 		store.thread(ThreadId::now()).await.unwrap().xpect_none();
 
-		// the newest thread is the index's last row, a nested directory's
+		// the newest thread is the index's last row, a nested folder's
 		// newer thread beside it never counting
 		let newer = Thread::new("Newer");
 		create(&store, &newer, &actor, vec![post(
@@ -1300,7 +1300,7 @@ pub(crate) mod thread_store_test {
 			records.meta(posts[2].id()).xpect_none();
 		}
 
-		// two stores on one directory, as two runtimes, each write rows of
+		// two stores on one folder, as two runtimes, each write rows of
 		// their own and never erase the other's
 		let other =
 			ThreadStore::new(table.clone(), fwd_path!("threads/a")).unwrap();

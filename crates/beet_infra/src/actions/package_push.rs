@@ -69,7 +69,7 @@ pub async fn PackagePush(
 	let entry = FwdPath::new(entry.as_deref().unwrap_or_default())?;
 	let entry = PackageCompiler::entry_in(&parsers, &source, &entry).await?;
 	let pds = PackageLoader::writable_pds(&source)?;
-	let pds_store = source.with_subdir(PackageLoader::PDS_DIR);
+	let pds_store = source.with_subfolder(PackageLoader::PDS_FOLDER);
 	let compiled = PackageCompiler::new(parsers, pds.clone())
 		.with_directory(PdsDirectory::network_or_offline())
 		.with_registration(registration)

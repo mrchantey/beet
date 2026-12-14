@@ -58,10 +58,10 @@ impl PackageLoader {
 	/// it, its own repo in each space laid out under `self` all the same.
 	pub const LOCAL_DID: &'static str = "did:web:localhost";
 	/// Where a source directory keeps its compiled form.
-	pub const PDS_DIR: FwdPath = fwd_path!(".beet/pds");
+	pub const PDS_FOLDER: FwdPath = fwd_path!(".beet/pds");
 
 	/// The PDS of the source directory `source`: an [`EmulatorPds`] under its
-	/// [`PDS_DIR`](Self::PDS_DIR), the public repo at the top and each
+	/// [`PDS_FOLDER`](Self::PDS_FOLDER), the public repo at the top and each
 	/// package's space beneath. A runtime with no compiler reads a compiled
 	/// form its publisher wrote there.
 	pub fn local_pds(source: &BlobStore) -> Pds {
@@ -86,7 +86,7 @@ impl PackageLoader {
 	fn local_emulator(source: &BlobStore) -> EmulatorPds {
 		EmulatorPds::new(
 			Did::parse(Self::LOCAL_DID).expect("a valid did"),
-			source.with_subdir(Self::PDS_DIR),
+			source.with_subfolder(Self::PDS_FOLDER),
 		)
 	}
 

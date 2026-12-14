@@ -9,7 +9,7 @@ use beet::prelude::*;
 /// Build the on-disk `examples/beetmania` site into a router root on `world`,
 /// returning it. The launch the `beet` binary runs: the package compiled into
 /// its `.beet/pds/`, its record linked and the entry activated onto a root
-/// carrying the store and the linked package (which `<RoutesDir>` spawns its
+/// carrying the store and the linked package (which `<RoutesFolder>` spawns its
 /// rows from), then settled so every route and document is there
 /// before the first request.
 ///

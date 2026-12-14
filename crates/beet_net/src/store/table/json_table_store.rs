@@ -51,7 +51,7 @@ use bytes::Bytes;
 )]
 #[reflect(Component, Default)]
 pub struct JsonTableStore {
-	/// The directory of the blob store the files are in, its root by default.
+	/// The folder of the blob store the files are in, its root by default.
 	#[set_with(unwrap_option, into)]
 	path: Option<FwdPath>,
 }
@@ -79,7 +79,7 @@ impl JsonTableStore {
 	/// The tables this declares in `blobs`.
 	pub fn tables(&self, blobs: &BlobStore) -> Result<TableStore> {
 		match &self.path {
-			Some(path) => blobs.with_subdir(path.clone()),
+			Some(path) => blobs.with_subfolder(path.clone()),
 			None => blobs.clone(),
 		}
 		.xmap(Self::over)
@@ -1017,13 +1017,13 @@ mod test {
 		let mut world = world();
 		let database =
 			world.spawn(SqliteStore::memory("nested-lookup")).flush();
-		let directory = world
+		let blob_store = world
 			.spawn((
 				FsStore::new(WsPath::from(fwd_path!("target"))),
 				ChildOf(database),
 			))
 			.flush();
-		let leaf = world.spawn(ChildOf(directory)).flush();
+		let leaf = world.spawn(ChildOf(blob_store)).flush();
 		let found = world
 			.run_async_then(move |world| async move {
 				TableStore::nearest(&world.entity(leaf), "a test").await

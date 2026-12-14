@@ -99,7 +99,7 @@ pub async fn SpawnAction(cx: ActionContext<RequestParts>) -> Response {
 /// | `PUT /scene/<name>` | loads the document, its format by extension, replacing any scene |
 /// | `GET /scene/<name>` | the document as it was pushed; `404` for any other name |
 /// | `GET /scene?list` | the loaded document's name, or none |
-/// | `DELETE /scene/<name>`, `/scene?dir` | despawns the scene and resets the hardware |
+/// | `DELETE /scene/<name>`, `/scene?folder` | despawns the scene and resets the hardware |
 ///
 /// The loaded roots are parented under the url space serving the mount, ie
 /// its enclosing [`Router`], so that router serves them as routes. Its
@@ -115,7 +115,7 @@ pub async fn SceneStore(
 	list: bool,
 	/// The request names the whole mount, which a `DELETE` clears.
 	#[param]
-	dir: bool,
+	folder: bool,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let path = match cx.input.captures().get(SceneStore::PATH_PARAM) {
@@ -142,7 +142,7 @@ pub async fn SceneStore(
 			)
 			.into()),
 		},
-		HttpMethod::Put if dir || path.as_str().is_empty() => {
+		HttpMethod::Put if folder || path.as_str().is_empty() => {
 			Err(HttpError::new(
 				StatusCode::BAD_REQUEST,
 				"a scene is one document: `PUT /scene/<name>`",
@@ -159,7 +159,7 @@ pub async fn SceneStore(
 			load_scene(&cx.caller, path, media).await
 		}
 		HttpMethod::Delete => match pushed {
-			Some(pushed) if dir || pushed.path == path => {
+			Some(pushed) if folder || pushed.path == path => {
 				cx.caller
 					.with_world(|world, caller| {
 						BeetSceneRoot::despawn_all(world);
@@ -169,7 +169,9 @@ pub async fn SceneStore(
 					.await?;
 				Response::from_status(StatusCode::NO_CONTENT).xok()
 			}
-			None if dir => Response::from_status(StatusCode::NO_CONTENT).xok(),
+			None if folder => {
+				Response::from_status(StatusCode::NO_CONTENT).xok()
+			}
 			_ => Err(HttpError::new(
 				StatusCode::NOT_FOUND,
 				format!("no scene `{path}` is loaded"),
@@ -404,7 +406,7 @@ mod test {
 			.await
 			.status()
 			.xpect_eq(StatusCode::NOT_FOUND);
-		exchange(Request::delete("scene").with_flag("dir"))
+		exchange(Request::delete("scene").with_flag("folder"))
 			.await
 			.status()
 			.xpect_eq(StatusCode::NO_CONTENT);

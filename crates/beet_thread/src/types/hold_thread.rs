@@ -134,7 +134,7 @@ pub struct HeldThread {
 	until: HoldUntil,
 	/// What the behavior ran to, `None` while it runs, its error as text.
 	outcome: Option<Result<Outcome, String>>,
-	/// The join lock of the thread's directory ([`ThreadJoins`]).
+	/// The join lock of the thread's folder ([`ThreadJoins`]).
 	#[get(skip)]
 	lock: Arc<async_lock::Mutex<()>>,
 	/// The build, taken by the teardown.
@@ -164,7 +164,7 @@ pub struct Attendees(Vec<Entity>);
 
 impl HeldThread {
 	/// Start the held thread `hold` declares on `route` for `resolved`, under
-	/// its directory's join `lock`: build its template beneath the route and
+	/// its folder's join `lock`: build its template beneath the route and
 	/// join its one thread, the canonical window, onto the resolved thread,
 	/// creating it with its seed when there is none. Its behavior begins once
 	/// a window attends it ([`Self::begin`]). Answers the canonical window.
@@ -435,7 +435,7 @@ impl HeldThread {
 		}
 	}
 
-	/// Wait out `linger`, then under the directory's join lock tear the held
+	/// Wait out `linger`, then under the folder's join lock tear the held
 	/// thread at `root` down if it is still unattended.
 	async fn stop(
 		world: AsyncWorld,
@@ -461,7 +461,7 @@ impl HeldThread {
 		}
 	}
 
-	/// Tear the held thread at `root` down, under its directory's join lock:
+	/// Tear the held thread at `root` down, under its folder's join lock:
 	/// drop the behavior's call, cancelling its tool calls in flight; wait
 	/// for each dropped turn's guard to close it as interrupted; flush the
 	/// canonical window; despawn the build.
@@ -1367,7 +1367,7 @@ mod test {
 		held(app.world_mut()).len().xpect_eq(0);
 	}
 
-	/// People alone: two windows joining one directory at once with no hold
+	/// People alone: two windows joining one folder at once with no hold
 	/// create one thread and see each other's posts.
 	#[beet_core::test]
 	async fn people_alone_join_one_thread() {

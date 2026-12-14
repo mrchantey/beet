@@ -16,7 +16,7 @@
 //!
 //! The database is *content*: it ships with the document as a static asset, so
 //! `<GeoIpDb/>` resolves it out of the nearest ancestor [`BlobStore`] (the
-//! checkout in dev, the package bucket when deployed), exactly the way `<AssetsDir/>`
+//! checkout in dev, the package bucket when deployed), exactly the way `<AssetsFolder/>`
 //! resolves the files it serves. The file itself is gitignored and hydrated by
 //! `just site-shared pull`. Use a redistributable database (db-ip Lite or
 //! IP2Location LITE, both CC-licensed) rather than MaxMind GeoLite2, whose

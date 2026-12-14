@@ -149,7 +149,7 @@ impl RuntimeBuild {
 	) -> Result<String> {
 		let mut built = Vec::new();
 		for runtime in &runtimes.0 {
-			let dir = package.join(runtime.dir().as_str());
+			let dir = package.join(runtime.folder().as_str());
 			let features = runtime.features.join(",");
 			match runtime.platform {
 				Platform::Browser => {
@@ -162,7 +162,7 @@ impl RuntimeBuild {
 						.with_out(dir.join(Platform::WASM).as_str().to_string())
 						.build()
 						.await?;
-					built.push(format!("{}: {report}", runtime.dir()));
+					built.push(format!("{}: {report}", runtime.folder()));
 				}
 				platform if platform.is_native() => {
 					let cargo = self.native(platform, &runtime.features);
@@ -170,7 +170,7 @@ impl RuntimeBuild {
 					fs_ext::create_dir_all(&dir)?;
 					let main = dir.join(platform.files()[0]);
 					fs_ext::copy(cargo.exe_path(), &main)?;
-					built.push(format!("{}: {main}", runtime.dir()));
+					built.push(format!("{}: {main}", runtime.folder()));
 				}
 				platform => bevybail!(
 					"the runtime `{}` runs on `{platform}` ({}), which nothing \

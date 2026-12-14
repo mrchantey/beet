@@ -45,7 +45,7 @@ LLM, `secure` the TLS serving; the page + assets ride the default native router.
 	<Router>
 		<RuntimeConfig title="Perceive-act head" description="The robot's browser head"/>
 		<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
-		<RoutesDir src="head/routes"/>
+		<RoutesFolder src="head/routes"/>
 		<!-- the runtime the pages boot at /runtime, and the workspace assets tree at
 		     /assets (the scene face images the head renders,
 		     /assets/extra/perceive-act/explorer/images/joy.png). The examples tree at

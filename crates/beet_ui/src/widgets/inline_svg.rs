@@ -30,9 +30,9 @@ use bevy::ecs::world::DeferredWorld;
 /// surfaces.
 ///
 /// The svg is often derived, a drawing in variable fills a
-/// `ScriptDerivation` writes, and a reference into the directory a
+/// `ScriptDerivation` writes, and a reference into the folder a
 /// derivation writes into compiles before `<Derive/>` first writes it
-/// ([`DerivedDir`]). No `src`, a missing file, or one holding no `<svg>`,
+/// ([`DerivedFolder`]). No `src`, a missing file, or one holding no `<svg>`,
 /// fails the build.
 #[template]
 pub fn InlineSvg(

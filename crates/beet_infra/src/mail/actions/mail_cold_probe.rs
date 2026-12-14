@@ -120,7 +120,7 @@ impl MailColdProbe {
 
 /// The `<Secrets>` declaration targeting the stack's cold bucket
 /// (`{StoreRef($entity:cold_backups)}`), which the dated exports are written
-/// beside: its path names the series dir and format.
+/// beside: its path names the series folder and format.
 #[derive(SystemParam)]
 struct ColdExportQuery<'w, 's> {
 	declared: Query<'w, 's, (&'static Secrets, &'static StoreRef)>,
@@ -287,7 +287,7 @@ pub async fn MailColdProbe(
 		.path
 		.as_str()
 		.rsplit_once('/')
-		.map(|(dir, _)| format!("{dir}/"))
+		.map(|(folder, _)| format!("{folder}/"))
 		.unwrap_or_default();
 	let exports = cold.list(&series).await?;
 	let Some(export) = exports
@@ -388,7 +388,7 @@ mod tests {
 	}
 
 	/// A cold blob's live key is the cold key without the mirror prefix,
-	/// since the copy mirrors the whole blob bucket under one directory.
+	/// since the copy mirrors the whole blob bucket under one folder.
 	#[beet_core::test]
 	fn cold_blobs_map_back_to_live_keys() {
 		MailColdProbe::live_blob_key("blobs/ab/cdef")

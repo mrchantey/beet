@@ -23,7 +23,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 MAIN=$(dirname "$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)")
 ENTRY="$MAIN/.agents/skills/agent-chat/room/main.bsx"
 STORE="$MAIN/.agents/chat"
-# the directory of the store the room's threads are listed under
+# the folder of the store the room's threads are listed under
 ROOM=index
 # the longest post the room takes, anything longer is a file and its path
 MAX_CHARS=1500

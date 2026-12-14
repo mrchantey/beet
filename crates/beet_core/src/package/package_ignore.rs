@@ -3,7 +3,7 @@ use crate::prelude::*;
 
 /// `org.beet.core#packageIgnore`, authored in an entry document: what its
 /// package's file listing leaves out beyond what a listing never holds (a
-/// hidden path, a cargo build, a directory holding a manifest of its own,
+/// hidden path, a cargo build, a folder holding a manifest of its own,
 /// another entry or a `Cargo.toml`). An entry declaring none reads the
 /// defaults, the workspace's `.gitignore` and nothing more.
 ///

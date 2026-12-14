@@ -37,7 +37,7 @@
 //! consumer reaches it either by ancestry (`AncestorQuery<&BlobStore>`, which
 //! honors any intervening scope) or directly through [`PackageStore::get`]. Every
 //! other store is a plain one: declared for a purpose and named by a
-//! [`StoreRef`], or scoped out of an ancestor by a [`DirPath`].
+//! [`StoreRef`], or scoped out of an ancestor by a [`FolderPath`].
 //!
 //! The rows a package writes as it runs live apart from it, in the table
 //! store its declaration designates `PackageTableStore`, and its users'
@@ -198,12 +198,12 @@ impl Plugin for StorePlugin {
 			.register_type::<InMemoryBlobStore>()
 			// store-path components: resolve a scoped store / blob from the nearest
 			// ancestor store, kept correct as stores churn above them.
-			.register_type::<DirPath>()
+			.register_type::<FolderPath>()
 			.register_type::<BlobPath>()
 			// the package store marker: one canonical store per world, the one an
 			// entry loads through, enforced by its own insert hook.
 			.register_type::<PackageStore>()
-			.add_observer(on_insert_dir_path)
+			.add_observer(on_insert_folder_path)
 			.add_observer(on_insert_blob_path)
 			.add_observer(on_insert_child_of)
 			.add_observer(on_insert_store)

@@ -58,7 +58,7 @@ impl CheckRuntime {
 
 	/// Fail unless it is built into its package, naming the recipe.
 	pub fn require(&self) {
-		let path = Runtime::dir_of(
+		let path = Runtime::folder_of(
 			&RuntimeName::parse(self.name).unwrap(),
 			Platform::Browser,
 		)
@@ -116,7 +116,7 @@ impl CheckRuntime {
 				.files()
 				.0
 				.get(
-					&Runtime::dir_of(&name, Platform::Browser)
+					&Runtime::folder_of(&name, Platform::Browser)
 						.join(&FwdPath::from_canonical(file)),
 				)
 				.map(|blob| blob.cid.clone())
@@ -198,7 +198,7 @@ pub(crate) async fn serve_wasm_page(
 						})
 					),
 					ServeRuntimes { cache: default() }.into_snippet_bundle(),
-					AssetsDir {
+					AssetsFolder {
 						src: fwd_path!("examples"),
 						prefix: default(),
 						cache: default(),

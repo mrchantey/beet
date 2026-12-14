@@ -133,7 +133,7 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 		)
 		.await??;
 	let home = entity.get(|route: &OpeningRoute| route.0.clone()).await?;
-	// `<RoutesDir>` discovery runs a few ticks behind boot; settle it so the
+	// `<RoutesFolder>` discovery runs a few ticks behind boot; settle it so the
 	// opening route resolves on the first load. The served page is already
 	// painted, so nothing shows a placeholder meanwhile.
 	TemplatePending::settle(entity.world()).await;

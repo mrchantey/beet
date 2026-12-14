@@ -205,8 +205,8 @@ mod stalled_store_test {
 
 	impl BlobProvider for StalledStore {
 		fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
-		/// Every path stalls, so a subdir view is the same store.
-		fn with_subdir(&self, _path: FwdPath) -> Box<dyn BlobProvider> {
+		/// Every path stalls, so a subfolder view is the same store.
+		fn with_subfolder(&self, _path: FwdPath) -> Box<dyn BlobProvider> {
 			Box::new(self.clone())
 		}
 		fn base(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }

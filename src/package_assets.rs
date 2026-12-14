@@ -14,11 +14,11 @@ use std::sync::Arc;
 use std::sync::RwLock;
 
 /// The default asset source of a native render binary: the `assets/`
-/// directory of the runtime's package store ([`PackageStore`]), so a scene's
+/// folder of the runtime's package store ([`PackageStore`]), so a scene's
 /// `misc/fox.glb` is a file of the package it runs, a source directory or a
 /// release alike, never a path in whichever checkout the process started
 /// from. The browser reads the same path under its origin's `/assets`, the
-/// mount a site serves that directory at, so one path names one file on
+/// mount a site serves that folder at, so one path names one file on
 /// every target.
 ///
 /// Added before the [`AssetPlugin`](bevy::asset::AssetPlugin) builds, it
@@ -28,8 +28,8 @@ use std::sync::RwLock;
 pub struct PackageAssets(Arc<RwLock<Option<BlobStore>>>);
 
 impl PackageAssets {
-	/// The directory of the package store assets are read from.
-	pub const DIR: FwdPath = fwd_path!("assets");
+	/// The folder of the package store assets are read from.
+	pub const FOLDER: FwdPath = fwd_path!("assets");
 }
 
 impl Plugin for PackageAssets {
@@ -44,7 +44,7 @@ impl Plugin for PackageAssets {
 			move |ev: On<Insert<PackageStore>>, stores: Query<&BlobStore>| {
 				if let Ok(store) = stores.get(ev.entity) {
 					*slot.0.write().unwrap_or_else(|err| err.into_inner()) =
-						Some(store.with_subdir(Self::DIR));
+						Some(store.with_subfolder(Self::FOLDER));
 				}
 			},
 		);
@@ -97,13 +97,13 @@ impl AssetReader for PackageAssets {
 	) -> Result<Box<PathStream>, AssetReaderError> {
 		let (store, key) = self.locate(path)?;
 		let listed = store
-			.list_dir(&key)
+			.list_folder(&key)
 			.await
 			.map_err(|_| AssetReaderError::NotFound(path.to_path_buf()))?;
 		let paths = listed
 			.files
 			.iter()
-			.chain(listed.dirs.iter())
+			.chain(listed.folders.iter())
 			.map(|name| path.join(name.as_str()))
 			.collect::<Vec<PathBuf>>();
 		Ok(Box::new(bevy::tasks::futures_lite::stream::iter(paths)))
@@ -115,9 +115,11 @@ impl AssetReader for PackageAssets {
 	) -> Result<bool, AssetReaderError> {
 		let (store, key) = self.locate(path)?;
 		store
-			.list_dir(&key)
+			.list_folder(&key)
 			.await
-			.map(|listed| !listed.files.is_empty() || !listed.dirs.is_empty())
+			.map(|listed| {
+				!listed.files.is_empty() || !listed.folders.is_empty()
+			})
 			.map_err(|_| AssetReaderError::NotFound(path.to_path_buf()))
 	}
 }

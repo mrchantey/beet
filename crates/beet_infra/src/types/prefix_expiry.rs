@@ -30,7 +30,7 @@ use beet_core::prelude::*;
 pub struct PrefixExpiry {
 	/// The literal key prefix the rule filters on, ie `sqlite/`. The trailing
 	/// slash is load-bearing: `sqlite` also matches `sqlite-old/`, so a prefix
-	/// naming a directory should say so.
+	/// naming a folder should say so.
 	prefix: SmolStr,
 	/// Days an object under [`prefix`](Self::prefix) is kept. Must be positive,
 	/// since a rule expiring in zero days says nothing and every provider

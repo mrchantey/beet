@@ -67,9 +67,9 @@ impl BlobStore {
 	}
 
 	/// The store and file name a path or uri ending in a file names: the
-	/// store is the file's directory (or the uri without its last segment),
+	/// store is the file's folder (or the uri without its last segment),
 	/// the file its last segment. `~/a/b.toml` is `fs:~/a` + `b.toml`,
-	/// `s3://bucket/dir/b.toml?region=x` is `s3://bucket/dir?region=x` +
+	/// `s3://bucket/folder/b.toml?region=x` is `s3://bucket/folder?region=x` +
 	/// `b.toml`, and a bare `b.toml` is the cwd.
 	#[cfg(feature = "std")]
 	pub fn from_file_uri(path: &str) -> Result<(BlobStore, SmolStr)> {
@@ -79,12 +79,12 @@ impl BlobStore {
 			.map(|(base, query)| (base, format!("?{query}")))
 			.unwrap_or((path, String::new()));
 		let is_uri = base.contains("://") || base.starts_with("fs:");
-		let (dir, file) = match base.rsplit_once('/') {
+		let (folder, file) = match base.rsplit_once('/') {
 			// `fs:` alone is the cwd
-			Some((dir, file))
-				if !dir.ends_with(':') && !dir.ends_with(":/") =>
+			Some((folder, file))
+				if !folder.ends_with(':') && !folder.ends_with(":/") =>
 			{
-				(dir.to_string(), file)
+				(folder.to_string(), file)
 			}
 			Some(_) => bevybail!(
 				"`{path}` names no file: a file uri is a store followed by the \
@@ -99,19 +99,19 @@ impl BlobStore {
 			bevybail!("`{path}` names no file");
 		}
 		let uri = match is_uri {
-			true => StoreUri::parse(&format!("{dir}{query}"))?,
-			false => StoreUri::parse(&format!("fs:{dir}"))?,
+			true => StoreUri::parse(&format!("{folder}{query}"))?,
+			false => StoreUri::parse(&format!("fs:{folder}"))?,
 		};
 		(Self::from_uri(&uri)?, SmolStr::new(file)).xok()
 	}
 
-	/// Returns a new store scoped to the given subdirectory.
-	pub fn with_subdir(&self, path: FwdPath) -> BlobStore {
-		BlobStore::from_arc(Arc::from(self.provider.with_subdir(path)))
+	/// Returns a new store scoped to the given subfolder.
+	pub fn with_subfolder(&self, path: FwdPath) -> BlobStore {
+		BlobStore::from_arc(Arc::from(self.provider.with_subfolder(path)))
 	}
 
 	/// The unscoped store at this store's root (see
-	/// [`BlobProvider::base`]): the same backing, no subdir.
+	/// [`BlobProvider::base`]): the same backing, no subfolder.
 	pub fn base(&self) -> BlobStore {
 		BlobStore::from_arc(Arc::from(self.provider.base()))
 	}
@@ -149,11 +149,12 @@ impl BlobStore {
 			.xok()
 	}
 
-	/// Whether `other` resolves the same scope: same backing store and subdir. The
-	/// [`DirPath`] change-detection uses it to skip a no-op re-scope, so a cascade of
+	/// Whether `other` resolves the same scope: same backing store and subfolder. The
+	/// [`FolderPath`] change-detection uses it to skip a no-op re-scope, so a cascade of
 	/// ancestor [`BlobStore`] inserts settles instead of re-firing forever.
 	pub fn same_scope(&self, other: &BlobStore) -> bool {
-		self.root_key() == other.root_key() && self.subdir() == other.subdir()
+		self.root_key() == other.root_key()
+			&& self.subfolder() == other.subfolder()
 	}
 
 	/// Get an object, its [`MediaType`] inferred from its path extension, or
@@ -311,8 +312,8 @@ impl StoreBackend for BlobStore {
 
 impl BlobProvider for BlobStore {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
-		self.provider.with_subdir(path)
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+		self.provider.with_subfolder(path)
 	}
 	fn base(&self) -> Box<dyn BlobProvider> { self.provider.base() }
 	fn rebase(
@@ -323,7 +324,7 @@ impl BlobProvider for BlobStore {
 		self.provider.rebase(entry_name, root)
 	}
 	fn root_key(&self) -> SmolStr { self.provider.root_key() }
-	fn subdir(&self) -> FwdPath { self.provider.subdir() }
+	fn subfolder(&self) -> FwdPath { self.provider.subfolder() }
 	fn watch_dir(&self) -> Option<AbsPath> { self.provider.watch_dir() }
 	fn base_dir(&self) -> Option<AbsPath> { self.provider.base_dir() }
 	fn did_change(&self, event: &BlobEvent) -> bool {
@@ -341,14 +342,17 @@ impl BlobProvider for BlobStore {
 	) -> SendBoxedFuture<Result> {
 		self.provider.insert_many(entries)
 	}
-	fn remove_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
-		self.provider.remove_dir(path)
+	fn remove_folder(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		self.provider.remove_folder(path)
 	}
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.provider.list()
 	}
-	fn list_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result<BlobDir>> {
-		self.provider.list_dir(path)
+	fn list_folder(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<BlobFolder>> {
+		self.provider.list_folder(path)
 	}
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		self.provider.get(path)
@@ -508,9 +512,9 @@ mod test {
 	#[beet_core::test]
 	fn splits_a_file_uri() {
 		let (store, file) =
-			BlobStore::from_file_uri("memory://files/dir/x.toml").unwrap();
+			BlobStore::from_file_uri("memory://files/folder/x.toml").unwrap();
 		file.as_str().xpect_eq("x.toml");
-		store.subdir().as_str().xpect_eq("dir");
+		store.subfolder().as_str().xpect_eq("folder");
 		let (store, file) =
 			BlobStore::from_file_uri("/tmp/beet/personal.toml").unwrap();
 		file.as_str().xpect_eq("personal.toml");
@@ -521,7 +525,7 @@ mod test {
 			.id()
 			.xpect_eq("fs");
 		BlobStore::from_file_uri("memory://").unwrap_err();
-		BlobStore::from_file_uri("dir/").unwrap_err();
+		BlobStore::from_file_uri("folder/").unwrap_err();
 	}
 }
 
@@ -649,37 +653,40 @@ pub mod store_test {
 			.unwrap()
 			.xpect_eq(vec![(path.clone(), stat)]);
 
-		// one directory's children by name, a missing directory empty
-		let leaf = fwd_path!("dir/nested/leaf.txt");
-		let file = fwd_path!("dir/file.txt");
+		// one folder's children by name, a missing folder empty
+		let leaf = fwd_path!("folder/nested/leaf.txt");
+		let file = fwd_path!("folder/file.txt");
 		store.insert(&leaf, body.clone()).await.unwrap();
 		store.insert(&file, body.clone()).await.unwrap();
 		store
-			.list_dir(&FwdPath::default())
+			.list_folder(&FwdPath::default())
 			.await
 			.unwrap()
-			.xpect_eq(BlobDir {
-				dirs: vec!["dir".into()],
+			.xpect_eq(BlobFolder {
+				folders: vec!["folder".into()],
 				files: vec!["test_path".into()],
 			});
 		store
-			.list_dir(&fwd_path!("dir"))
+			.list_folder(&fwd_path!("folder"))
 			.await
 			.unwrap()
-			.xpect_eq(BlobDir {
-				dirs: vec!["nested".into()],
+			.xpect_eq(BlobFolder {
+				folders: vec!["nested".into()],
 				files: vec!["file.txt".into()],
 			});
 		store
-			.list_dir(&fwd_path!("missing"))
+			.list_folder(&fwd_path!("missing"))
 			.await
 			.unwrap()
-			.xpect_eq(BlobDir::default());
-		// a subdir lists its own keys, never a sibling sharing its name's start
-		let sibling = fwd_path!("dir.txt");
+			.xpect_eq(BlobFolder::default());
+		// a subfolder lists its own keys, never a sibling sharing its name's start
+		let sibling = fwd_path!("folder.txt");
 		store.insert(&sibling, body.clone()).await.unwrap();
-		let mut listed =
-			store.with_subdir(fwd_path!("dir")).list().await.unwrap();
+		let mut listed = store
+			.with_subfolder(fwd_path!("folder"))
+			.list()
+			.await
+			.unwrap();
 		listed.sort();
 		listed.xpect_eq(vec![
 			fwd_path!("file.txt"),

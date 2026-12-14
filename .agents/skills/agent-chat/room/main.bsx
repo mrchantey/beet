@@ -1,7 +1,7 @@
 <!--
 The agent chat room: one thread with no behavior, posted to by one-shot requests.
 `chat.sh` above this directory is how it is called, and SKILL.md beside it the etiquette.
-The room is a directory of its own since an entry's directory is its package, every
+The room is a folder of its own since an entry's folder is its package, every
 document of it compiled, and a skill's frontmatter is no document's:
 
     chat.sh post "@os [route-rename] .."     # posts as the caller's worktree

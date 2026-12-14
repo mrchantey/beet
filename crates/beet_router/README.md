@@ -25,7 +25,7 @@ fn setup(mut commands: Commands) {
 }
 ```
 
-Beyond dispatch it provides rendering route content into [`beet_ui`] scene trees, a package's pages served by `<RoutesDir>`, static site export, and an `embedded` route core for `no_std` targets.
+Beyond dispatch it provides rendering route content into [`beet_ui`] scene trees, a package's pages served by `<RoutesFolder>`, static site export, and an `embedded` route core for `no_std` targets.
 
 The scene editor serves on a route of its own, `<Route path="edit" {SceneEditorPage}><SceneEditor/></Route>`, its target the url's `document` and `entity` params, so opening it is navigating there and a reload, Back or a shared link reopens it.
 
@@ -135,9 +135,9 @@ Layouts **nest**: every ancestor declaring one wraps the route exactly once, fur
 
 ```bsx
 <Router {Layout(Document("templates/Layout.bsx"))}>
-	<RoutesDir src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
+	<RoutesFolder src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
 	<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
-		<RoutesDir src="routes/blog"/>
+		<RoutesFolder src="routes/blog"/>
 	</Route>
 </Router>
 ```
@@ -160,11 +160,11 @@ slug = "full-stack-bevy"
 
 A component is document metadata when it reflects `Frontmatter` (`#[reflect(Frontmatter)]`) and hoists onto its scene record as scene meta, as `DocMeta` and `RouteMeta` do. The compiler copies every document's metadata onto its entry in the package record's `Scenes` (`SceneRef::meta`), routed or not, so anything listing a package's documents, a router's pages or a file explorer, reads each title, date and order with the package record and fetches no scene. Unsectioned keys declare the registry's metadata type (`DocMeta`, `DocParsers::metadata_type`); a `[Section]` header names its component by short type path, and one this binary does not register is left off.
 
-### A directory of pages
+### A folder of pages
 
-`<RoutesDir src="routes"/>` serves one page per document under a directory of the package, one lister of the package record's metadata among any number. As it lands it takes the documents of the package linked above it under `src` passing its `filter` (the package's entry never a page), applies the url rules and spawns one `ScenePage` route per page, its metadata inserted, so the route tree, the sidebar, `<RouteIndex/>`, the sitemap and the feeds know every page without fetching one, and a page's body is fetched with its load set on its first request. The url rules: the extension dropped, a trailing `index` collapsed to its directory, a `slug` renaming the last segment (an index declaring one gets no route and is raised by name, its siblings serving), and a leading `<number>-` setting the `RouteMeta` order while staying in the url.
+`<RoutesFolder src="routes"/>` serves one page per document under a folder of the package, one lister of the package record's metadata among any number. As it lands it takes the documents of the package linked above it under `src` passing its `filter` (the package's entry never a page), applies the url rules and spawns one `ScenePage` route per page, its metadata inserted, so the route tree, the sidebar, `<RouteIndex/>`, the sitemap and the feeds know every page without fetching one, and a page's body is fetched with its load set on its first request. The url rules: the extension dropped, a trailing `index` collapsed to its folder, a `slug` renaming the last segment (an index declaring one gets no route and is raised by name, its siblings serving), and a leading `<number>-` setting the `RouteMeta` order while staying in the url.
 
-A content reload compiles the package again and links it, which spawns every dir's routes again: the new routes spawn hidden, the old ones retire, and a request in flight keeps its route until it answers.
+A content reload compiles the package again and links it, which spawns every folder's routes again: the new routes spawn hidden, the old ones retire, and a request in flight keeps its route until it answers.
 
 `DocMeta` and `RouteMeta` are the metadata beet ships. `DocMeta` is the document's own: `<ArticleHeader/>` renders its `title`/`authors`/`created`/`video_url` as the article chrome. `RouteMeta` is the route's: the router reads `slug` for the url, `order`/`sidebar_label`/`expanded` for the nav, and `visibility` for the nav, the listings and dispatch.
 

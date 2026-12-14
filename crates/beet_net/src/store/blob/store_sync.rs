@@ -87,23 +87,21 @@ impl SyncEnd {
 	}
 
 	/// This end a folder further in.
-	pub fn with_dir(mut self, dir: Option<FwdPath>) -> Self {
-		if let Some(dir) = dir {
-			self.label = format!("{}/{dir}", self.label).into();
+	pub fn with_folder(mut self, folder: Option<FwdPath>) -> Self {
+		if let Some(folder) = folder {
+			self.label = format!("{}/{folder}", self.label).into();
 			self.store = match self.store {
-				SyncStore::Fs(store) => SyncStore::Fs(
-					store
-						.clone()
-						.with_subdir(BlobProvider::subdir(&store).join(&dir)),
-				),
+				SyncStore::Fs(store) => {
+					SyncStore::Fs(store.clone().with_subfolder(
+						BlobProvider::subfolder(&store).join(&folder),
+					))
+				}
 				#[cfg(feature = "aws")]
-				SyncStore::S3(store) => SyncStore::S3(
-					store
-						.clone()
-						.with_subdir(BlobProvider::subdir(&store).join(&dir)),
-				),
+				SyncStore::S3(store) => SyncStore::S3(store.clone().with_subfolder(
+					BlobProvider::subfolder(&store).join(&folder),
+				)),
 				SyncStore::Erased(store) => {
-					SyncStore::Erased(store.with_subdir(dir))
+					SyncStore::Erased(store.with_subfolder(folder))
 				}
 			};
 		}
@@ -348,15 +346,19 @@ mod test {
 	/// A folder below either end is the sync's own root.
 	#[beet_core::test]
 	async fn syncs_below_either_end() {
-		let src = memory("sync-dir-src", &[("a/x.txt", "x"), ("b.txt", "b")])
-			.await
-			.with_dir(Some(fwd_path!("a")));
-		let dest = memory("sync-dir-dest", &[("keep.txt", "k")]).await;
-		StoreMirror::new(src, dest.clone().with_dir(Some(fwd_path!("in/to"))))
-			.with_delete(true)
-			.run()
-			.await
-			.unwrap();
+		let src =
+			memory("sync-folder-src", &[("a/x.txt", "x"), ("b.txt", "b")])
+				.await
+				.with_folder(Some(fwd_path!("a")));
+		let dest = memory("sync-folder-dest", &[("keep.txt", "k")]).await;
+		StoreMirror::new(
+			src,
+			dest.clone().with_folder(Some(fwd_path!("in/to"))),
+		)
+		.with_delete(true)
+		.run()
+		.await
+		.unwrap();
 		listed(&dest)
 			.await
 			.xpect_eq(vec!["in/to/x.txt", "keep.txt"]);
@@ -420,7 +422,7 @@ mod test {
 	fn names_its_end() {
 		SyncEnd::from_uri(&StoreUri::parse("s3://b/p?region=r").unwrap())
 			.unwrap()
-			.with_dir(Some(fwd_path!("in")))
+			.with_folder(Some(fwd_path!("in")))
 			.to_string()
 			.xpect_eq("s3://b/p?region=r/in");
 	}

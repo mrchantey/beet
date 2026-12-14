@@ -24,11 +24,11 @@ the publish verbs below are commands of this entry, never routes of the site.
 The router's middleware attaches as component spreads (request logging, the
 cache policy, `--help`, terminal link navigation, the layout), every route it
 serves is one it names (`<Status/>` at `/status`, `<ClientIoRoute/>` for
-`--watch`), `<RoutesDir/>` serves the pages in `routes/`, listed when the
+`--watch`), `<RoutesFolder/>` serves the pages in `routes/`, listed when the
 package compiles, and the blog is a subtree wearing `templates/ArticleLayout.bsx` inside
 the site `Layout`.
 
-`<ServePackage/>` publishes this directory read-only at `/package`, the
+`<ServePackage/>` publishes this folder read-only at `/package`, the
 store the browser process reads this entry through (deployed, the public repo
 its function read the release from, which the tab boots by record), and `<ServeRuntimes>` serves
 the runtime its `<Package>` declares at `/runtime`: `runtime/beet-ui/browser/` holds
@@ -42,12 +42,12 @@ holds its loader until its user reaches for the header's scheme toggle (see
 
 ## The assets
 
-`assets/logo/logo.svg`, the beet, is the one asset this directory owns.
+`assets/logo/logo.svg`, the beet, is the one asset this folder owns.
 `<IconSet/>` derives every icon size from it (the harvest post's cover is its
 largest), `<SocialCards/>` draws a link preview per page in a font borrowed from
 the workspace's `assets/`, and `beet check` warns of a derived file that is
 missing, which the next derive writes. The `assets` verb borrows and derives
-them into this directory for a local serve; the deploy does the same into the
+them into this folder for a local serve; the deploy does the same into the
 copy it publishes, so nothing it writes is committed.
 
     just beetmania assets   # borrow the font, derive the icons and cards
@@ -209,17 +209,17 @@ judge or delete.
 			     metadata, naming the public key `atproto/client-key` wrote
 			     to `atproto/client-keys.json`, and the consent's landing page -->
 			<Fragment bx:cfg="feature:atproto"><AtprotoClientRoutes/></Fragment>
-			<RoutesDir src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
+			<RoutesFolder src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
 			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
-				<RoutesDir src="routes/blog"/>
+				<RoutesFolder src="routes/blog"/>
 			</Route>
 			<ServePackage/>
-			<AssetsDir src="assets" cache="1h"/>
+			<AssetsFolder src="assets" cache="1h"/>
 			<ServeRuntimes cache="1h"/>
 		</Router>
 	</Route>
 	<!-- the font the assets borrow from the workspace and the files they derive, into this
-	     directory for a local serve -->
+	     folder for a local serve -->
 	<Route path="assets" bx:cfg="feature:infra" {ExchangeSequence}>
 		<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={{include:["fonts/FiraSans-Bold.ttf"]}}/>
 		<Derive/>

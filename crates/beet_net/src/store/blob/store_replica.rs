@@ -12,7 +12,7 @@ use bytes::Bytes;
 ///
 /// The composition behind `--replica`: a browser replicates the site's http
 /// package store into IndexedDB, a terminal pulling a remote site into an
-/// `fs` dir, and a headless process on a remote package store composes the
+/// `fs` directory, and a headless process on a remote package store composes the
 /// same pair and never writes. It is a store composition with no surface
 /// dependency, so the first edit to a published file lands in the local
 /// store and every later boot reads it from there while everything unedited
@@ -137,7 +137,7 @@ impl StoreReplica {
 	/// ## Errors
 	/// Errors when the journal cannot be read.
 	pub async fn edits(&self) -> Result<Vec<FwdPath>> {
-		let scope = self.local.subdir();
+		let scope = self.local.subfolder();
 		self.journal()
 			.await?
 			.edits
@@ -229,7 +229,7 @@ impl StoreReplica {
 			pushed.push(key.clone());
 		}
 		self.announce(false).await;
-		let scope = self.local.subdir();
+		let scope = self.local.subfolder();
 		pushed
 			.into_iter()
 			.filter_map(|key| key.strip_prefix(&scope))
@@ -264,7 +264,9 @@ impl StoreReplica {
 	}
 
 	/// The key `path` is journaled under, relative to the local base.
-	fn key(&self, path: &FwdPath) -> FwdPath { self.local.subdir().join(path) }
+	fn key(&self, path: &FwdPath) -> FwdPath {
+		self.local.subfolder().join(path)
+	}
 
 	/// The edit journaled at `path`, if any.
 	async fn edit(&self, path: &FwdPath) -> Result<Option<ReplicaEdit>> {
@@ -525,8 +527,8 @@ impl BlobProvider for StoreReplica {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
 	/// Both halves scope together, so keys keep corresponding.
-	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
-		Box::new(self.scoped(|store| store.with_subdir(path.clone())))
+	fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+		Box::new(self.scoped(|store| store.with_subfolder(path.clone())))
 	}
 
 	/// The pair of bases: what a watcher keys this store's events to.
@@ -582,7 +584,7 @@ impl BlobProvider for StoreReplica {
 		.into()
 	}
 
-	fn subdir(&self) -> FwdPath { self.local.subdir() }
+	fn subfolder(&self) -> FwdPath { self.local.subfolder() }
 
 	/// The upstream's watch dir, else the local's: edits to either are edits
 	/// to what this store reads.
@@ -597,7 +599,7 @@ impl BlobProvider for StoreReplica {
 	/// A change keyed to this replica, or to either half, is a change to it.
 	fn did_change(&self, event: &BlobEvent) -> bool {
 		(self.root_key() == event.store.root_key()
-			&& key_covers(&self.subdir(), &event.root_relative_path()))
+			&& key_covers(&self.subfolder(), &event.root_relative_path()))
 			|| self.local.did_change(event)
 			|| self.upstream.did_change(event)
 	}
@@ -605,7 +607,7 @@ impl BlobProvider for StoreReplica {
 	/// The object at `path`, keyed to this replica or to either half.
 	fn matches_object(&self, event: &BlobEvent, path: &FwdPath) -> bool {
 		(self.root_key() == event.store.root_key()
-			&& self.subdir().join(path) == event.root_relative_path())
+			&& self.subfolder().join(path) == event.root_relative_path())
 			|| self.local.matches_object(event, path)
 			|| self.upstream.matches_object(event, path)
 	}
@@ -625,7 +627,7 @@ impl BlobProvider for StoreReplica {
 		let replica = self.clone();
 		Box::pin(async move {
 			let journal = replica.journal().await?;
-			let scope = replica.local.subdir();
+			let scope = replica.local.subfolder();
 			let removed = journal
 				.edits
 				.iter()
@@ -1033,14 +1035,14 @@ mod test {
 
 	impl BlobProvider for ReadOnlyUpstream {
 		fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
-		fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
-			Box::new(Self(self.0.with_subdir(path)))
+		fn with_subfolder(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+			Box::new(Self(self.0.with_subfolder(path)))
 		}
 		fn base(&self) -> Box<dyn BlobProvider> {
 			Box::new(Self(self.0.base()))
 		}
 		fn root_key(&self) -> SmolStr { self.0.root_key() }
-		fn subdir(&self) -> FwdPath { self.0.subdir() }
+		fn subfolder(&self) -> FwdPath { self.0.subfolder() }
 		fn insert(
 			&self,
 			_path: &FwdPath,
@@ -1114,7 +1116,7 @@ mod test {
 		read(&store, "upstream.txt").await.xpect_err();
 	}
 
-	/// A listing is the union, each key once, and a subdir scopes both
+	/// A listing is the union, each key once, and a subfolder scopes both
 	/// halves and the journal's keys alike.
 	#[beet_core::test]
 	async fn lists_the_union() {
@@ -1124,7 +1126,7 @@ mod test {
 			fwd_path!("shared.txt"),
 			fwd_path!("upstream.txt"),
 		]);
-		let scoped = store.with_subdir(fwd_path!("docs"));
+		let scoped = store.with_subfolder(fwd_path!("docs"));
 		scoped
 			.insert(&fwd_path!("a.md"), Bytes::from_static(b"a"))
 			.await
@@ -1156,7 +1158,7 @@ mod test {
 		let (local, upstream) = (BlobStore::temp(), BlobStore::temp());
 		let replica =
 			BlobStore::new(StoreReplica::new(local.clone(), upstream.clone()));
-		let scoped = replica.with_subdir(fwd_path!("docs"));
+		let scoped = replica.with_subfolder(fwd_path!("docs"));
 		let blob = scoped.blob(fwd_path!("a.md"));
 		let event = |store: &BlobStore, path: &str| {
 			BlobEvent::new(
@@ -1210,7 +1212,7 @@ mod test {
 
 	impl BlobProvider for FailingUpstream {
 		fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
-		fn with_subdir(&self, _path: FwdPath) -> Box<dyn BlobProvider> {
+		fn with_subfolder(&self, _path: FwdPath) -> Box<dyn BlobProvider> {
 			self.box_clone()
 		}
 		fn base(&self) -> Box<dyn BlobProvider> { self.box_clone() }

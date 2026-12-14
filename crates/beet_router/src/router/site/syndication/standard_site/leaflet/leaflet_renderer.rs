@@ -1221,13 +1221,13 @@ mod test {
 				.unwrap();
 		}
 		store
-			.insert(&fwd_path!("main.bsx"), "<RoutesDir/>")
+			.insert(&fwd_path!("main.bsx"), "<RoutesFolder/>")
 			.await
 			.unwrap();
 		let linked = test_package::link(&mut world, &store).await;
 		let router = world
 			.spawn((store, linked, Router::default(), children![
-				RoutesDir::default()
+				RoutesFolder::default()
 			]))
 			.flush();
 		let content = world

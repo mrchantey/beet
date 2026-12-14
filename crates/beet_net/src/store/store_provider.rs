@@ -98,7 +98,7 @@ impl BlobStoreProvider {
 			StoreUri::Memory { name, path_prefix } => {
 				InMemoryBlobStore::named(name.clone())
 					.xmap(|store| match path_prefix {
-						Some(prefix) => store.with_subdir(prefix.clone()),
+						Some(prefix) => store.with_subfolder(prefix.clone()),
 						None => store,
 					})
 					.xmap(Self::Memory)
@@ -118,7 +118,7 @@ impl BlobStoreProvider {
 			StoreUri::LocalStorage { name, path_prefix } => {
 				LocalStorageStore::new(name.clone())
 					.xmap(|store| match path_prefix {
-						Some(prefix) => store.with_subdir(prefix.clone()),
+						Some(prefix) => store.with_subfolder(prefix.clone()),
 						None => store,
 					})
 					.xmap(Self::LocalStorage)
@@ -127,7 +127,7 @@ impl BlobStoreProvider {
 			StoreUri::IndexedDb { name, path_prefix } => {
 				IndexedDbStore::new(name.clone())
 					.xmap(|store| match path_prefix {
-						Some(prefix) => store.with_subdir(prefix.clone()),
+						Some(prefix) => store.with_subfolder(prefix.clone()),
 						None => store,
 					})
 					.xmap(Self::IndexedDb)
@@ -325,7 +325,7 @@ mod test {
 		)
 		.unwrap()
 		.into_blob_store()
-		.xmap(|store| (store.root_key(), store.subdir()))
+		.xmap(|store| (store.root_key(), store.subfolder()))
 		.xpect_eq(("memory:m".into(), fwd_path!("docs")));
 	}
 
@@ -343,7 +343,7 @@ mod test {
 		store
 			.root_key()
 			.xpect_eq(format!("sqlite:{}", AbsPath::new("data.db").unwrap()));
-		store.subdir().xpect_eq(FwdPath::default());
+		store.subfolder().xpect_eq(FwdPath::default());
 	}
 
 	/// A uri is the kind it is asked for: a database file either, a Dynamo

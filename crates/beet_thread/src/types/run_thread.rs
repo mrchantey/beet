@@ -185,7 +185,7 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// The directory every scene keeps its thread records under.
+	/// The folder every scene keeps its thread records under.
 	const RECORDS: FwdPath = fwd_path!("threads");
 
 	/// A persistent thread scene: pinned actor ids, one system seed and one

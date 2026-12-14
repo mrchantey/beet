@@ -46,10 +46,10 @@ pub async fn StoreSync(
 	dest: StoreEnd,
 	/// A folder of the source to sync from, its root by default.
 	#[field]
-	src_dir: Option<FwdPath>,
+	src_folder: Option<FwdPath>,
 	/// A folder of the destination to sync into, its root by default.
 	#[field]
-	dest_dir: Option<FwdPath>,
+	dest_folder: Option<FwdPath>,
 	/// Prune destination objects absent from the source (a mirror rather than
 	/// an additive sync).
 	#[field]
@@ -101,15 +101,18 @@ pub async fn StoreSync(
 		.with_storage_class(dest.storage_class.map(|class| class.as_str()));
 	#[cfg(not(feature = "aws"))]
 	let dest_end = dest.end;
-	StoreMirror::new(src.end.with_dir(src_dir), dest_end.with_dir(dest_dir))
-		.with_delete(delete)
-		.with_size_only(size_only)
-		.with_dry_run(dry_run)
-		.with_filter(filter)
-		.with_follow_symlinks(follow_symlinks)
-		.with_anonymous(anonymous)
-		.run()
-		.await?;
+	StoreMirror::new(
+		src.end.with_folder(src_folder),
+		dest_end.with_folder(dest_folder),
+	)
+	.with_delete(delete)
+	.with_size_only(size_only)
+	.with_dry_run(dry_run)
+	.with_filter(filter)
+	.with_follow_symlinks(follow_symlinks)
+	.with_anonymous(anonymous)
+	.run()
+	.await?;
 	Pass(cx.input).xok()
 }
 
@@ -317,8 +320,8 @@ mod test {
 		let sync = || StoreSync {
 			src: uri(&name("src")),
 			dest: uri(&name("dest")),
-			src_dir: Some(fwd_path!("in")),
-			dest_dir: Some(fwd_path!("to")),
+			src_folder: Some(fwd_path!("in")),
+			dest_folder: Some(fwd_path!("to")),
 			filter: GlobFilter::default().with_exclude("blobs/*"),
 			..default()
 		};

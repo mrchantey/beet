@@ -20,11 +20,11 @@
 //! The store is resolved by ancestry like any other, and the choice is about who
 //! reviews the file rather than about how it was made:
 //!
-//! - Git, under the package's `derived/` directory, for a file that CANNOT be
+//! - Git, under the package's `derived/` folder, for a file that CANNOT be
 //!   reproduced from its sources alone and whose change a human should read in a
 //!   diff. The standard site index is the case: it remembers which rkey each
 //!   record was minted at, and nothing but a listing of the PDS could recover
-//!   that. The `derived/` directory is what keeps it from being mistaken for a
+//!   that. The `derived/` folder is what keeps it from being mistaken for a
 //!   source, and the router maps it explicitly.
 //! - A bucket, for a file that is reproducible but binary, where a diff reads as
 //!   noise. The icon set is the case: every size falls out of the one source
@@ -35,8 +35,8 @@
 //! under a derived prefix, never committed.
 //!
 //! Where it is stored never decides how it is named. A derivation declared in
-//! its package's entry names the output dir it writes into, its document the
-//! manifest of what it made there (`DerivedDir`), so a document names a
+//! its package's entry names the output folder it writes into, its document the
+//! manifest of what it made there (`DerivedFolder`), so a document names a
 //! derived file by the same reference as any file of its package, checked at
 //! compile, and what the manifest lists is a file of the package wherever it
 //! is stored: exported, named by a dependent and published like any other.

@@ -691,10 +691,10 @@ mod test {
 		joins(&stored(&store, "document").await[0].1, "ann").xpect_eq(1);
 	}
 
-	/// The group chat's shape, two routes on one directory with no behavior:
+	/// The group chat's shape, two routes on one folder with no behavior:
 	/// both windows join one thread and see each other's posts.
 	#[beet_core::test]
-	async fn two_routes_on_one_directory_share_a_thread() {
+	async fn two_routes_on_one_folder_share_a_thread() {
 		let (mut app, router, store) = pages().await;
 		let ann = open_page(&mut app, router, "ann").await;
 		let bob = open_page(&mut app, router, "bob").await;

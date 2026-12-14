@@ -9,7 +9,7 @@ visibility = "unlisted"
 
 `beet_scene` turns documents into scenes, compiles a package's documents into its records, and loads, links and instantiates scenes within one another.
 
-A package's files are every path in its directory, and a document is a file a parser reads, what a person writes: BSX, HTML, markdown, JSON, TOML, plain text or javascript. Each format has one parser, a `DocParser`, and every parser does the same thing: bytes in, a scene body out, touching no world. Everything after the body is one pipeline that knows nothing of the format it came from.
+A package's files are every path in its folder, and a document is a file a parser reads, what a person writes: BSX, HTML, markdown, JSON, TOML, plain text or javascript. Each format has one parser, a `DocParser`, and every parser does the same thing: bytes in, a scene body out, touching no world. Everything after the body is one pipeline that knows nothing of the format it came from.
 
 ```rust
 # use beet_core::prelude::*;

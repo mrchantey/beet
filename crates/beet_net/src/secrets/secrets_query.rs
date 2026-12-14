@@ -237,12 +237,12 @@ impl SecretsHandle {
 	pub fn in_store(store: BlobStore, secrets: &Secrets) -> Result<Self> {
 		let path = &secrets.path;
 		let (store, path) = match path.first_segment() == Some("..") {
-			// re-root at the file's directory; the file is then at its root
+			// re-root at the file's folder; the file is then at its root
 			true => {
-				let dir = path.parent().unwrap_or_default();
+				let folder = path.parent().unwrap_or_default();
 				let file = path.file_name().unwrap_or_default();
 				let (store, _) =
-					store.rebase_at(file, dir.as_str()).map_err(|err| {
+					store.rebase_at(file, folder.as_str()).map_err(|err| {
 						bevyhow!("document `{}`: {err}", secrets.label)
 					})?;
 				(store, file.to_string())
