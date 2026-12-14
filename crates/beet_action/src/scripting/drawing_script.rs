@@ -1,6 +1,5 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
-use std::collections::BTreeMap;
 
 /// A drawing script: a pure [`Script`] turning a value into a picture or the
 /// files of one, the contract every consumer of a drawing shares.
