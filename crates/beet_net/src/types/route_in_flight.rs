@@ -13,7 +13,7 @@ use core::sync::atomic::Ordering;
 /// same world access that resolves the route, holding it until the handler
 /// answers; a route replaced while held is retired instead of despawned, and
 /// despawns once [`is_idle`](Self::is_idle).
-#[derive(Default, Component)]
+#[derive(Debug, Default, Component)]
 // a clone of a route is a fresh route, so it starts idle through the require
 #[component(clone_behavior = Ignore)]
 pub struct RouteInFlight(Arc<AtomicUsize>);

@@ -768,14 +768,25 @@ pub(crate) mod test_package {
 		files: &[(&str, &str)],
 	) -> BlobStore {
 		let store = BlobStore::from_uri(source).unwrap();
+		publish(&store, name, files).await;
+		store
+	}
+
+	/// `files` written to `store`, compiled, released and published as
+	/// [`published`] does, a store already published taking a newer release.
+	pub async fn publish(
+		store: &BlobStore,
+		name: &str,
+		files: &[(&str, &str)],
+	) {
 		for (path, text) in files {
 			store
 				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
 				.await
 				.unwrap();
 		}
-		load(&mut (AsyncPlugin, RouterPlugin).into_world(), &store).await;
-		let pds = PackageLoader::local_pds(&store);
+		load(&mut (AsyncPlugin, RouterPlugin).into_world(), store).await;
+		let pds = PackageLoader::local_pds(store);
 		let package = pds
 			.package_space(name)
 			.unwrap()
@@ -790,7 +801,6 @@ pub(crate) mod test_package {
 		let releaser = PackageReleaser::new(pds);
 		let release = releaser.release(&package.strong_ref()).await.unwrap();
 		releaser.publish(&release.record, true).await.unwrap();
-		store
 	}
 
 	/// [`load`] a store of `files` as the runtime's own package, the one

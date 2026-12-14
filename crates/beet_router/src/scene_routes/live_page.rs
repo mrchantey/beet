@@ -95,6 +95,7 @@ impl LivePage {
 			}
 		};
 		let request = parts.clone();
+		let mount = UrlMount::of(&parts);
 		// apply ancestor render middleware (layout wrapping, etc.)
 		let wrapped = match route
 			.call_with_middleware(Action::new_fixed(page), parts.clone())
@@ -183,30 +184,40 @@ impl LivePage {
 			})
 			.await;
 		// a request naming no policy fetches only what its format implies
-		let Some(policy) = params
+		if let Some(policy) = params
 			.media_ingest
 			.or_else(|| MediaIngestPolicy::implied(&live.request))
-		else {
-			return live.xok();
-		};
-		match MediaResolve::resolve(
-			&live.world,
-			router,
-			&live.request,
-			live.root,
-			policy,
-		)
-		.await
 		{
-			Ok(inline_blobs) => {
-				live.inline_blobs = inline_blobs;
-				live.xok()
-			}
-			Err(err) => {
-				live.release().await;
-				Err(err)
+			match MediaResolve::resolve(
+				&live.world,
+				router,
+				&live.request,
+				live.root,
+				policy,
+			)
+			.await
+			{
+				Ok(inline_blobs) => live.inline_blobs = inline_blobs,
+				Err(err) => {
+					live.release().await;
+					return Err(err);
+				}
 			}
 		}
+		// a forwarded url space's urls rooted where it is served, after the
+		// media resolve has fetched them through its own router
+		if let Some(mount) = mount {
+			// the root too, which an island may have spawned outside the page;
+			// a url rebased once is not rebased again
+			let (page, root) = (live.page, live.root);
+			live.world
+				.with(move |world: &mut World| {
+					mount.rebase_tree(world, page);
+					mount.rebase_tree(world, root);
+				})
+				.await;
+		}
+		live.xok()
 	}
 
 	/// Match `request` against the route tree `router` sits in, build the

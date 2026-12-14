@@ -146,6 +146,12 @@ impl PathPattern {
 					"Malformed Route Path: `.` and `..` are no route segment"
 				);
 			}
+			if segment.is_greedy() && segment.is_affixed() {
+				bevybail!(
+					"Malformed Route Path: `{}` is greedy with fixed text around it, which matches one segment",
+					segment.to_string_annotated()
+				);
+			}
 			if segment.is_greedy() && index != segments.len() - 1 {
 				bevybail!(
 					"Malformed Route Path: Greedy pattern (wildcard/repeating) must be last"
@@ -273,13 +279,25 @@ impl core::fmt::Display for PathPattern {
 /// - `:foo*` - Optional repeating, matches zero or more segments (greedy)
 /// - `*foo` - Shorthand for `:foo+` (one or more, greedy)
 /// - `*foo?` - Shorthand for `:foo*` (zero or more, greedy)
+/// - `@:foo`, `:foo.json` - Dynamic with fixed text around it, matching a
+///   path segment that starts and ends with that text and capturing what lies
+///   between, so `@:handle` matches `@beetmania.beet.org` as
+///   `beetmania.beet.org`. A name is letters, digits, `_` and `-`, so the
+///   suffix starts at the first other character. An affixed segment matches
+///   one segment (`:foo` or `:foo?`), never greedily.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PathPatternSegment {
 	/// The segment name (without prefixes/suffixes like `:`, `*`, `?`, `+`)
-	name: String,
+	name: SmolStr,
 	/// The modifier controlling how this segment matches
 	modifier: PathPatternModifier,
+	/// The fixed text a dynamic segment's value starts with, ie `@` in
+	/// `@:handle`, empty for none.
+	prefix: SmolStr,
+	/// The fixed text a dynamic segment's value ends with, ie `.json` in
+	/// `:name.json`, empty for none.
+	suffix: SmolStr,
 }
 
 /// The result of a successful route match,
@@ -310,9 +328,20 @@ pub enum RouteMatchError {
 	)]
 	InvalidStatic {
 		/// The expected static segment.
-		segment: String,
+		segment: SmolStr,
 		/// The actual path part that didn't match.
-		path: String,
+		path: SmolStr,
+	},
+	/// A dynamic segment's affix did not match its path part, or the part
+	/// was empty.
+	#[error(
+		"a dynamic segment '{segment}' did not match its corresponding path part '{path}'"
+	)]
+	InvalidDynamic {
+		/// The dynamic segment, annotated.
+		segment: SmolStr,
+		/// The path part that didn't match.
+		path: SmolStr,
 	},
 	/// A segment expected at least one path part but the path was empty.
 	#[error(
@@ -351,108 +380,156 @@ impl PathPatternSegment {
 				"PathPatternSegment cannot contain internal slashes: {}",
 				segment
 			);
-		} else if trimmed.starts_with('*') {
+		} else if let Some(name) = trimmed.strip_prefix('*') {
 			// Wildcard shorthand: *foo or *foo?
-			let rest = &trimmed[1..];
-			if let Some(name) = rest.strip_suffix('?') {
+			match name.strip_suffix('?') {
 				// *foo? = zero or more (optional greedy)
-				Self {
-					name: name.to_string(),
-					modifier: PathPatternModifier::ZeroOrMore,
-				}
-			} else {
+				Some(name) => Self::zero_or_more(name),
 				// *foo = one or more (required greedy)
-				Self {
-					name: rest.to_string(),
-					modifier: PathPatternModifier::OneOrMore,
-				}
+				None => Self::one_or_more(name),
 			}
-		} else if trimmed.starts_with(':') {
-			// Dynamic segment with possible modifier
-			let rest = &trimmed[1..];
-			if let Some(name) = rest.strip_suffix('?') {
-				Self {
-					name: name.to_string(),
-					modifier: PathPatternModifier::Optional,
+		} else if let Some((prefix, rest)) = trimmed.split_once(':') {
+			// Dynamic segment: its fixed prefix, name, fixed suffix and modifier
+			let name_len = rest
+				.find(|char: char| {
+					!(char.is_alphanumeric() || char == '_' || char == '-')
+				})
+				.unwrap_or(rest.len());
+			let (name, tail) = rest.split_at(name_len);
+			let (suffix, modifier) = match tail.chars().last() {
+				Some('?') => {
+					(&tail[..tail.len() - 1], PathPatternModifier::Optional)
 				}
-			} else if let Some(name) = rest.strip_suffix('+') {
-				Self {
-					name: name.to_string(),
-					modifier: PathPatternModifier::OneOrMore,
+				Some('+') => {
+					(&tail[..tail.len() - 1], PathPatternModifier::OneOrMore)
 				}
-			} else if let Some(name) = rest.strip_suffix('*') {
-				Self {
-					name: name.to_string(),
-					modifier: PathPatternModifier::ZeroOrMore,
+				Some('*') => {
+					(&tail[..tail.len() - 1], PathPatternModifier::ZeroOrMore)
 				}
-			} else {
-				Self {
-					name: rest.to_string(),
-					modifier: PathPatternModifier::Required,
-				}
+				_ => (tail, PathPatternModifier::Required),
+			};
+			Self {
+				prefix: prefix.into(),
+				suffix: suffix.into(),
+				..Self::dynamic(name, modifier)
 			}
 		} else {
-			Self {
-				name: trimmed.to_string(),
-				modifier: PathPatternModifier::Static,
-			}
+			Self::new_static(trimmed)
 		}
 	}
 
 	/// Creates a static segment
-	pub fn new_static(name: impl Into<String>) -> Self {
-		Self {
-			name: name.into(),
-			modifier: PathPatternModifier::Static,
-		}
+	pub fn new_static(name: impl Into<SmolStr>) -> Self {
+		Self::dynamic(name, PathPatternModifier::Static)
 	}
 	/// Creates a required segment
-	pub fn new_required(name: impl Into<String>) -> Self {
-		Self {
-			name: name.into(),
-			modifier: PathPatternModifier::Required,
-		}
+	pub fn new_required(name: impl Into<SmolStr>) -> Self {
+		Self::dynamic(name, PathPatternModifier::Required)
 	}
 
 	/// Creates a dynamic segment with the given modifier
 	pub fn dynamic(
-		name: impl Into<String>,
+		name: impl Into<SmolStr>,
 		modifier: PathPatternModifier,
 	) -> Self {
 		Self {
 			name: name.into(),
 			modifier,
+			prefix: SmolStr::default(),
+			suffix: SmolStr::default(),
 		}
 	}
 
 	/// Creates a required dynamic segment (`:param`)
-	pub fn dynamic_required(name: impl Into<String>) -> Self {
+	pub fn dynamic_required(name: impl Into<SmolStr>) -> Self {
 		Self::dynamic(name, PathPatternModifier::Required)
 	}
 
 	/// Creates an optional dynamic segment (`:param?`)
-	pub fn dynamic_optional(name: impl Into<String>) -> Self {
+	pub fn dynamic_optional(name: impl Into<SmolStr>) -> Self {
 		Self::dynamic(name, PathPatternModifier::Optional)
 	}
 
 	/// Creates a one-or-more greedy segment (`:param+` or `*param`)
-	pub fn one_or_more(name: impl Into<String>) -> Self {
+	pub fn one_or_more(name: impl Into<SmolStr>) -> Self {
 		Self::dynamic(name, PathPatternModifier::OneOrMore)
 	}
 
 	/// Creates a zero-or-more greedy segment (`:param*` or `*param?`)
-	pub fn zero_or_more(name: impl Into<String>) -> Self {
+	pub fn zero_or_more(name: impl Into<SmolStr>) -> Self {
 		Self::dynamic(name, PathPatternModifier::ZeroOrMore)
 	}
 
 	/// Uses conventions of `:`, `*`, `?`, `+` to annotate segments
 	pub fn to_string_annotated(&self) -> String {
+		let Self {
+			name,
+			prefix,
+			suffix,
+			..
+		} = self;
 		match self.modifier {
-			PathPatternModifier::Static => self.name.clone(),
-			PathPatternModifier::Required => format!(":{}", self.name),
-			PathPatternModifier::Optional => format!(":{}?", self.name),
-			PathPatternModifier::OneOrMore => format!("*{}", self.name),
-			PathPatternModifier::ZeroOrMore => format!("*{}?", self.name),
+			PathPatternModifier::Static => name.to_string(),
+			PathPatternModifier::Required => format!("{prefix}:{name}{suffix}"),
+			PathPatternModifier::Optional => {
+				format!("{prefix}:{name}{suffix}?")
+			}
+			PathPatternModifier::OneOrMore => format!("*{name}"),
+			PathPatternModifier::ZeroOrMore => format!("*{name}?"),
+		}
+	}
+
+	/// Whether this is a dynamic segment with fixed text around its value,
+	/// ie `@:handle`.
+	pub fn is_affixed(&self) -> bool {
+		!self.prefix.is_empty() || !self.suffix.is_empty()
+	}
+
+	/// The fixed text a dynamic segment's value starts with, empty for none.
+	pub fn prefix(&self) -> &str { &self.prefix }
+
+	/// The fixed text a dynamic segment's value ends with, empty for none.
+	pub fn suffix(&self) -> &str { &self.suffix }
+
+	/// What this segment captures from one path segment, `None` when it
+	/// cannot match it: a static segment its own name, a dynamic one the
+	/// value between its prefix and suffix, never empty.
+	pub fn match_one<'a>(&self, value: &'a str) -> Option<&'a str> {
+		if self.is_static() {
+			return (self.name == value).then_some(value);
+		}
+		value
+			.strip_prefix(self.prefix.as_str())?
+			.strip_suffix(self.suffix.as_str())
+			.filter(|inner| !inner.is_empty())
+	}
+
+	/// The order a router tries segments at one level, lowest first: a
+	/// static, then an affixed dynamic segment, then a bare dynamic one.
+	pub fn precedence(&self) -> u8 {
+		match (self.is_static(), self.is_affixed()) {
+			(true, _) => 0,
+			(false, true) => 1,
+			(false, false) => 2,
+		}
+	}
+
+	/// Whether some one path segment could match both this segment and
+	/// `other`, so a route tree cannot hold them side by side: two statics
+	/// with one name, or two dynamic segments whose prefixes and suffixes
+	/// overlap. A static never overlaps an affixed segment, being matched
+	/// first, but does a bare dynamic one.
+	pub fn overlaps(&self, other: &Self) -> bool {
+		match (self.is_static(), other.is_static()) {
+			(true, true) => self.name == other.name,
+			(true, false) => !other.is_affixed(),
+			(false, true) => !self.is_affixed(),
+			(false, false) => {
+				(self.prefix.starts_with(other.prefix.as_str())
+					|| other.prefix.starts_with(self.prefix.as_str()))
+					&& (self.suffix.ends_with(other.suffix.as_str())
+						|| other.suffix.ends_with(self.suffix.as_str()))
+			}
 		}
 	}
 
@@ -479,7 +556,7 @@ impl PathPatternSegment {
 			(PathPatternModifier::Static, Some(other)) => {
 				Err(RouteMatchError::InvalidStatic {
 					segment: self.name.clone(),
-					path: other.to_string(),
+					path: other,
 				})
 			}
 			(PathPatternModifier::Static, None) => {
@@ -488,16 +565,19 @@ impl PathPatternSegment {
 				})
 			}
 
-			// Dynamic Required - must match exactly one non-empty segment
+			// Dynamic Required - must match exactly one non-empty segment,
+			// capturing what lies between its prefix and suffix
 			(PathPatternModifier::Required, Some(value)) => {
-				if value.is_empty() {
-					Err(RouteMatchError::InvalidStatic {
-						segment: "dynamic segment".to_string(),
-						path: value.to_string(),
-					})
-				} else {
-					captures.push(self.name.as_str(), [value]);
-					Ok(())
+				match self.match_one(&value) {
+					Some(inner) => {
+						captures
+							.push(self.name.as_str(), [SmolStr::from(inner)]);
+						Ok(())
+					}
+					None => Err(RouteMatchError::InvalidDynamic {
+						segment: self.to_string_annotated().into(),
+						path: value,
+					}),
 				}
 			}
 			(PathPatternModifier::Required, None) => {
@@ -508,11 +588,14 @@ impl PathPatternSegment {
 
 			// Dynamic Optional - matches zero or one segment
 			(PathPatternModifier::Optional, Some(value)) => {
-				if value.is_empty() {
-					// Empty string from adjacent slash - treat as no match, put it back
-					path.push_front(value);
-				} else {
-					captures.push(self.name.as_str(), [value]);
+				match self.match_one(&value) {
+					Some(inner) => {
+						captures
+							.push(self.name.as_str(), [SmolStr::from(inner)]);
+					}
+					// an empty string from an adjacent slash, or a value
+					// outside the affix: no match, so put it back
+					None => path.push_front(value),
 				}
 				Ok(())
 			}
@@ -748,6 +831,61 @@ mod test {
 		let map = parse("/:foo?", "bar").unwrap().captures;
 		map.joined("foo").unwrap().xpect_eq("bar");
 		map.len().xpect_eq(1);
+	}
+
+	/// Fixed text around a dynamic segment must match, and is not captured.
+	#[beet_core::test]
+	fn affixed_path() {
+		let map = parse("@:handle/*path?", "@beetmania.beet.org/docs")
+			.unwrap()
+			.captures;
+		map.joined("handle").unwrap().xpect_eq("beetmania.beet.org");
+		map.joined("path").unwrap().xpect_eq("docs");
+		parse(":name.json", "scene.json")
+			.unwrap()
+			.captures
+			.joined("name")
+			.unwrap()
+			.xpect_eq("scene");
+		// the affix alone, or text without it, is no match
+		for path in ["@", "beetmania.beet.org", "docs"] {
+			parse("@:handle", path).xpect_err();
+		}
+		parse(":name.json", ".json").xpect_err();
+		// an optional affixed segment leaves a value without it in the path
+		parse("@:handle?", "docs")
+			.unwrap()
+			.remaining_path
+			.len()
+			.xpect_eq(1);
+		// annotated as authored
+		for pattern in ["@:handle", ":name.json?", "v:major.x"] {
+			PathPattern::new(pattern)
+				.unwrap()
+				.annotated_path()
+				.to_string()
+				.xpect_eq(pattern);
+		}
+		// an affixed segment matches one segment, never greedily
+		PathPattern::new("@:path+").xpect_err();
+	}
+
+	/// Segments that could match one path segment overlap, a static never an
+	/// affixed one.
+	#[beet_core::test]
+	fn overlapping_segments() {
+		let overlaps = |left: &str, right: &str| {
+			PathPatternSegment::new(left)
+				.overlaps(&PathPatternSegment::new(right))
+		};
+		overlaps("docs", "docs").xpect_true();
+		overlaps("docs", ":page").xpect_true();
+		overlaps("@:handle", "@x:handle").xpect_true();
+		overlaps(":name.json", ":name").xpect_true();
+		overlaps("docs", "about").xpect_false();
+		overlaps("@about", "@:handle").xpect_false();
+		overlaps(":name.json", ":name.md").xpect_false();
+		overlaps("@:handle", "~:handle").xpect_false();
 	}
 
 	#[beet_core::test]

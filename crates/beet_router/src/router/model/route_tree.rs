@@ -43,9 +43,15 @@ pub struct PageRoute;
 ///
 /// ## Validation Rules
 /// - Only one route per exact path pattern
-/// - Cannot mix static and dynamic segments at the same level
-/// - Cannot have multiple dynamic segments at the same level
+/// - No two segments at one level may match one path segment
+///   ([`PathPatternSegment::overlaps`]): a static beside a bare dynamic
+///   segment is refused, beside an affixed one (`@:handle`) allowed
 /// - Greedy segments must be the last segment in a path
+///
+/// ## Precedence
+/// At each level a static segment is tried before an affixed one, and an
+/// affixed one before a bare dynamic one, so `@about` answers before
+/// `@:handle`.
 #[derive(Debug, Clone, Component)]
 pub struct RouteTree {
 	/// The path pattern for this tree node.
@@ -80,26 +86,18 @@ impl RouteTree {
 			for segment in action_node.path.iter() {
 				let key = segment.to_string_annotated();
 				// check for conflicts at this level
-				for (existing_key, (existing, _)) in &node.children {
-					if existing_key == &key {
-						continue;
-					}
-					if !segment.is_static() && !existing.is_static() {
-						bevybail!(
-							"Path conflict: cannot have multiple dynamic/greedy segments at same level. \
-							Found '{}' and '{}' at the same position",
-							existing_key,
-							key
-						);
-					}
-					if segment.is_static() != existing.is_static() {
-						bevybail!(
-							"Path conflict: cannot mix static and dynamic segments at same level. \
-							Found '{}' and '{}'",
-							existing_key,
-							key
-						);
-					}
+				if let Some(existing_key) = node
+					.children
+					.iter()
+					.find(|(existing_key, (existing, _))| {
+						**existing_key != key && existing.overlaps(segment)
+					})
+					.map(|(existing_key, _)| existing_key)
+				{
+					bevybail!(
+						"Path conflict: '{existing_key}' and '{key}' at the same position \
+						could both match one path segment"
+					);
 				}
 				node = &mut node
 					.children
@@ -126,7 +124,15 @@ impl RouteTree {
 					build_tree(child_segments, child)
 				})
 				.collect::<Result<Vec<_>>>()?;
-			children.sort_by(|a, b| a.path.cmp(&b.path));
+			// by precedence, so a static answers before an affixed sibling
+			children.sort_by(|a, b| {
+				let precedence = |tree: &RouteTree| {
+					tree.path.last().map(|last| last.precedence())
+				};
+				precedence(a)
+					.cmp(&precedence(b))
+					.then_with(|| a.path.cmp(&b.path))
+			});
 			RouteTree {
 				path: PathPattern::from_segments(segments)?,
 				node: node.route,
@@ -419,8 +425,9 @@ impl RouteTree {
 	/// An example usecase for this
 	/// is scoping `--help` output to a specific path prefix.
 	///
-	/// Static segments are matched first. If no static match is found,
-	/// a dynamic segment at the same level is used as a fallback.
+	/// Each segment is matched by [precedence](PathPatternSegment::precedence),
+	/// a static child before an affixed one, and an affixed one before a bare
+	/// dynamic one.
 	///
 	/// Returns `None` if no tree node matches the prefix.
 	pub fn find_subtree(
@@ -429,28 +436,12 @@ impl RouteTree {
 	) -> Option<&RouteTree> {
 		let mut current = self;
 		for segment in prefix {
-			let seg = segment.as_ref();
-			// try static match first
-			let matched = current.children.iter().find(|child| {
-				child
-					.path
-					.iter()
-					.last()
-					.map(|last| last.is_static() && last.name() == seg)
-					.unwrap_or(false)
-			});
-			// fall back to first dynamic match
-			let matched = matched.or_else(|| {
-				current.children.iter().find(|child| {
-					child
-						.path
-						.iter()
-						.last()
-						.map(|last| !last.is_static())
-						.unwrap_or(false)
+			// children are sorted by precedence, so the first match wins
+			current = current.children.iter().find(|child| {
+				child.path.last().is_some_and(|last| {
+					last.match_one(segment.as_ref()).is_some()
 				})
-			});
-			current = matched?;
+			})?;
 		}
 		Some(current)
 	}
@@ -755,6 +746,49 @@ mod test {
 			.to_string()
 			.contains("Path conflict")
 			.xpect_true();
+	}
+
+	/// A node at `path`, for the tree's own rules.
+	fn node_at(path: &str) -> ActionNode {
+		ActionNode {
+			entity: Entity::PLACEHOLDER,
+			meta: ActionMeta::of::<(), (), ()>(),
+			params: ParamsPattern::default(),
+			path: PathPattern::new(path).unwrap(),
+			method: None,
+			is_page_route: false,
+			description: None,
+		}
+	}
+
+	/// An affixed segment sits beside statics, which answer first, and an
+	/// overlapping one is refused.
+	#[beet_core::test]
+	fn affixed_segments_sit_beside_statics() {
+		let tree = ["about", "@about", "@:handle/*path?"]
+			.map(node_at)
+			.to_vec()
+			.xmap(RouteTree::from_nodes)
+			.unwrap();
+		let annotated = |path: &[&str]| {
+			tree.find(path).unwrap().path.annotated_path().to_string()
+		};
+		annotated(&["about"]).xpect_eq("about");
+		annotated(&["@about"]).xpect_eq("@about");
+		annotated(&["@beetmania.beet.org", "docs"]).xpect_eq("@:handle/*path?");
+		tree.find(&["docs"]).xpect_none();
+		tree.find_subtree(&["@beetmania.beet.org"])
+			.unwrap()
+			.path
+			.annotated_path()
+			.to_string()
+			.xpect_eq("@:handle");
+		for paths in [["@:handle", "@x:user"], ["@:handle", ":page"]] {
+			RouteTree::from_nodes(paths.map(node_at).to_vec())
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("Path conflict");
+		}
 	}
 
 	#[beet_core::test]

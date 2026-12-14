@@ -71,6 +71,11 @@ pub struct RequestParts {
 	/// beside the url's params, set by the router once a route matches.
 	#[cfg_attr(feature = "serde", serde(skip))]
 	captures: PathCaptures,
+	/// The path a forwarding route stripped before handing this request to
+	/// the url space answering it, ie `/@beetmania.beet.org`, empty for none,
+	/// so a page that url space renders roots its own urls under it.
+	#[cfg_attr(feature = "serde", serde(skip))]
+	mount: SmolStr,
 }
 
 impl Default for RequestParts {
@@ -81,6 +86,7 @@ impl Default for RequestParts {
 			headers: default(),
 			version: SmolStr::new_static(DEFAULT_HTTP_VERSION),
 			captures: default(),
+			mount: default(),
 		}
 	}
 }
@@ -103,6 +109,7 @@ impl RequestParts {
 			headers: HeaderMap::default(),
 			version: SmolStr::new_static(DEFAULT_HTTP_VERSION),
 			captures: default(),
+			mount: default(),
 		}
 	}
 
@@ -222,6 +229,17 @@ impl RequestParts {
 	/// Sets what the matched route's path pattern captured.
 	pub fn set_captures(&mut self, captures: PathCaptures) {
 		self.captures = captures;
+	}
+
+	/// The path a forwarding route stripped before handing this request to
+	/// the url space answering it, ie `/@beetmania.beet.org`, empty for none.
+	pub fn mount(&self) -> &str { &self.mount }
+
+	/// Forward this request into the url space below `segment`, which its
+	/// path no longer names: the mount grows by it, within any mount the
+	/// request already carries.
+	pub fn push_mount(&mut self, segment: &str) {
+		self.mount = format!("{}/{segment}", self.mount).into();
 	}
 
 	/// The params this request carries, read into `T` through the contract
@@ -486,6 +504,7 @@ impl From<http::request::Parts> for RequestParts {
 			headers,
 			version,
 			captures: default(),
+			mount: default(),
 		}
 	}
 }
@@ -517,6 +536,7 @@ impl From<&http::request::Parts> for RequestParts {
 			headers,
 			version,
 			captures: default(),
+			mount: default(),
 		}
 	}
 }
@@ -579,6 +599,7 @@ impl From<CliArgs> for RequestParts {
 				.unwrap_or(DEFAULT_CLI_VERSION)
 				.into(),
 			captures: default(),
+			mount: default(),
 		}
 	}
 }

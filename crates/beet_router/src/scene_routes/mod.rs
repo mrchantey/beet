@@ -25,6 +25,9 @@ pub use page_root::*;
 // a built page held alive between its build and its renders
 mod live_page;
 pub use live_page::*;
+// a forwarded url space's pages rooted under where it is served
+mod url_mount;
+pub use url_mount::*;
 // each server island on a page resolved as its preparation's caller asks
 mod island_step;
 pub use island_step::IslandFallbacks;

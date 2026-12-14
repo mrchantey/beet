@@ -21,7 +21,6 @@ use beet_net::prelude::*;
 
 extern crate alloc;
 use alloc::format;
-use alloc::vec::Vec;
 
 /// The scene-server meta-routes as a markup-spawnable bundle: place
 /// `<SceneServer/>` under a `<Router>` inside an `<HttpServer>` to expose the
