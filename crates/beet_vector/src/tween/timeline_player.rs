@@ -78,7 +78,8 @@ impl TimelinePlayer {
 
 	/// Adds `segment` as a change of `address` by `action`, on the player
 	/// beside the clock at `clock`, inserted where there is none. `base` is
-	/// the value there before, `None` for an attribute not there.
+	/// the whole value there before, a view part's field included, `None`
+	/// for an attribute not there.
 	///
 	/// # Errors
 	/// Errors where the address points at no value, its type cannot read
@@ -88,8 +89,8 @@ impl TimelinePlayer {
 		clock: Entity,
 		action: Entity,
 		address: LiveAddress,
-		base: Option<TimelineValue>,
-		segment: Segment<TimelineValue>,
+		base: Option<Value>,
+		segment: Segment<Value>,
 	) -> Result {
 		let registry = world.resource::<AppTypeRegistry>().clone();
 		let registry = registry.read();
@@ -103,11 +104,14 @@ impl TimelinePlayer {
 			&registry,
 			&def_ids,
 		)?;
-		player
-			.sampler
-			.push_change(&address, segment.clone(), &registry)?;
+		player.sampler.push_change(
+			&address,
+			segment.clone(),
+			&registry,
+			&def_ids,
+		)?;
 		if let Some(recording) = &mut player.recording {
-			recording.actions.entry(address.clone()).or_insert(action);
+			recording.actions.entry(address.whole()).or_insert(action);
 			recording
 				.timeline
 				.insert_base(address.clone(), base)
@@ -158,9 +162,9 @@ impl TimelineRecording {
 	/// Every change, keyed by live address.
 	pub fn timeline(&self) -> &Timeline<LiveAddress> { &self.timeline }
 
-	/// The action that first changed `address`.
+	/// The action that first changed `address`, or a part of it.
 	pub fn action(&self, address: &LiveAddress) -> Option<Entity> {
-		self.actions.get(address).copied()
+		self.actions.get(&address.whole()).copied()
 	}
 
 	/// Lasts until `time` at least, ie a wait after the last change.

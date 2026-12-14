@@ -72,12 +72,11 @@ impl ValueTarget {
 	/// # Errors
 	/// Errors where the component is unregistered or absent, it has no such
 	/// field, or its value has no serde form.
-	pub fn read(&self, world: &World) -> Result<Option<TimelineValue>> {
+	pub fn read(&self, world: &World) -> Result<Option<Value>> {
 		match self {
 			Self::Attribute { entity, .. } => entity
 				.and_then(|entity| world.get::<Value>(entity))
 				.cloned()
-				.map(TimelineValue::Value)
 				.xok(),
 			Self::Component {
 				entity,
@@ -106,7 +105,6 @@ impl ValueTarget {
 					.ok_or_else(|| {
 						bevyhow!("holds a value with no serde form")
 					})?
-					.xmap(TimelineValue::Value)
 					.xsome()
 					.xok()
 			}

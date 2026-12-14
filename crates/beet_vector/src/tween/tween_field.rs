@@ -5,9 +5,9 @@ use bevy::reflect::TypeRegistry;
 use core::fmt;
 
 /// The value a tween changes on its entity: the part of a [`SceneAddress`]
-/// after its place, a component and an optional field, ie
-/// `Transform.scale`, or an attribute, ie `@fill`. Its component is named as
-/// markup names it or by def id.
+/// after its place, a component, an optional field and an optional view
+/// part, ie `Transform.scale` or `Transform.rotation:z`, or an attribute, ie
+/// `@fill`. Its component is named as markup names it or by def id.
 ///
 /// Validated as the document builds, so one naming a place or nothing at all
 /// is refused there. Whether its type and field exist is found as its tween
@@ -18,6 +18,7 @@ use core::fmt;
 /// # use beet_core::prelude::*;
 /// TweenField::parse("Transform.scale").unwrap().to_string().xpect_eq("Transform.scale");
 /// TweenField::parse("@fill").unwrap().attribute().unwrap().xpect_eq("fill");
+/// TweenField::parse("Transform.rotation:z").unwrap().view_part().unwrap().xpect_eq("z");
 /// TweenField::parse("bottom/@fill")
 /// 	.unwrap_err()
 /// 	.to_string()
@@ -70,7 +71,14 @@ impl TweenField {
 	/// The attribute named, if this names one.
 	pub fn attribute(&self) -> Option<&SmolStr> { self.0.attribute().as_ref() }
 
-	/// Where this names a value on `entity`.
+	/// The view part named, if this names one.
+	pub fn view_part(&self) -> Option<&SmolStr> { self.0.view_part().as_ref() }
+
+	/// This field whole, its view part dropped.
+	pub fn whole(&self) -> Self { Self(self.0.clone().without_view_part()) }
+
+	/// Where the whole value this names lives on `entity`, a view part's
+	/// field included.
 	pub fn target(&self, world: &mut World, entity: Entity) -> ValueTarget {
 		match (self.0.attribute(), self.0.component()) {
 			(Some(name), _) => {
@@ -105,11 +113,16 @@ impl TweenField {
 			(None, Some(component)) => {
 				let registration =
 					ValueTarget::registration(component, registry, def_ids)?;
-				SceneAddress::of_component(AddressComponent::Def(
-					def_ids.of(registry, registration.type_id())?,
-				))
-				.with_place(place)
-				.with_field(self.0.field().clone())
+				let address =
+					SceneAddress::of_component(AddressComponent::Def(
+						def_ids.of(registry, registration.type_id())?,
+					))
+					.with_place(place)
+					.with_field(self.0.field().clone());
+				match self.0.view_part() {
+					Some(part) => address.with_view_part(part.clone()),
+					None => address,
+				}
 			}
 			(None, None) => bevybail!("an empty tween field has no address"),
 		}
@@ -148,6 +161,17 @@ impl fmt::Display for LiveAddress {
 	}
 }
 
+impl TimelineKey for LiveAddress {
+	fn whole(&self) -> Self {
+		Self {
+			entity: self.entity,
+			field: self.field.whole(),
+		}
+	}
+
+	fn view_part(&self) -> Option<&SmolStr> { self.field.view_part() }
+}
+
 impl TimelineAddress for LiveAddress {
 	fn target(
 		&self,
@@ -159,8 +183,12 @@ impl TimelineAddress for LiveAddress {
 			(None, Some(component)) => {
 				let registration =
 					ValueTarget::registration(component, registry, def_ids)?;
-				field_type(registration.type_info(), self.field.0.field())
-					.map(TimelineTarget::Field)
+				field_target(
+					registration.type_info(),
+					self.field.0.field(),
+					self.field.0.view_part().as_ref(),
+					registry,
+				)
 			}
 			(None, None) => bevybail!("names no component or attribute"),
 		}

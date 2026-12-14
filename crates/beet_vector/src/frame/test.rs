@@ -110,12 +110,11 @@ fn timeline(world: &World) -> Timeline {
 			&registry,
 		)
 		.unwrap()
-		.xmap(TimelineValue::Value)
 	};
 	let span = Duration::from_millis(600);
 	let mut timeline = Timeline::default();
 	timeline
-		.insert_base(scale.clone(), TimelineValue::Value(value!([0., 0., 1.])))
+		.insert_base(scale.clone(), value!([0., 0., 1.]))
 		.insert_base(paint.clone(), token("LogoYoung"))
 		.push_change(
 			scale,

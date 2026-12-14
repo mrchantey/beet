@@ -5,6 +5,26 @@ use core::hash::Hash;
 use core::time::Duration;
 use indexmap::IndexMap;
 
+/// A key a [`Timeline`] holds its changes by: an address, or in a test a
+/// name.
+pub trait TimelineKey: Clone + Eq + Hash + Display {
+	/// The key of the whole value this one names a part of, through its
+	/// type's [`FieldView`], itself where it names a whole value. A
+	/// part's changes share their whole value's base and track.
+	fn whole(&self) -> Self { self.clone() }
+
+	/// The view part this names, `None` for a whole value.
+	fn view_part(&self) -> Option<&SmolStr> { None }
+}
+
+impl TimelineKey for &str {}
+
+impl TimelineKey for SceneAddress {
+	fn whole(&self) -> Self { self.clone().without_view_part() }
+
+	fn view_part(&self) -> Option<&SmolStr> { self.view_part().as_ref() }
+}
+
 /// What one run did and when, a pure function of time: every timestamp at
 /// which something began, and the edits beginning then.
 ///
@@ -15,11 +35,11 @@ use indexmap::IndexMap;
 /// # use beet_vector::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use core::time::Duration;
-/// let angle = Segment::new(TimelineValue::Angle(0.), TimelineValue::Angle(360.));
+/// let turn = Segment::new(Value::from(0.), Value::from(360.));
 /// let mut timeline = Timeline::default();
 /// timeline
-/// 	.insert_base("logo", TimelineValue::Angle(0.))
-/// 	.push_change("logo", angle.starting(Duration::from_secs(1)))
+/// 	.insert_base("logo", Value::from(0.))
+/// 	.push_change("logo", turn.starting(Duration::from_secs(1)))
 /// 	.unwrap();
 /// timeline.duration().xpect_eq(Duration::from_secs(2));
 /// timeline.edits().len().xpect_eq(1);
@@ -29,8 +49,8 @@ pub struct Timeline<K: Eq + Hash = SceneAddress> {
 	/// When the run ended, past the last edit where it ended on a wait.
 	duration: Duration,
 	/// Each changed value as it was before any edit, none for an attribute
-	/// not yet there.
-	base: IndexMap<K, Option<TimelineValue>, FixedHasher>,
+	/// not yet there, a part's by its whole value's key.
+	base: IndexMap<K, Option<Value>, FixedHasher>,
 	/// Each timestamp and the edits beginning then, in order.
 	edits: Vec<(Duration, Vec<TimelineEdit<K>>)>,
 }
@@ -42,10 +62,10 @@ pub enum TimelineEdit<K = SceneAddress> {
 	Change {
 		/// The value changed.
 		address: K,
-		/// The value as the change begins.
-		from: TimelineValue,
-		/// The value once the change is over.
-		to: TimelineValue,
+		/// The value as the change begins, in its type's stored form.
+		from: Value,
+		/// The value once the change is over, in its type's stored form.
+		to: Value,
 		/// How long the change takes.
 		duration: Duration,
 		/// The shape of the change.
@@ -60,17 +80,6 @@ pub enum TimelineEdit<K = SceneAddress> {
 	},
 }
 
-/// A value a [`Timeline`] holds.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
-pub enum TimelineValue {
-	/// A value in its type's own serde form.
-	Value(Value),
-	/// An angle about Z in degrees, a rotation that may pass a full turn.
-	Angle(f32),
-}
-
 impl<K: Eq + Hash> Default for Timeline<K> {
 	fn default() -> Self {
 		Self {
@@ -81,15 +90,13 @@ impl<K: Eq + Hash> Default for Timeline<K> {
 	}
 }
 
-impl<K: Eq + Hash> Timeline<K> {
+impl<K: TimelineKey> Timeline<K> {
 	/// When the run ended, which may be past its last edit.
 	pub fn duration(&self) -> Duration { self.duration }
 
 	/// Each changed value as it was before any edit, `None` for an attribute
 	/// not yet there.
-	pub fn base(
-		&self,
-	) -> impl ExactSizeIterator<Item = (&K, Option<&TimelineValue>)> {
+	pub fn base(&self) -> impl ExactSizeIterator<Item = (&K, Option<&Value>)> {
 		self.base.iter().map(|(key, value)| (key, value.as_ref()))
 	}
 
@@ -117,14 +124,17 @@ impl<K: Eq + Hash> Timeline<K> {
 	}
 
 	/// Holds `address` at `value` until its first edit, `None` for an
-	/// attribute not yet there. Only the first value given is kept, since
-	/// any after it is no longer from before every edit.
+	/// attribute not yet there, the whole value where `address` names a part
+	/// of one. Only the first value given is kept, since any after it is no
+	/// longer from before every edit.
 	pub fn insert_base(
 		&mut self,
 		address: K,
-		value: impl Into<Option<TimelineValue>>,
+		value: impl Into<Option<Value>>,
 	) -> &mut Self {
-		self.base.entry(address).or_insert_with(|| value.into());
+		self.base
+			.entry(address.whole())
+			.or_insert_with(|| value.into());
 		self
 	}
 
@@ -133,34 +143,23 @@ impl<K: Eq + Hash> Timeline<K> {
 		self.duration = self.duration.max(time);
 		self
 	}
-}
 
-impl<K: Eq + Hash + Display> Timeline<K> {
 	/// Adds `edit` beginning at `time`, after any already there, lasting
 	/// until it is over at least.
 	///
 	/// # Errors
-	/// Errors where a change has no base, or is an angle at one end only.
+	/// Errors where a change has no base.
 	pub fn push(
 		&mut self,
 		time: Duration,
 		edit: TimelineEdit<K>,
 	) -> Result<&mut Self> {
-		if let TimelineEdit::Change {
-			address, from, to, ..
-		} = &edit
+		if let TimelineEdit::Change { address, .. } = &edit
+			&& !self.base.contains_key(&address.whole())
 		{
-			if !self.base.contains_key(address) {
-				bevybail!(
-					"`{address}` changes with no base, its value before any edit"
-				);
-			}
-			if from.is_angle() != to.is_angle() {
-				bevybail!(
-					"`{address}` changes from {from} to {to}, an angle needs one \
-					 at both ends"
-				);
-			}
+			bevybail!(
+				"`{address}` changes with no base, its value before any edit"
+			);
 		}
 		self.extend_to(time.saturating_add(edit.duration()));
 		match self.edits.binary_search_by_key(&time, |(time, _)| *time) {
@@ -177,7 +176,7 @@ impl<K: Eq + Hash + Display> Timeline<K> {
 	pub fn push_change(
 		&mut self,
 		address: K,
-		segment: Segment<TimelineValue>,
+		segment: Segment<Value>,
 	) -> Result<&mut Self> {
 		self.push(segment.start, TimelineEdit::Change {
 			address,
@@ -209,25 +208,6 @@ impl<K> TimelineEdit<K> {
 	}
 }
 
-impl TimelineValue {
-	/// Whether this is an angle.
-	pub fn is_angle(&self) -> bool { matches!(self, Self::Angle(_)) }
-}
-
-impl From<Value> for TimelineValue {
-	fn from(value: Value) -> Self { Self::Value(value) }
-}
-
-/// For an error naming the value.
-impl Display for TimelineValue {
-	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		match self {
-			Self::Value(value) => write!(f, "`{value}`"),
-			Self::Angle(degrees) => write!(f, "`{degrees}` degrees"),
-		}
-	}
-}
-
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
@@ -235,15 +215,15 @@ mod test {
 
 	fn secs(secs: f32) -> Duration { Duration::from_secs_f32(secs) }
 
-	fn change(to: f32) -> Segment<TimelineValue> {
-		Segment::new(Value::from(0.).into(), Value::from(to).into())
+	fn change(to: f32) -> Segment<Value> {
+		Segment::new(Value::from(0.), Value::from(to))
 	}
 
 	#[beet_core::test]
 	fn gathers_edits_by_timestamp() {
 		let mut timeline = Timeline::default();
 		timeline
-			.insert_base("leaf", TimelineValue::from(Value::from(0.)))
+			.insert_base("leaf", Value::from(0.))
 			.push_change("leaf", change(1.).starting(secs(2.)))
 			.unwrap()
 			.push_change("leaf", change(2.).lasting(secs(0.5)))
@@ -285,7 +265,7 @@ mod test {
 		let mut timeline = Timeline::default();
 		timeline
 			.insert_base("leaf", None)
-			.insert_base("leaf", TimelineValue::from(Value::from(1.)));
+			.insert_base("leaf", Value::from(1.));
 		timeline
 			.base()
 			.collect::<Vec<_>>()
@@ -299,18 +279,5 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`leaf` changes with no base");
-	}
-
-	#[beet_core::test]
-	fn refuses_half_an_angle() {
-		Timeline::default()
-			.insert_base("leaf", TimelineValue::Angle(0.))
-			.push_change(
-				"leaf",
-				Segment::new(TimelineValue::Angle(0.), Value::from(1.).into()),
-			)
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("`leaf` changes from `0` degrees to `1`");
 	}
 }

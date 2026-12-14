@@ -1,14 +1,16 @@
 //! [`SceneAddress`]: a pointer below a record, to an entity, an attribute, a
-//! component or a field, with one parser and one formatter for every surface
-//! that points.
+//! component, a field or a part of one, with one parser and one formatter for
+//! every surface that points.
 use crate::prelude::*;
 
 /// A pointer below a record: a **place** (entity steps), then a **component**
 /// and a **field**, or an **attribute**, each part present or absent by what
-/// is pointed at, and above them the scene a scoped address names.
+/// is pointed at, and above them the scene a scoped address names. A field may
+/// end in a **view part**, one named part of its value seen through its
+/// type's [`FieldView`].
 ///
 /// ```text
-/// address   = [ place "/" ] component [ "." field ]   ; into a component
+/// address   = [ place "/" ] component [ "." field [ ":" part ] ] ; into a component
 ///           | [ place "/" ] attribute                  ; an element's attribute
 ///           | place                                    ; an entity
 ///           | field                                    ; into a value the root names
@@ -17,6 +19,7 @@ use crate::prelude::*;
 ///             or in source the type as markup names it, ie `Slider`
 /// attribute = "@" name                                 ; to the end of the text
 /// field     = segment ( "." segment )*                 ; a name, a data key or "[n]"
+/// part      = name                                     ; ie `z` of a rotation
 /// scoped    = docpath "#" address
 /// ```
 ///
@@ -31,6 +34,12 @@ use crate::prelude::*;
 /// ending in one is the attribute, unless a component of that entity follows.
 /// An attribute written twice is numbered as markup keys it, `@class.1` the
 /// second `class`, see [`SceneBody::attribute`].
+///
+/// A view part, `Transform.rotation:z`, is one part of the field's value as
+/// its type's [`FieldView`] sees it, ie a rotation's angle about Z. No field segment
+/// under a component holds `:`, so a part never collides with a real field,
+/// and an attribute's name runs to the end of the text, so `@xlink:href` is
+/// an attribute and never a view.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -59,6 +68,9 @@ pub struct SceneAddress {
 	attribute: Option<SmolStr>,
 	/// The field within the component or value, empty for the whole of it.
 	field: FieldPath,
+	/// The part of the field's value its type's [`FieldView`] names, ie `z`
+	/// of a rotation, only ever after a component's field.
+	view_part: Option<SmolStr>,
 }
 
 /// The component of a [`SceneAddress`].
@@ -192,6 +204,18 @@ impl SceneAddress {
 		self
 	}
 
+	/// This address at the view part `part` of its field's value.
+	pub fn with_view_part(mut self, part: impl Into<SmolStr>) -> Self {
+		self.view_part = Some(part.into());
+		self
+	}
+
+	/// This address at its whole field, no view part.
+	pub fn without_view_part(mut self) -> Self {
+		self.view_part = None;
+		self
+	}
+
 	/// This address scoped to the document `scene`.
 	pub fn with_scene(mut self, scene: DocPath) -> Self {
 		self.scene = Some(scene);
@@ -245,7 +269,11 @@ impl core::fmt::Display for SceneAddress {
 				f.write_str(".")?;
 			}
 		}
-		write!(f, "{}", self.field)
+		write!(f, "{}", self.field)?;
+		if let Some(part) = &self.view_part {
+			write!(f, ":{part}")?;
+		}
+		Ok(())
 	}
 }
 
@@ -338,6 +366,12 @@ impl Reader<'_> {
 			_ if named && text.starts_with(Self::is_name_start) => {
 				let end = text.find('.').unwrap_or(text.len());
 				let name = &text[..end];
+				if name.replace("::", "").contains(':') {
+					return Err(self.refuse(format!(
+						"names a view part within `{name}`, where a part ends \
+						 the address after its field, ie `Transform.rotation:z`"
+					)));
+				}
 				if !Self::is_type_name(name) {
 					return Err(self.refuse(format!(
 						"names the type `{name}`, which is no type name, ie \
@@ -348,14 +382,39 @@ impl Reader<'_> {
 			}
 			_ => return Ok(None),
 		};
-		let field = match field.strip_prefix('.') {
-			Some(field) => self.field(field)?,
-			None => FieldPath::default(),
+		let (field, part) = match field.strip_prefix('.') {
+			Some(field) => match field.split_once(':') {
+				Some((field, part)) => {
+					(self.field(field)?, Some(self.part(part)?))
+				}
+				None => (self.field(field)?, None),
+			},
+			None => (FieldPath::default(), None),
 		};
-		SceneAddress::of_component(component)
-			.with_field(field)
-			.xsome()
-			.xok()
+		let address = SceneAddress::of_component(component).with_field(field);
+		match part {
+			Some(part) => address.with_view_part(part),
+			None => address,
+		}
+		.xsome()
+		.xok()
+	}
+
+	/// A view part, a name holding no separator of its own.
+	fn part(&self, part: &str) -> Result<SmolStr> {
+		if part.is_empty() {
+			return Err(self.refuse("names no view part, ie `rotation:z`"));
+		}
+		match part
+			.chars()
+			.find(|ch| !(ch.is_ascii_alphanumeric() || *ch == '_'))
+		{
+			Some(ch) => Err(self.refuse(format!(
+				"names the view part `{part}`, which holds `{ch}`, where a \
+				 part ends the address"
+			))),
+			None => SmolStr::new(part).xok(),
+		}
 	}
 
 	/// The steps of a place, each a key, `>` between them.
@@ -672,6 +731,43 @@ mod test {
 			.xpect_contains("starting with an attribute");
 		err("@fill", AddressRoot::Resources)
 			.xpect_contains("a resource has none");
+	}
+
+	/// A view part follows a component's field, and an attribute's name runs
+	/// to the end of the text, so a `:` there is the name's.
+	#[crate::test]
+	fn a_view_part() {
+		let address = round_trip("Transform.rotation:z", AddressRoot::Entities);
+		address.field().to_string().xpect_eq("rotation");
+		address.view_part().as_deref().xpect_eq(Some("z"));
+		round_trip(
+			"logo/org.beet.vnd.bevytransform#transform.rotation:z",
+			AddressRoot::Compiled,
+		)
+		.xpect_eq(
+			SceneAddress::of_component(def(
+				"org.beet.vnd.bevytransform#transform",
+			))
+			.with_place([key("logo")])
+			.with_field(FieldPath::new(["rotation"]))
+			.with_view_part("z"),
+		);
+		round_trip(
+			"main.bsx#logo/org.beet.vnd.bevytransform#transform.rotation:z",
+			AddressRoot::Scene,
+		);
+		round_trip("bottom/@xlink:href", AddressRoot::Entities)
+			.attribute()
+			.as_deref()
+			.xpect_eq(Some("xlink:href"));
+		for (text, expected) in [
+			("Transform.rotation:", "names no view part"),
+			("Transform:z.rotation", "a part ends the address"),
+			("Transform.rotation:z.x", "a part ends the address"),
+			("Transform.rotation:z:x", "holds `:`"),
+		] {
+			err(text, AddressRoot::Entities).xpect_contains(expected);
+		}
 	}
 
 	#[crate::test]

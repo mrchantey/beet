@@ -7,10 +7,10 @@ use bevy::math::TryStableInterpolate;
 /// `f32`, the float vectors and lists of points, rotations, [`Color`] and
 /// every color space bevy interpolates alone, and `beet_ui`'s `Paint`
 /// (`ui`), each alone and as an option ([`ReflectInterpolate::optional`]).
-/// The others, ie `Hsla`, interpolate only as a [`Color`]. With `raster` it
-/// answers `image/png` with a picture's frames ([`PngRenderer`]), and with
-/// `action` plays every [`Tween`] and [`Spin`] on its clock
-/// ([`TimelinePlayer`]).
+/// The others, ie `Hsla`, interpolate only as a [`Color`]. A `Quat` is seen
+/// as three angles ([`EulerDegrees`]) through its [`FieldView`]. With
+/// `raster` it answers `image/png` with a picture's frames ([`PngRenderer`]), and with `action` plays every
+/// [`Tween`] on its clock ([`TimelinePlayer`]).
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -41,6 +41,8 @@ impl Plugin for VectorPlugin {
 			Okhsla,
 			Xyza,
 		);
+		app.register_type::<EulerDegrees>()
+			.register_type_data::<Quat, ReflectFieldView>();
 		Self::register_text("path data, ie `M0 0L1 1Z`", PathData::parse);
 		app.register_type::<Fraction>().register_type::<PathData>();
 		#[cfg(feature = "ui")]
@@ -65,14 +67,14 @@ impl Plugin for VectorPlugin {
 		#[cfg(feature = "action")]
 		{
 			Self::register_text(
-				"a tween field, ie `Transform.scale` or `@fill`",
+				"a tween field, ie `Transform.scale`, `Transform.rotation:z` \
+				 or `@fill`",
 				TweenField::parse,
 			);
 			app.install_types::<beet_action::prelude::ActionPlugin>()
 				.register_type::<TweenField>()
 				.register_type::<EaseFunction>()
 				.register_type::<Option<Value>>()
-				.register_type::<Option<f32>>()
 				.add_plugins(Tween::register)
 				.add_systems(
 					Update,

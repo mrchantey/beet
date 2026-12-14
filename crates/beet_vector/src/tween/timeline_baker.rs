@@ -254,16 +254,13 @@ impl TimelineBaker {
 	/// them. A tween is named as one, its handler that of every parked run,
 	/// [`ContinueRun`].
 	fn name(world: &World, entity: Entity) -> String {
-		let action = match (
-			world.get::<Tween>(entity),
-			world.get::<Spin>(entity),
-			world.get::<ActionMeta>(entity),
-		) {
-			(Some(_), ..) => "`Tween` ".to_string(),
-			(_, Some(_), _) => "`Spin` ".to_string(),
-			(.., Some(meta)) => format!("`{}` ", meta.name().short()),
-			_ => default(),
-		};
+		let action =
+			match (world.get::<Tween>(entity), world.get::<ActionMeta>(entity))
+			{
+				(Some(_), _) => "`Tween` ".to_string(),
+				(_, Some(meta)) => format!("`{}` ", meta.name().short()),
+				_ => default(),
+			};
 		match SceneTarget::of(world, entity) {
 			Ok(SceneTarget {
 				document,

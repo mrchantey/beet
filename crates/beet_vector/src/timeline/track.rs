@@ -71,6 +71,12 @@ impl<T> Track<T> {
 			.unwrap_or_default()
 	}
 
+	/// Every segment begun by `time`, in the order they start, of two
+	/// starting together the later added last.
+	pub fn begun_by(&self, time: Duration) -> &[Segment<T>] {
+		&self.segments[..self.begun(time)]
+	}
+
 	/// The newest segment begun by `time`, none before the first starts.
 	pub fn active(&self, time: Duration) -> Option<&Segment<T>> {
 		self.begun(time)

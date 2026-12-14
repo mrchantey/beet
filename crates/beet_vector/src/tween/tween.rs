@@ -1,4 +1,4 @@
-//! [`Tween`] and [`Spin`], actions changing one value over time.
+//! [`Tween`], an action changing one value over time.
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::reflect_value_ext;
@@ -6,31 +6,41 @@ use bevy::reflect::TypeRegistry;
 use core::time::Duration;
 
 /// An action changing one value of its entity over time, from the value
-/// there to `to`, completing with [`Outcome::PASS`] when its clock reaches
-/// the change's end, so it composes with every other action.
+/// there to `to`, or by `by`, completing with [`Outcome::PASS`] when its
+/// clock reaches the change's end, so it composes with every other action.
 ///
 /// Its entity is the one [`ActionOf`] relates it, or a group above it, to,
 /// else its tree's agent ([`AgentQuery`]). Its value is `field`, ie
-/// `Transform.scale` or `@fill`, and `to` and `from` are read as that
-/// value's type through the spellings every seam takes, so `"#006C4F"` is a
-/// color. As it starts it adds one change to the [`TimelinePlayer`] beside
-/// its clock, so a tween of 600ms is one change, never one per frame. With
-/// no `duration` it is a set, passing at the instant it starts.
+/// `Transform.scale`, a field view's part, ie `Transform.rotation:z`, or `@fill`,
+/// and `to`, `by` and `from` are read as that value's type through the
+/// spellings every seam takes, so `"#006C4F"` is a color. As it starts it
+/// adds one change to the [`TimelinePlayer`] beside its clock, so a tween of
+/// 600ms is one change, never one per frame. With no `duration` it is a
+/// set, passing at the instant it starts.
 ///
 /// ```bsx
 /// <Tween field="Transform.scale" to={[1, 1, 1]} duration="600ms"
 /// 	ease=EaseFunction::BackOut {ActionOf($entity:bottom)}/>
+/// <!-- a spin, clockwise since y points down, passing a full turn -->
+/// <Tween field="Transform.rotation:z" by=360 duration="1200ms"
+/// 	{ActionOf($entity:logo)}/>
 /// ```
 ///
+/// `by` is a relative end, added to the value there as it starts in that
+/// value's stored form: a number to a number, a list to a list as long.
+///
 /// Of two changing one value, the newest begun wins and holds its end, the
-/// older still completing at its own end, changing nothing. One interrupted,
+/// older still completing at its own end, changing nothing. Two changing
+/// different parts of one value through its field view compose. One interrupted,
 /// by a [`Race`], a failing [`Parallel`] or an [`InterruptRun`], freezes the
 /// value where it was.
 ///
 /// ## Errors
-/// Fails its call, naming the tween, where its field names a type or field
-/// that does not exist, `to` or `from` cannot be read as its type, nothing
-/// lies between them, or an absent attribute has no `from`.
+/// Fails its call, naming the tween, where it holds both or neither of `to`
+/// and `by`, its field names a type, field or view part that does not exist
+/// or a field within a value stored whole, ie `Transform.scale.x`, its ends
+/// cannot be read as its type, `by` cannot be added, nothing lies between
+/// them, or an absent attribute has no `from`.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(ContinueRun)]
@@ -38,9 +48,10 @@ pub struct Tween {
 	/// The value changed.
 	#[reflect(@RequiredField)]
 	pub field: TweenField,
-	/// The value it changes to.
-	#[reflect(@RequiredField)]
-	pub to: Value,
+	/// The value it changes to, where it has no `by`.
+	pub to: Option<Value>,
+	/// How far it changes from the value there, where it has no `to`.
+	pub by: Option<Value>,
 	/// The value it changes from, the value there now where `None`.
 	pub from: Option<Value>,
 	/// How long the change takes, one second by default, none for a set.
@@ -49,35 +60,7 @@ pub struct Tween {
 	pub ease: EaseFunction,
 }
 
-/// An action turning its entity about Z by `degrees`, clockwise when
-/// positive, a turn that may pass a full one, which a [`Tween`] of a
-/// rotation cannot. It changes `Transform.rotation` as an angle, and is
-/// otherwise a [`Tween`].
-///
-/// ```bsx
-/// <Spin degrees=360 duration="1200ms" {ActionOf($entity:logo)}/>
-/// ```
-///
-/// ## Errors
-/// Fails its call where the entity has no [`Transform`], or its rotation is
-/// not about Z.
-#[derive(Debug, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-#[require(ContinueRun)]
-pub struct Spin {
-	/// How far it turns, in degrees, clockwise when positive.
-	#[reflect(@RequiredField)]
-	pub degrees: f32,
-	/// The angle about Z it turns from, the angle now where `None`.
-	pub from: Option<f32>,
-	/// How long the turn takes, one second by default.
-	pub duration: Duration,
-	/// The shape of the turn, [`EaseFunction::CubicInOut`] by default.
-	pub ease: EaseFunction,
-}
-
-/// The change a running [`Tween`] or [`Spin`] made, which an interruption
-/// freezes.
+/// The change a running [`Tween`] made, which an interruption freezes.
 #[derive(Debug, Clone, Component)]
 #[component(storage = "SparseSet", clone_behavior = Ignore)]
 struct TweenRun {
@@ -88,42 +71,24 @@ struct TweenRun {
 	/// The value it changes.
 	address: LiveAddress,
 	/// The change.
-	segment: Segment<TimelineValue>,
+	segment: Segment<Value>,
 }
 
-/// What a tween asks of its value as it starts.
-struct TweenChange {
-	field: TweenField,
-	/// Both ends, read once the value there now is known.
-	ends: TweenEnds,
-	duration: Duration,
-	ease: EaseFunction,
-}
-
-/// The ends of a [`TweenChange`].
-enum TweenEnds {
-	/// A [`Tween`]'s, authored values.
-	Values { from: Option<Value>, to: Value },
-	/// A [`Spin`]'s, angles about Z.
-	Turn { from: Option<f32>, degrees: f32 },
+/// Where a [`Tween`] ends.
+#[derive(Debug, Clone)]
+enum TweenEnd {
+	/// At this value.
+	To(Value),
+	/// This far from where it starts.
+	By(Value),
 }
 
 impl Default for Tween {
 	fn default() -> Self {
 		Self {
 			field: default(),
-			to: default(),
-			from: None,
-			duration: Duration::from_secs(1),
-			ease: EaseFunction::CubicInOut,
-		}
-	}
-}
-
-impl Default for Spin {
-	fn default() -> Self {
-		Self {
-			degrees: 0.,
+			to: None,
+			by: None,
 			from: None,
 			duration: Duration::from_secs(1),
 			ease: EaseFunction::CubicInOut,
@@ -139,7 +104,20 @@ impl Tween {
 	pub fn new(field: &str, to: impl Into<Value>) -> Result<Self> {
 		Self {
 			field: TweenField::parse(field)?,
-			to: to.into(),
+			to: Some(to.into()),
+			..default()
+		}
+		.xok()
+	}
+
+	/// Changes `field` by `by` from the value there, over one second.
+	///
+	/// # Errors
+	/// Errors where `field` is no tween field ([`TweenField::parse`]).
+	pub fn by(field: &str, by: impl Into<Value>) -> Result<Self> {
+		Self {
+			field: TweenField::parse(field)?,
+			by: Some(by.into()),
 			..default()
 		}
 		.xok()
@@ -163,46 +141,43 @@ impl Tween {
 		self
 	}
 
-	/// Registers both tweens, their starts and their interruptions.
+	/// Registers tweens, their starts and their interruptions.
 	pub(crate) fn register(app: &mut App) {
 		app.register_type::<Self>()
-			.register_type::<Spin>()
 			.add_observer(Self::on_start)
 			.add_observer(Self::on_interrupt);
 	}
 
-	/// As a run of a [`Tween`] or [`Spin`] starts, adds its change.
+	/// Where this tween ends.
+	///
+	/// # Errors
+	/// Errors where it holds both or neither of `to` and `by`.
+	fn end(&self) -> Result<TweenEnd> {
+		match (&self.to, &self.by) {
+			(Some(to), None) => TweenEnd::To(to.clone()).xok(),
+			(None, Some(by)) => TweenEnd::By(by.clone()).xok(),
+			(Some(_), Some(_)) => {
+				bevybail!("holds both `to` and `by`, where it takes one")
+			}
+			(None, None) => {
+				bevybail!("holds neither `to` nor `by`, where it takes one")
+			}
+		}
+	}
+
+	/// As a run of a [`Tween`] starts, adds its change.
 	fn on_start(
 		ev: On<StartRunning<()>>,
 		mut commands: Commands,
 		tweens: Query<&Tween>,
-		spins: Query<&Spin>,
 	) {
 		let action = ev.event().entity;
-		let change = match (tweens.get(action), spins.get(action)) {
-			(Ok(tween), _) => TweenChange {
-				field: tween.field.clone(),
-				ends: TweenEnds::Values {
-					from: tween.from.clone(),
-					to: tween.to.clone(),
-				},
-				duration: tween.duration,
-				ease: tween.ease,
-			},
-			(_, Ok(spin)) => TweenChange {
-				field: TweenField::parse("Transform.rotation")
-					.expect("a valid field"),
-				ends: TweenEnds::Turn {
-					from: spin.from,
-					degrees: spin.degrees,
-				},
-				duration: spin.duration,
-				ease: spin.ease,
-			},
-			_ => return,
+		let Ok(tween) = tweens.get(action) else {
+			return;
 		};
+		let tween = tween.clone();
 		commands.queue(move |world: &mut World| {
-			if let Err(err) = change.start(world, action)
+			if let Err(err) = tween.start(world, action)
 				&& let Ok(entity) = world.get_entity_mut(action)
 				&& let Err(err) = FailRun::<Outcome>::new(err).apply(entity)
 			{
@@ -230,50 +205,11 @@ impl Tween {
 	}
 
 	/// Ends the run, its change over.
-	fn end(mut entity: EntityWorldMut) -> Result {
+	fn finish(mut entity: EntityWorldMut) -> Result {
 		entity.remove::<TweenRun>();
 		EndRun(Outcome::PASS).apply(entity)
 	}
-}
 
-impl Spin {
-	/// Turns by `degrees`, clockwise when positive, over one second.
-	pub fn new(degrees: f32) -> Self {
-		Self {
-			degrees,
-			..default()
-		}
-	}
-
-	/// This turn over `duration`.
-	pub fn lasting(mut self, duration: Duration) -> Self {
-		self.duration = duration;
-		self
-	}
-
-	/// This turn shaped by `ease`.
-	pub fn eased(mut self, ease: EaseFunction) -> Self {
-		self.ease = ease;
-		self
-	}
-
-	/// The angle about Z of `rotation`, in degrees.
-	///
-	/// # Errors
-	/// Errors where it is a rotation about another axis.
-	fn angle_about_z(rotation: Quat) -> Result<f32> {
-		const EPSILON: f32 = 1e-5;
-		if rotation.x.abs() > EPSILON || rotation.y.abs() > EPSILON {
-			bevybail!(
-				"is turned about another axis than Z, so it cannot spin: \
-				 {rotation}"
-			);
-		}
-		(2. * rotation.z.atan2(rotation.w)).to_degrees().xok()
-	}
-}
-
-impl TweenChange {
 	/// Adds the change of `action`, run on its agent at its clock's time, and
 	/// says when it ends.
 	fn start(self, world: &mut World, action: Entity) -> Result {
@@ -296,6 +232,7 @@ impl TweenChange {
 			entity: agent,
 			field: field.clone(),
 		};
+		// the whole value there, a view part's field included
 		let base = field.target(world, agent).read(world).map_err(named)?;
 		let (from, to) =
 			self.ends(world, clock, &address, &base).map_err(named)?;
@@ -322,74 +259,107 @@ impl TweenChange {
 				address,
 				segment,
 			},
-			RunWake::new(now + self.duration, Tween::end),
+			RunWake::new(now + self.duration, Tween::finish),
 		));
 		Ok(())
 	}
 
 	/// Both ends of the change of `address`, from the value in effect now:
-	/// the change on its clock's player holding it, else `base`, the value
-	/// in the world.
+	/// the change on its clock's player holding it, else `base`, the whole
+	/// value in the world, a part read from it through its field view.
 	fn ends(
 		&self,
 		world: &World,
 		clock: Entity,
 		address: &LiveAddress,
-		base: &Option<TimelineValue>,
-	) -> Result<(TimelineValue, TimelineValue)> {
+		base: &Option<Value>,
+	) -> Result<(Value, Value)> {
+		let end = self.end()?;
 		let registry = world.resource::<AppTypeRegistry>().read();
 		let def_ids = world.resource::<DefIds>();
 		let target = address.target(&registry, def_ids)?;
-		let held = TimelinePlayer::sample(world, clock, address);
-		match &self.ends {
-			TweenEnds::Values { from, to } => {
-				let from = match from {
-					Some(from) => Self::stored(from, target, &registry)?,
-					None => match held {
-						Some(held) => held.to_timeline_value(&registry)?,
-						None => base.clone(),
-					}
-					.ok_or_else(|| {
-						bevyhow!("is absent, so a tween of it needs a `from`")
-					})?,
-				};
-				(from, Self::stored(to, target, &registry)?).xok()
+		let from = match &self.from {
+			Some(from) => Self::stored(from, target, &registry)?,
+			None => match TimelinePlayer::sample(world, clock, address) {
+				Some(held) => held.to_value(&registry)?,
+				None => Self::now(address, base, &registry, def_ids)?,
 			}
-			TweenEnds::Turn { from, degrees } => {
-				let from = match from {
-					Some(from) => *from,
-					None => {
-						let rotation = match held {
-							Some(held) => held.field::<Quat>(),
-							None => world
-								.get::<Transform>(address.entity)
-								.map(|transform| transform.rotation),
-						}
-						.ok_or_else(|| {
-							bevyhow!("has no `Transform` to spin")
-						})?;
-						Spin::angle_about_z(rotation)?
-					}
-				};
-				(
-					TimelineValue::Angle(from),
-					TimelineValue::Angle(from + degrees),
-				)
-					.xok()
+			.ok_or_else(|| {
+				bevyhow!("is absent, so a tween of it needs a `from`")
+			})?,
+		};
+		let to = match end {
+			TweenEnd::To(to) => Self::stored(&to, target, &registry)?,
+			TweenEnd::By(by) => {
+				let by = Self::stored(&by, target, &registry)?;
+				Self::add(&from, &by).ok_or_else(|| {
+					bevyhow!(
+						"cannot be changed by `{by}` from `{from}`, a number \
+						 adding to a number and a list to a list as long"
+					)
+				})?
 			}
+		};
+		(from, to).xok()
+	}
+
+	/// The value of `address` in `base`, the whole value there, a part read
+	/// through its field view.
+	fn now(
+		address: &LiveAddress,
+		base: &Option<Value>,
+		registry: &TypeRegistry,
+		def_ids: &DefIds,
+	) -> Result<Option<Value>> {
+		if address.view_part().is_none() {
+			return base.clone().xok();
+		}
+		let mut sampler = TimelineSampler::default();
+		sampler.insert_base(
+			address.clone(),
+			base.as_ref(),
+			registry,
+			def_ids,
+		)?;
+		sampler
+			.sample_address(address, Duration::ZERO)
+			.map(|part| part.to_value(registry))
+			.transpose()?
+			.flatten()
+			.xok()
+	}
+
+	/// `from` and `by` added in their stored form, a number to a number and
+	/// a list to a list as long, `None` for anything else.
+	fn add(from: &Value, by: &Value) -> Option<Value> {
+		let number = |value: &Value| match value {
+			Value::Int(value) => Some(*value as f64),
+			Value::Uint(value) => Some(*value as f64),
+			Value::Float(value) => Some(*value),
+			_ => None,
+		};
+		match (from, by) {
+			(Value::List(from), Value::List(by)) if from.len() == by.len() => {
+				from.iter()
+					.zip(by)
+					.map(|(from, by)| Self::add(from, by))
+					.collect::<Option<Vec<_>>>()
+					.map(Value::List)
+			}
+			(from, by) => Some(Value::Float(number(from)? + number(by)?)),
 		}
 	}
 
-	/// `value` in its type's own serde form, as a stored timeline holds it:
-	/// an attribute's as markup holds it, a field's read through its type's
-	/// spellings, so `"#006C4F"` is the color's serde form.
+	/// `value` in its type's stored form, as a stored timeline holds it: an
+	/// attribute's as markup holds it, a field's or a part's read through its
+	/// type's spellings, so `"#006C4F"` is the color's stored form.
 	fn stored(
 		value: &Value,
 		target: TimelineTarget,
 		registry: &TypeRegistry,
-	) -> Result<TimelineValue> {
+	) -> Result<Value> {
 		let TimelineTarget::Field(type_id) = target else {
-			return TimelineValue::Value(value.clone()).xok();
+			return value.clone().xok();
 		};
 		let Some(reflected) = reflect_value_ext::value_to_reflect(
 			value,
@@ -405,7 +375,6 @@ impl TweenChange {
 		};
 		reflect_value_ext::reflect_to_value(reflected.as_ref(), registry)
 			.unwrap_or_else(|| value.clone())
-			.xmap(TimelineValue::Value)
 			.xok()
 	}
 }
@@ -425,21 +394,13 @@ impl TweenRun {
 		{
 			return Ok(());
 		}
-		let reached = match (&self.segment.from, &self.segment.to) {
-			(TimelineValue::Angle(from), TimelineValue::Angle(to)) => {
-				let eased =
-					*self.segment.progress(now).eased(self.segment.ease);
-				Some(TimelineValue::Angle(from + (to - from) * eased))
-			}
-			_ => {
-				let registry = world.resource::<AppTypeRegistry>().clone();
-				TimelinePlayer::sample(world, self.clock, &self.address)
-					.map(|held| held.to_timeline_value(&registry.read()))
-					.transpose()?
-					.flatten()
-			}
-		};
-		let Some(reached) = reached else {
+		let registry = world.resource::<AppTypeRegistry>().clone();
+		let Some(reached) =
+			TimelinePlayer::sample(world, self.clock, &self.address)
+				.map(|held| held.to_value(&registry.read()))
+				.transpose()?
+				.flatten()
+		else {
 			return Ok(());
 		};
 		TimelinePlayer::push(
@@ -452,31 +413,5 @@ impl TweenRun {
 				.starting(now)
 				.lasting(Duration::ZERO),
 		)
-	}
-}
-
-impl SampledValue {
-	/// This value as a timeline holds one, `None` for an attribute not
-	/// there.
-	///
-	/// # Errors
-	/// Errors where a field's value has no serde form.
-	pub fn to_timeline_value(
-		&self,
-		registry: &TypeRegistry,
-	) -> Result<Option<TimelineValue>> {
-		match self {
-			Self::Absent => None,
-			Self::Attribute(value) => Some(TimelineValue::Value(value.clone())),
-			Self::Field(value) => Some(TimelineValue::Value(
-				// deref the `Arc`, itself reflected, to the value it holds
-				reflect_value_ext::reflect_to_value(
-					value.as_ref().as_partial_reflect(),
-					registry,
-				)
-				.ok_or_else(|| bevyhow!("holds a value with no serde form"))?,
-			)),
-		}
-		.xok()
 	}
 }

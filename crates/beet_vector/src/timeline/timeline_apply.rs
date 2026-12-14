@@ -39,7 +39,7 @@ impl TimelineSampler<SceneAddress> {
 	/// let width = SceneAddress::parse("bottom/@width", AddressRoot::Compiled).unwrap();
 	/// let mut timeline = Timeline::default();
 	/// timeline
-	/// 	.insert_base(width.clone(), TimelineValue::Value(Value::str("0")))
+	/// 	.insert_base(width.clone(), Value::str("0"))
 	/// 	.push_change(width, Segment::new(Value::str("0").into(), Value::str("10").into()))
 	/// 	.unwrap();
 	/// let sampler = {
@@ -167,10 +167,7 @@ mod test {
 			.with_field(FieldPath::new(["scale"]));
 		let mut timeline = Timeline::default();
 		timeline
-			.insert_base(
-				scale.clone(),
-				TimelineValue::Value(value!([0., 0., 0.])),
-			)
+			.insert_base(scale.clone(), value!([0., 0., 0.]))
 			.push_change(
 				scale,
 				Segment::new(
@@ -233,8 +230,7 @@ mod test {
 				AddressRoot::Compiled,
 			)
 			.unwrap();
-			timeline
-				.insert_base(address, TimelineValue::Value(Value::str("red")));
+			timeline.insert_base(address, Value::str("red"));
 		}
 		let sampler = {
 			let registry = world.resource::<AppTypeRegistry>().read();

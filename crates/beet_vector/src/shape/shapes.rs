@@ -544,7 +544,6 @@ mod test {
 		let value = |text: &str| {
 			reflect_value_ext::reflect_to_value(&Some(paint(text)), &registry)
 				.unwrap()
-				.xmap(TimelineValue::Value)
 		};
 		let mut timeline = Timeline::default();
 		timeline

@@ -204,18 +204,18 @@ async fn defaults() {
 		panic!("a change");
 	};
 	ease.xpect_eq(EaseFunction::CubicInOut);
-	from.clone()
-		.xpect_eq(TimelineValue::Value(value!([0.5, 0.5, 0.5])));
+	from.clone().xpect_eq(value!([0.5, 0.5, 0.5]));
 }
 
-/// A spin turns past a full turn, which a rotation's own interpolation
-/// cannot.
+/// A turn of the rotation's `z` passes a full turn, which a rotation's own
+/// interpolation cannot, and its part reads back as eased.
 #[beet_core::test]
-async fn spins_past_a_full_turn() {
+async fn turns_past_a_full_turn() {
 	let mut world = world();
 	let (site, leaf, _) = picture(&mut world, |leaf| {
 		(
-			Spin::new(450.)
+			Tween::by("Transform.rotation:z", 450.)
+				.unwrap()
 				.lasting(millis(1000))
 				.eased(EaseFunction::Linear),
 			ActionOf(leaf),
@@ -226,6 +226,13 @@ async fn spins_past_a_full_turn() {
 	sample::<Quat>(&world, &timeline, &rotation, millis(400))
 		.angle_between(Quat::from_rotation_z(180f32.to_radians()))
 		.xpect_close_within(0., 1e-3);
+	sample::<f32>(
+		&world,
+		&timeline,
+		&rotation.with_view_part("z"),
+		millis(900),
+	)
+	.xpect_close_within(405., 1e-3);
 	world
 		.get::<Transform>(leaf)
 		.unwrap()
@@ -234,20 +241,96 @@ async fn spins_past_a_full_turn() {
 		.xpect_close_within(0., 1e-3);
 }
 
-/// A spin off Z is refused, naming the tween.
+/// A yaw and a pitch eased together compose, and a later tween of the whole
+/// rotation takes over both.
 #[beet_core::test]
-async fn refuses_a_spin_off_z() {
+async fn parts_compose_and_the_whole_takes_over() {
 	let mut world = world();
-	let (site, leaf, _) =
-		picture(&mut world, |leaf| (Spin::new(90.), ActionOf(leaf)));
-	world.get_mut::<Transform>(leaf).unwrap().rotation =
-		Quat::from_rotation_y(1.);
-	bake(&mut world, site)
-		.await
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("the tween at")
-		.xpect_contains("turned about another axis than Z");
+	let (site, ..) = picture(&mut world, |leaf| {
+		let turn = |part: &str, by: f32| {
+			(
+				Tween::by(&format!("Transform.rotation:{part}"), by)
+					.unwrap()
+					.lasting(millis(1000))
+					.eased(EaseFunction::Linear),
+				ActionOf(leaf),
+			)
+		};
+		(Sequence::new(), children![
+			(Parallel::new(), children![turn("y", 90.), turn("x", 30.)]),
+			(
+				Tween::new("Transform.rotation", value!([0., 0., 0., 1.]))
+					.unwrap()
+					.lasting(millis(1000))
+					.eased(EaseFunction::Linear),
+				ActionOf(leaf)
+			),
+		])
+	});
+	let timeline = bake(&mut world, site).await.unwrap();
+	let rotation = address::<Transform>(&world, "rotation");
+	let euler = |yaw: f32, pitch: f32| {
+		Quat::from_euler(
+			EulerRot::YXZ,
+			yaw.to_radians(),
+			pitch.to_radians(),
+			0.,
+		)
+	};
+	sample::<Quat>(&world, &timeline, &rotation, millis(500))
+		.angle_between(euler(45., 15.))
+		.xpect_close_within(0., 1e-3);
+	sample::<Quat>(&world, &timeline, &rotation, millis(1500))
+		.angle_between(euler(90., 30.).slerp(Quat::IDENTITY, 0.5))
+		.xpect_close_within(0., 1e-3);
+	// a part no change holds reads from the whole value
+	sample::<f32>(
+		&world,
+		&timeline,
+		&rotation.with_view_part("y"),
+		millis(2000),
+	)
+	.xpect_close_within(0., 1e-3);
+}
+
+/// What a tween cannot reach or add is refused, naming the tween.
+#[beet_core::test]
+async fn refuses_what_it_cannot_change() {
+	for (tween, expected) in [
+		(
+			Tween::new("Transform.scale.x", 1.).unwrap(),
+			"points within `scale`, a `Vec3` stored whole",
+		),
+		(
+			Tween::new("Transform.rotation:w", 1.).unwrap(),
+			"which `Quat`'s view has not, its parts `x`, `y`, `z`",
+		),
+		(
+			Tween::by("Transform.translation:z", 1.).unwrap(),
+			"of `Vec3`, which has no view",
+		),
+		(
+			Tween::by("@fill", "blue").unwrap().from("red"),
+			"cannot be changed by `blue` from `red`",
+		),
+		(
+			Tween {
+				by: Some(1.into()),
+				..Tween::new("Transform.scale", value!([1., 1., 1.])).unwrap()
+			},
+			"holds both `to` and `by`",
+		),
+	] {
+		let mut world = world();
+		let (site, ..) =
+			picture(&mut world, |leaf| (tween.clone(), ActionOf(leaf)));
+		bake(&mut world, site)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the tween at")
+			.xpect_contains(expected);
+	}
 }
 
 /// A set passes at the instant it starts, the next change starting there.
@@ -606,7 +689,12 @@ async fn a_bake_and_a_live_run_agree() {
 				ActionOf(leaf)
 			),
 			(Parallel::new(), children![
-				(Spin::new(90.).lasting(millis(130)), ActionOf(leaf)),
+				(
+					Tween::by("Transform.rotation:z", 90.)
+						.unwrap()
+						.lasting(millis(130)),
+					ActionOf(leaf)
+				),
 				EndInDuration::pass(millis(70)),
 			]),
 			grow(leaf, 0.5, 90),

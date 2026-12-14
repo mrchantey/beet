@@ -34,7 +34,6 @@ struct StoredTimeline {
 enum StoredBase {
 	Absent,
 	Value(Value),
-	Angle(f32),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -49,8 +48,8 @@ struct StoredEdits {
 enum StoredEdit {
 	Change {
 		address: SmolStr,
-		from: TimelineValue,
-		to: TimelineValue,
+		from: Value,
+		to: Value,
 		#[serde(with = "duration_str")]
 		duration: Duration,
 		ease: EaseFunction,
@@ -92,12 +91,7 @@ impl StoredTimeline {
 				.map(|(address, value)| {
 					let value = match value.cloned() {
 						None => StoredBase::Absent,
-						Some(TimelineValue::Value(value)) => {
-							StoredBase::Value(value)
-						}
-						Some(TimelineValue::Angle(angle)) => {
-							StoredBase::Angle(angle)
-						}
+						Some(value) => StoredBase::Value(value),
 					};
 					(write_address(address)?, value).xok()
 				})
@@ -127,8 +121,7 @@ impl StoredTimeline {
 		for (address, value) in self.base {
 			let value = match value {
 				StoredBase::Absent => None,
-				StoredBase::Value(value) => Some(TimelineValue::Value(value)),
-				StoredBase::Angle(angle) => Some(TimelineValue::Angle(angle)),
+				StoredBase::Value(value) => Some(value),
 			};
 			timeline.insert_base(read_address(&address)?, value);
 		}
@@ -225,38 +218,26 @@ mod test {
 	/// One of everything a timeline can hold.
 	fn timeline() -> Timeline {
 		let scale = address("leaf/com.example.garden#plant.scale");
-		let turn = address("0/svg.0/com.example.garden#plant.turn");
+		let turn = address("0/svg.0/com.example.garden#plant.turn:z");
 		let mut timeline = Timeline::default();
 		timeline
-			.insert_base(
-				scale.clone(),
-				TimelineValue::Value(value!([0., 0.5, 1.])),
-			)
-			.insert_base(turn.clone(), TimelineValue::Angle(30.))
+			.insert_base(scale.clone(), value!([0., 0.5, 1.]))
+			.insert_base(turn.clone(), Value::from(30.))
 			.insert_base(address("leaf/@fill"), None)
-			.insert_base(
-				address("@stroke-width"),
-				TimelineValue::Value(1.5.into()),
-			)
+			.insert_base(address("@stroke-width"), Value::from(1.5))
 			.push_change(
 				scale,
-				Segment::new(
-					value!([0., 0.5, 1.]).into(),
-					value!([1., 1., 1.]).into(),
-				)
-				.starting(Duration::from_millis(1200))
-				.lasting(Duration::from_nanos(600_000_001))
-				.eased(EaseFunction::Elastic(12.)),
+				Segment::new(value!([0., 0.5, 1.]), value!([1., 1., 1.]))
+					.starting(Duration::from_millis(1200))
+					.lasting(Duration::from_nanos(600_000_001))
+					.eased(EaseFunction::Elastic(12.)),
 			)
 			.unwrap()
 			.push_change(
 				turn,
-				Segment::new(
-					TimelineValue::Angle(0.),
-					TimelineValue::Angle(360.),
-				)
-				.starting(Duration::from_millis(1200))
-				.eased(EaseFunction::Steps(4, JumpAt::Both)),
+				Segment::new(Value::from(0.), Value::from(360.))
+					.starting(Duration::from_millis(1200))
+					.eased(EaseFunction::Steps(4, JumpAt::Both)),
 			)
 			.unwrap()
 			.push(secs(3.), TimelineEdit::Play {
@@ -316,8 +297,8 @@ mod test {
 				"base": {},
 				"edits": [{"time": "0s", "edits": [{"change": {
 					"address": (address),
-					"from": {"angle": 0.},
-					"to": {"angle": 1.},
+					"from": 0.,
+					"to": 1.,
 					"duration": "1s",
 					"ease": "Linear"
 				}}]}]

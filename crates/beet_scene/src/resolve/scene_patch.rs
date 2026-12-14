@@ -95,6 +95,13 @@ impl ScenePatch {
 		{
 			return Err("sets into a list, which is set whole".into());
 		}
+		if let Some(part) = target.view_part() {
+			return Err(format!(
+				"names the view part `{part}`, where a patch sets the whole \
+				 field, ie `{}`",
+				target.clone().without_view_part().without_scene()
+			));
+		}
 		if let Some(AddressComponent::Named(name)) = target.component() {
 			return Err(format!(
 				"names `{name}` as markup does, where a patch names a def id"
@@ -246,6 +253,12 @@ mod test {
 			.xpect_contains("set whole");
 		err("main.bsx#0/org.beet.ui#theme.hue", PatchOp::Remove)
 			.xpect_contains("removes a field");
+		err(
+			"main.bsx#logo/org.beet.vnd.bevytransform#transform.rotation:z",
+			PatchOp::Set(value!(30.)),
+		)
+		.xpect_contains("view part `z`")
+		.xpect_contains("`logo/org.beet.vnd.bevytransform#transform.rotation`");
 		err(theme, PatchOp::Move {
 			parent: None,
 			after: None,
