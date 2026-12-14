@@ -204,9 +204,12 @@ async fn until_changed(
 ) -> String {
 	poll_ext::poll_async_with(
 		async || {
-			// a read mid-reload (the document torn down) errors: keep polling
+			// a read mid-reload errors (the document torn down) or reads blank
+			// (the new document painted before its sheet): keep polling
 			match read().await {
-				Ok(value) if value != previous => ControlFlow::Break(value),
+				Ok(value) if !value.is_empty() && value != previous => {
+					ControlFlow::Break(value)
+				}
 				_ => ControlFlow::Continue(()),
 			}
 			.xok()
