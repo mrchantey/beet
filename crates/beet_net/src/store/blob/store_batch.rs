@@ -293,6 +293,7 @@ mod test {
 	fn round_trips_each_format() {
 		for media_type in [
 			MediaType::Json,
+			#[cfg(feature = "postcard")]
 			MediaType::Postcard,
 			MediaType::MultipartMixed,
 			MediaType::FormData,
