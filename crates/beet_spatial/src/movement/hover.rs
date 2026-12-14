@@ -1,9 +1,9 @@
 use beet_action::prelude::*;
-use beet_core::prelude::When;
 use beet_core::prelude::*;
 use core::f32::consts::TAU;
 
-/// Translates the agent up and down in a sine wave.
+/// Translates the agent up and down in a sine wave, from the middle as its
+/// run starts, on its [`RunClock`].
 ///
 /// A long-running action: stays [`Running`] while active, hovering
 /// the agent every frame.
@@ -42,13 +42,15 @@ impl Hover {
 	pub fn new(speed: f32, height: f32) -> Self { Self { speed, height } }
 }
 
+/// Places each hovering agent on its wave, at the time on its clock since its
+/// run started.
 pub(crate) fn hover(
-	time: When<Res<Time>>,
 	actions: Populated<(Entity, &Hover), With<Running>>,
+	clocks: ClockQuery,
 	mut agents: AgentQuery<&mut Transform>,
 ) -> Result {
 	for (action, hover) in actions.iter() {
-		let elapsed = time.elapsed_secs();
+		let elapsed = clocks.since_started(action)?.as_secs_f32();
 		let y = ops::sin(TAU * elapsed * hover.speed) * hover.height;
 		agents.get_mut(action)?.translation.y = y;
 	}
@@ -65,7 +67,8 @@ mod test {
 	fn works() {
 		let mut app = App::new();
 
-		app.add_plugins(BeetSpatialPlugins).init_resource::<Time>();
+		app.add_plugins((AsyncPlugin, ActionPlugin, BeetSpatialPlugins))
+			.init_resource::<Time>();
 
 		let agent = app
 			.world_mut()
@@ -84,5 +87,28 @@ mod test {
 			.unwrap()
 			.translation
 			.xpect_eq(Vec3::new(0., 1., 0.));
+	}
+
+	/// A paused clock holds a hover where it is.
+	#[beet_core::test]
+	fn stands_still_on_a_paused_clock() {
+		let mut app = App::new();
+		app.add_plugins((AsyncPlugin, ActionPlugin, BeetSpatialPlugins))
+			.init_resource::<Time>();
+		let agent = app
+			.world_mut()
+			.spawn((
+				RunClock::paused(),
+				Transform::default(),
+				Hover::default(),
+				Running::<Outcome>::new(OutHandler::default()),
+			))
+			.id();
+		app.update_with_millis(250);
+		app.world()
+			.get::<Transform>(agent)
+			.unwrap()
+			.translation
+			.xpect_eq(Vec3::ZERO);
 	}
 }

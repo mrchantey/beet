@@ -29,7 +29,7 @@ pub fn movement_plugin(app: &mut App) {
 			)
 				.chain()
 				.in_set(PostTickSet),
-			(hover, translate).in_set(TickSet),
+			(hover, translate).in_set(TickSet).after(RunClockSet),
 		),
 	)
 	.register_type::<Mass>()

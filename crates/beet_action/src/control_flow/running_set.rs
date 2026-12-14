@@ -24,7 +24,6 @@ use core::marker::PhantomData;
 /// TuiServer)}>` is one entity holding one action and two facets. A facet joins
 /// through [`RunningSet::add`]; this is never inserted directly.
 #[derive(Component)]
-#[require(RunTimer)]
 #[require(Action<In, Out> = RunningSet::<In, Out>::action())]
 #[component(
 	on_add = Action::<In, Out>::assert_provider::<Self>,

@@ -37,6 +37,7 @@ mod translate_grid;
 pub use self::translate_grid::*;
 
 use crate::prelude::*;
+use beet_action::prelude::RunClockSet;
 use beet_core::prelude::*;
 use beet_spatial::prelude::PostTickSet;
 use beet_spatial::prelude::TickSet;
@@ -51,12 +52,13 @@ impl Plugin for FrozenLakePlugin {
 			.add_systems(
 				Update,
 				(
-					translate_grid.in_set(TickSet),
+					translate_grid.in_set(TickSet).after(RunClockSet),
 					step_environment::<FrozenLakeQTableSession>.in_set(TickSet),
 					reward_grid.in_set(PostTickSet),
 					spawn_frozen_lake_episode.in_set(PostTickSet),
 				),
 			)
+			.add_observer(TranslateGrid::start)
 			.init_asset::<QTable<GridPos, GridDirection>>()
 			.register_type::<GridPos>()
 			.register_type::<GridDirection>()

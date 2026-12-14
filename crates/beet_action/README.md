@@ -127,7 +127,9 @@ The set owns the entity's single parked action: calling it parks a `Running<Out>
 
 Servers (`HttpServer`, `CliServer`, `TuiServer`, ...) are just facets, with no exceptions: see `beet_net` for the server topology and the lifecycle verbs (`CallOnReady`, `CallOnStart`) that call these actions. A behavior a load runs with no process answer, ie a windowed scene's endless `Repeat`, takes `RunOnReady`, the load verb that writes no exit and the gate (`LoadGate`) `CallOnReady` shares.
 
-## Waiting: the run clock
+## Time: the run clock
+
+A run keeps time by its clock alone: it reads it (`ClockQuery`'s `now` and `delta`), waits on it and measures from the instant it started on it (`ClockQuery::since_started`). Bevy's `Time` is read, among runs, only as the global clock's feed, while a system that is no run, ie physics, keeps it.
 
 A run waits on its [`RunClock`], the nearest at or above it, else the global entity's, by parking with a [`RunWake`], never by sleeping, so a picture's own clock pauses or speeds everything beneath it, and a bake runs the same actions on a clock jumping from wake to wake ([`EndInDuration`] is one). A clock holds still until the work its wakes set off has settled ([`ActionCalls::is_settled`]), so a run following another starts the instant the first ended. The `run_clock` module docs hold the whole model.
 

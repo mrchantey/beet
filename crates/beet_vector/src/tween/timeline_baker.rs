@@ -120,6 +120,21 @@ impl TimelineBaker {
 			.await
 	}
 
+	/// Bakes the document loaded at `site` and holds its timeline there as
+	/// its [`BakedTimeline`], which a frame of the site draws.
+	///
+	/// # Errors
+	/// Errors as [`Self::bake`] does.
+	pub async fn bake_at(&self, world: &AsyncWorld, site: Entity) -> Result {
+		let timeline = self.bake(world, site).await?;
+		world
+			.with(move |world: &mut World| -> Result {
+				world.get_entity_mut(site)?.insert(BakedTimeline(timeline));
+				Ok(())
+			})
+			.await
+	}
+
 	/// Resolves once the run at `site` cannot end, with the refusal saying
 	/// why, else never.
 	async fn watch(&self, world: &AsyncWorld, site: Entity) -> Result {

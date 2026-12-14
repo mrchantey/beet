@@ -104,31 +104,37 @@ where
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use bevy::time::TimeUpdateStrategy;
 
-	/// A call replacing a run whose caller dropped its call runs its whole
-	/// duration, never the rest of the dropped one's.
+	/// A call replacing a run whose caller dropped its call measures from its
+	/// own start, never the dropped one's.
 	#[beet_core::test]
-	async fn a_replaced_run_restarts_its_timer() {
+	async fn a_replaced_run_measures_from_its_start() {
 		let mut world =
 			(MinimalPlugins, AsyncPlugin, ActionPlugin).into_world();
+		world.insert_resource(TimeUpdateStrategy::ManualDuration(
+			Duration::from_secs(3),
+		));
 		let entity = world
 			.spawn(EndInDuration::pass(Duration::from_secs(10)))
 			.insert(Running::<Outcome>::new(OutHandler::default()))
 			.id();
-		world
-			.get_mut::<RunTimer>(entity)
-			.unwrap()
-			.last_run
-			.tick(Duration::from_secs(9));
+		let since_started = |world: &mut World| {
+			world
+				.with_state::<ClockQuery, _>(|clocks| {
+					clocks.since_started(entity)
+				})
+				.unwrap()
+		};
+		for _ in 0..3 {
+			world.update_local();
+		}
+		(since_started(&mut world) > Duration::ZERO).xpect_true();
 		world
 			.entity_mut(entity)
 			.insert(Running::<Outcome>::new(OutHandler::default()));
-		world
-			.get::<RunTimer>(entity)
-			.unwrap()
-			.last_run
-			.elapsed()
-			.xpect_eq(Duration::ZERO);
+		world.flush();
+		since_started(&mut world).xpect_eq(Duration::ZERO);
 	}
 
 	#[beet_core::test]

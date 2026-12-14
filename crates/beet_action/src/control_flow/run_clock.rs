@@ -22,6 +22,13 @@
 //!     settle -->|"yes"| limit
 //! ```
 //!
+//! A run keeps time by its clock alone: it reads it ([`ClockQuery::now`],
+//! [`ClockQuery::delta`]), waits on it ([`RunWake`], never a poll) and
+//! measures from the instant it started on it ([`ClockQuery::since_started`]).
+//! Among runs, [`Time`] is read in one place, the global clock's feed, so a
+//! paused, sped or baked clock carries every run beneath it. A system that is
+//! no run, ie physics, keeps [`Time`].
+//!
 //! A live clock ([`ClockLimit::Elapsed`]) holds a few updates at most
 //! ([`RunClock::LIVE_HOLD`]) then lets time flow on, as it does for a person
 //! watching, catching up on the next update. A bake's clock
@@ -111,6 +118,28 @@ pub struct RunWake {
 	at: Duration,
 	/// Ends the run, ie an [`EndRun`] with its value.
 	end: fn(EntityWorldMut) -> Result,
+}
+
+/// The instant on its clock an entity's run last started, stamped as its
+/// [`Running`] is inserted, a new call's included, and read as
+/// [`ClockQuery::since_started`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
+#[component(storage = "SparseSet", clone_behavior = Ignore)]
+pub struct RunStarted(Duration);
+
+impl RunStarted {
+	/// When on its clock the run started.
+	pub fn at(&self) -> Duration { self.0 }
+
+	/// Stamps the run of `entity` as starting now on its clock, where it has
+	/// one: a world with no global entity, or no [`ActionPlugin`], has none.
+	pub(crate) fn stamp(mut entity: EntityWorldMut) {
+		if let Ok(Ok(now)) =
+			entity.try_with_state::<ClockQuery, _>(|id, clocks| clocks.now(id))
+		{
+			entity.insert(Self(now));
+		}
+	}
 }
 
 impl Default for RunClock {
@@ -368,6 +397,8 @@ pub struct ClockQuery<'w, 's> {
 	calls: Query<'w, 's, &'static ActionCalls>,
 	/// The loops an endless bake is named by.
 	loops: Query<'w, 's, (), With<RunLoop>>,
+	/// When each run last started.
+	started: Query<'w, 's, &'static RunStarted>,
 }
 
 impl ClockQuery<'_, '_> {
@@ -387,6 +418,23 @@ impl ClockQuery<'_, '_> {
 	/// Errors as [`Self::clock`] does.
 	pub fn now(&self, entity: Entity) -> Result<Duration> {
 		self.clocks.get(entity).map(RunClock::now)
+	}
+
+	/// How far `entity`'s clock moved this update.
+	///
+	/// # Errors
+	/// Errors as [`Self::clock`] does.
+	pub fn delta(&self, entity: Entity) -> Result<Duration> {
+		self.clocks.get(entity).map(RunClock::delta)
+	}
+
+	/// How long on its clock since `entity`'s run last started.
+	///
+	/// # Errors
+	/// Errors where it has never run, or as [`Self::clock`] does.
+	pub fn since_started(&self, entity: Entity) -> Result<Duration> {
+		let started = self.started.get(entity)?.at();
+		self.now(entity)?.saturating_sub(started).xok()
 	}
 
 	/// Each clock and the clock above it, `None` for the global entity's,
@@ -598,5 +646,34 @@ mod test {
 		let (now, most) = run_waits([100, 250]).await;
 		now.xpect_eq(millis(350));
 		(most <= RunClock::LIVE_HOLD).xpect_true();
+	}
+
+	/// A run measures from its start on its own clock, a nested one of speed
+	/// two moving twice as far as the global entity's.
+	#[beet_core::test]
+	fn measures_from_its_start_on_its_clock() {
+		let mut world = (MinimalPlugins, ActionPlugin).into_world();
+		world.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+			millis(100),
+		));
+		let run = world
+			.spawn((
+				RunClock {
+					speed: 2.,
+					..default()
+				},
+				children![Running::<Outcome>::new(OutHandler::default())],
+			))
+			.get::<Children>()
+			.unwrap()[0];
+		for _ in 0..3 {
+			world.update_local();
+		}
+		let since_started = world
+			.with_state::<ClockQuery, _>(|clocks| clocks.since_started(run))
+			.unwrap();
+		let global = world.global().get::<RunClock>().unwrap().now();
+		(global > Duration::ZERO).xpect_true();
+		since_started.xpect_eq(global * 2);
 	}
 }

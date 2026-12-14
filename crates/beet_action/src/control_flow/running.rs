@@ -38,7 +38,7 @@ use core::marker::PhantomData;
 	on_add = ActionCalls::register_running::<T>,
 	on_insert = Self::on_insert,
 )]
-#[require(RunTimer, ActionCalls)]
+#[require(ActionCalls)]
 pub struct Running<T = Outcome>
 where
 	T: 'static + Send + Sync,
@@ -60,11 +60,13 @@ where
 		}
 	}
 
-	/// Queues the watch of a run its caller can cancel.
+	/// Stamps the run's start on its clock ([`RunStarted`]) and queues the
+	/// watch of a run its caller can cancel.
 	fn on_insert(mut world: DeferredWorld, cx: HookContext) {
 		world
 			.commands()
 			.entity(cx.entity)
+			.queue_silenced(RunStarted::stamp)
 			.queue_silenced(Self::watch);
 	}
 
@@ -265,7 +267,6 @@ impl<In: 'static + Send + Sync> StartRunning<In> {
 /// provider-integrity guard ([`Action::assert_provider`]) raises instead; move
 /// the explicit action to its own entity.
 #[derive(Component)]
-#[require(RunTimer)]
 #[require(Action<In, Out> = ContinueRun::<In, Out>::start_running())]
 #[component(on_add = Action::<In, Out>::assert_provider::<Self>)]
 pub struct ContinueRun<In = (), Out = Outcome>
@@ -475,11 +476,7 @@ impl EntityCommand for InterruptRun {
 }
 
 /// Registers the long-running action lifecycle for an `In`/`Out` pair:
-/// [`EndInDuration`] reflection and its start, plus the [`RunTimer`] reset
-/// observers keyed on [`Running<Out>`].
-///
-/// [`tick_run_timers`] and [`RunTimer`] itself are registered once by
-/// [`ActionPlugin`] since they are not generic.
+/// [`EndInDuration`] reflection and its start.
 pub(crate) fn running_plugin<In, Out>(app: &mut App)
 where
 	In: 'static + Send + Sync + TypePath,
@@ -499,60 +496,7 @@ where
 		// the concrete type (the derive can't carry `#[reflect(Default)]`, since not
 		// every `Out` is `Default`).
 		.register_type_data::<EndInDuration<In, Out>, ReflectDefault>()
-		.add_observer(EndInDuration::<In, Out>::start)
-		.add_observer(reset_run_time_started::<Out>)
-		.add_observer(reset_run_timer_stopped::<Out>);
-}
-
-/// Tracks elapsed time since an action last started and last ended, on its
-/// [`RunClock`].
-///
-/// Both timers tick continuously, even when the action is not [`Running`],
-/// enabling patterns like "run if inactive for duration".
-#[derive(Default, Debug, Component, Reflect)]
-#[reflect(Component, Default)]
-pub struct RunTimer {
-	/// Time since [`Running`] was last inserted.
-	pub last_run: Stopwatch,
-	/// Time since [`Running`] was last removed.
-	pub last_end: Stopwatch,
-}
-
-/// Ticks every [`RunTimer`] by how far its [`RunClock`] moved.
-pub(crate) fn tick_run_timers(
-	mut timers: Populated<(Entity, &mut RunTimer)>,
-	clocks: AncestorQuery<&RunClock>,
-) {
-	for (entity, mut timer) in timers.iter_mut() {
-		let delta = clocks.get(entity).map(RunClock::delta).unwrap_or_default();
-		timer.last_run.tick(delta);
-		timer.last_end.tick(delta);
-	}
-}
-
-/// Resets `last_run` when a [`Running`] is inserted, one replacing a run whose
-/// caller dropped its call included, so the new run gets its whole duration.
-pub(crate) fn reset_run_time_started<T>(
-	ev: On<Insert<Running<T>>>,
-	mut query: Populated<&mut RunTimer>,
-) -> Result
-where
-	T: 'static + Send + Sync,
-{
-	query.get_mut(ev.event().event_target())?.last_run.reset();
-	Ok(())
-}
-
-/// Resets `last_end` when [`Running`] is removed.
-pub(crate) fn reset_run_timer_stopped<T>(
-	ev: On<Remove<Running<T>>>,
-	mut query: Populated<&mut RunTimer>,
-) -> Result
-where
-	T: 'static + Send + Sync,
-{
-	query.get_mut(ev.event().event_target())?.last_end.reset();
-	Ok(())
+		.add_observer(EndInDuration::<In, Out>::start);
 }
 
 #[cfg(test)]

@@ -49,7 +49,6 @@ impl Plugin for ActionPlugin {
 		.register_type::<LinearVelocity>()
 		.register_type::<AngularVelocity>()
 		.register_type::<SucceedTimes>()
-		.register_type::<RunTimer>()
 		.register_type::<RunClock>()
 		.register_type::<RunLoop>()
 		.register_type::<RunNext>()
@@ -58,12 +57,8 @@ impl Plugin for ActionPlugin {
 		.add_plugins(|app: &mut App| {
 			app.world_mut().global_mut().insert(RunClock::default());
 		})
-		// long-running action lifecycle: the clocks, then the timers ticking
-		// by them
-		.add_systems(
-			Update,
-			(RunClock::advance.in_set(RunClockSet), tick_run_timers).chain(),
-		)
+		// long-running action lifecycle: the clocks, ending the runs due
+		.add_systems(Update, RunClock::advance.in_set(RunClockSet))
 		.add_plugins(running_plugin::<(), Outcome>);
 		// the world bridge: the vocabulary a scene mints and the envelope it
 		// grants a script, then the behavior-tree leaf every `RunScript` is

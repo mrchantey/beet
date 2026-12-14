@@ -13,7 +13,15 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(feature = "vector")]
+use beet_scene::prelude::Activation;
+#[cfg(feature = "vector")]
+use beet_scene::prelude::TransientScene;
 use beet_ui::prelude::*;
+#[cfg(feature = "vector")]
+use beet_vector::prelude::BakedTimeline;
+#[cfg(feature = "vector")]
+use beet_vector::prelude::TimelineBaker;
 
 /// A page built and held alive: its render middleware run (the layouts), the
 /// `--root` cascade resolved, the route's [`DocMeta`] carried onto the root it
@@ -420,6 +428,10 @@ impl LivePage {
 	/// that type, so the body is exactly the one a client asking for it gets.
 	/// A renderer's refusal keeps its status, ie a picture's `406`.
 	pub async fn render(&self, media_type: &MediaType) -> Result<MediaBytes> {
+		#[cfg(feature = "vector")]
+		if *media_type == MediaType::Png {
+			self.bake().await?;
+		}
 		let root = self.root;
 		let request = self.request.clone().with_accept(media_type.clone());
 		self.world
@@ -429,6 +441,56 @@ impl LivePage {
 			})
 			.await?
 			.xok()
+	}
+
+	/// Bakes a held page's actions before its first picture, so a png draws
+	/// its timeline at the request's time. A page held [`Inert`] has run
+	/// none of its load verbs, so its bake is their first run; a live page's
+	/// are already running, and it draws as it stands.
+	///
+	/// Each document the page shows, through its portals, is baked at its
+	/// own site, the nearest [`Activation`] or [`TransientScene`] above its
+	/// load verbs, where a frame of it finds its [`BakedTimeline`].
+	#[cfg(feature = "vector")]
+	async fn bake(&self) -> Result {
+		let page = self.page;
+		let sites = self
+			.world
+			.with(move |world: &mut World| {
+				world.with_state::<(
+					AncestorQuery<(), With<Inert>>,
+					RenderTreeQuery,
+					Query<&ChildOf>,
+					Query<(), Or<(With<Activation>, With<TransientScene>)>>,
+					Query<(), With<RunOnReady>>,
+					Query<(), With<BakedTimeline>>,
+				), _>(|(inert, tree, parents, sites, verbs, baked)| {
+					if !inert.contains(page) {
+						return Vec::new();
+					}
+					let mut found = Vec::<Entity>::new();
+					for site in tree
+						.iter_descendants_inclusive(page)
+						.filter(|entity| verbs.contains(*entity))
+						.filter_map(|verb| {
+							parents
+								.iter_ancestors_inclusive(verb)
+								.find(|entity| sites.contains(*entity))
+						})
+						.filter(|site| !baked.contains(*site))
+					{
+						if !found.contains(&site) {
+							found.push(site);
+						}
+					}
+					found
+				})
+			})
+			.await;
+		for site in sites {
+			TimelineBaker::default().bake_at(&self.world, site).await?;
+		}
+		Ok(())
 	}
 
 	/// Paint the page into its charcell cells, as wide as its request asks

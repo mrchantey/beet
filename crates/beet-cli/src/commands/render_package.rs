@@ -170,14 +170,7 @@ async fn render_document(
 		}
 		// its actions baked, so a frame is of the timeline they make
 		#[cfg(feature = "vector")]
-		{
-			let timeline = TimelineBaker::default().bake(&world, site).await?;
-			world
-				.with(move |world: &mut World| {
-					world.entity_mut(site).insert(BakedTimeline(timeline));
-				})
-				.await;
-		}
+		TimelineBaker::default().bake_at(&world, site).await?;
 		let parts = cx.input.clone();
 		world
 			.with(move |world: &mut World| {
@@ -346,11 +339,16 @@ mod test {
 	/// as its `logo` page in a layout, with an `about` page holding no
 	/// picture, its text in a face it declares from the workspace assets, and
 	/// `grow.bsx`, a dot whose fill a tween turns from black to white over its
-	/// first second, in a temporary directory.
+	/// first second, served as its `grow` page too, in a temporary directory.
 	#[cfg(feature = "vector")]
 	fn picture_package() -> TempDir {
 		let dir = TempDir::new().unwrap();
 		let logo = r##"<ShapeView size={[2, 2]}><CircleShape radius=0.8 {Fill{paint: "#006C4F"}}/></ShapeView>"##;
+		let grow = r##"<ShapeView size={[2, 2]}>
+	<CircleShape radius=0.8 bx:ref="dot" {Fill{paint: "#000000"}}/>
+</ShapeView>
+<Tween field="Fill.paint" to="#FFFFFF" duration="1s"
+	ease=EaseFunction::Linear {(RunOnReady, ActionOf($entity:dot))}/>"##;
 		for (path, content) in [
 			(
 				"main.bsx",
@@ -360,15 +358,9 @@ mod test {
 </Router>"#,
 			),
 			("logo.bsx", logo),
-			(
-				"grow.bsx",
-				r##"<ShapeView size={[2, 2]}>
-	<CircleShape radius=0.8 bx:ref="dot" {Fill{paint: "#000000"}}/>
-</ShapeView>
-<Tween field="Fill.paint" to="#FFFFFF" duration="1s"
-	ease=EaseFunction::Linear {(RunOnReady, ActionOf($entity:dot))}/>"##,
-			),
+			("grow.bsx", grow),
 			("routes/logo.bsx", logo),
+			("routes/grow.bsx", grow),
 			("routes/about.md", "# About"),
 			(
 				"Layout.bsx",
@@ -457,6 +449,21 @@ mod test {
 		png(&dir, "--route=logo --time=1.2s --width=200")
 			.await
 			.xpect_eq(png(&dir, "--document=logo.bsx --width=200").await);
+	}
+
+	/// A page's actions are baked as a document's are, so each `--time` is of
+	/// the timeline they make.
+	#[cfg(feature = "vector")]
+	#[beet::test]
+	async fn draws_a_page_at_a_time_of_its_actions() {
+		let dir = picture_package();
+		let center = async |time: &str| {
+			png(&dir, &format!("--route=grow --time={time} --width=100"))
+				.await
+				.pixel(50, 50)
+		};
+		center("0s").await.xpect_eq([0, 0, 0, 255]);
+		center("1s").await.xpect_eq([255, 255, 255, 255]);
 	}
 
 	/// A document or page with no picture is refused as unacceptable.

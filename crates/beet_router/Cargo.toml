@@ -111,8 +111,9 @@ tui = ["style", "beet_ui/tui"]
 mermaid = ["std", "beet_ui/mermaid"]
 # A picture drawn as `image/png` (`beet_vector/raster`): a page's `<svg>` at
 # an instant of its timeline, or a sheet of instants, through the
-# [`TimelineFrameParams`] flattened into every scene route's render params.
-vector = ["std", "dep:beet_vector", "beet_vector/raster"]
+# [`TimelineFrameParams`] flattened into every scene route's render params, a
+# held page's actions baked first (`beet_vector/action`).
+vector = ["std", "dep:beet_vector", "beet_vector/raster", "beet_vector/action"]
 # The multi-tenant SSH-TUI server (`SshTuiServer`): serves each SSH connection its
 # own navigable terminal, all browsing the same router, alongside the http server.
 ssh = ["tui", "beet_net/russh_server"]
