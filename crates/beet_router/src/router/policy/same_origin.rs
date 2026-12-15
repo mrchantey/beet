@@ -16,7 +16,7 @@ use beet_net::prelude::*;
 /// ```
 /// # use beet_router::prelude::*;
 /// # use beet_net::prelude::*;
-/// let request = Request::post("/_visit")
+/// let request = Request::post("/_records/org.beet.visits/self")
 /// 	.with_header_raw("host", "beetmania.beet.org")
 /// 	.with_header_raw("origin", "https://elsewhere.example");
 /// SameOrigin::check(request.parts()).unwrap_err();
@@ -71,11 +71,10 @@ mod test {
 	use super::*;
 
 	fn post(headers: &[(&str, &str)]) -> Request {
-		headers
-			.iter()
-			.fold(Request::post("/_visit"), |request, (key, value)| {
-				request.with_header_raw(key, value)
-			})
+		headers.iter().fold(
+			Request::post("/_records/org.beet.visits/self"),
+			|request, (key, value)| request.with_header_raw(key, value),
+		)
 	}
 
 	/// Fetch metadata decides where a browser sends it, else the origin
