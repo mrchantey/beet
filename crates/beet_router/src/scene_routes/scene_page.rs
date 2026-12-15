@@ -76,7 +76,7 @@ impl ScenePage {
 						.with_body(body);
 				// the page is a request scoped render like the layout around
 				// it, so its own build gets the same context: that is what lets
-				// a route aware widget (`<RouteIndex/>`) live in the CONTENT
+				// a route aware widget (`<FolderIndex/>`) live in the CONTENT
 				// rather than only in a layout, where it would have no request
 				// to read.
 				let built = RequestContextStack::scoped(world, cx, |world| {

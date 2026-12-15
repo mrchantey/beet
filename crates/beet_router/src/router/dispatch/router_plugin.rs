@@ -205,9 +205,10 @@ impl Plugin for RouterPlugin {
 				.install_types::<(
 					RouteHead,
 					RouteSidebar,
-					// the generated page listing a content index page places instead
-					// of a hand-maintained list, eg `<RouteIndex reverse="true"/>`
-					RouteIndex,
+					// the generated listing of documents in folders a content index
+					// page places instead of a hand-maintained list, eg
+					// `<FolderIndex sort="order desc"/>`
+					FolderIndex,
 					// a form over a route's inputs, invoking it on submission
 					RouteFormPlugin,
 					// the article chrome a blog layout places above the post body,
@@ -321,7 +322,7 @@ impl Plugin for RouterPlugin {
 				.global_mut()
 				.get_or_init::<RuleSet>()
 				.extend_rules(page_shell_rules())
-				.extend_rules(route_index_rules());
+				.extend_rules(folder_index_rules());
 			// the browser's server, declarable beside the others
 			// (`<CallOnReady {(HttpServer, TuiServer, DomServer, ..)}>`) on every
 			// target so an entry keeps its shape; its facet boots the DOM host

@@ -64,6 +64,9 @@ impl Plugin for ParsePlugin {
 			.register_type::<FolderMeta>()
 			.register_type::<InlineBlob>();
 		LiteralParser::register::<DateRange>(DateRange::literal_parser());
+		// how a listing is ordered, ie `sort="order desc"`
+		app.register_type::<SortOrder>();
+		LiteralParser::register::<SortOrder>(SortOrder::literal_parser());
 		// the limits and vocabulary `beet check` holds every page's metadata to
 		app.register_type::<DocMetaRules>()
 			.register_type::<TextLimit>();

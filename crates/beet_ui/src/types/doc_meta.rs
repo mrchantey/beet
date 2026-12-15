@@ -97,6 +97,10 @@ pub struct DocMeta {
 	pub image_url: Option<Url>,
 	/// The page's companion video, eg the YouTube watch url a post embeds.
 	pub video_url: Option<Url>,
+	/// Where the document points elsewhere, ie a talk's event page: what a
+	/// listing links a document with no page of its own to, before its
+	/// [`video_url`](Self::video_url) and [`image_url`](Self::image_url).
+	pub link_url: Option<Url>,
 }
 
 /// The limits and the tag vocabulary every [`DocMeta`] is checked against,

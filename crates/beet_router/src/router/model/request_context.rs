@@ -52,7 +52,7 @@ impl RequestContextStack {
 	/// ends.
 	///
 	/// The one push site: a request renders its CONTENT and then its LAYOUT, and
-	/// widgets in either read these facts (`<RouteIndex/>` in a page,
+	/// widgets in either read these facts (`<FolderIndex/>` in a page,
 	/// `<RouteSidebar/>` in a layout), so both go through here rather than each
 	/// hand-rolling the pair.
 	pub fn scoped<O>(

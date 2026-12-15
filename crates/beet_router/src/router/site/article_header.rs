@@ -48,7 +48,7 @@ pub fn ArticleHeader(
 /// The page's [`DocMeta::credit_line`], or nothing when it has none: a page
 /// without one renders no empty paragraph.
 ///
-/// Shared with [`RouteIndex`](crate::prelude::RouteIndex), whose entries wear the
+/// Shared with [`FolderIndex`](crate::prelude::FolderIndex), whose entries wear the
 /// same line, so the two cannot drift apart.
 pub(crate) fn article_byline(meta: &DocMeta) -> Snippet {
 	match meta.credit_line() {

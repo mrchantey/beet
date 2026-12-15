@@ -42,8 +42,9 @@ pub struct RouteMeta {
 	pub visibility: RouteVisibility,
 	/// Sidebar label override. Defaults to the document [`title`](DocMeta::title).
 	pub sidebar_label: Option<String>,
-	/// Sort order within siblings, in the nav and in a generated page index.
-	/// Lower values come first.
+	/// Sort order within its folder, in the nav and in a folder index, lower
+	/// values first. A document no route serves declares it the same way, a
+	/// listing reading it off the package record.
 	pub order: Option<u32>,
 	/// Force the nav branch open (`Some(true)`) or closed (`Some(false)`);
 	/// `None` auto-expands when the current path is a descendant.
@@ -84,7 +85,7 @@ impl RouteMeta {
 	pub fn is_draft(&self) -> bool { self.visibility == RouteVisibility::Draft }
 
 	/// Whether a reader browsing the site finds the page, ie it appears in a
-	/// sidebar or a route index. Outside production every page is browsable,
+	/// sidebar or a folder index. Outside production every page is browsable,
 	/// so whoever works on the site can find what they are working on; in
 	/// production an [`Unlisted`](RouteVisibility::Unlisted) page is reachable
 	/// by its link alone, and a [`Draft`](RouteVisibility::Draft) not at all,
@@ -136,7 +137,7 @@ impl RouteMeta {
 	/// page is ordered whatever else it declares.
 	///
 	/// So a numbered folder keeps its reading order in the nav and in a
-	/// generated page index even once a [`slug`](Self::slug) has taken the number
+	/// folder index even once a [`slug`](Self::slug) has taken the number
 	/// out of the url, and `10-` sorts after `2-` where a string compare of the
 	/// url would not.
 	pub fn with_file_defaults(mut self, file: &FwdPath) -> Self {

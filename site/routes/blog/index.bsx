@@ -1,7 +1,7 @@
 <!--
 The blog listing, generated from each post's frontmatter rather than maintained
-by hand: <RouteIndex/> lists this route's children, ordered by the number their
-filenames carry and reversed so the newest reads first. A post's title,
+by hand: <FolderIndex/> lists the posts in this document's folder, ordered by the
+number their filenames carry, newest first. A post's title,
 description, authors and date all come from its own `+++` block, so adding a post
 is adding a file.
 
@@ -18,5 +18,5 @@ not for this index.
 <Fragment {DocMeta{title: "The Full Moon Harvest"}} {RouteMeta{sidebar_label: "Blog", order: 1, expanded: true}}>
 	<h1>The Full Moon Harvest</h1>
 	<p>A space for beet updates and thoughts about person-centered software.</p>
-	<RouteIndex reverse="true"/>
+	<FolderIndex sort="order desc"/>
 </Fragment>

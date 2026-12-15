@@ -15,7 +15,7 @@ use beet_net::prelude::*;
 /// rather than a list of absolute urls.
 ///
 /// Carries no [`PageRoute`], so it stays out of the navigation
-/// ([`RouteSidebar`]) and any generated [`RouteIndex`]; it is deliberately NOT
+/// ([`RouteSidebar`]) and any generated [`FolderIndex`]; it is deliberately NOT
 /// [`RouteHidden`], which drops a route from the [`RouteTree`] altogether and
 /// so from dispatch. Dispatch answers the real 301.
 ///
@@ -26,7 +26,7 @@ use beet_net::prelude::*;
 ///
 /// [`PageRoute`]: crate::prelude::PageRoute
 /// [`RouteSidebar`]: crate::prelude::RouteSidebar
-/// [`RouteIndex`]: crate::prelude::RouteIndex
+/// [`FolderIndex`]: crate::prelude::FolderIndex
 /// [`RouteHidden`]: crate::prelude::RouteHidden
 /// [`RouteTree`]: crate::prelude::RouteTree
 /// [`Route`]: crate::prelude::Route
@@ -176,7 +176,7 @@ mod test {
 	}
 
 	/// A redirect is not a page: it stays out of the navigation and out of a
-	/// generated [`RouteIndex`](crate::prelude::RouteIndex), while remaining dispatchable (which a
+	/// generated [`FolderIndex`](crate::prelude::FolderIndex), while remaining dispatchable (which a
 	/// [`RouteHidden`](crate::prelude::RouteHidden) redirect would not be, being dropped from the tree).
 	#[beet_core::test]
 	async fn is_not_a_page_route() {

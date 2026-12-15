@@ -7,7 +7,6 @@ use bevy::ecs::reflect::ReflectResource;
 use bevy_reflect::FromReflect;
 use bevy_reflect::TypeRegistry;
 use bevy_reflect::Typed;
-use bevy_reflect::std_traits::ReflectDefault;
 use core::any::TypeId;
 
 /// The components an [`EntityBody`] holds, read against a type registry
@@ -45,24 +44,10 @@ impl BodyComponents {
 				)
 			})?;
 		let patch = EntityKeys::new([]).read(registration, registry, value)?;
-		let Some(default) = registration.data::<ReflectDefault>() else {
-			reflect_ext::assert_constructible(patch.as_ref(), registration)?;
-			return T::from_reflect(patch.as_ref())
-				.ok_or_else(|| {
-					bevyhow!(
-						"`{}` does not build from what the document declares",
-						T::short_type_path()
-					)
-				})?
-				.xsome()
-				.xok();
-		};
-		let mut component = default.default();
-		component.try_apply(patch.as_ref())?;
-		component
+		reflect_ext::construct_reflect_value(patch.as_ref(), registration)?
 			.take::<T>()
 			.map_err(|_| {
-				bevyhow!("`{}` defaults as another type", T::short_type_path())
+				bevyhow!("`{}` builds as another type", T::short_type_path())
 			})?
 			.xsome()
 			.xok()

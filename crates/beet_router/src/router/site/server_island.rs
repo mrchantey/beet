@@ -169,7 +169,7 @@ pub(crate) struct ServerIslandsRoute;
 /// at [`IslandScript::src`].
 ///
 /// Declared once at a router's root, like [`Sitemap`]. A glob with no
-/// [`PageRoute`], so the sitemap, the route index and syndication never list
+/// [`PageRoute`], so the sitemap, a folder index and syndication never list
 /// it. A path no page matches, or a page with no island of
 /// that name, is a `404`.
 #[template]

@@ -77,6 +77,49 @@ pub fn closest<'a>(
 		.map(|(_, candidate)| candidate)
 }
 
+/// `a` against `b` in [natural sort order](https://blog.codinghorror.com/sorting-for-humans-natural-sort-order/):
+/// a run of digits compares as the number it spells, so `page2` comes before
+/// `page10`, and everything else char by char.
+///
+/// ```rust
+/// # use beet_core::prelude::*;
+/// let mut pages = vec!["page10", "page1", "page2"];
+/// pages.sort_by(|a, b| str_ext::natural_cmp(a, b));
+/// pages.xpect_eq(vec!["page1", "page2", "page10"]);
+/// ```
+pub fn natural_cmp(a: &str, b: &str) -> core::cmp::Ordering {
+	use core::cmp::Ordering;
+	let (mut a, mut b) = (a, b);
+	loop {
+		let (Some(char_a), Some(char_b)) = (a.chars().next(), b.chars().next())
+		else {
+			return a.len().cmp(&b.len());
+		};
+		if char_a.is_ascii_digit() && char_b.is_ascii_digit() {
+			let digits = |text: &str| {
+				text.find(|c: char| !c.is_ascii_digit())
+					.unwrap_or(text.len())
+			};
+			let (run_a, rest_a) = a.split_at(digits(a));
+			let (run_b, rest_b) = b.split_at(digits(b));
+			// the same number however many leading zeros it is written with
+			let (num_a, num_b) =
+				(run_a.trim_start_matches('0'), run_b.trim_start_matches('0'));
+			match num_a.len().cmp(&num_b.len()).then(num_a.cmp(num_b)) {
+				Ordering::Equal => (a, b) = (rest_a, rest_b),
+				other => return other,
+			}
+		} else {
+			match char_a.cmp(&char_b) {
+				Ordering::Equal => {
+					(a, b) = (&a[char_a.len_utf8()..], &b[char_b.len_utf8()..])
+				}
+				other => return other,
+			}
+		}
+	}
+}
+
 /// A doc comment as reflection holds it, ie `" One line.\n Two."`, as its
 /// author wrote it: the one space each `///` line keeps after the slashes
 /// removed, and the whole trimmed, so a markdown render reads it as prose.

@@ -9,6 +9,12 @@ mod date_range;
 pub use date_range::*;
 mod folder_meta;
 pub use folder_meta::*;
+mod sort_order;
+pub use sort_order::*;
+#[cfg(feature = "scene")]
+mod frontmatter_mirror;
+#[cfg(feature = "scene")]
+pub use frontmatter_mirror::*;
 mod into_bundle;
 pub use into_bundle::*;
 mod portal;

@@ -25,9 +25,9 @@ mod layout;
 mod page_classes;
 // a form generated from a route's inputs, invoking it on submission
 #[cfg(feature = "std")]
-mod route_form;
+mod folder_index;
 #[cfg(feature = "std")]
-mod route_index;
+mod route_form;
 #[cfg(feature = "std")]
 mod sidebar;
 // `<ScriptDerivation/>`: files a script derives from resources of the world
@@ -71,6 +71,8 @@ pub use article_header::*;
 #[cfg(feature = "std")]
 pub use fixi::*;
 #[cfg(feature = "std")]
+pub use folder_index::*;
+#[cfg(feature = "std")]
 pub use help::*;
 #[cfg(feature = "std")]
 pub use icon_set::*;
@@ -82,8 +84,6 @@ pub use page_classes::*;
 pub use page_shell::*;
 #[cfg(feature = "std")]
 pub use route_form::*;
-#[cfg(feature = "std")]
-pub use route_index::*;
 #[cfg(all(feature = "std", feature = "scripting"))]
 pub use script_derivation::*;
 #[cfg(feature = "std")]

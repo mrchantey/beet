@@ -40,6 +40,37 @@ pub fn clone_reflect_value(
 		.xok()
 }
 
+/// A whole value of `registration`'s type built from `patch`, which may name
+/// only some of its fields: applied over the type's reflected default where it
+/// has one, else built by [`ReflectFromReflect`], so a document declaring a
+/// component's authored fields alone reads as that component.
+///
+/// # Errors
+///
+/// Errors where the patch does not apply, or, for a type with no default,
+/// where [`assert_constructible`] refuses it.
+pub fn construct_reflect_value(
+	patch: &dyn PartialReflect,
+	registration: &TypeRegistration,
+) -> Result<Box<dyn bevy_reflect::Reflect>> {
+	use bevy_reflect::std_traits::ReflectDefault;
+	if let Some(default) = registration.data::<ReflectDefault>() {
+		let mut value = default.default();
+		value.try_apply(patch)?;
+		return value.xok();
+	}
+	assert_constructible(patch, registration)?;
+	registration
+		.data::<ReflectFromReflect>()
+		.and_then(|from_reflect| from_reflect.from_reflect(patch))
+		.ok_or_else(|| {
+			bevyhow!(
+				"`{}` does not build from what the document declares",
+				registration.type_info().type_path_table().short_path()
+			)
+		})
+}
+
 /// Refuse `value` where bevy's reflected insert would panic: a partial value
 /// of a type with no `#[reflect(Default)]` or `#[reflect(FromWorld)]` to fill
 /// the fields it lacks, which [`ReflectFromReflect`] cannot build whole. A
