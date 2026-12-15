@@ -105,6 +105,14 @@ beet-ssh *args:
 # Tail the deployed instance's logs.
 beet-watch *args:
   cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site/watch "$@"
+# Check g on a deployed stage: the table conformance suite and an unsigned
+# refusal through its Worker's signed mount, signed with the key its stack's
+# secret store holds. Never prod. A local Worker's mount is the workspace
+# entry's, beside the site's compile lock: `cargo run -p beet-cli --features
+# testing -- --stage=local tables/conformance
+# --mount=http://127.0.0.1:8787/_tables`.
+beet-conformance *args:
+  cargo run -p beet-cli --features {{ _site-features }},testing -- --entry=site --service-access=remote tables/conformance "$@"
 # Refresh the files site/assets borrows from the workspace tree (the geoip
 # database, the robot faces), and regenerate any of the site's derived files
 # that is stale or missing. Every publish does the same into its assembled copy.

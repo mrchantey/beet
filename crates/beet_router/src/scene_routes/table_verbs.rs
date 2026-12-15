@@ -178,6 +178,132 @@ pub async fn VerifyStores(
 	TableVerbs::gate(report.agrees(), &report)
 }
 
+/// Runs the table conformance suite through a Worker's signed
+/// `<ServeTables/>` mount in a partition of its own, removed after, then sends
+/// the mount an unsigned read and write, each refused `401`: check g's object
+/// path. The mount is `--mount`, else the one the package's tables declare for
+/// the launch's stage, and each request is signed with the package's runtime
+/// key as the launch resolves it: under remote access the stack's secret
+/// store, so the key never leaves the process, and locally the launch's own
+/// `BEET_RUNTIME_KEY`, the one a local `wrangler dev` was given. Answers each
+/// check passed, a failing case failing the verb naming it.
+///
+/// ```sh
+/// beet --entry=site --stage=dev --service-access=remote tables/conformance
+/// beet tables/conformance --mount=http://127.0.0.1:8787/_tables
+/// ```
+///
+/// Each run leaves an empty object in the namespace, the partition's, so it
+/// refuses the `prod` stage.
+#[cfg(feature = "testing")]
+#[action(route = "tables/conformance")]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+pub async fn TableConformance(
+	/// The `<ServeTables/>` run through, ie `http://127.0.0.1:8787/_tables`,
+	/// else the package's tables' mount at the launch's stage.
+	#[param]
+	mount: Option<Url>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let mount = TableConformance::mount(&cx.caller, mount).await?;
+	let keyring = TableConformance::keyring(&cx.caller).await?;
+	let client = TableWireClient::connect(TableWireTransport::http(
+		mount.to_string(),
+		RuntimeKeyClient::new(keyring),
+	)?)
+	.await?;
+	let partition = format!("conformance-{}", Tid::now());
+	let store = TableStore::new(client).partition(&partition)?;
+	let mut passed = Vec::new();
+	// the suite's matchers panic on a failing case
+	async_ext::catch_panic(async move {
+		table_test::run(store).await;
+		Ok(())
+	})
+	.await?;
+	passed.push(format!("the conformance suite, in partition `{partition}`"));
+	let url = format!("{mount}/{partition}/tables");
+	for request in [Request::get(&url), Request::put(&url).with_body("{}")] {
+		let method = request.method().to_string().to_uppercase();
+		let status = request.send().await?.status();
+		if status != StatusCode::UNAUTHORIZED {
+			bevybail!(
+				"an unsigned {method} of {url} answered {status}, not 401"
+			);
+		}
+		passed.push(format!("an unsigned {method} refused 401"));
+	}
+	Response::ok_text(passed.join("\n")).xok()
+}
+
+#[cfg(feature = "testing")]
+impl TableConformance {
+	/// The key the run signs with: under remote access the package's, read
+	/// from its stack's secret store once it lands, and locally the
+	/// package's where it declares one, else the launch's own ring
+	/// (`BEET_RUNTIME_KEY`), so the workspace's entry, declaring none, runs
+	/// beside a `local` Worker holding the site's compile lock.
+	async fn keyring(caller: &AsyncEntity) -> Result<RuntimeKeyring> {
+		if BootstrapConfig::get().service_access == ServiceAccess::Remote {
+			return RuntimeKey::resolve(caller).await;
+		}
+		match caller
+			.with_state::<RuntimeKeyQuery, _>(|entity, query| {
+				query.find(entity)
+			})
+			.await?
+		{
+			Ok(Some(keyring)) => keyring,
+			_ => RuntimeKeyring::local(RuntimeKey::LABEL, RuntimeKey::ENV),
+		}
+		.xok()
+	}
+
+	/// `mount`, else the one the package's tables declare for the launch's
+	/// stage, reached signed only under remote access, which holds the
+	/// stage's key. Refused at `prod`, whose namespace would keep the suite's
+	/// object.
+	async fn mount(caller: &AsyncEntity, mount: Option<Url>) -> Result<Url> {
+		let config = BootstrapConfig::get();
+		let stage = config.stage.clone();
+		if stage == StageName::PROD {
+			bevybail!(
+				"`tables/conformance` leaves its partition's object in the \
+				 namespace, so it never runs at `prod`: check g there is a \
+				 signed read and an unsigned refusal"
+			);
+		}
+		if let Some(mount) = mount {
+			return mount.xok();
+		}
+		if config.service_access != ServiceAccess::Remote {
+			bevybail!(
+				"`tables/conformance` runs through a Worker's mount: pass \
+				 `--service-access=remote` for the stage's, signed with its \
+				 key, or `--mount` for a local Worker's"
+			);
+		}
+		caller
+			.with_world(move |world, entity| -> Result<Url> {
+				let declaration = world
+					.with_state::<PackageTableStoreQuery, _>(|query| {
+						query.declaration(entity)
+					})?;
+				world
+					.get::<DurableObjectStore>(declaration)
+					.and_then(|store| store.mount_at(&stage).cloned())
+					.ok_or_else(|| {
+						bevyhow!(
+							"the package's tables are no `DurableObjectStore` \
+							 mounted at the stage `{stage}`: pass `--mount`"
+						)
+					})
+			})
+			.await?
+	}
+}
+
 /// What the table verbs share.
 struct TableVerbs;
 
@@ -250,22 +376,89 @@ mod test {
 
 	/// Dispatch `args` into a router mounting the verbs.
 	async fn exchange(args: String) -> Response {
+		exchange_in(
+			children![CopyTables, VerifyTables, ExportTables, VerifyStores],
+			&args,
+		)
+		.await
+	}
+
+	/// Dispatch `args` into a router mounting `verbs`.
+	async fn exchange_in(verbs: impl Bundle, args: &str) -> Response {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let host = world
-			.spawn((Router, children![
-				CopyTables,
-				VerifyTables,
-				ExportTables,
-				VerifyStores
-			]))
-			.id();
+		let host = world.spawn((Router, verbs)).id();
 		world
 			.entity_mut(host)
 			.call::<Request, Response>(Request::from_cli_args(CliArgs::parse(
-				&args,
+				args,
 			)))
 			.await
 			.unwrap()
+	}
+
+	/// Reaching its tables locally, the conformance run refuses naming the
+	/// flag that reaches a deployed mount, before it writes anything.
+	#[cfg(feature = "testing")]
+	#[beet_core::test]
+	async fn conformance_runs_only_through_a_deployed_mount() {
+		exchange_in(children![TableConformance], "tables/conformance")
+			.await
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("pass `--service-access=remote`")
+			.xpect_contains("or `--mount`");
+	}
+
+	/// Through a signed `<ServeTables/>` over a native host, the suite passes
+	/// in a partition of its own and both unsigned requests are refused, the
+	/// verb signing with the package key its launch holds.
+	#[cfg(feature = "testing")]
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn conformance_passes_through_a_signed_mount() {
+		// apart from any other test's key
+		const KEY_ENV: &str = "BEET_TEST_TABLE_CONFORMANCE_KEY";
+		let dir = TempDir::new_ws().unwrap();
+		let path = dir.path().clone();
+		let url = HttpServer::spawn_test_world(move |app, server| {
+			app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin))
+				.spawn((PackageStore::root(BlobStore::temp()), children![
+					RuntimeKey::default().with_env(KEY_ENV),
+					(server, children![(
+						Router,
+						DurableObjectStore::new("TABLES").with_dir(path),
+						PackageTableStore,
+						children![
+							ServeTables {
+								prefix: "tables".into()
+							}
+							.into_snippet_bundle()
+						]
+					)]),
+				]));
+		})
+		.await;
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		world.spawn((ChildOf(root), RuntimeKey::default().with_env(KEY_ENV)));
+		let router = world
+			.spawn((ChildOf(root), Router, children![TableConformance]))
+			.id();
+		let response = world
+			.entity_mut(router)
+			.call::<Request, Response>(Request::from_cli_args(CliArgs::parse(
+				&format!("tables/conformance --mount={url}/tables"),
+			)))
+			.await
+			.unwrap();
+		response.status().xpect_eq(StatusCode::OK);
+		response
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("the conformance suite, in partition `conformance-")
+			.xpect_contains("an unsigned GET refused 401")
+			.xpect_contains("an unsigned PUT refused 401");
 	}
 
 	/// A copy by uri verified agreeing, then a row changed verified

@@ -192,6 +192,8 @@ serves on the certificate the last one held rather than issuing at boot.
 `<CloudflareApexRedirect aliases=["www"]/>` answers every `www.beet.org` url with a
 `301` to the same path on `beet.org` at the edge, ahead of the Worker its custom domain names, so a page has one address.
 
+`local` is the deploy under a local `wrangler dev` (`{WranglerDev}`), with no account, no token and no cloud, run at the `local` stage (`--stage=local`) so every name it composes is its own: the push publishes the release into a directory standing for the package bucket (`target/wrangler-dev/beet-site--local--package`), and `<WranglerDevServe/>` builds the Worker, starts the dev server with the release pinned in its `vars`, loads that directory into the dev server's bucket and serves on `http://localhost:8787` (or `--port`) until it exits. Its objects, its cold archive and its cron are the dev server's local ones, it claims no host, and its runtime key is the launch's own, `BEET_RUNTIME_KEY` (minted into the launch when unset). The `local` stage's table mount is that dev server's `_tables`, and a runtime at that stage reads its key from the launch under either access, so a native runtime in the box's role (`--stage=local --service-access=remote`) signs to the mount when the shell running both exports that one value.
+
 `rollback` moves the stage back to an older release, `latest` in the package
 store rewritten as a copy of it, then applies and rolls the box onto it as a
 deploy does; `rollforward` moves it to the newest. Nothing a release names is
@@ -264,6 +266,7 @@ beetmania audit --stage=prod`), so a stray under them is still found.
 
     just beet-deploy [--stage=prod]        # the package: site, shared (and its asset push), social, in that order
     just site-stage deploy [--stage=prod]  # the stage stack alone: key -> stores -> runtimes -> push -> apply -> worker -> release -> watch
+    just site-stage local --stage=local    # the release served by the Worker under a local `wrangler dev`, no cloud
     just beet-sync --stage=prod            # release what changed to the Worker and the box, no zone or storage layer
     just beet-watch                        # tail the instance logs
     just site-shared apply                 # provision the site assets bucket
@@ -554,6 +557,10 @@ binary serves the records and the comments (`atproto`).
 	<CopyTables/>
 	<VerifyTables/>
 	<ExportTables/>
+	<!-- the table conformance suite and an unsigned refusal through a
+	     deployed stage's mount (`--service-access=remote`), its key the
+	     stack's, for a build that links the suites -->
+	<TableConformance bx:cfg="feature:testing"/>
 	<!-- the nightly job, by hand or by the Worker's cron trigger, which
 	     dispatches it into this url space, one no fetch reaches. The job
 	     itself is a partition action beneath the tables, see "Analytics, and
@@ -592,11 +599,12 @@ binary serves the records and the comments (`atproto`).
 			<!-- the analytics database: raw events and their daily aggregates,
 			     each event a row written as it happens. In the Worker every
 			     partition is a Durable Object in the `TABLES` namespace, on the
-			     box the signed client at the Worker's mount its stage names, and
-			     locally a SQLite file per partition. Its partition router holds
+			     box the signed client at the Worker's mount its stage names (the
+			     `local` stage's a `wrangler dev` on this machine), and locally a
+			     SQLite file per partition. Its partition router holds
 			     the job, run inside the partition it reads. -->
 			<DurableObjectStore bx:ref="tables" binding="TABLES"
-				mounts={[{url:"https://beet.org/_tables", stage:"prod"}, {url:"https://dev.beet.org/_tables", stage:"dev"}]}
+				mounts={[{url:"https://beet.org/_tables", stage:"prod"}, {url:"https://dev.beet.org/_tables", stage:"dev"}, {url:"http://127.0.0.1:8787/_tables", stage:"local"}]}
 				{PackageTableStore}>
 				<PartitionRouter>
 					<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
@@ -719,6 +727,16 @@ binary serves the records and the comments (`atproto`).
 				<TofuApply/>
 				<CloudflareWorkerDeployAction/>
 				<LightsailRelease/>
+			</Route>
+			<!-- the deploy under a local `wrangler dev`, serving until it
+			     exits: the push publishes into the local bucket's directory,
+			     and the Worker boots the release through its binding -->
+			<Route path="local" {(ExchangeSequence, WranglerDev)}>
+				<WasmRuntime package="site"/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<Derive/>
+				<PackagePush package="site"/>
+				<WranglerDevServe/>
 			</Route>
 			<Route path="watch" {ExchangeSequence}>
 				<LightsailWatch timeout="300s"/>

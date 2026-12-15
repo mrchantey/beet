@@ -10,9 +10,12 @@ use beet_net::prelude::*;
 /// Observer: under remote access, land the [`RuntimeKeyring`] a
 /// `<RuntimeKey/>` means on its entity, its ring read from the stack's secret
 /// store by label, required, so a box whose store lacks it fails naming the
-/// step that mints it. A local launch's keyring is `beet_net`'s to land, and
-/// a Worker reads its binding. Deferred through the command queue like every
-/// attach, so the stack's store declaration has landed when it resolves.
+/// step that mints it. At the [local stage](StageName::LOCAL), which no
+/// account holds, the ring is the launch's own as a local launch's is, the one
+/// a Worker under `wrangler dev` reads. A local launch's keyring is
+/// `beet_net`'s to land, and a Worker reads its binding. Deferred through the
+/// command queue like every attach, so the stack's store declaration has
+/// landed when it resolves.
 pub(crate) fn attach_runtime_key(
 	ev: On<Insert<RuntimeKey>>,
 	mut commands: Commands,
@@ -24,13 +27,28 @@ pub(crate) fn attach_runtime_key(
 		.entity(ev.entity)
 		.queue(|mut entity: EntityWorldMut| -> Result {
 			let key = entity.get_or_else::<RuntimeKey>()?.clone();
-			let store =
+			let keyring =
 				entity.with_state::<StackQuery, _>(|entity, stacks| {
-					stacks.secret_store(entity)
+					deployed_keyring(&stacks, entity, &key)
 				})?;
-			entity.insert(stored_keyring(&key, store));
+			entity.insert(keyring);
 			Ok(())
 		});
+}
+
+/// The keyring a deployed role of `entity` reads `key` from: the launch's own
+/// at the [local stage](StageName::LOCAL), else the stack's secret store.
+fn deployed_keyring(
+	stacks: &StackQuery,
+	entity: Entity,
+	key: &RuntimeKey,
+) -> Result<RuntimeKeyring> {
+	match stacks.resolve(entity).stage().is_local() {
+		true => RuntimeKeyring::local(key.label().clone(), key.env()).xok(),
+		false => stacks
+			.secret_store(entity)
+			.map(|store| stored_keyring(key, store)),
+	}
 }
 
 /// The keyring of `key` in its stack's `store`, absence naming the step
@@ -84,5 +102,39 @@ pub(crate) fn refuse_unminted_runtime_keys(
 		if let Err(err) = minted {
 			scope.error(bevyhow!("RuntimeKey '{}': {err}", key.label()));
 		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	fn described(stage: StageName) -> String {
+		let mut world = CorePlugin::world();
+		world.init_resource::<RuntimeConfig>();
+		let key = RuntimeKey::default().with_env("BEET_TEST_STAGE_RUNTIME_KEY");
+		let entity = world
+			.spawn((
+				Stack::new(stack_name!("beetmania")).with_stage(stage),
+				AwsRegion("us-west-2".into()),
+			))
+			.id();
+		world
+			.with_state::<StackQuery, _>(|stacks| {
+				deployed_keyring(&stacks, entity, &key)
+			})
+			.unwrap()
+			.describe()
+	}
+
+	/// The local stage's deployed role reads the launch's key, the one a
+	/// Worker under `wrangler dev` reads, never its stack's store.
+	#[beet_core::test]
+	fn the_local_stage_reads_the_launchs_key() {
+		described(StageName::LOCAL)
+			.xpect_contains("BEET_TEST_STAGE_RUNTIME_KEY");
+		described(StageName::DEV)
+			.xnot()
+			.xpect_contains("BEET_TEST_STAGE_RUNTIME_KEY");
 	}
 }

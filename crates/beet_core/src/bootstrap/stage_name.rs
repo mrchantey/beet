@@ -31,6 +31,11 @@ impl StageName {
 	pub const PROD: Self = Self(SmolStr::new_inline("prod"));
 	/// The stage of what every other stage shares, ie a shared assets bucket.
 	pub const SHARED: Self = Self(SmolStr::new_inline("shared"));
+	/// The stage a deploy serves from a local stand-in, ie `wrangler dev`,
+	/// held by no account: its runtime key is the launch's own, under either
+	/// access, so a runtime in a deployed role signs to the stand-in with no
+	/// stack store to read.
+	pub const LOCAL: Self = Self(SmolStr::new_inline("local"));
 
 	/// Parse a stage name under a [`PackageName`]'s rules.
 	pub fn parse(text: &str) -> Result<Self> {
@@ -44,6 +49,9 @@ impl StageName {
 
 	/// Whether this is the [production stage](Self::PROD).
 	pub fn is_prod(&self) -> bool { *self == Self::PROD }
+
+	/// Whether this is the [local stage](Self::LOCAL).
+	pub fn is_local(&self) -> bool { *self == Self::LOCAL }
 }
 
 impl Default for StageName {

@@ -39,6 +39,9 @@ impl Plugin for RouterPlugin {
 			.register_type::<VerifyTables>()
 			.register_type::<VerifyStores>()
 			.register_type::<ExportTables>();
+		// check g's run through a deployed stage's mount
+		#[cfg(all(feature = "std", feature = "json", feature = "testing"))]
+		app.register_type::<TableConformance>();
 		// the signed purge of a Worker's cache (`<PurgeCache path=".."/>`)
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.install_types::<PurgeCache>()

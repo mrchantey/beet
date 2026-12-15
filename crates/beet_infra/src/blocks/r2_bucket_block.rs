@@ -169,6 +169,10 @@ impl R2BucketBlock {
 		}
 	}
 
+	/// Whether the bucket renders a lock rule, a [`retain_days`](Self::retain_days)
+	/// window, which a teardown lifts before it can empty the bucket.
+	pub fn locked(&self) -> bool { self.retain_days > 0 }
+
 	/// The composed bucket name, ie `beetmash-mail--prod--cold-backups`.
 	pub fn bucket_name(&self, stack: &ResolvedStack) -> String {
 		stack.resource_name(self.label.clone())
@@ -579,7 +583,7 @@ impl EmitBlock for R2BucketBlock {
 				},
 			))?;
 		}
-		if self.retain_days > 0 {
+		if self.locked() {
 			config.add_resource(&ResourceDef::new_secondary(
 				stack.resource_ident(format!("{}-lock", self.label)),
 				CloudflareR2BucketLockDetails {

@@ -157,7 +157,13 @@ impl CloudflareDeployToken {
 		access: &CloudflareAccess,
 		bucket: Option<&str>,
 	) -> Result<Self> {
-		self.add(stack, &access.action(), access.permissions(), &[], bucket)?;
+		self.add(
+			stack,
+			&access.action(),
+			access.permissions(),
+			access.elevated(),
+			bucket,
+		)?;
 		self.xok()
 	}
 
@@ -1103,6 +1109,44 @@ mod test {
 			// the token reaches none
 			.xnot()
 			.xpect_contains("zone resources");
+	}
+
+	/// Neither a Worker's deploy nor its teardown asks the deploy token for
+	/// bucket configuration, which also lifts any bucket's lock: the upload
+	/// reads it to bind a bucket, and the teardown's lift and empty are
+	/// elevated groups, held by the elevated token alone.
+	#[cfg(feature = "deploy")]
+	#[beet_core::test]
+	fn no_worker_action_asks_the_deploy_token_for_bucket_configuration() {
+		let (stack, ..) = addressed();
+		let token = [
+			CloudflareAccess::declared_by::<CloudflareWorkerDeployAction>(),
+			CloudflareAccess::declared_by::<CloudflareDestroy>(),
+		]
+		.iter()
+		.try_fold(CloudflareDeployToken::default(), |token, access| {
+			token.lower_access(&stack, access, None)
+		})
+		.unwrap();
+		token
+			.asked()
+			.contains_key(&TokenPermission::WORKERS_R2_STORAGE_WRITE)
+			.xpect_false();
+		token
+			.asked()
+			.contains_key(&TokenPermission::WORKERS_R2_STORAGE_READ)
+			.xpect_true();
+		token
+			.elevated()
+			.get(&TokenPermission::WORKERS_R2_STORAGE_WRITE)
+			.unwrap()
+			.contains("CloudflareDestroy")
+			.xpect_true();
+		token
+			.elevate()
+			.asked()
+			.contains_key(&TokenPermission::WORKERS_R2_STORAGE_WRITE)
+			.xpect_true();
 	}
 
 	/// An object write is granted over the one bucket the action names, in a

@@ -5,7 +5,7 @@ Run the same checks on each target. The web half is the Worker's and the ssh hal
 | target | web base url | ssh | stage |
 | --- | --- | --- | --- |
 | local, native | `http://localhost:<http_port>` from `serve` | `127.0.0.1:<ssh_port>` | `dev` |
-| local, Worker | `http://127.0.0.1:8787` under `wrangler dev` | the native runtime in the box's role | `dev` |
+| local, Worker | `http://127.0.0.1:8787` under `wrangler dev` | the native runtime in the box's role | `local` |
 | dev | `https://dev.beet.org` | `app.dev.beet.org:22` | `dev` |
 | prod | `https://beet.org` | `app.beet.org:22` | `prod` |
 
@@ -90,7 +90,7 @@ A failed cron, error `1102` or "Worker exceeded resource limits" on any run is t
 
 Each partition is its own Durable Object, and the mount refuses what the runtime key did not sign.
 
-- **Local Worker and dev:** run the table conformance suite through the stage's signed mount, the `durable_objects` and `wrangler_dev_refuses_unsigned` cases of `beet_net` and `runs_in_an_object` of `beet_router` (the `workers-deploy` plan's `scripts/` has `run.sh` and `run_router.sh`), each partition a separate object, an in-partition action run under concurrency with every write landing once, and an unsigned request refused `401`.
+- **Local Worker and dev:** run the table conformance suite through the Worker's signed mount in a partition of its own, then an unsigned read and write of it refused `401`, with `tables/conformance`: `just beet-conformance --stage=dev` on dev, signed with the key the stage's secret store holds, and on the local Worker `cargo run -p beet-cli --features testing -- --stage=local tables/conformance --mount=http://127.0.0.1:8787/_tables` from the workspace entry, since `local` holds the site's compile lock, signed with the shell's `BEET_RUNTIME_KEY`. In-partition actions under concurrency, every write landing once, are the fixture Worker's (`runs_in_an_object` of `beet_router`, the `workers-deploy` plan's `scripts/run_router.sh`), run locally against the same build, since the site's Worker declares no test actions; on dev the in-partition path is the rollup's, check f.
 - **Prod:** a signed read only (`analytics summary` through the mount, check e) and an unsigned request refused (check a's row). The conformance suite writes partitions of its own, which would stay in prod's namespace, so it never runs there.
 
 ## h. The PDS boundary

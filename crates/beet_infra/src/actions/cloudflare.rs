@@ -18,6 +18,7 @@
 //! `worker::Bucket` binding. Each action declares the groups its calls need
 //! on itself ([`CloudflareAccess`]), which is also how it reaches the token.
 //! All commands are `--dry-run`-able; see each example's module doc.
+use crate::actions::cloudflare_api_ext;
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
@@ -591,11 +592,13 @@ fn fmt_bytes(bytes: u64) -> String {
 #[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
-// the Worker upload, its secrets, the bucket it binds and the custom domain the
-// upload provisions (with the record and certificate)
+// the Worker upload, its secrets, the buckets it binds and the custom domain
+// the upload provisions (with the record and certificate); a binding reads its
+// bucket's configuration, never writes it, since the group that writes it also
+// lifts any bucket's lock
 #[require(CloudflareAccess = CloudflareAccess::new::<Self>(&[
 	TokenPermission::ACCOUNT_SETTINGS_READ,
-	TokenPermission::WORKERS_R2_STORAGE_WRITE,
+	TokenPermission::WORKERS_R2_STORAGE_READ,
 	TokenPermission::WORKERS_ROUTES_WRITE,
 	TokenPermission::WORKERS_SCRIPTS_WRITE,
 ]))]
@@ -739,10 +742,22 @@ pub(crate) fn assert_apply_before_worker(
 pub(crate) struct WorkerNames {
 	/// The Worker's name at the account.
 	worker: SmolStr,
-	/// Its package bucket's name, emptied for the apply's destroy.
-	bucket: SmolStr,
+	/// Every bucket it binds, the package bucket first, each emptied for
+	/// the apply's destroy.
+	buckets: Vec<TornBucket>,
 	/// The custom domains the launch's stage publishes for it.
 	domains: Vec<SmolStr>,
+}
+
+/// A bucket a teardown empties, by its name at the account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TornBucket {
+	/// The bucket's name at the account.
+	name: SmolStr,
+	/// Whether it holds a lock rule ([`R2BucketBlock::locked`]), lifted
+	/// before the empty, since R2 refuses to delete an object the rule
+	/// still retains.
+	locked: bool,
 }
 
 /// Everything a Worker's `wrangler.jsonc` renders, read off its stack: the
@@ -839,6 +854,7 @@ impl WorkerProject {
 				Query<&Invokers>,
 				Query<&ScheduledJobBlock>,
 				DnsRecords,
+				AncestorQuery<&WranglerDev>,
 			), _>(
 				move |entity,
 				      (
@@ -847,6 +863,7 @@ impl WorkerProject {
 					invokers,
 					schedules,
 					records,
+					wrangler_dev,
 				)|
 				      -> Result<_> {
 					let bootstrap = package_stores.bootstrap(entity)?;
@@ -862,11 +879,16 @@ impl WorkerProject {
 							schedule.invoke(),
 						);
 					}
-					let domains = records
-						.published(worker)
-						.into_iter()
-						.map(|record| record.authority.clone())
-						.collect::<Vec<_>>();
+					// a local dev server claims no host: given a route,
+					// `wrangler dev` rewrites each request's url onto it
+					let domains = match wrangler_dev.get(entity) {
+						Ok(_) => Vec::new(),
+						Err(_) => records
+							.published(worker)
+							.into_iter()
+							.map(|record| record.authority.clone())
+							.collect::<Vec<_>>(),
+					};
 					(bootstrap, stacks.resolve(worker), crons, domains).xok()
 				},
 			)
@@ -1020,14 +1042,41 @@ impl WorkerProject {
 				let stack = world.with_state::<StackQuery, _>(|stacks| {
 					stacks.resolve(worker)
 				});
-				let bucket = CloudflareWorkerBlock::bound_bucket(world, worker)
-					.map(|bucket| bucket.bucket_name(&stack))
-					.ok_or_else(|| {
-						bevyhow!(
-							"the Worker `{}` binds no `<R2BucketBlock/>`",
-							block.label()
-						)
+				let package =
+					CloudflareWorkerBlock::bound_bucket(world, worker)
+						.cloned()
+						.ok_or_else(|| {
+							bevyhow!(
+								"the Worker `{}` binds no `<R2BucketBlock/>`",
+								block.label()
+							)
+						})?;
+				// the package bucket, then every other the Worker binds by an
+				// `R2Binding`, ie the cold archive its objects write
+				let bound =
+					world.with_state::<(
+						StackQuery,
+						Query<&R2BucketBlock, With<R2Binding>>,
+					), _>(|(stacks, buckets)| -> Result<_> {
+						stacks
+							.declared(worker)?
+							.into_iter()
+							.filter_map(|entity| {
+								buckets.get(entity).ok().cloned()
+							})
+							.collect::<Vec<_>>()
+							.xok()
 					})?;
+				let mut buckets = Vec::<TornBucket>::new();
+				for bucket in std::iter::once(&package).chain(bound.iter()) {
+					let name = SmolStr::from(bucket.bucket_name(&stack));
+					if buckets.iter().all(|torn| torn.name != name) {
+						buckets.push(TornBucket {
+							name,
+							locked: bucket.locked(),
+						});
+					}
+				}
 				let domains = world.with_state::<DnsRecords, _>(|records| {
 					records
 						.published(worker)
@@ -1037,7 +1086,7 @@ impl WorkerProject {
 				});
 				WorkerNames {
 					worker: block.worker_name(&stack).into(),
-					bucket: bucket.into(),
+					buckets,
 					domains,
 				}
 				.xok()
@@ -1177,46 +1226,84 @@ impl WorkerSecrets {
 	const DEV_FILE: &'static str = ".dev.vars";
 
 	/// The secrets the Worker on `worker` reads, each required of the store,
-	/// absence naming the step that writes it.
+	/// absence naming the step that writes it. Beneath a [`WranglerDev`] the
+	/// store is the launch's own environment, as a local launch reads its
+	/// runtime key ([`RuntimeKey`]), so a local Worker reaches no cloud.
 	pub(crate) async fn resolve(
 		cx: &ActionContext<Request>,
 		worker: Entity,
 	) -> Result<Self> {
 		let (reads, store) = cx
 			.caller
-			.with_state::<(ReadsSecretsQuery, StackQuery), _>(
-				move |_, (reads, stacks)| -> Result<_> {
-					let reads = reads.of(worker)?;
-					let store = match reads.is_empty() {
-						true => None,
-						false => Some(stacks.secret_store(worker)?),
-					};
-					(reads, store).xok()
-				},
-			)
+			.with_state::<(
+				ReadsSecretsQuery,
+				StackQuery,
+				AncestorQuery<&WranglerDev>,
+			), _>(move |caller, (reads, stacks, wrangler_dev)| -> Result<_> {
+				let reads = reads.of(worker)?;
+				let store = match (reads.is_empty(), wrangler_dev.get(caller)) {
+					(true, _) => None,
+					(false, Ok(_)) => Some(None),
+					(false, Err(_)) => Some(Some(stacks.secret_store(worker)?)),
+				};
+				(reads, store).xok()
+			})
 			.await??;
-		let Some(store) = store else {
-			return Self::default().xok();
-		};
 		let mut secrets = BTreeMap::new();
-		for read in &reads {
-			let value = store
-				.require(&read.secret(), || match read {
-					ReadSecret::Block(_) => {
-						"the stack's full `<TofuApply/>` writes it, ahead of \
-						 the Worker's deploy"
-							.into()
-					}
-					ReadSecret::RuntimeKey(_) => {
-						"the deploy's `<EnsureRuntimeKey/>` mints it, ahead of \
-						 the Worker's deploy"
-							.into()
-					}
-				})
-				.await?;
-			secrets.insert(read.env().clone(), value);
+		match store {
+			None => {}
+			Some(Some(store)) => {
+				for read in &reads {
+					let value = store
+						.require(&read.secret(), || Self::written_by(read))
+						.await?;
+					secrets.insert(read.env().clone(), value);
+				}
+			}
+			Some(None) => {
+				for read in &reads {
+					secrets
+						.insert(read.env().clone(), Self::local(read).await?);
+				}
+			}
 		}
 		Self(secrets).xok()
+	}
+
+	/// The deploy step that writes `read` into the stack's store, for its
+	/// absence.
+	fn written_by(read: &ReadSecret) -> String {
+		match read {
+			ReadSecret::Block(_) => {
+				"the stack's full `<TofuApply/>` writes it, \
+			                         ahead of the Worker's deploy"
+					.into()
+			}
+			ReadSecret::RuntimeKey(_) => "the deploy's `<EnsureRuntimeKey/>` \
+			                              mints it, ahead of the Worker's deploy"
+				.into(),
+		}
+	}
+
+	/// `read` as the launch holds it: its environment record, the runtime
+	/// key minted there first when the launch holds none
+	/// ([`RuntimeKeyring::local`]), so the local Worker verifies what this
+	/// launch and every beet child it starts signs.
+	async fn local(read: &ReadSecret) -> Result<SecretValue> {
+		if let ReadSecret::RuntimeKey(key) = read {
+			RuntimeKeyring::local(key.label().clone(), key.env())
+				.key_ids()
+				.await?;
+		}
+		SecretStore::new(EnvSecretStore)
+			.require(&SecretRef::new(read.env().clone()), || {
+				format!(
+					"a local Worker reads it from the launch's environment: \
+					 set `{}` in the shell or the entry's `secrets.toml`",
+					read.env()
+				)
+			})
+			.await
 	}
 
 	/// The binding of every secret.
@@ -1358,28 +1445,37 @@ impl CloudflareWatch {
 }
 
 /// Tears down a Cloudflare deploy: deletes the Worker (and any container app +
-/// image), then empties its R2 bucket, deleting a bucket it names.
+/// image), then empties every R2 bucket it binds, deleting a bucket it names.
 ///
-/// `wrangler delete <worker>`, then every object of the bucket removed. A
+/// `wrangler delete <worker>`, then every object of each bucket removed. A
 /// bucket named here, a [`CloudflareContainerBlock`]'s, which a wrangler
 /// deploy created, is then deleted with `wrangler r2 bucket delete`; with
-/// neither named the stack's Worker is deleted and the [`R2BucketBlock`] it
-/// binds emptied, for the [`TofuDestroy`] after it to delete, since R2
-/// refuses to delete a bucket holding anything. Missing resources are treated
-/// as already-destroyed.
+/// neither named the stack's Worker is deleted and every [`R2BucketBlock`] it
+/// binds emptied (the package bucket and each spread with an [`R2Binding`]),
+/// for the [`TofuDestroy`] after it to delete, since R2 refuses to delete a
+/// bucket holding anything. Missing resources are treated as
+/// already-destroyed.
+///
+/// A [locked](R2BucketBlock::locked) bucket has its lock rules lifted first,
+/// since R2 refuses to delete an object a rule still retains. A lock is bucket
+/// configuration, which the deploy token only reads, so a teardown of a stage
+/// holding one is elevated (`<stack>/destroy --elevated`): the gate refuses it
+/// plainly on the lock's planned removal, and a token refused the lift here
+/// fails naming the bucket.
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
-// deletes the script, its custom domain, the container application, its
-// registry image and the bucket
+// deletes the script, its custom domain, the container application and its
+// registry image; emptying a bucket, lifting its lock and deleting it is
+// bucket configuration, elevated, as the teardown that removes the bucket is
 #[require(CloudflareAccess = CloudflareAccess::new::<Self>(&[
 	TokenPermission::ACCOUNT_SETTINGS_READ,
 	TokenPermission::CLOUDCHAMBER_WRITE,
 	TokenPermission::WORKERS_CONTAINERS_WRITE,
-	TokenPermission::WORKERS_R2_STORAGE_WRITE,
 	TokenPermission::WORKERS_ROUTES_WRITE,
 	TokenPermission::WORKERS_SCRIPTS_WRITE,
-]))]
+])
+.with_elevated(&[TokenPermission::WORKERS_R2_STORAGE_WRITE]))]
 pub async fn CloudflareDestroy(
 	/// Worker name to delete, the stack's own when absent.
 	#[field]
@@ -1395,12 +1491,15 @@ pub async fn CloudflareDestroy(
 	let account = cloudflare_account(&cx).await?;
 	let WorkerNames {
 		worker: name,
-		bucket: emptied,
+		buckets: emptied,
 		domains,
 	} = match (name, &bucket) {
 		(Some(name), Some(bucket)) => WorkerNames {
 			worker: name,
-			bucket: bucket.clone(),
+			buckets: vec![TornBucket {
+				name: bucket.clone(),
+				locked: false,
+			}],
 			domains: default(),
 		},
 		_ => WorkerProject::names(&cx).await?,
@@ -1428,10 +1527,16 @@ pub async fn CloudflareDestroy(
 	// explicitly or they keep billing.
 	delete_container_app(&access, &name).await;
 	delete_container_images(&access, &name).await;
-	// empty the bucket first: a bucket delete refuses a non-empty bucket and
+	// empty each bucket first: a bucket delete refuses a non-empty bucket and
 	// `wrangler r2 object` cannot list, so clear *every* object (any prefix,
-	// eg `site/*` and `assets/*`) through the R2 S3 endpoint before deleting.
-	empty_bucket(&access, &account, &emptied).await?;
+	// eg `site/*` and `assets/*`) through the R2 S3 endpoint before deleting,
+	// a locked bucket's rules lifted ahead of its empty
+	for torn in &emptied {
+		if torn.locked {
+			CloudflareDestroy::lift_lock(&access, &account, &torn.name).await?;
+		}
+		empty_bucket(&access, &account, &torn.name).await?;
+	}
 	if let Some(bucket) = bucket {
 		info!("deleting r2 bucket `{bucket}`");
 		access
@@ -1450,6 +1555,43 @@ impl CloudflareDestroy {
 		Self {
 			name: Some(name.into()),
 			bucket: Some(bucket.into()),
+		}
+	}
+
+	/// Remove every lock rule of `bucket`, so its empty can delete what the
+	/// rules retained; a bucket already gone has none.
+	async fn lift_lock(
+		access: &CloudflareAccess,
+		account: &CloudflareAccount,
+		bucket: &str,
+	) -> Result {
+		info!("lifting the lock rules of r2://{bucket}");
+		cloudflare_api_ext::send_optional(
+			Request::delete(format!(
+				"{}/accounts/{}/r2/buckets/{bucket}/lock",
+				cloudflare_api_ext::API_BASE,
+				account.id()
+			))
+			.with_auth_bearer(&access.token()?),
+			&format!("lifting the lock rules of r2://{bucket}"),
+		)
+		.await
+		.map_err(|err| Self::lock_refusal(bucket, err))?;
+		Ok(())
+	}
+
+	/// A refused lift named for what it is: a lock is bucket configuration,
+	/// held by an elevated teardown alone. Any other failure is as it was.
+	fn lock_refusal(bucket: &str, err: BevyError) -> BevyError {
+		match err.downcast_ref::<cloudflare_api_ext::CloudflareApiError>() {
+			Some(refused) if refused.refused_credential() => bevyhow!(
+				"the teardown lifts the lock rules of r2://{bucket} before \
+				 emptying it, and this token was refused ({}): a lock is \
+				 bucket configuration the deploy token only reads, so run \
+				 the teardown elevated, `<stack>/destroy --elevated`",
+				refused.status
+			),
+			_ => err,
 		}
 	}
 }
@@ -1758,16 +1900,28 @@ mod test {
 			.xpect_contains("routes");
 	}
 
-	/// A teardown names the Worker, its bucket and the custom domains its
-	/// stage publishes off the declarations alone, with no release served,
-	/// so it reaches what a failed deploy left.
+	/// A teardown names the Worker, every bucket it binds (the package bucket
+	/// first, the locked archive marked so its rules are lifted ahead of its
+	/// empty) and the custom domains its stage publishes, off the
+	/// declarations alone, with no release served, so it reaches what a
+	/// failed deploy left.
 	#[beet_core::test]
 	async fn a_teardown_names_what_it_removes() {
 		probe_worker(
 			StageName::PROD,
 			CloudflareWorkerBlock::new("site"),
 			None,
-			|world, _, worker| {
+			|world, stack, worker| {
+				world.spawn((
+					ChildOf(stack),
+					R2BucketBlock::new("cold-archive").with_retain_days(30),
+					R2Binding("ARCHIVE".into()),
+				));
+				// a bucket the Worker binds by no name is not its to empty
+				world.spawn((
+					ChildOf(stack),
+					R2BucketBlock::new("unbound").with_accept_data_loss(true),
+				));
 				for (authority, stage) in [
 					("beetmania.org", StageName::PROD),
 					("dev.beetmania.org", StageName::DEV),
@@ -1782,16 +1936,103 @@ mod test {
 			async |cx| {
 				let names = WorkerProject::names(&cx).await?;
 				Response::ok_text(format!(
-					"{} {} {:?}",
-					names.worker, names.bucket, names.domains
+					"{} {:?} {:?}",
+					names.worker,
+					names
+						.buckets
+						.iter()
+						.map(|torn| format!(
+							"{} locked={}",
+							torn.name, torn.locked
+						))
+						.collect::<Vec<_>>(),
+					names.domains
 				))
 				.xok()
 			},
 		)
 		.await
 		.xpect_eq(
-			"beetmania--prod--site beetmania--prod--package [\"beetmania.org\"]",
+			"beetmania--prod--site [\"beetmania--prod--package locked=false\", \
+			 \"beetmania--prod--cold-archive locked=true\"] [\"beetmania.org\"]",
 		);
+	}
+
+	/// Beneath a `WranglerDev` the Worker claims no host, since `wrangler
+	/// dev` would rewrite each request onto it, and reads each secret from
+	/// the launch, its runtime key minted there when unset, so a local
+	/// Worker reaches no stack store.
+	#[beet_core::test]
+	async fn a_local_worker_reads_the_launch() {
+		// apart from any other test's key
+		const KEY_ENV: &str = "BEET_TEST_LOCAL_WORKER_KEY";
+		let served = ServedRelease::test_at(
+			StoreUri::parse("s3://beetmania--dev--package").unwrap(),
+		)
+		.await;
+		probe_worker(
+			StageName::DEV,
+			CloudflareWorkerBlock::new("site"),
+			Some(served),
+			|world, stack, worker| {
+				world.entity_mut(stack).insert(WranglerDev);
+				let key = world
+					.spawn((
+						ChildOf(stack),
+						RuntimeKey::default().with_env(KEY_ENV),
+					))
+					.id();
+				world.entity_mut(worker).insert(ReadsSecrets(vec![key]));
+				world.spawn((ChildOf(worker), DnsRecord {
+					authority: "dev.beetmania.org".into(),
+					stage: Some(StageName::DEV),
+					..default()
+				}));
+			},
+			async |cx| {
+				let project = WorkerProject::resolve(&cx).await?;
+				Response::ok_text(format!(
+					"{:?} {}",
+					project.secrets().names().collect::<Vec<_>>(),
+					project.to_json("index.js")?
+				))
+				.xok()
+			},
+		)
+		.await
+		.xpect_contains(&format!("[\"{KEY_ENV}\"]"))
+		.xnot()
+		.xpect_contains("routes");
+		env_ext::var(KEY_ENV).is_ok().xpect_true();
+	}
+
+	/// A lift the token is refused names the bucket and the elevated
+	/// teardown, since a lock is configuration the deploy token only reads;
+	/// any other failure passes through as it was.
+	#[beet_core::test]
+	fn a_refused_lift_names_the_elevated_teardown() {
+		let failure = |status: u16| -> BevyError {
+			cloudflare_api_ext::CloudflareApiError {
+				what: "lifting".into(),
+				status: StatusCode::new(status),
+				body: default(),
+			}
+			.into()
+		};
+		CloudflareDestroy::lock_refusal(
+			"beetmania--dev--cold-archive",
+			failure(403),
+		)
+		.to_string()
+		.xpect_contains("r2://beetmania--dev--cold-archive")
+		.xpect_contains("`<stack>/destroy --elevated`");
+		CloudflareDestroy::lock_refusal(
+			"beetmania--dev--cold-archive",
+			failure(500),
+		)
+		.to_string()
+		.xnot()
+		.xpect_contains("--elevated");
 	}
 
 	/// The package bucket is bound under its binding by its composed name,

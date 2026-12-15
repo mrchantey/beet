@@ -199,11 +199,14 @@ impl SceneLayers {
 	/// System: read every layer again each time another runtime of this
 	/// origin writes its user's records ([`RecordsChannel`]), so a tab
 	/// shows what another tab wrote. Only a browser's runtimes share a
-	/// user's records, so elsewhere it listens for nothing.
+	/// user's records, so elsewhere, a Worker included, it listens for
+	/// nothing.
 	pub(crate) fn follow_other_runtimes(mut commands: Commands) {
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
 		commands.queue_async_local(async move |world: AsyncWorld| -> Result {
-			let mut written = RecordsChannel::listen()?;
+			let Some(mut written) = RecordsChannel::listen()? else {
+				return OK;
+			};
 			// parked on another runtime's write, so a settle reads it idle
 			while AsyncSpawner::idle(written.next()).await.is_some() {
 				world.with(Self::refresh).await;

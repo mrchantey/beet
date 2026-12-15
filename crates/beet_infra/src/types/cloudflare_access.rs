@@ -43,6 +43,9 @@ pub struct CloudflareAccess {
 	/// The groups the action's calls need, from the one vocabulary
 	/// [`TokenPermission`] holds.
 	permissions: &'static [TokenPermission],
+	/// The groups only an elevated run holds, for a call a plain deploy
+	/// never makes ([`with_elevated`](Self::with_elevated)).
+	elevated: &'static [TokenPermission],
 	/// The bucket a bucket-scoped group is granted over, read off the action's
 	/// own entity at the stack it resolves, ie its `bucket` field or the
 	/// composed name of the bucket it binds.
@@ -57,7 +60,9 @@ pub type BucketOf = fn(&World, Entity, &ResolvedStack) -> Option<SmolStr>;
 /// action: the bucket is where a value is read from, not a value.
 impl PartialEq for CloudflareAccess {
 	fn eq(&self, other: &Self) -> bool {
-		self.action == other.action && self.permissions == other.permissions
+		self.action == other.action
+			&& self.permissions == other.permissions
+			&& self.elevated == other.elevated
 	}
 }
 
@@ -70,8 +75,21 @@ impl CloudflareAccess {
 		Self {
 			action: TypeName::of::<T>(),
 			permissions,
+			elevated: &[],
 			bucket: None,
 		}
+	}
+
+	/// Groups the action's calls need that the deploy token never holds,
+	/// held by the token an elevated run mints alone, ie a teardown lifting
+	/// a bucket's lock (`Workers R2 Storage Write`): the gate elevates the
+	/// run on the planned change that needs them.
+	pub const fn with_elevated(
+		mut self,
+		elevated: &'static [TokenPermission],
+	) -> Self {
+		self.elevated = elevated;
+		self
 	}
 
 	/// Where the action keeps the bucket its bucket-scoped groups are granted
@@ -98,6 +116,9 @@ impl CloudflareAccess {
 
 	/// The groups the action's calls need.
 	pub fn permissions(&self) -> &'static [TokenPermission] { self.permissions }
+
+	/// The groups only an elevated run holds.
+	pub fn elevated(&self) -> &'static [TokenPermission] { self.elevated }
 
 	/// The declaration on `caller`, the entity running the action: the
 	/// capability every deploy call goes through.

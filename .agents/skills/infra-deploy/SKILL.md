@@ -31,7 +31,7 @@ Run `just beet-assets` after pulling shared assets to refresh borrowed and deriv
 
 **Natively.** Start `cargo run -p beet-cli -- --entry=site serve --server=http,ssh` in the background and record its PID and bound ports (normally HTTP 8337, SSH 8339). Its tables are a `PartitionHost` over SQLite files under `target/stores/TABLES`, and its archive is the cold archive's local stand-in. Optionally [prebuild the native runtime](operations.md#prebuild-the-native-runtime) while verifying. Run checks a to e and h against `http://localhost:<http_port>` and `127.0.0.1:<ssh_port>`. Also confirm that `serv --server=http` and `serve --sever=http` on the same entry exit `64` naming the typo. Stop the server by PID, not by matching its argv with `pkill -f`, which can match the calling shell.
 
-**Through a Worker.** Serve the same package from the site's Worker under `wrangler dev` on 8787 with the stage stack's `local` verb (`just site-stage local`), with a local bucket and local objects, and a native runtime reaching it through the signed mount in the box's role. Run checks a to h against `http://127.0.0.1:8787`. Only one worktree on the machine runs `wrangler dev` at a time, since it binds 8787.
+**Through a Worker.** Serve the same package from the site's Worker under `wrangler dev` on 8787 with the stage stack's `local` verb at the local stage (`just site-stage local --stage=local`), with a local bucket and local objects, and a native runtime reaching it through the signed mount in the box's role, every command at `--stage=local`. The Worker's runtime key is the launch's `BEET_RUNTIME_KEY`, so export one in the shell that starts both (`export BEET_RUNTIME_KEY=$(tr -dc 'a-km-zA-HJ-NP-Z2-9' < /dev/urandom | head -c 32)`). Run checks a to h against `http://127.0.0.1:8787`. Only one worktree on the machine runs `wrangler dev` at a time, since it binds 8787.
 
 ## 2. Dev
 
@@ -48,7 +48,7 @@ Review the plan. Dev touches only dev's names, `dev.beet.org` and `app.dev.beet.
 
 Allow a fresh box time for cloud-init, then run checks a to h against `https://dev.beet.org` and `app.dev.beet.org:22`. Use the [detached apply pattern](operations.md#run-a-long-apply) so a tool timeout does not interrupt the apply.
 
-**Always run `just beet-destroy --stage=dev`, then [verify teardown](operations.md#verify-dev-teardown).** Do this after success, failure, or abandonment. If destroy refuses or inventory still shows resources, treat cleanup as incomplete and block prod.
+**Always run `just beet-destroy --stage=dev`, then [verify teardown](operations.md#verify-dev-teardown).** Do this after success, failure, or abandonment. Removing dev's R2 buckets is elevated, so expect the plain run to refuse naming `--elevated`, and relay it to the operator as it reads. If destroy refuses or inventory still shows resources, treat cleanup as incomplete and block prod.
 
 ## 3. Prod
 

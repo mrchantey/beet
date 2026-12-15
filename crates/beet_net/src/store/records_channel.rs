@@ -21,8 +21,12 @@ impl RecordsChannel {
 	/// writes of its user's under [`NAME`](Self::NAME) in
 	/// [`StoreReplica::MARK_DB`], so the origin's service worker renders a
 	/// returning user's pages in what they set before any tab boots. A no-op
-	/// outside a browser.
+	/// outside a browser, a Worker included, which has neither.
 	pub async fn announce() {
+		#[cfg(all(target_arch = "wasm32", feature = "std"))]
+		if !js_runtime::environment().is_visitor() {
+			return;
+		}
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
 		send_wrapper::SendWrapper::new(async {
 			if let Err(err) = IndexedDbStore::write(
@@ -44,17 +48,39 @@ impl RecordsChannel {
 		.await;
 	}
 
-	/// Every announcement made after it opens, as a stream.
+	/// Every announcement made after it opens, as a stream, `None` outside a
+	/// browser: a Worker, Deno or Node has no `BroadcastChannel`, and holds no
+	/// user's records another runtime writes.
 	///
 	/// ## Errors
 	/// Errors where the browser refuses the channel.
 	#[cfg(all(target_arch = "wasm32", feature = "std"))]
-	pub fn listen() -> Result<HtmlEventListener<web_sys::MessageEvent>> {
+	pub fn listen() -> Result<Option<HtmlEventListener<web_sys::MessageEvent>>>
+	{
+		if !js_runtime::environment().is_visitor() {
+			return Ok(None);
+		}
 		web_sys::BroadcastChannel::new(Self::NAME)
 			.map_jserr()?
 			.xmap(|channel| {
 				HtmlEventListener::new_with_target("message", channel)
 			})
+			.xsome()
 			.xok()
+	}
+}
+
+#[cfg(all(test, target_arch = "wasm32", feature = "std"))]
+mod test {
+	use super::*;
+
+	/// Outside a browser there is no channel to open, so a runtime there,
+	/// ie a Worker serving pages, follows nothing rather than failing every
+	/// scene it builds, and an announcement is a no-op.
+	#[beet_core::test]
+	async fn outside_a_browser_listens_for_nothing() {
+		js_runtime::environment().is_visitor().xpect_false();
+		RecordsChannel::listen().unwrap().is_none().xpect_true();
+		RecordsChannel::announce().await;
 	}
 }

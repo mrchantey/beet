@@ -136,6 +136,9 @@ stays, an inert tag in a lean build.
 	<CopyTables/>
 	<VerifyTables/>
 	<ExportTables/>
+	<!-- check g through a Worker's signed mount, ie a local `wrangler dev`'s
+	     beside the site's compile lock, for a build that links the suites -->
+	<TableConformance bx:cfg="feature:testing"/>
 	<!-- the workspace's credentials, loaded into the process environment by
 	     the launch before this entry activates; unconditional so its package
 	     record carries it (a lean build keeps it as an inert tag) -->
