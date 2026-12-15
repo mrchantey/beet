@@ -1,4 +1,4 @@
-//! My space's verbs, [`ResetSpace`] and [`SyncSpace`], each moving what is
+//! The user's space's verbs, [`ResetSpace`] and [`SyncSpace`], each moving what is
 //! stored around every record shown, so each is read again.
 use super::inline_record::LayeredRecord;
 use super::named_record::PackageCollections;
@@ -10,7 +10,7 @@ use beet_core::prelude::*;
 /// ([`read_again`](Self::read_again)).
 pub(crate) struct SpaceVerbs;
 
-/// Which of my space's verbs to run.
+/// Which of the user's space's verbs to run.
 #[derive(Debug, Clone, Copy)]
 enum SpaceOp {
 	/// [`Records::reset`].
@@ -20,7 +20,7 @@ enum SpaceOp {
 }
 
 impl SpaceVerbs {
-	/// Discard everything my space holds for the package a [`ResetSpace`]
+	/// Discard everything the user's space holds for the package a [`ResetSpace`]
 	/// reaches ([`Records::reset`]).
 	pub(crate) fn reset(ev: On<ResetSpace>, mut commands: Commands) {
 		Self::run(&mut commands, ev.entity, SpaceOp::Reset);
@@ -47,7 +47,7 @@ impl SpaceVerbs {
 						SpaceOp::Reset => records.reset().await?,
 						SpaceOp::Sync => {
 							let report = records.sync().await?;
-							debug!("synced my space: {report:?}");
+							debug!("synced the user's space: {report:?}");
 						}
 					}
 					entity.world().with(Self::read_again).await;
@@ -127,7 +127,7 @@ mod test {
 	/// The one todo every user starts with.
 	const SEED: &str = r#"{"3lf2a7kq3xc2a": {"title": "plant"}}"#;
 
-	/// A runtime on `device`, my space synced with `upstream`.
+	/// A runtime on `device`, the user's space synced with `upstream`.
 	async fn boot_synced(
 		device: &Device,
 		upstream: &InMemoryTableStore,
@@ -175,7 +175,7 @@ mod test {
 			.unwrap()
 	}
 
-	/// Trigger one of my space's verbs from the list, then settle.
+	/// Trigger one of the user's space's verbs from the list, then settle.
 	async fn trigger<E: for<'a> EntityEvent<Trigger<'a>: Default>>(
 		world: &mut World,
 		event: impl FnOnce(Entity) -> E,

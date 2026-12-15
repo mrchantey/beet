@@ -43,10 +43,13 @@
 //! store its declaration designates `PackageTableStore`, and its users'
 //! records in the one it designates `UserTableStore`, each resolved relative
 //! to the entity asking (`DesignatedTablesQuery`), only ever within the
-//! runtime's own package. A session (`SessionTableStore`) and my home
-//! (`HomeTableStore`) are found by ancestry, and `Records` reads a record
-//! through all of them, syncing my space with the tables its package
-//! designates `SyncTableStore` (`LayerSync`).
+//! runtime's own package. A session (`SessionTableStore`), the user's home
+//! (`HomeTableStore`) and their public repo (`PublicTableStore`) are found
+//! by ancestry, and `Records` reads a record through all of them, a
+//! collection of the user's home or public repo as the authorization their
+//! home holds for the package allows (`Authorizations`), syncing the user's
+//! space with the tables its package designates `SyncTableStore`
+//! (`LayerSync`).
 //!
 //! Use [`StorePlugin`] to register store types for world serialization.
 //! Concrete store types (like [`FsStore`], [`S3Store`]) are Components whose
@@ -119,6 +122,10 @@ pub use sync_table_store::*;
 mod layer_table_store;
 #[cfg(feature = "json")]
 pub use layer_table_store::*;
+#[cfg(feature = "json")]
+mod authorizations;
+#[cfg(feature = "json")]
+pub use authorizations::*;
 #[cfg(feature = "json")]
 mod records;
 #[cfg(feature = "json")]
@@ -292,12 +299,13 @@ impl Plugin for StorePlugin {
 			.register_type::<TableMount>()
 			// the package's own tables, its users' and the ones they sync
 			// with, each designated on its declaration, and a session's and
-			// my home's, found by ancestry
+			// the user's home's, found by ancestry
 			.register_type::<PackageTableStore>()
 			.register_type::<UserTableStore>()
 			.register_type::<SyncTableStore>()
 			.register_type::<SessionTableStore>()
 			.register_type::<HomeTableStore>()
+			.register_type::<PublicTableStore>()
 			// tables over the nearest blob store, following it as it churns
 			.register_type::<JsonTableStore>()
 			.add_observer(on_insert_json_tables)

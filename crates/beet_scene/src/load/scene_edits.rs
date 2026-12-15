@@ -350,10 +350,10 @@ impl LinkedPackage {
 		discarded.len().xok()
 	}
 
-	/// Adopt every patch my space keeps for this package into its branch,
+	/// Adopt every patch the user's space keeps for this package into its branch,
 	/// its author taking a user's patches as their own (design item 109):
 	/// each written again under the branch, made against the scene its
-	/// document compiles to now, then discarded from my space, so every
+	/// document compiles to now, then discarded from the user's space, so every
 	/// scene shows the same and the next release resolves them in. An
 	/// inline record's patch is its user's record and stays. Answers how
 	/// many were adopted.
@@ -374,7 +374,7 @@ impl LinkedPackage {
 		let inline = Record::inline_def();
 		// every scene, where a value patch may be an inline record's row
 		let bodies = match held.iter().any(|held| {
-			held.layer() == Layer::Mine
+			held.layer() == Layer::User
 				&& held.patch().target().def() == Some(&inline)
 		}) {
 			true => self.scene_bodies(&record.body.get::<Scenes>()?).await?,
@@ -387,7 +387,7 @@ impl LinkedPackage {
 			let resolver = SchemaResolver::new(&schemas, &registry);
 			for held in held {
 				let target = held.patch().target();
-				if held.layer() != Layer::Mine {
+				if held.layer() != Layer::User {
 					continue;
 				}
 				// an inline record's row stays, as does a value patch whose
@@ -454,7 +454,7 @@ impl LinkedPackage {
 			mine.remove_patch(held.patch().target()).await?;
 		}
 		debug!(
-			"{} patches adopted from my space into {}",
+			"{} patches adopted from the user's space into {}",
 			adopting.len(),
 			pds.describe()
 		);
@@ -1552,7 +1552,7 @@ mod test {
 	}
 
 	/// A user's patch adopted into the branch is its author's, made
-	/// against the scene its document compiles to and gone from my space,
+	/// against the scene its document compiles to and gone from the user's space,
 	/// and the document shows the same.
 	#[beet_core::test]
 	async fn adopts_a_users_patch_into_the_branch() {

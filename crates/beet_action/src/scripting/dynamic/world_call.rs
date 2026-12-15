@@ -133,13 +133,13 @@ pub enum WorldOp {
 		entity: Entity,
 	},
 	/// `await world.reset_space(entity)`, replying with no value: everything
-	/// my space on this device holds for `entity`'s package discarded.
+	/// the user's space on this device holds for `entity`'s package discarded.
 	ResetSpace {
 		/// Any entity under the package, in [`entity_id`] form.
 		#[serde(with = "entity_id")]
 		entity: Entity,
 	},
-	/// `await world.sync_space(entity)`, replying with no value: my space on
+	/// `await world.sync_space(entity)`, replying with no value: the user's space on
 	/// this device for `entity`'s package synced with the tables the package
 	/// designates for it.
 	SyncSpace {

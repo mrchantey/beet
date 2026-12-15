@@ -4,7 +4,7 @@ use beet_core::prelude::*;
 
 /// Designates the [`TableStore`] declared on this entity as the tables the
 /// package's users keep their records in ([`Owner::User`]): on this device,
-/// my space for the package, the layer of [`Records`] my patches and
+/// the user's space for the package, the layer of [`Records`] the user's patches and
 /// records land in (design item 135). Found per package as
 /// [`PackageTableStore`] is, in any package a runtime hosts rather than its
 /// own alone, so the store never sits above the tree it serves and no other

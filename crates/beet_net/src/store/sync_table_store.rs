@@ -1,8 +1,8 @@
-//! [`SyncTableStore`]: the tables my space for a package syncs with.
+//! [`SyncTableStore`]: the tables the user's space for a package syncs with.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Designates the [`TableStore`] declared on this entity as the tables my
+/// Designates the [`TableStore`] declared on this entity as the tables the user's
 /// space for the package syncs with, ie a server's reached through an
 /// [`HttpStore`]: [`Records::sync`] merges the device's [`UserTableStore`]
 /// with it three ways ([`LayerSync`]), so what one device writes reaches
@@ -20,7 +20,7 @@ impl TableDesignation for SyncTableStore {
 	/// Every package syncs its own users' records, whichever runtime hosts
 	/// it.
 	const RUNTIME_ONLY: bool = false;
-	const TABLES: &'static str = "the tables my space syncs with";
+	const TABLES: &'static str = "the tables the user's space syncs with";
 	const EXAMPLE: &'static str = "`<HttpStore base=\"/sync\" \
 	                               {(JsonTableStore, SyncTableStore)}/>`";
 }

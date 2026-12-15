@@ -53,9 +53,14 @@ impl RecordFailure {
 pub enum RecordFailureKind {
 	/// The layer did not answer: a network error, a store's io, a timeout.
 	Unreachable,
-	/// The layer answered no: no store designated, a refused grant, the
-	/// store's own permission error.
+	/// The layer answered no: no store designated, the store's own
+	/// permission error.
 	Refused,
+	/// The user has not authorized the package for it, a collection of
+	/// their home or public repo its entry requests `permissions` for
+	/// ([`AuthorizationRecord`]): read as its default, its user prompted
+	/// where it is shown.
+	Unauthorized,
 	/// The bytes are no value: a row that does not decode, or an inline row
 	/// naming another target.
 	Unreadable,
@@ -73,6 +78,7 @@ impl RecordFailureKind {
 		match self {
 			Self::Unreachable => "unreachable",
 			Self::Refused => "refused",
+			Self::Unauthorized => "unauthorized",
 			Self::Unreadable => "unreadable",
 			Self::Invalid => "invalid",
 			Self::Unresolved => "unresolved",
@@ -85,6 +91,7 @@ impl RecordFailureKind {
 		ClassName::new_static(match self {
 			Self::Unreachable => "record-unreachable",
 			Self::Refused => "record-refused",
+			Self::Unauthorized => "record-unauthorized",
 			Self::Unreadable => "record-unreadable",
 			Self::Invalid => "record-invalid",
 			Self::Unresolved => "record-unresolved",

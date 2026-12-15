@@ -1,0 +1,10 @@
+<!-- a shop's checkout, reading two records of its user's it does not own:
+     their Bluesky profile from their public repo, read by anyone, and their
+     private profile from their home, read only by the permission they
+     authorize, prompted for in place at first use, reading the default
+     until then -->
+<main>
+	<h1>Checkout</h1>
+	<p {Record{id:"app.bsky.actor.profile"}}>Hello {$record:displayName}</p>
+	<p {Record{id:"org.beet.profile"}}>Shipping to {$record:city="your address"}</p>
+</main>

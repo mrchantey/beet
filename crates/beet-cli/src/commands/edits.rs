@@ -225,26 +225,7 @@ impl PackageEdit {
 #[cfg(test)]
 mod test {
 	use super::*;
-
-	/// Run `args` on `host`.
-	async fn call(
-		world: &mut World,
-		host: Entity,
-		args: &str,
-	) -> Result<Response> {
-		world
-			.entity_mut(host)
-			.call::<Request, Response>(
-				Request::from_cli_args(CliArgs::parse(args))
-					.with_header::<header::Accept>(vec![MediaType::Text]),
-			)
-			.await
-	}
-
-	/// Run `args` on `host`, answering the text.
-	async fn run(world: &mut World, host: Entity, args: &str) -> String {
-		call(world, host, args).await.unwrap().unwrap_str().await
-	}
+	use crate::commands::compile::test::*;
 
 	/// The edit verbs over a package store holding the package `card/`, its
 	/// card edited: list its patches, list its source moving under them,
@@ -338,9 +319,8 @@ mod test {
 		run(&mut world, host, "edits/list card")
 			.await
 			.xpect_contains("keeps no edits");
-		let refused = call(&mut world, host, "edits/discard card/Card.bsx")
-			.await
-			.unwrap();
+		let refused =
+			call(&mut world, host, "edits/discard card/Card.bsx").await;
 		refused.status().xpect_eq(StatusCode::BAD_REQUEST);
 		refused
 			.text()
@@ -356,7 +336,6 @@ mod test {
 	/// lacks, and a discard restoring the source's theme.
 	#[beet::test]
 	async fn sets_reviews_and_discards_a_theme() {
-		use crate::commands::compile::test::*;
 		let site = crate::commands::clean_site();
 		let path = |path: &str| site.path().join(path);
 		let themed = fs_ext::read_to_string(path("main.bsx"))

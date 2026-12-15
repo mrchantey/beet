@@ -42,9 +42,11 @@
 //!   documents, which merge
 //! - [`Collection`], named state the entry declares, hoisted as
 //!   [`Collections`] with each collection's [`Grants`], its seed and its
-//!   lexicon
+//!   lexicon, or the [`Permission`]s one of the user's requests
+//! - [`AuthorizationRecord`], the permissions the user authorized a
+//!   package, kept in their home
 //! - [`Home`], an account's home package by name
-//! - [`UpstreamRecord`], the package my space for someone else's package
+//! - [`UpstreamRecord`], the package the user's space for someone else's package
 //!   follows, which names that space
 //! - beet's own lexicons, [`LexiconSet::beet`], and [`SceneLink`], the
 //!   pointer a standard site document carries to its post's scene record
@@ -53,6 +55,8 @@
 //!   [`VersionReq`]
 // the names alone build without serde, since a store uri and the schema
 // registry name a package in every build; what a record is made of needs it
+#[cfg(feature = "serde")]
+mod authorization;
 #[cfg(feature = "serde")]
 mod automerge_files;
 #[cfg(feature = "serde")]
@@ -80,6 +84,8 @@ mod package_ignore;
 #[cfg(feature = "serde")]
 mod patch;
 #[cfg(feature = "serde")]
+mod permission;
+#[cfg(feature = "serde")]
 mod records;
 #[cfg(feature = "serde")]
 mod runtime;
@@ -91,6 +97,8 @@ mod scenes;
 mod type_schemas;
 #[cfg(feature = "serde")]
 mod upstream;
+#[cfg(feature = "serde")]
+pub use authorization::*;
 #[cfg(feature = "serde")]
 pub use automerge_files::*;
 #[cfg(feature = "serde")]
@@ -112,6 +120,8 @@ pub use package::*;
 pub use package_ignore::*;
 #[cfg(feature = "serde")]
 pub use patch::*;
+#[cfg(feature = "serde")]
+pub use permission::*;
 #[cfg(feature = "serde")]
 pub use records::*;
 #[cfg(feature = "serde")]

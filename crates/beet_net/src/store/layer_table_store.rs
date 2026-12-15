@@ -1,6 +1,6 @@
-//! [`SessionTableStore`] and [`HomeTableStore`]: the two layers of
-//! [`Records`] found by ancestry, the nearest designation at or above the
-//! entity asking.
+//! [`SessionTableStore`] and [`HomeTableStore`], the two layers of
+//! [`Records`] found by ancestry, and [`PublicTableStore`], the user's public repo:
+//! each the nearest designation at or above the entity asking.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
@@ -22,7 +22,7 @@ use bevy::ecs::system::SystemParam;
 #[reflect(Component, Default)]
 pub struct SessionTableStore;
 
-/// Designates the [`TableStore`] declared on this entity as my home on this
+/// Designates the [`TableStore`] declared on this entity as the user's home on this
 /// device (design items 135 and 140): records that apply in every package
 /// this runtime opens. A record whose collection is a component type's
 /// ([`DefId::collection`]) lays over every component of that type, ie
@@ -69,6 +69,24 @@ impl HomeTableStore {
 		}
 	}
 }
+
+/// Designates the [`TableStore`] declared on this entity as the user's
+/// public repo, where a `<Collection from="public">`
+/// lives: read by anyone, so a package reads it with no permission, and
+/// written by a package only as the [`AuthorizationRecord`] the user's home
+/// holds for it allows. No layer: a record of it is the record, laid over
+/// nothing.
+///
+/// Declared by the runtime above whatever package it opens, as
+/// [`HomeTableStore`] is, ie a `PdsStore` over the signed-in account's
+/// repo.
+///
+/// ```html
+/// <InMemoryTableStore {PublicTableStore}/>
+/// ```
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct PublicTableStore;
 
 /// Resolves the tables a designation `M` found by ancestry marks for an
 /// entity: the nearest designation at or above it, through a

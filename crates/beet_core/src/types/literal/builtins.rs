@@ -269,6 +269,9 @@ fn add_package_names(table: &mut Table) {
 		.add_parsed::<Platform>("a platform, eg \"browser\"")
 		.add_parsed::<PackageAddress>(
 			"a package address, eg \"@beetmania.beet.org/site\"",
+		)
+		.add_parsed::<Permission>(
+			"an atproto permission, eg \"repo:app.bsky.actor.profile?action=update\"",
 		);
 }
 

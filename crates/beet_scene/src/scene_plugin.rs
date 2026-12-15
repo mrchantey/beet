@@ -112,6 +112,7 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(CollectionRows::delete)
 			.add_observer(RecordRecovery::reset)
 			.add_observer(RecordRecovery::export)
+			.add_observer(PermissionRequest::authorize)
 			.add_observer(crate::instance::SpaceVerbs::reset)
 			.add_observer(crate::instance::SpaceVerbs::sync)
 			.add_systems(

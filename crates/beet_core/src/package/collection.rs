@@ -22,15 +22,21 @@ use alloc::collections::BTreeMap;
 /// 	<CounterField name="count" increment="anyone"/>
 /// </Collection>
 /// <Collection name="app.bsky.actor.profile" from="public"/>
+/// <Collection name="org.beet.profile" from="home" permissions={["space:org.beet.space.home?collection=org.beet.profile&action=read&action=update"]}/>
 /// ```
 ///
 /// - `name` is under the package's authority, the domain of its
 ///   `<AtprotoAccount>` reversed, unless `from` is given.
 /// - `owner` is `user` by default, each user keeping their own records, or
 ///   `package`, one shared copy its server writes.
-/// - `from`, `home` or `public`, names a collection another package or app
-///   defined, its fields read from its published lexicon, so it takes no
-///   field children.
+/// - `from`, `home` or `public`, names a collection of the user's another
+///   package or app defined, its fields read from its published lexicon, so
+///   it takes no field children. The package reads or writes it only as the
+///   user's [`AuthorizationRecord`] allows, the user prompted at first use,
+///   a public record read by anyone.
+/// - `permissions`, on a `from` collection alone, the [`Permission`]s it
+///   requests of the user, atproto permission strings naming the
+///   collection: a home collection requests `read` where it names none.
 /// - `fields` names a document of the package whose own fields are the
 ///   record's ([`DocumentSchema`]), so a shape a page edits is written once:
 ///   `<Collection name="org.beet.beetmania.logo" key="tid" fields="design/Logo.bsx"/>`.
@@ -73,6 +79,8 @@ pub struct Collection {
 	pub delete: Option<SmolStr>,
 	/// Who may set a field, each field's own `set` where it writes one.
 	pub set: Option<SmolStr>,
+	/// The permissions a `from` collection requests of the user.
+	pub permissions: Vec<Permission>,
 }
 
 impl SceneMeta for Collection {
@@ -150,22 +158,82 @@ impl Collection {
 				"the collection `{name}` is another's, and seeds nothing"
 			)));
 		}
+		let permissions = Self::permissions(&declared, &name).map_err(error)?;
 		let mut grants = Grants::declared(cx, &declared)?;
 		if declared.owner == Owner::User && !grants.is_empty() {
-			return Err(error(format!(
-				"the collection `{name}` is its user's, who holds every verb \
-				 with no one else's data touched, so it takes no grant"
-			)));
+			return Err(error(match declared.from {
+				Some(_) => format!(
+					"the collection `{name}` is its user's, who authorizes \
+					 the package's `permissions`, so it takes no grant"
+				),
+				None => format!(
+					"the collection `{name}` is its user's, who holds every \
+					 verb with no one else's data touched, so it takes no \
+					 grant"
+				),
+			}));
 		}
 		CollectionDecl {
 			name,
 			owner: declared.owner,
 			from: declared.from,
+			permissions,
 			key,
 			grants: grants.closed(),
 			fields,
 			fields_document: declared.fields,
 			seed: declared.seed,
+		}
+		.xok()
+	}
+
+	/// The permissions `declared` requests of its user, `read` of a home
+	/// collection where it names none, empty for a collection of the
+	/// package's own.
+	fn permissions(
+		declared: &Collection,
+		name: &Nsid,
+	) -> Result<Vec<Permission>, String> {
+		let Some(from) = declared.from else {
+			return match declared.permissions.is_empty() {
+				true => Ok(Vec::new()),
+				false => Err(format!(
+					"the collection `{name}` is the package's own, and \
+					 requests no `permissions`: they are for one `from` the \
+					 user's home or public repo"
+				)),
+			};
+		};
+		if declared.owner == Owner::Package {
+			return Err(format!(
+				"the collection `{name}` is `from=\"{from}\"`, the user's, so \
+				 it is never `owner=\"package\"`"
+			));
+		}
+		if *name == AuthorizationRecord::COLLECTION {
+			return Err(format!(
+				"the collection `{name}` holds the user's authorizations, \
+				 written by the user alone and never requested"
+			));
+		}
+		for permission in &declared.permissions {
+			if permission.collection() != *name || permission.source() != from {
+				return Err(format!(
+					"the permission `{permission}` is not for `{name}` in {}: \
+					 each names its collection where it lives, ie `{}`",
+					from.place(),
+					Permission::new(name, from, &PermissionAction::ALL)
+						.map(|permission| permission.to_string())
+						.unwrap_or_default()
+				));
+			}
+		}
+		match (from, declared.permissions.is_empty()) {
+			(CollectionSource::Home, true) => vec![
+				Permission::new(name, from, &[PermissionAction::Read])
+					.map_err(|err| err.to_string())?,
+			],
+			_ => declared.permissions.clone(),
 		}
 		.xok()
 	}
@@ -226,6 +294,13 @@ pub struct CollectionDecl {
 	/// Where a collection another package or app defined lives.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub from: Option<CollectionSource>,
+	/// The permissions a `from` collection requests of its user, what their
+	/// [`AuthorizationRecord`] must allow before the package reads or writes
+	/// it: empty for the package's own, and for a public collection it only
+	/// reads.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[reflect(@OnMissing::Zero)]
+	pub permissions: Vec<Permission>,
 	/// The record key kind.
 	pub key: RecordKeyKind,
 	/// Who holds each verb, stored and not yet enforced.
@@ -296,10 +371,32 @@ impl CollectionDecl {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum CollectionSource {
-	/// The user's home's space, read by grant.
+	/// The user's home, read and written by permission
+	/// (`space:org.beet.space.home`).
 	Home,
-	/// The user's public repo, read by anyone and written by grant.
+	/// The user's public repo, read by anyone and written by permission
+	/// (`repo:`).
 	Public,
+}
+
+impl CollectionSource {
+	/// Where it is, as an error or a doc speaks of it: `the user's home`
+	/// or `the user's public repo`.
+	pub fn place(&self) -> &'static str {
+		match self {
+			Self::Home => "the user's home",
+			Self::Public => "the user's public repo",
+		}
+	}
+
+	/// Where it is, as copy addressed to the user reads it: `your home` or
+	/// `your public repo`.
+	pub fn your_place(&self) -> &'static str {
+		match self {
+			Self::Home => "your home",
+			Self::Public => "your public repo",
+		}
+	}
 }
 
 impl core::fmt::Display for CollectionSource {

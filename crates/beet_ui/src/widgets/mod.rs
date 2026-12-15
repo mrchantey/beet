@@ -69,6 +69,9 @@ mod inline_svg;
 // `<Mermaid src>` reads through `beet_net`'s `BlobStore`.
 #[cfg(all(feature = "net", feature = "mermaid"))]
 mod mermaid;
+// a package's `PermissionRequest` for a record of the user's, `beet_scene`'s
+#[cfg(feature = "scene")]
+mod permission_prompt;
 #[cfg(feature = "scene")]
 pub(crate) mod scene_editor;
 mod schema_ui;
@@ -96,6 +99,8 @@ pub use icon::*;
 pub use inline_svg::*;
 #[cfg(all(feature = "net", feature = "mermaid"))]
 pub use mermaid::*;
+#[cfg(feature = "scene")]
+pub use permission_prompt::*;
 #[cfg(feature = "scene")]
 pub use scene_editor::*;
 pub use schema_ui::*;

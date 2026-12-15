@@ -11,16 +11,16 @@ use bevy::ecs::system::SystemParam;
 ///
 /// Five layers, later ones winning: the release, whose scenes give each
 /// record its default; the package's records, one shared copy kept in the
-/// [`PackageTableStore`] its package designates; my home
+/// [`PackageTableStore`] its package designates; the user's home
 /// ([`HomeTableStore`]), records applying in every package, read by resolve
-/// for the component types they lay over; my space for the package, kept on
+/// for the component types they lay over; the user's space for the package, kept on
 /// this device in the [`UserTableStore`] its package designates; and the
 /// session ([`SessionTableStore`]), nearest the entity asking.
 ///
 /// A write lands in one layer, by whose the record is ([`Owner`]): the
-/// package's in its tables, mine in my space, or in the session where one
+/// package's in its tables, the user's in their space, or in the session where one
 /// scopes the entity asking, so it lives and dies with the session. The
-/// first write to my space creates it, writing beside it the
+/// first write to the user's space creates it, writing beside it the
 /// [`UpstreamRecord`] naming the package it follows, so a visit that writes
 /// nothing creates nothing. Neither table store is opted into: a package
 /// designating neither keeps every record in memory, and one designating
@@ -50,6 +50,19 @@ use bevy::ecs::system::SystemParam;
 /// seed record it does not itself write and the mark ([`SeededMark`]) in the
 /// same apply, and from then on the seed is never read there again.
 ///
+/// A collection of the user's another package or app defined
+/// ([`with_permissions`](Self::with_permissions), `<Collection from="home">`
+/// or `from="public"`) lives in their home or their public repo
+/// ([`PublicTableStore`]) and nowhere else, laid over nothing. The package
+/// requesting it ([`with_requester`](Self::with_requester)) reads the home's
+/// and writes either only as the [`AuthorizationRecord`] the home holds for
+/// it allows, read on every such read and write and covering every
+/// [`Permission`] its entry requests of the collection, so a release
+/// requesting more is refused until the user authorizes that too: a read
+/// refused is [`RecordFailureKind::Unauthorized`], a write the
+/// [`PermissionRefusal`]. A public repo is read by anyone, with no
+/// permission.
+///
 /// ```html
 /// <LocalStorageStore store_name="user" {(JsonTableStore, UserTableStore)}/>
 /// <Router>..</Router>
@@ -58,15 +71,20 @@ use bevy::ecs::system::SystemParam;
 pub struct Records {
 	/// The package's records.
 	package: LayerStore,
-	/// My records and patches, my space for the package on this device.
+	/// The user's records and patches, the user's space for the package on this device.
 	user: LayerStore,
-	/// The session scoping the entity asking, which my writes land in.
+	/// The session scoping the entity asking, which the user's writes land in.
 	session: Option<TableStore>,
-	/// My home on this device.
+	/// The user's home on this device.
 	home: Option<TableStore>,
-	/// The package my space follows, written with its first record.
+	/// The user's public repo, where a collection `from="public"` lives.
+	public: Option<TableStore>,
+	/// The package asking, by account and name, which the user's home's grants are
+	/// keyed by.
+	requester: Option<PackageAddress>,
+	/// The package the user's space follows, written with its first record.
 	upstream: Option<UpstreamRecord>,
-	/// The tables my space syncs with ([`SyncTableStore`]), or why there
+	/// The tables the user's space syncs with ([`SyncTableStore`]), or why there
 	/// are none.
 	sync: Result<TableStore, SmolStr>,
 	/// Each named collection's owner and seed, as its declaration says.
@@ -81,10 +99,10 @@ pub enum Layer {
 	Release,
 	/// The package's records, one shared copy.
 	Package,
-	/// My home, records applying in every package.
+	/// The user's home, records applying in every package.
 	Home,
-	/// My space for the package, my patches and records.
-	Mine,
+	/// The user's space for the package, their patches and records.
+	User,
 	/// The session, gone when it ends.
 	Session,
 }
@@ -95,12 +113,12 @@ pub enum Layer {
 pub enum RecordState {
 	/// No layer holds it: its default alone, for a named record nothing.
 	Absent,
-	/// Only the layers below mine hold it, the release's default or the
+	/// Only the layers below the user's hold it, the release's default or the
 	/// package's seed, so it reads as its author shipped it.
 	Upstream,
-	/// Only my layers hold it, nothing below.
+	/// Only the user's layers hold it, nothing below.
 	Local,
-	/// My layers hold it over what a layer below holds, and it differs.
+	/// The user's layers hold it over what a layer below holds, and it differs.
 	Changed,
 }
 
@@ -152,6 +170,35 @@ struct Declared {
 	seed: Option<Seed>,
 	/// The fields its records are validated against, where given.
 	fields: Option<ValueSchema>,
+	/// Where a collection of the user's another defined lives, and the
+	/// permissions the package requests of it.
+	permitted: Option<Permitted>,
+}
+
+/// A collection of the user's the package reaches by permission: where it
+/// lives and the permissions its entry requests.
+#[derive(Debug, Clone)]
+struct Permitted {
+	from: CollectionSource,
+	permissions: Vec<Permission>,
+}
+
+impl Permitted {
+	/// Every action the entry requests, sorted, `read` among a public
+	/// collection's.
+	fn requested(&self) -> Vec<PermissionAction> {
+		let mut actions = self
+			.permissions
+			.iter()
+			.flat_map(Permission::actions)
+			.collect::<Vec<_>>();
+		if self.from == CollectionSource::Public {
+			actions.push(PermissionAction::Read);
+		}
+		actions.sort();
+		actions.dedup();
+		actions
+	}
 }
 
 /// A collection's first records, read from its seed file: read through
@@ -202,9 +249,9 @@ enum LayerStore {
 }
 
 impl Records {
-	/// Why my space syncs with nothing, where its package designates no
+	/// Why the user's space syncs with nothing, where its package designates no
 	/// [`SyncTableStore`].
-	const NO_SYNC: &'static str = "my space syncs with nothing: nothing \
+	const NO_SYNC: &'static str = "the user's space syncs with nothing: nothing \
 	                               designates a `SyncTableStore`";
 
 	/// The records `subject` reads and writes, `None` where nothing
@@ -222,13 +269,15 @@ impl Records {
 			package: LayerStore::Refused("no package tables are given".into()),
 			session: None,
 			home: None,
+			public: None,
+			requester: None,
 			upstream: None,
 			sync: Err(Self::NO_SYNC.into()),
 			collections: default(),
 		}
 	}
 
-	/// These records with my space syncing with `store`.
+	/// These records with the user's space syncing with `store`.
 	pub fn with_sync(mut self, store: TableStore) -> Self {
 		self.sync = Ok(store);
 		self
@@ -247,20 +296,34 @@ impl Records {
 		self
 	}
 
-	/// These records with no session over my space, so a write lands there,
+	/// These records with no session over the user's space, so a write lands there,
 	/// ie discarding a patch an author adopted from it.
 	pub fn without_session(mut self) -> Self {
 		self.session = None;
 		self
 	}
 
-	/// These records reading my home from `store`.
+	/// These records reading the user's home from `store`.
 	pub fn with_home(mut self, store: TableStore) -> Self {
 		self.home = Some(store);
 		self
 	}
 
-	/// These records creating my space as following `upstream` on its
+	/// These records reading the user's public repo from `store`.
+	pub fn with_public(mut self, store: TableStore) -> Self {
+		self.public = Some(store);
+		self
+	}
+
+	/// These records requested by `package`, whose authorization the
+	/// user's home holds, its requirement and branch dropped since an
+	/// authorization follows a package across its releases.
+	pub fn with_requester(mut self, package: &PackageAddress) -> Self {
+		self.requester = Some(package.unpinned());
+		self
+	}
+
+	/// These records creating the user's space as following `upstream` on its
 	/// first write.
 	pub fn with_upstream(mut self, upstream: UpstreamRecord) -> Self {
 		self.upstream = Some(upstream);
@@ -273,6 +336,25 @@ impl Records {
 			owner,
 			seed: None,
 			fields: None,
+			permitted: None,
+		});
+		self
+	}
+
+	/// These records with the named `collection`, the user's and defined by
+	/// another, living in `from` and reached by the `permissions` the
+	/// package requests.
+	pub fn with_permissions(
+		mut self,
+		collection: Nsid,
+		from: CollectionSource,
+		permissions: Vec<Permission>,
+	) -> Self {
+		self.collections.insert(collection, Declared {
+			owner: Owner::User,
+			seed: None,
+			fields: None,
+			permitted: Some(Permitted { from, permissions }),
 		});
 		self
 	}
@@ -327,7 +409,7 @@ impl Records {
 	}
 
 	/// The store a write of the user's lands in: the session where one
-	/// scopes these records, else my space.
+	/// scopes these records, else the user's space.
 	fn user_writes(&self) -> Option<&TableStore> {
 		match (&self.session, &self.user) {
 			(Some(session), _) => Some(session),
@@ -357,21 +439,32 @@ impl Records {
 	/// Whether `id` lives on its entity alone, nothing designating a store
 	/// for its owner's records and no session scoping it.
 	pub fn in_memory(&self, id: &RecordId) -> bool {
-		self.owner(id).is_ok_and(|owner| {
-			matches!(self.store_of(owner), LayerStore::Memory)
-				&& !(owner == Owner::User && self.session.is_some())
-		})
+		self.permitted(id).is_none()
+			&& self.owner(id).is_ok_and(|owner| {
+				matches!(self.store_of(owner), LayerStore::Memory)
+					&& !(owner == Owner::User && self.session.is_some())
+			})
 	}
 
-	/// The layer a write of `id` lands in.
+	/// The layer a write of `id` lands in, the user's home for a collection of
+	/// the user's there another defined.
 	///
 	/// ## Errors
-	/// Errors when nothing declares its collection.
+	/// Errors when nothing declares its collection, or it lives in my public
+	/// repo, which is no layer.
 	pub fn layer(&self, id: &RecordId) -> Result<Layer> {
+		if let Some((collection, permitted)) = self.permitted(id) {
+			return match permitted.from {
+				CollectionSource::Home => Layer::Home.xok(),
+				CollectionSource::Public => bevybail!(
+					"`{collection}` lives in the user's public repo, which is no layer"
+				),
+			};
+		}
 		match (self.owner(id)?, &self.session) {
 			(Owner::Package, _) => Layer::Package,
 			(Owner::User, Some(_)) => Layer::Session,
-			(Owner::User, None) => Layer::Mine,
+			(Owner::User, None) => Layer::User,
 		}
 		.xok()
 	}
@@ -379,11 +472,14 @@ impl Records {
 	/// The value stored for `id`, `None` where its layers answered they hold
 	/// nothing: for an inline record what was set over its default, for a
 	/// named one the record itself, neither completed nor validated. A
-	/// user's record reads my space, then the session over it.
+	/// user's record reads the user's space, then the session over it.
 	pub async fn stored(
 		&self,
 		id: &RecordId,
 	) -> Result<Option<Value>, RecordFailure> {
+		if let Some((_, permitted)) = self.permitted(id) {
+			return self.stored_permitted(id, permitted, false).await;
+		}
 		let mut value = self.stored_below(id).await?;
 		if let Some(session) = self.session_of(id)?
 			&& let Some(over) = self.read_row(session, id).await?
@@ -434,6 +530,7 @@ impl Records {
 		id: &RecordId,
 	) -> Result<Option<&TableStore>, RecordFailure> {
 		match self.resolved_owner(id)? {
+			Owner::User if self.permitted(id).is_some() => None,
 			Owner::User => self.session.as_ref(),
 			Owner::Package => None,
 		}
@@ -494,7 +591,12 @@ impl Records {
 		&self,
 		id: &RecordId,
 	) -> Result<Option<Value>, RecordFailure> {
-		self.raw_row(self.store(id)?, id).await
+		match self.permitted(id) {
+			Some((_, permitted)) => {
+				self.stored_permitted(id, permitted, true).await
+			}
+			None => self.raw_row(self.store(id)?, id).await,
+		}
 	}
 
 	/// The value a row of `id` holds, its `$type` dropped.
@@ -608,8 +710,15 @@ impl Records {
 
 	/// Where `id` stands across the layers ([`RecordState`]): an inline
 	/// record's default is the release's, a named record's upstream its
-	/// seed, and mine what my space or the session holds.
+	/// seed, and the user's what the user's space or the session holds.
 	pub async fn state(&self, id: &RecordId) -> Result<RecordState> {
+		if self.permitted(id).is_some() {
+			return match self.stored(id).await? {
+				Some(_) => RecordState::Local,
+				None => RecordState::Absent,
+			}
+			.xok();
+		}
 		let (_, key) = Self::table_key(id);
 		let upstream = match id {
 			RecordId::Inline { .. } => Some(Value::Null),
@@ -641,7 +750,7 @@ impl Records {
 		.xok()
 	}
 
-	/// The stores of my own layers `id` may be held in, my space then the
+	/// The stores of the user's own layers `id` may be held in, the user's space then the
 	/// session.
 	fn local_stores(&self, id: &RecordId) -> Result<Vec<&TableStore>> {
 		let mut stores = Vec::new();
@@ -674,13 +783,16 @@ impl Records {
 	/// Remove the record `id` from the layer its writes land in, its reads
 	/// answering what the layers below hold again. Nothing is left behind
 	/// to say it was removed, so a record only a layer below holds, a
-	/// release's default, a seed's record copied into my space before a
+	/// release's default, a seed's record copied into the user's space before a
 	/// session, cannot be removed from above it.
 	///
 	/// ## Errors
 	/// Errors when only a layer below the one written holds `id`, and as
 	/// [`apply`](Self::apply) does.
 	pub async fn remove(&self, id: &RecordId) -> Result {
+		if self.permitted(id).is_some() {
+			return self.apply(vec![LayerWrite::Remove(id.clone())]).await;
+		}
 		let layer = self.layer(id)?;
 		// held where the write lands, a seed read through there included,
 		// and bytes that read as no value held all the same, so a reset
@@ -736,7 +848,7 @@ impl Records {
 			.await
 	}
 
-	/// Every record of `collection` by key, the session's over my space's,
+	/// Every record of `collection` by key, the session's over the user's space's,
 	/// each read as [`get`](Self::get) reads it, over its fields' defaults
 	/// where they are given, so one row that fails is that row's failure and
 	/// never the list's.
@@ -745,6 +857,13 @@ impl Records {
 		collection: &Nsid,
 	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
 		let all = RecordId::named(collection.clone(), Rkey::SELF);
+		if let Some((_, permitted)) = self.permitted(&all) {
+			let store = self
+				.permitted_store(&all, permitted, PermissionAction::Read)
+				.await?;
+			let rows = self.scan(store, collection).await?;
+			return self.completed(collection, rows).await;
+		}
 		let mut rows = match self.store_of(self.resolved_owner(&all)?) {
 			LayerStore::Memory if self.session.is_some() => Vec::new(),
 			_ => {
@@ -786,6 +905,17 @@ impl Records {
 			}
 			rows.sort_by(|(a, _), (b, _)| a.cmp(b));
 		}
+		self.completed(collection, rows).await
+	}
+
+	/// Each of `rows` completed over its collection's defaults, as
+	/// [`list`](Self::list) answers them.
+	async fn completed(
+		&self,
+		collection: &Nsid,
+		rows: Vec<(Rkey, Result<Value, RecordFailure>)>,
+	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
+		let all = RecordId::named(collection.clone(), Rkey::SELF);
 		let default = self
 			.fields(&all)
 			.map(ValueSchema::default_value)
@@ -841,7 +971,7 @@ impl Records {
 	}
 
 	/// Every patch the layers above the release hold, in layer order: the
-	/// package's tables, my space and the session, each in key order, a row
+	/// package's tables, the user's space and the session, each in key order, a row
 	/// that reads as no patch skipped ([`read_patches`](Self::read_patches)).
 	///
 	/// ## Errors
@@ -861,7 +991,7 @@ impl Records {
 		let mut read = PatchRead::default();
 		let layers = [
 			(Layer::Package, self.package_store()),
-			(Layer::Mine, self.user_store()),
+			(Layer::User, self.user_store()),
 			(Layer::Session, self.session.as_ref()),
 		];
 		for (layer, store) in layers {
@@ -908,7 +1038,138 @@ impl Records {
 		(rkey, patch).xok()
 	}
 
-	/// The record my home holds of `collection` at `self`, which lays over
+	/// The collection of the user's `id` is a record of and the permissions
+	/// the package requests of it, where another package or app defined it.
+	fn permitted(&self, id: &RecordId) -> Option<(&Nsid, &Permitted)> {
+		match id {
+			RecordId::Named { collection, .. } => self
+				.collections
+				.get_key_value(collection)
+				.and_then(|(collection, declared)| {
+					declared
+						.permitted
+						.as_ref()
+						.map(|permitted| (collection, permitted))
+				}),
+			RecordId::Inline { .. } => None,
+		}
+	}
+
+	/// What the user's home or public repo holds for `id`, refused where the
+	/// package may not read it: the row as written where `raw`, else its
+	/// value.
+	async fn stored_permitted(
+		&self,
+		id: &RecordId,
+		permitted: &Permitted,
+		raw: bool,
+	) -> Result<Option<Value>, RecordFailure> {
+		let store = self
+			.permitted_store(id, permitted, PermissionAction::Read)
+			.await?;
+		match raw {
+			true => self.raw_row(store, id).await,
+			false => self.read_row(store, id).await,
+		}
+	}
+
+	/// The store the user's collection `permitted` lives in, once the
+	/// package may take `action` on its record `id`.
+	async fn permitted_store(
+		&self,
+		id: &RecordId,
+		permitted: &Permitted,
+		action: PermissionAction,
+	) -> Result<&TableStore, RecordFailure> {
+		let collection = Self::table_key(id).0;
+		match self
+			.permission_refusal(&collection, permitted, action)
+			.await
+		{
+			Ok(None) => {}
+			Ok(Some(refusal)) => {
+				return Err(self.failure(
+					id,
+					RecordFailureKind::Unauthorized,
+					refusal,
+				));
+			}
+			Err(err) => {
+				return Err(self.failure(
+					id,
+					RecordFailureKind::Unreachable,
+					err,
+				));
+			}
+		}
+		self.source_store(permitted.from)
+			.map_err(|err| self.failure(id, RecordFailureKind::Refused, err))
+	}
+
+	/// The user's home or public repo, refused by name where nothing
+	/// designates it.
+	fn source_store(&self, from: CollectionSource) -> Result<&TableStore> {
+		match from {
+			CollectionSource::Home => self.home.as_ref().ok_or_else(|| {
+				bevyhow!(
+					"nothing designates a `HomeTableStore` for the user's home"
+				)
+			}),
+			CollectionSource::Public => self.public.as_ref().ok_or_else(|| {
+				bevyhow!(
+					"nothing designates a `PublicTableStore` for the user's \
+					 public repo"
+				)
+			}),
+		}
+	}
+
+	/// Why the package may not take `action` on `collection`, `None` where
+	/// it may: its entry must request the action and the user's
+	/// authorization cover every permission it requests, and a read of a
+	/// public repo needs neither.
+	async fn permission_refusal(
+		&self,
+		collection: &Nsid,
+		permitted: &Permitted,
+		action: PermissionAction,
+	) -> Result<Option<PermissionRefusal>> {
+		if permitted.from == CollectionSource::Public
+			&& action == PermissionAction::Read
+		{
+			return Ok(None);
+		}
+		let refusal = PermissionRefusal {
+			package: self.requester.clone(),
+			collection: collection.clone(),
+			from: permitted.from,
+			action,
+			requested: permitted.requested(),
+		};
+		if refusal.unrequested() {
+			return Ok(Some(refusal));
+		}
+		let authorized =
+			self.authorization().await?.is_some_and(|authorization| {
+				authorization.covers(&permitted.permissions)
+			});
+		Ok((!authorized).then_some(refusal))
+	}
+
+	/// The authorization the user's home holds for the package requesting,
+	/// `None` where it holds none, or no home or package is named.
+	///
+	/// ## Errors
+	/// Errors when the home does not answer, or the authorization does not
+	/// read.
+	pub async fn authorization(&self) -> Result<Option<AuthorizationRecord>> {
+		let (Some(home), Some(package)) = (&self.home, &self.requester) else {
+			return Ok(None);
+		};
+		Authorizations::new(home.clone()).get(package).await
+	}
+
+	/// The record the user's home holds of `collection` at `self`, which lays over
 	/// every component of the type whose collection it is, `None` where no
 	/// home is read or it holds none.
 	pub async fn home(&self, collection: &Nsid) -> Result<Option<Value>> {
@@ -978,7 +1239,7 @@ impl Records {
 	}
 
 	/// The record the session holds of `collection` at `self`, which lays
-	/// over every component of the type whose collection it is as my home's
+	/// over every component of the type whose collection it is as the user's home's
 	/// does, nearer: what the session's own request set, ie a terminal's
 	/// `--theme.primary`. `None` where no session is read or it holds none.
 	pub async fn session(&self, collection: &Nsid) -> Result<Option<Value>> {
@@ -995,7 +1256,7 @@ impl Records {
 		[
 			(Layer::Package, self.package_store()),
 			(Layer::Home, self.home.as_ref()),
-			(Layer::Mine, self.user_store()),
+			(Layer::User, self.user_store()),
 			(Layer::Session, self.session.as_ref()),
 		]
 		.into_iter()
@@ -1011,7 +1272,7 @@ impl Records {
 		}
 	}
 
-	/// My space's tables, where they are kept.
+	/// The user's space's tables, where they are kept.
 	fn user_store(&self) -> Option<&TableStore> {
 		match &self.user {
 			LayerStore::Store(store) => Some(store),
@@ -1072,7 +1333,7 @@ impl Records {
 		Rkey::parse(collection.as_str())
 	}
 
-	/// Every inline record stored in my space, by its name.
+	/// Every inline record stored in the user's space, by its name.
 	pub async fn list_inline(&self) -> Result<Vec<RecordId>> {
 		let store = match &self.user {
 			LayerStore::Store(store) => store,
@@ -1113,12 +1374,15 @@ impl Records {
 
 	/// Apply every write or none, all in one layer: writes spanning two are
 	/// refused, since no store applies across another. The first write to
-	/// my space writes the [`UpstreamRecord`] it follows beside it. Every
+	/// the user's space writes the [`UpstreamRecord`] it follows beside it. Every
 	/// write here is announced ([`RecordsChannel::announce`]).
 	pub async fn apply(&self, writes: Vec<LayerWrite>) -> Result {
 		let Some(first) = writes.first() else {
 			return OK;
 		};
+		if let Some(from) = self.write_source(first) {
+			return self.apply_permitted(from, writes).await;
+		}
 		let layer = self.write_layer(first)?;
 		let mut table_writes = Vec::with_capacity(writes.len());
 		for write in writes {
@@ -1143,7 +1407,7 @@ impl Records {
 				.collect::<Vec<_>>();
 			table_writes.extend(self.seed_writes(store, &written).await?);
 		}
-		if layer == Layer::Mine {
+		if layer == Layer::User {
 			table_writes.extend(self.space_writes(store).await?);
 		}
 		store.apply(table_writes).await?;
@@ -1151,13 +1415,13 @@ impl Records {
 		OK
 	}
 
-	/// Lay `patch` over a scene in the layer my writes land in, my space or
+	/// Lay `patch` over a scene in the layer the user's writes land in, the user's space or
 	/// the session, replacing one at its target.
 	pub async fn put_patch(&self, patch: PatchRecord) -> Result {
 		self.apply(vec![LayerWrite::Patch(patch)]).await
 	}
 
-	/// Discard the patch at `target` from the layer my writes land in, the
+	/// Discard the patch at `target` from the layer the user's writes land in, the
 	/// scene showing what the layers below lay over it again.
 	///
 	/// ## Errors
@@ -1185,15 +1449,15 @@ impl Records {
 		}
 	}
 
-	/// Discard everything my space on this device holds for the package,
-	/// its patches, its records of every collection mine, its seeds' marks,
+	/// Discard everything the user's space on this device holds for the package,
+	/// its patches, its records of every collection of the user's, its seeds' marks,
 	/// the upstream it follows and what it last synced, so it reads as a
 	/// visit that never wrote, or as the tables it syncs with until the
-	/// next [`sync`](Self::sync): the package's records, my home, the
+	/// next [`sync`](Self::sync): the package's records, the user's home, the
 	/// session and the synced tables are left alone.
 	///
 	/// ## Errors
-	/// Errors when no store keeps my space, or one cannot be listed.
+	/// Errors when no store keeps the user's space, or one cannot be listed.
 	pub async fn reset(&self) -> Result {
 		let store = self.space_store()?;
 		let mut tables = self.space_tables();
@@ -1223,11 +1487,11 @@ impl Records {
 
 	/// Sync my space on this device with the tables its package designates
 	/// [`SyncTableStore`], three ways ([`LayerSync`]): its patches, its
-	/// records of every collection mine, its seeds' marks and the upstream
+	/// records of every collection of the user's, its seeds' marks and the upstream
 	/// it follows.
 	///
 	/// ## Errors
-	/// Errors when no store keeps my space or nothing designates the tables
+	/// Errors when no store keeps the user's space or nothing designates the tables
 	/// it syncs with, and as the sync does.
 	pub async fn sync(&self) -> Result<LayerSyncReport> {
 		let upstream = self.sync.as_ref().map_err(|err| bevyhow!("{err}"))?;
@@ -1236,17 +1500,17 @@ impl Records {
 			.await
 	}
 
-	/// My space's tables, refused where nothing keeps them.
+	/// The user's space's tables, refused where nothing keeps them.
 	fn space_store(&self) -> Result<&TableStore> {
 		self.user_store().ok_or_else(|| {
 			bevyhow!(
-				"no store keeps my space: nothing designates a `UserTableStore`"
+				"no store keeps the user's space: nothing designates a `UserTableStore`"
 			)
 		})
 	}
 
-	/// Every table my space keeps: its patches, the upstream it follows,
-	/// its seeds' marks and each collection mine.
+	/// Every table the user's space keeps: its patches, the upstream it follows,
+	/// its seeds' marks and each collection of the user's.
 	fn space_tables(&self) -> Vec<SmolStr> {
 		[
 			PatchRecord::COLLECTION,
@@ -1257,11 +1521,69 @@ impl Records {
 		.chain(
 			self.collections
 				.iter()
-				.filter(|(_, declared)| declared.owner == Owner::User)
+				.filter(|(_, declared)| {
+					declared.owner == Owner::User
+						&& declared.permitted.is_none()
+				})
 				.map(|(collection, _)| collection.clone()),
 		)
 		.map(|collection| SmolStr::from(collection.as_str()))
 		.collect()
+	}
+
+	/// Where `write` lands when it writes a collection of the user's another
+	/// defined, `None` for every other write.
+	fn write_source(&self, write: &LayerWrite) -> Option<CollectionSource> {
+		match write {
+			LayerWrite::Put(id, _) | LayerWrite::Remove(id) => {
+				self.permitted(id).map(|(_, permitted)| permitted.from)
+			}
+			LayerWrite::Patch(_) | LayerWrite::Unpatch(_) => None,
+		}
+	}
+
+	/// Apply `writes` to the user's home or public repo, `from`, each by
+	/// the action it is, a create for a record not yet held, an update for
+	/// one held and a delete for a removal, refused whole by the first the
+	/// package may not make ([`PermissionRefusal`]).
+	async fn apply_permitted(
+		&self,
+		from: CollectionSource,
+		writes: Vec<LayerWrite>,
+	) -> Result {
+		let store = self.source_store(from)?;
+		let mut table_writes = Vec::with_capacity(writes.len());
+		for write in writes {
+			let permitted = match &write {
+				LayerWrite::Put(id, _) | LayerWrite::Remove(id) => self
+					.permitted(id)
+					.filter(|(_, permitted)| permitted.from == from)
+					.map(|(collection, permitted)| (id, collection, permitted)),
+				LayerWrite::Patch(_) | LayerWrite::Unpatch(_) => None,
+			};
+			let Some((id, collection, permitted)) = permitted else {
+				bevybail!(
+					"one apply writes one place, and {write} is not written to \
+					 {} as the first write is",
+					from.place()
+				);
+			};
+			let action = match &write {
+				LayerWrite::Remove(_) => PermissionAction::Delete,
+				_ => match self.raw_row(store, id).await? {
+					Some(_) => PermissionAction::Update,
+					None => PermissionAction::Create,
+				},
+			};
+			if let Some(refusal) = self
+				.permission_refusal(collection, permitted, action)
+				.await?
+			{
+				return Err(refusal.into());
+			}
+			table_writes.push(Self::table_write(write)?);
+		}
+		store.apply(table_writes).await
 	}
 
 	/// The layer `write` lands in: a record's by whose it is, a patch the
@@ -1272,7 +1594,7 @@ impl Records {
 			LayerWrite::Patch(_) | LayerWrite::Unpatch(_) => {
 				match &self.session {
 					Some(_) => Layer::Session,
-					None => Layer::Mine,
+					None => Layer::User,
 				}
 				.xok()
 			}
@@ -1284,7 +1606,7 @@ impl Records {
 	fn layer_store(&self, layer: Layer) -> Result<&TableStore> {
 		let store = match layer {
 			Layer::Package => &self.package,
-			Layer::Mine => &self.user,
+			Layer::User => &self.user,
 			Layer::Session => {
 				return self.session.as_ref().ok_or_else(|| {
 					bevyhow!("no session scopes these records")
@@ -1306,7 +1628,7 @@ impl Records {
 		}
 	}
 
-	/// The write creating my space in `store` where this is its first: the
+	/// The write creating the user's space in `store` where this is its first: the
 	/// [`UpstreamRecord`] it follows, where these records know it.
 	async fn space_writes(
 		&self,
@@ -1547,15 +1869,17 @@ impl core::fmt::Display for LayerWrite {
 
 /// Resolves the [`Records`] an entity reads and writes: its package's
 /// tables ([`PackageTableStoreQuery`]) and its users'
-/// ([`UserTableStoreQuery`]), the session and home nearest it
+/// ([`UserTableStoreQuery`]), the session, home and public repo nearest it
 /// ([`NearestTablesQuery`]), and the package its space follows
-/// ([`UpstreamRecord`] on its linked package's root).
+/// ([`UpstreamRecord`] on its linked package's root), which is the package
+/// asking for the user's home's grants.
 #[derive(SystemParam)]
 pub struct RecordsQuery<'w, 's> {
 	user: UserTableStoreQuery<'w, 's>,
 	package: PackageTableStoreQuery<'w, 's>,
 	session: NearestTablesQuery<'w, 's, SessionTableStore>,
 	home: NearestTablesQuery<'w, 's, HomeTableStore>,
+	public: NearestTablesQuery<'w, 's, PublicTableStore>,
 	upstream: AncestorQuery<'w, 's, &'static UpstreamRecord>,
 	sync: SyncTableStoreQuery<'w, 's>,
 }
@@ -1572,19 +1896,22 @@ impl RecordsQuery<'_, '_> {
 				None => none,
 			}
 		};
-		let (user, package, session, home) = (
+		let (user, package, session, home, public) = (
 			self.user.designated(subject),
 			self.package.designated(subject),
 			self.session.designated(subject).and_then(Result::ok),
 			self.home.designated(subject).and_then(Result::ok),
+			self.public.designated(subject).and_then(Result::ok),
 		);
 		if user.is_none()
 			&& package.is_none()
 			&& session.is_none()
 			&& home.is_none()
+			&& public.is_none()
 		{
 			return None;
 		}
+		let upstream = self.upstream.get(subject).ok().cloned();
 		Records {
 			user: layer(user, LayerStore::Memory),
 			// a visitor's package layer is its origin's, refused here
@@ -1603,7 +1930,11 @@ impl RecordsQuery<'_, '_> {
 			},
 			session,
 			home,
-			upstream: self.upstream.get(subject).ok().cloned(),
+			public,
+			requester: upstream
+				.as_ref()
+				.map(|upstream| upstream.package.unpinned()),
+			upstream,
 			sync: match self.sync.designated(subject) {
 				Some(Ok(store)) => Ok(store),
 				Some(Err(err)) => Err(err.to_string().into()),
@@ -2108,8 +2439,8 @@ mod test {
 		)
 	}
 
-	/// A session reads over my space, takes every write of mine, shows what
-	/// my space keeps until it is changed, refuses to remove what only my
+	/// A session reads over the user's space, takes every write of the user's, shows what
+	/// the user's space keeps until it is changed, refuses to remove what only the user's
 	/// space holds, and an explicit save moves its value down.
 	#[beet_core::test]
 	async fn a_session_lays_over_my_space() {
@@ -2160,7 +2491,7 @@ mod test {
 			.xpect_none();
 	}
 
-	/// My space is created by its first write, the upstream it follows
+	/// The user's space is created by its first write, the upstream it follows
 	/// written beside it, and never by a read.
 	#[beet_core::test]
 	async fn creates_my_space_on_the_first_write() {
@@ -2194,7 +2525,7 @@ mod test {
 	}
 
 	/// Where a record stands: a default alone is the release's, a seed
-	/// record copied and left alone still upstream's, and what my space
+	/// record copied and left alone still upstream's, and what the user's space
 	/// changes or adds mine.
 	#[beet_core::test]
 	async fn tells_where_a_record_stands() {
@@ -2300,7 +2631,7 @@ mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
 				(Layer::Package, theme.to_string()),
-				(Layer::Mine, card.to_string()),
+				(Layer::User, card.to_string()),
 			]);
 		records
 			.remove_patch(&target(theme))
@@ -2317,7 +2648,7 @@ mod test {
 	}
 
 	/// Each layer's patches in layer order, an author's left to their
-	/// branch, and my home read by collection.
+	/// branch, and the user's home read by collection.
 	#[beet_core::test]
 	async fn lists_each_layers_patches() {
 		let (package, mine, session, home) =
@@ -2346,7 +2677,7 @@ mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
 				(Layer::Package, PatchOp::Set(value!({ "hue": 10 }))),
-				(Layer::Mine, PatchOp::Set(value!({ "hue": 30 }))),
+				(Layer::User, PatchOp::Set(value!({ "hue": 30 }))),
 				(Layer::Session, PatchOp::Set(value!({ "hue": 40 }))),
 			]);
 
@@ -2368,7 +2699,7 @@ mod test {
 	}
 
 	/// A user's record of a collection written under a session lands in
-	/// the session and reads back as the session's own, my space untouched.
+	/// the session and reads back as the session's own, the user's space untouched.
 	#[beet_core::test]
 	async fn reads_the_sessions_own_record() {
 		let (mine, session) = (tables(), tables());
@@ -2397,8 +2728,8 @@ mod test {
 			.xpect_none();
 	}
 
-	/// A patch is written to my space like a record, creating it, and a
-	/// reset discards everything my space holds while the session and the
+	/// A patch is written to the user's space like a record, creating it, and a
+	/// reset discards everything the user's space holds while the session and the
 	/// package's tables are left alone.
 	#[beet_core::test]
 	async fn resets_my_space() {
@@ -2445,7 +2776,7 @@ mod test {
 		records.patches().await.unwrap().xpect_empty();
 	}
 
-	/// My space on two devices syncing with one upstream: each one's todo
+	/// The user's space on two devices syncing with one upstream: each one's todo
 	/// and the seed's mark reach the other, and a reset of one device reads
 	/// upstream's again by the next sync, writing nothing upstream.
 	#[beet_core::test]
@@ -2512,6 +2843,237 @@ mod test {
 		let read = records.read_patches().await.unwrap();
 		read.patches.len().xpect_eq(1);
 		read.unreadable.len().xpect_eq(1);
-		read.unreadable[0].layer().xpect_eq(Layer::Mine);
+		read.unreadable[0].layer().xpect_eq(Layer::User);
+	}
+
+	/// The shop the profile cases open, and the two records of Ada's it
+	/// requests.
+	fn shop() -> PackageAddress {
+		PackageAddress::parse("@did:plc:beet/shop").unwrap()
+	}
+	fn bluesky_profile() -> RecordId {
+		RecordId::named(
+			Nsid::parse("app.bsky.actor.profile").unwrap(),
+			Rkey::SELF,
+		)
+	}
+	fn home_profile() -> RecordId {
+		RecordId::named(Nsid::parse("org.beet.profile").unwrap(), Rkey::SELF)
+	}
+
+	/// The shop's permission to take `actions` on `id` where it lives.
+	fn permission(
+		id: &RecordId,
+		from: CollectionSource,
+		actions: &[PermissionAction],
+	) -> Permission {
+		Permission::new(&Records::table_key(id).0, from, actions).unwrap()
+	}
+
+	/// Ada's home and public repo, each holding her profile, and the
+	/// shop's records over them, its entry requesting `home_actions` of her
+	/// home profile and `update` of her public one.
+	struct Ada {
+		home: TableStore,
+		public: TableStore,
+		space: TableStore,
+	}
+
+	impl Ada {
+		async fn new() -> Self {
+			let ada = Self {
+				home: tables(),
+				public: tables(),
+				space: tables(),
+			};
+			let plant = async |store: &TableStore, id: &RecordId, value| {
+				Records::user(store.clone())
+					.with_collection(Records::table_key(id).0, Owner::User)
+					.put(id, value)
+					.await
+					.unwrap();
+			};
+			plant(
+				&ada.public,
+				&bluesky_profile(),
+				value!({ "displayName": "Ada" }),
+			)
+			.await;
+			plant(
+				&ada.home,
+				&home_profile(),
+				value!({ "address": { "city": "Melbourne" } }),
+			)
+			.await;
+			ada
+		}
+
+		fn shop(&self, home_actions: &[PermissionAction]) -> Records {
+			Records::user(self.space.clone())
+				.with_home(self.home.clone())
+				.with_public(self.public.clone())
+				.with_requester(&shop())
+				.with_permissions(
+					Records::table_key(&bluesky_profile()).0,
+					CollectionSource::Public,
+					vec![permission(
+						&bluesky_profile(),
+						CollectionSource::Public,
+						&[PermissionAction::Update],
+					)],
+				)
+				.with_permissions(
+					Records::table_key(&home_profile()).0,
+					CollectionSource::Home,
+					vec![permission(
+						&home_profile(),
+						CollectionSource::Home,
+						home_actions,
+					)],
+				)
+		}
+
+		fn authorizations(&self) -> Authorizations {
+			Authorizations::new(self.home.clone())
+		}
+
+		/// Authorize what the shop requests of `id`, as an Allow does.
+		async fn authorize(&self, records: &Records, id: &RecordId) {
+			let (_, permitted) = records.permitted(id).unwrap();
+			self.authorizations()
+				.authorize(&shop(), &permitted.permissions)
+				.await
+				.unwrap();
+		}
+	}
+
+	/// The public profile is read with no permission, the home one refused
+	/// until authorized, then read through on every read with nothing
+	/// copied into the shop's space, so a move to Hobart is seen at once.
+	#[beet_core::test]
+	async fn reads_a_profile_by_permission() {
+		let ada = Ada::new().await;
+		let shop = ada.shop(&[PermissionAction::Read]);
+		shop.stored(&bluesky_profile())
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "displayName": "Ada" })));
+		let refused = shop.stored(&home_profile()).await.unwrap_err();
+		refused.kind.xpect_eq(RecordFailureKind::Unauthorized);
+		refused.message.as_str().xpect_contains(
+			"`@did:plc:beet/shop` may not read `org.beet.profile` in the user's home",
+		);
+		shop.authorization().await.unwrap().xpect_none();
+
+		ada.authorize(&shop, &home_profile()).await;
+		shop.get(&home_profile(), value!({}))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "address": { "city": "Melbourne" } }));
+		// the move, made in her home
+		Records::user(ada.home.clone())
+			.with_collection(Records::table_key(&home_profile()).0, Owner::User)
+			.put(&home_profile(), value!({ "address": { "city": "Hobart" } }))
+			.await
+			.unwrap();
+		shop.stored(&home_profile())
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "address": { "city": "Hobart" } })));
+		shop.list(&Records::table_key(&home_profile()).0)
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(1);
+		// nothing of hers lands in the shop's space
+		ada.space
+			.scan("org.beet.profile", default())
+			.await
+			.unwrap()
+			.rows
+			.xpect_empty();
+		ada.space
+			.scan(UpstreamRecord::COLLECTION.as_str(), default())
+			.await
+			.unwrap()
+			.rows
+			.xpect_empty();
+	}
+
+	/// A write to a public repo is refused without an authorization and
+	/// allowed with one, an action the entry never requested refused
+	/// whatever is authorized.
+	#[beet_core::test]
+	async fn writes_a_public_repo_by_permission() {
+		let ada = Ada::new().await;
+		let shop = ada.shop(&[PermissionAction::Read]);
+		let err = shop
+			.put(&bluesky_profile(), value!({ "displayName": "Ada L" }))
+			.await
+			.unwrap_err();
+		let refusal = PermissionRefusal::of(&err).unwrap();
+		refusal.action.xpect_eq(PermissionAction::Update);
+		refusal.unrequested().xpect_false();
+		ada.authorize(&shop, &bluesky_profile()).await;
+		shop.put(&bluesky_profile(), value!({ "displayName": "Ada L" }))
+			.await
+			.unwrap();
+		shop.stored(&bluesky_profile())
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "displayName": "Ada L" })));
+		// requested to read and update, never to delete
+		let err = shop.remove(&bluesky_profile()).await.unwrap_err();
+		PermissionRefusal::of(&err)
+			.unwrap()
+			.unrequested()
+			.xpect_true();
+		err.to_string()
+			.xpect_contains("requests only to read and update it");
+	}
+
+	/// A release requesting one more action is refused until that is
+	/// authorized too, a revoke ends the next read, and a collection
+	/// nothing declares is refused by name.
+	#[beet_core::test]
+	async fn prompts_again_and_revokes() {
+		let ada = Ada::new().await;
+		let first = ada.shop(&[PermissionAction::Read]);
+		ada.authorize(&first, &home_profile()).await;
+		first.stored(&home_profile()).await.unwrap().xpect_some();
+
+		let next =
+			ada.shop(&[PermissionAction::Read, PermissionAction::Update]);
+		next.stored(&home_profile())
+			.await
+			.unwrap_err()
+			.kind
+			.xpect_eq(RecordFailureKind::Unauthorized);
+		ada.authorize(&next, &home_profile()).await;
+		next.put(&home_profile(), value!({ "address": { "city": "Hobart" } }))
+			.await
+			.unwrap();
+
+		ada.authorizations()
+			.revoke(&shop(), Some(&Records::table_key(&home_profile()).0))
+			.await
+			.unwrap()
+			.xpect_true();
+		next.stored(&home_profile())
+			.await
+			.unwrap_err()
+			.kind
+			.xpect_eq(RecordFailureKind::Unauthorized);
+		// the public permission was never authorized
+		ada.authorizations().list().await.unwrap().xpect_empty();
+
+		let undeclared =
+			RecordId::named(Nsid::parse("org.beet.diary").unwrap(), Rkey::SELF);
+		next.stored(&undeclared)
+			.await
+			.unwrap_err()
+			.message
+			.as_str()
+			.xpect_contains("a collection nothing declares");
 	}
 }

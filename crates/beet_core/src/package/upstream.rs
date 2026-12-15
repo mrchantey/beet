@@ -1,4 +1,4 @@
-//! [`UpstreamRecord`]: `org.beet.upstream`, the package my space for
+//! [`UpstreamRecord`]: `org.beet.upstream`, the package the user's space for
 //! someone else's package layers over.
 use crate::prelude::*;
 
@@ -14,7 +14,7 @@ use crate::prelude::*;
 /// on a read, and it is the device's cache.
 ///
 /// A component too, on a linked package's root, saying what the records
-/// of the tree beneath it follow, which their first write to my space
+/// of the tree beneath it follow, which their first write to the user's space
 /// writes.
 ///
 /// ```
@@ -46,8 +46,8 @@ impl UpstreamRecord {
 	/// The one key the record lives at.
 	pub fn rkey() -> Rkey { Rkey::SELF }
 
-	/// The key of my space for the package followed, an
-	/// `org.beet.space.package` of my account: its name, `~` and the first
+	/// The key of the user's space for the package followed, an
+	/// `org.beet.space.package` of the user's account: its name, `~` and the first
 	/// [`DID_DIGEST_LEN`](Self::DID_DIGEST_LEN) characters of the base32
 	/// sortable sha-256 of its account's did ([`Rkey::digest`]), unique per
 	/// upstream, stable across a handle change and a legal key.
@@ -83,7 +83,7 @@ impl UpstreamRecord {
 		ValueSchema::Struct(StructSchema {
 			name: Some("UpstreamRecord".into()),
 			description: Some(
-				"The package a space of mine layers its patches and records \
+				"The package a space of the user's layers its patches and records \
 				 over, key self."
 					.into(),
 			),

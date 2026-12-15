@@ -545,6 +545,16 @@ pub(super) mod test {
 		documents: &[(&str, &str)],
 		launch: impl Bundle,
 	) -> Result<World> {
+		unsettled_with(documents, launch, |_| {}).await
+	}
+
+	/// As [`unsettled`], `setup` run on the world before the entry is built,
+	/// ie standing in for what the runtime above the package provides.
+	pub(in crate::instance) async fn unsettled_with(
+		documents: &[(&str, &str)],
+		launch: impl Bundle,
+		setup: impl FnOnce(&mut World),
+	) -> Result<World> {
 		let mut world = (
 			AsyncPlugin,
 			RecordPlugin,
@@ -554,6 +564,7 @@ pub(super) mod test {
 		)
 			.into_world();
 		RaisedErrors::record(&mut world);
+		setup(&mut world);
 		let source = BlobStore::temp();
 		for (path, text) in documents {
 			source

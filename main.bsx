@@ -30,6 +30,8 @@ answers `did you mean --release?` rather than building a debug module.
     beet edits/list examples/ui            # the patches an editor laid over its sources
     beet edits/set 'examples/beetmania/main.bsx#0/CliServer.0/Router.0/Route.2/Router.0/org.beet.ui#theme' --value='{"color":"#1f4a9c"}'   # ..one written as the editor writes it
     beet edits/discard examples/ui/scene_editor/scene.bsx   # ..and a document's discarded
+    beet permissions/list                  # the permissions the user authorized each package
+    beet permissions/revoke @did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/shop --collection=org.beet.profile   # ..and one collection's revoked
     beet diff examples/beetmania --resolved --view   # what the branch's patches change, page by page
     just build-wasm-min                    # the smallest browser runtime (examples/wasm/runtime/beet-min)
     just build-wasm-full                   # ..and the kitchen sink (examples/wasm/runtime/beet-full)
@@ -124,6 +126,8 @@ stays, an inert tag in a lean build.
 	<EditsList/>
 	<EditsSet/>
 	<EditsDiscard/>
+	<PermissionsList/>
+	<PermissionsRevoke/>
 	<AnalyticsReport/>
 	<ExportPdf/>
 	<CaptureScreenshot/>

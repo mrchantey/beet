@@ -1,5 +1,5 @@
 //! A record's lifecycle verbs as events, [`CreateRecord`], [`DeleteRecord`],
-//! [`ResetRecord`] and [`ExportRecord`], and my space's, [`ResetSpace`] and
+//! [`ResetRecord`] and [`ExportRecord`], and the user's space's, [`ResetSpace`] and
 //! [`SyncSpace`]: triggered by whatever asks (a script's
 //! `target.create_record(..)`, a test, a widget) and answered by the runtime
 //! that keeps the package's records, which reads each changed record again.
@@ -51,7 +51,7 @@ pub struct ExportRecord {
 	pub reply: EventReply<Result<Value>>,
 }
 
-/// Discard everything my space on this device holds for the package
+/// Discard everything the user's space on this device holds for the package
 /// `entity` is under, so it reads as a visit that never wrote, or as the
 /// tables it syncs with until the next [`SyncSpace`].
 #[derive(Debug, Clone, EntityEvent)]

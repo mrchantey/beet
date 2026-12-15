@@ -29,7 +29,7 @@ use beet::prelude::*;
 /// the author keeps in the entry folder's `.beet/pds/`, each scene and
 /// route a patch changes, then every patch with what it made of its scene,
 /// the orphaned and shadowed among them ([`KeptPatches`]). The layers above
-/// the branch's (my home, my space, the session) are each viewer's, never
+/// the branch's (the user's home, the user's space, the session) are each viewer's, never
 /// the package's, so no diff of the package lays them.
 ///
 /// The answer is a page ([`DataPage`]), markdown piped so a pull request

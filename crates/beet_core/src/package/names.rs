@@ -502,6 +502,26 @@ impl PackageAddress {
 		Self::read(&self.0).unwrap_or_default()
 	}
 
+	/// The package this address names, its requirement and branch dropped:
+	/// `@did:plc:abc/site#main` is `@did:plc:abc/site`.
+	pub fn unpinned(&self) -> Self {
+		let end = self
+			.0
+			.find('#')
+			.into_iter()
+			.chain(
+				// a requirement's `@` follows the name, past the account's
+				self.0
+					.char_indices()
+					.skip(1)
+					.find(|(_, char)| *char == '@')
+					.map(|(idx, _)| idx),
+			)
+			.min()
+			.unwrap_or(self.0.len());
+		Self(SmolStr::new(&self.0[..end]))
+	}
+
 	fn read(text: &str) -> Result<PackageAddressParts> {
 		let mut parts = PackageAddressParts::default();
 		let (rest, branch) = match text.rsplit_once('#') {
@@ -564,6 +584,18 @@ mod test {
 			.xpect_eq("did:plc:abc");
 		PackageAddress::parse("@beetmania.beet.org#main").unwrap_err();
 		PackageAddress::parse("Bad").unwrap_err();
+		for (address, unpinned) in [
+			("@did:plc:abc/site@1.2#main", "@did:plc:abc/site"),
+			("@did:plc:abc/site#main", "@did:plc:abc/site"),
+			("site@0.1", "site"),
+			("@beetmania.beet.org", "@beetmania.beet.org"),
+		] {
+			PackageAddress::parse(address)
+				.unwrap()
+				.unpinned()
+				.to_string()
+				.xpect_eq(unpinned);
+		}
 	}
 
 	/// A name never holds the `--` a resource name splits on, nor ends in a

@@ -145,6 +145,7 @@ impl LexiconSet {
 				.insert(key.clone(), LexiconSchema::reference(key));
 		}
 		self.insert(&T::COLLECTION.main(), LexiconSchema::Record {
+			description: None,
 			key: T::KEY.into(),
 			record: Box::new(LexiconSchema::Object(object)),
 		})
@@ -152,8 +153,8 @@ impl LexiconSet {
 
 	/// Declare the record collection `collection`, keyed by `key` (a
 	/// lexicon's key kind, `any`, `tid` or `literal:self`), its record the
-	/// object `fields` lowers to: a package's declared collection
-	/// ([`Collections::lexicons`]).
+	/// object `fields` lowers to and its description theirs: a package's
+	/// declared collection ([`Collections::lexicons`]).
 	///
 	/// # Errors
 	/// Errors when `fields` is no struct, or a field has no lexicon form.
@@ -172,6 +173,7 @@ impl LexiconSet {
 				bevyhow!("`{collection}` has no lexicon form: {err}")
 			})?;
 		self.insert(&def, LexiconSchema::Record {
+			description: fields.description.clone(),
 			key: key.into(),
 			record: Box::new(record),
 		})

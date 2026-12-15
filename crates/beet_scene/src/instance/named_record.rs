@@ -40,6 +40,8 @@ pub struct CollectionRow(pub Rkey);
 pub(super) struct PackageCollections {
 	pub(super) records: Records,
 	collections: Collections,
+	/// The package declaring them, by account and name.
+	package: PackageAddress,
 }
 
 /// The records a package keeps for its users where it designates no table
@@ -86,10 +88,18 @@ impl PackageCollections {
 			.body()
 			.try_get::<Collections>()?
 			.unwrap_or_default();
-		let mut records =
-			collections.0.iter().fold(records, |records, decl| {
-				records.with_collection(decl.name.clone(), decl.owner)
-			});
+		let package = linked.address()?;
+		let mut records = collections.0.iter().fold(
+			records.with_requester(&package),
+			|records, decl| match decl.from {
+				Some(from) => records.with_permissions(
+					decl.name.clone(),
+					from,
+					decl.permissions.clone(),
+				),
+				None => records.with_collection(decl.name.clone(), decl.owner),
+			},
+		);
 		for decl in &collections.0 {
 			if let Some(seed) = &decl.seed {
 				let seed = Self::seed(entity, &linked, seed).await?;
@@ -102,8 +112,32 @@ impl PackageCollections {
 		Self {
 			records,
 			collections,
+			package,
 		}
 		.xok()
+	}
+
+	/// The permissions the package requests for `collection`, the user's
+	/// and defined by another, `None` for one of its own; `fields` the
+	/// record's, whose description says what the collection is.
+	fn request(
+		&self,
+		collection: &Nsid,
+		fields: Option<&ValueSchema>,
+	) -> Option<PermissionRequest> {
+		let decl = self.collections.get(collection)?;
+		PermissionRequest {
+			package: self.package.clone(),
+			collection: collection.clone(),
+			from: decl.from?,
+			permissions: decl.permissions.clone(),
+			description: match fields {
+				Some(ValueSchema::Struct(schema)) => schema.description.clone(),
+				_ => None,
+			},
+			authorizable: false,
+		}
+		.xsome()
 	}
 
 	/// The seed at `path` of `linked`, read once per content id.
@@ -260,9 +294,9 @@ impl NamedRecords {
 		};
 		let mut resolved = PackageCollections::of(entity).await?;
 		resolved.decl(collection)?.check_key(key)?;
+		let fields = resolved.fields(entity, &id, collection).await;
 		let read = async {
-			let fields = resolved.fields(entity, &id, collection).await?;
-			let default = fields.default_value();
+			let default = fields.clone()?.default_value();
 			let stored = resolved.records.stored(&id).await?;
 			let read = resolved
 				.records
@@ -271,15 +305,84 @@ impl NamedRecords {
 			Ok::<_, RecordFailure>((default, stored, read))
 		}
 		.await;
+		let request = match &read {
+			Err(failure) if failure.kind == RecordFailureKind::Unauthorized => {
+				resolved.request(collection, fields.as_ref().ok())
+			}
+			_ => None,
+		};
+		// a failed record reads its default where its fields give one
+		let failed_default =
+			fields.as_ref().ok().map(ValueSchema::default_value);
 		let records = resolved.records;
 		entity
 			.with_world(move |world, entity| match read {
-				Ok((default, stored, read)) => Self::land(
-					world, entity, id, records, default, stored, read,
-				),
-				Err(failure) => LayeredRecord::fail(world, entity, failure),
+				Ok((default, stored, read)) => {
+					if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+						entity_mut.remove::<PermissionRequest>();
+					}
+					Self::land(
+						world, entity, id, records, default, stored, read,
+					)
+				}
+				Err(failure) => {
+					if let Some(default) = failed_default {
+						Self::keep_default(world, entity, default);
+					}
+					if let Some(mut request) = request {
+						request.authorizable = world
+							.with_state::<NearestTablesQuery<HomeTableStore>, _>(
+								|homes| homes.designated(entity),
+							)
+							.is_some_and(|home| home.is_ok());
+						if let Ok(mut entity_mut) = world.get_entity_mut(entity)
+						{
+							entity_mut.insert(request);
+						}
+					}
+					LayeredRecord::fail(world, entity, failure)
+				}
 			})
 			.await
+	}
+
+	/// Keep the fields' `default` as the record on `entity` reads where
+	/// nobody wrote, over what it held before its first read, its scene's
+	/// value and each binding's `=init`, which are defaults too and never its
+	/// user's edit: an init fills a field its fields leave absent, whichever
+	/// lands first, and the record reads the whole, as a failed or absent
+	/// record does.
+	fn keep_default(world: &mut World, entity: Entity, default: Value) {
+		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+			return;
+		};
+		let prior = match entity_mut.get::<RecordDefault>() {
+			Some(prior) => Some(prior.0.clone()),
+			None => entity_mut
+				.get::<Record>()
+				.map(|record| record.value.clone()),
+		}
+		.filter(|prior| !prior.is_null());
+		let kept = match prior.clone() {
+			Some(mut prior) => {
+				prior.merge(default);
+				prior
+			}
+			None => default,
+		};
+		if let Some(mut record) = entity_mut.get_mut::<Record>() {
+			// only what was set over the prior default stays set
+			let set = match &prior {
+				Some(prior) => record.value.diff(prior),
+				None => None,
+			};
+			let mut value = kept.clone();
+			if let Some(set) = set {
+				value.merge(set);
+			}
+			record.bypass_change_detection().value = value;
+		}
+		entity_mut.insert(RecordDefault(kept));
 	}
 
 	/// Lay `read` over `default` on `entity`'s record, and keep it through
@@ -293,19 +396,12 @@ impl NamedRecords {
 		stored: Option<Value>,
 		read: Value,
 	) {
+		// what it held before its read is its default, no edit of it
+		Self::keep_default(world, entity, default);
 		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
 			return;
 		};
-		// a record built holding nothing holds its default, no edit of it
-		if let Some(mut record) = entity_mut.get_mut::<Record>()
-			&& record.value.is_null()
-		{
-			record.bypass_change_detection().value = default.clone();
-		}
-		entity_mut.insert((
-			RecordDefault(default),
-			LayeredRecord::named(records, stored),
-		));
+		entity_mut.insert(LayeredRecord::named(records, stored));
 		LayeredRecord::load(world, entity, &id, Some(read));
 	}
 }
@@ -407,10 +503,17 @@ impl CollectionRows {
 				world,
 				prefab,
 				entity,
-				(ReactiveChild, Derived, CollectionRow(key.clone()), Record {
-					id: Some(RecordId::named(collection.clone(), key)),
-					value: record,
-				}),
+				(
+					ReactiveChild,
+					Derived,
+					CollectionRow(key.clone()),
+					Record {
+						id: Some(RecordId::named(collection.clone(), key)),
+						value: record,
+					},
+					// what it reads where nobody wrote, never what is listed
+					RecordDefault(default.clone()),
+				),
 			)?;
 		}
 		OK
@@ -889,6 +992,36 @@ mod test {
 			.map(|err| err.to_string())
 	}
 
+	/// A binding's `=init` is its record's default and never its user's
+	/// edit: what is stored reads over it, a declared field's own default
+	/// over it too, and a visit storing nothing writes nothing.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_bindings_init_is_no_edit() {
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.todo"><StringField name="title"/></Collection>
+	<p {Record{id:"org.beet.beetmania.todo"}}>{$record:title="untitled"}</p>
+</main>"#;
+		let title = |world: &mut World| {
+			world.query_once::<&Record>()[0]
+				.read_field::<String>(&FieldPath::parse("title"))
+				.unwrap()
+		};
+		let device = Device::default();
+		plant(&device, "self", value!({ "title": "water" })).await;
+		let mut world = boot(&[("main.bsx", entry)], &device).await;
+		title(&mut world).xpect_eq("water");
+		row(&device, "self")
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "$type": TODO, "title": "water" }));
+
+		// a field its fields declare reads their default over the init
+		let device = Device::default();
+		let mut world = boot(&[("main.bsx", entry)], &device).await;
+		title(&mut world).xpect_eq("");
+		stored(&device).await.xpect_empty();
+	}
+
 	/// What a declaration refuses at compile.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn refuses_a_bad_declaration() {
@@ -957,6 +1090,74 @@ mod test {
 		.xpect_contains("which its fields refuse");
 	}
 
+	/// What a declaration of a collection of the user's refuses at compile.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn refuses_a_bad_permission() {
+		for (entry, refusal) in [
+			(
+				r#"<Collection name="org.beet.beetmania.todo" permissions={["repo:org.beet.beetmania.todo"]}><StringField name="title"/></Collection>"#,
+				"requests no `permissions`",
+			),
+			(
+				r#"<Collection name="org.beet.profile" from="home" read="anyone"/>"#,
+				"authorizes the package's `permissions`",
+			),
+			(
+				r#"<Collection name="org.beet.profile" from="home" owner="package"/>"#,
+				"never `owner=\"package\"`",
+			),
+			(
+				r#"<Collection name="org.beet.authorization" from="home"/>"#,
+				"never requested",
+			),
+			(
+				r#"<Collection name="org.beet.profile" from="home" permissions={["repo:org.beet.profile"]}/>"#,
+				"is not for `org.beet.profile` in the user's home",
+			),
+			(
+				r#"<Collection name="org.beet.profile" from="home" permissions={["space:org.beet.space.home?collection=org.beet.profile&action=set"]}/>"#,
+				"`set` is no action",
+			),
+		] {
+			refused(&format!("<main>{entry}</main>"), &[])
+				.await
+				.unwrap()
+				.xpect_contains(refusal);
+		}
+	}
+
+	/// The permissions a collection of the user's requests are hoisted, a
+	/// home collection's `read` where it names none.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn hoists_what_a_collection_requests() {
+		let entry = r#"<main>
+	<Collection name="app.bsky.actor.profile" from="public"/>
+	<Collection name="org.beet.profile" from="home"/>
+	<Collection name="org.beet.diary" from="home" permissions={["space:org.beet.space.home?collection=org.beet.diary&action=read&action=update"]}/>
+</main>"#;
+		let mut world = try_boot(&[("main.bsx", entry)], ()).await.unwrap();
+		let linked = world.query_once::<&LinkedPackage>()[0].clone();
+		let collections = linked.package().body().get::<Collections>().unwrap();
+		let requested = |name: &str| {
+			collections
+				.get(&Nsid::parse(name).unwrap())
+				.unwrap()
+				.permissions
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>()
+		};
+		requested("app.bsky.actor.profile").xpect_empty();
+		requested("org.beet.profile").xpect_eq(vec![
+			"space:org.beet.space.home?collection=org.beet.profile&action=read"
+				.to_string(),
+		]);
+		requested("org.beet.diary").xpect_eq(vec![
+			"space:org.beet.space.home?collection=org.beet.diary&action=read&action=update"
+				.to_string(),
+		]);
+	}
+
 	/// Grants are parsed and stored on the package record, an ungranted verb
 	/// read back as `nobody`.
 	#[beet_core::test(timeout_ms = 30_000)]
@@ -996,7 +1197,7 @@ mod test {
 	}
 
 	/// A collection another app defined is bound through its fetched
-	/// lexicon, and refused by name without one.
+	/// lexicon from the user's public repo, and refused by name without one.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn binds_a_foreign_collection_through_its_lexicon() {
 		let entry = r#"<main>
@@ -1029,18 +1230,14 @@ mod test {
 			"bafyprofile",
 			set.get("com.example.actor.profile").unwrap().clone(),
 		);
-		let mut world = try_boot(
+		// the user's public repo, where a `from="public"` collection lives
+		let mut world = unsettled_with(
 			&[("main.bsx", entry)],
-			(UserTableStore, device.0.clone()),
+			(TableStore::new(InMemoryTableStore::new()), PublicTableStore),
+			|world| world.insert_resource(lexicons),
 		)
 		.await
 		.unwrap();
-		world.insert_resource(lexicons);
-		// placed before the lexicon was given: placed again
-		RaisedErrors::take();
-		let record = world.query_once::<(Entity, &Record)>()[0].0;
-		let id = world.get::<Record>(record).unwrap().clone();
-		world.entity_mut(record).remove::<Record>().insert(id);
 		settle(&mut world).await;
 		RaisedErrors::take().xpect_empty();
 		world.query_once::<&LayeredRecord>().len().xpect_eq(1);

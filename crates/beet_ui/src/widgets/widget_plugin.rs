@@ -125,6 +125,9 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// scene's selection
 	#[cfg(feature = "scene")]
 	super::scene_editor::scene_editor_plugin(app);
+	// the consent control, drawn wherever a package's ask lands
+	#[cfg(feature = "scene")]
+	app.install_types::<super::permission_prompt::PermissionPromptPlugin>();
 	// `Toast` is target-neutral, so its tag registration and expiry timer
 	// belong to the widget set rather than to the one renderer that pops toasts
 	// today (the charcell clipboard). `install_types` is idempotent, so a

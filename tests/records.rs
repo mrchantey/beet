@@ -5,7 +5,9 @@
 //! `UserTableStore` the package designates, beside the patches a user lays
 //! over the entry's theme, by hand or through its inspector, the whole
 //! space reset or synced with the `SyncTableStore` that stands for the
-//! user's other devices. Every case runs on both surfaces: booted
+//! user's other devices, and a checkout reading the user's profiles from
+//! their public repo and, by the permission they give it in place, their
+//! home. Every case but the checkout's runs on both surfaces: booted
 //! into an in-process terminal, where the device's store is the package
 //! store a reboot reads again, and served as the binary serves it to a real
 //! tab, whose runtime keeps the records in the browser's storage.
@@ -30,6 +32,7 @@ const SEEDED: &[&str] = &[
 	"Counter.bsx",
 	"todos.bsx",
 	"theme.bsx",
+	"profile.bsx",
 	"seeds/todos.json",
 	"templates/Shell.bsx",
 ];
@@ -111,7 +114,7 @@ async fn an_emptied_collection_stays_empty(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
-/// Resetting my space shows the package's records again, the seed's todo
+/// Resetting the user's space shows the package's records again, the seed's todo
 /// read anew, across a reload.
 async fn a_reset_space_shows_the_seed_again(mut host: impl SurfaceHost) {
 	todos(&mut host).await;
@@ -247,7 +250,7 @@ on_every_surface!(
 /// A surface whose device store a case writes as another session on the
 /// same device would, the next reload reading what it wrote.
 trait DeviceHost: SurfaceHost {
-	/// Lay `patch` in my space on this device, written as the runtime's
+	/// Lay `patch` in the user's space on this device, written as the runtime's
 	/// [`Records`] writes it into the fixture's `.records` tables.
 	async fn put_patch(&mut self, patch: PatchRecord) {
 		let tables = BlobStore::temp();
@@ -335,9 +338,202 @@ impl DeviceHost for BrowserHost {
 	}
 }
 
-/// What only a terminal shows: the world holding the records.
+/// What only a terminal shows: the world holding the records, and the
+/// checkout, whose home and public repo the runtime above the package
+/// designates, which only a terminal's host stands in for.
 mod terminal_only {
 	use super::*;
+
+	/// The user's home and public repo on this device, each holding their
+	/// profile, kept across the terminal's reboots.
+	struct Ada {
+		home: TableStore,
+		public: TableStore,
+	}
+
+	impl Ada {
+		async fn new() -> Self {
+			let ada = Self {
+				home: TableStore::new(InMemoryTableStore::new()),
+				public: TableStore::new(InMemoryTableStore::new()),
+			};
+			Self::plant(
+				&ada.public,
+				"app.bsky.actor.profile",
+				value!({
+					"displayName": "Ada"
+				}),
+			)
+			.await;
+			ada.move_to("Melbourne").await;
+			ada
+		}
+
+		async fn plant(store: &TableStore, collection: &str, value: Value) {
+			let collection = Nsid::parse(collection).unwrap();
+			Records::user(store.clone())
+				.with_collection(collection.clone(), Owner::User)
+				.put(&RecordId::named(collection, Rkey::SELF), value)
+				.await
+				.unwrap();
+		}
+
+		/// The move, made in her home.
+		async fn move_to(&self, city: &str) {
+			Self::plant(
+				&self.home,
+				"org.beet.profile",
+				value!({ "city": city }),
+			)
+			.await;
+		}
+
+		/// A lexicon of one optional string field, standing in for its
+		/// publisher's.
+		fn lexicon(
+			collection: &str,
+			field: &str,
+			description: &str,
+		) -> LexiconDoc {
+			let mut set = LexiconSet::default();
+			set.insert_collection(
+				&Nsid::parse(collection).unwrap(),
+				"literal:self",
+				&ValueSchema::Struct(StructSchema {
+					description: Some(description.into()),
+					fields: vec![
+						NamedFieldSchema::new(
+							field,
+							ValueSchema::String(default()),
+						)
+						.optional(),
+					],
+					..default()
+				}),
+			)
+			.unwrap();
+			set.get(collection).unwrap().clone()
+		}
+
+		/// Stand in for what the runtime above the package designates, then
+		/// open the checkout: her home on the global entity, her public repo
+		/// on the entry's root, and both collections' lexicons.
+		async fn checkout(&self, host: &mut TuiHost) {
+			host.goto("/").await;
+			let world = host.app.world_mut();
+			world.insert_resource(
+				CollectionLexicons::default()
+					.with_lexicon(
+						"bafybsky",
+						Self::lexicon(
+							"app.bsky.actor.profile",
+							"displayName",
+							"A Bluesky profile.",
+						),
+					)
+					.with_lexicon(
+						"bafyprofile",
+						Self::lexicon(
+							"org.beet.profile",
+							"city",
+							"Where you live, for deliveries.",
+						),
+					),
+			);
+			world
+				.global_mut()
+				.insert((self.home.clone(), HomeTableStore));
+			// the topmost linked root, a page built apart carrying its own
+			let linked = world
+				.query_filtered::<Entity, With<LinkedPackage>>()
+				.iter(world)
+				.collect::<Vec<_>>();
+			let root = linked
+				.iter()
+				.copied()
+				.find(|entity| {
+					let mut parent = world.get::<ChildOf>(*entity);
+					while let Some(child_of) = parent {
+						if linked.contains(&child_of.parent()) {
+							return false;
+						}
+						parent = world.get::<ChildOf>(child_of.parent());
+					}
+					true
+				})
+				.unwrap();
+			world
+				.entity_mut(root)
+				.insert((self.public.clone(), PublicTableStore));
+			host.goto("/profile").await;
+			host.wait_for("Hello Ada").await;
+		}
+
+		/// The checkout on the next visit, the terminal booted afresh.
+		async fn revisit(&self, host: &mut TuiHost) {
+			host.reload().await;
+			self.checkout(host).await;
+		}
+	}
+
+	/// The profile's stages: the public profile read with no permission,
+	/// the home one prompted for in place, Not now prompting again next
+	/// visit, Allow writing the authorization and reading through it, the
+	/// move to Hobart seen with nothing copied into the shop's space, and a
+	/// revoke ending the next read.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn the_checkout_reads_a_profile_by_permission() {
+		let ada = Ada::new().await;
+		let mut host = terminal().await;
+		ada.checkout(&mut host).await;
+		host.wait_for("Not now").await;
+		host.wait_for("Shipping to your address").await;
+		// one word of the description, since the prompt wraps as a paragraph
+		host.wait_for("deliveries").await;
+		host.shows("[unauthorized]").await.xpect_true();
+		host.shows("Melbourne").await.xpect_false();
+
+		host.click_text("Not now").await;
+		host.wait_for_absence("Not now").await;
+		host.shows("[unauthorized]").await.xpect_true();
+		Authorizations::new(ada.home.clone())
+			.list()
+			.await
+			.unwrap()
+			.xpect_empty();
+		ada.revisit(&mut host).await;
+		host.wait_for("Not now").await;
+
+		host.click_text("Allow").await;
+		host.wait_for("Shipping to Melbourne").await;
+		host.shows("Not now").await.xpect_false();
+		host.shows("[unauthorized]").await.xpect_false();
+		let authorizations =
+			Authorizations::new(ada.home.clone()).list().await.unwrap();
+		authorizations.len().xpect_eq(1);
+
+		ada.move_to("Hobart").await;
+		ada.revisit(&mut host).await;
+		host.wait_for("Shipping to Hobart").await;
+		// nothing of hers was copied into the shop's space on the device
+		host.settle_tasks().await;
+		let stored = host.store.get(&fwd_path!(STORED)).await;
+		if let Ok(bytes) = stored {
+			String::from_utf8_lossy(&bytes)
+				.xnot()
+				.xpect_contains("org.beet.profile");
+		}
+
+		Authorizations::new(ada.home.clone())
+			.revoke(&authorizations[0].package, None)
+			.await
+			.unwrap()
+			.xpect_true();
+		ada.revisit(&mut host).await;
+		host.wait_for("Not now").await;
+		host.shows("Hobart").await.xpect_false();
+		host.close().await;
+	}
 
 	/// Each count is named by its place in the page the route activated,
 	/// and nothing is stored until its user writes.

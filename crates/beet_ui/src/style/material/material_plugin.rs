@@ -298,7 +298,7 @@ mod tests {
 	use super::*;
 
 	/// A user's patch to the entry's theme sets the one field it names
-	/// in place, and my home's theme darkens a package never visited, each
+	/// in place, and the user's home's theme darkens a package never visited, each
 	/// leaving the author's other fields be.
 	#[cfg(all(feature = "scene", feature = "json"))]
 	#[beet_core::test]
@@ -343,7 +343,7 @@ mod tests {
 		shown.color.xpect_eq(dark);
 		shown.primary.xpect_eq(Some(primary));
 
-		// my home's, read in a package never visited
+		// the user's home's, read in a package never visited
 		let home = tables();
 		let collection = Nsid::parse("org.beet.ui.theme").unwrap();
 		Records::user(home.clone())

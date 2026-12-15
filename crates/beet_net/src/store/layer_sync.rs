@@ -5,8 +5,8 @@ use beet_core::prelude::*;
 use core::ops::Bound;
 
 /// A layer's records on this device synced with an upstream copy of them,
-/// ie my space for a package kept in this device's [`UserTableStore`] with
-/// my space on my PDS, record by record against the version both last
+/// ie the user's space for a package kept in this device's [`UserTableStore`] with
+/// the user's space on their PDS, record by record against the version both last
 /// synced, which the local store keeps beside them ([`BASE`](Self::BASE)):
 ///
 /// - a record only one side changed since takes that side's, a removal

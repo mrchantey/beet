@@ -332,22 +332,33 @@ impl LinkedPackage {
 	/// packages, or in two versions of one, is two entries.
 	pub fn key(&self) -> PackageKey { self.package.key() }
 
-	/// The package my space for this one follows, by did: a branch's
+	/// The package the user's space for this one follows, by did: a branch's
 	/// package record its branch, anything else the package's `latest`
 	/// release.
 	///
 	/// ## Errors
 	/// Errors when its did and name form no address.
 	pub fn upstream(&self) -> Result<UpstreamRecord> {
-		let did = self.package.record().uri.did();
-		let name = &self.package.package().name;
+		let address = self.address()?;
 		match self.package.variant() {
-			PackageVariant::Branch(branch) => format!("@{did}/{name}#{branch}"),
-			_ => format!("@{did}/{name}"),
+			PackageVariant::Branch(branch) => {
+				PackageAddress::parse(&format!("{address}#{branch}"))?
+			}
+			_ => address,
 		}
-		.xmap(|address| PackageAddress::parse(&address))?
 		.xmap(UpstreamRecord::new)
 		.xok()
+	}
+
+	/// The package by did and name, whatever release or branch is linked:
+	/// what the user's home's grants to it are keyed by.
+	///
+	/// ## Errors
+	/// Errors when its did and name form no address.
+	pub fn address(&self) -> Result<PackageAddress> {
+		let did = self.package.record().uri.did();
+		let name = &self.package.package().name;
+		PackageAddress::parse(&format!("@{did}/{name}"))
 	}
 
 	/// The package `document` is of and its path there: this package's

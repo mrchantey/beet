@@ -13,6 +13,7 @@ mod members;
 mod package_arg;
 #[cfg(feature = "pdf")]
 pub mod pdf_ext;
+mod permissions;
 #[cfg(feature = "qrcode")]
 mod qrcode;
 mod render_package;
@@ -40,6 +41,7 @@ pub use edits::*;
 pub use export_pdf::*;
 pub use members::*;
 pub(crate) use package_arg::*;
+pub use permissions::*;
 #[cfg(feature = "qrcode")]
 pub use qrcode::*;
 pub use render_package::*;
@@ -76,6 +78,8 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<EditsList>()
 			.register_type::<EditsSet>()
 			.register_type::<EditsDiscard>()
+			.register_type::<PermissionsList>()
+			.register_type::<PermissionsRevoke>()
 			.register_type::<RunWasm>()
 			.register_type::<BuildWasm>()
 			.register_type::<BuildWasmAction>()

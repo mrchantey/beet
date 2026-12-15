@@ -23,7 +23,7 @@ pub struct SessionThemeParams {
 /// the session's record of `org.beet.ui.theme` there: `--color-scheme` as
 /// `scheme` and the dotted group `--theme.<key>` as the keys. A flag names
 /// no document whose theme it patches, so the record lays over every
-/// [`Theme`] the session shows, as a record of my home does, and nearer.
+/// [`Theme`] the session shows, as a record of the user's home does, and nearer.
 /// Beneath it sits the account's home record, from the [`HomeTableStore`]
 /// nearest above the surface (a signed in runtime's root, or the global
 /// entity), and nothing terminal-only is stored: both are read into the

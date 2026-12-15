@@ -13,9 +13,9 @@ use beet_net::prelude::*;
 /// Over what a package shows (its release's scenes, or a branch's with its
 /// author's patches laid over them, [`BranchPatches`]) lie, in order: an
 /// author's patches entering an instance, which resolve with the document
-/// that instance shows; my home, a record whose collection is a component
+/// that instance shows; the user's home, a record whose collection is a component
 /// type's laying over every component of that type; and the package's
-/// records, my space for the package and the session, each its own patches
+/// records, the user's space for the package and the session, each its own patches
 /// and those entering the instance.
 ///
 /// Each scene built, an [`Activation`] or a live page's [`TransientScene`],
@@ -56,10 +56,10 @@ struct LayerRead {
 	reading: bool,
 	/// Each layer's patches once read, an inline record's rows among them.
 	patches: Option<Arc<Vec<LayerPatch>>>,
-	/// My home's record of each collection asked, `None` where it holds
+	/// The user's home's record of each collection asked, `None` where it holds
 	/// none.
 	home: HashMap<Nsid, Option<Value>>,
-	/// The collections asked of my home and not yet answered.
+	/// The collections asked of the user's home and not yet answered.
 	asking: HashSet<Nsid>,
 }
 
@@ -112,7 +112,7 @@ struct SiteLayers {
 }
 
 impl SceneLayers {
-	/// Lay `patch` over a scene in the layer `subject`'s writes land in, my
+	/// Lay `patch` over a scene in the layer `subject`'s writes land in, the user's
 	/// space or the session ([`Records::put_patch`]), then read that layer
 	/// again, so every scene built under the same records shows it.
 	///
@@ -462,7 +462,7 @@ impl SceneLayers {
 	}
 
 	/// The collection of each component type `body` holds, which a record
-	/// of my home may lay over: none where no home is read.
+	/// of the user's home may lay over: none where no home is read.
 	fn home_collections(body: &SceneBody, records: &Records) -> Vec<Nsid> {
 		if !records
 			.stores()
@@ -488,7 +488,7 @@ impl SceneLayers {
 impl SiteLayers {
 	/// Every patch the layers lay over the scene of `path`, built at the
 	/// end of `chain`: an author's entering it from a scene it sits in
-	/// (`branch`), my home's over each component of a type it holds a
+	/// (`branch`), the user's home's over each component of a type it holds a
 	/// record of, and each read layer's own and entering ones. Within a
 	/// layer the document's own come first and an entering one after, the
 	/// outermost last, so the patch naming this one instance most exactly
@@ -514,7 +514,7 @@ impl SiteLayers {
 		site.add(Layer::Release, path, chain, body, author.iter(), false);
 		site.layers
 			.push((Layer::Home, Self::home(path, home, body)));
-		for layer in [Layer::Package, Layer::Mine, Layer::Session] {
+		for layer in [Layer::Package, Layer::User, Layer::Session] {
 			let held = patches
 				.iter()
 				.filter(|patch| patch.layer() == layer)
@@ -597,7 +597,7 @@ impl SiteLayers {
 		));
 	}
 
-	/// My home's set over each component of `body` whose type's collection
+	/// The user's home's set over each component of `body` whose type's collection
 	/// it holds a record of, its resources among them.
 	fn home(
 		path: &FwdPath,
@@ -982,7 +982,7 @@ pub(super) mod test {
 			.xpect_true();
 	}
 
-	/// A record of my home lays over every component of its type, in a
+	/// A record of the user's home lays over every component of its type, in a
 	/// package that never named it.
 	#[beet_core::test]
 	async fn home_lays_over_every_component_of_its_type() {

@@ -1,6 +1,35 @@
 {
   "defs": {
     "main": {
+      "description": "The permissions a user authorized one package for collections of theirs outside its own space, keyed by the digest of its address, written by the user and never by the package.",
+      "key": "any",
+      "record": {
+        "properties": {
+          "package": {
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "package",
+          "permissions"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.authorization",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
       "key": "any",
       "record": {
         "properties": {
@@ -115,6 +144,12 @@
             "package"
           ],
           "type": "string"
+        },
+        "permissions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "seed": {
           "type": "string"
@@ -875,6 +910,7 @@
 {
   "defs": {
     "main": {
+      "description": "One edit to a compiled scene, keyed by the digest of its target, making exactly one of set, remove, insert and move.",
       "key": "any",
       "record": {
         "properties": {
@@ -1163,7 +1199,8 @@
         "org.beet.scene",
         "org.beet.entity",
         "org.beet.patch",
-        "org.beet.upstream"
+        "org.beet.upstream",
+        "org.beet.authorization"
       ],
       "key": "any",
       "title": "Beet package",
@@ -1176,6 +1213,7 @@
 {
   "defs": {
     "main": {
+      "description": "The package a space of the user's layers its patches and records over, key self.",
       "key": "literal:self",
       "record": {
         "properties": {

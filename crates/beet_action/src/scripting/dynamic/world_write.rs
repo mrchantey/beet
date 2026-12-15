@@ -95,7 +95,7 @@ impl WorldWrite {
 		Ok(())
 	}
 
-	/// Discard everything my space on this device holds for `subject`'s
+	/// Discard everything the user's space on this device holds for `subject`'s
 	/// package: a [`ResetSpace`] the runtime keeping the package's records
 	/// answers.
 	///

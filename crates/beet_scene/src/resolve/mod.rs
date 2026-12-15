@@ -33,7 +33,7 @@
 //! An author's patches live on their branch in the package's space
 //! ([`BranchPatches`]): a branch's package record names the scenes its
 //! sources compile to, and each document shows its scene with the branch's
-//! patches laid over it as it loads. Every layer above it, my home, my
+//! patches laid over it as it loads. Every layer above it, the user's home, the user's
 //! space for the package and the session among them, is laid over each
 //! scene a runtime builds by [`SceneLayers`], in place.
 //!

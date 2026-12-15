@@ -75,6 +75,10 @@ impl LexiconDoc {
 pub enum LexiconSchema {
 	/// A record collection, only ever a lexicon's `main`.
 	Record {
+		/// What a record of the collection is, as a person reads it, ie on
+		/// a consent to share it.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		description: Option<SmolStr>,
 		/// The kind of rkey a record is stored at: `tid`, `nsid`, `any` or
 		/// `literal:<key>`.
 		key: SmolStr,
@@ -165,8 +169,19 @@ impl LexiconDoc {
 	/// Errors when `main` declares no record.
 	pub fn record_schema(&self) -> Result<ValueSchema> {
 		match self.defs.get(Self::MAIN) {
-			Some(LexiconSchema::Record { record, .. }) => {
-				self.value_schema(record, 0).xok()
+			Some(LexiconSchema::Record {
+				record,
+				description,
+				..
+			}) => {
+				let mut schema = self.value_schema(record, 0);
+				// the collection's own description, where its body has none
+				if let ValueSchema::Struct(object) = &mut schema
+					&& object.description.is_none()
+				{
+					object.description = description.clone();
+				}
+				schema.xok()
 			}
 			_ => bevybail!("the lexicon `{}` declares no record", self.id),
 		}

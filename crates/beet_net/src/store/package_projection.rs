@@ -24,7 +24,7 @@ use bytes::Bytes;
 /// A patch's status is the one the package record keeps ([`KeptPatches`]),
 /// found by the compile or write that derived it, so the projection
 /// resolves nothing and needs no type registry. The layers above the
-/// branch's (my home, my space for someone else's package, the session)
+/// branch's (the user's home, the user's space for someone else's package, the session)
 /// live in stores of their own and are read by the runtime laying them,
 /// never by a projection of the package.
 ///

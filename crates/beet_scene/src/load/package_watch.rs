@@ -1164,7 +1164,7 @@ mod test {
 		record(&mut world).xpect_eq(value!({ "count": 5, "label": "b" }));
 	}
 
-	/// A user's patch, written to my space on its first write and not
+	/// A user's patch, written to the user's space on its first write and not
 	/// before, survives the author's next compile, which their new entity
 	/// arrives beside.
 	#[beet_core::test]

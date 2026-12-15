@@ -22,7 +22,7 @@
 /// [`AsyncEntity`]: `get`/`insert`/`remove`/`despawn` with the entity already
 /// supplied, plus the `get_field`/`set_field`/`with_field` record helpers and
 /// a record's verbs, `create_record`/`delete_record`, the recovery pair
-/// `reset_record`/`export_record` and my space's `reset_space`/`sync_space`.
+/// `reset_record`/`export_record` and the user's space's `reset_space`/`sync_space`.
 /// An event script is
 /// handed its own event target as `target`.
 ///
