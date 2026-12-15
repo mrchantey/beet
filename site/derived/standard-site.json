@@ -1,33 +1,42 @@
 {
-  "org.beet.core#provenance": {
-    "created": "2026-12-08T08:10:09.839Z",
-    "sources": [],
-    "ttl": null
-  },
   "org.beet.router#standardSiteIndex": {
+    "publication": {
+      "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.publication/3n34doib5mggb",
+      "cid": "bafyreidgw24ivketwadcldtzt5jbcejcnkdgoyvsgl6s5o35wu4vpu6xy4"
+    },
     "documents": [
       {
+        "path": "/bevys-five-and-beets-alive",
+        "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n4pcfh42p6pk",
+        "cid": "bafyreibpnf4jedfo3aqwifhn4npdcbku7vxazly4n7amcedjj33lstlpfi",
         "bsky_post": {
-          "cid": "bafyreiehn4dpz3oz5doe4dkx7ejekiam55563nrpiy6rolil6ef6y65qs4",
-          "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n45fja6r3u2h"
-        },
-        "cid": "bafyreigsbs66bkf4qnkqreg7akawkdfklkvikj42kidrun3morlmb3oaxq",
-        "path": "/ecs-router",
-        "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n455oemxkhba"
+          "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n4pcfp56bipk",
+          "cid": "bafyreidraf3oc7b6bemjt34vui6fj4ndja2vzqkys4k2ne2pmjru4rgt54"
+        }
       },
       {
+        "path": "/ecs-router",
+        "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n455oemxkhba",
+        "cid": "bafyreihls3ketf34ywtx3p7r5cgv4qyzjctdelqyzrxejzhezw7wniugmi",
         "bsky_post": {
-          "cid": "bafyreianipcjsiz574p2h6u4v4rg3dmmb7wzlaudeet3bna3zmzszddkty",
-          "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n3ktcgprjt6l"
-        },
-        "cid": "bafyreiaizqwyxvlpmzmurtxacpybd33lsp7u5k4xsr5amko7jvt6fqz2ka",
+          "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n45fja6r3u2h",
+          "cid": "bafyreiehn4dpz3oz5doe4dkx7ejekiam55563nrpiy6rolil6ef6y65qs4"
+        }
+      },
+      {
         "path": "/full-stack-bevy",
-        "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n34dokl57dgb"
+        "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n34dokl57dgb",
+        "cid": "bafyreibirfsjxof7eaotjeekbmg43tc5bodbfzhiaxxrl7gygdjhfda2qu",
+        "bsky_post": {
+          "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n3ktcgprjt6l",
+          "cid": "bafyreianipcjsiz574p2h6u4v4rg3dmmb7wzlaudeet3bna3zmzszddkty"
+        }
       }
-    ],
-    "publication": {
-      "cid": "bafyreih6bbg63kcz3ep5qnlg3z3gul5bpjuffoytmczdhm3ponoif6y7se",
-      "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.publication/3n34doib5mggb"
-    }
+    ]
+  },
+  "org.beet.core#provenance": {
+    "created": "2026-12-15T11:02:24.233Z",
+    "sources": [],
+    "ttl": null
   }
 }
