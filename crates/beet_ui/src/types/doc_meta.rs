@@ -66,17 +66,17 @@ pub struct DocMeta {
 	pub title: Option<String>,
 	/// Document description; overrides the package description in the `Head`.
 	pub description: Option<String>,
-	/// The day the page was published.
+	/// When the page was published, at the precision its author knows it.
 	///
-	/// Authored as a `YYYY-MM-DD` string in either surface, markdown frontmatter
-	/// (`created = "2026-08-28"`) or a BSX spread (`{DocMeta{created:".."}}`),
-	/// through [`Date`]'s literal parser, so it sorts and formats as a day
-	/// rather than as text.
-	pub created: Option<Date>,
+	/// Authored as a string in either surface, markdown frontmatter
+	/// (`created = "2026-08-28"`, `created = "2016"`) or a BSX spread
+	/// (`{DocMeta{created:".."}}`), through [`PrecisionDate`]'s literal parser,
+	/// so it sorts and formats as a date rather than as text.
+	pub created: Option<PrecisionDate>,
 	/// The day of the last substantive edit, the one a reader judges the
 	/// page's freshness by. Authored exactly like [`created`](Self::created),
 	/// and unset on a page that has not changed since publication.
-	pub updated: Option<Date>,
+	pub updated: Option<PrecisionDate>,
 	/// Who wrote the page, in credit order.
 	///
 	/// Authored as a list, ie `authors = ["Ada", "Grace"]`.
@@ -259,7 +259,7 @@ impl DocMeta {
 		(!self.authors.is_empty()).then(|| self.authors.join(", "))
 	}
 
-	/// The [byline](Self::byline) and the [`created`](Self::created) day, each
+	/// The [byline](Self::byline) and the [`created`](Self::created) date, each
 	/// where the page declares it, ie `Beet Lover` then `11 July 2025`.
 	pub fn credits(&self) -> Vec<String> {
 		[
@@ -283,7 +283,7 @@ impl DocMeta {
 
 	/// The date a reader judges the page by: its
 	/// [`updated`](Self::updated), else its [`created`](Self::created).
-	pub fn last_modified(&self) -> Option<Date> {
+	pub fn last_modified(&self) -> Option<PrecisionDate> {
 		self.updated.or(self.created)
 	}
 
@@ -471,7 +471,7 @@ mod test {
 	#[beet_core::test]
 	fn joins_the_credit_line() {
 		let meta = DocMeta {
-			created: Date::parse("2025-07-11").ok(),
+			created: PrecisionDate::parse("2025-07-11").ok(),
 			authors: vec!["Beet Lover".into(), "Ada Lovelace".into()],
 			..default()
 		};

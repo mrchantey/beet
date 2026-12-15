@@ -1693,7 +1693,7 @@ mod test {
 		let (credit, credited) = svg(
 			DocMeta {
 				authors: vec!["Beet Lover".into()],
-				created: Date::parse("2026-11-21").ok(),
+				created: PrecisionDate::parse("2026-11-21").ok(),
 				..default()
 			},
 			Some(CardMedia {
@@ -1714,7 +1714,7 @@ mod test {
 		let (credit, _) = svg(
 			DocMeta {
 				authors: vec!["Beetmania".into(), "Beet Lover".into()],
-				created: Date::parse("2026-11-21").ok(),
+				created: PrecisionDate::parse("2026-11-21").ok(),
 				..default()
 			},
 			Some(CardMedia {
@@ -1739,7 +1739,7 @@ mod test {
 				meta: DocMeta {
 					title: Some(title.into()),
 					description: Some("a beet in every pot ".repeat(60)),
-					created: Date::parse("2026-11-21").ok(),
+					created: PrecisionDate::parse("2026-11-21").ok(),
 					..default()
 				},
 				source: None,
@@ -1781,7 +1781,7 @@ mod test {
 				title: Some("Beets!".into()),
 				description: Some("about beets".into()),
 				authors: vec!["Beet Lover".into()],
-				created: Date::parse("2025-07-11").ok(),
+				created: PrecisionDate::parse("2025-07-11").ok(),
 				..default()
 			},
 			&default(),

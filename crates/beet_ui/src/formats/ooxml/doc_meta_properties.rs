@@ -45,11 +45,13 @@ impl DocMeta {
 			})
 			.unwrap_or_default()
 		};
-		// the day a W3CDTF timestamp falls on, ie `2024-03-01` from
-		// `2024-03-01T09:30:00Z`
+		// a W3CDTF date at most a day precise, ie `2024-03-01` from
+		// `2024-03-01T09:30:00Z`, since a byline names no time
 		let day = |local: &str| {
-			field(local).and_then(|timestamp| {
-				timestamp.get(..10).and_then(|day| Date::parse(day).ok())
+			field(local).and_then(|text| {
+				PrecisionDate::parse(&text)
+					.ok()
+					.map(|date| date.truncate(DatePrecision::YearMonthDay))
 			})
 		};
 		Self {
@@ -89,12 +91,15 @@ impl DocMeta {
 	}
 
 	/// The core properties part, `None` when this declares none of them:
-	/// authors joined by `; `, tags by `, `, a day as its midnight UTC.
+	/// authors joined by `; `, tags by `, `, a date as the instant its unit
+	/// begins, UTC.
 	pub(crate) fn core_properties(&self) -> Option<Vec<u8>> {
 		let authors = self.authors.join("; ");
 		let tags = self.tags.join(", ");
-		let day =
-			|day: &Option<Date>| day.map(|day| format!("{day}T00:00:00Z"));
+		let day = |date: &Option<PrecisionDate>| {
+			date.and_then(|date| date.timestamp().ok())
+				.map(|timestamp| timestamp.format_iso8601_secs())
+		};
 		let (created, updated) = (day(&self.created), day(&self.updated));
 		let fields = [
 			("dc:title", self.title.as_deref()),
@@ -203,8 +208,8 @@ mod test {
 			description: Some("The year ahead".into()),
 			authors: vec!["Ada Lovelace".into(), "Grace Hopper".into()],
 			tags: vec!["machine-learning".into(), "budget".into(), "q3".into()],
-			created: Some(Date::parse("2024-03-01").unwrap()),
-			updated: Some(Date::parse("2024-04-02").unwrap()),
+			created: PrecisionDate::parse("2024-03-01").ok(),
+			updated: PrecisionDate::parse("2024-04-02").ok(),
 			..default()
 		});
 		let written =

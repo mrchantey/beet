@@ -67,6 +67,19 @@ impl Table {
 		})
 	}
 
+	/// `T` parses from its date string through its [`FromStr`], written as
+	/// `hint` says. Any other value errors rather than silently landing on the
+	/// epoch, since nothing structural builds an opaque date.
+	fn add_date<T>(&mut self, hint: &'static str) -> &mut Self
+	where
+		T: 'static + Send + Sync + PartialReflect + FromStr<Err = BevyError>,
+	{
+		self.add_hinted(hint, move |value: &Value| match value {
+			Value::Str(string) => T::from_str(string).map(Some),
+			other => bevybail!("`{other:?}` is not a date, expected {hint}"),
+		})
+	}
+
 	/// `T` parses from a path, one string or the segments a greedy route
 	/// capture collects, so `docs/plan.docx` and `["docs", "plan.docx"]` are
 	/// the same path; a list holding anything but strings declines, and a
@@ -359,17 +372,16 @@ fn add_domain(table: &mut Table) {
 				"invalid duration {value:?}: expected a unit-suffixed string like \"50ms\" or \"1s\""
 			))
 		})
-		// a day is its `YYYY-MM-DD` string, so a markup
-		// `{DocMeta{created:"2026-08-28"}}` authors a publication date. Any
-		// other value errors rather than silently landing on the epoch, since
-		// nothing structural builds an opaque date. A `Timestamp` has no entry:
-		// a person writes a day, never an instant.
-		.add_hinted("a `YYYY-MM-DD` date", |value: &Value| match value {
-			Value::Str(string) => Date::parse(string).map(Some),
-			other => bevybail!(
-				"`{other:?}` is not a date, expected a `YYYY-MM-DD` string like \"2026-08-28\""
-			),
-		})
+		// an authored date is its string at the precision it was written, so a
+		// markup `{DocMeta{created:"2026-08"}}` authors a publication month.
+		// A `Timestamp` has no entry: an authored instant is a `PrecisionDate`.
+		.add_date::<PrecisionDate>(
+			"a date, eg \"2026\", \"2026-08\" or \"2026-08-28\"",
+		)
+		// the units, each strict about its one spelling
+		.add_date::<Date>("a `YYYY-MM-DD` date")
+		.add_date::<YearMonth>("a `YYYY-MM` month")
+		.add_date::<Year>("a `YYYY` year")
 		// the markup form of a filter is the allowlist a human writes, one
 		// pattern or a list of them: `read="guestbook.*"` and
 		// `read=["guestbook.*"]` both author includes. The two named lists
@@ -635,6 +647,9 @@ mod test {
 		parse::<Date>(Value::str("2026-08-28"))
 			.unwrap()
 			.xpect_eq(Date::parse("2026-08-28").ok());
+		parse::<PrecisionDate>(Value::str("2026-08"))
+			.unwrap()
+			.xpect_eq(PrecisionDate::parse("2026-08").ok());
 		parse::<GlobFilter>(Value::str("guestbook.*"))
 			.unwrap()
 			.xpect_eq(Some(GlobFilter::default().with_include("guestbook.*")));
@@ -697,6 +712,10 @@ mod test {
 		message::<Date>(Value::str("yesterday"))
 			.xpect_contains("is not a date");
 		message::<Date>(Value::Int(5)).xpect_contains("is not a date");
+		message::<Date>(Value::str("2026-08"))
+			.xpect_contains("expected YYYY-MM-DD");
+		message::<PrecisionDate>(Value::Int(2026))
+			.xpect_contains("is not a date");
 		message::<GlobFilter>(Value::str("["))
 			.xpect_contains("invalid glob pattern");
 		message::<GlobFilter>(Value::new_list([Value::Int(1)]))

@@ -84,6 +84,9 @@ pub use stream_ext::TextStream;
 /// A UTC calendar day, `YYYY-MM-DD` in every text form, and the owner of the
 /// calendar math.
 mod date;
+/// A date at the precision it was written, with the [`Year`] and [`YearMonth`]
+/// units beside [`Date`].
+mod precision_date;
 /// Time and duration utilities. Sleep/clock helpers are std-gated per-function;
 /// [`time_ext::pretty_print_duration`] works on no_std.
 pub mod time_ext;
@@ -124,6 +127,7 @@ pub use line_col::*;
 pub use once_value::*;
 #[cfg(any(feature = "std", feature = "testing_embedded"))]
 pub(crate) use panic_context::*;
+pub use precision_date::*;
 #[cfg(feature = "rand")]
 pub use secure_random::*;
 #[cfg(all(feature = "std", feature = "testing"))]

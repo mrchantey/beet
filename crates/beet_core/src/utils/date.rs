@@ -1,16 +1,19 @@
 use crate::prelude::*;
 use core::fmt;
-use core::str::FromStr;
 
 /// A UTC calendar day, spelled `YYYY-MM-DD` in every text form, serde
-/// included, and the owner of beet's calendar math: the day a person writes,
-/// where a [`Timestamp`] is the instant a machine records.
+/// included, and the owner of beet's calendar math: the day a machine keys by
+/// (analytics days, expiries), where a [`PrecisionDate`] is the date a person
+/// writes at whatever precision they know it, and a [`Timestamp`] the instant a
+/// machine records.
 ///
 /// Held as the days since `1970-01-01`, negative before it, so the derived
-/// [`Ord`] is the chronological order. Reflect-opaque for the reason [`Url`]
-/// is: a date is a scalar to whoever authors one, so a schema renders it as a
-/// text input, a markup or frontmatter string coerces to it through its literal
-/// parser, and its serde form is that same string.
+/// [`Ord`] is the chronological order. Its years span
+/// [`MIN_YEAR`](Self::MIN_YEAR) to [`MAX_YEAR`](Self::MAX_YEAR), the range a
+/// [`Timestamp`] reaches, so every day has a midnight. Reflect-opaque for the
+/// reason [`Url`] is: a date is a scalar to whoever authors one, so a schema
+/// renders it as a text input, a markup string coerces to it through its
+/// literal parser, and its serde form is that same string.
 ///
 /// ## Example
 ///
@@ -32,6 +35,12 @@ pub struct Date(i64);
 impl Date {
 	/// The milliseconds in a UTC day, which has no leap seconds.
 	pub(crate) const MILLIS_PER_DAY: i64 = 86_400_000;
+
+	/// The latest year a day may fall in, inside a [`Timestamp`]'s reach.
+	pub const MAX_YEAR: i64 = 292_000_000;
+
+	/// The earliest year a day may fall in, inside a [`Timestamp`]'s reach.
+	pub const MIN_YEAR: i64 = -Self::MAX_YEAR;
 
 	/// The month names [`month_name`](Self::month_name) indexes, January first.
 	const MONTH_NAMES: [&'static str; 12] = [
@@ -63,9 +72,13 @@ impl Date {
 	///
 	/// # Errors
 	///
-	/// Errors on a month outside `1..=12` or a day the month does not have, ie
-	/// `2026-02-30`.
+	/// Errors on a month outside `1..=12`, a day the month does not have, ie
+	/// `2026-02-30`, or a year outside [`MIN_YEAR`](Self::MIN_YEAR) to
+	/// [`MAX_YEAR`](Self::MAX_YEAR).
 	pub fn from_civil(year: i64, month: u32, day: u32) -> Result<Self> {
+		if !(Self::MIN_YEAR..=Self::MAX_YEAR).contains(&year) {
+			bevybail!("{year}-{month}-{day} is outside the years a day spans");
+		}
 		if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
 			bevybail!("{year}-{month}-{day} is not a calendar day");
 		}
@@ -116,6 +129,9 @@ impl Date {
 			None => Self::from_civil(year, month, day).ok(),
 		}
 	}
+
+	/// The days since `1970-01-01`, negative before it.
+	pub fn days(&self) -> i64 { self.0 }
 
 	/// This day's `(year, month, day)`.
 	///
@@ -203,31 +219,6 @@ impl fmt::Display for Date {
 	}
 }
 
-impl FromStr for Date {
-	type Err = BevyError;
-	fn from_str(text: &str) -> Result<Self> { Self::parse(text) }
-}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for Date {
-	fn serialize<S: serde::Serializer>(
-		&self,
-		serializer: S,
-	) -> core::result::Result<S::Ok, S::Error> {
-		serializer.serialize_str(&self.to_string())
-	}
-}
-
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for Date {
-	fn deserialize<D: serde::Deserializer<'de>>(
-		deserializer: D,
-	) -> core::result::Result<Self, D::Error> {
-		let text = alloc::string::String::deserialize(deserializer)?;
-		Self::parse(&text).map_err(serde::de::Error::custom)
-	}
-}
-
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
@@ -246,6 +237,21 @@ mod test {
 		for bad in ["2026-13-02", "2026-02-30", "2026-2-3", "someday", ""] {
 			Date::parse(bad).xpect_err();
 		}
+	}
+
+	/// A machine's day is a whole day: a year, a month or an instant is
+	/// refused rather than read as the day it starts.
+	#[crate::test]
+	fn day_keys_refuse_a_partial_date() {
+		for partial in ["2026", "2026-12", "2026-12-14T00:00:00Z"] {
+			Date::parse(partial).xpect_err();
+		}
+		Date::from_civil(Date::MAX_YEAR + 1, 1, 1).xpect_err();
+		Date::from_civil(Date::MAX_YEAR, 12, 31)
+			.unwrap()
+			.timestamp()
+			.millis()
+			.xpect_greater_than(0);
 	}
 
 	/// The two halves of the civil algorithm agree across the epoch range, in

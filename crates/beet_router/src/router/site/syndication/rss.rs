@@ -146,7 +146,7 @@ impl FeedItem {
 		scope: &SyndicationScope,
 		limit: usize,
 	) -> Vec<&SyndicationPage> {
-		let mut dated: Vec<(Date, &SyndicationPage)> = scope
+		let mut dated: Vec<(PrecisionDate, &SyndicationPage)> = scope
 			.pages
 			.iter()
 			.filter_map(|page| Some((page.meta.created?, page)))
@@ -178,12 +178,14 @@ impl FeedItem {
 				.clone()
 				.unwrap_or_else(|| page.path.to_string()),
 			link: scope.url(&page.path)?,
-			// `entries` selected on `created`, so this is never the fallback
+			// the instant its unit begins; `entries` selected on `created`,
+			// so this is never the fallback
 			pub_date: page
 				.meta
 				.created
+				.map(|created| created.timestamp())
+				.transpose()?
 				.unwrap_or_default()
-				.timestamp()
 				.format_rfc2822(),
 			description: page.meta.description.clone(),
 			author: page.meta.byline(),

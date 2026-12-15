@@ -1,7 +1,8 @@
 use crate::prelude::*;
 
 /// A wall-clock instant, stored as the signed milliseconds since the Unix epoch:
-/// the moment a machine records, where a [`Date`] is the day a person writes.
+/// the moment a machine records, where a [`PrecisionDate`] is the date a person
+/// writes.
 ///
 /// The serializable counterpart of [`Instant`]: that clock is monotonic (elapsed
 /// from an arbitrary process-local zero), so it is meaningless once written to a
@@ -18,7 +19,8 @@ use crate::prelude::*;
 /// backend can sort on.
 ///
 /// Strict in what it is authored from: no markup or frontmatter string coerces
-/// to one, since a person writes a day, which is a [`Date`]. The ISO 8601 and
+/// to one, since a person writes a date at the precision they know it, which is
+/// a [`PrecisionDate`], an instant being one of its precisions. The ISO 8601 and
 /// RFC formats below are for machine interchange, and a field a reviewer reads
 /// as text opts into ISO 8601 with a serde adapter of its own.
 ///
@@ -199,7 +201,7 @@ impl Timestamp {
 	}
 
 	/// This instant's UTC `(hour, minute, second, millisecond)`.
-	fn civil_time(&self) -> (i64, i64, i64, i64) {
+	pub(crate) fn civil_time(&self) -> (i64, i64, i64, i64) {
 		let millis_of_day = self.0.rem_euclid(Date::MILLIS_PER_DAY);
 		let secs = millis_of_day / 1_000;
 		(

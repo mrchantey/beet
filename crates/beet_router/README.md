@@ -166,7 +166,7 @@ A component is document metadata when it reflects `Frontmatter` (`#[reflect(Fron
 
 A content reload compiles the package again and links it, which spawns every folder's routes again: the new routes spawn hidden, the old ones retire, and a request in flight keeps its route until it answers.
 
-`DocMeta` and `RouteMeta` are the metadata beet ships. `DocMeta` is the document's own: `<ArticleHeader/>` renders its `title`/`authors`/`created`/`video_url` as the article chrome. `RouteMeta` is the route's: the router reads `slug` for the url, `order`/`sidebar_label`/`expanded` for the nav, and `visibility` for the nav, the listings and dispatch.
+`DocMeta` and `RouteMeta` are the metadata beet ships. `DocMeta` is the document's own: `<ArticleHeader/>` renders its `title`/`authors`/`created`/`video_url` as the article chrome. Its `created` and `updated` are a `PrecisionDate`, written at the precision the author knows, `"2016"`, `"2016-03"`, `"2016-03-14"` or an RFC 3339 datetime, and kept at it: a byline and a sitemap read it as written, `2016` or `March 2016`, while a feed and a standard site document read the instant its unit begins. `RouteMeta` is the route's: the router reads `slug` for the url, `order`/`sidebar_label`/`expanded` for the nav, and `visibility` for the nav, the listings and dispatch.
 
 `visibility` is the one knob every listing reads: `Public` serves and is listed everywhere, `Unlisted` serves to whoever holds the link and appears in no index, sidebar or `<RouteIndex/>` (and is marked `noindex` for crawlers), and `Draft` never reaches production at all (previewed in the nav everywhere else, `RouteMeta::is_browsable`): left out of every prod listing and answered `404` by a prod dispatch, exactly as an unknown url is.
 

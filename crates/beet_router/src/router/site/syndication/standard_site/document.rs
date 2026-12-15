@@ -125,16 +125,20 @@ impl StandardSiteDocument {
 				)
 			})?,
 			description: meta.description.clone(),
+			// each the instant its date's unit begins
 			published_at: meta
 				.created
 				.ok_or_else(|| {
 					bevyhow!(
-						"page '{path}' has no `created` day, which a standard \
+						"page '{path}' has no `created` date, which a standard \
 						 site document requires as its `publishedAt`"
 					)
 				})?
-				.timestamp(),
-			updated_at: meta.updated.map(|updated| updated.timestamp()),
+				.timestamp()?,
+			updated_at: meta
+				.updated
+				.map(|updated| updated.timestamp())
+				.transpose()?,
 			cover_image: None,
 			text_content: None,
 			content: None,
@@ -240,8 +244,8 @@ mod test {
 			meta: DocMeta {
 				title: Some("Full Stack Bevy".into()),
 				description: Some("One language across the stack.".into()),
-				created: Date::parse("2025-07-11").ok(),
-				updated: Date::parse("2025-09-01").ok(),
+				created: PrecisionDate::parse("2025-07-11").ok(),
+				updated: PrecisionDate::parse("2025-09-01").ok(),
 				tags: vec!["bevy".into(), "web".into()],
 				labels: vec!["graphic-media".into()],
 				..default()
@@ -307,7 +311,7 @@ mod test {
 		};
 		let dated = DocMeta {
 			title: Some("Post".into()),
-			created: Date::parse("2025-07-11").ok(),
+			created: PrecisionDate::parse("2025-07-11").ok(),
 			..default()
 		};
 		let build = |page: SyndicationPage| {

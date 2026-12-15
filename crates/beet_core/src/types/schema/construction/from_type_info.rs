@@ -416,13 +416,14 @@ fn type_path_schema(type_path: &str) -> ValueSchema {
 	match short {
 		// `Duration` reflects as opaque but is authored as a unit-suffixed string
 		// (eg `"30s"`), coerced by `scalar_to_reflect`, so validate it as a string;
-		// `Date`, `Version` and `VersionReq` are opaque, carrying no attribute to
-		// declare a form with, and serialize as their written strings.
+		// the dates, `Version` and `VersionReq` are opaque, carrying no
+		// attribute to declare a form with, and serialize as their written
+		// strings; a `PrecisionDate` has no `datetime` format, since a partial
+		// date is not one.
 		"String" | "str" | "char" | "Cow<str>" | "PathBuf" | "OsString"
 		| "SmolStr" | "SmolPath" | "FwdPath" | "AbsPath" | "WsPath"
-		| "Duration" | "Date" | "Version" | "VersionReq" => {
-			ValueSchema::String(StringSchema::default())
-		}
+		| "Duration" | "Date" | "PrecisionDate" | "YearMonth" | "Year"
+		| "Version" | "VersionReq" => ValueSchema::String(StringSchema::default()),
 		// a narrow width bounds its kind, so a value outside it is refused
 		// rather than truncated
 		"u8" => ValueSchema::U64(U64Schema::bounded(

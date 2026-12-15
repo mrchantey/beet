@@ -72,6 +72,8 @@ impl SitemapEntry {
 			.map(|page| {
 				Self {
 					loc: scope.url(&page.path)?,
+					// a W3C datetime at the date's own precision, `2016`
+					// as valid a `lastmod` as `2016-03-14`
 					lastmod: page
 						.meta
 						.last_modified()

@@ -186,7 +186,7 @@ mod test {
 				title: Some(title.into()),
 				description: Some(format!("about {title}")),
 				authors: vec!["Beet Lover".into()],
-				created: Date::parse(created).ok(),
+				created: PrecisionDate::parse(created).ok(),
 				..default()
 			},
 			RouteMeta {

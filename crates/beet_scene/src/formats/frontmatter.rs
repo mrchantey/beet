@@ -508,7 +508,7 @@ mod test {
 	#[reflect(Component, Default, Frontmatter)]
 	struct DocMeta {
 		title: Option<SmolStr>,
-		created: Option<Date>,
+		created: Option<PrecisionDate>,
 		authors: Vec<SmolStr>,
 	}
 
@@ -541,7 +541,7 @@ mod test {
 		let world = app.world_mut();
 		let meta = DocMeta {
 			title: Some("Plan: one, two".into()),
-			created: Some(Date::parse("2025-07-09").unwrap()),
+			created: PrecisionDate::parse("2025-07-09").ok(),
 			authors: vec!["Mel Richards".into(), "Packwood, Geoff".into()],
 			..default()
 		};
@@ -599,6 +599,47 @@ mod test {
 			.to_string()
 			.xpect_contains("is not a frontmatter format");
 		Frontmatter::parse("{}", MediaType::Json).xpect_err();
+	}
+
+	/// A date writes back at the precision it was authored, in each format,
+	/// so an authored `2016` never becomes a day or a number.
+	#[beet_core::test]
+	fn frontmatter_round_trips_a_year() {
+		let mut world = ScenePlugin::world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<DocMeta>();
+		let meta = DocMeta {
+			created: PrecisionDate::parse("2016").ok(),
+			..default()
+		};
+		let entity = world.spawn(meta.clone()).id();
+		for (media_type, expected) in [
+			(MediaType::Toml, "+++\ncreated = \"2016\"\n+++\n"),
+			(MediaType::Yaml, "---\ncreated: \"2016\"\n---\n"),
+		] {
+			let block = Frontmatter::write(
+				&world,
+				entity,
+				&"DocMeta".into(),
+				&media_type,
+			)
+			.unwrap()
+			.unwrap();
+			block.clone().xpect_eq(expected);
+			let components = Frontmatter::extract(&block)
+				.unwrap()
+				.unwrap()
+				.components(
+					&DocParsers::of(&world).with_metadata_type("DocMeta"),
+				)
+				.unwrap();
+			let registry = world.resource::<AppTypeRegistry>().read();
+			BodyComponents::get::<DocMeta>(&components, &registry)
+				.unwrap()
+				.xpect_eq(Some(meta.clone()));
+		}
 	}
 
 	// -- extraction from raw source --
