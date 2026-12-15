@@ -152,10 +152,11 @@ mod test {
 		PartialEq,
 		Component,
 		Reflect,
+		LexiconDef,
 		serde::Serialize,
 		serde::Deserialize,
 	)]
-	#[reflect(Component, Default, Frontmatter)]
+	#[reflect(Component, Default, LexiconDef, Frontmatter)]
 	struct Course {
 		unit: Option<SmolStr>,
 		weeks: u32,

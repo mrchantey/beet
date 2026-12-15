@@ -6,22 +6,57 @@
 //! declarations exactly as a root spread is the BSX surface, so both resolve
 //! through one reflect path rather than a hand-written key mapping. Its
 //! unsectioned keys declare the registry's [metadata type](DocParsers::metadata_type),
-//! and each table (`[Section]` in TOML, a key holding a map in YAML) the
-//! component it names.
+//! each table (`[Section]` in TOML, a key holding a map in YAML) the
+//! component it names, and an unsectioned key spelled as a type, a leading
+//! capital, the component it names from its literal (`DateRange = "2016/.."`).
 //!
 //! What is frontmatter's own is small: the fences, the unsectioned keys
-//! declaring the registry's metadata type, a section naming the
-//! component its keys declare, and default fields left out when writing. A
-//! component is written into a block when its type data says it is
-//! frontmatter, `#[reflect(Frontmatter)]` ([`ReflectFrontmatter`]), and a
-//! block is written in the format asked for. A block's format is its
-//! [`MediaType`], one of the formats [`Frontmatter::fence`] knows, so another
-//! format is a row there rather than a type of its own.
+//! declaring the registry's metadata type, a key naming the component it
+//! declares, and default fields left out when writing. A component is
+//! frontmatter when its type data says so, `#[reflect(Frontmatter)]`
+//! ([`ReflectFrontmatter`]), which is the whole of what it takes: a block
+//! reads and writes it, and a compile hoists the first a document declares
+//! onto its scene record, so a package record lists it with no scene
+//! fetched ([`SceneRef::meta`]). A block is written in the format asked for,
+//! one of the formats [`Frontmatter::fence`] knows, so another format is a
+//! row there rather than a type of its own.
+//!
+//! ## A downstream component
+//!
+//! Declared and registered as any reflected component is, its default
+//! optional:
+//!
+//! ```
+//! # use beet_core::prelude::*;
+//! # use beet_scene::prelude::*;
+//! /// The course a document belongs to, declared by a `[Course]` table.
+//! #[derive(Component, Reflect, LexiconDef, serde::Serialize, serde::Deserialize)]
+//! #[reflect(Component, LexiconDef, Frontmatter)]
+//! struct Course {
+//! 	unit: SmolStr,
+//! }
+//!
+//! let world = ScenePlugin::world();
+//! world.resource::<AppTypeRegistry>().write().register::<Course>();
+//! let body = Frontmatter::parse("[Course]\nunit = \"BSBOPS404\"", MediaType::Toml)
+//! 	.unwrap()
+//! 	.components(&DocParsers::of(&world))
+//! 	.unwrap();
+//! let registry = world.resource::<AppTypeRegistry>().read();
+//! BodyComponents::get::<Course>(&body, &registry)
+//! 	.unwrap()
+//! 	.unwrap()
+//! 	.unit
+//! 	.xpect_eq("BSBOPS404");
+//! ```
 
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::reflect::CreateTypeData;
+use bevy::reflect::FromReflect;
 use bevy::reflect::TypeRegistry;
+use bevy::reflect::Typed;
+use bevy::reflect::std_traits::ReflectDefault;
 
 /// Parsed frontmatter metadata from a YAML or TOML block, the root components
 /// of the document it leads ([`components`](Self::components)).
@@ -46,31 +81,45 @@ pub struct Frontmatter {
 	offset: usize,
 }
 
-/// Type data marking a component as frontmatter: derived by
-/// `#[reflect(Frontmatter)]` on a `Component + Default + Serialize` type, it
-/// reads the fields a written block declares, those the component's
-/// default does not hold, in field order.
+/// Type data marking a component as frontmatter, derived by
+/// `#[reflect(Frontmatter)]` on a `Component + LexiconDef + Serialize` type:
+/// the root metadata a document declares, which a block reads and writes and
+/// a compile hoists onto its scene record, so a package record lists it
+/// ([`SceneRef::meta`]).
+///
+/// It reads the fields a written block declares, those the component's
+/// default does not hold where it reflects one (`#[reflect(Default)]`), else
+/// every field it holds, in field order.
 ///
 /// The markdown renderer asked for frontmatter writes every such component a
 /// root carries, the registry's [metadata type](DocParsers::metadata_type)
 /// unsectioned and every other as its own `[Component]` table, and the parser
-/// reads each back through the section naming it. A downstream component
-/// declares itself the same way and registers its type; a site naming its own
+/// reads each back through the key naming it. A site naming its own
 /// unsectioned component sets it on the registry
-/// ([`DocParsers::set_metadata_type`]).
+/// ([`DocParsers::set_metadata_type`]); the module docs declare one.
 #[derive(Clone)]
 pub struct ReflectFrontmatter {
-	/// The fields of the component on an entity its default does not hold,
-	/// `None` when the entity lacks it.
-	fields: fn(EntityRef) -> Option<Result<Vec<(SmolStr, Value)>>>,
+	/// The fields of the component on an entity that the default given
+	/// does not hold, `None` when the entity lacks it.
+	fields: fn(
+		EntityRef,
+		Option<&dyn Reflect>,
+	) -> Option<Result<Vec<(SmolStr, Value)>>>,
 }
 
-impl<T: Component + Default + serde::Serialize> CreateTypeData<T>
+impl<T: Component + Reflect + LexiconDef + serde::Serialize> CreateTypeData<T>
 	for ReflectFrontmatter
 {
 	fn create_type_data(_input: ()) -> Self {
 		Self {
-			fields: |entity| entity.get::<T>().map(Frontmatter::fields_of),
+			fields: |entity, default| {
+				entity.get::<T>().map(|component| {
+					Frontmatter::fields_of(
+						component,
+						default.and_then(|default| default.downcast_ref::<T>()),
+					)
+				})
+			},
 		}
 	}
 }
@@ -236,33 +285,64 @@ impl Frontmatter {
 	}
 
 	/// This block as its document's root components: each section names its
-	/// own by short type path, and every unsectioned key declares the
-	/// registry's [metadata type](DocParsers::metadata_type).
+	/// own by short type path, an unsectioned key spelled as a type declares
+	/// that component from its literal, ie `DateRange = "2016-03/2018-11"`,
+	/// and every other unsectioned key declares a field of the registry's
+	/// [metadata type](DocParsers::metadata_type).
 	///
 	/// The one lowering a root spread takes, so a frontmatter key coerces to
 	/// its field type as a markup literal does, `created = "2025-07-11"` a
-	/// [`Date`]. A key with no value declares nothing.
+	/// [`PrecisionDate`]. A key with no value declares nothing.
 	pub fn components(&self, parsers: &DocParsers) -> Result<EntityBody> {
-		let declarations = self.sections.iter().filter_map(|section| {
-			let fields = section
-				.pairs
-				.iter()
-				.filter(|(_, value)| !matches!(value, Value::Null))
-				.map(|(key, value)| {
-					(SmolStr::new(key), DataLiteral::from(value.clone()))
-				})
-				.collect::<Vec<_>>();
-			(!fields.is_empty()).then(|| NamedLiteral {
-				name: section
-					.component
-					.clone()
-					.unwrap_or_else(|| parsers.metadata_type().as_str().into()),
-				fields: NamedFields::Struct(fields),
-			})
-		});
+		let mut declarations = Vec::new();
+		for section in &self.sections {
+			let mut fields = Vec::new();
+			for (key, value) in
+				section.pairs.iter().filter(|(_, value)| !value.is_null())
+			{
+				let literal = DataLiteral::from(value.clone());
+				match section.component.is_none() && Self::names_a_type(key) {
+					true => declarations.push(NamedLiteral {
+						name: key.into(),
+						fields: NamedFields::Tuple(vec![literal]),
+					}),
+					false => fields.push((SmolStr::new(key), literal)),
+				}
+			}
+			if !fields.is_empty() {
+				declarations.push(NamedLiteral {
+					name: section.component.clone().unwrap_or_else(|| {
+						parsers.metadata_type().as_str().into()
+					}),
+					fields: NamedFields::Struct(fields),
+				});
+			}
+		}
 		LiteralValues::new(&parsers.types().read(), parsers.def_ids())
 			.declarations(declarations)
 			.map_err(|error| SourceError::located(error, self.offset))
+	}
+
+	/// Whether an unsectioned `key` is spelled as a type, a leading capital,
+	/// so it names a component rather than a field, which is snake case.
+	fn names_a_type(key: &str) -> bool {
+		key.starts_with(|first: char| first.is_ascii_uppercase())
+	}
+
+	/// The component `T` this block declares, read against the types of
+	/// `parsers`, `None` where it declares none.
+	///
+	/// ## Errors
+	/// Errors where [`components`](Self::components) does, and when what it
+	/// declares does not read as a `T`.
+	pub fn get<T: FromReflect + Typed>(
+		&self,
+		parsers: &DocParsers,
+	) -> Result<Option<T>> {
+		BodyComponents::get::<T>(
+			&self.components(parsers)?,
+			&parsers.types().read(),
+		)
 	}
 
 	/// The block declaring every frontmatter component `entity` carries, in
@@ -317,7 +397,11 @@ impl Frontmatter {
 			else {
 				continue;
 			};
-			let Some(fields) = (frontmatter.fields)(world.entity(entity))
+			let default = registration
+				.data::<ReflectDefault>()
+				.map(ReflectDefault::default);
+			let Some(fields) =
+				(frontmatter.fields)(world.entity(entity), default.as_deref())
 			else {
 				continue;
 			};
@@ -332,17 +416,21 @@ impl Frontmatter {
 		block.xok()
 	}
 
-	/// The fields of `component` its default does not hold, in field order,
-	/// an absent value left out since a block has no spelling for it.
-	fn fields_of<T: Default + serde::Serialize>(
+	/// The fields of `component` that `default` does not hold, every field
+	/// where there is none, in field order, an absent value left out since a
+	/// block has no spelling for it.
+	fn fields_of<T: serde::Serialize>(
 		component: &T,
+		default: Option<&T>,
 	) -> Result<Vec<(SmolStr, Value)>> {
-		let default = Value::from_serde(T::default())?;
+		let default = default.map(Value::from_serde).transpose()?;
 		Value::from_serde(component)?
 			.as_map()?
 			.into_iter()
 			.filter(|(key, value)| {
-				!value.is_null() && default.get(key) != Some(*value)
+				!value.is_null()
+					&& default.as_ref().and_then(|default| default.get(key))
+						!= Some(*value)
 			})
 			.map(|(key, value)| (key.clone(), value.clone()))
 			.collect::<Vec<_>>()
@@ -502,6 +590,7 @@ mod test {
 		PartialEq,
 		Component,
 		Reflect,
+		LexiconDef,
 		serde::Serialize,
 		serde::Deserialize,
 	)]
@@ -520,6 +609,7 @@ mod test {
 		PartialEq,
 		Component,
 		Reflect,
+		LexiconDef,
 		serde::Serialize,
 		serde::Deserialize,
 	)]

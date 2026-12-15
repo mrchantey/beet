@@ -56,11 +56,14 @@ impl Plugin for ParsePlugin {
 		// its script on a click.
 		#[cfg(feature = "scene")]
 		app.install_types::<crate::prelude::BsxDefaultsPlugin>();
-		// a document's root metadata and its route's, which frontmatter
-		// declares and writes
+		// a document's root metadata, its route's, its span's and its
+		// folder's, which frontmatter declares and writes
 		app.register_type::<DocMeta>()
 			.register_type::<RouteMeta>()
+			.register_type::<DateRange>()
+			.register_type::<FolderMeta>()
 			.register_type::<InlineBlob>();
+		LiteralParser::register::<DateRange>(DateRange::literal_parser());
 		// the limits and vocabulary `beet check` holds every page's metadata to
 		app.register_type::<DocMetaRules>()
 			.register_type::<TextLimit>();

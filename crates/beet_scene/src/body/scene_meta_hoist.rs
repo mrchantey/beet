@@ -4,14 +4,18 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
 use bevy::ecs::reflect::ReflectComponent;
+use bevy_reflect::TypeRegistration;
 use bevy_reflect::TypeRegistry;
 use bevy_reflect::serde::TypedReflectSerializer;
 use core::any::TypeId;
 
 /// The scene meta of one document's body: its skeleton spawned in a
 /// throwaway world holding only the components with [`SceneMeta`] type data,
-/// every apply run in body order, and the meta entity read back as a record,
-/// with the [`Imports`] its references make.
+/// the first of each [frontmatter](ReflectFrontmatter) component outside a
+/// `<template>` hoisted onto the meta entity as declared, every apply run in
+/// body order, and the meta entity read back as a record, with the
+/// [`Imports`] its references make. A frontmatter component with an apply of
+/// its own hoists by that apply alone.
 ///
 /// A scene's meta is a function of its own body, so the same hoist serves the
 /// compiler and a runtime writing an edit, which holds no parser: an edited
@@ -102,9 +106,13 @@ impl<'a> SceneMetaHoist<'a> {
 		}
 
 		// only the components taking part in compilation, so no other hook
-		// runs, the eagerest runtime any type needs, and the folders its
-		// derivations write into, read off the values alone
+		// runs, the eagerest runtime any type needs, the folders its
+		// derivations write into, and the first of each frontmatter
+		// component outside a `<template>`, read off the values alone
+		let held = Self::held(body);
 		let mut applies = Vec::new();
+		let mut frontmatter =
+			Vec::<(TypeId, ReflectComponent, Box<dyn PartialReflect>)>::new();
 		let mut need = BootPolicy::Never;
 		let mut derived = DerivedFolders::default();
 		for (key, entity_body) in &body.entities {
@@ -134,6 +142,29 @@ impl<'a> SceneMetaHoist<'a> {
 				}
 				let Some(apply) = registration.data::<ReflectSceneMeta>()
 				else {
+					if registration.data::<ReflectFrontmatter>().is_some()
+						&& !held.contains(key)
+						&& !frontmatter.iter().any(|(type_id, ..)| {
+							*type_id == registration.type_id()
+						}) {
+						frontmatter.push((
+							registration.type_id(),
+							Self::frontmatter_component(registration).map_err(
+								|err| SceneMetaError::new(key.clone(), err),
+							)?,
+							keys.deserialize(registration, &registry, value)
+								.and_then(|reflected| {
+									reflect_ext::assert_constructible(
+										reflected.as_ref(),
+										registration,
+									)?;
+									reflected.xok()
+								})
+								.map_err(|err| {
+									SceneMetaError::new(key.clone(), err)
+								})?,
+						));
+					}
 					continue;
 				};
 				if let Some(component) = registration.data::<ReflectComponent>()
@@ -152,7 +183,13 @@ impl<'a> SceneMetaHoist<'a> {
 		}
 
 		let meta = world.spawn_empty().id();
-		let held = Self::held(body);
+		for (_, component, reflected) in frontmatter {
+			component.insert(
+				&mut world.entity_mut(meta),
+				reflected.as_ref(),
+				&registry,
+			);
+		}
 		let read = |key: &EntityKey,
 		            type_id: TypeId|
 		 -> Result<Option<Box<dyn Reflect>>> {
@@ -202,6 +239,25 @@ impl<'a> SceneMetaHoist<'a> {
 			world.entity_mut(meta).insert(derived);
 		}
 		Self::record_of(&world, &registry, meta, SceneRecord::COLLECTION)
+	}
+
+	/// The [`ReflectComponent`] a frontmatter component is hoisted by,
+	/// refusing one that reflects no [`LexiconDef`], which its scene record
+	/// could not key it by.
+	fn frontmatter_component(
+		registration: &TypeRegistration,
+	) -> Result<ReflectComponent> {
+		let path = registration.type_info().type_path_table().short_path();
+		match (
+			registration.data::<ReflectComponent>(),
+			registration.data::<ReflectLexiconDef>(),
+		) {
+			(Some(component), Some(_)) => component.clone().xok(),
+			_ => bevybail!(
+				"`{path}` is frontmatter, so it reflects `Component` and \
+				 `LexiconDef` too: `#[reflect(Component, LexiconDef, Frontmatter)]`"
+			),
+		}
 	}
 
 	/// Every reference `body` makes and the eagerest edge reaching each, read

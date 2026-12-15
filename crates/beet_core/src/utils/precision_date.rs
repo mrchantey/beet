@@ -165,6 +165,37 @@ impl PrecisionDate {
 		}
 	}
 
+	/// The instant this date's unit ends, which is where the next one begins:
+	/// `2016` ends at midnight on `2017-01-01`, an instant at itself.
+	///
+	/// # Errors
+	///
+	/// Errors when the next unit lies outside the range of its type, as
+	/// [`timestamp`](Self::timestamp) does.
+	pub fn end_timestamp(&self) -> Result<Timestamp> {
+		let next = match *self {
+			Self::Year(year) => {
+				year.0.checked_add(1).map(|next| Self::Year(Year(next)))
+			}
+			Self::YearMonth(month) => month
+				.0
+				.checked_add(1)
+				.map(|next| Self::YearMonth(YearMonth(next))),
+			Self::YearMonthDay(day) => day
+				.timestamp()
+				.millis()
+				.checked_add(Date::MILLIS_PER_DAY)
+				.map(|millis| {
+					Self::YearMonthDayTime(Timestamp::from_millis(millis))
+				}),
+			Self::YearMonthDayTime(timestamp) => {
+				return timestamp.xok();
+			}
+		};
+		next.ok_or_else(|| bevyhow!("{self} has no end in range"))?
+			.timestamp()
+	}
+
 	/// This date spelled for a reader at its own precision: `2016`,
 	/// `March 2016`, `14 March 2016` or `14 March 2016, 14:00` (UTC).
 	pub fn format_long(&self) -> String {
@@ -527,6 +558,23 @@ mod test {
 			.xpect_err();
 		PrecisionDate::Year(Year::new(i64::MAX / 12))
 			.widen(DatePrecision::YearMonthDay)
+			.xpect_err();
+	}
+
+	/// A unit ends where the next begins, so a year and its last day end
+	/// together, and an instant ends at itself.
+	#[crate::test]
+	fn ends_where_the_next_unit_begins() {
+		let end = |text: &str| date(text).end_timestamp().unwrap();
+		let new_year = date("2017-01-01").timestamp().unwrap();
+		end("2016").xpect_eq(new_year);
+		end("2016-12").xpect_eq(new_year);
+		end("2016-12-31").xpect_eq(new_year);
+		end("2016-02").xpect_eq(date("2016-03").timestamp().unwrap());
+		end("2016-03-14T14:00:00Z")
+			.xpect_eq(date("2016-03-14T14:00:00Z").timestamp().unwrap());
+		PrecisionDate::Year(Year::new(i64::MAX))
+			.end_timestamp()
 			.xpect_err();
 	}
 

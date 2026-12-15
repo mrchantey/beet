@@ -59,7 +59,6 @@ use beet_scene::prelude::ReflectFrontmatter;
 #[reflect(Component, Default, LexiconDef)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 // read field by field, as authored: no `ReflectDeserialize`
-#[cfg_attr(feature = "serde", reflect(SceneMeta))]
 #[cfg_attr(feature = "scene", reflect(Frontmatter))]
 pub struct DocMeta {
 	/// Document title; overrides the package title in the document `Head`.
@@ -332,18 +331,13 @@ mod test {
 	use super::*;
 	use crate::prelude::*;
 	use beet_scene::prelude::*;
-	use bevy::reflect::TypeRegistry;
 
 	/// Resolve a frontmatter block exactly as a scan does: lower it to root
 	/// components, then reflect-build this one out of them.
 	fn parse(content: &str, media_type: MediaType) -> DocMeta {
-		let mut registry = TypeRegistry::default();
-		registry.register::<DocMeta>();
 		Frontmatter::parse(content, media_type)
 			.unwrap()
-			.components(&ParsePlugin::parsers())
-			.unwrap()
-			.xmap(|body| BodyComponents::get::<DocMeta>(&body, &registry))
+			.get::<DocMeta>(&DocParsers::of(&ParsePlugin::world()))
 			.unwrap()
 			.unwrap_or_default()
 	}
@@ -499,20 +493,5 @@ mod test {
 	fn defaults_when_empty() {
 		let meta = parse("", MediaType::Yaml);
 		meta.xpect_eq(DocMeta::default());
-	}
-}
-
-/// A document's DocMeta is its scene's, hoisted at compile so whatever lists
-/// pages (a route table, a sidebar) reads it without fetching a body. The
-/// first a document declares, its root's in a page.
-#[cfg(feature = "serde")]
-impl SceneMeta for DocMeta {
-	fn apply(cx: &mut SceneMetaContext) -> Result {
-		if cx.world.entity(cx.meta).contains::<Self>() {
-			return Ok(());
-		}
-		let declared = cx.get::<Self>()?.clone();
-		cx.insert_meta(declared);
-		Ok(())
 	}
 }

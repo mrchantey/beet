@@ -5,6 +5,10 @@ mod doc_meta;
 pub use doc_meta::*;
 mod route_meta;
 pub use route_meta::*;
+mod date_range;
+pub use date_range::*;
+mod folder_meta;
+pub use folder_meta::*;
 mod into_bundle;
 pub use into_bundle::*;
 mod portal;
@@ -17,3 +21,7 @@ mod range_input;
 pub use range_input::*;
 mod table_grid;
 pub use table_grid::*;
+#[cfg(all(test, feature = "scene"))]
+mod test_package;
+#[cfg(all(test, feature = "scene"))]
+pub(crate) use test_package::*;

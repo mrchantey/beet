@@ -4,9 +4,10 @@ use super::scene_reflect::EntityKeys;
 use beet_core::prelude::*;
 use bevy::ecs::reflect::ReflectComponent;
 use bevy::ecs::reflect::ReflectResource;
-use bevy_reflect::Reflect;
+use bevy_reflect::FromReflect;
 use bevy_reflect::TypeRegistry;
 use bevy_reflect::Typed;
+use bevy_reflect::std_traits::ReflectDefault;
 use core::any::TypeId;
 
 /// The components an [`EntityBody`] holds, read against a type registry
@@ -15,16 +16,24 @@ use core::any::TypeId;
 pub struct BodyComponents;
 
 impl BodyComponents {
-	/// The component `T` that `body` holds, patched over its default, read as
-	/// its type's serde form or as markup authors it.
+	/// The component `T` that `body` holds, patched over its default where it
+	/// reflects one, else built whole, read as its type's serde form or as
+	/// markup authors it.
 	///
 	/// `Ok(None)` only when no key names `T`. One that does and will not read
 	/// is an error, never a silent default.
-	pub fn get<T: Default + Reflect + Typed>(
+	pub fn get<T: FromReflect + Typed>(
 		body: &EntityBody,
 		registry: &TypeRegistry,
 	) -> Result<Option<T>> {
-		let Some(value) = body.key_of::<T>().and_then(|key| body.get(key).ok())
+		// the def the registry names it by, which honors an override, else
+		// the def its path computes to or its short path
+		let Some(value) =
+			ReflectLexiconDef::def_of(registry, TypeId::of::<T>())
+				.and_then(|def| body.get(def.as_str()).ok())
+				.or_else(|| {
+					body.key_of::<T>().and_then(|key| body.get(key).ok())
+				})
 		else {
 			return Ok(None);
 		};
@@ -36,9 +45,27 @@ impl BodyComponents {
 				)
 			})?;
 		let patch = EntityKeys::new([]).read(registration, registry, value)?;
-		let mut component = T::default();
+		let Some(default) = registration.data::<ReflectDefault>() else {
+			reflect_ext::assert_constructible(patch.as_ref(), registration)?;
+			return T::from_reflect(patch.as_ref())
+				.ok_or_else(|| {
+					bevyhow!(
+						"`{}` does not build from what the document declares",
+						T::short_type_path()
+					)
+				})?
+				.xsome()
+				.xok();
+		};
+		let mut component = default.default();
 		component.try_apply(patch.as_ref())?;
-		Some(component).xok()
+		component
+			.take::<T>()
+			.map_err(|_| {
+				bevyhow!("`{}` defaults as another type", T::short_type_path())
+			})?
+			.xsome()
+			.xok()
 	}
 
 	/// Insert every component `body` holds onto `entity`, patched over each

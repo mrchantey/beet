@@ -28,7 +28,6 @@ use beet_scene::prelude::ReflectFrontmatter;
 #[reflect(Component, Default, LexiconDef)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 // read field by field, as authored: no `ReflectDeserialize`
-#[cfg_attr(feature = "serde", reflect(SceneMeta))]
 #[cfg_attr(feature = "scene", reflect(Frontmatter))]
 pub struct RouteMeta {
 	/// The single url segment this page serves at, replacing the one its
@@ -155,18 +154,13 @@ impl RouteMeta {
 mod test {
 	use super::*;
 	use beet_scene::prelude::*;
-	use bevy::reflect::TypeRegistry;
 
 	/// Resolve a frontmatter block exactly as a scan does, its `[RouteMeta]`
 	/// table naming this component.
 	fn parse(content: &str) -> RouteMeta {
-		let mut registry = TypeRegistry::default();
-		registry.register::<RouteMeta>();
 		Frontmatter::parse(content, MediaType::Toml)
 			.unwrap()
-			.components(&ParsePlugin::parsers())
-			.unwrap()
-			.xmap(|body| BodyComponents::get::<RouteMeta>(&body, &registry))
+			.get::<RouteMeta>(&DocParsers::of(&ParsePlugin::world()))
 			.unwrap()
 			.unwrap_or_default()
 	}
@@ -238,41 +232,13 @@ mod test {
 	/// variant and a date read field by field as at runtime.
 	#[beet_core::test]
 	async fn hoists_onto_the_scene_record() {
-		use beet_net::prelude::*;
-		let source = BlobStore::temp();
-		source.insert(
-			&fwd_path!("site/main.bsx"),
+		let scene = TestPackage::compile(&[(
+			"site/main.bsx",
 			r#"<article {RouteMeta{visibility: RouteVisibility::Unlisted}} {DocMeta{title:"Counter", created:"2026-08-28"}}><p>hi</p></article>"#,
-		)
+		)])
 		.await
-		.unwrap();
-		let world = ScenePlugin.into_world();
-		{
-			let mut registry = world.resource::<AppTypeRegistry>().write();
-			registry.register::<RouteMeta>();
-			registry.register::<DocMeta>();
-		}
-		let pds = PackageLoader::local_pds(&source);
-		let report = PackageCompiler::new(DocParsers::of(&world), pds.clone())
-			.compile(&source, &fwd_path!("site/main.bsx"))
-			.await
-			.unwrap();
-		let space = pds.package_space("site").unwrap();
-		let package = space
-			.get::<PackageRecord>(report.package_record.uri.rkey())
-			.await
-			.unwrap()
-			.unwrap()
-			.value;
-		let scene_ref = package.body().get::<Scenes>().unwrap().0
-			[&fwd_path!("main.bsx")]
-			.clone();
-		let scene = space
-			.get::<SceneRecord>(scene_ref.record.uri.rkey())
-			.await
-			.unwrap()
-			.unwrap()
-			.value;
+		.scene("main.bsx")
+		.await;
 		scene
 			.body()
 			.get::<RouteMeta>()
@@ -285,20 +251,5 @@ mod test {
 			.unwrap()
 			.title
 			.xpect_eq(Some("Counter".to_string()));
-	}
-}
-
-/// A document's RouteMeta is its scene's, hoisted at compile so whatever lists
-/// pages (a route table, a sidebar) reads it without fetching a body. The
-/// first a document declares, its root's in a page.
-#[cfg(feature = "serde")]
-impl SceneMeta for RouteMeta {
-	fn apply(cx: &mut SceneMetaContext) -> Result {
-		if cx.world.entity(cx.meta).contains::<Self>() {
-			return Ok(());
-		}
-		let declared = cx.get::<Self>()?.clone();
-		cx.insert_meta(declared);
-		Ok(())
 	}
 }
