@@ -130,6 +130,14 @@ pub use authorizations::*;
 mod records;
 #[cfg(feature = "json")]
 pub use records::*;
+#[cfg(feature = "json")]
+mod record_writer;
+#[cfg(feature = "json")]
+pub use record_writer::*;
+#[cfg(feature = "json")]
+mod records_client;
+#[cfg(feature = "json")]
+pub use records_client::*;
 mod records_channel;
 pub use records_channel::*;
 #[cfg(feature = "json")]
@@ -303,6 +311,7 @@ impl Plugin for StorePlugin {
 			.register_type::<PackageTableStore>()
 			.register_type::<UserTableStore>()
 			.register_type::<SyncTableStore>()
+			.register_type::<RecordsRoute>()
 			.register_type::<SessionTableStore>()
 			.register_type::<HomeTableStore>()
 			.register_type::<PublicTableStore>()
@@ -313,6 +322,19 @@ impl Plugin for StorePlugin {
 			.add_observer(on_parent_json_tables)
 			.add_observer(on_remove_json_table_blobs)
 			.add_observer(on_remove_json_tables);
+
+		// a visitor's package layer, one store over its origin's records
+		// route; a visitor served from no origin has none, its package layer
+		// refused by name
+		#[cfg(feature = "json")]
+		if !PackageTableStore::reachable() {
+			match OriginRecords::origin() {
+				Ok(origin) => {
+					app.insert_resource(origin);
+				}
+				Err(err) => debug!("no origin records: {err}"),
+			}
+		}
 
 		// the http-served store, so a scene declares a remote package store it reads.
 		#[cfg(all(feature = "std", feature = "json"))]

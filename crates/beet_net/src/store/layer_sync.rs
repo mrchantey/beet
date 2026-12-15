@@ -14,7 +14,10 @@ use core::ops::Bound;
 /// - one both changed merges: a patch record field by field
 ///   ([`PatchRecord::merge`]), the later write only where both changed one
 ///   field, and every other record is replaced whole by this device's, since
-///   atproto replaces a record whole and nothing finer is kept of it;
+///   atproto replaces a record whole and nothing finer is kept of it, but
+///   for each counter ([`with_counters`](Self::with_counters)), which sums
+///   both sides' moves since the base, so two devices' offline increments
+///   both count;
 /// - one side removed and the other changed keeps the change, since a
 ///   removal leaves no time to say which came later.
 ///
@@ -43,6 +46,8 @@ pub struct LayerSync {
 	local: TableStore,
 	/// The copy it syncs with.
 	upstream: TableStore,
+	/// Each table's counter fields, by path.
+	counters: BTreeMap<SmolStr, Vec<SmolStr>>,
 }
 
 /// What one [`LayerSync::sync`] did, each record by its table and key.
@@ -72,7 +77,25 @@ impl LayerSync {
 
 	/// The sync of `local`, this device's copy, with `upstream`.
 	pub fn new(local: TableStore, upstream: TableStore) -> Self {
-		Self { local, upstream }
+		Self {
+			local,
+			upstream,
+			counters: default(),
+		}
+	}
+
+	/// This sync summing the counter `fields` of each record of `table`
+	/// both sides changed, rather than keeping this device's.
+	pub fn with_counters(
+		mut self,
+		table: impl Into<SmolStr>,
+		fields: impl IntoIterator<Item = SmolStr>,
+	) -> Self {
+		self.counters
+			.entry(table.into())
+			.or_default()
+			.extend(fields);
+		self
 	}
 
 	/// Sync every record of `tables` both ways.
@@ -112,7 +135,7 @@ impl LayerSync {
 					}
 					false => {
 						let merged =
-							Self::merge(table, &key, base, local, upstream)?;
+							self.merge(table, &key, base, local, upstream)?;
 						self.write_local(table, &key, merged.as_ref()).await?;
 						self.write_upstream(
 							table,
@@ -172,9 +195,11 @@ impl LayerSync {
 	fn cids(row: Option<&StoredRow>) -> Option<&Cid> { row.map(StoredRow::cid) }
 
 	/// `local` and `upstream`, both changed since `base`, merged: a patch
-	/// record field by field, any other record this device's whole, a
-	/// change kept over a removal.
+	/// record field by field, any other record this device's whole but for
+	/// its counters, each summing both sides' moves, a change kept over a
+	/// removal.
 	fn merge(
+		&self,
 		table: &str,
 		key: &TableKey,
 		base: Option<&StoredRow>,
@@ -185,7 +210,14 @@ impl LayerSync {
 			return local.or(upstream).cloned().xok();
 		};
 		if table != PatchRecord::COLLECTION.as_str() {
-			return Some(local.clone()).xok();
+			return Self::sum_counters(
+				table,
+				self.counters.get(table).map_or(&[][..], Vec::as_slice),
+				base,
+				local,
+				upstream,
+			)
+			.map(Some);
 		}
 		let rkey = Rkey::parse(key.as_str())?;
 		let patch = |row: &StoredRow| {
@@ -205,6 +237,58 @@ impl LayerSync {
 			.xmap(|row| StoredRow::new(key.clone(), row))?
 			.xsome()
 			.xok()
+	}
+
+	/// `local` with each counter of `fields` moved by both sides since
+	/// `base`, `local + upstream - base`, a counter absent from a row
+	/// reading zero.
+	fn sum_counters(
+		table: &str,
+		fields: &[SmolStr],
+		base: Option<&StoredRow>,
+		local: &StoredRow,
+		upstream: &StoredRow,
+	) -> Result<StoredRow> {
+		if fields.is_empty() {
+			return local.clone().xok();
+		}
+		let decode = |row: &StoredRow| -> Result<Value> {
+			AtprotoValue::from_wire(row.row().clone().into_json_form())?
+				.decode()
+				.xok()
+		};
+		let count = |value: &Value, path: &FieldPath| -> Result<i64> {
+			match value.get_path(path.as_slice()) {
+				None | Some(Value::Null) => 0.xok(),
+				Some(count) => count.as_i64(),
+			}
+		};
+		let base = base.map(decode).transpose()?.unwrap_or(Value::Null);
+		let upstream = decode(upstream)?;
+		let mut merged = decode(local)?;
+		for field in fields {
+			let path = FieldPath::parse(field);
+			let (moved_here, moved_there, synced) = (
+				count(&merged, &path)?,
+				count(&upstream, &path)?,
+				count(&base, &path)?,
+			);
+			let sum = moved_here
+				.checked_add(moved_there)
+				.and_then(|sum| sum.checked_sub(synced))
+				.ok_or_else(|| {
+					bevyhow!("the counter `{field}` of `{table}` overflows")
+				})?;
+			merged.set_path(path.as_slice(), sum)?;
+		}
+		if let Value::Map(map) = &mut merged {
+			map.remove("$type");
+		}
+		AtprotoValue::try_from(merged)?
+			.into_record(&Nsid::parse(table)?)?
+			.into_wire()
+			.xmap(Row::from_value)?
+			.xmap(|row| StoredRow::new(local.key().clone(), row))
 	}
 
 	/// Write `row` here at `key`, removing what is there where it is `None`.
@@ -443,5 +527,85 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_empty();
+	}
+
+	/// The beetmania likes table, a counter `count` beside a `note`.
+	const LIKES: &str = "org.beet.beetmania.likes";
+
+	/// Write `value` as the likes record on `device`.
+	async fn like(device: &TableStore, value: Value) {
+		let row = AtprotoValue::try_from(value)
+			.unwrap()
+			.into_record(&Nsid::parse(LIKES).unwrap())
+			.unwrap()
+			.into_wire()
+			.xmap(Row::from_value)
+			.unwrap();
+		device
+			.put(
+				LIKES,
+				StoredRow::new(Rkey::SELF, row).unwrap(),
+				Precondition::Any,
+			)
+			.await
+			.unwrap();
+	}
+
+	/// The likes record on `device`, its `$type` dropped.
+	async fn likes(device: &TableStore) -> Value {
+		let row = device.get(LIKES, Rkey::SELF).await.unwrap().unwrap();
+		let mut value =
+			AtprotoValue::from_wire(row.into_row().into_json_form())
+				.unwrap()
+				.decode();
+		if let Value::Map(map) = &mut value {
+			map.remove("$type");
+		}
+		value
+	}
+
+	/// Two devices' offline increments both count after they sync, while
+	/// every other field takes the device syncing last.
+	#[beet_core::test]
+	async fn offline_increments_sum() {
+		let upstream = store();
+		let (laptop, phone) = (store(), store());
+		let sync = |device: &TableStore| {
+			LayerSync::new(device.clone(), upstream.clone())
+				.with_counters(LIKES, ["count".into()])
+		};
+		let tables = vec![SmolStr::from(LIKES)];
+		like(&laptop, value!({ "count": 0, "note": "" })).await;
+		sync(&laptop).sync(&tables).await.unwrap();
+		sync(&phone).sync(&tables).await.unwrap();
+		// offline, the laptop likes twice and the phone three times
+		like(&laptop, value!({ "count": 2, "note": "laptop" })).await;
+		like(&phone, value!({ "count": 3, "note": "phone" })).await;
+		sync(&laptop)
+			.sync(&tables)
+			.await
+			.unwrap()
+			.pushed
+			.len()
+			.xpect_eq(1);
+		sync(&phone)
+			.sync(&tables)
+			.await
+			.unwrap()
+			.merged
+			.len()
+			.xpect_eq(1);
+		sync(&laptop)
+			.sync(&tables)
+			.await
+			.unwrap()
+			.pulled
+			.len()
+			.xpect_eq(1);
+		for device in [&laptop, &phone, &upstream] {
+			likes(device)
+				.await
+				.xpect_eq(value!({ "count": 5, "note": "phone" }));
+		}
 	}
 }

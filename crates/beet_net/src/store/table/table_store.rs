@@ -60,7 +60,7 @@ impl TableStore {
 
 	/// The table store nearest `entity`, its own or an ancestor's, else the
 	/// error naming `asker`, ie `` `<ServeTables/>` ``. A partition action's
-	/// entity ([`PartitionActions`]) is refused, since the store nearest it
+	/// entity ([`PartitionAction`]) is refused, since the store nearest it
 	/// is the one whose host is running it.
 	pub async fn nearest(
 		entity: &AsyncEntity,
@@ -69,13 +69,13 @@ impl TableStore {
 		let (store, in_action) = entity
 			.with_state::<(
 				AncestorQuery<&TableStore>,
-				AncestorQuery<(), With<PartitionActions>>,
+				AncestorQuery<(), With<PartitionAction>>,
 			), _>(|entity, (stores, actions)| {
 				(stores.get(entity).ok().cloned(), actions.contains(entity))
 			})
 			.await?;
 		match (store, in_action) {
-			(_, true) => Err(PartitionActions::refusal(asker)),
+			(_, true) => Err(PartitionAction::refusal(asker)),
 			(Some(store), false) => Ok(store),
 			(None, false) => Err(Self::missing(asker)),
 		}

@@ -6,8 +6,8 @@ use beet_core::prelude::*;
 /// declaration's own), owning that partition's SQLite storage and answering
 /// the [`TableWire`] protocol over it. The Worker routes and does stateless
 /// work; anything that reads then writes a partition runs in its object, as a
-/// partition action: a route of the `<PartitionRouter>` beneath this
-/// declaration, sent through the store (`_action` on the wire) and answered
+/// partition action: a route marked [`PartitionAction`] in this
+/// declaration's package, sent through the store (`_action` on the wire) and answered
 /// one request at a time with the partition's rows, through a world of the
 /// same entry the object builds on its first action. Natively the
 /// [`PartitionHost`] answers both the same way. The net crate's README,
@@ -24,7 +24,7 @@ use beet_core::prelude::*;
 ///   requests to one partition answered one at a time as an object answers
 ///   its own: the objects' stand-in, as a local store is a Dynamo table's.
 ///   Its [`PartitionHandlerCell`] lands beside the table store, for the
-///   `<PartitionRouter>` beneath the declaration to fill;
+///   router crate to fill with a handler running the package's actions;
 /// - natively, with remote service access, the same client over http to
 ///   the [`mount`](Self::mounts) of the launch's stage, the `<ServeTables/>`
 ///   its Worker serves it under, each request signed with the package's
@@ -32,7 +32,7 @@ use beet_core::prelude::*;
 ///   every request naming the field;
 /// - in a [`DurableObjectWorld`], the world a Worker's objects run their
 ///   actions in, a client refusing every request naming [`PartitionScope`],
-///   beside the [`PartitionHandlerCell`] the `<PartitionRouter>` fills.
+///   beside the [`PartitionHandlerCell`] running the package's actions.
 ///
 /// Its fallback differs from that of a bucket or a Dynamo table, which any
 /// process can reach and so is a block, the launch's [`ServiceAccess`] picking
@@ -293,7 +293,7 @@ impl DurableObjectStore {
 
 	/// Land the [`TableStore`] over the [resolved](Self::resolve) client on
 	/// `entity`, beside its host's [`PartitionHandlerCell`] for the
-	/// `<PartitionRouter>` beneath it to fill. The signed client of a mount
+	/// package's actions to fill. The signed client of a mount
 	/// lands once the package's runtime key resolves, whose keyring lands
 	/// through the command queue too, so the declarations' order never
 	/// matters; a consumer resolving the package's tables waits it out.
@@ -334,8 +334,8 @@ impl DurableObjectStore {
 /// Marks the world a Worker's Durable Objects run their partition actions
 /// in, a `FetchWorld` of the Worker's own entry apart from the Worker's
 /// world: each [`DurableObjectStore`] lands in it as the host of its
-/// objects' actions, its [`PartitionHandlerCell`] filled by the
-/// `<PartitionRouter>` beneath it, and its [`TableStore`] refusing naming
+/// objects' actions, its [`PartitionHandlerCell`] running the package's
+/// [`PartitionAction`] routes, and its [`TableStore`] refusing naming
 /// [`PartitionScope`], so an action never reaches its own object, or
 /// another, through a stub.
 #[derive(Debug, Default, Clone, Copy, Resource)]
@@ -348,9 +348,9 @@ impl Plugin for DurableObjectWorld {
 impl DurableObjectWorld {
 	/// Run the partition action `request` addresses, its
 	/// [`PartitionScope`] and [`DurableObjectAddress`] among its extensions,
-	/// through the `<PartitionRouter>` beneath the declaration of its
-	/// object's binding, driving `world` until it answers. A binding with no
-	/// router answers `501` naming it, as a host with no handler does.
+	/// through the handler of the declaration of its object's binding,
+	/// driving `world` until it answers. A binding with no handler answers
+	/// `501` naming it, as a host with no handler does.
 	///
 	/// ## Errors
 	/// Errors when the request carries no address, or as the action does.

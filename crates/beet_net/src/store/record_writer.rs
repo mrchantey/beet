@@ -1,0 +1,941 @@
+//! [`RecordWriter`]: a package collection's records as their single writer
+//! changes them, one verb at a time.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// The records of one of a package's own collections as the package's
+/// server holds them: the single writer of each.
+/// A caller sends the verbs it makes ([`RecordOp`]), never the record they
+/// make, and each is checked against the collection's [`Grants`] for the
+/// caller, applied to the record the store holds, and answered with the
+/// record it made, all inside one conditional apply retried on a conflict,
+/// so concurrent increments all count.
+///
+/// A record's creator is stamped at create beside its value, never by the
+/// caller ([`StoredRecord::author`]). A change named by a token
+/// ([`Idempotency-Key`](Self::TOKEN_HEADER)) leaves a receipt holding the
+/// record it made, so the same change sent again answers that record and
+/// changes nothing, for a day and the day after.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// # async_ext::block_on(async {
+/// let decl = RecordWriter::counter_decl();
+/// let writer = RecordWriter::new(
+/// 	TableStore::new(InMemoryTableStore::new()),
+/// 	decl,
+/// 	Caller::Anonymous,
+/// );
+/// let token = Uuid::new_v4();
+/// let count = |record: Option<StoredRecord>| {
+/// 	record.unwrap().value.get("count").cloned().unwrap()
+/// };
+/// writer
+/// 	.apply(&Rkey::SELF, vec![RecordOp::increment("count")], Some(token))
+/// 	.await
+/// 	.map(count)?
+/// 	.xpect_eq(Value::Int(1));
+/// // the same change again changes nothing
+/// writer
+/// 	.apply(&Rkey::SELF, vec![RecordOp::increment("count")], Some(token))
+/// 	.await
+/// 	.map(count)?
+/// 	.xpect_eq(Value::Int(1));
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
+/// ```
+#[derive(Debug, Clone)]
+pub struct RecordWriter {
+	/// The package's tables.
+	store: TableStore,
+	/// The collection.
+	decl: CollectionDecl,
+	/// Who asks.
+	caller: Caller,
+	/// Whether the caller is a member of the package's space.
+	member: bool,
+	/// The records a layer holding none of the collection reads through,
+	/// a record's first change made from its seed's.
+	seed: Vec<(Rkey, Value)>,
+	/// How a change retries a conflicting write.
+	retry: ConflictRetry,
+}
+
+/// One change of a package's record as a client sends it to the package's
+/// records route: its verbs, and where a page sends it, that page and the
+/// island of it to answer with, rendered with the record the change made.
+/// The change's token rides its [`RecordWriter::TOKEN_HEADER`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordChange {
+	/// The verbs, made as one change.
+	pub ops: Vec<RecordOp>,
+	/// The path of the page sending it, ie `/blog`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub page: Option<SmolStr>,
+	/// The island of [`page`](Self::page) to answer with, absent to answer
+	/// the record.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub island: Option<SmolStr>,
+}
+
+impl RecordChange {
+	/// The change `ops` make, answering the record.
+	pub fn new(ops: Vec<RecordOp>) -> Self {
+		Self {
+			ops,
+			page: None,
+			island: None,
+		}
+	}
+}
+
+/// A record as its single writer holds it: its key, its value and who
+/// created it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredRecord {
+	/// The record key.
+	pub key: Rkey,
+	/// The record, its `$type` dropped.
+	pub value: Value,
+	/// The account that created it, `None` where the package did or none
+	/// signed in.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub author: Option<Did>,
+}
+
+impl StoredRecord {
+	/// The row field holding a record's creator, beside its value and
+	/// written by its single writer alone: `$`-prefixed, so no field of a
+	/// record names it.
+	pub const AUTHOR: &'static str = "$author";
+
+	/// The record `row` of `collection` holds at `key`, its wire form.
+	///
+	/// ## Errors
+	/// Errors where the row is no record, or its creator no did.
+	pub fn from_row(key: Rkey, mut row: Value) -> Result<Self> {
+		let author = match &mut row {
+			Value::Map(map) => map.remove(Self::AUTHOR),
+			_ => None,
+		}
+		.map(|author| author.as_str().map(SmolStr::from))
+		.transpose()?
+		.map(|author| Did::parse(&author))
+		.transpose()?;
+		let mut value = AtprotoValue::from_wire(row)?.decode();
+		if let Value::Map(map) = &mut value {
+			map.remove("$type");
+		}
+		Self { key, value, author }.xok()
+	}
+
+	/// This record as the row of `collection` holding it.
+	///
+	/// ## Errors
+	/// Errors where the value is no record.
+	pub fn into_row(self, collection: &Nsid) -> Result<StoredRow> {
+		let mut row = AtprotoValue::try_from(self.value)?
+			.into_record(collection)?
+			.into_wire();
+		if let (Value::Map(map), Some(author)) = (&mut row, self.author) {
+			map.insert(Self::AUTHOR, author.as_str());
+		}
+		StoredRow::new(self.key, Row::from_value(row)?)
+	}
+}
+
+impl RecordWriter {
+	/// The header naming a change's token, the IETF `Idempotency-Key`.
+	pub const TOKEN_HEADER: &'static str = "idempotency-key";
+	/// The most receipts older than yesterday one change expires.
+	pub const EXPIRE_PER_CHANGE: usize = 16;
+
+	/// The records of `decl`, kept in `store` and changed by `caller`.
+	pub fn new(
+		store: TableStore,
+		decl: CollectionDecl,
+		caller: Caller,
+	) -> Self {
+		Self {
+			store,
+			decl,
+			caller,
+			member: false,
+			seed: default(),
+			retry: default(),
+		}
+	}
+
+	/// These verbs making a record's first change from the seed's record at
+	/// its key, where the store holds none: the seed the caller copies
+	/// with the change ([`apply_with`](Self::apply_with)).
+	pub fn with_seed(mut self, seed: Vec<(Rkey, Value)>) -> Self {
+		self.seed = seed;
+		self
+	}
+
+	/// These verbs with the caller a member of the package's space, or not.
+	pub fn with_member(mut self, member: bool) -> Self {
+		self.member = member;
+		self
+	}
+
+	/// A visit count's declaration, for examples: `self` keyed, read by
+	/// anyone, its `count` incremented by anyone.
+	pub fn counter_decl() -> CollectionDecl {
+		let mut grants = Grants {
+			read: vec![Grantee::Anyone],
+			create: vec![Grantee::Nobody],
+			delete: vec![Grantee::Nobody],
+			fields: default(),
+		};
+		grants.fields.insert("count".into(), FieldGrants {
+			set: None,
+			increment: Some(vec![Grantee::Anyone]),
+			decrement: Some(vec![Grantee::Nobody]),
+		});
+		CollectionDecl {
+			name: nsid!("org.beet.example.visits"),
+			owner: Owner::Package,
+			from: None,
+			permissions: default(),
+			key: RecordKeyKind::Literal(Rkey::SELF),
+			grants,
+			fields: Some(ValueSchema::Struct(StructSchema {
+				fields: vec![
+					NamedFieldSchema::new("count", ValueSchema::I64(default()))
+						.with_on_missing(OnMissing::Zero),
+				],
+				..default()
+			})),
+			fields_document: None,
+			seed: None,
+		}
+	}
+
+	/// The collection.
+	pub fn collection(&self) -> &Nsid { &self.decl.name }
+
+	/// The collection's declaration.
+	pub fn decl(&self) -> &CollectionDecl { &self.decl }
+
+	/// The grant context of a record created by `author`.
+	fn context<'a>(&'a self, author: Option<&'a Did>) -> GrantContext<'a> {
+		GrantContext {
+			caller: &self.caller,
+			author,
+			member: self.member,
+		}
+	}
+
+	/// The record at `key`, `None` where none is held, refused where the
+	/// caller reads none of the collection.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`], or where the store fails.
+	pub async fn read(&self, key: &Rkey) -> Result<Option<StoredRecord>> {
+		self.decl.grants.check_read(
+			self.collection(),
+			Some(key),
+			&self.context(None),
+		)?;
+		self.held(key).await?.0.xok()
+	}
+
+	/// Every record of the collection, in key order, refused where the
+	/// caller reads none of it.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`], or where the store fails.
+	pub async fn list(&self) -> Result<Vec<StoredRecord>> {
+		self.decl.grants.check_read(
+			self.collection(),
+			None,
+			&self.context(None),
+		)?;
+		let records = self
+			.store
+			.scan_all(self.collection().as_str(), Scan::default())
+			.await?
+			.into_iter()
+			.map(|row| {
+				let (key, _, row) = row.into_parts();
+				StoredRecord::from_row(
+					Rkey::parse(key.as_str())?,
+					row.into_json_form(),
+				)
+			})
+			.collect::<Result<Vec<_>>>()?;
+		// the seed is read through while the store holds none
+		match records.is_empty() {
+			true => self
+				.seed
+				.iter()
+				.map(|(key, value)| StoredRecord {
+					key: key.clone(),
+					value: value.clone(),
+					author: None,
+				})
+				.collect(),
+			false => records,
+		}
+		.xok()
+	}
+
+	/// The record at `key`, the seed's where the store holds none, and the
+	/// precondition a write over it lands on.
+	async fn held(
+		&self,
+		key: &Rkey,
+	) -> Result<(Option<StoredRecord>, Precondition)> {
+		let Some(row) = self.store.get(self.collection().as_str(), key).await?
+		else {
+			let seeded =
+				self.seed.iter().find(|(seeded, _)| seeded == key).map(
+					|(key, value)| StoredRecord {
+						key: key.clone(),
+						value: value.clone(),
+						author: None,
+					},
+				);
+			return Ok((seeded, Precondition::Absent));
+		};
+		let (_, cid, row) = row.into_parts();
+		(
+			StoredRecord::from_row(key.clone(), row.into_json_form())?.xsome(),
+			Precondition::Matches(cid),
+		)
+			.xok()
+	}
+
+	/// The record at `key` as its next change starts from, the seed's where
+	/// the store holds none, read whatever the read grants.
+	pub(crate) async fn held_record(
+		&self,
+		key: &Rkey,
+	) -> Result<Option<StoredRecord>> {
+		self.held(key).await?.0.xok()
+	}
+
+	/// The value of [`held_record`](Self::held_record).
+	pub(crate) async fn held_value(&self, key: &Rkey) -> Result<Option<Value>> {
+		self.held_record(key)
+			.await?
+			.map(|record| record.value)
+			.xok()
+	}
+
+	/// Make `ops` on the record at `key` as one change, answering the record
+	/// made, `None` once deleted: each checked against the grants, a token
+	/// already seen answering what its change made and changing nothing.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`] of an op the caller holds no grant
+	/// for, refusing every op; where a create finds the record or a change
+	/// leaves one its fields refuse; and where the store fails or conflicts
+	/// on every attempt.
+	pub async fn apply(
+		&self,
+		key: &Rkey,
+		ops: Vec<RecordOp>,
+		token: Option<Uuid>,
+	) -> Result<Option<StoredRecord>> {
+		self.apply_with(key, ops, token, Vec::new()).await
+	}
+
+	/// [`apply`](Self::apply), landing `also` in the same apply, ie the seed
+	/// a collection's first write copies.
+	pub(crate) async fn apply_with(
+		&self,
+		key: &Rkey,
+		ops: Vec<RecordOp>,
+		token: Option<Uuid>,
+		also: Vec<TableWrite>,
+	) -> Result<Option<StoredRecord>> {
+		self.decl.check_key(key)?;
+		let today = Date::today();
+		let receipts = self.store.table::<VerbReceipt>();
+		let answer = self
+			.retry
+			.run(|| async {
+				if let Some(token) = token {
+					for day in [today, today.add_days(-1)] {
+						if let Some(receipt) = receipts
+							.get(VerbReceipt::key_of(day, token))
+							.await?
+						{
+							return receipt.record.xok();
+						}
+					}
+				}
+				let (held, precondition) = self.held(key).await?;
+				let made = self.make(key, &ops, held.as_ref())?;
+				if let Some(made) = &made {
+					self.validate(made).await?;
+				}
+				let mut writes = also.clone();
+				writes.push(match made.clone() {
+					Some(made) => TableWrite::Put {
+						table: self.collection().as_str().into(),
+						row: made.into_row(self.collection())?,
+						precondition,
+					},
+					None => TableWrite::Remove {
+						table: self.collection().as_str().into(),
+						key: key.as_str().into(),
+						precondition,
+					},
+				});
+				if let Some(token) = token {
+					writes.push(receipts.put_write(
+						VerbReceipt {
+							day: today,
+							token,
+							record: made.clone(),
+						},
+						Precondition::Absent,
+					)?);
+				}
+				self.store.apply(writes).await?;
+				made.xok()
+			})
+			.await?;
+		// the change landed whatever the cleanup does, and a later one
+		// expires what this could not
+		if token.is_some()
+			&& let Err(err) = self.expire_receipts(today).await
+		{
+			warn!("verb receipts were not expired: {err}");
+		}
+		answer.xok()
+	}
+
+	/// The record `ops` make of `held`, each checked against the grants,
+	/// `None` once deleted.
+	fn make(
+		&self,
+		key: &Rkey,
+		ops: &[RecordOp],
+		held: Option<&StoredRecord>,
+	) -> Result<Option<StoredRecord>> {
+		let default =
+			|| self.decl.default_value().unwrap_or(Value::Map(default()));
+		let mut record = held.cloned();
+		for op in ops {
+			let author = match op {
+				RecordOp::Create { .. } => self.caller.did(),
+				_ => record.as_ref().and_then(|record| record.author.as_ref()),
+			};
+			self.decl.grants.check(
+				self.collection(),
+				key,
+				op,
+				&self.context(author),
+			)?;
+			record = match (op, record) {
+				(RecordOp::Create { .. }, Some(_)) => bevybail!(
+					"`{}/{key}` exists, so it is created by no one",
+					self.collection()
+				),
+				(RecordOp::Create { value }, None) => {
+					self.refuse_counters(key, value)?;
+					let mut made = default();
+					made.merge(value.clone());
+					StoredRecord {
+						key: key.clone(),
+						value: made,
+						author: self.caller.did().cloned(),
+					}
+					.xsome()
+				}
+				(RecordOp::Delete, _) => None,
+				// a record nobody wrote holds its default
+				(op, record) => {
+					let mut record = record.unwrap_or_else(|| StoredRecord {
+						key: key.clone(),
+						value: default(),
+						author: None,
+					});
+					op.make_on(&mut record.value, &self.decl.grants)?;
+					record.xsome()
+				}
+			};
+		}
+		record.xok()
+	}
+
+	/// Refuse a created record setting a counter other than its default,
+	/// which only an increment moves.
+	fn refuse_counters(&self, key: &Rkey, value: &Value) -> Result {
+		let default = self.decl.default_value().unwrap_or(Value::Null);
+		for field in self.decl.grants.counters() {
+			let path = FieldPath::parse(field);
+			match value.get_path(path.as_slice()) {
+				Some(set) if Some(set) != default.get_path(path.as_slice()) => {
+					bevybail!(
+						"a create of `{}/{key}` sets the counter `{field}`, \
+						 which starts at its default and moves by increment \
+						 and decrement alone",
+						self.collection()
+					)
+				}
+				_ => {}
+			}
+		}
+		OK
+	}
+
+	/// Refuse a record the collection's fields refuse.
+	async fn validate(&self, record: &StoredRecord) -> Result {
+		let Some(fields) = &self.decl.fields else {
+			return OK;
+		};
+		let errors = fields.validate(&mut record.value.clone()).await;
+		match errors.is_empty() {
+			true => OK,
+			false => bevybail!(
+				"`{}/{}` would hold what its fields refuse: {}",
+				self.collection(),
+				record.key,
+				errors
+					.iter()
+					.map(ToString::to_string)
+					.collect::<Vec<_>>()
+					.join("; ")
+			),
+		}
+	}
+
+	/// Expire at most [`Self::EXPIRE_PER_CHANGE`] receipts of the days
+	/// before yesterday.
+	async fn expire_receipts(&self, today: Date) -> Result {
+		let receipts = self.store.table::<VerbReceipt>();
+		let expired = receipts
+			.scan(
+				Scan::default()
+					.before(today.add_days(-1).to_string())
+					.limit(Self::EXPIRE_PER_CHANGE),
+			)
+			.await?
+			.rows
+			.iter()
+			.map(TableStoreRow::key)
+			.collect::<Vec<_>>();
+		if expired.is_empty() {
+			return OK;
+		}
+		receipts
+			.store()
+			.expire(receipts.spec().clone(), expired)
+			.await
+	}
+}
+
+/// The record one change made, keyed by its UTC day and token,
+/// `<date>:<token>`, so the receipts of a day scan together and the oldest
+/// first, beside the package's records in their partition.
+#[derive(Debug, Clone, Serialize, Deserialize, TypePath)]
+struct VerbReceipt {
+	/// The UTC day the change landed.
+	#[serde(skip)]
+	day: Date,
+	/// The change's token.
+	#[serde(skip)]
+	token: Uuid,
+	/// The record it made, `None` once deleted.
+	record: Option<StoredRecord>,
+}
+
+impl VerbReceipt {
+	/// The key of the receipt `token` left on `day`.
+	fn key_of(day: Date, token: Uuid) -> TableKey {
+		format!("{day}:{token}").into()
+	}
+}
+
+impl TableStoreRow for VerbReceipt {
+	fn table_name() -> SmolStr { "org.beet.net.verbReceipt".into() }
+	fn key(&self) -> TableKey { Self::key_of(self.day, self.token) }
+	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
+		let (day, token) = key.split_once(':').ok_or_else(|| {
+			bevyhow!("verb receipt `{key}` is not keyed `<date>:<token>`")
+		})?;
+		let mut row = AtprotoValue::from_wire(row.into_json_form())?.decode();
+		if let Value::Map(map) = &mut row {
+			map.remove("$type");
+		}
+		Self {
+			day: Date::parse(day)?,
+			token: Uuid::parse_str(token)?,
+			..row.into_serde()?
+		}
+		.xok()
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	fn ada() -> Caller {
+		Caller::Account(Did::parse("did:web:ada.example").unwrap())
+	}
+	fn bob() -> Caller {
+		Caller::Account(Did::parse("did:web:bob.example").unwrap())
+	}
+
+	fn grantees(text: &str) -> Vec<Grantee> {
+		Grantee::parse_list(text).unwrap()
+	}
+
+	/// A `tid` keyed collection of `fields`, each `(name, set grantees)` a
+	/// string field, its record verbs read, create and delete.
+	fn decl(
+		name: &str,
+		[read, create, delete]: [&str; 3],
+		fields: &[(&str, &str)],
+	) -> CollectionDecl {
+		let mut grants = Grants {
+			read: grantees(read),
+			create: grantees(create),
+			delete: grantees(delete),
+			fields: default(),
+		};
+		for (field, set) in fields {
+			grants.fields.insert((*field).into(), FieldGrants {
+				set: Some(grantees(set)),
+				..default()
+			});
+		}
+		CollectionDecl {
+			name: Nsid::parse(name).unwrap(),
+			owner: Owner::Package,
+			from: None,
+			permissions: default(),
+			key: RecordKeyKind::Tid,
+			grants,
+			fields: Some(ValueSchema::Struct(StructSchema {
+				fields: fields
+					.iter()
+					.map(|(field, _)| {
+						NamedFieldSchema::new(
+							*field,
+							ValueSchema::String(default()),
+						)
+						.with_on_missing(OnMissing::Zero)
+					})
+					.collect(),
+				..default()
+			})),
+			fields_document: None,
+			seed: None,
+		}
+	}
+
+	fn store() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
+
+	fn key() -> Rkey { Rkey::parse("3lf2a7kq3xc2a").unwrap() }
+
+	fn set(field: &str, value: &str) -> RecordOp {
+		RecordOp::Set {
+			value: value!({ field: value }),
+		}
+	}
+
+	fn create(field: &str, value: &str) -> RecordOp {
+		RecordOp::Create {
+			value: value!({ field: value }),
+		}
+	}
+
+	/// The refusal `result` errs with.
+	fn refusal<T: core::fmt::Debug>(result: Result<T>) -> GrantRefusal {
+		GrantRefusal::of(&result.unwrap_err()).unwrap().clone()
+	}
+
+	async fn count(writer: &RecordWriter) -> Value {
+		writer
+			.read(&Rkey::SELF)
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.get("count")
+			.cloned()
+			.unwrap()
+	}
+
+	#[beet_core::test]
+	async fn concurrent_increments_all_count() {
+		let store = store();
+		let writer = |_| {
+			RecordWriter::new(
+				store.clone(),
+				RecordWriter::counter_decl(),
+				Caller::Anonymous,
+			)
+		};
+		async_ext::try_join_all((0..3).map(writer).map(|writer| async move {
+			writer
+				.apply(&Rkey::SELF, vec![RecordOp::increment("count")], None)
+				.await
+		}))
+		.await
+		.unwrap();
+		count(&writer(0)).await.xpect_eq(Value::Int(3));
+	}
+
+	#[beet_core::test]
+	async fn a_forged_count_is_refused() {
+		let writer = RecordWriter::new(
+			store(),
+			RecordWriter::counter_decl(),
+			Caller::Anonymous,
+		);
+		refusal(
+			writer
+				.apply(
+					&Rkey::SELF,
+					vec![RecordOp::Set {
+						value: value!({ "count": 1_000_000 }),
+					}],
+					None,
+				)
+				.await,
+		)
+		.kind
+		.xpect_eq(GrantRefusalKind::Counter);
+		refusal(
+			writer
+				.apply(
+					&Rkey::SELF,
+					vec![RecordOp::Increment {
+						field: "count".into(),
+						by: 1_000_000,
+					}],
+					None,
+				)
+				.await,
+		)
+		.kind
+		.xpect_eq(GrantRefusalKind::Step { by: 1_000_000 });
+		// the package's own process moves it as far as it likes
+		RecordWriter::new(
+			writer.store.clone(),
+			RecordWriter::counter_decl(),
+			Caller::Package,
+		)
+		.apply(
+			&Rkey::SELF,
+			vec![RecordOp::Increment {
+				field: "count".into(),
+				by: 5,
+			}],
+			None,
+		)
+		.await
+		.unwrap();
+		count(&writer).await.xpect_eq(Value::Int(5));
+	}
+
+	#[beet_core::test]
+	async fn a_token_applies_once() {
+		let writer = RecordWriter::new(
+			store(),
+			RecordWriter::counter_decl(),
+			Caller::Anonymous,
+		);
+		let token = uuid_ext::now_v7();
+		for _ in 0..3 {
+			writer
+				.apply(
+					&Rkey::SELF,
+					vec![RecordOp::increment("count")],
+					Some(token),
+				)
+				.await
+				.unwrap();
+		}
+		count(&writer).await.xpect_eq(Value::Int(1));
+		writer
+			.apply(
+				&Rkey::SELF,
+				vec![RecordOp::increment("count")],
+				Some(uuid_ext::now_v7()),
+			)
+			.await
+			.unwrap();
+		count(&writer).await.xpect_eq(Value::Int(2));
+	}
+
+	#[beet_core::test]
+	async fn team_todos_are_their_members() {
+		let todos = decl(
+			"org.beet.beetmania.todo",
+			["members", "members", "author"],
+			&[("title", "members")],
+		);
+		let store = store();
+		let writer = |caller: Caller, member: bool| {
+			RecordWriter::new(store.clone(), todos.clone(), caller)
+				.with_member(member)
+		};
+		// a stranger creates none
+		refusal(
+			writer(bob(), false)
+				.apply(&key(), vec![create("title", "Sow")], None)
+				.await,
+		)
+		.kind
+		.xpect_eq(GrantRefusalKind::NotHeld {
+			holders: vec![Grantee::Members],
+		});
+		let created = writer(ada(), true)
+			.apply(&key(), vec![create("title", "Sow")], None)
+			.await
+			.unwrap()
+			.unwrap();
+		created.author.xpect_eq(ada().did().cloned());
+		// another member sets a field of ada's
+		writer(bob(), true)
+			.apply(&key(), vec![set("title", "Sow beets")], None)
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xpect_eq(value!({ "title": "Sow beets" }));
+		// the author, not the setter, removes it
+		refusal(
+			writer(bob(), true)
+				.apply(&key(), vec![RecordOp::Delete], None)
+				.await,
+		)
+		.verb
+		.xpect_eq(RecordVerb::Delete);
+		writer(ada(), true)
+			.apply(&key(), vec![RecordOp::Delete], None)
+			.await
+			.unwrap()
+			.xpect_none();
+	}
+
+	#[beet_core::test]
+	async fn chat_is_edited_by_its_author() {
+		let chat = decl(
+			"org.beet.beetmania.message",
+			["anyone", "signed-in", "author"],
+			&[("text", "author")],
+		);
+		let store = store();
+		let writer =
+			|caller| RecordWriter::new(store.clone(), chat.clone(), caller);
+		refusal(
+			writer(Caller::Anonymous)
+				.apply(&key(), vec![create("text", "hi")], None)
+				.await,
+		)
+		.verb
+		.xpect_eq(RecordVerb::Create);
+		writer(ada())
+			.apply(&key(), vec![create("text", "hi")], None)
+			.await
+			.unwrap();
+		let refused = refusal(
+			writer(bob())
+				.apply(&key(), vec![set("text", "bye")], None)
+				.await,
+		);
+		refused.field.xpect_eq(Some(SmolStr::from("text")));
+		refused.to_string().xpect_contains("the record's author");
+		writer(ada())
+			.apply(&key(), vec![set("text", "hello")], None)
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xpect_eq(value!({ "text": "hello" }));
+	}
+
+	#[beet_core::test]
+	async fn a_high_score_is_created_by_its_action() {
+		let scores = decl(
+			"org.beet.beetmania.score",
+			["anyone", "action:scores/submit", "nobody"],
+			&[("name", "nobody")],
+		);
+		let store = store();
+		let writer =
+			|caller| RecordWriter::new(store.clone(), scores.clone(), caller);
+		refusal(
+			writer(ada())
+				.apply(&key(), vec![create("name", "ada")], None)
+				.await,
+		)
+		.to_string()
+		.xpect_contains("the action `scores/submit` alone, so call it");
+		refusal(
+			writer(Caller::Action(fwd_path!("scores/forge")))
+				.apply(&key(), vec![create("name", "ada")], None)
+				.await,
+		);
+		writer(Caller::Action(fwd_path!("scores/submit")))
+			.apply(&key(), vec![create("name", "ada")], None)
+			.await
+			.unwrap();
+	}
+
+	#[beet_core::test]
+	async fn an_unknown_role_holds_nothing() {
+		let notes = decl(
+			"org.beet.beetmania.note",
+			["anyone", "role:moderator", "nobody"],
+			&[("text", "nobody")],
+		);
+		refusal(
+			RecordWriter::new(store(), notes, ada())
+				.with_member(true)
+				.apply(&key(), vec![create("text", "hi")], None)
+				.await,
+		)
+		.to_string()
+		.xpect_contains(
+			"the role `moderator`, which no one holds until roles exist",
+		);
+	}
+
+	#[beet_core::test]
+	async fn an_ungranted_verb_is_refused() {
+		let notes = decl(
+			"org.beet.beetmania.note",
+			["anyone", "anyone", "nobody"],
+			&[("text", "anyone")],
+		);
+		let writer = RecordWriter::new(store(), notes, ada());
+		writer
+			.apply(&key(), vec![create("text", "hi")], None)
+			.await
+			.unwrap();
+		let refused =
+			refusal(writer.apply(&key(), vec![RecordOp::Delete], None).await);
+		refused.kind.xpect_eq(GrantRefusalKind::NotHeld {
+			holders: vec![Grantee::Nobody],
+		});
+		// a refused op refuses the whole change
+		refusal(
+			writer
+				.apply(&key(), vec![set("text", "bye"), RecordOp::Delete], None)
+				.await,
+		);
+		writer
+			.read(&key())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xpect_eq(value!({ "text": "hi" }));
+	}
+}

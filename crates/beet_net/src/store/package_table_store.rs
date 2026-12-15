@@ -30,10 +30,11 @@ use beet_core::prelude::*;
 pub struct PackageTableStore;
 
 impl PackageTableStore {
-	/// Why a visitor's records hold no package layer
+	/// Why a visitor's runtime reaches no package tables
 	/// ([`reachable`](Self::reachable)): the package's records are one shared
 	/// copy its server writes, which a visitor reaches through its origin's
-	/// routes, never the tables.
+	/// records route ([`OriginRecords`]), refused with this where its
+	/// package serves none or it was served from no origin.
 	pub const UNREACHABLE: &'static str = "a visitor's runtime, a browser \
 	                                       tab or its service worker, reaches \
 	                                       its package's records through its \

@@ -260,31 +260,30 @@ impl core::fmt::Display for AnalyticsRollupReport {
 	}
 }
 
-/// Rolls up each complete day of analytics and archives the cold ones, as a
-/// partition action: authored in the `<PartitionRouter>` beneath its
-/// package's table store's declaration and called through that store, so a
-/// run holds its partition from its first read to its last write and two
-/// runs never interleave.
+/// Rolls up each complete day of analytics and archives the cold ones, run
+/// inside its package's tables ([`PartitionAction`]): called from anywhere,
+/// a run is sent to where they host their partition, so it holds its
+/// partition from its first read to its last write and two runs never
+/// interleave.
 ///
 /// Its tables are the partition it runs in, read through its
-/// [`PartitionScope`], and the bucket cold days are archived to is named by
-/// its one field, so a missing one is an error by field name. A run is
-/// idempotent, see [`AnalyticsRollupRun`].
+/// [`PartitionScope`] and written through directly, since a run is
+/// idempotent and archives as it goes, and the bucket cold days are
+/// archived to is named by its one field, so a missing one is an error by
+/// field name. A run is idempotent, see [`AnalyticsRollupRun`].
 ///
 /// ```html
-/// <DurableObjectStore binding="TABLES" {PackageTableStore}>
-/// 	<PartitionRouter>
-/// 		<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
-/// 	</PartitionRouter>
-/// </DurableObjectStore>
+/// <DurableObjectStore binding="TABLES" {PackageTableStore}/>
+/// <Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 /// ```
 ///
 /// ## Errors
-/// Errors when called other than as a partition action, naming the
-/// declaration, and as the run errors.
+/// Errors when its package's tables host nothing, naming the declaration
+/// that hosts one, and as the run errors.
 #[action]
 #[derive(Default, Component, Reflect, MapEntities)]
 #[reflect(Component, Default, MapEntities)]
+#[require(PartitionAction)]
 pub async fn AnalyticsRollupJob(
 	/// The bucket each cold day is archived to as a SQLite file.
 	#[field(required)]
@@ -298,7 +297,9 @@ pub async fn AnalyticsRollupJob(
 	keep_days: Option<u32>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let tables = PartitionScope::of(&cx.input)?.store().clone();
+	// a run is idempotent and archives as it goes, so it writes through
+	// rather than holding a day's every row until it answers
+	let tables = PartitionScope::of(&cx.input)?.direct().clone();
 	let world = cx.caller.world().clone();
 	let report = AnalyticsRollupRun::new(
 		AnalyticsStore::new(tables),
@@ -447,9 +448,8 @@ mod test {
 	/// inside the Durable Object holding its events, its archive built as a
 	/// SQLite file in the object's memory (`sqlite-wasm-rs`) and written to
 	/// R2 through the Worker's binding:
-	/// `examples/infra/cloudflare_tables.bsx`, whose `/rollup` is a
-	/// `PartitionCall` to the job in the `<PartitionRouter>` beneath the
-	/// objects' declaration.
+	/// `examples/infra/cloudflare_tables.bsx`, whose `/rollup` route is the
+	/// job.
 	#[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 600_000)]
 	#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
@@ -601,6 +601,6 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`PartitionScope`")
-			.xpect_contains("`<PartitionRouter>`");
+			.xpect_contains("`TableStore::call`");
 	}
 }

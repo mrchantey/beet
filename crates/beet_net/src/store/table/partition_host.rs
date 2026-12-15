@@ -16,8 +16,8 @@ use std::sync::Mutex;
 /// file. [`memory`](Self::memory) holds them in memory instead, for a test.
 ///
 /// It hosts partition actions too: a [`PartitionHandler`] set once in its
-/// [`handler_cell`](Self::handler_cell), natively by the `<PartitionRouter>`
-/// beneath a [`DurableObjectStore`], answers each `_action` under its
+/// [`handler_cell`](Self::handler_cell), natively the router crate's
+/// beside a [`DurableObjectStore`], answers each `_action` under its
 /// partition's lock, the action reading the partition's database directly
 /// through its [`PartitionScope`], so a wire request arriving meanwhile waits
 /// for it. A host with no handler answers an action `501` naming the seam.
@@ -225,7 +225,7 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_contains("`PartitionHandler`")
-			.xpect_contains("`<PartitionRouter>`");
+			.xpect_contains("`RouterPlugin`");
 	}
 
 	/// The suite through the protocol, the host answering in process.

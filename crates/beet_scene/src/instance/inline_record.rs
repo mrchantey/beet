@@ -546,7 +546,7 @@ impl RecordFailures {
 	}
 
 	/// Clear the failure of `id`, and its mark on `entity`.
-	fn clear(world: &mut World, entity: Entity, id: &RecordId) {
+	pub(super) fn clear(world: &mut World, entity: Entity, id: &RecordId) {
 		world
 			.resource_mut::<Self>()
 			.0

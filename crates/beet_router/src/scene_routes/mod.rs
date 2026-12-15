@@ -82,9 +82,9 @@ pub use routes_folder::*;
 // nearest `BlobStore`. cross-platform: the wasm Worker serves a site's assets too.
 mod serve_blobs;
 pub use serve_blobs::*;
-// a table store's partition actions, and the call running one
-mod partition_router;
-pub use partition_router::*;
+// a route run inside its package's tables, and the handler a host runs it with
+mod partition_action;
+pub use partition_action::*;
 // the partition actions every host is tested with, a Worker's included
 #[cfg(any(test, feature = "testing"))]
 pub mod partition_test;
@@ -93,6 +93,12 @@ pub mod partition_test;
 mod serve_tables;
 #[cfg(feature = "json")]
 pub use serve_tables::*;
+// a package's own records served to its visitors, each change checked
+// against its collection's grants
+#[cfg(all(feature = "json", feature = "scene"))]
+mod serve_records;
+#[cfg(all(feature = "json", feature = "scene"))]
+pub use serve_records::*;
 // the verbs copying a partition between table stores, comparing two, and
 // exporting one to a file
 #[cfg(feature = "json")]

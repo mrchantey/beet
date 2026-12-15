@@ -26,6 +26,10 @@ pub struct IslandControl {
 	pub action: Option<SmolStr>,
 	/// The request's method, `fx-method`.
 	pub method: IslandMethod,
+	/// The verbs a post sends, as json ([`RecordOp`](beet_core::prelude::RecordOp)s),
+	/// its body's `ops` beside the page and the island it lands in, each
+	/// page load's token its `Idempotency-Key`, `data-beet-ops`.
+	pub ops: Option<SmolStr>,
 	/// The one DOM event name that sends the request, `fx-trigger`, absent
 	/// `fx:inited`, so the control requests once as fixi binds it.
 	pub trigger: Option<SmolStr>,
@@ -81,6 +85,8 @@ impl IslandControl {
 	pub const OPTIONAL_TARGET: &'static str = "data-beet-target";
 	/// The attribute opting a control into a view transition.
 	pub const TRANSITION: &'static str = "data-beet-transition";
+	/// The attribute holding the verbs a post sends.
+	pub const OPS: &'static str = "data-beet-ops";
 	/// The DOM event a page load dispatches: once as a served document
 	/// loads, and once per in-world navigation a booted tab commits.
 	pub const PAGE_LOAD: &'static str = "beet:page-load";
@@ -98,6 +104,9 @@ impl IslandControl {
 			attributes.push(("fx-action".into(), action.into()));
 		}
 		attributes.push(("fx-method".into(), self.method.as_str().into()));
+		if let Some(ops) = &self.ops {
+			attributes.push((Self::OPS.into(), ops.as_str().into()));
+		}
 		attributes.push((
 			"fx-trigger".into(),
 			self.trigger.as_deref().unwrap_or("fx:inited").into(),
@@ -194,8 +203,9 @@ mod test {
 	fn every_option_spells_its_attribute() {
 		rendered(
 			&IslandControl {
-				action: Some("/_visit".into()),
+				action: Some("/_records/org.beet.visits/self".into()),
 				method: IslandMethod::Post,
+				ops: Some(r#"[{"verb":"increment","field":"count"}]"#.into()),
 				trigger: Some(IslandControl::PAGE_LOAD.into()),
 				target: Some("beet-island[name=visits]".into()),
 				optional_target: true,
@@ -206,7 +216,9 @@ mod test {
 			Some("/_server-islands/visits"),
 		)
 		.xpect_eq(
-			"data-beet-fx fx-action=/_visit fx-method=POST \
+			"data-beet-fx fx-action=/_records/org.beet.visits/self \
+			 fx-method=POST \
+			 data-beet-ops=[{\"verb\":\"increment\",\"field\":\"count\"}] \
 			 fx-trigger=beet:page-load fx-target=beet-island[name=visits] \
 			 data-beet-target=optional fx-swap=beforeend fx-ignore \
 			 data-beet-transition",

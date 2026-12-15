@@ -137,7 +137,8 @@ impl Plugin for SceneStorePlugin {
 				),
 			);
 		#[cfg(feature = "json")]
-		app.register_type::<crate::load::PackageSpaceStore>();
+		app.register_type::<crate::load::PackageSpaceStore>()
+			.register_type::<crate::load::AccountSpaceStore>();
 	}
 }
 

@@ -26,10 +26,10 @@ impl Plugin for RouterPlugin {
 		// the table wire protocol over a mounted route (`<ServeTables
 		// prefix="tables"/>`), the table twin of `ServeBlobs`, gated as its
 		// std-only `scene_routes` module is
-		// a table store's partition actions (`<PartitionRouter>`) and the
-		// call running one (`PartitionCall`)
+		// a route run inside its package's tables (`PartitionAction`), and
+		// the handler its host runs it with
 		#[cfg(feature = "std")]
-		app.install_types::<PartitionRouter>();
+		app.install_types::<PartitionActionMiddleware>();
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.install_types::<ServeTables>()
 			.register_type::<ServeTablesHandler>()
@@ -42,6 +42,9 @@ impl Plugin for RouterPlugin {
 		// check g's run through a deployed stage's mount
 		#[cfg(all(feature = "std", feature = "json", feature = "testing"))]
 		app.register_type::<TableConformance>();
+		// a package's own records served to its visitors (`<ServeRecords/>`)
+		#[cfg(all(feature = "std", feature = "json", feature = "scene"))]
+		app.install_types::<ServeRecords>();
 		// the signed purge of a Worker's cache (`<PurgeCache path=".."/>`)
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.install_types::<PurgeCache>()
@@ -410,12 +413,10 @@ impl Plugin for RouterPlugin {
 			app.install((LeafletRenderer, LeafletParser::all()));
 			#[cfg(feature = "json")]
 			app.add_plugins(analytics_plugin);
-			// a site's page-load count: the route recording a load, each live
-			// terminal recording its own, the control a layout mounts and the
-			// count a page shows
-			#[cfg(feature = "json")]
-			app.register_type::<RecordVisit>()
-				.add_observer(record_terminal_load)
+			// a site's page-load count: each live terminal recording its own,
+			// the control a layout mounts and the count a page shows
+			#[cfg(all(feature = "json", feature = "scene"))]
+			app.add_observer(record_terminal_load)
 				.install_types::<(VisitRecorder, VisitCount)>();
 		}
 	}

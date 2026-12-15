@@ -33,12 +33,13 @@ const ENTRY: &str = r#"<Package name="islands" version="0.1.0">
 </Package>
 <CallOnReady {(HttpServer, DomServer)}>
 	<InMemoryTableStore {PackageTableStore}/>
+	<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone"><CounterField name="count" increment="anyone"/></Collection>
 	<Router {(Layout(Document("Shell.bsx")), BootPolicy::Immediate)}>
 		<ServePackage/>
 		<ServeRuntimes/>
 		<ServiceWorker runtime="beet-sw" package="/package" entry="main.bsx"/>
 		<ServerIslands/>
-		<RecordVisit/>
+		<ServeRecords/>
 		<Route path="/" {FixedPage}>
 			<h1>Home</h1>
 			<ServerIsland name="greet"><span>greet live</span><em slot="fallback">greet later</em></ServerIsland>
@@ -84,7 +85,7 @@ const HELD_SHELL: &str = r#"<PageShell>
 	<script slot="head">
 		const send = window.fetch.bind(window);
 		const held = new Promise((release) => globalThis.releaseVisit = release);
-		window.fetch = (input, init) => String(input).includes("/_visit")
+		window.fetch = (input, init) => String(input).includes("/_records/org.beet.visits/self")
 			? held.then(() => send(input, init))
 			: send(input, init);
 	</script>
@@ -213,19 +214,19 @@ async fn each_page_load_counts_once() {
 	host.wait_for("1 visit").await;
 	host.painted_clean("/").await;
 	host.quiesce().await;
-	reached(&mut host, "/_visit").xpect_eq(1);
+	reached(&mut host, "/_records/org.beet.visits/self").xpect_eq(1);
 	// a refresh is a new document, and a new load
 	host.evaluate("location.reload()").await.unwrap();
 	host.wait_for("2 visits").await;
 	host.painted_clean("/").await;
 	host.quiesce().await;
-	reached(&mut host, "/_visit").xpect_eq(1);
+	reached(&mut host, "/_records/org.beet.visits/self").xpect_eq(1);
 	// a query-only url change is no navigation
 	host.evaluate("history.replaceState(null, '', '/?tab=1')")
 		.await
 		.unwrap();
 	host.quiesce().await;
-	reached(&mut host, "/_visit").xpect_eq(0);
+	reached(&mut host, "/_records/org.beet.visits/self").xpect_eq(0);
 	host.evaluate("globalThis.beetUnloaded = false")
 		.await
 		.unwrap();
@@ -233,14 +234,14 @@ async fn each_page_load_counts_once() {
 	host.click_link("Other page").await;
 	// the link back is on the other page alone
 	host.wait_for("Home page").await;
-	until_reached(&mut host, "/_visit", 1).await;
+	until_reached(&mut host, "/_records/org.beet.visits/self", 1).await;
 	host.quiesce().await;
-	reached(&mut host, "/_visit").xpect_eq(0);
+	reached(&mut host, "/_records/org.beet.visits/self").xpect_eq(0);
 	// back through history: a page already counted, its island unfilled
 	host.back().await;
 	host.wait_for("Every visit counts.").await;
 	host.quiesce().await;
-	reached(&mut host, "/_visit").xpect_eq(0);
+	reached(&mut host, "/_records/org.beet.visits/self").xpect_eq(0);
 	host.evaluate_value("globalThis.beetUnloaded")
 		.await
 		.unwrap()
@@ -308,7 +309,7 @@ async fn the_worker_answers_no_island() {
 	// the page's load and its record fail to reach the origin too, and
 	// nothing queues either
 	host.claim_faults("/_server-islands/loads failed");
-	host.claim_faults("/_visit failed");
+	host.claim_faults("/_records/org.beet.visits/self failed");
 	// as does the tab's runtime, the network gone: its files are named by
 	// cid and cached for good, so it loads from the browser's cache and fails
 	// reaching its package store
@@ -329,7 +330,7 @@ async fn a_late_count_lands_in_place() {
 	host.wait_for("Every visit counts.").await;
 	host.painted_clean("/").await;
 	host.quiesce().await;
-	reached(&mut host, "/_visit").xpect_eq(0);
+	reached(&mut host, "/_records/org.beet.visits/self").xpect_eq(0);
 	let island = "document.querySelector('beet-island[name=visits]')";
 	let busy = format!("{island}.getAttribute('aria-busy')");
 	let below = "document.querySelector('a[href=\"/other\"]').getBoundingClientRect().top";
@@ -337,7 +338,7 @@ async fn a_late_count_lands_in_place() {
 	let top = eval(&host, below).await;
 	host.evaluate("globalThis.releaseVisit()").await.unwrap();
 	host.wait_for("1 visit").await;
-	reached(&mut host, "/_visit").xpect_eq(1);
+	reached(&mut host, "/_records/org.beet.visits/self").xpect_eq(1);
 	host.shows("Every visit counts.").await.xpect_false();
 	eval(&host, &busy).await.xpect_eq(Value::Null);
 	eval(&host, below).await.xpect_eq(top);

@@ -1,0 +1,917 @@
+//! The six verbs a package's record takes ([`RecordVerb`]), one change as its
+//! client sends it ([`RecordOp`]), who sent it ([`Caller`]) and the typed
+//! refusal of a verb its [`Grants`] do not give the caller
+//! ([`GrantRefusal`]).
+use crate::prelude::*;
+
+/// The six verbs. Three act on a collection, a record's
+/// lifecycle: read, create and delete. Three act on a field: set, and
+/// increment and decrement, which a counter takes alone. An operation earns
+/// a verb when two concurrent uses both survive, so two creates with fresh
+/// keys, two increments and two deletes all hold where two sets lose one.
+#[derive(
+	Debug,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Hash,
+	Reflect,
+	Serialize,
+	Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+#[reflect(
+	Serialize,
+	Deserialize,
+	@ValueSchema::unit_enum("RecordVerb", [
+		"read", "create", "delete", "set", "increment", "decrement"
+	])
+)]
+pub enum RecordVerb {
+	/// Read a record.
+	Read,
+	/// Create a record.
+	Create,
+	/// Delete a record.
+	Delete,
+	/// Set a field, the last write winning.
+	Set,
+	/// Add to a counter.
+	Increment,
+	/// Take from a counter.
+	Decrement,
+}
+
+impl RecordVerb {
+	/// Whether the verb acts on a field rather than the whole record.
+	pub fn on_field(&self) -> bool {
+		matches!(self, Self::Set | Self::Increment | Self::Decrement)
+	}
+}
+
+impl core::fmt::Display for RecordVerb {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.write_str(match self {
+			Self::Read => "read",
+			Self::Create => "create",
+			Self::Delete => "delete",
+			Self::Set => "set",
+			Self::Increment => "increment",
+			Self::Decrement => "decrement",
+		})
+	}
+}
+
+/// One change to a record, as a client sends it to the package's server:
+/// the verb and its arguments, never the record it makes, so the server
+/// checks the change against its [`Grants`] and applies it to the record it
+/// holds. Read is a request of its own and never a change.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// let op = RecordOp::increment("count");
+/// op.verb().xpect_eq(RecordVerb::Increment);
+/// Value::from_serde(&op)
+/// 	.unwrap()
+/// 	.xpect_eq(value!({ "verb": "increment", "field": "count", "by": 1 }));
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "verb", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecordOp {
+	/// Create the record holding `value`, refused where it exists.
+	Create {
+		/// The record, each counter at its default.
+		value: Value,
+	},
+	/// Delete the record.
+	Delete,
+	/// Set the fields `value` names, merged by field into the record, a
+	/// group's fields by field and anything else replaced whole.
+	Set {
+		/// The fields set, a map of the record's shape.
+		value: Value,
+	},
+	/// Add `by` to the counter `field`.
+	Increment {
+		/// The counter's field path, ie `count`.
+		field: SmolStr,
+		/// How much, one unless given.
+		#[serde(default = "RecordOp::one")]
+		by: u64,
+	},
+	/// Take `by` from the counter `field`.
+	Decrement {
+		/// The counter's field path.
+		field: SmolStr,
+		/// How much, one unless given.
+		#[serde(default = "RecordOp::one")]
+		by: u64,
+	},
+}
+
+impl RecordOp {
+	fn one() -> u64 { 1 }
+
+	/// An increment of `field` by one.
+	pub fn increment(field: impl Into<SmolStr>) -> Self {
+		Self::Increment {
+			field: field.into(),
+			by: 1,
+		}
+	}
+
+	/// A decrement of `field` by one.
+	pub fn decrement(field: impl Into<SmolStr>) -> Self {
+		Self::Decrement {
+			field: field.into(),
+			by: 1,
+		}
+	}
+
+	/// The verbs that change `held` into `next` under `decl`, a counter's
+	/// change its increment or decrement and every other field's a set of
+	/// what changed, so a change of the whole value a client holds still
+	/// sums with another's: an absent record is created, or where its key
+	/// is the collection's one literal key, changed from its default.
+	pub fn diff(
+		decl: &CollectionDecl,
+		held: Option<&Value>,
+		next: Option<&Value>,
+	) -> Result<Vec<Self>> {
+		let grants = &decl.grants;
+		let default = decl.default_value().unwrap_or(Value::Map(default()));
+		let mut ops = Vec::new();
+		let (from, next) = match (held, next) {
+			(_, None) => {
+				if held.is_some() {
+					ops.push(Self::Delete);
+				}
+				return ops.xok();
+			}
+			(Some(held), Some(next)) => (held, next),
+			(None, Some(next)) => match decl.key {
+				RecordKeyKind::Literal(_) => (&default, next),
+				_ => {
+					// created at each counter's default, then moved
+					let mut created = next.clone();
+					for field in grants.counters() {
+						let path = FieldPath::parse(field);
+						if let Some(start) = default.get_path(path.as_slice()) {
+							created.set_path(path.as_slice(), start.clone())?;
+						}
+					}
+					ops.push(Self::Create { value: created });
+					Self::diff_counters(grants, &default, next, &mut ops)?;
+					return ops.xok();
+				}
+			},
+		};
+		let mut set = Map::default();
+		Self::diff_fields(grants, from, next, "", &mut set);
+		if !set.is_empty() {
+			ops.push(Self::Set {
+				value: Value::Map(set),
+			});
+		}
+		Self::diff_counters(grants, from, next, &mut ops)?;
+		ops.xok()
+	}
+
+	/// Into `set`, each field other than a counter that `next` changes from
+	/// `from` below `prefix`, a group descended into where its fields are
+	/// granted apart, a field `next` drops set null.
+	fn diff_fields(
+		grants: &Grants,
+		from: &Value,
+		next: &Value,
+		prefix: &str,
+		set: &mut Map,
+	) {
+		let (Value::Map(from_map), Value::Map(next_map)) = (from, next) else {
+			return;
+		};
+		let path_of = |key: &str| -> SmolStr {
+			match prefix {
+				"" => key.into(),
+				prefix => format!("{prefix}.{key}").into(),
+			}
+		};
+		for (key, value) in next_map.0.iter() {
+			let path = path_of(key);
+			if grants.is_counter(&path) {
+				continue;
+			}
+			let held = from_map.0.get(key.as_str());
+			match (value, held, grants.is_group(&path)) {
+				(Value::Map(_), Some(held @ Value::Map(_)), true) => {
+					let mut inner = Map::default();
+					Self::diff_fields(grants, held, value, &path, &mut inner);
+					if !inner.is_empty() {
+						set.insert(key.clone(), Value::Map(inner));
+					}
+				}
+				_ if held != Some(value) => {
+					set.insert(key.clone(), value.clone());
+				}
+				_ => {}
+			}
+		}
+		for key in from_map.0.keys() {
+			let path = path_of(key);
+			if !next_map.0.contains_key(key.as_str())
+				&& !grants.is_counter(&path)
+			{
+				set.insert(key.clone(), Value::Null);
+			}
+		}
+	}
+
+	/// Push the increment or decrement of each counter `next` moves from
+	/// `from`.
+	fn diff_counters(
+		grants: &Grants,
+		from: &Value,
+		next: &Value,
+		ops: &mut Vec<Self>,
+	) -> Result {
+		let count = |value: &Value, path: &FieldPath| -> Result<i64> {
+			match value.get_path(path.as_slice()) {
+				None | Some(Value::Null) => 0.xok(),
+				Some(count) => count.as_i64(),
+			}
+		};
+		for field in grants.counters() {
+			let path = FieldPath::parse(field);
+			let by = count(next, &path)? - count(from, &path)?;
+			match by.signum() {
+				1 => ops.push(Self::Increment {
+					field: field.clone(),
+					by: by.unsigned_abs(),
+				}),
+				-1 => ops.push(Self::Decrement {
+					field: field.clone(),
+					by: by.unsigned_abs(),
+				}),
+				_ => {}
+			}
+		}
+		OK
+	}
+
+	/// Make this field verb on `value`, a record of the collection `grants`
+	/// are of: a set writes each field it names whole, a counter moves
+	/// from zero where it holds none. A create or a delete changes no field.
+	///
+	/// ## Errors
+	/// Errors where a counter would leave the `i64` range, or holds no
+	/// integer.
+	pub fn make_on(&self, value: &mut Value, grants: &Grants) -> Result {
+		match self {
+			Self::Set { value: set } => {
+				for field in grants.fields_set(set) {
+					let path = FieldPath::parse(&field);
+					let at = set
+						.get_path(path.as_slice())
+						.cloned()
+						.unwrap_or(Value::Null);
+					value.set_path(path.as_slice(), at)?;
+				}
+				OK
+			}
+			Self::Increment { field, by } | Self::Decrement { field, by } => {
+				let path = FieldPath::parse(field);
+				let count = match value.get_path(path.as_slice()) {
+					None | Some(Value::Null) => 0,
+					Some(count) => count.as_i64()?,
+				};
+				let by = i64::try_from(*by)
+					.map_err(|_| bevyhow!("`{field}` cannot move by {by}"))?;
+				match self {
+					Self::Increment { .. } => count.checked_add(by),
+					_ => count.checked_sub(by),
+				}
+				.ok_or_else(|| {
+					bevyhow!(
+						"the counter `{field}` at {count} cannot move by {by}"
+					)
+				})
+				.and_then(|moved| value.set_path(path.as_slice(), moved))
+			}
+			Self::Create { .. } | Self::Delete => OK,
+		}
+	}
+
+	/// The verb it is.
+	pub fn verb(&self) -> RecordVerb {
+		match self {
+			Self::Create { .. } => RecordVerb::Create,
+			Self::Delete => RecordVerb::Delete,
+			Self::Set { .. } => RecordVerb::Set,
+			Self::Increment { .. } => RecordVerb::Increment,
+			Self::Decrement { .. } => RecordVerb::Decrement,
+		}
+	}
+}
+
+/// Who changes a package's records, as its server proved it: a visitor
+/// proving nothing, an account proving its did, one of the package's own
+/// actions, or the package's own process, holding its runtime key, which
+/// holds every verb as its records' single writer.
+#[derive(
+	Debug, Default, Clone, PartialEq, Eq, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Caller {
+	/// Nobody it could name.
+	#[default]
+	Anonymous,
+	/// The account `did`, signed in.
+	Account(Did),
+	/// The package's action at its route's path, run by its server, which
+	/// holds what is granted to `action:<path>` and to anyone.
+	Action(FwdPath),
+	/// The package's own process.
+	Package,
+}
+
+impl Caller {
+	/// The account it is, `None` for anyone else.
+	pub fn did(&self) -> Option<&Did> {
+		match self {
+			Self::Account(did) => Some(did),
+			_ => None,
+		}
+	}
+}
+
+impl core::fmt::Display for Caller {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Anonymous => write!(f, "an anonymous caller"),
+			Self::Account(did) => write!(f, "`{did}`"),
+			Self::Action(path) => write!(f, "the action `{path}`"),
+			Self::Package => write!(f, "the package's own process"),
+		}
+	}
+}
+
+/// What a grant is checked against: the caller, the record's creator and
+/// whether the caller is a member of the package's space.
+#[derive(Debug, Clone, Copy)]
+pub struct GrantContext<'a> {
+	/// Who asks.
+	pub caller: &'a Caller,
+	/// The record's creator, the caller for a create, `None` where it has
+	/// none.
+	pub author: Option<&'a Did>,
+	/// Whether the caller is a member of the package's space.
+	pub member: bool,
+}
+
+impl Grantee {
+	/// Whether `cx`'s caller holds what this grants: the package's own
+	/// process holds everything, an action what is granted to it by its
+	/// path, so a remote caller holds an action's grant only by calling it,
+	/// and a role nothing until roles exist.
+	pub fn admits(&self, cx: &GrantContext) -> bool {
+		match (self, cx.caller) {
+			(_, Caller::Package) => true,
+			(Self::Anyone, _) => true,
+			(Self::Action(granted), Caller::Action(path)) => granted == path,
+			(Self::SignedIn, Caller::Account(_)) => true,
+			(Self::Members, Caller::Account(_)) => cx.member,
+			(Self::Author, Caller::Account(did)) => cx.author == Some(did),
+			_ => false,
+		}
+	}
+}
+
+impl Grants {
+	/// Whether any verb is granted to members, so a check needs the
+	/// caller's membership.
+	pub fn names_members(&self) -> bool {
+		self.all()
+			.any(|grantees| grantees.contains(&Grantee::Members))
+	}
+
+	/// Every verb's grantees.
+	fn all(&self) -> impl Iterator<Item = &Vec<Grantee>> {
+		[&self.read, &self.create, &self.delete].into_iter().chain(
+			self.fields.values().flat_map(|field| {
+				[&field.set, &field.increment, &field.decrement]
+					.into_iter()
+					.flatten()
+			}),
+		)
+	}
+
+	/// The grantees of the collection verb `verb`, refusing a field verb.
+	fn of_record(&self, verb: RecordVerb) -> &[Grantee] {
+		match verb {
+			RecordVerb::Read => &self.read,
+			RecordVerb::Create => &self.create,
+			RecordVerb::Delete => &self.delete,
+			RecordVerb::Set | RecordVerb::Increment | RecordVerb::Decrement => {
+				&[]
+			}
+		}
+	}
+
+	/// The grantees of the field verb `verb` on `field`.
+	fn of_field(
+		&self,
+		verb: RecordVerb,
+		field: &str,
+	) -> Result<&[Grantee], GrantRefusalKind> {
+		let Some(grants) = self.fields.get(field) else {
+			return Err(GrantRefusalKind::NoField);
+		};
+		let (holders, kind) = match verb {
+			RecordVerb::Set => (&grants.set, GrantRefusalKind::Counter),
+			RecordVerb::Increment => {
+				(&grants.increment, GrantRefusalKind::NoCounter)
+			}
+			RecordVerb::Decrement => {
+				(&grants.decrement, GrantRefusalKind::NoCounter)
+			}
+			RecordVerb::Read | RecordVerb::Create | RecordVerb::Delete => {
+				return Ok(self.of_record(verb));
+			}
+		};
+		holders.as_deref().ok_or(kind)
+	}
+
+	/// Each counter's field path, a field taking no set.
+	pub fn counters(&self) -> impl Iterator<Item = &SmolStr> {
+		self.fields
+			.iter()
+			.filter(|(_, grants)| grants.set.is_none())
+			.map(|(field, _)| field)
+	}
+
+	/// Whether `path` is a counter's.
+	pub fn is_counter(&self, path: &str) -> bool {
+		self.fields
+			.get(path)
+			.is_some_and(|grants| grants.set.is_none())
+	}
+
+	/// Whether `path` is a group whose fields are granted apart.
+	fn is_group(&self, path: &str) -> bool {
+		let group = format!("{path}.");
+		self.fields.keys().any(|field| field.starts_with(&group))
+	}
+
+	/// The fields a set of `value` names, by path: a group's fields where
+	/// it names them by a map, the group whole where it does not.
+	pub fn fields_set(&self, value: &Value) -> Vec<SmolStr> {
+		let mut touched = Vec::new();
+		self.touch(value, "", &mut touched);
+		touched
+	}
+
+	fn touch(&self, value: &Value, prefix: &str, touched: &mut Vec<SmolStr>) {
+		let Value::Map(map) = value else {
+			return;
+		};
+		for (key, value) in map.0.iter() {
+			let path: SmolStr = match prefix {
+				"" => key.clone(),
+				prefix => format!("{prefix}.{key}").into(),
+			};
+			match (value, self.is_group(&path)) {
+				(Value::Map(_), true) => self.touch(value, &path, touched),
+				_ => touched.push(path),
+			}
+		}
+	}
+
+	/// Refuse `op` on the record `key` of `collection` where a verb it makes
+	/// is held by none of `cx`, every field a set names checked apart.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`] naming the verb, the field and who
+	/// holds it.
+	pub fn check(
+		&self,
+		collection: &Nsid,
+		key: &Rkey,
+		op: &RecordOp,
+		cx: &GrantContext,
+	) -> Result<(), GrantRefusal> {
+		let verb = op.verb();
+		let refuse =
+			|field: Option<SmolStr>, kind: GrantRefusalKind| GrantRefusal {
+				collection: collection.clone(),
+				key: key.clone(),
+				verb,
+				field,
+				caller: cx.caller.clone(),
+				kind,
+			};
+		let check = |field: Option<&str>| -> Result<(), GrantRefusal> {
+			let holders = match field {
+				Some(field) => self
+					.of_field(verb, field)
+					.map_err(|kind| refuse(Some(field.into()), kind))?,
+				None => self.of_record(verb),
+			};
+			match holders.iter().any(|grantee| grantee.admits(cx)) {
+				true => Ok(()),
+				false => Err(refuse(
+					field.map(SmolStr::from),
+					GrantRefusalKind::NotHeld {
+						holders: holders.to_vec(),
+					},
+				)),
+			}
+		};
+		match op {
+			RecordOp::Create { .. } | RecordOp::Delete => check(None),
+			RecordOp::Set { value } => {
+				let touched = self.fields_set(value);
+				if touched.is_empty() {
+					return Err(refuse(None, GrantRefusalKind::NoField));
+				}
+				touched.iter().try_for_each(|field| check(Some(field)))
+			}
+			RecordOp::Increment { field, by }
+			| RecordOp::Decrement { field, by } => {
+				check(Some(field))?;
+				match (*by, cx.caller) {
+					(0 | 1, _) | (_, Caller::Package | Caller::Action(_)) => {
+						Ok(())
+					}
+					(by, _) => Err(refuse(
+						Some(field.clone()),
+						GrantRefusalKind::Step { by },
+					)),
+				}
+			}
+		}
+	}
+
+	/// Refuse a read of the record `key` of `collection` where `cx` holds
+	/// no read.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`] naming who reads it.
+	pub fn check_read(
+		&self,
+		collection: &Nsid,
+		key: Option<&Rkey>,
+		cx: &GrantContext,
+	) -> Result<(), GrantRefusal> {
+		match self.read.iter().any(|grantee| grantee.admits(cx)) {
+			true => Ok(()),
+			false => Err(GrantRefusal {
+				collection: collection.clone(),
+				key: key.cloned().unwrap_or(Rkey::SELF),
+				verb: RecordVerb::Read,
+				field: None,
+				caller: cx.caller.clone(),
+				kind: GrantRefusalKind::NotHeld {
+					holders: self.read.clone(),
+				},
+			}),
+		}
+	}
+}
+
+/// A verb refused by a package collection's [`Grants`], the typed error the
+/// package's server answers (`403`, the refusal as json) and its client
+/// raises, so the page renders it where it asked.
+#[derive(
+	Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize,
+)]
+#[error("{}", self.message())]
+pub struct GrantRefusal {
+	/// The collection.
+	pub collection: Nsid,
+	/// The record's key.
+	pub key: Rkey,
+	/// The verb refused.
+	pub verb: RecordVerb,
+	/// The field, for a field verb.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub field: Option<SmolStr>,
+	/// Who asked.
+	pub caller: Caller,
+	/// Why.
+	pub kind: GrantRefusalKind,
+}
+
+/// Why a verb is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GrantRefusalKind {
+	/// Its holders, none of them the caller.
+	NotHeld {
+		/// Who holds it.
+		holders: Vec<Grantee>,
+	},
+	/// The collection declares no such field.
+	NoField,
+	/// The field is a counter, which takes increment and decrement alone.
+	Counter,
+	/// The field is no counter, so it takes set alone.
+	NoCounter,
+	/// A counter moves by one at a time for any caller outside the
+	/// package, and this moves it by more.
+	Step {
+		/// How far it moves.
+		by: u64,
+	},
+}
+
+impl GrantRefusal {
+	/// The refusal `err` is, where it is one.
+	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
+
+	fn message(&self) -> String {
+		let target = match &self.field {
+			Some(field) => {
+				format!("`{field}` of `{}/{}`", self.collection, self.key)
+			}
+			None => format!("`{}/{}`", self.collection, self.key),
+		};
+		let verb = self.verb;
+		match &self.kind {
+			GrantRefusalKind::NoField => {
+				format!("{verb} names no field of {target}'s collection")
+			}
+			GrantRefusalKind::Counter => format!(
+				"{target} is a counter, which takes increment and decrement \
+				 alone, never {verb}"
+			),
+			GrantRefusalKind::NoCounter => {
+				format!("{target} is no counter, so it takes set, never {verb}")
+			}
+			GrantRefusalKind::Step { by } => format!(
+				"{target} moves by one at a time for {}, and this {verb} \
+				 moves it by {by}",
+				self.caller
+			),
+			GrantRefusalKind::NotHeld { holders } => {
+				let held = Self::held_by(holders);
+				format!(
+					"{verb} of {target} is held by {held}, and {} holds none \
+					 of it",
+					self.caller
+				)
+			}
+		}
+	}
+
+	/// Who holds a verb, as a refusal says it: the action to call where one
+	/// holds it, a role noting that none exists yet.
+	fn held_by(holders: &[Grantee]) -> String {
+		holders
+			.iter()
+			.map(|grantee| match grantee {
+				Grantee::Anyone => "anyone".into(),
+				Grantee::SignedIn => "anyone signed in".into(),
+				Grantee::Members => "the package's members".into(),
+				Grantee::Author => "the record's author".into(),
+				Grantee::Role(role) => {
+					format!(
+						"the role `{role}`, which no one holds until roles exist"
+					)
+				}
+				Grantee::Nobody => "nobody but the package".into(),
+				Grantee::Action(path) => {
+					format!("the action `{path}` alone, so call it")
+				}
+			})
+			.collect::<Vec<_>>()
+			.join(" or ")
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+
+	fn grants() -> Grants {
+		let mut grants = Grants {
+			read: vec![Grantee::Anyone],
+			create: vec![Grantee::Members],
+			delete: vec![Grantee::Author],
+			fields: default(),
+		};
+		grants.fields.insert("count".into(), FieldGrants {
+			set: None,
+			increment: Some(vec![Grantee::Anyone]),
+			decrement: Some(vec![Grantee::Nobody]),
+		});
+		grants.fields.insert("title".into(), FieldGrants {
+			set: Some(vec![Grantee::Author, Grantee::Role("mod".into())]),
+			..default()
+		});
+		grants.fields.insert("address".into(), FieldGrants {
+			set: Some(vec![Grantee::SignedIn]),
+			..default()
+		});
+		grants.fields.insert("address.city".into(), FieldGrants {
+			set: Some(vec![Grantee::Action(fwd_path!("moves"))]),
+			..default()
+		});
+		grants
+	}
+
+	fn did(text: &str) -> Did { Did::parse(text).unwrap() }
+
+	fn check(op: RecordOp, caller: Caller, author: Option<&Did>) -> Result {
+		let cx = GrantContext {
+			caller: &caller,
+			author,
+			member: false,
+		};
+		grants()
+			.check(&nsid!("org.beet.test.todo"), &Rkey::SELF, &op, &cx)
+			.map_err(BevyError::from)
+	}
+
+	#[crate::test]
+	fn checks_each_verb_against_its_holders() {
+		let ada = did("did:web:ada.example");
+		check(RecordOp::increment("count"), Caller::Anonymous, None).unwrap();
+		// a forged set of a counter
+		check(
+			RecordOp::Set {
+				value: value!({ "count": 1000000 }),
+			},
+			Caller::Anonymous,
+			None,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("is a counter");
+		check(RecordOp::decrement("count"), Caller::Anonymous, None)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("held by nobody but the package");
+		// the package's own process holds every verb
+		check(RecordOp::decrement("count"), Caller::Package, None).unwrap();
+		// a member alone creates
+		check(
+			RecordOp::Create { value: value!({}) },
+			Caller::Account(ada.clone()),
+			None,
+		)
+		.unwrap_err();
+		// the author alone sets the title, and no role exists yet
+		let title = RecordOp::Set {
+			value: value!({ "title": "milk" }),
+		};
+		check(title.clone(), Caller::Account(ada.clone()), Some(&ada)).unwrap();
+		check(
+			title,
+			Caller::Account(did("did:web:bob.example")),
+			Some(&ada),
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("no one holds until roles exist");
+		// a group's fields are checked apart, the action named
+		check(
+			RecordOp::Set {
+				value: value!({ "address": { "city": "Hobart" } }),
+			},
+			Caller::Account(ada.clone()),
+			None,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`address.city`")
+		.xpect_contains("the action `moves` alone, so call it");
+		// a group set whole is the group's
+		check(
+			RecordOp::Set {
+				value: value!({ "address": null }),
+			},
+			Caller::Account(ada),
+			None,
+		)
+		.unwrap();
+		check(
+			RecordOp::Set {
+				value: value!({ "colour": "red" }),
+			},
+			Caller::Package,
+			None,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("names no field");
+		check(RecordOp::increment("title"), Caller::Package, None)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("is no counter");
+	}
+
+	#[crate::test]
+	fn a_member_holds_what_members_do() {
+		let caller = Caller::Account(did("did:web:ada.example"));
+		let cx = GrantContext {
+			caller: &caller,
+			author: None,
+			member: true,
+		};
+		grants()
+			.check(
+				&nsid!("org.beet.test.todo"),
+				&Rkey::SELF,
+				&RecordOp::Create { value: value!({}) },
+				&cx,
+			)
+			.unwrap();
+		grants().names_members().xpect_true();
+	}
+
+	#[crate::test]
+	fn a_refusal_round_trips() {
+		let refusal =
+			check(RecordOp::decrement("count"), Caller::Anonymous, None)
+				.unwrap_err();
+		let refusal = GrantRefusal::of(&refusal).unwrap().clone();
+		let value = Value::from_serde(&refusal).unwrap();
+		value
+			.into_serde::<GrantRefusal>()
+			.unwrap()
+			.xpect_eq(refusal);
+	}
+
+	fn decl(key: RecordKeyKind) -> CollectionDecl {
+		CollectionDecl {
+			name: nsid!("org.beet.test.todo"),
+			owner: Owner::Package,
+			from: None,
+			permissions: default(),
+			key,
+			grants: grants(),
+			fields: Some(ValueSchema::Struct(StructSchema {
+				fields: vec![
+					NamedFieldSchema::new(
+						"title",
+						ValueSchema::String(default()),
+					)
+					.with_on_missing(OnMissing::Zero),
+					NamedFieldSchema::new("count", ValueSchema::I64(default()))
+						.with_on_missing(OnMissing::Zero),
+				],
+				..default()
+			})),
+			fields_document: None,
+			seed: None,
+		}
+	}
+
+	#[crate::test]
+	fn diffs_a_change_into_its_verbs() {
+		let tid = decl(RecordKeyKind::Tid);
+		let held = value!({ "title": "Sow", "count": 2 });
+		// a counter moves, every other field changed is set
+		RecordOp::diff(
+			&tid,
+			Some(&held),
+			Some(&value!({ "title": "Sow beets", "count": 3 })),
+		)
+		.unwrap()
+		.xpect_eq(vec![
+			RecordOp::Set {
+				value: value!({ "title": "Sow beets" }),
+			},
+			RecordOp::increment("count"),
+		]);
+		RecordOp::diff(&tid, Some(&held), Some(&held))
+			.unwrap()
+			.xpect_empty();
+		RecordOp::diff(&tid, Some(&held), None)
+			.unwrap()
+			.xpect_eq(vec![RecordOp::Delete]);
+		// created at the counter's default, then moved
+		RecordOp::diff(&tid, None, Some(&held))
+			.unwrap()
+			.xpect_eq(vec![
+				RecordOp::Create {
+					value: value!({ "title": "Sow", "count": 0 }),
+				},
+				RecordOp::Increment {
+					field: "count".into(),
+					by: 2,
+				},
+			]);
+		// the one literal key's record changes from its default
+		RecordOp::diff(
+			&decl(RecordKeyKind::Literal(Rkey::SELF)),
+			None,
+			Some(&value!({ "title": "", "count": 1 })),
+		)
+		.unwrap()
+		.xpect_eq(vec![RecordOp::increment("count")]);
+	}
+}

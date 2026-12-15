@@ -42,9 +42,9 @@ this?" rather than one inferred from the process stage.
 
 Every event is a row of the `org.beet.net.analyticsEvent` table in the package's tables the moment it happens, written by whichever runtime saw it, with nothing buffered: the Worker writes its object directly and the box through the Worker's mount, so both record at once and nothing is lost when one stops. The nightly job reduces each complete day to `org.beet.net.analyticsRollup` rows in the same table, then moves each day older than thirty to the `cold-archive` R2 bucket as one SQLite file, `analytics/events/<date>.db`, before retiring its rows. The aggregates are the long history and the archives the raw one; nothing in the archive expires, and its lock refuses a delete or an overwrite of a file younger than thirty days.
 
-The job is a partition action, `analytics/rollup` in the `<PartitionRouter>` beneath the tables' declaration: it runs where the tables' partition is hosted, inside the object in the Worker, holding it from its first read to its last write, so two runs never interleave. Every caller is a `PartitionCall` sending it a request through the tables. Its archive is the bucket by `bx:ref`, which the object reaches through the Worker's binding (`{R2Binding("ARCHIVE")}`) and a local launch through its stand-in.
+The job is the `analytics/rollup` route, an action run inside the package's tables: called from anywhere, it runs where their partition is hosted, inside the object in the Worker, holding it from its first read to its last write, so two runs never interleave. Its archive is the bucket by `bx:ref`, which the object reaches through the Worker's binding (`{R2Binding("ARCHIVE")}`) and a local launch through its stand-in.
 
-`analytics rollup` is that call, its params (`--full`, `--keep-days`) forwarded to the job, and the Worker's cron trigger runs the same command at 03:00 UTC (`<ScheduledJobBlock {InvokeTarget($entity:site_worker)}/>`), dispatched into this entry's commands, a url space no fetch reaches, as a function runs the command it launches on. So a sweep that rolls up and archives the analytics is reachable by nothing but its timer and the package's own operators.
+`analytics rollup` is that route, its params (`--full`, `--keep-days`) the job's own, and the Worker's cron trigger runs the same command at 03:00 UTC (`<ScheduledJobBlock {InvokeTarget($entity:site_worker)}/>`), dispatched into this entry's commands, a url space no fetch reaches, as a function runs the command it launches on. So a sweep that rolls up and archives the analytics is reachable by nothing but its timer and the package's own operators.
 
     beet --entry=site analytics summary           # the aggregates + the raws after them, from the store the site writes to
     beet --entry=site --stage=prod --service-access=remote analytics summary   # the same config, deployed, through the Worker's mount
@@ -65,8 +65,10 @@ starts cold with no purge).
 Every route the site serves is one it names: `<Status/>` answers the runtime's
 state at `/status` (a page, or json for the health check),
 `<AnalyticsBeacon/>` takes the page views the analytics script posts,
-`<RecordVisit/>` the page loads the layout's recorder posts, counted in the
-package tables apart from analytics, and
+`<ServeRecords/>` the package's own records at `/_records`, each change checked
+against its collection's grants, ie the increment of the visit count the
+layout's recorder sends per page load, counted in the package tables apart
+from analytics, and
 `<ClientIoRoute/>` is the channel `--watch` reloads a browser over, in a binary
 that has one. Two routes are kept to the package's own runtimes, each refusing
 a request the runtime key did not sign and recording no analytics:
@@ -462,6 +464,11 @@ binary serves the records and the comments (`atproto`).
 	     IndexedDB, which the tab and the service worker both read; a
 	     terminal session keeps its own in its session layer -->
 	<IndexedDbStore bx:cfg="feature:web" db_name="beet-site" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<!-- the page loads the site has counted, a counter anyone moves by one
+	     per load and nobody sets, shown by the home page's `<VisitCount/>` -->
+	<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone">
+		<CounterField name="count" increment="anyone"/>
+	</Collection>
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer, SshHostKeyRef($entity:ssh_host_key))}>
 		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Instance document="templates/Styles.bsx"/>
@@ -477,9 +484,10 @@ binary serves the records and the comments (`atproto`).
 			<!-- the address every page's server islands are fetched from,
 			     `/_server-islands/<page>/<name>`, listed by none of the above -->
 			<ServerIslands/>
-			<!-- `POST /_visit`, each page load the layout's `<VisitRecorder/>`
-			     announces, answering the home page's `visits` island -->
-			<RecordVisit/>
+			<!-- `/_records`, the package's own records to its visitors: each
+			     page load the layout's `<VisitRecorder/>` announces increments
+			     `org.beet.visits`, answering the home page's `visits` island -->
+			<ServeRecords/>
 			<!-- the blog as a standard.site publication on `beet.org`'s public repo,
 			     one document per dated post. The served half reads the index
 			     `social/publish` commits at `derived/standard-site.json`: the
@@ -572,10 +580,10 @@ binary serves the records and the comments (`atproto`).
 	     stack's, for a build that links the suites -->
 	<TableConformance bx:cfg="feature:testing"/>
 	<!-- the nightly job, by hand or by the Worker's cron trigger, which
-	     dispatches it into this url space, one no fetch reaches. The job
-	     itself is a partition action beneath the tables, see "Analytics, and
-	     what outlives it" above. -->
-	<Route path="analytics/rollup" {PartitionCall{path: "analytics/rollup"}}/>
+	     dispatches it into this url space, one no fetch reaches. It runs
+	     inside the package's tables, see "Analytics, and what outlives it"
+	     above. -->
+	<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 	<!-- the deploy credentials this entry deploys with, one per provider,
 	     `beet-site-deploy` at each, sealed in this entry's own document:
 	     declared once outside every `<Stack>`, since a document holds one of
@@ -611,15 +619,10 @@ binary serves the records and the comments (`atproto`).
 			     partition is a Durable Object in the `TABLES` namespace, on the
 			     box the signed client at the Worker's mount its stage names (the
 			     `local` stage's a `wrangler dev` on this machine), and locally a
-			     SQLite file per partition. Its partition router holds
-			     the job, run inside the partition it reads. -->
+			     SQLite file per partition. -->
 			<DurableObjectStore bx:ref="tables" binding="TABLES"
 				mounts={[{url:"https://beet.org/_tables", stage:"prod"}, {url:"https://dev.beet.org/_tables", stage:"dev"}, {url:"http://127.0.0.1:8787/_tables", stage:"local"}]}
-				{PackageTableStore}>
-				<PartitionRouter>
-					<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
-				</PartitionRouter>
-			</DurableObjectStore>
+				{PackageTableStore}/>
 			<!-- the PACKAGE STORE, the public repo every release of the site is
 			     published into, records and blobs by cid: the Worker reads it
 			     through its `PACKAGE` binding, the box as the bucket's parked read pair.

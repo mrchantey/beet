@@ -1,8 +1,8 @@
 //! Integration test for the cross-transport analytics flow: a web page request
 //! records a `Request` event and the web client beacon records a `PageView`,
 //! both persisted to the same store without dropping prior data, and the
-//! site's page-load count shares those package tables without touching what
-//! analytics counts.
+//! site's visit count, a counter record of the package, shares those package
+//! tables without touching what analytics counts.
 //!
 //! This exercises the full path the unit tests only touch in pieces: emitter ->
 //! the `On<AnalyticsEvent>` observer -> the `AnalyticsStore` over the package's
@@ -44,12 +44,35 @@ async fn seed(store: &AnalyticsStore) -> Uuid {
 	prior_id
 }
 
-/// The world with `route` beside its own routes, an empty child when none.
-async fn analytics_world(route: impl Bundle) -> AnalyticsWorld {
+/// The visits collection, as the site's entry declares it.
+const VISITS: &str = r#"<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone">
+	<CounterField name="count" increment="anyone"/>
+</Collection>"#;
+
+/// The world with `route` beside its own routes, an empty child when none,
+/// its package compiled from `entry` where given.
+async fn analytics_world(
+	route: impl Bundle,
+	entry: Option<&str>,
+) -> AnalyticsWorld {
 	let dir = TempDir::new_ws().unwrap();
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
 	world.insert_resource(pkg_config!());
-	let package = world.spawn(PackageStore::root(BlobStore::temp())).id();
+	let source = BlobStore::temp();
+	let package = world.spawn(PackageStore::root(source.clone())).id();
+	if let Some(entry) = entry {
+		source
+			.insert(&fwd_path!("main.bsx"), entry.to_string())
+			.await
+			.unwrap();
+		let linked = world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::compile_documents(&world, &source).await
+			})
+			.await
+			.unwrap();
+		world.entity_mut(package).insert(linked);
+	}
 	let tables = world
 		.spawn((
 			ChildOf(package),
@@ -104,7 +127,7 @@ async fn web_flow_records_and_retains_prior() {
 		store: readback,
 		prior_id,
 		_dir,
-	} = analytics_world(()).await;
+	} = analytics_world((), None).await;
 
 	// a web page request -> a Request event (carrying the user agent).
 	world
@@ -153,10 +176,10 @@ async fn web_flow_records_and_retains_prior() {
 		.xpect_false();
 }
 
-/// The page-load count is a key-value entry of the same package tables
-/// analytics writes, and recording a load leaves analytics' own meanings
-/// alone: a session loading two pages is still one visit with no extra page
-/// view, however many loads the counter advances by.
+/// The visit count is a counter record of the same package tables analytics
+/// writes, and recording a load leaves analytics' own meanings alone: a
+/// session loading two pages is still one visit with no extra page view,
+/// however many loads the counter advances by.
 #[beet::test]
 async fn page_loads_share_the_package_tables() {
 	let AnalyticsWorld {
@@ -165,34 +188,42 @@ async fn page_loads_share_the_package_tables() {
 		store: readback,
 		_dir,
 		..
-	} = analytics_world(RecordVisit).await;
+	} = analytics_world(ServeRecords {}.into_snippet_bundle(), Some(VISITS)).await;
 	let session = Uuid::new_v4();
 	for _ in 0..2 {
-		let body =
-			format!(r#"{{"token":"{}","page":"/about"}}"#, Uuid::new_v4());
+		let change = RecordChange::new(VisitRecorder::ops());
 		world
 			.entity_mut(root)
 			.exchange(
-				Request::post(RecordVisit::PATH)
+				Request::post(VisitRecorder::action().as_str())
 					.with_header_raw(
 						"cookie",
 						&format!("beet_session={session}"),
 					)
-					.with_body(body.into_bytes())
+					.with_header_raw(
+						RecordWriter::TOKEN_HEADER,
+						&Uuid::new_v4().to_string(),
+					)
+					.with_body(MediaType::Json.serialize(&change).unwrap())
 					.with_content_type(MediaType::Json),
 			)
 			.await
 			.status()
-			.xpect_eq(StatusCode::NO_CONTENT);
+			.xpect_eq(StatusCode::OK);
 	}
 	AsyncRunner::settle_async_tasks(&mut world).await;
 
-	// the count is the package tables' own key-value entry
-	VisitCounter::new(PackageKvStore::new(readback.store().clone()))
-		.count()
+	// the count is a record of the package tables
+	readback
+		.store()
+		.get(VisitCount::COLLECTION.as_str(), Rkey::SELF)
 		.await
 		.unwrap()
-		.xpect_eq(2);
+		.unwrap()
+		.into_row()
+		.field("count")
+		.cloned()
+		.xpect_eq(Some(Value::Int(2)));
 	// analytics still counts one session and only the prior page view
 	let summary = AnalyticsSummary::from_events(
 		&readback.day(Date::today()).await.unwrap(),

@@ -303,7 +303,8 @@ pub struct CollectionDecl {
 	pub permissions: Vec<Permission>,
 	/// The record key kind.
 	pub key: RecordKeyKind,
-	/// Who holds each verb, stored and not yet enforced.
+	/// Who holds each verb, which the package's server checks each change
+	/// of a record against.
 	pub grants: Grants,
 	/// The record's schema, `None` where `from` names its lexicon.
 	#[serde(default, skip_serializing_if = "Option::is_none")]

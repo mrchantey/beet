@@ -27,6 +27,7 @@ pub(crate) use instance::activate_on_insert;
 pub use named_record::CollectionRow;
 pub use named_record::CollectionRows;
 pub(crate) use named_record::NamedRecords;
+pub use named_record::PackageCollections;
 pub use permission_request::*;
 pub use prefab_cache::InstancePrefab;
 pub use prefab_cache::PrefabCache;

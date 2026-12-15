@@ -70,12 +70,13 @@ fn runtime_bsx(port: u16) -> String {
 </Package>
 <CallOnReady {{(HttpServer{{port:{port}, canonical:false}}, DomServer)}}>
 <InMemoryTableStore {{PackageTableStore}}/>
+<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone"><CounterField name="count" increment="anyone"/></Collection>
 <Router {{(Layout(Document("templates/Shell.bsx")), BootPolicy::Immediate)}}>
 	<ServePackage/>
 	<ServeRuntimes/>
 	<ClientIoRoute/>
 	<ServerIslands/>
-	<RecordVisit/>
+	<ServeRecords/>
 	<RoutesFolder src="routes"/>
 </Router>
 </CallOnReady>"#
@@ -92,7 +93,7 @@ const SHELL_BSX: &str = r#"<PageShell>
 /// How many page-load records this document has sent.
 async fn records_sent(page: &Page) -> usize {
 	page.evaluate_value(
-		"performance.getEntriesByType('resource').filter((entry) => entry.name.endsWith('/_visit')).length",
+		"performance.getEntriesByType('resource').filter((entry) => entry.name.endsWith('/_records/org.beet.visits/self')).length",
 	)
 	.await
 	.unwrap()

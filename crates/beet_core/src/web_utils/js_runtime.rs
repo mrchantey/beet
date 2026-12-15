@@ -399,6 +399,21 @@ pub fn remove(path: &str) -> FsResult {
 	}
 }
 
+/// The origin a visitor's runtime was served from, ie
+/// `https://beetmania.beet.org`, read from the global scope's `location`, so
+/// a tab and its service worker answer alike; `None` for a host with no
+/// location, ie Deno or a Worker.
+pub fn origin() -> Option<String> {
+	js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("location"))
+		.ok()
+		.filter(|location| !location.is_undefined() && !location.is_null())
+		.and_then(|location| {
+			js_sys::Reflect::get(&location, &JsValue::from_str("origin")).ok()
+		})
+		.and_then(|origin| origin.as_string())
+		.filter(|origin| origin != "null")
+}
+
 /// The wasm equivalent of process argv (excluding the program name): the deno
 /// runner's `Deno.args` when present, else the browser location as CLI args
 /// followed by the page's bootstrap script ([`bootstrap_args`]), else a

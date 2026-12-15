@@ -1,4 +1,4 @@
-//! A record's lifecycle verbs as events, [`CreateRecord`], [`DeleteRecord`],
+//! A record's lifecycle as events, [`CreateRecord`], [`DeleteRecord`],
 //! [`ResetRecord`] and [`ExportRecord`], a draft's, [`SaveDraft`] and
 //! [`DiscardDraft`], and the user's space's, [`ResetSpace`] and [`SyncSpace`]:
 //! triggered by whatever asks (a script's `target.create_record(..)`, a
@@ -73,18 +73,40 @@ pub struct DiscardDraft {
 
 /// Discard everything the user's space on this device holds for the package
 /// `entity` is under, so it reads as a visit that never wrote, or as the
-/// tables it syncs with until the next [`SyncSpace`].
+/// tables it syncs with until the next [`SyncSpace`]. Its refusal is answered
+/// to whatever asked, never raised.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct ResetSpace {
 	/// Any entity under the package.
 	pub entity: Entity,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result>,
+}
+
+impl ResetSpace {
+	/// A reset of `entity`'s package, and the receiver awaiting its outcome.
+	pub fn new(entity: Entity) -> (Self, OnceValueRx<Result>) {
+		let (reply, receiver) = EventReply::new();
+		(Self { entity, reply }, receiver)
+	}
 }
 
 /// Sync my space on this device for the package `entity` is under with the
 /// tables the package designates for it, so what another device wrote
-/// reaches this one and this one's reaches the rest.
+/// reaches this one and this one's reaches the rest. Its refusal is answered
+/// to whatever asked, never raised.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct SyncSpace {
 	/// Any entity under the package.
 	pub entity: Entity,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result>,
+}
+
+impl SyncSpace {
+	/// A sync of `entity`'s package, and the receiver awaiting its outcome.
+	pub fn new(entity: Entity) -> (Self, OnceValueRx<Result>) {
+		let (reply, receiver) = EventReply::new();
+		(Self { entity, reply }, receiver)
+	}
 }

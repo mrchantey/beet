@@ -29,7 +29,7 @@ pub struct DesignatedTablesQuery<'w, 's, M: TableDesignation> {
 	package: OwnPackageQuery<'w, 's>,
 	designations: Query<'w, 's, (Entity, Option<&'static TableStore>), With<M>>,
 	unregistered: UnregisteredQuery<'w, 's>,
-	actions: AncestorQuery<'w, 's, (), With<PartitionActions>>,
+	actions: AncestorQuery<'w, 's, (), With<PartitionAction>>,
 }
 
 impl<M: TableDesignation> DesignatedTablesQuery<'_, '_, M> {
@@ -39,14 +39,13 @@ impl<M: TableDesignation> DesignatedTablesQuery<'_, '_, M> {
 	/// ## Errors
 	/// Errors when `subject` belongs to no package, to a package other than
 	/// the runtime's own, or to one designating no tables or several, and
-	/// when it is a partition action's ([`PartitionActions`]), which reads
+	/// when it is a partition action's ([`PartitionAction`]), which reads
 	/// its partition through its scope.
 	pub fn find(&self, subject: Entity) -> Result<Option<TableStore>> {
 		self.designation(subject)?.1.xok()
 	}
 
-	/// The declaration designated as the tables of `subject`'s package, the
-	/// entity a table store's `<PartitionRouter>` is declared beneath,
+	/// The declaration designated as the tables of `subject`'s package,
 	/// whether or not its table store has attached.
 	///
 	/// ## Errors
@@ -109,7 +108,7 @@ impl<M: TableDesignation> DesignatedTablesQuery<'_, '_, M> {
 		subject: Entity,
 	) -> Result<(Entity, Option<TableStore>)> {
 		if self.actions.contains(subject) {
-			return Err(PartitionActions::refusal(subject));
+			return Err(PartitionAction::refusal(subject));
 		}
 		let root = self.root(subject)?;
 		let marker = ShortName::of::<M>();

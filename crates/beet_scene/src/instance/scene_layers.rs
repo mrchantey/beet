@@ -234,11 +234,16 @@ impl SceneLayers {
 		let PatchRead {
 			patches,
 			unreadable,
-		} = records.read_patches().await?;
+			unlisted,
+		} = records.read_patches().await;
 		let key = Self::key(&records);
 		world
 			.with(move |world: &mut World| {
 				Self::raise_unreadable(world, unreadable);
+				// the rest laid without it, and the failure said
+				for layer in unlisted {
+					world.handle_command_error::<Self>(bevyhow!("{layer}"));
+				}
 				let mut layers = world.get_resource_or_init::<Self>();
 				let read = layers.reads.entry(key).or_default();
 				read.patches = Some(Arc::new(patches));

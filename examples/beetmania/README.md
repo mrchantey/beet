@@ -92,6 +92,10 @@ There is no framework tier between SSR and the world: below wasm the page is pla
 
 The blog, the Beetmania Almanac, is also a [standard.site](https://standard.site) publication on the `beetmania.beet.org` atproto account: `<StandardSitePub>` declares it, and the `social/publish` command writes one document per dated post to the account's public repo, each carrying the post itself as a beet scene, then announces it on Bluesky, where `beetlover.beet.org` reposts and replies. The replies to an announcement are the post's comments, read live in `templates/ArticleLayout.bsx`. Its posts are made up, so the example is where a change to that pipeline is tried before it reaches a real blog; `main.bsx` documents the commands.
 
+## The identity fixtures borrow
+
+Fixtures, doctests and examples elsewhere in beet never name beet's own identity, so a rebrand greps clean, and borrow this one: title `Beetmania`, description `Recipes, growing guides and gentle warnings for people who love beets`, homepage `https://beetmania.beet.org`, accounts `beetmania.beet.org` and `beetlover.beet.org` (below).
+
 ## Test accounts
 
 Two Bluesky accounts exist for this example, both made-up characters, their handles, dids and display names written literally in `main.bsx`:

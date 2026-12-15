@@ -42,12 +42,9 @@ the Worker:
 	<RuntimeKey/>
 	<DurableObjectStore binding="TABLES" {PackageTableStore}>
 		<ServeTables prefix="tables"/>
-		<PartitionRouter>
-			<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
-		</PartitionRouter>
 	</DurableObjectStore>
 	<R2WorkersStore bx:ref="archive" binding="ARCHIVE" {JsonTableStore{path:"tables"}}>
 		<ServeTables prefix="r2"/>
 	</R2WorkersStore>
-	<Route path="rollup" {PartitionCall{path: "analytics/rollup"}}/>
+	<Route path="rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 </Router>

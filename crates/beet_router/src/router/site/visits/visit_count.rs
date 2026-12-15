@@ -1,16 +1,27 @@
 //! [`VisitCount`]: the page loads a site has recorded, as a page shows them.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_scene::prelude::*;
 
-/// The page loads a site has recorded ([`VisitCounter`]), ie `1234 visits`:
-/// every accepted page load, a refresh among them, never a count of people
-/// or sessions.
+/// The page loads a site has recorded, ie `1234 visits`: every accepted
+/// page load, a refresh among them, never a count of people or sessions,
+/// and anyone can move it by loading a page again.
 ///
-/// Read-only: it never records. Rendered in answer to a load that just
-/// recorded ([`RecordVisit`]) it shows exactly the count that load
-/// committed, carried on its request ([`CommittedVisits`]); anywhere else it
-/// reads the count live from its package's tables, so a page cached whole
-/// must hold it in a [`ServerIsland`]:
+/// The count is the `count` of the package's record
+/// [`VisitCount::COLLECTION`]`/self`, a counter its declaration lets anyone
+/// increment and nobody set, which the [`VisitRecorder`] increments once per
+/// page load through the package's records route ([`ServeRecords`]):
+///
+/// ```html
+/// <Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone">
+/// 	<CounterField name="count" increment="anyone"/>
+/// </Collection>
+/// ```
+///
+/// Read-only: it never records. Rendered in answer to the load that just
+/// recorded it shows exactly the count that load committed
+/// ([`CommittedRecord`]); anywhere else it reads the count live, so a page
+/// cached whole must hold it in a [`ServerIsland`]:
 ///
 /// ```html
 /// <ServerIsland name="visits" ignore>
@@ -22,19 +33,17 @@ use beet_core::prelude::*;
 /// The live read is async content: it parks a [`TemplatePending`]
 /// dependency on its build root, which the island step awaits before the
 /// island renders. A count never recorded reads zero; a failed read, a
-/// package declaring no tables among them, rides [`TemplateError`] like any
-/// build failure, so it never shows as zero and the placeholder keeps its
-/// fallback.
+/// package declaring no visits collection or no tables among them, rides
+/// [`TemplateError`] like any build failure, so it never shows as zero and
+/// the placeholder keeps its fallback.
 #[template(system)]
 pub fn VisitCount(stack: Res<RequestContextStack>) -> impl Bundle {
-	let committed = stack
-		.try_current()
-		.and_then(|cx| cx.extensions().get::<CommittedVisits>())
-		.map(|committed| committed.0);
+	let committed = CommittedRecord::of(&stack, &VisitCount::id())
+		.map(|value| VisitCount::count_of(value.as_ref()));
 	OnSpawn::new(move |entity: &mut EntityWorldMut| -> Result {
 		match committed {
 			Some(count) => {
-				entity.with_child(VisitCount::text(count));
+				entity.with_child(VisitCount::text(count?));
 				Ok(())
 			}
 			None => TemplatePending::park_task(
@@ -47,18 +56,52 @@ pub fn VisitCount(stack: Res<RequestContextStack>) -> impl Bundle {
 	})
 }
 
-/// The count a request's own page load committed, carried in its
-/// [`Extensions`] by [`RecordVisit`] so the island it renders shows that
-/// count, never a later read. An extension, so no client can claim one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CommittedVisits(pub u64);
-
 impl VisitCount {
-	/// Read the count from the package tables of `entity`, then spawn it
-	/// under it and resolve the dependency.
+	/// The collection whose `self` record holds the count.
+	pub const COLLECTION: Nsid = nsid!("org.beet.visits");
+	/// The counter field holding it.
+	pub const FIELD: &'static str = "count";
+
+	/// The record holding the count.
+	pub fn id() -> RecordId { RecordId::named(Self::COLLECTION, Rkey::SELF) }
+
+	/// The count `record` holds, zero where nothing is held.
+	fn count_of(record: Option<&Value>) -> Result<u64> {
+		match record.and_then(|record| record.get(Self::FIELD)) {
+			None | Some(Value::Null) => 0.xok(),
+			Some(count) => u64::try_from(count.as_i64()?).map_err(|_| {
+				bevyhow!("the visit count is negative, which no load leaves")
+			}),
+		}
+	}
+
+	/// Read the count of the package of `entity`, its record completed
+	/// from its declaration's default.
+	async fn count(entity: &AsyncEntity) -> Result<u64> {
+		let package = PackageCollections::of(entity).await?;
+		let default = package
+			.collections
+			.get(&Self::COLLECTION)
+			.and_then(CollectionDecl::default_value)
+			.ok_or_else(|| {
+				bevyhow!(
+					"`<VisitCount/>` reads `{}`, which the package declares \
+					 none of: declare `<Collection name=\"{}\" \
+					 owner=\"package\" key=\"literal:self\" \
+					 read=\"anyone\">` holding `<CounterField \
+					 name=\"count\" increment=\"anyone\"/>`",
+					Self::COLLECTION,
+					Self::COLLECTION,
+				)
+			})?;
+		let record = package.records.get(&Self::id(), default).await?;
+		Self::count_of(Some(&record))
+	}
+
+	/// Read the count from the package of `entity`, then spawn it under it
+	/// and resolve the dependency.
 	async fn read(entity: AsyncEntity, guard: PendingGuard) {
-		let count =
-			async { VisitCounter::resolve(&entity).await?.count().await }.await;
+		let count = Self::count(&entity).await;
 		let parent = entity.id();
 		entity
 			.world()
@@ -89,36 +132,88 @@ impl VisitCount {
 	}
 }
 
-#[cfg(test)]
-mod test {
+#[cfg(all(test, feature = "compile"))]
+pub(super) mod test {
+	use crate::launch::test_package;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// A router in a package designating `store` its tables, its home page
-	/// holding the count in an island, and the island route.
-	fn site(store: TableStore) -> (World, Entity) {
-		let mut world = App::new()
-			.with_plugins((AsyncPlugin, RouterPlugin))
-			.world_mut()
-			.xmap(core::mem::take);
-		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
-		world.spawn((ChildOf(root), store, PackageTableStore));
-		let router = world
-			.spawn((ChildOf(root), Router, children![
-				render_action::fixed_func_route("", || rsx! {
-					<ServerIsland
-						name="visits"
-						content={|| rsx! { <p><VisitCount/>" and counting"</p> }}
-					/>
-				}),
-				rsx! { <ServerIslands/> },
-			]))
-			.flush();
+	/// The visits collection, as a site's entry declares it.
+	const COLLECTION: &str = r#"<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone">
+		<CounterField name="count" increment="anyone"/>
+	</Collection>"#;
+
+	/// The home page, the count in an island under the recorder.
+	const HOME: &str = "<VisitRecorder/>\n\n<ServerIsland name=\"visits\" ignore>\n\t<p><VisitCount/> and counting</p>\n\t<p slot=\"fallback\">Every visit counts.</p>\n</ServerIsland>\n";
+
+	/// The blog, the recorder alone.
+	const BLOG: &str = "<VisitRecorder/>\n\nposts\n";
+
+	/// A site declaring the visits collection, serving its records and
+	/// islands, its home page showing the count and its blog not, its
+	/// package tables `tables` where given, and the router at its root.
+	pub(in crate::router::site::visits) async fn site(
+		tables: Option<TableStore>,
+	) -> (World, Entity) {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let main = format!(
+			r#"<Router {{(CacheHeaders, CacheHeadersMiddleware)}}>
+				{COLLECTION}
+				<ServerIslands/>
+				<ServeRecords/>
+				<Route path="/" {{ScenePage{{document:"index.md"}}}}/>
+				<Route path="blog" {{ScenePage{{document:"blog.md"}}}}/>
+			</Router>"#
+		);
+		let router = test_package::load_own_files(&mut world, &[
+			("index.md", HOME),
+			("blog.md", BLOG),
+			("main.bsx", &main),
+		])
+		.await;
+		if let Some(tables) = tables {
+			world.spawn((ChildOf(router), tables, PackageTableStore));
+		}
 		(world, router)
 	}
 
-	async fn island(world: &mut World, router: Entity) -> Response {
+	/// The count `store` holds, zero before the first.
+	pub(in crate::router::site::visits) async fn count(
+		store: &TableStore,
+	) -> i64 {
+		store
+			.get(VisitCount::COLLECTION.as_str(), Rkey::SELF)
+			.await
+			.unwrap()
+			.and_then(|row| row.into_row().field("count").cloned())
+			.map_or(0, |count| count.as_i64().unwrap())
+	}
+
+	/// The change one load of `page` sends, answering `island` where named.
+	pub(in crate::router::site::visits) fn load(
+		token: Uuid,
+		page: &str,
+		island: Option<&str>,
+	) -> Request {
+		Request::post(VisitRecorder::action().as_str())
+			.with_body(
+				MediaType::Json
+					.serialize(&RecordChange {
+						ops: VisitRecorder::ops(),
+						page: Some(page.into()),
+						island: island.map(Into::into),
+					})
+					.unwrap(),
+			)
+			.with_content_type(MediaType::Json)
+			.with_header_raw(RecordWriter::TOKEN_HEADER, &token.to_string())
+	}
+
+	pub(in crate::router::site::visits) async fn island(
+		world: &mut World,
+		router: Entity,
+	) -> Response {
 		world
 			.entity_mut(router)
 			.exchange(
@@ -128,85 +223,51 @@ mod test {
 			.await
 	}
 
-	/// The count reads what the counter recorded, zero before the first
-	/// load, worded as visits, and reading it records nothing.
+	/// The count reads what was recorded, zero before the first load,
+	/// worded as visits in place inside its document, and reading it
+	/// records nothing.
 	#[beet_core::test]
 	async fn reads_the_recorded_count() {
 		let store = TableStore::new(InMemoryTableStore::new());
-		let (mut world, router) = site(store.clone());
+		let (mut world, router) = site(Some(store.clone())).await;
 		island(&mut world, router)
 			.await
 			.unwrap_str()
 			.await
 			.xpect_contains("<p><span>0 visits</span> and counting</p>");
-		let counter = VisitCounter::new(PackageKvStore::new(store));
-		counter.record(Uuid::new_v4()).await.unwrap();
-		island(&mut world, router)
-			.await
-			.unwrap_str()
-			.await
-			.xpect_contains("<span>1 visit</span>");
-		counter.record(Uuid::new_v4()).await.unwrap();
-		island(&mut world, router)
-			.await
-			.unwrap_str()
-			.await
-			.xpect_contains("<span>2 visits</span>");
-		counter.count().await.unwrap().xpect_eq(2);
-	}
-
-	/// REGRESSION: beet.org's markdown home page rendered its count after
-	/// the words around it, `and counting<span>0 visits</span>`: an island's
-	/// content is a body held in a component value, whose entities, its child
-	/// order, a value's serde form once wrote sorted by key.
-	#[cfg(feature = "compile")]
-	#[beet_core::test]
-	async fn a_document_keeps_the_count_in_place() {
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let root = test_package::load_own_files(&mut world, &[
-			(
-				"index.md",
-				"<ServerIsland name=\"visits\">\n\t<p><VisitCount/> and counting</p>\n</ServerIsland>\n",
-			),
-			(
-				"main.bsx",
-				r#"<Router>
-					<InMemoryTableStore {PackageTableStore}/>
-					<ServerIslands/>
-					<Route path="/" {ScenePage{document:"index.md"}}/>
-				</Router>"#,
-			),
-		])
-		.await;
-		island(&mut world, root)
-			.await
-			.unwrap_str()
-			.await
-			.xpect_contains("<p><span>0 visits</span> and counting</p>");
+		for expected in ["1 visit", "2 visits"] {
+			world
+				.entity_mut(router)
+				.exchange(load(uuid_ext::now_v7(), "/", None))
+				.await
+				.into_result()
+				.await
+				.unwrap();
+			island(&mut world, router)
+				.await
+				.unwrap_str()
+				.await
+				.xpect_contains(&format!("<span>{expected}</span>"));
+		}
+		count(&store).await.xpect_eq(2);
 	}
 
 	/// A page of a package designating no tables, or tables that fail,
 	/// fails its island rather than showing zero.
 	#[beet_core::test]
 	async fn a_failed_read_is_never_zero() {
-		let (mut world, router) =
-			site(TableStore::new(InMemoryTableStore::new()));
-		let designation = world
-			.query_filtered::<Entity, With<PackageTableStore>>()
-			.single(&world)
-			.unwrap();
-		world.entity_mut(designation).remove::<PackageTableStore>();
+		let (mut world, router) = site(None).await;
 		island(&mut world, router)
 			.await
 			.into_result()
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("declares none");
+			.xpect_contains("PackageTableStore");
 
 		let faulty = FaultyTableStore::new(InMemoryTableStore::new())
 			.with_fault(TableOp::Get, TableFault::Unavailable);
-		let (mut world, router) = site(TableStore::new(faulty));
+		let (mut world, router) = site(Some(TableStore::new(faulty))).await;
 		island(&mut world, router)
 			.await
 			.into_result()

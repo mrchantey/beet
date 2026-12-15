@@ -35,6 +35,12 @@ pub struct Record {
 	pub id: Option<RecordId>,
 	/// What the record holds, the default and then what was written.
 	pub value: Value,
+	/// Who created it, read only: a package collection's record keeps the
+	/// account its server stamped at create, which the `author` grantee
+	/// compares with the caller, never a field a caller writes. `None` for
+	/// a user's record, always theirs, an inline one, and one the package
+	/// created itself.
+	pub author: Option<Did>,
 }
 
 impl Record {

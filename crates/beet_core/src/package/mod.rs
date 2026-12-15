@@ -42,7 +42,10 @@
 //!   documents, which merge
 //! - [`Collection`], named state the entry declares, hoisted as
 //!   [`Collections`] with each collection's [`Grants`], its seed and its
-//!   lexicon, or the [`Permission`]s one of the user's requests
+//!   lexicon, or the [`Permission`]s one of the user's requests; a package
+//!   collection's six [`RecordVerb`]s, a change to one of its records as its client
+//!   sends it ([`RecordOp`]), from a [`Caller`], and the [`GrantRefusal`] of a
+//!   verb its grants do not give the caller
 //! - [`AuthorizationRecord`], the permissions the user authorized a
 //!   package, kept in their home
 //! - [`Home`], an account's home package by name
@@ -86,6 +89,8 @@ mod patch;
 #[cfg(feature = "serde")]
 mod permission;
 #[cfg(feature = "serde")]
+mod record_verb;
+#[cfg(feature = "serde")]
 mod records;
 #[cfg(feature = "serde")]
 mod runtime;
@@ -122,6 +127,8 @@ pub use package_ignore::*;
 pub use patch::*;
 #[cfg(feature = "serde")]
 pub use permission::*;
+#[cfg(feature = "serde")]
+pub use record_verb::*;
 #[cfg(feature = "serde")]
 pub use records::*;
 #[cfg(feature = "serde")]

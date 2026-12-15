@@ -129,24 +129,39 @@ impl TableWire {
 	/// `handler` with the scope in its extensions, and everything else from
 	/// the partition's own provider. A host with no handler answers an
 	/// action `501` naming it. The caller answers one request of a partition
-	/// at a time, so no other lands between an action's read and its write.
+	/// at a time, so no other lands between an action's read and its write,
+	/// and an action's writes land as one apply once it answers with
+	/// success, none of them where it fails ([`PartitionScope::commit`]).
 	pub async fn host(
 		scope: PartitionScope,
 		handler: Option<&PartitionHandler>,
 		path: &[SmolStr],
 		request: Request,
 	) -> Response {
-		let provider = scope.store().provider();
+		let provider = scope.direct().provider();
 		match (path, handler) {
 			([segment, action @ ..], Some(handler))
 				if segment == Self::ACTION =>
 			{
 				let mut request = Self::action_request(request, action);
 				request.extensions.insert(scope.clone());
-				handler
-					.call(request)
-					.await
-					.unwrap_or_else(Self::error_response)
+				// the action's writes land once it answers with success
+				match handler.call(request).await {
+					Ok(response) if response.status().is_success() => {
+						match scope.commit().await {
+							Ok(()) => response,
+							Err(err) => Self::error_response(err),
+						}
+					}
+					Ok(response) => {
+						scope.discard();
+						response
+					}
+					Err(err) => {
+						scope.discard();
+						Self::error_response(err)
+					}
+				}
 			}
 			([segment, ..], None) if segment == Self::ACTION => {
 				Self::no_handler(&format!("`{}`", provider.describe()))
@@ -174,8 +189,8 @@ impl TableWire {
 			StatusCode::NOT_IMPLEMENTED,
 			format!(
 				"{host} hosts partition actions and has no `PartitionHandler` \
-				 to run them: declare a `<PartitionRouter>` beneath its table \
-				 store"
+				 to run them: the router crate's `RouterPlugin` fills one \
+				 running the package's `PartitionAction` routes"
 			),
 		)
 	}

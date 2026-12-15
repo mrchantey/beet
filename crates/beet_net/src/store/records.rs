@@ -89,6 +89,14 @@ pub struct Records {
 	sync: Result<TableStore, SmolStr>,
 	/// Each named collection's owner and seed, as its declaration says.
 	collections: HashMap<Nsid, Declared>,
+	/// The package's server, where a visitor sends the verbs its changes to
+	/// the package's records make, `None` where this process writes them.
+	package_client: Option<RecordsClient>,
+	/// Who changes the package's records, the package's own process unless
+	/// its server serves a caller ([`with_caller`](Self::with_caller)).
+	caller: Caller,
+	/// Whether the caller is a member of the package's space.
+	member: bool,
 }
 
 /// One of the five layers a runtime reads through, in the order they lay
@@ -145,6 +153,29 @@ pub struct PatchRead {
 	pub patches: Vec<LayerPatch>,
 	/// Each row that reads as no patch, laid over no scene.
 	pub unreadable: Vec<UnreadablePatch>,
+	/// Each layer whose patch table could not be listed, ie a visitor's
+	/// origin out of reach, read as holding none so the rest still lay.
+	pub unlisted: Vec<UnlistedLayer>,
+}
+
+/// A layer whose patch table could not be listed, read as holding no
+/// patch.
+#[derive(Debug, Clone, PartialEq, Get)]
+pub struct UnlistedLayer {
+	/// The layer.
+	layer: Layer,
+	/// Why it could not be listed.
+	message: SmolStr,
+}
+
+impl core::fmt::Display for UnlistedLayer {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		write!(
+			f,
+			"the {:?} layer's patches could not be listed: {}",
+			self.layer, self.message
+		)
+	}
 }
 
 /// A row of a layer's patch table that reads as no patch, corrupt or
@@ -167,6 +198,9 @@ pub struct UnreadablePatch {
 #[derive(Debug, Clone)]
 struct Declared {
 	owner: Owner,
+	/// The whole declaration where given, the grants a change of a
+	/// package's record is checked against.
+	decl: Option<CollectionDecl>,
 	seed: Option<Seed>,
 	/// The fields its records are validated against, where given.
 	fields: Option<ValueSchema>,
@@ -266,7 +300,10 @@ impl Records {
 	pub fn user(store: TableStore) -> Self {
 		Self {
 			user: LayerStore::Store(store),
-			package: LayerStore::Refused("no package tables are given".into()),
+			package: LayerStore::Refused(
+				"nothing designates a `PackageTableStore` for the package's records"
+					.into(),
+			),
 			session: None,
 			home: None,
 			public: None,
@@ -274,6 +311,9 @@ impl Records {
 			upstream: None,
 			sync: Err(Self::NO_SYNC.into()),
 			collections: default(),
+			package_client: None,
+			caller: Caller::Package,
+			member: false,
 		}
 	}
 
@@ -286,6 +326,46 @@ impl Records {
 	/// These records with the package's kept in `store`.
 	pub fn with_package(mut self, store: TableStore) -> Self {
 		self.package = LayerStore::Store(store);
+		self.package_client = None;
+		self
+	}
+
+	/// These records reaching the package's through its server, `client`,
+	/// as a visitor does: read through its route and changed by the verbs
+	/// each change makes.
+	pub fn with_package_client(mut self, client: RecordsClient) -> Self {
+		self.package = LayerStore::Store(TableStore::new(client.clone()));
+		self.package_client = Some(client);
+		self
+	}
+
+	/// These records changing the package's for `caller`, a member of the
+	/// package's space or not: what its server does for each request,
+	/// checking each change against the collection's grants for them.
+	pub fn with_caller(mut self, caller: Caller, member: bool) -> Self {
+		self.caller = caller;
+		self.member = member;
+		self
+	}
+
+	/// These records with every collection of `collections` declared, its
+	/// fields and grants given, a collection of the user's another defined
+	/// reached by the permissions the package requests of it.
+	pub fn with_collections(mut self, collections: &Collections) -> Self {
+		for decl in &collections.0 {
+			self = match decl.from {
+				Some(from) => self.with_permissions(
+					decl.name.clone(),
+					from,
+					decl.permissions.clone(),
+				),
+				None => self.with_collection(decl.name.clone(), decl.owner),
+			};
+			if let Some(declared) = self.collections.get_mut(&decl.name) {
+				declared.fields = decl.fields.clone();
+				declared.decl = Some(decl.clone());
+			}
+		}
 		self
 	}
 
@@ -334,6 +414,7 @@ impl Records {
 	pub fn with_collection(mut self, collection: Nsid, owner: Owner) -> Self {
 		self.collections.insert(collection, Declared {
 			owner,
+			decl: None,
 			seed: None,
 			fields: None,
 			requested: None,
@@ -352,6 +433,7 @@ impl Records {
 	) -> Self {
 		self.collections.insert(collection, Declared {
 			owner: Owner::User,
+			decl: None,
 			seed: None,
 			fields: None,
 			requested: Some(Requested { from, permissions }),
@@ -612,10 +694,12 @@ impl Records {
 		.xok()
 	}
 
-	/// `value` less its `$type`.
+	/// `value` less its `$type` and the creator its single writer keeps
+	/// beside a package's record ([`StoredRecord::AUTHOR`]).
 	fn without_type(mut value: Value) -> Value {
 		if let Value::Map(map) = &mut value {
 			map.remove("$type");
+			map.remove(StoredRecord::AUTHOR);
 		}
 		value
 	}
@@ -1018,17 +1102,20 @@ impl Records {
 	/// ## Errors
 	/// Errors when a layer cannot be listed.
 	pub async fn patches(&self) -> Result<Vec<LayerPatch>> {
-		self.read_patches().await?.patches.xok()
+		let read = self.read_patches().await;
+		if let Some(unlisted) = read.unlisted.first() {
+			bevybail!("{unlisted}");
+		}
+		read.patches.xok()
 	}
 
 	/// Every row of the layers' patch tables, as [`patches`](Self::patches)
 	/// orders them, each read as a patch or listed as unreadable, so one
 	/// corrupt row never fails the rest of its layer. An author's patch,
-	/// held on a branch, is the package's space's and never read here.
-	///
-	/// ## Errors
-	/// Errors when a layer cannot be listed.
-	pub async fn read_patches(&self) -> Result<PatchRead> {
+	/// held on a branch, is the package's space's and never read here. A
+	/// layer that cannot be listed is [`unlisted`](PatchRead::unlisted),
+	/// never failing the others.
+	pub async fn read_patches(&self) -> PatchRead {
 		let mut read = PatchRead::default();
 		let layers = [
 			(Layer::Package, self.package_store()),
@@ -1039,36 +1126,56 @@ impl Records {
 			let Some(store) = store else {
 				continue;
 			};
-			let mut scan = Scan::default();
-			loop {
-				let page = store
-					.scan(PatchRecord::COLLECTION.as_str(), scan.clone())
-					.await?;
-				for row in page.rows {
-					let (key, cid, row) = row.into_parts();
-					match Self::read_patch(&key, row) {
-						Ok((_, patch)) if patch.branch().is_some() => {}
-						Ok((rkey, patch)) => read.patches.push(LayerPatch {
-							layer,
-							rkey,
-							cid,
-							patch,
-						}),
-						Err(err) => read.unreadable.push(UnreadablePatch {
-							layer,
-							key,
-							cid,
-							message: err.to_string().into(),
-						}),
-					}
+			// a layer listed whole or not at all, never half laid
+			match Self::list_patch_rows(layer, store).await {
+				Ok(listed) => {
+					read.patches.extend(listed.patches);
+					read.unreadable.extend(listed.unreadable);
 				}
-				match page.cursor {
-					Some(cursor) => scan.cursor = Some(cursor),
-					None => break,
-				}
+				Err(err) => read.unlisted.push(UnlistedLayer {
+					layer,
+					message: err.to_string().into(),
+				}),
 			}
 		}
-		read.xok()
+		read
+	}
+
+	/// Every row of `store`'s patch table, `layer`'s, each read as a patch
+	/// or listed as unreadable.
+	async fn list_patch_rows(
+		layer: Layer,
+		store: &TableStore,
+	) -> Result<PatchRead> {
+		let mut read = PatchRead::default();
+		let mut scan = Scan::default();
+		loop {
+			let page = store
+				.scan(PatchRecord::COLLECTION.as_str(), scan.clone())
+				.await?;
+			for row in page.rows {
+				let (key, cid, row) = row.into_parts();
+				match Self::read_patch(&key, row) {
+					Ok((_, patch)) if patch.branch().is_some() => {}
+					Ok((rkey, patch)) => read.patches.push(LayerPatch {
+						layer,
+						rkey,
+						cid,
+						patch,
+					}),
+					Err(err) => read.unreadable.push(UnreadablePatch {
+						layer,
+						key,
+						cid,
+						message: err.to_string().into(),
+					}),
+				}
+			}
+			match page.cursor {
+				Some(cursor) => scan.cursor = Some(cursor),
+				None => return read.xok(),
+			}
+		}
 	}
 
 	/// The patch a row of the patch table at `key` holds.
@@ -1432,6 +1539,9 @@ impl Records {
 			return self.apply_requested(from, writes).await;
 		}
 		let layer = self.write_layer(first)?;
+		if layer == Layer::Package {
+			return self.apply_package(writes).await;
+		}
 		let mut table_writes = Vec::with_capacity(writes.len());
 		for write in writes {
 			if self.write_layer(&write)? != layer {
@@ -1461,6 +1571,263 @@ impl Records {
 		store.apply(table_writes).await?;
 		RecordsChannel::announce().await;
 		OK
+	}
+
+	/// Make `ops` on the record `id` as one change: a package's record's
+	/// sent to its single writer, which checks each against the
+	/// collection's grants for the caller and makes them on the record it
+	/// holds, so concurrent increments all count; the user's own made here
+	/// on what it reads, which no grant governs.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`] of a verb the caller holds no grant
+	/// for, refusing every op; where a create finds the record; and as
+	/// [`put`](Self::put) and [`remove`](Self::remove) do.
+	pub async fn change(&self, id: &RecordId, ops: Vec<RecordOp>) -> Result {
+		if ops.is_empty() {
+			return OK;
+		}
+		if let (Layer::Package, Some(_), RecordId::Named { collection, key }) =
+			(self.layer(id)?, self.decl(id), id)
+		{
+			return self
+				.change_package(collection, key, ops, Some(uuid_ext::now_v7()))
+				.await
+				.map(drop);
+		}
+		let grants = self
+			.decl(id)
+			.map(|decl| decl.grants.clone())
+			.unwrap_or_default();
+		let default = || {
+			self.fields(id)
+				.map(ValueSchema::default_value)
+				.unwrap_or(Value::Map(default()))
+		};
+		let mut next = self.stored(id).await?.map(|stored| {
+			let mut value = default();
+			value.merge(stored);
+			value
+		});
+		for op in &ops {
+			next = match (op, next) {
+				(RecordOp::Create { .. }, Some(_)) => {
+					bevybail!("`{id}` exists, so it is created by no one")
+				}
+				(RecordOp::Create { value }, None) => {
+					let mut made = default();
+					made.merge(value.clone());
+					Some(made)
+				}
+				(RecordOp::Delete, _) => None,
+				(op, held) => {
+					let mut value = held.unwrap_or_else(default);
+					op.make_on(&mut value, &grants)?;
+					Some(value)
+				}
+			};
+		}
+		match next {
+			Some(value) => self.put(id, value).await,
+			None => self.remove(id).await,
+		}
+	}
+
+	/// The declaration of `id`'s collection, where these records were given
+	/// it ([`with_collections`](Self::with_collections)).
+	fn decl(&self, id: &RecordId) -> Option<&CollectionDecl> {
+		match id {
+			RecordId::Inline { .. } => None,
+			RecordId::Named { collection, .. } => self
+				.collections
+				.get(collection)
+				.and_then(|declared| declared.decl.as_ref()),
+		}
+	}
+
+	/// Apply `writes` to the package's records, each change as the verbs it
+	/// makes ([`RecordOp::diff`]). A collection declaring no grants takes
+	/// the package's own writes alone, written as they are.
+	///
+	/// ## Errors
+	/// Errors on more than one write, which no two verbs land together, and
+	/// as [`change_package`](Self::change_package) does.
+	async fn apply_package(&self, mut writes: Vec<LayerWrite>) -> Result {
+		if writes.len() > 1 {
+			bevybail!(
+				"one apply changes one of the package's records, each change \
+				 the verbs its server checks, and this applies {}",
+				writes.len()
+			);
+		}
+		let (id, next) = match writes.remove(0) {
+			LayerWrite::Put(id, value) => (id, Some(value)),
+			LayerWrite::Remove(id) => (id, None),
+			write => bevybail!("{write} is never the package's"),
+		};
+		let RecordId::Named { collection, key } = &id else {
+			bevybail!("the inline record `{id}` is never the package's");
+		};
+		if self.decl(&id).is_some() {
+			return self
+				.make_package(
+					collection,
+					key,
+					PackageChange::To(next),
+					Some(uuid_ext::now_v7()),
+				)
+				.await
+				.map(drop);
+		}
+		if self.caller != Caller::Package {
+			bevybail!(
+				"`{collection}` declares no grants, so only the package \
+				 changes its records"
+			);
+		}
+		let store = self.layer_store(Layer::Package)?;
+		let mut table_writes = vec![Self::table_write(match next {
+			Some(value) => LayerWrite::Put(id.clone(), value),
+			None => LayerWrite::Remove(id.clone()),
+		})?];
+		table_writes.extend(
+			self.seed_writes(store, &Self::written(collection, key))
+				.await?,
+		);
+		store.apply(table_writes).await?;
+		RecordsChannel::announce().await;
+		OK
+	}
+
+	/// The one row `collection`'s `key` is, as [`seed_writes`](Self::seed_writes)
+	/// takes it.
+	fn written(collection: &Nsid, key: &Rkey) -> [(SmolStr, SmolStr); 1] {
+		[(
+			SmolStr::from(collection.as_str()),
+			SmolStr::from(key.as_str()),
+		)]
+	}
+
+	/// The single writer of the package's own `collection` in this process,
+	/// for these records' caller: its seed read through while the package's
+	/// tables hold none of it.
+	///
+	/// ## Errors
+	/// Errors where these records reach the package's through its server,
+	/// which writes them, where no declaration of the collection is given,
+	/// and where no store keeps the package's records.
+	pub async fn package_writer(
+		&self,
+		collection: &Nsid,
+	) -> Result<RecordWriter> {
+		if self.package_client.is_some() {
+			bevybail!(
+				"these records reach the package's through its server, \
+				 which alone writes `{collection}`"
+			);
+		}
+		let Some(decl) = self
+			.collections
+			.get(collection)
+			.and_then(|declared| declared.decl.as_ref())
+		else {
+			bevybail!("no declaration of `{collection}` is given here");
+		};
+		let store = self.layer_store(Layer::Package)?;
+		let seed = self
+			.reading_seed(store, collection)
+			.await?
+			.map(|seed| seed.records.clone())
+			.unwrap_or_default();
+		RecordWriter::new(store.clone(), decl.clone(), self.caller.clone())
+			.with_member(self.member)
+			.with_seed(seed)
+			.xok()
+	}
+
+	/// Make `ops` on the package's record `key` of `collection` as one
+	/// change named by `token`, so the same change sent again changes it
+	/// once, answering the record made, `None` once deleted: sent to the
+	/// package's server where these records reach the package's through
+	/// it, else made here as its single writer ([`package_writer`](Self::package_writer)),
+	/// the seed copied with a collection's first change.
+	///
+	/// ## Errors
+	/// Errors with the [`GrantRefusal`] of a verb the caller holds no grant
+	/// for, and as the store or the server does.
+	pub async fn change_package(
+		&self,
+		collection: &Nsid,
+		key: &Rkey,
+		ops: Vec<RecordOp>,
+		token: Option<Uuid>,
+	) -> Result<Option<StoredRecord>> {
+		self.make_package(collection, key, PackageChange::Ops(ops), token)
+			.await
+	}
+
+	/// Make `change` on the package's record `key` of `collection`, as
+	/// [`change_package`](Self::change_package) does.
+	async fn make_package(
+		&self,
+		collection: &Nsid,
+		key: &Rkey,
+		change: PackageChange,
+		token: Option<Uuid>,
+	) -> Result<Option<StoredRecord>> {
+		let made = match &self.package_client {
+			Some(client) => {
+				let ops = match change {
+					PackageChange::Ops(ops) => ops,
+					PackageChange::To(next) => {
+						let Some(decl) = self
+							.collections
+							.get(collection)
+							.and_then(|declared| declared.decl.as_ref())
+						else {
+							bevybail!(
+								"no declaration of `{collection}` is given here"
+							);
+						};
+						let held = client
+							.get(collection, key)
+							.await?
+							.map(|record| record.value);
+						RecordOp::diff(decl, held.as_ref(), next.as_ref())?
+					}
+				};
+				match ops.is_empty() {
+					true => return client.get(collection, key).await,
+					false => {
+						client.change(collection, key, &ops, token).await?
+					}
+				}
+			}
+			None => {
+				let writer = self.package_writer(collection).await?;
+				let store = self.layer_store(Layer::Package)?;
+				let also = self
+					.seed_writes(store, &Self::written(collection, key))
+					.await?;
+				let ops = match change {
+					PackageChange::Ops(ops) => ops,
+					PackageChange::To(next) => {
+						let held = writer.held_value(key).await?;
+						RecordOp::diff(
+							writer.decl(),
+							held.as_ref(),
+							next.as_ref(),
+						)?
+					}
+				};
+				if ops.is_empty() {
+					return writer.held_record(key).await;
+				}
+				writer.apply_with(key, ops, token, also).await?
+			}
+		};
+		RecordsChannel::announce().await;
+		made.xok()
 	}
 
 	/// Lay `patch` over a scene in the layer the user's writes land in, the user's space or
@@ -1543,7 +1910,20 @@ impl Records {
 	/// it syncs with, and as the sync does.
 	pub async fn sync(&self) -> Result<LayerSyncReport> {
 		let upstream = self.sync.as_ref().map_err(|err| bevyhow!("{err}"))?;
-		LayerSync::new(self.space_store()?.clone(), upstream.clone())
+		self.collections
+			.iter()
+			.filter_map(|(collection, declared)| {
+				declared.decl.as_ref().map(|decl| (collection, decl))
+			})
+			.fold(
+				LayerSync::new(self.space_store()?.clone(), upstream.clone()),
+				|sync, (collection, decl)| {
+					sync.with_counters(
+						collection.as_str(),
+						decl.grants.counters().cloned(),
+					)
+				},
+			)
 			.sync(&self.space_tables())
 			.await
 	}
@@ -1915,6 +2295,15 @@ impl core::fmt::Display for LayerWrite {
 	}
 }
 
+/// A change of a package's record, as [`Records`] hands it to its single
+/// writer.
+enum PackageChange {
+	/// These verbs.
+	Ops(Vec<RecordOp>),
+	/// The verbs making the record this value, `None` removing it.
+	To(Option<Value>),
+}
+
 /// Resolves the [`Records`] an entity reads and writes: its package's
 /// tables ([`PackageTableStoreQuery`]) and its users'
 /// ([`UserTableStoreQuery`]), the session, home and public repo nearest it
@@ -1930,6 +2319,10 @@ pub struct RecordsQuery<'w, 's> {
 	public: NearestTablesQuery<'w, 's, PublicTableStore>,
 	upstream: AncestorQuery<'w, 's, &'static UpstreamRecord>,
 	sync: SyncTableStoreQuery<'w, 's>,
+	/// The route the package serves its records at, a visitor's way to them.
+	routes: Query<'w, 's, (), With<RecordsRoute>>,
+	/// A visitor's one store over its origin's records route.
+	origin: Option<Res<'w, OriginRecords>>,
 }
 
 impl RecordsQuery<'_, '_> {
@@ -1960,22 +2353,49 @@ impl RecordsQuery<'_, '_> {
 			return None;
 		}
 		let upstream = self.upstream.get(subject).ok().cloned();
+		// a visitor's package layer is its origin's, whatever its
+		// declaration attaches in this build
+		let (package, package_client) =
+			match (&self.origin, PackageTableStore::reachable()) {
+				(Some(_), _) if self.routes.is_empty() => (
+					LayerStore::Refused(
+						format!(
+							"{}, and its package serves no records route \
+						 (`<ServeRecords/>`)",
+							PackageTableStore::UNREACHABLE
+						)
+						.into(),
+					),
+					None,
+				),
+				(Some(origin), _) => (
+					LayerStore::Store(origin.store().clone()),
+					Some(origin.client().clone()),
+				),
+				(None, true) => (
+					layer(
+						package,
+						LayerStore::Refused(
+							"nothing designates a `PackageTableStore` for it"
+								.into(),
+						),
+					),
+					None,
+				),
+				(None, false) => (
+					LayerStore::Refused(
+						format!(
+							"{}, and this runtime was served from no origin",
+							PackageTableStore::UNREACHABLE
+						)
+						.into(),
+					),
+					None,
+				),
+			};
 		Records {
 			user: layer(user, LayerStore::Memory),
-			// a visitor's package layer is its origin's, refused here
-			// whatever its declaration attaches in this build
-			package: match PackageTableStore::reachable() {
-				true => layer(
-					package,
-					LayerStore::Refused(
-						"nothing designates a `PackageTableStore` for it"
-							.into(),
-					),
-				),
-				false => {
-					LayerStore::Refused(PackageTableStore::UNREACHABLE.into())
-				}
-			},
+			package,
 			session,
 			home,
 			public,
@@ -1989,6 +2409,9 @@ impl RecordsQuery<'_, '_> {
 				None => Err(Records::NO_SYNC.into()),
 			},
 			collections: default(),
+			package_client,
+			caller: Caller::Package,
+			member: false,
 		}
 		.xsome()
 	}
@@ -2480,6 +2903,37 @@ mod test {
 			.xpect_true();
 	}
 
+	/// A visitor reads its package layer through its package's records
+	/// route, one store for every `Records` of it, so a layer read once is
+	/// never asked again; a package serving no route holds no such layer.
+	#[beet_core::test]
+	fn a_visitors_package_layer_is_one_store() {
+		let mut world = StorePlugin.into_world();
+		world.insert_resource(unanswered());
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		world.spawn((ChildOf(root), tables(), UserTableStore));
+		let page = world.spawn(ChildOf(root)).id();
+		let package_store = |world: &mut World| {
+			world.with_state::<RecordsQuery, _>(|query| {
+				query
+					.of(page)
+					.unwrap()
+					.stores()
+					.into_iter()
+					.find(|(layer, _)| *layer == Layer::Package)
+					.map(|(_, store)| store.clone())
+			})
+		};
+		package_store(&mut world).is_some().xpect_false();
+		world.spawn(RecordsRoute);
+		// the first held, so a second store could never share its address
+		let first = package_store(&mut world).unwrap();
+		package_store(&mut world)
+			.unwrap()
+			.identity()
+			.xpect_eq(first.identity());
+	}
+
 	fn upstream() -> UpstreamRecord {
 		UpstreamRecord::new(
 			PackageAddress::parse("@did:plc:7bxw2ljdoqcny4rio7oiqsru/site")
@@ -2935,10 +3389,49 @@ mod test {
 			.await
 			.unwrap();
 		plant_corrupt_patch(&store, Rkey::digest("corrupt")).await;
-		let read = records.read_patches().await.unwrap();
+		let read = records.read_patches().await;
 		read.patches.len().xpect_eq(1);
 		read.unreadable.len().xpect_eq(1);
 		read.unreadable[0].layer().xpect_eq(Layer::User);
+	}
+
+	/// A layer whose patches cannot be listed, a visitor's origin out of
+	/// reach, is listed as such, the other layers read beside it.
+	#[beet_core::test]
+	async fn an_unlisted_layer_spares_the_rest() {
+		let store = tables();
+		let records = Records::user(store.clone())
+			.with_package(unanswered().store().clone());
+		records
+			.put_patch(
+				PatchRecord::parse(
+					"main.bsx#router/org.beet.ui#theme",
+					PatchOp::Set(value!({ "hue": 300 })),
+				)
+				.unwrap(),
+			)
+			.await
+			.unwrap();
+		let read = records.read_patches().await;
+		read.patches.len().xpect_eq(1);
+		read.unlisted.len().xpect_eq(1);
+		read.unlisted[0].layer().xpect_eq(Layer::Package);
+		read.unlisted[0]
+			.to_string()
+			.xpect_contains("no origin answers");
+		records
+			.patches()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the Package layer's patches could not be listed");
+	}
+
+	/// The records of an origin that answers nothing.
+	fn unanswered() -> OriginRecords {
+		OriginRecords::new(RecordsClient::new("no origin", |_| {
+			Box::pin(async { bevybail!("no origin answers") })
+		}))
 	}
 
 	/// The shop the profile cases open, and the two records of Ada's it

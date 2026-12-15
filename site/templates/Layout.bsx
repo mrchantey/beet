@@ -46,8 +46,9 @@ in the theme they set.
 views coming from the in-world navigator instead), and it counts a page a
 booted tab follows in world, which loads no document, as a view of its own.
 
-<VisitRecorder/> records each page load, a refresh among them, by posting to
-`main.bsx`'s <RecordVisit/>: once per document load, and once per link a booted
+<VisitRecorder/> records each page load, a refresh among them, by sending an
+increment of the visit count to `main.bsx`'s <ServeRecords/>: once per document
+load, and once per link a booted
 tab follows, never for a move through history. The home page's `visits` island
 shows the count its own load committed, and every other page records without
 showing it. A terminal records at its navigator instead.

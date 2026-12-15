@@ -590,7 +590,7 @@ vpc_block = ["deploy", "aws", "bindings_aws_common", "beet_infra?/vpc_block", "f
 rds_postgres_block = ["vpc_block", "beet_infra?/rds_postgres_block"]
 # The self-hosted mail stack: the per-domain DNS + SES declaration and the
 # member/mailbox/alias inputs it is authored from, on the vpc.
-mail = ["vpc_block", "cloudflare_dns", "beet_infra?/mail"]
+mail = ["vpc_block", "cloudflare_dns", "beet_infra?/mail", "beet_extra?/mail"]
 bindings_aws_common = ["infra","beet_infra?/bindings_aws_common"]
 # The `<DynamoTableBlock/>` declaration, which a package designating its tables
 # on one needs registered in every binary that reads them.

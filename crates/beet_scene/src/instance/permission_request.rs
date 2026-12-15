@@ -1,6 +1,7 @@
 //! [`PermissionRequest`]: the permissions a package requests where a record
 //! of the user's it is not authorized for is bound, and [`AuthorizeRequest`],
 //! the user's Allow.
+use super::named_record::CollectionRows;
 use super::named_record::NamedRecords;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -81,9 +82,9 @@ impl PermissionRequest {
 	}
 
 	/// Authorize what the request on the entity an [`AuthorizeRequest`]
-	/// names requests, in the user's home, then place every record of the
-	/// package's requesting the same collection again, read through the
-	/// authorization.
+	/// names requests, in the user's home, then place every record and list
+	/// every list of the package's requesting the same collection again,
+	/// read through the authorization.
 	pub(crate) fn authorize(
 		ev: On<AuthorizeRequest>,
 		requests: Query<&PermissionRequest>,
@@ -102,9 +103,16 @@ impl PermissionRequest {
 					authorizations
 						.authorize(&request.package, &request.permissions)
 						.await?;
+					let collection = request.collection.clone();
 					let requesting = entity
 						.world()
 						.with(move |world: &mut World| request.bound(world))
+						.await;
+					entity
+						.world()
+						.with(move |world: &mut World| {
+							CollectionRows::list_all(world, &collection)
+						})
 						.await;
 					for (bound, id) in requesting {
 						NamedRecords::place(&entity.world().entity(bound), id)
@@ -253,11 +261,14 @@ mod test {
 		}
 
 		/// The shop opened in Ada's runtime.
-		async fn open(&self) -> World {
+		async fn open(&self) -> World { self.open_entry(SHOP).await }
+
+		/// The entry `main` opened in Ada's runtime.
+		async fn open_entry(&self, main: &str) -> World {
 			let home = self.home.clone();
 			// the runtime's public repo, above the package it opens
 			let mut world = unsettled_with(
-				&[("main.bsx", SHOP)],
+				&[("main.bsx", main)],
 				(self.public.clone(), PublicTableStore),
 				|world| {
 					world.insert_resource(lexicons());
@@ -372,5 +383,34 @@ mod test {
 			"org.beet.profile in your home is not shared with ".to_string()
 				+ requested.package.as_str(),
 		);
+	}
+
+	/// A list of a collection Ada has not shared asks for it in place rather
+	/// than raising, and lists her record once she allows it.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_listed_collection_prompts() {
+		let ada = Ada::new().await;
+		let mut world = ada
+			.open_entry(
+				r#"<main>
+	<Collection name="org.beet.profile" from="home" key="literal:self"/>
+	<ul bx:for="$collection:org.beet.profile"><li>{$record:city}</li></ul>
+</main>"#,
+			)
+			.await;
+		let (list, requested) = request(&mut world).unwrap();
+		requested.answer.xpect_eq(PermissionAnswer::Prompt);
+		world
+			.get::<RecordFailure>(list)
+			.unwrap()
+			.kind
+			.xpect_eq(RecordFailureKind::Unauthorized);
+		world
+			.entity_mut(list)
+			.trigger(|entity| AuthorizeRequest { entity });
+		settle(&mut world).await;
+		request(&mut world).xpect_none();
+		world.get::<RecordFailure>(list).xpect_none();
+		shown(&mut world).xpect_eq(vec![value!({ "city": "Melbourne" })]);
 	}
 }

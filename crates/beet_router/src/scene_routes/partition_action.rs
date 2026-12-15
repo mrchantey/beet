@@ -1,0 +1,778 @@
+//! A route run inside its package's tables ([`PartitionAction`]): the
+//! middleware sending its request there, and the handler a host runs it
+//! with.
+use crate::prelude::*;
+use beet_action::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// Middleware on each [`PartitionAction`] route, inserted as the marker
+/// lands: a request arriving with no [`PartitionScope`] is sent through the
+/// package's tables ([`TableStore::call`]) to where they host their
+/// partition, which answers it by exchanging it back into the package's
+/// routes with its scope ([`PartitionActionHandler`]), and one arriving with
+/// a scope runs the action in place.
+///
+/// The request keeps its method, path, params, headers and body, so the
+/// action reads every param its own route declares and its url space checks
+/// them before anything is sent. A store that hosts nothing refuses with
+/// `TableError::Unsupported`, naming the declaration that hosts one.
+#[action]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component)]
+#[component(on_add = MiddlewareList::<Request, Response>::on_add::<Self>)]
+pub async fn PartitionActionMiddleware(
+	cx: ActionContext<(Request, Next<Request, Response>)>,
+) -> Result<Response> {
+	let route = cx.caller.clone();
+	let (request, next) = cx.take();
+	PartitionActionMiddleware::run(route, request, next).await
+}
+
+/// Runs each [`PartitionAction`] a host in this process is sent, its
+/// [`PartitionScope`] among the request's extensions: filled into every
+/// [`PartitionHandlerCell`] as it lands, it exchanges the request into the
+/// url space of the package holding a partition action at its path, and
+/// answers a path no partition action holds `404`, so a host's wire never
+/// reaches any other route.
+pub struct PartitionActionHandler;
+
+impl TypeInstaller for PartitionActionMiddleware {
+	fn install(app: &mut App) {
+		app.register_type::<Self>()
+			.register_type::<PartitionAction>()
+			.add_observer(Self::on_add_action)
+			.add_observer(PartitionActionHandler::on_insert_cell);
+		#[cfg(any(test, feature = "testing"))]
+		partition_test::install(app);
+	}
+}
+
+impl PartitionActionMiddleware {
+	/// Wrap each route marked an action in this middleware.
+	fn on_add_action(ev: On<Add<PartitionAction>>, mut commands: Commands) {
+		commands.entity(ev.event_target()).try_insert(Self);
+	}
+
+	/// Send `request` to where the tables of `route`'s package host their
+	/// partition, else run it in place where it carries its scope.
+	async fn run(
+		route: AsyncEntity,
+		request: Request,
+		next: Next<Request, Response>,
+	) -> Result<Response> {
+		if PartitionScope::of(&request).is_ok() {
+			return next.call(request).await;
+		}
+		// the action's own entity refuses its tables, so resolve them above it
+		let parent =
+			route
+				.get::<ChildOf, _>(ChildOf::parent)
+				.await
+				.map_err(|_| {
+					bevyhow!(
+						"`{}` runs inside its package's tables and sits beneath \
+					 no package to find them in",
+						request.path_string()
+					)
+				})?;
+		PackageTableStore::resolve(&route.world().entity(parent))
+			.await?
+			.call(request)
+			.await
+	}
+}
+
+impl PartitionActionHandler {
+	/// Fill a landed cell with the handler running the actions of its
+	/// declaration's package.
+	fn on_insert_cell(
+		ev: On<Insert<PartitionHandlerCell>>,
+		cells: Query<&PartitionHandlerCell>,
+		async_world: Option<Res<AsyncWorld>>,
+		mut commands: Commands,
+	) {
+		let declaration = ev.event_target();
+		let Ok(cell) = cells.get(declaration) else {
+			return;
+		};
+		let result = match async_world {
+			Some(async_world) => {
+				cell.set(Self::handler(async_world.entity(declaration)))
+			}
+			None => Err(bevyhow!(
+				"a table store hosting its partitions runs their actions \
+				 through the async world: add the `AsyncPlugin`"
+			)),
+		};
+		if let Err(err) = result {
+			commands.handle_command_error::<PartitionActionHandler>(err);
+		}
+	}
+
+	/// The handler exchanging each action's request into the url space
+	/// holding a partition action at its path.
+	fn handler(declaration: AsyncEntity) -> PartitionHandler {
+		PartitionHandler::new(move |request: Request| {
+			let declaration = declaration.clone();
+			async move {
+				declaration
+					.run_async_local_then(async move |declaration| {
+						let path = request.path().clone();
+						let found = declaration
+							.world()
+							.with_state::<PartitionActionQuery, _>({
+								let path = path.clone();
+								move |query| query.router(&path)
+							})
+							.await;
+						match found {
+							Ok(router) => {
+								declaration
+									.world()
+									.entity(router)
+									.exchange(request)
+									.await
+							}
+							Err(refusal) => refusal,
+						}
+						.xok()
+					})
+					.await
+			}
+		})
+	}
+}
+
+/// Finds the url space holding the [`PartitionAction`] a host is sent.
+#[derive(SystemParam)]
+struct PartitionActionQuery<'w, 's> {
+	trees: Query<'w, 's, (Entity, &'static RouteTree)>,
+	actions: Query<'w, 's, (), With<PartitionAction>>,
+}
+
+impl PartitionActionQuery<'_, '_> {
+	/// The router whose url space holds a partition action at `path`,
+	/// refused `404` where none does, and where two url spaces do.
+	fn router(&self, path: &[SmolStr]) -> Result<Entity, Response> {
+		let held = self
+			.trees
+			.iter()
+			.filter(|(_, tree)| {
+				tree.find(path)
+					.is_some_and(|node| self.actions.contains(node.entity))
+			})
+			.map(|(router, _)| router)
+			.collect::<Vec<_>>();
+		let path = path.join("/");
+		match held.as_slice() {
+			[router] => Ok(*router),
+			[] => Err(Response::status_text(
+				StatusCode::NOT_FOUND,
+				format!(
+					"no action run inside the package's tables is at \
+					 `{path}`: declare its route, ie `<Route path=\"{path}\" \
+					 {{AnalyticsRollupJob{{..}}}}/>`"
+				),
+			)),
+			many => Err(Response::status_text(
+				StatusCode::CONFLICT,
+				format!(
+					"{} url spaces hold an action run inside the package's \
+					 tables at `{path}`: move all but one",
+					many.len()
+				),
+			)),
+		}
+	}
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// The environment record the http mount reads its key from, apart from
+	/// any other test's.
+	#[cfg(feature = "json")]
+	const KEY_ENV: &str = "BEET_TEST_PARTITION_ACTION_KEY";
+
+	/// The callers' world and router, each route an action run inside the
+	/// tables their package designates.
+	struct Callers {
+		world: World,
+		router: Entity,
+		/// Whether the host's failures reach the caller redacted, as a
+		/// release build answers a remote caller, the report logged there.
+		redacted: bool,
+	}
+
+	impl Callers {
+		/// A world whose package's tables are `tables`, and whose router
+		/// holds the test actions.
+		fn new(tables: impl Bundle) -> Self {
+			Self::build(
+				|_| tables,
+				(Router, partition_test::partition_routes()),
+			)
+		}
+
+		/// A world whose package's tables are what `tables` spawns into it,
+		/// and whose router is `router`.
+		fn build<B: Bundle>(
+			tables: impl FnOnce(&mut World) -> B,
+			router: impl Bundle,
+		) -> Self {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+			let tables = tables(&mut world);
+			world.spawn((ChildOf(root), tables, PackageTableStore));
+			let router = world.spawn((ChildOf(root), router)).flush();
+			Self {
+				world,
+				router,
+				redacted: false,
+			}
+		}
+
+		/// These callers, the host's failures reaching them redacted.
+		fn redacted(mut self) -> Self {
+			self.redacted = true;
+			self
+		}
+
+		/// Assert a failure's text names `expected`, unless redacted.
+		fn xpect_failure(
+			&self,
+			(status, text): (StatusCode, String),
+			expected: &str,
+		) {
+			status.is_success().xpect_false();
+			match self.redacted {
+				true => {
+					text.xpect_eq("Internal Server Error");
+				}
+				false => {
+					text.xpect_contains(expected);
+				}
+			}
+		}
+
+		/// The native host: a `DurableObjectStore` under a temp dir.
+		fn native(dir: &TempDir) -> Self {
+			Self::new(
+				DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
+			)
+		}
+
+		/// A client of a `<ServeTables/>` on a local http server, the mount
+		/// over a native host beside the same actions, each request signed
+		/// with the package's runtime key.
+		#[cfg(feature = "json")]
+		async fn http(dir: &TempDir) -> Self {
+			let dir = dir.path().clone();
+			let url = HttpServer::spawn_test_world(move |app, server| {
+				app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin))
+					.spawn((PackageStore::root(BlobStore::temp()), children![
+						RuntimeKey::default().with_env(KEY_ENV),
+						(server, children![(
+							Router,
+							DurableObjectStore::new("TABLES").with_dir(dir),
+							PackageTableStore,
+							children![
+								ServeTables {
+									prefix: "tables".into()
+								}
+								.into_snippet_bundle(),
+								(Router, partition_test::partition_routes()),
+							]
+						)]),
+					]));
+			})
+			.await;
+			let client = TableWireClient::connect(
+				TableWireTransport::http(
+					format!("{url}/tables"),
+					RuntimeKeyClient::new(RuntimeKeyring::local(
+						RuntimeKey::LABEL,
+						KEY_ENV,
+					)),
+				)
+				.unwrap(),
+			)
+			.await
+			.unwrap();
+			Self::new(TableStore::new(client))
+		}
+
+		/// The caller's answer to a post to `path`, its status and text.
+		async fn post(&mut self, path: &str) -> (StatusCode, String) {
+			self.send(Request::post(path)).await
+		}
+
+		/// The caller's answer to `request`, its status and text.
+		async fn send(&mut self, request: Request) -> (StatusCode, String) {
+			let response =
+				self.world.entity_mut(self.router).exchange(request).await;
+			(response.status(), response.text().await.unwrap())
+		}
+
+		/// The answer to `request` sent straight through the package's
+		/// tables, its status and text.
+		async fn call(&mut self, request: Request) -> (StatusCode, String) {
+			self.world
+				.entity_mut(self.router)
+				.run_async_then(async move |router| -> Result<_> {
+					let response = PackageTableStore::resolve(&router)
+						.await?
+						.call(request)
+						.await?;
+					(response.status(), response.text().await?).xok()
+				})
+				.await
+				.unwrap()
+		}
+
+		/// The answers to two posts to `path` at once, sorted, and the same
+		/// sent straight to partition `lobby` through the package's tables.
+		async fn twice(&mut self, path: &'static str) -> [Vec<String>; 2] {
+			self.world
+				.entity_mut(self.router)
+				.run_async_then(async move |router| -> Result<_> {
+					let answers = async |responses: Vec<Response>| {
+						let mut answers = Vec::new();
+						for response in responses {
+							answers.push(response.text().await?);
+						}
+						answers.sort();
+						answers.xok::<BevyError>()
+					};
+					let routed = async_ext::join_all([
+						router.exchange(Request::post(path)),
+						router.exchange(Request::post(path)),
+					])
+					.await;
+					let lobby = PackageTableStore::resolve(&router)
+						.await?
+						.partition("lobby")?;
+					let direct = async_ext::try_join_all([
+						lobby.call(Request::post(path)),
+						lobby.call(Request::post(path)),
+					])
+					.await?;
+					[answers(routed).await?, answers(direct).await?].xok()
+				})
+				.await
+				.unwrap()
+		}
+	}
+
+	/// The case set every hosting store passes.
+	async fn cases(mut callers: Callers) {
+		// two actions reading then writing one counter lose nothing, with
+		// no precondition or retry in the body
+		let pair = vec!["1".to_string(), "2".to_string()];
+		callers.twice("/count").await.xpect_eq([pair.clone(), pair]);
+		callers
+			.post("/count")
+			.await
+			.xpect_eq((StatusCode::OK, "3".to_string()));
+		// a path no action holds is refused naming the route to declare,
+		// so a host's wire reaches no other route
+		let (status, text) = callers.call(Request::post("/missing")).await;
+		status.xpect_eq(StatusCode::NOT_FOUND);
+		text.xpect_contains("declare its route");
+		// an action reaching its own partition, or another's action, through
+		// the store answers rather than waiting on itself
+		for nested in ["/nested/own", "/nested/other"] {
+			let failure = callers.post(nested).await;
+			callers.xpect_failure(failure, "runs inside its package's tables");
+		}
+		// an action's writes are one transaction: its own reads and scans
+		// see them, and a failure lands none of them
+		callers
+			.post("/writes?fail")
+			.await
+			.0
+			.is_success()
+			.xpect_false();
+		callers
+			.post("/count")
+			.await
+			.xpect_eq((StatusCode::OK, "4".to_string()));
+		callers
+			.post("/writes")
+			.await
+			.xpect_eq((StatusCode::OK, "1 false 1".to_string()));
+		callers
+			.post("/count")
+			.await
+			.xpect_eq((StatusCode::OK, "1".to_string()));
+	}
+
+	/// Natively, the declaration's own host runs its actions.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn runs_in_a_native_host() {
+		let dir = TempDir::new_ws().unwrap();
+		cases(Callers::native(&dir)).await;
+	}
+
+	/// Through a signed `<ServeTables/>`, which forwards each action to its
+	/// store's host.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn runs_through_a_mount() {
+		let dir = TempDir::new_ws().unwrap();
+		cases(Callers::http(&dir).await).await;
+	}
+
+	/// In a Worker, each object's actions through a world of the Worker's
+	/// own entry: the fixture under `wrangler dev`, the Worker started from
+	/// the shell running this test (`partition_test::WORKER_ENTRY` has the
+	/// steps). The case set through the signed mount, a release build
+	/// redacting its refusals (each logged by the Worker), then a wire
+	/// write sent to an object during an action, from inside the Worker,
+	/// landing after it.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "needs the fixture under `wrangler dev` on 127.0.0.1:8787"]
+	async fn runs_in_an_object() {
+		cases(
+			Callers::new(TableStore::new(
+				table_test::wrangler_dev("tables").await,
+			))
+			.redacted(),
+		)
+		.await;
+		// a wire write sent during an action lands after it
+		Request::post(table_test::wrangler_dev_url("interleave"))
+			.send()
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap()
+			.xpect_eq("100");
+	}
+
+	/// The world a Worker's objects run their actions in, natively: the
+	/// fixture's declaration lands as the host of its package's actions,
+	/// each answered with the scope the object hands it, while its table
+	/// store refuses naming the scope; another binding has no handler.
+	#[cfg(all(feature = "json", feature = "compile"))]
+	#[beet_core::test]
+	async fn runs_in_an_object_world() {
+		let store = BlobStore::temp();
+		store
+			.insert(&fwd_path!("main.bsx"), partition_test::WORKER_ENTRY)
+			.await
+			.unwrap();
+		let mut app = App::new();
+		app.add_plugins((
+			AsyncPlugin,
+			RouterPlugin,
+			FetchRuntimePlugin,
+			DurableObjectWorld,
+		));
+		let mut fetch_world = FetchWorld::build(
+			app,
+			ResolvedEntry::source(store, fwd_path!("main.bsx")),
+		)
+		.await
+		.unwrap();
+		let world = fetch_world.world_mut();
+		let scope = PartitionScope::new(
+			InMemoryTableStore::new(),
+			Some(PartitionId::parse("lobby").unwrap()),
+		);
+		let mut call = async |binding: &str, path: &str| {
+			let mut request = Request::post(path);
+			request.extensions.insert(scope.clone());
+			request
+				.extensions
+				.insert(DurableObjectAddress::new(binding, None));
+			let response =
+				DurableObjectWorld::call(world, request).await.unwrap();
+			// the object commits what the action answered with
+			if response.status().is_success() {
+				scope.commit().await.unwrap();
+			}
+			(response.status(), response.text().await.unwrap())
+		};
+		call("TABLES", "/count")
+			.await
+			.xpect_eq((StatusCode::OK, "1".to_string()));
+		call("TABLES", "/count")
+			.await
+			.xpect_eq((StatusCode::OK, "2".to_string()));
+		call("TABLES", "/missing")
+			.await
+			.0
+			.xpect_eq(StatusCode::NOT_FOUND);
+		call("TABLES", "/interleave")
+			.await
+			.0
+			.xpect_eq(StatusCode::NOT_FOUND);
+		call("TABLES", "/nested/own")
+			.await
+			.1
+			.xpect_contains("runs inside its package's tables");
+		let (status, text) = call("OTHER", "/count").await;
+		status.xpect_eq(StatusCode::NOT_IMPLEMENTED);
+		text.xpect_contains("`DurableObjectStore` `OTHER`");
+		// the declaration's own table store never reaches an object
+		world
+			.with_state::<Query<&TableStore, With<DurableObjectStore>>, _>(
+				|stores| stores.single().unwrap().clone(),
+			)
+			.table::<table_test::NamedRow>()
+			.get("count")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`PartitionScope`");
+	}
+
+	/// A store that hosts nothing refuses every action naming the
+	/// declaration that hosts one.
+	#[beet_core::test]
+	async fn refuses_unhosted() {
+		let (status, text) =
+			Callers::new(TableStore::new(InMemoryTableStore::new()))
+				.post("/count")
+				.await;
+		status.is_success().xpect_false();
+		text.xpect_contains("does not support partition actions")
+			.xpect_contains("`<DurableObjectStore/>`");
+	}
+
+	/// Two url spaces holding an action at one path are refused, naming
+	/// how many.
+	#[beet_core::test]
+	async fn refuses_an_action_two_url_spaces_hold() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut callers = Callers::native(&dir);
+		callers
+			.world
+			.spawn((
+				ChildOf(callers.router),
+				route::new("again", ()),
+				children![(Router, partition_test::partition_routes())],
+			))
+			.flush();
+		let (status, text) = callers.call(Request::post("/count")).await;
+		status.xpect_eq(StatusCode::CONFLICT);
+		text.xpect_contains("2 url spaces");
+	}
+
+	/// The analytics rollup as an action of a native host: its tables the
+	/// host's own partition, its archive a bucket of its own, and the same
+	/// events recorded in a plain store for a run outside any host to
+	/// compare against.
+	#[cfg(feature = "json")]
+	struct Rollup {
+		callers: Callers,
+		/// The host's partition, reached through its wire.
+		hosted: AnalyticsStore,
+		/// The same events, rolled up directly.
+		reference: AnalyticsStore,
+		archive: BlobStore,
+	}
+
+	#[cfg(feature = "json")]
+	impl Rollup {
+		/// A host under `dir` holding a page view of `/cold` 40 days ago,
+		/// `/warm` yesterday and `/today` today.
+		async fn new(dir: &TempDir) -> Self {
+			let dir = dir.path().clone();
+			let mut callers = Callers::build(
+				|_| DurableObjectStore::new("TABLES").with_dir(dir),
+				Router,
+			);
+			let world = &mut callers.world;
+			let archive = world.spawn(InMemoryBlobStore::new()).flush();
+			world
+				.spawn((
+					ChildOf(callers.router),
+					route::new("analytics/rollup", AnalyticsRollupJob {
+						archive: Some(archive),
+					}),
+				))
+				.flush();
+			let archive =
+				world.entity(archive).get::<BlobStore>().unwrap().clone();
+			let hosted = world
+				.query_filtered::<&TableStore, With<DurableObjectStore>>()
+				.single(world)
+				.unwrap()
+				.clone()
+				.xmap(AnalyticsStore::new);
+			let reference =
+				AnalyticsStore::new(TableStore::new(InMemoryTableStore::new()));
+			for (days, path, session) in
+				[(40, "/cold", 1), (1, "/warm", 2), (0, "/today", 3)]
+			{
+				let event = analytics_test::page_view(days, path, session);
+				hosted.record(event.clone()).await.unwrap();
+				reference.record(event).await.unwrap();
+			}
+			Self {
+				callers,
+				hosted,
+				reference,
+				archive,
+			}
+		}
+
+		/// Every aggregate `store` holds, in key order.
+		async fn rollups(store: &AnalyticsStore) -> Vec<AnalyticsRollup> {
+			let mut rows = store.rollups().get_all().await.unwrap();
+			rows.sort_by_key(|row| row.key());
+			rows
+		}
+	}
+
+	/// The rollup runs in its host's partition, its aggregates identical to
+	/// a run outside any host, its cold day archived, and a rerun finding
+	/// nothing due.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn rolls_up_in_its_partition() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut rollup = Rollup::new(&dir).await;
+		let (status, text) = rollup.callers.post("/analytics/rollup").await;
+		status.xpect_eq(StatusCode::OK);
+		text.xpect_contains("2 days from 2 raw events")
+			.xpect_contains("archived:   1 days, 1 events");
+		AnalyticsRollupRun::new(
+			rollup.reference.clone(),
+			Some(BlobStore::temp()),
+		)
+		.call()
+		.await
+		.unwrap();
+		Rollup::rollups(&rollup.hosted)
+			.await
+			.xpect_eq(Rollup::rollups(&rollup.reference).await);
+		let cold = Date::today().add_days(-40);
+		rollup
+			.archive
+			.exists(&AnalyticsRollupRun::archive_path(cold))
+			.await
+			.unwrap()
+			.xpect_true();
+		rollup.hosted.day(cold).await.unwrap().xpect_empty();
+		rollup
+			.callers
+			.post("/analytics/rollup")
+			.await
+			.1
+			.xpect_contains("0 days from 0 raw events")
+			.xpect_contains("archived:   0 days, 0 events");
+	}
+
+	/// Two runs at once over one host write each aggregate once and each
+	/// archive once: the second waits for the first, then finds nothing
+	/// due.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn runs_one_rollup_at_a_time() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut rollup = Rollup::new(&dir).await;
+		let mut answers = rollup
+			.callers
+			.world
+			.entity_mut(rollup.callers.router)
+			.run_async_then(async move |router| -> Result<Vec<String>> {
+				let mut answers = Vec::new();
+				for response in async_ext::join_all([
+					router.exchange(Request::post("/analytics/rollup")),
+					router.exchange(Request::post("/analytics/rollup")),
+				])
+				.await
+				{
+					answers.push(response.into_result().await?.text().await?);
+				}
+				answers.xok()
+			})
+			.await
+			.unwrap();
+		answers.sort();
+		answers[0]
+			.as_str()
+			.xpect_contains("0 days from 0 raw events")
+			.xpect_contains("archived:   0 days, 0 events");
+		answers[1]
+			.as_str()
+			.xpect_contains("2 days from 2 raw events")
+			.xpect_contains("archived:   1 days, 1 events");
+	}
+
+	/// The rollup's own url space checks its params: a strict one, as a
+	/// CLI calls it, refuses a param the job does not take before anything
+	/// runs, and a lenient one, as a site calls it, sends it beside the
+	/// params the job reads.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn checks_params_as_its_url_space_does() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut rollup = Rollup::new(&dir).await;
+		let router = rollup.callers.router;
+		rollup
+			.callers
+			.world
+			.entity_mut(router)
+			.insert(RejectUnknownParams);
+		let cli = |args: &str| Request::from_cli_args(CliArgs::parse(args));
+		let (status, text) = rollup
+			.callers
+			.send(cli("analytics rollup --keep-dayz=0"))
+			.await;
+		status.xpect_eq(StatusCode::BAD_REQUEST);
+		text.xpect_contains("keep-dayz").xpect_contains("keep-days");
+		// refused before the call, the cold day still raw
+		let cold = Date::today().add_days(-40);
+		rollup
+			.hosted
+			.day(cold)
+			.await
+			.unwrap()
+			.is_empty()
+			.xpect_false();
+		rollup
+			.callers
+			.world
+			.entity_mut(router)
+			.remove::<RejectUnknownParams>();
+		let (status, text) = rollup
+			.callers
+			.post("/analytics/rollup?utm_source=feed&keep-days=0")
+			.await;
+		status.xpect_eq(StatusCode::OK);
+		text.xpect_contains("archived:   2 days, 2 events");
+	}
+
+	/// Answers the params its request holds, inside its tables.
+	#[action]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	#[require(PartitionAction)]
+	async fn EchoParams(any: AnyParams) -> Result<Response> {
+		any.to_argv().join(" ").xmap(Response::ok_text).xok()
+	}
+
+	/// An action reads a param no route on its way declares, ie a link's
+	/// `?utm_source`, through a lenient url space.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn sends_undeclared_params() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut callers = Callers::build(
+			|_| DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
+			(Router, children![route::exchange("echo", EchoParams)]),
+		);
+		callers
+			.post("/echo?utm_source=feed")
+			.await
+			.xpect_eq((StatusCode::OK, "--utm_source=feed".to_string()));
+	}
+}

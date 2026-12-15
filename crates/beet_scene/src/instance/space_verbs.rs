@@ -1,7 +1,6 @@
 //! The user's space's verbs, [`ResetSpace`] and [`SyncSpace`], each moving what is
 //! stored around every record shown, so each is read again.
 use super::inline_record::LayeredRecord;
-use super::named_record::PackageCollections;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -23,24 +22,35 @@ impl SpaceVerbs {
 	/// Discard everything the user's space holds for the package a [`ResetSpace`]
 	/// reaches ([`Records::reset`]).
 	pub(crate) fn reset(ev: On<ResetSpace>, mut commands: Commands) {
-		Self::run(&mut commands, ev.entity, SpaceOp::Reset);
+		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Reset);
 	}
 
 	/// Sync my space for the package a [`SyncSpace`] reaches with the tables
 	/// it designates ([`Records::sync`]).
 	pub(crate) fn sync(ev: On<SyncSpace>, mut commands: Commands) {
-		Self::run(&mut commands, ev.entity, SpaceOp::Sync);
+		Self::run(&mut commands, ev.entity, &ev.reply, SpaceOp::Sync);
 	}
 
 	/// Run `op` over the records of `entity`'s package, then read what it
-	/// moved again.
-	fn run(commands: &mut Commands, entity: Entity, op: SpaceOp) {
+	/// moved again, answering `reply` with its outcome, so a refusal reaches
+	/// whatever asked rather than ending the runtime.
+	fn run(
+		commands: &mut Commands,
+		entity: Entity,
+		reply: &EventReply<Result>,
+		op: SpaceOp,
+	) {
+		let Some(reply) = reply.claim() else {
+			return;
+		};
 		commands.queue(move |world: &mut World| {
 			let Ok(mut entity) = world.get_entity_mut(entity) else {
-				return;
+				return reply.signal(Err(bevyhow!(
+					"{entity} was despawned before its space's {op:?}"
+				)));
 			};
-			entity.run_async_local(
-				async move |entity: AsyncEntity| -> Result {
+			entity.run_async_local(async move |entity: AsyncEntity| {
+				let outcome = async {
 					let records =
 						PackageCollections::of(&entity).await?.records;
 					match op {
@@ -52,8 +62,10 @@ impl SpaceVerbs {
 					}
 					entity.world().with(Self::read_again).await;
 					OK
-				},
-			);
+				}
+				.await;
+				reply.signal(outcome);
+			});
 		});
 	}
 
@@ -185,6 +197,19 @@ mod test {
 		settle(world).await;
 	}
 
+	/// Run one of the user's space's verbs from the list, answering its
+	/// outcome.
+	async fn run<E: for<'a> EntityEvent<Trigger<'a>: Default>>(
+		world: &mut World,
+		event: impl FnOnce(Entity) -> (E, OnceValueRx<Result>),
+	) -> Result {
+		let list = world.query_once::<(Entity, &CollectionRows)>()[0].0;
+		let (event, outcome) = event(list);
+		world.entity_mut(list).trigger(|_| event);
+		settle(world).await;
+		outcome.wait().await
+	}
+
 	/// What one device wrote reaches another by a sync, every record shown
 	/// read again, and a reset of the second shows the seed and the
 	/// default again.
@@ -206,17 +231,74 @@ mod test {
 			value: value!({ "title": "water" }),
 		})
 		.await;
-		trigger(&mut first, |entity| SyncSpace { entity }).await;
+		run(&mut first, SyncSpace::new).await.unwrap();
 
 		let mut second = boot_synced(&Device::default(), &upstream).await;
 		titles(&mut second).xpect_eq(vec!["plant"]);
 		count(&mut second).xpect_eq(0);
-		trigger(&mut second, |entity| SyncSpace { entity }).await;
+		run(&mut second, SyncSpace::new).await.unwrap();
 		titles(&mut second).xpect_eq(vec!["plant", "water"]);
 		count(&mut second).xpect_eq(2);
 
-		trigger(&mut second, |entity| ResetSpace { entity }).await;
+		run(&mut second, ResetSpace::new).await.unwrap();
 		titles(&mut second).xpect_eq(vec!["plant"]);
 		count(&mut second).xpect_eq(0);
+	}
+
+	/// A sync refused, the package's space syncing with nothing, answers its
+	/// refusal to whatever asked, and the runtime runs on showing what it
+	/// showed.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_refused_sync_answers_its_refusal() {
+		let mut world = try_boot(
+			&[("main.bsx", MAIN), ("seeds/todos.json", SEED)],
+			(UserTableStore, Device::default().0),
+		)
+		.await
+		.unwrap();
+		run(&mut world, SyncSpace::new)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`SyncTableStore`");
+		titles(&mut world).xpect_eq(vec!["plant"]);
+		count(&mut world).xpect_eq(0);
+	}
+
+	/// What one device uploads to the user's own account another signed in
+	/// to it syncs, the account's space of the package created on the way.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn uploads_to_my_account() {
+		let account = Pds::new(EmulatorPds::temp());
+		let boot = async |device: &Device| {
+			try_boot(
+				&[
+					(
+						"main.bsx",
+						&format!(
+							"<AccountSpaceStore {{SyncTableStore}}/>{MAIN}"
+						),
+					),
+					("seeds/todos.json", SEED),
+				],
+				(UserTableStore, device.0.clone(), account.clone()),
+			)
+			.await
+			.unwrap()
+		};
+		let mut phone = boot(&Device::default()).await;
+		trigger(&mut phone, |entity| CreateRecord {
+			entity,
+			collection: Nsid::parse("org.beet.beetmania.todo").unwrap(),
+			value: value!({ "title": "water" }),
+		})
+		.await;
+		run(&mut phone, SyncSpace::new).await.unwrap();
+
+		let mut laptop = boot(&Device::default()).await;
+		titles(&mut laptop).xpect_eq(vec!["plant"]);
+		run(&mut laptop, SyncSpace::new).await.unwrap();
+		titles(&mut laptop).xpect_eq(vec!["plant", "water"]);
 	}
 }

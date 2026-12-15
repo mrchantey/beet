@@ -61,9 +61,9 @@ mod template_source;
 // the render pipeline).
 #[cfg(feature = "std")]
 mod wasm;
-// a site's page-load count: the counter, the route recording a load, the
-// control announcing one and the count a page shows, its body json
-#[cfg(all(feature = "std", feature = "json"))]
+// a site's page-load count: the control announcing a load and the count a
+// page shows, a counter of the package's records
+#[cfg(all(feature = "std", feature = "json", feature = "scene"))]
 mod visits;
 
 #[cfg(feature = "std")]
@@ -100,7 +100,7 @@ pub use social_cards::*;
 pub use syndication::*;
 #[cfg(feature = "std")]
 pub use template_source::*;
-#[cfg(all(feature = "std", feature = "json"))]
+#[cfg(all(feature = "std", feature = "json", feature = "scene"))]
 pub use visits::*;
 #[cfg(feature = "std")]
 pub use wasm::*;

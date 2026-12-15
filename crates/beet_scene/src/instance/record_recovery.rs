@@ -2,7 +2,6 @@
 //! stored so it reads its default again, and [`ExportRecord`] answers the
 //! stored row as written, with its failure, for its owner to keep or repair.
 use super::inline_record::LayeredRecord;
-use super::named_record::PackageCollections;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;

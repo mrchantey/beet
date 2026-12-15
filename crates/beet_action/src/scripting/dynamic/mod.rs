@@ -69,10 +69,11 @@
 //! `target.discard_draft()` drops them with nothing written
 //! ([`DiscardDraft`](beet_core::prelude::DiscardDraft)).
 //! The user's space's pair takes any subject under the package:
-//! `target.reset_space()` discards everything the user's space on this device holds
-//! for it ([`ResetSpace`](beet_core::prelude::ResetSpace)), and
-//! `target.sync_space()` syncs it with the tables the package designates
-//! ([`SyncSpace`](beet_core::prelude::SyncSpace)).
+//! `await target.reset_space()` discards everything the user's space on this
+//! device holds for it ([`ResetSpace`](beet_core::prelude::ResetSpace)), and
+//! `await target.sync_space()` syncs it with the tables the package designates
+//! ([`SyncSpace`](beet_core::prelude::SyncSpace)), each refusal rejecting the
+//! call for the page to show where it asked.
 //!
 //! ## Vocabulary
 //!

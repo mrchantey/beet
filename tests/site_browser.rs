@@ -327,11 +327,17 @@ async fn verify_visit_count(page: &mut Browser, base: &str) {
 		.evaluate_value(
 			r#"Promise.all([
 				fetch('/', { cache: 'no-store' }).then(async res => [res.headers.get('cache-control'), await res.text()]),
-				fetch('/_visit', {
+				fetch('/_records/org.beet.visits/self', {
 					method: 'POST',
 					cache: 'no-store',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ token: crypto.randomUUID(), page: '/' }),
+					headers: {
+						'content-type': 'application/json',
+						'idempotency-key': crypto.randomUUID(),
+					},
+					body: JSON.stringify({
+						ops: [{ verb: 'increment', field: 'count', by: 1 }],
+						page: '/',
+					}),
 				}).then(res => [String(res.status), res.headers.get('cache-control')]),
 			])"#,
 		)
@@ -341,7 +347,7 @@ async fn verify_visit_count(page: &mut Browser, base: &str) {
 	headers
 		.xpect_contains("s-maxage")
 		.xpect_contains("Every visit counts.")
-		.xpect_contains(r#"["204","no-cache, no-store, must-revalidate"]"#);
+		.xpect_contains(r#"["200","no-cache, no-store, must-revalidate"]"#);
 }
 
 async fn verify_presentation_videos(page: &mut Browser) {

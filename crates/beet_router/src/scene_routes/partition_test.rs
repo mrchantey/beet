@@ -1,5 +1,6 @@
-//! The partition actions every host is tested with, authored as registered
-//! actions so a Worker's document declares them as the native tests do
+//! The actions every host is tested with, run inside their package's
+//! tables ([`PartitionAction`]) and authored as registered actions so a
+//! Worker's document declares them as the native tests do
 //! ([`WORKER_ENTRY`]), beside [`table_test`]'s rows.
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -7,9 +8,9 @@ use beet_net::prelude::*;
 
 /// The entry a Worker built with `beet/testing` serves to run the case set
 /// in its objects: its package's tables a [`DurableObjectStore`] mounted
-/// signed at `/tables`, their `<PartitionRouter>` holding this module's
-/// actions, and `/interleave` sending an action and a wire write to one
-/// object at once from inside the Worker.
+/// signed at `/tables`, this module's actions routes beside them, and
+/// `/interleave` sending an action and a wire write to one object at once
+/// from inside the Worker.
 pub const WORKER_ENTRY: &str =
 	include_str!("../../tests/fixtures/partition_actions.bsx");
 
@@ -19,6 +20,7 @@ pub const WORKER_ENTRY: &str =
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(PartitionAction)]
 pub async fn PartitionTestCount(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
@@ -33,10 +35,11 @@ pub async fn PartitionTestCount(
 }
 
 /// Calls `count` in its own partition through the package's tables, which
-/// beneath a `<PartitionRouter>` refuse rather than wait on the action.
+/// refuse an action rather than wait on it.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(PartitionAction)]
 pub async fn PartitionTestOwn(cx: ActionContext<Request>) -> Result<Response> {
 	PackageTableStore::resolve(&cx.caller)
 		.await?
@@ -45,11 +48,11 @@ pub async fn PartitionTestOwn(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Calls `count` in partition `lobby` through the package's tables, which
-/// beneath a `<PartitionRouter>` refuse rather than wait on another
-/// partition.
+/// refuse an action rather than wait on another partition.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(PartitionAction)]
 pub async fn PartitionTestOther(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
@@ -58,6 +61,33 @@ pub async fn PartitionTestOther(
 		.partition("lobby")?
 		.call(Request::post("/count"))
 		.await
+}
+
+/// Writes `first`, removes the count, then reads and scans its own
+/// partition, answering what it saw, `<first> <count> <rows>`, then fails
+/// where its request asks `?fail`, so none of it lands.
+#[action]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(PartitionAction)]
+pub async fn PartitionTestWrites(
+	/// Fail once every write is made.
+	#[param]
+	fail: bool,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let rows = PartitionScope::of(&cx.input)?
+		.store()
+		.table::<table_test::NamedRow>();
+	rows.put(table_test::NamedRow::new("first", 1)).await?;
+	rows.remove("count").await?;
+	let first = rows.get("first").await?.map_or(0, |row| row.value);
+	let count = rows.get("count").await?.is_some();
+	let seen = rows.get_all().await?.len();
+	if fail {
+		bevybail!("failed after its writes, which land with none of them");
+	}
+	Response::ok_text(format!("{first} {count} {seen}")).xok()
 }
 
 /// Runs `count` in partition `lobby` and, 5ms into it, writes the count
@@ -98,18 +128,16 @@ pub(crate) fn install(app: &mut App) {
 	app.register_type::<PartitionTestCount>()
 		.register_type::<PartitionTestOwn>()
 		.register_type::<PartitionTestOther>()
+		.register_type::<PartitionTestWrites>()
 		.register_type::<PartitionTestInterleave>();
 }
 
-/// The partition router's actions of [`WORKER_ENTRY`], each at its path.
+/// The actions of [`WORKER_ENTRY`], each at its path.
 pub fn partition_routes() -> impl Bundle {
 	children![
 		route::new("count", PartitionTestCount),
 		route::new("nested/own", PartitionTestOwn),
 		route::new("nested/other", PartitionTestOther),
-		route::new("nested/call", PartitionCall {
-			path: Some("count".into()),
-			..default()
-		}),
+		route::new("writes", PartitionTestWrites),
 	]
 }

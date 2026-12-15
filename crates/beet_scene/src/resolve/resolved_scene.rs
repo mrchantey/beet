@@ -64,6 +64,10 @@ pub enum Orphan {
 	/// The fields a set names that its component's type no longer has: the
 	/// rest applied.
 	Fields(Vec<FieldPath>),
+	/// The fields a set enters that its component stores whole, ie a
+	/// `Vec3` as `[x, y, z]`, set only at the whole field: the rest
+	/// applied.
+	StoredWhole(Vec<FieldPath>),
 	/// The sibling an insert or a move follows is gone or moved away: the
 	/// entity is placed last among its siblings.
 	Sibling(EntityKey),
@@ -92,6 +96,16 @@ impl core::fmt::Display for Orphan {
 			Self::Fields(fields) => write!(
 				f,
 				"its type no longer has {}, the rest applied",
+				fields
+					.iter()
+					.map(|field| format!("`{field}`"))
+					.collect::<Vec<_>>()
+					.join(", ")
+			),
+			Self::StoredWhole(fields) => write!(
+				f,
+				"it enters {}, stored whole and set only whole, the rest \
+				 applied",
 				fields
 					.iter()
 					.map(|field| format!("`{field}`"))
@@ -371,19 +385,24 @@ impl Resolve<'_> {
 			.entry(SmolStr::new(def.as_str()))
 			.or_insert(Value::Null);
 		let mut orphans = Vec::new();
+		let mut stored_whole = Vec::new();
 		SetMerge {
 			resolver,
 			orphans: &mut orphans,
+			stored_whole: &mut stored_whole,
 		}
 		.merge(component, nested, schema.as_ref(), &mut default(), 0);
 		// a set naming no field its type still has adds no component
 		let empty = matches!(component, Value::Map(map) if map.is_empty());
-		if added && empty && !orphans.is_empty() {
+		if added && empty && !(orphans.is_empty() && stored_whole.is_empty()) {
 			components.remove(def.as_str());
 		}
-		match orphans.is_empty() {
-			true => PatchStatus::Applied,
-			false => PatchStatus::Orphaned(Orphan::Fields(orphans)),
+		match (orphans.is_empty(), stored_whole.is_empty()) {
+			(true, true) => PatchStatus::Applied,
+			(false, _) => PatchStatus::Orphaned(Orphan::Fields(orphans)),
+			(true, false) => {
+				PatchStatus::Orphaned(Orphan::StoredWhole(stored_whole))
+			}
 		}
 	}
 
@@ -663,13 +682,18 @@ impl Resolve<'_> {
 /// component's schema.
 struct SetMerge<'a, 'r> {
 	resolver: SchemaResolver<'r>,
+	/// The fields set that the schema no longer has.
 	orphans: &'a mut Vec<FieldPath>,
+	/// The fields set into a value stored whole.
+	stored_whole: &'a mut Vec<FieldPath>,
 }
 
 impl SetMerge<'_, '_> {
 	/// Merge `value` into `target` at `path`: a struct by field and a map by
 	/// key, recursively, anything else replaced whole. A field `schema`'s
-	/// struct lacks is recorded as an orphan and left out.
+	/// struct lacks is recorded as an orphan and left out, and a struct or
+	/// map stored as no map, ie a `Vec3` as `[x, y, z]`, is entered by no
+	/// field: recorded and left as stored.
 	fn merge(
 		&mut self,
 		target: &mut Value,
@@ -706,8 +730,20 @@ impl SetMerge<'_, '_> {
 				ValueSchema::Struct(_) | ValueSchema::Map(_) | ValueSchema::Any
 			) | None
 		);
-		if merges && !matches!(target, Value::Map(_)) {
-			*target = Value::Map(default());
+		let keyed = matches!(
+			schema,
+			Some(ValueSchema::Struct(_) | ValueSchema::Map(_))
+		);
+		match target {
+			Value::Map(_) => {}
+			Value::Null if merges => *target = Value::Map(default()),
+			// stored whole, so its fields are no place to set
+			_ if keyed => {
+				self.stored_whole.push(path.clone());
+				return;
+			}
+			_ if merges => *target = Value::Map(default()),
+			_ => {}
 		}
 		match schema {
 			Some(ValueSchema::Optional(inner)) => {
@@ -806,7 +842,15 @@ mod test {
 		Dim { level: u32 },
 	}
 
+	#[derive(Reflect)]
+	#[allow(dead_code)]
+	struct Spot {
+		scale: Vec3,
+		label: u32,
+	}
+
 	const TINT: &str = "org.beet.scene#tint";
+	const SPOT: &str = "org.beet.scene#spot";
 	const THEME: &str = "org.beet.ui#theme";
 	const INSERTED: &str = "0/ul.0/+3lf2a7kq3xc2a";
 
@@ -814,6 +858,7 @@ mod test {
 		let mut registry = SchemaRegistry::new();
 		registry.register_type::<Tint>();
 		registry.register_type::<TintMode>();
+		registry.register_type::<Spot>();
 		registry
 	}
 
@@ -909,6 +954,63 @@ mod test {
 		.xpect_eq(value!({
 			"hue": 200, "contrast": 5, "mode": { "Dark": { "depth": 1 } }
 		}));
+	}
+
+	/// A struct stored as a list, a `Vec3` as `[x, y, z]`, is set whole and
+	/// never entered by its fields.
+	#[beet_core::test]
+	fn a_value_stored_whole_is_set_whole() {
+		let spot = || {
+			let mut body = SceneBody::root(default());
+			body.entities.insert(
+				key("0/ul.0"),
+				child(
+					"0",
+					value!({ SPOT: {
+					"scale": [1.0, 1.0, 1.0], "label": 1
+				} }),
+				),
+			);
+			body
+		};
+		let spot_of = |resolved: &ResolvedScene| {
+			resolved.body().entities[&key("0/ul.0")]
+				.get(SPOT)
+				.unwrap()
+				.clone()
+		};
+		let resolved = resolve(spot(), &[vec![set(
+			&format!("0/ul.0/{SPOT}"),
+			value!({ "scale": { "x": 2.0 }, "label": 2 }),
+		)]]);
+		resolved.statuses()[0][0]
+			.clone()
+			.xpect_eq(PatchStatus::Orphaned(Orphan::StoredWhole(vec![
+				FieldPath::parse("scale"),
+			])));
+		// the rest applied, the stored list untouched
+		spot_of(&resolved)
+			.xpect_eq(value!({ "scale": [1.0, 1.0, 1.0], "label": 2 }));
+		// a target entering it the same
+		resolve(spot(), &[vec![set(
+			&format!("0/ul.0/{SPOT}.scale.x"),
+			value!(2.0),
+		)]])
+		.statuses()[0][0]
+			.clone()
+			.xpect_eq(PatchStatus::Orphaned(Orphan::StoredWhole(vec![
+				FieldPath::parse("scale"),
+			])));
+		// set whole, it applies
+		let resolved = resolve(spot(), &[vec![set(
+			&format!("0/ul.0/{SPOT}.scale"),
+			value!([2.0, 1.0, 1.0]),
+		)]]);
+		resolved.statuses()[0][0]
+			.clone()
+			.xpect_eq(PatchStatus::Applied);
+		spot_of(&resolved)
+			.xpect_eq(value!({ "scale": [2.0, 1.0, 1.0], "label": 1 }));
 	}
 
 	#[beet_core::test]

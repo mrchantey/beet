@@ -314,22 +314,26 @@ fn winit_default_plugins() -> PluginGroupBuilder {
 /// the crate feature check, and the fallback error handler. Adds each by type so
 /// it composes with plugins that pull these in themselves.
 ///
-/// ## The fallback handler splits by build
+/// ## The fallback handler splits by build and runtime
 ///
 /// Only errors raised where a `Result` cannot be returned reach it: a component
 /// hook, a command, a detached async task. A route failure flows back as a
 /// response and sets the exit status on that path instead.
 ///
-/// A **debug** build panics, so a misconfiguration surfaces the instant it is
-/// introduced and a dev run cannot quietly carry on wrong. A **release** build
-/// logs and keeps running, because the release build is the deployed server: a
-/// detached analytics write that cannot reach its table must not take the site
-/// down with it. The loud-once latch on `AnalyticsStore::record` is what keeps
-/// that from becoming a log per event.
+/// A **debug** build panics on an error, so a misconfiguration surfaces the
+/// instant it is introduced and a dev run cannot quietly carry on wrong. A
+/// **release** build logs and keeps running, because the release build is the
+/// deployed server: a detached analytics write that cannot reach its table
+/// must not take the site down with it. The loud-once latch on
+/// `AnalyticsStore::record` is what keeps that from becoming a log per event.
+/// A **visitor's** runtime, a browser tab or its service worker, logs in
+/// either build: a refusal there is the user's to see where the page asked,
+/// never the end of their tab.
 ///
-/// Bevy catches a panicking system, observer or command and hands it to this
-/// handler as an error with [`Severity::Panic`]. Both builds resume that unwind,
-/// see [`release_error_handler`].
+/// Both log what is raised below an error at its own level, ie one record
+/// failing as a warning. Bevy catches a panicking system, observer or command
+/// and hands it to this handler as an error carrying its payload, which every
+/// handler resumes, see [`release_error_handler`].
 fn beet_runtime_plugin(app: &mut App) {
 	app.install_types::<(
 		AsyncPlugin,
@@ -338,24 +342,53 @@ fn beet_runtime_plugin(app: &mut App) {
 		CrateCheckPlugin,
 	)>();
 	if app.get_error_handler().is_none() {
-		app.set_error_handler(if cfg!(debug_assertions) {
-			bevy::ecs::error::panic
-		} else {
-			release_error_handler
+		app.set_error_handler(match cfg!(debug_assertions) && !visitor() {
+			true => debug_error_handler,
+			false => release_error_handler,
 		});
 	}
 }
 
+/// Whether this runtime is a visitor's, a browser tab or its service worker.
+fn visitor() -> bool {
+	cfg_if! {
+		if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+			js_runtime::environment().is_visitor()
+		} else {
+			false
+		}
+	}
+}
+
+/// The debug fallback error handler: panics on an error or a caught panic,
+/// logs everything below an error at its own level.
+fn debug_error_handler(error: BevyError, cx: bevy::ecs::error::ErrorContext) {
+	match error.severity() {
+		Severity::Panic | Severity::Error => bevy::ecs::error::panic(error, cx),
+		_ => bevy::ecs::error::match_severity(error, cx),
+	}
+}
+
 /// The release fallback error handler: resumes a caught panic, logs everything
-/// else at the `error` level.
+/// else at its own level, an error assigned no severity (bevy's default,
+/// [`Severity::Panic`] with no payload) as an error.
 ///
 /// A panic is a bug, so the process crashes and a supervisor restarts it rather
 /// than running on with broken invariants; a returned error is a recoverable
 /// failure and must not take a deployed server down.
-fn release_error_handler(error: BevyError, cx: bevy::ecs::error::ErrorContext) {
+#[allow(unused_mut, reason = "the payload is taken with std alone")]
+fn release_error_handler(
+	mut error: BevyError,
+	cx: bevy::ecs::error::ErrorContext,
+) {
+	// bevy hands a caught panic over as an error carrying its payload
+	#[cfg(feature = "std")]
+	if let Some(payload) = error.take_payload() {
+		std::panic::resume_unwind(payload);
+	}
 	match error.severity() {
-		Severity::Panic => bevy::ecs::error::panic(error, cx),
-		_ => bevy::ecs::error::error(error, cx),
+		Severity::Panic => bevy::ecs::error::error(error, cx),
+		_ => bevy::ecs::error::match_severity(error, cx),
 	}
 }
 

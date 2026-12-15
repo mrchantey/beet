@@ -36,10 +36,13 @@ pub struct CollectionRows {
 pub struct CollectionRow(pub Rkey);
 
 /// The collections an entity's package declares, resolved onto the records
-/// it reads and writes: each collection's owner, seed and own fields.
-pub(super) struct PackageCollections {
-	pub(super) records: Records,
-	collections: Collections,
+/// it reads and writes: each collection's owner, grants, seed and fields.
+pub struct PackageCollections {
+	/// The records the package's entity reads and writes, each collection
+	/// declared with its fields, grants and seed.
+	pub records: Records,
+	/// The collections the package declares.
+	pub collections: Collections,
 	/// The package declaring them, by account and name.
 	package: PackageAddress,
 }
@@ -64,7 +67,7 @@ impl PackageCollections {
 	///
 	/// ## Errors
 	/// Errors when no package is linked above it, or a seed does not read.
-	pub(super) async fn of(entity: &AsyncEntity) -> Result<Self> {
+	pub async fn of(entity: &AsyncEntity) -> Result<Self> {
 		let (records, linked) = entity
 			.with_state::<(RecordsQuery, LinkedPackageQuery), _>(
 				|entity, (records, linked)| {
@@ -89,24 +92,13 @@ impl PackageCollections {
 			.try_get::<Collections>()?
 			.unwrap_or_default();
 		let package = linked.address()?;
-		let mut records = collections.0.iter().fold(
-			records.with_package_address(&package),
-			|records, decl| match decl.from {
-				Some(from) => records.with_permissions(
-					decl.name.clone(),
-					from,
-					decl.permissions.clone(),
-				),
-				None => records.with_collection(decl.name.clone(), decl.owner),
-			},
-		);
+		let mut records = records
+			.with_package_address(&package)
+			.with_collections(&collections);
 		for decl in &collections.0 {
 			if let Some(seed) = &decl.seed {
 				let seed = Self::seed(entity, &linked, seed).await?;
 				records = records.with_seed(&decl.name, seed)?;
-			}
-			if let Some(fields) = &decl.fields {
-				records = records.with_fields(&decl.name, fields.clone())?;
 			}
 		}
 		Self {
@@ -344,25 +336,30 @@ impl NamedRecords {
 					if let Some(default) = failed_default {
 						Self::keep_default(world, entity, default);
 					}
-					if let Some(mut request) = request {
-						request.answer = match world
-							.with_state::<NearestTablesQuery<HomeTableStore>, _>(
-								|homes| homes.designated(entity),
-							)
-							.is_some_and(|home| home.is_ok())
-						{
-							true => PermissionAnswer::Prompt,
-							false => PermissionAnswer::Refuse,
-						};
-						if let Ok(mut entity_mut) = world.get_entity_mut(entity)
-						{
-							entity_mut.insert(request);
-						}
+					if let Some(request) = request {
+						Self::ask(world, entity, request);
 					}
 					LayeredRecord::fail(world, entity, failure)
 				}
 			})
 			.await
+	}
+
+	/// Ask for `request` on `entity`: prompted for where the user has a home
+	/// to keep the answer in, else refused.
+	fn ask(world: &mut World, entity: Entity, mut request: PermissionRequest) {
+		request.answer = match world
+			.with_state::<NearestTablesQuery<HomeTableStore>, _>(|homes| {
+				homes.designated(entity)
+			})
+			.is_some_and(|home| home.is_ok())
+		{
+			true => PermissionAnswer::Prompt,
+			false => PermissionAnswer::Refuse,
+		};
+		if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+			entity_mut.insert(request);
+		}
 	}
 
 	/// Keep the fields' `default` as the record on `entity` reads where
@@ -448,13 +445,35 @@ impl CollectionRows {
 					.await?;
 				let mut resolved = PackageCollections::of(&entity).await?;
 				let all = RecordId::named(collection.clone(), Rkey::SELF);
-				let default = resolved
-					.fields(&entity, &all, &collection)
-					.await?
-					.default_value();
-				let listed = resolved.records.list(&collection).await?;
+				let fields =
+					resolved.fields(&entity, &all, &collection).await?;
+				let listed = match resolved.records.list(&collection).await {
+					Ok(listed) => listed,
+					// a collection the user has not shared asks, never raises
+					Err(failure)
+						if failure.kind == RecordFailureKind::Unauthorized =>
+					{
+						let request =
+							resolved.request(&collection, Some(&fields));
+						return entity
+							.with_world(move |world, entity| {
+								if let Some(request) = request {
+									NamedRecords::ask(world, entity, request);
+								}
+								LayeredRecord::fail(world, entity, failure);
+							})
+							.await;
+					}
+					Err(failure) => return Err(failure.into()),
+				};
+				let default = fields.default_value();
 				entity
 					.with_world(move |world, entity| {
+						RecordFailures::clear(world, entity, &all);
+						if let Ok(mut entity_mut) = world.get_entity_mut(entity)
+						{
+							entity_mut.remove::<PermissionRequest>();
+						}
 						Self::reconcile(
 							world,
 							entity,
@@ -529,6 +548,7 @@ impl CollectionRows {
 					Record {
 						id: Some(RecordId::named(collection.clone(), key)),
 						value: record,
+						author: None,
 					},
 					// what it reads where nobody wrote, never what is listed
 					RecordDefault(default.clone()),

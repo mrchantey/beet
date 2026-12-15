@@ -23,6 +23,8 @@
 //! ```
 //!
 //! [`BlobCache`]: beet_net::prelude::BlobCache
+#[cfg(feature = "json")]
+mod account_space_store;
 mod linked_package;
 mod package_loader;
 #[cfg(feature = "json")]
@@ -31,6 +33,8 @@ mod package_watch;
 mod patched_scenes;
 mod scene_edits;
 mod scene_set;
+#[cfg(feature = "json")]
+pub use account_space_store::*;
 pub use linked_package::*;
 pub use package_loader::*;
 #[cfg(feature = "json")]

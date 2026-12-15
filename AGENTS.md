@@ -11,14 +11,14 @@ Beet is a pre-release (no current users) person-centered OS for homegrown tech b
 
 ## This file
 
-Every agent reads this file, so it keeps only what every session needs and stays under ~16KB: a rule gets one line and a pointer to the docs that explain it, a new subsystem one pointer line below, its cheatsheet in its crate docs, any procedure in a skill. A skill only this repo runs lives in `.agents/skills`; one a downstream also needs lives in the shared `~/.agents/skills` (`/home/pete/me/arch-config/stow/agents/.agents/skills`), named `beet-*` when it is about beet.
+Every agent reads this file, so it keeps only what every session needs and stays under ~16KB: a rule gets one line and a pointer to the docs that explain it, a new subsystem one pointer line below, its cheatsheet in its crate docs, any procedure in a skill. A skill only this repo runs lives in `.agents/skills`, one a downstream also needs in the shared `~/.agents/skills`, named `beet-*` when it is about beet.
 
 Situational cheatsheets, read before touching the subsystem:
 
 - Actions: one-per-entity, overloads, providers, `#[field]`, facets: `crates/beet_action/README.md`
 - Servers and the lifecycle verbs, stores and the package store, swappable backends (the erased-provider pattern): `crates/beet_net/README.md`
 - Cloud resources: stacks, grants, buckets, jobs, a box's ssh authority, provider addresses: `crates/beet_infra/README.md` + `.agents/skills/infra-deploy`
-- Deploy credentials, `<stack>/deploy`, `all/deploy` and `--elevated` (no mint verb; relay a refusal to the operator as is): `crates/beet_infra/README.md`, "Deploy, and deploy elevated"; a package's AWS account and a person's way in (`<AwsAccount/>`, `<IdentityCenter/>`): "The AWS account"
+- Deploy credentials, `<stack>/deploy`, `all/deploy` and `--elevated` (no mint verb; relay a refusal to the operator as is): `crates/beet_infra/README.md`, "Deploy, and deploy elevated"; the AWS account (`<AwsAccount/>`, `<IdentityCenter/>`): "The AWS account"
 - AWS calls (`AwsClient`, signed, every target, no SDK or cli): `crates/beet_net/src/client/aws/mod.rs`; asking the operator: `OperatorPrompt`
 - The beet CLI, entries, wasm binaries, making any binary a beet runtime, a runtime running from records: `crates/beet-cli/README.md` + `crates/beet_router/src/launch/mod.rs`
 - Request params, `--help`, strict and lenient url spaces: `crates/beet_router/README.md`, "Params"
@@ -26,14 +26,14 @@ Situational cheatsheets, read before touching the subsystem:
 - Scene editing (tree, inspector, entity and component pickers): `crates/beet_ui/src/widgets/scene_editor/mod.rs`
 - Rendering (web + charcell): the `beet-rendering` skill
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
-- Vector pictures (`SvgValue`, typed shapes (`ShapeView`, `RectShape`, ..) styled and placed by the style system, their derived svg elements, tweens and their bake): `crates/beet_vector/README.md`; `Timeline`, its edits, sampler and stored form: `crates/beet_scene/src/timeline/mod.rs`; `Paint` and an element's own declarations (`InlineStyle`, `Fill`): `crates/beet_ui/src/style/mod.rs`; eases as beziers and other curves: `crates/beet_core/src/curve/mod.rs`
-- Tables (`TableStore`, `JsonTableStore`, rows, preconditions, partitions, record tables, package tables, the wire, Durable Objects): `crates/beet_net/README.md`, "Tables"
-- Records (`Record` and `Props` a binding reads, `$record`, `RecordId`, an inline record named by its place, the `Records` seam it is stored through, a layer per `Owner` in the `UserTableStore` or `PackageTableStore` a package designates, `<PackageSpaceStore/>` a user's own repo, a read's `RecordFailure` never absence, a `Draft` editing in the session until saved; `<Collection>`, its grants, seed and `fields`, `SeedFile`): `crates/beet_core/src/types/record/record.rs` + `crates/beet_net/src/store/records.rs` + `crates/beet_core/src/package/collection.rs`
-- Derived files (`Derivation`, `<Derive/>`, a derivation's output folder, so a document names its output before it exists, `beet check`'s stale or missing one): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
-- Secrets (the age identity, `secrets.toml`, the `vault`/`secrets` verbs, the `SecretStore` seam every secret a process reads or a deploy mints goes through): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`; a conflicted `secrets.toml` in a rebase or merge: `.agents/skills/secrets-merge`
-- Atproto (records and their primitives, an account's `Pds` scoped to its public repo or a space, a space's syncer, the converge, `<AtprotoAccount/>` and its OAuth login, the live test account): `crates/beet_core/src/atproto/mod.rs` + `crates/beet_net/src/atproto/mod.rs`; the standard.site records: `crates/beet_router/src/router/site/syndication/standard_site/mod.rs`
-- The compiler (a branch into scene, branch and package records, dependencies and exports, `SceneMeta`, `PackageMeta`, `LexiconDef`, `beet compile`): `crates/beet_scene/src/compile/mod.rs` + `crates/beet_core/src/package/mod.rs`
-- Lexicons (a tree rendered as, or parsed from, one atproto lexicon object by NSID, beside the media type registries; `UnknownLexicon`): `crates/beet_ui/src/lexicon/mod.rs`; beet's own lexicons generated from its types and published under `_lexicon` records (`LexiconSet`, a type's `#[reflect(@ValueSchema)]` wire form, `<AtprotoLexiconBlock/>`): `crates/beet_core/src/atproto/lexicon/mod.rs`
+- Vector pictures (`SvgValue`, typed shapes, tweens): `crates/beet_vector/README.md`; `Timeline`, its edits and sampler: `crates/beet_scene/src/timeline/mod.rs`; `Paint` and inline declarations: `crates/beet_ui/src/style/mod.rs`; eases and curves: `crates/beet_core/src/curve/mod.rs`
+- Tables (`TableStore`, rows, partitions, record and package tables, the wire): `crates/beet_net/README.md`, "Tables"
+- Records (`Record`, `RecordId`, the `Records` seam and its layers, a read's `RecordFailure`, a `Draft` until saved; `<Collection>`, its fields, grants and seed): `crates/beet_core/src/types/record/record.rs` + `crates/beet_net/src/store/records.rs` + `crates/beet_core/src/package/collection.rs`; a package record's single writer (`RecordWriter`, `<ServeRecords/>`, `RecordsClient`): `crates/beet_net/src/store/record_writer.rs`
+- Derived files (`Derivation`, `<Derive/>`, `beet check`'s stale ones): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
+- Secrets (the age identity, `secrets.toml`, `SecretStore`): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`; a conflicted `secrets.toml`: `.agents/skills/secrets-merge`
+- Atproto (`Pds`, spaces and their sync, the converge, `<AtprotoAccount/>`'s OAuth, the live test account): `crates/beet_core/src/atproto/mod.rs` + `crates/beet_net/src/atproto/mod.rs`; standard.site: `crates/beet_router/src/router/site/syndication/standard_site/mod.rs`
+- The compiler (scene, branch and package records, `beet compile`): `crates/beet_scene/src/compile/mod.rs` + `crates/beet_core/src/package/mod.rs`
+- Lexicons (a tree as one atproto lexicon, `UnknownLexicon`): `crates/beet_ui/src/lexicon/mod.rs`; beet's own, generated and published (`LexiconSet`, `@ValueSchema`): `crates/beet_core/src/atproto/lexicon/mod.rs`
 
 ## Workflow
 
@@ -78,7 +78,7 @@ Situational cheatsheets, read before touching the subsystem:
 - wasm: beet cannot run doctests, so specify `--lib` or `--test`
 - for complex output use `.xpect_snapshot()`, updating with `--snap`
 - unit tests belong at the bottom of the file; the need for integration tests is rare, but for an example's acceptance suite: one case over `impl SurfaceHost` run on both surfaces (`beet_router`'s README)
-- Fixtures, doctests and examples never use beet's own identity (its slogan, `beet.org`, its accounts and dids), so a rebrand greps clean: the canonical example is `examples/beetmania`, title `Beetmania`, description `Recipes, growing guides and gentle warnings for people who love beets`, homepage `https://beetmania.beet.org`, accounts `beetmania.beet.org` and `beetlover.beet.org`. Only a case that really means beet (`tests/site.rs`, a live test, the `org.beet` lexicon authority) names it.
+- Fixtures, doctests and examples never use beet's own identity (its slogan, `beet.org`, its accounts and dids), so a rebrand greps clean: they borrow `examples/beetmania`'s, listed in its README, "The identity fixtures borrow". Only a case that really means beet (`tests/site.rs`, a live test, the `org.beet` lexicon authority) names it.
 - Only test what needs testing (not accessors or builders). No `test` prefix: `adds_numbers`, not `test_adds_numbers`.
 - Matchers chain: `some().long().chain().xpect_contains("foo").xnot().xpect_contains("bar")`. They never replace `.unwrap()`/`.unwrap_err()` when you just want the value.
 - scene tests: `ScenePlugin::world()` (any plugin set's `world()`, ie `<(ScenePlugin, RecordPlugin)>::world()`), insert required resources, then `world.spawn_template(rsx!{ <div/> }).unwrap()`
@@ -97,7 +97,7 @@ Situational cheatsheets, read before touching the subsystem:
 
 - Observers can accept closures capturing their environment, systems cannot: use input parameters, `fn my_system(foo: In<Foo>, ..)`.
 - prefer `world.spawn((Parent, children![(Child, ..)]))` over a second spawn with `ChildOf`, unless the child entity needs tracking.
-- Formalize any remotely complex traversal as a `SystemParam` (see `card_query.rs`) or use the existing helpers (`AncestorQuery` for what applies to an entity, through a `ScopeAnchor` to the global entity (`World::global`, spawned by `CorePlugin`), `RenderTreeQuery` for any walk over a rendered tree, which steps through each `Portal`, ..); never traverse with world directly: `world.with_state::<MyQuery>(|my_query| ..)` or `world.run_system_once(..)`.
+- Formalize any remotely complex traversal as a `SystemParam` (see `card_query.rs`) or use the existing helpers (`AncestorQuery` for what applies to an entity, through a `ScopeAnchor` up to `World::global`, `RenderTreeQuery` for a rendered tree, stepping through each `Portal`, ..); never traverse with world directly: `world.with_state::<MyQuery>(|my_query| ..)` or `world.run_system_once(..)`.
 - A runtime or example builds in one chain, `App::new().add_plugins((.., |app: &mut App| { .. })).run()`, never `let mut app = App::new()` then loose world edits: setup is a plugin like any other. A test stepping with `app.update()` keeps the handle.
 - Prefer `Populated` over `Query`, which skips the system when the query is empty; for an 'any of these queries' pattern use `.run_if(|a, b| !a.is_empty() || !b.is_empty())`.
 - A `#[template]` is a constructor returning `impl Bundle` (or `()` for effects, or `Result<impl Bundle>`), not a UI-only thing; `#[template(system)]` takes `SystemParam`s and does arbitrary ECS work at build time. Prefer a `<MyThing/>` template over a reflect-marker + `On<Insert<Marker>>` observer: it expands away at build, leaving no component to re-fire on scene reload.

@@ -118,6 +118,7 @@ impl ServerIsland {
 		IslandControl {
 			action: self.action.clone(),
 			method: self.method,
+			ops: None,
 			trigger: self.trigger.clone(),
 			target: self.target.clone(),
 			optional_target: false,
@@ -217,7 +218,7 @@ impl ServerIsland {
 	/// alone: led by its fragment styles, named in [`Self::HEADER`] and
 	/// carrying the island's own [`CacheHeaders`], `no-store` when it has
 	/// none. The island route's one renderer, shared by an action answering
-	/// with an island it changed (`RecordVisit`), whose `request` carries
+	/// with an island it changed (`ServeRecords`), whose `request` carries
 	/// what it committed in its extensions.
 	///
 	/// ## Errors

@@ -1,9 +1,9 @@
 // Beet's adapter around fixi, after the constants `IslandScript::adapter`
 // prepends: the global guarding one install per document (`GLOBAL`), the
 // library's url and integrity (`FIXI_SRC`, `FIXI_INTEGRITY`), the response
-// header naming an island (`HEADER`), the page-load event (`PAGE_LOAD`) and
-// the attributes `IslandControl` writes (`MANAGED`, `OPTIONAL_TARGET`,
-// `TRANSITION`).
+// header naming an island (`HEADER`), the page-load event (`PAGE_LOAD`), the
+// attributes `IslandControl` writes (`MANAGED`, `OPTIONAL_TARGET`,
+// `TRANSITION`, `OPS`) and the header naming a change by its token (`TOKEN`).
 //
 // fixi owns every request and swap. The adapter owns only beet's policy, and
 // only for a control marked `MANAGED`, leaving any other fixi control as fixi
@@ -84,10 +84,13 @@
 		} else {
 			cfg.cache = "no-store";
 			cfg.headers["Content-Type"] = "application/json";
+			// the load's token names its change, so a retry changes it once
+			const token = cfg.trigger?.detail?.token;
+			if (token) cfg.headers[TOKEN] = token;
 			cfg.body = JSON.stringify({
+				ops: JSON.parse(elt.getAttribute(OPS) ?? "[]"),
 				page: location.pathname,
 				island: cfg.island ?? undefined,
-				token: cfg.trigger?.detail?.token,
 			});
 		}
 		if (!elt.hasAttribute(TRANSITION)) cfg.transition = null;

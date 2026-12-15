@@ -64,7 +64,8 @@ impl IslandScript {
 		format!(
 			"const GLOBAL={:?};const FIXI_SRC={:?};const FIXI_INTEGRITY={:?};\
 			 const HEADER={:?};const PAGE_LOAD={:?};const MANAGED={:?};\
-			 const OPTIONAL_TARGET={:?};const TRANSITION={:?};\n{}",
+			 const OPTIONAL_TARGET={:?};const TRANSITION={:?};const OPS={:?};\
+			 const TOKEN={:?};\n{}",
 			Self::GLOBAL,
 			Self::src(),
 			Self::INTEGRITY,
@@ -73,6 +74,8 @@ impl IslandScript {
 			IslandControl::MANAGED,
 			IslandControl::OPTIONAL_TARGET,
 			IslandControl::TRANSITION,
+			IslandControl::OPS,
+			RecordWriter::TOKEN_HEADER,
 			include_str!("./island_adapter.js"),
 		)
 	}
@@ -285,8 +288,14 @@ mod browser_test {
 			.into_string()
 			.await
 			.unwrap_or_default();
+		// the change's token, which names a page load's change in a header
+		let token = request
+			.headers()
+			.first_raw(RecordWriter::TOKEN_HEADER)
+			.map(|token| format!(" token={token}"))
+			.unwrap_or_default();
 		log.push(
-			format!("{} {kind}?{query} {body}", request.method())
+			format!("{} {kind}?{query} {body}{token}", request.method())
 				.trim()
 				.to_string(),
 		);
@@ -620,7 +629,7 @@ mod browser_test {
 		sent.xpect_eq(vec![
 			"Get echo?name=got".to_string(),
 			"Get ok?name=slow&ms=400".into(),
-			"Post echo?name=posted {\"page\":\"/raw/sends\",\"island\":\"posted\"}".into(),
+			"Post echo?name=posted {\"ops\":[],\"page\":\"/raw/sends\",\"island\":\"posted\"}".into(),
 		]);
 		// a control whose trigger changed is rebound once, on its new trigger
 		run(
@@ -728,7 +737,7 @@ mod browser_test {
 			.get()
 			.iter()
 			.map(|entry| {
-				let token = entry.split("\"token\":\"").nth(1).unwrap();
+				let token = entry.split(" token=").nth(1).unwrap();
 				token[..36].to_string()
 			})
 			.collect::<HashSet<_>>();

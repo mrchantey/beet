@@ -129,35 +129,55 @@ impl WorldWrite {
 
 	/// Discard everything the user's space on this device holds for `subject`'s
 	/// package: a [`ResetSpace`] the runtime keeping the package's records
-	/// answers.
+	/// answers through the receiver returned, its refusal the caller's.
 	///
 	/// # Errors
-	/// Errors when the config excludes [`Record`] or the subject is gone.
+	/// Errors when the config excludes [`Record`], the subject is gone, or
+	/// nothing in the world keeps records to answer.
 	pub fn reset_space(
 		world: &mut World,
 		subject: Entity,
 		config: &ScriptConfig,
-	) -> Result {
+	) -> Result<OnceValueRx<Result>> {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
-		Self::entity_mut(world, subject)?
-			.trigger(|entity| ResetSpace { entity });
-		Ok(())
+		let (event, receiver) = ResetSpace::new(subject);
+		Self::answered(world, subject, event.reply.clone(), event, receiver)
 	}
 
 	/// Sync my space on this device for `subject`'s package: a
-	/// [`SyncSpace`] the runtime keeping the package's records answers.
+	/// [`SyncSpace`] the runtime keeping the package's records answers
+	/// through the receiver returned, its refusal the caller's.
 	///
 	/// # Errors
-	/// Errors when the config excludes [`Record`] or the subject is gone.
+	/// Errors when the config excludes [`Record`], the subject is gone, or
+	/// nothing in the world keeps records to answer.
 	pub fn sync_space(
 		world: &mut World,
 		subject: Entity,
 		config: &ScriptConfig,
-	) -> Result {
+	) -> Result<OnceValueRx<Result>> {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
-		Self::entity_mut(world, subject)?
-			.trigger(|entity| SyncSpace { entity });
-		Ok(())
+		let (event, receiver) = SyncSpace::new(subject);
+		Self::answered(world, subject, event.reply.clone(), event, receiver)
+	}
+
+	/// Trigger `event` on `subject`, answering its `receiver` once
+	/// something claims its `reply`, so the caller is never left waiting on
+	/// a world with nothing to answer.
+	fn answered<E: for<'a> EntityEvent<Trigger<'a>: Default>, T>(
+		world: &mut World,
+		subject: Entity,
+		reply: EventReply<T>,
+		event: E,
+		receiver: OnceValueRx<T>,
+	) -> Result<OnceValueRx<T>> {
+		Self::entity_mut(world, subject)?.trigger(|_| event);
+		match reply.is_claimed() {
+			true => receiver.xok(),
+			false => {
+				bevybail!("nothing keeps records here to answer {subject}'s")
+			}
+		}
 	}
 
 	/// Ask for the stored row of the record `subject` is bound to: an
@@ -174,16 +194,11 @@ impl WorldWrite {
 	) -> Result<OnceValueRx<Result<Value>>> {
 		config.assert_readable(&ComponentIdent::record(world)?)?;
 		let (reply, receiver) = EventReply::new();
-		Self::entity_mut(world, subject)?.trigger(|entity| ExportRecord {
-			entity,
+		let event = ExportRecord {
+			entity: subject,
 			reply: reply.clone(),
-		});
-		match reply.is_claimed() {
-			true => receiver.xok(),
-			false => bevybail!(
-				"nothing keeps records here to export {subject}'s from"
-			),
-		}
+		};
+		Self::answered(world, subject, reply, event, receiver)
 	}
 
 	/// Insert or replace `ident` on `entity`.

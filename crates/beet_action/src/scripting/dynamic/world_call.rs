@@ -147,7 +147,8 @@ pub enum WorldOp {
 		entity: Entity,
 	},
 	/// `await world.reset_space(entity)`, replying with no value: everything
-	/// the user's space on this device holds for `entity`'s package discarded.
+	/// the user's space on this device holds for `entity`'s package discarded,
+	/// a refusal rejecting the call.
 	ResetSpace {
 		/// Any entity under the package, in [`entity_id`] form.
 		#[serde(with = "entity_id")]
@@ -155,7 +156,7 @@ pub enum WorldOp {
 	},
 	/// `await world.sync_space(entity)`, replying with no value: the user's space on
 	/// this device for `entity`'s package synced with the tables the package
-	/// designates for it.
+	/// designates for it, a refusal rejecting the call.
 	SyncSpace {
 		/// Any entity under the package, in [`entity_id`] form.
 		#[serde(with = "entity_id")]
@@ -395,12 +396,16 @@ impl WorldOp {
 				.with(move |world| {
 					WorldWrite::reset_space(world, entity, &config)
 				})
+				.await?
+				.wait()
 				.await
 				.map(|_| None),
 			Self::SyncSpace { entity } => world
 				.with(move |world| {
 					WorldWrite::sync_space(world, entity, &config)
 				})
+				.await?
+				.wait()
 				.await
 				.map(|_| None),
 			Self::ExportRecord { entity } => world

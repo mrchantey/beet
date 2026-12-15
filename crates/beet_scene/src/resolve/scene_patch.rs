@@ -66,10 +66,11 @@ impl ScenePatch {
 	///
 	/// ## Errors
 	/// Errors naming the target when it is unscoped, enters an instance's
-	/// document, names a field by index, names an entity a run spawned
-	/// ([`Self::spawn_key`]), or does not suit `op`: a set names a
-	/// component, a remove no field, an insert or move a place alone, an
-	/// insert's place a parent's key, `/+` and a [`Tid`].
+	/// document, names an attribute rather than its entity, names a field by
+	/// index, names an entity a run spawned ([`Self::spawn_key`]), or does
+	/// not suit `op`: a set names a component, a remove no field, an insert
+	/// or move a place alone, an insert's place a parent's key, `/+` and a
+	/// [`Tid`].
 	pub fn new(target: SceneAddress, op: PatchOp) -> Result<Self> {
 		Self::check(&target, &op)
 			.map_err(|reason| bevyhow!("the patch at `{target}` {reason}"))?;
@@ -115,6 +116,17 @@ impl ScenePatch {
 			return Err(format!(
 				"enters the document the instance at `{first}` shows, which \
 				 resolves with that document"
+			));
+		}
+		if let Some(name) = target.attribute() {
+			let owner = target
+				.entity()
+				.map(|owner| format!("{owner}/"))
+				.unwrap_or_default();
+			return Err(format!(
+				"names the attribute `@{name}`, which a patch reaches as its \
+				 own entity, ie `{owner}@{name}/{}`",
+				DefId::of::<Value>()
 			));
 		}
 		if target
@@ -345,6 +357,20 @@ mod test {
 			components: default(),
 		})
 		.xpect_contains("no device or run mints");
+		// an attribute is reached as its own entity, never at its element
+		err("main.bsx#0/p.0/@class", PatchOp::Remove)
+			.xpect_contains("attribute `@class`")
+			.xpect_contains("`0/p.0/@class/org.beet.core#value`");
+		ScenePatch::parse(
+			"main.bsx#0/p.0/@class/org.beet.core#value",
+			PatchOp::Set(value!("lead")),
+		)
+		.unwrap()
+		.target()
+		.entity()
+		.unwrap()
+		.as_str()
+		.xpect_eq("0/p.0/@class");
 		ScenePatch::parse("main.bsx#0/ul.0/+3lf2a7kq3xc2a", PatchOp::Insert {
 			after: None,
 			components: default(),
