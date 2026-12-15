@@ -295,12 +295,16 @@ impl NamedRecords {
 		let mut resolved = PackageCollections::of(entity).await?;
 		resolved.decl(collection)?.check_key(key)?;
 		let fields = resolved.fields(entity, &id, collection).await;
-		// its first paint holds its fields' defaults while the store answers
+		// its first paint holds its fields' defaults while the store answers,
+		// shown to its bindings, where `land` lays its read over them silently
 		if let Ok(fields) = &fields {
 			let default = fields.default_value();
 			entity
 				.with_world(move |world, entity| {
-					Self::keep_default(world, entity, default)
+					Self::keep_default(world, entity, default);
+					if let Some(mut record) = world.get_mut::<Record>(entity) {
+						record.set_changed();
+					}
 				})
 				.await?;
 		}
