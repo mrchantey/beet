@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use beet_core::prelude::*;
 use bevy::math::TryStableInterpolate;
 use core::time::Duration;
 
@@ -10,7 +11,7 @@ use core::time::Duration;
 /// is over. So a segment starting while another runs takes over from it:
 ///
 /// ```
-/// # use beet_vector::prelude::*;
+/// # use beet_scene::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use core::time::Duration;
 /// let mut track = Track::new(0.);
@@ -101,6 +102,7 @@ impl<T: TryStableInterpolate> Track<T> {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use beet_core::prelude::*;
 	use core::time::Duration;
 
 	fn secs(secs: f32) -> Duration { Duration::from_secs_f32(secs) }
@@ -133,7 +135,7 @@ mod test {
 	}
 
 	#[beet_core::test]
-	fn interpolates_rotations_and_colors() {
+	fn interpolates_rotations() {
 		let mut turn = Track::new(Quat::IDENTITY);
 		turn.push(Segment::new(
 			Quat::IDENTITY,
@@ -143,10 +145,6 @@ mod test {
 			.unwrap()
 			.angle_between(Quat::from_rotation_z(core::f32::consts::FRAC_PI_4))
 			.xpect_close_within(0., 1e-3);
-
-		let mut fade = Track::new(LinearRgba::BLACK);
-		fade.push(Segment::new(LinearRgba::BLACK, LinearRgba::WHITE));
-		fade.sample(secs(0.5)).unwrap().red.xpect_close(0.5);
 	}
 
 	#[beet_core::test]

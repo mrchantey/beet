@@ -1,6 +1,8 @@
 mod behavior_children;
 pub use behavior_children::*;
 mod bypass_errors;
+mod call_trace;
+pub use call_trace::*;
 mod fallback;
 mod run_on_ready;
 pub use bypass_errors::*;

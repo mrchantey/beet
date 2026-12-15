@@ -13,6 +13,7 @@ mod literal;
 mod load;
 mod resolve;
 mod scene_plugin;
+pub mod timeline;
 
 /// Exports the most commonly used items.
 pub mod prelude {
@@ -25,4 +26,5 @@ pub mod prelude {
 	pub use crate::load::*;
 	pub use crate::resolve::*;
 	pub use crate::scene_plugin::*;
+	pub use crate::timeline::*;
 }

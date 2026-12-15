@@ -706,7 +706,7 @@ impl ScenePlan {
 
 	/// The root and key map of the scene built at `site`, an activation's
 	/// or a live page's, whose root is its site.
-	fn built(
+	pub(crate) fn built(
 		world: &World,
 		site: Entity,
 	) -> Option<(Entity, TemplateEntityMap)> {

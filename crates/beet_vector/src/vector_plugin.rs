@@ -1,55 +1,36 @@
 //! [`VectorPlugin`], registering what this crate animates.
 use crate::prelude::*;
-use bevy::math::TryStableInterpolate;
 
 /// Registers this crate's types, the typed shapes keeping their elements in
-/// sync (`ui`), and how bevy's own are interpolated ([`ReflectInterpolate`]):
-/// `f32`, the float vectors and lists of points, rotations, [`Color`] and
-/// every color space bevy interpolates alone, and `beet_ui`'s `Paint`
-/// (`ui`), each alone and as an option ([`ReflectInterpolate::optional`]).
-/// The others, ie `Hsla`, interpolate only as a [`Color`]. A `Quat` is seen
-/// as three angles ([`EulerDegrees`]) through its [`FieldView`]. With
-/// `raster` it answers `image/png` with a picture's frames ([`PngRenderer`]), and with `action` plays every
-/// [`Tween`] on its clock ([`TimelinePlayer`]).
+/// sync (`ui`), and what a timeline samples: [`TimelinePlugin`]'s math types,
+/// and [`Color`] and every color space bevy interpolates alone, and
+/// `beet_ui`'s `Paint` (`ui`), each alone and as an option
+/// ([`ReflectInterpolate::register`]), with an attribute eased by the table
+/// of [`SvgValue`]. The others, ie `Hsla`, interpolate only as a [`Color`].
+/// With `raster` it answers `image/png` with a picture's frames
+/// ([`PngRenderer`]), and with `action` plays every [`Tween`] on its clock
+/// ([`TimelinePlayer`]).
 #[derive(Default)]
 pub struct VectorPlugin;
 
 impl Plugin for VectorPlugin {
 	fn build(&self, app: &mut App) {
-		/// Registers each type and its option with their interpolation.
-		macro_rules! interpolate {
-			($($ty:ty),* $(,)?) => {
-				$(app
-					.register_type::<$ty>()
-					.register_type_data::<$ty, ReflectInterpolate>();
-				Self::register_optional::<$ty>(app);)*
-			};
-		}
-		interpolate!(
-			f32,
-			Vec2,
-			Vec3,
-			Vec4,
-			Vec<Vec2>,
-			Quat,
-			Rot2,
-			Color,
-			Srgba,
-			LinearRgba,
-			Laba,
-			Oklaba,
-			Okhsla,
-			Xyza,
-		);
-		app.register_type::<EulerDegrees>()
-			.register_type_data::<Quat, ReflectFieldView>();
+		app.install_types::<TimelinePlugin>()
+			.insert_resource(SvgValue::INTERPOLATION);
+		ReflectInterpolate::register::<Color>(app);
+		ReflectInterpolate::register::<Srgba>(app);
+		ReflectInterpolate::register::<LinearRgba>(app);
+		ReflectInterpolate::register::<Laba>(app);
+		ReflectInterpolate::register::<Oklaba>(app);
+		ReflectInterpolate::register::<Okhsla>(app);
+		ReflectInterpolate::register::<Xyza>(app);
 		Self::register_text("path data, ie `M0 0L1 1Z`", PathData::parse);
 		app.register_type::<Fraction>().register_type::<PathData>();
 		#[cfg(feature = "ui")]
-		Self::register_optional::<Paint>(
-			app.install_types::<StylePlugin>()
-				.register_type_data::<Paint, ReflectInterpolate>(),
-		);
+		{
+			app.install_types::<StylePlugin>();
+			ReflectInterpolate::register::<Paint>(app);
+		}
 		#[cfg(feature = "ui")]
 		app.install_types::<(
 			ShapeView,
@@ -89,21 +70,6 @@ impl Plugin for VectorPlugin {
 }
 
 impl VectorPlugin {
-	/// Registers `Option<T>` with [`ReflectInterpolate::optional`].
-	fn register_optional<T>(app: &mut App)
-	where
-		T: Clone + TryStableInterpolate,
-		Option<T>: Reflect + bevy::reflect::GetTypeRegistration,
-	{
-		app.register_type::<Option<T>>();
-		app.world()
-			.resource::<AppTypeRegistry>()
-			.write()
-			.get_mut(core::any::TypeId::of::<Option<T>>())
-			.expect("just registered")
-			.insert(ReflectInterpolate::optional::<T>());
-	}
-
 	/// Teaches every authoring seam that `T` is written as text, read by
 	/// `parse`, ie a path authored `data="M0 0L1 1Z"`.
 	fn register_text<T: 'static + Send + Sync + PartialReflect>(
@@ -123,11 +89,116 @@ impl VectorPlugin {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use beet_core::prelude::reflect_value_ext;
+	use beet_scene::prelude::*;
 
 	/// Every type this crate's plugins register is named by a def id of its
 	/// own.
 	#[beet_core::test]
 	fn names_every_stored_type_apart() {
 		test_ext::def_ids_apart((MinimalPlugins, VectorPlugin)).unwrap();
+	}
+
+	/// A component of the colors the plugin eases.
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Default, Component)]
+	struct Glow {
+		color: Color,
+		linear: LinearRgba,
+		#[cfg(feature = "ui")]
+		paint: Option<Paint>,
+	}
+
+	/// A world easing a [`Glow`] and its leaf's attributes.
+	fn world() -> World {
+		let world = (MinimalPlugins, VectorPlugin).into_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Glow>();
+		world
+	}
+
+	/// Halfway from `from` to `to` at `address`, through a sampler over a
+	/// scene holding `leaf` alone.
+	fn halfway(
+		world: &World,
+		address: &SceneAddress,
+		from: Value,
+		to: Value,
+	) -> TimelineSample {
+		let mut scene = SceneBody::default();
+		scene
+			.entities
+			.insert(EntityKey::parse("leaf").unwrap(), default());
+		let mut timeline = Timeline::default();
+		timeline.push_ease(address.clone(), Segment::new(from, to));
+		TimelineSampler::new(
+			&timeline,
+			&TimelineBodies::new(scene),
+			&SampleTypes::of(world),
+		)
+		.unwrap()
+		.sample(core::time::Duration::from_millis(500))
+		.unwrap()
+	}
+
+	/// Halfway from `from` to `to` at `field` of the leaf's [`Glow`], each
+	/// through the stored form a timeline holds.
+	fn glow<T: Reflect + FromReflect>(field: &str, from: T, to: T) -> T {
+		let world = world();
+		let registry = world.resource::<AppTypeRegistry>().read();
+		let address = world
+			.resource::<DefIds>()
+			.of(&registry, core::any::TypeId::of::<Glow>())
+			.unwrap()
+			.xmap(SceneAddress::of_component)
+			.with_place([EntityKey::parse("leaf").unwrap()])
+			.with_field(FieldPath::parse(field));
+		let store = |value: &T| {
+			reflect_value_ext::reflect_to_value(value, &registry).unwrap()
+		};
+		halfway(&world, &address, store(&from), store(&to))
+			.read::<T>(&address, &SampleTypes::of(&world))
+			.unwrap()
+			.unwrap()
+	}
+
+	#[beet_core::test]
+	fn eases_colors() {
+		glow("linear", LinearRgba::BLACK, LinearRgba::WHITE)
+			.red
+			.xpect_close(0.5);
+		glow(
+			"color",
+			Color::from(LinearRgba::BLACK),
+			Color::from(LinearRgba::WHITE),
+		)
+		.to_linear()
+		.green
+		.xpect_close(0.5);
+	}
+
+	/// A paint eases as its colors do, its stored form a hex color.
+	#[cfg(feature = "ui")]
+	#[beet_core::test]
+	fn eases_a_paint() {
+		let paint = |color: Srgba| Some(Paint::Color(color));
+		let Some(Paint::Color(halfway)) =
+			glow("paint", paint(Srgba::BLACK), paint(Srgba::WHITE))
+		else {
+			panic!("a color");
+		};
+		halfway.red.xpect_close_within(0.5, 1. / 255.);
+	}
+
+	/// An attribute eases by the table of svg values.
+	#[beet_core::test]
+	fn eases_an_attribute_as_an_svg_value() {
+		let width =
+			SceneAddress::parse("leaf/@width", AddressRoot::Compiled).unwrap();
+		halfway(&world(), &width, Value::str("10px"), Value::str("20px"))
+			.value(&width)
+			.xpect_eq(Some(Value::str("15px")));
 	}
 }

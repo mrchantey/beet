@@ -443,7 +443,6 @@ check-embedded:
 	check cargo check -p beet $bare_metal --features embedded,bevy_color,scene,json,net,action,mdns,rand,router_embedded,sockets,testing_embedded
 	check cargo check -p beet $bare_metal --features embedded,router_embedded,sockets,json
 	check cargo check -p beet_vector $bare_metal
-	check cargo check -p beet_vector $bare_metal --features serde
 	check cargo check -p beet_vector $bare_metal --features ui
 	check cargo check -p beet_ui $bare_metal --features style
 	check cargo check -p beet_net $bare_metal --features sockets

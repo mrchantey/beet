@@ -80,6 +80,52 @@ pub struct TransientScene {
 	pub keys: TemplateEntityMap,
 }
 
+impl TransientScene {
+	/// Holds the entities `keys` name as the scene of the document at `path`
+	/// of `package`, saved as they stand, and spawns the page showing it: a
+	/// scene made by code rather than loaded, ie one a timeline is sampled
+	/// over in a test.
+	///
+	/// ## Errors
+	/// Errors when the entities do not save as a scene, or the scene does
+	/// not reflect against `world`'s registry.
+	pub fn hold(
+		world: &mut World,
+		package: PackageKey,
+		path: FwdPath,
+		keys: impl IntoIterator<Item = (EntityKey, Entity)>,
+	) -> Result<Entity> {
+		let pairs = keys.into_iter().collect::<Vec<_>>();
+		let entities =
+			pairs.iter().map(|(_, entity)| *entity).collect::<Vec<_>>();
+		// the scene keys the entities given alone, never one a relation
+		// reaches beyond them
+		let (body, _) = TemplateSaver::new()
+			.with_entities(entities)
+			.body_mapped(world, TemplateEntityMap::from_pairs(pairs.clone()))?;
+		let keys = TemplateEntityMap::from_pairs(pairs);
+		let cid = body.to_value()?.dag_cbor_cid()?;
+		let prefab = InstancePrefab::new(
+			world,
+			package.clone(),
+			path.clone(),
+			cid.clone(),
+			Arc::new(body),
+		)?;
+		world.init_resource::<PrefabCache>();
+		world.resource_mut::<PrefabCache>().insert(prefab);
+		world
+			.spawn(Self {
+				package,
+				path,
+				cid,
+				keys,
+			})
+			.id()
+			.xok()
+	}
+}
+
 /// The instance whose document is being built, so an instance within it knows where
 /// it was authored: a slot child sits under another document's instance and is none
 /// of its own.

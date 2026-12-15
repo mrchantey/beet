@@ -2,7 +2,6 @@
 //! answering its timeline.
 use crate::prelude::*;
 use beet_action::prelude::*;
-use beet_scene::prelude::*;
 use core::time::Duration;
 
 /// Bakes a document: runs its actions against a clock that never waits on
@@ -14,10 +13,13 @@ use core::time::Duration;
 /// from wake to wake, and a recording [`TimelinePlayer`], then calls every
 /// [`RunOnReady`] entity of the document itself, all at once, through
 /// [`RunOnReady::call`], so an error is answered rather than logged. The
-/// timeline ends when the last of them does, and each live entity it changed
-/// is mapped back to its place in the document ([`SceneTarget::place_within`]).
-/// The world is left as the run left it, and a frame of any instant is the
-/// timeline sampled and applied.
+/// timeline ends when the last of them does. Every call beneath the site is
+/// recorded as it begins and ends ([`CallTrace`]), and each live entity a
+/// change or a call meets is keyed by its place in the document as it is
+/// recorded ([`SceneTarget::place_within`]). The bake answers the timeline
+/// beside the scene of the document and of every instance within it, which
+/// it is sampled over ([`BakedTimeline`]). The world is left as the run left
+/// it, and a frame of any instant is the timeline sampled and applied.
 ///
 /// Work that settles, ie reading a package file or running a script, is
 /// allowed and takes no timeline time. A bake refuses, naming what it names:
@@ -27,7 +29,7 @@ use core::time::Duration;
 /// | a wait on a person, an event or anything with no wake | everything settled, the run unfinished, no wake left | each entity still running |
 /// | a network answer, or any work past its work limit, ten seconds | never settling | each call still working |
 /// | an endless timeline | the clock passing [`RunClock::LONGEST`], or [`RunClock::INSTANT_WAKES`] wakes at one instant | the innermost loop |
-/// | an entity with no key, spawned by the run | mapping it back to a place | the action that changed it |
+/// | an entity with no key, spawned by the run | keying it as an edit or a call is recorded | the action that changed or called it |
 #[derive(Debug, Clone, Get, SetWith)]
 pub struct TimelineBaker {
 	/// The most real time the document's work may take without settling,
@@ -51,20 +53,32 @@ impl TimelineBaker {
 	/// Bakes the document loaded at `site`.
 	///
 	/// # Errors
-	/// Errors where `site` is gone, a run fails, or as the table above says.
+	/// Errors where `site` is gone or its scene is not held, a run fails, or
+	/// as the table above says.
 	pub async fn bake(
 		&self,
 		world: &AsyncWorld,
 		site: Entity,
-	) -> Result<Timeline> {
-		// 1. the bake's clock and player at the site, and its load verbs
-		let runs = world
-			.with(move |world: &mut World| -> Result<Vec<Entity>> {
+	) -> Result<BakedTimeline> {
+		// 1. the bake's clock, player and trace at the site, and its load
+		// verbs
+		let (runs, recorder) = world
+			.with(move |world: &mut World| -> Result<(Vec<Entity>, Entity)> {
 				let Ok(mut entity) = world.get_entity_mut(site) else {
 					bevybail!("the bake's site {site} is gone");
 				};
-				entity.insert((RunClock::bake(), TimelinePlayer::recording()));
-				world
+				entity.insert((
+					RunClock::bake(),
+					TimelinePlayer::recording(),
+					CallTrace,
+				));
+				let recorder = world
+					.spawn(
+						Observer::new(TimelinePlayer::record_call)
+							.with_entity(site),
+					)
+					.id();
+				let runs = world
 					.with_state::<(Query<&Children>, Query<(), With<RunOnReady>>), _>(
 						|(children, verbs)| {
 							children
@@ -72,8 +86,8 @@ impl TimelineBaker {
 								.filter(|entity| verbs.contains(*entity))
 								.collect::<Vec<_>>()
 						},
-					)
-					.xok()
+					);
+				(runs, recorder).xok()
 			})
 			.await?;
 
@@ -96,16 +110,21 @@ impl TimelineBaker {
 			Self::drain(world, site).await;
 		}
 
-		// 3. the recording keyed by the document, the bake's clock removed
+		// 3. the recording, the bake's clock, player and trace removed,
+		// beside the scenes it is sampled over
 		world
-			.with(move |world: &mut World| -> Result<Timeline> {
+			.with(move |world: &mut World| -> Result<BakedTimeline> {
+				if let Ok(recorder) = world.get_entity_mut(recorder) {
+					recorder.despawn();
+				}
 				let recording =
 					world.get_entity_mut(site).ok().and_then(|mut entity| {
 						let now = entity.get::<RunClock>().map(RunClock::now);
 						let recording = entity
 							.get_mut::<TimelinePlayer>()
 							.and_then(|mut player| player.take_recording());
-						entity.remove::<(RunClock, TimelinePlayer)>();
+						entity
+							.remove::<(RunClock, TimelinePlayer, CallTrace)>();
 						recording.map(|mut recording| {
 							recording.extend_to(now.unwrap_or_default());
 							recording
@@ -115,21 +134,35 @@ impl TimelineBaker {
 				let Some(recording) = recording else {
 					bevybail!("the bake's site {site} lost its player");
 				};
-				Self::keyed(world, site, &recording)
+				if !recording.failures().is_empty() {
+					bevybail!(
+						"the bake cannot key its timeline:\n{}",
+						recording.failures().join("\n")
+					);
+				}
+				BakedTimeline::new(
+					recording.timeline().clone(),
+					TimelineSampler::bodies(world, site)?,
+				)
+				.xok()
 			})
 			.await
 	}
 
 	/// Bakes the document loaded at `site` and holds its timeline there as
-	/// its [`BakedTimeline`], which a frame of the site draws.
+	/// its [`BakedTimeline`], which a frame of the site draws, the world
+	/// showing the timeline's end as the run left it.
 	///
 	/// # Errors
-	/// Errors as [`Self::bake`] does.
+	/// Errors as [`Self::bake`] does, or where the timeline cannot be
+	/// sampled over its scenes.
 	pub async fn bake_at(&self, world: &AsyncWorld, site: Entity) -> Result {
-		let timeline = self.bake(world, site).await?;
+		let baked = self.bake(world, site).await?;
 		world
 			.with(move |world: &mut World| -> Result {
-				world.get_entity_mut(site)?.insert(BakedTimeline(timeline));
+				let end = baked.timeline().duration();
+				baked.sampler(world)?.mark_shown(world, site, end)?;
+				world.get_entity_mut(site)?.insert(baked);
 				Ok(())
 			})
 			.await
@@ -253,7 +286,7 @@ impl TimelineBaker {
 	/// `entity` named for a refusal: its action and its place where it has
 	/// them. A tween is named as one, its handler that of every parked run,
 	/// [`ContinueRun`].
-	fn name(world: &World, entity: Entity) -> String {
+	pub(crate) fn name(world: &World, entity: Entity) -> String {
 		let action =
 			match (world.get::<Tween>(entity), world.get::<ActionMeta>(entity))
 			{
@@ -268,88 +301,6 @@ impl TimelineBaker {
 			}) => format!("{action}at `{document}#{key}`"),
 			_ => format!("{action}{entity}"),
 		}
-	}
-
-	/// The recording keyed by the document at `site`.
-	///
-	/// # Errors
-	/// Errors naming the action that changed each entity no scene keys.
-	fn keyed(
-		world: &World,
-		site: Entity,
-		recording: &TimelineRecording,
-	) -> Result<Timeline> {
-		let registry = world.resource::<AppTypeRegistry>().read();
-		let def_ids = world.resource::<DefIds>();
-		let mut failures = Vec::new();
-		let mut keyed = HashMap::<LiveAddress, SceneAddress>::default();
-		let timeline = recording.timeline();
-		let addresses =
-			timeline
-				.base()
-				.map(|(address, _)| address)
-				.chain(timeline.edits().iter().flat_map(|(_, edits)| {
-					edits.iter().map(TimelineEdit::address)
-				}))
-				.collect::<HashSet<_>>();
-		for address in addresses {
-			match SceneTarget::place_within(world, site, address.entity)
-				.and_then(|place| {
-					address.field.at_place(&place, &registry, def_ids)
-				}) {
-				Ok(scene_address) => {
-					keyed.insert(address.clone(), scene_address);
-				}
-				Err(err) => failures.push(format!(
-					"{} changed `{}` of {}, which has no place in the document, \
-					 ie it was spawned by the run: {err}",
-					recording
-						.action(address)
-						.map(|action| Self::name(world, action))
-						.unwrap_or_else(|| "a tween".into()),
-					address.field,
-					address.entity,
-				)),
-			}
-		}
-		if !failures.is_empty() {
-			bevybail!(
-				"the bake cannot key its timeline:\n{}",
-				failures.join("\n")
-			);
-		}
-		let mut baked = Timeline::default();
-		for (address, base) in timeline.base() {
-			baked.insert_base(keyed[address].clone(), base.cloned());
-		}
-		for (start, edits) in timeline.edits() {
-			for edit in edits {
-				let edit = match edit {
-					TimelineEdit::Change {
-						address,
-						from,
-						to,
-						duration,
-						ease,
-					} => TimelineEdit::Change {
-						address: keyed[address].clone(),
-						from: from.clone(),
-						to: to.clone(),
-						duration: *duration,
-						ease: *ease,
-					},
-					TimelineEdit::Play { address, duration } => {
-						TimelineEdit::Play {
-							address: keyed[address].clone(),
-							duration: *duration,
-						}
-					}
-				};
-				baked.push(*start, edit)?;
-			}
-		}
-		baked.extend_to(timeline.duration());
-		baked.xok()
 	}
 }
 

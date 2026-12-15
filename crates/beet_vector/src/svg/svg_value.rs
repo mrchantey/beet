@@ -2,6 +2,7 @@ use crate::prelude::*;
 use crate::svg::PathData;
 use crate::svg::Scanner;
 use crate::svg::TransformList;
+use beet_scene::prelude::AttributeInterpolation;
 use bevy::math::MismatchedUnitsError;
 #[cfg(feature = "ui")]
 use bevy::math::StableInterpolate;
@@ -69,6 +70,26 @@ impl SvgValue {
 			kind: SvgKind::read(&value),
 			value,
 		}
+	}
+}
+
+impl SvgValue {
+	/// This table as a timeline's [`AttributeInterpolation`], what an
+	/// attribute eases by, inserted by [`VectorPlugin`].
+	pub const INTERPOLATION: AttributeInterpolation =
+		AttributeInterpolation::new(Self::interpolate_values);
+
+	/// The value at `share` of the way between two attribute values, `None`
+	/// where nothing lies between them.
+	fn interpolate_values(
+		from: &Value,
+		to: &Value,
+		share: f32,
+	) -> Option<Value> {
+		Self::new(from.clone())
+			.try_interpolate_stable(&Self::new(to.clone()), share)
+			.ok()
+			.map(Value::from)
 	}
 }
 

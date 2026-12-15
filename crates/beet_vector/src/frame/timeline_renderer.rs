@@ -9,8 +9,9 @@ use core::time::Duration;
 
 /// Draws one picture of a world, an outermost `<svg>` such as a
 /// [`ShapeView`], at any instant of its timeline. A **timeline frame** is the
-/// picture at one instant: the timeline's values then written into the scene
-/// ([`TimelineSampler::apply`]), the tree synced, then the picture written as
+/// picture at one instant: the timeline then shown in the scene as a load
+/// shows a body ([`TimelineSampler::apply`]), the tree synced, then the
+/// picture written as
 /// a rasterizer reads it ([`SvgRasterMarkup`], its tones resolved from its
 /// scope) and drawn by [`SvgRasterizer`]. A **timeline frame sheet** lays
 /// frames at chosen instants on one sheet ([`TimelineFrameSheet`]). With no
@@ -45,7 +46,7 @@ pub struct TimelineRenderer {
 	view: Entity,
 	/// The timeline, and the entity the document its addresses are in was
 	/// activated at.
-	timeline: Option<(Arc<TimelineSampler<SceneAddress>>, Entity)>,
+	timeline: Option<(Arc<TimelineSampler>, Entity)>,
 	/// How large a frame is drawn.
 	fit: RasterFit,
 	/// The scheme it is drawn in, the tree's own where `None`.
@@ -66,8 +67,8 @@ impl TimelineRenderer {
 		}
 	}
 
-	/// These frames drawn at instants of `timeline`, its addresses in the
-	/// document activated at `site`.
+	/// These frames drawn at instants of `baked`, the timeline the document
+	/// built at `site` was baked into.
 	///
 	/// # Errors
 	/// Errors where the timeline cannot be sampled
@@ -75,15 +76,10 @@ impl TimelineRenderer {
 	pub fn with_timeline(
 		mut self,
 		world: &World,
-		timeline: &Timeline,
+		baked: &BakedTimeline,
 		site: Entity,
 	) -> Result<Self> {
-		let sampler = TimelineSampler::new(
-			timeline,
-			&world.resource::<AppTypeRegistry>().read(),
-			world.resource::<DefIds>(),
-		)?;
-		self.timeline = Some((Arc::new(sampler), site));
+		self.timeline = Some((Arc::new(baked.sampler(world)?), site));
 		self.xok()
 	}
 

@@ -275,16 +275,19 @@ impl Tween {
 		base: &Option<Value>,
 	) -> Result<(Value, Value)> {
 		let end = self.end()?;
-		let registry = world.resource::<AppTypeRegistry>().read();
-		let def_ids = world.resource::<DefIds>();
-		let target = address.target(&registry, def_ids)?;
+		let types = SampleTypes::of(world);
+		// the value in effect, read before the registry is held below
+		let held =
+			match (&self.from, TimelinePlayer::sample(world, clock, address)) {
+				(Some(_), _) => None,
+				(None, Some(held)) => held.to_value(&types.registry())?,
+				(None, None) => Self::now(address, base, &types)?,
+			};
+		let registry = types.registry();
+		let target = address.target(&registry, types.def_ids())?;
 		let from = match &self.from {
 			Some(from) => Self::stored(from, target, &registry)?,
-			None => match TimelinePlayer::sample(world, clock, address) {
-				Some(held) => held.to_value(&registry)?,
-				None => Self::now(address, base, &registry, def_ids)?,
-			}
-			.ok_or_else(|| {
+			None => held.ok_or_else(|| {
 				bevyhow!("is absent, so a tween of it needs a `from`")
 			})?,
 		};
@@ -308,22 +311,16 @@ impl Tween {
 	fn now(
 		address: &LiveAddress,
 		base: &Option<Value>,
-		registry: &TypeRegistry,
-		def_ids: &DefIds,
+		types: &SampleTypes,
 	) -> Result<Option<Value>> {
 		if address.view_part().is_none() {
 			return base.clone().xok();
 		}
-		let mut sampler = TimelineSampler::default();
-		sampler.insert_base(
-			address.clone(),
-			base.as_ref(),
-			registry,
-			def_ids,
-		)?;
-		sampler
+		let mut tracks = TrackMap::default();
+		tracks.insert_base(address.clone(), base.as_ref(), types)?;
+		tracks
 			.sample_address(address, Duration::ZERO)
-			.map(|part| part.to_value(registry))
+			.map(|part| part.to_value(&types.registry()))
 			.transpose()?
 			.flatten()
 			.xok()

@@ -7,12 +7,13 @@ visibility = "unlisted"
 
 # beet_vector
 
-`beet_vector` holds the math of vector graphics, the values a picture is made of and how they change over time. A timeline is a list of timestamps, each holding the edits that begin then, ie a scale easing from nothing to full size over 600ms. It is data, so it can be stored, sent and read without running anything, and the value of everything it changes can be computed at any instant, forward or back.
+`beet_vector` holds the math of vector graphics, the shapes a picture is made of and the actions that change them over time. A tween is an action changing one value, ie a scale easing from nothing to full size over 600ms, so it composes with every other action, plays live in a runtime and bakes into a timeline, the data [beet_scene](/docs/crates/beet_scene) samples at any instant without running anything.
 
-It holds three things:
+It holds four things:
 
-- **Primitives**: paints, and the paths, transforms and lengths svg writes as text, each able to become another of its kind.
-- **Timelines**: edits by timestamp, and a sampler reading each as the type it changes, a component's field or an attribute of markup.
-- **Eases**: any bevy `EaseFunction` written as the fewest bezier pieces within a tolerance, which is how [beet_ui](/docs/crates/beet_ui) writes one as css.
+- **Primitives**: the paths, transforms and lengths svg writes as text, each able to become another of its kind, and what lies between two attribute values.
+- **Shapes**: geometry styled and placed by [beet_ui](/docs/crates/beet_ui)'s style system, written as svg.
+- **Tweens**: actions changing a value on their clock, the live player writing them each frame, and the baker running a document's actions at once into its timeline.
+- **Frames**: one instant of a timeline drawn to pixels, or a sheet of several, which is how `beet render --accept=image/png` draws a picture.
 
 Its reference is the [crate README](https://docs.rs/beet_vector).

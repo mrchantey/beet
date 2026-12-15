@@ -28,6 +28,7 @@ pub mod prelude {
 	pub use crate::tween::*;
 	pub use crate::vector_plugin::*;
 	pub(crate) use beet_core::prelude::*;
+	pub(crate) use beet_scene::prelude::*;
 	#[cfg(feature = "ui")]
 	pub(crate) use beet_ui::prelude::*;
 }

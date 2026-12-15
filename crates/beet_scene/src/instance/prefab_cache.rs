@@ -100,6 +100,17 @@ impl InstancePrefab {
 		}
 	}
 
+	/// This prefab holding `body` in place of its own, its schema and
+	/// sources kept: one instant of a timeline sampled over it, shown at a
+	/// site as a scene load shows any body.
+	#[cfg(feature = "std")]
+	pub(crate) fn with_body(&self, body: Arc<SceneBody>) -> Self {
+		Self {
+			body,
+			..self.clone()
+		}
+	}
+
 	/// What one instance builds, pruned to this binary: each branch whose
 	/// [`Cfg`] is unmet tombstoned ([`CfgExcluded`]).
 	///

@@ -1,4 +1,4 @@
-use crate::prelude::*;
+use beet_core::prelude::*;
 use bevy::math::TryStableInterpolate;
 use bevy::reflect::CreateTypeData;
 
@@ -8,7 +8,7 @@ use bevy::reflect::CreateTypeData;
 /// Declared where a type is, by anything bevy can interpolate:
 ///
 /// ```
-/// # use beet_vector::prelude::*;
+/// # use beet_scene::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use bevy::math::StableInterpolate;
 /// #[derive(Clone, Reflect)]
@@ -22,8 +22,8 @@ use bevy::reflect::CreateTypeData;
 /// }
 /// ```
 ///
-/// A foreign type is marked at registration instead, as [`VectorPlugin`]
-/// does for bevy's, with
+/// A foreign type is marked at registration instead, as
+/// [`TimelinePlugin`](crate::prelude::TimelinePlugin) does for bevy's, with
 /// `app.register_type_data::<Vec3, ReflectInterpolate>()`. A type with
 /// neither steps, an integer, a flag or a word among them.
 #[derive(Clone, Copy)]
@@ -49,8 +49,8 @@ impl ReflectInterpolate {
 impl ReflectInterpolate {
 	/// The interpolation of an `Option<T>`: two values ease as `T` does, and
 	/// one set or unset steps, so a field holding a value only where it is
-	/// set, ie `Fill.paint`, eases between two. [`VectorPlugin`] inserts it
-	/// for the option of every type it interpolates.
+	/// set, ie `Fill.paint`, eases between two. [`Self::register`] registers
+	/// it for the option of every type it registers.
 	pub fn optional<T>() -> Self
 	where
 		T: Clone + TryStableInterpolate,

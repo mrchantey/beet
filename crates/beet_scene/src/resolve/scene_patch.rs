@@ -82,6 +82,16 @@ impl ScenePatch {
 				"names no scene, ie `main.bsx#0/org.beet.ui#theme`".into()
 			);
 		}
+		Self::check_op(target, op)
+	}
+
+	/// Why `op` cannot be made at `target` within its scene, if it cannot:
+	/// all a patch is refused for but naming no scene, which a timeline's
+	/// edits never do.
+	pub(crate) fn check_op(
+		target: &SceneAddress,
+		op: &PatchOp,
+	) -> Result<(), String> {
 		if let [first, _, ..] = target.place().as_slice() {
 			return Err(format!(
 				"enters the document the instance at `{first}` shows, which \
@@ -163,7 +173,7 @@ impl ScenePatch {
 
 	/// The parent of the entity an insert keys `key`, `None` when `key` is
 	/// no parent's key, `/+` and a [`Tid`].
-	pub(super) fn inserted_parent(key: &EntityKey) -> Option<EntityKey> {
+	pub(crate) fn inserted_parent(key: &EntityKey) -> Option<EntityKey> {
 		let (parent, tid) = key.as_str().rsplit_once(Self::INSERTED)?;
 		Tid::parse(tid).ok()?;
 		EntityKey::parse(parent).ok()

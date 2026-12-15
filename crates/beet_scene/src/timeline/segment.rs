@@ -1,4 +1,4 @@
-use crate::prelude::*;
+use beet_core::prelude::*;
 use bevy::math::TryStableInterpolate;
 use core::time::Duration;
 
@@ -6,7 +6,7 @@ use core::time::Duration;
 /// timeline.
 ///
 /// ```
-/// # use beet_vector::prelude::*;
+/// # use beet_scene::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use core::time::Duration;
 /// let segment = Segment::new(Vec2::ZERO, Vec2::new(8., 0.))
@@ -92,6 +92,7 @@ impl<T: TryStableInterpolate> Segment<T> {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use beet_core::prelude::*;
 	use core::time::Duration;
 
 	#[beet_core::test]

@@ -19,6 +19,7 @@ impl Plugin for ActionPlugin {
 		// control-flow types
 		.register_type::<ChildError>()
 		.register_type::<RunOnReady>()
+		.register_type::<CallTrace>()
 		.register_type::<BypassErrors>()
 		.register_type::<RunningError>()
 		.register_type::<BypassRunningErrors>()

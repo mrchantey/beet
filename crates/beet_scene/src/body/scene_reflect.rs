@@ -732,10 +732,12 @@ mod test {
 	#[cfg(feature = "toml")]
 	#[beet_core::test]
 	fn round_trips_every_format() {
-		let mut media_types =
-			vec![MediaType::Json, MediaType::Postcard, MediaType::Toml];
-		#[cfg(feature = "automerge")]
-		media_types.push(MediaType::Automerge);
+		let media_types =
+			[MediaType::Json, MediaType::Postcard, MediaType::Toml]
+				.into_iter()
+				.chain(
+					cfg!(feature = "automerge").then_some(MediaType::Automerge),
+				);
 		for media_type in media_types {
 			let mut source = world(true);
 			let root = source

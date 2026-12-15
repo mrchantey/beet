@@ -5,35 +5,41 @@ use beet_action::prelude::*;
 use core::time::Duration;
 
 /// The changes a running document's tweens have made and that are still in
-/// effect, beside the [`RunClock`] they keep, applied to the world each
+/// effect, beside the [`RunClock`] they keep, written into the world each
 /// update at that clock's time. The first tween on a clock inserts it, so a
 /// document animates in a runtime with no bake and no setup. It is never
 /// authored.
 ///
 /// Live it drops each change once it is over and written, so a loop never
-/// grows it. A bake's player also records every change it is given
-/// ([`TimelinePlayer::recording`]), the timeline the bake answers.
+/// grows it. A bake's player also records, at the site it sits on, every
+/// change it is given and every call its [`CallTrace`] reports
+/// ([`TimelinePlayer::recording`]), each live entity keyed by its place in
+/// the scene built there as it is met: the timeline the bake answers.
 #[derive(Default, Component)]
 pub struct TimelinePlayer {
 	/// Every change still in effect, by live address.
-	sampler: TimelineSampler<LiveAddress>,
+	tracks: TrackMap<LiveAddress>,
 	/// The clock time last applied, `None` before the first.
 	applied: Option<Duration>,
-	/// Every change given it, where it records.
+	/// What it was given, keyed by the scene at its site, where it records.
 	recording: Option<TimelineRecording>,
 }
 
-/// What a recording [`TimelinePlayer`] was given.
+/// What a recording [`TimelinePlayer`] was given, keyed by the scene built
+/// at its site.
 #[derive(Default)]
 pub struct TimelineRecording {
-	/// Every change, from when it began.
-	timeline: Timeline<LiveAddress>,
-	/// The action that first changed each address, which a refusal names.
-	actions: HashMap<LiveAddress, Entity>,
+	/// Every edit and call, from when it began.
+	timeline: Timeline,
+	/// Each call still running, by its number: when it began and its
+	/// action's place.
+	calls: HashMap<usize, (Duration, SceneAddress)>,
+	/// Each edit or call met at an entity with no place in the scene.
+	failures: Vec<String>,
 }
 
 impl TimelinePlayer {
-	/// A player recording every change it is given, a bake's.
+	/// A player recording every change and call it is given, a bake's.
 	pub fn recording() -> Self {
 		Self {
 			recording: Some(default()),
@@ -61,7 +67,7 @@ impl TimelinePlayer {
 		let now = world.get::<RunClock>(clock)?.now();
 		world
 			.get::<Self>(clock)?
-			.sampler
+			.tracks
 			.sample_address(address, now)
 	}
 
@@ -73,13 +79,14 @@ impl TimelinePlayer {
 		address: &LiveAddress,
 	) -> Option<Duration> {
 		let now = world.get::<RunClock>(clock)?.now();
-		world.get::<Self>(clock)?.sampler.active_start(address, now)
+		world.get::<Self>(clock)?.tracks.active_start(address, now)
 	}
 
 	/// Adds `segment` as a change of `address` by `action`, on the player
 	/// beside the clock at `clock`, inserted where there is none. `base` is
 	/// the whole value there before, a view part's field included, `None`
-	/// for an attribute not there.
+	/// for an attribute not there. A recording player records it as an ease,
+	/// or as a set where it has no duration and changes a whole value.
 	///
 	/// # Errors
 	/// Errors where the address points at no value, its type cannot read
@@ -92,32 +99,100 @@ impl TimelinePlayer {
 		base: Option<Value>,
 		segment: Segment<Value>,
 	) -> Result {
-		let registry = world.resource::<AppTypeRegistry>().clone();
-		let registry = registry.read();
-		let def_ids = world.resource::<DefIds>().clone();
+		let types = SampleTypes::of(world);
+		let keyed = world
+			.get::<Self>(clock)
+			.is_some_and(|player| player.recording.is_some())
+			.then(|| Self::key(world, clock, action, &address, &types));
 		let mut entity = world.entity_mut(clock);
 		let mut player = entity.entry::<Self>().or_default();
 		let mut player = player.get_mut();
-		player.sampler.insert_base(
-			address.clone(),
-			base.as_ref(),
-			&registry,
-			&def_ids,
-		)?;
-		player.sampler.push_change(
-			&address,
-			segment.clone(),
-			&registry,
-			&def_ids,
-		)?;
-		if let Some(recording) = &mut player.recording {
-			recording.actions.entry(address.whole()).or_insert(action);
-			recording
-				.timeline
-				.insert_base(address.clone(), base)
-				.push_change(address, segment)?;
+		player
+			.tracks
+			.insert_base(address.clone(), base.as_ref(), &types)?
+			.push(&address, segment.clone(), &types)?;
+		if let (Some(recording), Some(keyed)) = (&mut player.recording, keyed) {
+			match keyed {
+				Ok(target) => recording.record(target, segment),
+				Err(failure) => recording.failures.push(failure),
+			}
 		}
 		Ok(())
+	}
+
+	/// The place of `address` within the scene built at `site`, its
+	/// component by def id as a stored timeline holds it, else the failure
+	/// naming `action`.
+	fn key(
+		world: &World,
+		site: Entity,
+		action: Entity,
+		address: &LiveAddress,
+		types: &SampleTypes,
+	) -> Result<SceneAddress, String> {
+		SceneTarget::place_within(world, site, address.entity)
+			.and_then(|place| {
+				address.field.at_place(
+					&place,
+					&types.registry(),
+					types.def_ids(),
+				)
+			})
+			.map_err(|err| {
+				format!(
+					"{} changed `{}` of {}, which has no place in the document, \
+					 ie it was spawned by the run: {err}",
+					TimelineBaker::name(world, action),
+					address.field,
+					address.entity,
+				)
+			})
+	}
+
+	/// Records a call reported by the [`CallTrace`] at this player's site,
+	/// its action keyed by its place there.
+	pub(crate) fn record_call(ev: On<TracedCall>, mut world: DeferredWorld) {
+		let TracedCall {
+			trace,
+			action,
+			call,
+			change,
+		} = ev.event().clone();
+		let keyed =
+			SceneTarget::place_within(&world, trace, action).map_err(|err| {
+				format!(
+					"{} was called, which has no place in the document, ie it was \
+				 spawned by the run: {err}",
+					TimelineBaker::name(&world, action)
+				)
+			});
+		let Some(mut player) = world.get_mut::<Self>(trace) else {
+			return;
+		};
+		let Some(recording) = &mut player.recording else {
+			return;
+		};
+		match (change, keyed) {
+			(CallChange::Began(began), Ok(action)) => {
+				recording.timeline.push(began, TimelineEdit::Call {
+					target: action.clone(),
+					duration: None,
+				});
+				recording.calls.insert(call, (began, action));
+			}
+			(CallChange::Ended(ended), Ok(_)) => {
+				if let Some((began, action)) = recording.calls.remove(&call)
+					&& let Err(err) =
+						recording.timeline.end_call(began, &action, ended)
+				{
+					recording.failures.push(err.to_string());
+				}
+			}
+			(CallChange::Began(_), Err(failure)) => {
+				recording.failures.push(failure)
+			}
+			(CallChange::Ended(_), Err(_)) => {}
+		}
 	}
 
 	/// Writes every change in effect into the world at its clock's time, in
@@ -135,12 +210,12 @@ impl TimelinePlayer {
 			};
 			let since = player.applied.unwrap_or_default();
 			let samples = player
-				.sampler
+				.tracks
 				.changing(since, now)
 				.map(|(address, value)| (address.clone(), value))
 				.collect::<Vec<_>>();
 			player.applied = Some(now);
-			player.sampler.remove_finished(now);
+			player.tracks.remove_finished(now);
 			for (address, value) in samples {
 				if world.get_entity(address.entity).is_err() {
 					continue;
@@ -159,17 +234,32 @@ impl TimelinePlayer {
 }
 
 impl TimelineRecording {
-	/// Every change, keyed by live address.
-	pub fn timeline(&self) -> &Timeline<LiveAddress> { &self.timeline }
+	/// Every edit and call, keyed by the scene at the player's site.
+	pub fn timeline(&self) -> &Timeline { &self.timeline }
 
-	/// The action that first changed `address`, or a part of it.
-	pub fn action(&self, address: &LiveAddress) -> Option<Entity> {
-		self.actions.get(&address.whole()).copied()
-	}
+	/// Each edit or call met at an entity with no place in the scene, named
+	/// by the action meeting it.
+	pub fn failures(&self) -> &[String] { &self.failures }
 
 	/// Lasts until `time` at least, ie a wait after the last change.
 	pub fn extend_to(&mut self, time: Duration) -> &mut Self {
 		self.timeline.extend_to(time);
 		self
+	}
+
+	/// Records `segment` changing `target`: a set where it has no duration
+	/// and changes a whole value, else an ease.
+	fn record(&mut self, target: SceneAddress, segment: Segment<Value>) {
+		match (segment.duration.is_zero(), target.view_part()) {
+			(true, None) => {
+				self.timeline.push(segment.start, TimelineEdit::Patch {
+					target,
+					op: PatchOp::Set(segment.to),
+				});
+			}
+			_ => {
+				self.timeline.push_ease(target, segment);
+			}
+		}
 	}
 }

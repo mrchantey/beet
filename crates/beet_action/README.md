@@ -133,6 +133,8 @@ A run keeps time by its clock alone: it reads it (`ClockQuery`'s `now` and `delt
 
 A run waits on its [`RunClock`], the nearest at or above it, else the global entity's, by parking with a [`RunWake`], never by sleeping, so a picture's own clock pauses or speeds everything beneath it, and a bake runs the same actions on a clock jumping from wake to wake ([`EndInDuration`] is one). A clock holds still until the work its wakes set off has settled ([`ActionCalls::is_settled`]), so a run following another starts the instant the first ended. The `run_clock` module docs hold the whole model.
 
+A [`CallTrace`] above a run reports each call beneath it as it begins and ends on its clock, a [`TracedCall`] triggered on the trace, which is how a bake records every call a run makes. A world with no trace pays one read per call and triggers nothing.
+
 ## Stopping work: a dropped future
 
 Stopping work is one idea, a dropped future, as it already is for every other task in beet (an [`AsyncTask`] cancels on drop). The future of `entity.call(..)` owns the work it asked for: dropped before it resolves, it cancels the call's [`CancelToken`], the callee's task for that call ends at its next await, and so do the calls that task was awaiting, so a `timeout` around a call, a [`Race`] or a failing [`Parallel`] stops what it gave up on. A stopped call's awaiting caller, if any, reads [`ControlFlowError::Interrupted`].

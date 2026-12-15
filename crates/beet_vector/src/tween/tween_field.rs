@@ -183,7 +183,7 @@ impl TimelineAddress for LiveAddress {
 			(None, Some(component)) => {
 				let registration =
 					ValueTarget::registration(component, registry, def_ids)?;
-				field_target(
+				TimelineTarget::of_field(
 					registration.type_info(),
 					self.field.0.field(),
 					self.field.0.view_part().as_ref(),

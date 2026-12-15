@@ -23,7 +23,7 @@ use bevy::math::StableInterpolate;
 #[derive(Debug, Default, Clone, PartialEq, Reflect)]
 #[reflect(opaque)]
 #[reflect(Debug, Default, Clone, PartialEq, Interpolate)]
-#[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
+#[reflect(Serialize, Deserialize)]
 pub struct PathData(Vec<PathCommand>);
 
 /// One command of a path, its letter upper case and its coordinates absolute.
@@ -220,7 +220,6 @@ impl StableInterpolate for PathData {
 }
 
 /// The path text, which [`PathData::parse`] reads back.
-#[cfg(feature = "serde")]
 impl serde::Serialize for PathData {
 	fn serialize<S: serde::Serializer>(
 		&self,
@@ -230,7 +229,6 @@ impl serde::Serialize for PathData {
 	}
 }
 
-#[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for PathData {
 	fn deserialize<D: serde::Deserializer<'de>>(
 		deserializer: D,

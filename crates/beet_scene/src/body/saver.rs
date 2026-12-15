@@ -228,7 +228,7 @@ impl TemplateSaver {
 
 	/// The configured entities and resources as a [`SceneBody`], `entity_map`
 	/// seeding the file keys.
-	fn body_mapped(
+	pub(crate) fn body_mapped(
 		self,
 		world: &World,
 		entity_map: TemplateEntityMap,

@@ -22,9 +22,10 @@ fn world() -> World {
 	world
 }
 
-/// A document's site keying `leaf`, an element at no scale, with the run
-/// `actions` makes of it beneath the site as its load verb, answering the
-/// site, the leaf and the run's root.
+/// A document's site keying `leaf`, an element at no scale, and the run
+/// `actions` makes of it, each of its actions keyed beside the leaf, beneath
+/// the site as its load verb, answering the site, the leaf and the run's
+/// root.
 fn picture<B: Bundle>(
 	world: &mut World,
 	actions: impl FnOnce(Entity) -> B,
@@ -32,21 +33,28 @@ fn picture<B: Bundle>(
 	let leaf = world
 		.spawn((Element::new("rect"), Transform::from_scale(Vec3::ZERO)))
 		.id();
-	let site = world
-		.spawn(TransientScene {
-			package: PackageKey::parse(
-				"did:web:beetmania.beet.org/beetmania#main",
-			)
-			.unwrap(),
-			path: fwd_path!("garden.bsx"),
-			cid: Cid::raw(b"garden"),
-			keys: TemplateEntityMap::from_pairs([(
-				EntityKey::parse("leaf").unwrap(),
-				leaf,
-			)]),
+	let root = world.spawn(actions(leaf)).id();
+	let run = world
+		.run_system_once(move |children: Query<&Children>| {
+			[root]
+				.into_iter()
+				.chain(children.iter_descendants_depth_first(root))
+				.collect::<Vec<_>>()
 		})
-		.id();
-	let root = world.spawn((ChildOf(site), RunOnReady, actions(leaf))).id();
+		.unwrap();
+	let key = |text: &str| EntityKey::parse(text).unwrap();
+	let site = TransientScene::hold(
+		world,
+		PackageKey::parse("did:web:beetmania.beet.org/beetmania#main").unwrap(),
+		fwd_path!("garden.bsx"),
+		[(key("leaf"), leaf)].into_iter().chain(
+			run.into_iter()
+				.enumerate()
+				.map(|(i, action)| (key(&format!("run.{i}")), action)),
+		),
+	)
+	.unwrap();
+	world.entity_mut(root).insert((ChildOf(site), RunOnReady));
 	(site, leaf, root)
 }
 
@@ -62,7 +70,7 @@ fn grow(leaf: Entity, to: f32, duration: u64) -> impl Bundle {
 }
 
 /// Bakes the document at `site`.
-async fn bake(world: &mut World, site: Entity) -> Result<Timeline> {
+async fn bake(world: &mut World, site: Entity) -> Result<BakedTimeline> {
 	bake_with(world, site, TimelineBaker::default()).await
 }
 
@@ -71,7 +79,7 @@ async fn bake_with(
 	world: &mut World,
 	site: Entity,
 	baker: TimelineBaker,
-) -> Result<Timeline> {
+) -> Result<BakedTimeline> {
 	world
 		.run_async_local_then(move |world: AsyncWorld| async move {
 			baker.bake(&world, site).await
@@ -91,40 +99,46 @@ fn address<T: 'static>(world: &World, field: &str) -> SceneAddress {
 		.with_field(FieldPath::parse(field))
 }
 
-/// `timeline`'s value of `address` at `time`, as `T`.
-fn sample<T: Clone + Reflect>(
+/// `baked`'s value of `address` at `time`, as `T`.
+fn sample<T: 'static + FromReflect>(
 	world: &World,
-	timeline: &Timeline,
+	baked: &BakedTimeline,
 	address: &SceneAddress,
 	time: Duration,
 ) -> T {
-	TimelineSampler::new(
-		timeline,
-		&world.resource::<AppTypeRegistry>().read(),
-		world.resource::<DefIds>(),
-	)
-	.unwrap()
-	.sample_address(address, time)
-	.unwrap()
-	.field::<T>()
-	.unwrap()
+	baked
+		.sampler(world)
+		.unwrap()
+		.sample(time)
+		.unwrap()
+		.read::<T>(address, &SampleTypes::of(world))
+		.unwrap()
+		.unwrap()
 }
 
-/// The scale `timeline` gives the leaf at `time`.
-fn scale_at(world: &World, timeline: &Timeline, time: u64) -> f32 {
+/// The scale `baked` gives the leaf at `time`.
+fn scale_at(world: &World, baked: &BakedTimeline, time: u64) -> f32 {
 	let scale = address::<Transform>(world, "scale");
-	sample::<Vec3>(world, timeline, &scale, millis(time)).x
+	sample::<Vec3>(world, baked, &scale, millis(time)).x
 }
 
-/// Each change's start and duration, in milliseconds.
-fn changes(timeline: &Timeline) -> Vec<(u128, u128)> {
-	timeline
+/// Each set's and ease's start and duration, in milliseconds, a set lasting
+/// none.
+fn changes(baked: &BakedTimeline) -> Vec<(u128, u128)> {
+	baked
+		.timeline()
 		.edits()
 		.iter()
 		.flat_map(|(start, edits)| {
-			edits.iter().map(move |edit| {
-				(start.as_millis(), edit.duration().as_millis())
-			})
+			edits
+				.iter()
+				.filter(|edit| !matches!(edit, TimelineEdit::Call { .. }))
+				.map(move |edit| {
+					(
+						start.as_millis(),
+						edit.duration().unwrap_or_default().as_millis(),
+					)
+				})
 		})
 		.collect()
 }
@@ -176,7 +190,7 @@ async fn bakes_a_tween() {
 	let mut world = world();
 	let (site, _, _) = picture(&mut world, |leaf| grow(leaf, 1., 1000));
 	let timeline = bake(&mut world, site).await.unwrap();
-	timeline.duration().xpect_eq(millis(1000));
+	timeline.timeline().duration().xpect_eq(millis(1000));
 	changes(&timeline).xpect_eq(vec![(0, 1000)]);
 	scale_at(&world, &timeline, 0).xpect_eq(0.);
 	scale_at(&world, &timeline, 250).xpect_close(0.25);
@@ -199,9 +213,13 @@ async fn defaults() {
 	world.get_mut::<Transform>(leaf).unwrap().scale = Vec3::splat(0.5);
 	let timeline = bake(&mut world, site).await.unwrap();
 	changes(&timeline).xpect_eq(vec![(0, 1000)]);
-	let TimelineEdit::Change { ease, from, .. } = &timeline.edits()[0].1[0]
+	let Some(TimelineEdit::Ease { ease, from, .. }) =
+		timeline.timeline().edits()[0]
+			.1
+			.iter()
+			.find(|edit| matches!(edit, TimelineEdit::Ease { .. }))
 	else {
-		panic!("a change");
+		panic!("an ease");
 	};
 	ease.xpect_eq(EaseFunction::CubicInOut);
 	from.clone().xpect_eq(value!([0.5, 0.5, 0.5]));
@@ -226,13 +244,26 @@ async fn turns_past_a_full_turn() {
 	sample::<Quat>(&world, &timeline, &rotation, millis(400))
 		.angle_between(Quat::from_rotation_z(180f32.to_radians()))
 		.xpect_close_within(0., 1e-3);
+	// a part read from the whole value, which wraps
 	sample::<f32>(
 		&world,
 		&timeline,
-		&rotation.with_view_part("z"),
+		&rotation.clone().with_view_part("z"),
 		millis(900),
 	)
-	.xpect_close_within(405., 1e-3);
+	.xpect_close_within(45., 1e-3);
+	// its part eased as given, past a full turn, on its own track
+	let turn = rotation.clone().with_view_part("z");
+	let sampler = timeline.sampler(&world).unwrap();
+	let (_, segments) = sampler
+		.tracks()
+		.find(|(target, _)| **target == turn)
+		.unwrap();
+	segments
+		.iter()
+		.map(|segment| (segment.from.clone(), segment.to.clone()))
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![(Value::from(0.), Value::from(450.))]);
 	world
 		.get::<Transform>(leaf)
 		.unwrap()
@@ -365,7 +396,7 @@ async fn the_newest_change_wins() {
 		])
 	});
 	let timeline = bake(&mut world, site).await.unwrap();
-	timeline.duration().xpect_eq(millis(400));
+	timeline.timeline().duration().xpect_eq(millis(400));
 	scale_at(&world, &timeline, 100).xpect_close(1.);
 	scale_at(&world, &timeline, 300).xpect_close(2.);
 	scale_at(&world, &timeline, 400).xpect_close(2.);
@@ -399,7 +430,49 @@ async fn nests_under_control_flow() {
 		(400, 50),
 		(450, 50),
 	]);
-	timeline.duration().xpect_eq(millis(500));
+	timeline.timeline().duration().xpect_eq(millis(500));
+}
+
+/// Every call of the run is recorded at its action's place, from when it
+/// began for as long as it ran, one ending as it is called lasting none.
+#[beet_core::test]
+async fn records_every_call() {
+	let mut world = world();
+	let (site, ..) = picture(&mut world, |leaf| {
+		(Sequence::new(), children![
+			(Parallel::new(), children![
+				grow(leaf, 1., 100),
+				EndInDuration::pass(millis(150)),
+			]),
+			EndWith::new(Outcome::PASS),
+		])
+	});
+	bake(&mut world, site)
+		.await
+		.unwrap()
+		.timeline()
+		.edits()
+		.iter()
+		.flat_map(|(start, edits)| {
+			edits.iter().filter_map(move |edit| match edit {
+				TimelineEdit::Call { target, duration } => Some((
+					target.to_string(),
+					start.as_millis(),
+					duration.map(|duration| duration.as_millis()),
+				)),
+				_ => None,
+			})
+		})
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			// the sequence, the parallel, the tween and the wait
+			("run.0".into(), 0, Some(150)),
+			("run.1".into(), 0, Some(150)),
+			("run.2".into(), 0, Some(100)),
+			("run.3".into(), 0, Some(150)),
+			// the instant end
+			("run.4".into(), 150, Some(0)),
+		]);
 }
 
 /// A marker a branch reads.
@@ -430,7 +503,7 @@ async fn branches_on_world_state() {
 		bake(&mut world, site)
 			.await
 			.unwrap()
-			.edits()
+			.xmap(|baked| changes(&baked))
 			.len()
 			.xpect_eq(ripe as usize);
 	}
@@ -470,10 +543,16 @@ async fn sets_an_absent_attribute() {
 	let timeline = bake(&mut world, site).await.unwrap();
 	let opacity =
 		SceneAddress::parse("leaf/@opacity", AddressRoot::Compiled).unwrap();
+	// absent from the scene, and from the timeline's start
 	timeline
-		.base()
-		.collect::<Vec<_>>()
-		.xpect_eq(vec![(&opacity, None)]);
+		.bodies()
+		.scene()
+		.attribute(&EntityKey::parse("leaf").unwrap(), "opacity")
+		.xpect_none();
+	let sampler = timeline.sampler(&world).unwrap();
+	let at = |time| sampler.sample(millis(time)).unwrap().value(&opacity);
+	at(0).xpect_eq(Some(Value::str("0")));
+	at(100).xpect_eq(Some(Value::str("1")));
 	ElementWorldMut::new(world.entity_mut(leaf))
 		.attribute("opacity")
 		.cloned()
@@ -670,6 +749,7 @@ async fn bakes_a_long_timeline_at_once() {
 	bake(&mut world, site)
 		.await
 		.unwrap()
+		.timeline()
 		.duration()
 		.xpect_eq(millis(9 * 60_000));
 	(started.elapsed() < Duration::from_secs(5)).xpect_true();
@@ -705,10 +785,10 @@ async fn a_bake_and_a_live_run_agree() {
 	let timeline = bake(&mut baked_world, site).await.unwrap();
 
 	let mut world = world();
-	let (_, leaf, root) = picture(&mut world, run);
+	let (site, leaf, root) = picture(&mut world, run);
 	// its own clock, recording, so the instant its first change began is known
 	world
-		.entity_mut(root)
+		.entity_mut(site)
 		.insert((RunClock::default(), TimelinePlayer::recording()));
 	let ended = call(&mut world, root);
 	let scale = address::<Transform>(&baked_world, "scale");
@@ -717,14 +797,14 @@ async fn a_bake_and_a_live_run_agree() {
 	for _ in 0..80 {
 		step(&mut world, 1).await;
 		let Some(started) = world
-			.get::<TimelinePlayer>(root)
+			.get::<TimelinePlayer>(site)
 			.and_then(TimelinePlayer::recorded)
 			.and_then(|recording| recording.timeline().edits().first())
 			.map(|(start, _)| *start)
 		else {
 			continue;
 		};
-		let time = world.get::<RunClock>(root).unwrap().now() - started;
+		let time = world.get::<RunClock>(site).unwrap().now() - started;
 		let transform = world.get::<Transform>(leaf).unwrap();
 		sample::<Vec3>(&baked_world, &timeline, &scale, time)
 			.distance(transform.scale)

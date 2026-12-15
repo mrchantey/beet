@@ -179,12 +179,13 @@ where
 		world.commands().handle_command_error::<P>(err);
 	}
 
-	/// Invoke this action handler with the given [`ActionCall`].
+	/// Invoke this action handler with the given [`ActionCall`], reporting
+	/// it to the [`CallTrace`] above it where there is one.
 	///
 	/// # Errors
 	/// Propagates any error from the handler or [`OutHandler`].
 	pub fn call(&self, call: ActionCall<In, Out>) -> Result {
-		(self.handler)(call)
+		(self.handler)(CallTrace::traced(call))
 	}
 
 	/// Invoke this action handler, constructing the [`ActionCall`] internally.

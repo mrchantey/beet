@@ -5,7 +5,7 @@ use core::fmt::Write;
 use core::time::Duration;
 
 /// One sheet of a timeline's frames at chosen times, in rows of
-/// [`Self::columns`], each labeled with its time beneath it, ie `1.2s`,
+/// `columns`, each labeled with its time beneath it, ie `1.2s`,
 /// drawn by [`TimelineRenderer::sheet`].
 ///
 /// ```

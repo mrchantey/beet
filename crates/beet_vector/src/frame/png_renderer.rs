@@ -88,13 +88,16 @@ impl PngRenderer {
 	/// The site above `view` its document was baked at, and the timeline
 	/// it was baked into, `None` where none was, so a frame is the picture as
 	/// it is.
-	fn baked(world: &mut World, view: Entity) -> Option<(Entity, Timeline)> {
+	fn baked(
+		world: &mut World,
+		view: Entity,
+	) -> Option<(Entity, BakedTimeline)> {
 		world.with_state::<AncestorQuery<(Entity, &BakedTimeline)>, _>(
 			|baked| {
 				baked
 					.get(view)
 					.ok()
-					.map(|(site, baked)| (site, baked.0.clone()))
+					.map(|(site, baked)| (site, baked.clone()))
 			},
 		)
 	}
@@ -118,7 +121,7 @@ impl DocRenderer for PngRenderer {
 		let baked = Self::baked(cx.world, view);
 		let duration = baked
 			.as_ref()
-			.map_or(Duration::ZERO, |(_, timeline)| timeline.duration());
+			.map_or(Duration::ZERO, |(_, baked)| baked.timeline().duration());
 		let sheet = params.sheet(duration);
 		let width = match sheet {
 			Some(_) => TimelineFrameSheet::WIDTH,
@@ -126,8 +129,8 @@ impl DocRenderer for PngRenderer {
 		};
 		let mut renderer =
 			TimelineRenderer::new(view).with_fit(params.fit(width));
-		if let Some((site, timeline)) = &baked {
-			renderer = renderer.with_timeline(cx.world, timeline, *site)?;
+		if let Some((site, baked)) = &baked {
+			renderer = renderer.with_timeline(cx.world, baked, *site)?;
 		}
 		if let Some(scheme) = ColorSchemeParams::of(cx.request) {
 			renderer = renderer.with_scheme(scheme);

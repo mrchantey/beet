@@ -71,21 +71,17 @@ fn fixture(world: &mut World) -> (Entity, Entity) {
 		))
 		.id();
 	let key = |text: &str| EntityKey::parse(text).unwrap();
-	let site = world
-		.spawn(TransientScene {
-			package: PackageKey::parse(
-				"did:web:beetmania.beet.org/beetmania#main",
-			)
-			.unwrap(),
-			path: fwd_path!("logo.bsx"),
-			cid: Cid::raw(b"logo"),
-			keys: TemplateEntityMap::from_pairs([
-				(key("view"), view),
-				(key("bottom"), bottom),
-				(key("seed"), seed),
-			]),
-		})
-		.id();
+	let site = TransientScene::hold(
+		world,
+		PackageKey::parse("did:web:beetmania.beet.org/beetmania#main").unwrap(),
+		fwd_path!("logo.bsx"),
+		[
+			(key("view"), view),
+			(key("bottom"), bottom),
+			(key("seed"), seed),
+		],
+	)
+	.unwrap();
 	(view, site)
 }
 
@@ -114,23 +110,16 @@ fn timeline(world: &World) -> Timeline {
 	let span = Duration::from_millis(600);
 	let mut timeline = Timeline::default();
 	timeline
-		.insert_base(scale.clone(), value!([0., 0., 1.]))
-		.insert_base(paint.clone(), token("LogoYoung"))
-		.push_change(
+		.push_ease(
 			scale,
-			Segment::new(
-				value!([0., 0., 1.]).into(),
-				value!([1., 1., 1.]).into(),
-			)
-			.lasting(span)
-			.eased(EaseFunction::BackOut),
+			Segment::new(value!([0., 0., 1.]), value!([1., 1., 1.]))
+				.lasting(span)
+				.eased(EaseFunction::BackOut),
 		)
-		.unwrap()
-		.push_change(
+		.push_ease(
 			paint,
 			Segment::new(token("LogoYoung"), token("LogoOld")).lasting(span),
-		)
-		.unwrap();
+		);
 	timeline
 }
 
@@ -141,9 +130,12 @@ fn frames(
 	scheme: ColorScheme,
 ) -> TimelineRenderer {
 	let (view, site) = fixture(world);
-	let timeline = timeline(world);
+	let baked = BakedTimeline::new(
+		timeline(world),
+		TimelineSampler::bodies(world, site).unwrap(),
+	);
 	TimelineRenderer::new(view)
-		.with_timeline(world, &timeline, site)
+		.with_timeline(world, &baked, site)
 		.unwrap()
 		.with_fit(RasterFit::Width(width))
 		.with_scheme(scheme)

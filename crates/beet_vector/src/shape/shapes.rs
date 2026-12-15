@@ -546,23 +546,21 @@ mod test {
 				.unwrap()
 		};
 		let mut timeline = Timeline::default();
-		timeline
-			.insert_base(address.clone(), value("$token:LogoMiddle"))
-			.push_change(
-				address.clone(),
-				Segment::new(
-					value("$token:LogoMiddle"),
-					value("$token:LogoOld"),
-				),
-			)
-			.unwrap();
-		let halfway =
-			TimelineSampler::new(&timeline, &registry, &DefIds::default())
-				.unwrap()
-				.sample_address(&address, Duration::from_millis(500))
-				.unwrap()
-				.field::<Option<Paint>>()
-				.unwrap();
+		timeline.push_ease(
+			address.clone(),
+			Segment::new(value("$token:LogoMiddle"), value("$token:LogoOld")),
+		);
+		let halfway = TimelineSampler::new(
+			&timeline,
+			&TimelineBodies::new(SceneBody::default()),
+			&SampleTypes::of(&world),
+		)
+		.unwrap()
+		.sample(Duration::from_millis(500))
+		.unwrap()
+		.read::<Option<Paint>>(&address, &SampleTypes::of(&world))
+		.unwrap()
+		.unwrap();
 		drop(registry);
 		world.get_mut::<Fill>(circle).unwrap().paint = halfway;
 		world.update_local();

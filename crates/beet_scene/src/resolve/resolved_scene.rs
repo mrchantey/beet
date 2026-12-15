@@ -140,7 +140,9 @@ impl ResolvedScene {
 			let mut order = (0..patches.len()).collect::<Vec<_>>();
 			order.sort_by_key(|index| Self::order_of(&patches[*index]));
 			for index in order {
-				let status = resolve.apply(layer, index, &patches[index]);
+				let patch = &patches[index];
+				let status =
+					resolve.apply(layer, index, patch.target(), patch.op());
 				resolve.statuses[layer][index] = status;
 			}
 		}
@@ -194,6 +196,27 @@ impl ResolvedScene {
 			.and_then(|document| document.as_str().ok())
 			.and_then(|document| DocPath::parse(document).ok())
 			.ok_or_else(orphaned)
+	}
+
+	/// Lay `op` at `target`, a place of one step at most, over `body` as a
+	/// patch resolves, its schema read through `resolver`: one edit of a
+	/// timeline sampled ([`TimelineSampler`]), which applies each in the
+	/// order it was made rather than a layer's.
+	pub(crate) fn apply_op(
+		body: &mut SceneBody,
+		target: &SceneAddress,
+		op: &PatchOp,
+		resolver: SchemaResolver,
+	) -> PatchStatus {
+		let mut resolve = Resolve {
+			body: core::mem::take(body),
+			resolver,
+			statuses: vec![vec![PatchStatus::Applied]],
+			applied: Vec::new(),
+		};
+		let status = resolve.apply(0, 0, target, op);
+		*body = resolve.body;
+		status
 	}
 
 	/// Where `patch` falls in its layer's order.
@@ -252,17 +275,19 @@ struct Touched {
 const MAX_REFERENCE_HOPS: usize = 32;
 
 impl Resolve<'_> {
-	/// Apply the patch at `index` of `layer`, answering its status.
+	/// Apply `op` at `target`, the patch at `index` of `layer`, answering
+	/// its status.
 	fn apply(
 		&mut self,
 		layer: usize,
 		index: usize,
-		patch: &ScenePatch,
+		target: &SceneAddress,
+		op: &PatchOp,
 	) -> PatchStatus {
-		let entity = patch.target().entity().cloned();
-		let status = match (patch.op(), patch.def()) {
+		let entity = target.entity().cloned();
+		let status = match (op, target.def()) {
 			(PatchOp::Set(value), Some(def)) => {
-				self.set(entity.as_ref(), def, patch.target(), value)
+				self.set(entity.as_ref(), def, target, value)
 			}
 			(PatchOp::Remove, Some(def)) => {
 				self.remove_component(entity.as_ref(), def)
@@ -294,8 +319,8 @@ impl Resolve<'_> {
 				layer,
 				index,
 				entity,
-				set: match patch.op() {
-					PatchOp::Set(_) => patch.def().cloned(),
+				set: match op {
+					PatchOp::Set(_) => target.def().cloned(),
 					_ => None,
 				},
 			});

@@ -608,10 +608,10 @@ cuda = ["ml", "beet_ml/cuda"]
 # 💡 Server
 
 spatial = ["action", "dep:beet_spatial"]
-# Timelines and typed shapes (beet_vector): values changing over time, and
-# shapes as svg elements styled and placed by the style system, registered by
+# Typed shapes and tweens over `beet_scene`'s timelines (beet_vector): shapes
+# as svg elements styled and placed by the style system, registered by
 # `BeetPlugins`.
-vector = ["ui", "dep:beet_vector", "beet_vector/serde", "beet_vector/ui"]
+vector = ["ui", "scene", "dep:beet_vector", "beet_vector/ui"]
 # Timeline frames and their sheets (beet_vector's `raster`): a picture at an
 # instant of its timeline drawn to pixels, answered as `image/png` by a render
 # accepting it.
