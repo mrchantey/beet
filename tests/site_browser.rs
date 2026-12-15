@@ -470,7 +470,9 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 	}};"#
 	);
 	page.navigate(&url).await.unwrap();
-	page.find_text("Applies to").await;
+	// the inspector, whose `Applies to` label holds its select's options too,
+	// so no exact text match finds it
+	page.find(".scene-inspector").await;
 	until_booted(page).await;
 	let server = page
 		.evaluate_value(&format!(
@@ -506,7 +508,7 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 		.xpect_not_eq(server[2].as_str().unwrap());
 	// stored, so the reloaded page paints the user's tone
 	page.navigate(&url).await.unwrap();
-	page.find_text("Applies to").await;
+	page.find(".scene-inspector").await;
 	page.evaluate_value(&format!(
 		r#"(async () => {{
 			{tone}

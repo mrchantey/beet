@@ -75,6 +75,58 @@ impl Classes {
 		self
 	}
 
+	/// A component hook giving the hooked entity the classes `classes`
+	/// reads off its component, where the entity is an [`Element`]: the
+	/// `on_insert` of a component marking an element while it stays, beside
+	/// [`Classes::unmark`] as its `on_discard`.
+	pub fn mark<C, I>(
+		classes: impl FnOnce(&C) -> I,
+	) -> impl FnOnce(DeferredWorld, HookContext)
+	where
+		C: Component,
+		I: 'static + Send + IntoIterator<Item = ClassName>,
+	{
+		hook_ext::component_hook(move |component: &C| {
+			let classes = classes(component);
+			move |entity: &mut EntityCommands| {
+				entity.queue_silenced(move |mut entity: EntityWorldMut| {
+					if !entity.contains::<Element>() {
+						return;
+					}
+					match entity.get_mut::<Classes>() {
+						Some(mut held) => held.extend(classes),
+						None => {
+							entity.insert(Classes::new(classes));
+						}
+					}
+				});
+			}
+		})
+	}
+
+	/// The [`Classes::mark`] counterpart, the `on_discard` hook taking away
+	/// the classes the leaving component gave.
+	pub fn unmark<C, I>(
+		classes: impl FnOnce(&C) -> I,
+	) -> impl FnOnce(DeferredWorld, HookContext)
+	where
+		C: Component,
+		I: 'static + Send + IntoIterator<Item = ClassName>,
+	{
+		hook_ext::component_hook(move |component: &C| {
+			let classes = classes(component);
+			move |entity: &mut EntityCommands| {
+				entity.queue_silenced(move |mut entity: EntityWorldMut| {
+					if let Some(mut held) = entity.get_mut::<Classes>() {
+						for class in classes {
+							held.remove(&class);
+						}
+					}
+				});
+			}
+		})
+	}
+
 	/// `true` if any contained class matches the given selector string.
 	pub fn contains_selector(&self, class: &str) -> bool {
 		self.0.iter().any(|c| c.as_selector() == class)

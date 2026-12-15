@@ -83,6 +83,10 @@
 			call({ op: "reset_record", entity: id(entity) }),
 		export_record: (entity) =>
 			call({ op: "export_record", entity: id(entity) }),
+		save_draft: (entity) =>
+			call({ op: "save_draft", entity: id(entity) }),
+		discard_draft: (entity) =>
+			call({ op: "discard_draft", entity: id(entity) }),
 		reset_space: (entity) =>
 			call({ op: "reset_space", entity: id(entity) }),
 		sync_space: (entity) => call({ op: "sync_space", entity: id(entity) }),
@@ -109,6 +113,8 @@
 		delete_record: () => globalThis.world.delete_record(entity),
 		reset_record: () => globalThis.world.reset_record(entity),
 		export_record: () => globalThis.world.export_record(entity),
+		save_draft: () => globalThis.world.save_draft(entity),
+		discard_draft: () => globalThis.world.discard_draft(entity),
 		reset_space: () => globalThis.world.reset_space(entity),
 		sync_space: () => globalThis.world.sync_space(entity),
 	});

@@ -405,6 +405,17 @@ impl BootstrapConfig {
 		}
 	}
 
+	/// The launch a runtime this process serves starts from, a tab's or a
+	/// service worker's: its stage, so the page that runtime renders shows
+	/// what this process's does (a draft or unlisted route hidden in
+	/// production), every other knob its default.
+	pub fn served_launch(&self) -> Self {
+		Self {
+			stage: self.stage.clone(),
+			..default()
+		}
+	}
+
 	/// Whether this process runs in the [production stage](StageName::PROD),
 	/// the one stage that changes behavior rather than just naming resources (a
 	/// draft route is hidden there).

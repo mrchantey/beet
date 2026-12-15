@@ -1,5 +1,6 @@
 //! Instantiating one document in another.
 mod address_target;
+mod draft;
 mod inline_record;
 pub(crate) mod instance;
 mod named_record;
@@ -13,6 +14,7 @@ mod space_verbs;
 mod user_fields;
 
 pub use address_target::*;
+pub use draft::Draft;
 pub use inline_record::LayeredRecord;
 pub use inline_record::RecordFailures;
 pub use inline_record::RecordOrphans;

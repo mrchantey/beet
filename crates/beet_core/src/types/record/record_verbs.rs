@@ -1,8 +1,9 @@
 //! A record's lifecycle verbs as events, [`CreateRecord`], [`DeleteRecord`],
-//! [`ResetRecord`] and [`ExportRecord`], and the user's space's, [`ResetSpace`] and
-//! [`SyncSpace`]: triggered by whatever asks (a script's
-//! `target.create_record(..)`, a test, a widget) and answered by the runtime
-//! that keeps the package's records, which reads each changed record again.
+//! [`ResetRecord`] and [`ExportRecord`], a draft's, [`SaveDraft`] and
+//! [`DiscardDraft`], and the user's space's, [`ResetSpace`] and [`SyncSpace`]:
+//! triggered by whatever asks (a script's `target.create_record(..)`, a
+//! test, a widget) and answered by the runtime that keeps the package's
+//! records, which reads each changed record again.
 
 use crate::prelude::*;
 
@@ -32,7 +33,9 @@ pub struct DeleteRecord {
 /// Reset the record `entity` is bound to, named or inline, the nearest as
 /// [`DeleteRecord`] finds it: what is stored is removed by its owner's
 /// choice, so it reads its default again, the recovery from a
-/// [`RecordFailure`] whose bytes are not worth keeping.
+/// [`RecordFailure`] whose bytes are not worth keeping. Beneath a draft it
+/// removes nothing: the working value is set to its default in the draft,
+/// saved by a [`SaveDraft`] like any edit.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct ResetRecord {
 	/// The record's entity, or one under it.
@@ -49,6 +52,23 @@ pub struct ExportRecord {
 	pub entity: Entity,
 	/// Where the answer goes.
 	pub reply: EventReply<Result<Value>>,
+}
+
+/// Save the draft `entity` is beneath, the nearest: every record it holds
+/// written to its owner's layer, one apply per layer, and the draft emptied,
+/// so the subtree reads what was saved as everything else does.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct SaveDraft {
+	/// The draft's entity, or one beneath it.
+	pub entity: Entity,
+}
+
+/// Discard the draft `entity` is beneath, the nearest: every record it holds
+/// dropped with nothing written, so the subtree reads the saved value again.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct DiscardDraft {
+	/// The draft's entity, or one beneath it.
+	pub entity: Entity,
 }
 
 /// Discard everything the user's space on this device holds for the package

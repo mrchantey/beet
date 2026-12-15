@@ -412,15 +412,18 @@ binary serves the records and the comments (`atproto`).
 		description="A person-centered OS for homegrown tech"
 		homepage="https://beet.org"
 		repository="https://github.com/mrchantey/beet"/>
-	<!-- the logo, drawn in the theme's tones by `scripts/logo.js` (the
-	     designer at /docs/design/logo loads the same file), handed the
-	     `ThemeTones` resource, and written into `site/assets/logo` by
-	     `<Derive/>`: the regular artwork and an unpadded crop for browser
-	     tabs, and in `page` the pair the header places inline, whose fills
-	     read the page's tone variables. Declared before the icon set, which
-	     reads both. -->
-	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo" resources={["ThemeTones"]}/>
-	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo/page" resources={["ThemeTones"]} fills=DrawingFills::Variables/>
+	<!-- a user's own versions of the logo, each a record of the fields of
+	     `design/Logo.bsx` -->
+	<Collection name="org.beet.site.logo" key="tid" fields="design/Logo.bsx"/>
+	<!-- the logo, the published design `design/logo/default.json` drawn in
+	     the theme's tones by `scripts/logo.js` (the designer at
+	     /docs/design/logo loads the same file), handed the `ThemeTones`
+	     resource, and written into `site/assets/logo` by `<Derive/>`: the
+	     regular artwork and an unpadded crop for browser tabs, and in `page`
+	     the pair the header places inline, whose fills read the page's tone
+	     variables. Declared before the icon set, which reads both. -->
+	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo" document="design/Logo.bsx" props="design/logo/default.json" resources={["ThemeTones"]}/>
+	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo/page" document="design/Logo.bsx" props="design/logo/default.json" resources={["ThemeTones"]} fills=DrawingFills::Variables/>
 	<!-- Browser tabs use the square-fitted drawing, while launcher and
 	     publication icons use the regular logo. -->
 	<IconSet src="assets/logo/logo.svg" dark="assets/logo/logo-dark.svg"

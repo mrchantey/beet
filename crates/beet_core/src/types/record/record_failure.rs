@@ -9,7 +9,12 @@ use crate::prelude::*;
 /// loaded, its element keeping the default and carrying this component, and
 /// nothing is written to it until a read succeeds, so a user is never shown
 /// their defaults as if they had never written and invited to overwrite them.
+/// An element it marks carries its [`classes`](Self::classes) while it stays.
 #[derive(Debug, Clone, PartialEq, Eq, Component, thiserror::Error)]
+#[component(
+	on_insert = Classes::mark(RecordFailure::classes),
+	on_discard = Classes::unmark(RecordFailure::classes)
+)]
 #[error("the record `{id}` is {kind}: {message}")]
 pub struct RecordFailure {
 	/// The record.

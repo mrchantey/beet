@@ -14,38 +14,47 @@ pub(crate) struct RecordRecovery;
 impl RecordRecovery {
 	/// Remove what is stored of the record a [`ResetRecord`] reaches, then read
 	/// it again: a listed row goes with its record, a bound one reads its
-	/// default with any edit made meanwhile laid over it.
+	/// default, a failed one's edit made meanwhile laid over it. Beneath a [`Draft`]
+	/// nothing is removed: the working value is set to its default, an edit
+	/// the draft holds like any other.
 	pub(crate) fn reset(
 		ev: On<ResetRecord>,
 		records: AncestorQuery<&Record>,
+		drafts: AncestorQuery<&Draft>,
 		mut commands: Commands,
 	) -> Result {
 		let (bound, id) = Self::bound(&records, ev.entity)?;
+		if drafts.contains(bound) {
+			commands.queue(move |world: &mut World| {
+				let Some(default) = world.get::<RecordDefault>(bound).cloned()
+				else {
+					return;
+				};
+				if let Some(mut record) = world.get_mut::<Record>(bound) {
+					record.value = default.0;
+				}
+			});
+			return OK;
+		}
 		commands.queue(move |world: &mut World| {
 			let Ok(mut bound) = world.get_entity_mut(bound) else {
 				return;
 			};
 			bound.run_async_local(async move |entity: AsyncEntity| -> Result {
 				Self::records(&entity, &id).await?.remove(&id).await?;
-				match id {
-					RecordId::Named { ref collection, .. } => {
-						let collection = collection.clone();
-						entity
-							.world()
-							.with(move |world: &mut World| {
-								CollectionRows::list_all(world, &collection)
-							})
-							.await;
-						NamedRecords::place(&entity, id).await
-					}
-					RecordId::Inline { .. } => {
-						entity
-							.with_world(|world, entity| {
-								LayeredRecord::place(world, entity)
-							})
-							.await
-					}
+				if let RecordId::Named { collection, .. } = id {
+					entity
+						.world()
+						.with(move |world: &mut World| {
+							CollectionRows::list_all(world, &collection)
+						})
+						.await;
 				}
+				entity
+					.with_world(|world, entity| {
+						LayeredRecord::read_again(world, entity)
+					})
+					.await
 			});
 		});
 		OK

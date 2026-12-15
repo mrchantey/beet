@@ -1,0 +1,4 @@
+<!-- design/LogoPart.bsx: one colored part of the logo, a palette and the tone it wears in each scheme -->
+<EnumField name="palette" variants={["primary", "secondary", "tertiary", "neutral", "neutral_variant", "error"]} description="The theme palette the part's color comes from"/>
+<U8Field name="tone_light" max={100} label="Light tone" description="The palette tone worn in light mode, 0 darkest to 100 lightest"/>
+<U8Field name="tone_dark" max={100} label="Dark tone" description="The palette tone worn in dark mode"/>

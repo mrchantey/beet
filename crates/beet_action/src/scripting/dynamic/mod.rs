@@ -63,6 +63,11 @@
 //! [`ResetRecord`](beet_core::prelude::ResetRecord),
 //! [`ExportRecord`](beet_core::prelude::ExportRecord)) for the runtime keeping
 //! the package's records, checked against `Record` as the field helpers are.
+//! A draft's pair takes any subject beneath a `Draft`:
+//! `target.save_draft()` writes every record it holds to its owner's layer
+//! ([`SaveDraft`](beet_core::prelude::SaveDraft)), and
+//! `target.discard_draft()` drops them with nothing written
+//! ([`DiscardDraft`](beet_core::prelude::DiscardDraft)).
 //! The user's space's pair takes any subject under the package:
 //! `target.reset_space()` discards everything the user's space on this device holds
 //! for it ([`ResetSpace`](beet_core::prelude::ResetSpace)), and

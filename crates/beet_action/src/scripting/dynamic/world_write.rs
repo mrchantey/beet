@@ -95,6 +95,38 @@ impl WorldWrite {
 		Ok(())
 	}
 
+	/// Save the draft `subject` is beneath: a [`SaveDraft`] the runtime
+	/// keeping the package's records answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn save_draft(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| SaveDraft { entity });
+		Ok(())
+	}
+
+	/// Discard the draft `subject` is beneath: a [`DiscardDraft`] the
+	/// runtime keeping the package's records answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn discard_draft(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| DiscardDraft { entity });
+		Ok(())
+	}
+
 	/// Discard everything the user's space on this device holds for `subject`'s
 	/// package: a [`ResetSpace`] the runtime keeping the package's records
 	/// answers.

@@ -295,6 +295,15 @@ impl NamedRecords {
 		let mut resolved = PackageCollections::of(entity).await?;
 		resolved.decl(collection)?.check_key(key)?;
 		let fields = resolved.fields(entity, &id, collection).await;
+		// its first paint holds its fields' defaults while the store answers
+		if let Ok(fields) = &fields {
+			let default = fields.default_value();
+			entity
+				.with_world(move |world, entity| {
+					Self::keep_default(world, entity, default)
+				})
+				.await?;
+		}
 		let read = async {
 			let default = fields.clone()?.default_value();
 			let stored = resolved.records.stored(&id).await?;
@@ -302,7 +311,8 @@ impl NamedRecords {
 				.records
 				.complete(&id, default.clone(), stored.clone())
 				.await?;
-			Ok::<_, RecordFailure>((default, stored, read))
+			let drafted = resolved.records.is_drafted(&id).await?;
+			Ok::<_, RecordFailure>((default, stored, read, drafted))
 		}
 		.await;
 		let request = match &read {
@@ -317,13 +327,14 @@ impl NamedRecords {
 		let records = resolved.records;
 		entity
 			.with_world(move |world, entity| match read {
-				Ok((default, stored, read)) => {
+				Ok((default, stored, read, drafted)) => {
 					if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
 						entity_mut.remove::<PermissionRequest>();
 					}
 					Self::land(
 						world, entity, id, records, default, stored, read,
-					)
+					);
+					LayeredRecord::mark_unsaved(world, entity, drafted);
 				}
 				Err(failure) => {
 					if let Some(default) = failed_default {
@@ -769,23 +780,24 @@ mod test {
 		RecordId::named(Nsid::parse(TODO).unwrap(), Rkey::parse(key).unwrap())
 	}
 
-	/// Store `value` as the todo `key` on `device` with no fields to check
+	/// Store `value` as the record `id` on `device` with no fields to check
 	/// it, as an older release or a hand edit wrote it.
-	async fn plant(device: &Device, key: &str, value: Value) {
-		Records::user(TableStore::new(device.0.clone()))
-			.with_collection(Nsid::parse(TODO).unwrap(), Owner::User)
-			.put(&todo(key), value)
-			.await
-			.unwrap();
+	async fn plant(device: &Device, id: &RecordId, value: Value) {
+		user_records(device, id).put(id, value).await.unwrap();
 	}
 
-	/// The todo `key` as `device` stores it, its wire form.
-	async fn row(device: &Device, key: &str) -> Option<Value> {
+	/// The record `id` as `device` stores it, its wire form.
+	async fn row(device: &Device, id: &RecordId) -> Option<Value> {
+		user_records(device, id).row(id).await.unwrap()
+	}
+
+	/// The user's records of `device`, declaring the collection of `id`.
+	fn user_records(device: &Device, id: &RecordId) -> Records {
+		let RecordId::Named { collection, .. } = id else {
+			panic!("{id} names no collection");
+		};
 		Records::user(TableStore::new(device.0.clone()))
-			.with_collection(Nsid::parse(TODO).unwrap(), Owner::User)
-			.row(&todo(key))
-			.await
-			.unwrap()
+			.with_collection(collection.clone(), Owner::User)
 	}
 
 	/// The entity of the row keyed `key`.
@@ -804,9 +816,13 @@ mod test {
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn an_invalid_todo_is_marked_kept_and_reset() {
 		let device = Device::default();
-		plant(&device, PLANT, value!({ "title": "plant", "done": "yes" }))
-			.await;
-		let planted = row(&device, PLANT).await;
+		plant(
+			&device,
+			&todo(PLANT),
+			value!({ "title": "plant", "done": "yes" }),
+		)
+		.await;
+		let planted = row(&device, &todo(PLANT)).await;
 		let mut world = boot_todos("plant", &device).await;
 		rows(&mut world).xpect_eq(vec![(
 			PLANT.into(),
@@ -835,7 +851,7 @@ mod test {
 		let mut world = boot_todos("plant", &device).await;
 		let entity = row_entity(&mut world, PLANT);
 		world.get::<RecordFailure>(entity).xpect_some();
-		row(&device, PLANT).await.xpect_eq(planted);
+		row(&device, &todo(PLANT)).await.xpect_eq(planted);
 		RaisedErrors::take();
 
 		world
@@ -846,19 +862,170 @@ mod test {
 		stored(&device).await.xpect_empty();
 	}
 
+	/// A logo design stored by an older release, its reach a length where
+	/// the fields now choose, is marked, never rewritten across a reload.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_older_releases_design_is_marked_and_kept() {
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.logo" key="tid" fields="design/Logo.bsx"/>
+	<ul bx:for="$collection:org.beet.beetmania.logo"><li>{$record:beets.chamfer}</li></ul>
+</main>"#;
+		let documents = [
+			("main.bsx", entry),
+			(
+				"design/Logo.bsx",
+				include_str!("../../../../site/design/Logo.bsx"),
+			),
+			(
+				"design/LogoPart.bsx",
+				include_str!("../../../../site/design/LogoPart.bsx"),
+			),
+		];
+		let design = RecordId::named(
+			Nsid::parse("org.beet.beetmania.logo").unwrap(),
+			Rkey::parse(PLANT).unwrap(),
+		);
+		let device = Device::default();
+		plant(
+			&device,
+			&design,
+			value!({ "beets": { "chamfer": 0.3, "identical": false, "reach": 0.39 } }),
+		)
+		.await;
+		let planted = row(&device, &design).await;
+		for _ in 0..2 {
+			let mut world = boot(&documents, &device).await;
+			let entity = row_entity(&mut world, PLANT);
+			let failure = world.get::<RecordFailure>(entity).unwrap().clone();
+			failure.kind.xpect_eq(RecordFailureKind::Invalid);
+			failure.message.as_str().xpect_contains("reach");
+			RaisedErrors::take();
+			row(&device, &design).await.xpect_eq(planted.clone());
+		}
+	}
+
+	/// A stored card drives the instances its record is passed to, whole,
+	/// a scalar field and a list field: its fields' defaults until the store
+	/// answers, then as stored, following a live edit, which is
+	/// stored and read back by the next boot.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_stored_record_drives_an_instance() {
+		let documents = [
+			(
+				"main.bsx",
+				r#"<main>
+	<Collection name="org.beet.beetmania.card" key="literal:self" fields="widgets/Card.bsx"/>
+	<section {Record{id:"org.beet.beetmania.card"}}>
+		<Instance document="widgets/Card.bsx" props={$record}/>
+		<Instance document="widgets/Badge.bsx" props={$record:title}/>
+		<Instance document="widgets/Tags.bsx" props={$record:tags}/>
+	</section>
+</main>"#,
+			),
+			(
+				"widgets/Card.bsx",
+				r#"<StringField name="title" default="untitled"/>
+<ListField name="tags"><StringField/></ListField>
+<p>card {$prop:title}</p>"#,
+			),
+			(
+				"widgets/Badge.bsx",
+				r#"<StringField default="new"/><span>badge {$prop}</span>"#,
+			),
+			(
+				"widgets/Tags.bsx",
+				r#"<ListField><StringField/></ListField><ul bx:for="$prop"><li>{$prop}</li></ul>"#,
+			),
+		];
+		let card = RecordId::parse("org.beet.beetmania.card").unwrap();
+		let shown = |world: &mut World| {
+			let main = world
+				.query_once::<(Entity, &Element)>()
+				.into_iter()
+				.find(|(_, element)| element.tag() == "main")
+				.unwrap()
+				.0;
+			super::super::instance::test::outline(world, main)
+		};
+		let device = Device::default();
+		plant(
+			&device,
+			&card,
+			value!({ "title": "beets", "tags": ["red", "gold"] }),
+		)
+		.await;
+		let slow = FaultyTableStore::new(device.0.clone());
+		let held = slow.hold();
+		let mut world = unsettled(
+			&documents,
+			(UserTableStore, TableStore::new(slow.clone())),
+		)
+		.await
+		.unwrap();
+		for _ in 0..3 {
+			world.update_local();
+		}
+		// nothing read yet, the record holding its fields' defaults
+		shown(&mut world)
+			.xpect_contains("card untitled")
+			.xpect_contains("badge untitled")
+			.xnot()
+			.xpect_contains("<li>red");
+		drop(held);
+		settle(&mut world).await;
+		shown(&mut world)
+			.xpect_contains("card beets")
+			.xpect_contains("badge beets")
+			.xpect_contains("<li>red</li><li>gold</li>");
+
+		let holder = world
+			.query_once::<(Entity, &Element, &Record)>()
+			.into_iter()
+			.find(|(_, element, _)| element.tag() == "section")
+			.unwrap()
+			.0;
+		world.get_mut::<Record>(holder).unwrap().value =
+			value!({ "title": "carrots", "tags": ["red"] });
+		settle(&mut world).await;
+		shown(&mut world)
+			.xpect_contains("card carrots")
+			.xpect_contains("badge carrots")
+			.xpect_contains("<li>red</li></ul>");
+		row(&device, &card)
+			.await
+			.unwrap()
+			.get("title")
+			.cloned()
+			.xpect_eq(Some(Value::str("carrots")));
+
+		let mut world = boot(&documents, &device).await;
+		shown(&mut world)
+			.xpect_contains("card carrots")
+			.xpect_contains("<li>red</li></ul>");
+	}
+
 	/// A stored key the fields no longer declare is hidden on read and kept
 	/// through a write, and a field they added reads its default with
 	/// nothing written.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn a_removed_fields_key_survives_a_write() {
 		let device = Device::default();
-		plant(&device, PLANT, value!({ "title": "plant", "due": 3 })).await;
+		plant(
+			&device,
+			&todo(PLANT),
+			value!({ "title": "plant", "due": 3 }),
+		)
+		.await;
 		let mut world = boot_todos("plant", &device).await;
 		rows(&mut world).xpect_eq(vec![(
 			PLANT.into(),
 			value!({ "title": "plant", "done": false }),
 		)]);
-		row(&device, PLANT).await.unwrap().get("done").xpect_none();
+		row(&device, &todo(PLANT))
+			.await
+			.unwrap()
+			.get("done")
+			.xpect_none();
 		let entity = row_entity(&mut world, PLANT);
 		world
 			.get_mut::<Record>(entity)
@@ -867,7 +1034,7 @@ mod test {
 			.set_path(&[FieldSegment::key("done")], true)
 			.unwrap();
 		settle(&mut world).await;
-		let written = row(&device, PLANT).await.unwrap();
+		let written = row(&device, &todo(PLANT)).await.unwrap();
 		written.get("due").cloned().xpect_eq(Some(Value::Uint(3)));
 		written
 			.get("done")
@@ -1011,10 +1178,10 @@ mod test {
 				.unwrap()
 		};
 		let device = Device::default();
-		plant(&device, "self", value!({ "title": "water" })).await;
+		plant(&device, &todo("self"), value!({ "title": "water" })).await;
 		let mut world = boot(&[("main.bsx", entry)], &device).await;
 		title(&mut world).xpect_eq("water");
-		row(&device, "self")
+		row(&device, &todo("self"))
 			.await
 			.unwrap()
 			.xpect_eq(value!({ "$type": TODO, "title": "water" }));

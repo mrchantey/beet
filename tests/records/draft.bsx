@@ -1,0 +1,14 @@
+<!-- a user's motto, shown beside a draft and beneath it, the draft's edit
+     seen beneath it alone until its user saves or discards it -->
+<main>
+	<h1>Draft</h1>
+	<p {Record{id:"org.beet.beetmania.settings"}}>saved motto {$record:motto}</p>
+	<section {Draft}>
+		<div {Record{id:"org.beet.beetmania.settings"}}>
+			<p>drafted motto {$record:motto}</p>
+			<button bx:onclick="target.set_field('motto', 'carrots')">Draft carrots</button>
+		</div>
+		<button bx:onclick="target.save_draft()">Save draft</button>
+		<button bx:onclick="target.discard_draft()">Discard draft</button>
+	</section>
+</main>

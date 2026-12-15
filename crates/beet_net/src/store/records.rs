@@ -848,6 +848,47 @@ impl Records {
 			.await
 	}
 
+	/// Whether the session holds `id`, a write of it not yet saved to its
+	/// owner's layer: what a draft marks unsaved.
+	pub async fn is_drafted(
+		&self,
+		id: &RecordId,
+	) -> Result<bool, RecordFailure> {
+		match self.session_of(id)? {
+			Some(session) => self.raw_row(session, id).await?.is_some().xok(),
+			None => false.xok(),
+		}
+	}
+
+	/// Every record the session holds, inline and of each collection
+	/// declared mine, by its name: what a draft saves or discards. Empty
+	/// where no session scopes these records.
+	///
+	/// ## Errors
+	/// Errors when the session's tables cannot be scanned, or hold a row
+	/// that names no record.
+	pub async fn drafted(&self) -> Result<Vec<RecordId>> {
+		let Some(session) = &self.session else {
+			return Vec::new().xok();
+		};
+		let mut ids = Self::inline_ids(session).await?;
+		for collection in self
+			.collections
+			.iter()
+			.filter(|(_, declared)| declared.owner == Owner::User)
+			.map(|(collection, _)| collection.clone())
+			.collect::<Vec<_>>()
+		{
+			ids.extend(
+				self.scan(session, &collection)
+					.await?
+					.into_iter()
+					.map(|(key, _)| RecordId::named(collection.clone(), key)),
+			);
+		}
+		ids.xok()
+	}
+
 	/// Every record of `collection` by key, the session's over the user's space's,
 	/// each read as [`get`](Self::get) reads it, over its fields' defaults
 	/// where they are given, so one row that fails is that row's failure and
@@ -1346,6 +1387,12 @@ impl Records {
 				bevybail!("no inline record has a store to live in: {reason}")
 			}
 		};
+		Self::inline_ids(store).await
+	}
+
+	/// Every inline record `store` holds, by its name, the patches on a
+	/// scene left out.
+	async fn inline_ids(store: &TableStore) -> Result<Vec<RecordId>> {
 		let mut ids = Vec::new();
 		let mut scan = Scan::default();
 		loop {
@@ -2490,6 +2537,53 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_none();
+	}
+
+	/// A session lists what it holds, inline and named, and only that: a
+	/// record stored in the user's space alone is no draft.
+	#[beet_core::test]
+	async fn a_session_lists_its_drafts() {
+		let mine = tables();
+		let records = Records::user(mine.clone())
+			.with_collection(todos(), Owner::User)
+			.with_session(tables());
+		Records::user(mine)
+			.with_collection(todos(), Owner::User)
+			.put(&todo("3lf2a7kq3xc2b"), value!({ "title": "kept" }))
+			.await
+			.unwrap();
+		records.drafted().await.unwrap().xpect_empty();
+		records
+			.is_drafted(&todo("3lf2a7kq3xc2b"))
+			.await
+			.unwrap()
+			.xpect_false();
+		records
+			.put(&counter(), value!({ "count": 5 }))
+			.await
+			.unwrap();
+		records
+			.put(&todo("3lf2a7kq3xc2a"), value!({ "title": "drafted" }))
+			.await
+			.unwrap();
+		records
+			.drafted()
+			.await
+			.unwrap()
+			.xpect_eq(vec![counter(), todo("3lf2a7kq3xc2a")]);
+		records.is_drafted(&counter()).await.unwrap().xpect_true();
+		records
+			.is_drafted(&todo("3lf2a7kq3xc2b"))
+			.await
+			.unwrap()
+			.xpect_false();
+		// no session, no drafts
+		records
+			.without_session()
+			.drafted()
+			.await
+			.unwrap()
+			.xpect_empty();
 	}
 
 	/// The user's space is created by its first write, the upstream it follows

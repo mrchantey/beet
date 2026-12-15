@@ -626,71 +626,25 @@ mod test {
 		);
 	}
 
-	/// The logo's whole declaration compiles, its schema snapshotted, so a
-	/// designer builds from a tested artifact.
+	/// The site logo's declaration compiles, its schema snapshotted, so the
+	/// designer and the derivation drawing it build from a tested artifact.
 	#[beet_core::test]
 	async fn the_logo_declaration_compiles() {
 		schema_in(
 			&[
-				("todos/logo/Part.bsx", LOGO_PART),
-				("todos/logo/Logo.bsx", LOGO),
+				(
+					"todos/design/LogoPart.bsx",
+					include_str!("../../../../site/design/LogoPart.bsx"),
+				),
+				(
+					"todos/design/Logo.bsx",
+					include_str!("../../../../site/design/Logo.bsx"),
+				),
 			],
-			"logo/Logo.bsx",
+			"design/Logo.bsx",
 		)
 		.await
 		.xmap(|schema| json_ext::to_string_pretty(&schema).unwrap())
 		.xpect_snapshot();
 	}
-
-	const LOGO_PART: &str = r#"<!-- logo/Part.bsx: one colored part, a palette and the tone it wears in each mode -->
-<EnumField name="palette" variants={["primary", "secondary", "tertiary", "neutral", "neutral_variant", "error"]} description="The theme palette the part's color comes from"/>
-<U8Field name="tone_light" max={100} label="Light tone" description="The palette tone worn in light mode, 0 darkest to 100 lightest"/>
-<U8Field name="tone_dark" max={100} label="Dark tone" description="The palette tone worn in dark mode"/>"#;
-
-	const LOGO: &str = r##"<!-- logo/Logo.bsx: every input of the beet logo, schema only -->
-<GroupField name="framing" label="Framing">
-	<I16Field name="rotation" min={-180} max={180} step={1} description="Turns the whole logo about its center, in degrees clockwise"/>
-	<F64Field name="zoom" min={0.5} max={1.5} step={0.01} default={0.85} label="Zoom" description="Magnification relative to the fitted artwork"/>
-</GroupField>
-<GroupField name="beets" label="Beets">
-	<F64Field name="gap" min={0} max={0.5} step={0.005} default={0.15} description="The channel between neighboring beets, 0 tessellates perfectly"/>
-	<F64Field name="chamfer" min={0} max={0.6} step={0.005} default={0.26} description="The depth of the left and right beets' cuts, the right beet reaching this far past the grid"/>
-	<BoolField name="identical" default={true} description="Ties reach to chamfer, so the three beets are identical"/>
-	<F64Field name="reach" min={0} max={0.8} step={0.005} default={0.39} description="How far the left and bottom beets reach left past the grid, also the depth of the bottom beet's cuts"/>
-	<F64Field name="round" min={0} max={0.2} step={0.005} default={0.04} description="Corner rounding radius"/>
-</GroupField>
-<GroupField name="stem" label="Stem">
-	<F64Field name="height" min={0} max={1} step={0.01} default={0.55} description="How tall the stem grows, 0 to 1"/>
-	<F64Field name="depth" min={-0.3} max={0.6} step={0.005} description="How far inside the beet's edge the stem's two sides converge"/>
-	<I16Field name="angle" min={-90} max={90} step={1} default={30} description="Rotation from square to the edge in degrees, positive turning upward"/>
-	<U16Field name="spread" max={120} step={1} default={50} description="Angle between the stem's two sides, in degrees"/>
-	<F64Field name="inner" min={0} max={0.6} step={0.005} default={0.04} description="Distance from the convergence point to the stem's base"/>
-	<F64Field name="outer" min={0} max={1.2} step={0.005} default={0.475} description="Distance from the convergence point to the stem's shoulders"/>
-	<F64Field name="tip" min={0} max={1.4} step={0.005} default={0.555} description="Distance from the convergence point to the stem's tip"/>
-	<F64Field name="flat" min={0} max={1} step={0.01} description="How much of the tip is cut flat, 0 pointed, 1 square across the shoulders"/>
-</GroupField>
-<GroupField name="colors" label="Colors">
-	<EnumField name="mode" variants={["light", "dark", "auto"]} description="Which of each part's two tones it wears, auto following the user's preferred scheme"/>
-	<DocumentField name="left" document="./Part.bsx" default={{palette:"primary", tone_light:43, tone_dark:60}}/>
-	<DocumentField name="right" document="./Part.bsx" default={{palette:"primary", tone_light:65, tone_dark:90}}/>
-	<DocumentField name="bottom" document="./Part.bsx" default={{palette:"primary", tone_light:24, tone_dark:45}}/>
-	<DocumentField name="stem" document="./Part.bsx" default={{palette:"secondary", tone_light:52, tone_dark:65}}/>
-	<DocumentField name="background" document="./Part.bsx" default={{palette:"neutral", tone_light:94, tone_dark:8}}/>
-	<F64Field name="background_opacity" min={0} max={1} step={0.01} default={1} description="Background opacity, 0 for transparent"/>
-	<I8Field name="gradient" min={-50} max={50} step={1} description="Tones each beet shifts by from its top to its bottom, 0 for flat"/>
-</GroupField>
-<GroupField name="theme" label="Theme" nullable description="The theme's key colors, each seeding its palette, the page's theme where null">
-	<SchemaField name="primary" schema="org.beet.core#color" nullable/>
-	<SchemaField name="secondary" schema="org.beet.core#color" nullable/>
-	<SchemaField name="tertiary" schema="org.beet.core#color" nullable/>
-	<SchemaField name="neutral" schema="org.beet.core#color" nullable/>
-	<SchemaField name="neutral_variant" schema="org.beet.core#color" nullable/>
-	<SchemaField name="error" schema="org.beet.core#color" nullable/>
-</GroupField>
-<GroupField name="style" label="Style">
-	<F64Field name="stroke" min={0} max={0.1} step={0.002} description="Outline width, 0 for solid fills"/>
-	<U8Field name="stripes" max={30} step={1} description="Horizontal stripes across the whole logo, 0 for none"/>
-	<F64Field name="stripe_fill" min={0.05} max={0.95} step={0.01} default={0.6} description="The filled fraction of each stripe"/>
-	<F64Field name="padding" min={0} max={0.6} step={0.01} default={0.08} description="Space around the logo"/>
-</GroupField>"##;
 }

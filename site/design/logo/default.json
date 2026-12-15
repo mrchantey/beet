@@ -1,0 +1,64 @@
+{
+  "schema": {
+    "Ref": {
+      "Document": "design/Logo.bsx"
+    }
+  },
+  "value": {
+    "beets": {
+      "chamfer": 0.26,
+      "gap": 0.15,
+      "reach": "identical",
+      "round": 0.04
+    },
+    "colors": {
+      "background": {
+        "palette": "neutral",
+        "tone_dark": 8,
+        "tone_light": 94
+      },
+      "background_opacity": 1.0,
+      "bottom": {
+        "palette": "primary",
+        "tone_dark": 45,
+        "tone_light": 24
+      },
+      "gradient": 0,
+      "left": {
+        "palette": "primary",
+        "tone_dark": 60,
+        "tone_light": 43
+      },
+      "right": {
+        "palette": "primary",
+        "tone_dark": 90,
+        "tone_light": 65
+      },
+      "stem": {
+        "palette": "secondary",
+        "tone_dark": 65,
+        "tone_light": 52
+      }
+    },
+    "framing": {
+      "rotation": 0,
+      "zoom": 0.85
+    },
+    "stem": {
+      "angle": 30,
+      "depth": 0.0,
+      "flat": 0.0,
+      "height": 0.55,
+      "inner": 0.04,
+      "outer": 0.475,
+      "spread": 50,
+      "tip": 0.555
+    },
+    "style": {
+      "padding": 0.08,
+      "stripe_fill": 0.6,
+      "stripes": 0,
+      "stroke": 0.0
+    }
+  }
+}

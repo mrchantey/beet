@@ -3,27 +3,41 @@
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
+use std::sync::Arc;
 
 /// `<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files"
 /// folder="assets/logo" resources={["ThemeTones"]}/>`: the text files a
 /// [`DrawingScript`] answers, derived into `folder` in the store this entity
 /// resolves by ancestry.
 ///
-/// The drawing is called with an empty `props`, so it draws its defaults,
-/// `fills` ([`DrawingFills`], literal unless set), and each of `resources`
-/// beside it, and answers an object of file path, relative
-/// to `folder`, to text. A page can load the same script with `<script src>` and
-/// draw live what is derived here, or show it as a `ScriptPicture`. Each
+/// The drawing is called with `props`, the design it draws: the published
+/// file `props` names, a [`SeedDocument`] of the package, completed against
+/// the fields of `document`, or `document`'s defaults alone where `props`
+/// names no file, and nothing where neither is named. A record never reaches
+/// it, since what it writes is published (design items 316 and 347). Beside
+/// the props it is handed `fills` ([`DrawingFills`], literal unless set) and
+/// each of `resources`, and answers an object of file path, relative to
+/// `folder`, to text.
+///
+/// ```html
+/// <ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo"
+/// 	document="design/Logo.bsx" props="design/logo/default.json" resources={["ThemeTones"]}/>
+/// ```
+///
+/// A page can load the same script with `<script src>` and draw live what
+/// is derived here, or show it as a `ScriptPicture`. Each
 /// resource is read from the declaration's scope, never from a page, so a
 /// file is drawn in the published colors whatever a page shows; a file drawn
 /// in variable fills carries them as its fallbacks.
 ///
 /// The declaration is its own producing action. Its [`Derivation`] is
-/// `<folder>/<src stem>.derived.json`, listing every file written, its input the
-/// script, its values `call` and `fills`, and its resources the ones handed
-/// to it, read as the file's freshness is checked, so editing the script or
-/// the declaration, or a change to a resource, regenerates the files at the
-/// next `<Derive/>`. Two declarations drawing one script write into two
+/// `<folder>/<src stem>.derived.json`, listing every file written, its inputs the
+/// script, the design file, the document and every document its fields name,
+/// its values `call` and `fills`, and its resources the ones handed to it,
+/// read as the file's freshness is checked, so editing the script, the
+/// design, its fields, a part they name or the declaration, or a change to a
+/// resource, regenerates the files at the next `<Derive/>`. Two declarations drawing one script write into two
 /// `folder`s, since each keeps its record there. Declare it before a
 /// declaration reading its files (an [`IconSet`](crate::prelude::IconSet)
 /// drawn from the svg), since `<Derive/>` ensures in document order.
@@ -54,6 +68,16 @@ pub async fn ScriptDerivation(
 	#[field]
 	#[reflect(default)]
 	fills: DrawingFills,
+	/// The document whose fields the props are, ie `design/Logo.bsx`, which
+	/// completes them, its defaults the props where `props` names no file.
+	#[field]
+	#[reflect(default)]
+	document: Option<DocPath>,
+	/// The published design drawn, a [`SeedDocument`] of the package whose
+	/// schema is `document`'s, ie `design/logo/default.json`.
+	#[field]
+	#[reflect(default)]
+	props: Option<FwdPath>,
 	cx: ActionContext<BlobStore>,
 ) -> Result<EntityBody> {
 	let declaration = ScriptDerivation {
@@ -62,17 +86,18 @@ pub async fn ScriptDerivation(
 		folder,
 		resources,
 		fills,
+		document,
+		props,
 	};
 	let source = cx.input.get(&declaration.src.fwd_path()?).await?;
 	let derivation = declaration.derivation()?;
 	let entity = cx.id();
+	let (props, mut read) = declaration.read_props(&cx).await?;
 	let input = cx
 		.world()
 		.with(move |world: &mut World| derivation.read_resources(world, entity))
 		.await?
-		.xmap(|resources| {
-			DrawingScript::input(Value::Map(default()), fills, resources)
-		})?;
+		.xmap(|resources| DrawingScript::input(props, fills, resources))?;
 	let files =
 		DrawingScript::new(str::from_utf8(&source)?, declaration.call.clone())
 			.draw(input, cx.world().clone())
@@ -84,23 +109,148 @@ pub async fn ScriptDerivation(
 			.write(&cx.input, declaration.output(&path)?, text.into_bytes())
 			.await?;
 	}
+	read.insert(
+		0,
+		ProvenanceSource::file(declaration.src.fwd_path()?, &source),
+	);
 	EntityBody::default()
-		.with_typed(&Provenance::new([ProvenanceSource::file(
-			declaration.src.fwd_path()?,
-			&source,
-		)]))?
+		.with_typed(&Provenance::new(read))?
 		.with_typed(&outputs)
 }
 
 impl ScriptDerivation {
+	/// The props the drawing draws and the files they were read from: the
+	/// design `props` names completed against `document`'s fields, its
+	/// defaults where it names none, an empty object where neither is named.
+	async fn read_props(
+		&self,
+		cx: &ActionContext<BlobStore>,
+	) -> Result<(Value, Vec<ProvenanceSource>)> {
+		let Some(document) = &self.document else {
+			if let Some(props) = &self.props {
+				bevybail!(
+					"`<ScriptDerivation props=\"{props}\">` names its design \
+					 without the document whose fields complete it: add \
+					 `document`"
+				);
+			}
+			return (Value::Map(default()), Vec::new()).xok();
+		};
+		let linked = cx
+			.world()
+			.entity(cx.id())
+			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
+				linked.get(entity)
+			})
+			.await??;
+		let prefab = linked.prefab(&cx.world(), document).await?;
+		let schema = prefab.schema().cloned().ok_or_else(|| {
+			bevyhow!(
+				"`{document}` declares no field, so it shapes no props to draw"
+			)
+		})?;
+		let mut read = Self::read_documents(cx, &linked, &prefab).await?;
+		let props = match &self.props {
+			Some(path) => {
+				let bytes = cx.input.get(path).await?;
+				read.push(ProvenanceSource::file(path.clone(), &bytes));
+				let seed = MediaBytes::new(
+					path.media_type().unwrap_or(MediaType::Json),
+					bytes,
+				)
+				.deserialize::<SeedDocument>()?;
+				if seed.schema.resolve_documents(path)?
+					!= ValueSchema::document(prefab.path().clone())
+				{
+					bevybail!(
+						"the design `{path}` names a schema other than the \
+						 fields of `{}`, the document the derivation names",
+						prefab.path()
+					);
+				}
+				Some(seed.value)
+			}
+			None => None,
+		};
+		let package = prefab.package().clone();
+		let completed = cx
+			.world()
+			.with(move |world: &mut World| {
+				let schemas =
+					world.get_resource_or_init::<SchemaRegistry>().clone();
+				let types = world.resource::<AppTypeRegistry>().clone();
+				let types = types.read();
+				let resolver = SchemaResolver::new(&schemas, &types)
+					.with_package(&package);
+				async_ext::try_block_on(schema.complete_in(resolver, props))
+			})
+			.await?;
+		match completed {
+			Ok(completion) => (completion.value, read).xok(),
+			Err(errors) => bevybail!(
+				"the design `{}` is not one of `{document}`: {}",
+				self.props
+					.as_ref()
+					.map(|path| path.to_string())
+					.unwrap_or_else(|| "of defaults".into()),
+				errors
+					.iter()
+					.map(|error| error.to_string())
+					.collect::<Vec<_>>()
+					.join(", ")
+			),
+		}
+	}
+
+	/// `prefab`'s file and that of every document its fields name, at any
+	/// depth, as read: a shared part's edit changes the props as surely as
+	/// the document's own.
+	async fn read_documents(
+		cx: &ActionContext<BlobStore>,
+		linked: &LinkedPackage,
+		prefab: &Arc<InstancePrefab>,
+	) -> Result<Vec<ProvenanceSource>> {
+		let mut read = Vec::new();
+		let mut seen = HashSet::<FwdPath>::default();
+		let mut named = vec![prefab.clone()];
+		while let Some(prefab) = named.pop() {
+			if !seen.insert(prefab.path().clone()) {
+				continue;
+			}
+			read.push(ProvenanceSource::file(
+				prefab.path().clone(),
+				&cx.input.get(prefab.path()).await?,
+			));
+			for document in prefab
+				.schema()
+				.into_iter()
+				.flat_map(|schema| schema.schema.documents())
+			{
+				let path: DocPath = document.resolve(prefab.path())?.into();
+				named.push(linked.prefab(&cx.world(), &path).await?);
+			}
+		}
+		read.xok()
+	}
+
 	/// The [`Derivation`] this declaration declares.
 	pub fn derivation(&self) -> Result<Derivation> {
 		let src = self.src.fwd_path()?;
+		let inputs = self
+			.document
+			.iter()
+			.map(DocPath::fwd_path)
+			.chain(self.props.iter().cloned().map(Ok))
+			.collect::<Result<Vec<_>>>()?;
 		self.resources
 			.iter()
 			.fold(
-				Derivation::new(self.manifest()?)
-					.with_input(src)
+				inputs
+					.into_iter()
+					.fold(
+						Derivation::new(self.manifest()?).with_input(src),
+						Derivation::with_input,
+					)
 					.with_value(ProvenanceValue::new(
 						"call",
 						self.call.as_bytes(),
@@ -174,38 +324,33 @@ mod test {
 	/// The script as a declaration names it.
 	fn src() -> DocPath { SRC.into() }
 
+	/// A declaration drawing [`SRC`] with `call` into `folder`, handed the
+	/// theme's tones.
+	fn declaration(call: &str, folder: FwdPath) -> ScriptDerivation {
+		ScriptDerivation {
+			src: src(),
+			call: call.into(),
+			folder,
+			resources: vec!["ThemeTones".into()],
+			fills: default(),
+			document: None,
+			props: None,
+		}
+	}
+
 	/// A world with the theme's tones, declaring a derivation of `script` into
 	/// `out` handed them, in a temp store.
 	fn setup(script: &str) -> (World, Entity, BlobStore) {
-		setup_with(
-			Theme {
-				primary: Some(Color::srgb_u8(0x00, 0x6c, 0x4f)),
-				..default()
-			},
-			script,
-			"Swatch.files",
-		)
-	}
-
-	/// [`setup`] in `theme`, the derivation drawing with `call`.
-	fn setup_with(
-		theme: Theme,
-		script: &str,
-		call: &str,
-	) -> (World, Entity, BlobStore) {
 		let mut world =
 			(AsyncPlugin, material::MaterialStylePlugin).into_world();
-		world.global_mut().insert(theme);
+		world.global_mut().insert(Theme {
+			primary: Some(Color::srgb_u8(0x00, 0x6c, 0x4f)),
+			..default()
+		});
 		world.flush();
 		let store = BlobStore::temp();
 		let entity = world
-			.spawn(ScriptDerivation {
-				src: src(),
-				call: call.into(),
-				folder: fwd_path!("out"),
-				resources: vec!["ThemeTones".into()],
-				fills: default(),
-			})
+			.spawn(declaration("Swatch.files", fwd_path!("out")))
 			.flush();
 		let inserted = store.clone();
 		let script = script.to_string();
@@ -268,13 +413,10 @@ mod test {
 			.to_srgba()
 			.to_hex();
 		let scoped = world
-			.spawn((theme, children![ScriptDerivation {
-				src: src(),
-				call: "Swatch.files".into(),
-				folder: fwd_path!("scoped"),
-				resources: vec!["ThemeTones".into()],
-				fills: default(),
-			}]))
+			.spawn((theme, children![declaration(
+				"Swatch.files",
+				fwd_path!("scoped")
+			)]))
 			.flush();
 		let entity = world.entity(scoped).get::<Children>().unwrap()[0];
 		ensure(&mut world, entity, &store).await.unwrap();
@@ -306,13 +448,10 @@ mod test {
 		.unwrap();
 		let surface = world.spawn(UserTheme::new(Value::Map(keys))).id();
 		let page = world
-			.spawn((RenderSurface(surface), children![ScriptDerivation {
-				src: src(),
-				call: "Swatch.files".into(),
-				folder: fwd_path!("viewed"),
-				resources: vec!["ThemeTones".into()],
-				fills: default(),
-			}]))
+			.spawn((RenderSurface(surface), children![declaration(
+				"Swatch.files",
+				fwd_path!("viewed")
+			)]))
 			.flush();
 		world.run_schedule(PreUpdate);
 		world.get::<UserTheme>(surface).xpect_some();
@@ -325,39 +464,62 @@ mod test {
 		.xpect_eq("<rect fill=\"#006C4F\"/>");
 	}
 
-	/// The logo the site publishes, drawn by its own script in its own theme
-	/// (`site/main.bsx`), with the pair a page places inline drawn in
-	/// variable fills beside it, so a change to `logo.js` that moves a
-	/// published byte fails here.
+	/// The logo the site publishes, its published design drawn by its own
+	/// script in its own theme (`site/main.bsx`), with the pair a page places
+	/// inline drawn in variable fills beside it, so a change to `logo.js` or
+	/// the design that moves a published byte fails here.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn draws_the_site_logo_unchanged() {
 		let hex = |hex: &str| Some(Color::from(Srgba::hex(hex).unwrap()));
-		let (mut world, entity, store) = setup_with(
-			Theme {
-				color: Color::from(Srgba::hex("#006c4f").unwrap()),
-				primary: hex("#006c4f"),
-				secondary: hex("#f028a8"),
-				tertiary: hex("#ea8a0c"),
-				neutral_light: hex("#f7edcf"),
-				neutral_dark: hex("#1b1c1c"),
-				neutral_variant: hex("#6a7772"),
-				error: hex("#de3730"),
-				..default()
-			},
-			include_str!("../../../../../site/scripts/logo.js"),
-			"BeetLogo.files",
-		);
-		let page = world
-			.spawn(ScriptDerivation {
-				src: src(),
-				call: "BeetLogo.files".into(),
-				folder: fwd_path!("out/page"),
-				resources: vec!["ThemeTones".into()],
-				fills: DrawingFills::Variables,
-			})
-			.flush();
-		ensure(&mut world, entity, &store).await.unwrap();
-		ensure(&mut world, page, &store).await.unwrap();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		world.global_mut().insert(Theme {
+			color: Color::from(Srgba::hex("#006c4f").unwrap()),
+			primary: hex("#006c4f"),
+			secondary: hex("#f028a8"),
+			tertiary: hex("#ea8a0c"),
+			neutral_light: hex("#f7edcf"),
+			neutral_dark: hex("#1b1c1c"),
+			neutral_variant: hex("#6a7772"),
+			error: hex("#de3730"),
+			..default()
+		});
+		world.flush();
+		let (store, linked) = test_package::link_files(&mut world, &[
+			(
+				"design/Logo.bsx",
+				include_str!("../../../../../site/design/Logo.bsx"),
+			),
+			(
+				"design/LogoPart.bsx",
+				include_str!("../../../../../site/design/LogoPart.bsx"),
+			),
+			(
+				"design/logo/default.json",
+				include_str!("../../../../../site/design/logo/default.json"),
+			),
+			(
+				"scripts/logo.js",
+				include_str!("../../../../../site/scripts/logo.js"),
+			),
+		])
+		.await;
+		let logo = ScriptDerivation {
+			src: fwd_path!("scripts/logo.js").into(),
+			document: Some(fwd_path!("design/Logo.bsx").into()),
+			props: Some(fwd_path!("design/logo/default.json")),
+			..declaration("BeetLogo.files", fwd_path!("out"))
+		};
+		let page = ScriptDerivation {
+			folder: fwd_path!("out/page"),
+			fills: DrawingFills::Variables,
+			..logo.clone()
+		};
+		let root = world.spawn((linked, children![logo, page])).flush();
+		let children = world.entity(root).get::<Children>().unwrap().to_vec();
+		for entity in children {
+			ensure(&mut world, entity, &store).await.unwrap();
+		}
 		let mut drawn = Vec::new();
 		for name in [
 			"logo.svg",
@@ -375,6 +537,175 @@ mod test {
 			drawn.push(format!("{name}\n{}", str::from_utf8(&bytes).unwrap()));
 		}
 		drawn.join("\n").xpect_snapshot();
+	}
+
+	/// The fields the props tests draw, their edge a part of its own.
+	#[cfg(feature = "compile")]
+	const SWATCH: &str = r#"<StringField name="fill" default="black"/>
+<DocumentField name="edge" document="./Edge.bsx"/>"#;
+
+	/// The part the swatch's edge is.
+	#[cfg(feature = "compile")]
+	const EDGE: &str = r#"<StringField name="color" default="white"/>"#;
+
+	/// A declaration of `Swatch.bsx`'s design `props`, its script drawing the
+	/// fill, under a package of the two and `files`.
+	#[cfg(feature = "compile")]
+	async fn setup_props(
+		files: &[(&str, &str)],
+		props: Option<FwdPath>,
+	) -> (World, Entity, BlobStore) {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let files = [
+			("Swatch.bsx", SWATCH),
+			("Edge.bsx", EDGE),
+			(
+				"scripts/swatch.js",
+				"const Swatch = { files: (input) => ({ 'swatch.svg': `<rect fill=\"${input.props.fill}\"/>` }) };",
+			),
+		]
+		.iter()
+		.chain(files)
+		.copied()
+		.collect::<Vec<_>>();
+		let (store, linked) =
+			test_package::link_files(&mut world, &files).await;
+		let entity = world
+			.spawn((linked, ScriptDerivation {
+				resources: default(),
+				document: Some(fwd_path!("Swatch.bsx").into()),
+				props,
+				..declaration("Swatch.files", fwd_path!("out"))
+			}))
+			.flush();
+		(world, entity, store)
+	}
+
+	/// The swatch the derivation drew.
+	async fn drawn(store: &BlobStore) -> String {
+		store
+			.get(&fwd_path!("out/swatch.svg"))
+			.await
+			.unwrap()
+			.xmap(|bytes| String::from_utf8(bytes.to_vec()))
+			.unwrap()
+	}
+
+	/// The design `red.json` holds, of `Swatch.bsx`'s fields.
+	#[cfg(feature = "compile")]
+	fn design(schema: &str, fill: &str) -> String {
+		format!(
+			r#"{{"schema":{{"Ref":{{"Document":"{schema}"}}}},"value":{{"fill":{fill}}}}}"#
+		)
+	}
+
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn draws_a_documents_defaults() {
+		let (mut world, entity, store) = setup_props(&[], None).await;
+		ensure(&mut world, entity, &store).await.unwrap();
+		drawn(&store).await.xpect_eq("<rect fill=\"black\"/>");
+	}
+
+	/// The design file is read as it is published and its edit redraws it.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn draws_its_design_and_follows_an_edit() {
+		let red = design("Swatch.bsx", "\"red\"");
+		let (mut world, entity, store) = setup_props(
+			&[("swatch/red.json", &red)],
+			Some(fwd_path!("swatch/red.json")),
+		)
+		.await;
+		ensure(&mut world, entity, &store).await.unwrap();
+		drawn(&store).await.xpect_eq("<rect fill=\"red\"/>");
+		store
+			.insert(
+				&fwd_path!("swatch/red.json"),
+				design("Swatch.bsx", "\"blue\""),
+			)
+			.await
+			.unwrap();
+		ensure(&mut world, entity, &store).await.unwrap().xpect_eq(
+			Freshness::Changed(ProvenanceSource::file(
+				fwd_path!("swatch/red.json"),
+				red.as_bytes(),
+			)),
+		);
+		drawn(&store).await.xpect_eq("<rect fill=\"blue\"/>");
+	}
+
+	/// A part the fields name is read as a document's own fields are, so
+	/// its edit redraws.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn an_edit_of_a_part_redraws() {
+		let (mut world, entity, store) = setup_props(&[], None).await;
+		ensure(&mut world, entity, &store).await.unwrap();
+		store
+			.insert(
+				&fwd_path!("Edge.bsx"),
+				r#"<StringField name="color" default="gray"/>"#,
+			)
+			.await
+			.unwrap();
+		ensure(&mut world, entity, &store).await.unwrap().xpect_eq(
+			Freshness::Changed(ProvenanceSource::file(
+				fwd_path!("Edge.bsx"),
+				EDGE.as_bytes(),
+			)),
+		);
+	}
+
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn refuses_a_design_of_other_fields() {
+		let other = design("Other.bsx", "\"red\"");
+		let (mut world, entity, store) = setup_props(
+			&[("Other.bsx", SWATCH), ("swatch/red.json", &other)],
+			Some(fwd_path!("swatch/red.json")),
+		)
+		.await;
+		ensure(&mut world, entity, &store)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"names a schema other than the fields of `Swatch.bsx`",
+			);
+	}
+
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn refuses_a_design_its_fields_refuse() {
+		let wrong = design("Swatch.bsx", "3");
+		let (mut world, entity, store) = setup_props(
+			&[("swatch/red.json", &wrong)],
+			Some(fwd_path!("swatch/red.json")),
+		)
+		.await;
+		ensure(&mut world, entity, &store)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("is not one of `Swatch.bsx`");
+	}
+
+	#[beet_core::test]
+	async fn refuses_props_without_a_document() {
+		let (mut world, _, store) =
+			setup("const Swatch = { files: () => ({}) };");
+		let entity = world
+			.spawn(ScriptDerivation {
+				props: Some(fwd_path!("swatch/red.json")),
+				..declaration("Swatch.files", fwd_path!("out"))
+			})
+			.flush();
+		ensure(&mut world, entity, &store)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("without the document");
 	}
 
 	#[beet_core::test]

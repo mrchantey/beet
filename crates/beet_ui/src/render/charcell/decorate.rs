@@ -36,10 +36,11 @@ pub struct Hyperlink(pub SmolStr);
 #[derive(Debug, Clone, Component)]
 pub struct Marker(pub SmolStr);
 
-/// Marks a [`Marker`] [`apply_markers`] led with a record's failure kind, so
-/// the label goes once the record reads.
+/// Marks a [`Marker`] [`apply_markers`] led with a record's state, its
+/// failure's kind or `unsaved`, so the label goes once the record reads or
+/// is saved.
 #[derive(Debug, Clone, Component)]
-pub(crate) struct FailureMarker;
+pub(crate) struct RecordMarker;
 
 /// Width of the `<hr>` rule, matching the legacy visitor renderer.
 const HR_RULE: &str = "────────────────────";
@@ -72,9 +73,10 @@ pub(crate) fn apply_hyperlinks(mut commands: Commands, elements: ElementQuery) {
 /// track and a color's swatch.
 /// The `<blockquote>` callout draws its own thick left border via the box model,
 /// so no per-paragraph quote bar is added. An element bound to a record whose
-/// read failed leads with the failure's kind in brackets, ie `[invalid]`, after any
-/// marker of its own, the terminal's mark where the web has the failure's
-/// classes ([`RecordFailure::classes`]).
+/// read failed leads with the failure's kind in brackets, ie `[invalid]`, and
+/// one a draft holds unsaved with `[unsaved]`, after any marker of its own,
+/// the terminal's mark where the web has the record's classes
+/// ([`RecordFailure::classes`], [`UnsavedRecord::CLASS`]).
 pub(crate) fn apply_markers(
 	mut commands: Commands,
 	ruleset: RuleSetQuery,
@@ -85,7 +87,11 @@ pub(crate) fn apply_markers(
 	// a `<select>`'s own Value (its edited selection); element-borne, so the
 	// ElementQuery's text-node value query cannot see it.
 	values: Query<&Value, With<Element>>,
-	failures: Query<(Option<&RecordFailure>, Has<FailureMarker>)>,
+	records: Query<(
+		Option<&RecordFailure>,
+		Has<UnsavedRecord>,
+		Has<RecordMarker>,
+	)>,
 ) {
 	for view in elements.iter() {
 		let marker = match view.tag() {
@@ -104,32 +110,33 @@ pub(crate) fn apply_markers(
 			"input" => input_marker(&view),
 			_ => None,
 		};
-		let (failure, failure_marked) =
-			failures.get(view.entity).unwrap_or((None, false));
-		match (marker, failure) {
-			(marker, Some(failure)) => {
+		let (failure, unsaved, record_marked) =
+			records.get(view.entity).unwrap_or((None, false, false));
+		let state = match (failure, unsaved) {
+			(Some(failure), _) => Some(failure.kind.to_string()),
+			(None, true) => Some("unsaved".to_string()),
+			(None, false) => None,
+		};
+		match (marker, state) {
+			(marker, Some(state)) => {
 				commands.entity(view.entity).insert((
 					Marker(
-						format!(
-							"{}[{}] ",
-							marker.unwrap_or_default(),
-							failure.kind
-						)
-						.into(),
+						format!("{}[{state}] ", marker.unwrap_or_default())
+							.into(),
 					),
-					FailureMarker,
+					RecordMarker,
 				));
 			}
 			(Some(marker), None) => {
 				commands
 					.entity(view.entity)
 					.insert(Marker(marker))
-					.remove::<FailureMarker>();
+					.remove::<RecordMarker>();
 			}
-			(None, None) if failure_marked => {
+			(None, None) if record_marked => {
 				commands
 					.entity(view.entity)
-					.remove::<(Marker, FailureMarker)>();
+					.remove::<(Marker, RecordMarker)>();
 			}
 			(None, None) => {}
 		}
@@ -614,6 +621,13 @@ mod tests {
 		);
 		render(rsx! { <p {failure}>"plant"</p> })
 			.xpect_contains("[invalid] plant");
+	}
+
+	/// An element a draft holds unsaved leads with `[unsaved]`.
+	#[beet_core::test]
+	fn an_unsaved_record_leads_with_its_mark() {
+		render(rsx! { <p {UnsavedRecord}>"plant"</p> })
+			.xpect_contains("[unsaved] plant");
 	}
 
 	#[beet_core::test]

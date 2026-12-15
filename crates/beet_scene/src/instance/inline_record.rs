@@ -31,6 +31,11 @@ use beet_net::prelude::*;
 /// once and listed in [`RecordFailures`], and an edit made meanwhile stays on
 /// the entity, never sent. The next build of the scene reads it again, as
 /// does a [`ResetRecord`].
+///
+/// Beneath a [`Draft`] a write lands in the draft's session layer, an inline
+/// record's as its whole value so a field set back to its default hides what
+/// the user's space holds, and the record and each element it is shown by carry
+/// [`UnsavedRecord`] until the draft is saved or discarded.
 #[derive(Debug, Component)]
 pub struct LayeredRecord {
 	/// The layers it is kept in.
@@ -62,14 +67,21 @@ impl LayeredRecord {
 	}
 
 	/// What `record` stores over `default`: an inline record what was set
-	/// over it, a named one the whole record laid over its stored row.
+	/// over it, or in a draft its whole value, a named one the whole record
+	/// laid over its stored row.
 	fn written(&self, record: &Record, default: &Value) -> Option<Value> {
-		match record.id {
+		match &record.id {
 			Some(RecordId::Named { .. }) => {
 				Self::over(self.stored.clone(), record.value.clone()).xsome()
 			}
+			Some(id) if self.in_draft(id) => record.value.clone().xsome(),
 			_ => record.value.diff(default),
 		}
+	}
+
+	/// Whether a write of `id` lands in a session layer, a draft's.
+	fn in_draft(&self, id: &RecordId) -> bool {
+		matches!(self.records.layer(id), Ok(Layer::Session))
 	}
 
 	/// `value` laid over the row `stored`, keeping each key only the row has.
@@ -136,15 +148,55 @@ impl LayeredRecord {
 		});
 		world.entity_mut(entity).run_async_local(
 			async move |entity: AsyncEntity| -> Result {
-				let read = records.stored(&id).await;
+				let read = async {
+					Ok::<_, RecordFailure>((
+						records.stored(&id).await?,
+						records.is_drafted(&id).await?,
+					))
+				}
+				.await;
 				entity
 					.with_world(move |world, entity| match read {
-						Ok(stored) => Self::load(world, entity, &id, stored),
+						Ok((stored, drafted)) => {
+							Self::load(world, entity, &id, stored);
+							Self::mark_unsaved(world, entity, drafted);
+						}
 						Err(failure) => Self::fail(world, entity, failure),
 					})
 					.await
 			},
 		);
+	}
+
+	/// Read the record on `entity` again from its layers, inline or named.
+	/// What it shows is set aside first, so it shows what they hold, unless
+	/// its read failed: an edit made meanwhile was never sent, and is laid
+	/// over what is read.
+	pub(super) fn read_again(world: &mut World, entity: Entity) {
+		let Some(id) = world
+			.get::<Record>(entity)
+			.and_then(|record| record.id.clone())
+		else {
+			return;
+		};
+		if !world.entity(entity).contains::<RecordFailure>()
+			&& let Some(default) = world.get::<RecordDefault>(entity).cloned()
+			&& let Some(mut record) = world.get_mut::<Record>(entity)
+		{
+			// set aside, no edit: the read lays what is stored over it
+			record.bypass_change_detection().value = default.0;
+		}
+		match id {
+			RecordId::Inline { .. } => Self::place(world, entity),
+			RecordId::Named { .. } => {
+				world.entity_mut(entity).run_async_local(
+					async move |entity: AsyncEntity| -> Result {
+						super::named_record::NamedRecords::place(&entity, id)
+							.await
+					},
+				);
+			}
+		}
 	}
 
 	/// Lay `read` over the default, and over both what the user set since
@@ -175,43 +227,52 @@ impl LayeredRecord {
 		};
 		let set = record.value.diff(&default);
 		let mut value = default;
-		for over in read.iter().cloned().chain(set) {
+		for over in read.iter().cloned() {
 			value.merge(over);
+		}
+		// what is stored before the edits made meanwhile, which a draft holds
+		// whole
+		let unset = value.clone();
+		if let Some(set) = set {
+			value.merge(set);
 		}
 		record.value = value.clone();
 		if let Some(mut layered) = entity.get_mut::<Self>() {
 			layered.loaded = true;
 			// a named record stores itself whole, so reading one is no write
 			layered.stored = match id.is_inline() {
+				true if layered.in_draft(id) => unset.xsome(),
 				true => read,
 				false => Self::over(layered.stored.take(), value).xsome(),
 			};
 		}
 	}
 
+	/// Mark the record on `entity` unsaved, or no longer, and each element
+	/// it is shown by: a draft holds an edit of it its owner's layer does not.
+	pub(super) fn mark_unsaved(
+		world: &mut World,
+		entity: Entity,
+		unsaved: bool,
+	) {
+		for marked in Self::marked(world, entity) {
+			let mut marked = world.entity_mut(marked);
+			match unsaved {
+				true => marked.insert(UnsavedRecord),
+				false => marked.remove::<UnsavedRecord>(),
+			};
+		}
+	}
+
 	/// Mark the record on `entity` failed, its default kept and nothing sent:
-	/// `entity` and each element it holds carry the failure, and each such
-	/// element its classes.
+	/// `entity` and each element it holds carry the failure.
 	pub(super) fn fail(
 		world: &mut World,
 		entity: Entity,
 		failure: RecordFailure,
 	) {
 		for marked in Self::marked(world, entity) {
-			let mut marked = world.entity_mut(marked);
-			if marked.contains::<Element>() {
-				match marked.get_mut::<Classes>() {
-					Some(mut classes) => {
-						for class in failure.classes() {
-							classes.insert_class(class);
-						}
-					}
-					None => {
-						marked.insert(Classes::new(failure.classes()));
-					}
-				}
-			}
-			marked.insert(failure.clone());
+			world.entity_mut(marked).insert(failure.clone());
 		}
 		RecordFailures::raise(world, failure);
 	}
@@ -240,12 +301,12 @@ impl LayeredRecord {
 	/// remove it once it sets nothing.
 	pub(crate) fn store_changed(
 		mut changed: Populated<
-			(&Record, &RecordDefault, &mut Self),
+			(Entity, &Record, &RecordDefault, &mut Self),
 			Changed<Record>,
 		>,
 		mut commands: Commands,
 	) {
-		for (record, default, mut layered) in changed.iter_mut() {
+		for (entity, record, default, mut layered) in changed.iter_mut() {
 			let Some(id) = record.id.clone() else {
 				continue;
 			};
@@ -255,7 +316,11 @@ impl LayeredRecord {
 			}
 			layered.stored = set.clone();
 			let records = layered.records.clone();
+			let (entity, drafted) = (entity, layered.in_draft(&id));
 			commands.queue(move |world: &mut World| {
+				if drafted {
+					Self::mark_unsaved(world, entity, true);
+				}
 				RecordWrites::send(world, id, records, set)
 			});
 		}
@@ -487,15 +552,7 @@ impl RecordFailures {
 			.0
 			.retain(|listed| listed.id != *id);
 		for marked in LayeredRecord::marked(world, entity) {
-			let mut marked = world.entity_mut(marked);
-			let Some(failure) = marked.take::<RecordFailure>() else {
-				continue;
-			};
-			if let Some(mut classes) = marked.get_mut::<Classes>() {
-				for class in failure.classes() {
-					classes.remove(&class);
-				}
-			}
+			world.entity_mut(marked).remove::<RecordFailure>();
 		}
 	}
 }

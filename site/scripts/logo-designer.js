@@ -1,5 +1,6 @@
-// The logo designer on `docs/design/logo`: a control per `BeetLogo` parameter
-// and per theme key, a live preview, and favorites kept in the browser's
+// The logo designer on `docs/design/logo`: a control per knob of the design
+// `design/Logo.bsx` declares and per theme key, starting from the published
+// design the package serves, a live preview, and favorites kept in the browser's
 // `preferences` document as entities, each a `Name` and a `Logo`: a scene
 // body in localStorage laid out as the `LocalStorageStore` named
 // `preferences` lays out `scene.json` (the key `store:preferences:<path>`,
@@ -7,8 +8,8 @@
 //
 // Every element built here is a clone of one of the page's `data-prototype`
 // widgets, so the page decides every class and this script names none.
-(() => {
-	const { DEFAULTS: LOGO_DEFAULTS, PALETTES, PARTS, color, svg } = BeetLogo;
+(async () => {
+	const { PALETTES, PARTS, color, svg } = BeetLogo;
 	const NAME = "org.beet.vnd.bevyecs#name";
 	const LOGO = "org.beet.site#logo";
 	// favorites the standalone designer kept, adopted once
@@ -100,18 +101,86 @@
 		},
 	};
 
-	// the logo's defaults, worn in the page's scheme and the visitor's theme
-	const DEFAULTS = {
-		...LOGO_DEFAULTS,
+	/** the design `props` as this page's knobs, one flat object */
+	function flatten(props) {
+		const { framing, beets, stem, colors, style } = props;
+		const identical = beets.reach === "identical";
+		const flat = {
+			...framing,
+			gap: beets.gap,
+			chamfer: beets.chamfer,
+			identical,
+			reach: identical ? beets.chamfer : beets.reach.own.length,
+			round: beets.round,
+			...Object.fromEntries(Object.entries(stem).map(([key, value]) => [`stem${key[0].toUpperCase()}${key.slice(1)}`, value])),
+			backgroundOpacity: colors.background_opacity,
+			gradient: colors.gradient,
+			stroke: style.stroke,
+			stripes: style.stripes,
+			stripeFill: style.stripe_fill,
+			padding: style.padding,
+		};
+		flat.stemAt = flat.stemHeight;
+		delete flat.stemHeight;
+		for (const part of PARTS) {
+			flat[`${part}Palette`] = colors[part].palette;
+			flat[`${part}ToneLight`] = colors[part].tone_light;
+			flat[`${part}ToneDark`] = colors[part].tone_dark;
+		}
+		return flat;
+	}
 
+	/** this page's knobs `values` as a design, the shape `design/Logo.bsx` declares */
+	function design(values) {
+		return {
+			framing: { rotation: values.rotation, zoom: values.zoom },
+			beets: {
+				gap: values.gap,
+				chamfer: values.chamfer,
+				reach: values.identical ? "identical" : { own: { length: values.reach } },
+				round: values.round,
+			},
+			stem: {
+				height: values.stemAt,
+				depth: values.stemDepth,
+				angle: values.stemAngle,
+				spread: values.stemSpread,
+				inner: values.stemInner,
+				outer: values.stemOuter,
+				tip: values.stemTip,
+				flat: values.stemFlat,
+			},
+			colors: {
+				...Object.fromEntries(PARTS.map(part => [part, {
+					palette: values[`${part}Palette`],
+					tone_light: values[`${part}ToneLight`],
+					tone_dark: values[`${part}ToneDark`],
+				}])),
+				background_opacity: values.backgroundOpacity,
+				gradient: values.gradient,
+			},
+			style: {
+				stroke: values.stroke,
+				stripes: values.stripes,
+				stripe_fill: values.stripeFill,
+				padding: values.padding,
+			},
+		};
+	}
+
+	// the published design the package serves, worn in the page's scheme and
+	// the user's theme
+	const published = await fetch("/package/design/logo/default.json").then(res => res.json());
+	const DEFAULTS = {
+		...flatten(published.value),
 		mode: document.documentElement.classList.contains("dark-scheme") ? "dark" : "light",
 		...BeetTheme.keys(),
 	};
 	const params = { ...DEFAULTS, ...fromHash() };
 	// the tones the current keys seed, the server's until a key changes
 	let tones = BeetTheme.server().tones;
-	/** `props` as a drawing's input, in the current tones */
-	const drawing = props => ({ props, ThemeTones: tones });
+	/** the knobs `values` as a drawing's input, in their scheme and the current tones */
+	const drawing = values => ({ props: design(values), mode: values.mode, ThemeTones: tones });
 	// the favorite last loaded or saved, `null` for none
 	let current = null;
 	// renders in flight, so only the latest one draws

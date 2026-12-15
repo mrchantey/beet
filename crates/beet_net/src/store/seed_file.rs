@@ -28,6 +28,14 @@ use bevy::platform::sync::Mutex;
 /// </SeedFile>
 /// ```
 ///
+/// The value is the file's own bytes, read from the store as the package
+/// holds the file, a branch's source or a release's blob alike, and never the
+/// scene a compile makes of the same file: a json file is a document the
+/// compiler also parses, and that scene is for an instance of it, never this
+/// read. A file that does not decode, or that its schema refuses, marks the
+/// entity with its [`RecordFailure`] (`unreadable`, `invalid`), what was read
+/// before it kept and the file never rewritten.
+///
 /// A seed's value is its record's [`RecordDefault`], the record
 /// [`AuthoredRecord`], so what a user sets over it is stored in their layer
 /// and read back over it on the next build, and an author's changed seed
@@ -187,7 +195,9 @@ pub(crate) fn read_seed_files(
 
 /// The read itself: the object's bytes, the document they hold, and the pair
 /// it lands as. Bytes this entity itself last wrote are its own write
-/// surfacing through the store's watcher, and land nothing.
+/// surfacing through the store's watcher, and land nothing. A document that
+/// does not decode or that its schema refuses marks the entity with its
+/// [`RecordFailure`], what it last read kept.
 async fn read_seed_file(
 	entity: &AsyncEntity,
 	snapshot: SchemaRegistry,
@@ -198,12 +208,6 @@ async fn read_seed_file(
 	if last_written.matches(&bytes) {
 		return OK;
 	}
-	let mut document = SeedDocument::read(
-		SchemaResolver::default().with_schemas(&snapshot),
-		blob.path().as_str(),
-		&MediaBytes::new(super::document_media_type(blob.path()), bytes),
-	)
-	.await?;
 	// what it names resolves from its path in its package
 	let path = entity
 		.with_state::<PackageFilesQuery, _>({
@@ -216,6 +220,43 @@ async fn read_seed_file(
 			}
 		})
 		.await?;
+	let failure = |kind: RecordFailureKind, error: BevyError| {
+		RecordFailure::new(
+			RecordId::inline(path.clone().into(), vec![EntityKey::ROOT]),
+			Owner::Package,
+			kind,
+			error,
+		)
+	};
+	let read =
+		match MediaBytes::new(super::document_media_type(blob.path()), bytes)
+			.deserialize::<SeedDocument>()
+		{
+			Ok(mut document) => match document
+				.assert_valid(
+					SchemaResolver::default().with_schemas(&snapshot),
+					blob.path().as_str(),
+				)
+				.await
+			{
+				Ok(()) => Ok(document),
+				Err(error) => Err(failure(RecordFailureKind::Invalid, error)),
+			},
+			Err(error) => Err(failure(RecordFailureKind::Unreadable, error)),
+		};
+	let mut document = match read {
+		Ok(document) => {
+			entity.take::<RecordFailure>().await?;
+			document
+		}
+		Err(failure) => {
+			entity.insert(failure.clone()).await?;
+			// a warning: one file failing is its element's problem, never
+			// the runtime's
+			return Err(BevyError::from(failure)
+				.with_severity(bevy::ecs::error::Severity::Warning));
+		}
+	};
 	document.schema = document.schema.resolve_documents(&path)?;
 	// a schema document is a `ValueSchema` stored as data, so its own declared
 	// schema is the meta-schema by definition; that is the whole test for one.
@@ -569,6 +610,51 @@ mod test {
 			.unwrap();
 		app.update_async().await;
 		app.world().resource::<Loads>().0.xpect_eq(1);
+		app.world()
+			.get::<Record>(data)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(value!([]));
+	}
+
+	/// A file its schema refuses is marked, what was read before it kept
+	/// and the file never rewritten, and a valid edit clears the mark.
+	#[beet_core::test]
+	async fn a_refused_file_is_marked_and_kept() {
+		let (mut app, _, data) = todo_app().await;
+		let refused = SeedDocument::new(
+			rows_schema(),
+			value!([{ "label": 3, "done": false }]),
+		);
+		store_of(&mut app)
+			.insert_document(&fwd_path!("todos.json"), &refused)
+			.await
+			.unwrap();
+		app.update_async().await;
+		app.world()
+			.get::<RecordFailure>(data)
+			.unwrap()
+			.kind
+			.xpect_eq(RecordFailureKind::Invalid);
+		app.world()
+			.get::<Record>(data)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(value!([{ "label": "buy milk", "done": false }]));
+		stored(&mut app, fwd_path!("todos.json"))
+			.await
+			.xpect_eq(refused.value);
+		store_of(&mut app)
+			.insert_document(
+				&fwd_path!("todos.json"),
+				&SeedDocument::new(rows_schema(), value!([])),
+			)
+			.await
+			.unwrap();
+		app.update_async().await;
+		app.world().get::<RecordFailure>(data).xpect_none();
 		app.world()
 			.get::<Record>(data)
 			.unwrap()

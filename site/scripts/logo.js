@@ -2,7 +2,7 @@
 //
 // Three beets cut from one arrangement of nine lines, three in each direction
 // of a triangular grid: horizontal (`y`), rising (`n`, ie `/`) and falling
-// (`p`, ie `\`). Every beet edge lies on one of these lines, so neighbouring
+// (`p`, ie `\`). Every beet edge lies on one of these lines, so neighboring
 // beets share their geometry by construction, and at `gap = 0` they tessellate
 // perfectly into one large triangle. Its centroid centers the image on both axes.
 // Each beet is a triangle with one sharp corner and its other two cut to the
@@ -13,98 +13,77 @@
 // picks a palette and a tone per mode, read from the tones the site's
 // `<Theme>` derives, so the logo holds no color of its own.
 //
-// Lengths are in grid units, the distance between neighbouring horizontal lines.
+// Lengths are in grid units, the distance between neighboring horizontal lines.
 //
 // A drawing script (`DrawingScript` in beet_action) defining the one global
 // `BeetLogo`, whose `svg` and `files` each take
-// `input = { props, fills, ThemeTones }`:
-// the logo designer page loads it with `<script src>`, and the entry's
-// `<ScriptDerivation>` runs `files`, handed the `ThemeTones` resource, to write
-// the files it answers into `assets/logo`.
+// `input = { props, fills, mode, ThemeTones }`. `props` is a design whole,
+// shaped by the fields of `design/Logo.bsx`, which hold every default: the
+// script holds none. `mode` is the scheme `svg` draws, `light`, `dark` or
+// `auto` (its default), wearing the light tones and the dark ones where the
+// user prefers a dark scheme. The logo designer page loads it with
+// `<script src>`, `design/Logo.bsx` draws its props with it as a
+// `<ScriptPicture>`, and the entry's `<ScriptDerivation>` runs `files` over the
+// published design, handed the `ThemeTones` resource, to write the files it
+// answers into `assets/logo`.
 const BeetLogo = (() => {
-	/** Every knob the logo has. */
-	const DEFAULTS = {
-		// the channel between neighbouring beets, 0 tessellates perfectly
-		gap: 0.15,
-		// the depth of the left and right beets' cuts, the right beet reaching this
-		// far past the grid so its neighbours' lines cut its corners
-		chamfer: 0.26,
-		// ties `reach` to `chamfer`, so the three beets are identical
-		identical: true,
-		// how far the left and bottom beets reach left past the grid, which is
-		// also the depth of the bottom beet's cuts, one of them filled by the left
-		// beet's tip. The hand drawn original reaches further than it cuts.
-		reach: 0.39,
-		// corner rounding radius
-		round: 0.04,
-		// where the stem grows from, 0 to 1 down the right beet's outer edge
-		stemAt: 0.55,
-		// how far inside the beet's edge the stem's two sides converge
-		stemDepth: 0,
-		// stem rotation from square to the edge in degrees, positive turning upward
-		stemAngle: 30,
-		// angle between the stem's two sides, in degrees
-		stemSpread: 50,
-		// distance from the convergence point to the stem's base
-		stemInner: 0.04,
-		// distance from the convergence point to the stem's shoulders
-		stemOuter: 0.475,
-		// distance from the convergence point to the stem's tip
-		stemTip: 0.555,
-		// how much of the tip is cut flat, 0 pointed, 1 square across the
-		// shoulders
-		stemFlat: 0,
-		// turns the whole logo about its center, in degrees clockwise
-		rotation: 0,
-		// magnification relative to the fitted artwork
-		zoom: 0.85,
-		// outline width, 0 for solid fills
-		stroke: 0,
-		// horizontal stripes across the whole logo, 0 for none
-		stripes: 0,
-		// the filled fraction of each stripe
-		stripeFill: 0.6,
-		// `light` or `dark`, choosing which of each part's two tones it wears, or
-		// `auto`, wearing the light ones and the dark ones where the viewer
-		// prefers a dark scheme
-		mode: "light",
-		// each colored part's palette and its tone in each mode: the beets three
-		// tones of primary, light to dark from right to left to bottom, the stem
-		// secondary and the background the site's `Background` role
-		leftPalette: "primary",
-		leftToneLight: 43,
-		leftToneDark: 60,
-		rightPalette: "primary",
-		rightToneLight: 65,
-		rightToneDark: 90,
-		bottomPalette: "primary",
-		bottomToneLight: 24,
-		bottomToneDark: 45,
-		stemPalette: "secondary",
-		stemToneLight: 52,
-		stemToneDark: 65,
-		backgroundPalette: "neutral",
-		backgroundToneLight: 94,
-		backgroundToneDark: 8,
-		// background opacity, 0 for transparent
-		backgroundOpacity: 1,
-		// tones each beet shifts by from its top to its bottom, 0 for flat
-		gradient: 0,
-		// space around the logo
-		padding: 0.08,
-	};
-
 	/**
 	 * The palettes a part can take its color from. `neutral` is split per mode
 	 * as the site's is, the light scheme's cream and the dark scheme's ink.
 	 */
 	const PALETTES = ["primary", "secondary", "tertiary", "neutral", "neutral_variant", "error"];
 
-	/** The colored parts, each with a palette and a tone per mode in [`DEFAULTS`]. */
+	/** The colored parts, each a palette and a tone per mode in `props.colors`. */
 	const PARTS = ["left", "right", "bottom", "stem", "background"];
 
 	/**
-	 * The color `part` of `input.props` wears in `mode`, shifted `shift`
+	 * The design `props` as the drawing reads it, one flat set of knobs: the
+	 * reach is the chamfer where the design keeps the beets identical, and
+	 * each part's palette and tones are `<part>Palette`, `<part>ToneLight` and
+	 * `<part>ToneDark`.
+	 */
+	function knobs(props) {
+		const { framing, beets, stem, colors, style } = props;
+		const flat = {
+			rotation: framing.rotation,
+			zoom: framing.zoom,
+			gap: beets.gap,
+			chamfer: beets.chamfer,
+			reach: beets.reach === "identical" ? beets.chamfer : beets.reach.own.length,
+			round: beets.round,
+			stemAt: stem.height,
+			stemDepth: stem.depth,
+			stemAngle: stem.angle,
+			stemSpread: stem.spread,
+			stemInner: stem.inner,
+			stemOuter: stem.outer,
+			stemTip: stem.tip,
+			stemFlat: stem.flat,
+			backgroundOpacity: colors.background_opacity,
+			gradient: colors.gradient,
+			stroke: style.stroke,
+			stripes: style.stripes,
+			stripeFill: style.stripe_fill,
+			padding: style.padding,
+		};
+		for (const part of PARTS) {
+			flat[`${part}Palette`] = colors[part].palette;
+			flat[`${part}ToneLight`] = colors[part].tone_light;
+			flat[`${part}ToneDark`] = colors[part].tone_dark;
+		}
+		return flat;
+	}
+
+	/**
+	 * The color `part` of the design `input.props` wears in `mode`, shifted
+	 * `shift` tones, from `input.ThemeTones` (see [`paint`]).
+	 */
+	function color(input, part, mode, shift = 0) {
+		return paint(knobs(input.props), input, part, mode, shift);
+	}
+
+	/**
+	 * The color `part` of the knobs `p` wears in `mode`, shifted `shift`
 	 * tones, from `input.ThemeTones`, every tone of each palette
 	 * (`ThemeTones.primary[40]`) as a `<Theme>` derives them: its hex, or
 	 * where `input.fills` is `variables`, the tone's css variable with the hex
@@ -112,8 +91,7 @@ const BeetLogo = (() => {
 	 * NSID of beet's `ThemeTones`, the palette and the tone, every separator a
 	 * hyphen.
 	 */
-	function color(input, part, mode, shift = 0) {
-		const p = { ...DEFAULTS, ...input.props };
+	function paint(p, input, part, mode, shift = 0) {
 		const tones = input.ThemeTones;
 		const dark = mode === "dark";
 		const name = p[`${part}Palette`];
@@ -128,8 +106,7 @@ const BeetLogo = (() => {
 	 * axis holds along it. Moving a line moves every beet edge lying on it.
 	 */
 	function lines(params) {
-		const { chamfer } = params;
-		const reach = params.identical ? chamfer : params.reach;
+		const { chamfer, reach } = params;
 		return {
 			// horizontal
 			top: ["y", -1],
@@ -197,9 +174,8 @@ const BeetLogo = (() => {
 		n: [Math.sqrt(3) / 2, 1 / 2],
 	};
 
-	/** Polygons for every beet and the stem, turned `rotation` about the center. */
-	function geometry(params = {}) {
-		const p = { ...DEFAULTS, ...params };
+	/** Polygons for every beet and the stem of the knobs `p`, turned `rotation` about the center. */
+	function geometry(p) {
 		const named = lines(p);
 		const beets = BEETS.map(beet => ({
 			id: beet.id,
@@ -226,14 +202,20 @@ const BeetLogo = (() => {
 	}
 
 	/**
-	 * The logo `input.props` describe as an svg document, colored from
-	 * `input.ThemeTones` (see [`color`]). In `auto` mode every paint is its
-	 * light color, restyled to its dark one by an embedded
-	 * `prefers-color-scheme` rule, so one file follows the viewer, ie a favicon.
+	 * The logo the design `input.props` describes as an svg document, in the
+	 * scheme `input.mode`, `auto` where it names none (see [`draw`]).
 	 */
-	function svg(input, { tight = true, squareFit = false } = {}) {
-		const p = { ...DEFAULTS, ...input.props };
-		const drawn = { ...input, props: p };
+	function svg(input, options) {
+		return draw(knobs(input.props), input, input.mode ?? "auto", options);
+	}
+
+	/**
+	 * The logo the knobs `p` describe as an svg document in `mode`, colored
+	 * from `input.ThemeTones` (see [`paint`]). In `auto` mode every paint is its
+	 * light color, restyled to its dark one by an embedded
+	 * `prefers-color-scheme` rule, so one file follows the user, ie a favicon.
+	 */
+	function draw(p, input, mode, { tight = true, squareFit = false } = {}) {
 		const { beets, stem, center } = geometry(p);
 		// The loose preview leaves room for the zero-gap outline around the same pivot.
 		const framed = tight ? [...beets, stem] : [...beets, stem, ...geometry({ ...p, gap: 0 }).beets];
@@ -248,21 +230,21 @@ const BeetLogo = (() => {
 		// where the mode is auto. A variable is no presentation attribute's
 		// value, so variable fills are a `style`, which a dark rule outranks
 		// only as `!important`.
-		const auto = p.mode === "auto";
+		const auto = mode === "auto";
 		const variables = input.fills === "variables";
 		const darkRules = [];
-		const paint = (slot, property, part, shift = 0) => {
-			const light = color(drawn, part, auto ? "light" : p.mode, shift);
+		const slotted = (slot, property, part, shift = 0) => {
+			const light = paint(p, input, part, auto ? "light" : mode, shift);
 			const painted = variables ? `style="${property}:${light}"` : `${property}="${light}"`;
 			if (!auto) return painted;
 			const important = variables ? "!important" : "";
-			darkRules.push(`.beet-${slot}{${property}:${color(drawn, part, "dark", shift)}${important}}`);
+			darkRules.push(`.beet-${slot}{${property}:${paint(p, input, part, "dark", shift)}${important}}`);
 			return `${painted} class="beet-${slot}"`;
 		};
 		const fill = (slot, part) =>
 			p.stroke > 0
-				? `fill="none" ${paint(slot, "stroke", part)} stroke-width="${round(p.stroke)}" stroke-linejoin="round"`
-				: paint(slot, "fill", part);
+				? `fill="none" ${slotted(slot, "stroke", part)} stroke-width="${round(p.stroke)}" stroke-linejoin="round"`
+				: slotted(slot, "fill", part);
 		const clipped = p.stripes > 0 ? ` clip-path="url(#beet-stripes)"` : "";
 		// a beet with a gradient fills from its own, top to bottom
 		const gradients = p.gradient === 0
@@ -271,8 +253,8 @@ const BeetLogo = (() => {
 					.map(
 						beet => `
 		<linearGradient id="beet-${beet.id}-gradient" x1="0" y1="0" x2="0" y2="1">
-			<stop offset="0" ${paint(`${beet.id}-from`, "stop-color", beet.id)}/>
-			<stop offset="1" ${paint(`${beet.id}-to`, "stop-color", beet.id, p.gradient)}/>
+			<stop offset="0" ${slotted(`${beet.id}-from`, "stop-color", beet.id)}/>
+			<stop offset="1" ${slotted(`${beet.id}-to`, "stop-color", beet.id, p.gradient)}/>
 		</linearGradient>`,
 					)
 					.join("");
@@ -291,7 +273,7 @@ const BeetLogo = (() => {
 			.join(" ");
 		const background = p.backgroundOpacity > 0
 			? `
-	<rect id="background" ${square} ${paint("background", "fill", "background")} fill-opacity="${p.backgroundOpacity}"/>`
+	<rect id="background" ${square} ${slotted("background", "fill", "background")} fill-opacity="${p.backgroundOpacity}"/>`
 			: "";
 		const stemPath = `<path id="stem" d="${pathData(stem.points, p.round)}" ${fill("stem", "stem")}${clipped}/>`;
 		const style = darkRules.length
@@ -311,27 +293,28 @@ ${beetPaths}
 	}
 
 	/**
-	 * Transparent logo artwork and the unpadded tab sources of `input.props`,
-	 * by file name. The entry's `<ScriptDerivation>` supplies the `ThemeTones`
-	 * resource. With `variables` fills, only the light and dark artwork a page
-	 * places inline, the rest being shown where no page's variables reach.
+	 * Transparent logo artwork and the unpadded tab sources of the design
+	 * `input.props`, by file name, each in the scheme its name says, `logo.svg`
+	 * and `tab-light.svg` following the user's. The entry's
+	 * `<ScriptDerivation>` supplies the `ThemeTones` resource. With `variables`
+	 * fills, only the light and dark artwork a page places inline, the rest
+	 * being shown where no page's variables reach.
 	 */
 	function files(input) {
-		const published = { ...input.props, backgroundOpacity: 0 };
+		const published = { ...knobs(input.props), backgroundOpacity: 0 };
 		const tab = { ...published, zoom: 1, padding: 0 };
-		const draw = (props, options) => svg({ ...input, props }, options);
 		if (input.fills === "variables") {
 			return {
-				"logo-light.svg": draw({ ...published, mode: "light" }),
-				"logo-dark.svg": draw({ ...published, mode: "dark" }),
+				"logo-light.svg": draw(published, input, "light"),
+				"logo-dark.svg": draw(published, input, "dark"),
 			};
 		}
 		return {
-			"logo.svg": draw({ ...published, mode: "auto" }),
-			"logo-light.svg": draw({ ...published, mode: "light" }),
-			"logo-dark.svg": draw({ ...published, mode: "dark" }),
-			"tab-light.svg": draw({ ...tab, mode: "auto" }, { squareFit: true }),
-			"tab-dark.svg": draw({ ...tab, mode: "dark" }, { squareFit: true }),
+			"logo.svg": draw(published, input, "auto"),
+			"logo-light.svg": draw(published, input, "light"),
+			"logo-dark.svg": draw(published, input, "dark"),
+			"tab-light.svg": draw(tab, input, "auto", { squareFit: true }),
+			"tab-dark.svg": draw(tab, input, "dark", { squareFit: true }),
 		};
 	}
 
@@ -463,5 +446,5 @@ ${rects}
 	const round = value => Math.round(value * 1000) / 1000;
 	const fmt = point => `${round(point[0])},${round(point[1])}`;
 
-	return { DEFAULTS, PALETTES, PARTS, color, geometry, svg, files };
+	return { PALETTES, PARTS, color, svg, files };
 })();

@@ -25,6 +25,7 @@ pub mod color_scheme;
 pub mod forms;
 pub mod geometry;
 pub mod layout;
+pub mod record;
 pub mod sidebar;
 pub mod table;
 pub mod typography;
@@ -35,6 +36,7 @@ pub use color_scheme::*;
 pub use forms::*;
 pub use geometry::*;
 pub use layout::*;
+pub use record::*;
 pub use sidebar::*;
 pub use table::*;
 pub use typography::*;
@@ -167,6 +169,9 @@ pub fn all_rules() -> Vec<Rule> {
 		table_vertical_borders(),
 		table_th(),
 		table_td(),
+		// a record's marks, failed after unsaved so a record both reads failed
+		record_unsaved(),
+		record_failed(),
 		// sidebar (the generic disclosure rules live in `style::elements`)
 		sidebar_summary(),
 		sidebar_branch(),

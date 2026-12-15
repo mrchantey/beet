@@ -170,46 +170,67 @@
                   }
                 },
                 {
-                  "key": "identical",
-                  "required": false,
-                  "label": null,
-                  "description": "Ties reach to chamfer, so the three beets are identical",
-                  "on_missing": {
-                    "Default": true
-                  },
-                  "write": null,
-                  "schema": {
-                    "Bool": {}
-                  }
-                },
-                {
                   "key": "reach",
                   "required": false,
                   "label": null,
-                  "description": "How far the left and bottom beets reach left past the grid, also the depth of the bottom beet's cuts",
+                  "description": "How far the left and bottom beets reach left past the grid, also the depth of the bottom beet's cuts: the chamfer, so the three beets are identical, or a length of its own",
                   "on_missing": {
-                    "Default": 0.39
+                    "Default": "identical"
                   },
                   "write": null,
                   "schema": {
-                    "F64": {
-                      "constraints": [
+                    "Enum": {
+                      "name": null,
+                      "description": null,
+                      "variants": [
                         {
-                          "Min": {
-                            "value": 0.0,
-                            "behavior": "Error"
-                          }
+                          "name": "identical",
+                          "payload": null
                         },
                         {
-                          "Max": {
-                            "value": 0.8,
-                            "behavior": "Error"
-                          }
-                        },
-                        {
-                          "Step": {
-                            "value": 0.005,
-                            "behavior": "Error"
+                          "name": "own",
+                          "payload": {
+                            "Struct": {
+                              "name": null,
+                              "description": null,
+                              "allow_additional": false,
+                              "fields": [
+                                {
+                                  "key": "length",
+                                  "required": false,
+                                  "label": null,
+                                  "description": "The reach, which the hand drawn original makes longer than its cut",
+                                  "on_missing": {
+                                    "Default": 0.39
+                                  },
+                                  "write": null,
+                                  "schema": {
+                                    "F64": {
+                                      "constraints": [
+                                        {
+                                          "Min": {
+                                            "value": 0.0,
+                                            "behavior": "Error"
+                                          }
+                                        },
+                                        {
+                                          "Max": {
+                                            "value": 0.8,
+                                            "behavior": "Error"
+                                          }
+                                        },
+                                        {
+                                          "Step": {
+                                            "value": 0.005,
+                                            "behavior": "Error"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              ]
+                            }
                           }
                         }
                       ]
@@ -271,7 +292,7 @@
                   "key": "height",
                   "required": false,
                   "label": null,
-                  "description": "How tall the stem grows, 0 to 1",
+                  "description": "Where the stem grows from, 0 to 1 down the right beet's outer edge",
                   "on_missing": {
                     "Default": 0.55
                   },
@@ -547,34 +568,6 @@
               "allow_additional": false,
               "fields": [
                 {
-                  "key": "mode",
-                  "required": false,
-                  "label": null,
-                  "description": "Which of each part's two tones it wears, auto following the user's preferred scheme",
-                  "on_missing": "Zero",
-                  "write": null,
-                  "schema": {
-                    "Enum": {
-                      "name": null,
-                      "description": null,
-                      "variants": [
-                        {
-                          "name": "light",
-                          "payload": null
-                        },
-                        {
-                          "name": "dark",
-                          "payload": null
-                        },
-                        {
-                          "name": "auto",
-                          "payload": null
-                        }
-                      ]
-                    }
-                  }
-                },
-                {
                   "key": "left",
                   "required": false,
                   "label": null,
@@ -589,7 +582,7 @@
                   "write": null,
                   "schema": {
                     "Ref": {
-                      "Document": "logo/Part.bsx"
+                      "Document": "design/LogoPart.bsx"
                     }
                   }
                 },
@@ -608,7 +601,7 @@
                   "write": null,
                   "schema": {
                     "Ref": {
-                      "Document": "logo/Part.bsx"
+                      "Document": "design/LogoPart.bsx"
                     }
                   }
                 },
@@ -627,7 +620,7 @@
                   "write": null,
                   "schema": {
                     "Ref": {
-                      "Document": "logo/Part.bsx"
+                      "Document": "design/LogoPart.bsx"
                     }
                   }
                 },
@@ -646,7 +639,7 @@
                   "write": null,
                   "schema": {
                     "Ref": {
-                      "Document": "logo/Part.bsx"
+                      "Document": "design/LogoPart.bsx"
                     }
                   }
                 },
@@ -665,7 +658,7 @@
                   "write": null,
                   "schema": {
                     "Ref": {
-                      "Document": "logo/Part.bsx"
+                      "Document": "design/LogoPart.bsx"
                     }
                   }
                 },
@@ -736,115 +729,6 @@
                   }
                 }
               ]
-            }
-          }
-        },
-        {
-          "key": "theme",
-          "required": false,
-          "label": "Theme",
-          "description": "The theme's key colors, each seeding its palette, the page's theme where null",
-          "on_missing": "Zero",
-          "write": null,
-          "schema": {
-            "Optional": {
-              "Struct": {
-                "name": null,
-                "description": null,
-                "allow_additional": false,
-                "fields": [
-                  {
-                    "key": "primary",
-                    "required": false,
-                    "label": null,
-                    "description": null,
-                    "on_missing": "Zero",
-                    "write": null,
-                    "schema": {
-                      "Optional": {
-                        "Ref": {
-                          "Name": "org.beet.core#color"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "key": "secondary",
-                    "required": false,
-                    "label": null,
-                    "description": null,
-                    "on_missing": "Zero",
-                    "write": null,
-                    "schema": {
-                      "Optional": {
-                        "Ref": {
-                          "Name": "org.beet.core#color"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "key": "tertiary",
-                    "required": false,
-                    "label": null,
-                    "description": null,
-                    "on_missing": "Zero",
-                    "write": null,
-                    "schema": {
-                      "Optional": {
-                        "Ref": {
-                          "Name": "org.beet.core#color"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "key": "neutral",
-                    "required": false,
-                    "label": null,
-                    "description": null,
-                    "on_missing": "Zero",
-                    "write": null,
-                    "schema": {
-                      "Optional": {
-                        "Ref": {
-                          "Name": "org.beet.core#color"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "key": "neutral_variant",
-                    "required": false,
-                    "label": null,
-                    "description": null,
-                    "on_missing": "Zero",
-                    "write": null,
-                    "schema": {
-                      "Optional": {
-                        "Ref": {
-                          "Name": "org.beet.core#color"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "key": "error",
-                    "required": false,
-                    "label": null,
-                    "description": null,
-                    "on_missing": "Zero",
-                    "write": null,
-                    "schema": {
-                      "Optional": {
-                        "Ref": {
-                          "Name": "org.beet.core#color"
-                        }
-                      }
-                    }
-                  }
-                ]
-              }
             }
           }
         },

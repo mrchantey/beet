@@ -1,7 +1,8 @@
 //! The acceptance suite for records, over the `tests/records` fixture: one
 //! counter document placed twice on a page, each instance holding an inline
 //! record of its own, named by its place, and a user's todos, a seeded
-//! collection of named records, each kept on the user's device in the
+//! collection of named records, and a motto edited in a draft, each kept on
+//! the user's device in the
 //! `UserTableStore` the package designates, beside the patches a user lays
 //! over the entry's theme, by hand or through its inspector, the whole
 //! space reset or synced with the `SyncTableStore` that stands for the
@@ -33,6 +34,7 @@ const SEEDED: &[&str] = &[
 	"todos.bsx",
 	"theme.bsx",
 	"profile.bsx",
+	"draft.bsx",
 	"seeds/todos.json",
 	"templates/Shell.bsx",
 ];
@@ -207,6 +209,30 @@ async fn a_users_theme_patch_repaints_the_page(mut host: impl DeviceHost) {
 	host.close().await;
 }
 
+/// The draft page, the motto shown as stored beside it and beneath it.
+async fn draft(host: &mut impl SurfaceHost, saved: &str, drafted: &str) {
+	host.wait_for(&format!("saved motto {saved}")).await;
+	host.wait_for(&format!("drafted motto {drafted}")).await;
+}
+
+/// A draft's edit is seen beneath it alone, gone by its discard, and saved
+/// into the user's records by its save, read beside it across a reload.
+async fn a_draft_is_saved_or_discarded(mut host: impl SurfaceHost) {
+	host.goto("/draft").await;
+	draft(&mut host, "beets", "beets").await;
+	host.click_text("Draft carrots").await;
+	draft(&mut host, "beets", "carrots").await;
+	host.click_text("Discard draft").await;
+	draft(&mut host, "beets", "beets").await;
+	host.click_text("Draft carrots").await;
+	draft(&mut host, "beets", "carrots").await;
+	host.click_text("Save draft").await;
+	draft(&mut host, "carrots", "carrots").await;
+	host.reload().await;
+	draft(&mut host, "carrots", "carrots").await;
+	host.close().await;
+}
+
 /// The entry's seed color as the theme page's inspector shows it.
 const AUTHORED: &str = "#9c1f4a";
 
@@ -245,6 +271,7 @@ on_every_surface!(
 	a_reset_space_shows_the_seed_again,
 	todos_sync_between_devices,
 	the_inspector_recolors_the_page,
+	a_draft_is_saved_or_discarded,
 );
 
 /// A surface whose device store a case writes as another session on the
@@ -587,6 +614,24 @@ mod terminal_only {
 		host.wait_for_absence("[invalid]").await;
 		host.shows("done").await.xpect_false();
 		stored(&host).await.xnot().xpect_contains("3lf2a7kq3xc2a");
+		host.close().await;
+	}
+
+	/// A drafted motto is marked unsaved beneath the draft alone, until
+	/// its save.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn a_drafted_record_is_marked_unsaved() {
+		let mut host = terminal().await;
+		host.goto("/draft").await;
+		draft(&mut host, "beets", "beets").await;
+		host.shows("[unsaved]").await.xpect_false();
+		host.click_text("Draft carrots").await;
+		draft(&mut host, "beets", "carrots").await;
+		host.wait_for("[unsaved]").await;
+		host.count_text("[unsaved]").await.xpect_eq(1);
+		host.click_text("Save draft").await;
+		draft(&mut host, "carrots", "carrots").await;
+		host.wait_for_absence("[unsaved]").await;
 		host.close().await;
 	}
 

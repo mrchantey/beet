@@ -132,6 +132,20 @@ pub enum WorldOp {
 		#[serde(with = "entity_id")]
 		entity: Entity,
 	},
+	/// `await world.save_draft(entity)`, replying with no value: the draft
+	/// `entity` is beneath saved into its records' owners' layers.
+	SaveDraft {
+		/// The draft's entity or one beneath it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
+	/// `await world.discard_draft(entity)`, replying with no value: the
+	/// draft `entity` is beneath emptied with nothing written.
+	DiscardDraft {
+		/// The draft's entity or one beneath it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
 	/// `await world.reset_space(entity)`, replying with no value: everything
 	/// the user's space on this device holds for `entity`'s package discarded.
 	ResetSpace {
@@ -362,6 +376,18 @@ impl WorldOp {
 			Self::ResetRecord { entity } => world
 				.with(move |world| {
 					WorldWrite::reset_record(world, entity, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::SaveDraft { entity } => world
+				.with(move |world| {
+					WorldWrite::save_draft(world, entity, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::DiscardDraft { entity } => world
+				.with(move |world| {
+					WorldWrite::discard_draft(world, entity, &config)
 				})
 				.await
 				.map(|_| None),

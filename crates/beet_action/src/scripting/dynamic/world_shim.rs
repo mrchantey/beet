@@ -22,9 +22,9 @@
 /// [`AsyncEntity`]: `get`/`insert`/`remove`/`despawn` with the entity already
 /// supplied, plus the `get_field`/`set_field`/`with_field` record helpers and
 /// a record's verbs, `create_record`/`delete_record`, the recovery pair
-/// `reset_record`/`export_record` and the user's space's `reset_space`/`sync_space`.
-/// An event script is
-/// handed its own event target as `target`.
+/// `reset_record`/`export_record`, a draft's `save_draft`/`discard_draft`
+/// and the user's space's `reset_space`/`sync_space`. An event script is handed its
+/// own event target as `target`.
 ///
 /// `with_field(path, func)` is the read-apply-write pair composed in the shim,
 /// since a closure has no wire form and so could never be a host operation. It
@@ -67,6 +67,8 @@ mod test {
 			"delete_record",
 			"reset_record",
 			"export_record",
+			"save_draft",
+			"discard_draft",
 			"reset_space",
 			"sync_space",
 		] {
@@ -92,6 +94,8 @@ mod test {
 			"delete_record",
 			"reset_record",
 			"export_record",
+			"save_draft",
+			"discard_draft",
 			"reset_space",
 			"sync_space",
 		] {

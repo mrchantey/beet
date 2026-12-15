@@ -30,6 +30,8 @@ pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.insert(TextAlignProp)
 		.insert(DecorationLineProp)
+		.insert(DecorationStyleProp)
+		.insert(DecorationColor)
 		.insert(WhiteSpaceProp)
 		.insert(WordBreakProp)
 		.insert(OverflowWrapProp)

@@ -1301,6 +1301,69 @@ mod test {
 		.xpect_contains("names its own entry");
 	}
 
+	/// A seed file of a package booted from its release reads the file's
+	/// value through the release's records, never the scene the compiler
+	/// made of the same file, its schema the fields of the document it names.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_seed_file_reads_its_file_never_its_scene() {
+		let source = StoreUri::parse("memory://seed-file-source").unwrap();
+		let _source = test_package::published(&source, "swatch", &[
+			(
+				"main.bsx",
+				r#"<Package name="swatch" version="1.0.0"/><main><SeedFile path="design/red.json"/></main>"#,
+			),
+			(
+				"design/Swatch.bsx",
+				r#"<StringField name="fill" default="black"/>"#,
+			),
+			(
+				"design/red.json",
+				r#"{"schema":{"Ref":{"Document":"design/Swatch.bsx"}},"value":{"fill":"red"}}"#,
+			),
+		])
+		.await;
+		let uri = StoreUri::parse(
+			"at://did:web:localhost/swatch?pds=memory://seed-file-source/.beet/pds",
+		)
+		.unwrap();
+		let resolved = resolve_entry(Some(&uri), None, None).await.unwrap();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = load(&mut world, resolved).await.unwrap();
+		TemplatePending::settle_owned(&mut world).await;
+		// the compiler made a scene of the file
+		world
+			.with_state::<LinkedPackageQuery, _>(|linked| linked.get(root))
+			.unwrap()
+			.package()
+			.body()
+			.get::<Scenes>()
+			.unwrap()
+			.0
+			.contains_key(&fwd_path!("design/red.json"))
+			.xpect_true();
+		for _ in 0..10 {
+			world.update_local();
+			AsyncRunner::settle_async_tasks(&mut world).await;
+		}
+		let seed = world
+			.query_filtered::<Entity, With<SeedFile>>()
+			.single(&world)
+			.unwrap();
+		world
+			.get::<Record>(seed)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(value!({ "fill": "red" }));
+		world
+			.get::<DocumentSchema>(seed)
+			.unwrap()
+			.schema
+			.clone()
+			.xpect_eq(ValueSchema::document(fwd_path!("design/Swatch.bsx")));
+	}
+
 	/// A runtime booted from its published release publishes the repo it
 	/// read at `/package`, records and blobs by cid, so a page's tab boots
 	/// the same release by record, where a source launch publishes its

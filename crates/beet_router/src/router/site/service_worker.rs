@@ -102,12 +102,15 @@ impl ServiceWorker {
 					)
 				},
 			)?;
-		Response::ok_body(self.script(digest.as_str())?, MediaType::Javascript)
-			// the browser checks the script itself on every navigation
-			.with_header("cache-control", "no-cache")
-			// served under `/runtime`, scoped to every page
-			.with_header("service-worker-allowed", "/")
-			.xok()
+		Response::ok_body(
+			self.script(BootstrapConfig::get(), digest.as_str())?,
+			MediaType::Javascript,
+		)
+		// the browser checks the script itself on every navigation
+		.with_header("cache-control", "no-cache")
+		// served under `/runtime`, scoped to every page
+		.with_header("service-worker-allowed", "/")
+		.xok()
 	}
 
 	/// The keys this browser's writes of its own are marked under in
@@ -127,15 +130,15 @@ impl ServiceWorker {
 			.xok()
 	}
 
-	/// The worker's script: its build's glue imported and its launch, its
-	/// wasm and the marks of its edited state set, and
+	/// The worker's script: its build's glue imported and its launch, in
+	/// `server`'s stage, its wasm and the marks of its edited state set, and
 	/// [`IndexedDbProtocol::script`], before `service_worker.js`.
-	fn script(&self, digest: &str) -> Result<String> {
+	fn script(&self, server: &BootstrapConfig, digest: &str) -> Result<String> {
 		let package = self.package.as_ref().map(StoreUri::http).transpose()?;
 		let launch = BootstrapConfig {
 			package,
 			entry: self.entry.clone(),
-			..default()
+			..server.served_launch()
 		}
 		.to_script("")?;
 		let glue = format!("/{}?build={digest}", self.file(Platform::JS));
@@ -272,6 +275,29 @@ mod test {
 			.as_str()
 			.xpect_contains("immutable");
 		wasm.unwrap_str().await.xpect_eq("wasm bytes");
+	}
+
+	/// REGRESSION: the worker booted in the default stage whatever served it,
+	/// so a production page it rendered for a user who set a theme listed the
+	/// unlisted docs in its sidebar.
+	#[beet_core::test]
+	fn the_worker_boots_in_its_servers_stage() {
+		ServiceWorker {
+			runtime: RuntimeName::parse("beet-sw").unwrap(),
+			package: None,
+			entry: Some("main.bsx".into()),
+		}
+		.script(
+			&BootstrapConfig {
+				stage: StageName::PROD,
+				..default()
+			},
+			"digest",
+		)
+		.unwrap()
+		.xpect_contains(
+			"globalThis.beetBootstrap = \"--entry=main.bsx --stage=prod\"",
+		);
 	}
 
 	/// A package holding no build answers the script with a `404`.
