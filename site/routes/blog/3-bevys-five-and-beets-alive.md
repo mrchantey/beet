@@ -1,6 +1,6 @@
 +++
 title = "Bevy's Five and Beet's Alive!"
-description = "I've found data-driven paradigms like ECS require a fundamental shift in how we build apps, and it's a path that takes practice to learn."
+description = "Reflections on data-oriented paradigms like ECS as a paradigm shift in software architecture, and a path that takes practice to fully understand."
 tags = ["architecture", "ecs", "bevy"]
 created = "2025-09-06"
 authors = ["Pete Hayman"]
