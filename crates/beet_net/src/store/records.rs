@@ -54,7 +54,7 @@ use bevy::ecs::system::SystemParam;
 /// ([`with_permissions`](Self::with_permissions), `<Collection from="home">`
 /// or `from="public"`) lives in their home or their public repo
 /// ([`PublicTableStore`]) and nowhere else, laid over nothing. The package
-/// requesting it ([`with_requester`](Self::with_requester)) reads the home's
+/// requesting it ([`with_package_address`](Self::with_package_address)) reads the home's
 /// and writes either only as the [`AuthorizationRecord`] the home holds for
 /// it allows, read on every such read and write and covering every
 /// [`Permission`] its entry requests of the collection, so a release
@@ -79,9 +79,9 @@ pub struct Records {
 	home: Option<TableStore>,
 	/// The user's public repo, where a collection `from="public"` lives.
 	public: Option<TableStore>,
-	/// The package asking, by account and name, which the user's home's grants are
-	/// keyed by.
-	requester: Option<PackageAddress>,
+	/// The package asking, by account and name, which the user's
+	/// authorizations are keyed by.
+	package_address: Option<PackageAddress>,
 	/// The package the user's space follows, written with its first record.
 	upstream: Option<UpstreamRecord>,
 	/// The tables the user's space syncs with ([`SyncTableStore`]), or why there
@@ -172,21 +172,21 @@ struct Declared {
 	fields: Option<ValueSchema>,
 	/// Where a collection of the user's another defined lives, and the
 	/// permissions the package requests of it.
-	permitted: Option<Permitted>,
+	requested: Option<Requested>,
 }
 
 /// A collection of the user's the package reaches by permission: where it
 /// lives and the permissions its entry requests.
 #[derive(Debug, Clone)]
-struct Permitted {
+struct Requested {
 	from: CollectionSource,
 	permissions: Vec<Permission>,
 }
 
-impl Permitted {
+impl Requested {
 	/// Every action the entry requests, sorted, `read` among a public
 	/// collection's.
-	fn requested(&self) -> Vec<PermissionAction> {
+	fn actions(&self) -> Vec<PermissionAction> {
 		let mut actions = self
 			.permissions
 			.iter()
@@ -270,7 +270,7 @@ impl Records {
 			session: None,
 			home: None,
 			public: None,
-			requester: None,
+			package_address: None,
 			upstream: None,
 			sync: Err(Self::NO_SYNC.into()),
 			collections: default(),
@@ -318,8 +318,8 @@ impl Records {
 	/// These records requested by `package`, whose authorization the
 	/// user's home holds, its requirement and branch dropped since an
 	/// authorization follows a package across its releases.
-	pub fn with_requester(mut self, package: &PackageAddress) -> Self {
-		self.requester = Some(package.unpinned());
+	pub fn with_package_address(mut self, package: &PackageAddress) -> Self {
+		self.package_address = Some(package.unpinned());
 		self
 	}
 
@@ -336,7 +336,7 @@ impl Records {
 			owner,
 			seed: None,
 			fields: None,
-			permitted: None,
+			requested: None,
 		});
 		self
 	}
@@ -354,7 +354,7 @@ impl Records {
 			owner: Owner::User,
 			seed: None,
 			fields: None,
-			permitted: Some(Permitted { from, permissions }),
+			requested: Some(Requested { from, permissions }),
 		});
 		self
 	}
@@ -439,7 +439,7 @@ impl Records {
 	/// Whether `id` lives on its entity alone, nothing designating a store
 	/// for its owner's records and no session scoping it.
 	pub fn in_memory(&self, id: &RecordId) -> bool {
-		self.permitted(id).is_none()
+		self.requested(id).is_none()
 			&& self.owner(id).is_ok_and(|owner| {
 				matches!(self.store_of(owner), LayerStore::Memory)
 					&& !(owner == Owner::User && self.session.is_some())
@@ -453,8 +453,8 @@ impl Records {
 	/// Errors when nothing declares its collection, or it lives in my public
 	/// repo, which is no layer.
 	pub fn layer(&self, id: &RecordId) -> Result<Layer> {
-		if let Some((collection, permitted)) = self.permitted(id) {
-			return match permitted.from {
+		if let Some((collection, requested)) = self.requested(id) {
+			return match requested.from {
 				CollectionSource::Home => Layer::Home.xok(),
 				CollectionSource::Public => bevybail!(
 					"`{collection}` lives in the user's public repo, which is no layer"
@@ -477,8 +477,8 @@ impl Records {
 		&self,
 		id: &RecordId,
 	) -> Result<Option<Value>, RecordFailure> {
-		if let Some((_, permitted)) = self.permitted(id) {
-			return self.stored_permitted(id, permitted, false).await;
+		if let Some((_, requested)) = self.requested(id) {
+			return self.stored_requested(id, requested, false).await;
 		}
 		let mut value = self.stored_below(id).await?;
 		if let Some(session) = self.session_of(id)?
@@ -530,7 +530,7 @@ impl Records {
 		id: &RecordId,
 	) -> Result<Option<&TableStore>, RecordFailure> {
 		match self.resolved_owner(id)? {
-			Owner::User if self.permitted(id).is_some() => None,
+			Owner::User if self.requested(id).is_some() => None,
 			Owner::User => self.session.as_ref(),
 			Owner::Package => None,
 		}
@@ -591,9 +591,9 @@ impl Records {
 		&self,
 		id: &RecordId,
 	) -> Result<Option<Value>, RecordFailure> {
-		match self.permitted(id) {
-			Some((_, permitted)) => {
-				self.stored_permitted(id, permitted, true).await
+		match self.requested(id) {
+			Some((_, requested)) => {
+				self.stored_requested(id, requested, true).await
 			}
 			None => self.raw_row(self.store(id)?, id).await,
 		}
@@ -712,7 +712,7 @@ impl Records {
 	/// record's default is the release's, a named record's upstream its
 	/// seed, and the user's what the user's space or the session holds.
 	pub async fn state(&self, id: &RecordId) -> Result<RecordState> {
-		if self.permitted(id).is_some() {
+		if self.requested(id).is_some() {
 			return match self.stored(id).await? {
 				Some(_) => RecordState::Local,
 				None => RecordState::Absent,
@@ -790,7 +790,7 @@ impl Records {
 	/// Errors when only a layer below the one written holds `id`, and as
 	/// [`apply`](Self::apply) does.
 	pub async fn remove(&self, id: &RecordId) -> Result {
-		if self.permitted(id).is_some() {
+		if self.requested(id).is_some() {
 			return self.apply(vec![LayerWrite::Remove(id.clone())]).await;
 		}
 		let layer = self.layer(id)?;
@@ -857,9 +857,9 @@ impl Records {
 		collection: &Nsid,
 	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
 		let all = RecordId::named(collection.clone(), Rkey::SELF);
-		if let Some((_, permitted)) = self.permitted(&all) {
+		if let Some((_, requested)) = self.requested(&all) {
 			let store = self
-				.permitted_store(&all, permitted, PermissionAction::Read)
+				.requested_store(&all, requested, PermissionAction::Read)
 				.await?;
 			let rows = self.scan(store, collection).await?;
 			return self.completed(collection, rows).await;
@@ -1040,16 +1040,16 @@ impl Records {
 
 	/// The collection of the user's `id` is a record of and the permissions
 	/// the package requests of it, where another package or app defined it.
-	fn permitted(&self, id: &RecordId) -> Option<(&Nsid, &Permitted)> {
+	fn requested(&self, id: &RecordId) -> Option<(&Nsid, &Requested)> {
 		match id {
 			RecordId::Named { collection, .. } => self
 				.collections
 				.get_key_value(collection)
 				.and_then(|(collection, declared)| {
 					declared
-						.permitted
+						.requested
 						.as_ref()
-						.map(|permitted| (collection, permitted))
+						.map(|requested| (collection, requested))
 				}),
 			RecordId::Inline { .. } => None,
 		}
@@ -1058,14 +1058,14 @@ impl Records {
 	/// What the user's home or public repo holds for `id`, refused where the
 	/// package may not read it: the row as written where `raw`, else its
 	/// value.
-	async fn stored_permitted(
+	async fn stored_requested(
 		&self,
 		id: &RecordId,
-		permitted: &Permitted,
+		requested: &Requested,
 		raw: bool,
 	) -> Result<Option<Value>, RecordFailure> {
 		let store = self
-			.permitted_store(id, permitted, PermissionAction::Read)
+			.requested_store(id, requested, PermissionAction::Read)
 			.await?;
 		match raw {
 			true => self.raw_row(store, id).await,
@@ -1073,17 +1073,17 @@ impl Records {
 		}
 	}
 
-	/// The store the user's collection `permitted` lives in, once the
+	/// The store the user's collection `requested` lives in, once the
 	/// package may take `action` on its record `id`.
-	async fn permitted_store(
+	async fn requested_store(
 		&self,
 		id: &RecordId,
-		permitted: &Permitted,
+		requested: &Requested,
 		action: PermissionAction,
 	) -> Result<&TableStore, RecordFailure> {
 		let collection = Self::table_key(id).0;
 		match self
-			.permission_refusal(&collection, permitted, action)
+			.permission_refusal(&collection, requested, action)
 			.await
 		{
 			Ok(None) => {}
@@ -1102,7 +1102,7 @@ impl Records {
 				));
 			}
 		}
-		self.source_store(permitted.from)
+		self.source_store(requested.from)
 			.map_err(|err| self.failure(id, RecordFailureKind::Refused, err))
 	}
 
@@ -1131,27 +1131,27 @@ impl Records {
 	async fn permission_refusal(
 		&self,
 		collection: &Nsid,
-		permitted: &Permitted,
+		requested: &Requested,
 		action: PermissionAction,
 	) -> Result<Option<PermissionRefusal>> {
-		if permitted.from == CollectionSource::Public
+		if requested.from == CollectionSource::Public
 			&& action == PermissionAction::Read
 		{
 			return Ok(None);
 		}
 		let refusal = PermissionRefusal {
-			package: self.requester.clone(),
+			package: self.package_address.clone(),
 			collection: collection.clone(),
-			from: permitted.from,
+			from: requested.from,
 			action,
-			requested: permitted.requested(),
+			requested: requested.actions(),
 		};
 		if refusal.unrequested() {
 			return Ok(Some(refusal));
 		}
 		let authorized =
 			self.authorization().await?.is_some_and(|authorization| {
-				authorization.covers(&permitted.permissions)
+				authorization.covers(&requested.permissions)
 			});
 		Ok((!authorized).then_some(refusal))
 	}
@@ -1163,7 +1163,8 @@ impl Records {
 	/// Errors when the home does not answer, or the authorization does not
 	/// read.
 	pub async fn authorization(&self) -> Result<Option<AuthorizationRecord>> {
-		let (Some(home), Some(package)) = (&self.home, &self.requester) else {
+		let (Some(home), Some(package)) = (&self.home, &self.package_address)
+		else {
 			return Ok(None);
 		};
 		Authorizations::new(home.clone()).get(package).await
@@ -1381,7 +1382,7 @@ impl Records {
 			return OK;
 		};
 		if let Some(from) = self.write_source(first) {
-			return self.apply_permitted(from, writes).await;
+			return self.apply_requested(from, writes).await;
 		}
 		let layer = self.write_layer(first)?;
 		let mut table_writes = Vec::with_capacity(writes.len());
@@ -1523,7 +1524,7 @@ impl Records {
 				.iter()
 				.filter(|(_, declared)| {
 					declared.owner == Owner::User
-						&& declared.permitted.is_none()
+						&& declared.requested.is_none()
 				})
 				.map(|(collection, _)| collection.clone()),
 		)
@@ -1536,7 +1537,7 @@ impl Records {
 	fn write_source(&self, write: &LayerWrite) -> Option<CollectionSource> {
 		match write {
 			LayerWrite::Put(id, _) | LayerWrite::Remove(id) => {
-				self.permitted(id).map(|(_, permitted)| permitted.from)
+				self.requested(id).map(|(_, requested)| requested.from)
 			}
 			LayerWrite::Patch(_) | LayerWrite::Unpatch(_) => None,
 		}
@@ -1546,7 +1547,7 @@ impl Records {
 	/// the action it is, a create for a record not yet held, an update for
 	/// one held and a delete for a removal, refused whole by the first the
 	/// package may not make ([`PermissionRefusal`]).
-	async fn apply_permitted(
+	async fn apply_requested(
 		&self,
 		from: CollectionSource,
 		writes: Vec<LayerWrite>,
@@ -1554,18 +1555,18 @@ impl Records {
 		let store = self.source_store(from)?;
 		let mut table_writes = Vec::with_capacity(writes.len());
 		for write in writes {
-			let permitted = match &write {
+			let requested = match &write {
 				LayerWrite::Put(id, _) | LayerWrite::Remove(id) => self
-					.permitted(id)
-					.filter(|(_, permitted)| permitted.from == from)
-					.map(|(collection, permitted)| (id, collection, permitted)),
+					.requested(id)
+					.filter(|(_, requested)| requested.from == from)
+					.map(|(collection, requested)| (id, collection, requested)),
 				LayerWrite::Patch(_) | LayerWrite::Unpatch(_) => None,
 			};
-			let Some((id, collection, permitted)) = permitted else {
+			let Some((id, collection, requested)) = requested else {
 				bevybail!(
 					"one apply writes one place, and {write} is not written to \
 					 {} as the first write is",
-					from.place()
+					from.described()
 				);
 			};
 			let action = match &write {
@@ -1576,7 +1577,7 @@ impl Records {
 				},
 			};
 			if let Some(refusal) = self
-				.permission_refusal(collection, permitted, action)
+				.permission_refusal(collection, requested, action)
 				.await?
 			{
 				return Err(refusal.into());
@@ -1931,7 +1932,7 @@ impl RecordsQuery<'_, '_> {
 			session,
 			home,
 			public,
-			requester: upstream
+			package_address: upstream
 				.as_ref()
 				.map(|upstream| upstream.package.unpinned()),
 			upstream,
@@ -2912,7 +2913,7 @@ mod test {
 			Records::user(self.space.clone())
 				.with_home(self.home.clone())
 				.with_public(self.public.clone())
-				.with_requester(&shop())
+				.with_package_address(&shop())
 				.with_permissions(
 					Records::table_key(&bluesky_profile()).0,
 					CollectionSource::Public,
@@ -2939,9 +2940,9 @@ mod test {
 
 		/// Authorize what the shop requests of `id`, as an Allow does.
 		async fn authorize(&self, records: &Records, id: &RecordId) {
-			let (_, permitted) = records.permitted(id).unwrap();
+			let (_, requested) = records.requested(id).unwrap();
 			self.authorizations()
-				.authorize(&shop(), &permitted.permissions)
+				.authorize(&shop(), &requested.permissions)
 				.await
 				.unwrap();
 		}

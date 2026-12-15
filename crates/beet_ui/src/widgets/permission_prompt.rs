@@ -56,8 +56,8 @@ impl PermissionPrompt {
 				.as_deref()
 				.map(|description| description.to_string())
 				.unwrap_or_default();
-			match request.authorizable {
-				true => world.spawn((ChildOf(bound), Self { bound }, rsx! {
+			match request.answer {
+				PermissionAnswer::Prompt => world.spawn((ChildOf(bound), Self { bound }, rsx! {
 						<span {Classes::new([Self::CLASS])}>
 							" "<span>{request.summary()}</span>
 							" "<span>{description}</span>
@@ -65,7 +65,7 @@ impl PermissionPrompt {
 							" "<button type="button" {OnSpawn::observe(Self::not_now)}>"Not now"</button>
 						</span>
 				})),
-				false => world.spawn((ChildOf(bound), Self { bound }, rsx! {
+				PermissionAnswer::Refuse => world.spawn((ChildOf(bound), Self { bound }, rsx! {
 					<span {Classes::new([Self::CLASS])}>" "{request.refusal()}</span>
 				})),
 			};

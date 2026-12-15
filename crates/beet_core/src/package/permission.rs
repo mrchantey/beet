@@ -109,7 +109,7 @@ impl Permission {
 		if actions.is_empty() {
 			bevybail!(
 				"no permission is needed to read `{collection}` in {}",
-				source.place()
+				source.described()
 			);
 		}
 		let params = actions

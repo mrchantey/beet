@@ -204,7 +204,7 @@ impl PermissionRefusal {
 			|| "a package naming no address".into(),
 			ToString::to_string,
 		);
-		let place = self.from.place();
+		let place = self.from.described();
 		let requested = PermissionAction::list(&self.requested);
 		match self.unrequested() {
 			true => format!(

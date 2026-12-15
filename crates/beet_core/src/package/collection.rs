@@ -221,7 +221,7 @@ impl Collection {
 				return Err(format!(
 					"the permission `{permission}` is not for `{name}` in {}: \
 					 each names its collection where it lives, ie `{}`",
-					from.place(),
+					from.described(),
 					Permission::new(name, from, &PermissionAction::ALL)
 						.map(|permission| permission.to_string())
 						.unwrap_or_default()
@@ -382,7 +382,7 @@ pub enum CollectionSource {
 impl CollectionSource {
 	/// Where it is, as an error or a doc speaks of it: `the user's home`
 	/// or `the user's public repo`.
-	pub fn place(&self) -> &'static str {
+	pub fn described(&self) -> &'static str {
 		match self {
 			Self::Home => "the user's home",
 			Self::Public => "the user's public repo",
@@ -391,7 +391,7 @@ impl CollectionSource {
 
 	/// Where it is, as copy addressed to the user reads it: `your home` or
 	/// `your public repo`.
-	pub fn your_place(&self) -> &'static str {
+	pub fn described_second_person(&self) -> &'static str {
 		match self {
 			Self::Home => "your home",
 			Self::Public => "your public repo",

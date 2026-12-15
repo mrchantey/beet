@@ -5,7 +5,7 @@ use super::named_record::NamedRecords;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The permissions a package requests (design item 158), on an entity bound
+/// The permissions a package requests, on an entity bound
 /// to a record of the user's collection the package is not authorized for,
 /// beside its [`RecordFailure`], `unauthorized`, its element reading the
 /// default: shown in place by a permission prompt, Allow an
@@ -27,9 +27,21 @@ pub struct PermissionRequest {
 	pub permissions: Vec<Permission>,
 	/// What the collection's lexicon says it is.
 	pub description: Option<SmolStr>,
-	/// Whether a home is designated here to keep an authorization: a
-	/// one-shot render has none, so it shows the refusal and cannot prompt.
-	pub authorizable: bool,
+	/// How the runtime answers it, by whether it has a home to keep an
+	/// authorization in.
+	pub answer: PermissionAnswer,
+}
+
+/// How a runtime answers a [`PermissionRequest`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionAnswer {
+	/// Prompt the user, Allow writing the authorization to the home the
+	/// runtime designates.
+	Prompt,
+	/// Show the refusal: no home is designated here, ie a one-shot render,
+	/// so nothing could keep an authorization.
+	#[default]
+	Refuse,
 }
 
 impl PermissionRequest {
@@ -53,7 +65,7 @@ impl PermissionRequest {
 			self.package,
 			PermissionAction::list(&self.actions()),
 			self.collection,
-			self.from.your_place()
+			self.from.described_second_person()
 		)
 	}
 
@@ -63,7 +75,7 @@ impl PermissionRequest {
 		format!(
 			"{} in {} is not shared with {}",
 			self.collection,
-			self.from.your_place(),
+			self.from.described_second_person(),
 			self.package
 		)
 	}
@@ -294,7 +306,7 @@ mod test {
 		shown(&mut world)
 			.xpect_eq(vec![value!({ "displayName": "Ada" }), value!({})]);
 		let (bound, requested) = request(&mut world).unwrap();
-		requested.authorizable.xpect_true();
+		requested.answer.xpect_eq(PermissionAnswer::Prompt);
 		requested.actions().xpect_eq(vec![PermissionAction::Read]);
 		requested
 			.description
@@ -355,7 +367,7 @@ mod test {
 		.unwrap();
 		settle(&mut world).await;
 		let (_, requested) = request(&mut world).unwrap();
-		requested.authorizable.xpect_false();
+		requested.answer.xpect_eq(PermissionAnswer::Refuse);
 		requested.refusal().xpect_eq(
 			"org.beet.profile in your home is not shared with ".to_string()
 				+ requested.package.as_str(),

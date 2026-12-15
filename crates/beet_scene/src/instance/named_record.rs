@@ -90,7 +90,7 @@ impl PackageCollections {
 			.unwrap_or_default();
 		let package = linked.address()?;
 		let mut records = collections.0.iter().fold(
-			records.with_requester(&package),
+			records.with_package_address(&package),
 			|records, decl| match decl.from {
 				Some(from) => records.with_permissions(
 					decl.name.clone(),
@@ -135,7 +135,7 @@ impl PackageCollections {
 				Some(ValueSchema::Struct(schema)) => schema.description.clone(),
 				_ => None,
 			},
-			authorizable: false,
+			answer: PermissionAnswer::Refuse,
 		}
 		.xsome()
 	}
@@ -330,11 +330,15 @@ impl NamedRecords {
 						Self::keep_default(world, entity, default);
 					}
 					if let Some(mut request) = request {
-						request.authorizable = world
+						request.answer = match world
 							.with_state::<NearestTablesQuery<HomeTableStore>, _>(
 								|homes| homes.designated(entity),
 							)
-							.is_some_and(|home| home.is_ok());
+							.is_some_and(|home| home.is_ok())
+						{
+							true => PermissionAnswer::Prompt,
+							false => PermissionAnswer::Refuse,
+						};
 						if let Ok(mut entity_mut) = world.get_entity_mut(entity)
 						{
 							entity_mut.insert(request);
