@@ -315,10 +315,14 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 /// The pointer pair on `target`: a click, or Enter/Space on a focusable the
 /// browser does not activate.
 ///
-/// What the press queued (a focus moving, the blur that releases a held
+/// The records are synced first, so a press read in the frame of the typing
+/// before it acts on what that typing wrote, ie a create button reading the
+/// name typed beside it, as on the terminal, where each key is a frame of its
+/// own. What the press queued (a focus moving, the blur that releases a held
 /// write) is flushed before the release, as the terminal's queued pair is
 /// applied, so a release's handler on either surface reads the same world.
 fn activate(world: &mut World, root: Entity, target: Entity) {
+	RecordSync::settle(world);
 	world.entity_mut(target).trigger(PointerDown::new(root));
 	world.flush();
 	// the press may have taken the target with it
@@ -438,6 +442,51 @@ mod test {
 			.xpect_eq("peter");
 		input.selection_start().unwrap().xpect_eq(Some(5));
 	}
+
+	/// REGRESSION: a click drained in the frame of the typing before it read
+	/// the record before that typing's write-back, so the scene editor's
+	/// create button named its document from a partly typed path.
+	#[beet_core::test(browser)]
+	fn a_click_reads_the_typing_before_it() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<TextField field={FieldRef::new("name")}/>
+			<button>"go"</button>
+		});
+		set_document(&mut app, host, value!({ "name": "" }));
+		app.update();
+		paint(&mut app, host);
+		let button = element(app.world_mut(), "button");
+		app.init_resource::<Pressed>();
+		app.world_mut().entity_mut(button).observe(
+			move |_: On<PointerUp>,
+			      records: Query<&Record>,
+			      mut pressed: ResMut<Pressed>| {
+				pressed.0 = records
+					.get(host)
+					.unwrap()
+					.read_field::<Value>(&FieldPath::parse("name"))
+					.unwrap_or_default();
+			},
+		);
+		let input = element(app.world_mut(), "input");
+		let input = html_element(app.world(), input)
+			.dyn_into::<web_sys::HtmlInputElement>()
+			.unwrap();
+		input.set_value("notes.md");
+		fire(&input, &bubbling("input"));
+		html_element(app.world(), button).click();
+		app.update();
+		app.world()
+			.resource::<Pressed>()
+			.0
+			.clone()
+			.xpect_eq(Value::str("notes.md"));
+	}
+
+	/// The field a press read, in [`a_click_reads_the_typing_before_it`].
+	#[derive(Default, Resource)]
+	struct Pressed(Value);
 
 	/// A number field keeps its kind: a parseable edit lands as a number, an
 	/// unparseable one (mid-edit) leaves the world's number alone.
