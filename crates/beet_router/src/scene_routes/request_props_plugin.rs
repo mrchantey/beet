@@ -18,6 +18,11 @@ use beet_scene::prelude::*;
 ///   adapter's inputs, its document's schema read once its scene is held,
 ///   and whatever that document reads as it renders, off the record.
 ///
+/// - **Record params' declarations**: a [`RecordParams`] owns the params its
+///   record is written back into, folded into a page's [`RequestInputs`] at
+///   compile beside its request instances, and declared by a held one in a
+///   template as it lands.
+///
 /// Each lands as [`RouteParams`] on the entity it describes, a route or a
 /// step of one, so `--help`, a strict url space, a route form and an agent
 /// tool see them, declared again when the package is linked again.
@@ -28,10 +33,12 @@ impl Plugin for RequestPropsPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<RequestProps>()
 			.register_type::<RequestInstances>()
+			.register_type::<RecordParamsSites>()
 			.register_type::<RequestInputs>()
 			.add_observer(capture_request)
 			.add_observer(declare_adapter)
 			.add_observer(declare_instance)
+			.add_observer(declare_record_params)
 			.add_observer(declare_page)
 			.add_observer(declare_again);
 	}
@@ -75,6 +82,20 @@ fn declare_instance(
 	RequestPropsPlugin::queue_instance(ev.entity, build_root, commands);
 }
 
+/// Observer: a held `RecordParams` declares the params it owns, once every
+/// component beside it has landed.
+fn declare_record_params(
+	ev: On<Insert<RecordParams>>,
+	build_root: Option<Res<TemplateBuildRoot>>,
+	mut commands: Commands,
+) {
+	let entity = ev.entity;
+	let root = build_root.map(|root| **root).unwrap_or(entity);
+	commands.queue(move |world: &mut World| {
+		RequestPropsPlugin::declare_record_params(world, entity, root)
+	});
+}
+
 /// Observer: a page route declares what its document reads.
 fn declare_page(ev: On<Insert<ScenePage>>, mut commands: Commands) {
 	let route = ev.entity;
@@ -91,9 +112,18 @@ fn declare_again(
 	children: Query<&Children, Allow<Held>>,
 	pages: Query<(), With<ScenePage>>,
 	held: Query<(), (With<Instance>, With<Held>, Allow<Held>)>,
+	record_params_query: Query<
+		(),
+		(With<RecordParams>, With<Held>, Allow<Held>),
+	>,
 	mut commands: Commands,
 ) {
 	for entity in children.iter_descendants(ev.entity) {
+		if record_params_query.contains(entity) {
+			commands.queue(move |world: &mut World| {
+				RequestPropsPlugin::declare_record_params(world, entity, entity)
+			});
+		}
 		if pages.contains(entity) {
 			commands.queue(move |world: &mut World| {
 				RequestPropsPlugin::declare_page(world, entity)
@@ -257,6 +287,82 @@ impl RequestPropsPlugin {
 				);
 			}
 			Err(err) => Self::fail(world, root, bevyhow!("{label}: {err}")),
+		}
+	}
+
+	/// Declare on the held `RecordParams` at `entity` the params it owns: of its
+	/// collection's fields, declared by the package above the template, or
+	/// its inline record's authored shape, failing `root` for a record with
+	/// neither. A record of a collection another package defined declares
+	/// nothing, its params read leniently.
+	fn declare_record_params(world: &mut World, entity: Entity, root: Entity) {
+		let Some((true, unheld)) = Self::holding(world, entity) else {
+			return;
+		};
+		let Ok(entity_ref) = world.get_entity(entity) else {
+			return;
+		};
+		let Some(adapter) = entity_ref.get::<RecordParams>().cloned() else {
+			return;
+		};
+		let (schema, base) = match entity_ref.get::<Record>().cloned() {
+			Some(Record {
+				id: Some(RecordId::Named { collection, .. }),
+				..
+			}) => {
+				let fields =
+					world.with_state::<LinkedPackageQuery, _>(|packages| {
+						packages.get(unheld).ok().and_then(|linked| {
+							linked
+								.package()
+								.body()
+								.try_get::<Collections>()
+								.ok()
+								.flatten()?
+								.get(&collection)?
+								.fields
+								.clone()
+						})
+					});
+				let Some(fields) = fields else {
+					return;
+				};
+				let base = fields.default_value();
+				(fields, Some(base))
+			}
+			Some(record) if !record.value.is_null() => {
+				(ValueSchema::shaped_by(&record.value), Some(record.value))
+			}
+			_ => {
+				return Self::fail(
+					world,
+					root,
+					bevyhow!("{}", RecordParams::UNSHAPED),
+				);
+			}
+		};
+		let types = world.resource::<AppTypeRegistry>().clone();
+		let types = types.read();
+		let declared = adapter
+			.declared(
+				SchemaResolver::default().with_types(&types),
+				&schema,
+				base.as_ref(),
+			)
+			.and_then(|inputs| inputs.contract(Some(&types)))
+			.map(|contract| {
+				ParamsDeclaration::of_contract(RecordParams::NAME, contract)
+			});
+		drop(types);
+		match declared {
+			Ok(declaration) => {
+				if let Ok(mut entity) = world.get_entity_mut(entity) {
+					ParamsScope::Route.push(&mut entity, declaration);
+				}
+			}
+			Err(err) => {
+				Self::fail(world, root, bevyhow!("{{RecordParams}}: {err}"))
+			}
 		}
 	}
 
@@ -829,5 +935,74 @@ mod test {
 		refusal(&mut world, root, Request::get("page?count=2"))
 			.await
 			.xpect_contains("`--count`");
+	}
+
+	/// A counter bound to the url, its record's authored value its shape.
+	const COUNTER: &str = r#"<p {Record{value:{count:0, label:"beets"}}} {RecordParams{pin:["label"]}}>{$record:count} {$record:label}</p>"#;
+
+	/// A `RecordParams` owns its params, declared by a page off the record and by
+	/// a template as it lands, so a strict url space reads them and the
+	/// first paint shows them.
+	#[beet_core::test]
+	async fn declares_a_records_params() {
+		let main = router(&format!(
+			r#"<Route path="page" {{ScenePage{{document:"page.bsx"}}}}/><Route path="held" {{PrefabPage}}><template>{COUNTER}</template></Route>"#
+		));
+		let (mut world, root) =
+			strict(&[("page.bsx", COUNTER), ("main.bsx", &main)]).await;
+		for route in ["page", "held"] {
+			text(&mut world, root, Request::get(format!("{route}?count=4")))
+				.await
+				.xpect_contains("4 beets");
+			text(
+				&mut world,
+				root,
+				Request::from_cli_str(&format!("{route} --help")),
+			)
+			.await
+			.xpect_contains("<td>count</td>")
+			.xnot()
+			.xpect_contains("<td>label</td>");
+			refusal(&mut world, root, Request::get(format!("{route}?cuont=4")))
+				.await
+				.xpect_contains("did you mean `--count`?");
+		}
+	}
+
+	/// A param a `RecordParams` owns read by anything else refuses the compile,
+	/// since the `RecordParams` writes it back as its record is edited.
+	#[beet_core::test]
+	async fn refuses_an_owned_param_read_elsewhere() {
+		refused(&[
+			("Card.bsx", CARD),
+			(
+				"page.bsx",
+				r#"<main><p {Record{value:{title:"x"}}} {RecordParams}>{$record:title}</p><Instance document="./Card" props={{title:"Hi"}} {RequestProps}/></main>"#,
+			),
+			("main.bsx", "<Router/>"),
+		])
+		.await
+		.xpect_contains("`--title` is owned by a `RecordParams`");
+		refused(&[
+			(
+				"page.bsx",
+				r#"<main><p {Record{value:{title:"x"}}} {RecordParams}>{$record:title}</p><b {Record{value:{title:"y"}}} {RecordParams}>{$record:title}</b></main>"#,
+			),
+			("main.bsx", "<Router/>"),
+		])
+		.await
+		.xpect_contains("`--title` is owned by a `RecordParams`");
+	}
+
+	/// A `RecordParams` whose record has no shape, only its bindings' default
+	/// values, refuses the compile, since it would own no declared params.
+	#[beet_core::test]
+	async fn refuses_an_unshaped_record() {
+		refused(&[
+			("page.bsx", "<p {RecordParams}>{$record:count=0}</p>"),
+			("main.bsx", "<Router/>"),
+		])
+		.await
+		.xpect_contains("which has no shape");
 	}
 }

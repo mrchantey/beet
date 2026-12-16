@@ -135,6 +135,9 @@ impl Plugin for RouterPlugin {
 			// page and card draws in, installed first so the router's own rules
 			// (the card stack's, the page shell's) extend it and win a tie
 			app.install_types::<material::MaterialStylePlugin>();
+			// a record bound to the query of the page showing it
+			// (`{RecordParams}` on the record)
+			app.install_types::<RecordParamsPlugin>();
 			app
 				// every beet_net registration: the store types + the store-path
 				// resolution observers (`FolderPath` / `BlobPath` -> scoped

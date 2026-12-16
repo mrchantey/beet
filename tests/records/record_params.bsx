@@ -1,0 +1,9 @@
+<!-- a counter bound to the page's url: its count and name read from the
+     query as the page is built, each edit written back in place -->
+<main>
+	<h1>Record params</h1>
+	<section {Record{value:{count:0, name:"beets"}}} {RecordParams}>
+		<p>url count {$record:count} of {$record:name}</p>
+		<button bx:onclick="target.with_field('count', count => count + 1)">Count up</button>
+	</section>
+</main>

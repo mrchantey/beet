@@ -170,6 +170,14 @@ pub enum WorldOp {
 		#[serde(with = "entity_id")]
 		entity: Entity,
 	},
+	/// `await world.share_url(entity)`, replying with the share link of the
+	/// record `entity` is bound to under a `RecordParams`, its changes from the
+	/// defaults, rejected while too long to share.
+	ShareUrl {
+		/// The record's entity or one under it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
 }
 
 /// The host's answer to one [`WorldCall`].
@@ -411,6 +419,14 @@ impl WorldOp {
 			Self::ExportRecord { entity } => world
 				.with(move |world| {
 					WorldWrite::export_record(world, entity, &config)
+				})
+				.await?
+				.wait()
+				.await
+				.map(Some),
+			Self::ShareUrl { entity } => world
+				.with(move |world| {
+					WorldWrite::share_url(world, entity, &config)
 				})
 				.await?
 				.wait()

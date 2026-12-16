@@ -201,7 +201,7 @@ impl PackageCollections {
 	/// own or, for a collection another defined, its fetched lexicon's, given
 	/// to the records so they validate it: a record of a collection whose
 	/// fields cannot be resolved is `unresolved`.
-	async fn fields(
+	pub(super) async fn fields(
 		&mut self,
 		entity: &AsyncEntity,
 		id: &RecordId,
@@ -287,6 +287,15 @@ impl NamedRecords {
 		let mut resolved = PackageCollections::of(entity).await?;
 		resolved.decl(collection)?.check_key(key)?;
 		let fields = resolved.fields(entity, &id, collection).await;
+		if let Ok(fields) = &fields {
+			super::record_params::RecordParamsBinder::seed(
+				entity,
+				&resolved.records,
+				&id,
+				fields,
+			)
+			.await?;
+		}
 		// its first paint holds its fields' defaults while the store answers,
 		// shown to its bindings, where `land` lays its read over them silently
 		if let Ok(fields) = &fields {

@@ -172,6 +172,8 @@ pub fn all_rules() -> Vec<Rule> {
 		// a record's marks, failed after unsaved so a record both reads failed
 		record_unsaved(),
 		record_failed(),
+		record_params_stale(),
+		record_params_failed(),
 		// sidebar (the generic disclosure rules live in `style::elements`)
 		sidebar_summary(),
 		sidebar_branch(),

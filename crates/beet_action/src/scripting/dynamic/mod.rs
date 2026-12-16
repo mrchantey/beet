@@ -68,6 +68,10 @@
 //! ([`SaveDraft`](beet_core::prelude::SaveDraft)), and
 //! `target.discard_draft()` drops them with nothing written
 //! ([`DiscardDraft`](beet_core::prelude::DiscardDraft)).
+//! A params-bound record answers its share link to
+//! `await target.share_url()`, its changes from the defaults every recipient
+//! holds with the selection dropped, rejected while too long to share
+//! ([`ShareUrl`](beet_core::prelude::ShareUrl)).
 //! The user's space's pair takes any subject under the package:
 //! `await target.reset_space()` discards everything the user's space on this
 //! device holds for it ([`ResetSpace`](beet_core::prelude::ResetSpace)), and

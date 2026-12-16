@@ -1,8 +1,8 @@
 <!--
 The records acceptance fixture: one counter document placed twice on a page,
 each instance holding its own inline record, and a user's todos, a seeded
-collection of named records, their motto edited in a draft, all kept on the
-user's device in the
+collection of named records, their motto edited in a draft, a count carried
+in the page's url, all but the last kept on the user's device in the
 `UserTableStore` the package designates, a theme a user patches there,
 by hand or through the inspector the theme page carries, and a checkout
 reading the user's profiles by the permissions they authorize.
@@ -44,5 +44,6 @@ terminal, where no server runs, the same folder of the package store.
 		<Route path="theme" {ScenePage{document:"theme.bsx"}}/>
 		<Route path="profile" {ScenePage{document:"profile.bsx"}}/>
 		<Route path="draft" {ScenePage{document:"draft.bsx"}}/>
+		<Route path="record-params" {ScenePage{document:"record_params.bsx"}}/>
 	</Router>
 </CallOnReady>

@@ -201,6 +201,32 @@ impl WorldWrite {
 		Self::answered(world, subject, reply, event, receiver)
 	}
 
+	/// Ask for the share link of the record `subject` is bound to under a
+	/// `RecordParams`: a [`ShareUrl`] the runtime keeping its url answers through
+	/// the receiver returned.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] from reads, the subject is
+	/// gone, or nothing in the world keeps a url to answer.
+	pub fn share_url(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result<OnceValueRx<Result<Value>>> {
+		config.assert_readable(&ComponentIdent::record(world)?)?;
+		let (reply, receiver) = EventReply::new();
+		Self::entity_mut(world, subject)?.trigger(|entity| ShareUrl {
+			entity,
+			reply: reply.clone(),
+		});
+		match reply.is_claimed() {
+			true => receiver.xok(),
+			false => bevybail!(
+				"nothing keeps a url here to share {subject}'s record by"
+			),
+		}
+	}
+
 	/// Insert or replace `ident` on `entity`.
 	///
 	/// A runtime component takes the [`Value`] as it stands, so anything the

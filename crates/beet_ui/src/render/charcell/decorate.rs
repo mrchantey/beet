@@ -11,6 +11,8 @@ use crate::style::ListStyle;
 use crate::style::VisualStyle;
 use crate::style::properties::ListStyleProp;
 use beet_core::prelude::*;
+use beet_net::prelude::RecordParamsFault;
+use beet_net::prelude::RecordParamsStale;
 
 /// An OSC-8 hyperlink target attached to an `<a>` or `<img>` element.
 ///
@@ -37,8 +39,8 @@ pub struct Hyperlink(pub SmolStr);
 pub struct Marker(pub SmolStr);
 
 /// Marks a [`Marker`] [`apply_markers`] led with a record's state, its
-/// failure's kind or `unsaved`, so the label goes once the record reads or
-/// is saved.
+/// failure's kind, its url's fault, `unsaved` or its url's staleness, so the
+/// label goes once the record reads, is saved or its url says it.
 #[derive(Debug, Clone, Component)]
 pub(crate) struct RecordMarker;
 
@@ -73,10 +75,13 @@ pub(crate) fn apply_hyperlinks(mut commands: Commands, elements: ElementQuery) {
 /// track and a color's swatch.
 /// The `<blockquote>` callout draws its own thick left border via the box model,
 /// so no per-paragraph quote bar is added. An element bound to a record whose
-/// read failed leads with the failure's kind in brackets, ie `[invalid]`, and
-/// one a draft holds unsaved with `[unsaved]`, after any marker of its own,
-/// the terminal's mark where the web has the record's classes
-/// ([`RecordFailure::classes`], [`UnsavedRecord::CLASS`]).
+/// read failed leads with the failure's kind in brackets, ie `[invalid]`, one
+/// whose url does not read with its fault's, ie `[malformed]`, one a draft
+/// holds unsaved with `[unsaved]` and one its url no longer says with why, ie
+/// `[overflow]`, after any marker of its own, the terminal's mark where the
+/// web has the record's classes ([`RecordFailure::classes`],
+/// [`RecordParamsFault::classes`], [`UnsavedRecord::CLASS`],
+/// [`RecordParamsStale::classes`]).
 pub(crate) fn apply_markers(
 	mut commands: Commands,
 	ruleset: RuleSetQuery,
@@ -89,7 +94,9 @@ pub(crate) fn apply_markers(
 	values: Query<&Value, With<Element>>,
 	records: Query<(
 		Option<&RecordFailure>,
+		Option<&RecordParamsFault>,
 		Has<UnsavedRecord>,
+		Option<&RecordParamsStale>,
 		Has<RecordMarker>,
 	)>,
 ) {
@@ -110,13 +117,19 @@ pub(crate) fn apply_markers(
 			"input" => input_marker(&view),
 			_ => None,
 		};
-		let (failure, unsaved, record_marked) =
-			records.get(view.entity).unwrap_or((None, false, false));
-		let state = match (failure, unsaved) {
+		let (failure, fault, unsaved, stale, record_marked) = records
+			.get(view.entity)
+			.unwrap_or((None, None, false, None, false));
+		let state = match (failure, fault) {
 			(Some(failure), _) => Some(failure.kind.to_string()),
-			(None, true) => Some("unsaved".to_string()),
-			(None, false) => None,
-		};
+			(None, Some(fault)) => Some(fault.kind.as_str().to_string()),
+			(None, None) => None,
+		}
+		.into_iter()
+		.chain(unsaved.then(|| "unsaved".to_string()))
+		.chain(stale.map(|stale| stale.kind.as_str().to_string()))
+		.collect::<Vec<_>>();
+		let state = (!state.is_empty()).then(|| state.join(", "));
 		match (marker, state) {
 			(marker, Some(state)) => {
 				commands.entity(view.entity).insert((

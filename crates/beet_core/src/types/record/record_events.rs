@@ -1,6 +1,7 @@
 //! A record's lifecycle as events, [`CreateRecord`], [`DeleteRecord`],
 //! [`ResetRecord`] and [`ExportRecord`], a draft's, [`SaveDraft`] and
-//! [`DiscardDraft`], and the user's space's, [`ResetSpace`] and [`SyncSpace`]:
+//! [`DiscardDraft`], a params-bound record's, [`ShareUrl`], and the user's space's,
+//! [`ResetSpace`] and [`SyncSpace`]:
 //! triggered by whatever asks (a script's `target.create_record(..)`, a
 //! test, a widget) and answered by the runtime that keeps the package's
 //! records, which reads each changed record again.
@@ -69,6 +70,19 @@ pub struct SaveDraft {
 pub struct DiscardDraft {
 	/// The draft's entity, or one beneath it.
 	pub entity: Entity,
+}
+
+/// Answer the share link of the record `entity` is bound to under a url
+/// state, the nearest as [`DeleteRecord`] finds it: its changes from the
+/// defaults every recipient holds, the selection dropped, refused where it is
+/// longer than a `RecordParams` writes, so a link too long to share is never
+/// offered as current.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct ShareUrl {
+	/// The record's entity, or one under it.
+	pub entity: Entity,
+	/// Where the answer goes, the link as text.
+	pub reply: EventReply<Result<Value>>,
 }
 
 /// Discard everything the user's space on this device holds for the package

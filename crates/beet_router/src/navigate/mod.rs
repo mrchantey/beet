@@ -50,6 +50,11 @@ pub use dom_host::*;
 mod session_theme;
 #[cfg(feature = "std")]
 pub use session_theme::*;
+// std: a params-bound record and the url of the page showing it
+#[cfg(feature = "std")]
+mod record_params_sync;
+#[cfg(feature = "std")]
+pub use record_params_sync::*;
 // terminal-only: the live-TUI server entry (needs beet_ui StdioTerminal).
 #[cfg(feature = "tui")]
 mod tui_server;

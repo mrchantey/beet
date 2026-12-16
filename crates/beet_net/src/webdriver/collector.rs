@@ -45,17 +45,18 @@ impl<T> Collector<T> {
 		deadline: Duration,
 	) -> Vec<T> {
 		let start = Instant::now();
-		let mut quiet_since = Instant::now();
+		let mut quiet = Debounce::new(quiet_for);
+		quiet.touch(start);
 		let mut items = Vec::new();
 		loop {
 			time_ext::sleep(poll_ext::DEFAULT_INTERVAL).await;
+			let now = Instant::now();
 			let batch = self.drain();
 			if !batch.is_empty() {
-				quiet_since = Instant::now();
+				quiet.touch(now);
 				items.extend(batch);
 			}
-			if quiet_since.elapsed() >= quiet_for || start.elapsed() >= deadline
-			{
+			if quiet.is_settled(now) || now.duration_since(start) >= deadline {
 				return items;
 			}
 		}

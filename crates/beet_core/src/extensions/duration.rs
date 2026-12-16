@@ -1,4 +1,4 @@
-use crate::prelude::Duration;
+use crate::prelude::*;
 use extend::ext;
 
 /// Serde for a [`Duration`] as a unit-suffixed string, eg `"1.5s"` or `"800ms"` — the
@@ -61,7 +61,22 @@ pub mod duration_str {
 	}
 }
 
-/// Extension trait for [`Duration`] providing convenient constructors.
+/// Nanoseconds in a second.
+const NANOS_PER_SEC: u128 = 1_000_000_000;
+
+/// The units of a human duration string, smallest first, each in nanoseconds.
+const HUMAN_UNITS: [(&str, u128); 7] = [
+	("ns", 1),
+	("us", 1_000),
+	("ms", 1_000_000),
+	("s", NANOS_PER_SEC),
+	("m", 60 * NANOS_PER_SEC),
+	("h", 60 * 60 * NANOS_PER_SEC),
+	("d", 24 * 60 * 60 * NANOS_PER_SEC),
+];
+
+/// Extension trait for [`Duration`] providing convenient constructors and
+/// its human string form.
 #[ext]
 pub impl Duration {
 	/// Creates a duration from hours, minutes, and seconds.
@@ -81,6 +96,7 @@ pub impl Duration {
 	/// Parse a human duration like `"50ms"`, `"1.5s"`, `"2m"`, `"1h"` or `"7d"`. The
 	/// unit (`ns`, `us`/`µs`, `ms`, `s`, `m`, `h`, `d`) is required; returns `None` on a
 	/// missing or unknown unit, so a bare number is never silently assumed to be seconds.
+	/// A whole number is exact, a fraction rounds to the nearest nanosecond.
 	/// Shared by markup attribute coercion and the drive-command wire serde.
 	fn from_human_str(string: &str) -> Option<Duration> {
 		let string = string.trim();
@@ -88,18 +104,51 @@ pub impl Duration {
 			.find(|c: char| !c.is_ascii_digit() && c != '.')
 			.unwrap_or(string.len());
 		let (number, unit) = string.split_at(split);
-		let number: f64 = number.parse().ok()?;
-		let secs = match unit.trim() {
-			"ns" => number / 1_000_000_000.0,
-			"us" | "µs" => number / 1_000_000.0,
-			"ms" => number / 1_000.0,
-			"s" => number,
-			"m" => number * 60.0,
-			"h" => number * 60.0 * 60.0,
-			"d" => number * 24.0 * 60.0 * 60.0,
-			_ => return None,
+		let unit = match unit.trim() {
+			"µs" => "us",
+			unit => unit,
 		};
-		Some(Duration::from_secs_f64(secs))
+		let (_, unit_nanos) =
+			HUMAN_UNITS.iter().find(|(name, _)| *name == unit)?;
+		match number.parse::<u128>() {
+			Ok(count) => {
+				let nanos = count.checked_mul(*unit_nanos)?;
+				Duration::new(
+					u64::try_from(nanos / NANOS_PER_SEC).ok()?,
+					(nanos % NANOS_PER_SEC) as u32,
+				)
+				.xmap(Some)
+			}
+			Err(_) => Duration::try_from_secs_f64(
+				number.parse::<f64>().ok()? * *unit_nanos as f64
+					/ NANOS_PER_SEC as f64,
+			)
+			.ok(),
+		}
+	}
+
+	/// The shortest exact form [`from_human_str`](DurationExt::from_human_str)
+	/// reads back: a whole count of the largest unit dividing it.
+	///
+	/// ```
+	/// use beet_core::prelude::*;
+	///
+	/// assert_eq!(Duration::from_secs(30).to_human_str(), "30s");
+	/// assert_eq!(Duration::from_millis(1500).to_human_str(), "1500ms");
+	/// assert_eq!(Duration::ZERO.to_human_str(), "0s");
+	/// ```
+	fn to_human_str(&self) -> String {
+		let nanos = self.as_nanos();
+		if nanos == 0 {
+			return "0s".into();
+		}
+		// nanoseconds divide every duration, so the walk always ends
+		let (name, unit_nanos) = HUMAN_UNITS
+			.iter()
+			.rev()
+			.find(|(_, unit_nanos)| nanos % unit_nanos == 0)
+			.unwrap_or(&HUMAN_UNITS[0]);
+		format!("{}{name}", nanos / unit_nanos)
 	}
 
 	/// Parse an ISO 8601 duration of whole units as APIs write them, ie
@@ -141,8 +190,32 @@ pub impl Duration {
 }
 
 #[cfg(test)]
-mod iso8601 {
+mod strings {
 	use crate::prelude::*;
+
+	/// A whole count is exact at every size, and the human form reads back.
+	#[crate::test]
+	fn human_strings_round_trip() {
+		Duration::from_human_str("123456789123ns")
+			.xpect_eq(Some(Duration::from_nanos(123_456_789_123)));
+		Duration::from_human_str("1.5s")
+			.xpect_eq(Some(Duration::from_millis(1500)));
+		for duration in [
+			Duration::ZERO,
+			Duration::from_secs(30),
+			Duration::from_millis(1500),
+			Duration::from_secs(7200),
+			Duration::from_nanos(123_456_789_123),
+			Duration::MAX,
+		] {
+			Duration::from_human_str(&duration.to_human_str())
+				.xpect_eq(Some(duration));
+		}
+		Duration::from_millis(1500)
+			.to_human_str()
+			.xpect_eq("1500ms");
+		Duration::from_secs(7200).to_human_str().xpect_eq("2h");
+	}
 
 	#[crate::test]
 	fn parses_whole_unit_durations() {

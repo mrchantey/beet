@@ -61,12 +61,16 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		Slider,
 		SliderField,
 		ColorField,
+		RecordChanges,
 	)>();
 	// a form's controls follow their fields wherever a form renders, a
 	// server's or a service worker's page as much as a tab's or a
 	// terminal's, so the set registering the controls installs what fills
 	// them; what input does to a form is the renderers' (`FormPlugin`)
 	app.install_types::<FormSyncPlugin>();
+	// a params-bound record's changes follow its record wherever it renders, so a
+	// server's first paint shows the url's
+	app.install_types::<RecordChangesPlugin>();
 	// the scheme toggle shows the scheme set, and reaching for it boots a
 	// served page's runtime
 	app.register_type_data::<ColorSchemeToggle, ReflectNeedsRuntime>()

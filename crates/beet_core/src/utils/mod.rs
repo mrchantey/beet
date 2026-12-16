@@ -23,6 +23,7 @@ mod cli_args;
 /// Coalescing trigger for async write deduplication.
 mod coalescing_trigger;
 pub mod cross_log;
+mod debounce;
 /// Two sequences compared: the items they share in order, and a unified diff.
 pub mod diff_ext;
 pub mod digest_ext;
@@ -48,6 +49,7 @@ pub mod json_ext;
 pub mod jsonl_ext;
 /// Float math with no `std`, ported from `libm` as callers need it.
 pub mod math_ext;
+mod throttle;
 mod type_filter;
 // LazyPool is built on async_lock (std-only).
 #[cfg(feature = "rand")]
@@ -119,6 +121,7 @@ pub use bevy::tasks::BoxedFuture;
 pub use cli_args::*;
 pub use coalescing_trigger::*;
 pub use date::*;
+pub use debounce::*;
 #[cfg(feature = "rand")]
 pub use fast_random::*;
 pub use file_span::*;
@@ -132,6 +135,7 @@ pub use precision_date::*;
 pub use secure_random::*;
 #[cfg(all(feature = "std", feature = "testing"))]
 pub use test_scope::*;
+pub use throttle::*;
 pub use timestamp::*;
 pub use tree::*;
 pub use type_filter::*;

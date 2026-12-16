@@ -1,8 +1,9 @@
 //! The acceptance suite for records, over the `tests/records` fixture: one
 //! counter document placed twice on a page, each instance holding an inline
 //! record of its own, named by its place, and a user's todos, a seeded
-//! collection of named records, and a motto edited in a draft, each kept on
-//! the user's device in the
+//! collection of named records, a motto edited in a draft, and a count
+//! carried in the page's url, each but the last kept on the user's device in
+//! the
 //! `UserTableStore` the package designates, beside the patches a user lays
 //! over the entry's theme, by hand or through its inspector, the whole
 //! space reset or synced with the `SyncTableStore` that stands for the
@@ -35,6 +36,7 @@ const SEEDED: &[&str] = &[
 	"theme.bsx",
 	"profile.bsx",
 	"draft.bsx",
+	"record_params.bsx",
 	"seeds/todos.json",
 	"templates/Shell.bsx",
 ];
@@ -263,7 +265,57 @@ async fn the_inspector_recolors_the_page(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
+/// Wait until the surface's address contains `needle`, a params-bound record's write
+/// landing once its interval has passed.
+async fn wait_for_location(host: &mut impl SurfaceHost, needle: &str) {
+	for _ in 0..100 {
+		if host.location().await.contains(needle) {
+			return;
+		}
+		time_ext::sleep_millis(50).await;
+	}
+	panic!(
+		"the address `{}` never contained `{needle}`",
+		host.location().await
+	);
+}
+
+/// The `RecordParams` page at its query, the count edited once.
+async fn record_params_edited(host: &mut impl SurfaceHost) {
+	host.goto("/record-params?utm_source=x&count=2&name=r%C3%B6ben")
+		.await;
+	host.wait_for("url count 2 of röben").await;
+	// arriving rewrites nothing
+	host.location()
+		.await
+		.xpect_contains("/record-params?utm_source=x&count=2&name=r%C3%B6ben");
+	host.click_text("Count up").await;
+	host.wait_for("url count 3 of röben").await;
+	wait_for_location(
+		host,
+		"/record-params?utm_source=x&count=3&name=r%C3%B6ben",
+	)
+	.await;
+}
+
+/// A params-bound record's page reads its url in the first paint, encoded unicode
+/// included, arriving rewrites nothing, and an edit replaces its own param
+/// in place, every other param kept and no history entry added, so back
+/// leaves the page and a reload reads the edit.
+async fn the_url_carries_the_count(mut host: impl SurfaceHost) {
+	host.goto("/draft").await;
+	host.wait_for("saved motto").await;
+	record_params_edited(&mut host).await;
+	host.back().await;
+	host.wait_for("saved motto").await;
+	record_params_edited(&mut host).await;
+	host.reload().await;
+	host.wait_for("url count 3 of röben").await;
+	host.close().await;
+}
+
 on_every_surface!(
+	the_url_carries_the_count,
 	two_counters_hold_two_counts,
 	todos_are_created_ticked_and_listed,
 	an_emptied_collection_stays_empty,

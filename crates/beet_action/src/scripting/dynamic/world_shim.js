@@ -83,6 +83,7 @@
 			call({ op: "reset_record", entity: id(entity) }),
 		export_record: (entity) =>
 			call({ op: "export_record", entity: id(entity) }),
+		share_url: (entity) => call({ op: "share_url", entity: id(entity) }),
 		save_draft: (entity) =>
 			call({ op: "save_draft", entity: id(entity) }),
 		discard_draft: (entity) =>
@@ -113,6 +114,7 @@
 		delete_record: () => globalThis.world.delete_record(entity),
 		reset_record: () => globalThis.world.reset_record(entity),
 		export_record: () => globalThis.world.export_record(entity),
+		share_url: () => globalThis.world.share_url(entity),
 		save_draft: () => globalThis.world.save_draft(entity),
 		discard_draft: () => globalThis.world.discard_draft(entity),
 		reset_space: () => globalThis.world.reset_space(entity),

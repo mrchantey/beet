@@ -354,6 +354,10 @@ impl Navigator {
 		}
 	}
 
+	/// Replace the url the current page shows, its history entry with it,
+	/// loading nothing: what a [`RecordParams`]'s edit writes.
+	pub fn replace_url(&mut self, url: Url) { self.replace_current(url); }
+
 	/// Navigate to `url`, pushing it onto the history stack.
 	///
 	/// ## Errors

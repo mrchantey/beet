@@ -93,8 +93,40 @@ pub(crate) struct TabHistory(
 	beet_core::exports::SendWrapper<HtmlEventListener>,
 );
 
+impl DomHost {
+	/// Replace the tab's address with `url`, its history entry with it,
+	/// loading nothing: a [`RecordParams`]'s edit, where a navigation pushes.
+	///
+	/// ## Errors
+	/// Errors when the tab refuses the write, ie too many in too short a
+	/// time, and outside a tab.
+	pub fn replace_address(url: &Url) -> Result {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				TabHistory::replace(&url.path_and_query())
+			} else {
+				bevybail!("no tab to write `{url}` to")
+			}
+		}
+	}
+}
+
 #[cfg(target_arch = "wasm32")]
 impl TabHistory {
+	/// Replace the tab's current entry with `path` without loading it.
+	fn replace(path: &str) -> Result {
+		beet_core::exports::web_sys::window()
+			.ok_or_else(|| bevyhow!("no window"))?
+			.history()
+			.map_jserr()?
+			.replace_state_with_url(
+				&beet_core::exports::wasm_bindgen::JsValue::UNDEFINED,
+				"",
+				Some(path),
+			)
+			.map_jserr()
+	}
+
 	/// Push `path` onto the tab's history without loading it.
 	fn push(path: &str) -> Result {
 		beet_core::exports::web_sys::window()

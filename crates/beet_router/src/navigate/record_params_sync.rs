@@ -1,0 +1,532 @@
+//! [`RecordParamsPlugin`]: each [`RecordParams`]'s record and the url of the page
+//! showing it, kept together.
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use beet_scene::prelude::*;
+use beet_ui::prelude::*;
+
+/// Keeps each [`RecordParams`]'s record and the url of the page showing it
+/// together (design items 309 and 345), the record's half being
+/// `beet_scene`'s, which lays the url over it as it lands.
+///
+/// - **The request**: a `RecordParams` built for a request captures its params,
+///   the url the page was opened at, a navigation, a reload or a move through
+///   the tab's history alike, so the page reads its url as it is built and
+///   the server's first paint shows it.
+/// - **An edit** of the record, or its base moving as a draft is saved or
+///   discarded, replaces the params the adapter owns in the url its surface
+///   shows: no navigation, no route invoked and nothing saved, a tab's own
+///   address replaced in place ([`DomHost::replace_address`]) rather than pushed, and a
+///   burst of edits written once per [`WRITE_INTERVAL`](Self::WRITE_INTERVAL).
+///   Arriving writes nothing, so a url keeps its spelling until its user
+///   edits.
+/// - **A url too long**, past [`RecordParams::MAX_URL_LENGTH`] counted whole, or
+///   a history write the tab refuses, leaves the last url written and marks
+///   the record [`RecordParamsStale`] until the state fits again.
+/// - **A share link** ([`ShareUrl`]) encodes the record's changes from its
+///   fields' defaults with the selection dropped, refused while too long.
+#[derive(Default)]
+pub struct RecordParamsPlugin;
+
+impl Plugin for RecordParamsPlugin {
+	fn build(&self, app: &mut App) {
+		app.add_observer(capture_request)
+			.add_observer(share)
+			.add_systems(PostUpdate, (follow_records, write_urls).chain());
+	}
+}
+
+impl RecordParamsPlugin {
+	/// The least time between two url writes on one surface, so a burst of
+	/// edits writes the last of them and a browser never throttles its
+	/// history.
+	pub const WRITE_INTERVAL: Duration = Duration::from_millis(100);
+}
+
+/// What the url of a [`RecordParams`]'s page last said of its record: the value
+/// and the base it was encoded from, so arriving and reading again write
+/// nothing.
+#[derive(Debug, Clone, PartialEq, Component)]
+struct RecordParamsWritten {
+	value: Value,
+	base: Value,
+}
+
+/// The url a surface is to show next, written once its interval has passed,
+/// and the records whose edits it carries.
+#[derive(Debug, Clone, Component)]
+#[require(UrlWrites)]
+struct PendingUrl {
+	url: Url,
+	records: Vec<Entity>,
+}
+
+/// A surface's url writes, one per [`RecordParamsPlugin::WRITE_INTERVAL`].
+#[derive(Debug, Clone, Deref, DerefMut, Component)]
+struct UrlWrites(Throttle);
+
+impl Default for UrlWrites {
+	fn default() -> Self {
+		Self(Throttle::new(RecordParamsPlugin::WRITE_INTERVAL))
+	}
+}
+
+/// Observer: capture the params of the request the params-bound record's page is
+/// built for, in place, so its record reads them as it lands.
+fn capture_request(
+	ev: On<Insert<RecordParams>>,
+	stack: Option<Res<RequestContextStack>>,
+	// a page's clone lands still held, unheld once whole
+	mut record_params_query: Query<&mut RecordParams, Allow<Held>>,
+) {
+	let Ok(mut record_params) = record_params_query.get_mut(ev.entity) else {
+		return;
+	};
+	let params = stack
+		.as_ref()
+		.and_then(|stack| stack.try_current())
+		.map(|cx| cx.parts().params().clone());
+	record_params.set_request(params);
+}
+
+/// System: each params-bound record edited, or its base moved, since its url
+/// was last written writes its changes into the url its surface shows,
+/// pending until [`write_urls`] writes it.
+fn follow_records(
+	changed: Populated<
+		(
+			Entity,
+			&RecordParams,
+			&Record,
+			&RecordParamsBinding,
+			Option<&RecordParamsWritten>,
+		),
+		Or<(Changed<Record>, Changed<RecordParamsBinding>)>,
+	>,
+	surfaces: SurfaceQuery,
+	navigators: Query<(&Navigator, Option<&PendingUrl>)>,
+	registry: Res<AppTypeRegistry>,
+	mut commands: Commands,
+) {
+	let types = registry.read();
+	let resolver = SchemaResolver::default().with_types(&types);
+	// what each surface is to show, so two records edited at once compose
+	let mut pending = HashMap::<Entity, PendingUrl>::default();
+	for (entity, record_params, record, binding, written) in changed.iter() {
+		let now = RecordParamsWritten {
+			value: record.value.clone(),
+			base: binding.base.clone(),
+		};
+		let Some(written) = written else {
+			// arriving writes nothing
+			commands.entity(entity).insert(now);
+			continue;
+		};
+		if *written == now {
+			continue;
+		}
+		commands.entity(entity).insert(now);
+		let Some((surface, navigator, held)) =
+			surfaces.surface_of(entity).and_then(|surface| {
+				navigators
+					.get(surface)
+					.ok()
+					.map(|(navigator, held)| (surface, navigator, held))
+			})
+		else {
+			// a page rendered once has no url to write
+			continue;
+		};
+		let next = pending.entry(surface).or_insert_with(|| match held {
+			Some(held) => held.clone(),
+			None => PendingUrl {
+				url: navigator.current_url().clone(),
+				records: Vec::new(),
+			},
+		});
+		let url = record_params
+			.contract(resolver, &binding.schema, Some(&binding.base))
+			.and_then(|contract| {
+				record_params
+					.encode(
+						resolver,
+						&binding.schema,
+						&record.value,
+						&binding.base,
+					)
+					.map(|changes| {
+						record_params.url_with(&contract, &next.url, changes)
+					})
+			});
+		let url = match url {
+			Ok(url) => url,
+			Err(err) => {
+				commands.queue(move |world: &mut World| {
+					world.handle_command_error::<RecordParamsPlugin>(err)
+				});
+				continue;
+			}
+		};
+		match RecordParams::assert_fits(&full_url(&url)) {
+			Ok(()) => {
+				next.url = url;
+				next.records.push(entity);
+				commands.queue(move |world: &mut World| {
+					mark_stale(world, entity, None)
+				});
+			}
+			Err(err) => {
+				let stale = RecordParamsStale::new(
+					RecordParamsStaleKind::Overflow,
+					err.to_string(),
+				);
+				commands.queue(move |world: &mut World| {
+					mark_stale(world, entity, Some(stale))
+				});
+			}
+		}
+	}
+	for (surface, next) in pending {
+		commands.entity(surface).insert(next);
+	}
+}
+
+/// System: write each surface's pending url once its interval has passed:
+/// its navigator's current entry replaced, and a tab's address with it.
+fn write_urls(
+	mut pending: Populated<(
+		Entity,
+		&PendingUrl,
+		&mut Navigator,
+		&mut UrlWrites,
+		Has<DomHost>,
+	)>,
+	mut commands: Commands,
+) {
+	let now = Instant::now();
+	for (surface, next, mut navigator, mut writes, tab) in pending.iter_mut() {
+		if !writes.try_pass(now) {
+			continue;
+		}
+		commands.entity(surface).remove::<PendingUrl>();
+		let written = match tab {
+			true => DomHost::replace_address(&next.url),
+			false => Ok(()),
+		};
+		let stale = match written {
+			Ok(()) => {
+				navigator.replace_url(next.url.clone());
+				None
+			}
+			Err(err) => RecordParamsStale::new(
+				RecordParamsStaleKind::History,
+				err.to_string(),
+			)
+			.xsome(),
+		};
+		for record in next.records.clone() {
+			let stale = stale.clone();
+			commands.queue(move |world: &mut World| {
+				mark_stale(world, record, stale)
+			});
+		}
+	}
+}
+
+/// Observer: answer a [`ShareUrl`] with the share link of the `RecordParams`
+/// record it reaches.
+fn share(
+	ev: On<ShareUrl>,
+	record_params_query: AncestorQuery<(
+		Entity,
+		&RecordParams,
+		&Record,
+		&RecordParamsBinding,
+	)>,
+	surfaces: SurfaceQuery,
+	navigators: Query<&Navigator>,
+	registry: Res<AppTypeRegistry>,
+) {
+	let Some(reply) = ev.reply.claim() else {
+		return;
+	};
+	let answer = (|| {
+		let (entity, record_params, record, binding) =
+			record_params_query.get(ev.entity).map_err(|_| {
+				bevyhow!(
+					"{} is bound under no `RecordParams` to share",
+					ev.entity
+				)
+			})?;
+		let current = surfaces
+			.surface_of(entity)
+			.and_then(|surface| navigators.get(surface).ok())
+			.map(|navigator| navigator.current_url().clone())
+			.unwrap_or_else(|| Url::coerce("/"));
+		let types = registry.read();
+		let url = record_params.share(
+			SchemaResolver::default().with_types(&types),
+			&binding.schema,
+			&current,
+			&record.value,
+			&binding.defaults,
+		)?;
+		let full = full_url(&url);
+		RecordParams::assert_fits(&full)?;
+		Value::Str(full.into()).xok()
+	})();
+	reply.signal(answer);
+}
+
+/// `url` as its user's address bar spells it: in a tab with the page's
+/// origin and fragment, elsewhere as it stands.
+fn full_url(url: &Url) -> String {
+	cfg_if! {
+		if #[cfg(target_arch = "wasm32")] {
+			format!(
+				"{}{}{}",
+				document_ext::origin().unwrap_or_default(),
+				url.path_and_query(),
+				document_ext::location_hash()
+			)
+		} else {
+			url.to_string()
+		}
+	}
+}
+
+/// Mark the params-bound record on `entity` and each element it holds
+/// `stale`, or no longer.
+fn mark_stale(
+	world: &mut World,
+	entity: Entity,
+	stale: Option<RecordParamsStale>,
+) {
+	for marked in LayeredRecord::marked(world, entity) {
+		let mut marked = world.entity_mut(marked);
+		match &stale {
+			Some(stale) => {
+				marked.insert(stale.clone());
+			}
+			None => {
+				marked.remove::<RecordParamsStale>();
+			}
+		}
+	}
+	if let Some(stale) = stale {
+		world.handle_command_error::<RecordParamsPlugin>(
+			bevyhow!("{}", stale.message)
+				.with_severity(bevy::ecs::error::Severity::Warning),
+		);
+	}
+}
+
+#[cfg(all(test, feature = "compile"))]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+	use beet_ui::prelude::*;
+	use bevy::math::UVec2;
+
+	/// A counter whose count is its url's.
+	const COUNTER: &str = r#"<p {Record{value:{count:0}}} {RecordParams}>{$record:count} counted</p>"#;
+
+	/// The counter page served on a navigator opened at `home`, its page
+	/// host and navigator one surface.
+	async fn counter_at(home: &str) -> (App, Entity) {
+		let mut app = App::new();
+		app.add_plugins((
+			MinimalPlugins,
+			RouterPlugin,
+			RealtimeParsePlugin,
+			PageHostPlugin,
+			NavigatorPlugin,
+		));
+		test_package::load_files(app.world_mut(), &[
+			("counter.bsx", COUNTER),
+			(
+				"main.bsx",
+				r#"<Router><Route path="counter" {ScenePage{document:"counter.bsx"}}/></Router>"#,
+			),
+		])
+		.await;
+		let router = app
+			.world_mut()
+			.query_filtered::<Entity, With<Router>>()
+			.single(app.world())
+			.unwrap();
+		let host = app
+			.world_mut()
+			.spawn((
+				PageHost::bundle(UVec2::new(40, 8)),
+				Navigator::in_world(router, home),
+			))
+			.id();
+		drive_while(&mut app, |app| bound(app).is_none()).await;
+		(app, host)
+	}
+
+	/// Drive `app` a frame at a time, yielding to the host between each,
+	/// while `keep_going` answers true.
+	async fn drive_while(
+		app: &mut App,
+		mut keep_going: impl FnMut(&mut App) -> bool,
+	) {
+		for _ in 0..200 {
+			app.update();
+			if !keep_going(app) {
+				return;
+			}
+			time_ext::sleep_millis(0).await;
+		}
+		panic!("never settled");
+	}
+
+	/// Drive `app` past the write interval, so a pending url is written.
+	async fn drive_past_interval(app: &mut App) {
+		time_ext::sleep(RecordParamsPlugin::WRITE_INTERVAL).await;
+		for _ in 0..4 {
+			app.update();
+			time_ext::sleep_millis(0).await;
+		}
+	}
+
+	/// The params-bound record, once bound.
+	fn bound(app: &mut App) -> Option<Entity> {
+		app.world_mut()
+			.query_filtered::<Entity, (With<RecordParams>, With<RecordParamsBinding>)>(
+			)
+			.iter(app.world())
+			.next()
+	}
+
+	fn record(app: &mut App) -> Value {
+		let entity = bound(app).unwrap();
+		app.world().get::<Record>(entity).unwrap().value.clone()
+	}
+
+	fn set_count(app: &mut App, count: i64) {
+		let entity = bound(app).unwrap();
+		app.world_mut().get_mut::<Record>(entity).unwrap().value =
+			value!({ "count": count });
+	}
+
+	fn url(app: &App, host: Entity) -> String {
+		app.world()
+			.get::<Navigator>(host)
+			.unwrap()
+			.current_url()
+			.to_string()
+	}
+
+	fn stale(app: &mut App) -> Option<RecordParamsStaleKind> {
+		let entity = bound(app).unwrap();
+		app.world()
+			.get::<RecordParamsStale>(entity)
+			.map(|stale| stale.kind)
+	}
+
+	/// The page reads its url as it is built, arriving writes nothing, and
+	/// an edit replaces the params the adapter owns, in place.
+	#[beet_core::test]
+	async fn an_edit_replaces_its_own_params() {
+		let (mut app, host) = counter_at("counter?utm_source=x&count=3").await;
+		record(&mut app).xpect_eq(value!({ "count": 3 }));
+		drive_past_interval(&mut app).await;
+		url(&app, host).xpect_contains("counter?utm_source=x&count=3");
+
+		set_count(&mut app, 5);
+		drive_past_interval(&mut app).await;
+		url(&app, host).xpect_contains("counter?utm_source=x&count=5");
+		// back at the default the param goes
+		set_count(&mut app, 0);
+		drive_past_interval(&mut app).await;
+		url(&app, host)
+			.xpect_contains("counter?utm_source=x")
+			.xnot()
+			.xpect_contains("count=");
+	}
+
+	/// A burst of edits writes the last of them.
+	#[beet_core::test]
+	async fn a_burst_writes_its_last_edit() {
+		let (mut app, host) = counter_at("counter").await;
+		for count in 1..=4 {
+			set_count(&mut app, count);
+			app.update();
+		}
+		drive_past_interval(&mut app).await;
+		url(&app, host).xpect_contains("counter?count=4");
+	}
+
+	/// A url past the budget is left as last written, the record marked
+	/// stale until it fits again.
+	#[beet_core::test]
+	async fn an_overflow_is_marked_until_it_fits() {
+		let (mut app, host) = counter_at("counter").await;
+		let entity = bound(&mut app).unwrap();
+		app.world_mut().get_mut::<Record>(entity).unwrap().value =
+			value!({ "count": "x".repeat(RecordParams::MAX_URL_LENGTH) });
+		drive_past_interval(&mut app).await;
+		stale(&mut app).xpect_eq(Some(RecordParamsStaleKind::Overflow));
+		url(&app, host).xnot().xpect_contains("count=");
+		// a state too long is never shared as current
+		share(&mut app)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("longer than");
+
+		set_count(&mut app, 7);
+		drive_past_interval(&mut app).await;
+		stale(&mut app).xpect_none();
+		url(&app, host).xpect_contains("counter?count=7");
+	}
+
+	/// A history write the tab refuses leaves the last url written and marks
+	/// the record stale, until a write lands again.
+	#[beet_core::test]
+	async fn a_history_failure_is_marked_until_written() {
+		let (mut app, host) = counter_at("counter").await;
+		// off a tab, a tab's history refuses every write
+		app.world_mut().entity_mut(host).insert(DomHost);
+		set_count(&mut app, 4);
+		drive_past_interval(&mut app).await;
+		stale(&mut app).xpect_eq(Some(RecordParamsStaleKind::History));
+		url(&app, host).xnot().xpect_contains("count=");
+
+		app.world_mut().entity_mut(host).remove::<DomHost>();
+		set_count(&mut app, 5);
+		drive_past_interval(&mut app).await;
+		stale(&mut app).xpect_none();
+		url(&app, host).xpect_contains("counter?count=5");
+	}
+
+	/// A share link carries the record's changes from its defaults.
+	#[beet_core::test]
+	async fn shares_its_changes() {
+		let (mut app, _) = counter_at("counter?utm_source=x").await;
+		set_count(&mut app, 2);
+		app.update();
+		share(&mut app)
+			.await
+			.unwrap()
+			.xfmt()
+			.xpect_contains("counter?utm_source=x&count=2");
+	}
+
+	/// The share link of the params-bound record, or why it is refused.
+	async fn share(app: &mut App) -> Result<Value> {
+		let entity = bound(app).unwrap();
+		let (reply, shared) = EventReply::new();
+		app.world_mut()
+			.entity_mut(entity)
+			.trigger(|entity| ShareUrl {
+				entity,
+				reply: reply.clone(),
+			});
+		shared.wait().await
+	}
+}

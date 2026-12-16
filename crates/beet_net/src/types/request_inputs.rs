@@ -8,7 +8,9 @@
 //! followed through the instance imports outside a template, a dependency's
 //! read off that dependency's own record: everything its render resolves
 //! against the request, refused at compile where two instances read one
-//! param apart.
+//! param apart. A record a [`RecordParams`] binds records itself among its
+//! document's [`RecordParamsSites`] alike, owning its params, so the compile
+//! refuses anything else reading one.
 //!
 //! ```mermaid
 //! flowchart TD
@@ -42,6 +44,13 @@ pub struct DocumentInputs {
 		serde(default, skip_serializing_if = "Vec::is_empty")
 	)]
 	pub pins: Vec<ParamPin>,
+	/// Each param a [`RecordParams`] owns, written back into the url as its
+	/// record is edited, so nothing else reads it.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Vec::is_empty")
+	)]
+	pub owned: Vec<SmolStr>,
 }
 
 impl DocumentInputs {
@@ -64,6 +73,7 @@ impl DocumentInputs {
 		Self {
 			fields,
 			pins: pins.into_iter().collect(),
+			owned: Vec::new(),
 		}
 		.xok()
 	}
@@ -71,6 +81,13 @@ impl DocumentInputs {
 	/// Whether it reads nothing of the request.
 	pub fn is_empty(&self) -> bool {
 		self.fields.is_empty() && self.pins.is_empty()
+	}
+
+	/// These inputs, each field's param owned by a [`RecordParams`].
+	pub fn owned(mut self) -> Self {
+		self.owned =
+			self.fields.iter().map(|field| field.key.clone()).collect();
+		self
 	}
 
 	/// The contract these inputs are: a param per field and each pin, a named
@@ -119,12 +136,27 @@ impl DocumentInputs {
 	}
 
 	/// These inputs and `other`'s: two instances reading one param read it
-	/// alike, once, and what one pins the other neither takes nor pins apart.
+	/// alike, once, what one pins the other neither takes nor pins apart, and
+	/// what a [`RecordParams`] owns nothing else reads.
 	///
 	/// ## Errors
 	/// Errors when two instances read one param as different fields, pin one
-	/// path to different values, or one pins what the other takes.
+	/// path to different values, one pins what the other takes, or one reads
+	/// a param a `RecordParams` of the other owns.
 	pub fn with(mut self, other: Self) -> Result<Self> {
+		for (owned, theirs) in [(&self.owned, &other), (&other.owned, &self)] {
+			let read =
+				theirs.fields.iter().map(|field| &field.key).chain(
+					theirs.pins.iter().filter_map(|pin| pin.path.first()),
+				);
+			for key in read.filter(|key| owned.contains(key)) {
+				bevybail!(
+					"`--{}` is owned by a `RecordParams`, written back into the url as its record is edited, so nothing else reads it",
+					field_name_ext::flag(key)
+				);
+			}
+		}
+		self.owned.extend(other.owned.iter().cloned());
 		for (pins, theirs, fields) in [
 			(&self.pins, &other.pins, &other.fields),
 			(&other.pins, &self.pins, &self.fields),
@@ -205,6 +237,53 @@ pub struct RequestInstance {
 	pub adapter: RequestProps,
 }
 
+/// `org.beet.net#recordParamsSites`, on scene meta: each record in a document a
+/// [`RecordParams`] binds outside every `<template>`, recorded by the `RecordParams`
+/// itself, so a route showing the document declares the params it owns.
+#[cfg(feature = "serde")]
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Component,
+	Reflect,
+	LexiconDef,
+	serde::Serialize,
+	serde::Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct RecordParamsSites(pub Vec<RecordParamsSite>);
+
+/// One record a [`RecordParams`] binds: where it sits, what shapes it and the
+/// adapter.
+#[cfg(feature = "serde")]
+#[derive(
+	Debug, Clone, PartialEq, Reflect, serde::Serialize, serde::Deserialize,
+)]
+pub struct RecordParamsSite {
+	/// The bound entity in its document.
+	pub key: EntityKey,
+	/// What the record's schema is read from.
+	pub shape: RecordParamsShape,
+	/// The adapter, which fields the url carries and which are pinned.
+	pub adapter: RecordParams,
+}
+
+/// What the schema of a record a [`RecordParams`] binds is read from.
+#[cfg(feature = "serde")]
+#[derive(
+	Debug, Clone, PartialEq, Reflect, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordParamsShape {
+	/// A record of a collection the package declares, read by its fields.
+	Collection(Nsid),
+	/// An inline record, shaped by its authored value
+	/// ([`ValueSchema::shaped_by`]).
+	Value(Value),
+}
+
 /// `org.beet.net#requestInputs`, on a package record: what each document
 /// reads of the request rendering it, by its path, a document reading
 /// nothing left out. Read by a route serving a document, which so declares
@@ -235,6 +314,11 @@ impl RequestInputs {
 #[cfg(feature = "serde")]
 impl SceneMeta for RequestProps {
 	fn apply(cx: &mut SceneMetaContext) -> Result {
+		if Self::binds_a_params_record(cx)? {
+			return Err(cx.error(
+				"this instance binds its props to a record under a `RecordParams`, so it takes no `RequestProps`: the url is read once, by the `RecordParams`",
+			));
+		}
 		if cx.is_held() {
 			return Ok(());
 		}
@@ -257,6 +341,76 @@ impl SceneMeta for RequestProps {
 }
 
 #[cfg(feature = "serde")]
+impl RequestProps {
+	/// Whether the instance being applied binds a prop to a record under a
+	/// [`RecordParams`], which reads the url itself (design item 344).
+	fn binds_a_params_record(cx: &SceneMetaContext) -> Result<bool> {
+		let mut ancestor = cx.parent();
+		let mut under_record_params = false;
+		while let Some(entity) = ancestor {
+			if cx.world.entity(entity).contains::<RecordParams>() {
+				under_record_params = true;
+				break;
+			}
+			ancestor = cx
+				.world
+				.entity(entity)
+				.get::<ChildOf>()
+				.map(ChildOf::parent);
+		}
+		if !under_record_params
+			&& !cx.world.entity(cx.entity).contains::<RecordParams>()
+		{
+			return Ok(false);
+		}
+		// each prop binding is an attribute of the instance's own
+		let owned = |components: &EntityBody| {
+			components
+				.key_of::<AttributeOf>()
+				.and_then(|key| components.get(key).ok())
+				.and_then(EntityKey::of_reference)
+				.is_some_and(|owner| owner == *cx.key)
+		};
+		for (key, _) in cx.body.entities.iter().filter(|(_, body)| owned(body))
+		{
+			if let Some(source) = cx.body_get::<SourceFieldRef>(key)?
+				&& source.record == RecordPath::Ancestor
+			{
+				return Ok(true);
+			}
+		}
+		Ok(false)
+	}
+}
+
+#[cfg(feature = "serde")]
+impl SceneMeta for RecordParams {
+	fn apply(cx: &mut SceneMetaContext) -> Result {
+		if cx.is_held() {
+			return Ok(());
+		}
+		let adapter = cx.get::<Self>()?.clone();
+		let key = cx.key.clone();
+		let shape = match cx.body_get::<Record>(&key)? {
+			Some(Record {
+				id: Some(RecordId::Named { collection, .. }),
+				..
+			}) => RecordParamsShape::Collection(collection),
+			Some(record) if !record.value.is_null() => {
+				RecordParamsShape::Value(record.value)
+			}
+			_ => bevybail!("{}", RecordParams::UNSHAPED),
+		};
+		cx.meta_mut::<RecordParamsSites>().0.push(RecordParamsSite {
+			key,
+			shape,
+			adapter,
+		});
+		Ok(())
+	}
+}
+
+#[cfg(feature = "serde")]
 impl PackageMeta for RequestInputs {
 	fn apply(cx: &mut PackageMetaContext) -> Result {
 		let types = cx.world.resource::<AppTypeRegistry>().clone();
@@ -267,9 +421,15 @@ impl PackageMeta for RequestInputs {
 				schemas.insert_located(path.clone(), schema.schema);
 			}
 		}
+		let collections = cx
+			.carrying::<Collections>()?
+			.into_iter()
+			.next()
+			.map(|(entry, collections)| (entry.clone(), collections));
 		let mut fold = InputsFold {
 			cx,
 			resolver: SchemaResolver::new(&schemas, &types),
+			collections,
 			folded: default(),
 			visiting: default(),
 		};
@@ -292,6 +452,8 @@ impl PackageMeta for RequestInputs {
 struct InputsFold<'a, 'w> {
 	cx: &'a mut PackageMetaContext<'w>,
 	resolver: SchemaResolver<'a>,
+	/// The collections the package declares and the entry declaring them.
+	collections: Option<(FwdPath, Collections)>,
 	/// Each document folded so far.
 	folded: BTreeMap<FwdPath, DocumentInputs>,
 	/// The documents being folded, so a cycle ends.
@@ -351,6 +513,16 @@ impl InputsFold<'_, '_> {
 				.with(read)
 				.map_err(|err| bevyhow!("{label}: {err}"))?;
 		}
+		let sites = scene.try_get::<RecordParamsSites>()?.unwrap_or_default();
+		for site in sites.0 {
+			let label = format!("{path} at `{}`: {{RecordParams}}", site.key);
+			let read = self
+				.site_inputs(&site)
+				.map_err(|err| bevyhow!("{label}: {err}"))?;
+			inputs = inputs
+				.with(read)
+				.map_err(|err| bevyhow!("{label}: {err}"))?;
+		}
 		for target in rendered {
 			let read = self.of(&target)?;
 			inputs = inputs.with(read).map_err(|err| {
@@ -384,5 +556,50 @@ impl InputsFold<'_, '_> {
 			&schema.schema,
 			instance.props.as_ref(),
 		)
+	}
+
+	/// What one `RecordParams` owns: its adapter's projection of its record's
+	/// schema, a collection's fields or an inline record's authored shape,
+	/// nothing for a collection another package defined, whose fields are
+	/// only read at runtime.
+	fn site_inputs(&self, site: &RecordParamsSite) -> Result<DocumentInputs> {
+		let (schema, base) = match &site.shape {
+			RecordParamsShape::Value(value) => {
+				(ValueSchema::shaped_by(value), Some(value.clone()))
+			}
+			RecordParamsShape::Collection(name) => {
+				let (entry, decl) = self
+					.collections
+					.as_ref()
+					.and_then(|(entry, collections)| {
+						collections.get(name).map(|decl| (entry, decl))
+					})
+					.ok_or_else(|| {
+						bevyhow!("the package declares no collection `{name}`")
+					})?;
+				let fields = match (&decl.fields, &decl.fields_document) {
+					(Some(fields), _) => fields.clone(),
+					(None, Some(document)) => {
+						let path = document.resolve(entry)?;
+						self.cx
+							.scenes
+							.get(&path)
+							.map(|scene| scene.try_get::<DocumentSchema>())
+							.transpose()?
+							.flatten()
+							.ok_or_else(|| {
+								bevyhow!(
+									"the collection `{name}` takes its fields from `{path}`, which declares none"
+								)
+							})?
+							.schema
+					}
+					(None, None) => return DocumentInputs::default().xok(),
+				};
+				let base = fields.default_value();
+				(fields, Some(base))
+			}
+		};
+		site.adapter.declared(self.resolver, &schema, base.as_ref())
 	}
 }

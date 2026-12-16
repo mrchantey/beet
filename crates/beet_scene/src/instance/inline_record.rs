@@ -100,7 +100,8 @@ impl LayeredRecord {
 	pub(crate) fn place_added(
 		added: Populated<
 			(Entity, &Record),
-			(Added<Record>, With<AuthoredRecord>),
+			// an unselected params-bound record is held on its entity
+			(Added<Record>, With<AuthoredRecord>, Without<RecordParams>),
 		>,
 		mut commands: Commands,
 	) {
@@ -279,8 +280,8 @@ impl LayeredRecord {
 
 	/// `entity` and the elements its record is shown by: itself where it is
 	/// one, else each element directly under it, as a listed row's cloned
-	/// `<template>` holds its `<li>`.
-	fn marked(world: &World, entity: Entity) -> Vec<Entity> {
+	/// `<template>` holds its `<li>`. What a mark of the record lands on.
+	pub fn marked(world: &World, entity: Entity) -> Vec<Entity> {
 		let Ok(holder) = world.get_entity(entity) else {
 			return default();
 		};

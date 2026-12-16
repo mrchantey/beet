@@ -493,6 +493,52 @@ fn round_trips() {
 		.xpect_eq("tags=a&tags=b");
 }
 
+/// A leaf whose type's `LiteralParser` formats writes that text rather than
+/// its JSON, and reads back as the value exactly.
+#[crate::test]
+fn encodes_a_formatted_leaf() {
+	let contract = fixture();
+	let value = changed(value!({ "when": "30s" }));
+	contract.encode(&value).to_query().xpect_eq("when=30s");
+	resolve_params(&contract, &RequestParams::parse_query("when=30s"))
+		.unwrap()
+		.xpect_eq(value);
+	// a duration's stored form, its serde `{secs, nanos}`, writes the same
+	#[cfg(feature = "serde")]
+	contract
+		.encode(&changed(value!({ "when": { "secs": 30, "nanos": 0 } })))
+		.to_query()
+		.xpect_eq("when=30s");
+}
+
+/// A nested field declared from data as a named type, ie a document's
+/// color, writes its type's text form, as the resolver reads it.
+#[cfg(all(feature = "bevy_color", feature = "serde"))]
+#[crate::test]
+fn encodes_a_nested_named_type() {
+	let accent = NamedFieldSchema::new(
+		"accent",
+		ValueSchema::Ref(SchemaRef::Name(ValueSchema::COLOR.into())),
+	);
+	let style = NamedFieldSchema::new(
+		"style",
+		ValueSchema::Struct(StructSchema {
+			fields: vec![accent],
+			..default()
+		}),
+	);
+	let contract = ParamContract::new([ParamField::new(style).unwrap()])
+		.with_named_types(&bevy::reflect::TypeRegistry::new());
+	let base = value!({ "style": { "accent": "#000000" } });
+	let value = value!({ "style": { "accent": {
+		"Srgba": { "red": 1.0, "green": 0.0, "blue": 0.0, "alpha": 1.0 }
+	} } });
+	contract
+		.encode_from(value.as_map().unwrap(), base.as_map().unwrap())
+		.to_argv()
+		.xpect_eq(vec!["--style.accent=#ff0000".to_string()]);
+}
+
 /// A capture is its own source: it assigns its param, a greedy one's
 /// segments in order, and the request cannot also set it.
 #[crate::test]

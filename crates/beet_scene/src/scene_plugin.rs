@@ -119,6 +119,12 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(PermissionRequest::authorize)
 			.add_observer(crate::instance::SpaceVerbs::reset)
 			.add_observer(crate::instance::SpaceVerbs::sync)
+			.register_type::<beet_net::prelude::RecordParams>()
+			.register_type::<beet_net::prelude::RecordParamsSites>()
+			.add_observer(
+				crate::instance::RecordParamsBinder::record_params_inserted,
+			)
+			.add_observer(crate::instance::RecordParamsBinder::record_inserted)
 			.add_systems(
 				Update,
 				(

@@ -58,10 +58,9 @@ struct PictureDraws {
 	/// The newest input asked for, drawn, in flight or queued, `None` until
 	/// the first drawing is asked for. An input equal to it draws nothing.
 	latest: Option<Value>,
-	/// Whether a drawing is running.
-	in_flight: bool,
-	/// The input to draw once the one in flight lands, always the newest.
-	queued: Option<Value>,
+	/// One drawing in flight, and whether another was asked for meanwhile,
+	/// drawn from [`latest`](Self::latest) once it lands.
+	drawing: CoalescingTrigger,
 	/// The script last read.
 	script: Option<ReadScript>,
 	/// The `<img>` showing the picture, once one has landed.
@@ -125,6 +124,7 @@ impl ScriptPicture {
 			Ok(input) => {
 				if let Some(mut draws) = world.get_mut::<PictureDraws>(entity) {
 					draws.latest = Some(input.clone());
+					draws.drawing.start();
 				}
 				Self::start(world, entity, input, Some(guard));
 			}
@@ -152,9 +152,8 @@ impl ScriptPicture {
 			return;
 		}
 		draws.latest = Some(input.clone());
-		match draws.in_flight {
-			true => draws.queued = Some(input),
-			false => Self::start(world, entity, input, None),
+		if draws.drawing.start() {
+			Self::start(world, entity, input, None);
 		}
 	}
 
@@ -235,12 +234,10 @@ impl ScriptPicture {
 		let Some(picture) = world.get::<Self>(entity).cloned() else {
 			return;
 		};
-		let Some(mut draws) = world.get_mut::<PictureDraws>(entity) else {
-			return;
-		};
-		draws.in_flight = true;
-		let script =
-			draws.script.clone().filter(|script| script.draws(&picture));
+		let script = world
+			.get::<PictureDraws>(entity)
+			.and_then(|draws| draws.script.clone())
+			.filter(|script| script.draws(&picture));
 		world.entity_mut(entity).run_async_local(
 			async move |entity: AsyncEntity| {
 				let drawn = Self::draw(&entity, picture, script, input).await;
@@ -304,11 +301,18 @@ impl ScriptPicture {
 		drawn: Result<(ReadScript, String)>,
 		guard: Option<PendingGuard>,
 	) {
-		let queued =
-			world.get_mut::<PictureDraws>(entity).and_then(|mut draws| {
-				draws.in_flight = false;
-				draws.queued.take()
-			});
+		let queued = world.get::<PictureDraws>(entity).and_then(|draws| {
+			let queued = draws
+				.drawing
+				.finish()
+				.then(|| draws.latest.clone())
+				.flatten();
+			if queued.is_none() {
+				// asked for with no input left to draw: release it
+				draws.drawing.finish();
+			}
+			queued
+		});
 		match drawn {
 			Ok((script, url)) => {
 				if let Some(mut draws) = world.get_mut::<PictureDraws>(entity) {

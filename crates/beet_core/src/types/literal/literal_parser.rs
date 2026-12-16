@@ -151,7 +151,14 @@ impl LiteralParser {
 	/// Write a value of this type as text, the inverse of the parse: `format`
 	/// returns the text the parser reads back as the same value, or `None`
 	/// for a value it has no text for. A share link writes a color as
-	/// `#ff8800` this way rather than as its tagged JSON.
+	/// `#ff8800` this way rather than as its tagged JSON
+	/// ([`ParamContract::encode`]), and a type with no formatter keeps its
+	/// JSON form.
+	///
+	/// The value is either the type's stored form, what its serde writes (a
+	/// `Duration`'s `{secs, nanos}`), or the authored text itself, which
+	/// formats as itself when the parser reads it. Every builtin entry with a
+	/// text form formats, a `Duration` as `30s`, a `Date` as `2026-08-28`.
 	pub fn with_format(
 		mut self,
 		format: impl 'static + Send + Sync + Fn(&Value) -> Option<SmolStr>,

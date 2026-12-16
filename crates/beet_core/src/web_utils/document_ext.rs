@@ -79,6 +79,11 @@ pub fn location_path() -> String {
 	)
 }
 
+/// The tab's fragment with its `#`, empty where it has none.
+pub fn location_hash() -> String {
+	window().location().hash().unwrap_or_default()
+}
+
 /// Set the attribute `name` on the page's root element, `<html>`, to
 /// `value`.
 pub fn set_root_attribute(name: &str, value: &str) -> Result {

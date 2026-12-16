@@ -2,13 +2,26 @@
 //!
 //! Each entry is the one place a type's authored spelling lives: what shapes it
 //! accepts, what it rejects, and what it declines to the structural path.
+//!
+//! An entry with a text form also formats ([`LiteralParser::with_format`]), so
+//! a share link writes a `Duration` as `30s` and a `Color` as `#ff8800`: the
+//! durations, colors, dates, versions, ip and store uris, urls, glob patterns,
+//! server filters, field paths and the validated string primitives. A
+//! formatter writes an authored string as itself and a stored form (what its
+//! type's serde writes) as text only when that text parses back to the same
+//! value, so a color hex cannot hold exactly writes its JSON form instead.
+//! Numbers, bools, strings and paths need none, their stored form being their
+//! text already.
 
 use crate::prelude::*;
+use alloc::sync::Arc;
 use bevy::reflect::PartialReflect;
 use bevy::reflect::TypePath;
 use core::any::TypeId;
+use core::fmt::Display;
 use core::str::FromStr;
 use core::time::Duration;
+use smol_str::ToSmolStr;
 
 /// The entries beet owns, built once for [`LiteralParser`]'s table.
 ///
@@ -54,17 +67,69 @@ impl Table {
 		self
 	}
 
+	/// `T` parses through `parse`, written as `hint` says, and formats through
+	/// `format` (see [`LiteralParser::with_format`]).
+	///
+	/// An authored string formats as itself when `parse` reads it, and a
+	/// stored form, what `T`'s serde writes, formats as `format`'s text only
+	/// when that text parses back to the same `T`, so every text this
+	/// writes reads back exactly.
+	fn add_formatted<T>(
+		&mut self,
+		hint: &'static str,
+		parse: impl 'static + Send + Sync + Fn(&Value) -> Result<Option<T>>,
+		format: impl 'static + Send + Sync + Fn(&T) -> SmolStr,
+	) -> &mut Self
+	where
+		T: Formattable,
+	{
+		let parse = Arc::new(parse);
+		let read_back = parse.clone();
+		let parser = LiteralParser::new(move |value: &Value| parse(value))
+			.with_hint(hint)
+			.with_format(move |value: &Value| match value {
+				Value::Str(text) => matches!(read_back(value), Ok(Some(_)))
+					.then(|| text.clone()),
+				stored => {
+					let typed = T::read_stored(stored)?;
+					let text = format(&typed);
+					(read_back(&Value::Str(text.clone())).ok().flatten()?
+						== typed)
+						.then_some(text)
+				}
+			});
+		self.0.insert(TypeId::of::<T>(), parser);
+		self
+	}
+
+	/// `T` parses from the string it is written as through `parse`, declining
+	/// every other shape, and formats as its [`Display`].
+	fn add_text<T>(
+		&mut self,
+		hint: &'static str,
+		parse: impl 'static + Send + Sync + Fn(&str) -> Result<T>,
+	) -> &mut Self
+	where
+		T: Formattable + Display,
+	{
+		self.add_formatted(
+			hint,
+			move |value: &Value| match value {
+				Value::Str(string) => parse(string.as_str()).map(Some),
+				_ => Ok(None),
+			},
+			display,
+		)
+	}
+
 	/// `T` parses from the string it is written as, through its [`FromStr`],
 	/// and is written as `hint` says: a validated string primitive, which
 	/// refuses a malformed string at load rather than storing it.
 	fn add_parsed<T>(&mut self, hint: &'static str) -> &mut Self
 	where
-		T: 'static + Send + Sync + PartialReflect + FromStr<Err = BevyError>,
+		T: Formattable + Display + FromStr<Err = BevyError>,
 	{
-		self.add_hinted(hint, |value: &Value| match value {
-			Value::Str(string) => T::from_str(string).map(Some),
-			_ => Ok(None),
-		})
+		self.add_text(hint, T::from_str)
 	}
 
 	/// `T` parses from its date string through its [`FromStr`], written as
@@ -72,12 +137,18 @@ impl Table {
 	/// epoch, since nothing structural builds an opaque date.
 	fn add_date<T>(&mut self, hint: &'static str) -> &mut Self
 	where
-		T: 'static + Send + Sync + PartialReflect + FromStr<Err = BevyError>,
+		T: Formattable + Display + FromStr<Err = BevyError>,
 	{
-		self.add_hinted(hint, move |value: &Value| match value {
-			Value::Str(string) => T::from_str(string).map(Some),
-			other => bevybail!("`{other:?}` is not a date, expected {hint}"),
-		})
+		self.add_formatted(
+			hint,
+			move |value: &Value| match value {
+				Value::Str(string) => T::from_str(string).map(Some),
+				other => {
+					bevybail!("`{other:?}` is not a date, expected {hint}")
+				}
+			},
+			display,
+		)
 	}
 
 	/// `T` parses from a path, one string or the segments a greedy route
@@ -113,6 +184,46 @@ impl Table {
 			Value::Str(string) => Ok(Some(parse(string.as_str()))),
 			_ => Ok(None),
 		})
+	}
+}
+
+/// A value as its [`Display`] text, the formatter of a type whose display is
+/// the spelling its parser reads.
+fn display(value: &impl Display) -> SmolStr { value.to_smolstr() }
+
+/// A type a formatter writes: read from its stored form, the [`Value`] its
+/// serde writes (as `reflect_value_ext::reflect_to_value` does), and
+/// compared with the value its text reads back as. Without serde no stored
+/// form exists, so only an authored string formats.
+trait Formattable:
+	'static + Sized + Send + Sync + PartialEq + PartialReflect
+{
+	/// `value` read as this type, `None` for a value that is not its stored
+	/// form.
+	fn read_stored(value: &Value) -> Option<Self>;
+}
+
+cfg_if! {
+	if #[cfg(feature = "serde")] {
+		impl<T> Formattable for T
+		where
+			T: 'static
+				+ Send
+				+ Sync
+				+ PartialEq
+				+ PartialReflect
+				+ serde::de::DeserializeOwned,
+		{
+			fn read_stored(value: &Value) -> Option<Self> {
+				value.clone().into_serde().ok()
+			}
+		}
+	} else {
+		impl<T: 'static + Send + Sync + PartialEq + PartialReflect> Formattable
+			for T
+		{
+			fn read_stored(_value: &Value) -> Option<Self> { None }
+		}
 	}
 }
 
@@ -201,26 +312,21 @@ fn add_strings(table: &mut Table) {
 		.add_path(|string| FwdPath::new(string))
 		// a field path in its dotted spelling, so `{FieldScope{path:"user"}}`
 		// and `bx:key="user.id"` author one
-		.add_str(|string| FieldPath::parse(string));
+		.add_text("a dotted field path, eg \"user.id\"", |string| {
+			FieldPath::parse(string).xok()
+		});
 
 	// a url is authored as the string it displays as, and the strict
 	// `Url::parse` is what makes a control character in a frontmatter
 	// `image_url` a loud error rather than a url nobody meant.
-	table.add_hinted(
-		"a url, eg \"https://beetmania.beet.org/blog\"",
-		|value: &Value| match value {
-			Value::Str(string) => Url::parse(string.as_str()).map(Some),
-			_ => Ok(None),
-		},
-	);
+	table.add_text("a url, eg \"https://beetmania.beet.org/blog\"", |string| {
+		Url::parse(string)
+	});
 	// a uri is held verbatim, so only a malformed one (no scheme, whitespace)
 	// is refused
-	table.add_hinted(
+	table.add_text(
 		"an absolute uri, eg \"https://beetmania.beet.org\"",
-		|value: &Value| match value {
-			Value::Str(string) => Uri::parse(string).map(Some),
-			_ => Ok(None),
-		},
+		Uri::parse,
 	);
 }
 
@@ -232,18 +338,12 @@ fn add_atproto(table: &mut Table) {
 		.add_parsed::<Did>("a did, eg \"did:plc:..\"")
 		.add_parsed::<Nsid>("an nsid, eg \"app.bsky.feed.post\"")
 		.add_parsed::<Rkey>("a record key")
-		.add_hinted("a 13 character tid", |value: &Value| match value {
-			Value::Str(string) => Tid::parse(string).map(Some),
-			_ => Ok(None),
-		})
+		.add_text("a 13 character tid", Tid::parse)
 		.add_parsed::<Cid>("a cid, eg \"bafkrei..\"")
 		.add_parsed::<StageName>("a stage name, eg \"prod\"")
-		.add_hinted(
+		.add_text(
 			"an at uri, eg \"at://did:plc:../<collection>/<rkey>\"",
-			|value: &Value| match value {
-				Value::Str(string) => AtUri::parse(string).map(Some),
-				_ => Ok(None),
-			},
+			AtUri::parse,
 		);
 }
 
@@ -256,12 +356,9 @@ fn add_package_names(table: &mut Table) {
 		.add_parsed::<EntityKey>("an entity key, eg \"0/ul.0/li.1\"");
 	#[cfg(feature = "serde")]
 	table
-		.add_hinted(
+		.add_text(
 			"a record, eg \"org.beet.beetmania.todo/self\"",
-			|value: &Value| match value {
-				Value::Str(string) => RecordId::parse(string).map(Some),
-				_ => Ok(None),
-			},
+			RecordId::parse,
 		)
 		.add_parsed::<PackageName>("a package name, eg \"todos\"")
 		.add_parsed::<BranchName>("a branch name, eg \"main\"")
@@ -300,42 +397,21 @@ fn add_domain(table: &mut Table) {
 		// a store uri, so `<StoreUriBlock uri="s3://my-bucket"/>` authors a
 		// store as a process is told to read it, in the one spelling `--package`
 		// parses. A malformed uri errors with the supported kinds.
-		.add_hinted("a store uri, eg \"s3://<bucket>\"", |value: &Value| {
-			match value {
-				Value::Str(string) => StoreUri::parse(string.as_str()).map(Some),
-				_ => Ok(None),
-			}
-		})
+		.add_text("a store uri, eg \"s3://<bucket>\"", StoreUri::parse)
 		// a semver version and a Cargo requirement, so `<Package version="0.1.0"/>`
 		// authors one in the spelling a manifest uses
-		.add_hinted("a semver version, eg \"0.1.0\"", |value: &Value| {
-			match value {
-				Value::Str(string) => Version::parse(string.as_str()).map(Some),
-				_ => Ok(None),
-			}
-		})
-		.add_hinted("a version requirement, eg \"0.1\"", |value: &Value| {
-			match value {
-				Value::Str(string) => {
-					VersionReq::parse(string.as_str()).map(Some)
-				}
-				_ => Ok(None),
-			}
-		})
+		.add_text("a semver version, eg \"0.1.0\"", Version::parse)
+		.add_text("a version requirement, eg \"0.1\"", VersionReq::parse)
 		// an ip address, so `--host=0.0.0.0` reads a launch's bind address
-		.add_hinted("an IP address, eg \"0.0.0.0\"", |value: &Value| {
-			match value {
-				Value::Str(string) => string
-					.as_str()
-					.parse::<IpAddress>()
-					.map(Some)
-					.map_err(|err| bevyhow!("`{string}` is no IP address, {err}")),
-				_ => Ok(None),
-			}
+		.add_text("an IP address, eg \"0.0.0.0\"", |string| {
+			string
+				.parse::<IpAddress>()
+				.map_err(|err| bevyhow!("`{string}` is no IP address, {err}"))
 		})
 		// a server selection, one comma separated list or a repeated flag of
-		// them, so `--server=http,ssh` and `--server=http --server=ssh` agree
-		.add_hinted(
+		// them, so `--server=http,ssh` and `--server=http --server=ssh` agree,
+		// written as the one list
+		.add_formatted(
 			"server names, comma separated, eg \"http,ssh\"",
 			|value: &Value| match value {
 				Value::Str(names) => {
@@ -360,21 +436,27 @@ fn add_domain(table: &mut Table) {
 					.xok(),
 				_ => Ok(None),
 			},
+			display,
 		)
 		// a unit-suffixed string, so `<EndInDuration duration="50ms"/>` authors
 		// a delay. The unit is required, and a malformed value (a non-string,
 		// or a missing/unknown unit) errors rather than silently falling
-		// through to a value that cannot apply.
-		.add_hinted("a unit-suffixed duration, eg \"30s\"", |value: &Value| {
-			match value {
-				Value::Str(string) => Duration::from_human_str(string.as_str()),
-				_ => None,
-			}
-			.map(Some)
-			.ok_or_else(|| bevyhow!(
-				"invalid duration {value:?}: expected a unit-suffixed string like \"50ms\" or \"1s\""
-			))
-		})
+		// through to a value that cannot apply. Written in its shortest exact
+		// unit, `30s` or `1500ms`.
+		.add_formatted(
+			"a unit-suffixed duration, eg \"30s\"",
+			|value: &Value| {
+				match value {
+					Value::Str(string) => Duration::from_human_str(string.as_str()),
+					_ => None,
+				}
+				.map(Some)
+				.ok_or_else(|| bevyhow!(
+					"invalid duration {value:?}: expected a unit-suffixed string like \"50ms\" or \"1s\""
+				))
+			},
+			|duration| duration.to_human_str().into(),
+		)
 		// an authored date is its string at the precision it was written, so a
 		// markup `{DocMeta{created:"2026-08"}}` authors a publication month.
 		// A `Timestamp` has no entry: an authored instant is a `PrecisionDate`.
@@ -394,10 +476,7 @@ fn add_domain(table: &mut Table) {
 		// which declines to the structural walk.
 		.add_hinted("a glob pattern, repeatable", authored_glob_filter)
 		// one validated pattern, the item form of the filter above.
-		.add_hinted("a glob pattern", |value: &Value| match value {
-			Value::Str(pattern) => GlobPattern::parse(pattern.as_str()).map(Some),
-			_ => Ok(None),
-		})
+		.add_text("a glob pattern", GlobPattern::parse)
 		// an `Accept` list in the spelling `--accept` takes, so
 		// `<CliServer accept="text/markdown, application/json">` authors a
 		// server's negotiation; an unknown type is kept as written, as there.
@@ -451,19 +530,26 @@ fn add_domain(table: &mut Table) {
 
 	// a hex string, so markup `{Theme{primary: "#006c4f"}}` spells a color the
 	// way every design tool does rather than as a four-float struct literal. A
-	// malformed value errors rather than silently keeping the default.
+	// malformed value errors rather than silently keeping the default. Written
+	// as lowercase `#rrggbb`, or `#rrggbbaa` when not opaque, where the hex
+	// holds it exactly: a hex reads back as `Color::Srgba`, so another color
+	// space keeps its JSON form.
 	#[cfg(feature = "bevy_color")]
-	table.add_hinted("a hex color, eg \"#006c4f\"", |value: &Value| {
-		let Value::Str(string) = value else {
-			return Ok(None);
-		};
-		match bevy::color::Srgba::hex(string.as_str()) {
-			Ok(srgba) => Ok(Some(bevy::color::Color::Srgba(srgba))),
-			Err(_) => bevybail!(
-				"invalid color {string:?}: expected a hex string like \"#006c4f\""
-			),
-		}
-	});
+	table.add_formatted(
+		"a hex color, eg \"#006c4f\"",
+		|value: &Value| {
+			let Value::Str(string) = value else {
+				return Ok(None);
+			};
+			match bevy::color::Srgba::hex(string.as_str()) {
+				Ok(srgba) => Ok(Some(bevy::color::Color::Srgba(srgba))),
+				Err(_) => bevybail!(
+					"invalid color {string:?}: expected a hex string like \"#006c4f\""
+				),
+			}
+		},
+		|color| color.to_srgba().to_hex().to_lowercase().into(),
+	);
 }
 
 /// A [`GlobFilter`] as markup authors one: a pattern or a list of them, the
@@ -760,6 +846,239 @@ mod test {
 			.xpect_eq(Some(Color::Srgba(Srgba::hex("#006c4f").unwrap())));
 		parse::<Color>(Value::Int(1)).unwrap().xpect_none();
 		parse::<Color>(Value::str("beetroot")).xpect_err();
+	}
+
+	/// A builtin's formatter round trip: `value`'s stored form, the [`Value`]
+	/// its serde writes, formats as `text`, the authored `text` formats as
+	/// itself, and `text` parses back to `value` exactly.
+	#[cfg(feature = "serde")]
+	fn formats<T>(value: T, text: &str)
+	where
+		T: core::fmt::Debug + PartialEq + FromReflect + serde::Serialize,
+	{
+		let parser = LiteralParser::get(TypeId::of::<T>()).unwrap();
+		parser
+			.format(&Value::from_serde(&value).unwrap())
+			.unwrap()
+			.xpect_eq(text);
+		parser.format(&Value::str(text)).unwrap().xpect_eq(text);
+		parse::<T>(Value::str(text)).unwrap().xpect_eq(Some(value));
+	}
+
+	/// The text `value`'s stored form formats as, `None` where none reads
+	/// back exactly.
+	#[cfg(feature = "serde")]
+	fn format<T: 'static + serde::Serialize>(value: T) -> Option<SmolStr> {
+		LiteralParser::get(TypeId::of::<T>())
+			.unwrap()
+			.format(&Value::from_serde(&value).unwrap())
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_duration() {
+		formats(Duration::from_secs(30), "30s");
+		formats(Duration::from_millis(50), "50ms");
+		formats(Duration::from_millis(1500), "1500ms");
+		formats(Duration::from_secs(7200), "2h");
+		formats(Duration::ZERO, "0s");
+		// an authored string the parser refuses has no text
+		LiteralParser::get(TypeId::of::<Duration>())
+			.unwrap()
+			.format(&Value::str("30"))
+			.xpect_none();
+	}
+
+	#[cfg(all(feature = "serde", feature = "bevy_color"))]
+	#[crate::test]
+	fn formats_a_color() {
+		use bevy::color::Color;
+		formats(Color::srgb_u8(255, 136, 0), "#ff8800");
+		formats(Color::srgba_u8(255, 136, 0, 128), "#ff880080");
+		// a hex cannot hold a channel between two bytes, nor say another
+		// color space, so neither has text
+		format(Color::srgb(0.5, 0., 0.)).xpect_none();
+		format(Color::linear_rgb(1., 0., 0.)).xpect_none();
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_precision_date() {
+		formats(PrecisionDate::parse("2026-08").unwrap(), "2026-08");
+		formats(PrecisionDate::parse("2026").unwrap(), "2026");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_date() {
+		formats(Date::parse("2026-08-28").unwrap(), "2026-08-28");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_year_month() {
+		formats(YearMonth::parse("2026-08").unwrap(), "2026-08");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_year() { formats(Year::parse("2026").unwrap(), "2026"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_version() {
+		formats(Version::parse("0.1.0").unwrap(), "0.1.0");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_version_req() {
+		formats(VersionReq::parse("0.1").unwrap(), "^0.1");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_an_ip_address() {
+		formats("0.0.0.0".parse::<IpAddress>().unwrap(), "0.0.0.0");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_store_uri() {
+		formats(StoreUri::parse("s3://bucket").unwrap(), "s3://bucket");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_glob_pattern() { formats(GlobPattern::new("*.md"), "*.md"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_url() {
+		formats(
+			Url::parse("https://beetmania.beet.org/blog").unwrap(),
+			"https://beetmania.beet.org/blog",
+		);
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_uri() {
+		formats(
+			Uri::parse("https://beetmania.beet.org").unwrap(),
+			"https://beetmania.beet.org",
+		);
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_field_path() {
+		formats(FieldPath::parse("user.id"), "user.id");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_server_filter() {
+		formats(ServerFilter::new("http,ssh"), "http,ssh");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_tid() {
+		formats(Tid::parse("3mw72aaeuj22n").unwrap(), "3mw72aaeuj22n");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_an_at_uri() {
+		let text = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3mw72aaeuj22n";
+		formats(AtUri::parse(text).unwrap(), text);
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_record_id() {
+		let text = "org.beet.beetmania.todo/self";
+		formats(RecordId::parse(text).unwrap(), text);
+	}
+
+	/// A validated string primitive formats as the string it is.
+	#[cfg(feature = "serde")]
+	fn formats_primitive<T>(text: &str)
+	where
+		T: core::fmt::Debug
+			+ PartialEq
+			+ FromReflect
+			+ serde::Serialize
+			+ FromStr<Err = BevyError>,
+	{
+		formats(T::from_str(text).unwrap(), text);
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_did() {
+		formats_primitive::<Did>("did:plc:z72i7hdynmk6r22z27h6tvur");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_an_nsid() { formats_primitive::<Nsid>("app.bsky.feed.post"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_an_rkey() { formats_primitive::<Rkey>("self"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_cid() {
+		formats_primitive::<Cid>(
+			"bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku",
+		);
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_stage_name() { formats_primitive::<StageName>("prod"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_doc_path() { formats_primitive::<DocPath>("./Card.bsx"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_an_entity_key() {
+		formats_primitive::<EntityKey>("0/ul.0/li.1");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_package_name() { formats_primitive::<PackageName>("todos"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_branch_name() { formats_primitive::<BranchName>("main"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_runtime_name() { formats_primitive::<RuntimeName>("beet-ui"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_platform() { formats_primitive::<Platform>("browser"); }
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_package_address() {
+		formats_primitive::<PackageAddress>("@beetmania.beet.org/site");
+	}
+
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	fn formats_a_permission() {
+		formats_primitive::<Permission>(
+			"repo:app.bsky.actor.profile?action=update",
+		);
 	}
 
 	#[cfg(feature = "std")]

@@ -1,6 +1,8 @@
 //! The marks of a record's state, and their Material Design 3 rules: a
-//! failed record ([`RecordFailure::classes`]) and one a draft holds unsaved
-//! ([`UnsavedRecord::CLASS`]).
+//! failed record ([`RecordFailure::classes`]) or one whose url does not read
+//! ([`RecordParamsFault::classes`]), one a draft holds unsaved
+//! ([`UnsavedRecord::CLASS`]) and one its url no longer says
+//! ([`RecordParamsStale::classes`]).
 //!
 //! The web underlines what an element shows of the record, the terminal
 //! leads it with the state in brackets instead (`[invalid]`, `[unsaved]`),
@@ -11,6 +13,8 @@ use crate::prelude::*;
 use crate::style::*;
 use crate::style::material::*;
 use beet_core::prelude::*;
+use beet_net::prelude::RecordParamsFault;
+use beet_net::prelude::RecordParamsStale;
 
 /// A failed record's elements, underlined wavy in the error color.
 pub fn record_failed() -> Rule {
@@ -30,4 +34,27 @@ pub fn record_unsaved() -> Rule {
 		.with_canonical(DecorationLine::underline())
 		.with_value(style::properties::DecorationStyleProp, DecorationStyle::Dash)
 		.with_token(style::properties::DecorationColor, colors::Tertiary).unwrap()
+}
+
+/// The elements of a record whose url does not read, underlined wavy in the
+/// error color as a failed record's are.
+pub fn record_params_failed() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Screen)
+		.with_selector(Selector::class(RecordParamsFault::FAILED))
+		.with_canonical(DecorationLine::underline())
+		.with_value(style::properties::DecorationStyleProp, DecorationStyle::Wavy)
+		.with_token(style::properties::DecorationColor, colors::Error).unwrap()
+}
+
+/// The elements of a record its url no longer says, underlined in the
+/// error color, doubled: what the address bar holds is not what they
+/// show.
+pub fn record_params_stale() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Screen)
+		.with_selector(Selector::class(RecordParamsStale::STALE))
+		.with_canonical(DecorationLine::underline())
+		.with_value(style::properties::DecorationStyleProp, DecorationStyle::Double)
+		.with_token(style::properties::DecorationColor, colors::Error).unwrap()
 }

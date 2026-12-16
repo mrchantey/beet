@@ -42,6 +42,7 @@ impl ParamContract {
 		let mut params = RequestParams::new();
 		for field in self.fields() {
 			Encoder {
+				contract: self,
 				params: &mut params,
 			}
 			.field(
@@ -68,6 +69,8 @@ impl ParamContract {
 
 /// The occurrences under construction.
 struct Encoder<'a> {
+	/// The contract encoded, whose named types a nested field reads by.
+	contract: &'a ParamContract,
 	params: &'a mut RequestParams,
 }
 
@@ -99,16 +102,21 @@ impl Encoder<'_> {
 							"{path}.{}",
 							field_name_ext::flag(&field.key)
 						);
-						let info = info.and_then(|info| match info {
-							TypeInfo::Struct(info) => info
-								.iter()
-								.find(|next| {
-									next.name().trim_start_matches("r#")
-										== field.key
-								})?
-								.type_info(),
-							_ => None,
-						});
+						let info = info
+							.and_then(|info| match info {
+								TypeInfo::Struct(info) => info
+									.iter()
+									.find(|next| {
+										next.name().trim_start_matches("r#")
+											== field.key
+									})?
+									.type_info(),
+								_ => None,
+							})
+							// a field declared from data names its Rust type
+							.or_else(|| {
+								self.contract.named_type(&field.schema)
+							});
 						self.field(
 							child,
 							field,
