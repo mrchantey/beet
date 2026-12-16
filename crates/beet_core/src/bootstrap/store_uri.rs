@@ -36,9 +36,11 @@ use core::str::FromStr;
 ///
 ///    The path prefix roots a store at one prefix of a bucket other stores
 ///    share.
-/// 4. `dynamo://<table>[?region=<region>]`: a DynamoDB table, the table store a
-///    declaration wanting indexed queries names. It holds rows alone, so there
-///    is no key prefix within it, and it is never a blob store.
+/// 4. `dynamo://<table>[?region=<region>][&endpoint=<url>]`: a DynamoDB table,
+///    the table store a declaration wanting indexed queries names, reached at
+///    `endpoint` rather than AWS where one is named, ie DynamoDB Local. It holds
+///    rows alone, so there is no key prefix within it, and it is never a blob
+///    store.
 /// 5. `local-storage://<store>[/<path_prefix>]` / `indexed-db://<db>[/<path_prefix>]`:
 ///    browser storage (wasm), one named store or database per uri.
 /// 6. `r2://<binding>[/<path_prefix>]`: a Cloudflare R2 bucket reached through the
@@ -114,6 +116,9 @@ pub enum StoreUri {
 		name: SmolStr,
 		/// The table region, resolved at construction when absent.
 		region: Option<SmolStr>,
+		/// A DynamoDB-compatible endpoint, ie DynamoDB Local's
+		/// `http://localhost:8000`, else AWS.
+		endpoint: Option<SmolStr>,
 	},
 	/// Browser `localStorage` (wasm).
 	LocalStorage {
@@ -304,7 +309,8 @@ impl StoreUri {
 				}
 			}
 			DYNAMO_SCHEME => {
-				let tail = ScopedTail::parse(scheme, rest, &["region"])?;
+				let tail =
+					ScopedTail::parse(scheme, rest, &["region", "endpoint"])?;
 				if let Some(path_prefix) = &tail.path_prefix {
 					bevybail!(
 						"store `{scheme}://{rest}` roots a table at \
@@ -314,6 +320,7 @@ impl StoreUri {
 				}
 				Self::Dynamo {
 					region: tail.param("region"),
+					endpoint: tail.param("endpoint"),
 					name: tail.name,
 				}
 			}
@@ -641,9 +648,14 @@ impl fmt::Display for StoreUri {
 				("region", region),
 				("profile", profile),
 			]),
-			Self::Dynamo { name, region } => {
-				fmt_scoped(f, DYNAMO_SCHEME, name, &None, &[("region", region)])
-			}
+			Self::Dynamo {
+				name,
+				region,
+				endpoint,
+			} => fmt_scoped(f, DYNAMO_SCHEME, name, &None, &[
+				("region", region),
+				("endpoint", endpoint),
+			]),
 			Self::LocalStorage { name, path_prefix } => {
 				fmt_scoped(f, LOCAL_STORAGE_SCHEME, name, path_prefix, &[])
 			}
@@ -722,6 +734,7 @@ mod test {
 			"indexed-db://beet-site--dev--analytics/v1",
 			"dynamo://beet-site--prod--analytics",
 			"dynamo://beet-site--prod--analytics?region=us-west-2",
+			"dynamo://beet-site--local--events?region=us-west-2&endpoint=http://localhost:8000",
 			"r2://SITE_BUCKET",
 			"r2://SITE_BUCKET/v1",
 			"s3://my-bucket",
@@ -760,12 +773,13 @@ mod test {
 				region: Some("r".into()),
 				profile: Some("p".into()),
 			});
-		StoreUri::parse("dynamo://t?region=r").unwrap().xpect_eq(
-			StoreUri::Dynamo {
+		StoreUri::parse("dynamo://t?region=r&endpoint=http://e")
+			.unwrap()
+			.xpect_eq(StoreUri::Dynamo {
 				name: "t".into(),
 				region: Some("r".into()),
-			},
-		);
+				endpoint: Some("http://e".into()),
+			});
 		StoreUri::parse("dynamo://t/p")
 			.unwrap_err()
 			.to_string()

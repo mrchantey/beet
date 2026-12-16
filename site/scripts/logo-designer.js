@@ -168,9 +168,9 @@
 		};
 	}
 
-	// the published design the package serves, worn in the page's scheme and
+	// the published design the site serves, worn in the page's scheme and
 	// the user's theme
-	const published = await fetch("/package/design/logo/default.json").then(res => res.json());
+	const published = await fetch("/design/logo/default.json").then(res => res.json());
 	const DEFAULTS = {
 		...flatten(published.value),
 		mode: document.documentElement.classList.contains("dark-scheme") ? "dark" : "light",

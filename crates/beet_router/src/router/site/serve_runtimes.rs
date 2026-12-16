@@ -73,16 +73,19 @@ pub(crate) async fn ServeRuntimesHandler(
 			HttpError::new(StatusCode::BAD_REQUEST, err.to_string())
 		})?
 		.unwrap_or_default();
-	let (linked, workers) = cx
+	let (linked, workers, repo) = cx
 		.caller
-		.with_state::<(LinkedPackageQuery, Query<&ServiceWorker>), _>(
-			|entity, (linked, workers)| {
-				(
-					linked.get(entity),
-					workers.iter().cloned().collect::<Vec<_>>(),
-				)
-			},
-		)
+		.with_state::<(
+			LinkedPackageQuery,
+			Query<&ServiceWorker>,
+			AncestorQuery<&PackageRepo>,
+		), _>(|entity, (linked, workers, repos)| {
+			(
+				linked.get(entity),
+				workers.iter().cloned().collect::<Vec<_>>(),
+				repos.get(entity).ok().cloned(),
+			)
+		})
 		.await?;
 	let linked = linked?;
 	if path.as_str().is_empty() {
@@ -128,7 +131,9 @@ pub(crate) async fn ServeRuntimesHandler(
 			&& worker.runtime == runtime.name
 			&& path == worker.script_path()
 	}) {
-		return worker.respond(shipper.package().files()).await;
+		return worker
+			.respond(shipper.package().files(), repo.as_ref())
+			.await;
 	}
 	if !shipper.package().files().0.contains_key(&path) {
 		return Err(HttpError::new(

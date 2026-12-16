@@ -452,6 +452,23 @@ impl<'w, 's> StackQuery<'w, 's> {
 		}
 	}
 
+	/// How a runtime launched with `access` under `entity`'s stack reads
+	/// that stack's secrets: by `access`, except at the
+	/// [local stage](StageName::LOCAL), which no account holds, where a
+	/// deployed role (the box's, beside a Worker under `wrangler dev`) reads
+	/// the launch's own environment as a local launch does, rather than a
+	/// parameter store holding no `local` secret.
+	pub fn secret_access(
+		&self,
+		entity: Entity,
+		access: ServiceAccess,
+	) -> ServiceAccess {
+		match self.resolve(entity).stage().is_local() {
+			true => ServiceAccess::Local,
+			false => access,
+		}
+	}
+
 	/// Refuse the store `declaration` on `entity` when it sits beneath a
 	/// stack rather than on it or an ancestor: the stack's store resolves
 	/// from its root upward, so one declared lower would serve nothing while

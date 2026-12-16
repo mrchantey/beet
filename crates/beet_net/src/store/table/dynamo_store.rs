@@ -86,15 +86,24 @@ impl DynamoStore {
 		self
 	}
 
-	/// The store a `dynamo://<table>[?region=..]` uri names,
+	/// The store a `dynamo://<table>[?region=..][&endpoint=..]` uri names,
 	/// see [`StoreUri::Dynamo`].
 	pub fn from_uri(uri: &StoreUri) -> Result<Self> {
-		let StoreUri::Dynamo { name, region } = uri else {
+		let StoreUri::Dynamo {
+			name,
+			region,
+			endpoint,
+		} = uri
+		else {
 			bevybail!("store `{uri}` is not a dynamo:// table");
 		};
-		match region {
+		let store = match region {
 			Some(region) => Self::new(name.clone(), region.clone()),
 			None => Self::new_default_region(name.clone()),
+		};
+		match endpoint {
+			Some(endpoint) => store.with_endpoint(endpoint.clone()),
+			None => store,
 		}
 		.xok()
 	}

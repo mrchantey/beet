@@ -11,9 +11,10 @@ use beet_core::prelude::*;
 /// Each attempt is signed afresh (its own `created` and `nonce`), so a
 /// resend is never a replay. A refusal answers the typed
 /// [`RuntimeKeyRefusal`], and one naming a key the mount does not hold
-/// re-reads this ring once and resends: a refusal is definite, the mount
-/// never having run the request, so a resend never repeats a write whose
-/// outcome is unknown.
+/// re-reads this ring once and resends, as one refusing a signature that
+/// aged past the window on its way (queued behind a stalled mount) resends
+/// once signed afresh: a refusal is definite, the mount never having run the
+/// request, so a resend never repeats a write whose outcome is unknown.
 ///
 /// [`Debug`] prints the keyring's, the label and where its ring is read.
 #[derive(Debug, Clone)]
@@ -34,7 +35,7 @@ impl RuntimeKeyClient {
 	/// ## Errors
 	/// Errors when the request cannot be signed or sent, and with the
 	/// [`RuntimeKeyRefusal`] a mount refused it with, after one re-read of
-	/// the ring on an unknown key.
+	/// the ring on an unknown key or one fresh signature on an aged one.
 	pub async fn send(&self, request: Request) -> Result<Response> {
 		let (parts, body) = request.into_parts();
 		let body = body.into_bytes().await?;
@@ -48,6 +49,11 @@ impl RuntimeKeyClient {
 			Ok(response) => response.xok(),
 			Err(RuntimeKeyRefusal::UnknownKey { .. }) => {
 				self.keyring.reload().await?;
+				attempt().await?.map_err(BevyError::from)
+			}
+			// created before the mount's window: it aged on its way, where
+			// a clock running ahead (a positive skew) would fail again
+			Err(RuntimeKeyRefusal::Stale { skew, .. }) if skew < 0 => {
 				attempt().await?.map_err(BevyError::from)
 			}
 			Err(refusal) => Err(refusal.into()),
@@ -109,19 +115,7 @@ mod test {
 			.overwrite(&secret, settled.to_value().expose(), None, None)
 			.await
 			.unwrap();
-		let mount = keyring();
-		let url = HttpServer::spawn_test(exchange_ext::handler_async(
-			move |request: Request| {
-				let mount = mount.clone();
-				async move {
-					match mount.verify(request).await {
-						Ok(_) => Response::ok(),
-						Err(refusal) => refusal.into_response(),
-					}
-				}
-			},
-		))
-		.await;
+		let url = spawn_mount(keyring(), None).await;
 		client
 			.send(Request::get(url))
 			.await
@@ -134,5 +128,54 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(settled.key_ids());
+	}
+
+	/// A request that aged past the window on its way, ie queued behind a
+	/// stalled mount, is refused once, resent signed afresh and answered,
+	/// while one refused for a clock running ahead is not resent.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn resends_a_request_that_aged_on_its_way() {
+		let client = RuntimeKeyClient::new(
+			RuntimeKeyring::memory("runtime-key").unwrap(),
+		);
+		let mount = || client.keyring().clone();
+		client
+			.send(Request::get(spawn_mount(mount(), Some(-90)).await))
+			.await
+			.unwrap()
+			.status()
+			.xpect_eq(StatusCode::OK);
+		client
+			.send(Request::get(spawn_mount(mount(), Some(90)).await))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("90s");
+	}
+
+	/// A mount verifying with `keyring`, answering `200` to what verifies,
+	/// its first request refused as stale by `skew` seconds where given.
+	async fn spawn_mount(keyring: RuntimeKeyring, skew: Option<i64>) -> String {
+		let stale = std::sync::Arc::new(std::sync::Mutex::new(skew));
+		HttpServer::spawn_test(exchange_ext::handler_async(
+			move |request: Request| {
+				let keyring = keyring.clone();
+				let stale = stale.lock().unwrap().take();
+				async move {
+					if let Some(skew) = stale {
+						return RuntimeKeyRefusal::Stale {
+							key: "runtime-key".into(),
+							skew,
+						}
+						.into_response();
+					}
+					match keyring.verify(request).await {
+						Ok(_) => Response::ok(),
+						Err(refusal) => refusal.into_response(),
+					}
+				}
+			},
+		))
+		.await
 	}
 }

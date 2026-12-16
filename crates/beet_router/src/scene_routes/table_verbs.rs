@@ -354,12 +354,13 @@ impl TableVerbs {
 			.collect()
 	}
 
-	/// `report` as json, `409` where the two sides disagree.
+	/// `report` as json, `409` where the two sides disagree, the report the
+	/// program's [`Answer`] either way, so a gate keeps it from stdout.
 	fn gate(agrees: bool, report: &impl serde::Serialize) -> Result<Response> {
 		let response = Response::with_json(report)?;
 		match agrees {
 			true => response,
-			false => response.with_status(StatusCode::CONFLICT),
+			false => response.with_answer_status(StatusCode::CONFLICT),
 		}
 		.xok()
 	}
@@ -462,7 +463,8 @@ mod test {
 	}
 
 	/// A copy by uri verified agreeing, then a row changed verified
-	/// disagreeing with `409`, and an export written.
+	/// disagreeing with `409`, the report its answer still, and an export
+	/// written.
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn copies_verifies_and_exports() {
 		let dir = TempDir::new_ws().unwrap();
@@ -482,10 +484,9 @@ mod test {
 			.status()
 			.xpect_eq(StatusCode::OK);
 		rows.put(table_test::NamedRow::new("k", 2)).await.unwrap();
-		exchange(format!("tables/verify {pair}"))
-			.await
-			.status()
-			.xpect_eq(StatusCode::CONFLICT);
+		let disagreeing = exchange(format!("tables/verify {pair}")).await;
+		disagreeing.status().xpect_eq(StatusCode::CONFLICT);
+		disagreeing.parts.is_answer().xpect_true();
 		// a build with no SQLite refuses naming the feature
 		exchange(format!(
 			"tables/export --from={} --dest=fs:{} --path=export.db",

@@ -7,9 +7,10 @@ use beet_net::prelude::*;
 /// emulated PDS's store holding records and blobs by cid, the account's
 /// public repo a deploy published the release into. Landed on the launch's
 /// root ([`entry_build::load_entry`](crate::prelude::entry_build::load_entry)),
-/// so `<ServePackage/>` publishes the repo itself and a page's `<Wasm>` boots
-/// its tab on the same release by record, pinned to the same cid, as the
-/// serving process did, never compiling the package's sources in the tab.
+/// so `<ServePackage/>` publishes the repo itself, and a page's `<Wasm>` and
+/// the origin's `<ServiceWorker>` boot on the same release by record, pinned to
+/// the same cid, as the serving process did, never compiling the package's
+/// sources in the browser.
 #[derive(Debug, Clone, Component)]
 pub struct PackageRepo {
 	/// The release the launch runs, its `pds` the repo's store.
@@ -41,18 +42,23 @@ impl PackageRepo {
 	pub fn store(&self) -> &BlobStore { &self.store }
 
 	/// The launch a browser boots this release with, the repo read through
-	/// the store published at `url`, ie a page's `/package`.
+	/// the store published at `url`, ie a page's `/package`, in the stage of
+	/// the `server` launch serving it.
 	///
 	/// ## Errors
 	/// Errors where `url` is no http store.
-	pub fn launch_at(&self, url: &Url) -> Result<BootstrapConfig> {
+	pub fn launch_at(
+		&self,
+		url: &Url,
+		server: &BootstrapConfig,
+	) -> Result<BootstrapConfig> {
 		BootstrapConfig {
 			package: Some(StoreUri::Atproto(PackageUri {
 				pds: Some(Box::new(StoreUri::http(url)?)),
 				..self.uri.clone()
 			})),
 			package_cid: self.cid.clone(),
-			..default()
+			..server.served_launch()
 		}
 		.xok()
 	}
@@ -63,7 +69,7 @@ mod test {
 	use super::*;
 
 	/// A tab boots the release the serving process runs, by record and
-	/// pinned, its repo read through the page's mount.
+	/// pinned, its repo read through the page's mount, in the server's stage.
 	#[beet_core::test]
 	fn a_tab_boots_the_release_by_record() {
 		let cid = Cid::new(Cid::DAG_CBOR, b"release");
@@ -73,9 +79,13 @@ mod test {
 		.unwrap();
 		let launch = PackageRepo::new(uri, Some(cid.clone()))
 			.unwrap()
-			.launch_at(&Url::coerce("/package"))
+			.launch_at(&Url::coerce("/package"), &BootstrapConfig {
+				stage: StageName::PROD,
+				..default()
+			})
 			.unwrap();
 		launch.package_cid.xpect_eq(Some(cid));
+		launch.stage.xpect_eq(StageName::PROD);
 		launch.entry.xpect_none();
 		let StoreUri::Atproto(package) = launch.package.unwrap() else {
 			panic!("a release is booted by record");

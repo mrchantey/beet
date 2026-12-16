@@ -77,7 +77,9 @@ in a PDS a page renders). `<RoutesFolder/>` serves the `routes/` pages, listed w
 package compiles, and `<AssetsFolder
 src="assets" cache="1h"/>` mounts the assets the site and blog reference,
 browser-cacheable for an hour, beside `scripts`, the site's own tracked
-scripts.
+scripts, and `design`, the designs those scripts draw. A script reads a
+file of the package through one of these, never `/package`, which under a
+release is the repo by cid and holds no source path.
 
 `<Sitemap/>`, `<Robots/>` and `<SearchIndex/>` are the machine-readable faces of
 the site, and `<RssFeed/>` the blog's. They are ordinary static routes scoped by
@@ -128,7 +130,8 @@ their records, a patch for this site in the IndexedDB user tables the entry
 declares for a browser or one for everywhere in their home, and the service
 worker (`<ServiceWorker/>`, runtime `beet-sw`) answers the pages of a user
 who set one, rendering each in their tones, so a returning user's page
-arrives in them with no script reading a store before paint. In the tab the
+arrives in them with no script reading a store before paint. Served from a
+release, the worker boots that release by record as the tab does. In the tab the
 package tables are the origin's, so its `AnalyticsConfig` records nothing
 there and the page's beacon reports what it navigates to.
 
@@ -535,6 +538,10 @@ binary serves the records and the comments (`atproto`).
 			<!-- the site's own scripts, tracked source unlike `assets`: the
 			     logo generator and the theme and logo editors -->
 			<AssetsFolder src="scripts" cache="1h"/>
+			<!-- the designs those scripts draw, by path from a source launch
+			     and a release alike, since `/package` serves a release's
+			     repo by cid -->
+			<AssetsFolder src="design" cache="1h"/>
 			<!-- the package store a live page's runtime reads this entry
 			     through, and the runtime itself, see "Live pages" above -->
 			<ServePackage/>

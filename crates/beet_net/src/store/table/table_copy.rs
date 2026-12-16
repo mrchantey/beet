@@ -108,6 +108,10 @@ impl TableCopy {
 	/// The default rows a page.
 	pub const PAGE: usize = 500;
 
+	/// The most rows written in one atomic batch: a DynamoDB transaction's
+	/// limit, the smallest any backend sets.
+	pub const BATCH: usize = 100;
+
 	/// Copy every table of `source` into `dest`.
 	pub fn new(source: TableStore, dest: TableStore) -> Self {
 		Self {
@@ -233,14 +237,7 @@ impl TableCopy {
 			.iter()
 			.filter(|row| held.get(row.key()) != Some(row.cid()))
 			.collect::<Vec<_>>();
-		async_ext::try_join_all_bounded(
-			BlobStore::GET_ALL_CONCURRENCY,
-			writes.iter().map(|row| {
-				self.dest
-					.put(table.clone(), (*row).clone(), Precondition::Any)
-			}),
-		)
-		.await?;
+		self.write(table, &writes).await?;
 		let arrived = self
 			.dest
 			.scan_all(table.clone(), range)
@@ -274,6 +271,41 @@ impl TableCopy {
 			}
 		}
 		writes.len().xok()
+	}
+
+	/// Write `rows` into the destination: in atomic batches of
+	/// [`Self::BATCH`] where it takes one, so a copy through a mount is a
+	/// request a batch rather than a row, else row by row.
+	async fn write(&self, table: &TableSpec, rows: &[&StoredRow]) -> Result {
+		if !self.dest.supports(Capability::AtomicApply) {
+			async_ext::try_join_all_bounded(
+				BlobStore::GET_ALL_CONCURRENCY,
+				rows.iter().map(|row| {
+					self.dest.put(
+						table.clone(),
+						(*row).clone(),
+						Precondition::Any,
+					)
+				}),
+			)
+			.await?;
+			return Ok(());
+		}
+		for batch in rows.chunks(Self::BATCH) {
+			self.dest
+				.apply(
+					batch
+						.iter()
+						.map(|row| TableWrite::Put {
+							table: table.clone(),
+							row: (*row).clone(),
+							precondition: Precondition::Any,
+						})
+						.collect(),
+				)
+				.await?;
+		}
+		Ok(())
 	}
 }
 
@@ -356,7 +388,7 @@ mod test {
 		let source = memory();
 		seed(&source, 6).await;
 		let faulty = FaultyTableStore::new(InMemoryTableStore::new())
-			.with_fault_after(TableOp::Put, 2, TableFault::Unavailable);
+			.with_fault_after(TableOp::Apply, 1, TableFault::Unavailable);
 		let dest = TableStore::new(faulty.clone());
 		let copy = TableCopy::new(source.clone(), dest.clone())
 			.with_tables(vec![TableSpec::of::<NamedRow>()])
@@ -369,7 +401,7 @@ mod test {
 			.clone()
 			.unwrap();
 		resume.to_string().xpect_ends_with("/k01");
-		faulty.set_fault(TableOp::Put, None);
+		faulty.set_fault(TableOp::Apply, None);
 		let report = copy.with_resume(resume).run().await.unwrap();
 		report.read.xpect_eq(4);
 		report.written.xpect_eq(4);
@@ -379,6 +411,23 @@ mod test {
 			.unwrap()
 			.agrees()
 			.xpect_true();
+	}
+
+	/// A page is written in atomic batches where the destination takes
+	/// them, a request a batch through a mount rather than one a row.
+	#[beet_core::test]
+	async fn writes_a_page_in_batches() {
+		let source = memory();
+		seed(&source, 250).await;
+		let faulty = FaultyTableStore::new(InMemoryTableStore::new());
+		TableCopy::new(source, TableStore::new(faulty.clone()))
+			.run()
+			.await
+			.unwrap()
+			.written
+			.xpect_eq(250);
+		faulty.calls(TableOp::Apply).xpect_eq(3);
+		faulty.calls(TableOp::Put).xpect_eq(0);
 	}
 
 	/// A second pass from a day reads only the TIDs minted since, and a

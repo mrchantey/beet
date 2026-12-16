@@ -35,7 +35,10 @@
 #      bounds to its scroll port and is scrolled past it, so this check covers
 #      sizing and cropping together.
 #
-# Waits scale up for a non-localhost host (network latency + a cold page render).
+# Waits scale up for a non-localhost host (network latency + a cold page render),
+# and for any host with SSH_TIMING=remote: a local box whose tables are a local
+# Worker's (the infra-deploy skill's Step 1 through a Worker) waits on that
+# Worker as a deployed box does.
 set -uo pipefail
 
 HOST="${1:?usage: ssh.sh <HOST> <PORT>}"
@@ -46,8 +49,8 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
 # remote hosts get roughly double the settle time at every step
-case "$HOST" in
-	127.0.0.1 | localhost | ::1) BOOT=5; NAV=3; TICK=2 ;;
+case "${SSH_TIMING:-}:$HOST" in
+	:127.0.0.1 | :localhost | :::1) BOOT=5; NAV=3; TICK=2 ;;
 	*) BOOT=10; NAV=6; TICK=4 ;;
 esac
 

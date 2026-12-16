@@ -12,7 +12,7 @@ Beet is an engine for the act of creation. A student learning to code, a company
 
 ## Principles
 
-Wiring atproto into existing software is has some benefits but what makes the integration meaningful is that the software on the other side already lives by the protocol's values, so that a person can leave with their data, run it somewhere else, reshape it without asking, and find their schemas understood by the next tool along. Beet is built on three principles that hold whether or not a network is present, and the atproto integration is what they were always pointing at. That is what Atmospheric means here, in reference to the Atmosphere, the ecosystem around atproto, and it holds for a package that has never seen a network.
+Wiring atproto into existing software has some benefits but what makes the integration meaningful is that the software on the other side already lives by the protocol's values, so that a person can leave with their data, run it somewhere else, reshape it without asking, and find their schemas understood by the next tool along. Beet is built on three principles that hold whether or not a network is present, and the atproto integration is what they were always pointing at. That is what Atmospheric means here, in reference to the Atmosphere, the ecosystem around atproto, and it holds for a package that has never seen a network.
 
 The three are orthogonal. Malleable answers how software changes, agnostic answers where it runs, and decentralized answers whose it is and where it lives. The [home page](/) states each, and these are the working rules under them.
 

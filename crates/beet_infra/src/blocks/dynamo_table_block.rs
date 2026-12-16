@@ -75,6 +75,7 @@ impl StoreBlock for DynamoTableBlock {
 		StoreUri::Dynamo {
 			name: self.table_name(stack).into(),
 			region: Some(stack.aws_region()?.clone()),
+			endpoint: None,
 		}
 		.xok()
 	}

@@ -336,22 +336,33 @@ impl ServedRelease {
 			&format!(
 				r#"<Package name="todos" version="{version}"><Runtime name="server" platform="linux-x64"/></Package>"#
 			),
+			&[],
 		)
 		.await
 	}
 
 	/// Publish the package whose entry is `main`, beside a `linux-x64`
-	/// runtime whose build is the bytes `elf`, into `store` as its home,
-	/// answering the release.
+	/// runtime whose build is the bytes `elf` and each of `files` by its path
+	/// in the package, into `store` as its home, answering the release.
 	pub(crate) async fn publish_test_entry(
 		reach: &PackageStoreReach,
 		main: &str,
+		files: &[(&str, &str)],
 	) -> StrongRef {
 		let source = BlobStore::temp();
 		source
 			.insert(&fwd_path!("todos/main.bsx"), main.to_string())
 			.await
 			.unwrap();
+		for (path, content) in files {
+			source
+				.insert(
+					&FwdPath::new(format!("todos/{path}")).unwrap(),
+					content.to_string(),
+				)
+				.await
+				.unwrap();
+		}
 		source
 			.insert(&fwd_path!("todos/runtime/server/linux-x64/main"), "elf")
 			.await
@@ -491,6 +502,22 @@ mod test {
 		(world, root).xok()
 	}
 
+	/// A release booted by [`boot`], checked to have compiled nothing,
+	/// answering the world and its router.
+	async fn booted_router(bootstrap: &BootstrapConfig) -> (World, Entity) {
+		let (mut world, root) = boot(bootstrap).await.unwrap();
+		world.get::<TemplateError>(root).xpect_none();
+		world.entity(root).contains::<SourceCompile>().xpect_false();
+		let router = world
+			.run_system_cached_with::<_, Result<Entity>, _, _>(
+				find_router,
+				root,
+			)
+			.unwrap()
+			.unwrap();
+		(world, router)
+	}
+
 	/// Every key of `store` with its bytes.
 	async fn contents(store: &BlobStore) -> Vec<(FwdPath, Vec<u8>)> {
 		let mut contents = Vec::new();
@@ -521,6 +548,7 @@ mod test {
 				&reach,
 				r#"<Package name="todos" version="1.0.0"><Runtime name="server" platform="linux-x64"/></Package>
 <Router><Route path="hello" {FixedPage}><p>hello from the release</p></Route></Router>"#,
+				&[],
 			)
 			.await;
 			let served = ServedRelease::read(&reach).await.unwrap().unwrap();
@@ -535,16 +563,7 @@ mod test {
 
 			// boots from its records alone, compiling and writing nothing
 			let before = contents(store).await;
-			let (mut world, root) = boot(&bootstrap).await.unwrap();
-			world.get::<TemplateError>(root).xpect_none();
-			world.entity(root).contains::<SourceCompile>().xpect_false();
-			let router = world
-				.run_system_cached_with::<_, Result<Entity>, _, _>(
-					find_router,
-					root,
-				)
-				.unwrap()
-				.unwrap();
+			let (mut world, router) = booted_router(&bootstrap).await;
 			world
 				.entity_mut(router)
 				.exchange_str(
@@ -605,5 +624,42 @@ mod test {
 				.xpect_contains(scene.as_str())
 				.xpect_contains("hashing to");
 		}
+	}
+
+	/// A release serves a file of its package by path through the folder
+	/// mount naming it, as a source launch does, while `/package` is the
+	/// repo it was read from, records and blobs by cid, where no source path
+	/// resolves: a page script reading `/package/<path>` works from source
+	/// and fails from every release.
+	#[beet_core::test]
+	async fn a_release_serves_its_files_through_a_folder() {
+		let reach = PackageStoreReach::of_uri(
+			StoreUri::parse(&format!(
+				"memory://served-files-{}",
+				uuid_ext::now_v7()
+			))
+			.unwrap(),
+		)
+		.unwrap();
+		ServedRelease::publish_test_entry(
+			&reach,
+			r#"<Package name="todos" version="1.0.0"><Runtime name="server" platform="linux-x64"/></Package>
+<Router><AssetsFolder src="design"/><ServePackage/></Router>"#,
+			&[("design/logo/default.json", r#"{"zoom":1.5}"#)],
+		)
+		.await;
+		let served = ServedRelease::read(&reach).await.unwrap().unwrap();
+		let (mut world, router) = booted_router(&served.bootstrap()).await;
+		world
+			.entity_mut(router)
+			.exchange_str(Request::get("/design/logo/default.json"))
+			.await
+			.xpect_eq(r#"{"zoom":1.5}"#);
+		world
+			.entity_mut(router)
+			.exchange(Request::get("/package/design/logo/default.json"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
 	}
 }

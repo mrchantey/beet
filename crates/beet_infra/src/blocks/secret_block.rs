@@ -314,8 +314,9 @@ impl SecretBlock {
 	}
 }
 
-/// Observer: land the [`StoredSecret`] a `<SecretBlock/>` means for this
-/// launch's [`ServiceAccess`] on its entity. Deferred through the command
+/// Observer: land the [`StoredSecret`] a `<SecretBlock/>` means for how its
+/// stack's secrets are read ([`StackQuery::secret_access`]) on its entity.
+/// Deferred through the command
 /// queue like every attach, so the stack's store declaration, on the stack or
 /// an ancestor, has landed when it resolves.
 pub(crate) fn attach_secret_block(
@@ -327,8 +328,9 @@ pub(crate) fn attach_secret_block(
 		.queue(|mut entity: EntityWorldMut| -> Result {
 			let block = entity.get_or_else::<SecretBlock>()?.clone();
 			let stored =
-				block.stored(BootstrapConfig::get().service_access, || {
-					entity.with_state::<StackQuery, _>(|entity, stacks| {
+				entity.with_state::<StackQuery, _>(|entity, stacks| {
+					let access = BootstrapConfig::get().service_access;
+					block.stored(stacks.secret_access(entity, access), || {
 						stacks.secret_store(entity)
 					})
 				})?;
@@ -542,6 +544,41 @@ mod test {
 			.as_str()
 			.xpect_eq("BEET_TEST_LOCAL_KEY");
 		stored.supplied_by().xpect_none();
+	}
+
+	/// REGRESSION: a deployed role at the local stage, the box's beside a
+	/// Worker under `wrangler dev`, read its ssh host key from parameter
+	/// store, which holds no `local` secret, and failed to serve. It reads
+	/// the launch's environment as a local launch does, and every other
+	/// stage its stack's store.
+	#[beet_core::test]
+	fn the_local_stage_reads_the_launchs_environment() {
+		let block =
+			SecretBlock::new("ssh-host-key", "BEET_TEST_LOCAL_STAGE_KEY");
+		for (stage, id) in [
+			(StageName::LOCAL, EnvSecretStore::ID),
+			(StageName::DEV, SsmSecretStore::ID),
+		] {
+			let mut world = infra_world();
+			let root = world
+				.spawn((
+					Stack::new(stack_name!("app")).with_stage(stage),
+					AwsRegion::new(Stack::TEST_AWS_REGION),
+				))
+				.id();
+			world.flush();
+			world
+				.with_state::<StackQuery, _>(|stacks| {
+					block.stored(
+						stacks.secret_access(root, ServiceAccess::Remote),
+						|| stacks.secret_store(root),
+					)
+				})
+				.unwrap()
+				.store()
+				.id()
+				.xpect_eq(id);
+		}
 	}
 
 	/// The deploy meaning is one `SecureString` parameter at the stack's

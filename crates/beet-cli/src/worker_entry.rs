@@ -73,11 +73,7 @@ async fn fetch(
 	// `wrangler tail`: the site's `LogPlugin` installs a JS-console tracing
 	// subscriber on wasm (see `PrettyTracing`), so the whole stack's diagnostics
 	// surface, not just this entry.
-	let response = handle(req).await;
-	// the work the request left in flight runs after the response, counted to
-	// this request rather than waiting for the next or lost with the isolate
-	ctx.wait_until(settle(&WORKER_WORLD));
-	match response {
+	match handle(req, &ctx).await {
 		Ok(response) => Ok(response),
 		Err(err) => {
 			error!("worker fetch failed: {err}");
@@ -151,7 +147,7 @@ fn seed_env(env: &Env) {
 
 /// Convert the request, route it through the (lazily built) entry world, and
 /// convert the response back.
-async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
+async fn handle(req: WorkerRequest, ctx: &Context) -> Result<WorkerResponse> {
 	let request = WorkerEnv::to_request(req).await?;
 	// one request at a time has the world, so a burst builds it once
 	let mut turn = turn(&WORKER_WORLD).await;
@@ -160,7 +156,10 @@ async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 		.await?
 		.exchange(request)
 		.await;
-	drop(turn);
+	// the turn spans the settle: the work this request left in flight runs
+	// after the response, in this request's context and before the next
+	// request's exchange, never on another's or lost with the isolate
+	ctx.wait_until(turn.settle());
 	// a response declaring no cache policy is stored by nothing, Workers
 	// Cache holding an undeclared one for hours
 	WorkerEnv::to_worker_response(CacheHeaders::or_no_store(response)).await
@@ -201,22 +200,11 @@ async fn build(app: App) -> Result<FetchWorld> {
 	FetchWorld::build(app, resolved).await
 }
 
-/// Settle `slot`'s world once a turn with it comes, where it is built.
-async fn settle(slot: &'static FetchSlot) {
-	if let Some(world) = turn(slot).await.world() {
-		world.settle().await;
-	}
-}
-
-/// A turn with `slot`'s world, polled on this request's own timer. The
-/// runtime cancels as hung a request whose context has nothing pending,
-/// which a request parked on the lock while another awaits a bucket or an
-/// object would be: the release wakes it from the other request's context.
+/// A turn with `slot`'s world, polled on this request's own timer, in
+/// arrival order. The runtime cancels as hung a request whose context has
+/// nothing pending, which a request parked on the lock while another awaits
+/// a bucket or an object would be: the release wakes it from the other
+/// request's context.
 async fn turn(slot: &FetchSlot) -> FetchTurn<'_> {
-	loop {
-		if let Some(turn) = slot.try_lock() {
-			return turn;
-		}
-		time_ext::sleep_millis(1).await;
-	}
+	slot.polled(Duration::from_millis(1)).await
 }

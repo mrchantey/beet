@@ -121,8 +121,7 @@ pub fn Wasm(
 				(Some(repo), Some(url)) if !named => BootstrapConfig {
 					server,
 					watch,
-					stage: BootstrapConfig::get().stage.clone(),
-					..repo.launch_at(url)?
+					..repo.launch_at(url, BootstrapConfig::get())?
 				},
 				_ => BootstrapConfig {
 					package: package

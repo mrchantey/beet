@@ -37,15 +37,18 @@ pub(crate) fn attach_runtime_key(
 }
 
 /// The keyring a deployed role of `entity` reads `key` from: the launch's own
-/// at the [local stage](StageName::LOCAL), else the stack's secret store.
+/// where its stack's secrets are read locally ([`StackQuery::secret_access`]),
+/// else the stack's secret store.
 fn deployed_keyring(
 	stacks: &StackQuery,
 	entity: Entity,
 	key: &RuntimeKey,
 ) -> Result<RuntimeKeyring> {
-	match stacks.resolve(entity).stage().is_local() {
-		true => RuntimeKeyring::local(key.label().clone(), key.env()).xok(),
-		false => stacks
+	match stacks.secret_access(entity, ServiceAccess::Remote) {
+		ServiceAccess::Local => {
+			RuntimeKeyring::local(key.label().clone(), key.env()).xok()
+		}
+		ServiceAccess::Remote => stacks
 			.secret_store(entity)
 			.map(|store| stored_keyring(key, store)),
 	}

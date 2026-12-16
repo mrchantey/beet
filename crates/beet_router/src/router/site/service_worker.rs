@@ -19,6 +19,7 @@
 //!     serves -->|yes| render[rendered from the replica]
 //!     serves -->|no| passthrough[the network]
 //! ```
+use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -85,10 +86,15 @@ impl ServiceWorker {
 	}
 
 	/// Answer the script, naming its build by the cid `files`, its package's,
-	/// hold for its wasm. Never cached, since the browser checks it on every
-	/// navigation. A package holding no build answers a `404` naming the verb
-	/// that builds one.
-	pub(crate) async fn respond(&self, files: &Files) -> Result<Response> {
+	/// hold for its wasm, the worker booting the release `repo` holds where
+	/// the server booted from records. Never cached, since the browser checks
+	/// it on every navigation. A package holding no build answers a `404`
+	/// naming the verb that builds one.
+	pub(crate) async fn respond(
+		&self,
+		files: &Files,
+		repo: Option<&PackageRepo>,
+	) -> Result<Response> {
 		let wasm = self.file(Platform::WASM);
 		let digest =
 			files.0.get(&wasm).map(|blob| blob.cid.clone()).ok_or_else(
@@ -103,7 +109,7 @@ impl ServiceWorker {
 				},
 			)?;
 		Response::ok_body(
-			self.script(BootstrapConfig::get(), digest.as_str())?,
+			self.script(BootstrapConfig::get(), repo, digest.as_str())?,
 			MediaType::Javascript,
 		)
 		// the browser checks the script itself on every navigation
@@ -132,13 +138,27 @@ impl ServiceWorker {
 
 	/// The worker's script: its build's glue imported and its launch, in
 	/// `server`'s stage, its wasm and the marks of its edited state set, and
-	/// [`IndexedDbProtocol::script`], before `service_worker.js`.
-	fn script(&self, server: &BootstrapConfig, digest: &str) -> Result<String> {
-		let package = self.package.as_ref().map(StoreUri::http).transpose()?;
-		let launch = BootstrapConfig {
-			package,
-			entry: self.entry.clone(),
-			..server.served_launch()
+	/// [`IndexedDbProtocol::script`], before `service_worker.js`. A `server`
+	/// booted from records launches the worker on the release `repo` holds,
+	/// by record through `package`, as a page's `<Wasm>` boots its tab, since
+	/// the worker has no compiler for the entry's source.
+	fn script(
+		&self,
+		server: &BootstrapConfig,
+		repo: Option<&PackageRepo>,
+		digest: &str,
+	) -> Result<String> {
+		let launch = match (repo, &self.package) {
+			(Some(repo), Some(url)) => repo.launch_at(url, server)?,
+			_ => BootstrapConfig {
+				package: self
+					.package
+					.as_ref()
+					.map(StoreUri::http)
+					.transpose()?,
+				entry: self.entry.clone(),
+				..server.served_launch()
+			},
 		}
 		.to_script("")?;
 		let glue = format!("/{}?build={digest}", self.file(Platform::JS));
@@ -210,7 +230,6 @@ pub fn ServiceWorkerScript(workers: Query<&ServiceWorker>) -> Result<Snippet> {
 #[cfg(all(test, feature = "compile"))]
 mod test {
 	use super::*;
-	use crate::prelude::*;
 	use crate::router::site::serve_runtimes::test::served_runtimes;
 	use beet_ui::prelude::*;
 
@@ -292,12 +311,50 @@ mod test {
 				stage: StageName::PROD,
 				..default()
 			},
+			None,
 			"digest",
 		)
 		.unwrap()
 		.xpect_contains(
 			"globalThis.beetBootstrap = \"--entry=main.bsx --stage=prod\"",
 		);
+	}
+
+	/// REGRESSION: a server booted from records launched its worker on the
+	/// entry's source, which the worker cannot compile, so every navigation
+	/// of a user who had edited anything answered `503`. It boots the
+	/// release by record instead, pinned and in the server's stage, as the
+	/// tab does.
+	#[beet_core::test]
+	fn the_worker_boots_its_servers_release() {
+		let cid = Cid::new(Cid::DAG_CBOR, b"release");
+		let repo = PackageRepo::new(
+			PackageUri::parse(
+				"at://did:web:localhost/beet-site@0.0.12?pds=memory://repo",
+			)
+			.unwrap(),
+			Some(cid.clone()),
+		)
+		.unwrap();
+		ServiceWorker {
+			runtime: RuntimeName::parse("beet-sw").unwrap(),
+			package: Some(Url::coerce("/package")),
+			entry: Some("main.bsx".into()),
+		}
+		.script(
+			&BootstrapConfig {
+				stage: StageName::PROD,
+				..default()
+			},
+			Some(&repo),
+			"digest",
+		)
+		.unwrap()
+		.xpect_contains(&format!(
+			"globalThis.beetBootstrap = \"--package=at://did:web:localhost/beet-site@0.0.12?pds=http:package --package-cid={cid} --stage=prod\""
+		))
+		.xnot()
+		.xpect_contains("main.bsx");
 	}
 
 	/// A package holding no build answers the script with a `404`.

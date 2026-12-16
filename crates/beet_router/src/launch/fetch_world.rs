@@ -6,6 +6,7 @@ use beet_core::exports::SendWrapper;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
+use std::collections::VecDeque;
 
 /// An entry's world, built once per isolate and driven per request through
 /// the same `entity.exchange(request) -> Response` seam every server uses.
@@ -101,21 +102,94 @@ pub struct FetchWorld {
 /// # })
 /// # .unwrap();
 /// ```
-pub struct FetchSlot(async_lock::Mutex<Option<SendWrapper<FetchWorld>>>);
+pub struct FetchSlot {
+	/// The world, held by the request whose turn it is.
+	world: async_lock::Mutex<Option<SendWrapper<FetchWorld>>>,
+	/// The requests waiting a [`polled`](Self::polled) turn, in arrival
+	/// order.
+	queue: std::sync::Mutex<TurnQueue>,
+}
 
 impl FetchSlot {
 	/// An empty slot, its world built on its first turn.
-	pub const fn new() -> Self { Self(async_lock::Mutex::new(None)) }
+	pub const fn new() -> Self {
+		Self {
+			world: async_lock::Mutex::new(None),
+			queue: std::sync::Mutex::new(TurnQueue {
+				next: 0,
+				waiting: VecDeque::new(),
+			}),
+		}
+	}
 
 	/// Wait for a turn with the slot's world.
-	pub async fn lock(&self) -> FetchTurn<'_> { FetchTurn(self.0.lock().await) }
+	pub async fn lock(&self) -> FetchTurn<'_> {
+		FetchTurn(self.world.lock().await)
+	}
 
-	/// A turn with the slot's world if no request has it, else `None`: for
-	/// a host that must wait on its own events rather than on another
-	/// request's release, ie a Worker, whose runtime cancels as hung a
-	/// request waiting on nothing of its own.
-	pub fn try_lock(&self) -> Option<FetchTurn<'_>> {
-		self.0.try_lock().map(FetchTurn)
+	/// A turn with the slot's world polled every `interval` on the caller's
+	/// own timer, for a host that must wait on its own events rather than
+	/// on another request's release, ie a Worker, whose runtime cancels as
+	/// hung a request waiting on nothing of its own. Turns are granted in
+	/// the order they were asked for, so a burst is answered first come
+	/// first served and no request starves behind the ones polling luckier:
+	/// a request signed with a runtime key must reach its turn within the
+	/// signature's window.
+	pub async fn polled(&self, interval: Duration) -> FetchTurn<'_> {
+		let ticket = TurnTicket::take(&self.queue);
+		loop {
+			if ticket.is_next()
+				&& let Some(world) = self.world.try_lock()
+			{
+				return FetchTurn(world);
+			}
+			time_ext::sleep(interval).await;
+		}
+	}
+}
+
+/// The tickets of a [`FetchSlot`]'s polled turns.
+struct TurnQueue {
+	/// The ticket handed out next.
+	next: u64,
+	/// The tickets still waiting, oldest first.
+	waiting: VecDeque<u64>,
+}
+
+/// A place in a [`TurnQueue`], left as it drops: on its turn, or when the
+/// request waiting is cancelled.
+struct TurnTicket<'a> {
+	queue: &'a std::sync::Mutex<TurnQueue>,
+	ticket: u64,
+}
+
+impl<'a> TurnTicket<'a> {
+	/// Join the back of `queue`.
+	fn take(queue: &'a std::sync::Mutex<TurnQueue>) -> Self {
+		let mut tickets = queue.lock().unwrap_or_else(|err| err.into_inner());
+		let ticket = tickets.next;
+		tickets.next += 1;
+		tickets.waiting.push_back(ticket);
+		Self { queue, ticket }
+	}
+
+	/// Whether every ticket ahead of this one has had its turn.
+	fn is_next(&self) -> bool {
+		self.queue
+			.lock()
+			.unwrap_or_else(|err| err.into_inner())
+			.waiting
+			.front() == Some(&self.ticket)
+	}
+}
+
+impl Drop for TurnTicket<'_> {
+	fn drop(&mut self) {
+		self.queue
+			.lock()
+			.unwrap_or_else(|err| err.into_inner())
+			.waiting
+			.retain(|ticket| *ticket != self.ticket);
 	}
 }
 
@@ -128,6 +202,17 @@ impl FetchTurn<'_> {
 	/// The slot's world, `None` until built.
 	pub fn world(&mut self) -> Option<&mut FetchWorld> {
 		self.0.as_mut().map(|world| &mut **world)
+	}
+
+	/// Settle the slot's world, where it is built, then release the turn. A
+	/// request's turn spans its settle, so the work its exchange left in
+	/// flight finishes before the next turn's exchange drives the world: in a
+	/// Worker each request's I/O runs in its own request's context, which
+	/// workerd requires of every stream and body.
+	pub async fn settle(mut self) {
+		if let Some(world) = self.world() {
+			world.settle().await;
+		}
 	}
 
 	/// The slot's world, built with `build` on its first turn. A build that
@@ -451,5 +536,80 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains("About");
+	}
+
+	/// A polled turn goes to the request that asked first, however often a
+	/// later one polls: an unlucky request on a busy Worker otherwise waits
+	/// past its signature's window.
+	#[beet_core::test]
+	async fn grants_polled_turns_in_arrival_order() {
+		let slot = FetchSlot::new();
+		let order = std::cell::RefCell::new(Vec::new());
+		let held = slot.lock().await;
+		let first = async {
+			let _turn = slot.polled(Duration::from_millis(20)).await;
+			order.borrow_mut().push("first");
+		};
+		let second = async {
+			let _turn = slot.polled(Duration::from_millis(1)).await;
+			order.borrow_mut().push("second");
+		};
+		let release = async {
+			time_ext::sleep_millis(5).await;
+			drop(held);
+		};
+		async_ext::join3(first, second, release).await;
+		order.into_inner().xpect_eq(vec!["first", "second"]);
+	}
+
+	/// A request cancelled while it waits leaves the queue, so the next
+	/// still has its turn.
+	#[beet_core::test]
+	async fn a_cancelled_wait_leaves_the_queue() {
+		let slot = FetchSlot::new();
+		let held = slot.lock().await;
+		async_ext::timeout(
+			Duration::from_millis(5),
+			slot.polled(Duration::from_millis(1)),
+		)
+		.await
+		.is_err()
+		.xpect_true();
+		drop(held);
+		async_ext::timeout(
+			Duration::from_secs(1),
+			slot.polled(Duration::from_millis(1)),
+		)
+		.await
+		.is_ok()
+		.xpect_true();
+	}
+
+	/// A turn spans its settle: the next polled turn comes only once the
+	/// work the last exchange left in flight has landed.
+	#[beet_core::test]
+	async fn the_next_turn_waits_for_the_settle() {
+		let (fetch_world, _) = fetch_world(&[("main.bsx", ENTRY)]).await;
+		let slot = FetchSlot::new();
+		let mut turn = slot.lock().await;
+		let landed =
+			std::sync::Arc::new(core::sync::atomic::AtomicBool::new(false));
+		let task_landed = landed.clone();
+		turn.get_or_build(async move || fetch_world.xok())
+			.await
+			.unwrap()
+			.world_mut()
+			.run_async(async move |_| {
+				time_ext::sleep_millis(5).await;
+				task_landed.store(true, core::sync::atomic::Ordering::SeqCst);
+			});
+		let next = async {
+			let _turn = slot.polled(Duration::from_millis(1)).await;
+			landed.load(core::sync::atomic::Ordering::SeqCst)
+		};
+		async_ext::join3(turn.settle(), next, async {})
+			.await
+			.1
+			.xpect_true();
 	}
 }
