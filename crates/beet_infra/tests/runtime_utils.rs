@@ -1,10 +1,8 @@
 //! The lifecycle every compute's live suite runs: a test package deployed,
 //! changed and deployed again, rolled back and forward through the stack's
 //! own verbs, then destroyed.
-// each suite including this module uses the one lifecycle
+// each suite uses part of the one lifecycle
 #![allow(dead_code)]
-
-beet_core::test_main!();
 
 use beet_action::prelude::*;
 use beet_core::prelude::*;

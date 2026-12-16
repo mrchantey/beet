@@ -91,16 +91,16 @@ The `winit,extra,ml` features only gate windowed scene code (scene modules in `b
 
 The no-code `.bsx` scenes run through the installed beet CLI (when editing rust, `cargo run -p beet-cli --features=.. -- <args>` instead, so the scenes run against the working tree). Each entry documents its own `beet --entry=..` command in its header, and an entry that declares its hard requirements with `<RequireCfg>` fails fast on a leaner binary, naming what is missing. The self-terminating ones render and exit:
 
-A documented command never carries a feature check: that is the entry's own `<RequireCfg>`'s job. The binary still has to *link* the capability though, and the demo scenes name actions from `beet_extra`, which is the `extra` cargo feature. Build the CLI once with what the set needs and run everything against it:
+A documented command never carries a feature check: that is the entry's own `<RequireCfg>`'s job. The binary still has to *link* the capability though, and the demo scenes name actions from `beet_extra`, which is the `extra` cargo feature. The default build links it, so build the CLI once and run everything against it:
 
 ```sh
-cargo build -p beet-cli --features=extra        # every scene below except the ml one
-cargo build -p beet-cli --features=extra,ml     # adds `hello_ml.bsx`
+cargo build -p beet-cli                  # every scene below except the ml one
+cargo build -p beet-cli --features=ml    # adds `hello_ml.bsx`
 ```
 
 Every action scene naming a `beet_extra` action (`hello_world`, `simple_action`, `long_running`, `malenia`, `state_machine`, `scripting`) declares `<RequireCfg cfg="feature:extra"/>` beside its root element, where the entry prescan consumes it rather than building it into the `<Sequence>`, so a binary without `extra` refuses the load before anything builds, logging `this binary does not satisfy <RequireCfg cfg="feature:extra"/>` with the unmet `feature:extra` on the next line. `behavior_tree`, `repeat_while`, `utility_ai` and `world_script` use only the core vocabulary and run on any build. `winit` enables `extra`, so the windowed build satisfies the requirement too.
 
-The `ml` build pulls `winit` and bevy_render, so every scene brings up a wgpu device and compiles bevy's compute pipelines on its async compute pool whether or not it needs a GPU; a short scene exits while those compiles are still in the driver. A segfault inside `libnvidia-glcore` during `create_compute_pipeline` (or an `NVVM compilation failed` + `DeviceLost` log) is an exit tearing the driver down beneath that thread, which `process_ext::exit` avoids by `_exit`ing. It is a regression, never host noise: `__GL_SHADER_DISK_CACHE=0` forces every compile through the driver and reproduces it on every short scene. The `extra`-only binary is still the faster build for everything but the ml scene.
+The `ml` build pulls `winit` and bevy_render, so every scene brings up a wgpu device and compiles bevy's compute pipelines on its async compute pool whether or not it needs a GPU; a short scene exits while those compiles are still in the driver. A segfault inside `libnvidia-glcore` during `create_compute_pipeline` (or an `NVVM compilation failed` + `DeviceLost` log) is an exit tearing the driver down beneath that thread, which `process_ext::exit` avoids by `_exit`ing. It is a regression, never host noise: `__GL_SHADER_DISK_CACHE=0` forces every compile through the driver and reproduces it on every short scene. The default binary is still the faster build for everything but the ml scene.
 
 ```sh
 beet --entry=examples/hello                                       # prints "hello world"
@@ -116,11 +116,11 @@ Skip: `examples/spatial/*.bsx`, `examples/action/wgpu-action.bsx` and `examples/
 The `examples/infra/*.bsx` deploy entries are never run (they deploy), but each is a `CliServer` root, strict by requirement, so its `--help` is the offline check that every route's params render as the strict refusal reads them: every entry exits 0 listing its routes and their flags, `bucket.bsx`'s listing `--s3-backend` under "Inherited params" (its `StateBackendToggle` middleware). Only ever pass `--help` at the root, never a route path, which is a real deploy. `custom_handle_domain.bsx` also requires `feature:atproto`, so a binary without it refuses it naming that. `cloudflare_tables.bsx` is no deploy entry but the document a Worker serves under `wrangler dev`, a bare `<Router>` with no `CliServer`, so a native launch has nothing to answer `--help` and idles: the loop selects the entries by their `<CliServer>` root.
 
 ```sh
-cargo build -p beet-cli --features=infra,extra,atproto
+cargo build -p beet-cli
 for f in $(grep -l '<CliServer' examples/infra/*.bsx); do beet --entry=$f --help > /dev/null || echo "FAIL $f"; done
 ```
 
-Every other scene in `examples/action/` exits 0 (`wgpu-action.bsx` requires `feature:winit`, so a leaner binary refuses it before anything builds). Verify a refusal once per sweep against a binary built without `extra` (`cargo build -p beet-cli`): `hello_world.bsx` must exit nonzero naming `feature:extra`. A `() -> Outcome` load exits zero once it resolves whatever the outcome (an outcome is a branch, not an error), so `malenia.bsx` and `repeat_while.bsx`, whose `<Repeat>` ends by returning its body's fail, report a completed run. Only a scene carrying `{OutcomeOverload{error_on_fail:true}}` turns a `Fail` into a nonzero exit.
+Every other scene in `examples/action/` exits 0 (`wgpu-action.bsx` requires `feature:winit`, so a leaner binary refuses it before anything builds). Verify a refusal once per sweep against a binary built without `extra` (`cargo build -p beet-cli --no-default-features --features=scene,net`): `hello_world.bsx` must exit nonzero naming `feature:extra`. A `() -> Outcome` load exits zero once it resolves whatever the outcome (an outcome is a branch, not an error), so `malenia.bsx` and `repeat_while.bsx`, whose `<Repeat>` ends by returning its body's fail, report a completed run. Only a scene carrying `{OutcomeOverload{error_on_fail:true}}` turns a `Fail` into a nonzero exit.
 
 ## Not Verifiable Via CLI (skip)
 
@@ -139,7 +139,7 @@ A pure compile check is still useful for the skipped set. The first three cover 
 cargo check -p beet --features=winit,extra,ml       # beet_extra ML scenes (fetch etc.)
 cargo check -p beet --features=winit,extra,spatial  # beet_extra spatial scenes (flock etc.)
 cargo check -p beet --features=thread            # thread scene templates
-cargo check -p beet-cli --features infra         # examples/infra/*.bsx deploy templates
+cargo check -p beet-cli                          # examples/infra/*.bsx deploy templates
 cargo check -p beet-cli --features av            # examples/av/*.bsx, beet_av's actions
 ```
 

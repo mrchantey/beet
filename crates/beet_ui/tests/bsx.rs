@@ -2,7 +2,6 @@
 //! literals with type-inferred reflect, `$` references and bindings, spreads,
 //! `bx:` directives, slots, and events, asserted on the spawned tree. A `.bsx`
 //! snippet must spawn the same tree the equivalent `rsx!` builds.
-beet_core::test_main!();
 
 use beet_core::prelude::*;
 use beet_net::prelude::*;

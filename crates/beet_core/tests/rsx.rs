@@ -2,15 +2,8 @@
 //! elements, components, templates, spreads, values, and events. The `rsx!`
 //! macro and its snippet runtime live in `beet_core`, so this tests core
 //! machinery (the built tree), independent of any renderer.
-beet_core::test_main!();
 
-// alias the crate's modules at the test root so the `crate::…` paths the `rsx!`
-// / `#[template]` / `#[beet_core::test]` macros emit resolve in this integration
-// test (whose `CARGO_PKG_NAME` is `beet_core`).
-use beet_core::exports;
-use beet_core::prelude;
 use beet_core::prelude::*;
-use beet_core::testing;
 
 /// A spawn-capable template world (the minimal substrate + document plugins).
 fn world() -> World { (TemplatePlugin, RecordPlugin).into_world() }

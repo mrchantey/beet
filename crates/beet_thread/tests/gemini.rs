@@ -1,9 +1,6 @@
-beet_core::test_main!();
-
 use beet_thread::prelude::*;
 
-#[path = "utils/post_streamer.rs"]
-mod post_streamer;
+use crate::post_streamer;
 
 fn completions_streamer() -> CompletionsStreamer {
 	GeminiProvider::gemini_2_5_flash()

@@ -6,6 +6,8 @@ description = "Bevy UI trees for HTML, browser DOM, and terminal rendering"
 documentation = "https://docs.rs/beet_ui"
 homepage.workspace = true
 repository.workspace = true
+# `tests/` holds modules of `tests/main.rs`, so every target is declared
+autotests = false
 license.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -254,26 +256,8 @@ web-sys = { workspace = true, features = [
 [lib]
 harness = false
 
+# every integration suite in one binary, `tests/main.rs`
 [[test]]
-name = "template"
-path = "tests/template.rs"
+name = "main"
+path = "tests/main.rs"
 harness = false
-required-features = ["template"]
-
-[[test]]
-name = "widgets"
-path = "tests/widgets.rs"
-harness = false
-required-features = ["template"]
-
-[[test]]
-name = "bsx"
-path = "tests/bsx.rs"
-harness = false
-required-features = ["scene"]
-
-[[test]]
-name = "schema"
-path = "tests/schema.rs"
-harness = false
-required-features = ["scene", "json"]

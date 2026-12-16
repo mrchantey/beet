@@ -3,11 +3,6 @@
 //! Each test spawns a widget into a minimal template world and asserts the
 //! shape of the produced entity tree — root tag, semantic classes, attribute
 //! presence, slotted content. Renderer tests live with the renderer.
-//!
-//! Gated behind `feature = "template"` (matching `Cargo.toml`'s
-//! `required-features`).
-#![cfg(feature = "template")]
-beet_core::test_main!();
 
 use beet_core::prelude::*;
 use beet_net::prelude::RequestParts;

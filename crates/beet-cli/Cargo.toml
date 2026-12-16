@@ -16,7 +16,10 @@ name = "beet"
 path = "src/main.rs"
 
 [features]
-default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector"]
+# The native tool build: every `just` recipe, a bare `cargo run -p beet-cli`
+# and the wasm runner share it, so none builds the graph again with a set of
+# its own. A deployed runtime names its features with `--no-default-features`.
+default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io", "vector", "infra", "atproto", "sqlite", "extra"]
 # `--watch`'s channel to the pages and runtimes a server serves
 # (`<ClientIoRoute/>`), so a page reloads, and a runtime in the tab follows,
 # an edit on the server. In the default native set; a binary serving no
@@ -38,7 +41,8 @@ qrcode = ["dep:qrcode", "dep:image"]
 geoip = ["beet/geoip"]
 # `SqliteStore`: a database file as a store, and the in-memory database a
 # `TableArchive` builds, so a job archiving cold rows (the analytics rollup)
-# runs in this binary, a Worker's included.
+# runs in this binary, a Worker's included. In the default set, since a local
+# launch reads its package tables through it.
 sqlite = ["beet/sqlite"]
 # The conformance suites as verbs a deployed stage is checked with, ie
 # `tables/conformance` through a Worker's signed mount, never in a deployed
@@ -53,8 +57,8 @@ vector = ["beet/vector_raster", "beet/vector_animated_svg"]
 pdf = ["dep:lopdf"]
 # The `beet_extra` example capabilities (`BeetExtraPlugin`): the example
 # actions/tools/templates the demo `.bsx` entries name (eg `<CalculatorToolset/>`,
-# `<DeployVerbs/>`, the perceive-act agent). Explicit opt-in: `thread`/`infra` link
-# their runtimes without it, and a demo entry declares
+# `<DeployVerbs/>`, the perceive-act agent). In the default set; `thread`/`infra`
+# link their runtimes without it, and a demo entry declares
 # `<RequireCfg cfg="feature:extra"/>`. The facade's `thread`/`infra` weakly
 # forward the matching `beet_extra` sub-feature, so co-enabling this lights the
 # relevant example set up.
@@ -77,10 +81,10 @@ voice = ["thread", "av", "beet/voice"]
 voice_rig = ["voice", "beet/voice_rig"]
 # The cloudflare/aws deploy blocks + route actions, so one `beet` binary runs an
 # infra deploy entry (eg `examples/infra/cloudflare_workers.bsx deploy`).
-# Opt-in (like `winit`), so a plain `beet` never links the deploy
-# machinery. The example deploy templates (`<DeployVerbs/>`, `<SiteSync/>`, ...)
-# ride the separate `extra` feature. Run with:
-# `cargo run -p beet-cli --features infra,extra -- --entry=examples/infra/cloudflare_workers.bsx deploy`.
+# In the default set, the tool build; a deployed runtime leaves it out. The
+# example deploy templates (`<DeployVerbs/>`, `<SiteSync/>`, ...) ride the
+# separate `extra` feature. Run with:
+# `cargo run -p beet-cli -- --entry=examples/infra/cloudflare_workers.bsx deploy`.
 # `beet/mail` carries the network and mail stack with it, so a deploy entry
 # declaring `<VpcBlock/>`/`<StalwartBlock/>`/`<MailDomainBlock/>` resolves those
 # tags from the same build rather than needing a feature of its own.
@@ -91,8 +95,8 @@ infra = ["beet/cloudflare_block", "beet/lambda_block", "beet/scheduled_job_block
 # writes reach a real PDS, handles resolve. Lean, so a serving binary can link
 # it without the deploy machinery; with `infra` too it brings the handle block
 # and its probe (`<AtprotoHandleBlock/>`, `<AtprotoHandleProbe/>`), so the site
-# entry's `social` stack resolves its tags. Run with:
-# `cargo run -p beet-cli --features infra,extra,atproto -- --entry=site social deploy --stage=prod`.
+# entry's `social` stack resolves its tags. In the default set. Run with:
+# `cargo run -p beet-cli -- --entry=site social deploy --stage=prod`.
 atproto = ["beet/atproto"]
 # The optional standard site content formats, Leaflet today, for a publication
 # naming `content="pub.leaflet.content"`. The site needs none of them, so it

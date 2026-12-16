@@ -73,110 +73,107 @@ beet *args:
 # AWS credential.
 # `--entry=site`: the SITE entry declares its own resources and deploy verbs, so
 # the runtime that runs on them is the thing that provisions them.
-# `infra` links the deploy blocks and the IaC verb routes, and `atproto` the
-# social stack's block, which the package lists. The site names no example
-# plugin, so `extra` is never linked. Without them the entry
-# still loads whole, with the deploy tags inert and `all` excluded, naming the
-# features it needs. `sqlite` keeps the package tables a local launch reaches,
-# a file per partition, which every scene the entry builds reads its patches from.
-_site-features := "infra,atproto,sqlite"
+# Every recipe below runs beet-cli at its default features, the one tool build
+# a bare `cargo run -p beet-cli` makes too, so they share it and everything
+# under it: a recipe asking for a set of its own builds the whole graph again.
 beet-deploy *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site all/deploy "$@"
+  cargo run -p beet-cli -- --entry=site all/deploy "$@"
 # Any verb the site entry declares, ie `just beet-site atproto/login beet.org`
 # or `just beet-site secrets/ls`.
 beet-site *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site "$@"
-# Every recipe over the site entry carries `atproto`: a build without it drops the
-# social stack's declarations, so an elevated run would converge the deploy
-# credential without that stack's grant.
+  cargo run -p beet-cli -- --entry=site "$@"
+# Every recipe over the site entry carries `atproto` in the default set: a
+# build without it drops the social stack's declarations, so an elevated run
+# would converge the deploy credential without that stack's grant.
 #
 # The site entry's STAGE stack alone, the Lightsail box and its stores:
 # `just site-stage deploy|plan|destroy|.. [--stage=prod]`, for targeted work.
 site-stage *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site "$@"
+  cargo run -p beet-cli -- --entry=site site "$@"
 # Release what changed and roll the box onto it, with no zone or storage layer
 # (site assets: `site-shared push`).
 beet-sync *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site/sync "$@"
+  cargo run -p beet-cli -- --entry=site site/sync "$@"
 # A shell on the deployed box's management sshd, or one command with
 # `--command=..`, logged in through the stack's ssh authority.
 beet-ssh *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site/ssh "$@"
+  cargo run -p beet-cli -- --entry=site site/ssh "$@"
 # Tail the deployed instance's logs.
 beet-watch *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site/watch "$@"
+  cargo run -p beet-cli -- --entry=site site/watch "$@"
 # Check g on a deployed stage: the table conformance suite and an unsigned
 # refusal through its Worker's signed mount, signed with the key its stack's
 # secret store holds. Never prod. A local Worker's mount is the workspace
 # entry's, beside the site's compile lock: `cargo run -p beet-cli --features
 # testing -- --stage=local tables/conformance
-# --mount=http://127.0.0.1:8787/_tables`.
+# --mount=http://127.0.0.1:8787/_tables`. The one tool build apart, since
+# `testing` links the conformance suites as verbs no other tool run carries.
 beet-conformance *args:
-  cargo run -p beet-cli --features {{ _site-features }},testing -- --entry=site --service-access=remote tables/conformance "$@"
+  cargo run -p beet-cli --features testing -- --entry=site --service-access=remote tables/conformance "$@"
 # Refresh the files site/assets borrows from the workspace tree (the geoip
 # database, the robot faces), and regenerate any of the site's derived files
 # that is stale or missing. Every publish does the same into its assembled copy.
 beet-assets *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site/assets "$@"
+  cargo run -p beet-cli -- --entry=site site/assets "$@"
 # Tear the deployed stage stack down (pass --stage=prod for the prod stack).
 # Stage only: the `shared` stage (the assets bucket) has its own verbs under
 # `site-shared`, and the package deploy lists no `destroy`.
 beet-destroy *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site/destroy --force "$@"
+  cargo run -p beet-cli -- --entry=site site/destroy --force "$@"
 # Resolve the stage stack's deploy config without touching cloud (safe
 # pre-apply check).
 beet-validate *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site/validate "$@"
+  cargo run -p beet-cli -- --entry=site site/validate "$@"
 # Show the stage stack's tofu plan without applying (eyeball before deploy).
 beet-plan *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site/plan "$@"
+  cargo run -p beet-cli -- --entry=site site/plan "$@"
 # Re-encrypt the stage stack's state under the current `TF_STATE_PASSPHRASE`
 # (the record's roll note has the surrounding steps); the shared and social
 # stacks take the same verb as args: `just site-shared roll-state`.
 beet-roll-state *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site site/roll-state "$@"
+  cargo run -p beet-cli -- --entry=site site/roll-state "$@"
 # The WORKSPACE assets bucket (`beet--shared--assets`), the source of record for
 # ./assets: `just beet-shared plan|apply|pull|push|..`. Rooted at the workspace
 # entry, since these assets belong to the workspace rather than to the website.
 beet-shared *args:
-  cargo run -p beet-cli --features infra,extra -- shared "$@"
+  cargo run -p beet-cli -- shared "$@"
 # The stores the live store suites run against (`beet--test--dynamo`,
 # `beet--test--store`, `beet--test--table`): `just beet-test deploy` once, then
 # `cargo test -p beet_net --features aws,ureq,rustls-tls --lib -- --ignored`.
 beet-test *args:
-  cargo run -p beet-cli --features infra,extra -- test "$@"
+  cargo run -p beet-cli -- test "$@"
 # A person's IAM Identity Center sign in: `just sso login` (`--no-browser`
 # from an ssh session), `just sso status|logout`, and `just sso invite <email>`
-# as `beet admin`. The routes link with the deploy crates, hence `infra,extra`.
+# as `beet admin`. The routes link with the deploy crates, `infra` and `extra`.
 sso *args:
-  cargo run -p beet-cli --features infra,extra -- sso "$@"
+  cargo run -p beet-cli -- sso "$@"
 # The SITE assets bucket (`beet-site--shared--assets`), the source of record for
 # ./site/assets: `just site-shared plan|apply|pull|push|mirror|..` (`mirror` is a
 # push that also prunes what `site/assets` no longer holds).
 site-shared *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site shared "$@"
+  cargo run -p beet-cli -- --entry=site shared "$@"
 # The atproto handles under beet.org and the blog's standard.site records (the
 # site entry's `social` stack): `just site-social plan|deploy|probe|destroy
 # --stage=prod`, and `just site-social publish --only=<slug>`. Prod only for
 # the handles: the block's `dns_stage` publishes nothing from any other stage.
 # `atproto` with `infra` links the block and the publish sequence.
 site-social *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site social "$@"
+  cargo run -p beet-cli -- --entry=site social "$@"
 # Diff the beet.org zone against every stack the site entry declares, reporting
 # the strays; `--fix` deletes them. Built with `atproto` so the handle records
 # are declarations rather than strays.
 site-audit *args:
-  cargo run -p beet-cli --features {{ _site-features }} -- --entry=site audit "$@"
+  cargo run -p beet-cli -- --entry=site audit "$@"
 # The beetmania example (`examples/beetmania`, https://beetmania.beet.org), every
 # command its entry declares: `just beetmania serve --server=http` to serve it,
 # `assets` to borrow and derive its icons, cards and images, `deploy|sync|watch
 # --stage=prod` for its lambda stack, `social deploy|probe --stage=prod` for its
 # handle record and `social publish --only=<slug> --announce=<slug>` for its
 # blog. Prod only: its hostname and handle record publish from no other stage.
-# `infra` links the deploy verbs and `atproto` the social ones, one build for
-# all of them.
+# `infra` links the deploy verbs and `atproto` the social ones, both in the
+# default set.
 beetmania *args:
-  cargo run -p beet-cli --features infra,atproto -- --entry=examples/beetmania "$@"
+  cargo run -p beet-cli -- --entry=examples/beetmania "$@"
 # There is no mint recipe: the deploy credentials (`<AwsDeployCredential/>`,
 # `<CloudflareDeployCredential/>`) are kept in line with the declarations by an
 # elevated deploy. Any deploy recipe above takes `--elevated`, which asks for the
@@ -250,15 +247,32 @@ test-all *args:
 	# widget tests. Per-crate, through `_core-features`, is the reliable form.
 	# `|| exit 1` on every loop: a `for` loop exits with the status of its *last*
 	# iteration, so without it a failing package in the middle is silently passed over.
-	for pkg in {{ _extra-pkgs }}; do just _test-pkgs "$pkg" {{ args }} || exit 1; done
-	for pkg in {{ _extra-pkgs-wasm }}; do just _test-pkgs-wasm "$pkg" {{ args }} || exit 1; done
-	# beet-cli is not in `_core-pkgs`: it is the binary crate, so `_core-features`'
-	# enumerate-everything approach would co-enable mutually exclusive target
-	# features (`web`/`cloudflare` alongside the native stack). `--all-features` is
-	# safe here because its wasm-only deps are already target-gated.
-	cargo test -p beet-cli --all-features {{ args }} -- {{ test-threads }}
-	just test-facade-doc {{ args }}
-	just test-acceptance {{ args }}
+	for pkg in {{ _extra-pkgs }}; do just test-crate "$pkg" {{ args }} || exit 1; done
+	for pkg in {{ _extra-pkgs-wasm }}; do just test-crate-wasm "$pkg" {{ args }} || exit 1; done
+	just test-crate beet-cli {{ args }}
+	just test-crate beet {{ args }}
+
+# One crate's tests at its canonical feature set, the set every run of the crate
+# shares: hand-picked `--features` build a new variant of the crate and of
+# everything above it, so reach for them last (`AGENTS.md`, Testing). Args go to
+# `cargo test` before its `--`, ie `just test-crate beet_core --lib my_case`.
+# - `beet-cli` is the binary crate, so `_core-features`' enumerate-everything
+#   approach would co-enable mutually exclusive target features (`web`/`cloudflare`
+#   alongside the native stack). `--all-features` is safe here because its
+#   wasm-only deps are already target-gated.
+# - `beet`, the facade, is its README's doctests and its acceptance suites.
+test-crate pkg *args:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	case "{{ pkg }}" in
+		beet-cli) cargo test -p beet-cli --all-features {{ args }} $(just _binary-args {{ args }}) ;;
+		beet) just test-facade-doc {{ args }} && just test-acceptance {{ args }} ;;
+		*) just _test-pkgs "{{ pkg }}" {{ args }} ;;
+	esac
+
+# One crate's wasm tests at its canonical wasm feature set, under deno.
+test-crate-wasm pkg *args:
+	just _test-pkgs-wasm "{{ pkg }}" {{ args }}
 
 # `--all-features` is never safe workspace-wide: it enables `cuda`, whose
 # `cudarc` build script cannot build on every host. Both recipes below therefore
@@ -356,13 +370,25 @@ _core-features pkgs extra="":
 	done | grep -vE "$exclude")
 	echo "--features $(paste -sd, - <<< "$feats")"
 
+# The test binaries' args: `test-threads` unless the caller passes its own after
+# a `--`, ie `-- --log-runs --test-threads=1`.
+_binary-args *args:
+	@case " {{ args }} " in *" -- "*) ;; *) echo "-- {{ test-threads }}" ;; esac
+
 # Shared native cargo test runner over a space-separated list of crates.
 _test-pkgs pkgs *args:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	feats=$(just _core-features "{{ pkgs }}")
 	crates=$(printf -- "-p %s " {{ pkgs }})
-	cargo test $crates $feats {{ args }} -- {{ test-threads }}
+	cargo test $crates $feats {{ args }} $(just _binary-args {{ args }})
+
+# Every wasm test build, debuginfo stripped as each module links: `wasm-bindgen`
+# reads the whole module into memory, and `beet_extra`'s is 600MB unstripped
+# (400MB stripped) for a peak of 13GB either way, so the strip saves disk more
+# than memory. Function names stay, so a panic still reads. Every wasm test
+# recipe runs this, since a strip on some would split the wasm graph between them.
+_wasm-test := "CARGO_PROFILE_TEST_STRIP=debuginfo cargo test --target wasm32-unknown-unknown"
 
 # Shared wasm cargo test runner over a space-separated list of crates.
 # Excludes `cloudflare`: it pulls the `worker` SDK, whose module init expects the
@@ -372,16 +398,12 @@ _test-pkgs pkgs *args:
 # Every other feature is enabled, `testing_embedded` included — its `linkme`
 # slice is cfg'd out on wasm, so the feature is inert there rather than
 # unbuildable.
-# Debug info is stripped as each binary links: `wasm-bindgen` reads the whole
-# module into memory only to drop it, and `beet_extra`'s is 3.8GB of 4.2GB, enough
-# to exhaust a 32GB machine (stripped, it still peaks at 13GB). Function names
-# stay, so a panic still reads.
 _test-pkgs-wasm pkgs *args:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	feats=$(just _core-features "{{ pkgs }}" "cloudflare|sqlite")
 	crates=$(printf -- "-p %s " {{ pkgs }})
-	CARGO_PROFILE_TEST_STRIP=debuginfo cargo test $crates --lib --target wasm32-unknown-unknown $feats {{ args }} -- {{ test-threads }}
+	{{ _wasm-test }} $crates --lib $feats {{ args }} $(just _binary-args {{ args }})
 
 # `SqliteStore` on wasm, which the combined run above cannot cover.
 #
@@ -402,7 +424,7 @@ test-atproto-live *args:
 	cargo test -p beet_router --lib --features atproto,vault,beet_net/fs,beet_net/rustls-tls {{ args }} -- --include-ignored --include '*publishes_to_a_live_repo*'
 
 test-wasm-sqlite *args:
-	cargo test -p beet_net --lib --target wasm32-unknown-unknown \
+	{{ _wasm-test }} -p beet_net --lib \
 		--features beet_net/std,beet_net/json,beet_net/sqlite {{ args }} -- {{ test-threads }}
 
 test-core *args:
@@ -477,7 +499,7 @@ check-embedded:
 # vice versa under deno). Needs chromedriver + a chromium on PATH. For a
 # WebGPU-granting session append `-- --chrome-args='--enable-unsafe-webgpu --use-angle=gl'`.
 test-wasm-browser crate *args:
-	BEET_WASM_HOST=browser cargo test -p {{ crate }} --lib --target wasm32-unknown-unknown {{ args }}
+	BEET_WASM_HOST=browser {{ _wasm-test }} -p {{ crate }} --lib {{ args }}
 
 # Headless-chrome verification of the browser render boot: builds
 # beet-render.wasm, serves it at a generated page and asserts the WebGPU boot
@@ -487,19 +509,29 @@ check-wasm-render *args:
 	just build-wasm-render
 	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*browser_render_boot*'
 
-# The root crate's acceptance suites, each with exactly its `required-features`:
-# every `[[test]]` but the `webdriver` ones, which are `test-browser`'s. Read from
-# the manifest, so a suite joins by being declared.
+# The root crate's acceptance suites: every `[[test]]` but the `webdriver` ones,
+# which are `test-browser`'s. Read from the manifest, so a suite joins by being
+# declared. Each is checked at exactly its `required-features`, proving it
+# compiles with no more than it declares, then they run in as few builds as
+# pass: the suites linking `extra` together, apart from the rest (bevy's
+# registry collisions, see `test-all`), each group at its features' union.
 test-acceptance *args:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	suites=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[]
 		| select(.name == "beet") | .targets[]
 		| select(.kind == ["test"] and ((.["required-features"] // []) | index("webdriver") | not))
-		| "\(.name) \((.["required-features"] // []) | join(","))"')
-	while read -r name features; do
-		cargo test --test "$name" --features "$features" {{ args }} || exit 1
+		| (.["required-features"] // []) as $features
+		| "\(if ($features | index("extra")) then "extra" else "base" end) \(.name) \($features | join(","))"')
+	while read -r group name features; do
+		cargo check --test "$name" --features "$features" || exit 1
 	done <<<"$suites"
+	for group in base extra; do
+		names=$(awk -v G=$group '$1 == G { printf "--test %s ", $2 }' <<<"$suites")
+		features=$(awk -v G=$group '$1 == G { print $3 }' <<<"$suites" | tr , '\n' | sort -u | paste -sd, -)
+		[ -n "$names" ] || continue
+		cargo test $names --features "$features" {{ args }} || exit 1
+	done
 
 # Headless-chrome verification of the browser bootstrap: builds the runtimes,
 # serves them at pages naming an entry through `<Wasm package entry>` and reads
@@ -527,9 +559,9 @@ test-av-rig *args:
 # (`--speech`, `SPEECHD_ADDRESS`) on the rig's speaker, never the operator's
 # own devices.
 test-av-speech-browser *args:
-	cargo test -p beet_av --lib --target wasm32-unknown-unknown --features media_devices,jpeg,resample --no-run
+	{{ _wasm-test }} -p beet_av --lib --features media_devices,jpeg,resample --no-run
 	.agents/skills/audio-rig/rig.sh say "The quick brown fox jumps over the lazy dog." target/av-speech.wav
-	.agents/skills/audio-rig/rig.sh with --speech -- sh -c '(while true; do .agents/skills/audio-rig/rig.sh play target/av-speech.wav; sleep 0.5; done) & player=$!; PULSE_SINK=beet-rig-speaker PULSE_SOURCE=beet-rig-mic.monitor BEET_WASM_HOST=browser cargo test -p beet_av --lib --target wasm32-unknown-unknown --features media_devices,jpeg,resample {{ args }} -- web_speech --include-ignored --chrome-args=--enable-speech-dispatcher; status=$?; kill $player 2> /dev/null; exit $status'
+	.agents/skills/audio-rig/rig.sh with --speech -- sh -c '(while true; do .agents/skills/audio-rig/rig.sh play target/av-speech.wav; sleep 0.5; done) & player=$!; PULSE_SINK=beet-rig-speaker PULSE_SOURCE=beet-rig-mic.monitor BEET_WASM_HOST=browser {{ _wasm-test }} -p beet_av --lib --features media_devices,jpeg,resample {{ args }} -- web_speech --include-ignored --chrome-args=--enable-speech-dispatcher; status=$?; kill $player 2> /dev/null; exit $status'
 
 # Speech and the perceive-act demo heard and seen on the audio rig: Kokoro on
 # port 9000, a small paid OpenAI call, and the rig's virtual camera.
@@ -681,7 +713,7 @@ _test-records-browser *args:
 # iframe's protocol twin, a permissionless deno Worker; the iframe itself runs
 # under `test-browser`, the beetmania counter's `bx:click` script.
 test-scripting-fallback *args:
-	cargo test -p beet_action --lib --target wasm32-unknown-unknown {{ args }} -- {{ test-threads }}
+	{{ _wasm-test }} -p beet_action --lib {{ args }} -- {{ test-threads }}
 
 
 # The runtimes a package declares (`<Runtime name platform features/>` under its
@@ -748,6 +780,21 @@ build-wasm-full: (build-runtimes "examples/wasm" "--name=beet-full") (build-runt
 # serve them too.
 serve-wasm *args: build-wasm-min
 	cargo run -p beet-cli -- --entry=examples/wasm --watch {{ args }}
+
+# Why is my target so big: a cargo profile (`debug`, `wasm32-unknown-unknown/debug`)
+# by owner, file kind and crate with each crate's variant count, then each named
+# crate's variants (default `beet_core`) by the fingerprint field splitting them,
+# ie the features a hand-picked `--features` added.
+target-report profile="debug" *crates="beet_core":
+	#!/usr/bin/env bash
+	set -euo pipefail
+	dir="${CARGO_TARGET_DIR:-target}/{{ profile }}"
+	members=$(cargo metadata --no-deps --format-version 1 | jq -r '[.packages[].name | gsub("-"; "_")] | join(",")')
+	python3 .agents/skills/test-run/target_breakdown.py "$dir" "$members"
+	for crate in {{ crates }}; do
+		echo "$crate variants:"
+		python3 .agents/skills/test-run/variant_reasons.py "$dir/build/$crate"
+	done
 
 clear-rust-analyzer:
 	rm -rf $CARGO_TARGET_DIR/rust-analyzer

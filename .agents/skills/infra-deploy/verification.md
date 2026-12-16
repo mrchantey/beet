@@ -52,7 +52,7 @@ Use `cargo-queue` for the test when available. Confirm the case actually ran: it
 Capture `/`, `/docs/design/counter`, and `/docs/design/color_schemes` in default, light, and dark schemes. Save the PNGs in `.agents/tmp/` and inspect them, not just the command result. For example:
 
 ```sh
-cargo run -p beet-cli --features infra,atproto -- screenshot \
+cargo run -p beet-cli -- screenshot \
   '<BASE_URL>/docs/design/counter?color-scheme=light' \
   --output=.agents/tmp/<step>-counter-light.png
 ```

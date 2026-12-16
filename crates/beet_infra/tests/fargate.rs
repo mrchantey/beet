@@ -1,14 +1,11 @@
 //! Integration test for a Fargate service running a package's release.
 //! Takes approx 25 mins, most of it the runtime's build and the service roll.
 
-beet_core::test_main!();
-
 use beet_core::prelude::*;
 use beet_infra::prelude::*;
 use beet_router::prelude::*;
 
-mod runtime_utils;
-use runtime_utils::*;
+use crate::runtime_utils::*;
 
 #[beet_core::test(timeout_ms = 2_400_000)]
 #[ignore = "deploys resources and takes twenty five minutes"]
@@ -45,7 +42,7 @@ async fn fargate_lifecycle() {
 }
 
 /// What a failed lifecycle left standing, torn down by hand:
-/// `cargo test -p beet_infra --all-features --test fargate -- --ignored fargate_teardown`.
+/// `cargo test -p beet_infra --all-features --test main -- --ignored fargate_teardown`.
 #[beet_core::test(timeout_ms = 1_800_000)]
 #[ignore = "destroys resources"]
 async fn fargate_teardown() {

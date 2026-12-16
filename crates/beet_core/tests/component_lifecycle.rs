@@ -1,10 +1,8 @@
 //! Pins the order of bevy's component lifecycle hooks and observers, which is
 //! hard to remember and could change quietly between bevy releases.
 
-beet_core::test_main!();
 
 use beet_core::prelude::*;
-use beet_core::testing;
 
 /// Each hook and observer pushes `(entity, label)` here as it runs.
 #[derive(Default, Resource, Deref, DerefMut)]

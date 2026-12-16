@@ -8,6 +8,8 @@ license.workspace = true
 readme = "README.md"
 description = "Infrastructure as code with Bevy scenes and OpenTofu"
 repository.workspace = true
+# `tests/` holds modules of `tests/main.rs`, so every target is declared
+autotests = false
 
 
 [features]
@@ -188,22 +190,8 @@ beet_infra = { path = ".", features = [
 [lib]
 harness = false
 
+# every integration suite in one binary, `tests/main.rs`
 [[test]]
-name = "fargate"
-path = "tests/fargate.rs"
-harness = false
-
-[[test]]
-name = "lambda"
-path = "tests/lambda.rs"
-harness = false
-
-[[test]]
-name = "lightsail"
-path = "tests/lightsail.rs"
-harness = false
-
-[[test]]
-name = "runtime_utils"
-path = "tests/runtime_utils.rs"
+name = "main"
+path = "tests/main.rs"
 harness = false

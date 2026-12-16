@@ -1,17 +1,34 @@
-# when testing compile speed is the most important
+# Workspace crates under test compile fastest unoptimized. Matching `dev`
+# would share no units: a test build and a tool build of a crate never ask for
+# the same features.
 [profile.test]
 opt-level = 0
 
 # Enable a small amount of optimization in debug mode
 [profile.dev]
 opt-level = 1
-# keeps debug binaries from exceeding /tmp limits during doctest linking
+# file and line in every backtrace, at a fraction of full debuginfo's size,
+# which half of a linked test binary was
+debug = "line-tables-only"
+# each object's debuginfo stays in its own `.dwo`, read in place, rather than
+# copied into every binary linking it
 split-debuginfo = "unpacked"
 
 # Enable high optimizations for dependencies (incl. Bevy) which do not change often
-# but not for our code which takes longer to rebuild:
+# but not for our code which takes longer to rebuild. No debuginfo: a dependency's
+# frame keeps its function name, and the bytes go to every test binary linked.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
+
+# A debugger session's build, full debuginfo everywhere: `--profile debugging`,
+# never an edit to `dev`.
+[profile.debugging]
+inherits = "dev"
+debug = true
+
+[profile.debugging.package."*"]
+debug = true
 
 # Size-minimal profile for the browser runtimes: optimize for size (`z`), fat
 # LTO and a single codegen unit to let the linker drop dead code, abort on panic

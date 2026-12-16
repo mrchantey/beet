@@ -1,7 +1,6 @@
 //! Tests for a template's prop schema: registered from its typed signature,
 //! held to as a document lowers, with the attributes beyond its props
 //! forwarded.
-beet_core::test_main!();
 
 use beet_core::prelude::*;
 use beet_net::prelude::*;

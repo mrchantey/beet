@@ -1,7 +1,4 @@
-beet_core::test_main!();
-
 use beet_core::prelude::*;
-use beet_core::testing;
 
 /// The workspace root holds this crate, whatever its checkout is named
 /// (`beet`, `wt1`).

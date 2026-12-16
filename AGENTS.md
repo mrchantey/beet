@@ -73,10 +73,10 @@ Situational cheatsheets, read before touching the subsystem:
 ## Testing
 
 - All tests use the `beet_core::testing` runner and matchers, `#[beet_core::test]` (`#[crate::test]` inside `beet_core`).
-- Never test the whole workspace: name the crate (`cargo test -p beet_core`), and `tail` `just test-all`'s output.
+- Never test the whole workspace: name the crate, `just test-crate beet_core` (`test-crate-wasm` under deno), which runs it at its canonical feature set, and `tail` `just test-all`'s output. Hand-pick `--features` last, since each new set builds a new variant of everything above it: a run needing a feature outside the set uses its named recipe (a live or rig test has one), adds one if the run will recur, and hand-picks only for a one-off. Why a target is big: `just target-report`.
 - wasm: beet cannot run doctests, so specify `--lib` or `--test`
 - for complex output use `.xpect_snapshot()`, updating with `--snap`
-- unit tests belong at the bottom of the file; the need for integration tests is rare, but for an example's acceptance suite: one case over `impl SurfaceHost` run on both surfaces (`beet_router`'s README)
+- unit tests belong at the bottom of the file; the need for integration tests is rare, but for an example's acceptance suite: one case over `impl SurfaceHost` run on both surfaces (`beet_router`'s README). A crate's integration tests are modules of its one `tests/main.rs` binary, a target of its own only for a suite that needs its own process.
 - Fixtures, doctests and examples never use beet's own identity (its slogan, `beet.org`, its accounts and dids), so a rebrand greps clean: they borrow `examples/beetmania`'s, listed in its README, "The identity fixtures borrow". Only a case that really means beet (`tests/site.rs`, a live test, the `org.beet` lexicon authority) names it.
 - Only test what needs testing (not accessors or builders). No `test` prefix: `adds_numbers`, not `test_adds_numbers`.
 - Matchers chain: `some().long().chain().xpect_contains("foo").xnot().xpect_contains("bar")`. They never replace `.unwrap()`/`.unwrap_err()` when you just want the value.

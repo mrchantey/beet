@@ -1,7 +1,6 @@
 //! Tests for the `#[template]` and `#[template(system)]` macros: prop grammar
 //! (required/default/option/into), verbatim body emission, slots
 //! (named/default/fallback/transfer), system world-reads, and events.
-beet_core::test_main!();
 
 use beet_core::prelude::*;
 use beet_net::prelude::*;

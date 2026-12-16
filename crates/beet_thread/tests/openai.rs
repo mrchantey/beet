@@ -1,9 +1,6 @@
-beet_core::test_main!();
-
 use beet_thread::prelude::*;
 
-#[path = "utils/post_streamer.rs"]
-mod post_streamer;
+use crate::post_streamer;
 
 fn streamer() -> O11sStreamer { OpenAiProvider::gpt_5_4_mini() }
 

@@ -9,6 +9,8 @@ description = "Stored conversations for people and agents in Bevy"
 documentation = "https://docs.rs/beet_thread"
 homepage.workspace = true
 repository.workspace = true
+# `tests/` holds modules of `tests/main.rs`, so every target is declared
+autotests = false
 categories.workspace = true
 keywords.workspace = true
 
@@ -104,27 +106,8 @@ beet_net = { workspace = true, features = ["sqlite", "aws", "native-tls"] }
 [lib]
 harness = false
 
+# every integration suite in one binary, `tests/main.rs`
 [[test]]
-name = "control_flow"
-path = "tests/control_flow.rs"
-harness = false
-
-[[test]]
-name = "fs_tool_call"
-path = "tests/fs_tool_call.rs"
-harness = false
-
-[[test]]
-name = "gemini"
-path = "tests/gemini.rs"
-harness = false
-
-[[test]]
-name = "ollama"
-path = "tests/ollama.rs"
-harness = false
-
-[[test]]
-name = "openai"
-path = "tests/openai.rs"
+name = "main"
+path = "tests/main.rs"
 harness = false

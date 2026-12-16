@@ -1,7 +1,4 @@
-beet_core::test_main!();
-
 use beet_core::prelude::*;
-use beet_core::testing;
 
 #[beet_core::test]
 fn works() {

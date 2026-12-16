@@ -33,7 +33,7 @@ For each crate do the following:
 	- `cargo check -p beet_core --all-features`
 	- `cargo check -p beet_core --all-features --target wasm32-unknown-unknown`
 3. Run doc tests with all features:
-- `timeout 1m cargo test -p beet_core --doc --all-features | tail 30`
+- `timeout 1m just test-crate beet_core --doc | tail -30`
 4. mark the crate as done in the checklist below
 
 ## Crates

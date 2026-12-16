@@ -15,7 +15,7 @@ out=.agents/tmp/render/${1:?out dir name required}
 baseline=${2:-}
 mkdir -p "$out"
 
-beet=(cargo run -q -p beet-cli --features infra,extra --)
+beet=(cargo run -q -p beet-cli --)
 # Resolving a stack's S3 state backend asks STS for the account, so a render
 # needs the deployer pair. The site entry loads `secrets.toml` itself; the
 # examples load no secrets document, so they get the pair from `secrets/exec`,

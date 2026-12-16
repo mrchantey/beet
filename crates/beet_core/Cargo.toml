@@ -8,6 +8,8 @@ license.workspace = true
 readme = "README.md"
 description = "Core utilities and types for other beet crates"
 repository.workspace = true
+# `tests/` holds modules of `tests/main.rs`, so every target is declared
+autotests = false
 
 
 # Stable test runner uses `inventory` + a `beet_core::test_main!()` entry
@@ -21,52 +23,41 @@ name = "to_tokens"
 path = "examples/to_tokens.rs"
 required-features = ["tokens"]
 
+# every suite sharing a process, in one binary (`tests/main.rs`); the targets
+# after it assert on their own process
 [[test]]
-name = "to_tokens"
-path = "tests/to_tokens.rs"
-required-features = ["tokens"]
+name = "main"
+path = "tests/main.rs"
 harness = false
 
-[[test]]
-name = "bundle_effect"
-path = "tests/bundle_effect.rs"
-harness = false
-
-[[test]]
-name = "rsx"
-path = "tests/rsx.rs"
-required-features = ["rsx", "testing", "serde"]
-harness = false
-
-[[test]]
-name = "component_lifecycle"
-path = "tests/component_lifecycle.rs"
-harness = false
-
-[[test]]
-name = "env_ext"
-path = "tests/env_ext.rs"
-harness = false
-
+# asserts the runner exits when a binary registers no case
 [[test]]
 name = "no_tests"
 path = "tests/no_tests.rs"
 harness = false
 
+# asserts the runner's panic report, which reads the process's panic hook
 [[test]]
 name = "panic_location"
 path = "tests/panic_location.rs"
 harness = false
 
+# asserts the runner's output as its cases finish out of order
 [[test]]
 name = "stagger_output"
 path = "tests/stagger_output.rs"
 harness = false
 
+# asserts per-case timeouts against the suite's own default
 [[test]]
 name = "timeout_params"
 path = "tests/timeout_params.rs"
 harness = false
+
+# libtest's default harness, the nightly `custom_test_frameworks` path
+[[test]]
+name = "test_test"
+path = "tests/test_test.rs"
 
 
 [features]
