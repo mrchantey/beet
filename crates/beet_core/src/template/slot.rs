@@ -416,13 +416,13 @@ fn plan_scope(
 /// content and nested composition scopes so a parent never sees a nested
 /// template's targets.
 ///
-/// A nested scope a pass already filled, or a [`TemplateHost`] never given
-/// content, is still a boundary: its body's unfilled slots stay its own, so a
-/// layout's default content never lands in a slot its `Header` or `Head` left
-/// open. What the enclosing scopes routed
-/// through it (a relay, `<slot name="nav" slot="nav"/>` passed to a widget)
-/// is theirs again, so the walk hides each filled scope's body until it
-/// reaches content routed out of that scope.
+/// A nested scope a pass already filled, and any [`TemplateHost`], is still a
+/// boundary: its body's unfilled slots stay its own, so a layout's default
+/// content never lands in a slot its `Header` or `Head` left open. What the
+/// enclosing scopes gave it (a relay, `<slot name="nav" slot="nav"/>` passed to
+/// a widget) is theirs again, so the walk hides each boundary's body until it
+/// reaches content routed out of it, or content the walking scope routed into
+/// it, ie a layout's `head` relay placed in its document's `<Head>`.
 fn collect_targets(
 	scope: Entity,
 	boundaries: &Boundaries,
@@ -431,14 +431,17 @@ fn collect_targets(
 	slot_targets: &Query<&SlotTarget>,
 ) -> Vec<(SmolStr, Entity)> {
 	let mut targets = Vec::new();
-	// each entity with the filled scopes whose bodies hide it, innermost last
+	// each entity with the boundaries whose bodies hide it, innermost last
 	let mut stack = vec![(scope, Vec::<Entity>::new())];
 	while let Some((entity, mut hidden)) = stack.pop() {
-		// content routed out of the innermost hiding scope is its user's
-		if let Ok(slotted) = boundaries.slotted.get(entity)
-			&& hidden.last() == Some(&slotted.scope)
-		{
-			hidden.pop();
+		if let Ok(slotted) = boundaries.slotted.get(entity) {
+			if slotted.scope == scope {
+				// content this scope routed is its own, whichever body holds it
+				hidden.clear();
+			} else if hidden.last() == Some(&slotted.scope) {
+				// content routed out of the innermost boundary is its user's
+				hidden.pop();
+			}
 		}
 		if entity != scope
 			&& hidden.is_empty()
@@ -636,6 +639,32 @@ mod test {
 
 		world.get_entity(host_slot).is_ok().xpect_true();
 		child_names(&world, main).xpect_eq(vec!["body".to_string()]);
+	}
+
+	/// A slot the scope itself routed into a host's body, a layout's `head`
+	/// relay in its document's `<Head>`, stays the scope's own target.
+	#[crate::test]
+	fn a_routed_relay_in_a_host_stays_open() {
+		let mut world = World::new();
+		let scope = node(&mut world, "scope");
+		let host = world.spawn((TemplateHost, ChildOf(scope))).id();
+		world.spawn((
+			SlotTarget::named("head"),
+			Slotted {
+				scope,
+				slot: SlotChild::named("head"),
+			},
+			ChildOf(host),
+		));
+		world.spawn((
+			Name::new("meta"),
+			SlotChild::named("head"),
+			ChildOf(scope),
+		));
+
+		SlotTarget::resolve_all(&mut world, scope).unwrap();
+
+		child_names(&world, host).xpect_eq(vec!["meta".to_string()]);
 	}
 
 	/// A shell's `header` slot whose fallback holds a `nav` slot, a site
