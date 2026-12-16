@@ -71,12 +71,14 @@ impl ReflectTemplate {
 	/// Builds the template from a reflected `value` into `cx`.
 	///
 	/// `value` is the template's data (eg a `DynamicStruct` patch). It is
-	/// `from_reflect`ed into the concrete template type, then built.
+	/// `from_reflect`ed into the concrete template type, then built, the
+	/// entity becoming its [`TemplateHost`].
 	pub fn build(
 		&self,
 		value: &dyn PartialReflect,
 		cx: &mut TemplateContext,
 	) -> Result {
+		cx.entity.insert(TemplateHost);
 		(self.build)(value, cx)
 	}
 

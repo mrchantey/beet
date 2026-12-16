@@ -621,6 +621,24 @@ mod test {
 		html[main..].xpect_starts_with("<main><p>page body</p></main>");
 	}
 
+	/// A bare `<Header/>` beside the layout's `<main><slot/></main>`: the
+	/// header's own default `<slot/>`, unfilled and first in document order,
+	/// never takes the body.
+	///
+	/// REGRESSION: the body landed inside the `<header>`, leaving `<main>` empty.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_bare_header_never_takes_the_body() {
+		let mut world = router_world();
+		world.init_resource::<RuntimeConfig>();
+		let root = document_root(
+			&mut world,
+			"<!-- layout -->\n<PageShell flow=ShellFlow::Document>\n\t<Header/>\n\t<main>\n\t\t<slot/>\n\t</main>\n</PageShell>",
+		)
+		.await;
+		assert_within_main(&get(&mut world, root, "").await, "page body");
+	}
+
 	/// The body must land inside the layout's `<main>` rather than above the
 	/// header or up in the non-visual `<head>`.
 	#[cfg(feature = "compile")]

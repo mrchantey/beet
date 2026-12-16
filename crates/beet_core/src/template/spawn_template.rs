@@ -232,7 +232,8 @@ fn build_and_resolve(
 
 /// Build `template` into `entity` within a walker's build, ie an expansion
 /// nested in another (`rsx!`'s `<Shell>`, or a tuple's `into_snippet_bundle`),
-/// routing the slot content its body left on `entity`.
+/// routing the slot content its body left on `entity`, which becomes the
+/// expansion's [`TemplateHost`].
 ///
 /// A body whose root is itself a slotted expansion (`Chrome`'s
 /// `<PageShell><main><slot/></main></PageShell>`) builds that expansion onto
@@ -252,7 +253,7 @@ pub(crate) fn build_nested_template(
 ) -> Result {
 	let id = entity.id();
 	let caller = entity.world_scope(|world| root_slot_children(world, id));
-	entity.build_template(template)?;
+	entity.insert(TemplateHost).build_template(template)?;
 	entity.world_scope(|world| -> Result {
 		if !carries_default_slot(world, id, &caller) {
 			return OK;

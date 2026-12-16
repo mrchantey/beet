@@ -86,6 +86,13 @@ impl SlotChild {
 	}
 }
 
+/// An entity a template built its body into, ie `<Header/>`: the host of a
+/// shadow root, so the slots its body leaves open are its own and an enclosing
+/// scope never fills one, whether or not the host was given content. Runtime
+/// bookkeeping, never saved.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Component)]
+pub struct TemplateHost;
+
 /// Content a slot took: the composition scope it was authored in and the slot
 /// it named, which its [`SlotChild`] said before the splice consumed it. A
 /// scope rebuilding what it holds, an instance reloaded on its changed document,
@@ -225,6 +232,7 @@ fn plan_slots(
 	slot_children: Query<&SlotChild>,
 	slot_targets: Query<&SlotTarget>,
 	slotted: Query<&'static Slotted>,
+	hosts: Query<(), With<TemplateHost>>,
 	elements: Query<(), With<Element>>,
 	instances: Query<(), With<Instance>>,
 ) -> SlotPlan {
@@ -245,6 +253,7 @@ fn plan_slots(
 			.collect(),
 		scopes,
 		slotted: &slotted,
+		hosts: &hosts,
 	};
 
 	let mut plan = SlotPlan::default();
@@ -277,6 +286,8 @@ struct Boundaries<'a, 'w, 's> {
 	/// Where routed content came from, telling a nested scope's own body from
 	/// what an enclosing one passed through it.
 	slotted: &'a Query<'w, 's, &'static Slotted>,
+	/// Every template's host, a boundary before any content reaches it.
+	hosts: &'a Query<'w, 's, (), With<TemplateHost>>,
 }
 
 /// Matches one composition scope's direct content to its subtree's targets.
@@ -405,9 +416,10 @@ fn plan_scope(
 /// content and nested composition scopes so a parent never sees a nested
 /// template's targets.
 ///
-/// A nested scope a pass already filled is still a boundary: its body's
-/// unfilled slots stay its own, so a layout's default content never lands in
-/// a slot its `Header` or `Head` left open. What the enclosing scopes routed
+/// A nested scope a pass already filled, or a [`TemplateHost`] never given
+/// content, is still a boundary: its body's unfilled slots stay its own, so a
+/// layout's default content never lands in a slot its `Header` or `Head` left
+/// open. What the enclosing scopes routed
 /// through it (a relay, `<slot name="nav" slot="nav"/>` passed to a widget)
 /// is theirs again, so the walk hides each filled scope's body until it
 /// reaches content routed out of that scope.
@@ -445,7 +457,10 @@ fn collect_targets(
 		{
 			continue;
 		}
-		if entity != scope && boundaries.former.contains(&entity) {
+		if entity != scope
+			&& (boundaries.former.contains(&entity)
+				|| boundaries.hosts.contains(entity))
+		{
 			hidden.push(entity);
 		}
 		if let Ok(child_list) = children.get(entity) {
@@ -603,6 +618,24 @@ mod test {
 		// the filled default target collapses, its body landing in the scope.
 		world.get_entity(default_target).is_err().xpect_true();
 		child_names(&world, scope).xpect_eq(vec!["body".to_string()]);
+	}
+
+	/// A template host given no content keeps its body's default slot to
+	/// itself: the scope's content passes it for the scope's own slot after it.
+	#[crate::test]
+	fn a_bare_host_hides_its_slots() {
+		let mut world = World::new();
+		let scope = node(&mut world, "scope");
+		let host = world.spawn((TemplateHost, ChildOf(scope))).id();
+		let host_slot = world.spawn((SlotTarget::new(), ChildOf(host))).id();
+		let main = world.spawn((Name::new("main"), ChildOf(scope))).id();
+		world.spawn((SlotTarget::new(), ChildOf(main)));
+		world.spawn((Name::new("body"), SlotChild::new(), ChildOf(scope)));
+
+		SlotTarget::resolve_all(&mut world, scope).unwrap();
+
+		world.get_entity(host_slot).is_ok().xpect_true();
+		child_names(&world, main).xpect_eq(vec!["body".to_string()]);
 	}
 
 	/// A shell's `header` slot whose fallback holds a `nav` slot, a site
