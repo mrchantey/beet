@@ -114,7 +114,7 @@ impl Attribute {
 	Reflect,
 	Component,
 )]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[cfg_attr(feature = "tokens", derive(ToTokens))]
 #[relationship(relationship_target = Attributes)]
 pub struct AttributeOf(Entity);

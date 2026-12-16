@@ -86,7 +86,7 @@ impl SurfaceQuery<'_, '_> {
 /// spawned charcell chat host that skips the router's page binding) can carry
 /// `RenderSurface(self)`, scoping its whole subtree to itself in one component.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = RenderSurfaceOf, allow_self_referential)]
 pub struct RenderSurface(#[entities] pub Entity);
 

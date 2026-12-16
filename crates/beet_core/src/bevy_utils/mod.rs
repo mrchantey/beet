@@ -25,6 +25,7 @@
 //! - [`When`] - Conditional system execution
 //! - [`WorldBatch`] - A span of edits whose derived state settles once, at its end
 //! - [`FieldView`], [`ReflectFieldView`] - A field's value seen as named parts
+//! - [`ReflectRelationship`] - A relationship as the type registry sees it, ie whether it is linked by spawn
 //!
 //! # Debugging
 //!
@@ -86,6 +87,7 @@ mod perf_log;
 mod pretty_tracing;
 pub mod reflect_ext;
 mod reflect_field_view;
+mod reflect_relationship;
 
 mod when;
 mod world_batch;
@@ -120,6 +122,7 @@ pub use perf_log::*;
 #[cfg(feature = "std")]
 pub use pretty_tracing::*;
 pub use reflect_field_view::*;
+pub use reflect_relationship::*;
 pub use required_field::*;
 pub use subtree_trigger::*;
 #[cfg(all(

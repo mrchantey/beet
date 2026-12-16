@@ -56,7 +56,16 @@
 //!   `beet_vector`'s table of svg values, without which it steps.
 //! - **Instances.** An edit whose place enters an instance,
 //!   `logo/Instance.0>bottom/..`, is sampled over the document that instance
-//!   shows, a level at a time, its sample beside the scene's.
+//!   shows, a level at a time, its sample beside the scene's, an instance
+//!   the timeline inserted itself included.
+//! - **Structure.** An insert, a remove and a move sample as a patch's do, a
+//!   remove taking all its removal takes, its children and each relation
+//!   linked by spawn (`beet_core`'s `ReflectRelationship`), ie its
+//!   attributes and its actions. An instance a run inserts is an insert of
+//!   one entity holding its `Instance`, keyed by the run
+//!   ([`ScenePatch::spawn_key`](crate::prelude::ScenePatch::spawn_key)),
+//!   `logo/~<id>.0`, which no stored patch names, and what the instance
+//!   builds is entered through it, `logo/~<id>.0>bottom`.
 //! - **Interpolation** is found by [`ReflectInterpolate`], declared
 //!   `#[reflect(Interpolate)]` on a type or registered for a foreign one, as
 //!   [`TimelinePlugin`] does for bevy's numbers, vectors and rotations, and
@@ -65,7 +74,10 @@
 //! - **Shown in a world.** [`TimelineSampler::apply`] shows an instant at a
 //!   site, an entity holding an `Activation` or a `TransientScene`, as a scene
 //!   load shows a body, from the body last shown there, so hooks run, an
-//!   inserted entity spawns and a seek back despawns it again.
+//!   inserted entity spawns, an inserted `Instance` builds, and a seek back
+//!   despawns it again. [`TimelineSampler::gone`] answers what the timeline
+//!   holds at an instant that the world no longer does, ie a run's removal
+//!   no edit records.
 //!
 //! ## Live
 //!

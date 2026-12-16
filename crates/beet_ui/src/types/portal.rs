@@ -26,7 +26,7 @@ use beet_core::prelude::*;
 /// content). Absence is the unresolved state, eg a page-host slot before any
 /// page is set, so a placeholder entity is never exposed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = PortalOf)]
 pub struct Portal(#[entities] pub Entity);
 

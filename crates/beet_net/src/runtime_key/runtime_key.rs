@@ -124,7 +124,7 @@ impl RuntimeKey {
 /// `<RuntimeKey bx:ref="key" label=".."/>`. A narrower trust is a second
 /// declaration named this way.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = RuntimeKeyConsumers)]
 pub struct RuntimeKeyRef(#[entities] pub Entity);
 

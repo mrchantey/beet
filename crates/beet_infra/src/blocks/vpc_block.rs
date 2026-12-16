@@ -495,7 +495,7 @@ impl SubnetTier {
 /// it for the terraform addresses, so both sides of every reference are one
 /// composition rather than two that agree until one is renamed.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = VpcConsumers)]
 pub struct VpcRef(#[entities] pub Entity);
 

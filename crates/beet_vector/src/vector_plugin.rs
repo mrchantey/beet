@@ -9,7 +9,8 @@ use crate::prelude::*;
 /// of [`SvgValue`]. The others, ie `Hsla`, interpolate only as a [`Color`].
 /// With `raster` it answers `image/png` with a picture's frames
 /// ([`PngRenderer`]), and with `action` plays every [`Tween`] on its clock
-/// ([`TimelinePlayer`]).
+/// ([`TimelinePlayer`]) beside the structure actions, [`InsertInstance`] and
+/// [`RemoveEntity`].
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -56,7 +57,11 @@ impl Plugin for VectorPlugin {
 				.register_type::<TweenField>()
 				.register_type::<EaseFunction>()
 				.register_type::<Option<Value>>()
-				.add_plugins(Tween::register)
+				.add_plugins((
+					Tween::register,
+					InsertInstance::register,
+					RemoveEntity::register,
+				))
 				.add_systems(
 					Update,
 					TimelinePlayer::play

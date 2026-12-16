@@ -34,7 +34,7 @@ use bevy::ecs::query::ROQueryItem;
 /// let action = world.spawn(ActionOf(agent)).id();
 /// ```
 #[derive(Deref, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = Actions)]
 pub struct ActionOf(pub Entity);
 

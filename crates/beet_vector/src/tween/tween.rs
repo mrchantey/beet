@@ -378,13 +378,16 @@ impl Tween {
 
 impl TweenRun {
 	/// Freezes the value where the change had reached, by a set at the
-	/// clock's time, unless the change is over or a newer one holds the
-	/// value.
+	/// clock's time, unless the change is over, a newer one holds the value
+	/// or its entity is gone, ie removed by a [`RemoveEntity`].
 	fn freeze(&self, world: &mut World) -> Result {
 		let Some(now) = world.get::<RunClock>(self.clock).map(RunClock::now)
 		else {
 			return Ok(());
 		};
+		if world.get_entity(self.address.entity).is_err() {
+			return Ok(());
+		}
 		if now >= self.segment.end()
 			|| TimelinePlayer::active_start(world, self.clock, &self.address)
 				!= Some(self.segment.start)

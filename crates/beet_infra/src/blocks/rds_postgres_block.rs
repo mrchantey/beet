@@ -492,7 +492,7 @@ impl RdsPostgresBlock {
 /// admission through it, so a consumer's connection string and the instance it
 /// points at cannot drift.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = DatabaseConsumers)]
 pub struct DatabaseRef(#[entities] pub Entity);
 

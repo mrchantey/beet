@@ -32,7 +32,7 @@ use beet_core::prelude::*;
 /// (beet_egress' `LogRef`). `resolve` below is the shared resolver every shape
 /// calls.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = StoreConsumers, allow_self_referential)]
 pub struct StoreRef(#[entities] pub Entity);
 

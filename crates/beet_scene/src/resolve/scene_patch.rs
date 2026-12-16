@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 /// or an entity, insert an entity or move one (design item 151). Never a
 /// patch of the whole scene: a scene has as many as it has patched targets,
 /// one per target per layer. A patch record's content, held in memory and
-/// read from a [`PatchRecord`] (`try_from`), so [`ResolvedScene::resolve`]
+/// read from a [`PatchRecord`] (`try_from`), so [`ResolvedScene::resolve`](crate::prelude::ResolvedScene::resolve)
 /// is a pure transform over a body.
 ///
 /// The target is scoped (`document#address`) and below its document reaches
@@ -49,6 +49,9 @@ impl ScenePatch {
 	/// The separator before an inserted entity's minted part, after its
 	/// parent's key.
 	const INSERTED: &'static str = "/+";
+	/// The separator before the part a run mints for an entity it spawns,
+	/// after its parent's key ([`Self::spawn_key`]).
+	const SPAWNED: &'static str = "/~";
 
 	/// A patch making `op` at the scoped address `target`, ie
 	/// `main.bsx#router/org.beet.ui#theme`.
@@ -63,9 +66,10 @@ impl ScenePatch {
 	///
 	/// ## Errors
 	/// Errors naming the target when it is unscoped, enters an instance's
-	/// document, names a field by index, or does not suit `op`: a set
-	/// names a component, a remove no field, an insert or move a place
-	/// alone, an insert's place a parent's key, `/+` and a [`Tid`].
+	/// document, names a field by index, names an entity a run spawned
+	/// ([`Self::spawn_key`]), or does not suit `op`: a set names a
+	/// component, a remove no field, an insert or move a place alone, an
+	/// insert's place a parent's key, `/+` and a [`Tid`].
 	pub fn new(target: SceneAddress, op: PatchOp) -> Result<Self> {
 		Self::check(&target, &op)
 			.map_err(|reason| bevyhow!("the patch at `{target}` {reason}"))?;
@@ -82,12 +86,27 @@ impl ScenePatch {
 				"names no scene, ie `main.bsx#0/org.beet.ui#theme`".into()
 			);
 		}
+		let parent = match op {
+			PatchOp::Move { parent, .. } => parent.as_ref(),
+			_ => None,
+		};
+		if let Some(spawned) = target
+			.place()
+			.iter()
+			.chain(parent)
+			.find(|key| key.as_str().contains(Self::SPAWNED))
+		{
+			return Err(format!(
+				"names `{spawned}`, an entity a run spawned, which only its \
+				 timeline holds"
+			));
+		}
 		Self::check_op(target, op)
 	}
 
 	/// Why `op` cannot be made at `target` within its scene, if it cannot:
-	/// all a patch is refused for but naming no scene, which a timeline's
-	/// edits never do.
+	/// all a patch is refused for but naming no scene or an entity a run
+	/// spawned, which only a timeline's edits do.
 	pub(crate) fn check_op(
 		target: &SceneAddress,
 		op: &PatchOp,
@@ -138,8 +157,9 @@ impl ScenePatch {
 				match target.entity().and_then(Self::inserted_parent) {
 					Some(_) => Ok(()),
 					None => Err(format!(
-						"inserts at a key no device mints, its parent's key, \
-						 `{}` and a tid, ie `0/ul.0/+3lf2a7kq3xc2a`",
+						"inserts at a key no device or run mints, its \
+						 parent's key, `{}` and a tid, ie \
+						 `0/ul.0/+3lf2a7kq3xc2a`",
 						Self::INSERTED
 					)),
 				}
@@ -165,24 +185,70 @@ impl ScenePatch {
 			.expect("a parent's key, `/+` and a tid is a key")
 	}
 
-	/// Whether `key` is one an insert mints, a parent's key, `/+` and a
-	/// [`Tid`].
+	/// The key a run's `count`th spawn by the action keyed `action` takes
+	/// under `parent`: its parent's key, `/~`, the action's key as
+	/// [`digest_ext::stable_id`] and `.count`, so two runs of one document
+	/// key alike whatever order their spawns settle in, and a loop's third
+	/// spawn is `.2`. A stored patch never names one, a run's timeline
+	/// never being stored as patches.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_scene::prelude::*;
+	/// let action = EntityKey::parse("run.3").unwrap();
+	/// let key = ScenePatch::spawn_key(&EntityKey::ROOT, &action, 2);
+	/// key.as_str().xpect_eq(format!("0/~{}.2", digest_ext::stable_id(b"run.3")));
+	/// ScenePatch::is_inserted(&key).xpect_true();
+	/// ```
+	pub fn spawn_key(
+		parent: &EntityKey,
+		action: &EntityKey,
+		count: u32,
+	) -> EntityKey {
+		EntityKey::parse(&format!(
+			"{parent}{}{}.{count}",
+			Self::SPAWNED,
+			digest_ext::stable_id(action.as_str().as_bytes())
+		))
+		.expect("a parent's key, `/~` and an id is a key")
+	}
+
+	/// Whether `key` is one an insert mints: a parent's key and `/+` and a
+	/// [`Tid`] a device minted, or `/~` and the part a run minted
+	/// ([`Self::spawn_key`]).
 	pub fn is_inserted(key: &EntityKey) -> bool {
 		Self::inserted_parent(key).is_some()
 	}
 
 	/// The parent of the entity an insert keys `key`, `None` when `key` is
-	/// no parent's key, `/+` and a [`Tid`].
+	/// no parent's key followed by `/+` and a [`Tid`], or by `/~`, an id and
+	/// a count.
 	pub(crate) fn inserted_parent(key: &EntityKey) -> Option<EntityKey> {
-		let (parent, tid) = key.as_str().rsplit_once(Self::INSERTED)?;
-		Tid::parse(tid).ok()?;
-		EntityKey::parse(parent).ok()
+		let text = key.as_str();
+		// the last separator is this key's own, any earlier its parent's
+		let at = [Self::INSERTED, Self::SPAWNED]
+			.iter()
+			.filter_map(|separator| text.rfind(separator))
+			.max()?;
+		let (parent, minted) = (&text[..at], &text[at + 2..]);
+		let valid = match text[at..].starts_with(Self::INSERTED) {
+			true => Tid::parse(minted).is_ok(),
+			false => minted.split_once('.').is_some_and(|(id, count)| {
+				id.len() == 13
+					&& id
+						.bytes()
+						.all(|byte| digest_ext::SORTABLE_BASE32.contains(&byte))
+					&& count.parse::<u32>().is_ok()
+			}),
+		};
+		valid.then(|| EntityKey::parse(parent).ok()).flatten()
 	}
 
 	/// How many inserted steps deep `key` is, so an insert under another
 	/// applies after it.
 	pub(super) fn inserted_depth(key: &EntityKey) -> usize {
 		key.as_str().matches(Self::INSERTED).count()
+			+ key.as_str().matches(Self::SPAWNED).count()
 	}
 
 	/// The component the target names, `None` for an entity.
@@ -278,12 +344,41 @@ mod test {
 			after: None,
 			components: default(),
 		})
-		.xpect_contains("no device mints");
+		.xpect_contains("no device or run mints");
 		ScenePatch::parse("main.bsx#0/ul.0/+3lf2a7kq3xc2a", PatchOp::Insert {
 			after: None,
 			components: default(),
 		})
 		.unwrap();
+	}
+
+	/// A key a run mints is an insert's, under the parent it names, and no
+	/// stored patch names one, a run's timeline never being stored.
+	#[beet_core::test]
+	fn refuses_an_entity_a_run_spawned() {
+		let spawned = ScenePatch::spawn_key(
+			&EntityKey::parse("logo").unwrap(),
+			&EntityKey::parse("run.3").unwrap(),
+			0,
+		);
+		ScenePatch::inserted_parent(&spawned)
+			.unwrap()
+			.as_str()
+			.xpect_eq("logo");
+		// the last separator is the key's own
+		let nested = ScenePatch::insert_key(&spawned);
+		ScenePatch::inserted_parent(&nested).xpect_eq(Some(spawned.clone()));
+		ScenePatch::is_inserted(&EntityKey::parse("logo/~seed.0").unwrap())
+			.xpect_false();
+		for op in [PatchOp::Remove, PatchOp::Insert {
+			after: None,
+			components: default(),
+		}] {
+			err(&format!("main.bsx#{spawned}"), op)
+				.xpect_contains("an entity a run spawned");
+		}
+		err(&format!("main.bsx#{nested}"), PatchOp::Remove)
+			.xpect_contains("an entity a run spawned");
 	}
 
 	#[beet_core::test]

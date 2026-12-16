@@ -652,6 +652,13 @@ fn activate_site(world: &mut World, site: Entity, author: Option<Entity>) {
 	if is_held(world, site) {
 		return;
 	}
+	// one a scene keys outside its build, ie one a run spawned, is authored
+	// by that scene
+	let author = author.or_else(|| {
+		SceneTarget::keyed_at(world, site)
+			.map(|(scene, _)| scene)
+			.filter(|scene| *scene != site)
+	});
 	let document = instance.document;
 	let label = format!("<Instance document=\"{document}\">");
 	let linked = match world

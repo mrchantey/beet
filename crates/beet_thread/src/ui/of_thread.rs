@@ -16,7 +16,7 @@ use beet_core::prelude::*;
 /// `<ThreadView {OfThread($entity:thread)}/>`. `allow_self_referential` so an item
 /// co-located with its `Thread` on one entity still links.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = ThreadItems, allow_self_referential)]
 pub struct OfThread(#[entities] pub Entity);
 

@@ -16,10 +16,14 @@ use core::time::Duration;
 /// timeline ends when the last of them does. Every call beneath the site is
 /// recorded as it begins and ends ([`CallTrace`]), and each live entity a
 /// change or a call meets is keyed by its place in the document as it is
-/// recorded ([`SceneTarget::place_within`]). The bake answers the timeline
-/// beside the scene of the document and of every instance within it, which
-/// it is sampled over ([`BakedTimeline`]). The world is left as the run left
-/// it, and a frame of any instant is the timeline sampled and applied.
+/// recorded ([`SceneTarget::place_within`]). An [`InsertInstance`] is recorded
+/// as an insert of its instance, whose own [`RunOnReady`] entities the bake
+/// calls as it is inserted, the timeline ending once they end too, and a
+/// [`RemoveEntity`] as one remove of its entity. The bake answers the
+/// timeline beside the scene of the document and of every instance within it
+/// or inserted by the run, which it is sampled over
+/// ([`BakedTimeline`]). The world is left as the run left it, and a frame of
+/// any instant is the timeline sampled and applied.
 ///
 /// Work that settles, ie reading a package file or running a script, is
 /// allowed and takes no timeline time. A bake refuses, naming what it names:
@@ -29,7 +33,8 @@ use core::time::Duration;
 /// | a wait on a person, an event or anything with no wake | everything settled, the run unfinished, no wake left | each entity still running |
 /// | a network answer, or any work past its work limit, ten seconds | never settling | each call still working |
 /// | an endless timeline | the clock passing [`RunClock::LONGEST`], or [`RunClock::INSTANT_WAKES`] wakes at one instant | the innermost loop |
-/// | an entity with no key, spawned by the run | keying it as an edit or a call is recorded | the action that changed or called it |
+/// | an entity the run spawned other than by [`InsertInstance`], then changed | keying it as an edit or a call is recorded | the action that changed or called it, and `<InsertInstance>` |
+/// | a document entity gone at the run's end that no [`RemoveEntity`] removed | the run's end, against its document's keys ([`TimelineSampler::gone`]) | its place |
 #[derive(Debug, Clone, Get, SetWith)]
 pub struct TimelineBaker {
 	/// The most real time the document's work may take without settling,
@@ -78,27 +83,19 @@ impl TimelineBaker {
 							.with_entity(site),
 					)
 					.id();
-				let runs = world
-					.with_state::<(Query<&Children>, Query<(), With<RunOnReady>>), _>(
-						|(children, verbs)| {
-							children
-								.iter_descendants_inclusive(site)
-								.filter(|entity| verbs.contains(*entity))
-								.collect::<Vec<_>>()
-						},
-					);
-				(runs, recorder).xok()
+				(Self::ready_runs(world, site), recorder).xok()
 			})
 			.await?;
 
-		// 2. every load verb at once, watched for a run that cannot end
+		// 2. every load verb at once, then those of each instance the run
+		// inserted, watched for a run that cannot end
 		let calls = async {
 			async_ext::try_join_all(runs.iter().map(|run| {
 				let entity = world.entity(*run);
 				async move { RunOnReady::call(&entity).await }
 			}))
-			.await
-			.map(|_| ())
+			.await?;
+			Self::inserted_runs(world, site).await
 		};
 		let ran = beet_core::exports::futures_lite::future::or(
 			calls,
@@ -140,11 +137,25 @@ impl TimelineBaker {
 						recording.failures().join("\n")
 					);
 				}
-				BakedTimeline::new(
-					recording.timeline().clone(),
-					TimelineSampler::bodies(world, site)?,
-				)
-				.xok()
+				let mut bodies = TimelineSampler::bodies(world, site)?;
+				for (document, spawned) in recording.spawned() {
+					bodies.insert_instance(document.clone(), spawned.clone());
+				}
+				let baked =
+					BakedTimeline::new(recording.timeline().clone(), bodies);
+				let end = baked.timeline().duration();
+				let gone = baked.sampler(world)?.gone(world, site, end)?;
+				if !gone.is_empty() {
+					bevybail!(
+						"the bake's run removed what no `<RemoveEntity/>` records, \
+						 so its timeline cannot show it gone: {}",
+						gone.iter()
+							.map(|place| format!("`{place}`"))
+							.collect::<Vec<_>>()
+							.join(", ")
+					);
+				}
+				baked.xok()
 			})
 			.await
 	}
@@ -166,6 +177,51 @@ impl TimelineBaker {
 				Ok(())
 			})
 			.await
+	}
+
+	/// Every [`RunOnReady`] entity at or under `root`.
+	pub(crate) fn ready_runs(world: &mut World, root: Entity) -> Vec<Entity> {
+		world.with_state::<(Query<&Children>, Query<(), With<RunOnReady>>), _>(
+			|(children, verbs)| {
+				children
+					.iter_descendants_inclusive(root)
+					.filter(|entity| verbs.contains(*entity))
+					.collect::<Vec<_>>()
+			},
+		)
+	}
+
+	/// Resolves once the [`RunOnReady`] calls of every instance the run at
+	/// `site` inserted have ended, or their entities have gone, ie removed
+	/// mid run, erroring with each error they ended with.
+	async fn inserted_runs(world: &AsyncWorld, site: Entity) -> Result {
+		loop {
+			let (running, errors) = world
+				.with(move |world: &mut World| {
+					world
+						.get::<TimelinePlayer>(site)
+						.and_then(TimelinePlayer::recorded)
+						.map(|recording| {
+							let running = recording
+								.ready_runs()
+								.iter()
+								.any(|run| world.get_entity(*run).is_ok());
+							(running, recording.ready_errors().to_vec())
+						})
+						.unwrap_or_default()
+				})
+				.await;
+			if !errors.is_empty() {
+				bevybail!(
+					"an inserted instance's run failed:\n{}",
+					errors.join("\n")
+				);
+			}
+			if !running {
+				return Ok(());
+			}
+			time_ext::sleep_millis(1).await;
+		}
 	}
 
 	/// Resolves once the run at `site` cannot end, with the refusal saying

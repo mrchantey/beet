@@ -96,7 +96,7 @@ impl Group {
 /// group it joins where it is authored. Refs are explicit: nothing resolves by
 /// field-name matching or by ambient lookup.
 #[derive(Debug, Clone, Copy, Deref, Component, Reflect)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = Members)]
 pub struct MemberOf(pub Entity);
 

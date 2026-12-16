@@ -12,9 +12,10 @@ use core::time::Duration;
 ///
 /// Live it drops each change once it is over and written, so a loop never
 /// grows it. A bake's player also records, at the site it sits on, every
-/// change it is given and every call its [`CallTrace`] reports
-/// ([`TimelinePlayer::recording`]), each live entity keyed by its place in
-/// the scene built there as it is met: the timeline the bake answers.
+/// change it is given, every call its [`CallTrace`] reports and every spawn
+/// and removal ([`InsertInstance`], [`RemoveEntity`]) ([`TimelinePlayer::recording`]),
+/// each live entity keyed by its place in the scene built there as it is
+/// met: the timeline the bake answers.
 #[derive(Default, Component)]
 pub struct TimelinePlayer {
 	/// Every change still in effect, by live address.
@@ -36,6 +37,13 @@ pub struct TimelineRecording {
 	calls: HashMap<usize, (Duration, SceneAddress)>,
 	/// Each edit or call met at an entity with no place in the scene.
 	failures: Vec<String>,
+	/// The scenes of each instance a run spawned, by the document it shows.
+	spawned: Vec<(DocPath, TimelineBodies)>,
+	/// Each [`RunOnReady`] entity of an instance a run spawned whose call
+	/// still runs.
+	ready_runs: Vec<Entity>,
+	/// Each error such a call ended with, naming its entity.
+	ready_errors: Vec<String>,
 }
 
 impl TimelinePlayer {
@@ -55,6 +63,111 @@ impl TimelinePlayer {
 	/// The recording, where it records.
 	pub fn take_recording(&mut self) -> Option<TimelineRecording> {
 		self.recording.take()
+	}
+
+	/// Whether the player beside the clock at `clock` records, a bake's.
+	pub fn records(world: &World, clock: Entity) -> bool {
+		world
+			.get::<Self>(clock)
+			.is_some_and(|player| player.recording.is_some())
+	}
+
+	/// The place of `entity` within the scene built at the site of the
+	/// recording player at `clock`, else the failure naming `action`.
+	pub(crate) fn place(
+		world: &World,
+		clock: Entity,
+		action: Entity,
+		entity: Entity,
+	) -> Result<SceneAddress, String> {
+		SceneTarget::place_within(world, clock, entity).map_err(|err| {
+			format!(
+				"{} acted on {entity}, which has no place in the document, ie \
+				 the run spawned it other than by `<InsertInstance>`: {err}",
+				TimelineBaker::name(world, action),
+			)
+		})
+	}
+
+	/// Records `edit` at the time of the clock at `clock`, or the failure
+	/// keying it, where the player beside it records.
+	pub(crate) fn record(
+		world: &mut World,
+		clock: Entity,
+		edit: Result<TimelineEdit, String>,
+	) {
+		let Some(now) = world.get::<RunClock>(clock).map(RunClock::now) else {
+			return;
+		};
+		let Some(recording) = world
+			.get_mut::<Self>(clock)
+			.and_then(|player| player.into_inner().recording.as_mut())
+		else {
+			return;
+		};
+		match edit {
+			Ok(edit) => {
+				recording.timeline.push(now, edit);
+			}
+			Err(failure) => recording.failures.push(failure),
+		}
+	}
+
+	/// Holds `bodies`, the scenes of an instance showing `document` a run
+	/// spawned, where the player beside the clock at `clock` records.
+	pub(crate) fn record_bodies(
+		world: &mut World,
+		clock: Entity,
+		document: DocPath,
+		bodies: TimelineBodies,
+	) {
+		if let Some(recording) = world
+			.get_mut::<Self>(clock)
+			.and_then(|player| player.into_inner().recording.as_mut())
+		{
+			recording.spawned.push((document, bodies));
+		}
+	}
+
+	/// Calls each of `runs`, the [`RunOnReady`] entities of an instance a run
+	/// spawned, as the bake calls its document's, where the player beside the
+	/// clock at `clock` records, so the timeline ends once they end too.
+	/// Live, each runs itself as its instance is ready.
+	pub(crate) fn call_ready(
+		world: &mut World,
+		clock: Entity,
+		runs: Vec<Entity>,
+	) {
+		let Some(recording) = world
+			.get_mut::<Self>(clock)
+			.and_then(|player| player.into_inner().recording.as_mut())
+		else {
+			return;
+		};
+		recording.ready_runs.extend(runs.iter().copied());
+		for run in runs {
+			world.run_async(move |world: AsyncWorld| async move {
+				let result = RunOnReady::call(&world.entity(run)).await;
+				world
+					.with(move |world: &mut World| {
+						let name = TimelineBaker::name(world, run);
+						let Some(recording) =
+							world.get_mut::<Self>(clock).and_then(|player| {
+								player.into_inner().recording.as_mut()
+							})
+						else {
+							return;
+						};
+						recording.ready_runs.retain(|entity| *entity != run);
+						if let Err(err) = result {
+							recording
+								.ready_errors
+								.push(format!("{name}: {err}"));
+						}
+					})
+					.await;
+			});
+		}
 	}
 
 	/// The value of `address` on the clock at `clock` now, by the change in
@@ -141,7 +254,7 @@ impl TimelinePlayer {
 			.map_err(|err| {
 				format!(
 					"{} changed `{}` of {}, which has no place in the document, \
-					 ie it was spawned by the run: {err}",
+					 ie the run spawned it other than by `<InsertInstance>`: {err}",
 					TimelineBaker::name(world, action),
 					address.field,
 					address.entity,
@@ -161,8 +274,8 @@ impl TimelinePlayer {
 		let keyed =
 			SceneTarget::place_within(&world, trace, action).map_err(|err| {
 				format!(
-					"{} was called, which has no place in the document, ie it was \
-				 spawned by the run: {err}",
+					"{} was called, which has no place in the document, ie the \
+					 run spawned it other than by `<InsertInstance>`: {err}",
 					TimelineBaker::name(&world, action)
 				)
 			});
@@ -240,6 +353,17 @@ impl TimelineRecording {
 	/// Each edit or call met at an entity with no place in the scene, named
 	/// by the action meeting it.
 	pub fn failures(&self) -> &[String] { &self.failures }
+
+	/// The scenes of each instance the run spawned, by the document it
+	/// shows, which its timeline is sampled over.
+	pub fn spawned(&self) -> &[(DocPath, TimelineBodies)] { &self.spawned }
+
+	/// Each [`RunOnReady`] entity of an instance the run spawned whose call
+	/// still runs, which a bake waits on.
+	pub fn ready_runs(&self) -> &[Entity] { &self.ready_runs }
+
+	/// Each error a call of [`ready_runs`](Self::ready_runs) ended with.
+	pub fn ready_errors(&self) -> &[String] { &self.ready_errors }
 
 	/// Lasts until `time` at least, ie a wait after the last change.
 	pub fn extend_to(&mut self, time: Duration) -> &mut Self {

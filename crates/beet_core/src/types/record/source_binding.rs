@@ -126,7 +126,7 @@ impl BindingTarget {
 /// every layout in a chain points at the PAGE, not at the layout it structurally
 /// wraps (which the `Portal` already names).
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = LayoutContentOf)]
 pub struct LayoutContent(#[entities] pub Entity);
 

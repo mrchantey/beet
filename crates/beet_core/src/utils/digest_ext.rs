@@ -10,7 +10,8 @@
 //! between releases, and foldhash, behind [`FixedHasher`], multiplies
 //! differently on wasm32. Those are for tables inside one process.
 //!
-//! - [`stable_u64`]: a short id, the default.
+//! - [`stable_u64`]: a short id, the default, and [`stable_id`] the same as
+//!   text safe in a key or a path segment.
 //! - [`hex`]: the hex of a digest a protocol names, ie md5 for an etag,
 //!   SHA-256 for a signature, or a long id ([`hex`]`::<Sha256>`).
 use crate::prelude::*;
@@ -22,6 +23,32 @@ pub fn hex<D: Digest>(bytes: &[u8]) -> String {
 }
 
 pub use beet_core_shared::digest_ext::stable_u64;
+
+/// The base32-sortable alphabet, ascending byte order being ascending value,
+/// which a [`Tid`](crate::prelude::Tid) is written in.
+pub const SORTABLE_BASE32: &[u8; 32] = b"234567abcdefghijklmnopqrstuvwxyz";
+
+/// `value` as the 13 characters of [`SORTABLE_BASE32`], five bits each from
+/// the top, so the text sorts as the value does.
+pub fn sortable_base32(value: u64) -> SmolStr {
+	let mut out = [0u8; 13];
+	let mut rest = value;
+	for slot in out.iter_mut().rev() {
+		*slot = SORTABLE_BASE32[(rest & 31) as usize];
+		rest >>= 5;
+	}
+	// the alphabet is ascii, so every slot is a whole char
+	SmolStr::new(core::str::from_utf8(&out).unwrap_or_default())
+}
+
+/// [`stable_u64`] of `bytes` as [`sortable_base32`] text, a short id holding
+/// no separator, safe in a key or a path segment.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// digest_ext::stable_id(b"").xpect_eq("ibga6cegjsb2o");
+/// ```
+pub fn stable_id(bytes: &[u8]) -> SmolStr { sortable_base32(stable_u64(bytes)) }
 
 /// The digest of the file at `path` as lowercase hex, read in chunks so a
 /// multi-gigabyte file is never held whole.

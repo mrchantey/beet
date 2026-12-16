@@ -30,8 +30,7 @@ impl Tid {
 	/// The length of the written form.
 	pub const LEN: usize = 13;
 	/// The base32-sortable alphabet: ascending byte order is ascending value.
-	pub(crate) const ALPHABET: &'static [u8; 32] =
-		b"234567abcdefghijklmnopqrstuvwxyz";
+	pub(crate) const ALPHABET: &'static [u8; 32] = digest_ext::SORTABLE_BASE32;
 	/// The bits the clock id takes.
 	const CLOCK_BITS: u32 = 10;
 	const CLOCK_MASK: u64 = (1 << Self::CLOCK_BITS) - 1;
@@ -149,14 +148,7 @@ impl From<Timestamp> for Tid {
 
 impl core::fmt::Display for Tid {
 	fn fmt(&self, formatter: &mut core::fmt::Formatter) -> core::fmt::Result {
-		let mut out = [0u8; Self::LEN];
-		let mut value = self.0;
-		for slot in out.iter_mut().rev() {
-			*slot = Self::ALPHABET[(value & 31) as usize];
-			value >>= 5;
-		}
-		// the alphabet is ascii, so every slot is a whole char
-		formatter.write_str(core::str::from_utf8(&out).unwrap_or_default())
+		formatter.write_str(&digest_ext::sortable_base32(self.0))
 	}
 }
 

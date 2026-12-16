@@ -605,7 +605,7 @@ impl EmitBlock for R2BucketBlock {
 /// bx:ref="package"/>`, so the bucket is declared, composed and created once,
 /// by its own block, and the Worker names it rather than a second literal.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = R2BucketConsumers)]
 pub struct R2BucketRef(#[entities] pub Entity);
 

@@ -570,8 +570,59 @@ impl Resolve<'_> {
 			.and_then(EntityKey::of_reference)
 	}
 
-	/// `entity` and every entity under it, by `ChildOf`.
+	/// The def id of every relation removing an entity takes the entities
+	/// related to it by: `ChildOf`, the hierarchy every scene body is, and
+	/// each the type registry marks linked by spawn
+	/// ([`ReflectRelationship::linked_spawn`]), ie an attribute's
+	/// `AttributeOf`.
+	fn linked_relations(&self) -> Vec<SmolStr> {
+		let child_of = SmolStr::from(DefId::of::<ChildOf>().as_str());
+		let Some(types) = self.resolver.types() else {
+			return vec![child_of];
+		};
+		let def_ids = self.resolver.def_ids().cloned().unwrap_or_default();
+		types
+			.iter()
+			.filter(|registration| {
+				registration
+					.data::<ReflectRelationship>()
+					.is_some_and(ReflectRelationship::linked_spawn)
+			})
+			.filter_map(|registration| {
+				def_ids.def_of(registration).ok().flatten()
+			})
+			.map(|def| SmolStr::from(def.as_str()))
+			.filter(|def| *def != child_of)
+			.xmap(|linked| core::iter::once(child_of.clone()).chain(linked))
+			.collect()
+	}
+
+	/// Each entity `entity` is related to by one of `relations`, so removing
+	/// any of them takes it.
+	fn owners_of(
+		&self,
+		entity: &EntityKey,
+		relations: &[SmolStr],
+	) -> Vec<EntityKey> {
+		let Some(components) = self.body.entities.get(entity) else {
+			return Vec::new();
+		};
+		relations
+			.iter()
+			.filter_map(|relation| {
+				components
+					.get(relation.as_str())
+					.ok()
+					.and_then(EntityKey::of_reference)
+			})
+			.collect()
+	}
+
+	/// `entity` and every entity its removal takes, by each relation linked
+	/// by spawn ([`linked_relations`](Self::linked_relations)), so a removed
+	/// element takes its children, its attributes and its actions.
 	fn subtree(&self, entity: &EntityKey) -> Vec<EntityKey> {
+		let relations = self.linked_relations();
 		let mut subtree = vec![entity.clone()];
 		// a child may precede its parent in file order, so sweep until no
 		// entity joins
@@ -582,8 +633,9 @@ impl Resolve<'_> {
 				.keys()
 				.filter(|key| !subtree.contains(key))
 				.filter(|key| {
-					self.parent_of(key)
-						.is_some_and(|parent| subtree.contains(&parent))
+					self.owners_of(key, &relations)
+						.iter()
+						.any(|owner| subtree.contains(owner))
 				})
 				.cloned()
 				.collect::<Vec<_>>();
@@ -733,6 +785,7 @@ impl SetMerge<'_, '_> {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use bevy::reflect::TypeRegistry;
 
 	#[derive(Reflect)]
 	#[allow(dead_code)]
@@ -794,12 +847,21 @@ mod test {
 		patch(target, PatchOp::Set(value))
 	}
 
+	/// The relations a removal follows beside `ChildOf`.
+	fn types() -> TypeRegistry {
+		let mut types = TypeRegistry::new();
+		types.register::<AttributeOf>();
+		types
+	}
+
 	fn resolve(body: SceneBody, layers: &[Vec<ScenePatch>]) -> ResolvedScene {
-		let registry = registry();
+		let (registry, types) = (registry(), types());
 		ResolvedScene::resolve(
 			body,
 			layers,
-			SchemaResolver::default().with_schemas(&registry),
+			SchemaResolver::default()
+				.with_schemas(&registry)
+				.with_types(&types),
 		)
 	}
 
@@ -874,6 +936,24 @@ mod test {
 		)]])
 		.xmap(|resolved| keys(&resolved).len())
 		.xpect_eq(1);
+	}
+
+	/// An element removed takes its attribute entities, which it owns by
+	/// `AttributeOf` rather than `ChildOf`.
+	#[beet_core::test]
+	fn removes_an_element_with_its_attributes() {
+		let mut body = list(&["0/ul.0/li.0"]);
+		body.insert_attribute(
+			&key("0/ul.0/li.0"),
+			"class",
+			EntityBody::default()
+				.with_typed(&Value::str("ripe"))
+				.unwrap(),
+		)
+		.unwrap();
+		resolve(body, &[vec![patch("0/ul.0/li.0", PatchOp::Remove)]])
+			.xmap(|resolved| keys(&resolved).join(" "))
+			.xpect_eq("0 0/ul.0");
 	}
 
 	#[beet_core::test]

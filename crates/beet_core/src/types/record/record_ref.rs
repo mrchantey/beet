@@ -35,7 +35,7 @@ use crate::prelude::*;
 /// resolving frames after the tree is built); a target that never answers one is
 /// caught by the first write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = RecordConsumers, allow_self_referential)]
 pub struct RecordRef(#[entities] pub Entity);
 

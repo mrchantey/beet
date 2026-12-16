@@ -49,6 +49,18 @@ impl TimelineBodies {
 		self
 	}
 
+	/// Holds `bodies`, those of an instance showing `document` the timeline
+	/// enters, ie one a run spawned: its scene as `document`'s, and every
+	/// document it enters in turn.
+	pub fn insert_instance(
+		&mut self,
+		document: DocPath,
+		bodies: TimelineBodies,
+	) -> &mut Self {
+		self.documents.extend(bodies.documents);
+		self.insert_document(document, bodies.scene)
+	}
+
 	/// The body of the timeline's document.
 	pub fn scene(&self) -> &SceneBody { &self.scene }
 

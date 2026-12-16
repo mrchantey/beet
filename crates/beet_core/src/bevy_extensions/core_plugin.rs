@@ -32,6 +32,7 @@ impl Plugin for CorePlugin {
 		}
 		app.register_type::<Name>()
 			.register_type::<ChildOf>()
+			.register_type_data::<ChildOf, ReflectRelationship>()
 			.register_type::<Children>()
 			// ordered membership, the hierarchy's sibling axis
 			.register_type::<Group>()

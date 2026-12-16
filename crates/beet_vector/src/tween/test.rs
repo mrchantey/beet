@@ -6,14 +6,16 @@ use bevy::time::TimeUpdateStrategy;
 use core::any::TypeId;
 use core::time::Duration;
 
-fn millis(millis: u64) -> Duration { Duration::from_millis(millis) }
+pub(super) fn millis(millis: u64) -> Duration { Duration::from_millis(millis) }
 
 /// How far a live test's world moves each update.
 const STEP: Duration = Duration::from_millis(16);
 
-/// A world playing tweens of `Transform`, its time stepped by [`STEP`].
-fn world() -> World {
-	let mut world = (MinimalPlugins, VectorPlugin).into_world();
+/// A world playing tweens of `Transform` and building instances, its time
+/// stepped by [`STEP`].
+pub(super) fn world() -> World {
+	let mut world =
+		(MinimalPlugins, VectorPlugin, SceneStorePlugin).into_world();
 	world
 		.resource::<AppTypeRegistry>()
 		.write()
@@ -26,7 +28,7 @@ fn world() -> World {
 /// `actions` makes of it, each of its actions keyed beside the leaf, beneath
 /// the site as its load verb, answering the site, the leaf and the run's
 /// root.
-fn picture<B: Bundle>(
+pub(super) fn picture<B: Bundle>(
 	world: &mut World,
 	actions: impl FnOnce(Entity) -> B,
 ) -> (Entity, Entity, Entity) {
@@ -70,7 +72,10 @@ fn grow(leaf: Entity, to: f32, duration: u64) -> impl Bundle {
 }
 
 /// Bakes the document at `site`.
-async fn bake(world: &mut World, site: Entity) -> Result<BakedTimeline> {
+pub(super) async fn bake(
+	world: &mut World,
+	site: Entity,
+) -> Result<BakedTimeline> {
 	bake_with(world, site, TimelineBaker::default()).await
 }
 
@@ -144,7 +149,7 @@ fn changes(baked: &BakedTimeline) -> Vec<(u128, u128)> {
 }
 
 /// Calls `root`, answering a store set once its run ends.
-fn call(world: &mut World, root: Entity) -> Store<Option<Outcome>> {
+pub(super) fn call(world: &mut World, root: Entity) -> Store<Option<Outcome>> {
 	let ended = Store::<Option<Outcome>>::default();
 	let store = ended.clone();
 	world.commands().entity(root).call(
@@ -158,7 +163,7 @@ fn call(world: &mut World, root: Entity) -> Store<Option<Outcome>> {
 }
 
 /// Steps `world` `updates` times, letting its tasks run between.
-async fn step(world: &mut World, updates: usize) {
+pub(super) async fn step(world: &mut World, updates: usize) {
 	for _ in 0..updates {
 		world.update_local();
 		AsyncRunner::tick(world).await;
@@ -732,7 +737,8 @@ async fn refuses_an_entity_with_no_key() {
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("`Tween`")
-		.xpect_contains("has no place in the document");
+		.xpect_contains("has no place in the document")
+		.xpect_contains("other than by `<InsertInstance>`");
 }
 
 /// Minutes of timeline bake without waiting on them.

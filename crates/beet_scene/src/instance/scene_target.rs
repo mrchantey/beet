@@ -126,6 +126,38 @@ impl SceneTarget {
 }
 
 impl SceneTarget {
+	/// The site of the scene that built `entity`, the entity holding its
+	/// [`Activation`] or [`TransientScene`], and its key there, `None` where
+	/// no scene keys it.
+	pub fn keyed_at(
+		world: &World,
+		entity: Entity,
+	) -> Option<(Entity, EntityKey)> {
+		BuiltScene::holding(world, entity).map(|scene| (scene.site, scene.key))
+	}
+
+	/// Keys `entity` as `key` in the scene built at `site`, so it has a place
+	/// there as an entity its document wrote has, ie one a run spawned.
+	///
+	/// ## Errors
+	/// Errors where `site` is gone or built no scene.
+	pub fn insert_key(
+		world: &mut World,
+		site: Entity,
+		key: &EntityKey,
+		entity: Entity,
+	) -> Result {
+		let mut site_mut = world.get_entity_mut(site)?;
+		if let Some(mut activation) = site_mut.get_mut::<Activation>() {
+			activation.keys.insert(key, entity);
+		} else if let Some(mut scene) = site_mut.get_mut::<TransientScene>() {
+			scene.keys.insert(key, entity);
+		} else {
+			bevybail!("{site} built no scene to key `{key}` in");
+		}
+		Ok(())
+	}
+
 	/// The instances the scene built at `site` sits in, outermost first:
 	/// each scene's document and the key of the instance in it entering the
 	/// next, the last the instance `site` is, in the scene that authored it.

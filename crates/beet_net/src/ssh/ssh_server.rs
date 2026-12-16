@@ -360,7 +360,7 @@ impl SshHostKey {
 /// bx:ref="ssh_host_key" ../>`, so a local launch reads the record its
 /// `secrets.toml` loads and a deployed box reads its stack's secret store.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = SshHostKeyConsumers)]
 pub struct SshHostKeyRef(#[entities] pub Entity);
 

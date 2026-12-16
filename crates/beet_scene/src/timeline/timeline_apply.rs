@@ -126,11 +126,66 @@ impl TimelineSampler {
 			cid: prefab.cid().clone(),
 			body: body.as_ref().clone(),
 		});
+		// an instance the sample inserted activates as its queue applies
+		world.flush();
 		for (key, instance) in sample.instances {
 			let nested = Self::nested(world, site, &key)?;
 			Self::show(world, nested, instance)?;
 		}
 		Ok(())
+	}
+
+	/// The place of each entity the timeline holds at `time` that `world`,
+	/// its scene built at `site`, no longer does: one its scene keyed whose
+	/// entity is gone, ie despawned by a run through no edit the timeline
+	/// records. Each instance the timeline enters is asked at its own site.
+	///
+	/// # Errors
+	/// Errors where an eased value has no stored form.
+	pub fn gone(
+		&self,
+		world: &World,
+		site: Entity,
+		time: Duration,
+	) -> Result<Vec<SceneAddress>> {
+		let mut gone = Vec::new();
+		Self::gone_in(world, site, &self.sample(time)?, &[], &mut gone);
+		gone.xok()
+	}
+
+	/// Each entity of `sample` gone from the scene at `site`, its place
+	/// entered through `within`, added to `gone`.
+	fn gone_in(
+		world: &World,
+		site: Entity,
+		sample: &TimelineSample,
+		within: &[EntityKey],
+		gone: &mut Vec<SceneAddress>,
+	) {
+		let Some((_, keys)) = ScenePlan::built(world, site) else {
+			return;
+		};
+		let live = |key: &EntityKey| {
+			keys.world(key)
+				.map(|entity| (entity, world.get_entity(entity).is_ok()))
+		};
+		let place = |key: &EntityKey| {
+			within
+				.iter()
+				.cloned()
+				.chain([key.clone()])
+				.collect::<Vec<_>>()
+		};
+		for key in sample.body.entities.keys() {
+			if let Some((_, false)) = live(key) {
+				gone.push(SceneAddress::of_place(place(key)));
+			}
+		}
+		for (key, instance) in &sample.instances {
+			if let Some((nested, true)) = live(key) {
+				Self::gone_in(world, nested, instance, &place(key), gone);
+			}
+		}
 	}
 
 	/// The prefab the scene built at `site` shows.

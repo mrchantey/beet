@@ -74,7 +74,7 @@ impl Default for ScheduledJobBlock {
 /// markup as `{InvokeTarget($entity:rollup)}` beside a `<LambdaBlock
 /// bx:ref="rollup" http=false/>`.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = Invokers)]
 pub struct InvokeTarget(#[entities] pub Entity);
 

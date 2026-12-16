@@ -42,7 +42,10 @@ serde = { workspace = true }
 
 [dev-dependencies]
 beet_core = { workspace = true, features = ["testing", "json", "postcard"] }
-# the request a shape test renders its page for
+# the request a shape test renders its page for, and the store a spawned
+# document is compiled from
 beet_net = { workspace = true }
+# the documents a spawn test compiles and instances
+beet_scene = { workspace = true, features = ["std", "compile", "bsx"] }
 # a frame's png snapshot and the agreement matchers
 beet_ui = { workspace = true, features = ["testing"] }

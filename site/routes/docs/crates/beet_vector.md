@@ -13,7 +13,7 @@ It holds four things:
 
 - **Primitives**: the paths, transforms and lengths svg writes as text, each able to become another of its kind, and what lies between two attribute values.
 - **Shapes**: geometry styled and placed by [beet_ui](/docs/crates/beet_ui)'s style system, written as svg.
-- **Tweens**: actions changing a value on their clock, the live player writing them each frame, and the baker running a document's actions at once into its timeline.
+- **Tweens**: actions changing a value on their clock, the actions inserting an instance of a document and removing an entity, the live player writing them each frame, and the baker running a document's actions at once into its timeline.
 - **Frames**: one instant of a timeline drawn to pixels, or a sheet of several, which is how `beet render --accept=image/png` draws a picture.
 
 Its reference is the [crate README](https://docs.rs/beet_vector).
