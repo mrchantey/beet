@@ -490,6 +490,7 @@ impl Plugin for InfraPlugin {
 			.register_type::<crate::prelude::MtaStsUnpublish>()
 			.register_type::<crate::prelude::MailProbe>()
 			.register_type::<crate::prelude::MailCredentials>()
+			.register_type::<crate::prelude::MailReports>()
 			.register_type::<crate::prelude::MailHealth>()
 			.register_type::<crate::prelude::MailRestoreDrill>()
 			.register_type::<crate::prelude::MailRestore>()
@@ -909,6 +910,9 @@ mod test {
 
 	/// The post-apply verbs author as tags too, each naming what it works on
 	/// rather than restating a composed name.
+	///
+	/// REGRESSION: `MailReports` was not registered, so a stack mounting
+	/// `<MailReports/>` loaded the route with nothing on it.
 	#[beet_core::test]
 	fn the_mail_verbs_spawn_by_tag() {
 		let mut world = spawn(
@@ -916,6 +920,8 @@ mod test {
 				<EnsureSecret secret="db-password" variable="db_password"/>
 				<EnsureSshAuthority/>
 				<SshShell/>
+				<MailCredentials/>
+				<MailReports/>
 				<MailProbe mailbox="probe" sender_domain="news.beetmash.com"/>
 				<ZoneAudit allowed={[{name:"beetmash.com", record_type:"MX", reason:"fastmail"}]}/>
 			</Fragment>"#,
@@ -933,6 +939,19 @@ mod test {
 				With<SshShell>,
 				With<beet_action::prelude::Action<Request, Response>>,
 			)>()
+			.single(&world)
+			.xpect_ok();
+		// ..and these two steps of a route's sequence, passing or answering
+		type Step = beet_action::prelude::Action<
+			Request,
+			beet_action::prelude::Outcome<Request, Response>,
+		>;
+		world
+			.query_filtered::<(), (With<MailCredentials>, With<Step>)>()
+			.single(&world)
+			.xpect_ok();
+		world
+			.query_filtered::<(), (With<MailReports>, With<Step>)>()
 			.single(&world)
 			.xpect_ok();
 		world
