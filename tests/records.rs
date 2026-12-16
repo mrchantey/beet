@@ -44,6 +44,9 @@ const SEEDED: &[&str] = &[
 const STORED: &str = ".records/@root.json";
 /// The tables the user's space syncs with, in the package store.
 const SYNCED: &str = ".sync/@root.json";
+/// A terminal's viewport in cells, tall enough that no case scrolls: the
+/// theme page's inspector shows a color's parts above its reset.
+const TERMINAL: UVec2 = UVec2::new(100, 60);
 /// The runtime a browser's page boots, as `just build-wasm-records` builds it
 /// into the fixture.
 const RUNTIME: &[&str] = &[
@@ -51,10 +54,10 @@ const RUNTIME: &[&str] = &[
 	"runtime/beet-ui/browser/main.js",
 ];
 
-/// The fixture booted into a terminal tall enough that no case scrolls.
+/// The fixture booted into a [`TERMINAL`].
 async fn terminal() -> TuiHost {
 	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
-	TuiHost::boot(BlobStore::new(store), ENTRY, UVec2::new(100, 40)).await
+	TuiHost::boot(BlobStore::new(store), ENTRY, TERMINAL).await
 }
 
 /// The fixture served and its page opened, the runtime booting at once.
@@ -655,7 +658,7 @@ mod terminal_only {
 				.unwrap()
 				.xmap(|bytes| String::from_utf8_lossy(&bytes).to_string())
 		};
-		let mut host = TuiHost::boot(store, ENTRY, UVec2::new(100, 40)).await;
+		let mut host = TuiHost::boot(store, ENTRY, TERMINAL).await;
 		host.goto("/todos").await;
 		host.wait_for("[invalid]").await;
 		host.shows("plant done").await.xpect_false();
