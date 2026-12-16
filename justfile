@@ -235,6 +235,7 @@ test-all *args:
 		exit 1; \
 	fi
 	just check-embedded
+	just check-runtimes
 	just test-core {{ args }}
 	just test-scripting-fallback {{ args }}
 	# `bevy_default`-enabling crates each run in their own cargo invocation —
@@ -429,6 +430,17 @@ test-core-wasm *args:
 #   `check-all` builds them. getrandom's `custom` backend is selected as the
 #   firmware selects it, its entropy symbol only needed at link;
 # - `beet_router` alone with no features, on the host, for names gated on none.
+# The server runtimes a deploy builds, `beet-cli` with no default features and
+# each feature set a `<Runtime platform="linux-x64">` declares (the site's,
+# beetmania's, a lambda's), so a name gated on a default feature (ie `tui`) is
+# caught here rather than by a deploy's `<NativeRuntime/>`. Add a set when an
+# entry declares a new one.
+check-runtimes:
+	cargo check -p beet-cli --bin beet --no-default-features --features lambda
+	cargo check -p beet-cli --bin beet --no-default-features --features lambda,atproto
+	cargo check -p beet-cli --bin beet --no-default-features --features infra,extra,lambda
+	cargo check -p beet-cli --bin beet --no-default-features --features aws,ssh,geoip,atproto,sqlite
+
 check-embedded:
 	#!/usr/bin/env bash
 	set -euo pipefail

@@ -6,8 +6,8 @@
 use crate::prelude::*;
 use crate::style::material::geometry::*;
 use crate::style::material::typography::*;
-use crate::style::properties::*;
 #[cfg(any(feature = "tui", test))]
+use crate::style::properties::*;
 use crate::style::*;
 use beet_core::prelude::*;
 use mermaid_rs_renderer::LayoutConfig;
