@@ -143,7 +143,7 @@ What a scene shows is its package's scene with every layer above it laid over it
 
 The entry document compiles to a scene, and so does a route, a page, a behavior tree, a thread of agents, a deploy stack and a [script](/docs/scripts). A reusable document is instantiated by cloning its scene, so a layout or a widget is a scene the same way a page is.
 
-Because behavior lives in scenes rather than compiled control flow, a scene stays open while it runs. Editing a document, in a text editor, in the scene editor on any surface or through an agent, compiles it into a new scene, and the running software follows. The words a scene may use come from the runtime, and when the vocabulary runs out the next layers are [scripts](/docs/scripts) and [plugins](/docs/plugins).
+Because behavior lives in scenes rather than compiled control flow, a scene stays open while it runs. Editing a document, in a text editor, in the scene editor on any surface or through an agent, compiles it into a new scene, and the running software follows. The scene editor keeps its edits as a timeline, so undo and redo, by its buttons or ctrl+z and ctrl+shift+z or ctrl+y, step back or forward one edit, and what the document stores is always the edit shown. The words a scene may use come from the runtime, and when the vocabulary runs out the next layers are [scripts](/docs/scripts) and [plugins](/docs/plugins).
 
 ## A draft standard
 

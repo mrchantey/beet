@@ -7,6 +7,8 @@ use crate::prelude::*;
 /// `beet_ui`'s `Paint` (`ui`), each alone and as an option
 /// ([`ReflectInterpolate::register`]), with an attribute eased by the table
 /// of [`SvgValue`]. The others, ie `Hsla`, interpolate only as a [`Color`].
+/// A [`Color`] is also seen as its [`Oklcha`] parts ([`FieldView`]), so a
+/// tween of its `hue` passes the wheel at an even lightness.
 /// With `raster` it answers `image/png` with a picture's frames
 /// ([`PngRenderer`]), and with `action` plays every [`Tween`] on its clock
 /// ([`TimelinePlayer`]) beside the structure actions, [`InsertInstance`] and
@@ -25,6 +27,9 @@ impl Plugin for VectorPlugin {
 		ReflectInterpolate::register::<Oklaba>(app);
 		ReflectInterpolate::register::<Okhsla>(app);
 		ReflectInterpolate::register::<Xyza>(app);
+		// a color eased by its perceptual parts, ie `Tint.color:hue`
+		app.register_type::<Oklcha>()
+			.register_type_data::<Color, ReflectFieldView>();
 		Self::register_text("path data, ie `M0 0L1 1Z`", PathData::parse);
 		app.register_type::<Fraction>().register_type::<PathData>();
 		#[cfg(feature = "ui")]

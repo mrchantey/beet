@@ -22,10 +22,13 @@ pub(super) const PAGE: &str =
 	"<main><h1>Garden</h1><p class=\"note\"></p></main>";
 /// The page's document.
 pub(super) const PAGE_PATH: FwdPath = fwd_path!("page.bsx");
+/// The entry every test builds: the page beside an editor.
+pub(super) const MAIN: &str =
+	r#"<div><Instance document="./page"/><SceneEditor/></div>"#;
 
 /// A world with the widget set, the charcell renderer, the material rules
-/// and the package machinery, so a test renders the editor as the terminal
-/// paints it over a compiled package.
+/// and the package machinery, its stores reporting their writes, so a test
+/// renders the editor as the terminal paints it over a compiled package.
 pub(crate) fn editor_world() -> World {
 	(
 		CorePlugin,
@@ -34,6 +37,7 @@ pub(crate) fn editor_world() -> World {
 		BsxDefaultsPlugin,
 		FormPlugin,
 		CharcellPlugin,
+		StorePlugin,
 		SceneStorePlugin,
 		crate::style::material::MaterialStylePlugin::default(),
 	)
@@ -57,10 +61,7 @@ fn open_as_its_route(
 /// [`PAGE`] compiled with an entry using it beside a [`SceneEditor`], the
 /// editor opened on the page and every widget settled: `(world, host)`, the
 /// host the open scene document's.
-pub(super) async fn editor() -> (World, Entity) {
-	editor_over(r#"<div><Instance document="./page"/><SceneEditor/></div>"#)
-		.await
-}
+pub(super) async fn editor() -> (World, Entity) { editor_over(MAIN).await }
 
 /// [`editor`] with `main` the entry.
 pub(super) async fn editor_over(main: &str) -> (World, Entity) {
@@ -84,10 +85,51 @@ pub(super) async fn editor_over_files(
 
 /// The entry `main.bsx` of `files` compiled and built in `world`, the editor
 /// opened on the page: `(world, host)`.
-async fn editor_of(world: World, files: &[(&str, &str)]) -> (World, Entity) {
+pub(super) async fn editor_of(
+	world: World,
+	files: &[(&str, &str)],
+) -> (World, Entity) {
 	let mut world = world;
 	world.add_observer(open_as_its_route);
-	let (mut world, _) = entry_of(world, files).await;
+	let (world, _) = entry_of(world, files).await;
+	opened(world).await
+}
+
+/// [`editor`] compiled in its world as a launch over a source directory is
+/// ([`SourceCompile`]), so a write to a source compiles the package again:
+/// `(world, host, source)`.
+pub(super) async fn editor_compiling() -> (World, Entity, BlobStore) {
+	let memory = InMemoryBlobStore::new();
+	let source = BlobStore::new(memory.clone());
+	write_files(&source, &[(PAGE_PATH.as_str(), PAGE), ("main.bsx", MAIN)])
+		.await;
+	let mut world = editor_world();
+	world.add_observer(open_as_its_route);
+	let compile = SourceCompile::new(
+		PackageCompiler::new(
+			DocParsers::of(&world).clone(),
+			PackageLoader::local_pds(&source),
+		),
+		source.clone(),
+		fwd_path!("main.bsx"),
+		BlobCache::new(BlobStore::temp()),
+	);
+	let root = world.spawn((source.clone(), compile.clone())).id();
+	world
+		.run_async_local_then(async move |world| {
+			compile.link().await?.build_entry(&world, root).await
+		})
+		.await
+		.unwrap();
+	// the store emits each write from here on, as a watched directory does
+	world.spawn(memory);
+	settle(&mut world).await;
+	let (world, host) = opened(world).await;
+	(world, host, source)
+}
+
+/// The editor of `world` opened on the page and settled: `(world, host)`.
+async fn opened(mut world: World) -> (World, Entity) {
 	let editor = editor_root(&mut world);
 	world
 		.entity_mut(editor)
@@ -104,12 +146,7 @@ pub(crate) async fn entry_of(
 	files: &[(&str, &str)],
 ) -> (World, Entity) {
 	let store = BlobStore::temp();
-	for (path, text) in files.iter().copied() {
-		store
-			.insert(&FwdPath::new(path).unwrap(), text.to_string())
-			.await
-			.unwrap();
-	}
+	write_files(&store, files).await;
 	let root = world.spawn(store.clone()).id();
 	world
 		.run_async_local_then(async move |world| {
@@ -127,6 +164,16 @@ pub(crate) async fn entry_of(
 		.unwrap();
 	settle(&mut world).await;
 	(world, root)
+}
+
+/// Write each `(path, text)` of `files` to `store`.
+async fn write_files(store: &BlobStore, files: &[(&str, &str)]) {
+	for (path, text) in files.iter().copied() {
+		store
+			.insert(&FwdPath::new(path).unwrap(), text.to_string())
+			.await
+			.unwrap();
+	}
 }
 
 /// Open the editor on `document`, then settle.

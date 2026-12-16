@@ -1,5 +1,6 @@
 //! [`SceneEditor`]: the tool editing one scene, outside what it edits,
 //! and how it is opened on a target.
+use super::HistoryAction;
 use super::style::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -7,8 +8,9 @@ use beet_scene::prelude::*;
 
 /// The scene editor: a full screen tool made of documents and no part
 /// of what it edits. The list of the package's documents ([`DocumentPicker`])
-/// beside the open scene's tree ([`SceneTree`]), the preview, and the
-/// inspector of the selected entity ([`EntityInspector`]).
+/// beside the open scene's tree ([`SceneTree`]) under its undo and redo
+/// ([`SceneHistory`]), the preview, and the inspector of the selected entity
+/// ([`EntityInspector`]).
 ///
 /// It opens on a target, a scene with an entity selected in it, which is its
 /// route's url: the route (`beet_router`'s `SceneEditorPage`)
@@ -33,12 +35,16 @@ use beet_scene::prelude::*;
 #[template]
 pub fn SceneEditor() -> impl Bundle {
 	rsx! {
-		<div {(SceneEditorRoot, Classes::new([SCENE_EDITOR]))}>
+		<div
+			{(SceneEditorRoot, Classes::new([SCENE_EDITOR]))}
+			data-key-chords={HistoryAction::claims()}
+		>
 			<div {Classes::new([SCENE_EDITOR_PICKER])}>
 				<DocumentPicker/>
 			</div>
 			<div {Classes::new([SCENE_EDITOR_TREE])}>
 				<SceneEditStatus/>
+				<SceneHistory/>
 				<SceneTree/>
 			</div>
 			<div {Classes::new([SCENE_EDITOR_PREVIEW])}>

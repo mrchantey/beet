@@ -36,6 +36,7 @@ use super::dependent_field;
 use super::entity_picker;
 use super::field_layout::FieldCaption;
 use super::field_layout::labeled;
+use super::field_view_field;
 use super::scalar_field;
 use super::schema_rebuild::SchemaRebuild;
 use super::schema_rebuild::SchemaSource;
@@ -77,6 +78,10 @@ const MAX_DEPTH: usize = 8;
 /// - `Entity` -> an entity picker, a [`Select`] over the entities of the scene
 ///   document the field binds into, filtered by the relation's
 ///   [`RelationMeta`]
+/// - a type the registry gives a [`FieldView`], ie a rotation or a color ->
+///   its parts, each edited as a field of its type, an edit of one written as
+///   the whole value composed through the view; a color keeps its picker
+///   above them
 /// - anything else (`Bytes`/`Any`/an unresolved `Reference`) -> a read-only
 ///   [`UneditableField`], since no control can produce a valid value for it.
 ///
@@ -175,6 +180,12 @@ pub(super) fn schema_field<'a>(
 	write: Option<WritePolicy>,
 	depth: usize,
 ) -> Snippet {
+	// a type seen as parts is edited by them, whatever its schema's shape
+	if let Some(view) = field_view_field::view_of(resolver, schema) {
+		return field_view_field::view_field(
+			resolver, schema, view, field, caption, write, depth,
+		);
+	}
 	let policy = write.unwrap_or_else(|| schema.write_policy());
 	match schema {
 		ValueSchema::Bool(_) => {

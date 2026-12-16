@@ -238,8 +238,8 @@ impl Plugin for FormSyncPlugin {
 	fn build(&self, app: &mut App) {
 		// the payload-enum control's select edits which variant its field
 		// carries, the entity picker's which entity its field references,
-		// and a color field's inputs the color as a hex: writes no ordinary
-		// binding makes for them
+		// a color field's inputs the color as a hex, and a field view's
+		// parts their whole value: writes no ordinary binding makes for them
 		app.add_systems(
 			Update,
 			(
@@ -248,6 +248,7 @@ impl Plugin for FormSyncPlugin {
 				crate::widgets::schema_ui::entity_picker::follow_picked_entity,
 				super::color_field::write_color_input,
 				super::color_field::follow_color_input,
+				crate::widgets::schema_ui::field_view_field::sync_field_views,
 			)
 				.chain()
 				.in_set(FormSyncSet),

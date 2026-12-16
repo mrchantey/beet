@@ -20,6 +20,7 @@ mod dependent_field;
 pub(in crate::widgets) mod editor;
 pub(in crate::widgets) mod entity_picker;
 pub(in crate::widgets) mod field_layout;
+pub(in crate::widgets) mod field_view_field;
 mod form;
 mod scalar_field;
 pub(in crate::widgets) mod schema_rebuild;

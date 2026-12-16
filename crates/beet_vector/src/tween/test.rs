@@ -32,9 +32,16 @@ pub(super) fn picture<B: Bundle>(
 	world: &mut World,
 	actions: impl FnOnce(Entity) -> B,
 ) -> (Entity, Entity, Entity) {
-	let leaf = world
-		.spawn((Element::new("rect"), Transform::from_scale(Vec3::ZERO)))
-		.id();
+	picture_of(world, Transform::from_scale(Vec3::ZERO), actions)
+}
+
+/// [`picture`] with the leaf an element holding `leaf`.
+fn picture_of<B: Bundle>(
+	world: &mut World,
+	leaf: impl Bundle,
+	actions: impl FnOnce(Entity) -> B,
+) -> (Entity, Entity, Entity) {
+	let leaf = world.spawn((Element::new("rect"), leaf)).id();
 	let root = world.spawn(actions(leaf)).id();
 	let run = world
 		.run_system_once(move |children: Query<&Children>| {
@@ -275,6 +282,49 @@ async fn turns_past_a_full_turn() {
 		.rotation
 		.angle_between(Quat::from_rotation_z(90f32.to_radians()))
 		.xpect_close_within(0., 1e-3);
+}
+
+/// A color a test's leaf holds.
+#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component, Default)]
+struct Tint {
+	color: Color,
+}
+
+/// A turn of a color's hue passes the whole wheel at an even lightness and
+/// chroma, composed into the space the color was authored in.
+#[beet_core::test]
+async fn turns_a_hue_round_the_wheel() {
+	let mut world = world();
+	world
+		.resource::<AppTypeRegistry>()
+		.write()
+		.register::<Tint>();
+	let authored = Color::srgb(0.8, 0.4, 0.2);
+	let (site, ..) = picture_of(&mut world, Tint { color: authored }, |leaf| {
+		(
+			Tween::by("Tint.color:hue", 360.)
+				.unwrap()
+				.lasting(millis(1000))
+				.eased(EaseFunction::Linear),
+			ActionOf(leaf),
+		)
+	});
+	let timeline = bake(&mut world, site).await.unwrap();
+	let color = address::<Tint>(&world, "color");
+	let start = Oklcha::from(authored);
+	for quarter in 0..=4u64 {
+		let sampled =
+			sample::<Color>(&world, &timeline, &color, millis(quarter * 250));
+		matches!(sampled, Color::Srgba(_)).xpect_true();
+		let sampled = Oklcha::from(sampled);
+		sampled.lightness.xpect_close_within(start.lightness, 1e-3);
+		sampled.chroma.xpect_close_within(start.chroma, 1e-3);
+		let turned = (start.hue + 90. * quarter as f32).rem_euclid(360.);
+		// a hue reads back within the wheel, either side of its seam
+		let apart = (sampled.hue.rem_euclid(360.) - turned).abs();
+		apart.min(360. - apart).xpect_close_within(0., 1e-2);
+	}
 }
 
 /// A yaw and a pitch eased together compose, and a later tween of the whole

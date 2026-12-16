@@ -221,16 +221,19 @@ impl ResolvedScene {
 
 	/// Where `patch` falls in its layer's order.
 	fn order_of(patch: &ScenePatch) -> (u8, usize) {
-		match patch.op() {
-			PatchOp::Insert { .. } => (
-				0,
-				patch
-					.target()
-					.entity()
-					.map_or(0, ScenePatch::inserted_depth),
-			),
+		Self::op_order(patch.target(), patch.op())
+	}
+
+	/// Where `op` at `target` falls in a layer's order: inserts shallowest
+	/// first, then moves, then sets and component removes, then entity
+	/// removes.
+	pub(crate) fn op_order(target: &SceneAddress, op: &PatchOp) -> (u8, usize) {
+		match op {
+			PatchOp::Insert { .. } => {
+				(0, target.entity().map_or(0, ScenePatch::inserted_depth))
+			}
 			PatchOp::Move { .. } => (1, 0),
-			PatchOp::Remove if patch.def().is_none() => (3, 0),
+			PatchOp::Remove if target.def().is_none() => (3, 0),
 			PatchOp::Set(_) | PatchOp::Remove => (2, 0),
 		}
 	}

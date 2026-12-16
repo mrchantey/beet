@@ -188,6 +188,7 @@ impl Plugin for FocusPlugin {
 					super::keyboard::tab_focus,
 					super::keyboard::activate_focused_on_enter,
 					super::keyboard::write_focus_input,
+					super::keyboard::emit_key_chords,
 				),
 			);
 	}

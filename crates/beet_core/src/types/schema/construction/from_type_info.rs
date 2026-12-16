@@ -168,7 +168,9 @@ impl Builder {
 		NamedFieldSchema {
 			key: SmolStr::from(field.name()),
 			required,
-			label: None,
+			label: field
+				.get_attribute::<FieldLabel>()
+				.map(|label| SmolStr::new_static(label.0)),
 			description,
 			on_missing,
 			write: None,

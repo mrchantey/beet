@@ -22,6 +22,17 @@
 //! held [`Inert`](beet_core::prelude::Inert), input on it selecting. Selection is a [`SceneSelection`] on the open
 //! scene's host, per document rather than global.
 //!
+//! Every edit the editor applies is kept in the open scene's
+//! [`EditHistory`](beet_scene::prelude::EditHistory), a timeline of its
+//! edits in wall time, so [`SceneHistory`]'s undo and redo, and the keys
+//! ctrl+z, ctrl+shift+z and ctrl+y, step back and forth along it, one edit
+//! at a time however many fields it wrote. A field whose type has a
+//! [`FieldView`](beet_core::prelude::FieldView), ie a rotation or a color,
+//! is inspected by its parts, yaw, pitch and roll or lightness, chroma, hue
+//! and alpha, a part's edit writing the whole field, so one undo reverts it.
+//! Any type gains this by registering its `ReflectFieldView`, with no widget
+//! of its own.
+//!
 //! One inspector leaves the editor: the [`ComponentInspector`], placed in a
 //! page, is one component as its user wears it, the nearest carrying it, a
 //! form of its fields whose edits are the user's own ([`UserFields`](beet_scene::prelude::UserFields)), at
@@ -33,6 +44,7 @@ mod edit_button;
 mod edit_status;
 mod entity_inspector;
 mod scene_editor;
+mod scene_history;
 mod scene_tree;
 mod style;
 /// Harness for the scene editor tests.
@@ -45,6 +57,7 @@ pub use edit_button::*;
 pub use edit_status::*;
 pub use entity_inspector::*;
 pub use scene_editor::*;
+pub use scene_history::*;
 pub use scene_tree::*;
 use style::*;
 
@@ -56,6 +69,8 @@ use beet_core::prelude::*;
 pub(super) fn scene_editor_plugin(app: &mut App) {
 	app.install_types::<(
 		CorePlugin,
+		beet_scene::prelude::TimelinePlugin,
+		SceneHistory,
 		SceneEditor,
 		SceneTree,
 		EntityInspector,
@@ -69,7 +84,12 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 	.register_type_data::<EditButton, ReflectNeedsRuntime>()
 	// its form is generated in the runtime, from the component it finds
 	.register_type_data::<ComponentInspector, ReflectNeedsRuntime>()
+	// a color inspected by its perceptual parts, a rotation, by
+	// `TimelinePlugin`, by its angles
+	.register_type::<bevy::color::Oklcha>()
+	.register_type_data::<bevy::color::Color, ReflectFieldView>()
 	.add_observer(select_in_preview)
+	.add_observer(step_on_key)
 	.add_observer(point_and_edit)
 	.add_observer(follow_package_reload)
 	// an inspector is aimed once what it inspects is built, then sends its
@@ -108,6 +128,7 @@ fn editor_systems()
 		sync_tree_selection,
 		rebuild_document_pickers,
 		rebuild_edit_statuses,
+		disable_history_ends,
 		portal_previews,
 	)
 		.chain()

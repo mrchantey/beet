@@ -71,7 +71,7 @@ template = ["std", "rsx", "style"]
 # `EaseFunction`, `FunctionCurve`, `Interval`) the motion styles animate with
 # into the prelude, with the fractions and ease splines that write an ease as
 # css and ease a style transition.
-style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_curve", "dep:heck", "dep:bitflags"]
+style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_curve", "dep:heck"]
 serde = ["dep:serde"]
 
 # Pictures drawn to pixels (`SvgRasterizer`), the one raster path of the
@@ -162,7 +162,7 @@ resvg = { workspace = true, optional = true }
 blocking = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 heck = { workspace = true, optional = true }
-bitflags = { workspace = true, optional = true }
+bitflags = { workspace = true }
 thiserror.workspace = true
 # the graphemes `DocMetaRules` counts a title and a description in, as the
 # atproto lexicons' limits do

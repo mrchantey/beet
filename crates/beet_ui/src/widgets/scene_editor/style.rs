@@ -26,6 +26,8 @@ pub(crate) const DOCUMENT_PICKER_ROW: ClassName = ClassName::new_static("documen
 pub(crate) const DOCUMENT_PICKER_NEW: ClassName = ClassName::new_static("document-picker-new");
 /// The open scene's edit status, above the tree.
 pub(crate) const SCENE_EDIT_STATUS: ClassName = ClassName::new_static("scene-edit-status");
+/// The open scene's undo and redo, above the tree.
+pub(crate) const SCENE_HISTORY: ClassName = ClassName::new_static("scene-history");
 /// The inspector's column.
 pub(crate) const SCENE_EDITOR_INSPECTOR: ClassName = ClassName::new_static("scene-editor-inspector");
 /// The tree itself, the rows' holder.
@@ -72,6 +74,7 @@ pub(super) fn scene_editor_rules() -> Vec<Rule> {
 		scene_inspector_actions(),
 		scene_inspector_title(),
 		scene_edit_status(),
+		scene_history(),
 	]
 }
 
@@ -292,4 +295,13 @@ fn scene_edit_status() -> Rule {
 		.with_value(style::properties::DisplayProp, Display::Flex)
 		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
 		.with_value(style::properties::AlignItemsProp, AlignItems::Start)
+}
+
+/// The undo and redo buttons, side by side.
+fn scene_history() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(SCENE_HISTORY))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Horizontal)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Center)
 }

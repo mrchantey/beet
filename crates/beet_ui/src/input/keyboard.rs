@@ -14,12 +14,16 @@
 //! `Changed<Value>` on the focused entity. The bidi sync chain carries that
 //! change into the document.
 use super::focus::*;
+use crate::prelude::KeyChord;
+use crate::prelude::Modifiers;
 use crate::prelude::PointerDown;
 use crate::prelude::PointerUp;
+use crate::prelude::RenderSurfaceOf;
 use crate::prelude::SurfaceQuery;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
+use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
 
 /// System: pressing Enter on the focused element activates it, by firing
@@ -58,6 +62,71 @@ pub(super) fn activate_focused_on_enter(
 			commands.entity(target).trigger(PointerUp::new(target));
 		}
 	}
+}
+
+/// System: a key pressed with ctrl, alt or meta held raises a [`KeyChord`]
+/// on the focused element of its surface, else on the page the surface shows.
+///
+/// The modifiers held are kept per surface across frames, since a window's
+/// ctrl is pressed frames before its `z`, while the terminal bridge brackets
+/// the key's press with its modifiers' in one frame.
+pub(super) fn emit_key_chords(
+	mut keys: MessageReader<KeyboardInput>,
+	mut held: Local<HashMap<Entity, Modifiers>>,
+	focused: Query<Entity, With<Focus>>,
+	pages: Query<&RenderSurfaceOf>,
+	surfaces: SurfaceQuery,
+	mut commands: Commands,
+) {
+	for key in keys.read() {
+		let modifiers = held.entry(key.window).or_default();
+		let modifier = match key.key_code {
+			KeyCode::ControlLeft
+			| KeyCode::ControlRight
+			| KeyCode::SuperLeft
+			| KeyCode::SuperRight => Some(Modifiers::CTRL),
+			KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(Modifiers::SHIFT),
+			KeyCode::AltLeft | KeyCode::AltRight => Some(Modifiers::ALT),
+			_ => None,
+		};
+		match (modifier, key.state) {
+			(Some(modifier), ButtonState::Pressed) => {
+				modifiers.insert(modifier)
+			}
+			(Some(modifier), ButtonState::Released) => {
+				modifiers.remove(modifier)
+			}
+			(None, ButtonState::Pressed)
+				if modifiers.intersects(Modifiers::CTRL | Modifiers::ALT) =>
+			{
+				let Some(chord_key) = chord_key(key.key_code) else {
+					continue;
+				};
+				let target = focused
+					.iter()
+					.find(|entity| surfaces.matches(*entity, key.window))
+					.or_else(|| {
+						pages.get(key.window).ok().map(RenderSurfaceOf::page)
+					});
+				if let Some(target) = target {
+					commands
+						.entity(target)
+						.trigger(KeyChord::new(chord_key, *modifiers));
+				}
+			}
+			_ => {}
+		}
+	}
+}
+
+/// The key a chord names for a physical `code`, a letter or a digit, ie
+/// `z` for [`KeyCode::KeyZ`], `None` for any other.
+fn chord_key(code: KeyCode) -> Option<SmolStr> {
+	let name = format!("{code:?}");
+	name.strip_prefix("Key")
+		.or_else(|| name.strip_prefix("Digit"))
+		.filter(|key| key.len() == 1)
+		.map(|key| SmolStr::new(key.to_lowercase()))
 }
 
 /// System: move [`Focus`] to the next/previous [`Focusable`] in document order on
@@ -349,6 +418,52 @@ mod test {
 	/// Whether `entity` currently holds [`Focus`].
 	fn is_focused(app: &App, entity: Entity) -> bool {
 		app.world().entity(entity).contains::<Focus>()
+	}
+
+	/// A key pressed with ctrl held raises a chord on the focused element,
+	/// typing nothing, and shift held across frames joins it.
+	#[beet_core::test]
+	fn a_modified_key_raises_a_chord() {
+		#[derive(Resource, Default)]
+		struct Chords(Vec<String>);
+		let mut app = app();
+		app.init_resource::<Chords>();
+		let (window, entity) = on_surface(&mut app, (Focus, Value::str("")));
+		app.world_mut().entity_mut(entity).observe(
+			|ev: On<KeyChord>, mut chords: ResMut<Chords>| {
+				let chord = ev.event();
+				chords
+					.0
+					.push(format!("{:?}+{}", chord.modifiers, chord.key));
+			},
+		);
+		let key = |code: KeyCode, state: ButtonState| KeyboardInput {
+			key_code: code,
+			logical_key: Key::Unidentified(
+				bevy::input::keyboard::NativeKey::Unidentified,
+			),
+			state,
+			text: None,
+			repeat: false,
+			window,
+		};
+		for input in [
+			key(KeyCode::ControlLeft, ButtonState::Pressed),
+			key(KeyCode::KeyZ, ButtonState::Pressed),
+			key(KeyCode::KeyZ, ButtonState::Released),
+			key(KeyCode::ShiftLeft, ButtonState::Pressed),
+		] {
+			app.world_mut().write_message(input);
+		}
+		app.update();
+		app.world_mut()
+			.write_message(key(KeyCode::KeyZ, ButtonState::Pressed));
+		app.update();
+		app.world().resource::<Chords>().0.clone().xpect_eq(vec![
+			"Modifiers(CTRL)+z".to_string(),
+			"Modifiers(CTRL | SHIFT)+z".to_string(),
+		]);
+		value_of(&app, entity).xpect_eq(Value::str(""));
 	}
 
 	#[beet_core::test]

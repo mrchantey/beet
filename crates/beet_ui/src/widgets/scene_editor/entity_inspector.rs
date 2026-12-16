@@ -519,4 +519,117 @@ mod test {
 		entities.contains(&paragraph_key).xpect_false();
 		entities.contains(&child_key).xpect_false();
 	}
+
+	/// A component holding a rotation and a color, each inspected by its
+	/// parts.
+	#[derive(Debug, Clone, PartialEq, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Tile {
+		rotation: Quat,
+		color: Color,
+	}
+
+	impl Default for Tile {
+		fn default() -> Self {
+			Self {
+				rotation: Quat::IDENTITY,
+				color: Color::srgb(0.8, 0.4, 0.2),
+			}
+		}
+	}
+
+	/// An editor over a page whose paragraph holds a [`Tile`], its color
+	/// authored as its default is, selected: `(world, host, paragraph)`.
+	async fn tile_editor() -> (World, Entity, EntityKey) {
+		let world = test_ext::editor_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Tile>();
+		let (mut world, host) = test_ext::editor_of(world, &[
+			(
+				test_ext::PAGE_PATH.as_str(),
+				r##"<main><h1>Garden</h1><p {Tile{color:"#cc6633"}}/></main>"##,
+			),
+			("main.bsx", test_ext::MAIN),
+		])
+		.await;
+		let paragraph = test_ext::key(&world, host, " p");
+		test_ext::select(&mut world, &paragraph);
+		(world, host, paragraph)
+	}
+
+	/// The live paragraph's [`Tile`].
+	fn tile(world: &mut World, paragraph: &EntityKey) -> Tile {
+		let live = test_ext::live(world, paragraph);
+		world.get::<Tile>(live).unwrap().clone()
+	}
+
+	/// Type `value` into the part control bound to `part`, then settle.
+	async fn set_part(world: &mut World, part: &str, value: f64) {
+		let bound = schema_test_ext::bound(world, part);
+		world
+			.entity_mut(bound)
+			.get_mut::<Value>()
+			.unwrap()
+			.set_if_neq(Value::from(value));
+		test_ext::settle(world).await;
+	}
+
+	/// A rotation is shown as its angles and a color as its perceptual parts,
+	/// on either surface, with no widget of their own.
+	#[beet_core::test]
+	async fn a_field_view_shows_its_parts() {
+		let (mut world, ..) = tile_editor().await;
+		let parts = [
+			"Pitch",
+			"Yaw",
+			"Roll",
+			"Lightness",
+			"Chroma",
+			"Hue",
+			"Alpha",
+		];
+		let html = test_ext::render_html(&mut world);
+		for part in parts {
+			html.clone().xpect_contains(&format!("<label>{part}<input"));
+		}
+		// the quaternion's own fields are never shown
+		html.xnot().xpect_contains("<label>W<input");
+		let frame = test_ext::render_charcell(&mut world);
+		for part in parts {
+			frame.clone().xpect_contains(part);
+		}
+	}
+
+	/// An edit of one part writes its whole field once, so one undo reverts
+	/// it, and the color keeps the space it was authored in.
+	#[beet_core::test]
+	async fn a_part_edit_is_undone_in_one_step() {
+		let (mut world, host, paragraph) = tile_editor().await;
+		set_part(&mut world, "y", 90.).await;
+		tile(&mut world, &paragraph)
+			.rotation
+			.angle_between(Quat::from_rotation_y(90f32.to_radians()))
+			// an angle near zero is read through an arc cosine, so coarsely
+			.xpect_close_within(0., 1e-2);
+		set_part(&mut world, "hue", 200.).await;
+		let color = tile(&mut world, &paragraph).color;
+		matches!(color, Color::Srgba(_)).xpect_true();
+		Oklcha::from(color).hue.xpect_close_within(200., 1e-2);
+
+		SceneDocument::undo(&mut world, host).unwrap();
+		test_ext::settle(&mut world).await;
+		tile(&mut world, &paragraph)
+			.color
+			.xpect_eq(Tile::default().color);
+		SceneDocument::undo(&mut world, host).unwrap();
+		test_ext::settle(&mut world).await;
+		tile(&mut world, &paragraph).xpect_eq(Tile::default());
+		world
+			.get::<EditHistory>(host)
+			.unwrap()
+			.can_undo()
+			.xpect_false();
+	}
 }

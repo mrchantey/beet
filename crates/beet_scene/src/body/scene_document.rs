@@ -34,6 +34,13 @@
 //! error names the offence, so no instance is ever half-applied. An unregistered
 //! component a load held ([`Unregistered`]) is not a write: it stays in the
 //! document untouched until an edit removes it.
+//!
+//! Every applied edit is kept in the document's [`EditHistory`], beside it on
+//! its host, so [`SceneDocument::undo`] and [`SceneDocument::redo`] seek it:
+//! the scene sampled at the edit before or after, applied as the document's
+//! next value as any edit is, recording nothing. The patches written are the
+//! history at its cursor, so an undo back to where the editor opened writes
+//! the patches it found.
 
 use super::apply_value;
 use super::scene_reflect::EntityKeys;
@@ -45,6 +52,7 @@ use bevy::ecs::entity::EntityMapper;
 use bevy::ecs::reflect::ReflectComponent;
 use bevy_reflect::PartialReflect;
 use bevy_reflect::TypeRegistry;
+use core::time::Duration;
 
 /// The scene of the document at [`path`](Self::path) as an editable
 /// [`Record`] every live instance of it follows, landed by
@@ -70,7 +78,7 @@ pub struct SceneDocument {
 
 impl SceneDocument {
 	/// Open the scene `prefab` holds on `host`, the entity editing it, as it
-	/// stands before anything ran.
+	/// stands before anything ran, with an [`EditHistory`] of its own.
 	///
 	/// ## Errors
 	/// Errors when the scene does not read as a value.
@@ -82,6 +90,7 @@ impl SceneDocument {
 		let value = prefab.body().to_value()?;
 		world.entity_mut(host).insert((
 			Record::inline(value.clone()),
+			EditHistory::new(prefab.body().clone()),
 			DocumentSchema::new(ValueSchema::reference(ValueSchema::SCENE)),
 			Self {
 				package: prefab.package().clone(),
@@ -134,10 +143,60 @@ impl SceneDocument {
 		self.synced != *next || keys(&self.synced) != keys(next)
 	}
 
+	/// Undo the last edit the document's [`EditHistory`] shows, where one
+	/// is shown.
+	///
+	/// ## Errors
+	/// Errors where `host` holds no history, or the scene before the edit is
+	/// refused as any edit is.
+	pub fn undo(world: &mut World, host: Entity) -> Result {
+		Self::seek(world, host, EditHistory::undone)
+	}
+
+	/// Redo the edit after the one the document's [`EditHistory`] shows,
+	/// where an undone edit waits.
+	///
+	/// ## Errors
+	/// Errors as [`Self::undo`] does.
+	pub fn redo(world: &mut World, host: Entity) -> Result {
+		Self::seek(world, host, EditHistory::redone)
+	}
+
+	/// Show the instant of the history `to` names: the scene sampled there,
+	/// applied as the document's next value, recording nothing.
+	fn seek(
+		world: &mut World,
+		host: Entity,
+		to: impl FnOnce(&EditHistory) -> Option<Duration>,
+	) -> Result {
+		let history = world
+			.get::<EditHistory>(host)
+			.ok_or_else(|| bevyhow!("entity {host} holds no edit history"))?;
+		let Some(cursor) = to(history) else {
+			return OK;
+		};
+		let next = history
+			.sample(cursor, &SampleTypes::of(world))?
+			.to_value()?;
+		world
+			.get_mut::<Record>(host)
+			.ok_or_else(|| bevyhow!("entity {host} holds no scene document"))?
+			.value = next.clone();
+		Self::apply(world, host, next, false)?;
+		world.get_mut::<EditHistory>(host).unwrap().seek(cursor);
+		OK
+	}
+
 	/// Bring every live instance of the scene to `next`: plan every change against
 	/// the scene as it stood, refusing the whole edit if any part is invalid,
-	/// then apply it to each instance, hold the new scene and mark it unwritten.
-	fn apply(world: &mut World, host: Entity, next: Value) -> Result {
+	/// then apply it to each instance, hold the new scene and mark it unwritten,
+	/// kept in its [`EditHistory`] where `record`, an edit and not a seek.
+	fn apply(
+		world: &mut World,
+		host: Entity,
+		next: Value,
+		record: bool,
+	) -> Result {
 		let scene = world
 			.get::<Self>(host)
 			.ok_or_else(|| bevyhow!("entity {host} holds no scene document"))?;
@@ -230,6 +289,15 @@ impl SceneDocument {
 				}
 			}
 		}
+		drop(registry);
+		if record {
+			let types = SampleTypes::of(world);
+			let (before, after) =
+				(SceneBody::from_value(synced)?, prefab.body().clone());
+			if let Some(mut history) = world.get_mut::<EditHistory>(host) {
+				history.record(&before, &after, path.as_str(), &types);
+			}
+		}
 		let mut scene = world.get_mut::<Self>(host).unwrap();
 		scene.synced = next;
 		scene.cid = prefab.cid().clone();
@@ -281,7 +349,7 @@ pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 		.map(|(host, document, _)| (host, document.value.clone()))
 		.collect::<Vec<_>>();
 	for (host, next) in changed {
-		SceneDocument::apply(world, host, next)?;
+		SceneDocument::apply(world, host, next, true)?;
 	}
 	OK
 }
@@ -1414,6 +1482,101 @@ mod test {
 			.unwrap()
 			.root
 			.xpect_not_eq(card_root);
+	}
+
+	/// Each edit is one step of the document's history: undone in reverse
+	/// order and redone in order on every instance, a seek recording nothing.
+	#[beet_core::test]
+	async fn an_edit_is_undone_and_redone_in_every_instance() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		let added = ScenePatch::insert_key(&key(SECTION));
+		edit(&mut world, host, |scene| {
+			entities(scene)
+				.insert_component(key(B), &HEALTH, 9u64)
+				.unwrap();
+		})
+		.unwrap();
+		let added_key = added.clone();
+		edit(&mut world, host, move |scene| {
+			entities(scene).insert_entity(
+				&added_key,
+				Map::new([(CHILD_OF.as_str(), key(SECTION).reference())]),
+			);
+		})
+		.unwrap();
+		let shown = |world: &mut World| {
+			instances(world, "Card.bsx")
+				.into_iter()
+				.map(|site| {
+					let health =
+						world.get::<Health>(entity(world, site, B)).unwrap().0;
+					let added = world
+						.get::<Activation>(site)
+						.unwrap()
+						.keys
+						.world(&added)
+						.is_some();
+					(health, added)
+				})
+				.collect::<Vec<_>>()
+		};
+		shown(&mut world).xpect_eq(vec![(9, true); 2]);
+		SceneDocument::undo(&mut world, host).unwrap();
+		shown(&mut world).xpect_eq(vec![(9, false); 2]);
+		SceneDocument::undo(&mut world, host).unwrap();
+		shown(&mut world).xpect_eq(vec![(2, false); 2]);
+		// the document shows what the instances do, and a seek kept both edits
+		SceneEntities::of(&world.get::<Record>(host).unwrap().value)
+			.unwrap()
+			.contains(&added)
+			.xpect_false();
+		let history = world.get::<EditHistory>(host).unwrap();
+		history.can_undo().xpect_false();
+		history.timeline().edits().len().xpect_eq(2);
+		SceneDocument::redo(&mut world, host).unwrap();
+		SceneDocument::redo(&mut world, host).unwrap();
+		shown(&mut world).xpect_eq(vec![(9, true); 2]);
+		world
+			.get::<EditHistory>(host)
+			.unwrap()
+			.can_redo()
+			.xpect_false();
+	}
+
+	/// An undo back to where the editor opened writes the patches it found,
+	/// none, so the package shows its scene as compiled again.
+	#[beet_core::test(timeout_ms = 20_000)]
+	async fn an_undo_to_the_start_writes_what_the_session_found() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		let compiled = |world: &World| {
+			world
+				.get::<LinkedPackage>(root)
+				.unwrap()
+				.package()
+				.scene(&DocPath::from(fwd_path!("Card.bsx")))
+				.unwrap()
+				.1
+		};
+		let found = compiled(&world);
+		edit(&mut world, host, |scene| {
+			entities(scene)
+				.insert_component(key(B), &HEALTH, 9u64)
+				.unwrap();
+		})
+		.unwrap();
+		let settle = async |world: &mut World| {
+			for _ in 0..8 {
+				world.update_local();
+				AsyncRunner::settle_async_tasks(world).await;
+			}
+		};
+		settle(&mut world).await;
+		compiled(&world).xpect_not_eq(found.clone());
+		SceneDocument::undo(&mut world, host).unwrap();
+		settle(&mut world).await;
+		compiled(&world).xpect_eq(found);
 	}
 
 	/// An applied edit is written as patches over the scene at its path

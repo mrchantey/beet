@@ -1,7 +1,8 @@
 //! Timelines: what happened to a scene and when, as data, and any instant of
 //! it computed without running anything.
 //!
-//! The reference for the glossary's Timeline, Edit and Call.
+//! The reference for the glossary's Timeline, Edit and Call, and for a
+//! scene editor's undo and redo.
 //!
 //! ## The timeline
 //!
@@ -90,11 +91,32 @@
 //! eased together compose. A runtime playing changes live, ie
 //! `beet_vector`'s `TimelinePlayer`, holds one.
 //!
+//! ## The edit history
+//!
+//! A scene editor's edits to a document are a timeline too, in wall time, an
+//! [`EditHistory`] on the open scene's host beside its `SceneDocument`.
+//!
+//! - **Recording.** `SceneDocument::apply` records each edit it commits as
+//!   the ops [`SceneDiff`](crate::prelude::SceneDiff) spells between the scene
+//!   before and after, at one timestamp, so one edit is one undo however many
+//!   fields it wrote. A field view's part is a set of its whole field.
+//! - **Undo and redo** move the cursor a timestamp back or forward, the body
+//!   sampled there applied as the document's next value, recording nothing.
+//!   An edit after an undo drops each timestamp after the cursor.
+//! - **The patch layer** is the history at its cursor, since the document
+//!   writes what it shows, so an undo to the start leaves the layer as the
+//!   session found it.
+//! - **Kept** for its session, at most [`EditHistory::KEEP`] timestamps, the
+//!   oldest folded into the scene it begins from. A change the diff cannot
+//!   spell restarts it at the edited body, and so does a change from
+//!   outside, a recompile or a sync, which opens the scene again.
+//!
 //! ## Installing
 //!
 //! [`TimelinePlugin`] registers the math types' interpolation and `Quat`'s
 //! field view. `ScenePlugin` never installs it, so a runtime sampling no
 //! timeline registers none.
+mod edit_history;
 mod reflect_interpolate;
 mod sample_types;
 mod segment;
@@ -106,6 +128,7 @@ mod timeline_sampler;
 mod timeline_serde;
 mod track;
 mod track_map;
+pub use edit_history::*;
 pub use reflect_interpolate::*;
 pub use sample_types::*;
 pub use segment::*;

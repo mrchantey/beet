@@ -31,7 +31,8 @@ use core::time::Duration;
 /// timeline.duration().xpect_eq(Duration::from_secs(2));
 /// timeline.edits().len().xpect_eq(1);
 /// ```
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Reflect)]
+#[reflect(opaque, Debug, Default, Clone, PartialEq)]
 pub struct Timeline {
 	/// When it ended, past its last edit where a run ended on a wait.
 	duration: Duration,
@@ -123,6 +124,28 @@ impl Timeline {
 			Err(index) => self.edits.insert(index, (time, vec![edit])),
 		}
 		self
+	}
+
+	/// Drops every edit beginning after `time`, the timeline then ending
+	/// where the edits it keeps do.
+	pub fn truncate_after(&mut self, time: Duration) -> &mut Self {
+		let kept = self.edits.partition_point(|(start, _)| *start <= time);
+		self.edits.truncate(kept);
+		self.duration = self
+			.iter()
+			.map(|(start, edit)| start + edit.duration().unwrap_or_default())
+			.max()
+			.unwrap_or_default();
+		self
+	}
+
+	/// Removes the first timestamp and the edits beginning then, its end
+	/// unchanged.
+	pub fn pop_first(&mut self) -> Option<(Duration, Vec<TimelineEdit>)> {
+		match self.edits.is_empty() {
+			true => None,
+			false => Some(self.edits.remove(0)),
+		}
 	}
 
 	/// Adds `segment` as an ease of `target`, see [`Self::push`].

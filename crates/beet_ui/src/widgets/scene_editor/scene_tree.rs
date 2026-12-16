@@ -270,12 +270,19 @@ mod test {
 			);
 		});
 		let frame = test_ext::render_charcell(&mut world);
-		// the column each row's corner glyph paints at
+		// the column each row's corner glyph paints at, the nearest before its
+		// label, since a box beside the tree draws corners too
 		let corner = |label: &str| {
 			frame
 				.lines()
-				.find(|line| line.contains(label))
-				.and_then(|line| line.chars().position(|ch| ch == '└'))
+				.find_map(|line| line.find(label).map(|label| &line[..label]))
+				.and_then(|before| {
+					before
+						.chars()
+						.rev()
+						.position(|ch| ch == '└')
+						.map(|from_end| before.chars().count() - 1 - from_end)
+				})
 				.unwrap_or_else(|| panic!("no row {label:?} in:\n{frame}"))
 		};
 		corner("#0/p.0/em.0").xpect_eq(corner("#0/p.0 p") + 2);

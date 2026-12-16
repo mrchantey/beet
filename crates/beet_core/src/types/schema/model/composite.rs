@@ -1,6 +1,13 @@
 //! Composite schema declarations used by [`ValueSchema`].
 use crate::prelude::*;
 
+/// The label a reflected struct field declares for a generated form,
+/// `#[reflect(@FieldLabel("Pitch"))]`, read into its
+/// [`NamedFieldSchema::label`] where a key alone would read poorly, ie a
+/// rotation's `x` that is its pitch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
+pub struct FieldLabel(pub &'static str);
+
 /// A field within a [`StructSchema`].
 #[derive(
 	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, SetWith,

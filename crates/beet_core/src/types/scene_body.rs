@@ -38,8 +38,10 @@ use indexmap::IndexMap;
 /// The serde form of every scene format (json, postcard, toml), and
 /// `org.beet.scene#body` as an atproto lexicon object ([`NSID`](Self::DEF)).
 /// Two bodies are equal when they write the same document, so entity order
-/// counts.
-#[derive(Debug, Default, Clone, Eq)]
+/// counts. Reflected whole, as one value, so a record built by code holds
+/// one.
+#[derive(Debug, Default, Clone, Eq, Reflect)]
+#[reflect(opaque, Debug, Default, Clone, PartialEq)]
 pub struct SceneBody {
 	/// The scene's resources, keyed by def id.
 	pub resources: EntityBody,

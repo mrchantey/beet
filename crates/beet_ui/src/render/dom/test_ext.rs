@@ -128,6 +128,20 @@ pub(super) fn keydown(key: &str) -> web_sys::Event {
 		.into()
 }
 
+/// A bubbling, cancellable `keydown` of `key` with ctrl held, and shift
+/// where `shift`.
+pub(super) fn ctrl_keydown(key: &str, shift: bool) -> web_sys::Event {
+	let init = web_sys::KeyboardEventInit::new();
+	init.set_key(key);
+	init.set_ctrl_key(true);
+	init.set_shift_key(shift);
+	init.set_bubbles(true);
+	init.set_cancelable(true);
+	web_sys::KeyboardEvent::new_with_keyboard_event_init_dict("keydown", &init)
+		.unwrap()
+		.into()
+}
+
 /// A bubbling, cancellable `submit`, by `submitter` when a button submitted.
 pub(super) fn submit(
 	submitter: Option<&web_sys::HtmlElement>,
