@@ -322,6 +322,7 @@ impl DynamicTemplate {
 			);
 		}
 		settle_props(world, root, instance, &built);
+		settle_instance_targets(world, instance, &built);
 		self.settle_records(world, root, &built);
 		self.forward_attributes(world, &built)?;
 		hold_prefabs(world, &built)
@@ -491,6 +492,36 @@ fn settle_props(
 			&& source.record == RecordPath::Props
 		{
 			source.record = RecordPath::PropsOf(props);
+		}
+	}
+}
+
+/// Settle every `$entity:Instance/` binding among `built`
+/// ([`BindingTarget::Instance`]) to `instance`, so one slotted into another
+/// document reads the instance of the document that wrote it. A document
+/// nothing instantiates leaves them unsettled, reading nothing.
+fn settle_instance_targets(
+	world: &mut World,
+	instance: Option<Entity>,
+	built: &[Entity],
+) {
+	let Some(instance) = instance else {
+		return;
+	};
+	let settled = BindingTarget::Entity(instance);
+	for entity in built {
+		let Ok(mut entity) = world.get_entity_mut(*entity) else {
+			continue;
+		};
+		if let Some(mut field) = entity.get_mut::<ReflectFieldRef>()
+			&& field.target == BindingTarget::Instance
+		{
+			field.target = settled.clone();
+		}
+		if let Some(mut source) = entity.get_mut::<ReflectSourceRef>()
+			&& source.target == BindingTarget::Instance
+		{
+			source.target = settled.clone();
 		}
 	}
 }

@@ -430,7 +430,8 @@ impl Lowering<'_> {
 	/// Lower the binding of a component's field, a tag's attribute or a
 	/// spread literal's field, onto an attribute entity of its own: the
 	/// source's components and a [`ReflectFieldRef`] at the field, so the two
-	/// sync both ways. The bound [`Value`] never sits on the component's
+	/// sync both ways, or one way from another component's field
+	/// ([`ReflectSourceRef`]). The bound [`Value`] never sits on the component's
 	/// entity, where a renderer would read one holding no element as text.
 	fn bound_field(
 		&mut self,
@@ -440,13 +441,15 @@ impl Lowering<'_> {
 		binding: &BindingExpr,
 		span: &SourceSpan,
 	) -> Result {
-		if binding.source == BindingSource::Entity {
-			bevybail!(
-				"`{field}=$entity:..` cannot bind a component field to another component's field or an attribute",
-			);
-		}
 		let bound = self.attribute(key, field, default(), span)?;
-		self.binding(binding, &bound, None)?;
+		match binding.source {
+			// the sink takes the entity's one `ReflectFieldRef`, so the source
+			// is its one-way counterpart beside it
+			BindingSource::Entity => {
+				self.bound_source(binding, &bound, key, field)?
+			}
+			_ => self.binding(binding, &bound, None)?,
+		}
 		self.insert_linked(&bound, |keys| {
 			ReflectFieldRef::new(component.clone(), field)
 				.with_target(keys.entity(key.clone()))

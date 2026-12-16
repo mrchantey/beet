@@ -201,6 +201,8 @@ impl Plugin for RouterPlugin {
 				// and the social cards it points each page's preview at
 				.register_type::<IconSet>()
 				.install_types::<SocialCards>()
+				// what a `<FolderIndex item=..>` card reads beside its entry's frontmatter
+				.register_type::<FolderEntry>()
 				.install(PageClasses::declare_scheme_on::<Layout>())
 				.install_types::<(
 					RouteHead,

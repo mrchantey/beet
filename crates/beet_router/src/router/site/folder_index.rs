@@ -21,6 +21,31 @@
 //! a [`RoutesFolder`](crate::prelude::RoutesFolder) serves it ([`DocumentPages`]),
 //! and an entry links to it there, else to the document's `link_url`,
 //! `video_url` or `image_url`, the first it declares.
+//!
+//! # Cards
+//!
+//! With an `item` document each entry is an [`Instance`] of it, a card the
+//! author writes. The entry's frontmatter components land on the instance
+//! ([`FrontmatterMirror::insert_into`]), so the card reads them as a page
+//! reads its own, by type through the reserved `$entity:Instance/` place:
+//! `$entity:Instance/DocMeta.title`, `$entity:Instance/DateRange.start`. A
+//! document declaring no title is given one from its file, as the default
+//! entry heads it, and a component an entry lacks reads as nothing.
+//!
+//! What the listing computes rather than the document declares lands beside
+//! them as a [`FolderEntry`]: `$entity:Instance/FolderEntry.href`, `.number`
+//! and `.thumbnail`.
+//!
+//! ```text
+//! <!-- templates/Card.bsx -->
+//! <article class="card-outlined">
+//! 	<img src=$entity:Instance/FolderEntry.thumbnail alt=$entity:Instance/DocMeta.title/>
+//! 	<h3><a href=$entity:Instance/FolderEntry.href>{$entity:Instance/DocMeta.title}</a></h3>
+//! </article>
+//!
+//! <!-- a page -->
+//! <FolderIndex folders={["routes/presentations"]} item="templates/Card.bsx"/>
+//! ```
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -47,13 +72,17 @@ use bevy::reflect::TypeRegistry;
 /// A `folders` entry or `pin` naming no document of the package is a build
 /// error `beet check` reports, the rest of the listing rendering.
 ///
+/// With an `item` document each entry renders as an instance of it, a card
+/// reading the entry's frontmatter (see the module docs).
+///
 /// ```bsx
 /// <FolderIndex sort="order desc"/>
 /// <FolderIndex
 ///     folders={["routes/blog", "routes/presentations"]}
 ///     pin={["routes/presentations/1-tool-engines.md"]}
 ///     sort="created desc"
-///     limit=4/>
+///     limit=4
+///     item="templates/Card.bsx"/>
 /// ```
 ///
 /// Builds inside a route render, reading [`RequestContext`] for the page it
@@ -78,9 +107,15 @@ pub fn FolderIndex(
 	/// List a document at every place it is named rather than at its first.
 	#[prop(default)]
 	allow_duplicates: bool,
+	/// The card each entry renders as, a package path, ie
+	/// `templates/Card.bsx`. Where unset, the numbered heading, byline,
+	/// thumbnail and description.
+	#[prop(default)]
+	item: Option<DocPath>,
 	stack: Res<RequestContextStack>,
 	linked: LinkedPackageQuery,
 	pages: DocumentPages,
+	cards: SocialCardQuery,
 	types: Res<AppTypeRegistry>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current();
@@ -133,7 +168,7 @@ pub fn FolderIndex(
 		entries.truncate(limit);
 	}
 	let numbers = listing.numbers(&entries)?;
-	let urls = pages.urls(cx.router());
+	let served = pages.pages(cx.router());
 	// a name with no document rides `TemplateError` on an empty entity of
 	// its own, so `beet check` reports it and the listing still renders
 	let error = (!missing.is_empty()).then(|| {
@@ -142,17 +177,45 @@ pub fn FolderIndex(
 			missing.join(", ")
 		)))
 	});
-	let items = error
-		.into_iter()
-		.chain(entries.iter().enumerate().map(|(idx, entry)| {
-			index_entry(
-				numbers.get(entry.path()).copied(),
-				entry,
-				urls.get(entry.path()).cloned(),
-				idx > 0,
-			)
-		}))
-		.collect::<Vec<_>>();
+	let rendered = match item {
+		Some(item) => {
+			let thumbnails = cards.hrefs()?;
+			entries
+				.into_iter()
+				.map(|entry| {
+					let page = served.get(entry.path());
+					let listed = FolderEntry::new(
+						&entry,
+						numbers.get(entry.path()).copied(),
+						page.map(DocumentPage::url),
+						page.and_then(|page| thumbnails.get(&page.route))
+							.map(SmolStr::as_str),
+					);
+					let item = item.clone();
+					Snippet::from_bundle(OnSpawn::new(
+						move |spawned: &mut EntityWorldMut| -> Result {
+							card_components(&entry, spawned)?;
+							spawned.insert((listed, Instance::new(item)));
+							Ok(())
+						},
+					))
+				})
+				.collect::<Vec<_>>()
+		}
+		None => entries
+			.iter()
+			.enumerate()
+			.map(|(idx, entry)| {
+				index_entry(
+					numbers.get(entry.path()).copied(),
+					entry,
+					served.get(entry.path()).map(DocumentPage::url),
+					idx > 0,
+				)
+			})
+			.collect(),
+	};
+	let items = error.into_iter().chain(rendered).collect::<Vec<_>>();
 	rsx! { {items} }.xok()
 }
 
@@ -178,6 +241,48 @@ pub(crate) fn folder_index_rules() -> Vec<Rule> {
 	]
 }
 
+/// What a [`FolderIndex`] computes for one entry rather than its document
+/// declares, on each `item` card's instance beside the entry's frontmatter
+/// components, so a card reads it as one of them,
+/// `$entity:Instance/FolderEntry.href`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct FolderEntry {
+	/// Where the entry links, its page, else the first of the document's
+	/// `link_url`, `video_url` and `image_url` it declares.
+	pub href: Option<String>,
+	/// The entry's `#N`, its place in its own folder under the default sort,
+	/// `None` for a pin its folder would not list.
+	pub number: Option<u32>,
+	/// The entry's thumbnail: the document's own image, else its YouTube
+	/// video's poster ([`DocMeta::social_image_url`]), else its page's social
+	/// card ([`SocialCards`](crate::prelude::SocialCards)), so a page in a
+	/// site with cards always has one.
+	pub thumbnail: Option<String>,
+}
+
+impl FolderEntry {
+	/// The entry for `entry`, its `number`, its `page` and that page's social
+	/// card `card`.
+	fn new(
+		entry: &FrontmatterMirror,
+		number: Option<usize>,
+		page: Option<String>,
+		card: Option<&str>,
+	) -> Self {
+		let fallback = DocMeta::default();
+		let meta = entry.doc().unwrap_or(&fallback);
+		Self {
+			href: entry_href(meta, page),
+			number: number.map(|number| number as u32),
+			thumbnail: meta
+				.social_image_url()
+				.map(|url| url.to_string())
+				.or_else(|| card.map(str::to_string)),
+		}
+	}
+}
+
 /// Each package document's page: the route serving it, found in a url space
 /// by the [`ScenePage`] naming it.
 #[derive(SystemParam)]
@@ -186,28 +291,45 @@ pub struct DocumentPages<'w, 's> {
 	routes: RouteQuery<'w, 's>,
 }
 
+/// The page a route serves a document at, see [`DocumentPages`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentPage {
+	/// The route serving it.
+	pub route: Entity,
+	/// The route's path within its url space, ie `blog/ecs-router`.
+	pub path: FwdPath,
+}
+
+impl DocumentPage {
+	/// The page's site-rooted url, ie `/blog/ecs-router`.
+	pub fn url(&self) -> String { self.path.with_leading_slash() }
+}
+
 impl DocumentPages<'_, '_> {
 	/// The document the route `route` serves, `None` where it serves none.
 	pub fn document(&self, route: Entity) -> Option<&FwdPath> {
 		self.pages.get(route).ok().map(|page| &page.document)
 	}
 
-	/// The url of each document's page in the url space governing `router`
+	/// Each document's page in the url space governing `router`
 	/// ([`RouteQuery::resolve_tree`]), by package path, the first route
 	/// serving a document in tree order where several do.
-	pub fn urls(&self, router: Entity) -> HashMap<FwdPath, String> {
-		let mut urls = HashMap::<FwdPath, String>::default();
+	pub fn pages(&self, router: Entity) -> HashMap<FwdPath, DocumentPage> {
+		let mut pages = HashMap::<FwdPath, DocumentPage>::default();
 		let Ok((_, tree)) = self.routes.resolve_tree(router) else {
-			return urls;
+			return pages;
 		};
 		for node in tree.flatten_nodes() {
 			if let Ok(page) = self.pages.get(node.entity) {
-				urls.entry(page.document.clone()).or_insert_with(|| {
-					node.path.annotated_path().with_leading_slash()
+				pages.entry(page.document.clone()).or_insert_with(|| {
+					DocumentPage {
+						route: node.entity,
+						path: node.path.annotated_path().clone(),
+					}
 				});
 			}
 		}
-		urls
+		pages
 	}
 }
 
@@ -309,11 +431,7 @@ fn index_entry(
 		true => rsx! { <hr/> },
 		false => Snippet::from_bundle(()),
 	};
-	let href = page.or_else(|| {
-		[&meta.link_url, &meta.video_url, &meta.image_url]
-			.into_iter()
-			.find_map(|url| url.as_ref().map(Url::to_string))
-	});
+	let href = entry_href(meta, page);
 	let title = meta
 		.title
 		.clone()
@@ -349,6 +467,31 @@ fn index_entry(
 		{thumbnail}
 		{description}
 	}
+}
+
+/// Land `entry`'s frontmatter components on the card instance `spawned`, a
+/// title from its file where it declares none.
+fn card_components(
+	entry: &FrontmatterMirror,
+	spawned: &mut EntityWorldMut,
+) -> Result {
+	let registry = spawned.resource::<AppTypeRegistry>().clone();
+	entry.insert_into(spawned, &registry.read())?;
+	let mut doc = spawned.entry::<DocMeta>().or_default().into_mut();
+	if doc.title.is_none() {
+		doc.title = entry_title(entry.path());
+	}
+	Ok(())
+}
+
+/// Where an entry links: its `page`, else the first of the document's
+/// `link_url`, `video_url` and `image_url` it declares.
+fn entry_href(meta: &DocMeta, page: Option<String>) -> Option<String> {
+	page.or_else(|| {
+		[&meta.link_url, &meta.video_url, &meta.image_url]
+			.into_iter()
+			.find_map(|url| url.as_ref().map(Url::to_string))
+	})
 }
 
 /// A title for a document declaring none, from its file's stem, or its
@@ -399,18 +542,27 @@ mod test {
 		]
 	}
 
-	/// `extra` beside the `blog()` posts and an entry serving `routes`
-	/// through one `RoutesFolder`, loaded as a launch loads them.
+	/// The entry every listing case loads, serving `routes` through one
+	/// `RoutesFolder`.
+	const MAIN: &str = r#"<Router><RoutesFolder src="routes"/></Router>"#;
+
+	/// `extra` beside the `blog()` posts and the entry [`MAIN`], loaded as a
+	/// launch loads them.
 	async fn load(extra: Vec<(String, String)>) -> (World, Entity) {
+		load_entry(MAIN, extra).await
+	}
+
+	/// `extra` beside the `blog()` posts and the entry `main`.
+	async fn load_entry(
+		main: &str,
+		extra: Vec<(String, String)>,
+	) -> (World, Entity) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let files = blog()
 			.into_iter()
 			.map(|(path, text)| (path.to_string(), text))
 			.chain(extra)
-			.chain([(
-				"main.bsx".to_string(),
-				r#"<Router><RoutesFolder src="routes"/></Router>"#.to_string(),
-			)])
+			.chain([("main.bsx".to_string(), main.to_string())])
 			.collect::<Vec<_>>();
 		let files = files
 			.iter()
@@ -694,5 +846,195 @@ mod test {
 		get(&mut world, root, "listing")
 			.await
 			.xpect_contains("Full Stack Bevy");
+	}
+
+	/// A card reading its entry's title.
+	const TITLE_CARD: &str =
+		r#"<article>{$entity:Instance/DocMeta.title}</article>"#;
+
+	/// The `<article>`s of a rendered listing, in order.
+	fn articles(html: &str) -> Vec<String> {
+		html.split("<article>")
+			.skip(1)
+			.map(|article| {
+				article[..article.find("</article>").unwrap()].to_string()
+			})
+			.collect()
+	}
+
+	/// The `<main>` of a listing placing `index`, its card `card` at
+	/// `templates/Card.bsx`, beside `extra`.
+	async fn card_listing(
+		index: &str,
+		card: &str,
+		extra: &[(&str, &str)],
+	) -> String {
+		let mut extra = extra.to_vec();
+		extra.push(("templates/Card.bsx", card));
+		listing(index, &extra).await
+	}
+
+	#[beet_core::test]
+	async fn instances_the_card_per_entry() {
+		card_listing(
+			r#"<FolderIndex folders={["routes/blog"]} sort="order desc" item="templates/Card.bsx"/>"#,
+			TITLE_CARD,
+			&[],
+		)
+		.await
+		.xmap(|html| articles(&html))
+		.xpect_eq(vec![
+			"Declarative State".to_string(),
+			"ECS Router".into(),
+			"Full Stack Bevy".into(),
+		]);
+	}
+
+	/// A card reads its entry's frontmatter components by type, beside the
+	/// [`FolderEntry`] the listing computes.
+	#[beet_core::test]
+	async fn reads_the_frontmatter_as_components() {
+		card_listing(
+			r#"<FolderIndex folders={["routes/jobs"]} item="templates/Card.bsx"/>"#,
+			r#"<article>{$entity:Instance/DocMeta.title}|{$entity:Instance/DocMeta.created}|{$entity:Instance/DocMeta.authors.[0]}|{$entity:Instance/DateRange.start}|{$entity:Instance/DateRange.end}|{$entity:Instance/FolderMeta.threaded_announce}|{$entity:Instance/FolderEntry.href}</article>"#,
+			&[(
+				"routes/jobs/farmhand.md",
+				"+++\ntitle = \"Farmhand\"\ncreated = \"2016-03\"\nauthors = [\"Beet Lover\"]\nDateRange = \"2016-03/2018\"\ntags = [\"farming\"]\n+++\n",
+			)],
+		)
+		.await
+		.xmap(|html| articles(&html))
+		.xpect_eq(vec![
+			// a component the entry lacks reads as nothing
+			"Farmhand|2016-03|Beet Lover|2016-03|2018|null|/jobs/farmhand"
+				.to_string(),
+		]);
+	}
+
+	/// A card showing its entry's thumbnail as text.
+	const IMAGE_CARD: &str =
+		r#"<article>{$entity:Instance/FolderEntry.thumbnail}</article>"#;
+
+	#[beet_core::test]
+	async fn thumbnail_falls_back_to_youtube() {
+		card_listing(
+			r#"<FolderIndex folders={["talks"]} item="templates/Card.bsx"/>"#,
+			IMAGE_CARD,
+			&[
+				(
+					"talks/1-own-image.md",
+					"+++\ntitle = \"Own\"\nimage_url = \"https://beetmania.beet.org/beet.png\"\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\n+++\n",
+				),
+				(
+					"talks/2-video.md",
+					"+++\ntitle = \"Video\"\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\n+++\n",
+				),
+				("talks/3-bare.md", "+++\ntitle = \"Bare\"\n+++\n"),
+			],
+		)
+		.await
+		.xmap(|html| articles(&html))
+		.xpect_eq(vec![
+			"https://beetmania.beet.org/beet.png".to_string(),
+			"https://i.ytimg.com/vi/7koepBSRoUI/hqdefault.jpg".into(),
+			// no page, so no social card
+			"null".into(),
+		]);
+	}
+
+	/// A page with no image of its own shows its social card, where the site
+	/// declares a set.
+	#[beet_core::test]
+	async fn thumbnail_falls_back_to_the_social_card() {
+		let (mut world, root) = load_entry(
+			r#"<Router><SocialCards font="assets/fonts/Inter.ttf"/><RoutesFolder src="routes"/></Router>"#,
+			owned(&[("templates/Card.bsx", IMAGE_CARD)])
+				.into_iter()
+				.chain([listing_page(
+					r#"<FolderIndex folders={["routes/blog"]} item="templates/Card.bsx"/>"#,
+				)])
+				.collect(),
+		)
+		.await;
+		articles(main(&get(&mut world, root, "listing").await)).xpect_eq(vec![
+			"/assets/og/blog/full-stack-bevy.png".to_string(),
+			"/assets/og/blog/2-ecs-router.png".into(),
+			// a draft is in no set
+			"null".into(),
+		]);
+	}
+
+	/// An entry's number is its place in its own folder under the default sort,
+	/// whatever the listing's sort, and absent for a pin its folder would
+	/// not list.
+	#[beet_core::test]
+	async fn numbers_by_place_in_its_own_folder() {
+		card_listing(
+			r#"<FolderIndex folders={["routes/blog", "routes/talks"]} pin={["routes/talks/notes.md"]} sort="created desc" item="templates/Card.bsx"/>"#,
+			r#"<article>{$entity:Instance/DocMeta.title} {$entity:Instance/FolderEntry.number}</article>"#,
+			&[
+				(
+					"routes/talks/1-beets-at-scale.md",
+					"+++\ntitle = \"Beets at Scale\"\ncreated = \"2025-08-01\"\n+++\n",
+				),
+				(
+					"routes/talks/2-pickling.md",
+					"+++\ntitle = \"Pickling\"\ncreated = \"2025-06-01\"\n+++\n",
+				),
+				// no `DocMeta`, so its folder lists it not
+				("routes/talks/notes.md", "# Notes"),
+			],
+		)
+		.await
+		.xmap(|html| articles(&html))
+		.xpect_eq(vec![
+			"Notes null".to_string(),
+			"Declarative State 3".into(),
+			"ECS Router 2".into(),
+			"Beets at Scale 1".into(),
+			"Full Stack Bevy 1".into(),
+			"Pickling 2".into(),
+		]);
+	}
+
+	/// The site's own card shows its image, span and link only where an
+	/// entry has them.
+	#[beet_core::test]
+	async fn the_site_card_renders_what_an_entry_has() {
+		let html = card_listing(
+			r#"<FolderIndex folders={["routes/jobs", "jobs"]} item="templates/Card.bsx"/>"#,
+			include_str!("../../../../../site/templates/Card.bsx"),
+			&[
+				(
+					"routes/jobs/1-farmhand.md",
+					"+++\ntitle = \"Farmhand\"\ndescription = \"Weeding the beet rows\"\nimage_url = \"https://beetmania.beet.org/farm.png\"\nDateRange = \"2016-03/2018\"\n+++\n",
+				),
+				(
+					"routes/jobs/2-the-patch.md",
+					"+++\ntitle = \"The Patch\"\nDateRange = \"2019/..\"\n+++\n",
+				),
+				("jobs/3-unlinked.md", "+++\ntitle = \"Unlinked\"\n+++\n"),
+			],
+		)
+		.await;
+		let cards = html.split("<article").skip(1).collect::<Vec<_>>();
+		cards[0]
+			.to_string()
+			.xpect_contains(
+				r#"<img src="https://beetmania.beet.org/farm.png" alt="Farmhand""#,
+			)
+			.xpect_contains(r#"<a href="/jobs/1-farmhand">Farmhand</a>"#)
+			.xpect_contains("2016-03 to 2018")
+			.xpect_contains("Weeding the beet rows");
+		cards[1]
+			.to_string()
+			.xpect_contains("2019 to present")
+			.xnot()
+			.xpect_contains("<img");
+		cards[2]
+			.to_string()
+			.xpect_contains("<h3>Unlinked</h3>")
+			.xnot()
+			.xpect_contains(" to ");
 	}
 }

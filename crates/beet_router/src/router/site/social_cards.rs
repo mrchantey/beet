@@ -223,13 +223,14 @@ impl SocialCards {
 
 impl TypeInstaller for SocialCards {
 	/// Registers the declaration and refreshes each set's inputs whenever
-	/// something a card names lands: a route tree, a page's metadata or the
-	/// logo. The resources the frame is drawn from need none, being read as
+	/// something a card names lands: a route tree, a route's metadata or the
+	/// logo, never the metadata of an entity no card is drawn from, ie a
+	/// listing's card instance. The resources the frame is drawn from need none, being read as
 	/// the set's freshness is checked.
 	fn install(app: &mut App) {
 		app.register_type::<Self>()
 			.add_observer(queue_refresh::<RouteTree>)
-			.add_observer(queue_refresh::<DocMeta>)
+			.add_observer(queue_route_refresh::<DocMeta>)
 			.add_observer(queue_refresh::<IconSet>);
 	}
 }
@@ -240,8 +241,20 @@ fn queue_refresh<T: Component>(_ev: On<Insert<T>>, mut commands: Commands) {
 	commands.queue(SocialCards::refresh_inputs);
 }
 
-/// The card the page at `route` previews with, when the world
-/// declares a [`SocialCards`] set: see [`RouteHead`].
+/// [`queue_refresh`] for `T` landing on a route ([`PathPattern`]) alone,
+/// the only entity a card is drawn from.
+fn queue_route_refresh<T: Component>(
+	ev: On<Insert<T>>,
+	routes: Query<(), With<PathPattern>>,
+	mut commands: Commands,
+) {
+	if routes.contains(ev.entity) {
+		commands.queue(SocialCards::refresh_inputs);
+	}
+}
+
+/// The card each page previews with, when the world declares a
+/// [`SocialCards`] set: see [`RouteHead`] and [`FolderIndex`]'s thumbnails.
 #[derive(SystemParam)]
 pub(crate) struct SocialCardQuery<'w, 's> {
 	cards: Query<'w, 's, Entity, With<SocialCards>>,
@@ -256,14 +269,7 @@ impl SocialCardQuery<'_, '_> {
 	/// # Errors
 	/// Errors when the world declares more than one set.
 	pub fn preview(&self, route: Entity) -> Result<Option<(Url, String)>> {
-		let cards = match self.cards.iter().collect::<Vec<_>>().as_slice() {
-			[] => return Ok(None),
-			[cards] => *cards,
-			_ => bevybail!(
-				"more than one `SocialCards` declared: a site has one set of cards"
-			),
-		};
-		let Ok(listed) = self.syndication.listed(cards, &default()) else {
+		let Some(listed) = self.listed()? else {
 			return Ok(None);
 		};
 		let package = self.syndication.package();
@@ -274,6 +280,38 @@ impl SocialCardQuery<'_, '_> {
 				Some((url, CardText::new(&page.meta, package).alt()))
 			})
 			.xok()
+	}
+
+	/// The site-rooted href of each listed page's own card by its route,
+	/// empty without a set: the thumbnail a listing falls back to.
+	///
+	/// # Errors
+	/// Errors when the world declares more than one set.
+	pub fn hrefs(&self) -> Result<HashMap<Entity, SmolStr>> {
+		self.listed()?
+			.unwrap_or_default()
+			.into_iter()
+			.map(|page| {
+				(page.route, IconSet::href(&SocialCards::card(&page.path)))
+			})
+			.collect::<HashMap<_, _>>()
+			.xok()
+	}
+
+	/// The pages the world's one set draws a card for, `None` without a set
+	/// or outside a url space.
+	///
+	/// # Errors
+	/// Errors when the world declares more than one set.
+	fn listed(&self) -> Result<Option<Vec<SyndicationPage>>> {
+		let cards = match self.cards.iter().collect::<Vec<_>>().as_slice() {
+			[] => return Ok(None),
+			[cards] => *cards,
+			_ => bevybail!(
+				"more than one `SocialCards` declared: a site has one set of cards"
+			),
+		};
+		self.syndication.listed(cards, &default()).ok().xok()
 	}
 }
 

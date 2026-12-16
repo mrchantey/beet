@@ -216,7 +216,11 @@ impl LiteralReferences for Lowering<'_> {
 			Some(ReservedRef::BuildRoot | ReservedRef::SnippetRoot) => {
 				self.root.clone().xok()
 			}
-			Some(ReservedRef::PageRoot | ReservedRef::Router) => bevybail!(
+			Some(
+				ReservedRef::PageRoot
+				| ReservedRef::Router
+				| ReservedRef::Instance,
+			) => bevybail!(
 				"`$entity:{name}` is resolved by a binding alone, ie \
 				`$entity:{name}/Type.field`"
 			),

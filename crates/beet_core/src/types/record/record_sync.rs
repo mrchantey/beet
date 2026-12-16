@@ -126,7 +126,8 @@ impl FieldOf {
 	}
 }
 
-/// Observer that creates the [`FieldOf`] relationship when a [`FieldRef`] is inserted.
+/// Observer that creates the [`FieldOf`] relationship when a [`FieldRef`] is
+/// inserted, unless a disabling component ([`Held`]) holds it.
 ///
 /// Resolves the [`RecordPath`] to find the actual record entity and
 /// establishes the relationship so record changes can efficiently propagate to this field.
@@ -136,7 +137,11 @@ pub(super) fn link_field_to_record(
 	fields: Query<&FieldRef>,
 	records: RecordResolver,
 ) -> Result {
-	let field = fields.get(ev.entity)?;
+	// a held entity, a prefab's content cloned into another's, never binds:
+	// its clone links as it lands
+	let Ok(field) = fields.get(ev.entity) else {
+		return Ok(());
+	};
 	let record = records.entity(ev.entity, &field.record);
 	let Some(record) = FieldOf::linkable(ev.entity, field, record, &records)
 	else {

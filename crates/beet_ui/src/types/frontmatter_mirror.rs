@@ -5,7 +5,7 @@
 //! entry in the package record ([`SceneRef::meta`], keyed by def id). A
 //! [`FrontmatterMirror`] reads them back as the components they are, so a
 //! listing sorts by any field of any of them ([`SortOrder`]) and a card reads
-//! them by name.
+//! them as components ([`insert_into`](FrontmatterMirror::insert_into)).
 //!
 //! Its fields are named as frontmatter writes them: [`DocMeta`]'s keys flat
 //! (`title`, `created`), each other component under its type name
@@ -15,6 +15,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::ecs::reflect::ReflectComponent;
 use bevy::reflect::Reflect;
 use bevy::reflect::TypeRegistry;
 use bevy::reflect::serde::TypedReflectDeserializer;
@@ -103,6 +104,37 @@ impl FrontmatterMirror {
 		self.components
 			.iter()
 			.find_map(|(_, component)| component.downcast_ref::<T>())
+	}
+
+	/// Insert each component the document declares onto `entity`, its
+	/// [`RouteMeta`] with the filename's order applied, so a card reads the
+	/// document's frontmatter as a page reads its own.
+	///
+	/// # Errors
+	///
+	/// Errors where a component's type registers no [`ReflectComponent`].
+	pub fn insert_into(
+		&self,
+		entity: &mut EntityWorldMut,
+		registry: &TypeRegistry,
+	) -> Result {
+		if let Some(doc) = &self.doc {
+			entity.insert(doc.clone());
+		}
+		entity.insert(self.route.clone());
+		for (name, component) in &self.components {
+			registry
+				.get_type_data::<ReflectComponent>(
+					component.reflect_type_info().type_id(),
+				)
+				.ok_or_else(|| {
+					bevyhow!(
+						"`{name}` is frontmatter but no reflected component"
+					)
+				})?
+				.insert(entity, component.as_partial_reflect(), registry);
+		}
+		Ok(())
 	}
 
 	/// The key the document sorts by at `field`, named as the module docs

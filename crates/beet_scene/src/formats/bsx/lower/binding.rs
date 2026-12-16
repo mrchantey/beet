@@ -19,12 +19,15 @@ pub(super) enum ReservedRef {
 	/// The nearest self-or-ancestor entity carrying a `Router` component,
 	/// resolved lazily each sync pass.
 	Router,
+	/// The instance of the document the binding is written in, settled as
+	/// the document builds ([`BindingTarget::Instance`]).
+	Instance,
 }
 
 impl ReservedRef {
 	/// Every reserved place name.
 	pub const NAMES: &[&str] =
-		&["BuildRoot", "SnippetRoot", "PageRoot", "Router"];
+		&["BuildRoot", "SnippetRoot", "PageRoot", "Router", "Instance"];
 
 	/// Classify a place name, `None` for a user `bx:ref` name.
 	pub fn parse(name: &str) -> Option<Self> {
@@ -33,6 +36,7 @@ impl ReservedRef {
 			"SnippetRoot" => Some(Self::SnippetRoot),
 			"PageRoot" => Some(Self::PageRoot),
 			"Router" => Some(Self::Router),
+			"Instance" => Some(Self::Instance),
 			_ => None,
 		}
 	}
@@ -44,6 +48,7 @@ enum CompTarget {
 	This,
 	Entity(EntityKey),
 	Reserved(SmolStr),
+	Instance,
 }
 
 /// An `$entity` binding to an attribute, resolved once every entity of its
@@ -165,6 +170,35 @@ impl Lowering<'_> {
 		}
 	}
 
+	/// Lower `binding`, an `$entity` binding to a component field, as the
+	/// one-way source of the attribute entity keyed `bound`, whose sink binds
+	/// the field `field` of the component keyed `owner`: the owner itself
+	/// where it names no place.
+	pub(super) fn bound_source(
+		&mut self,
+		binding: &BindingExpr,
+		bound: &EntityKey,
+		owner: &EntityKey,
+		field: &str,
+	) -> Result {
+		if binding.address.attribute().is_some() {
+			bevybail!(
+				"`{field}=$entity:..` binds a component field to an attribute, \
+				 which a component field never reads"
+			);
+		}
+		self.seed_value(bound)?;
+		let target = match binding.address.entity() {
+			Some(name) => self.place(name)?,
+			None => CompTarget::Entity(owner.clone()),
+		};
+		let component = self.bound_type(binding)?;
+		self.insert_linked(bound, |keys| {
+			let field = Self::component_ref(binding, component, target, keys);
+			ReflectSourceRef::new(field.component, field.field, field.target)
+		})
+	}
+
 	/// Bind the entity keyed `key` to the attribute `binding` names, on
 	/// `this` where it names no place.
 	fn bind_attribute(
@@ -181,7 +215,11 @@ impl Lowering<'_> {
 				Some(ReservedRef::BuildRoot | ReservedRef::SnippetRoot) => {
 					self.root.clone()
 				}
-				Some(ReservedRef::PageRoot | ReservedRef::Router) => bevybail!(
+				Some(
+					ReservedRef::PageRoot
+					| ReservedRef::Router
+					| ReservedRef::Instance,
+				) => bevybail!(
 					"`$entity:{address}` names an attribute of `{name}`, and a \
 					 binding takes one its own document writes"
 				),
@@ -295,6 +333,7 @@ impl Lowering<'_> {
 			CompTarget::This => BindingTarget::This,
 			CompTarget::Entity(key) => BindingTarget::Entity(keys.entity(key)),
 			CompTarget::Reserved(name) => BindingTarget::Reserved(name),
+			CompTarget::Instance => BindingTarget::Instance,
 		};
 		field
 	}
@@ -306,6 +345,7 @@ impl Lowering<'_> {
 			Some(ReservedRef::PageRoot | ReservedRef::Router) => {
 				CompTarget::Reserved(name.as_str().into()).xok()
 			}
+			Some(ReservedRef::Instance) => CompTarget::Instance.xok(),
 			_ => self.reference(name.as_str()).map(CompTarget::Entity),
 		}
 	}

@@ -183,4 +183,39 @@ mod test {
 		world.update_local();
 		row(&world).xpect_eq(before);
 	}
+
+	/// A show in another's branch, its own branch binding, shows within the
+	/// outer's clone: the inner branch's binding is cloned held, and binds
+	/// only as the inner show clones it in turn.
+	#[crate::test]
+	fn nests_in_a_branch() {
+		let mut world = RecordPlugin::world();
+		let record =
+			world.spawn(Record::inline(value!({ "name": "Ada" }))).id();
+		let outer = world.spawn((ChildOf(record), Show::default())).id();
+		let branch = world.spawn((ChildOf(outer), Prefab)).id();
+		let inner = world.spawn((ChildOf(branch), Show::default())).id();
+		let inner_branch = world.spawn((ChildOf(inner), Prefab)).id();
+		world.spawn((ChildOf(inner_branch), FieldRef::new("name")));
+		for show in [outer, inner] {
+			world.spawn((
+				AttributeOf::new(show),
+				FieldRef::new("name"),
+				ReflectFieldRef::of::<Show>("when")
+					.unwrap()
+					.with_target(show),
+			));
+		}
+		// built in steps, so held when done
+		Prefab::hold(&mut world, branch);
+		for _ in 0..3 {
+			world.update_local();
+		}
+		world
+			.query_filtered::<&Value, (With<FieldRef>, Without<AttributeOf>)>()
+			.iter(&world)
+			.cloned()
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![Value::str("Ada")]);
+	}
 }

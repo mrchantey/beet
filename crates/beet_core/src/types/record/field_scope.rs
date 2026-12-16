@@ -146,7 +146,8 @@ impl FieldScopeQuery<'_, '_> {
 	}
 }
 
-/// Observer that computes [`ResolvedFieldPath`] when a [`FieldRef`] is inserted.
+/// Observer that computes [`ResolvedFieldPath`] when a [`FieldRef`] is
+/// inserted, unless a disabling component ([`Held`]) holds it.
 ///
 /// Mirrors [`link_field_to_record`](super::link_field_to_record), which
 /// computes [`FieldOf`] on the same insert. Bundle inserts apply all components
@@ -160,7 +161,11 @@ pub(super) fn resolve_field_path(
 	docs: RecordResolver,
 	resolver: FieldScopeQuery,
 ) -> Result {
-	let field = fields.get(ev.entity)?;
+	// a held entity, a prefab's content cloned into another's, never binds:
+	// its clone resolves as it lands
+	let Ok(field) = fields.get(ev.entity) else {
+		return Ok(());
+	};
 	let document = docs.entity(ev.entity, &field.record);
 	let field_path = resolver.resolved_path(
 		ev.entity,

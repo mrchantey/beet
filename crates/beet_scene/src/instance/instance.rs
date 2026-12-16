@@ -1045,6 +1045,48 @@ pub(crate) mod test {
 		ids[0].id.xpect_not_eq(ids[1].id);
 	}
 
+	/// A component a test instance carries, read through `$entity:Instance/`.
+	#[derive(Debug, Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Ribbon {
+		label: Option<String>,
+	}
+
+	/// `$entity:Instance/` reads the instance of the document that wrote it,
+	/// in content slotted into another as anywhere else, and a bound field
+	/// (`<Show when=..>`) follows it one way.
+	#[beet_core::test]
+	async fn reads_its_instance() {
+		let mut world = world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Ribbon>();
+		let root = spawn(&mut world, &[
+			(
+				"Card.bsx",
+				r#"<section><h2>{$entity:Instance/Ribbon.label}</h2><Show when=$entity:Instance/Ribbon.label><template><b>badged</b></template><template slot="fallback"><i>plain</i></template></Show><slot/></section>"#,
+			),
+			(
+				"Outer.bsx",
+				r#"<Instance document="./Card" {Ribbon{label:"inner"}}><em>{$entity:Instance/Ribbon.label}</em></Instance>"#,
+			),
+			(
+				"main.bsx",
+				r#"<main><Instance document="./Outer" {Ribbon{label:"outer"}}/><Instance document="./Card"/></main>"#,
+			),
+		])
+		.await;
+		settle(&mut world).await;
+		// each branch's prefab is held in its `<template>`, the shown clone after
+		let templates =
+			"<template><b>badged</b></template><template><i>plain</i></template>";
+		outline(&world, root).xpect_eq(format!(
+			"<main><section><h2>inner</h2>{templates}<b>badged</b><em>outer</em></section>\
+			 <section><h2>null</h2>{templates}<i>plain</i></section></main>"
+		));
+	}
+
 	/// An instance under a `bx:cfg` this binary does not meet is tombstoned as its
 	/// scene links, and never activated; the same package in a binary that
 	/// meets it activates it.

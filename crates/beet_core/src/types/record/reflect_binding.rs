@@ -25,10 +25,17 @@
 //!   ticks are compared against a manually tracked `last_run` snapshot (the
 //!   sync is exclusive, so bevy does not track it for us).
 //!
+//! A [`ReflectSourceRef`] is the one-way counterpart, reading a component
+//! field into the binding entity's [`Value`] where the sink is another
+//! component field, ie `<Show when=$entity:Instance/DateRange.end>`. A
+//! [`BindingTarget::Instance`] target is settled to an entity as its document
+//! builds, and reads nothing until it is.
+//!
 //! Gated behind `serde`: the bridge between a [`Value`] and a reflected field
 //! goes through reflect serde.
 
 use crate::prelude::*;
+use bevy::ecs::change_detection::Tick;
 use bevy::ecs::component::ComponentId;
 use bevy::ecs::reflect::ReflectComponent;
 
@@ -99,6 +106,99 @@ impl ReflectFieldRef {
 	fn access(&self) -> String { reflect_value_ext::field_access(&self.field) }
 }
 
+/// One-way component-source binding: mirrors a field of a component on the
+/// [`BindingTarget`] entity into this entity's [`Value`], the component
+/// counterpart of [`SourceFieldRef`].
+///
+/// The source half of a binding whose sink is itself a component field: a
+/// tag's bound field read off another component, ie
+/// `<Show when=$entity:Instance/DateRange>`, lowers to an attribute entity
+/// carrying this beside the sink's [`ReflectFieldRef`], since an entity holds
+/// one of each. It never writes back to the source.
+#[derive(Debug, Clone, PartialEq, Eq, Component, Reflect, MapEntities)]
+#[reflect(Component, MapEntities)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ReflectSourceRef {
+	/// The source component's def id.
+	pub component: DefId,
+	/// The field path within the component, empty for the whole component.
+	pub field: SmolStr,
+	/// The entity carrying the source component.
+	#[entities]
+	pub target: BindingTarget,
+}
+
+/// A component binding follows the component in a live world.
+#[cfg(feature = "serde")]
+impl NeedsRuntime for ReflectSourceRef {}
+
+impl ReflectSourceRef {
+	/// Read `component`'s `field` on `target`.
+	pub fn new(
+		component: DefId,
+		field: impl Into<SmolStr>,
+		target: impl Into<BindingTarget>,
+	) -> Self {
+		Self {
+			component,
+			field: field.into(),
+			target: target.into(),
+		}
+	}
+}
+
+/// Mirror every [`ReflectSourceRef`]'s source field into its [`Value`]
+/// where the source component changed since the last pass or its target
+/// resolved anew, so the sink beside it writes the field on.
+fn sync_reflect_sources(
+	world: &mut World,
+	registry: &bevy::reflect::TypeRegistry,
+	def_ids: &DefIds,
+	cache: &mut ComponentBindingCache,
+	last_run: Tick,
+	this_run: Tick,
+) {
+	let sources = world
+		.query::<(Entity, &ReflectSourceRef)>()
+		.iter(world)
+		.map(|(entity, source)| (entity, source.clone()))
+		.collect::<Vec<_>>();
+	for (entity, source) in sources {
+		let Some((reflect_component, component_id)) = resolve_component(
+			world,
+			registry,
+			def_ids,
+			&mut cache.ticks,
+			&source.component,
+		) else {
+			continue;
+		};
+		let Some(target) = source.target.resolve(world, entity) else {
+			continue;
+		};
+		if world.get_entity(target).is_err() {
+			continue;
+		}
+		let resolved =
+			cache.source_targets.insert(entity, target) != Some(target);
+		if resolved
+			|| world
+				.entity(target)
+				.get_change_ticks_by_id(component_id)
+				.is_some_and(|ticks| ticks.is_changed(last_run, this_run))
+		{
+			reflect_value_ext::read_field_into_value(
+				world,
+				entity,
+				target,
+				&reflect_value_ext::field_access(&source.field),
+				reflect_component,
+			);
+		}
+	}
+}
+
 /// Bidirectionally sync every [`ReflectFieldRef`]'s [`Value`] with its bound
 /// component field on the target entity.
 ///
@@ -107,6 +207,21 @@ impl ReflectFieldRef {
 /// type. Runs in the document sync chain after the document drives [`Value`].
 /// A missing component or target is silently skipped.
 pub(crate) fn sync_reflect_field_bindings(world: &mut World) {
+	let registry = world.resource::<AppTypeRegistry>().clone();
+	let registry = registry.read();
+	let def_ids = world.resource::<DefIds>().clone();
+	let this_run = world.change_tick();
+	world.init_resource::<ComponentBindingCache>();
+	// sources first, so a sink beside one writes what it read this pass
+	world.resource_scope(|world, mut cache: Mut<ComponentBindingCache>| {
+		cache
+			.source_targets
+			.retain(|entity, _| world.get_entity(*entity).is_ok());
+		let last_run = cache.ticks.last_run;
+		sync_reflect_sources(
+			world, &registry, &def_ids, &mut cache, last_run, this_run,
+		);
+	});
 	// collect the bindings and each Value's change state this pass.
 	let bindings = world
 		.query::<(Entity, Ref<Value>, &ReflectFieldRef)>()
@@ -119,13 +234,9 @@ pub(crate) fn sync_reflect_field_bindings(world: &mut World) {
 		})
 		.collect::<Vec<_>>();
 	if bindings.is_empty() {
+		world.resource_mut::<ComponentBindingCache>().ticks.last_run = this_run;
 		return;
 	}
-	let registry = world.resource::<AppTypeRegistry>().clone();
-	let registry = registry.read();
-	let def_ids = world.resource::<DefIds>().clone();
-	let this_run = world.change_tick();
-	world.init_resource::<ComponentBindingCache>();
 	world.resource_scope(|world, mut cache: Mut<ComponentBindingCache>| {
 		let last_run = cache.ticks.last_run;
 		cache.ticks.last_run = this_run;
@@ -190,12 +301,15 @@ pub(crate) fn sync_reflect_field_bindings(world: &mut World) {
 
 /// The component-binding sync cache: the shared
 /// [`BindingTickCache`](reflect_value_ext::BindingTickCache) plus the last
-/// resolved entity per lazy [`BindingTarget::Reserved`] binding, whose change
-/// forces a read-back.
+/// resolved entity per lazy [`BindingTarget::Reserved`] binding and per
+/// [`ReflectSourceRef`], whose change forces a read.
 #[derive(Default, Resource)]
 struct ComponentBindingCache {
 	ticks: reflect_value_ext::BindingTickCache,
 	reserved_targets: HashMap<Entity, Entity>,
+	/// The last resolved target per [`ReflectSourceRef`], whose change forces
+	/// a read.
+	source_targets: HashMap<Entity, Entity>,
 }
 
 /// Resolve a component's def id to its [`ReflectComponent`] and

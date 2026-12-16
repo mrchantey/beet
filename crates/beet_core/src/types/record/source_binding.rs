@@ -36,6 +36,11 @@ pub enum BindingTarget {
 	/// build time. Unresolvable targets are silently skipped until the marker
 	/// appears in the ancestry.
 	Reserved(SmolStr),
+	/// The instance of the document the binding is written in, the reserved
+	/// `$entity:Instance/` place, settled to its entity as the document builds
+	/// so content slotted into another document reads its own author's. A
+	/// document nothing instantiates has none, and its binding reads nothing.
+	Instance,
 }
 
 impl From<Entity> for BindingTarget {
@@ -44,12 +49,13 @@ impl From<Entity> for BindingTarget {
 
 impl BindingTarget {
 	/// The fixed target entity, `binding_entity` for [`Self::This`]. `None` for
-	/// a [`Self::Reserved`] target, which needs [`Self::resolve`].
+	/// a [`Self::Reserved`] target, which needs [`Self::resolve`], and for an
+	/// [`Self::Instance`] never settled.
 	pub fn fixed(&self, binding_entity: Entity) -> Option<Entity> {
 		match self {
 			Self::This => Some(binding_entity),
 			Self::Entity(entity) => Some(*entity),
-			Self::Reserved(_) => None,
+			Self::Reserved(_) | Self::Instance => None,
 		}
 	}
 

@@ -101,10 +101,14 @@
 //!   position
 //! - `$entity:Name/Type.field` targets the entity `bx:ref="Name"` names
 //!   instead, ie `$entity:slider/Slider.value`; the names `BuildRoot`,
-//!   `SnippetRoot`, `PageRoot` and `Router` are reserved (`ReservedRef`) for
-//!   well-known entities (the latter two resolved lazily each sync pass) and
-//!   may not be shadowed. A binding never takes a step `>` into the scene an
-//!   instance shows.
+//!   `SnippetRoot`, `PageRoot`, `Router` and `Instance` are reserved
+//!   (`ReservedRef`) for well-known entities (`PageRoot` and `Router`
+//!   resolved lazily each sync pass) and may not be shadowed. `Instance` is
+//!   the [`Instance`] of the document the binding is written in, settled as
+//!   it builds, so a document reads the components its instance carries as a
+//!   page reads its own (`$entity:Instance/DocMeta.title`), in content
+//!   slotted into another as anywhere else. A binding never takes a step `>`
+//!   into the scene an instance shows.
 //! - `$entity:Name/@fill` binds an attribute, both ways, ie
 //!   `<rect stroke=$entity:bottom/@fill/>` follows the `fill` of
 //!   `<rect bx:ref="bottom" fill="red"/>`, and `$entity:@fill` is the element's
@@ -120,7 +124,9 @@
 //! position (`{$record:name}`), as a component's field, a tag's attribute
 //! (`<Dial value=$record:level/>`) or a spread's
 //! (`{ReactiveChildren{items:$record:entries}}`), each an attribute entity of
-//! the component's synced to the field, and as spread-tuple items
+//! the component's synced to the field (one way from an `$entity:` source,
+//! a [`ReflectSourceRef`], ie `<Show when=$entity:Instance/DateRange.end>`),
+//! and as spread-tuple items
 //! (`{(Slider{value:3}, $entity:Slider.value)}`), pairing a component insert with
 //! a binding on the same entity.
 //!

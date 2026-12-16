@@ -79,6 +79,7 @@ impl Plugin for RecordPlugin {
 
 		#[cfg(feature = "serde")]
 		app.register_type::<ReflectFieldRef>()
+			.register_type::<ReflectSourceRef>()
 			.register_type::<ResourceFieldRef>();
 
 		// the binding syncs mirror a `Value` to/from a reflected component or
