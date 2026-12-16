@@ -2,11 +2,11 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// A one-shot receiver for an authorization redirect (RFC 8252's loopback
-/// redirect): beet's own [`HttpServer`] on `127.0.0.1` at an ephemeral port,
-/// answering `/oauth/callback` with a page saying the tab may close and
-/// handing the code to [`wait`](Self::wait). The server is spawned in the
-/// caller's world and despawned shortly after the code arrives, once the
-/// browser has its page.
+/// redirect): beet's own [`HttpServer`] on `127.0.0.1` at an ephemeral or
+/// fixed port, answering `/oauth/callback` with a page saying the tab may
+/// close and handing the code to [`wait`](Self::wait). The server is spawned
+/// in the caller's world and despawned shortly after the code arrives, once
+/// the browser has its page.
 pub struct LoopbackRedirect {
 	server: AsyncEntity,
 	port: u16,
@@ -20,10 +20,19 @@ impl LoopbackRedirect {
 	/// How long the server lingers after the redirect, for its page.
 	const LINGER: Duration = Duration::from_secs(1);
 
-	/// Listen in `world` for one redirect.
+	/// Listen in `world` for one redirect, at an OS-assigned port.
 	pub async fn open(world: &AsyncWorld) -> Result<Self> {
-		let (server, on_spawn) =
-			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+		Self::open_at(world, 0).await
+	}
+
+	/// Listen in `world` for one redirect at a fixed `port`, for a provider
+	/// that only accepts the exact redirect uri registered with it, ie
+	/// `http://127.0.0.1:8787/oauth/callback`.
+	pub async fn open_at(world: &AsyncWorld, port: u16) -> Result<Self> {
+		let (server, on_spawn) = HttpServer::bind_loopback_at(
+			port,
+			HttpServer::start_mini_with_tcp,
+		)?;
 		let port = server.port.unwrap_or_default();
 		let (send, answers) = async_channel::bounded(1);
 		let server = world
@@ -112,5 +121,18 @@ mod test {
 			futures_lite::future::zip(receiver.wait(&state), browser).await;
 		code.unwrap().code.as_str().xpect_eq("abc");
 		page.xpect_contains("close this tab");
+	}
+
+	/// A fixed port is the one the redirect uri names, and a second
+	/// receiver on it is refused while the first listens.
+	#[beet_core::test]
+	async fn listens_at_a_fixed_port() {
+		let world = crate::oauth::threaded_world();
+		let port = HttpServer::free_port().unwrap();
+		let receiver = LoopbackRedirect::open_at(&world, port).await.unwrap();
+		receiver
+			.redirect_uri()
+			.xpect_eq(format!("http://127.0.0.1:{port}/oauth/callback"));
+		LoopbackRedirect::open_at(&world, port).await.is_err().xpect_true();
 	}
 }

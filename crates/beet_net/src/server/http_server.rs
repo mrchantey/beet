@@ -422,13 +422,34 @@ mod std_impl {
 				) -> Fut,
 			Fut: 'static + Send + Sync + Future<Output = Result>,
 		{
-			let listener = std::net::TcpListener::bind("127.0.0.1:0")
-				.expect("failed to bind test server");
-			let port = listener.local_addr().unwrap().port();
-			let listener = async_io::Async::new(listener)
-				.expect("failed to create async listener");
-			// these tests never stop the server, so the shutdown sender is dropped:
-			// the receiver never resolves and the server runs for the test's duration.
+			Self::bind_loopback_at(0, run_server)
+				.expect("failed to bind an OS-assigned loopback port")
+		}
+
+		/// [`Self::bind_loopback`] at a fixed `port`, `0` letting the OS
+		/// assign one: a redirect receiver for a provider that only accepts
+		/// the exact uri registered with it. Errors when the port is taken.
+		pub fn bind_loopback_at<Func, Fut>(
+			port: u16,
+			run_server: Func,
+		) -> Result<(HttpServer, OnSpawn)>
+		where
+			Func: 'static
+				+ Send
+				+ Sync
+				+ FnOnce(
+					AsyncEntity,
+					async_io::Async<std::net::TcpListener>,
+					OnceValueRx<()>,
+				) -> Fut,
+			Fut: 'static + Send + Sync + Future<Output = Result>,
+		{
+			let listener = std::net::TcpListener::bind(("127.0.0.1", port))
+				.map_err(|err| bevyhow!("binding 127.0.0.1:{port}: {err}"))?;
+			let port = listener.local_addr()?.port();
+			let listener = async_io::Async::new(listener)?;
+			// the shutdown sender is dropped, so the receiver never resolves
+			// and the server runs until its entity despawns
 			let (_signal, shutdown) = OnceValue::<()>::oneshot();
 			(
 				Self {
@@ -439,6 +460,7 @@ mod std_impl {
 					run_server(entity, listener, shutdown)
 				}),
 			)
+				.xok()
 		}
 	}
 }

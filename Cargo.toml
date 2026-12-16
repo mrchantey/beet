@@ -498,6 +498,10 @@ lambda = ["net", "beet_net?/lambda"]
 # AWS over signed requests (`AwsClient`) and the S3 and DynamoDB stores, on
 # every target.
 aws = ["net", "beet_net?/aws","beet_infra?/aws","beet_router?/aws"]
+# The OAuth 2.0 client pieces (`Pkce`, `OAuthTokens`, `OAuthBrowser`, and with
+# `http_server` the `LoopbackRedirect`), for a downstream signing in to its own
+# provider.
+oauth = ["net", "beet_net?/oauth"]
 deploy = ["infra", "beet_infra?/deploy"]
 # Office Open XML: Word files, workbooks and slide decks as media, each read
 # into the one document tree and written from it (`OoxmlPlugin`), installed by
