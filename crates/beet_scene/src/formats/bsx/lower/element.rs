@@ -404,10 +404,8 @@ impl Lowering<'_> {
 		Ok(())
 	}
 
-	/// Lower the binding valued attribute of a component tag: the source's
-	/// components and a [`ReflectFieldRef`] naming the component's field, so
-	/// the two sync both ways. An entity carries one such binding, the first
-	/// owning it.
+	/// Lower each binding valued attribute of a component tag as a
+	/// [`bound_field`](Self::bound_field).
 	fn field_bindings(
 		&mut self,
 		el: &BsxElement,
@@ -415,26 +413,44 @@ impl Lowering<'_> {
 		key: &EntityKey,
 		component: DefId,
 	) -> Result {
-		let Some((attr, binding)) = el
+		for (attr, binding) in el
 			.plain_attributes()
 			.filter(|attr| !Self::is_element_attribute(attr, registration))
-			.find_map(|attr| match &attr.value {
+			.filter_map(|attr| match &attr.value {
 				AttrValue::Expr(ValueExpr::Binding(binding)) => {
 					Some((attr, binding))
 				}
 				_ => None,
-			})
-		else {
-			return Ok(());
-		};
+			}) {
+			self.bound_field(key, &component, &attr.key, binding, &attr.span)?;
+		}
+		Ok(())
+	}
+
+	/// Lower the binding of a component's field, a tag's attribute or a
+	/// spread literal's field, onto an attribute entity of its own: the
+	/// source's components and a [`ReflectFieldRef`] at the field, so the two
+	/// sync both ways. The bound [`Value`] never sits on the component's
+	/// entity, where a renderer would read one holding no element as text.
+	fn bound_field(
+		&mut self,
+		key: &EntityKey,
+		component: &DefId,
+		field: &str,
+		binding: &BindingExpr,
+		span: &SourceSpan,
+	) -> Result {
 		if binding.source == BindingSource::Entity {
 			bevybail!(
-				"`{}=$entity:..` cannot bind a component field to another component's field or an attribute",
-				attr.key,
+				"`{field}=$entity:..` cannot bind a component field to another component's field or an attribute",
 			);
 		}
-		self.binding(binding, key, None)?;
-		self.insert(key, &ReflectFieldRef::new(component, attr.key.as_str()))
+		let bound = self.attribute(key, field, default(), span)?;
+		self.binding(binding, &bound, None)?;
+		self.insert_linked(&bound, |keys| {
+			ReflectFieldRef::new(component.clone(), field)
+				.with_target(keys.entity(key.clone()))
+		})
 	}
 
 	/// Lower a tag nothing is registered under: an entry keyed by the name as
@@ -482,10 +498,71 @@ impl Lowering<'_> {
 	}
 
 	/// Lower one named spread: a component, a template's invocation, a
-	/// resource, or a name nothing registered.
+	/// resource, or a name nothing registered. A registered component's
+	/// binding valued field is a [`bound_field`](Self::bound_field), as a
+	/// tag's attribute is.
 	fn spread(&mut self, named: &NamedLiteral, key: &EntityKey) -> Result {
-		let (name, value) = self.values().declaration(named)?;
+		let (named, bound) = self.take_bound_fields(named)?;
+		let (name, value) = self.values().declaration(&named)?;
 		self.entity(key).insert(name, value);
+		if let Some((component, bound)) = bound {
+			for (field, binding) in bound {
+				self.bound_field(
+					key,
+					&component,
+					&field,
+					&binding,
+					&default(),
+				)?;
+			}
+		}
 		Ok(())
+	}
+
+	/// `named` without its binding valued fields, with the component they
+	/// bind and each binding, where it names a registered component.
+	fn take_bound_fields(
+		&self,
+		named: &NamedLiteral,
+	) -> Result<(NamedLiteral, Option<(DefId, Vec<(SmolStr, BindingExpr)>)>)> {
+		let NamedFields::Struct(fields) = &named.fields else {
+			return (named.clone(), None).xok();
+		};
+		let is_bound =
+			|literal: &DataLiteral| matches!(literal, DataLiteral::Binding(_));
+		let registration =
+			self.values()
+				.registration(&named.name)
+				.filter(|registration| {
+					matches!(
+						NameKind::of(registration),
+						Some(NameKind::Component)
+					)
+				});
+		let Some(registration) = registration
+			.filter(|_| fields.iter().any(|(_, literal)| is_bound(literal)))
+		else {
+			return (named.clone(), None).xok();
+		};
+		let component = self
+			.parsers
+			.def_ids()
+			.of(self.types, registration.type_id())?;
+		let (bound, unbound): (Vec<_>, Vec<_>) = fields
+			.iter()
+			.cloned()
+			.partition(|(_, literal)| is_bound(literal));
+		let bound = bound
+			.into_iter()
+			.filter_map(|(field, literal)| match literal {
+				DataLiteral::Binding(binding) => Some((field, *binding)),
+				_ => None,
+			})
+			.collect();
+		let named = NamedLiteral {
+			name: named.name.clone(),
+			fields: NamedFields::Struct(unbound),
+		};
+		(named, Some((component, bound))).xok()
 	}
 }

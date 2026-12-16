@@ -6,11 +6,12 @@
 //!
 //! ```text
 //! bx:scope="user"                      {FieldScope{path:"user"}}
-//! bx:for="entries" bx:key="name"       {(ReactiveChildren{key:"name"}, $record:entries)},
+//! bx:for="entries" bx:key="name"       {ReactiveChildren{key:"name", items:$record:entries}},
 //!                                      the children wrapped in a <template>
 //! bx:for="$collection:org.beet.beetmania.todo"
 //!                                      {CollectionRows{collection:"org.beet.beetmania.todo"}},
 //!                                      the children wrapped in a <template>
+//! <p bx:if="name"/>                    <Show when=$record:name><template><p/></template></Show>
 //! bx:style="decls"                     {InlineStyle{declarations:"decls"}}
 //! <script bx:run>                      <script {RunScript}>
 //! <script bx:event="click">            <script {OnEvent{event:"click"}}>
@@ -46,7 +47,7 @@ impl Installer for ScopeDirective {
 }
 
 /// `bx:for="entries" bx:key="name"` is
-/// `{(ReactiveChildren{key:"name"}, $record:entries)}` with the element's
+/// `{ReactiveChildren{key:"name", items:$record:entries}}` with the element's
 /// children wrapped in a `<template>`, the item every row clones. A value
 /// starting with `$` is a binding written whole, `bx:for="$prop"` iterating a
 /// list root and `bx:for="$prop:tags"` a field of the props. `bx:key` is
@@ -115,37 +116,103 @@ impl BsxDirective for ForDirective {
 			Self::wrap_children(element);
 			return Ok(());
 		}
-		let reactive = match element.take_attribute(Self::KEY) {
-			Some(AttrValue::Str(key)) => SpreadItem::component(
-				"ReactiveChildren",
-				[("key", DataLiteral::Scalar(Value::new(key)))],
-			),
+		let items = DataLiteral::Binding(Box::new(binding_of(
+			Self::FOR,
+			&field,
+			element,
+		)?));
+		let key = match element.take_attribute(Self::KEY) {
+			Some(AttrValue::Str(key)) => {
+				Some(DataLiteral::Scalar(Value::new(key)))
+			}
 			Some(_) => bevybail!(
 				"`{}` on `<{}>` expects a field path string, ie `{}=\"id\"`",
 				Self::KEY,
 				element.tag,
 				Self::KEY
 			),
-			None => SpreadItem::component("ReactiveChildren", []),
+			None => None,
 		};
-		let binding = match field.starts_with('$') {
-			true => match ValueExpr::parse_str(&field)? {
-				ValueExpr::Binding(binding) => binding,
-				_ => bevybail!(
-					"`{}=\"{field}\"` on `<{}>` is no binding, ie `$prop`",
-					Self::FOR,
-					element.tag
-				),
-			},
-			false => BindingExpr::record(FieldPath::parse(&field)),
-		};
-		element.push_spread_items([reactive, SpreadItem::Binding(binding)]);
+		element.push_spread(SpreadItem::component(
+			"ReactiveChildren",
+			key.map(|key| ("key", key))
+				.into_iter()
+				.chain([("items", items)]),
+		));
 		Self::wrap_children(element);
 		Ok(())
 	}
 }
 
 impl Installer for ForDirective {
+	fn install(self, app: &mut App) { BsxDirectives::register_on(app, self); }
+}
+
+/// The binding a directive's value names: one starting with `$` written whole,
+/// ie `$prop:tags`, else a field of the nearest record.
+fn binding_of(
+	key: &str,
+	field: &str,
+	element: &BsxElement,
+) -> Result<BindingExpr> {
+	match field.starts_with('$') {
+		true => match ValueExpr::parse_str(field)? {
+			ValueExpr::Binding(binding) => binding.xok(),
+			_ => bevybail!(
+				"`{key}=\"{field}\"` on `<{}>` is no binding, ie `$prop`",
+				element.tag
+			),
+		},
+		false => BindingExpr::record(FieldPath::parse(field)).xok(),
+	}
+}
+
+/// `bx:if="name"` is `<Show when=$record:name>` around its element, the
+/// element its `<template>`:
+///
+/// ```text
+/// <p bx:if="name">Hi</p>        <Show when=$record:name><template><p>Hi</p></template></Show>
+/// ```
+///
+/// The value names a binding as `bx:for`'s does, `bx:if="$prop:image_url"`
+/// written whole. A fallback has no directive: a `<Show>` written out takes
+/// one as its `<template slot="fallback">`.
+#[derive(Debug, Default, Clone)]
+pub struct IfDirective;
+
+impl IfDirective {
+	const IF: &'static str = "bx:if";
+}
+
+impl BsxDirective for IfDirective {
+	fn pattern(&self) -> SmolStr { Self::IF.into() }
+
+	fn matches(&self, key: &str) -> bool { key == Self::IF }
+
+	fn rewrite(&self, key: &str, element: &mut BsxElement) -> Result {
+		let field = element.take_str_attribute(key)?;
+		let when = BsxAttribute::new(
+			"when",
+			AttrValue::Expr(ValueExpr::Binding(binding_of(
+				key, &field, element,
+			)?)),
+		);
+		let show = BsxElement::new("Show", vec![when], Vec::new())
+			.with_span(element.span.clone());
+		let branch = core::mem::replace(element, show);
+		let span = branch.span.clone();
+		element.self_closing = false;
+		element.children.push(BsxNode::Element(
+			BsxElement::new("template", Vec::new(), vec![BsxNode::Element(
+				branch,
+			)])
+			.with_span(span),
+		));
+		Ok(())
+	}
+}
+
+impl Installer for IfDirective {
 	fn install(self, app: &mut App) { BsxDirectives::register_on(app, self); }
 }
 
@@ -336,10 +403,17 @@ mod test {
 
 	/// `markup` with its directives rewritten.
 	fn rewritten(markup: &str) -> Vec<BsxNode> {
-		let mut nodes =
-			BsxNode::parse_document(markup, &BsxParseConfig::bsx()).unwrap();
+		let mut nodes = parsed(markup);
 		BsxDirectives::default().rewrite(&mut nodes).unwrap();
 		nodes
+	}
+
+	/// The error rewriting `markup` refuses with.
+	fn rewrite_error(markup: &str) -> String {
+		BsxDirectives::default()
+			.rewrite(&mut parsed(markup))
+			.unwrap_err()
+			.to_string()
 	}
 
 	/// `markup` parsed as written.
@@ -357,11 +431,24 @@ mod test {
 	fn for_wraps_its_children_in_a_template() {
 		rewritten(r#"<ul bx:key="name" bx:for="entries"><li>x</li></ul>"#)
 			.xpect_eq(parsed(
-				r#"<ul {(ReactiveChildren{key:"name"}, $record:entries)}><template><li>x</li></template></ul>"#,
+				r#"<ul {ReactiveChildren{key:"name", items:$record:entries}}><template><li>x</li></template></ul>"#,
 			));
 		rewritten(r#"<ul bx:for="entries"><li>x</li></ul>"#).xpect_eq(parsed(
-			r#"<ul {(ReactiveChildren, $record:entries)}><template><li>x</li></template></ul>"#,
+			r#"<ul {ReactiveChildren{items:$record:entries}}><template><li>x</li></template></ul>"#,
 		));
+	}
+
+	#[beet_core::test]
+	fn bx_if_lowers_to_show() {
+		rewritten(r#"<p bx:if="name">Hi</p>"#).xpect_eq(parsed(
+			r#"<Show when=$record:name><template><p>Hi</p></template></Show>"#,
+		));
+		// a binding written whole, and the element's other directives
+		// rewritten inside its template
+		rewritten(r#"<img bx:if="$prop:image_url" bx:style="width=Full"/>"#)
+			.xpect_eq(parsed(
+				r#"<Show when=$prop:image_url><template><img {InlineStyle{declarations:"width=Full"}}/></template></Show>"#,
+			));
 	}
 
 	#[beet_core::test]
@@ -388,12 +475,7 @@ mod test {
 	#[beet_core::test]
 	fn script_directives_need_a_script() {
 		for markup in [r#"<div bx:run/>"#, r#"<div bx:event="click"/>"#] {
-			let mut nodes = parsed(markup);
-			BsxDirectives::default()
-				.rewrite(&mut nodes)
-				.unwrap_err()
-				.to_string()
-				.xpect_contains("is on `<div>`");
+			rewrite_error(markup).xpect_contains("is on `<div>`");
 		}
 	}
 
@@ -410,30 +492,21 @@ mod test {
 	fn rewrites_nest() {
 		rewritten(r#"<ul bx:for="items"><li bx:scope="a"/></ul>"#).xpect_eq(
 			parsed(
-				r#"<ul {(ReactiveChildren, $record:items)}><template><li {FieldScope{path:"a"}}/></template></ul>"#,
+				r#"<ul {ReactiveChildren{items:$record:items}}><template><li {FieldScope{path:"a"}}/></template></ul>"#,
 			),
 		);
 	}
 
 	#[beet_core::test]
 	fn an_unmatched_key_refuses_the_document() {
-		let mut nodes = parsed(r#"<div bx:slot="x"/>"#);
-		BsxDirectives::default()
-			.rewrite(&mut nodes)
-			.unwrap_err()
-			.to_string()
+		rewrite_error(r#"<div bx:slot="x"/>"#)
 			.xpect_contains("`bx:slot` on `<div>`")
 			.xpect_contains("`bx:on<event>`");
 	}
 
 	#[beet_core::test]
 	fn a_key_without_its_for_refuses() {
-		let mut nodes = parsed(r#"<ul bx:key="id"/>"#);
-		BsxDirectives::default()
-			.rewrite(&mut nodes)
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("there is none");
+		rewrite_error(r#"<ul bx:key="id"/>"#).xpect_contains("there is none");
 	}
 
 	#[beet_core::test]
@@ -445,9 +518,7 @@ mod test {
 		}
 		rewritten(r#"<div bx:ref="a" bx:cfg="feature:x"/>"#).xpect_eq(explicit);
 		// a malformed condition is the document's own error
-		BsxDirectives::default()
-			.rewrite(&mut parsed(r#"<div bx:cfg="nope"/>"#))
-			.unwrap_err();
+		rewrite_error(r#"<div bx:cfg="nope"/>"#);
 	}
 
 	/// A directive installed last shadows a standard one for the keys it

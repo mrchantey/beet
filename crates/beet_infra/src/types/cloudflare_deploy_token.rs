@@ -1115,7 +1115,7 @@ mod test {
 	/// bucket configuration, which also lifts any bucket's lock: the upload
 	/// reads it to bind a bucket, and the teardown's lift and empty are
 	/// elevated groups, held by the elevated token alone.
-	#[cfg(feature = "deploy")]
+	#[cfg(all(feature = "deploy", feature = "cloudflare_block"))]
 	#[beet_core::test]
 	fn no_worker_action_asks_the_deploy_token_for_bucket_configuration() {
 		let (stack, ..) = addressed();

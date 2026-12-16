@@ -126,6 +126,25 @@ impl Value {
 	/// Returns `true` if this value is null.
 	pub fn is_null(&self) -> bool { matches!(self, Self::Null) }
 
+	/// Whether a condition reading this value holds: false for null, `false`,
+	/// `""` and an empty list, true for anything else, a zero included.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// assert!(Value::str("beets").is_truthy());
+	/// assert!(Value::Int(0).is_truthy());
+	/// assert!(!Value::str("").is_truthy());
+	/// assert!(!Value::list().is_truthy());
+	/// ```
+	pub fn is_truthy(&self) -> bool {
+		match self {
+			Self::Null | Self::Bool(false) => false,
+			Self::Str(text) => !text.is_empty(),
+			Self::List(items) => !items.is_empty(),
+			_ => true,
+		}
+	}
+
 	/// Returns `true` if this value is a map.
 	pub fn is_map(&self) -> bool { matches!(self, Self::Map(_)) }
 

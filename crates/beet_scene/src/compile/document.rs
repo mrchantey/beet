@@ -491,12 +491,25 @@ impl CompiledDocument {
 		let fields =
 			SceneMetaHoist::components::<FieldRef>(registry, def_ids, body)
 				.map_err(at_root)?;
+		// each list by its generator, the record its binding, an attribute
+		// of the generator syncing its `items`, reads
+		let binds_items = |key: &EntityKey| {
+			body.entities[key]
+				.get(DefId::of::<ReflectFieldRef>().as_str())
+				.is_ok_and(|binding| {
+					binding.get_path(&FieldPath::new(["component"]))
+						== Some(&Value::str(
+							DefId::of::<ReactiveChildren>().as_str(),
+						)) && binding.get_path(&FieldPath::new(["field"]))
+						== Some(&Value::str(ReactiveChildren::ITEMS))
+				})
+		};
 		let lists = fields
 			.iter()
-			.filter(|(key, _)| {
-				body.entities[key].key_of::<ReactiveChildren>().is_some()
+			.filter(|(key, _)| binds_items(key))
+			.filter_map(|(key, field)| {
+				(parents.get(key)?.clone(), field.record.clone()).xsome()
 			})
-			.map(|(key, field)| (key.clone(), field.record.clone()))
 			.collect::<HashMap<_, _>>();
 		let above = |key: &EntityKey| {
 			core::iter::successors(parents.get(key), |key| parents.get(*key))
@@ -514,7 +527,12 @@ impl CompiledDocument {
 			.filter(|(key, field)| {
 				field.record == RecordPath::Ancestor && held.contains(key)
 			})
-			.filter(|(key, _)| {
+			// a list's binding reads as its generator does, never itself
+			.filter_map(|(key, _)| match binds_items(key) {
+				true => parents.get(key),
+				false => Some(key),
+			})
+			.filter(|key| {
 				above(key)
 					.find(|key| {
 						records.contains_key(*key) || lists.contains_key(*key)
@@ -524,8 +542,7 @@ impl CompiledDocument {
 							&& lists[key] != RecordPath::Ancestor
 							&& !above(key).any(|key| records.contains_key(key))
 					})
-			})
-			.map(|(key, _)| key);
+			});
 		match authored.chain(bound).min() {
 			Some(key) => Err((
 				key.clone(),

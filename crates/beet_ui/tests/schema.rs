@@ -142,10 +142,13 @@ fn component_field_binds_document() {
 	// the document value reached the component field.
 	let dial = root;
 	world.entity(dial).get::<Dial>().unwrap().value.xpect_eq(9);
-	// the binding components are present on the component entity.
-	world.entity(dial).contains::<FieldRef>().xpect_true();
+	// the binding is an attribute entity of the component's, never its own
+	// `Value`, which would render as text
+	world.entity(dial).contains::<Value>().xpect_false();
+	let binding = world.entity(dial).get::<Attributes>().unwrap()[0];
+	world.entity(binding).contains::<FieldRef>().xpect_true();
 	world
-		.entity(dial)
+		.entity(binding)
 		.contains::<ReflectFieldRef>()
 		.xpect_true();
 }

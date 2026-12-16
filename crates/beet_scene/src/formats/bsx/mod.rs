@@ -117,7 +117,10 @@
 //!   nearest record
 //!
 //! Bindings work in attribute position (`value=$res:Theme.contrast`), text
-//! position (`{$record:name}`), and as spread-tuple items
+//! position (`{$record:name}`), as a component's field, a tag's attribute
+//! (`<Dial value=$record:level/>`) or a spread's
+//! (`{ReactiveChildren{items:$record:entries}}`), each an attribute entity of
+//! the component's synced to the field, and as spread-tuple items
 //! (`{(Slider{value:3}, $entity:Slider.value)}`), pairing a component insert with
 //! a binding on the same entity.
 //!
@@ -127,7 +130,8 @@
 //! tag, and one rule tells the two apart: a bare attribute or tag means what
 //! HTML means by it, and `bx:` marks beet's own meaning. A prefab is
 //! `<template>`, an element carrying [`Prefab`] whose subtree is held inert
-//! as the item a [`ReactiveChildren`] clones per row. A slot is HTML's
+//! as the item a [`ReactiveChildren`] clones per row, or the branch a
+//! [`Show`] clones while its condition holds. A slot is HTML's
 //! `<slot>` and `slot="name"` (`<Slot>` is refused with the spelling to use):
 //! a child's `slot` routes it into a `<slot>` in its parent's subtree, and one
 //! whose parent offers no slots at all stays HTML's attribute. A script beet
@@ -154,13 +158,17 @@
 //! bx:ref="name"                      the entity's key
 //! bx:cfg="feature:infra"             {Cfg{cfg:"feature:infra"}}
 //! bx:scope="user"                    {FieldScope{path:"user"}}
-//! bx:for="entries" bx:key="name"     {(ReactiveChildren{key:"name"}, $record:entries)}
+//! bx:for="entries" bx:key="name"     {ReactiveChildren{key:"name", items:$record:entries}}
 //!                                    with the children wrapped in a <template>,
 //!                                    a value starting `$` the binding itself
 //!                                    (bx:for="$prop" iterates a list root)
 //! bx:for="$collection:org.beet.beetmania.todo"
 //!                                    {CollectionRows{collection:"org.beet.beetmania.todo"}},
 //!                                    each row its own record of the collection
+//! <p bx:if="name">..</p>             <Show when=$record:name><template><p>..</p></template></Show>,
+//!                                    a value starting `$` the binding itself,
+//!                                    a fallback the `<Show>` written out with a
+//!                                    <template slot="fallback">
 //! bx:style="decls"                   {InlineStyle{declarations:"decls"}}
 //! <script bx:run>                    <script {RunScript}>
 //! <script bx:event="click">          <script {OnEvent{event:"click"}}>

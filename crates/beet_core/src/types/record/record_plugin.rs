@@ -55,6 +55,7 @@ impl Plugin for RecordPlugin {
 			.register_type::<FieldScope>()
 			// a list's generator and the item template it clones
 			.register_type::<ReactiveChildren>()
+			.register_type::<Show>()
 			.register_type::<Prefab>()
 			.install_types::<Held>()
 			.register_type::<ResolvedFieldPath>()
@@ -83,7 +84,7 @@ impl Plugin for RecordPlugin {
 		// the binding syncs mirror a `Value` to/from a reflected component or
 		// resource field, the generalization of the `Value`-component bind. They
 		// run after the record drives `Value` so the read direction lands first.
-		// Resources sync before components so a co-located pair (eg
+		// Resources sync before components so a chained pair (eg
 		// `<MyComponent value=$res:Type.field>`) seeds outside-in: the resource
 		// fills the `Value`, which the component sync then propagates.
 		#[cfg(feature = "serde")]
@@ -127,7 +128,12 @@ impl Plugin for RecordPlugin {
 				)
 					.chain()
 					.in_set(RecordSyncSet::Read),
-				update_reactive_children.in_set(RecordSyncSet::Rebuild),
+				(
+					#[cfg(feature = "serde")]
+					update_reactive_children,
+					update_shows,
+				)
+					.in_set(RecordSyncSet::Rebuild),
 				(
 					update_field_bindings,
 					sync_record_to_local::<Record>,

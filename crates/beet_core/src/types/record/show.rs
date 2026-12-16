@@ -1,0 +1,186 @@
+use crate::prelude::*;
+use bevy::ecs::query::Allow;
+
+/// A conditional: its branch while [`when`](Self::when) is truthy
+/// ([`Value::is_truthy`]), else its fallback. `bx:if` in markup is sugar for
+/// one with no fallback.
+///
+/// A [`ReactiveChildren`] over zero or one rows: the branch is a [`Prefab`]
+/// child, in markup its `<template>`, and the fallback one routed to the
+/// `fallback` slot, `<template slot="fallback">`, so neither builds until it
+/// shows. The one showing is cloned under the show as its content
+/// ([`Prefab::clone_content_under`]), [`Derived`] so a save writes the show
+/// and its templates and never what it showed, and swapped only when the
+/// condition's truthiness changes, so a value arriving late shows and one
+/// changing within its truthiness rebuilds nothing. Unlike a row, the clone
+/// takes no [`FieldScope`]: a binding in either branch reads as one beside the
+/// show does.
+///
+/// ```text
+/// <Show when=$prop:image_url>
+/// 	<template><img src=$prop:image_url/></template>
+/// 	<template slot="fallback"><p>No picture yet</p></template>
+/// </Show>
+/// ```
+#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct Show {
+	/// The condition, usually a binding, ie `when=$record:name`.
+	pub when: Value,
+}
+
+impl Show {
+	/// The slot routing a [`Prefab`] child to the fallback.
+	pub const FALLBACK: &'static str = "fallback";
+
+	/// A show whose condition is `when`.
+	pub fn new(when: impl Into<Value>) -> Self { Self { when: when.into() } }
+}
+
+/// The branch a [`Show`] last cloned, `true` its branch and `false` its
+/// fallback. Runtime bookkeeping, never saved or cloned.
+#[derive(Debug, Component)]
+pub(super) struct Shown(bool);
+
+/// Swap what each changed [`Show`] shows when its condition's truthiness
+/// changes, in [`RecordSyncSet::Rebuild`] beside the list rebuild, so the
+/// condition the read path just wrote shows the same pass.
+pub(super) fn update_shows(
+	mut commands: Commands,
+	changed: Populated<
+		(Entity, &Show, Option<&Shown>, Option<&Children>),
+		Changed<Show>,
+	>,
+	shown_children: Query<(), With<ReactiveChild>>,
+	prefabs: Query<Option<&SlotChild>, (With<Prefab>, Allow<Held>)>,
+) {
+	for (entity, show, shown, children) in changed.iter() {
+		let truthy = show.when.is_truthy();
+		if shown.is_some_and(|shown| shown.0 == truthy) {
+			continue;
+		}
+		let children = children.into_iter().flatten().copied();
+		for child in children
+			.clone()
+			.filter(|child| shown_children.contains(*child))
+		{
+			commands.entity(child).despawn();
+		}
+		commands.entity(entity).insert(Shown(truthy));
+		// the branch routes to no slot, the fallback to its own
+		let slot = (!truthy).then_some(Show::FALLBACK);
+		let Some(prefab) = children.clone().find(|child| {
+			prefabs.get(*child).is_ok_and(|routed| {
+				routed.and_then(|routed| routed.name.as_deref()) == slot
+			})
+		}) else {
+			continue;
+		};
+		commands.queue(move |world: &mut World| {
+			if let Err(err) = Prefab::clone_content_under(
+				world,
+				prefab,
+				entity,
+				(ReactiveChild, Derived),
+			) {
+				world.handle_command_error::<Show>(err);
+			}
+		});
+	}
+}
+
+#[cfg(all(test, feature = "serde"))]
+mod test {
+	use super::*;
+
+	/// A show under a record holding `name`, its branch and fallback each a
+	/// prefab holding one text node.
+	fn show_world(record: Value) -> (World, Entity, Entity) {
+		let mut world = RecordPlugin::world();
+		let record = world.spawn(Record::inline(record)).id();
+		let show = world
+			.spawn((ChildOf(record), Show::default(), children![
+				(Prefab, children![Value::str("branch")]),
+				(Prefab, SlotChild::named(Show::FALLBACK), children![
+					Value::str("fallback")
+				]),
+			]))
+			.id();
+		let binding = world
+			.spawn((
+				AttributeOf::new(show),
+				FieldRef::new("name"),
+				ReflectFieldRef::of::<Show>("when")
+					.unwrap()
+					.with_target(show),
+			))
+			.id();
+		(world, record, binding)
+	}
+
+	/// The text each shown child holds, in order.
+	fn shown(world: &mut World, record: Entity) -> Vec<Value> {
+		let show = world.entity(record).get::<Children>().unwrap()[0];
+		world
+			.entity(show)
+			.get::<Children>()
+			.unwrap()
+			.iter()
+			.filter(|child| world.entity(*child).contains::<ReactiveChild>())
+			.flat_map(|row| {
+				world
+					.entity(row)
+					.get::<Children>()
+					.map(|children| children.to_vec())
+					.unwrap_or_default()
+			})
+			.filter_map(|text| world.entity(text).get::<Value>().cloned())
+			.collect()
+	}
+
+	#[crate::test]
+	fn shows_when_truthy() {
+		let (mut world, record, _) = show_world(value!({ "name": "Ada" }));
+		world.update_local();
+		shown(&mut world, record).xpect_eq(vec![Value::str("branch")]);
+	}
+
+	#[crate::test]
+	fn shows_the_fallback_when_falsy() {
+		for falsy in [value!(null), value!(false), value!(""), value!([])] {
+			let (mut world, record, _) = show_world(value!({ "name": falsy }));
+			world.update_local();
+			shown(&mut world, record).xpect_eq(vec![Value::str("fallback")]);
+		}
+	}
+
+	#[crate::test]
+	fn shows_a_value_arriving_late() {
+		let (mut world, record, _) = show_world(value!({}));
+		world.update_local();
+		shown(&mut world, record).xpect_eq(vec![Value::str("fallback")]);
+		world.get_mut::<Record>(record).unwrap().value =
+			value!({ "name": "Ada" });
+		world.update_local();
+		shown(&mut world, record).xpect_eq(vec![Value::str("branch")]);
+	}
+
+	/// A value changing within its truthiness keeps what shows.
+	#[crate::test]
+	fn keeps_its_branch_while_truthy() {
+		let (mut world, record, _) = show_world(value!({ "name": "Ada" }));
+		world.update_local();
+		let show = world.entity(record).get::<Children>().unwrap()[0];
+		let row =
+			|world: &World| {
+				world.entity(show).get::<Children>().unwrap().iter().find(
+					|child| world.entity(*child).contains::<ReactiveChild>(),
+				)
+			};
+		let before = row(&world);
+		world.get_mut::<Record>(record).unwrap().value =
+			value!({ "name": "Grace" });
+		world.update_local();
+		row(&world).xpect_eq(before);
+	}
+}

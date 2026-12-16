@@ -11,6 +11,7 @@
 //! | a lowercase tag | an entity with its [`Element`] and an [`Attribute`] entity per attribute, in file order |
 //! | `<slot/>`, `slot="name"` | [`SlotTarget`], [`SlotChild`] |
 //! | a component tag or spread | the component, patched from its attributes or literal |
+//! | a component tag's bound attribute | an entity related to the tag by [`AttributeOf`], the binding's sync components and a [`ReflectFieldRef`] at the field, so the tag's own entity holds no [`Value`] a renderer would read as text |
 //! | a `#[template]` tag or spread | its invocation, expanded when the body spawns; an attribute beyond its props an attribute entity, which the root element it builds takes |
 //! | a resource tag or spread | its fields on the entity, which patch the live resource as the body spawns |
 //! | a name nothing registered | an entry keyed by the name as written, which the spawn holds in [`Unregistered`] |

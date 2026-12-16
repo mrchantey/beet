@@ -19,6 +19,7 @@ pub mod reflect_value_ext;
 #[cfg(feature = "serde")]
 mod resource_binding;
 mod seed_document;
+mod show;
 mod source_binding;
 mod unsaved_record;
 pub use document_completion::*;
@@ -40,5 +41,6 @@ pub use reflect_binding::*;
 #[cfg(feature = "serde")]
 pub use resource_binding::*;
 pub use seed_document::*;
+pub use show::*;
 pub use source_binding::*;
 pub use unsaved_record::*;

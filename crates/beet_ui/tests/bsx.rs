@@ -603,7 +603,7 @@ fn reactive_rows(world: &World, list: Entity) -> Vec<Entity> {
 #[beet_core::test]
 fn a_keyed_list_reuses_its_rows_authored_or_sugared() {
 	for markup in [
-		r#"<ul {(ReactiveChildren{key:"name"}, $record:entries)}><template><li>{$record:name}</li></template></ul>"#,
+		r#"<ul {ReactiveChildren{key:"name", items:$record:entries}}><template><li>{$record:name}</li></template></ul>"#,
 		r#"<ul bx:for="entries" bx:key="name"><li>{$record:name}</li></ul>"#,
 	] {
 		let mut world = world();
@@ -1381,6 +1381,125 @@ fn component_tag_binding_res() {
 		.unwrap()
 		.value
 		.xpect_eq(9);
+}
+
+/// A bound field sits on an attribute entity of its tag, so a component holding
+/// no element renders none of it as text.
+#[beet_core::test]
+fn a_bound_component_renders_no_text() {
+	let mut world = world();
+	register::<Dial>(&mut world);
+	let doc = world.spawn(Record::inline(value!({ "level": 7i64 }))).id();
+	let root = spawn_bsx_under(
+		&mut world,
+		Some(doc),
+		"<div><Dial value=$record:level/>dial</div>",
+	);
+	world.update_local();
+	world.update_local();
+	render_html(&mut world, root).xpect_eq("<div>dial</div>");
+}
+
+/// A list on a `<Fragment>` renders its rows alone: its binding is an
+/// attribute entity of the generator, never a `Value` read as text.
+#[beet_core::test]
+fn a_fragment_list_renders_its_rows_alone() {
+	let mut world = world();
+	let doc = world
+		.spawn(Record::inline(value!({ "items": ["a", "b"] })))
+		.id();
+	let root = spawn_bsx_under(
+		&mut world,
+		Some(doc),
+		r#"<div><Fragment bx:for="items"><p>{$record}</p></Fragment></div>"#,
+	);
+	for _ in 0..3 {
+		world.update_local();
+	}
+	render_html(&mut world, root).xpect_eq("<div><p>a</p><p>b</p></div>");
+}
+
+/// A spread binds a component's field as its tag does, both ways.
+#[beet_core::test]
+fn a_spread_binds_a_component_field() {
+	let mut world = world();
+	register::<Dial>(&mut world);
+	let doc = world.spawn(Record::inline(value!({ "level": 7i64 }))).id();
+	let root = spawn_bsx_under(
+		&mut world,
+		Some(doc),
+		"<div {Dial{value:$record:level}}>dial</div>",
+	);
+	world.update_local();
+	world.update_local();
+	world.entity(root).get::<Dial>().unwrap().value.xpect_eq(7);
+	render_html(&mut world, root).xpect_eq("<div>dial</div>");
+
+	world.entity_mut(root).get_mut::<Dial>().unwrap().value = 42;
+	world.update_local();
+	world.update_local();
+	world
+		.entity(doc)
+		.get::<Record>()
+		.unwrap()
+		.read_field::<i64>(&[FieldSegment::key("level")])
+		.unwrap()
+		.xpect_eq(42);
+}
+
+// ---- Show -------------------------------------------------------------------
+
+/// A `<Show>` rendered on both surfaces as its record holds a name, holds
+/// none, then gains one.
+#[cfg(feature = "style")]
+#[beet_core::test]
+fn show_renders_on_both_surfaces() {
+	let mut app = world_ext::ui_app();
+	app.add_plugins(CharcellPlugin);
+	let world = app.world_mut();
+	let shows = |world: &mut World, record: Value| {
+		let doc = world.spawn(Record::inline(record)).id();
+		let root = spawn_bsx_under(
+			world,
+			Some(doc),
+			r#"<div><Show when=$record:name>
+				<template><p>Hello</p></template>
+				<template slot="fallback"><p>Who?</p></template>
+			</Show></div>"#,
+		);
+		(doc, root)
+	};
+	let expect =
+		|world: &mut World, root: Entity, shown: &str, hidden: &str| {
+			for _ in 0..3 {
+				world.update_local();
+			}
+			render_html(world, root)
+				.xpect_eq(format!("<div><p>{shown}</p></div>"));
+			render_charcell_text(world, root)
+				.xpect_contains(shown)
+				.xnot()
+				.xpect_contains(hidden);
+		};
+	let (_, root) = shows(world, value!({ "name": "Ada" }));
+	expect(world, root, "Hello", "Who?");
+	let (doc, root) = shows(world, value!({ "name": "" }));
+	expect(world, root, "Who?", "Hello");
+	// a value arriving late shows
+	world.get_mut::<Record>(doc).unwrap().value = value!({ "name": "Ada" });
+	expect(world, root, "Hello", "Who?");
+}
+
+/// Paint `root` as charcell text, forty columns wide.
+#[cfg(feature = "style")]
+fn render_charcell_text(world: &mut World, root: Entity) -> String {
+	world.entity_mut(root).insert(FlexBuffer::new(40));
+	world.run_schedule(PostParseTree);
+	world
+		.entity_mut(root)
+		.take::<FlexBuffer>()
+		.unwrap()
+		.render_plain()
 }
 
 // ---- mdx --------------------------------------------------------------------

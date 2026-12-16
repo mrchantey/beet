@@ -3,13 +3,15 @@ use bevy::ecs::query::Allow;
 use bevy::platform::sync::Arc;
 
 /// Reactive structure: one child per item of a list-typed record field,
-/// reconciled whenever that field's [`Value`] changes. `bx:for` in markup
-/// is sugar for it.
+/// reconciled whenever that list changes. `bx:for` in markup is sugar for it.
 ///
-/// The companion to [`FieldRef`], which reactively syncs a single [`Value`].
-/// Spawn it beside the ref backing it, `(FieldRef::new("items"),
-/// ReactiveChildren::default())`: the ref links to the record and inserts
-/// the synced [`Value`], so a `Changed<Value>` on this entity drives the
+/// The list is [`items`](Self::items), bound like any component field,
+/// `{ReactiveChildren{items:$record:entries}}` in markup and
+/// [`over`](Self::over) in rust: the binding is an attribute entity of the
+/// generator ([`AttributeOf`]) carrying a [`FieldRef`] and a
+/// [`ReflectFieldRef`] at `items`, so the generator's own entity holds no
+/// [`Value`] a renderer would read as text, and a `<Fragment>` or a component
+/// lists as an element does. A change to the binding's [`Value`] drives the
 /// rebuild.
 ///
 /// Each row is a clone of the item template, a [`Prefab`] child of this
@@ -33,6 +35,8 @@ pub struct ReactiveChildren {
 	/// (`bx:key`); a non-string key compares by its debug form. Unkeyed, a
 	/// change rebuilds every row.
 	pub key: Option<FieldPath>,
+	/// The list each row is an item of, mirrored from its binding.
+	pub items: Value,
 	/// Builds a row's content from its index and item, in place of the
 	/// prefab.
 	#[reflect(ignore)]
@@ -43,8 +47,9 @@ pub struct ReactiveChildren {
 #[derive(Clone)]
 struct ItemBuilder(Arc<dyn Fn(usize, &Value) -> OnSpawn + Send + Sync>);
 
-/// Marker on each child spawned by a [`ReactiveChildren`], so a rebuild can
-/// despawn exactly the previous generation and leave static siblings alone.
+/// Marker on each child spawned by a [`ReactiveChildren`] or a [`Show`], so a
+/// rebuild can despawn exactly the previous generation and leave static
+/// siblings alone.
 #[derive(Component)]
 pub struct ReactiveChild;
 
@@ -59,8 +64,8 @@ impl ReactiveChildren {
 		build_item: impl 'static + Send + Sync + Fn(usize, &Value) -> OnSpawn,
 	) -> Self {
 		Self {
-			key: None,
 			build: Some(ItemBuilder(Arc::new(build_item))),
+			..default()
 		}
 	}
 
@@ -68,6 +73,37 @@ impl ReactiveChildren {
 	pub fn with_key(mut self, key: impl Into<FieldPath>) -> Self {
 		self.key = Some(key.into());
 		self
+	}
+
+	/// This generator listing the list `binding` binds, a [`FieldRef`] or a
+	/// bundle holding one, spawned as an attribute entity of the generator,
+	/// as markup's `{ReactiveChildren{items:$record:entries}}` lowers.
+	#[cfg(feature = "serde")]
+	pub fn over(self, binding: impl Bundle) -> impl Bundle {
+		(
+			self,
+			OnSpawn::new(move |entity| -> Result {
+				let generator = entity.id();
+				let binding = (
+					AttributeOf::new(generator),
+					binding,
+					Value::default(),
+					ReflectFieldRef::of::<Self>(Self::ITEMS)?
+						.with_target(generator),
+				);
+				entity.world_scope(|world| world.spawn(binding).id());
+				Ok(())
+			}),
+		)
+	}
+
+	/// The field a list's binding names.
+	pub const ITEMS: &'static str = "items";
+
+	/// Whether `binding` binds the list of a generator.
+	#[cfg(feature = "serde")]
+	fn binds_items(binding: &ReflectFieldRef) -> bool {
+		binding.field == Self::ITEMS && binding.component == DefId::of::<Self>()
 	}
 
 	/// The reconciliation key of `item`: the string at [`key`](Self::key),
@@ -112,7 +148,8 @@ impl ReactiveChildren {
 	}
 }
 
-/// System that rebuilds [`ReactiveChildren`] when their synced [`Value`] changes.
+/// System that rebuilds [`ReactiveChildren`] when the [`Value`] of their
+/// list's binding changes.
 ///
 /// A moved list rebuilds too, its [`ResolvedFieldPath`] changed and its value
 /// perhaps not, ie the inner list of a reordered row: each row names its item
@@ -123,25 +160,33 @@ impl ReactiveChildren {
 /// [`Value`] and marks it `Changed`, so the rebuild reads the current list the
 /// same pass (including the initial generation), and before the write-back, so
 /// a vanished item's children never write into a list that has dropped them.
+#[cfg(feature = "serde")]
 pub(super) fn update_reactive_children(
 	mut commands: Commands,
 	changed: Populated<
 		(
-			Entity,
+			&AttributeOf,
 			&Value,
 			&FieldRef,
 			&ResolvedFieldPath,
-			&ReactiveChildren,
-			Option<&Children>,
+			&ReflectFieldRef,
 		),
 		Or<(Changed<Value>, Changed<ResolvedFieldPath>)>,
 	>,
+	generators: Query<(&ReactiveChildren, Option<&Children>)>,
 	reactive_children: Query<(), With<ReactiveChild>>,
 	prefabs: Query<(), (With<Prefab>, Allow<Held>)>,
 	child_keys: Query<&ReactiveChildKey>,
 	child_scopes: Query<&FieldScope>,
 ) -> Result {
-	for (entity, value, field, resolved, reactive, children) in changed.iter() {
+	for (attribute_of, value, field, resolved, _) in changed
+		.iter()
+		.filter(|(.., binding)| ReactiveChildren::binds_items(binding))
+	{
+		let entity = **attribute_of;
+		let Ok((reactive, children)) = generators.get(entity) else {
+			continue;
+		};
 		// the record as a row resolves it, the list's own entity being its
 		// parent
 		let document = match &field.record {
@@ -263,13 +308,11 @@ mod test {
 		let list = world
 			.spawn((
 				ChildOf(doc),
-				(
-					FieldRef::new("items"),
-					ReactiveChildren::from_fn(|_, value| {
-						OnSpawn::insert(value.clone())
-					})
-					.with_key(FieldPath::default()),
-				),
+				(ReactiveChildren::from_fn(|_, value| {
+					OnSpawn::insert(value.clone())
+				})
+				.with_key(FieldPath::default())
+				.over(FieldRef::new("items")),),
 			))
 			.id();
 		world.update_local();
@@ -305,12 +348,10 @@ mod test {
 		let list = world
 			.spawn((
 				ChildOf(doc),
-				(
-					FieldRef::new("items"),
-					ReactiveChildren::from_fn(|_, value| {
-						OnSpawn::insert(value.clone())
-					}),
-				),
+				(ReactiveChildren::from_fn(|_, value| {
+					OnSpawn::insert(value.clone())
+				})
+				.over(FieldRef::new("items")),),
 			))
 			.id();
 		world.update_local();
@@ -338,12 +379,10 @@ mod test {
 		let list = world
 			.spawn((
 				ChildOf(doc),
-				(
-					FieldRef::new("items"),
-					ReactiveChildren::from_fn(|_, value| {
-						OnSpawn::insert(value.clone())
-					}),
-				),
+				(ReactiveChildren::from_fn(|_, value| {
+					OnSpawn::insert(value.clone())
+				})
+				.over(FieldRef::new("items")),),
 			))
 			.id();
 		// a static, non-ReactiveChild sibling that must never be despawned
@@ -369,12 +408,10 @@ mod test {
 		let list = world
 			.spawn((
 				ChildOf(doc),
-				(
-					FieldRef::new("items"),
-					ReactiveChildren::from_fn(|_, value| {
-						OnSpawn::insert(value.clone())
-					}),
-				),
+				(ReactiveChildren::from_fn(|_, value| {
+					OnSpawn::insert(value.clone())
+				})
+				.over(FieldRef::new("items")),),
 			))
 			.id();
 		world.update_local();
@@ -426,12 +463,10 @@ mod test {
 		let list = world
 			.spawn((
 				ChildOf(doc),
-				(
-					items.field(),
-					ReactiveChildren::from_fn(|_, value| {
-						OnSpawn::insert(value.clone())
-					}),
-				),
+				(ReactiveChildren::from_fn(|_, value| {
+					OnSpawn::insert(value.clone())
+				})
+				.over(items.field()),),
 			))
 			.id();
 		world.update_local();
@@ -466,13 +501,11 @@ mod test {
 			.id();
 		world.spawn((
 			ChildOf(doc),
-			(
-				FieldRef::new("items"),
-				ReactiveChildren::from_fn(|_, _| {
-					// each child reads its own item's "name", scoped to items[N]
-					OnSpawn::insert((Value::default(), FieldRef::new("name")))
-				}),
-			),
+			(ReactiveChildren::from_fn(|_, _| {
+				// each child reads its own item's "name", scoped to items[N]
+				OnSpawn::insert((Value::default(), FieldRef::new("name")))
+			})
+			.over(FieldRef::new("items")),),
 		));
 		// children spawn the first pass, their FieldRef resolves and syncs the
 		// next, so a second pass settles the leaf values
@@ -500,20 +533,13 @@ mod test {
 		// hosts an inner ReactiveChildren over its own "items"
 		world.spawn((
 			ChildOf(doc),
-			(
-				FieldRef::new("groups"),
-				ReactiveChildren::from_fn(|_, _| {
-					OnSpawn::insert((
-						FieldRef::new("items"),
-						ReactiveChildren::from_fn(|_, _| {
-							OnSpawn::insert((
-								Value::default(),
-								FieldRef::new("name"),
-							))
-						}),
-					))
-				}),
-			),
+			(ReactiveChildren::from_fn(|_, _| {
+				OnSpawn::insert((ReactiveChildren::from_fn(|_, _| {
+					OnSpawn::insert((Value::default(), FieldRef::new("name")))
+				})
+				.over(FieldRef::new("items")),))
+			})
+			.over(FieldRef::new("groups")),),
 		));
 		// outer children -> outer FieldRef syncs -> inner children -> inner
 		// FieldRef syncs -> leaf "name" syncs: four staged passes
@@ -542,20 +568,15 @@ mod test {
 		let record = world.spawn(Record::inline(groups(["a", "b"]))).id();
 		world.spawn((
 			ChildOf(record),
-			FieldRef::new("groups"),
 			ReactiveChildren::from_fn(|_, _| {
-				OnSpawn::insert((
-					FieldRef::new("tags"),
-					ReactiveChildren::from_fn(|_, _| {
-						OnSpawn::insert((
-							Value::default(),
-							FieldRef::new("name"),
-						))
-					})
-					.with_key(FieldPath::new(["name"])),
-				))
+				OnSpawn::insert((ReactiveChildren::from_fn(|_, _| {
+					OnSpawn::insert((Value::default(), FieldRef::new("name")))
+				})
+				.with_key(FieldPath::new(["name"]))
+				.over(FieldRef::new("tags")),))
 			})
-			.with_key(FieldPath::new(["id"])),
+			.with_key(FieldPath::new(["id"]))
+			.over(FieldRef::new("groups")),
 		));
 		for ids in [["a", "b"], ["b", "a"]] {
 			world.get_mut::<Record>(record).unwrap().value = groups(ids);
@@ -580,8 +601,10 @@ mod test {
 						.field_path
 						.clone()
 				};
+				// the list's own binding, an attribute of the generator
+				let items = world.get::<Attributes>(list).unwrap()[0];
 				path(row).xpect_eq(
-					path(list).with_pushed(0usize).with_pushed("name"),
+					path(items).with_pushed(0usize).with_pushed("name"),
 				);
 			}
 		}

@@ -1144,7 +1144,7 @@ pub(crate) mod test {
 			),
 			(
 				"Props.bsx",
-				r#"<ListField name="items"><AnyField/></ListField><ol {Record{value: {name:"doc"}}} {(ReactiveChildren, $prop:items)}><template><li>{$prop:name}{$record:name}</li></template></ol>"#,
+				r#"<ListField name="items"><AnyField/></ListField><ol {Record{value: {name:"doc"}}} {ReactiveChildren{items:$prop:items}}><template><li>{$prop:name}{$record:name}</li></template></ol>"#,
 			),
 			(
 				"main.bsx",

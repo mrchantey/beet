@@ -71,7 +71,7 @@ pub fn DeployRoutes(
 		Validate,
 		Plan,
 		Apply,
-		Show,
+		ShowState,
 		List,
 		Forget,
 		Taint,
@@ -211,7 +211,7 @@ pub async fn Apply(cx: ActionContext) -> Result<String> {
 /// Show the current state.
 #[action(route = "show")]
 #[derive(Component)]
-pub async fn Show(cx: ActionContext) -> Result<String> {
+pub async fn ShowState(cx: ActionContext) -> Result<String> {
 	terra::Project::resolve(&cx.caller).await?.show().await
 }
 

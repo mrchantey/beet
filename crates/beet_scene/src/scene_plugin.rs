@@ -72,6 +72,7 @@ impl Plugin for ScenePlugin {
 			.register_type::<ReflectFieldRef>()
 			.register_type::<FieldScope>()
 			.register_type::<ReactiveChildren>()
+			.register_type::<Show>()
 			.register_type::<Cfg>()
 			.register_type::<CfgExcluded>()
 			.add_systems(

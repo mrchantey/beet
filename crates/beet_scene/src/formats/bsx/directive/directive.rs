@@ -58,6 +58,7 @@ impl Default for BsxDirectives {
 		directives
 			.register(ScopeDirective)
 			.register(ForDirective)
+			.register(IfDirective)
 			.register(OnEventDirective)
 			.register(StyleDirective)
 			.register(RunDirective)

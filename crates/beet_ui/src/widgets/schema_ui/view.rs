@@ -246,7 +246,7 @@ fn resolved<'a>(
 /// within the row's scope.
 fn value_list(field: FieldRef) -> Snippet {
 	rsx! {
-		<div {(field, ReactiveChildren::default())}>
+		<div {ReactiveChildren::default().over(field)}>
 			<div {Prefab}>{(Value::default(), FieldRef::default())}</div>
 		</div>
 	}
@@ -291,7 +291,7 @@ fn item_table(cx: ViewCx<'_>, item: &StructSchema, field: FieldRef) -> Snippet {
 		<div {Classes::new([classes::TABLE_SCROLL])}>
 			<table {class_set}>
 				<thead><tr>{headers}</tr></thead>
-				<tbody {(field.clone(), ReactiveChildren::default())}>
+				<tbody {ReactiveChildren::default().over(field.clone())}>
 					{row(&columns)}
 				</tbody>
 			</table>
