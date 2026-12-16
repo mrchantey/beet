@@ -73,6 +73,9 @@ pub struct AccountPlan {
 	/// The [`SecretRef`] this account's generated password is parked at, so a
 	/// probe (and a human) can authenticate as it later.
 	pub secret: SecretRef,
+	/// The mailbox's [`MailFilter`]s, in declaration order, rendered into the
+	/// account's script and converged signed in as the account.
+	pub filters: Vec<MailFilter>,
 }
 
 /// The wire shape of the registry's `Map` type: one key per item, every value
@@ -823,9 +826,31 @@ impl AccountPlan {
 		Self {
 			secret: Self::secret_ref(box_label, &name, &domain.slug()),
 			admin: mailbox.admin(),
+			filters: mailbox.filters().clone(),
 			aliases,
 			name,
 		}
+	}
+
+	/// Every folder path the filters file into, each once in declaration
+	/// order, compared case-insensitively as the server compares them.
+	pub fn folders(&self) -> Vec<Vec<SmolStr>> {
+		let mut folders = Vec::<Vec<SmolStr>>::new();
+		for path in self.filters.iter().map(|filter| {
+			filter
+				.folder_path()
+				.into_iter()
+				.map(SmolStr::from)
+				.collect::<Vec<_>>()
+		}) {
+			if !folders
+				.iter()
+				.any(|known| FolderPlan::same_path(known, &path))
+			{
+				folders.push(path);
+			}
+		}
+		folders
 	}
 
 	/// The address this account receives at.

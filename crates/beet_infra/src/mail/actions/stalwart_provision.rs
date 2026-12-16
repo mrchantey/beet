@@ -34,9 +34,15 @@ impl StalwartProvision {
 /// internet at any point.
 ///
 /// Idempotent and additive: every object is matched against what the server
-/// already has and patched rather than recreated, and nothing is ever deleted.
-/// An account the plan no longer declares is left alone, because the failure
-/// mode of the alternative is deleting somebody's mailbox on a typo.
+/// already has and patched rather than recreated, and nothing a declaration
+/// did not create is deleted. An account the plan no longer declares is left
+/// alone, because the failure mode of the alternative is deleting somebody's
+/// mailbox on a typo. The two removals are the seeded listeners it retires and
+/// the `beet` filter script of a mailbox that no longer declares filters
+/// ([`AccountPlan::converge_script`]).
+///
+/// Last, after the server is healthy on 443, each account's [`MailFilter`]s
+/// converge signed in as the account ([`AccountPlan::converge_filters`]).
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component, Default)]
@@ -128,6 +134,15 @@ pub async fn StalwartProvision(
 	}
 
 	wait_for_health(&mail.mail_box, timeout, poll).await?;
+
+	// filters last, signed in as each account over the public endpoint the
+	// health check just proved: the bootstrap channel serves no mail surface,
+	// and the account's own session needs no impersonation grant.
+	for domain in &plan.domains {
+		for account in &domain.accounts {
+			account.converge_filters(&mail, &domain.name).await?;
+		}
+	}
 	Pass(cx.input).xok()
 }
 

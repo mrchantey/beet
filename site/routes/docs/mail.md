@@ -421,7 +421,7 @@ beet secrets/exec -- aws ssm get-parameter --region ap-southeast-2 \
 
 ### Setting up a client
 
-Thunderbird took the address and the password and discovered everything else from the autoconfig records, and ticking its address book and calendar sync worked against the same 443 with the same credentials, so CardDAV and CalDAV came along for free. The document advertises only what the box serves (IMAP on 993, submission on 465, and the 443 protocols), since provision writes Stalwart's advertised services from the same port list the listeners and the security group come from; Stalwart's own default also offers POP3 and ManageSieve, which nothing here serves. The one prompt that needs explaining is the bare "mail.example.com requests username and password" from the DAV sync: it wants the *full address* as the username, with the same password.
+Thunderbird took the address and the password and discovered everything else from the autoconfig records, and ticking its address book and calendar sync worked against the same 443 with the same credentials, so CardDAV and CalDAV came along for free. The document advertises only what the box serves (IMAP on 993, submission on 465, and the 443 protocols), since provision writes Stalwart's advertised services from the same port list the listeners and the security group come from; Stalwart's own default also offers POP3 and ManageSieve, which nothing here serves. Leaving ManageSieve closed is deliberate: mail rules are not a client's to edit, they are declared on the mailbox and applied on the server, so every client sees the same folders (see "Filters" below). The one prompt that needs explaining is the bare "mail.example.com requests username and password" from the DAV sync: it wants the *full address* as the username, with the same password.
 
 ### The soak, and a realistic expectation
 
@@ -513,6 +513,28 @@ It signs in as the server's administrator and prints one line per report from th
 A DMARC message passes when DKIM and SPF both passed aligned, is partial when only one did, and fails when neither did. DMARC itself passes on either, so a partial message was delivered, but it is worth a look: a forwarder breaks SPF and keeps the DKIM signature, which needs nothing from you, while one of your own senders passing on one identifier is missing a signature or an SPF entry and is one change away from failing. A failing source is either somebody spoofing your domain or a sender of yours that neither signs nor is listed.
 
 `--failures` keeps only the reports with a partial or failing row and lists each beneath it: a DMARC source address, its message count, its verdict, its DKIM and SPF results and what the receiver did, or a TLS failure type, its session count and the receiving host. `--since=30d` reads further back.
+
+### Filters
+
+A mailbox's server side rules are declared on the mailbox, beside its localpart:
+
+```jsx
+mailboxes={[
+	{localpart:"info", filters:[
+		{folder:"Notifications/GitHub", read:true, from:["@github.com"]},
+		{folder:"Receipts", subject:["Your receipt", "Order confirmation"]},
+		{folder:"Robots", to:["alerts@example.com"]},
+	]},
+]}
+```
+
+A filter files matching mail into its `folder` (`/` nests) and, with `read:true`, marks it read. It matches when any of its conditions does: `from` a sender, where a full address matches exactly and `@example.com` the whole domain; `to` a recipient, the same forms, matched against `To`, `Cc` and the envelope recipient, so mail reaching the mailbox through an alias or a Bcc matches too; `subject` a case-insensitive substring. Validation refuses a filter with no condition, an empty condition (an empty substring matches everything), Inbox as the folder, and a `to` address on the domain that is neither a mailbox nor an alias of it, since that is a typo that would never match.
+
+Provision renders a mailbox's filters to one Sieve script, named `beet`, and installs it as the account's active script after the server is up, signed in as the account itself. Filters run in declaration order and the first match wins, each rule ending in `stop`. The script carries a comment saying it is rendered from the declaration and replaced on every provision, and that is literal: activating it deactivates any other script on the account, and a mailbox whose filters are all removed has its `beet` script removed by the next provision. A second provision with nothing changed writes nothing.
+
+Every folder a filter names is created by provision, subscribed, before the script runs, since a client showing only subscribed folders (Thunderbird's default) would otherwise never show it. The script files without Sieve's `:create`, which would make the folder unsubscribed, so a folder you delete by hand is not silently recreated out of sight: its mail lands in Inbox until the next provision creates the folder again.
+
+One interaction to know about: Stalwart moves a message its spam classifier flagged to Junk only when Inbox is its sole destination, so a filter that matches a spam message files it into the filter's folder instead. Keep conditions narrow (a sender, a list address) rather than a common subject word.
 
 ## 8. Cutover
 
@@ -655,7 +677,7 @@ The way back from a wrong pin is the way back from everything else here: one dep
 
 The honest summary, because a tutorial that blurs this line strands its reader at the first step with no command.
 
-**Fully declared and applied by beet:** the package's own AWS account, with its locked Recycle Bin rules, its read role and its state bucket; the network (dual-stack if asked), the persistent SQLite data volume, both buckets, the box and its machine config, the events topic and its publish policy (adopted from a hand-made one with a flag), every SES identity and its DKIM and MAIL FROM records, the configuration sets with their suppression and their event destinations, the reputation alarms, every DNS record the mail domains need, the box's `A`, `AAAA` and DANE pin, its ssh certificate authority, host key and certificate, and every login a step or an operator makes, the mail server's entire configuration (listeners, routing, domains, accounts, aliases, certificates, the default certificate, key reuse across renewals), reverse DNS, the MTA-STS policy host and body, the delivery probe, inbound report analysis and its read-back, the zone audit, the backup timer, the credential export, the restore drill and its snapshot pruning, and the off-account cold copy: its bucket, the scoped token that reaches it, its timer, the encrypted secrets export, the read-back probe and the cold restore.
+**Fully declared and applied by beet:** the package's own AWS account, with its locked Recycle Bin rules, its read role and its state bucket; the network (dual-stack if asked), the persistent SQLite data volume, both buckets, the box and its machine config, the events topic and its publish policy (adopted from a hand-made one with a flag), every SES identity and its DKIM and MAIL FROM records, the configuration sets with their suppression and their event destinations, the reputation alarms, every DNS record the mail domains need, the box's `A`, `AAAA` and DANE pin, its ssh certificate authority, host key and certificate, and every login a step or an operator makes, the mail server's entire configuration (listeners, routing, domains, accounts, aliases, certificates, the default certificate, key reuse across renewals), reverse DNS, the MTA-STS policy host and body, the delivery probe, inbound report analysis and its read-back, each mailbox's filters, their folders and script, the zone audit, the backup timer, the credential export, the restore drill and its snapshot pruning, and the off-account cold copy: its bucket, the scoped token that reaches it, its timer, the encrypted secrets export, the read-back probe and the cold restore.
 
 **Genuinely not automatable, and labelled as such:**
 

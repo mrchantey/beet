@@ -506,6 +506,43 @@ impl MailDomainBlock {
 				self.domain
 			);
 		}
+		for mailbox in &self.mailboxes {
+			for filter in mailbox.filters() {
+				filter.validate()?;
+				self.validate_filter_recipients(filter)?;
+			}
+		}
+		Ok(())
+	}
+
+	/// Refuse a filter `to` address on this domain that nothing here
+	/// receives, ie a typo that would never match. A domain with a catch-all
+	/// receives every address, so any is real.
+	fn validate_filter_recipients(&self, filter: &MailFilter) -> Result {
+		if self.catch_all.is_some() {
+			return Ok(());
+		}
+		for address in filter.to() {
+			let Some((localpart, domain)) = address.rsplit_once('@') else {
+				continue;
+			};
+			let received = self
+				.mailboxes
+				.iter()
+				.map(Mailbox::localpart)
+				.chain(self.aliases.iter().map(Alias::localpart))
+				.any(|declared| declared.eq_ignore_ascii_case(localpart));
+			if !localpart.is_empty()
+				&& domain.eq_ignore_ascii_case(&self.domain)
+				&& !received
+			{
+				bevybail!(
+					"mail filter into '{}' matches '{address}', which is neither \
+					a mailbox nor an alias on this domain",
+					filter.folder()
+				);
+			}
+		}
 		Ok(())
 	}
 }
@@ -1992,5 +2029,30 @@ mod tests {
 		}
 		// ..and the sovereign key's, which every mode keeps
 		variables.contains("dkim_news_beetmash_com").xpect_true();
+	}
+
+	/// A filter matching an address on its own domain that nothing receives
+	/// is a typo that never matches, refused; an alias counts, any address on
+	/// a catch-all domain counts, and another domain's address is not ours to
+	/// judge.
+	#[beet_core::test]
+	fn refuses_a_filter_to_an_unknown_recipient() {
+		let filtered = |domain: MailDomainBlock, to: &str| {
+			domain.with_mailbox(
+				Mailbox::new("robots").with_filters(vec![
+					MailFilter::new("Robots").with_to(vec![to.into()]),
+				]),
+			)
+		};
+		filtered(staging(), "nobody@stalwart.beetmash.com")
+			.validate()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("neither a mailbox nor an alias");
+		filtered(staging(), "postmaster@stalwart.beetmash.com")
+			.validate()
+			.unwrap();
+		filtered(staging(), "anyone@example.com").validate().unwrap();
+		filtered(news(), "anything@news.beetmash.com").validate().unwrap();
 	}
 }

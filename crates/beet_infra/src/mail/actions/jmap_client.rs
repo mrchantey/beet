@@ -31,10 +31,19 @@ impl JmapClient {
 	/// Stalwart's own administrative extension, which is what makes the `x:`
 	/// configuration objects addressable.
 	pub const USING: &'static [&'static str] =
-		&["urn:ietf:params:jmap:core", "urn:stalwart:jmap"];
+		&[Self::CORE_CAPABILITY, "urn:stalwart:jmap"];
+
+	/// JMAP core, declared by every call.
+	pub const CORE_CAPABILITY: &'static str = "urn:ietf:params:jmap:core";
 
 	/// The capability urn whose primary account holds a user's mail.
 	pub const MAIL_CAPABILITY: &'static str = "urn:ietf:params:jmap:mail";
+
+	/// JMAP for Sieve (RFC 9661), ie `SieveScript/get` and `/set`.
+	pub const SIEVE_CAPABILITY: &'static str = "urn:ietf:params:jmap:sieve";
+
+	/// JMAP blob management (RFC 9404), ie `Blob/upload` and `Blob/get`.
+	pub const BLOB_CAPABILITY: &'static str = "urn:ietf:params:jmap:blob";
 
 	/// The well-known session document, the one path a client may assume.
 	pub const SESSION_PATH: &'static str = "/jmap/session";
@@ -106,7 +115,7 @@ impl JmapClient {
 	/// a server may reject a capability it did not advertise.
 	pub async fn call_mail(&self, method: &str, args: Value) -> Result<Value> {
 		self.call_using(
-			&["urn:ietf:params:jmap:core", Self::MAIL_CAPABILITY],
+			&[Self::CORE_CAPABILITY, Self::MAIL_CAPABILITY],
 			method,
 			args,
 		)
@@ -119,7 +128,7 @@ impl JmapClient {
 		method: &str,
 		args: Value,
 	) -> Result<Value> {
-		let mut responses = self
+		let responses = self
 			.call_many_using(using, vec![(
 				method.to_string(),
 				args,
@@ -132,15 +141,7 @@ impl JmapClient {
 				responses.len()
 			);
 		}
-		let (name, result, _) = responses.remove(0);
-		if name == "error" {
-			bevybail!(
-				"{method} failed: {} {}",
-				result["type"].as_str().ok().unwrap_or("(unknown)"),
-				result["description"].as_str().ok().unwrap_or_default()
-			);
-		}
-		Ok(result)
+		Self::result_of(&responses, "c0", method).cloned()
 	}
 
 	/// Invoke a batch, returning the raw `(name, result, callId)` triples. The
@@ -153,7 +154,10 @@ impl JmapClient {
 		self.call_many_using(Self::USING, calls).await
 	}
 
-	async fn call_many_using(
+	/// [`call_many`](Self::call_many) declaring `using` rather than the
+	/// management set, for a batch spanning capabilities a session holds as a
+	/// user, ie a `Blob/upload` feeding a `SieveScript/set`.
+	pub async fn call_many_using(
 		&self,
 		using: &[&str],
 		calls: Vec<(String, Value, String)>,
@@ -215,23 +219,33 @@ impl JmapClient {
 				),
 			])
 			.await?;
-		let (name, result, _) = responses
-			.into_iter()
-			.find(|(name, _, id)| name == &get || id == "g")
-			.ok_or_else(|| bevyhow!("{get}: no response"))?;
-		if name == "error" {
-			bevybail!(
-				"{get} failed: {} {}",
-				result["type"].as_str().ok().unwrap_or("(unknown)"),
-				result["description"].as_str().ok().unwrap_or_default()
-			);
-		}
-		result["list"]
+		Self::result_of(&responses, "g", &get)?["list"]
 			.as_list()
 			.ok()
 			.cloned()
 			.unwrap_or_default()
 			.xok()
+	}
+
+	/// The result of the call `call_id` in a batch's `responses`, a missing
+	/// response or a method-level `error` being an error naming `method`.
+	pub fn result_of<'a>(
+		responses: &'a [(String, Value, String)],
+		call_id: &str,
+		method: &str,
+	) -> Result<&'a Value> {
+		let (name, result, _) = responses
+			.iter()
+			.find(|(_, _, id)| id == call_id)
+			.ok_or_else(|| bevyhow!("{method}: no response"))?;
+		if name == "error" {
+			bevybail!(
+				"{method} failed: {} {}",
+				result["type"].as_str().ok().unwrap_or("(unknown)"),
+				result["description"].as_str().ok().unwrap_or_default()
+			);
+		}
+		Ok(result)
 	}
 
 	/// Create one object, returning the id the server assigned it.
@@ -340,7 +354,7 @@ impl JmapClient {
 	/// Turn a `/set` response's per-object failures into an error. They arrive
 	/// beside a `200`, so a caller that only checked the status would report a
 	/// successful provision of nothing.
-	fn reject_set_errors(
+	pub fn reject_set_errors(
 		object_type: &str,
 		result: &Value,
 		key: &str,

@@ -664,6 +664,30 @@ mod test {
 			.xpect_eq("net");
 	}
 
+	/// A mailbox's filters author inline in its `mailboxes` value, nested
+	/// lists and all, and come out validated.
+	#[beet_core::test]
+	fn filters_deserialize_from_bsx() {
+		let mut world = spawn(
+			r#"<MailDomainBlock
+				domain="beetmash.com"
+				mail_host="mail.beetmash.com"
+				mailboxes={[{localpart:"info", filters:[
+					{folder:"Reports/Robots", read:true, from:["noreply@example.com", "@alerts.example.com"]},
+					{folder:"Digests", subject:["Daily digest"]},
+				]}]}/>"#,
+		);
+		let domain = world.query::<&MailDomainBlock>().single(&world).unwrap();
+		let filters = domain.mailboxes()[0].filters();
+		filters.len().xpect_eq(2);
+		filters[0].folder().as_str().xpect_eq("Reports/Robots");
+		filters[0].read().xpect_true();
+		filters[0].from().len().xpect_eq(2);
+		filters[1].read().xpect_false();
+		filters[1].subject()[0].as_str().xpect_eq("Daily digest");
+		domain.validate().unwrap();
+	}
+
 	/// The relay is composed BESIDE the domain rather than named as a field, so
 	/// it authors as a spread and resolves by ancestry: a stack-level one covers
 	/// every domain under it, a domain's own overrides it, and neither is the

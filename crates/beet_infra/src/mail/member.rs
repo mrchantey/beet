@@ -75,6 +75,9 @@ pub struct Mailbox {
 	/// `probe@`) belong to nobody, which is the point of them.
 	#[set_with(unwrap_option, into)]
 	member: Option<SmolStr>,
+	/// The server side rules filing this mailbox's mail, in order, the first
+	/// match winning (see [`MailFilter`]).
+	filters: Vec<MailFilter>,
 }
 
 impl Mailbox {
@@ -85,6 +88,7 @@ impl Mailbox {
 			localpart: localpart.into(),
 			admin: false,
 			member: None,
+			filters: Vec::new(),
 		}
 	}
 

@@ -1,0 +1,14 @@
+# Rendered from this mailbox's declared filters and replaced on every
+# provision: edit the declaration, not this script.
+require ["envelope", "fileinto", "imap4flags"];
+
+if anyof (
+	address :all :is "from" ["noreply@example.com"],
+	address :domain :is "from" ["alerts.example.com"],
+	address :all :is ["to", "cc"] ["robots@beetmash.com"],
+	envelope :all :is "to" ["robots@beetmash.com"],
+	header :contains "subject" ["Daily digest"]
+) {
+	fileinto :flags "\\Seen" "Reports/Robots";
+	stop;
+}

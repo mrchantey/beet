@@ -18,6 +18,8 @@ mod actions;
 pub use actions::*;
 mod mail_domain_block;
 pub use mail_domain_block::*;
+mod mail_filter;
+pub use mail_filter::*;
 mod member;
 pub use member::*;
 mod mta_sts;
