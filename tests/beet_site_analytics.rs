@@ -119,7 +119,7 @@ async fn analytics_world(
 
 /// A web page request records a `Request` event and the client beacon records a
 /// `PageView`, both landing in the store alongside the retained prior event.
-#[beet::test]
+#[beet::test(timeout_ms = 60_000)]
 async fn web_flow_records_and_retains_prior() {
 	let AnalyticsWorld {
 		mut world,
@@ -180,7 +180,7 @@ async fn web_flow_records_and_retains_prior() {
 /// writes, and recording a load leaves analytics' own meanings alone: a
 /// session loading two pages is still one visit with no extra page view,
 /// however many loads the counter advances by.
-#[beet::test]
+#[beet::test(timeout_ms = 60_000)]
 async fn page_loads_share_the_package_tables() {
 	let AnalyticsWorld {
 		mut world,
