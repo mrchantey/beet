@@ -193,7 +193,7 @@ impl PackageStoreDecl {
 		if let Some(block) = world.get::<R2BucketBlock>(entity) {
 			let bucket = SmolStr::from(block.bucket_name(stack));
 			let access = world
-				.get::<R2BucketConsumers>(entity)
+				.get::<R2BucketRefs>(entity)
 				.into_iter()
 				.flat_map(|consumers| consumers.iter())
 				.find_map(|consumer| world.get::<CloudflareAccess>(consumer))

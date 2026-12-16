@@ -52,7 +52,7 @@ pub(crate) fn step_environment<S: RlSessionTypes>(
 	mut end_episode_events: MessageWriter<EndEpisode<S::EpisodeParams>>,
 	mut commands: Commands,
 	mut sessions: Query<&mut S::QLearnPolicy>,
-	mut agents: AgentQuery<(
+	mut agents: ActionOfQuery<(
 		&S::State,
 		&mut S::Action,
 		&mut S::Env,

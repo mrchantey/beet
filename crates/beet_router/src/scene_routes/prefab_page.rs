@@ -57,9 +57,9 @@ impl PrefabPage {
 			.world()
 			.with(move |world: &mut World| -> Result<PageRequest> {
 				let prefab = Self::prefab(world, route)?;
-				// anchored at its route, so the page reads its store, package
+				// a scope of its route, so the page reads its store, package
 				// and theme
-				let root = world.spawn(ScopeAnchor(route)).id();
+				let root = world.spawn(ScopeOf(route)).id();
 				let cx = RequestContext::of_route(world, parts, root, route)?
 					.with_extensions(extensions)
 					.with_body(body);

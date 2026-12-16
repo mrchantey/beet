@@ -172,7 +172,7 @@ mod test {
 				"s3://hello-workers--dev--package?endpoint=https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com&region=auto&profile=package",
 			);
 			world
-				.get::<R2BucketConsumers>(decl.entity())
+				.get::<R2BucketRefs>(decl.entity())
 				.unwrap()
 				.iter()
 				.filter(|worker| {
@@ -599,7 +599,7 @@ mod test {
 					     document the site serves -->
 					<S3BucketBlock label="package" {PackageStoreBlock}/>
 					<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs" {Reaches([$entity:events, $entity:archive])}/>
-					<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup_fn)} schedule="0 3 * * *" path="rollup"/>
+					<ScheduledJobBlock label="rollup-daily" {ComputeRef($entity:rollup_fn)} schedule="0 3 * * *" path="rollup"/>
 				</Stack>
 			</Fragment>"#,
 		);

@@ -82,7 +82,7 @@ impl PageHost {
 		loop {
 			let bound = host
 				.with(|entity| {
-					entity.get::<RenderSurfaceOf>().map(RenderSurfaceOf::page)
+					entity.get::<SurfaceRefs>().map(SurfaceRefs::page)
 				})
 				.await?;
 			if let Some(page) = bound {
@@ -140,18 +140,18 @@ impl Plugin for PageHostPlugin {
 
 /// Observer: a despawned surface takes its bound page with it.
 ///
-/// A page is a *root* entity linked to its surface by [`RenderSurface`], not a
+/// A page is a *root* entity linked to its surface by [`SurfaceRef`], not a
 /// child of it, so no structural cleanup reclaims it: a closing SSH session
 /// despawns its connection (the surface) and would otherwise leave the whole page
 /// tree, layout chrome and all, alive for the life of the process — one per client
 /// that ever connected. Reclaims exactly what a navigation swap does, so a shared
 /// [`FixedPage`] route (no ephemerals) outlives the surfaces viewing it.
 fn despawn_page_with_surface(
-	ev: On<Despawn<RenderSurfaceOf>>,
-	surfaces: Query<&RenderSurfaceOf>,
+	ev: On<Despawn<SurfaceRefs>>,
+	surfaces: Query<&SurfaceRefs>,
 	mut commands: Commands,
 ) {
-	let Ok(page) = surfaces.get(ev.entity).map(RenderSurfaceOf::page) else {
+	let Ok(page) = surfaces.get(ev.entity).map(SurfaceRefs::page) else {
 		return;
 	};
 	commands.queue(move |world: &mut World| {
@@ -270,10 +270,10 @@ pub(crate) fn parse_page(
 /// The host's [`PageSlot`] [`Portal`] is re-pointed at the entity the page
 /// shows (the page itself, or the part a `--root` chose) *before* the despawn,
 /// so nothing references the outgoing tree when it is removed. The outgoing
-/// page is the host's current [`RenderSurfaceOf`] (the one-to-one back-link
-/// `RenderSurface(host)` maintains); its [`DespawnAfterRender`] ephemerals (a
+/// page is the host's current [`SurfaceRefs`] (the one-to-one back-link
+/// `SurfaceRef(host)` maintains); its [`DespawnAfterRender`] ephemerals (a
 /// per-request or parsed tree) are then despawned so pages do not accumulate,
-/// while a self-referential fixed route (empty set) survives.
+/// while a fixed route (empty set) survives.
 ///
 /// Scoped to one surface, so binding a page on one SSH session never disturbs
 /// another session's page.
@@ -296,12 +296,12 @@ pub(crate) fn bind_surface_page(
 	// the page currently bound to this surface, to clean up after the swap.
 	let outgoing = world
 		.entity(host)
-		.get::<RenderSurfaceOf>()
+		.get::<SurfaceRefs>()
 		.map(|surface| surface.page());
 
 	// back-link the page to its surface (one-to-one, so the outgoing page's link is
 	// dropped), then re-point the slot at what it shows.
-	world.entity_mut(page).insert(RenderSurface(host));
+	world.entity_mut(page).insert(SurfaceRef(host));
 	world.entity_mut(slot).insert(Portal::new(shown));
 
 	// despawn the outgoing page's ephemerals now that nothing references them,
@@ -627,7 +627,7 @@ mod test {
 			.await
 			.unwrap();
 		app.world()
-			.get::<RenderSurfaceOf>(host)
+			.get::<SurfaceRefs>(host)
 			.unwrap()
 			.page()
 			.xpect_eq(page);
@@ -678,7 +678,7 @@ mod test {
 			.id();
 		drive_while(&mut app, 200, |app| {
 			app.update();
-			!app.world().entity(tab).contains::<RenderSurfaceOf>()
+			!app.world().entity(tab).contains::<SurfaceRefs>()
 		})
 		.await;
 		let wrapper = app
@@ -716,7 +716,7 @@ mod test {
 	fn element_in(app: &mut App, host: Entity, tag: &str) -> Entity {
 		let page = app
 			.world()
-			.get::<RenderSurfaceOf>(host)
+			.get::<SurfaceRefs>(host)
 			.expect("host has a bound page")
 			.page();
 		let descendants = std::iter::successors(Some(vec![page]), |level| {
@@ -800,7 +800,7 @@ mod test {
 
 	/// Clicking a link inside Portal-transcluded layout content navigates. The
 	/// route content is layouted into the slot *by reference*, so the link has no
-	/// `ChildOf` path to the page root's [`RenderSurface`]; resolving the navigator
+	/// `ChildOf` path to the page root's [`SurfaceRef`]; resolving the navigator
 	/// must cross the transclusion. Regression for the markdown-link bug — every
 	/// in-page link sat in such content, so a click resolved no surface and did
 	/// nothing, while the sidebar (a real `ChildOf` descendant of the page root)

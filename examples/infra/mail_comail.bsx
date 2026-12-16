@@ -183,7 +183,7 @@ inbound assertion rather than failing the deploy.
 		     reaches the domain, whose relay grants the metric namespace, so
 		     the box beside it never holds that grant. -->
 		<LambdaBlock bx:ref="observer" label="mail-observer" http=false timeout_secs=900 exec_route="jobs" {Reaches([$entity:news])}/>
-		<ScheduledJobBlock label="comail-deliverability" {InvokeTarget($entity:observer)}
+		<ScheduledJobBlock label="comail-deliverability" {ComputeRef($entity:observer)}
 			schedule="rate(30 minutes)" path="comail-deliverability"/>
 
 		<!-- ..and the route it invokes, which is where the poll actually runs. -->

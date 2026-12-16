@@ -205,8 +205,8 @@ fn rebake(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn paint_stylesheets(
 	changed: Query<&ChildOf, Changed<Value>>,
-	landed: Query<(), Or<(Changed<RenderSurfaceOf>, Added<DomNode>)>>,
-	surfaces: Query<&RenderSurfaceOf, With<DomNode>>,
+	landed: Query<(), Or<(Changed<SurfaceRefs>, Added<DomNode>)>>,
+	surfaces: Query<&SurfaceRefs, With<DomNode>>,
 	tree: RenderTreeQuery,
 	sheets: Query<&Children, With<BakedStylesheet>>,
 	texts: Query<&Value>,

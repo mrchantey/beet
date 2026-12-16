@@ -119,13 +119,13 @@ impl RuntimeKey {
 }
 
 /// The [`RuntimeKey`] a consumer signs or verifies with, when it is not its
-/// package's one: the source half of the [`RuntimeKeyConsumers`]
+/// package's one: the source half of the [`RuntimeKeyRefs`]
 /// relationship, on the consumer, authored `{RuntimeKeyRef($entity:key)}` beside a
 /// `<RuntimeKey bx:ref="key" label=".."/>`. A narrower trust is a second
 /// declaration named this way.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = RuntimeKeyConsumers)]
+#[relationship(relationship_target = RuntimeKeyRefs)]
 pub struct RuntimeKeyRef(#[entities] pub Entity);
 
 /// Every consumer naming a declaration: the target half of the
@@ -133,7 +133,7 @@ pub struct RuntimeKeyRef(#[entities] pub Entity);
 #[derive(Debug, Default, Reflect, Component)]
 #[reflect(Component)]
 #[relationship_target(relationship = RuntimeKeyRef)]
-pub struct RuntimeKeyConsumers(Vec<Entity>);
+pub struct RuntimeKeyRefs(Vec<Entity>);
 
 /// Resolves the [`RuntimeKeyring`] an entity signs and verifies with: the
 /// declaration its [`RuntimeKeyRef`] names, else the one [`RuntimeKey`] of

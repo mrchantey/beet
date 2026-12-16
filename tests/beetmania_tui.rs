@@ -262,7 +262,7 @@ async fn button_click_after_navigate() {
 
 /// Clicking an in-content link (not the sidebar chrome) navigates the TUI. The
 /// route content is layouted into the page by reference (a [`Portal`]), so the
-/// link has no `ChildOf` path to the page root's `RenderSurface`; resolving the
+/// link has no `ChildOf` path to the page root's `SurfaceRef`; resolving the
 /// navigator must cross the transclusion. Regression for the markdown-link bug:
 /// every in-page link did nothing (the click resolved no surface) while the
 /// sidebar — a real `ChildOf` descendant of the page root — worked.

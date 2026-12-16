@@ -34,14 +34,14 @@ use std::collections::BTreeMap;
 ///
 /// Host-agnostic content, not a host: spawn it under any render surface (a
 /// charcell terminal host, a web page) and bind it to its window with an
-/// [`OfThread`] relationship. A marker, so the bound window lives in the
+/// [`ThreadRef`] relationship. A marker, so the bound window lives in the
 /// relationship, not a stored field. From markup the view is the tag and its
 /// binding a spread on the same entity, so the same view serves a local terminal
 /// and a per-connection server surface alike:
 ///
 /// ```rsx
 /// <Thread bx:ref="thread" {Sequence}>..</Thread>
-/// <ThreadView {OfThread($entity:thread)}/>
+/// <ThreadView {ThreadRef($entity:thread)}/>
 /// ```
 ///
 /// A page each surface has its own of, and so its own view, scroll and
@@ -64,7 +64,7 @@ pub struct ThreadView;
 impl ThreadView {
 	/// A view bound to `thread`. Its scroll container is attached in `on_add`,
 	/// so the bundle works both as a direct spawn and as a markup spread.
-	pub fn new(thread: Entity) -> impl Bundle { (Self, OfThread(thread)) }
+	pub fn new(thread: Entity) -> impl Bundle { (Self, ThreadRef(thread)) }
 }
 
 /// A [`ThreadView`]'s rows: the row entity of each loaded post, and the
@@ -342,7 +342,7 @@ impl ThreadView {
 	/// records land from an open or a join, so a page rendered before the
 	/// next frame, ie an http `GET`'s, holds them.
 	pub(crate) fn draw_views_of(world: &mut World, window: Entity) {
-		world.with_state::<(ThreadRowsDraw, Query<&ThreadItems>), _>(
+		world.with_state::<(ThreadRowsDraw, Query<&ThreadRefs>), _>(
 			|(mut draw, items)| {
 				for item in
 					items.get(window).into_iter().flat_map(|items| items.iter())
@@ -365,7 +365,7 @@ pub(crate) struct ThreadRowsDraw<'w, 's> {
 		'w,
 		's,
 		(
-			&'static OfThread,
+			&'static ThreadRef,
 			&'static mut ThreadRows,
 			Option<&'static mut ThreadScroll>,
 		),
@@ -390,11 +390,11 @@ impl ThreadRowsDraw<'_, '_> {
 			views,
 			documents,
 		} = self;
-		let Ok((of_thread, mut rows, mut thread_scroll)) = views.get_mut(view)
+		let Ok((thread_ref, mut rows, mut thread_scroll)) = views.get_mut(view)
 		else {
 			return;
 		};
-		let window = of_thread.thread();
+		let window = thread_ref.thread();
 		let Ok((thread, records)) = windows.get(window) else {
 			return;
 		};
@@ -571,15 +571,15 @@ fn place_row(
 pub(crate) fn read_older_on_scroll(
 	mut commands: AsyncCommands,
 	views: Query<
-		(Entity, &OfThread, &ThreadScroll, &ThreadRows),
+		(Entity, &ThreadRef, &ThreadScroll, &ThreadRows),
 		With<ThreadView>,
 	>,
 	windows: Query<&ThreadRecords, (With<ThreadStore>, Without<ReadingOlder>)>,
 	tree: RenderTreeQuery,
 	scrolls: Query<&ScrollPosition>,
 ) {
-	for (view, of_thread, thread_scroll, rows) in views.iter() {
-		let window = of_thread.thread();
+	for (view, thread_ref, thread_scroll, rows) in views.iter() {
+		let window = thread_ref.thread();
 		if thread_scroll.keep_place > 0
 			|| !windows.get(window).is_ok_and(|records| {
 				records.has_older() && records.revision() == rows.read
@@ -912,7 +912,7 @@ mod test {
 		let page = app
 			.world_mut()
 			.spawn_template(Snippet::from_bundle(rsx! {
-				<div><ThreadView {OfThread(thread)}/></div>
+				<div><ThreadView {ThreadRef(thread)}/></div>
 			}))
 			.unwrap()
 			.id();
@@ -924,7 +924,7 @@ mod test {
 			.unwrap();
 		app.world()
 			.entity(view)
-			.get::<OfThread>()
+			.get::<ThreadRef>()
 			.unwrap()
 			.thread()
 			.xpect_eq(thread);
@@ -1072,7 +1072,7 @@ mod test {
 		let (host, _) = test_ext::mount_page(
 			&mut app,
 			UVec2::new(40, 12),
-			Snippet::from_bundle(rsx! { <ThreadView {OfThread(thread)}/> }),
+			Snippet::from_bundle(rsx! { <ThreadView {ThreadRef(thread)}/> }),
 		);
 		(app, thread, host)
 	}
@@ -1110,11 +1110,11 @@ mod test {
 			.unwrap_or_default()
 	}
 
-	/// The declarative binding the scenes rely on: an `{(ThreadView, OfThread($entity:thread))}`
+	/// The declarative binding the scenes rely on: an `{(ThreadView, ThreadRef($entity:thread))}`
 	/// spread resolves its `$entity:thread` reference to the `bx:ref="thread"` Thread entity
 	/// (the relationship machinery remaps it), so the view renders the thread a sibling
 	/// subtree declares, with no Rust glue. The thread then names the view through its
-	/// `ThreadItems`.
+	/// `ThreadRefs`.
 	#[beet_core::test]
 	fn thread_view_binds_to_referenced_thread() {
 		let mut app = App::new();
@@ -1123,7 +1123,7 @@ mod test {
 		let source = r#"
 <Fragment>
 	<Thread bx:ref="thread" {Sequence}/>
-	<ThreadView {OfThread($entity:thread)}/>
+	<ThreadView {ThreadRef($entity:thread)}/>
 </Fragment>
 "#;
 		BsxParser::spawn(app.world_mut(), source).unwrap();
@@ -1134,17 +1134,17 @@ mod test {
 			.query_filtered::<Entity, With<Thread>>()
 			.single(app.world())
 			.unwrap();
-		let (view, of_thread) = app
+		let (view, thread_ref) = app
 			.world_mut()
-			.query_filtered::<(Entity, &OfThread), With<ThreadView>>()
+			.query_filtered::<(Entity, &ThreadRef), With<ThreadView>>()
 			.single(app.world())
 			.unwrap();
 		// the `$entity:thread` placeholder remapped to the real Thread entity ...
-		of_thread.thread().xpect_eq(thread);
-		// ... and the thread names the view back through its `ThreadItems`.
+		thread_ref.thread().xpect_eq(thread);
+		// ... and the thread names the view back through its `ThreadRefs`.
 		app.world()
 			.entity(thread)
-			.get::<ThreadItems>()
+			.get::<ThreadRefs>()
 			.unwrap()
 			.iter()
 			.any(|item| item == view)

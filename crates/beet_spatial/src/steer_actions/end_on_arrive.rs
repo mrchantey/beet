@@ -29,7 +29,7 @@ impl EndOnArrive {
 /// Ends any [`Running`] [`EndOnArrive`] whose agent has reached its target.
 pub(crate) fn end_on_arrive(
 	mut commands: Commands,
-	agents: AgentQuery<(&GlobalTransform, &SteerTarget)>,
+	agents: ActionOfQuery<(&GlobalTransform, &SteerTarget)>,
 	transforms: Query<&GlobalTransform>,
 	query: Populated<(Entity, &EndOnArrive), With<Running<Outcome>>>,
 ) -> Result {

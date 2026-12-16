@@ -90,27 +90,27 @@ ROUTE TREE  (persistent; RouteTree component lives on the root ancestor)
                 ▲     ▲                       
                 │     │                       
    ┌────────────┘     └────────────────┐      
-   │ Portal (beet_ui)                  │ LayoutContent (beet_core)
+   │ Portal (beet_ui)                  │ ContentRef (beet_core)
    │ slot child → content;             │ layout root → content;
    │ walker splices content in,        │ the head title binding
    │ style cascade inherits through    │ hops it to read the route's meta
    │                                   │
 LAYOUT TREE  (ephemeral, detached, rebuilt per request)
-  layout root  [PageRoot = self, LayoutContent ──► content]
+  layout root  [PageRoot, ContentRef ──► content]
    ├─ head … <title>{ $entity:PageRoot/DocMeta.title }</title>   ◄── RouteHead
    └─ body
        ├─ slot child  [Portal ──► content]    (content spliced in here at render)
        └─ RouteSidebar
 ```
 
-The matched `route` entity is reachable from **no** layout edge (`Portal` and `LayoutContent` both point at `content`), so the per-request facts a layout widget needs are threaded explicitly through `RequestContext` rather than re-derived by traversal:
+The matched `route` entity is reachable from **no** layout edge (`Portal` and `ContentRef` both point at `content`), so the per-request facts a layout widget needs are threaded explicitly through `RequestContext` rather than re-derived by traversal:
 
 - `route` — the matched route entity, the in-tree anchor.
 - `router` — the entity that owns this request's `RouteTree`; widgets read the tree off it directly (no ancestor walk).
 - `content` — the rendered content entity, off which per-route components (eg `DocMeta`) are queried.
 - `surface` — the surface a navigator builds the page for, `None` for a page rendered once and released (see Page routes). A layout's context has none, since middleware receives the request's parts alone.
 
-`PageRoot` names the entity the serializer walks (self-referential for a plain route, the layout itself for a wrapped one). `DespawnAfterRender` lists the ephemerals torn down after each render; nothing is cached between requests.
+`PageRoot` marks the entity the serializer walks, the route's own content for a plain route and the layout for a wrapped one. `DespawnAfterRender` lists the ephemerals torn down after each render; nothing is cached between requests.
 
 `LivePage::prepare` runs the layouts, resolves each server island (below), resolves the `--root` render param (`main` or `content`, one cascade documented on `RenderRoot`, absent for the whole page) and, when the request names a `--media-ingest` policy, the media resolve step, into a `LivePage` a caller renders through any registered target (`beet_ui`'s `DocRenderers`). A request is `LivePage::respond`, one render whose media type `Accept` negotiates, so a direct caller in `LivePage::scoped` naming the same type gets exactly the body a client does, and both release the page whatever the outcome.
 
@@ -142,7 +142,7 @@ Layouts **nest**: every ancestor declaring one wraps the route exactly once, fur
 </Router>
 ```
 
-Each wrap adds one layout root to the chain, so `LayoutContent` on an outer layout would name the layout beneath it rather than the page. It never does: the wrap resolves `LayoutContent::terminal` first, so both the link and `cx.content()` name the route content however deep the nesting, and a head `<title>` binding reads the post's meta through both shells.
+Each wrap adds one layout root to the chain, so `ContentRef` on an outer layout would name the layout beneath it rather than the page. It never does: the wrap resolves `ContentRef::terminal` first, so both the link and `cx.content()` name the route content however deep the nesting, and a head `<title>` binding reads the post's meta through both shells.
 
 ### Page metadata
 

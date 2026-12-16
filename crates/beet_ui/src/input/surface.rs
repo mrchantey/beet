@@ -5,8 +5,8 @@ use crate::prelude::RenderTreeQuery;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 
-/// Resolves which [`RenderSurface`] a (possibly deep) element belongs to: the
-/// nearest self-or-ancestor carrying a [`RenderSurface`], walking *visual*
+/// Resolves which [`SurfaceRef`] a (possibly deep) element belongs to: the
+/// nearest self-or-ancestor carrying a [`SurfaceRef`], walking *visual*
 /// ancestry through [`RenderTreeQuery`], so each
 /// [`Portal`](crate::prelude::Portal) transclusion is crossed to its holder.
 ///
@@ -17,11 +17,11 @@ use bevy::ecs::system::SystemParam;
 /// Crossing the portal is what lets transcluded route content resolve its
 /// surface: the live page layouts the route content into a `<slot>` by reference
 /// (a `Portal`), so a link/field deep in the content has no `ChildOf` path to the
-/// page root's `RenderSurface`. Following the holder bridges that gap, exactly as
+/// page root's `SurfaceRef`. Following the holder bridges that gap, exactly as
 /// the scroll input does for its scroll-container walk.
 #[derive(SystemParam)]
 pub struct SurfaceQuery<'w, 's> {
-	surfaces: Query<'w, 's, &'static RenderSurface>,
+	surfaces: Query<'w, 's, &'static SurfaceRef>,
 	tree: RenderTreeQuery<'w, 's>,
 }
 
@@ -37,7 +37,7 @@ impl SurfaceQuery<'_, '_> {
 		self.tree
 			.iter_ancestors_inclusive(entity)
 			.find_map(|ancestor| {
-				self.surfaces.get(ancestor).ok().map(RenderSurface::surface)
+				self.surfaces.get(ancestor).ok().map(SurfaceRef::surface)
 			})
 	}
 
@@ -70,7 +70,7 @@ impl SurfaceQuery<'_, '_> {
 }
 
 /// The surface (the terminal/window entity) a rendered subtree is displayed on,
-/// the source half of the one-to-one [`RenderSurfaceOf`] relationship.
+/// the source half of the one-to-one [`SurfaceRefs`] relationship.
 ///
 /// Set on a subtree root (eg a live page root) so the per-surface input systems
 /// resolve which surface a deep element belongs to by walking up to the nearest
@@ -78,45 +78,45 @@ impl SurfaceQuery<'_, '_> {
 /// an element's surface to an event's window scopes focus and typing per session,
 /// letting many surfaces (one per SSH connection) coexist in one world.
 ///
-/// One page per surface: binding a new page's `RenderSurface` to a host replaces
-/// the previous page's, so the host's [`RenderSurfaceOf`] always names its single
+/// One page per surface: binding a new page's `SurfaceRef` to a host replaces
+/// the previous page's, so the host's [`SurfaceRefs`] always names its single
 /// current page (like [`Portal`](crate::prelude::Portal) but one-to-one).
 ///
 /// `allow_self_referential` so a host that *is* its own surface (eg a directly
 /// spawned charcell chat host that skips the router's page binding) can carry
-/// `RenderSurface(self)`, scoping its whole subtree to itself in one component.
+/// `SurfaceRef(self)`, scoping its whole subtree to itself in one component.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = RenderSurfaceOf, allow_self_referential)]
-pub struct RenderSurface(#[entities] pub Entity);
+#[relationship(relationship_target = SurfaceRefs, allow_self_referential)]
+pub struct SurfaceRef(#[entities] pub Entity);
 
-impl RenderSurface {
+impl SurfaceRef {
 	/// The surface entity this subtree is displayed on.
 	pub fn surface(&self) -> Entity { self.0 }
 
 	/// An [`OnSpawn`] that makes the entity its own surface: it inserts
-	/// `RenderSurface(self)`, so the whole subtree resolves to this entity through
+	/// `SurfaceRef(self)`, so the whole subtree resolves to this entity through
 	/// [`SurfaceQuery`] with no per-widget wiring. For a directly-spawned host that
 	/// skips the router's page binding (eg a charcell chat host).
 	pub fn self_referential() -> OnSpawn {
 		OnSpawn::new(|entity: &mut EntityWorldMut| {
 			let entity_id = entity.id();
-			entity.insert(RenderSurface(entity_id));
+			entity.insert(SurfaceRef(entity_id));
 		})
 	}
 }
 
 /// The page currently bound to this surface, the target half of the
-/// [`RenderSurface`] relationship: one entity, replaced when a new page binds.
+/// [`SurfaceRef`] relationship: one entity, replaced when a new page binds.
 ///
 /// Lets the surface name its current page directly (eg to despawn the outgoing
 /// page when a navigation swaps it), without reading the render slot.
 #[derive(Debug, Clone, Reflect, Component)]
 #[reflect(Component)]
-#[relationship_target(relationship = RenderSurface)]
-pub struct RenderSurfaceOf(Entity);
+#[relationship_target(relationship = SurfaceRef)]
+pub struct SurfaceRefs(Entity);
 
-impl RenderSurfaceOf {
+impl SurfaceRefs {
 	/// The page currently displayed on this surface.
 	pub fn page(&self) -> Entity { self.0 }
 }
@@ -130,7 +130,7 @@ mod test {
 	/// the content has no `ChildOf` link to the page root, so the walk must cross
 	/// the holder. This is the markdown-link regression — a route's content is
 	/// layouted into a `<slot>` by reference, so a link inside it could not reach
-	/// the page root's [`RenderSurface`] and never navigated.
+	/// the page root's [`SurfaceRef`] and never navigated.
 	#[beet_core::test]
 	fn surface_resolves_across_portal() {
 		let mut world = World::new();
@@ -141,7 +141,7 @@ mod test {
 		let content = world.spawn_empty().add_child(link).id();
 		// the page root carries the surface and transcludes the content into a slot
 		// holder by reference (a Portal), exactly as the layout middleware does.
-		world.spawn((RenderSurface(window), children![Portal::new(content)]));
+		world.spawn((SurfaceRef(window), children![Portal::new(content)]));
 
 		world
 			.with_state::<SurfaceQuery, _>(|surfaces| surfaces.surface_of(link))
@@ -163,10 +163,10 @@ mod test {
 		let owner = world.spawn_empty().id();
 		// build a session: a buffer-host surface that is a ChildOf child of the
 		// shared owner, its page transcluded into it by a Portal holder and
-		// carrying `RenderSurface(host)`, exactly as the live page binding wires it.
+		// carrying `SurfaceRef(host)`, exactly as the live page binding wires it.
 		let session = |world: &mut World| -> (Entity, Entity) {
 			let host = world.spawn(ChildOf(owner)).id();
-			let page = world.spawn(RenderSurface(host)).id();
+			let page = world.spawn(SurfaceRef(host)).id();
 			let control = world.spawn(ChildOf(page)).id();
 			world.spawn((ChildOf(host), Portal::new(page)));
 			(host, control)
@@ -182,7 +182,7 @@ mod test {
 		(host_a != host_b).xpect_true();
 	}
 
-	/// A bare element outside any surface (no `RenderSurface` ancestor, no holder)
+	/// A bare element outside any surface (no `SurfaceRef` ancestor, no holder)
 	/// resolves to `None` rather than looping, the fail-closed default.
 	#[beet_core::test]
 	fn no_surface_resolves_none() {

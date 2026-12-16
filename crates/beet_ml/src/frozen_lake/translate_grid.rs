@@ -41,7 +41,7 @@ impl TranslateGrid {
 
 	/// Lands the agent on the next cell and ends the run.
 	fn end(mut entity: EntityWorldMut) -> Result {
-		entity.with_state::<AgentQuery<GridStep>, _>(
+		entity.with_state::<ActionOfQuery<GridStep>, _>(
 			|action, mut agents| -> Result {
 				let (mut transform, mut grid_pos, dir, grid_to_world) =
 					agents.get_mut(action)?;
@@ -100,7 +100,7 @@ type GridStep = (
 pub(crate) fn translate_grid(
 	query: Populated<(Entity, &TranslateGrid), With<Running>>,
 	clocks: ClockQuery,
-	mut agents: AgentQuery<GridStep>,
+	mut agents: ActionOfQuery<GridStep>,
 ) -> Result {
 	for (action, translate) in query.iter() {
 		let t = (clocks.since_started(action)?.as_secs_f32()

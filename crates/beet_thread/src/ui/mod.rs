@@ -22,8 +22,8 @@ mod input;
 #[cfg(test)]
 pub(crate) mod test_ext;
 pub use input::*;
-mod of_thread;
-pub use of_thread::*;
+mod thread_ref;
+pub use thread_ref::*;
 mod thread_view;
 pub use thread_view::*;
 mod voice_controls;
@@ -49,8 +49,8 @@ impl Plugin for ThreadUiPlugin {
 			.register_type::<CreatePostForm>()
 			.register_type::<VoiceControls>()
 			// the thread<->UI relationship binding views/forms to their thread
-			.register_type::<OfThread>()
-			.register_type::<ThreadItems>()
+			.register_type::<ThreadRef>()
+			.register_type::<ThreadRefs>()
 			// the composer posts on submit and stops on Escape, which reads
 			// the keyboard
 			.install_types::<bevy::input::InputPlugin>()

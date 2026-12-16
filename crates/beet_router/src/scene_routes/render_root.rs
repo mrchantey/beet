@@ -13,7 +13,7 @@
 //! included, the first rung that matches being the root a target renders:
 //!
 //! 1. the first `<main>` element in breadth-first order;
-//! 2. the entity a [`LayoutContent`] names, the route content a layout
+//! 2. the entity a [`ContentRef`] names, the route content a layout
 //!    transcludes;
 //! 3. the first `<body>` element in breadth-first order;
 //! 4. the whole tree.
@@ -97,7 +97,7 @@ impl RenderParams {
 pub struct RenderRootQuery<'w, 's> {
 	elements: Query<'w, 's, &'static Element>,
 	tree: RenderTreeQuery<'w, 's>,
-	layout_contents: Query<'w, 's, &'static LayoutContent>,
+	content_refs: Query<'w, 's, &'static ContentRef>,
 }
 
 impl RenderRootQuery<'_, '_> {
@@ -109,7 +109,7 @@ impl RenderRootQuery<'_, '_> {
 		root: Option<RenderRoot>,
 	) -> Entity {
 		let main = || self.first_element(rendered, "main");
-		let content = || self.layout_content(rendered);
+		let content = || self.content_ref(rendered);
 		let body = || self.first_element(rendered, "body");
 		match root {
 			None => None,
@@ -121,12 +121,9 @@ impl RenderRootQuery<'_, '_> {
 
 	/// The route content the layout at `rendered` transcludes. Every layout in
 	/// a chain links the page itself rather than the layout it wraps (see
-	/// [`LayoutContent`]), so one hop reaches it.
-	fn layout_content(&self, rendered: Entity) -> Option<Entity> {
-		self.layout_contents
-			.get(rendered)
-			.ok()
-			.map(LayoutContent::get)
+	/// [`ContentRef`]), so one hop reaches it.
+	fn content_ref(&self, rendered: Entity) -> Option<Entity> {
+		self.content_refs.get(rendered).ok().map(ContentRef::get)
 	}
 
 	/// The first `<{tag}>` element under `start` in breadth-first order,
@@ -223,14 +220,12 @@ mod test {
 			.spawn((Element::new("article"), children![Value::from("body")]))
 			.id();
 		let layout = world
-			.spawn((
-				LayoutContent::new(content),
-				Element::new("html"),
-				children![(Element::new("body"), children![(
+			.spawn((ContentRef::new(content), Element::new("html"), children![
+				(Element::new("body"), children![(
 					Element::new("main"),
 					children![Portal::new(content)]
-				)])],
-			))
+				)])
+			]))
 			.id();
 		let resolve = |world: &mut World, root| {
 			world.with_state::<RenderRootQuery, _>(|query| {

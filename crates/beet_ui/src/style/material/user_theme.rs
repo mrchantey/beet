@@ -18,7 +18,7 @@ use core::any::TypeId;
 /// session reads above what the package shows, its account's home record
 /// then the session's own, laid in that order by whoever reads them.
 ///
-/// On the surface, the entity a page's [`RenderSurface`] names. What it lays
+/// On the surface, the entity a page's [`SurfaceRef`] names. What it lays
 /// is the surface's alone: the scopes stay shared, and each surface's
 /// pages wear its own colors, through the [`UserDefaults`] derived from
 /// it beside them, which the cascade reads before each scope's own `:root`
@@ -246,7 +246,7 @@ impl UserTonesQuery<'_, '_> {
 			ticks.is_some_and(|ticks| ticks.is_changed(last_run, this_run))
 		};
 		let (page, surface) = world
-			.with_state::<(RenderTreeQuery, Query<&RenderSurface>), _>(
+			.with_state::<(RenderTreeQuery, Query<&SurfaceRef>), _>(
 				|(tree, surfaces)| {
 					tree.iter_ancestors_inclusive(entity).find_map(|ancestor| {
 						surfaces
@@ -258,7 +258,7 @@ impl UserTonesQuery<'_, '_> {
 			)
 			.unzip();
 		page.is_some_and(|page| {
-			changed(world.entity(page).get_change_ticks::<RenderSurface>())
+			changed(world.entity(page).get_change_ticks::<SurfaceRef>())
 		}) || surface.is_some_and(|surface| {
 			world.get_entity(surface).is_ok_and(|surface| {
 				changed(surface.get_change_ticks::<UserScopes>())
@@ -457,10 +457,10 @@ mod test {
 	}
 
 	/// A page on a surface, its root naming the surface, and a paragraph
-	/// in it, anchored at `scope`.
+	/// in it, a scope of `scope`.
 	fn page_on(world: &mut World, surface: Entity, scope: Entity) -> Entity {
 		world
-			.spawn((RenderSurface(surface), ScopeAnchor(scope), children![
+			.spawn((SurfaceRef(surface), ScopeOf(scope), children![
 				rsx! { <p>"hi"</p> }
 			]))
 			.id()

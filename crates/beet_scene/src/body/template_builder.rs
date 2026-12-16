@@ -340,7 +340,7 @@ impl<'w> TemplateBuilder<'w> {
 				continue;
 			};
 			// never extract a `RelationshipTarget` collection (eg `Children`,
-			// `PortalOf`): it mirrors its `Relationship` source and is
+			// `PortalRefs`): it mirrors its `Relationship` source and is
 			// rebuilt by the relationship hook on the build path. Serializing
 			// it would double-apply the relation (the direct write plus the
 			// hook), corrupting order and producing duplicate entries.

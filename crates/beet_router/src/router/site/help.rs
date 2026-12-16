@@ -556,7 +556,7 @@ fn params_table(params: Vec<RouteParam>) -> impl Bundle {
 /// identically.
 ///
 /// Built through `spawn_template` so the widget's slots and lifecycle resolve,
-/// then marked a self-referential [`PageRoot`] so [`LivePage::respond`] walks
+/// then marked a [`PageRoot`] so [`LivePage::respond`] walks
 /// it (wrapping it in any ancestor layout) and despawns it after rendering.
 async fn spawn_route_list(
 	caller: &AsyncEntity,
@@ -610,9 +610,9 @@ async fn spawn_not_found(
 		.await
 }
 
-/// Spawn `body` inside a themed [`PageClasses`] root marked a self-referential
-/// [`PageRoot`], the shared tail of the two views above, anchored at the
-/// router `anchor` answers for so it wears that router's theme.
+/// Spawn `body` inside a themed [`PageClasses`] root marked a [`PageRoot`],
+/// the shared tail of the two views above, a scope of the router `anchor`
+/// answers for so it wears that router's theme.
 fn spawn_page(
 	world: &mut World,
 	anchor: Entity,
@@ -625,7 +625,7 @@ fn spawn_page(
 			AncestorQuery::world_get::<Theme>(world, anchor),
 		)?,
 		OnSpawn::insert_option(PageClasses::user_scheme(parts)),
-		ScopeAnchor(anchor),
+		ScopeOf(anchor),
 	);
 	let mut entity = world.spawn_template(rsx! { <div {page}>{body}</div> })?;
 	let id = entity.id();

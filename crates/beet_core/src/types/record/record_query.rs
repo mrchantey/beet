@@ -10,33 +10,52 @@ use bevy::reflect::Typed;
 #[derive(SystemParam)]
 pub struct RecordResolver<'w, 's> {
 	traverse: ElementTraverseQuery<'w, 's>,
+	/// the walk a record is inherited along, through any [`ScopeOf`], and
+	/// the [`RecordRef`] ending it
+	record_refs: AncestorQuery<'w, 's, &'static RecordRef>,
 	/// whether each record is an [`ImpliedRecord`]
 	records: Query<'w, 's, Has<ImpliedRecord>, With<Record>>,
 	props: Query<'w, 's, (), With<Props>>,
-	record_refs: Query<'w, 's, &'static RecordRef>,
 	homes: Query<'w, 's, &'static InlineHome>,
 }
 
 impl RecordResolver<'_, '_> {
+	/// `entity` then each entity a record is inherited from, nearest first:
+	/// [`AncestorQuery`]'s walk, the global entity never appended.
+	pub fn ancestors_inclusive(
+		&self,
+		entity: Entity,
+	) -> impl '_ + Iterator<Item = Entity> {
+		self.record_refs.ancestors_inclusive(entity)
+	}
+
+	/// The record `entity`'s [`RecordRef`] binds, if it holds one.
+	pub fn record_ref(&self, entity: Entity) -> Option<Entity> {
+		self.record_refs
+			.query()
+			.get(entity)
+			.ok()
+			.map(RecordRef::record)
+	}
+
 	/// Resolve a [`RecordPath`] to the actual entity that owns the record.
 	pub fn entity(&self, subject: Entity, path: &RecordPath) -> Entity {
 		match path {
 			RecordPath::Root => self.traverse.root(subject),
-			// nearest ancestor record, an instance's props being no record and
-			// another document's implied one not ours. A `RecordRef` ends the
-			// walk at the record it targets, and wins over a `Record` on the
-			// same entity: the redirect is deliberate, the storage incidental.
+			// nearest ancestor record along the inherited walk, an instance's
+			// props being no record and another document's implied one not
+			// ours. A `RecordRef` ends the walk at the record it targets, and
+			// wins over a `Record` on the same entity: the redirect is
+			// deliberate, the storage incidental.
 			RecordPath::Ancestor => {
 				let home = self
-					.traverse
 					.ancestors_inclusive(subject)
 					.find_map(|entity| self.homes.get(entity).ok())
 					.map(|home| home.0);
-				self.traverse
-					.ancestors_inclusive(subject)
-					.find_map(|entity| match self.record_refs.get(entity) {
-						Ok(record_ref) => Some(record_ref.record()),
-						Err(_) => self
+				self.ancestors_inclusive(subject)
+					.find_map(|entity| match self.record_ref(entity) {
+						Some(record) => Some(record),
+						None => self
 							.records
 							.get(entity)
 							.is_ok_and(|implied| {
@@ -95,7 +114,7 @@ pub struct RecordQuery<'w, 's> {
 	/// Entities a [`RecordRef`] declared to *be* a record, so a write to one
 	/// that answered none fails naming the relation instead of creating a
 	/// stray record there.
-	declared: Query<'w, 's, (), With<RecordConsumers>>,
+	declared: Query<'w, 's, (), With<RecordRefs>>,
 	/// Shared upward resolver for the [`FieldScope`] prefix, so reads and
 	/// writes scope through the same walk.
 	scopes: FieldScopeQuery<'w, 's>,
@@ -489,7 +508,7 @@ mod test {
 	/// rendered) takes it with it rather than failing the queue.
 	#[crate::test]
 	fn a_released_entity_takes_its_new_record() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let entity = world.spawn_empty().id();
 		world
 			.run_system_cached_with(
@@ -512,7 +531,7 @@ mod test {
 
 	#[crate::test]
 	fn record_query_get_and_get_mut() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let entity =
 			world.spawn(Record::inline(value!({ "value": 42i64 }))).id();
 
@@ -562,7 +581,7 @@ mod test {
 
 	#[crate::test]
 	fn record_query_with_field() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let entity =
 			world.spawn(Record::inline(value!({ "count": 5i64 }))).id();
 
@@ -598,7 +617,7 @@ mod test {
 
 	#[crate::test]
 	fn record_query_with_field_initializes() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let entity = world.spawn_empty().id();
 
 		let field = FieldRef::new("new_field");
@@ -632,7 +651,7 @@ mod test {
 
 	#[crate::test]
 	fn record_query_resolve_card() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let card = world
 			.spawn(Record::inline(value!({ "card_data": "test" })))
 			.id();
@@ -653,7 +672,7 @@ mod test {
 
 	#[crate::test]
 	fn record_query_resolve_root() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let root = world
 			.spawn(Record::inline(value!({ "root_data": "root_test" })))
 			.id();

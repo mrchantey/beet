@@ -27,7 +27,7 @@ pub enum RowFormat {
 /// The store is named by relation rather than by a path field, so the one
 /// declaration answers every question asked of it:
 /// `<SqliteStore bx:ref="index" path="data.db"/>` above, `StoreRef($entity:index)`
-/// on each route below.
+/// on each route below or once on their parent, an inherited relation.
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -47,13 +47,15 @@ pub async fn SqlSelect(
 	SqlSelect::guard(&sql)?;
 	let caller = cx.caller.clone();
 	let target = caller
-		.get::<StoreRef, _>(|store_ref| store_ref.store())
-		.await
-		.map_err(|_| {
+		.with_state::<AncestorQuery<&StoreRef>, _>(|entity, query| {
+			query.related(entity)
+		})
+		.await?
+		.ok_or_else(|| {
 			bevyhow!(
 				"a sql query names the database it asks: add \
-				 `StoreRef($entity:declaration)` beside it, pointing at the \
-				 `<SqliteStore>` that declares the index"
+				 `StoreRef($entity:declaration)` beside it or above it, \
+				 pointing at the `<SqliteStore>` that declares the index"
 			)
 		})?;
 	let store =

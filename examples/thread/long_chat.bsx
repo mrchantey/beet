@@ -20,8 +20,8 @@ opens back through the newest summary rather than reading every post.
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
 		<Route path="/" {FixedPage}>
-			<ThreadView {OfThread($entity:thread)}/>
-			<CreatePostForm {OfThread($entity:thread)}/>
+			<ThreadView {ThreadRef($entity:thread)}/>
+			<CreatePostForm {ThreadRef($entity:thread)}/>
 		</Route>
 		<FsStore path="target/long_chat" {JsonTableStore}>
 			<Repeat {RunThread}>

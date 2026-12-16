@@ -23,7 +23,7 @@ use beet_core::prelude::*;
 /// Marker for the focused entity that receives keyboard input on a surface.
 ///
 /// At most one entity carries `Focus` *per surface* (per
-/// [`RenderSurface`](crate::prelude::RenderSurface)): the
+/// [`SurfaceRef`](crate::prelude::SurfaceRef)): the
 /// `on_add` hook clears `Focus` from every other entity on the same surface, so
 /// each session (one per SSH connection) keeps its own focused element. Having no
 /// focused entity is a valid steady state.
@@ -254,7 +254,7 @@ fn sync_focus_state(
 #[cfg(test)]
 mod test {
 	use super::*;
-	use crate::prelude::RenderSurface;
+	use crate::prelude::SurfaceRef;
 
 	/// Builds an [`App`] with the focus model wired up.
 	fn app() -> App {
@@ -293,10 +293,10 @@ mod test {
 		let field_a = app.world_mut().spawn((Focusable, Value::str(""))).id();
 		let field_b = app.world_mut().spawn((Focusable, Value::str(""))).id();
 		app.world_mut()
-			.spawn(RenderSurface(window_a))
+			.spawn(SurfaceRef(window_a))
 			.add_child(field_a);
 		app.world_mut()
-			.spawn(RenderSurface(window_b))
+			.spawn(SurfaceRef(window_b))
 			.add_child(field_b);
 		app.world_mut().entity_mut(field_a).insert(Focus);
 		app.world_mut().entity_mut(field_b).insert(Focus);
@@ -426,13 +426,13 @@ mod test {
 	}
 
 	/// [`SurfaceQuery`] resolves an element to its surface through an extra
-	/// wrapper element between it and the [`RenderSurface`] host: the walk follows
+	/// wrapper element between it and the [`SurfaceRef`] host: the walk follows
 	/// `ChildOf` to the host regardless of depth.
 	#[beet_core::test]
 	fn surface_resolves_through_wrapper() {
 		let mut app = app();
 		let window = app.world_mut().spawn_empty().id();
-		// host(RenderSurface) > div wrapper > element, so the element is two hops
+		// host(SurfaceRef) > div wrapper > element, so the element is two hops
 		// below the surface, not directly on it.
 		let element = app.world_mut().spawn(Element::new("input")).id();
 		let wrapper = app
@@ -440,9 +440,7 @@ mod test {
 			.spawn(Element::new("div"))
 			.add_child(element)
 			.id();
-		app.world_mut()
-			.spawn(RenderSurface(window))
-			.add_child(wrapper);
+		app.world_mut().spawn(SurfaceRef(window)).add_child(wrapper);
 		app.world_mut()
 			.with_state::<SurfaceQuery, _>(|surfaces| {
 				surfaces.surface_of(element)

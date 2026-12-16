@@ -17,8 +17,8 @@ use bevy::ecs::world::DeferredWorld;
 /// <Route path="coach/:claim" {(PrefabPage, MountThreadStore{path:"coach/{claim}"}, HoldThread{source:Document("templates/CoachSitting.bsx")})}>
 ///     <template>
 ///         <Thread bx:ref="sitting" {PageWindow}/>
-///         <ThreadView {OfThread($entity:sitting)}/>
-///         <CreatePostForm {OfThread($entity:sitting)}/>
+///         <ThreadView {ThreadRef($entity:sitting)}/>
+///         <CreatePostForm {ThreadRef($entity:sitting)}/>
 ///     </template>
 /// </Route>
 /// ```
@@ -310,7 +310,7 @@ pub(crate) mod page_test {
 	const WINDOW: &str = r#"
 <Fragment>
 	<Thread bx:ref="window" {PageWindow}><CreateActor name="Ann" kind="User"/></Thread>
-	<ThreadView {OfThread($entity:window)}/>
+	<ThreadView {ThreadRef($entity:window)}/>
 </Fragment>
 "#;
 
@@ -342,16 +342,16 @@ pub(crate) mod page_test {
 			.filter(char::is_ascii_alphanumeric)
 			.collect::<String>();
 		let voice = match voice {
-			true => "<VoiceControls {OfThread($entity:window)}/>",
+			true => "<VoiceControls {ThreadRef($entity:window)}/>",
 			false => "",
 		};
 		format!(
 			r#"<Route path="{path}" {{(PrefabPage{mount}{spread})}}>
 	<template>
 		{window}
-		<ThreadView {{OfThread($entity:window)}}/>
+		<ThreadView {{ThreadRef($entity:window)}}/>
 		{voice}
-		<CreatePostForm {{OfThread($entity:window)}}/>
+		<CreatePostForm {{ThreadRef($entity:window)}}/>
 	</template>
 </Route>"#
 		)
@@ -791,8 +791,8 @@ mod test {
 			r#"<Route path="chat/:topic" {(PrefabPage, MountThreadStore{path:"held_chat/{topic}"}, HoldThread{source:Document("HeldChat.bsx"), until:Unattended("0s")})}>
 				<template>
 					<Thread bx:ref="chat" {PageWindow}/>
-					<ThreadView {OfThread($entity:chat)}/>
-					<CreatePostForm {OfThread($entity:chat)}/>
+					<ThreadView {ThreadRef($entity:chat)}/>
+					<CreatePostForm {ThreadRef($entity:chat)}/>
 				</template>
 			</Route>"#,
 		)

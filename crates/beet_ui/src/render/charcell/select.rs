@@ -670,7 +670,7 @@ mod test {
 		host.app
 			.world_mut()
 			.entity_mut(select)
-			.insert((Focus, RenderSurface(surface)));
+			.insert((Focus, SurfaceRef(surface)));
 		host.step();
 		// Enter activates the focused select, opening the panel
 		host.send_input(b"\r");
@@ -707,7 +707,7 @@ mod test {
 		host.app
 			.world_mut()
 			.entity_mut(select)
-			.insert((Focus, RenderSurface(surface)));
+			.insert((Focus, SurfaceRef(surface)));
 		host.step();
 		host.send_input(b"des");
 		host.step();
@@ -845,7 +845,7 @@ mod test {
 		host.app
 			.world_mut()
 			.entity_mut(select)
-			.insert((Focus, RenderSurface(surface)));
+			.insert((Focus, SurfaceRef(surface)));
 		host.step();
 		host.send_input(b"\r");
 		host.step();

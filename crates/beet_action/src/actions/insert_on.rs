@@ -97,15 +97,15 @@ mod tests {
 	}
 
 	#[beet_core::test]
-	async fn inserts_on_agent() {
+	async fn inserts_on_action_of() {
 		let mut world = AsyncPlugin::world();
-		let agent = world.spawn_empty().id();
+		let target = world.spawn_empty().id();
 		let action = world
 			.spawn((
-				ActionOf(agent),
+				ActionOf(target),
 				InsertOn::new_with_target(
-					Name::new("on-agent"),
-					TargetEntity::Agent,
+					Name::new("on-target"),
+					TargetEntity::ActionOf,
 				),
 			))
 			.id();
@@ -115,10 +115,10 @@ mod tests {
 			.await
 			.unwrap();
 		world
-			.entity(agent)
+			.entity(target)
 			.get::<Name>()
 			.unwrap()
 			.as_str()
-			.xpect_eq("on-agent");
+			.xpect_eq("on-target");
 	}
 }

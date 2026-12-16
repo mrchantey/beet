@@ -18,8 +18,8 @@ use crate::prelude::KeyChord;
 use crate::prelude::Modifiers;
 use crate::prelude::PointerDown;
 use crate::prelude::PointerUp;
-use crate::prelude::RenderSurfaceOf;
 use crate::prelude::SurfaceQuery;
+use crate::prelude::SurfaceRefs;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
@@ -74,7 +74,7 @@ pub(super) fn emit_key_chords(
 	mut keys: MessageReader<KeyboardInput>,
 	mut held: Local<HashMap<Entity, Modifiers>>,
 	focused: Query<Entity, With<Focus>>,
-	pages: Query<&RenderSurfaceOf>,
+	pages: Query<&SurfaceRefs>,
 	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
@@ -106,7 +106,7 @@ pub(super) fn emit_key_chords(
 					.iter()
 					.find(|entity| surfaces.matches(*entity, key.window))
 					.or_else(|| {
-						pages.get(key.window).ok().map(RenderSurfaceOf::page)
+						pages.get(key.window).ok().map(SurfaceRefs::page)
 					});
 				if let Some(target) = target {
 					commands
@@ -355,7 +355,7 @@ enum KeyEdit {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use crate::prelude::RenderSurface;
+	use crate::prelude::SurfaceRef;
 	use bevy::input::InputPlugin;
 
 	/// Builds an [`App`] with the focus and input messaging wired up.
@@ -391,12 +391,11 @@ mod test {
 
 	/// Spawn `bundle` as a focusable scoped to a fresh one-surface window,
 	/// returning `(window, entity)`. The pure-mechanism focus tests have no page
-	/// tree, so they tag the focusable with its own [`RenderSurface`] to receive
+	/// tree, so they tag the focusable with its own [`SurfaceRef`] to receive
 	/// that window's scoped input.
 	fn on_surface(app: &mut App, bundle: impl Bundle) -> (Entity, Entity) {
 		let window = app.world_mut().spawn_empty().id();
-		let entity =
-			app.world_mut().spawn((bundle, RenderSurface(window))).id();
+		let entity = app.world_mut().spawn((bundle, SurfaceRef(window))).id();
 		(window, entity)
 	}
 
@@ -479,16 +478,16 @@ mod test {
 	#[beet_core::test]
 	fn typing_routes_to_its_own_surface() {
 		let mut app = app();
-		// two surfaces (windows), each a RenderSurface page root with a field.
+		// two surfaces (windows), each a SurfaceRef page root with a field.
 		let window_a = app.world_mut().spawn_empty().id();
 		let window_b = app.world_mut().spawn_empty().id();
 		let field_a = app.world_mut().spawn((Focusable, Value::str(""))).id();
 		let field_b = app.world_mut().spawn((Focusable, Value::str(""))).id();
 		app.world_mut()
-			.spawn(RenderSurface(window_a))
+			.spawn(SurfaceRef(window_a))
 			.add_child(field_a);
 		app.world_mut()
-			.spawn(RenderSurface(window_b))
+			.spawn(SurfaceRef(window_b))
 			.add_child(field_b);
 		// focus both: on different surfaces, so both keep Focus.
 		app.world_mut().entity_mut(field_a).insert(Focus);
@@ -599,7 +598,7 @@ mod test {
 		let second = app.world_mut().spawn(Focusable).id();
 		let window = app.world_mut().spawn_empty().id();
 		app.world_mut()
-			.spawn(RenderSurface(window))
+			.spawn(SurfaceRef(window))
 			.add_children(&[first, second]);
 		app.update();
 
@@ -637,7 +636,7 @@ mod test {
 		let last = app.world_mut().spawn(Focusable).id();
 		let window = app.world_mut().spawn_empty().id();
 		app.world_mut()
-			.spawn(RenderSurface(window))
+			.spawn(SurfaceRef(window))
 			.add_children(&[first, removed, last]);
 		app.update();
 

@@ -2,7 +2,7 @@
 use crate::prelude::*;
 
 /// The record every [`FieldRef`] beneath this entity binds into: the source
-/// half of the [`RecordConsumers`] relationship.
+/// half of the [`RecordRefs`] relationship.
 ///
 /// [`RecordPath::Ancestor`], the default, walks up until it finds a record.
 /// A `RecordRef` on that walk ends it, redirecting the whole subtree at the entity
@@ -36,7 +36,7 @@ use crate::prelude::*;
 /// caught by the first write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = RecordConsumers, allow_self_referential)]
+#[relationship(relationship_target = RecordRefs, allow_self_referential)]
 pub struct RecordRef(#[entities] pub Entity);
 
 impl RecordRef {
@@ -54,7 +54,7 @@ impl RecordRef {
 #[derive(Debug, Default, Reflect, Component)]
 #[reflect(Component)]
 #[relationship_target(relationship = RecordRef)]
-pub struct RecordConsumers(Vec<Entity>);
+pub struct RecordRefs(Vec<Entity>);
 
 #[cfg(all(test, feature = "json"))]
 mod test {
@@ -125,6 +125,27 @@ mod test {
 			.value
 			.clone()
 			.xpect_eq(value!({ "name": "host" }));
+	}
+
+	/// A tree built apart, a scope of a place under a `RecordRef`, binds the
+	/// record that relation names, as anything resolved by ancestry is.
+	#[crate::test]
+	fn binds_through_a_scope() {
+		let (mut world, host, foreign) = worlds();
+		let place = world.spawn((ChildOf(host), RecordRef(foreign))).id();
+		let page = world.spawn(ScopeOf(place)).id();
+		let field = world
+			.spawn((ChildOf(page), Value::default(), FieldRef::new("name")))
+			.id();
+		world.update_local();
+
+		world
+			.entity(field)
+			.get::<FieldOf>()
+			.unwrap()
+			.record
+			.xpect_eq(foreign);
+		read_value(&mut world, field).xpect_eq(Value::Str("foreign".into()));
 	}
 
 	/// The nearest declaration wins, so a `RecordRef` inside a `RecordRef` subtree

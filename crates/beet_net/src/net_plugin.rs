@@ -27,7 +27,7 @@ impl Plugin for NetPlugin {
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.register_type::<RuntimeKey>()
 			.register_type::<RuntimeKeyRef>()
-			.register_type::<RuntimeKeyConsumers>();
+			.register_type::<RuntimeKeyRefs>();
 		// the read a route asks of a declared index, ie
 		// `<Route path="query/senders" {(SqlSelect{sql:".."}, StoreRef($entity:index))}/>`
 		#[cfg(feature = "sqlite")]

@@ -44,7 +44,7 @@ Every event is a row of the `org.beet.net.analyticsEvent` table in the package's
 
 The job is the `analytics/rollup` route, an action run inside the package's tables: called from anywhere, it runs where their partition is hosted, inside the object in the Worker, holding it from its first read to its last write, so two runs never interleave. Its archive is the bucket by `bx:ref`, which the object reaches through the Worker's binding (`{R2Binding("ARCHIVE")}`) and a local launch through its stand-in.
 
-`analytics rollup` is that route, its params (`--full`, `--keep-days`) the job's own, and the Worker's cron trigger runs the same command at 03:00 UTC (`<ScheduledJobBlock {InvokeTarget($entity:site_worker)}/>`), dispatched into this entry's commands, a url space no fetch reaches, as a function runs the command it launches on. So a sweep that rolls up and archives the analytics is reachable by nothing but its timer and the package's own operators.
+`analytics rollup` is that route, its params (`--full`, `--keep-days`) the job's own, and the Worker's cron trigger runs the same command at 03:00 UTC (`<ScheduledJobBlock {ComputeRef($entity:site_worker)}/>`), dispatched into this entry's commands, a url space no fetch reaches, as a function runs the command it launches on. So a sweep that rolls up and archives the analytics is reachable by nothing but its timer and the package's own operators.
 
     beet --entry=site analytics summary           # the aggregates + the raws after them, from the store the site writes to
     beet --entry=site --stage=prod --service-access=remote analytics summary   # the same config, deployed, through the Worker's mount
@@ -688,7 +688,7 @@ binary serves the records and the comments (`atproto`).
 			</CloudflareWorkerBlock>
 			<!-- the nightly rollup, a cron trigger on the Worker at 03:00 UTC
 			     dispatching `analytics/rollup` into this entry's commands -->
-			<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:site_worker)} schedule="0 3 * * *" path="analytics/rollup"/>
+			<ScheduledJobBlock label="rollup-daily" {ComputeRef($entity:site_worker)} schedule="0 3 * * *" path="analytics/rollup"/>
 			<!-- 💡 what a deploy DOES, as an ordered group rather than a route: the
 			     `deploy` verb `<DeployRoutes/>` spawns runs this list forward. -->
 			<Group bx:ref="site_up">

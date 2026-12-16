@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// <Route path="coach/:claim" {(PrefabPage, MountThreadStore{path:"coach/{claim}"}, HoldThread{source:Document("templates/CoachSitting.bsx")})}>
 ///     <template>
 ///         <Thread bx:ref="sitting" {PageWindow}/>
-///         <ThreadView {OfThread($entity:sitting)}/>
-///         <CreatePostForm {OfThread($entity:sitting)}/>
+///         <ThreadView {ThreadRef($entity:sitting)}/>
+///         <CreatePostForm {ThreadRef($entity:sitting)}/>
 ///     </template>
 /// </Route>
 /// <!-- templates/CoachSitting.bsx, its one thread mounting none -->
@@ -33,7 +33,7 @@ use std::sync::Arc;
 /// made for it (the request's path, the params the mount names and the
 /// [`ThreadEntryParams`]), so it keeps none of its first reader's headers,
 /// and runs its behavior. The window then joins the same thread and attends
-/// it ([`Attends`]), until it despawns.
+/// it ([`AttendeeOf`]), until it despawns.
 ///
 /// `until` says who ends the behavior. Under [`HoldUntil::Unattended`] the
 /// holder stops it once the thread has been unattended for the linger: a
@@ -154,12 +154,12 @@ pub struct HeldThread {
 /// [`HoldThread`]: its despawn releases the hold, with no bookkeeping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
 #[relationship(relationship_target = Attendees)]
-pub struct Attends(pub Entity);
+pub struct AttendeeOf(pub Entity);
 
 /// The windows attending a held thread, on its root ([`HeldThread`]): the
 /// thread is attended while it has any.
 #[derive(Debug, Default, Component)]
-#[relationship_target(relationship = Attends)]
+#[relationship_target(relationship = AttendeeOf)]
 pub struct Attendees(Vec<Entity>);
 
 impl HeldThread {

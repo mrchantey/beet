@@ -12,15 +12,15 @@ chosen by utility AI scoring.
         + Waterfoul Dance      random score
         + Scarlet Aeonia       low fixed score (a desperate move)
 
-Malenia is marked `{AgentRoot}`, so `AgentQuery` resolves her as the agent the
-attacks operate on: a loaded document mounts under its entry, whose root would
-otherwise be the agent. The `Elden Lord` player carries `{AttackTarget}` so
-the attacks resolve their target by query. The loop runs until someone falls.
+Malenia is `ActionOf` herself, so the attacks act on her: a loaded document
+mounts under its entry, whose root they would otherwise act on. The
+`Elden Lord` player carries `{AttackTarget}` so the attacks resolve their
+target by query. The loop runs until someone falls.
 
     beet --entry=examples/action/malenia.bsx
 -->
 <RequireCfg cfg="feature:extra"/>
-<Name("Malenia") {(Health(100.0), HealingPotions(2), AgentRoot, Repeat, CallOnReady)}>
+<Name("Malenia") bx:ref="malenia" {(Health(100.0), HealingPotions(2), ActionOf($entity:malenia), Repeat, CallOnReady)}>
 	<Fallback>
 		<TryHealSelf/>
 		<HighestScore>

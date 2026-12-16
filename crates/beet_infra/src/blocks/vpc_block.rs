@@ -486,7 +486,7 @@ impl SubnetTier {
 	}
 }
 
-/// The network a block sits in: the source half of the [`VpcConsumers`]
+/// The network a block sits in: the source half of the [`VpcRefs`]
 /// relationship, on the consumer's entity, targeting a declaration carrying a
 /// [`VpcBlock`]. Authored in markup as `{VpcRef($entity:net)}` beside a
 /// `<VpcBlock bx:ref="net"/>`.
@@ -496,7 +496,7 @@ impl SubnetTier {
 /// composition rather than two that agree until one is renamed.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = VpcConsumers)]
+#[relationship(relationship_target = VpcRefs)]
 pub struct VpcRef(#[entities] pub Entity);
 
 /// Every block sitting in a vpc: the target half of the [`VpcRef`]
@@ -504,7 +504,7 @@ pub struct VpcRef(#[entities] pub Entity);
 #[derive(Debug, Default, Reflect, Component)]
 #[reflect(Component)]
 #[relationship_target(relationship = VpcRef)]
-pub struct VpcConsumers(Vec<Entity>);
+pub struct VpcRefs(Vec<Entity>);
 
 #[cfg(test)]
 mod tests {

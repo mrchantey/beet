@@ -448,7 +448,7 @@ mod test {
 		.unwrap();
 		let surface = world.spawn(UserTheme::new(Value::Map(keys))).id();
 		let page = world
-			.spawn((RenderSurface(surface), children![declaration(
+			.spawn((SurfaceRef(surface), children![declaration(
 				"Swatch.files",
 				fwd_path!("viewed")
 			)]))

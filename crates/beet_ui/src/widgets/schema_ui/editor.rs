@@ -753,7 +753,7 @@ mod test {
 		let window = app.world_mut().spawn_empty().id();
 		app.world_mut()
 			.entity_mut(key)
-			.insert((Focus, RenderSurface(window)));
+			.insert((Focus, SurfaceRef(window)));
 		test_ext::type_text(&mut app, window, "note");
 		app.update_async().await;
 		// held: the column is not there while the key is being typed

@@ -18,7 +18,7 @@ pub fn ReadQPolicy<P>(
 	handle: Handle<P>,
 	cx: In<ActionContext>,
 	assets: Res<Assets<P>>,
-	mut agents: AgentQuery<(&P::State, &mut P::Action)>,
+	mut agents: ActionOfQuery<(&P::State, &mut P::Action)>,
 ) -> Result<Outcome>
 where
 	P: QPolicy + Asset,

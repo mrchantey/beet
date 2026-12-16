@@ -59,14 +59,8 @@ impl StoreAsset {
 		})
 	}
 
-	/// The store `entity` reads from: its [`StoreRef`]'s, else its nearest
-	/// ancestor's.
+	/// The store `entity` reads from, see [`StoreRefQuery`].
 	async fn store(entity: &AsyncEntity) -> Result<BlobStore> {
-		match entity.get(|store_ref: &StoreRef| store_ref.store()).await {
-			Ok(target) => {
-				StoreRef::resolve::<BlobStore>(&entity.world(), target).await
-			}
-			Err(_) => entity.get_in_ancestors_cloned::<BlobStore>().await,
-		}
+		StoreRef::nearest::<BlobStore>(entity).await
 	}
 }

@@ -4,8 +4,8 @@ use beet_action::prelude::*;
 
 /// An action removing its entity, passing first: its caller hears
 /// [`Outcome::PASS`], then the entity goes as the update's commands apply.
-/// Its entity is the one [`ActionOf`] relates it to, else its tree's agent
-/// ([`AgentQuery`]), as a tween's is, and everything removing it takes goes
+/// Its entity is the one it acts on ([`ActionOfQuery`]), as a tween's is,
+/// and everything removing it takes goes
 /// with it: its children, its attributes and every action related to it, this
 /// one too where it is.
 ///
@@ -52,11 +52,12 @@ impl RemoveEntity {
 	/// Records the removal where the player at the clock of `action`
 	/// records, passes, then queues the removal of its entity.
 	fn run(world: &mut World, action: Entity) -> Result {
-		let (entity, clock) = world.with_state::<(AgentQuery, ClockQuery), _>(
-			|(agents, clocks)| -> Result<(Entity, Entity)> {
-				(agents.entity(action), clocks.clock(action)?).xok()
-			},
-		)?;
+		let (entity, clock) = world
+			.with_state::<(ActionOfQuery, ClockQuery), _>(
+				|(targets, clocks)| -> Result<(Entity, Entity)> {
+					(targets.entity(action), clocks.clock(action)?).xok()
+				},
+			)?;
 		if TimelinePlayer::records(world, clock) {
 			let edit = TimelinePlayer::place(world, clock, action, entity).map(
 				|target| TimelineEdit::Patch {

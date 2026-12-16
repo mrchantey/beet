@@ -46,7 +46,7 @@ impl<M> Align<M> {
 
 pub(crate) fn align<M: Component>(
 	boids: Query<(Entity, &Transform, &Velocity), With<M>>,
-	mut agents: AgentQuery<(Entity, &Transform, &mut Impulse)>,
+	mut agents: ActionOfQuery<(Entity, &Transform, &mut Impulse)>,
 	query: Query<(Entity, &Align<M>), With<Running>>,
 ) -> Result {
 	for (action, align) in query.iter() {

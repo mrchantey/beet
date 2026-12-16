@@ -70,7 +70,7 @@ impl Wander {
 
 pub(crate) fn wander(
 	mut rng: ResMut<FastRandom>,
-	mut agents: AgentQuery<(&Transform, &Velocity, &MaxSpeed, &mut Impulse)>,
+	mut agents: ActionOfQuery<(&Transform, &Velocity, &MaxSpeed, &mut Impulse)>,
 	mut query: Query<(Entity, &mut Wander), With<Running>>,
 ) -> Result {
 	for (action, mut wander) in query.iter_mut() {

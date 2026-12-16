@@ -17,8 +17,8 @@ use serde::de::DeserializeOwned;
 /// A table store is declared. No blob store is one, and a consumer finding
 /// none is refused naming what asked and how to declare one
 /// ([`missing`](Self::missing)), never given a fallback: resolve with
-/// [`nearest`](Self::nearest) or, for the target of a [`StoreRef`],
-/// [`declared`](Self::declared).
+/// [`nearest`](Self::nearest), which follows an inherited [`StoreRef`], or
+/// for an entity a field names, [`declared`](Self::declared).
 ///
 /// Typed access goes through [`Self::table`]; the erased methods here take
 /// [`StoredRow`]s. A table named by an NSID is a record table, and every
@@ -58,25 +58,35 @@ impl TableStore {
 		TableStoreProvider::from_uri(uri)?.into_table_store().xok()
 	}
 
-	/// The table store nearest `entity`, its own or an ancestor's, else the
-	/// error naming `asker`, ie `` `<ServeTables/>` ``. A partition action's
-	/// entity ([`PartitionAction`]) is refused, since the store nearest it
-	/// is the one whose host is running it.
+	/// The table store `entity` reads ([`StoreRefQuery`]), its own or an
+	/// ancestor's or the one an inherited [`StoreRef`] names, else the error
+	/// naming `asker`, ie `` `<ServeTables/>` ``. A partition action's entity
+	/// ([`PartitionAction`]) is refused, since the store nearest it is the
+	/// one whose host is running it.
 	pub async fn nearest(
 		entity: &AsyncEntity,
 		asker: impl core::fmt::Display,
 	) -> Result<Self> {
-		let (store, in_action) = entity
+		let (source, in_action) = entity
 			.with_state::<(
-				AncestorQuery<&TableStore>,
+				StoreRefQuery<TableStore>,
 				AncestorQuery<(), With<PartitionAction>>,
 			), _>(|entity, (stores, actions)| {
-				(stores.get(entity).ok().cloned(), actions.contains(entity))
+				(stores.source(entity), actions.contains(entity))
 			})
 			.await?;
-		match (store, in_action) {
+		match (source, in_action) {
 			(_, true) => Err(PartitionAction::refusal(asker)),
-			(Some(store), false) => Ok(store),
+			(Some(StoreSource::Held(holder)), false) => {
+				entity
+					.world()
+					.entity(holder)
+					.get::<TableStore, _>(Clone::clone)
+					.await
+			}
+			(Some(StoreSource::Named(target)), false) => {
+				Self::declared(&entity.world(), target, asker).await
+			}
 			(None, false) => Err(Self::missing(asker)),
 		}
 	}
@@ -84,7 +94,6 @@ impl TableStore {
 	/// The table store `target` itself declares, the one a [`StoreRef`] names,
 	/// waiting for a declaration still landing, else the error naming
 	/// `asker`.
-	#[cfg(feature = "std")]
 	pub async fn declared(
 		world: &AsyncWorld,
 		target: Entity,

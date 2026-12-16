@@ -47,7 +47,7 @@ impl Hover {
 pub(crate) fn hover(
 	actions: Populated<(Entity, &Hover), With<Running>>,
 	clocks: ClockQuery,
-	mut agents: AgentQuery<&mut Transform>,
+	mut agents: ActionOfQuery<&mut Transform>,
 ) -> Result {
 	for (action, hover) in actions.iter() {
 		let elapsed = clocks.since_started(action)?.as_secs_f32();

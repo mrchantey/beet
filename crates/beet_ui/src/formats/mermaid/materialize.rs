@@ -265,7 +265,7 @@ mod test {
 	fn renders_text_in_cells() {
 		let mut world = CharcellPlugin::world();
 		let root = world
-			.spawn((FlexBuffer::new(40), RenderSurface::self_referential()))
+			.spawn((FlexBuffer::new(40), SurfaceRef::self_referential()))
 			.id();
 		parse_md(&mut world, root, FLOWCHART);
 		let out = world

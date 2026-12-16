@@ -94,8 +94,8 @@ where
 ///
 /// Building through the template substrate (rather than a bare
 /// `world.spawn`) runs the slot resolution and lifecycle for content composed
-/// of `#[template]` widgets, onto a root anchored at its route
-/// ([`ScopeAnchor`]), so a widget resolves by ancestry what the route has, as
+/// of `#[template]` widgets, onto a root that is a scope of its route
+/// ([`ScopeOf`]), so a widget resolves by ancestry what the route has, as
 /// a scene page's does.
 fn spawn_render_step<B: 'static + Send + Sync + Bundle>()
 -> Action<B, PageRequest> {
@@ -105,10 +105,10 @@ fn spawn_render_step<B: 'static + Send + Sync + Bundle>()
 		caller
 			.world()
 			.with(move |world: &mut World| -> Result<PageRequest> {
-				// anchored at the route it answers for, so it reads that
+				// a scope of the route it answers for, so it reads that
 				// route's store, package and theme
 				let mut entity = world.spawn_template(Snippet::from_bundle(
-					(ScopeAnchor(route), bundle),
+					(ScopeOf(route), bundle),
 				))?;
 				let id = entity.id();
 				PageRoot::insert(&mut entity, vec![id]);

@@ -27,13 +27,13 @@ pub fn SentenceSteerTarget<F>(
 	sentences: Query<&Sentence>,
 	items: Query<Entity, (With<Sentence>, With<F>)>,
 	mut berts: ResMut<Assets<Bert>>,
-	agent_query: AgentQuery,
+	action_of: ActionOfQuery,
 ) -> Result<Outcome>
 where
 	F: Component,
 {
 	let action = cx.caller.id();
-	let target_entity = target_entity.get(action, &agent_query);
+	let target_entity = target_entity.get(action, &action_of);
 	let target_sentence = sentences.get(target_entity)?;
 	// the model is read from its store asynchronously; if the user triggers
 	// this action before the load finishes, soft-fail so the sequence stops
@@ -42,7 +42,7 @@ where
 		log::warn!("Bert asset not yet loaded, ignoring action call");
 		return Ok(Outcome::FAIL);
 	};
-	let agent = agent_query.entity(action);
+	let agent = action_of.entity(action);
 
 	let chosen = bert.closest_sentence_entity(
 		target_sentence.0.clone(),

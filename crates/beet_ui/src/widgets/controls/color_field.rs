@@ -362,7 +362,7 @@ mod test {
 		let hex = test_ext::elements_in(app.world_mut(), "input")[1];
 		app.world_mut()
 			.entity_mut(hex)
-			.insert((Focus, RenderSurface(window)));
+			.insert((Focus, SurfaceRef(window)));
 		test_ext::press_key(
 			&mut app,
 			window,

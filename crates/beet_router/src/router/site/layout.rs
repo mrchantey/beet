@@ -162,26 +162,23 @@ fn wrap_content(
 	content: Entity,
 	source: LoadedTemplate,
 ) -> Result<Entity> {
-	// the inner render root names the entity to render and its ephemerals
-	let (rendered, content_despawn) = {
+	// the inner render root is the entity to render, beside its ephemerals
+	let rendered = content;
+	let content_despawn = {
 		let entity = world.entity(content);
-		let rendered = entity
-			.get::<PageRoot>()
-			.ok_or_else(|| {
-				bevyhow!("layout inner handler did not yield a render root")
-			})?
-			.rendered();
-		let despawn = entity
+		if !entity.contains::<PageRoot>() {
+			bevybail!("layout inner handler did not yield a render root");
+		}
+		entity
 			.get::<DespawnAfterRender>()
 			.map(|despawn| despawn.0.clone())
-			.unwrap_or_default();
-		(rendered, despawn)
+			.unwrap_or_default()
 	};
 	// what this layout STRUCTURALLY wraps may itself be a layout (a nested
 	// declaration), while every consumer of the link wants the route content at
 	// the end of that chain: the per-route components a layout widget queries
 	// (`DocMeta`) live there, not on an intermediate shell.
-	let page_content = LayoutContent::terminal(world, rendered)?;
+	let page_content = ContentRef::terminal(world, rendered)?;
 
 	// the request-scoped render context, read by the layout's scene systems: the
 	// request parts, the rendered content entity (off which widgets query
@@ -197,12 +194,12 @@ fn wrap_content(
 		build_layout(world, source, route, rendered)
 	})?;
 
-	// link the layout root to the transcluded content, distinct from the
-	// self-referential render root: a layout-head `$entity:PageRoot/` binding
+	// link the layout root to the transcluded content, distinct from its
+	// own render root: a layout-head `$entity:PageRoot/` binding
 	// follows this to read the route's `DocMeta` across the transclusion.
 	world
 		.entity_mut(layout)
-		.insert(LayoutContent::new(page_content));
+		.insert(ContentRef::new(page_content));
 
 	// despawn the layout subtree plus the content's ephemerals after render
 	let mut to_despawn = vec![layout];
@@ -246,7 +243,7 @@ fn build_layout(
 	rendered: Entity,
 ) -> Result<Entity> {
 	let layout = world
-		.spawn((ScopeAnchor(route), children![(
+		.spawn((ScopeOf(route), children![(
 			beet_ui::prelude::Portal::new(rendered),
 			SlotChild::new()
 		)]))
@@ -866,7 +863,7 @@ mod test {
 	/// A store whose `Layout.bsx` binds its `<title>` from the transcluded
 	/// route's `DocMeta` via the reserved `$entity:PageRoot/` place. This is
 	/// the in-markup replacement for the Rust `RouteHead` title lookup: the
-	/// layout builds detached and the binding follows the `LayoutContent` link
+	/// layout builds detached and the binding follows the `ContentRef` link
 	/// (installed by `wrap_content`) across the transclusion boundary.
 	#[cfg(feature = "compile")]
 	async fn meta_layout_store(
@@ -896,7 +893,7 @@ mod test {
 
 	/// A layout-head `$entity:PageRoot/DocMeta.title` binding resolves to the
 	/// transcluded route's meta, and differs per route (the gap this stream
-	/// closes: the layout root's self-referential render root is not the content,
+	/// closes: the layout root's own render root is not the content,
 	/// so the walk must follow the distinct content link).
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
@@ -965,7 +962,7 @@ mod test {
 	}
 
 	/// The sticky-title regression: through the real `wrap_content` pipeline
-	/// (per-request layout + transcluded content + fresh `LayoutContent`), each
+	/// (per-request layout + transcluded content + fresh `ContentRef`), each
 	/// route renders its *own* `<title>` (not the previous request's), the visible
 	/// header stays the site title, and the shared `RuntimeConfig.title` is never
 	/// polluted by a per-route title write-back.
@@ -1088,28 +1085,27 @@ mod test {
 			.xpect_contains("<title>Post</title>");
 	}
 
-	/// The layout link [`LayoutContent`] (and its reverse [`LayoutContentOf`])
+	/// The layout link [`ContentRef`] (and its reverse [`ContentRefs`])
 	/// survives a scene serialization round-trip: a reflect-registered
 	/// relationship whose `#[entities]` source remaps onto the freshly spawned
 	/// content, and whose collection target the relationship hook rebuilds on
 	/// load. This is the link a reloaded layout tree's reserved bindings follow.
 	#[cfg(all(feature = "scene", feature = "json"))]
 	#[beet_core::test]
-	fn layout_content_round_trips_through_scene() {
+	fn content_ref_round_trips_through_scene() {
 		// a tree the saver collects by `Children`: a content sibling and a layout
-		// root linked to it via `LayoutContent`, so the edge and its reverse
+		// root linked to it via `ContentRef`, so the edge and its reverse
 		// collection both serialize and rebuild on load with remapped ids.
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world.spawn_empty().id();
 		let content = world.spawn(ChildOf(root)).id();
-		let layout = world
-			.spawn((ChildOf(root), LayoutContent::new(content)))
-			.id();
+		let layout =
+			world.spawn((ChildOf(root), ContentRef::new(content))).id();
 		world.flush();
 		// the relationship hook mirrors the edge onto the content's reverse side.
 		world
 			.entity(content)
-			.get::<LayoutContentOf>()
+			.get::<ContentRefs>()
 			.unwrap()
 			.holders()
 			.xpect_eq(&[layout]);
@@ -1125,16 +1121,16 @@ mod test {
 		TemplateLoader::new(&mut world).load(&bytes).unwrap();
 		// the reloaded layout link points at the reloaded content, and the content
 		// carries the rebuilt reverse edge back to the layout.
-		let (layout, layout_content) = world
-			.query_once::<(Entity, &LayoutContent)>()
+		let (layout, content_ref) = world
+			.query_once::<(Entity, &ContentRef)>()
 			.into_iter()
 			.next()
 			.unwrap();
-		let content = layout_content.0;
+		let content = content_ref.0;
 		layout.xpect_not_eq(content);
 		world
 			.entity(content)
-			.get::<LayoutContentOf>()
+			.get::<ContentRefs>()
 			.unwrap()
 			.holders()
 			.xpect_eq(&[layout]);

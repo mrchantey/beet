@@ -122,19 +122,17 @@ impl LivePage {
 			.with(
 				move |world_mut: &mut World| -> Result<(Entity, Vec<Entity>, RequestContext)> {
 					let entity = world_mut.entity(wrapped);
-					let rendered = entity
-						.get::<PageRoot>()
-						.ok_or_else(|| {
-							bevyhow!("entity {wrapped} is not a render root")
-						})?
-						.rendered();
+					if !entity.contains::<PageRoot>() {
+						bevybail!("entity {wrapped} is not a render root");
+					}
+					let rendered = wrapped;
 					let to_despawn = entity
 						.get::<DespawnAfterRender>()
 						.map(|despawn| despawn.0.clone())
 						.unwrap_or_default();
 					// the route's metadata lives on its content, the end of any
 					// layout chain, which the resolved root generally is not
-					let content = LayoutContent::terminal(world_mut, rendered)?;
+					let content = ContentRef::terminal(world_mut, rendered)?;
 					// its router is the one a source fetch re-enters
 					let cx =
 						RequestContext::of_route(world_mut, parts, content, route_id)?
@@ -388,7 +386,7 @@ impl LivePage {
 	pub(crate) async fn content(&self) -> Result<Entity> {
 		let page = self.page;
 		self.world
-			.with(move |world: &mut World| LayoutContent::terminal(world, page))
+			.with(move |world: &mut World| ContentRef::terminal(world, page))
 			.await
 	}
 

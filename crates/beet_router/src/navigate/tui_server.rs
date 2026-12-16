@@ -144,7 +144,7 @@ async fn start_tui(
 					StdioTerminal::default(),
 					PageHost::bundle(terminal_ext::size()),
 					SessionTheme::layer(),
-					ScopeAnchor(router),
+					ScopeOf(router),
 					ChildOf(server),
 				))
 				.id();

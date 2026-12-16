@@ -5,18 +5,16 @@ use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
 
 /// Resolves the document a verb names (`--document=<label or path>`) into
-/// a [`SecretsHandle`]: a declared `<Secrets>` by label, with its store
-/// (the `StoreRef` target's, else the nearest ancestor `BlobStore`, else the
-/// package store); or an undeclared file by path or store uri. Omitted, it is
-/// the one declared document, an error naming the labels when several are
-/// declared, or the undeclared `secrets.toml` beside the entry when none
-/// is.
+/// a [`SecretsHandle`]: a declared `<Secrets>` by label, with the store it
+/// reads ([`StoreRefQuery`], else the package store); or an undeclared file
+/// by path or store uri. Omitted, it is the one declared document, an error
+/// naming the labels when several are declared, or the undeclared
+/// `secrets.toml` beside the entry when none is.
 #[derive(SystemParam)]
 pub struct SecretsQuery<'w, 's> {
-	declared:
-		Query<'w, 's, (Entity, &'static Secrets, Option<&'static StoreRef>)>,
+	declared: Query<'w, 's, (Entity, &'static Secrets)>,
 	stores: Query<'w, 's, &'static BlobStore>,
-	ancestor_stores: AncestorQuery<'w, 's, &'static BlobStore>,
+	store_refs: StoreRefQuery<'w, 's, BlobStore>,
 	package_store: Query<'w, 's, &'static BlobStore, With<PackageStore>>,
 }
 
@@ -77,9 +75,7 @@ impl SecretsQuery<'_, '_> {
 		}
 		let mut declared = self.declared.iter();
 		match (declared.next(), declared.next()) {
-			(Some((entity, secrets, store_ref)), None) => {
-				self.handle(entity, secrets, store_ref)
-			}
+			(Some((entity, secrets)), None) => self.handle(entity, secrets),
 			(Some(_), Some(_)) => bevybail!(
 				"several documents are declared ({}) and none is `{}`: name \
 				one with `--document=<label>`",
@@ -87,7 +83,7 @@ impl SecretsQuery<'_, '_> {
 				Secrets::DEFAULT_LABEL
 			),
 			(None, _) => SecretsHandle::new(
-				self.entry_store(caller)?,
+				self.entry_store(caller, None)?,
 				Secrets::DEFAULT_PATH.as_str(),
 			)?
 			.with_label(Secrets::DEFAULT_LABEL)
@@ -100,10 +96,8 @@ impl SecretsQuery<'_, '_> {
 	pub fn resolve_label(&self, label: &str) -> Result<SecretsHandle> {
 		self.declared
 			.iter()
-			.find(|(_, secrets, _)| secrets.label == label)
-			.map(|(entity, secrets, store_ref)| {
-				self.handle(entity, secrets, store_ref)
-			})
+			.find(|(_, secrets)| secrets.label == label)
+			.map(|(entity, secrets)| self.handle(entity, secrets))
 			.unwrap_or_else(|| {
 				bevybail!(
 					"no `<Secrets label=\"{label}\">` is declared{}; a file is \
@@ -121,26 +115,23 @@ impl SecretsQuery<'_, '_> {
 	pub fn declared(&self) -> Vec<(SmolStr, Result<SecretsHandle>)> {
 		self.declared
 			.iter()
-			.map(|(entity, secrets, store_ref)| {
-				(
-					secrets.label.clone(),
-					self.handle(entity, secrets, store_ref),
-				)
+			.map(|(entity, secrets)| {
+				(secrets.label.clone(), self.handle(entity, secrets))
 			})
 			.collect()
 	}
 
 	/// The handle of the declaration on `entity`.
 	pub fn handle_of(&self, entity: Entity) -> Result<SecretsHandle> {
-		let (entity, secrets, store_ref) = self.declared.get(entity)?;
-		self.handle(entity, secrets, store_ref)
+		let (entity, secrets) = self.declared.get(entity)?;
+		self.handle(entity, secrets)
 	}
 
 	/// The declared labels, for a message.
 	fn labels(&self) -> String {
 		self.declared
 			.iter()
-			.map(|(_, secrets, _)| format!("`{}`", secrets.label))
+			.map(|(_, secrets)| format!("`{}`", secrets.label))
 			.collect::<Vec<_>>()
 			.join(", ")
 	}
@@ -150,39 +141,46 @@ impl SecretsQuery<'_, '_> {
 		&self,
 		entity: Entity,
 		secrets: &Secrets,
-		store_ref: Option<&StoreRef>,
 	) -> Result<SecretsHandle> {
-		let store = match store_ref {
-			Some(store_ref) => {
-				self.stores.get(store_ref.store()).cloned().map_err(|_| {
-					bevyhow!(
-						"document `{}` names store entity {} which carries no \
-						`BlobStore`: give the declaration a store provider, ie \
-						`<FsStore/>`",
-						secrets.label,
-						store_ref.store()
-					)
-				})?
-			}
-			None => self.entry_store(entity)?,
-		};
-		SecretsHandle::in_store(store, secrets)
+		SecretsHandle::in_store(
+			self.entry_store(entity, Some(&secrets.label))?,
+			secrets,
+		)
 	}
 
-	/// The store a relative document path resolves in: the nearest ancestor
-	/// `BlobStore` of `entity`, else the package store wherever it sits.
-	pub fn entry_store(&self, entity: Entity) -> Result<BlobStore> {
-		self.ancestor_stores
-			.get(entity)
-			.ok()
-			.or_else(|| self.package_store.single().ok())
-			.cloned()
-			.ok_or_else(|| {
+	/// The store a relative document path resolves in: the one `entity`
+	/// reads ([`StoreRefQuery`]), else the package store wherever it sits.
+	/// `label` names the declaration asking, for the error of a
+	/// [`StoreRef`] whose target holds no store.
+	pub fn entry_store(
+		&self,
+		entity: Entity,
+		label: Option<&str>,
+	) -> Result<BlobStore> {
+		match self.store_refs.source(entity) {
+			Some(StoreSource::Named(target)) => {
+				self.stores.get(target).cloned().map_err(|_| {
+					bevyhow!(
+						"{} names store entity {target} which carries no \
+						`BlobStore`: give the declaration a store provider, ie \
+						`<FsStore/>`",
+						match label {
+							Some(label) => format!("document `{label}`"),
+							None => format!("entity {entity}"),
+						}
+					)
+				})
+			}
+			Some(StoreSource::Held(holder)) => {
+				self.stores.get(holder).cloned()?.xok()
+			}
+			None => self.package_store.single().cloned().map_err(|_| {
 				bevyhow!(
 					"no store to resolve a document path in: entity {entity} \
-					has no ancestor `BlobStore` and the world has no package store"
+					reads no `BlobStore` and the world has no package store"
 				)
-			})
+			}),
+		}
 	}
 }
 
@@ -214,10 +212,11 @@ impl SecretsHandle {
 	/// target's store awaited through the command queue where it lands.
 	pub async fn of_declaration(entity: &AsyncEntity) -> Result<Self> {
 		let target = entity
-			.get::<StoreRef, _>(|store_ref| store_ref.store())
-			.await
-			.ok();
-		let Some(target) = target else {
+			.with_state::<StoreRefQuery<BlobStore>, _>(|entity, query| {
+				query.source(entity)
+			})
+			.await?;
+		let Some(StoreSource::Named(target)) = target else {
 			return entity
 				.with_state::<SecretsQuery, _>(|entity, query| {
 					query.handle_of(entity)

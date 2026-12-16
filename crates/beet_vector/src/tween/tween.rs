@@ -9,8 +9,9 @@ use core::time::Duration;
 /// there to `to`, or by `by`, completing with [`Outcome::PASS`] when its
 /// clock reaches the change's end, so it composes with every other action.
 ///
-/// Its entity is the one [`ActionOf`] relates it, or a group above it, to,
-/// else its tree's agent ([`AgentQuery`]). Its value is `field`, ie
+/// Its entity is the one it acts on ([`ActionOfQuery`]), the nearest
+/// [`ActionOf`]'s target at or above it, else its tree's root. Its value is
+/// `field`, ie
 /// `Transform.scale`, a field view's part, ie `Transform.rotation:z`, or `@fill`,
 /// and `to`, `by` and `from` are read as that value's type through the
 /// spellings every seam takes, so `"#006C4F"` is a color. As it starts it
@@ -210,15 +211,16 @@ impl Tween {
 		EndRun(Outcome::PASS).apply(entity)
 	}
 
-	/// Adds the change of `action`, run on its agent at its clock's time, and
+	/// Adds the change of `action`, run on the entity it acts on at its
+	/// clock's time, and
 	/// says when it ends.
 	fn start(self, world: &mut World, action: Entity) -> Result {
 		let field = self.field.clone();
-		let (agent, clock, now) = world
-			.with_state::<(AgentQuery, ClockQuery), _>(
-				|(agents, clocks)| -> Result<(Entity, Entity, Duration)> {
+		let (target, clock, now) = world
+			.with_state::<(ActionOfQuery, ClockQuery), _>(
+				|(targets, clocks)| -> Result<(Entity, Entity, Duration)> {
 					(
-						agents.entity(action),
+						targets.entity(action),
 						clocks.clock(action)?,
 						clocks.now(action)?,
 					)
@@ -226,14 +228,14 @@ impl Tween {
 				},
 			)?;
 		let named = |err: BevyError| {
-			bevyhow!("the tween at {action} of `{field}` on {agent} {err}")
+			bevyhow!("the tween at {action} of `{field}` on {target} {err}")
 		};
 		let address = LiveAddress {
-			entity: agent,
+			entity: target,
 			field: field.clone(),
 		};
 		// the whole value there, a view part's field included
-		let base = field.target(world, agent).read(world).map_err(named)?;
+		let base = field.target(world, target).read(world).map_err(named)?;
 		let (from, to) =
 			self.ends(world, clock, &address, &base).map_err(named)?;
 		let segment = Segment {

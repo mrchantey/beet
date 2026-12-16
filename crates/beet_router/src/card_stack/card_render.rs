@@ -210,7 +210,7 @@ impl CardDeck {
 	/// The content of `page`, its layouts aside, replaced by `built`'s: its
 	/// children and its metadata, `built` released.
 	fn substitute(world: &mut World, page: Entity, built: Entity) -> Result {
-		let content = LayoutContent::terminal(world, page)?;
+		let content = ContentRef::terminal(world, page)?;
 		let old = world
 			.entity(content)
 			.get::<Children>()
@@ -241,7 +241,7 @@ impl CardDeck {
 		page: Entity,
 		card: usize,
 	) -> Result {
-		let content = LayoutContent::terminal(world, page)?;
+		let content = ContentRef::terminal(world, page)?;
 		let (shown, hide) = world.with_state::<CardQuery, _>(|cards| {
 			let shown = cards.shown(content);
 			let selected = card.min(shown.len().saturating_sub(1));

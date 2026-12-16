@@ -273,13 +273,13 @@ async fn refuses_a_change_of_an_entity_spawned_otherwise() {
 		(Sequence::new(), ActionOf(leaf), children![
 			Action::<(), Outcome>::new_system(
 				|cx: In<ActionContext>,
-				 agents: AgentQuery,
+				 targets: ActionOfQuery,
 				 mut commands: Commands,
 				 aimed: Query<Entity, With<Aimed>>| {
 					let stray = commands
 						.spawn((
 							Element::new("rect"),
-							ChildOf(agents.entity(cx.caller.id())),
+							ChildOf(targets.entity(cx.caller.id())),
 						))
 						.id();
 					for tween in aimed {
@@ -308,9 +308,9 @@ async fn refuses_a_document_entity_removed_otherwise() {
 		(Sequence::new(), children![(
 			Action::<(), Outcome>::new_system(
 				|cx: In<ActionContext>,
-				 agents: AgentQuery,
+				 targets: ActionOfQuery,
 				 mut commands: Commands| {
-					commands.entity(agents.entity(cx.caller.id())).despawn();
+					commands.entity(targets.entity(cx.caller.id())).despawn();
 					Outcome::PASS
 				}
 			),

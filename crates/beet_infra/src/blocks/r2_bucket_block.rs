@@ -599,14 +599,14 @@ impl EmitBlock for R2BucketBlock {
 }
 
 /// The R2 bucket a Worker binds: the source half of the
-/// [`R2BucketConsumers`] relationship, on the
+/// [`R2BucketRefs`] relationship, on the
 /// [`CloudflareWorkerBlock`]'s entity, targeting an [`R2BucketBlock`].
 /// Authored as `{R2BucketRef($entity:package)}` beside an `<R2BucketBlock
 /// bx:ref="package"/>`, so the bucket is declared, composed and created once,
 /// by its own block, and the Worker names it rather than a second literal.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = R2BucketConsumers)]
+#[relationship(relationship_target = R2BucketRefs)]
 pub struct R2BucketRef(#[entities] pub Entity);
 
 /// Every Worker binding an R2 bucket: the target half of the [`R2BucketRef`]
@@ -614,7 +614,7 @@ pub struct R2BucketRef(#[entities] pub Entity);
 #[derive(Debug, Default, Reflect, Component)]
 #[reflect(Component)]
 #[relationship_target(relationship = R2BucketRef)]
-pub struct R2BucketConsumers(Vec<Entity>);
+pub struct R2BucketRefs(Vec<Entity>);
 
 #[cfg(test)]
 mod tests {

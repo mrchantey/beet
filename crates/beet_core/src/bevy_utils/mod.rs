@@ -27,6 +27,29 @@
 //! - [`FieldView`], [`ReflectFieldView`] - A field's value seen as named parts
 //! - [`ReflectRelationship`] - A relationship as the type registry sees it, ie whether it is linked by spawn
 //!
+//! # Relations
+//!
+//! A relation is named in one of two forms, by what its source is to its
+//! target:
+//!
+//! | form | source | target | the source is | linked by spawn |
+//! | --- | --- | --- | --- | --- |
+//! | role | `<Role>Of(target)` | `<Role>s` | a part of the target, ie [`ChildOf`], [`AttributeOf`], `ActionOf`, [`MemberOf`], [`FieldOf`], [`ScopeOf`] | exactly when the part has no life apart from its target: a child, an attribute and an action are, a member, a field and a scope are not |
+//! | reference | `<Target>Ref(target)` | `<Target>Refs` | a user of the target as a resource, ie [`RecordRef`], `StoreRef`, `VpcRef` | never: a user outlives what it uses |
+//!
+//! A relation whose component is its entity's defining type keeps the type's
+//! name, its target `<Name>Refs` (`Portal`, `PortalRefs`). Two references to
+//! one kind of target name their roles instead.
+//!
+//! An **inherited relation** is one on the root of a subtree that every
+//! entity beneath inherits, resolved at the nearest holder along
+//! [`AncestorQuery`]'s walk with a fallback of its own where none holds one:
+//! `ActionOf` (the entity actions act on, falling back to the tree's root),
+//! [`RecordRef`] (the record fields bind into, ending the walk loudly),
+//! `StoreRef` (the store a subtree reads, falling back to the global
+//! entity's). Whether a relation is inherited is said in its docs, beside its
+//! fallback, and is independent of its form.
+//!
 //! # Debugging
 //!
 //! - [`BevyhowError`] - Error type for use with Bevy's error handling

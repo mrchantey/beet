@@ -110,7 +110,7 @@ pub fn SeekAgent2d(
 		// the seek runs on a behavior child wired back to this agent via `ActionOf`,
 		// so it resolves its steering components here. A self-contained `Seek` on this
 		// (child-of-scene) entity would instead resolve its agent to the scene root,
-		// which has no steering (see `AgentQuery`); mirrors `FetchFox`'s wiring.
+		// which has no steering (see `ActionOfQuery`); mirrors `FetchFox`'s wiring.
 		OnSpawn::new(|agent| {
 			let agent_id = agent.id();
 			agent.world_scope(|world| {

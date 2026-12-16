@@ -142,7 +142,7 @@ mod test {
 	fn fits_the_laid_out_width() {
 		let mut world = CharcellPlugin::world();
 		let root = world
-			.spawn((FlexBuffer::new(60), RenderSurface::self_referential()))
+			.spawn((FlexBuffer::new(60), SurfaceRef::self_referential()))
 			.id();
 		// 10 cells of padding either side, then the figure's own 2
 		let column = world

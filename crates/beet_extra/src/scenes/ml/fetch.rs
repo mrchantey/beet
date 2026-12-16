@@ -192,7 +192,7 @@ fn spawn_fetch_tree(world: &mut World, fox: Entity, bert: Handle<Bert>) {
 				Name::new("Stop Moving"),
 				InsertOn::new_with_target(
 					Velocity::default(),
-					TargetEntity::Agent,
+					TargetEntity::ActionOf,
 				),
 			),
 			(

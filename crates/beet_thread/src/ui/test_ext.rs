@@ -13,9 +13,9 @@ use beet_ui::prelude::DoubleBuffer;
 use beet_ui::prelude::ElementQuery;
 use beet_ui::prelude::Portal;
 use beet_ui::prelude::RealtimeParsePlugin;
-use beet_ui::prelude::RenderSurface;
 use beet_ui::prelude::Submit;
 use beet_ui::prelude::SurfaceQuery;
+use beet_ui::prelude::SurfaceRef;
 use beet_ui::prelude::TerminalConfig;
 use bevy::math::UVec2;
 
@@ -55,7 +55,7 @@ pub(crate) fn mount_page(
 		.into_iter()
 		.find(|entity| app.world().get::<PageSlot>(*entity).is_some())
 		.unwrap();
-	app.world_mut().entity_mut(page).insert(RenderSurface(host));
+	app.world_mut().entity_mut(page).insert(SurfaceRef(host));
 	app.world_mut().entity_mut(slot).insert(Portal::new(page));
 	(host, page)
 }

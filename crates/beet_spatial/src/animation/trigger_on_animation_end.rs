@@ -67,7 +67,7 @@ pub(crate) fn trigger_on_animation_end<P>(
 	asset_server: When<Res<AssetServer>>,
 	graph_clips: Query<&AnimationGraphClips>,
 	query: Populated<(Entity, &TriggerOnAnimationEnd<P>), With<Running<P>>>,
-	agents: AgentQuery<&AnimationPlayer>,
+	agents: ActionOfQuery<&AnimationPlayer>,
 ) -> Result
 where
 	P: 'static

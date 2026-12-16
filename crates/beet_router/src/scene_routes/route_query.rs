@@ -5,18 +5,14 @@
 //! rendering, must only operate on entities belonging to a specific render
 //! root.
 //!
-//! The boundary is the *rendered content* entity — the one tagged
-//! [`PageRootOf`] and walked by the `DocRenderer` — not the [`PageRoot`]
-//! handle that names it. The two coincide for self-referential roots, but an
-//! ephemeral coordinator route points its handle at separate content, and only
-//! the content lives in the traversed tree.
+//! The boundary is the [`PageRoot`], the entity the `DocRenderer` walks.
 //!
 //! # Traversal Rules
 //!
 //! Given an entity, RouteQuery:
-//! 1. Traverses up to find the containing [`PageRootOf`], or root if none exists
+//! 1. Traverses up to find the containing [`PageRoot`], or root if none exists
 //! 2. Iterates descendants within that render root, stopping at and excluding
-//!    nested [`PageRootOf`] boundaries (unless it's the render root itself)
+//!    nested [`PageRoot`] boundaries (unless it's the render root itself)
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -33,7 +29,7 @@ pub struct RouteQuery<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
 	paths: Query<'w, 's, &'static PathPartial>,
 	route_trees: Query<'w, 's, &'static RouteTree>,
-	page_roots: Query<'w, 's, (), With<PageRootOf>>,
+	page_roots: Query<'w, 's, (), With<PageRoot>>,
 }
 
 impl<'w, 's> RouteQuery<'w, 's> {
@@ -72,10 +68,8 @@ impl<'w, 's> RouteQuery<'w, 's> {
 
 	/// Finds the render root for the given entity.
 	///
-	/// Traverses [`ChildOf`] ancestors to find the nearest rendered-content root
-	/// ([`PageRootOf`]), or returns the root ancestor if none is found. The
-	/// `ChildOf` walk is acyclic — descendants are not tagged with `PageRootOf`
-	/// — so this is loop-safe.
+	/// Traverses [`ChildOf`] ancestors to find the nearest [`PageRoot`], or
+	/// returns the root ancestor if none is found.
 	pub fn page_root(&self, entity: Entity) -> Entity {
 		self.ancestors
 			.iter_ancestors_inclusive(entity)
@@ -83,8 +77,8 @@ impl<'w, 's> RouteQuery<'w, 's> {
 			.unwrap_or_else(|| self.ancestors.root_ancestor(entity))
 	}
 
-	/// Returns true if the entity is a rendered-content root ([`PageRootOf`]),
-	/// ie a boundary the traversal stops at.
+	/// Returns true if the entity is a [`PageRoot`], ie a boundary the
+	/// traversal stops at.
 	pub fn is_page_root(&self, entity: Entity) -> bool {
 		self.page_roots.contains(entity)
 	}
@@ -215,18 +209,12 @@ impl Iterator for RenderBfsIter<'_, '_, '_> {
 mod test {
 	use super::*;
 
-	/// Spawns a self-referential [`PageRoot`] boundary entity.
-	fn page_root(world: &mut World) -> Entity {
-		let entity = world.spawn_empty().id();
-		world.entity_mut(entity).insert(PageRootOf(entity));
-		entity
-	}
+	/// Spawns a [`PageRoot`] boundary entity.
+	fn page_root(world: &mut World) -> Entity { world.spawn(PageRoot).id() }
 
-	/// Spawns a self-referential [`PageRoot`] boundary entity as a child.
+	/// Spawns a [`PageRoot`] boundary entity as a child.
 	fn page_root_child(world: &mut World, parent: Entity) -> Entity {
-		let entity = world.spawn(ChildOf(parent)).id();
-		world.entity_mut(entity).insert(PageRootOf(entity));
-		entity
+		world.spawn((ChildOf(parent), PageRoot)).id()
 	}
 
 	#[beet_core::test]

@@ -1600,7 +1600,7 @@ mod test {
 		// the host is its own surface, so the img resolves its graphics support.
 		host.app.world_mut().entity_mut(host.host).insert((
 			KittyGraphicsSupport { enabled: true },
-			RenderSurface(host.host),
+			SurfaceRef(host.host),
 		));
 		host.spawn_content(rsx! {
 			<div><img src=SHANTY_SRC alt="shanty"/></div>
@@ -1646,7 +1646,7 @@ mod test {
 		host.app.install_types::<AsyncPlugin>();
 		host.app.world_mut().entity_mut(host.host).insert((
 			KittyGraphicsSupport { enabled: true },
-			RenderSurface(host.host),
+			SurfaceRef(host.host),
 		));
 		host.spawn_content(rsx! { <div><img src=src alt="dot"/></div> });
 		app_ext::update_until(&mut host.app, |world| {

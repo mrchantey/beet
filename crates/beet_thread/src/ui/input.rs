@@ -34,17 +34,17 @@ use bevy::input::keyboard::KeyboardInput;
 /// `delete` deletes it ([`DeletePost`]). A refused or conflicting change
 /// raises through the error handler.
 ///
-/// Host-agnostic content bound to a window with an [`OfThread`] relationship.
+/// Host-agnostic content bound to a window with an [`ThreadRef`] relationship.
 /// From markup the two spread together onto one entity:
-/// `<CreatePostForm {OfThread($entity:thread)}/>`, or
-/// `<CreatePostForm actor="ann" {OfThread($entity:thread)}/>` to post as `ann`.
+/// `<CreatePostForm {ThreadRef($entity:thread)}/>`, or
+/// `<CreatePostForm actor="ann" {ThreadRef($entity:thread)}/>` to post as `ann`.
 ///
 /// A page each surface has its own of, and so its own composer, is a
 /// [`PrefabPage`]; a page rendered once,
 /// ie an http `GET`, draws no composer and no row's controls.
 ///
 /// Surface scoping is the host's job: the charcell host carries
-/// `RenderSurface(self)`, so this widget's whole subtree (its `<input>`, included)
+/// `SurfaceRef(self)`, so this widget's whole subtree (its `<input>`, included)
 /// resolves to it through [`SurfaceQuery`] with no per-widget wiring.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -59,7 +59,7 @@ impl CreatePostForm {
 	/// content is attached in `on_add`, so the bundle works both as a direct
 	/// spawn and as a markup spread.
 	pub fn new(thread: Entity) -> impl Bundle {
-		(Self::default(), OfThread(thread))
+		(Self::default(), ThreadRef(thread))
 	}
 }
 
@@ -70,7 +70,7 @@ impl CreatePostForm {
 ///
 /// `{FocusOnAdd}` gives the input initial focus and `{ClearOnSubmit}` empties
 /// it each post. The input surface is resolved from the host (which carries
-/// `RenderSurface(self)`), so this hook inserts no surface of its own.
+/// `SurfaceRef(self)`), so this hook inserts no surface of its own.
 ///
 /// One built for a request no surface holds is a page rendered once, which
 /// nobody types into, so it draws nothing and is no composer. One in the
@@ -88,7 +88,7 @@ fn create_post_form_on_add(mut world: DeferredWorld, cx: HookContext) {
 		}
 		let mut entity = world.entity_mut(form);
 		if one_shot {
-			entity.remove::<(CreatePostForm, OfThread)>();
+			entity.remove::<(CreatePostForm, ThreadRef)>();
 			return;
 		}
 		entity.insert(rsx! {
@@ -113,8 +113,8 @@ pub struct EditingPost(pub PostId);
 pub struct ViewComposer<'w, 's> {
 	parents: Query<'w, 's, &'static ChildOf>,
 	children: Query<'w, 's, &'static Children>,
-	forms: Query<'w, 's, (&'static CreatePostForm, &'static OfThread)>,
-	views: Query<'w, 's, &'static OfThread, With<ThreadView>>,
+	forms: Query<'w, 's, (&'static CreatePostForm, &'static ThreadRef)>,
+	views: Query<'w, 's, &'static ThreadRef, With<ThreadView>>,
 	rows: Query<'w, 's, &'static ThreadRow>,
 	elements: Query<'w, 's, &'static Element>,
 }
@@ -134,7 +134,7 @@ impl ViewComposer<'_, '_> {
 		self.children.get(parent).ok()?.iter().find(|sibling| {
 			self.forms
 				.get(*sibling)
-				.is_ok_and(|(_, of_thread)| of_thread.thread() == window)
+				.is_ok_and(|(_, thread_ref)| thread_ref.thread() == window)
 		})
 	}
 
@@ -153,7 +153,7 @@ impl ViewComposer<'_, '_> {
 				self.views
 					.get(entity)
 					.ok()
-					.map(|of_thread| (entity, of_thread.thread()))
+					.map(|thread_ref| (entity, thread_ref.thread()))
 			})?;
 		(post, window, self.form_of(view, window)?).xsome()
 	}
@@ -220,11 +220,11 @@ pub(crate) fn delete_on_click(
 pub(super) fn post_on_submit(
 	ev: On<Submit>,
 	parents: Query<&ChildOf>,
-	forms: Query<(Entity, &CreatePostForm, &OfThread, Option<&EditingPost>)>,
+	forms: Query<(Entity, &CreatePostForm, &ThreadRef, Option<&EditingPost>)>,
 	mut threads: Query<(&Thread, &mut ThreadRecords)>,
 	mut commands: AsyncCommands,
 ) -> Result {
-	let Some((entity, form, of_thread, editing)) = parents
+	let Some((entity, form, thread_ref, editing)) = parents
 		.iter_ancestors_inclusive(ev.form)
 		.find_map(|entity| forms.get(entity).ok())
 	else {
@@ -239,15 +239,15 @@ pub(super) fn post_on_submit(
 		return Ok(());
 	}
 	let (thread, mut records) =
-		threads.get_mut(of_thread.thread()).map_err(|_| {
+		threads.get_mut(thread_ref.thread()).map_err(|_| {
 			bevyhow!(
 				"the composer's thread {} has no records to post to, has it been entered?",
-				of_thread.thread()
+				thread_ref.thread()
 			)
 		})?;
 	let author = records.author(form.actor.as_ref())?;
 	if let Some(EditingPost(post)) = editing.copied() {
-		let (window, text) = (of_thread.thread(), text.to_string());
+		let (window, text) = (thread_ref.thread(), text.to_string());
 		commands.entity(entity).remove::<EditingPost>();
 		commands.run(async move |world: AsyncWorld| -> Result {
 			EditPost::new(author, post, text)
@@ -266,14 +266,14 @@ pub(super) fn post_on_submit(
 fn stop_on_click(
 	ev: On<PointerUp>,
 	parents: Query<&ChildOf>,
-	forms: Query<&OfThread, With<CreatePostForm>>,
+	forms: Query<&ThreadRef, With<CreatePostForm>>,
 	mut stop: StopThread,
 ) {
-	if let Some(of_thread) = parents
+	if let Some(thread_ref) = parents
 		.iter_ancestors_inclusive(ev.event_target())
 		.find_map(|entity| forms.get(entity).ok())
 	{
-		stop.stop(of_thread.thread());
+		stop.stop(thread_ref.thread());
 	}
 }
 
@@ -284,7 +284,7 @@ pub(super) fn stop_on_escape(
 	mut keys: MessageReader<KeyboardInput>,
 	focused: Query<Entity, With<Focus>>,
 	parents: Query<&ChildOf>,
-	forms: Query<(Entity, &OfThread, Has<EditingPost>), With<CreatePostForm>>,
+	forms: Query<(Entity, &ThreadRef, Has<EditingPost>), With<CreatePostForm>>,
 	composers: ViewComposer,
 	surfaces: SurfaceQuery,
 	mut stop: StopThread,
@@ -311,7 +311,7 @@ pub(super) fn stop_on_escape(
 					stop.commands.entity(input).insert(Value::str(""));
 				}
 			}
-			Some((_, of_thread, false)) => stop.stop(of_thread.thread()),
+			Some((_, thread_ref, false)) => stop.stop(thread_ref.thread()),
 			None => {}
 		}
 	}

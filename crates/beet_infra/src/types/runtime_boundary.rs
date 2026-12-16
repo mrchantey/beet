@@ -647,7 +647,7 @@ mod test {
 				ScheduledJobBlock::new("rollup-daily")
 					.with_schedule("0 3 * * *")
 					.with_path("analytics/rollup"),
-				InvokeTarget(lambda),
+				ComputeRef(lambda),
 			));
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();

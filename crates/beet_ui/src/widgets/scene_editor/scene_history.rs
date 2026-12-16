@@ -185,10 +185,6 @@ pub(super) fn disable_history_ends(
 mod test {
 	use super::*;
 	use crate::widgets::scene_editor::test_ext;
-	use bevy::input::ButtonState;
-	use bevy::input::keyboard::Key;
-	use bevy::input::keyboard::KeyCode;
-	use bevy::input::keyboard::KeyboardInput;
 
 	/// The heading's text node `garden` set to `text` from outside the
 	/// editor, then settled, one edit of the open scene.
@@ -316,13 +312,20 @@ mod test {
 	}
 
 	/// The terminal's keys reach the editor on the surface they were pressed
-	/// on, with nothing focused: ctrl+z undoes and ctrl+y redoes.
+	/// on, with nothing focused: ctrl+z undoes and ctrl+y redoes. The keys
+	/// are read only with the `keyboard` feature.
+	#[cfg(feature = "keyboard")]
 	#[beet_core::test]
 	async fn keys_step_along_the_history_in_the_terminal() {
+		use bevy::input::ButtonState;
+		use bevy::input::keyboard::Key;
+		use bevy::input::keyboard::KeyCode;
+		use bevy::input::keyboard::KeyboardInput;
+
 		let (mut world, _, _, text) = renamed_twice().await;
 		let window = world.spawn_empty().id();
 		let editor = test_ext::editor_root(&mut world);
-		world.entity_mut(editor).insert(RenderSurface(window));
+		world.entity_mut(editor).insert(SurfaceRef(window));
 		let key = |code: KeyCode, state: ButtonState| KeyboardInput {
 			key_code: code,
 			logical_key: Key::Unidentified(

@@ -68,7 +68,7 @@ impl DomHost {
 /// world dispatched (the boot check reads this line, then the paint's), and a
 /// url the tab does not show yet is pushed onto its history.
 fn follow_landing(
-	ev: On<Insert<RenderSurfaceOf>>,
+	ev: On<Insert<SurfaceRefs>>,
 	navigators: Query<&Navigator>,
 ) -> Result {
 	let Ok(navigator) = navigators.get(ev.entity) else {
@@ -154,7 +154,7 @@ pub(crate) fn mount_dom_hosts(world: &mut World) {
 	let hosts: Vec<Entity> = world
 		.query_filtered::<Entity, (
 			With<DomHost>,
-			With<RenderSurfaceOf>,
+			With<SurfaceRefs>,
 			Without<DomNode>,
 		)>()
 		.iter(world)

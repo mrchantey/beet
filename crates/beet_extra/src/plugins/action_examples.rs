@@ -83,7 +83,7 @@ struct HealingPotions(usize);
 #[reflect(Component, Default)]
 async fn TryHealSelf(cx: ActionContext) -> Result<Outcome> {
 	let world = cx.world();
-	let agent = AgentQuery::entity_async(&world, cx.caller.id()).await;
+	let agent = ActionOfQuery::entity_async(&world, cx.caller.id()).await;
 	world
 		.entity(agent)
 		.with(|mut agent| -> Outcome {
@@ -142,7 +142,7 @@ async fn AttackPlayer(
 		.await
 		.unwrap_or_else(|_| "an attack".to_string());
 	let world = cx.world();
-	let malenia = AgentQuery::entity_async(&world, cx.caller.id()).await;
+	let malenia = ActionOfQuery::entity_async(&world, cx.caller.id()).await;
 
 	world
 		.with(move |world: &mut World| -> Result<Outcome> {
@@ -371,8 +371,8 @@ mod test {
 			.xpect_eq(Outcome::PASS);
 	}
 
-	/// Malenia, mounted below the document root, is still the agent her
-	/// attacks resolve, so the fight runs until someone falls.
+	/// Malenia, mounted below the document root, is still what her attacks
+	/// act on, so the fight runs until someone falls.
 	#[beet_core::test]
 	async fn malenia_scene_runs() {
 		run_scene(include_str!("../../tests/fixtures/malenia.bsx"))

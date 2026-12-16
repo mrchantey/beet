@@ -41,9 +41,9 @@
 //! resolves an element through every layer of its scope and a `<Stylesheet/>`
 //! bakes them flattened ([`StyleQuery`]), so a page wears the same theme on
 //! both targets. A tree built apart from where it is served, a page built per
-//! request, carries a `ScopeAnchor` at the route it was built for, and a
+//! request, is a scope of the route it was built for (`ScopeOf`), and a
 //! tree that must not see the one it is mounted under, another package's
-//! hosted under a route of the host's, an anchor at the global entity.
+//! hosted under a route of the host's, a scope of the global entity.
 //!
 //! A scope is the package's, and a surface is its user's: what a user
 //! lays over every theme it is shown, a terminal session's own keys and its

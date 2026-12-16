@@ -81,7 +81,7 @@ impl Plugin for OpenLinkPlugin {
 /// the system browser via [`OpenExternalLink`].
 ///
 /// The navigator is resolved from the clicked link's own surface (the
-/// [`RenderSurface`] ancestor, on which the [`Navigator`] is co-located), so a
+/// [`SurfaceRef`] ancestor, on which the [`Navigator`] is co-located), so a
 /// click acts only on that session when many surfaces coexist. A browser
 /// surface ([`DomHost`]) owns its links but for an internal one its DOM
 /// listener took from the browser, activated under [`InWorldLink`]: that one
@@ -304,7 +304,7 @@ mod test {
 	}
 
 	/// Spawn a Navigator (with an optional [`OnOpenLink`]) co-located on a surface,
-	/// plus an `<a href>` page tree bound to that surface via [`RenderSurface`],
+	/// plus an `<a href>` page tree bound to that surface via [`SurfaceRef`],
 	/// returning the `<a>` element entity. A `remote` surface also carries a
 	/// [`ChannelTerminal`](beet_ui::prelude::ChannelTerminal), the SSH marker the
 	/// handler keys off. Mirrors the real runtime: the click handler resolves the
@@ -338,7 +338,7 @@ mod test {
 			.id();
 		app.world_mut()
 			.entity_mut(root)
-			.insert(RenderSurface(navigator));
+			.insert(SurfaceRef(navigator));
 		app.update();
 		// the <a> is the descendant Element whose tag is "a".
 		app.world_mut()
@@ -382,7 +382,7 @@ mod test {
 		};
 		app.world_mut()
 			.entity_mut(root)
-			.insert(RenderSurface(navigator));
+			.insert(SurfaceRef(navigator));
 		app.update();
 		let element = app
 			.world_mut()

@@ -90,7 +90,7 @@ pub struct PublicTableStore;
 
 /// Resolves the tables a designation `M` found by ancestry marks for an
 /// entity: the nearest designation at or above it, through a
-/// [`ScopeAnchor`] to the global entity.
+/// [`ScopeOf`] to the global entity.
 #[derive(SystemParam)]
 pub struct NearestTablesQuery<'w, 's, M: Component> {
 	nearest:

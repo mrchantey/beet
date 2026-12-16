@@ -14,7 +14,7 @@ use beet_net::prelude::*;
 ///
 /// ```bsx
 /// <Route path="/" {FixedPage}>
-///     <ThreadView {OfThread($entity:thread)}/>
+///     <ThreadView {ThreadRef($entity:thread)}/>
 /// </Route>
 /// ```
 ///
@@ -48,9 +48,8 @@ impl FixedPage {
 	/// boundary from the moment it is spawned, and so a render never mutates the
 	/// route to serve it.
 	pub(crate) fn insert_page_root(entity: &mut EntityCommands) {
-		let id = entity.id();
 		entity.insert((
-			PageRootOf(id),
+			PageRoot,
 			DespawnAfterRender::default(),
 			PersistentPage,
 		));

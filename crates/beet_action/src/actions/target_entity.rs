@@ -13,8 +13,8 @@ use beet_core::prelude::*;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_action::prelude::*;
-/// // Operate on the agent rather than the action entity itself
-/// let target = TargetEntity::Agent;
+/// // operate on the entity the action acts on, rather than the action itself
+/// let target = TargetEntity::ActionOf;
 /// # let _ = target;
 /// ```
 ///
@@ -27,8 +27,8 @@ pub enum TargetEntity {
 	/// Use the action entity itself (the caller).
 	#[default]
 	Action,
-	/// Use the agent entity resolved via [`AgentQuery`].
-	Agent,
+	/// The entity the action acts on, resolved by [`ActionOfQuery`].
+	ActionOf,
 	/// Specify an explicit entity to target.
 	Other(Entity),
 }
@@ -44,18 +44,18 @@ impl MapEntities for TargetEntity {
 impl TargetEntity {
 	/// Resolves the target entity for the given action.
 	///
-	/// Uses the provided [`AgentQuery`] to resolve the agent when
-	/// [`TargetEntity::Agent`] is specified.
-	pub fn get(&self, action: Entity, agent_query: &AgentQuery) -> Entity {
+	/// Uses the provided [`ActionOfQuery`] to resolve
+	/// [`TargetEntity::ActionOf`].
+	pub fn get(&self, action: Entity, action_of: &ActionOfQuery) -> Entity {
 		match self {
 			TargetEntity::Action => action,
-			TargetEntity::Agent => agent_query.entity(action),
+			TargetEntity::ActionOf => action_of.entity(action),
 			TargetEntity::Other(entity) => *entity,
 		}
 	}
 
-	/// Resolves the target entity asynchronously, using [`AgentQuery`] to
-	/// resolve the agent when [`TargetEntity::Agent`] is specified.
+	/// Resolves the target entity asynchronously, using [`ActionOfQuery`] to
+	/// resolve [`TargetEntity::ActionOf`].
 	pub async fn get_async(
 		&self,
 		world: &AsyncWorld,
@@ -63,8 +63,8 @@ impl TargetEntity {
 	) -> Entity {
 		match self {
 			TargetEntity::Action => action,
-			TargetEntity::Agent => {
-				AgentQuery::entity_async(world, action).await
+			TargetEntity::ActionOf => {
+				ActionOfQuery::entity_async(world, action).await
 			}
 			TargetEntity::Other(entity) => *entity,
 		}

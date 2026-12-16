@@ -33,7 +33,10 @@ pub fn PlayAnimation(
 	transition_duration: Duration,
 	cx: In<ActionContext>,
 	graph_clips: Query<&AnimationGraphClips>,
-	mut agents: AgentQuery<(&mut AnimationPlayer, &mut AnimationTransitions)>,
+	mut agents: ActionOfQuery<(
+		&mut AnimationPlayer,
+		&mut AnimationTransitions,
+	)>,
 ) -> Result<Outcome> {
 	// resolve the clip path to a node index before borrowing the player mutably
 	let agent = agents.entity(cx.id());

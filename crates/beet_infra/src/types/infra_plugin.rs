@@ -177,11 +177,11 @@ impl Plugin for InfraPlugin {
 			);
 
 		// the recurring timer and the relation naming the runtime it invokes, ie
-		// `<ScheduledJobBlock {InvokeTarget($entity:rollup)}
+		// `<ScheduledJobBlock {ComputeRef($entity:rollup)}
 		// schedule="0 3 * * *" path="analytics/rollup"/>`.
 		app.register_type::<crate::prelude::ScheduledJobBlock>()
-			.register_type::<crate::prelude::InvokeTarget>()
-			.register_type::<crate::prelude::Invokers>()
+			.register_type::<crate::prelude::ComputeRef>()
+			.register_type::<crate::prelude::ComputeRefs>()
 			.add_systems(
 				DeployRender,
 				crate::prelude::ScheduledJobBlock::render
@@ -224,7 +224,7 @@ impl Plugin for InfraPlugin {
 		#[cfg(feature = "vpc_block")]
 		app.register_type::<crate::prelude::VpcBlock>()
 			.register_type::<crate::prelude::VpcRef>()
-			.register_type::<crate::prelude::VpcConsumers>()
+			.register_type::<crate::prelude::VpcRefs>()
 			.register_type::<crate::prelude::SubnetTier>()
 			.add_systems(
 				DeployRender,
@@ -243,7 +243,7 @@ impl Plugin for InfraPlugin {
 		#[cfg(feature = "rds_postgres_block")]
 		app.register_type::<crate::prelude::RdsPostgresBlock>()
 			.register_type::<crate::prelude::DatabaseRef>()
-			.register_type::<crate::prelude::DatabaseConsumers>()
+			.register_type::<crate::prelude::DatabaseRefs>()
 			.add_systems(
 				DeployRender,
 				(
@@ -346,7 +346,7 @@ impl Plugin for InfraPlugin {
 		#[cfg(feature = "cloudflare_block")]
 		app.register_type::<crate::prelude::CloudflareWorkerBlock>()
 			.register_type::<crate::prelude::R2BucketRef>()
-			.register_type::<crate::prelude::R2BucketConsumers>()
+			.register_type::<crate::prelude::R2BucketRefs>()
 			.register_type::<crate::prelude::CloudflareContainerBlock>();
 
 		// the cloudflare config components + the directly-spawnable cloudflare
@@ -766,7 +766,7 @@ mod test {
 	}
 
 	/// The recurring timer and the lambda it drives author as tags, with the
-	/// cross-block reference an `InvokeTarget` relation resolving to the
+	/// cross-block reference an `ComputeRef` relation resolving to the
 	/// lambda's declaration entity (a `bx:ref` may point forwards, the
 	/// resolver handles it).
 	///
@@ -779,7 +779,7 @@ mod test {
 	fn the_schedule_and_its_lambda_spawn_by_tag() {
 		let mut world = spawn(
 			r#"<Fragment>
-				<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup)}
+				<ScheduledJobBlock label="rollup-daily" {ComputeRef($entity:rollup)}
 					schedule="0 3 * * *" path="analytics/rollup"/>
 				<LambdaBlock bx:ref="rollup" label="rollup"/>
 			</Fragment>"#,
@@ -792,7 +792,7 @@ mod test {
 			.as_str()
 			.xpect_eq("rollup");
 		let (schedule, target) = world
-			.query::<(&ScheduledJobBlock, &InvokeTarget)>()
+			.query::<(&ScheduledJobBlock, &ComputeRef)>()
 			.single(&world)
 			.unwrap();
 		schedule.path().as_str().xpect_eq("analytics/rollup");

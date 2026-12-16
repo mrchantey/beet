@@ -25,9 +25,9 @@ where
 /// Resolves and calls the caller's own action: its canonical
 /// `Action<Input, Out>`, else an [`ActionOverload<Input, Out>`] adapting it.
 ///
-/// Resolution is self-only. [`ActionOf`]/[`Actions`] mean agent targeting, never
-/// action attachment, so calling an agent never dispatches into a behavior
-/// pointed at it.
+/// Resolution is self-only. [`ActionOf`]/[`Actions`] name the entity an action
+/// acts on, never action attachment, so calling that entity never dispatches
+/// into a behavior acting on it.
 fn call_action_system<Input, Out>(
 	In((caller, input, out_handler)): In<(Entity, Input, OutHandler<Out>)>,
 	commands: AsyncCommands,
@@ -451,15 +451,15 @@ mod test {
 			.xpect_eq(42);
 	}
 
-	/// Resolution is self-only: an action pointed at an agent via [`ActionOf`]
-	/// is agent targeting, never a dispatch candidate for that agent.
+	/// Resolution is self-only: an action acting on an entity via [`ActionOf`]
+	/// is never a dispatch candidate for that entity.
 	#[beet_core::test]
-	async fn ignores_agent_targeting() {
+	async fn ignores_action_of() {
 		let mut world = AsyncPlugin::world();
-		let agent = world.spawn_empty().id();
-		world.spawn((double(), ActionOf(agent)));
+		let target = world.spawn_empty().id();
+		world.spawn((double(), ActionOf(target)));
 		world
-			.entity_mut(agent)
+			.entity_mut(target)
 			.call::<i32, i32>(21)
 			.await
 			.xpect_err();

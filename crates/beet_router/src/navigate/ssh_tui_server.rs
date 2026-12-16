@@ -696,7 +696,7 @@ mod test {
 	fn bound_page(app: &App, connection: Entity) -> Entity {
 		app.world()
 			.entity(connection)
-			.get::<RenderSurfaceOf>()
+			.get::<SurfaceRefs>()
 			.expect("connection has no bound page")
 			.page()
 	}
@@ -789,7 +789,7 @@ mod test {
 
 	/// Regression (the deployed ssh site's memory leak): a disconnected client
 	/// leaves nothing behind. A session's live page is a *root* entity bound to its
-	/// surface by [`RenderSurface`], not a child of the connection, so despawning
+	/// surface by [`SurfaceRef`], not a child of the connection, so despawning
 	/// the connection alone left the whole page tree — layout chrome and all —
 	/// alive forever, one per client that ever connected.
 	#[beet_core::test]
@@ -1522,7 +1522,7 @@ mod test {
 
 	/// The sole element with `tag` whose owning render surface is `surface`,
 	/// resolved through [`SurfaceQuery`] so it works for both per-session chrome
-	/// (a `ChildOf` path to the page's [`RenderSurface`]) and Portal-transcluded
+	/// (a `ChildOf` path to the page's [`SurfaceRef`]) and Portal-transcluded
 	/// route content (which crosses the holder).
 	fn element_on(app: &mut App, surface: Entity, tag: &str) -> Entity {
 		let world = app.world_mut();

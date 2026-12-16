@@ -163,7 +163,7 @@ mod test {
 		let window = app.world_mut().spawn_empty().id();
 		app.world_mut()
 			.entity_mut(button)
-			.insert((Focus, RenderSurface(window)));
+			.insert((Focus, SurfaceRef(window)));
 		app.world_mut().write_message(KeyboardInput {
 			key_code: bevy::input::keyboard::KeyCode::Enter,
 			logical_key: Key::Enter,

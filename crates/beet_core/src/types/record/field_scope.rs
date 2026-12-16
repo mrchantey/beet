@@ -82,9 +82,7 @@ pub struct ResolvedFieldPath {
 /// (with its [`Commands`]) in the resolve system.
 #[derive(SystemParam)]
 pub struct FieldScopeQuery<'w, 's> {
-	traverse: ElementTraverseQuery<'w, 's>,
 	scopes: Query<'w, 's, &'static FieldScope>,
-	doc_refs: Query<'w, 's, &'static RecordRef>,
 	documents: RecordResolver<'w, 's>,
 }
 
@@ -104,7 +102,7 @@ impl FieldScopeQuery<'_, '_> {
 	) -> FieldPath {
 		// innermost -> outermost as we walk up
 		let mut collected: Vec<FieldPath> = Vec::new();
-		for ancestor in self.traverse.ancestors_inclusive(subject) {
+		for ancestor in self.documents.ancestors_inclusive(subject) {
 			if let Ok(scope) = self.scopes.get(ancestor)
 				&& scope.record.is_props() == record.is_props()
 				&& self.documents.entity(ancestor, &scope.record) == document
@@ -116,10 +114,7 @@ impl FieldScopeQuery<'_, '_> {
 				}
 			}
 			if document == ancestor
-				|| self
-					.doc_refs
-					.get(ancestor)
-					.is_ok_and(|record_ref| record_ref.record() == document)
+				|| self.documents.record_ref(ancestor) == Some(document)
 			{
 				break;
 			}

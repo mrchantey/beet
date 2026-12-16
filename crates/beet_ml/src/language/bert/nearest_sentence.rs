@@ -19,7 +19,7 @@ pub fn NearestSentence(
 	bert: Handle<Bert>,
 	cx: In<ActionContext>,
 	mut berts: ResMut<Assets<Bert>>,
-	agents: AgentQuery<&Sentence>,
+	agents: ActionOfQuery<&Sentence>,
 	sentences: Query<&Sentence>,
 	children: Query<&Children>,
 ) -> Result<Entity> {

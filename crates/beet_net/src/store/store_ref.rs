@@ -1,9 +1,16 @@
 //! The relationship binding a store *consumer* to a declared store.
 
 use beet_core::prelude::*;
+use bevy::ecs::query::Or;
 
-/// The entity whose store this consumer reads and writes: the source half of the
-/// [`StoreConsumers`] relationship.
+/// The entity whose store this subtree reads and writes: the source half of
+/// the [`StoreRefs`] relationship.
+///
+/// An inherited relation ([`AncestorQuery`]'s module docs): a consumer reads
+/// the store of the nearest entity of its lineage holding either a store or a
+/// `StoreRef`, the latter's target's, so a store held nearer wins over a
+/// relation further up and the global entity's store is the fallback
+/// ([`StoreRefQuery`]).
 ///
 /// Backend-agnostic on purpose. A provider component materializes the erased
 /// currency of what it holds on its entity (a
@@ -33,7 +40,7 @@ use beet_core::prelude::*;
 /// calls.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = StoreConsumers, allow_self_referential)]
+#[relationship(relationship_target = StoreRefs, allow_self_referential)]
 pub struct StoreRef(#[entities] pub Entity);
 
 impl StoreRef {
@@ -64,6 +71,37 @@ impl StoreRef {
 		})
 	}
 
+	/// The `T` `entity` reads, see [`StoreRefQuery`]: its own or an
+	/// ancestor's, else that a [`StoreRef`] names, awaited as
+	/// [`resolve`](Self::resolve) awaits it, an error where neither is found.
+	pub async fn nearest<T: Component + Clone>(
+		entity: &AsyncEntity,
+	) -> Result<T> {
+		let source = entity
+			.with_state::<StoreRefQuery<T>, _>(|entity, query| {
+				query.source(entity)
+			})
+			.await?;
+		match source {
+			Some(StoreSource::Named(target)) => {
+				Self::resolve(&entity.world(), target).await
+			}
+			Some(StoreSource::Held(holder)) => {
+				entity
+					.world()
+					.entity(holder)
+					.get::<T, _>(Clone::clone)
+					.await
+			}
+			None => bevybail!(
+				"entity {} has no `{}` and no `StoreRef` at or above it: \
+				 declare a store provider, ie `<FsStore/>`",
+				entity.id(),
+				TypeName::of::<T>()
+			),
+		}
+	}
+
 	/// [`resolve`](Self::resolve) answering `None` where it errors, for a
 	/// caller whose own error says what to declare.
 	pub async fn find<T: Component + Clone>(
@@ -89,4 +127,99 @@ impl StoreRef {
 #[derive(Debug, Default, Reflect, Component)]
 #[reflect(Component)]
 #[relationship_target(relationship = StoreRef)]
-pub struct StoreConsumers(Vec<Entity>);
+pub struct StoreRefs(Vec<Entity>);
+
+/// Where the store of kind `T` an entity reads is, see [`StoreRefQuery`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreSource {
+	/// The entity holding the store, the reader's own or an ancestor's.
+	Held(Entity),
+	/// The target of the nearest [`StoreRef`], where its store lands,
+	/// perhaps still landing.
+	Named(Entity),
+}
+
+impl StoreSource {
+	/// The entity the store is, or will be, on.
+	pub fn entity(&self) -> Entity {
+		match self {
+			Self::Held(entity) | Self::Named(entity) => *entity,
+		}
+	}
+}
+
+/// Resolves the store of kind `T` a subtree reads, the inherited
+/// [`StoreRef`]: the nearest entity of its lineage holding a `T` or a
+/// `StoreRef`, the global entity's `T` where none nearer does.
+#[derive(SystemParam)]
+pub struct StoreRefQuery<'w, 's, T: Component> {
+	lineage: AncestorQuery<
+		'w,
+		's,
+		(Has<T>, Option<&'static StoreRef>),
+		Or<(With<T>, With<StoreRef>)>,
+	>,
+}
+
+impl<T: Component> StoreRefQuery<'_, '_, T> {
+	/// Where the `T` `entity` reads is, `None` where its lineage holds
+	/// neither.
+	pub fn source(&self, entity: Entity) -> Option<StoreSource> {
+		let holder = self.lineage.get_entity(entity).ok()?;
+		match self.lineage.query().get(holder).ok()? {
+			(true, _) => StoreSource::Held(holder),
+			(false, Some(store_ref)) => StoreSource::Named(store_ref.store()),
+			(false, None) => return None,
+		}
+		.xsome()
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	#[derive(Debug, Clone, PartialEq, Component)]
+	struct Shelf(&'static str);
+
+	fn source(world: &mut World, entity: Entity) -> Option<StoreSource> {
+		world
+			.with_state::<StoreRefQuery<Shelf>, _>(|query| query.source(entity))
+	}
+
+	/// A subtree inherits the store its root names, through a scope, and
+	/// a store held nearer wins.
+	#[beet_core::test]
+	fn inherits_a_store_ref() {
+		let mut world = CorePlugin::world();
+		world.global_mut().insert(Shelf("global"));
+		let declared = world.spawn(Shelf("declared")).id();
+		let place = world.spawn(StoreRef(declared)).id();
+		let page = world.spawn(ScopeOf(place)).id();
+		let leaf = world.spawn(ChildOf(page)).id();
+		let held = world.spawn((ChildOf(leaf), Shelf("held"))).id();
+		let inner = world.spawn(ChildOf(held)).id();
+		let detached = world.spawn_empty().id();
+		source(&mut world, leaf).xpect_eq(Some(StoreSource::Named(declared)));
+		source(&mut world, inner).xpect_eq(Some(StoreSource::Held(held)));
+		let global = world.global().id();
+		source(&mut world, detached).xpect_eq(Some(StoreSource::Held(global)));
+	}
+
+	#[beet_core::test]
+	async fn resolves_the_nearest() {
+		let mut world = AsyncPlugin::world();
+		let declared = world.spawn(Shelf("declared")).id();
+		let root = world.spawn(StoreRef(declared)).id();
+		let leaf = world.spawn(ChildOf(root)).id();
+		world
+			.entity_mut(leaf)
+			.run_async_then(async |entity| {
+				StoreRef::nearest::<Shelf>(&entity).await
+			})
+			.await
+			.unwrap()
+			.xpect_eq(Shelf("declared"));
+	}
+}

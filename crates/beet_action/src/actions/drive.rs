@@ -1,13 +1,13 @@
 //! The environment-agnostic drive leaves — [`SetDrive`] (set a velocity) and
 //! [`DriveForDuration`] (drive for a bounded step) — and the [`DifferentialDrive`] command
-//! they write onto the agent.
+//! they write onto the body they act on.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The commanded motion of a driven body: a forward speed plus a turn rate.
 ///
-/// Declared on the body (the agent) at spawn — the wgpu `CharacterDrive`, the Alvik
-/// robot root — and written by the [`SetDrive`] leaf through [`AgentQuery`]. Each
+/// Declared on the body at spawn — the wgpu `CharacterDrive`, the Alvik
+/// robot root — and written by the [`SetDrive`] leaf through [`ActionOfQuery`]. Each
 /// environment reads this one component for the body it owns (the fox integrates it
 /// into a `Transform`, the Alvik maps it to its wheels), so the *same* `<SetDrive>`
 /// square patrol runs headless, on-screen, and on the robot.
@@ -46,12 +46,12 @@ impl DifferentialDrive {
 /// [`Duration`] is authored in markup and shown in the model's tool schema, so the model
 /// emits a value it reads straight from the schema.
 ///
-/// Running the leaf resolves the driven agent through [`AgentQuery`] (as [`SetDrive`]
+/// Running the leaf resolves the driven body through [`ActionOfQuery`] (as [`SetDrive`]
 /// does) and runs a `SetDrive` + [`EndInDuration`] + `SetDrive(0, 0)` sequence on it,
 /// so `<DriveForDuration/>` is self-contained.
 ///
 /// ## Errors
-/// Errors if the agent has no [`DifferentialDrive`] (via the inner [`SetDrive`]) — declare
+/// Errors if the body has no [`DifferentialDrive`] (via the inner [`SetDrive`]) — declare
 /// it on the driven body at spawn.
 #[action]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Component, Reflect)]
@@ -72,12 +72,12 @@ pub async fn DriveForDuration(
 	cx: ActionContext,
 ) -> Result<Outcome> {
 	let world = cx.world();
-	// the agent this action drives, resolved the same way `SetDrive` resolves its own.
-	let agent = AgentQuery::entity_async(&world, cx.id()).await;
-	// drive the agent for the duration then stop, as an action of the agent so the inner
+	// the body this action drives, resolved the same way `SetDrive` resolves its own.
+	let body = ActionOfQuery::entity_async(&world, cx.id()).await;
+	// drive the body for the duration then stop, as an action of the body so the inner
 	// `SetDrive`s resolve back to it; despawned after so steps never stack.
 	let step = world
-		.spawn((ActionOf(agent), Sequence::<(), ()>::default(), children![
+		.spawn((ActionOf(body), Sequence::<(), ()>::default(), children![
 			SetDrive::new(drive.linear, drive.angular),
 			EndInDuration::pass(duration),
 			SetDrive::new(0., 0.),
@@ -89,17 +89,17 @@ pub async fn DriveForDuration(
 }
 
 /// `<SetDrive linear=.. angular=..>` — the environment-agnostic motor leaf. On run it
-/// writes its `(linear, angular)` onto the agent's [`DifferentialDrive`] (resolved
-/// through [`AgentQuery`]), logs the step, then passes. `linear` is mm/s, `angular`
+/// writes its `(linear, angular)` onto its body's [`DifferentialDrive`] (resolved
+/// through [`ActionOfQuery`]), logs the step, then passes. `linear` is mm/s, `angular`
 /// is deg/s, so the same numbers mean the same commanded motion everywhere. Pair with
 /// an [`EndInDuration`] in a [`Sequence`] to "drive like this for N seconds" — the
-/// command persists on the agent across the dwell.
+/// command persists on the body across the dwell.
 ///
-/// The agent must carry a [`DifferentialDrive`], declared on the body at spawn; the
+/// The body must carry a [`DifferentialDrive`], declared at spawn; the
 /// action errors loudly if it is missing rather than silently doing nothing.
 ///
 /// ## Errors
-/// Errors if the agent has no [`DifferentialDrive`] — declare it on the driven body
+/// Errors if the body has no [`DifferentialDrive`] — declare it on the driven body
 /// at spawn (the wgpu `CharacterDrive` requires it, the Alvik root spawns with it).
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
@@ -112,16 +112,16 @@ pub fn SetDrive(
 	#[field]
 	angular: AngularVelocity,
 	cx: In<ActionContext>,
-	mut agents: AgentQuery<&'static mut DifferentialDrive>,
+	mut bodies: ActionOfQuery<&'static mut DifferentialDrive>,
 ) -> Result<Outcome> {
 	info!(
 		"SetDrive: linear={} angular={}",
 		linear.as_mm_per_sec(),
 		angular.as_deg_per_sec()
 	);
-	let mut command = agents.get_mut(cx.id()).map_err(|_| {
+	let mut command = bodies.get_mut(cx.id()).map_err(|_| {
 		bevyhow!(
-			"SetDrive action {}: its agent has no `DifferentialDrive` component — \
+			"SetDrive action {}: its body has no `DifferentialDrive` component — \
 			declare it on the driven body at spawn",
 			cx.id()
 		)
@@ -150,18 +150,18 @@ mod test {
 	use beet_core::prelude::*;
 
 	/// Running the `DriveForDuration` leaf drives the
-	/// agent's `DifferentialDrive` at the commanded velocity, then zeroes it once the
+	/// body's `DifferentialDrive` at the commanded velocity, then zeroes it once the
 	/// duration elapses — a self-contained "drive for N then stop" step.
 	#[beet_core::test]
-	async fn drives_the_agent_then_stops() {
+	async fn drives_the_body_then_stops() {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin, ActionPlugin));
-		// the agent carries the `DifferentialDrive` the action writes.
-		let agent = app.world_mut().spawn(DifferentialDrive::default()).id();
+		// the body carries the `DifferentialDrive` the action writes.
+		let body = app.world_mut().spawn(DifferentialDrive::default()).id();
 		// `<DriveForDuration/>` alone: its `#[require]` brings the action.
 		let action = app
 			.world_mut()
-			.spawn((ActionOf(agent), DriveForDuration {
+			.spawn((ActionOf(body), DriveForDuration {
 				drive: DifferentialDrive::new(40., 0.),
 				duration: Duration::from_millis(100),
 			}))
@@ -171,10 +171,10 @@ mod test {
 		app.world_mut().entity_mut(action).run_async_local(
 			|action| async move { action.call::<(), Outcome>(()).await.map(|_| ()) },
 		);
-		// the commanded velocity lands on the agent while the step runs
+		// the commanded velocity lands on the body while the step runs
 		app_ext::update_until(&mut app, move |world| {
 			world
-				.get::<DifferentialDrive>(agent)
+				.get::<DifferentialDrive>(body)
 				.is_some_and(|drive| drive.linear.as_mm_per_sec() > 0.)
 		})
 		.await
@@ -184,7 +184,7 @@ mod test {
 			&mut app,
 			move |world| {
 				world
-					.get::<DifferentialDrive>(agent)
+					.get::<DifferentialDrive>(body)
 					.is_some_and(|drive| drive.linear.as_mm_per_sec() == 0.)
 			},
 			Duration::from_secs(2),

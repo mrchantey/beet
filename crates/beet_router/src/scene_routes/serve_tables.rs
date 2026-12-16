@@ -8,8 +8,8 @@ use beet_net::prelude::*;
 const TABLE_PATH_PARAM: &str = "table_path";
 
 /// Mounts the [`TableWire`] protocol under `prefix`, serving the
-/// [`TableStore`] its [`StoreRef`] names, else the nearest self-or-ancestor
-/// one, every row of every partition of it, to a [`TableWireClient`] in
+/// [`TableStore`] it reads ([`TableStore::nearest`]), its own or an
+/// ancestor's or the one an inherited [`StoreRef`] names, every row of every partition of it, to a [`TableWireClient`] in
 /// another process. Declaring none is an error naming how
 /// ([`TableStore::missing`]): a blob store is not one.
 ///
@@ -61,8 +61,7 @@ pub fn ServeTables(
 }
 
 /// The handler behind [`ServeTables`]: answers the captured protocol path
-/// from the [`TableStore`] its [`StoreRef`] names, else the nearest
-/// self-or-ancestor one.
+/// from the [`TableStore`] it reads ([`TableStore::nearest`]).
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component)]
@@ -70,12 +69,7 @@ pub(crate) async fn ServeTablesHandler(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let asker = "`<ServeTables/>`";
-	let store = match cx.caller.get::<StoreRef, _>(StoreRef::store).await {
-		Ok(target) => {
-			TableStore::declared(&cx.caller.world(), target, asker).await?
-		}
-		Err(_) => TableStore::nearest(&cx.caller, asker).await?,
-	};
+	let store = TableStore::nearest(&cx.caller, asker).await?;
 	let path = cx
 		.input
 		.captures()

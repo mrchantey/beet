@@ -553,7 +553,7 @@ pub struct RuleSetQuery<'w, 's> {
 	inline_styles: Query<'w, 's, &'static InlineStyle>,
 	// the surface a page renders on, and the defaults its user lays over
 	// the scopes the page resolves through
-	render_surfaces: Query<'w, 's, &'static RenderSurface>,
+	surface_refs: Query<'w, 's, &'static SurfaceRef>,
 	user_defaults: Query<'w, 's, &'static UserDefaults>,
 }
 
@@ -917,7 +917,7 @@ impl RuleSetQuery<'_, '_> {
 
 	/// The surface `entity` renders on: the one its nearest self or
 	/// [visual ancestor](RenderTreeQuery::visual_parent) carrying a
-	/// [`RenderSurface`] names, memoized so a tree walks each surface once.
+	/// [`SurfaceRef`] names, memoized so a tree walks each surface once.
 	fn surface(
 		&self,
 		entity: Entity,
@@ -926,7 +926,7 @@ impl RuleSetQuery<'_, '_> {
 		if let Some(surface) = memo.surfaces.get(&entity) {
 			return *surface;
 		}
-		let surface = match self.render_surfaces.get(entity) {
+		let surface = match self.surface_refs.get(entity) {
 			Ok(surface) => Some(surface.surface()),
 			Err(_) => self
 				.tree

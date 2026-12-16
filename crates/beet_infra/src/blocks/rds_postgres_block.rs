@@ -208,7 +208,7 @@ impl RdsPostgresBlock {
 
 	/// Reject a declaration that cannot apply, at config time: a name the
 	/// engine will refuse after twenty minutes of provisioning. (A database
-	/// nothing may reach fails at render, where its [`DatabaseConsumers`]
+	/// nothing may reach fails at render, where its [`DatabaseRefs`]
 	/// resolve.)
 	pub fn validate(&self) -> Result {
 		Self::validate_identifier(&self.database, "database name")?;
@@ -281,7 +281,7 @@ impl Block for RdsPostgresBlock {
 impl RdsPostgresBlock {
 	/// Render the instance and its secondaries into the config, resolving the
 	/// [`VpcRef`] relation to the network it lives in. A database whose
-	/// [`DatabaseConsumers`] are missing or empty is a typo, not a
+	/// [`DatabaseRefs`] are missing or empty is a typo, not a
 	/// configuration, so it fails here rather than provisioning twenty minutes
 	/// of unreachable instance.
 	pub(crate) fn render(
@@ -291,7 +291,7 @@ impl RdsPostgresBlock {
 			Entity,
 			&RdsPostgresBlock,
 			Option<&VpcRef>,
-			Option<&DatabaseConsumers>,
+			Option<&DatabaseRefs>,
 		)>,
 		vpcs: Query<&VpcBlock>,
 	) {
@@ -482,7 +482,7 @@ impl RdsPostgresBlock {
 	}
 }
 
-/// The database a block consumes: the source half of the [`DatabaseConsumers`]
+/// The database a block consumes: the source half of the [`DatabaseRefs`]
 /// relationship, on the consumer's entity, targeting a declaration carrying an
 /// [`RdsPostgresBlock`]. Authored in markup as `{DatabaseRef($entity:db)}` beside an
 /// `<RdsPostgresBlock bx:ref="db"/>`.
@@ -493,7 +493,7 @@ impl RdsPostgresBlock {
 /// points at cannot drift.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = DatabaseConsumers)]
+#[relationship(relationship_target = DatabaseRefs)]
 pub struct DatabaseRef(#[entities] pub Entity);
 
 /// Every consumer admitted to a database: the target half of the
@@ -503,9 +503,9 @@ pub struct DatabaseRef(#[entities] pub Entity);
 #[derive(Debug, Default, Reflect, Component)]
 #[reflect(Component)]
 #[relationship_target(relationship = DatabaseRef)]
-pub struct DatabaseConsumers(Vec<Entity>);
+pub struct DatabaseRefs(Vec<Entity>);
 
-impl DatabaseConsumers {
+impl DatabaseRefs {
 	/// Whether no consumer relates to this database.
 	pub fn is_empty(&self) -> bool { self.0.is_empty() }
 }

@@ -21,7 +21,7 @@ use bevy::ecs::world::DeferredWorld;
 /// reader picks between them.
 ///
 /// Landed on an entry's root by its load; a tree built apart from it (a page
-/// rendering for one request) reads it through its [`ScopeAnchor`].
+/// rendering for one request) reads it through its [`ScopeOf`].
 ///
 /// A dependency's files are mounted beneath the prefix its documents name it
 /// by ([`with_dependency`](Self::with_dependency)), reached only through the

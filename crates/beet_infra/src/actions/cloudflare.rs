@@ -808,7 +808,7 @@ impl WorkerProject {
 		cx.caller
 			.with_state::<(
 				PackageStoreQuery,
-				Query<&R2BucketConsumers>,
+				Query<&R2BucketRefs>,
 				Query<&CloudflareWorkerBlock>,
 			), _>(
 				|entity, (package_stores, consumers, workers)| -> Result<_> {
@@ -851,7 +851,7 @@ impl WorkerProject {
 			.with_state::<(
 				PackageStoreQuery,
 				StackQuery,
-				Query<&Invokers>,
+				Query<&ComputeRefs>,
 				Query<&ScheduledJobBlock>,
 				DnsRecords,
 				AncestorQuery<&WranglerDev>,
@@ -860,7 +860,7 @@ impl WorkerProject {
 				      (
 					package_stores,
 					stacks,
-					invokers,
+					compute_refs,
 					schedules,
 					records,
 					wrangler_dev,
@@ -868,10 +868,10 @@ impl WorkerProject {
 				      -> Result<_> {
 					let bootstrap = package_stores.bootstrap(entity)?;
 					let mut crons = CronInvokes::default();
-					for schedule in invokers
+					for schedule in compute_refs
 						.get(worker)
 						.into_iter()
-						.flat_map(|invokers| invokers.iter())
+						.flat_map(|compute_refs| compute_refs.iter())
 						.filter_map(|entity| schedules.get(entity).ok())
 					{
 						crons.insert(
@@ -2182,7 +2182,7 @@ mod test {
 					ScheduledJobBlock::new("rollup-daily")
 						.with_schedule(schedule)
 						.with_path("rollup"),
-					InvokeTarget(worker),
+					ComputeRef(worker),
 				));
 			},
 		)

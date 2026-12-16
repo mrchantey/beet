@@ -7,7 +7,7 @@
 //! takes the `ChildOf` parent, falling back to the `AttributeOf` owner.
 //!
 //! This is the walk asking which tree or document an entity is in, so it never
-//! crosses a [`ScopeAnchor`]. The walk asking what applies to an entity, its
+//! crosses a [`ScopeOf`]. The walk asking what applies to an entity, its
 //! store or theme, is [`AncestorQuery`], whose step builds on
 //! [`element_parent`](ElementTraverseQuery::element_parent).
 

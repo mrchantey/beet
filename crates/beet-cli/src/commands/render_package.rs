@@ -152,7 +152,7 @@ async fn render_document(
 			world
 				.spawn((
 					ChildOf(root),
-					ScopeAnchor(router),
+					ScopeOf(router),
 					Instance::new(document),
 				))
 				.id()

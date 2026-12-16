@@ -158,7 +158,7 @@ pub fn focus_element(app: &mut App, tag: &str) -> (Entity, Entity) {
 	let window = app.world_mut().spawn_empty().id();
 	app.world_mut()
 		.entity_mut(entity)
-		.insert((Focus, RenderSurface(window)));
+		.insert((Focus, SurfaceRef(window)));
 	(window, entity)
 }
 

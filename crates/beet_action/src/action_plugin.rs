@@ -33,16 +33,15 @@ impl Plugin for ActionPlugin {
 		.register_type::<Score>()
 		.register_type::<Repeat<(), ()>>()
 		.register_type::<RepeatTimes<(), ()>>()
-		// agent resolution types
+		// the entity an action acts on
 		.register_type::<ActionOf>()
 		.register_type::<Actions>()
-		.register_type::<AgentRoot>()
 		.register_type::<TargetEntity>()
 		// leaf / util actions
 		.register_type::<EndWith<Outcome>>()
 		.register_type::<Log>()
 		// the environment-agnostic drive leaf, the `DifferentialDrive` command it
-		// writes onto a driven body (via `AgentQuery`), and the typed velocity
+		// writes onto a driven body (via `ActionOfQuery`), and the typed velocity
 		// units its markup fields coerce from.
 		.register_type::<SetDrive>()
 		.register_type::<DifferentialDrive>()

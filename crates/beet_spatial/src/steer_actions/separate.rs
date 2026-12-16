@@ -46,7 +46,7 @@ impl<M> Separate<M> {
 
 pub(crate) fn separate<M: Component>(
 	boids: Query<(Entity, &Transform), With<M>>,
-	mut agents: AgentQuery<(Entity, &Transform, &mut Impulse, &MaxSpeed)>,
+	mut agents: ActionOfQuery<(Entity, &Transform, &mut Impulse, &MaxSpeed)>,
 	query: Query<(Entity, &Separate<M>), With<Running>>,
 ) -> Result {
 	for (action, separate) in query.iter() {

@@ -231,7 +231,7 @@
 //! A held thread's words:
 //!
 //! - **Attended.** A held thread while a window other than its canonical
-//!   one is joined onto it ([`Attends`](crate::prelude::Attends)), the one
+//!   one is joined onto it ([`AttendeeOf`](crate::prelude::AttendeeOf)), the one
 //!   fact its holder acts on.
 //! - **Linger.** How long a held thread's behavior runs on once it is
 //!   unattended ([`HoldUntil::Unattended`](crate::prelude::HoldUntil)), 30

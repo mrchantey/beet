@@ -128,7 +128,7 @@ fn icon_links(icon_set: &IconSet) -> Result<impl Bundle> {
 /// The bound text child of the route `<title>`: a [`Value`] seeded with the
 /// resolved title (so SSR renders it before any sync) plus, under `json`, a
 /// [`ReflectFieldRef`] resolving `$entity:PageRoot/DocMeta.title` — the
-/// nearest render-root ancestor, hopping the layout's [`LayoutContent`] into the
+/// nearest render-root ancestor, hopping the layout's [`ContentRef`] into the
 /// transcluded route content. Re-resolved each sync pass and each request, so the
 /// title tracks the current route. Without `json` it stays the static seed.
 ///

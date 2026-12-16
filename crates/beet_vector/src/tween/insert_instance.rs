@@ -4,8 +4,8 @@ use beet_action::prelude::*;
 
 /// An action inserting an [`Instance`] of `document` as the last child of its
 /// entity, passing once the instance has built, so a [`Tween`] after it
-/// finds the instance's entities. Its entity is the one [`ActionOf`]
-/// relates it to, else its tree's agent ([`AgentQuery`]), as a tween's is.
+/// finds the instance's entities. Its entity is the one it acts on
+/// ([`ActionOfQuery`]), as a tween's is.
 ///
 /// ```bsx
 /// <InsertInstance document="Seed.bsx" props={{ripe: true}} {ActionOf($entity:logo)}/>
@@ -79,7 +79,7 @@ impl InsertInstance {
 	/// Registers inserts.
 	pub(crate) fn register(app: &mut App) { app.register_type::<Self>(); }
 
-	/// Inserts `instance` as the last child of the agent of `action`, keyed
+	/// Inserts `instance` as the last child of the entity `action` acts on, keyed
 	/// beside it where the scene keying it keys `action` too, recording the
 	/// insert where the player at the action's clock records.
 	fn insert(
@@ -87,13 +87,13 @@ impl InsertInstance {
 		action: Entity,
 		instance: Instance,
 	) -> Result<Entity> {
-		let agent =
-			world.with_state::<AgentQuery, _>(|agents| agents.entity(action));
-		let after = Self::last_keyed_child(world, agent);
+		let target = world
+			.with_state::<ActionOfQuery, _>(|targets| targets.entity(action));
+		let after = Self::last_keyed_child(world, target);
 		let components = EntityBody::default().with_typed(&instance)?;
-		let inserted = world.spawn(ChildOf(agent)).id();
+		let inserted = world.spawn(ChildOf(target)).id();
 		if let (Some((site, parent)), Some((_, action_key))) = (
-			SceneTarget::keyed_at(world, agent),
+			SceneTarget::keyed_at(world, target),
 			SceneTarget::keyed_at(world, action),
 		) {
 			let mut entity = world.entity_mut(action);
@@ -119,12 +119,12 @@ impl InsertInstance {
 		inserted.xok()
 	}
 
-	/// The key of the last child of `agent` that the scene keying `agent`
+	/// The key of the last child of `target` that the scene keying `target`
 	/// keys, the sibling an insert follows, `None` where it has none.
-	fn last_keyed_child(world: &World, agent: Entity) -> Option<EntityKey> {
-		let (site, _) = SceneTarget::keyed_at(world, agent)?;
+	fn last_keyed_child(world: &World, target: Entity) -> Option<EntityKey> {
+		let (site, _) = SceneTarget::keyed_at(world, target)?;
 		world
-			.get::<Children>(agent)?
+			.get::<Children>(target)?
 			.iter()
 			.rev()
 			.find_map(|child| {

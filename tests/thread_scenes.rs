@@ -136,9 +136,9 @@ fn assert_served_shape(app: &mut App) {
 		.next()
 		.unwrap();
 	let views = world
-		.query_filtered_once::<&OfThread, With<ThreadView>>()
+		.query_filtered_once::<&ThreadRef, With<ThreadView>>()
 		.into_iter()
-		.map(|of_thread| of_thread.thread())
+		.map(|thread_ref| thread_ref.thread())
 		.collect::<Vec<_>>();
 	views.xpect_eq(vec![thread]);
 }

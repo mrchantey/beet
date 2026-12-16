@@ -32,7 +32,7 @@ impl<M: 'static + Send + Sync> Plugin for DebugGroupSteerPlugin<M> {
 
 fn debug_group_steer<M: 'static + Send + Sync>(
 	mut gizmos: Gizmos,
-	transforms: AgentQuery<&Transform>,
+	transforms: ActionOfQuery<&Transform>,
 	separate: Query<(Entity, &Separate<M>), With<Running>>,
 	align: Query<(Entity, &Align<M>), With<Running>>,
 	cohere: Query<(Entity, &Cohere<M>), With<Running>>,

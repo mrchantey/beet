@@ -472,7 +472,7 @@ mod test {
 		let field = host
 			.app
 			.world_mut()
-			.spawn((Focus, Value::str(""), RenderSurface(surface)))
+			.spawn((Focus, Value::str(""), SurfaceRef(surface)))
 			.id();
 		host.send_input(b"hi");
 		host.step();

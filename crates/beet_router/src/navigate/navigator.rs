@@ -69,7 +69,7 @@ pub struct PageLoaded {
 /// requests unless the cursor actually moves.
 ///
 /// An in-world navigator's entity reads through the router it browses, a
-/// [`ScopeAnchor`] to it unless it has one, so what applies to the pages it
+/// scope of it ([`ScopeOf`]) unless it is one already, so what applies to the pages it
 /// shows, ie a theme, applies to the surface showing them wherever it is
 /// spawned.
 #[derive(Debug, Clone, Component)]
@@ -109,12 +109,9 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 		.get::<Navigator>()
 		.unwrap()
 		.transport
-		&& !world.entity(cx.entity).contains::<ScopeAnchor>()
+		&& !world.entity(cx.entity).contains::<ScopeOf>()
 	{
-		world
-			.commands()
-			.entity(cx.entity)
-			.insert(ScopeAnchor(router));
+		world.commands().entity(cx.entity).insert(ScopeOf(router));
 	}
 	// the opening load begins here rather than in the task, so it is the
 	// first load whatever order the tasks run in, and a navigation made before

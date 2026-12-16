@@ -25,8 +25,8 @@ the `sqlite` feature, swap the line declaring it for:
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("PageShell"))}>
 		<Route path="/" {FixedPage}>
-			<ThreadView {OfThread($entity:thread)}/>
-			<CreatePostForm {OfThread($entity:thread)}/>
+			<ThreadView {ThreadRef($entity:thread)}/>
+			<CreatePostForm {ThreadRef($entity:thread)}/>
 		</Route>
 		<FsStore path="target/persistent_chat" {JsonTableStore}>
 			<Repeat {RunThread}>

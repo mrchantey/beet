@@ -20,7 +20,7 @@ impl ThreadJoins {
 	///   canonical window live on the thread ([`ThreadWindows::canonical`]),
 	///   else start one ([`HeldThread`]), then join the window onto the
 	///   canonical window's thread after it, so a thread it creates holds its
-	///   seed, relate the window to the held thread ([`Attends`]) and begin
+	///   seed, relate the window to the held thread ([`AttendeeOf`]) and begin
 	///   its behavior if it has not begun.
 	///
 	/// A window despawned while it waits for the lock joins nothing. One
@@ -105,7 +105,7 @@ impl ThreadJoins {
 				};
 				if attends && let Ok(mut window) = world.get_entity_mut(window)
 				{
-					window.insert(Attends(root));
+					window.insert(AttendeeOf(root));
 					HeldThread::begin(world, root);
 				}
 				HeldThread::release(world, root);

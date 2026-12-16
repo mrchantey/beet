@@ -17,7 +17,7 @@ use beet_core::prelude::*;
 /// already-spawned route content into a freshly-spawned document layout without
 /// despawning it, by reference rather than by value.
 ///
-/// The source half of the one-to-many [`PortalOf`] relationship: the holder
+/// The source half of the one-to-many [`PortalRefs`] relationship: the holder
 /// points at one content entity, and the content tracks every holder that
 /// transcludes it (eg a layout root and a live page-host slot rendering the same
 /// content). The reverse edge is what lets a binding cross the transclusion
@@ -27,7 +27,7 @@ use beet_core::prelude::*;
 /// page is set, so a placeholder entity is never exposed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = PortalOf)]
+#[relationship(relationship_target = PortalRefs)]
 pub struct Portal(#[entities] pub Entity);
 
 impl Portal {
@@ -49,16 +49,16 @@ impl Portal {
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component)]
 #[relationship_target(relationship = Portal)]
-pub struct PortalOf(Vec<Entity>);
+pub struct PortalRefs(Vec<Entity>);
 
-impl PortalOf {
+impl PortalRefs {
 	/// The holders rendering this entity in place.
 	pub fn holders(&self) -> &[Entity] { &self.0 }
 }
 
 /// The tree a render sees: [`Children`] downward with each [`Portal`] holder
 /// replaced by the entity it transcludes, and [`ChildOf`] upward with each
-/// transcluded entity's first [`PortalOf`] holder as its parent.
+/// transcluded entity's first [`PortalRefs`] holder as its parent.
 ///
 /// Every walk over a rendered tree reads it through this, so a portal is
 /// stepped through in one place. A holder renders as its target, so every
@@ -78,7 +78,7 @@ pub struct RenderTreeQuery<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
 	parents: Query<'w, 's, &'static ChildOf>,
 	portals: Query<'w, 's, &'static Portal>,
-	holders: Query<'w, 's, &'static PortalOf>,
+	holders: Query<'w, 's, &'static PortalRefs>,
 	/// Kept to Bevy's default filters, which leave out a held or disabled
 	/// entity.
 	shown: Query<'w, 's, (), Without<NotRendered>>,
@@ -184,7 +184,7 @@ impl RenderTreeQuery<'_, '_> {
 		self.holders
 			.get(entity)
 			.ok()
-			.and_then(|portal_of| portal_of.holders().first().copied())
+			.and_then(|portal_refs| portal_refs.holders().first().copied())
 			.or_else(|| self.parents.get(entity).ok().map(ChildOf::parent))
 	}
 
@@ -236,7 +236,7 @@ mod test {
 		// the relationship hook mirrors the holder onto the content's reverse edge.
 		world
 			.entity(content)
-			.get::<PortalOf>()
+			.get::<PortalRefs>()
 			.unwrap()
 			.holders()
 			.xpect_eq(&[holder]);

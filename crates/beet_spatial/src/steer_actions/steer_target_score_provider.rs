@@ -50,7 +50,7 @@ impl SteerTargetScoreProvider {
 fn score_steer_target(
 	In((action, min_radius, max_radius)): In<(Entity, f32, f32)>,
 	transforms: Query<&GlobalTransform>,
-	agents: AgentQuery<(&GlobalTransform, &SteerTarget)>,
+	agents: ActionOfQuery<(&GlobalTransform, &SteerTarget)>,
 ) -> Score {
 	let Ok((transform, target)) = agents.get(action) else {
 		return Score::FAIL;

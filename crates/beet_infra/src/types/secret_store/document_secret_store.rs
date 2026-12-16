@@ -354,7 +354,7 @@ pub(crate) fn attach_document_secrets(
 							.refuse_nested_store(entity, "DocumentSecrets")?;
 						(
 							stacks.resolve(entity),
-							documents.entry_store(entity),
+							documents.entry_store(entity, None),
 							documents.resolve_default(entity).ok(),
 						)
 							.xok()

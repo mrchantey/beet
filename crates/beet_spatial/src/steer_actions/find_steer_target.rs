@@ -38,7 +38,7 @@ impl FindSteerTarget {
 
 pub(crate) fn find_steer_target(
 	mut commands: Commands,
-	agents: AgentQuery<&Transform>,
+	agents: ActionOfQuery<&Transform>,
 	names: Query<(Entity, &Transform, &Name)>,
 	query: Query<(Entity, &FindSteerTarget), With<Running>>,
 ) -> Result {

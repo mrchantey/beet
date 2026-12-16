@@ -10,11 +10,11 @@
 //!   the element owning it as an attribute ([`AttributeOf`]), see
 //!   [`ElementTraverseQuery::element_parent`]. A walk asking which tree or
 //!   document an entity is in follows this alone ([`ElementTraverseQuery`]).
-//! - **next**: where an entity's lookups continue, its [`ScopeAnchor`], else
-//!   its parent. A tree built apart from the place it belongs to, ie a page
-//!   built per request for a route, is anchored there; an anchor at the
-//!   global entity isolates a tree mounted under another, ie a package
-//!   hosted under a route of the host's.
+//! - **next**: where an entity's lookups continue, the anchor its [`ScopeOf`]
+//!   names, else its parent. A tree built apart from the place it belongs to,
+//!   ie a page built per request for a route, is a scope of that place; a
+//!   scope of the global entity isolates a tree mounted under another, ie a
+//!   package hosted under a route of the host's.
 //! - **lineage**: an entity, then each `next`, stopping at the first entity
 //!   revisited, then the global entity where the walk did not reach it.
 //!
@@ -23,14 +23,24 @@
 //!
 //! ```mermaid
 //! flowchart TD
-//! 	widget --> page[page root, ScopeAnchor]
-//! 	page -. anchor .-> route
+//! 	widget --> page[page root, ScopeOf]
+//! 	page -. scope of .-> route
 //! 	route --> router
 //! 	router -. walk ends .-> global[global entity]
 //! ```
+//!
+//! ## Inherited relations
+//!
+//! An inherited relation is a relation on the root of a subtree that every
+//! entity beneath inherits: its target is read off the nearest entity of the
+//! lineage holding it ([`AncestorQuery::related`]), and each such relation
+//! names its own fallback where none does, ie an action's `ActionOf` falling
+//! back to its tree's root. [`ScopeOf`] is no inherited relation, it bends the
+//! walk itself.
 use crate::prelude::*;
 use bevy::ecs::query::QueryData;
 use bevy::ecs::query::QueryFilter;
+use bevy::ecs::relationship::Relationship;
 use bevy::ecs::system::SystemParam;
 
 /// Resolves `D` by ancestry from the entity that asks: the nearest of its
@@ -64,7 +74,7 @@ pub struct AncestorQuery<
 	query: Query<'w, 's, D, F>,
 	parents: Query<'w, 's, &'static ChildOf>,
 	attributes: Query<'w, 's, &'static AttributeOf>,
-	anchors: Query<'w, 's, &'static ScopeAnchor>,
+	scopes: Query<'w, 's, &'static ScopeOf>,
 	global: GlobalEntity,
 }
 
@@ -75,7 +85,7 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 	/// [`AncestorQuery::step`].
 	pub fn next(&self, entity: Entity) -> Option<Entity> {
 		AncestorQuery::step(
-			self.anchors.get(entity).ok(),
+			self.scopes.get(entity).ok(),
 			self.parents.get(entity).ok(),
 			self.attributes.get(entity).ok(),
 		)
@@ -184,15 +194,27 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 	}
 }
 
+impl<'w, 's, R: Relationship, F: 'static + QueryFilter>
+	AncestorQuery<'w, 's, &'static R, F>
+{
+	/// The target of the inherited relation `R` at `entity`: that of the
+	/// nearest entity of its lineage holding one, see
+	/// [Inherited relations](self#inherited-relations). `None` where none
+	/// does, for the relation's own query to choose its fallback.
+	pub fn related(&self, entity: Entity) -> Option<Entity> {
+		self.get(entity).ok().map(Relationship::get)
+	}
+}
+
 impl AncestorQuery<'static, 'static> {
-	/// The single lookup step: the anchor, else the parent
+	/// The single lookup step: the anchor `scope_of` names, else the parent
 	/// ([`ElementTraverseQuery::element_parent`]), `None` at a root.
 	pub fn step(
-		anchor: Option<&ScopeAnchor>,
+		scope_of: Option<&ScopeOf>,
 		child_of: Option<&ChildOf>,
 		attribute_of: Option<&AttributeOf>,
 	) -> Option<Entity> {
-		anchor.map(|anchor| anchor.0).or_else(|| {
+		scope_of.map(ScopeOf::anchor).or_else(|| {
 			ElementTraverseQuery::element_parent(child_of, attribute_of)
 		})
 	}
@@ -211,7 +233,7 @@ impl AncestorQuery<'static, 'static> {
 			.ok()
 			.and_then(|current| {
 				Self::step(
-					current.get::<ScopeAnchor>(),
+					current.get::<ScopeOf>(),
 					current.get::<ChildOf>(),
 					current.get::<AttributeOf>(),
 				)
@@ -248,14 +270,40 @@ impl AncestorQuery<'static, 'static> {
 	) -> Option<&T> {
 		world.get::<T>(Self::world_entity::<T>(world, entity)?)
 	}
+
+	/// The target of the inherited relation `R` at `entity`, see
+	/// [`AncestorQuery::related`]: the read for code holding a `&World`.
+	pub fn world_related<R: Relationship>(
+		world: &World,
+		entity: Entity,
+	) -> Option<Entity> {
+		Self::world_get::<R>(world, entity).map(Relationship::get)
+	}
 }
 
 /// On the root of a tree built apart from where it belongs, ie a page built
-/// per request for a route: the entity its lookups continue from, so the tree
-/// reads what applies there. Wins over the entity's parent, so an anchor at
-/// the global entity isolates a tree mounted under another.
+/// per request for a route: the anchor its lookups continue from, so the tree
+/// reads what applies there, the source half of the [`Scopes`] relationship.
+/// Wins over the entity's parent, so a scope of the global entity isolates a
+/// tree mounted under another.
+///
+/// Not linked by spawn: a scope is built apart and owned by its parent or its
+/// request, the anchor only lending its lookups. A scope whose anchor is
+/// despawned loses its `ScopeOf`, its lookups continuing from its parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
-pub struct ScopeAnchor(#[entities] pub Entity);
+#[relationship(relationship_target = Scopes)]
+pub struct ScopeOf(#[entities] pub Entity);
+
+impl ScopeOf {
+	/// The entity this scope's lookups continue from.
+	pub fn anchor(&self) -> Entity { self.0 }
+}
+
+/// Every scope whose lookups continue from this entity: the target half of
+/// the [`ScopeOf`] relationship, on the anchor.
+#[derive(Debug, Default, Component)]
+#[relationship_target(relationship = ScopeOf)]
+pub struct Scopes(Vec<Entity>);
 
 #[cfg(test)]
 mod test {
@@ -298,10 +346,10 @@ mod test {
 
 	/// A detached tree reads what applies where it belongs.
 	#[crate::test]
-	fn an_anchor_continues_the_walk() {
+	fn a_scope_continues_the_walk() {
 		let mut world = world();
 		let place = world.spawn(Ink(3)).id();
-		let page = world.spawn(ScopeAnchor(place)).id();
+		let page = world.spawn(ScopeOf(place)).id();
 		let leaf = world.spawn(ChildOf(page)).id();
 		ink(&mut world, leaf).xpect_eq(Some(3));
 		AncestorQuery::world_lineage(&world, leaf).xpect_eq(vec![
@@ -312,14 +360,14 @@ mod test {
 		]);
 	}
 
-	/// An anchor at the global entity cuts a tree off from the one it is
+	/// A scope of the global entity cuts a tree off from the one it is
 	/// mounted under.
 	#[crate::test]
-	fn an_anchor_at_the_global_isolates() {
+	fn a_scope_of_the_global_isolates() {
 		let mut world = world();
 		let global = world.global().id();
 		let host = world.spawn(Ink(4)).id();
-		let hosted = world.spawn((ChildOf(host), ScopeAnchor(global))).id();
+		let hosted = world.spawn((ChildOf(host), ScopeOf(global))).id();
 		let leaf = world.spawn(ChildOf(hosted)).id();
 		ink(&mut world, leaf).xpect_eq(Some(0));
 	}
@@ -333,17 +381,59 @@ mod test {
 		ink(&mut world, attribute).xpect_eq(Some(5));
 	}
 
-	/// A malformed anchor loop ends rather than spinning.
+	/// A malformed scope loop ends rather than spinning.
 	#[crate::test]
 	fn a_cycle_ends() {
 		let mut world = world();
 		let first = world.spawn_empty().id();
-		let second = world.spawn(ScopeAnchor(first)).id();
-		world.entity_mut(first).insert(ScopeAnchor(second));
+		let second = world.spawn(ScopeOf(first)).id();
+		world.entity_mut(first).insert(ScopeOf(second));
 		ink(&mut world, first).xpect_eq(Some(0));
 		AncestorQuery::world_lineage(&world, first)
 			.len()
 			.xpect_eq(3);
+	}
+
+	/// A scope outlives its anchor, its lookups continuing from its parent.
+	#[crate::test]
+	fn a_scope_drops_with_its_anchor() {
+		let mut world = world();
+		let parent = world.spawn(Ink(6)).id();
+		let place = world.spawn(Ink(7)).id();
+		let page = world.spawn((ChildOf(parent), ScopeOf(place))).id();
+		let leaf = world.spawn(ChildOf(page)).id();
+		ink(&mut world, leaf).xpect_eq(Some(7));
+		world.entity_mut(place).despawn();
+		world.entity(page).contains::<ScopeOf>().xpect_false();
+		ink(&mut world, leaf).xpect_eq(Some(6));
+	}
+
+	#[derive(Component)]
+	#[relationship(relationship_target = Inked)]
+	struct InkOf(Entity);
+
+	#[derive(Component)]
+	#[relationship_target(relationship = InkOf)]
+	struct Inked(Vec<Entity>);
+
+	/// An inherited relation resolves at the nearest holder, through a scope.
+	#[crate::test]
+	fn resolves_an_inherited_relation() {
+		let mut world = world();
+		let near = world.spawn_empty().id();
+		let far = world.spawn_empty().id();
+		let place = world.spawn(InkOf(far)).id();
+		let page = world.spawn(ScopeOf(place)).id();
+		let leaf = world.spawn(ChildOf(page)).id();
+		let nested = world.spawn((ChildOf(leaf), InkOf(near))).id();
+		let inner = world.spawn(ChildOf(nested)).id();
+		let detached = world.spawn_empty().id();
+		world.with_state::<AncestorQuery<&InkOf>, _>(|query| {
+			query.related(leaf).xpect_eq(Some(far));
+			query.related(inner).xpect_eq(Some(near));
+			query.related(detached).xpect_none();
+		});
+		AncestorQuery::world_related::<InkOf>(&world, leaf).xpect_eq(Some(far));
 	}
 
 	#[crate::test]

@@ -1,7 +1,7 @@
 //! The wgpu render body for the agnostic `SetDrive` action.
 //!
 //! `<SetDrive>` (in `beet_action`) writes a body's commanded [`DifferentialDrive`] via
-//! `AgentQuery`; this module is the render-side interpretation — a [`CharacterDrive`]
+//! `ActionOfQuery`; this module is the render-side interpretation — a [`CharacterDrive`]
 //! that integrates that command into its own `Transform` and crossfades a walk/idle
 //! animation. The Alvik robot interprets the identical command by mapping it to its
 //! wheels, so the *same* `<SetDrive>` square patrol drives the on-screen fox and the

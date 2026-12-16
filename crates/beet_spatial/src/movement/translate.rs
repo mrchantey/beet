@@ -32,7 +32,7 @@ impl Translate {
 pub(crate) fn translate(
 	actions: Populated<(Entity, &Translate), With<Running>>,
 	clocks: ClockQuery,
-	mut agents: AgentQuery<&mut Transform>,
+	mut agents: ActionOfQuery<&mut Transform>,
 ) -> Result {
 	for (action, translate) in actions.iter() {
 		agents.get_mut(action)?.translation +=

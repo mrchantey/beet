@@ -26,7 +26,7 @@ pub(crate) struct Title(pub String);
 /// (control-char-stripped) text as a [`Title`] on that surface.
 ///
 /// Reads only `<title>` elements; for each, walks to its
-/// [`RenderSurface`](crate::prelude::RenderSurface) via [`SurfaceQuery`] and
+/// [`SurfaceRef`](crate::prelude::SurfaceRef) via [`SurfaceQuery`] and
 /// upserts the surface's [`Title`], but only when the string actually changes so
 /// [`flush_terminal_titles`]' `Changed` gate stays meaningful. A `<title>`
 /// outside any surface is skipped.
@@ -94,12 +94,12 @@ mod test {
 
 	/// Spawn a surface: a host entity owning a channel-backed [`Terminal`], plus a
 	/// page tree carrying a `<title>` bound to that host via
-	/// [`RenderSurface`](crate::prelude::RenderSurface). Returns the host entity.
+	/// [`SurfaceRef`](crate::prelude::SurfaceRef). Returns the host entity.
 	fn surface(app: &mut App, title: &str) -> Entity {
 		let (channel, terminal) =
 			ChannelTerminal::new(TerminalConfig::default());
 		let host = app.world_mut().spawn((channel, terminal)).id();
-		app.world_mut().spawn((RenderSurface(host), children![(
+		app.world_mut().spawn((SurfaceRef(host), children![(
 			Element::new("title"),
 			children![Value::str(title)]
 		)]));

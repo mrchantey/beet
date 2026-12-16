@@ -26,10 +26,10 @@ use beet_net::prelude::*;
 /// renders the [`CronInvokes`] table the trigger is looked up in.
 ///
 /// Authored directly from markup beside the runtime it drives, related through
-/// [`InvokeTarget`], ie
+/// [`ComputeRef`], ie
 /// ```html
 /// <LambdaBlock bx:ref="rollup" label="rollup"/>
-/// <ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup)}
+/// <ScheduledJobBlock label="rollup-daily" {ComputeRef($entity:rollup)}
 ///   schedule="0 3 * * *" path="analytics/rollup"/>
 /// ```
 #[derive(
@@ -68,25 +68,25 @@ impl Default for ScheduledJobBlock {
 	fn default() -> Self { Self::new("") }
 }
 
-/// The runtime a schedule invokes: the source half of the [`Invokers`]
+/// The runtime a schedule invokes: the source half of the [`ComputeRefs`]
 /// relationship, on the [`ScheduledJobBlock`] entity, targeting a declaration
 /// carrying a [`LambdaBlock`] or a [`CloudflareWorkerBlock`]. Authored in
-/// markup as `{InvokeTarget($entity:rollup)}` beside a `<LambdaBlock
+/// markup as `{ComputeRef($entity:rollup)}` beside a `<LambdaBlock
 /// bx:ref="rollup" http=false/>`.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = Invokers)]
-pub struct InvokeTarget(#[entities] pub Entity);
+#[relationship(relationship_target = ComputeRefs)]
+pub struct ComputeRef(#[entities] pub Entity);
 
-/// Every schedule invoking a runtime: the target half of the [`InvokeTarget`]
+/// Every schedule invoking a runtime: the target half of the [`ComputeRef`]
 /// relationship, on the runtime's declaration entity.
 #[derive(Debug, Default, Reflect, Component)]
 #[reflect(Component)]
-#[relationship_target(relationship = InvokeTarget)]
-pub struct Invokers(Vec<Entity>);
+#[relationship_target(relationship = ComputeRef)]
+pub struct ComputeRefs(Vec<Entity>);
 
 impl ScheduledJobBlock {
-	/// A schedule labelled `label`, which must be given an [`InvokeTarget`]
+	/// A schedule labelled `label`, which must be given an [`ComputeRef`]
 	/// relation, a [`schedule`](Self::schedule) expression and a
 	/// [`path`](Self::path) before it renders.
 	pub fn new(label: impl Into<SmolStr>) -> Self {
@@ -248,14 +248,14 @@ impl Block for ScheduledJobBlock {
 /// the type registration.
 impl ScheduledJobBlock {
 	/// Render the schedule and its invoke role into the config, resolving the
-	/// [`InvokeTarget`] relation to the runtime it invokes. A Worker's cron
+	/// [`ComputeRef`] relation to the runtime it invokes. A Worker's cron
 	/// triggers are its deploy's, rendered by wrangler rather than tofu, so a
 	/// schedule targeting one only validates here, failing the render as the
 	/// lambda's does.
 	pub(crate) fn render(
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
-		blocks: Query<(Entity, &ScheduledJobBlock, Option<&InvokeTarget>)>,
+		blocks: Query<(Entity, &ScheduledJobBlock, Option<&ComputeRef>)>,
 		#[cfg(feature = "scheduled_job_block")] lambdas: Query<&LambdaBlock>,
 		#[cfg(feature = "cloudflare_block")] workers: Query<
 			(),
@@ -271,7 +271,7 @@ impl ScheduledJobBlock {
 				&scopes,
 				entity,
 				target.map(|target| target.0),
-				"InvokeTarget",
+				"ComputeRef",
 				block.label(),
 			);
 			let Ok(mut scope) = scopes.get_mut(entity) else {
@@ -291,7 +291,7 @@ impl ScheduledJobBlock {
 					});
 				}
 				bevybail!(
-					"the `InvokeTarget` of '{}' targets {target}, which carries \
+					"the `ComputeRef` of '{}' targets {target}, which carries \
 					 no runtime this build can schedule, a `LambdaBlock` \
 					 (`scheduled_job_block`) or a `CloudflareWorkerBlock` \
 					 (`cloudflare_block`)",
@@ -351,7 +351,7 @@ impl ScheduledJobBlock {
 				role: role.field_ref("name").into(),
 				policy: IamPolicy::new(region.clone(), "scheduled job")
 					.statement(value!({
-						"Sid": "InvokeTarget",
+						"Sid": "ComputeRef",
 						"Effect": "Allow",
 						"Action": "lambda:InvokeFunction",
 						"Resource": &function_arn
@@ -419,7 +419,7 @@ mod test {
 			let lambda = parent
 				.spawn(LambdaBlock::default().with_label("rollup"))
 				.id();
-			parent.spawn((block.clone(), InvokeTarget(lambda)));
+			parent.spawn((block.clone(), ComputeRef(lambda)));
 		});
 		let (_stack, _deployment, config) = scope.finish()?;
 		config.xok()
@@ -468,7 +468,7 @@ mod test {
 			let target = parent
 				.spawn(LambdaBlock::default().with_label("rollup"))
 				.id();
-			parent.spawn((rollup_daily(), InvokeTarget(target)));
+			parent.spawn((rollup_daily(), ComputeRef(target)));
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
 		// the schedule's interpolation names a resource this config declares
@@ -590,7 +590,7 @@ mod test {
 			let (scope, _dir) = RenderScope::test_render(|parent| {
 				let worker =
 					parent.spawn(CloudflareWorkerBlock::new("site")).id();
-				parent.spawn((block, InvokeTarget(worker)));
+				parent.spawn((block, ComputeRef(worker)));
 			});
 			scope.finish().map(|(_, _, config)| config.to_json_string())
 		};
@@ -617,7 +617,7 @@ mod test {
 			let target = parent
 				.spawn(LambdaBlock::default().with_label("rollup"))
 				.id();
-			parent.spawn((rollup_daily(), InvokeTarget(target)));
+			parent.spawn((rollup_daily(), ComputeRef(target)));
 		});
 		StateEncryption::ensure_test_passphrase();
 		scope
@@ -642,13 +642,13 @@ mod test {
 			.finish()
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("declares no `InvokeTarget`")
+			.xpect_contains("declares no `ComputeRef`")
 			.xpect_contains("rollup-daily");
 		// a target carrying no LambdaBlock is a dangling reference, not a timer
 		let (scope, _dir) = RenderScope::test_render(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
 			let target = parent.spawn(()).id();
-			parent.spawn((rollup_daily(), InvokeTarget(target)));
+			parent.spawn((rollup_daily(), ComputeRef(target)));
 		});
 		scope
 			.finish()

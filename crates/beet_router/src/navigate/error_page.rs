@@ -36,7 +36,7 @@ pub struct NavigationError(pub String);
 /// Build the [`ErrorPage`] for `message` and bind it to the failing navigator's
 /// surface, so the live host paints it in place of the page that failed to load.
 ///
-/// `host` is the navigator's [`PageHost`] surface, which it is anchored at so
+/// `host` is the navigator's [`PageHost`] surface, which it is a scope of so
 /// it wears the surface's theme. Built through `spawn_template`
 /// (so its slots/lifecycle resolve) and marked [`DespawnAfterRender`] so it is
 /// cleaned up when the next navigation replaces it, exactly like a parsed or
@@ -49,7 +49,7 @@ pub(crate) fn set_error_page(
 	let message = message.into();
 	let page = world
 		.spawn_template(Snippet::from_bundle((
-			ScopeAnchor(host),
+			ScopeOf(host),
 			rsx! { <ErrorPage message=message.clone()/> },
 		)))
 		.map(|entity| entity.id());
@@ -88,7 +88,7 @@ pub fn LoadingPage() -> impl Bundle {
 pub(crate) fn set_loading_page(world: &mut World, host: Entity) {
 	let page = world
 		.spawn_template(Snippet::from_bundle((
-			ScopeAnchor(host),
+			ScopeOf(host),
 			rsx! { <LoadingPage/> },
 		)))
 		.map(|entity| entity.id());
@@ -147,7 +147,7 @@ mod test {
 		frame(&mut app, host)
 			.xpect_contains("Page failed to load")
 			.xpect_contains("network down");
-		let page = app.world().get::<RenderSurfaceOf>(host).unwrap().page();
+		let page = app.world().get::<SurfaceRefs>(host).unwrap().page();
 		app.world()
 			.get::<NavigationError>(page)
 			.unwrap()

@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// shadow: the nearest layer of all, so what a surface shows wears its
 /// user's colors and no other surface's.
 ///
-/// On the surface, the entity a page's [`RenderSurface`] names, and found
+/// On the surface, the entity a page's [`SurfaceRef`] names, and found
 /// from an element by its visual ancestry, so one page built per surface
 /// resolves each surface's own while the scopes it reads stay shared.
 /// [`RuleSetQuery`] reads a key here before the scope's own defaults, so a

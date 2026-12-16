@@ -20,10 +20,10 @@ use beet_ui::prelude::*;
 /// never a record. Its buttons are buttons, so a terminal reaches them by
 /// `Tab` and presses them by `Enter`, as it does the composer's.
 ///
-/// Host-agnostic content bound to a window with an [`OfThread`]
+/// Host-agnostic content bound to a window with an [`ThreadRef`]
 /// relationship, as the composer is:
-/// `<VoiceControls {OfThread($entity:thread)}/>`, or
-/// `<VoiceControls actor="ann" {OfThread($entity:thread)}/>` to flip voice as `ann`.
+/// `<VoiceControls {ThreadRef($entity:thread)}/>`, or
+/// `<VoiceControls actor="ann" {ThreadRef($entity:thread)}/>` to flip voice as `ann`.
 /// A page rendered once, ie an http `GET`, which nobody speaks into, draws
 /// none.
 #[derive(Debug, Default, Clone, Component, Reflect)]
@@ -38,7 +38,7 @@ pub struct VoiceControls {
 impl VoiceControls {
 	/// Controls bound to `thread`, flipping voice as its first User actor.
 	pub fn new(thread: Entity) -> impl Bundle {
-		(Self::default(), OfThread(thread))
+		(Self::default(), ThreadRef(thread))
 	}
 }
 
@@ -60,7 +60,7 @@ fn voice_controls_on_add(mut world: DeferredWorld, cx: HookContext) {
 		}
 		let mut entity = world.entity_mut(controls);
 		if one_shot {
-			entity.remove::<(VoiceControls, OfThread)>();
+			entity.remove::<(VoiceControls, ThreadRef)>();
 			return;
 		}
 		let document = VoiceView::default().document();
@@ -154,12 +154,12 @@ impl VoiceView {
 
 /// Write each bar's document from its thread's voice, as it changes.
 pub(super) fn sync_voice_controls(
-	mut controls: Query<(&OfThread, &mut Record), With<VoiceControls>>,
+	mut controls: Query<(&ThreadRef, &mut Record), With<VoiceControls>>,
 	voice: VoiceQuery,
 ) {
-	for (of_thread, mut document) in controls.iter_mut() {
+	for (thread_ref, mut document) in controls.iter_mut() {
 		document
-			.set_if_neq(VoiceView::of(&voice, of_thread.thread()).document());
+			.set_if_neq(VoiceView::of(&voice, thread_ref.thread()).document());
 	}
 }
 
@@ -167,19 +167,19 @@ pub(super) fn sync_voice_controls(
 fn controls_of<'a>(
 	control: Entity,
 	parents: &Query<&ChildOf>,
-	controls: &'a Query<(&VoiceControls, &OfThread)>,
+	controls: &'a Query<(&VoiceControls, &ThreadRef)>,
 ) -> Option<(&'a VoiceControls, Entity)> {
 	parents
 		.iter_ancestors_inclusive(control)
 		.find_map(|entity| controls.get(entity).ok())
-		.map(|(controls, of_thread)| (controls, of_thread.thread()))
+		.map(|(controls, thread_ref)| (controls, thread_ref.thread()))
 }
 
 /// The voice toggle: turn its thread's voice on, or off.
 fn toggle_voice(
 	ev: On<PointerUp>,
 	parents: Query<&ChildOf>,
-	controls: Query<(&VoiceControls, &OfThread)>,
+	controls: Query<(&VoiceControls, &ThreadRef)>,
 	voice: VoiceQuery,
 	mut commands: Commands,
 ) {
@@ -198,7 +198,7 @@ fn toggle_voice(
 fn toggle_mute(
 	ev: On<PointerUp>,
 	parents: Query<&ChildOf>,
-	controls: Query<(&VoiceControls, &OfThread)>,
+	controls: Query<(&VoiceControls, &ThreadRef)>,
 	voice: VoiceQuery,
 	mut commands: Commands,
 ) {

@@ -55,10 +55,10 @@ impl<T: 'static + Send + Sync + Serialize> DataPage<T> {
 		let page = caller
 			.world()
 			.with(move |world: &mut World| -> Result<PageRequest> {
-				// anchored at the route it answers for, so it wears that
+				// a scope of the route it answers for, so it wears that
 				// route's theme and rules
 				let mut entity = world.spawn_template(Snippet::from_bundle(
-					(ScopeAnchor(anchor), scene),
+					(ScopeOf(anchor), scene),
 				))?;
 				let id = entity.id();
 				PageRoot::insert(&mut entity, vec![id]);

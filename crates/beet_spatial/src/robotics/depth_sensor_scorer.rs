@@ -53,7 +53,7 @@ impl DepthSensorScorer {
 
 fn score_depth(
 	In((action, scorer)): In<(Entity, DepthSensorScorer)>,
-	sensors: AgentQuery<&DepthValue>,
+	sensors: ActionOfQuery<&DepthValue>,
 ) -> Score {
 	let Ok(depth) = sensors.get(action) else {
 		return scorer.far_score;

@@ -40,7 +40,7 @@ pub(crate) fn steer_behavior<T: SteerBehavior>(
 	mut commands: Commands,
 	transforms: Query<&GlobalTransform>,
 	velocities: Query<&Velocity>,
-	mut agents: AgentQuery<(
+	mut agents: ActionOfQuery<(
 		Entity,
 		&GlobalTransform,
 		&Velocity,

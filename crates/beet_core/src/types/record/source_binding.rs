@@ -66,13 +66,13 @@ impl BindingTarget {
 	/// so an attribute or props binding entity (outside the `ChildOf` tree)
 	/// resolves through its owning element/store.
 	///
-	/// A matched marker carrying a [`LayoutContent`] (a layout root linked to its
+	/// A matched marker carrying a [`ContentRef`] (a layout root linked to its
 	/// transcluded route content, installed by the router's layout wrap) resolves
-	/// to that content instead ([`LayoutContent::terminal`], so nested layouts
+	/// to that content instead ([`ContentRef::terminal`], so nested layouts
 	/// resolve to the page rather than to each other), letting a layout-head
 	/// `$entity:PageRoot/` binding read the route's `DocMeta` across the
-	/// transclusion boundary. A self-referential render root has no such link and
-	/// resolves to itself, as before.
+	/// transclusion boundary. A render root that is its own content has no
+	/// such link and resolves to itself.
 	pub fn resolve(
 		&self,
 		world: &World,
@@ -92,9 +92,7 @@ impl BindingTarget {
 							.contains_id(component_id)
 							// a render root linked to detached content (the layout case)
 							// resolves into the content; a self-referential one stays put.
-							.then(|| {
-								LayoutContent::terminal(world, entity).ok()
-							})
+							.then(|| ContentRef::terminal(world, entity).ok())
 							.flatten()
 					})
 			}
@@ -118,30 +116,29 @@ impl BindingTarget {
 ///
 /// A layout builds detached and transcludes the route content by reference (a
 /// `Portal` slot child), so the content carries no [`ChildOf`] edge to the
-/// layout. The layout root's own render-root handle is self-referential (it
-/// drives serialization of the layout tree) and cannot double as the content
-/// pointer, so this is a distinct edge installed alongside it (in the router's
-/// layout wrap). The reverse [`LayoutContentOf`] gives content -> render-root
-/// traversal.
+/// layout. The layout root is itself a render root (it drives serialization
+/// of the layout tree), so this is a distinct edge installed beside it (in the
+/// router's layout wrap). The reverse [`ContentRefs`] gives content ->
+/// render-root traversal.
 ///
-/// A self-referential render root (a fixed or per-request route that is its own
-/// content) carries no [`LayoutContent`]: the reserved walk resolves to the
-/// marker entity itself, the pre-transclusion behavior.
+/// A render root that is its own content (a fixed or per-request route)
+/// carries no [`ContentRef`]: the reserved walk resolves to the marker entity
+/// itself.
 ///
 /// Layouts nest, so a wrap resolves [`terminal`](Self::terminal) before linking:
 /// every layout in a chain points at the PAGE, not at the layout it structurally
 /// wraps (which the `Portal` already names).
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = LayoutContentOf)]
-pub struct LayoutContent(#[entities] pub Entity);
+#[relationship(relationship_target = ContentRefs)]
+pub struct ContentRef(#[entities] pub Entity);
 
-impl LayoutContent {
+impl ContentRef {
 	/// Link a render root to the `content` entity its reserved bindings read.
 	pub fn new(content: Entity) -> Self { Self(content) }
 
 	/// The content at the end of `entity`'s layout chain: follows
-	/// [`LayoutContent`] until an entity carries none, returning `entity` itself
+	/// [`ContentRef`] until an entity carries none, returning `entity` itself
 	/// when it is not a layout root.
 	///
 	/// Layouts nest, so what a layout root links to may be another layout root,
@@ -154,31 +151,31 @@ impl LayoutContent {
 	pub fn terminal(world: &World, entity: Entity) -> Result<Entity> {
 		let mut entity = entity;
 		for _ in 0..MAX_LAYOUT_DEPTH {
-			match world.get::<LayoutContent>(entity) {
+			match world.get::<ContentRef>(entity) {
 				Some(content) => entity = content.get(),
 				None => return Ok(entity),
 			}
 		}
 		bevybail!(
-			"`LayoutContent` chain from {entity} exceeded {MAX_LAYOUT_DEPTH} \
+			"`ContentRef` chain from {entity} exceeded {MAX_LAYOUT_DEPTH} \
 			 hops, so a layout links back into its own chain"
 		)
 	}
 }
 
-/// The hop budget [`LayoutContent::terminal`] walks before calling a chain
+/// The hop budget [`ContentRef::terminal`] walks before calling a chain
 /// cyclic. Far above any real nesting: a record layout, a section layout and
 /// a page is three.
 const MAX_LAYOUT_DEPTH: usize = 32;
 
 /// On route content: the render roots transcluding it, the reverse edge of
-/// [`LayoutContent`]. Gives content -> render-root traversal for free.
+/// [`ContentRef`]. Gives content -> render-root traversal for free.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component)]
-#[relationship_target(relationship = LayoutContent)]
-pub struct LayoutContentOf(Vec<Entity>);
+#[relationship_target(relationship = ContentRef)]
+pub struct ContentRefs(Vec<Entity>);
 
-impl LayoutContentOf {
+impl ContentRefs {
 	/// The render roots transcluding this content.
 	pub fn holders(&self) -> &[Entity] { &self.0 }
 }

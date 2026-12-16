@@ -13,7 +13,7 @@ impl Plugin for SshServerPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<AsyncPlugin>()
 			.register_type::<SshHostKeyRef>()
-			.register_type::<SshHostKeyConsumers>()
+			.register_type::<SshHostKeyRefs>()
 			.add_observer(RequirePty::clear_on_pty)
 			.add_systems(Update, RequirePty::close_expired);
 	}
@@ -354,14 +354,14 @@ impl SshHostKey {
 }
 
 /// The secret an ssh server reads its [`SshHostKey`] from: the source half of
-/// the [`SshHostKeyConsumers`] relationship, on the server's entity,
+/// the [`SshHostKeyRefs`] relationship, on the server's entity,
 /// targeting a declaration that lands a [`StoredSecret`]. Authored as
 /// `{SshHostKeyRef($entity:ssh_host_key)}` beside a `<SecretBlock
 /// bx:ref="ssh_host_key" ../>`, so a local launch reads the record its
 /// `secrets.toml` loads and a deployed box reads its stack's secret store.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Relationship)]
-#[relationship(relationship_target = SshHostKeyConsumers)]
+#[relationship(relationship_target = SshHostKeyRefs)]
 pub struct SshHostKeyRef(#[entities] pub Entity);
 
 impl SshHostKeyRef {
@@ -374,7 +374,7 @@ impl SshHostKeyRef {
 #[derive(Debug, Default, Reflect, Component)]
 #[reflect(Component)]
 #[relationship_target(relationship = SshHostKeyRef)]
-pub struct SshHostKeyConsumers(Vec<Entity>);
+pub struct SshHostKeyRefs(Vec<Entity>);
 
 impl Default for SshServer {
 	/// Reads the process [`BootstrapConfig`] (`--ssh-port` / `BEET_SSH_PORT` and

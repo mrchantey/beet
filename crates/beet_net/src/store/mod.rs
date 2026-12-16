@@ -236,7 +236,7 @@ impl Plugin for StorePlugin {
 			.register_type::<StoreRef>()
 			// a derived file declared beside the action producing it
 			.register_type::<Derivation>()
-			.register_type::<StoreConsumers>()
+			.register_type::<StoreRefs>()
 			.init_resource::<BlobEventBus>()
 			.add_systems(PreUpdate, drain_blob_events)
 			.add_observer(add_memory_store_watcher)
