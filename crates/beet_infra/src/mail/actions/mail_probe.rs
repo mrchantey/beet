@@ -558,12 +558,8 @@ async fn assert_inbound(
 	timeout: Duration,
 	poll: Duration,
 ) -> Result {
-	let client = JmapClient::connect(
-		format!("https://{}", mail.mail_box.hostname()),
-		address,
-		password,
-	)
-	.await?;
+	let client =
+		JmapClient::connect(mail.public_origin(), address, password).await?;
 	let account = client.mail_account()?.to_string();
 	let subject = MailProbe::subject(token);
 	let attempts = (timeout.as_secs() / poll.as_secs().max(1)).max(1);

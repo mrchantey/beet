@@ -301,15 +301,33 @@ impl MailDomainBlock {
 	/// its first months not protecting anything.
 	pub fn dmarc_value(&self) -> String {
 		format!(
-			"v=DMARC1; p=reject; rua=mailto:dmarc@{}",
-			self.report_domain()
+			"v=DMARC1; p=reject; rua=mailto:{}",
+			self.dmarc_report_address()
 		)
 	}
 
 	/// The TLS-RPT policy: report failures to negotiate authenticated TLS,
 	/// which is the evidence MTA-STS `enforce` waits on.
 	pub fn tls_rpt_value(&self) -> String {
-		format!("v=TLSRPTv1; rua=mailto:tlsrpt@{}", self.report_domain())
+		format!("v=TLSRPTv1; rua=mailto:{}", self.tls_rpt_report_address())
+	}
+
+	/// The address [`dmarc_value`](Self::dmarc_value) publishes, ie
+	/// `dmarc@<report_domain>`.
+	pub fn dmarc_report_address(&self) -> String {
+		format!("{}@{}", Alias::DMARC_ROLE, self.report_domain())
+	}
+
+	/// The address [`tls_rpt_value`](Self::tls_rpt_value) publishes, ie
+	/// `tlsrpt@<report_domain>`.
+	pub fn tls_rpt_report_address(&self) -> String {
+		format!("{}@{}", Alias::TLS_RPT_ROLE, self.report_domain())
+	}
+
+	/// Both published report addresses, the one source the records and the
+	/// server's inbound report analysis read, so the two cannot drift.
+	pub fn report_addresses(&self) -> [String; 2] {
+		[self.dmarc_report_address(), self.tls_rpt_report_address()]
 	}
 
 	/// The MTA-STS policy body this domain serves, ie the bytes published at

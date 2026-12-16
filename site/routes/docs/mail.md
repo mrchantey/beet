@@ -475,6 +475,45 @@ Two details that generalise past this server. A frequency is an expression *cons
 
 One last thing the bounce notifications are worth checking for. The report sender is `noreply-dmarc@` at the server's *default domain*, which on a box serving several domains is decided by something you probably did not think of as a decision. See section 6's note on declaration order.
 
+### Receiving reports, as data rather than mail
+
+The other side of the same mechanism is every receiver reporting to you. Each served domain publishes `rua=mailto:dmarc@<report_domain>` and `rua=mailto:tlsrpt@<report_domain>`, and from the day the MX goes live Google, Microsoft and SES send a DMARC aggregate and a TLS-RPT report per domain per day. Delivered as mail, that is a mailbox nobody reads filling with XML attachments, and ours took 64 in its first weeks.
+
+So provision turns on Stalwart's inbound report analysis for exactly the published addresses, read off the same function that writes the two records, so the address a receiver reports to and the address the server analyses cannot drift. A report sent there is parsed, stored as an `x:DmarcExternalReport` or `x:TlsExternalReport`, and never delivered: the `dmarc` and `tlsrpt` aliases still declare the addresses, and the mailbox they target receives nothing. On Stalwart 0.16 that is one singleton:
+
+```json
+{ "inboundReportAddresses": { "dmarc@example.com": true, "tlsrpt@example.com": true },
+  "inboundReportForwarding": false }
+```
+
+Two hazards come with it, both read from the pinned release's source:
+
+- With forwarding off, a message to an analysis address is accepted with a `250` for every recipient of its SMTP transaction and delivered to none of them, and a message that is not a report is dropped without a bounce. So a report address is never one a person writes to, and never shares a message with one.
+- The address set replaces Stalwart's default, `postmaster@*`, which is what makes the first hazard survivable: left in place with forwarding off, every person writing to `postmaster@` at any domain would be dropped. The set is therefore exactly the published addresses and never a wildcard.
+
+The server holds a report for 30 days by default, and analysis is not retroactive: reports delivered as mail before the first provision with it stay in the mailbox until you delete them. To read them back, mount the verb beside the others:
+
+```jsx
+<Route path="reports" {ExchangeSequence}>
+	<MailReports/>
+</Route>
+```
+
+```sh
+beet --entry=infra/mail.bsx --stage=prod reports
+```
+
+It signs in as the server's administrator and prints one line per report from the last seven days, oldest first: the received date, the reporter, the policy domain, the period covered, and how many messages (DMARC) or TLS sessions passed and failed.
+
+```
+2026-12-15  dmarc  google.com  example.com  2026-12-14  12 pass, 2 partial, 3 fail
+2026-12-16  tls    Google Inc.  example.com  2026-12-14..2026-12-15  40 pass, 0 fail
+```
+
+A DMARC message passes when DKIM and SPF both passed aligned, is partial when only one did, and fails when neither did. DMARC itself passes on either, so a partial message was delivered, but it is worth a look: a forwarder breaks SPF and keeps the DKIM signature, which needs nothing from you, while one of your own senders passing on one identifier is missing a signature or an SPF entry and is one change away from failing. A failing source is either somebody spoofing your domain or a sender of yours that neither signs nor is listed.
+
+`--failures` keeps only the reports with a partial or failing row and lists each beneath it: a DMARC source address, its message count, its verdict, its DKIM and SPF results and what the receiver did, or a TLS failure type, its session count and the receiving host. `--since=30d` reads further back.
+
 ## 8. Cutover
 
 This section is a lived path: our own cutover ran on 2026-09-01, and the timings below are what it measured. From the first hand DNS change to a fully verified apex was about fifteen minutes.
@@ -616,7 +655,7 @@ The way back from a wrong pin is the way back from everything else here: one dep
 
 The honest summary, because a tutorial that blurs this line strands its reader at the first step with no command.
 
-**Fully declared and applied by beet:** the package's own AWS account, with its locked Recycle Bin rules, its read role and its state bucket; the network (dual-stack if asked), the persistent SQLite data volume, both buckets, the box and its machine config, the events topic and its publish policy (adopted from a hand-made one with a flag), every SES identity and its DKIM and MAIL FROM records, the configuration sets with their suppression and their event destinations, the reputation alarms, every DNS record the mail domains need, the box's `A`, `AAAA` and DANE pin, its ssh certificate authority, host key and certificate, and every login a step or an operator makes, the mail server's entire configuration (listeners, routing, domains, accounts, aliases, certificates, the default certificate, key reuse across renewals), reverse DNS, the MTA-STS policy host and body, the delivery probe, the zone audit, the backup timer, the credential export, the restore drill and its snapshot pruning, and the off-account cold copy: its bucket, the scoped token that reaches it, its timer, the encrypted secrets export, the read-back probe and the cold restore.
+**Fully declared and applied by beet:** the package's own AWS account, with its locked Recycle Bin rules, its read role and its state bucket; the network (dual-stack if asked), the persistent SQLite data volume, both buckets, the box and its machine config, the events topic and its publish policy (adopted from a hand-made one with a flag), every SES identity and its DKIM and MAIL FROM records, the configuration sets with their suppression and their event destinations, the reputation alarms, every DNS record the mail domains need, the box's `A`, `AAAA` and DANE pin, its ssh certificate authority, host key and certificate, and every login a step or an operator makes, the mail server's entire configuration (listeners, routing, domains, accounts, aliases, certificates, the default certificate, key reuse across renewals), reverse DNS, the MTA-STS policy host and body, the delivery probe, inbound report analysis and its read-back, the zone audit, the backup timer, the credential export, the restore drill and its snapshot pruning, and the off-account cold copy: its bucket, the scoped token that reaches it, its timer, the encrypted secrets export, the read-back probe and the cold restore.
 
 **Genuinely not automatable, and labelled as such:**
 

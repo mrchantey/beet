@@ -74,6 +74,53 @@ impl MailStack {
 		.await
 	}
 
+	/// The origin the box serves JMAP on, ie `https://mail.beetmash.com`.
+	pub fn public_origin(&self) -> String {
+		format!("https://{}", self.mail_box.hostname())
+	}
+
+	/// The domain the server's administrator lives on: the first served one,
+	/// where the `Bootstrap` claim created it. `None` when nothing is served.
+	pub fn admin_domain(&self) -> Option<&MailDomainBlock> {
+		self.serving().next()
+	}
+
+	/// The secret the server's administrator credential is parked at, ie the
+	/// one the `Bootstrap` claim minted and every later sign in reads.
+	pub fn admin_secret(&self) -> Result<SecretRef> {
+		self.admin_domain()
+			.map(|domain| {
+				AccountPlan::secret_ref(
+					self.mail_box.label(),
+					StalwartBlock::ADMIN_USER,
+					&domain.slug(),
+				)
+			})
+			.ok_or_else(|| {
+				bevyhow!("no mail domain to name an administrator on")
+			})
+	}
+
+	/// A management session as the server's administrator over
+	/// [`public_origin`](Self::public_origin), ie how a read-only verb reaches
+	/// the `x:` objects of a commissioned box.
+	pub async fn admin_client(&self) -> Result<JmapClient> {
+		let password = self
+			.secrets
+			.require(&self.admin_secret()?, || {
+				"the server's first provision parks it, so this box was never \
+				commissioned"
+					.to_string()
+			})
+			.await?;
+		JmapClient::connect(
+			self.public_origin(),
+			StalwartBlock::ADMIN_USER,
+			password.expose(),
+		)
+		.await
+	}
+
 	/// The EIP allocation id, ie what a reverse-dns request names.
 	pub async fn eip_allocation(&self) -> Result<String> {
 		self.project

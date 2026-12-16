@@ -136,9 +136,18 @@ impl Alias {
 	pub const OPERATOR_ROLES: &'static [&'static str] =
 		&["postmaster", "abuse", "hostmaster", "admin", "security"];
 
+	/// The localpart DMARC aggregate reports are addressed to, ie the
+	/// `rua=mailto:` of a domain's `_dmarc` record.
+	pub const DMARC_ROLE: &'static str = "dmarc";
+
+	/// The localpart TLS-RPT reports are addressed to, ie the `rua=mailto:` of
+	/// a domain's `_smtp._tls` record.
+	pub const TLS_RPT_ROLE: &'static str = "tlsrpt";
+
 	/// Localparts the authentication reports are addressed to, kept apart from
 	/// the operator roles because they are machine traffic in volume.
-	pub const REPORT_ROLES: &'static [&'static str] = &["dmarc", "tlsrpt"];
+	pub const REPORT_ROLES: &'static [&'static str] =
+		&[Self::DMARC_ROLE, Self::TLS_RPT_ROLE];
 
 	/// The full role alias set a served domain publishes from day one:
 	/// [`OPERATOR_ROLES`](Self::OPERATOR_ROLES) into `operator`,

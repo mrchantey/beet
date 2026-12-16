@@ -169,8 +169,8 @@ impl Management {
 		mail: &MailStack,
 	) -> Result<Self> {
 		let user = StalwartBlock::ADMIN_USER.to_string();
-		let admin_secret = admin_secret(mail)?;
-		let public_origin = format!("https://{}", mail.mail_box.hostname());
+		let admin_secret = mail.admin_secret()?;
+		let public_origin = mail.public_origin();
 
 		// the commissioned path: the real administrator account over the port
 		// the world already reaches. No tunnel, no recovery credential, and
@@ -351,21 +351,6 @@ impl Management {
 	}
 }
 
-/// The secret the server's own administrator credential is parked at, ie
-/// the one the `Bootstrap` claim minted and every later run authenticates with.
-fn admin_secret(mail: &MailStack) -> Result<SecretRef> {
-	mail.serving()
-		.next()
-		.map(|domain| {
-			AccountPlan::secret_ref(
-				mail.mail_box.label(),
-				StalwartBlock::ADMIN_USER,
-				&domain.slug(),
-			)
-		})
-		.ok_or_else(|| bevyhow!("no mail domain to name an administrator on"))
-}
-
 /// The restart, which also re-renders the box's secrets: `ExecStartPre` runs
 /// the boot script, so the credential set the server comes back with is the one
 /// the current on-disk state calls for.
@@ -495,8 +480,7 @@ async fn bootstrap(
 	let stack = &mail.stack;
 	let data_store = mail.mail_box.data_store_config();
 	let domain = mail
-		.serving()
-		.next()
+		.admin_domain()
 		.ok_or_else(|| bevyhow!("no mail domain to bootstrap with"))?;
 
 	info!("claiming the data store (creates tables, may take a minute)...");
@@ -524,11 +508,7 @@ async fn bootstrap(
 		.await;
 	let updated = claim?;
 
-	let secret_ref = AccountPlan::secret_ref(
-		mail.mail_box.label(),
-		StalwartBlock::ADMIN_USER,
-		&domain.slug(),
-	);
+	let secret_ref = mail.admin_secret()?;
 	match updated["secret"].as_str().ok() {
 		Some(secret) => {
 			mail.secrets
@@ -609,6 +589,14 @@ async fn apply_plan(
 			.await?;
 	}
 	info!("aggregate reports daily, per-message failure reports off");
+
+	client
+		.update_singleton("x:ReportSettings", &plan.report_settings())
+		.await?;
+	info!(
+		"inbound reports to {} analysed, never delivered",
+		plan.report_addresses.join(", ")
+	);
 
 	converge(client, "x:Tracer", &["prefix"], &StalwartPlan::log_tracer())
 		.await?;

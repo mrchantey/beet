@@ -37,6 +37,11 @@ pub struct StalwartPlan {
 	pub fallback: String,
 	/// The domains served, in declaration order.
 	pub domains: Vec<DomainPlan>,
+	/// The addresses whose inbound mail the server analyses as authentication
+	/// reports: every served domain's published
+	/// [`report_addresses`](MailDomainBlock::report_addresses), deduplicated
+	/// in declaration order.
+	pub report_addresses: Vec<String>,
 }
 
 /// One served domain and the accounts on it.
@@ -174,6 +179,14 @@ impl StalwartPlan {
 		// from the domains it declared, and a mode map missing one of them
 		// would otherwise silently put its mail behind somebody else's relay.
 		let any_direct = routing.len() < served.len();
+		let mut report_addresses = Vec::new();
+		for address in
+			served.iter().flat_map(|domain| domain.report_addresses())
+		{
+			if !report_addresses.contains(&address) {
+				report_addresses.push(address);
+			}
+		}
 		let domains = served
 			.iter()
 			.enumerate()
@@ -192,6 +205,7 @@ impl StalwartPlan {
 			routing,
 			hostname,
 			domains,
+			report_addresses,
 		})
 	}
 
@@ -517,6 +531,27 @@ impl StalwartPlan {
 	/// flips are judged against, and it stays exactly as it is.
 	pub fn auth_failure_report_settings(&self) -> Value {
 		value!({ "sendFrequency": { "else": "disable" } })
+	}
+
+	/// Inbound report analysis: the DMARC aggregate and TLS-RPT reports
+	/// addressed to [`report_addresses`](Self::report_addresses) are parsed
+	/// and stored as `x:DmarcExternalReport` and `x:TlsExternalReport`, read
+	/// back by [`MailReports`], and never delivered to a mailbox.
+	///
+	/// Two hazards, both verified in the pinned tag's source:
+	/// - With forwarding off, a message to an analysis address is swallowed
+	///   with a `250` for EVERY recipient of its transaction, and one that is
+	///   not a report is dropped silently. So a report address is never used
+	///   for correspondence.
+	/// - The property is a whole set, replacing the default `postmaster@*`,
+	///   which with forwarding off would drop every person writing to
+	///   `postmaster@`. So the set is exactly the published addresses, never
+	///   a wildcard.
+	pub fn report_settings(&self) -> Value {
+		value!({
+			"inboundReportAddresses": set_map(&self.report_addresses),
+			"inboundReportForwarding": false,
+		})
 	}
 
 	/// The system settings patch: the box's own name, which is what its SMTP
@@ -891,12 +926,14 @@ mod tests {
 
 	/// The all-SES plan, ie exactly what this stack rendered before a domain
 	/// could relay through anything else.
-	fn plan() -> StalwartPlan {
-		let domains = [staging(), news()];
+	fn plan() -> StalwartPlan { plan_of(&[staging(), news()]) }
+
+	/// [`plan`] over `domains`, every one relayed through SES.
+	fn plan_of(domains: &[MailDomainBlock]) -> StalwartPlan {
 		StalwartPlan::new(
 			&mail_box(),
-			&domains,
-			&all(&domains, RelayMode::Ses(SesRelay::default())),
+			domains,
+			&all(domains, RelayMode::Ses(SesRelay::default())),
 			&stack(),
 			"postmaster@stalwart.beetmash.com",
 			&HashMap::from_iter([(
@@ -1555,5 +1592,75 @@ mod tests {
 			.dkim_object("d1", None)["privateKey"]
 			.is_null()
 			.xpect_true();
+	}
+
+	/// The apex and a subdomain reporting to it, beside a domain reporting to
+	/// itself.
+	fn reporting_domains() -> [MailDomainBlock; 3] {
+		[
+			MailDomainBlock::new("beetmash.com", "mail.beetmash.com")
+				.with_mailbox(Mailbox::new("info")),
+			MailDomainBlock::new("news.beetmash.com", "mail.beetmash.com")
+				.with_report_domain("beetmash.com"),
+			staging(),
+		]
+	}
+
+	/// Two domains reporting to one apex are two addresses, not four, and a
+	/// domain reporting to itself adds its own pair.
+	#[beet_core::test]
+	fn analyses_exactly_the_published_report_addresses() {
+		plan_of(&reporting_domains())
+			.report_addresses
+			.xpect_eq(vec![
+				"dmarc@beetmash.com".to_string(),
+				"tlsrpt@beetmash.com".to_string(),
+				"dmarc@stalwart.beetmash.com".to_string(),
+				"tlsrpt@stalwart.beetmash.com".to_string(),
+			]);
+	}
+
+	/// The patch replaces the whole address set, the default `postmaster@*`
+	/// included, and turns forwarding off so a report reaches no mailbox.
+	#[beet_core::test]
+	fn report_forwarding_is_off() {
+		let settings = plan_of(&reporting_domains()).report_settings();
+		settings["inboundReportForwarding"]
+			.as_bool()
+			.unwrap()
+			.xpect_false();
+		let addresses = settings["inboundReportAddresses"].as_map().unwrap();
+		addresses.len().xpect_eq(4);
+		addresses.contains_key("postmaster@*").xpect_false();
+		addresses
+			.values()
+			.all(|value| value.as_bool().unwrap())
+			.xpect_true();
+	}
+
+	/// Every `rua=` the zone publishes is an address the server analyses, read
+	/// off the record values themselves rather than the shared function.
+	#[beet_core::test]
+	fn the_published_and_analysed_addresses_agree() {
+		let domains = reporting_domains();
+		let plan = plan_of(&domains);
+		let rua = |record: String| {
+			record
+				.split_once("rua=mailto:")
+				.unwrap()
+				.1
+				.split(';')
+				.next()
+				.unwrap()
+				.trim()
+				.to_string()
+		};
+		for domain in &domains {
+			for published in
+				[rua(domain.dmarc_value()), rua(domain.tls_rpt_value())]
+			{
+				plan.report_addresses.contains(&published).xpect_true();
+			}
+		}
 	}
 }

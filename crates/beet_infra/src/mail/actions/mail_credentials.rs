@@ -43,14 +43,10 @@ pub async fn MailCredentials(
 	// declaration names: the `Bootstrap` claim created it on the FIRST domain
 	// served and parked its credential beside the mailbox ones.
 	let mut entries = Vec::new();
-	if let Some(domain) = mail.serving().next() {
+	if let Some(domain) = mail.admin_domain() {
 		entries.push((
 			format!("{}@{}", StalwartBlock::ADMIN_USER, domain.domain()),
-			AccountPlan::secret_ref(
-				label,
-				StalwartBlock::ADMIN_USER,
-				&domain.slug(),
-			),
+			mail.admin_secret()?,
 			AccountPlan::admin_note(mail.mail_box.hostname()),
 		));
 	}

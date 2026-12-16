@@ -29,6 +29,8 @@ mod mail_health;
 pub use mail_health::*;
 mod mail_probe;
 pub use mail_probe::*;
+mod mail_reports;
+pub use mail_reports::*;
 mod mail_restore_drill;
 pub use mail_restore_drill::*;
 mod mail_stack;
