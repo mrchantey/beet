@@ -151,8 +151,12 @@
 //!   so the stored text is never a key and an id reveals nothing. The key
 //!   never crosses the wire.
 //! - **Fresh, and once per process.** `created` within 60 seconds either
-//!   side of the verifier's clock and a `nonce` that process has not seen in
-//!   the window. A Worker's isolates share no memory, so exactly-once is the
+//!   side of the request's arrival, which the server accepting it stamps
+//!   before it waits for a world (`beet_net`'s `Arrival`), so the window
+//!   measures transit alone and a request queued behind a stalled exchange
+//!   keeps the age it arrived with; checked within ten minutes of that
+//!   arrival, and a `nonce` that process has not seen in the window and that
+//!   hold. A Worker's isolates share no memory, so exactly-once is the
 //!   channel's idempotency token's job, never the signature's.
 //! - **Where it is read.** A Worker reads its secret binding named `env`
 //!   through `beet_net`'s `WorkerSecretStore`, read-only like every
@@ -188,8 +192,8 @@
 //! - **A refusal names the fix.** `RequireRuntimeKey` answers `401` with
 //!   `Accept-Signature` advertising the profile and a `RuntimeKeyRefusal`
 //!   as json, which the client reads back typed: no key declared, unsigned,
-//!   malformed, other components, stale, replayed, unknown key, digest
-//!   mismatch or mismatch, each naming the declaration.
+//!   malformed, other components, stale, held, replayed, unknown key,
+//!   digest mismatch or mismatch, each naming the declaration.
 
 mod env_secret_store;
 mod memory_secret_store;

@@ -12,6 +12,7 @@
 //! - [`HeaderMap`] / [`MediaType`]: Header management and content types
 //! - [`Url`] / [`Scheme`]: URL representation and transport scheme
 //! - [`Body`]: Request/response body (bytes or stream)
+//! - [`Arrival`]: when a server accepted a request
 //! - [`PathPattern`]: URL pattern matching
 //! - [`Params`] / [`RouteParams`] / [`SubtreeParams`]: an extractor declares a
 //!   param by taking it, and a route's params are the union over everything
@@ -27,6 +28,7 @@
 //! - [`exchange_ext::mirror`]: Echoes requests back as responses
 
 // core types (moved from beet_core)
+mod arrival;
 mod body;
 mod extensions;
 pub mod header;
@@ -42,6 +44,7 @@ mod response;
 // crate's scheme. The `Url` type itself lives in `beet_core::path`.
 #[cfg(feature = "http")]
 mod http_interop;
+pub use arrival::*;
 pub use body::*;
 pub use extensions::*;
 pub use header_map::*;

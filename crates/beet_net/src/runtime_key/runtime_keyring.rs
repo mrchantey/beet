@@ -69,7 +69,7 @@ pub struct RuntimeKeyring {
 	/// The keys last read, shared by every clone.
 	held: Arc<RwLock<Option<Arc<HeldKeys>>>>,
 	/// Every nonce a verified signature carried, by its `created`, pruned
-	/// once outside the window, shared by every clone.
+	/// once no request carrying it can still verify, shared by every clone.
 	seen: Arc<Mutex<HashMap<SmolStr, i64>>>,
 }
 
@@ -237,16 +237,19 @@ impl RuntimeKeyring {
 	}
 
 	/// Record `nonce`, a verified signature's, answering whether it was
-	/// unseen: every nonce whose `created` has left the window is pruned
-	/// first, since a signature that old is refused as stale anyway.
+	/// unseen. Every nonce no request can still verify with is pruned first:
+	/// one arriving after the window is refused as stale, and one verified
+	/// after the hold since its arrival is refused as held.
 	pub(crate) fn first_use(
 		&self,
 		nonce: &str,
 		created: i64,
 		now: i64,
 	) -> bool {
+		const KEPT_SECS: i64 =
+			RuntimeKeySignature::WINDOW_SECS + RuntimeKeySignature::HOLD_SECS;
 		let mut seen = self.seen.lock().unwrap_or_else(|err| err.into_inner());
-		seen.retain(|_, seen| now - *seen <= RuntimeKeySignature::WINDOW_SECS);
+		seen.retain(|_, seen| now - *seen <= KEPT_SECS);
 		seen.insert(nonce.into(), created).is_none()
 	}
 

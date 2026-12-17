@@ -84,10 +84,11 @@ impl ChannelHttpServer {
 
 impl ChannelHttpClient {
 	/// Send a request to the server, to be paired with a later [`Self::recv`] /
-	/// [`Self::try_recv`].
+	/// [`Self::try_recv`], stamped with its [`Arrival`] as it joins the
+	/// server's queue.
 	pub async fn send(&self, request: impl Into<Request>) -> Result<()> {
 		self.requests
-			.send(request.into())
+			.send(Arrival::now().stamp(request.into()))
 			.await
 			.map_err(|_| bevyhow!("channel http server closed"))
 	}

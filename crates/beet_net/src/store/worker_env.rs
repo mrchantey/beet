@@ -124,8 +124,10 @@ impl WorkerEnv {
 	/// the edge's own `request.cf.country`, on every plan, replacing any the
 	/// client sent, since a Worker's request reaches it from no proxy that
 	/// would have overwritten a forged one; unset where the runtime gives no
-	/// `cf` object.
+	/// `cf` object. Stamped with its [`Arrival`] first, before its body is
+	/// read or it waits for a turn with a world.
 	pub async fn to_request(mut req: worker::Request) -> Result<Request> {
+		let arrival = Arrival::now();
 		let url = req.url()?;
 		let country = req.cf().and_then(|cf| cf.country());
 		// `worker::Method` displays as its uppercase name, which `HttpMethod` parses
@@ -144,7 +146,9 @@ impl WorkerEnv {
 			true => Body::default(),
 			false => Body::Bytes(body.into()),
 		};
-		Request::from_parts(parts, body).xok()
+		Request::from_parts(parts, body)
+			.xmap(|request| arrival.stamp(request))
+			.xok()
 	}
 
 	/// A beet [`Request`] as a [`worker::Request`] to `url`, ie a Durable

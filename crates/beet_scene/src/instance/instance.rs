@@ -1079,8 +1079,7 @@ pub(crate) mod test {
 		.await;
 		settle(&mut world).await;
 		// each branch's prefab is held in its `<template>`, the shown clone after
-		let templates =
-			"<template><b>badged</b></template><template><i>plain</i></template>";
+		let templates = "<template><b>badged</b></template><template><i>plain</i></template>";
 		outline(&world, root).xpect_eq(format!(
 			"<main><section><h2>inner</h2>{templates}<b>badged</b><em>outer</em></section>\
 			 <section><h2>null</h2>{templates}<i>plain</i></section></main>"

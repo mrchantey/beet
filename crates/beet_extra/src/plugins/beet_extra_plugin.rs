@@ -55,7 +55,9 @@ mod test {
 	use beet_core::prelude::*;
 
 	/// Every type this crate's plugins register is named by a def id of its
-	/// own. The asset plugin is there for the ml plugins' assets.
+	/// own. The asset plugin is there for the ml plugins' assets, so the
+	/// case needs bevy's.
+	#[cfg(feature = "bevy_default")]
 	#[beet_core::test]
 	fn names_every_stored_type_apart() {
 		test_ext::def_ids_apart((

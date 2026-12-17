@@ -2038,11 +2038,9 @@ mod tests {
 	#[beet_core::test]
 	fn refuses_a_filter_to_an_unknown_recipient() {
 		let filtered = |domain: MailDomainBlock, to: &str| {
-			domain.with_mailbox(
-				Mailbox::new("robots").with_filters(vec![
-					MailFilter::new("Robots").with_to(vec![to.into()]),
-				]),
-			)
+			domain.with_mailbox(Mailbox::new("robots").with_filters(vec![
+				MailFilter::new("Robots").with_to(vec![to.into()]),
+			]))
 		};
 		filtered(staging(), "nobody@stalwart.beetmash.com")
 			.validate()
@@ -2052,7 +2050,11 @@ mod tests {
 		filtered(staging(), "postmaster@stalwart.beetmash.com")
 			.validate()
 			.unwrap();
-		filtered(staging(), "anyone@example.com").validate().unwrap();
-		filtered(news(), "anything@news.beetmash.com").validate().unwrap();
+		filtered(staging(), "anyone@example.com")
+			.validate()
+			.unwrap();
+		filtered(news(), "anything@news.beetmash.com")
+			.validate()
+			.unwrap();
 	}
 }

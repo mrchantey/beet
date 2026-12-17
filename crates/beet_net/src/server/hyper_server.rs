@@ -275,6 +275,8 @@ async fn hyper_to_request(
 	// the client address (a proxy's `x-forwarded-for` takes precedence downstream).
 	Request::from_parts(RequestParts::from(parts), body)
 		.with_header_raw(PEER_ADDR_HEADER, &peer_addr.to_string())
+		// stamped before the request waits for a dispatch permit
+		.xmap(|request| Arrival::now().stamp(request))
 }
 
 async fn response_to_hyper(

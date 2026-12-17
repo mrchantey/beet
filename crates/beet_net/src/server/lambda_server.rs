@@ -266,8 +266,13 @@ impl LambdaRuntime {
 		value!({ "path": path, "result": text }).xok()
 	}
 
-	/// The request a 2.0 http event describes.
+	/// The request a 2.0 http event describes, its [`Arrival`] the
+	/// gateway's own `timeEpoch` where given, else now.
 	fn request_of(event: &Value) -> Result<Request> {
+		let arrival = event["requestContext"]["timeEpoch"]
+			.as_i64()
+			.map(|millis| Arrival::at(Timestamp::from_millis(millis)))
+			.unwrap_or_else(|_| Arrival::now());
 		let http = &event["requestContext"]["http"];
 		let method = http["method"].as_str().unwrap_or("GET");
 		let method = HttpMethod::from_str(method)?;
@@ -322,7 +327,7 @@ impl LambdaRuntime {
 			(Some(body), _) => Bytes::from(body.to_string()),
 			(None, _) => Bytes::new(),
 		};
-		request.with_body(body).xok()
+		arrival.stamp(request.with_body(body)).xok()
 	}
 
 	/// A response as the 2.0 format answers it: every `set-cookie` in
@@ -467,6 +472,26 @@ mod test {
 			"body": body,
 			"isBase64Encoded": base64,
 		})
+	}
+
+	/// A request arrived when its gateway says it did, else when it was read.
+	#[beet_core::test]
+	fn stamps_the_gateways_arrival() {
+		let event = value!({
+			"rawPath": "/echo",
+			"requestContext": {
+				"http": {"method": "GET"},
+				"timeEpoch": 1_700_000_000_123i64,
+			},
+		});
+		LambdaRuntime::request_of(&event)
+			.unwrap()
+			.xmap(|request| Arrival::of(&request))
+			.xpect_eq(Some(Timestamp::from_millis(1_700_000_000_123)));
+		LambdaRuntime::request_of(&http_event("/echo", "$default", "", false))
+			.unwrap()
+			.xmap(|request| Arrival::of(&request))
+			.xpect_some();
 	}
 
 	/// An http event round trips: the stage stripped, headers, cookies and

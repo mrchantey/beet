@@ -49,9 +49,15 @@ impl RuntimeKeySignature {
 	/// The label a signer writes its signature under; a verifier finds it
 	/// by [`TAG`](Self::TAG), labels carrying no meaning.
 	pub const LABEL: &'static str = "beet";
-	/// How far either side of the verifier's clock a signature's `created`
-	/// may be, in seconds, and how long a nonce is remembered.
+	/// How far either side of a request's [`Arrival`] its signature's
+	/// `created` may be, in seconds: the window measures transit alone, as
+	/// RFC 9421 means it.
 	pub const WINDOW_SECS: i64 = 60;
+	/// How long a request may wait between its [`Arrival`] and its
+	/// verification, in seconds, ie queued behind a stalled exchange: a
+	/// nonce is remembered for the window and this hold, so a replay queued
+	/// as long is still refused.
+	pub const HOLD_SECS: i64 = 600;
 	/// The covered components as a message names them.
 	pub const COMPONENTS_LIST: &'static str =
 		"(\"@method\" \"@authority\" \"@path\" \"@query\" \"content-digest\")";
@@ -133,6 +139,7 @@ impl RuntimeKeyring {
 	) -> Result<Request> {
 		let held = self.held().await?;
 		let key = held.signing();
+		let extensions = request.extensions.clone();
 		let (mut parts, body) = request.into_parts();
 		let body = body.into_bytes().await?;
 		let headers = parts.headers_mut();
@@ -168,16 +175,21 @@ impl RuntimeKeyring {
 			)])
 			.serialize()?,
 		);
-		Request::from_parts(parts, body.into()).xok()
+		let mut signed = Request::from_parts(parts, body.into());
+		signed.extensions = extensions;
+		signed.xok()
 	}
 
 	/// `request` with its body buffered, when it carries one signature by a
 	/// key of this ring: exactly the profile's components and parameters,
-	/// `created` within the window of this runtime's clock, a key this ring
-	/// holds (re-reading the ring once, at most once a window, on an id it
-	/// does not), the MAC verified in constant time, a nonce unseen in the
-	/// window, and the body the one its digest covers. The body is read only
-	/// once the MAC has verified, so a stranger's request is never buffered.
+	/// `created` within the window of the request's [`Arrival`] (this
+	/// runtime's clock for a request no server stamped), the request held no
+	/// longer than [`HOLD_SECS`](RuntimeKeySignature::HOLD_SECS) since, a key
+	/// this ring holds (re-reading the ring once, at most once a window, on
+	/// an id it does not), the MAC verified in constant time, a nonce unseen
+	/// in the window and the hold, and the body the one its digest covers.
+	/// The body is read only once the MAC has verified, so a stranger's
+	/// request is never buffered. The request's extensions are kept.
 	///
 	/// ## Errors
 	/// A [`RuntimeKeyRefusal`] saying which check failed.
@@ -192,7 +204,14 @@ impl RuntimeKeyring {
 			})?;
 		let read = self.read_signature(&request, &key)?;
 		let now = Timestamp::now().secs();
-		let skew = read.created - now;
+		let arrived = Arrival::of(&request)
+			.map(|arrived| arrived.secs())
+			.unwrap_or(now);
+		let waited = now - arrived;
+		if waited > RuntimeKeySignature::HOLD_SECS {
+			return Err(RuntimeKeyRefusal::Held { key, waited });
+		}
+		let skew = read.created - arrived;
 		if skew.abs() > RuntimeKeySignature::WINDOW_SECS {
 			return Err(RuntimeKeyRefusal::Stale { key, skew });
 		}
@@ -245,6 +264,7 @@ impl RuntimeKeyring {
 		if !self.first_use(&read.nonce, read.created, now) {
 			return Err(RuntimeKeyRefusal::Replayed { key });
 		}
+		let extensions = request.extensions.clone();
 		let (parts, body) = request.into_parts();
 		let body = body.into_bytes().await.map_err(|err| {
 			RuntimeKeyRefusal::Malformed {
@@ -259,7 +279,9 @@ impl RuntimeKeyring {
 		if ContentDigest::verify(digest, &body).is_err() {
 			return Err(RuntimeKeyRefusal::DigestMismatch { key });
 		}
-		Request::from_parts(parts, body.into()).xok()
+		let mut verified = Request::from_parts(parts, body.into());
+		verified.extensions = extensions;
+		verified.xok()
 	}
 
 	/// The one signature `request` carries under the runtime key's tag,
@@ -409,6 +431,95 @@ mod test {
 			.verify(keyring.sign(get).await.unwrap())
 			.await
 			.unwrap();
+	}
+
+	/// `request()` signed `transit` seconds before it arrived, `waited`
+	/// seconds ago, and stamped with that arrival.
+	async fn arrived(
+		keyring: &RuntimeKeyring,
+		waited: i64,
+		transit: i64,
+	) -> Request {
+		let arrived = Timestamp::now().secs() - waited;
+		keyring
+			.sign_at(request(), Timestamp::from_secs(arrived - transit))
+			.await
+			.unwrap()
+			.xmap(|signed| {
+				Arrival::at(Timestamp::from_secs(arrived)).stamp(signed)
+			})
+	}
+
+	/// The window is judged at a request's arrival, never its verification:
+	/// one queued 90s behind a stalled turn verifies, its arrival kept, one
+	/// created 61s before it arrived is stale, as one no server stamped is
+	/// judged by this runtime's clock.
+	#[beet_core::test]
+	async fn judges_the_window_at_arrival() {
+		let (_, keyring) = keyring().await;
+		let verified = keyring
+			.verify(arrived(&keyring, 90, 1).await)
+			.await
+			.unwrap();
+		Arrival::of(&verified).xpect_some();
+		keyring
+			.verify(arrived(&keyring, 90, 61).await)
+			.await
+			.unwrap_err()
+			.xpect_eq(RuntimeKeyRefusal::Stale {
+				key: keyring.describe().into(),
+				skew: -61,
+			});
+		let created = Timestamp::from_secs(Timestamp::now().secs() - 90);
+		let refusal = keyring
+			.verify(keyring.sign_at(request(), created).await.unwrap())
+			.await
+			.unwrap_err();
+		let RuntimeKeyRefusal::Stale { skew, .. } = refusal else {
+			panic!("expected a stale refusal, got {refusal:?}");
+		};
+		skew.xpect_less_or_equal_to(-90);
+	}
+
+	/// A replay arriving while the first still waits is refused, though
+	/// both were verified after the window: a nonce is kept for the window
+	/// and the hold, whatever was verified between.
+	#[beet_core::test]
+	async fn refuses_a_replay_queued_behind_a_stall() {
+		let (_, keyring) = keyring().await;
+		let (parts, body) = arrived(&keyring, 95, 5).await.into_parts();
+		let body = body.into_bytes().await.unwrap();
+		let copy = |waited: i64| {
+			Arrival::at(Timestamp::from_secs(Timestamp::now().secs() - waited))
+				.stamp(Request::from_parts(parts.clone(), body.clone().into()))
+		};
+		keyring.verify(copy(95)).await.unwrap();
+		// a fresh request verified between prunes what it can
+		keyring
+			.verify(keyring.sign(request()).await.unwrap())
+			.await
+			.unwrap();
+		keyring.verify(copy(90)).await.unwrap_err().xpect_eq(
+			RuntimeKeyRefusal::Replayed {
+				key: keyring.describe().into(),
+			},
+		);
+	}
+
+	/// A request held past the hold is refused, its nonce no longer kept.
+	#[beet_core::test]
+	async fn refuses_a_request_held_past_the_hold() {
+		let (_, keyring) = keyring().await;
+		let refusal = keyring
+			.verify(
+				arrived(&keyring, RuntimeKeySignature::HOLD_SECS + 1, 1).await,
+			)
+			.await
+			.unwrap_err();
+		let RuntimeKeyRefusal::Held { waited, .. } = refusal else {
+			panic!("expected a held refusal, got {refusal:?}");
+		};
+		waited.xpect_greater_than(RuntimeKeySignature::HOLD_SECS);
 	}
 
 	/// A verifier holding the old key alone re-reads its ring on the new

@@ -191,6 +191,9 @@ where
 		return Ok(());
 	}
 	buf.truncate(bytes_read);
+	// the request arrived with its first bytes, before its body is read or
+	// it waits for a dispatch permit
+	let arrival = Arrival::now();
 
 	// Read the rest of the body the headers declare, under the server's cap.
 	//
@@ -227,7 +230,8 @@ where
 	// Parse the raw HTTP request into our Request type, tagging the direct peer
 	// address so a router middleware (eg analytics) can read the client address.
 	let request = http_ext::parse_http_request(&buf)?
-		.with_header_raw(PEER_ADDR_HEADER, &peer_addr.to_string());
+		.with_header_raw(PEER_ADDR_HEADER, &peer_addr.to_string())
+		.xmap(|request| arrival.stamp(request));
 	let is_head = request.method() == &HttpMethod::Head;
 
 	// Dispatch through the router child, holding one of the server's permits

@@ -12,9 +12,10 @@ use beet_core::prelude::*;
 /// resend is never a replay. A refusal answers the typed
 /// [`RuntimeKeyRefusal`], and one naming a key the mount does not hold
 /// re-reads this ring once and resends, as one refusing a signature that
-/// aged past the window on its way (queued behind a stalled mount) resends
-/// once signed afresh: a refusal is definite, the mount never having run the
-/// request, so a resend never repeats a write whose outcome is unknown.
+/// aged past the window on its way, or a request held past the hold behind a
+/// stalled mount, resends once signed afresh: a refusal is definite, the
+/// mount never having run the request, so a resend never repeats a write
+/// whose outcome is unknown.
 ///
 /// [`Debug`] prints the keyring's, the label and where its ring is read.
 #[derive(Debug, Clone)]
@@ -35,7 +36,8 @@ impl RuntimeKeyClient {
 	/// ## Errors
 	/// Errors when the request cannot be signed or sent, and with the
 	/// [`RuntimeKeyRefusal`] a mount refused it with, after one re-read of
-	/// the ring on an unknown key or one fresh signature on an aged one.
+	/// the ring on an unknown key or one fresh signature on an aged or held
+	/// one.
 	pub async fn send(&self, request: Request) -> Result<Response> {
 		let (parts, body) = request.into_parts();
 		let body = body.into_bytes().await?;
@@ -54,6 +56,10 @@ impl RuntimeKeyClient {
 			// created before the mount's window: it aged on its way, where
 			// a clock running ahead (a positive skew) would fail again
 			Err(RuntimeKeyRefusal::Stale { skew, .. }) if skew < 0 => {
+				attempt().await?.map_err(BevyError::from)
+			}
+			// held past the hold behind a stalled mount
+			Err(RuntimeKeyRefusal::Held { .. }) => {
 				attempt().await?.map_err(BevyError::from)
 			}
 			Err(refusal) => Err(refusal.into()),
@@ -130,23 +136,34 @@ mod test {
 			.xpect_eq(settled.key_ids());
 	}
 
-	/// A request that aged past the window on its way, ie queued behind a
-	/// stalled mount, is refused once, resent signed afresh and answered,
-	/// while one refused for a clock running ahead is not resent.
+	/// A request that aged past the window on its way, or was held past the
+	/// hold behind a stalled mount, is refused once, resent signed afresh
+	/// and answered, while one refused for a clock running ahead is not
+	/// resent.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn resends_a_request_that_aged_on_its_way() {
 		let client = RuntimeKeyClient::new(
 			RuntimeKeyring::memory("runtime-key").unwrap(),
 		);
-		let mount = || client.keyring().clone();
+		let mount = |refusal| spawn_mount(client.keyring().clone(), refusal);
+		let stale = |skew| RuntimeKeyRefusal::Stale {
+			key: "runtime-key".into(),
+			skew,
+		};
+		let held = RuntimeKeyRefusal::Held {
+			key: "runtime-key".into(),
+			waited: 900,
+		};
+		for refusal in [stale(-90), held] {
+			client
+				.send(Request::get(mount(Some(refusal)).await))
+				.await
+				.unwrap()
+				.status()
+				.xpect_eq(StatusCode::OK);
+		}
 		client
-			.send(Request::get(spawn_mount(mount(), Some(-90)).await))
-			.await
-			.unwrap()
-			.status()
-			.xpect_eq(StatusCode::OK);
-		client
-			.send(Request::get(spawn_mount(mount(), Some(90)).await))
+			.send(Request::get(mount(Some(stale(90))).await))
 			.await
 			.unwrap_err()
 			.to_string()
@@ -154,20 +171,19 @@ mod test {
 	}
 
 	/// A mount verifying with `keyring`, answering `200` to what verifies,
-	/// its first request refused as stale by `skew` seconds where given.
-	async fn spawn_mount(keyring: RuntimeKeyring, skew: Option<i64>) -> String {
-		let stale = std::sync::Arc::new(std::sync::Mutex::new(skew));
+	/// its first request refused with `refusal` where given.
+	async fn spawn_mount(
+		keyring: RuntimeKeyring,
+		refusal: Option<RuntimeKeyRefusal>,
+	) -> String {
+		let first = std::sync::Arc::new(std::sync::Mutex::new(refusal));
 		HttpServer::spawn_test(exchange_ext::handler_async(
 			move |request: Request| {
 				let keyring = keyring.clone();
-				let stale = stale.lock().unwrap().take();
+				let first = first.lock().unwrap().take();
 				async move {
-					if let Some(skew) = stale {
-						return RuntimeKeyRefusal::Stale {
-							key: "runtime-key".into(),
-							skew,
-						}
-						.into_response();
+					if let Some(refusal) = first {
+						return refusal.into_response();
 					}
 					match keyring.verify(request).await {
 						Ok(_) => Response::ok(),

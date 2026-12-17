@@ -64,7 +64,9 @@ pub async fn PackagePush(
 		})
 		.await;
 
-	// compile into the package's own compiled form
+	// compile into the package's own compiled form, again where another
+	// compile of it wrote between this one's read and its write, ie the
+	// launch's own watch recompiling a source a `<Derive/>` just rewrote
 	let source = BlobStore::new(FsStore::new(package.into_abs()));
 	let entry = FwdPath::new(entry.as_deref().unwrap_or_default())?;
 	let entry = PackageCompiler::entry_in(&parsers, &source, &entry).await?;
@@ -73,7 +75,7 @@ pub async fn PackagePush(
 	let compiled = PackageCompiler::new(parsers, pds.clone())
 		.with_directory(PdsDirectory::network_or_offline())
 		.with_registration(registration)
-		.compile(&source, &entry)
+		.compile_current(&source, &entry)
 		.await?;
 	info!("{compiled}");
 	// the commit the package record names, best effort: a push from outside
@@ -165,6 +167,7 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use beet_router::prelude::*;
+	use beet_scene::prelude::*;
 
 	/// A package directory under `target/` so the push names it workspace
 	/// relative, at `version` with its index page reading `page`.
@@ -217,6 +220,46 @@ mod test {
 			.single(&world)?
 			.clone()
 			.xok()
+	}
+
+	/// A push lands beside other compiles of its directory, as a launch's
+	/// own watch recompiles the package when a `<Derive/>` before the push
+	/// rewrites one of its sources.
+	///
+	/// REGRESSION: the push compiled once, so the site's `local` failed on
+	/// its branch record when `<Derive/>` regenerated its social cards.
+	#[beet_core::test]
+	async fn lands_beside_another_compile() {
+		let store = StoreUri::parse("memory://package-push-race").unwrap();
+		let _held = BlobStore::from_uri(&store).unwrap();
+		let (_dir, site) = package("1.0.0", "Hello");
+		let source = BlobStore::new(FsStore::new(site.clone().into_abs()));
+		let parsers = DocParsers::of(
+			&(AsyncPlugin, BootstrapPlugin, InfraPlugin).into_world(),
+		);
+		let entry = PackageCompiler::entry_in(
+			&parsers,
+			&source,
+			&FwdPath::new("").unwrap(),
+		)
+		.await
+		.unwrap();
+		let compiler = PackageCompiler::new(
+			parsers,
+			PackageLoader::writable_pds(&source).unwrap(),
+		);
+		let compiles = (0..4)
+			.map(|_| compiler.compile_current(&source, &entry))
+			.xmap(async_ext::join_all);
+		let (served, compiled) = beet_core::exports::futures_lite::future::zip(
+			push(&site, &store),
+			compiles,
+		)
+		.await;
+		served.unwrap();
+		for compile in compiled {
+			compile.unwrap();
+		}
 	}
 
 	/// A declared native runtime built into the package ships as a file of

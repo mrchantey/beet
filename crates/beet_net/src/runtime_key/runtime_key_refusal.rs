@@ -51,18 +51,32 @@ pub enum RuntimeKeyRefusal {
 		key: SmolStr,
 	},
 	/// A signature's `created` is outside the window either side of the
-	/// verifier's clock.
+	/// request's [`Arrival`].
 	#[error(
-		"the runtime key signature was created {skew}s from this runtime's \
-		 clock, at most {}s either side: check both clocks, checked against \
-		 {key}",
+		"the runtime key signature was created {skew}s from the request's \
+		 arrival, at most {}s either side: check both clocks, checked \
+		 against {key}",
 		RuntimeKeySignature::WINDOW_SECS
 	)]
 	Stale {
 		/// The declaration checked against.
 		key: SmolStr,
-		/// The signature's `created` less the verifier's clock, in seconds.
+		/// The signature's `created` less the request's arrival, in seconds.
 		skew: i64,
+	},
+	/// The request waited longer than the hold between its [`Arrival`] and
+	/// its verification, ie queued behind a stalled exchange.
+	#[error(
+		"the request waited {waited}s between arriving and its runtime key \
+		 signature's check, at most {}s: the mount stalled, so sign it afresh \
+		 and resend, checked against {key}",
+		RuntimeKeySignature::HOLD_SECS
+	)]
+	Held {
+		/// The declaration checked against.
+		key: SmolStr,
+		/// How long the request waited, in seconds.
+		waited: i64,
 	},
 	/// A signature's `nonce` was already used within the window.
 	#[error(

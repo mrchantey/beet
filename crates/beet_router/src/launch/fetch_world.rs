@@ -132,9 +132,9 @@ impl FetchSlot {
 	/// on another request's release, ie a Worker, whose runtime cancels as
 	/// hung a request waiting on nothing of its own. Turns are granted in
 	/// the order they were asked for, so a burst is answered first come
-	/// first served and no request starves behind the ones polling luckier:
-	/// a request signed with a runtime key must reach its turn within the
-	/// signature's window.
+	/// first served and no request starves behind the ones polling luckier,
+	/// each waiting no longer than the turns ahead of it (a runtime key's
+	/// hold bounds that wait, [`RuntimeKeySignature::HOLD_SECS`]).
 	pub async fn polled(&self, interval: Duration) -> FetchTurn<'_> {
 		let ticket = TurnTicket::take(&self.queue);
 		loop {
@@ -540,7 +540,7 @@ mod test {
 
 	/// A polled turn goes to the request that asked first, however often a
 	/// later one polls: an unlucky request on a busy Worker otherwise waits
-	/// past its signature's window.
+	/// without bound.
 	#[beet_core::test]
 	async fn grants_polled_turns_in_arrival_order() {
 		let slot = FetchSlot::new();
