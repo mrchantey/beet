@@ -75,9 +75,12 @@ impl PluginGroup for BeetSpatialPlugins {
 	}
 }
 
-/// Orders [`PreTickSet`] → [`TickSet`] → [`PostTickSet`] in [`Update`].
+/// Orders [`PreTickSet`] → [`TickSet`] → [`PostTickSet`] in [`Update`], and
+/// installs [`CorePlugin`], whose global entity every
+/// [`ActionOfQuery`](beet_action::prelude::ActionOfQuery) walks.
 fn spatial_set_plugin(app: &mut App) {
-	app.configure_sets(Update, TickSet.after(PreTickSet))
+	app.install_types::<CorePlugin>()
+		.configure_sets(Update, TickSet.after(PreTickSet))
 		.configure_sets(Update, PostTickSet.after(TickSet));
 }
 
