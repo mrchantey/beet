@@ -11,7 +11,7 @@ order = 1
 
 | file | route |
 | --- | --- |
-| `routes/index.md` | `/` |
+| `routes/index.mdx` | `/` |
 | `routes/recipes/index.md` | `/recipes` |
 | `routes/recipes/borscht.md` | `/recipes/borscht` |
 | `routes/counter.bsx` | `/counter` |

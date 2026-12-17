@@ -17,7 +17,7 @@ use beet_core::prelude::*;
 ///
 /// # Example
 /// ```bsx
-/// <Command exe="cargo" args={["build","--release"]} cwd="crates/foo" env={["RUST_LOG=info"]}/>
+/// <Command exe="cargo" args=["build","--release"] cwd="crates/foo" env=["RUST_LOG=info"]/>
 /// ```
 ///
 /// ## Errors
@@ -32,7 +32,7 @@ pub async fn Command(
 	/// errors when the action runs.
 	#[field]
 	exe: SmolStr,
-	/// Arguments passed to `exe`, authored as `args={["build","--release"]}`.
+	/// Arguments passed to `exe`, authored as `args=["build","--release"]`.
 	#[field]
 	args: Vec<SmolStr>,
 	/// Working directory for the child. Empty inherits the current directory; a
@@ -41,7 +41,7 @@ pub async fn Command(
 	#[field]
 	cwd: SmolStr,
 	/// Environment variables to set, each `"KEY=VALUE"`, authored as
-	/// `env={["KEY=val"]}`. These are added to (not replacing) the inherited env.
+	/// `env=["KEY=val"]`. These are added to (not replacing) the inherited env.
 	#[field]
 	env: Vec<SmolStr>,
 	cx: ActionContext,

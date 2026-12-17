@@ -983,7 +983,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_malformed_page_names_its_place() {
 		let store = test_package::store(&[(
-			"post.md",
+			"post.mdx",
 			"# Title\n\n<p>\n<b bx:nope=\"x\"></b>\n</p>",
 		)])
 		.await;
@@ -995,7 +995,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("post.md:4:1: `bx:nope`");
+			.xpect_contains("post.mdx:4:1: `bx:nope`");
 	}
 
 	/// A page whose metadata breaks the rules fails the check, one
@@ -1283,7 +1283,7 @@ mod test {
 		let (_store, root) = card_package(
 			&mut world,
 			r#"<StringField name="title"/><i>{$prop:title}</i>"#,
-			r#"<Instance document="./Card" props={{title:"one"}}/>"#,
+			r#"<Instance document="./Card" props={title:"one"}/>"#,
 		)
 		.await;
 		edit_scene(

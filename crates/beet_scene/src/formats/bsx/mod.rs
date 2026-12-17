@@ -22,11 +22,11 @@
 //! # Syntax
 //!
 //! Lowercase tags are HTML [`Element`]s; attributes become attribute child
-//! entities; text becomes a [`Value`]. A braced `{..}` block is the value
-//! grammar: a `{literal}` lowers to a [`Value`], a `{$scheme:address}` binding
-//! to its reactive sync components. `<script>` and `<style>` read their body as
-//! raw text, HTML's own rule. An uppercase tag or a spread nothing is
-//! registered under is not an error:
+//! entities; text becomes a [`Value`]. A `{..}` block in text position is the
+//! value grammar: a `{literal}` lowers to a [`Value`], a `{$scheme:address}`
+//! binding to its reactive sync components. `<script>` and `<style>` read
+//! their body as raw text, HTML's own rule. An uppercase tag or a spread
+//! nothing is registered under is not an error:
 //! it is held with its value in the entity's [`Unregistered`] and, for
 //! a tag, builds its children anyway, so a lean binary loads the same document
 //! shape a full one does and only its behavior is missing.
@@ -41,6 +41,61 @@
 //! so an excluded route still reports why it is missing rather than 404ing.
 //! Asserting the same condition instead of applying it is
 //! [`RequireCfg`], which refuses the whole load.
+//!
+//! ## Values
+//!
+//! An attribute value has one spelling. A quoted value is a string
+//! (`name="Ada"`). An unquoted value is the value grammar, read as one
+//! balanced value, so whitespace, `>` and `/>` end it only outside a bracket
+//! or a string:
+//!
+//! ```text
+//! min=1  always=true  align=Center      a scalar or a unit variant
+//! features=["web_ui", "atproto"]        a list
+//! filter=GlobFilter{exclude:["a/**"]}   a named, tuple or enum literal,
+//! fill=Rgb(1, 2, 3)                     ie a struct or tuple variant
+//! value=$record:level                   a reference, its address read on
+//! value=$entity:slider/Slider.value/>   past a `/` up to the `/>`
+//! props={title:"Hi"}                    a struct or map
+//! ```
+//!
+//! In markup a `{..}` escapes into a value: in text a block is one
+//! (`{$record:name}`), and in an attribute list a bare `{..}` is a spread
+//! (`{Comp}`, `{(A, B)}`). After `=` the value is already there, so it is
+//! never braced and a `{..}` is a struct: braces around another value are
+//! refused with the spelling to write (`min={1}` is `min=1`), as is a value
+//! leaving a bracket open, and an HTML unquoted string is refused whole
+//! (`charset=utf-8` is quoted). The HTML and XML dialects read none of this.
+//! Mdx embeds BSX and reads all of it, while markdown embeds HTML, its
+//! unquoted values strings (`BsxFragmentToken`).
+//!
+//! ## The head
+//!
+//! An entity's tag is its **head**. A tag is no second spelling of a spread:
+//! it names the entity's key (`0/Route.1`, to which a spread adds nothing),
+//! takes attribute syntax as its fields, bindings included
+//! (`<Dial value=$record:level/>`), and owns the children, which a template
+//! or an [`Instance`] slots, a [`HoldChildren`] type holds and a
+//! [`FromElement`] type reads whole. A spread rides on the entity the head
+//! made. A lowercase tag is the head `Element("div")`, so each pair below
+//! lowers to the same components, differing only in its key (`div.0`,
+//! `Entity.0`):
+//!
+//! ```text
+//! <div/>                            <Entity {Element("div")}/>
+//! <Route path="a" {HelpHandler}/>   <Entity {(Route{path:"a"}, HelpHandler)}/>
+//! ```
+//!
+//! `<Entity>` is the headless tag: an entity whose components are all
+//! spreads, rendering no element. It is the tag for a group carrying
+//! spreads, directives and children
+//! (`<Entity bx:cfg="feature:atproto">..</Entity>`), or for a document root
+//! carrying metadata (`<Entity {DocMeta{title:"Blog"}}>..</Entity>`), never a
+//! `<div>`, which paints as a box. Since only its tag lowers a type that
+//! reads its element, a [`HoldChildren`] type or an [`Instance`] in a spread
+//! is refused with the tag to write. A directive keeps `bx:` on every tag,
+//! `<Entity>` included, since a component tag's bare attributes are its
+//! fields, which a bare `ref` or `key` would collide with.
 //!
 //! ## Entities and keys
 //!
@@ -224,11 +279,11 @@
 //! ```text
 //! <!-- widgets/Card.bsx -->
 //! <StringField name="title" default="Untitled" description="The heading"/>
-//! <U32Field name="count" min={1} max={12} default={3}/>
+//! <U32Field name="count" min=1 max=12 default=3/>
 //! <section><h2>{$prop:title}</h2><slot/></section>
 //!
 //! <!-- a page -->
-//! <Instance document="widgets/Card.bsx" props={{title:"Intro"}}><p>hi</p></Instance>
+//! <Instance document="widgets/Card.bsx" props={title:"Intro"}><p>hi</p></Instance>
 //! ```
 //!
 //! The document is read once and held as data, and each instance builds it under the
@@ -244,7 +299,7 @@
 //! it means to change, and `required` alone makes an instance pass the field.
 //!
 //! `props` is one value of any shape, an object, a scalar, a list or one whole
-//! binding (`props={$record:tags}`), completed from the defaults (an omitted root
+//! binding (`props=$record:tags`), completed from the defaults (an omitted root
 //! its own, every absent field its own) and checked against the target's
 //! schema at compile, and again as it activates, where an instance the schema refuses
 //! renders the refusal in its place. A document declaring no field takes no
@@ -285,21 +340,21 @@
 //!
 //! # Authoring
 //!
-//! Every entity is authored under the tag of the type it most *is*. `<div>` and
-//! `<span>` mean "this paints as a box of text" and are never a carrier for the
-//! real type: a behavior loop is `<Repeat>`, a thread is `<Thread>`, a route is
-//! `<Route>`, and whatever is left over rides a `{spread}` on that same entity.
-//! Bad: `<div {(Route{path:"deploy"}, ExchangeSequence)}>`; good:
-//! `<Route path="deploy" {ExchangeSequence}>`. Between co-located types the
-//! entity's action wins (one action per entity, see `beet_action`):
-//! `<Repeat {RunThread}>`, not `<RunThread {Repeat}>`; absent an action, the
-//! noun the entity names wins: `<Thread {(Sequence, FsStore{path:".."})}>`.
+//! Every entity is authored under the tag of the type it most *is*, its head
+//! ("The head" above). `<div>` and `<span>` mean "this paints as a box of
+//! text" and are never a carrier for the real type: a behavior loop is
+//! `<Repeat>`, a thread is `<Thread>`, a route is `<Route>`, and whatever is
+//! left over rides a `{spread}` on that same entity. Bad:
+//! `<div {(Route{path:"deploy"}, ExchangeSequence)}>`; good:
+//! `<Route path="deploy" {ExchangeSequence}>`. Between two uppercase
+//! candidates the choice is judgment, read from what the entity is: often
+//! its action (`<Repeat {RunThread}>`, not `<RunThread {Repeat}>`), often the
+//! noun it names (`<Thread {(Sequence, FsStore{path:".."})}>`, the route
+//! above).
 //!
 //! A generic type resolves by base name to its sole registered instantiation,
 //! as a tag exactly as in a spread, so `<Repeat>`, `<Sequence>` and
-//! `<RepeatTimes total_times=2>` all author directly. For a plain grouping use
-//! `<Fragment>`, not `<div>`: it carries spreads, directives and children but
-//! emits no element.
+//! `<RepeatTimes total_times=2>` all author directly.
 //!
 //! `<Tag/>` resolves a component or template by short type path, keys it in the
 //! body by its def id ([`DefIds`]), and spawns its own entity; `{Spread}` /

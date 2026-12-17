@@ -45,7 +45,7 @@ pub fn AtprotoRoutes() -> impl Bundle {
 /// ([`AtprotoCallback`]).
 ///
 /// ```bsx
-/// <Fragment bx:cfg="feature:atproto"><AtprotoClientRoutes/></Fragment>
+/// <Entity bx:cfg="feature:atproto"><AtprotoClientRoutes/></Entity>
 /// ```
 #[template]
 pub fn AtprotoClientRoutes() -> impl Bundle {

@@ -428,7 +428,7 @@ fn add_domain(table: &mut Table) {
 	// one short of a rust expression.
 	table.add(|value: &Value| match value {
 		Value::Str(source) => value_schema(source.as_str()).map(Some),
-		// a JSON Schema written as the object it is, `schema={{type:"string"}}`
+		// a JSON Schema written as the object it is, `schema={type:"string"}`
 		Value::Map(_) => ValueSchema::from_value(value).map(Some),
 		_ => Ok(None),
 	});

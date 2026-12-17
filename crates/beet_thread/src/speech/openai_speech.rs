@@ -17,7 +17,7 @@ use bevy::ecs::world::DeferredWorld;
 /// <!-- OpenAI, its key the `OPENAI_API_KEY` record -->
 /// <OpenAiSpeechSynth voice="alloy"/>
 /// <!-- a local Kokoro, no key -->
-/// <OpenAiSpeechSynth url="http://127.0.0.1:9000/v1/audio/speech" model="kokoro" voice="am_michael" key={None}/>
+/// <OpenAiSpeechSynth url="http://127.0.0.1:9000/v1/audio/speech" model="kokoro" voice="am_michael" key=None/>
 /// ```
 ///
 /// It answers a clip, 24 kHz mono PCM, and speaks it through a given output,

@@ -28,8 +28,8 @@ use beet::prelude::*;
 /// store, the runtimes, the worker and the island route, and two pages linking
 /// each other, every page booting the tab at once.
 const ENTRY: &str = r#"<Package name="islands" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
-	<Runtime name="beet-sw" platform="browser" features={["web_sw"]}/>
+	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+	<Runtime name="beet-sw" platform="browser" features=["web_sw"]/>
 </Package>
 <CallOnReady {(HttpServer, DomServer)}>
 	<InMemoryTableStore {PackageTableStore}/>

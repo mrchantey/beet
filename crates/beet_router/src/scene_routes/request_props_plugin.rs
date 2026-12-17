@@ -391,7 +391,7 @@ mod test {
 	use beet_scene::prelude::*;
 
 	/// A card taking a title, a mode and a count.
-	const CARD: &str = r##"<StringField name="title" description="The heading"/><StringField name="mode" default="auto"/><U32Field name="count" default={1}/><SchemaField name="accent" schema="org.beet.core#color" default="#000000"/><h2>{$prop:title}</h2><i>{$prop:mode}</i><b>{$prop:count}</b>"##;
+	const CARD: &str = r##"<StringField name="title" description="The heading"/><StringField name="mode" default="auto"/><U32Field name="count" default=1/><SchemaField name="accent" schema="org.beet.core#color" default="#000000"/><h2>{$prop:title}</h2><i>{$prop:mode}</i><b>{$prop:count}</b>"##;
 
 	/// A runtime serving `card`, the card instanced per request under
 	/// `adapter`, its router `strict` where asked.
@@ -402,7 +402,7 @@ mod test {
 			false => "",
 		};
 		let main = format!(
-			r#"<Router {{HelpHandler}}{strict}><Route path="card" {{PrefabPage}}><template><Instance document="./Card" props={{{{title:"Hi", mode:"light"}}}} {{{adapter}}}/></template></Route></Router>"#
+			r#"<Router {{HelpHandler}}{strict}><Route path="card" {{PrefabPage}}><template><Instance document="./Card" props={{title:"Hi", mode:"light"}} {{{adapter}}}/></template></Route></Router>"#
 		);
 		let root = test_package::load_files(&mut world, &[
 			("Card.bsx", CARD),
@@ -553,10 +553,10 @@ mod test {
 	async fn a_scalar_root_reads_its_key() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = test_package::load_files(&mut world, &[
-			("Count.bsx", r#"<U32Field default={1}/><b>{$prop}</b>"#),
+			("Count.bsx", r#"<U32Field default=1/><b>{$prop}</b>"#),
 			(
 				"main.bsx",
-				r#"<Router><Route path="count" {PrefabPage}><template><Instance document="./Count" props={2} {RequestProps{key:"count"}}/></template></Route></Router>"#,
+				r#"<Router><Route path="count" {PrefabPage}><template><Instance document="./Count" props=2 {RequestProps{key:"count"}}/></template></Route></Router>"#,
 			),
 		])
 		.await;
@@ -578,7 +578,7 @@ mod test {
 			("Card.bsx", CARD),
 			(
 				"main.bsx",
-				r#"<Router {HelpHandler}><Route path="card" {PrefabPage}><template><Instance document="./Card" props={{title:"Hi", mode:"light"}} {RequestProps{pin:["mode"]}}/></template></Route><Route path="form" {ScenePage{document:"form.bsx"}}/></Router>"#,
+				r#"<Router {HelpHandler}><Route path="card" {PrefabPage}><template><Instance document="./Card" props={title:"Hi", mode:"light"} {RequestProps{pin:["mode"]}}/></template></Route><Route path="form" {ScenePage{document:"form.bsx"}}/></Router>"#,
 			),
 			("form.bsx", r#"<RouteForm route="card"/>"#),
 		])
@@ -659,7 +659,7 @@ mod test {
 			("Card.bsx", CARD),
 			(
 				"card.bsx",
-				r#"<Instance document="./Card" props={{title:"Hi", mode:"light"}} {RequestProps{pin:["mode"]}}/>"#,
+				r#"<Instance document="./Card" props={title:"Hi", mode:"light"} {RequestProps{pin:["mode"]}}/>"#,
 			),
 			("main.bsx", &main),
 		])
@@ -695,7 +695,7 @@ mod test {
 			("Card.bsx", CARD),
 			(
 				"Layout.bsx",
-				r#"<main><Instance document="./Card" props={{title:"Hi"}} {RequestProps}/></main>"#,
+				r#"<main><Instance document="./Card" props={title:"Hi"} {RequestProps}/></main>"#,
 			),
 			("page.bsx", r#"<Instance document="./Layout"/>"#),
 			("main.bsx", &main),
@@ -724,12 +724,12 @@ mod test {
 			("Card.bsx", CARD),
 			(
 				"card.bsx",
-				r#"<Instance document="./Card" props={{title:"Hi", mode:"light"}} {RequestProps{pin:["mode"]}}/>"#,
+				r#"<Instance document="./Card" props={title:"Hi", mode:"light"} {RequestProps{pin:["mode"]}}/>"#,
 			),
 			("page.bsx", r#"<section><Instance document="./card"/></section>"#),
 			(
 				"rows.bsx",
-				r#"<template><Instance document="./Card" props={{title:"Hi"}} {RequestProps}/></template>"#,
+				r#"<template><Instance document="./Card" props={title:"Hi"} {RequestProps}/></template>"#,
 			),
 			("main.bsx", "<Router/>"),
 		])
@@ -777,7 +777,7 @@ mod test {
 			("Count.bsx", r#"<U32Field name="title"/><b>{$prop:title}</b>"#),
 			(
 				"page.bsx",
-				r#"<Instance document="./Card" props={{title:"Hi"}} {RequestProps}/><Instance document="./Count" props={{title:2}} {RequestProps}/>"#,
+				r#"<Instance document="./Card" props={title:"Hi"} {RequestProps}/><Instance document="./Count" props={title:2} {RequestProps}/>"#,
 			),
 			("main.bsx", "<Router/>"),
 		])
@@ -788,7 +788,7 @@ mod test {
 			("Card.bsx", CARD),
 			(
 				"page.bsx",
-				r#"<Instance document="./Card" props={{title:"Hi", mode:"light"}} {RequestProps{pin:["mode"]}}/><Instance document="./Card" props={{title:"Hi"}} {RequestProps{only:["mode"]}}/>"#,
+				r#"<Instance document="./Card" props={title:"Hi", mode:"light"} {RequestProps{pin:["mode"]}}/><Instance document="./Card" props={title:"Hi"} {RequestProps{only:["mode"]}}/>"#,
 			),
 			("main.bsx", "<Router/>"),
 		])
@@ -813,7 +813,7 @@ mod test {
 			("kit/Card.bsx", CARD),
 			(
 				"kit/Banner.bsx",
-				r#"<Instance document="./Card" props={{title:"Hi"}} {RequestProps{only:["title"]}}/>"#,
+				r#"<Instance document="./Card" props={title:"Hi"} {RequestProps{only:["title"]}}/>"#,
 			),
 			("page.bsx", r#"<Instance document="kit/Banner.bsx"/>"#),
 			("main.bsx", &main),

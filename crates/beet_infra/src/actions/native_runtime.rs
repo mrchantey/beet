@@ -122,7 +122,7 @@ mod test {
 	#[beet_core::test(timeout_ms = 300_000)]
 	async fn builds_whatever_the_log_level() {
 		build(
-			r#"<Runtime name="server" platform="linux-x64" features={["no-such-feature"]}/>"#,
+			r#"<Runtime name="server" platform="linux-x64" features=["no-such-feature"]/>"#,
 		)
 		.await
 		.xpect_contains("no-such-feature");

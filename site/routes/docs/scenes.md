@@ -54,7 +54,7 @@ The encoding is not the scene. A compiled scene's body is stored as postcard byt
 </CallOnReady>
 ```
 
-Each tag is an entity, each attribute or `{spread}` a component and each nested tag a child. Written as JSON it compiles to the same scene, and a runtime cannot tell the two apart.
+Each tag is an entity and its head, the type it most is, its attributes that type's fields, each `{spread}` a further component riding on it and each nested tag a child. `<Entity>` is an entity with no head, carrying only spreads. A quoted attribute value is a string and an unquoted one typed, `min=1`, `tags=["a", "b"]`, `props={title:"Hi"}`, never braced, since braces in markup escape into a value and after `=` the value is already there. Written as JSON it compiles to the same scene, and a runtime cannot tell the two apart.
 
 ## Branches, package records and releases
 
@@ -79,11 +79,11 @@ A document declares its schema as fields, each an entity of its own that renders
 ```html
 <!-- widgets/Card.bsx -->
 <StringField name="title" required description="The card's heading"/>
-<U32Field name="count" min={1} max={12} default={3}/>
+<U32Field name="count" min=1 max=12 default=3/>
 <section><h2>{$prop:title}</h2><slot/></section>
 
 <!-- a page -->
-<Instance document="widgets/Card.bsx" props={{title:"Intro"}}/>
+<Instance document="widgets/Card.bsx" props={title:"Intro"}/>
 ```
 
 A document of fields alone is a shape, which another document's field or a seed names by path, so the shared part of a larger schema is a file. Since a field is an entity, editing a document's schema in the scene editor is a scene edit like any other, and every instance follows, one the new schema refuses showing why in its place. The full grammar is the BSX authoring rules, the scene crate's `bsx` module docs.

@@ -116,13 +116,13 @@ mod test {
 
 	/// Spawn `markdown` under a fresh root, answering the root.
 	#[cfg(feature = "markdown")]
-	fn markdown_world(markdown: &str) -> (World, Entity) {
+	fn mdx_world(mdx: &str) -> (World, Entity) {
 		let mut world =
 			(ParsePlugin, MaterialStylePlugin::default()).into_world();
 		let root = world.spawn_empty().id();
 		ParseContext::new(
 			&mut world.entity_mut(root),
-			&MediaBytes::new_markdown(markdown),
+			&MediaBytes::new_str(MediaType::Mdx, mdx),
 		)
 		.parse()
 		.unwrap();
@@ -155,13 +155,13 @@ mod test {
 			.xpect_false();
 	}
 
-	/// A `bx:style` directive on a block element embedded in **markdown**
-	/// lowers as in `.bsx`. Regression for the markdown path silently
-	/// dropping the directive (the hero stayed unstyled on the landing page).
+	/// A `bx:style` directive on a block element embedded in **mdx** lowers
+	/// as in `.bsx`. Regression for the markdown path silently dropping the
+	/// directive (the hero stayed unstyled on the landing page).
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
-	fn lowers_in_markdown() {
-		let (world, root) = markdown_world(
+	fn lowers_in_mdx() {
+		let (world, root) = mdx_world(
 			"<div bx:style=\"display=Flex max-width=Rem(40.0)\">inner</div>",
 		);
 		let div = world.entity(root).get::<Children>().unwrap()[0];
@@ -169,13 +169,13 @@ mod test {
 			.xpect_eq(style::Length::Rem(40.0));
 	}
 
-	/// Two distinct directives embedded in **markdown** each keep their own.
+	/// Two distinct directives embedded in **mdx** each keep their own.
 	/// Regression for the span collision, where a markdown fragment's span is
 	/// relative to its own html block and the second directive was dropped.
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
-	fn keeps_two_apart_in_markdown() {
-		let (world, root) = markdown_world(
+	fn keeps_two_apart_in_mdx() {
+		let (world, root) = mdx_world(
 			"<div bx:style=\"max-width=Rem(10.0)\">a</div>\n\n\
 			 <div bx:style=\"max-width=Rem(20.0)\">b</div>",
 		);
@@ -250,10 +250,10 @@ mod test {
 	#[beet_core::test]
 	fn outranks_every_rule() {
 		let (mut world, _) = inline_style_world(
-			r#"<Fragment>
+			r#"<Entity>
 	<Rule tag="div" max-width=Rem(10.0)/>
 	<div bx:style="max-width=Rem(20.0)"/>
-</Fragment>"#,
+</Entity>"#,
 		);
 		let div = world
 			.query_filtered::<Entity, With<InlineStyle>>()

@@ -51,7 +51,7 @@ use serde::de::DeserializeSeed;
 /// layout and redirects while the urls stay where they were.
 ///
 /// ```bsx
-/// <RoutesFolder src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
+/// <RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
 /// <Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
 ///     <RoutesFolder src="routes/blog"/>
 /// </Route>
@@ -66,7 +66,7 @@ pub struct RoutesFolder {
 	///
 	/// A bare string or list authors the include allowlist
 	/// (`filter="docs/**"`); the struct literal names either list
-	/// (`filter={GlobFilter{exclude:["blog/**"]}}`).
+	/// (`filter=GlobFilter{exclude:["blog/**"]}`).
 	pub filter: GlobFilter,
 }
 
@@ -495,7 +495,7 @@ mod test {
 		let mut world = world();
 		let root = site(
 			&mut world,
-			r#"<RoutesFolder src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
+			r#"<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
 			<Route path="blog"><RoutesFolder src="routes/blog"/></Route>"#,
 			&[
 				("routes/index.md", "# Home"),
@@ -527,7 +527,7 @@ mod test {
 			),
 			(
 				"routes/blog/index.bsx",
-				r#"<Fragment {DocMeta{title: "The Harvest", created: "2025-09-06"}} {RouteMeta{sidebar_label: "Blog"}}><h1>Blog</h1></Fragment>"#,
+				r#"<Entity {DocMeta{title: "The Harvest", created: "2025-09-06"}} {RouteMeta{sidebar_label: "Blog"}}><h1>Blog</h1></Entity>"#,
 			),
 			("routes/post.md", "+++\ntitle = \"A Post\"\n+++\n\n# Post"),
 		])
@@ -628,7 +628,7 @@ mod test {
 			("routes/post.md", "+++\ntitle = \"A Post\"\n+++\n\n# Post"),
 			(
 				"notes/plan.bsx",
-				r#"<Fragment {DocMeta{title: "The Plan"}}><p>plan</p></Fragment>"#,
+				r#"<Entity {DocMeta{title: "The Plan"}}><p>plan</p></Entity>"#,
 			),
 			("notes/untitled.md", "# Untitled"),
 		])

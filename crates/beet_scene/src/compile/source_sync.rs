@@ -544,7 +544,7 @@ mod test {
 	use crate::prelude::*;
 
 	const MAIN: &str = r#"<Package name="todos" version="0.1.0"/>
-<AutomergeFiles paths={["theme.json"]}/>
+<AutomergeFiles paths=["theme.json"]/>
 <main/>"#;
 
 	fn entry() -> FwdPath { fwd_path!("todos/main.bsx") }
@@ -896,7 +896,7 @@ mod test {
 		let laptop = source(&[(
 			"todos/main.bsx",
 			r#"<Package name="todos" version="0.1.0"/>
-<AutomergeFiles paths={["*.bsx"]}/>"#,
+<AutomergeFiles paths=["*.bsx"]/>"#,
 		)])
 		.await;
 		compile(&laptop)

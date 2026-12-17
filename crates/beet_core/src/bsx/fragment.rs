@@ -2,18 +2,18 @@
 //!
 //! Unlike the document parser it never requires the fragment to balance, so a
 //! stack-based caller (the markdown interleaving builder) can feed it one
-//! `pulldown-cmark` HTML fragment at a time. It shares the cursor, the
-//! attribute grammar and the value grammar with [`super::parse`], so embedded
-//! markup resolves through the one parser.
+//! `pulldown-cmark` HTML fragment at a time. It shares the cursor and the
+//! attribute grammar of [`super::parse`] in the fragment's dialect, HTML for
+//! markdown and BSX for mdx, so embedded markup reads as a document in that
+//! dialect would.
 
 use super::ast::*;
 use super::cursor::Cursor;
-use super::parse::is_attr_key_char;
 use super::parse::is_tag_char;
+use super::parse::parse_attributes;
 use super::parse::refuse_reserved_tag;
 use super::parse::take_braced;
 use super::span::*;
-use super::value::*;
 use crate::prelude::*;
 use core::ops::Range;
 
@@ -52,17 +52,19 @@ pub enum BsxFragmentToken<'a> {
 	Comment(&'a str),
 	/// The value of a `<!DOCTYPE ..>`, the `DOCTYPE` keyword stripped.
 	Doctype(&'a str),
-	/// The raw inner text of an `{expr}` block, when expressions are enabled.
+	/// The raw inner text of an `{expr}` block, in BSX text.
 	Expr(&'a str),
 }
 
-/// Configuration for [`BsxFragmentToken::parse_fragment`], mirroring the markup quirks an embedded
-/// HTML fragment needs: `{expr}` splitting, `<script>`/`<style>` raw text, and
-/// `{{expr}}` inside that raw text.
+/// Configuration for [`BsxFragmentToken::parse_fragment`]: the dialect
+/// embedded markup is read in, `<script>`/`<style>` raw text, and `{{expr}}`
+/// inside that raw text.
 #[derive(Debug, Clone)]
 pub struct BsxFragmentConfig {
-	/// Whether `{expr}` blocks are split out of text and attribute position.
-	pub expressions: bool,
+	/// The dialect attributes and text are read in: HTML by default, as
+	/// markdown embeds it, or BSX, as mdx does, whose text splits out
+	/// `{expr}` blocks and whose attributes are the value grammar.
+	pub markup: BsxParseConfig,
 	/// Whether `{{expr}}` blocks inside raw-text elements are split out.
 	pub raw_text_expressions: bool,
 	/// Element names whose content is raw text, ie `script`, `style`.
@@ -74,7 +76,7 @@ pub struct BsxFragmentConfig {
 impl Default for BsxFragmentConfig {
 	fn default() -> Self {
 		Self {
-			expressions: false,
+			markup: BsxParseConfig::html(),
 			raw_text_expressions: false,
 			raw_text_elements: vec!["script".into(), "style".into()],
 			raw_character_data_elements: vec![
@@ -181,16 +183,16 @@ fn parse_fragment_token<'a>(
 		return Ok(Some(BsxFragmentToken::Close { tag }));
 	}
 	if cursor.starts_with("<") {
-		return parse_fragment_open(cursor).map(Some);
+		return parse_fragment_open(cursor, config).map(Some);
 	}
-	if config.expressions && cursor.peek() == Some('{') {
+	if config.markup.is_bsx() && cursor.peek() == Some('{') {
 		let inner = take_braced(cursor)?;
 		return Ok(Some(BsxFragmentToken::Expr(inner.rest())));
 	}
-	// verbatim text up to the next `<` (and `{` when expressions are enabled).
+	// verbatim text up to the next `<`, and in BSX the next `{`.
 	let start = cursor.offset();
-	let text =
-		cursor.take_while(|ch| ch != '<' && !(config.expressions && ch == '{'));
+	let text = cursor
+		.take_while(|ch| ch != '<' && !(config.markup.is_bsx() && ch == '{'));
 	if text.is_empty() {
 		// a stray char (eg a `<` not starting a valid tag): consume it as text so
 		// the loop advances, matching lenient HTML.
@@ -205,9 +207,11 @@ fn parse_fragment_token<'a>(
 	Ok(Some(BsxFragmentToken::Text(text)))
 }
 
-/// Parse an opening tag into a fragment token.
+/// Parse an opening tag into a fragment token, its attributes read as the
+/// document parser reads them in the fragment's dialect.
 fn parse_fragment_open<'a>(
 	cursor: &mut Cursor<'a>,
+	config: &BsxFragmentConfig,
 ) -> Result<BsxFragmentToken<'a>> {
 	cursor.eat("<");
 	cursor.skip_ws();
@@ -215,8 +219,10 @@ fn parse_fragment_open<'a>(
 	if tag.is_empty() {
 		bevybail!("expected a tag name after `<`");
 	}
-	refuse_reserved_tag(tag)?;
-	let attributes = parse_fragment_attributes(cursor)?;
+	if config.markup.is_bsx() {
+		refuse_reserved_tag(tag)?;
+	}
+	let attributes = parse_attributes(cursor, &config.markup)?;
 	cursor.skip_ws();
 	// a `<br/>` self-closes; otherwise consume `>` and let the caller treat void
 	// elements (`<br>`) as self-closing too, matching the document parser.
@@ -231,114 +237,6 @@ fn parse_fragment_open<'a>(
 		attributes,
 		self_closing,
 	})
-}
-
-/// Parse the attributes of a fragment opening tag.
-///
-/// Embedded markup is HTML with BSX extensions: an unquoted `key=value` is a
-/// plain string (HTML), so a URL like `src=https://x//` is not run through the
-/// value grammar; only braced `key={..}` / bare `{..}` use the value grammar so
-/// `bx:` directives, spreads, and references still resolve.
-fn parse_fragment_attributes(cursor: &mut Cursor) -> Result<Vec<BsxAttribute>> {
-	let mut attributes = Vec::new();
-	loop {
-		cursor.skip_ws();
-		match cursor.peek() {
-			None | Some('>') => break,
-			Some('/') if cursor.starts_with("/>") => break,
-			// a bare-position spread `<el {..}>`.
-			Some('{') => {
-				let start = cursor.offset();
-				let spread = take_braced(cursor)?.read(parse_spread)?;
-				attributes.push(
-					BsxAttribute::spread(spread).with_span(cursor.span(start)),
-				);
-			}
-			_ => attributes.push(parse_fragment_attribute(cursor)?),
-		}
-	}
-	Ok(attributes)
-}
-
-/// Parse one fragment attribute: `key`, `key="v"`, `key=unquoted`, `key={..}`.
-///
-/// A fragment is always BSX (it already parses `{..}` spreads and
-/// expressions), so its `bx:` directives read as the document parser's
-/// ([`parse_attribute`]) do, and rewrite through the same set.
-fn parse_fragment_attribute(cursor: &mut Cursor) -> Result<BsxAttribute> {
-	let start = cursor.offset();
-	let key = cursor.take_while(is_attr_key_char).to_string();
-	if key.is_empty() {
-		bevybail!("expected an attribute name");
-	}
-	cursor.skip_ws();
-	if !cursor.eat("=") {
-		return BsxAttribute::new(key, AttrValue::Flag)
-			.with_span(cursor.span(start))
-			.xok();
-	}
-	cursor.skip_ws();
-	let value = match cursor.peek() {
-		Some('"') | Some('\'') => AttrValue::Str(parse_fragment_string(cursor)),
-		Some('{') => {
-			AttrValue::Expr(take_braced(cursor)?.read(parse_value_expr)?)
-		}
-		// unquoted HTML value: a plain string up to whitespace, `>` or `/>`. Per
-		// the HTML spec `/` does not terminate it, so URLs survive.
-		_ => fragment_unquoted_value(parse_unquoted_value(cursor)),
-	};
-	BsxAttribute::new(key, value)
-		.with_span(cursor.span(start))
-		.xok()
-}
-
-/// Read a quoted attribute string, returning its inner text verbatim.
-fn parse_fragment_string(cursor: &mut Cursor) -> String {
-	let quote = cursor.bump().unwrap();
-	let mut out = String::new();
-	while let Some(ch) = cursor.bump() {
-		if ch == quote {
-			break;
-		}
-		out.push(ch);
-	}
-	out
-}
-
-/// Read an unquoted HTML attribute value, terminated by whitespace, `>`, `=`,
-/// quotes, or a backtick (but not `/`, so a trailing-slash URL survives).
-fn parse_unquoted_value(cursor: &mut Cursor) -> String {
-	cursor
-		.take_while(|ch| {
-			!ch.is_whitespace()
-				&& ch != '>' && ch != '='
-				&& ch != '"' && ch != '\''
-				&& ch != '`'
-		})
-		.to_string()
-}
-
-/// Classify an unquoted fragment attribute value, resolving the forms that a
-/// component prop needs through the value grammar while keeping bare HTML values
-/// as plain strings:
-///
-/// - a Rust **qualified path** (`::`, eg `variant=ButtonVariant::Filled`) reaches
-///   a typed enum-variant prop;
-/// - a **boolean** (`true`/`false`, eg `vertical_lines=true`) reaches a typed
-///   `bool` prop, instead of the string `"true"` failing prop validation and
-///   dropping the whole template.
-///
-/// Both mirror what the document parser and `rsx!` accept. Every other unquoted
-/// value stays a plain string so HTML URLs survive verbatim (`src=https://x//`,
-/// whose `://` is never a path separator). A value that fails to parse falls back
-/// to a string, never an error.
-fn fragment_unquoted_value(raw: String) -> AttrValue {
-	if raw.contains("::") || raw == "true" || raw == "false" {
-		if let Ok(expr) = parse_value_expr(&mut Cursor::new(&raw)) {
-			return AttrValue::Expr(expr);
-		}
-	}
-	AttrValue::Str(raw)
 }
 
 /// Take raw text up to the matching `</tag>`, splitting `{{expr}}` blocks when
@@ -481,87 +379,64 @@ mod test {
 		attributes[1].value.clone().xpect_eq(AttrValue::Flag);
 	}
 
-	#[crate::test]
-	fn fragment_unquoted_value_is_plain_string() {
-		// an unquoted HTML URL is a string, not a value-grammar enum, and its
-		// trailing slash survives (the `/` does not self-close the tag).
-		let BsxFragmentToken::Open { attributes, .. } =
-			&fragment("<meta content=https://bevy.org//>")[0]
-		else {
-			panic!("expected open");
+	/// The attributes of the one open tag of `source`, read in `markup`.
+	fn attributes(source: &str, markup: BsxParseConfig) -> Vec<BsxAttribute> {
+		let config = BsxFragmentConfig {
+			markup,
+			..default()
 		};
-		attributes[0]
-			.value
-			.clone()
-			.xpect_eq(AttrValue::Str("https://bevy.org//".to_string()));
+		match tokens(source, &config).unwrap().remove(0) {
+			BsxFragmentToken::Open { attributes, .. } => attributes,
+			other => panic!("expected open, got {other:?}"),
+		}
 	}
 
+	/// Markdown embeds HTML: an unquoted value is a string, a url's trailing
+	/// slash its own (the `/` does not self-close the tag), and a spread or
+	/// `bx:` directive is refused, since only mdx reads BSX.
 	#[crate::test]
-	fn fragment_unquoted_qualified_path_is_value_expr() {
-		// an unquoted Rust qualified path (`::`) resolves through the value grammar
-		// so an embedded-markup component prop like `variant=ButtonVariant::Filled`
-		// reaches the typed enum, instead of staying the literal string (which
-		// silently fell back to the enum default). A URL's `://` is untouched.
-		let BsxFragmentToken::Open { attributes, .. } =
-			&fragment("<Button variant=ButtonVariant::Outlined>")[0]
-		else {
-			panic!("expected open");
+	fn markdown_reads_html() {
+		attributes(
+			"<Button variant=ButtonVariant::Outlined src=https://bevy.org//>",
+			BsxParseConfig::html(),
+		)
+		.into_iter()
+		.map(|attribute| attribute.value)
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			AttrValue::Str("ButtonVariant::Outlined".into()),
+			AttrValue::Str("https://bevy.org//".into()),
+		]);
+		let refused = |source: &str| {
+			tokens(source, &BsxFragmentConfig::default())
+				.unwrap_err()
+				.to_string()
 		};
-		let AttrValue::Expr(ValueExpr::Literal(DataLiteral::Enum(named))) =
-			&attributes[0].value
-		else {
-			panic!(
-				"expected an enum value expression, got {:?}",
-				attributes[0].value
-			);
-		};
-		named.name.as_str().xpect_eq("ButtonVariant::Outlined");
+		refused("<el {MyComponent}>").xpect_contains("`.mdx`");
+		refused(r#"<p bx:style="a=b">"#).xpect_contains("`.mdx`");
 	}
 
+	/// Mdx embeds BSX: an unquoted value is the value grammar, a spread
+	/// reads, and a braced value is refused as a document refuses it.
 	#[crate::test]
-	fn fragment_unquoted_bool_is_value_expr() {
-		// an unquoted `true`/`false` resolves through the value grammar so an
-		// embedded-markup component prop like `vertical_lines=true` reaches the
-		// typed `bool` prop, instead of the string `"true"` failing prop validation
-		// and dropping the whole template.
-		let BsxFragmentToken::Open { attributes, .. } =
-			&fragment("<Table vertical_lines=true>")[0]
-		else {
-			panic!("expected open");
-		};
+	fn mdx_reads_bsx() {
+		let attributes = attributes(
+			r#"<Rule class=["a", "b"] variant=ButtonVariant::Outlined {MyComponent}>"#,
+			BsxParseConfig::bsx(),
+		);
 		attributes[0].value.clone().xpect_eq(AttrValue::Expr(
-			ValueExpr::Literal(DataLiteral::Scalar(Value::Bool(true))),
+			ValueExpr::parse_str(r#"["a", "b"]"#).unwrap(),
 		));
-		// a bare word that is not a bool stays a plain string (an HTML URL/value).
-		let BsxFragmentToken::Open { attributes, .. } =
-			&fragment("<img loading=lazy>")[0]
-		else {
-			panic!("expected open");
+		matches!(attributes[1].value, AttrValue::Expr(_)).xpect_true();
+		matches!(attributes[2].value, AttrValue::Spread(_)).xpect_true();
+		let config = BsxFragmentConfig {
+			markup: BsxParseConfig::bsx(),
+			..default()
 		};
-		attributes[0]
-			.value
-			.clone()
-			.xpect_eq(AttrValue::Str("lazy".to_string()));
-	}
-
-	#[crate::test]
-	fn fragment_braced_attr_uses_value_grammar() {
-		let BsxFragmentToken::Open { attributes, .. } =
-			&fragment("<input value={$record:count=0}>")[0]
-		else {
-			panic!("expected open");
-		};
-		matches!(attributes[0].value, AttrValue::Expr(_)).xpect_true();
-	}
-
-	#[crate::test]
-	fn fragment_spread() {
-		let BsxFragmentToken::Open { attributes, .. } =
-			&fragment("<el {MyComponent}>")[0]
-		else {
-			panic!("expected open");
-		};
-		matches!(attributes[0].value, AttrValue::Spread(_)).xpect_true();
+		tokens(r#"<Rule class={["a"]}>"#, &config)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(r#"`class={["a"]}` is `class=["a"]`"#);
 	}
 
 	#[crate::test]
@@ -594,8 +469,8 @@ mod test {
 	#[crate::test]
 	fn fragment_expressions() {
 		let config = BsxFragmentConfig {
-			expressions: true,
-			..Default::default()
+			markup: BsxParseConfig::bsx(),
+			..default()
 		};
 		tokens("<p>hi {name}</p>", &config).unwrap().xpect_eq(vec![
 			BsxFragmentToken::Open {

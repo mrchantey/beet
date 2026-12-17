@@ -139,8 +139,8 @@
 //! # Fonts
 //!
 //! A typeface token names families, a face's files are declared like any
-//! rule: `<FontFace family="Inter" src={["assets/fonts/InterVariable.woff2",
-//! "assets/fonts/InterVariable.ttf"]} weight="100 900"/>`
+//! rule: `<FontFace family="Inter" src=["assets/fonts/InterVariable.woff2",
+//! "assets/fonts/InterVariable.ttf"] weight="100 900"/>`
 //! ([`FontFace`](crate::prelude::FontFace)) lands in the
 //! [`RuleSet`](crate::prelude::RuleSet) of its scope, owned by its entity and
 //! going with it. Each target takes what it reads: the web's page sheet

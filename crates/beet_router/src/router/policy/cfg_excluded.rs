@@ -15,7 +15,7 @@ use beet_net::prelude::*;
 /// That is what lets `bx:cfg` be the single mechanism for exclusion rather than
 /// needing a dispatch-time gate beside it.
 ///
-/// A tombstone with no path (a `<Fragment>`, a plain element) gets no route,
+/// A tombstone with no path (a `<Entity>`, a plain element) gets no route,
 /// because there is no name to answer at. It stays in the tree as data, which
 /// is still enough for a diagnostic to find it.
 ///
@@ -109,7 +109,7 @@ mod test {
 			.spawn((Router::with_defaults(), children![
 				CfgExcluded {
 					condition: "feature:infra".into(),
-					tag: "Fragment".into(),
+					tag: "Entity".into(),
 					path: "".into(),
 				},
 				(

@@ -17,7 +17,7 @@
      token.
 
 
-     <Rule class={["swatch", "primary"]}
+     <Rule class=["swatch", "primary"]
            width=Rem(8.0)
            height=Rem(3.0)
            background-color="$token:Primary"

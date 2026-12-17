@@ -56,10 +56,10 @@ showing it. A terminal records at its navigator instead.
 <PageShell flow=ShellFlow::Document>
 	<Wasm package="/package" server="dom" route="serve" slot="head"/>
 	<ServiceWorkerScript slot="head"/>
-	<Fragment slot="head">
+	<Entity slot="head">
 		<link rel="preload" href="/assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
 		<script src="/scripts/analytics.js" defer></script>
-	</Fragment>
+	</Entity>
 	<Header>
 		<MenuButton slot="leading"/>
 		<span slot="title" class="site-title">

@@ -45,7 +45,7 @@ use bevy::reflect::CreateTypeData;
 ///
 /// ```html
 /// <Package name="ui" version="0.1.0">
-/// 	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
+/// 	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
 /// </Package>
 /// ```
 #[derive(

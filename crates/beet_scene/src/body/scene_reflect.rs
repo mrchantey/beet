@@ -1026,7 +1026,7 @@ mod declaration_test {
 				)
 			};
 			// the declared fields land, the rest fill from `Default`
-			get(r#"<Fragment {Meta{title:"Blog", nested: Nested{order: 1}}}><h1>hi</h1></Fragment>"#)
+			get(r#"<Entity {Meta{title:"Blog", nested: Nested{order: 1}}}><h1>hi</h1></Entity>"#)
 				.unwrap()
 				.unwrap()
 				.xpect_eq(Meta {
@@ -1038,7 +1038,7 @@ mod declaration_test {
 					..default()
 				});
 			// a `YYYY-MM-DD` string coerces to the day it names
-			get(r#"<Fragment {Meta{created:"2025-09-06"}}/>"#)
+			get(r#"<Entity {Meta{created:"2025-09-06"}}/>"#)
 				.unwrap()
 				.unwrap()
 				.created
@@ -1046,9 +1046,9 @@ mod declaration_test {
 				.to_string()
 				.xpect_eq("2025-09-06");
 			// ..while an instant takes no string at all
-			get(r#"<Fragment {Meta{seen:"2025-09-06"}}/>"#).xpect_err();
+			get(r#"<Entity {Meta{seen:"2025-09-06"}}/>"#).xpect_err();
 			// a tuple spread names it alongside others
-			get(r#"<Fragment {(Meta{draft: true}, Extra)}/>"#)
+			get(r#"<Entity {(Meta{draft: true}, Extra)}/>"#)
 				.unwrap()
 				.unwrap()
 				.draft
@@ -1062,10 +1062,10 @@ mod declaration_test {
 				.unwrap()
 				.is_empty()
 				.xpect_true();
-			get(r#"<Fragment {Meta{order:"not-a-number"}}/>"#).xpect_err();
+			get(r#"<Entity {Meta{order:"not-a-number"}}/>"#).xpect_err();
 			// a declaration that cannot resolve is loud, never a default
 			let foreign =
-				declared(&parsers, r#"<Fragment {Foreign{note:"hi"}}/>"#)
+				declared(&parsers, r#"<Entity {Foreign{note:"hi"}}/>"#)
 					.unwrap();
 			BodyComponents::get::<Foreign>(&foreign, &registry)
 				.unwrap_err()
@@ -1080,7 +1080,7 @@ mod declaration_test {
 		let mut world = world();
 		let declared = declared(
 			&DocParsers::of(&world),
-			r#"<Fragment {(Meta{title:"Blog"}, Extra{note:"hi"}, Missing)}/>"#,
+			r#"<Entity {(Meta{title:"Blog"}, Extra{note:"hi"}, Missing)}/>"#,
 		)
 		.unwrap();
 		let entity = world.spawn_empty().id();
@@ -1109,7 +1109,7 @@ mod declaration_test {
 		let registry = world.resource::<AppTypeRegistry>().read();
 		let mut body = declared(
 			&DocParsers::of(&world),
-			r#"<Fragment {Meta{title:"Blog"}}/>"#,
+			r#"<Entity {Meta{title:"Blog"}}/>"#,
 		)
 		.unwrap();
 		body.declare_default::<Meta>("order", Value::Uint(3));

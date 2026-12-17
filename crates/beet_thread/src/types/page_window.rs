@@ -308,10 +308,10 @@ pub(crate) mod page_test {
 
 	/// A document page holding a window of its own person.
 	const WINDOW: &str = r#"
-<Fragment>
+<Entity>
 	<Thread bx:ref="window" {PageWindow}><CreateActor name="Ann" kind="User"/></Thread>
 	<ThreadView {ThreadRef($entity:window)}/>
-</Fragment>
+</Entity>
 "#;
 
 	const TEMPLATES: &[(&str, &str)] = &[

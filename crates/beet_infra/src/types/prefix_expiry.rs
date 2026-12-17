@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// copy of what is in them and expire never.
 ///
 /// Authored inline on the bucket, ie
-/// `expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}`. The prefix is a
+/// `expire_prefixes=[{prefix:"sqlite/", expire_days:180}]`. The prefix is a
 /// writer convention rather than a boundary (a grant is whole-bucket), so this
 /// is where a bucket says which of its conventions are disposable. Provider
 /// agnostic: an `S3BucketBlock` renders it as a lifecycle rule and an

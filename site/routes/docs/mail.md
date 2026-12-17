@@ -255,13 +255,13 @@ Now the automated part. One `.bsx` file declares the whole system, and the bound
 <Stack name="acme" {(AwsRegion("ap-southeast-2"), CloudflareAccount(".."), CloudflareZone{domain:"example.com", id:".."})}>
 	<DeployRoutes/>
 
-	<VpcBlock bx:ref="net" label="net" zones={["a"]} private_tier=false ipv6=true/>
+	<VpcBlock bx:ref="net" label="net" zones=["a"] private_tier=false ipv6=true/>
 	<SnsTopicBlock label="ses-events" name="acme-ses-events"
-		publishers={["ses.amazonaws.com"]}/>
+		publishers=["ses.amazonaws.com"]/>
 	<S3BucketBlock label="mail-blobs" force_destroy=false
 		runtime_write=true object_versioning=true/>
 	<S3BucketBlock label="archive" runtime_write=true
-		object_versioning=true expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}/>
+		object_versioning=true expire_prefixes=[{prefix:"sqlite/", expire_days:180}]/>
 
 	<StalwartBlock label="mail" hostname="mail.example.com"
 		blob_bucket="mail-blobs" backup_bucket="archive" stage="prod"
@@ -273,16 +273,16 @@ Now the automated part. One `.bsx` file declares the whole system, and the bound
 		alarms_topic="acme-ses-events"
 		{SesRelay{events_topic:"acme-ses-events"}}
 		stage="prod"
-		mailboxes={[
+		mailboxes=[
 			{localpart:"pete", admin:true},
 			{localpart:"probe"},
-		]}
-		aliases={[
+		]
+		aliases=[
 			{localpart:"postmaster", target:"pete"},
 			{localpart:"abuse", target:"pete"},
 			{localpart:"dmarc", target:"pete"},
 			{localpart:"tlsrpt", target:"pete"},
-		]}/>
+		]/>
 </Stack>
 ```
 
@@ -294,7 +294,7 @@ Some notes on the declarations that are not obvious from reading them:
 
 **The order of the `MailDomainBlock` tags is load-bearing, and nothing at the tag says so.** The first one declared becomes the server's *primary* domain, which settles two things you would not go looking for in a list of domains. It is what `system('domain')` resolves to, so it is the domain every outbound report is addressed from (`noreply-dmarc@<primary>`, section 7). And it is the only domain whose ACME order carries the *box's* own hostname, since that name belongs to no mail domain and has to ride along on one. Reordering the tags therefore moves the server's identity and reissues a certificate, and deleting the first tag hands both to whichever domain happens to be next. Put the domain you intend to keep second, directly behind the staging domain it will replace, so that retiring staging promotes the right one rather than the newsletter domain.
 
-**The VPC declares one public subnet in zone `a`.** The stack is one public EC2 box and one EBS volume that must share its availability zone, so `zones={["a"]} private_tier=false` says exactly that and emits one subnet. The topology is a declaration rather than a default because nothing in the block can infer it: leave those attributes off and you get two zones with a public and a private subnet in each, which is what an `<RdsPostgresBlock/>` subnet group requires and what a multi-zone workload wants. Subnets are free either way; the reason to declare the small one is that a private tier nothing sits in is a tier somebody will later wonder about. `ipv6=true` makes that public subnet dual-stack and the box takes one address out of its `/64` and publishes an `AAAA` beside its `A`; section 10 has what that changes.
+**The VPC declares one public subnet in zone `a`.** The stack is one public EC2 box and one EBS volume that must share its availability zone, so `zones=["a"] private_tier=false` says exactly that and emits one subnet. The topology is a declaration rather than a default because nothing in the block can infer it: leave those attributes off and you get two zones with a public and a private subnet in each, which is what an `<RdsPostgresBlock/>` subnet group requires and what a multi-zone workload wants. Subnets are free either way; the reason to declare the small one is that a private tier nothing sits in is a tier somebody will later wonder about. `ipv6=true` makes that public subnet dual-stack and the box takes one address out of its `/64` and publishes an `AAAA` beside its `A`; section 10 has what that changes.
 
 **The box is cattle; its data volume is not.** Machine config is cloud-init user data, and any change to that user data replaces the instance. Inbound SMTP during a rebuild is covered by sender retries, which run for days. What must survive that replacement is the mail itself, so Stalwart's SQLite database sits on its own encrypted gp3 volume at `/var/lib/stalwart`, a separate resource in the subnet's availability zone that is detached from the old box and reattached to the new one. Production defaults to `prevent_destroy` with a final snapshot; non-production defaults to disposable, so the same declaration can run a restore drill and then be destroyed. Set `data_volume_protected` explicitly only to override that stage-derived data grade.
 
@@ -340,7 +340,7 @@ Run `validate`, then `plan`, then the audit, before you deploy anything. `plan` 
 The allowlist belongs on the stack rather than on the audit verb, so that the audit at the tail of `deploy` and the standalone `audit` route read the same list. Every entry is a decision with a reason attached, and on a staging build most of them retire at the cutover:
 
 ```jsx
-<ZoneAudit allowed={[
+<ZoneAudit allowed=[
 	{name:"example.com", record_type:"MX",
 		reason:"the incumbent provider serves the apex until cutover"},
 	{name:"example.com", record_type:"TXT",
@@ -349,7 +349,7 @@ The allowlist belongs on the stack rather than on the audit verb, so that the au
 		reason:"acm dns validation, name computed by acm"},
 	{name:"mta-sts.stalwart.example.com",
 		reason:"wrangler's worker custom domain: record and certificate both"},
-]}/>
+]/>
 ```
 
 Two subtleties in writing one. Match DKIM selector names as *patterns*, because the SES selector token is computed and unknown until after the first apply, so the declared name is a terraform interpolation; collapsing `${...}` to a wildcard label keeps the audit useful *before* the first apply, which is exactly when a stray record does the most damage. And restrict a pattern by record type where you can, so that `_*.example.com` as a CNAME does not also swallow your `_dmarc`, `_mta-sts` and `_smtp._tls` TXTs.
@@ -519,13 +519,13 @@ A DMARC message passes when DKIM and SPF both passed aligned, is partial when on
 A mailbox's server side rules are declared on the mailbox, beside its localpart:
 
 ```jsx
-mailboxes={[
+mailboxes=[
 	{localpart:"info", filters:[
 		{folder:"Notifications/GitHub", read:true, from:["@github.com"]},
 		{folder:"Receipts", subject:["Your receipt", "Order confirmation"]},
 		{folder:"Robots", to:["alerts@example.com"]},
 	]},
-]}
+]
 ```
 
 A filter files matching mail into its `folder` (`/` nests) and, with `read:true`, marks it read. It matches when any of its conditions does: `from` a sender, where a full address matches exactly and `@example.com` the whole domain; `to` a recipient, the same forms, matched against `To`, `Cc` and the envelope recipient, so mail reaching the mailbox through an alias or a Bcc matches too; `subject` a case-insensitive substring. Validation refuses a filter with no condition, an empty condition (an empty substring matches everything), Inbox as the folder, and a `to` address on the domain that is neither a mailbox nor an alias of it, since that is a typo that would never match.
@@ -544,7 +544,7 @@ The cutover changes *which* domain the working system serves and nothing else. T
 
 Ahead of the window, each of these is safe on its own and none of them move mail:
 
-1. Add the apex `MailDomainBlock` with `records={MailRecords::IdentityOnly}`, so the SES identity, DKIM and configuration set exist and verify while every record that would move mail stays unpublished. Ours verified in under a minute, weeks ahead.
+1. Add the apex `MailDomainBlock` with `records=MailRecords::IdentityOnly`, so the SES identity, DKIM and configuration set exist and verify while every record that would move mail stays unpublished. Ours verified in under a minute, weeks ahead.
 2. Write the rollback: the exact incumbent MX and SPF values, captured from the live zone rather than from memory, ready to paste back. Keep the incumbent account paid and live until the window is a week behind you.
 3. Confirm the TTLs rather than lowering them on faith. On Cloudflare, records with the proxy off are TTL 1 meaning "auto", which is authoritative 300 seconds; there was nothing to lower.
 4. Run `plan` and read it. Ours showed the base AMI had drifted, which would have rebuilt the box inside the cutover apply. If the plan contains anything that is not a DNS record, deploy that part FIRST as its own baseline deploy, with the apex still `IdentityOnly`: it absorbs the churn and proves the whole path end to end while the incumbent still holds the apex, and the cutover apply then replaces nothing.
@@ -586,7 +586,7 @@ The layers, ordered by how much losing them would hurt:
 4. **Off-box.** A systemd timer on the box runs SQLite's online `.backup`, checks `PRAGMA integrity_check` on the result, uploads it under `sqlite/` in the `archive` bucket, downloads it again, compares the bytes and re-verifies the copy that came back. The backup runs *on the box* rather than from a deploy machine, because a backup that only happens while somebody is deploying is not a backup. The `sqlite/` prefix expires at 180 days, which is only safe because the live database is on the volume and not in that bucket.
 5. **Blobs.** S3 versioning, a lifecycle expiring noncurrent versions, a public access block and server-side encryption. Message bodies were never in the database and are not in these snapshots.
 6. **Off-account.** Everything above lives in the one AWS account, so a compromised credential or a closed account takes the record and every copy of it in the same afternoon. `<R2BucketBlock label="cold-backups" location="weur" retain_days=30/>` is a bucket in Cloudflare's account, declared by the same apply; the box's `cold_bucket` names it and gains a second nightly timer that copies the newest snapshot and every blob across with `rclone`, reading both sides back and comparing bytes before it calls the snapshot copied. Copy, never sync: nothing in that script deletes and every copy is `--ignore-existing`, so a deletion upstream stops at the archive instead of reaching it and this side only ever appends. R2 keeps no object versions, so `retain_days` is the undo's replacement: a bucket lock R2 enforces itself, refusing a delete or an overwrite of anything younger than its window to every credential that reaches the objects, the parked token and a lifecycle rule included. A bucket declaring no window is refused at render unless it says `accept_data_loss=true`. The section below is about this layer, since it is the one with a human step in it.
-7. **Everything else regenerates:** config from git, the box from user data, secrets re-mintable. The exceptions are the DKIM private key once its selector is published and any relay credential a human minted by hand, so every deploy and provision ends by exporting the stack's whole secret store into a secrets document, twice: the committed `infra/secrets/<stack-name>--<stage>.toml`, ie `infra/secrets/beetmania--prod.toml`, in the package (`<SecretsExport document={$entity:mail_secrets}/>`, overwritten only when a secret changed, so git holds the history) and a dated series in the cold bucket (`<SecretsExport document={$entity:mail_cold} dated=true/>`). Both are sealed with age to the humans listed in the entry's own `secrets.toml`, one identity per person, each living with its human and in neither cloud; `beet secrets/restore` is the inverse, and the [secrets tutorial](/docs/secrets) is the whole story.
+7. **Everything else regenerates:** config from git, the box from user data, secrets re-mintable. The exceptions are the DKIM private key once its selector is published and any relay credential a human minted by hand, so every deploy and provision ends by exporting the stack's whole secret store into a secrets document, twice: the committed `infra/secrets/<stack-name>--<stage>.toml`, ie `infra/secrets/beetmania--prod.toml`, in the package (`<SecretsExport document=$entity:mail_secrets/>`, overwritten only when a secret changed, so git holds the history) and a dated series in the cold bucket (`<SecretsExport document=$entity:mail_cold dated=true/>`). Both are sealed with age to the humans listed in the entry's own `secrets.toml`, one identity per person, each living with its human and in neither cloud; `beet secrets/restore` is the inverse, and the [secrets tutorial](/docs/secrets) is the whole story.
 
 The last rung is still manual: `rclone copy :s3:<cold-bucket> <local>` from hardware you control, initiated from outside both clouds. The cold copy closes "AWS account lost"; it does not close "every cloud credential lost at once". The token that writes it can also delete it (R2 tokens are read or read-and-write, with no append-only level), and what the lock buys is the window: nothing younger than `retain_days` can be deleted by it, which is exactly the copies a restore would use, and nothing older is protected at all. The lock itself is bucket configuration rather than data plane, so the parked token cannot lift it, and neither can the deploy token, which only reads bucket configuration: the write that could is held for one elevated deploy at a time, behind the dashboard login (section 3). Say that plainly in your own runbook rather than letting the bucket's existence imply more than it holds.
 

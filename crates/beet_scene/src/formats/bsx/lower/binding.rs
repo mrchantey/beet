@@ -392,7 +392,7 @@ mod test {
 		for markup in [
 			r#"<svg><rect bx:ref="bottom" fill="red"/><path stroke=$entity:bottom/@fill/></svg>"#,
 			// written later
-			r#"<svg><path stroke={$entity:bottom/@fill}/><rect bx:ref="bottom" fill="red"/></svg>"#,
+			r#"<svg><path stroke=$entity:bottom/@fill/><rect bx:ref="bottom" fill="red"/></svg>"#,
 			// by the key markup mints
 			r#"<svg><rect fill="red"/><path stroke=$entity:0/rect.0/@fill/></svg>"#,
 		] {
@@ -454,7 +454,7 @@ mod test {
 	fn binds_a_prop_to_an_attribute() {
 		let body = BsxParser::body(
 			&world(),
-			r#"<main><rect bx:ref="swatch" fill="red"/><Instance document="./Card" props={{tone:$entity:swatch/@fill}}/></main>"#,
+			r#"<main><rect bx:ref="swatch" fill="red"/><Instance document="./Card" props={tone:$entity:swatch/@fill}/></main>"#,
 		)
 		.unwrap();
 		body.entities[&EntityKey::parse("0/Instance.0/@tone").unwrap()]

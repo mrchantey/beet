@@ -98,7 +98,7 @@ mod test {
 	/// The [`DocumentSchema`] of the document at `path` among `files`.
 	async fn schema_in(files: &[(&str, &str)], path: &str) -> DocumentSchema {
 		let mut files = files.to_vec();
-		files.push(("todos/main.bsx", "<Fragment/>"));
+		files.push(("todos/main.bsx", "<Entity/>"));
 		let source = source(&files).await;
 		let report = compile(&source).await.unwrap();
 		scene(&source, &report, path)
@@ -111,7 +111,7 @@ mod test {
 	/// The compile's refusal of `Doc.bsx`, declaring `fields`.
 	async fn refused(fields: &str) -> String {
 		compile_err(&[
-			("todos/main.bsx", "<Fragment/>"),
+			("todos/main.bsx", "<Entity/>"),
 			("todos/Doc.bsx", fields),
 		])
 		.await
@@ -127,7 +127,7 @@ mod test {
 	}
 
 	const CARD: &str = r#"<StringField name="title" required/>
-<U32Field name="count" default={3}/>
+<U32Field name="count" default=3/>
 <section><h2>{$prop:title}</h2></section>"#;
 
 	/// The one named field of a struct root.
@@ -160,7 +160,7 @@ mod test {
 
 	#[beet_core::test]
 	async fn a_width_bounds_its_kind() {
-		let schema = schema_of(r#"<U32Field name="count" default={3}/>"#).await;
+		let schema = schema_of(r#"<U32Field name="count" default=3/>"#).await;
 		field(&schema).schema.clone().xpect_eq(ValueSchema::U64(
 			U64Schema::bounded(None, Some(u32::MAX as u64), None),
 		));
@@ -190,7 +190,7 @@ mod test {
 	#[beet_core::test]
 	async fn variants_are_a_unit_enum() {
 		let schema = schema_of(
-			r#"<EnumField name="tone" variants={["plain", "loud"]} default="loud"/>"#,
+			r#"<EnumField name="tone" variants=["plain", "loud"] default="loud"/>"#,
 		)
 		.await;
 		let ValueSchema::Enum(enumeration) = &field(&schema).schema else {
@@ -214,8 +214,8 @@ mod test {
 	async fn composites_snapshot_in_declaration_order() {
 		schema_of(
 			r#"<GroupField name="stem" label="Stem">
-	<F64Field name="zeta" min={0} max={1} step={0.01} default={0.55}/>
-	<BoolField name="alpha" default={true}/>
+	<F64Field name="zeta" min=0 max=1 step=0.01 default=0.55/>
+	<BoolField name="alpha" default=true/>
 </GroupField>
 <ListField name="tags">
 	<StringField/>
@@ -223,8 +223,8 @@ mod test {
 <MapField name="scores">
 	<I64Field/>
 </MapField>
-<EnumField name="shape" variants={["none"]} default="circle">
-	<EnumVariant name="circle"><F64Field name="radius" default={1}/></EnumVariant>
+<EnumField name="shape" variants=["none"] default="circle">
+	<EnumVariant name="circle"><F64Field name="radius" default=1/></EnumVariant>
 </EnumField>"#,
 		)
 		.await
@@ -237,11 +237,11 @@ mod test {
 		let files = [
 			(
 				"todos/logo/Part.bsx",
-				r#"<StringField name="palette"/><U8Field name="tone" default={0}/>"#,
+				r#"<StringField name="palette"/><U8Field name="tone" default=0/>"#,
 			),
 			(
 				"todos/logo/Logo.bsx",
-				r#"<DocumentField name="left" document="./Part.bsx" default={{palette:"primary", tone:43}}/>"#,
+				r#"<DocumentField name="left" document="./Part.bsx" default={palette:"primary", tone:43}/>"#,
 			),
 		];
 		let schema = schema_in(&files, "logo/Logo.bsx").await;
@@ -332,8 +332,8 @@ mod test {
 	#[beet_core::test]
 	async fn uses_that_pass() {
 		for main in [
-			r#"<Instance document="widgets/Card.bsx" props={{title:"x"}}/>"#,
-			r#"<Instance document="widgets/Card.bsx" props={{title:$record:name}}/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={title:"x"}/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={title:$record:name}/>"#,
 		] {
 			compile(
 				&source(&[
@@ -349,10 +349,10 @@ mod test {
 			&source(&[
 				(
 					"todos/main.bsx",
-					r#"<Instance document="N.bsx" props={null}/><Instance document="D.bsx"/><Instance document="Z.bsx"/>"#,
+					r#"<Instance document="N.bsx" props=null/><Instance document="D.bsx"/><Instance document="Z.bsx"/>"#,
 				),
 				("todos/N.bsx", r#"<StringField nullable/>"#),
-				("todos/D.bsx", r#"<U8Field name="a" default={1}/>"#),
+				("todos/D.bsx", r#"<U8Field name="a" default=1/>"#),
 				// a field with no default reads its zero
 				("todos/Z.bsx", r#"<StringField name="b"/>"#),
 			])
@@ -393,7 +393,7 @@ mod test {
 			.await
 			.xpect_contains("the field `x` names no `document`");
 		refused(
-			r#"<GroupField name="x" default={{a:1}}><U8Field name="a"/></GroupField>"#,
+			r#"<GroupField name="x" default={a:1}><U8Field name="a"/></GroupField>"#,
 		)
 		.await
 		.xpect_contains("has no field `default`");
@@ -412,14 +412,14 @@ mod test {
 	/// the attribute, in the words an instance's mismatch reads.
 	#[beet_core::test]
 	async fn refuses_a_value_outside_its_width() {
-		refused(r#"<U32Field name="x" min={-1}/>"#)
+		refused(r#"<U32Field name="x" min=-1/>"#)
 			.await
 			.xpect_contains("Doc.bsx:1:20")
 			.xpect_contains("`min`: expected a `u32`, not -1");
-		refused(r#"<U8Field name="x" max={300}/>"#)
+		refused(r#"<U8Field name="x" max=300/>"#)
 			.await
 			.xpect_contains("`max`: expected a `u8`, not 300");
-		refused(r#"<I64Field name="x" step={0.5}/>"#)
+		refused(r#"<I64Field name="x" step=0.5/>"#)
 			.await
 			.xpect_contains("`step`: expected an `i64`, not 0.5");
 		refused(r#"<U32Field name="x" default="three"/>"#)
@@ -429,20 +429,20 @@ mod test {
 
 	#[beet_core::test]
 	async fn refuses_bounds_out_of_order() {
-		refused(r#"<F64Field name="x" min={5} max={2}/>"#)
+		refused(r#"<F64Field name="x" min=5 max=2/>"#)
 			.await
 			.xpect_contains("the field `x` has `min` 5 above `max` 2");
-		refused(r#"<U8Field name="x" step={0}/>"#)
+		refused(r#"<U8Field name="x" step=0/>"#)
 			.await
 			.xpect_contains("the `step` of `x` must be above zero");
 	}
 
 	#[beet_core::test]
 	async fn refuses_a_default_off_its_bounds() {
-		refused(r#"<U32Field name="x" max={12} default={20}/>"#)
+		refused(r#"<U32Field name="x" max=12 default=20/>"#)
 			.await
 			.xpect_contains("the default of `x`, 20, is above its `max` 12");
-		refused(r#"<F64Field name="x" step={0.25} default={0.3}/>"#)
+		refused(r#"<F64Field name="x" step=0.25 default=0.3/>"#)
 			.await
 			.xpect_contains("the default of `x`, 0.3, is off its `step` 0.25");
 	}
@@ -452,15 +452,15 @@ mod test {
 		refused(r#"<EnumField name="x"/>"#)
 			.await
 			.xpect_contains("the field `x` has no variants");
-		refused(r#"<EnumField name="x" variants={["dark", "dark"]}/>"#)
+		refused(r#"<EnumField name="x" variants=["dark", "dark"]/>"#)
 			.await
 			.xpect_contains("the variant `dark` of `x` is listed twice");
 		refused(
-			r#"<EnumField name="x" variants={["a"]}><EnumVariant name="a"/></EnumField>"#,
+			r#"<EnumField name="x" variants=["a"]><EnumVariant name="a"/></EnumField>"#,
 		)
 		.await
 		.xpect_contains("the variant `a` of `x` is listed twice");
-		refused(r#"<EnumField name="x" variants={["a"]} default="b"/>"#)
+		refused(r#"<EnumField name="x" variants=["a"] default="b"/>"#)
 			.await
 			.xpect_contains(
 				"the default of `x`, `b`, is not one of its variants: `a`",
@@ -483,12 +483,12 @@ mod test {
 		refused(r#"<ListField name="x"><U8Field/><U8Field/></ListField>"#)
 			.await
 			.xpect_contains("the list `x` declares 2 items, it takes one");
-		refused(
-			"<ListField name=\"x\">\n\t<U8Field default={1}/>\n</ListField>",
-		)
-		.await
-		.xpect_contains("Doc.bsx:2:2")
-		.xpect_contains("the item of `x` takes no `default`, set it on `x`");
+		refused("<ListField name=\"x\">\n\t<U8Field default=1/>\n</ListField>")
+			.await
+			.xpect_contains("Doc.bsx:2:2")
+			.xpect_contains(
+				"the item of `x` takes no `default`, set it on `x`",
+			);
 	}
 
 	#[beet_core::test]
@@ -526,7 +526,7 @@ mod test {
 				"the field `x` takes the schema of `./Missing.bsx`, which is not in the package",
 			);
 		compile_err(&[
-			("todos/main.bsx", "<Fragment/>"),
+			("todos/main.bsx", "<Entity/>"),
 			(
 				"todos/Doc.bsx",
 				r#"<DocumentField name="x" document="./Plain.bsx"/>"#,
@@ -542,7 +542,7 @@ mod test {
 	#[beet_core::test]
 	async fn refuses_a_schema_naming_itself() {
 		compile_err(&[
-			("todos/main.bsx", "<Fragment/>"),
+			("todos/main.bsx", "<Entity/>"),
 			("todos/A.bsx", r#"<DocumentField document="./B.bsx"/>"#),
 			("todos/B.bsx", r#"<DocumentField document="./A.bsx"/>"#),
 		])
@@ -551,7 +551,7 @@ mod test {
 			"the schema of `A.bsx` names itself: `A.bsx`, `B.bsx`, `A.bsx`",
 		);
 		compile_err(&[
-			("todos/main.bsx", "<Fragment/>"),
+			("todos/main.bsx", "<Entity/>"),
 			(
 				"todos/Node.bsx",
 				r#"<U8Field name="value"/><DocumentField name="next" document="./Node.bsx"/>"#,
@@ -568,28 +568,28 @@ mod test {
 	#[beet_core::test]
 	async fn refuses_a_use_off_its_schema() {
 		refused_use(
-			r#"<Instance document="widgets/Card.bsx" props={{colour:"red"}}/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={colour:"red"}/>"#,
 		)
 		.await
 		.xpect_contains("main.bsx:1:1")
 		.xpect_contains(
 			"widgets/Card.bsx takes no field `colour`: it declares `title`, `count`",
 		);
-		refused_use(r#"<Instance document="widgets/Card.bsx" props={{}}/>"#)
+		refused_use(r#"<Instance document="widgets/Card.bsx" props={}/>"#)
 			.await
 			.xpect_contains("widgets/Card.bsx requires `title`, a `string`");
 		refused_use(r#"<Instance document="widgets/Card.bsx"/>"#)
 			.await
 			.xpect_contains("widgets/Card.bsx requires `title`, a `string`");
 		refused_use(
-			r#"<Instance document="widgets/Card.bsx" props={{title:3}}/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={title:3}/>"#,
 		)
 		.await
 		.xpect_contains(
 			"widgets/Card.bsx takes `title` as a `string`, not an integer",
 		);
 		refused_use(
-			r#"<Instance document="widgets/Card.bsx" props={{title:null}}/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={title:null}/>"#,
 		)
 		.await
 		.xpect_contains("widgets/Card.bsx takes no null for `title`");
@@ -600,7 +600,7 @@ mod test {
 		compile_err(&[
 			(
 				"todos/main.bsx",
-				r#"<Instance document="widgets/Plain.bsx" props={{title:"x"}}/>"#,
+				r#"<Instance document="widgets/Plain.bsx" props={title:"x"}/>"#,
 			),
 			("todos/widgets/Plain.bsx", "<p/>"),
 		])
@@ -613,7 +613,7 @@ mod test {
 	#[beet_core::test]
 	async fn refuses_a_read_the_schema_does_not_declare() {
 		compile_err(&[
-			("todos/main.bsx", "<Fragment/>"),
+			("todos/main.bsx", "<Entity/>"),
 			(
 				"todos/widgets/Card.bsx",
 				"<StringField name=\"title\"/>\n<h2>{$prop:titel}</h2>",

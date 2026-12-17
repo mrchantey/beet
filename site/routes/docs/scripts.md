@@ -43,7 +43,7 @@ await world.insert(counter, 'com.example.guestbook#visits', (await world.get(cou
 A drawing is the plainest pure transform. A drawing script is a classic script defining one global, each call taking `input = { props, ...resources }` and answering text or files by path, with no knobs or defaults of its own. `<ScriptPicture/>` shows the svg one draws of the props of the document it sits in, redrawn as they change, and `<ScriptDerivation/>` writes the files the same script draws into its output folder, a folder of the package, so the logo a page shows and the logo the site publishes come from one file, and a page names a drawn file (`<InlineSvg src="assets/logo/page/logo-light.svg"/>`) before the first derive writes it. A named resource is read from where the declaration sits, so `ThemeTones` are the tones of the theme its subtree wears:
 
 ```jsx
-<ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources={["ThemeTones"]} alt="The beet logo"/>
+<ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] alt="The beet logo"/>
 ```
 
 ## New words

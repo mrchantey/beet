@@ -16,8 +16,8 @@ use crate::prelude::*;
 /// authored input. Target it by `bx:ref`, exactly like `StoreRef`:
 ///
 /// ```html
-/// <Fragment bx:ref="schema" {schema.bundle()}/>
-/// <SchemaEditor {RecordRef($schema)}/>
+/// <Entity bx:ref="schema" {schema.bundle()}/>
+/// <SchemaEditor {RecordRef($entity:schema)}/>
 /// ```
 ///
 /// A `RecordRef` co-located with a [`Record`] wins over it: the redirect is

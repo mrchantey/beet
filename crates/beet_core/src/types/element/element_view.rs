@@ -178,7 +178,7 @@ impl<'a> ElementView<'a> {
 
 	/// Every class name visible to selector matching, combining the `class`
 	/// attribute (a space-separated string *or* a list of strings, eg
-	/// `class={["color-box", "primary"]}`) with names stored in the [`Classes`]
+	/// `class=["color-box", "primary"]`) with names stored in the [`Classes`]
 	/// component, collected once per view.
 	pub fn class_names(&self) -> &[SmolStr] {
 		self.class_names.get_or_init(|| {
@@ -339,7 +339,7 @@ impl<'a> AttributeView<'a> {
 
 /// The class names a `class` attribute carries: a space-separated string
 /// (`class="a b"`) splits on whitespace, while a list value
-/// (`class={["color-box", "primary"]}`, eg from embedded markup) yields each
+/// (`class=["color-box", "primary"]`, eg from embedded markup) yields each
 /// string item. Any other value kind contributes nothing.
 fn class_attr_names(value: &Value) -> Vec<SmolStr> {
 	match value {

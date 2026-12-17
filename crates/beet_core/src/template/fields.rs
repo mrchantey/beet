@@ -13,16 +13,16 @@
 //!
 //! ```html
 //! <StringField name="title" required description="The card's heading"/>
-//! <U32Field name="count" min={1} max={12} default={3}/>
-//! <EnumField name="tone" variants={["plain", "loud"]}/>
+//! <U32Field name="count" min=1 max=12 default=3/>
+//! <EnumField name="tone" variants=["plain", "loud"]/>
 //! <GroupField name="stem" label="Stem">
-//! 	<F64Field name="height" min={0} max={1} step={0.01} default={0.55}/>
+//! 	<F64Field name="height" min=0 max=1 step=0.01 default=0.55/>
 //! </GroupField>
 //! <ListField name="tags">
 //! 	<StringField/>
 //! </ListField>
-//! <EnumField name="shape" variants={["none"]}>
-//! 	<EnumVariant name="circle"><F64Field name="radius" default={1}/></EnumVariant>
+//! <EnumField name="shape" variants=["none"]>
+//! 	<EnumVariant name="circle"><F64Field name="radius" default=1/></EnumVariant>
 //! </EnumField>
 //! ```
 //!
@@ -436,8 +436,8 @@ impl DeclaresField for SchemaField {
 /// holding nothing is one of the enum's `variants`.
 ///
 /// ```html
-/// <EnumField name="shape" variants={["none"]}>
-/// 	<EnumVariant name="circle"><F64Field name="radius" default={1}/></EnumVariant>
+/// <EnumField name="shape" variants=["none"]>
+/// 	<EnumVariant name="circle"><F64Field name="radius" default=1/></EnumVariant>
 /// </EnumField>
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]

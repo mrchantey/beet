@@ -100,9 +100,9 @@ inbound assertion rather than failing the deploy.
 <!-- the observer function runs this entry as a package of its own, alone of
      the examples beside it, on the runtime it declares -->
 <Package name="mail-comail-example" version="0.1.0">
-	<Runtime name="observer" platform="linux-x64" features={["infra", "extra", "lambda"]}/>
+	<Runtime name="observer" platform="linux-x64" features=["infra", "extra", "lambda"]/>
 </Package>
-<PackageIgnore paths={["*.bsx", "!mail_comail.bsx", "*.md"]}/>
+<PackageIgnore paths=["*.bsx", "!mail_comail.bsx", "*.md"]/>
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
@@ -133,11 +133,11 @@ inbound assertion rather than failing the deploy.
 			<TofuDestroy/>
 			<Group bx:ref="attach_down"/>
 		</Group>
-		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
+		<DeployRoutes deploy=$entity:deploy_up destroy=$entity:deploy_down/>
 		<!-- a shell on the box, or `--command=..`, through the same authority -->
 		<Route path="ssh" {SshShell}/>
 
-		<VpcBlock bx:ref="net" label="net" zones={["a"]} private_tier=false/>
+		<VpcBlock bx:ref="net" label="net" zones=["a"] private_tier=false/>
 		<!-- the package store the observer function's release is published
 		     into; every stack with a lambda marks one -->
 		<S3BucketBlock label="package" {PackageStoreBlock}/>
@@ -145,7 +145,7 @@ inbound assertion rather than failing the deploy.
 			runtime_write=true object_versioning=true/>
 		<S3BucketBlock label="archive" runtime_write=true
 			object_versioning=true
-			expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}/>
+			expire_prefixes=[{prefix:"sqlite/", expire_days:180}]/>
 
 		<!-- 💡 the box's reverse record, declared beside the box rather than
 		     inside a verb: it is a thing the stack HAS. One tag spawns both
@@ -153,7 +153,7 @@ inbound assertion rather than failing the deploy.
 		     the reset joins the teardown group and the two cannot drift. AWS
 		     refuses to release an address while a PTR is set, so without the
 		     down half this stack could not be destroyed at all. -->
-		<EipReverseRecord up={$entity:attach_up} down={$entity:attach_down}/>
+		<EipReverseRecord up=$entity:attach_up down=$entity:attach_down/>
 
 		<StalwartBlock label="mail" hostname="mail.example.com"
 			blob_bucket="mail-blobs" backup_bucket="archive"
@@ -169,14 +169,14 @@ inbound assertion rather than failing the deploy.
 			alarms_topic="mail-example-alarms"
 			{ComailRelay}
 			catch_all="replies"
-			mailboxes={[
+			mailboxes=[
 				{localpart:"replies", admin:true},
 				{localpart:"probe"},
-			]}
-			aliases={[
+			]
+			aliases=[
 				{localpart:"postmaster", target:"replies"},
 				{localpart:"abuse", target:"replies"},
-			]}/>
+			]/>
 
 		<!-- the observability pair. The function is invoke-only (no gateway), so
 		     nothing but the timer can reach a job that publishes metrics. It

@@ -13,7 +13,7 @@ The `<RequireCfg>` verifies the wasm binary was built with `web_head` (`beet-ful
 is; `beet-min.wasm` is the bare runtime and is not), failing fast with the missing
 feature instead of an unresolved `<WebHead>` tag.
 -->
-<Fragment>
+<Entity>
 	<RequireCfg cfg="feature:web_head"/>
 	<WebHead/>
-</Fragment>
+</Entity>

@@ -18,10 +18,10 @@ agent block is factored into `agent.bsx` and shared verbatim.
 Needs `OPENAI_API_KEY` (the agent) and, for spoken audio, a Kokoro server on port 9000;
 without one each line is logged and skipped.
 -->
-<Fragment>
+<Entity>
 	<RequireCfg cfg="feature:thread && feature:sockets && feature:extra && feature:av"/>
 	<Instance document="./agent.bsx"/>
 	<!-- in-process clients, each its own socket root -->
 	<MockHead url="ws://127.0.0.1:8338"/>
 	<MockBody url="ws://127.0.0.1:8338"/>
-</Fragment>
+</Entity>

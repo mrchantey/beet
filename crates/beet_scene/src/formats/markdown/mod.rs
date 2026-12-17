@@ -3,8 +3,10 @@
 //! `pulldown-cmark` reads the prose (headings, lists, emphasis, code) and
 //! `tree_builder` interleaves it with embedded markup, which the BSX fragment
 //! primitive ([`BsxFragmentToken::parse_fragment`]) reads, into the
-//! [`BsxNode`] tree every markup format lowers from. So a component, a `bx:`
-//! directive or a spread in markdown is the one it is in BSX, in one tree.
+//! [`BsxNode`] tree every markup format lowers from. Markdown embeds HTML, its
+//! attribute values strings, and mdx embeds BSX, so a component, a `bx:`
+//! directive, a spread or a `{..}` text block in mdx is the one it is in a
+//! `.bsx` document, in one tree.
 //!
 //! A fence is code unless it is the document it holds: its first word names a
 //! format, by media type or by extension (`text/html`, `html`), and its

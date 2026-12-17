@@ -2,7 +2,7 @@
 //! about its own origin lowered to the svg element it is most like.
 //!
 //! ```html
-//! <ShapeView size={[10, 10]}>
+//! <ShapeView size=[10, 10]>
 //! 	<CircleShape radius=4 {Fill{paint: "#006C4F"}}/>
 //! </ShapeView>
 //! ```

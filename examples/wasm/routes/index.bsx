@@ -12,14 +12,14 @@ package store and the entry within it, which the binary resolves and runs headle
 so its console wrap installs before the (deferred) module boots.
 -->
 <HtmlDocument>
-	<!-- a `<Fragment slot="head">` forwards all its children into the head slot;
+	<!-- a `<Entity slot="head">` forwards all its children into the head slot;
 	     `<ColorSchemeScript>` seeds the light/dark class before paint and honors
 	     ?color-scheme=dark. -->
-	<Fragment slot="head">
+	<Entity slot="head">
 		<Stylesheet/>
 		<ColorSchemeScript/>
 		<ClientIoScript/>
-	</Fragment>
+	</Entity>
 	<h1>Beet in the browser</h1>
 	<p>
 		A headless beet program, compiled to wasm, running in your browser. Its

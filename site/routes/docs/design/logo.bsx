@@ -52,7 +52,7 @@ live with the route; the `<style>` holds only what a `<Rule>` cannot express.
 	      flex-basis=Rem(8.0)
 	      min-width=Rem(0.0)
 	      overflow-wrap=Anywhere
-	      margin={Spacing{top:Px(0.0), right:Px(0.0), bottom:Px(0.0), left:Px(0.0)}} />
+	      margin=Spacing{top:Px(0.0), right:Px(0.0), bottom:Px(0.0), left:Px(0.0)} />
 	<Rule class="logo-knob-control"
 	      flex-grow=1.0
 	      flex-basis=Rem(4.0)
@@ -87,13 +87,13 @@ live with the route; the `<style>` holds only what a `<Rule>` cannot express.
 	<Rule class="logo-preview"
 	      display=Flex
 	      justify-content=Center
-	      padding={Spacing{top:Rem(1.0), right:Rem(1.0), bottom:Rem(1.0), left:Rem(1.0)}} />
+	      padding=Spacing{top:Rem(1.0), right:Rem(1.0), bottom:Rem(1.0), left:Rem(1.0)} />
 	<Rule class="logo-preview-frame" width=Percent(100.0) max-width=ViewportHeight(26.0) />
 	<Rule class="logo-variants"
 	      display=Flex
 	      flex-direction=Vertical
 	      row-gap=Rem(0.75)
-	      padding={Spacing{top:Rem(0.5), right:Rem(0.5), bottom:Rem(0.5), left:Rem(0.5)}} />
+	      padding=Spacing{top:Rem(0.5), right:Rem(0.5), bottom:Rem(0.5), left:Rem(0.5)} />
 	<style>
 		/* Compare equal-sized squares, then mask the last two as a launcher would. */
 		[data-variant-row] { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }

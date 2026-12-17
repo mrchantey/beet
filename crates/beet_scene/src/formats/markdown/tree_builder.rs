@@ -474,7 +474,7 @@ impl<'a> MdTreeBuilder<'a> {
 					}
 				} else if let Some(fence) = &mut self.fence {
 					fence.push(&text, &range);
-				} else if self.fragment.expressions {
+				} else if self.fragment.markup.is_bsx() {
 					self.push_text_with_expressions(self.slice(&range))?;
 				} else {
 					self.push_leaf(text_node(source, range));
@@ -839,18 +839,13 @@ impl<'a> MdTreeBuilder<'a> {
 		source: &'a str,
 		range: Range<usize>,
 	) -> Result {
-		let tokens = match BsxFragmentToken::parse_fragment(
+		// a fragment's error is the document's, placed in it: markup is never
+		// silently kept as text
+		let tokens = BsxFragmentToken::parse_fragment(
 			self.text,
 			range.start..range.end.min(self.text.len()),
 			&self.fragment,
-		) {
-			Ok(tokens) => tokens,
-			// an unparseable fragment falls back to verbatim text
-			Err(_) => {
-				self.push_leaf(text_node(source, range));
-				return Ok(());
-			}
-		};
+		)?;
 		for Spanned { value: token, span } in tokens {
 			match token {
 				BsxFragmentToken::Open {

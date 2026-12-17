@@ -9,7 +9,7 @@ use beet_core::prelude::*;
 /// body names, refusing a token that is not that space's.
 ///
 /// ```bsx
-/// <Fragment bx:cfg="feature:atproto"><SpaceSyncRoutes/></Fragment>
+/// <Entity bx:cfg="feature:atproto"><SpaceSyncRoutes/></Entity>
 /// ```
 #[template]
 pub fn SpaceSyncRoutes() -> impl Bundle {

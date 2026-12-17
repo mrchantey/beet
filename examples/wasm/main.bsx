@@ -33,9 +33,9 @@ moment the entry loads) and the router is its dispatch child.
 <!-- the package, and the browser runtimes its pages boot, the artifact range,
      each built under `runtime/` by its `just build-wasm-*` recipe -->
 <Package name="wasm" version="0.1.0">
-	<Runtime name="beet-min" platform="browser" features={["web_min"]}/>
-	<Runtime name="beet-render" platform="browser" features={["web_render"]}/>
-	<Runtime name="beet-full" platform="browser" features={["web_full"]}/>
+	<Runtime name="beet-min" platform="browser" features=["web_min"]/>
+	<Runtime name="beet-render" platform="browser" features=["web_render"]/>
+	<Runtime name="beet-full" platform="browser" features=["web_full"]/>
 </Package>
 <HttpServer {CallOnReady}>
 <!-- the theme covers what the router serves, its pages among them -->
@@ -45,7 +45,7 @@ moment the entry loads) and the router is its dispatch child.
 	     the material role tokens so ?color-scheme=dark recolors the page, not just
 	     the console panel. -->
 	<Rule tag="html" background-color="$token:Surface" color="$token:OnSurface"/>
-	<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
+	<Entity bx:cfg="feature:client_io"><ClientIoRoute/></Entity>
 	<RoutesFolder src="routes"/>
 	<!-- the runtimes the pages boot at /runtime, and the examples tree at
 	     /examples, the package store a page's `<Wasm package="/examples/..">`

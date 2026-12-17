@@ -109,8 +109,9 @@ Situational cheatsheets, read before touching the subsystem:
 
 Read `crates/beet_scene/src/formats/bsx/mod.rs` before authoring BSX. The rules every session needs:
 
-- **Every entity is authored under the tag of the type it most *is***, never a `<div>` with the real type in a spread: `<Route path="deploy" {ExchangeSequence}>`, not `<div {(Route{path:"deploy"}, ExchangeSequence)}>`. `<Tag/>` spawns its own entity, `{Spread}` adds to the current one, `<Fragment>` groups.
+- **Every entity is authored under the tag of the type it most *is***, its head, never a `<div>` carrying it in a spread: `<Route path="deploy" {ExchangeSequence}>`. A `{Spread}` rides on it, `<Entity>` is headless.
 - **A `bx:` directive is sugar for explicit BSX**, rewritten with no world as a document lowers; a bare attribute or tag means what HTML means.
-- **Features remove components, never entities, unless the node is an effect**: an unregistered tag or spread is held in `Unregistered`, and `bx:cfg` is the one exclusion.
-- **Another document is an `Instance`, by path**: `<Instance document="widgets/Card.bsx" props={{title:"Hi"}}/>`.
+- **Features remove components, never entities, unless the node is an effect**: an unregistered tag or spread is held in `Unregistered`, `bx:cfg` the one exclusion.
+- **A value has one spelling**, never braced, `{..}` is a struct: `min=1 tags=["a"] value=$record:x`.
+- **Another document is an `Instance`, by path**: `<Instance document="Card.bsx" props={title:"Hi"}/>`.
 - A `Router` is a **url space** owning its own `RouteTree`: resolve with `RouteTree::of`, not `entity.get::<RouteTree>()`.

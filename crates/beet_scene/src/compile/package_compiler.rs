@@ -2042,7 +2042,7 @@ pub(super) mod test {
 	<Export name="." path="widgets/Card.bsx"/>
 </Package>
 <main {Route{path:"/"}}>
-	<Instance document="./widgets/Card" props={{title:"One"}}/>
+	<Instance document="./widgets/Card" props={title:"One"}/>
 	<Instance document="pages/About.bsx" {LoadRoot}/>
 </main>"#;
 	/// A path dependency's entry, exporting its card.
@@ -2051,7 +2051,7 @@ pub(super) mod test {
 </Package>"#;
 
 	const CARD: &str = r#"<StringField name="title"/>
-<U32Field name="count" default={3}/>
+<U32Field name="count" default=3/>
 <RequireCfg cfg="feature:web"/>
 <section><h2>{$prop:title}</h2></section>"#;
 
@@ -2590,7 +2590,7 @@ pub(super) mod test {
 		let source = source(&[
 			(
 				"todos/main.bsx",
-				r#"<PackageIgnore paths={["fixtures/", "*.log", "!kept.log"]}/><p>hi</p>"#,
+				r#"<PackageIgnore paths=["fixtures/", "*.log", "!kept.log"]/><p>hi</p>"#,
 			),
 			(
 				"todos/inner/main.bsx",
@@ -2710,7 +2710,7 @@ pub(super) mod test {
 			(
 				"todos/main.bsx",
 				r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/></Package>
-<Instance document="widgets/Card.bsx" props={{title:"x"}}/>"#,
+<Instance document="widgets/Card.bsx" props={title:"x"}/>"#,
 			),
 			("widgets/main.bsx", WIDGETS),
 			("widgets/Card.bsx", CARD),
@@ -2766,7 +2766,7 @@ pub(super) mod test {
 	/// A browser runtime `name` declared at `features`.
 	fn runtime(name: &str, features: &str) -> String {
 		format!(
-			r#"<Runtime name="{name}" platform="browser" features={{["{features}"]}}/>"#
+			r#"<Runtime name="{name}" platform="browser" features=["{features}"]/>"#
 		)
 	}
 
@@ -2815,7 +2815,7 @@ pub(super) mod test {
 			(
 				"todos/main.bsx",
 				r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/></Package>
-<Instance document="widgets/Card.bsx" props={{title:"x"}}/>"#,
+<Instance document="widgets/Card.bsx" props={title:"x"}/>"#,
 			),
 			(
 				"widgets/main.bsx",
@@ -2940,7 +2940,7 @@ pub(super) mod test {
 				"todos/main.bsx",
 				&format!(
 					r#"<Package name="todos" version="0.1.0">{}</Package>
-<PackageIgnore paths={{["runtime/"]}}/>"#,
+<PackageIgnore paths=["runtime/"]/>"#,
 					runtime("web", "web_ui")
 				),
 			),
@@ -2978,7 +2978,7 @@ pub(super) mod test {
 		let (source, package) = compile_registered(&[
 			(
 				"todos/main.bsx",
-				r#"<Instance document="./Counter.bsx"/><Instance document="./Card.bsx" props={{title:"x"}}/>"#,
+				r#"<Instance document="./Counter.bsx"/><Instance document="./Card.bsx" props={title:"x"}/>"#,
 			),
 			("todos/Counter.bsx", "<p>{$record:count=0}</p>"),
 			("todos/Card.bsx", CARD),

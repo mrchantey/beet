@@ -20,7 +20,7 @@ use core::time::Duration;
 /// set, passing at the instant it starts.
 ///
 /// ```bsx
-/// <Tween field="Transform.scale" to={[1, 1, 1]} duration="600ms"
+/// <Tween field="Transform.scale" to=[1, 1, 1] duration="600ms"
 /// 	ease=EaseFunction::BackOut {ActionOf($entity:bottom)}/>
 /// <!-- a spin, clockwise since y points down, passing a full turn -->
 /// <Tween field="Transform.rotation:z" by=360 duration="1200ms"

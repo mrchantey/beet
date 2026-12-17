@@ -1437,7 +1437,7 @@ mod test {
 			),
 			(
 				"Pair.bsx",
-				r#"<section><Instance document="./Card" props={{title:"one"}}/></section>"#,
+				r#"<section><Instance document="./Card" props={title:"one"}/></section>"#,
 			),
 			("main.bsx", r#"<main><Instance document="./Pair"/></main>"#),
 		])

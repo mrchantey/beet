@@ -8,7 +8,7 @@
 		and changes a document field from a one-line event script, no
 		rust required.
 	</p>
-	<Instance document="templates/widgets/Card" props={{title:"Today"}}>
+	<Instance document="templates/widgets/Card" props={title:"Today"}>
 		<p>Beets eaten today: {$record:count=0}</p>
 		<div class="design-row">
 			<button class="btn btn-filled" bx:onclick="target.with_field('count', count => count + 1)">Ate one</button>

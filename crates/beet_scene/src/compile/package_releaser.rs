@@ -1470,14 +1470,14 @@ mod test {
 		<CounterField name="count" increment="anyone"/>
 	</Collection>
 	<Collection name="app.bsky.actor.profile" from="public"/>
-	<Instance document="./pages/Card" props={{title:"One"}}/>
+	<Instance document="./pages/Card" props={title:"One"}/>
 	<Instance document="pages/About.bsx" {LoadRoot}/>
 </main>"#,
 			),
 			(
 				"todos/pages/Card.bsx",
 				r#"<StringField name="title"/>
-<U32Field name="count" default={3}/>
+<U32Field name="count" default=3/>
 <RequireCfg cfg="feature:web"/>
 <section><h2>{$prop:title}</h2></section>"#,
 			),

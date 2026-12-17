@@ -11,8 +11,8 @@ use beet_net::prelude::*;
 ///
 /// ```bsx
 /// <S3BucketBlock bx:ref="assets" label="assets" object_versioning=true/>
-/// <StoreSync src="fs:site/assets" dest={$entity:assets}/>
-/// <StoreSync src={$entity:assets} dest="fs:site/assets" anonymous=true/>
+/// <StoreSync src="fs:site/assets" dest=$entity:assets/>
+/// <StoreSync src=$entity:assets dest="fs:site/assets" anonymous=true/>
 /// ```
 ///
 /// A relative `fs:` uri roots at the workspace, so the declaration reads like
@@ -67,7 +67,7 @@ pub async fn StoreSync(
 	#[field]
 	dry_run: bool,
 	/// Narrow the sync to part of the ends, ie
-	/// `filter={{exclude:["*/blobs/*"]}}` to hydrate a store's records without
+	/// `filter={exclude:["*/blobs/*"]}` to hydrate a store's records without
 	/// its media. Empty by default, everything. Matched against each path below
 	/// the two ends, so a pattern reads the same in either direction, and a
 	/// path it refuses is neither copied nor pruned.
@@ -397,7 +397,7 @@ mod test {
 	async fn a_declared_bucket_is_the_real_one() {
 		resolved(
 			r#"<S3BucketBlock bx:ref="assets" label="assets" object_versioning=true/>
-			<StoreSync src="fs:site/assets" dest={$entity:assets}/>"#,
+			<StoreSync src="fs:site/assets" dest=$entity:assets/>"#,
 		)
 		.await
 		.unwrap()
@@ -407,7 +407,7 @@ mod test {
 		));
 		// a pull is the other order, and a forward reference resolves
 		resolved(
-			r#"<StoreSync src={$entity:assets} dest="fs:site/assets" anonymous=true/>
+			r#"<StoreSync src=$entity:assets dest="fs:site/assets" anonymous=true/>
 			<S3BucketBlock bx:ref="assets" label="assets" object_versioning=true/>"#,
 		)
 		.await
@@ -424,7 +424,7 @@ mod test {
 			r#"<Stack name="other" stage="shared" {AwsRegion("ap-southeast-2")}>
 				<S3BucketBlock bx:ref="assets" label="assets" object_versioning=true/>
 			</Stack>
-			<StoreSync src="fs:site/assets" dest={$entity:assets}/>"#,
+			<StoreSync src="fs:site/assets" dest=$entity:assets/>"#,
 		)
 		.await
 		.unwrap()
@@ -438,7 +438,7 @@ mod test {
 	async fn an_unrecoverable_destination_is_named() {
 		let (mut world, sync) = declared(
 			r#"<S3BucketBlock bx:ref="assets" label="assets"/>
-			<StoreSync src="fs:site" dest={$entity:assets}/>"#,
+			<StoreSync src="fs:site" dest=$entity:assets/>"#,
 		);
 		let dest = world.get::<StoreSync>(sync).unwrap().dest.clone().unwrap();
 		world
@@ -465,7 +465,7 @@ mod test {
 		] {
 			let (mut world, sync) = declared(&format!(
 				r#"<S3BucketBlock bx:ref="cold" label="cold" object_versioning=true {attr}/>
-				<StoreSync src="fs:store" dest={{$entity:cold}}/>"#
+				<StoreSync src="fs:store" dest=$entity:cold/>"#
 			));
 			let dest =
 				world.get::<StoreSync>(sync).unwrap().dest.clone().unwrap();
@@ -488,7 +488,7 @@ mod test {
 	async fn any_other_declaration_is_its_own_store() {
 		resolved(
 			r#"<FsStore bx:ref="store" path="store"/>
-			<StoreSync src={$entity:store} dest="memory://d"/>"#,
+			<StoreSync src=$entity:store dest="memory://d"/>"#,
 		)
 		.await
 		.unwrap()
@@ -499,7 +499,7 @@ mod test {
 		));
 		resolved(
 			r#"<DynamoTableBlock bx:ref="table" label="table"/>
-			<StoreSync src={$entity:table} dest="memory://d"/>"#,
+			<StoreSync src=$entity:table dest="memory://d"/>"#,
 		)
 		.await
 		.unwrap_err()
@@ -507,7 +507,7 @@ mod test {
 		.xpect_contains("`table` is declared a table store");
 		resolved(
 			r#"<div bx:ref="nothing"/>
-			<StoreSync src={$entity:nothing} dest="memory://d"/>"#,
+			<StoreSync src=$entity:nothing dest="memory://d"/>"#,
 		)
 		.await
 		.unwrap_err()

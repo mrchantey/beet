@@ -16,7 +16,7 @@ use beet_core::prelude::*;
 /// no block, exactly as it names a sibling's SES identity.
 ///
 /// Authored from markup, ie `<SnsTopicBlock label="ses-events"
-/// name="beetmash-ses-events" publishers={["ses.amazonaws.com"]}/>`. The name
+/// name="beetmash-ses-events" publishers=["ses.amazonaws.com"]/>`. The name
 /// is stated rather than stack-composed because it is what every reference
 /// resolves and what every existing subscription is attached to; an empty one
 /// composes the ordinary `<stack-name>--<stage>--<label>` (ie

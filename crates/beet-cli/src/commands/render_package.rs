@@ -343,8 +343,8 @@ mod test {
 	#[cfg(feature = "vector")]
 	fn picture_package() -> TempDir {
 		let dir = TempDir::new().unwrap();
-		let logo = r##"<ShapeView size={[2, 2]}><CircleShape radius=0.8 {Fill{paint: "#006C4F"}}/></ShapeView>"##;
-		let grow = r##"<ShapeView size={[2, 2]}>
+		let logo = r##"<ShapeView size=[2, 2]><CircleShape radius=0.8 {Fill{paint: "#006C4F"}}/></ShapeView>"##;
+		let grow = r##"<ShapeView size=[2, 2]>
 	<CircleShape radius=0.8 bx:ref="dot" {Fill{paint: "#000000"}}/>
 </ShapeView>
 <Tween field="Fill.paint" to="#FFFFFF" duration="1s"
@@ -353,7 +353,7 @@ mod test {
 			(
 				"main.bsx",
 				r#"<Router {Layout(Document("Layout.bsx"))}>
-	<FontFace family="Fira Sans" src={["fonts/FiraSans-Bold.ttf"]}/>
+	<FontFace family="Fira Sans" src=["fonts/FiraSans-Bold.ttf"]/>
 	<RoutesFolder src="routes"/>
 </Router>"#,
 			),

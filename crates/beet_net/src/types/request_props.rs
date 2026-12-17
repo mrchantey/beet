@@ -11,7 +11,7 @@ use beet_core::prelude::*;
 /// ```bsx
 /// <Route path="logo" {PrefabPage}>
 /// 	<template>
-/// 		<Instance document="design/Logo.bsx" props={{mode: "auto"}}
+/// 		<Instance document="design/Logo.bsx" props={mode: "auto"}
 /// 			{RequestProps{pin: ["mode"]}}/>
 /// 	</template>
 /// </Route>

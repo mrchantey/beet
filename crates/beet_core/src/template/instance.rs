@@ -16,11 +16,11 @@ use crate::prelude::*;
 /// named fields, a scalar, a list, or one whole binding.
 ///
 /// ```html
-/// <Instance document="./Card.bsx" props={{title:"Intro", count:$record:count}}>
+/// <Instance document="./Card.bsx" props={title:"Intro", count:$record:count}>
 /// 	<p>slotted</p>
 /// </Instance>
-/// <Instance document="./Badge.bsx" props={"beta"}/>
-/// <Instance document="./Tags.bsx" props={$record:tags}/>
+/// <Instance document="./Badge.bsx" props="beta"/>
+/// <Instance document="./Tags.bsx" props=$record:tags/>
 /// ```
 ///
 /// An instance is a builder: activation consumes it, so a snapshot holds what

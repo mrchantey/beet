@@ -24,7 +24,7 @@ color token.
 
 <!-- a color_scheme_rules role: a .swatch.primary box binds its fill/text to the
      Primary role tokens, so the cascade resolves it per scheme on both targets. -->
-<Rule class={["swatch", "primary"]}
+<Rule class=["swatch", "primary"]
       width=Rem(8.0)
       height=Rem(3.0)
       background-color="$token:Primary"

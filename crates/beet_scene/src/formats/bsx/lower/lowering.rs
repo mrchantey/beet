@@ -626,7 +626,7 @@ mod test {
 	fn a_none_literal_overrides_a_default() {
 		for (markup, name) in [
 			("<Optional/>", Some("default")),
-			("<Optional name={None}/>", None),
+			("<Optional name=None/>", None),
 			(r#"<Optional name="None"/>"#, Some("None")),
 		] {
 			let (world, root) = build(markup);
@@ -1179,7 +1179,7 @@ mod test {
 		let world = (ScenePlugin, RecordPlugin).into_world();
 		let body = BsxParser::body(
 			&world,
-			r#"<main><Instance document="./Card" props={{title:"Intro", count:$record:count=3}}><p/></Instance></main>"#,
+			r#"<main><Instance document="./Card" props={title:"Intro", count:$record:count=3}><p/></Instance></main>"#,
 		)
 		.unwrap();
 		let entity =
@@ -1317,7 +1317,7 @@ mod group_test {
 	}
 
 	/// A template naming its group by entity, the shape of beet_infra's
-	/// `<DeployRoutes deploy={$entity:up}/>`.
+	/// `<DeployRoutes deploy=$entity:up/>`.
 	#[template]
 	fn JoinsGroup(#[prop(required)] group: Entity) -> impl Bundle {
 		MemberOf(group)
@@ -1339,7 +1339,7 @@ mod group_test {
 		let body = BsxParser::body(
 			&world,
 			r#"<div>
-				<JoinsGroup group={$entity:later}/>
+				<JoinsGroup group=$entity:later/>
 				<Group bx:ref="later"/>
 			</div>"#,
 		)

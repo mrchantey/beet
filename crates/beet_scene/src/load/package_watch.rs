@@ -819,7 +819,7 @@ mod test {
 				),
 				(
 					"main.bsx",
-					r#"<main><Instance document="./Item" props={{label:"x"}}/></main>"#,
+					r#"<main><Instance document="./Item" props={label:"x"}/></main>"#,
 				),
 			],
 			Launched,
@@ -878,7 +878,7 @@ mod test {
 				),
 				(
 					"main.bsx",
-					r#"<main><Instance document="./Card"/><Instance document="./Card" props={{title:"mine"}}/></main>"#,
+					r#"<main><Instance document="./Card"/><Instance document="./Card" props={title:"mine"}/></main>"#,
 				),
 			],
 			Launched,
@@ -920,7 +920,7 @@ mod test {
 			&mut world,
 			root,
 			"Card.bsx",
-			r#"<U8Field name="title" default={2}/><i>{$prop:title}</i>"#,
+			r#"<U8Field name="title" default=2/><i>{$prop:title}</i>"#,
 		)
 		.await;
 		outline(&world, root).xpect_eq(
@@ -934,7 +934,7 @@ mod test {
 
 		// a compile laying the patches over raises it again, never
 		// refusing, the entry reloading onto a fresh root
-		edit(&mut world, &source, "main.bsx", r#"<main><Instance document="./Card"/><Instance document="./Card" props={{title:"mine"}}/><b/></main>"#).await;
+		edit(&mut world, &source, "main.bsx", r#"<main><Instance document="./Card"/><Instance document="./Card" props={title:"mine"}/><b/></main>"#).await;
 		let root = self::root(&mut world);
 		warnings(&world, root)
 			.iter()

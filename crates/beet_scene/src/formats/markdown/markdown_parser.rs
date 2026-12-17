@@ -69,12 +69,13 @@ impl MarkdownParseConfig {
 }
 
 impl MarkdownParser {
-	/// Read markdown, with maximal extensions.
+	/// Read markdown, with maximal extensions, its embedded markup HTML.
 	pub fn new() -> Self { Self::default() }
 
-	/// Read mdx: markdown whose text holds `{..}` expressions, as BSX text
-	/// does, a heading's no attribute block and `$` no math, since a `$`
-	/// starts a reference, ie `{$record:a} and {$record:b}`.
+	/// Read mdx: markdown embedding BSX, so its tags read as a `.bsx`
+	/// document's and its text holds `{..}` expressions, a heading's no
+	/// attribute block and `$` no math, since a `$` starts a reference, ie
+	/// `{$record:a} and {$record:b}`.
 	pub fn mdx() -> Self {
 		Self {
 			media_type: MediaType::Mdx,
@@ -85,7 +86,7 @@ impl MarkdownParser {
 				..default()
 			},
 			fragment: BsxFragmentConfig {
-				expressions: true,
+				markup: BsxParseConfig::bsx(),
 				raw_text_expressions: true,
 				..default()
 			},

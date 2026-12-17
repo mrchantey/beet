@@ -62,14 +62,14 @@ The site is the router under the `serve` command:
 - `Layout(Document("templates/Layout.bsx"))` is render middleware: every page's body transcludes into the default `<slot/>` of that document, instantiated around it per request. Declared on a child route instead, it nests inside its ancestors', which is how the blog wears `templates/ArticleLayout.bsx`.
 - `<RoutesFolder src="routes"/>` serves one route per page under its folder (`.md`/`.bsx`/`.html`), each page activated per request from its compiled scene. `index.*` collapses to its folder, and every page's frontmatter rides the package record so navigation knows every page's title and order without fetching one.
 
-`templates/Layout.bsx` composes registered widgets (`<RouteHead>`, `<Header>`, `<RouteSidebar/>`, `<Stylesheet/>`) with plain markup. A page instantiates another document by its path, eg `<Instance document="templates/widgets/Card" props={{title:"Today"}}>`, its children filling that document's `<slot/>` (see `routes/counter.bsx`).
+`templates/Layout.bsx` composes registered widgets (`<RouteHead>`, `<Header>`, `<RouteSidebar/>`, `<Stylesheet/>`) with plain markup. A page instantiates another document by its path, eg `<Instance document="templates/widgets/Card" props={title:"Today"}>`, its children filling that document's `<slot/>` (see `routes/counter.bsx`).
 
 ## Bindings
 
 All interpolation is reactive and source-prefixed with `@` (the canonical grammar reference is the `beet_scene::formats::bsx` module doc). The site uses two of the sources:
 
 - `$record:` document state: the beet counter binds `{$record:count=0}` and the buttons mutate it from a one-line event script, `bx:onclick="target.with_field('count', count => count + 1)"`.
-- `$prop:` document props: `Card.bsx` declares a `title` field (`<StringField name="title" required/>`) and binds its heading to `{$prop:title}`, filled by the instance's `props={{title:"Today"}}` and checked against the field at compile.
+- `$prop:` document props: `Card.bsx` declares a `title` field (`<StringField name="title" required/>`) and binds its heading to `{$prop:title}`, filled by the instance's `props={title:"Today"}` and checked against the field at compile.
 
 HTML responses render with the bindings settled, while live targets (the terminal today) keep syncing them continuously.
 

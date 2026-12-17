@@ -9,7 +9,7 @@ use beet_core::prelude::*;
 ///
 /// The topology is DECLARED rather than assumed, because the right one is a
 /// property of the workloads and nothing here can infer it: `<VpcBlock
-/// zones={["a"]} private_tier=false/>` is one subnet for a single public box,
+/// zones=["a"] private_tier=false/>` is one subnet for a single public box,
 /// the default two zones with both tiers is four and is what an RDS subnet
 /// group requires, and three zones with both tiers is six. A stack pays for
 /// none of them (subnets are free) but each is a resource in its plan, and a
@@ -198,7 +198,7 @@ impl VpcBlock {
 	pub fn validate(&self) -> Result {
 		if self.zones.is_empty() {
 			bevybail!(
-				"vpc '{}' declares no availability zones: a network with no subnet has nothing to put in it, ie `zones={{[\"a\"]}}`",
+				"vpc '{}' declares no availability zones: a network with no subnet has nothing to put in it, ie `zones=[\"a\"]`",
 				self.label
 			);
 		}

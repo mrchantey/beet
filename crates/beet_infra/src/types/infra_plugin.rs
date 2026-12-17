@@ -189,12 +189,12 @@ impl Plugin for InfraPlugin {
 			);
 
 		// the atproto handles a domain publishes, read off the accounts it
-		// names (`<AtprotoHandleBlock domain="beet.org" accounts={[$entity:beet_org,
-		// $pete]}/>`), the accounts themselves, and the post-apply probe asking
+		// names (`<AtprotoHandleBlock domain="beet.org" accounts=[$entity:beet_org,
+		// $entity:pete]/>`), the accounts themselves, and the post-apply probe asking
 		// the network whether each resolves. Definitions, so every target: a
 		// wasm consumer authors the stack it cannot apply.
 		// The lexicons a domain names the publisher of, likewise
-		// (`<AtprotoLexiconBlock domain="beet.org" account={$entity:beet_org}/>`),
+		// (`<AtprotoLexiconBlock domain="beet.org" account=$entity:beet_org/>`),
 		// with the step publishing them and the probe resolving each.
 		#[cfg(feature = "atproto")]
 		app.install_types::<beet_net::prelude::AtprotoPlugin>()
@@ -519,7 +519,7 @@ impl Plugin for InfraPlugin {
 		// releasing them (`<NativeRuntime/>`, `<WasmRuntime/>`), its derived
 		// files (`<Derive/>`), the push compiling, releasing and publishing it
 		// into the package store (`<PackagePush/>`), and the one sync between
-		// any two stores (`<StoreSync src=".." dest={$entity:bucket}/>`). Plain fs
+		// any two stores (`<StoreSync src=".." dest=$entity:bucket/>`). Plain fs
 		// and `BlobStore` work, so none needs a cloud backend.
 		#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 		app.register_type::<crate::prelude::NativeRuntime>()
@@ -621,20 +621,20 @@ mod test {
 	#[beet_core::test]
 	fn the_mail_blocks_spawn_by_tag() {
 		let mut world = spawn(
-			r#"<Fragment>
+			r#"<Entity>
 				<MailDomainBlock
 					domain="news.beetmash.com"
 					mail_host="mail.beetmash.com"
 					report_domain="stalwart.beetmash.com"
 					catch_all="publications"
-					mailboxes={[{localpart:"publications"}]}
-					aliases={[{localpart:"blog", target:"publications"}]}
-					mta_sts={{mode:Enforce}}/>
+					mailboxes=[{localpart:"publications"}]
+					aliases=[{localpart:"blog", target:"publications"}]
+					mta_sts={mode:Enforce}/>
 				<StalwartBlock label="mail" hostname="mail.beetmash.com"
 					blob_bucket="mail-blobs"
 					{VpcRef($entity:net)}/>
 				<VpcBlock bx:ref="net" label="net"/>
-			</Fragment>"#,
+			</Entity>"#,
 		);
 		let domain = world.query::<&MailDomainBlock>().single(&world).unwrap();
 		domain.domain().as_str().xpect_eq("news.beetmash.com");
@@ -673,10 +673,10 @@ mod test {
 			r#"<MailDomainBlock
 				domain="beetmash.com"
 				mail_host="mail.beetmash.com"
-				mailboxes={[{localpart:"info", filters:[
+				mailboxes=[{localpart:"info", filters:[
 					{folder:"Reports/Robots", read:true, from:["noreply@example.com", "@alerts.example.com"]},
 					{folder:"Digests", subject:["Daily digest"]},
-				]}]}/>"#,
+				]}]/>"#,
 		);
 		let domain = world.query::<&MailDomainBlock>().single(&world).unwrap();
 		let filters = domain.mailboxes()[0].filters();
@@ -700,11 +700,11 @@ mod test {
 	#[beet_core::test]
 	fn the_relays_spawn_as_spreads_and_resolve_by_ancestry() {
 		let mut world = spawn(
-			r#"<Fragment {SesRelay{events_topic:"acme-ses-events"}}>
+			r#"<Entity {SesRelay{events_topic:"acme-ses-events"}}>
 				<MailDomainBlock domain="stalwart.example.com" mail_host="mail.example.com"/>
 				<MailDomainBlock domain="news.example.com" mail_host="mail.example.com"
 					{ComailRelay}/>
-			</Fragment>"#,
+			</Entity>"#,
 		);
 		let mut domains = world
 			.query::<(Entity, &MailDomainBlock)>()
@@ -779,11 +779,11 @@ mod test {
 	#[beet_core::test]
 	fn the_schedule_and_its_lambda_spawn_by_tag() {
 		let mut world = spawn(
-			r#"<Fragment>
+			r#"<Entity>
 				<ScheduledJobBlock label="rollup-daily" {ComputeRef($entity:rollup)}
 					schedule="0 3 * * *" path="analytics/rollup"/>
 				<LambdaBlock bx:ref="rollup" label="rollup"/>
-			</Fragment>"#,
+			</Entity>"#,
 		);
 		world
 			.query::<&LambdaBlock>()
@@ -833,10 +833,10 @@ mod test {
 	#[beet_core::test]
 	fn the_store_sync_spawns_by_tag() {
 		let mut world = spawn(
-			r#"<Fragment>
+			r#"<Entity>
 				<FsStore bx:ref="store" path="store"/>
-				<StoreSync src="fs:~/.claude/projects" dest={$entity:store} delete=true filter={{exclude:["*/blobs/*"]}}/>
-			</Fragment>"#,
+				<StoreSync src="fs:~/.claude/projects" dest=$entity:store delete=true filter={exclude:["*/blobs/*"]}/>
+			</Entity>"#,
 		);
 		let store = world.query_filtered_once::<Entity, With<FsStore>>()[0];
 		let sync = world.query::<&StoreSync>().single(&world).unwrap();
@@ -861,18 +861,18 @@ mod test {
 	#[beet_core::test]
 	fn the_cold_copy_spawns_by_tag() {
 		let mut world = spawn(
-			r#"<Fragment {CloudflareAccount("acct123")}>
+			r#"<Entity {CloudflareAccount("acct123")}>
 				<R2BucketBlock label="cold-backups" location="weur"
-					expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}/>
+					expire_prefixes=[{prefix:"sqlite/", expire_days:180}]/>
 				<StalwartBlock label="mail" hostname="mail.beetmash.com"
 					blob_bucket="mail-blobs" backup_bucket="mail-backups"
 					cold_bucket="cold-backups"/>
 				<MailRestoreDrill source_domain="beetmash.com" mailbox="probe"
 					source_snapshot="Cold"/>
 				<Secrets bx:ref="cold_export" label="mail-cold" path="secrets/export.toml"/>
-				<SecretsExport document={$entity:cold_export} dated=true/>
+				<SecretsExport document=$entity:cold_export dated=true/>
 				<MailColdProbe max_age="12h"/>
-			</Fragment>"#,
+			</Entity>"#,
 		);
 		let cold = world
 			.query::<&R2BucketBlock>()
@@ -916,15 +916,15 @@ mod test {
 	#[beet_core::test]
 	fn the_mail_verbs_spawn_by_tag() {
 		let mut world = spawn(
-			r#"<Fragment>
+			r#"<Entity>
 				<EnsureSecret secret="db-password" variable="db_password"/>
 				<EnsureSshAuthority/>
 				<SshShell/>
 				<MailCredentials/>
 				<MailReports/>
 				<MailProbe mailbox="probe" sender_domain="news.beetmash.com"/>
-				<ZoneAudit allowed={[{name:"beetmash.com", record_type:"MX", reason:"fastmail"}]}/>
-			</Fragment>"#,
+				<ZoneAudit allowed=[{name:"beetmash.com", record_type:"MX", reason:"fastmail"}]/>
+			</Entity>"#,
 		);
 		let secret = world.query::<&EnsureSecret>().single(&world).unwrap();
 		secret.secret.label().as_str().xpect_eq("db-password");
@@ -982,7 +982,7 @@ mod test {
 			};
 			(s3.bucket().clone(), s3.region().clone())
 		};
-		halves("<Fragment/>").xpect_eq((None, None));
+		halves("<Entity/>").xpect_eq((None, None));
 		// the one-time choice of where this account's bucket is CREATED
 		halves(r#"<S3StateBackend region="ap-southeast-2"/>"#)
 			.xpect_eq((None, Some("ap-southeast-2".into())));

@@ -22,7 +22,7 @@ use alloc::collections::BTreeMap;
 /// 	<CounterField name="count" increment="anyone"/>
 /// </Collection>
 /// <Collection name="app.bsky.actor.profile" from="public"/>
-/// <Collection name="org.beet.profile" from="home" permissions={["space:org.beet.space.home?collection=org.beet.profile&action=read&action=update"]}/>
+/// <Collection name="org.beet.profile" from="home" permissions=["space:org.beet.space.home?collection=org.beet.profile&action=read&action=update"]/>
 /// ```
 ///
 /// - `name` is under the package's authority, the domain of its

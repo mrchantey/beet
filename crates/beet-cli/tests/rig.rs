@@ -183,12 +183,12 @@ impl PerceiveActRig {
 		fs_ext::write(
 			&entry,
 			format!(
-				r#"<Fragment>
+				r#"<Entity>
 	<PackageRoot src="../../../.."/>
 	<Instance document="agent.bsx"/>
 	<MockHead url="ws://127.0.0.1:8338" camera="{camera}" speaker="{speaker}"/>
 	<MockBody url="ws://127.0.0.1:8338"/>
-</Fragment>
+</Entity>
 "#,
 				camera = AudioRig::CAMERA,
 				speaker = AudioRig::SPEAKER,

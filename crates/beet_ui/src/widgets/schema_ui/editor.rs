@@ -42,8 +42,8 @@ use beet_net::prelude::*;
 ///
 /// ```rsx
 /// <div {data.bundle()}>
-///   <Fragment bx:ref="schema" {schema.bundle()}/>
-///   <SchemaEditor {RecordRef($schema)}/>
+///   <Entity bx:ref="schema" {schema.bundle()}/>
+///   <SchemaEditor {RecordRef($entity:schema)}/>
 /// </div>
 /// ```
 #[template]
@@ -77,8 +77,8 @@ pub fn SchemaEditor() -> impl Bundle {
 ///
 /// ```rsx
 /// <div {data.bundle()}>
-///   <Fragment bx:ref="schema" {schema.bundle()}/>
-///   <ToggleSchemaEditor {RecordRef($schema)}/>
+///   <Entity bx:ref="schema" {schema.bundle()}/>
+///   <ToggleSchemaEditor {RecordRef($entity:schema)}/>
 /// </div>
 /// ```
 #[template]

@@ -277,7 +277,7 @@ pub async fn MailColdProbe(
 		bevybail!(
 			"no `<Secrets>` targets the cold bucket, so no export is written \
 			into it: declare `<Secrets label=\"mail-cold\" path=\"secrets/export.toml\" \
-			{{StoreRef($entity:cold_backups)}}/>` and `<SecretsExport document={{$entity:mail_cold}} \
+			{{StoreRef($entity:cold_backups)}}/>` and `<SecretsExport document=$entity:mail_cold \
 			dated=true/>`"
 		);
 	};

@@ -47,10 +47,10 @@ use beet_core::prelude::*;
 /// class beet exports, [`DurableObjectStore::CLASS`].
 ///
 /// ```html
-/// <DurableObjectStore bx:ref="tables" binding="TABLES" mounts={[
+/// <DurableObjectStore bx:ref="tables" binding="TABLES" mounts=[
 /// 	{url:"https://beetmania.beet.org/_tables", stage:"prod"},
 /// 	{url:"https://dev.beetmania.beet.org/_tables", stage:"dev"},
-/// ]}/>
+/// ]/>
 /// ```
 ///
 /// Rows alone: bytes belong in a bucket (`R2WorkersStore`), a Durable Object's
@@ -216,7 +216,7 @@ impl DurableObjectStore {
 			"`DurableObjectStore` `{}` is reached under remote access through \
 			 its Worker's `<ServeTables/>`, and declares no `mounts` entry for \
 			 the stage `{stage}`: add that mount's url, ie \
-			 `mounts={{[{{url:\"https://beet.org/_tables\", stage:\"{stage}\"}}]}}`",
+			 `mounts=[{{url:\"https://beet.org/_tables\", stage:\"{stage}\"}}]`",
 			self.binding
 		)
 	}

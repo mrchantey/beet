@@ -99,7 +99,7 @@ its ancestors' paths either way.
 
 `site/assets` is a real directory whose source of record is the site's own shared
 bucket (`beet-site--shared--assets`), hydrated with `just site-shared pull`, and
-gitignored, so the `<PackageIgnore paths={["!assets/"]}/>` above makes it files of
+gitignored, so the `<PackageIgnore paths=["!assets/"]/>` above makes it files of
 the package all the same. A few files it serves are owned by the workspace tree
 (the geoip database, the perceive-act robot faces); a `<StoreSync>` from
 `fs:assets` filtered to them is the one declaration of what is borrowed, run by
@@ -154,7 +154,7 @@ is made, as a warning, as it does a stale one: the next `<Derive/>` makes it.
 This same file loads in the deployed binary (`beet-site-server`, the
 `linux-x64` runtime the `<Package>` declares, built `--no-default-features`
 with the features it names), which never compiled the deploy stack: the
-`<Fragment bx:cfg="feature:infra">` inside the `<Stack>`
+`<Entity bx:cfg="feature:infra">` inside the `<Stack>`
 excludes the deploy machinery before the build walk, so none of its tags resolve
 and none of it is linked or touched. What is left in its place is a tombstone
 per route it hosted, so those report the condition that excluded them rather
@@ -168,7 +168,7 @@ infrastructure without shipping the deploy machinery.
 `<Stack>` is the identity every resource beneath it composes its name from, and it
 is a registered component in every native build rather than a template prop, so the
 lean binary reads the same stage and the same `shared` override off the same tree.
-`<DeployRoutes deploy={$entity:up} destroy={$entity:down}/>` (absent from the lean binary along
+`<DeployRoutes deploy=$entity:up destroy=$entity:down/>` (absent from the lean binary along
 with the verbs it hosts) adds the tofu lifecycle routes
 `validate`/`plan`/`apply`/`show`/`list`/`rollback`/`rollforward` to whichever
 stack hosts it, plus the two lifecycle verbs that run the `<Group>`s it names:
@@ -234,7 +234,7 @@ deploy verbs read them, and they are plain data in every build.
 `<Route path="social">` holds the handles as their own
 `<Stack name="beet-social">`, since they share nothing with the site but the
 zone: no compute, no region, one record per account its
-`<AtprotoHandleBlock accounts={[..]}/>` names, and the probe that asks Bluesky's
+`<AtprotoHandleBlock accounts=[..]/>` names, and the probe that asks Bluesky's
 own resolver whether each answers with its account's did. `stage="prod"`
 guards the names exactly as the mail blocks do, so only `--stage=prod`
 publishes them. The block links behind `beet-cli`'s `atproto` feature with
@@ -262,7 +262,7 @@ validation records, its `_atproto` handle), and with it the handle record of
 its contributor, `beetlover.beet.org`. The allowlist names the subdomain rather
 than its records, so the example adds a record without this entry restating
 it, and the audit never loads another entry's tree to learn what it holds. The
-example audits those names itself (`<ZoneAudit names={[..]}/>`, `just
+example audits those names itself (`<ZoneAudit names=[..]/>`, `just
 beetmania audit --stage=prod`), so a stray under them is still found.
 
     just site-social deploy --stage=prod   # publish the handle and lexicon records
@@ -384,13 +384,13 @@ binary serves the records and the comments (`atproto`).
      runtime of the package: its deploy builds it, with the features its
      `<CloudflareWorkerBlock>` names -->
 <Package name="beet-site" version="0.0.9">
-	<Runtime name="beet-site" platform="browser" features={["web_ui", "quickjs"]}/>
-	<Runtime name="beet-sw" platform="browser" features={["web_sw"]}/>
-	<Runtime name="beet-site-server" platform="linux-x64" features={["aws", "ssh", "geoip", "atproto", "sqlite"]}/>
+	<Runtime name="beet-site" platform="browser" features=["web_ui", "quickjs"]/>
+	<Runtime name="beet-sw" platform="browser" features=["web_sw"]/>
+	<Runtime name="beet-site-server" platform="linux-x64" features=["aws", "ssh", "geoip", "atproto", "sqlite"]/>
 </Package>
 <!-- `assets/` is hydrated from the shared bucket and gitignored, and still
      files of the package, so a release serves them -->
-<PackageIgnore paths={["!assets/"]}/>
+<PackageIgnore paths=["!assets/"]/>
 <CliServer always=true {CallOnReady}>
 <!-- the provider addresses every stack below deploys into, resolved by
      ancestry: the region, the Cloudflare account and the `beet.org` zone,
@@ -427,8 +427,8 @@ binary serves the records and the comments (`atproto`).
 	     regular artwork and an unpadded crop for browser tabs, and in `page`
 	     the pair the header places inline, whose fills read the page's tone
 	     variables. Declared before the icon set, which reads both. -->
-	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo" document="design/Logo.bsx" props="design/logo/default.json" resources={["ThemeTones"]}/>
-	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo/page" document="design/Logo.bsx" props="design/logo/default.json" resources={["ThemeTones"]} fills=DrawingFills::Variables/>
+	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo" document="design/Logo.bsx" props="design/logo/default.json" resources=["ThemeTones"]/>
+	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo/page" document="design/Logo.bsx" props="design/logo/default.json" resources=["ThemeTones"] fills=DrawingFills::Variables/>
 	<!-- Browser tabs use the square-fitted drawing, while launcher and
 	     publication icons use the regular logo. -->
 	<IconSet src="assets/logo/logo.svg" dark="assets/logo/logo-dark.svg"
@@ -436,7 +436,7 @@ binary serves the records and the comments (`atproto`).
 	<!-- the tag vocabulary every page's metadata draws from, each tag earning
 	     its place by sitting on two or more posts; `beet check` fails a page
 	     carrying any other, or breaking a limit `DocMetaRules` carries -->
-	<DocMetaRules tags={["malleable-software", "ecs", "bevy", "web", "terminal", "architecture", "release-notes", "atproto", "local-first", "behavior-trees", "talks"]}/>
+	<DocMetaRules tags=["malleable-software", "ecs", "bevy", "web", "terminal", "architecture", "release-notes", "atproto", "local-first", "behavior-trees", "talks"]/>
 	<!-- the atproto accounts this entry reads and writes, each declared once
 	     and named by `bx:ref` wherever a declaration needs one (the handle
 	     block, the publication). Plain data, outside every `bx:cfg`: the
@@ -474,7 +474,7 @@ binary serves the records and the comments (`atproto`).
 			<Instance document="templates/Styles.bsx"/>
 			<Status/>
 			<AnalyticsBeacon/>
-			<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
+			<Entity bx:cfg="feature:client_io"><ClientIoRoute/></Entity>
 			<!-- the machine-readable faces of the site, each an ordinary static
 			     route scoped to where it sits: these are at the router root, so
 			     they cover the whole url space. -->
@@ -505,13 +505,13 @@ binary serves the records and the comments (`atproto`).
 			<!-- the confidential client both accounts sign in through: its
 			     metadata, naming the public key `atproto/client-key` wrote
 			     to `atproto/client-keys.json`, and the consent's landing page -->
-			<Fragment bx:cfg="feature:atproto"><AtprotoClientRoutes/></Fragment>
+			<Entity bx:cfg="feature:atproto"><AtprotoClientRoutes/></Entity>
 			<!-- kept to the package's own runtimes, see "The served site"
 			     above: the tables the box reads and writes through, and the
 			     purge of the Worker's cache -->
 			<ServeTables prefix="_tables" {StoreRef($entity:tables)}/>
 			<PurgeCache path="_cache/purge"/>
-			<RoutesFolder src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
+			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
 			<!-- the blog is its own url subtree so it can wear its own chrome: the
 			     posts are discovered here rather than by the root folder (which excludes
 			     them), so they render inside `ArticleLayout` nested within the site
@@ -621,7 +621,7 @@ binary serves the records and the comments (`atproto`).
 			     `local` stage's a `wrangler dev` on this machine), and locally a
 			     SQLite file per partition. -->
 			<DurableObjectStore bx:ref="tables" binding="TABLES"
-				mounts={[{url:"https://beet.org/_tables", stage:"prod"}, {url:"https://dev.beet.org/_tables", stage:"dev"}, {url:"http://127.0.0.1:8787/_tables", stage:"local"}]}
+				mounts=[{url:"https://beet.org/_tables", stage:"prod"}, {url:"https://dev.beet.org/_tables", stage:"dev"}, {url:"http://127.0.0.1:8787/_tables", stage:"local"}]
 				{PackageTableStore}/>
 			<!-- the PACKAGE STORE, the public repo every release of the site is
 			     published into, records and blobs by cid: the Worker reads it
@@ -657,7 +657,7 @@ binary serves the records and the comments (`atproto`).
 			     binary reads it by `bx:ref`. -->
 			<SecretBlock bx:ref="ssh_host_key" label="ssh-host-key" env="BEET_SSH_HOST_KEY" note="ssh host key of the site box: every stage presents one fingerprint"/>
 			<!-- everything from here down is the deploy machinery, absent from the lean binary -->
-			<Fragment bx:cfg="feature:infra">
+			<Entity bx:cfg="feature:infra">
 			<!-- the box: one `small_3_0` (2 GB, a known monthly price, no load
 			     balancer) running the release the stack serves, the beet ssh
 			     terminal on 22 and http behind Caddy, its own sshd moved to
@@ -681,7 +681,7 @@ binary serves the records and the comments (`atproto`).
 			     box's requests with. Its hosts are custom domains, each at the
 			     stage it names, `www` among them so the edge's redirect has
 			     proxied traffic to answer. -->
-			<CloudflareWorkerBlock bx:ref="site_worker" label="site" features={["sqlite", "atproto"]} {(R2BucketRef($entity:package), ReadsSecrets([$entity:runtime_key]))}>
+			<CloudflareWorkerBlock bx:ref="site_worker" label="site" features=["sqlite", "atproto"] {(R2BucketRef($entity:package), ReadsSecrets([$entity:runtime_key]))}>
 				<DnsRecord authority="beet.org" stage="prod"/>
 				<DnsRecord authority="www.beet.org" stage="prod"/>
 				<DnsRecord authority="dev.beet.org" stage="dev"/>
@@ -703,7 +703,7 @@ binary serves the records and the comments (`atproto`).
 				<WasmRuntime package="site"/>
 				<!-- what the site borrows from the workspace and derives, into
 				     its own tree -->
-				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
 				<!-- compiled into `site/.beet/pds/`, released, and published
 				     into the package store as the release the stage serves -->
@@ -727,14 +727,14 @@ binary serves the records and the comments (`atproto`).
 				<TofuDestroy/>
 				<CloudflareDestroy/>
 			</Group>
-			<DeployRoutes deploy={$entity:site_up} destroy={$entity:site_down}/>
+			<DeployRoutes deploy=$entity:site_up destroy=$entity:site_down/>
 			<!-- a release of what changed without the zone or the storage
 			     layer: the deploy's steps from the runtimes to the box, the
 			     Worker's upload pinning the release in its `vars` -->
 			<Route path="sync" {ExchangeSequence}>
 				<NativeRuntime package="site"/>
 				<WasmRuntime package="site"/>
-				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
 				<PackagePush package="site"/>
 				<TofuApply/>
@@ -746,7 +746,7 @@ binary serves the records and the comments (`atproto`).
 			     and the Worker boots the release through its binding -->
 			<Route path="local" {(ExchangeSequence, WranglerDev)}>
 				<WasmRuntime package="site"/>
-				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
 				<PackagePush package="site"/>
 				<WranglerDevServe/>
@@ -758,10 +758,10 @@ binary serves the records and the comments (`atproto`).
 			     logged in with a certificate the stack's authority signs -->
 			<Route path="ssh" {SshShell}/>
 			<Route path="assets" {ExchangeSequence}>
-				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
 			</Route>
-			</Fragment>
+			</Entity>
 		</Stack>
 	</Route>
 	<Route path="shared" bx:cfg="feature:infra">
@@ -780,31 +780,31 @@ binary serves the records and the comments (`atproto`).
 			     is the guard working, since these assets are a source of record. -->
 			<Group bx:ref="shared_up">
 				<TofuApply/>
-				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
-				<StoreSync src="fs:site/assets" dest={$entity:shared_assets}/>
+				<StoreSync src="fs:site/assets" dest=$entity:shared_assets/>
 			</Group>
 			<Group bx:ref="shared_down">
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$entity:shared_up} destroy={$entity:shared_down}/>
+			<DeployRoutes deploy=$entity:shared_up destroy=$entity:shared_down/>
 			<Route path="push" {ExchangeSequence}>
-				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
-				<StoreSync src="fs:site/assets" dest={$entity:shared_assets}/>
+				<StoreSync src="fs:site/assets" dest=$entity:shared_assets/>
 			</Route>
 			<!-- `push` made a mirror: what `site/assets` no longer holds is
 			     pruned from the bucket, for a rename or a removal. Guarded
 			     against an unhydrated folder, and object versioning keeps every
 			     pruned object recoverable; run `pull` first. -->
 			<Route path="mirror" {ExchangeSequence}>
-				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={include:["extra/robot-eyes/**", "databases/country.mmdb"]}/>
 				<Derive/>
-				<StoreSync src="fs:site/assets" dest={$entity:shared_assets} delete=true/>
+				<StoreSync src="fs:site/assets" dest=$entity:shared_assets delete=true/>
 			</Route>
 			<Route path="pull" {ExchangeSequence}>
-				<StoreSync src={$entity:shared_assets} dest="fs:site/assets" anonymous=true/>
+				<StoreSync src=$entity:shared_assets dest="fs:site/assets" anonymous=true/>
 			</Route>
 		</Stack>
 	</Route>
@@ -827,17 +827,17 @@ binary serves the records and the comments (`atproto`).
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$entity:social_up} destroy={$entity:social_down}/>
+			<DeployRoutes deploy=$entity:social_up destroy=$entity:social_down/>
 			<!-- one TXT record per account at `_atproto.<handle>`, holding
 			     `did=<did>`. `beet.org`'s handle is the APEX, the domain
 			     itself. No `dns` attribute: the records land in the
 			     `CloudflareZone` declared on the root. -->
 			<AtprotoHandleBlock domain="beet.org" stage="prod"
-				accounts={[$entity:beet_org, $entity:pete]}/>
+				accounts=[$entity:beet_org, $entity:pete]/>
 			<!-- beet's lexicons, `org.beet.*`, published by `beet.org`: one
 			     TXT record per authority, `_lexicon.beet.org` and
 			     `_lexicon.space.beet.org`, see "The lexicons" above -->
-			<AtprotoLexiconBlock domain="beet.org" stage="prod" account={$entity:beet_org}/>
+			<AtprotoLexiconBlock domain="beet.org" stage="prod" account=$entity:beet_org/>
 			<!-- the lexicons, then the blog's records on `beet.org`'s public
 			     repo, published on purpose and one post at a time, see "The
 			     publication" above -->
@@ -870,7 +870,7 @@ binary serves the records and the comments (`atproto`).
 	     the stacks above declare is accounted for under `Zone` scope, and what
 	     remains below is only what NOTHING in this entry declares. -->
 	<Route path="audit" bx:cfg="feature:infra" {ExchangeSequence}>
-		<ZoneAudit scope="Zone" allowed={[
+		<ZoneAudit scope="Zone" allowed=[
 			{name:"beet.org", record_type:"TXT",
 				reason:"google search console domain verification, hand-created"},
 			{name:"beetmania.beet.org", record_type:"",
@@ -879,7 +879,7 @@ binary serves the records and the comments (`atproto`).
 				reason:"beetmania's handle record, its rehearsal lexicon records and certificate validation records, declared and audited by examples/beetmania"},
 			{name:"_atproto.beetlover.beet.org", record_type:"TXT",
 				reason:"the handle of beetmania's contributor account, declared and audited by examples/beetmania"},
-		]}/>
+		]/>
 	</Route>
 </Router>
 </CliServer>

@@ -40,7 +40,7 @@ const CARD_BSX: &str = r#"
 
 const COUNTER_BSX: &str = r#"
 <article bx:scope="counter">
-	<Instance document="templates/widgets/Card" props={{title:"Counter"}}>
+	<Instance document="templates/widgets/Card" props={title:"Counter"}>
 		<p>You have clicked {$record:count=0} times.</p>
 		<button bx:onclick="target.with_field('count', count => count + 1)">More</button>
 	</Instance>
@@ -67,7 +67,7 @@ async fn site_store() -> BlobStore {
 		// the page root rather than written as frontmatter
 		(
 			"routes/docs/spread.bsx",
-			r#"<Fragment {DocMeta{title: "The Spread"}} {RouteMeta{order: 2}}><p>spread body</p></Fragment>"#,
+			r#"<Entity {DocMeta{title: "The Spread"}} {RouteMeta{order: 2}}><p>spread body</p></Entity>"#,
 		),
 	] {
 		store

@@ -10,7 +10,7 @@ use bevy::platform::sync::Arc;
 /// [`over`](Self::over) in rust: the binding is an attribute entity of the
 /// generator ([`AttributeOf`]) carrying a [`FieldRef`] and a
 /// [`ReflectFieldRef`] at `items`, so the generator's own entity holds no
-/// [`Value`] a renderer would read as text, and a `<Fragment>` or a component
+/// [`Value`] a renderer would read as text, and a `<Entity>` or a component
 /// lists as an element does. A change to the binding's [`Value`] drives the
 /// rebuild.
 ///

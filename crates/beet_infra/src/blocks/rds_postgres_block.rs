@@ -405,7 +405,7 @@ impl RdsPostgresBlock {
 		}
 		if vpc.zones().len() < Self::MIN_ZONES {
 			bevybail!(
-				"the vpc '{}' spans {} availability zone(s), but an RDS subnet group needs at least {}: declare `zones={{[\"a\", \"b\"]}}` on it",
+				"the vpc '{}' spans {} availability zone(s), but an RDS subnet group needs at least {}: declare `zones=[\"a\", \"b\"]` on it",
 				vpc.label(),
 				vpc.zones().len(),
 				Self::MIN_ZONES

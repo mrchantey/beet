@@ -1,5 +1,5 @@
 <!-- A card any page instantiates, ie
-     <Instance document="templates/widgets/Card.bsx" props={{title:"Today"}}/>. The
+     <Instance document="templates/widgets/Card.bsx" props={title:"Today"}/>. The
      `title` field binds into the heading via `$prop:`, the instance's own children
      fill the default slot. -->
 <StringField name="title" required description="The card's heading"/>

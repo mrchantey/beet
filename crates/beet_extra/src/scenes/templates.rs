@@ -43,9 +43,9 @@ pub fn Foxie(
 		"misc/fox.glb#Animation0".to_string(),
 		"misc/fox.glb#Animation1".to_string(),
 	];
-	// the `<span>` hosts the behavior-tree `<slot/>` children; a Rust `#[template]`
-	// has no neutral host element (`<Fragment>` is `.bsx`-only), and the inert
-	// `Element` is harmless on a render entity.
+	// the `<span>` hosts the behavior-tree `<slot/>` children: `rsx!` has no
+	// headless tag taking spreads (BSX's `<Entity>`, its `<>..</>` takes none),
+	// and the inert `Element` is harmless on a render entity.
 	rsx! {
 		<span {(
 			WorldAssetRoot(assets.load::<WorldAsset>("misc/fox.glb#Scene0")),

@@ -357,7 +357,7 @@ mod test {
 		let (mut world, host) = test_ext::editor_over_files(&[
 			(
 				"page.bsx",
-				r#"<main><Instance document="./Card" props={{title:"one"}}/></main>"#,
+				r#"<main><Instance document="./Card" props={title:"one"}/></main>"#,
 			),
 			(
 				"Card.bsx",

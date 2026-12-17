@@ -7,7 +7,7 @@ use beet_scene::prelude::*;
 use std::sync::Arc;
 
 /// `<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files"
-/// folder="assets/logo" resources={["ThemeTones"]}/>`: the text files a
+/// folder="assets/logo" resources=["ThemeTones"]/>`: the text files a
 /// [`DrawingScript`] answers, derived into `folder` in the store this entity
 /// resolves by ancestry.
 ///
@@ -22,7 +22,7 @@ use std::sync::Arc;
 ///
 /// ```html
 /// <ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo"
-/// 	document="design/Logo.bsx" props="design/logo/default.json" resources={["ThemeTones"]}/>
+/// 	document="design/Logo.bsx" props="design/logo/default.json" resources=["ThemeTones"]/>
 /// ```
 ///
 /// A page can load the same script with `<script src>` and draw live what

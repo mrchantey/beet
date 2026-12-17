@@ -53,7 +53,7 @@ use beet_net::prelude::*;
 ///
 /// ```bsx
 /// <Package name="ui" version="0.1.0">
-/// 	<Runtime name="beet-sw" platform="browser" features={["web_sw"]}/>
+/// 	<Runtime name="beet-sw" platform="browser" features=["web_sw"]/>
 /// </Package>
 /// <Router>
 /// 	<ServeRuntimes/>

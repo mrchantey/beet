@@ -142,14 +142,14 @@ route.
 			     document below and sealed to the humans listed in the entry's
 			     own `secrets.toml`: the DKIM key is the one thing no redeploy
 			     can re-mint. `beet secrets/restore` is the inverse. -->
-			<SecretsExport document={$entity:secrets_export} bx:cfg="feature:vault"/>
+			<SecretsExport document=$entity:secrets_export bx:cfg="feature:vault"/>
 		</Group>
 		<Group bx:ref="deploy_down">
 			<StackTeardown/>
 			<TofuDestroy/>
 			<Group bx:ref="attach_down"/>
 		</Group>
-		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
+		<DeployRoutes deploy=$entity:deploy_up destroy=$entity:deploy_down/>
 		<!-- a shell on the box, or `--command=..`, through the same authority -->
 		<Route path="ssh" {SshShell}/>
 		<Secrets bx:ref="secrets_export" label="mail-export"
@@ -168,7 +168,7 @@ route.
 		     one EBS volume in the same zone, so it says so and emits one subnet.
 		     The default (two zones, both tiers, four subnets) is what an
 		     `<RdsPostgresBlock/>` subnet group requires. -->
-		<VpcBlock bx:ref="net" label="net" zones={["a"]} private_tier=false/>
+		<VpcBlock bx:ref="net" label="net" zones=["a"] private_tier=false/>
 		<!-- message bodies: the source of record, so versioned and not
 		     force-destroyable. -->
 		<S3BucketBlock label="mail-blobs" force_destroy=false
@@ -179,7 +179,7 @@ route.
 		     it would expire never. -->
 		<S3BucketBlock label="archive" runtime_write=true
 			object_versioning=true
-			expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}/>
+			expire_prefixes=[{prefix:"sqlite/", expire_days:180}]/>
 
 		<!-- the box, which is infrastructure rather than a mail domain: its name,
 		     its reverse record, its certificate and its SMTP banner stay put while
@@ -191,7 +191,7 @@ route.
 		     the reset joins the teardown group and the two cannot drift. AWS
 		     refuses to release an address while a PTR is set, so without the
 		     down half this stack could not be destroyed at all. -->
-		<EipReverseRecord up={$entity:attach_up} down={$entity:attach_down}/>
+		<EipReverseRecord up=$entity:attach_up down=$entity:attach_down/>
 
 		<StalwartBlock label="mail" hostname="mail.example.com"
 			blob_bucket="mail-blobs" backup_bucket="archive"
@@ -203,14 +203,14 @@ route.
 		<MailDomainBlock
 			domain="example.com"
 			mail_host="mail.example.com"
-			mailboxes={[
+			mailboxes=[
 				{localpart:"hello", admin:true},
 				{localpart:"probe"},
-			]}
-			aliases={[
+			]
+			aliases=[
 				{localpart:"postmaster", target:"hello"},
 				{localpart:"abuse", target:"hello"},
-			]}/>
+			]/>
 
 		<!-- the publication domain: its own identity and its own reputation, with
 		     replies welcomed into a catch-all (a newsletter that bounces its
@@ -221,7 +221,7 @@ route.
 			mail_host="mail.example.com"
 			report_domain="example.com"
 			catch_all="replies"
-			mailboxes={[{localpart:"replies"}]}/>
+			mailboxes=[{localpart:"replies"}]/>
 
 	</Stack>
 </Router>

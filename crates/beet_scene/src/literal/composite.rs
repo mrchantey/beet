@@ -87,7 +87,7 @@ fn scalar_value(item: &DataLiteral) -> Option<Value> {
 /// nested value is consumed by `FromReflect` (a list item, a struct-typed
 /// field), which needs every field and silently drops the whole value without
 /// them. That is the same fill a top-level component patch gets, one level
-/// down: `mailboxes={[{localpart:"probe"}]}` means a default mailbox at that
+/// down: `mailboxes=[{localpart:"probe"}]` means a default mailbox at that
 /// localpart, not a mailbox list that quietly stays empty.
 ///
 /// A field the target does not have is an error naming both: `FromReflect`
@@ -291,7 +291,7 @@ pub(super) fn enum_to_reflect(
 /// a default names one variant and says nothing about the others, so
 /// `FromReflect` needs every field of the variant actually written. Without
 /// this check a partial literal reaches `from_reflect`, misses, and leaves the
-/// target's default in place, so `dns={Cloudflare{authority:"x"}}` resolves to
+/// target's default in place, so `dns=Cloudflare{authority:"x"}` resolves to
 /// no provider at all rather than to a bad one.
 fn assert_variant_complete(
 	variant_name: &str,

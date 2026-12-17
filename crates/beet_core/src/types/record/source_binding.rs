@@ -1,7 +1,7 @@
 //! One-way document-source binding: mirrors a field of another document into
 //! this entity's [`Value`], the source half of a props binding chain.
 //!
-//! A binding-valued prop (`props={{title:$record:field}}`) lowers to a binding entity
+//! A binding-valued prop (`props={title:$record:field}`) lowers to a binding entity
 //! carrying `(Value, SourceFieldRef, FieldRef)`: this component pulls the
 //! caller's record field into the [`Value`], and the co-located [`FieldRef`]
 //! syncs the `Value` with the instance's props, so the full chain is

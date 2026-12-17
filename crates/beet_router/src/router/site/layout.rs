@@ -793,7 +793,7 @@ mod test {
 			"<p>chrome</p><slot/>",
 			"<slot/><p>chrome</p>",
 			// ..and under a tag-less host
-			"<Fragment><p>chrome</p><slot/></Fragment>",
+			"<Entity><p>chrome</p><slot/></Entity>",
 			// the ordinary element-wrapped shapes
 			"<main><p>chrome</p><slot/></main>",
 			"<html><body><main><slot/></main></body></html>",

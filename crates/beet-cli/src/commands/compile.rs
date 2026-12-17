@@ -524,7 +524,7 @@ pub(crate) mod test {
 			path("main.bsx"),
 			format!(
 				r#"<Package name="clean" version="0.1.0"><Runtime name="web" platform="browser"/></Package>
-<PackageIgnore paths={{["runtime/"]}}/>
+<PackageIgnore paths=["runtime/"]/>
 {main}"#
 			),
 		)

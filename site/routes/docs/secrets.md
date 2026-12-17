@@ -385,8 +385,8 @@ Everything a deploy mints (a relay credential, a bucket token, a mailbox passwor
 
 ```jsx
 <Route path="secrets/export" {ExchangeSequence}>
-	<SecretsExport document={$entity:mail_secrets}/>
-	<SecretsExport document={$entity:mail_cold} dated=true/>
+	<SecretsExport document=$entity:mail_secrets/>
+	<SecretsExport document=$entity:mail_cold dated=true/>
 </Route>
 <Route path="secrets/restore" {SecretsRestore}/>
 <Route path="secrets/revoke" {SecretsRevoke}/>
@@ -423,7 +423,7 @@ Some of a package's routes are for its own runtimes alone: its tables served ove
 
 ```jsx
 <Router>
-	<DurableObjectStore binding="TABLES" mounts={[{url:"https://beet.org/_tables"}]} {PackageTableStore}>
+	<DurableObjectStore binding="TABLES" mounts=[{url:"https://beet.org/_tables"}] {PackageTableStore}>
 		<ServeTables prefix="_tables"/>
 	</DurableObjectStore>
 	<Stack>

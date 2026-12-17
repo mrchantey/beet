@@ -15,7 +15,7 @@ Nothing else, and less than that for most of the walk: this stack declares no
 AWS resource at all,
 the router's `StateBackendToggle` keeps the tofu state under `.beet/infra`
 unless `--s3-backend` is passed, and the stack opts out of state encryption
-(`state_passphrase={None}`, its state holds nothing secret) so there is no
+(`state_passphrase=None`, its state holds nothing secret) so there is no
 passphrase. Only the apply inside `deploy` authenticates, so `validate` and
 `plan` run on `tofu` alone.
 
@@ -94,7 +94,7 @@ so it can be authored wherever the zone's owner is.
 	     the region: nothing is deployed into it, it is the AWS provider config
 	     every stack renders with, declared because a render refuses to guess
 	     one. -->
-	<Stack name="atproto-handles" state_passphrase={None} {(AwsRegion("us-west-2"), CloudflareZone{domain:"example.com", id:"0123456789abcdef0123456789abcdef"})}>
+	<Stack name="atproto-handles" state_passphrase=None {(AwsRegion("us-west-2"), CloudflareZone{domain:"example.com", id:"0123456789abcdef0123456789abcdef"})}>
 		<!-- 💡 what a deploy DOES, as an ordered group rather than a route, and
 		     what a teardown does, authored in the same CONVERGENCE order and run
 		     backwards. This stack owns nothing outside terraform, so its
@@ -112,7 +112,7 @@ so it can be authored wherever the zone's owner is.
 		<!-- the standard IaC verbs (deploy / destroy / validate / plan / ... ),
 		     resolving this <Stack> by ancestry and running the two groups
 		     above. -->
-		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
+		<DeployRoutes deploy=$entity:deploy_up destroy=$entity:deploy_down/>
 
 		<!-- 💡 the whole declaration. One TXT record per account, at
 		     `_atproto.<handle>`, holding `did=<did>`.
@@ -131,7 +131,7 @@ so it can be authored wherever the zone's owner is.
 		     above passes `--stage=prod`. The records land in the
 		     `CloudflareZone` declared on the stack. -->
 		<AtprotoHandleBlock domain="example.com" stage="prod"
-			accounts={[$entity:org, $entity:alice]}/>
+			accounts=[$entity:org, $entity:alice]/>
 
 		<!-- the probe on its own: cheap, read-only and the honest answer to "is
 		     the handle still wired up", which nothing about a converged record
@@ -146,7 +146,7 @@ so it can be authored wherever the zone's owner is.
 		     do with handles. Run with `--fix` to delete the strays rather than
 		     report them, and read the header's ownership note first. -->
 		<Route path="audit" {ExchangeSequence}>
-			<ZoneAudit allowed={[
+			<ZoneAudit allowed=[
 				{name:"example.com", record_type:"A",
 					reason:"the apex website, owned by whoever deploys the site"},
 				{name:"www.example.com",
@@ -155,7 +155,7 @@ so it can be authored wherever the zone's owner is.
 					reason:"the domain's mail, owned by its mail provider"},
 				{name:"example.com", record_type:"TXT",
 					reason:"the apex SPF and any domain-ownership verification"},
-			]}/>
+			]/>
 		</Route>
 	</Stack>
 </Router>

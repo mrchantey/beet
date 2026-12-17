@@ -831,7 +831,7 @@ pub(crate) mod test {
 		}
 	}
 
-	const CARD: &str = "<!-- a card --><StringField name=\"title\" nullable default={null}/><section><h2>{$prop:title}</h2><slot/><footer><slot name=\"foot\">none</slot></footer></section>";
+	const CARD: &str = "<!-- a card --><StringField name=\"title\" nullable default=null/><section><h2>{$prop:title}</h2><slot/><footer><slot name=\"foot\">none</slot></footer></section>";
 
 	#[beet_core::test]
 	async fn props_and_slots() {
@@ -841,8 +841,8 @@ pub(crate) mod test {
 			(
 				"main.bsx",
 				r#"<main>
-				<Instance document="widgets/Card.bsx" props={{title:"One"}}><p>body</p><b slot="foot">foot</b></Instance>
-				<Instance document="widgets/Card" props={{title:"Two"}}/>
+				<Instance document="widgets/Card.bsx" props={title:"One"}><p>body</p><b slot="foot">foot</b></Instance>
+				<Instance document="widgets/Card" props={title:"Two"}/>
 			</main>"#,
 			),
 		])
@@ -893,7 +893,7 @@ pub(crate) mod test {
 			),
 			(
 				"main.bsx",
-				r#"<main {Record{value: {name: "Ada"}}}><Instance document="./Card.bsx" props={{title:$record:name}}/></main>"#,
+				r#"<main {Record{value: {name: "Ada"}}}><Instance document="./Card.bsx" props={title:$record:name}/></main>"#,
 			),
 		])
 		.await;
@@ -922,11 +922,11 @@ pub(crate) mod test {
 			("widgets/Card.bsx", CARD),
 			(
 				"widgets/Pair.bsx",
-				r#"<StringField name="left"/><StringField name="title"/><div><Instance document="./Card" props={{title:$prop:left}}><em>{$prop:title}</em><Instance document="./Card" props={{title:$prop:title}}><i>{$prop:left}</i></Instance></Instance><slot/></div>"#,
+				r#"<StringField name="left"/><StringField name="title"/><div><Instance document="./Card" props={title:$prop:left}><em>{$prop:title}</em><Instance document="./Card" props={title:$prop:title}><i>{$prop:left}</i></Instance></Instance><slot/></div>"#,
 			),
 			(
 				"main.bsx",
-				r#"<main><Instance document="widgets/Pair" props={{left:"L", title:"T"}}><p>tail</p></Instance></main>"#,
+				r#"<main><Instance document="widgets/Pair" props={left:"L", title:"T"}><p>tail</p></Instance></main>"#,
 			),
 		])
 		.await;
@@ -1168,7 +1168,7 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"main.bsx",
-				r#"<ul {Record{value: {items: [1, 2]}}} bx:for="items"><Instance document="./Card" props={{title:"card"}}><b>row</b></Instance></ul>"#,
+				r#"<ul {Record{value: {items: [1, 2]}}} bx:for="items"><Instance document="./Card" props={title:"card"}><b>row</b></Instance></ul>"#,
 			),
 		])
 		.await;
@@ -1189,7 +1189,7 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"List.bsx",
-				r#"<StringField name="name"/><ul {Record{value: {items: [{name:"a"}, {name:"b"}]}}} bx:for="items"><li>{$prop:name}{$record:name}<Instance document="./Card" props={{title:$record:name}}>{$prop:name}</Instance></li></ul>"#,
+				r#"<StringField name="name"/><ul {Record{value: {items: [{name:"a"}, {name:"b"}]}}} bx:for="items"><li>{$prop:name}{$record:name}<Instance document="./Card" props={title:$record:name}>{$prop:name}</Instance></li></ul>"#,
 			),
 			(
 				"Props.bsx",
@@ -1197,7 +1197,7 @@ pub(crate) mod test {
 			),
 			(
 				"main.bsx",
-				r#"<main><Instance document="./List" props={{name:"prop"}}/><Instance document="./Props" props={{items:[{name:"c"}]}}/></main>"#,
+				r#"<main><Instance document="./List" props={name:"prop"}/><Instance document="./Props" props={items:[{name:"c"}]}/></main>"#,
 			),
 		])
 		.await;
@@ -1231,9 +1231,9 @@ pub(crate) mod test {
 			(
 				"main.bsx",
 				r#"<main>
-				<Instance document="widgets/Badge.bsx" props={"beta"}/>
+				<Instance document="widgets/Badge.bsx" props="beta"/>
 				<Instance document="widgets/Badge.bsx"/>
-				<Instance document="widgets/Tags.bsx" props={["rust", "bevy"]}/>
+				<Instance document="widgets/Tags.bsx" props=["rust", "bevy"]/>
 			</main>"#,
 			),
 		])
@@ -1256,7 +1256,7 @@ pub(crate) mod test {
 			("widgets/Tags.bsx", TAGS),
 			(
 				"main.bsx",
-				r#"<main {Record{value: {tags: ["a"]}}}><Instance document="widgets/Tags.bsx" props={$record:tags}/></main>"#,
+				r#"<main {Record{value: {tags: ["a"]}}}><Instance document="widgets/Tags.bsx" props=$record:tags/></main>"#,
 			),
 		])
 		.await;
@@ -1280,17 +1280,17 @@ pub(crate) mod test {
 			(
 				"widgets/Card.bsx",
 				r#"<StringField name="title" default="untitled"/>
-<U32Field name="count" default={3}/>
-<GroupField name="stem"><F64Field name="height" default={0.5}/></GroupField>
+<U32Field name="count" default=3/>
+<GroupField name="stem"><F64Field name="height" default=0.5/></GroupField>
 <StringField name="note" nullable default="none"/>
 <p>{$prop:title} {$prop:count} {$prop:stem.height} {$prop:note}</p>"#,
 			),
 			(
 				"main.bsx",
 				r#"<main>
-				<Instance document="widgets/Card.bsx" props={{title:"x"}}/>
+				<Instance document="widgets/Card.bsx" props={title:"x"}/>
 				<Instance document="widgets/Card.bsx"/>
-				<Instance document="widgets/Card.bsx" props={{note:null, stem:{}}}/>
+				<Instance document="widgets/Card.bsx" props={note:null, stem:{}}/>
 			</main>"#,
 			),
 		])
@@ -1360,7 +1360,7 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"main.bsx",
-				r#"<main><StringField name="who" default="Ada"/><h1>{$prop:who}</h1><Instance document="./Card" props={{title:$prop:who}}><em>{$prop:who}</em></Instance></main>"#,
+				r#"<main><StringField name="who" default="Ada"/><h1>{$prop:who}</h1><Instance document="./Card" props={title:$prop:who}><em>{$prop:who}</em></Instance></main>"#,
 			),
 		])
 		.await;
@@ -1379,11 +1379,11 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"Pair.bsx",
-				r#"<StringField name="name"/><Instance document="./Card" props={{title:"card"}}><em>{$prop:name}</em></Instance>"#,
+				r#"<StringField name="name"/><Instance document="./Card" props={title:"card"}><em>{$prop:name}</em></Instance>"#,
 			),
 			(
 				"main.bsx",
-				r#"<main><Instance document="./Pair" props={{name:"Ada"}}/></main>"#,
+				r#"<main><Instance document="./Pair" props={name:"Ada"}/></main>"#,
 			),
 		])
 		.await;

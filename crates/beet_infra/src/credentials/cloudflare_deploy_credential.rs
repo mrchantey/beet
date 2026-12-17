@@ -30,7 +30,7 @@ use beet_net::prelude::*;
 ///
 /// ```jsx
 /// <CloudflareDeployCredential/>
-/// <CloudflareDeployCredential ttl_days=30 request_ips={["203.0.113.7/32"]}/>
+/// <CloudflareDeployCredential ttl_days=30 request_ips=["203.0.113.7/32"]/>
 /// ```
 ///
 /// ## Which credential an elevated deploy runs this as

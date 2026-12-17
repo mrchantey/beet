@@ -975,7 +975,7 @@ mod test {
 					"main.bsx",
 					PACKAGE,
 					r#"<Package name="clean" version="0.1.0"><Runtime name="web" platform="browser"/></Package>
-<PackageIgnore paths={["runtime/"]}/>"#,
+<PackageIgnore paths=["runtime/"]/>"#,
 				);
 				edit(site, wasm, "", "module");
 				edit(site, "runtime/web/browser/main.js", "", "export default 1");

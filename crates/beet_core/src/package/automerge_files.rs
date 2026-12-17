@@ -14,7 +14,7 @@ use crate::prelude::*;
 /// branch already holds as Automerge stays held without a declaration.
 ///
 /// ```html
-/// <AutomergeFiles paths={["themes/*.json", "board.toml"]}/>
+/// <AutomergeFiles paths=["themes/*.json", "board.toml"]/>
 /// ```
 #[derive(
 	Debug,

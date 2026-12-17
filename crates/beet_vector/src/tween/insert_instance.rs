@@ -8,7 +8,7 @@ use beet_action::prelude::*;
 /// ([`ActionOfQuery`]), as a tween's is.
 ///
 /// ```bsx
-/// <InsertInstance document="Seed.bsx" props={{ripe: true}} {ActionOf($entity:logo)}/>
+/// <InsertInstance document="Seed.bsx" props={ripe: true} {ActionOf($entity:logo)}/>
 /// ```
 ///
 /// The instance is keyed beside its entity in the scene that keys both it

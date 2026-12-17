@@ -44,7 +44,7 @@
 //! </article>
 //!
 //! <!-- a page -->
-//! <FolderIndex folders={["routes/presentations"]} item="templates/Card.bsx"/>
+//! <FolderIndex folders=["routes/presentations"] item="templates/Card.bsx"/>
 //! ```
 
 use crate::prelude::*;
@@ -78,8 +78,8 @@ use bevy::reflect::TypeRegistry;
 /// ```bsx
 /// <FolderIndex sort="order desc"/>
 /// <FolderIndex
-///     folders={["routes/blog", "routes/presentations"]}
-///     pin={["routes/presentations/1-tool-engines.md"]}
+///     folders=["routes/blog", "routes/presentations"]
+///     pin=["routes/presentations/1-tool-engines.md"]
 ///     sort="created desc"
 ///     limit=4
 ///     item="templates/Card.bsx"/>
@@ -595,7 +595,7 @@ mod test {
 		(
 			"routes/listing.bsx".into(),
 			format!(
-				r#"<Fragment {{DocMeta{{title: "Listing"}}}}><main>{index}</main></Fragment>"#
+				r#"<Entity {{DocMeta{{title: "Listing"}}}}><main>{index}</main></Entity>"#
 			),
 		)
 	}
@@ -632,7 +632,7 @@ mod test {
 
 	#[beet_core::test]
 	async fn renders_entries_in_order() {
-		listing(r#"<FolderIndex folders={["routes/blog"]}/>"#, &[])
+		listing(r#"<FolderIndex folders=["routes/blog"]/>"#, &[])
 			.await
 			.xpect_snapshot();
 	}
@@ -644,7 +644,7 @@ mod test {
 	async fn lists_discovered_posts() {
 		let (mut world, root) = load(owned(&[(
 			"routes/blog/index.bsx",
-			r#"<Fragment {DocMeta{title: "Blog"}}><main><h1>Blog</h1><FolderIndex sort="order desc"/></main></Fragment>"#,
+			r#"<Entity {DocMeta{title: "Blog"}}><main><h1>Blog</h1><FolderIndex sort="order desc"/></main></Entity>"#,
 		)]))
 		.await;
 		main(&get(&mut world, root, "blog").await)
@@ -656,7 +656,7 @@ mod test {
 	async fn pins_come_first() {
 		headings(
 			&listing(
-				r#"<FolderIndex folders={["routes/blog"]} pin={["routes/blog/2-ecs-router.md"]} allow_duplicates=true/>"#,
+				r#"<FolderIndex folders=["routes/blog"] pin=["routes/blog/2-ecs-router.md"] allow_duplicates=true/>"#,
 				&[],
 			)
 			.await,
@@ -673,7 +673,7 @@ mod test {
 	async fn duplicates_list_once_by_default() {
 		headings(
 			&listing(
-				r#"<FolderIndex folders={["routes/blog", "routes/blog"]} pin={["routes/blog/2-ecs-router.md"]}/>"#,
+				r#"<FolderIndex folders=["routes/blog", "routes/blog"] pin=["routes/blog/2-ecs-router.md"]/>"#,
 				&[],
 			)
 			.await,
@@ -690,7 +690,7 @@ mod test {
 	async fn allow_duplicates_lists_each_place() {
 		headings(
 			&listing(
-				r#"<FolderIndex folders={["routes/blog", "routes/blog"]} allow_duplicates=true sort="created desc" limit=4/>"#,
+				r#"<FolderIndex folders=["routes/blog", "routes/blog"] allow_duplicates=true sort="created desc" limit=4/>"#,
 				&[],
 			)
 			.await,
@@ -707,7 +707,7 @@ mod test {
 	async fn limit_counts_pins() {
 		headings(
 			&listing(
-				r#"<FolderIndex folders={["routes/blog"]} pin={["routes/blog/3-declarative-state.md"]} limit=2/>"#,
+				r#"<FolderIndex folders=["routes/blog"] pin=["routes/blog/3-declarative-state.md"] limit=2/>"#,
 				&[],
 			)
 			.await,
@@ -724,7 +724,7 @@ mod test {
 	async fn intersperses_folders_by_the_default_sort() {
 		headings(
 			&listing(
-				r#"<FolderIndex folders={["routes/blog", "routes/talks"]}/>"#,
+				r#"<FolderIndex folders=["routes/blog", "routes/talks"]/>"#,
 				&[
 					(
 						"routes/talks/1-beets-at-scale.md",
@@ -761,7 +761,7 @@ mod test {
 		);
 		headings(
 			&listing(
-				r#"<FolderIndex folders={["routes/jobs"]} sort="DateRange.end desc"/>"#,
+				r#"<FolderIndex folders=["routes/jobs"] sort="DateRange.end desc"/>"#,
 				&[
 					("routes/jobs/farmhand.md", &farm),
 					("routes/jobs/market-stall.md", &market),
@@ -786,7 +786,7 @@ mod test {
 	async fn missing_values_sort_last_descending() {
 		headings(
 			&listing(
-				r#"<FolderIndex folders={["routes/blog", "routes/notes"]} sort="created desc"/>"#,
+				r#"<FolderIndex folders=["routes/blog", "routes/notes"] sort="created desc"/>"#,
 				&[("routes/notes/undated.md", "+++\ntitle = \"Undated\"\n+++\n")],
 			)
 			.await,
@@ -801,7 +801,7 @@ mod test {
 	/// folder lists it all the same, its order read off its frontmatter.
 	#[beet_core::test]
 	async fn a_document_without_a_page_links_out() {
-		listing(r#"<FolderIndex folders={["talks"]}/>"#, &[
+		listing(r#"<FolderIndex folders=["talks"]/>"#, &[
 				(
 					"talks/beets.md",
 					"+++\ntitle = \"Beets\"\nlink_url = \"https://beetmania.beet.org/beets\"\n\n[RouteMeta]\norder = 2\n+++\n",
@@ -823,7 +823,7 @@ mod test {
 	#[beet_core::test]
 	async fn check_flags_a_missing_pin() {
 		let (mut world, root) = load(vec![listing_page(
-			r#"<FolderIndex folders={["routes/blog", "routes/gone"]} pin={["routes/blog/9-missing.md"]}/>"#,
+			r#"<FolderIndex folders=["routes/blog", "routes/gone"] pin=["routes/blog/9-missing.md"]/>"#,
 		)])
 		.await;
 		let report = world
@@ -877,7 +877,7 @@ mod test {
 	#[beet_core::test]
 	async fn instances_the_card_per_entry() {
 		card_listing(
-			r#"<FolderIndex folders={["routes/blog"]} sort="order desc" item="templates/Card.bsx"/>"#,
+			r#"<FolderIndex folders=["routes/blog"] sort="order desc" item="templates/Card.bsx"/>"#,
 			TITLE_CARD,
 			&[],
 		)
@@ -895,7 +895,7 @@ mod test {
 	#[beet_core::test]
 	async fn reads_the_frontmatter_as_components() {
 		card_listing(
-			r#"<FolderIndex folders={["routes/jobs"]} item="templates/Card.bsx"/>"#,
+			r#"<FolderIndex folders=["routes/jobs"] item="templates/Card.bsx"/>"#,
 			r#"<article>{$entity:Instance/DocMeta.title}|{$entity:Instance/DocMeta.created}|{$entity:Instance/DocMeta.authors.[0]}|{$entity:Instance/DateRange.start}|{$entity:Instance/DateRange.end}|{$entity:Instance/FolderMeta.threaded_announce}|{$entity:Instance/FolderEntry.href}</article>"#,
 			&[(
 				"routes/jobs/farmhand.md",
@@ -918,7 +918,7 @@ mod test {
 	#[beet_core::test]
 	async fn thumbnail_falls_back_to_youtube() {
 		card_listing(
-			r#"<FolderIndex folders={["talks"]} item="templates/Card.bsx"/>"#,
+			r#"<FolderIndex folders=["talks"] item="templates/Card.bsx"/>"#,
 			IMAGE_CARD,
 			&[
 				(
@@ -951,7 +951,7 @@ mod test {
 			owned(&[("templates/Card.bsx", IMAGE_CARD)])
 				.into_iter()
 				.chain([listing_page(
-					r#"<FolderIndex folders={["routes/blog"]} item="templates/Card.bsx"/>"#,
+					r#"<FolderIndex folders=["routes/blog"] item="templates/Card.bsx"/>"#,
 				)])
 				.collect(),
 		)
@@ -970,7 +970,7 @@ mod test {
 	#[beet_core::test]
 	async fn numbers_by_place_in_its_own_folder() {
 		card_listing(
-			r#"<FolderIndex folders={["routes/blog", "routes/talks"]} pin={["routes/talks/notes.md"]} sort="created desc" item="templates/Card.bsx"/>"#,
+			r#"<FolderIndex folders=["routes/blog", "routes/talks"] pin=["routes/talks/notes.md"] sort="created desc" item="templates/Card.bsx"/>"#,
 			r#"<article>{$entity:Instance/DocMeta.title} {$entity:Instance/FolderEntry.number}</article>"#,
 			&[
 				(
@@ -1002,7 +1002,7 @@ mod test {
 	#[beet_core::test]
 	async fn the_site_card_renders_what_an_entry_has() {
 		let html = card_listing(
-			r#"<FolderIndex folders={["routes/jobs", "jobs"]} item="templates/Card.bsx"/>"#,
+			r#"<FolderIndex folders=["routes/jobs", "jobs"] item="templates/Card.bsx"/>"#,
 			include_str!("../../../../../site/templates/Card.bsx"),
 			&[
 				(

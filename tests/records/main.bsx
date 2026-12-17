@@ -17,7 +17,7 @@ server's `.sync` folder, mounted writable at `/sync`, in a tab, and in a
 terminal, where no server runs, the same folder of the package store.
 -->
 <Package name="records" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
+	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
 </Package>
 <Collection name="org.beet.beetmania.todo" key="tid" seed="seeds/todos.json">
 	<StringField name="title"/>

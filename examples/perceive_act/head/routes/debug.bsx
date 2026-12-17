@@ -10,11 +10,11 @@ mirrors the head's logs; `<Wasm package entry>` boots the same `web_head` binary
 entry as `/`.
 -->
 <HtmlDocument>
-	<Fragment slot="head">
+	<Entity slot="head">
 		<Stylesheet/>
 		<ColorSchemeScript/>
 		<ClientIoScript/>
-	</Fragment>
+	</Entity>
 	<h1>Perceive-act web head (debug)</h1>
 	<p>
 		This tab is the robot's head, instrumented: the webcam the agent sees, its spoken

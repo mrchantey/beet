@@ -29,7 +29,7 @@ pub struct MockSpeechSynth {
 /// heard, declared on any entity above whoever listens:
 ///
 /// ```bsx
-/// <MockSpeechRecognizer script={["hello", "goodbye"]}/>
+/// <MockSpeechRecognizer script=["hello", "goodbye"]/>
 /// ```
 ///
 /// Each transcription answers the next line of its script, and listening

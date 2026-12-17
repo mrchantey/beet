@@ -217,7 +217,7 @@ fn named_shape(
 /// Resolve a `$entity:name` to the entity a field holds, or against an enum with one
 /// variant holding an [`Entity`], to that variant: a field that takes either a
 /// value or a reference to a declaration authors both bare, ie
-/// `<StoreSync src="fs:site/assets" dest={$entity:assets}/>`.
+/// `<StoreSync src="fs:site/assets" dest=$entity:assets/>`.
 fn entity_ref_to_reflect(
 	name: &str,
 	field_info: Option<&'static TypeInfo>,
@@ -724,7 +724,7 @@ mod test {
 	/// list item alike.
 	///
 	/// REGRESSION: the partial `DynamicStruct` reached `FromReflect`, which
-	/// needs every field, so `mailboxes={[{localpart:"probe"}]}` produced an
+	/// needs every field, so `mailboxes=[{localpart:"probe"}]` produced an
 	/// EMPTY list and the declaration silently lost its mailboxes.
 	#[beet_core::test]
 	fn completes_a_nested_struct_over_its_default() {
@@ -879,7 +879,7 @@ mod test {
 		});
 	}
 
-	/// REGRESSION: `min={[0, 1]}` against a `Vec2` panicked inside
+	/// REGRESSION: `min=[0, 1]` against a `Vec2` panicked inside
 	/// `bevy_reflect`, a list being built for a struct. A list fills a
 	/// struct's fields in order, as serde reads one from a sequence, and a
 	/// list of another length is refused.
@@ -1167,7 +1167,7 @@ mod test {
 			.xpect_eq(Some(7));
 	}
 
-	/// A `null` authors an absent option, ie `default={null}` on an
+	/// A `null` authors an absent option, ie `default=null` on an
 	/// `Option<String>` field.
 	#[beet_core::test]
 	fn a_null_is_none() {

@@ -14,7 +14,7 @@ use beet_core::prelude::*;
 ///     <CheckTwo/>
 /// </Sequence>
 /// <Route path="dump" {ExchangeSequence}>
-///     <Command exe="deno" args={["run", "dump.ts"]} {OutcomeOverload}/>
+///     <Command exe="deno" args=["run", "dump.ts"] {OutcomeOverload}/>
 /// </Route>
 /// ```
 ///

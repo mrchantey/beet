@@ -108,7 +108,7 @@ pub struct DocMeta {
 ///
 /// A reflected resource, so a site declares its vocabulary in markup like
 /// [`RuntimeConfig`](beet_core::prelude::RuntimeConfig), ie
-/// `<DocMetaRules tags={["ecs", "web"]}/>`.
+/// `<DocMetaRules tags=["ecs", "web"]/>`.
 #[derive(Debug, Clone, PartialEq, Eq, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct DocMetaRules {

@@ -640,7 +640,7 @@ pub(crate) mod test {
 					"todos/main.bsx",
 					&todos(
 						r#"<Dependency package="@bob.test/widgets@1"/><Dependency path="../gadgets"/>"#,
-						r#"<Instance document="widgets/Card" props={{title:"hi"}}/><Instance document="gadgets/Dial.bsx"/>"#,
+						r#"<Instance document="widgets/Card" props={title:"hi"}/><Instance document="gadgets/Dial.bsx"/>"#,
 					),
 				),
 				(
@@ -715,7 +715,7 @@ pub(crate) mod test {
 			.xpect_contains("main.bsx:2:1")
 			.xpect_contains("title");
 		compile(
-			r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
 		)
 		.await
 		.unwrap();
@@ -731,7 +731,7 @@ pub(crate) mod test {
 		let directory = directory(&[&alice, &bob]);
 		let main = todos(
 			r#"<Dependency package="@bob.test/widgets@1"/><Import name="." from="widgets"/>"#,
-			r#"<Instance document="Card" props={{title:"hi"}}/>"#,
+			r#"<Instance document="Card" props={title:"hi"}/>"#,
 		);
 		alice
 			.write(&[("todos/main.bsx", &main)])
@@ -879,7 +879,7 @@ pub(crate) mod test {
 				"todos/main.bsx",
 				&todos(
 					r#"<Dependency package="@bob.test/widgets@1"/>"#,
-					r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+					r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
 				),
 			)])
 			.await
@@ -945,7 +945,7 @@ pub(crate) mod test {
 				"todos/main.bsx",
 				&todos(
 					r#"<Dependency package="@bob.test/widgets#main"/>"#,
-					r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+					r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
 				),
 			)])
 			.await;

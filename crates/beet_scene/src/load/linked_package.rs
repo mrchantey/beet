@@ -293,7 +293,7 @@ impl LinkedPackage {
 	) -> Result<Self> {
 		let entry = fwd_path!("main.bsx");
 		if !store.exists(&entry).await? {
-			store.insert(&entry, "<Fragment/>").await?;
+			store.insert(&entry, "<Entity/>").await?;
 		}
 		Self::compile(world, store, &entry, BlobCache::new(BlobStore::temp()))
 			.await
@@ -1322,7 +1322,7 @@ mod test {
 			&alice,
 			&directory,
 			r#"<Dependency package="@bob.test/widgets@1"/>"#,
-			r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
 			&[],
 		)
 		.await
@@ -1347,7 +1347,7 @@ mod test {
 					"todos/main.bsx",
 					&todos(
 						r#"<Dependency package="@bob.test/widgets@1"/>"#,
-						r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+						r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
 					),
 				),
 				("todos/ui/Badge.bsx", "<b>mine</b>"),
@@ -1403,7 +1403,7 @@ mod test {
 			&alice,
 			&directory(&[&alice, &bob]),
 			r#"<Dependency package="@bob.test/widgets@1"/>"#,
-			r#"<Instance document="ui/Badge.bsx"/><Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+			r#"<Instance document="ui/Badge.bsx"/><Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
 			&[("todos/ui/Badge.bsx", "<b>mine</b>")],
 		)
 		.await
@@ -1424,7 +1424,7 @@ mod test {
 			&alice,
 			&directory(&[&alice, &bob]),
 			r#"<Dependency package="@bob.test/widgets@1"/>"#,
-			r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}><Instance document="ui/Note.bsx"/></Instance>"#,
+			r#"<Instance document="widgets/Card.bsx" props={title:"hi"}><Instance document="ui/Note.bsx"/></Instance>"#,
 			&[("todos/ui/Note.bsx", "<i>alice note</i>")],
 		)
 		.await
@@ -1461,7 +1461,7 @@ mod test {
 				&alice,
 				&directory,
 				dependencies,
-				r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+				r#"<Instance document="widgets/Card.bsx" props={title:"hi"}/>"#,
 				&[],
 			)
 			.await

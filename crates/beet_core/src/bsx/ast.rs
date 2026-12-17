@@ -451,11 +451,11 @@ impl BsxAttribute {
 pub enum AttrValue {
 	/// A bare flag with no value, ie `disabled`.
 	Flag,
-	/// A quoted string literal, ie `class="card"`. Kept distinct from a braced
-	/// literal so HTML mode (no value grammar) still accepts string attributes.
+	/// A quoted string literal, ie `class="card"`. Kept distinct from an
+	/// expression so HTML mode (no value grammar) still accepts string attributes.
 	Str(String),
-	/// A literal or a `$` reference, from `key={..}` or unbraced
-	/// `key=$record:foo=42`.
+	/// A literal or a `$` reference, from an unquoted BSX `key=value`, ie
+	/// `key=$record:foo=42` or the struct `key={a:1}`.
 	Expr(ValueExpr),
 	/// A bare-position spread `<el {..}>`: one or more components/templates.
 	Spread(SpreadExpr),

@@ -1121,10 +1121,10 @@ mod test {
 		app.add_plugins(MinimalPlugins)
 			.install_types::<(ThreadPlugin, ThreadUiPlugin)>();
 		let source = r#"
-<Fragment>
+<Entity>
 	<Thread bx:ref="thread" {Sequence}/>
 	<ThreadView {ThreadRef($entity:thread)}/>
-</Fragment>
+</Entity>
 "#;
 		BsxParser::spawn(app.world_mut(), source).unwrap();
 		app.world_mut().flush();

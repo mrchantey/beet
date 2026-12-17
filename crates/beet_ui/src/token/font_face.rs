@@ -7,8 +7,8 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// A face text is set in, declared for its scope as css's `@font-face` is,
-/// authored `<FontFace family="Inter" src={["assets/fonts/Inter.woff2",
-/// "assets/fonts/Inter.ttf"]} weight="100 900"/>`. It lands in its nearest
+/// authored `<FontFace family="Inter" src=["assets/fonts/Inter.woff2",
+/// "assets/fonts/Inter.ttf"] weight="100 900"/>`. It lands in its nearest
 /// scope's [`RuleSet`], owned by its entity as a `<StyleToken>`'s rule is,
 /// and goes with it.
 ///
@@ -270,7 +270,7 @@ mod test {
 			.into_world();
 		let body = BsxParser::body(
 			&world,
-			r#"<FontFace family="Inter" src={["a.woff2"]} style="italic"/>"#,
+			r#"<FontFace family="Inter" src=["a.woff2"] style="italic"/>"#,
 		)
 		.unwrap();
 		let face = world.spawn_template(body).unwrap().id();

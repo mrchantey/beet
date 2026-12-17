@@ -74,7 +74,7 @@ Headline copy, ie the hero text, taglines and page-opening sentences, is written
 ## Page roles
 
 Each entrypoint has one job and its own register: 
-- `site/routes/index.md` The home page is the poster, the broadest audience and the fewest words, hero plus invitation plus proof. 
+- `site/routes/index.mdx` The home page is the poster, the broadest audience and the fewest words, hero plus invitation plus proof. 
 - `site/routes/docs/index.md` The docs index is the orientation, where a curious builder forms the mental model. 
 - `site/routes/docs/glossary.md` fixes every defined word, `site/routes/docs/about.md` argues the principles and this page holds the stories. Every other page cites them rather than restating them.
 - `site/routes/docs/scenes.md`, `scripts.md` and `plugins.md` explain one layer of malleability each and pair with the tutorial of the same layer.

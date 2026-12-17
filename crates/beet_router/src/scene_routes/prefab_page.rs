@@ -443,14 +443,14 @@ mod test {
 	#[beet_core::test]
 	async fn a_parked_task_settles_before_the_answer() {
 		let (mut world, router) = router_world(
-			r#"<Fragment>
+			r#"<Entity>
 				<Route path="landed" {PrefabPage}>
 					<template><p {Delayed}>"waiting"</p></template>
 				</Route>
 				<Route path="failed" {PrefabPage}>
 					<template><p {Delayed{fail:true}}>"waiting"</p></template>
 				</Route>
-			</Fragment>"#,
+			</Entity>"#,
 		);
 		world
 			.entity_mut(router)

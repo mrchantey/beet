@@ -36,6 +36,10 @@ impl<T: FromElement + Reflect> CreateTypeData<T> for ReflectFromElement {
 }
 
 impl Lowering<'_> {
+	/// The headless tag, `<Entity>`: an entity whose components are all
+	/// spreads, so it renders no element.
+	pub const ENTITY_TAG: &'static str = "Entity";
+
 	/// Lower `el` onto the entity keyed `key`, its own already added.
 	pub fn element(
 		&mut self,
@@ -51,9 +55,9 @@ impl Lowering<'_> {
 		}
 		match el.tag.as_str() {
 			"slot" => self.slot(el, &key),
-			// a neutral host carrying spreads, directives and children with no
-			// element of its own
-			"Fragment" => self.content(el, &key),
+			// the headless tag, its entity carrying spreads, directives and
+			// children with no head of its own, never bevy's `Entity` type
+			Self::ENTITY_TAG => self.content(el, &key),
 			_ if el.is_named() => self.named(el, &key),
 			_ => {
 				self.insert(&key, &Element::new(el.tag.clone()))?;
@@ -309,7 +313,7 @@ impl Lowering<'_> {
 	/// The binding valued props of an [`Instance`], each left null (or its
 	/// `=init`) in the element, so the props hold every key an instance
 	/// passes before its source lands. A binding written whole,
-	/// `props={$record:tags}`, is the empty path, the whole value.
+	/// `props=$record:tags`, is the empty path, the whole value.
 	fn take_bound_props(
 		el: &BsxElement,
 	) -> Result<(
@@ -505,6 +509,7 @@ impl Lowering<'_> {
 	/// binding valued field is a [`bound_field`](Self::bound_field), as a
 	/// tag's attribute is.
 	fn spread(&mut self, named: &NamedLiteral, key: &EntityKey) -> Result {
+		self.refuse_element_reader(named)?;
 		let (named, bound) = self.take_bound_fields(named)?;
 		let (name, value) = self.values().declaration(&named)?;
 		self.entity(key).insert(name, value);
@@ -518,6 +523,32 @@ impl Lowering<'_> {
 					&default(),
 				)?;
 			}
+		}
+		Ok(())
+	}
+
+	/// Refuse a spread naming a type that reads its element, which only its
+	/// tag lowers: a spread neither holds the children ([`HoldChildren`]) nor
+	/// slots them and binds its props ([`Instance`]), so it would silently
+	/// build what the tag means otherwise.
+	fn refuse_element_reader(&self, named: &NamedLiteral) -> Result {
+		let Some(registration) = self.values().registration(&named.name) else {
+			return Ok(());
+		};
+		let name = registration.type_info().type_path_table().short_path();
+		if registration.data::<ReflectHoldChildren>().is_some() {
+			bevybail!(
+				"`{{{}}}` holds no children in a spread: write `<{name} ..>`, \
+				 whose children it holds",
+				named.name
+			);
+		}
+		if registration.type_info().is::<Instance>() {
+			bevybail!(
+				"`{{{}}}` neither slots children nor binds props in a spread: \
+				 write `<{name} ..>`",
+				named.name
+			);
 		}
 		Ok(())
 	}
@@ -567,5 +598,118 @@ impl Lowering<'_> {
 			fields: NamedFields::Struct(unbound),
 		};
 		(named, Some((component, bound))).xok()
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A component a tag names, a route's shape.
+	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Path {
+		path: SmolStr,
+	}
+
+	/// A unit component riding on an entity, a handler's shape.
+	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Handler;
+
+	/// A component holding its children unbuilt, as a server island does.
+	#[derive(Debug, Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default, HoldChildren)]
+	struct Holder {
+		content: HeldTemplate,
+	}
+
+	impl HoldChildren for Holder {
+		const SLOTS: &'static [(Option<&'static str>, &'static str)] =
+			&[(None, "content")];
+	}
+
+	/// A world registering the test components.
+	fn world() -> World {
+		let world = (ScenePlugin, RecordPlugin).into_world();
+		{
+			let mut registry = world.resource::<AppTypeRegistry>().write();
+			registry.register::<Path>();
+			registry.register::<Handler>();
+			registry.register::<Holder>();
+		}
+		world
+	}
+
+	/// The body `markup` lowers to.
+	fn body(markup: &str) -> Result<SceneBody> {
+		BsxParser::body(&world(), markup)
+	}
+
+	/// The components of each entity `markup` lowers to, keys aside.
+	fn components(markup: &str) -> Vec<EntityBody> {
+		body(markup).unwrap().entities.into_values().collect()
+	}
+
+	/// `<Entity>` carries spreads, directives and children, renders no
+	/// element and keys as any other tag.
+	#[beet_core::test]
+	fn the_headless_tag_is_an_entity() {
+		let body = body(
+			r#"<main><Entity bx:ref="group" {Handler}><p/></Entity><Entity {Handler}/></main>"#,
+		)
+		.unwrap();
+		let keys = body
+			.entities
+			.keys()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>();
+		// a `bx:ref` name mints no count, so the next sibling is the first
+		keys.xpect_eq(vec!["0", "group", "group/p.0", "0/Entity.0"]);
+		let group = &body.entities[&EntityKey::parse("group").unwrap()];
+		group.contains_typed::<Handler>().xpect_true();
+		group.contains_typed::<Element>().xpect_false();
+
+		let mut world = world();
+		let body =
+			BsxParser::body(&world, "<Entity {Handler}><p/></Entity>").unwrap();
+		let root = world.spawn_template(body).unwrap().id();
+		world.entity(root).contains::<Handler>().xpect_true();
+		world.entity(root).contains::<Element>().xpect_false();
+		world
+			.entity(root)
+			.get::<Children>()
+			.unwrap()
+			.len()
+			.xpect_eq(1);
+	}
+
+	/// A tag is its entity's head, so a lowercase tag is the head
+	/// `Element(tag)` and a component tag its component, each lowering to
+	/// what the headless tag lowers with the same in a spread.
+	#[beet_core::test]
+	fn a_head_is_its_spread() {
+		components("<div/>")
+			.xpect_eq(components(r#"<Entity {Element("div")}/>"#));
+		components(r#"<Path path="a" {Handler}/>"#)
+			.xpect_eq(components(r#"<Entity {(Path{path:"a"}, Handler)}/>"#));
+	}
+
+	/// A type reading its element is refused in a spread, naming its tag:
+	/// there it would neither hold nor slot the children.
+	#[beet_core::test]
+	fn an_element_reader_is_refused_in_a_spread() {
+		body("<Holder><p/></Holder>").unwrap();
+		body("<div {Holder}><p/></div>")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("holds no children in a spread")
+			.xpect_contains("`<Holder ..>`");
+		body(r#"<div {Instance{document:"Card.bsx"}}/>"#)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("neither slots children nor binds props")
+			.xpect_contains("`<Instance ..>`");
 	}
 }

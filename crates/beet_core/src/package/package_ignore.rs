@@ -13,7 +13,7 @@ use crate::prelude::*;
 /// that package.
 ///
 /// ```html
-/// <PackageIgnore paths={["examples/", "tests/"]}/>
+/// <PackageIgnore paths=["examples/", "tests/"]/>
 /// <PackageIgnore gitignore="site/.gitignore"/>
 /// ```
 #[derive(

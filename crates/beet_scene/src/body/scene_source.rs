@@ -349,12 +349,22 @@ mod test {
 		.xpect_starts_with("a.mdx:3:12: in `{$nope:x}`");
 		// in embedded markup, its directives included
 		refused(
-			"a.md",
-			MediaBytes::new_markdown(
+			"a.mdx",
+			MediaBytes::new_str(
+				MediaType::Mdx,
 				"# Hi\n\n<div>\n<b bx:nope=\"x\"></b>\n</div>",
 			),
 		)
-		.xpect_starts_with("a.md:4:1: `bx:nope`");
+		.xpect_starts_with("a.mdx:4:1: `bx:nope`");
+		// markdown embeds HTML, so BSX there is refused where it is written,
+		// never kept as text
+		refused(
+			"a.md",
+			MediaBytes::new_markdown(
+				"# Hi\n\n<div>\n<b bx:style=\"x\"></b>\n</div>",
+			),
+		)
+		.xpect_starts_with("a.md:4:4: `bx:` directives require bsx");
 		// in a fence that is a document
 		refused(
 			"a.md",

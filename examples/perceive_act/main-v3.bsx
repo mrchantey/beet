@@ -27,11 +27,11 @@ self-signed cert while loopback http and native ws stay served, see the README.
 Needs `OPENAI_API_KEY`. `sockets` links the websocket transport, `thread` the agent
 LLM, `secure` the TLS serving; the page + assets ride the default native router.
 -->
-<Fragment>
+<Entity>
 	<!-- the package, and the browser runtime the head page boots, built under
 	     `runtime/` (`just build-wasm-full`) -->
 	<Package name="perceive-act" version="0.1.0">
-		<Runtime name="beet-full" platform="browser" features={["web_full"]}/>
+		<Runtime name="beet-full" platform="browser" features=["web_full"]/>
 	</Package>
 	<RequireCfg cfg="feature:thread && feature:sockets && feature:secure && feature:extra"/>
 	<!-- the always-socket agent: a socket server whose head capabilities forward to the
@@ -44,7 +44,7 @@ LLM, `secure` the TLS serving; the page + assets ride the default native router.
 	<HttpServer{host:[0,0,0,0]} {(Tls, CallOnReady)}>
 	<Router>
 		<RuntimeConfig title="Perceive-act head" description="The robot's browser head"/>
-		<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
+		<Entity bx:cfg="feature:client_io"><ClientIoRoute/></Entity>
 		<RoutesFolder src="head/routes"/>
 		<!-- the runtime the pages boot at /runtime, and the workspace assets tree at
 		     /assets (the scene face images the head renders,
@@ -56,4 +56,4 @@ LLM, `secure` the TLS serving; the page + assets ride the default native router.
 		<ServeBlobs prefix="examples" {FsStore{path: "examples"}}/>
 	</Router>
 	</HttpServer>
-</Fragment>
+</Entity>

@@ -18,7 +18,7 @@ use beet_net::prelude::*;
 ///
 /// ```html
 /// <AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org" did="did:plc:.." display_name="Beetmania"/>
-/// <AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account={$entity:beetmania}/>
+/// <AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account=$entity:beetmania/>
 /// ```
 ///
 /// `beet.org` names beet's own `org.beet.*`; any other domain the same
@@ -398,12 +398,12 @@ mod test {
 		BsxParser::spawn(
 			&mut world,
 			&format!(
-				r#"<Fragment>
+				r#"<Entity>
 					<AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org" did="{PUBLISHER}"/>
-					<AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account={{$entity:beetmania}}/>
+					<AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account=$entity:beetmania/>
 					<AtprotoLexiconPublish/>
 					<AtprotoLexiconProbe/>
-				</Fragment>"#
+				</Entity>"#
 			),
 		)
 		.unwrap();

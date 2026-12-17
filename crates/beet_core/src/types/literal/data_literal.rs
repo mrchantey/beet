@@ -20,7 +20,7 @@ pub enum DataLiteral {
 	/// Resolved against the one entity model at build time.
 	EntityRef(SmolStr),
 	/// A binding nested inside a literal, ie a binding valued prop of an
-	/// [`Instance`], `props={{title:$record:title}}`, and nowhere else.
+	/// [`Instance`], `props={title:$record:title}`, and nowhere else.
 	Binding(Box<BindingExpr>),
 }
 

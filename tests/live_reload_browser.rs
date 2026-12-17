@@ -66,7 +66,7 @@ fn index_md(body: &str) -> String {
 fn runtime_bsx(port: u16) -> String {
 	format!(
 		r#"<Package name="site" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser" features={{["web_ui"]}}/>
+	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
 </Package>
 <CallOnReady {{(HttpServer{{port:{port}, canonical:false}}, DomServer)}}>
 <InMemoryTableStore {{PackageTableStore}}/>

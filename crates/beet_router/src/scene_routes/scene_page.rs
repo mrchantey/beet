@@ -120,7 +120,7 @@ mod test {
 			),
 			(
 				"Layout.bsx",
-				r#"<main><Instance document="./Card" props={{title:"Hi"}}/></main>"#,
+				r#"<main><Instance document="./Card" props={title:"Hi"}/></main>"#,
 			),
 			("page.bsx", r#"<Instance document="./Layout"/>"#),
 			(

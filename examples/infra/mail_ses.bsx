@@ -76,16 +76,16 @@ simulator address it sends to is always permitted.
 			<TofuDestroy/>
 			<Group bx:ref="attach_down"/>
 		</Group>
-		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
+		<DeployRoutes deploy=$entity:deploy_up destroy=$entity:deploy_down/>
 		<!-- a shell on the box, or `--command=..`, through the same authority -->
 		<Route path="ssh" {SshShell}/>
 
-		<VpcBlock bx:ref="net" label="net" zones={["a"]} private_tier=false/>
+		<VpcBlock bx:ref="net" label="net" zones=["a"] private_tier=false/>
 		<S3BucketBlock label="mail-blobs" force_destroy=false
 			runtime_write=true object_versioning=true/>
 		<S3BucketBlock label="archive" runtime_write=true
 			object_versioning=true
-			expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}/>
+			expire_prefixes=[{prefix:"sqlite/", expire_days:180}]/>
 
 		<!-- 💡 the box's reverse record, declared beside the box rather than
 		     inside a verb: it is a thing the stack HAS. One tag spawns both
@@ -93,7 +93,7 @@ simulator address it sends to is always permitted.
 		     the reset joins the teardown group and the two cannot drift. AWS
 		     refuses to release an address while a PTR is set, so without the
 		     down half this stack could not be destroyed at all. -->
-		<EipReverseRecord up={$entity:attach_up} down={$entity:attach_down}/>
+		<EipReverseRecord up=$entity:attach_up down=$entity:attach_down/>
 
 		<StalwartBlock label="mail" hostname="mail.example.com"
 			blob_bucket="mail-blobs" backup_bucket="archive"
@@ -107,15 +107,15 @@ simulator address it sends to is always permitted.
 			mail_host="mail.example.com"
 			alarms_topic="mail-example-alarms"
 			{SesRelay{events_topic:"mail-example-alarms"}}
-			mailboxes={[
+			mailboxes=[
 				{localpart:"hello", admin:true},
 				{localpart:"news"},
 				{localpart:"probe"},
-			]}
-			aliases={[
+			]
+			aliases=[
 				{localpart:"postmaster", target:"hello"},
 				{localpart:"abuse", target:"hello"},
-			]}/>
+			]/>
 
 	</Stack>
 </Router>

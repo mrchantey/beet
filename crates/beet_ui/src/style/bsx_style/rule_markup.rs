@@ -16,7 +16,7 @@
 //! <Rule class="design-row"
 //!       display=Flex flex-wrap=Wrap align-items=Center
 //!       column-gap=Rem(1.0) row-gap=Rem(1.0) />
-//! <Rule class={["color-box", "primary"]}
+//! <Rule class=["color-box", "primary"]
 //!       background-color="$token:Primary" color="$token:OnPrimary" />
 //! ```
 //!
@@ -595,7 +595,7 @@ mod test {
 	#[beet_core::test]
 	fn token_binding_resolves() {
 		let rule = rule_from(
-			r#"<Rule class={["color-box", "primary"]} background-color="$token:Primary"/>"#,
+			r#"<Rule class=["color-box", "primary"] background-color="$token:Primary"/>"#,
 		);
 		rule.selector().clone().xpect_eq(Selector::AllOf(vec![
 			Selector::class("color-box"),

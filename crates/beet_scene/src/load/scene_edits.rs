@@ -1067,9 +1067,9 @@ mod test {
 			),
 			(
 				"page.bsx",
-				r#"<Instance document="./Card" props={{title:"Hi"}}/>"#,
+				r#"<Instance document="./Card" props={title:"Hi"}/>"#,
 			),
-			("main.bsx", "<Fragment/>"),
+			("main.bsx", "<Entity/>"),
 		] {
 			store
 				.insert(&FwdPath::new(path).unwrap(), text.to_string())
@@ -1105,7 +1105,7 @@ mod test {
 		let body = parsers
 			.body(&MediaBytes::new_bsx(
 				// an editor's body holds its references completed
-				r#"<Instance document="Card.bsx" props={{title:"Hi"}} {RequestProps}/>"#,
+				r#"<Instance document="Card.bsx" props={title:"Hi"} {RequestProps}/>"#,
 			))
 			.unwrap();
 		open()

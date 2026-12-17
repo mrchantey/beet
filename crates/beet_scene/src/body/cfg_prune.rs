@@ -114,7 +114,7 @@ impl<'a> CfgPrune<'a> {
 	///
 	/// A tombstone is only useful to a host if it can be addressed, which for
 	/// `beet_router` means the entity declared a `path`. Excluding a `<Route>`
-	/// directly gives one; excluding a `<Fragment>` that groups several routes
+	/// directly gives one; excluding a `<Entity>` that groups several routes
 	/// would give a pathless one and lose every route under it. Reading the
 	/// body to find the frontier runs no effect: it is spawning an excluded
 	/// entity that must not happen, and none is.
@@ -369,7 +369,7 @@ mod test {
 		excluded.message().contains("feature:lambda").xpect_true();
 	}
 
-	/// Gating a GROUP is equivalent to gating each member: a `<Fragment>` that
+	/// Gating a GROUP is equivalent to gating each member: a `<Entity>` that
 	/// wraps several routes leaves a tombstone per route, not one for itself.
 	///
 	/// Without this the grouping form would silently lose every route under it,
@@ -395,10 +395,10 @@ mod test {
 			paths
 		};
 		let grouped = paths(
-			r#"<Fragment bx:cfg="feature:lambda">
+			r#"<Entity bx:cfg="feature:lambda">
 				<Route path="site"><Instance document="infra/site.bsx"/></Route>
 				<Route path="mail"><Instance document="infra/mail.bsx"/></Route>
-			</Fragment>"#,
+			</Entity>"#,
 		);
 		let each = paths(
 			r#"<Route path="site" bx:cfg="feature:lambda"><Instance document="infra/site.bsx"/></Route>
@@ -412,13 +412,12 @@ mod test {
 	/// exclusion, just with no path for a host to report at.
 	#[beet_core::test]
 	fn a_pathless_exclusion_is_still_recorded() {
-		let (world, root) = build(
-			r#"<Fragment bx:cfg="feature:lambda"><div/><span/></Fragment>"#,
-		);
+		let (world, root) =
+			build(r#"<Entity bx:cfg="feature:lambda"><div/><span/></Entity>"#);
 		let children = world.entity(root).get::<Children>().unwrap();
 		children.len().xpect_eq(1);
 		let excluded = world.entity(children[0]).get::<CfgExcluded>().unwrap();
-		excluded.tag.as_str().xpect_eq("Fragment");
+		excluded.tag.as_str().xpect_eq("Entity");
 		excluded.path.is_empty().xpect_true();
 	}
 

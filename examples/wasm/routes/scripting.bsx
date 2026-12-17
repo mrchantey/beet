@@ -12,11 +12,11 @@ Structurally identical to `/` (a full `<HtmlDocument>`, `<RenderConsole>` before
 which entry it names.
 -->
 <HtmlDocument>
-	<Fragment slot="head">
+	<Entity slot="head">
 		<Stylesheet/>
 		<ColorSchemeScript/>
 		<ClientIoScript/>
-	</Fragment>
+	</Entity>
 	<h1>Scripting in the browser</h1>
 	<p>
 		A behavior tree whose leaves are JavaScript, running in your browser. The

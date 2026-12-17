@@ -14,13 +14,13 @@ use bevy::ecs::world::DeferredWorld;
 ///
 /// ```html
 /// <ScriptPicture src="scripts/logo.js" call="BeetLogo.svg"
-/// 	resources={["ThemeTones"]} alt="The beet logo"/>
+/// 	resources=["ThemeTones"] alt="The beet logo"/>
 /// ```
 ///
 /// The drawing's `props` are the nearest instance's ([`RecordPath::Props`]),
 /// what its [`Instance`] passed, with each of `overrides` assigned over them
 /// by field path, so a comparison picture overrides one field of the same
-/// value and never needs a second drawing: `overrides={{gap: 0}}`. Each of
+/// value and never needs a second drawing: `overrides={gap: 0}`. Each of
 /// `resources` is handed beside `props` by name, read from the picture's
 /// scope ([`ReflectName::read_scoped`]), so a picture under a themed subtree
 /// draws in that subtree's tones.

@@ -426,7 +426,7 @@ fn fragment_hosts_bundle_without_element() {
 	let mut world = world();
 	register::<Marker>(&mut world);
 	// the fragment carries the spread and hosts children, but emits no `Element`.
-	let root = spawn_bsx(&mut world, "<Fragment {Marker}><span/></Fragment>");
+	let root = spawn_bsx(&mut world, "<Entity {Marker}><span/></Entity>");
 	world.entity(root).contains::<Marker>().xpect_true();
 	world.entity(root).contains::<Element>().xpect_false();
 	world
@@ -694,7 +694,7 @@ async fn props_bind_every_source() {
 		),
 		(
 			"Outer.bsx",
-			r#"<AnyField name="title"/><div><Instance document="./Card" props={{title:$prop:title}}/></div>"#,
+			r#"<AnyField name="title"/><div><Instance document="./Card" props={title:$prop:title}/></div>"#,
 		),
 	])
 	.await;
@@ -713,19 +713,19 @@ async fn props_bind_every_source() {
 	// a user scope above the instance never reaches its props
 	let (_, html) = render(
 		&mut world,
-		r#"<div bx:scope="user"><Instance document="Card" props={{title:"hi"}}/></div>"#,
+		r#"<div bx:scope="user"><Instance document="Card" props={title:"hi"}/></div>"#,
 	)
 	.await;
 	html.xpect_contains("<section>hi</section>");
 	let (_, html) = render(
 		&mut world,
-		r#"<Instance document="Outer" props={{title:"hello"}}/>"#,
+		r#"<Instance document="Outer" props={title:"hello"}/>"#,
 	)
 	.await;
 	html.xpect_contains("<section>hello</section>");
 	let (root, html) = render(
 		&mut world,
-		r#"<Instance document="Card" props={{title:$res:Theme.contrast}}/>"#,
+		r#"<Instance document="Card" props={title:$res:Theme.contrast}/>"#,
 	)
 	.await;
 	html.xpect_contains("<section>5</section>");
@@ -736,7 +736,7 @@ async fn props_bind_every_source() {
 	render_html(&mut world, root).xpect_contains("<section>9</section>");
 	let (root, html) = render(
 		&mut world,
-		r#"<Instance document="Card" props={{title:$record:name}}/>"#,
+		r#"<Instance document="Card" props={title:$record:name}/>"#,
 	)
 	.await;
 	html.xpect_contains("<section>Alice</section>");
@@ -762,7 +762,7 @@ async fn a_document_binding_skips_the_props() {
 	let root = spawn_in(
 		&mut world,
 		package,
-		r#"<Instance document="Card" props={{name:"shadow"}}/>"#,
+		r#"<Instance document="Card" props={name:"shadow"}/>"#,
 	)
 	.await;
 	render_html(&mut world, root).xpect_contains("<section>Alice</section>");
@@ -770,7 +770,7 @@ async fn a_document_binding_skips_the_props() {
 
 // ---- slots ------------------------------------------------------------------
 
-/// A single `<Fragment slot="head">` carries its children into the slot, the
+/// A single `<Entity slot="head">` carries its children into the slot, the
 /// markup twin of each declaring it, leaving no wrapper of its own.
 #[beet_core::test]
 async fn fragment_forwards_children_into_slot() {
@@ -782,7 +782,7 @@ async fn fragment_forwards_children_into_slot() {
 	let root = spawn_in(
 		&mut world,
 		package,
-		r#"<Instance document="Host"><Fragment slot="head"><meta/><link/><style/></Fragment><p>body</p></Instance>"#,
+		r#"<Instance document="Host"><Entity slot="head"><meta/><link/><style/></Entity><p>body</p></Instance>"#,
 	)
 	.await;
 	let head = render_html(&mut world, root)
@@ -905,7 +905,7 @@ async fn scoped_counter_page() {
 /// scoped document, a display binding, and two event scripts mutating it.
 #[cfg(all(feature = "tui", feature = "scripting"))]
 const COUNTER_BSX: &str = r#"<article bx:scope="counter">
-	<Instance document="widgets/Card.bsx" props={{title:"Counter"}}>
+	<Instance document="widgets/Card.bsx" props={title:"Counter"}>
 		<p>You have clicked {$record:count=0} times.</p>
 		<button bx:onclick="target.with_field('count', count => count + 1)">More</button>
 		<button bx:onclick="target.with_field('count', count => count - 1)">Less</button>
@@ -1400,7 +1400,7 @@ fn a_bound_component_renders_no_text() {
 	render_html(&mut world, root).xpect_eq("<div>dial</div>");
 }
 
-/// A list on a `<Fragment>` renders its rows alone: its binding is an
+/// A list on a `<Entity>` renders its rows alone: its binding is an
 /// attribute entity of the generator, never a `Value` read as text.
 #[beet_core::test]
 fn a_fragment_list_renders_its_rows_alone() {
@@ -1411,7 +1411,7 @@ fn a_fragment_list_renders_its_rows_alone() {
 	let root = spawn_bsx_under(
 		&mut world,
 		Some(doc),
-		r#"<div><Fragment bx:for="items"><p>{$record}</p></Fragment></div>"#,
+		r#"<div><Entity bx:for="items"><p>{$record}</p></Entity></div>"#,
 	);
 	for _ in 0..3 {
 		world.update_local();

@@ -510,12 +510,12 @@ mod test {
 		spawn_markup(
 			&mut world,
 			router,
-			r#"<Fragment>
+			r#"<Entity>
 				<Stack>
 					<S3BucketBlock label="analytics" runtime_write=true object_versioning=true/>
 				</Stack>
 				<Route path="shared"><Stack stage="shared"/></Route>
-			</Fragment>"#,
+			</Entity>"#,
 		);
 		let scope = Stack::new(stack_name!("beet-site"))
 			.with_stage(StageName::DEV)
@@ -585,7 +585,7 @@ mod test {
 		spawn_markup(
 			&mut world,
 			router,
-			r#"<Fragment>
+			r#"<Entity>
 				<Route path="jobs" {HttpServer}>
 					<Router>
 						<Route path="rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
@@ -601,7 +601,7 @@ mod test {
 					<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs" {Reaches([$entity:events, $entity:archive])}/>
 					<ScheduledJobBlock label="rollup-daily" {ComputeRef($entity:rollup_fn)} schedule="0 3 * * *" path="rollup"/>
 				</Stack>
-			</Fragment>"#,
+			</Entity>"#,
 		);
 		// the archive is stable across deploys, runtime-writable, versioned: it is the sole raw history
 		let mut buckets = world
@@ -722,9 +722,9 @@ mod test {
 	#[beet_core::test]
 	fn deploy_routes_run_their_declared_groups() {
 		for (open, close) in [
-			("<Fragment>", "</Fragment>"),
+			("<Entity>", "</Entity>"),
 			// a condition this test binary satisfies, so the fragment builds
-			(r#"<Fragment bx:cfg="!feature:nope">"#, "</Fragment>"),
+			(r#"<Entity bx:cfg="!feature:nope">"#, "</Entity>"),
 		] {
 			let mut world = test_world();
 			let router = router(&mut world);
@@ -735,7 +735,7 @@ mod test {
 					r#"<Route path="site"><Stack>{open}
 						<Group bx:ref="up"><TofuApply layer="storage"/><TofuApply/></Group>
 						<Group bx:ref="down"><TofuDestroy/></Group>
-						<DeployRoutes deploy={{$entity:up}} destroy={{$entity:down}}/>
+						<DeployRoutes deploy=$entity:up destroy=$entity:down/>
 					{close}</Stack></Route>"#
 				),
 			);
@@ -776,12 +776,12 @@ mod test {
 					<S3BucketBlock bx:ref="assets" label="assets" public_read=true force_destroy=false/>
 					<Group bx:ref="deploy_up"><TofuApply/></Group>
 					<Group bx:ref="deploy_down"><StackTeardown/><TofuDestroy/></Group>
-					<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
+					<DeployRoutes deploy=$entity:deploy_up destroy=$entity:deploy_down/>
 					<Route path="push" {ExchangeSequence}>
-						<StoreSync src="fs:site/assets" dest={$entity:assets}/>
+						<StoreSync src="fs:site/assets" dest=$entity:assets/>
 					</Route>
 					<Route path="pull" {ExchangeSequence}>
-						<StoreSync src={$entity:assets} dest="fs:site/assets" anonymous=true/>
+						<StoreSync src=$entity:assets dest="fs:site/assets" anonymous=true/>
 					</Route>
 				</Stack>
 			</Route>"#,
@@ -919,7 +919,7 @@ mod test {
 		spawn_markup(
 			&mut world,
 			router,
-			r#"<Fragment><TofuApply layer="storage"/><TofuApply/></Fragment>"#,
+			r#"<Entity><TofuApply layer="storage"/><TofuApply/></Entity>"#,
 		);
 		world
 			.query::<&TofuApply>()

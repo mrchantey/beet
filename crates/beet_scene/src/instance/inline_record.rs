@@ -877,7 +877,7 @@ pub(super) mod test {
 				),
 				(
 					"Page.bsx",
-					r#"<Instance document="./Card" props={{count:5}}><i>{$record:count=0}</i></Instance>"#,
+					r#"<Instance document="./Card" props={count:5}><i>{$record:count=0}</i></Instance>"#,
 				),
 				("main.bsx", r#"<main><Instance document="./Page"/></main>"#),
 			],

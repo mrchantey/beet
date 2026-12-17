@@ -3,8 +3,10 @@
 //! One grammar in three dialects, selected by [`BsxParseConfig::bsx`],
 //! [`BsxParseConfig::html`] or [`BsxParseConfig::xml`]. Their behavior is
 //! defined by [`MarkupDialect`]. [`BsxParseConfig`] gates the value grammar,
-//! `{..}` blocks and `bx:`
-//! directives, so the HTML-only and XML modes are real, tested configurations.
+//! `{..}` blocks and `bx:` directives, so the HTML-only and XML modes are
+//! real, tested configurations. How BSX spells an attribute's value, one
+//! balanced value never braced, is stated once in `beet_scene`'s `bsx` module
+//! docs, "Values".
 //! The parser produces a [`BsxNode`] tree, each node with the range it was
 //! written at, which `beet_scene`'s `BsxParser` lowers into a scene.
 
@@ -26,9 +28,9 @@ pub struct BsxParseConfig {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum MarkupDialect {
 	/// The full BSX grammar, more or less a superset of HTML, adding the
-	/// value grammar (`{..}` literals and references, bare spreads) and
-	/// `bx:` directives. Where the two collide BSX's reading wins: a `{` in
-	/// text or an attribute opens an expression, and an unquoted attribute
+	/// value grammar (unquoted attribute values, `{..}` text blocks, bare
+	/// spreads) and `bx:` directives. Where the two collide BSX's reading
+	/// wins: a `{` in text opens an expression, and an unquoted attribute
 	/// value is always one (`align=Center`), so HTML's unquoted string
 	/// (`charset=utf-8`) is refused and must be quoted.
 	#[default]
@@ -437,7 +439,7 @@ impl BsxAttribute {
 }
 
 /// Parse the attribute list of an opening tag up to `>` or `/>`.
-fn parse_attributes(
+pub(super) fn parse_attributes(
 	cursor: &mut Cursor,
 	config: &BsxParseConfig,
 ) -> Result<Vec<BsxAttribute>> {
@@ -457,7 +459,9 @@ fn parse_attributes(
 				);
 			}
 			Some('{') => {
-				bevybail!("`{{..}}` spreads require bsx to be enabled")
+				bevybail!(
+					"`{{..}}` spreads require bsx, ie a `.bsx` or `.mdx` document"
+				)
 			}
 			_ => attributes.push(parse_attribute(cursor, config)?),
 		}
@@ -465,7 +469,7 @@ fn parse_attributes(
 	Ok(attributes)
 }
 
-/// Parse a single `key`, `key="value"`, or (BSX) `key={..}` / `key=$record:foo`.
+/// Parse a single `key`, `key="value"`, or (BSX) `key=value`.
 fn parse_attribute(
 	cursor: &mut Cursor,
 	config: &BsxParseConfig,
@@ -478,7 +482,12 @@ fn parse_attribute(
 		bevybail!("expected an attribute name");
 	}
 	if !config.is_bsx() && key.starts_with("bx:") {
-		bevybail!("`bx:` directives require bsx to be enabled");
+		return Err(SourceError::located(
+			bevyhow!(
+				"`bx:` directives require bsx, ie a `.bsx` or `.mdx` document"
+			),
+			start,
+		));
 	}
 	cursor.skip_ws();
 	if !cursor.eat("=") {
@@ -501,21 +510,11 @@ fn parse_attribute(
 				),
 			})
 		}
-		Some('{') if config.is_bsx() => {
-			AttrValue::Expr(take_braced(cursor)?.read(parse_value_expr)?)
-		}
-		// unbraced value grammar, BSX only: `value=$record:foo=42`, `align=Center`.
+		// the value grammar, BSX only: `min=1`, `align=Center`,
+		// `features=["a", "b"]`, `props={title:"Hi"}`, `value=$record:foo=42`.
 		// Always an expression, so an html string, ie `charset=utf-8`, is
 		// refused whole rather than read in part: quote it.
-		_ if config.is_bsx() => {
-			let start = cursor.offset();
-			take_unbraced_value(cursor);
-			AttrValue::Expr(
-				cursor
-					.nested(start..cursor.offset())
-					.read(parse_value_expr)?,
-			)
-		}
+		_ if config.is_bsx() => attribute_value(cursor, &key, start)?,
 		// an unquoted html value, ie `<meta charset=utf-8>`, its references
 		// decoded as a quoted one's are
 		Some(_) if config.dialect == MarkupDialect::Html => {
@@ -566,14 +565,13 @@ pub(super) fn take_braced<'a>(cursor: &mut Cursor<'a>) -> Result<Cursor<'a>> {
 					return cursor.nested(start..cursor.offset() - 1).xok();
 				}
 			}
-			'"' => {
-				// skip a quoted string so a `}` inside it does not close the block.
-				while let Some(inner) = cursor.bump() {
-					if inner == '"' {
-						break;
-					}
-				}
-			}
+			// a `}` inside a string does not close the block
+			'"' => skip_string(cursor).map_err(|_| {
+				SourceError::located(
+					bevyhow!("unterminated string in a `{{..}}` block"),
+					open,
+				)
+			})?,
 			_ => {}
 		}
 	}
@@ -599,15 +597,106 @@ pub(super) fn is_attr_key_char(ch: char) -> bool {
 	ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == ':'
 }
 
-/// Take an unbraced attribute value, ended by whitespace, `>` or `/>`, so an
-/// address's `/` reads on, ie `value=$entity:slider/Slider.value/>`.
-fn take_unbraced_value(cursor: &mut Cursor) {
+/// Read a BSX attribute value: one balanced value of the value grammar,
+/// needing no braces, so a `{..}` there is a struct. One that fails to read
+/// as a struct while its inner text reads as a value is refused with the
+/// spelling to write, ie `` `min={1}` is `min=1` ``.
+fn attribute_value(
+	cursor: &mut Cursor,
+	key: &str,
+	start: usize,
+) -> Result<AttrValue> {
+	let value_start = cursor.offset();
+	take_value(cursor).map_err(|error| SourceError::located(error, start))?;
+	let value = cursor.nested(value_start..cursor.offset());
+	let written = value.rest();
+	value
+		.read(parse_value_expr)
+		.map(AttrValue::Expr)
+		.map_err(|error| {
+			let unbraced = written
+				.strip_prefix('{')
+				.and_then(|inner| inner.strip_suffix('}'))
+				.map(str::trim)
+				.filter(|inner| {
+					Cursor::new(inner).read(parse_value_expr).is_ok()
+				});
+			match unbraced {
+				Some(inner) => SourceError::located(
+					bevyhow!(
+						"`{key}={written}` is `{key}={inner}`: a value after `=` \
+					 needs no braces, a `{{..}}` there being a struct"
+					),
+					start,
+				),
+				None => error,
+			}
+		})
+}
+
+/// Take a BSX attribute value: one balanced value, ended outside any
+/// bracket or string by whitespace, `>` or `/>`, so a list or literal reads
+/// whole (`features=["a", "b"]`) and an address's `/` reads on, ie
+/// `value=$entity:slider/Slider.value/>`.
+///
+/// ## Errors
+/// Errors naming the bracket a value leaves open, or the one a mismatched
+/// close meets.
+pub(super) fn take_value(cursor: &mut Cursor) -> Result {
+	let mut open = Vec::<char>::new();
 	while let Some(ch) = cursor.peek() {
-		if ch.is_whitespace() || ch == '>' || cursor.starts_with("/>") {
+		if open.is_empty()
+			&& (ch.is_whitespace() || ch == '>' || cursor.starts_with("/>"))
+		{
 			break;
 		}
 		cursor.bump();
+		match ch {
+			'[' | '(' | '{' => open.push(ch),
+			']' | ')' | '}' => match open.pop() {
+				Some(opened) if closer(opened) == ch => {}
+				Some(opened) => bevybail!(
+					"`{ch}` closes the `{opened}` of a value, which \
+					 `{}` closes",
+					closer(opened)
+				),
+				None => bevybail!("`{ch}` closes nothing in a value"),
+			},
+			'"' => skip_string(cursor)?,
+			_ => {}
+		}
 	}
+	match open.last() {
+		Some(opened) => bevybail!(
+			"a value leaves `{opened}` open, close it with `{}`",
+			closer(*opened)
+		),
+		None => Ok(()),
+	}
+}
+
+/// The bracket closing `open`.
+fn closer(open: char) -> char {
+	match open {
+		'[' => ']',
+		'(' => ')',
+		_ => '}',
+	}
+}
+
+/// Consume the rest of a value grammar string, its opening `"` already
+/// taken, honoring `\` escapes.
+fn skip_string(cursor: &mut Cursor) -> Result {
+	while let Some(ch) = cursor.bump() {
+		match ch {
+			'"' => return Ok(()),
+			'\\' => {
+				cursor.bump();
+			}
+			_ => {}
+		}
+	}
+	bevybail!("a value leaves a `\"` string open")
 }
 
 /// Whether `ch` continues an unquoted attribute value: anything but
@@ -803,8 +892,7 @@ mod test {
 			.xpect_eq(BsxNode::CData("a < b".into()));
 	}
 
-	/// XML reads none of the BSX surface: a spread, a braced or unbraced
-	/// value and a `bx:` directive are refused, while a brace in text is the
+	/// XML reads none of the BSX surface: a spread, an unquoted value and a `bx:` directive are refused, while a brace in text is the
 	/// text XML says it is.
 	#[crate::test]
 	fn xml_mode_refuses_the_bsx_surface() {
@@ -890,13 +978,13 @@ mod test {
 			.xpect_contains("requires a quoted value");
 	}
 
-	/// An unbraced BSX value is always an expression, so one that is not
+	/// An unquoted BSX value is always an expression, so one that is not
 	/// is refused whole rather than truncated to the part that parses.
 	///
 	/// REGRESSION: `charset=utf-8` read as `utf`, `width=device-width` as
 	/// `device`.
 	#[crate::test]
-	fn bsx_unbraced_values_are_expressions() {
+	fn bsx_unquoted_values_are_expressions() {
 		let refused = |source: &str| {
 			BsxNode::parse_document(source, &BsxParseConfig::bsx())
 				.unwrap_err()
@@ -917,6 +1005,82 @@ mod test {
 			.iter()
 			.all(|attribute| matches!(attribute.value, AttrValue::Expr(_)))
 			.xpect_true();
+	}
+
+	/// The value of the one attribute of the one element of `source`, or the
+	/// parse error.
+	fn read_value(source: &str) -> Result<AttrValue> {
+		let nodes = BsxNode::parse_document(source, &BsxParseConfig::bsx())?;
+		let BsxNode::Element(element) = &nodes[0] else {
+			panic!("expected an element");
+		};
+		element.attributes[0].value.clone().xok()
+	}
+
+	/// The value `source`'s value expression reads as.
+	fn expr(source: &str) -> AttrValue {
+		AttrValue::Expr(ValueExpr::parse_str(source).unwrap())
+	}
+
+	/// A value reads as one balanced value: whitespace, `>` and `/>` inside a
+	/// bracket or a string are its own, and outside them end it.
+	#[crate::test]
+	fn values_read_balanced() {
+		read_value(r#"<a tags=["web ui", "atproto"]/>"#)
+			.unwrap()
+			.xpect_eq(expr(r#"["web ui", "atproto"]"#));
+		read_value(r#"<a filter=GlobFilter{exclude: ["blog/**", "a b"]}/>"#)
+			.unwrap()
+			.xpect_eq(expr(r#"GlobFilter{exclude: ["blog/**", "a b"]}"#));
+		read_value(r#"<a fill=Rgb(1, 2, 3)>x</a>"#)
+			.unwrap()
+			.xpect_eq(expr("Rgb(1, 2, 3)"));
+		read_value(r#"<a tags=["<b/>", "c>d", "e\"/>"]/>"#)
+			.unwrap()
+			.xpect_eq(expr(r#"["<b/>", "c>d", "e\"/>"]"#));
+		// an address reads on past a `/`, ending at the `/>`
+		read_value("<input value=$entity:slider/Slider.value/>")
+			.unwrap()
+			.xpect_eq(expr("$entity:slider/Slider.value"));
+	}
+
+	/// An unbalanced value is refused at its attribute, naming the bracket
+	/// it leaves open.
+	#[crate::test]
+	fn an_unbalanced_value_is_refused() {
+		let refused = |source: &str| {
+			let (offset, error) =
+				SourceError::split(read_value(source).unwrap_err());
+			(offset, error.to_string())
+		};
+		let (offset, message) = refused(r#"<a tags=["a", "b"/>"#);
+		offset.xpect_eq(Some(3));
+		message.xpect_contains("leaves `[` open");
+		refused("<a fill=Rgb(1, 2]/>")
+			.1
+			.xpect_contains("`]` closes the `(`");
+	}
+
+	/// A value is never braced: a `{..}` after `=` is a struct, and braces
+	/// around another value are refused naming the spelling to write.
+	#[crate::test]
+	fn a_braced_value_is_refused() {
+		let refused =
+			|source: &str| read_value(source).unwrap_err().to_string();
+		refused("<a min={1}/>").xpect_contains("`min={1}` is `min=1`");
+		refused(r#"<a tags={["a"]}/>"#)
+			.xpect_contains(r#"`tags={["a"]}` is `tags=["a"]`"#);
+		refused("<a value={$record:level}/>")
+			.xpect_contains("`value={$record:level}` is `value=$record:level`");
+		refused("<a filter={GlobFilter{exclude:[]}}/>")
+			.xpect_contains("is `filter=GlobFilter{exclude:[]}`");
+		refused(r#"<a props={{title:"Hi"}}/>"#)
+			.xpect_contains(r#"is `props={title:"Hi"}`"#);
+		read_value(r#"<a props={title:"Hi", tags:["a b"]}/>"#)
+			.unwrap()
+			.xpect_eq(expr(r#"{title:"Hi", tags:["a b"]}"#));
+		// a struct that is no wrapped value keeps the grammar's own error
+		refused(r#"<a props={"a":1}/>"#).xpect_contains("struct field name");
 	}
 
 	#[crate::test]

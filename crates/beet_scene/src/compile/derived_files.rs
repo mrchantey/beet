@@ -250,7 +250,7 @@ mod test {
 	/// [`entry`] whose own `PackageIgnore` paths are `paths`.
 	fn entry_leaving_out(paths: &str, src: &str) -> String {
 		format!(
-			r#"<PackageIgnore paths={{[{paths}]}}/>
+			r#"<PackageIgnore paths=[{paths}]/>
 <Draws folder="out"/>
 <img {{Picture{{src:"{src}"}}}}/>"#
 		)

@@ -57,7 +57,7 @@ impl TestPackage {
 			dir.join("main.bsx"),
 			format!(
 				r#"<Package name="{name}" version="{version}">
-	<Runtime name="server" platform="linux-x64" features={{[{features}]}}/>
+	<Runtime name="server" platform="linux-x64" features=[{features}]/>
 </Package>
 <CliServer always=true {{CallOnReady}}>
 	<Router>

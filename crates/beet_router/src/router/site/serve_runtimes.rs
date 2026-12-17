@@ -24,7 +24,7 @@ use beet_scene::prelude::*;
 ///
 /// ```bsx
 /// <Package name="ui" version="0.1.0">
-/// 	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
+/// 	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
 /// </Package>
 /// <Router>
 /// 	<ServeRuntimes/>
@@ -182,8 +182,8 @@ pub(crate) mod test {
 	/// The entry declaring `beet-ui` and `beet-sw` for the browser, its
 	/// worker booting `beet-sw`.
 	const MAIN: &str = r#"<Package name="ui" version="0.1.0">
-		<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
-		<Runtime name="beet-sw" platform="browser" features={["web_sw"]}/>
+		<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+		<Runtime name="beet-sw" platform="browser" features=["web_sw"]/>
 	</Package>
 	<Router>
 		<ServeRuntimes/>

@@ -144,15 +144,15 @@ judge or delete.
 <!-- the package, and the browser runtime its page boots, built under
      `runtime/` (`just build-wasm-ui`, or the deploy's `<WasmRuntime/>`) -->
 <Package name="beetmania" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
+	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
 	<!-- the server every compute deploying this package runs, the function
 	     below and the infra examples' box and task, a lambda-featured binary
 	     serving plainly anywhere but a function -->
-	<Runtime name="beetmania-server" platform="linux-x64" features={["lambda", "atproto"]}/>
+	<Runtime name="beetmania-server" platform="linux-x64" features=["lambda", "atproto"]/>
 </Package>
 <!-- the borrowed and derived assets are gitignored, and still files of the
      package, so a release serves them -->
-<PackageIgnore paths={["!assets/**"]}/>
+<PackageIgnore paths=["!assets/**"]/>
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
 	<!-- this entry's own secrets document, loaded into the process
@@ -173,7 +173,7 @@ judge or delete.
 	<!-- every icon size derived from the one source image -->
 	<IconSet src="assets/logo/logo.svg"/>
 	<!-- the tags a post may carry; `beet check` fails any other -->
-	<DocMetaRules tags={["recipes", "growing", "news"]}/>
+	<DocMetaRules tags=["recipes", "growing", "news"]/>
 	<!-- the publisher, a test org, and the contributor, a test user who
 	     reposts and replies: each handle, did and display name written
 	     literally (see the README's "Test accounts"). Both sign in
@@ -197,7 +197,7 @@ judge or delete.
 		<Router {(RequestLogger, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")), Theme{color:"#9c1f4a"})}>
 			<Instance document="templates/Styles.bsx"/>
 			<Status/>
-			<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
+			<Entity bx:cfg="feature:client_io"><ClientIoRoute/></Entity>
 			<Sitemap/>
 			<ServerIslands/>
 			<!-- the blog as a standard.site publication; its served half reads
@@ -208,8 +208,8 @@ judge or delete.
 			<!-- the confidential client both accounts sign in through: its
 			     metadata, naming the public key `atproto/client-key` wrote
 			     to `atproto/client-keys.json`, and the consent's landing page -->
-			<Fragment bx:cfg="feature:atproto"><AtprotoClientRoutes/></Fragment>
-			<RoutesFolder src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
+			<Entity bx:cfg="feature:atproto"><AtprotoClientRoutes/></Entity>
+			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
 			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
 				<RoutesFolder src="routes/blog"/>
 			</Route>
@@ -221,7 +221,7 @@ judge or delete.
 	<!-- the font the assets borrow from the workspace and the files they derive, into this
 	     folder for a local serve -->
 	<Route path="assets" bx:cfg="feature:infra" {ExchangeSequence}>
-		<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={{include:["fonts/FiraSans-Bold.ttf"]}}/>
+		<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={include:["fonts/FiraSans-Bold.ttf"]}/>
 		<Derive/>
 	</Route>
 	<!-- the deploy machinery, absent from a binary that only serves, carrying
@@ -230,7 +230,7 @@ judge or delete.
 	     site's hostname and handle records live in. On the fragment rather
 	     than the root, so the browser runtime, which links none of them, never
 	     meets them. -->
-	<Fragment bx:cfg="feature:infra" {(AwsRegion("us-west-2"), CloudflareAccount("74aba4da669f57fc6fc3e63ebcfcff26"), CloudflareZone{domain:"beet.org", id:"45905c861559d9eb8c9b72ee87adca7b"})}>
+	<Entity bx:cfg="feature:infra" {(AwsRegion("us-west-2"), CloudflareAccount("74aba4da669f57fc6fc3e63ebcfcff26"), CloudflareZone{domain:"beet.org", id:"45905c861559d9eb8c9b72ee87adca7b"})}>
 	<!-- beet's AWS account, shared with `site/`, and this entry's own
 	     deploy credentials, `beetmania-deploy` at each provider, sealed in
 	     this entry's document and lowered from the stacks below alone -->
@@ -248,7 +248,7 @@ judge or delete.
 			<TofuApply layer="storage"/>
 			<NativeRuntime package="examples/beetmania"/>
 			<WasmRuntime package="examples/beetmania"/>
-			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={{include:["fonts/FiraSans-Bold.ttf"]}}/>
+			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={include:["fonts/FiraSans-Bold.ttf"]}/>
 			<Derive/>
 			<!-- compiled, released, and published as the release the stage serves -->
 			<PackagePush package="examples/beetmania"/>
@@ -261,7 +261,7 @@ judge or delete.
 			<StackTeardown/>
 			<TofuDestroy/>
 		</Group>
-		<DeployRoutes deploy={$entity:beetmania_up} destroy={$entity:beetmania_down}/>
+		<DeployRoutes deploy=$entity:beetmania_up destroy=$entity:beetmania_down/>
 		<!-- a release of what changed: the deploy without its storage layer,
 		     the apply moving the function's environment onto it. Before the
 		     purge, since purging while the old environments serve re-caches
@@ -269,7 +269,7 @@ judge or delete.
 		<Route path="sync" {ExchangeSequence}>
 			<NativeRuntime package="examples/beetmania"/>
 			<WasmRuntime package="examples/beetmania"/>
-			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={{include:["fonts/FiraSans-Bold.ttf"]}}/>
+			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={include:["fonts/FiraSans-Bold.ttf"]}/>
 			<Derive/>
 			<PackagePush package="examples/beetmania"/>
 			<TofuApply/>
@@ -291,12 +291,12 @@ judge or delete.
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$entity:social_up} destroy={$entity:social_down}/>
-			<AtprotoHandleBlock domain="beet.org" stage="prod" accounts={[$entity:beetmania, $entity:beetlover]}/>
+			<DeployRoutes deploy=$entity:social_up destroy=$entity:social_down/>
+			<AtprotoHandleBlock domain="beet.org" stage="prod" accounts=[$entity:beetmania, $entity:beetlover]/>
 			<!-- beet's lexicons rehearsed as `org.beet.beetmania.*`, the
 			     publisher named by `_lexicon.beetmania.beet.org` and, for the
 			     space type, `_lexicon.space.beetmania.beet.org` -->
-			<AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account={$entity:beetmania}/>
+			<AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account=$entity:beetmania/>
 			<Route path="publish" {(ExchangeSequence, PublicationRef($entity:blog))}>
 				<AtprotoLexiconPublish/>
 				<StandardSitePublish/>
@@ -314,8 +314,8 @@ judge or delete.
 	     hostname, everything beneath it (the handle record, the certificate's
 	     validation records) and its contributor's handle record -->
 	<Route path="audit" {ExchangeSequence}>
-		<ZoneAudit scope="Zone" names={["beetmania.beet.org", "*.beetmania.beet.org", "_atproto.beetlover.beet.org"]}/>
+		<ZoneAudit scope="Zone" names=["beetmania.beet.org", "*.beetmania.beet.org", "_atproto.beetlover.beet.org"]/>
 	</Route>
-	</Fragment>
+	</Entity>
 </Router>
 </CliServer>

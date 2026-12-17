@@ -940,9 +940,9 @@ mod test {
 				r#"<main>
 	<Collection name="org.beet.beetmania.card" key="literal:self" fields="widgets/Card.bsx"/>
 	<section {Record{id:"org.beet.beetmania.card"}}>
-		<Instance document="widgets/Card.bsx" props={$record}/>
-		<Instance document="widgets/Badge.bsx" props={$record:title}/>
-		<Instance document="widgets/Tags.bsx" props={$record:tags}/>
+		<Instance document="widgets/Card.bsx" props=$record/>
+		<Instance document="widgets/Badge.bsx" props=$record:title/>
+		<Instance document="widgets/Tags.bsx" props=$record:tags/>
 	</section>
 </main>"#,
 			),
@@ -1290,7 +1290,7 @@ mod test {
 	async fn refuses_a_bad_permission() {
 		for (entry, refusal) in [
 			(
-				r#"<Collection name="org.beet.beetmania.todo" permissions={["repo:org.beet.beetmania.todo"]}><StringField name="title"/></Collection>"#,
+				r#"<Collection name="org.beet.beetmania.todo" permissions=["repo:org.beet.beetmania.todo"]><StringField name="title"/></Collection>"#,
 				"requests no `permissions`",
 			),
 			(
@@ -1306,11 +1306,11 @@ mod test {
 				"never requested",
 			),
 			(
-				r#"<Collection name="org.beet.profile" from="home" permissions={["repo:org.beet.profile"]}/>"#,
+				r#"<Collection name="org.beet.profile" from="home" permissions=["repo:org.beet.profile"]/>"#,
 				"is not for `org.beet.profile` in the user's home",
 			),
 			(
-				r#"<Collection name="org.beet.profile" from="home" permissions={["space:org.beet.space.home?collection=org.beet.profile&action=set"]}/>"#,
+				r#"<Collection name="org.beet.profile" from="home" permissions=["space:org.beet.space.home?collection=org.beet.profile&action=set"]/>"#,
 				"`set` is no action",
 			),
 		] {
@@ -1328,7 +1328,7 @@ mod test {
 		let entry = r#"<main>
 	<Collection name="app.bsky.actor.profile" from="public"/>
 	<Collection name="org.beet.profile" from="home"/>
-	<Collection name="org.beet.diary" from="home" permissions={["space:org.beet.space.home?collection=org.beet.diary&action=read&action=update"]}/>
+	<Collection name="org.beet.diary" from="home" permissions=["space:org.beet.space.home?collection=org.beet.diary&action=read&action=update"]/>
 </main>"#;
 		let mut world = try_boot(&[("main.bsx", entry)], ()).await.unwrap();
 		let linked = world.query_once::<&LinkedPackage>()[0].clone();

@@ -258,7 +258,7 @@ impl ServedRelease {
 				None => bevybail!(
 					"{} declares no runtime for `{platform}`: declare one under \
 					 its `<Package>`, ie `<Runtime name=\"server\" \
-					 platform=\"{platform}\" features={{[..]}}/>`",
+					 platform=\"{platform}\" features=[..]/>`",
 					self.describe()
 				),
 			},

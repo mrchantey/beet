@@ -15,7 +15,7 @@ reports it.
 
     beet --entry=examples/action/world_script.bsx
 -->
-<Fragment>
+<Entity>
 	<!-- the vocabulary this document mints, kept by the scene rather than
 	expanded away, so it survives a serde round trip. The schema is what the
 	word means: every write to it is validated before it lands -->
@@ -69,4 +69,4 @@ reports it.
 			}</script>
 		<Log {Name("roll call")}/>
 	</Sequence>
-</Fragment>
+</Entity>

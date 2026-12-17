@@ -38,7 +38,7 @@ pub struct Stack {
 	/// stack the package declares, so a new stack's state is encrypted by
 	/// forgetting rather than plaintext by forgetting, and a missing variable
 	/// is an error at `tofu init`, never a silent downgrade. A throwaway
-	/// stack opts out with `state_passphrase={None}`.
+	/// stack opts out with `state_passphrase=None`.
 	#[set_with(into)]
 	state_passphrase: Option<SmolStr>,
 }
@@ -648,11 +648,11 @@ mod tests {
 		let mut world = InfraPlugin.into_world();
 		BsxParser::spawn(
 			&mut world,
-			r#"<Fragment>
-				<Stack name="throwaway" state_passphrase={None}/>
+			r#"<Entity>
+				<Stack name="throwaway" state_passphrase=None/>
 				<Stack name="kept"/>
 				<Stack name="other" state_passphrase="OTHER"/>
-			</Fragment>"#,
+			</Entity>"#,
 		)
 		.unwrap();
 		world.flush();

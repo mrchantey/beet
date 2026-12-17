@@ -105,7 +105,7 @@ stays, an inert tag in a lean build.
 	     default, it holds none of the examples (each a package run by an entry
 	     inside it) nor the suites' fixtures. Every crate and every directory with
 	     an entry of its own is another package and never listed anyway. -->
-	<PackageIgnore paths={["examples/", "tests/"]}/>
+	<PackageIgnore paths=["examples/", "tests/"]/>
 	<RunWasm/>
 	<BuildWasm/>
 	<BuildRuntimes/>
@@ -188,12 +188,12 @@ stays, an inert tag in a lean build.
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
+			<DeployRoutes deploy=$entity:deploy_up destroy=$entity:deploy_down/>
 			<Route path="push" {ExchangeSequence}>
-				<StoreSync src="fs:assets" dest={$entity:assets}/>
+				<StoreSync src="fs:assets" dest=$entity:assets/>
 			</Route>
 			<Route path="pull" {ExchangeSequence}>
-				<StoreSync src={$entity:assets} dest="fs:assets" anonymous=true/>
+				<StoreSync src=$entity:assets dest="fs:assets" anonymous=true/>
 			</Route>
 		</Stack>
 	</Route>
@@ -214,7 +214,7 @@ stays, an inert tag in a lean build.
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$entity:test_up} destroy={$entity:test_down}/>
+			<DeployRoutes deploy=$entity:test_up destroy=$entity:test_down/>
 		</Stack>
 	</Route>
 </Router>
