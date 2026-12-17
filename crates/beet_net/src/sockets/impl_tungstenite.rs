@@ -211,7 +211,7 @@ pub(crate) async fn rustls_connect(
 }
 
 impl SocketServer {
-	/// The native [`SocketServerFn`] backend: bind a TCP listener on the
+	/// The native [`ServerFn`] backend: bind a TCP listener on the
 	/// [`SocketServer`] address and accept WebSocket connections until `shutdown`
 	/// resolves.
 	///

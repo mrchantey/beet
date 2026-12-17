@@ -5,43 +5,7 @@ use beet_core::prelude::*;
 use bevy::platform::sync::Arc;
 use core::net::SocketAddr;
 
-/// Boxed server-start function: the no_std-friendly server hook, mirroring
-/// [`HttpSendFn`] on the client side.
-///
-/// A downstream adapter (an embassy / esp WiFi crate, …) installs its own with
-/// [`HttpServer::set_backend`] without living in [`beet_net`]; where none is
-/// installed, the first start installs the one this build's features select
-/// ([`HttpServer::try_install_default_backend`]).
-///
-/// It is handed an [`AsyncEntity`] for the spawned server and a shutdown
-/// [`OnceValueRx`] that resolves when the entity's [`Running<Response>`] is removed,
-/// and returns a boxed future. The backend reads the [`HttpServer`] config off the entity, opens its
-/// own listener, and dispatches each request through `entity.exchange(req)`,
-/// which resolves the dispatch host (usually the server's parent). It owns
-/// its teardown: on the shutdown signal it stops accepting and drops its listener,
-/// since only the backend knows how it spawned its own work. A despawn skips the
-/// signal and drops the future outright, so the listener must be released by
-/// its destructor; tasks spawned on the entity are cancelled with it.
-///
-/// The future is a [`LocalBoxedFuture`] (never `Send`): the facet always drives it
-/// as a local task, so it stays on the thread it was created on, and a backend
-/// may hold a thread-bound resource across an await.
-pub type HttpServerFn =
-	fn(AsyncEntity, OnceValueRx<()>) -> LocalBoxedFuture<'static, Result>;
-
-/// One [`HttpServer`]'s own backend, outranking the process-global
-/// [`HttpServerFn`] install for that entity alone.
-///
-/// A closure rather than [`HttpServerFn`]'s fn pointer, so a caller can capture
-/// per-instance state: several servers in one process (or one test case) each
-/// serve their own way without racing over the process-global install.
-pub type HttpServerBackend = Arc<
-	dyn Fn(AsyncEntity, OnceValueRx<()>) -> LocalBoxedFuture<'static, Result>
-		+ Send
-		+ Sync,
->;
-
-static HTTP_SERVER: BackendSlot<HttpServerFn> =
+static HTTP_SERVER: BackendSlot<ServerFn> =
 	BackendSlot::new("HTTP server backend");
 
 /// The address an [`HttpServer`] backend bound, inserted on the server entity
@@ -137,7 +101,7 @@ pub struct HttpServer {
 	/// the entity: a second server in one process, or a test standing a listener
 	/// in without racing the first-install-wins global.
 	#[reflect(ignore)]
-	pub backend: Option<HttpServerBackend>,
+	pub backend: Option<ServerBackend>,
 }
 
 impl Default for HttpServer {
@@ -166,7 +130,7 @@ impl HttpServer {
 	///
 	/// Errors when one is already installed, or a first start installed the
 	/// default.
-	pub fn set_backend(server: HttpServerFn) -> Result {
+	pub fn set_backend(server: ServerFn) -> Result {
 		HTTP_SERVER.install(server)
 	}
 
@@ -177,7 +141,7 @@ impl HttpServer {
 	/// ## Errors
 	///
 	/// Errors when none is installed and no server feature is enabled.
-	pub fn try_install_default_backend() -> Result<HttpServerFn> {
+	pub fn try_install_default_backend() -> Result<ServerFn> {
 		HTTP_SERVER
 			.get_or_install(|| {
 				// the lambda backend serves only inside an actual Lambda task
@@ -186,19 +150,19 @@ impl HttpServer {
 				// through to the standard backends below
 				#[cfg(all(feature = "lambda", not(target_arch = "wasm32")))]
 				if env_ext::var("AWS_LAMBDA_FUNCTION_NAME").is_ok() {
-					let serve: HttpServerFn = |entity, shutdown| {
+					let serve: ServerFn = |entity, shutdown| {
 						Box::pin(HttpServer::start_lambda(entity, shutdown))
 					};
 					return serve.xok();
 				}
 				cfg_if! {
 					if #[cfg(all(feature = "hyper", not(target_arch = "wasm32")))] {
-						let serve: HttpServerFn = |entity, shutdown| {
+						let serve: ServerFn = |entity, shutdown| {
 							Box::pin(HttpServer::start_hyper(entity, shutdown))
 						};
 						serve.xok()
 					} else if #[cfg(all(feature = "server", not(target_arch = "wasm32")))] {
-						let serve: HttpServerFn = |entity, shutdown| {
+						let serve: ServerFn = |entity, shutdown| {
 							Box::pin(HttpServer::start_mini(entity, shutdown))
 						};
 						serve.xok()
@@ -308,7 +272,7 @@ impl HttpServer {
 /// parked call rather than raising into the world's error handler.
 async fn serve_http(
 	entity: AsyncEntity,
-	backend: Option<HttpServerBackend>,
+	backend: Option<ServerBackend>,
 	params: Result<ServerParams>,
 	shutdown: OnceValueRx<()>,
 ) -> Result {

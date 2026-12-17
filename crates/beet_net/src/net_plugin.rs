@@ -33,6 +33,9 @@ impl Plugin for NetPlugin {
 		#[cfg(feature = "sqlite")]
 		app.register_type::<SqlSelect>()
 			.register_type::<RowFormat>();
+		// a forward proxy, ie `<ProxyServer {ProxyCredentialRef($entity:credential)}/>`
+		#[cfg(feature = "proxy")]
+		app.install_types::<ProxyServerPlugin>();
 	}
 }
 

@@ -1,0 +1,411 @@
+//! [`ProxyServer`], a [`ForwardProxy`] on an entity.
+use crate::prelude::*;
+use beet_action::prelude::*;
+use beet_core::prelude::*;
+use bevy::platform::sync::Arc;
+use core::net::SocketAddr;
+
+static PROXY_SERVER: BackendSlot<ServerFn> =
+	BackendSlot::new("forward proxy backend");
+
+/// Registers [`ProxyServer`] and its credential relation.
+#[derive(Default)]
+pub struct ProxyServerPlugin;
+
+impl Plugin for ProxyServerPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<AsyncPlugin>()
+			.register_type::<ProxyServer>()
+			.register_type::<ProxyCredentialRef>()
+			.register_type::<ProxyCredentialRefs>();
+	}
+}
+
+/// A [`ForwardProxy`] served from its entity, booting through the same
+/// fan-out as [`HttpServer`]: one facet on the entity's
+/// [`RunningSet`](beet_action::prelude::RunningSet), started when `--server`
+/// selects `"proxy"` and stopped when the entity's [`Running<Response>`] is
+/// removed. A proxy dispatches nothing, so it needs no child.
+///
+/// Its credential is a secret, read once at start through the entity's
+/// [`ProxyCredentialRef`], and a proxy without one fails to start rather than
+/// serving open. The backend is the entity's own
+/// ([`ProxyServer::backend`]), else the one installed with
+/// [`ProxyServer::set_backend`] (a bare target's, which listens on one
+/// network stack and dials on another), else the `tcp` feature's, `async-io`
+/// sockets on one host. The backend inserts [`Listening`] once bound.
+#[derive(Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[component(on_add = hook_ext::component_hook(ProxyServer::add_facet))]
+pub struct ProxyServer {
+	/// The port to listen on, `None` for one the OS assigns.
+	pub port: Option<u16>,
+	/// The IPv4 interface to listen on, loopback by default; a box serving
+	/// one network names that network's address.
+	pub host: [u8; 4],
+	/// Whether a bare `beet` (no `--server`) boots this proxy.
+	pub default_boot: bool,
+	/// The protection space the credential was hashed in.
+	pub realm: SmolStr,
+	/// The only ports a CONNECT may name.
+	pub allowed_ports: Vec<u16>,
+	/// Whether a target may be on a private network, which the proxy
+	/// refuses by default.
+	pub allow_private_targets: bool,
+	/// The most tunnels open at once.
+	pub max_tunnels: usize,
+	/// This proxy's own backend, outranking the process-global
+	/// [`ProxyServer::set_backend`] install. Not markup-declarable, since it
+	/// holds a closure.
+	#[reflect(ignore)]
+	pub backend: Option<ServerBackend>,
+}
+
+/// Hand-written because the backend is a closure: it prints as whether one is
+/// declared.
+impl core::fmt::Debug for ProxyServer {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_struct("ProxyServer")
+			.field("port", &self.port)
+			.field("host", &self.host)
+			.field("default_boot", &self.default_boot)
+			.field("realm", &self.realm)
+			.field("allowed_ports", &self.allowed_ports)
+			.field("allow_private_targets", &self.allow_private_targets)
+			.field("max_tunnels", &self.max_tunnels)
+			.field("backend", &self.backend.is_some())
+			.finish()
+	}
+}
+
+impl Default for ProxyServer {
+	/// [`DEFAULT_PROXY_PORT`] on loopback, with [`ForwardProxy`]'s defaults.
+	fn default() -> Self {
+		Self {
+			port: Some(DEFAULT_PROXY_PORT),
+			host: [127, 0, 0, 1],
+			default_boot: true,
+			realm: "proxy".into(),
+			allowed_ports: vec![443],
+			allow_private_targets: false,
+			max_tunnels: 16,
+			backend: None,
+		}
+	}
+}
+
+impl ProxyServer {
+	/// Install the backend every [`ProxyServer`] without one of its own
+	/// starts with, ie a bare target's.
+	///
+	/// ## Errors
+	///
+	/// Errors when one is already installed, or a first start installed the
+	/// default.
+	pub fn set_backend(server: ServerFn) -> Result {
+		PROXY_SERVER.install(server)
+	}
+
+	/// The installed backend, else the one this build selects, installed now:
+	/// `async-io` sockets with the `tcp` feature.
+	///
+	/// ## Errors
+	///
+	/// Errors when none is installed and no backend is compiled in.
+	pub fn try_install_default_backend() -> Result<ServerFn> {
+		PROXY_SERVER
+			.get_or_install(|| {
+				cfg_if! {
+					if #[cfg(all(feature = "tcp", not(target_arch = "wasm32")))] {
+						let serve: ServerFn = |entity, shutdown| {
+							Box::pin(ProxyServer::start_async_io(entity, shutdown))
+						};
+						serve.xok()
+					} else {
+						bevybail!(
+							"this build has no proxy backend (the tcp \
+							 feature, natively): enable it, or install one with \
+							 `ProxyServer::set_backend`"
+						)
+					}
+				}
+			})
+			.copied()
+	}
+
+	/// Listen on `port`, loopback unless [`with_host`](Self::with_host) says.
+	pub fn new(port: u16) -> Self {
+		Self {
+			port: Some(port),
+			..default()
+		}
+	}
+
+	/// Listen on `host`, an IPv4 interface.
+	pub fn with_host(mut self, host: [u8; 4]) -> Self {
+		self.host = host;
+		self
+	}
+
+	/// Serve through `backend` rather than the process-global install.
+	pub fn with_backend<Func>(mut self, backend: Func) -> Self
+	where
+		Func: 'static
+			+ Send
+			+ Sync
+			+ Fn(
+				AsyncEntity,
+				OnceValueRx<()>,
+			) -> LocalBoxedFuture<'static, Result>,
+	{
+		self.backend = Some(Arc::new(backend));
+		self
+	}
+
+	/// The address to listen on.
+	pub fn socket_addr(&self) -> SocketAddr {
+		(self.host, self.port.unwrap_or(0)).into()
+	}
+
+	/// The [`ForwardProxy`] `entity`'s [`ProxyServer`] declares, its
+	/// credential read through the entity's [`ProxyCredentialRef`]: what a
+	/// backend serves.
+	///
+	/// ## Errors
+	///
+	/// Errors when the entity has no [`ProxyServer`] or no
+	/// [`ProxyCredentialRef`], or its secret is absent or not a
+	/// [`DigestCredential`].
+	pub async fn forward_proxy(entity: &AsyncEntity) -> Result<ForwardProxy> {
+		let server = entity.get::<ProxyServer, _>(Clone::clone).await?;
+		let source = entity
+			.get::<ProxyCredentialRef, _>(|credential| credential.source())
+			.await
+			.map_err(|_| {
+				bevyhow!(
+					"proxy {} has no `ProxyCredentialRef`: a proxy never \
+					 serves without a credential",
+					entity.id()
+				)
+			})?;
+		let secret = StoredSecret::resolve(entity.world(), source)
+			.await?
+			.required(
+				"store the proxy's digest credential, the hex of \
+				 H(username:realm:password)",
+			);
+		let value = secret.get().await?.ok_or_else(|| {
+			bevyhow!("no proxy credential in {}", secret.describe())
+		})?;
+		let credential =
+			DigestCredential::parse(value.expose()).map_err(|err| {
+				bevyhow!(
+					"malformed proxy credential in {}: {err}",
+					secret.describe()
+				)
+			})?;
+		ForwardProxy::new(credential)?
+			.with_realm(server.realm)
+			.with_allowed_ports(server.allowed_ports)
+			.with_allow_private_targets(server.allow_private_targets)
+			.with_max_tunnels(server.max_tunnels)
+			.xok()
+	}
+
+	/// This proxy's [`RunningSet`](beet_action::prelude::RunningSet) facet:
+	/// serve when `--server` selects `"proxy"`, until the shutdown signal.
+	fn add_facet(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
+		let default_boot = self.default_boot;
+		let backend = self.backend.clone();
+		move |entity: &mut EntityCommands| {
+			RunningSet::<Request, Response>::add(
+				entity,
+				"proxy",
+				move |request: &Request| {
+					ServerFilter::selects(
+						request.params(),
+						"proxy",
+						default_boot,
+					)
+				},
+				move |entity, _request, shutdown| {
+					let backend = backend.clone();
+					Box::pin(async move {
+						if !entity.is_alive().await {
+							return Ok(());
+						}
+						match backend {
+							Some(backend) => backend(entity, shutdown).await,
+							None => {
+								ProxyServer::try_install_default_backend()?(
+									entity, shutdown,
+								)
+								.await
+							}
+						}
+					})
+				},
+			);
+		}
+	}
+
+	/// The native backend: listen with `async-io` on the declared address and
+	/// dial with the system resolver, until `shutdown` resolves.
+	#[cfg(all(feature = "tcp", not(target_arch = "wasm32")))]
+	async fn start_async_io(
+		entity: AsyncEntity,
+		shutdown: OnceValueRx<()>,
+	) -> Result {
+		let proxy = Self::forward_proxy(&entity).await?;
+		let addr = entity
+			.get::<ProxyServer, _>(ProxyServer::socket_addr)
+			.await?;
+		let listener = AsyncIoTcpListener::bind(addr)?;
+		let addr = listener.local_addr()?;
+		entity.insert(Listening(addr)).await?;
+		info!("proxy listening on {addr}");
+		futures_lite::future::or(
+			proxy.serve(&listener, &AsyncIoTcpDialer),
+			shutdown.wait(),
+		)
+		.await;
+		Ok(())
+	}
+}
+
+/// The secret a [`ProxyServer`] reads its [`DigestCredential`] from, the hex
+/// of `H(username:realm:password)`: the source half of the
+/// [`ProxyCredentialRefs`] relationship, on the proxy's entity, targeting a
+/// declaration that lands a [`StoredSecret`], ie
+/// `{ProxyCredentialRef($entity:proxy_credential)}` beside the secret's
+/// declaration.
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
+#[reflect(Component, Relationship)]
+#[relationship(relationship_target = ProxyCredentialRefs)]
+pub struct ProxyCredentialRef(#[entities] pub Entity);
+
+impl ProxyCredentialRef {
+	/// The declaration this proxy reads its credential from.
+	pub fn source(&self) -> Entity { self.0 }
+}
+
+/// Every proxy reading its credential from a declaration: the target half of
+/// the [`ProxyCredentialRef`] relationship.
+#[derive(Debug, Default, Reflect, Component)]
+#[reflect(Component)]
+#[relationship_target(relationship = ProxyCredentialRef)]
+pub struct ProxyCredentialRefs(Vec<Entity>);
+
+#[cfg(all(test, feature = "tcp", not(target_arch = "wasm32")))]
+mod test {
+	use super::super::forward_proxy::test::echo;
+	use super::*;
+	use futures_lite::future;
+
+	/// An app holding a proxy allowing `port`, its credential in a memory
+	/// store when `credential` is given.
+	fn proxy_app(
+		port: u16,
+		credential: Option<&DigestCredential>,
+	) -> (App, Entity) {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, ProxyServerPlugin));
+		let mut proxy = app.world_mut().spawn(ProxyServer {
+			port: Some(0),
+			allowed_ports: vec![port],
+			// the test's target is on loopback
+			allow_private_targets: true,
+			..default()
+		});
+		if let Some(credential) = credential {
+			let secret = SecretRef::new("proxy-credential");
+			let store = MemorySecretStore::default()
+				.with_value(&secret, &credential.to_hex().into());
+			let source = proxy.world_scope(|world| {
+				world
+					.spawn(StoredSecret::new(SecretStore::new(store), secret))
+					.id()
+			});
+			proxy.insert(ProxyCredentialRef(source));
+		}
+		let entity = proxy.id();
+		(app, entity)
+	}
+
+	/// Start the proxy's facet, recording how its call ends.
+	fn boot(
+		app: &mut App,
+		entity: Entity,
+	) -> Store<Option<Result<(), String>>> {
+		let outcome = Store::default();
+		app.world_mut().entity_mut(entity).run_async_local(
+			move |host| async move {
+				let result =
+					host.call::<Request, Response>(Request::get("/")).await;
+				outcome.set(Some(
+					result.map(|_| ()).map_err(|err| err.to_string()),
+				));
+				Ok(())
+			},
+		);
+		outcome
+	}
+
+	#[beet_core::test]
+	async fn serves_from_its_entity() {
+		let target = AsyncIoTcpListener::bind_loopback().unwrap();
+		let port = target.local_addr().unwrap().port();
+		let credential = DigestCredential::new("kiosk", "proxy", "hunter2");
+		let (mut app, entity) = proxy_app(port, Some(&credential));
+		boot(&mut app, entity);
+		app_ext::update_until(&mut app, |world| {
+			world.entity(entity).contains::<Listening>()
+		})
+		.await
+		.xpect_true();
+		let addr = **app.world().entity(entity).get::<Listening>().unwrap();
+		let echoed = Store::<Option<Vec<u8>>>::default();
+		let client = async {
+			let dialer = ProxyDialer::new(
+				AsyncIoTcpDialer,
+				ConnectTarget::parse(&addr.to_string()).unwrap(),
+				"kiosk",
+				"hunter2".into(),
+			);
+			let mut stream = dialer.dial("127.0.0.1", port).await.unwrap();
+			stream.write_all(b"hello").await.unwrap();
+			stream.shutdown_write().await.unwrap();
+			echoed.set(Some(stream.read_to_end().await.unwrap()));
+		};
+		future::or(
+			future::zip(
+				client,
+				app_ext::update_until_timeout(
+					&mut app,
+					|_| echoed.get().is_some(),
+					Duration::from_secs(10),
+				),
+			),
+			async {
+				echo(&target).await;
+				unreachable!("serving never ends")
+			},
+		)
+		.await;
+		echoed.get().xpect_eq(Some(b"hello".to_vec()));
+	}
+
+	#[beet_core::test]
+	async fn never_serves_without_a_credential() {
+		let (mut app, entity) = proxy_app(443, None);
+		let outcome = boot(&mut app, entity);
+		app_ext::update_until(&mut app, |_| outcome.get().is_some())
+			.await
+			.xpect_true();
+		outcome
+			.get()
+			.unwrap()
+			.unwrap_err()
+			.xpect_contains("never serves without a credential");
+	}
+}

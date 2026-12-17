@@ -50,6 +50,12 @@ pub use canonical_port::*;
 mod http_server;
 #[cfg(feature = "action")]
 pub use http_server::*;
+// The start hook every server's backend shares, installed process-wide or
+// held by one server alone.
+#[cfg(feature = "action")]
+mod server_backend;
+#[cfg(feature = "action")]
+pub use server_backend::*;
 
 // The bind knobs a booting server reads off its start request. Action-free: it
 // is a plain params type over a `Request`.

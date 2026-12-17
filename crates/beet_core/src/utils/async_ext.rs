@@ -1,9 +1,9 @@
 //! Async utilities and future helpers.
 //!
-//! Most helpers here are runtime drivers (`block_on`, `spawn`, `timeout`, the
-//! shared `tokio` runtime) and are std-only. The no_std-capable pieces, the
+//! Most helpers here are runtime drivers (`block_on`, `spawn`, the shared
+//! `tokio` runtime) and are std-only. The no_std-capable pieces, the
 //! boxed-future aliases and the combinators ([`try_join_all`], [`join3`],
-//! [`select`], ..), are ungated.
+//! [`select`], [`timeout`], ..), are ungated.
 
 use crate::prelude::*;
 use core::pin::Pin;
@@ -425,35 +425,28 @@ where
 }
 
 /// Error returned when an async operation times out.
-#[cfg(feature = "std")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeoutError;
 
-#[cfg(feature = "std")]
 impl core::fmt::Display for TimeoutError {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		write!(f, "operation timed out")
 	}
 }
 
-#[cfg(feature = "std")]
 impl core::error::Error for TimeoutError {}
 
-/// Await a future with a timeout
-#[cfg(feature = "std")]
+/// Await `fut`, or [`TimeoutError`] once `duration` passes. `fut` is polled
+/// first, so an output ready as the time runs out still wins. no_std, its
+/// timer [`time_ext::sleep`].
 pub async fn timeout<F: Future>(
-	duration: std::time::Duration,
+	duration: Duration,
 	fut: F,
 ) -> Result<F::Output, TimeoutError> {
-	use futures_lite::future::race;
-
-	race(
-		async move {
-			time_ext::sleep(duration).await;
-			Err(TimeoutError)
-		},
-		async move { Ok(fut.await) },
-	)
+	futures_lite::future::or(async move { Ok(fut.await) }, async move {
+		time_ext::sleep(duration).await;
+		Err(TimeoutError)
+	})
 	.await
 }
 

@@ -14,6 +14,7 @@
 //!   text safe in a key or a path segment.
 //! - [`hex`]: the hex of a digest a protocol names, ie md5 for an etag,
 //!   SHA-256 for a signature, or a long id ([`hex`]`::<Sha256>`).
+//! - [`constant_time_eq`]: comparing a digest against a secret one.
 use crate::prelude::*;
 pub use digest::Digest;
 
@@ -77,6 +78,47 @@ pub fn hex_file<D: Digest>(
 /// Bytes as lowercase hex.
 pub fn to_hex(bytes: &[u8]) -> String {
 	bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The bytes `hex` spells, either case, refusing an odd length or a non-hex
+/// digit.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// digest_ext::from_hex("000fFF").unwrap().xpect_eq(vec![0, 15, 255]);
+/// digest_ext::from_hex("0g").xpect_err();
+/// ```
+pub fn from_hex(hex: &str) -> Result<Vec<u8>> {
+	if hex.len() % 2 != 0 {
+		bevybail!("hex has an odd length, {}", hex.len());
+	}
+	hex.as_bytes()
+		.chunks(2)
+		.map(|pair| {
+			core::str::from_utf8(pair)
+				.ok()
+				.and_then(|pair| u8::from_str_radix(pair, 16).ok())
+				.ok_or_else(|| bevyhow!("not a hex byte: {:?}", pair))
+		})
+		.collect()
+}
+
+/// Whether `left` and `right` hold the same bytes, taking the same time
+/// wherever they differ, so comparing a secret against a guess leaks nothing
+/// of where the guess went wrong. Only the lengths are compared early.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// digest_ext::constant_time_eq(b"abc", b"abc").xpect_true();
+/// digest_ext::constant_time_eq(b"abc", b"abd").xpect_false();
+/// ```
+pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+	left.len() == right.len()
+		&& left
+			.iter()
+			.zip(right)
+			.fold(0u8, |diff, (left, right)| diff | (left ^ right))
+			== 0
 }
 
 #[cfg(test)]

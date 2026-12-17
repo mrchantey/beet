@@ -54,6 +54,14 @@ mod vault;
 // backends (mini/hyper/lambda) and the cli/repl servers stay std/feature-gated on
 // top of that inside the module.
 mod server;
+// The tcp module is no_std-capable like udp: the `TcpStream`, `TcpListener`
+// and `TcpDialer` seam and the pump compile unconditionally, the std
+// `async-io` impl is `tcp`-gated.
+mod tcp;
+// An authenticated forward proxy over the tcp seam, no_std, and the
+// `ProxyServer` serving it, which rides the action layer.
+#[cfg(feature = "proxy")]
+mod proxy;
 // The udp module is no_std-capable: the trait-only `UdpEndpoint`/`UdpSocket`
 // seam compiles unconditionally; the std `async-io` impl is std-gated.
 mod udp;
@@ -95,6 +103,8 @@ pub mod prelude {
 	pub const DEFAULT_WEBDRIVER_PORT: u16 = 8340;
 	/// Default port for WebSocket connections in webdriver sessions: `8341`.
 	pub const DEFAULT_WEBDRIVER_SESSION_PORT: u16 = 8341;
+	/// Default port for a forward proxy: `8342`.
+	pub const DEFAULT_PROXY_PORT: u16 = 8342;
 
 	/// Resolve the port a beet server listens on: the `explicit` value if set,
 	/// else the process [`BootstrapConfig`]'s `--port` / `BEET_PORT`, else
@@ -123,6 +133,8 @@ pub mod prelude {
 	pub use crate::oauth::*;
 	#[cfg(all(feature = "webrtc", not(target_arch = "wasm32")))]
 	pub use crate::peer::*;
+	#[cfg(feature = "proxy")]
+	pub use crate::proxy::*;
 	#[cfg(all(feature = "std", feature = "json"))]
 	pub use crate::runtime_key::*;
 	#[cfg(feature = "vault")]
@@ -135,6 +147,7 @@ pub mod prelude {
 	pub use crate::store::*;
 	#[cfg(feature = "std")]
 	pub use crate::store_actions::*;
+	pub use crate::tcp::*;
 	#[cfg(feature = "std")]
 	pub use crate::tls::*;
 	pub use crate::types::*;

@@ -6,40 +6,7 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 use bevy::platform::sync::Arc;
 
-/// Boxed socket-server-start function: the no_std-friendly server hook, mirroring
-/// [`HttpServerFn`].
-///
-/// A downstream adapter (an embassy / esp WiFi crate, …) installs its own with
-/// [`SocketServer::set_backend`] without living in [`beet_net`]; where none is
-/// installed, the first start installs the built-in tungstenite backend when
-/// the feature is enabled ([`SocketServer::try_install_default_backend`]).
-///
-/// The seam matches [`HttpServerFn`] exactly so the same start/stop machinery
-/// drives both: it is handed an [`AsyncEntity`] for the spawned server and a
-/// shutdown [`OnceValueRx`] that resolves when the entity's [`Running<Response>`]
-/// is removed, and returns a boxed future. The backend reads the [`SocketServer`]
-/// config off the entity, opens its own listener, adopts each accepted connection
-/// as a child [`Socket`], and owns its teardown on the shutdown signal.
-///
-/// The future is a [`LocalBoxedFuture`] (never `Send`): the accept loop and its
-/// per-connection [`Socket`] readers are thread-bound, so the facet always drives
-/// it as a local task.
-pub type SocketServerFn =
-	fn(AsyncEntity, OnceValueRx<()>) -> LocalBoxedFuture<'static, Result>;
-
-/// One [`SocketServer`]'s own backend, outranking the process-global
-/// [`SocketServerFn`] install for that entity alone.
-///
-/// A closure rather than [`SocketServerFn`]'s fn pointer, so a caller can capture
-/// per-instance state: several servers in one process (or one test case) each
-/// accept their own way without racing over the process-global install.
-pub type SocketServerBackend = Arc<
-	dyn Fn(AsyncEntity, OnceValueRx<()>) -> LocalBoxedFuture<'static, Result>
-		+ Send
-		+ Sync,
->;
-
-static SOCKET_SERVER: BackendSlot<SocketServerFn> =
+static SOCKET_SERVER: BackendSlot<ServerFn> =
 	BackendSlot::new("WebSocket server backend");
 
 /// Plugin for running bevy WebSocket servers.
@@ -97,7 +64,7 @@ pub struct SocketServer {
 	/// the entity: a second server in one process, or a test standing a listener
 	/// in without racing the first-install-wins global.
 	#[reflect(ignore)]
-	pub backend: Option<SocketServerBackend>,
+	pub backend: Option<ServerBackend>,
 }
 
 /// Hand-written because the backend is a closure: it prints as whether one is
@@ -126,7 +93,7 @@ impl SocketServer {
 	///
 	/// Errors when one is already installed, or a first start installed the
 	/// default.
-	pub fn set_backend(server: SocketServerFn) -> Result {
+	pub fn set_backend(server: ServerFn) -> Result {
 		SOCKET_SERVER.install(server)
 	}
 
@@ -136,12 +103,12 @@ impl SocketServer {
 	/// ## Errors
 	///
 	/// Errors when none is installed and no server backend is compiled in.
-	pub fn try_install_default_backend() -> Result<SocketServerFn> {
+	pub fn try_install_default_backend() -> Result<ServerFn> {
 		SOCKET_SERVER
 			.get_or_install(|| {
 				cfg_if! {
 					if #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))] {
-						let serve: SocketServerFn = |entity, shutdown| {
+						let serve: ServerFn = |entity, shutdown| {
 							Box::pin(SocketServer::start_tungstenite(entity, shutdown))
 						};
 						serve.xok()
@@ -275,7 +242,7 @@ impl SocketServer {
 /// [`Running<Response>`] is removed. Skips a host already despawned.
 async fn accept_sockets(
 	entity: AsyncEntity,
-	backend: Option<SocketServerBackend>,
+	backend: Option<ServerBackend>,
 	params: Result<ServerParams>,
 	shutdown: OnceValueRx<()>,
 ) -> Result {

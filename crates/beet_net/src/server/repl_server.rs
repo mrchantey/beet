@@ -12,7 +12,7 @@ use bevy::platform::sync::Arc;
 /// returning the channel the loop drains.
 ///
 /// A closure so a test (or an embedding host) drives the loop without a
-/// terminal, exactly as [`HttpServerBackend`] lets a test serve without a socket.
+/// terminal, exactly as [`ServerBackend`] lets a test serve without a socket.
 pub type ReplLineSource =
 	Arc<dyn Fn() -> async_channel::Receiver<String> + Send + Sync>;
 
