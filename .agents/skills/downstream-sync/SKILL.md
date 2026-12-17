@@ -1,6 +1,6 @@
 ---
 name: downstream-sync
-description: Refresh every downstream package (beet_atproto, beet_egress, beet_esp, beet_eval, beet_linux, beetmash) with beet's AGENTS.md marker block, its MIT/Apache licenses and shared config files. Use after changing AGENTS.md, the licenses or rustfmt.toml.
+description: Refresh every downstream package (beet_atproto, beet_egress, beet_esp, beet_eval, beet_linux, beet_yoto, beetmash) with beet's AGENTS.md marker block, its MIT/Apache licenses and shared config files. Use after changing AGENTS.md, the licenses or rustfmt.toml.
 ---
 
 # Downstream Sync
@@ -14,6 +14,7 @@ Beet has downstream packages (each its own git repo, building on beet via a path
 - `/home/pete/me/beet_esp`
 - `/home/pete/me/beet_eval`
 - `/home/pete/me/beet_linux`
+- `/home/pete/me/beet_yoto`
 - `/home/pete/me/beetmash`, the business built on beet, which is not open source and so takes no license files (the `UNLICENSED` array below)
 
 `downstream-create` adds a new package to this list and to the `DOWNSTREAM` array below.
@@ -47,7 +48,7 @@ Beet-repo procedures stay in `$BEET/.agents/skills`, since they name beet's just
 
 ```sh
 BEET=/home/pete/me/beet
-DOWNSTREAM=(/home/pete/me/beet_atproto /home/pete/me/beet_egress /home/pete/me/beet_esp /home/pete/me/beet_eval /home/pete/me/beet_linux /home/pete/me/beetmash)
+DOWNSTREAM=(/home/pete/me/beet_atproto /home/pete/me/beet_egress /home/pete/me/beet_esp /home/pete/me/beet_eval /home/pete/me/beet_linux /home/pete/me/beet_yoto /home/pete/me/beetmash)
 # not open source: beet's conventions, never its licenses
 UNLICENSED=(/home/pete/me/beetmash)
 
