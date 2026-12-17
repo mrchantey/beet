@@ -33,8 +33,8 @@
 //! entry heads it, and a component an entry lacks reads as nothing.
 //!
 //! What the listing computes rather than the document declares lands beside
-//! them as a [`FolderEntry`]: `$entity:Instance/FolderEntry.href`, `.number`
-//! and `.thumbnail`.
+//! them as a [`FolderEntry`]: `$entity:Instance/FolderEntry.href`, `.number`,
+//! `.thumbnail` and `.dates`.
 //!
 //! ```text
 //! <!-- templates/Card.bsx -->
@@ -259,6 +259,9 @@ pub struct FolderEntry {
 	/// card ([`SocialCards`](crate::prelude::SocialCards)), so a page in a
 	/// site with cards always has one.
 	pub thumbnail: Option<String>,
+	/// The document's [`DateRange`] spelled for a reader
+	/// ([`DateRange::format_long`]), ie `March 2016 to 2018`.
+	pub dates: Option<String>,
 }
 
 impl FolderEntry {
@@ -279,6 +282,7 @@ impl FolderEntry {
 				.social_image_url()
 				.map(|url| url.to_string())
 				.or_else(|| card.map(str::to_string)),
+			dates: entry.get::<DateRange>().map(DateRange::format_long),
 		}
 	}
 }
@@ -1024,7 +1028,7 @@ mod test {
 				r#"<img src="https://beetmania.beet.org/farm.png" alt="Farmhand""#,
 			)
 			.xpect_contains(r#"<a href="/jobs/1-farmhand">Farmhand</a>"#)
-			.xpect_contains("2016-03 to 2018")
+			.xpect_contains("March 2016 to 2018")
 			.xpect_contains("Weeding the beet rows");
 		cards[1]
 			.to_string()

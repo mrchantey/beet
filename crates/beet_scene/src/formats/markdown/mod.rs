@@ -6,7 +6,9 @@
 //! [`BsxNode`] tree every markup format lowers from. Markdown embeds HTML, its
 //! attribute values strings, and mdx embeds BSX, so a component, a `bx:`
 //! directive, a spread or a `{..}` text block in mdx is the one it is in a
-//! `.bsx` document, in one tree.
+//! `.bsx` document, in one tree. A paragraph opening with a tag holding a
+//! value only BSX spells (`<FolderIndex folders=["routes/blog"]/>`), which
+//! CommonMark reads as prose, is markup as an html block is.
 //!
 //! A fence is code unless it is the document it holds: its first word names a
 //! format, by media type or by extension (`text/html`, `html`), and its

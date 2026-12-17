@@ -89,7 +89,8 @@ impl ReactiveChildren {
 					binding,
 					Value::default(),
 					ReflectFieldRef::of::<Self>(Self::ITEMS)?
-						.with_target(generator),
+						.with_target(generator)
+						.as_sink(),
 				);
 				entity.world_scope(|world| world.spawn(binding).id());
 				Ok(())

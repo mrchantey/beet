@@ -3,12 +3,11 @@ The card a `<FolderIndex item="templates/Card.bsx"/>` renders each entry as
 (`FolderIndex`'s module docs, "Cards"). The entry's frontmatter is read off its
 instance by type, as a page reads its own (`$entity:Instance/DocMeta.title`),
 beside the `FolderEntry` the listing computes: `href`, where the entry links,
-and `thumbnail`, the document's own image, its YouTube video's poster or its
-page's social card.
+`thumbnail`, the document's own image, its YouTube video's poster or its
+page's social card, and `dates`, its `DateRange` spelled for a reader.
 
 The image, the span of dates and the link each show only where the entry has
-one: an entry with no page and no url is a heading alone, and a span with no
-end runs to the present.
+one: an entry with no page and no url is a heading alone.
 -->
 <article class="card-outlined">
 	<img bx:if="$entity:Instance/FolderEntry.thumbnail" src=$entity:Instance/FolderEntry.thumbnail alt=$entity:Instance/DocMeta.title/>
@@ -16,9 +15,6 @@ end runs to the present.
 		<template><h3><a href=$entity:Instance/FolderEntry.href>{$entity:Instance/DocMeta.title}</a></h3></template>
 		<template slot="fallback"><h3>{$entity:Instance/DocMeta.title}</h3></template>
 	</Show>
-	<p bx:if="$entity:Instance/DateRange">{$entity:Instance/DateRange.start} to <Show when=$entity:Instance/DateRange.end>
-		<template>{$entity:Instance/DateRange.end}</template>
-		<template slot="fallback">present</template>
-	</Show></p>
+	<p bx:if="$entity:Instance/FolderEntry.dates">{$entity:Instance/FolderEntry.dates}</p>
 	<p>{$entity:Instance/DocMeta.description}</p>
 </article>

@@ -94,7 +94,60 @@ async fn the_pages_render(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
-on_every_surface!(the_counter_counts, the_pages_render);
+/// The homepage lists its pinned talks and post first, then the newest
+/// posts, the pinned post once, the listing capped at seven.
+async fn home_lists_its_pins_then_recent_posts(mut host: impl SurfaceHost) {
+	host.goto("/").await;
+	host.wait_for_in_order(&[
+		"Tool Engines",
+		"Unifying the Fuller Stack with ECS",
+		"Intermediate Representations for Reactive Structures",
+		"Person-centered Tech",
+		"Standardizing Standard Site Content",
+		"HTML was a mistake",
+		"Bevy standardizes malleable software",
+	])
+	.await;
+	// a card's alt text repeats its title on a terminal, so the pinned post
+	// is counted by its description
+	host.count_text("Exploring the requirements")
+		.await
+		.xpect_eq(1);
+	host.shows("ATProto isn't malleable yet")
+		.await
+		.xpect_false();
+	host.close().await;
+}
+
+/// Pete's page lists his talks and his experience, the picks pinned first,
+/// then the rest by when each ended, the ongoing first, each card linking
+/// its page.
+async fn pete_lists_experience(mut host: impl SurfaceHost) {
+	host.goto("/@pete").await;
+	host.wait_for_in_order(&[
+		"Tool Engines",
+		"NAO, humanoids in aged care",
+		// its span spelled for a reader
+		"2018 to 2019",
+		"VR for HP and Devika",
+		"Syrinscape, a Dungeons and Dragons audio engine",
+		// the ongoing, the latest started first
+		"Beetmash",
+		"2023 to present",
+		"Open source",
+	])
+	.await;
+	host.click_link("Lightyears, an AR installation").await;
+	host.wait_for("119,614").await;
+	host.close().await;
+}
+
+on_every_surface!(
+	the_counter_counts,
+	the_pages_render,
+	home_lists_its_pins_then_recent_posts,
+	pete_lists_experience,
+);
 
 /// The browser's own cases: what only a tab can show.
 mod browser_only {

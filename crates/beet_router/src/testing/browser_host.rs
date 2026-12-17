@@ -679,8 +679,9 @@ impl SurfaceHost for BrowserHost {
 	}
 
 	async fn click_link(&mut self, text: &str) {
+		// the one a person sees, never its twin in a closed sidebar group
 		self.click_marked(&format!(
-			"[...document.querySelectorAll('a')].find((link) => link.textContent.trim() === {text:?})"
+			"[...document.querySelectorAll('a')].find((link) => link.textContent.trim() === {text:?} && link.getClientRects().length)"
 		))
 		.await;
 	}
@@ -756,6 +757,14 @@ impl SurfaceHost for BrowserHost {
 		self.text_until(
 			&format!("the page never showed {text:?} {count} times"),
 			|page| page.matches(text).count() >= count,
+		)
+		.await;
+	}
+
+	async fn wait_for_in_order(&mut self, texts: &[&str]) {
+		self.text_until(
+			&format!("the page never showed {texts:?} in order"),
+			|page| shows_in_order(page, texts),
 		)
 		.await;
 	}

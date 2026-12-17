@@ -457,6 +457,7 @@ impl Lowering<'_> {
 		self.insert_linked(&bound, |keys| {
 			ReflectFieldRef::new(component.clone(), field)
 				.with_target(keys.entity(key.clone()))
+				.as_sink()
 		})
 	}
 

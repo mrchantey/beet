@@ -516,6 +516,13 @@ impl SurfaceHost for TuiHost {
 		);
 	}
 
+	async fn wait_for_in_order(&mut self, texts: &[&str]) {
+		self.step_until_frame(
+			&format!("the frame never showed {texts:?} in order"),
+			|frame| shows_in_order(frame, texts),
+		);
+	}
+
 	async fn wait_for_absence(&mut self, text: &str) {
 		self.step_until_frame(
 			&format!("the frame kept showing {text:?}"),

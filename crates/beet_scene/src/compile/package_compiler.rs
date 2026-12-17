@@ -2972,7 +2972,8 @@ pub(super) mod test {
 
 	/// A scene holding a binding to a document needs a runtime at once,
 	/// carried into every load set holding it, while one binding only its
-	/// props needs none.
+	/// props or its instance's components needs none, a component field
+	/// bound through an attribute needing what its source does.
 	#[beet_core::test]
 	async fn hoists_the_runtime_a_page_needs() {
 		let (source, package) = compile_registered(&[
@@ -2983,6 +2984,11 @@ pub(super) mod test {
 			("todos/Counter.bsx", "<p>{$record:count=0}</p>"),
 			("todos/Card.bsx", CARD),
 			("todos/Static.bsx", "<p>still</p>"),
+			(
+				"todos/Badge.bsx",
+				r#"<p bx:if="$entity:Instance/Instance.document">{$entity:Instance/Instance.document}</p>"#,
+			),
+			("todos/Toggle.bsx", r#"<p bx:if="$record:shown">shown</p>"#),
 		])
 		.await
 		.unwrap();
@@ -2999,6 +3005,12 @@ pub(super) mod test {
 		sets.0[&fwd_path!("Static.bsx")]
 			.boot
 			.xpect_eq(BootPolicy::Never);
+		sets.0[&fwd_path!("Badge.bsx")]
+			.boot
+			.xpect_eq(BootPolicy::Never);
+		sets.0[&fwd_path!("Toggle.bsx")]
+			.boot
+			.xpect_eq(BootPolicy::Immediate);
 		let counter = &package.body().get::<Scenes>().unwrap().0
 			[&fwd_path!("Counter.bsx")];
 		space(&source, "todos")

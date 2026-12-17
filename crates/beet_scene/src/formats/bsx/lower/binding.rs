@@ -463,7 +463,8 @@ mod test {
 			.xpect_eq(value!({
 				"component": "org.beet.core#value",
 				"field": "",
-				"target": { "Entity": "swatch/@fill" }
+				"target": { "Entity": "swatch/@fill" },
+				"sink": false
 			}));
 	}
 

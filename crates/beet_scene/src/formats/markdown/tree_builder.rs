@@ -77,6 +77,35 @@ fn text_node(text: &str, span: impl Into<SourceSpan>) -> BsxNode {
 	BsxNode::Text(Spanned::new(html_ext::unescape_text(text), span))
 }
 
+/// Whether `source` opens with a tag holding a value only BSX spells, an
+/// array, a struct or a spread (`<FolderIndex folders=["routes/blog"]/>`,
+/// `<div {Card}>`), which CommonMark refuses as html, an unquoted html value
+/// holding no quote. An autolink (`<https://beet.org>`) or inline html holds
+/// none, so stays prose.
+fn opens_with_bsx_tag(source: &str) -> bool {
+	let Some(rest) = source.strip_prefix('<') else {
+		return false;
+	};
+	if !rest.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+		return false;
+	}
+	let mut quote = None;
+	let mut after_equals = false;
+	for ch in rest.chars() {
+		match (quote, ch) {
+			(Some(open), ch) if ch == open => quote = None,
+			(Some(_), _) => {}
+			(None, '"' | '\'') => quote = Some(ch),
+			(None, '{') => return true,
+			(None, '[') if after_equals => return true,
+			(None, '>') => return false,
+			_ => {}
+		}
+		after_equals = quote.is_none() && ch == '=';
+	}
+	false
+}
+
 /// Whether `tag` names an HTML void element. A capitalized component tag (the
 /// `<Link>` widget) never matches the lowercase void it shares letters with, so
 /// it keeps its children.
@@ -195,6 +224,10 @@ struct MdTreeBuilder<'a> {
 	/// Whether the events are the lines of an html block, already applied
 	/// whole as the block opened.
 	in_html_block: bool,
+	/// Whether the events are the inlines of a paragraph opening with a tag
+	/// CommonMark does not read as html, already applied whole as markup
+	/// ([`opens_with_bsx_tag`]).
+	in_markup_paragraph: bool,
 }
 
 /// A fence read as a document rather than as code.
@@ -364,6 +397,7 @@ impl<'a> MdTreeBuilder<'a> {
 			parsers,
 			fence: None,
 			in_html_block: false,
+			in_markup_paragraph: false,
 		}
 	}
 
@@ -443,6 +477,17 @@ impl<'a> MdTreeBuilder<'a> {
 		let source = self.slice(&range);
 
 		match event {
+			// a paragraph opening with a tag holding a value only BSX spells
+			// is markup, which CommonMark reads as prose, so it is read whole
+			// as an html block is
+			Event::Start(Tag::Paragraph) if opens_with_bsx_tag(source) => {
+				self.in_markup_paragraph = true;
+				self.apply_html_fragment(range)?;
+			}
+			Event::End(TagEnd::Paragraph) if self.in_markup_paragraph => {
+				self.in_markup_paragraph = false;
+			}
+			_ if self.in_markup_paragraph => {}
 			Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref info)))
 				if let Some(fence) =
 					Fence::of(info, self.parsers, range.clone())? =>
@@ -1397,6 +1442,30 @@ mod test {
 		// the leading "see " and trailing " now" keep their boundary spaces.
 		texts.iter().any(|text| text.ends_with(' ')).xpect_true();
 		texts.iter().any(|text| text.starts_with(' ')).xpect_true();
+	}
+
+	/// A tag CommonMark refuses as html, holding a value only BSX spells, is
+	/// markup all the same, and a paragraph opening with inline html or an
+	/// autolink is prose.
+	#[beet_core::test]
+	fn a_bsx_value_opens_markup() {
+		fn names(nodes: &[BsxNode]) -> Vec<String> {
+			nodes
+				.iter()
+				.map(|node| node_name(node).to_string())
+				.collect()
+		}
+		names(&build_mdx(
+			"a\n\n<Listing folders=[\"blog\"] sort=\"order\"/>\n\nb",
+		))
+		.xpect_eq(vec!["p", "Listing", "p"]);
+		names(&build_mdx("<Listing filter=Glob{exclude:[\"a\"]}/>\n\nb"))
+			.xpect_eq(vec!["Listing", "p"]);
+		names(&build_mdx("<div {Card}>a</div>\n\nb"))
+			.xpect_eq(vec!["div", "p"]);
+		names(node_children(&build("<strong>a</strong> *b*")[0]))
+			.xpect_eq(vec!["strong", "em"]);
+		names(&build("<https://beet.org> [a](b)")).xpect_eq(vec!["p"]);
 	}
 
 	#[beet_core::test]

@@ -100,6 +100,19 @@ impl DateRange {
 	/// Whether the span has no end yet.
 	pub fn is_ongoing(&self) -> bool { self.end.is_none() }
 
+	/// This span spelled for a reader, each side by
+	/// [`PrecisionDate::format_long`]: `March 2016 to 2018`, `2017 to present`,
+	/// or `2020` for a span of one unit.
+	pub fn format_long(&self) -> String {
+		match &self.end {
+			Some(end) if *end == self.start => self.start.format_long(),
+			Some(end) => {
+				format!("{} to {}", self.start.format_long(), end.format_long())
+			}
+			None => format!("{} to present", self.start.format_long()),
+		}
+	}
+
 	/// The instant the span begins, where its start's unit does.
 	///
 	/// # Errors
@@ -299,6 +312,15 @@ mod test {
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("ends before it starts");
+	}
+
+	#[beet_core::test]
+	fn format_long_spells_the_span() {
+		range("2020/2020").format_long().xpect_eq("2020");
+		range("2016-03/2018")
+			.format_long()
+			.xpect_eq("March 2016 to 2018");
+		range("2017/..").format_long().xpect_eq("2017 to present");
 	}
 
 	/// An end compares as the instant its unit ends, so a coarser end is the

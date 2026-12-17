@@ -688,6 +688,15 @@ impl NodeVisitor for MarkdownRenderer {
 		if inline.is_none() && !(name == "br" && block_start) {
 			self.flush_inline();
 		}
+		// a block after words or an image on its line starts a line of its
+		// own, ie a card's heading after its thumbnail
+		if !block_start
+			&& self.state.is_block_element(name)
+			&& !self.state.buffer.is_empty()
+			&& !self.state.buffer.ends_with('\n')
+		{
+			self.state.needs_block_separator = true;
+		}
 		// an item and an element beside it with nothing between them never
 		// run together, ie a nav's links or a pair of buttons; adjacent
 		// formatting runs still join, a word split across them by a richer
@@ -1193,6 +1202,13 @@ mod test {
 		roundtrip("[click](https://example.com)")
 			.trim()
 			.xpect_eq("[click](https://example.com)");
+	}
+
+	#[beet_core::test]
+	fn a_block_after_an_image_starts_its_own() {
+		roundtrip("<div><img src=\"a.png\" alt=\"A\"/><h3>B</h3></div>")
+			.trim()
+			.xpect_eq("![A](a.png)\n\n### B");
 	}
 
 	#[beet_core::test]

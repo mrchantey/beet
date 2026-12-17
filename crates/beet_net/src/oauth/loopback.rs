@@ -133,6 +133,9 @@ mod test {
 		receiver
 			.redirect_uri()
 			.xpect_eq(format!("http://127.0.0.1:{port}/oauth/callback"));
-		LoopbackRedirect::open_at(&world, port).await.is_err().xpect_true();
+		LoopbackRedirect::open_at(&world, port)
+			.await
+			.is_err()
+			.xpect_true();
 	}
 }

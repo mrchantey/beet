@@ -94,7 +94,8 @@ each page's head names as its `og:image`.
 Layouts nest, so the blog is a subtree with its own chrome: the root
 `<RoutesFolder/>` excludes `blog/**` and a second, scoped one under `<Route
 path="blog">` serves those posts instead, wrapping them in `ArticleLayout`
-INSIDE the site `Layout`. Urls are unchanged, since a listed route composes
+INSIDE the site `Layout`. The presentations are a subtree wearing the same
+chrome, each talk's page a post whose video is the talk. Urls are unchanged, since a listed route composes
 its ancestors' paths either way.
 
 `site/assets` is a real directory whose source of record is the site's own shared
@@ -511,7 +512,7 @@ binary serves the records and the comments (`atproto`).
 			     purge of the Worker's cache -->
 			<ServeTables prefix="_tables" {StoreRef($entity:tables)}/>
 			<PurgeCache path="_cache/purge"/>
-			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
+			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**", "presentations/**"]}/>
 			<!-- the blog is its own url subtree so it can wear its own chrome: the
 			     posts are discovered here rather than by the root folder (which excludes
 			     them), so they render inside `ArticleLayout` nested within the site
@@ -541,6 +542,11 @@ binary serves the records and the comments (`atproto`).
 				<Redirect path="post-13" redirect="engines-not-frameworks"/>
 				<Redirect path="post-14" redirect="atproto-isnt-malleable-yet"/>
 				<Redirect path="post-15" redirect="bevy-standardizes-malleable-software"/>
+			</Route>
+			<!-- the presentations wear the blog's chrome, each talk's page its
+			     byline, its video and the replies to its announcement -->
+			<Route path="presentations" {Layout(Document("templates/ArticleLayout.bsx"))}>
+				<RoutesFolder src="routes/presentations"/>
 			</Route>
 			<AssetsFolder src="assets" cache="1h"/>
 			<!-- the site's own scripts, tracked source unlike `assets`: the

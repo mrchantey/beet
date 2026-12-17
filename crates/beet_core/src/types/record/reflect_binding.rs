@@ -60,11 +60,26 @@ pub struct ReflectFieldRef {
 	/// The entity carrying the bound component.
 	#[entities]
 	pub target: BindingTarget,
+	/// Whether the [`Value`] it binds is another binding's beside it, the
+	/// sink of a component field bound through an attribute entity
+	/// ([`as_sink`](Self::as_sink)), rather than its own.
+	#[reflect(default)]
+	#[cfg_attr(feature = "serde", serde(default))]
+	pub sink: bool,
 }
 
-/// A component binding follows the component in a live world.
+/// A component binding follows the component in a live world, but the
+/// components of an instance are fixed per instance, as its props are, and a
+/// sink leaves the need to the source beside it.
 #[cfg(feature = "serde")]
-impl NeedsRuntime for ReflectFieldRef {}
+impl NeedsRuntime for ReflectFieldRef {
+	fn boot(&self) -> BootPolicy {
+		match (self.sink, &self.target) {
+			(true, _) | (_, BindingTarget::Instance) => BootPolicy::Never,
+			_ => BootPolicy::Immediate,
+		}
+	}
+}
 
 impl ReflectFieldRef {
 	/// Bind to `component`'s `field` on this entity.
@@ -73,6 +88,7 @@ impl ReflectFieldRef {
 			component,
 			field: field.into(),
 			target: BindingTarget::This,
+			sink: false,
 		}
 	}
 
@@ -98,6 +114,14 @@ impl ReflectFieldRef {
 	/// [`BindingTarget::Reserved`] name.
 	pub fn with_target(mut self, target: impl Into<BindingTarget>) -> Self {
 		self.target = target.into();
+		self
+	}
+
+	/// Bind as the sink of a component field bound through an attribute
+	/// entity, whose [`Value`] the source beside it supplies, so the runtime
+	/// it needs is that source's.
+	pub fn as_sink(mut self) -> Self {
+		self.sink = true;
 		self
 	}
 
@@ -129,9 +153,17 @@ pub struct ReflectSourceRef {
 	pub target: BindingTarget,
 }
 
-/// A component binding follows the component in a live world.
+/// A component binding follows the component in a live world, but the
+/// components of an instance are fixed per instance, as its props are.
 #[cfg(feature = "serde")]
-impl NeedsRuntime for ReflectSourceRef {}
+impl NeedsRuntime for ReflectSourceRef {
+	fn boot(&self) -> BootPolicy {
+		match self.target {
+			BindingTarget::Instance => BootPolicy::Never,
+			_ => BootPolicy::Immediate,
+		}
+	}
+}
 
 impl ReflectSourceRef {
 	/// Read `component`'s `field` on `target`.

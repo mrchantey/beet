@@ -64,6 +64,9 @@ pub trait SurfaceHost {
 	}
 	/// Wait until the page shows `text` at least `count` times.
 	async fn wait_for_count(&mut self, text: &str, count: usize);
+	/// Wait until the page shows each of `texts` in reading order, each
+	/// after the one before it.
+	async fn wait_for_in_order(&mut self, texts: &[&str]);
 	/// Wait until the page no longer shows `text`.
 	async fn wait_for_absence(&mut self, text: &str);
 	/// Whether the page shows `text` now.
@@ -121,6 +124,17 @@ pub trait SurfaceHost {
 	async fn close(self);
 }
 
+/// Whether `page` shows each of `texts` in order, each after the end of the
+/// one before it.
+pub(crate) fn shows_in_order(page: &str, texts: &[&str]) -> bool {
+	texts
+		.iter()
+		.try_fold(0, |from, text| {
+			page[from..].find(text).map(|idx| from + idx + text.len())
+		})
+		.is_some()
+}
+
 /// Which surface a [`SurfaceHost`] drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceKind {
@@ -163,3 +177,16 @@ macro_rules! on_every_surface {
 	};
 }
 pub use crate::on_every_surface;
+
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	#[beet_core::test]
+	fn reads_texts_in_order() {
+		shows_in_order("one two three", &["one", "three"]).xpect_true();
+		shows_in_order("one two three", &["three", "one"]).xpect_false();
+		shows_in_order("one", &["one", "one"]).xpect_false();
+	}
+}
