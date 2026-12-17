@@ -131,7 +131,7 @@ mod test {
 	/// first second.
 	fn grow(to: &str) -> String {
 		format!(
-			r##"<ShapeView size={{[2, 2]}}>
+			r##"<ShapeView size=[2, 2]>
 	<CircleShape radius=0.8 bx:ref="dot" {{Fill{{paint: "#000000"}}}}/>
 </ShapeView>
 <Tween field="Fill.paint" to="{to}" duration="1s"
