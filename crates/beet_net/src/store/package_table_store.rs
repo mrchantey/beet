@@ -4,8 +4,8 @@ use beet_core::prelude::*;
 
 /// Designates the [`TableStore`] declared on this entity as its package's
 /// tables: the rows the package writes as it runs, ie its analytics and its
-/// [`PackageKvStore`] entries, beside its [`PackageStore`], the package
-/// itself. Spread on the store's declaration:
+/// records, beside its [`PackageStore`], the package itself. Spread on the
+/// store's declaration:
 ///
 /// ```html
 /// <DynamoTableBlock label="events" {PackageTableStore}/>
@@ -248,7 +248,6 @@ mod test {
 	#[beet_core::test]
 	async fn rows_survive_a_package_reload() {
 		let backend = BlobStore::temp();
-		let key = DefId::parse("org.beet.test#count").unwrap();
 		let mut world = (AsyncPlugin, StorePlugin).into_world();
 		for expected in [1, 2] {
 			let root = driver(&mut world);
@@ -258,8 +257,20 @@ mod test {
 				PackageTableStore,
 			));
 			let asker = world.spawn(ChildOf(root)).id();
-			let kv = PackageKvStore::new(resolve(&mut world, asker).unwrap());
-			kv.increment(&key, 1).await.unwrap().xpect_eq(expected);
+			let rows = resolve(&mut world, asker)
+				.unwrap()
+				.table::<table_test::NamedRow>();
+			let held =
+				rows.get("count").await.unwrap().map_or(0, |row| row.value);
+			rows.put(table_test::NamedRow::new("count", held + 1))
+				.await
+				.unwrap();
+			rows.get("count")
+				.await
+				.unwrap()
+				.unwrap()
+				.value
+				.xpect_eq(expected);
 			world.entity_mut(root).despawn();
 		}
 	}

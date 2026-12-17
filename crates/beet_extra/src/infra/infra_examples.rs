@@ -588,7 +588,7 @@ mod test {
 			r#"<Entity>
 				<Route path="jobs" {HttpServer}>
 					<Router>
-						<Route path="rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
+						<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 					</Router>
 				</Route>
 				<Stack>
@@ -599,7 +599,7 @@ mod test {
 					     document the site serves -->
 					<S3BucketBlock label="package" {PackageStoreBlock}/>
 					<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs" {Reaches([$entity:events, $entity:archive])}/>
-					<ScheduledJobBlock label="rollup-daily" {ComputeRef($entity:rollup_fn)} schedule="0 3 * * *" path="rollup"/>
+					<ScheduledJobBlock label="rollup-daily" {ComputeRef($entity:rollup_fn)} schedule="0 3 * * *" path="analytics/rollup"/>
 				</Stack>
 			</Entity>"#,
 		);
@@ -631,8 +631,9 @@ mod test {
 
 		// the job names its archive as its own field and runs inside the
 		// package's tables. Its `Router` is its own url space, rooted at `/`:
-		// the schedule's `path="rollup"` resolves inside it, and the enclosing
-		// space, the one a served site dispatches into, reaches it at no path
+		// the schedule's `path="analytics/rollup"`, the path the analytics
+		// collections grant, resolves inside it, and the enclosing space, the
+		// one a served site dispatches into, reaches it at no path
 		let job = world
 			.query_filtered::<Entity, With<PartitionAction>>()
 			.single(&world)
@@ -650,7 +651,7 @@ mod test {
 		let jobs_router = world.entity(job).get::<ChildOf>().unwrap().parent();
 		RouteTree::of(&world, jobs_router)
 			.unwrap()
-			.find(&["rollup"])
+			.find(&["analytics", "rollup"])
 			.xpect_some();
 		let outer = RouteTree::of(&world, router).unwrap();
 		for path in [

@@ -35,6 +35,16 @@ impl AnalyticsStore {
 	/// Where the tables live, for any error naming them.
 	pub fn describe(&self) -> String { self.store.describe() }
 
+	/// Hoist the events' and the aggregates' collections onto the scene
+	/// being compiled, from a component keeping them.
+	///
+	/// ## Errors
+	/// Errors when another declaration holds either name.
+	pub fn declare_collections(cx: &mut SceneMetaContext) -> Result {
+		AnalyticsEvent::declare_collection(cx)?;
+		AnalyticsRollup::declare_collection(cx)
+	}
+
 	/// Write `event` as a new row, retrying a key another writer took.
 	pub async fn record(&self, mut event: AnalyticsEvent) -> Result {
 		let events = self.events();
@@ -162,6 +172,13 @@ impl AnalyticsStore {
 	}
 }
 
+/// Recording to the analytics tables, the config hoists their collections.
+impl SceneMeta for AnalyticsConfig {
+	fn apply(cx: &mut SceneMetaContext) -> Result {
+		AnalyticsStore::declare_collections(cx)
+	}
+}
+
 /// Observer: attach the [`AnalyticsStore`] over the package tables of an
 /// [`AnalyticsConfig`]'s entity to it, unless it is [`Inert`] and no
 /// [`RequestHost`], ie an export, or the process cannot reach them
@@ -209,6 +226,52 @@ mod test {
 	use std::sync::Arc;
 	use std::sync::atomic::AtomicUsize;
 	use std::sync::atomic::Ordering;
+
+	/// The analytics tables' lexicons, generated from the collections they
+	/// declare: a stored event valid against its own, and an aggregate
+	/// refused by its own, its pair lists and scope shapes no lexicon says
+	/// and its cids pinned, so its stored form stands
+	/// (`AnalyticsRollup`'s `keeps_the_stored_form`).
+	#[beet_core::test]
+	fn generates_the_analytics_lexicons() {
+		let mut set = LexiconSet::default();
+		for decl in
+			[AnalyticsEvent::collection(), AnalyticsRollup::collection()]
+		{
+			decl.unwrap().insert_lexicon(&mut set).unwrap();
+		}
+		let events = [
+			analytics_test::page_view(1, "/a", 1),
+			AnalyticsEvent::new("/b", AnalyticsEventData::Request {
+				status: 404,
+				method: "GET".into(),
+				user_agent: Some("curl".into()),
+				referrer: None,
+			}),
+		];
+		for event in &events {
+			let row = event.clone().into_row().unwrap();
+			set.validate("org.beet.net.analyticsEvent", &row.into_json_form())
+				.unwrap();
+		}
+		let rollup = AnalyticsRollup::from_events(&events).remove(0);
+		set.validate(
+			"org.beet.net.analyticsRollup",
+			&rollup.into_row().unwrap().into_json_form(),
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("expected an object, found list");
+		set.docs()
+			.map(|doc| {
+				let mut value = Value::from_serde(doc).unwrap();
+				value.sort_maps();
+				value.to_json_pretty()
+			})
+			.collect::<Vec<_>>()
+			.join("\n")
+			.xpect_snapshot();
+	}
 
 	fn request(path: &str) -> AnalyticsEvent {
 		AnalyticsEvent::new(path, AnalyticsEventData::Request {

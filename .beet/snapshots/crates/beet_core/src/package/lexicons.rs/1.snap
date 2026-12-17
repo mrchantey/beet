@@ -153,6 +153,9 @@
         },
         "seed": {
           "type": "string"
+        },
+        "typed": {
+          "type": "boolean"
         }
       },
       "required": [

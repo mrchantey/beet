@@ -13,8 +13,19 @@ use serde::Serialize;
 /// once per page. The site-wide row is the only one whose `visits` answers "how
 /// many people came", and the only one a weekly or monthly figure may sum.
 #[derive(
-	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Hash,
+	Serialize,
+	Deserialize,
+	Reflect,
 )]
+// `Site` a string and `Path` an object, a mix no lexicon can say
+#[reflect(@ValueSchema::Any)]
 pub enum AnalyticsScope {
 	/// Every event of that day, whatever path it touched.
 	Site,
@@ -54,7 +65,7 @@ impl core::fmt::Display for AnalyticsScope {
 /// The [`id`](Self::id) is a pure function of the version, date and scope, so
 /// re-running a day overwrites its rows in place and a backfill is safe to run
 /// twice.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct AnalyticsRollup {
 	/// The deterministic row id, composed by [`Self::row_id`].
 	pub id: Uuid,
@@ -79,17 +90,22 @@ pub struct AnalyticsRollup {
 	/// Client-side errors reported.
 	pub errors: u32,
 	/// Event counts per ISO 3166-1 alpha-2 country code.
+	#[reflect(@ValueSchema::Any)]
 	pub by_country: Vec<(SmolStr, u32)>,
 	/// Counts per referring url, across page views and requests alike.
+	#[reflect(@ValueSchema::Any)]
 	pub by_referrer: Vec<(SmolStr, u32)>,
 	/// Event counts per coarse client kind.
+	#[reflect(@ValueSchema::Any)]
 	pub by_client_kind: Vec<(ClientKind, u32)>,
 	/// Request counts per status class, ie `2xx` / `4xx`.
+	#[reflect(@ValueSchema::Any)]
 	pub by_status_class: Vec<(SmolStr, u32)>,
 	/// The pages that 404'd for a client that was *linked* there, counted per
 	/// referring url: the broken links, and where they are linked from. A
 	/// [`Path`](AnalyticsScope::Path) row names the missing page and this names
 	/// who points at it, so the report survives the raw window.
+	#[reflect(@ValueSchema::Any)]
 	pub broken_links: Vec<(SmolStr, u32)>,
 	/// The page-view dwell distribution, bucketed by [`Buckets::DWELL`].
 	pub dwell: Buckets,
@@ -181,6 +197,21 @@ impl AnalyticsRollup {
 #[cfg(feature = "json")]
 impl TableStoreRow for AnalyticsRollup {
 	fn key(&self) -> TableKey { format!("{}:{}", self.date, self.id).into() }
+
+	/// The package's own, read, created and set by the rollup
+	/// (`action:analytics/rollup`) alone, a rerun rewriting a day's rows.
+	fn collection() -> Option<CollectionDecl> {
+		let rollup = || [AnalyticsRollupJob::grantee()];
+		CollectionDecl::table(
+			DefId::of::<Self>().collection(),
+			RecordKeyKind::Any,
+			ValueSchema::of::<Self>(),
+		)
+		.with_grant(RecordVerb::Read, rollup())
+		.with_grant(RecordVerb::Create, rollup())
+		.with_grant(RecordVerb::Set, rollup())
+		.xsome()
+	}
 }
 
 /// The mutable half of a rollup: the count maps and the session set a row is
@@ -301,7 +332,9 @@ pub struct BucketScale {
 /// meaningful within one: heartbeat-accumulating tabs and views whose closing
 /// beacon never arrived drag it into the hours. A distribution answers the same
 /// question honestly.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+	Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, Reflect,
+)]
 pub struct Buckets {
 	/// One count per [`BucketScale::edges`] entry.
 	counts: Vec<u32>,
@@ -615,6 +648,77 @@ mod test {
 			("50-75%", 0),
 			("75-100%", 2),
 		]);
+	}
+
+	/// Every kind of event and the rows it rolls up to, each row's id and key
+	/// fixed, so their stored form is a pure function of the fixture.
+	#[cfg(feature = "json")]
+	fn stored_fixture() -> (Vec<AnalyticsEvent>, Vec<AnalyticsRollup>) {
+		let mut events = vec![
+			page_view("2026-08-01", "/", 1, 12_000),
+			page_view("2026-08-01", "/docs", 2, 45_000),
+			request(
+				"2026-08-01",
+				"/docs/typo",
+				404,
+				Some("https://beetmania.beet.org/"),
+			),
+			event("2026-08-01", "/", 3, AnalyticsEventData::Click {
+				reason: "anchor-click".into(),
+				element: ClickElement {
+					tag: Some("A".into()),
+					text: Some("docs".into()),
+					..default()
+				},
+			}),
+			event("2026-08-02", "/", 4, AnalyticsEventData::Scroll {
+				max_percent: 80,
+			}),
+			event("2026-08-02", "/", 5, AnalyticsEventData::Error {
+				source: "window".into(),
+				message: "boom".into(),
+				file: Some("main.js".into()),
+				line: Some(3),
+				column: None,
+			}),
+		];
+		for (i, event) in events.iter_mut().enumerate() {
+			event.id = Uuid::from_u128(i as u128 + 1);
+			event.key = Tid::from(Timestamp::from_millis(
+				event.timestamp().millis() + i as i64,
+			));
+		}
+		let rollups = AnalyticsRollup::from_events(&events);
+		(events, rollups)
+	}
+
+	/// Each row of `rows` as `<table> <key> <cid>`, the cid of the stored row.
+	#[cfg(feature = "json")]
+	fn stored_cids<T: TableStoreRow>(rows: Vec<T>) -> Vec<String> {
+		rows.into_iter()
+			.map(|row| {
+				let key = row.key();
+				let stored =
+					StoredRow::new(key.clone(), row.into_row().unwrap())
+						.unwrap();
+				format!("{} {key} {}", T::table_name(), stored.cid())
+			})
+			.collect()
+	}
+
+	/// The stored form of every event kind and rollup row is unchanged, so
+	/// an aggregate a deployed binary wrote keeps its cid: the 17,499 the
+	/// table migration verified by cid among them.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	fn keeps_the_stored_form() {
+		let (events, rollups) = stored_fixture();
+		stored_cids(events)
+			.into_iter()
+			.chain(stored_cids(rollups))
+			.collect::<Vec<_>>()
+			.join("\n")
+			.xpect_snapshot();
 	}
 
 	/// Rows order by day, so the last row is the latest day covered.

@@ -28,6 +28,12 @@ use bevy::platform::sync::PoisonError;
 /// again, whose writes would cost memory to hold, writes through
 /// [`direct`](Self::direct) instead, each write landing as it is made.
 ///
+/// A scope [`with_grants`](Self::with_grants) is the action's as a grantee:
+/// each read and write is a verb on a collection its package declares,
+/// checked against that collection's grants as the action, and a table it
+/// declares none of is refused. A scope without them is the package's own
+/// process, holding every verb.
+///
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
@@ -60,20 +66,52 @@ impl PartitionScope {
 	/// The scope of partition `id` over `provider`, that partition's own
 	/// database.
 	pub fn new(provider: impl TableProvider, id: Option<PartitionId>) -> Self {
-		let inner: Arc<dyn TableProvider> = Arc::new(provider);
-		let transaction = Arc::new(Mutex::new(Transaction::default()));
+		Self::scoped(
+			Arc::new(provider),
+			id,
+			Arc::new(Mutex::new(Transaction::default())),
+			None,
+		)
+	}
+
+	/// This scope with every read and write checked as `caller` against the
+	/// grants of `collections`, the package's: a verb `caller` holds on a
+	/// collection declared, refused with a [`GrantRefusal`] otherwise, and
+	/// any table no collection declares refused. Its writes are held in the
+	/// same transaction, so the host committing this scope lands them.
+	pub fn with_grants(self, caller: Caller, collections: Collections) -> Self {
+		Self::scoped(
+			self.inner,
+			self.id,
+			self.transaction,
+			Some(Arc::new(ScopeGrants {
+				caller,
+				collections,
+			})),
+		)
+	}
+
+	/// The scope over `inner`'s partition `id`, holding its writes in
+	/// `transaction` and checking them against `grants` where given.
+	fn scoped(
+		inner: Arc<dyn TableProvider>,
+		id: Option<PartitionId>,
+		transaction: Arc<Mutex<Transaction>>,
+		grants: Option<Arc<ScopeGrants>>,
+	) -> Self {
 		let scoped = |transaction: Option<Arc<Mutex<Transaction>>>| {
 			TableStore::new(ScopedPartition {
 				inner: inner.clone(),
 				id: id.clone(),
 				transaction,
+				grants: grants.clone(),
 			})
 		};
 		Self {
 			store: scoped(Some(transaction.clone())),
 			direct: scoped(None),
 			transaction,
-			inner: inner.clone(),
+			inner,
 			id,
 		}
 	}
@@ -297,15 +335,54 @@ impl Transaction {
 	}
 }
 
+/// Who a scope's action reads and writes as, and the collections it does
+/// so through ([`PartitionScope::with_grants`]).
+#[derive(Debug)]
+struct ScopeGrants {
+	caller: Caller,
+	collections: Collections,
+}
+
+impl ScopeGrants {
+	/// The context each grant is checked in: the action has no account, so
+	/// no `author` or `members` grant admits it.
+	fn cx(&self) -> GrantContext<'_> {
+		GrantContext {
+			caller: &self.caller,
+			author: None,
+			member: false,
+		}
+	}
+
+	/// The collection `table` is, refused where the package declares none.
+	fn declared(&self, table: &TableSpec) -> Result<&CollectionDecl> {
+		table
+			.collection()
+			.and_then(|name| self.collections.get(&name))
+			.ok_or_else(|| {
+				bevyhow!(
+					"{} reaches only the collections its package declares, \
+					 and the table `{}` is none of them: declare it, ie a \
+					 typed row table's `TableStoreRow::collection`",
+					self.caller,
+					table.name
+				)
+			})
+	}
+}
+
 /// A [`PartitionScope`]'s provider: the partition's own, its writes held in
-/// the scope's [`Transaction`] where one is given, every operation forwarded
-/// but a partition or a call, which it refuses.
+/// the scope's [`Transaction`] where one is given and checked against its
+/// [`ScopeGrants`] where it has them, every operation forwarded but a
+/// partition or a call, which it refuses.
 #[derive(Clone)]
 struct ScopedPartition {
 	inner: Arc<dyn TableProvider>,
 	id: Option<PartitionId>,
 	/// The writes held, `None` for a scope's direct store.
 	transaction: Option<Arc<Mutex<Transaction>>>,
+	/// Who reads and writes, `None` for the package's own process.
+	grants: Option<Arc<ScopeGrants>>,
 }
 
 impl ScopedPartition {
@@ -334,6 +411,46 @@ impl ScopedPartition {
 				.unwrap_or_else(PoisonError::into_inner)
 				.holds(table)
 		})
+	}
+
+	/// Refuse a read of `table` its grants do not give the action.
+	fn check_read(&self, table: &TableSpec) -> Result {
+		let Some(grants) = &self.grants else {
+			return OK;
+		};
+		let decl = grants.declared(table)?;
+		decl.grants.check_read(&decl.name, None, &grants.cx())?;
+		OK
+	}
+
+	/// Refuse `writes` where any makes a verb its grants do not give the
+	/// action: a removal deletes, and a put creates its row or sets the
+	/// fields it changes, read against the row as the action sees it.
+	async fn check_writes(&self, writes: &[TableWrite]) -> Result {
+		let Some(grants) = &self.grants else {
+			return OK;
+		};
+		let fields = |row: StoredRow| -> Result<Value> {
+			row.into_row().into_fields()?.into_value().xok()
+		};
+		for write in writes {
+			let (table, key) = (write.table(), write.key());
+			let decl = grants.declared(table)?;
+			let rkey = Rkey::parse(key.as_str())?;
+			let ops = match write {
+				TableWrite::Remove { .. } => vec![RecordOp::Delete],
+				TableWrite::Put { row, .. } => {
+					let held =
+						self.read(table, key).await?.map(fields).transpose()?;
+					let next = fields(row.clone())?;
+					RecordOp::diff(decl, held.as_ref(), Some(&next))?
+				}
+			};
+			for op in ops {
+				decl.grants.check(&decl.name, &rkey, &op, &grants.cx())?;
+			}
+		}
+		OK
 	}
 
 	/// The row at `key` as the action sees it, its held writes over the
@@ -487,7 +604,10 @@ impl TableProvider for ScopedPartition {
 		key: &TableKey,
 	) -> SendBoxedFuture<Result<Option<StoredRow>>> {
 		let (this, table, key) = (self.clone(), table.clone(), key.clone());
-		Box::pin(async move { this.read(&table, &key).await })
+		Box::pin(async move {
+			this.check_read(&table)?;
+			this.read(&table, &key).await
+		})
 	}
 
 	fn put_row(
@@ -557,6 +677,7 @@ impl TableProvider for ScopedPartition {
 	) -> SendBoxedFuture<Result<ScanPage>> {
 		let (this, table) = (self.clone(), table.clone());
 		Box::pin(async move {
+			this.check_read(&table)?;
 			if !this.holds(&table.name) {
 				return this.inner.scan_rows(&table, scan).await;
 			}
@@ -578,6 +699,7 @@ impl TableProvider for ScopedPartition {
 	fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move {
+			this.check_writes(&writes).await?;
 			match &this.transaction {
 				Some(transaction) => this.hold(transaction, writes).await,
 				None => this.inner.apply(writes).await,
@@ -590,17 +712,23 @@ impl TableProvider for ScopedPartition {
 		table: &TableSpec,
 		keys: Vec<TableKey>,
 	) -> SendBoxedFuture<Result> {
+		let removals = keys
+			.iter()
+			.map(|key| TableWrite::Remove {
+				table: table.clone(),
+				key: key.clone(),
+				precondition: Precondition::Any,
+			})
+			.collect::<Vec<_>>();
 		match &self.transaction {
-			Some(_) => self.apply(
-				keys.into_iter()
-					.map(|key| TableWrite::Remove {
-						table: table.clone(),
-						key,
-						precondition: Precondition::Any,
-					})
-					.collect(),
-			),
-			None => self.inner.expire_rows(table, keys),
+			Some(_) => self.apply(removals),
+			None => {
+				let (this, table) = (self.clone(), table.clone());
+				Box::pin(async move {
+					this.check_writes(&removals).await?;
+					this.inner.expire_rows(&table, keys).await
+				})
+			}
 		}
 	}
 
@@ -616,6 +744,7 @@ impl TableProvider for ScopedPartition {
 	) -> SendBoxedFuture<Result<ScanPage>> {
 		let (this, table, index) = (self.clone(), table.clone(), index.clone());
 		Box::pin(async move {
+			this.check_read(&table)?;
 			if !this.holds(&table.name) {
 				return this.inner.scan_index(&table, &index, scan).await;
 			}
@@ -676,6 +805,41 @@ mod test {
 			.to_string()
 			.xpect_contains("cannot call `/count`");
 	}
+	/// A scope with grants reaches only the tables its package declares as
+	/// collections, and lands its held writes in the transaction it shares.
+	#[beet_core::test]
+	async fn a_granted_scope_reaches_declared_tables_alone() {
+		let inner = InMemoryTableStore::new();
+		let scope = PartitionScope::new(inner.clone(), None);
+		let granted = scope.clone().with_grants(
+			Caller::Action(fwd_path!("analytics/rollup")),
+			Collections(vec![AnalyticsRollup::collection().unwrap()]),
+		);
+		granted
+			.store()
+			.table::<table_test::NamedRow>()
+			.put(table_test::NamedRow::new("k", 1))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the action `analytics/rollup`")
+			.xpect_contains("`named_rows` is none of them");
+		let row = AnalyticsRollup::new("2026-08-01", AnalyticsScope::Site);
+		granted
+			.store()
+			.table::<AnalyticsRollup>()
+			.put(row.clone())
+			.await
+			.unwrap();
+		scope.commit().await.unwrap();
+		TableStore::new(inner)
+			.table::<AnalyticsRollup>()
+			.get(row.key())
+			.await
+			.unwrap()
+			.xpect_eq(Some(row));
+	}
+
 	/// A scope over `inner`'s declaration partition, and `inner` itself.
 	fn scoped() -> (PartitionScope, TableStore) {
 		let inner = InMemoryTableStore::new();

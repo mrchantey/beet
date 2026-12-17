@@ -68,6 +68,11 @@
 //! unlisted orphan. A write is a row, never a rewrite of the thread, so two
 //! writers on one thread never erase each other.
 //!
+//! These tables are kept apart from a package's collections, each row type's
+//! `TableStoreRow::collection` `None`: they live in the thread store a mount
+//! declares rather than the package's tables, named by no NSID, and who may
+//! post is a thread's actors, not a collection's grants.
+//!
 //! - **Keys.** A `ThreadId` and a `PostId` are typed `Tid`s, so an id carries
 //!   its time and orders by it; a post's is minted after the newest post its
 //!   window knows. An `ActorId` is an rkey, by default the actor's name in

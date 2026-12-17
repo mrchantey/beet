@@ -58,8 +58,9 @@ pub struct InMemoryBlobStore {
 	#[reflect(ignore)]
 	#[get(skip)]
 	inner: Arc<InMemoryInner>,
-	/// Optional subfolder prefix for all keys.
+	/// Optional subfolder prefix for all keys, none where unauthored.
 	#[get(skip)]
+	#[reflect(default)]
 	subfolder: Option<FwdPath>,
 }
 

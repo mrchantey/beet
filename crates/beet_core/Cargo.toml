@@ -215,7 +215,7 @@ rand = [
 
 # Cross-platform uuid creation (`uuid_ext`). no_std-capable: the v7 timestamp
 # comes from `time_ext`, not uuid's own std-only clock.
-uuid = ["dep:uuid"]
+uuid = ["dep:uuid", "bevy_reflect/uuid"]
 # fs is std-only (notify/async-fs); it rides `uuid` for `tempdir`'s directory names.
 fs = [
 	"dep:notify",

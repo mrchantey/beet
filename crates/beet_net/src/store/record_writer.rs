@@ -213,6 +213,7 @@ impl RecordWriter {
 			})),
 			fields_document: None,
 			seed: None,
+			typed: false,
 		}
 	}
 
@@ -556,6 +557,10 @@ impl VerbReceipt {
 	}
 }
 
+/// Kept apart from the package's collections, its
+/// [`collection`](TableStoreRow::collection) `None`: the writer's own
+/// idempotency log beneath the records it writes, read by nothing else and
+/// holding nothing a grant could be asked of.
 impl TableStoreRow for VerbReceipt {
 	fn table_name() -> SmolStr { "org.beet.net.verbReceipt".into() }
 	fn key(&self) -> TableKey { Self::key_of(self.day, self.token) }
@@ -633,6 +638,7 @@ mod test {
 			})),
 			fields_document: None,
 			seed: None,
+			typed: false,
 		}
 	}
 

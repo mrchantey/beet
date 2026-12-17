@@ -25,10 +25,15 @@ use beet_core::prelude::*;
 /// ([`PackageTableStore::reachable`]), whose page views its page's beacon
 /// reports to the origin.
 ///
+/// Its tables are collections of its package, the config hoisting them
+/// ([`AnalyticsStore::declare_collections`]).
+///
 /// [`PackageTableStore`]: crate::prelude::PackageTableStore
 /// [`PackageTableStore::reachable`]: crate::prelude::PackageTableStore::reachable
+/// [`AnalyticsStore::declare_collections`]: crate::prelude::AnalyticsStore::declare_collections
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
+#[cfg_attr(feature = "json", reflect(SceneMeta))]
 pub struct AnalyticsConfig {
 	/// Record a request event per routed request. On by default; set `false` to
 	/// keep only the client-reported streams.

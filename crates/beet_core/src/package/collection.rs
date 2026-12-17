@@ -93,16 +93,7 @@ impl SceneMeta for Collection {
 		}
 		let declared = cx.get::<Self>()?.clone();
 		let decl = Self::decl(cx, declared)?;
-		let error = cx
-			.error(format!("the collection `{}` is declared twice", decl.name));
-		let mut collections = cx.meta_mut::<Collections>();
-		match collections.get(&decl.name) {
-			Some(_) => Err(error),
-			None => {
-				collections.0.push(decl);
-				Ok(())
-			}
-		}
+		Collections::hoist(cx, decl)
 	}
 }
 
@@ -183,6 +174,7 @@ impl Collection {
 			fields,
 			fields_document: declared.fields,
 			seed: declared.seed,
+			typed: false,
 		}
 		.xok()
 	}
@@ -242,7 +234,10 @@ impl Collection {
 /// `org.beet.core#collections`, the collections a package declares, hoisted
 /// from its entry onto the branch and package records and frozen in each
 /// release, so what a package can ever read or write is known from its
-/// record before any of its code runs.
+/// record before any of its code runs. Every table the package keeps is one:
+/// a `<Collection>` of its markup, or a typed row table a component of it
+/// keeps, declared by its type ([`CollectionDecl::table`]) and hoisted by
+/// that component ([`hoist`](Self::hoist)).
 #[derive(
 	Debug,
 	Default,
@@ -263,21 +258,51 @@ impl Collections {
 		self.0.iter().find(|decl| decl.name == *name)
 	}
 
+	/// Add `decl`, a typed declaration equal to one held already adding
+	/// nothing, so every component keeping one typed row table hoists it
+	/// alike.
+	///
+	/// ## Errors
+	/// Errors when another declaration holds its name, or the markup
+	/// declares one name twice.
+	pub fn declare(&mut self, decl: CollectionDecl) -> Result {
+		match self.get(&decl.name) {
+			None => {
+				self.0.push(decl);
+				OK
+			}
+			Some(held) if held.typed && *held == decl => OK,
+			Some(_) => {
+				bevybail!("the collection `{}` is declared twice", decl.name)
+			}
+		}
+	}
+
+	/// Hoist `decl` onto the scene being compiled, an error placed at the
+	/// entity applying it.
+	///
+	/// ## Errors
+	/// Errors when another declaration holds its name.
+	pub fn hoist(cx: &mut SceneMetaContext, decl: CollectionDecl) -> Result {
+		let name = decl.name.clone();
+		match cx.meta_mut::<Self>().declare(decl) {
+			Ok(()) => OK,
+			Err(_) => Err(
+				cx.error(format!("the collection `{name}` is declared twice"))
+			),
+		}
+	}
+
 	/// Each declared collection's lexicon, generated from its fields, those
-	/// another package defined left to their own publisher.
+	/// another package or a crate's typed row table defined left to their
+	/// own publisher.
 	///
 	/// ## Errors
 	/// Errors when a field has no lexicon form.
 	pub fn lexicons(&self) -> Result<LexiconSet> {
 		let mut set = LexiconSet::default();
-		for decl in &self.0 {
-			if let Some(fields) = &decl.fields {
-				set.insert_collection(
-					&decl.name,
-					&decl.key.to_string(),
-					fields,
-				)?;
-			}
+		for decl in self.0.iter().filter(|decl| !decl.typed) {
+			decl.insert_lexicon(&mut set)?;
 		}
 		set.xok()
 	}
@@ -320,9 +345,108 @@ pub struct CollectionDecl {
 	/// one apply, and never read there again.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub seed: Option<DocPath>,
+	/// Declared by a typed row table rather than the entry
+	/// ([`table`](Self::table)): its name and fields its row type's, defined
+	/// by the crate declaring the type, so the package's authority bounds
+	/// neither and its lexicon is that crate's to publish.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	#[reflect(@OnMissing::Zero)]
+	pub typed: bool,
 }
 
 impl CollectionDecl {
+	/// The collection a typed row table is, its rows the package's own: every
+	/// verb held by the package's own process alone until
+	/// [`with_grant`](Self::with_grant) extends one, and each top level field
+	/// of `fields` set by whoever holds the collection's `set`.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let decl = CollectionDecl::table(
+	/// 	nsid!("org.beet.test.score"),
+	/// 	RecordKeyKind::Tid,
+	/// 	ValueSchema::of::<Provenance>(),
+	/// )
+	/// .with_grant(RecordVerb::Create, [Grantee::Action(fwd_path!("scores/submit"))]);
+	/// decl.grants.create.xpect_eq(vec![Grantee::Action(fwd_path!("scores/submit"))]);
+	/// decl.grants.delete.xpect_eq(vec![Grantee::Nobody]);
+	/// ```
+	pub fn table(name: Nsid, key: RecordKeyKind, fields: ValueSchema) -> Self {
+		let nobody = || vec![Grantee::Nobody];
+		let field_grants = match &fields {
+			ValueSchema::Struct(schema) => schema
+				.fields
+				.iter()
+				.map(|field| {
+					(field.key.clone(), FieldGrants {
+						set: Some(nobody()),
+						..default()
+					})
+				})
+				.collect(),
+			_ => default(),
+		};
+		Self {
+			name,
+			owner: Owner::Package,
+			from: None,
+			permissions: Vec::new(),
+			key,
+			grants: Grants {
+				read: nobody(),
+				create: nobody(),
+				delete: nobody(),
+				fields: field_grants,
+			},
+			fields: Some(fields),
+			fields_document: None,
+			seed: None,
+			typed: true,
+		}
+	}
+
+	/// Grant `verb` to `grantees` in place of the package's own process
+	/// alone, a field verb on every field taking it.
+	pub fn with_grant(
+		mut self,
+		verb: RecordVerb,
+		grantees: impl IntoIterator<Item = Grantee>,
+	) -> Self {
+		let grantees = grantees.into_iter().collect::<Vec<_>>();
+		match verb {
+			RecordVerb::Read => self.grants.read = grantees,
+			RecordVerb::Create => self.grants.create = grantees,
+			RecordVerb::Delete => self.grants.delete = grantees,
+			RecordVerb::Set | RecordVerb::Increment | RecordVerb::Decrement => {
+				for field in self.grants.fields.values_mut() {
+					let held = match verb {
+						RecordVerb::Set => &mut field.set,
+						RecordVerb::Increment => &mut field.increment,
+						_ => &mut field.decrement,
+					};
+					if let Some(held) = held {
+						*held = grantees.clone();
+					}
+				}
+			}
+		}
+		self
+	}
+
+	/// Declare this collection's lexicon in `set`, generated from its
+	/// fields, nothing where another defined them.
+	///
+	/// ## Errors
+	/// Errors when a field has no lexicon form.
+	pub fn insert_lexicon(&self, set: &mut LexiconSet) -> Result {
+		match &self.fields {
+			Some(fields) => {
+				set.insert_collection(&self.name, &self.key.to_string(), fields)
+			}
+			None => OK,
+		}
+	}
+
 	/// The value a record of it holds before anything is written, each
 	/// field's default, `None` for a collection another defined until its
 	/// lexicon is read.
@@ -708,5 +832,41 @@ mod test {
 				.xpect_eq(text);
 		}
 		RecordKeyKind::parse("uuid").unwrap_err();
+	}
+
+	#[crate::test]
+	fn a_typed_table_declares_once_per_keeper() {
+		let typed = || {
+			CollectionDecl::table(
+				nsid!("org.beet.core.rows"),
+				RecordKeyKind::Tid,
+				ValueSchema::of::<String>(),
+			)
+		};
+		let mut collections = Collections::default();
+		collections.declare(typed()).unwrap();
+		// a second keeper of the same table adds nothing
+		collections.declare(typed()).unwrap();
+		collections.0.len().xpect_eq(1);
+		// a different declaration of its name is refused
+		collections
+			.declare(
+				typed().with_grant(RecordVerb::Read, vec![Grantee::Anyone]),
+			)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("declared twice");
+		// the markup's declarations are never merged
+		let markup = CollectionDecl {
+			typed: false,
+			..typed()
+		};
+		let mut collections = Collections::default();
+		collections.declare(markup.clone()).unwrap();
+		collections
+			.declare(markup)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("declared twice");
 	}
 }

@@ -49,6 +49,20 @@ impl Row {
 	/// The fields as a map.
 	pub fn into_map(self) -> Map { self.0 }
 
+	/// The fields a row holds as the value it stores, a record's floats and
+	/// bytes decoded from the data model and its `$type` dropped, so a row
+	/// of a record table reads as the plain row of any other.
+	pub fn into_fields(self) -> Result<Self> {
+		let mut row = match self.contains_key("$type") {
+			true => AtprotoValue::from_wire(self.into_json_form())?
+				.xmap(Value::from)
+				.xmap(Self::from_value)?,
+			false => self,
+		};
+		row.remove("$type");
+		row.xok()
+	}
+
 	/// The row as a [`Value::Map`].
 	pub fn into_value(self) -> Value { Value::Map(self.0) }
 

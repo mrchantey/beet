@@ -683,14 +683,27 @@ pub trait TableStoreRow: TableContent + TypePath {
 	/// and its `$type` dropped.
 	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
 		let _ = key;
-		let mut row = match row.contains_key("$type") {
-			true => AtprotoValue::from_wire(row.into_json_form())?
-				.xmap(Value::from)
-				.xmap(Row::from_value)?,
-			false => row,
-		};
-		row.remove("$type");
-		row.into_serde()
+		row.into_fields()?.into_serde()
+	}
+	/// The collection this table is: its owner, fields, grants and key
+	/// ([`CollectionDecl::table`]), which each component keeping the table
+	/// hoists into its package's [`Collections`]
+	/// ([`declare_collection`](Self::declare_collection)), so the grant
+	/// check, `beet check` and its lexicon see it as they see a
+	/// `<Collection>`. `None` for a table kept apart from the package's
+	/// collections, a store's own bookkeeping beneath them.
+	fn collection() -> Option<CollectionDecl> { None }
+
+	/// Hoist this table's [`collection`](Self::collection) onto the scene
+	/// being compiled, from the [`SceneMeta`] of a component keeping it.
+	///
+	/// ## Errors
+	/// Errors when another declaration holds its name.
+	fn declare_collection(cx: &mut SceneMetaContext) -> Result {
+		match Self::collection() {
+			Some(decl) => Collections::hoist(cx, decl),
+			None => OK,
+		}
 	}
 }
 

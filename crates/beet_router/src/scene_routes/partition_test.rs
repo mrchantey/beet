@@ -1,7 +1,8 @@
 //! The actions every host is tested with, run inside their package's
 //! tables ([`PartitionAction`]) and authored as registered actions so a
 //! Worker's document declares them as the native tests do
-//! ([`WORKER_ENTRY`]), beside [`table_test`]'s rows.
+//! ([`WORKER_ENTRY`]), keeping their count in [`PartitionTestRow`]'s
+//! collection.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -14,23 +15,66 @@ use beet_net::prelude::*;
 pub const WORKER_ENTRY: &str =
 	include_str!("../../tests/fixtures/partition_actions.bsx");
 
+/// A row the test actions keep, its collection granting the two that write
+/// it, `action:count` and `action:writes`, and hoisted by each, so a
+/// package declaring them reaches it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
+pub struct PartitionTestRow {
+	/// The row's key.
+	pub key: String,
+	/// A counter or tag.
+	pub value: i64,
+}
+
+impl PartitionTestRow {
+	/// The row `key` holding `value`.
+	pub fn new(key: impl Into<String>, value: i64) -> Self {
+		Self {
+			key: key.into(),
+			value,
+		}
+	}
+}
+
+impl TableStoreRow for PartitionTestRow {
+	fn key(&self) -> TableKey { self.key.as_str().into() }
+
+	fn collection() -> Option<CollectionDecl> {
+		let writers = || {
+			[
+				Grantee::Action(fwd_path!("count")),
+				Grantee::Action(fwd_path!("writes")),
+			]
+		};
+		CollectionDecl::table(
+			DefId::of::<Self>().collection(),
+			RecordKeyKind::Any,
+			ValueSchema::of::<Self>(),
+		)
+		.with_grant(RecordVerb::Read, writers())
+		.with_grant(RecordVerb::Create, writers())
+		.with_grant(RecordVerb::Set, writers())
+		.with_grant(RecordVerb::Delete, writers())
+		.xsome()
+	}
+}
+
 /// Reads the count through its scope, waits, then writes one more with no
 /// precondition, answering the count it wrote: two run at once lose a
 /// write unless their host runs them one at a time.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, SceneMeta)]
 #[require(PartitionAction)]
 pub async fn PartitionTestCount(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let rows = PartitionScope::of(&cx.input)?
 		.store()
-		.table::<table_test::NamedRow>();
+		.table::<PartitionTestRow>();
 	let count = rows.get("count").await?.map_or(0, |row| row.value);
 	time_ext::sleep_millis(20).await;
-	rows.put(table_test::NamedRow::new("count", count + 1))
-		.await?;
+	rows.put(PartitionTestRow::new("count", count + 1)).await?;
 	Response::ok_text((count + 1).to_string()).xok()
 }
 
@@ -68,7 +112,7 @@ pub async fn PartitionTestOther(
 /// where its request asks `?fail`, so none of it lands.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, SceneMeta)]
 #[require(PartitionAction)]
 pub async fn PartitionTestWrites(
 	/// Fail once every write is made.
@@ -78,8 +122,8 @@ pub async fn PartitionTestWrites(
 ) -> Result<Response> {
 	let rows = PartitionScope::of(&cx.input)?
 		.store()
-		.table::<table_test::NamedRow>();
-	rows.put(table_test::NamedRow::new("first", 1)).await?;
+		.table::<PartitionTestRow>();
+	rows.put(PartitionTestRow::new("first", 1)).await?;
 	rows.remove("count").await?;
 	let first = rows.get("first").await?.map_or(0, |row| row.value);
 	let count = rows.get("count").await?.is_some();
@@ -104,12 +148,12 @@ pub async fn PartitionTestInterleave(
 	let lobby = PackageTableStore::resolve(&cx.caller)
 		.await?
 		.partition("lobby")?;
-	let rows = lobby.table::<table_test::NamedRow>();
+	let rows = lobby.table::<PartitionTestRow>();
 	let (action, write) = beet_core::exports::futures_lite::future::zip(
 		lobby.call(Request::post("/count")),
 		async {
 			time_ext::sleep_millis(5).await;
-			rows.put(table_test::NamedRow::new("count", 100)).await
+			rows.put(PartitionTestRow::new("count", 100)).await
 		},
 	)
 	.await;
@@ -121,6 +165,20 @@ pub async fn PartitionTestInterleave(
 		.to_string()
 		.xmap(Response::ok_text)
 		.xok()
+}
+
+/// Keeping its row, the action hoists its collection.
+impl SceneMeta for PartitionTestCount {
+	fn apply(cx: &mut SceneMetaContext) -> Result {
+		PartitionTestRow::declare_collection(cx)
+	}
+}
+
+/// Keeping its row, the action hoists its collection.
+impl SceneMeta for PartitionTestWrites {
+	fn apply(cx: &mut SceneMetaContext) -> Result {
+		PartitionTestRow::declare_collection(cx)
+	}
 }
 
 /// Registers the actions, so a document declares them.

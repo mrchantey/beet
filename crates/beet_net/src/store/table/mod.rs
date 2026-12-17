@@ -47,7 +47,6 @@ mod table_store;
 // built on it, both sleeping between attempts
 mod conflict_retry;
 #[cfg(feature = "std")]
-mod package_kv_store;
 #[cfg(any(test, feature = "testing"))]
 pub mod table_test;
 pub use conflict_retry::*;
@@ -61,7 +60,6 @@ pub use faulty_table_store::*;
 pub use in_memory_table_store::*;
 pub use json_table_store::*;
 #[cfg(feature = "std")]
-pub use package_kv_store::*;
 #[cfg(feature = "sqlite")]
 pub use partition_host::*;
 pub(crate) use partition_rows::*;

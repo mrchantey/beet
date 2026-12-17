@@ -769,16 +769,16 @@ mod test {
 			leaf: Leaf,
 		}
 		let schema = schema_of::<Root>();
-		string_at(&schema, "description").xpect_eq(" A documented root.");
+		string_at(&schema, "description").xpect_eq("A documented root.");
 		string_at(&schema, "$defs/org.beet.core#leaf/description")
-			.xpect_eq(" A documented leaf.");
+			.xpect_eq("A documented leaf.");
 		string_at(
 			&schema,
 			"$defs/org.beet.core#leaf/properties/label/description",
 		)
-		.xpect_eq(" The leaf's own label.");
+		.xpect_eq("The leaf's own label.");
 		string_at(&schema, "properties/leaf/description")
-			.xpect_eq(" The leaf this root holds.");
+			.xpect_eq("The leaf this root holds.");
 		string_at(
 			&lookup(&schema, "properties/leaf/anyOf").as_list().unwrap()[0],
 			"$ref",

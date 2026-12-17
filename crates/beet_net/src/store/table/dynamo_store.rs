@@ -980,30 +980,28 @@ mod test {
 			.xpect_eq("s3:b");
 	}
 
-	/// A key-value swap and a receipt create encode as one transaction, each
-	/// under its own condition: the counter on its cid, the receipt on its
-	/// absence.
+	/// A swap and a receipt create encode as one transaction, each under its
+	/// own condition: the counter on its cid, the receipt on its absence.
 	#[cfg(feature = "std")]
 	#[beet_core::test]
-	fn kv_writes_encode_as_one_transaction() {
+	fn swap_and_create_encode_as_one_transaction() {
 		let store = DynamoStore::new("t", "us-west-2");
-		let key = DefId::parse("org.beet.home#visitCount").unwrap();
 		let cid = Cid::raw(b"current");
 		let counter = store
 			.transact_item(
-				&PackageKvStore::put_write(
-					&key,
-					&2u64,
-					Precondition::Matches(cid.clone()),
-				)
-				.unwrap(),
+				&Table::<table_test::NamedRow>::new(InMemoryTableStore::new())
+					.put_write(
+						table_test::NamedRow::new("count", 2),
+						Precondition::Matches(cid.clone()),
+					)
+					.unwrap(),
 			)
 			.unwrap();
 		let put = &counter["Put"];
 		put["Item"]["sk"]["S"]
 			.as_str()
 			.unwrap()
-			.xpect_eq("package_kv#org.beet.home#visitCount");
+			.xpect_eq("named_rows#count");
 		put["ConditionExpression"]
 			.as_str()
 			.unwrap()

@@ -19,9 +19,8 @@ use core::sync::atomic::Ordering;
 /// # async_ext::block_on(async {
 /// let faulty = FaultyTableStore::new(InMemoryTableStore::new())
 /// 	.with_fault(TableOp::Put, TableFault::Unavailable);
-/// let kv = PackageKvStore::new(TableStore::new(faulty.clone()));
-/// let key = DefId::parse("org.beet.home#visitCount")?;
-/// kv.increment(&key, 1).await.unwrap_err();
+/// let items = TableStore::new(faulty.clone()).table::<TableItem<u32>>();
+/// items.put(TableItem::new(1)).await.unwrap_err();
 /// faulty.calls(TableOp::Put).xpect_eq(1);
 /// # Ok::<_, BevyError>(())
 /// # })

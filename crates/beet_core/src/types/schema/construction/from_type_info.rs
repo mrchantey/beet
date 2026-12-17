@@ -161,7 +161,7 @@ impl Builder {
 		let schema = bounded(schema, field);
 
 		#[cfg(feature = "bevy_reflect_documentation")]
-		let description = field.docs().map(SmolStr::from);
+		let description = field.docs().map(doc_text);
 		#[cfg(not(feature = "bevy_reflect_documentation"))]
 		let description = None;
 
@@ -186,7 +186,7 @@ impl Builder {
 		let schema = self.resolve_field(field.type_info(), field.type_path());
 
 		#[cfg(feature = "bevy_reflect_documentation")]
-		let description = field.docs().map(SmolStr::from);
+		let description = field.docs().map(doc_text);
 		#[cfg(not(feature = "bevy_reflect_documentation"))]
 		let description = None;
 
@@ -369,7 +369,18 @@ fn type_name(table: &bevy::reflect::TypePathTable) -> SmolStr {
 /// The type's own doc comment, the type-level twin of a field's description.
 #[cfg(feature = "bevy_reflect_documentation")]
 fn type_docs(type_info: &TypeInfo) -> Option<SmolStr> {
-	type_info.docs().map(SmolStr::from)
+	type_info.docs().map(doc_text)
+}
+
+/// A doc comment as prose, the space `///` leaves before each line removed.
+#[cfg_attr(not(feature = "bevy_reflect_documentation"), allow(dead_code))]
+fn doc_text(docs: &str) -> SmolStr {
+	docs.lines()
+		.map(|line| line.strip_prefix(' ').unwrap_or(line))
+		.collect::<Vec<_>>()
+		.join("\n")
+		.trim()
+		.into()
 }
 #[cfg(not(feature = "bevy_reflect_documentation"))]
 fn type_docs(_type_info: &TypeInfo) -> Option<SmolStr> { None }
@@ -418,14 +429,16 @@ fn type_path_schema(type_path: &str) -> ValueSchema {
 	match short {
 		// `Duration` reflects as opaque but is authored as a unit-suffixed string
 		// (eg `"30s"`), coerced by `scalar_to_reflect`, so validate it as a string;
-		// the dates, `Version` and `VersionReq` are opaque, carrying no
-		// attribute to declare a form with, and serialize as their written
+		// the dates, `Version`, `VersionReq` and `Uuid` are opaque, carrying
+		// no attribute to declare a form with, and serialize as their written
 		// strings; a `PrecisionDate` has no `datetime` format, since a partial
 		// date is not one.
 		"String" | "str" | "char" | "Cow<str>" | "PathBuf" | "OsString"
 		| "SmolStr" | "SmolPath" | "FwdPath" | "AbsPath" | "WsPath"
 		| "Duration" | "Date" | "PrecisionDate" | "YearMonth" | "Year"
-		| "Version" | "VersionReq" => ValueSchema::String(StringSchema::default()),
+		| "Version" | "VersionReq" | "Uuid" => {
+			ValueSchema::String(StringSchema::default())
+		}
 		// a narrow width bounds its kind, so a value outside it is refused
 		// rather than truncated
 		"u8" => ValueSchema::U64(U64Schema::bounded(
@@ -561,6 +574,7 @@ mod test {
 			.xpect_eq(ValueSchema::String(default()));
 		type_path_schema("core::time::Duration")
 			.xpect_eq(ValueSchema::String(default()));
+		type_path_schema("uuid::Uuid").xpect_eq(ValueSchema::String(default()));
 		type_path_schema("u32").xpect_eq(ValueSchema::U64(U64Schema::bounded(
 			None,
 			Some(u32::MAX as u64),

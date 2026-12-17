@@ -1,0 +1,189 @@
+{
+  "defs": {
+    "buckets": {
+      "properties": {
+        "counts": {
+          "items": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "counts"
+      ],
+      "type": "object"
+    }
+  },
+  "id": "org.beet.net",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "description": "A single analytics record: common fields plus typed [`AnalyticsEventData`],\nstored as one row of the `org.beet.net.analyticsEvent` table the moment it happens.\n\nThe fields are what every event shares; [`Self::data`] is the per-kind\npayload and [`Self::event_kind`] is its discriminant. For an\n[`AnalyticsEventKind::PageView`], [`Self::id`] is the client-generated view\nid, so a reader keeps only its newest heartbeat ([`Self::dedupe`]).",
+      "key": "tid",
+      "record": {
+        "nullable": [
+          "session",
+          "country",
+          "ip"
+        ],
+        "properties": {
+          "client_kind": {
+            "knownValues": [
+              "Web",
+              "Terminal",
+              "Cli",
+              "Unknown"
+            ],
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "data": {
+            "description": "One key naming the variant, one of `Request`, `PageView`, `Click`, `Scroll`, `Error`, holding its payload.",
+            "type": "unknown"
+          },
+          "event_kind": {
+            "knownValues": [
+              "Request",
+              "PageView",
+              "Click",
+              "Scroll",
+              "Error"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "key": {
+            "format": "tid",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "id",
+          "event_kind",
+          "client_kind",
+          "path",
+          "data"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.net.analyticsEvent",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "description": "One day of [`AnalyticsEvent`]s reduced to counts, for one\n[`AnalyticsScope`].\n\nAggregates are kept indefinitely, while the raw events they reduce are\narchived once cold. Everything a long-range report\nneeds should still fit this tiny row, so it carries recombinable distributions\nrather than means (a dwell mean is a lie anyway — see [`Buckets::DWELL`]) and\na [`version`](Self::version).\n\nThe [`id`](Self::id) is a pure function of the version, date and scope, so\nre-running a day overwrites its rows in place and a backfill is safe to run\ntwice.",
+      "key": "any",
+      "record": {
+        "properties": {
+          "broken_links": {
+            "type": "unknown"
+          },
+          "by_client_kind": {
+            "type": "unknown"
+          },
+          "by_country": {
+            "type": "unknown"
+          },
+          "by_referrer": {
+            "type": "unknown"
+          },
+          "by_status_class": {
+            "type": "unknown"
+          },
+          "clicks": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "date": {
+            "type": "string"
+          },
+          "dwell": {
+            "ref": "org.beet.net#buckets",
+            "type": "ref"
+          },
+          "errors": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "requests": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "scope": {
+            "type": "unknown"
+          },
+          "scroll": {
+            "ref": "org.beet.net#buckets",
+            "type": "ref"
+          },
+          "version": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "views": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visits": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "date",
+          "scope",
+          "views",
+          "visits",
+          "requests",
+          "clicks",
+          "errors",
+          "by_country",
+          "by_referrer",
+          "by_client_kind",
+          "by_status_class",
+          "broken_links",
+          "dwell",
+          "scroll"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.net.analyticsRollup",
+  "lexicon": 1
+}

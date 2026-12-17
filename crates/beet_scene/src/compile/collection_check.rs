@@ -55,7 +55,8 @@ impl PackageCompiler {
 
 	/// Refuse a collection declared outside the entry, a name of
 	/// `collections`, the entry's, outside the package's authority and a seed
-	/// its collection's fields refuse.
+	/// its collection's fields refuse. A typed row table's name is its
+	/// type's, under the authority of the crate defining it.
 	///
 	/// A name is checked against each `<AtprotoAccount handle>` the entry
 	/// declares, its handle reversed: under one of them or refused, and with
@@ -86,7 +87,11 @@ impl PackageCompiler {
 			.find(|document| document.path == *entry)
 			.expect("the entry is a document");
 		let authorities = Self::authorities(entry_document)?;
-		for decl in collections.0.iter().filter(|decl| decl.from.is_none()) {
+		for decl in collections
+			.0
+			.iter()
+			.filter(|decl| decl.from.is_none() && !decl.typed)
+		{
 			Self::check_authority(decl, &authorities)?;
 			let (Some(seed), Some(fields)) = (&decl.seed, &decl.fields) else {
 				continue;

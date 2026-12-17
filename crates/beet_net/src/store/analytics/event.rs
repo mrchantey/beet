@@ -19,6 +19,7 @@ use serde::Serialize;
 	Hash,
 	Serialize,
 	Deserialize,
+	Reflect,
 )]
 pub enum AnalyticsEventKind {
 	/// A routed server request: the raw traffic log, one per request.
@@ -39,7 +40,7 @@ pub enum AnalyticsEventKind {
 /// when); this enum is what differs per kind (a request's status, a page view's
 /// dwell, a click's element). [`Self::kind`] is the discriminant that
 /// [`AnalyticsEvent::event_kind`] mirrors.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
 pub enum AnalyticsEventData {
 	/// A routed server request.
 	Request {
@@ -112,7 +113,7 @@ impl AnalyticsEventData {
 /// The browser client descriptor a web page view carries: what kind of client is
 /// viewing, no identifiers. Every field is optional (a partial beacon, or a
 /// non-browser client, may omit any).
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct ClientDescriptor {
 	/// The `navigator.userAgent`.
 	pub user_agent: Option<SmolStr>,
@@ -135,7 +136,7 @@ pub struct ClientDescriptor {
 }
 
 /// The element a click event recorded, for locating what was clicked.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct ClickElement {
 	/// The element tag name, eg `A` / `BUTTON`.
 	pub tag: Option<SmolStr>,
@@ -160,6 +161,7 @@ pub struct ClickElement {
 	Hash,
 	Serialize,
 	Deserialize,
+	Reflect,
 )]
 pub enum ClientKind {
 	/// A web browser over HTTP.
@@ -180,7 +182,7 @@ pub enum ClientKind {
 /// payload and [`Self::event_kind`] is its discriminant. For an
 /// [`AnalyticsEventKind::PageView`], [`Self::id`] is the client-generated view
 /// id, so a reader keeps only its newest heartbeat ([`Self::dedupe`]).
-#[derive(Debug, Clone, Serialize, Deserialize, Event, TypePath)]
+#[derive(Debug, Clone, Serialize, Deserialize, Event, Reflect)]
 pub struct AnalyticsEvent {
 	/// The row key, and the event's one clock: a TID of the instant it was
 	/// recorded ([`Self::timestamp`]), so a day's events are one key range of
@@ -376,10 +378,25 @@ impl AnalyticsEvent {
 }
 
 
-/// One row per event in `org.beet.net.analyticsEvent`, keyed by [`AnalyticsEvent::key`].
+/// One row per event in `org.beet.net.analyticsEvent`, keyed by
+/// [`AnalyticsEvent::key`].
 #[cfg(feature = "json")]
 impl TableStoreRow for AnalyticsEvent {
 	fn key(&self) -> TableKey { self.key.into() }
+
+	/// The package's own, created by its process alone as each event
+	/// happens, read and retired by the rollup (`action:analytics/rollup`),
+	/// which archives each cold day before deleting its rows.
+	fn collection() -> Option<CollectionDecl> {
+		CollectionDecl::table(
+			DefId::of::<Self>().collection(),
+			RecordKeyKind::Tid,
+			ValueSchema::of::<Self>(),
+		)
+		.with_grant(RecordVerb::Read, [AnalyticsRollupJob::grantee()])
+		.with_grant(RecordVerb::Delete, [AnalyticsRollupJob::grantee()])
+		.xsome()
+	}
 }
 
 #[cfg(test)]

@@ -272,6 +272,12 @@ impl core::fmt::Display for AnalyticsRollupReport {
 /// archived to is named by its one field, so a missing one is an error by
 /// field name. A run is idempotent, see [`AnalyticsRollupRun`].
 ///
+/// It holds what the analytics collections grant `action:analytics/rollup`
+/// ([`AnalyticsEvent`] and [`AnalyticsRollup`]'s
+/// [`collection`](TableStoreRow::collection)), which it hoists onto its
+/// package beside an [`AnalyticsConfig`], so it is authored at that path
+/// ([`PATH`](Self::PATH)) and a run anywhere else is refused its tables.
+///
 /// ```html
 /// <DurableObjectStore binding="TABLES" {PackageTableStore}/>
 /// <Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
@@ -282,7 +288,7 @@ impl core::fmt::Display for AnalyticsRollupReport {
 /// that hosts one, and as the run errors.
 #[action]
 #[derive(Default, Component, Reflect, MapEntities)]
-#[reflect(Component, Default, MapEntities)]
+#[reflect(Component, Default, MapEntities, SceneMeta)]
 #[require(PartitionAction)]
 pub async fn AnalyticsRollupJob(
 	/// The bucket each cold day is archived to as a SQLite file.
@@ -311,6 +317,24 @@ pub async fn AnalyticsRollupJob(
 	.await?;
 	info!("{report}");
 	Response::ok_text(report.to_string()).xok()
+}
+
+impl AnalyticsRollupJob {
+	/// The route path the analytics collections grant the job at.
+	pub const PATH: &'static str = "analytics/rollup";
+
+	/// The grantee the analytics collections name, the job at
+	/// [`PATH`](Self::PATH).
+	pub fn grantee() -> Grantee {
+		Grantee::Action(fwd_path!("analytics/rollup"))
+	}
+}
+
+/// Keeping the analytics tables, the job hoists their collections.
+impl SceneMeta for AnalyticsRollupJob {
+	fn apply(cx: &mut SceneMetaContext) -> Result {
+		AnalyticsStore::declare_collections(cx)
+	}
 }
 
 #[cfg(test)]
@@ -393,14 +417,16 @@ mod test {
 
 	/// A day past the window is archived into its own file and leaves the
 	/// table, its aggregate kept; the summary still counts it, and the rest
-	/// of the package tables, a key-value entry among them, are untouched.
+	/// of the package tables are untouched.
 	#[cfg(feature = "sqlite")]
 	#[beet_core::test]
 	async fn archives_cold_days() {
 		let tables = TableStore::new(InMemoryTableStore::new());
-		let kv = PackageKvStore::new(tables.clone());
-		let visits = DefId::parse("org.beet.home#visitCount").unwrap();
-		kv.put(&visits, &7u64).await.unwrap();
+		let other = tables.table::<table_test::NamedRow>();
+		other
+			.put(table_test::NamedRow::new("visits", 7))
+			.await
+			.unwrap();
 		let store = recorded_in(tables, &[
 			page_view(40, "/cold", 1),
 			page_view(1, "/warm", 2),
@@ -441,15 +467,21 @@ mod test {
 			.unwrap()
 			.retired
 			.xpect_eq(0);
-		kv.get::<u64>(&visits).await.unwrap().xpect_eq(Some(7));
+		other
+			.get("visits")
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xpect_eq(7);
 	}
 
 	/// The job runs in a Worker under `wrangler dev` as a partition action,
 	/// inside the Durable Object holding its events, its archive built as a
 	/// SQLite file in the object's memory (`sqlite-wasm-rs`) and written to
 	/// R2 through the Worker's binding:
-	/// `examples/infra/cloudflare_tables.bsx`, whose `/rollup` route is the
-	/// job.
+	/// `examples/infra/cloudflare_tables.bsx`, whose `/analytics/rollup` route
+	/// is the job.
 	#[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 600_000)]
 	#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
@@ -458,7 +490,7 @@ mod test {
 			table_test::wrangler_dev("tables").await,
 		));
 		store.record(page_view(3, "/cold", 1)).await.unwrap();
-		Request::post("http://127.0.0.1:8787/rollup?keep_days=0")
+		Request::post("http://127.0.0.1:8787/analytics/rollup?keep_days=0")
 			.send()
 			.await
 			.unwrap()
@@ -476,9 +508,10 @@ mod test {
 	/// The rollup fired by the Worker's cron trigger rather than a request:
 	/// under `wrangler dev`, whose `/cdn-cgi/local/scheduled` fires the
 	/// Worker's `scheduled` handler, with the test Worker's
-	/// `BEET_CRON_INVOKES` mapping `0 3 * * *` to `/rollup?keep_days=0` and
-	/// `0 4 * * *` to a route the document lacks. A failed invoke and a
-	/// trigger the table lacks each fail the invocation.
+	/// `BEET_CRON_INVOKES` mapping `0 3 * * *` to
+	/// `/analytics/rollup?keep_days=0` and `0 4 * * *` to a route the
+	/// document lacks. A failed invoke and a trigger the table lacks each
+	/// fail the invocation.
 	#[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 600_000)]
 	#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
@@ -564,6 +597,90 @@ mod test {
 		let summary = store.summary(false).await.unwrap();
 		summary.page_views.xpect_eq(3);
 		summary.visits.xpect_eq(3);
+	}
+
+	/// The collections a package keeping the analytics tables declares.
+	fn analytics_collections() -> Collections {
+		Collections(vec![
+			AnalyticsEvent::collection().unwrap(),
+			AnalyticsRollup::collection().unwrap(),
+		])
+	}
+
+	/// A run over `tables` as the action at `path`, checked against
+	/// `collections`, archiving into a bucket of its own.
+	#[cfg(feature = "sqlite")]
+	async fn granted_run(
+		tables: &InMemoryTableStore,
+		path: &str,
+		collections: Collections,
+	) -> Result<AnalyticsRollupReport> {
+		let scope = PartitionScope::new(tables.clone(), None).with_grants(
+			Caller::Action(FwdPath::new(path).unwrap()),
+			collections,
+		);
+		AnalyticsRollupRun::new(
+			AnalyticsStore::new(scope.direct().clone()),
+			Some(BlobStore::temp()),
+		)
+		.call()
+		.await
+	}
+
+	/// The rollup holds what the analytics collections grant it at its path
+	/// and nothing else: another action reads no event, a collection naming
+	/// no grant of its own refuses its write, and a table no collection
+	/// declares is refused, while granted it reads, creates and retires.
+	#[cfg(feature = "sqlite")]
+	#[beet_core::test]
+	async fn the_rollup_holds_its_grant_alone() {
+		let tables = InMemoryTableStore::new();
+		recorded_in(TableStore::new(tables.clone()), &[page_view(40, "/a", 1)])
+			.await;
+		let refusal = |err: BevyError| GrantRefusal::of(&err).unwrap().clone();
+
+		let refused = refusal(
+			granted_run(&tables, "rollup", analytics_collections())
+				.await
+				.unwrap_err(),
+		);
+		refused.verb.xpect_eq(RecordVerb::Read);
+		refused.caller.xpect_eq(Caller::Action(fwd_path!("rollup")));
+
+		let mut ungranted = analytics_collections();
+		ungranted.0[1] = AnalyticsRollup::collection()
+			.unwrap()
+			.with_grant(RecordVerb::Create, [Grantee::Nobody]);
+		let refused = refusal(
+			granted_run(&tables, AnalyticsRollupJob::PATH, ungranted)
+				.await
+				.unwrap_err(),
+		);
+		refused.verb.xpect_eq(RecordVerb::Create);
+		refused
+			.collection
+			.as_str()
+			.xpect_eq("org.beet.net.analyticsRollup");
+
+		granted_run(
+			&tables,
+			AnalyticsRollupJob::PATH,
+			Collections(vec![AnalyticsEvent::collection().unwrap()]),
+		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`org.beet.net.analyticsRollup` is none of them");
+
+		let report = granted_run(
+			&tables,
+			AnalyticsRollupJob::PATH,
+			analytics_collections(),
+		)
+		.await
+		.unwrap();
+		report.rollups.xpect_eq(2);
+		report.retired.xpect_eq(1);
 	}
 
 	/// The job reads the partition its scope hands it and archives to its

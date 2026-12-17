@@ -5,6 +5,8 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(feature = "scene")]
+use beet_scene::prelude::*;
 
 /// Middleware on each [`PartitionAction`] route, inserted as the marker
 /// lands: a request arriving with no [`PartitionScope`] is sent through the
@@ -17,6 +19,12 @@ use beet_net::prelude::*;
 /// action reads every param its own route declares and its url space checks
 /// them before anything is sent. A store that hosts nothing refuses with
 /// `TableError::Unsupported`, naming the declaration that hosts one.
+///
+/// In place, beneath a linked package, the action is a grantee: its scope
+/// reads and writes as `action:<its path>` through the collections the
+/// package declares ([`PartitionScope::with_grants`]), so it reaches only
+/// what they grant it. Beneath none, no collection is declared and it runs
+/// as the process's own.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component)]
@@ -61,7 +69,8 @@ impl PartitionActionMiddleware {
 		request: Request,
 		next: Next<Request, Response>,
 	) -> Result<Response> {
-		if PartitionScope::of(&request).is_ok() {
+		if let Ok(scope) = PartitionScope::of(&request) {
+			let request = Self::granted(&route, scope, request).await?;
 			return next.call(request).await;
 		}
 		// the action's own entity refuses its tables, so resolve them above it
@@ -80,6 +89,42 @@ impl PartitionActionMiddleware {
 			.await?
 			.call(request)
 			.await
+	}
+}
+
+impl PartitionActionMiddleware {
+	/// `request` carrying `scope` checked as the action at its path against
+	/// the collections of the package linked above `route`, as it came
+	/// where none is.
+	async fn granted(
+		route: &AsyncEntity,
+		scope: PartitionScope,
+		request: Request,
+	) -> Result<Request> {
+		cfg_if! {
+			if #[cfg(feature = "scene")] {
+				let collections = route
+					.with_state::<LinkedPackageQuery, _>(|entity, linked| {
+						linked.get(entity).ok().map(|linked| {
+							linked.package().body().try_get::<Collections>()
+						})
+					})
+					.await?;
+				let Some(collections) = collections else {
+					return request.xok();
+				};
+				let caller =
+					Caller::Action(FwdPath::new(request.path().join("/"))?);
+				let mut request = request;
+				request.extensions.insert(
+					scope.with_grants(caller, collections?.unwrap_or_default()),
+				);
+				request.xok()
+			} else {
+				let _ = (route, scope);
+				request.xok()
+			}
+		}
 	}
 }
 
@@ -525,7 +570,7 @@ mod test {
 			.with_state::<Query<&TableStore, With<DurableObjectStore>>, _>(
 				|stores| stores.single().unwrap().clone(),
 			)
-			.table::<table_test::NamedRow>()
+			.table::<partition_test::PartitionTestRow>()
 			.get("count")
 			.await
 			.unwrap_err()
@@ -774,5 +819,95 @@ mod test {
 			.post("/echo?utm_source=feed")
 			.await
 			.xpect_eq((StatusCode::OK, "--utm_source=feed".to_string()));
+	}
+
+	/// Beneath a linked package a partition action is a grantee: the
+	/// rollup's own declaration hoists the analytics collections onto its
+	/// package, the rollup holds what they grant at `analytics/rollup`, a
+	/// copy authored anywhere else is refused the events, and a visitor's
+	/// write to them through the records route is refused too.
+	#[cfg(all(feature = "json", feature = "compile", feature = "sqlite"))]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn a_linked_package_grants_its_actions() {
+		use beet_scene::prelude::*;
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router = test_package::load_own_files(&mut world, &[(
+			"main.bsx",
+			r#"<Router>
+	<InMemoryTableStore {PackageTableStore}/>
+	<InMemoryBlobStore name="analytics-archive" bx:ref="archive"/>
+	<ServeRecords/>
+	<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
+	<Route path="rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
+</Router>"#,
+		)])
+		.await;
+		let collections = world.with_state::<LinkedPackageQuery, _>(|linked| {
+			linked
+				.get(router)
+				.unwrap()
+				.package()
+				.body()
+				.try_get::<Collections>()
+				.unwrap()
+				.unwrap()
+		});
+		for decl in
+			[AnalyticsEvent::collection(), AnalyticsRollup::collection()]
+		{
+			let decl = decl.unwrap();
+			collections.get(&decl.name).xpect_eq(Some(&decl));
+		}
+
+		let tables = InMemoryTableStore::new();
+		AnalyticsStore::new(TableStore::new(tables.clone()))
+			.record(
+				AnalyticsEvent::new("/a", AnalyticsEventData::Scroll {
+					max_percent: 10,
+				})
+				.with_timestamp(Timestamp::now() - Duration::from_secs(86_400)),
+			)
+			.await
+			.unwrap();
+		let mut send = async |request: Request| {
+			let response = world.entity_mut(router).exchange(request).await;
+			(response.status(), response.text().await.unwrap())
+		};
+		let scoped = |path: &str| {
+			let mut request = Request::post(path);
+			request
+				.extensions
+				.insert(PartitionScope::new(tables.clone(), None));
+			request
+		};
+		let (status, text) = send(scoped("rollup")).await;
+		status.is_success().xpect_false();
+		text.xpect_contains("the action `rollup`");
+		send(scoped("analytics/rollup"))
+			.await
+			.1
+			.xpect_contains("1 days from 1 raw events");
+
+		let mut forged = Request::post(
+			format!(
+				"{}/org.beet.net.analyticsEvent/3lf2a7kq3xc2a",
+				RecordsClient::PATH
+			)
+			.as_str(),
+		)
+		.with_body(
+			MediaType::Json
+				.serialize(&RecordChange::new(vec![RecordOp::Create {
+					value: value!({ "path": "/forged" }),
+				}]))
+				.unwrap(),
+		)
+		.with_content_type(MediaType::Json);
+		forged.extensions.insert(Caller::Account(
+			Did::parse("did:web:beetlover.beet.org").unwrap(),
+		));
+		let (status, text) = send(forged).await;
+		status.xpect_eq(StatusCode::FORBIDDEN);
+		text.xpect_contains("create");
 	}
 }
