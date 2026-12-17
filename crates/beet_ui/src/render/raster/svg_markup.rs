@@ -32,13 +32,51 @@ impl SvgRasterMarkup<'_, '_> {
 			self.looks
 				.attributes(node, node == entity, &mut memo.borrow_mut())
 		});
-		let markup = Self::standalone(&element, markup);
-		// with no tones in scope, each variable's fallback
+		self.resolve(entity, &Self::standalone(&element, markup))
+			.xsome()
+	}
+
+	/// `entity`'s attributes as [`Self::write`] writes its element: its own,
+	/// each look its cascade declares written over its own of that name, and
+	/// every tone variable and color mix resolved to hex from the tones its
+	/// user wears. The `root` of a picture also takes the face the page gives
+	/// it. An element's text and children are its own to read.
+	pub fn attributes(
+		&self,
+		entity: Entity,
+		root: bool,
+	) -> Vec<(SmolStr, String)> {
+		let Ok(element) = self.elements.get(entity) else {
+			return Vec::new();
+		};
+		let looks =
+			self.looks
+				.attributes(entity, root, &mut CascadeMemo::default());
+		let own = element
+			.attributes
+			.iter()
+			.filter(|own| !looks.iter().any(|(key, _)| key == own.key()))
+			.map(|own| {
+				let value = match own.value.is_null() {
+					true => String::new(),
+					false => own.value.to_string(),
+				};
+				(SmolStr::new(own.key()), value)
+			})
+			.collect::<Vec<_>>();
+		own.into_iter()
+			.chain(looks)
+			.map(|(key, value)| (key, self.resolve(entity, &value)))
+			.collect()
+	}
+
+	/// `text` with each tone variable and color mix resolved to hex from the
+	/// tones `entity`'s user wears, each to its fallback where none applies.
+	fn resolve(&self, entity: Entity, text: &str) -> String {
 		match self.looks.tones.tones(entity) {
-			Some(tones) => tones.resolve_variables(&markup),
-			None => Paint::resolve_text(&markup, &|_| None),
+			Some(tones) => tones.resolve_variables(text),
+			None => Paint::resolve_text(text, &|_| None),
 		}
-		.xsome()
 	}
 
 	/// `markup`, the tree of the `<svg>` `element` written whole, as a file:

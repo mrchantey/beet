@@ -79,12 +79,11 @@ impl TweenField {
 
 	/// Where the whole value this names lives on `entity`, a view part's
 	/// field included.
-	pub fn target(&self, world: &mut World, entity: Entity) -> ValueTarget {
+	pub fn target(&self, world: &mut World, entity: Entity) -> AddressTarget {
 		match (self.0.attribute(), self.0.component()) {
-			(Some(name), _) => {
-				ValueTarget::attribute(world, entity, name.clone())
-			}
-			(None, component) => ValueTarget::Component {
+			(Some(name), _) => AttributeTarget::of(world, entity, name.clone())
+				.xmap(AddressTarget::Attribute),
+			(None, component) => AddressTarget::Component {
 				entity,
 				component: component.clone().unwrap_or_else(|| {
 					unreachable!("a parsed tween field names a component")
@@ -112,7 +111,7 @@ impl TweenField {
 			}
 			(None, Some(component)) => {
 				let registration =
-					ValueTarget::registration(component, registry, def_ids)?;
+					AddressTarget::registration(component, registry, def_ids)?;
 				let address =
 					SceneAddress::of_component(AddressComponent::Def(
 						def_ids.of(registry, registration.type_id())?,
@@ -182,7 +181,7 @@ impl TimelineAddress for LiveAddress {
 			(Some(_), _) => TimelineTarget::Attribute.xok(),
 			(None, Some(component)) => {
 				let registration =
-					ValueTarget::registration(component, registry, def_ids)?;
+					AddressTarget::registration(component, registry, def_ids)?;
 				TimelineTarget::of_field(
 					registration.type_info(),
 					self.field.0.field(),

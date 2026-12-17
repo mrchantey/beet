@@ -127,6 +127,21 @@ impl Derivation {
 		}
 	}
 
+	/// A component hook landing `derivation`, a `T` declaration's, on its
+	/// entity, or raising its error as a command error of `T`.
+	pub fn declare<T: 'static>(
+		derivation: Result<Self>,
+	) -> impl FnOnce(&mut EntityCommands) {
+		move |entity: &mut EntityCommands| match derivation {
+			Ok(derivation) => {
+				entity.insert(derivation);
+			}
+			Err(error) => entity.commands().queue(move |world: &mut World| {
+				world.handle_command_error::<T>(error)
+			}),
+		}
+	}
+
 	/// This derivation declaring `input` as a file source it reads.
 	pub fn with_input(mut self, input: impl Into<FwdPath>) -> Self {
 		self.inputs.push(input.into());

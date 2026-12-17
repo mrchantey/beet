@@ -83,6 +83,18 @@ impl DocPath {
 	/// # Errors
 	/// Errors when the reference is rooted or climbs out of the package.
 	pub fn fwd_path(&self) -> Result<FwdPath> { FwdPath::new(&self.0) }
+
+	/// Its last segment's stem, ie `logo` of `pictures/logo.bsx`, which a
+	/// file derived from it is named by.
+	///
+	/// # Errors
+	/// Errors where it names no file, ie `pictures/`.
+	pub fn file_stem(&self) -> Result<SmolStr> {
+		SmolPath::new(self.0.as_str())
+			.file_stem()
+			.map(SmolStr::new)
+			.ok_or_else(|| bevyhow!("`{}` names no file", self.0))
+	}
 }
 
 /// An `rsx!` literal, checked as the code builds: relative to its document

@@ -47,6 +47,50 @@ pub struct EasePiece {
 }
 
 impl EaseSpline {
+	/// Every ease a spline can say, each named once: every
+	/// [`EaseFunction`] but [`EaseFunction::Steps`], which jumps, with
+	/// [`EaseFunction::Elastic`] at one stiffness.
+	pub const EASES: [EaseFunction; 38] = [
+		EaseFunction::Linear,
+		EaseFunction::QuadraticIn,
+		EaseFunction::QuadraticOut,
+		EaseFunction::QuadraticInOut,
+		EaseFunction::CubicIn,
+		EaseFunction::CubicOut,
+		EaseFunction::CubicInOut,
+		EaseFunction::QuarticIn,
+		EaseFunction::QuarticOut,
+		EaseFunction::QuarticInOut,
+		EaseFunction::QuinticIn,
+		EaseFunction::QuinticOut,
+		EaseFunction::QuinticInOut,
+		EaseFunction::SmoothStepIn,
+		EaseFunction::SmoothStepOut,
+		EaseFunction::SmoothStep,
+		EaseFunction::SmootherStepIn,
+		EaseFunction::SmootherStepOut,
+		EaseFunction::SmootherStep,
+		EaseFunction::SineIn,
+		EaseFunction::SineOut,
+		EaseFunction::SineInOut,
+		EaseFunction::CircularIn,
+		EaseFunction::CircularOut,
+		EaseFunction::CircularInOut,
+		EaseFunction::ExponentialIn,
+		EaseFunction::ExponentialOut,
+		EaseFunction::ExponentialInOut,
+		EaseFunction::ElasticIn,
+		EaseFunction::ElasticOut,
+		EaseFunction::ElasticInOut,
+		EaseFunction::BackIn,
+		EaseFunction::BackOut,
+		EaseFunction::BackInOut,
+		EaseFunction::BounceIn,
+		EaseFunction::BounceOut,
+		EaseFunction::BounceInOut,
+		EaseFunction::Elastic(12.),
+	];
+
 	/// The spline of `ease`, cut wherever the ease changes from one formula
 	/// to another, ie [`EaseFunction::CubicInOut`] at its half.
 	///

@@ -367,15 +367,7 @@ impl IconSet {
 
 	/// The hook landing this set's [`Derivation`] on its entity.
 	fn declare_derivation(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
-		let derivation = self.derivation();
-		move |entity: &mut EntityCommands| match derivation {
-			Ok(derivation) => {
-				entity.insert(derivation);
-			}
-			Err(error) => entity.commands().queue(move |world: &mut World| {
-				world.handle_command_error::<Self>(error)
-			}),
-		}
+		Derivation::declare::<Self>(self.derivation())
 	}
 }
 

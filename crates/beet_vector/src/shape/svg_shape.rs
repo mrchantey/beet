@@ -341,7 +341,7 @@ impl ShapeElement {
 
 	/// The turn of `rotation` about Z in degrees, `None` where it turns about
 	/// any other axis.
-	fn angle_about_z(rotation: Quat) -> Option<f32> {
+	pub(crate) fn angle_about_z(rotation: Quat) -> Option<f32> {
 		const EPSILON: f32 = 1e-5;
 		let (axis, angle) = rotation.to_axis_angle();
 		if angle.abs() < EPSILON {

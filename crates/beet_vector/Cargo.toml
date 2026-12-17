@@ -22,9 +22,15 @@ ui = ["dep:beet_ui", "beet_ui/style"]
 # Tweens, the live player and the baker: actions changing values over time,
 # played on their clock or baked into a timeline keyed by its document.
 action = ["std", "dep:beet_action"]
+# A picture with its timeline written as its own SMIL animation, which a
+# browser plays with no runtime, and the `image/svg+xml` renderer.
+animated_svg = ["std", "ui", "dep:beet_net"]
 # Timeline frames and their sheets, a picture at an instant of its timeline
 # drawn to pixels by `beet_ui`'s raster, and the `image/png` renderer.
 raster = ["std", "ui", "dep:beet_net", "beet_ui/raster"]
+# The animated svg's agreement smoketest, seeking it in headless Chromium
+# against the sampler's frames (`just test-browser`).
+webdriver = ["animated_svg", "raster", "beet_net/webdriver"]
 
 [dependencies]
 # `bevy_curve` brings the fractions and eases a tween is shaped by, and the
@@ -32,7 +38,7 @@ raster = ["std", "ui", "dep:beet_net", "beet_ui/raster"]
 beet_core = { workspace = true, features = ["bevy_color", "bevy_curve"] }
 # the clock tweens keep, and the actions they compose with
 beet_action = { workspace = true, optional = true }
-# the request a png render answers and its refusal
+# the request a png or svg render answers and its refusal
 beet_net = { workspace = true, optional = true }
 # the timeline core: timelines, their sampler and the scenes they sample
 beet_scene = { workspace = true }

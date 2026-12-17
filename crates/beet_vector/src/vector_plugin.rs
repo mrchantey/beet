@@ -10,7 +10,8 @@ use crate::prelude::*;
 /// A [`Color`] is also seen as its [`Oklcha`] parts ([`FieldView`]), so a
 /// tween of its `hue` passes the wheel at an even lightness.
 /// With `raster` it answers `image/png` with a picture's frames
-/// ([`PngRenderer`]), and with `action` plays every [`Tween`] on its clock
+/// ([`PngRenderer`]), with `animated_svg` `image/svg+xml` with its animated
+/// svg ([`AnimatedSvgRenderer`]), and with `action` plays every [`Tween`] on its clock
 /// ([`TimelinePlayer`]) beside the structure actions, [`InsertInstance`] and
 /// [`RemoveEntity`].
 #[derive(Default)]
@@ -76,6 +77,9 @@ impl Plugin for VectorPlugin {
 		// a picture answered as `image/png`
 		#[cfg(feature = "raster")]
 		app.install(PngRenderer);
+		// a picture answered as `image/svg+xml`
+		#[cfg(feature = "animated_svg")]
+		app.install(AnimatedSvgRenderer);
 	}
 }
 

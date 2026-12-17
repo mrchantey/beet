@@ -1,6 +1,8 @@
 //! [`AddressTarget`]: what a [`SceneAddress`] names in a world.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::reflect::TypeRegistration;
+use bevy::reflect::TypeRegistry;
 
 /// What a [`SceneAddress`] names in the scenes running: an entity, an
 /// attribute of an element, or a component or a field within one. Its place
@@ -8,6 +10,10 @@ use beet_core::prelude::*;
 /// [`TransientScene`], each step after the first in the scene of the
 /// instance the step before names, as [`SceneTarget::place`] writes one, so
 /// a place resolves whatever document it enters.
+///
+/// A value there is read in its type's stored form ([`Self::read`]) and
+/// written as a timeline samples it ([`Self::write`]), which is how a live
+/// player writes a change and an animated picture is probed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddressTarget {
 	/// An entity, named by a place alone.
@@ -122,6 +128,199 @@ impl AddressTarget {
 				.unwrap_or_else(|| name.clone()),
 			entity,
 		}
+	}
+
+	/// The registration of the component `component` names, by def id or as
+	/// markup names it.
+	///
+	/// # Errors
+	/// Errors where nothing registers it.
+	pub fn registration<'a>(
+		component: &AddressComponent,
+		registry: &'a TypeRegistry,
+		def_ids: &DefIds,
+	) -> Result<&'a TypeRegistration> {
+		match component {
+			AddressComponent::Def(def) => {
+				def_ids.registration(registry, def)?
+			}
+			AddressComponent::Named(name) => {
+				ReflectName::new(name.clone()).carried_registration(registry)
+			}
+		}
+		.ok_or_else(|| bevyhow!("names a component nothing registers"))
+	}
+
+	/// The value here now in its type's stored form, `None` for an attribute
+	/// not there.
+	///
+	/// # Errors
+	/// Errors for an entity, which is no value, and where the component is
+	/// unregistered or absent, it has no such field, or its value has no
+	/// stored form.
+	pub fn read(&self, world: &World) -> Result<Option<Value>> {
+		match self {
+			Self::Entity(entity) => {
+				bevybail!("names the entity {entity}, which holds no one value")
+			}
+			Self::Attribute(target) => target
+				.entity
+				.and_then(|entity| world.get::<Value>(entity))
+				.cloned()
+				.xok(),
+			Self::Component {
+				entity,
+				component,
+				field,
+			} => {
+				let registry = world.resource::<AppTypeRegistry>().read();
+				let reflect = Self::reflect_component(
+					component,
+					&registry,
+					world.resource::<DefIds>(),
+				)?;
+				let Some(value) = reflect.reflect(world.entity(*entity)) else {
+					bevybail!("names a component the entity lacks");
+				};
+				let access =
+					reflect_value_ext::field_access(&field.to_string());
+				let Ok(value) = value.reflect_path(access.as_str()) else {
+					bevybail!("names `{field}`, which the component has not");
+				};
+				reflect_value_ext::reflect_to_value(value, &registry)
+					.ok_or_else(|| {
+						bevyhow!("holds a value with no stored form")
+					})?
+					.xsome()
+					.xok()
+			}
+		}
+	}
+
+	/// Writes `value` here: an attribute set, added where absent and removed
+	/// where `value` is absent, and a component or a field within one applied
+	/// by reflection, a whole component inserted where the entity lacks it.
+	///
+	/// # Errors
+	/// Errors for an entity, and where the component is unregistered, a
+	/// field's component is absent, it has no such field, or `value` is of
+	/// another kind than its target.
+	pub fn write(&self, world: &mut World, value: SampledValue) -> Result {
+		match (self, value) {
+			(Self::Attribute(target), SampledValue::Attribute(value)) => {
+				match target
+					.entity
+					.filter(|entity| world.get_entity(*entity).is_ok())
+				{
+					Some(entity) => {
+						if let Some(mut current) =
+							world.get_mut::<Value>(entity)
+						{
+							current.set_if_neq(value);
+						}
+					}
+					None => {
+						ElementWorldMut::new(world.entity_mut(target.element))
+							.set_attribute(target.name.clone(), value);
+					}
+				}
+			}
+			(Self::Attribute(target), SampledValue::Absent) => {
+				match target
+					.entity
+					.filter(|entity| world.get_entity(*entity).is_ok())
+				{
+					Some(entity) => world.entity_mut(entity).despawn(),
+					None => {
+						if let Ok(element) =
+							world.get_entity_mut(target.element)
+						{
+							ElementWorldMut::new(element)
+								.remove_attribute(&target.name);
+						}
+					}
+				}
+			}
+			(
+				Self::Component {
+					entity,
+					component,
+					field,
+				},
+				SampledValue::Field(value),
+			) => {
+				let registry = world.resource::<AppTypeRegistry>().clone();
+				let registry = registry.read();
+				let reflect = Self::reflect_component(
+					component,
+					&registry,
+					world.resource::<DefIds>(),
+				)?;
+				let mut entity = world.entity_mut(*entity);
+				let value = value.as_ref().as_partial_reflect();
+				match (field.is_empty(), reflect.reflect_mut(&mut entity)) {
+					(true, Some(mut component)) => {
+						component.try_apply(value)?
+					}
+					(true, None) => {
+						reflect.insert(&mut entity, value, &registry)
+					}
+					(false, Some(mut component)) => {
+						let access =
+							reflect_value_ext::field_access(&field.to_string());
+						let Ok(field_mut) =
+							component.reflect_path_mut(access.as_str())
+						else {
+							bevybail!(
+								"names `{field}`, which the component has not"
+							);
+						};
+						field_mut.try_apply(value)?;
+					}
+					(false, None) => {
+						bevybail!(
+							"names a field of a component the entity lacks"
+						)
+					}
+				}
+			}
+			(target, value) => {
+				bevybail!("cannot write {value:?} at {target:?}")
+			}
+		}
+		Ok(())
+	}
+
+	/// The entity this lands on: the entity itself, an attribute's element,
+	/// or the entity holding a component.
+	pub fn entity(&self) -> Entity {
+		match self {
+			Self::Entity(entity) => *entity,
+			Self::Attribute(attribute) => attribute.element,
+			Self::Component { entity, .. } => *entity,
+		}
+	}
+
+	/// The component reflection of the component `component` names.
+	fn reflect_component<'a>(
+		component: &AddressComponent,
+		registry: &'a TypeRegistry,
+		def_ids: &DefIds,
+	) -> Result<&'a ReflectComponent> {
+		Self::registration(component, registry, def_ids)?
+			.data::<ReflectComponent>()
+			.ok_or_else(|| bevyhow!("names a type that is no component"))
+	}
+}
+
+impl AttributeTarget {
+	/// The attribute `name` of `element`, there or not, found by name.
+	pub fn of(
+		world: &mut World,
+		element: Entity,
+		name: impl Into<SmolStr>,
+	) -> Self {
+		AddressTarget::attribute(world, element, &name.into(), None)
 	}
 }
 

@@ -5,6 +5,8 @@ extern crate alloc;
 
 beet_core::test_main!();
 
+#[cfg(feature = "animated_svg")]
+mod animated_svg;
 #[cfg(feature = "raster")]
 mod frame;
 #[cfg(feature = "ui")]
@@ -17,6 +19,8 @@ mod vector_plugin;
 
 /// The beet_vector prelude.
 pub mod prelude {
+	#[cfg(feature = "animated_svg")]
+	pub use crate::animated_svg::*;
 	#[cfg(feature = "raster")]
 	pub use crate::frame::*;
 	#[cfg(feature = "ui")]

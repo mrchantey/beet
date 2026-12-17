@@ -35,6 +35,9 @@ pub(crate) use island_step::*;
 // a router's pages rendered once, in process, as a review reads them
 mod page_render;
 pub use page_render::*;
+// one document of a package rendered once, in process
+mod document_render;
+pub use document_render::*;
 // a package document served as a page, its scene activated per request
 mod scene_page;
 pub use scene_page::*;

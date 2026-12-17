@@ -40,6 +40,14 @@ A timeline frame is one instant of a timeline drawn as an image, and a timeline 
 - **As `image/png`.** `PngRenderer`, installed by `VectorPlugin`, answers a render accepting `image/png` with a tree's outermost `<svg>`, one frame at `--time`, or a sheet for several `--time` or an `--interval`, at `--width` and `--height` (`TimelineFrameParams`, flattened into every scene route's render params with `beet_router`'s `vector` feature), in `--color-scheme`. A tree holding no `<svg>` is refused with `406`. So `beet render --accept=image/png` draws a page or a document (`beet-cli`'s README), and a served route answers the same frame to a client accepting it.
 - **Tested by pixel.** A `Raster` is a file snapshot (`xpect_file_snapshot_as`) compared pixel for pixel, and `xpect_agrees_with` checks two drawings agree by the `unexplained` and `smeared` metrics (`Agreement`), so a frame is checked against a browser's screenshot.
 
+## Animated svg
+
+An animated svg is a picture carrying its timeline as its own SMIL animation, so a browser plays it with no runtime (the glossary's Animated svg). It is the `animated_svg` feature, and how it is written is its module docs, `src/animated_svg/mod.rs`.
+
+- **Writing one.** `AnimatedSvg` writes one outermost `<svg>` with the timeline its site was baked into, every change an animation of its own agreeing with the sampler, every paint plain hex in its scheme, and a still copy of its end that reduced motion and anything that cannot animate show. An ease between two theme tones is refused, since SMIL cannot follow a theme.
+- **As `image/svg+xml`.** `AnimatedSvgRenderer`, installed by `VectorPlugin`, answers a render accepting `image/svg+xml` with a tree's outermost `<svg>` animated, in `--color-scheme`, refusing a tree holding none with `406`, so `beet render --accept=image/svg+xml` writes a page's or a document's, each baked first as a png's is. `beet_router`'s `<AnimatedSvgDerivation/>` writes one into a package's files with provenance.
+- **Tested in a browser.** `just test-browser` seeks animated svgs in headless Chromium and checks each instant agrees with the sampler's frame at 1080 square, for every ease and every kind of change.
+
 ## Tweens
 
 Tweens are the `action` feature: a picture changing because ordinary actions change it, so one authored run is played live in a runtime and baked into the timeline everything else reads.
@@ -52,8 +60,8 @@ Tweens are the `action` feature: a picture changing because ordinary actions cha
 
 ## What it never holds
 
-A world, outside the shapes, their application, their frames and the tweens. Everything else here is a value and everything done with one is arithmetic, so nothing else names an entity.
+A world, outside the shapes, their application, their frames, their animated svgs and the tweens. Everything else here is a value and everything done with one is arithmetic, so nothing else names an entity.
 
 ## Features
 
-With none the crate is `no_std` and needs `beet_core` and `beet_scene`. `ui` adds the shapes and paints between two attribute values, on `beet_ui`'s style, `action` (`std`) tweens, the live player and the baker, on `beet_action`, and `raster` (`std`) timeline frames, their sheets and the `image/png` renderer, on `beet_ui`'s `raster`. The umbrella crate's `vector` feature implies `ui` and `scene`, its `vector_raster` adds `raster`, and its `action` adds `action` wherever `vector` is on.
+With none the crate is `no_std` and needs `beet_core` and `beet_scene`. `ui` adds the shapes and paints between two attribute values, on `beet_ui`'s style, `action` (`std`) tweens, the live player and the baker, on `beet_action`, `raster` (`std`) timeline frames, their sheets and the `image/png` renderer, on `beet_ui`'s `raster`, and `animated_svg` (`std`) the animated svg and the `image/svg+xml` renderer. `webdriver` runs the animated svg's browser smoketest. The umbrella crate's `vector` feature implies `ui` and `scene`, its `vector_raster` adds `raster`, its `vector_animated_svg` adds `animated_svg`, and its `action` adds `action` wherever `vector` is on.

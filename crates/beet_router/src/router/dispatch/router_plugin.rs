@@ -383,6 +383,9 @@ impl Plugin for RouterPlugin {
 			// files a script derives from resources, ie the logo svgs
 			#[cfg(feature = "scripting")]
 			app.register_type::<ScriptDerivation>();
+			// a document's picture written as an animated svg
+			#[cfg(feature = "vector")]
+			app.register_type::<AnimatedSvgDerivation>();
 
 			// cross-transport analytics: the request-middleware type is serde/std,
 			// registered so `<AnalyticsMiddleware/>` can author it. The storage +

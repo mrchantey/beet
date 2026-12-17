@@ -1,0 +1,169 @@
+//! [`DocumentRender`], one document of a package rendered once, in process.
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use beet_scene::prelude::*;
+use beet_ui::prelude::*;
+use core::time::Duration;
+
+/// Renders one document of a package once, in process: built [`Inert`]
+/// beneath its parent, reading what applies there and at its scope, its
+/// actions baked into its timeline where the `vector` feature draws one, else
+/// never run, rendered as a request accepts and released. `beet render --document` answers with it,
+/// and a derivation drawing a document writes what it answers, ie
+/// [`AnimatedSvgDerivation`].
+#[derive(Debug, Clone)]
+pub struct DocumentRender {
+	/// The document rendered.
+	document: DocPath,
+	/// What it is built beneath, ie a package's root.
+	parent: Option<Entity>,
+	/// What applies to it beside its parent's ancestry, ie the router a site
+	/// declares its theme at.
+	scope: Option<Entity>,
+}
+
+/// What a [`DocumentRender`] answered and every document it built.
+#[derive(Debug, Clone)]
+pub struct RenderedDocument {
+	/// The render, as the request accepted.
+	pub media: MediaBytes,
+	/// Every document built, its package and path, the one rendered first.
+	pub documents: Vec<(PackageKey, FwdPath)>,
+}
+
+impl DocumentRender {
+	/// How long a document has to load.
+	pub const DEADLINE: Duration = Duration::from_secs(30);
+
+	/// Renders `document`, given a parent or a scope to read its package
+	/// and what applies to it from.
+	pub fn new(document: DocPath) -> Self {
+		Self {
+			document,
+			parent: None,
+			scope: None,
+		}
+	}
+
+	/// This render building the document beneath `parent`.
+	pub fn with_parent(mut self, parent: Entity) -> Self {
+		self.parent = Some(parent);
+		self
+	}
+
+	/// This render reading what applies at `scope` too, the document never
+	/// beneath it, so it may be an action the document's runs must not stop.
+	pub fn with_scope(mut self, scope: Entity) -> Self {
+		self.scope = Some(scope);
+		self
+	}
+
+	/// The document built, rendered as `parts` accepts, then released.
+	///
+	/// # Errors
+	/// Errors where it is given neither a parent nor a scope, the document
+	/// does not load within [`Self::DEADLINE`], its actions cannot be baked,
+	/// or no renderer answers, a refusal keeping its status, ie a picture's
+	/// `406`.
+	pub async fn render(
+		&self,
+		world: &AsyncWorld,
+		parts: RequestParts,
+	) -> Result<RenderedDocument> {
+		if self.parent.is_none() && self.scope.is_none() {
+			bevybail!(
+				"`{}` is rendered with no parent or scope to read its package \
+				 from",
+				self.document
+			);
+		}
+		let (document, parent, scope) =
+			(self.document.clone(), self.parent, self.scope);
+		let site = world
+			.with(move |world: &mut World| {
+				// inert, so its load runs none of its verbs and its bake is
+				// their first run, whatever it is built beneath
+				let mut site = world.spawn(Inert);
+				if let Some(parent) = parent {
+					site.insert(ChildOf(parent));
+				}
+				if let Some(scope) = scope {
+					site.insert(ScopeOf(scope));
+				}
+				// last, since it binds to its package as it lands
+				site.insert(Instance::new(document)).id()
+			})
+			.await;
+		let rendered = self.render_site(world, site, parts).await;
+		world
+			.with(move |world: &mut World| {
+				if let Ok(entity) = world.get_entity_mut(site) {
+					entity.despawn();
+				}
+			})
+			.await;
+		rendered
+	}
+
+	/// The document loading at `site`, settled, baked and rendered.
+	async fn render_site(
+		&self,
+		world: &AsyncWorld,
+		site: Entity,
+		parts: RequestParts,
+	) -> Result<RenderedDocument> {
+		TemplatePending::settle_before(world, Self::DEADLINE).await?;
+		let (documents, failed) = world
+			.with(move |world: &mut World| {
+				let failed = world
+					.get::<TemplateError>(site)
+					.map(|failed| failed.error.to_string());
+				(Self::documents(world, site), failed)
+			})
+			.await;
+		if let Some(error) = failed {
+			bevybail!("`{}` did not load: {error}", self.document);
+		}
+		if documents.is_empty() {
+			bevybail!("`{}` did not load, see the log for why", self.document);
+		}
+		// its actions baked, so a picture is of the timeline they make
+		#[cfg(feature = "vector")]
+		beet_vector::prelude::TimelineBaker::default()
+			.bake_at(world, site)
+			.await?;
+		let media = world
+			.with(move |world: &mut World| -> Result<MediaBytes> {
+				DocRenderers::render(world, site, &parts)
+					.map_err(HttpError::from)?
+					.xok()
+			})
+			.await?;
+		RenderedDocument { media, documents }.xok()
+	}
+
+	/// Every document activated at or beneath `site`, depth first, each
+	/// once.
+	fn documents(
+		world: &mut World,
+		site: Entity,
+	) -> Vec<(PackageKey, FwdPath)> {
+		world.with_state::<(Query<&Children>, Query<&Activation>), _>(
+			|(children, activations)| {
+				let mut documents = Vec::new();
+				for activation in [site]
+					.into_iter()
+					.chain(children.iter_descendants_depth_first(site))
+					.filter_map(|entity| activations.get(entity).ok())
+				{
+					let document =
+						(activation.package.clone(), activation.path.clone());
+					if !documents.contains(&document) {
+						documents.push(document);
+					}
+				}
+				documents
+			},
+		)
+	}
+}

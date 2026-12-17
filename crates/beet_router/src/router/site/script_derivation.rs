@@ -270,12 +270,8 @@ impl ScriptDerivation {
 	/// what it drew. Read off the script's last segment, so a reference
 	/// relative to its document names the same record.
 	fn manifest(&self) -> Result<FwdPath> {
-		let src = self.src.to_string();
-		let stem = SmolPath::new(src.as_str())
-			.file_stem()
-			.map(str::to_string)
-			.ok_or_else(|| bevyhow!("script `{src}` has no file name"))?;
-		self.folder.try_join(format!("{stem}.derived.json"))
+		self.folder
+			.try_join(format!("{}.derived.json", self.src.file_stem()?))
 	}
 
 	/// The store path of the file at `path` in `folder` the script answered. A
@@ -293,15 +289,7 @@ impl ScriptDerivation {
 
 	/// The hook landing this declaration's [`Derivation`] on its entity.
 	fn declare_derivation(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
-		let derivation = self.derivation();
-		move |entity: &mut EntityCommands| match derivation {
-			Ok(derivation) => {
-				entity.insert(derivation);
-			}
-			Err(error) => entity.commands().queue(move |world: &mut World| {
-				world.handle_command_error::<Self>(error)
-			}),
-		}
+		Derivation::declare::<Self>(self.derivation())
 	}
 }
 

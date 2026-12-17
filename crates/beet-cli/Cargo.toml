@@ -46,7 +46,7 @@ sqlite = ["beet/sqlite"]
 testing = ["beet/testing"]
 # `beet render --accept=image/png`, a page's or document's picture drawn to a
 # png at an instant of its timeline, or a sheet of them.
-vector = ["beet/vector_raster"]
+vector = ["beet/vector_raster", "beet/vector_animated_svg"]
 # `beet export-pdf` page concatenation: pulls `lopdf` to merge the per-route
 # prints into one document. Optional so a build that only emits separate
 # per-route PDFs (or skips the command) never links `lopdf`.

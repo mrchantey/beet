@@ -75,10 +75,12 @@ pub async fn RenderPackage(
 			);
 		}
 		let router = router.ok().and_then(Result::ok).unwrap_or(root);
-		let bytes =
-			render_document(&cx, root, router, DocPath::parse(&document)?)
-				.await?;
-		return Response::ok().with_media(bytes).xok();
+		let rendered = DocumentRender::new(DocPath::parse(&document)?)
+			.with_parent(root)
+			.with_scope(router)
+			.render(&cx.world(), cx.input.clone())
+			.await?;
+		return Response::ok().with_media(rendered.media).xok();
 	}
 
 	let router = cx.world().entity(router??);
@@ -133,64 +135,6 @@ pub async fn RenderPackage(
 	Response::ok_text(written).xok()
 }
 
-/// How long a document has to load.
-const DOCUMENT_DEADLINE: Duration = Duration::from_secs(30);
-
-/// `document` built beneath the package's `root`, reading what applies at
-/// its `router`, its actions baked into its timeline, rendered as the
-/// request accepts and released.
-async fn render_document(
-	cx: &ActionContext<RequestParts>,
-	root: Entity,
-	router: Entity,
-	document: DocPath,
-) -> Result<MediaBytes> {
-	let world = cx.world();
-	let label = document.to_string();
-	let site = world
-		.with(move |world: &mut World| {
-			world
-				.spawn((
-					ChildOf(root),
-					ScopeOf(router),
-					Instance::new(document),
-				))
-				.id()
-		})
-		.await;
-	let rendered = async {
-		TemplatePending::settle_before(&world, DOCUMENT_DEADLINE).await?;
-		let loaded = world
-			.with(move |world: &mut World| {
-				world.get::<Activation>(site).is_some()
-			})
-			.await;
-		if !loaded {
-			bevybail!("`{label}` did not load, see the log for why");
-		}
-		// its actions baked, so a frame is of the timeline they make
-		#[cfg(feature = "vector")]
-		TimelineBaker::default().bake_at(&world, site).await?;
-		let parts = cx.input.clone();
-		world
-			.with(move |world: &mut World| {
-				// a render's refusal keeps its status, ie a `406`
-				DocRenderers::render(world, site, &parts)
-					.map_err(HttpError::from)?
-					.xok()
-			})
-			.await
-	}
-	.await;
-	world
-		.with(move |world: &mut World| {
-			if let Ok(entity) = world.get_entity_mut(site) {
-				entity.despawn();
-			}
-		})
-		.await;
-	rendered
-}
 #[cfg(test)]
 mod test {
 	use super::*;
@@ -464,6 +408,30 @@ mod test {
 		};
 		center("0s").await.xpect_eq([0, 0, 0, 255]);
 		center("1s").await.xpect_eq([255, 255, 255, 255]);
+	}
+
+	/// The svg `args` render, accepting `image/svg+xml`.
+	#[cfg(feature = "vector")]
+	async fn svg(dir: &TempDir, args: &str) -> String {
+		run(&format!("render {} {args}", dir.path()), MediaType::Svg)
+			.await
+			.into_result()
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap()
+	}
+
+	/// A document's and a page's actions are baked, so its svg animates the
+	/// timeline they make.
+	#[cfg(feature = "vector")]
+	#[beet::test]
+	async fn writes_an_animated_svg() {
+		let dir = picture_package();
+		let fill = r##"<animate attributeName="fill" values="#000000;#FFFFFF" begin="0" dur="1" fill="freeze"/>"##;
+		svg(&dir, "--document=grow.bsx").await.xpect_contains(fill);
+		svg(&dir, "--route=grow").await.xpect_contains(fill);
 	}
 
 	/// A document or page with no picture is refused as unacceptable.

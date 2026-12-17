@@ -69,40 +69,6 @@ impl TimelineFrameParams {
 #[derive(Debug, Default, Clone)]
 pub struct PngRenderer;
 
-impl PngRenderer {
-	/// The first `<svg>` beneath `root`, breadth first, so a picture nested
-	/// in another is drawn whole, stepping into the content a layout
-	/// transcludes ([`RenderTreeQuery`]).
-	fn view(world: &mut World, root: Entity) -> Option<Entity> {
-		world.with_state::<(ElementQuery, RenderTreeQuery), _>(
-			|(elements, tree)| {
-				tree.iter_descendants_inclusive(root).find(|entity| {
-					elements
-						.get(*entity)
-						.is_ok_and(|element| element.tag() == "svg")
-				})
-			},
-		)
-	}
-
-	/// The site above `view` its document was baked at, and the timeline
-	/// it was baked into, `None` where none was, so a frame is the picture as
-	/// it is.
-	fn baked(
-		world: &mut World,
-		view: Entity,
-	) -> Option<(Entity, BakedTimeline)> {
-		world.with_state::<AncestorQuery<(Entity, &BakedTimeline)>, _>(
-			|baked| {
-				baked
-					.get(view)
-					.ok()
-					.map(|(site, baked)| (site, baked.clone()))
-			},
-		)
-	}
-}
-
 impl DocRenderer for PngRenderer {
 	fn media_types(&self) -> Vec<MediaType> { vec![MediaType::Png] }
 
@@ -111,30 +77,24 @@ impl DocRenderer for PngRenderer {
 		cx: &mut RenderContext,
 	) -> Result<MediaBytes, RenderError> {
 		let params = cx.request.parse_params::<TimelineFrameParams>()?;
-		let Some(view) = Self::view(cx.world, cx.entity) else {
+		let Some(mut picture) = TimelinePicture::in_tree(cx.world, cx.entity)?
+		else {
 			return Err(BevyError::from(HttpError::new(
 				StatusCode::NOT_ACCEPTABLE,
 				"the page holds no `<svg>` to draw as `image/png`",
 			))
 			.into());
 		};
-		let baked = Self::baked(cx.world, view);
-		let duration = baked
-			.as_ref()
-			.map_or(Duration::ZERO, |(_, baked)| baked.timeline().duration());
-		let sheet = params.sheet(duration);
+		if let Some(scheme) = ColorSchemeParams::of(cx.request) {
+			picture = picture.with_scheme(scheme);
+		}
+		let sheet = params.sheet(picture.duration());
 		let width = match sheet {
 			Some(_) => TimelineFrameSheet::WIDTH,
 			None => TimelineRenderer::WIDTH,
 		};
-		let mut renderer =
-			TimelineRenderer::new(view).with_fit(params.fit(width));
-		if let Some((site, baked)) = &baked {
-			renderer = renderer.with_timeline(cx.world, baked, *site)?;
-		}
-		if let Some(scheme) = ColorSchemeParams::of(cx.request) {
-			renderer = renderer.with_scheme(scheme);
-		}
+		let renderer =
+			TimelineRenderer::of(picture).with_fit(params.fit(width));
 		let raster = match sheet {
 			Some(sheet) => renderer.sheet(cx.world, &sheet)?,
 			None => renderer.frame(cx.world, params.time())?,

@@ -1,7 +1,6 @@
 //! [`TimelineRenderer`], a picture in a world drawn at instants of its
 //! timeline.
 use crate::prelude::*;
-use alloc::sync::Arc;
 use beet_ui::style::AsCssValue;
 use beet_ui::style::material::colors;
 use beet_ui::style::material::typography::TypefacePlain;
@@ -42,15 +41,10 @@ use core::time::Duration;
 /// ```
 #[derive(Clone)]
 pub struct TimelineRenderer {
-	/// The outermost `<svg>` drawn.
-	view: Entity,
-	/// The timeline, and the entity the document its addresses are in was
-	/// activated at.
-	timeline: Option<(Arc<TimelineSampler>, Entity)>,
+	/// The picture and the timeline it is drawn at.
+	picture: TimelinePicture,
 	/// How large a frame is drawn.
 	fit: RasterFit,
-	/// The scheme it is drawn in, the tree's own where `None`.
-	scheme: Option<ColorScheme>,
 }
 
 impl TimelineRenderer {
@@ -58,12 +52,13 @@ impl TimelineRenderer {
 	pub const WIDTH: u32 = 1280;
 
 	/// Frames of the `<svg>` `view`, as it is, [`Self::WIDTH`] wide.
-	pub fn new(view: Entity) -> Self {
+	pub fn new(view: Entity) -> Self { Self::of(TimelinePicture::new(view)) }
+
+	/// Frames of `picture`, [`Self::WIDTH`] wide.
+	pub(crate) fn of(picture: TimelinePicture) -> Self {
 		Self {
-			view,
-			timeline: None,
+			picture,
 			fit: RasterFit::Width(Self::WIDTH),
-			scheme: None,
 		}
 	}
 
@@ -79,7 +74,7 @@ impl TimelineRenderer {
 		baked: &BakedTimeline,
 		site: Entity,
 	) -> Result<Self> {
-		self.timeline = Some((Arc::new(baked.sampler(world)?), site));
+		self.picture = self.picture.with_timeline(world, baked, site)?;
 		self.xok()
 	}
 
@@ -91,12 +86,12 @@ impl TimelineRenderer {
 
 	/// These frames drawn in `scheme`.
 	pub fn with_scheme(mut self, scheme: ColorScheme) -> Self {
-		self.scheme = Some(scheme);
+		self.picture = self.picture.with_scheme(scheme);
 		self
 	}
 
 	/// The `<svg>` drawn.
-	pub fn view(&self) -> Entity { self.view }
+	pub fn view(&self) -> Entity { self.picture.view() }
 
 	/// The picture at `time`, the timeline's values then written into
 	/// `world` and left there.
@@ -105,18 +100,8 @@ impl TimelineRenderer {
 	/// Errors where the timeline cannot be written at `time`, the view is no
 	/// `<svg>`, or the raster refuses the picture.
 	pub fn frame(&self, world: &mut World, time: Duration) -> Result<Raster> {
-		if let Some((sampler, site)) = &self.timeline {
-			sampler.apply(world, *site, time)?;
-		}
-		if let Some(scheme) = self.scheme
-			&& world.get::<ColorScheme>(self.view) != Some(&scheme)
-		{
-			world.entity_mut(self.view).insert(scheme);
-		}
-		// the shapes, their looks and the cascade synced as a tree finishing
-		// is
-		world.run_schedule(PostParseTree);
-		let view = self.view;
+		self.picture.show(world, time)?;
+		let view = self.view();
 		let markup = world
 			.with_state::<SvgRasterMarkup, _>(|markup| markup.write(view))
 			.ok_or_else(|| {
@@ -166,14 +151,14 @@ impl TimelineRenderer {
 
 	/// A rasterizer holding the faces in the picture's scope.
 	fn rasterizer(&self, world: &mut World) -> Result<SvgRasterizer> {
-		let view = self.view;
+		let view = self.view();
 		world.with_state::<ScopeFonts, _>(|fonts| fonts.rasterizer(view))
 	}
 
 	/// The picture's plain typeface as an svg `font-family`, empty where its
 	/// scope declares none, so the label is set in the first face given.
 	fn typeface(&self, world: &mut World) -> String {
-		let view = self.view;
+		let view = self.view();
 		world
 			.with_state::<RuleSetQuery, _>(|query| {
 				query.resolve(view, TypefacePlain, &mut default())
@@ -186,8 +171,8 @@ impl TimelineRenderer {
 	/// The sheet's background and its labels' ink, from the tones in the
 	/// picture's scope in its scheme, else black on white.
 	fn colors(&self, world: &mut World) -> (Color, Color) {
-		let scheme = self.scheme.unwrap_or(ColorScheme::Light);
-		let view = self.view;
+		let scheme = self.picture.scheme();
+		let view = self.view();
 		world
 			.with_state::<AncestorQuery<&ThemeTones>, _>(|tones| {
 				let tones = tones.get(view).ok()?;

@@ -404,48 +404,6 @@ impl EaseFit {
 mod test {
 	use crate::prelude::*;
 
-	/// Every ease a spline can say.
-	const EASES: [EaseFunction; 38] = [
-		EaseFunction::Linear,
-		EaseFunction::QuadraticIn,
-		EaseFunction::QuadraticOut,
-		EaseFunction::QuadraticInOut,
-		EaseFunction::CubicIn,
-		EaseFunction::CubicOut,
-		EaseFunction::CubicInOut,
-		EaseFunction::QuarticIn,
-		EaseFunction::QuarticOut,
-		EaseFunction::QuarticInOut,
-		EaseFunction::QuinticIn,
-		EaseFunction::QuinticOut,
-		EaseFunction::QuinticInOut,
-		EaseFunction::SmoothStepIn,
-		EaseFunction::SmoothStepOut,
-		EaseFunction::SmoothStep,
-		EaseFunction::SmootherStepIn,
-		EaseFunction::SmootherStepOut,
-		EaseFunction::SmootherStep,
-		EaseFunction::SineIn,
-		EaseFunction::SineOut,
-		EaseFunction::SineInOut,
-		EaseFunction::CircularIn,
-		EaseFunction::CircularOut,
-		EaseFunction::CircularInOut,
-		EaseFunction::ExponentialIn,
-		EaseFunction::ExponentialOut,
-		EaseFunction::ExponentialInOut,
-		EaseFunction::ElasticIn,
-		EaseFunction::ElasticOut,
-		EaseFunction::ElasticInOut,
-		EaseFunction::BackIn,
-		EaseFunction::BackOut,
-		EaseFunction::BackInOut,
-		EaseFunction::BounceIn,
-		EaseFunction::BounceOut,
-		EaseFunction::BounceInOut,
-		EaseFunction::Elastic(12.),
-	];
-
 	fn spline(ease: EaseFunction, fit: EaseFit) -> EaseSpline {
 		EaseSpline::of_ease(ease, &fit).unwrap()
 	}
@@ -531,7 +489,7 @@ mod test {
 		// every ease sitting too far from its spline, so a failure names them
 		let mut strays = Vec::new();
 		for fit in [EaseFit::unit(), EaseFit::free(), EaseFit::straight()] {
-			for ease in EASES {
+			for ease in EaseSpline::EASES {
 				let spline = spline(ease, fit);
 				let error = max_error(&spline, ease);
 				// a spline is fitted at fewer samples than it is measured at

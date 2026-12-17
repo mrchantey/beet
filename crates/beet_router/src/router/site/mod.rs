@@ -4,6 +4,10 @@
 //! std-only throughout: every module here builds on the `beet_ui` scene
 //! pipeline.
 
+// `<AnimatedSvgDerivation/>`: a document's picture written as an animated
+// svg
+#[cfg(feature = "vector")]
+mod animated_svg_derivation;
 #[cfg(feature = "std")]
 mod page_shell;
 // the article chrome (`<ArticleHeader/>`, `<YouTubeEmbed/>`) a layout places
@@ -66,6 +70,8 @@ mod wasm;
 #[cfg(all(feature = "std", feature = "json", feature = "scene"))]
 mod visits;
 
+#[cfg(feature = "vector")]
+pub use animated_svg_derivation::*;
 #[cfg(feature = "std")]
 pub use article_header::*;
 #[cfg(feature = "std")]
