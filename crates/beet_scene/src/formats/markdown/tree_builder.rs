@@ -454,7 +454,7 @@ impl<'a> MdTreeBuilder<'a> {
 			// whole paragraphs, a tag whose attributes wrap) reads as one
 			Event::Start(Tag::HtmlBlock) => {
 				self.in_html_block = true;
-				self.apply_html_fragment(source, range)?;
+				self.apply_html_fragment(range)?;
 			}
 			Event::Start(tag) => self.handle_start(tag, source, range),
 			Event::End(TagEnd::CodeBlock) if self.fence.is_some() => {
@@ -500,10 +500,9 @@ impl<'a> MdTreeBuilder<'a> {
 			}
 			// Both block and inline embedded HTML are tokenized and applied to
 			// the builder stack, so they become real elements rather than
-			// verbatim text. `source` is a slice of the original `'a` input, so
-			// the parsed nodes borrow from it directly.
+			// verbatim text, the parsed nodes borrowing from the `'a` input.
 			Event::Html(_) | Event::InlineHtml(_) => {
-				self.apply_html_fragment(source, range)?;
+				self.apply_html_fragment(range)?;
 			}
 			Event::FootnoteReference(label) => {
 				// <sup><a href="#{label}">{label}</a></sup>, linking the
@@ -834,11 +833,7 @@ impl<'a> MdTreeBuilder<'a> {
 	/// html blocks, the open tag in one and the close in another, and lets a
 	/// paired inline tag (`<strong>…</strong>`) wrap the markdown
 	/// text events that arrive between its open and close.
-	fn apply_html_fragment(
-		&mut self,
-		source: &'a str,
-		range: Range<usize>,
-	) -> Result {
+	fn apply_html_fragment(&mut self, range: Range<usize>) -> Result {
 		// a fragment's error is the document's, placed in it: markup is never
 		// silently kept as text
 		let tokens = BsxFragmentToken::parse_fragment(
