@@ -215,7 +215,7 @@ mod test {
 		let leaf = world.spawn(ChildOf(root)).id();
 		world
 			.entity_mut(leaf)
-			.run_async_then(async |entity| {
+			.run_async_local_then(async |entity| {
 				StoreRef::nearest::<Shelf>(&entity).await
 			})
 			.await
