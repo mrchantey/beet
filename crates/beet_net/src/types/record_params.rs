@@ -10,7 +10,7 @@ use beet_core::prelude::*;
 ///
 /// ```html
 /// <div {Record{id:"org.beet.beetmania.logo"}} {RecordParams{select:"design"}}>
-/// 	<Instance document="design/Logo.bsx" props={$record}/>
+/// 	<Instance document="design/Logo.bsx" props=$record/>
 /// </div>
 /// ```
 ///

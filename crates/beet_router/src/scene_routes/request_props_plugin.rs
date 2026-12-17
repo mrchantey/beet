@@ -977,7 +977,7 @@ mod test {
 			("Card.bsx", CARD),
 			(
 				"page.bsx",
-				r#"<main><p {Record{value:{title:"x"}}} {RecordParams}>{$record:title}</p><Instance document="./Card" props={{title:"Hi"}} {RequestProps}/></main>"#,
+				r#"<main><p {Record{value:{title:"x"}}} {RecordParams}>{$record:title}</p><Instance document="./Card" props={title:"Hi"} {RequestProps}/></main>"#,
 			),
 			("main.bsx", "<Router/>"),
 		])

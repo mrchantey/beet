@@ -358,7 +358,7 @@ mod test {
 			r#"<main>
 	<Collection name="org.beet.beetmania.logo" key="tid">
 		<StringField name="hue" default="red"/>
-		<I64Field name="size" default={{3}}/>
+		<I64Field name="size" default=3/>
 	</Collection>
 	{shown}
 </main>"#
@@ -583,7 +583,7 @@ mod test {
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn refuses_request_props_under_a_record_params() {
 		let card = r#"<I64Field name="count"/><b>{$prop:count}</b>"#;
-		let entry = r#"<main {Record{value: {count: 0}}} {RecordParams}><Instance document="./Card.bsx" props={$record} {RequestProps}/></main>"#;
+		let entry = r#"<main {Record{value: {count: 0}}} {RecordParams}><Instance document="./Card.bsx" props=$record {RequestProps}/></main>"#;
 		unsettled_with(
 			&[("main.bsx", entry), ("Card.bsx", card)],
 			(),
