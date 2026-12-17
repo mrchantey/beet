@@ -39,7 +39,7 @@ Situational cheatsheets, read before touching the subsystem:
 
 - given a plan or list of work, just do it, dont ask which to start with
 - when you think you're done, reread the instructions for any you missed.
-- plans are folders in `.agents/plans/{queue,current,done}/<plan>/`, written by `phased-plan-author` and run by `phased-plan-execute` from a numbered worktree (`worktree-provision`), never in the integration checkout.
+- plans are folders in `.agents/plans/{queue,current,done}/<plan>/`, linked from the factory repo (`~/me/factory/beet/plans`), written by `phased-plan-author` and run by `phased-plan-execute` in a runner (`/runners/rN`), never in `~/me/beet`, the operator's own checkout.
 
 ## Conventions
 
