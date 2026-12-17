@@ -105,20 +105,47 @@ mod test {
 
 	/// `check` of `site` answering JSON: its status and its diagnostics.
 	async fn check_json(site: &TempDir) -> (StatusCode, Value) {
-		let args = CliArgs::parse(&format!("check {}", site.path()));
 		let mut world = crate::commands::render_world();
 		let host = world.spawn((Router, children![Check])).id();
-		let response = world
-			.entity_mut(host)
-			.call::<Request, Response>(
-				Request::from_cli_args(args)
-					.with_header::<header::Accept>(vec![MediaType::Json]),
-			)
-			.await
-			.unwrap();
+		check_json_on(&mut world, host, site).await
+	}
+
+	/// `check` of `site` on `host` answering JSON: its status and its
+	/// diagnostics.
+	async fn check_json_on(
+		world: &mut World,
+		host: Entity,
+		site: &TempDir,
+	) -> (StatusCode, Value) {
+		let response = call_tokens(
+			world,
+			host,
+			&["check", &site.path().to_string()],
+			MediaType::Json,
+		)
+		.await;
 		let status = response.status();
 		let json = response.text().await.unwrap();
 		(status, Value::parse_json(&json).unwrap())
+	}
+
+	/// Run `tokens` on `host` accepting `accept`, answering the response.
+	async fn call_tokens(
+		world: &mut World,
+		host: Entity,
+		tokens: &[&str],
+		accept: MediaType,
+	) -> Response {
+		world
+			.entity_mut(host)
+			.call::<Request, Response>(
+				Request::from_cli_args(CliArgs::parse_tokens(
+					tokens.iter().map(|token| SmolStr::from(*token)),
+				))
+				.with_header::<header::Accept>(vec![accept]),
+			)
+			.await
+			.unwrap()
 	}
 
 	/// A clean package answers an empty list as JSON, and exits 0.
@@ -153,6 +180,61 @@ mod test {
 			.as_str()
 			.unwrap()
 			.xpect_starts_with("routes/about.md:7:");
+	}
+
+	/// A patch reaching its entity by the counted key `Router.0`, its source
+	/// then moved, answers `PositionalPatch` as JSON at `Warn`, and exits 0.
+	#[beet::test]
+	async fn answers_a_positional_patch_as_a_warning() {
+		let site = crate::commands::clean_site();
+		let main = site.path().join("main.bsx");
+		let source = format!(
+			r#"<Package name="clean"/>{}"#,
+			fs_ext::read_to_string(&main).unwrap()
+		);
+		fs_ext::write(&main, &source).unwrap();
+		let (mut world, host) =
+			crate::commands::compile::test::package_world(site.path());
+		call_tokens(
+			&mut world,
+			host,
+			&[
+				"edits/set",
+				"main.bsx#0/Router.0/org.beet.ui#theme",
+				r##"--value={"color":"#1f4a9c"}"##,
+			],
+			MediaType::Text,
+		)
+		.await
+		.status()
+		.is_success()
+		.xpect_true();
+		fs_ext::write(&main, source.replace("Clean Site", "Moved Site"))
+			.unwrap();
+
+		let (status, diagnostics) =
+			check_json_on(&mut world, host, &site).await;
+		status.is_success().xpect_true();
+		let positional = diagnostics
+			.as_list()
+			.unwrap()
+			.iter()
+			.map(|diagnostic| diagnostic.as_map().unwrap())
+			.find(|diagnostic| {
+				diagnostic.get("kind").ok()
+					== Some(&Value::str("PositionalPatch"))
+			})
+			.unwrap();
+		positional
+			.get("severity")
+			.unwrap()
+			.xpect_eq(Value::str("Warn"));
+		positional
+			.get("message")
+			.unwrap()
+			.as_str()
+			.unwrap()
+			.xpect_contains("the counted key `Router.0`");
 	}
 
 	/// A no-code site uses the beet_ui widgets (`<Form>`/`<Header>`/`<Sidebar>`/…) as live

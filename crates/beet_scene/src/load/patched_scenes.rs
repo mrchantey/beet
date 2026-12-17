@@ -24,8 +24,9 @@ pub(crate) struct PatchedScenes {
 	/// resolved body's blob and its record, its [`Provenance`] naming the compiled
 	/// scene and each patch laid over it.
 	resolved: BTreeMap<FwdPath, (Vec<u8>, EntityBodyRecord)>,
-	/// What the patches raised: each moved or orphaned patch, and a hoist
-	/// refusing what they leave.
+	/// What the patches raised: each moved or orphaned patch, a moved one
+	/// reaching its entity by a counted key, and a hoist refusing what they
+	/// leave.
 	pub warnings: Vec<CompileWarning>,
 	/// Every patch of the branch and what resolve made of it, which the
 	/// package record keeps.
@@ -119,13 +120,22 @@ impl PatchedScenes {
 				if let Some(made_against) = stored.patch().made_against()
 					&& made_against.uri.rkey().as_str() != compiled_cid.as_str()
 				{
+					let made_against =
+						Cid::parse(made_against.uri.rkey().as_str())?;
 					out.warnings.push(CompileWarning::MovedPatch {
 						target: target.clone(),
-						made_against: Cid::parse(
-							made_against.uri.rkey().as_str(),
-						)?,
+						made_against: made_against.clone(),
 						compiled: compiled_cid.clone(),
 					});
+					// a moved source can have renumbered a counted key
+					if let Some(step) = stored.patch().positional_step() {
+						out.warnings.push(CompileWarning::PositionalPatch {
+							target: target.clone(),
+							step: step.into(),
+							made_against,
+							compiled: compiled_cid.clone(),
+						});
+					}
 				}
 				if let Ok(PatchStatus::Orphaned(orphan)) = &status {
 					out.warnings.push(CompileWarning::OrphanedPatch {

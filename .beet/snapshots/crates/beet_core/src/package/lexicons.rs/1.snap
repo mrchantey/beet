@@ -172,7 +172,7 @@
     },
     "compileWarnings": {
       "items": {
-        "description": "One key naming the variant, one of `UnbuiltRuntime`, `UnwrittenPins`, `MovedPatch`, `OrphanedPatch`, `UnhoistedPatches`, `FailingInstance`, holding its payload.",
+        "description": "One key naming the variant, one of `UnbuiltRuntime`, `UnwrittenPins`, `MovedPatch`, `PositionalPatch`, `OrphanedPatch`, `UnhoistedPatches`, `FailingInstance`, holding its payload.",
         "type": "unknown"
       },
       "type": "array"

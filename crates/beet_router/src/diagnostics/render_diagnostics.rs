@@ -80,6 +80,10 @@ pub enum DiagnosticKind {
 	/// was made, until the patch is discarded
 	/// ([`CompileWarning::MovedPatch`](beet_core::prelude::CompileWarning::MovedPatch)).
 	MovedPatch,
+	/// A moved patch reaching its entity through a key markup counted, which
+	/// the source change can have renumbered onto a sibling
+	/// ([`CompileWarning::PositionalPatch`](beet_core::prelude::CompileWarning::PositionalPatch)).
+	PositionalPatch,
 	/// A branch's patch whose target is gone from its scene, kept until the
 	/// target returns
 	/// ([`CompileWarning::OrphanedPatch`](beet_core::prelude::CompileWarning::OrphanedPatch)).
@@ -107,6 +111,7 @@ impl From<&CompileWarning> for DiagnosticKind {
 	fn from(warning: &CompileWarning) -> Self {
 		match warning {
 			CompileWarning::MovedPatch { .. } => Self::MovedPatch,
+			CompileWarning::PositionalPatch { .. } => Self::PositionalPatch,
 			CompileWarning::OrphanedPatch { .. } => Self::OrphanedPatch,
 			CompileWarning::FailingInstance { .. } => Self::FailingInstance,
 			_ => Self::CompileWarning,
@@ -130,7 +135,9 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// discovered file that could not be served is an error, since the site serves
 /// without it too, and metadata breaking the [`DocMetaRules`] is an error,
 /// since it would fail to syndicate. An edit whose source moved under it is
-/// a warning, since the edit is the user's choice and still serves, and so is
+/// a warning, since the edit is the user's choice and still serves, as is one
+/// of those reaching its entity by a counted key, which may now land on a
+/// neighbor, and so is
 /// an instance an edit leaves failing, which renders its refusal in its place while
 /// a rename of a field and its instances is under way. The patches a branch
 /// keeps are counted as a warning, since a fresh clone of the sources lacks
@@ -155,6 +162,8 @@ pub struct RenderDiagnostics {
 	pub doc_meta: DiagnosticSeverity,
 	/// A patch whose source moved under it. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub moved_patch: DiagnosticSeverity,
+	/// A moved patch reaching its entity by a counted key. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub positional_patch: DiagnosticSeverity,
 	/// A patch whose target is gone. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub orphaned_patch: DiagnosticSeverity,
 	/// An instance a branch's patches leave failing. Default [`Warn`](DiagnosticSeverity::Warn).
@@ -176,6 +185,7 @@ impl Default for RenderDiagnostics {
 			unwritten_derived_file: DiagnosticSeverity::Warn,
 			doc_meta: DiagnosticSeverity::Error,
 			moved_patch: DiagnosticSeverity::Warn,
+			positional_patch: DiagnosticSeverity::Warn,
 			orphaned_patch: DiagnosticSeverity::Warn,
 			failing_instance: DiagnosticSeverity::Warn,
 			kept_patches: DiagnosticSeverity::Warn,
@@ -196,6 +206,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::UnwrittenDerivedFile => self.unwritten_derived_file,
 			DiagnosticKind::DocMeta => self.doc_meta,
 			DiagnosticKind::MovedPatch => self.moved_patch,
+			DiagnosticKind::PositionalPatch => self.positional_patch,
 			DiagnosticKind::OrphanedPatch => self.orphaned_patch,
 			DiagnosticKind::FailingInstance => self.failing_instance,
 			DiagnosticKind::KeptPatches => self.kept_patches,

@@ -9,7 +9,8 @@ use crate::prelude::*;
 /// Stable across saves: a document keeps the keys it was read with, and a new
 /// entity [mints](Self::minted) the next unused number as its decimal, so a
 /// first save reads `"0"`, `"1"`, `"2"` in file order. Any non-empty string is
-/// a key, which leaves a text format free to mint its own from structure.
+/// a key, which leaves a text format free to mint its own from structure, as
+/// markup does by [counting](Self::counted) each tag among its siblings.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -42,12 +43,52 @@ impl EntityKey {
 	pub fn minted(index: u32) -> Self { Self(SmolStr::new(index.to_string())) }
 
 	/// The number this key spells, `None` for a key that was not minted.
-	pub fn index(&self) -> Option<u32> {
-		self.0
-			.parse::<u32>()
+	pub fn index(&self) -> Option<u32> { Self::decimal(&self.0) }
+
+	/// The key markup mints for the child of `parent` that is the `index`th
+	/// tagged `tag` among its siblings, ie `0/Route.1`: a sibling of that tag
+	/// written above renumbers it, so it is
+	/// [positional](Self::positional_step).
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// EntityKey::counted(&EntityKey::ROOT, "Route", 1)
+	/// 	.unwrap()
+	/// 	.as_str()
+	/// 	.xpect_eq("0/Route.1");
+	/// ```
+	pub fn counted(parent: &EntityKey, tag: &str, index: u32) -> Result<Self> {
+		Self::parse(&format!("{parent}/{tag}.{index}"))
+	}
+
+	/// The first `/` step of this key that [`counted`](Self::counted) minted,
+	/// ie `Route.1` of `router/Route.1` or `ul.0` of `0/ul.0/+3lf2a7kq3xc2a`:
+	/// where it passes through one, a source edit adding a sibling of that tag
+	/// above renumbers it. `None` for a key of named steps alone: a root, a
+	/// `bx:ref` name, an attribute, keyed by its name, and an inserted
+	/// `+<tid>`.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let key = EntityKey::parse("router/Route.1").unwrap();
+	/// key.positional_step().xpect_eq(Some("Route.1"));
+	/// ```
+	pub fn positional_step(&self) -> Option<&str> {
+		self.0.split('/').find(|step| {
+			step.rsplit_once('.').is_some_and(|(tag, index)| {
+				!tag.is_empty()
+					&& !tag.starts_with(['@', '+'])
+					&& Self::decimal(index).is_some()
+			})
+		})
+	}
+
+	/// The number `text` spells as [`minted`](Self::minted) writes it.
+	fn decimal(text: &str) -> Option<u32> {
+		text.parse::<u32>()
 			.ok()
 			// `007` spells no minted key, so it reserves no number
-			.filter(|index| *self == Self::minted(*index))
+			.filter(|index| index.to_string() == text)
 	}
 
 	/// The element and the name of the attribute this key is, `None` for a key
@@ -100,6 +141,25 @@ mod test {
 		EntityKey::parse("07").unwrap().index().xpect_none();
 		EntityKey::parse("-1").unwrap().index().xpect_none();
 		EntityKey::parse("0/main.0").unwrap().index().xpect_none();
+	}
+
+	#[crate::test]
+	fn a_counted_step_is_positional() {
+		let step = |key: &str| {
+			EntityKey::parse(key)
+				.unwrap()
+				.positional_step()
+				.map(SmolStr::new)
+		};
+		step("0/Route.1").xpect_eq(Some("Route.1".into()));
+		step("router/Route.1").xpect_eq(Some("Route.1".into()));
+		step("0/ul.0/+3lf2a7kq3xc2a").xpect_eq(Some("ul.0".into()));
+		step("0/#text.2").xpect_eq(Some("#text.2".into()));
+		for key in ["0", "router", "router/+3lf2a7kq3xc2a", "router/@class.1"] {
+			step(key).xpect_none();
+		}
+		// a step of a decimal no count writes is no count's
+		step("router/Route.01").xpect_none();
 	}
 
 	#[crate::test]

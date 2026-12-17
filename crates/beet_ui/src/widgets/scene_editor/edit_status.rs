@@ -10,8 +10,8 @@ use beet_scene::prelude::*;
 /// Says whether the open scene is the user's edit, its branch's patches laid
 /// over its document's source by every compile ([`BranchPatches`]), and
 /// whether the source has changed under them since, with what else the
-/// compile warns of them, ie an orphaned patch or an instance they leave
-/// failing, beside a button discarding the patches: the package then shows
+/// compile warns of them, ie a moved patch reaching its entity by a counted
+/// key, an orphaned patch or an instance they leave failing, beside a button discarding the patches: the package then shows
 /// what the source compiles to, and every instance of it reloads. Empty
 /// while the open scene is unpatched.
 #[template]
@@ -65,7 +65,8 @@ impl EditShown {
 				{
 					shown.moved = true;
 				}
-				CompileWarning::OrphanedPatch { target, .. }
+				CompileWarning::PositionalPatch { target, .. }
+				| CompileWarning::OrphanedPatch { target, .. }
 					if targets.contains(target.as_str()) =>
 				{
 					shown.warnings.push(warning.to_string().into());

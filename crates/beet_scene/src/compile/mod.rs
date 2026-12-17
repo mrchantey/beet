@@ -81,8 +81,10 @@
 //! is checked too, an instance its patches leave failing a warning rather
 //! than a refusal, since the patches are the user's version. What the
 //! compile could not do without refusing (a runtime declared and never
-//! built, pins it could not write, a patch whose source moved or whose
-//! target is gone) lands on the package record as [`CompileWarnings`],
+//! built, pins it could not write, a patch whose source moved, one of those
+//! reaching its entity by a counted key the move can have renumbered, or a
+//! patch whose target is gone) lands on the package record as
+//! [`CompileWarnings`],
 //! which `beet check` reports.
 //!
 //! Two verbs follow a compile ([`PackageReleaser`]). *Release* freezes a

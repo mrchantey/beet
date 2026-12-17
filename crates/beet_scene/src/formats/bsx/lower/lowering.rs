@@ -294,7 +294,7 @@ impl Lowering<'_> {
 		parent: &EntityKey,
 		slotted: Option<&str>,
 	) -> Result {
-		let mut counts = HashMap::<SmolStr, usize>::default();
+		let mut counts = HashMap::<SmolStr, u32>::default();
 		for node in nodes {
 			self.child(node, parent, slotted, &mut counts)
 				.map_err(|error| node.span().locate(error))?;
@@ -308,7 +308,7 @@ impl Lowering<'_> {
 		node: &BsxNode,
 		parent: &EntityKey,
 		slotted: Option<&str>,
-		counts: &mut HashMap<SmolStr, usize>,
+		counts: &mut HashMap<SmolStr, u32>,
 	) -> Result {
 		// an embedded document is read first, as its root's tag keys it
 		let embedded = match node {
@@ -354,7 +354,7 @@ impl Lowering<'_> {
 	fn child_key(
 		node: &BsxNode,
 		parent: &EntityKey,
-		counts: &mut HashMap<SmolStr, usize>,
+		counts: &mut HashMap<SmolStr, u32>,
 	) -> Result<EntityKey> {
 		let tag = match node {
 			BsxNode::Element(element) => {
@@ -374,14 +374,15 @@ impl Lowering<'_> {
 		Self::counted_key(tag, parent, counts)
 	}
 
-	/// The key of the next child of `parent` tagged `tag`.
+	/// The key of the next child of `parent` tagged `tag`, its
+	/// [count](EntityKey::counted) among its siblings so far.
 	pub fn counted_key(
 		tag: &str,
 		parent: &EntityKey,
-		counts: &mut HashMap<SmolStr, usize>,
+		counts: &mut HashMap<SmolStr, u32>,
 	) -> Result<EntityKey> {
 		let count = counts.entry(tag.into()).or_default();
-		let key = EntityKey::parse(&format!("{parent}/{tag}.{count}"));
+		let key = EntityKey::counted(parent, tag, *count);
 		*count += 1;
 		key
 	}

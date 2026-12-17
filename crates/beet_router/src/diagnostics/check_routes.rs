@@ -1107,7 +1107,9 @@ mod test {
 	}
 
 	/// A patch whose document's source then changed is reported, a warning
-	/// naming the patch and both scenes, until it is discarded.
+	/// naming the patch and both scenes, until it is discarded, and a second
+	/// naming the counted key it reaches its text by, `#text.0`, which the
+	/// change can have renumbered.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn reports_a_patch_whose_source_moved() {
@@ -1123,14 +1125,23 @@ mod test {
 			.xpect_empty();
 
 		edit_source(&mut world, &store, root, "Card.bsx", "<i>three</i>").await;
-		let moved =
-			of_kind(&check(&mut world, root).await, DiagnosticKind::MovedPatch);
+		let report = check(&mut world, root).await;
+		let moved = of_kind(&report, DiagnosticKind::MovedPatch);
 		moved.len().xpect_eq(1);
 		moved[0].0.xpect_eq(DiagnosticSeverity::Warn);
 		moved[0]
 			.1
 			.as_str()
 			.xpect_contains("the source changed under the patch at `Card.bsx#");
+		let positional = of_kind(&report, DiagnosticKind::PositionalPatch);
+		positional.len().xpect_eq(1);
+		positional[0].0.xpect_eq(DiagnosticSeverity::Warn);
+		positional[0]
+			.1
+			.as_str()
+			.xpect_contains("the counted key `#text.0`")
+			.xpect_contains("`bx:ref`")
+			.xpect_contains("discard the patch");
 	}
 
 	/// The patches a branch keeps are counted, a warning naming how many a

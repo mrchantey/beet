@@ -107,6 +107,9 @@
 //! `bx:ref="name"` replaces the key with `name`, which `$entity:name` then
 //! references from anywhere in the document, before or after. Since a key is
 //! part of an address, a ref name is an identifier, `[A-Za-z][A-Za-z0-9_]*`.
+//! A kept patch survives a sibling of its entity's tag written above it by a
+//! ref name alone, since a minted key counts that tag and is renumbered
+//! ([`EntityKey::positional_step`]).
 //!
 //! ## References
 //!

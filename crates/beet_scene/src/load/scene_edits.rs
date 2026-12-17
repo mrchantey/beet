@@ -1236,6 +1236,14 @@ mod test {
 		}
 
 		async fn warnings(&self) -> Vec<String> {
+			self.compile_warnings()
+				.await
+				.iter()
+				.map(ToString::to_string)
+				.collect()
+		}
+
+		async fn compile_warnings(&self) -> Vec<CompileWarning> {
 			self.open()
 				.await
 				.package()
@@ -1244,9 +1252,6 @@ mod test {
 				.unwrap()
 				.unwrap_or_default()
 				.0
-				.iter()
-				.map(ToString::to_string)
-				.collect()
 		}
 
 		/// Keep `patch` on the main branch written straight to the
@@ -1840,5 +1845,98 @@ mod test {
 		// the patches stay on the branch
 		todos.report().await.len().xpect_eq(2);
 		todos.release().await.is_noop().xpect_true();
+	}
+
+	/// The warnings a compile raises of the patch `target` and `op` put on
+	/// `main.bsx` compiled from `source`, then of it once `main.bsx`
+	/// compiles from `moved`: each a moved patch's target, or a counted
+	/// step a moved patch reaches by.
+	async fn moved_warnings(
+		source: &str,
+		moved: &str,
+		target: &str,
+		op: PatchOp,
+	) -> [Vec<SmolStr>; 2] {
+		let todos = Todos::new(&[("main.bsx", source)]).await;
+		todos
+			.open()
+			.await
+			.put_patch(
+				&todos.parsers(),
+				PatchRecord::parse(target, op).unwrap(),
+			)
+			.await
+			.unwrap();
+		let warned = async || {
+			todos
+				.compile_warnings()
+				.await
+				.into_iter()
+				.filter_map(|warning| match warning {
+					CompileWarning::MovedPatch { target, .. } => Some(target),
+					CompileWarning::PositionalPatch { step, .. } => Some(step),
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+		};
+		let before = warned().await;
+		todos.compile("main.bsx", moved).await;
+		[before, warned().await]
+	}
+
+	/// A patch reaching its entity by a counted key is named once its
+	/// source moves, since the paragraph written above renumbers `p.1`
+	/// onto the old `p.0`, and not while its source stands still.
+	#[beet_core::test]
+	async fn a_moved_patch_through_a_counted_key_is_named() {
+		let [before, after] = moved_warnings(
+			"<main><p>a</p><p>b</p></main>",
+			"<main><p>new</p><p>a</p><p>b</p></main>",
+			"main.bsx#0/p.1",
+			PatchOp::Remove,
+		)
+		.await;
+		before.xpect_empty();
+		after.xpect_eq(vec![
+			SmolStr::new("main.bsx#0/p.1"),
+			SmolStr::new("p.1"),
+		]);
+	}
+
+	/// A `bx:ref` name survives a renumbering, so a moved patch through
+	/// one is only moved.
+	#[beet_core::test]
+	async fn a_moved_patch_through_a_name_is_only_moved() {
+		let [_, after] = moved_warnings(
+			r#"<main><p>a</p><p bx:ref="second">b</p></main>"#,
+			r#"<main><p>new</p><p>a</p><p bx:ref="second">b</p></main>"#,
+			"main.bsx#second",
+			PatchOp::Remove,
+		)
+		.await;
+		after.xpect_eq(vec![SmolStr::new("main.bsx#second")]);
+	}
+
+	/// An insert is named by the counted sibling it follows.
+	#[beet_core::test]
+	async fn a_moved_insert_after_a_counted_sibling_is_named() {
+		let inserted = ScenePatch::insert_key(&EntityKey::ROOT);
+		let [_, after] = moved_warnings(
+			r#"<main><p>a</p><p bx:ref="second">b</p></main>"#,
+			r#"<main><p>new</p><p>a</p><p bx:ref="second">b</p></main>"#,
+			&format!("main.bsx#{inserted}"),
+			PatchOp::Insert {
+				after: Some(EntityKey::parse("0/p.0").unwrap()),
+				components: EntityBody::from(Map::new([(
+					DefId::of::<ChildOf>().as_str(),
+					EntityKey::ROOT.reference(),
+				)])),
+			},
+		)
+		.await;
+		after.xpect_eq(vec![
+			SmolStr::new(format!("main.bsx#{inserted}")),
+			SmolStr::new("p.0"),
+		]);
 	}
 }

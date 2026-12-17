@@ -53,6 +53,21 @@ pub enum CompileWarning {
 		/// The body cid of the scene its document compiles to now.
 		compiled: Cid,
 	},
+	/// A [`MovedPatch`](Self::MovedPatch) reaching its entity through a key
+	/// markup counted, so the source change can have renumbered it and the
+	/// patch now lands on a neighbor: inserting a `<Route>` above `Route.1`
+	/// makes the old `Route.1` the new `Route.2`.
+	PositionalPatch {
+		/// The patch's target, its scoped address.
+		target: SmolStr,
+		/// The first counted step it reaches by
+		/// ([`PatchRecord::positional_step`]), ie `Route.1`.
+		step: SmolStr,
+		/// The body cid of the scene it was made against.
+		made_against: Cid,
+		/// The body cid of the scene its document compiles to now.
+		compiled: Cid,
+	},
 	/// A patch resolve could not lay over its scene as written, its target
 	/// gone from the scene its document compiles to: kept on the branch,
 	/// applying again once the target returns.
@@ -92,6 +107,7 @@ impl CompileWarning {
 		matches!(
 			self,
 			Self::MovedPatch { .. }
+				| Self::PositionalPatch { .. }
 				| Self::OrphanedPatch { .. }
 				| Self::UnhoistedPatches { .. }
 				| Self::FailingInstance { .. }
@@ -130,6 +146,20 @@ impl core::fmt::Display for CompileWarning {
 				 made against {made_against}, its document now compiles to \
 				 {compiled}; discard it to take the source (`beet \
 				 edits/discard`)"
+			),
+			Self::PositionalPatch {
+				target,
+				step,
+				made_against,
+				compiled,
+			} => write!(
+				f,
+				"the patch at `{target}` reaches its entity through the \
+				 counted key `{step}`, which the source change from \
+				 {made_against} to {compiled} can have renumbered onto a \
+				 sibling: name the entity with `bx:ref` where its document is \
+				 a `.bsx`, else discard the patch (`beet edits/discard`) and \
+				 make it again"
 			),
 			Self::OrphanedPatch {
 				target,

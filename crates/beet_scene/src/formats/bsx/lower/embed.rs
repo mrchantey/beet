@@ -39,7 +39,7 @@ impl Lowering<'_> {
 	pub fn embedded_key(
 		document: &ParsedDocument,
 		parent: &EntityKey,
-		counts: &mut HashMap<SmolStr, usize>,
+		counts: &mut HashMap<SmolStr, u32>,
 	) -> Result<EntityKey> {
 		let tag = document
 			.body

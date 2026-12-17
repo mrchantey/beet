@@ -232,6 +232,13 @@ impl SceneAddress {
 	/// entity.
 	pub fn entity(&self) -> Option<&EntityKey> { self.place.last() }
 
+	/// The first [positional step](EntityKey::positional_step) of the
+	/// place, read over each document it enters, ie `Route.1` of
+	/// `main.bsx#router/Route.1`: what a source edit can renumber under it.
+	pub fn positional_step(&self) -> Option<&str> {
+		self.place.iter().find_map(EntityKey::positional_step)
+	}
+
 	/// The component's def id, `None` for no component or one named as
 	/// markup names it.
 	pub fn def(&self) -> Option<&DefId> {
@@ -540,6 +547,21 @@ mod test {
 			.unwrap()
 			.clone()
 			.xpect_eq(def("org.beet.ui#theme"));
+	}
+
+	#[crate::test]
+	fn a_positional_step_in_any_document() {
+		let step = |text: &str| {
+			SceneAddress::parse(text, AddressRoot::Scene)
+				.unwrap()
+				.positional_step()
+				.map(SmolStr::new)
+		};
+		step("main.bsx#router/Route.1/org.beet.core#value")
+			.xpect_eq(Some("Route.1".into()));
+		step("main.bsx#router>0/p.2").xpect_eq(Some("p.2".into()));
+		step("main.bsx#router/org.beet.ui#theme").xpect_none();
+		step("main.bsx#org.beet.ui#theme").xpect_none();
 	}
 
 	#[crate::test]

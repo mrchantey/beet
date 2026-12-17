@@ -199,6 +199,26 @@ impl PatchRecord {
 		self
 	}
 
+	/// The first [positional step](EntityKey::positional_step) this patch
+	/// reaches by, its target's, else the sibling an insert or a move follows
+	/// or the parent a move names: where one is, a source edit can renumber
+	/// it onto a neighbor.
+	pub fn positional_step(&self) -> Option<&str> {
+		let named = match &self.op {
+			PatchOp::Insert { after, .. } => [after.as_ref(), None],
+			PatchOp::Move { parent, after } => {
+				[parent.as_ref(), after.as_ref()]
+			}
+			PatchOp::Set(_) | PatchOp::Remove => [None, None],
+		};
+		self.target.positional_step().or_else(|| {
+			named
+				.into_iter()
+				.flatten()
+				.find_map(EntityKey::positional_step)
+		})
+	}
+
 	/// The key a layer holds this patch at: the digest of its target,
 	/// `<branch>:` before it for an author's, so one target is one record
 	/// per branch.
@@ -491,6 +511,37 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("more than one");
+	}
+
+	/// A patch reaches a counted step by its target, or by the keys an
+	/// insert or a move names.
+	#[crate::test]
+	fn reaches_a_positional_step() {
+		let key = |text: &str| Some(EntityKey::parse(text).unwrap());
+		let step = |target: &str, op: PatchOp| {
+			PatchRecord::parse(target, op)
+				.unwrap()
+				.positional_step()
+				.map(SmolStr::new)
+		};
+		step("main.bsx#router/Route.1", PatchOp::Remove)
+			.xpect_eq(Some("Route.1".into()));
+		step("main.bsx#router", PatchOp::Remove).xpect_none();
+		step("main.bsx#router/+3lf2a7kq3xc2a", PatchOp::Insert {
+			after: key("router/Route.0"),
+			components: default(),
+		})
+		.xpect_eq(Some("Route.0".into()));
+		step("main.bsx#router/+3lf2a7kq3xc2a", PatchOp::Insert {
+			after: key("router/docs"),
+			components: default(),
+		})
+		.xpect_none();
+		step("main.bsx#docs", PatchOp::Move {
+			parent: key("0/nav.0"),
+			after: None,
+		})
+		.xpect_eq(Some("nav.0".into()));
 	}
 
 	/// A body read at a key its target does not digest to is refused, and
