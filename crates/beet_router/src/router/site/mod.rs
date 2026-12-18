@@ -77,6 +77,10 @@ mod template_source;
 mod wasm;
 // a site's page-load count: the control announcing a load and the count a
 // page shows, a counter of the package's records
+// `<VideoDerivation/>`: a document's timeline exported as an mp4, native
+// only since `ffmpeg` encodes it
+#[cfg(all(feature = "vector_video", not(target_arch = "wasm32")))]
+mod video_derivation;
 #[cfg(all(feature = "std", feature = "json", feature = "scene"))]
 mod visits;
 
@@ -122,6 +126,8 @@ pub use syndication::*;
 pub use template_source::*;
 #[cfg(feature = "vector_audio")]
 pub use tone_derivation::*;
+#[cfg(all(feature = "vector_video", not(target_arch = "wasm32")))]
+pub use video_derivation::*;
 #[cfg(all(feature = "std", feature = "json", feature = "scene"))]
 pub use visits::*;
 #[cfg(feature = "std")]

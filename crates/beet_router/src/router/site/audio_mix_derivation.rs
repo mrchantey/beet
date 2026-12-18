@@ -54,19 +54,7 @@ pub async fn AudioMixDerivation(
 			request(MediaType::Vtt),
 		])
 		.await?;
-	// every document of the package the timeline built, the mixed first
-	let mut read = Vec::new();
-	let package = rendered.documents.first().map(|(package, _)| package);
-	for (_, path) in rendered
-		.documents
-		.iter()
-		.filter(|(of, _)| Some(of) == package)
-	{
-		read.push(ProvenanceSource::file(
-			path.clone(),
-			&cx.input.get(path).await?,
-		));
-	}
+	let read = rendered.provenance(&cx.input).await?;
 	let mut outputs = DerivationOutputs::default();
 	for (media, extension) in rendered.media.into_iter().zip(["ogg", "vtt"]) {
 		outputs

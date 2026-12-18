@@ -257,6 +257,7 @@ test-all *args:
 	step test-crate beet-cli --no-fail-fast {{ args }}
 	step test-crate beet --no-fail-fast {{ args }}
 	step test-browser --no-fail-fast {{ args }}
+	step test-video --no-fail-fast {{ args }}
 	if (( ${#failed[@]} )); then
 		printf 'test-all: failed %s\n' "${failed[@]}" >&2
 		exit 1
@@ -592,6 +593,14 @@ test-vector-rig *args:
 # paid calls.
 test-voice-rig *args:
 	cargo test -p beet-cli --test voice_rig --features voice_rig {{ args }} -- --include-ignored
+
+# Video export against the `ffmpeg` installed here, each case refused naming
+# it where none is: an mp4's streams, sound, words and frames, two exports the
+# same bytes, a `<VideoDerivation/>` and `beet export-video`.
+test-video *args:
+	cargo test -p beet_vector $(just _core-features beet_vector) --lib {{ args }} -- --include-ignored video
+	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored video_derivation
+	cargo test -p beet-cli --all-features {{ args }} -- --include-ignored export_video
 
 # The native browser-driving smoketests: the beet_net webdriver suite against
 # local fixtures, and the example pages booting the wasm binary in the tab (which

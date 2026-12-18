@@ -39,6 +39,10 @@ opus = ["audio", "beet_av/opus"]
 # `<StaticPlayer/>` a page with no runtime plays an animated svg and its
 # sound with, and the `BakedPlayer` a runtime plays the same declaration with.
 player = ["ui", "audio", "beet_ui/net", "beet_ui/scene"]
+# Video: a picture's timeline exported as an mp4, its frames drawn by the
+# raster and encoded with its sound and cues by `ffmpeg`, which it runs, so
+# native only.
+video = ["raster", "audio", "beet_core/fs"]
 # The browser smoketests (`just test-browser`): the animated svg seeked in
 # headless Chromium against the sampler's frames, and with `player` and
 # `opus` the static player served and played.

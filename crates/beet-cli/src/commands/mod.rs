@@ -9,6 +9,8 @@ mod diff;
 mod diff_png;
 mod edits;
 mod export_pdf;
+#[cfg(all(feature = "vector", not(target_arch = "wasm32")))]
+mod export_video;
 mod members;
 mod package_arg;
 #[cfg(feature = "pdf")]
@@ -39,6 +41,8 @@ pub use compile::*;
 pub use diff::*;
 pub use edits::*;
 pub use export_pdf::*;
+#[cfg(all(feature = "vector", not(target_arch = "wasm32")))]
+pub use export_video::*;
 pub use members::*;
 pub(crate) use package_arg::*;
 pub use permissions::*;
@@ -88,6 +92,8 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<CaptureScreenshot>();
 		#[cfg(feature = "qrcode")]
 		app.register_type::<QrCode>();
+		#[cfg(all(feature = "vector", not(target_arch = "wasm32")))]
+		app.register_type::<ExportVideo>();
 		// NOTE: deploy tags are NOT allowlisted here. Structure is universal: a
 		// build without those features loads the same document and leaves an
 		// inert entity holding each as `Unregistered`, instead of relying on a

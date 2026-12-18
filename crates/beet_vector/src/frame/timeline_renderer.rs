@@ -149,6 +149,13 @@ impl TimelineRenderer {
 		raster.xok()
 	}
 
+	/// What a frame is drawn over where nothing else is, ie by a video,
+	/// which has no transparency: the scheme's `Background` from the tones
+	/// in the picture's scope, else white.
+	pub(crate) fn background(&self, world: &mut World) -> Color {
+		self.colors(world).0
+	}
+
 	/// A rasterizer holding the faces in the picture's scope.
 	fn rasterizer(&self, world: &mut World) -> Result<SvgRasterizer> {
 		let view = self.view();

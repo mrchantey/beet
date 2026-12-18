@@ -59,19 +59,7 @@ pub async fn AnimatedSvgDerivation(
 		.with_scope(cx.id())
 		.render(&cx.world(), [request.parts().clone()])
 		.await?;
-	// every document of the package the picture built, the drawn first
-	let mut read = Vec::new();
-	let package = rendered.documents.first().map(|(package, _)| package);
-	for (_, path) in rendered
-		.documents
-		.iter()
-		.filter(|(of, _)| Some(of) == package)
-	{
-		read.push(ProvenanceSource::file(
-			path.clone(),
-			&cx.input.get(path).await?,
-		));
-	}
+	let read = rendered.provenance(&cx.input).await?;
 	let mut outputs = DerivationOutputs::default();
 	outputs
 		.write(

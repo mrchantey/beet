@@ -130,6 +130,7 @@ stays, an inert tag in a lean build.
 	<PermissionsRevoke/>
 	<AnalyticsReport/>
 	<ExportPdf/>
+	<ExportVideo/>
 	<CaptureScreenshot/>
 	<SyncStores/>
 	<VerifyStores/>

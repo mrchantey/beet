@@ -396,6 +396,9 @@ impl Plugin for RouterPlugin {
 			// a document's sound and its cues, the files a static player plays
 			#[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
 			app.register_type::<AudioMixDerivation>();
+			// a document's timeline exported as an mp4
+			#[cfg(all(feature = "vector_video", not(target_arch = "wasm32")))]
+			app.register_type::<VideoDerivation>();
 
 			// cross-transport analytics: the request-middleware type is serde/std,
 			// registered so `<AnalyticsMiddleware/>` can author it. The storage +

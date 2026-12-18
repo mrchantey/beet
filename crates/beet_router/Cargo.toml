@@ -123,6 +123,10 @@ vector = ["std", "dep:beet_vector", "beet_vector/raster", "beet_vector/animated_
 # cues derived by `<SpeechDerivation/>`, `<ToneDerivation/>` and
 # `<AudioMixDerivation/>`.
 vector_audio = ["vector", "beet_vector/audio", "beet_vector/player", "beet_vector/opus", "dep:beet_av"]
+# A document's timeline exported as an mp4 with its sound and cues
+# (`beet_vector/video`), derived by `<VideoDerivation/>`; encoding runs
+# `ffmpeg`, so it derives only where that is installed.
+vector_video = ["vector_audio", "beet_vector/video"]
 # The multi-tenant SSH-TUI server (`SshTuiServer`): serves each SSH connection its
 # own navigable terminal, all browsing the same router, alongside the http server.
 ssh = ["tui", "beet_net/russh_server"]

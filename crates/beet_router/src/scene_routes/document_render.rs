@@ -8,10 +8,13 @@ use core::time::Duration;
 /// Renders one document of a package once, in process: built [`Inert`]
 /// beneath its parent, reading what applies there and at its scope, its
 /// actions baked into its timeline where the `vector` feature draws one, else
-/// never run, rendered as each request accepts and released. `beet render --document` answers with it,
-/// and a derivation drawing a document writes what it answers, ie
-/// [`AnimatedSvgDerivation`], or several renders of one bake, ie a sound and
-/// its cues.
+/// never run, rendered as each request accepts and released.
+/// `beet render --document` answers with it, and a derivation drawing a
+/// document writes what it answers, ie
+/// [`AnimatedSvgDerivation`](crate::prelude::AnimatedSvgDerivation), or
+/// several renders of one bake, ie a sound and its cues. Work a render cannot
+/// do in one world access, ie a video drawn a frame at a time, is given the
+/// built document instead ([`Self::build_then`]).
 #[derive(Debug, Clone)]
 pub struct DocumentRender {
 	/// The document rendered.
@@ -23,6 +26,16 @@ pub struct DocumentRender {
 	scope: Option<Entity>,
 }
 
+/// A document a [`DocumentRender`] built, settled and baked, held until
+/// released ([`DocumentRender::build_then`]).
+#[derive(Debug, Clone)]
+pub struct BuiltDocument {
+	/// Where it was built, holding its timeline where it was baked.
+	pub site: Entity,
+	/// Every document built, its package and path, the one rendered first.
+	pub documents: Vec<(PackageKey, FwdPath)>,
+}
+
 /// What a [`DocumentRender`] answered and every document it built.
 #[derive(Debug, Clone)]
 pub struct RenderedDocument {
@@ -30,6 +43,52 @@ pub struct RenderedDocument {
 	pub media: Vec<MediaBytes>,
 	/// Every document built, its package and path, the one rendered first.
 	pub documents: Vec<(PackageKey, FwdPath)>,
+}
+
+impl BuiltDocument {
+	/// A derivation's provenance: every document of the package the built
+	/// one is in, read from `store`.
+	///
+	/// # Errors
+	/// Errors where one cannot be read from `store`.
+	pub async fn provenance(
+		&self,
+		store: &BlobStore,
+	) -> Result<Vec<ProvenanceSource>> {
+		provenance(&self.documents, store).await
+	}
+}
+
+impl RenderedDocument {
+	/// A derivation's provenance: every document of the package the
+	/// rendered one is in, read from `store`.
+	///
+	/// # Errors
+	/// Errors where one cannot be read from `store`.
+	pub async fn provenance(
+		&self,
+		store: &BlobStore,
+	) -> Result<Vec<ProvenanceSource>> {
+		provenance(&self.documents, store).await
+	}
+}
+
+/// Every document of the package the first of `documents` is in, read from
+/// `store`, so editing the document or a part it instances makes what was
+/// derived from it stale.
+async fn provenance(
+	documents: &[(PackageKey, FwdPath)],
+	store: &BlobStore,
+) -> Result<Vec<ProvenanceSource>> {
+	let package = documents.first().map(|(package, _)| package);
+	let mut read = Vec::new();
+	for (_, path) in documents.iter().filter(|(of, _)| Some(of) == package) {
+		read.push(ProvenanceSource::file(
+			path.clone(),
+			&store.get(path).await?,
+		));
+	}
+	read.xok()
 }
 
 impl DocumentRender {
@@ -73,6 +132,40 @@ impl DocumentRender {
 		requests: impl IntoIterator<Item = RequestParts>,
 	) -> Result<RenderedDocument> {
 		let requests = requests.into_iter().collect::<Vec<_>>();
+		self.build_then(world, async |built| {
+			let site = built.site;
+			let media = world
+				.with(move |world: &mut World| -> Result<Vec<MediaBytes>> {
+					requests
+						.iter()
+						.map(|parts| {
+							DocRenderers::render(world, site, parts)
+								.map_err(HttpError::from)?
+								.xok()
+						})
+						.collect()
+				})
+				.await?;
+			RenderedDocument {
+				media,
+				documents: built.documents,
+			}
+			.xok()
+		})
+		.await
+	}
+
+	/// The document built, settled and its actions baked, given to `func`,
+	/// then released whatever `func` answers, for work a render cannot do in
+	/// one world access, ie a video drawing a frame at a time.
+	///
+	/// # Errors
+	/// Errors as [`Self::render`] does before rendering, or as `func` does.
+	pub async fn build_then<O>(
+		&self,
+		world: &AsyncWorld,
+		func: impl AsyncFnOnce(BuiltDocument) -> Result<O>,
+	) -> Result<O> {
 		if self.parent.is_none() && self.scope.is_none() {
 			bevybail!(
 				"`{}` is rendered with no parent or scope to read its package \
@@ -97,7 +190,10 @@ impl DocumentRender {
 				site.insert(Instance::new(document)).id()
 			})
 			.await;
-		let rendered = self.render_site(world, site, requests).await;
+		let built = match self.build_site(world, site).await {
+			Ok(built) => func(built).await,
+			Err(err) => Err(err),
+		};
 		world
 			.with(move |world: &mut World| {
 				if let Ok(entity) = world.get_entity_mut(site) {
@@ -105,16 +201,15 @@ impl DocumentRender {
 				}
 			})
 			.await;
-		rendered
+		built
 	}
 
-	/// The document loading at `site`, settled, baked and rendered.
-	async fn render_site(
+	/// The document loading at `site`, settled and baked.
+	async fn build_site(
 		&self,
 		world: &AsyncWorld,
 		site: Entity,
-		requests: Vec<RequestParts>,
-	) -> Result<RenderedDocument> {
+	) -> Result<BuiltDocument> {
 		TemplatePending::settle_before(world, Self::DEADLINE).await?;
 		let (documents, failed) = world
 			.with(move |world: &mut World| {
@@ -135,19 +230,7 @@ impl DocumentRender {
 		beet_vector::prelude::TimelineBaker::default()
 			.bake_at(world, site)
 			.await?;
-		let media = world
-			.with(move |world: &mut World| -> Result<Vec<MediaBytes>> {
-				requests
-					.iter()
-					.map(|parts| {
-						DocRenderers::render(world, site, parts)
-							.map_err(HttpError::from)?
-							.xok()
-					})
-					.collect()
-			})
-			.await?;
-		RenderedDocument { media, documents }.xok()
+		BuiltDocument { site, documents }.xok()
 	}
 
 	/// Every document activated at or beneath `site`, depth first, each

@@ -20,6 +20,8 @@ mod timeline;
 #[cfg(feature = "action")]
 mod tween;
 mod vector_plugin;
+#[cfg(all(feature = "video", not(target_arch = "wasm32")))]
+mod video;
 
 /// The beet_vector prelude.
 pub mod prelude {
@@ -39,6 +41,8 @@ pub mod prelude {
 	#[cfg(feature = "action")]
 	pub use crate::tween::*;
 	pub use crate::vector_plugin::*;
+	#[cfg(all(feature = "video", not(target_arch = "wasm32")))]
+	pub use crate::video::*;
 	pub(crate) use beet_core::prelude::*;
 	pub(crate) use beet_scene::prelude::*;
 	#[cfg(feature = "ui")]

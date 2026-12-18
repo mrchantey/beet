@@ -671,6 +671,10 @@ vector_animated_svg = ["vector", "beet_vector/animated_svg", "beet_router?/vecto
 # and lines, tones and a document's mix and cues derived by
 # `<SpeechDerivation/>`, `<ToneDerivation/>` and `<AudioMixDerivation/>`.
 vector_audio = ["vector", "beet_vector/audio", "beet_vector/player", "beet_vector/opus", "beet_router?/vector_audio"]
+# Video (beet_vector's `video`): a document's timeline exported as an mp4 with
+# its sound and cues by `beet export-video`, and derived by
+# `<VideoDerivation/>`, natively where `ffmpeg` is installed.
+vector_video = ["vector_raster", "vector_audio", "beet_vector/video", "beet_router?/vector_video"]
 # Audio and video devices and the processing between a device and a wire
 # (beet_av), with its actions, registered by `BeetPlugins`.
 av = ["dep:beet_av", "action", "beet_av/action"]
