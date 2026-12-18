@@ -57,6 +57,7 @@ impl Default for CharacterDrive {
 /// patrol is the two alternating.
 pub(crate) fn drive_character(
 	time: When<Res<Time>>,
+	mut frames: MessageWriter<RequestFrame>,
 	mut query: Query<
 		(&DifferentialDrive, &mut Transform),
 		With<CharacterDrive>,
@@ -65,10 +66,13 @@ pub(crate) fn drive_character(
 	let dt = time.delta_secs();
 	for (command, mut transform) in query.iter_mut() {
 		let angular = command.angular.as_rad_per_sec();
+		let linear = command.linear.as_mm_per_sec();
+		if angular != 0.0 || linear != 0.0 {
+			frames.write(RequestFrame);
+		}
 		if angular != 0.0 {
 			transform.rotate_y(angular * dt);
 		}
-		let linear = command.linear.as_mm_per_sec();
 		if linear != 0.0 {
 			let forward = transform.rotation * Vec3::Z;
 			transform.translation += forward * linear * dt;

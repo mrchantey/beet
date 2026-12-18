@@ -1,0 +1,28 @@
+[package]
+name = "beet_factory"
+version.workspace = true
+edition.workspace = true
+description = "The software factory's own model: reviews, plans and runners, served as its inbox"
+documentation = "https://docs.rs/beet_factory"
+homepage.workspace = true
+repository.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+harness = false
+
+[dependencies]
+beet_core = { workspace = true, features = ["std", "fs"] }
+# the request a widget renders for, and the url space its links resolve in
+beet_router = { workspace = true, features = ["scene"] }
+# the package's documents a widget lists, and the markdown it loads
+beet_scene = { workspace = true, features = ["std", "markdown"] }
+beet_ui = { workspace = true, features = ["std", "rsx", "style", "template", "scene"] }
+bevy = { workspace = true }
+
+[dev-dependencies]
+beet_core = { workspace = true, features = ["testing"] }
+beet_net = { workspace = true }
+beet_router = { workspace = true, features = ["scene", "compile", "markdown"] }

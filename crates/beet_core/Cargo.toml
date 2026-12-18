@@ -219,7 +219,6 @@ uuid = ["dep:uuid", "bevy_reflect/uuid"]
 # fs is std-only (notify/async-fs); it rides `uuid` for `tempdir`'s directory names.
 fs = [
 	"dep:notify",
-	"dep:notify-debouncer-full",
 	"dep:async-fs",
 	"dep:async-process",
 	"dep:blocking",
@@ -371,7 +370,6 @@ blocking = { workspace = true, optional = true }
 ## fs
 async-fs = { workspace = true, optional = true }
 notify = { version = "8", optional = true }
-notify-debouncer-full = { version = "0.7", optional = true }
 ctrlc = { version = "3", optional = true }
 
 # the zstd C library, `jsonl`'s native backend. Hosted targets only: a bare

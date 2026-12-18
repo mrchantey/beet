@@ -82,6 +82,7 @@ mod derived;
 mod despawn_after;
 mod entity_target_event;
 mod error_report;
+mod frame_request;
 // the gap between updates where the host is the JS event loop
 #[cfg(all(feature = "bevy_async", feature = "std", target_arch = "wasm32"))]
 mod frame_gap;
@@ -134,6 +135,7 @@ pub use error_report::*;
 	target_arch = "wasm32"
 ))]
 pub(crate) use frame_gap::*;
+pub use frame_request::*;
 pub use global_entity::*;
 pub use group::*;
 #[cfg(feature = "bevy_async")]

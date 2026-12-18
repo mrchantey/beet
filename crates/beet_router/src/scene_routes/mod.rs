@@ -41,6 +41,8 @@ pub use document_render::*;
 // a package document served as a page, its scene activated per request
 mod scene_page;
 pub use scene_page::*;
+mod document_links;
+pub use document_links::*;
 // what a page activated per request does when its package reloads
 mod page_reload;
 pub(crate) use page_reload::*;

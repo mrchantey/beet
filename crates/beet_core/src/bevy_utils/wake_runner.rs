@@ -1,5 +1,7 @@
-//! [`WakeRunnerPlugin`]: the headless schedule loop whose frame gap is spent
-//! running the main thread's task executors rather than sleeping.
+//! [`WakeRunnerPlugin`]: the headless schedule loop that rests while nothing
+//! happens, spending the gap between updates running the main thread's task
+//! executors.
+use super::frame_request::Wake;
 use crate::prelude::*;
 use bevy::app::PluginsState;
 use bevy::tasks::AsyncComputeTaskPool;
@@ -7,9 +9,24 @@ use bevy::tasks::ComputeTaskPool;
 use bevy::tasks::IoTaskPool;
 use core::time::Duration;
 
-/// The native headless runner: one [`App::update`] per frame, and between
-/// frames the world's own executor and the task pools' main-thread executors
-/// run until the next frame is due.
+/// The native headless runner: one [`App::update`] per frame while anything
+/// is happening, none while nothing is, and between updates the world's own
+/// executor and the task pools' main-thread executors run.
+///
+/// After an update the runner rests, parked on the executors' wakers, until
+/// its [`FrameWaker`] wakes or the [`rest`](Self::rest) heartbeat elapses.
+/// The waker wakes for an update when one of the world's tasks does (a
+/// request arriving, a file changing, a timer firing, each waking the task
+/// awaiting it), and when a system with work advancing by [`Time`] writes
+/// [`RequestFrame`]. Updates are never closer than a [`frame`](Self::frame)
+/// apart, so a system's work advances at the frame rate rather than spinning.
+///
+/// A task on a worker thread reaches the world through requests the sync
+/// point serves, one at a time when it awaits each in turn. Those the runner
+/// serves the moment they are queued, running the sync point alone, so a
+/// chain of them, ie the hops of an http request through its router, costs
+/// what its work costs rather than a frame each. The update its changes need
+/// follows a frame later.
 ///
 /// Bevy's `ScheduleRunnerPlugin::run_loop` sleeps out the gap, and a task
 /// spawned onto the world thread (every `spawn_local`, and every spawn in a
@@ -18,45 +35,107 @@ use core::time::Duration;
 /// store call landing on the `blocking` pool, is woken microseconds later and
 /// then waits for the next frame, so each sequential `.await` costs a whole
 /// frame however fast its work was. Here the gap is a `block_on` parked on
-/// the executors' wakers: a woken task is polled at once, and an idle `App`
-/// still sleeps to the frame.
+/// the executors' wakers: a woken task is polled at once.
 ///
 /// A poll that computes for longer than the frame still holds the loop for
 /// that long, as it does under any single-threaded executor.
 pub struct WakeRunnerPlugin {
 	/// The minimum time between updates.
 	pub frame: Duration,
+	/// The longest time between updates, for a system that polls a source
+	/// with no waker, ie bevy's asset server draining its finished loads.
+	pub rest: Duration,
+	/// Whether each schedule runs its systems across the compute pool, as
+	/// bevy's multithreaded executor does, rather than one after another on
+	/// this thread. Off by default: the updates of a server or a tool are
+	/// hundreds of systems with little to do, where handing each to another
+	/// thread costs more than the work, around four hundred context switches
+	/// an update in the all-features build against two. A headless
+	/// simulation whose systems compute turns it on.
+	pub parallel: bool,
 }
 
 impl WakeRunnerPlugin {
-	/// A runner updating at most every `frame`.
-	pub fn new(frame: Duration) -> Self { Self { frame } }
+	/// The default heartbeat at rest.
+	pub const REST: Duration = Duration::from_secs(10);
 
-	/// Runs the world's executor and every main-thread executor until
-	/// `deadline` elapses, parked on their wakers in between.
-	fn run_tasks_for(spawner: &AsyncSpawner, deadline: Duration) {
+	/// A runner updating at most every `frame`.
+	pub fn new(frame: Duration) -> Self {
+		Self {
+			frame,
+			rest: Self::REST,
+			parallel: false,
+		}
+	}
+
+	/// Gives every schedule bevy's single-threaded executor.
+	fn run_single_threaded(app: &mut App) {
+		for (_, schedule) in
+			app.world_mut().resource_mut::<Schedules>().iter_mut()
+		{
+			schedule.set_executor(
+				bevy::ecs::schedule::SingleThreadedExecutor::new(),
+			);
+		}
+	}
+
+	/// Rests between the update that began at `start` and the next, serving
+	/// the world's requests as they arrive. The next is due a frame after
+	/// `start` once anything wakes the runner, else at rest's end.
+	fn rest(
+		&self,
+		app: &mut App,
+		spawner: &AsyncSpawner,
+		waker: &FrameWaker,
+		start: Instant,
+	) {
+		let mut due = start + self.rest;
+		while let Some(wake) = Self::run_tasks_until(spawner, waker, due) {
+			if wake == Wake::Requests {
+				beet_async::async_world_sync_point::<BeetAsyncSyncPoint>(
+					app.world_mut(),
+				);
+			}
+			due = due.min(start + self.frame);
+		}
+	}
+
+	/// Runs the world's executor and every main-thread executor, parked on
+	/// their wakers, until `waker` wakes or `due` passes, `None` for the
+	/// latter. The deadline wins a tie, so a stream of wakes never starves
+	/// the update.
+	fn run_tasks_until(
+		spawner: &AsyncSpawner,
+		waker: &FrameWaker,
+		due: Instant,
+	) -> Option<Wake> {
+		let gap = spawner.run(futures_lite::future::or(
+			async {
+				time_ext::sleep(due.saturating_duration_since(Instant::now()))
+					.await;
+				None
+			},
+			async { Some(waker.woken().await) },
+		));
 		IoTaskPool::get().with_local_executor(|io| {
 			AsyncComputeTaskPool::get().with_local_executor(|async_compute| {
 				ComputeTaskPool::get().with_local_executor(|compute| {
-					let tasks = spawner.run(
-						io.run(
-							async_compute
-								.run(compute.run(async_ext::yield_forever())),
-						),
-					);
-					futures_lite::future::block_on(futures_lite::future::or(
-						tasks,
-						time_ext::sleep(deadline),
-					));
+					futures_lite::future::block_on(
+						io.run(async_compute.run(compute.run(gap))),
+					)
 				})
 			})
-		});
+		})
 	}
 }
 
 impl Plugin for WakeRunnerPlugin {
 	fn build(&self, app: &mut App) {
-		let frame = self.frame;
+		let runner = Self {
+			frame: self.frame,
+			rest: self.rest,
+			parallel: self.parallel,
+		};
 		app.set_runner(move |mut app: App| {
 			// as bevy's runner: let the plugins finish before the first update
 			if app.plugins_state() != PluginsState::Cleaned {
@@ -66,22 +145,30 @@ impl Plugin for WakeRunnerPlugin {
 				app.finish();
 				app.cleanup();
 			}
-			// an `App` without `AsyncPlugin` runs an empty executor, harmlessly
+			// an `App` without `AsyncPlugin` runs an empty executor and is
+			// woken by nothing but its tasks, harmlessly
 			let spawner = app
 				.world()
 				.get_resource::<AsyncSpawner>()
 				.cloned()
 				.unwrap_or_default();
+			let waker = app
+				.world()
+				.get_resource::<FrameWaker>()
+				.cloned()
+				.unwrap_or_default();
+			if !runner.parallel {
+				Self::run_single_threaded(&mut app);
+			}
 			loop {
 				let start = Instant::now();
+				// a wake before this update is answered by it
+				waker.clear();
 				app.update();
 				if let Some(exit) = app.should_exit() {
 					return exit;
 				}
-				Self::run_tasks_for(
-					&spawner,
-					frame.saturating_sub(start.elapsed()),
-				);
+				runner.rest(&mut app, &spawner, &waker, start);
 			}
 		});
 	}
@@ -98,10 +185,24 @@ mod test {
 
 	const FRAME: Duration = Duration::from_millis(30);
 
-	/// Runs `fut` as a task on an `App` under the wake runner, exits the `App`
-	/// when it ends, and returns the updates run: the `App` is moved into the
-	/// runner, so the count lives outside it.
-	fn run(fut: impl 'static + Send + Future<Output = ()>) -> u32 {
+	/// Runs `func` as a task on an `App` under the wake runner, exits the
+	/// `App` when it ends, and returns the updates run: the `App` is moved
+	/// into the runner, so the count lives outside it.
+	fn run<Fut>(func: impl 'static + Send + FnOnce(AsyncWorld) -> Fut) -> u32
+	where
+		Fut: 'static + Send + Future<Output = ()>,
+	{
+		run_requesting(false, func)
+	}
+
+	/// As [`run`], every update writing [`RequestFrame`] when `request`.
+	fn run_requesting<Fut>(
+		request: bool,
+		func: impl 'static + Send + FnOnce(AsyncWorld) -> Fut,
+	) -> u32
+	where
+		Fut: 'static + Send + Future<Output = ()>,
+	{
 		let frames = Arc::new(AtomicU32::new(0));
 		let counter = frames.clone();
 		let mut app = App::new();
@@ -112,11 +213,17 @@ mod test {
 				.add(WakeRunnerPlugin::new(FRAME)),
 			AsyncPlugin::default(),
 		))
-		.add_systems(Update, move || {
-			counter.fetch_add(1, Ordering::SeqCst);
-		});
+		.add_systems(
+			Update,
+			move |mut frames: MessageWriter<RequestFrame>| {
+				counter.fetch_add(1, Ordering::SeqCst);
+				if request {
+					frames.write(RequestFrame);
+				}
+			},
+		);
 		app.world_mut().run_async(async move |world| {
-			fut.await;
+			func(world.clone()).await;
 			world.write_message(AppExit::Success).await;
 		});
 		app.run();
@@ -128,7 +235,7 @@ mod test {
 	#[crate::test]
 	fn polls_a_woken_task_before_the_next_frame() {
 		let start = Instant::now();
-		let frames = run(async {
+		let frames = run(async |_| {
 			for _ in 0..50 {
 				// the async-io reactor thread wakes this one
 				time_ext::sleep(Duration::from_millis(1)).await;
@@ -138,17 +245,47 @@ mod test {
 		(frames < 10).xpect_true();
 	}
 
-	/// An idle `App` does not spin: a task sleeping three frames is answered
-	/// after a handful of updates, not thousands.
+	/// At rest no frame runs until a task wakes: a task sleeping ten frames
+	/// costs the update that spawned it and the one its wake brings.
 	///
-	/// No lower bound: the gap runs this thread's executors, which in a test
-	/// binary also carry sibling tests' futures, and one that blocks the thread
-	/// (a spin-until-timeout case) stretches a frame past the whole sleep.
+	/// No exact count: the gap runs this thread's executors, which in a test
+	/// binary also carry sibling tests' futures.
 	#[crate::test]
-	fn idles_at_the_frame_rate() {
-		let frames = run(async {
-			time_ext::sleep(FRAME * 3).await;
+	fn rests_until_a_task_wakes() {
+		run(async |_| {
+			time_ext::sleep(FRAME * 10).await;
+		})
+		.xpect_less_than(5);
+	}
+
+	/// Fifty world requests a worker thread awaits in turn are served as
+	/// they are queued, not one a frame.
+	#[crate::test]
+	fn serves_a_workers_requests_at_once() {
+		let start = Instant::now();
+		let frames = run(async |world| {
+			let (send, recv) = async_channel::bounded(1);
+			std::thread::spawn(move || {
+				futures_lite::future::block_on(async {
+					for _ in 0..50 {
+						world.with(|_| {}).await;
+					}
+				});
+				send.try_send(()).ok();
+			});
+			recv.recv().await.ok();
 		});
-		frames.xpect_less_than(7);
+		(start.elapsed() < FRAME * 10).xpect_true();
+		frames.xpect_less_than(10);
+	}
+
+	/// A system requesting frames keeps them coming while nothing else
+	/// happens.
+	#[crate::test]
+	fn runs_a_requested_frame() {
+		run_requesting(true, async |_| {
+			time_ext::sleep(FRAME * 10).await;
+		})
+		.xpect_greater_than(5);
 	}
 }

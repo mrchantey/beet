@@ -385,7 +385,7 @@ mod native {
 			);
 
 			// De-flake: the watcher may not be registered when the first write lands,
-			// and the debouncer batches, so keep writing distinct content (off-thread,
+			// and the watcher batches, so keep writing distinct content (off-thread,
 			// as in `fs_watcher.rs`'s `works`) until the observer triggers exit.
 			let done = Arc::new(AtomicBool::new(false));
 			let done2 = done.clone();

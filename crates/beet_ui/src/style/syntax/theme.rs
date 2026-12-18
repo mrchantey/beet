@@ -97,6 +97,8 @@ fn declarations(p: &SyntaxPalette) -> Vec<(TokenKey, TokenValue)> {
 		.with_value(t::Constant,             p.number)
 		.with_value(t::ConstantBuiltin,      p.number)
 		.with_value(t::Constructor,          p.function)
+		.with_value(t::DiffMinus,            p.error)
+		.with_value(t::DiffPlus,             p.string)
 		.with_value(t::Embedded,             p.embedded)
 		.with_value(t::Error,                p.error)
 		.with_value(t::Escape,               p.number)
@@ -173,6 +175,8 @@ pub(crate) fn class_rules() -> Vec<Rule> {
 		hl_rule("constant",              t::Constant),
 		hl_rule("constant.builtin",      t::ConstantBuiltin),
 		hl_rule("constructor",           t::Constructor),
+		hl_rule("diff.minus",            t::DiffMinus),
+		hl_rule("diff.plus",             t::DiffPlus),
 		hl_rule("embedded",              t::Embedded),
 		hl_rule("error",                 t::Error),
 		hl_rule("escape",                t::Escape),

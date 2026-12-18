@@ -736,8 +736,15 @@ impl PackageCompiler {
 			}
 
 			// every document into a scene, then what needs them all
-			let documents =
-				self.compile_documents(&entry, &namespace, &source).await?;
+			let documents = self
+				.compile_documents(
+					&entry_path,
+					&entry,
+					&namespace,
+					&source,
+					&mut warnings,
+				)
+				.await?;
 			// a file named before it is derived is a warning, as a stale one is
 			let missing = MissingDerivedFiles(
 				documents
@@ -1464,9 +1471,11 @@ impl PackageCompiler {
 	/// against the same paths, and keeping only those compiled this time.
 	async fn compile_documents(
 		&self,
+		entry_path: &FwdPath,
 		entry: &FwdPath,
 		namespace: &Namespace,
 		source: &PackageSource,
+		warnings: &mut Vec<CompileWarning>,
 	) -> Result<Vec<Arc<CompiledDocument>>> {
 		let key = namespace.key();
 		let previous = self
@@ -1486,25 +1495,47 @@ impl PackageCompiler {
 				continue;
 			}
 			let id = (path.clone(), blob.cid.clone());
-			let cached =
-				previous.as_ref().and_then(|held| held.documents.get(&id));
-			let document = match cached {
-				Some(document) => document.clone(),
-				None => {
-					let bytes = MediaBytes::new(
-						blob.mime_type.clone(),
-						source.read_file(path, blob).await?,
-					);
-					Arc::new(CompiledDocument::compile(
+			if let Some(document) =
+				previous.as_ref().and_then(|held| held.documents.get(&id))
+			{
+				kept.insert(id, document.clone());
+				documents.push(document.clone());
+				continue;
+			}
+			let bytes = MediaBytes::new(
+				blob.mime_type.clone(),
+				source.read_file(path, blob).await?,
+			);
+			match CompiledDocument::compile(
+				&self.parsers,
+				namespace,
+				path,
+				&bytes,
+			) {
+				Ok(document) => {
+					let document = Arc::new(document);
+					kept.insert(id, document.clone());
+					documents.push(document);
+				}
+				// the entry declares the package, so nothing serves without it
+				Err(err) if path == entry_path => return Err(err),
+				// a failed document is never cached, so the next compile
+				// raises it again until it is fixed
+				Err(err) => {
+					let warning = CompileWarning::FailedDocument {
+						document: path.clone(),
+						reason: err.to_string().into(),
+					};
+					error!("{warning}");
+					documents.push(Arc::new(CompiledDocument::compile(
 						&self.parsers,
 						namespace,
 						path,
-						&bytes,
-					)?)
+						&Self::failed_page(path, &err),
+					)?));
+					warnings.push(warning);
 				}
-			};
-			kept.insert(id, document.clone());
-			documents.push(document);
+			}
 		}
 		self.compiled.lock().unwrap().0.insert(
 			entry.clone(),
@@ -1514,6 +1545,16 @@ impl PackageCompiler {
 			}),
 		);
 		documents.xok()
+	}
+
+	/// The page standing in for the document at `path`, which failed to
+	/// compile with `err`: the refusal where its content would be, so a
+	/// reader of the page sees why.
+	fn failed_page(path: &FwdPath, err: &BevyError) -> MediaBytes {
+		MediaBytes::new_string(
+			MediaType::Markdown,
+			format!("# `{path}` does not compile\n\n~~~~text\n{err}\n~~~~\n"),
+		)
 	}
 
 	/// The digest of every type the package's own documents hold, as this
@@ -3063,6 +3104,67 @@ pub(super) mod test {
 		files: &[(&str, &str)],
 	) -> String {
 		compile(&source(files).await).await.unwrap_err().to_string()
+	}
+
+	/// Why the document at `path` among `files` failed, the package
+	/// compiling around it with its page standing in.
+	pub(in crate::compile) async fn compile_failed(
+		files: &[(&str, &str)],
+		path: &str,
+	) -> String {
+		let source = source(files).await;
+		let report = compile(&source).await.unwrap();
+		let package =
+			package_record(&source, report.package_record.uri.rkey().as_str())
+				.await;
+		package
+			.body()
+			.get::<CompileWarnings>()
+			.unwrap()
+			.0
+			.into_iter()
+			.find_map(|warning| match warning {
+				CompileWarning::FailedDocument { document, reason }
+					if document.as_str() == path =>
+				{
+					Some(reason.to_string())
+				}
+				_ => None,
+			})
+			.unwrap_or_else(|| panic!("`{path}` compiled"))
+	}
+
+	/// A document that fails to compile is a warning naming why, its page
+	/// standing in with the refusal, and every other document compiles.
+	#[beet_core::test]
+	async fn a_failed_document_stands_in() {
+		const BAD: &str = "<b bx:nope=\"x\"></b>";
+		let source = source(&[
+			("todos/main.bsx", "<Entity/>"),
+			("todos/good.md", "# Good"),
+			("todos/bad.bsx", BAD),
+		])
+		.await;
+		let report = compile(&source).await.unwrap();
+		scene(&source, &report, "good.md").await;
+		scene(&source, &report, "bad.bsx").await;
+		compile_failed(
+			&[
+				("todos/main.bsx", "<Entity/>"),
+				("todos/bad.bsx", BAD),
+			],
+			"bad.bsx",
+		)
+		.await
+		.xpect_contains("`bx:nope`");
+	}
+
+	/// The entry declares its package, so its failure fails the compile.
+	#[beet_core::test]
+	async fn a_failed_entry_fails_the_compile() {
+		compile_err(&[("todos/main.bsx", "<b bx:nope=\"x\"></b>")])
+			.await
+			.xpect_contains("`bx:nope`");
 	}
 
 	#[beet_core::test]

@@ -58,6 +58,7 @@ impl Plugin for ActionPlugin {
 			app.world_mut().global_mut().insert(RunClock::default());
 		})
 		// long-running action lifecycle: the clocks, ending the runs due
+		.add_message::<RequestFrame>()
 		.add_systems(Update, RunClock::advance.in_set(RunClockSet))
 		.add_plugins(running_plugin::<(), Outcome>);
 		// the world bridge: the vocabulary a scene mints and the envelope it

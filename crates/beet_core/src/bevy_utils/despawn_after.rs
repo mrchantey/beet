@@ -16,17 +16,21 @@ impl DespawnAfter {
 }
 
 /// Tick every [`DespawnAfter`] and despawn the entities whose timer finished this
-/// frame. Driven by [`Res<Time>`]; mirrors the timer-tick pattern in
+/// frame, requesting the next frame while any is still waiting. Driven by
+/// [`Res<Time>`]; mirrors the timer-tick pattern in
 /// `animate_visual_transitions`.
 pub fn despawn_after(
 	time: Res<Time>,
 	mut commands: Commands,
+	mut frames: MessageWriter<RequestFrame>,
 	mut query: Query<(Entity, &mut DespawnAfter)>,
 ) {
 	for (entity, mut despawn) in query.iter_mut() {
 		despawn.0.tick(time.delta());
 		if despawn.0.is_finished() {
 			commands.entity(entity).despawn();
+		} else {
+			frames.write(RequestFrame);
 		}
 	}
 }
@@ -42,6 +46,7 @@ mod test {
 	fn despawns_after_duration() {
 		let mut world = World::new();
 		world.init_resource::<Time>();
+		world.init_resource::<Messages<RequestFrame>>();
 		let entity =
 			world.spawn(DespawnAfter::new(Duration::from_secs(2))).id();
 		let advance = |world: &mut World, delta: Duration| {

@@ -38,6 +38,7 @@ pub struct CharacterDrivePlugin;
 impl Plugin for CharacterDrivePlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<CharacterDrive>()
+			.add_message::<RequestFrame>()
 			.add_systems(Update, (drive_character, drive_character_animation));
 	}
 }

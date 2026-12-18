@@ -1,8 +1,8 @@
 //! File system watcher with glob filtering.
 //!
 //! This module provides [`FsWatcher`], a component for watching directories for
-//! file system changes. It uses debouncing to coalesce rapid changes and supports
-//! glob-based filtering to include or exclude specific paths.
+//! file system changes. It coalesces a burst of changes into one event and
+//! supports glob-based filtering to include or exclude specific paths.
 //!
 //! # Usage
 //!
@@ -19,10 +19,9 @@ pub use async_channel::Receiver;
 pub use async_channel::Sender;
 use notify::EventKind;
 use notify::RecursiveMode;
+use notify::Watcher;
 use notify::event::CreateKind;
 use notify::event::RemoveKind;
-use notify_debouncer_full::DebouncedEvent;
-use notify_debouncer_full::new_debouncer;
 use std::time::Duration;
 
 /// A file watcher with glob patterns.
@@ -31,7 +30,7 @@ use std::time::Duration;
 /// to forward slashes.
 ///
 /// Removing the component (or despawning the entity) stops the watcher,
-/// dropping its debouncer and releasing the os watches.
+/// releasing the os watches.
 ///
 /// # Common Pitfalls
 ///
@@ -47,7 +46,8 @@ pub struct FsWatcher {
 	/// `target/` inside the watched dir without silently disabling a watched dir
 	/// that merely sits under one.
 	pub filter: GlobFilter,
-	/// Debounce time in milliseconds.
+	/// How long a burst of changes collects from its first event before it
+	/// is delivered as one [`DirEvent`].
 	pub debounce: Duration,
 	/// Only send events that mutated paths.
 	pub mutated_only: bool,
@@ -117,8 +117,7 @@ impl FsWatcher {
 }
 /// Handle to the watcher task, inserted alongside [`FsWatcher`] by its `on_add`
 /// hook. Closing the kill channel ([`FsWatcher`] removal) or dropping it
-/// (despawn) ends the watcher task, which drops the debouncer and releases the
-/// os watches.
+/// (despawn) ends the watcher task, which releases the os watches.
 #[derive(Component)]
 struct FsWatcherTask {
 	kill_tx: Sender<()>,
@@ -143,27 +142,30 @@ fn start_fs_watcher(mut world: DeferredWorld, cx: HookContext) {
 	world.commands().queue_async(async move |world| {
 		watcher.assert_path_exists()?;
 		let (tx, rx) = async_channel::unbounded();
-		let mut debouncer = new_debouncer(watcher.debounce, None, move |ev| {
+		// the os's own events, so nothing wakes while nothing changes
+		let mut os_watcher = notify::recommended_watcher(move |ev| {
 			tx.try_send(ev).ok(/* ignore dropped rx, thats allowed */);
 		})?;
-		debouncer.watch(&watcher.path, RecursiveMode::Recursive)?;
+		os_watcher.watch(watcher.path.as_ref(), RecursiveMode::Recursive)?;
 
 		// never sent to: resolves when the `FsWatcherTask` closes or drops the
-		// channel, winning the race below and dropping the debouncer.
+		// channel, winning the race below and dropping the os watcher.
 		let kill = async {
 			kill_rx.recv().await.ok();
 			Ok(())
 		};
 		let watch = async {
 			// parked on the os, idle: only handling an event is work
-			while let Ok(ev) = AsyncSpawner::idle(rx.recv()).await {
-				let ev = match ev {
-					Ok(ev) => ev,
-					Err(errs) => {
-						bevybail!("Watch event contains errors: {:?}", errs);
-					}
-				};
-				let Some(ev) = DirEvent::new(ev)?.apply_filter(|ev| {
+			while let Ok(first) = AsyncSpawner::idle(rx.recv()).await {
+				// the burst the first event opens, one debounce long
+				time_ext::sleep(watcher.debounce).await;
+				let burst = core::iter::once(first)
+					.chain(core::iter::from_fn(|| rx.try_recv().ok()))
+					.collect::<Result<Vec<_>, _>>()
+					.map_err(|err| {
+						bevyhow!("Watch event contains errors: {err:?}")
+					})?;
+				let Some(ev) = DirEvent::new(burst)?.apply_filter(|ev| {
 					ev.path
 						.strip_prefix(&watcher.path)
 						.map(|rel| watcher.filter.passes(rel))
@@ -233,7 +235,7 @@ impl std::fmt::Display for PathEvent {
 	}
 }
 
-/// Collection of [`PathEvent`]s present in a debounced event result.
+/// The [`PathEvent`]s of one burst of changes.
 #[derive(Debug, Default, Deref, EntityTargetEvent)]
 pub struct DirEvent {
 	events: Vec<PathEvent>,
@@ -249,23 +251,21 @@ impl std::fmt::Display for DirEvent {
 }
 
 impl DirEvent {
-	/// Creates a new [`DirEvent`] from debounced events.
-	pub fn new(events: Vec<DebouncedEvent>) -> Result<Self> {
+	/// Creates a new [`DirEvent`] from a burst of os events, one
+	/// [`PathEvent`] per path each names, a repeat kept once.
+	pub fn new(events: Vec<notify::Event>) -> Result<Self> {
+		let mut path_events = Vec::<PathEvent>::new();
+		for event in events {
+			for path in &event.paths {
+				let path_event =
+					PathEvent::new(event.kind.clone(), AbsPath::new(path)?);
+				if !path_events.contains(&path_event) {
+					path_events.push(path_event);
+				}
+			}
+		}
 		Self {
-			events: events
-				.into_iter()
-				.map(|e| {
-					let kind = e.kind;
-					e.paths
-						.iter()
-						.map(move |path| {
-							let path = AbsPath::new(path)?;
-							PathEvent::new(kind.clone(), path).xok()
-						})
-						.collect::<Vec<_>>()
-				})
-				.flatten()
-				.collect::<Result<Vec<_>>>()?,
+			events: path_events,
 		}
 		.xok()
 	}
@@ -414,7 +414,7 @@ mod test {
 			});
 
 		// De-flake: the watcher may not be registered yet when the first
-		// write lands, and the debouncer batches events. Keep writing
+		// write lands, and the watcher batches events. Keep writing
 		// (distinct content each time) until the observer triggers exit,
 		// rather than relying on a single perfectly-timed write.
 		let done = Arc::new(AtomicBool::new(false));
@@ -458,7 +458,7 @@ mod test {
 	}
 
 	/// Removing [`FsWatcher`] closes the kill channel, ending the watcher task
-	/// rather than leaking the debouncer (a despawn drops the handle outright).
+	/// rather than leaking the os watcher (a despawn drops the handle outright).
 	#[crate::test]
 	fn removal_stops_watcher() {
 		let mut app = App::new();

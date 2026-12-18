@@ -285,11 +285,17 @@ pub fn main_content_basis() -> Rule {
 /// reads as a centered column (see [`main_content`]). A direct-child combinator
 /// so only top-level blocks are capped, not nested inline content; the charcell
 /// cascade honors it too, so the cap applies on the terminal as well.
+///
+/// Each keeps its own height, the column scrolling instead: a child that
+/// clips its overflow, ie a diagram or a code block scrolling sideways, has
+/// no automatic minimum height as a flex item, so it would otherwise shrink
+/// to a scroll box of its own.
 pub fn main_content_measure() -> Rule {
 	Rule::new()
 		.with_selector(Selector::child(Selector::tag("main"), Selector::Any))
 		.with_value(style::properties::Width, Length::Percent(100.))
 		.with_value(style::properties::MaxWidth, Length::Rem(MAIN_MEASURE_REM))
+		.with_value(style::properties::FlexShrinkProp, 0_f32)
 }
 
 /// Page - the full page background and foreground, with a comfortable large body

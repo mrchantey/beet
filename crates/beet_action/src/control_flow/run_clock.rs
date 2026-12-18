@@ -287,7 +287,7 @@ impl RunClock {
 
 	/// Advances every clock, outermost first, each by the clock above it and
 	/// the global entity's by the world's [`Time`], and ends the runs due on
-	/// it.
+	/// it, requesting the next frame while a run waits or a clock holds.
 	pub(crate) fn advance(world: &mut World) {
 		// the global entity respawns empty if despawned, so its clock is
 		// checked here rather than inserted once
@@ -355,6 +355,14 @@ impl RunClock {
 			if let Err(err) = (wake.end)(entity) {
 				world.handle_command_error::<RunWake>(err);
 			}
+		}
+		let waiting = world.query::<&RunWake>().iter(world).next().is_some()
+			|| world
+				.query::<&RunClock>()
+				.iter(world)
+				.any(|clock| clock.hold.is_some());
+		if waiting {
+			world.write_message(RequestFrame);
 		}
 	}
 }

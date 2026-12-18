@@ -115,6 +115,7 @@ syntax_highlighting = [
 	"dep:tree-sitter-json",
 	"dep:tree-sitter-html",
 	"dep:tree-sitter-bash",
+	"dep:tree-sitter-diff",
 	"dep:streaming-iterator"
 ]
 
@@ -190,6 +191,7 @@ tree-sitter-typescript = { version = "0.23", optional = true }
 tree-sitter-json = { version = "0.24", optional = true }
 tree-sitter-html = { version = "0.23", optional = true }
 tree-sitter-bash = { version = "0.25", optional = true }
+tree-sitter-diff = { version = "0.1", optional = true }
 streaming-iterator = { version = "0.1", optional = true }
 # mermaid svg: `default-features = false` drops its own resvg (beet's kitty
 # path already carries one) and the cli; `fast_text_metrics` keeps it off the

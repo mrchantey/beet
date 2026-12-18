@@ -108,12 +108,12 @@ mod test {
 			.unwrap()
 	}
 
-	/// The compile's refusal of `Doc.bsx`, declaring `fields`.
+	/// Why `Doc.bsx`, declaring `fields`, failed to compile.
 	async fn refused(fields: &str) -> String {
-		compile_err(&[
-			("todos/main.bsx", "<Entity/>"),
-			("todos/Doc.bsx", fields),
-		])
+		compile_failed(
+			&[("todos/main.bsx", "<Entity/>"), ("todos/Doc.bsx", fields)],
+			"Doc.bsx",
+		)
 		.await
 	}
 

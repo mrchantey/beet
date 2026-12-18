@@ -364,8 +364,6 @@ pub mod exports {
 	// merged-in exports
 	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 	pub use notify;
-	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-	pub use notify_debouncer_full;
 
 	#[cfg(target_arch = "wasm32")]
 	pub use js_sys;

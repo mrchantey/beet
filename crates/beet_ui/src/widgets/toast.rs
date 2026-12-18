@@ -105,6 +105,7 @@ impl Plugin for ToastPlugin {
 		// time source (an authoring/test `ui_world`), where there is nothing to
 		// tick and `Res<Time>` would otherwise fail parameter validation.
 		app.register_type::<Toast>()
+			.add_message::<RequestFrame>()
 			.add_systems(Update, despawn_after.run_if(resource_exists::<Time>));
 	}
 }

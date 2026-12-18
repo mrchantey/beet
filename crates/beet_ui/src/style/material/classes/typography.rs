@@ -224,13 +224,6 @@ pub fn prose_block_gap() -> Rule {
 		})
 }
 
-/// A disclosure's `<summary>` as a plain block header, the user agent's own
-/// restated as the theme's: the preflight's `summary { display: list-item }`
-/// outranks it on the web, drawing a marker beside every summary.
-pub fn summary_prose() -> Rule {
-	Rule::tags(&["summary"]).with_canonical(Display::Block)
-}
-
 /// Anchor text in the theme's primary color, underlined: the preflight's
 /// `a { text-decoration: inherit }` outranks the user agent's underline on
 /// the web.

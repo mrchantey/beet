@@ -19,6 +19,8 @@ pub(crate) fn token_map() -> CssTokenMap {
 		.insert(Constant)
 		.insert(ConstantBuiltin)
 		.insert(Constructor)
+		.insert(DiffMinus)
+		.insert(DiffPlus)
 		.insert(Embedded)
 		.insert(Error)
 		.insert(Escape)
@@ -73,6 +75,8 @@ css_variable!(CommentDocumentation, Color);
 css_variable!(Constant, Color);
 css_variable!(ConstantBuiltin, Color);
 css_variable!(Constructor, Color);
+css_variable!(DiffMinus, Color);
+css_variable!(DiffPlus, Color);
 
 // ── Special ──────────────────────────────────────────────────────────────
 css_variable!(Embedded, Color);

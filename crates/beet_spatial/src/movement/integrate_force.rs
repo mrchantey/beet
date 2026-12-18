@@ -5,8 +5,11 @@ use beet_core::prelude::*;
 /// Implementation of position, velocity, force integration
 /// as described by Daniel Shiffman
 /// https://natureofcode.com/vectors/#acceleration
+///
+/// A world holding bodies is a simulation, so it requests every frame.
 pub(crate) fn integrate_force(
 	time: When<Res<Time>>,
+	mut frames: MessageWriter<RequestFrame>,
 	mut query: Populated<(
 		&mut Transform,
 		&mut Velocity,
@@ -18,6 +21,8 @@ pub(crate) fn integrate_force(
 		Option<&mut MaxSpeed>,
 	)>,
 ) {
+	// `Populated`: there is at least one body
+	frames.write(RequestFrame);
 	for (
 		mut transform,
 		mut velocity,

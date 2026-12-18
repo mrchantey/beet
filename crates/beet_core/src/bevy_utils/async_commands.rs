@@ -45,6 +45,8 @@
 //! ```
 
 use super::Counted;
+#[cfg(feature = "std")]
+use super::frame_request::WakesFrame;
 use crate::prelude::*;
 pub use beet_async::AsyncWorld;
 use beet_async::BridgeError;
@@ -120,12 +122,24 @@ impl Plugin for AsyncPlugin {
 			// drives `tick_global_task_pools_on_main_thread()` in the Last schedule
 			.install_types::<(TaskPoolPlugin, beet_async::AsyncPlugin)>()
 			.init_resource::<AsyncSpawner>()
+			.add_message::<RequestFrame>()
 			.add_systems(
 				PreUpdate,
 				beet_async::async_world_sync_point::<BeetAsyncSyncPoint>,
 			);
 		#[cfg(feature = "std")]
 		{
+			// the spawner's tasks wake a resting runner, as does a request
+			// queued from a worker thread or a system's `RequestFrame`
+			let waker = app.world().resource::<AsyncSpawner>().frame_waker();
+			app.world()
+				.resource::<beet_async::AsyncWorld>()
+				.on_request({
+					let waker = waker.clone();
+					move || waker.wake_for_requests()
+				});
+			app.insert_resource(waker)
+				.add_systems(Last, FrameWaker::wake_on_request);
 			// beside bevy's pools, so a task spawned this frame polls before
 			// the next
 			app.add_systems(Last, tick_world_executor);
@@ -251,6 +265,9 @@ struct WorldExecutor {
 	/// driver resolves it once per run, and a closure capturing the *spawner*
 	/// would cycle back through its `Arc`.
 	tick: Arc<dyn Fn() + Send + Sync>,
+	/// Woken with each of `executor`'s tasks, so a resting runner updates
+	/// once one can run.
+	frame: FrameWaker,
 }
 
 #[cfg(feature = "std")]
@@ -266,6 +283,7 @@ impl WorldExecutor {
 					tick_executor(&executor);
 				}
 			}),
+			frame: FrameWaker::default(),
 		}
 	}
 
@@ -279,7 +297,9 @@ impl WorldExecutor {
 	/// would.
 	fn spawn_local(&self, fut: SpawnLocalFut) {
 		match self.local() {
-			Some(executor) => executor.spawn(fut).detach(),
+			Some(executor) => executor
+				.spawn(WakesFrame::new(fut, self.frame.clone()))
+				.detach(),
 			None => bevy::tasks::IoTaskPool::get().spawn_local(fut).detach(),
 		}
 	}
@@ -602,6 +622,16 @@ impl AsyncSpawner {
 		}
 	}
 
+	/// The [`FrameWaker`] this spawner's tasks wake, a fresh one for a custom
+	/// runtime's, whose tasks it cannot watch.
+	#[cfg(feature = "std")]
+	fn frame_waker(&self) -> FrameWaker {
+		match &self.0.backend {
+			SpawnBackend::World(executor) => executor.frame.clone(),
+			SpawnBackend::Custom { .. } => FrameWaker::default(),
+		}
+	}
+
 	/// The guard dropping this spawner's executor with the world holding it,
 	/// `None` for a custom runtime.
 	#[cfg(feature = "std")]
@@ -854,14 +884,15 @@ pub impl AsyncWorld {
 	{
 		let location = Location::caller();
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		let fut = self.exclusive(BeetAsyncSyncPoint, move |world: &mut World| {
-			let mut out = None;
-			let _ = js_runtime::catch_no_abort(|| {
-				out = Some(func(world));
-				Ok(())
+		let fut =
+			self.exclusive(BeetAsyncSyncPoint, move |world: &mut World| {
+				let mut out = None;
+				let _ = js_runtime::catch_no_abort(|| {
+					out = Some(func(world));
+					Ok(())
+				});
+				out
 			});
-			out
-		});
 		#[cfg(not(all(target_arch = "wasm32", feature = "std")))]
 		let fut = self.exclusive(BeetAsyncSyncPoint, func);
 		async move {

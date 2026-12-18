@@ -89,6 +89,14 @@ pub enum CompileWarning {
 		/// Why the hoist refused.
 		reason: SmolStr,
 	},
+	/// A document that failed to compile, served as a page naming the
+	/// refusal in its place while every other document serves as written.
+	FailedDocument {
+		/// The document.
+		document: FwdPath,
+		/// Why it failed, placed where it was written.
+		reason: SmolStr,
+	},
 	/// An instance the schemas refuse as a branch's patches leave them, of a
 	/// patched document or made by one, written whatever the check finds,
 	/// since renaming a field and its instances takes several patches.
@@ -180,6 +188,12 @@ impl core::fmt::Display for CompileWarning {
 				"{document}: {reason}, so the package keeps the meta its \
 				 source compiles to"
 			),
+			Self::FailedDocument { document, reason } => {
+				write!(
+					f,
+					"`{document}` does not compile, its page shows why: {reason}"
+				)
+			}
 			Self::FailingInstance { message, .. } => write!(f, "{message}"),
 		}
 	}

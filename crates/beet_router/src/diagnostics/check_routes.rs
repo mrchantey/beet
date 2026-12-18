@@ -1071,7 +1071,8 @@ mod test {
 		]);
 	}
 
-	/// A page that does not parse fails its package's compile, saying where.
+	/// A page that does not parse compiles to its refusal, its package's
+	/// warning saying where.
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
 	async fn a_malformed_page_names_its_place() {
@@ -1086,8 +1087,17 @@ mod test {
 				LinkedPackage::compile_documents(&world, &store).await
 			})
 			.await
-			.unwrap_err()
-			.to_string()
+			.unwrap()
+			.package()
+			.body()
+			.try_get::<CompileWarnings>()
+			.unwrap()
+			.unwrap()
+			.0
+			.iter()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>()
+			.join("\n")
 			.xpect_contains("post.mdx:4:1: `bx:nope`");
 	}
 
@@ -1376,6 +1386,34 @@ mod test {
 			.as_str()
 			.xpect_contains("`web` for `browser` is declared but not built")
 			.xpect_contains("beet build-runtimes");
+	}
+
+	/// A document that fails to compile is an error naming it, though the
+	/// package compiles.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn reports_a_failed_document() {
+		let mut world = check_world();
+		let store = test_package::store(&[
+			("main.bsx", "<Router/>"),
+			("notes.md", "---\nname: notes\n---\n\n# Notes"),
+		])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		let failed = check(&mut world, root)
+			.await
+			.diagnostics
+			.into_iter()
+			.filter(|diagnostic| {
+				diagnostic.kind == DiagnosticKind::FailedDocument
+			})
+			.collect::<Vec<_>>();
+		failed.len().xpect_eq(1);
+		failed[0].severity.xpect_eq(DiagnosticSeverity::Error);
+		failed[0]
+			.message
+			.as_str()
+			.xpect_contains("`notes.md` does not compile");
 	}
 
 	/// An instance a branch's patches leave failing is reported, a warning

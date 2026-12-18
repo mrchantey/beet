@@ -35,6 +35,7 @@ impl Plugin for StylePlugin {
 		// is initialized here so a host without `TimePlugin` (eg a one-shot
 		// render) still builds; its transitions simply never advance.
 		app.init_resource::<Time>()
+			.add_message::<RequestFrame>()
 			.configure_sets(
 				PostParseTree,
 				AnimateStylesSet.after(ResolveStylesSet),

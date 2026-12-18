@@ -88,7 +88,12 @@ pub(crate) struct AsyncWorldInner {
 	/// unpublished world; this flag, held for a superset of the pointer's
 	/// lifetime, answers that in [`park`](Self::park).
 	published: AtomicBool,
+	/// Called whenever a request is queued, set by [`AsyncWorld::on_request`].
+	on_request: bevy::platform::sync::OnceLock<OnRequest>,
 }
+
+/// What [`AsyncWorld::on_request`] registers.
+pub(crate) type OnRequest = Arc<dyn Fn() + Send + Sync>;
 
 #[cfg(feature = "std")]
 std::thread_local! {
@@ -144,6 +149,9 @@ impl AsyncWorldInner {
 			})
 			.ok()
 			.unwrap();
+		if let Some(on_request) = self.on_request.get() {
+			on_request();
+		}
 		// the driver may have published and drained between the check above
 		// and the push, leaving the request unseen until the scope ends: re-poll
 		// to take the direct path instead. The stale entry costs one spurious
@@ -168,6 +176,12 @@ impl AsyncWorldInner {
 
 	#[cfg(feature = "std")]
 	fn key(&self) -> usize { self as *const Self as usize }
+
+	/// Register `func` to run whenever a request is queued, keeping only the
+	/// first.
+	pub(crate) fn on_request(&self, func: OnRequest) {
+		let _ = self.on_request.set(func);
+	}
 
 	/// Run `func` with `world` published to bridged futures, the pointer's
 	/// scope nested inside the flag's so the flag never reads false while the

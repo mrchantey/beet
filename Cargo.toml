@@ -99,6 +99,7 @@ members = [
 
 	## 💡 Flow
 	"crates/beet_extra",
+	"crates/beet_factory",
 	# "crates/beet_flow",
 	"crates/beet_ml",
 	"crates/beet_spatial",
@@ -135,6 +136,7 @@ beet_ml = { path = "crates/beet_ml", version = "0.0.9" }
 # no_std by default; std consumers add `features = ["std"]`.
 beet_vector = { path = "crates/beet_vector", version = "0.0.9", default-features = false }
 beet_extra = { path = "crates/beet_extra", version = "0.0.9" }
+beet_factory = { path = "crates/beet_factory", version = "0.0.9" }
 
 #💡 local
 # std / bevy_log / debug are NOT forced here so that no_std consumers (e.g. the
@@ -351,6 +353,10 @@ bevy_color = ["beet_core/bevy_color"]
 # sub-feature). A consumer turns on this plus the relevant `beet_extra/*` sub-features
 # (eg `beet_extra/thread`), and `BeetPlugins` wires the example plugin in.
 extra = ["dep:beet_extra"]
+# The software factory's own model (beet_factory): its reviews, plans and
+# runners, and the inbox widgets showing them, added to `BeetPlugins` as
+# `FactoryPlugin`, so the factory's `main.bsx` serves its inbox.
+factory = ["router", "ui", "dep:beet_factory"]
 http_server = ["net", "action","router", "beet_net/server", "beet_router?/http"]
 # The `ClientIo` channel served over the main port: `--watch` sends each
 # package store change to every client, a page reloading and a runtime
@@ -707,6 +713,7 @@ beet_av = { workspace = true, optional = true }
 beet_vector = { workspace = true, optional = true }
 
 beet_extra = { workspace = true, optional = true }
+beet_factory = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # pins uuid's wasm RNG to its `js` (WebCrypto) backend; `rng-getrandom` would

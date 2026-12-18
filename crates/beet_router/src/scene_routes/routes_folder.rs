@@ -50,6 +50,10 @@ use serde::de::DeserializeSeed;
 /// under its own [`Route`](crate::prelude::route), giving that subtree its own
 /// layout and redirects while the urls stay where they were.
 ///
+/// A folder [`gathered`](Self::gathered) is also served as one page at its
+/// own url, each of its pages in a section in reading order, so a review
+/// folder's turns and its concept diff read as one page beside their own.
+///
 /// ```bsx
 /// <RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**"]}/>
 /// <Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
@@ -68,6 +72,12 @@ pub struct RoutesFolder {
 	/// (`filter="docs/**"`); the struct literal names either list
 	/// (`filter=GlobFilter{exclude:["blog/**"]}`).
 	pub filter: GlobFilter,
+	/// Which of `src`'s folders also serve as one page of their pages,
+	/// matched against each folder's path relative to `src` (eg
+	/// `plans/*/reviews/*`), its pages read in the nav's order: a numbered
+	/// one by its number, then the rest by path. Empty by default, gathering
+	/// none.
+	pub gathered: GlobFilter,
 }
 
 /// The page file extensions a [`RoutesFolder`] serves, an Office file's among
@@ -92,6 +102,13 @@ impl RoutesFolder {
 	/// relative to `src`.
 	pub fn with_filter(mut self, filter: GlobFilter) -> Self {
 		self.filter = filter;
+		self
+	}
+
+	/// Also serve each folder passing `gathered` as one page, matched
+	/// against each folder's path relative to `src`.
+	pub fn with_gathered(mut self, gathered: GlobFilter) -> Self {
+		self.gathered = gathered;
 		self
 	}
 
@@ -143,6 +160,7 @@ impl RoutesFolder {
 		let package = linked.package();
 		let mut spawned = Vec::new();
 		let mut failed = Vec::new();
+		let mut gathered = BTreeMap::<FwdPath, Vec<(Option<u32>, FwdPath)>>::new();
 		for (document, within, scene) in
 			declaration.pages(package.scenes(), package.entry())
 		{
@@ -153,8 +171,39 @@ impl RoutesFolder {
 				&within,
 				&scene.meta,
 			) {
-				Ok(route) => spawned.push(route),
+				Ok(route) => {
+					spawned.push(route);
+					let parent = within.parent().unwrap_or_default();
+					if !declaration.gathered.is_empty()
+						&& declaration.gathered.passes(parent.as_str())
+					{
+						let order = world
+							.get::<RouteMeta>(route)
+							.and_then(|meta| meta.order);
+						gathered
+							.entry(parent)
+							.or_default()
+							.push((order, document.clone()));
+					}
+				}
 				Err(err) => failed.push(format!("`{document}`: {err}")),
+			}
+		}
+		for (within, mut documents) in gathered {
+			// a numbered page by its number, the rest after them by path
+			documents.sort_by(|(order_a, path_a), (order_b, path_b)| {
+				(order_a.is_none(), order_a, path_a)
+					.cmp(&(order_b.is_none(), order_b, path_b))
+			});
+			match Self::spawn_gathered(
+				world,
+				folder,
+				&within,
+				documents.into_iter().map(|(_, document)| document),
+				&spawned,
+			) {
+				Ok(route) => spawned.push(route),
+				Err(err) => failed.push(format!("`{within}/`: {err}")),
 			}
 		}
 		Self::swap_routes(world, folder, &spawned);
@@ -247,6 +296,44 @@ impl RoutesFolder {
 		}
 		route.insert(route_meta);
 		route.id().xok()
+	}
+
+	/// Spawn the folder `within` as one hidden [`FolderPage`] route child of
+	/// `folder` reading `documents`, for [`swap_routes`](Self::swap_routes)
+	/// to unhide, its order the folder name's number.
+	///
+	/// ## Errors
+	/// Errors when a page of `spawned` already serves the folder's url, ie
+	/// its `index.md`.
+	fn spawn_gathered(
+		world: &mut World,
+		folder: Entity,
+		within: &FwdPath,
+		documents: impl IntoIterator<Item = FwdPath>,
+		spawned: &[Entity],
+	) -> Result<Entity> {
+		let path = within.clone();
+		if spawned.iter().any(|route| {
+			world
+				.get::<PathPattern>(*route)
+				.is_some_and(|pattern| pattern.annotated_path() == &path)
+		}) {
+			bevybail!(
+				"a page already serves the folder's url, so it cannot be \
+				 gathered into one"
+			);
+		}
+		world
+			.spawn((
+				ChildOf(folder),
+				route::new(path.as_str(), FolderPage::new(documents)),
+				HttpMethod::Get,
+				PageRoute,
+				RouteHidden,
+				RouteMeta::default().with_file_defaults(within),
+			))
+			.id()
+			.xok()
 	}
 
 	/// Swap `folder`'s routes for the ones just `spawned`: every route a previous
@@ -468,6 +555,80 @@ mod test {
 			.xfmt_debug()
 			.xpect_contains("routes/blog/index.md")
 			.xpect_contains("no page segment of its own");
+	}
+
+	/// A link to a document's file opens its page, resolved against the
+	/// document writing it, its fragment kept; a link to a file no page
+	/// serves is kept as written.
+	#[beet_core::test]
+	async fn a_link_to_a_document_opens_its_page() {
+		let mut world = world();
+		let root = site(&mut world, r#"<RoutesFolder src="routes"/>"#, &[
+			(
+				"routes/reviews/4-index/1-stop.md",
+				"[diff](../../diffs/4-index.md#items) [log](run.log)",
+			),
+			("routes/diffs/4-index.md", "# Diff"),
+		])
+		.await;
+		world
+			.entity_mut(root)
+			.exchange(
+				Request::get("reviews/4-index/1-stop")
+					.with_accept(MediaType::Html),
+			)
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains(r#"href="/diffs/4-index#items""#)
+			.xpect_contains(r#"href="run.log""#);
+	}
+
+	/// A gathered folder is one page of its pages, the numbered in number
+	/// order before the rest, each page served on its own beside it.
+	#[beet_core::test]
+	async fn a_gathered_folder_is_one_page() {
+		let mut world = world();
+		let root = site(
+			&mut world,
+			r#"<RoutesFolder src="plans" gathered="*/reviews/*"/>"#,
+			&[
+				("plans/folders/reviews/4-index/concept-diff.md", "the diff"),
+				("plans/folders/reviews/4-index/10-reply.md", "the second reply"),
+				("plans/folders/reviews/4-index/2-reply.md", "the reply"),
+				("plans/folders/reviews/4-index/1-stop.md", "the stop"),
+				("plans/folders/index.md", "the plan"),
+			],
+		)
+		.await;
+		let page = get(&mut world, root, "folders/reviews/4-index").await;
+		let at = |text: &str| page.find(text).unwrap();
+		(at("the stop") < at("the reply")).xpect_true();
+		(at("the reply") < at("the second reply")).xpect_true();
+		(at("the second reply") < at("the diff")).xpect_true();
+		page.contains("the plan").xpect_false();
+		get(&mut world, root, "folders/reviews/4-index/2-reply")
+			.await
+			.xpect_contains("the reply");
+	}
+
+	/// A page that fails to compile serves its refusal, each sibling
+	/// serving as written.
+	#[beet_core::test]
+	async fn a_failed_page_serves_its_refusal() {
+		let mut world = world();
+		let root = site(&mut world, r#"<RoutesFolder src="routes"/>"#, &[
+			("routes/good.md", "# Good\n\nas written"),
+			// no component has the field `name`
+			("routes/bad.md", "---\nname: bad\n---\n\n# Bad"),
+		])
+		.await;
+		paths(&world, root).xpect_eq(vec!["bad".to_string(), "good".into()]);
+		get(&mut world, root, "good").await.xpect_contains("as written");
+		get(&mut world, root, "bad")
+			.await
+			.xpect_contains("`routes/bad.md` does not compile")
+			.xpect_contains("has no field `name`");
 	}
 
 	/// The pages are in lexical path order whatever order the files were

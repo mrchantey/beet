@@ -20,7 +20,7 @@ use beet_core::prelude::*;
 /// - [`RotateToVelocity2d`]
 /// - [`RotateToVelocity3d`]
 pub fn movement_plugin(app: &mut App) {
-	app.add_systems(
+	app.add_message::<RequestFrame>().add_systems(
 		Update,
 		(
 			(

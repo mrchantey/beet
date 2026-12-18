@@ -103,6 +103,7 @@ pub struct AnimateStylesSet;
 pub(crate) fn animate_visual_transitions(
 	time: Res<Time>,
 	mut commands: Commands,
+	mut frames: MessageWriter<RequestFrame>,
 	mut query: Query<(
 		Entity,
 		Ref<VisualStyle>,
@@ -123,6 +124,9 @@ pub(crate) fn animate_visual_transitions(
 					animated.retarget(transition);
 				}
 				animated.tick(time.delta(), &style);
+				if animated.is_animating() {
+					frames.write(RequestFrame);
+				}
 			}
 		}
 	}

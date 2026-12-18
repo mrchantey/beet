@@ -1,7 +1,8 @@
 //! A package document served as a page: [`ScenePage`] activates the
 //! document's scene per request from its cached prefab, its root carrying the
 //! components the document declares there, so a widget reading the render
-//! root finds the page's metadata.
+//! root finds the page's metadata. [`FolderPage`] serves several documents
+//! as one page, each in a section of its own.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -26,7 +27,38 @@ pub async fn ScenePage(
 	cx: ActionContext<Request>,
 ) -> Result<PageRequest> {
 	let caller = cx.caller.clone();
-	ScenePage::serve(&caller, cx.take(), document).await
+	ScenePage::serve(&caller, cx.take(), vec![document]).await
+}
+
+/// Serves the documents at `documents` of the package linked above the route
+/// as one page, each activated into a `<section>` of its own in the order
+/// given, as [`ScenePage`] activates one: what a [`RoutesFolder`] spawns per
+/// folder it [gathers](RoutesFolder::gathered), ie a review's turns and its
+/// concept diff read top to bottom.
+///
+/// ```bsx
+/// <Route path="review" {FolderPage{documents:["review/1-stop.md","review/2-reply.md"]}}/>
+/// ```
+#[action(route)]
+#[derive(Component, Reflect)]
+#[reflect(Component, Default)]
+pub async fn FolderPage(
+	/// The documents, paths in the package, in the order they read.
+	#[field]
+	documents: Vec<FwdPath>,
+	cx: ActionContext<Request>,
+) -> Result<PageRequest> {
+	let caller = cx.caller.clone();
+	ScenePage::serve(&caller, cx.take(), documents).await
+}
+
+impl FolderPage {
+	/// Serve `documents` as one page, in the order given.
+	pub fn new(documents: impl IntoIterator<Item = FwdPath>) -> Self {
+		Self {
+			documents: documents.into_iter().collect(),
+		}
+	}
 }
 
 impl ScenePage {
@@ -37,13 +69,15 @@ impl ScenePage {
 		}
 	}
 
-	/// Activate `document` onto a fresh render root for `request` to
-	/// `caller`, the route serving it, carrying the request's extensions and
-	/// body ([`RequestContext::extensions`], [`RequestContext::body`]).
+	/// Activate `documents` onto a fresh render root for `request` to
+	/// `caller`, the route serving them, carrying the request's extensions and
+	/// body ([`RequestContext::extensions`], [`RequestContext::body`]). One
+	/// document is activated onto the root itself, so it carries the
+	/// document's own components, several into a `<section>` each.
 	pub(crate) async fn serve(
 		caller: &AsyncEntity,
 		request: Request,
-		document: FwdPath,
+		documents: Vec<FwdPath>,
 	) -> Result<PageRequest> {
 		let route = caller.id();
 		let parts = request.parts().clone();
@@ -54,11 +88,16 @@ impl ScenePage {
 				linked.get(entity)
 			})
 			.await??;
-		// the page's load set is held before it builds, so its instances build with
-		// it, under the request's context
-		let prefab = linked
-			.prefab(&caller.world(), &DocPath::from(document))
-			.await?;
+		// each page's load set is held before it builds, so its instances
+		// build with it, under the request's context
+		let mut prefabs = Vec::with_capacity(documents.len());
+		for document in documents {
+			prefabs.push(
+				linked
+					.prefab(&caller.world(), &DocPath::from(document))
+					.await?,
+			);
+		}
 		// activated onto a fresh entity per request, never the route node
 		// itself. The route node is persistent and shared: it serves http
 		// alongside many live TUI surfaces (one per SSH session), and the live
@@ -80,9 +119,25 @@ impl ScenePage {
 				// rather than only in a layout, where it would have no request
 				// to read.
 				let built = RequestContextStack::scoped(world, cx, |world| {
-					world
-						.entity_mut(content)
-						.insert_template(InstanceTemplate::transient(prefab))?;
+					match <[_; 1]>::try_from(prefabs) {
+						Ok([prefab]) => {
+							world.entity_mut(content).insert_template(
+								InstanceTemplate::transient(prefab),
+							)?;
+						}
+						Err(prefabs) => {
+							for prefab in prefabs {
+								world
+									.spawn((
+										ChildOf(content),
+										Element::new("section"),
+									))
+									.insert_template(
+										InstanceTemplate::transient(prefab),
+									)?;
+							}
+						}
+					}
 					// the instances its build queued land inside the scope, so a
 					// `RequestProps` among them captures this request
 					world.flush();
@@ -92,6 +147,10 @@ impl ScenePage {
 					world.entity_mut(content).despawn();
 					return Err(err);
 				}
+				// a link to a document's file opens its page
+				world.with_state::<DocumentLinks, _>(|mut links| {
+					links.rewrite(content, route)
+				});
 				// the tree is extended once, whatever its format, ie styled
 				let _ = world.try_run_schedule(PostParseTree);
 				PageRoot::insert(&mut world.entity_mut(content), vec![content]);

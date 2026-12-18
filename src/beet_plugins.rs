@@ -3,7 +3,7 @@ use bevy::app::PluginGroupBuilder;
 
 /// The default plugin set for a beet runtime, the trusted way to get sensible
 /// defaults. It selects the runner (a real winit window with the `winit` feature,
-/// the winit-less browser render runner on wasm, else the headless 30Hz
+/// the winit-less browser render runner on wasm, else the resting headless
 /// [`WakeRunnerPlugin`]), installs beet's tracing [`LogPlugin`] and the async/exit runtime, and
 /// links the router/scene/server capabilities a served or presented site needs,
 /// each gated on the relevant feature.
@@ -18,9 +18,10 @@ use bevy::app::PluginGroupBuilder;
 /// and the loop survives with none (`ExitCondition::DontExit`). The window is data,
 /// spawned by the loaded scene (a `Window` entity, eg `<Window/>`), so one binary
 /// runs a windowed scene `.bsx` and a headless server `.bsx` from the same build.
-/// The window lifecycle (continuous updates, escape/close-to-exit, the screenshot
-/// harness) is the binary's concern, added on top of this group (eg beet-cli's
-/// `render_window_plugin` under its own `winit` feature).
+/// The loop updates continuously while a window exists and rests while none
+/// does ([`WinitPacingPlugin`]). The window lifecycle (escape/close-to-exit, the
+/// screenshot harness) is the binary's concern, added on top of this group (eg
+/// beet-cli's `render_window_plugin` under its own `winit` feature).
 pub struct BeetPlugins;
 
 impl PluginGroup for BeetPlugins {
@@ -33,7 +34,7 @@ impl PluginGroup for BeetPlugins {
 		builder = builder.add(BootstrapPlugin);
 
 		// the runner. winit owns the OS event loop + main thread; without it the
-		// cooperative 30Hz loop paces headless servers/tools instead of busy-spinning.
+		// resting wake runner paces headless servers/tools instead of busy-spinning.
 		// winit still needs a display server to build its event loop, so on a headless
 		// host (WSL, CI, bare SSH) with no display we fall back to the schedule loop
 		// rather than panicking: a server/tool `.bsx` runs anywhere, target-agnostic.
@@ -46,7 +47,9 @@ impl PluginGroup for BeetPlugins {
 				builder = builder.add_group(wasm_render_runner());
 			} else if #[cfg(feature = "winit")] {
 				if env_ext::has_display() {
-					builder = builder.add_group(winit_default_plugins());
+					builder = builder
+						.add_group(winit_default_plugins())
+						.add(WinitPacingPlugin::new(FRAME));
 				} else {
 					builder = builder.add_group(headless_render_runner());
 				}
@@ -154,15 +157,20 @@ impl PluginGroup for BeetPlugins {
 		{
 			builder = builder.add(beet_extra::prelude::BeetExtraPlugin);
 		}
+		// the factory's inbox widgets, ie `<OpenReviews/>`
+		#[cfg(feature = "factory")]
+		{
+			builder = builder.add(beet_factory::prelude::FactoryPlugin);
+		}
 		builder
 	}
 }
 
-/// The headless frame: the cooperative 30Hz schedule loop that paces servers
-/// and tools without an OS event loop. A browser with the render stack runs
-/// neither headless runner, so has none.
+/// The shortest gap between woken updates of a resting runner, the headless
+/// [`WakeRunnerPlugin`] or the windowless [`WinitPacingPlugin`]. A browser
+/// with the render stack runs neither, so has none.
 #[cfg(any(not(feature = "winit"), not(target_arch = "wasm32")))]
-const HEADLESS_FRAME: Duration = Duration::from_millis(1000 / 30);
+const FRAME: Duration = Duration::from_millis(1000 / 30);
 
 /// The headless runner. Used when the `winit` feature is off, so the
 /// render/asset stack is never linked and bare `MinimalPlugins` suffice.
@@ -174,25 +182,27 @@ fn headless_runner() -> PluginGroupBuilder {
 	cfg_if! {
 		if #[cfg(target_arch = "wasm32")] {
 			MinimalPlugins
-				.set(ScheduleRunnerPlugin::run_loop(HEADLESS_FRAME))
+				.set(ScheduleRunnerPlugin::run_loop(FRAME))
 				.build()
 		} else {
 			MinimalPlugins
 				.build()
 				.disable::<ScheduleRunnerPlugin>()
-				.add(WakeRunnerPlugin::new(HEADLESS_FRAME))
+				.add(WakeRunnerPlugin::new(FRAME))
 		}
 	}
 }
 
 /// The winit-compiled fallback when no display server is reachable (headless WSL,
-/// CI, bare SSH). Keeps the whole render/asset `DefaultPlugins` stack that
-/// `--all-features` links — so every render resource, event and asset type still
-/// exists and no scene system panics on a missing `WindowResized`/camera/asset — but:
+/// CI, bare SSH). Keeps the render/asset `DefaultPlugins` stack that
+/// `--all-features` links, so every render resource, event and asset type still
+/// exists and no scene system panics on a missing `WindowResized`/camera/asset, but:
 /// - swaps winit's OS event loop (which needs a display and panics building it) for
-///   the headless schedule loop, and
+///   the headless schedule loop,
 /// - runs the render stack GPU-less (`WgpuSettings::backends = None`), so wgpu is
-///   never initialized on the displayless host (adapter creation would error).
+///   never initialized on the displayless host (adapter creation would error), and
+/// - leaves out the plugins holding a device open, audio output, gamepads and the
+///   display's clipboard, each a thread waking many times a second for nothing.
 ///
 /// So a CLI/server/TUI `.bsx` runs headless anywhere; a `<Window/>`/3d scene simply
 /// cannot render, rather than crashing the whole binary.
@@ -203,7 +213,10 @@ fn headless_render_runner() -> PluginGroupBuilder {
 	use bevy::render::settings::WgpuSettings;
 	winit_default_plugins()
 		.disable::<bevy::winit::WinitPlugin>()
-		.add(WakeRunnerPlugin::new(HEADLESS_FRAME))
+		.disable::<bevy::audio::AudioPlugin>()
+		.disable::<bevy::gilrs::GilrsPlugin>()
+		.disable::<bevy::clipboard::ClipboardPlugin>()
+		.add(WakeRunnerPlugin::new(FRAME))
 		.set(RenderPlugin {
 			render_creation: RenderCreation::Automatic(Box::new(
 				WgpuSettings {
@@ -231,9 +244,9 @@ fn headless_render_runner() -> PluginGroupBuilder {
 /// (`beet_core::web_utils::wasm_canvas`) resolves or creates a `#beet-canvas`
 /// and inserts the `RawHandleWrapper` the render stack surfaces from, standing
 /// in for winit as the window backend. The GPU-less boot stays surfaceless, cameras drawing
-/// only to texture targets. The window *lifecycle* (continuous updates,
-/// close-to-exit, the screenshot harness) remains the binary's concern, as on
-/// native — a tab needs none of it, since the browser owns pacing and teardown.
+/// only to texture targets. The window *lifecycle* (close-to-exit, the
+/// screenshot harness) remains the binary's concern, as on native, and a tab
+/// needs none of it, since the browser owns pacing and teardown.
 #[cfg(all(target_arch = "wasm32", feature = "winit"))]
 fn wasm_render_runner() -> PluginGroupBuilder {
 	use bevy::render::RenderPlugin;
@@ -291,7 +304,7 @@ fn asset_plugin() -> AssetPlugin {
 /// loop alive with no window. The window comes from the loaded scene, which spawns
 /// a `Window` entity (eg `<Window/>`), so one render-built binary serves both a
 /// windowed scene `.bsx` and a headless server `.bsx`. The consuming binary then
-/// owns the window lifecycle (continuous updates, escape/close-to-exit).
+/// owns the window lifecycle (escape/close-to-exit).
 #[cfg(feature = "winit")]
 fn winit_default_plugins() -> PluginGroupBuilder {
 	use bevy::window::ExitCondition;

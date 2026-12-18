@@ -140,6 +140,21 @@ pub(crate) fn drain_blob_events(
 	}
 }
 
+/// Wakes the runner while the [`BlobEventBus`] holds events sent after this
+/// update's drain, ie by an observer it triggered, so the next update drains
+/// them.
+#[cfg(feature = "std")]
+pub(crate) fn wake_for_blob_events(
+	bus: Res<BlobEventBus>,
+	waker: Option<Res<FrameWaker>>,
+) {
+	if !bus.receiver.is_empty()
+		&& let Some(waker) = waker
+	{
+		waker.wake();
+	}
+}
+
 /// Marks each [`BlobStore`] `Changed` when it owns the event scope.
 ///
 /// Deliberately asymmetric with [`propagate_blob_changes`]: a store's observable

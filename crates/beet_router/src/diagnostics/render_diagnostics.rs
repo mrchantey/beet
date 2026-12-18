@@ -97,6 +97,9 @@ pub enum DiagnosticKind {
 	/// schema as the patches left it
 	/// ([`CompileWarning::FailingInstance`](beet_core::prelude::CompileWarning::FailingInstance)).
 	FailingInstance,
+	/// A document that failed to compile, its page showing the refusal
+	/// ([`CompileWarning::FailedDocument`](beet_core::prelude::CompileWarning::FailedDocument)).
+	FailedDocument,
 	/// The count of patches the branch keeps
 	/// ([`KeptPatches`](beet_core::prelude::KeptPatches)), which travel by
 	/// sync and never by git, so an author sees what a fresh clone of the
@@ -119,6 +122,7 @@ impl From<&CompileWarning> for DiagnosticKind {
 			CompileWarning::PositionalPatch { .. } => Self::PositionalPatch,
 			CompileWarning::OrphanedPatch { .. } => Self::OrphanedPatch,
 			CompileWarning::FailingInstance { .. } => Self::FailingInstance,
+			CompileWarning::FailedDocument { .. } => Self::FailedDocument,
 			_ => Self::CompileWarning,
 		}
 	}
@@ -145,7 +149,8 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// of those reaching its entity by a counted key, which may now land on a
 /// neighbor, and so is
 /// an instance an edit leaves failing, which renders its refusal in its place while
-/// a rename of a field and its instances is under way. The patches a branch
+/// a rename of a field and its instances is under way. A document that fails
+/// to compile is an error, though its siblings serve. The patches a branch
 /// keeps are counted as a warning, since a fresh clone of the sources lacks
 /// them until they sync. What a compile could not do is a warning: the
 /// package serves, short of what the warning names.
@@ -176,6 +181,8 @@ pub struct RenderDiagnostics {
 	pub orphaned_patch: DiagnosticSeverity,
 	/// An instance a branch's patches leave failing. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub failing_instance: DiagnosticSeverity,
+	/// A document that failed to compile. Default [`Error`](DiagnosticSeverity::Error).
+	pub failed_document: DiagnosticSeverity,
 	/// The count of patches the branch keeps. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub kept_patches: DiagnosticSeverity,
 	/// What the package's compile could not do. Default [`Warn`](DiagnosticSeverity::Warn).
@@ -197,6 +204,7 @@ impl Default for RenderDiagnostics {
 			positional_patch: DiagnosticSeverity::Warn,
 			orphaned_patch: DiagnosticSeverity::Warn,
 			failing_instance: DiagnosticSeverity::Warn,
+			failed_document: DiagnosticSeverity::Error,
 			kept_patches: DiagnosticSeverity::Warn,
 			compile_warning: DiagnosticSeverity::Warn,
 		}
@@ -219,6 +227,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::PositionalPatch => self.positional_patch,
 			DiagnosticKind::OrphanedPatch => self.orphaned_patch,
 			DiagnosticKind::FailingInstance => self.failing_instance,
+			DiagnosticKind::FailedDocument => self.failed_document,
 			DiagnosticKind::KeptPatches => self.kept_patches,
 			DiagnosticKind::CompileWarning => self.compile_warning,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,

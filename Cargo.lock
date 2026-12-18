@@ -1185,6 +1185,7 @@ dependencies = [
  "beet_av",
  "beet_core",
  "beet_extra",
+ "beet_factory",
  "beet_infra",
  "beet_ml",
  "beet_net",
@@ -1313,7 +1314,6 @@ dependencies = [
  "linkme",
  "md-5 0.11.0",
  "notify",
- "notify-debouncer-full",
  "pathdiff",
  "postcard",
  "prettyplease 0.2.37",
@@ -1389,6 +1389,18 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "beet_factory"
+version = "0.0.9"
+dependencies = [
+ "beet_core",
+ "beet_net",
+ "beet_router",
+ "beet_scene",
+ "beet_ui",
+ "bevy",
 ]
 
 [[package]]
@@ -1608,6 +1620,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tree-sitter",
  "tree-sitter-bash",
+ "tree-sitter-diff",
  "tree-sitter-html",
  "tree-sitter-javascript",
  "tree-sitter-json",
@@ -6753,15 +6766,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
-name = "file-id"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1fc6a637b6dc58414714eddd9170ff187ecb0933d4c7024d1abbd23a3cc26e9"
-dependencies = [
- "windows-sys 0.60.2",
-]
-
-[[package]]
 name = "filetime"
 version = "0.2.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9883,19 +9887,6 @@ dependencies = [
  "notify-types",
  "walkdir",
  "windows-sys 0.60.2",
-]
-
-[[package]]
-name = "notify-debouncer-full"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c02b49179cfebc9932238d04d6079912d26de0379328872846118a0fa0dbb302"
-dependencies = [
- "file-id",
- "log",
- "notify",
- "notify-types",
- "walkdir",
 ]
 
 [[package]]
@@ -14697,6 +14688,16 @@ name = "tree-sitter-bash"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e5ec769279cc91b561d3df0d8a5deb26b0ad40d183127f409494d6d8fc53062"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-diff"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dfe1e5ca280a65dfe5ba4205c1bcc84edf486464fed315db53dee6da9a335889"
 dependencies = [
  "cc",
  "tree-sitter-language",

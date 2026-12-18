@@ -108,7 +108,6 @@ pub fn all_rules() -> Vec<Rule> {
 		// prose overrides of the user agent element defaults, which every
 		// author rule outranks
 		prose_block_gap(),
-		summary_prose(),
 		link_prose(),
 		// terminal-only: the `<img>`/`<iframe>` link fallbacks read as links
 		link_fallback_prose(),

@@ -57,12 +57,12 @@ fn user_agent_rules() -> Vec<Rule> {
 		// a list item is block-level on both targets but keeps its web marker via
 		// `display: list-item` (the charcell decorator draws the marker itself).
 		list_item(&["li"]),
-		// disclosure: a `<details>` is a block, its `<summary>` a clickable block
-		// header (pointer cursor on the header only). Generic (not sidebar-
-		// specific) so any disclosure lays out the same on both targets; the
-		// sidebar layers classes on top.
+		// disclosure: a `<details>` is a block, its `<summary>` a clickable
+		// header showing the web's open/closed marker (`list-item`), the
+		// pointer cursor on the header only. Generic so any disclosure lays out
+		// the same on both targets; the sidebar layers its own caret on top.
 		block(&["details"]),
-		block(&["summary"]).with_value(CursorProp, Cursor::Pointer),
+		list_item(&["summary"]).with_value(CursorProp, Cursor::Pointer),
 		// navigation lists carry no markers (the sidebar is nav, not prose). CSS
 		// `list-style-type` is inherited, so `none` on the `<nav>` strips bullets
 		// from every list item inside it on both targets — the charcell decorator

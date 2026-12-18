@@ -238,6 +238,7 @@ impl Plugin for StorePlugin {
 			.register_type::<StoreRefs>()
 			.init_resource::<BlobEventBus>()
 			.add_systems(PreUpdate, drain_blob_events)
+			.add_systems(Last, wake_for_blob_events)
 			.add_observer(add_memory_store_watcher)
 			.add_observer(remove_memory_store_watcher);
 

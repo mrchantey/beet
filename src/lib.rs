@@ -10,6 +10,9 @@ mod beet_plugins;
 // the package store as bevy's default asset source, for a native render binary
 #[cfg(all(feature = "winit", feature = "net", not(target_arch = "wasm32")))]
 mod package_assets;
+// the winit loop resting while no window exists
+#[cfg(all(feature = "winit", feature = "std", not(target_arch = "wasm32")))]
+mod winit_pacing;
 
 
 #[cfg(feature = "action")]
@@ -32,6 +35,8 @@ pub use beet_core::test_runner;
 pub use beet_core::testing;
 #[cfg(feature = "extra")]
 pub use beet_extra as extra;
+#[cfg(feature = "factory")]
+pub use beet_factory as factory;
 #[cfg(feature = "infra")]
 pub use beet_infra as infra;
 #[cfg(feature = "ml")]
@@ -70,6 +75,8 @@ pub mod prelude {
 	pub use crate::net::prelude::Command;
 	#[cfg(feature = "std")]
 	pub use crate::beet_plugins::*;
+	#[cfg(all(feature = "winit", feature = "std", not(target_arch = "wasm32")))]
+	pub use crate::winit_pacing::*;
 	pub use crate::core::prelude::*;
 	#[cfg(feature = "infra")]
 	pub use crate::infra::prelude::*;
@@ -105,6 +112,8 @@ pub mod prelude {
 	pub use crate::thread::prelude::*;
 	#[cfg(feature = "extra")]
 	pub use crate::extra::prelude::*;
+	#[cfg(feature = "factory")]
+	pub use crate::factory::prelude::*;
 	#[cfg(feature = "ml")]
 	pub use crate::ml::prelude::*;
 	#[cfg(feature = "spatial")]

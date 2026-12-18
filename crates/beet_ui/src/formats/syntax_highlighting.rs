@@ -30,7 +30,7 @@ use tree_sitter::QueryError;
 /// Registry of tree-sitter grammars used to tokenize fenced code blocks.
 ///
 /// [`Default`] returns a registry pre-populated with rust, javascript,
-/// typescript, json, html and bash grammars; this is what [`StylePlugin`]
+/// typescript, json, html, bash and diff grammars; this is what [`StylePlugin`]
 /// inserts via `init_resource`.
 #[derive(Clone, Resource)]
 pub struct SyntaxHighlighting {
@@ -85,8 +85,8 @@ pub struct HighlightSpan {
 
 impl SyntaxHighlighting {
 	/// A highlighter pre-registered with `rust`, `javascript`, `typescript`,
-	/// `tsx`, `json`, `html` and `bash` (plus common aliases like `rs`, `ts`,
-	/// `jsonc` and `sh`).
+	/// `tsx`, `json`, `html`, `bash` and `diff` (plus common aliases like `rs`,
+	/// `ts`, `jsonc`, `sh` and `patch`).
 	pub fn with_defaults() -> Self {
 		let mut this = Self {
 			languages: HashMap::default(),
@@ -97,6 +97,7 @@ impl SyntaxHighlighting {
 		this.add_json();
 		this.add_html();
 		this.add_bash();
+		this.add_diff();
 		this
 	}
 
@@ -179,6 +180,22 @@ impl SyntaxHighlighting {
 			tree_sitter_bash::LANGUAGE.into(),
 			tree_sitter_bash::HIGHLIGHT_QUERY,
 			&["sh", "shell", "zsh", "console"],
+		)
+	}
+
+	/// Register the diff grammar, its lines captured by what they do rather
+	/// than upstream's borrowed `string` and `keyword`: `diff.plus` added,
+	/// `diff.minus` removed, so a theme colors them as a diff reads.
+	pub fn add_diff(&mut self) -> &mut Self {
+		self.add_language(
+			"diff",
+			tree_sitter_diff::LANGUAGE.into(),
+			"[(addition) (new_file)] @diff.plus\n\
+			 [(deletion) (old_file)] @diff.minus\n\
+			 (commit) @constant\n\
+			 (location) @attribute\n\
+			 (command) @keyword",
+			&["patch"],
 		)
 	}
 
@@ -450,6 +467,7 @@ mod test {
 			"json",
 			"html",
 			"bash",
+			"diff",
 		] {
 			hl.resolve_language(lang).unwrap().query().unwrap();
 		}
@@ -501,6 +519,21 @@ mod test {
 		captured("comment").xpect_true();
 		captured("string.special.key").xpect_true();
 		captured("number").xpect_true();
+	}
+
+	#[beet_core::test]
+	fn highlights_diff() {
+		let hl = SyntaxHighlighting::with_defaults();
+		let spans = hl
+			.highlight("diff", "- pub(crate) fn a()\n+ pub fn a()\n")
+			.unwrap();
+		let captured = |name: &str, text: &str| {
+			spans.iter().any(|span| {
+				span.capture.as_deref() == Some(name) && span.text.contains(text)
+			})
+		};
+		captured("diff.minus", "pub(crate)").xpect_true();
+		captured("diff.plus", "pub fn").xpect_true();
 	}
 
 	#[beet_core::test]

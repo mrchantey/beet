@@ -15,6 +15,7 @@ impl Plugin for SshServerPlugin {
 			.register_type::<SshHostKeyRef>()
 			.register_type::<SshHostKeyRefs>()
 			.add_observer(RequirePty::clear_on_pty)
+			.add_message::<RequestFrame>()
 			.add_systems(Update, RequirePty::close_expired);
 	}
 }
@@ -43,16 +44,20 @@ impl RequirePty {
 		}
 	}
 
-	/// System: close every connection whose pty deadline passed. The close is
-	/// announced to the client and disconnects the session, so a peer that ignores
-	/// it still loses the socket.
+	/// System: close every connection whose pty deadline passed, requesting
+	/// the next frame while any is still waiting. The close is announced to the
+	/// client and disconnects the session, so a peer that ignores it still
+	/// loses the socket.
 	fn close_expired(
 		time: Res<Time>,
 		mut commands: Commands,
+		mut frames: MessageWriter<RequestFrame>,
 		mut connections: Populated<(Entity, &mut Self)>,
 	) {
 		for (entity, mut require) in connections.iter_mut() {
-			if require.0.tick(time.delta()).is_finished() {
+			if !require.0.tick(time.delta()).is_finished() {
+				frames.write(RequestFrame);
+			} else {
 				debug!("closing ssh connection {entity}: no pty requested");
 				// the connection may already be gone: its recv loop despawns it the
 				// moment the client drops, which is the common end for the very

@@ -134,8 +134,8 @@ fn is_block_level(node: &BsxNode) -> bool {
 /// `<div class="design-row">\n\t<Button/>\n\t<Button/>\n</div>` carries the
 /// formatting indentation as whitespace-only text nodes; the browser collapses
 /// them but the charcell layout would render each as a blank row / extra gap, so
-/// they must be dropped before the tree is built (markdown-native content has no
-/// such nodes, so this is a no-op there).
+/// they must be dropped before the tree is built. Prose never is: a space between
+/// two of its inline elements is a word gap.
 ///
 /// A whitespace-only [`BsxNode::Text`] is insignificant when neither neighbour
 /// (nor a list edge) is inline content (non-blank text or an `{expr}`): an
@@ -228,6 +228,8 @@ struct MdTreeBuilder<'a> {
 	/// CommonMark does not read as html, already applied whole as markup
 	/// ([`opens_with_bsx_tag`]).
 	in_markup_paragraph: bool,
+	/// The number each open ordered list counts to next, innermost last.
+	list_numbers: Vec<u64>,
 }
 
 /// A fence read as a document rather than as code.
@@ -398,6 +400,7 @@ impl<'a> MdTreeBuilder<'a> {
 			fence: None,
 			in_html_block: false,
 			in_markup_paragraph: false,
+			list_numbers: Vec::new(),
 		}
 	}
 
@@ -425,8 +428,9 @@ impl<'a> MdTreeBuilder<'a> {
 			// drop the formatting indentation an embedded-markup element carries
 			// between its child tags, the markdown twin of the BSX parser's
 			// `normalize_whitespace`; skip `<pre>`-family frames whose whitespace is
-			// significant.
-			if !Element::PRE_ELEMENTS.contains(&frame.name) {
+			// significant, and prose, where a space between two inline elements
+			// (`` `+` [`a`](..) ``) is a word gap.
+			if frame.embedded && !Element::PRE_ELEMENTS.contains(&frame.name) {
 				drop_insignificant_whitespace(&mut frame.children);
 			}
 			// a tight list item mixing leading inline content with a nested list (or
@@ -657,7 +661,8 @@ impl<'a> MdTreeBuilder<'a> {
 			// applied whole by `handle_event` as the block opens
 			Tag::HtmlBlock => {}
 			Tag::List(start) => match start {
-				Some(_start_num) => {
+				Some(start_num) => {
+					self.list_numbers.push(start_num);
 					// Find start number text in source for attribute borrowing
 					let start_text =
 						self.find_digit_substring(source).unwrap_or(source);
@@ -669,7 +674,11 @@ impl<'a> MdTreeBuilder<'a> {
 				}
 			},
 			Tag::Item => {
-				self.push(StackFrame::new("li", span));
+				let attrs = self
+					.item_number(source)
+					.map(|number| vec![str_attr("value", number)])
+					.unwrap_or_default();
+				self.push(StackFrame::with_attributes("li", attrs, span));
 			}
 			Tag::FootnoteDefinition(label) => {
 				let label_text = self
@@ -842,6 +851,10 @@ impl<'a> MdTreeBuilder<'a> {
 				// a head-only table: `End(Table)` pops it and its wrapper
 				self.pop_table();
 			}
+			"ol" => {
+				self.list_numbers.pop();
+				self.pop();
+			}
 			"tr" if self.stack[self.stack.len() - 2].name == "thead" => {
 				// the head's implicit row closes with the head
 				self.pop();
@@ -968,6 +981,21 @@ impl<'a> MdTreeBuilder<'a> {
 		Some(&source[pos..pos + needle.len()])
 	}
 
+	/// An ordered list item's written number, where it is not the one its
+	/// list counts to, ie `53.` after `8.`: CommonMark numbers a list from
+	/// its first item alone, and a plan cites its items by what is written.
+	fn item_number(&mut self, source: &'a str) -> Option<&'a str> {
+		if self.stack.last()?.name != "ol" {
+			return None;
+		}
+		let written = self.find_digit_substring(source)?;
+		let number = written.parse::<u64>().ok()?;
+		let next = self.list_numbers.last_mut()?;
+		let counted = *next;
+		*next = number + 1;
+		(number != counted).then_some(written)
+	}
+
 	/// Find the first sequence of digits in the source.
 	fn find_digit_substring(&self, source: &'a str) -> Option<&'a str> {
 		let start = source.find(|ch: char| ch.is_ascii_digit())?;
@@ -1092,6 +1120,21 @@ mod test {
 		}
 	}
 
+	/// A string attribute's value on an element node.
+	fn attr_value<'a>(node: &'a BsxNode, key: &str) -> Option<&'a str> {
+		match node {
+			BsxNode::Element(element) => element
+				.attributes
+				.iter()
+				.find(|attr| attr.key == key)
+				.and_then(|attr| match &attr.value {
+					AttrValue::Str(value) => Some(value.as_str()),
+					_ => None,
+				}),
+			_ => None,
+		}
+	}
+
 	fn node_children(node: &BsxNode) -> &[BsxNode] {
 		match node {
 			BsxNode::Element(element) => &element.children,
@@ -1168,6 +1211,17 @@ mod test {
 		let nodes = build("1. a\n2. b");
 		nodes.len().xpect_eq(1);
 		node_name(&nodes[0]).xpect_eq("ol");
+	}
+
+	#[beet_core::test]
+	fn ordered_list_keeps_written_numbers() {
+		// CommonMark counts on from the first item; the written numbers win
+		let nodes = build("8. a\n53. b\n54. c\n85. d");
+		node_children(&nodes[0])
+			.iter()
+			.map(|item| attr_value(item, "value"))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![None, Some("53"), None, Some("85")]);
 	}
 
 	#[beet_core::test]
@@ -1424,6 +1478,16 @@ mod test {
 		let names: Vec<&str> =
 			node_children(div).iter().map(node_name).collect();
 		names.xpect_eq(vec!["span", "span"]);
+	}
+
+	#[beet_core::test]
+	fn prose_keeps_space_between_inline_elements() {
+		let nodes = build("`+` [`a`](b) fn");
+		node_children(&nodes[0])
+			.iter()
+			.map(node_name)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["code", " ", "a", " fn"]);
 	}
 
 	#[beet_core::test]

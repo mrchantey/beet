@@ -69,6 +69,16 @@ pub(crate) struct StrongAsyncWorld(
 );
 
 impl AsyncWorld {
+	/// Run `func` whenever a task queues a request for a sync point, from
+	/// whichever thread polled it, ie to wake a runner resting between
+	/// frames. Only the first registration is kept, and none once the world
+	/// has dropped.
+	pub fn on_request(&self, func: impl 'static + Fn() + Send + Sync) {
+		if let Some(inner) = self.0.upgrade() {
+			inner.on_request(Arc::new(func));
+		}
+	}
+
 	/// Creates a reusable async handle for accessing the ECS with the
 	/// `SystemParam` type `P`.
 	///

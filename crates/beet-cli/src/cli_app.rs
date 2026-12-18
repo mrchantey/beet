@@ -25,10 +25,8 @@ impl CliApp {
 			.spawn(crate_registration!().with_skip_prefix());
 		// the windowed render path's window lifecycle + screenshot harness. The
 		// facade's `BeetPlugins` links winit windowless (a capability, not a
-		// window); the binary owns the lifecycle (continuous updates,
-		// escape/close-to-exit, `BEET_SCREENSHOT` capture), so a data-spawned
-		// `<Window/>` appears and a headless `.bsx` keeps running under the
-		// render binary.
+		// window); the binary owns the lifecycle (escape/close-to-exit,
+		// `BEET_SCREENSHOT` capture).
 		#[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
 		app.add_plugins(crate::prelude::render_window_plugin);
 		app

@@ -330,7 +330,7 @@ snap *args:
 #   cargo +nightly test -p beet_core --test test_test --features custom_test_frameworks
 
 # Native test crate sets.
-_core-pkgs := "beet_core_shared beet_core_macros beet_async beet_av beet_core beet_infra beet_net beet_ui beet_scene beet_router beet_thread beet_action beet_vector"
+_core-pkgs := "beet_core_shared beet_core_macros beet_async beet_av beet_core beet_infra beet_net beet_ui beet_scene beet_router beet_thread beet_action beet_vector beet_factory"
 
 # Wasm test crate sets. beet_infra runs its config/definition tests under deno
 # like everywhere else: its work-dir test helper has a wasm arm, and only the two
@@ -377,8 +377,9 @@ _core-features pkgs extra="":
 		# Match only `name = ...` feature lines, skipping comments (`#`) that may
 		# themselves contain an `=`.
 		awk -v C=$c '/^\[features\]/{f=1;next} /^\[/{f=0} f && /^[A-Za-z0-9_-]+[[:space:]]*=/{key=$0; sub(/[[:space:]]*=.*/,"",key); print C"/"key}' "$toml"
-	done | grep -vE "$exclude")
-	echo "--features $(paste -sd, - <<< "$feats")"
+	done | { grep -vE "$exclude" || true; })
+	# a crate with no features of its own takes none
+	[ -n "$feats" ] && echo "--features $(paste -sd, - <<< "$feats")" || true
 
 # The test binaries' args: `test-threads` unless the caller passes its own after
 # a `--`, ie `-- --log-runs --test-threads=1`.
