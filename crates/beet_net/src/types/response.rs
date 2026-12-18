@@ -425,7 +425,36 @@ impl Response {
 		self.with_content_type(media_type).with_body(bytes)
 	}
 
-	/// Unwrap the ok status code and get the body as text
+	/// This response answering `range` of its body, as a static host does,
+	/// so a media element can seek into a file it streams: it says it
+	/// accepts byte ranges, and where it is a `200` holding its body in
+	/// memory a range within it answers `206` with those bytes and their
+	/// `Content-Range`, and one wholly past it `416`. A streamed body, any
+	/// other status, or no range is answered as it is.
+	pub fn with_range(mut self, range: Option<headers::ByteRange>) -> Self {
+		self.parts.headers.set_raw("accept-ranges", "bytes");
+		let (Some(range), StatusCode::OK, Body::Bytes(bytes)) =
+			(range, self.status(), &self.body)
+		else {
+			return self;
+		};
+		let len = bytes.len() as u64;
+		match range.of(len) {
+			Some(part) => {
+				let body = bytes.slice(part.start as usize..part.end as usize);
+				let content_range =
+					format!("bytes {}-{}/{len}", part.start, part.end - 1);
+				self.with_status(StatusCode::PARTIAL_CONTENT)
+					.with_header("content-range", &content_range)
+					.with_body(body)
+			}
+			None => Self::from_status(StatusCode::RANGE_NOT_SATISFIABLE)
+				.with_header("accept-ranges", "bytes")
+				.with_header("content-range", &format!("bytes */{len}")),
+		}
+	}
+
+	/// Unwrap the ok status code and get the body as text	/// Unwrap the ok status code and get the body as text
 	pub async fn unwrap_str(self) -> String {
 		self.into_result().await.unwrap().text().await.unwrap()
 	}
@@ -704,6 +733,31 @@ mod test {
 		parts.status().xpect_eq(StatusCode::OK);
 		body.bytes_eq(&Body::Bytes(Bytes::from("data")))
 			.xpect_true();
+	}
+
+	/// A range within the body answers its bytes, one past it `416`, and a
+	/// request with none the whole body, each saying ranges are accepted.
+	#[beet_core::test]
+	async fn answers_a_byte_range() {
+		let body = || Response::ok().with_body("0123456789");
+		let part = body().with_range(Some(headers::ByteRange::Bounded(2, 4)));
+		part.status().xpect_eq(StatusCode::PARTIAL_CONTENT);
+		part.headers()
+			.first_raw("content-range")
+			.xpect_eq(Some("bytes 2-4/10"));
+		part.text().await.unwrap().xpect_eq("234");
+		let tail = body().with_range(Some(headers::ByteRange::Suffix(3)));
+		tail.text().await.unwrap().xpect_eq("789");
+		body()
+			.with_range(Some(headers::ByteRange::From(10)))
+			.status()
+			.xpect_eq(StatusCode::RANGE_NOT_SATISFIABLE);
+		let whole = body().with_range(None);
+		whole.status().xpect_eq(StatusCode::OK);
+		whole
+			.headers()
+			.first_raw("accept-ranges")
+			.xpect_eq(Some("bytes"));
 	}
 
 	#[beet_core::test]

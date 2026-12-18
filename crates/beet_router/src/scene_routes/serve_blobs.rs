@@ -100,7 +100,8 @@ fn serve_blobs(
 
 /// The handler behind [`ServeBlobs`]: answers the store protocol over the
 /// greedy [`STORE_PATH_PARAM`] capture from the nearest self-or-ancestor
-/// [`BlobStore`], a read by static-host rules (see [`serve_blob`]) and, where
+/// [`BlobStore`], a read by static-host rules (see [`serve_blob`]), answering
+/// a byte range where one is asked for ([`Response::with_range`]), and, where
 /// `write` is declared, a `PUT` or `DELETE` of a path or a folder.
 ///
 /// Resolves the store by composition rather than constructing one, so any adjacent
@@ -158,7 +159,13 @@ pub(crate) async fn ServeBlobsHandler(
 			if hidden(path.as_str()) {
 				return Err(HttpError::new(StatusCode::NOT_FOUND, "").into());
 			}
-			read_blob(&store, &path).await
+			// the part a media element seeking into the file asks for
+			let range = cx
+				.input
+				.headers()
+				.get::<header::Range>()
+				.and_then(Result::ok);
+			read_blob(&store, &path).await?.with_range(range).xok()
 		}
 		HttpMethod::Put | HttpMethod::Delete if !write => Err(HttpError::new(
 			StatusCode::METHOD_NOT_ALLOWED,
@@ -441,6 +448,24 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains("color: red");
+	}
+
+	/// A request naming a byte range is answered those bytes, so a media
+	/// element can seek into a sound the mount serves.
+	#[beet_core::test]
+	async fn answers_a_byte_range() {
+		let response = router_world()
+			.spawn((Router::with_defaults(), css_store().await, children![
+				serve_route("assets")
+			]))
+			.exchange(
+				Request::get("assets/style.css").with_header::<header::Range>(
+					header::ByteRange::Bounded(0, 3),
+				),
+			)
+			.await;
+		response.status().xpect_eq(StatusCode::PARTIAL_CONTENT);
+		response.unwrap_str().await.xpect_eq("body");
 	}
 
 	/// A captured path climbing out of the mount is a bad request, never a

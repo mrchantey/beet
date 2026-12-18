@@ -57,7 +57,7 @@ pub async fn AnimatedSvgDerivation(
 		.with_param(SvgAnimationParams::KEY, declaration.animation().keyword());
 	let rendered = DocumentRender::new(declaration.src.clone())
 		.with_scope(cx.id())
-		.render(&cx.world(), request.parts().clone())
+		.render(&cx.world(), [request.parts().clone()])
 		.await?;
 	// every document of the package the picture built, the drawn first
 	let mut read = Vec::new();
@@ -77,7 +77,7 @@ pub async fn AnimatedSvgDerivation(
 		.write(
 			&cx.input,
 			declaration.output()?,
-			rendered.media.bytes().to_vec(),
+			rendered.media[0].bytes().to_vec(),
 		)
 		.await?;
 	EntityBody::default()

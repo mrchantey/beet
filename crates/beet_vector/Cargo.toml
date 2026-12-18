@@ -32,11 +32,17 @@ raster = ["std", "ui", "dep:beet_net", "beet_ui/raster"]
 # `Speaker`, `Cues` and their WebVTT, the mixer a timeline's sound is mixed
 # down by, and the `audio/wav` and `text/vtt` renderers.
 audio = ["action", "dep:beet_av", "beet_av/resample", "dep:beet_net"]
-# The players: `Subtitles`, a picture's cues shown as text in it.
-player = ["ui", "audio"]
-# The animated svg's agreement smoketest, seeking it in headless Chromium
-# against the sampler's frames (`just test-browser`).
-webdriver = ["animated_svg", "raster", "beet_net/webdriver"]
+# The `audio/ogg` renderer, a timeline's sound as Ogg Opus, the form a page
+# plays. Builds libopus, so it needs CMake and a C compiler.
+opus = ["audio", "beet_av/opus"]
+# The players: `Subtitles`, a picture's cues shown as text in it, the
+# `<StaticPlayer/>` a page with no runtime plays an animated svg and its
+# sound with, and the `BakedPlayer` a runtime plays the same declaration with.
+player = ["ui", "audio", "beet_ui/net", "beet_ui/scene"]
+# The browser smoketests (`just test-browser`): the animated svg seeked in
+# headless Chromium against the sampler's frames, and with `player` and
+# `opus` the static player served and played.
+webdriver = ["animated_svg", "raster", "beet_net/webdriver", "beet_net/server", "beet_net/testing"]
 
 [dependencies]
 # `bevy_curve` brings the fractions and eases a tween is shaped by, and the

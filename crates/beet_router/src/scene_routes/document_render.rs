@@ -8,9 +8,10 @@ use core::time::Duration;
 /// Renders one document of a package once, in process: built [`Inert`]
 /// beneath its parent, reading what applies there and at its scope, its
 /// actions baked into its timeline where the `vector` feature draws one, else
-/// never run, rendered as a request accepts and released. `beet render --document` answers with it,
+/// never run, rendered as each request accepts and released. `beet render --document` answers with it,
 /// and a derivation drawing a document writes what it answers, ie
-/// [`AnimatedSvgDerivation`].
+/// [`AnimatedSvgDerivation`], or several renders of one bake, ie a sound and
+/// its cues.
 #[derive(Debug, Clone)]
 pub struct DocumentRender {
 	/// The document rendered.
@@ -25,8 +26,8 @@ pub struct DocumentRender {
 /// What a [`DocumentRender`] answered and every document it built.
 #[derive(Debug, Clone)]
 pub struct RenderedDocument {
-	/// The render, as the request accepted.
-	pub media: MediaBytes,
+	/// A render for each request, in the order given.
+	pub media: Vec<MediaBytes>,
 	/// Every document built, its package and path, the one rendered first.
 	pub documents: Vec<(PackageKey, FwdPath)>,
 }
@@ -58,7 +59,8 @@ impl DocumentRender {
 		self
 	}
 
-	/// The document built, rendered as `parts` accepts, then released.
+	/// The document built, rendered as each of `requests` accepts, then
+	/// released.
 	///
 	/// # Errors
 	/// Errors where it is given neither a parent nor a scope, the document
@@ -68,8 +70,9 @@ impl DocumentRender {
 	pub async fn render(
 		&self,
 		world: &AsyncWorld,
-		parts: RequestParts,
+		requests: impl IntoIterator<Item = RequestParts>,
 	) -> Result<RenderedDocument> {
+		let requests = requests.into_iter().collect::<Vec<_>>();
 		if self.parent.is_none() && self.scope.is_none() {
 			bevybail!(
 				"`{}` is rendered with no parent or scope to read its package \
@@ -94,7 +97,7 @@ impl DocumentRender {
 				site.insert(Instance::new(document)).id()
 			})
 			.await;
-		let rendered = self.render_site(world, site, parts).await;
+		let rendered = self.render_site(world, site, requests).await;
 		world
 			.with(move |world: &mut World| {
 				if let Ok(entity) = world.get_entity_mut(site) {
@@ -110,7 +113,7 @@ impl DocumentRender {
 		&self,
 		world: &AsyncWorld,
 		site: Entity,
-		parts: RequestParts,
+		requests: Vec<RequestParts>,
 	) -> Result<RenderedDocument> {
 		TemplatePending::settle_before(world, Self::DEADLINE).await?;
 		let (documents, failed) = world
@@ -133,10 +136,15 @@ impl DocumentRender {
 			.bake_at(world, site)
 			.await?;
 		let media = world
-			.with(move |world: &mut World| -> Result<MediaBytes> {
-				DocRenderers::render(world, site, &parts)
-					.map_err(HttpError::from)?
-					.xok()
+			.with(move |world: &mut World| -> Result<Vec<MediaBytes>> {
+				requests
+					.iter()
+					.map(|parts| {
+						DocRenderers::render(world, site, parts)
+							.map_err(HttpError::from)?
+							.xok()
+					})
+					.collect()
 			})
 			.await?;
 		RenderedDocument { media, documents }.xok()

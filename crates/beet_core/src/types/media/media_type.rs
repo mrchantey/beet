@@ -722,7 +722,11 @@ impl MediaType {
 	pub fn is_audio(&self) -> bool {
 		matches!(
 			self,
-			MediaType::Mp3 | MediaType::Wav | MediaType::Flac | MediaType::Aac
+			MediaType::Mp3
+				| MediaType::Ogg
+				| MediaType::Wav
+				| MediaType::Flac
+				| MediaType::Aac
 		)
 	}
 

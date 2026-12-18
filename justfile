@@ -598,6 +598,7 @@ test-voice-rig *args:
 test-browser *args:
 	cargo test -p beet_net --features webdriver,testing --lib {{ args }} -- --include-ignored --include '*webdriver*'
 	just _test-animated-svg-browser {{ args }}
+	just _test-player-browser {{ args }}
 	just build-wasm-ui build-wasm-sw
 	just _test-beetmania-browser {{ args }}
 	just _test-scene-editor-browser {{ args }}
@@ -613,6 +614,11 @@ test-browser *args:
 # sampler's frame: every ease and every kind of change.
 _test-animated-svg-browser *args:
 	cargo test -p beet_vector --features webdriver --lib {{ args }} -- --include-ignored --include '*animated_svg/chromium*'
+
+# The static player served and played in headless Chromium, muted: play,
+# pause and seek, the picture held to the sound, reduced motion and captions.
+_test-player-browser *args:
+	cargo test -p beet_vector --features webdriver,player,opus --lib {{ args }} -- --include-ignored --include '*player/chromium*'
 
 # Server islands in a real browser: the island script's own suite against
 # hand written fixtures, then a seeded entry whose tab boots a runtime under

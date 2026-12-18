@@ -8,6 +8,8 @@
 mod audio_clip;
 #[cfg(feature = "std")]
 mod mock_speech;
+#[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
+mod ogg_opus;
 mod speech_capability;
 mod speech_query;
 mod speech_recognizer;
@@ -17,6 +19,8 @@ mod web_speech;
 pub use audio_clip::*;
 #[cfg(feature = "std")]
 pub use mock_speech::*;
+#[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
+pub(crate) use ogg_opus::*;
 pub use speech_capability::*;
 pub use speech_query::*;
 pub use speech_recognizer::*;

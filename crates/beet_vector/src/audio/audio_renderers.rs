@@ -1,5 +1,5 @@
-//! [`WavRenderer`] and [`WebVttRenderer`], a tree's baked timeline answered as
-//! its sound and its words.
+//! [`WavRenderer`], [`OggOpusRenderer`] and [`WebVttRenderer`], a tree's
+//! baked timeline answered as its sound and its words.
 use crate::prelude::*;
 use beet_av::prelude::*;
 use beet_net::prelude::*;
@@ -19,14 +19,41 @@ impl DocRenderer for WavRenderer {
 		&mut self,
 		cx: &mut RenderContext,
 	) -> Result<MediaBytes, RenderError> {
-		let baked = baked_in_tree(cx.world, cx.entity, MediaType::Wav)?;
-		let mix = AudioMixer::of_timeline(&baked, &SampleTypes::of(cx.world))?
-			.mix_down();
-		AudioClip::Pcm(mix).into_wav()?.xok()
+		AudioClip::Pcm(mix_down(cx, MediaType::Wav)?)
+			.into_wav()?
+			.xok()
 	}
 }
 
 impl Installer for WavRenderer {
+	fn install(self, app: &mut App) { DocRenderers::register_on(app, self); }
+}
+
+/// Answers `audio/ogg`, the mix down [`WavRenderer`] answers as Ogg Opus,
+/// the form a page's `<audio>` plays at about 4 KB a second
+/// ([`AudioClip::into_ogg_opus`]). So `beet render --accept=audio/ogg`
+/// writes a document's sound small enough to ship. A tree baked into no
+/// timeline is refused with `406`.
+#[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
+#[derive(Debug, Default, Clone)]
+pub struct OggOpusRenderer;
+
+#[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
+impl DocRenderer for OggOpusRenderer {
+	fn media_types(&self) -> Vec<MediaType> { vec![MediaType::Ogg] }
+
+	fn render(
+		&mut self,
+		cx: &mut RenderContext,
+	) -> Result<MediaBytes, RenderError> {
+		AudioClip::Pcm(mix_down(cx, MediaType::Ogg)?)
+			.into_ogg_opus()?
+			.xok()
+	}
+}
+
+#[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
+impl Installer for OggOpusRenderer {
 	fn install(self, app: &mut App) { DocRenderers::register_on(app, self); }
 }
 
@@ -55,6 +82,18 @@ impl DocRenderer for WebVttRenderer {
 
 impl Installer for WebVttRenderer {
 	fn install(self, app: &mut App) { DocRenderers::register_on(app, self); }
+}
+
+/// The mix down of the timeline the tree `cx` renders was baked into, every
+/// [`PlayAudio`] call gained as it was heard, answered as `media_type`.
+fn mix_down(
+	cx: &mut RenderContext,
+	media_type: MediaType,
+) -> Result<AudioFrame, RenderError> {
+	let baked = baked_in_tree(cx.world, cx.entity, media_type)?;
+	AudioMixer::of_timeline(&baked, &SampleTypes::of(cx.world))?
+		.mix_down()
+		.xok()
 }
 
 /// The timeline `root` was baked into, held at or above it, else at the

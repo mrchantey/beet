@@ -16,8 +16,10 @@ use crate::prelude::*;
 /// [`RemoveEntity`]. With `audio` it plays each [`PlayAudio`] on its clock
 /// ([`LiveMixer`]) beside the [`Cues`] they carry, and with `ui` answers
 /// `audio/wav` and `text/vtt` with a timeline's mix down and cues
-/// ([`WavRenderer`], [`WebVttRenderer`]). With `player` it shows each
-/// running action's cues as [`Subtitles`].
+/// ([`WavRenderer`], [`WebVttRenderer`]), with `opus` `audio/ogg` too
+/// ([`OggOpusRenderer`]). With `player` it shows each running action's cues
+/// as [`Subtitles`] and plays a [`StaticPlayer`] live on a runtime's surface
+/// ([`BakedPlayer`]).
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -90,12 +92,21 @@ impl Plugin for VectorPlugin {
 			#[cfg(feature = "std")]
 			app.register_type::<beet_av::prelude::Speaker>();
 		}
-		// cues shown as text in the picture
+		// cues shown as text in the picture, and a static player played from
+		// its baked timeline on a runtime's surface
 		#[cfg(feature = "player")]
-		app.add_plugins(Subtitles::register);
+		app.install_types::<StaticPlayer>()
+			.add_plugins((Subtitles::register, BakedPlayer::register));
 		// a timeline's sound and words, answered as `audio/wav` and `text/vtt`
 		#[cfg(all(feature = "audio", feature = "ui"))]
 		app.install(WavRenderer).install(WebVttRenderer);
+		// and its sound as `audio/ogg`, Opus in an Ogg stream
+		#[cfg(all(
+			feature = "opus",
+			feature = "ui",
+			not(target_arch = "wasm32")
+		))]
+		app.install(OggOpusRenderer);
 		// a picture answered as `image/png`
 		#[cfg(feature = "raster")]
 		app.install(PngRenderer);

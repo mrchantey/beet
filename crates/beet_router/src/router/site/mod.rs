@@ -8,10 +8,14 @@
 // svg
 #[cfg(feature = "vector")]
 mod animated_svg_derivation;
-// `<SpeechDerivation/>` and `<ToneDerivation/>`: a spoken line and its cue,
-// and a short tone, each written as a wav
+// `<AudioMixDerivation/>`: a document's sound written as Ogg Opus beside its
+// cues, native only since libopus is
+#[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
+mod audio_mix_derivation;
 #[cfg(feature = "std")]
 mod page_shell;
+// `<SpeechDerivation/>` and `<ToneDerivation/>`: a spoken line and its cue,
+// and a short tone, each written as a wav
 #[cfg(feature = "vector_audio")]
 mod speech_derivation;
 #[cfg(feature = "vector_audio")]
@@ -80,6 +84,8 @@ mod visits;
 pub use animated_svg_derivation::*;
 #[cfg(feature = "std")]
 pub use article_header::*;
+#[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
+pub use audio_mix_derivation::*;
 #[cfg(feature = "std")]
 pub use fixi::*;
 #[cfg(feature = "std")]

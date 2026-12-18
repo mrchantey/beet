@@ -117,10 +117,12 @@ mermaid = ["std", "beet_ui/mermaid"]
 # (`beet_vector/action`).
 vector = ["std", "dep:beet_vector", "beet_vector/raster", "beet_vector/animated_svg", "beet_vector/action"]
 # A page's sound as `audio/wav` and its cues as `text/vtt` (`beet_vector/audio`),
-# shown as `<Subtitles/>` (`beet_vector/player`), each baked first as a picture
-# is, and lines and tones derived by `<SpeechDerivation/>` and
-# `<ToneDerivation/>`.
-vector_audio = ["vector", "beet_vector/audio", "beet_vector/player", "dep:beet_av"]
+# and as Ogg Opus natively (`beet_vector/opus`, which builds libopus), shown
+# as `<Subtitles/>` and played by `<StaticPlayer/>` (`beet_vector/player`),
+# each baked first as a picture is, and lines, tones and a document's mix and
+# cues derived by `<SpeechDerivation/>`, `<ToneDerivation/>` and
+# `<AudioMixDerivation/>`.
+vector_audio = ["vector", "beet_vector/audio", "beet_vector/player", "beet_vector/opus", "dep:beet_av"]
 # The multi-tenant SSH-TUI server (`SshTuiServer`): serves each SSH connection its
 # own navigable terminal, all browsing the same router, alongside the http server.
 ssh = ["tui", "beet_net/russh_server"]

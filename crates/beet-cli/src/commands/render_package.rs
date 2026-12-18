@@ -78,9 +78,11 @@ pub async fn RenderPackage(
 		let rendered = DocumentRender::new(DocPath::parse(&document)?)
 			.with_parent(root)
 			.with_scope(router)
-			.render(&cx.world(), cx.input.clone())
+			.render(&cx.world(), [cx.input.clone()])
 			.await?;
-		return Response::ok().with_media(rendered.media).xok();
+		return Response::ok()
+			.with_media(rendered.media.into_iter().next().unwrap_or_default())
+			.xok();
 	}
 
 	let router = cx.world().entity(router??);

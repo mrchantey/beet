@@ -486,7 +486,10 @@ mod test {
 	}
 
 	/// A history write the tab refuses leaves the last url written and marks
-	/// the record stale, until a write lands again.
+	/// the record stale, until a write lands again. Native only, where a
+	/// [`DomHost`] has no tab to write to: a wasm test runtime has a window
+	/// but no document, which the host's dom systems need.
+	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn a_history_failure_is_marked_until_written() {
 		let (mut app, host) = counter_at("counter").await;

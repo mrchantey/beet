@@ -393,6 +393,9 @@ impl Plugin for RouterPlugin {
 			#[cfg(feature = "vector_audio")]
 			app.register_type::<SpeechDerivation>()
 				.register_type::<ToneDerivation>();
+			// a document's sound and its cues, the files a static player plays
+			#[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
+			app.register_type::<AudioMixDerivation>();
 
 			// cross-transport analytics: the request-middleware type is serde/std,
 			// registered so `<AnalyticsMiddleware/>` can author it. The storage +

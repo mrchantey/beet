@@ -46,8 +46,10 @@
 //! ## Rendered
 //!
 //! A tree's baked timeline answers `audio/wav`, its mix down
-//! ([`WavRenderer`]), and `text/vtt`, its cues ([`WebVttRenderer`]), so
-//! `beet render --accept=audio/wav` writes a document's sound.
+//! ([`WavRenderer`]), with `opus` `audio/ogg`, the same mix down as the Ogg
+//! Opus a page plays (`OggOpusRenderer`), and `text/vtt`, its cues
+//! ([`WebVttRenderer`]), so `beet render --accept=audio/wav` writes a
+//! document's sound.
 mod audio_mixer;
 #[cfg(feature = "ui")]
 mod audio_renderers;

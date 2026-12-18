@@ -54,17 +54,23 @@ impl AudioClip {
 		}
 	}
 
-	/// The clip as samples: PCM as it is, a wav decoded.
+	/// The clip as samples: PCM as it is, a wav decoded, and with the
+	/// `opus` feature an Ogg Opus file decoded.
 	///
 	/// ## Errors
 	///
-	/// Errors on an encoded clip other than a 16 bit or float wav, since
-	/// this crate decodes no other format.
+	/// Errors on an encoded clip other than a 16 bit or float wav, or Ogg
+	/// Opus with the `opus` feature, since this crate decodes no other
+	/// format.
 	pub fn into_pcm(self) -> Result<AudioFrame> {
 		match self {
 			Self::Pcm(frame) => frame.xok(),
 			Self::Encoded(media) if media.media_type() == &MediaType::Wav => {
 				wav::decode(media.bytes())
+			}
+			#[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
+			Self::Encoded(media) if media.media_type() == &MediaType::Ogg => {
+				OggOpus::decode(media.bytes())
 			}
 			Self::Encoded(media) => bevybail!(
 				"a {} clip is not decoded here: ask its synthesizer for pcm \
@@ -91,6 +97,27 @@ impl AudioClip {
 				"a {} clip is not encoded as a wav here",
 				media.media_type()
 			),
+		}
+	}
+
+	/// The clip as an Ogg Opus file, the form a page's `<audio>` plays at
+	/// about 4 KB a second: 48 kHz, in one channel, or two where the clip
+	/// has more, an Ogg Opus clip as it is.
+	///
+	/// ## Errors
+	///
+	/// Errors as [`Self::into_format`] does, or when encoding fails.
+	#[cfg(all(feature = "opus", not(target_arch = "wasm32")))]
+	pub fn into_ogg_opus(self) -> Result<MediaBytes> {
+		match self {
+			Self::Encoded(media) if media.media_type() == &MediaType::Ogg => {
+				media.xok()
+			}
+			clip => MediaBytes::new(
+				MediaType::Ogg,
+				OggOpus::encode(clip.into_pcm()?)?,
+			)
+			.xok(),
 		}
 	}
 

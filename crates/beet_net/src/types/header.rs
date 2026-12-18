@@ -162,6 +162,101 @@ impl Header for Location {
 }
 
 // ============================================================================
+// Range
+// ============================================================================
+
+/// Typed `Range` header: the one byte range a request asks for, ie
+/// `bytes=100-199`, as a media element asks for the part of a file it seeks
+/// into. A request naming several ranges parses as an error, so it is
+/// answered whole ([`Response::with_range`]).
+///
+/// ```
+/// # use beet_net::prelude::*;
+/// # use beet_net::headers;
+/// let mut map = HeaderMap::new();
+/// map.set_raw("range", "bytes=100-");
+/// let range = map.get::<headers::Range>().unwrap().unwrap();
+/// assert_eq!(range, headers::ByteRange::From(100));
+/// assert_eq!(range.of(1000), Some(100..1000));
+/// ```
+pub struct Range;
+
+/// The one byte range a [`Range`] header asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByteRange {
+	/// From the first byte to the last, inclusive, `bytes=0-99`.
+	Bounded(u64, u64),
+	/// From a byte to the end, `bytes=100-`.
+	From(u64),
+	/// The last bytes, `bytes=-100`.
+	Suffix(u64),
+}
+
+impl ByteRange {
+	/// The bytes of a body `len` long this range asks for, `None` where none
+	/// of them are in it.
+	pub fn of(&self, len: u64) -> Option<core::ops::Range<u64>> {
+		let range = match *self {
+			Self::Bounded(first, last) => first..(last + 1).min(len),
+			Self::From(first) => first..len,
+			Self::Suffix(count) => len.saturating_sub(count)..len,
+		};
+		(range.start < range.end).then_some(range)
+	}
+}
+
+impl core::fmt::Display for ByteRange {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Bounded(first, last) => write!(f, "bytes={first}-{last}"),
+			Self::From(first) => write!(f, "bytes={first}-"),
+			Self::Suffix(count) => write!(f, "bytes=-{count}"),
+		}
+	}
+}
+
+impl Header for Range {
+	type Value = ByteRange;
+	const KEY: &'static str = "range";
+
+	fn parse(values: &Vec<String>) -> Result<Self::Value> {
+		let raw = values
+			.first()
+			.ok_or_else(|| bevyhow!("range header has no value"))?;
+		let spec = raw
+			.trim()
+			.strip_prefix("bytes=")
+			.ok_or_else(|| bevyhow!("range `{raw}` is not of bytes"))?;
+		if spec.contains(',') {
+			bevybail!("range `{raw}` names several ranges");
+		}
+		let (first, last) = spec
+			.split_once('-')
+			.ok_or_else(|| bevyhow!("range `{raw}` has no `-`"))?;
+		let number = |text: &str| {
+			text.trim()
+				.parse::<u64>()
+				.map_err(|err| bevyhow!("range `{raw}`: {err}"))
+		};
+		match (first.trim().is_empty(), last.trim().is_empty()) {
+			(true, false) => ByteRange::Suffix(number(last)?),
+			(false, true) => ByteRange::From(number(first)?),
+			(false, false) => {
+				let (first, last) = (number(first)?, number(last)?);
+				if last < first {
+					bevybail!("range `{raw}` ends before it begins");
+				}
+				ByteRange::Bounded(first, last)
+			}
+			(true, true) => bevybail!("range `{raw}` names no bytes"),
+		}
+		.xok()
+	}
+
+	fn serialize(value: ByteRange) -> Vec<String> { vec![value.to_string()] }
+}
+
+// ============================================================================
 // Authorization
 // ============================================================================
 
