@@ -67,7 +67,8 @@ action = ["dep:beet_action"]
 sockets = ["action", "dep:sha1", "dep:base64"]
 # Tables ride `json`: rows are canonical json, hashed through `dag_cbor`, keyed
 # by default by a TID `rand` mints. Their wire is signed, hence `http_signature`.
-json = ["serde", "beet_core/json", "beet_action?/json", "dag_cbor", "beet_core/rand", "http_signature"]
+# a record write's token is a `Uuid`, minted by `beet_core`'s no_std `uuid_ext`
+json = ["serde", "beet_core/json", "beet_action?/json", "dag_cbor", "beet_core/rand", "beet_core/uuid", "dep:uuid", "http_signature"]
 # RFC 9421 HTTP message signatures, RFC 9651 structured fields and RFC 9530
 # body digests (`HttpSignature`, `HmacSha256`, `ContentDigest`), and the
 # crypto a signature's key is derived and keyed with: `hkdf`, `hmac` and

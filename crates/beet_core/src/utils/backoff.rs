@@ -291,7 +291,6 @@ impl Backoff {
 	/// }
 	/// # }
 	/// ```
-	#[cfg(feature = "std")]
 	pub fn stream(&self) -> BackoffStream { BackoffStream::new(self.clone()) }
 	/// Retry a synchronous operation using this backoff.
 	///
@@ -352,7 +351,6 @@ impl Backoff {
 	/// # Ok(())
 	/// # }
 	/// ```
-	#[cfg(feature = "std")]
 	pub async fn retry_async<T, E, Fut, F>(&self, mut op: F) -> Result<T, E>
 	where
 		F: FnMut(BackoffFrame) -> Fut,
@@ -543,7 +541,8 @@ impl BackoffFrame {
 /// Behavior:
 /// - First attempt is yielded immediately (no pre-sleep).
 /// - Between subsequent attempts the stream sleeps using `time_ext::sleep(duration).await`.
-#[cfg(feature = "std")]
+///
+/// A bare target installs its sleep source first ([`time_ext::set_sleep`]).
 pub struct BackoffStream {
 	iter: BackoffIter,
 	// Frame for the attempt to be yielded next (as produced by BackoffIter).
@@ -555,7 +554,6 @@ pub struct BackoffStream {
 		Option<core::pin::Pin<Box<dyn Future<Output = ()> + Send + 'static>>>,
 }
 
-#[cfg(feature = "std")]
 impl BackoffStream {
 	fn new(inner: Backoff) -> Self {
 		let mut iter = BackoffIter::new(inner);
@@ -568,7 +566,6 @@ impl BackoffStream {
 	}
 }
 
-#[cfg(feature = "std")]
 impl futures_lite::Stream for BackoffStream {
 	type Item = BackoffFrame;
 

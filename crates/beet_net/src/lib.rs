@@ -164,7 +164,7 @@ pub mod prelude {
 
 	// Re-export common types from dependencies
 	pub use bevy::tasks::futures_lite::StreamExt;
-	#[cfg(feature = "std")]
+	#[cfg(any(feature = "std", feature = "json"))]
 	pub use uuid::Uuid;
 }
 

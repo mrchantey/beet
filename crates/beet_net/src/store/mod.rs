@@ -161,7 +161,7 @@ mod seed_file;
 // side of `Provenance`, its producer an action.
 #[cfg(feature = "std")]
 mod derivation;
-#[cfg(feature = "std")]
+// a store named by reference rather than found by ancestry.
 mod store_ref;
 // the git checkout a source directory is in, natively: the commit a compile
 // records.
@@ -184,7 +184,6 @@ pub(crate) use document_store::*;
 pub use seed_file::*;
 #[cfg(feature = "std")]
 pub use store_provider::*;
-#[cfg(feature = "std")]
 pub use store_ref::*;
 #[cfg(feature = "json")]
 pub use table::*;
