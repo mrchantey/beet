@@ -739,8 +739,9 @@ mod test {
 	}
 
 	/// Full duplex: a post by one agent cuts the other only where the other
-	/// carries [`InterruptOnPost`]. The plain agent's post is its tool's
-	/// output, landing once both are mid turn.
+	/// carries [`InterruptOnPost`]. The yielding agent takes it on once both
+	/// are mid turn, so whichever of the plain agent's posts lands first in
+	/// its turn, the call or its output, it is cut after it began.
 	#[beet_core::test]
 	async fn full_duplex_cuts_only_who_yields() {
 		let (first, second) = (MockGate::default(), MockGate::default());
@@ -751,14 +752,19 @@ mod test {
 				(agent("agent-2", &first, [call_wait()]), children![
 					wait_tool(&first, landed)
 				]),
-				(
-					agent("agent-3", &second, [MockTurn::Hold("two".into())]),
-					InterruptOnPost
-				),
+				agent("agent-3", &second, [MockTurn::Hold("two".into())]),
 			]));
 		pump_until(&mut app, "began both turns", |world| {
 			holds(world, "call") && holds(world, "two (InProgress)")
 		});
+		let yielding = app
+			.world_mut()
+			.query::<(Entity, &ActorRef)>()
+			.iter(app.world())
+			.find(|(_, actor)| actor.0 == actor_id!("agent-3"))
+			.unwrap()
+			.0;
+		app.world_mut().entity_mut(yielding).insert(InterruptOnPost);
 		first.release();
 		// the yielding agent's gate is never released: only its cut ends it
 		pump_until(&mut app, "finished", |_| done.get());
