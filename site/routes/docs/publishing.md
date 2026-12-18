@@ -1,0 +1,63 @@
++++
+title = "Publishing"
+description = "How a beet site publishes its pages to standard.site and announces them on Bluesky, and keeps both in step with what each page says."
+
+[RouteMeta]
+visibility = "unlisted"
++++
+
+# Publishing
+
+A beet site publishes its writing to the Atmosphere twice over: each dated page becomes a [standard.site](https://standard.site) document in the author's public repo, and each is announced by a Bluesky post whose replies are the page's comments. The site's markup is the source of truth for both. A publish run reads what the pages say and converges the records on it, so editing a page and publishing again is all an edit takes.
+
+## Publications are folders
+
+A folder whose index declares `[StandardSitePub]` in its frontmatter is a publication, named and described by that index's `title` and `description`:
+
+```toml
++++
+title = "Beet"
+description = "A person-centered OS for homegrown tech"
+
+[StandardSitePub]
+account = "beet.org"
++++
+```
+
+Every listed dated page beneath it belongs to it, unless a nearer folder declares a publication of its own. A page is named by its route path. With the publish steps mounted at `social/publish`, as beet.org's `site/main.bsx` mounts them, publishing one is:
+
+```sh
+beet social publish --only=blog/action-time --announce=blog/action-time --dry-run
+beet social publish --only=blog/action-time --announce=blog/action-time
+```
+
+The dry run is the real run against a dry copy of each repo, so every line it prints is the line the run will print. A document is only ever created for a page `--only` names, and an announcement only for a page `--announce` names, so a back catalog goes out when you say and not all at once.
+
+## Announcements converge
+
+An announcement is what its page says. Its text is the page's description, its links, mentions and hashtags made live; its `createdAt` is the page's `created`; its link card carries the page's url, title, description and social card. Every run compares each announced page's post with what the page now implies and rewrites any that differ in place, `createdAt` included, since the author is in charge of when a thing was written. Naming the page is only needed for its first announcement.
+
+Bluesky's AppView ignores an edited post, so the app may go on showing the post as first indexed. The repo is accurate, and an AppView may catch up later.
+
+## Identity follows redirects
+
+An announcement is identified by the url its card embeds, followed through the site's `<Redirect>`s. Renaming a file or a slug behind a redirect therefore edits the existing document and announcement rather than publishing a second:
+
+```html
+<Redirect path="blog/full-stack" redirect="/blog/full-stack-bevy"/>
+```
+
+A url once published never dies. The site's derived index (`derived/standard-site.json`) remembers every route each document was published at, and `beet check` reports any of them that neither routes nor redirects, since a reader, or an announcement's card as the AppView first indexed it, may still hold it.
+
+A publication that moves to a folder above its own, ie a blog folded into its site's, is adopted in place with `--adopt=<its old url>`: the record keeps its rkey and takes its new url, name and description, and each document keeps its announcement.
+
+## The archived badge
+
+Bluesky's app labels a post archived when its `createdAt` is more than a day before the AppView indexed it ([social-app, `PostThreadItem.tsx`](https://github.com/bluesky-social/social-app/blob/6471e809aa28f0319bde4aa1f362679e3723d298/src/view/com/post-thread/PostThreadItem.tsx#L779-L781)). Since an announcement is dated its page's `created`, a post about a page written last year is honestly labeled archived, which suits a back catalog.
+
+The accident to avoid is the current post whose `created` is a stale UTC day, ie yesterday's date written in a timezone ahead of UTC. A first announcement dated more than 23 hours and less than 48 hours ago is refused, the message naming the UTC day to write instead. Pass `--allow-recent-archive` to mean it. Anything older is taken as an intended archive, and an edit is never refused, the AppView ignoring it.
+
+## Reference
+
+- `site/main.bsx`, "The publication", lists the verbs and what each writes.
+- The [router crate](/docs/crates/beet_router) declares `<StandardSite/>` and the publish steps.

@@ -60,6 +60,11 @@ pub enum DiagnosticKind {
 	Unregistered,
 	/// An internal `href="/.."` with no matching route in the route tree.
 	BrokenHref,
+	/// A url a standard.site document was ever published at, as the site's
+	/// derived index remembers it, that neither routes nor redirects: a
+	/// reader holding it, or an announcement's card as the AppView first
+	/// indexed it, finds nothing.
+	DeadPublishedUrl,
 	/// A `class`/[`Classes`] token with no matching selector in the [`RuleSet`].
 	UnknownClass,
 	/// A derived file the document declares, or an output it lists, absent
@@ -124,8 +129,9 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// [`RuntimeConfig`](beet_core::prelude::RuntimeConfig) (it is a reflected
 /// resource, patchable from markup).
 ///
-/// Defaults recover the typed-build guarantees: an unknown tag and a broken
-/// internal href are hard [`Error`](DiagnosticSeverity::Error)s, while an unknown class is
+/// Defaults recover the typed-build guarantees: an unknown tag, a broken
+/// internal href and a published url that no longer routes or redirects are
+/// hard [`Error`](DiagnosticSeverity::Error)s, while an unknown class is
 /// a [`Warn`](DiagnosticSeverity::Warn) (a one-off marker class with no rule is sometimes
 /// intentional; classes carry no rule-existence guarantee even in Rust). A
 /// missing derived file is a warning, as a stale one is: whether it exists is
@@ -150,6 +156,8 @@ pub struct RenderDiagnostics {
 	pub unregistered: DiagnosticSeverity,
 	/// An internal href with no matching route. Default [`Error`](DiagnosticSeverity::Error).
 	pub broken_href: DiagnosticSeverity,
+	/// A url ever published that neither routes nor redirects. Default [`Error`](DiagnosticSeverity::Error).
+	pub dead_published_url: DiagnosticSeverity,
 	/// A class with no matching selector. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub unknown_class: DiagnosticSeverity,
 	/// A declared derived file that is absent. Default [`Warn`](DiagnosticSeverity::Warn).
@@ -179,6 +187,7 @@ impl Default for RenderDiagnostics {
 		Self {
 			unregistered: DiagnosticSeverity::Error,
 			broken_href: DiagnosticSeverity::Error,
+			dead_published_url: DiagnosticSeverity::Error,
 			unknown_class: DiagnosticSeverity::Warn,
 			missing_derived_file: DiagnosticSeverity::Warn,
 			stale_derived_file: DiagnosticSeverity::Warn,
@@ -200,6 +209,7 @@ impl RenderDiagnostics {
 		match kind {
 			DiagnosticKind::Unregistered => self.unregistered,
 			DiagnosticKind::BrokenHref => self.broken_href,
+			DiagnosticKind::DeadPublishedUrl => self.dead_published_url,
 			DiagnosticKind::UnknownClass => self.unknown_class,
 			DiagnosticKind::MissingDerivedFile => self.missing_derived_file,
 			DiagnosticKind::StaleDerivedFile => self.stale_derived_file,

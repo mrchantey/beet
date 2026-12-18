@@ -578,40 +578,73 @@ fn doc_meta_diagnostics(
 	.collect()
 }
 
-/// A [`DocMeta`](DiagnosticKind::DocMeta) diagnostic for each folder index
-/// inside a standard.site publication with no `description`, which is the
-/// text of the folder's announcement.
+/// The standard.site publications' diagnostics: a
+/// [`DocMeta`](DiagnosticKind::DocMeta) one for each folder index inside a
+/// publication with no `description`, which is the text of the folder's
+/// announcement, and a [`DeadPublishedUrl`](DiagnosticKind::DeadPublishedUrl)
+/// one for each url the site's derived index remembers a document at, its
+/// current and former routes, that neither routes nor redirects.
 #[cfg(feature = "dag_cbor")]
 fn publication_diagnostics(
 	world: &mut World,
 	root: Entity,
 ) -> Result<Vec<Diagnostic>> {
-	let severity = world
+	let config = world
 		.get_resource::<RenderDiagnostics>()
 		.cloned()
-		.unwrap_or_default()
-		.severity(DiagnosticKind::DocMeta);
-	if severity == DiagnosticSeverity::Off {
-		return Ok(Vec::new());
-	}
+		.unwrap_or_default();
 	let tree = RouteTree::of(world, root)?.clone();
-	world
-		.with_state::<FolderPublicationQuery, _>(|query| {
-			query.undescribed_indexes(&tree)
-		})
-		.into_iter()
-		.map(|path| {
-			Diagnostic::new(
-				DiagnosticKind::DocMeta,
-				severity,
-				"page metadata: a folder index inside a publication needs a \
-				 `description`, the text of the folder's announcement"
-					.to_string(),
-			)
-			.with_route(path)
-		})
-		.collect::<Vec<_>>()
-		.xok()
+	let mut diagnostics = Vec::new();
+	let severity = config.severity(DiagnosticKind::DocMeta);
+	if severity != DiagnosticSeverity::Off {
+		diagnostics.extend(
+			world
+				.with_state::<FolderPublicationQuery, _>(|query| {
+					query.undescribed_indexes(&tree)
+				})
+				.into_iter()
+				.map(|path| {
+					Diagnostic::new(
+						DiagnosticKind::DocMeta,
+						severity,
+						"page metadata: a folder index inside a publication \
+						 needs a `description`, the text of the folder's \
+						 announcement"
+							.to_string(),
+					)
+					.with_route(path)
+				}),
+		);
+	}
+	let severity = config.severity(DiagnosticKind::DeadPublishedUrl);
+	if severity != DiagnosticSeverity::Off {
+		let mut indexes =
+			world.query_filtered::<&StandardSiteIndex, With<StandardSite>>();
+		for index in indexes.iter(world) {
+			for (route, uri) in index.published_routes()? {
+				let segments = FwdPath::new(route.as_str())?;
+				if tree.find(&segments.segments()).is_some() {
+					continue;
+				}
+				diagnostics.push(
+					Diagnostic::new(
+						DiagnosticKind::DeadPublishedUrl,
+						severity,
+						format!(
+							"published url: `/{route}` was published as \
+							 `{uri}` and neither routes nor redirects, so a \
+							 reader or an announcement holding it finds \
+							 nothing: serve the page there, or add a \
+							 `<Redirect path=\"{route}\" redirect=..>` to \
+							 where it moved"
+						),
+					)
+					.with_route(FwdPath::new(route.as_str())?),
+				);
+			}
+		}
+	}
+	diagnostics.xok()
 }
 
 /// Clean up exactly what a real render would: the route's
@@ -1565,5 +1598,50 @@ mod test {
 			.collect::<Vec<_>>();
 		routes.sort();
 		routes.xpect_eq(vec!["blog".to_string(), "blog/guides".into()]);
+	}
+
+	/// Every url the derived index remembers a document at, current and
+	/// former, must route or redirect: a page served there or a `<Redirect>`
+	/// passes, anything else is flagged.
+	#[cfg(all(feature = "scene", feature = "markdown", feature = "dag_cbor"))]
+	#[beet_core::test]
+	async fn check_flags_a_dead_published_url() {
+		let mut world = check_world();
+		let document = |rkey: &str, path: &str, former: &str| {
+			format!(
+				r#"{{"path":"{path}","uri":"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/{rkey}","cid":"bafyreidhjwyllscbkbhc253ap4kbqxfd2e6njoqwh4ugvp6dyxsya5xfqi","former_routes":["{former}"]}}"#
+			)
+		};
+		let index = format!(
+			r#"{{"org.beet.router#standardSiteIndex":{{"publications":[{{"path":"blog","publication":{{"uri":"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.publication/3n2rvxjq4vvba","cid":"bafyreig6wbjg7my5ofeme6e24jwbr353sn4y2pz234f7ksbp7aruskf42q"}},"documents":[{},{}]}}]}},"org.beet.core#provenance":{{"created":"2026-12-18T00:00:00.000Z","sources":[]}}}}"#,
+			document("3n2s2xbamucqa", "/post", "blog/old"),
+			document("3n2s2xbamucqb", "/gone", "blog/older"),
+		);
+		let store = test_package::store(&[
+			(
+				"main.bsx",
+				r#"<Router><StandardSite/><RoutesFolder src="routes"/><Redirect path="blog/old" redirect="/blog/post"/></Router>"#,
+			),
+			(
+				"routes/blog/index.md",
+				"+++\ntitle = \"Blog\"\ndescription = \"News\"\n\n[StandardSitePub]\naccount = \"beetmania.beet.org\"\n+++\n\n# Blog",
+			),
+			("routes/blog/post.md", "+++\ntitle = \"Post\"\n+++\n\n# Post"),
+			("derived/standard-site.json", index.as_str()),
+		])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		let report = check(&mut world, root).await;
+		let mut routes = report
+			.diagnostics
+			.iter()
+			.filter(|diagnostic| {
+				diagnostic.kind == DiagnosticKind::DeadPublishedUrl
+					&& diagnostic.is_error()
+			})
+			.map(|diagnostic| diagnostic.route.clone().unwrap().to_string())
+			.collect::<Vec<_>>();
+		routes.sort();
+		routes.xpect_eq(vec!["blog/gone".to_string(), "blog/older".into()]);
 	}
 }

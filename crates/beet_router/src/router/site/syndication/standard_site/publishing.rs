@@ -20,10 +20,14 @@ pub(crate) struct StandardSiteWriteParams {
 /// whole run.
 #[derive(Reflect)]
 pub(crate) struct StandardSiteAnnounceParams {
-	/// Announce the published page at this route path, ie
-	/// `blog/full-stack-bevy`. Repeatable; a page already announced is left
-	/// as it is.
+	/// Give the published page at this route path, ie `blog/full-stack-bevy`,
+	/// its first announcement. Repeatable; an announced page converges
+	/// whether named or not.
 	pub announce: Vec<String>,
+	/// Create an announcement Bluesky would label archived, its page's
+	/// `created` more than 23 and less than 48 hours ago, rather than
+	/// refusing it as a stale day written by accident.
+	pub allow_recent_archive: bool,
 }
 
 /// A site's publications as its publish steps see them: the [`StandardSite`]
@@ -193,11 +197,88 @@ impl PublishingSite {
 	/// The text announcing the listed page at route `slug`, its description.
 	///
 	/// # Errors
-	/// Errors as [`page`](Self::page) does, for a page with no description,
-	/// and for a text over [`TextLimit::BSKY_POST_TEXT`], naming the post and
-	/// its length.
+	/// Errors as [`page`](Self::page) and [`Publishing::announcement`] do.
 	pub fn announcement(&self, slug: &str) -> Result<String> {
 		let (_, page) = self.page(slug)?;
+		Publishing::announcement(page)
+	}
+
+	/// Refuse an announcement `--announce` names that would be created
+	/// archived by accident ([`Publishing::refuse_accidental_archive`]), one
+	/// already announced being exempt, since an edit's `createdAt` is ignored
+	/// by the AppView. Reads each public repo, writing nothing.
+	pub async fn refuse_accidental_archives(
+		&self,
+		announce: &StandardSiteAnnounceParams,
+		now: Timestamp,
+	) -> Result {
+		if announce.allow_recent_archive {
+			return Ok(());
+		}
+		for slug in &announce.announce {
+			let (publishing, page) = self.page(slug)?;
+			if Publishing::refuse_accidental_archive(page, now).is_ok() {
+				continue;
+			}
+			let records = publishing.records().await?;
+			let posts = publishing.pds.list::<FeedPost>().await?;
+			if publishing.announced(&records, page, &posts)?.is_none() {
+				Publishing::refuse_accidental_archive(page, now)?;
+			}
+		}
+		Ok(())
+	}
+
+	/// The index of the site's publications as their public repos hold them,
+	/// each document's former routes carried over from the committed index.
+	pub async fn index(&self) -> Result<StandardSiteIndex> {
+		let previous =
+			StandardSite::previous(&self.declaration.derivation(), &self.store)
+				.await?;
+		let mut index = StandardSiteIndex::default();
+		for publishing in &self.publications {
+			if let Some(entry) = publishing
+				.records()
+				.await?
+				.index(publishing.publication.path.clone(), &previous)?
+			{
+				index.publications.push(entry);
+			}
+		}
+		index.xok()
+	}
+
+	/// The publication `url` is beneath, its nearest declared one: what an
+	/// earlier publication record at `url` becomes when adopted.
+	pub fn claiming(&self, url: &Uri) -> Option<&Publishing> {
+		self.publications
+			.iter()
+			.filter(|publishing| publishing.claims(url))
+			.max_by_key(|publishing| publishing.url.as_str().len())
+	}
+}
+
+impl Publishing {
+	/// The publication's records as the public repo holds them.
+	pub async fn records(&self) -> Result<StandardSiteRecords> {
+		StandardSiteRecords::read(&self.pds, &self.url).await
+	}
+
+	/// The age past which Bluesky's app labels a post archived: its
+	/// `createdAt` more than a day before it was indexed
+	/// ([social-app](Self::ARCHIVE_BADGE)), less a margin for the run.
+	pub const ARCHIVE_AFTER: Duration = Duration::from_secs(23 * 60 * 60);
+	/// The age past which an archived announcement is meant.
+	pub const ARCHIVE_INTENDED: Duration = Duration::from_secs(48 * 60 * 60);
+	/// The line of Bluesky's app deciding the archived label.
+	pub const ARCHIVE_BADGE: &'static str = "https://github.com/bluesky-social/social-app/blob/6471e809aa28f0319bde4aa1f362679e3723d298/src/view/com/post-thread/PostThreadItem.tsx#L779-L781";
+
+	/// The text announcing the page `page`, its description.
+	///
+	/// # Errors
+	/// Errors for a page with no description, and for a text over
+	/// [`TextLimit::BSKY_POST_TEXT`], naming the post and its length.
+	pub fn announcement(page: &SyndicationPage) -> Result<String> {
 		let text = page.meta.description.clone().ok_or_else(|| {
 			bevyhow!(
 				"page '{}' has no description, which its announcement's text is",
@@ -220,35 +301,109 @@ impl PublishingSite {
 		Ok(text)
 	}
 
-	/// The index of the site's publications as their public repos hold them.
-	pub async fn index(&self) -> Result<StandardSiteIndex> {
-		let mut index = StandardSiteIndex::default();
-		for publishing in &self.publications {
-			if let Some(entry) = publishing
-				.records()
-				.await?
-				.index(publishing.publication.path.clone())
+	/// The instant an announcement of `page` is dated, when its page was
+	/// written: the instant its `created` unit begins.
+	///
+	/// # Errors
+	/// Errors for a page with no `created`.
+	pub fn announced_at(page: &SyndicationPage) -> Result<Timestamp> {
+		page.meta
+			.created
+			.ok_or_else(|| {
+				bevyhow!(
+					"page '{}' has no `created` date, which its announcement \
+					 is dated",
+					page.path
+				)
+			})?
+			.timestamp()
+	}
+
+	/// Refuse a first announcement of `page` Bluesky would label archived by
+	/// accident: dated more than [`ARCHIVE_AFTER`](Self::ARCHIVE_AFTER) and
+	/// less than [`ARCHIVE_INTENDED`](Self::ARCHIVE_INTENDED) before `now`,
+	/// a current page whose `created` is a stale UTC day. Older is an
+	/// intended archive, a back catalogue announced as it was written.
+	///
+	/// # Errors
+	/// Errors naming the UTC day to write instead and the flag allowing it.
+	pub fn refuse_accidental_archive(
+		page: &SyndicationPage,
+		now: Timestamp,
+	) -> Result {
+		let created = Self::announced_at(page)?;
+		let age = now.millis() - created.millis();
+		let (after, intended) = (
+			Self::ARCHIVE_AFTER.as_millis() as i64,
+			Self::ARCHIVE_INTENDED.as_millis() as i64,
+		);
+		if age <= after || age >= intended {
+			return Ok(());
+		}
+		// the day whose start is under the margin, tomorrow in the last hour
+		let day = Date::from(now + Duration::from_secs(60 * 60));
+		bevybail!(
+			"page '{}' would be announced {} hours after its `created` {}, \
+			 which Bluesky's app labels archived (a post dated more than a day \
+			 before it was indexed, {}): write `created = {day}`, the current \
+			 UTC day, or pass `--allow-recent-archive` to mean it",
+			page.path,
+			age / (60 * 60 * 1000),
+			created.format_iso8601(),
+			Self::ARCHIVE_BADGE,
+		)
+	}
+
+	/// Every document path the page at `path` was renamed from, followed
+	/// back through the site's `<Redirect>`s, nearest first.
+	pub fn former_paths(&self, path: &str) -> Vec<SmolStr> {
+		let mut former = Vec::<SmolStr>::new();
+		let mut frontier = vec![SmolStr::from(path)];
+		while let Some(to) = frontier.pop() {
+			for (_, from) in
+				self.renames.iter().filter(|(target, _)| *target == to)
 			{
-				index.publications.push(entry);
+				if from != path && !former.contains(from) {
+					former.push(from.clone());
+					frontier.push(from.clone());
+				}
 			}
 		}
-		index.xok()
+		former
 	}
 
-	/// The publication `url` is beneath, its nearest declared one: what an
-	/// earlier publication record at `url` becomes when adopted.
-	pub fn claiming(&self, url: &Uri) -> Option<&Publishing> {
-		self.publications
+	/// The announcement of `page` among `posts`, the account's: the post its
+	/// document points at, else one whose card embeds its canonical url or
+	/// one it was renamed from, which a run interrupted between the post and
+	/// the document leaves. `None` for a page never announced.
+	pub fn announced(
+		&self,
+		records: &StandardSiteRecords,
+		page: &SyndicationPage,
+		posts: &[RecordEntry<FeedPost>],
+	) -> Result<Option<RecordEntry<FeedPost>>> {
+		if let Some(post) = self
+			.published(records, page)?
+			.and_then(|document| document.value.bsky_post_ref.as_ref())
+			.and_then(|post| posts.iter().find(|entry| entry.uri == post.uri))
+		{
+			return Ok(Some(post.clone()));
+		}
+		let path = self.document_path(page)?;
+		let urls = core::iter::once(path.clone())
+			.chain(self.former_paths(&path))
+			.map(|path| self.canonical(&path))
+			.collect::<Vec<_>>();
+		posts
 			.iter()
-			.filter(|publishing| publishing.claims(url))
-			.max_by_key(|publishing| publishing.url.as_str().len())
-	}
-}
-
-impl Publishing {
-	/// The publication's records as the public repo holds them.
-	pub async fn records(&self) -> Result<StandardSiteRecords> {
-		StandardSiteRecords::read(&self.pds, &self.url).await
+			.find(|entry| {
+				entry
+					.value
+					.external()
+					.is_some_and(|card| urls.contains(&card.external.uri))
+			})
+			.cloned()
+			.xok()
 	}
 
 	/// The records of the earlier publication at `from`, beneath this one,
@@ -344,7 +499,7 @@ impl Publishing {
 	}
 
 	/// The record the page at route `page` was published as: the document at
-	/// its path, else one at a path a `<Redirect>` renamed it from.
+	/// its path, else one at a path `<Redirect>`s renamed it from.
 	pub fn published<'a>(
 		&self,
 		records: &'a StandardSiteRecords,
@@ -354,10 +509,9 @@ impl Publishing {
 		records
 			.document(&path)
 			.or_else(|| {
-				self.renames
+				self.former_paths(&path)
 					.iter()
-					.filter(|(to, _)| *to == path)
-					.find_map(|(_, from)| records.document(from))
+					.find_map(|from| records.document(from))
 			})
 			.xok()
 	}
@@ -691,7 +845,7 @@ pub(super) mod test {
 						*stash.lock().unwrap() =
 							StandardSiteRecords::read(&dry, &url)
 								.await?
-								.index(fwd_path!("blog"));
+								.index(fwd_path!("blog"), &default())?;
 						Ok(Pass(request))
 					},
 				);
@@ -771,6 +925,18 @@ pub(super) mod test {
 				.find(&FwdPath::new(path).unwrap().segments())
 				.unwrap()
 				.entity
+		}
+
+		/// Edit the frontmatter of the fixture's dated post, Full Stack Bevy.
+		pub fn edit_post(&mut self, edit: impl Fn(&mut DocMeta)) {
+			for mut meta in self
+				.world
+				.query::<&mut DocMeta>()
+				.iter_mut(&mut self.world)
+				.filter(|meta| meta.title.as_deref() == Some("Full Stack Bevy"))
+			{
+				edit(&mut meta);
+			}
 		}
 
 		/// The blog's publication declaration.
@@ -970,13 +1136,25 @@ pub(super) mod test {
 	}
 
 	/// A page renamed behind a `<Redirect>` updates the record it was
-	/// published as, rather than orphaning it beside a new one.
+	/// published as, rather than orphaning it beside a new one, and the
+	/// index remembers the route it left, run after run.
 	#[beet_core::test]
 	async fn follows_a_rename() {
 		let mut site = Site::new().await;
 		site.publish("--only=blog/full-stack-bevy").await.unwrap();
 		let published = site.document("/full-stack-bevy").await;
-		// published before the rename, at its old path
+		let committed = async |site: &Site| {
+			StandardSite::previous(
+				&Derivation::new(StandardSite::INDEX),
+				&site.store,
+			)
+			.await
+			.unwrap()
+		};
+		// published before the rename, at its old path, as the index says
+		let mut index = committed(&site).await;
+		index.publications[0].documents[0].path = "/full-stack".into();
+		write_index(&site.store, &index).await;
 		site.beetmania
 			.put(&Rkeyed::new(
 				published.rkey().clone(),
@@ -996,6 +1174,230 @@ pub(super) mod test {
 			.path
 			.as_deref()
 			.xpect_eq(Some("/full-stack-bevy"));
+		for _ in 0..2 {
+			committed(&site).await.publications[0].documents[0]
+				.former_routes
+				.clone()
+				.xpect_eq(vec![SmolStr::from("blog/full-stack")]);
+			site.publish("").await.unwrap();
+		}
+	}
+
+	/// The fixture's post published and announced, answering its
+	/// announcement.
+	async fn announced(site: &mut Site) -> RecordEntry<FeedPost> {
+		site.publish(
+			"--only=blog/full-stack-bevy --announce=blog/full-stack-bevy",
+		)
+		.await
+		.unwrap();
+		site.posts().await.remove(0)
+	}
+
+	/// An edited description edits the announcement in place, its facets
+	/// recomputed and the document following its new cid, with no naming;
+	/// the run after writes nothing.
+	#[beet_core::test]
+	async fn an_edited_description_edits_the_post() {
+		let mut site = Site::new().await;
+		let post = announced(&mut site).await;
+		site.edit_post(|meta| {
+			meta.description = Some("now at https://beet.org".into())
+		});
+		site.publish("").await.unwrap();
+		let posts = site.posts().await;
+		posts.len().xpect_eq(1);
+		posts[0].uri.clone().xpect_eq(post.uri);
+		posts[0]
+			.value
+			.text
+			.as_str()
+			.xpect_eq("now at https://beet.org");
+		posts[0].value.facets.len().xpect_eq(1);
+		posts[0]
+			.value
+			.external()
+			.unwrap()
+			.external
+			.description
+			.xpect_eq("now at https://beet.org");
+		site.document("/full-stack-bevy")
+			.await
+			.value
+			.bsky_post_ref
+			.xpect_eq(Some(posts[0].strong_ref()));
+		let (versions, index) = (site.versions().await, site.index().await);
+		site.publish("").await.unwrap();
+		site.versions().await.xpect_eq(versions);
+		site.index().await.xpect_eq(index);
+	}
+
+	/// An announcement is dated its page's `created`, and an edited
+	/// `created` edits its `createdAt`.
+	#[beet_core::test]
+	async fn an_edited_created_edits_created_at() {
+		let mut site = Site::new().await;
+		let post = announced(&mut site).await;
+		post.value
+			.created_at
+			.as_str()
+			.xpect_eq("2025-07-11T00:00:00.000Z");
+		site.edit_post(|meta| {
+			meta.created = PrecisionDate::parse("2025-07-12").ok()
+		});
+		site.publish("").await.unwrap();
+		let posts = site.posts().await;
+		posts.len().xpect_eq(1);
+		posts[0].uri.clone().xpect_eq(post.uri);
+		posts[0]
+			.value
+			.created_at
+			.as_str()
+			.xpect_eq("2025-07-12T00:00:00.000Z");
+	}
+
+	/// An announcement embedding a url a `<Redirect>` now sends on is the
+	/// renamed page's: edited to its new url rather than posted again, from
+	/// its document or, a run interrupted before the document took it up,
+	/// from its card alone.
+	#[beet_core::test]
+	async fn a_renamed_slug_edits_through_its_redirect() {
+		let mut site = Site::new().await;
+		let post = announced(&mut site).await;
+		let old = format!("{}/full-stack", site.publishing_url());
+		let renamed = |post: &RecordEntry<FeedPost>| {
+			let mut card = post.value.external().unwrap();
+			card.external.uri = old.clone().into();
+			Rkeyed::new(post.rkey().clone(), FeedPost {
+				embed: Some(card.into_union().unwrap()),
+				..post.value.clone()
+			})
+		};
+		for bsky_post_ref in [true, false] {
+			// published and announced before the rename, at its old path
+			let document = site.document("/full-stack-bevy").await;
+			site.beetmania.put(&renamed(&post)).await.unwrap();
+			site.beetmania
+				.put(&Rkeyed::new(
+					document.rkey().clone(),
+					StandardSiteDocument {
+						path: Some("/full-stack".into()),
+						bsky_post_ref: document
+							.value
+							.bsky_post_ref
+							.clone()
+							.filter(|_| bsky_post_ref),
+						..document.value
+					},
+				))
+				.await
+				.unwrap();
+			site.publish("--announce=blog/full-stack-bevy")
+				.await
+				.unwrap();
+			let posts = site.posts().await;
+			posts.len().xpect_eq(1);
+			posts[0].uri.clone().xpect_eq(post.uri.clone());
+			posts[0]
+				.value
+				.external()
+				.unwrap()
+				.external
+				.uri
+				.as_str()
+				.xpect_eq(format!("{}/full-stack-bevy", site.publishing_url()));
+			site.document("/full-stack-bevy")
+				.await
+				.value
+				.bsky_post_ref
+				.unwrap()
+				.uri
+				.xpect_eq(post.uri.clone());
+		}
+	}
+
+	/// A first announcement dated a stale UTC day, ie yesterday's, refuses
+	/// the run before any write, dry run included, naming the day to write.
+	#[beet_core::test]
+	async fn refuses_an_accidental_archive() {
+		let mut site = Site::new().await;
+		let created = Timestamp::now() - Duration::from_secs(30 * 60 * 60);
+		site.edit_post(|meta| meta.created = Some(created.into()));
+		// the day to write, read either side of the run so an hour's turn
+		// between the two never decides the case
+		let day = || {
+			format!(
+				"`created = {}`",
+				Date::from(Timestamp::now() + Duration::from_secs(60 * 60))
+			)
+		};
+		for args in ["", " --dry-run"] {
+			let before = day();
+			let err = site
+				.publish(&format!(
+					"--only=blog/full-stack-bevy --announce=blog/full-stack-bevy{args}"
+				))
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("labels archived")
+				.xpect_contains("PostThreadItem.tsx")
+				.xpect_contains("--allow-recent-archive");
+			(err.contains(&before) || err.contains(&day())).xpect_true();
+		}
+		site.versions().await.xpect_empty();
+	}
+
+	/// An announcement dated more than 48 hours ago is an archive on
+	/// purpose, a back catalogue announced as written.
+	#[beet_core::test]
+	async fn allows_an_archive_past_48_hours() {
+		let mut site = Site::new().await;
+		let created = Timestamp::now() - Duration::from_secs(50 * 60 * 60);
+		site.edit_post(|meta| meta.created = Some(created.into()));
+		announced(&mut site)
+			.await
+			.value
+			.created_at
+			.as_str()
+			.xpect_eq(created.format_iso8601().as_str());
+	}
+
+	/// `--allow-recent-archive` creates the announcement the guard would
+	/// refuse.
+	#[beet_core::test]
+	async fn allow_recent_archive_overrides() {
+		let mut site = Site::new().await;
+		let created = Timestamp::now() - Duration::from_secs(30 * 60 * 60);
+		site.edit_post(|meta| meta.created = Some(created.into()));
+		site.publish(
+			"--only=blog/full-stack-bevy --announce=blog/full-stack-bevy \
+			 --allow-recent-archive",
+		)
+		.await
+		.unwrap();
+		site.posts().await.len().xpect_eq(1);
+	}
+
+	/// An edit is exempt from the archive guard, the AppView ignoring it,
+	/// named or not.
+	#[beet_core::test]
+	async fn an_edit_is_exempt_from_the_badge_rule() {
+		let mut site = Site::new().await;
+		let post = announced(&mut site).await;
+		let created = Timestamp::now() - Duration::from_secs(30 * 60 * 60);
+		site.edit_post(|meta| meta.created = Some(created.into()));
+		site.publish("--announce=blog/full-stack-bevy")
+			.await
+			.unwrap();
+		let posts = site.posts().await;
+		posts.len().xpect_eq(1);
+		posts[0].uri.clone().xpect_eq(post.uri);
+		posts[0]
+			.value
+			.created_at
+			.as_str()
+			.xpect_eq(created.format_iso8601().as_str());
 	}
 
 	/// A draft is never published, named or not, and a slug naming no page
@@ -1237,7 +1639,8 @@ pub(super) mod test {
 		StandardSiteRecords::read(&site.beetmania, &url)
 			.await
 			.unwrap()
-			.index(fwd_path!("blog"))
+			.index(fwd_path!("blog"), &default())
+			.unwrap()
 			.unwrap()
 			.xpect_eq(projected);
 		(site.index().await != committed).xpect_true();

@@ -51,9 +51,13 @@ pub async fn StandardSite(
 	cx: ActionContext<BlobStore>,
 ) -> Result<EntityBody> {
 	let entity = cx.id();
-	let (publications, package) = cx
+	let (publications, package, derivation) = cx
 		.world()
 		.with(move |world: &mut World| -> Result<_> {
+			let derivation =
+				world.get::<Derivation>(entity).cloned().ok_or_else(|| {
+					bevyhow!("`<StandardSite>` has no derivation")
+				})?;
 			let package = world
 				.get_resource::<RuntimeConfig>()
 				.cloned()
@@ -68,10 +72,13 @@ pub async fn StandardSite(
 					(publication, pds).xok()
 				})
 				.collect::<Result<Vec<_>>>()?;
-			(publications, package).xok()
+			(publications, package, derivation).xok()
 		})
 		.await?;
-	let index = StandardSiteIndex::from_repos(&publications, &package).await?;
+	let previous = StandardSite::previous(&derivation, &cx.input).await?;
+	let index =
+		StandardSiteIndex::from_repos(&publications, &package, &previous)
+			.await?;
 	// no sources: the index is a copy of the public repos, which the probe
 	// compares against, see `StandardSiteIndex`
 	EntityBody::default()
@@ -100,6 +107,31 @@ impl StandardSite {
 	) -> Option<SmolStr> {
 		page.strip_prefix(publication)
 			.map(|relative| format!("/{relative}").into())
+	}
+
+	/// The route path of the page whose document carries `path` in the
+	/// publication of the folder at route `publication`, the inverse of
+	/// [`document_path`](Self::document_path).
+	pub fn page_route(publication: &FwdPath, path: &str) -> Result<FwdPath> {
+		publication
+			.join(&FwdPath::new(path.trim_start_matches('/'))?)
+			.xok()
+	}
+
+	/// The index `store` holds at `derivation`, the empty one before the
+	/// first publish: what a rebuilt index carries each document's former
+	/// routes over from.
+	pub async fn previous(
+		derivation: &Derivation,
+		store: &BlobStore,
+	) -> Result<StandardSiteIndex> {
+		derivation
+			.read(store)
+			.await?
+			.map(|body| body.get_typed::<StandardSiteIndex>())
+			.transpose()?
+			.unwrap_or_default()
+			.xok()
 	}
 
 	/// The route path of the well-known file naming the publication of the

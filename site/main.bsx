@@ -363,11 +363,19 @@ format) is rehearsed first on `examples/beetmania`'s publication at
 verbs (`just beetmania social publish ..`, `just beetmania sync --stage=prod`).
 The example stays deployed with its records for exactly this.
 
-An announcement's text is the post's description, and the Bluesky post is dated
-the day it is made: the author and the day the post was written are on its
-social card, the announcement's thumb. A description over a Bluesky post's 300
+An announcement says what its page says: its text the page's description, its
+`createdAt` the page's `created`, its card the page's url, title, description
+and social card. Every run edits an announced page's post in place wherever the
+page changed, `createdAt` included, naming the page only for its first
+announcement, and finds it by the url its card embeds, followed through the
+site's `<Redirect>`s, so a renamed page keeps its post. Every url a document
+was published at stays in the index, and `beet check site` flags one that
+neither routes nor redirects. A description over a Bluesky post's 300
 graphemes refuses the run before anything is written, and `beet check site`
-flags it first.
+flags it first. A first announcement Bluesky would label archived by accident,
+its `created` more than 23 and less than 48 hours ago (a stale UTC day),
+refuses naming the day to write, unless `--allow-recent-archive`; see
+`/docs/publishing`.
 
 The verb writes through the accounts' atproto OAuth sessions (`BEET_ORG_OAUTH`,
 `PETE_BEET_ORG_OAUTH`, kept in this machine's per-user store outside every

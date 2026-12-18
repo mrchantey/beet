@@ -162,6 +162,7 @@ pub(crate) mod test_fixtures {
 					.unwrap(),
 					cid: cid(),
 					bsky_post: None,
+					former_routes: Vec::new(),
 				}],
 			}],
 		}

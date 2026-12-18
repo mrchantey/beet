@@ -45,8 +45,10 @@ use beet_ui::prelude::*;
 /// holds one no folder declares, rather than leaving the old beside the new.
 ///
 /// A run refuses before it reads a public repo, let alone writes to it, when
-/// a page it names is a draft or missing, or when an announcement
-/// `--announce` names would be refused (see `<StandardSiteAnnounce/>`).
+/// a page it names is a draft or missing, or when the text of an
+/// announcement `--announce` names would be refused, and before it writes
+/// when a first announcement would be archived by accident (see
+/// `<StandardSiteAnnounce/>`).
 ///
 /// The public repo itself is the memory: every record carries its natural key, so
 /// the step finds what an earlier run wrote by listing, and a run
@@ -91,6 +93,9 @@ pub async fn StandardSitePublish(
 	for slug in &announce.0.announce {
 		site.announcement(slug)?;
 	}
+	// and an accidental archive, reading the public repos but writing nothing
+	site.refuse_accidental_archives(&announce.0, Timestamp::now())
+		.await?;
 	let adopted = StandardSitePublish::adopted(&site, &adopt)?;
 	for publishing in &site.publications {
 		let records = match adopted.get(&publishing.publication.path) {

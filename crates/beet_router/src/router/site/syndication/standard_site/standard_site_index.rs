@@ -97,14 +97,21 @@ pub struct StandardSiteIndexDocument {
 	/// The Bluesky post announcing the document, once announced.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub bsky_post: Option<StrongRef>,
+	/// The route path of every page the document was published at before,
+	/// ie `blog/full-stack` for a page renamed behind a `<Redirect>`: a url a
+	/// reader, or an announcement as the AppView first indexed it, may still
+	/// hold, which must route or redirect (`beet check`).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub former_routes: Vec<SmolStr>,
 }
 
 impl StandardSiteIndex {
 	/// The index of `publications` as their public repos hold them, each
 	/// with the public repo of its account: each publication found by its
 	/// natural key, its url on the site `package` names, and every document
-	/// naming it with a `path`. A publication its repo does not hold yet is
-	/// left out, since nothing of it is published.
+	/// naming it with a `path`, its former routes carried over from
+	/// `previous`. A publication its repo does not hold yet is left out,
+	/// since nothing of it is published.
 	///
 	/// # Errors
 	/// Errors when a homepage is unset, or a record of either collection does
@@ -112,13 +119,14 @@ impl StandardSiteIndex {
 	pub async fn from_repos(
 		publications: &[(FolderPublication, Pds)],
 		package: &RuntimeConfig,
+		previous: &StandardSiteIndex,
 	) -> Result<Self> {
 		let mut index = Self::default();
 		for (publication, pds) in publications {
 			let url = publication.url(package)?;
 			match StandardSiteRecords::read(pds, &url)
 				.await?
-				.index(publication.path.clone())
+				.index(publication.path.clone(), previous)?
 			{
 				Some(entry) => index.publications.push(entry),
 				None => debug!(
@@ -132,6 +140,68 @@ impl StandardSiteIndex {
 			.publications
 			.sort_by(|left, right| left.path.cmp(&right.path));
 		index.xok()
+	}
+
+	/// The routes the document `uri` was published at before `route`, its
+	/// current one: those this index remembers it at, the one it holds it at
+	/// now included where that differs, oldest first.
+	///
+	/// # Errors
+	/// Errors for a document `path` no route path can hold.
+	pub fn former_routes(
+		&self,
+		uri: &AtUri,
+		route: &str,
+	) -> Result<Vec<SmolStr>> {
+		let mut former = Vec::new();
+		for publication in &self.publications {
+			for document in
+				publication.documents.iter().filter(|doc| &doc.uri == uri)
+			{
+				former.extend(document.former_routes.iter().cloned());
+				former.push(SmolStr::from(
+					StandardSite::page_route(
+						&publication.path,
+						&document.path,
+					)?
+					.as_str(),
+				));
+			}
+		}
+		let mut seen = HashSet::new();
+		former
+			.into_iter()
+			.filter(|former| former != route && seen.insert(former.clone()))
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// Every route a document of this index was ever published at, current
+	/// and former, each with the document, ie for `beet check` to require
+	/// that each still routes or redirects.
+	pub fn published_routes(&self) -> Result<Vec<(SmolStr, &AtUri)>> {
+		let mut routes = Vec::new();
+		for publication in &self.publications {
+			for document in &publication.documents {
+				routes.push((
+					SmolStr::from(
+						StandardSite::page_route(
+							&publication.path,
+							&document.path,
+						)?
+						.as_str(),
+					),
+					&document.uri,
+				));
+				routes.extend(
+					document
+						.former_routes
+						.iter()
+						.map(|route| (route.clone(), &document.uri)),
+				);
+			}
+		}
+		routes.xok()
 	}
 
 	/// The publication claiming the page at route `page`: the one whose folder
@@ -320,22 +390,34 @@ impl StandardSiteRecords {
 
 	/// The index of these records as the publication of the folder at route
 	/// `path`, `None` without a publication: every document with a `path`,
-	/// ordered by it.
-	pub fn index(&self, path: FwdPath) -> Option<StandardSiteIndexPublication> {
-		let publication = self.publication.as_ref()?;
-		let mut documents = self
-			.documents
-			.iter()
-			.filter_map(|entry| {
-				StandardSiteIndexDocument {
-					path: entry.value.path.clone()?,
-					uri: entry.uri.clone(),
-					cid: entry.cid.clone(),
-					bsky_post: entry.value.bsky_post_ref.clone(),
-				}
-				.xmap(Some)
-			})
-			.collect::<Vec<_>>();
+	/// ordered by it, each remembering the routes `previous` knew it at.
+	///
+	/// # Errors
+	/// Errors for a document `path` no route path can hold.
+	pub fn index(
+		&self,
+		path: FwdPath,
+		previous: &StandardSiteIndex,
+	) -> Result<Option<StandardSiteIndexPublication>> {
+		let Some(publication) = self.publication.as_ref() else {
+			return Ok(None);
+		};
+		let mut documents = Vec::new();
+		for entry in &self.documents {
+			let Some(document_path) = entry.value.path.clone() else {
+				continue;
+			};
+			let route = SmolStr::from(
+				StandardSite::page_route(&path, &document_path)?.as_str(),
+			);
+			documents.push(StandardSiteIndexDocument {
+				former_routes: previous.former_routes(&entry.uri, &route)?,
+				path: document_path,
+				uri: entry.uri.clone(),
+				cid: entry.cid.clone(),
+				bsky_post: entry.value.bsky_post_ref.clone(),
+			});
+		}
 		documents.sort_by(|left, right| left.path.cmp(&right.path));
 		StandardSiteIndexPublication {
 			path,
@@ -343,6 +425,7 @@ impl StandardSiteRecords {
 			documents,
 		}
 		.xmap(Some)
+		.xok()
 	}
 }
 
@@ -459,6 +542,7 @@ mod test {
 				.unwrap(),
 				cid,
 				bsky_post: None,
+				former_routes: Vec::new(),
 			}],
 		});
 		index
@@ -606,6 +690,7 @@ mod test {
 		let index = StandardSiteIndex::from_repos(
 			&[(unpublished, pds.clone()), (harvest(), pds)],
 			&package(),
+			&default(),
 		)
 		.await
 		.unwrap();
@@ -669,9 +754,13 @@ mod test {
 			.get_typed::<StandardSiteIndex>()
 			.unwrap()
 			.xpect_eq(
-				StandardSiteIndex::from_repos(&[(harvest(), pds)], &package())
-					.await
-					.unwrap(),
+				StandardSiteIndex::from_repos(
+					&[(harvest(), pds)],
+					&package(),
+					&default(),
+				)
+				.await
+				.unwrap(),
 			);
 	}
 }
