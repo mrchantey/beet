@@ -1915,6 +1915,24 @@ pub(super) mod test {
 	#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
 	struct RouteTable(BTreeMap<SmolStr, FwdPath>);
 
+	/// Keeps a typed row table, hoisting its collection.
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Component, Default, SceneMeta)]
+	struct KeepsScores;
+
+	impl SceneMeta for KeepsScores {
+		fn apply(cx: &mut SceneMetaContext) -> Result {
+			Collections::hoist(
+				cx,
+				CollectionDecl::table(
+					nsid!("com.example.score"),
+					RecordKeyKind::Tid,
+					ValueSchema::of::<Provenance>(),
+				),
+			)
+		}
+	}
+
 	static FIRED: AtomicBool = AtomicBool::new(false);
 
 	/// Fires as it lands, which a compile must never let it do.
@@ -1936,6 +1954,7 @@ pub(super) mod test {
 			registry.register::<Route>();
 			registry.register::<RouteTable>();
 			registry.register::<Fires>();
+			registry.register::<KeepsScores>();
 			registry.register::<CallOnReady>();
 		}
 		world
@@ -2101,6 +2120,21 @@ pub(super) mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`asset.bin` changed while compiling");
+	}
+
+	/// A folder of entries, each compiled as a package of them all, so one
+	/// keeping a typed row table sits beside every other's entry.
+	#[beet_core::test]
+	async fn a_typed_table_beside_the_entry_compiles() {
+		let source = source(&[
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0"/>"#,
+			),
+			("todos/scores.bsx", "<main {KeepsScores}/>"),
+		])
+		.await;
+		compile(&source).await.unwrap();
 	}
 
 	#[beet_core::test]

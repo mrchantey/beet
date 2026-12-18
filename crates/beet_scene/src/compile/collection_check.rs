@@ -53,7 +53,7 @@ impl PackageCompiler {
 		collections.xok()
 	}
 
-	/// Refuse a collection declared outside the entry, a name of
+	/// Refuse a `<Collection>` declared outside the entry, a name of
 	/// `collections`, the entry's, outside the package's authority and a seed
 	/// its collection's fields refuse. A typed row table's name is its
 	/// type's, under the authority of the crate defining it.
@@ -70,12 +70,16 @@ impl PackageCompiler {
 		for document in
 			documents.iter().filter(|document| document.path != *entry)
 		{
-			if let Some(declared) = document.record.try_get::<Collections>()? {
+			// a typed row table's collection is its type's, wherever it is kept
+			if let Some(declared) = document.record.try_get::<Collections>()?
+				&& let Some(authored) =
+					declared.0.iter().find(|decl| !decl.typed)
+			{
 				bevybail!(
 					"`{}` declares the collection `{}`: a collection is \
 					 declared in the entry, `{entry}`, alone",
 					document.path,
-					declared.0[0].name
+					authored.name
 				);
 			}
 		}
