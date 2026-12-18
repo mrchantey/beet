@@ -40,6 +40,8 @@ Situational cheatsheets, read before touching the subsystem:
 
 - given a plan or list of work, just do it, dont ask which to start with
 - when you think you're done, reread the instructions for any you missed.
+- `pgrep -f`/`pkill -f` match their own shell when the pattern is in the same command line: `pkill` kills it (exit 144) and an `until ! pgrep ..` loop never ends. Kill or wait in a command whose text lacks the pattern, or wait on the background task itself.
+- A script editing "only inside tests" finds test code by the brace range of `#[cfg(..test..)] mod x { .. }`, never by the first `#[cfg(test)]`, which may mark an item long before the module.
 
 ## Conventions
 
@@ -76,6 +78,7 @@ Situational cheatsheets, read before touching the subsystem:
 - All tests use the `beet_core::testing` runner and matchers, `#[beet_core::test]` (`#[crate::test]` inside `beet_core`).
 - Never test the whole workspace: name the crate, `just test-crate beet_core` (`test-crate-wasm` under deno), which runs it at its canonical feature set, and `tail` `just test-all`'s output. Hand-pick `--features` last, since each new set builds a new variant of everything above it: a run needing a feature outside the set uses its named recipe (a live or rig test has one), adds one if the run will recur, and hand-picks only for a one-off. Why a target is big: `just target-report`.
 - wasm: beet cannot run doctests, so specify `--lib` or `--test`
+- A native check misses wasm-only code (browser stores, Cloudflare workers): after a type change, also `cargo check -p <crate> --target wasm32-unknown-unknown --lib`, with `--features cloudflare,json,sqlite` for `beet_net`.
 - for complex output use `.xpect_snapshot()`, updating with `--snap`
 - unit tests belong at the bottom of the file; the need for integration tests is rare, but for an example's acceptance suite: one case over `impl SurfaceHost` run on both surfaces (`beet_router`'s README). A crate's integration tests are modules of its one `tests/main.rs` binary, a target of its own only for a suite that needs its own process.
 - Fixtures, doctests and examples never use beet's own identity (its slogan, `beet.org`, its accounts and dids), so a rebrand greps clean: they borrow `examples/beetmania`'s, listed in its README, "The identity fixtures borrow". Only a case that really means beet (`tests/site.rs`, a live test, the `org.beet` lexicon authority) names it.

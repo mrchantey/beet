@@ -1,3 +1,0 @@
-<Thread {(Sequence, MountThreadStore{path:"index"})}>
-	<CreateActor name="Main" kind="Agent"/>
-</Thread>
