@@ -16,6 +16,18 @@ pub(crate) struct SyndicationPage {
 	pub meta: DocMeta,
 	/// The page's route entity.
 	pub route: Entity,
+	/// The package document the page serves, `None` for a route serving
+	/// none ([`ScenePage`]).
+	pub document: Option<FwdPath>,
+}
+
+impl SyndicationPage {
+	/// Whether the page is its folder's index, listing the folder rather
+	/// than being an entry in it, whatever its `created`
+	/// ([`FolderMeta::is_index`]).
+	pub fn is_folder_index(&self) -> bool {
+		self.document.as_ref().is_some_and(FolderMeta::is_index)
+	}
 }
 
 /// Everything a syndication route serializes from: the pages in its scope, the
@@ -89,6 +101,7 @@ pub(crate) struct SyndicationQuery<'w, 's> {
 	paths: Query<'w, 's, &'static PathPattern>,
 	metas: Query<'w, 's, &'static DocMeta>,
 	route_metas: Query<'w, 's, &'static RouteMeta>,
+	scene_pages: Query<'w, 's, &'static ScenePage>,
 	package: Res<'w, RuntimeConfig>,
 }
 
@@ -156,6 +169,11 @@ impl SyndicationQuery<'_, '_> {
 						.cloned()
 						.unwrap_or_default(),
 					route: node.entity,
+					document: self
+						.scene_pages
+						.get(node.entity)
+						.ok()
+						.map(|page| page.document.clone()),
 				})
 			})
 			.collect::<Vec<_>>()

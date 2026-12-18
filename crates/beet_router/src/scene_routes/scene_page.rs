@@ -7,6 +7,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
+use beet_ui::prelude::*;
 
 /// Serves the document at `document` of the package linked above the route,
 /// its scene activated onto a fresh root per request as a transient use
@@ -67,6 +68,12 @@ impl ScenePage {
 		Self {
 			document: document.into(),
 		}
+	}
+
+	/// Whether the document is its folder's index ([`FolderMeta::is_index`]),
+	/// a listing rather than an article whatever its `created`.
+	pub fn is_folder_index(&self) -> bool {
+		FolderMeta::is_index(&self.document)
 	}
 
 	/// Activate `documents` onto a fresh render root for `request` to

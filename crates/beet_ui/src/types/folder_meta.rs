@@ -29,8 +29,31 @@ use beet_scene::prelude::ReflectFrontmatter;
 pub struct FolderMeta {
 	/// Whether the announcement of each item in the folder replies to the
 	/// announcement of its index, threading the folder under one post,
-	/// rather than posting on its own. Default false.
+	/// rather than posting on its own. Default false. A thread syndicates
+	/// less than a top-level post, a tool either way (the publishing docs,
+	/// `site/routes/docs/publishing.md`, "Threads").
 	pub threaded_announce: bool,
+}
+
+impl FolderMeta {
+	/// Whether `document`, a package path, is its folder's index, ie
+	/// `routes/blog/index.bsx`: the document the folder collapses into, which
+	/// lists the folder rather than being an article in it, whatever its
+	/// `created`.
+	pub fn is_index(document: &FwdPath) -> bool {
+		document.file_stem() == Some("index")
+	}
+
+	/// The folder whose listing holds `document`: its own, or for an index
+	/// the folder above the one it collapses into. `None` for a root index.
+	pub fn listing_folder(document: &FwdPath) -> Option<FwdPath> {
+		let parent = document.parent().unwrap_or_default();
+		match Self::is_index(document) {
+			true if parent.is_empty() => None,
+			true => parent.parent().unwrap_or_default().xsome(),
+			false => parent.xsome(),
+		}
+	}
 }
 
 #[cfg(all(test, feature = "markdown"))]

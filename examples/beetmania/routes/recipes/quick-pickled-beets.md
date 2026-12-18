@@ -1,6 +1,7 @@
 +++
 title = "Quick Pickled Beets"
 description = "Sharp, sweet fridge pickles from roasted beets, ready in an hour"
+created = "2026-11-20"
 
 [RouteMeta]
 order = 1

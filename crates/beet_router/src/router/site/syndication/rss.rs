@@ -15,7 +15,8 @@ use beet_net::prelude::*;
 ///
 /// Only dated pages appear: a feed entry with no publication date is one no
 /// reader can place, and it is `created` that makes a page an *entry* rather
-/// than a standing page, so an undated index drops out on its own.
+/// than a standing page. A folder's index is never one, dated or not, since
+/// it lists the entries ([`FolderMeta::is_index`]).
 ///
 /// # Errors
 /// Dispatch fails when [`RuntimeConfig::homepage`] is unset, like every
@@ -141,7 +142,8 @@ struct FeedItem {
 }
 
 impl FeedItem {
-	/// The newest `limit` dated pages in `scope`, newest first.
+	/// The newest `limit` dated pages in `scope`, newest first, never a
+	/// folder's index, which lists the entries rather than being one.
 	fn entries(
 		scope: &SyndicationScope,
 		limit: usize,
@@ -149,6 +151,7 @@ impl FeedItem {
 		let mut dated: Vec<(PrecisionDate, &SyndicationPage)> = scope
 			.pages
 			.iter()
+			.filter(|page| !page.is_folder_index())
 			.filter_map(|page| Some((page.meta.created?, page)))
 			.collect();
 		// newest first, ties broken by path so the document is deterministic

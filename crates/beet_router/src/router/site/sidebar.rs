@@ -52,6 +52,7 @@ pub fn RouteHead(
 	stack: Res<RequestContextStack>,
 	metas: Query<&DocMeta>,
 	route_metas: Query<&RouteMeta>,
+	scene_pages: Query<&ScenePage>,
 	statuses: Query<&PageStatus>,
 	icon_sets: Query<&IconSet>,
 	cards: SocialCardQuery,
@@ -83,6 +84,10 @@ pub fn RouteHead(
 			"more than one `IconSet` declared: a site has one set of icons"
 		),
 	};
+	// a folder's index lists the articles, never one, whatever its date
+	let listing = scene_pages
+		.get(cx.route())
+		.is_ok_and(ScenePage::is_folder_index);
 	let (social_image, social_image_alt) = cards.preview(cx.route())?.unzip();
 	let records = standard_site
 		.links(cx.current_path())
@@ -90,7 +95,7 @@ pub fn RouteHead(
 		.map(|(rel, href)| rsx! { <link rel={rel} href={href}/> })
 		.collect::<Vec<_>>();
 	rsx! {
-		<Head omit_title=true meta=meta url=url omit_canonical=omit_canonical noindex=noindex social_image=social_image social_image_alt=social_image_alt>
+		<Head omit_title=true meta=meta url=url omit_canonical=omit_canonical noindex=noindex listing=listing social_image=social_image social_image_alt=social_image_alt>
 			<title>{title}</title>
 			{icons}
 			{records}

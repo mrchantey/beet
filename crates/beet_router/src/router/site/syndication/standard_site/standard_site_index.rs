@@ -81,6 +81,54 @@ pub struct StandardSiteIndexPublication {
 	/// Each document of the publication, ordered by path.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub documents: Vec<StandardSiteIndexDocument>,
+	/// Each announced folder index of the publication, ordered by path.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub folders: Vec<StandardSiteIndexFolder>,
+}
+
+/// One announced folder index in a [`StandardSiteIndexPublication`], which
+/// has no standard site document, so the index remembers its announcement
+/// alone, found again by the url its card embeds.
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize)]
+pub struct StandardSiteIndexFolder {
+	/// The index's path within its publication, as a document's, ie
+	/// `/presentations`, `/` for the publication's own.
+	pub path: SmolStr,
+	/// The Bluesky post announcing the folder.
+	pub bsky_post: StrongRef,
+}
+
+impl StandardSiteIndexFolder {
+	/// The announcement of each folder index at `paths` in the publication
+	/// at `url` among `posts`, the post whose card embeds its page, ordered
+	/// by path; an index never announced is left out.
+	pub fn announced(
+		posts: &[RecordEntry<FeedPost>],
+		url: &Uri,
+		paths: &[SmolStr],
+	) -> Vec<Self> {
+		let mut folders = paths
+			.iter()
+			.filter_map(|path| {
+				let canonical = format!("{url}{path}");
+				posts
+					.iter()
+					.find(|entry| {
+						entry
+							.value
+							.external()
+							.is_some_and(|card| card.external.uri == canonical)
+					})
+					.map(|entry| Self {
+						path: path.clone(),
+						bsky_post: entry.strong_ref(),
+					})
+			})
+			.collect::<Vec<_>>();
+		folders.sort_by(|left, right| left.path.cmp(&right.path));
+		folders
+	}
 }
 
 /// One standard site document in a [`StandardSiteIndexPublication`].
@@ -108,26 +156,47 @@ pub struct StandardSiteIndexDocument {
 impl StandardSiteIndex {
 	/// The index of `publications` as their public repos hold them, each
 	/// with the public repo of its account: each publication found by its
-	/// natural key, its url on the site `package` names, and every document
+	/// natural key, its url on the site `package` names, every document
 	/// naming it with a `path`, its former routes carried over from
-	/// `previous`. A publication its repo does not hold yet is left out,
-	/// since nothing of it is published.
+	/// `previous`, and the announcement of each of the site's folder
+	/// `indexes`, by route path, that the publication claims. A publication
+	/// its repo does not hold yet is left out, since nothing of it is
+	/// published.
 	///
 	/// # Errors
-	/// Errors when a homepage is unset, or a record of either collection does
-	/// not read as its lexicon.
+	/// Errors when a homepage is unset, or a record of a collection does not
+	/// read as its lexicon.
 	pub async fn from_repos(
 		publications: &[(FolderPublication, Pds)],
+		indexes: &[FwdPath],
 		package: &RuntimeConfig,
 		previous: &StandardSiteIndex,
 	) -> Result<Self> {
 		let mut index = Self::default();
 		for (publication, pds) in publications {
 			let url = publication.url(package)?;
-			match StandardSiteRecords::read(pds, &url)
-				.await?
-				.index(publication.path.clone(), previous)?
-			{
+			// each index whose nearest publication this is
+			let folders = indexes
+				.iter()
+				.filter(|route| {
+					publications
+						.iter()
+						.filter(|(other, _)| {
+							route.strip_prefix(&other.path).is_some()
+						})
+						.max_by_key(|(other, _)| other.path.as_str().len())
+						.is_some_and(|(other, _)| {
+							other.path == publication.path
+						})
+				})
+				.filter_map(|route| publication.document_path(route))
+				.collect::<Vec<_>>();
+			let posts = pds.list::<FeedPost>().await?;
+			match StandardSiteRecords::read(pds, &url).await?.index(
+				publication.path.clone(),
+				previous,
+				StandardSiteIndexFolder::announced(&posts, &url, &folders),
+			)? {
 				Some(entry) => index.publications.push(entry),
 				None => debug!(
 					"{} holds no publication at `{url}` yet: `{}` writes it",
@@ -390,7 +459,8 @@ impl StandardSiteRecords {
 
 	/// The index of these records as the publication of the folder at route
 	/// `path`, `None` without a publication: every document with a `path`,
-	/// ordered by it, each remembering the routes `previous` knew it at.
+	/// ordered by it, each remembering the routes `previous` knew it at, and
+	/// the announced `folders`.
 	///
 	/// # Errors
 	/// Errors for a document `path` no route path can hold.
@@ -398,6 +468,7 @@ impl StandardSiteRecords {
 		&self,
 		path: FwdPath,
 		previous: &StandardSiteIndex,
+		folders: Vec<StandardSiteIndexFolder>,
 	) -> Result<Option<StandardSiteIndexPublication>> {
 		let Some(publication) = self.publication.as_ref() else {
 			return Ok(None);
@@ -423,6 +494,7 @@ impl StandardSiteRecords {
 			path,
 			publication: publication.strong_ref(),
 			documents,
+			folders,
 		}
 		.xmap(Some)
 		.xok()
@@ -544,6 +616,7 @@ mod test {
 				bsky_post: None,
 				former_routes: Vec::new(),
 			}],
+			folders: Vec::new(),
 		});
 		index
 	}
@@ -689,6 +762,7 @@ mod test {
 		};
 		let index = StandardSiteIndex::from_repos(
 			&[(unpublished, pds.clone()), (harvest(), pds)],
+			&[],
 			&package(),
 			&default(),
 		)
@@ -756,6 +830,7 @@ mod test {
 			.xpect_eq(
 				StandardSiteIndex::from_repos(
 					&[(harvest(), pds)],
+					&[],
 					&package(),
 					&default(),
 				)

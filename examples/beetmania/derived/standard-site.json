@@ -52,13 +52,77 @@
               "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n33tnl4qwbwo",
               "cid": "bafyreidanpm3yqb53dezfefllwpvba4jbhlej5fvdyqkpuql7vif4w5lme"
             }
+          },
+          {
+            "path": "/recipes/borscht",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4wqvgoujchv",
+            "cid": "bafyreierrtfd7npqgraus4k3bkx5xnnxfv3t7ktldujv5m5w6scnzsfhqu",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvru662hv",
+              "cid": "bafyreifwvifclu5ams3v4jkhg4ypsgk6yveszpkpxer646zhoxeql6ezqa"
+            }
+          },
+          {
+            "path": "/recipes/quick-pickled-beets",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4wqvgq2pshv",
+            "cid": "bafyreihfcew6oud475u3aiwyj5zfppy7drif3cmrlfcl3rloeeixpry7la",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvt7yz6hv",
+              "cid": "bafyreif7lpjpqqq2moa3q73cgfflaco3qi6cg6yirtrbzr2hz2fkokjeru"
+            }
+          },
+          {
+            "path": "/recipes/roasted-beets",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4wqvgr2xuhv",
+            "cid": "bafyreicyinplbfcx6la6hcd5r4z3bz4zxu7t7qrytuhn5gnzps36shhgru",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvukcsehv",
+              "cid": "bafyreiacwnneivzk2bfbne3soznz7zr5d5nelhegvqplk7g2b3i6fzyoai"
+            }
+          }
+        ],
+        "folders": [
+          {
+            "path": "/",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvlzb5uhv",
+              "cid": "bafyreid33b6w7iwpk3fqjjbzin6n44k4m2576rfpzwohxpkxiwawsp63we"
+            }
+          },
+          {
+            "path": "/about",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvn4fn6hv",
+              "cid": "bafyreie5k4w7h4sno32ez2uk2b3axmpkc24nxxt455k6jc4esujgdi5v74"
+            }
+          },
+          {
+            "path": "/blog",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvoeiqhhv",
+              "cid": "bafyreibresyc5vy5baijz532hftossnsayws3py4ivvhgnsvnbquxz3ytu"
+            }
+          },
+          {
+            "path": "/guides",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvpgm7qhv",
+              "cid": "bafyreid4a4ces4kpypxurk3ooad4n2k3dxfbnz452ldxnomid4rry3o7rm"
+            }
+          },
+          {
+            "path": "/recipes",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvqk2jjhv",
+              "cid": "bafyreicjgmq35545qxoobmlghcrgtwlg55as6n5tzwrwi3252ue23aujhy"
+            }
           }
         ]
       }
     ]
   },
   "org.beet.core#provenance": {
-    "created": "2026-12-18T06:14:34.151Z",
+    "created": "2026-12-18T10:10:33.328Z",
     "sources": [],
     "ttl": null
   }

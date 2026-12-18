@@ -580,8 +580,8 @@ fn doc_meta_diagnostics(
 
 /// The standard.site publications' diagnostics: a
 /// [`DocMeta`](DiagnosticKind::DocMeta) one for each folder index inside a
-/// publication with no `description`, which is the text of the folder's
-/// announcement, and a [`DeadPublishedUrl`](DiagnosticKind::DeadPublishedUrl)
+/// publication with no `description` or no `created`, the text and the date
+/// of the folder's announcement, and a [`DeadPublishedUrl`](DiagnosticKind::DeadPublishedUrl)
 /// one for each url the site's derived index remembers a document at, its
 /// current and former routes, that neither routes nor redirects.
 #[cfg(feature = "dag_cbor")]
@@ -597,24 +597,30 @@ fn publication_diagnostics(
 	let mut diagnostics = Vec::new();
 	let severity = config.severity(DiagnosticKind::DocMeta);
 	if severity != DiagnosticSeverity::Off {
-		diagnostics.extend(
-			world
-				.with_state::<FolderPublicationQuery, _>(|query| {
-					query.undescribed_indexes(&tree)
-				})
-				.into_iter()
-				.map(|path| {
-					Diagnostic::new(
-						DiagnosticKind::DocMeta,
-						severity,
-						"page metadata: a folder index inside a publication \
-						 needs a `description`, the text of the folder's \
-						 announcement"
-							.to_string(),
-					)
-					.with_route(path)
-				}),
-		);
+		let indexes = world.with_state::<FolderPublicationQuery, _>(|query| {
+			query.indexes(&tree)
+		});
+		for (path, meta) in indexes {
+			for (missing, field, role) in [
+				(meta.description.is_none(), "description", "the text"),
+				(meta.created.is_none(), "created", "the date"),
+			] {
+				if missing {
+					diagnostics.push(
+						Diagnostic::new(
+							DiagnosticKind::DocMeta,
+							severity,
+							format!(
+								"page metadata: a folder index inside a \
+								 publication needs a `{field}`, {role} of the \
+								 folder's announcement"
+							),
+						)
+						.with_route(path.clone()),
+					);
+				}
+			}
+		}
 	}
 	let severity = config.severity(DiagnosticKind::DeadPublishedUrl);
 	if severity != DiagnosticSeverity::Off {
@@ -1591,17 +1597,17 @@ mod test {
 		)]);
 	}
 
-	/// A listed folder index inside a publication needs a description, the
-	/// text of its announcement, whether it declares the publication or sits
-	/// beneath one; an index outside every publication, or unlisted, does
-	/// not.
+	/// A listed folder index inside a publication needs a description and a
+	/// `created`, the text and the date of its announcement, whether it
+	/// declares the publication or sits beneath one; an index outside every
+	/// publication, or unlisted, does not.
 	#[cfg(all(
 		feature = "compile",
 		feature = "markdown",
 		feature = "dag_cbor"
 	))]
 	#[beet_core::test]
-	async fn check_requires_an_announced_index_description() {
+	async fn check_requires_what_an_index_announces() {
 		let mut world = check_world();
 		let store = test_package::store(&[
 			("main.bsx", r#"<Router><RoutesFolder src="routes"/></Router>"#),
@@ -1613,6 +1619,10 @@ mod test {
 			(
 				"routes/blog/recipes/index.md",
 				"+++\ntitle = \"Recipes\"\ndescription = \"What to cook\"\n+++\n\n# Recipes",
+			),
+			(
+				"routes/blog/seeds/index.md",
+				"+++\ntitle = \"Seeds\"\ndescription = \"What to sow\"\ncreated = \"2026-03\"\n+++\n\n# Seeds",
 			),
 			("routes/blog/post.md", "+++\ntitle = \"Post\"\n+++\n\n# Post"),
 			("routes/docs/index.md", "+++\ntitle = \"Docs\"\n+++\n\n# Docs"),
@@ -1632,10 +1642,22 @@ mod test {
 					.message
 					.contains("a folder index inside a publication")
 			})
-			.map(|diagnostic| diagnostic.route.clone().unwrap().to_string())
+			.map(|diagnostic| {
+				let field = match diagnostic.message.contains("`created`") {
+					true => "created",
+					false => "description",
+				};
+				format!("{} {field}", diagnostic.route.clone().unwrap())
+			})
 			.collect::<Vec<_>>();
 		routes.sort();
-		routes.xpect_eq(vec!["blog".to_string(), "blog/guides".into()]);
+		routes.xpect_eq(vec![
+			"blog created".to_string(),
+			"blog description".into(),
+			"blog/guides created".into(),
+			"blog/guides description".into(),
+			"blog/recipes created".into(),
+		]);
 	}
 
 	/// Every url the derived index remembers a document at, current and

@@ -3,6 +3,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::exports::bytes::Bytes;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 
 /// The `--dry-run` every step writing to a public repo or the index takes.
@@ -20,9 +21,11 @@ pub(crate) struct StandardSiteWriteParams {
 /// whole run.
 #[derive(Reflect)]
 pub(crate) struct StandardSiteAnnounceParams {
-	/// Give the published page at this route path, ie `blog/full-stack-bevy`,
-	/// its first announcement. Repeatable; an announced page converges
-	/// whether named or not.
+	/// Give what the publication announces at this name its first
+	/// announcement: a page by its route path, ie `blog/full-stack-bevy` or
+	/// `presentations` for a folder's index (`/` for the root's), a document
+	/// with no page by its package path, ie `routes/talks/1-intro.md`.
+	/// Repeatable; an announced one converges whether named or not.
 	pub announce: Vec<String>,
 	/// Create an announcement Bluesky would label archived, its page's
 	/// `created` more than 23 and less than 48 hours ago, rather than
@@ -63,8 +66,12 @@ pub(super) struct Publishing {
 	/// The publication's url, its natural key.
 	pub url: Uri,
 	/// The listed dated pages the publication claims, those beneath its
-	/// folder and no nearer publication's, in route-tree order.
+	/// folder and no nearer publication's, in route-tree order, each a
+	/// document. A folder's index is none, whatever its `created`.
 	pub pages: Vec<SyndicationPage>,
+	/// Everything the publication announces, each folder index ahead of the
+	/// items that may reply to it, see [`Announceable`].
+	pub announceables: Vec<Announceable>,
 	/// The route paths of the drafts the publication would claim, which a
 	/// run refuses to name.
 	pub drafts: Vec<FwdPath>,
@@ -75,6 +82,57 @@ pub(super) struct Publishing {
 	icon: Option<(BlobStore, FwdPath)>,
 	/// The store the world's `<SocialCards>` set is derived in.
 	cards: Option<BlobStore>,
+}
+
+/// One thing a publication announces on Bluesky, each its own post: a listed
+/// folder index, a listed dated page, or a dated document with no page.
+///
+/// A folder index's announcement embeds its page and refs the publication
+/// alone, having no standard site document; a dated page's refs its
+/// document too; a document with no page embeds its `href` as a plain link
+/// card ([`FolderEntry::link`]). Where its folder's index declares
+/// `threaded_announce` ([`FolderMeta`]), an item's announcement replies to
+/// the index's.
+#[derive(Debug, Clone)]
+pub(super) struct Announceable {
+	/// What `--announce` names it by: its page's route path, ie
+	/// `blog/full-stack-bevy`, empty for the root's index, else its package
+	/// path, ie `routes/talks/1-intro.md`.
+	pub name: FwdPath,
+	/// Its metadata: its announcement's text is the `description`, its date
+	/// the `created`.
+	pub meta: DocMeta,
+	/// Its page, `None` for a document no route serves.
+	pub page: Option<SyndicationPage>,
+	/// The package document, `None` for a page serving none.
+	pub document: Option<FwdPath>,
+	/// The name of the folder index whose announcement this one replies to,
+	/// its folder's where that threads and is announced beside it.
+	pub thread: Option<FwdPath>,
+}
+
+impl Announceable {
+	/// Whether this is a folder's index ([`FolderMeta::is_index`]).
+	pub fn is_folder_index(&self) -> bool {
+		self.document.as_ref().is_some_and(FolderMeta::is_index)
+	}
+
+	/// The page this is published from as a standard site document, `None`
+	/// for a folder index or a document with no page.
+	pub fn document_page(&self) -> Option<&SyndicationPage> {
+		self.page.as_ref().filter(|_| !self.is_folder_index())
+	}
+
+	/// The name as a line of the log reads it, `/` for the root's index.
+	pub fn label(&self) -> String { Self::label_of(&self.name) }
+
+	/// `name` as a line of the log reads it, `/` for the root's index.
+	pub fn label_of(name: &FwdPath) -> String {
+		match name.is_empty() {
+			true => "/".into(),
+			false => name.to_string(),
+		}
+	}
 }
 
 /// A derived image a record embeds: its bytes and the blob they upload as.
@@ -194,36 +252,107 @@ impl PublishingSite {
 		)
 	}
 
-	/// The text announcing the listed page at route `slug`, its description.
+	/// What a publication announces at `name`, ie `blog/full-stack-bevy`,
+	/// `presentations`, `/` for the root's index, or a package path for a
+	/// document with no page, and the publication announcing it.
 	///
 	/// # Errors
-	/// Errors as [`page`](Self::page) and [`Publishing::announcement`] do.
-	pub fn announcement(&self, slug: &str) -> Result<String> {
-		let (_, page) = self.page(slug)?;
-		Publishing::announcement(page)
+	/// Errors naming a draft, or naming nothing announced, listing what is.
+	pub fn announceable(
+		&self,
+		name: &str,
+	) -> Result<(&Publishing, &Announceable)> {
+		let name = FwdPath::new(name.trim_matches('/'))?;
+		for publishing in &self.publications {
+			if let Some(item) = publishing
+				.announceables
+				.iter()
+				.find(|item| item.name == name)
+			{
+				return Ok((publishing, item));
+			}
+		}
+		if self
+			.publications
+			.iter()
+			.any(|publishing| publishing.drafts.contains(&name))
+		{
+			bevybail!("`{name}` is a draft, and a draft is never announced");
+		}
+		bevybail!(
+			"`{name}` names nothing a publication announces, which are: {}",
+			self.publications
+				.iter()
+				.flat_map(|publishing| &publishing.announceables)
+				.map(Announceable::label)
+				.collect::<Vec<_>>()
+				.join(", ")
+		)
 	}
 
-	/// Refuse an announcement `--announce` names that would be created
-	/// archived by accident ([`Publishing::refuse_accidental_archive`]), one
-	/// already announced being exempt, since an edit's `createdAt` is ignored
-	/// by the AppView. Reads each public repo, writing nothing.
-	pub async fn refuse_accidental_archives(
+	/// The text announcing what a publication announces at `name`, its
+	/// description.
+	///
+	/// # Errors
+	/// Errors as [`announceable`](Self::announceable) and
+	/// [`Publishing::announcement`] do.
+	pub fn announcement(&self, name: &str) -> Result<String> {
+		let (_, item) = self.announceable(name)?;
+		Publishing::announcement(item)
+	}
+
+	/// Refuse a first announcement `--announce` names that would be created
+	/// archived by accident ([`Publishing::refuse_accidental_archive`]), or
+	/// that would reply to its folder index's announcement where that is
+	/// neither posted nor named. One already announced is exempt, an edit's
+	/// `createdAt` being ignored by the AppView. Reads each public repo,
+	/// writing nothing.
+	pub async fn refuse_announcements(
 		&self,
 		announce: &StandardSiteAnnounceParams,
 		now: Timestamp,
 	) -> Result {
-		if announce.allow_recent_archive {
-			return Ok(());
-		}
-		for slug in &announce.announce {
-			let (publishing, page) = self.page(slug)?;
-			if Publishing::refuse_accidental_archive(page, now).is_ok() {
+		let named = announce
+			.announce
+			.iter()
+			.map(|name| FwdPath::new(name.trim_matches('/')))
+			.collect::<Result<Vec<_>>>()?;
+		for name in &announce.announce {
+			let (publishing, item) = self.announceable(name)?;
+			let archived = !announce.allow_recent_archive
+				&& Publishing::refuse_accidental_archive(item, now).is_err();
+			let orphaned = item
+				.thread
+				.as_ref()
+				.filter(|root| !named.contains(root))
+				.and_then(|root| {
+					publishing
+						.announceables
+						.iter()
+						.find(|other| &other.name == root)
+				});
+			if !archived && orphaned.is_none() {
 				continue;
 			}
 			let records = publishing.records().await?;
 			let posts = publishing.pds.list::<FeedPost>().await?;
-			if publishing.announced(&records, page, &posts)?.is_none() {
-				Publishing::refuse_accidental_archive(page, now)?;
+			if publishing.announced(&records, item, &posts)?.is_some() {
+				continue;
+			}
+			if archived {
+				Publishing::refuse_accidental_archive(item, now)?;
+			}
+			if let Some(root) = orphaned
+				&& publishing.announced(&records, root, &posts)?.is_none()
+			{
+				bevybail!(
+					"`{}` replies to the announcement of its folder's index \
+					 `{}`, which is not posted: announce it too, \
+					 `--announce={}`",
+					item.label(),
+					root.label(),
+					root.label()
+				);
 			}
 		}
 		Ok(())
@@ -237,15 +366,42 @@ impl PublishingSite {
 				.await?;
 		let mut index = StandardSiteIndex::default();
 		for publishing in &self.publications {
-			if let Some(entry) = publishing
-				.records()
-				.await?
-				.index(publishing.publication.path.clone(), &previous)?
-			{
+			let posts = publishing.pds.list::<FeedPost>().await?;
+			let folders = publishing
+				.announceables
+				.iter()
+				.filter(|item| item.is_folder_index())
+				.filter_map(|item| item.page.as_ref())
+				.map(|page| publishing.document_path(page))
+				.collect::<Result<Vec<_>>>()?;
+			if let Some(entry) = publishing.records().await?.index(
+				publishing.publication.path.clone(),
+				&previous,
+				StandardSiteIndexFolder::announced(
+					&posts,
+					&publishing.url,
+					&folders,
+				),
+			)? {
 				index.publications.push(entry);
 			}
 		}
 		index.xok()
+	}
+
+	/// The account of each publication whose folder encloses `publishing`'s,
+	/// which never reposts its announcements: a folder published from its
+	/// own account is never syndicated by the site around it.
+	pub fn enclosing(&self, publishing: &Publishing) -> Vec<Did> {
+		let path = &publishing.publication.path;
+		self.publications
+			.iter()
+			.filter(|outer| {
+				&outer.publication.path != path
+					&& path.strip_prefix(&outer.publication.path).is_some()
+			})
+			.map(|outer| outer.pds.did().clone())
+			.collect()
 	}
 
 	/// The publication `url` is beneath, its nearest declared one: what an
@@ -273,16 +429,16 @@ impl Publishing {
 	/// The line of Bluesky's app deciding the archived label.
 	pub const ARCHIVE_BADGE: &'static str = "https://github.com/bluesky-social/social-app/blob/6471e809aa28f0319bde4aa1f362679e3723d298/src/view/com/post-thread/PostThreadItem.tsx#L779-L781";
 
-	/// The text announcing the page `page`, its description.
+	/// The text announcing `item`, its description.
 	///
 	/// # Errors
-	/// Errors for a page with no description, and for a text over
+	/// Errors for an item with no description, and for a text over
 	/// [`TextLimit::BSKY_POST_TEXT`], naming the post and its length.
-	pub fn announcement(page: &SyndicationPage) -> Result<String> {
-		let text = page.meta.description.clone().ok_or_else(|| {
+	pub fn announcement(item: &Announceable) -> Result<String> {
+		let text = item.meta.description.clone().ok_or_else(|| {
 			bevyhow!(
 				"page '{}' has no description, which its announcement's text is",
-				page.path
+				item.label()
 			)
 		})?;
 		let limit = TextLimit::BSKY_POST_TEXT;
@@ -291,7 +447,7 @@ impl Publishing {
 				"the announcement of page '{}' is {} graphemes and {} bytes, \
 				 over a Bluesky post's limit of {} graphemes and {} bytes: \
 				 shorten its description",
-				page.path,
+				item.label(),
 				length.graphemes,
 				length.bytes,
 				limit.graphemes,
@@ -301,25 +457,25 @@ impl Publishing {
 		Ok(text)
 	}
 
-	/// The instant an announcement of `page` is dated, when its page was
-	/// written: the instant its `created` unit begins.
+	/// The instant an announcement of `item` is dated, when it was written:
+	/// the instant its `created` unit begins.
 	///
 	/// # Errors
-	/// Errors for a page with no `created`.
-	pub fn announced_at(page: &SyndicationPage) -> Result<Timestamp> {
-		page.meta
+	/// Errors for an item with no `created`.
+	pub fn announced_at(item: &Announceable) -> Result<Timestamp> {
+		item.meta
 			.created
 			.ok_or_else(|| {
 				bevyhow!(
 					"page '{}' has no `created` date, which its announcement \
 					 is dated",
-					page.path
+					item.label()
 				)
 			})?
 			.timestamp()
 	}
 
-	/// Refuse a first announcement of `page` Bluesky would label archived by
+	/// Refuse a first announcement of `item` Bluesky would label archived by
 	/// accident: dated more than [`ARCHIVE_AFTER`](Self::ARCHIVE_AFTER) and
 	/// less than [`ARCHIVE_INTENDED`](Self::ARCHIVE_INTENDED) before `now`,
 	/// a current page whose `created` is a stale UTC day. Older is an
@@ -328,10 +484,10 @@ impl Publishing {
 	/// # Errors
 	/// Errors naming the UTC day to write instead and the flag allowing it.
 	pub fn refuse_accidental_archive(
-		page: &SyndicationPage,
+		item: &Announceable,
 		now: Timestamp,
 	) -> Result {
-		let created = Self::announced_at(page)?;
+		let created = Self::announced_at(item)?;
 		let age = now.millis() - created.millis();
 		let (after, intended) = (
 			Self::ARCHIVE_AFTER.as_millis() as i64,
@@ -347,7 +503,7 @@ impl Publishing {
 			 which Bluesky's app labels archived (a post dated more than a day \
 			 before it was indexed, {}): write `created = {day}`, the current \
 			 UTC day, or pass `--allow-recent-archive` to mean it",
-			page.path,
+			item.label(),
 			age / (60 * 60 * 1000),
 			created.format_iso8601(),
 			Self::ARCHIVE_BADGE,
@@ -372,28 +528,26 @@ impl Publishing {
 		former
 	}
 
-	/// The announcement of `page` among `posts`, the account's: the post its
-	/// document points at, else one whose card embeds its canonical url or
-	/// one it was renamed from, which a run interrupted between the post and
-	/// the document leaves. `None` for a page never announced.
+	/// The announcement of `item` among `posts`, the account's: the post its
+	/// document points at, else one whose card embeds one of its
+	/// [`urls`](Self::urls), which a run interrupted between the post and the
+	/// document leaves. `None` for one never announced.
 	pub fn announced(
 		&self,
 		records: &StandardSiteRecords,
-		page: &SyndicationPage,
+		item: &Announceable,
 		posts: &[RecordEntry<FeedPost>],
 	) -> Result<Option<RecordEntry<FeedPost>>> {
-		if let Some(post) = self
-			.published(records, page)?
-			.and_then(|document| document.value.bsky_post_ref.as_ref())
-			.and_then(|post| posts.iter().find(|entry| entry.uri == post.uri))
-		{
+		if let Some(page) = item.document_page()
+			&& let Some(post) = self
+				.published(records, page)?
+				.and_then(|document| document.value.bsky_post_ref.as_ref())
+				.and_then(|post| {
+					posts.iter().find(|entry| entry.uri == post.uri)
+				}) {
 			return Ok(Some(post.clone()));
 		}
-		let path = self.document_path(page)?;
-		let urls = core::iter::once(path.clone())
-			.chain(self.former_paths(&path))
-			.map(|path| self.canonical(&path))
-			.collect::<Vec<_>>();
+		let urls = self.urls(item)?;
 		posts
 			.iter()
 			.find(|entry| {
@@ -403,6 +557,41 @@ impl Publishing {
 					.is_some_and(|card| urls.contains(&card.external.uri))
 			})
 			.cloned()
+			.xok()
+	}
+
+	/// The url `item`'s announcement embeds: its page's canonical url, else
+	/// its `href`, made absolute against the site. `None` for a document
+	/// with no page and no url.
+	pub fn url(&self, item: &Announceable) -> Result<Option<SmolStr>> {
+		if let Some(page) = &item.page {
+			return self.canonical(&self.document_path(page)?).xsome().xok();
+		}
+		match FolderEntry::link(&item.meta) {
+			Some(href) if href.is_external() => {
+				SmolStr::from(href.to_string()).xsome()
+			}
+			Some(href) => SmolStr::from(
+				self.package.absolute_url(&href.to_string())?.to_string(),
+			)
+			.xsome(),
+			None => None,
+		}
+		.xok()
+	}
+
+	/// Every url an announcement of `item` may embed: its
+	/// [`url`](Self::url), and for a page each it was renamed from, followed
+	/// back through the site's `<Redirect>`s.
+	pub fn urls(&self, item: &Announceable) -> Result<Vec<SmolStr>> {
+		let Some(page) = &item.page else {
+			return self.url(item)?.into_iter().collect::<Vec<_>>().xok();
+		};
+		let path = self.document_path(page)?;
+		core::iter::once(path.clone())
+			.chain(self.former_paths(&path))
+			.map(|path| self.canonical(&path))
+			.collect::<Vec<_>>()
 			.xok()
 	}
 
@@ -516,15 +705,16 @@ impl Publishing {
 			.xok()
 	}
 
-	/// The contributors the page at route `page` credits, each of its
-	/// authors matched to a declared account by display name.
+	/// The contributors `meta` credits, of the page or document `name`, each
+	/// of its authors matched to a declared account by display name.
 	pub async fn contributors(
 		&self,
 		world: &AsyncWorld,
-		page: &SyndicationPage,
+		name: &FwdPath,
+		meta: &DocMeta,
 	) -> Result<Vec<Contributor>> {
-		let authors = page.meta.authors.clone();
-		let path = page.path.clone();
+		let authors = meta.authors.clone();
+		let path = name.clone();
 		world
 			.with_state::<AtprotoAccountQuery, _>(move |accounts| {
 				authors
@@ -578,6 +768,9 @@ struct PublishingQuery<'w, 's> {
 	icon_sets: Query<'w, 's, (Entity, &'static IconSet)>,
 	cards: Query<'w, 's, Entity, With<SocialCards>>,
 	redirects: Query<'w, 's, (&'static RedirectTo, &'static PathPattern)>,
+	linked: LinkedPackageQuery<'w, 's>,
+	documents: DocumentPages<'w, 's>,
+	types: Res<'w, AppTypeRegistry>,
 }
 
 impl PublishingQuery<'_, '_> {
@@ -609,6 +802,26 @@ impl PublishingQuery<'_, '_> {
 				.cloned()
 		};
 		let listed = self.syndication.listed(entity, &default())?;
+		// every package document's frontmatter, none where no package is
+		// linked, and the documents a route serves
+		let mirrors = self.mirrors(entity)?;
+		let served = self.documents.pages(router);
+		// the package folder each publication's index document is in, which
+		// claims the documents beneath it no route serves
+		let folders = publications
+			.iter()
+			.filter_map(|(route, publication, _)| {
+				let folder = self.documents.document(*route)?.parent()?;
+				(folder, publication.path.clone()).xsome()
+			})
+			.collect::<Vec<_>>();
+		let package_claimant = |document: &FwdPath| {
+			folders
+				.iter()
+				.filter(|(folder, _)| document.strip_prefix(folder).is_some())
+				.max_by_key(|(folder, _)| folder.as_str().len())
+				.map(|(_, path)| path.clone())
+		};
 		let icon = self
 			.icon_sets
 			.iter()
@@ -634,10 +847,21 @@ impl PublishingQuery<'_, '_> {
 				let pages = listed
 					.iter()
 					.filter(|page| {
-						page.meta.created.is_some() && claims(&page.path)
+						page.meta.created.is_some()
+							&& !page.is_folder_index()
+							&& claims(&page.path)
 					})
 					.cloned()
 					.collect();
+				let announceables = Self::announceables(
+					listed.iter().filter(|page| claims(&page.path)),
+					mirrors.iter().filter(|mirror| {
+						!served.contains_key(mirror.path())
+							&& package_claimant(mirror.path()).as_ref()
+								== Some(&publication.path)
+					}),
+					&mirrors,
+				);
 				let drafts = self
 					.routes
 					.iter()
@@ -672,6 +896,7 @@ impl PublishingQuery<'_, '_> {
 					pds,
 					package: package.clone(),
 					pages,
+					announceables,
 					drafts,
 					renames,
 					icon: icon.clone(),
@@ -687,6 +912,98 @@ impl PublishingQuery<'_, '_> {
 			publications,
 		}
 		.xok()
+	}
+
+	/// The frontmatter of each document of the package linked at `entity`,
+	/// its entry aside, none where no package is linked.
+	fn mirrors(&self, entity: Entity) -> Result<Vec<FrontmatterMirror>> {
+		let Ok(linked) = self.linked.get(entity) else {
+			return Ok(Vec::new());
+		};
+		let (package, registry) = (linked.package(), self.types.read());
+		package
+			.scenes()
+			.0
+			.iter()
+			.filter(|(document, _)| *document != package.entry())
+			.map(|(document, scene)| {
+				FrontmatterMirror::new(document.clone(), &scene.meta, &registry)
+			})
+			.collect()
+	}
+
+	/// What a publication announces: each of its listed `pages` that is a
+	/// folder index or dated, and each dated listed document of `pageless`,
+	/// which no route serves, each threaded under its folder's index where
+	/// that folder threads, every folder index ahead, shallowest first.
+	fn announceables<'a>(
+		pages: impl Iterator<Item = &'a SyndicationPage>,
+		pageless: impl Iterator<Item = &'a FrontmatterMirror>,
+		mirrors: &[FrontmatterMirror],
+	) -> Vec<Announceable> {
+		let mut announceables = pages
+			.filter(|page| {
+				page.is_folder_index() || page.meta.created.is_some()
+			})
+			.map(|page| Announceable {
+				name: page.path.clone(),
+				meta: page.meta.clone(),
+				document: page.document.clone(),
+				page: Some(page.clone()),
+				thread: None,
+			})
+			.chain(pageless.filter_map(|mirror| {
+				let meta = mirror.doc()?;
+				(meta.created.is_some() && mirror.route().is_listed()).then(
+					|| Announceable {
+						name: mirror.path().clone(),
+						meta: meta.clone(),
+						document: Some(mirror.path().clone()),
+						page: None,
+						thread: None,
+					},
+				)
+			}))
+			.collect::<Vec<_>>();
+		// the index of the folder listing `document`, where it threads
+		let threading = |document: &FwdPath| {
+			let folder = FolderMeta::listing_folder(document)?;
+			mirrors
+				.iter()
+				.find(|mirror| {
+					FolderMeta::is_index(mirror.path())
+						&& mirror.path().parent().unwrap_or_default() == folder
+				})
+				.filter(|index| {
+					index
+						.get::<FolderMeta>()
+						.is_some_and(|meta| meta.threaded_announce)
+				})
+				.map(|index| index.path().clone())
+		};
+		let roots = announceables
+			.iter()
+			.map(|item| {
+				let index = item.document.as_ref().and_then(threading)?;
+				announceables
+					.iter()
+					.find(|root| root.document.as_ref() == Some(&index))
+					.map(|root| root.name.clone())
+			})
+			.collect::<Vec<_>>();
+		for (item, thread) in announceables.iter_mut().zip(roots) {
+			item.thread = thread;
+		}
+		announceables.sort_by_key(|item| {
+			let depth = item
+				.document
+				.as_ref()
+				.unwrap_or(&item.name)
+				.segments()
+				.len();
+			(!item.is_folder_index(), depth)
+		});
+		announceables
 	}
 }
 
@@ -765,6 +1082,38 @@ pub(super) mod test {
 					<Redirect path="blog/full-stack" redirect="/blog/full-stack-bevy"/>
 				},
 			);
+			Self::with_accounts(world, root, store, publisher).await
+		}
+
+		/// A site compiled from the package `files`, its `main.bsx` serving a
+		/// router at `https://beetmania.beet.org` beside the fixture's
+		/// accounts, its publication in `beetmania`'s emulated public repo.
+		#[cfg(feature = "markdown")]
+		pub async fn package(files: &[(&str, &str)]) -> Self {
+			let mut world =
+				syndication_world(Some("https://beetmania.beet.org"));
+			let store = test_package::store(files).await;
+			test_package::load(&mut world, &store).await;
+			let root = world
+				.query_filtered::<Entity, With<Router>>()
+				.single(&world)
+				.unwrap();
+			let publisher = Pds::new(EmulatorPds::new(
+				Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap(),
+				BlobStore::temp(),
+			));
+			Self::with_accounts(world, root, store, publisher).await
+		}
+
+		/// The site `root` in `world` with its accounts declared: `beetmania`
+		/// publishing from `publisher`, `beetlover` reposting what it is
+		/// credited on, each in an emulated public repo.
+		async fn with_accounts(
+			mut world: World,
+			root: Entity,
+			store: BlobStore,
+			publisher: Pds,
+		) -> Self {
 			let beetmania = world
 				.spawn(AtprotoAccount::new(
 					"beetmania.beet.org",
@@ -845,7 +1194,11 @@ pub(super) mod test {
 						*stash.lock().unwrap() =
 							StandardSiteRecords::read(&dry, &url)
 								.await?
-								.index(fwd_path!("blog"), &default())?;
+								.index(
+									fwd_path!("blog"),
+									&default(),
+									Vec::new(),
+								)?;
 						Ok(Pass(request))
 					},
 				);
@@ -929,11 +1282,16 @@ pub(super) mod test {
 
 		/// Edit the frontmatter of the fixture's dated post, Full Stack Bevy.
 		pub fn edit_post(&mut self, edit: impl Fn(&mut DocMeta)) {
+			self.edit("Full Stack Bevy", edit);
+		}
+
+		/// Edit the frontmatter of every page titled `title`.
+		pub fn edit(&mut self, title: &str, edit: impl Fn(&mut DocMeta)) {
 			for mut meta in self
 				.world
 				.query::<&mut DocMeta>()
 				.iter_mut(&mut self.world)
-				.filter(|meta| meta.title.as_deref() == Some("Full Stack Bevy"))
+				.filter(|meta| meta.title.as_deref() == Some(title))
 			{
 				edit(&mut meta);
 			}
@@ -1639,7 +1997,7 @@ pub(super) mod test {
 		StandardSiteRecords::read(&site.beetmania, &url)
 			.await
 			.unwrap()
-			.index(fwd_path!("blog"), &default())
+			.index(fwd_path!("blog"), &default(), Vec::new())
 			.unwrap()
 			.unwrap()
 			.xpect_eq(projected);
@@ -1788,5 +2146,321 @@ pub(super) mod test {
 			.unwrap()
 			.xpect_empty();
 		site.index().await.xpect_none();
+	}
+
+	/// A package of folders: its root a publication of `beetmania.beet.org`,
+	/// a blog posting top-level, talks threading under their index, and a
+	/// talk given elsewhere, which no route serves, beside `extra`.
+	#[cfg(feature = "markdown")]
+	async fn folders(extra: &[(&str, &str)]) -> Site {
+		let page = |title: &str, created: &str, rest: &str| {
+			format!(
+				"+++\ntitle = \"{title}\"\ndescription = \"all about {title}\"\ncreated = \"{created}\"\n{rest}+++\n\n# {title}"
+			)
+		};
+		let files = [
+			(
+				"main.bsx",
+				r#"<Router><StandardSite/><RoutesFolder src="routes" filter=GlobFilter{exclude:["talks/elsewhere.md"]}/></Router>"#.to_string(),
+			),
+			(
+				"routes/index.md",
+				page(
+					"Beetmania",
+					"2025-01-01",
+					"\n[StandardSitePub]\naccount = \"beetmania.beet.org\"\n",
+				),
+			),
+			("routes/blog/index.md", page("Blog", "2025-01-02", "")),
+			(
+				"routes/blog/post.md",
+				page("Post", "2025-05-01", "authors = [\"Beet Lover\"]\n"),
+			),
+			(
+				"routes/talks/index.md",
+				page(
+					"Talks",
+					"2025-02-01",
+					"\n[FolderMeta]\nthreaded_announce = true\n",
+				),
+			),
+			("routes/talks/intro.md", page("Intro", "2025-03-01", "")),
+			(
+				"routes/talks/elsewhere.md",
+				page(
+					"Elsewhere",
+					"2025-04-01",
+					"link_url = \"https://example.com/talk\"\n",
+				),
+			),
+		];
+		let files = files
+			.iter()
+			.map(|(path, text)| (*path, text.as_str()))
+			.chain(extra.iter().copied())
+			.collect::<Vec<_>>();
+		Site::package(&files).await
+	}
+
+	/// The url each post of `pds` embeds, in rkey order, so in the order
+	/// posted.
+	async fn embedded(pds: &Pds) -> Vec<String> {
+		pds.list::<FeedPost>()
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|entry| {
+				entry.value.external().unwrap().external.uri.to_string()
+			})
+			.collect()
+	}
+
+	/// The post of `pds` whose card embeds `url`.
+	async fn post_at(pds: &Pds, url: &str) -> RecordEntry<FeedPost> {
+		pds.list::<FeedPost>()
+			.await
+			.unwrap()
+			.into_iter()
+			.find(|entry| {
+				entry
+					.value
+					.external()
+					.is_some_and(|card| card.external.uri == url)
+			})
+			.unwrap()
+	}
+
+	/// A folder index is announced ahead of the items in it whatever order
+	/// they are named in, dated its own `created`, its card refs naming the
+	/// publication alone since it has no document, and the index remembers
+	/// its announcement.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn an_index_announces_first() {
+		let mut site = folders(&[]).await;
+		site.publish(
+			"--only=talks/intro --announce=talks/intro --announce=talks --announce=/",
+		)
+		.await
+		.unwrap();
+		embedded(&site.beetmania).await.xpect_eq(vec![
+			"https://beetmania.beet.org/".to_string(),
+			"https://beetmania.beet.org/talks".into(),
+			"https://beetmania.beet.org/talks/intro".into(),
+		]);
+		let talks =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks").await;
+		talks
+			.value
+			.created_at
+			.as_str()
+			.xpect_eq("2025-02-01T00:00:00.000Z");
+		talks.value.text.as_str().xpect_eq("all about Talks");
+		let refs = talks.value.external().unwrap().external.associated_refs;
+		refs.len().xpect_eq(1);
+		refs[0]
+			.uri
+			.collection()
+			.xpect_eq(StandardSitePublication::COLLECTION);
+		site.documents()
+			.await
+			.into_iter()
+			.map(|entry| entry.value.path.unwrap())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![SmolStr::new("/talks/intro")]);
+		let index = StandardSite::previous(
+			&Derivation::new(StandardSite::INDEX),
+			&site.store,
+		)
+		.await
+		.unwrap();
+		index.publications[0]
+			.folders
+			.iter()
+			.map(|folder| (folder.path.as_str(), folder.bsky_post.uri.clone()))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				(
+					"/",
+					post_at(&site.beetmania, "https://beetmania.beet.org/")
+						.await
+						.uri,
+				),
+				("/talks", talks.uri),
+			]);
+		// a second run writes nothing
+		let versions = site.versions().await;
+		site.publish("").await.unwrap();
+		site.versions().await.xpect_eq(versions);
+	}
+
+	/// An item of a threaded folder replies to its index's announcement,
+	/// which must be posted or named; the index's edit leaves the reply be.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn a_threaded_item_replies_to_its_root() {
+		let mut site = folders(&[]).await;
+		site.publish("--only=talks/intro --announce=talks/intro")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"replies to the announcement of its folder's index `talks`",
+			)
+			.xpect_contains("`--announce=talks`");
+		site.versions().await.xpect_empty();
+		site.publish(
+			"--only=talks/intro --announce=talks/intro --announce=talks",
+		)
+		.await
+		.unwrap();
+		let talks =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks").await;
+		let intro =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks/intro")
+				.await;
+		intro.value.reply.clone().xpect_eq(Some(ReplyRef {
+			root: talks.strong_ref(),
+			parent: talks.strong_ref(),
+		}));
+		talks.value.reply.xpect_none();
+		site.edit("Talks", |meta| {
+			meta.description = Some("every talk about beets".into())
+		});
+		site.publish("").await.unwrap();
+		let edited =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks").await;
+		edited
+			.value
+			.text
+			.as_str()
+			.xpect_eq("every talk about beets");
+		(edited.cid != talks.cid).xpect_true();
+		post_at(&site.beetmania, "https://beetmania.beet.org/talks/intro")
+			.await
+			.cid
+			.xpect_eq(intro.cid);
+	}
+
+	/// An item of a folder that does not thread posts on its own, and its
+	/// index is announced only when named.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn an_unthreaded_item_posts_top_level() {
+		let mut site = folders(&[]).await;
+		site.publish("--only=blog/post --announce=blog/post")
+			.await
+			.unwrap();
+		embedded(&site.beetmania)
+			.await
+			.xpect_eq(vec!["https://beetmania.beet.org/blog/post".to_string()]);
+		post_at(&site.beetmania, "https://beetmania.beet.org/blog/post")
+			.await
+			.value
+			.reply
+			.xpect_none();
+	}
+
+	/// A dated document no route serves is named by its package path and
+	/// announces its `link_url` as a plain link card, with no refs and no
+	/// thumb, replying to its threaded folder's index like any item.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn a_pageless_item_announces_its_link() {
+		let mut site = folders(&[]).await;
+		site.publish("--announce=routes/talks/elsewhere.md --announce=talks")
+			.await
+			.unwrap();
+		let talks =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks").await;
+		let elsewhere =
+			post_at(&site.beetmania, "https://example.com/talk").await;
+		let card = elsewhere.value.external().unwrap().external;
+		card.title.as_str().xpect_eq("Elsewhere");
+		card.associated_refs.xpect_empty();
+		card.thumb.xpect_none();
+		elsewhere
+			.value
+			.text
+			.as_str()
+			.xpect_eq("all about Elsewhere");
+		elsewhere
+			.value
+			.reply
+			.unwrap()
+			.parent
+			.xpect_eq(talks.strong_ref());
+		let versions = site.versions().await;
+		site.publish("").await.unwrap();
+		site.versions().await.xpect_eq(versions);
+	}
+
+	/// A document with no page is announced, never published: `--all`
+	/// publishes the dated pages alone, a folder's index being none, and
+	/// `--only` refuses to name it.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn no_document_for_a_pageless_item() {
+		let mut site = folders(&[]).await;
+		site.publish(
+			"--all --announce=routes/talks/elsewhere.md --announce=talks --announce=/",
+		)
+		.await
+		.unwrap();
+		site.documents()
+			.await
+			.into_iter()
+			.map(|entry| entry.value.path.unwrap())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				SmolStr::new("/blog/post"),
+				SmolStr::new("/talks/intro"),
+			]);
+		site.publish("--only=routes/talks/elsewhere.md")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("names no listed dated page");
+	}
+
+	/// An account never reposts the announcements of a publication nested in
+	/// one it publishes, while the nested one's account reposts what it is
+	/// credited on around it.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn no_repost_across_publications() {
+		let mut site = folders(&[
+			(
+				"routes/@lover/index.md",
+				"+++\ntitle = \"Beet Lover\"\ndescription = \"A lover of beets\"\ncreated = \"2025-01-03\"\n\n[StandardSitePub]\naccount = \"beetlover.beet.org\"\n+++\n\n# Beet Lover",
+			),
+			(
+				"routes/@lover/notes.md",
+				"+++\ntitle = \"Notes\"\ndescription = \"all about Notes\"\ncreated = \"2025-06-01\"\nauthors = [\"Beetmania\"]\n+++\n\n# Notes",
+			),
+		])
+		.await;
+		let mut accounts = site.world.query::<&mut AtprotoAccount>();
+		for mut account in accounts.iter_mut(&mut site.world) {
+			*account = account.clone().with_auto_repost(true);
+		}
+		site.publish("--all --announce=blog/post --announce=@lover/notes")
+			.await
+			.unwrap();
+		embedded(&site.beetlover).await.xpect_eq(vec![
+			"https://beetmania.beet.org/@lover/notes".to_string(),
+		]);
+		let reposts = site.beetlover.list::<FeedRepost>().await.unwrap();
+		reposts.len().xpect_eq(1);
+		reposts[0].value.subject.uri.clone().xpect_eq(
+			post_at(&site.beetmania, "https://beetmania.beet.org/blog/post")
+				.await
+				.uri,
+		);
+		site.beetmania
+			.list::<FeedRepost>()
+			.await
+			.unwrap()
+			.xpect_empty();
 	}
 }

@@ -11,8 +11,9 @@ use beet_ui::prelude::*;
 /// Placed in a LAYOUT (`site/templates/ArticleLayout.bsx`) rather than in each
 /// post, so it applies to a whole url subtree and to nothing else, and a post is
 /// its prose plus a frontmatter block. Renders nothing for a page with no
-/// `created` date, so an undated index page sharing the article layout keeps its
-/// own hand-authored heading.
+/// `created` date, or for a folder's index whatever its date
+/// ([`ScenePage::is_folder_index`]), so an index page sharing the article
+/// layout keeps its own hand-authored heading.
 ///
 /// A layout builds detached from the content it wraps, so the metadata comes
 /// from [`RequestContext::content`] — the seam `RouteHead` binds the document
@@ -25,11 +26,16 @@ use beet_ui::prelude::*;
 pub fn ArticleHeader(
 	stack: Res<RequestContextStack>,
 	metas: Query<&DocMeta>,
+	pages: Query<&ScenePage>,
 ) -> impl Bundle {
+	let cx = stack.current();
 	let header = metas
-		.get(stack.current().content())
+		.get(cx.content())
 		.ok()
 		.filter(|meta| meta.created.is_some())
+		.filter(|_| {
+			!pages.get(cx.route()).is_ok_and(ScenePage::is_folder_index)
+		})
 		.map(|meta| {
 			let title = meta.title.clone().unwrap_or_default();
 			let byline = article_byline(meta);
@@ -91,5 +97,61 @@ pub fn YouTubeEmbed(
 				referrerpolicy="strict-origin-when-cross-origin"
 				allowfullscreen></iframe>
 		})}
+	}
+}
+
+#[cfg(all(test, feature = "compile", feature = "markdown"))]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// A folder's index dated by its `created`, the date of its
+	/// announcement, stays a listing: no article header, a `website` to a
+	/// crawler and no entry in its folder's feed, while a dated post in it is
+	/// all three.
+	#[beet_core::test]
+	async fn a_dated_folder_index_is_no_article() {
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
+		let page = |title: &str| {
+			format!(
+				"+++\ntitle = \"{title}\"\ndescription = \"all about {title}\"\ncreated = \"2025-05-01\"\n+++\n\n# {title}"
+			)
+		};
+		let (index, post) = (page("Blog"), page("Post"));
+		let root = test_package::load_files(&mut world, &[
+			(
+				"main.bsx",
+				r#"<Router><Route path="blog" {Layout(Document("Layout.bsx"))}><RoutesFolder src="routes/blog"/><RssFeed/></Route></Router>"#,
+			),
+			(
+				"Layout.bsx",
+				"<html><RouteHead/><body><ArticleHeader/><slot/></body></html>",
+			),
+			("routes/blog/index.md", &index),
+			("routes/blog/post.md", &post),
+		])
+		.await;
+		let mut get = async |path: &str| {
+			world
+				.entity_mut(root)
+				.exchange(Request::get(path).with_accept(MediaType::Html))
+				.await
+				.unwrap_str()
+				.await
+		};
+		let index = get("blog").await;
+		index.matches("<h1>").count().xpect_eq(1);
+		index
+			.as_str()
+			.xpect_contains(r#"content="website""#)
+			.xnot()
+			.xpect_contains("article:published_time");
+		let post = get("blog/post").await;
+		post.matches("<h1>").count().xpect_eq(2);
+		post.as_str().xpect_contains(r#"content="article""#);
+		let feed = get("blog/rss.xml").await;
+		feed.matches("<item>").count().xpect_eq(1);
+		feed.as_str().xpect_contains("<title>Post</title>");
 	}
 }

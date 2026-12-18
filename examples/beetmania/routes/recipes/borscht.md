@@ -1,6 +1,7 @@
 +++
 title = "Borscht"
 description = "A big pot of beet soup, better on the second day"
+created = "2026-11-20"
 
 [RouteMeta]
 order = 2

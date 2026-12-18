@@ -1,10 +1,14 @@
 +++
 title = "Recipes"
 description = "Straight from the patch to the plate, every recipe starting with whole beets."
+created = "2026-11-20"
 
 [RouteMeta]
 order = 0
 expanded = true
+
+[FolderMeta]
+threaded_announce = true
 +++
 
 # Recipes

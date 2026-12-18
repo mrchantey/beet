@@ -265,6 +265,20 @@ pub struct FolderEntry {
 }
 
 impl FolderEntry {
+	/// Where an entry links: its `page`, else its document's
+	/// [`link`](Self::link).
+	pub fn href(meta: &DocMeta, page: Option<String>) -> Option<String> {
+		page.or_else(|| Self::link(meta).map(Url::to_string))
+	}
+
+	/// Where a document with no page links: the first of its `link_url`,
+	/// `video_url` and `image_url` it declares.
+	pub fn link(meta: &DocMeta) -> Option<&Url> {
+		[&meta.link_url, &meta.video_url, &meta.image_url]
+			.into_iter()
+			.find_map(Option::as_ref)
+	}
+
 	/// The entry for `entry`, its `number`, its `page` and that page's social
 	/// card `card`.
 	fn new(
@@ -276,7 +290,7 @@ impl FolderEntry {
 		let fallback = DocMeta::default();
 		let meta = entry.doc().unwrap_or(&fallback);
 		Self {
-			href: entry_href(meta, page),
+			href: FolderEntry::href(meta, page),
 			number: number.map(|number| number as u32),
 			thumbnail: meta
 				.social_image_url()
@@ -368,7 +382,7 @@ impl FolderListing<'_> {
 	fn folder(&self, folder: &FwdPath) -> Result<Vec<FrontmatterMirror>> {
 		let mut entries = Vec::new();
 		for (document, scene) in self.scenes.0.iter().filter(|(document, _)| {
-			Self::listing_folder(document).as_ref() == Some(folder)
+			FolderMeta::listing_folder(document).as_ref() == Some(folder)
 		}) {
 			entries.extend(self.mirror(document, scene)?.filter(|entry| {
 				entry.doc().is_some()
@@ -385,17 +399,6 @@ impl FolderListing<'_> {
 		})
 	}
 
-	/// The folder whose listing holds `document`: its own, or for an index,
-	/// the folder above the one it collapses into. `None` for a root index.
-	fn listing_folder(document: &FwdPath) -> Option<FwdPath> {
-		let parent = document.parent().unwrap_or_default();
-		match document.file_stem() == Some("index") {
-			true if parent.is_empty() => None,
-			true => parent.parent().unwrap_or_default().xsome(),
-			false => parent.xsome(),
-		}
-	}
-
 	/// Each of `entries`' `#N`: its place in its own folder's listing under
 	/// the default sort.
 	fn numbers(
@@ -404,7 +407,7 @@ impl FolderListing<'_> {
 	) -> Result<HashMap<FwdPath, usize>> {
 		let folders = entries
 			.iter()
-			.filter_map(|entry| Self::listing_folder(entry.path()))
+			.filter_map(|entry| FolderMeta::listing_folder(entry.path()))
 			.collect::<HashSet<FwdPath>>();
 		let mut numbers = HashMap::<FwdPath, usize>::default();
 		for folder in folders {
@@ -435,7 +438,7 @@ fn index_entry(
 		true => rsx! { <hr/> },
 		false => Snippet::from_bundle(()),
 	};
-	let href = entry_href(meta, page);
+	let href = FolderEntry::href(meta, page);
 	let title = meta
 		.title
 		.clone()
@@ -486,16 +489,6 @@ fn card_components(
 		doc.title = entry_title(entry.path());
 	}
 	Ok(())
-}
-
-/// Where an entry links: its `page`, else the first of the document's
-/// `link_url`, `video_url` and `image_url` it declares.
-fn entry_href(meta: &DocMeta, page: Option<String>) -> Option<String> {
-	page.or_else(|| {
-		[&meta.link_url, &meta.video_url, &meta.image_url]
-			.into_iter()
-			.find_map(|url| url.as_ref().map(Url::to_string))
-	})
 }
 
 /// A title for a document declaring none, from its file's stem, or its

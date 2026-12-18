@@ -1,6 +1,6 @@
 +++
 title = "Publishing"
-description = "How a beet site publishes its pages to standard.site and announces them on Bluesky, and keeps both in step with what each page says."
+description = "How a beet site publishes its pages to standard.site and announces them and its folders on Bluesky, and keeps both in step with what each page says."
 
 [RouteMeta]
 visibility = "unlisted"
@@ -8,7 +8,7 @@ visibility = "unlisted"
 
 # Publishing
 
-A beet site publishes its writing to the Atmosphere twice over: each dated page becomes a [standard.site](https://standard.site) document in the author's public repo, and each is announced by a Bluesky post whose replies are the page's comments. The site's markup is the source of truth for both. A publish run reads what the pages say and converges the records on it, so editing a page and publishing again is all an edit takes.
+A beet site publishes its writing to the Atmosphere twice over: each dated page becomes a [standard.site](https://standard.site) document in the author's public repo, and each is announced by a Bluesky post whose replies are the page's comments. Its folders are announced too, each by its index. The site's markup is the source of truth for both. A publish run reads what the pages say and converges the records on it, so editing a page and publishing again is all an edit takes.
 
 ## Publications are folders
 
@@ -31,11 +31,34 @@ beet social publish --only=blog/action-time --announce=blog/action-time --dry-ru
 beet social publish --only=blog/action-time --announce=blog/action-time
 ```
 
-The dry run is the real run against a dry copy of each repo, so every line it prints is the line the run will print. A document is only ever created for a page `--only` names, and an announcement only for a page `--announce` names, so a back catalog goes out when you say and not all at once.
+The dry run is the real run against a dry copy of each repo, so every line it prints is the line the run will print. A document is only ever created for a page `--only` names, and an announcement only for what `--announce` names, so a back catalog goes out when you say and not all at once.
+
+## What is announced
+
+A publication announces three kinds of thing, each its own post:
+
+- **A folder.** Every listed folder index inside a publication, the declaring one included, is announced, its text the index's `description` and its date the index's `created`, both of which `beet check` requires of it. A folder has no standard site document, so its card refs the publication alone. It is named by its route path, `--announce=presentations`, the root's by `--announce=/`. A folder's index is never an article, whatever its `created`: it gets no article header, no feed entry and no document.
+- **A dated page.** Every listed dated page is a document, and its announcement refs it.
+- **A dated document with no page.** A document no `<RoutesFolder/>` serves is announced all the same, its card embedding its `link_url`, `video_url` or `image_url`, the first it declares, and it gets no document. Having no route, it is named by its package path, `--announce=routes/@pete/experience/1-nao.md`.
+
+An undated document is never announced.
+
+## Threads
+
+A folder whose index declares `threaded_announce` posts its items' announcements as replies to its own:
+
+```toml
+[FolderMeta]
+threaded_announce = true
+```
+
+The folder's announcement goes out first in any run that names both, and an item's first announcement is refused while its folder's is neither posted nor named.
+
+A thread syndicates less than a top-level post: a reply reaches its thread's readers, while a top-level post reaches every follower's timeline. Neither is better, it is a tool either way. A catalog, ie a back catalog of talks or a career's experience, can be backfilled quietly as a thread, while news, ie a blog, stays loud as top-level posts.
 
 ## Announcements converge
 
-An announcement is what its page says. Its text is the page's description, its links, mentions and hashtags made live; its `createdAt` is the page's `created`; its link card carries the page's url, title, description and social card. Every run compares each announced page's post with what the page now implies and rewrites any that differ in place, `createdAt` included, since the author is in charge of when a thing was written. Naming the page is only needed for its first announcement.
+An announcement is what its page says. Its text is the page's description, its links, mentions and hashtags made live; its `createdAt` is the page's `created`; its link card carries the page's url, title, description and social card. Every run compares each announcement with what its page now implies and rewrites any that differ in place, `createdAt` and its thread included, since the author is in charge of when a thing was written. Naming it is only needed for its first announcement.
 
 Bluesky's AppView ignores an edited post, so the app may go on showing the post as first indexed. The repo is accurate, and an AppView may catch up later.
 
@@ -60,4 +83,6 @@ The accident to avoid is the current post whose `created` is a stale UTC day, ie
 ## Reference
 
 - `site/main.bsx`, "The publication", lists the verbs and what each writes.
+- `FolderMeta` declares `threaded_announce`, beside `DocMeta` and `RouteMeta` in the [router crate](/docs/crates/beet_router)'s metadata.
+- An account with `auto_repost` reposts every announcement crediting it as an author, except those of a publication nested in one it publishes, so a folder published from its own account is never syndicated by the site around it.
 - The [router crate](/docs/crates/beet_router) declares `<StandardSite/>` and the publish steps.

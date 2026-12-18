@@ -81,7 +81,9 @@ boots the new release.
 
 The site is a standard.site publication on `beetmania.beet.org`'s public
 repo, declared by its homepage's frontmatter (`routes/index.mdx`,
-`[StandardSitePub]`) and named and described by it, one document per dated
+`[StandardSitePub]`) and named and described by it, each listed folder index
+inside it announced by its own description and `created`, the recipes
+threading their announcements under the folder's, one document per dated
 page, ie each post of the blog, the Beetmania Almanac, each document's `content`
 the post as a beet scene (`org.beet.scene#body`) and its `links` the scene
 record the post compiled into (`org.beet.scene#link`). `beetlover.beet.org` is a

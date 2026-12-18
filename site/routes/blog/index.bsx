@@ -11,11 +11,11 @@ when the package compiles, which `<RoutesFolder/>` reads (so the nav knows this
 page before anyone visits it), and on the rendered page as well (so the
 document title binds to it).
 
-The heading is hand-authored because this page is undated: `<ArticleHeader/>` in
-the shared `ArticleLayout` gates on `created`, so it renders for every post and
-not for this index.
+The heading is hand-authored because this page is the folder's index:
+`<ArticleHeader/>` in the shared `ArticleLayout` renders for every dated post
+and never for an index, whose `created` dates the folder's own announcement.
 -->
-<Entity {DocMeta{title: "The Full Moon Harvest", description: "A space for beet updates and thoughts about person-centered software."}} {RouteMeta{sidebar_label: "Blog", order: 1, expanded: true}}>
+<Entity {DocMeta{title: "The Full Moon Harvest", description: "A space for beet updates and thoughts about person-centered software.", created: "2025-07-11"}} {RouteMeta{sidebar_label: "Blog", order: 1, expanded: true}}>
 	<h1>The Full Moon Harvest</h1>
 	<p>A space for beet updates and thoughts about person-centered software.</p>
 	<FolderIndex sort="order desc"/>

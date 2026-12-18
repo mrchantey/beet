@@ -219,6 +219,7 @@ mod test {
 			path: path.clone(),
 			meta: meta(),
 			route: Entity::PLACEHOLDER,
+			document: None,
 		}
 	}
 
@@ -433,6 +434,7 @@ mod test {
 			path: fwd_path!("blog/full-stack-bevy"),
 			meta: post("Full Stack Bevy", "2025-07-11"),
 			route,
+			document: None,
 		};
 		let document = world
 			.run_async_then(async move |world| {

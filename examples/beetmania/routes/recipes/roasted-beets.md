@@ -1,6 +1,7 @@
 +++
 title = "Roasted Beets"
 description = "Foil-wrapped, oven-roasted beets that peel themselves"
+created = "2026-11-20"
 
 [RouteMeta]
 order = 0

@@ -1,6 +1,7 @@
 +++
 title = "Guides"
 description = "Everything around the eating: growing beets, storing them, and knowing when to ease off."
+created = "2026-11-20"
 
 [RouteMeta]
 order = 1

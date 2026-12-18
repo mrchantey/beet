@@ -1,6 +1,7 @@
 +++
 title = "About"
 description = "How a fan site with no code works: every page a markup file, served by beet."
+created = "2026-11-20"
 
 [RouteMeta]
 order = 3

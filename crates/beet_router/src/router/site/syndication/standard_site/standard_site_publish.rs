@@ -47,7 +47,8 @@ use beet_ui::prelude::*;
 /// A run refuses before it reads a public repo, let alone writes to it, when
 /// a page it names is a draft or missing, or when the text of an
 /// announcement `--announce` names would be refused, and before it writes
-/// when a first announcement would be archived by accident (see
+/// when a first announcement would be archived by accident or would reply to
+/// a folder index's announcement neither posted nor named (see
 /// `<StandardSiteAnnounce/>`).
 ///
 /// The public repo itself is the memory: every record carries its natural key, so
@@ -93,8 +94,9 @@ pub async fn StandardSitePublish(
 	for slug in &announce.0.announce {
 		site.announcement(slug)?;
 	}
-	// and an accidental archive, reading the public repos but writing nothing
-	site.refuse_accidental_archives(&announce.0, Timestamp::now())
+	// and an accidental archive or a reply with no root, reading the public
+	// repos but writing nothing
+	site.refuse_announcements(&announce.0, Timestamp::now())
 		.await?;
 	let adopted = StandardSitePublish::adopted(&site, &adopt)?;
 	for publishing in &site.publications {
@@ -294,7 +296,9 @@ impl StandardSitePublish {
 			.map(|entry| entry.rkey().clone())
 			.unwrap_or_else(|| Tid::now().into());
 		let existing = published.map(|entry| entry.value.clone());
-		let contributors = publishing.contributors(world, page).await?;
+		let contributors = publishing
+			.contributors(world, &page.path, &page.meta)
+			.await?;
 		let (publication, pds, site, page) = (
 			publishing.publication.clone(),
 			publishing.pds.clone(),

@@ -34,7 +34,8 @@
 //!   site through a [`StandardSiteRef`] and acting on every publication:
 //!   `StandardSitePublish` (the publications and the documents a run names,
 //!   a moved publication adopted in place), `StandardSiteAnnounce` (the
-//!   announcements and the reposts), `StandardSiteIndexWrite` (the index,
+//!   announcements of its folders, dated pages and documents with no page,
+//!   threaded where a folder asks, and the reposts), `StandardSiteIndexWrite` (the index,
 //!   rewritten from the public repos), and `StandardSiteProbe`, the live site
 //!   checked against the public repos. The repos are their memory,
 //!   [`StandardSiteRecords`] read by listing, so a run interrupted anywhere
@@ -154,6 +155,7 @@ pub(crate) mod test_fixtures {
 			publications: vec![StandardSiteIndexPublication {
 				path: fwd_path!("blog"),
 				publication: StrongRef::new(harvest_uri(), cid()),
+				folders: Vec::new(),
 				documents: vec![StandardSiteIndexDocument {
 					path: "/full-stack-bevy".into(),
 					uri: AtUri::parse(

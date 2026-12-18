@@ -74,6 +74,10 @@ pub fn Head(
 	/// its links).
 	#[prop]
 	noindex: bool,
+	/// The page lists others rather than being one, ie a folder's index: a
+	/// `website` to a crawler whatever its `created`, never an `article`.
+	#[prop]
+	listing: bool,
 	/// The page's social card image, ahead of the page's own
 	/// [`social_image_url`](DocMeta::social_image_url), ie a card generated
 	/// for it.
@@ -114,25 +118,23 @@ pub fn Head(
 		.or_else(|| pkg_config.social_image.clone());
 	let tints = ThemeTints::new(tones.get(entity)?)?;
 	// a dated page is an ARTICLE to a crawler and to a link preview, which is
-	// what earns it a byline and a date in a search result; the `article:*`
-	// block hangs off that same fact rather than off a second switch. Each
-	// date is the instant its unit begins, the full datetime a crawler reads.
-	let published = meta
-		.created
+	// what earns it a byline and a date in a search result, a listing never;
+	// the `article:*` block hangs off that same fact rather than off a second
+	// switch. Each date is the instant its unit begins, the full datetime a
+	// crawler reads.
+	let created = meta.created.filter(|_| !listing);
+	let published = created
 		.map(|created| created.timestamp())
 		.transpose()?
 		.map(|created| created.format_iso8601());
-	let modified = meta
-		.created
+	let modified = created
 		.and(meta.updated)
 		.map(|updated| updated.timestamp())
 		.transpose()?
 		.map(|updated| updated.format_iso8601());
-	let article_authors = meta
-		.created
-		.map(|_| meta.authors.clone())
-		.unwrap_or_default();
-	let og_type = match meta.created.is_some() {
+	let article_authors =
+		created.map(|_| meta.authors.clone()).unwrap_or_default();
+	let og_type = match created.is_some() {
 		true => "article",
 		false => "website",
 	};

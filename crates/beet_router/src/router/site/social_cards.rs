@@ -15,8 +15,8 @@
 //! the foot, the title in the font's bold (at most three lines, ellipsized),
 //! the page's [`DocMeta::credit_line`](beet_ui::prelude::DocMeta::credit_line)
 //! as an eyebrow in the `Primary` tone (a page with neither author nor date
-//! wears none, and one too long for a line breaks between its authors and its
-//! date), the description in the `OnSurfaceVariant` tone (filling the room
+//! wears none, a folder's index no date, and one too long for a line breaks
+//! between its authors and its date), the description in the `OnSurfaceVariant` tone (filling the room
 //! left, then ellipsized), and along the bottom the logo, the site title and the homepage's
 //! host. The logo is the source image of the world's one [`IconSet`], so a
 //! site declares it once. Every tone is the scope's [`ThemeTones`], never a
@@ -136,6 +136,21 @@ impl SocialCards {
 
 	/// The cards set in `font`.
 	pub fn new(font: impl Into<FwdPath>) -> Self { Self { font: font.into() } }
+
+	/// The listed `pages` as their cards draw them, a folder's index wearing
+	/// no date, since it lists articles rather than being one
+	/// ([`SyndicationPage::is_folder_index`]).
+	fn drawn(pages: Vec<SyndicationPage>) -> Vec<SyndicationPage> {
+		pages
+			.into_iter()
+			.map(|mut page| {
+				if page.is_folder_index() {
+					page.meta.created = None;
+				}
+				page
+			})
+			.collect()
+	}
 
 	/// The [`Derivation`] this set declares, its document in `assets/og`
 	/// naming the font and the resources the frame is drawn from; the logo,
@@ -311,7 +326,11 @@ impl SocialCardQuery<'_, '_> {
 				"more than one `SocialCards` declared: a site has one set of cards"
 			),
 		};
-		self.syndication.listed(cards, &default()).ok().xok()
+		self.syndication
+			.listed(cards, &default())
+			.ok()
+			.map(SocialCards::drawn)
+			.xok()
 	}
 }
 
@@ -380,8 +399,7 @@ impl SocialCardsQuery<'_, '_> {
 		cards: Entity,
 	) -> Result<Vec<(SyndicationPage, Option<FwdPath>)>> {
 		let store = self.stores.get(cards)?;
-		self.syndication
-			.listed(cards, &default())?
+		SocialCards::drawn(self.syndication.listed(cards, &default())?)
 			.into_iter()
 			.map(|page| -> Result<_> {
 				let source = self.source(store, &page)?;
@@ -1416,6 +1434,36 @@ mod test {
 			("routes/index.md", post("Beet", "").into_bytes()),
 			("routes/blog/post.md", post("A Post", "").into_bytes()),
 		]
+	}
+
+	/// A folder's index lists articles rather than being one, so its card
+	/// wears no date, whatever its `created`, where a post's does.
+	#[beet_core::test]
+	async fn a_folder_index_card_wears_no_date() {
+		let dated = "created = \"2025-05-01\"";
+		let (mut world, _, _) = setup(&[
+			("routes/index.md", post("Beet", dated).into_bytes()),
+			("routes/blog/post.md", post("A Post", dated).into_bytes()),
+		])
+		.await;
+		let router = world
+			.query_filtered::<Entity, With<Router>>()
+			.single(&world)
+			.unwrap();
+		let alt = |world: &mut World, path: &[&str]| {
+			let route = RouteTree::of(world, router)
+				.unwrap()
+				.find(path)
+				.unwrap()
+				.entity;
+			world
+				.with_state::<SocialCardQuery, _>(|query| query.preview(route))
+				.unwrap()
+				.unwrap()
+				.1
+		};
+		alt(&mut world, &[]).xnot().xpect_contains("2025");
+		alt(&mut world, &["blog", "post"]).xpect_contains("1 May 2025");
 	}
 
 	#[beet_core::test]

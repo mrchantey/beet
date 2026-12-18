@@ -319,7 +319,8 @@ account = "beet.org"`), which names and describes it by its `title` and
 `description`, its url `https://beet.org`. A folder whose index declares a
 publication of its own takes the dated pages beneath it, the nearest such
 folder claiming each page, and every listed folder index inside a publication
-needs a `description`, which `beet check site` enforces. Each dated page is one
+needs a `description` and a `created`, the text and the date of the folder's
+own announcement, which `beet check site` enforces. Each dated page is one
 document, its `path` the page's url beneath the publication, ie
 `/blog/full-stack-bevy`, crediting its author and, once announced, pointing at
 the Bluesky post whose replies are its comments. Each document's `content` is
@@ -332,7 +333,11 @@ router finds the publications; `social/publish` converges each public repo to
 them and rewrites the committed index the served site reads
 (`site/derived/standard-site.json`), so the index lands with the next deploy or
 `just beet-sync --stage=prod`. A page publishes only when named by its route
-path, published and announced in one run, a dry run first:
+path, published and announced in one run, a dry run first. A folder is
+announced by naming its index's route path, ie `--announce=presentations`
+(`/` for the root's), before or beside the first item replying to it, and a
+document with no page by its package path (`site/routes/docs/publishing.md`,
+"What is announced"):
 
     just site-social publish --only=blog/<slug> --announce=blog/<slug> --dry-run   # read every line first
     just site-social publish --only=blog/<slug> --announce=blog/<slug>             # the named page, its announcement and the reposts

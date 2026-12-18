@@ -251,6 +251,7 @@ mod test {
 				..default()
 			},
 			route: Entity::PLACEHOLDER,
+			document: None,
 		};
 		let author = AtprotoAccount::new(
 			"beetlover.beet.org",
@@ -308,6 +309,7 @@ mod test {
 			path: FwdPath::new(path).unwrap(),
 			meta,
 			route: Entity::PLACEHOLDER,
+			document: None,
 		};
 		let dated = DocMeta {
 			title: Some("Post".into()),

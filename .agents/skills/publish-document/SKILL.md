@@ -1,11 +1,11 @@
 ---
 name: publish-document
-description: Publish a document the operator names, ie a blog post or a news item, to the standard.site publication its folder belongs to, and announce it on Bluesky. Covers the dry run, the live write, the sync, the probe and the run's log. Not for releasing crates (the `release` skill).
+description: Publish a document the operator names, ie a blog post or a news item, to the standard.site publication its folder belongs to, and announce it, or a folder, on Bluesky. Covers the dry run, the live write, the sync, the probe and the run's log. Not for releasing crates (the `release` skill).
 ---
 
 # Publish a document
 
-Publish what the operator names, when told to, and nothing else. A site's publications are declared by its folder indexes' frontmatter (`[StandardSitePub]`), the nearest declaring folder claiming each listed dated page, so beet.org's is its root index's (`site/routes/index.mdx`, at `https://beet.org`) and a page is named by its route path, ie `blog/action-time` or `news/<slug>`. `site/main.bsx`, "The publication", is the reference for the verbs and what each writes; check every command below against it and the `justfile` before running it.
+Publish what the operator names, when told to, and nothing else. A site's publications are declared by its folder indexes' frontmatter (`[StandardSitePub]`), the nearest declaring folder claiming each listed dated page, so beet.org's is its root index's (`site/routes/index.mdx`, at `https://beet.org`) and a page is named by its route path, ie `blog/action-time` or `news/<slug>`. A folder is announced too, named by its index's route path ([below](#announcing-a-folder)). `site/main.bsx`, "The publication", is the reference for the verbs and what each writes; check every command below against it and the `justfile` before running it.
 
 ## Before the first run on a machine
 
@@ -24,6 +24,16 @@ just site-social probe --stage=prod
 2. Never pass `--all`. Prune a deleted or drafted page only after a dry run naming the exact record. Every run converges every announcement on its page, so an edit to a published page's description, title, `created` or slug edits its live post in place; make such an edit on purpose, with a bare `publish` dry run, then a bare `publish`. Rename a published page only behind a `<Redirect>` from its old route, or `beet check` refuses the dead url. A first announcement whose `created` is 23 to 48 hours old refuses as an accidental archive, naming the UTC day to write; fix `created` rather than passing `--allow-recent-archive`, unless an archived post is meant.
 3. Write once, then sync promptly where the sync is due (below). Verify the live post and its repost. Where the sync ran, also verify in its log the Worker's upload naming the new release and the box's roll onto it, then a passing probe, the page's card with author and `created` date, and its comments reply link. On a partial failure, check what landed before resuming.
 4. Log the run in [log.md](log.md): its date, publication, route and every uri written. Leave `site/derived/standard-site.json` unstaged for the operator to commit.
+
+## Announcing a folder
+
+Every listed folder index inside a publication is announced once named, its text and date the index's `description` and `created`, with no document. Name it by its route path, `--announce=presentations`, the root's `--announce=/`. In a folder whose index declares `[FolderMeta] threaded_announce = true` (beet.org's presentations), each item's announcement replies to the folder's, so the first time name both in one run, the folder going first whatever the order:
+
+```sh
+just site-social publish --only=presentations/<slug> --announce=presentations --announce=presentations/<slug> --dry-run
+```
+
+A first item announcement refuses while its folder's is neither posted nor named. A document no `<RoutesFolder/>` serves is named by its package path, `--announce=routes/<folder>/<file>.md`, and announces its `link_url`, `video_url` or `image_url`, the first it declares, with no document. In the dry run expect one `would create` post per new announcement, no document for a folder or a page-less document, and `would update derived/standard-site.json` once a folder is announced, the index remembering each folder's post. Log each uri as for a document.
 
 A publish that refuses naming `--adopt` means a publication moved to a folder above its own (ie the blog's into the site's) and has not been adopted yet; run [the adoption](#adopting-a-moved-publication) first.
 

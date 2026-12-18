@@ -51,7 +51,7 @@ pub async fn StandardSite(
 	cx: ActionContext<BlobStore>,
 ) -> Result<EntityBody> {
 	let entity = cx.id();
-	let (publications, package, derivation) = cx
+	let (publications, indexes, package, derivation) = cx
 		.world()
 		.with(move |world: &mut World| -> Result<_> {
 			let derivation =
@@ -72,13 +72,24 @@ pub async fn StandardSite(
 					(publication, pds).xok()
 				})
 				.collect::<Result<Vec<_>>>()?;
-			(publications, package, derivation).xok()
+			let indexes = world
+				.with_state::<FolderPublicationQuery, _>(|query| {
+					query.indexes_of(entity)
+				})?
+				.into_iter()
+				.map(|(path, _)| path)
+				.collect::<Vec<_>>();
+			(publications, indexes, package, derivation).xok()
 		})
 		.await?;
 	let previous = StandardSite::previous(&derivation, &cx.input).await?;
-	let index =
-		StandardSiteIndex::from_repos(&publications, &package, &previous)
-			.await?;
+	let index = StandardSiteIndex::from_repos(
+		&publications,
+		&indexes,
+		&package,
+		&previous,
+	)
+	.await?;
 	// no sources: the index is a copy of the public repos, which the probe
 	// compares against, see `StandardSiteIndex`
 	EntityBody::default()
@@ -264,12 +275,23 @@ impl FolderPublicationQuery<'_, '_> {
 		publications.xok()
 	}
 
-	/// The route path of each listed folder index in `tree` inside a
-	/// publication that has no `description`, which the folder's
-	/// announcement's text is: a public page served off an `index` document
-	/// at or beneath a folder declaring one, the declaring index included. An
-	/// unlisted or draft index is advertised nowhere, so announced never.
-	pub fn undescribed_indexes(&self, tree: &RouteTree) -> Vec<FwdPath> {
+	/// [`indexes`](Self::indexes) in the url space `entity` belongs to.
+	///
+	/// # Errors
+	/// Errors when `entity` is in no [`RouteTree`].
+	pub fn indexes_of(
+		&self,
+		entity: Entity,
+	) -> Result<Vec<(FwdPath, DocMeta)>> {
+		self.indexes(self.trees.get(entity)?).xok()
+	}
+
+	/// The route path and metadata of each listed folder index in `tree`
+	/// inside a publication, each of which is announced: a public page served
+	/// off an `index` document ([`ScenePage::is_folder_index`]) at or beneath
+	/// a folder declaring one, the declaring index included, in tree order.
+	/// An unlisted or draft index is advertised nowhere, so announced never.
+	pub fn indexes(&self, tree: &RouteTree) -> Vec<(FwdPath, DocMeta)> {
 		let folders = tree
 			.flatten_nodes()
 			.into_iter()
@@ -282,13 +304,12 @@ impl FolderPublicationQuery<'_, '_> {
 				let (page, meta, route_meta) =
 					self.pages.get(node.entity).ok()?;
 				let path = node.path.annotated_path();
-				(page.document.file_stem() == Some("index")
+				(page.is_folder_index()
 					&& route_meta.is_none_or(RouteMeta::is_listed)
 					&& folders
 						.iter()
-						.any(|folder| path.strip_prefix(folder).is_some())
-					&& meta.is_none_or(|meta| meta.description.is_none()))
-				.then(|| path.clone())
+						.any(|folder| path.strip_prefix(folder).is_some()))
+				.then(|| (path.clone(), meta.cloned().unwrap_or_default()))
 			})
 			.collect()
 	}
