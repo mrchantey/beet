@@ -12,27 +12,33 @@
 //! serialized with the lexicon's exact wire names: the rkey a record lives at
 //! travels beside it in an [`Rkeyed`], never in the body.
 //!
-//! - [`StandardSitePub`], `<StandardSitePub/>`, the declaration: the
-//!   publication's data, its account, and the derived [`StandardSiteIndex`]
-//!   remembering where each record went, whose module docs say what the
-//!   served site makes of it (the well-known route, the head's `<link>`s)
-//! - [`StandardSitePublication`], `site.standard.publication`, built from the
-//!   declaration by
+//! - [`StandardSitePub`], a folder index's `[StandardSitePub]` frontmatter,
+//!   declaring the folder a publication from an account, named and described
+//!   by the index itself ([`FolderPublication`]), the nearest such folder
+//!   claiming each dated page beneath it
+//! - [`StandardSite`], `<StandardSite/>`, the site's one declaration: the
+//!   derived [`StandardSiteIndex`] remembering where each record of each
+//!   publication went, whose module docs say what the served site makes of
+//!   it (the well-known routes, the head's `<link>`s)
+//! - [`StandardSitePublication`], `site.standard.publication`, built from a
+//!   folder's publication by
 //!   [`from_declaration`](StandardSitePublication::from_declaration), with its
-//!   [`ThemeBasic`] resolved from the site's [`Theme`]
+//!   [`ThemeBasic`] resolved from the theme its index is served under
 //! - [`StandardSiteDocument`], `site.standard.document`, built from a listed
 //!   page's metadata and rendered off its live page (the `publish` module:
 //!   the body forms, the cover, the blob upload)
 //! - [`StandardSiteComments`], an article's comments, the replies to its
 //!   announcement read live from the AppView with the `atproto` feature, and
 //!   [`StandardSiteReplyLink`], the link to reply
-//! - with the `atproto` feature, the publish sequence, each step reaching its
-//!   declaration through a [`PublicationRef`]: `StandardSitePublish` (the
-//!   publication and the documents a run names), `StandardSiteAnnounce` (the
+//! - with the `atproto` feature, the publish sequence, each step reaching the
+//!   site through a [`StandardSiteRef`] and acting on every publication:
+//!   `StandardSitePublish` (the publications and the documents a run names,
+//!   a moved publication adopted in place), `StandardSiteAnnounce` (the
 //!   announcements and the reposts), `StandardSiteIndexWrite` (the index,
-//!   rewritten from the public repo), and `StandardSiteProbe`, the live site checked
-//!   against the public repo. The repo is their memory, [`StandardSiteRecords`] read
-//!   by listing, so a run interrupted anywhere resumes
+//!   rewritten from the public repos), and `StandardSiteProbe`, the live site
+//!   checked against the public repos. The repos are their memory,
+//!   [`StandardSiteRecords`] read by listing, so a run interrupted anywhere
+//!   resumes
 //! - a document's `content`, the post rendered as a member of the lexicon def
 //!   its publication names, through `beet_ui`'s `LexiconRenderers`: by default
 //!   `org.beet.scene#body`, the post itself as a beet scene, and with the
@@ -56,7 +62,6 @@
 //! a page's metadata keeps are `DocMeta`'s.
 //!
 //! [`Rkeyed`]: beet_core::prelude::Rkeyed
-//! [`Theme`]: beet_ui::prelude::Theme
 mod comments;
 mod document;
 #[cfg(feature = "standard_site_extra")]
@@ -66,6 +71,8 @@ mod publication;
 mod publish;
 #[cfg(feature = "atproto")]
 mod publishing;
+#[allow(clippy::module_inception)]
+mod standard_site;
 #[cfg(feature = "atproto")]
 mod standard_site_announce;
 mod standard_site_index;
@@ -82,6 +89,7 @@ pub use document::*;
 #[cfg(feature = "standard_site_extra")]
 pub use leaflet::*;
 pub use publication::*;
+pub use standard_site::*;
 #[cfg(feature = "atproto")]
 pub use standard_site_announce::*;
 pub use standard_site_index::*;
@@ -103,15 +111,27 @@ pub(crate) mod test_fixtures {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// The blog of the syndication fixture site as a publication.
-	pub fn harvest() -> StandardSitePub {
-		StandardSitePub {
+	/// The blog of the syndication fixture site as a publication, named as
+	/// its own index would name it.
+	pub fn harvest() -> FolderPublication {
+		FolderPublication {
 			path: fwd_path!("blog"),
+			declaration: StandardSitePub::new(ALMANAC_ACCOUNT),
 			name: "The Beetmania Almanac".into(),
 			description: Some("Monthly news from the beet garden".into()),
-			..default()
 		}
 	}
+
+	/// The fixture publication as `declaration` declares it.
+	pub fn declared(declaration: StandardSitePub) -> FolderPublication {
+		FolderPublication {
+			declaration,
+			..harvest()
+		}
+	}
+
+	/// The handle of the account the fixture publication is published from.
+	pub const ALMANAC_ACCOUNT: &str = "beetmania.beet.org";
 
 	/// The address the fixture publication was written at.
 	pub fn harvest_uri() -> AtUri {
@@ -121,8 +141,8 @@ pub(crate) mod test_fixtures {
 		.unwrap()
 	}
 
-	/// The fixture publication's index: the publication, and the one post
-	/// published, `blog/full-stack-bevy`.
+	/// The fixture site's index: its one publication, the blog, and the one
+	/// post published, `blog/full-stack-bevy`.
 	pub fn harvest_index() -> StandardSiteIndex {
 		let cid = || {
 			Cid::parse(
@@ -131,21 +151,24 @@ pub(crate) mod test_fixtures {
 			.unwrap()
 		};
 		StandardSiteIndex {
-			publication: StrongRef::new(harvest_uri(), cid()),
-			documents: vec![StandardSiteIndexDocument {
-				path: "/full-stack-bevy".into(),
-				uri: AtUri::parse(
-					"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3mw72aaeuj22o",
-				)
-				.unwrap(),
-				cid: cid(),
-				bsky_post: None,
+			publications: vec![StandardSiteIndexPublication {
+				path: fwd_path!("blog"),
+				publication: StrongRef::new(harvest_uri(), cid()),
+				documents: vec![StandardSiteIndexDocument {
+					path: "/full-stack-bevy".into(),
+					uri: AtUri::parse(
+						"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3mw72aaeuj22o",
+					)
+					.unwrap(),
+					cid: cid(),
+					bsky_post: None,
+				}],
 			}],
 		}
 	}
 
-	/// Write `index` to `store` at the fixture publication's index path, as
-	/// `publish` writes it.
+	/// Write `index` to `store` at the default index path, as `publish`
+	/// writes it.
 	pub async fn write_index(store: &BlobStore, index: &StandardSiteIndex) {
 		let body = EntityBody::default()
 			.with_typed(index)
@@ -153,7 +176,10 @@ pub(crate) mod test_fixtures {
 			.with_typed(&Provenance::new([]))
 			.unwrap();
 		store
-			.insert(&harvest().index, MediaType::Json.serialize(&body).unwrap())
+			.insert(
+				&StandardSite::INDEX,
+				MediaType::Json.serialize(&body).unwrap(),
+			)
 			.await
 			.unwrap();
 	}

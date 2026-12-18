@@ -326,7 +326,7 @@ mod test {
 	async fn site(app_view: impl Bundle) -> (World, Entity) {
 		let store = BlobStore::temp();
 		let mut index = harvest_index();
-		index.documents[0].bsky_post = Some(announcement());
+		index.publications[0].documents[0].bsky_post = Some(announcement());
 		write_index(&store, &index).await;
 		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		store
@@ -351,7 +351,7 @@ mod test {
 				app_view,
 			),
 			rsx! {
-				<StandardSitePub path="blog" name="The Beetmania Almanac"/>
+				<StandardSite/>
 				<ServerIslands/>
 			},
 		);

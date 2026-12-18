@@ -1,60 +1,65 @@
 {
+  "org.beet.router#standardSiteIndex": {
+    "publications": [
+      {
+        "path": "",
+        "publication": {
+          "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.publication/3n2rvxjq4vvba",
+          "cid": "bafyreig6wbjg7my5ofeme6e24jwbr353sn4y2pz234f7ksbp7aruskf42q"
+        },
+        "documents": [
+          {
+            "path": "/blog/every-name-for-a-beet",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2s2xbamucqd",
+            "cid": "bafyreidhjwyllscbkbhc253ap4kbqxfd2e6njoqwh4ugvp6dyxsya5xfqi",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s2xi7xwhqd",
+              "cid": "bafyreianztrecyklti7rrihe4y4p3x5bm7igx7prepxzcrjnrvntlqgzyi"
+            }
+          },
+          {
+            "path": "/blog/pickled-beets-two-ways",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n34a2eyilgny",
+            "cid": "bafyreihbmgvo3je2cl3oscpxr622lbrpikzn626yxqmvztd4ixaaqp3dya",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n34a2ks6obny",
+              "cid": "bafyreiemkitw6vgdfc6bb2btith6sgvuiykxswigwtk7vjzwgltxes2or4"
+            }
+          },
+          {
+            "path": "/blog/the-great-beet-harvest",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2rvxnjmwcba",
+            "cid": "bafyreicra4b7rwdgfl7vujlougbh5fsak2wu3kxmdiiqjovzys43iloghe",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s2pafhsxis",
+              "cid": "bafyreigx452vcgtznpvcenex3kyyblpecosdwnz6ha5ndov4f4xryx2h4e"
+            }
+          },
+          {
+            "path": "/blog/this-weeks-bunch",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2s35iwqkfpr",
+            "cid": "bafyreigbre6jndaiumrjcj362bggqv453onyi455gt66qou7m3sb7uruvi",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s35qhcjupr",
+              "cid": "bafyreiakvv24z3d6nbgkm3hfauyq435nsl4s27dalvrbhvkmjwzr6ladby"
+            }
+          },
+          {
+            "path": "/blog/welcome-to-beetmania",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n33tnht7fiwo",
+            "cid": "bafyreihvyq2wyd5tckoutk3yzvcrcvw3qz3gmlwp7y2nf4nzbwyccqgo6u",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n33tnl4qwbwo",
+              "cid": "bafyreicq2ftacwb7zdlvh23dlgtqily7gg5rf5nvp75bfdoh42kpwoh52i"
+            }
+          }
+        ]
+      }
+    ]
+  },
   "org.beet.core#provenance": {
-    "created": "2026-12-08T05:15:05.373Z",
+    "created": "2026-12-18T05:03:06.365Z",
     "sources": [],
     "ttl": null
-  },
-  "org.beet.router#standardSiteIndex": {
-    "documents": [
-      {
-        "bsky_post": {
-          "cid": "bafyreianztrecyklti7rrihe4y4p3x5bm7igx7prepxzcrjnrvntlqgzyi",
-          "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s2xi7xwhqd"
-        },
-        "cid": "bafyreiesggj6gfyztdp7hgb2haryc3ejybbnab2ehqpsrepg6umxbjh7b4",
-        "path": "/every-name-for-a-beet",
-        "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2s2xbamucqd"
-      },
-      {
-        "bsky_post": {
-          "cid": "bafyreiemkitw6vgdfc6bb2btith6sgvuiykxswigwtk7vjzwgltxes2or4",
-          "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n34a2ks6obny"
-        },
-        "cid": "bafyreiexgjmmskzbtxj6lx7rtjxjx5wu4joetee6cdcwowcgdtmdl2ndyy",
-        "path": "/pickled-beets-two-ways",
-        "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n34a2eyilgny"
-      },
-      {
-        "bsky_post": {
-          "cid": "bafyreigx452vcgtznpvcenex3kyyblpecosdwnz6ha5ndov4f4xryx2h4e",
-          "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s2pafhsxis"
-        },
-        "cid": "bafyreievvepg36w3s6bvoby4oawt5cn4dxzfhtjxez37qxzhju5allf74m",
-        "path": "/the-great-beet-harvest",
-        "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2rvxnjmwcba"
-      },
-      {
-        "bsky_post": {
-          "cid": "bafyreiakvv24z3d6nbgkm3hfauyq435nsl4s27dalvrbhvkmjwzr6ladby",
-          "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s35qhcjupr"
-        },
-        "cid": "bafyreicv5mjs6w56u7delyyawhch7yclm4olcluzzbqnkefmseydjzkd3y",
-        "path": "/this-weeks-bunch",
-        "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2s35iwqkfpr"
-      },
-      {
-        "bsky_post": {
-          "cid": "bafyreicq2ftacwb7zdlvh23dlgtqily7gg5rf5nvp75bfdoh42kpwoh52i",
-          "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n33tnl4qwbwo"
-        },
-        "cid": "bafyreiam2ma6xmfj4wjyfggptpidi4thcoe5bkiu3d6ek7vlazfrofiutm",
-        "path": "/welcome-to-beetmania",
-        "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n33tnht7fiwo"
-      }
-    ],
-    "publication": {
-      "cid": "bafyreiff45hn55j4n53gmces5zw3mhryhkssvh5echbv2wbcxomp4zvu4i",
-      "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.publication/3n2rvxjq4vvba"
-    }
   }
 }

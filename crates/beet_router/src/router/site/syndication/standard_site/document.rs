@@ -103,7 +103,7 @@ impl StandardSiteDocument {
 	/// Errors when the page is not beneath the publication's path, or lacks
 	/// the title or the `created` day the lexicon requires.
 	pub fn from_page(
-		publication: &StandardSitePub,
+		publication: &FolderPublication,
 		site: AtUri,
 		path: &FwdPath,
 		meta: &DocMeta,

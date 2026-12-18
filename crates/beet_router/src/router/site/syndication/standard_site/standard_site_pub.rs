@@ -1,137 +1,138 @@
-//! `<StandardSitePub/>`: the declaration a publication is built from.
+//! `[StandardSitePub]`: a folder declaring itself a standard.site publication.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(feature = "scene")]
+use beet_scene::prelude::ReflectFrontmatter;
+use beet_ui::prelude::*;
 
-/// A route subtree published as a standard.site publication: what the
-/// publication record says about itself, where its documents come from, the
-/// account whose public repo holds them, and the derived index remembering where
-/// each record went.
+/// A folder published as a standard.site publication, declared by its index
+/// document's frontmatter beside the [`DocMeta`] naming and describing it, or
+/// by a BSX index's root spread, so the declaration travels with the folder:
 ///
-/// ```html
-/// <StandardSitePub {AccountRef($entity:beet_org)} path="blog"
-/// 	name="The Beetmania Almanac"/>
+/// ```toml
+/// title = "The Beetmania Almanac"
+/// description = "News, harvests and the odd experiment from the patch"
+///
+/// [StandardSitePub]
+/// account = "beetmania.beet.org"
 /// ```
 ///
-/// Declared at the root of its [`Router`]'s url space, beside `<Sitemap/>`,
-/// since the well-known route it serves roots where it sits. The documents
-/// are the listed dated pages beneath [`path`](Self::path), the set an
-/// `<RssFeed/>` declared there carries, so the declaration names no posts.
-/// The account is the [`Pds`] the entity resolves through [`PdsQuery`]: an
-/// `{AccountRef($entity:account)}` spread, or an `<AtprotoAccount/>` ancestor.
+/// The publication roots at the folder's route, its url the site's homepage
+/// joined with it, and its `name` and `description` are the index's own
+/// `title` and `description`, never written twice ([`FolderPublication`]). A
+/// dated page belongs to the publication of its nearest folder that is one,
+/// so publications nest. The site serves and indexes its publications through
+/// one [`StandardSite`] declaration at its router's root.
 ///
-/// The declaration is its own producing action: its [`Derivation`] is the
-/// [`StandardSiteIndex`] at [`index`](Self::index), written by `publish`
-/// alone, which this action rebuilds by listing the account's public repo. The served
-/// side reads that file and never the public repo: see [`StandardSiteIndex`] for
-/// what it serves.
-///
-/// Registered in every build that carries the data model, so a declaration
-/// naming a `content` def this build has no renderer for (the
-/// `standard_site_extra` feature's Leaflet is off in a served binary) still
-/// builds, the def resolving where the publish step renders it.
-///
-/// In `rsx!` its [`path`](Self::path) is a literal checked as the code builds:
-///
-/// ```
-/// # use beet_core::prelude::*;
-/// # use beet_router::prelude::*;
-/// let _ = rsx! { <StandardSitePub path="blog" name="Harvest"/> };
-/// ```
-///
-/// ```compile_fail
-/// # use beet_core::prelude::*;
-/// # use beet_router::prelude::*;
-/// let _ = rsx! { <StandardSitePub path="../blog" name="Harvest"/> };
-/// ```
-///
-/// [`Router`]: crate::prelude::Router
-#[action]
-#[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default, DerivedOutput)]
-pub async fn StandardSitePub(
-	/// The route path the publication roots at, ie `blog`, joined to the
-	/// site's homepage to form the publication's url. Empty for a whole site.
-	#[field(no_clone)]
-	path: FwdPath,
-	/// The publication's name.
-	#[field(no_clone)]
-	name: SmolStr,
-	/// What the publication is about.
-	#[field(no_clone)]
-	description: Option<String>,
+/// The compile copies the table onto the package record's listing of the
+/// index, which a [`RoutesFolder`] lands on the index's route, so the site
+/// knows its publications without fetching a page.
+#[derive(
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef)]
+// read field by field, as authored: no `ReflectDeserialize`
+#[cfg_attr(feature = "scene", reflect(Frontmatter))]
+#[serde(default)]
+pub struct StandardSitePub {
+	/// The handle (or did) of the `<AtprotoAccount/>` whose public repo holds
+	/// the publication, ie `beet.org`.
+	pub account: SmolStr,
 	/// The self labels the publication carries, normally none.
-	#[field(no_clone)]
-	labels: Vec<SmolStr>,
+	pub labels: Vec<SmolStr>,
 	/// Whether the publication may appear in discovery feeds, the lexicon's
 	/// own default.
-	#[field(no_clone, default = true)]
-	show_in_discover: bool,
+	pub show_in_discover: bool,
 	/// Whether each document carries the post as plain text, its
 	/// `textContent`.
-	#[field(no_clone, default = true)]
-	text_content: bool,
+	pub text_content: bool,
 	/// The lexicon def each document's `content` carries the post as:
 	/// `org.beet.scene#body` by default, the post itself as a beet scene, else
 	/// ie `pub.leaflet.content` with the `standard_site_extra` feature.
 	/// Rendered through the [`LexiconRenderers`] where the publish step
-	/// renders, never resolved at build.
-	///
-	/// [`LexiconRenderers`]: beet_ui::prelude::LexiconRenderers
-	#[field(no_clone, default = StandardSitePub::default_content())]
-	content: Option<DefId>,
+	/// renders, never resolved at build, so a build without the def's
+	/// renderer (a served binary lacks Leaflet's) still serves the folder.
+	pub content: Option<DefId>,
 	/// The standard site media ingest policy the `content` def's embedded
 	/// media is resolved under.
-	#[field(no_clone)]
-	media_ingest: MediaIngestPolicy,
-	/// The derived index's path in the store the declaration resolves by
-	/// ancestry, the package store's `derived/` in a site.
-	#[field(no_clone, default = StandardSitePub::INDEX)]
-	index: FwdPath,
-	cx: ActionContext<BlobStore>,
-) -> Result<EntityBody> {
-	let entity = cx.id();
-	let (publication, pds, package) = cx
-		.world()
-		.with(move |world: &mut World| -> Result<_> {
-			(
-				world.get::<StandardSitePub>(entity).cloned().ok_or_else(
-					|| bevyhow!("entity {entity} has no `StandardSitePub`"),
-				)?,
-				PdsQuery::resolve(world, entity)?,
-				world
-					.get_resource::<RuntimeConfig>()
-					.cloned()
-					.unwrap_or_default(),
-			)
-				.xok()
-		})
-		.await?;
-	let index =
-		StandardSiteIndex::from_repo(&pds, &publication.url(&package)?).await?;
-	// no sources: the index is a copy of the public repo, which the probe compares
-	// against, see `StandardSiteIndex`
-	EntityBody::default()
-		.with_typed(&index)?
-		.with_typed(&Provenance::new([]))
+	pub media_ingest: MediaIngestPolicy,
+}
+
+impl Default for StandardSitePub {
+	fn default() -> Self {
+		Self {
+			account: default(),
+			labels: default(),
+			show_in_discover: true,
+			text_content: true,
+			content: Some(SceneBody::DEF),
+			media_ingest: default(),
+		}
+	}
 }
 
 impl StandardSitePub {
-	/// The index's default path, beside the site's other derived files.
-	pub const INDEX: FwdPath = fwd_path!("derived/standard-site.json");
-	/// The verb that alone writes the index.
-	pub const WRITTEN_BY: &str = "publish";
-	/// The well-known path a publication at the root of a site serves its
-	/// uri from, a publication at a path appending it.
-	const WELL_KNOWN: FwdPath =
-		fwd_path!(".well-known/site.standard.publication");
+	/// This declaration published from `account`, ie `beet.org`.
+	pub fn new(account: impl Into<SmolStr>) -> Self {
+		Self {
+			account: account.into(),
+			..default()
+		}
+	}
+}
 
-	/// The `content` def a declaration names unless it says otherwise:
-	/// `org.beet.scene#body`, the post itself as a beet scene.
-	fn default_content() -> Option<DefId> { Some(SceneBody::DEF) }
+/// A publication as its folder declares it: the folder's route path, the
+/// index's [`StandardSitePub`], and the name and description its record
+/// carries, read off the index's [`DocMeta`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderPublication {
+	/// The folder's route path, ie `blog`, empty for a whole site.
+	pub path: FwdPath,
+	/// The declaration.
+	pub declaration: StandardSitePub,
+	/// The publication's name, its index's `title`.
+	pub name: SmolStr,
+	/// What the publication is about, its index's `description`.
+	pub description: Option<String>,
+}
 
-	/// The publication's url: [`RuntimeConfig::homepage`] joined with the
-	/// declaration's path, its trailing slash trimmed as the lexicon asks.
+impl FolderPublication {
+	/// The publication `declaration` makes of the folder at route `path`,
+	/// named and described by its index's `meta`.
+	///
+	/// # Errors
+	/// Errors when the index has no `title`, which a publication's `name` is.
+	pub fn new(
+		path: FwdPath,
+		declaration: StandardSitePub,
+		meta: &DocMeta,
+	) -> Result<Self> {
+		let name = meta.title.as_deref().ok_or_else(|| {
+			bevyhow!(
+				"the index of '{path}' declares a publication but has no \
+				 `title`, which names it"
+			)
+		})?;
+		Self {
+			name: name.into(),
+			description: meta.description.clone(),
+			path,
+			declaration,
+		}
+		.xok()
+	}
+
+	/// The publication's url: [`RuntimeConfig::homepage`] joined with its
+	/// folder's path, its trailing slash trimmed as the lexicon asks.
 	///
 	/// # Errors
 	/// Errors when the homepage is unset or names no origin, see
@@ -144,91 +145,83 @@ impl StandardSitePub {
 			.xmap(Uri::parse)
 	}
 
-	/// The `path` a standard site document of the page at route `page` carries,
-	/// ie `/full-stack-bevy` for `blog/full-stack-bevy`, `None` for a page
-	/// outside the publication.
+	/// The `path` a standard site document of the page at route `page`
+	/// carries, see [`StandardSite::document_path`].
 	pub fn document_path(&self, page: &FwdPath) -> Option<SmolStr> {
-		page.strip_prefix(&self.path)
-			.map(|relative| format!("/{relative}").into())
+		StandardSite::document_path(&self.path, page)
 	}
 
-	/// The route path of the well-known file naming the publication, ie
-	/// `.well-known/site.standard.publication/blog`.
-	pub fn well_known_path(&self) -> FwdPath {
-		Self::WELL_KNOWN.join(&self.path)
-	}
-
-	/// The [`Derivation`] declaring the index, which `publish` alone writes.
-	pub fn derivation(&self) -> Derivation {
-		Derivation::new(self.index.clone()).with_written_by(Self::WRITTEN_BY)
+	/// The request a document of this publication renders the page at `path`
+	/// with: the route's own content, nothing a layout contributed, its images
+	/// resolved under the publication's standard site media ingest policy,
+	/// named explicitly since a request naming none fetches nothing.
+	pub fn request(&self, path: &FwdPath) -> Request {
+		Request::get(path.with_leading_slash())
+			.with_param("root", "content")
+			.with_param("media-ingest", self.declaration.media_ingest.as_str())
 	}
 }
 
-/// The index's output folder is the folder holding it, the index itself the manifest,
-/// listing nothing beside it.
-impl DerivedOutput for StandardSitePub {
-	fn derived_folder(&self) -> Result<DerivedFolder> {
-		DerivedFolder::new(
-			self.index.parent().unwrap_or_default(),
-			self.index.clone(),
-		)
-	}
-}
+#[cfg(all(test, feature = "compile", feature = "markdown"))]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_ui::prelude::*;
 
-impl TypeInstaller for StandardSitePub {
-	/// Registers the declaration, the reference naming it, and the observer
-	/// declaring and loading each one's index.
-	fn install(app: &mut App) {
-		app.register_type::<Self>()
-			.register_type::<PublicationRef>()
-			.add_observer(declare_index);
-	}
-}
-
-/// Names a [`StandardSitePub`] declared elsewhere in the document, so a
-/// publish step outside the served router reaches it:
-/// `{PublicationRef($entity:harvest)}` beside a
-/// `<StandardSitePub bx:ref="harvest" ../>`, on the step or an ancestor.
-#[derive(
-	Debug, Clone, Copy, PartialEq, Eq, Component, Reflect, MapEntities,
-)]
-#[reflect(Component, MapEntities)]
-pub struct PublicationRef(#[entities] pub Entity);
-
-/// Observer: land the [`Derivation`] a [`StandardSitePub`] declares, then load
-/// its index from the store it resolves by ancestry, the build's [`Ready`]
-/// waiting on the load so a request never meets a site still reading it.
-fn declare_index(
-	ev: On<Insert<StandardSitePub>>,
-	publications: Query<&StandardSitePub>,
-	build_root: Option<Res<TemplateBuildRoot>>,
-	mut commands: Commands,
-) -> Result {
-	let entity = ev.entity;
-	let derivation = publications.get(entity)?.derivation();
-	let root = build_root.map(|root| **root);
-	commands.entity(entity).insert(derivation);
-	commands.queue(move |world: &mut World| {
-		let guard = TemplatePending::park_on(
-			world,
-			root.unwrap_or(entity),
-			PendingKind::Passive,
-			"<StandardSitePub> index load",
-		);
-		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
-			// despawned before the command ran: the dropped guard resolves
-			// through the sweep
-			return;
-		};
-		entity_mut.run_async_local(async move |publication: AsyncEntity| {
-			let loaded = StandardSiteIndex::load(&publication).await;
-			publication
-				.world()
-				.with(move |world: &mut World| guard.resolve(world))
-				.await;
-			// reported, never fatal: the site serves without the index
-			loaded.map_err(|err| err.with_severity(Severity::Error))
+	/// A folder index's `[StandardSitePub]` table lands on the route a
+	/// `<RoutesFolder/>` serves the index at, beside the `DocMeta` naming the
+	/// publication, read off the package record with no page fetched.
+	#[beet_core::test]
+	async fn a_folder_index_declares_its_publication() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, &[
+			("main.bsx", r#"<Router><RoutesFolder src="routes"/></Router>"#),
+			(
+				"routes/blog/index.md",
+				"+++\ntitle = \"The Almanac\"\ndescription = \"News from the patch\"\n\n[StandardSitePub]\naccount = \"beetmania.beet.org\"\nshow_in_discover = false\n+++\n\n# The Almanac",
+			),
+		])
+		.await;
+		let blog = RouteTree::of(&world, root)
+			.unwrap()
+			.find(&["blog"])
+			.unwrap()
+			.entity;
+		let declaration = world.get::<StandardSitePub>(blog).unwrap().clone();
+		declaration.clone().xpect_eq(StandardSitePub {
+			show_in_discover: false,
+			..StandardSitePub::new("beetmania.beet.org")
 		});
-	});
-	Ok(())
+		let publication = FolderPublication::new(
+			fwd_path!("blog"),
+			declaration,
+			world.get::<DocMeta>(blog).unwrap(),
+		)
+		.unwrap();
+		publication.name.xpect_eq("The Almanac");
+		publication
+			.description
+			.as_deref()
+			.xpect_eq(Some("News from the patch"));
+		publication
+			.url(&RuntimeConfig {
+				homepage: Some(Url::coerce("https://beetmania.beet.org/")),
+				..default()
+			})
+			.unwrap()
+			.to_string()
+			.xpect_eq("https://beetmania.beet.org/blog");
+	}
+
+	#[beet_core::test]
+	fn a_publication_needs_a_title() {
+		FolderPublication::new(
+			fwd_path!("blog"),
+			StandardSitePub::new("beetmania.beet.org"),
+			&DocMeta::default(),
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("title");
+	}
 }

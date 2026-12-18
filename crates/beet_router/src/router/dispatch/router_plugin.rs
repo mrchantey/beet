@@ -396,10 +396,11 @@ impl Plugin for RouterPlugin {
 			// an `<AnalyticsConfig/>` is spawned, so nothing records until a site
 			// opts in with that on-switch.
 			app.register_type::<AnalyticsMiddleware>();
-			// the publication declaration, its index and the well-known route
+			// a site's standard.site declaration, the folder declaration it
+			// finds its publications by, its index and the well-known routes
 			// it serves
 			#[cfg(feature = "dag_cbor")]
-			app.install_types::<StandardSitePub>();
+			app.install_types::<StandardSite>();
 			// an article's comments and the link to reply, registered with
 			// the records so a build without `atproto` fails the comments
 			// island over to its fallback rather than swapping in nothing

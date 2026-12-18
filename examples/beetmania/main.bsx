@@ -79,15 +79,20 @@ boots the new release.
 
 ## The publication
 
-The blog is a standard.site publication on `beetmania.beet.org`'s public repo, one
-document per dated post, each document's `content` the post as a beet scene
-(`org.beet.scene#body`) and its `links` the scene record the post compiled
-into (`org.beet.scene#link`). `beetlover.beet.org` is a contributor who reposts each
-announcement it is credited on and replies to it, so the comments island under
-each post has something to show. The README's "Test accounts" lists both.
-`social/publish` converges the public repo
-to the posts it names and rewrites the committed index the served site reads
-(`derived/standard-site.json`), which lands with the next `sync`.
+The site is a standard.site publication on `beetmania.beet.org`'s public
+repo, declared by its homepage's frontmatter (`routes/index.mdx`,
+`[StandardSitePub]`) and named and described by it, one document per dated
+page, ie each post of the blog, the Beetmania Almanac, each document's `content`
+the post as a beet scene (`org.beet.scene#body`) and its `links` the scene
+record the post compiled into (`org.beet.scene#link`). `beetlover.beet.org` is a
+contributor who reposts each announcement it is credited on and replies to it,
+so the comments island under each post has something to show. The README's
+"Test accounts" lists both. `social/publish` converges the public repo to the
+posts it names, by route path, ie `blog/this-weeks-bunch`, and rewrites the
+committed index the served site reads (`derived/standard-site.json`), which
+lands with the next `sync`.
+A publication moved to a folder above its own is adopted in place, as
+`site/main.bsx` describes.
 
 The same account rehearses beet's own lexicons under its own authority,
 `org.beet.beetmania.*` for `org.beet.*`: `social deploy` declares the
@@ -97,8 +102,8 @@ first (`--prune-lexicons` deletes one beet no longer generates), and
 `social probe` resolves each as a stranger does.
 
     just beetmania social deploy --stage=prod                                  # the handle and lexicon records
-    just beetmania social publish --only=<slug> --announce=<slug> --dry-run   # read every line first
-    just beetmania social publish --only=<slug> --announce=<slug>             # publish and announce
+    just beetmania social publish --only=blog/<slug> --announce=blog/<slug> --dry-run   # read every line first
+    just beetmania social publish --only=blog/<slug> --announce=blog/<slug>             # publish and announce
     just beetmania social probe --stage=prod                                   # the handles, the lexicons, then the live site
 
 The publisher writes through the atproto OAuth session in
@@ -200,10 +205,10 @@ judge or delete.
 			<Entity bx:cfg="feature:client_io"><ClientIoRoute/></Entity>
 			<Sitemap/>
 			<ServerIslands/>
-			<!-- the blog as a standard.site publication; its served half reads
+			<!-- the site's standard.site publications, each a folder whose
+			     index declares one, the homepage's today; its served half reads
 			     the index `social/publish` writes -->
-			<StandardSitePub bx:ref="blog" {AccountRef($entity:beetmania)} path="blog"
-				name="The Beetmania Almanac" description="News, harvests and the odd experiment from the Beetmania patch."/>
+			<StandardSite bx:ref="standard_site"/>
 			<SocialCards font="assets/fonts/FiraSans-Bold.ttf"/>
 			<!-- the confidential client both accounts sign in through: its
 			     metadata, naming the public key `atproto/client-key` wrote
@@ -297,7 +302,7 @@ judge or delete.
 			     publisher named by `_lexicon.beetmania.beet.org` and, for the
 			     space type, `_lexicon.space.beetmania.beet.org` -->
 			<AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account=$entity:beetmania/>
-			<Route path="publish" {(ExchangeSequence, PublicationRef($entity:blog))}>
+			<Route path="publish" {(ExchangeSequence, StandardSiteRef($entity:standard_site))}>
 				<AtprotoLexiconPublish/>
 				<StandardSitePublish/>
 				<StandardSiteAnnounce/>
@@ -306,7 +311,7 @@ judge or delete.
 			<Route path="probe" {ExchangeSequence}>
 				<AtprotoHandleProbe/>
 				<AtprotoLexiconProbe/>
-				<StandardSiteProbe {PublicationRef($entity:blog)}/>
+				<StandardSiteProbe {StandardSiteRef($entity:standard_site)}/>
 			</Route>
 		</Stack>
 	</Route>

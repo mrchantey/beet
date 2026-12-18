@@ -313,26 +313,39 @@ to them is rehearsed on `examples/beetmania` first, under
 
 ## The publication
 
-The blog is a standard.site publication on `beet.org`'s public repo, one document per
-dated post, each crediting its author and, once announced, pointing at the
-Bluesky post whose replies are its comments. Each document's `content` is the
-post itself as a beet scene (`org.beet.scene#body`, the default, so the
+The site is a standard.site publication on `beet.org`'s public repo,
+declared by its homepage's own frontmatter (`routes/index.mdx`, `[StandardSitePub]
+account = "beet.org"`), which names and describes it by its `title` and
+`description`, its url `https://beet.org`. A folder whose index declares a
+publication of its own takes the dated pages beneath it, the nearest such
+folder claiming each page, and every listed folder index inside a publication
+needs a `description`, which `beet check site` enforces. Each dated page is one
+document, its `path` the page's url beneath the publication, ie
+`/blog/full-stack-bevy`, crediting its author and, once announced, pointing at
+the Bluesky post whose replies are its comments. Each document's `content` is
+the post itself as a beet scene (`org.beet.scene#body`, the default, so the
 declaration names nothing): every entity and component of the post's own
 content, its images by url. Its `links` carry the scene record the post
 compiled into (`org.beet.scene#link`), the copy a publish of the package puts
-in the same public repo. `<StandardSitePub bx:ref="harvest">`
-in the served router declares it; `social/publish` converges the public repo to it and
-rewrites the committed index the served site reads
+in the same public repo. `<StandardSite bx:ref="standard_site">` in the served
+router finds the publications; `social/publish` converges each public repo to
+them and rewrites the committed index the served site reads
 (`site/derived/standard-site.json`), so the index lands with the next deploy or
-`just beet-sync --stage=prod`. A post publishes only when named, so the back catalogue drips
-out rather than landing at once, oldest first, one a week, each published and
-announced in one run, a dry run first:
+`just beet-sync --stage=prod`. A page publishes only when named by its route
+path, published and announced in one run, a dry run first:
 
-    just site-social publish --only=<slug> --announce=<slug> --dry-run   # read every line first
-    just site-social publish --only=<slug> --announce=<slug>             # the week's post, its announcement and the reposts
-    just beet-sync --stage=prod                                          # promptly: release the index to the Worker and the box
-    just site-social probe --stage=prod                                  # the handles, then the live site against the public repo
-    just site-social publish                                             # update what is published, create nothing
+    just site-social publish --only=blog/<slug> --announce=blog/<slug> --dry-run   # read every line first
+    just site-social publish --only=blog/<slug> --announce=blog/<slug>             # the named page, its announcement and the reposts
+    just beet-sync --stage=prod                                                    # promptly: release the index to the Worker and the box
+    just site-social probe --stage=prod                                            # the handles, then the live site against the public repos
+    just site-social publish                                                       # update what is published, create nothing
+
+A publication moved to a folder above its own, ie a blog's folded into its
+site's, is edited in place by `--adopt=<its old url>`: the record keeps its
+rkey and takes the new url, name and description, and each document keeps its
+rkey and announcement, its `path` rebased so its canonical page is unchanged.
+Until it is adopted, a run refuses to create the new publication beside the
+old.
 
 A dry run is the real run against a dry repo per account, so every line it
 logs, the announcement's text and the index line included, is the line the run
@@ -346,7 +359,7 @@ next patch release.
 
 A change to the pipeline itself (a renderer, a lexicon, the announcement's
 format) is rehearsed first on `examples/beetmania`'s publication at
-`https://beetmania.beet.org/blog`, on its own test accounts, with the same
+`https://beetmania.beet.org`, on its own test accounts, with the same
 verbs (`just beetmania social publish ..`, `just beetmania sync --stage=prod`).
 The example stays deployed with its records for exactly this.
 
@@ -489,15 +502,14 @@ binary serves the records and the comments (`atproto`).
 			     page load the layout's `<VisitRecorder/>` announces increments
 			     `org.beet.visits`, answering the home page's `visits` island -->
 			<ServeRecords/>
-			<!-- the blog as a standard.site publication on `beet.org`'s public repo,
-			     one document per dated post. The served half reads the index
-			     `social/publish` commits at `derived/standard-site.json`: the
-			     well-known file and each page's `<link>`s, and each article's
-			     comments island reading the replies to its announcement. At
-			     the router root, since its well-known route roots where it
-			     sits. -->
-			<StandardSitePub bx:ref="harvest" {AccountRef($entity:beet_org)} path="blog"
-				name="The Full Moon Harvest" description="A space for beet updates and thoughts about person-centered software."/>
+			<!-- the site's standard.site publications, each a folder whose
+			     index declares one, see "The publication" above. The served
+			     half reads the index `social/publish` commits at
+			     `derived/standard-site.json`: each publication's well-known
+			     file and each page's `<link>`s, and each article's comments
+			     island reading the replies to its announcement. At the router
+			     root, since its well-known routes root where it sits. -->
+			<StandardSite bx:ref="standard_site"/>
 			<!-- a link preview for every page the sitemap lists, derived into
 			     `site/assets/og` by `<Derive/>` and named by each page's head.
 			     The font is the TTF of the face the site serves as woff2, which
@@ -847,7 +859,7 @@ binary serves the records and the comments (`atproto`).
 			<!-- the lexicons, then the blog's records on `beet.org`'s public
 			     repo, published on purpose and one post at a time, see "The
 			     publication" above -->
-			<Route path="publish" {(ExchangeSequence, PublicationRef($entity:harvest))}>
+			<Route path="publish" {(ExchangeSequence, StandardSiteRef($entity:standard_site))}>
 				<AtprotoLexiconPublish/>
 				<StandardSitePublish/>
 				<StandardSiteAnnounce/>
@@ -861,7 +873,7 @@ binary serves the records and the comments (`atproto`).
 			<Route path="probe" {ExchangeSequence}>
 				<AtprotoHandleProbe/>
 				<AtprotoLexiconProbe/>
-				<StandardSiteProbe {PublicationRef($entity:harvest)}/>
+				<StandardSiteProbe {StandardSiteRef($entity:standard_site)}/>
 			</Route>
 		</Stack>
 	</Route>

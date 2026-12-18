@@ -105,17 +105,16 @@ impl SchemeToggle {
 				None if !toggle.read => {
 					toggle.read = true;
 					// a page no user writes, ie one a server renders, reads
-					// auto and says nothing
-					commands.queue_async_local(
-						async move |world: AsyncWorld| -> Result {
-							let Ok(writes) =
-								SchemeWrites::of(&world, entity).await
+					// auto and says nothing; the read ends with its toggle,
+					// ie a page rendered once and released
+					commands.entity(entity).queue_async_local(
+						async move |button: AsyncEntity| -> Result {
+							let Ok(writes) = SchemeWrites::of(&button).await
 							else {
 								return OK;
 							};
 							let set = writes.current().await.ok().flatten();
-							world
-								.entity(entity)
+							button
 								.get_mut::<Self, _>(move |mut toggle| {
 									toggle.set = set
 								})
@@ -155,7 +154,8 @@ impl SchemeToggle {
 
 	/// Observer: a click sets the scheme after the one set, read again from
 	/// where its user's writes land, so a click a served page queued
-	/// before its runtime booted cycles from what the record holds.
+	/// before its runtime booted cycles from what the record holds. The
+	/// write ends with its toggle.
 	fn on_click(
 		ev: On<PointerUp>,
 		toggles: Query<(), With<SchemeToggle>>,
@@ -166,17 +166,18 @@ impl SchemeToggle {
 		if !toggles.contains(toggle) {
 			return;
 		}
-		commands.queue_async_local(async move |world: AsyncWorld| -> Result {
-			let writes = SchemeWrites::of(&world, toggle).await?;
-			let next = Self::next(writes.current().await?);
-			writes.write(next).await?;
-			world
-				.entity(toggle)
-				.get_mut::<Self, _>(move |mut toggle| toggle.set = next)
-				.await
-				.ok();
-			OK
-		});
+		commands.entity(toggle).queue_async_local(
+			async move |button: AsyncEntity| -> Result {
+				let writes = SchemeWrites::of(&button).await?;
+				let next = Self::next(writes.current().await?);
+				writes.write(next).await?;
+				button
+					.get_mut::<Self, _>(move |mut toggle| toggle.set = next)
+					.await
+					.ok();
+				OK
+			},
+		);
 	}
 }
 
@@ -200,11 +201,13 @@ enum SchemeWrites {
 
 #[cfg(feature = "scene")]
 impl SchemeWrites {
-	/// Where `toggle`'s scheme is set.
+	/// Where the scheme of `button`, a [`ColorSchemeToggle`], is set.
 	///
 	/// ## Errors
-	/// Errors where `toggle` wears no theme and its surface keeps no session.
-	async fn of(world: &AsyncWorld, toggle: Entity) -> Result<Self> {
+	/// Errors where `button` wears no theme and its surface keeps no session.
+	async fn of(button: &AsyncEntity) -> Result<Self> {
+		let world = button.world();
+		let toggle = button.id();
 		let (surface, scope) = world
 			.with(move |world: &mut World| {
 				let surface = world.with_state::<SurfaceQuery, _>(|surfaces| {
@@ -324,9 +327,10 @@ struct SchemeWrites;
 #[cfg(not(feature = "scene"))]
 impl SchemeWrites {
 	/// Without scenes nothing keeps a user's patch, so a click sets nothing.
-	async fn of(_world: &AsyncWorld, toggle: Entity) -> Result<Self> {
+	async fn of(button: &AsyncEntity) -> Result<Self> {
 		bevybail!(
-			"the scheme toggle {toggle} has nowhere to write: enable `beet_ui/scene`"
+			"the scheme toggle {} has nowhere to write: enable `beet_ui/scene`",
+			button.id()
 		)
 	}
 	async fn current(&self) -> Result<Option<ColorScheme>> { Ok(None) }
@@ -456,5 +460,21 @@ impl SchemePin {
 		{
 			document.dispatch_event(&event).ok();
 		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A toggle released before its first read runs, ie on a page rendered
+	/// once and released, ends the read rather than resolving a gone entity.
+	#[beet_core::test]
+	fn a_released_toggle_ends_its_read() {
+		let mut world = (AsyncPlugin, BsxDefaultsPlugin).into_world();
+		let toggle = world.spawn((SchemeToggle::default(), children![()])).id();
+		world.run_system_once(SchemeToggle::label).unwrap();
+		world.entity_mut(toggle).despawn();
+		world.update_local();
 	}
 }

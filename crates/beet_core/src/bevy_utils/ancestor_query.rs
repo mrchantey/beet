@@ -253,6 +253,12 @@ impl AncestorQuery<'static, 'static> {
 
 	/// The entity whose `T` `entity` resolves, see
 	/// [`AncestorQuery::get_entity`]: the walk for code holding a `&World`.
+	///
+	/// # Panics
+	///
+	/// Panics where `entity` is despawned, as [`World::entity`] does: a task
+	/// reading an entity it holds across an await is scoped to it, ie
+	/// `EntityCommands::queue_async`, so its despawn cancels the read.
 	pub fn world_entity<T: Component>(
 		world: &World,
 		entity: Entity,
@@ -263,7 +269,8 @@ impl AncestorQuery<'static, 'static> {
 	}
 
 	/// The `T` `entity` resolves, see [`AncestorQuery::get`]: the read for
-	/// code holding a `&World`.
+	/// code holding a `&World`, panicking as
+	/// [`world_entity`](Self::world_entity) does.
 	pub fn world_get<T: Component>(
 		world: &World,
 		entity: Entity,
@@ -272,7 +279,8 @@ impl AncestorQuery<'static, 'static> {
 	}
 
 	/// The target of the inherited relation `R` at `entity`, see
-	/// [`AncestorQuery::related`]: the read for code holding a `&World`.
+	/// [`AncestorQuery::related`]: the read for code holding a `&World`,
+	/// panicking as [`world_entity`](Self::world_entity) does.
 	pub fn world_related<R: Relationship>(
 		world: &World,
 		entity: Entity,

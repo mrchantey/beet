@@ -1,19 +1,19 @@
-//! The standard site index: where each record of a publication went, the
-//! derived file the served site reads instead of the public repo.
+//! The standard site index: where each record of each publication went, the
+//! derived file the served site reads instead of the public repos.
 //!
 //! # What it serves
 //!
-//! A [`StandardSitePub`] reads its index from the store it resolves by
-//! ancestry once it is declared, the build's `Ready` waiting on the read, and
-//! lands it on its own entity. From then on:
+//! A [`StandardSite`] reads its index from the store it resolves by ancestry
+//! once it is declared, the build's `Ready` waiting on the read, and lands it
+//! on its own entity. From then on, for each publication the index holds:
 //!
-//! - the well-known route, `/.well-known/site.standard.publication/<path>`
-//!   (the bare well-known for a publication at the site root), answers the
+//! - its well-known route, `/.well-known/site.standard.publication/<path>`
+//!   (the bare well-known for a publication of the whole site), answers the
 //!   publication's uri as `text/plain`, so a reader can verify the site
 //!   claims the record;
-//! - `RouteHead` links the publication from every page at or under its path,
-//!   and a page the index knows to its document, the `<link>`s a reader
-//!   verifies a document by.
+//! - `RouteHead` links the publication from every page it claims, the
+//!   nearest publication at or above the page, and a page the index knows to
+//!   its document, the `<link>`s a reader verifies a document by.
 //!
 //! No index, no well-known route and no links: a publication not yet
 //! published claims nothing. A stale one still serves, with a warning naming
@@ -22,12 +22,12 @@
 //!
 //! # Its provenance
 //!
-//! The index is a copy of the public repo, rebuilt by listing it, so its
+//! The index is a copy of the public repos, rebuilt by listing them, so its
 //! [`Provenance`] names no sources and no `ttl`. Naming each record as a
 //! source would cost a network read per document on every freshness check,
 //! `beet check` and every boot included, and fail offline; a `ttl` would call
-//! an unchanged index stale by the clock. The comparison against the public repo is
-//! the probe's, run on purpose.
+//! an unchanged index stale by the clock. The comparison against the public
+//! repos is the probe's, run on purpose.
 //!
 //! # Who writes it
 //!
@@ -35,27 +35,47 @@
 //! regenerates it, so a deploy serves the index exactly as committed. A
 //! regeneration inside the assembled copy would diverge from git, the index
 //! being the one place the rkeys are reviewed, and would make every deploy
-//! depend on the public repo answering a listing.
+//! depend on the public repos answering a listing.
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Where each record of a publication lives: the publication itself and each
-/// standard site document by its `path`, each with the cid it was written at,
-/// a document with the announcement its comments hang off.
+/// Where each record of a site's publications lives: each publication by the
+/// route path of the folder declaring it, and each of its standard site
+/// documents by its `path`, each with the cid it was written at, a document
+/// with the announcement its comments hang off.
 ///
-/// The body of the derived file a [`StandardSitePub`] declares at its
-/// `index`, beside the file's [`Provenance`], and the component the
-/// declaration carries once the file is read. The converge reads it for the
-/// rkey each record was minted at before it writes, so it is the one memory
-/// of them, rebuilt only by listing the public repo
-/// ([`from_repo`](Self::from_repo)).
+/// The body of the derived file a [`StandardSite`] declares at its `index`,
+/// beside the file's [`Provenance`], and the component the declaration
+/// carries once the file is read. It is rebuilt only by listing the public
+/// repos ([`from_repos`](Self::from_repos)).
 #[derive(
-	Debug, Clone, PartialEq, Eq, Component, Reflect, Serialize, Deserialize,
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	Serialize,
+	Deserialize,
 )]
 #[reflect(Component, Serialize, Deserialize)]
 pub struct StandardSiteIndex {
+	/// Each publication the site has published, ordered by path.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub publications: Vec<StandardSiteIndexPublication>,
+}
+
+/// One publication in a [`StandardSiteIndex`].
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize)]
+pub struct StandardSiteIndexPublication {
+	/// The route path of the folder declaring the publication, ie `blog`,
+	/// empty for a publication of the whole site.
+	#[serde(default)]
+	pub path: FwdPath,
 	/// The publication record.
 	pub publication: StrongRef,
 	/// Each document of the publication, ordered by path.
@@ -63,11 +83,12 @@ pub struct StandardSiteIndex {
 	pub documents: Vec<StandardSiteIndexDocument>,
 }
 
-/// One standard site document in a [`StandardSiteIndex`].
+/// One standard site document in a [`StandardSiteIndexPublication`].
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
 #[reflect(Serialize, Deserialize)]
 pub struct StandardSiteIndexDocument {
-	/// The document's natural key, its `path`, ie `/full-stack-bevy`.
+	/// The document's natural key within its publication, its `path`, ie
+	/// `/blog/full-stack-bevy`.
 	pub path: SmolStr,
 	/// The document record.
 	pub uri: AtUri,
@@ -79,36 +100,73 @@ pub struct StandardSiteIndexDocument {
 }
 
 impl StandardSiteIndex {
-	/// The index of the publication at `url` as `pds` holds it: the
-	/// publication found by its natural key, and every document naming it
-	/// with a `path`.
+	/// The index of `publications` as their public repos hold them, each
+	/// with the public repo of its account: each publication found by its
+	/// natural key, its url on the site `package` names, and every document
+	/// naming it with a `path`. A publication its repo does not hold yet is
+	/// left out, since nothing of it is published.
 	///
 	/// # Errors
-	/// Errors when the public repo holds no publication at `url`, or a record of
-	/// either collection does not read as its lexicon.
-	pub async fn from_repo(pds: &Pds, url: &Uri) -> Result<Self> {
-		StandardSiteRecords::read(pds, url)
-			.await?
-			.index()
-			.ok_or_else(|| {
-				bevyhow!(
-					"{} holds no publication at `{url}`: `{}` writes it",
+	/// Errors when a homepage is unset, or a record of either collection does
+	/// not read as its lexicon.
+	pub async fn from_repos(
+		publications: &[(FolderPublication, Pds)],
+		package: &RuntimeConfig,
+	) -> Result<Self> {
+		let mut index = Self::default();
+		for (publication, pds) in publications {
+			let url = publication.url(package)?;
+			match StandardSiteRecords::read(pds, &url)
+				.await?
+				.index(publication.path.clone())
+			{
+				Some(entry) => index.publications.push(entry),
+				None => debug!(
+					"{} holds no publication at `{url}` yet: `{}` writes it",
 					pds.describe(),
-					StandardSitePub::WRITTEN_BY
-				)
-			})
+					StandardSite::WRITTEN_BY
+				),
+			}
+		}
+		index
+			.publications
+			.sort_by(|left, right| left.path.cmp(&right.path));
+		index.xok()
 	}
 
-	/// The document at `path`, the document's own `path`, ie
-	/// `/full-stack-bevy`.
-	pub fn document(&self, path: &str) -> Option<&StandardSiteIndexDocument> {
-		self.documents.iter().find(|document| document.path == path)
+	/// The publication claiming the page at route `page`: the one whose folder
+	/// is the page's nearest at or above it.
+	pub fn publication(
+		&self,
+		page: &FwdPath,
+	) -> Option<&StandardSiteIndexPublication> {
+		self.publications
+			.iter()
+			.filter(|publication| publication.document_path(page).is_some())
+			.max_by_key(|publication| publication.path.as_str().len())
 	}
 
-	/// Read the index `publication` declares from the store it resolves by
+	/// The publication declared by the folder at route `path`.
+	pub fn at(&self, path: &FwdPath) -> Option<&StandardSiteIndexPublication> {
+		self.publications
+			.iter()
+			.find(|publication| &publication.path == path)
+	}
+
+	/// The document the index remembers for the page at route `page`, in the
+	/// publication claiming it.
+	pub fn document(
+		&self,
+		page: &FwdPath,
+	) -> Option<&StandardSiteIndexDocument> {
+		let publication = self.publication(page)?;
+		publication.document(&publication.document_path(page)?)
+	}
+
+	/// Read the index `site` declares from the store it resolves by
 	/// ancestry and land it, or nothing when absent, warning when stale.
-	pub(super) async fn load(publication: &AsyncEntity) -> Result {
-		let (store, derivation) = publication
+	pub(super) async fn load(site: &AsyncEntity) -> Result {
+		let (store, derivation) = site
 			.with_state::<(AncestorQuery<&BlobStore>, Query<&Derivation>), _>(
 				|entity, (stores, derivations)| -> Result<_> {
 					(
@@ -130,40 +188,32 @@ impl StandardSiteIndex {
 			}
 		};
 		if index.is_some() {
-			let freshness = Derivation::fresh(
-				publication.world(),
-				publication.id(),
-				&store,
-			)
-			.await?;
+			let freshness =
+				Derivation::fresh(site.world(), site.id(), &store).await?;
 			if !freshness.is_fresh() {
 				warn!(
 					"standard site index `{}` is stale: {freshness}, `{}` \
 					 refreshes it",
 					derivation.path,
-					StandardSitePub::WRITTEN_BY
+					StandardSite::WRITTEN_BY
 				);
 			}
 		}
-		let entity = publication.id();
-		publication
-			.world()
+		let entity = site.id();
+		site.world()
 			.with(move |world: &mut World| Self::land(world, entity, index))
 			.await
 	}
 
-	/// Land `index` on `publication`, replacing any earlier one and its
-	/// well-known route, and serve the well-known route while there is one.
-	fn land(
-		world: &mut World,
-		publication: Entity,
-		index: Option<Self>,
-	) -> Result {
+	/// Land `index` on `site`, replacing any earlier one and its well-known
+	/// routes, and serve a well-known route per publication while there is
+	/// one.
+	fn land(world: &mut World, site: Entity, index: Option<Self>) -> Result {
 		let retired = world
 			.with_state::<(Query<&Children>, Query<(), With<WellKnownRoute>>), _>(
 				|(children, routes)| {
 					children
-						.iter_descendants(publication)
+						.iter_descendants(site)
 						.filter(|child| routes.contains(*child))
 						.collect::<Vec<_>>()
 				},
@@ -172,33 +222,43 @@ impl StandardSiteIndex {
 			world.entity_mut(route).despawn();
 		}
 		let Some(index) = index else {
-			world.entity_mut(publication).remove::<Self>();
+			world.entity_mut(site).remove::<Self>();
 			return Ok(());
 		};
-		let path = world
-			.get::<StandardSitePub>(publication)
-			.ok_or_else(|| {
-				bevyhow!("entity {publication} has no `StandardSitePub`")
-			})?
-			.well_known_path();
-		let uri = SmolStr::new(index.publication.uri.to_string());
-		world.entity_mut(publication).insert(index);
-		world.spawn((
-			ChildOf(publication),
-			WellKnownRoute,
-			route::exchange(
-				path.as_str(),
-				Action::<Request, Response>::new_async(
-					async move |_: ActionContext<Request>| -> Result<Response> {
-						Response::ok_body(uri.to_string(), MediaType::Text)
-							.xok()
-					},
+		for publication in &index.publications {
+			let uri = SmolStr::new(publication.publication.uri.to_string());
+			world.spawn((
+				ChildOf(site),
+				WellKnownRoute,
+				route::exchange(
+					StandardSite::well_known_path(&publication.path).as_str(),
+					Action::<Request, Response>::new_async(
+						async move |_: ActionContext<Request>| -> Result<Response> {
+							Response::ok_body(uri.to_string(), MediaType::Text)
+								.xok()
+						},
+					),
 				),
-			),
-			HttpMethod::Get,
-		));
+				HttpMethod::Get,
+			));
+		}
+		world.entity_mut(site).insert(index);
 		world.flush();
 		Ok(())
+	}
+}
+
+impl StandardSiteIndexPublication {
+	/// The `path` a document of the page at route `page` carries in this
+	/// publication, see [`StandardSite::document_path`].
+	pub fn document_path(&self, page: &FwdPath) -> Option<SmolStr> {
+		StandardSite::document_path(&self.path, page)
+	}
+
+	/// The document at `path`, the document's own `path`, ie
+	/// `/full-stack-bevy`.
+	pub fn document(&self, path: &str) -> Option<&StandardSiteIndexDocument> {
+		self.documents.iter().find(|document| document.path == path)
 	}
 }
 
@@ -258,9 +318,10 @@ impl StandardSiteRecords {
 			.find(|entry| entry.value.path.as_deref() == Some(path))
 	}
 
-	/// The index of these records, `None` without a publication: every
-	/// document with a `path`, ordered by it.
-	pub fn index(&self) -> Option<StandardSiteIndex> {
+	/// The index of these records as the publication of the folder at route
+	/// `path`, `None` without a publication: every document with a `path`,
+	/// ordered by it.
+	pub fn index(&self, path: FwdPath) -> Option<StandardSiteIndexPublication> {
 		let publication = self.publication.as_ref()?;
 		let mut documents = self
 			.documents
@@ -276,7 +337,8 @@ impl StandardSiteRecords {
 			})
 			.collect::<Vec<_>>();
 		documents.sort_by(|left, right| left.path.cmp(&right.path));
-		StandardSiteIndex {
+		StandardSiteIndexPublication {
+			path,
 			publication: publication.strong_ref(),
 			documents,
 		}
@@ -284,8 +346,8 @@ impl StandardSiteRecords {
 	}
 }
 
-/// Marks the well-known route a [`StandardSitePub`] serves while it has an
-/// index, so a reload replaces it.
+/// Marks a well-known route a [`StandardSite`] serves while it has an index,
+/// so a reload replaces it.
 #[derive(Component)]
 struct WellKnownRoute;
 
@@ -297,9 +359,9 @@ mod test {
 	use beet_net::prelude::*;
 	use beet_ui::prelude::*;
 
-	/// The fixture site wearing a layout whose head is `RouteHead`, its public repo
-	/// store holding `index` when given, the fixture publication declared at
-	/// its root and its index loaded.
+	/// The fixture site wearing a layout whose head is `RouteHead`, its store
+	/// holding `index` when given, `<StandardSite/>` declared at its root and
+	/// its index loaded.
 	#[cfg(feature = "compile")]
 	async fn served(index: Option<StandardSiteIndex>) -> (World, Entity) {
 		let store = BlobStore::temp();
@@ -318,7 +380,7 @@ mod test {
 		let root = spawn_syndication_router_with(
 			&mut world,
 			(store, linked, Layout::document(fwd_path!("HeadLayout.bsx"))),
-			rsx! { <StandardSitePub path="blog" name="The Beetmania Almanac"/> },
+			rsx! { <StandardSite/> },
 		);
 		TemplatePending::settle_owned(&mut world).await;
 		(world, root)
@@ -336,7 +398,7 @@ mod test {
 		(status, response.text().await.unwrap())
 	}
 
-	const WELL_KNOWN: &str = ".well-known/site.standard.publication/blog";
+	const WELL_KNOWN: &str = ".well-known/site.standard.publication";
 	const PUBLICATION_LINK: &str = r#"rel="site.standard.publication""#;
 	const DOCUMENT_LINK: &str = r#"rel="site.standard.document""#;
 
@@ -347,13 +409,16 @@ mod test {
 	async fn serves_the_well_known_and_the_links() {
 		let index = harvest_index();
 		let (mut world, root) = served(Some(index.clone())).await;
-		let (status, body) = get(&mut world, root, WELL_KNOWN).await;
+		let (status, body) =
+			get(&mut world, root, &format!("{WELL_KNOWN}/blog")).await;
 		status.xpect_eq(StatusCode::OK);
 		body.xpect_eq(harvest_uri().to_string());
 		let publication =
 			format!(r#"{PUBLICATION_LINK} href="{}""#, harvest_uri());
-		let document =
-			format!(r#"{DOCUMENT_LINK} href="{}""#, index.documents[0].uri);
+		let document = format!(
+			r#"{DOCUMENT_LINK} href="{}""#,
+			index.publications[0].documents[0].uri
+		);
 		get(&mut world, root, "blog/full-stack-bevy")
 			.await
 			.1
@@ -372,13 +437,96 @@ mod test {
 			.xpect_contains(PUBLICATION_LINK);
 	}
 
+	/// The fixture index with a publication of the whole site beside the
+	/// blog's, holding the root page's document.
+	fn nested_index() -> StandardSiteIndex {
+		let mut index = harvest_index();
+		let cid = index.publications[0].publication.cid.clone();
+		index.publications.insert(0, StandardSiteIndexPublication {
+			path: default(),
+			publication: StrongRef::new(
+				AtUri::parse(
+					"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.publication/3mw72aaeuj22a",
+				)
+				.unwrap(),
+				cid.clone(),
+			),
+			documents: vec![StandardSiteIndexDocument {
+				path: "/".into(),
+				uri: AtUri::parse(
+					"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3mw72aaeuj22b",
+				)
+				.unwrap(),
+				cid,
+				bsky_post: None,
+			}],
+		});
+		index
+	}
+
+	/// A page belongs to the publication of its nearest folder that is one, so
+	/// the blog's posts are the blog's and the rest the site's.
+	#[beet_core::test]
+	fn the_nearest_publication_claims_a_page() {
+		let index = nested_index();
+		let claimant = |page: &str| {
+			index
+				.publication(&FwdPath::new(page).unwrap())
+				.map(|publication| publication.path.to_string())
+		};
+		claimant("blog/full-stack-bevy").xpect_eq(Some("blog".to_string()));
+		claimant("blog").xpect_eq(Some("blog".to_string()));
+		claimant("blogger").xpect_eq(Some(String::new()));
+		claimant("").xpect_eq(Some(String::new()));
+		index
+			.document(&fwd_path!("blog/full-stack-bevy"))
+			.unwrap()
+			.path
+			.xpect_eq("/full-stack-bevy");
+		index.document(&default()).unwrap().path.xpect_eq("/");
+		harvest_index().publication(&default()).xpect_none();
+	}
+
+	/// Each publication serves its own well-known route, the site's the bare
+	/// one, and each page links the publication claiming it.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn nested_publications_serve_their_well_known() {
+		let index = nested_index();
+		let (mut world, root) = served(Some(index.clone())).await;
+		let site = index.publications[0].publication.uri.to_string();
+		get(&mut world, root, WELL_KNOWN)
+			.await
+			.xpect_eq((StatusCode::OK, site.clone()));
+		get(&mut world, root, &format!("{WELL_KNOWN}/blog"))
+			.await
+			.xpect_eq((StatusCode::OK, harvest_uri().to_string()));
+		get(&mut world, root, "")
+			.await
+			.1
+			.xpect_contains(&format!(r#"{PUBLICATION_LINK} href="{site}""#))
+			.xpect_contains(&format!(
+				r#"{DOCUMENT_LINK} href="{}""#,
+				index.publications[0].documents[0].uri
+			));
+		get(&mut world, root, "blog/ecs-router")
+			.await
+			.1
+			.xpect_contains(&format!(
+				r#"{PUBLICATION_LINK} href="{}""#,
+				harvest_uri()
+			))
+			.xnot()
+			.xpect_contains(&site);
+	}
+
 	/// Without an index the site claims nothing: no well-known route and no
 	/// links.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn claims_nothing_without_an_index() {
 		let (mut world, root) = served(None).await;
-		get(&mut world, root, WELL_KNOWN)
+		get(&mut world, root, &format!("{WELL_KNOWN}/blog"))
 			.await
 			.0
 			.xpect_eq(StatusCode::NOT_FOUND);
@@ -391,17 +539,22 @@ mod test {
 			.xpect_contains(DOCUMENT_LINK);
 	}
 
-	/// The public repo holding the fixture publication, a document of it, a document
-	/// of another publication and a loose document, at the address each was
-	/// written.
-	async fn public_repo() -> (Pds, StandardSitePublication) {
+	/// The site the fixture publication's url is joined to.
+	fn package() -> RuntimeConfig {
+		RuntimeConfig {
+			homepage: Some(Url::coerce("https://beetmania.beet.org")),
+			..default()
+		}
+	}
+
+	/// The public repo holding the fixture publication, a document of it, a
+	/// document of another publication and a loose document, at the address
+	/// each was written.
+	async fn public_repo() -> Pds {
 		let pds = Pds::temp();
 		let publication = StandardSitePublication::from_declaration(
 			&harvest(),
-			&RuntimeConfig {
-				homepage: Some(Url::coerce("https://beetmania.beet.org")),
-				..default()
-			},
+			&package(),
 			&ThemeTones::default(),
 			None,
 		)
@@ -409,7 +562,7 @@ mod test {
 		let rkey =
 			|millis: i64| Rkey::from(Tid::from(Timestamp::from_millis(millis)));
 		let site = pds
-			.put(&Rkeyed::new(rkey(1), publication.clone()))
+			.put(&Rkeyed::new(rkey(1), publication))
 			.await
 			.unwrap()
 			.uri;
@@ -437,56 +590,77 @@ mod test {
 		] {
 			pds.put(&Rkeyed::new(rkey(millis), record)).await.unwrap();
 		}
-		(pds, publication)
+		pds
 	}
 
-	/// A rebuild lists the publication and its documents with a path, ordered
-	/// by path, and nothing of another publication.
+	/// A rebuild lists each publication its repo holds and its documents
+	/// with a path, ordered by path, and nothing of another publication; a
+	/// publication not yet published is left out.
 	#[beet_core::test]
-	async fn rebuilds_from_the_repo() {
-		let (pds, publication) = public_repo().await;
-		let index = StandardSiteIndex::from_repo(&pds, &publication.url)
-			.await
-			.unwrap();
-		index
-			.publication
+	async fn rebuilds_from_the_repos() {
+		let pds = public_repo().await;
+		let unpublished = FolderPublication {
+			path: fwd_path!("docs"),
+			..harvest()
+		};
+		let index = StandardSiteIndex::from_repos(
+			&[(unpublished, pds.clone()), (harvest(), pds)],
+			&package(),
+		)
+		.await
+		.unwrap();
+		index.publications.len().xpect_eq(1);
+		let blog = &index.publications[0];
+		blog.path.xpect_eq(fwd_path!("blog"));
+		blog.publication
 			.uri
 			.collection()
 			.xpect_eq(StandardSitePublication::COLLECTION);
-		index
-			.documents
+		blog.documents
 			.iter()
 			.map(|document| document.path.as_str())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["/ecs-router", "/full-stack-bevy"]);
-		StandardSiteIndex::from_repo(
-			&pds,
-			&Uri::parse("https://beetmania.beet.org/docs").unwrap(),
-		)
-		.await
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("`publish` writes it");
 	}
 
 	/// The declaration is its index's producer: ensuring it lists the account
-	/// it resolves and writes the index with its provenance.
+	/// each publication names and writes the index with its provenance.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn derives_its_index() {
-		let (pds, publication) = public_repo().await;
-		let store = BlobStore::temp();
-		let mut world = syndication_world(Some("https://beetmania.beet.org"));
-		let entity =
-			world.spawn((harvest(), pds.clone(), store.clone())).flush();
+		let pds = public_repo().await;
+		let (mut world, _) = served(None).await;
+		world
+			.spawn(AtprotoAccount::new(
+				ALMANAC_ACCOUNT,
+				Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap(),
+				"Beetmania",
+			))
+			.flush();
+		// the attach lands a network PDS first, which the fixture's replaces
+		let account = world
+			.query_filtered::<Entity, With<AtprotoAccount>>()
+			.single(&world)
+			.unwrap();
+		world.entity_mut(account).insert(pds.clone());
+		let site = world
+			.query_filtered::<Entity, With<StandardSite>>()
+			.single(&world)
+			.unwrap();
+		let store = world
+			.with_state::<AncestorQuery<&BlobStore>, _>(|stores| {
+				stores.get(site).cloned()
+			})
+			.unwrap();
 		let ensured = store.clone();
 		world
 			.run_async_then(async move |world| {
-				Derivation::ensure(&world, entity, &ensured).await
+				Derivation::ensure(&world, site, &ensured).await
 			})
 			.await
 			.unwrap()
 			.xpect_eq(Freshness::Missing);
-		harvest()
+		StandardSite::default()
 			.derivation()
 			.read(&store)
 			.await
@@ -495,7 +669,7 @@ mod test {
 			.get_typed::<StandardSiteIndex>()
 			.unwrap()
 			.xpect_eq(
-				StandardSiteIndex::from_repo(&pds, &publication.url)
+				StandardSiteIndex::from_repos(&[(harvest(), pds)], &package())
 					.await
 					.unwrap(),
 			);

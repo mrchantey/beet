@@ -7,9 +7,10 @@ use beet_net::prelude::*;
 
 /// The announcement sequence, run after `<StandardSitePublish/>`: for each
 /// page `--announce` names whose document has no announcement, a Bluesky post
-/// from the publication's account linking the page, then the document
+/// from its publication's account linking the page, then the document
 /// updated to point back at it; then the reposts, converged for every
-/// `auto_repost` account credited on an announced document.
+/// `auto_repost` account credited on an announced document of each
+/// publication.
 ///
 /// The post's text is the page's description, its links, mentions and
 /// hashtags made live, and the post is dated the day it is made: when the page
@@ -27,7 +28,7 @@ use beet_net::prelude::*;
 /// An announcement is written once and never updated. A run finds one again
 /// by the url its card embeds, so a run interrupted after the post resumes by
 /// pointing the document at it rather than posting twice. A repost is found
-/// by its subject, and only reposts of this publication's announcements are
+/// by its subject, and only reposts of a publication's announcements are
 /// ever the run's, an author's own reposts staying theirs.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
@@ -40,94 +41,94 @@ pub async fn StandardSiteAnnounce(
 	let ActionContext { caller, mut input } = cx;
 	let world = caller.world().clone();
 	let dry_run = publish.0.dry_run;
-	let publishing = Publishing::resolve(&caller)
+	let site = PublishingSite::resolve(&caller)
 		.await?
 		.in_run(&mut input, dry_run);
-	let mut records = publishing.records().await?;
 	// every text composed first, so one too long refuses before any write
 	let texts = announce
 		.0
 		.announce
 		.iter()
-		.map(|slug| {
-			publishing
-				.announcement(slug)
-				.map(|text| (slug.as_str(), text))
-		})
+		.map(|slug| site.announcement(slug).map(|text| (slug.as_str(), text)))
 		.collect::<Result<Vec<_>>>()?;
-	// every post the account holds, listed once and only when needed
-	let mut posts = None;
-	for (slug, text) in texts {
-		let page = publishing.page(slug)?;
-		let path = publishing.document_path(page)?;
-		let Some(document) = records.document(&path).cloned() else {
-			bevybail!(
-				"`{slug}` has no document to announce: publish it first, \
-				 `--only={slug}`"
-			);
-		};
-		if let Some(post) = &document.value.bsky_post_ref {
-			info!("{}", ConvergeVerb::Unchanged.line(dry_run, &post.uri));
-			continue;
-		}
-		let canonical = publishing.canonical(&path);
-		if posts.is_none() {
-			posts = Some(publishing.pds.list::<FeedPost>().await?);
-		}
-		let found = posts.iter().flatten().find(|entry| {
-			entry
-				.value
-				.external()
-				.is_some_and(|card| card.external.uri == canonical)
-		});
-		let post = match found {
-			Some(entry) => {
-				info!("{}", ConvergeVerb::Unchanged.line(dry_run, &entry.uri));
-				entry.strong_ref()
+	for publishing in &site.publications {
+		let mut records = publishing.records().await?;
+		// every post the account holds, listed once and only when needed
+		let mut posts = None;
+		for (slug, text) in &texts {
+			let (claiming, page) = site.page(slug)?;
+			if claiming.publication.path != publishing.publication.path {
+				continue;
 			}
-			None => {
-				info!("`{slug}` announces as {text:?}");
-				StandardSiteAnnounce::post(
-					&publishing,
-					&records,
-					page,
-					&document,
-					canonical,
-					text,
-				)
-				.await?
-			}
-		};
-		let announced = StandardSiteDocument {
-			bsky_post_ref: Some(post),
-			..document.value.clone()
-		};
-		let written = publishing
-			.pds
-			.put(&Rkeyed::new(document.rkey().clone(), announced.clone()))
-			.await?;
-		info!("{}", ConvergeVerb::Updated.line(dry_run, &written.uri));
-		// the reposts below read the document as it now stands
-		if let Some(entry) = records
-			.documents
-			.iter_mut()
-			.find(|entry| entry.uri == document.uri)
-		{
-			*entry = RecordEntry {
-				uri: written.uri,
-				cid: written.cid,
-				value: announced,
+			let path = publishing.document_path(page)?;
+			let Some(document) = records.document(&path).cloned() else {
+				bevybail!(
+					"`{slug}` has no document to announce: publish it first, \
+					 `--only={slug}`"
+				);
 			};
+			if let Some(post) = &document.value.bsky_post_ref {
+				info!("{}", ConvergeVerb::Unchanged.line(dry_run, &post.uri));
+				continue;
+			}
+			let canonical = publishing.canonical(&path);
+			if posts.is_none() {
+				posts = Some(publishing.pds.list::<FeedPost>().await?);
+			}
+			let found = posts.iter().flatten().find(|entry| {
+				entry
+					.value
+					.external()
+					.is_some_and(|card| card.external.uri == canonical)
+			});
+			let post = match found {
+				Some(entry) => {
+					info!(
+						"{}",
+						ConvergeVerb::Unchanged.line(dry_run, &entry.uri)
+					);
+					entry.strong_ref()
+				}
+				None => {
+					info!("`{slug}` announces as {text:?}");
+					StandardSiteAnnounce::post(
+						publishing,
+						&records,
+						page,
+						&document,
+						canonical,
+						text.clone(),
+					)
+					.await?
+				}
+			};
+			let announced = StandardSiteDocument {
+				bsky_post_ref: Some(post),
+				..document.value.clone()
+			};
+			let written = publishing
+				.pds
+				.put(&Rkeyed::new(document.rkey().clone(), announced.clone()))
+				.await?;
+			info!("{}", ConvergeVerb::Updated.line(dry_run, &written.uri));
+			// the reposts below read the document as it now stands
+			if let Some(entry) = records
+				.documents
+				.iter_mut()
+				.find(|entry| entry.uri == document.uri)
+			{
+				*entry = RecordEntry {
+					uri: written.uri,
+					cid: written.cid,
+					value: announced,
+				};
+			}
 		}
+		StandardSiteAnnounce::reposts(
+			&world, publishing, &records, &mut input, dry_run,
+		)
+		.await?;
 	}
-	StandardSiteAnnounce::reposts(
-		&world,
-		&publishing,
-		&records,
-		&mut input,
-		dry_run,
-	)
-	.await?;
 	Ok(Pass(input))
 }
 

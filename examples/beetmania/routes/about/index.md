@@ -1,5 +1,6 @@
 +++
 title = "About"
+description = "How a fan site with no code works: every page a markup file, served by beet."
 
 [RouteMeta]
 order = 3

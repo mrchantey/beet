@@ -90,7 +90,7 @@ There is no framework tier between SSR and the world: below wasm the page is pla
 
 ## The blog, published
 
-The blog, the Beetmania Almanac, is also a [standard.site](https://standard.site) publication on the `beetmania.beet.org` atproto account: `<StandardSitePub>` declares it, and the `social/publish` command writes one document per dated post to the account's public repo, each carrying the post itself as a beet scene, then announces it on Bluesky, where `beetlover.beet.org` reposts and replies. The replies to an announcement are the post's comments, read live in `templates/ArticleLayout.bsx`. Its posts are made up, so the example is where a change to that pipeline is tried before it reaches a real blog; `main.bsx` documents the commands.
+The site is also a [standard.site](https://standard.site) publication on the `beetmania.beet.org` atproto account: its homepage's `[StandardSitePub]` frontmatter declares it, and the `social/publish` command writes one document per dated post, each post of the blog, the Beetmania Almanac, to the account's public repo, each carrying the post itself as a beet scene, then announces it on Bluesky, where `beetlover.beet.org` reposts and replies. The replies to an announcement are the post's comments, read live in `templates/ArticleLayout.bsx`. Its posts are made up, so the example is where a change to that pipeline is tried before it reaches a real blog; `main.bsx` documents the commands.
 
 ## The identity fixtures borrow
 

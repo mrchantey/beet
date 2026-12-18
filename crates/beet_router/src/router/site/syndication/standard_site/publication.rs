@@ -44,24 +44,25 @@ impl AtprotoRecord for StandardSitePublication {
 }
 
 impl StandardSitePublication {
-	/// The publication `declaration` describes on the site `package` names,
-	/// in the colors of `theme`, identified by `icon` once it is uploaded.
-	///
-	/// The url is the declaration's [`url`](StandardSitePub::url).
+	/// The publication `publication` declares on the site `package` names, in
+	/// the colors of `tones`, identified by `icon` once it is uploaded: its
+	/// url, [`FolderPublication::url`], and its name and description its
+	/// folder index's.
 	///
 	/// # Errors
 	/// Errors when the homepage is unset or names no origin (see
 	/// [`RuntimeConfig::absolute_url`]), or when the theme does not resolve.
 	pub fn from_declaration(
-		declaration: &StandardSitePub,
+		publication: &FolderPublication,
 		package: &RuntimeConfig,
 		tones: &ThemeTones,
 		icon: Option<BlobRef>,
 	) -> Result<Self> {
+		let declaration = &publication.declaration;
 		Self {
-			url: declaration.url(package)?,
-			name: declaration.name.clone(),
-			description: declaration.description.clone(),
+			url: publication.url(package)?,
+			name: publication.name.clone(),
+			description: publication.description.clone(),
 			icon,
 			basic_theme: Some(ThemeBasic::from_tones(tones)?),
 			labels: SelfLabels::from_values(declaration.labels.iter().cloned()),
@@ -112,8 +113,11 @@ mod test {
 	/// Every field filled.
 	fn filled() -> StandardSitePublication {
 		StandardSitePublication::from_declaration(
-			&StandardSitePub {
-				labels: vec!["graphic-media".into()],
+			&FolderPublication {
+				declaration: StandardSitePub {
+					labels: vec!["graphic-media".into()],
+					..harvest().declaration
+				},
 				..harvest()
 			},
 			&package("https://beetmania.beet.org"),
@@ -140,7 +144,7 @@ mod test {
 	fn trims_the_url() {
 		let url = |homepage: &str, path: &str| {
 			StandardSitePublication::from_declaration(
-				&StandardSitePub {
+				&FolderPublication {
 					path: FwdPath::new(path).unwrap(),
 					..harvest()
 				},

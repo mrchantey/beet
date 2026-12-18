@@ -42,6 +42,8 @@ use beet_ui::prelude::*;
 /// request naming none fetches nothing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
 #[reflect(Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum MediaIngestPolicy {
 	/// Fetch every source, the site's own and another host's, so each lands
 	/// in the record as a blob.

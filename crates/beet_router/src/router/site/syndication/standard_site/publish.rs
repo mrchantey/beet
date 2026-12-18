@@ -2,7 +2,7 @@
 //! one live page, and the blobs it references uploaded off the same tree.
 //!
 //! The publish step works inside [`LivePage::scoped`]: it prepares each page
-//! once with [`StandardSitePub::request`], so the tree is the route's own
+//! once with [`FolderPublication::request`], so the tree is the route's own
 //! content and its images are fetched onto it ([`InlineBlob`]) under the
 //! publication's media ingest policy, renders the document
 //! ([`StandardSiteDocument::render`]), uploads each blob the record references
@@ -17,18 +17,6 @@ use beet_net::prelude::*;
 #[cfg(all(feature = "scene", any(feature = "atproto", test)))]
 use beet_scene::prelude::*;
 
-impl StandardSitePub {
-	/// The request a document of this publication renders the page at `path`
-	/// with: the route's own content, nothing a layout contributed, its images
-	/// resolved under the publication's standard site media ingest policy,
-	/// named explicitly since a request naming none fetches nothing.
-	pub fn request(&self, path: &FwdPath) -> Request {
-		Request::get(path.with_leading_slash())
-			.with_param("root", "content")
-			.with_param("media-ingest", self.media_ingest.as_str())
-	}
-}
-
 impl StandardSiteDocument {
 	/// The most a document may weigh as the record block it is stored as, its
 	/// canonical DAG-CBOR: a block is capped at a megabyte and a reader
@@ -38,7 +26,7 @@ impl StandardSiteDocument {
 	/// The document the listed `page` publishes as within `publication`,
 	/// written to the publication record at `site`, rendered off `live`, the
 	/// page prepared with the publication's
-	/// [`request`](StandardSitePub::request): what
+	/// [`request`](FolderPublication::request): what
 	/// [`from_page`](Self::from_page) fills from its metadata, the plain text
 	/// render as `textContent`, the page rendered as a member of the
 	/// publication's `content` def ([`LivePage::render_lexicon`], an
@@ -55,7 +43,7 @@ impl StandardSiteDocument {
 	/// [`BUDGET`](Self::BUDGET): never a truncation.
 	#[cfg(any(feature = "atproto", test))]
 	pub(crate) async fn render(
-		publication: &StandardSitePub,
+		publication: &FolderPublication,
 		site: AtUri,
 		page: &SyndicationPage,
 		live: &LivePage,
@@ -65,7 +53,7 @@ impl StandardSiteDocument {
 		let did = site.did().clone();
 		let mut document =
 			Self::from_page(publication, site, path, &page.meta)?;
-		if publication.text_content {
+		if publication.declaration.text_content {
 			document.text_content = live
 				.render(&MediaType::Text)
 				.await?
@@ -74,7 +62,7 @@ impl StandardSiteDocument {
 				.to_string()
 				.xmap(Some);
 		}
-		if let Some(nsid) = &publication.content {
+		if let Some(nsid) = &publication.declaration.content {
 			document.content =
 				Some(live.render_lexicon(nsid).await.map_err(|err| {
 					bevyhow!("page '{path}' did not render as `{nsid}`: {err}")
@@ -282,7 +270,7 @@ mod test {
 	async fn publish_as(
 		world: &mut World,
 		router: Entity,
-		publication: StandardSitePub,
+		publication: FolderPublication,
 		pds: Option<Pds>,
 	) -> Result<(StandardSiteDocument, Vec<BlobRef>)> {
 		world
@@ -339,10 +327,10 @@ mod test {
 		publish_as(
 			&mut world,
 			router,
-			StandardSitePub {
+			declared(StandardSitePub {
 				content: None,
-				..harvest()
-			},
+				..harvest().declaration
+			}),
 			None,
 		)
 		.await
@@ -570,10 +558,10 @@ mod test {
 		publish_as(
 			&mut world,
 			router,
-			StandardSitePub {
+			declared(StandardSitePub {
 				text_content: false,
-				..harvest()
-			},
+				..harvest().declaration
+			}),
 			None,
 		)
 		.await
@@ -587,11 +575,11 @@ mod test {
 
 	/// The fixture publication, its `content` Leaflet's.
 	#[cfg(feature = "standard_site_extra")]
-	fn leaflet_harvest() -> StandardSitePub {
-		StandardSitePub {
+	fn leaflet_harvest() -> FolderPublication {
+		declared(StandardSitePub {
 			content: Some(LeafletContent::DEF),
-			..harvest()
-		}
+			..harvest().declaration
+		})
 	}
 
 	/// With the `standard_site_extra` feature a publication naming
@@ -629,15 +617,15 @@ mod test {
 	}
 
 	/// A `content` def with no renderer fails the publish step naming the
-	/// registered ones, while the declaration naming it builds, as it must in
-	/// a served binary, which registers no Leaflet renderer.
+	/// registered ones, while a folder declaring it builds, as it must in a
+	/// served binary, which registers no Leaflet renderer.
 	#[beet_core::test]
 	async fn resolves_the_content_format_when_publishing() {
 		let (mut world, router) = site().await;
 		let unknown = def_id!("com.example.unknown");
 		let body = BsxParser::body(
 			&world,
-			r#"<StandardSitePub path="blog" name="Harvest" content="com.example.unknown"/>"#,
+			r#"<Entity {StandardSitePub{account: "beetmania.beet.org", content: "com.example.unknown"}}/>"#,
 		)
 		.unwrap();
 		world.spawn(ChildOf(router)).insert_template(body).unwrap();
@@ -652,10 +640,10 @@ mod test {
 		let error = publish_as(
 			&mut world,
 			router,
-			StandardSitePub {
+			declared(StandardSitePub {
 				content: Some(unknown),
-				..harvest()
-			},
+				..harvest().declaration
+			}),
 			None,
 		)
 		.await
@@ -673,7 +661,7 @@ mod test {
 	/// Publish the fixture post as `publication` twice, checking it uploads
 	/// the `referenced` blobs its record references off the tree before the
 	/// record is written, and a second run uploads nothing new.
-	async fn uploads(publication: StandardSitePub, referenced: usize) {
+	async fn uploads(publication: FolderPublication, referenced: usize) {
 		let (mut world, router) = site().await;
 		let emulator = EmulatorPds::temp();
 		let pds = Pds::new(emulator.clone());

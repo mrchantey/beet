@@ -218,7 +218,8 @@ pub(crate) mod test_fixtures {
 
 	/// A router serving a home page and a `blog` subtree of three posts (one
 	/// public and edited since publication, one public, one unlisted) plus a
-	/// draft, and whatever syndication markup the case declares.
+	/// draft, the blog a standard.site publication of `beetmania.beet.org`,
+	/// and whatever syndication markup the case declares.
 	pub fn spawn_syndication_router(
 		world: &mut World,
 		markup: Snippet,
@@ -265,6 +266,19 @@ pub(crate) mod test_fixtures {
 				),
 			]))
 			.flush();
+		// the blog's index declares a publication, on its route alone as a
+		// `RoutesFolder` lands it
+		#[cfg(feature = "dag_cbor")]
+		{
+			let blog = RouteTree::of(world, root)
+				.unwrap()
+				.find(&["blog"])
+				.unwrap()
+				.entity;
+			world
+				.entity_mut(blog)
+				.insert(StandardSitePub::new("beetmania.beet.org"));
+		}
 		world
 			.spawn_template(Snippet::from_bundle((ChildOf(root), markup)))
 			.unwrap();

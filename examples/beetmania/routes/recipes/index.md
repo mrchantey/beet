@@ -1,5 +1,6 @@
 +++
 title = "Recipes"
+description = "Straight from the patch to the plate, every recipe starting with whole beets."
 
 [RouteMeta]
 order = 0

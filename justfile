@@ -154,7 +154,7 @@ site-shared *args:
   cargo run -p beet-cli -- --entry=site shared "$@"
 # The atproto handles under beet.org and the blog's standard.site records (the
 # site entry's `social` stack): `just site-social plan|deploy|probe|destroy
-# --stage=prod`, and `just site-social publish --only=<slug>`. Prod only for
+# --stage=prod`, and `just site-social publish --only=blog/<slug>`. Prod only for
 # the handles: the block's `dns_stage` publishes nothing from any other stage.
 # `atproto` with `infra` links the block and the publish sequence.
 site-social *args:
@@ -168,7 +168,7 @@ site-audit *args:
 # command its entry declares: `just beetmania serve --server=http` to serve it,
 # `assets` to borrow and derive its icons, cards and images, `deploy|sync|watch
 # --stage=prod` for its lambda stack, `social deploy|probe --stage=prod` for its
-# handle record and `social publish --only=<slug> --announce=<slug>` for its
+# handle record and `social publish --only=blog/<slug> --announce=blog/<slug>` for its
 # blog. Prod only: its hostname and handle record publish from no other stage.
 # `infra` links the deploy verbs and `atproto` the social ones, both in the
 # default set.

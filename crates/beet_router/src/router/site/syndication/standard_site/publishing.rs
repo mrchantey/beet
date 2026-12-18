@@ -20,36 +20,51 @@ pub(crate) struct StandardSiteWriteParams {
 /// whole run.
 #[derive(Reflect)]
 pub(crate) struct StandardSiteAnnounceParams {
-	/// Announce the published page this slug names, ie `full-stack-bevy`.
-	/// Repeatable; a page already announced is left as it is.
+	/// Announce the published page at this route path, ie
+	/// `blog/full-stack-bevy`. Repeatable; a page already announced is left
+	/// as it is.
 	pub announce: Vec<String>,
 }
 
-/// One publication as its publish steps see it: the declaration a step's
-/// [`PublicationRef`] names, the account's public repo, the store its derived files
-/// live in, and the listed dated pages beneath it, each a document.
+/// A site's publications as its publish steps see them: the [`StandardSite`]
+/// a step's [`StandardSiteRef`] names, the store its index lives in, and each
+/// publication its folders declare.
 #[derive(Clone)]
-pub(super) struct Publishing {
+pub(super) struct PublishingSite {
 	/// The declaration's entity.
 	pub entity: Entity,
-	/// The entity owning the url space the pages render in.
-	pub router: Entity,
 	/// The declaration.
-	pub declaration: StandardSitePub,
-	/// The public repo the publication and its documents live in.
-	pub pds: Pds,
+	pub declaration: StandardSite,
 	/// The store the declaration resolves by ancestry, where its index lives.
 	pub store: BlobStore,
+	/// Each publication, ordered by path.
+	pub publications: Vec<Publishing>,
+}
+
+/// One publication as its publish steps see it: the folder declaring it, the
+/// account's public repo, and the listed dated pages it claims, each a
+/// document.
+#[derive(Clone)]
+pub(super) struct Publishing {
+	/// The route serving the folder's index, which declares the publication.
+	pub route: Entity,
+	/// The entity owning the url space the pages render in.
+	pub router: Entity,
+	/// The publication.
+	pub publication: FolderPublication,
+	/// The public repo the publication and its documents live in.
+	pub pds: Pds,
 	/// The site identity every url resolves against.
 	pub package: RuntimeConfig,
 	/// The publication's url, its natural key.
 	pub url: Uri,
-	/// The listed dated pages beneath the publication, in route-tree order.
+	/// The listed dated pages the publication claims, those beneath its
+	/// folder and no nearer publication's, in route-tree order.
 	pub pages: Vec<SyndicationPage>,
-	/// The route paths of the drafts beneath the publication, which a run
-	/// refuses to name.
+	/// The route paths of the drafts the publication would claim, which a
+	/// run refuses to name.
 	pub drafts: Vec<FwdPath>,
-	/// Each page renamed beneath the publication, as the document path a
+	/// Each page renamed within the publication, as the document path a
 	/// `<Redirect>` sends to and the one it was renamed from.
 	renames: Vec<(SmolStr, SmolStr)>,
 	/// The world's `<IconSet>`, as the store it resolves and its 512's path.
@@ -95,36 +110,193 @@ impl DerivedImage {
 	}
 }
 
-impl Publishing {
-	/// The publication the publish step `caller` acts on, named by the
-	/// [`PublicationRef`] on the step or an ancestor.
+impl PublishingSite {
+	/// The site the publish step `caller` acts on, named by the
+	/// [`StandardSiteRef`] on the step or an ancestor, each publication's
+	/// public repo its account's.
 	pub async fn resolve(caller: &AsyncEntity) -> Result<Self> {
 		caller
 			.with_world(|world: &mut World, step: Entity| {
 				let entity = world
-					.with_state::<AncestorQuery<&PublicationRef>, _>(|refs| {
+					.with_state::<AncestorQuery<&StandardSiteRef>, _>(|refs| {
 						refs.get(step).map(|reference| reference.0)
 					})
 					.map_err(|_| {
 						bevyhow!(
-							"publish step {step} names no publication: spread \
-							 `{{PublicationRef($entity:publication)}}` on it or an \
-							 ancestor"
+							"publish step {step} names no standard site: \
+							 spread `{{StandardSiteRef($entity:standard_site)}}` \
+							 on it or an ancestor"
 						)
 					})?;
-				let pds = PdsQuery::resolve(world, entity)?;
+				let publications = world
+					.with_state::<FolderPublicationQuery, _>(|query| {
+						query.all(entity)
+					})?
+					.into_iter()
+					.map(|(route, publication)| {
+						let pds =
+							StandardSite::account_pds(world, &publication)?;
+						(route, publication, pds).xok()
+					})
+					.collect::<Result<Vec<_>>>()?;
 				world.with_state::<PublishingQuery, _>(|query| {
-					query.publishing(entity, pds)
+					query.site(entity, publications)
 				})
 			})
 			.await?
 	}
 
-	/// This publication as the run `request` is writes it: its public repo the dry
-	/// one the request carries when `dry_run` ([`DryRunRepos`]).
+	/// This site as the run `request` is writes it: each public repo the
+	/// dry one the request carries when `dry_run` ([`DryRunRepos`]).
 	pub fn in_run(mut self, request: &mut Request, dry_run: bool) -> Self {
-		self.pds = DryRunRepos::resolve(request, self.pds, dry_run);
+		for publishing in &mut self.publications {
+			publishing.pds =
+				DryRunRepos::resolve(request, publishing.pds.clone(), dry_run);
+		}
 		self
+	}
+
+	/// The listed dated page at route `slug`, ie `blog/full-stack-bevy`, and
+	/// the publication claiming it.
+	///
+	/// # Errors
+	/// Errors naming a draft, which is never published, or naming no listed
+	/// dated page of any publication, listing the pages that are.
+	pub fn page(&self, slug: &str) -> Result<(&Publishing, &SyndicationPage)> {
+		let route = FwdPath::new(slug.trim_matches('/'))?;
+		for publishing in &self.publications {
+			if let Some(page) =
+				publishing.pages.iter().find(|page| page.path == route)
+			{
+				return Ok((publishing, page));
+			}
+		}
+		if self
+			.publications
+			.iter()
+			.any(|publishing| publishing.drafts.contains(&route))
+		{
+			bevybail!("`{route}` is a draft, and a draft is never published");
+		}
+		bevybail!(
+			"`{route}` names no listed dated page of a publication, the pages \
+			 are: {}",
+			self.publications
+				.iter()
+				.flat_map(|publishing| &publishing.pages)
+				.map(|page| page.path.to_string())
+				.collect::<Vec<_>>()
+				.join(", ")
+		)
+	}
+
+	/// The text announcing the listed page at route `slug`, its description.
+	///
+	/// # Errors
+	/// Errors as [`page`](Self::page) does, for a page with no description,
+	/// and for a text over [`TextLimit::BSKY_POST_TEXT`], naming the post and
+	/// its length.
+	pub fn announcement(&self, slug: &str) -> Result<String> {
+		let (_, page) = self.page(slug)?;
+		let text = page.meta.description.clone().ok_or_else(|| {
+			bevyhow!(
+				"page '{}' has no description, which its announcement's text is",
+				page.path
+			)
+		})?;
+		let limit = TextLimit::BSKY_POST_TEXT;
+		if let Some(length) = limit.exceeded_by(&text) {
+			bevybail!(
+				"the announcement of page '{}' is {} graphemes and {} bytes, \
+				 over a Bluesky post's limit of {} graphemes and {} bytes: \
+				 shorten its description",
+				page.path,
+				length.graphemes,
+				length.bytes,
+				limit.graphemes,
+				limit.bytes
+			);
+		}
+		Ok(text)
+	}
+
+	/// The index of the site's publications as their public repos hold them.
+	pub async fn index(&self) -> Result<StandardSiteIndex> {
+		let mut index = StandardSiteIndex::default();
+		for publishing in &self.publications {
+			if let Some(entry) = publishing
+				.records()
+				.await?
+				.index(publishing.publication.path.clone())
+			{
+				index.publications.push(entry);
+			}
+		}
+		index.xok()
+	}
+
+	/// The publication `url` is beneath, its nearest declared one: what an
+	/// earlier publication record at `url` becomes when adopted.
+	pub fn claiming(&self, url: &Uri) -> Option<&Publishing> {
+		self.publications
+			.iter()
+			.filter(|publishing| publishing.claims(url))
+			.max_by_key(|publishing| publishing.url.as_str().len())
+	}
+}
+
+impl Publishing {
+	/// The publication's records as the public repo holds them.
+	pub async fn records(&self) -> Result<StandardSiteRecords> {
+		StandardSiteRecords::read(&self.pds, &self.url).await
+	}
+
+	/// The records of the earlier publication at `from`, beneath this one,
+	/// as this one's: each document's `path` rebased onto this publication's
+	/// url, so the run edits each in place under its rkey, and the
+	/// publication record written over at its own.
+	///
+	/// # Errors
+	/// Errors when the public repo holds no publication at `from`, or already
+	/// holds one at this url, which the adoption would leave beside it.
+	pub async fn adopt(&self, from: &Uri) -> Result<StandardSiteRecords> {
+		if self.records().await?.publication.is_some() {
+			bevybail!(
+				"{} already holds a publication at `{}`: adopting `{from}` would \
+				 leave two",
+				self.pds.describe(),
+				self.url
+			);
+		}
+		let mut records = StandardSiteRecords::read(&self.pds, from).await?;
+		if records.publication.is_none() {
+			bevybail!(
+				"{} holds no publication at `{from}` to adopt",
+				self.pds.describe()
+			);
+		}
+		for entry in &mut records.documents {
+			if let Some(path) = &entry.value.path {
+				let canonical = format!("{from}{path}");
+				let rebased = canonical
+					.strip_prefix(self.url.as_str())
+					.filter(|rebased| rebased.starts_with('/'))
+					.ok_or_else(|| {
+						bevyhow!("`{canonical}` is not beneath `{}`", self.url)
+					})?;
+				entry.value.path = Some(rebased.into());
+			}
+		}
+		info!("adopting the publication at `{from}` as `{}`", self.url);
+		records.xok()
+	}
+
+	/// Whether `url` is this publication's or beneath it.
+	fn claims(&self, url: &Uri) -> bool {
+		let own = self.url.as_str();
+		url.as_str()
+			.strip_prefix(own)
+			.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 	}
 
 	/// The publication's icon, the `<IconSet>`'s 512, `None` for a world
@@ -154,19 +326,14 @@ impl Publishing {
 		DerivedImage::read(store, &path).await?.xmap(Some).xok()
 	}
 
-	/// The publication's records as the public repo holds them.
-	pub async fn records(&self) -> Result<StandardSiteRecords> {
-		StandardSiteRecords::read(&self.pds, &self.url).await
-	}
-
 	/// The document `path` the page at route `page` publishes at, ie
-	/// `/full-stack-bevy`.
+	/// `/blog/full-stack-bevy` in a publication of the whole site.
 	pub fn document_path(&self, page: &SyndicationPage) -> Result<SmolStr> {
-		self.declaration.document_path(&page.path).ok_or_else(|| {
+		self.publication.document_path(&page.path).ok_or_else(|| {
 			bevyhow!(
 				"page '{}' is not beneath the publication at '{}'",
 				page.path,
-				self.declaration.path
+				self.publication.path
 			)
 		})
 	}
@@ -174,64 +341,6 @@ impl Publishing {
 	/// The canonical page of the document at `path`.
 	pub fn canonical(&self, path: &str) -> SmolStr {
 		format!("{}{path}", self.url).into()
-	}
-
-	/// The listed dated page `slug` names, ie `full-stack-bevy` for
-	/// `blog/full-stack-bevy`.
-	///
-	/// # Errors
-	/// Errors naming a draft, which is never published, or naming no listed
-	/// dated page, listing the slugs that are.
-	pub fn page(&self, slug: &str) -> Result<&SyndicationPage> {
-		let slug = slug.trim_matches('/');
-		let route = self.declaration.path.try_join(slug)?;
-		if let Some(page) = self.pages.iter().find(|page| page.path == route) {
-			return Ok(page);
-		}
-		if self.drafts.contains(&route) {
-			bevybail!("`{slug}` is a draft, and a draft is never published");
-		}
-		bevybail!(
-			"`{slug}` names no listed dated page beneath the publication at \
-			 '{}', the pages are: {}",
-			self.declaration.path,
-			self.pages
-				.iter()
-				.filter_map(|page| self.document_path(page).ok())
-				.map(|path| path.trim_start_matches('/').to_string())
-				.collect::<Vec<_>>()
-				.join(", ")
-		)
-	}
-
-	/// The text announcing the listed page `slug` names, its description.
-	///
-	/// # Errors
-	/// Errors as [`page`](Self::page) does, for a page with no description,
-	/// and for a text over [`TextLimit::BSKY_POST_TEXT`], naming the post and
-	/// its length.
-	pub fn announcement(&self, slug: &str) -> Result<String> {
-		let page = self.page(slug)?;
-		let text = page.meta.description.clone().ok_or_else(|| {
-			bevyhow!(
-				"page '{}' has no description, which its announcement's text is",
-				page.path
-			)
-		})?;
-		let limit = TextLimit::BSKY_POST_TEXT;
-		if let Some(length) = limit.exceeded_by(&text) {
-			bevybail!(
-				"the announcement of page '{}' is {} graphemes and {} bytes, \
-				 over a Bluesky post's limit of {} graphemes and {} bytes: \
-				 shorten its description",
-				page.path,
-				length.graphemes,
-				length.bytes,
-				limit.graphemes,
-				limit.bytes
-			);
-		}
-		Ok(text)
 	}
 
 	/// The record the page at route `page` was published as: the document at
@@ -304,10 +413,10 @@ impl Publishing {
 	}
 }
 
-/// What [`Publishing::resolve`] reads off the world.
+/// What [`PublishingSite::resolve`] reads off the world.
 #[derive(SystemParam)]
 struct PublishingQuery<'w, 's> {
-	publications: Query<'w, 's, &'static StandardSitePub>,
+	sites: Query<'w, 's, &'static StandardSite>,
 	stores: AncestorQuery<'w, 's, &'static BlobStore>,
 	syndication: SyndicationQuery<'w, 's>,
 	trees: AncestorQuery<'w, 's, &'static RouteTree>,
@@ -318,48 +427,34 @@ struct PublishingQuery<'w, 's> {
 }
 
 impl PublishingQuery<'_, '_> {
-	/// The publication declared on `entity`, its public repo `pds`.
-	fn publishing(&self, entity: Entity, pds: Pds) -> Result<Publishing> {
-		let declaration =
-			self.publications.get(entity).cloned().map_err(|_| {
-				bevyhow!(
-					"entity {entity} is named as a publication but has no \
-					 `StandardSitePub`"
-				)
-			})?;
+	/// The site declared on `entity`, its `publications` each with the route
+	/// declaring it and its public repo.
+	fn site(
+		&self,
+		entity: Entity,
+		publications: Vec<(Entity, FolderPublication, Pds)>,
+	) -> Result<PublishingSite> {
+		let declaration = self.sites.get(entity).cloned().map_err(|_| {
+			bevyhow!(
+				"entity {entity} is named as a standard site but has no \
+				 `StandardSite`"
+			)
+		})?;
 		let package = self.syndication.package().clone();
-		let pages = self
-			.syndication
-			.listed(entity, &declaration.path)?
-			.into_iter()
-			.filter(|page| {
-				page.meta.created.is_some()
-					&& declaration.document_path(&page.path).is_some()
-			})
-			.collect();
-		let drafts = self
-			.routes
+		let router = self.trees.get_entity(entity)?;
+		let paths = publications
 			.iter()
-			.filter(|(_, meta)| meta.is_draft())
-			.map(|(pattern, _)| pattern.annotated_path().clone())
-			.filter(|path| declaration.document_path(path).is_some())
-			.collect();
-		let renames = self
-			.redirects
-			.iter()
-			.filter_map(|(redirect, pattern)| {
-				let location = redirect.location(pattern);
-				// a target climbing out of the site names no document
-				let to = (!location.is_external())
-					.then(|| location.fwd_path().ok())
-					.flatten()?;
-				(
-					declaration.document_path(&to)?,
-					declaration.document_path(pattern.annotated_path())?,
-				)
-					.xmap(Some)
-			})
-			.collect();
+			.map(|(_, publication, _)| publication.path.clone())
+			.collect::<Vec<_>>();
+		// the publication claiming a route path, its nearest folder that is one
+		let claimant = |path: &FwdPath| {
+			paths
+				.iter()
+				.filter(|folder| path.strip_prefix(folder).is_some())
+				.max_by_key(|folder| folder.as_str().len())
+				.cloned()
+		};
+		let listed = self.syndication.listed(entity, &default())?;
 		let icon = self
 			.icon_sets
 			.iter()
@@ -376,19 +471,66 @@ impl PublishingQuery<'_, '_> {
 			.next()
 			.map(|cards| self.stores.get(cards).cloned())
 			.transpose()?;
-		Publishing {
+		let publications = publications
+			.into_iter()
+			.map(|(route, publication, pds)| {
+				let claims = |path: &FwdPath| {
+					claimant(path).as_ref() == Some(&publication.path)
+				};
+				let pages = listed
+					.iter()
+					.filter(|page| {
+						page.meta.created.is_some() && claims(&page.path)
+					})
+					.cloned()
+					.collect();
+				let drafts = self
+					.routes
+					.iter()
+					.filter(|(_, meta)| meta.is_draft())
+					.map(|(pattern, _)| pattern.annotated_path().clone())
+					.filter(|path| claims(path))
+					.collect();
+				let renames = self
+					.redirects
+					.iter()
+					.filter_map(|(redirect, pattern)| {
+						let location = redirect.location(pattern);
+						// a target climbing out of the site names no document
+						let to = (!location.is_external())
+							.then(|| location.fwd_path().ok())
+							.flatten()?;
+						(claims(&to) && claims(pattern.annotated_path()))
+							.then_some(())?;
+						(
+							publication.document_path(&to)?,
+							publication
+								.document_path(pattern.annotated_path())?,
+						)
+							.xmap(Some)
+					})
+					.collect();
+				Publishing {
+					route,
+					router,
+					url: publication.url(&package)?,
+					publication,
+					pds,
+					package: package.clone(),
+					pages,
+					drafts,
+					renames,
+					icon: icon.clone(),
+					cards: cards.clone(),
+				}
+				.xok()
+			})
+			.collect::<Result<Vec<_>>>()?;
+		PublishingSite {
 			entity,
-			renames,
-			icon,
-			cards,
-			router: self.trees.get_entity(entity)?,
 			store: self.stores.get(entity)?.clone(),
-			url: declaration.url(&package)?,
 			declaration,
-			pds,
-			package,
-			pages,
-			drafts,
+			publications,
 		}
 		.xok()
 	}
@@ -398,6 +540,7 @@ impl PublishingQuery<'_, '_> {
 /// compiled package.
 #[cfg(all(test, feature = "compile"))]
 pub(super) mod test {
+	use super::super::test_fixtures::*;
 	use crate::prelude::*;
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
@@ -412,7 +555,8 @@ pub(super) mod test {
 	pub struct Site {
 		pub world: World,
 		pub root: Entity,
-		pub publication: Entity,
+		/// The site's `<StandardSite/>`.
+		pub standard_site: Entity,
 		pub store: BlobStore,
 		pub beetmania: Pds,
 		pub beetlover: Pds,
@@ -461,7 +605,7 @@ pub(super) mod test {
 					Layout::document(fwd_path!("HeadLayout.bsx")),
 				),
 				rsx! {
-					<StandardSitePub path="blog" name="The Beetmania Almanac"/>
+					<StandardSite/>
 					{IconSet::new(fwd_path!("assets/logo/logo.png"))}
 					<SocialCards font="assets/fonts/Inter.ttf"/>
 					<Redirect path="blog/full-stack" redirect="/blog/full-stack-bevy"/>
@@ -497,16 +641,15 @@ pub(super) mod test {
 			));
 			world.entity_mut(beetmania).insert(publisher.clone());
 			world.entity_mut(beetlover).insert(beetlover_pds.clone());
-			let publication = world
-				.query_filtered::<Entity, With<StandardSitePub>>()
+			let standard_site = world
+				.query_filtered::<Entity, With<StandardSite>>()
 				.single(&world)
 				.unwrap();
-			world.entity_mut(publication).insert(AccountRef(beetmania));
 			TemplatePending::settle_owned(&mut world).await;
 			Self {
 				world,
 				root,
-				publication,
+				standard_site,
 				store,
 				beetmania: publisher,
 				beetlover: beetlover_pds,
@@ -515,9 +658,9 @@ pub(super) mod test {
 
 		/// Run the publish sequence with the command line `args`.
 		pub async fn publish(&mut self, args: &str) -> Result {
-			let publication = self.publication;
+			let standard_site = self.standard_site;
 			self.run(
-				(PublicationRef(publication), ExchangeSequence, children![
+				(StandardSiteRef(standard_site), ExchangeSequence, children![
 					StandardSitePublish,
 					StandardSiteAnnounce,
 					StandardSiteIndexWrite
@@ -533,7 +676,7 @@ pub(super) mod test {
 		pub async fn dry_index(
 			&mut self,
 			args: &str,
-		) -> Option<StandardSiteIndex> {
+		) -> Option<StandardSiteIndexPublication> {
 			let projected = Arc::new(Mutex::new(None));
 			let (stash, pds, url) = (
 				projected.clone(),
@@ -548,13 +691,13 @@ pub(super) mod test {
 						*stash.lock().unwrap() =
 							StandardSiteRecords::read(&dry, &url)
 								.await?
-								.index();
+								.index(fwd_path!("blog"));
 						Ok(Pass(request))
 					},
 				);
-			let publication = self.publication;
+			let standard_site = self.standard_site;
 			self.run(
-				(PublicationRef(publication), ExchangeSequence, children![
+				(StandardSiteRef(standard_site), ExchangeSequence, children![
 					StandardSitePublish,
 					StandardSiteAnnounce,
 					StandardSiteIndexWrite,
@@ -621,11 +764,24 @@ pub(super) mod test {
 			versions
 		}
 
-		/// The publication's url.
-		pub fn publishing_url(&self) -> String {
-			self.world
-				.get::<StandardSitePub>(self.publication)
+		/// The route serving `path` in the fixture site.
+		pub fn route(&self, path: &str) -> Entity {
+			RouteTree::of(&self.world, self.root)
 				.unwrap()
+				.find(&FwdPath::new(path).unwrap().segments())
+				.unwrap()
+				.entity
+		}
+
+		/// The blog's publication declaration.
+		pub fn declaration_mut(&mut self) -> Mut<'_, StandardSitePub> {
+			let blog = self.route("blog");
+			self.world.get_mut::<StandardSitePub>(blog).unwrap()
+		}
+
+		/// The blog's publication url.
+		pub fn publishing_url(&self) -> String {
+			super::super::test_fixtures::harvest()
 				.url(self.world.resource::<RuntimeConfig>())
 				.unwrap()
 				.to_string()
@@ -683,7 +839,7 @@ pub(super) mod test {
 
 		/// The committed index's bytes, `None` before the first publish.
 		pub async fn index(&self) -> Option<Bytes> {
-			let path = StandardSitePub::INDEX;
+			let path = StandardSite::INDEX;
 			match self.store.exists(&path).await.unwrap() {
 				true => Some(self.store.get(&path).await.unwrap()),
 				false => None,
@@ -697,7 +853,7 @@ pub(super) mod test {
 	#[beet_core::test]
 	async fn publishes_once_then_holds() {
 		let mut site = Site::new().await;
-		site.publish("--only=full-stack-bevy").await.unwrap();
+		site.publish("--only=blog/full-stack-bevy").await.unwrap();
 		let publication = site
 			.beetmania
 			.list::<StandardSitePublication>()
@@ -734,7 +890,7 @@ pub(super) mod test {
 		str::from_utf8(&index)
 			.unwrap()
 			.xpect_contains("/full-stack-bevy");
-		site.publish("--only=full-stack-bevy").await.unwrap();
+		site.publish("--only=blog/full-stack-bevy").await.unwrap();
 		site.versions().await.xpect_eq(versions);
 		site.index().await.unwrap().xpect_eq(index);
 	}
@@ -751,7 +907,7 @@ pub(super) mod test {
 		};
 		site.world.entity_mut(site.root).insert(theme.clone());
 		site.world.flush();
-		site.publish("--only=full-stack-bevy").await.unwrap();
+		site.publish("--only=blog/full-stack-bevy").await.unwrap();
 		site.beetmania
 			.list::<StandardSitePublication>()
 			.await
@@ -772,11 +928,8 @@ pub(super) mod test {
 	#[beet_core::test]
 	async fn publishes_leaflet_content_once_then_holds() {
 		let mut site = Site::new().await;
-		site.world
-			.get_mut::<StandardSitePub>(site.publication)
-			.unwrap()
-			.content = Some(LeafletContent::DEF);
-		site.publish("--only=full-stack-bevy").await.unwrap();
+		site.declaration_mut().content = Some(LeafletContent::DEF);
+		site.publish("--only=blog/full-stack-bevy").await.unwrap();
 		site.document("/full-stack-bevy")
 			.await
 			.value
@@ -785,7 +938,7 @@ pub(super) mod test {
 			.r#type()
 			.xpect_eq(LeafletContent::DEF);
 		let versions = site.versions().await;
-		site.publish("--only=full-stack-bevy").await.unwrap();
+		site.publish("--only=blog/full-stack-bevy").await.unwrap();
 		site.versions().await.xpect_eq(versions);
 	}
 
@@ -793,7 +946,7 @@ pub(super) mod test {
 	#[beet_core::test]
 	async fn a_bare_run_creates_nothing() {
 		let mut site = Site::new().await;
-		site.publish("--only=full-stack-bevy").await.unwrap();
+		site.publish("--only=blog/full-stack-bevy").await.unwrap();
 		let published = site.document("/full-stack-bevy").await;
 		site.beetmania
 			.put(&Rkeyed::new(
@@ -821,7 +974,7 @@ pub(super) mod test {
 	#[beet_core::test]
 	async fn follows_a_rename() {
 		let mut site = Site::new().await;
-		site.publish("--only=full-stack-bevy").await.unwrap();
+		site.publish("--only=blog/full-stack-bevy").await.unwrap();
 		let published = site.document("/full-stack-bevy").await;
 		// published before the rename, at its old path
 		site.beetmania
@@ -850,16 +1003,16 @@ pub(super) mod test {
 	#[beet_core::test]
 	async fn refuses_a_draft() {
 		let mut site = Site::new().await;
-		site.publish("--only=wip")
+		site.publish("--only=blog/wip")
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("`wip` is a draft");
-		site.publish("--only=nope")
+			.xpect_contains("`blog/wip` is a draft");
+		site.publish("--only=blog/nope")
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("ecs-router, full-stack-bevy");
+			.xpect_contains("blog/ecs-router, blog/full-stack-bevy");
 		site.publish("--all").await.unwrap();
 		site.documents()
 			.await
@@ -883,11 +1036,11 @@ pub(super) mod test {
 		let mut site =
 			Site::with("https://beetmania.beet.org", Pds::new(unreachable))
 				.await;
-		site.publish("--only=wip --dry-run")
+		site.publish("--only=blog/wip --dry-run")
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("`wip` is a draft");
+			.xpect_contains("`blog/wip` is a draft");
 	}
 
 	/// `--prune` deletes a document whose page is gone, never one merely
@@ -904,7 +1057,7 @@ pub(super) mod test {
 			}))
 			.await
 			.unwrap();
-		site.publish("--prune --only=full-stack-bevy")
+		site.publish("--prune --only=blog/full-stack-bevy")
 			.await
 			.unwrap();
 		let mut paths = site
@@ -935,9 +1088,11 @@ pub(super) mod test {
 			"{}/full-stack-bevy",
 			site.publishing_url().trim_end_matches('/')
 		);
-		site.publish("--only=full-stack-bevy --announce=full-stack-bevy")
-			.await
-			.unwrap();
+		site.publish(
+			"--only=blog/full-stack-bevy --announce=blog/full-stack-bevy",
+		)
+		.await
+		.unwrap();
 		let posts = site.posts().await;
 		posts.len().xpect_eq(1);
 		let card = posts[0].value.external().unwrap().external;
@@ -966,9 +1121,11 @@ pub(super) mod test {
 			.xpect_contains(&post.uri.to_string());
 		// a second run writes nothing, the index byte for byte
 		let (versions, index) = (site.versions().await, site.index().await);
-		site.publish("--only=full-stack-bevy --announce=full-stack-bevy")
-			.await
-			.unwrap();
+		site.publish(
+			"--only=blog/full-stack-bevy --announce=blog/full-stack-bevy",
+		)
+		.await
+		.unwrap();
 		site.versions().await.xpect_eq(versions);
 		site.index().await.xpect_eq(index);
 		// interrupted after the post, before the document took it up
@@ -982,7 +1139,9 @@ pub(super) mod test {
 			))
 			.await
 			.unwrap();
-		site.publish("--announce=full-stack-bevy").await.unwrap();
+		site.publish("--announce=blog/full-stack-bevy")
+			.await
+			.unwrap();
 		site.posts().await.len().xpect_eq(1);
 		site.document("/full-stack-bevy")
 			.await
@@ -1027,7 +1186,7 @@ pub(super) mod test {
 		}
 		for args in ["", " --dry-run"] {
 			site.publish(&format!(
-				"--only=full-stack-bevy --announce=full-stack-bevy{args}"
+				"--only=blog/full-stack-bevy --announce=blog/full-stack-bevy{args}"
 			))
 			.await
 			.unwrap_err()
@@ -1048,15 +1207,17 @@ pub(super) mod test {
 	#[beet_core::test]
 	async fn a_dry_run_projects_the_run() {
 		let mut site = Site::new().await;
-		site.dry_index("--only=full-stack-bevy --announce=full-stack-bevy")
-			.await
-			.unwrap()
-			.document("/full-stack-bevy")
-			.unwrap()
-			.bsky_post
-			.xpect_some();
+		site.dry_index(
+			"--only=blog/full-stack-bevy --announce=blog/full-stack-bevy",
+		)
+		.await
+		.unwrap()
+		.document("/full-stack-bevy")
+		.unwrap()
+		.bsky_post
+		.xpect_some();
 		site.versions().await.xpect_empty();
-		site.publish("--only=full-stack-bevy").await.unwrap();
+		site.publish("--only=blog/full-stack-bevy").await.unwrap();
 		// an edit the next run writes
 		for mut meta in site
 			.world
@@ -1073,18 +1234,148 @@ pub(super) mod test {
 		site.index().await.xpect_eq(committed.clone());
 		site.publish("").await.unwrap();
 		let url = Uri::parse(&site.publishing_url()).unwrap();
-		StandardSiteIndex::from_repo(&site.beetmania, &url)
+		StandardSiteRecords::read(&site.beetmania, &url)
 			.await
+			.unwrap()
+			.index(fwd_path!("blog"))
 			.unwrap()
 			.xpect_eq(projected);
 		(site.index().await != committed).xpect_true();
+	}
+
+	/// Move the fixture's publication from the blog's folder to the site's,
+	/// as `site/` folds its blog into the publication of its root.
+	fn move_to_the_root(site: &mut Site) {
+		let blog = site.route("blog");
+		let declaration = site
+			.world
+			.entity_mut(blog)
+			.take::<StandardSitePub>()
+			.unwrap();
+		let root = site.route("");
+		site.world.entity_mut(root).insert(declaration);
+	}
+
+	/// The publication records of the fixture's account.
+	async fn publications(
+		site: &Site,
+	) -> Vec<RecordEntry<StandardSitePublication>> {
+		site.beetmania.list().await.unwrap()
+	}
+
+	/// A publication moved to the site's root folder is adopted in place: its
+	/// record keeps its rkey and takes the root's url and name, each document
+	/// keeps its rkey and announcement, its path rebased so its canonical page
+	/// is unchanged, and the index follows. Without `--adopt` the run refuses
+	/// rather than create a second publication beside it.
+	#[beet_core::test]
+	async fn the_migration_keeps_the_rkey() {
+		let mut site = Site::new().await;
+		site.publish(
+			"--only=blog/full-stack-bevy --announce=blog/full-stack-bevy",
+		)
+		.await
+		.unwrap();
+		let before = publications(&site).await.pop().unwrap();
+		let document = site.document("/full-stack-bevy").await;
+		let canonical =
+			site.posts().await[0].value.external().unwrap().external.uri;
+		move_to_the_root(&mut site);
+		site.publish("")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"holds the publication at `https://beetmania.beet.org/blog`",
+			)
+			.xpect_contains("`--adopt=https://beetmania.beet.org/blog`");
+		let adopt = "--adopt=https://beetmania.beet.org/blog";
+		let versions = site.versions().await;
+		site.publish(&format!("{adopt} --dry-run")).await.unwrap();
+		site.versions().await.xpect_eq(versions);
+		site.publish(adopt).await.unwrap();
+		let after = publications(&site).await;
+		after.len().xpect_eq(1);
+		after[0].uri.clone().xpect_eq(before.uri);
+		after[0]
+			.value
+			.url
+			.as_str()
+			.xpect_eq("https://beetmania.beet.org");
+		after[0].value.name.as_str().xpect_eq("Beetmania");
+		let documents = site.documents().await;
+		documents.len().xpect_eq(1);
+		documents[0].uri.clone().xpect_eq(document.uri);
+		documents[0]
+			.value
+			.path
+			.as_deref()
+			.xpect_eq(Some("/blog/full-stack-bevy"));
+		documents[0]
+			.value
+			.bsky_post_ref
+			.clone()
+			.xpect_eq(document.value.bsky_post_ref);
+		format!("{}{}", after[0].value.url, "/blog/full-stack-bevy")
+			.xpect_eq(canonical.to_string());
+		let index =
+			String::from_utf8(site.index().await.unwrap().to_vec()).unwrap();
+		index
+			.as_str()
+			.xpect_contains("\"path\": \"\"")
+			.xpect_contains("/blog/full-stack-bevy");
+		// adopted, it is the root's own: the next run writes nothing
+		let versions = site.versions().await;
+		site.publish("").await.unwrap();
+		site.versions().await.xpect_eq(versions);
+		site.publish(adopt)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("already holds a publication");
+	}
+
+	/// A publication nested in another's folder keeps the pages beneath it,
+	/// the outer one claiming the rest, and an `--adopt` names a url beneath
+	/// a publication of the site.
+	#[beet_core::test]
+	async fn a_nested_publication_keeps_its_pages() {
+		let mut site = Site::new().await;
+		let root = site.route("");
+		site.world
+			.entity_mut(root)
+			.insert(StandardSitePub::new(ALMANAC_ACCOUNT));
+		site.publish("--all").await.unwrap();
+		let mut urls = publications(&site)
+			.await
+			.into_iter()
+			.map(|entry| entry.value.url.to_string())
+			.collect::<Vec<_>>();
+		urls.sort();
+		urls.xpect_eq(vec![
+			"https://beetmania.beet.org".to_string(),
+			"https://beetmania.beet.org/blog".into(),
+		]);
+		let blog = StandardSiteRecords::read(
+			&site.beetmania,
+			&Uri::parse("https://beetmania.beet.org/blog").unwrap(),
+		)
+		.await
+		.unwrap();
+		blog.documents.len().xpect_eq(2);
+		site.documents().await.len().xpect_eq(2);
+		site.publish("--adopt=https://example.com/blog")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("beneath no publication of the site");
 	}
 
 	/// A dry run writes nothing anywhere.
 	#[beet_core::test]
 	async fn a_dry_run_writes_nothing() {
 		let mut site = Site::new().await;
-		site.publish("--all --announce=full-stack-bevy --dry-run")
+		site.publish("--all --announce=blog/full-stack-bevy --dry-run")
 			.await
 			.unwrap();
 		site.versions().await.xpect_empty();

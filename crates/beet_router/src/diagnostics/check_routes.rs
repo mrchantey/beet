@@ -143,6 +143,14 @@ impl CheckReport {
 				.with(move |world: &mut World| package_diagnostics(world, root))
 				.await?,
 		);
+		#[cfg(feature = "dag_cbor")]
+		report.diagnostics.extend(
+			world
+				.with(move |world: &mut World| {
+					publication_diagnostics(world, root)
+				})
+				.await?,
+		);
 		Ok(report)
 	}
 
@@ -568,6 +576,42 @@ fn doc_meta_diagnostics(
 		.with_position(position.clone())
 	})
 	.collect()
+}
+
+/// A [`DocMeta`](DiagnosticKind::DocMeta) diagnostic for each folder index
+/// inside a standard.site publication with no `description`, which is the
+/// text of the folder's announcement.
+#[cfg(feature = "dag_cbor")]
+fn publication_diagnostics(
+	world: &mut World,
+	root: Entity,
+) -> Result<Vec<Diagnostic>> {
+	let severity = world
+		.get_resource::<RenderDiagnostics>()
+		.cloned()
+		.unwrap_or_default()
+		.severity(DiagnosticKind::DocMeta);
+	if severity == DiagnosticSeverity::Off {
+		return Ok(Vec::new());
+	}
+	let tree = RouteTree::of(world, root)?.clone();
+	world
+		.with_state::<FolderPublicationQuery, _>(|query| {
+			query.undescribed_indexes(&tree)
+		})
+		.into_iter()
+		.map(|path| {
+			Diagnostic::new(
+				DiagnosticKind::DocMeta,
+				severity,
+				"page metadata: a folder index inside a publication needs a \
+				 `description`, the text of the folder's announcement"
+					.to_string(),
+			)
+			.with_route(path)
+		})
+		.collect::<Vec<_>>()
+		.xok()
 }
 
 /// Clean up exactly what a real render would: the route's
@@ -1474,5 +1518,52 @@ mod test {
 			DiagnosticKind::UnwrittenDerivedFile,
 			DiagnosticSeverity::Warn,
 		)]);
+	}
+
+	/// A listed folder index inside a publication needs a description, the
+	/// text of its announcement, whether it declares the publication or sits
+	/// beneath one; an index outside every publication, or unlisted, does
+	/// not.
+	#[cfg(all(
+		feature = "compile",
+		feature = "markdown",
+		feature = "dag_cbor"
+	))]
+	#[beet_core::test]
+	async fn check_requires_an_announced_index_description() {
+		let mut world = check_world();
+		let store = test_package::store(&[
+			("main.bsx", r#"<Router><RoutesFolder src="routes"/></Router>"#),
+			(
+				"routes/blog/index.md",
+				"+++\ntitle = \"Blog\"\n\n[StandardSitePub]\naccount = \"beetmania.beet.org\"\n+++\n\n# Blog",
+			),
+			("routes/blog/guides/index.md", "+++\ntitle = \"Guides\"\n+++\n\n# Guides"),
+			(
+				"routes/blog/recipes/index.md",
+				"+++\ntitle = \"Recipes\"\ndescription = \"What to cook\"\n+++\n\n# Recipes",
+			),
+			("routes/blog/post.md", "+++\ntitle = \"Post\"\n+++\n\n# Post"),
+			("routes/docs/index.md", "+++\ntitle = \"Docs\"\n+++\n\n# Docs"),
+			(
+				"routes/blog/drafts/index.md",
+				"+++\ntitle = \"Drafts\"\n\n[RouteMeta]\nvisibility = \"unlisted\"\n+++\n\n# Drafts",
+			),
+		])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		let report = check(&mut world, root).await;
+		let mut routes = report
+			.diagnostics
+			.iter()
+			.filter(|diagnostic| {
+				diagnostic
+					.message
+					.contains("a folder index inside a publication")
+			})
+			.map(|diagnostic| diagnostic.route.clone().unwrap().to_string())
+			.collect::<Vec<_>>();
+		routes.sort();
+		routes.xpect_eq(vec!["blog".to_string(), "blog/guides".into()]);
 	}
 }
