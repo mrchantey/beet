@@ -141,7 +141,7 @@ pub struct DmarcReport {
 	pub date_range_end: Timestamp,
 	/// One row per source and result.
 	#[serde(default)]
-	pub records: Vec<DmarcReportRecord>,
+	pub records: JmapList<DmarcReportRecord>,
 }
 
 /// One row of a [`DmarcReport`]: the messages one source sent with one result.
@@ -282,7 +282,7 @@ pub struct TlsReport {
 	pub date_range_end: Timestamp,
 	/// One entry per policy the reporter evaluated.
 	#[serde(default)]
-	pub policies: Vec<TlsReportPolicy>,
+	pub policies: JmapList<TlsReportPolicy>,
 }
 
 /// The sessions one [`TlsReport`] counted against one domain's policy.
@@ -300,7 +300,7 @@ pub struct TlsReportPolicy {
 	pub total_failed_sessions: u64,
 	/// Why they did not, grouped by cause.
 	#[serde(default)]
-	pub failure_details: Vec<TlsFailureDetails>,
+	pub failure_details: JmapList<TlsFailureDetails>,
 }
 
 /// One cause of failed sessions in a [`TlsReportPolicy`].
@@ -382,7 +382,7 @@ impl TlsExternalReport {
 	fn line(&self) -> ReportLine {
 		let report = &self.report;
 		let mut domains = Vec::<&str>::new();
-		for policy in &report.policies {
+		for policy in report.policies.iter() {
 			if !domains.contains(&policy.policy_domain.as_str()) {
 				domains.push(&policy.policy_domain);
 			}
@@ -411,7 +411,7 @@ impl TlsExternalReport {
 			findings: report
 				.policies
 				.iter()
-				.flat_map(|policy| &policy.failure_details)
+				.flat_map(|policy| policy.failure_details.iter())
 				.map(|detail| {
 					let receiver = match (
 						&detail.receiving_mx_hostname,
@@ -502,8 +502,18 @@ impl ReportLine {
 mod tests {
 	use super::*;
 
+	/// A `List` as the wire keys it, `{"0": .., "1": ..}`.
+	fn keyed(items: Vec<Value>) -> Value {
+		items
+			.into_iter()
+			.enumerate()
+			.map(|(index, item)| (SmolStr::from(index.to_string()), item))
+			.collect::<Map>()
+			.xmap(Value::Map)
+	}
+
 	/// A day's report from one reporter, built from the pinned schema's shape.
-	fn dmarc(records: Value) -> DmarcExternalReport {
+	fn dmarc(records: Vec<Value>) -> DmarcExternalReport {
 		value!({
 			"id": "a1",
 			"from": "noreply-dmarc-support@google.com",
@@ -519,14 +529,14 @@ mod tests {
 				"dateRangeEnd": "2026-12-14T23:59:59Z",
 				"policyDomain": "beetmash.com",
 				"policyDisposition": "reject",
-				"records": records,
+				"records": keyed(records),
 			},
 		})
 		.into_serde()
 		.unwrap()
 	}
 
-	fn tls(failed: u64, details: Value) -> TlsExternalReport {
+	fn tls(failed: u64, details: Vec<Value>) -> TlsExternalReport {
 		value!({
 			"id": "b1",
 			"from": "noreply-smtp-tls-reporting@google.com",
@@ -536,13 +546,13 @@ mod tests {
 				"reportId": "5678",
 				"dateRangeStart": "2026-12-14T00:00:00Z",
 				"dateRangeEnd": "2026-12-15T00:00:00Z",
-				"policies": [{
+				"policies": keyed(vec![value!({
 					"policyType": "sts",
 					"policyDomain": "beetmash.com",
 					"totalSuccessfulSessions": 40,
 					"totalFailedSessions": failed,
-					"failureDetails": details,
-				}],
+					"failureDetails": keyed(details),
+				})]),
 			},
 		})
 		.into_serde()
@@ -560,8 +570,8 @@ mod tests {
 			},
 			"evaluatedDkim": dkim,
 			"evaluatedSpf": spf,
-			"dkimResults": [{ "domain": "beetmash.com", "selector": "stalwart", "result": dkim }],
-			"spfResults": [{ "domain": "beetmash.com", "scope": "mfrom", "result": spf }],
+			"dkimResults": keyed(vec![value!({ "domain": "beetmash.com", "selector": "stalwart", "result": dkim })]),
+			"spfResults": keyed(vec![value!({ "domain": "beetmash.com", "scope": "mfrom", "result": spf })]),
 		})
 	}
 
@@ -573,11 +583,11 @@ mod tests {
 	/// counts as partial and only the spoofed row as failing.
 	#[beet_core::test]
 	fn summarizes_a_dmarc_report() {
-		let report = dmarc(value!([
+		let report = dmarc(vec![
 			record("203.0.113.5", 12, "pass", "pass"),
 			record("198.51.100.7", 2, "pass", "fail"),
 			record("192.0.2.9", 3, "fail", "fail"),
-		]));
+		]);
 		MailReports::summarize(&[report], &[], since(), false).xpect_eq(
 			"2026-12-15  dmarc  google.com  beetmash.com  2026-12-14  12 pass, 2 partial, 3 fail",
 		);
@@ -585,7 +595,7 @@ mod tests {
 
 	#[beet_core::test]
 	fn summarizes_a_tls_report() {
-		MailReports::summarize(&[], &[tls(0, value!([]))], since(), false)
+		MailReports::summarize(&[], &[tls(0, vec![])], since(), false)
 			.xpect_eq(
 				"2026-12-16  tls    Google Inc.  beetmash.com  2026-12-14..2026-12-15  40 pass, 0 fail",
 			);
@@ -595,22 +605,19 @@ mod tests {
 	/// verdict, and a TLS failure with its cause.
 	#[beet_core::test]
 	fn lists_only_failures() {
-		let clean = dmarc(value!([record("203.0.113.5", 12, "pass", "pass")]));
-		let spoofed = dmarc(value!([
+		let clean = dmarc(vec![record("203.0.113.5", 12, "pass", "pass")]);
+		let spoofed = dmarc(vec![
 			record("203.0.113.5", 12, "pass", "pass"),
 			record("198.51.100.7", 2, "pass", "fail"),
 			record("192.0.2.9", 3, "fail", "fail"),
-		]));
-		let failing_tls = tls(
-			2,
-			value!([{
-				"resultType": "certificateExpired",
-				"failedSessionCount": 2,
-				"receivingMxHostname": "mail.beetmash.com",
-				"receivingIp": "203.0.113.1",
-				"sendingMtaIp": "209.85.0.1",
-			}]),
-		);
+		]);
+		let failing_tls = tls(2, vec![value!({
+			"resultType": "certificateExpired",
+			"failedSessionCount": 2,
+			"receivingMxHostname": "mail.beetmash.com",
+			"receivingIp": "203.0.113.1",
+			"sendingMtaIp": "209.85.0.1",
+		})]);
 		MailReports::summarize(
 			&[clean, spoofed],
 			&[failing_tls],
@@ -624,7 +631,7 @@ mod tests {
 
 	#[beet_core::test]
 	fn an_empty_window_says_so() {
-		let clean = dmarc(value!([record("203.0.113.5", 12, "pass", "pass")]));
+		let clean = dmarc(vec![record("203.0.113.5", 12, "pass", "pass")]);
 		let later = Timestamp::parse_rfc3339("2026-12-16T00:00:00Z").unwrap();
 		MailReports::summarize(&[clean.clone()], &[], later, false)
 			.xpect_eq("no reports received since 2026-12-16");
@@ -636,10 +643,100 @@ mod tests {
 	/// failing the whole report.
 	#[beet_core::test]
 	fn an_unknown_result_is_unspecified() {
-		let report =
-			dmarc(value!([record("203.0.113.5", 1, "temperror", "none")]));
+		let report = dmarc(vec![record("203.0.113.5", 1, "temperror", "none")]);
 		report.report.records[0]
 			.evaluated_dkim
 			.xpect_eq(DmarcResult::Unspecified);
+	}
+
+	/// REGRESSION: every list in a stored report is keyed by index, and was
+	/// read as an array, so each live report was skipped. Google's first
+	/// DMARC and TLS reports for the stack, verbatim but trimmed to one row per list.
+	#[beet_core::test]
+	fn reads_a_stored_report() {
+		let dmarc = value!({
+			"report": {
+				"version": 1.0,
+				"orgName": "google.com",
+				"email": "noreply-dmarc-support@google.com",
+				"extraContactInfo": "https://support.google.com/a/answer/2466580",
+				"reportId": "5581235828630750239",
+				"dateRangeBegin": "2026-12-16T00:00:00Z",
+				"dateRangeEnd": "2026-12-16T23:59:59Z",
+				"errors": {},
+				"policyDomain": "beetmash.com",
+				"policyVersion": null,
+				"policyAdkim": "relaxed",
+				"policyAspf": "relaxed",
+				"policyDisposition": "reject",
+				"policySubdomainDisposition": "reject",
+				"policyTestingMode": false,
+				"policyFailureReportingOptions": {},
+				"records": {
+					"0": {
+						"sourceIp": "2607:f8b0:4864:20::647",
+						"count": 1,
+						"evaluatedDisposition": "none",
+						"evaluatedDkim": "pass",
+						"evaluatedSpf": "fail",
+						"policyOverrideReasons": {},
+						"envelopeTo": null,
+						"envelopeFrom": "",
+						"headerFrom": "beetmash.com",
+						"dkimResults": {
+							"0": { "domain": "beetmash.com", "selector": "stalwart", "result": "fail", "humanResult": null }
+						},
+						"spfResults": {
+							"0": { "domain": "bounce.beetmash.com", "scope": "unspecified", "result": "fail", "humanResult": null }
+						},
+						"extensions": {}
+					}
+				},
+				"extensions": {},
+				"generator": null,
+				"policyNp": "reject",
+				"policyDiscoveryMethod": "unspecified"
+			},
+			"from": "noreply-dmarc-support@google.com",
+			"subject": "Report domain: beetmash.com Submitter: google.com Report-ID: 5581235828630750239",
+			"to": { "dmarc@beetmash.com": true },
+			"receivedAt": "2026-12-17T10:30:44Z",
+			"expiresAt": "2027-01-16T10:30:44Z",
+			"memberTenantId": null,
+			"id": "jtycwxyyacqa"
+		})
+		.into_serde::<DmarcExternalReport>()
+		.unwrap();
+		let tls = value!({
+			"report": {
+				"organizationName": "Google Inc.",
+				"contactInfo": "smtp-tls-reporting@google.com",
+				"reportId": "2026-12-16T00:00:00Z_beetmash.com",
+				"dateRangeStart": "2026-12-16T00:00:00Z",
+				"dateRangeEnd": "2026-12-16T23:59:59Z",
+				"policies": {
+					"0": {
+						"policyType": "sts",
+						"policyStrings": { "version: STSv1": true, "mode: enforce": true },
+						"policyDomain": "beetmash.com",
+						"mxHosts": { "mail.beetmash.com": true },
+						"totalSuccessfulSessions": 5,
+						"totalFailedSessions": 0,
+						"failureDetails": {}
+					}
+				}
+			},
+			"from": "noreply-smtp-tls-reporting@google.com",
+			"to": { "tlsrpt@beetmash.com": true },
+			"receivedAt": "2026-12-17T13:38:23Z",
+			"expiresAt": "2027-01-16T13:38:23Z",
+			"memberTenantId": null,
+			"id": "jtyyf0xwaeaa"
+		})
+		.into_serde::<TlsExternalReport>()
+		.unwrap();
+		MailReports::summarize(&[dmarc], &[tls], since(), true).xpect_eq(
+			"2026-12-17  dmarc  google.com  beetmash.com  2026-12-16  0 pass, 1 partial, 0 fail\n  2607:f8b0:4864:20::647 x1 from beetmash.com: dmarc pass (dkim pass, spf fail), none",
+		);
 	}
 }

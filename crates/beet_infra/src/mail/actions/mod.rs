@@ -19,6 +19,8 @@ mod eip_reverse_record;
 pub use eip_reverse_record::*;
 mod jmap_client;
 pub use jmap_client::*;
+mod jmap_list;
+pub use jmap_list::*;
 mod mail_cold_probe;
 pub use mail_cold_probe::*;
 mod mail_cold_push;
