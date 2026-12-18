@@ -119,4 +119,4 @@ mod world_shim;
 pub(crate) use world_shim::WORLD_SHIM;
 
 #[cfg(test)]
-pub(crate) mod test_support;
+pub(crate) mod test_ext;

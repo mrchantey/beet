@@ -306,25 +306,16 @@ pub impl EntityCommands<'_> {
 
 #[cfg(test)]
 mod test {
-	use crate::actions::test_support;
+	use crate::actions::test_ext::Gate;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// Call `entity`, dropping the call once `deepest` has one in flight, then
-	/// settle long enough for anything still running to land.
-	async fn drop_call(world: &mut World, entity: Entity, deepest: Entity) {
+	/// Call `entity`, dropping the call once its work is parked at `gate`,
+	/// then release the gate, which nothing stopped should pass.
+	async fn drop_call(world: &mut World, entity: Entity, gate: &Gate) {
+		let parked = gate.clone();
 		world
 			.run_async_then(move |world| async move {
-				let in_flight = async {
-					while !world
-						.entity(deepest)
-						.get::<ActionCalls, _>(|calls| !calls.is_empty())
-						.await
-						.unwrap_or(false)
-					{
-						time_ext::sleep_millis(1).await;
-					}
-				};
 				futures_lite::future::or(
 					async {
 						world
@@ -334,7 +325,7 @@ mod test {
 							.xmap(Some)
 					},
 					async {
-						in_flight.await;
+						parked.await_parked(1).await;
 						None
 					},
 				)
@@ -342,17 +333,16 @@ mod test {
 				.xpect_none();
 			})
 			.await;
-		test_support::settle(world, 80).await;
+		gate.release(world, 0).await;
 	}
 
 	#[beet_core::test]
 	async fn a_dropped_call_never_lands() {
 		let mut world = AsyncPlugin::world();
 		let landed = Store::<bool>::default();
-		let entity = world
-			.spawn(test_support::sleep_then_set(30, landed.clone()))
-			.id();
-		drop_call(&mut world, entity, entity).await;
+		let gate = Gate::default();
+		let entity = world.spawn(gate.action(landed.clone())).id();
+		drop_call(&mut world, entity, &gate).await;
 		landed.get().xpect_false();
 		world.get::<ActionCalls>(entity).unwrap().len().xpect_eq(0);
 	}
@@ -362,9 +352,8 @@ mod test {
 	async fn a_dropped_call_stops_two_deep() {
 		let mut world = AsyncPlugin::world();
 		let landed = Store::<bool>::default();
-		let inner = world
-			.spawn(test_support::sleep_then_set(30, landed.clone()))
-			.id();
+		let gate = Gate::default();
+		let inner = world.spawn(gate.action(landed.clone())).id();
 		let outer = world
 			.spawn(Action::<(), Outcome>::new_async(
 				move |cx: ActionContext| async move {
@@ -372,7 +361,7 @@ mod test {
 				},
 			))
 			.id();
-		drop_call(&mut world, outer, inner).await;
+		drop_call(&mut world, outer, &gate).await;
 		landed.get().xpect_false();
 		world.get::<ActionCalls>(inner).unwrap().len().xpect_eq(0);
 	}
@@ -426,14 +415,13 @@ mod test {
 	async fn a_call_with_a_handler_runs_unawaited() {
 		let mut world = AsyncPlugin::world();
 		let landed = Store::<bool>::default();
-		let entity = world
-			.spawn(test_support::sleep_then_set(30, landed.clone()))
-			.id();
+		let gate = Gate::default();
+		let entity = world.spawn(gate.action(landed.clone())).id();
 		world
 			.commands()
 			.entity(entity)
 			.call((), OutHandler::<Outcome>::default());
-		test_support::settle(&mut world, 80).await;
+		gate.release(&mut world, 1).await;
 		landed.get().xpect_true();
 	}
 

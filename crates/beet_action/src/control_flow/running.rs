@@ -501,7 +501,7 @@ where
 
 #[cfg(test)]
 mod test {
-	use crate::actions::test_support;
+	use crate::actions::test_ext::Gate;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
@@ -618,7 +618,7 @@ mod test {
 		store.get().xpect_eq(Some(true));
 	}
 
-	/// What landed in a [`Subtree`] once it settled.
+	/// What landed in a [`Subtree`] once its gate was released.
 	#[derive(Debug, PartialEq)]
 	struct Landed {
 		action: bool,
@@ -626,11 +626,22 @@ mod test {
 		task: bool,
 	}
 
+	impl Landed {
+		/// How many of the subtree's works landed.
+		fn count(&self) -> usize {
+			[self.action, self.guarded, self.task]
+				.into_iter()
+				.filter(|landed| *landed)
+				.count()
+		}
+	}
+
 	/// A parent over an async action in flight, a second carrying
 	/// [`NoInterrupt`], and an entity task standing in for a server's
-	/// connection, each setting its store once it is done.
+	/// connection, each held at one gate and setting its store once past it.
 	struct Subtree {
 		parent: Entity,
+		gate: Gate,
 		action: Store<bool>,
 		guarded: Store<bool>,
 		task: Store<bool>,
@@ -638,17 +649,12 @@ mod test {
 
 	impl Subtree {
 		fn spawn(world: &mut World) -> Self {
+			let gate = Gate::default();
 			let (action, guarded, task) = default();
 			let parent = world
 				.spawn(children![
-					test_support::sleep_then_set(30, Store::clone(&action)),
-					(
-						NoInterrupt,
-						test_support::sleep_then_set(
-							30,
-							Store::clone(&guarded)
-						)
-					),
+					gate.action(Store::clone(&action)),
+					(NoInterrupt, gate.action(Store::clone(&guarded))),
 				])
 				.id();
 			let callees =
@@ -659,33 +665,38 @@ mod test {
 					.entity(callee)
 					.call((), OutHandler::<Outcome>::default());
 			}
+			let task_gate = gate.clone();
 			let task_store = Store::clone(&task);
 			world.spawn(ChildOf(parent)).run_async(move |_| async move {
-				time_ext::sleep_millis(30).await;
+				task_gate.pass().await;
 				task_store.set(true);
 			});
 			world.flush();
 			Self {
 				parent,
+				gate,
 				action,
 				guarded,
 				task,
 			}
 		}
 
-		/// Stop the subtree with `command`, then report what still landed.
+		/// Stop the subtree with `command`, release its gate to the works
+		/// `expected` to land, then check those alone did.
 		async fn stop(
 			self,
 			world: &mut World,
 			command: impl EntityCommand<Out = Result>,
-		) -> Landed {
+			expected: Landed,
+		) {
 			command.apply(world.entity_mut(self.parent)).unwrap();
-			test_support::settle(world, 80).await;
+			self.gate.release(world, expected.count()).await;
 			Landed {
 				action: self.action.get(),
 				guarded: self.guarded.get(),
 				task: self.task.get(),
 			}
+			.xpect_eq(expected);
 		}
 	}
 
@@ -693,57 +704,57 @@ mod test {
 	async fn interrupt_stops_actions_and_leaves_tasks() {
 		let mut world = AsyncPlugin::world();
 		Subtree::spawn(&mut world)
-			.stop(&mut world, InterruptRun::new())
-			.await
-			.xpect_eq(Landed {
+			.stop(&mut world, InterruptRun::new(), Landed {
 				action: false,
 				guarded: true,
 				task: true,
-			});
+			})
+			.await;
 	}
 
 	#[beet_core::test]
 	async fn stop_tasks_leaves_actions() {
 		let mut world = AsyncPlugin::world();
 		Subtree::spawn(&mut world)
-			.stop(&mut world, |entity: EntityWorldMut| -> Result {
-				StopTasks.apply(entity);
-				Ok(())
-			})
-			.await
-			.xpect_eq(Landed {
-				action: true,
-				guarded: true,
-				task: false,
-			});
+			.stop(
+				&mut world,
+				|entity: EntityWorldMut| -> Result {
+					StopTasks.apply(entity);
+					Ok(())
+				},
+				Landed {
+					action: true,
+					guarded: true,
+					task: false,
+				},
+			)
+			.await;
 	}
 
 	#[beet_core::test]
 	async fn interrupt_all_stops_both() {
 		let mut world = AsyncPlugin::world();
 		Subtree::spawn(&mut world)
-			.stop(&mut world, InterruptRun::all())
-			.await
-			.xpect_eq(Landed {
+			.stop(&mut world, InterruptRun::all(), Landed {
 				action: false,
 				guarded: true,
 				task: false,
-			});
+			})
+			.await;
 	}
 
 	/// An interrupted async call resolves its awaiting caller as interrupted.
 	#[beet_core::test]
 	async fn an_interrupted_caller_reads_interrupted() {
 		let mut world = AsyncPlugin::world();
-		let callee = world
-			.spawn(test_support::sleep_then_set(30, default()))
-			.id();
+		let gate = Gate::default();
+		let callee = world.spawn(gate.action(default())).id();
 		let parent = world.spawn_empty().add_child(callee).id();
 		world
 			.run_async_local_then(move |world| async move {
 				world
 					.run_async_local(move |world| async move {
-						time_ext::sleep_millis(5).await;
+						gate.await_parked(1).await;
 						world.entity(parent).queue(InterruptRun::new()).await?
 					})
 					.await;

@@ -86,7 +86,7 @@ impl DynamicComponent {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::scripting::dynamic::test_support::*;
+	use crate::scripting::dynamic::test_ext::*;
 	use beet_core::prelude::*;
 
 	#[beet_core::test]

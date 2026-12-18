@@ -26,7 +26,7 @@ mod outcome_script;
 pub use outcome_script::*;
 
 #[cfg(all(test, feature = "scripting"))]
-pub(crate) mod test_support;
+pub(crate) mod test_ext;
 
 // The world bridge. Pure data and world work, so it needs no engine: which
 // backend evaluates the script is a separate question, answered below.

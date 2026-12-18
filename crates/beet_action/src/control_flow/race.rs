@@ -63,7 +63,8 @@ impl Race {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::actions::test_support;
+	use crate::actions::test_ext;
+	use crate::actions::test_ext::Gate;
 
 	#[beet_core::test]
 	async fn no_children() {
@@ -81,9 +82,10 @@ mod tests {
 	async fn first_to_finish_wins() {
 		let mut world = AsyncPlugin::world();
 		let slow = Store::<bool>::default();
+		let gate = Gate::default();
 		let race = world
 			.spawn((Race::new(), children![
-				test_support::sleep_then_set(30, slow.clone()),
+				gate.action(slow.clone()),
 				Action::<(), Outcome>::new_pure(|_: ActionContext| {
 					Outcome::FAIL.xok()
 				}),
@@ -95,7 +97,7 @@ mod tests {
 			.await
 			.unwrap()
 			.xpect_eq(Outcome::Fail(()));
-		test_support::settle(&mut world, 80).await;
+		gate.release(&mut world, 0).await;
 		slow.get().xpect_false();
 	}
 
@@ -121,7 +123,10 @@ mod tests {
 			.await
 			.unwrap()
 			.xpect_eq(Outcome::PASS);
-		test_support::settle(&mut world, 20).await;
-		world.get::<Running<Outcome>>(parked).xpect_none();
+		test_ext::drive_until(&mut world, move |world| {
+			world.get::<Running<Outcome>>(parked).is_none()
+		})
+		.await
+		.xpect_true();
 	}
 }

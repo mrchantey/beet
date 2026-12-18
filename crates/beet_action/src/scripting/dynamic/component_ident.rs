@@ -146,7 +146,7 @@ def id; a runtime component must be declared first, ie \
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::scripting::dynamic::test_support::*;
+	use crate::scripting::dynamic::test_ext::*;
 	use beet_core::prelude::*;
 
 	#[beet_core::test]

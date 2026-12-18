@@ -257,7 +257,7 @@ impl Default for ScriptLimits {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::scripting::dynamic::test_support::*;
+	use crate::scripting::dynamic::test_ext::*;
 	use beet_core::prelude::*;
 
 	/// Resolve `ident` and check it against `config`, the shape every write

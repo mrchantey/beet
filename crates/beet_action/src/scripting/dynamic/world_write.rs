@@ -452,7 +452,7 @@ source, so writing it would rewrite what runs"
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::scripting::dynamic::test_support::*;
+	use crate::scripting::dynamic::test_ext::*;
 	use beet_core::prelude::*;
 
 	/// One component, as the map a spawn takes.

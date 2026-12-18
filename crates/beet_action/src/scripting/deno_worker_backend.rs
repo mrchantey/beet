@@ -215,7 +215,7 @@ fn set(target: &js_sys::Object, key: &str, value: &JsValue) -> Result<()> {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::scripting::test_support::*;
+	use crate::scripting::test_ext::*;
 	use beet_core::prelude::*;
 
 	#[beet_core::test]

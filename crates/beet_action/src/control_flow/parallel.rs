@@ -73,6 +73,7 @@ impl Parallel {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::actions::test_ext::Gate;
 
 	fn outcome_fail() -> Action<(), Outcome<(), ()>> {
 		Action::new_pure(|_: ActionContext| Outcome::Fail(()).xok())
@@ -137,9 +138,10 @@ mod tests {
 	async fn a_fail_stops_its_siblings() {
 		let mut world = AsyncPlugin::world();
 		let slow = Store::<bool>::default();
+		let gate = Gate::default();
 		let parallel = world
 			.spawn((Parallel::new(), children![
-				crate::actions::test_support::sleep_then_set(30, slow.clone()),
+				gate.action(slow.clone()),
 				outcome_fail(),
 			]))
 			.id();
@@ -149,7 +151,7 @@ mod tests {
 			.await
 			.unwrap()
 			.xpect_eq(Outcome::Fail(()));
-		crate::actions::test_support::settle(&mut world, 80).await;
+		gate.release(&mut world, 0).await;
 		slow.get().xpect_false();
 	}
 

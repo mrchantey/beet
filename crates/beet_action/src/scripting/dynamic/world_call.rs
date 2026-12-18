@@ -487,7 +487,7 @@ mod dotted {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::scripting::dynamic::test_support::*;
+	use crate::scripting::dynamic::test_ext::*;
 	use beet_core::prelude::*;
 
 	/// The headline capability: a write lands before the read that follows it,

@@ -76,6 +76,8 @@ impl Plugin for ActionPlugin {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	// beet_core's, not this crate's own test helpers the prelude also reaches
+	use beet_core::prelude::test_ext;
 
 	/// Every type this crate's plugins register is named by a def id of its
 	/// own.

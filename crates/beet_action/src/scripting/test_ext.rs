@@ -1,6 +1,6 @@
 //! Shared fixtures for the [`Script`] tests.
 use crate::prelude::*;
-pub(crate) use crate::scripting::dynamic::test_support::test_world;
+pub(crate) use crate::scripting::dynamic::test_ext::test_world;
 use beet_core::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
