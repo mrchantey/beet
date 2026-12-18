@@ -239,6 +239,12 @@ impl StateEncryption {
 // native only: `tofu init` is the native cli, so every caller is
 #[cfg(all(test, not(target_arch = "wasm32")))]
 impl StateEncryption {
+	/// The passphrase a test falls back to, long enough for pbkdf2, which
+	/// refuses one shorter than [`Self::PBKDF2_MIN_PASSPHRASE`].
+	const TEST_PASSPHRASE: &str = "beet-test-state-passphrase";
+	/// The shortest passphrase OpenTofu's pbkdf2 key provider accepts.
+	const PBKDF2_MIN_PASSPHRASE: usize = 16;
+
 	/// Set the default passphrase variable for a test that reaches `tofu
 	/// init` under an encrypted-by-default stack, when the environment (the
 	/// runner's document, on a machine with the identity) carries none.
@@ -249,7 +255,7 @@ impl StateEncryption {
 			unsafe {
 				env_ext::set_var(
 					Stack::DEFAULT_STATE_PASSPHRASE,
-					"test-passphrase",
+					Self::TEST_PASSPHRASE,
 				)
 			}
 			.ok();
@@ -260,6 +266,16 @@ impl StateEncryption {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// REGRESSION: the fallback was 15 characters, which tofu refuses, so
+	/// every test reaching `tofu init` failed wherever the identity was
+	/// absent, as in a sandbox whose home is the runner's.
+	#[beet_core::test]
+	fn the_test_passphrase_satisfies_pbkdf2() {
+		StateEncryption::TEST_PASSPHRASE
+			.len()
+			.xpect_greater_or_equal_to(StateEncryption::PBKDF2_MIN_PASSPHRASE);
+	}
 
 	#[beet_core::test]
 	fn none_emits_nothing() {
