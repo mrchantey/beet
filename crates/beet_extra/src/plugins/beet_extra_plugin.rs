@@ -49,15 +49,15 @@ impl Plugin for BeetExtraPlugin {
 	}
 }
 
-#[cfg(test)]
+// the asset plugin is there for the ml plugins' assets, so the case needs
+// bevy's
+#[cfg(all(test, feature = "bevy_default"))]
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
 	/// Every type this crate's plugins register is named by a def id of its
-	/// own. The asset plugin is there for the ml plugins' assets, so the
-	/// case needs bevy's.
-	#[cfg(feature = "bevy_default")]
+	/// own.
 	#[beet_core::test]
 	fn names_every_stored_type_apart() {
 		test_ext::def_ids_apart((
