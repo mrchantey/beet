@@ -7,7 +7,9 @@ use beet_core::prelude::*;
 /// [`BOOT_GRACE`](Self::BOOT_GRACE) after it spawned: a server only listens
 /// once its entity is called, by [`CallOnReady`] or a load's root, and
 /// one spawned with neither otherwise stays silent forever. A server in an
-/// [`Inert`] tree is never booted by design, so is never warned of.
+/// [`Inert`] tree is never booted by design, so is never warned of, and a
+/// world with no [`Time<Real>`], ie one built from its plugins alone, has no
+/// grace to time, so is never watched.
 #[derive(Debug, Default, Resource)]
 pub(crate) struct BootWatch {
 	/// When each server not yet booted was first seen, in real time.
@@ -127,5 +129,19 @@ mod test {
 		}
 		let server = app.world().entity(entity).get::<Children>().unwrap()[0];
 		warned(&app, server).xpect_false();
+	}
+
+	/// REGRESSION: the watch required a clock, so every world built from
+	/// its plugins alone, ie a test's, errored each frame a server stood.
+	#[beet_core::test]
+	fn stands_down_without_a_clock() {
+		let mut world = (AsyncPlugin, ServerPlugin).into_world();
+		let entity = world.spawn(stub_server(0, Store::default())).id();
+		world.update_local();
+		world.contains_resource::<Time<Real>>().xpect_false();
+		world
+			.resource::<BootWatch>()
+			.was_warned(entity)
+			.xpect_false();
 	}
 }

@@ -63,9 +63,11 @@ impl Plugin for ServerPlugin {
 		app.add_observer(exchange_stats);
 
 		// a server spawned with nothing to call it says so, rather than
-		// staying silent
-		app.init_resource::<BootWatch>()
-			.add_systems(PostUpdate, BootWatch::watch);
+		// staying silent, where a clock times its grace
+		app.init_resource::<BootWatch>().add_systems(
+			PostUpdate,
+			BootWatch::watch.run_if(resource_exists::<Time<Real>>),
+		);
 	}
 }
 
