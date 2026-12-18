@@ -222,20 +222,27 @@ fmt *args:
 
 #💡 Test
 
+# Every suite, browsers included, the full run each night on main. Every step
+# runs and every test binary within it (`--no-fail-fast`), so one failure hides
+# none after it: the failed steps are listed at the end.
 test-all *args:
-	@if [ ! -d assets ] || [ -z "$(ls -A assets 2>/dev/null)" ]; then \
-		echo "please download the workspace assets: just beet-shared pull"; \
-		exit 1; \
+	#!/usr/bin/env bash
+	set -uo pipefail
+	if [ ! -d assets ] || [ -z "$(ls -A assets 2>/dev/null)" ]; then
+		echo "please download the workspace assets: just beet-shared pull"
+		exit 1
 	fi
-	@if [ ! -d site/assets ] || [ -z "$(ls -A site/assets 2>/dev/null)" ]; then \
-		echo "please download the site assets: just site-shared pull"; \
-		exit 1; \
+	if [ ! -d site/assets ] || [ -z "$(ls -A site/assets 2>/dev/null)" ]; then
+		echo "please download the site assets: just site-shared pull"
+		exit 1
 	fi
-	just check-embedded
-	just check-runtimes
-	just test-core {{ args }}
-	just test-scripting-fallback {{ args }}
-	# `bevy_default`-enabling crates each run in their own cargo invocation —
+	failed=()
+	step() { echo "==> just $*"; just "$@" || failed+=("just $*"); }
+	step check-embedded
+	step check-runtimes
+	step test-core --no-fail-fast {{ args }}
+	step test-scripting-fallback --no-fail-fast {{ args }}
+	# `bevy_default`-enabling crates each run in their own cargo invocation:
 	# unifying `bevy/default` across the whole graph has tripped a mold linker bug.
 	# A second reason since: `bevy/default` turns on `bevy/reflect_auto_register`,
 	# whose inventory pass registers *every* reflected type in the binary, so
@@ -245,12 +252,15 @@ test-all *args:
 	# expansion opens with `use beet_core::prelude::*`, which shadows the call
 	# site), so `-p beet_ui` co-built with any `bevy/default` crate fails three
 	# widget tests. Per-crate, through `_core-features`, is the reliable form.
-	# `|| exit 1` on every loop: a `for` loop exits with the status of its *last*
-	# iteration, so without it a failing package in the middle is silently passed over.
-	for pkg in {{ _extra-pkgs }}; do just test-crate "$pkg" {{ args }} || exit 1; done
-	for pkg in {{ _extra-pkgs-wasm }}; do just test-crate-wasm "$pkg" {{ args }} || exit 1; done
-	just test-crate beet-cli {{ args }}
-	just test-crate beet {{ args }}
+	for pkg in {{ _extra-pkgs }}; do step test-crate "$pkg" --no-fail-fast {{ args }}; done
+	for pkg in {{ _extra-pkgs-wasm }}; do step test-crate-wasm "$pkg" --no-fail-fast {{ args }}; done
+	step test-crate beet-cli --no-fail-fast {{ args }}
+	step test-crate beet --no-fail-fast {{ args }}
+	step test-browser --no-fail-fast {{ args }}
+	if (( ${#failed[@]} )); then
+		printf 'test-all: failed %s\n' "${failed[@]}" >&2
+		exit 1
+	fi
 
 # One crate's tests at its canonical feature set, the set every run of the crate
 # shares: hand-picked `--features` build a new variant of the crate and of
