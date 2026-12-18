@@ -72,7 +72,8 @@ pub(crate) struct RealtimeCall {
 	levels: Arc<CallLevels>,
 	/// The streamer whose connection it is.
 	streamer: RealtimeStreamer,
-	_pump: AsyncTask,
+	/// The task running the connection, which dropping the call cancels.
+	pump: AsyncTask,
 }
 
 /// Whether a call's connection has opened.
@@ -285,6 +286,16 @@ impl RealtimeCall {
 	/// Errors when the agent is in no window, or its tools or session are
 	/// refused.
 	pub(crate) fn open(world: &mut World, agent: Entity) -> Result {
+		Self::open_after(world, agent, async {})
+	}
+
+	/// [`Self::open`], dialing only once `after` resolves, ie the connection
+	/// it replaces has closed.
+	fn open_after(
+		world: &mut World,
+		agent: Entity,
+		after: impl 'static + Send + Future<Output = ()>,
+	) -> Result {
 		if world.entity(agent).contains::<Self>() {
 			return Ok(());
 		}
@@ -327,9 +338,12 @@ impl RealtimeCall {
 			playing: false,
 			levels: levels.clone(),
 			streamer,
-			_pump: world.entity_mut(agent).run_task_local(move |agent| {
-				Self::pump(agent, transport, config, levels, commands)
-			}),
+			pump: world.entity_mut(agent).run_task_local(
+				move |agent| async move {
+					after.await;
+					Self::pump(agent, transport, config, levels, commands).await
+				},
+			),
 		};
 		for item in items {
 			call.send(RealtimeClientEvent::ItemCreate { item });
@@ -426,17 +440,20 @@ impl RealtimeCall {
 	}
 
 	/// Close the agent at `agent`'s connection, its context compacted, and
-	/// open another primed from the summary, telling the person why the
-	/// pause by a [`VoiceReconnecting`] log authored by the agent. An agent
-	/// with no connection has nothing to reconnect.
+	/// open another primed from the summary once the first has closed, so
+	/// the two never overlap, telling the person why the pause by a
+	/// [`VoiceReconnecting`] log authored by the agent. An agent with no
+	/// connection has nothing to reconnect.
 	///
 	/// ## Errors
 	///
 	/// Errors when the agent is in no window, or the call fails to open.
 	pub(crate) fn reconnect(world: &mut World, agent: Entity) -> Result {
-		if world.entity_mut(agent).take::<Self>().is_none() {
+		let Some(closing) = world.entity_mut(agent).take::<Self>() else {
 			return Ok(());
-		}
+		};
+		let closed = closing.pump.ended();
+		drop(closing);
 		world.with_state::<ThreadRecordsQuery, _>(|mut query| -> Result {
 			let post = Post::new_log(
 				query.actor_id(agent)?,
@@ -445,7 +462,7 @@ impl RealtimeCall {
 			)?;
 			query.push_post(agent, post)
 		})?;
-		Self::open(world, agent)?;
+		Self::open_after(world, agent, closed)?;
 		world.get_mut::<Self>(agent).unwrap().phase = CallPhase::Reconnecting;
 		Ok(())
 	}

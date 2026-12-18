@@ -49,6 +49,8 @@ struct AsyncTaskInner {
 	/// The task's waker, so a cancel is observed at once rather than at the
 	/// next unrelated wake.
 	waker: Mutex<Option<Waker>>,
+	/// The wakers of every [`AsyncTask::ended`] waiting on the task.
+	ended: Mutex<Vec<Waker>>,
 	/// How many [`AsyncSpawner::idle`](crate::prelude::AsyncSpawner::idle)
 	/// waits the task is inside, shared with its in-flight count.
 	idle_depth: Arc<AtomicUsize>,
@@ -68,8 +70,10 @@ impl AsyncTask {
 		Fut: Future<Output = ()>,
 	{
 		let inner = self.0.clone();
+		// made outside the future, so a future dropped unpolled still ends
+		let finished = Finished(inner.clone());
 		async move {
-			let _finished = Finished(inner.clone());
+			let _finished = finished;
 			// cancellation is checked first, so a cancelled task never resumes: its
 			// future is dropped unpolled, as a runtime's own cancel would, and code
 			// after an await it was parked on never runs
@@ -85,6 +89,14 @@ impl AsyncTask {
 
 	/// Whether the task has ended, by completing, cancelling or panicking.
 	pub fn is_finished(&self) -> bool { self.0.finished.load(Ordering::SeqCst) }
+
+	/// Resolves once the task has ended, its future dropped with whatever its
+	/// locals held, so work replacing a cancelled task can wait for it to let
+	/// go (a connection, a device) rather than overlap it: take this, drop
+	/// the handle, then await it.
+	pub fn ended(&self) -> impl 'static + Send + Future<Output = ()> {
+		Ended(self.0.clone())
+	}
 
 	/// Whether the task is parked in an
 	/// [`AsyncSpawner::idle`](crate::prelude::AsyncSpawner::idle) wait, ie a
@@ -142,7 +154,34 @@ impl Future for Cancelled {
 struct Finished(Arc<AsyncTaskInner>);
 
 impl Drop for Finished {
-	fn drop(&mut self) { self.0.finished.store(true, Ordering::SeqCst); }
+	fn drop(&mut self) {
+		self.0.finished.store(true, Ordering::SeqCst);
+		if let Ok(mut ended) = self.0.ended.lock() {
+			for waker in ended.drain(..) {
+				waker.wake();
+			}
+		}
+	}
+}
+
+/// Resolves once the task has ended, see [`AsyncTask::ended`].
+struct Ended(Arc<AsyncTaskInner>);
+
+impl Future for Ended {
+	type Output = ();
+	fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+		// the waker lands before the flag is read, so an end between the two
+		// still wakes this poll's successor
+		if let Ok(mut ended) = self.0.ended.lock()
+			&& !ended.iter().any(|waker| waker.will_wake(cx.waker()))
+		{
+			ended.push(cx.waker().clone());
+		}
+		match self.0.finished.load(Ordering::SeqCst) {
+			true => Poll::Ready(()),
+			false => Poll::Pending,
+		}
+	}
 }
 
 #[cfg(all(test, feature = "std"))]
@@ -176,6 +215,29 @@ mod test {
 			.resource::<AsyncSpawner>()
 			.in_flight()
 			.xpect_eq(0);
+	}
+
+	/// A cancelled task's locals are dropped by the time `ended` resolves.
+	#[crate::test]
+	async fn ended_follows_the_cancel() {
+		let mut app = app();
+		let reached = Store::<bool>::default();
+		let task = sleep_then_set(&mut app, &reached);
+		let ended = task.ended();
+		task.cancel();
+		let waiter = Store::<bool>::default();
+		{
+			let waiter = waiter.clone();
+			app.world_mut()
+				.run_task_local(move |_| async move {
+					ended.await;
+					waiter.set(true);
+				})
+				.detach();
+		}
+		app.update_async().await;
+		waiter.get().xpect_true();
+		reached.get().xpect_false();
 	}
 
 	#[crate::test]
