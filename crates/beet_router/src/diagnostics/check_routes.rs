@@ -60,9 +60,17 @@ impl CheckReport {
 	}
 }
 
-/// Run [`CheckReport::check_routes_in`] over every router in the world and
-/// log each [`Diagnostic`] loudly, the dev-serve surfacing path: after a
-/// package reloads every render problem prints to the console at its
+/// Triggered once the `--watch` dev loop has logged a pass over every router,
+/// after its launch settles and after each package reload, carrying every
+/// [`Diagnostic`] the pass found: what a surface naming the loop's problems
+/// reads.
+#[derive(Debug, Clone, Event)]
+pub struct RoutesChecked(pub CheckReport);
+
+/// Run [`CheckReport::check_routes_in`] over every router in the world, log
+/// each [`Diagnostic`] loudly and announce the pass as [`RoutesChecked`], the
+/// dev-serve surfacing path: once a watched launch settles and after each
+/// package reload, every render problem prints to the console at its
 /// severity. `routes` narrows the pass as [`CheckReport::check_routes_in`] does.
 ///
 /// A best-effort console pass: a router that fails to scan is logged and skipped
@@ -79,13 +87,21 @@ pub(crate) async fn log_all_render_diagnostics(
 				.collect::<Vec<_>>()
 		})
 		.await;
+	let mut pass = CheckReport::default();
 	for router in routers {
 		match CheckReport::check_routes_in(world, router, routes.clone()).await
 		{
-			Ok(report) => report.log(),
+			Ok(report) => {
+				report.log();
+				pass.diagnostics.extend(report.diagnostics);
+				pass.checked.extend(report.checked);
+			}
 			Err(error) => error!("render-diagnostics scan failed: {error}"),
 		}
 	}
+	world
+		.with(move |world: &mut World| world.trigger(RoutesChecked(pass)))
+		.await;
 }
 
 impl CheckReport {

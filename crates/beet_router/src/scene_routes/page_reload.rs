@@ -8,8 +8,25 @@ use beet_scene::prelude::*;
 /// of the pages it changed, then a repaint of every in-world [`Navigator`].
 /// A later reload replaces it and so cancels it at its next await, so a burst
 /// of saves never reports the routes a later reload swapped out as errors.
+/// A watched launch starts it too ([`Self::launched`]).
 #[derive(Default, Resource)]
 pub(crate) struct PageReloadTail(Option<AsyncTask>);
+
+impl PageReloadTail {
+	/// Start a watched launch's first report: once its entry settles, the
+	/// render diagnostics of every page, as a reload backing no page directly
+	/// runs them, so the dev loop names what its launch loaded wrong, ie a tag
+	/// a rename left unregistered, before any edit. A reload landing first
+	/// replaces it.
+	pub(crate) fn launched(world: &mut World) {
+		let tail = world.run_task_local(async move |world: AsyncWorld| {
+			TemplatePending::settle(&world).await;
+			log_all_render_diagnostics(&world, None).await;
+			Ok(())
+		});
+		world.get_resource_or_init::<Self>().0 = Some(tail);
+	}
+}
 
 /// Observer: once a package has reloaded, run the render diagnostics of the
 /// pages the change backs (every page when a change backs none directly, a

@@ -657,7 +657,9 @@ pub async fn load_entry(
 /// (`--watch`) the entry's directory watched ([`WatchDir`]), so an edit
 /// there, or to its compiled form, is the store's [`BlobEvent`] and the
 /// package follows it. A package with no source directory to watch, a
-/// record's or a bucket's, watches nothing.
+/// record's or a bucket's, watches nothing. A watched launch is the dev loop,
+/// so once its entry settles it logs the render diagnostics a reload would,
+/// and is loud from its first load rather than its first edit.
 ///
 /// ## Errors
 /// Errors as [`load_entry`] does.
@@ -667,16 +669,21 @@ pub async fn load_launch(
 	cache: BlobCache,
 	watch: bool,
 ) -> Result<Entity> {
-	let watch = watch.then(|| resolved.entry()).flatten().and_then(|entry| {
-		WatchDir::for_entry(&resolved.package_store, entry.as_str())
-	});
-	load_entry(
+	let watch_dir =
+		watch.then(|| resolved.entry()).flatten().and_then(|entry| {
+			WatchDir::for_entry(&resolved.package_store, entry.as_str())
+		});
+	let root = load_entry(
 		world,
 		resolved,
 		cache,
-		(PackageStore, OnSpawn::insert_option(watch)),
+		(PackageStore, OnSpawn::insert_option(watch_dir)),
 	)
-	.await
+	.await?;
+	if watch {
+		world.with(crate::prelude::PageReloadTail::launched).await;
+	}
+	root.xok()
 }
 
 /// Load every [`EntrySecrets`] the entry declared into the process
@@ -1590,5 +1597,57 @@ mod test {
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		TemplatePending::settle_owned(&mut world).await;
 		tone(&mut world).await.xpect_not_eq(before);
+	}
+
+	/// A watched launch is loud from its first load: a tag its entry left
+	/// unregistered is reported once the entry settles, before any edit,
+	/// while an unwatched launch stays quiet.
+	///
+	/// REGRESSION: a `beet serve --watch` over an entry still naming
+	/// `<RoutesDir>`, renamed `<RoutesFolder>`, answered every page 404 and
+	/// logged nothing until an edit reloaded it.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_watched_launch_reports_its_first_load() {
+		for watch in [true, false] {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let passes = Store::<Vec<CheckReport>>::default();
+			let collected = passes.clone();
+			world.add_observer(move |ev: On<RoutesChecked>| {
+				collected.push(ev.event().0.clone())
+			});
+			let store = test_package::store(&[(
+				"main.bsx",
+				r#"<Router><RoutesDir src="."/></Router>"#,
+			)])
+			.await;
+			let resolved = ResolvedEntry::source(store, fwd_path!("main.bsx"));
+			world
+				.run_async_local_then(async move |world| {
+					load_launch(
+						&world,
+						&resolved,
+						BlobCache::new(BlobStore::temp()),
+						watch,
+					)
+					.await
+				})
+				.await
+				.unwrap();
+			world.update_local();
+			AsyncRunner::settle_async_tasks(&mut world).await;
+			let passes = passes.get();
+			if !watch {
+				passes.len().xpect_eq(0);
+				continue;
+			}
+			passes
+				.iter()
+				.flat_map(|pass| &pass.diagnostics)
+				.map(|diagnostic| diagnostic.message.clone())
+				.collect::<Vec<_>>()
+				.join("\n")
+				.xpect_contains("unregistered `RoutesDir`");
+		}
 	}
 }
