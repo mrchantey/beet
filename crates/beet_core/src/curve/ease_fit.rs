@@ -67,6 +67,10 @@ impl EaseFit {
 	const SEARCH_STEPS: (f32, f32) = (0.2, 2e-3);
 	/// The samples across the unit interval a turn is looked for between.
 	const SCAN_STEPS: usize = 128;
+	/// The least share of how far a free piece strays from its start that it
+	/// must rise: between two equal values a css timing function moves
+	/// nothing, and near them its controls outgrow what four digits keep.
+	const MIN_RISE_SHARE: f32 = 0.25;
 	/// A change in value smaller than this is rounding, never a turn.
 	const NOISE: f32 = 1e-5;
 	/// A rise smaller than this is no rise, its piece a constant.
@@ -202,7 +206,19 @@ impl EaseFit {
 		};
 		let straight = EasePiece::linear(knot(start), knot(end));
 		let rise = straight.to.value - straight.from.value;
-		if self.bounds == ControlBounds::Straight || rise.abs() < Self::FLAT {
+		let strays = || {
+			(1..Self::PROBES)
+				.map(|probe| {
+					start + (end - start) * probe as f32 / Self::PROBES as f32
+				})
+				.map(|time| (knot(time).value - straight.from.value).abs())
+				.fold(0., f32::max)
+		};
+		if self.bounds == ControlBounds::Straight
+			|| rise.abs() < Self::FLAT
+			|| (self.bounds == ControlBounds::Free
+				&& rise.abs() < strays() * Self::MIN_RISE_SHARE)
+		{
 			return measured(straight);
 		}
 
@@ -482,6 +498,21 @@ mod test {
 			EaseFunction::BackIn,
 		)
 		.xpect_less_than(1e-4);
+	}
+
+	/// Every free piece rises, so css eases between its two keyframes: a
+	/// bounce's arc from zero back to zero is cut, its controls held near.
+	#[crate::test]
+	fn every_free_piece_rises() {
+		let mut flat = Vec::new();
+		for ease in EaseSpline::EASES {
+			for piece in spline(ease, EaseFit::free()).pieces() {
+				if piece.controls.iter().any(|control| control.y.abs() > 10.) {
+					flat.push(format!("{ease:?} {piece:?}"));
+				}
+			}
+		}
+		flat.xpect_empty();
 	}
 
 	#[crate::test]

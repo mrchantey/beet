@@ -606,20 +606,71 @@ impl RuleSetQuery<'_, '_> {
 		if let Some(value) = self.declared(entity, token, memo) {
 			return Some(value);
 		}
-		// the root fallback in `entity`'s own scope, not its visual root's:
-		// a page built apart and transcluded into a host reads the `:root`
-		// tones of the theme its anchor scopes it under, not the host's
+		let value = self.root_declaration(entity, token, memo)?;
+		self.follow(entity, value, memo)
+	}
+
+	/// The declaration `token` resolves through for `entity` before any alias
+	/// is followed, beside the entity an alias is followed from: `entity`'s
+	/// own or its nearest visual ancestor's, an inherited token, else the
+	/// root's. So an alias chain can be walked a hop at a time, ie to find
+	/// the palette tone `$token:Primary` names. `None` when nothing declares
+	/// it.
+	pub fn declaration(
+		&self,
+		entity: Entity,
+		token: &Token,
+		memo: &mut CascadeMemo,
+	) -> Option<(Entity, TokenValue)> {
+		if let Some(declared) = self.declaring(entity, token, memo) {
+			return Some(declared);
+		}
+		self.root_declaration(entity, token, memo)
+			.map(|value| (entity, value.clone()))
+	}
+
+	/// The declaration of `token` at `entity` or, an inherited token, at its
+	/// nearest visual ancestor declaring it, beside that entity, unfollowed
+	/// and unmemoized, as [`Self::declared`] walks.
+	fn declaring(
+		&self,
+		entity: Entity,
+		token: &Token,
+		memo: &mut CascadeMemo,
+	) -> Option<(Entity, TokenValue)> {
+		match self.cascade(entity, token, memo) {
+			Some(value) => Some((entity, value.clone())),
+			None if token.is_inherited()
+				&& !self.viewports.contains(entity) =>
+			{
+				self.tree
+					.visual_parent(entity)
+					.and_then(|ancestor| self.declaring(ancestor, token, memo))
+			}
+			None => None,
+		}
+	}
+
+	/// The root's declaration of `token` for `entity`, read once the cascade
+	/// and its ancestor walk find none: the stated scheme's class rules, as
+	/// if the root carried it, else the `:root` defaults. Both are read in
+	/// `entity`'s own scope, not its visual root's, so a page built apart and
+	/// transcluded into a host reads the tones of the theme its anchor
+	/// scopes it under, not the host's.
+	fn root_declaration(
+		&self,
+		entity: Entity,
+		token: &Token,
+		memo: &mut CascadeMemo,
+	) -> Option<&TokenValue> {
 		if let Some(media) = memo.media
 			&& let Some(scheme) = media.scheme()
 			&& let Some(value) =
 				self.scheme_value(entity, *scheme, &media, token, memo)
 		{
-			// the stated scheme's class rules, as if the root carried it
-			self.follow(entity, value, memo)
-		} else {
-			// fall back to the `:root` default declarations
-			self.resolve_default(entity, token, memo)
+			return Some(value);
 		}
+		self.default_declaration(entity, token, memo)
 	}
 
 	/// The value of `token` declared at `entity` or, an inherited token, at
@@ -730,7 +781,7 @@ impl RuleSetQuery<'_, '_> {
 	/// ties go to the later rule, a nearer layer's being later, mirroring CSS
 	/// source order (and the serialized stylesheet) so a theme override
 	/// appended after another author rule wins on both. The `:root` defaults
-	/// are no part of it: [`Self::resolve_default`] applies them after the
+	/// are no part of it: [`Self::root_declaration`] reads them after the
 	/// ancestor walk, so a matching rule (eg `.dark-scheme`) can override one.
 	fn cascade_in(
 		&self,
@@ -878,18 +929,18 @@ impl RuleSetQuery<'_, '_> {
 			.collect()
 	}
 
-	/// Resolves `token` against the `:root` defaults of `entity`'s layers,
-	/// nearest first, so a scope's tones shadow the global ones: the
+	/// The declaration of `token` in the `:root` defaults of `entity`'s
+	/// layers, nearest first, so a scope's tones shadow the global ones: the
 	/// lowest-priority fallback consulted once the cascade and ancestor walk
 	/// find nothing. Each scope's defaults are read through the
 	/// [`UserDefaults`] of the surface `entity` renders on first, so a
 	/// user's tones shadow the scope's own.
-	fn resolve_default(
+	fn default_declaration(
 		&self,
 		entity: Entity,
 		token: &Token,
 		memo: &mut CascadeMemo,
-	) -> Option<Value> {
+	) -> Option<&TokenValue> {
 		// no user lays anything over a scope: walk to no surface
 		let user = match self.user_defaults.is_empty() {
 			true => None,
@@ -897,22 +948,20 @@ impl RuleSetQuery<'_, '_> {
 				.surface(entity, memo)
 				.and_then(|surface| self.user_defaults.get(surface).ok()),
 		};
-		let value =
-			self.layers(entity, memo)
-				.into_iter()
-				.rev()
-				.find_map(|scope| {
-					user.and_then(|user| user.get(scope))
-						.and_then(|rule| rule.get(token).ok().flatten())
-						.or_else(|| {
-							self.layer(scope)?
-								.default_rule()
-								.get(token)
-								.ok()
-								.flatten()
-						})
-				})?;
-		self.follow(entity, value, memo)
+		self.layers(entity, memo)
+			.into_iter()
+			.rev()
+			.find_map(|scope| {
+				user.and_then(|user| user.get(scope))
+					.and_then(|rule| rule.get(token).ok().flatten())
+					.or_else(|| {
+						self.layer(scope)?
+							.default_rule()
+							.get(token)
+							.ok()
+							.flatten()
+					})
+			})
 	}
 
 	/// The surface `entity` renders on: the one its nearest self or

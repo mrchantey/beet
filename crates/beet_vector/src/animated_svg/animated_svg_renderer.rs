@@ -5,8 +5,9 @@ use beet_net::prelude::*;
 
 /// Answers `image/svg+xml`, a tree's outermost `<svg>` written as an
 /// [`AnimatedSvg`] playing the timeline the site above it was baked into
-/// ([`BakedTimeline`]), in the scheme the request pins (`--color-scheme`).
-/// So `beet render --accept=image/svg+xml` writes a picture's animated svg,
+/// ([`BakedTimeline`]), in the scheme the request pins (`--color-scheme`) and
+/// the form it chooses (`--svg-animation`, [`SvgAnimationParams`]). So
+/// `beet render --accept=image/svg+xml` writes a picture's animated svg,
 /// and a served route answers the same to a client accepting it. A tree with
 /// no `<svg>` is refused with `406`.
 #[derive(Debug, Default, Clone)]
@@ -30,7 +31,9 @@ impl DocRenderer for AnimatedSvgRenderer {
 		if let Some(scheme) = ColorSchemeParams::of(cx.request) {
 			picture = picture.with_scheme(scheme);
 		}
-		let svg = AnimatedSvg::of(picture).write(cx.world)?;
+		let svg = AnimatedSvg::of(picture)
+			.with_animation(SvgAnimationParams::of(cx.request)?)
+			.write(cx.world)?;
 		MediaBytes::new_string(MediaType::Svg, svg).xok()
 	}
 }

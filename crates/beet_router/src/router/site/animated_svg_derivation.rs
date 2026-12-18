@@ -4,16 +4,18 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
+use beet_vector::prelude::*;
 
 /// `<AnimatedSvgDerivation src="pictures/logo.bsx" folder="assets/logo"/>`:
 /// the document `src` built in this declaration's scope, its actions baked into
 /// its timeline, and its picture, the outermost `<svg>`, written as an
 /// animated svg (the glossary's Animated svg, [`AnimatedSvgRenderer`]) into
 /// `<folder>/<src stem>.svg` in the store this entity resolves by ancestry,
-/// in `scheme`, light unless set.
+/// in `scheme`, light unless set, and animating itself in `animation`, SMIL
+/// unless set, css being the form a themed page uses ([`SvgAnimation`]).
 ///
 /// ```html
-/// <AnimatedSvgDerivation src="pictures/logo.bsx" folder="assets/logo"/>
+/// <AnimatedSvgDerivation src="pictures/logo.bsx" folder="assets/logo" animation=SvgAnimation::Css/>
 /// ```
 ///
 /// The declaration is its own producing action. Its [`Derivation`] is
@@ -37,16 +39,22 @@ pub async fn AnimatedSvgDerivation(
 	#[field]
 	#[reflect(default)]
 	scheme: Option<ColorScheme>,
+	/// The form it animates itself in, SMIL unless set.
+	#[field]
+	#[reflect(default)]
+	animation: Option<SvgAnimation>,
 	cx: ActionContext<BlobStore>,
 ) -> Result<EntityBody> {
 	let declaration = AnimatedSvgDerivation {
 		src,
 		folder,
 		scheme,
+		animation,
 	};
 	let request = Request::get("/")
 		.with_header::<header::Accept>(vec![MediaType::Svg])
-		.with_param(ColorSchemeParams::KEY, declaration.scheme().keyword());
+		.with_param(ColorSchemeParams::KEY, declaration.scheme().keyword())
+		.with_param(SvgAnimationParams::KEY, declaration.animation().keyword());
 	let rendered = DocumentRender::new(declaration.src.clone())
 		.with_scope(cx.id())
 		.render(&cx.world(), request.parts().clone())
@@ -83,6 +91,9 @@ impl AnimatedSvgDerivation {
 		self.scheme.unwrap_or(ColorScheme::Light)
 	}
 
+	/// The form the svg animates itself in.
+	fn animation(&self) -> SvgAnimation { self.animation.unwrap_or_default() }
+
 	/// The [`Derivation`] this declaration declares.
 	pub fn derivation(&self) -> Result<Derivation> {
 		Derivation::new(self.manifest()?)
@@ -90,6 +101,10 @@ impl AnimatedSvgDerivation {
 			.with_value(ProvenanceValue::new(
 				"scheme",
 				self.scheme().keyword().as_bytes(),
+			))
+			.with_value(ProvenanceValue::new(
+				"animation",
+				self.animation().keyword().as_bytes(),
 			))
 			.xok()
 	}
@@ -140,9 +155,12 @@ mod test {
 	}
 
 	/// A package of [`grow`] turning white, linked beneath a declaration of
-	/// its animated svg into `assets/grow`, answering the declaration and the
-	/// store.
-	async fn setup(world: &mut World) -> (Entity, BlobStore) {
+	/// its animated svg into `assets/grow` in `animation`, answering the
+	/// declaration and the store.
+	async fn setup(
+		world: &mut World,
+		animation: Option<SvgAnimation>,
+	) -> (Entity, BlobStore) {
 		let (store, linked) =
 			test_package::link_files(world, &[("grow.bsx", &grow("#FFFFFF"))])
 				.await;
@@ -151,6 +169,7 @@ mod test {
 				src: DocPath::parse("grow.bsx").unwrap(),
 				folder: fwd_path!("assets/grow"),
 				scheme: None,
+				animation,
 			}]))
 			.flush();
 		let declaration =
@@ -173,14 +192,18 @@ mod test {
 			.unwrap()
 	}
 
+	/// A world deriving files.
+	fn world() -> World {
+		(AsyncPlugin, BsxDefaultsPlugin, RouterPlugin, VectorPlugin)
+			.into_world()
+	}
+
 	/// The document's tween is written as SMIL, and an edit to the document
 	/// makes the file stale.
 	#[beet_core::test]
 	async fn derives_an_animated_svg() {
-		let mut world =
-			(AsyncPlugin, BsxDefaultsPlugin, RouterPlugin, VectorPlugin)
-				.into_world();
-		let (declaration, store) = setup(&mut world).await;
+		let mut world = world();
+		let (declaration, store) = setup(&mut world, None).await;
 		ensure(&mut world, declaration, &store)
 			.await
 			.xpect_eq(Freshness::Missing);
@@ -202,5 +225,22 @@ mod test {
 				grow("#FFFFFF").as_bytes(),
 			)),
 		);
+	}
+
+	/// The css form writes the tween as keyframes.
+	#[beet_core::test]
+	async fn derives_the_css_form() {
+		let mut world = world();
+		let (declaration, store) =
+			setup(&mut world, Some(SvgAnimation::Css)).await;
+		ensure(&mut world, declaration, &store)
+			.await
+			.xpect_eq(Freshness::Missing);
+		let svg = store.get(&fwd_path!("assets/grow/grow.svg")).await.unwrap();
+		str::from_utf8(&svg)
+			.unwrap()
+			.xpect_contains("{fill:#000000}to{fill:#FFFFFF}}")
+			.xnot()
+			.xpect_contains("<animate");
 	}
 }

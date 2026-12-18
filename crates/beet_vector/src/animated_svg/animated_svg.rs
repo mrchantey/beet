@@ -34,6 +34,8 @@ use core::time::Duration;
 pub struct AnimatedSvg {
 	/// The picture and the timeline it plays.
 	picture: TimelinePicture,
+	/// The form it animates in.
+	animation: SvgAnimation,
 }
 
 impl AnimatedSvg {
@@ -41,7 +43,12 @@ impl AnimatedSvg {
 	pub fn new(view: Entity) -> Self { Self::of(TimelinePicture::new(view)) }
 
 	/// The animated svg of `picture`.
-	pub(crate) fn of(picture: TimelinePicture) -> Self { Self { picture } }
+	pub(crate) fn of(picture: TimelinePicture) -> Self {
+		Self {
+			picture,
+			animation: default(),
+		}
+	}
 
 	/// This picture playing `baked`, the timeline the document built at
 	/// `site` was baked into.
@@ -65,6 +72,12 @@ impl AnimatedSvg {
 		self
 	}
 
+	/// This picture animating itself in `animation`, SMIL unless set.
+	pub fn with_animation(mut self, animation: SvgAnimation) -> Self {
+		self.animation = animation;
+		self
+	}
+
 	/// The `<svg>` written.
 	pub fn view(&self) -> Entity { self.picture.view() }
 
@@ -72,7 +85,8 @@ impl AnimatedSvg {
 	///
 	/// # Errors
 	/// Errors where the view is no `<svg>`, the timeline cannot be shown, or
-	/// a change cannot be animated, ie an ease between two theme tones.
+	/// a change cannot be animated in its form, ie an ease between two theme
+	/// tones in SMIL or of a `viewBox` in css.
 	pub fn write(&self, world: &mut World) -> Result<String> {
 		self.element(world)?.write().xok()
 	}
@@ -82,19 +96,25 @@ impl AnimatedSvg {
 	pub(crate) fn element(&self, world: &mut World) -> Result<SvgElement> {
 		let view = self.view();
 		let site = self.picture.baked().map(|baked| baked.site);
+		let paints = self.animation.paints();
 		// 1. the picture between each two structural edits
 		let mut trees = Vec::new();
 		for instant in self.instants() {
 			self.picture.show(world, instant)?;
-			trees.push((instant, PictureTree::read(world, view, site)?));
+			trees
+				.push((instant, PictureTree::read(world, view, site, paints)?));
 		}
 		let union = PictureUnion::new(trees)?;
 		// 2. every change the timeline makes to it as written
-		let changes = ChangeReader::read(&self.picture, world)?;
-		// 3. its end, the still copy
+		let changes = ChangeReader::read(&self.picture, world, self.animation)?;
+		let changes = ChangeList(&changes);
+		// 3. its end, the still copy or the plain styles
 		self.picture.show(world, self.picture.duration())?;
-		let end = PictureTree::read(world, view, site)?;
-		SmilWriter { changes: &changes }.write(&union, &end)
+		let end = PictureTree::read(world, view, site, paints)?;
+		match self.animation {
+			SvgAnimation::Smil => SmilWriter { changes }.write(&union, &end),
+			SvgAnimation::Css => CssWriter { changes }.write(&union, &end),
+		}
 	}
 
 	/// The instants the picture's structure may change at: its start, then

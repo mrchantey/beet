@@ -1,5 +1,5 @@
 //! Animated svgs of one beetmania fixture, each timeline written as SMIL and
-//! its still end drawn as the sampler's.
+//! as css, and each end drawn as the sampler's.
 use super::*;
 use crate::prelude::*;
 use beet_core::prelude::reflect_value_ext;
@@ -155,17 +155,39 @@ pub(super) fn body(
 	body
 }
 
-/// `timeline` played by the fixture, its animated svg's tree, `world` left
-/// showing its end.
+/// `timeline` played by the fixture, its animated svg's tree as SMIL, `world`
+/// left showing its end.
 fn animate(
 	world: &mut World,
+	timeline: impl FnOnce(&World) -> Timeline,
+) -> Result<SvgElement> {
+	animate_in(world, SvgAnimation::Smil, timeline)
+}
+
+/// `timeline` played by the fixture, its animated svg's tree in `animation`,
+/// `world` left showing its end.
+fn animate_in(
+	world: &mut World,
+	animation: SvgAnimation,
 	timeline: impl FnOnce(&World) -> Timeline,
 ) -> Result<SvgElement> {
 	let (view, site) = fixture(world);
 	let baked = baked(world, timeline, site);
 	AnimatedSvg::new(view)
+		.with_animation(animation)
 		.with_timeline(world, &baked, site)?
 		.element(world)
+}
+
+/// The text of the `<style>` of `svg`.
+fn sheet(svg: &SvgElement) -> String {
+	tagged(svg, "style")
+		.first()
+		.and_then(|style| match style.children.first() {
+			Some(SvgNode::Text(text)) => Some(text.to_string()),
+			_ => None,
+		})
+		.unwrap_or_default()
 }
 
 /// `timeline` baked for the scene at `site`.
@@ -212,18 +234,21 @@ fn tagged<'a>(element: &'a SvgElement, tag: &str) -> Vec<&'a SvgElement> {
 }
 
 #[beet_core::test]
-fn writes_smil_numbers() {
-	SmilNumber::of(0.5).xpect_eq(".5");
-	SmilNumber::of(-0.25).xpect_eq("-.25");
-	SmilNumber::of(1. / 3.).xpect_eq(".3333");
-	SmilNumber::of(-0.00001).xpect_eq("0");
-	SmilNumber::of(2.).xpect_eq("2");
-	SmilNumber::scale(Vec2::splat(1.5)).xpect_eq("1.5");
-	SmilNumber::scale(Vec2::new(1., 2.)).xpect_eq("1 2");
-	SmilNumber::seconds(Duration::from_micros(1_234_567)).xpect_eq("1.235");
-	SmilNumber::seconds(millis(600)).xpect_eq(".6");
-	SmilNumber::key_time(1. / 3., millis(600)).xpect_eq(".3333");
-	SmilNumber::key_time(1. / 3., Duration::from_secs(60)).xpect_eq(".333333");
+fn writes_svg_numbers() {
+	SvgNumber::of(0.5).xpect_eq(".5");
+	SvgNumber::of(-0.25).xpect_eq("-.25");
+	SvgNumber::of(1. / 3.).xpect_eq(".3333");
+	SvgNumber::of(-0.00001).xpect_eq("0");
+	SvgNumber::of(2.).xpect_eq("2");
+	SvgNumber::scale(Vec2::splat(1.5)).xpect_eq("1.5");
+	SvgNumber::scale(Vec2::new(1., 2.)).xpect_eq("1 2");
+	SvgNumber::seconds(Duration::from_micros(1_234_567)).xpect_eq("1.235");
+	SvgNumber::seconds(millis(600)).xpect_eq(".6");
+	SvgNumber::key_time(1. / 3., millis(600)).xpect_eq(".3333");
+	SvgNumber::key_time(1. / 3., Duration::from_secs(60)).xpect_eq(".333333");
+	SvgNumber::millis(Duration::from_micros(1_234_567)).xpect_eq("1235ms");
+	SvgNumber::percent(1. / 3., millis(600)).xpect_eq("33.33%");
+	SvgNumber::percent(1. / 3., Duration::from_secs(60)).xpect_eq("33.3333%");
 }
 
 /// A picture with no timeline is written as it is, with no animation.
@@ -292,25 +317,65 @@ fn draws_its_still_end_as_the_last_frame() {
 		);
 }
 
-/// An ease between two theme tones is refused, naming its address.
+/// The seed's fill eased between two theme tones over 600ms.
+fn between_tones(world: &World) -> Timeline {
+	let mut timeline = Timeline::default();
+	timeline.push_ease(
+		field::<Fill>(world, "seed", "paint"),
+		Segment::new(
+			paint(world, "$token:Primary"),
+			paint(world, "$token:Secondary"),
+		)
+		.lasting(millis(600)),
+	);
+	timeline
+}
+
+/// An ease between two theme tones is refused in SMIL, naming its address
+/// and the css form.
 #[beet_core::test]
 fn refuses_an_ease_between_tones() {
 	let mut world = world();
-	animate(&mut world, |world| {
-		let mut timeline = Timeline::default();
-		timeline.push_ease(
-			field::<Fill>(world, "seed", "paint"),
-			Segment::new(
-				paint(world, "$token:Primary"),
-				paint(world, "$token:Secondary"),
-			)
-			.lasting(millis(600)),
-		);
-		timeline
-	})
-	.unwrap_err()
-	.to_string()
-	.xpect_contains("theme tones");
+	animate(&mut world, between_tones)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("theme tones")
+		.xpect_contains("SvgAnimation::Css");
+}
+
+/// The fixture's structural edits: a dot inserted at 100ms, the seed's fill
+/// set at 200ms, the bottom removed at 400ms and the seed moved into the
+/// nest at 500ms.
+fn structural(world: &World) -> Timeline {
+	let mut timeline = Timeline::default();
+	timeline
+		.push(millis(100), TimelineEdit::Patch {
+			target: place("view/+3lf2a7kq3xc2a"),
+			op: PatchOp::Insert {
+				after: Some(EntityKey::parse("seed").unwrap()),
+				components: body(world, &[
+					&CircleShape { radius: 0.1 },
+					&Transform::from_xyz(0.5, 0.5, 0.),
+					&Fill::new(Paint::parse("#00ff00").unwrap()),
+				]),
+			},
+		})
+		.push(millis(200), TimelineEdit::Patch {
+			target: field::<Fill>(world, "seed", "paint"),
+			op: PatchOp::Set(paint(world, "#0000ff")),
+		})
+		.push(millis(400), TimelineEdit::Patch {
+			target: place("bottom"),
+			op: PatchOp::Remove,
+		})
+		.push(millis(500), TimelineEdit::Patch {
+			target: place("seed"),
+			op: PatchOp::Move {
+				parent: Some(EntityKey::parse("nest").unwrap()),
+				after: None,
+			},
+		});
+	timeline
 }
 
 /// A set is a `<set>` at its time, an inserted element is hidden until its
@@ -319,38 +384,7 @@ fn refuses_an_ease_between_tones() {
 #[beet_core::test]
 fn writes_a_set_and_each_structural_edit() {
 	let mut world = world();
-	let svg = animate(&mut world, |world| {
-		let mut timeline = Timeline::default();
-		timeline
-			.push(millis(100), TimelineEdit::Patch {
-				target: place("view/+3lf2a7kq3xc2a"),
-				op: PatchOp::Insert {
-					after: Some(EntityKey::parse("seed").unwrap()),
-					components: body(world, &[
-						&CircleShape { radius: 0.1 },
-						&Transform::from_xyz(0.5, 0.5, 0.),
-						&Fill::new(Paint::parse("#00ff00").unwrap()),
-					]),
-				},
-			})
-			.push(millis(200), TimelineEdit::Patch {
-				target: field::<Fill>(world, "seed", "paint"),
-				op: PatchOp::Set(paint(world, "#0000ff")),
-			})
-			.push(millis(400), TimelineEdit::Patch {
-				target: place("bottom"),
-				op: PatchOp::Remove,
-			})
-			.push(millis(500), TimelineEdit::Patch {
-				target: place("seed"),
-				op: PatchOp::Move {
-					parent: Some(EntityKey::parse("nest").unwrap()),
-					after: None,
-				},
-			});
-		timeline
-	})
-	.unwrap();
+	let svg = animate(&mut world, structural).unwrap();
 	let sets = tagged(&svg, "set");
 	sets.iter()
 		.any(|set| {
@@ -517,4 +551,198 @@ fn splits_a_matrix_into_parts() {
 			Vec2::new(parts.skew.to_radians().tan(), 1.),
 		) * Mat2::from_diagonal(parts.scale);
 	rebuilt.abs_diff_eq(linear, 1e-4).xpect_true();
+}
+
+/// The fixture's run as css: plain styles the end, each change a keyframes
+/// animation filling backward, `BackOut` one bezier past one, and the
+/// shape's transform as css's parts about its origin.
+#[beet_core::test]
+fn writes_each_ease_as_keyframes() {
+	let mut world = world();
+	let svg = animate_in(&mut world, SvgAnimation::Css, grow).unwrap();
+	tagged(&svg, "animate").xpect_empty();
+	let sheet = sheet(&svg);
+	sheet
+		.clone()
+		.xpect_contains("{scale:0}to{scale:1}}")
+		.xpect_contains("{fill:#FF0000}to{fill:#0000FF}}")
+		.xpect_contains(
+			"transform-origin:0 0;translate:.4px .4px;transform:none",
+		)
+		.xpect_contains("600ms cubic-bezier(.3333,1.5672,.6667,1) 0ms");
+	// the plain styles are the end
+	tagged(&svg, "circle")[0]
+		.attribute("fill")
+		.xpect_eq(Some("#0000FF"));
+	svg.write().xpect_snapshot();
+}
+
+/// The css form's plain styles, which reduced motion and a rasterizer show,
+/// draw as the sampler's last frame.
+#[beet_core::test]
+fn draws_its_css_end_as_the_last_frame() {
+	let mut world = world();
+	let (view, site) = fixture(&mut world);
+	let baked = baked(&mut world, grow, site);
+	let svg = AnimatedSvg::new(view)
+		.with_animation(SvgAnimation::Css)
+		.with_timeline(&world, &baked, site)
+		.unwrap()
+		.write(&mut world)
+		.unwrap();
+	let fit = RasterFit::Width(240);
+	SvgRasterizer::default()
+		.parse(&svg)
+		.unwrap()
+		.render(fit)
+		.unwrap()
+		.xpect_agrees_with(
+			&TimelineRenderer::new(view)
+				.with_timeline(&world, &baked, site)
+				.unwrap()
+				.with_fit(fit)
+				.frame(&mut world, millis(600))
+				.unwrap(),
+		);
+}
+
+/// Every class and keyframes name begins with a digest of the file, so two
+/// different files share none, and nothing is selected by id or bare
+/// element, which `<InlineSvg/>` would leave unprefixed.
+#[beet_core::test]
+fn names_its_rules_by_a_digest() {
+	let names = |timeline: fn(&World) -> Timeline| {
+		let mut world = world();
+		let svg = animate_in(&mut world, SvgAnimation::Css, timeline).unwrap();
+		let sheet = sheet(&svg);
+		let prefix = sheet
+			.split('.')
+			.nth(1)
+			.and_then(|rest| rest.split('-').next())
+			.unwrap()
+			.to_string();
+		// each selector, what precedes a block, is a class under the prefix,
+		// a keyframe or an at-rule, never an id or a bare element
+		let segments = sheet.split('{').collect::<Vec<_>>();
+		for segment in &segments[..segments.len() - 1] {
+			let selector = segment.rsplit(['}', ';']).next().unwrap();
+			let keyframe = selector.split(',').all(|part| {
+				["from", "to"].contains(&part) || part.ends_with('%')
+			});
+			(selector.starts_with(&format!(".{prefix}-"))
+				|| selector.starts_with('@')
+				|| keyframe)
+				.xpect_true();
+			for name in sheet
+				.split("@keyframes ")
+				.skip(1)
+				.map(|rest| rest.split('{').next().unwrap())
+			{
+				name.xpect_starts_with(&format!("{prefix}-"));
+			}
+		}
+		prefix
+	};
+	let first = names(grow);
+	first.len().xpect_eq(8);
+	first.clone().xpect_eq(names(grow));
+	(first == names(between_tones)).xpect_false();
+}
+
+/// An ease between two theme tones in css writes each tone as its variable,
+/// its hex the fallback, so the page's theme reaches it, while the plain
+/// attribute is the end's hex, as a rasterizer reads it.
+#[beet_core::test]
+fn follows_tones_in_css() {
+	let mut world = world();
+	let svg = animate_in(&mut world, SvgAnimation::Css, between_tones).unwrap();
+	let sheet = sheet(&svg);
+	sheet
+		.xpect_contains("{fill:var(--org-beet-ui-themeTones-primary-40, #")
+		.xpect_contains("to{fill:var(--org-beet-ui-themeTones-secondary-40, #")
+		.xpect_contains("@media all{");
+	tagged(&svg, "circle")[0]
+		.attribute("fill")
+		.unwrap()
+		.xpect_starts_with("#");
+}
+
+/// A change css has no property for, ie a `viewBox`, is refused naming the
+/// SMIL form.
+#[beet_core::test]
+fn refuses_a_view_box_in_css() {
+	let mut world = world();
+	animate_in(&mut world, SvgAnimation::Css, |_| {
+		let mut timeline = Timeline::default();
+		timeline.push_ease(
+			SceneAddress::of_attribute("viewBox")
+				.with_place([EntityKey::parse("view").unwrap()]),
+			Segment::new(Value::str("-1 -1 2 2"), Value::str("-2 -2 4 4"))
+				.lasting(millis(600)),
+		);
+		timeline
+	})
+	.unwrap_err()
+	.to_string()
+	.xpect_contains("`viewBox`")
+	.xpect_contains("SvgAnimation::Smil");
+}
+
+/// A polygon whose points change is written as a path, whose `d` css eases.
+#[beet_core::test]
+fn writes_a_moving_polygon_as_a_path() {
+	let mut world = world();
+	let triangle =
+		|tip: f32| vec![Vec2::ZERO, Vec2::new(0.5, 0.), Vec2::new(0., tip)];
+	let (view, site) = picture(&mut world, |world, view| {
+		vec![part(world, view, "tri", PolygonShape {
+			vertices: triangle(0.5),
+			round: 0.,
+		})]
+	});
+	let baked = baked(
+		&mut world,
+		|world| {
+			let mut timeline = Timeline::default();
+			timeline.push_ease(
+				field::<PolygonShape>(world, "tri", "vertices"),
+				Segment::new(
+					stored(world, &triangle(0.5)),
+					stored(world, &triangle(0.9)),
+				)
+				.lasting(millis(600)),
+			);
+			timeline
+		},
+		site,
+	);
+	let svg = AnimatedSvg::new(view)
+		.with_animation(SvgAnimation::Css)
+		.with_timeline(&world, &baked, site)
+		.unwrap()
+		.element(&mut world)
+		.unwrap();
+	tagged(&svg, "polygon").xpect_empty();
+	tagged(&svg, "path")[0]
+		.attribute("d")
+		.unwrap()
+		.xpect_starts_with("M")
+		.xpect_ends_with("Z");
+	sheet(&svg).xpect_contains("{d:path(\"M0 0L");
+}
+
+/// Structural edits in css: an inserted element hidden until its time, a
+/// removed one hidden at the end and from its time, a moved one two copies,
+/// and a set a keyframes animation of no duration.
+#[beet_core::test]
+fn writes_each_structural_edit_in_css() {
+	let mut world = world();
+	let svg = animate_in(&mut world, SvgAnimation::Css, structural).unwrap();
+	let sheet = sheet(&svg);
+	sheet
+		.clone()
+		.xpect_contains("{visibility:hidden}")
+		.xpect_contains("0ms linear 400ms forwards")
+		.xpect_contains("display:inline;animation:");
+	svg.write().xpect_snapshot();
 }

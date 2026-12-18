@@ -42,11 +42,11 @@ A timeline frame is one instant of a timeline drawn as an image, and a timeline 
 
 ## Animated svg
 
-An animated svg is a picture carrying its timeline as its own SMIL animation, so a browser plays it with no runtime (the glossary's Animated svg). It is the `animated_svg` feature, and how it is written is its module docs, `src/animated_svg/mod.rs`.
+An animated svg is a picture carrying its timeline as its own animation, SMIL or css (`SvgAnimation`), so a browser plays it with no runtime (the glossary's Animated svg). It is the `animated_svg` feature, and how it is written is its module docs, `src/animated_svg/mod.rs`.
 
-- **Writing one.** `AnimatedSvg` writes one outermost `<svg>` with the timeline its site was baked into, every change an animation of its own agreeing with the sampler, every paint plain hex in its scheme, and a still copy of its end that reduced motion and anything that cannot animate show. An ease between two theme tones is refused, since SMIL cannot follow a theme.
-- **As `image/svg+xml`.** `AnimatedSvgRenderer`, installed by `VectorPlugin`, answers a render accepting `image/svg+xml` with a tree's outermost `<svg>` animated, in `--color-scheme`, refusing a tree holding none with `406`, so `beet render --accept=image/svg+xml` writes a page's or a document's, each baked first as a png's is. `beet_router`'s `<AnimatedSvgDerivation/>` writes one into a package's files with provenance.
-- **Tested in a browser.** `just test-browser` seeks animated svgs in headless Chromium and checks each instant agrees with the sampler's frame at 1080 square, for every ease and every kind of change.
+- **Writing one.** `AnimatedSvg` writes one outermost `<svg>` with the timeline its site was baked into, every change an animation of its own agreeing with the sampler, every paint plain hex in its scheme, and an end that reduced motion and anything that cannot animate show. SMIL, the default, writes a still copy of its end beside the group that moves, and refuses an ease between two theme tones, since it cannot follow a theme. Css writes one tree, its plain attributes the end, its rules and keyframes named by a digest of the file so two are safe on one page, and a paint following a palette tone as that tone's variable, so a themed page's picture follows a theme change mid animation.
+- **As `image/svg+xml`.** `AnimatedSvgRenderer`, installed by `VectorPlugin`, answers a render accepting `image/svg+xml` with a tree's outermost `<svg>` animated, in `--color-scheme` and `--svg-animation` (`smil` or `css`), refusing a tree holding none with `406`, so `beet render --accept=image/svg+xml` writes a page's or a document's, each baked first as a png's is. `beet_router`'s `<AnimatedSvgDerivation/>` writes one into a package's files with provenance.
+- **Tested in a browser.** `just test-browser` seeks animated svgs in headless Chromium and checks each instant agrees with the sampler's frame at 1080 square, for every ease and every kind of change in both forms, two css files on one page, and a css file following a theme changed mid animation.
 
 ## Tweens
 

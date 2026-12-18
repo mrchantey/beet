@@ -4,65 +4,13 @@ use super::*;
 use crate::prelude::*;
 use core::time::Duration;
 
-/// How an animated svg's numbers are written: at most four decimals with no
-/// leading zero, ie `.3333`, a key time with as many more as place it within
-/// a tenth of a millisecond, and times in whole milliseconds, all Firefox
-/// keeps, written as seconds, ie `1.2`.
-pub(crate) struct SmilNumber;
-
-impl SmilNumber {
-	/// `number` to four decimals, ie `.5` or `-1.25`.
-	pub fn of(number: f32) -> String { Self::rounded(number, 1e4) }
-
-	/// Two numbers apart by a space, ie a translation `1 -.5`.
-	pub fn pair(pair: Vec2) -> String {
-		format!("{} {}", Self::of(pair.x), Self::of(pair.y))
-	}
-
-	/// A scale, one number where both axes agree.
-	pub fn scale(scale: Vec2) -> String {
-		match Self::of(scale.x) == Self::of(scale.y) {
-			true => Self::of(scale.x),
-			false => Self::pair(scale),
-		}
-	}
-
-	/// `share` of `duration` as a key time, to four decimals or as many more
-	/// as place it within a tenth of a millisecond.
-	pub fn key_time(share: f32, duration: Duration) -> String {
-		let tenths = duration.as_secs_f32() * 1e4;
-		let scale =
-			bevy::math::ops::powf(10., bevy::math::ops::log10(tenths).ceil());
-		Self::rounded(share, scale.max(1e4))
-	}
-
-	/// `time` as seconds, to the nearest millisecond.
-	pub fn seconds(time: Duration) -> String {
-		Self::rounded(time.as_secs_f32(), 1e3)
-	}
-
-	/// `number` rounded to a `scale`th, its trailing and leading zeros
-	/// dropped and a negative zero made plain.
-	fn rounded(number: f32, scale: f32) -> String {
-		let number = bevy::math::ops::round(number * scale) / scale + 0.;
-		let text = number.to_string();
-		match text.strip_prefix("0.") {
-			Some(rest) => format!(".{rest}"),
-			None => match text.strip_prefix("-0.") {
-				Some(rest) => format!("-.{rest}"),
-				None => text,
-			},
-		}
-	}
-}
-
 /// Writes a [`PictureUnion`] and its [`Change`]s as one svg animating itself
 /// by SMIL: every element the timeline shows, each change an animation
 /// element of its own beginning at its time, beside a still copy of the end,
 /// which is what shows unless motion is welcome.
 pub(crate) struct SmilWriter<'a> {
 	/// Every change, in the order they begin.
-	pub changes: &'a [Change],
+	pub changes: ChangeList<'a>,
 }
 
 impl SmilWriter<'_> {
@@ -123,7 +71,7 @@ impl SmilWriter<'_> {
 				.with_child(SvgNode::Text(Self::sheet().into()))
 				.into(),
 		);
-		for change in self.of(&root.element, root.start, root.end) {
+		for change in self.changes.of(&root.element, root.start, root.end) {
 			svg.children.push(self.animation(change)?.into());
 		}
 		let mut motion = SvgElement::new("g").with("class", Self::MOTION);
@@ -137,18 +85,6 @@ impl SmilWriter<'_> {
 			still.children.push(Self::still(child, false));
 		}
 		svg.with_child(motion).with_child(still).xok()
-	}
-
-	/// Each change of `element` between `start` and `end`.
-	fn of<'b>(
-		&'b self,
-		element: &'b PictureElement,
-		start: Duration,
-		end: Option<Duration>,
-	) -> impl Iterator<Item = &'b Change> {
-		self.changes.iter().filter(move |change| {
-			change.is_of(element) && change.overlaps(start, end)
-		})
 	}
 
 	/// `attributes` as the animated svg writes them: never a class, since
@@ -198,7 +134,8 @@ impl SmilWriter<'_> {
 			}
 			UnionNode::Element(element) => element,
 		};
-		self.texts(element)
+		self.changes
+			.texts(element)
 			.into_iter()
 			.map(|(text, shown_from, shown_until)| {
 				self.element(
@@ -210,40 +147,6 @@ impl SmilWriter<'_> {
 				.map(SvgNode::from)
 			})
 			.collect()
-	}
-
-	/// The texts `element` shows, each with the span it is shown for: its
-	/// own alone where no change sets its text, since SMIL cannot change
-	/// text.
-	fn texts(
-		&self,
-		element: &UnionElement,
-	) -> Vec<(Option<SmolStr>, Duration, Option<Duration>)> {
-		let mut texts = vec![(None, element.start, element.end)];
-		for change in self
-			.of(&element.element, element.start, element.end)
-			.filter(|change| change.level == ChangeLevel::Text)
-		{
-			let ChangeCurve::Set(text) = &change.curve else {
-				continue;
-			};
-			let Some(last) = texts.last_mut() else {
-				continue;
-			};
-			match last.1 == change.start {
-				// a text set as the element is first shown replaces it
-				true => last.0 = Some(text.as_str().into()),
-				false => {
-					last.2 = Some(change.start);
-					texts.push((
-						Some(text.as_str().into()),
-						change.start,
-						element.end,
-					));
-				}
-			}
-		}
-		texts
 	}
 
 	/// `element` showing `text`, its own where `None`, for `shown`, within a
@@ -261,6 +164,7 @@ impl SmilWriter<'_> {
 		written.attributes =
 			Self::kept(&element.element.attributes, true).collect();
 		let changes = self
+			.changes
 			.of(&element.element, shown.0, shown.1)
 			.filter(|change| change.level != ChangeLevel::Text)
 			.collect::<Vec<_>>();
@@ -311,7 +215,7 @@ impl SmilWriter<'_> {
 		SvgElement::new("set")
 			.with("attributeName", "display")
 			.with("to", value)
-			.with("begin", SmilNumber::seconds(time))
+			.with("begin", SvgNumber::seconds(time))
 	}
 
 	/// `shape` within a `<g>` for each level of its transform that changes,
@@ -412,7 +316,7 @@ impl SmilWriter<'_> {
 		let placed =
 			transform.placed + transform.transform.translation.truncate();
 		let translate = (placed != Vec2::ZERO)
-			.then(|| format!("translate({})", SmilNumber::pair(placed)));
+			.then(|| format!("translate({})", SvgNumber::pair(placed)));
 		if is_off_z {
 			let parts =
 				LinearParts::of(ShapeElement::projection(&transform.transform));
@@ -421,13 +325,13 @@ impl SmilWriter<'_> {
 				(
 					ChangeLevel::Rotate,
 					(parts.angle != 0.).then(|| {
-						format!("rotate({})", SmilNumber::of(parts.angle))
+						format!("rotate({})", SvgNumber::of(parts.angle))
 					}),
 				),
 				(
 					ChangeLevel::Skew,
 					(parts.skew != 0.).then(|| {
-						format!("skewX({})", SmilNumber::of(parts.skew))
+						format!("skewX({})", SvgNumber::of(parts.skew))
 					}),
 				),
 				(ChangeLevel::Scale, Self::scale(parts.scale)),
@@ -436,7 +340,7 @@ impl SmilWriter<'_> {
 		let rotate =
 			match ShapeElement::angle_about_z(transform.transform.rotation) {
 				Some(angle) => (angle != 0.)
-					.then(|| format!("rotate({})", SmilNumber::of(angle))),
+					.then(|| format!("rotate({})", SvgNumber::of(angle))),
 				// a still turn off Z, its projection with no scale
 				None => {
 					let linear = ShapeElement::projection(
@@ -444,10 +348,10 @@ impl SmilWriter<'_> {
 					);
 					format!(
 						"matrix({} {} {} {} 0 0)",
-						SmilNumber::of(linear.x_axis.x),
-						SmilNumber::of(linear.x_axis.y),
-						SmilNumber::of(linear.y_axis.x),
-						SmilNumber::of(linear.y_axis.y)
+						SvgNumber::of(linear.x_axis.x),
+						SvgNumber::of(linear.x_axis.y),
+						SvgNumber::of(linear.y_axis.x),
+						SvgNumber::of(linear.y_axis.y)
 					)
 					.xsome()
 				}
@@ -465,7 +369,7 @@ impl SmilWriter<'_> {
 	/// `scale(..)`, `None` for none.
 	fn scale(scale: Vec2) -> Option<String> {
 		(scale != Vec2::ONE)
-			.then(|| format!("scale({})", SmilNumber::scale(scale)))
+			.then(|| format!("scale({})", SvgNumber::scale(scale)))
 	}
 
 	/// The animation element of `change`: a `<set>` or an `<animate>` of an
@@ -500,10 +404,10 @@ impl SmilWriter<'_> {
 				bevybail!("a text is shown, never animated")
 			}
 		};
-		let begin = SmilNumber::seconds(change.start);
+		let begin = SvgNumber::seconds(change.start);
 		// at least a millisecond, since SMIL drops an ease of none
 		let duration =
-			SmilNumber::seconds(change.duration.max(Duration::from_millis(1)));
+			SvgNumber::seconds(change.duration.max(Duration::from_millis(1)));
 		let element = match (&kind, curve) {
 			(Animated::Attribute(name), ChangeCurve::Set(value)) => {
 				return SvgElement::new("set")
@@ -549,7 +453,7 @@ impl SmilWriter<'_> {
 												control.x.min(Self::CONTROL_X),
 												control.y,
 											)
-											.xmap(SmilNumber::pair)
+											.xmap(SvgNumber::pair)
 										})
 										.join(" ")
 								})
@@ -566,6 +470,9 @@ impl SmilWriter<'_> {
 					None => {}
 				}
 				element
+			}
+			(_, ChangeCurve::Timed { .. }) => {
+				bevybail!("an ease timed whole is css's, never SMIL's")
 			}
 			(kind, ChangeCurve::Steps { mut times, values }) => {
 				// a jump as it ends is half a millisecond early, since
@@ -594,7 +501,7 @@ impl SmilWriter<'_> {
 	fn list(times: &[f32], duration: Duration) -> String {
 		times
 			.iter()
-			.map(|time| SmilNumber::key_time(*time, duration))
+			.map(|time| SvgNumber::key_time(*time, duration))
 			.collect::<Vec<_>>()
 			.join(";")
 	}
@@ -604,14 +511,8 @@ impl SmilWriter<'_> {
 	fn transform_attribute(
 		curve: &ChangeCurve,
 	) -> Result<(Animated, ChangeCurve)> {
-		let values = match curve {
-			ChangeCurve::Set(value) => vec![value.clone()],
-			ChangeCurve::Ease { values, .. }
-			| ChangeCurve::Steps { values, .. } => values.clone(),
-		};
 		let mut kind = None::<&'static str>;
-		let mut arguments = Vec::with_capacity(values.len());
-		for value in &values {
+		let curve = curve.try_map(|value| {
 			let parsed = Self::one_function(value).ok_or_else(|| {
 				bevyhow!(
 					"changes `transform` to `{value}`, which is no one function, \
@@ -625,28 +526,15 @@ impl SmilWriter<'_> {
 				);
 			}
 			kind = Some(parsed.0);
-			arguments.push(parsed.1);
-		}
-		let kind = Animated::Transform(kind.unwrap_or("translate"));
-		let curve = match curve {
-			ChangeCurve::Set(_) => ChangeCurve::Set(arguments.remove(0)),
-			ChangeCurve::Ease { times, splines, .. } => ChangeCurve::Ease {
-				times: times.clone(),
-				values: arguments,
-				splines: splines.clone(),
-			},
-			ChangeCurve::Steps { times, .. } => ChangeCurve::Steps {
-				times: times.clone(),
-				values: arguments,
-			},
-		};
-		(kind, curve).xok()
+			parsed.1.xok()
+		})?;
+		(Animated::Transform(kind.unwrap_or("translate")), curve).xok()
 	}
 
 	/// `value` read as one transform function, its type and its arguments
 	/// apart by spaces, `None` where it is not one function `animateTransform`
 	/// eases.
-	fn one_function(value: &str) -> Option<(&'static str, String)> {
+	pub fn one_function(value: &str) -> Option<(&'static str, String)> {
 		let (name, rest) = value.trim().split_once('(')?;
 		let arguments = rest.strip_suffix(')')?;
 		if arguments.contains('(') {

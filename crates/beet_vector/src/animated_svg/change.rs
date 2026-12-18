@@ -69,6 +69,63 @@ pub(crate) enum ChangeCurve {
 		times: Vec<f32>,
 		values: Vec<String>,
 	},
+	/// From `from` to `to`, its progress `ease` whole, a jump css says as one
+	/// `steps()`: only for a value moving as its progress does, ie a level of
+	/// a shape's transform.
+	Timed {
+		from: String,
+		to: String,
+		ease: EaseFunction,
+	},
+}
+
+impl ChangeCurve {
+	/// This curve with each value `map` answers for it, in order.
+	///
+	/// # Errors
+	/// Errors where `map` errors for a value.
+	pub fn try_map(
+		&self,
+		mut map: impl FnMut(&str) -> Result<String>,
+	) -> Result<Self> {
+		let mut values = |values: &[String]| {
+			values
+				.iter()
+				.map(|value| map(value))
+				.collect::<Result<Vec<_>>>()
+		};
+		match self {
+			Self::Set(value) => {
+				Self::Set(values(core::slice::from_ref(value))?.remove(0))
+			}
+			Self::Ease {
+				times,
+				values: held,
+				splines,
+			} => Self::Ease {
+				times: times.clone(),
+				values: values(held)?,
+				splines: splines.clone(),
+			},
+			Self::Steps {
+				times,
+				values: held,
+			} => Self::Steps {
+				times: times.clone(),
+				values: values(held)?,
+			},
+			Self::Timed { from, to, ease } => {
+				let mut mapped = values(&[from.clone(), to.clone()])?;
+				let to = mapped.remove(1);
+				Self::Timed {
+					from: mapped.remove(0),
+					to,
+					ease: *ease,
+				}
+			}
+		}
+		.xok()
+	}
 }
 
 impl Change {
@@ -96,6 +153,62 @@ impl Change {
 	}
 }
 
+/// Every change of a picture in the order they begin, read by the element
+/// each changes, which each form's writer shares.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ChangeList<'a>(pub &'a [Change]);
+
+impl<'a> ChangeList<'a> {
+	/// Whether it holds no change.
+	pub fn is_empty(self) -> bool { self.0.is_empty() }
+
+	/// Each change of `element` between `start` and `end`.
+	pub fn of(
+		self,
+		element: &'a PictureElement,
+		start: Duration,
+		end: Option<Duration>,
+	) -> impl Iterator<Item = &'a Change> {
+		self.0.iter().filter(move |change| {
+			change.is_of(element) && change.overlaps(start, end)
+		})
+	}
+
+	/// The texts `element` shows, each with the span it is shown for: its
+	/// own alone where no change sets its text, since neither SMIL nor css
+	/// changes text.
+	pub fn texts(
+		self,
+		element: &UnionElement,
+	) -> Vec<(Option<SmolStr>, Duration, Option<Duration>)> {
+		let mut texts = vec![(None, element.start, element.end)];
+		for change in self
+			.of(&element.element, element.start, element.end)
+			.filter(|change| change.level == ChangeLevel::Text)
+		{
+			let ChangeCurve::Set(text) = &change.curve else {
+				continue;
+			};
+			let Some(last) = texts.last_mut() else {
+				continue;
+			};
+			match last.1 == change.start {
+				// a text set as the element is first shown replaces it
+				true => last.0 = Some(text.as_str().into()),
+				false => {
+					last.2 = Some(change.start);
+					texts.push((
+						Some(text.as_str().into()),
+						change.start,
+						element.end,
+					));
+				}
+			}
+		}
+		texts
+	}
+}
+
 /// Where a change is read from the picture as written: the shares of its
 /// duration it is read at, and how it is shaped between them.
 #[derive(Debug, Clone, PartialEq)]
@@ -109,23 +222,71 @@ enum Knots {
 	},
 	/// An ease that jumps, read within each step and at its end.
 	Steps { times: Vec<f32>, reads: Vec<f32> },
+	/// An ease that jumps read at its ends alone, its progress the ease
+	/// whole.
+	Timed(EaseFunction),
 }
 
 impl Knots {
-	/// The knots of `segment`: its ease as SMIL's bezier pieces, each control
-	/// within zero to one, a straight ease as no spline, and an ease that
-	/// jumps as its steps.
+	/// The knots of `segment` as `animation` reads a level of a shape's
+	/// transform, which moves as its progress does: as a derived value's,
+	/// except a jump in css, which says it whole as one `steps()`.
 	///
 	/// # Errors
 	/// Errors where the ease is a step count of zero.
-	fn of(segment: &Segment<Value>) -> Result<Self> {
+	fn of_level(
+		segment: &Segment<Value>,
+		animation: SvgAnimation,
+	) -> Result<Self> {
+		let jumps = Self::steps_of(segment.ease)?.is_some();
+		match (animation, jumps && !segment.duration.is_zero()) {
+			(SvgAnimation::Css, true) => Self::Timed(segment.ease).xok(),
+			_ => Self::of_derived(segment, animation),
+		}
+	}
+
+	/// The knots of `segment` as `animation` reads a value the picture
+	/// derives from it, which need not move as its progress does: its ease
+	/// as bezier pieces, each control within zero to one for SMIL and free
+	/// for css.
+	///
+	/// # Errors
+	/// Errors where the ease is a step count of zero.
+	fn of_derived(
+		segment: &Segment<Value>,
+		animation: SvgAnimation,
+	) -> Result<Self> {
+		let fit = match animation {
+			SvgAnimation::Smil => EaseFit::unit(),
+			SvgAnimation::Css => EaseFit::free(),
+		};
+		Self::of(segment, &fit)
+	}
+
+	/// The count of steps `ease` jumps in, `None` for an ease that does not.
+	///
+	/// # Errors
+	/// Errors where the ease is a step count of zero.
+	fn steps_of(ease: EaseFunction) -> Result<Option<usize>> {
+		match ease {
+			EaseFunction::Steps(0, _) => {
+				bevybail!("eases in no steps, which says no value")
+			}
+			EaseFunction::Steps(count, _) => Some(count).xok(),
+			_ => None.xok(),
+		}
+	}
+
+	/// The knots of `segment`: its ease as bezier pieces fitted by `fit`, a
+	/// straight ease as no spline, and an ease that jumps as its steps.
+	///
+	/// # Errors
+	/// Errors where the ease is a step count of zero.
+	fn of(segment: &Segment<Value>, fit: &EaseFit) -> Result<Self> {
 		if segment.duration.is_zero() {
 			return Self::Set.xok();
 		}
-		if let EaseFunction::Steps(count, _) = segment.ease {
-			if count == 0 {
-				bevybail!("eases in no steps, which says no value");
-			}
+		if let Some(count) = Self::steps_of(segment.ease)? {
 			let count = count as f32;
 			let times = (0..count as usize)
 				.map(|step| step as f32 / count)
@@ -138,7 +299,7 @@ impl Knots {
 				.collect();
 			return Self::Steps { times, reads }.xok();
 		}
-		let spline = EaseSpline::of_ease(segment.ease, &EaseFit::unit())?;
+		let spline = EaseSpline::of_ease(segment.ease, fit)?;
 		match spline.is_linear() {
 			true => Self::Ease {
 				times: vec![0., 1.],
@@ -164,6 +325,7 @@ impl Knots {
 			Self::Set => vec![0.],
 			Self::Ease { times, .. } => times.clone(),
 			Self::Steps { reads, .. } => reads.clone(),
+			Self::Timed(_) => vec![0., 1.],
 		}
 	}
 
@@ -185,6 +347,11 @@ impl Knots {
 				times: times.clone(),
 				values,
 			},
+			Self::Timed(ease) => ChangeCurve::Timed {
+				from: values.first().cloned().unwrap_or_default(),
+				to: last,
+				ease: *ease,
+			},
 		}
 	}
 }
@@ -199,6 +366,8 @@ impl Knots {
 pub(crate) struct ChangeReader<'a> {
 	picture: &'a TimelinePicture,
 	baked: &'a BakedSite,
+	/// The form the changes are written in.
+	animation: SvgAnimation,
 	types: SampleTypes,
 	/// Each shape whose turn or scale changes, read densely once every
 	/// change is read where it turns off Z.
@@ -231,15 +400,16 @@ impl<'a> ChangeReader<'a> {
 	/// The longest step between two dense reads, near a frame.
 	const DENSE_STEP: Duration = Duration::from_millis(16);
 
-	/// Every change `picture`'s timeline makes to it as written, `world`
-	/// left showing whatever instant it last read.
+	/// Every change `picture`'s timeline makes to it as `animation` writes
+	/// it, `world` left showing whatever instant it last read.
 	///
 	/// # Errors
 	/// Errors naming the change where its target cannot be found or written,
-	/// an ease runs between theme tones, or it removes an attribute.
+	/// an ease runs between theme tones in SMIL, or it removes an attribute.
 	pub fn read(
 		picture: &TimelinePicture,
 		world: &mut World,
+		animation: SvgAnimation,
 	) -> Result<Vec<Change>> {
 		let Some(baked) = picture.baked() else {
 			return Ok(Vec::new());
@@ -247,6 +417,7 @@ impl<'a> ChangeReader<'a> {
 		let mut reader = ChangeReader {
 			picture,
 			baked,
+			animation,
 			types: SampleTypes::of(world),
 			off_z: default(),
 		};
@@ -311,7 +482,12 @@ impl<'a> ChangeReader<'a> {
 			AddressTarget::resolve(world, self.baked.site, &track.whole)?;
 		let entity = target.entity();
 		let view = self.picture.view();
-		let tree = PictureTree::read(world, view, Some(self.baked.site))?;
+		let tree = PictureTree::read(
+			world,
+			view,
+			Some(self.baked.site),
+			self.animation.paints(),
+		)?;
 		// a change to what the picture does not draw, ie a sound's gain
 		let Some(element) = tree.find(entity) else {
 			return Ok(());
@@ -360,8 +536,20 @@ impl<'a> ChangeReader<'a> {
 	) -> Result {
 		let (address, whole, segment) =
 			(track.address, &track.whole, track.segment);
-		let knots = Knots::of(segment)?;
-		let tracks = self.tracks_of(track)?;
+		let knots = Knots::of_level(segment, self.animation)?;
+		// an ease timed whole is read at its ends unshaped, its writer
+		// shaping it, so a jump at its start is never taken twice
+		let tracks = match knots {
+			Knots::Timed(_) => self.tracks_of(&TrackSegment {
+				address,
+				whole: whole.clone(),
+				segment: &Segment {
+					ease: EaseFunction::Linear,
+					..segment.clone()
+				},
+			})?,
+			_ => self.tracks_of(track)?,
+		};
 		let field = address.field().to_string();
 		let levels: &[ChangeLevel] = match field.as_str() {
 			"" => &[
@@ -426,18 +614,18 @@ impl<'a> ChangeReader<'a> {
 				ChangeLevel::Translate => reads
 					.iter()
 					.map(|read| {
-						SmilNumber::pair(
+						SvgNumber::pair(
 							transform.placed + read.translation.truncate(),
 						)
 					})
 					.collect(),
 				ChangeLevel::Scale => reads
 					.iter()
-					.map(|read| SmilNumber::scale(read.scale.truncate()))
+					.map(|read| SvgNumber::scale(read.scale.truncate()))
 					.collect(),
 				_ => match self.angles(address, &tracks, &times, &reads) {
 					Some(angles) => {
-						angles.into_iter().map(SmilNumber::of).collect()
+						angles.into_iter().map(SvgNumber::of).collect()
 					}
 					// a turn off Z is read densely
 					None => continue,
@@ -527,20 +715,21 @@ impl<'a> ChangeReader<'a> {
 	) -> Result {
 		let (whole, segment) = (&track.whole, track.segment);
 		let entity = target.entity();
-		if !segment.duration.is_zero()
+		if self.animation == SvgAnimation::Smil
+			&& !segment.duration.is_zero()
 			&& [&segment.from, &segment.to]
 				.into_iter()
 				.any(Self::is_themed)
 		{
 			bevybail!(
 				"eases between theme tones, `{}` to `{}`, which SMIL cannot \
-				 follow, Chromium painting such a tween black: ease between \
-				 colors",
+				 follow, Chromium painting such a tween black: write the css \
+				 form (`SvgAnimation::Css`), which follows a theme",
 				segment.from,
 				segment.to
 			);
 		}
-		let knots = Knots::of(segment)?;
+		let knots = Knots::of_derived(segment, self.animation)?;
 		let tracks = self.tracks_of(track)?;
 		let before = target.read(world)?;
 		// the value just before the change, then at each knot
@@ -573,7 +762,12 @@ impl<'a> ChangeReader<'a> {
 					None
 				}
 			};
-			let mut element = PictureTree::element(world, entity, is_root)?;
+			let mut element = PictureTree::element(
+				world,
+				entity,
+				is_root,
+				self.animation.paints(),
+			)?;
 			if let Some(name) = absent {
 				element.attributes.retain(|(key, _)| *key != name);
 			}
@@ -750,8 +944,8 @@ impl<'a> ChangeReader<'a> {
 			};
 			times.push(share);
 			angles.push(angle);
-			skews.push(SmilNumber::of(parts.skew));
-			scales.push(SmilNumber::scale(parts.scale));
+			skews.push(SvgNumber::of(parts.skew));
+			scales.push(SvgNumber::scale(parts.scale));
 			if span.is_zero() {
 				break;
 			}
@@ -769,7 +963,7 @@ impl<'a> ChangeReader<'a> {
 		[
 			(
 				ChangeLevel::Rotate,
-				angles.into_iter().map(SmilNumber::of).collect(),
+				angles.into_iter().map(SvgNumber::of).collect(),
 			),
 			(ChangeLevel::Skew, skews),
 			(ChangeLevel::Scale, scales),

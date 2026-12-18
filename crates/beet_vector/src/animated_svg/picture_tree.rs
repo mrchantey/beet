@@ -73,25 +73,31 @@ pub(crate) struct PictureWalk<'w, 's> {
 }
 
 impl PictureWalk<'_, '_> {
-	/// The tree of the `<svg>` `view`, its identities unset.
-	fn tree(&self, view: Entity) -> Option<PictureElement> {
+	/// The tree of the `<svg>` `view`, its identities unset, each paint as
+	/// `paints` asks.
+	fn tree(&self, view: Entity, paints: SvgPaints) -> Option<PictureElement> {
 		let view = self.tree.resolve(view);
-		self.element(view, true)
+		self.element(view, true, paints)
 	}
 
 	/// `entity` read as an element, `None` where it is none.
-	fn element(&self, entity: Entity, root: bool) -> Option<PictureElement> {
+	fn element(
+		&self,
+		entity: Entity,
+		root: bool,
+		paints: SvgPaints,
+	) -> Option<PictureElement> {
 		let element = self.elements.get(entity).ok()?;
 		let mut children = Vec::new();
 		for child in self.tree.children(entity) {
-			self.children(child, &mut children);
+			self.children(child, paints, &mut children);
 		}
 		PictureElement {
 			identity: default(),
 			place: None,
 			entity,
 			tag: element.tag().into(),
-			attributes: self.markup.attributes(entity, root),
+			attributes: self.markup.attributes(entity, root, paints),
 			transform: self.shapes.get(entity).ok().map(
 				|(bounds, transform)| ShapeTransform {
 					placed: bounds.map_or(Vec2::ZERO, |bounds| bounds.placed),
@@ -104,9 +110,14 @@ impl PictureWalk<'_, '_> {
 	}
 
 	/// The nodes `entity` writes into its parent's children.
-	fn children(&self, entity: Entity, out: &mut Vec<PictureNode>) {
+	fn children(
+		&self,
+		entity: Entity,
+		paints: SvgPaints,
+		out: &mut Vec<PictureNode>,
+	) {
 		let entity = self.tree.resolve(entity);
-		if let Some(element) = self.element(entity, false) {
+		if let Some(element) = self.element(entity, false, paints) {
 			out.push(PictureNode::Element(element));
 		} else if let Ok(text) = self.texts.get(entity) {
 			if !text.is_null() {
@@ -114,7 +125,7 @@ impl PictureWalk<'_, '_> {
 			}
 		} else {
 			for child in self.tree.children(entity) {
-				self.children(child, out);
+				self.children(child, paints, out);
 			}
 		}
 	}
@@ -122,7 +133,7 @@ impl PictureWalk<'_, '_> {
 
 impl PictureTree {
 	/// The picture `view` as `world` holds it now, each element placed in the
-	/// scene activated at `site` where given.
+	/// scene activated at `site` where given, each paint as `paints` asks.
 	///
 	/// # Errors
 	/// Errors where `view` is no element.
@@ -130,9 +141,10 @@ impl PictureTree {
 		world: &mut World,
 		view: Entity,
 		site: Option<Entity>,
+		paints: SvgPaints,
 	) -> Result<Self> {
 		let mut root = world
-			.with_state::<PictureWalk, _>(|walk| walk.tree(view))
+			.with_state::<PictureWalk, _>(|walk| walk.tree(view, paints))
 			.ok_or_else(|| {
 				bevyhow!("{view} is no `<svg>`, so it has no picture")
 			})?;
@@ -146,7 +158,7 @@ impl PictureTree {
 	}
 
 	/// The element `entity` alone as `world` holds it now, the outermost
-	/// `<svg>` where `root`, its identity unset.
+	/// `<svg>` where `root`, its identity unset, each paint as `paints` asks.
 	///
 	/// # Errors
 	/// Errors where `entity` is no element.
@@ -154,9 +166,12 @@ impl PictureTree {
 		world: &mut World,
 		entity: Entity,
 		root: bool,
+		paints: SvgPaints,
 	) -> Result<PictureElement> {
 		world
-			.with_state::<PictureWalk, _>(|walk| walk.element(entity, root))
+			.with_state::<PictureWalk, _>(|walk| {
+				walk.element(entity, root, paints)
+			})
 			.ok_or_else(|| bevyhow!("{entity} is no element"))
 	}
 }
@@ -191,6 +206,15 @@ impl PictureElement {
 			return Some(self);
 		}
 		self.elements().find_map(|child| child.find(entity))
+	}
+
+	/// The element of `identity`, this or one beneath it.
+	pub fn find_identity(&self, identity: &str) -> Option<&PictureElement> {
+		if self.identity == identity {
+			return Some(self);
+		}
+		self.elements()
+			.find_map(|child| child.find_identity(identity))
 	}
 
 	/// The elements among its children.

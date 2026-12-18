@@ -3,6 +3,7 @@ use crate::prelude::*;
 use crate::style::properties::*;
 use crate::style::*;
 use beet_core::prelude::*;
+use bevy::math::StableInterpolate;
 
 /// An `<svg>` and its tree written as a standalone file a rasterizer reads,
 /// which reads no css: each element's looks written in from the cascade as
@@ -29,8 +30,12 @@ impl SvgRasterMarkup<'_, '_> {
 		(element.tag() == "svg").then_some(())?;
 		let memo = core::cell::RefCell::new(CascadeMemo::default());
 		let markup = self.writer.write_with(entity, &|node| {
-			self.looks
-				.attributes(node, node == entity, &mut memo.borrow_mut())
+			self.looks.attributes(
+				node,
+				node == entity,
+				SvgPaints::Hex,
+				&mut memo.borrow_mut(),
+			)
 		});
 		self.resolve(entity, &Self::standalone(&element, markup))
 			.xsome()
@@ -38,20 +43,24 @@ impl SvgRasterMarkup<'_, '_> {
 
 	/// `entity`'s attributes as [`Self::write`] writes its element: its own,
 	/// each look its cascade declares written over its own of that name, and
-	/// every tone variable and color mix resolved to hex from the tones its
-	/// user wears. The `root` of a picture also takes the face the page gives
-	/// it. An element's text and children are its own to read.
+	/// every paint in the form `paints` asks. The `root` of a picture also
+	/// takes the face the page gives it. An element's text and children are
+	/// its own to read.
 	pub fn attributes(
 		&self,
 		entity: Entity,
 		root: bool,
+		paints: SvgPaints,
 	) -> Vec<(SmolStr, String)> {
 		let Ok(element) = self.elements.get(entity) else {
 			return Vec::new();
 		};
-		let looks =
-			self.looks
-				.attributes(entity, root, &mut CascadeMemo::default());
+		let looks = self.looks.attributes(
+			entity,
+			root,
+			paints,
+			&mut CascadeMemo::default(),
+		);
 		let own = element
 			.attributes
 			.iter()
@@ -66,7 +75,10 @@ impl SvgRasterMarkup<'_, '_> {
 			.collect::<Vec<_>>();
 		own.into_iter()
 			.chain(looks)
-			.map(|(key, value)| (key, self.resolve(entity, &value)))
+			.map(|(key, value)| match paints {
+				SvgPaints::Hex => (key, self.resolve(entity, &value)),
+				SvgPaints::ToneVariables => (key, value),
+			})
 			.collect()
 	}
 
@@ -109,6 +121,22 @@ impl SvgRasterMarkup<'_, '_> {
 			None => markup,
 		}
 	}
+}
+
+/// How [`SvgRasterMarkup::attributes`] writes a paint.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SvgPaints {
+	/// Plain hex, or `none`, every token, tone variable and color mix
+	/// resolved from the tones its user wears, as a rasterizer reads it.
+	#[default]
+	Hex,
+	/// Each paint that follows a palette tone, through any alias, written as
+	/// that tone's variable with its hex as the fallback, ie
+	/// `var(--org-beet-ui-themeTones-primary-40, #006C4F)`, and a mix of two
+	/// as their `color-mix`, so a page's theme reaches it wherever the svg
+	/// sits inline, while anything else stays plain hex. A tone's variable is
+	/// the one name no build changes ([`ThemeTones::variable`]).
+	ToneVariables,
 }
 
 /// The looks the style system gives each element of an svg, written as the
@@ -155,12 +183,14 @@ impl SvgLooks<'_, '_> {
 		[FontFamilyProp.into(), FontWeightProp.into()]
 	}
 
-	/// `entity`'s declared looks as attributes, and as the `root` of a
-	/// raster its inherited face, `memo` shared across one tree.
+	/// `entity`'s declared looks as attributes, each paint as `paints` asks,
+	/// and as the `root` of a raster its inherited face, `memo` shared across
+	/// one tree.
 	fn attributes(
 		&self,
 		entity: Entity,
 		root: bool,
+		paints: SvgPaints,
 		memo: &mut CascadeMemo,
 	) -> Vec<(SmolStr, String)> {
 		let mut attributes = Vec::new();
@@ -179,7 +209,12 @@ impl SvgLooks<'_, '_> {
 				Ok(_) => value
 					.into_serde::<Paint>()
 					.ok()
-					.and_then(|paint| self.paint(entity, &paint, memo))
+					.and_then(|paint| match paints {
+						SvgPaints::Hex => self.paint(entity, &paint, memo),
+						SvgPaints::ToneVariables => {
+							self.tone_paint(entity, &paint, memo)
+						}
+					})
 					.and_then(|paint| Value::from_serde(&paint).ok()),
 				Err(_) => Some(value),
 			};
@@ -214,6 +249,78 @@ impl SvgLooks<'_, '_> {
 			},
 			&|name: &str| tones?.variable_color(name),
 		)
+	}
+
+	/// `paint` as [`SvgPaints::ToneVariables`] writes it: each token
+	/// following a palette tone that tone's variable with its hex as the
+	/// fallback, a mix of two their mix, and anything else as
+	/// [`Self::paint`] resolves it.
+	fn tone_paint(
+		&self,
+		entity: Entity,
+		paint: &Paint,
+		memo: &mut CascadeMemo,
+	) -> Option<Paint> {
+		match paint {
+			Paint::Token(token) => self.tone_token(entity, entity, token, memo),
+			Paint::Variable { name, .. }
+				if self
+					.tones
+					.tones(entity)
+					.and_then(|tones| tones.variable_color(name))
+					.is_some() =>
+			{
+				Paint::Variable {
+					name: name.clone(),
+					fallback: Some(Box::new(self.paint(entity, paint, memo)?)),
+				}
+				.xsome()
+			}
+			Paint::Mix { from, to, share } => {
+				let (from, to) = (
+					self.tone_paint(entity, from, memo)?,
+					self.tone_paint(entity, to, memo)?,
+				);
+				match (&from, &to) {
+					(Paint::Color(_), Paint::Color(_)) => {
+						from.interpolate_stable(&to, **share)
+					}
+					_ => Paint::Mix {
+						from: Box::new(from),
+						to: Box::new(to),
+						share: *share,
+					},
+				}
+				.xsome()
+			}
+			_ => self.paint(entity, paint, memo),
+		}
+	}
+
+	/// `token` for `entity`, its alias chain walked from `at`, the entity
+	/// declaring the hop before: the variable of the palette tone it reaches
+	/// with that tone's hex as the fallback, else its plain color.
+	fn tone_token(
+		&self,
+		entity: Entity,
+		at: Entity,
+		token: &Token,
+		memo: &mut CascadeMemo,
+	) -> Option<Paint> {
+		let resolved = self.paint(entity, &Paint::Token(token.clone()), memo);
+		if let Some((palette, tone)) = ThemeTones::tone_of(token.key()) {
+			return Paint::Variable {
+				name: ThemeTones::variable(palette, tone).to_string().into(),
+				fallback: Some(Box::new(resolved?)),
+			}
+			.xsome();
+		}
+		match self.rules.declaration(at, token, memo)? {
+			(at, TokenValue::Token(next)) => {
+				self.tone_token(entity, at, &next, memo)
+			}
+			(_, TokenValue::Value(_)) => resolved,
+		}
 	}
 
 	/// The css declarations `value` writes for `token`, each property and
