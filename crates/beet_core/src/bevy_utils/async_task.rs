@@ -1,4 +1,5 @@
 //! [`AsyncTask`]: the handle to a spawned task, cancelling it on drop.
+use alloc::vec::Vec;
 use bevy::platform::sync::Arc;
 use bevy::platform::sync::Mutex;
 use core::future::Future;
