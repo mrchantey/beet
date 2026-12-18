@@ -139,6 +139,37 @@ impl Timeline {
 		self
 	}
 
+	/// Drops every set and ease of `target` beginning after `time` at a start
+	/// `scheduled` names, ie a fade scheduled for the end of a sound that was
+	/// cut, leaving what others scheduled, the timeline then ending where the
+	/// edits it keeps do, and at `time` at least. A call is never withdrawn,
+	/// having begun when it was recorded.
+	pub fn withdraw_after(
+		&mut self,
+		target: &SceneAddress,
+		time: Duration,
+		scheduled: impl Fn(Duration) -> bool,
+	) -> &mut Self {
+		let first = self.edits.partition_point(|(start, _)| *start <= time);
+		for (start, edits) in &mut self.edits[first..] {
+			if !scheduled(*start) {
+				continue;
+			}
+			edits.retain(|edit| {
+				matches!(edit, TimelineEdit::Call { .. })
+					|| edit.target() != target
+			});
+		}
+		self.edits.retain(|(_, edits)| !edits.is_empty());
+		self.duration = self
+			.iter()
+			.map(|(start, edit)| start + edit.duration().unwrap_or_default())
+			.chain([time])
+			.max()
+			.unwrap_or_default();
+		self
+	}
+
 	/// Removes the first timestamp and the edits beginning then, its end
 	/// unchanged.
 	pub fn pop_first(&mut self) -> Option<(Duration, Vec<TimelineEdit>)> {
@@ -282,6 +313,44 @@ mod test {
 		timeline.duration().xpect_eq(secs(2.));
 		timeline.extend_to(secs(5.)).duration().xpect_eq(secs(5.));
 		timeline.extend_to(secs(3.)).duration().xpect_eq(secs(5.));
+	}
+
+	/// Only the target's sets and eases beginning after the instant at a
+	/// start the caller scheduled go.
+	#[beet_core::test]
+	fn withdraws_what_is_yet_to_begin() {
+		let gain = address("boop/com.example.audio#play.gain");
+		let boop = address("boop");
+		let mut timeline = Timeline::default();
+		timeline
+			.push_ease(gain.clone(), change(1.).lasting(secs(0.5)))
+			.push(secs(1.), TimelineEdit::Call {
+				target: boop.clone(),
+				duration: Some(secs(1.)),
+			})
+			.push_ease(gain.clone(), change(0.5).starting(secs(2.5)))
+			.push_ease(gain.clone(), change(0.).starting(secs(3.)));
+		timeline.duration().xpect_eq(secs(4.));
+		let starts = |timeline: &Timeline| {
+			timeline
+				.iter()
+				.map(|(time, edit)| (time, edit.target().to_string()))
+				.collect::<Vec<_>>()
+		};
+		// another's change at 2.5s is left
+		timeline.withdraw_after(&gain, secs(1.5), |start| start == secs(3.));
+		starts(&timeline).xpect_eq(vec![
+			(secs(0.), gain.to_string()),
+			(secs(1.), boop.to_string()),
+			(secs(2.5), gain.to_string()),
+		]);
+		timeline.duration().xpect_eq(secs(3.5));
+		timeline.withdraw_after(&gain, secs(1.5), |_| true);
+		starts(&timeline).xpect_eq(vec![
+			(secs(0.), gain.to_string()),
+			(secs(1.), boop.to_string()),
+		]);
+		timeline.duration().xpect_eq(secs(2.));
 	}
 
 	/// A call still running lasts nothing until it ends, then as long as it

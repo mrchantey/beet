@@ -2,7 +2,7 @@
 //! shown at its instants.
 mod baked_timeline;
 pub use baked_timeline::*;
-#[cfg(all(feature = "std", feature = "ui"))]
+#[cfg(any(feature = "raster", feature = "animated_svg"))]
 mod timeline_picture;
-#[cfg(all(feature = "std", feature = "ui"))]
+#[cfg(any(feature = "raster", feature = "animated_svg"))]
 pub(crate) use timeline_picture::*;

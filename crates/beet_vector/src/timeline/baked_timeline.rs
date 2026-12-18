@@ -13,12 +13,27 @@ pub struct BakedTimeline {
 	timeline: Timeline,
 	/// The document's scene, and every scene an instance within it shows.
 	bodies: TimelineBodies,
+	/// The clips and cues the run's calls played and captioned.
+	#[cfg(feature = "audio")]
+	media: TimelineMedia,
 }
 
 impl BakedTimeline {
 	/// `timeline`, sampled over `bodies`.
 	pub fn new(timeline: Timeline, bodies: TimelineBodies) -> Self {
-		Self { timeline, bodies }
+		Self {
+			timeline,
+			bodies,
+			#[cfg(feature = "audio")]
+			media: default(),
+		}
+	}
+
+	/// This timeline with the clips and cues its calls played and captioned.
+	#[cfg(feature = "audio")]
+	pub fn with_media(mut self, media: TimelineMedia) -> Self {
+		self.media = media;
+		self
 	}
 
 	/// The sampler of this timeline over its bodies, its values read as

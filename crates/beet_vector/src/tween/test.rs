@@ -1,19 +1,20 @@
 //! Tweens played live and baked, each a run of actions on one document.
 use crate::prelude::*;
 use beet_action::prelude::*;
+use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use core::any::TypeId;
 use core::time::Duration;
 
-pub(super) fn millis(millis: u64) -> Duration { Duration::from_millis(millis) }
+pub(crate) fn millis(millis: u64) -> Duration { Duration::from_millis(millis) }
 
 /// How far a live test's world moves each update.
 const STEP: Duration = Duration::from_millis(16);
 
 /// A world playing tweens of `Transform` and building instances, its time
 /// stepped by [`STEP`].
-pub(super) fn world() -> World {
+pub(crate) fn world() -> World {
 	let mut world =
 		(MinimalPlugins, VectorPlugin, SceneStorePlugin).into_world();
 	world
@@ -28,7 +29,7 @@ pub(super) fn world() -> World {
 /// `actions` makes of it, each of its actions keyed beside the leaf, beneath
 /// the site as its load verb, answering the site, the leaf and the run's
 /// root.
-pub(super) fn picture<B: Bundle>(
+pub(crate) fn picture<B: Bundle>(
 	world: &mut World,
 	actions: impl FnOnce(Entity) -> B,
 ) -> (Entity, Entity, Entity) {
@@ -79,7 +80,7 @@ fn grow(leaf: Entity, to: f32, duration: u64) -> impl Bundle {
 }
 
 /// Bakes the document at `site`.
-pub(super) async fn bake(
+pub(crate) async fn bake(
 	world: &mut World,
 	site: Entity,
 ) -> Result<BakedTimeline> {
@@ -155,8 +156,46 @@ fn changes(baked: &BakedTimeline) -> Vec<(u128, u128)> {
 		.collect()
 }
 
+/// The site of `document`, saved as `garden.bsx` in `store` beside what it
+/// holds, loaded held inert as `beet render` loads one, so only the bake
+/// calls its load verbs.
+pub(crate) async fn load(
+	world: &mut World,
+	store: BlobStore,
+	document: &'static str,
+) -> Entity {
+	store
+		.insert(&fwd_path!("garden.bsx"), document)
+		.await
+		.unwrap();
+	let linked = linked(world, &store).await;
+	let root = world.spawn((Inert, store, linked)).id();
+	let site = world
+		.spawn((
+			ChildOf(root),
+			Instance::new(DocPath::parse("garden.bsx").unwrap()),
+		))
+		.id();
+	TemplatePending::settle_owned(world).await;
+	site
+}
+
+/// The package `store` holds, compiled and linked in `world`.
+pub(crate) async fn linked(
+	world: &mut World,
+	store: &BlobStore,
+) -> LinkedPackage {
+	let store = store.clone();
+	world
+		.run_async_local_then(async move |world| {
+			LinkedPackage::compile_documents(&world, &store).await
+		})
+		.await
+		.unwrap()
+}
+
 /// Calls `root`, answering a store set once its run ends.
-pub(super) fn call(world: &mut World, root: Entity) -> Store<Option<Outcome>> {
+pub(crate) fn call(world: &mut World, root: Entity) -> Store<Option<Outcome>> {
 	let ended = Store::<Option<Outcome>>::default();
 	let store = ended.clone();
 	world.commands().entity(root).call(
@@ -170,7 +209,7 @@ pub(super) fn call(world: &mut World, root: Entity) -> Store<Option<Outcome>> {
 }
 
 /// Steps `world` `updates` times, letting its tasks run between.
-pub(super) async fn step(world: &mut World, updates: usize) {
+pub(crate) async fn step(world: &mut World, updates: usize) {
 	for _ in 0..updates {
 		world.update_local();
 		AsyncRunner::tick(world).await;

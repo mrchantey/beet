@@ -15,6 +15,34 @@ pub fn tone(frequency: f32, rate: u32, duration: Duration) -> Vec<f32> {
 		.collect()
 }
 
+/// Shapes `samples` by an envelope, so a tone starts and stops without a
+/// click: rising from silence along a straight line over `attack`, and
+/// falling back to silence over its last `release` along a curve easing out,
+/// the square of what remains, as a struck note's tail does. An attack and a
+/// release longer than the signal between them overlap, each scaling the
+/// other.
+pub fn envelope(
+	samples: &mut [f32],
+	rate: u32,
+	attack: Duration,
+	release: Duration,
+) {
+	let format = AudioFormat::new(rate, 1);
+	let (attack, release) =
+		(format.frames_in(attack), format.frames_in(release));
+	let len = samples.len();
+	for (i, sample) in samples.iter_mut().enumerate() {
+		if i < attack {
+			*sample *= i as f32 / attack as f32;
+		}
+		let remaining = len - i;
+		if remaining <= release {
+			let share = (remaining - 1) as f32 / release as f32;
+			*sample *= share * share;
+		}
+	}
+}
+
 /// Deterministic white noise at half scale, the same for the same `seed`.
 pub fn noise(seed: u32, len: usize) -> Vec<f32> {
 	let mut state = seed.max(1);
@@ -68,16 +96,21 @@ pub fn onset(samples: &[f32]) -> Option<usize> {
 /// From the onset to the last sample past the same threshold: what to
 /// measure of a signal, leaving out the silence around it, where a codec's
 /// whisper would read as a frequency of its own.
-pub fn active(samples: &[f32]) -> &[f32] {
+pub fn active(samples: &[f32]) -> &[f32] { &samples[active_range(samples)] }
+
+/// Where [`active`] lies in `samples`, empty at the start for silence, so
+/// its end is where a sound's last part fades out, ie a spoken line's last
+/// word.
+pub fn active_range(samples: &[f32]) -> core::ops::Range<usize> {
 	let threshold = peak(samples) * 0.1;
 	let Some(start) = onset(samples) else {
-		return &[];
+		return 0..0;
 	};
 	let end = samples
 		.iter()
 		.rposition(|sample| sample.abs() > threshold)
 		.map_or(start, |end| end + 1);
-	&samples[start..end.max(start)]
+	start..end.max(start)
 }
 
 /// The largest absolute sample.
@@ -140,5 +173,17 @@ mod test {
 			.to_vec()
 			.xpect_eq(vec![1., 0.5]);
 		signal_ext::active(&[0.; 4]).len().xpect_eq(0);
+	}
+
+	#[beet_core::test]
+	fn shapes_an_envelope() {
+		let mut samples = vec![1.; 10];
+		signal_ext::envelope(
+			&mut samples,
+			1000,
+			Duration::from_millis(4),
+			Duration::from_millis(2),
+		);
+		samples.xpect_eq(vec![0., 0.25, 0.5, 0.75, 1., 1., 1., 1., 0.25, 0.]);
 	}
 }

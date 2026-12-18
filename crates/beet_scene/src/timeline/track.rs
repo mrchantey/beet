@@ -57,6 +57,19 @@ impl<T> Track<T> {
 		self
 	}
 
+	/// Drops every segment beginning after `time` that `withdrawn` answers
+	/// true for, ie a fade scheduled for the end of a sound that was cut, so
+	/// the value from `time` on is what the rest hold.
+	pub fn withdraw_after(
+		&mut self,
+		time: Duration,
+		withdrawn: impl Fn(&Segment<T>) -> bool,
+	) -> &mut Self {
+		self.segments
+			.retain(|segment| segment.start <= time || !withdrawn(segment));
+		self
+	}
+
 	/// How many segments have begun by `time`.
 	fn begun(&self, time: Duration) -> usize {
 		self.segments
@@ -158,6 +171,21 @@ mod test {
 		// the last is kept however long over, since its end is held
 		track.prune(secs(9.)).segments().len().xpect_eq(1);
 		track.sample(secs(9.)).unwrap().xpect_eq(Vec2::new(4., 4.));
+	}
+
+	#[beet_core::test]
+	fn withdraws_what_is_yet_to_begin() {
+		let mut track = track();
+		// the second is withdrawn, the first having begun
+		track.withdraw_after(secs(2.), |_| true);
+		track.segments().len().xpect_eq(1);
+		track.sample(secs(9.)).unwrap().xpect_eq(Vec2::new(4., 0.));
+		// nothing the filter spares is withdrawn
+		track
+			.withdraw_after(secs(0.), |_| false)
+			.segments()
+			.len()
+			.xpect_eq(1);
 	}
 
 	#[beet_core::test]

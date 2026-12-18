@@ -142,8 +142,11 @@ pub struct TemplatePending {
 	deferred_slots: Option<Vec<Entity>>,
 }
 
-/// An opaque identifier for one pending dependency on a [`TemplatePending`] set.
+/// An opaque identifier for one pending dependency on a [`TemplatePending`] set,
+/// hashed through reflection too, so a pending set reflects as a map, ie into
+/// a held scene.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
+#[reflect(Hash, PartialEq)]
 pub struct PendingId(u64);
 
 /// One parked dependency: how it gates the load, and what it is waiting on.

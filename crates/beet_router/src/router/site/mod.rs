@@ -8,8 +8,14 @@
 // svg
 #[cfg(feature = "vector")]
 mod animated_svg_derivation;
+// `<SpeechDerivation/>` and `<ToneDerivation/>`: a spoken line and its cue,
+// and a short tone, each written as a wav
 #[cfg(feature = "std")]
 mod page_shell;
+#[cfg(feature = "vector_audio")]
+mod speech_derivation;
+#[cfg(feature = "vector_audio")]
+mod tone_derivation;
 // the article chrome (`<ArticleHeader/>`, `<YouTubeEmbed/>`) a layout places
 // above a post's body. std-only: it renders through the beet_ui widget layer.
 #[cfg(feature = "std")]
@@ -102,10 +108,14 @@ pub use service_worker::*;
 pub use sidebar::*;
 #[cfg(feature = "std")]
 pub use social_cards::*;
+#[cfg(feature = "vector_audio")]
+pub use speech_derivation::*;
 #[cfg(feature = "std")]
 pub use syndication::*;
 #[cfg(feature = "std")]
 pub use template_source::*;
+#[cfg(feature = "vector_audio")]
+pub use tone_derivation::*;
 #[cfg(all(feature = "std", feature = "json", feature = "scene"))]
 pub use visits::*;
 #[cfg(feature = "std")]

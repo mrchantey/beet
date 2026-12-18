@@ -427,7 +427,14 @@ impl LivePage {
 	/// A renderer's refusal keeps its status, ie a picture's `406`.
 	pub async fn render(&self, media_type: &MediaType) -> Result<MediaBytes> {
 		#[cfg(feature = "vector")]
-		if [MediaType::Png, MediaType::Svg].contains(media_type) {
+		if [
+			MediaType::Png,
+			MediaType::Svg,
+			MediaType::Wav,
+			MediaType::Vtt,
+		]
+		.contains(media_type)
+		{
 			self.bake().await?;
 		}
 		let root = self.root;
@@ -441,8 +448,9 @@ impl LivePage {
 			.xok()
 	}
 
-	/// Bakes a held page's actions before its first picture, so a png draws
-	/// its timeline at the request's time and an svg animates it. A page held [`Inert`] has run
+	/// Bakes a held page's actions before its first picture, sound or cues,
+	/// so a png draws its timeline at the request's time, an svg animates it,
+	/// and a wav and its WebVTT are what the run plays and says. A page held [`Inert`] has run
 	/// none of its load verbs, so its bake is their first run; a live page's
 	/// are already running, and it draws as it stands.
 	///

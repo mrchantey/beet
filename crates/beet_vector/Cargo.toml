@@ -15,7 +15,7 @@ harness = false
 
 [features]
 default = ["std"]
-std = ["beet_core/std", "beet_scene/std", "beet_ui?/std", "beet_action?/std"]
+std = ["beet_core/std", "beet_scene/std", "beet_ui?/std", "beet_action?/std", "beet_av?/std"]
 # Typed shapes, styled and placed by `beet_ui`'s style system, and paints
 # between two attribute values.
 ui = ["dep:beet_ui", "beet_ui/style"]
@@ -28,6 +28,12 @@ animated_svg = ["std", "ui", "dep:beet_net"]
 # Timeline frames and their sheets, a picture at an instant of its timeline
 # drawn to pixels by `beet_ui`'s raster, and the `image/png` renderer.
 raster = ["std", "ui", "dep:beet_net", "beet_ui/raster"]
+# Sound and words over time: `PlayAudio` and its live playback on a declared
+# `Speaker`, `Cues` and their WebVTT, the mixer a timeline's sound is mixed
+# down by, and the `audio/wav` and `text/vtt` renderers.
+audio = ["action", "dep:beet_av", "beet_av/resample", "dep:beet_net"]
+# The players: `Subtitles`, a picture's cues shown as text in it.
+player = ["ui", "audio"]
 # The animated svg's agreement smoketest, seeking it in headless Chromium
 # against the sampler's frames (`just test-browser`).
 webdriver = ["animated_svg", "raster", "beet_net/webdriver"]
@@ -38,6 +44,8 @@ webdriver = ["animated_svg", "raster", "beet_net/webdriver"]
 beet_core = { workspace = true, features = ["bevy_color", "bevy_curve"] }
 # the clock tweens keep, and the actions they compose with
 beet_action = { workspace = true, optional = true }
+# clips, their decoding and resampling, and the speaker live sound plays on
+beet_av = { workspace = true, optional = true }
 # the request a png or svg render answers and its refusal
 beet_net = { workspace = true, optional = true }
 # the timeline core: timelines, their sampler and the scenes they sample
@@ -47,6 +55,8 @@ bevy = { workspace = true }
 serde = { workspace = true }
 
 [dev-dependencies]
+# scripted speakers, which hear what live sound plays
+beet_av = { workspace = true, features = ["std", "ring", "resample"] }
 beet_core = { workspace = true, features = ["testing", "json", "postcard"] }
 # the request a shape test renders its page for, and the store a spawned
 # document is compiled from

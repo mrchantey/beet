@@ -1508,6 +1508,7 @@ dependencies = [
  "async-lock",
  "base64 0.22.1",
  "beet_action",
+ "beet_av",
  "beet_core",
  "beet_net",
  "beet_scene",
@@ -1624,6 +1625,7 @@ name = "beet_vector"
 version = "0.0.9"
 dependencies = [
  "beet_action",
+ "beet_av",
  "beet_core",
  "beet_net",
  "beet_scene",

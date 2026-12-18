@@ -568,6 +568,12 @@ test-av-speech-browser *args:
 test-cli-rig *args:
 	cargo test -p beet-cli --test rig --features thread,sockets,extra,av {{ args }} -- --include-ignored
 
+# A timeline's sound on the audio rig: tones in turn played live through the
+# live mixer, and lines Kokoro speaks apart (port 9000) derived and played as
+# one passage, each recording and transcript kept in `.agents/tmp/rig/`.
+test-vector-rig *args:
+	cargo test -p beet-cli --test vector_rig --features thread,av,vector {{ args }} -- --include-ignored
+
 # Spoken threads on the audio rig against the live OpenAI Realtime API: turn
 # based, semi duplex and full duplex calls in this process on the rig's devices,
 # the last two again with the speaker fed back into the microphone, each

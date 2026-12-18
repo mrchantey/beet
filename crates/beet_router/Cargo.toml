@@ -116,6 +116,11 @@ mermaid = ["std", "beet_ui/mermaid"]
 # derived by `<AnimatedSvgDerivation/>`, a held page's actions baked first
 # (`beet_vector/action`).
 vector = ["std", "dep:beet_vector", "beet_vector/raster", "beet_vector/animated_svg", "beet_vector/action"]
+# A page's sound as `audio/wav` and its cues as `text/vtt` (`beet_vector/audio`),
+# shown as `<Subtitles/>` (`beet_vector/player`), each baked first as a picture
+# is, and lines and tones derived by `<SpeechDerivation/>` and
+# `<ToneDerivation/>`.
+vector_audio = ["vector", "beet_vector/audio", "beet_vector/player", "dep:beet_av"]
 # The multi-tenant SSH-TUI server (`SshTuiServer`): serves each SSH connection its
 # own navigable terminal, all browsing the same router, alongside the http server.
 ssh = ["tui", "beet_net/russh_server"]
@@ -164,6 +169,9 @@ beet_net = { workspace = true, default-features = false, features = ["action", "
 # std-only: the template/render pipeline backing template routes, media, help, sidebar.
 beet_ui = { workspace = true, optional = true, features = ["std", "rsx", "style", "template", "scene", "action"] }
 beet_vector = { workspace = true, optional = true }
+# the clips a spoken line and a tone are derived as, and the synthesizer
+# speaking a line
+beet_av = { workspace = true, optional = true }
 # the documents a page, a layout or an entry is and instantiates
 beet_scene = { workspace = true, optional = true }
 bevy.workspace = true

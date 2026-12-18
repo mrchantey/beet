@@ -143,6 +143,8 @@ impl TimelineBaker {
 				}
 				let baked =
 					BakedTimeline::new(recording.timeline().clone(), bodies);
+				#[cfg(feature = "audio")]
+				let baked = baked.with_media(recording.media().clone());
 				let end = baked.timeline().duration();
 				let gone = baked.sampler(world)?.gone(world, site, end)?;
 				if !gone.is_empty() {

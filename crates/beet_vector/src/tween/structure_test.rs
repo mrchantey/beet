@@ -34,17 +34,6 @@ async fn garden<B: Bundle>(
 	(world, site, leaf, root)
 }
 
-/// The package `store` holds, compiled and linked in `world`.
-async fn linked(world: &mut World, store: &BlobStore) -> LinkedPackage {
-	let store = store.clone();
-	world
-		.run_async_local_then(async move |world| {
-			LinkedPackage::compile_documents(&world, &store).await
-		})
-		.await
-		.unwrap()
-}
-
 /// An insert of `document` under `leaf`.
 fn insert(leaf: Entity, document: &str) -> impl Bundle {
 	(
@@ -362,8 +351,7 @@ async fn inserts_and_removes_live() {
 }
 
 /// The site of `garden`, a document beside `seed.bsx` and `sprout.bsx`,
-/// loaded held inert as `beet render` loads one, so only the bake calls its
-/// load verbs.
+/// loaded as `beet render` loads one ([`load`]).
 async fn authored(world: &mut World, garden: &'static str) -> Entity {
 	let store = BlobStore::temp();
 	store.insert(&fwd_path!("seed.bsx"), SEED).await.unwrap();
@@ -371,20 +359,7 @@ async fn authored(world: &mut World, garden: &'static str) -> Entity {
 		.insert(&fwd_path!("sprout.bsx"), SPROUT)
 		.await
 		.unwrap();
-	store
-		.insert(&fwd_path!("garden.bsx"), garden)
-		.await
-		.unwrap();
-	let linked = linked(world, &store).await;
-	let root = world.spawn((Inert, store, linked)).id();
-	let site = world
-		.spawn((
-			ChildOf(root),
-			Instance::new(DocPath::parse("garden.bsx").unwrap()),
-		))
-		.id();
-	TemplatePending::settle_owned(world).await;
-	site
+	load(world, store, garden).await
 }
 
 /// A document authoring both actions in BSX builds and bakes as `beet

@@ -44,6 +44,9 @@ pub struct TimelineRecording {
 	ready_runs: Vec<Entity>,
 	/// Each error such a call ended with, naming its entity.
 	ready_errors: Vec<String>,
+	/// The clips and cues its calls played and captioned.
+	#[cfg(feature = "audio")]
+	media: TimelineMedia,
 }
 
 impl TimelinePlayer {
@@ -63,6 +66,12 @@ impl TimelinePlayer {
 	/// The recording, where it records.
 	pub fn take_recording(&mut self) -> Option<TimelineRecording> {
 		self.recording.take()
+	}
+
+	/// The recording to add to, where it records.
+	#[cfg(feature = "audio")]
+	pub(crate) fn recording_mut(&mut self) -> Option<&mut TimelineRecording> {
+		self.recording.as_mut()
 	}
 
 	/// Whether the player beside the clock at `clock` records, a bake's.
@@ -182,6 +191,51 @@ impl TimelinePlayer {
 			.get::<Self>(clock)?
 			.tracks
 			.sample_address(address, now)
+	}
+
+	/// The value of `address` on the clock at `clock` at `time`, by the
+	/// changes the player holds, `None` where none holds it: a change
+	/// scheduled to begin later included, ie a sound's fade out.
+	#[cfg(feature = "audio")]
+	pub(crate) fn sample_at(
+		world: &World,
+		clock: Entity,
+		address: &LiveAddress,
+		time: Duration,
+	) -> Option<SampledValue> {
+		world
+			.get::<Self>(clock)?
+			.tracks
+			.sample_address(address, time)
+	}
+
+	/// Drops each change of `address` by the player beside the clock at
+	/// `clock` beginning after the clock's time at a start `scheduled`
+	/// names, and from its recording, ie a fade scheduled for the end of a
+	/// sound that was cut, leaving what others scheduled.
+	#[cfg(feature = "audio")]
+	pub(crate) fn withdraw(
+		world: &mut World,
+		clock: Entity,
+		address: &LiveAddress,
+		scheduled: impl Fn(Duration) -> bool,
+	) {
+		let Some(now) = world.get::<RunClock>(clock).map(RunClock::now) else {
+			return;
+		};
+		let types = SampleTypes::of(world);
+		let keyed = Self::records(world, clock)
+			.then(|| Self::key(world, clock, address.entity, address, &types));
+		let Some(player) = world.get_mut::<Self>(clock) else {
+			return;
+		};
+		let player = player.into_inner();
+		player.tracks.withdraw_after(address, now, &scheduled);
+		if let (Some(recording), Some(Ok(target))) =
+			(&mut player.recording, keyed)
+		{
+			recording.timeline.withdraw_after(&target, now, &scheduled);
+		}
 	}
 
 	/// When the change of `address` in effect on the clock at `clock` now
@@ -364,6 +418,20 @@ impl TimelineRecording {
 
 	/// Each error a call of [`ready_runs`](Self::ready_runs) ended with.
 	pub fn ready_errors(&self) -> &[String] { &self.ready_errors }
+
+	/// The clips and cues its calls played and captioned.
+	#[cfg(feature = "audio")]
+	pub fn media(&self) -> &TimelineMedia { &self.media }
+
+	/// The clips and cues to add to.
+	#[cfg(feature = "audio")]
+	pub(crate) fn media_mut(&mut self) -> &mut TimelineMedia { &mut self.media }
+
+	/// Adds a failure keying an edit, call or clip.
+	#[cfg(feature = "audio")]
+	pub(crate) fn push_failure(&mut self, failure: String) {
+		self.failures.push(failure);
+	}
 
 	/// Lasts until `time` at least, ie a wait after the last change.
 	pub fn extend_to(&mut self, time: Duration) -> &mut Self {

@@ -17,4 +17,4 @@ pub use tween_field::*;
 #[cfg(test)]
 mod structure_test;
 #[cfg(test)]
-mod test;
+pub(crate) mod test;

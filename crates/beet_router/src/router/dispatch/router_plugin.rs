@@ -389,6 +389,10 @@ impl Plugin for RouterPlugin {
 			// a document's picture written as an animated svg
 			#[cfg(feature = "vector")]
 			app.register_type::<AnimatedSvgDerivation>();
+			// a spoken line and its cue, and a short tone, each a wav
+			#[cfg(feature = "vector_audio")]
+			app.register_type::<SpeechDerivation>()
+				.register_type::<ToneDerivation>();
 
 			// cross-transport analytics: the request-middleware type is serde/std,
 			// registered so `<AnalyticsMiddleware/>` can author it. The storage +

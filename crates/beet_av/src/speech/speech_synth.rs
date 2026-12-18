@@ -17,6 +17,17 @@ use beet_core::exports::bevy::ecs::world::DeferredWorld;
 #[derive(Clone, Component)]
 pub struct SpeechSynth(Arc<dyn SpeechSynthProvider>);
 
+/// The voice of the [`SpeechSynth`] beside it: its provider's description,
+/// ie `the speech api at http://127.0.0.1:9000/v1/audio/speech (kokoro,
+/// am_michael)`, landed with it by its declaration's hook. A synthesizer is
+/// a handle no world can read, so this is what a derived clip's provenance
+/// names as its voice, read from the declaring scope as any resource is
+/// (`beet_net`'s `Derivation::with_resource_type`), so changing the voice
+/// regenerates every line spoken in it.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct SpeechVoice(pub String);
+
 /// What a [`SpeechSynth`] is: one way of turning text into speech.
 ///
 /// Its futures are local, since a browser's speech synthesis is not `Send`
@@ -137,7 +148,8 @@ impl SpeechSynth {
 	}
 
 	/// The hook landing a [`SpeechSynth`] over the declaration `T`, its own
-	/// provider: `#[component(on_insert = SpeechSynth::on_insert::<Self>)]`.
+	/// provider, and its [`SpeechVoice`]:
+	/// `#[component(on_insert = SpeechSynth::on_insert::<Self>)]`.
 	pub fn on_insert<T: Clone + Component + SpeechSynthProvider>(
 		mut world: DeferredWorld,
 		cx: HookContext,
@@ -145,10 +157,11 @@ impl SpeechSynth {
 		let Some(provider) = world.get::<T>(cx.entity).cloned() else {
 			return;
 		};
+		let voice = SpeechVoice(provider.describe());
 		world
 			.commands()
 			.entity(cx.entity)
-			.insert(Self::new(provider));
+			.insert((Self::new(provider), voice));
 	}
 }
 

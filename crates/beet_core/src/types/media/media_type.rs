@@ -63,6 +63,8 @@ pub enum MediaType {
 	EventStream,
 	/// `text/css`
 	Css,
+	/// `text/vtt`, WebVTT captions and subtitles.
+	Vtt,
 	/// `application/javascript`
 	Javascript,
 	/// `image/png`
@@ -197,6 +199,7 @@ impl MediaType {
 	const BYTES: &'static str = "application/octet-stream";
 	const EVENT_STREAM: &'static str = "text/event-stream";
 	const CSS: &'static str = "text/css";
+	const VTT: &'static str = "text/vtt";
 	const JAVASCRIPT: &'static str = "application/javascript";
 	const PNG: &'static str = "image/png";
 	const JPEG: &'static str = "image/jpeg";
@@ -295,6 +298,7 @@ impl MediaType {
 			val if val.contains(Self::TEXT) => MediaType::Text,
 			val if val.contains(Self::BYTES) => MediaType::Bytes,
 			val if val.contains(Self::CSS) => MediaType::Css,
+			val if val.contains(Self::VTT) => MediaType::Vtt,
 			val if val.contains(Self::JAVASCRIPT) => MediaType::Javascript,
 			val if val.contains(Self::PNG) => MediaType::Png,
 			val if val.contains(Self::JPEG) => MediaType::Jpeg,
@@ -376,6 +380,7 @@ impl MediaType {
 			"bsx" => MediaType::Bsx,
 			"html" | "htm" => MediaType::Html,
 			"css" => MediaType::Css,
+			"vtt" => MediaType::Vtt,
 			"js" | "mjs" | "cjs" => MediaType::Javascript,
 			"json" | "geojson" => MediaType::Json,
 			"jsonl" => MediaType::Jsonl,
@@ -449,6 +454,7 @@ impl MediaType {
 			MediaType::Text | MediaType::Charcell => Some("txt"),
 			MediaType::Html => Some("html"),
 			MediaType::Css => Some("css"),
+			MediaType::Vtt => Some("vtt"),
 			MediaType::Javascript => Some("js"),
 			MediaType::Json => Some("json"),
 			MediaType::Jsonl => Some("jsonl"),
@@ -549,6 +555,7 @@ impl MediaType {
 			MediaType::Bsx => Self::BSX,
 			MediaType::EventStream => Self::EVENT_STREAM,
 			MediaType::Css => Self::CSS,
+			MediaType::Vtt => Self::VTT,
 			MediaType::Javascript => Self::JAVASCRIPT,
 			MediaType::Png => Self::PNG,
 			MediaType::Jpeg => Self::JPEG,
@@ -669,6 +676,7 @@ impl MediaType {
 				| MediaType::Bsx
 				| MediaType::EventStream
 				| MediaType::Css
+				| MediaType::Vtt
 				| MediaType::Javascript
 				| MediaType::Svg
 				| MediaType::Url
@@ -947,6 +955,7 @@ mod test {
 			MediaType::Bsx,
 			MediaType::EventStream,
 			MediaType::Css,
+			MediaType::Vtt,
 			MediaType::Javascript,
 			MediaType::Png,
 			MediaType::Jpeg,

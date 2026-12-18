@@ -13,7 +13,11 @@ use crate::prelude::*;
 /// ([`PngRenderer`]), with `animated_svg` `image/svg+xml` with its animated
 /// svg ([`AnimatedSvgRenderer`]), and with `action` plays every [`Tween`] on its clock
 /// ([`TimelinePlayer`]) beside the structure actions, [`InsertInstance`] and
-/// [`RemoveEntity`].
+/// [`RemoveEntity`]. With `audio` it plays each [`PlayAudio`] on its clock
+/// ([`LiveMixer`]) beside the [`Cues`] they carry, and with `ui` answers
+/// `audio/wav` and `text/vtt` with a timeline's mix down and cues
+/// ([`WavRenderer`], [`WebVttRenderer`]). With `player` it shows each
+/// running action's cues as [`Subtitles`].
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -74,6 +78,24 @@ impl Plugin for VectorPlugin {
 						.after(beet_action::prelude::RunClockSet),
 				);
 		}
+		// sound and cues, played live on their clock
+		#[cfg(feature = "audio")]
+		{
+			app.register_type::<beet_av::prelude::SpeechVoice>()
+				.add_plugins((PlayAudio::register, Cues::register))
+				.add_systems(
+					Update,
+					LiveMixer::mix.after(TimelinePlayer::play),
+				);
+			#[cfg(feature = "std")]
+			app.register_type::<beet_av::prelude::Speaker>();
+		}
+		// cues shown as text in the picture
+		#[cfg(feature = "player")]
+		app.add_plugins(Subtitles::register);
+		// a timeline's sound and words, answered as `audio/wav` and `text/vtt`
+		#[cfg(all(feature = "audio", feature = "ui"))]
+		app.install(WavRenderer).install(WebVttRenderer);
 		// a picture answered as `image/png`
 		#[cfg(feature = "raster")]
 		app.install(PngRenderer);

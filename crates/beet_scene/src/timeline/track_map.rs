@@ -236,6 +236,29 @@ impl<K: TimelineKey> TrackMap<K> {
 		self
 	}
 
+	/// Drops each change of `address` beginning after `time` at a start
+	/// `scheduled` names, ie a fade scheduled for the end of a sound that was
+	/// cut, leaving what others scheduled: a part's own changes for a part,
+	/// every change for a whole value.
+	pub fn withdraw_after(
+		&mut self,
+		address: &K,
+		time: Duration,
+		scheduled: impl Fn(Duration) -> bool,
+	) -> &mut Self {
+		if let Some(sampled) = self.tracks.get_mut(&address.whole()) {
+			let part = sampled.part_of(address);
+			sampled.track.withdraw_after(time, |segment| {
+				scheduled(segment.start)
+					&& match part {
+						Some(part) => segment.from.part == Some(part),
+						None => true,
+					}
+			});
+		}
+		self
+	}
+
 	/// When the change holding `address` at `time` began, `None` where none
 	/// has: for a part the newest change of it or of its whole value, for a
 	/// whole value the newest change of it or any part.

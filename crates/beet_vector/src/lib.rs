@@ -7,8 +7,12 @@ beet_core::test_main!();
 
 #[cfg(feature = "animated_svg")]
 mod animated_svg;
+#[cfg(feature = "audio")]
+mod audio;
 #[cfg(feature = "raster")]
 mod frame;
+#[cfg(feature = "player")]
+mod player;
 #[cfg(feature = "ui")]
 mod shape;
 mod svg;
@@ -21,8 +25,12 @@ mod vector_plugin;
 pub mod prelude {
 	#[cfg(feature = "animated_svg")]
 	pub use crate::animated_svg::*;
+	#[cfg(feature = "audio")]
+	pub use crate::audio::*;
 	#[cfg(feature = "raster")]
 	pub use crate::frame::*;
+	#[cfg(feature = "player")]
+	pub use crate::player::*;
 	#[cfg(feature = "ui")]
 	pub use crate::shape::*;
 	pub use crate::svg::PathData;

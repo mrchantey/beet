@@ -9,11 +9,12 @@ visibility = "unlisted"
 
 `beet_vector` holds the math of vector graphics, the shapes a picture is made of and the actions that change them over time. A tween is an action changing one value, ie a scale easing from nothing to full size over 600ms, so it composes with every other action, plays live in a runtime and bakes into a timeline, the data [beet_scene](/docs/crates/beet_scene) samples at any instant without running anything.
 
-It holds four things:
+It holds five things:
 
 - **Primitives**: the paths, transforms and lengths svg writes as text, each able to become another of its kind, and what lies between two attribute values.
 - **Shapes**: geometry styled and placed by [beet_ui](/docs/crates/beet_ui)'s style system, written as svg.
 - **Tweens**: actions changing a value on their clock, the actions inserting an instance of a document and removing an entity, the live player writing them each frame, and the baker running a document's actions at once into its timeline.
 - **Frames**: one instant of a timeline drawn to pixels, or a sheet of several, which is how `beet render --accept=image/png` draws a picture.
+- **Audio**: a clip played as an action, its fades changes of its gain, and the cues beside whatever they caption, mixed live on a declared speaker and mixed down from a baked timeline by one mixer, which is how `beet render --accept=audio/wav` writes a document's sound and `--accept=text/vtt` its subtitles.
 
 Its reference is the [crate README](https://docs.rs/beet_vector).

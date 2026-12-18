@@ -49,8 +49,9 @@ sqlite = ["beet/sqlite"]
 # runtime.
 testing = ["beet/testing"]
 # `beet render --accept=image/png`, a page's or document's picture drawn to a
-# png at an instant of its timeline, or a sheet of them.
-vector = ["beet/vector_raster", "beet/vector_animated_svg"]
+# png at an instant of its timeline, or a sheet of them, its animated svg, and
+# its sound and cues as `audio/wav` and `text/vtt`.
+vector = ["beet/vector_raster", "beet/vector_animated_svg", "beet/vector_audio"]
 # `beet export-pdf` page concatenation: pulls `lopdf` to merge the per-route
 # prints into one document. Optional so a build that only emits separate
 # per-route PDFs (or skips the command) never links `lopdf`.
@@ -370,6 +371,14 @@ name = "rig"
 path = "tests/rig.rs"
 harness = false
 required-features = ["thread", "sockets", "extra", "av"]
+
+# a timeline's sound heard on the audio rig, ignored by default:
+# `just test-vector-rig`
+[[test]]
+name = "vector_rig"
+path = "tests/vector_rig.rs"
+harness = false
+required-features = ["thread", "av", "vector"]
 
 # spoken threads heard on the audio rig against the live provider, ignored by
 # default: `just test-voice-rig`

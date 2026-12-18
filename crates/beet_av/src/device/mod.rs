@@ -8,6 +8,8 @@ mod audio_output;
 mod av_backend;
 #[cfg(feature = "std")]
 mod held_camera;
+#[cfg(feature = "std")]
+mod held_speaker;
 mod peak_meter;
 #[cfg(feature = "ring")]
 mod ring_handles;
@@ -21,6 +23,8 @@ pub use audio_output::*;
 pub use av_backend::*;
 #[cfg(feature = "std")]
 pub use held_camera::*;
+#[cfg(feature = "std")]
+pub use held_speaker::*;
 pub use peak_meter::*;
 #[cfg(feature = "ring")]
 pub use ring_handles::*;
