@@ -14,13 +14,13 @@ use pin_project::pin_project;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::Context;
 use std::task::Poll;
 
 impl HttpServer {
-	/// A hyper/bevy server.
+	/// A hyper/bevy server on the entity's [`HttpServer::listen_addr`], a TCP
+	/// port or a unix socket.
 	///
 	/// This async function contains unopinionated machinery for handling
 	/// hyper requests.
@@ -29,28 +29,19 @@ impl HttpServer {
 		entity: AsyncEntity,
 		shutdown: OnceValueRx<()>,
 	) -> Result {
-		let addr = entity
-			.get::<HttpServer, SocketAddr>(|server| server.socket_addr())
-			.await?;
-
-		let listener = async_io::Async::<std::net::TcpListener>::bind(addr)
-			.map_err(|err| bevyhow!("Failed to bind to {}: {}", addr, err))?;
-
-		HttpServer::start_hyper_with_tcp(entity, listener, shutdown).await
+		let addr = entity.get::<HttpServer, _>(HttpServer::listen_addr).await?;
+		let listener = AsyncIoListener::bind(addr)?;
+		HttpServer::start_hyper_on(entity, listener, shutdown).await
 	}
-}
-impl HttpServer {
-	/// Like [`HttpServer::start_hyper`] but accepts a pre-bound TCP listener,
+
+	/// Like [`HttpServer::start_hyper`] but accepts a pre-bound listener,
 	/// eliminating port race conditions in tests.
-	pub async fn start_hyper_with_tcp(
+	pub async fn start_hyper_on(
 		entity: AsyncEntity,
-		listener: async_io::Async<std::net::TcpListener>,
+		listener: AsyncIoListener,
 		shutdown: OnceValueRx<()>,
 	) -> Result {
-		let addr = listener
-			.get_ref()
-			.local_addr()
-			.map_err(|err| bevyhow!("Failed to get local address: {}", err))?;
+		let addr = listener.local_addr()?;
 		// build the TLS acceptor (if any) before logging so the printed scheme is real
 		let tls = MaybeTls::resolve(&entity).await?;
 		info!("Server listening on {}://{}", tls.http_scheme(), addr);
@@ -75,35 +66,41 @@ impl HttpServer {
 }
 /// The hyper accept loop: serve each connection on its own task, spawned on
 /// the server entity. Diverges (only the shutdown race in
-/// [`HttpServer::start_hyper_with_tcp`] ends it).
+/// [`HttpServer::start_hyper_on`] ends it).
 ///
 /// A connection task is entity-scoped (see the mini server's accept loop): it
 /// is cancelled when the server entity despawns, so no connection outlives its
 /// server to be answered by a torn-down entity.
 async fn hyper_accept_loop(
 	entity: AsyncEntity,
-	listener: async_io::Async<std::net::TcpListener>,
+	listener: AsyncIoListener,
 	tls: MaybeTls,
 	guard: ServerGuard,
 ) -> Result {
+	let local = listener.local_addr()?;
 	loop {
-		let (tcp, addr) = match listener.accept().await {
+		let (stream, peer) = match listener.accept_with_peer().await {
 			Ok(pair) => pair,
 			Err(err) => {
 				error!("Failed to accept connection: {err}");
 				continue;
 			}
 		};
-		trace!("New connection from: {}", addr);
+		let accepted = Accepted {
+			peer,
+			listener: local.clone(),
+		};
+		trace!("New connection from: {accepted}");
 
 		let tls = tls.clone();
 		let guard = guard.clone();
 		entity
 			.run_async_local(async move |entity| {
 				if let Err(err) =
-					serve_sniffed(entity, tcp, addr, tls, guard).await
+					serve_sniffed(entity, stream, accepted.clone(), tls, guard)
+						.await
 				{
-					error!("Error handling connection from {addr}: {err}");
+					error!("Error handling connection from {accepted}: {err}");
 				}
 			})
 			.await
@@ -117,29 +114,30 @@ async fn hyper_accept_loop(
 /// [`Tls`] every connection takes the plaintext path untouched.
 async fn serve_sniffed(
 	entity: AsyncEntity,
-	tcp: async_io::Async<std::net::TcpStream>,
-	addr: SocketAddr,
+	stream: AsyncIoStream,
+	accepted: Accepted,
 	tls: MaybeTls,
 	guard: ServerGuard,
 ) -> Result {
 	use stream_sniff::SecureProtocol;
-	let (protocol, replay) = SecureProtocol::sniff(tcp).await?;
+	let (protocol, replay) = SecureProtocol::sniff(stream).await?;
 	match protocol {
 		SecureProtocol::Empty => Ok(()),
 		SecureProtocol::PlainHttp => {
-			if tls.is_active() && !addr.ip().is_loopback() {
+			if tls.is_active() && !accepted.is_local() {
 				let response =
 					stream_sniff::https_redirect_response(replay.prefix())
 						.unwrap_or_else(stream_sniff::tls_required_response);
 				return stream_sniff::write_and_close(replay, response).await;
 			}
-			serve_connection(entity, replay, addr, guard).await
+			serve_connection(entity, replay, accepted, guard).await
 		}
 		SecureProtocol::Tls => {
 			#[cfg(feature = "secure")]
 			if let Some(server_tls) = tls.get() {
 				let tls_stream = server_tls.accept(replay).await?;
-				return serve_connection(entity, tls_stream, addr, guard).await;
+				return serve_connection(entity, tls_stream, accepted, guard)
+					.await;
 			}
 			debug!("TLS ClientHello on a plaintext listener, dropping");
 			Ok(())
@@ -151,7 +149,7 @@ async fn serve_sniffed(
 async fn serve_connection<S>(
 	entity: AsyncEntity,
 	stream: S,
-	addr: SocketAddr,
+	accepted: Accepted,
 	guard: ServerGuard,
 ) -> Result
 where
@@ -163,23 +161,30 @@ where
 {
 	let io = BevyIo::new(stream);
 	// pass an AsyncEntity to the service_fn
-	let service = service_fn(move |mut req| {
+	let service = service_fn(move |req| {
 		let entity = entity.clone();
 		let guard = guard.clone();
+		let accepted = accepted.clone();
 
 		async move {
 			// grab the upgrade future before consuming the request; if
 			// the route answers with a `101` we drive it to a `Socket`
 			#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
-			let on_upgrade = hyper::upgrade::on(&mut req);
-			let req = hyper_to_request(req, addr).await;
+			let (req, on_upgrade) = {
+				let mut req = req;
+				let on_upgrade = hyper::upgrade::on(&mut req);
+				(req, on_upgrade)
+			};
+			let req = hyper_to_request(req, &accepted).await;
 			// one of the server's permits for the life of the build (see
 			// [`ServerLimits::max_in_flight`]). Per REQUEST, not per
 			// connection: http1 keep-alive means a connection outlives its
 			// request, and a permit held across the idle gap would starve
 			// the listener on a handful of browser tabs.
 			let Some(permit) = guard.dispatch().await else {
-				warn!("{addr} waited out the dispatch limit, answering 503");
+				warn!(
+					"{accepted} waited out the dispatch limit, answering 503"
+				);
 				return response_to_hyper(
 					HttpError::from_status(StatusCode::SERVICE_UNAVAILABLE)
 						.xmap(Response::from),
@@ -254,7 +259,7 @@ async fn spawn_hyper_upgrade(
 
 async fn hyper_to_request(
 	req: hyper::Request<hyper::body::Incoming>,
-	peer_addr: std::net::SocketAddr,
+	accepted: &Accepted,
 ) -> Request {
 	let (parts, body) = req.into_parts();
 
@@ -272,9 +277,10 @@ async fn hyper_to_request(
 	let body = Body::stream(stream);
 
 	// tag the direct peer address so a router middleware (eg analytics) can read
-	// the client address (a proxy's `x-forwarded-for` takes precedence downstream).
+	// the client address (a proxy's `x-forwarded-for` takes precedence
+	// downstream), and the listener it arrived on
 	Request::from_parts(RequestParts::from(parts), body)
-		.with_header_raw(PEER_ADDR_HEADER, &peer_addr.to_string())
+		.xmap(|request| accepted.stamp(request))
 		// stamped before the request waits for a dispatch permit
 		.xmap(|request| Arrival::now().stamp(request))
 }
@@ -495,15 +501,23 @@ mod test {
 	#[beet_core::test]
 	async fn roundtrip() {
 		super::super::http_server::test::test_server(
-			HttpServer::start_hyper_with_tcp,
+			HttpServer::start_hyper_on,
+		)
+		.await;
+	}
+
+	#[cfg(unix)]
+	#[beet_core::test]
+	async fn serves_a_unix_socket() {
+		super::super::http_server::test::test_unix_socket(
+			HttpServer::start_hyper_on,
 		)
 		.await;
 	}
 
 	#[beet_core::test]
 	async fn works() {
-		let server =
-			HttpServer::bind_loopback(HttpServer::start_hyper_with_tcp);
+		let server = HttpServer::bind_loopback(HttpServer::start_hyper_on);
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			App::new()
@@ -526,8 +540,7 @@ mod test {
 	}
 	#[beet_core::test]
 	async fn stream_roundtrip() {
-		let server =
-			HttpServer::bind_loopback(HttpServer::start_hyper_with_tcp);
+		let server = HttpServer::bind_loopback(HttpServer::start_hyper_on);
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			App::new()
@@ -557,8 +570,7 @@ mod test {
 	// asserts stream behavior with timestamps and delays
 	#[beet_core::test]
 	async fn stream_timestamp() {
-		let server =
-			HttpServer::bind_loopback(HttpServer::start_hyper_with_tcp);
+		let server = HttpServer::bind_loopback(HttpServer::start_hyper_on);
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			App::new()
@@ -656,8 +668,7 @@ mod upgrade_test {
 	/// `mini_http_server` upgrade test.
 	#[beet_core::test]
 	async fn upgrades_to_socket() {
-		let server =
-			HttpServer::bind_loopback(HttpServer::start_hyper_with_tcp);
+		let server = HttpServer::bind_loopback(HttpServer::start_hyper_on);
 		let port = server.0.port.unwrap();
 		let landed = Store::<Vec<Entity>>::default();
 		let captor = landed.clone();

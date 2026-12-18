@@ -174,9 +174,10 @@ impl PackageServer {
 	) -> Result<String> {
 		children
 			.iter_descendants(root)
-			.find_map(|entity| listening.get(entity).ok())
-			.map(Listening::local_url)
-			.ok_or_else(|| bevyhow!("the package's http server has not bound"))
+			.find_map(|entity| listening.get(entity).ok()?.local_url())
+			.ok_or_else(|| {
+				bevyhow!("the package's http server has not bound a port")
+			})
 	}
 
 	/// Stop the server: removing a parked `Running` fires its teardown

@@ -34,6 +34,10 @@
 // The process-global loopback port. Action-free and unconditional, unlike
 // everything else here: a client rewriting an authority-less request reads it in
 // a build that compiled no server at all.
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+mod accepted;
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+pub(crate) use accepted::*;
 mod canonical_port;
 pub use canonical_port::*;
 
@@ -140,8 +144,12 @@ mod hyper_server;
 mod lambda_server;
 #[cfg(all(feature = "lambda", not(target_arch = "wasm32")))]
 pub use lambda_server::*;
+#[cfg(feature = "std")]
+mod boot_watch;
 #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 mod mini_http_server;
+#[cfg(feature = "std")]
+pub(crate) use boot_watch::*;
 #[cfg(feature = "std")]
 mod server_plugin;
 // Classify accepted connections by their first bytes (TLS ClientHello vs

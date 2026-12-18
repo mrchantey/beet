@@ -13,12 +13,22 @@ use std::sync::Arc;
 pub(crate) async fn connect(
 	addr: SocketAddr,
 ) -> Result<futures_rustls::client::TlsStream<Async<TcpStream>>> {
+	handshake(Async::<TcpStream>::connect(addr).await?).await
+}
+
+/// Shake hands over `stream` as a client of `127.0.0.1`, trusting exactly
+/// the cached dev cert, ie through a proxy's tunnel.
+pub(crate) async fn handshake<S>(
+	stream: S,
+) -> Result<futures_rustls::client::TlsStream<S>>
+where
+	S: futures_lite::AsyncRead + futures_lite::AsyncWrite + Unpin,
+{
 	let config = DevCert::client_config()?;
 	let connector = TlsConnector::from(Arc::new(config));
-	let tcp = Async::<TcpStream>::connect(addr).await?;
 	let server_name =
 		rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
-	connector.connect(server_name, tcp).await?.xok()
+	connector.connect(server_name, stream).await?.xok()
 }
 
 /// Send a raw http/1.1 `GET` over `stream` and read the response to EOF.

@@ -29,10 +29,8 @@ impl LoopbackRedirect {
 	/// that only accepts the exact redirect uri registered with it, ie
 	/// `http://127.0.0.1:8787/oauth/callback`.
 	pub async fn open_at(world: &AsyncWorld, port: u16) -> Result<Self> {
-		let (server, on_spawn) = HttpServer::bind_loopback_at(
-			port,
-			HttpServer::start_mini_with_tcp,
-		)?;
+		let (server, on_spawn) =
+			HttpServer::bind_loopback_at(port, HttpServer::start_mini_on)?;
 		let port = server.port.unwrap_or_default();
 		let (send, answers) = async_channel::bounded(1);
 		let server = world

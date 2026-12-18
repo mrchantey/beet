@@ -1,4 +1,4 @@
-//! Minimal HTTP/1.1 server using `async-io` TCP.
+//! Minimal HTTP/1.1 server over `async-io` TCP or unix sockets.
 //!
 //! This is a lightweight alternative to the hyper-based server that
 //! requires no additional dependencies beyond `async-io` and
@@ -12,10 +12,10 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
 use std::io::Write;
-use std::net::SocketAddr;
 
 impl HttpServer {
-	/// Start a mini HTTP server on the entity's [`HttpServer`] address.
+	/// Start a mini HTTP server on the entity's [`HttpServer::listen_addr`], a
+	/// TCP port or a unix socket.
 	///
 	/// This async function mirrors the signature of `HttpServer::start_hyper` and
 	/// `HttpServer::start_lambda` so the `HttpServer` component can swap
@@ -24,33 +24,23 @@ impl HttpServer {
 		entity: AsyncEntity,
 		shutdown: OnceValueRx<()>,
 	) -> Result {
-		let addr: SocketAddr = entity
-			.get::<HttpServer, SocketAddr>(|server| server.socket_addr())
-			.await?;
-
-		let listener = async_io::Async::<std::net::TcpListener>::bind(addr)
-			.map_err(|err| {
-				bevyhow!("Failed to bind mini HTTP server to {addr}: {err}")
-			})?;
-
-		HttpServer::start_mini_with_tcp(entity, listener, shutdown).await
+		let addr = entity.get::<HttpServer, _>(HttpServer::listen_addr).await?;
+		let listener = AsyncIoListener::bind(addr)?;
+		HttpServer::start_mini_on(entity, listener, shutdown).await
 	}
 }
 impl HttpServer {
-	/// Start a mini HTTP server using a pre-bound TCP listener.
+	/// Start a mini HTTP server on a pre-bound listener.
 	///
 	/// This variant accepts an already-bound listener, which eliminates
 	/// port race conditions in tests. See [`HttpServer::start_mini`] for
 	/// the convenience wrapper that binds its own listener.
-	pub async fn start_mini_with_tcp(
+	pub async fn start_mini_on(
 		entity: AsyncEntity,
-		listener: async_io::Async<std::net::TcpListener>,
+		listener: AsyncIoListener,
 		shutdown: OnceValueRx<()>,
 	) -> Result {
-		let addr = listener
-			.get_ref()
-			.local_addr()
-			.map_err(|err| bevyhow!("Failed to get local address: {err}"))?;
+		let addr = listener.local_addr()?;
 		// build the TLS acceptor (if any) before logging so the printed scheme is real
 		let tls = MaybeTls::resolve(&entity).await?;
 		info!(
@@ -59,7 +49,7 @@ impl HttpServer {
 		);
 		// the bound address as data on the entity, and the process loopback port
 		// when canonical
-		Listening::register(&entity, addr).await?;
+		Listening::register(&entity, addr.clone()).await?;
 
 		// the declared caps and their shared permits, resolved once: every
 		// connection below is served under this one guard
@@ -83,7 +73,7 @@ impl HttpServer {
 	}
 }
 /// The accept loop: dispatch each connection on its own task, spawned on the
-/// server entity. Diverges (only [`HttpServer::start_mini_with_tcp`]'s
+/// server entity. Diverges (only [`HttpServer::start_mini_on`]'s
 /// shutdown race ends it).
 ///
 /// A connection task is entity-scoped, so it is cancelled when the server
@@ -93,18 +83,22 @@ impl HttpServer {
 /// torn-down entity with a 500.
 async fn accept_loop(
 	entity: AsyncEntity,
-	listener: async_io::Async<std::net::TcpListener>,
+	listener: AsyncIoListener,
 	tls: MaybeTls,
 	guard: ServerGuard,
 ) -> Result {
+	let local = listener.local_addr()?;
 	loop {
-		let accept_result = listener.accept().await;
-		let (stream, peer_addr) = match accept_result {
+		let (stream, peer) = match listener.accept_with_peer().await {
 			Ok(pair) => pair,
 			Err(err) => {
 				error!("Failed to accept connection: {err}");
 				continue;
 			}
+		};
+		let accepted = Accepted {
+			peer,
+			listener: local.clone(),
 		};
 
 		let tls = tls.clone();
@@ -112,9 +106,10 @@ async fn accept_loop(
 		entity
 			.run_async(async move |entity| {
 				if let Err(err) =
-					serve_sniffed(entity, stream, peer_addr, tls, guard).await
+					serve_sniffed(entity, stream, accepted.clone(), tls, guard)
+						.await
 				{
-					error!("Error handling connection from {peer_addr}: {err}");
+					error!("Error handling connection from {accepted}: {err}");
 				}
 			})
 			.await
@@ -129,8 +124,8 @@ async fn accept_loop(
 /// connection takes the plaintext path untouched.
 async fn serve_sniffed(
 	entity: AsyncEntity,
-	stream: async_io::Async<std::net::TcpStream>,
-	peer_addr: SocketAddr,
+	stream: AsyncIoStream,
+	accepted: Accepted,
 	tls: MaybeTls,
 	guard: ServerGuard,
 ) -> Result {
@@ -139,19 +134,19 @@ async fn serve_sniffed(
 	match protocol {
 		SecureProtocol::Empty => Ok(()),
 		SecureProtocol::PlainHttp => {
-			if tls.is_active() && !peer_addr.ip().is_loopback() {
+			if tls.is_active() && !accepted.is_local() {
 				let response =
 					stream_sniff::https_redirect_response(replay.prefix())
 						.unwrap_or_else(stream_sniff::tls_required_response);
 				return stream_sniff::write_and_close(replay, response).await;
 			}
-			handle_connection(entity, replay, peer_addr, guard).await
+			handle_connection(entity, replay, accepted, guard).await
 		}
 		SecureProtocol::Tls => {
 			#[cfg(feature = "secure")]
 			if let Some(server_tls) = tls.get() {
 				let tls_stream = server_tls.accept(replay).await?;
-				return handle_connection(entity, tls_stream, peer_addr, guard)
+				return handle_connection(entity, tls_stream, accepted, guard)
 					.await;
 			}
 			debug!("TLS ClientHello on a plaintext listener, dropping");
@@ -171,7 +166,7 @@ const BODY_READ_CHUNK: usize = 8192;
 async fn handle_connection<S>(
 	entity: AsyncEntity,
 	mut stream: S,
-	peer_addr: SocketAddr,
+	accepted: Accepted,
 	guard: ServerGuard,
 ) -> Result
 where
@@ -228,9 +223,10 @@ where
 	}
 
 	// Parse the raw HTTP request into our Request type, tagging the direct peer
-	// address so a router middleware (eg analytics) can read the client address.
+	// address so a router middleware (eg analytics) can read the client
+	// address, and the listener it arrived on.
 	let request = http_ext::parse_http_request(&buf)?
-		.with_header_raw(PEER_ADDR_HEADER, &peer_addr.to_string())
+		.xmap(|request| accepted.stamp(request))
 		.xmap(|request| arrival.stamp(request));
 	let is_head = request.method() == &HttpMethod::Head;
 
@@ -241,7 +237,7 @@ where
 	// whatever concurrency a client chooses. Taken HERE rather than around the
 	// connection, so a client slow to send its request line queues nothing.
 	let Some(permit) = guard.dispatch().await else {
-		warn!("{peer_addr} waited out the dispatch limit, answering 503");
+		warn!("{accepted} waited out the dispatch limit, answering 503");
 		return stream_sniff::write_and_close(
 			stream,
 			stream_sniff::service_unavailable_response(),
@@ -387,7 +383,7 @@ mod secure_test {
 
 	#[beet_core::test]
 	async fn serves_https_and_plaintext_loopback() {
-		let server = HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+		let server = HttpServer::bind_loopback(HttpServer::start_mini_on);
 		let port = server.0.port.unwrap();
 		std::thread::spawn(move || {
 			App::new()
@@ -400,7 +396,7 @@ mod secure_test {
 				.run();
 		});
 		time_ext::sleep_millis(300).await;
-		let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+		let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
 
 		// https: a TLS client trusting the dev cert
 		let tls_stream = test_client::connect(addr).await.unwrap();
@@ -463,11 +459,17 @@ mod test {
 		)
 		.await
 		.xpect_true();
-		let listening = *app.world().entity(entity).get::<Listening>().unwrap();
-		listening.port().xpect_not_eq(0);
+		let listening = app
+			.world()
+			.entity(entity)
+			.get::<Listening>()
+			.unwrap()
+			.clone();
+		let port = listening.socket_addr().unwrap().port();
+		port.xpect_not_eq(0);
 		listening
 			.local_url()
-			.xpect_eq(format!("http://127.0.0.1:{}", listening.port()));
+			.xpect_eq(Some(format!("http://127.0.0.1:{port}")));
 	}
 
 	/// A connection ends with its server entity: an idle keep-alive (a browser's
@@ -480,8 +482,9 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, ServerPlugin));
 		let (server, on_spawn) =
-			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
-		let addr: SocketAddr = ([127, 0, 0, 1], server.port.unwrap()).into();
+			HttpServer::bind_loopback(HttpServer::start_mini_on);
+		let addr: std::net::SocketAddr =
+			([127, 0, 0, 1], server.port.unwrap()).into();
 		let entity = app
 			.world_mut()
 			.spawn((server, on_spawn, children![exchange_ext::handler(|_| {
@@ -522,7 +525,7 @@ mod test {
 		handler: Action<Request, Response>,
 	) -> u16 {
 		let (server, on_spawn) =
-			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+			HttpServer::bind_loopback(HttpServer::start_mini_on);
 		let port = server.port.unwrap();
 		std::thread::spawn(move || {
 			let mut app = App::new();
@@ -713,8 +716,15 @@ mod test {
 	#[cfg(feature = "ureq")]
 	#[beet_core::test]
 	async fn roundtrip() {
-		super::super::http_server::test::test_server(
-			HttpServer::start_mini_with_tcp,
+		super::super::http_server::test::test_server(HttpServer::start_mini_on)
+			.await;
+	}
+
+	#[cfg(all(unix, feature = "ureq"))]
+	#[beet_core::test]
+	async fn serves_a_unix_socket() {
+		super::super::http_server::test::test_unix_socket(
+			HttpServer::start_mini_on,
 		)
 		.await;
 	}
@@ -727,7 +737,7 @@ mod test {
 	async fn upgrades_to_socket() {
 		use crate::sockets::*;
 
-		let server = HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+		let server = HttpServer::bind_loopback(HttpServer::start_mini_on);
 		let port = server.0.port.unwrap();
 		// records each landed socket entity so the test can assert the upgrade
 		let landed = Store::<Vec<Entity>>::default();

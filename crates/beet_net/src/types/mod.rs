@@ -32,6 +32,7 @@ mod arrival;
 mod body;
 mod extensions;
 pub mod header;
+mod listener_addr;
 /// Alias for [`header`] for ergonomic typed header access.
 pub use header as headers;
 mod header_map;
@@ -50,6 +51,7 @@ pub use extensions::*;
 pub use header_map::*;
 #[cfg(feature = "http")]
 pub(crate) use http_interop::*;
+pub use listener_addr::*;
 pub use media_bytes_ext::*;
 pub use multipart::*;
 pub use response::*;

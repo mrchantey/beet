@@ -461,12 +461,13 @@ mdns = ["net", "beet_net/mdns"]
 # `UdpEndpoint`/`UdpSocket` trait itself is in `net`, always no_std). Needed by
 # the std mDNS browser driver `run_mdns_browser`.
 udp = ["net", "beet_net/udp"]
-# The std impl of beet_net's trait-only TCP stream seam over `async-io` (the
-# `TcpStream`/`TcpListener`/`TcpDialer` traits are in `net`, always no_std).
-tcp = ["net", "beet_net/tcp"]
+# The std impl of beet_net's trait-only byte stream seam over `async-io`, on TCP
+# and unix sockets (the `ByteStream`/`StreamListener`/`StreamDialer` traits are
+# in `net`, always no_std).
+byte_stream = ["net", "beet_net/byte_stream"]
 # beet_net's authenticated CONNECT-only forward proxy (`ForwardProxy`,
 # `ProxyServer`), no_std; esp installs its own backend, a host pairs it with
-# `tcp`.
+# `byte_stream`.
 proxy = ["net", "action", "beet_net/proxy"]
 native-tls = [
 "net", "beet_net/native-tls",

@@ -1,6 +1,6 @@
-//! [`TcpPump`], both directions of a stream pair in one task.
+//! [`StreamPump`], both directions of a stream pair in one task.
 
-use super::TcpStream;
+use super::ByteStream;
 use beet_core::prelude::*;
 use core::future::Future;
 use core::pin::Pin;
@@ -19,11 +19,11 @@ use core::task::Poll;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// let pump = TcpPump::new(1024);
+/// let pump = StreamPump::new(1024);
 /// pump.client_to_target().xpect_eq(0);
 /// ```
 #[derive(Debug, Clone)]
-pub struct TcpPump {
+pub struct StreamPump {
 	/// client bytes on their way to the target
 	upstream: Lane,
 	/// target bytes on their way to the client
@@ -32,7 +32,7 @@ pub struct TcpPump {
 	turn: usize,
 }
 
-impl TcpPump {
+impl StreamPump {
 	/// A pump buffering up to `buffer_len` bytes in each direction.
 	pub fn new(buffer_len: usize) -> Self {
 		Self {
@@ -51,8 +51,8 @@ impl TcpPump {
 	/// Pump until both directions have closed, or either stream fails.
 	pub async fn run(
 		&mut self,
-		client: &mut impl TcpStream,
-		target: &mut impl TcpStream,
+		client: &mut impl ByteStream,
+		target: &mut impl ByteStream,
 	) -> Result {
 		loop {
 			// a drained half-close passes on before anything else waits
@@ -80,8 +80,8 @@ impl TcpPump {
 	/// start.
 	async fn ready(
 		&mut self,
-		client: &impl TcpStream,
-		target: &impl TcpStream,
+		client: &impl ByteStream,
+		target: &impl ByteStream,
 	) -> End {
 		let mut client_readable =
 			pin!(self.upstream.wants_read().then(|| client.wait_readable()));
@@ -189,7 +189,7 @@ impl Lane {
 
 	fn finished(&self) -> bool { self.sink_closed }
 
-	async fn read(&mut self, source: &mut impl TcpStream) -> Result {
+	async fn read(&mut self, source: &mut impl ByteStream) -> Result {
 		// keep the unwritten bytes at the front, so the read gets the room
 		if self.start > 0 {
 			self.buffer.copy_within(self.start..self.end, 0);
@@ -203,7 +203,7 @@ impl Lane {
 		Ok(())
 	}
 
-	async fn write(&mut self, sink: &mut impl TcpStream) -> Result {
+	async fn write(&mut self, sink: &mut impl ByteStream) -> Result {
 		let written = sink.write(&self.buffer[self.start..self.end]).await?;
 		if written == 0 {
 			bevybail!("tcp write took no bytes");
@@ -217,7 +217,7 @@ impl Lane {
 		Ok(())
 	}
 
-	async fn shutdown(&mut self, sink: &mut impl TcpStream) -> Result {
+	async fn shutdown(&mut self, sink: &mut impl ByteStream) -> Result {
 		sink.flush().await?;
 		sink.shutdown_write().await?;
 		self.sink_closed = true;
@@ -225,25 +225,25 @@ impl Lane {
 	}
 }
 
-#[cfg(all(test, feature = "tcp", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "byte_stream", not(target_arch = "wasm32")))]
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use futures_lite::future;
 
 	/// Both ends of one loopback connection.
-	async fn pair() -> (AsyncIoTcpStream, AsyncIoTcpStream) {
-		let listener = AsyncIoTcpListener::bind_loopback().unwrap();
+	async fn pair() -> (AsyncIoStream, AsyncIoStream) {
+		let listener = AsyncIoListener::bind_loopback().unwrap();
 		let addr = listener.local_addr().unwrap();
 		future::zip(
-			async { AsyncIoTcpStream::connect(addr).await.unwrap() },
+			async { AsyncIoStream::connect(addr).await.unwrap() },
 			async { listener.accept().await.unwrap() },
 		)
 		.await
 	}
 
 	/// Send `bytes` and half-close, while reading everything the peer sends.
-	async fn exchange(stream: &mut AsyncIoTcpStream, bytes: &[u8]) -> Vec<u8> {
+	async fn exchange(stream: &mut AsyncIoStream, bytes: &[u8]) -> Vec<u8> {
 		stream.write_all(bytes).await.unwrap();
 		stream.shutdown_write().await.unwrap();
 		stream.read_to_end().await.unwrap()
@@ -258,7 +258,7 @@ mod test {
 		let (mut target_end, mut target) = pair().await;
 		let upstream = vec![1u8; 64 * 1024];
 		let downstream = vec![2u8; 48 * 1024];
-		let mut pump = TcpPump::new(1024);
+		let mut pump = StreamPump::new(1024);
 		let (result, (from_target, from_client)) = future::zip(
 			pump.run(&mut client_end, &mut target_end),
 			future::zip(

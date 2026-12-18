@@ -3,12 +3,11 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use bevy::platform::sync::Arc;
-use core::net::SocketAddr;
 
 static PROXY_SERVER: BackendSlot<ServerFn> =
 	BackendSlot::new("forward proxy backend");
 
-/// Registers [`ProxyServer`] and its credential relation.
+/// Registers [`ProxyServer`], its admission and its credential relation.
 #[derive(Default)]
 pub struct ProxyServerPlugin;
 
@@ -16,6 +15,7 @@ impl Plugin for ProxyServerPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<AsyncPlugin>()
 			.register_type::<ProxyServer>()
+			.register_type::<AdmitBy>()
 			.register_type::<ProxyCredentialRef>()
 			.register_type::<ProxyCredentialRefs>();
 	}
@@ -27,9 +27,12 @@ impl Plugin for ProxyServerPlugin {
 /// selects `"proxy"` and stopped when the entity's [`Running<Response>`] is
 /// removed. A proxy dispatches nothing, so it needs no child.
 ///
-/// Its credential is a secret, read once at start through the entity's
-/// [`ProxyCredentialRef`], and a proxy without one fails to start rather than
-/// serving open. The backend is the entity's own
+/// It admits by its [`admit_by`](Self::admit_by): a credential, a secret read
+/// once at start through the entity's [`ProxyCredentialRef`], or its listener,
+/// which must then be a unix socket. A proxy without what its admission
+/// needs fails to start rather than serving open. Each tunnel is put to its
+/// [`decider`](Self::decider), else to [`AllowedPorts`] of its
+/// [`allowed_ports`](Self::allowed_ports). The backend is the entity's own
 /// ([`ProxyServer::backend`]), else the one installed with
 /// [`ProxyServer::set_backend`] (a bare target's, which listens on one
 /// network stack and dials on another), else the `tcp` feature's, `async-io`
@@ -43,17 +46,28 @@ pub struct ProxyServer {
 	/// The IPv4 interface to listen on, loopback by default; a box serving
 	/// one network names that network's address.
 	pub host: [u8; 4],
+	/// A unix socket's path to listen on in place of
+	/// [`port`](Self::port) and [`host`](Self::host).
+	pub unix_socket: Option<SmolStr>,
+	/// How a client is admitted.
+	pub admit_by: AdmitBy,
 	/// Whether a bare `beet` (no `--server`) boots this proxy.
 	pub default_boot: bool,
 	/// The protection space the credential was hashed in.
 	pub realm: SmolStr,
-	/// The only ports a CONNECT may name.
+	/// The only ports a CONNECT may name, where the proxy declares no
+	/// [`decider`](Self::decider) of its own.
 	pub allowed_ports: Vec<u16>,
 	/// Whether a target may be on a private network, which the proxy
 	/// refuses by default.
 	pub allow_private_targets: bool,
 	/// The most tunnels open at once.
 	pub max_tunnels: usize,
+	/// Whether a tunnel may open, in place of
+	/// [`allowed_ports`](Self::allowed_ports). Not markup-declarable, since it
+	/// is code.
+	#[reflect(ignore)]
+	pub decider: Option<SharedDecider>,
 	/// This proxy's own backend, outranking the process-global
 	/// [`ProxyServer::set_backend`] install. Not markup-declarable, since it
 	/// holds a closure.
@@ -68,11 +82,14 @@ impl core::fmt::Debug for ProxyServer {
 		f.debug_struct("ProxyServer")
 			.field("port", &self.port)
 			.field("host", &self.host)
+			.field("unix_socket", &self.unix_socket)
+			.field("admit_by", &self.admit_by)
 			.field("default_boot", &self.default_boot)
 			.field("realm", &self.realm)
 			.field("allowed_ports", &self.allowed_ports)
 			.field("allow_private_targets", &self.allow_private_targets)
 			.field("max_tunnels", &self.max_tunnels)
+			.field("decider", &self.decider)
 			.field("backend", &self.backend.is_some())
 			.finish()
 	}
@@ -84,14 +101,30 @@ impl Default for ProxyServer {
 		Self {
 			port: Some(DEFAULT_PROXY_PORT),
 			host: [127, 0, 0, 1],
+			unix_socket: None,
+			admit_by: AdmitBy::Credential,
 			default_boot: true,
 			realm: "proxy".into(),
 			allowed_ports: vec![443],
 			allow_private_targets: false,
 			max_tunnels: 16,
+			decider: None,
 			backend: None,
 		}
 	}
+}
+
+/// How a [`ProxyServer`] admits a client, the declarable half of
+/// [`ProxyAdmission`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub enum AdmitBy {
+	/// By the Digest credential its [`ProxyCredentialRef`] names.
+	#[default]
+	Credential,
+	/// By arriving on its listener, which must be a
+	/// [`unix_socket`](ProxyServer::unix_socket) only its client can open.
+	Listener,
 }
 
 impl ProxyServer {
@@ -116,7 +149,7 @@ impl ProxyServer {
 		PROXY_SERVER
 			.get_or_install(|| {
 				cfg_if! {
-					if #[cfg(all(feature = "tcp", not(target_arch = "wasm32")))] {
+					if #[cfg(all(feature = "byte_stream", not(target_arch = "wasm32")))] {
 						let serve: ServerFn = |entity, shutdown| {
 							Box::pin(ProxyServer::start_async_io(entity, shutdown))
 						};
@@ -147,6 +180,25 @@ impl ProxyServer {
 		self
 	}
 
+	/// Listen on the unix socket at `path` in place of a port.
+	pub fn with_unix_socket(mut self, path: impl Into<SmolStr>) -> Self {
+		self.unix_socket = Some(path.into());
+		self
+	}
+
+	/// Admit each client by `admit_by`.
+	pub fn with_admit_by(mut self, admit_by: AdmitBy) -> Self {
+		self.admit_by = admit_by;
+		self
+	}
+
+	/// Ask `decider` whether each tunnel may open, in place of
+	/// [`allowed_ports`](Self::allowed_ports).
+	pub fn with_decider(mut self, decider: impl TunnelDecider) -> Self {
+		self.decider = Some(SharedDecider::new(decider));
+		self
+	}
+
 	/// Serve through `backend` rather than the process-global install.
 	pub fn with_backend<Func>(mut self, backend: Func) -> Self
 	where
@@ -162,22 +214,52 @@ impl ProxyServer {
 		self
 	}
 
-	/// The address to listen on.
-	pub fn socket_addr(&self) -> SocketAddr {
-		(self.host, self.port.unwrap_or(0)).into()
+	/// The address to listen on: the [`unix_socket`](Self::unix_socket) if
+	/// declared, else [`port`](Self::port) on [`host`](Self::host).
+	pub fn listen_addr(&self) -> StreamAddr {
+		match &self.unix_socket {
+			Some(path) => StreamAddr::unix(path.clone()),
+			None => (self.host, self.port.unwrap_or(0)).into(),
+		}
 	}
 
-	/// The [`ForwardProxy`] `entity`'s [`ProxyServer`] declares, its
-	/// credential read through the entity's [`ProxyCredentialRef`]: what a
-	/// backend serves.
+	/// The [`ForwardProxy`] `entity`'s [`ProxyServer`] declares, admitting as
+	/// its [`admit_by`](Self::admit_by) says: what a backend serves.
 	///
 	/// ## Errors
 	///
-	/// Errors when the entity has no [`ProxyServer`] or no
-	/// [`ProxyCredentialRef`], or its secret is absent or not a
-	/// [`DigestCredential`].
+	/// Errors when the entity has no [`ProxyServer`], or it admits by a
+	/// credential and has no [`ProxyCredentialRef`] or its secret is absent or
+	/// not a [`DigestCredential`], or it admits by its listener and listens on
+	/// a port, which any local process reaches.
 	pub async fn forward_proxy(entity: &AsyncEntity) -> Result<ForwardProxy> {
 		let server = entity.get::<ProxyServer, _>(Clone::clone).await?;
+		let admission = match server.admit_by {
+			AdmitBy::Credential => {
+				Self::credential(entity).await?.xmap(ProxyAdmission::Digest)
+			}
+			AdmitBy::Listener if server.unix_socket.is_some() => {
+				ProxyAdmission::Listener
+			}
+			AdmitBy::Listener => bevybail!(
+				"proxy {} admits by its listener, which must be a unix \
+				 socket only its client opens, not a port",
+				entity.id()
+			),
+		};
+		let decider = server.decider.clone().unwrap_or_else(|| {
+			SharedDecider::new(AllowedPorts(server.allowed_ports.clone()))
+		});
+		ForwardProxy::new(admission)?
+			.with_realm(server.realm)
+			.with_shared_decider(decider)
+			.with_allow_private_targets(server.allow_private_targets)
+			.with_max_tunnels(server.max_tunnels)
+			.xok()
+	}
+
+	/// The credential read through `entity`'s [`ProxyCredentialRef`].
+	async fn credential(entity: &AsyncEntity) -> Result<DigestCredential> {
 		let source = entity
 			.get::<ProxyCredentialRef, _>(|credential| credential.source())
 			.await
@@ -197,19 +279,12 @@ impl ProxyServer {
 		let value = secret.get().await?.ok_or_else(|| {
 			bevyhow!("no proxy credential in {}", secret.describe())
 		})?;
-		let credential =
-			DigestCredential::parse(value.expose()).map_err(|err| {
-				bevyhow!(
-					"malformed proxy credential in {}: {err}",
-					secret.describe()
-				)
-			})?;
-		ForwardProxy::new(credential)?
-			.with_realm(server.realm)
-			.with_allowed_ports(server.allowed_ports)
-			.with_allow_private_targets(server.allow_private_targets)
-			.with_max_tunnels(server.max_tunnels)
-			.xok()
+		DigestCredential::parse(value.expose()).map_err(|err| {
+			bevyhow!(
+				"malformed proxy credential in {}: {err}",
+				secret.describe()
+			)
+		})
 	}
 
 	/// This proxy's [`RunningSet`](beet_action::prelude::RunningSet) facet:
@@ -249,27 +324,29 @@ impl ProxyServer {
 		}
 	}
 
-	/// The native backend: listen with `async-io` on the declared address and
-	/// dial with the system resolver, until `shutdown` resolves.
-	#[cfg(all(feature = "tcp", not(target_arch = "wasm32")))]
+	/// The native backend: listen with `async-io` on the declared port or unix
+	/// socket and dial with the system resolver, until `shutdown` resolves.
+	#[cfg(all(feature = "byte_stream", not(target_arch = "wasm32")))]
 	async fn start_async_io(
 		entity: AsyncEntity,
 		shutdown: OnceValueRx<()>,
 	) -> Result {
 		let proxy = Self::forward_proxy(&entity).await?;
 		let addr = entity
-			.get::<ProxyServer, _>(ProxyServer::socket_addr)
+			.get::<ProxyServer, _>(ProxyServer::listen_addr)
 			.await?;
-		let listener = AsyncIoTcpListener::bind(addr)?;
+		let listener = AsyncIoListener::bind(addr)?;
 		let addr = listener.local_addr()?;
-		entity.insert(Listening(addr)).await?;
+		entity.insert(Listening(addr.clone())).await?;
 		info!("proxy listening on {addr}");
 		futures_lite::future::or(
-			proxy.serve(&listener, &AsyncIoTcpDialer),
-			shutdown.wait(),
+			proxy.serve(&listener, &AsyncIoDialer),
+			async {
+				shutdown.wait().await;
+				Ok(())
+			},
 		)
-		.await;
-		Ok(())
+		.await
 	}
 }
 
@@ -296,7 +373,7 @@ impl ProxyCredentialRef {
 #[relationship_target(relationship = ProxyCredentialRef)]
 pub struct ProxyCredentialRefs(Vec<Entity>);
 
-#[cfg(all(test, feature = "tcp", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "byte_stream", not(target_arch = "wasm32")))]
 mod test {
 	use super::super::forward_proxy::test::echo;
 	use super::*;
@@ -353,8 +430,8 @@ mod test {
 
 	#[beet_core::test]
 	async fn serves_from_its_entity() {
-		let target = AsyncIoTcpListener::bind_loopback().unwrap();
-		let port = target.local_addr().unwrap().port();
+		let target = AsyncIoListener::bind_loopback().unwrap();
+		let port = target.local_addr().unwrap().socket_addr().unwrap().port();
 		let credential = DigestCredential::new("kiosk", "proxy", "hunter2");
 		let (mut app, entity) = proxy_app(port, Some(&credential));
 		boot(&mut app, entity);
@@ -363,11 +440,17 @@ mod test {
 		})
 		.await
 		.xpect_true();
-		let addr = **app.world().entity(entity).get::<Listening>().unwrap();
+		let addr = app
+			.world()
+			.entity(entity)
+			.get::<Listening>()
+			.unwrap()
+			.socket_addr()
+			.unwrap();
 		let echoed = Store::<Option<Vec<u8>>>::default();
 		let client = async {
 			let dialer = ProxyDialer::new(
-				AsyncIoTcpDialer,
+				AsyncIoDialer,
 				ConnectTarget::parse(&addr.to_string()).unwrap(),
 				"kiosk",
 				"hunter2".into(),
@@ -407,5 +490,26 @@ mod test {
 			.unwrap()
 			.unwrap_err()
 			.xpect_contains("never serves without a credential");
+	}
+
+	/// A proxy admitting by its listener refuses to start on a port, which
+	/// any local process reaches.
+	#[beet_core::test]
+	async fn listener_admission_needs_a_unix_socket() {
+		let (mut app, entity) = proxy_app(443, None);
+		app.world_mut()
+			.entity_mut(entity)
+			.get_mut::<ProxyServer>()
+			.unwrap()
+			.admit_by = AdmitBy::Listener;
+		let outcome = boot(&mut app, entity);
+		app_ext::update_until(&mut app, |_| outcome.get().is_some())
+			.await
+			.xpect_true();
+		outcome
+			.get()
+			.unwrap()
+			.unwrap_err()
+			.xpect_contains("must be a unix socket");
 	}
 }

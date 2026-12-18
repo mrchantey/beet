@@ -93,7 +93,7 @@ mod test {
 		// the mini server's pre-bound test listener, on a bare router so the
 		// `Server` orchestrator does not also bind the port
 		let (server, on_spawn) =
-			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+			HttpServer::bind_loopback(HttpServer::start_mini_on);
 		let port = server.port.unwrap();
 		let message = ClientIoBroadcast::new(&StoreChange {
 			path: fwd_path!("main.bsx"),

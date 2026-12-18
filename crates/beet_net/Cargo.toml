@@ -112,8 +112,11 @@ vault = ["std", "beet_core/vault"]
 # QR rendering in the terminal (unicode half-blocks), so `vault backup
 # --qr` prints an identity's backup for paper. Pure rust, wasm-clean.
 qrcode = ["dep:qrcode"]
+# the servers listen through the byte stream seam's `AsyncIoListener`, on a
+# TCP port or a unix socket
 server = [
 "std",
+"byte_stream",
 "dep:async-io",
 "dep:futures-lite",
 ]
@@ -126,19 +129,19 @@ udp = [
 "dep:async-io",
 "dep:futures-lite",
 ]
-# The std impl of the trait-only `TcpStream`/`TcpListener`/`TcpDialer` seam
-# over `async-io`, names resolved off the async thread. The traits and
-# `TcpPump` are no_std and always compiled; esp supplies its own embassy-net
-# impl downstream.
-tcp = [
+# The std impl of the trait-only `ByteStream`/`StreamListener`/`StreamDialer`
+# seam over `async-io`, on TCP and unix sockets, names resolved off the async
+# thread. The traits and `StreamPump` are no_std and always compiled; esp
+# supplies its own embassy-net impl downstream.
+byte_stream = [
 "std",
 "dep:async-io",
 "dep:futures-lite",
 ]
 # An authenticated forward proxy that only tunnels: `ForwardProxy` over the
-# tcp seam, HTTP Digest with SHA-256 (`sha2`) over nonces drawn from
+# byte stream seam, HTTP Digest with SHA-256 (`sha2`) over nonces drawn from
 # `SecureRandom` (`beet_core/rand`), and the `ProxyServer` facet, which rides
-# `action`. no_std; `tcp` adds its native backend.
+# `action`. no_std; `byte_stream` adds its native backend.
 proxy = ["action", "dep:sha2", "beet_core/rand"]
 # The agnostic mDNS service browser: pure `PTR`/`SRV`/`TXT`/`A` wire helpers plus
 # the bytes-and-world ECS engine (a `UdpPacket` event, a `DiscoveredServices`

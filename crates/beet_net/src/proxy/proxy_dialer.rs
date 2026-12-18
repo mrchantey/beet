@@ -5,7 +5,7 @@ use beet_core::prelude::*;
 use bevy::platform::sync::Mutex;
 use bevy::platform::sync::PoisonError;
 
-/// A [`TcpDialer`] reaching every target through an authenticated forward
+/// A [`StreamDialer`] reaching every target through an authenticated forward
 /// proxy: it dials the proxy with its own dialer, sends a CONNECT and answers
 /// the proxy's Digest challenge, then hands back the tunneled stream.
 ///
@@ -31,7 +31,7 @@ impl<D> core::fmt::Debug for ProxyDialer<D> {
 	}
 }
 
-impl<D: TcpDialer> ProxyDialer<D> {
+impl<D: StreamDialer> ProxyDialer<D> {
 	/// Tunnel through the proxy at `proxy`, reached with `dialer`, as
 	/// `username` with `password`.
 	pub fn new(
@@ -117,7 +117,7 @@ impl<D: TcpDialer> ProxyDialer<D> {
 
 	/// The response head, read a byte at a time so no tunneled byte is taken
 	/// with it.
-	async fn read_head(stream: &mut impl TcpStream) -> Result<String> {
+	async fn read_head(stream: &mut impl ByteStream) -> Result<String> {
 		let mut head = Vec::new();
 		let mut byte = [0u8; 1];
 		while !head.ends_with(b"\r\n\r\n") {
@@ -133,7 +133,7 @@ impl<D: TcpDialer> ProxyDialer<D> {
 	}
 }
 
-impl<D: TcpDialer> TcpDialer for ProxyDialer<D> {
+impl<D: StreamDialer> StreamDialer for ProxyDialer<D> {
 	type Stream<'a>
 		= D::Stream<'a>
 	where

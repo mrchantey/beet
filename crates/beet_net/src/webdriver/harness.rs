@@ -42,7 +42,6 @@ use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::app::Plugins;
-use core::net::SocketAddr;
 
 /// How long [`PageHarness::serve_app`] waits for the served `App`'s listener,
 /// generous for a debug-build entry that scans its routes before binding.
@@ -83,7 +82,7 @@ impl PageHarness {
 		opts: NewSessionOptions,
 	) -> Result<Self> {
 		let (mut server, on_spawn) =
-			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+			HttpServer::bind_loopback(HttpServer::start_mini_on);
 		// leave the process-global loopback port to the `App` under test:
 		// several harnesses may serve concurrently in one test binary.
 		server.canonical = false;
@@ -117,7 +116,7 @@ impl PageHarness {
 		opts: NewSessionOptions,
 	) -> Result<Self> {
 		let exit = Store::new(false);
-		let listening = Store::<Option<SocketAddr>>::default();
+		let listening = Store::<Option<StreamAddr>>::default();
 		let thread = std::thread::spawn({
 			let listening = listening.clone();
 			move || {
@@ -146,7 +145,9 @@ impl PageHarness {
 					bevy::app::Update,
 					move |bound: Populated<&Listening, Added<Listening>>| {
 						if listening.get().is_none() {
-							listening.set(Some(bound.iter().next().unwrap().0));
+							listening.set(Some(
+								bound.iter().next().unwrap().0.clone(),
+							));
 						}
 					},
 				);
@@ -154,7 +155,12 @@ impl PageHarness {
 				app.run()
 			}
 		});
-		let url = Self::await_listening(&listening).await?.local_url();
+		let url = Self::await_listening(&listening)
+			.await?
+			.local_url()
+			.ok_or_else(|| {
+				bevyhow!("the served `App` listens on a unix socket, not a url")
+			})?;
 		let browser = Browser::new_with_opts(Client::unique()?, opts).await?;
 		Self {
 			browser,
@@ -169,7 +175,7 @@ impl PageHarness {
 	/// listener answers at once, a tree booting its own server on its `Ready` a
 	/// little later (its whole entry build first).
 	async fn await_listening(
-		listening: &Store<Option<SocketAddr>>,
+		listening: &Store<Option<StreamAddr>>,
 	) -> Result<Listening> {
 		poll_ext::poll_result_async_with(
 			async || {

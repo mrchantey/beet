@@ -343,7 +343,7 @@ mod test {
 	#[beet_core::test(timeout_ms = 40_000)]
 	async fn body_read_does_not_block_the_caller() {
 		let (server, on_spawn) =
-			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+			HttpServer::bind_loopback(HttpServer::start_mini_on);
 		let url = server.local_url();
 		let (send, recv) = OnceValue::<Result<usize>>::oneshot();
 
@@ -383,7 +383,7 @@ mod test {
 	#[beet_core::test]
 	async fn pools_connections() {
 		let (server, on_spawn) =
-			HttpServer::bind_loopback(HttpServer::start_hyper_with_tcp);
+			HttpServer::bind_loopback(HttpServer::start_hyper_on);
 		let url = server.local_url();
 		std::thread::spawn(move || {
 			App::new()
@@ -424,7 +424,7 @@ mod test {
 	#[beet_core::test]
 	async fn does_not_follow_when_told_not_to() {
 		let (server, on_spawn) =
-			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+			HttpServer::bind_loopback(HttpServer::start_mini_on);
 		let url = server.local_url();
 		std::thread::spawn(move || {
 			App::new()

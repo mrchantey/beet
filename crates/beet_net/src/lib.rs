@@ -54,11 +54,11 @@ mod vault;
 // backends (mini/hyper/lambda) and the cli/repl servers stay std/feature-gated on
 // top of that inside the module.
 mod server;
-// The tcp module is no_std-capable like udp: the `TcpStream`, `TcpListener`
-// and `TcpDialer` seam and the pump compile unconditionally, the std
-// `async-io` impl is `tcp`-gated.
-mod tcp;
-// An authenticated forward proxy over the tcp seam, no_std, and the
+// The byte stream module is no_std-capable like udp: the `ByteStream`,
+// `StreamListener` and `StreamDialer` seam and the pump compile
+// unconditionally, the std `async-io` impl is `byte_stream`-gated.
+mod byte_stream;
+// An authenticated forward proxy over the byte stream seam, no_std, and the
 // `ProxyServer` serving it, which rides the action layer.
 #[cfg(feature = "proxy")]
 mod proxy;
@@ -123,6 +123,7 @@ pub mod prelude {
 	pub use crate::actions::*;
 	#[cfg(feature = "dag_cbor")]
 	pub use crate::atproto::*;
+	pub use crate::byte_stream::*;
 	pub use crate::client::*;
 	#[cfg(feature = "http_signature")]
 	pub use crate::http_signature::*;
@@ -147,7 +148,6 @@ pub mod prelude {
 	pub use crate::store::*;
 	#[cfg(feature = "std")]
 	pub use crate::store_actions::*;
-	pub use crate::tcp::*;
 	#[cfg(feature = "std")]
 	pub use crate::tls::*;
 	pub use crate::types::*;

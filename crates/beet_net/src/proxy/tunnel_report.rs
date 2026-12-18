@@ -8,10 +8,12 @@ use core::fmt;
 /// structured event as it ends, so a proxy's log is the audit of every host
 /// it reached and every request it refused.
 ///
-/// The event is `info!` with the fields `host`, `port`, `outcome`,
+/// The event is `info!` with the fields `client`, `host`, `port`, `outcome`,
 /// `client_to_target`, `target_to_client` and `detail`.
 #[derive(Debug, Clone, PartialEq, Eq, Get)]
 pub struct TunnelReport {
+	/// Who the client is, once admitted.
+	client: Option<TunnelClient>,
 	/// The host the request named, once its head parsed.
 	host: Option<SmolStr>,
 	/// The port the request named, once its head parsed.
@@ -30,6 +32,7 @@ impl TunnelReport {
 	/// A report of a connection that has not yet sent its head.
 	pub(super) fn new() -> Self {
 		Self {
+			client: None,
 			host: None,
 			port: None,
 			outcome: TunnelOutcome::BadRequest,
@@ -42,6 +45,10 @@ impl TunnelReport {
 	pub(super) fn set_target(&mut self, target: &ConnectTarget) {
 		self.host = Some(target.host().clone());
 		self.port = Some(target.port());
+	}
+
+	pub(super) fn set_client(&mut self, client: TunnelClient) {
+		self.client = Some(client);
 	}
 
 	pub(super) fn set_bytes(
@@ -66,6 +73,11 @@ impl TunnelReport {
 	/// Write the report to the log.
 	pub fn log(&self) {
 		info!(
+			client = %self
+				.client
+				.as_ref()
+				.map(ToString::to_string)
+				.unwrap_or_default(),
 			host = self.host.as_deref().unwrap_or_default(),
 			port = self.port.unwrap_or_default(),
 			outcome = %self.outcome,

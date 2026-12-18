@@ -178,7 +178,7 @@ pub(crate) async fn serve_wasm_page(
 ) -> Result<u16> {
 	let workspace = FsStore::new(AbsPath::new_workspace_rel("")?);
 	let (mut server, on_spawn) =
-		HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+		HttpServer::bind_loopback(HttpServer::start_mini_on);
 	server.canonical = false;
 	let port = server.port.expect("a test server is pre-bound");
 	std::thread::spawn(move || {

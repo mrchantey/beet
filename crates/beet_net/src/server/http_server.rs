@@ -8,34 +8,40 @@ use core::net::SocketAddr;
 static HTTP_SERVER: BackendSlot<ServerFn> =
 	BackendSlot::new("HTTP server backend");
 
-/// The address an [`HttpServer`] backend bound, inserted on the server entity
-/// the instant its listener opens and gone with the entity. The bound address
-/// as data: a `port: 0` config resolves here to the OS-assigned port, so a
-/// harness reads the url off the entity rather than being told it.
-#[derive(Debug, Clone, Copy, Deref, Component, Reflect)]
+/// The address a server backend bound, a TCP port or a unix socket,
+/// inserted on the server entity the instant its listener opens and gone with
+/// the entity. The bound address as data: a `port: 0` config resolves here to
+/// the OS-assigned port, so a harness reads the url off the entity rather than
+/// being told it.
+#[derive(Debug, Clone, Deref, Component, Reflect)]
 #[reflect(Component)]
-pub struct Listening(pub SocketAddr);
+pub struct Listening(pub StreamAddr);
 
 impl Listening {
 	/// Record a bound listener on its server entity: insert this component and,
-	/// when the server is canonical, claim the process [`CanonicalPort`] (the
-	/// real port even for `port: 0`). An entity with no [`HttpServer`] (eg a bare
-	/// test router) still claims it, matching the `canonical` default of `true`.
-	pub async fn register(entity: &AsyncEntity, addr: SocketAddr) -> Result {
-		if entity
-			.get::<HttpServer, bool>(|server| server.canonical)
-			.await
-			.unwrap_or(true)
+	/// when the server is canonical and on a port, claim the process
+	/// [`CanonicalPort`] (the real port even for `port: 0`). An entity with no
+	/// [`HttpServer`] (eg a bare test router) still claims it, matching the
+	/// `canonical` default of `true`.
+	pub async fn register(entity: &AsyncEntity, addr: StreamAddr) -> Result {
+		if let Some(port) = addr.socket_addr().map(|addr| addr.port())
+			&& entity
+				.get::<HttpServer, bool>(|server| server.canonical)
+				.await
+				.unwrap_or(true)
 		{
-			CanonicalPort::set(addr.port());
+			CanonicalPort::set(port);
 		}
 		entity.insert(Self(addr)).await
 	}
 
 	/// The loopback url, `http://127.0.0.1:{port}`: a `0.0.0.0` bind answers
 	/// there too, and a `Tls` listener serves loopback plaintext as well.
-	pub fn local_url(&self) -> String {
-		format!("http://127.0.0.1:{}", self.0.port())
+	/// `None` for a unix socket, which no url reaches.
+	pub fn local_url(&self) -> Option<String> {
+		self.0
+			.socket_addr()
+			.map(|addr| format!("http://127.0.0.1:{}", addr.port()))
 	}
 }
 
@@ -84,6 +90,11 @@ pub struct HttpServer {
 	/// The host address to bind to. Defaults to `[127, 0, 0, 1]` (localhost).
 	/// Use `[0, 0, 0, 0]` to listen on all interfaces (required for deployed servers).
 	pub host: [u8; 4],
+	/// A unix socket's path to listen on in place of [`port`](Self::port) and
+	/// [`host`](Self::host), so only who can open its file connects, and each
+	/// request knows the socket it arrived on ([`ListenerAddr`]). Ignored by
+	/// lambda_server.
+	pub unix_socket: Option<SmolStr>,
 	/// Whether this is *the* canonical server: on bind it registers its real
 	/// local port as the process [`CanonicalPort`], so an authority-less
 	/// [`Request::send`] (and `beet_ui`'s terminal image fetch) loops back to it.
@@ -114,6 +125,7 @@ impl Default for HttpServer {
 		Self {
 			port: Some(resolve_server_port(None)),
 			host: config.host_octets().unwrap_or([127, 0, 0, 1]),
+			unix_socket: None,
 			canonical: true,
 			default_boot: true,
 			backend: None,
@@ -215,6 +227,12 @@ impl HttpServer {
 		self
 	}
 
+	/// Listen on the unix socket at `path` in place of a port.
+	pub fn with_unix_socket(mut self, path: impl Into<SmolStr>) -> Self {
+		self.unix_socket = Some(path.into());
+		self
+	}
+
 	/// The loopback url of the *declared* port, `http://127.0.0.1:{port}`. A
 	/// `port: 0` config has no url until it binds: read the entity's
 	/// [`Listening`] for the OS-assigned one.
@@ -229,6 +247,15 @@ impl HttpServer {
 	/// a `--port=8080` overrides a declared `port`.
 	pub fn socket_addr(&self) -> SocketAddr {
 		(self.host, self.port.unwrap_or(0)).into()
+	}
+
+	/// The address to listen on: the [`unix_socket`](Self::unix_socket) if
+	/// declared, else [`socket_addr`](Self::socket_addr).
+	pub fn listen_addr(&self) -> StreamAddr {
+		match &self.unix_socket {
+			Some(path) => StreamAddr::unix(path.clone()),
+			None => self.socket_addr().into(),
+		}
 	}
 
 	/// This server's [`RunningSet`](beet_action::prelude::RunningSet) facet: bind
@@ -345,8 +372,7 @@ mod std_impl {
 		pub async fn spawn_test_world(
 			build: impl 'static + Send + FnOnce(&mut App, (Self, OnSpawn)),
 		) -> String {
-			let (server, on_spawn) =
-				Self::bind_loopback(Self::start_mini_with_tcp);
+			let (server, on_spawn) = Self::bind_loopback(Self::start_mini_on);
 			let url = server.local_url();
 			let port = server.port.unwrap_or_default();
 			std::thread::spawn(move || {
@@ -379,11 +405,7 @@ mod std_impl {
 			Func: 'static
 				+ Send
 				+ Sync
-				+ FnOnce(
-					AsyncEntity,
-					async_io::Async<std::net::TcpListener>,
-					OnceValueRx<()>,
-				) -> Fut,
+				+ FnOnce(AsyncEntity, AsyncIoListener, OnceValueRx<()>) -> Fut,
 			Fut: 'static + Send + Sync + Future<Output = Result>,
 		{
 			Self::bind_loopback_at(0, run_server)
@@ -401,17 +423,14 @@ mod std_impl {
 			Func: 'static
 				+ Send
 				+ Sync
-				+ FnOnce(
-					AsyncEntity,
-					async_io::Async<std::net::TcpListener>,
-					OnceValueRx<()>,
-				) -> Fut,
+				+ FnOnce(AsyncEntity, AsyncIoListener, OnceValueRx<()>) -> Fut,
 			Fut: 'static + Send + Sync + Future<Output = Result>,
 		{
 			let listener = std::net::TcpListener::bind(("127.0.0.1", port))
 				.map_err(|err| bevyhow!("binding 127.0.0.1:{port}: {err}"))?;
 			let port = listener.local_addr()?.port();
-			let listener = async_io::Async::new(listener)?;
+			let listener =
+				AsyncIoListener::from(async_io::Async::new(listener)?);
 			// the shutdown sender is dropped, so the receiver never resolves
 			// and the server runs until its entity despawns
 			let (_signal, shutdown) = OnceValue::<()>::oneshot();
@@ -695,6 +714,59 @@ pub(crate) mod test {
 	use beet_core::prelude::*;
 	use std::future::Future;
 
+	/// A server on a unix socket answers there, each request naming the
+	/// socket it arrived on: shared by every backend listening through
+	/// [`AsyncIoListener`].
+	#[cfg(unix)]
+	pub async fn test_unix_socket<Func, Fut>(run_server: Func)
+	where
+		Func: 'static
+			+ Send
+			+ Sync
+			+ FnOnce(AsyncEntity, AsyncIoListener, OnceValueRx<()>) -> Fut,
+		Fut: 'static + Send + Sync + Future<Output = Result>,
+	{
+		let dir = TempDir::new().unwrap();
+		let socket = StreamAddr::unix(
+			dir.as_ref().join("server.sock").to_string_lossy(),
+		);
+		let listener = AsyncIoListener::bind(socket.clone()).unwrap();
+		let path = socket.unix_path().unwrap().to_string();
+		std::thread::spawn(move || {
+			// the sender is dropped, so the server runs until the process ends
+			let (_signal, shutdown) = OnceValue::<()>::oneshot();
+			App::new()
+				.add_plugins((MinimalPlugins, ServerPlugin))
+				.spawn((
+					HttpServer::default().with_unix_socket(path),
+					OnSpawn::new_async(move |entity| {
+						run_server(entity, listener, shutdown)
+					}),
+					children![exchange_ext::handler(|cx| {
+						let request = cx.take();
+						Response::ok().with_body(
+							ListenerAddr::of(&request)
+								.map(ToString::to_string)
+								.unwrap_or_default(),
+						)
+					})],
+				))
+				.run();
+		});
+		// the listener is bound, so a connect waits in its backlog
+		let mut stream = AsyncIoStream::connect(socket.clone()).await.unwrap();
+		stream
+			.write_all(
+				b"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n",
+			)
+			.await
+			.unwrap();
+		String::from_utf8(stream.read_to_end().await.unwrap())
+			.unwrap()
+			.xpect_contains("200 OK")
+			.xpect_contains(&socket.to_string());
+	}
+
 	/// Shared test suite runner for HTTP server implementations.
 	///
 	/// Spawns a server with a mirror exchange handler, sends requests,
@@ -704,11 +776,7 @@ pub(crate) mod test {
 		Func: 'static
 			+ Send
 			+ Sync
-			+ FnOnce(
-				AsyncEntity,
-				async_io::Async<std::net::TcpListener>,
-				OnceValueRx<()>,
-			) -> Fut,
+			+ FnOnce(AsyncEntity, AsyncIoListener, OnceValueRx<()>) -> Fut,
 		Fut: 'static + Send + Sync + Future<Output = Result>,
 	{
 		let server = HttpServer::bind_loopback(run_server);
@@ -756,11 +824,8 @@ pub(crate) mod test {
 	/// (`teardown_on_running_removed`).
 	#[beet_core::test]
 	async fn stops_real_server() {
-		let listener = async_io::Async::<std::net::TcpListener>::bind(
-			core::net::SocketAddr::from(([127, 0, 0, 1], 0)),
-		)
-		.unwrap();
-		let port = listener.get_ref().local_addr().unwrap().port();
+		let listener = AsyncIoListener::bind_loopback().unwrap();
+		let port = listener.local_addr().unwrap().socket_addr().unwrap().port();
 		let url = format!("http://127.0.0.1:{port}");
 		// keep the sender in the test so we can stop the server ourselves.
 		let (signal, shutdown) = OnceValue::<()>::oneshot();
@@ -773,7 +838,7 @@ pub(crate) mod test {
 					..default()
 				},
 				OnSpawn::new_async(move |entity| {
-					HttpServer::start_mini_with_tcp(entity, listener, shutdown)
+					HttpServer::start_mini_on(entity, listener, shutdown)
 				}),
 				// the server's dispatch host, a child
 				children![exchange_ext::handler(

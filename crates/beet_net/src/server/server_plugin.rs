@@ -6,7 +6,8 @@ use beet_core::prelude::*;
 /// Plugin for running Bevy HTTP servers.
 ///
 /// Sets up the async runtime needed for action-based exchange handling,
-/// and registers reflection for the server component and event types. The
+/// registers reflection for the server component and event types, and warns
+/// of an [`HttpServer`] nothing boots. The
 /// [`HttpServer`] backend is chosen at first start
 /// ([`HttpServer::try_install_default_backend`]).
 #[derive(Default)]
@@ -60,6 +61,11 @@ impl Plugin for ServerPlugin {
 		// observer increments) backs the std [`HttpServer`] requirement.
 		#[cfg(feature = "std")]
 		app.add_observer(exchange_stats);
+
+		// a server spawned with nothing to call it says so, rather than
+		// staying silent
+		app.init_resource::<BootWatch>()
+			.add_systems(PostUpdate, BootWatch::watch);
 	}
 }
 
@@ -141,7 +147,7 @@ mod test {
 	#[beet_core::test]
 	// #[ignore = "flaky with all features?"]
 	async fn http_server() {
-		let server = HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
+		let server = HttpServer::bind_loopback(HttpServer::start_mini_on);
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			let mut app = App::new();
