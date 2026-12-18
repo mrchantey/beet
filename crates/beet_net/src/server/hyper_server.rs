@@ -544,7 +544,7 @@ mod test {
 	#[beet_core::test]
 	async fn answers_at_rest() {
 		let server =
-			HttpServer::bind_loopback(HttpServer::start_hyper_with_tcp);
+			HttpServer::bind_loopback(HttpServer::start_hyper_on);
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			App::new()

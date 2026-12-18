@@ -995,14 +995,31 @@ mod test {
 	}
 
 	/// A `RecordParams` whose record has no shape, only its bindings' default
-	/// values, refuses the compile, since it would own no declared params.
+	/// values, fails its document, since it would own no declared params.
 	#[beet_core::test]
 	async fn refuses_an_unshaped_record() {
-		refused(&[
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let (_store, linked) = test_package::link_files(&mut world, &[
 			("page.bsx", "<p {RecordParams}>{$record:count=0}</p>"),
 			("main.bsx", "<Router/>"),
 		])
-		.await
-		.xpect_contains("which has no shape");
+		.await;
+		linked
+			.package()
+			.body()
+			.get::<CompileWarnings>()
+			.unwrap()
+			.0
+			.into_iter()
+			.find_map(|warning| match warning {
+				CompileWarning::FailedDocument { document, reason }
+					if document.as_str() == "page.bsx" =>
+				{
+					Some(reason.to_string())
+				}
+				_ => None,
+			})
+			.unwrap()
+			.xpect_contains("which has no shape");
 	}
 }

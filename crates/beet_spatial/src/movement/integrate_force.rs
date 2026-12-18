@@ -72,7 +72,8 @@ mod test {
 	pub fn works() {
 		let mut app = App::new();
 
-		app.add_systems(Update, integrate_force)
+		app.add_message::<RequestFrame>()
+			.add_systems(Update, integrate_force)
 			.init_resource::<Time>();
 
 		let velocity_entity = app

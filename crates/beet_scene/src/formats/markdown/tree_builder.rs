@@ -1527,8 +1527,9 @@ mod test {
 			.xpect_eq(vec!["Listing", "p"]);
 		names(&build_mdx("<div {Card}>a</div>\n\nb"))
 			.xpect_eq(vec!["div", "p"]);
+		// the space between them is a word gap, kept as prose keeps it
 		names(node_children(&build("<strong>a</strong> *b*")[0]))
-			.xpect_eq(vec!["strong", "em"]);
+			.xpect_eq(vec!["strong", " ", "em"]);
 		names(&build("<https://beet.org> [a](b)")).xpect_eq(vec!["p"]);
 	}
 
