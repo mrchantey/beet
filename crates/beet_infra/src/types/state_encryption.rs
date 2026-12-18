@@ -270,6 +270,8 @@ mod tests {
 	/// REGRESSION: the fallback was 15 characters, which tofu refuses, so
 	/// every test reaching `tofu init` failed wherever the identity was
 	/// absent, as in a sandbox whose home is the runner's.
+	// native only, as the passphrase is: `tofu init` is the native cli
+	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	fn the_test_passphrase_satisfies_pbkdf2() {
 		StateEncryption::TEST_PASSPHRASE
