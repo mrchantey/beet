@@ -73,6 +73,24 @@ impl Plugin for InfraPlugin {
 		app.register_type::<crate::types::Variable>()
 			.register_type::<crate::types::VariableSource>();
 
+		// where a runner's process runs: an environment, its fragments, its
+		// engine and the two routes over it, spawnable by tag
+		#[cfg(all(feature = "environments", not(target_arch = "wasm32")))]
+		app.register_type::<crate::prelude::Environment>()
+			.register_type::<crate::prelude::Fragment>()
+			.register_type::<crate::prelude::ImageBuildDir>()
+			.register_type::<crate::prelude::HostEngine>()
+			.register_type::<crate::prelude::PodmanEngine>()
+			.register_type::<crate::prelude::ProvisionEnvironment>()
+			.register_type::<crate::prelude::RunInEnvironment>()
+			.install_types::<(
+				crate::prelude::RustFragment,
+				crate::prelude::InfraFragment,
+				crate::prelude::GatewayFragment,
+			)>();
+		#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
+		app.register_type::<crate::prelude::HakoniwaEngine>();
+
 		// the blocks a beet *package* declares (the bucket it is served from,
 		// the stores it records to), so `<S3BucketBlock label="package"/>` and
 		// `<DynamoTableBlock label="events"/>` spawn by tag in any build

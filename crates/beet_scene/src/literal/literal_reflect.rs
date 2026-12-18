@@ -1301,4 +1301,28 @@ mod test {
 		resolve_err::<Plain>(DataLiteral::Scalar(Value::str("fs:site")))
 			.xpect_contains("names no unit variant");
 	}
+
+	/// A struct literal authors a reflected map, each name a key, so a
+	/// `HashMap` field reads as the `{KEY:"value"}` it is written as.
+	#[beet_core::test]
+	fn authors_a_reflected_map() {
+		#[derive(Reflect, PartialEq, Debug, Default)]
+		struct Variables {
+			envs: HashMap<SmolStr, SmolStr>,
+		}
+		resolve::<Variables>(DataLiteral::Enum(NamedLiteral {
+			name: "Variables".into(),
+			fields: NamedFields::Struct(vec![(
+				"envs".into(),
+				DataLiteral::Struct(vec![(
+					"CARGO_BUILD_JOBS".into(),
+					DataLiteral::Scalar(Value::str("4")),
+				)]),
+			)]),
+		}))
+		.envs
+		.get("CARGO_BUILD_JOBS")
+		.cloned()
+		.xpect_eq(Some(SmolStr::new("4")));
+	}
 }

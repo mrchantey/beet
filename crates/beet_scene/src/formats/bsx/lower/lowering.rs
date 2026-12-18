@@ -526,6 +526,38 @@ mod test {
 		fn default() -> Self { Self(Entity::PLACEHOLDER) }
 	}
 
+	/// A place on the host, the shape a store's or an environment's path is.
+	#[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
+	#[reflect(Component, Default)]
+	struct Place {
+		path: AbsPath,
+	}
+
+	/// A path attribute lands where a shell would resolve it from the
+	/// workspace root, rooted, climbing or not.
+	///
+	/// REGRESSION: the path was held as its workspace-relative serde form and
+	/// read back as a bare `SmolPath`, so `path="../cache"` landed as the
+	/// relative `../cache`, resolved against whatever the cwd was.
+	#[beet_core::test]
+	fn a_path_attribute_lands_absolute() {
+		for (authored, expected) in [
+			("assets", AbsPath::workspace_root().join("assets")),
+			("../cache", AbsPath::workspace_root().join("../cache")),
+			("/etc/hosts", AbsPath::new_unchecked("/etc/hosts")),
+		] {
+			let (world, root) =
+				build(&format!(r#"<Place path="{authored}"/>"#));
+			world
+				.entity(root)
+				.get::<Place>()
+				.unwrap()
+				.path
+				.clone()
+				.xpect_eq(expected);
+		}
+	}
+
 	#[beet_core::test]
 	fn an_unmapped_reference_is_refused() {
 		try_build(
@@ -680,6 +712,7 @@ mod test {
 			registry.register::<Unmapped>();
 			registry.register::<Identified>();
 			registry.register::<Optional>();
+			registry.register::<Place>();
 		}
 		let body = BsxParser::body(&world, markup)?;
 		let root = world.spawn_template(body)?.id();

@@ -202,6 +202,8 @@ async-lock = "3"
 async-process = "2"
 async-task = "4"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+# the `sandbox` environment's engine, linked: namespaces as bubblewrap makes them
+hakoniwa = { version = "1.8", default-features = false }
 
 # default-features off to drop russh's `aws-lc-rs` backend: beet_net selects the
 # pure-rust `ring` one instead (aws-lc-rs needs a C/cmake toolchain, which the
@@ -602,6 +604,12 @@ mermaid_svg = ["mermaid", "beet_ui?/mermaid_svg"]
 # example wiring (`beet_extra/infra`, the `InfraExamplesPlugin` templates) so
 # `BeetExtraPlugin` adds it; the `?` keeps it inert when `beet_extra` is not a dep.
 infra = ["dep:beet_infra", "beet_extra?/infra"]
+# Where a process runs (beet_infra's environments): an `<Environment>` with its
+# `host` and `container` engines and its `provision` and `run` routes, so an
+# entry declaring them (`examples/infra/environments.bsx`) loads.
+environments = ["infra", "beet_infra?/environments"]
+# ..and the `sandbox` engine, hakoniwa linked.
+env_sandbox = ["environments", "beet_infra?/env_sandbox"]
 lambda_block = ["deploy", "aws", "bindings_aws_common", "beet_infra?/lambda_block", "fs", "rand"]
 # The recurring timer's EventBridge lowering (`<ScheduledJobBlock/>` targeting a
 # lambda): the schedule composes its target's function ident, so it forwards

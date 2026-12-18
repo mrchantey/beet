@@ -270,6 +270,15 @@ pub fn patch_to_value(
 			.map(each)
 			.collect::<Result<Vec<_>>>()?
 			.xmap(Value::List),
+		// a map keyed by strings is a map, as serde writes one
+		ReflectRef::Map(value) => value
+			.iter()
+			.map(|(key, value)| match each(key)? {
+				Value::Str(key) => (key, each(value)?).xok(),
+				key => bevybail!("a map key is a string, not {}", key.kind()),
+			})
+			.collect::<Result<Map>>()?
+			.xmap(Value::Map),
 		ReflectRef::Enum(value) => {
 			let fields = value.iter_fields().collect::<Vec<_>>();
 			// an option is its value or null, as serde writes one

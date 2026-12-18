@@ -1,0 +1,41 @@
+//! Environments: where a runner's process runs, and the engines that provision them.
+//!
+//! An environment is an entity: its [`Environment`] declaration, the
+//! [`Fragment`]s beneath it that it shares with other environments, and an
+//! engine component beside it or on an ancestor. Each engine component lands
+//! the erased [`EnvironmentEngine`] on its entity, which verifies or builds
+//! the environment and starts a process in it with a live two-way stream:
+//!
+//! | Engine | Kind | Provisioned by |
+//! | --- | --- | --- |
+//! | [`HostEngine`] | `host`, the machine as it is | verifying its tools |
+//! | [`HakoniwaEngine`] | `sandbox`, linked | verifying its tools |
+//! | [`PodmanEngine`] | `container`, driven as a binary | building its image |
+//!
+//! [`ProvisionEnvironment`] and [`RunInEnvironment`] are the routes over
+//! whichever environment they sit beneath, resolved by [`EnvironmentQuery`],
+//! so a runner's environments are a route each with the same two verbs
+//! beneath: `sandbox provision`, `container run -- cargo test`. Each is
+//! declared as markup, `examples/infra/environments.bsx` declaring a
+//! runner's three.
+mod environment;
+mod environment_actions;
+mod environment_engine;
+mod environment_query;
+mod fragment;
+#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
+mod hakoniwa;
+mod host;
+mod image_build_dir;
+mod podman;
+
+pub use environment::*;
+pub use environment_actions::*;
+pub use environment_engine::*;
+pub use environment_query::*;
+pub use fragment::*;
+#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
+pub use hakoniwa::*;
+pub use host::*;
+pub use image_build_dir::*;
+pub use podman::*;

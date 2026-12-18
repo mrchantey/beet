@@ -1,0 +1,242 @@
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// Where a runner's process runs: the paths, network, home and variables an
+/// entity's processes see. Its engine is a component beside it or on an
+/// ancestor ([`EnvironmentEngine`]), and what it includes are the
+/// [`Fragment`]s beneath it, so one entity reads as the whole declaration:
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_infra::prelude::*;
+/// let mut world = InfraPlugin::world();
+/// let entity = world
+/// 	.spawn((
+/// 		Environment::new("rust", AbsPath::new_unchecked("/tmp")),
+/// 		HostEngine,
+/// 		children![Fragment::rust()],
+/// 	))
+/// 	.id();
+/// world
+/// 	.with_state::<EnvironmentQuery, _>(|query| query.spec(entity))
+/// 	.unwrap()
+/// 	.tools()
+/// 	.count()
+/// 	.xpect_eq(4);
+/// ```
+///
+/// Or as markup, each path written as any path is, workspace relative unless
+/// rooted or under `~`:
+///
+/// ```text
+/// <Environment name="sandbox" home="../../home" network=Open
+/// 	shares=[{path:"../..", writable:true}, {path:"~/.rustup", writable:false}]
+/// 	inherit=["PATH", "USER"] env_paths={RUSTUP_HOME:"~/.rustup"}
+/// 	memory_mib=6144 {HakoniwaEngine}>
+/// 	<RustFragment/>
+/// </Environment>
+/// ```
+///
+/// A path is shared at the path it has on the host, so a runner is one tree
+/// at one path in every environment and a link in a message still opens.
+#[derive(Debug, Clone, Default, SetWith, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct Environment {
+	/// Names the environment in a refusal, and the image a built engine tags.
+	#[set_with(into)]
+	pub name: SmolStr,
+	/// The home a process inside sees, ie a runner's `home/`.
+	pub home: AbsPath,
+	/// Host paths visible inside, at the same path.
+	#[set_with(skip)]
+	pub shares: Vec<SharedPath>,
+	/// Host paths hidden inside by an empty directory, where an environment
+	/// seeing the host's own tree would otherwise see them, ie a config the
+	/// user namespace shows owned by `nobody`, which ssh refuses.
+	#[set_with(skip)]
+	pub masks: Vec<AbsPath>,
+	/// What it reaches of the network.
+	pub network: Network,
+	/// The host's variables a process inside starts with as the host holds
+	/// them, ie `PATH` or `USER`; one the host lacks stays unset.
+	#[set_with(skip)]
+	pub inherit: Vec<SmolStr>,
+	/// Variables every process inside starts with, over any inherited.
+	#[set_with(skip)]
+	pub envs: HashMap<SmolStr, SmolStr>,
+	/// Variables holding a host path, ie `RUSTUP_HOME`, authored as any path
+	/// is so the value is absolute wherever the declaration is read.
+	#[set_with(skip)]
+	pub env_paths: HashMap<SmolStr, AbsPath>,
+	/// The memory its processes may hold together, in MiB, with no swap
+	/// beyond it; `None` leaves them bounded by the machine alone.
+	#[set_with(unwrap_option)]
+	pub memory_mib: Option<u32>,
+}
+
+/// A host path visible inside an environment, at the same path.
+#[derive(Debug, Clone, Default, Reflect)]
+#[reflect(Default)]
+pub struct SharedPath {
+	/// The path, on the host and inside.
+	pub path: AbsPath,
+	/// Whether a process inside may write it.
+	pub writable: bool,
+}
+
+/// What an environment reaches of the network.
+#[derive(Debug, Clone, Default, Reflect)]
+#[reflect(Default)]
+pub enum Network {
+	/// Nothing.
+	#[default]
+	Closed,
+	/// The host's network, unfiltered.
+	Open,
+	/// Only the gateway, a unix socket on the host seen inside at the same
+	/// path.
+	Gateway {
+		/// The gateway's socket.
+		socket: AbsPath,
+	},
+}
+
+impl Environment {
+	/// An environment with nothing shared and the network closed.
+	pub fn new(name: impl Into<SmolStr>, home: AbsPath) -> Self {
+		Self::default().with_name(name).with_home(home)
+	}
+
+	/// Shares a host path at the same path.
+	pub fn with_share(mut self, path: AbsPath, writable: bool) -> Self {
+		self.shares.push(SharedPath { path, writable });
+		self
+	}
+
+	/// Hides `path` inside by an empty directory.
+	pub fn with_mask(mut self, path: AbsPath) -> Self {
+		self.masks.push(path);
+		self
+	}
+
+	/// Passes the host's `key` in as the host holds it.
+	pub fn with_inherit(mut self, key: impl Into<SmolStr>) -> Self {
+		self.inherit.push(key.into());
+		self
+	}
+
+	/// Sets a variable every process inside starts with.
+	pub fn with_env(
+		mut self,
+		key: impl Into<SmolStr>,
+		value: impl Into<SmolStr>,
+	) -> Self {
+		self.envs.insert(key.into(), value.into());
+		self
+	}
+
+	/// Sets a variable holding a host path.
+	pub fn with_env_path(
+		mut self,
+		key: impl Into<SmolStr>,
+		path: AbsPath,
+	) -> Self {
+		self.env_paths.insert(key.into(), path);
+		self
+	}
+}
+
+/// An environment as its engine runs it: its own declaration with the
+/// [`Fragment`]s beneath it, in the order they are authored. Resolved from
+/// the world by [`EnvironmentQuery`], then owned by the engine's futures.
+#[derive(Debug, Clone)]
+pub struct EnvironmentSpec {
+	/// The environment's own declaration.
+	pub environment: Environment,
+	/// The fragments it includes.
+	pub fragments: Vec<Fragment>,
+}
+
+impl EnvironmentSpec {
+	/// The environment's name.
+	pub fn name(&self) -> &str { &self.environment.name }
+
+	/// Every tool its fragments name.
+	pub fn tools(&self) -> impl Iterator<Item = &Tool> {
+		self.fragments
+			.iter()
+			.flat_map(|fragment| fragment.tools.iter())
+	}
+
+	/// Every device its fragments pass in.
+	pub fn devices(&self) -> impl Iterator<Item = &AbsPath> {
+		self.fragments
+			.iter()
+			.flat_map(|fragment| fragment.devices.iter())
+	}
+
+	/// The image recipe its fragments compose, `None` when none names one.
+	pub fn containerfile(&self) -> Option<String> {
+		Fragment::compose(&self.fragments)
+	}
+
+	/// The image tag a built engine runs, see [`Fragment::image_tag`].
+	pub fn image_tag(&self) -> String {
+		Fragment::image_tag(self.name(), &self.fragments)
+	}
+
+	/// The variables a process inside starts with, each over the last: the
+	/// host's it inherits, its own, its paths, `HOME`, then the process's.
+	pub fn process_envs(
+		&self,
+		process: &ChildProcess,
+	) -> Vec<(SmolStr, SmolStr)> {
+		let environment = &self.environment;
+		let mut envs = environment
+			.inherit
+			.iter()
+			.filter_map(|key| {
+				env_ext::var(key).ok().map(|value| (key.clone(), value))
+			})
+			.chain(environment.envs.clone())
+			.chain(
+				environment
+					.env_paths
+					.iter()
+					.map(|(key, path)| (key.clone(), path.to_string().into())),
+			)
+			.chain(core::iter::once((
+				"HOME".into(),
+				environment.home.to_string().into(),
+			)))
+			.chain(process.envs().iter().cloned())
+			.collect::<Vec<_>>();
+		// the last of each key holds, as a shell's `env` would set them
+		let mut seen = HashSet::<SmolStr>::default();
+		envs.reverse();
+		envs.retain(|(key, _)| seen.insert(key.clone()));
+		envs.reverse();
+		envs
+	}
+
+	/// The value a process inside sees for `key`, see
+	/// [`process_envs`](Self::process_envs).
+	pub fn process_env(
+		&self,
+		process: &ChildProcess,
+		key: &str,
+	) -> Option<SmolStr> {
+		self.process_envs(process)
+			.into_iter()
+			.find(|(existing, _)| existing == key)
+			.map(|(_, value)| value)
+	}
+
+	/// The directory a process starts in: its own, else the home.
+	pub fn process_cwd(&self, process: &ChildProcess) -> AbsPath {
+		process
+			.cwd()
+			.clone()
+			.unwrap_or(self.environment.home.clone())
+	}
+}

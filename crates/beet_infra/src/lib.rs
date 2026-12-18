@@ -9,6 +9,9 @@ beet_core::test_main!();
 mod actions;
 pub mod bindings;
 mod blocks;
+// where a runner's process runs, and the engines that provision each kind
+#[cfg(all(feature = "environments", not(target_arch = "wasm32")))]
+mod environment;
 // a package's deploy credentials, one per provider, and the gate a stack's deploy
 // and elevated deploy pass through: native, since a converge reads and seals
 // the package's secrets document and hands its session to child processes.
@@ -37,6 +40,8 @@ pub mod prelude {
 	pub use crate::blocks::*;
 	#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 	pub use crate::credentials::*;
+	#[cfg(all(feature = "environments", not(target_arch = "wasm32")))]
+	pub use crate::environment::*;
 	#[cfg(feature = "mail")]
 	pub use crate::mail::*;
 	pub use crate::terra;

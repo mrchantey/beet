@@ -92,6 +92,10 @@ voice_rig = ["voice", "beet/voice_rig"]
 # `beet/site_images` derives an `<IconSet/>`'s files and a `<SocialCards/>`
 # set, which the deploy's and the `assets` verb's `<Derive/>` regenerate.
 infra = ["beet/cloudflare_block", "beet/lambda_block", "beet/scheduled_job_block", "beet/lightsail_block", "beet/fargate_block", "aws", "beet/mail", "beet/site_images"]
+# Where a process runs: the `host`, `sandbox` and `container` environments, so
+# one `beet` binary runs `examples/infra/environments.bsx`. Run with:
+# `cargo run -p beet-cli --features environments -- --entry=examples/infra/environments.bsx sandbox provision`.
+environments = ["beet/env_sandbox"]
 # The atproto network half: an `<AtprotoAccount/>` lands its PDS, reads and
 # writes reach a real PDS, handles resolve. Lean, so a serving binary can link
 # it without the deploy machinery; with `infra` too it brings the handle block

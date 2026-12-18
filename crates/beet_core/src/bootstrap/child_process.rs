@@ -13,15 +13,19 @@ use std::process::Output;
 
 /// Helper for spawning processes with
 /// easy stdout collection
-#[derive(Debug, Clone, SetWith)]
+#[derive(Debug, Clone, Get, SetWith)]
+#[get(skip)]
 pub struct ChildProcess {
 	/// The command to run (e.g. "ls", "cargo")
+	#[get]
 	command: SmolStr,
 	/// Arguments to pass to the command
 	#[set_with(skip)]
+	#[get]
 	args: Vec<SmolStr>,
 	/// Environment variables to set for the child process.
 	#[set_with(skip)]
+	#[get]
 	envs: Vec<(SmolStr, SmolStr)>,
 	/// Environment variables to remove from the inherited environment, eg an
 	/// `AWS_SESSION_TOKEN` that must not ride beside an explicitly handed pair.
@@ -29,6 +33,7 @@ pub struct ChildProcess {
 	env_removals: Vec<SmolStr>,
 	/// Optional working directory for the command. If `None`, uses the current directory.
 	#[set_with(unwrap_option)]
+	#[get]
 	cwd: Option<AbsPath>,
 	/// Optional error message to use if the command is not found. If `None`, uses the default error.
 	#[set_with(unwrap_option)]

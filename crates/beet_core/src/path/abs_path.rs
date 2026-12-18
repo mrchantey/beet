@@ -29,8 +29,13 @@ macro_rules! abs_file {
 /// Naturally serializing absolute paths is problematic, moving the serialized
 /// path between machines will break. Instead the path is serialized and
 /// deserialized relative to the workspace root, using
-/// [`fs_ext::workspace_root`].
+/// [`fs_ext::workspace_root`], and reflect serde reads it so, so a path
+/// authored as markup and held as a scene's value comes back where it was.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
+#[cfg_attr(
+	all(feature = "std", feature = "serde"),
+	reflect(Serialize, Deserialize)
+)]
 #[cfg_attr(
 	feature = "tokens",
 	derive(ToTokens),
@@ -186,6 +191,23 @@ mod std_ext {
 			}
 		}
 
+		/// A path as it is authored, ie a markup attribute or a request
+		/// param: `~` or `~/..` under [`fs_ext::home_dir`], else as
+		/// [`from_workspace`](Self::from_workspace) names it, so
+		/// `"assets"`, `"../cache"`, `"/etc/hosts"` and `"~/.rustup"` each
+		/// name what a shell would from the workspace root.
+		///
+		/// ## Errors
+		/// Errors when the path is under `~` and there is no home directory.
+		pub fn parse(path: &str) -> Result<Self> {
+			match path.strip_prefix('~') {
+				Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+					Self::new(fs_ext::home_dir()?)?.join(rest).xok()
+				}
+				_ => Self::from_workspace(&SmolPath::new(path)).xok(),
+			}
+		}
+
 		/// The workspace root as an [`AbsPath`], see [`fs_ext::workspace_root`].
 		/// Resolved against the cwd, so a host with no workspace (a browser,
 		/// where the root is empty) still yields a rooted path.
@@ -253,15 +275,14 @@ mod std_ext {
 		where
 			D: serde::Deserializer<'de>,
 		{
-			let fwd_path = SmolPath::deserialize(deserializer)?;
-			AbsPath::new(fs_ext::workspace_root().join(fwd_path)).map_err(
-				|err| {
-					serde::de::Error::custom(format!(
-						"failed to create AbsPath: {}",
-						err
-					))
-				},
-			)
+			// read as authored, so a hand-written `~/..` or rooted path reads
+			// as markup reads it, and a serialized one as it was written
+			let path = SmolPath::deserialize(deserializer)?;
+			AbsPath::parse(path.as_str()).map_err(|err| {
+				serde::de::Error::custom(format!(
+					"failed to create AbsPath: {err}"
+				))
+			})
 		}
 	}
 }

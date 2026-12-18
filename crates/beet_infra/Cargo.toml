@@ -127,6 +127,10 @@ bindings_aws_all = [
 	"bindings_aws_vpc",
 ]
 bindings_cloudflare_common = []
+# Environments and their engines: `host`, and `container` by podman, driven.
+environments = ["dep:blocking"]
+# The `sandbox` environment, hakoniwa linked, on Linux alone.
+env_sandbox = ["environments", "dep:hakoniwa"]
 
 [[bin]]
 name = "bindings"
@@ -156,6 +160,11 @@ proc-macro2 = { workspace = true, optional = true }
 quote = { workspace = true, optional = true }
 syn = { workspace = true, optional = true }
 prettyplease = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# the `sandbox` engine, Linux namespaces; `cgroups` for an environment's
+# memory ceiling, under the user's systemd
+hakoniwa = { workspace = true, optional = true, features = ["cgroups"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 async-process = { workspace = true }

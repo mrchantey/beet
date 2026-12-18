@@ -512,18 +512,17 @@ fn add_domain(table: &mut Table) {
 		_ => Ok(None),
 	});
 
-	// a string targeting an `AbsPath` is workspace-relative, mirroring
-	// `AbsPath`'s workspace-relative serde, so `<FsStore path="assets"/>`
-	// takes a string attribute directly. Resolving needs the workspace root,
-	// so a no_std (embedded) build authors a `WsPath` instead.
+	// a string targeting an `AbsPath` is read as `AbsPath::parse` reads it,
+	// workspace-relative unless rooted or under `~`, as `AbsPath`'s serde
+	// reads one, so `<FsStore path="assets"/>` takes a string attribute
+	// directly and `--cwd=/tmp` names `/tmp`. Resolving needs the workspace
+	// root, so a no_std (embedded) build authors a `WsPath` instead.
 	table.add_path(|string| WsPath::new(string));
 	#[cfg(feature = "std")]
 	table.add_hinted(
-		"a workspace-relative path",
+		"a path, workspace-relative unless rooted or under `~`",
 		|value: &Value| match value {
-			Value::Str(string) => {
-				Ok(Some(WsPath::new(string.as_str())?.into_abs()))
-			}
+			Value::Str(string) => AbsPath::parse(string.as_str()).map(Some),
 			_ => Ok(None),
 		},
 	);
@@ -1087,5 +1086,23 @@ mod test {
 		parse::<AbsPath>(Value::str("assets"))
 			.unwrap()
 			.xpect_eq(Some(WsPath::from(fwd_path!("assets")).into_abs()));
+	}
+
+	#[cfg(feature = "std")]
+	#[crate::test]
+	fn parses_a_rooted_climbing_or_home_path() {
+		parse::<AbsPath>(Value::str("/etc/hosts"))
+			.unwrap()
+			.xpect_eq(Some(AbsPath::new_unchecked("/etc/hosts")));
+		parse::<AbsPath>(Value::str("../sibling"))
+			.unwrap()
+			.xpect_eq(Some(AbsPath::workspace_root().join("../sibling")));
+		parse::<AbsPath>(Value::str("~/.config"))
+			.unwrap()
+			.xpect_eq(Some(
+				AbsPath::new(fs_ext::home_dir().unwrap())
+					.unwrap()
+					.join(".config"),
+			));
 	}
 }

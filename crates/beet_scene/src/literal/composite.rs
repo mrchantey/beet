@@ -11,6 +11,9 @@ use bevy::reflect::enums::DynamicEnum;
 use bevy::reflect::enums::DynamicVariant;
 use bevy::reflect::enums::VariantInfo;
 use bevy::reflect::list::DynamicList;
+use bevy::reflect::map::DynamicMap;
+use bevy::reflect::map::Map as _;
+use bevy::reflect::map::MapInfo;
 use bevy::reflect::structs::DynamicStruct;
 use bevy::reflect::structs::StructInfo;
 use bevy::reflect::tuple::DynamicTuple;
@@ -102,6 +105,9 @@ pub(super) fn struct_to_reflect(
 	if let Some(reflected) = parsed_fields(fields, field_info)? {
 		return Ok(reflected);
 	}
+	if let Some(map_info @ TypeInfo::Map(info)) = field_info {
+		return map_to_reflect(fields, map_info, info, registry, resolver);
+	}
 	let struct_info = match field_info {
 		Some(TypeInfo::Struct(info)) => Some(info),
 		_ => None,
@@ -120,6 +126,37 @@ pub(super) fn struct_to_reflect(
 		field_info,
 		registry,
 	))
+}
+
+/// Build a [`DynamicMap`] from named fields for a reflected map target, ie a
+/// `HashMap<SmolStr, SmolStr>` of variables authored `{CARGO_BUILD_JOBS:"4"}`,
+/// each name read as the key type reads a string.
+fn map_to_reflect(
+	fields: &[(SmolStr, DataLiteral)],
+	field_info: &'static TypeInfo,
+	info: &'static MapInfo,
+	registry: &TypeRegistry,
+	resolver: EntityResolver,
+) -> Result<Box<dyn PartialReflect>> {
+	let mut map = DynamicMap::default();
+	for (name, literal) in fields {
+		map.insert_boxed(
+			LiteralReflect::resolve(
+				&DataLiteral::Scalar(Value::str(name.as_str())),
+				info.key_info(),
+				registry,
+				resolver,
+			)?,
+			LiteralReflect::resolve(
+				literal,
+				info.value_info(),
+				registry,
+				resolver,
+			)?,
+		);
+	}
+	map.set_represented_type(Some(field_info));
+	Ok(Box::new(map))
 }
 
 /// A struct literal offered to its target's own authored spelling, before the

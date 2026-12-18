@@ -1,0 +1,80 @@
+<!--
+# Environments
+
+A runner's three environments, each a route with `provision` and `run`
+beneath: `host`, the machine as it is, `sandbox`, the host's own tools read
+only with writes confined to the runner, and `container`, an image built from
+the fragments' recipes. Each includes the `rust` and `infra` fragments, shares
+the runner, reaches the network and is held to 6 GiB, two compiler jobs at
+a time keeping a cold build of beet's largest crates inside it.
+
+Every path is written as any path is, workspace relative unless rooted or
+under `~`, so from a runner's clone (`/runners/rN/repos/beet`) `../..` is the
+runner, holding the `home/` its processes see and the `cache/` it builds into.
+`CARGO_HOME` is the runner's own `home/.cargo` in all three, over the image's
+and the caller's, so no operator config (a rustc wrapper, its `[env]`) enters
+a unit's fingerprint and `host` and `sandbox` share their build units. The container's userland is its image's, so it builds
+into a directory of its own per image (`ImageBuildDir`).
+
+## Usage
+
+    cargo run -p beet-cli --features environments -- --entry=examples/infra/environments.bsx --help
+    beet --entry=examples/infra/environments.bsx container provision
+    beet --entry=examples/infra/environments.bsx sandbox run --cwd=. -- cargo test -p beet_infra
+
+`sandbox` needs unprivileged user namespaces and the user's systemd for its
+memory ceiling, `container` needs podman.
+-->
+<CliServer {CallOnReady}>
+<Router {(RequestLogger, HelpHandler)}>
+	<RequireCfg cfg="feature:environments"/>
+	<Route path="host">
+		<Environment name="host" home="../../home" network=Open memory_mib=6144
+			shares=[{path:"../..", writable:true}]
+			inherit=["PATH", "USER"]
+			envs={CARGO_BUILD_JOBS:"2"}
+			env_paths={CARGO_HOME:"../../home/.cargo", RUSTUP_HOME:"~/.rustup"}
+			{HostEngine}>
+			<RustFragment/>
+			<InfraFragment/>
+			<ProvisionEnvironment/>
+			<RunInEnvironment/>
+		</Environment>
+	</Route>
+	<Route path="sandbox">
+		<!-- the host's toolchain read only, each tool's directory seen as it is
+		     found on `PATH`; ssh's included configs masked, since a single-id
+		     user namespace shows them owned by `nobody`, which ssh refuses -->
+		<Environment name="sandbox" home="../../home" network=Open memory_mib=6144
+			shares=[{path:"../..", writable:true}, {path:"~/.rustup", writable:false}]
+			masks=["/etc/ssh/ssh_config.d"]
+			inherit=["PATH", "USER"]
+			envs={CARGO_BUILD_JOBS:"2"}
+			env_paths={CARGO_HOME:"../../home/.cargo", RUSTUP_HOME:"~/.rustup"}
+			{HakoniwaEngine}>
+			<RustFragment/>
+			<InfraFragment/>
+			<ProvisionEnvironment/>
+			<RunInEnvironment/>
+		</Environment>
+	</Route>
+	<Route path="container">
+		<!-- the image's own toolchain, at the paths its recipe installs it -->
+		<Environment name="container" home="../../home" network=Open memory_mib=6144
+			shares=[{path:"../..", writable:true}]
+			inherit=["USER"]
+			env_paths={CARGO_HOME:"../../home/.cargo"}
+			envs={
+				CARGO_BUILD_JOBS:"2",
+				RUSTUP_HOME:"/usr/local/rustup",
+				PATH:"/usr/local/cargo/bin:/usr/local/bin:/usr/sbin:/usr/bin:/bin"
+			}
+			{(PodmanEngine, ImageBuildDir{root:"../../cache/build"})}>
+			<RustFragment/>
+			<InfraFragment/>
+			<ProvisionEnvironment/>
+			<RunInEnvironment/>
+		</Environment>
+	</Route>
+</Router>
+</CliServer>

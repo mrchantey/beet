@@ -6,8 +6,9 @@ Beet is a pre-release (no current users) person-centered OS for homegrown tech b
 
 ## Core Principles
 
-1. Beet is entirely configurable. Like pressing 'play' on a fresh game editor scene, running a beet binary does absolutely nothing by default and makes no assumptions about the kind of tool the user is creating.
+1. Beet is entirely configurable and driven by data. Like pressing 'play' on a fresh game editor scene, running a beet binary does absolutely nothing by default and makes no assumptions about the kind of tool the user is creating: what it does is the entry it loads (BSX or any scene format) over the types its plugins register. A new tool is an entry run by `beet --entry=..`, ie `examples/infra/*.bsx`, never a `src/bin` main wiring its own setup in code; a downstream's own binary is a thin runtime (`crates/beet-cli/README.md`, Downstream binaries).
 2. Beet is target agnostic. Everything everything everything. Http servers run on wasm, tui servers run on ssh etc. Use `AncestorQuery<&BlobStore>` instead of `fs_ext`, and a `TableStore` for rows, which is declared and never implied by a blob store. In general `FsStore` must only be inserted explicitly in tests.
+3. Beet is Bevy ECS shaped, a spike or prototype as much as a feature: state is components on entities, behavior is systems, observers and route actions, a swappable backend is the erased provider (`crates/beet_net/README.md`), never a graph of plain structs run beside the world.
 
 ## This file
 
