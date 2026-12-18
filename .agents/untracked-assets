@@ -1,0 +1,5 @@
+# The gitignored folders a fresh clone needs, one path per line, copied from the
+# operator's checkout by runner-provision. Each is hydrated and published from its
+# bucket (`.gitignore`), never by copying a clone's back.
+assets
+site/assets

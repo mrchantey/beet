@@ -11,6 +11,7 @@ examples/beetmania/assets/logo/*
 !examples/beetmania/assets/logo/logo.svg
 .agents/*
 !.agents/skills
+!.agents/untracked-assets
 # Claude Code's local state, but its view of the project skills
 .claude/*
 !.claude/skills
