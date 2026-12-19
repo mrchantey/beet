@@ -251,7 +251,6 @@ pub(crate) fn install_island_script(
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
-	use beet_net::prelude::*;
 	use beet_ui::prelude::*;
 
 	/// A host paints once nothing under its page is still arriving: a store
