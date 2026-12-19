@@ -781,6 +781,11 @@ impl MailDomainBlock {
 			stack.resource_ident(self.label("ses-set")),
 			AwsSesv2ConfigurationSetDetails {
 				configuration_set_name: self.configuration_set_name().into(),
+				// empty, matching what AWS holds: every set reads back as
+				// `max_delivery_seconds = 0`, which the provider refuses to
+				// declare (300 to 50400) but diffs equal to unset, so an
+				// absent block plans its removal on every apply.
+				delivery_options: Some(vec![default()]),
 				reputation_options: Some(vec![
 					AwsSesv2ConfigurationSetResourceBlockTypeReputationOptions {
 						reputation_metrics_enabled: Some(true),
@@ -1533,6 +1538,22 @@ mod tests {
 			.unwrap()
 			.len()
 			.xpect_eq(SesRelay::EVENT_TYPES.len());
+	}
+
+	/// Every configuration set declares an empty `delivery_options` block, as
+	/// AWS reads one back, so an apply with nothing changed plans no update.
+	#[beet_core::test]
+	fn configuration_sets_declare_the_delivery_options_aws_holds() {
+		let json = build_config(&ses(&[staging(), news()])).to_json();
+		let sets = json["resource"]["aws_sesv2_configuration_set"]
+			.as_map()
+			.unwrap();
+		sets.len().xpect_eq(2);
+		for set in sets.values() {
+			let options = set["delivery_options"].as_list().unwrap();
+			options.len().xpect_eq(1);
+			options[0].as_map().unwrap().is_empty().xpect_true();
+		}
 	}
 
 	/// A topic declared in the same scope is referenced by resource, which is
