@@ -37,6 +37,33 @@ impl DocumentSchema {
 		}
 	}
 
+	/// A design of `document`, whose schema this is, `value` or its
+	/// defaults where `None`, completed as [`complete_in`](Self::complete_in)
+	/// completes props: the value a seed of it lands as and a derivation
+	/// draws. `design` names it in a refusal, ie `` `design/red.json` ``.
+	///
+	/// ## Errors
+	/// Errors naming `design`, `document` and every field the schema refuses.
+	pub async fn complete_design(
+		&self,
+		resolver: SchemaResolver<'_>,
+		design: &impl core::fmt::Display,
+		document: &impl core::fmt::Display,
+		value: Option<Value>,
+	) -> Result<Value> {
+		match self.complete_in(resolver, value).await {
+			Ok(completion) => completion.value.xok(),
+			Err(errors) => bevybail!(
+				"the design {design} is not one of `{document}`: {}",
+				errors
+					.iter()
+					.map(|error| error.to_string())
+					.collect::<Vec<_>>()
+					.join(", ")
+			),
+		}
+	}
+
 	/// [`complete_in`](Self::complete_in) before it validates: the root and
 	/// every absent field defaulted, a required one left for its instance.
 	pub fn fill_in(

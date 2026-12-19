@@ -156,28 +156,30 @@ impl RecordParamsBinder {
 			Some(collection) => {
 				entity_mut.run_async_local(
 					async move |entity: AsyncEntity| -> Result {
-						let id =
-							RecordId::named(collection.clone(), Rkey::SELF);
-						let mut resolved =
-							PackageCollections::of(&entity).await?;
-						let schema =
-							resolved.fields(&entity, &id, &collection).await?;
-						let defaults = schema.default_value();
-						entity
-							.with_world(move |world, entity| {
-								Self::lay(
-									world,
-									entity,
-									schema,
-									defaults.clone(),
-									defaults,
-								)
-							})
-							.await
+						let laid = Self::hold_named(&entity, collection).await;
+						// failed and reported, so nothing waits on it
+						if laid.is_err() {
+							Loading::clear(&entity).await?;
+						}
+						laid
 					},
 				);
 			}
 		}
+	}
+
+	/// Lay the url over the defaults of the unselected named record on
+	/// `entity`, its `collection`'s fields'.
+	async fn hold_named(entity: &AsyncEntity, collection: Nsid) -> Result {
+		let id = RecordId::named(collection.clone(), Rkey::SELF);
+		let mut resolved = PackageCollections::of(entity).await?;
+		let schema = resolved.fields(entity, &id, &collection).await?;
+		let defaults = schema.default_value();
+		entity
+			.with_world(move |world, entity| {
+				Self::lay(world, entity, schema, defaults.clone(), defaults)
+			})
+			.await
 	}
 
 	/// Lay the url of the [`RecordParams`] on `entity` over `base`, the record

@@ -173,7 +173,13 @@ impl ScriptDerivation {
 			None => None,
 		};
 		let package = prefab.package().clone();
-		let completed = cx
+		let design = self
+			.props
+			.as_ref()
+			.map(|path| format!("`{path}`"))
+			.unwrap_or_else(|| "of defaults".into());
+		let document = document.clone();
+		let props = cx
 			.world()
 			.with(move |world: &mut World| {
 				let schemas =
@@ -182,24 +188,12 @@ impl ScriptDerivation {
 				let types = types.read();
 				let resolver = SchemaResolver::new(&schemas, &types)
 					.with_package(&package);
-				async_ext::try_block_on(schema.complete_in(resolver, props))
+				async_ext::try_block_on(
+					schema.complete_design(resolver, &design, &document, props),
+				)
 			})
-			.await?;
-		match completed {
-			Ok(completion) => (completion.value, read).xok(),
-			Err(errors) => bevybail!(
-				"the design `{}` is not one of `{document}`: {}",
-				self.props
-					.as_ref()
-					.map(|path| path.to_string())
-					.unwrap_or_else(|| "of defaults".into()),
-				errors
-					.iter()
-					.map(|error| error.to_string())
-					.collect::<Vec<_>>()
-					.join(", ")
-			),
-		}
+			.await??;
+		(props, read).xok()
 	}
 
 	/// `prefab`'s file and that of every document its fields name, at any

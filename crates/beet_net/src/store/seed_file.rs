@@ -36,6 +36,12 @@ use bevy::platform::sync::Mutex;
 /// entity with its [`RecordFailure`] (`unreadable`, `invalid`), what was read
 /// before it kept and the file never rewritten.
 ///
+/// A seed of a document's fields, ie a design of `design/Logo.bsx` whose
+/// schema is `{"Ref": {"Document": "design/Logo.bsx"}}`, lands completed
+/// against them once its package has loaded that document's schema
+/// ([`SeedFile::complete`]), every absent field its default, so it reads as
+/// the document's props do.
+///
 /// A seed's value is its record's [`RecordDefault`], the record
 /// [`AuthoredRecord`], so what a user sets over it is stored in their layer
 /// and read back over it on the next build, and an author's changed seed
@@ -59,7 +65,7 @@ use bevy::platform::sync::Mutex;
 /// (another process, another tab on the same store) lands the same way; the
 /// entity's own write is recognized by its stat and never re-read.
 /// [`Loading`] marks the entity from spawn until the document lands, so a
-/// surface knows the content is still on its way.
+/// surface and a settle know the content is still on its way.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
@@ -140,6 +146,93 @@ impl SeedFile {
 				write_seed_file(&entity, &blob, &last_written).await
 			})
 			.await
+	}
+}
+
+impl SeedFile {
+	/// Complete the seed landed on `entity` against its schema, resolved in
+	/// `package`, as a record reads: its default and its record each laid
+	/// over the fields' defaults, every absent field its default and each
+	/// value coerced to its field, so a seed of a document's fields
+	/// (`{"Ref": {"Document": "design/Logo.bsx"}}`) reads as the document's
+	/// props do ([`DocumentSchema::complete_design`]). A value the fields
+	/// refuse marks the record invalid ([`RecordFailure`]), what was read
+	/// kept. A schema still arriving fills nothing, so completing again
+	/// once it lands fills the rest.
+	pub fn complete(
+		world: &mut World,
+		entity: Entity,
+		package: Option<&PackageKey>,
+	) {
+		let Ok(entity_ref) = world.get_entity(entity) else {
+			return;
+		};
+		let (Some(seed), Some(schema), Some(default)) = (
+			entity_ref.get::<SeedFile>(),
+			entity_ref.get::<DocumentSchema>(),
+			entity_ref.get::<RecordDefault>(),
+		) else {
+			return;
+		};
+		let (path, schema, default) =
+			(seed.path.clone(), schema.clone(), default.0.clone());
+		let record = entity_ref
+			.get::<Record>()
+			.map(|record| record.value.clone());
+		let schemas = world.get_resource_or_init::<SchemaRegistry>().clone();
+		let types = world.resource::<AppTypeRegistry>().clone();
+		let types = types.read();
+		let mut resolver = SchemaResolver::new(&schemas, &types);
+		if let Some(package) = package {
+			resolver = resolver.with_package(package);
+		}
+		let design = format!("`{path}`");
+		let completed = async_ext::try_block_on(schema.complete_design(
+			resolver,
+			&design,
+			&path,
+			Some(default.clone()),
+		))
+		.flatten()
+		.and_then(|default| {
+			let record = match record {
+				Some(record) => {
+					async_ext::try_block_on(schema.complete_design(
+						resolver,
+						&design,
+						&path,
+						Some(record),
+					))
+					.flatten()?
+					.xsome()
+				}
+				None => None,
+			};
+			(default, record).xok()
+		});
+		drop(types);
+		let mut entity = world.entity_mut(entity);
+		match completed {
+			Ok((completed, record)) => {
+				if completed != default {
+					entity.insert(RecordDefault(completed));
+				}
+				if let Some(record) = record
+					&& let Some(mut current) = entity.get_mut::<Record>()
+					&& current.value != record
+				{
+					current.value = record;
+				}
+			}
+			Err(error) => {
+				entity.insert(RecordFailure::new(
+					RecordId::inline(path.into(), vec![EntityKey::ROOT]),
+					Owner::Package,
+					RecordFailureKind::Invalid,
+					error,
+				));
+			}
+		}
 	}
 }
 
@@ -530,6 +623,40 @@ mod test {
 			.unwrap()
 			.clone()
 			.xpect_eq(todo_schema());
+	}
+
+	/// A settle waits for a seed still arriving, so whatever reads its record
+	/// once the settle returns reads the seed, never its absence.
+	#[beet_core::test]
+	async fn a_settle_waits_for_the_seed() {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
+		let store = todo_store().await;
+		let schema = app
+			.world_mut()
+			.spawn(SeedFile::new(fwd_path!("schema.json")))
+			.id();
+		let data = app
+			.world_mut()
+			.spawn(SeedFile::new(fwd_path!("todos.json")))
+			.id();
+		app.world_mut().spawn(store).add_children(&[schema, data]);
+		app.world_mut()
+			.run_async_then(async move |world| -> Result<Option<Value>> {
+				TemplatePending::settle_before(&world, Duration::from_secs(5))
+					.await?;
+				world
+					.with(move |world: &mut World| {
+						world
+							.get::<Record>(data)
+							.map(|record| record.value.clone())
+					})
+					.await
+					.xok()
+			})
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!([{ "label": "buy milk", "done": false }])));
 	}
 
 	/// The value of the file at `path` as its store holds it now, unchecked.

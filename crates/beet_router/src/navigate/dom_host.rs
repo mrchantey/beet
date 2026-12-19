@@ -3,7 +3,6 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
 /// The browser surface: the page bound to it is what the document shows.
@@ -43,24 +42,17 @@ impl DomHost {
 		Self::settled(world, host)
 	}
 
-	/// Whether nothing under `host` is still arriving: no store reader marked
-	/// [`Loading`] and no template dependency pending, crossing each
-	/// [`Portal`] as the render walk does.
+	/// Whether nothing under `host` is still arriving
+	/// ([`TemplatePending::arriving_at`]), crossing each [`Portal`] as the
+	/// render walk does.
 	pub fn settled(world: &mut World, host: Entity) -> bool {
-		world.with_state::<(
-			RenderTreeQuery,
-			Query<(Has<Loading>, Option<&TemplatePending>)>,
-		), _>(|(tree, arriving)| {
-			!tree
-				.iter_descendants_inclusive_depth_first(host)
-				.any(|entity| {
-					arriving.get(entity).is_ok_and(|(loading, pending)| {
-						loading
-							|| pending
-								.is_some_and(|pending| !pending.is_empty())
-					})
-				})
-		})
+		let tree = world.with_state::<RenderTreeQuery, _>(|tree| {
+			tree.iter_descendants_inclusive_depth_first(host)
+				.collect::<Vec<_>>()
+		});
+		!tree
+			.into_iter()
+			.any(|entity| TemplatePending::arriving_at(world, entity))
 	}
 }
 

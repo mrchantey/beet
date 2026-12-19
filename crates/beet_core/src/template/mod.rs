@@ -26,6 +26,8 @@ mod fields;
 mod held;
 mod instance;
 mod lifecycle;
+// the mark on an entity whose content is still arriving
+mod loading;
 mod prefab;
 mod registry;
 #[cfg(feature = "serde")]
@@ -43,6 +45,7 @@ pub use fields::*;
 pub use held::*;
 pub use instance::*;
 pub use lifecycle::*;
+pub use loading::*;
 pub use prefab::*;
 pub use registry::*;
 #[cfg(feature = "serde")]

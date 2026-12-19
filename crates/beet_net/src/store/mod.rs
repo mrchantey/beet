@@ -79,10 +79,6 @@ pub use blob::*;
 // what a blob store and a table store share.
 mod store_backend;
 pub use store_backend::*;
-// the mark every store reader carries while its content is arriving, the one
-// signal a surface waits on before its first paint.
-mod loading;
-pub use loading::*;
 // the package a runtime runs from, the singleton it enforces, and the files
 // every `DocPath` under a package resolves in.
 mod own_package_query;

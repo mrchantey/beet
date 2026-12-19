@@ -94,9 +94,35 @@ pub(crate) fn read_located_schemas(
 				// settled whatever the outcome, so a transient failure is retried
 				// when the next document or store arrives rather than wedging
 				// this one
-				Loading::settle(&entity, &outcome).await?;
+				Read::settle(&entity, &outcome).await?;
 				outcome.map(|_| ())
 			});
+	}
+}
+
+/// What a located schema's read came to, as [`Read::settle`] records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read {
+	/// The schema landed.
+	Landed,
+	/// No ancestor store has arrived; the read is retried when one does.
+	NoStore,
+}
+
+impl Read {
+	/// Record a read's outcome on `entity`: landed or failed clears its
+	/// [`Loading`] mark, no store yet leaves it pending.
+	async fn settle(entity: &AsyncEntity, outcome: &Result<Read>) -> Result {
+		match outcome {
+			Ok(Read::NoStore) => {
+				entity
+					.with(|mut entity| {
+						entity.insert(Loading::Pending);
+					})
+					.await
+			}
+			_ => Loading::clear(entity).await,
+		}
 	}
 }
 

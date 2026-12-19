@@ -859,7 +859,9 @@ struct ShownScene {
 /// schema ([`SchemaRef::Document`]) where the linked package above names it
 /// and its record has not landed, so its [`DocumentSchema`] reaches the
 /// by-location index as any landed scene's do: a schema-only document no instance
-/// instantiates is still a shape a seed validates against. The
+/// instantiates is still a shape a seed validates against. A [`SeedFile`]
+/// is then completed against those fields ([`SeedFile::complete`]), so it
+/// reads as an instance's props of the document do. The
 /// load parks on the seed's [`TemplatePending`] from the moment its
 /// schema lands until every one has, so a surface paints it resolved, as a
 /// server rendered it.
@@ -867,6 +869,7 @@ pub(crate) fn load_located_scenes(
 	ev: On<Insert<DocumentSchema>>,
 	registry: Option<Res<SchemaRegistry>>,
 	schemas: Query<&DocumentSchema>,
+	seeds: Query<(), With<SeedFile>>,
 	linked: LinkedPackageQuery,
 	mut commands: Commands,
 ) {
@@ -888,7 +891,13 @@ pub(crate) fn load_located_scenes(
 			(owner, path).xsome()
 		})
 		.collect::<Vec<_>>();
+	let package = linked.key();
 	if paths.is_empty() {
+		if seeds.contains(entity) {
+			commands.queue(move |world: &mut World| {
+				SeedFile::complete(world, entity, Some(&package));
+			});
+		}
 		return;
 	}
 	commands.queue(move |world: &mut World| {
@@ -906,7 +915,10 @@ pub(crate) fn load_located_scenes(
 				}
 			}
 			world
-				.with(move |world: &mut World| guard.resolve(world))
+				.with(move |world: &mut World| {
+					SeedFile::complete(world, entity, Some(&package));
+					guard.resolve(world);
+				})
 				.await;
 			outcome
 		});
@@ -1558,5 +1570,94 @@ mod test {
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("a dependency cycle");
+	}
+
+	/// The beetmania recipe a seed is a design of.
+	const RECIPE: &str = r#"<StringField name="title" default="Beetmania"/>
+<U32Field name="beets" default=1/>"#;
+
+	/// A seed of `RECIPE` holding `value`, its entry's one element, loaded
+	/// and settled: the seed's entity.
+	async fn seeded(value: &str) -> (World, Entity) {
+		let mut world = (
+			AsyncPlugin,
+			RecordPlugin,
+			StorePlugin,
+			SceneStorePlugin,
+			CrateCheckPlugin,
+		)
+			.into_world();
+		let store = BlobStore::temp();
+		for (path, text) in [
+			(
+				"main.bsx",
+				r#"<main><SeedFile path="recipe/borscht.json"/></main>"#
+					.to_string(),
+			),
+			("Recipe.bsx", RECIPE.to_string()),
+			(
+				"recipe/borscht.json",
+				format!(
+					r#"{{"schema":{{"Ref":{{"Document":"Recipe.bsx"}}}},"value":{value}}}"#
+				),
+			),
+		] {
+			store
+				.insert(&FwdPath::new(path).unwrap(), text)
+				.await
+				.unwrap();
+		}
+		let root = world.spawn(store.clone()).id();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::compile(
+					&world,
+					&store,
+					&fwd_path!("main.bsx"),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?
+				.build_entry(&world, root)
+				.await
+			})
+			.await
+			.unwrap();
+		TemplatePending::settle_owned(&mut world).await;
+		let seed = world
+			.query_filtered::<Entity, With<SeedFile>>()
+			.single(&world)
+			.unwrap();
+		(world, seed)
+	}
+
+	/// A seed of a document's fields lands completed against them, each
+	/// absent field its default, its default and its record alike.
+	#[beet_core::test]
+	async fn a_seed_lands_completed_against_its_document() {
+		let (world, seed) = seeded(r#"{"title":"Borscht"}"#).await;
+		let completed = value!({ "title": "Borscht", "beets": 1 });
+		world
+			.get::<Record>(seed)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(completed.clone());
+		world
+			.get::<RecordDefault>(seed)
+			.unwrap()
+			.0
+			.clone()
+			.xpect_eq(completed);
+		world.get::<RecordFailure>(seed).xpect_none();
+	}
+
+	/// A seed its document's fields refuse marks its record invalid, naming
+	/// the field.
+	#[beet_core::test]
+	async fn a_refused_seed_is_marked_invalid() {
+		let (world, seed) = seeded(r#"{"beets":"many"}"#).await;
+		let failure = world.get::<RecordFailure>(seed).unwrap();
+		failure.kind.xpect_eq(RecordFailureKind::Invalid);
+		failure.message.to_string().xpect_contains("beets");
 	}
 }

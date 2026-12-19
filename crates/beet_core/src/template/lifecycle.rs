@@ -420,41 +420,138 @@ impl TemplatePending {
 		}
 	}
 
-	/// Every dependency still outstanding anywhere in the world, as
-	/// `(root, label, kind)` triples: what a settle is actually waiting on.
+	/// Whether `entity` is still arriving: a [`Loading`] reader, or a build
+	/// root with a dependency outstanding. The one check a surface walks its
+	/// tree with and every settle counts.
+	pub fn arriving_at(world: &World, entity: Entity) -> bool {
+		world.get_entity(entity).is_ok_and(|entity| {
+			entity.contains::<Loading>()
+				|| entity
+					.get::<TemplatePending>()
+					.is_some_and(|pending| !pending.is_empty())
+		})
+	}
+
+	/// What a settle is waiting on, everywhere in the world or, given a
+	/// `root`, its own dependencies and each reader at or below it: every
+	/// outstanding dependency and every [`Loading`] reader.
 	#[cfg(all(feature = "bevy_async", feature = "std"))]
-	fn outstanding(world: &mut World) -> Vec<(Entity, SmolStr, PendingKind)> {
-		world
+	fn outstanding(
+		world: &mut World,
+		root: Option<Entity>,
+	) -> Vec<Outstanding> {
+		let under = root.map(|root| match world.get_entity_mut(root) {
+			Ok(mut root) => root.iter_descendants_inclusive(),
+			Err(_) => Vec::new(),
+		});
+		let within = |entity: &Entity| {
+			under.as_ref().is_none_or(|under| under.contains(entity))
+		};
+		let dependencies = world
 			.query::<(Entity, &TemplatePending)>()
 			.iter(world)
+			.filter(|(entity, _)| root.is_none_or(|root| root == *entity))
 			.flat_map(|(root, pending)| {
 				pending
 					.ids
 					.values()
-					.map(move |entry| (root, entry.label.clone(), entry.kind))
+					.map(move |entry| Outstanding::Dependency {
+						root,
+						label: entry.label.clone(),
+						kind: entry.kind,
+					})
 			})
-			.collect()
+			.collect::<Vec<_>>();
+		let readers = world
+			.query::<(Entity, &Loading, Option<&Name>)>()
+			.iter(world)
+			.filter(|(entity, ..)| within(entity))
+			.map(|(entity, loading, name)| Outstanding::Reader {
+				entity,
+				loading: *loading,
+				name: name.map(|name| name.as_str().into()),
+			})
+			.collect::<Vec<_>>();
+		dependencies.into_iter().chain(readers).collect()
+	}
+
+	/// What a settle is waiting on once its world has caught up: the dropped
+	/// guards swept, and where nothing is outstanding, the bindings synced
+	/// ([`RecordSync::settle`]) and counted again, since a sync may build
+	/// more, ie a list's rows. So a record landing between frames reaches
+	/// what binds it before a settle returns, as it does before a render.
+	#[cfg(all(feature = "bevy_async", feature = "std"))]
+	fn caught_up(world: &mut World, root: Option<Entity>) -> Vec<Outstanding> {
+		// apply queued registrations so a just-inserted dependency counts.
+		world.flush();
+		Self::sweep_dropped(world);
+		let outstanding = Self::outstanding(world, root);
+		if !outstanding.is_empty() {
+			return outstanding;
+		}
+		#[cfg(feature = "serde")]
+		RecordSync::settle(world);
+		world.flush();
+		Self::sweep_dropped(world);
+		Self::outstanding(world, root)
 	}
 
 	/// The message a bounded settle fails with: every outstanding dependency
-	/// named alongside the entity carrying it, so the report identifies what
-	/// wedged rather than just how many did.
+	/// named alongside the entity carrying it, and every reader still
+	/// arriving, so the report identifies what wedged rather than just how
+	/// many did.
 	#[cfg(all(feature = "bevy_async", feature = "std"))]
 	fn timeout_report(
 		deadline: Duration,
-		outstanding: &[(Entity, SmolStr, PendingKind)],
+		outstanding: &[Outstanding],
 	) -> String {
-		let plural = if outstanding.len() == 1 { "y" } else { "ies" };
 		let lines = outstanding
 			.iter()
-			.map(|(root, label, kind)| {
-				format!("\n  - {label} ({kind:?} dependency of {root})")
-			})
+			.map(|outstanding| format!("\n  - {outstanding}"))
 			.collect::<String>();
 		format!(
-			"timed out after {deadline:?} waiting on {} unresolved template dependenc{plural}:{lines}",
+			"timed out after {deadline:?} waiting on {} still arriving:{lines}",
 			outstanding.len(),
 		)
+	}
+}
+
+/// One thing a settle waits on.
+#[cfg(all(feature = "bevy_async", feature = "std"))]
+#[derive(Debug, Clone)]
+enum Outstanding {
+	/// A dependency parked on a build root.
+	Dependency {
+		root: Entity,
+		label: SmolStr,
+		kind: PendingKind,
+	},
+	/// A reader whose content is still arriving.
+	Reader {
+		entity: Entity,
+		loading: Loading,
+		name: Option<SmolStr>,
+	},
+}
+
+#[cfg(all(feature = "bevy_async", feature = "std"))]
+impl core::fmt::Display for Outstanding {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Dependency { root, label, kind } => {
+				write!(f, "{label} ({kind:?} dependency of {root})")
+			}
+			Self::Reader {
+				entity,
+				loading,
+				name: Some(name),
+			} => write!(f, "`{name}` still loading ({loading:?} on {entity})"),
+			Self::Reader {
+				entity,
+				loading,
+				name: None,
+			} => write!(f, "a reader still loading ({loading:?} on {entity})"),
+		}
 	}
 }
 
@@ -629,9 +726,11 @@ pub(crate) fn sweep_dropped_pending(world: &mut World) {
 // `async-io`: std-only, like the `settle_owned` block below.
 #[cfg(all(feature = "bevy_async", feature = "std"))]
 impl TemplatePending {
-	/// Awaits quiescence of every [`TemplatePending`] set in the world, the
-	/// in-world settle a caller on the async runtime uses (an action rendering
-	/// routes it just built, the live-reload driver).
+	/// Awaits quiescence of the world: every [`TemplatePending`] set drained
+	/// and every [`Loading`] reader landed, its bindings then synced
+	/// ([`RecordSync::settle`]), the in-world settle a caller on the async
+	/// runtime uses (an action rendering routes it just built, the
+	/// live-reload driver).
 	///
 	/// Sweeps dropped guards each pass, so a lost dependency cannot hang it;
 	/// there is no arbitrary deadline, but a long wait warns periodically so a
@@ -639,49 +738,32 @@ impl TemplatePending {
 	pub async fn settle(world: &AsyncWorld) {
 		let mut last_warn = Instant::now();
 		loop {
-			let pending = world
-				.with(|world| {
-					// apply queued registrations so a just-inserted dependency counts.
-					world.flush();
-					Self::sweep_dropped(world);
-					world
-						.query::<&TemplatePending>()
-						.iter(world)
-						.filter(|pending| !pending.is_empty())
-						.count()
-				})
-				.await;
+			let pending =
+				world.with(|world| Self::caught_up(world, None).len()).await;
 			if pending == 0 {
 				return;
 			}
 			if last_warn.elapsed() > Duration::from_secs(5) {
-				warn!(
-					"still waiting on {pending} pending template dependency set(s)"
-				);
+				warn!("still waiting on {pending} still arriving");
 				last_warn = Instant::now();
 			}
 			Self::pace(world).await;
 		}
 	}
 
-	/// Awaits the [`TemplatePending`] set of the one build `root` alone, the
-	/// settle a caller building per request uses (a route building a thread),
-	/// so it never waits on another build's dependency. Returns once the set
-	/// drains or the root is gone, sweeping dropped guards each pass as
-	/// [`Self::settle`] does.
+	/// Awaits the [`TemplatePending`] set of the one build `root` alone and
+	/// the [`Loading`] readers at or below it, the settle a caller building
+	/// per request uses (a route building a thread), so it never waits on
+	/// another build's dependency. Returns once nothing under it is arriving,
+	/// its bindings synced, or the root is gone, sweeping dropped guards each
+	/// pass as [`Self::settle`] does.
 	pub async fn settle_root(root: &AsyncEntity) {
 		let entity = root.id();
 		loop {
 			let pending = root
 				.world()
 				.with(move |world| {
-					world.flush();
-					Self::sweep_dropped(world);
-					world
-						.get_entity(entity)
-						.ok()
-						.and_then(|root| root.get::<TemplatePending>())
-						.is_some_and(|pending| !pending.is_empty())
+					!Self::caught_up(world, Some(entity)).is_empty()
 				})
 				.await;
 			if !pending {
@@ -692,7 +774,7 @@ impl TemplatePending {
 	}
 
 	/// [`Self::settle`] with a ceiling: fails once `deadline` elapses with a
-	/// dependency still outstanding.
+	/// dependency or a reader still outstanding.
 	///
 	/// The bounded settle a one-shot command uses (`check`, `export-pdf`,
 	/// `export-pdf`): those produce a result and exit, so a dependency that
@@ -701,22 +783,17 @@ impl TemplatePending {
 	/// instead, where a slow dependency is a stall to wait out, not a failed
 	/// run.
 	///
-	/// The error names every outstanding dependency and its entity, so a wedged
-	/// build reports which dependency wedged.
+	/// The error names every outstanding dependency and its entity, and
+	/// every reader still loading, so a wedged build reports what wedged, ie
+	/// a reader no store ever arrived above.
 	pub async fn settle_before(
 		world: &AsyncWorld,
 		deadline: Duration,
 	) -> Result {
 		let started = Instant::now();
 		loop {
-			let outstanding = world
-				.with(|world| {
-					// apply queued registrations so a just-inserted dependency counts.
-					world.flush();
-					Self::sweep_dropped(world);
-					Self::outstanding(world)
-				})
-				.await;
+			let outstanding =
+				world.with(|world| Self::caught_up(world, None)).await;
 			if outstanding.is_empty() {
 				return Ok(());
 			}
@@ -745,28 +822,20 @@ impl TemplatePending {
 // the world-owning settle drives [`AsyncRunner`], which needs a task pool: std-only.
 #[cfg(all(feature = "bevy_async", feature = "std"))]
 impl TemplatePending {
-	/// The world-owning settle: drives the async runtime itself until every
-	/// [`TemplatePending`] set drains, for a build-then-serve driver that owns
+	/// The world-owning settle: drives the async runtime itself until nothing
+	/// is arriving, as [`Self::settle`] counts it, for a build-then-serve driver that owns
 	/// the world (the wasm Worker, a one-shot build) rather than running inside
 	/// the runtime's loop. Warns periodically like [`Self::settle`].
 	pub async fn settle_owned(world: &mut World) {
 		let mut last_warn = Instant::now();
 		loop {
 			AsyncRunner::settle_async_tasks(world).await;
-			world.flush();
-			Self::sweep_dropped(world);
-			let pending = world
-				.query::<&TemplatePending>()
-				.iter(world)
-				.filter(|pending| !pending.is_empty())
-				.count();
+			let pending = Self::caught_up(world, None).len();
 			if pending == 0 {
 				return;
 			}
 			if last_warn.elapsed() > Duration::from_secs(5) {
-				warn!(
-					"still waiting on {pending} pending template dependency set(s)"
-				);
+				warn!("still waiting on {pending} still arriving");
 				last_warn = Instant::now();
 			}
 			AsyncRunner::tick(world).await;
@@ -810,6 +879,103 @@ mod test {
 			.to_string();
 		err.clone().xpect_contains("<RoutesFolder src=\"routes\">");
 		err.xpect_contains(root.to_string());
+	}
+
+	/// A reader still loading holds a bounded settle, which names it.
+	#[crate::test]
+	async fn settle_before_names_a_reader_still_loading() {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin, TemplatePlugin));
+		let reader = app
+			.world_mut()
+			.spawn((Loading::Pending, Name::new("recipe/borscht.json")))
+			.id();
+		app.world_mut()
+			.run_async_local_then(|world| async move {
+				TemplatePending::settle_before(
+					&world,
+					Duration::from_millis(50),
+				)
+				.await
+			})
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`recipe/borscht.json` still loading")
+			.xpect_contains(format!("Pending on {reader}"));
+	}
+
+	/// A settle returns once the reader it waits on has landed, never before.
+	#[crate::test]
+	async fn a_settle_waits_for_a_reader_to_land() {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin, TemplatePlugin));
+		let reader = app.world_mut().spawn(Loading::InFlight).id();
+		app.world_mut()
+			.run_async_local_then(move |world| async move {
+				let settled = async |world: &AsyncWorld| -> Result<bool> {
+					TemplatePending::settle_before(
+						world,
+						Duration::from_secs(5),
+					)
+					.await?;
+					world
+						.with(move |world: &mut World| {
+							world.get::<Loading>(reader).is_none()
+						})
+						.await
+						.xok()
+				};
+				let landed = async {
+					time_ext::sleep_millis(20).await;
+					world
+						.with(move |world: &mut World| {
+							world.entity_mut(reader).remove::<Loading>();
+						})
+						.await;
+				};
+				futures_lite::future::zip(settled(&world), landed).await.0
+			})
+			.await
+			.unwrap()
+			.xpect_true();
+	}
+
+	/// A record changed between frames reaches what binds it once a settle
+	/// returns, with no update, as it does before a render.
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	async fn a_settle_syncs_what_binds_a_record() {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin, TemplatePlugin))
+			.add_plugins(RecordPlugin);
+		let record = app
+			.world_mut()
+			.spawn((Record::inline(value!({ "title": "Borscht" })), children![
+				(Value::default(), FieldRef::new("title"))
+			]))
+			.id();
+		app.update();
+		let bound = app.world().get::<Children>(record).unwrap()[0];
+		app.world()
+			.get::<Value>(bound)
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::str("Borscht"));
+		app.world_mut().get_mut::<Record>(record).unwrap().value =
+			value!({ "title": "Kvass" });
+		app.world_mut()
+			.run_async_local_then(|world| async move {
+				TemplatePending::settle_before(&world, Duration::from_secs(5))
+					.await
+			})
+			.await
+			.unwrap();
+		app.world()
+			.get::<Value>(bound)
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::str("Kvass"));
 	}
 
 	/// With nothing outstanding the bounded settle returns immediately, ie the
