@@ -76,12 +76,13 @@ pub(crate) fn apply_hyperlinks(mut commands: Commands, elements: ElementQuery) {
 /// The `<blockquote>` callout draws its own thick left border via the box model,
 /// so no per-paragraph quote bar is added. An element bound to a record whose
 /// read failed leads with the failure's kind in brackets, ie `[invalid]`, one
-/// whose url does not read with its fault's, ie `[malformed]`, one a draft
-/// holds unsaved with `[unsaved]` and one its url no longer says with why, ie
+/// whose url does not read with its fault's, ie `[malformed]`, a listed row
+/// with where its record lives, ie `[changed]`, one a draft holds unsaved
+/// with `[unsaved]` and one its url no longer says with why, ie
 /// `[overflow]`, after any marker of its own, the terminal's mark where the
 /// web has the record's classes ([`RecordFailure::classes`],
-/// [`RecordParamsFault::classes`], [`UnsavedRecord::CLASS`],
-/// [`RecordParamsStale::classes`]).
+/// [`RecordParamsFault::classes`], [`RowMark::class`],
+/// [`UnsavedRecord::CLASS`], [`RecordParamsStale::classes`]).
 pub(crate) fn apply_markers(
 	mut commands: Commands,
 	ruleset: RuleSetQuery,
@@ -95,6 +96,7 @@ pub(crate) fn apply_markers(
 	records: Query<(
 		Option<&RecordFailure>,
 		Option<&RecordParamsFault>,
+		Option<&RowMark>,
 		Has<UnsavedRecord>,
 		Option<&RecordParamsStale>,
 		Has<RecordMarker>,
@@ -117,15 +119,16 @@ pub(crate) fn apply_markers(
 			"input" => input_marker(&view),
 			_ => None,
 		};
-		let (failure, fault, unsaved, stale, record_marked) = records
+		let (failure, fault, row_mark, unsaved, stale, record_marked) = records
 			.get(view.entity)
-			.unwrap_or((None, None, false, None, false));
+			.unwrap_or((None, None, None, false, None, false));
 		let state = match (failure, fault) {
 			(Some(failure), _) => Some(failure.kind.to_string()),
 			(None, Some(fault)) => Some(fault.kind.as_str().to_string()),
 			(None, None) => None,
 		}
 		.into_iter()
+		.chain(row_mark.map(|mark| mark.as_str().to_string()))
 		.chain(unsaved.then(|| "unsaved".to_string()))
 		.chain(stale.map(|stale| stale.kind.as_str().to_string()))
 		.collect::<Vec<_>>();

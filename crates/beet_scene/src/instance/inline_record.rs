@@ -100,8 +100,14 @@ impl LayeredRecord {
 	pub(crate) fn place_added(
 		added: Populated<
 			(Entity, &Record),
-			// an unselected params-bound record is held on its entity
-			(Added<Record>, With<AuthoredRecord>, Without<RecordParams>),
+			// an unselected params-bound record is held on its entity, while
+			// an open listed row's url binding is its list's, the row placed
+			// as any
+			(
+				Added<Record>,
+				With<AuthoredRecord>,
+				Or<(Without<RecordParams>, With<RecordRow>)>,
+			),
 		>,
 		mut commands: Commands,
 	) {
@@ -117,13 +123,29 @@ impl LayeredRecord {
 		if world.get_entity(entity).is_err() {
 			return;
 		}
-		let Ok(place) = SceneTarget::place(world, entity) else {
+		// a seed file's record is named by its file, a patch over it,
+		// wherever the file is read; every other by its place
+		let id = match (
+			world.entity(entity).contains::<SeedFile>(),
+			world
+				.get::<Record>(entity)
+				.and_then(|record| record.id.clone()),
+		) {
+			(true, Some(id @ RecordId::Inline { .. })) => id,
+			_ => {
+				let Ok(place) = SceneTarget::place(world, entity) else {
+					return;
+				};
+				let Some(scene) = place.scene().clone() else {
+					return;
+				};
+				RecordId::inline(scene, place.place().clone())
+			}
+		};
+		let RecordId::Inline { scene, .. } = &id else {
 			return;
 		};
-		let Some(scene) = place.scene().clone() else {
-			return;
-		};
-		let id = RecordId::inline(scene.clone(), place.place().clone());
+		let scene = scene.clone();
 		// naming it is no edit, so nothing bound to it syncs again
 		match world.get_mut::<Record>(entity) {
 			Some(mut record) => {

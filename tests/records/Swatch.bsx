@@ -1,0 +1,3 @@
+<!-- a swatch's fields, which the package's swatch files and the user's
+     swatch records alike hold -->
+<StringField name="hue" default="red"/>

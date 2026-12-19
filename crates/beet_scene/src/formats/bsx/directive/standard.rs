@@ -9,7 +9,9 @@
 //! bx:for="entries" bx:key="name"       {ReactiveChildren{key:"name", items:$record:entries}},
 //!                                      the children wrapped in a <template>
 //! bx:for="$collection:org.beet.beetmania.todo"
-//!                                      {CollectionRows{collection:"org.beet.beetmania.todo"}},
+//!                                      {RecordRows{collection:"org.beet.beetmania.todo"}},
+//!                                      the children wrapped in a <template>
+//! bx:for="$folder:design/logo"         {RecordRows{folder:"design/logo"}},
 //!                                      the children wrapped in a <template>
 //! <p bx:if="name"/>                    <Show when=$record:name><template><p/></template></Show>
 //! bx:style="decls"                     {InlineStyle{declarations:"decls"}}
@@ -54,8 +56,11 @@ impl Installer for ScopeDirective {
 /// optional and means nothing without `bx:for`.
 ///
 /// `bx:for="$collection:org.beet.beetmania.todo"` lists a collection the entry
-/// declares, `{CollectionRows{collection:"org.beet.beetmania.todo"}}`, each row
-/// its own record keyed by its record key, so it takes no `bx:key`.
+/// declares, `{RecordRows{collection:"org.beet.beetmania.todo"}}`, each row
+/// its own record keyed by its record key, and `bx:for="$folder:design/logo"`
+/// a folder of the package's documents, `{RecordRows{folder:"design/logo"}}`,
+/// each row keyed by its path, so neither takes a `bx:key`. A list of both,
+/// or of a folder's values, is the spread written out.
 #[derive(Debug, Default, Clone)]
 pub struct ForDirective;
 
@@ -63,6 +68,7 @@ impl ForDirective {
 	const FOR: &'static str = "bx:for";
 	const KEY: &'static str = "bx:key";
 	const COLLECTION: &'static str = "$collection:";
+	const FOLDER: &'static str = "$folder:";
 
 	/// The children of `element` wrapped in the `<template>` each row clones.
 	fn wrap_children(element: &mut BsxElement) {
@@ -93,23 +99,44 @@ impl BsxDirective for ForDirective {
 			);
 		}
 		let field = element.take_str_attribute(Self::FOR)?;
-		if let Some(collection) = field.strip_prefix(Self::COLLECTION) {
-			if element.take_attribute(Self::KEY).is_some() {
-				bevybail!(
-					"`{}` on `<{}>` lists a collection, whose rows are keyed \
-					 by their record key: drop `{}`",
-					Self::FOR,
-					element.tag,
-					Self::KEY
-				);
-			}
+		let listed = field
+			.strip_prefix(Self::COLLECTION)
+			.map(|collection| ("collection", collection))
+			.or_else(|| {
+				field
+					.strip_prefix(Self::FOLDER)
+					.map(|folder| ("folder", folder))
+			});
+		if let Some((kind, _)) = listed
+			&& element.take_attribute(Self::KEY).is_some()
+		{
+			bevybail!(
+				"`{}` on `<{}>` lists a {kind}, whose rows are keyed by what \
+				 they list: drop `{}`",
+				Self::FOR,
+				element.tag,
+				Self::KEY
+			);
+		}
+		if let Some(("folder", folder)) = listed {
+			FwdPath::new(folder).map_err(|err| {
+				bevyhow!("`{}=\"{field}\"` names no folder: {err}", Self::FOR)
+			})?;
+			element.push_spread(SpreadItem::component("RecordRows", [(
+				"folder",
+				DataLiteral::Scalar(Value::new(folder)),
+			)]));
+			Self::wrap_children(element);
+			return Ok(());
+		}
+		if let Some(("collection", collection)) = listed {
 			Nsid::parse(collection).map_err(|err| {
 				bevyhow!(
 					"`{}=\"{field}\"` names no collection: {err}",
 					Self::FOR
 				)
 			})?;
-			element.push_spread(SpreadItem::component("CollectionRows", [(
+			element.push_spread(SpreadItem::component("RecordRows", [(
 				"collection",
 				DataLiteral::Scalar(Value::new(collection)),
 			)]));

@@ -14,7 +14,9 @@ categories = { workspace = true }
 harness = false
 
 [features]
-default = ["std"]
+default = ["std", "libm"]
+# One float math on every target (`beet_core/libm`).
+libm = ["beet_core/libm"]
 std = ["beet_core/std", "beet_scene/std", "beet_ui?/std", "beet_action?/std", "beet_av?/std"]
 # Typed shapes, styled and placed by `beet_ui`'s style system, and paints
 # between two attribute values.

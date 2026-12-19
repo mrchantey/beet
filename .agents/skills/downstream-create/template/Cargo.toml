@@ -25,6 +25,8 @@ cli = [
 # `#[action]`/`#[template]` expansions (which emit `beet::` paths) resolve.
 beet = { path = "../beet", default-features = false, features = [
 	"std",
+	# one float math on native and wasm, so served pages boot unpatched
+	"libm",
 	"serde",
 	"json",
 	"router",

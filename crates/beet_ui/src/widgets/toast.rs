@@ -25,6 +25,28 @@ impl Toast {
 	/// How long a toast lingers before [`despawn_after`] removes it.
 	pub const DURATION: Duration = Duration::from_secs(2);
 
+	/// How long a toast offering an action lingers, long enough to reach it.
+	pub const ACTION_DURATION: Duration = Duration::from_secs(8);
+
+	/// Pop a toast under `surface` as [`show`](Self::show) does, offering
+	/// `action` beside its message, ie an undo button, for
+	/// [`ACTION_DURATION`](Self::ACTION_DURATION).
+	pub fn show_with(
+		commands: &mut Commands,
+		surface: Entity,
+		message: impl Into<String>,
+		action: impl Bundle,
+	) {
+		commands.run_system_cached_with(despawn_toasts, surface);
+		commands.spawn((
+			ChildOf(surface),
+			Toast,
+			toast_style(),
+			DespawnAfter::new(Self::ACTION_DURATION),
+			children![Value::str(message.into()), action],
+		));
+	}
+
 	/// Pop a toast under `surface` (the buffer-root host carrying the
 	/// `DoubleBuffer`), replacing any toast already there so only one shows at a
 	/// time. The toast spawns as a child of `surface`, so its overlay paints over

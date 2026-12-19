@@ -48,7 +48,9 @@ harness = false
 
 
 [features]
-default = ["std","rsx", "style", "template", "scene"]
+default = ["std","rsx", "style", "template", "scene", "libm"]
+# One float math on every target (`beet_core/libm`).
+libm = ["beet_core/libm"]
 # Without it the style system (values, tokens, rules and the cascade) and the
 # charcell renderer build for bare metal, held by `just check-embedded`.
 std = ["beet_core/std", "beet_core/toml", "beet_net/std"]

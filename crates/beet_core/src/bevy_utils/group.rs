@@ -219,12 +219,12 @@ mod test {
 		let other = world.spawn(Group).flush();
 		let group = world
 			.spawn((Group, children![
-				Name::new("mine"),
-				(Name::new("theirs"), MemberOf(other)),
+				Name::new("member"),
+				(Name::new("other_member"), MemberOf(other)),
 			]))
 			.flush();
-		names(&world, group).xpect_eq(vec!["mine".to_string()]);
-		names(&world, other).xpect_eq(vec!["theirs".to_string()]);
+		names(&world, group).xpect_eq(vec!["member".to_string()]);
+		names(&world, other).xpect_eq(vec!["other_member".to_string()]);
 	}
 
 	/// Enrollment is by reference, so a member may live anywhere in the tree.

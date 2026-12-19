@@ -40,8 +40,9 @@ impl WorldWrite {
 	}
 
 	/// Create a record of `collection`, `value` over its fields' defaults,
-	/// asked by `subject`, any entity under the package declaring it: a
-	/// [`CreateRecord`] the runtime keeping the package's collections answers.
+	/// under `key` where given, asked by `subject`, any entity under the
+	/// package declaring it: a [`CreateRecord`] the runtime keeping the
+	/// package's collections answers.
 	///
 	/// # Errors
 	/// Errors when the config excludes [`Record`] or the subject is gone.
@@ -50,6 +51,7 @@ impl WorldWrite {
 		subject: Entity,
 		collection: Nsid,
 		value: Value,
+		key: Option<Rkey>,
 		config: &ScriptConfig,
 	) -> Result {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
@@ -57,7 +59,93 @@ impl WorldWrite {
 			entity,
 			collection,
 			value,
+			key,
 		});
+		Ok(())
+	}
+
+	/// Open the listed row `subject` is, or is in, in every editor bound to
+	/// its list: an [`OpenRecord`] the runtime keeping the package's records
+	/// answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn open_record(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| OpenRecord { entity });
+		Ok(())
+	}
+
+	/// Rename the named record `subject` is bound to as `key`: a
+	/// [`RenameRecord`] the runtime keeping the package's records answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn rename_record(
+		world: &mut World,
+		subject: Entity,
+		key: Rkey,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| RenameRecord { entity, key });
+		Ok(())
+	}
+
+	/// Save the value of the listed record `subject` is bound to as a new
+	/// record of its list's collection, under `key` where given: a
+	/// [`SaveRecordAs`] the runtime keeping the package's records answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn save_record_as(
+		world: &mut World,
+		subject: Entity,
+		key: Option<Rkey>,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| SaveRecordAs { entity, key });
+		Ok(())
+	}
+
+	/// Commit the listed file `subject` is bound to as its author's: a
+	/// [`CommitRecord`] the runtime keeping the package's records answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn commit_record(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| CommitRecord { entity });
+		Ok(())
+	}
+
+	/// Revert the listed file `subject` is bound to, the user's patch over
+	/// it removed: a [`RevertRecord`] the runtime keeping the package's
+	/// records answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn revert_record(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| RevertRecord { entity });
 		Ok(())
 	}
 

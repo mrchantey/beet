@@ -1,39 +1,10 @@
 //! Named records: a [`Record`] of a collection its package declares
-//! ([`Collections`]), kept through [`Records`] by collection and key,
-//! [`CollectionRows`], a collection listed one row per record, and the
-//! answers to [`CreateRecord`] and [`DeleteRecord`].
+//! ([`Collections`]), kept through [`Records`] by collection and key, listed
+//! by [`RecordRows`](super::RecordRows).
 use super::inline_record::LayeredRecord;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use bevy::ecs::query::Allow;
-
-/// A collection listed one row per record, each row a clone of its
-/// `<template>` holding its own named [`Record`], so a binding in the row
-/// reads and writes that record: `bx:for="$collection:org.beet.beetmania.todo"`.
-/// Rows are [`Derived`], listed again as the element is built and after a
-/// [`CreateRecord`] or a [`DeleteRecord`] of its collection, in record key
-/// order, so a collection keyed by TID lists oldest first.
-///
-/// ```html
-/// <ul bx:for="$collection:org.beet.beetmania.todo">
-/// 	<li>
-/// 		{$record:title}
-/// 		<button bx:onclick="target.delete_record()">Remove</button>
-/// 	</li>
-/// </ul>
-/// <button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'water'})">Add</button>
-/// ```
-#[derive(Debug, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component)]
-pub struct CollectionRows {
-	/// The collection listed, which the entry declares.
-	pub collection: Nsid,
-}
-
-/// The record key of a [`CollectionRows`] row.
-#[derive(Debug, Clone, PartialEq, Eq, Component)]
-pub struct CollectionRow(pub Rkey);
 
 /// The collections an entity's package declares, resolved onto the records
 /// it reads and writes: each collection's owner, grants, seed and fields.
@@ -112,7 +83,7 @@ impl PackageCollections {
 	/// The permissions the package requests for `collection`, the user's
 	/// and defined by another, `None` for one of its own; `fields` the
 	/// record's, whose description says what the collection is.
-	fn request(
+	pub(super) fn request(
 		&self,
 		collection: &Nsid,
 		fields: Option<&ValueSchema>,
@@ -188,7 +159,7 @@ impl PackageCollections {
 
 	/// The declaration of `collection`, refused by name where nothing
 	/// declares it.
-	fn decl(&self, collection: &Nsid) -> Result<&CollectionDecl> {
+	pub(super) fn decl(&self, collection: &Nsid) -> Result<&CollectionDecl> {
 		self.collections.get(collection).ok_or_else(|| {
 			bevyhow!(
 				"`{collection}` is a collection the package's entry does not \
@@ -356,7 +327,11 @@ impl NamedRecords {
 
 	/// Ask for `request` on `entity`: prompted for where the user has a home
 	/// to keep the answer in, else refused.
-	fn ask(world: &mut World, entity: Entity, mut request: PermissionRequest) {
+	pub(super) fn ask(
+		world: &mut World,
+		entity: Entity,
+		mut request: PermissionRequest,
+	) {
 		request.answer = match world
 			.with_state::<NearestTablesQuery<HomeTableStore>, _>(|homes| {
 				homes.designated(entity)
@@ -431,258 +406,6 @@ impl NamedRecords {
 	}
 }
 
-impl CollectionRows {
-	/// List every [`CollectionRows`] that landed since the last run.
-	pub(crate) fn list_added(
-		added: Populated<Entity, Added<CollectionRows>>,
-		mut commands: Commands,
-	) {
-		for entity in added.iter() {
-			commands.queue(move |world: &mut World| Self::list(world, entity));
-		}
-	}
-
-	/// List the collection `entity` holds again, reconciling its rows.
-	pub(super) fn list(world: &mut World, entity: Entity) {
-		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
-			return;
-		};
-		entity_mut.run_async_local(
-			async move |entity: AsyncEntity| -> Result {
-				let collection = entity
-					.get(|rows: &CollectionRows| rows.collection.clone())
-					.await?;
-				let mut resolved = PackageCollections::of(&entity).await?;
-				let all = RecordId::named(collection.clone(), Rkey::SELF);
-				let fields =
-					resolved.fields(&entity, &all, &collection).await?;
-				let listed = match resolved.records.list(&collection).await {
-					Ok(listed) => listed,
-					// a collection the user has not shared asks, never raises
-					Err(failure)
-						if failure.kind == RecordFailureKind::Unauthorized =>
-					{
-						let request =
-							resolved.request(&collection, Some(&fields));
-						return entity
-							.with_world(move |world, entity| {
-								if let Some(request) = request {
-									NamedRecords::ask(world, entity, request);
-								}
-								LayeredRecord::fail(world, entity, failure);
-							})
-							.await;
-					}
-					Err(failure) => return Err(failure.into()),
-				};
-				let default = fields.default_value();
-				entity
-					.with_world(move |world, entity| {
-						RecordFailures::clear(world, entity, &all);
-						if let Ok(mut entity_mut) = world.get_entity_mut(entity)
-						{
-							entity_mut.remove::<PermissionRequest>();
-						}
-						Self::reconcile(
-							world,
-							entity,
-							&collection,
-							default,
-							listed,
-						)
-					})
-					.await?
-			},
-		);
-	}
-
-	/// Keep the rows whose key is still listed, despawn the rest, and clone
-	/// a row for each key new to the list, its record its default laid under
-	/// what is listed, the default alone for a record that failed, which its
-	/// placement marks.
-	fn reconcile(
-		world: &mut World,
-		entity: Entity,
-		collection: &Nsid,
-		default: Value,
-		listed: Vec<(Rkey, Result<Value, RecordFailure>)>,
-	) -> Result {
-		let children = world
-			.get::<Children>(entity)
-			.map(|children| children.iter().collect::<Vec<_>>())
-			.unwrap_or_default();
-		let prefab = world
-			.query_filtered::<(), (With<Prefab>, Allow<Held>)>()
-			.xmap(|mut prefabs| {
-				children
-					.iter()
-					.copied()
-					.find(|child| prefabs.get(world, *child).is_ok())
-			})
-			.ok_or_else(|| {
-				bevyhow!(
-					"the list of `{collection}` holds no `<template>` for its \
-					 rows"
-				)
-			})?;
-		let existing = children
-			.iter()
-			.filter_map(|child| {
-				world
-					.get::<CollectionRow>(*child)
-					.map(|row| (row.0.clone(), *child))
-			})
-			.collect::<Vec<_>>();
-		for (key, row) in &existing {
-			if !listed.iter().any(|(listed, _)| listed == key) {
-				world.entity_mut(*row).despawn();
-			}
-		}
-		for (key, value) in listed {
-			if existing.iter().any(|(existing, _)| *existing == key) {
-				continue;
-			}
-			let mut record = default.clone();
-			if let Ok(value) = value {
-				record.merge(value);
-			}
-			Prefab::clone_content_under(
-				world,
-				prefab,
-				entity,
-				(
-					ReactiveChild,
-					Derived,
-					CollectionRow(key.clone()),
-					Record {
-						id: Some(RecordId::named(collection.clone(), key)),
-						value: record,
-						author: None,
-					},
-					// what it reads where nobody wrote, never what is listed
-					RecordDefault(default.clone()),
-				),
-			)?;
-		}
-		OK
-	}
-
-	/// List again every [`CollectionRows`] of `collection`.
-	pub(super) fn list_all(world: &mut World, collection: &Nsid) {
-		let lists = world
-			.query_once::<(Entity, &CollectionRows)>()
-			.into_iter()
-			.filter(|(_, rows)| rows.collection == *collection)
-			.map(|(entity, _)| entity)
-			.collect::<Vec<_>>();
-		for list in lists {
-			Self::list(world, list);
-		}
-	}
-
-	/// Create the record a [`CreateRecord`] asks for, then list its
-	/// collection again.
-	pub(crate) fn create(ev: On<CreateRecord>, mut commands: Commands) {
-		let CreateRecord {
-			entity,
-			collection,
-			value,
-		} = ev.event().clone();
-		commands.queue(move |world: &mut World| {
-			let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
-				return;
-			};
-			entity_mut.run_async_local(
-				async move |entity: AsyncEntity| -> Result {
-					let mut resolved = PackageCollections::of(&entity).await?;
-					let id = RecordId::named(
-						collection.clone(),
-						resolved.decl(&collection)?.mint_key(),
-					);
-					let fields =
-						resolved.fields(&entity, &id, &collection).await?;
-					Self::assert_required(&collection, &fields, &value)?;
-					let mut record = fields.default_value();
-					record.merge(value);
-					resolved.records.put(&id, record).await?;
-					entity
-						.world()
-						.with(move |world: &mut World| {
-							Self::list_all(world, &collection)
-						})
-						.await;
-					OK
-				},
-			);
-		});
-	}
-
-	/// Refuse a create of `collection` whose `value` omits a field its
-	/// `fields` require, naming it: a required field is never stored as its
-	/// kind's zero.
-	fn assert_required(
-		collection: &Nsid,
-		fields: &ValueSchema,
-		value: &Value,
-	) -> Result {
-		let ValueSchema::Struct(schema) = fields else {
-			return OK;
-		};
-		match schema
-			.fields
-			.iter()
-			.find(|field| field.required && value.get(&field.key).is_none())
-		{
-			Some(field) => bevybail!(
-				"a record of `{collection}` is created without its required \
-				 field `{}`",
-				field.key
-			),
-			None => OK,
-		}
-	}
-
-	/// Delete the named record a [`DeleteRecord`] reaches, then list its
-	/// collection again, which despawns its row.
-	pub(crate) fn delete(
-		ev: On<DeleteRecord>,
-		records: AncestorQuery<&Record>,
-		mut commands: Commands,
-	) -> Result {
-		let id = records.get(ev.entity)?.id.clone();
-		let Some(id @ RecordId::Named { .. }) = id else {
-			bevybail!(
-				"entity {} is bound to no named record, the only kind \
-				 `delete_record` removes",
-				ev.entity
-			);
-		};
-		let entity = ev.entity;
-		commands.queue(move |world: &mut World| {
-			let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
-				return;
-			};
-			entity_mut.run_async_local(
-				async move |entity: AsyncEntity| -> Result {
-					let resolved = PackageCollections::of(&entity).await?;
-					resolved.records.remove(&id).await?;
-					let RecordId::Named { collection, .. } = id else {
-						return OK;
-					};
-					entity
-						.world()
-						.with(move |world: &mut World| {
-							Self::list_all(world, &collection)
-						})
-						.await;
-					OK
-				},
-			);
-		});
-		OK
-	}
-}
-
 #[cfg(all(test, feature = "compile", feature = "bsx"))]
 mod test {
 	use super::super::inline_record::test::*;
@@ -729,16 +452,16 @@ mod test {
 	/// Each row's key and record, in key order.
 	fn rows(world: &mut World) -> Vec<(String, Value)> {
 		let mut rows = world
-			.query_once::<(&CollectionRow, &Record)>()
+			.query_once::<(&RecordRow, &Record)>()
 			.into_iter()
-			.map(|(row, record)| (row.0.to_string(), record.value.clone()))
+			.map(|(row, record)| (row.name.to_string(), record.value.clone()))
 			.collect::<Vec<_>>();
 		rows.sort_by(|(a, _), (b, _)| a.cmp(b));
 		rows
 	}
 
 	fn list(world: &mut World) -> Entity {
-		world.query_once::<(Entity, &CollectionRows)>()[0].0
+		world.query_once::<(Entity, &RecordRows)>()[0].0
 	}
 
 	/// Every todo stored on the device, by key.
@@ -771,6 +494,7 @@ mod test {
 			entity,
 			collection: Nsid::parse(TODO).unwrap(),
 			value: value!({ "title": "water" }),
+			key: None,
 		});
 		settle(&mut world).await;
 		let listed = rows(&mut world);
@@ -783,9 +507,9 @@ mod test {
 
 		// tick the seed's todo
 		let plant = world
-			.query_once::<(Entity, &CollectionRow)>()
+			.query_once::<(Entity, &RecordRow)>()
 			.into_iter()
-			.find(|(_, row)| row.0.as_str() == PLANT)
+			.find(|(_, row)| row.name.as_str() == PLANT)
 			.unwrap()
 			.0;
 		world
@@ -836,9 +560,9 @@ mod test {
 	/// The entity of the row keyed `key`.
 	fn row_entity(world: &mut World, key: &str) -> Entity {
 		world
-			.query_once::<(Entity, &CollectionRow)>()
+			.query_once::<(Entity, &RecordRow)>()
 			.into_iter()
-			.find(|(_, row)| row.0.as_str() == key)
+			.find(|(_, row)| row.name.as_str() == key)
 			.unwrap()
 			.0
 	}
@@ -1092,6 +816,7 @@ mod test {
 			entity,
 			collection: Nsid::parse(TODO).unwrap(),
 			value: value!({}),
+			key: None,
 		});
 		settle(&mut world).await;
 		RaisedErrors::take()
@@ -1106,7 +831,7 @@ mod test {
 	async fn a_changed_seed_reaches_who_never_wrote() {
 		let (written, never) = (Device::default(), Device::default());
 		let mut world = boot_todos("plant", &written).await;
-		let row = world.query_once::<(Entity, &CollectionRow)>()[0].0;
+		let row = world.query_once::<(Entity, &RecordRow)>()[0].0;
 		world
 			.entity_mut(row)
 			.trigger(|entity| DeleteRecord { entity });

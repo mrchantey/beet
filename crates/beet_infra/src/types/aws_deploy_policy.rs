@@ -1101,17 +1101,17 @@ mod test {
 		// own principals, so neither reaches the other's
 		let site = deny("beet-site");
 		let social = deny("beet-social");
-		for (held, mine, theirs) in [
+		for (held, scoped, other) in [
 			(&site, "beet-site", "beet-social"),
 			(&social, "beet-social", "beet-site"),
 		] {
 			let resources = held["Resource"].to_json_string();
 			resources
 				.as_str()
-				.xpect_contains(&format!("role/{mine}--*"))
-				.xpect_contains(&format!("user/{mine}--*"))
+				.xpect_contains(&format!("role/{scoped}--*"))
+				.xpect_contains(&format!("user/{scoped}--*"))
 				.xnot()
-				.xpect_contains(theirs);
+				.xpect_contains(other);
 			// never `*`: a deny unions across every policy on the user, so a
 			// deny on `*` makes each app's policy refuse the others' deploys
 			resources.contains("\"*\"").xpect_false();

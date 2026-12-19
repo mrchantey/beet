@@ -45,7 +45,7 @@ impl RecordRecovery {
 					entity
 						.world()
 						.with(move |world: &mut World| {
-							CollectionRows::list_all(world, &collection)
+							RecordRows::list_all(world, &collection)
 						})
 						.await;
 				}

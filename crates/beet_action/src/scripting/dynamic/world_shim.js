@@ -70,15 +70,30 @@
 				value: json(value),
 			}),
 		with_field: (entity, path, func) => update_field(entity, path, func),
-		create_record: (entity, collection, value) =>
+		create_record: (entity, collection, value, key) =>
 			call({
 				op: "create_record",
 				entity: id(entity),
 				collection,
 				value: json(value) || {},
+				key: key || undefined,
 			}),
 		delete_record: (entity) =>
 			call({ op: "delete_record", entity: id(entity) }),
+		open_record: (entity) =>
+			call({ op: "open_record", entity: id(entity) }),
+		rename_record: (entity, key) =>
+			call({ op: "rename_record", entity: id(entity), key }),
+		save_record_as: (entity, key) =>
+			call({
+				op: "save_record_as",
+				entity: id(entity),
+				key: key || undefined,
+			}),
+		revert_record: (entity) =>
+			call({ op: "revert_record", entity: id(entity) }),
+		commit_record: (entity) =>
+			call({ op: "commit_record", entity: id(entity) }),
 		reset_record: (entity) =>
 			call({ op: "reset_record", entity: id(entity) }),
 		export_record: (entity) =>
@@ -109,9 +124,14 @@
 		set_field: (path, value) =>
 			globalThis.world.set_field(entity, path, value),
 		with_field: (path, func) => update_field(entity, path, func),
-		create_record: (collection, value) =>
-			globalThis.world.create_record(entity, collection, value),
+		create_record: (collection, value, key) =>
+			globalThis.world.create_record(entity, collection, value, key),
 		delete_record: () => globalThis.world.delete_record(entity),
+		open_record: () => globalThis.world.open_record(entity),
+		rename_record: (key) => globalThis.world.rename_record(entity, key),
+		save_record_as: (key) => globalThis.world.save_record_as(entity, key),
+		revert_record: () => globalThis.world.revert_record(entity),
+		commit_record: () => globalThis.world.commit_record(entity),
 		reset_record: () => globalThis.world.reset_record(entity),
 		export_record: () => globalThis.world.export_record(entity),
 		share_url: () => globalThis.world.share_url(entity),

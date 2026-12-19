@@ -96,7 +96,9 @@ impl Draft {
 		draft
 			.world()
 			.with(move |world: &mut World| {
-				Self::read_again(world, &ids, &records, &below)
+				Self::read_again(world, &ids, &records, &below);
+				// a saved file's row is now marked changed
+				super::record_rows::RecordRows::list_every(world);
 			})
 			.await;
 		OK

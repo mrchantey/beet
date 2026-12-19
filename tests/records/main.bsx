@@ -4,8 +4,10 @@ each instance holding its own inline record, and a user's todos, a seeded
 collection of named records, their motto edited in a draft, a count carried
 in the page's url, all but the last kept on the user's device in the
 `UserTableStore` the package designates, a theme a user patches there,
-by hand or through the inspector the theme page carries, and a checkout
-reading the user's profiles by the permissions they authorize.
+by hand or through the inspector the theme page carries, a checkout
+reading the user's profiles by the permissions they authorize, and the
+package's swatch files listed beside the user's swatches, each a row a
+user opens, edits, saves, saves as, renames, deletes and reverts.
 
 The user's table store is the device's: the browser's storage in a tab, where
 `<LocalStorageStore>` lands the blob store its tables are kept in, and in a
@@ -27,6 +29,7 @@ terminal, where no server runs, the same folder of the package store.
      and their home's, which the runtime above the package designates -->
 <Collection name="app.bsky.actor.profile" from="public" key="literal:self"/>
 <Collection name="org.beet.profile" from="home" key="literal:self"/>
+<Collection name="org.beet.beetmania.swatch" key="any" fields="Swatch.bsx"/>
 <Collection name="org.beet.beetmania.settings" key="literal:self">
 	<StringField name="motto" default="beets"/>
 </Collection>
@@ -45,5 +48,6 @@ terminal, where no server runs, the same folder of the package store.
 		<Route path="profile" {ScenePage{document:"profile.bsx"}}/>
 		<Route path="draft" {ScenePage{document:"draft.bsx"}}/>
 		<Route path="record-params" {ScenePage{document:"record_params.bsx"}}/>
+		<Route path="swatches" {ScenePage{document:"swatches.bsx"}}/>
 	</Router>
 </CallOnReady>

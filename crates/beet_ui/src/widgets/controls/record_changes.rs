@@ -288,6 +288,7 @@ mod test {
 				schema: ValueSchema::shaped_by(&defaults),
 				defaults: defaults.clone(),
 				base: defaults,
+				selected: None,
 			},
 		));
 		test_ext::settle_world(&mut world);

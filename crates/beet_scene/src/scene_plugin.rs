@@ -89,9 +89,10 @@ impl Plugin for ScenePlugin {
 /// [`LinkedPackage`] above it, and every instance reloaded as its package changes
 /// ([`PackageWatchPlugin`]), a scene a [`SceneDocument`] edits written where
 /// its package is read from, each inline record kept by its place
-/// ([`LayeredRecord`]), and each named record and collection list kept by
-/// collection and key ([`CollectionRows`]), and every layer above what a
-/// package shows laid over each scene built ([`SceneLayers`]).
+/// ([`LayeredRecord`]), each named record kept by collection and key, each
+/// list of records and files listed with its verbs ([`RecordRows`]), and
+/// every layer above what a package shows laid over each scene built
+/// ([`SceneLayers`]).
 #[derive(Default)]
 pub struct SceneStorePlugin;
 
@@ -108,9 +109,14 @@ impl Plugin for SceneStorePlugin {
 			.init_resource::<RecordFailures>()
 			.init_resource::<SceneLayers>()
 			.add_systems(Startup, SceneLayers::follow_other_runtimes)
-			.register_type::<CollectionRows>()
-			.add_observer(CollectionRows::create)
-			.add_observer(CollectionRows::delete)
+			.register_type::<RecordRows>()
+			.add_observer(RecordRows::create)
+			.add_observer(RecordRows::delete)
+			.add_observer(RecordRows::open)
+			.add_observer(RecordRows::rename)
+			.add_observer(RecordRows::save_as)
+			.add_observer(RecordRows::revert)
+			.add_observer(RecordRows::commit)
 			.register_type::<Draft>()
 			.add_observer(Draft::save)
 			.add_observer(Draft::discard)
@@ -130,7 +136,8 @@ impl Plugin for SceneStorePlugin {
 				(
 					LayeredRecord::place_added,
 					crate::instance::NamedRecords::place_added,
-					CollectionRows::list_added,
+					RecordRows::list_added,
+					RecordRows::list_on_refresh,
 					SceneLayers::lay,
 				),
 			)

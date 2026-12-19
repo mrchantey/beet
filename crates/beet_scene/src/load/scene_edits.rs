@@ -449,9 +449,9 @@ impl LinkedPackage {
 			record.derive(self, parsers, &patches, document).await?;
 		}
 		record.write().await?;
-		let mine = records.clone().without_session();
+		let below_session = records.clone().without_session();
 		for held in &adopting {
-			mine.remove_patch(held.patch().target()).await?;
+			below_session.remove_patch(held.patch().target()).await?;
 		}
 		debug!(
 			"{} patches adopted from the user's space into {}",
@@ -1564,8 +1564,8 @@ mod test {
 		let todos =
 			Todos::new(&[("main.bsx", "<main><p>one</p></main>")]).await;
 		let compiled = todos.compiled("main.bsx").await;
-		let mine = Records::user(TableStore::new(InMemoryTableStore::new()));
-		mine.put_patch(PatchRecord::new(
+		let user = Records::user(TableStore::new(InMemoryTableStore::new()));
+		user.put_patch(PatchRecord::new(
 			text_target(&compiled, "main.bsx", "one"),
 			PatchOp::Set(Value::str("one!")),
 		))
@@ -1574,11 +1574,11 @@ mod test {
 		todos
 			.open()
 			.await
-			.adopt_patches(&todos.parsers(), &mine)
+			.adopt_patches(&todos.parsers(), &user)
 			.await
 			.unwrap()
 			.xpect_eq(1);
-		mine.patches().await.unwrap().xpect_empty();
+		user.patches().await.unwrap().xpect_empty();
 		let report = todos.report().await;
 		report.len().xpect_eq(1);
 		report[0].status.clone().xpect_eq(KeptStatus::APPLIED);

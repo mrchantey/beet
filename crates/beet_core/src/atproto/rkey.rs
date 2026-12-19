@@ -28,11 +28,42 @@ impl Rkey {
 	/// Parse an rkey, refusing any character a repo path could not hold.
 	///
 	/// # Errors
-	/// Errors as [`check`](Self::check) refuses.
+	/// Errors as [`check`](Self::check) refuses, naming the
+	/// [`nearest`](Self::nearest) legal spelling where there is one.
 	pub fn parse(text: &str) -> Result<Self> {
-		match Self::check(text) {
-			Ok(()) => Self(SmolStr::new(text)).xok(),
-			Err(reason) => bevybail!("rkey `{text}` {reason}"),
+		match (Self::check(text), Self::nearest(text)) {
+			(Ok(()), _) => Self(SmolStr::new(text)).xok(),
+			(Err(reason), Some(nearest)) => {
+				bevybail!("rkey `{text}` {reason}: `{nearest}` is legal")
+			}
+			(Err(reason), None) => bevybail!("rkey `{text}` {reason}"),
+		}
+	}
+
+	/// The legal key nearest `text`, a name as its user typed it: each run of
+	/// characters outside `A-Za-z0-9._:~-` one `-`, cut to
+	/// [`MAX_LEN`](Self::MAX_LEN), `None` where nothing legal is left.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// Rkey::nearest("My logo, v2!").unwrap().as_str().xpect_eq("My-logo-v2-");
+	/// Rkey::nearest("..").xpect_none();
+	/// ```
+	pub fn nearest(text: &str) -> Option<Self> {
+		let mut key = String::with_capacity(text.len());
+		for char in text.trim().chars() {
+			match char.is_ascii_alphanumeric()
+				|| matches!(char, '.' | '_' | ':' | '~' | '-')
+			{
+				true => key.push(char),
+				false if !key.ends_with('-') => key.push('-'),
+				false => {}
+			}
+		}
+		key.truncate(Self::MAX_LEN);
+		match Self::check(&key) {
+			Ok(()) => Self(key.into()).xsome(),
+			Err(_) => None,
 		}
 	}
 

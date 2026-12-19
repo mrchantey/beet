@@ -3,16 +3,17 @@
 //! record of its own, named by its place, and a user's todos, a seeded
 //! collection of named records, a motto edited in a draft, and a count
 //! carried in the page's url, each but the last kept on the user's device in
-//! the
-//! `UserTableStore` the package designates, beside the patches a user lays
-//! over the entry's theme, by hand or through its inspector, the whole
+//! the `UserTableStore` the package designates, beside the patches a user
+//! lays over the entry's theme, by hand or through its inspector, the whole
 //! space reset or synced with the `SyncTableStore` that stands for the
-//! user's other devices, and a checkout reading the user's profiles from
-//! their public repo and, by the permission they give it in place, their
-//! home. Every case but the checkout's runs on both surfaces: booted
-//! into an in-process terminal, where the device's store is the package
-//! store a reboot reads again, and served as the binary serves it to a real
-//! tab, whose runtime keeps the records in the browser's storage.
+//! user's other devices, a checkout reading the user's profiles from their
+//! public repo and, by the permission they give it in place, their home,
+//! and the package's swatch files listed beside the user's swatches, every
+//! row's verb, mark and unsaved edit, the open row's carried through a
+//! reload in the url. Every case but the checkout's runs on both surfaces:
+//! booted into an in-process terminal, where the device's store is the
+//! package store a reboot reads again, and served as the binary serves it to
+//! a real tab, whose runtime keeps the records in the browser's storage.
 //!
 //! ```sh
 //! just test-records           # the terminal half
@@ -37,6 +38,10 @@ const SEEDED: &[&str] = &[
 	"profile.bsx",
 	"draft.bsx",
 	"record_params.bsx",
+	"swatches.bsx",
+	"Swatch.bsx",
+	"swatches/blue.json",
+	"swatches/green.json",
 	"seeds/todos.json",
 	"templates/Shell.bsx",
 ];
@@ -317,7 +322,123 @@ async fn the_url_carries_the_count(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
+/// The swatches page, the package's two files listed as published.
+async fn swatches(host: &mut impl SurfaceHost) {
+	host.goto("/swatches").await;
+	host.wait_for("row blue is published hue blue").await;
+	host.wait_for("row green is published hue green").await;
+}
+
+/// A file opened and edited in the draft is marked unsaved on its row,
+/// saved as the user's patch over it, marked changed across a reload, and
+/// reverted to what the package holds.
+async fn a_file_is_edited_saved_and_reverted(mut host: impl SurfaceHost) {
+	swatches(&mut host).await;
+	host.click_text("Open blue").await;
+	host.wait_for("editing hue blue").await;
+	host.click_text("Hue navy").await;
+	host.wait_for("row blue is published unsaved hue navy")
+		.await;
+	host.click_text("Save draft").await;
+	host.wait_for("row blue is changed hue navy").await;
+	host.reload().await;
+	host.wait_for("row blue is changed hue navy").await;
+	host.wait_for("editing hue navy").await;
+	host.click_text("Revert").await;
+	host.wait_for("row blue is published hue blue").await;
+	host.close().await;
+}
+
+/// Two rows mid-edit each keep their edit, and a reload keeps the open
+/// row's alone, carried in the url, the draft ending with its tab.
+async fn the_open_rows_edit_survives_a_reload(mut host: impl SurfaceHost) {
+	swatches(&mut host).await;
+	host.click_text("Open blue").await;
+	host.click_text("Hue navy").await;
+	host.wait_for("row blue is published unsaved hue navy")
+		.await;
+	host.click_text("Open green").await;
+	host.wait_for("editing hue green").await;
+	host.click_text("Hue lime").await;
+	host.wait_for("row green is published unsaved hue lime")
+		.await;
+	host.wait_for("row blue is published unsaved hue navy")
+		.await;
+	wait_for_location(&mut host, "/swatches?swatch=green&hue=lime").await;
+	host.reload().await;
+	host.wait_for("row green is published unsaved hue lime")
+		.await;
+	host.wait_for("editing hue lime").await;
+	host.wait_for("row blue is published hue blue").await;
+	host.close().await;
+}
+
+/// Save as creates a swatch of the user's from a file's edit, refused
+/// over one they hold, which keeps its value as the edit keeps its own,
+/// the file left as the package holds it.
+async fn save_as_never_overwrites(mut host: impl SurfaceHost) {
+	swatches(&mut host).await;
+	host.click_text("New teal").await;
+	host.wait_for("row teal is created hue teal").await;
+	host.click_text("Open blue").await;
+	host.click_text("Hue navy").await;
+	host.wait_for("row blue is published unsaved hue navy")
+		.await;
+	host.click_text("Save as teal").await;
+	host.wait_for("row teal is created hue teal").await;
+	host.wait_for("row blue is published unsaved hue navy")
+		.await;
+	host.click_text("Save as navy").await;
+	host.wait_for("row navy is created hue navy").await;
+	// the refusal raised by then, the save as after it having landed
+	host.allow_faults("a create never overwrites");
+	host.wait_for("editing hue navy").await;
+	host.wait_for("row blue is published hue blue").await;
+	host.wait_for("row teal is created hue teal").await;
+	host.close().await;
+}
+
+/// A swatch of the user's is renamed in one apply, kept open, then
+/// deleted, its delete undone from its toast, across a reload.
+async fn a_swatch_is_renamed_deleted_and_restored(mut host: impl SurfaceHost) {
+	swatches(&mut host).await;
+	host.click_text("New teal").await;
+	host.wait_for("row teal is created hue teal").await;
+	host.click_text("Open teal").await;
+	host.click_text("Rename rose").await;
+	host.wait_for("row rose is created hue teal").await;
+	host.wait_for_absence("row teal").await;
+	host.wait_for("editing hue teal").await;
+	host.click_text("Delete").await;
+	host.wait_for_absence("row rose").await;
+	host.click_text("Undo").await;
+	host.wait_for("row rose is created hue teal").await;
+	host.reload().await;
+	host.wait_for("row rose is created hue teal").await;
+	host.close().await;
+}
+
+/// A swatch another session on the device wrote is listed with the user's
+/// own as the page reads its layers again.
+async fn an_external_swatch_is_listed(mut host: impl DeviceHost) {
+	swatches(&mut host).await;
+	host.put_record(
+		"org.beet.beetmania.swatch",
+		"plum",
+		value!({ "hue": "plum" }),
+	)
+	.await;
+	host.reload().await;
+	host.wait_for("row plum is created hue plum").await;
+	host.close().await;
+}
+
 on_every_surface!(
+	a_file_is_edited_saved_and_reverted,
+	the_open_rows_edit_survives_a_reload,
+	save_as_never_overwrites,
+	a_swatch_is_renamed_deleted_and_restored,
+	an_external_swatch_is_listed,
 	the_url_carries_the_count,
 	two_counters_hold_two_counts,
 	todos_are_created_ticked_and_listed,
@@ -338,6 +459,24 @@ trait DeviceHost: SurfaceHost {
 		let tables = BlobStore::temp();
 		Records::user(JsonTableStore::over(tables.clone()).unwrap())
 			.put_patch(patch)
+			.await
+			.unwrap();
+		for (path, body) in tables.get_all().await.unwrap() {
+			self.put_device(&format!(".records/{path}"), body.to_vec())
+				.await;
+		}
+	}
+	/// Put the record `key` of `collection` in the user's space on this
+	/// device, as [`put_patch`](Self::put_patch) writes.
+	async fn put_record(&mut self, collection: &str, key: &str, value: Value) {
+		let tables = BlobStore::temp();
+		let collection = Nsid::parse(collection).unwrap();
+		Records::user(JsonTableStore::over(tables.clone()).unwrap())
+			.with_collection(collection.clone(), Owner::User)
+			.put(
+				&RecordId::named(collection, Rkey::parse(key).unwrap()),
+				value,
+			)
 			.await
 			.unwrap();
 		for (path, body) in tables.get_all().await.unwrap() {

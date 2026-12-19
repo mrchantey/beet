@@ -51,10 +51,11 @@
 //! closure.
 //!
 //! A record's verbs are the field helpers' siblings:
-//! `target.create_record(collection, value)` creates a record of a collection
-//! the subject's package declares, `target.delete_record()` deletes the named
-//! record the subject is bound to, a listed row's for a button inside it, and
-//! the recovery pair answers a record that failed to read:
+//! `target.create_record(collection, value, key)` creates a record of a
+//! collection the subject's package declares, under `key` where given and
+//! never over one held, `target.delete_record()` deletes the named record the
+//! subject is bound to, a listed row's for a button inside it, and the
+//! recovery pair answers a record that failed to read:
 //! `target.reset_record()` removes what is stored so it reads its default
 //! again, and `await target.export_record()` answers its stored row as
 //! written with its failure, `{ row, failure }`. Each triggers its event
@@ -63,6 +64,17 @@
 //! [`ResetRecord`](beet_core::prelude::ResetRecord),
 //! [`ExportRecord`](beet_core::prelude::ExportRecord)) for the runtime keeping
 //! the package's records, checked against `Record` as the field helpers are.
+//! A listed row's verbs act on the row the subject is in, or the row its
+//! editor binds: `target.open_record()` opens it in every editor bound to
+//! its list ([`OpenRecord`](beet_core::prelude::OpenRecord)),
+//! `target.rename_record(key)` moves a record of the user's to a new key
+//! ([`RenameRecord`](beet_core::prelude::RenameRecord)),
+//! `target.save_record_as(key)` saves its value as a new record of the list's
+//! collection ([`SaveRecordAs`](beet_core::prelude::SaveRecordAs)) and
+//! `target.revert_record()` removes the user's patch over a file
+//! ([`RevertRecord`](beet_core::prelude::RevertRecord)), which
+//! `target.commit_record()` writes into the package's file instead, its
+//! author's ([`CommitRecord`](beet_core::prelude::CommitRecord)).
 //! A draft's pair takes any subject beneath a `Draft`:
 //! `target.save_draft()` writes every record it holds to its owner's layer
 //! ([`SaveDraft`](beet_core::prelude::SaveDraft)), and

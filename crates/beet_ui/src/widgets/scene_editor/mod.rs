@@ -87,6 +87,8 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 	// a color inspected by its perceptual parts, a rotation, by
 	// `TimelinePlugin`, by its angles
 	.register_type::<bevy::color::Oklcha>()
+	// a picker's row, cloned from its `<template>` as the package lists
+	.register_type::<DocumentPickerRow>()
 	.register_type_data::<bevy::color::Color, ReflectFieldView>()
 	.add_observer(select_in_preview)
 	.add_observer(step_on_key)
@@ -126,7 +128,6 @@ fn editor_systems()
 		clear_stale_selections,
 		rebuild_inspectors,
 		sync_tree_selection,
-		rebuild_document_pickers,
 		rebuild_edit_statuses,
 		disable_history_ends,
 		portal_previews,

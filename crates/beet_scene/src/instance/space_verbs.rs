@@ -76,18 +76,18 @@ impl SpaceVerbs {
 	pub(crate) fn read_again(world: &mut World) {
 		SceneLayers::refresh(world);
 		let rows = world
-			.query_filtered::<Entity, With<CollectionRow>>()
+			.query_filtered::<Entity, With<RecordRow>>()
 			.iter(world)
 			.collect::<Vec<_>>();
 		for row in rows {
 			world.entity_mut(row).despawn();
 		}
 		let lists = world
-			.query_filtered::<Entity, With<CollectionRows>>()
+			.query_filtered::<Entity, With<RecordRows>>()
 			.iter(world)
 			.collect::<Vec<_>>();
 		for list in lists {
-			CollectionRows::list(world, list);
+			RecordRows::list(world, list);
 		}
 		let bound = world
 			.query_filtered::<
@@ -158,7 +158,7 @@ mod test {
 	/// Each listed todo's title, sorted.
 	fn titles(world: &mut World) -> Vec<String> {
 		let mut titles = world
-			.query_once::<(&CollectionRow, &Record)>()
+			.query_once::<(&RecordRow, &Record)>()
 			.into_iter()
 			.map(|(_, record)| {
 				record.value["title"].as_str().unwrap().to_string()
@@ -192,7 +192,7 @@ mod test {
 		world: &mut World,
 		event: impl FnOnce(Entity) -> E,
 	) {
-		let list = world.query_once::<(Entity, &CollectionRows)>()[0].0;
+		let list = world.query_once::<(Entity, &RecordRows)>()[0].0;
 		world.entity_mut(list).trigger(event);
 		settle(world).await;
 	}
@@ -203,7 +203,7 @@ mod test {
 		world: &mut World,
 		event: impl FnOnce(Entity) -> (E, OnceValueRx<Result>),
 	) -> Result {
-		let list = world.query_once::<(Entity, &CollectionRows)>()[0].0;
+		let list = world.query_once::<(Entity, &RecordRows)>()[0].0;
 		let (event, outcome) = event(list);
 		world.entity_mut(list).trigger(|_| event);
 		settle(world).await;
@@ -229,6 +229,7 @@ mod test {
 			entity,
 			collection: Nsid::parse("org.beet.beetmania.todo").unwrap(),
 			value: value!({ "title": "water" }),
+			key: None,
 		})
 		.await;
 		run(&mut first, SyncSpace::new).await.unwrap();
@@ -292,6 +293,7 @@ mod test {
 			entity,
 			collection: Nsid::parse("org.beet.beetmania.todo").unwrap(),
 			value: value!({ "title": "water" }),
+			key: None,
 		})
 		.await;
 		run(&mut phone, SyncSpace::new).await.unwrap();

@@ -1,18 +1,25 @@
 //! A record's lifecycle as events, [`CreateRecord`], [`DeleteRecord`],
-//! [`ResetRecord`] and [`ExportRecord`], a draft's, [`SaveDraft`] and
-//! [`DiscardDraft`], a params-bound record's, [`ShareUrl`], and the user's space's,
-//! [`ResetSpace`] and [`SyncSpace`]:
+//! [`ResetRecord`] and [`ExportRecord`] with the observation
+//! [`RecordDeleted`], a listed row's, [`OpenRecord`],
+//! [`RenameRecord`], [`SaveRecordAs`], [`RevertRecord`] and
+//! [`CommitRecord`], a draft's,
+//! [`SaveDraft`] and [`DiscardDraft`], a params-bound record's, [`ShareUrl`],
+//! and the user's space's, [`ResetSpace`] and [`SyncSpace`]:
 //! triggered by whatever asks (a script's `target.create_record(..)`, a
 //! test, a widget) and answered by the runtime that keeps the package's
 //! records, which reads each changed record again.
 
 use crate::prelude::*;
 
-/// Create a record of `collection`, its key minted on the device as the
-/// collection's key kind says, `value` laid over its fields' defaults.
-/// `entity` is the subject asking, any entity under the package that declares
-/// the collection, so the records it reaches are that package's. A create
-/// omitting a `required` field is refused naming it.
+/// Create a record of `collection`, `value` laid over its fields' defaults,
+/// under `key` where given, else one minted on the device as the
+/// collection's key kind says. `entity` is the subject asking, any entity
+/// under the package that declares the collection, so the records it reaches
+/// are that package's, and where it lists the collection (a row's or a
+/// list's editor) the record is opened there. A create omitting a `required`
+/// field is refused naming it, and one under a key already held is refused,
+/// never an overwrite. A create is a save, written to the record's owner's
+/// layer beneath any draft.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct CreateRecord {
 	/// The entity asking, which finds the package and its records.
@@ -21,12 +28,90 @@ pub struct CreateRecord {
 	pub collection: Nsid,
 	/// What the record holds over its fields' defaults.
 	pub value: Value,
+	/// Its key, minted where `None`.
+	pub key: Option<Rkey>,
 }
 
-/// Delete the named record `entity` is bound to: its own [`Record`] or its
-/// nearest ancestor's, so a button inside a listed row deletes the row's.
+/// Delete the named record `entity` is bound to: its own [`Record`] or the
+/// one a binding beneath it reaches, so a button inside a listed row deletes
+/// the row's and one in its editor the open row's. A delete is a save,
+/// removing the record from its owner's layer beneath any draft, its unsaved
+/// edit dropped with it, and is undone by a [`CreateRecord`] under the same
+/// key and value.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct DeleteRecord {
+	/// The record's entity, or one under it.
+	pub entity: Entity,
+}
+
+/// A named record was deleted by `entity`'s asking ([`DeleteRecord`]),
+/// carrying what a [`CreateRecord`] under the same key and value needs to
+/// undo it, which a page offers its user for a moment.
+#[derive(Debug, Clone, Event)]
+pub struct RecordDeleted {
+	/// The entity that asked, on the surface the delete was made from.
+	pub entity: Entity,
+	/// The record's collection.
+	pub collection: Nsid,
+	/// The record's key.
+	pub key: Rkey,
+	/// The record's value as it was stored.
+	pub value: Value,
+}
+
+/// Open the listed row `entity` is, or is in: every editor bound to its list
+/// binds the row's record from then on, and the url of the page showing it
+/// selects the row where the list names a selection param.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct OpenRecord {
+	/// The row, or an entity in it.
+	pub entity: Entity,
+}
+
+/// Rename the named record `entity` is bound to, as [`DeleteRecord`] finds
+/// it: a record's name is its key, so a rename puts its value under `key`
+/// and removes the old in one apply of its layer, refused where `key` is
+/// held already or is no legal key of its collection.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct RenameRecord {
+	/// The record's entity, or one under it.
+	pub entity: Entity,
+	/// The record's new key.
+	pub key: Rkey,
+}
+
+/// Save the value of the listed record `entity` is bound to, as
+/// [`DeleteRecord`] finds it, as a new record of its list's collection,
+/// under `key` where given: a create, never an overwrite, after which the
+/// source's unsaved edit is dropped and the new record opened. A file or a
+/// record of the user's alike, so a published file's edit becomes theirs.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct SaveRecordAs {
+	/// The record's entity, or one under it.
+	pub entity: Entity,
+	/// The new record's key, minted where `None`.
+	pub key: Option<Rkey>,
+}
+
+/// Revert the listed file `entity` is bound to, as [`DeleteRecord`] finds
+/// it: the user's patch over it removed, and any unsaved edit of it, so it
+/// reads as its package holds it. Refused for a record of a collection,
+/// which is deleted rather than reverted.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct RevertRecord {
+	/// The record's entity, or one under it.
+	pub entity: Entity,
+}
+
+/// Commit the listed file `entity` is bound to, as [`DeleteRecord`] finds
+/// it, as its author's: the open row's value written into the package's
+/// file ([`SeedFile::commit`](https://docs.rs/beet_net)), the user's patch
+/// over it and any unsaved edit removed. Refused for a record of a
+/// collection, the user's own, and where the package is not run from its
+/// source, its author's launch, so a visitor's save is a patch of theirs.
+/// No release, publish or git commit is made.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct CommitRecord {
 	/// The record's entity, or one under it.
 	pub entity: Entity,
 }

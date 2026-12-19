@@ -1,0 +1,30 @@
+<!-- the package's swatches beside the user's own, a row each, opened into
+     the editor beneath the list and edited in a draft: saved, saved as a
+     swatch of the user's, renamed, deleted and reverted, the open row and
+     its unsaved edit carried in the page's url -->
+<main>
+	<h1>Swatches</h1>
+	<section {Draft}>
+		<ul bx:ref="swatches" {RecordRows{folder:"swatches", collection:"org.beet.beetmania.swatch", fields:"Swatch.bsx", select:"swatch"}}>
+			<template>
+				<li>
+					<p>row <RowLabel/> is <RowMarkLabel/> hue {$record:hue}</p>
+					<button bx:onclick="target.open_record()">Open <RowLabel/></button>
+				</li>
+			</template>
+		</ul>
+		<div {RecordRef($entity:swatches)}>
+			<p>editing hue {$record:hue}</p>
+			<button bx:onclick="target.set_field('hue', 'navy')">Hue navy</button>
+			<button bx:onclick="target.set_field('hue', 'lime')">Hue lime</button>
+			<button bx:onclick="target.save_record_as('teal')">Save as teal</button>
+			<button bx:onclick="target.save_record_as('navy')">Save as navy</button>
+			<button bx:onclick="target.rename_record('rose')">Rename rose</button>
+			<button bx:onclick="target.delete_record()">Delete</button>
+			<button bx:onclick="target.revert_record()">Revert</button>
+		</div>
+		<button bx:onclick="target.create_record('org.beet.beetmania.swatch', {hue: 'teal'}, 'teal')">New teal</button>
+		<button bx:onclick="target.save_draft()">Save draft</button>
+		<button bx:onclick="target.discard_draft()">Discard draft</button>
+	</section>
+</main>

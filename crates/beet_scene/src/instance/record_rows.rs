@@ -1,0 +1,1719 @@
+//! [`RecordRows`]: a list of records, one row each, a collection's records
+//! beside a folder's files read as values, every row marked where it lives,
+//! and the verbs a listed row answers.
+use super::inline_record::LayeredRecord;
+use super::named_record::NamedRecords;
+use super::named_record::PackageCollections;
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use bevy::ecs::query::Allow;
+
+/// A list of records, one row per record, each row a clone of its
+/// `<template>` holding its own [`Record`], so a binding in the row reads
+/// and writes that record: under one path, the files of the package's
+/// `folder` (each by its stem) beside the records of one `collection` (each
+/// by its key), generic over any folder and collection.
+///
+/// ```html
+/// <ul bx:for="$collection:org.beet.beetmania.todo">
+/// 	<li>
+/// 		{$record:title}
+/// 		<button bx:onclick="target.delete_record()">Remove</button>
+/// 	</li>
+/// </ul>
+/// <button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'water'})">Add</button>
+/// ```
+///
+/// - **A file** of the folder is a document of the package, listed from the
+///   package record's index of its documents, the list the scene editor's
+///   [`DocumentPicker`](https://docs.rs/beet_ui) reads. Where the list
+///   names `fields`, each file is read as a value of that document's fields
+///   ([`SeedFile`]), a file declaring other fields left out, and a user's
+///   edit of it is a patch over the file in their layer, never a write to
+///   it. Without `fields` a file row holds no value, only its path.
+/// - **A record** of the collection is the user's, every verb offered.
+/// - **Each row is marked** ([`RowMark`]) where it lives: `published`, a
+///   file only upstream holds; `changed`, a file the user's patch lies over;
+///   `created`, a record the user created. Beside it a row the draft holds an edit of
+///   is marked unsaved ([`UnsavedRecord`]).
+/// - **Open** ([`OpenRecord`]) binds a row's record into every editor bound
+///   to the list (`{RecordRef($entity:list)}`), retargeting each to the row,
+///   so the editor edits the row's own record and the row shows each edit.
+///   Under a [`Draft`] switching rows keeps each row's edit until it is
+///   saved or discarded, and `select` carries the open row and its edit in
+///   the page's url, so they survive a reload.
+/// - **The verbs** a row answers each write the record's layer beneath any
+///   draft, never over a record held: [`CreateRecord`], [`SaveRecordAs`],
+///   [`RenameRecord`] (one apply), [`DeleteRecord`] (announced as
+///   [`RecordDeleted`] for its undo), [`RevertRecord`] (a file's patch
+///   removed) and [`CommitRecord`] (a file written as its author's).
+///
+/// Rows are [`Derived`], listed again as the element is built, after a write
+/// of a verb reaching it and as the layers are read again for another
+/// runtime's write, in order, files then records by key, so a collection
+/// keyed by TID lists oldest first, and a row new to a list joins its end.
+/// A source that fails to list (the collection's layer refused or
+/// unreachable) marks the list with its [`RecordFailure`] and leaves its rows
+/// as last listed, until a listing succeeds again.
+#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct RecordRows {
+	/// The collection whose records are listed, which the entry declares.
+	#[reflect(default)]
+	pub collection: Option<Nsid>,
+	/// The folder of the package whose documents are listed, the root for
+	/// an empty path.
+	#[reflect(default)]
+	pub folder: Option<FwdPath>,
+	/// Every document beneath `folder` listed, each by its path within it,
+	/// not only its own.
+	#[reflect(default)]
+	pub deep: bool,
+	/// The document whose fields each file's value is, read as a value of
+	/// them, a file declaring other fields left out.
+	#[reflect(default)]
+	pub fields: Option<DocPath>,
+	/// The url param naming the open row, so the row and its unsaved edit
+	/// survive a reload: opening a row writes its name there, and its edit
+	/// rides in the url's other params as a selected [`RecordParams`]'s does,
+	/// the changes from its saved value, laid into the draft again as the
+	/// page is built for that url.
+	#[reflect(default)]
+	pub select: Option<SmolStr>,
+	/// The params of the request the list is built for, captured as it is
+	/// built, read once by its first listing.
+	#[reflect(ignore)]
+	request: Option<RequestParams>,
+}
+
+/// One row of a [`RecordRows`]: its name and what it lists.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+pub struct RecordRow {
+	/// What the row is called: a file's stem, or its path within the folder
+	/// in a deep list, a record's key.
+	pub name: SmolStr,
+	/// The file or record listed.
+	pub entry: RowEntry,
+}
+
+/// What a [`RecordRow`] lists.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RowEntry {
+	/// A document of the package, by its path.
+	File(FwdPath),
+	/// A record of the list's collection, by its key.
+	Record(Rkey),
+}
+
+impl RowEntry {
+	/// The record this entry is, a file's its patch's ([`SeedFile::record_id`]).
+	pub fn record_id(&self, collection: Option<&Nsid>) -> Option<RecordId> {
+		match self {
+			Self::File(path) => SeedFile::record_id(path).xsome(),
+			Self::Record(key) => collection.map(|collection| {
+				RecordId::named(collection.clone(), key.clone())
+			}),
+		}
+	}
+}
+
+/// The row a [`RecordRows`] has open, kept by what it lists so it opens again
+/// as the list is listed again, ie once a renamed or created record's row is
+/// cloned.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+pub struct OpenRow(pub RowEntry);
+
+/// How many times a [`RecordRows`] was listed, so only its latest listing
+/// reconciles its rows, never one a later write overtook, and never cloned,
+/// so a list cloned from a prefab lists its own.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+#[component(clone_behavior = Ignore)]
+pub(crate) struct RowsListed(u64);
+
+/// A file of a [`RecordRows`]'s folder as listed.
+struct ListedFile {
+	path: FwdPath,
+	name: SmolStr,
+	mark: RowMark,
+}
+
+/// A collection's records as listed: each by key, the fields' default
+/// beside them, or why the layer would not list them.
+type ListedRecords =
+	Result<(Value, Vec<(Rkey, Result<Value, RecordFailure>)>), RecordFailure>;
+
+impl RecordRows {
+	/// A list of the package's documents beneath `folder`, each its own row.
+	pub fn folder(folder: impl Into<FwdPath>) -> Self {
+		Self {
+			folder: Some(folder.into()),
+			..default()
+		}
+	}
+
+	/// This list naming every document beneath its folder, not only its
+	/// own, each by its path within it.
+	pub fn deep(mut self) -> Self {
+		self.deep = true;
+		self
+	}
+
+	/// Capture `params` as those of the request the list is built for.
+	pub fn set_request(&mut self, params: Option<RequestParams>) {
+		self.request = params;
+	}
+
+	/// The name of the row the url opens, where the list has a `select`
+	/// param and the request it is built for says it.
+	fn url_selection(&self) -> Option<SmolStr> {
+		let (Some(select), Some(params)) = (&self.select, &self.request) else {
+			return None;
+		};
+		params
+			.get(select)
+			.filter(|name| !name.is_empty())
+			.map(SmolStr::new)
+	}
+
+	/// The url adapter of the list's open row, where it has a `select`
+	/// param.
+	fn row_params(&self) -> Option<RecordParams> {
+		self.select.as_ref().map(|select| {
+			let mut params = RecordParams::default();
+			params.select = Some(select.clone());
+			params
+		})
+	}
+
+	/// List every [`RecordRows`] not yet listed, once it is shown: a list
+	/// landing held, in a prefab, lists as it is unheld.
+	pub(crate) fn list_added(
+		added: Populated<Entity, (With<RecordRows>, Without<RowsListed>)>,
+		mut commands: Commands,
+	) {
+		for entity in added.iter() {
+			commands.queue(move |world: &mut World| Self::list(world, entity));
+		}
+	}
+
+	/// List every [`RecordRows`] again once the layers are read again, ie for
+	/// another tab's write ([`SceneLayers::refresh`]), or a package is linked
+	/// again, ie once a document is added to it.
+	pub(crate) fn list_on_refresh(
+		layers: Option<Res<SceneLayers>>,
+		relinked: Query<(), Changed<LinkedPackage>>,
+		lists: Query<Entity, (With<RecordRows>, With<RowsListed>)>,
+		mut commands: Commands,
+	) {
+		let refreshed = layers
+			.is_some_and(|layers| layers.is_changed() && !layers.is_added());
+		if !refreshed && relinked.is_empty() {
+			return;
+		}
+		for entity in lists.iter() {
+			commands.queue(move |world: &mut World| Self::list(world, entity));
+		}
+	}
+
+	/// List the files and records `entity` holds again, reconciling its rows.
+	pub(super) fn list(world: &mut World, entity: Entity) {
+		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+			return;
+		};
+		let generation = RowsListed(
+			entity_mut
+				.get::<RowsListed>()
+				.map_or(0, |listed| listed.0 + 1),
+		);
+		entity_mut.insert(generation);
+		entity_mut.run_async_local(
+			async move |entity: AsyncEntity| -> Result {
+				// the url is read once, by the first listing
+				let rows = entity
+					.get_mut(|mut rows: Mut<RecordRows>| {
+						let listed = rows.clone();
+						rows.bypass_change_detection().request = None;
+						listed
+					})
+					.await?;
+				let mut resolved = PackageCollections::of(&entity).await?;
+				let files =
+					Self::files(&entity, &rows, &resolved.records).await?;
+				let opened = match rows.url_selection() {
+					Some(name) => {
+						Self::lay_url(
+							&entity,
+							&rows,
+							&name,
+							&files,
+							&mut resolved,
+						)
+						.await?
+					}
+					None => None,
+				};
+				let records = match &rows.collection {
+					Some(collection) => {
+						match Self::records(&entity, &mut resolved, collection)
+							.await?
+						{
+							Some(records) => Some(records),
+							// a collection the user has not shared asks, never
+							// raises
+							None => return OK,
+						}
+					}
+					None => None,
+				};
+				entity
+					.with_world(move |world, entity| {
+						// the row the url opens, which only the first listing reads
+						if let Some(entry) = opened {
+							world.entity_mut(entity).insert(OpenRow(entry));
+						}
+						// a later listing read the layers after this one did
+						if world.get::<RowsListed>(entity) != Some(&generation)
+						{
+							return OK;
+						}
+						Self::reconcile(world, entity, &rows, files, records)
+					})
+					.await?
+			},
+		);
+	}
+
+	/// Lay the url the list `entity` is built for over the row it names,
+	/// `name`, a row of the session nearest the list, else one of its own,
+	/// so its user sees the edit the url carries, unsaved: answers the row
+	/// to open, `None` where the url names no row of the list.
+	async fn lay_url(
+		entity: &AsyncEntity,
+		rows: &RecordRows,
+		name: &SmolStr,
+		files: &[ListedFile],
+		resolved: &mut PackageCollections,
+	) -> Result<Option<RowEntry>> {
+		let entry = match files.iter().find(|file| file.name == *name) {
+			Some(file) => RowEntry::File(file.path.clone()),
+			None => match (&rows.collection, Rkey::parse(name)) {
+				(Some(_), Ok(key)) => RowEntry::Record(key),
+				_ => return None.xok(),
+			},
+		};
+		let Some(id) = entry.record_id(rows.collection.as_ref()) else {
+			return None.xok();
+		};
+		let binding = Self::row_binding(entity, rows, &entry, resolved).await?;
+		let mut params = rows.row_params().unwrap_or_default();
+		params.set_request(rows.request.clone());
+		let value = entity
+			.with_world(move |world, _| {
+				let types = world.resource::<AppTypeRegistry>().clone();
+				let types = types.read();
+				params
+					.resolve(
+						SchemaResolver::default().with_types(&types),
+						&binding.schema,
+						binding.base.clone(),
+					)
+					.map(|value| (value != binding.base).then_some(value))
+			})
+			.await??;
+		let Some(value) = value else {
+			return entry.xsome().xok();
+		};
+		// the url's edit is unsaved, held in a session as a draft's is
+		let has_session = entity
+			.with_state::<NearestTablesQuery<SessionTableStore>, _>(
+				|entity, sessions| sessions.designated(entity).is_some(),
+			)
+			.await?;
+		if !has_session {
+			entity
+				.insert((
+					TableStore::new(InMemoryTableStore::new()),
+					SessionTableStore,
+				))
+				.await?;
+			*resolved = PackageCollections::of(entity).await?;
+		}
+		resolved.records.put(&id, value).await?;
+		entry.xsome().xok()
+	}
+
+	/// What the url of the list's row `entry` is read by and laid over: a
+	/// record's its collection's fields, a file's its value's shape, each
+	/// laid over its saved value, beneath any draft.
+	async fn row_binding(
+		entity: &AsyncEntity,
+		rows: &RecordRows,
+		entry: &RowEntry,
+		resolved: &mut PackageCollections,
+	) -> Result<RecordParamsBinding> {
+		let below = resolved.records.clone().without_session();
+		let (schema, defaults, base) = match entry {
+			RowEntry::File(path) => {
+				let defaults = Self::file_value(entity, path).await?;
+				let mut base = defaults.clone();
+				if let Some(set) =
+					below.stored(&SeedFile::record_id(path)).await?
+				{
+					base.merge(set);
+				}
+				(ValueSchema::shaped_by(&defaults), defaults, base)
+			}
+			RowEntry::Record(key) => {
+				let Some(collection) = &rows.collection else {
+					bevybail!(
+						"a list of no collection lists no record `{key}`"
+					);
+				};
+				let id = RecordId::named(collection.clone(), key.clone());
+				let fields = resolved.fields(entity, &id, collection).await?;
+				let defaults = fields.default_value();
+				let stored = below.stored(&id).await?;
+				let base =
+					below.complete(&id, defaults.clone(), stored).await?;
+				(fields, defaults, base)
+			}
+		};
+		RecordParamsBinding {
+			schema,
+			defaults,
+			base,
+			selected: None,
+		}
+		.xok()
+	}
+
+	/// The value the package's file at `path` holds.
+	async fn file_value(entity: &AsyncEntity, path: &FwdPath) -> Result<Value> {
+		let document = DocPath::from(path.clone());
+		let blob = entity
+			.with_state::<PackageFilesQuery, _>(move |entity, packages| {
+				packages.resolve(entity, &document)
+			})
+			.await??;
+		MediaBytes::new(
+			path.media_type().unwrap_or(MediaType::Json),
+			blob.get().await?,
+		)
+		.deserialize::<SeedDocument>()?
+		.value
+		.xok()
+	}
+
+	/// The documents of `rows`' folder in the package `entity` is under,
+	/// each marked by whether the user's layer patches it, the files
+	/// declaring fields other than `rows`' left out.
+	async fn files(
+		entity: &AsyncEntity,
+		rows: &RecordRows,
+		records: &Records,
+	) -> Result<Vec<ListedFile>> {
+		let Some(folder) = &rows.folder else {
+			return Vec::new().xok();
+		};
+		let linked = entity
+			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
+				linked.get(entity)
+			})
+			.await??;
+		let paths = linked
+			.package()
+			.scenes()
+			.0
+			.keys()
+			.filter_map(|path| {
+				let within = path.strip_prefix(folder)?;
+				match rows.deep
+					|| within.parent().is_none_or(|parent| parent.is_empty())
+				{
+					true => Some((path.clone(), within)),
+					false => None,
+				}
+			})
+			.collect::<Vec<_>>();
+		// the mark is where the saved value lives, never the draft's edit
+		let below = records.clone().without_session();
+		let mut listed = Vec::with_capacity(paths.len());
+		for (path, within) in paths {
+			if let Some(fields) = &rows.fields
+				&& !Self::declares(entity, &path, fields).await?
+			{
+				continue;
+			}
+			let mark = match below.state(&SeedFile::record_id(&path)).await {
+				Ok(RecordState::Changed | RecordState::Local) => {
+					RowMark::Changed
+				}
+				_ => RowMark::Published,
+			};
+			let name = match rows.deep {
+				true => SmolStr::new(within.as_str()),
+				false => SmolStr::new(within.file_stem().unwrap_or_default()),
+			};
+			listed.push(ListedFile { path, name, mark });
+		}
+		listed.xok()
+	}
+
+	/// Whether the file at `path` is a value of `fields`' fields, a file that
+	/// does not read as a value kept, so its row shows why.
+	async fn declares(
+		entity: &AsyncEntity,
+		path: &FwdPath,
+		fields: &DocPath,
+	) -> Result<bool> {
+		let document = DocPath::from(path.clone());
+		let blob = entity
+			.with_state::<PackageFilesQuery, _>(move |entity, packages| {
+				packages.resolve(entity, &document)
+			})
+			.await??;
+		let Ok(bytes) = blob.get().await else {
+			return true.xok();
+		};
+		let Ok(seed) = MediaBytes::new(
+			path.media_type().unwrap_or(MediaType::Json),
+			bytes,
+		)
+		.deserialize::<SeedDocument>() else {
+			return true.xok();
+		};
+		// the list's fields were made package absolute as it was reflected
+		(seed.schema.resolve_documents(path)?
+			== ValueSchema::document(fields.fwd_path()?))
+		.xok()
+	}
+
+	/// The records of `collection`, completed over its fields' defaults, or
+	/// why its layer would not list them, `None` where the list asked the user
+	/// to share it.
+	async fn records(
+		entity: &AsyncEntity,
+		resolved: &mut PackageCollections,
+		collection: &Nsid,
+	) -> Result<Option<ListedRecords>> {
+		let all = RecordId::named(collection.clone(), Rkey::SELF);
+		let fields = resolved.fields(entity, &all, collection).await?;
+		match resolved.records.list(collection).await {
+			Ok(listed) => Some(Ok((fields.default_value(), listed))).xok(),
+			Err(failure) if failure.kind == RecordFailureKind::Unauthorized => {
+				let request = resolved.request(collection, Some(&fields));
+				entity
+					.with_world(move |world, entity| {
+						if let Some(request) = request {
+							NamedRecords::ask(world, entity, request);
+						}
+						LayeredRecord::fail(world, entity, failure);
+					})
+					.await?;
+				None.xok()
+			}
+			Err(failure) => Some(Err(failure)).xok(),
+		}
+	}
+
+	/// Keep the rows still listed, marked as they now stand, despawn the
+	/// rest, and clone a row for each entry new to the list. A collection
+	/// that failed to list keeps its rows as they were, and marks the list.
+	fn reconcile(
+		world: &mut World,
+		entity: Entity,
+		rows: &RecordRows,
+		files: Vec<ListedFile>,
+		records: Option<ListedRecords>,
+	) -> Result {
+		let children = world
+			.get::<Children>(entity)
+			.map(|children| children.iter().collect::<Vec<_>>())
+			.unwrap_or_default();
+		let prefab = world
+			.query_filtered::<(), (With<Prefab>, Allow<Held>)>()
+			.xmap(|mut prefabs| {
+				children
+					.iter()
+					.copied()
+					.find(|child| prefabs.get(world, *child).is_ok())
+			})
+			.ok_or_else(|| {
+				bevyhow!("a list of records holds no `<template>` for its rows")
+			})?;
+		let existing = children
+			.iter()
+			.filter_map(|child| {
+				world
+					.get::<RecordRow>(*child)
+					.map(|row| (row.entry.clone(), *child))
+			})
+			.collect::<Vec<_>>();
+		let collection = rows.collection.clone();
+		let all = collection
+			.as_ref()
+			.map(|collection| RecordId::named(collection.clone(), Rkey::SELF));
+		let (default, listed) = match records {
+			Some(Ok((default, listed))) => {
+				if let Some(all) = &all {
+					RecordFailures::clear(world, entity, all);
+				}
+				if let Ok(mut entity_mut) = world.get_entity_mut(entity) {
+					entity_mut.remove::<PermissionRequest>();
+				}
+				(default, Some(listed))
+			}
+			Some(Err(failure)) => {
+				LayeredRecord::fail(world, entity, failure);
+				(Value::Null, None)
+			}
+			None => (Value::Null, Some(Vec::new())),
+		};
+		// what stays: every file listed, and every record listed, or every
+		// record row as it was where the collection failed to list
+		let listed_entry = |entry: &RowEntry| match entry {
+			RowEntry::File(path) => files.iter().any(|file| file.path == *path),
+			RowEntry::Record(key) => match &listed {
+				Some(listed) => listed.iter().any(|(listed, _)| listed == key),
+				None => true,
+			},
+		};
+		for (entry, row) in &existing {
+			if !listed_entry(entry) {
+				// an editor bound to the row is bound back to the list first,
+				// its relationship otherwise despawned with it
+				Self::unbind(world, *row, entity);
+				world.entity_mut(*row).despawn();
+			}
+		}
+		let row_of = |entry: &RowEntry| {
+			existing
+				.iter()
+				.find(|(existing, _)| existing == entry)
+				.map(|(_, row)| *row)
+		};
+		for file in files {
+			let entry = RowEntry::File(file.path.clone());
+			if let Some(row) = row_of(&entry) {
+				Self::mark(world, row, file.mark);
+				continue;
+			}
+			let row = RecordRow {
+				name: file.name,
+				entry,
+			};
+			match &rows.fields {
+				// the file read from the package itself, which a page shown
+				// on a surface holds no store above
+				Some(_) => {
+					let document = DocPath::from(file.path.clone());
+					let blob = world.with_state::<PackageFilesQuery, _>(
+						|packages| packages.resolve(entity, &document),
+					)?;
+					Prefab::clone_content_under(
+						world,
+						prefab,
+						entity,
+						(
+							ReactiveChild,
+							Derived,
+							row,
+							file.mark,
+							SeedFile::new(file.path),
+							blob,
+						),
+					)?
+				}
+				None => Prefab::clone_content_under(
+					world,
+					prefab,
+					entity,
+					(ReactiveChild, Derived, row, file.mark),
+				)?,
+			};
+		}
+		if let (Some(collection), Some(listed)) = (&collection, listed) {
+			for (key, value) in listed {
+				let entry = RowEntry::Record(key.clone());
+				if row_of(&entry).is_some() {
+					continue;
+				}
+				let mut record = default.clone();
+				if let Ok(value) = value {
+					record.merge(value);
+				}
+				Prefab::clone_content_under(
+					world,
+					prefab,
+					entity,
+					(
+						ReactiveChild,
+						Derived,
+						RecordRow {
+							name: SmolStr::new(key.as_str()),
+							entry,
+						},
+						RowMark::Created,
+						Record {
+							id: Some(RecordId::named(collection.clone(), key)),
+							value: record,
+							author: None,
+						},
+						// what it reads where nobody wrote, never what is listed
+						RecordDefault(default.clone()),
+					),
+				)?;
+			}
+		}
+		Self::bind_open(world, entity);
+		OK
+	}
+
+	/// Bind every editor bound to `row` to `list` instead.
+	fn unbind(world: &mut World, row: Entity, list: Entity) {
+		let editors = world
+			.get::<RecordRefs>(row)
+			.map(|refs| refs.iter().collect::<Vec<_>>())
+			.unwrap_or_default();
+		for editor in editors {
+			world.entity_mut(editor).insert(RecordRef(list));
+		}
+	}
+
+	/// Mark `row` `mark`, where it is marked otherwise.
+	fn mark(world: &mut World, row: Entity, mark: RowMark) {
+		if world.get::<RowMark>(row) != Some(&mark) {
+			world.entity_mut(row).insert(mark);
+		}
+	}
+
+	/// Each row of the list `entity`, by what it lists.
+	fn rows_of(world: &World, entity: Entity) -> Vec<(RowEntry, Entity)> {
+		world
+			.get::<Children>(entity)
+			.into_iter()
+			.flat_map(|children| children.iter())
+			.filter_map(|child| {
+				world
+					.get::<RecordRow>(child)
+					.map(|row| (row.entry.clone(), child))
+			})
+			.collect()
+	}
+
+	/// Bind the row the list `entity` has open into every editor bound to
+	/// the list, the list itself where its open row is listed no longer.
+	fn bind_open(world: &mut World, entity: Entity) {
+		let rows = Self::rows_of(world, entity);
+		let open = world.get::<OpenRow>(entity).map(|open| open.0.clone());
+		let opened = open.as_ref().and_then(|open| {
+			rows.iter()
+				.find(|(entry, _)| entry == open)
+				.map(|(_, row)| *row)
+		});
+		if open.is_some() && opened.is_none() {
+			world.entity_mut(entity).remove::<OpenRow>();
+		}
+		let target = opened.unwrap_or(entity);
+		// every editor is bound to the list or a row of it, and nothing in a
+		// row binds a row
+		let editors = core::iter::once(entity)
+			.chain(rows.iter().map(|(_, row)| *row))
+			.filter(|holder| *holder != target)
+			.flat_map(|holder| {
+				world
+					.get::<RecordRefs>(holder)
+					.into_iter()
+					.flat_map(|refs| refs.iter())
+					.collect::<Vec<_>>()
+			})
+			.collect::<Vec<_>>();
+		for editor in editors {
+			world.entity_mut(editor).insert(RecordRef(target));
+		}
+		for (_, row) in &rows {
+			match Some(*row) == opened {
+				true if !world.entity(*row).contains::<OpenedRow>() => {
+					world.entity_mut(*row).insert(OpenedRow);
+				}
+				false if world.entity(*row).contains::<OpenedRow>() => {
+					world.entity_mut(*row).remove::<(
+						OpenedRow,
+						RecordParams,
+						RecordParamsBinding,
+					)>();
+				}
+				_ => {}
+			}
+		}
+		if let (Some(row), Some(entry)) = (opened, open) {
+			Self::bind_url(world, entity, row, entry);
+		}
+	}
+
+	/// Bind the open row `row` of the list `entity` to the url, where the
+	/// list has a `select` param: its name the selection, its edit the
+	/// changes from its saved value, read again with each listing so the
+	/// changes follow a save or a revert.
+	fn bind_url(
+		world: &mut World,
+		entity: Entity,
+		row: Entity,
+		entry: RowEntry,
+	) {
+		let Some(rows) = world.get::<RecordRows>(entity).cloned() else {
+			return;
+		};
+		let Some(params) = rows.row_params() else {
+			return;
+		};
+		let Some(name) =
+			world.get::<RecordRow>(row).map(|row| row.name.clone())
+		else {
+			return;
+		};
+		world.entity_mut(entity).run_async_local(
+			async move |entity: AsyncEntity| -> Result {
+				let mut resolved = PackageCollections::of(&entity).await?;
+				let mut binding =
+					Self::row_binding(&entity, &rows, &entry, &mut resolved)
+						.await?;
+				binding.selected = Some(name);
+				entity
+					.world()
+					.with(move |world: &mut World| {
+						// the row is open still, and bound otherwise
+						if !world.get_entity(row).is_ok_and(|row| {
+							row.contains::<OpenedRow>()
+								&& row.get::<RecordParamsBinding>()
+									!= Some(&binding)
+						}) {
+							return;
+						}
+						let mut row = world.entity_mut(row);
+						if row.contains::<RecordParams>() {
+							row.insert(binding);
+						} else {
+							row.insert((params, binding));
+						}
+					})
+					.await;
+				OK
+			},
+		);
+	}
+
+	/// The list `subject` acts on and the row it is bound to: the row it is
+	/// in, or the one its editor binds, else the nearest list above it.
+	fn list_of(
+		world: &mut World,
+		subject: Entity,
+	) -> Option<(Entity, Option<Entity>)> {
+		let bound = world.with_state::<RecordResolver, _>(|records| {
+			records.entity(subject, &RecordPath::Ancestor)
+		});
+		let rows = world.with_state::<AncestorQuery<&RecordRow>, _>(|rows| {
+			rows.get_entity(subject).ok()
+		});
+		let row = [Some(bound), rows]
+			.into_iter()
+			.flatten()
+			.find(|row| world.entity(*row).contains::<RecordRow>());
+		if let Some(row) = row
+			&& let Some(list) = world.get::<ChildOf>(row).map(ChildOf::parent)
+			&& world.entity(list).contains::<RecordRows>()
+		{
+			return (list, Some(row)).xsome();
+		}
+		world
+			.with_state::<AncestorQuery<&RecordRows>, _>(|lists| {
+				lists.get_entity(subject).ok()
+			})
+			.map(|list| (list, None))
+	}
+
+	/// List again every [`RecordRows`] of `collection`.
+	pub(super) fn list_all(world: &mut World, collection: &Nsid) {
+		let lists = world
+			.query_once::<(Entity, &RecordRows)>()
+			.into_iter()
+			.filter(|(_, rows)| rows.collection.as_ref() == Some(collection))
+			.map(|(entity, _)| entity)
+			.collect::<Vec<_>>();
+		for list in lists {
+			Self::list(world, list);
+		}
+	}
+
+	/// List again every [`RecordRows`], ie once a draft's save moved where
+	/// its rows' values live.
+	pub(super) fn list_every(world: &mut World) {
+		let lists = world
+			.query_once::<(Entity, &RecordRows)>()
+			.into_iter()
+			.map(|(entity, _)| entity)
+			.collect::<Vec<_>>();
+		for list in lists {
+			Self::list(world, list);
+		}
+	}
+
+	/// Open, in the list `list`, `entry` once it is listed.
+	fn open_entry(world: &mut World, list: Entity, entry: RowEntry) {
+		world.entity_mut(list).insert(OpenRow(entry));
+		Self::bind_open(world, list);
+	}
+
+	/// Open the row an [`OpenRecord`] reaches.
+	pub(crate) fn open(ev: On<OpenRecord>, mut commands: Commands) {
+		let subject = ev.entity;
+		commands.queue(move |world: &mut World| -> Result {
+			let Some((list, Some(row))) = Self::list_of(world, subject) else {
+				bevybail!("{subject} is in no listed row to open");
+			};
+			let entry = world.get::<RecordRow>(row).unwrap().entry.clone();
+			Self::open_entry(world, list, entry);
+			OK
+		});
+	}
+
+	/// Create the record a [`CreateRecord`] asks for, then list its
+	/// collection again, opening the record in a list the subject acts on.
+	pub(crate) fn create(ev: On<CreateRecord>, mut commands: Commands) {
+		let CreateRecord {
+			entity,
+			collection,
+			value,
+			key,
+		} = ev.event().clone();
+		commands.queue(move |world: &mut World| {
+			let list = Self::list_of(world, entity)
+				.map(|(list, _)| list)
+				.filter(|list| {
+					world.get::<RecordRows>(*list).is_some_and(|rows| {
+						rows.collection.as_ref() == Some(&collection)
+					})
+				});
+			let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+				return;
+			};
+			entity_mut.run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let key =
+						Self::create_record(&entity, &collection, value, key)
+							.await?;
+					entity
+						.world()
+						.with(move |world: &mut World| {
+							if let Some(list) = list {
+								world
+									.entity_mut(list)
+									.insert(OpenRow(RowEntry::Record(key)));
+							}
+							Self::list_all(world, &collection)
+						})
+						.await;
+					OK
+				},
+			);
+		});
+	}
+
+	/// Create a record of `collection`, `value` over its fields' defaults,
+	/// under `key` or one minted, refused where the key is held: never an
+	/// overwrite. Answers the key it is created under.
+	async fn create_record(
+		entity: &AsyncEntity,
+		collection: &Nsid,
+		value: Value,
+		key: Option<Rkey>,
+	) -> Result<Rkey> {
+		let mut resolved = PackageCollections::of(entity).await?;
+		let decl = resolved.decl(collection)?;
+		let key = match key {
+			Some(key) => {
+				decl.check_key(&key)?;
+				key
+			}
+			None => decl.mint_key(),
+		};
+		let id = RecordId::named(collection.clone(), key.clone());
+		let fields = resolved.fields(entity, &id, collection).await?;
+		Self::assert_required(collection, &fields, &value)?;
+		if resolved.records.stored(&id).await?.is_some() {
+			bevybail!("`{id}` is held already, and a create never overwrites");
+		}
+		let mut record = fields.default_value();
+		record.merge(value);
+		// a create is a save, beneath any draft
+		resolved
+			.records
+			.clone()
+			.without_session()
+			.put(&id, record)
+			.await?;
+		key.xok()
+	}
+
+	/// Refuse a create of `collection` whose `value` omits a field its
+	/// `fields` require, naming it: a required field is never stored as its
+	/// kind's zero.
+	fn assert_required(
+		collection: &Nsid,
+		fields: &ValueSchema,
+		value: &Value,
+	) -> Result {
+		let ValueSchema::Struct(schema) = fields else {
+			return OK;
+		};
+		match schema
+			.fields
+			.iter()
+			.find(|field| field.required && value.get(&field.key).is_none())
+		{
+			Some(field) => bevybail!(
+				"a record of `{collection}` is created without its required \
+				 field `{}`",
+				field.key
+			),
+			None => OK,
+		}
+	}
+
+	/// The named record `subject` is bound to, as a binding beneath it
+	/// reaches it, `verb` naming what refused another.
+	fn named_of(
+		world: &mut World,
+		subject: Entity,
+		verb: &str,
+	) -> Result<(Entity, Nsid, Rkey)> {
+		let entity = world.with_state::<RecordResolver, _>(|records| {
+			records.entity(subject, &RecordPath::Ancestor)
+		});
+		match world
+			.get::<Record>(entity)
+			.and_then(|record| record.id.clone())
+		{
+			Some(RecordId::Named { collection, key }) => {
+				(entity, collection, key).xok()
+			}
+			_ => bevybail!(
+				"entity {subject} is bound to no named record, the only kind \
+				 `{verb}` acts on"
+			),
+		}
+	}
+
+	/// Delete the named record a [`DeleteRecord`] reaches, then list its
+	/// collection again, which despawns its row: announced as
+	/// [`RecordDeleted`], with what a create undoing it needs.
+	pub(crate) fn delete(ev: On<DeleteRecord>, mut commands: Commands) {
+		let subject = ev.entity;
+		commands.queue(move |world: &mut World| -> Result {
+			let (entity, collection, key) =
+				Self::named_of(world, subject, "delete_record")?;
+			let id = RecordId::named(collection.clone(), key.clone());
+			world.entity_mut(entity).run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let resolved = PackageCollections::of(&entity).await?;
+					let value = resolved.records.stored(&id).await?;
+					// a delete is a save, beneath any draft, its unsaved
+					// edit dropped with it
+					resolved.records.discard(&id).await?;
+					resolved
+						.records
+						.clone()
+						.without_session()
+						.remove(&id)
+						.await?;
+					entity
+						.world()
+						.with(move |world: &mut World| {
+							Self::list_all(world, &collection);
+							if let Some(value) = value {
+								world.trigger(RecordDeleted {
+									entity: subject,
+									collection,
+									key,
+									value,
+								});
+							}
+						})
+						.await;
+					OK
+				},
+			);
+			OK
+		});
+	}
+
+	/// Rename the named record a [`RenameRecord`] reaches, one apply of its
+	/// layer, its row opened again under its new key where it was open.
+	pub(crate) fn rename(ev: On<RenameRecord>, mut commands: Commands) {
+		let RenameRecord {
+			entity: subject,
+			key,
+		} = ev.event().clone();
+		commands.queue(move |world: &mut World| -> Result {
+			let (entity, collection, from) =
+				Self::named_of(world, subject, "rename_record")?;
+			let reopen = Self::list_of(world, entity)
+				.map(|(list, _)| list)
+				.filter(|list| {
+					world.get::<OpenRow>(*list)
+						== Some(&OpenRow(RowEntry::Record(from.clone())))
+				});
+			world.entity_mut(entity).run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let resolved = PackageCollections::of(&entity).await?;
+					resolved.decl(&collection)?.check_key(&key)?;
+					resolved
+						.records
+						.rename(
+							&RecordId::named(collection.clone(), from),
+							&RecordId::named(collection.clone(), key.clone()),
+						)
+						.await?;
+					entity
+						.world()
+						.with(move |world: &mut World| {
+							if let Some(list) = reopen {
+								world
+									.entity_mut(list)
+									.insert(OpenRow(RowEntry::Record(key)));
+							}
+							Self::list_all(world, &collection)
+						})
+						.await;
+					OK
+				},
+			);
+			OK
+		});
+	}
+
+	/// Save the value of the listed record a [`SaveRecordAs`] reaches as a
+	/// new record of its list's collection, then drop the source's unsaved
+	/// edit and open the new record: the create lands first, so a failure
+	/// partway leaves the source as it was.
+	pub(crate) fn save_as(ev: On<SaveRecordAs>, mut commands: Commands) {
+		let SaveRecordAs {
+			entity: subject,
+			key,
+		} = ev.event().clone();
+		commands.queue(move |world: &mut World| -> Result {
+			let Some((list, Some(row))) = Self::list_of(world, subject) else {
+				bevybail!("{subject} is bound to no listed record to save as");
+			};
+			let Some(collection) = world
+				.get::<RecordRows>(list)
+				.and_then(|rows| rows.collection.clone())
+			else {
+				bevybail!(
+					"the list of {subject} names no collection to save a \
+					 record into"
+				);
+			};
+			let Some(record) = world.get::<Record>(row).cloned() else {
+				bevybail!("the row of {subject} holds no record to save");
+			};
+			world.entity_mut(row).run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let key = Self::create_record(
+						&entity,
+						&collection,
+						record.value,
+						key,
+					)
+					.await?;
+					if let Some(id) = &record.id {
+						let resolved = PackageCollections::of(&entity).await?;
+						resolved.records.discard(id).await?;
+					}
+					entity
+						.with_world(move |world, row| {
+							LayeredRecord::read_again(world, row);
+							world
+								.entity_mut(list)
+								.insert(OpenRow(RowEntry::Record(key)));
+							Self::list_all(world, &collection)
+						})
+						.await
+				},
+			);
+			OK
+		});
+	}
+
+	/// Commit the listed file a [`CommitRecord`] reaches as its author's: the
+	/// row's value written into the package's file, then the user's patch
+	/// over it and any unsaved edit removed, so it reads as the file now
+	/// holds it. The file is written first, so a failure partway leaves the
+	/// patch as it was.
+	pub(crate) fn commit(ev: On<CommitRecord>, mut commands: Commands) {
+		let subject = ev.entity;
+		commands.queue(move |world: &mut World| -> Result {
+			let Some((list, Some(row))) = Self::list_of(world, subject) else {
+				bevybail!("{subject} is bound to no listed file to commit");
+			};
+			let Some(RowEntry::File(path)) =
+				world.get::<RecordRow>(row).map(|row| row.entry.clone())
+			else {
+				bevybail!(
+					"{subject} is bound to a record of a collection, the \
+					 user's own, which is saved rather than committed"
+				);
+			};
+			let source = world.with_state::<LinkedPackageQuery, _>(|linked| {
+				linked
+					.get(list)
+					.is_ok_and(|linked| linked.is_source_launch())
+			});
+			if !source {
+				bevybail!(
+					"`{path}` is the package's, committed only by its author \
+					 running it from source: a visitor's save is a patch of \
+					 theirs"
+				);
+			}
+			let Some(value) =
+				world.get::<Record>(row).map(|record| record.value.clone())
+			else {
+				bevybail!("the row of {subject} holds no record to commit");
+			};
+			// the value the file is written as, and what the row reads under
+			// the patch removed
+			world.entity_mut(row).insert(RecordDefault(value));
+			let id = SeedFile::record_id(&path);
+			world.entity_mut(row).run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					SeedFile::commit(entity.clone()).await?;
+					let resolved = PackageCollections::of(&entity).await?;
+					resolved.records.discard(&id).await?;
+					resolved
+						.records
+						.clone()
+						.without_session()
+						.remove(&id)
+						.await?;
+					entity
+						.with_world(move |world, row| {
+							LayeredRecord::read_again(world, row);
+							Self::list(world, list);
+						})
+						.await
+				},
+			);
+			OK
+		});
+	}
+
+	/// Revert the listed file a [`RevertRecord`] reaches: the user's patch
+	/// over it and any unsaved edit of it removed, so it reads as its package
+	/// holds it.
+	pub(crate) fn revert(ev: On<RevertRecord>, mut commands: Commands) {
+		let subject = ev.entity;
+		commands.queue(move |world: &mut World| -> Result {
+			let Some((list, Some(row))) = Self::list_of(world, subject) else {
+				bevybail!("{subject} is bound to no listed file to revert");
+			};
+			let Some(RowEntry::File(path)) =
+				world.get::<RecordRow>(row).map(|row| row.entry.clone())
+			else {
+				bevybail!(
+					"{subject} is bound to a record of a collection, which is \
+					 deleted rather than reverted"
+				);
+			};
+			let id = SeedFile::record_id(&path);
+			world.entity_mut(row).run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let resolved = PackageCollections::of(&entity).await?;
+					resolved.records.discard(&id).await?;
+					resolved
+						.records
+						.clone()
+						.without_session()
+						.remove(&id)
+						.await?;
+					entity
+						.with_world(move |world, row| {
+							LayeredRecord::read_again(world, row);
+							Self::list(world, list);
+						})
+						.await
+				},
+			);
+			OK
+		});
+	}
+}
+
+#[cfg(all(test, feature = "compile", feature = "bsx"))]
+mod test {
+	use super::super::inline_record::test::*;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// A user's swatches, keyed by their name.
+	const SWATCH: &str = "org.beet.beetmania.swatch";
+
+	/// The swatch's fields.
+	const FIELDS: &str = r#"<StringField name="hue" default="red"/><I64Field name="size" default=3/>"#;
+
+	/// The folder of the package's swatches beside the user's, each
+	/// editable in a draft, the open one bound into an editor.
+	const ENTRY: &str = r#"<main>
+	<Collection name="org.beet.beetmania.swatch" key="any" fields="design/Swatch.bsx"/>
+	<section {Draft}>
+		<ul bx:ref="swatches" {RecordRows{folder:"design/swatch", collection:"org.beet.beetmania.swatch", fields:"design/Swatch.bsx"}}>
+			<template><li>{$record:hue}</li></template>
+		</ul>
+		<p {RecordRef($entity:swatches)}>{$record:hue}</p>
+	</section>
+</main>"#;
+
+	/// A published swatch file of `hue`.
+	fn swatch_file(hue: &str) -> String {
+		format!(
+			r#"{{"schema":{{"Ref":{{"Document":"design/Swatch.bsx"}}}},"value":{{"hue":"{hue}","size":3}}}}"#
+		)
+	}
+
+	/// The swatches booted on `device`, the package's `blue` and `green`
+	/// beside a note of other fields, which the folder leaves out.
+	async fn boot_swatches(device: &Device) -> World {
+		let blue = swatch_file("blue");
+		let green = swatch_file("green");
+		boot(
+			&[
+				("main.bsx", ENTRY),
+				("design/Swatch.bsx", FIELDS),
+				("design/Note.bsx", r#"<StringField name="text"/>"#),
+				("design/swatch/blue.json", &blue),
+				("design/swatch/green.json", &green),
+				(
+					"design/swatch/note.json",
+					r#"{"schema":{"Ref":{"Document":"design/Note.bsx"}},"value":{"text":"hi"}}"#,
+				),
+			],
+			device,
+		)
+		.await
+	}
+
+	/// The swatches booted on `device` for a page at `query`, the list's
+	/// `swatch` param naming its open row, as a router captures it.
+	async fn boot_swatches_at(device: &Device, query: &str) -> World {
+		let entry = ENTRY.replace(
+			r#"fields:"design/Swatch.bsx"}}"#,
+			r#"fields:"design/Swatch.bsx", select:"swatch"}}"#,
+		);
+		let blue = swatch_file("blue");
+		let params = RequestParams::parse_query(query);
+		let mut world = unsettled_with(
+			&[
+				("main.bsx", &entry),
+				("design/Swatch.bsx", FIELDS),
+				("design/swatch/blue.json", &blue),
+			],
+			(UserTableStore, device.0.clone()),
+			move |world| {
+				world.add_observer(
+					move |ev: On<Insert<RecordRows>>,
+					      mut rows: Query<&mut RecordRows>| {
+						if let Ok(mut rows) = rows.get_mut(ev.entity) {
+							rows.set_request(Some(params.clone()));
+						}
+					},
+				);
+			},
+		)
+		.await
+		.unwrap();
+		settle(&mut world).await;
+		world
+	}
+
+	/// Each row's name, mark and what it shows, in list order.
+	fn rows(world: &mut World) -> Vec<(String, RowMark, Value)> {
+		let list = list(world);
+		world
+			.get::<Children>(list)
+			.unwrap()
+			.iter()
+			.filter_map(|child| {
+				let row = world.get::<RecordRow>(child)?;
+				(
+					row.name.to_string(),
+					*world.get::<RowMark>(child)?,
+					world
+						.get::<Record>(child)
+						.map(|record| record.value["hue"].clone())
+						.unwrap_or_default(),
+				)
+					.xsome()
+			})
+			.collect()
+	}
+
+	fn list(world: &mut World) -> Entity {
+		world.query_once::<(Entity, &RecordRows)>()[0].0
+	}
+
+	fn row(world: &mut World, name: &str) -> Entity {
+		world
+			.query_once::<(Entity, &RecordRow)>()
+			.into_iter()
+			.find(|(_, row)| row.name == name)
+			.unwrap_or_else(|| panic!("no row `{name}`"))
+			.0
+	}
+
+	/// The editor bound to the list.
+	fn editor(world: &mut World) -> Entity {
+		let list = list(world);
+		world
+			.query_once::<(Entity, &RecordRef)>()
+			.into_iter()
+			.find(|(entity, _)| *entity != list)
+			.unwrap()
+			.0
+	}
+
+	/// The hue the editor shows.
+	fn edited(world: &mut World) -> Value {
+		let editor = editor(world);
+		let record = world.get::<RecordRef>(editor).unwrap().record();
+		world.get::<Record>(record).unwrap().value["hue"].clone()
+	}
+
+	async fn open(world: &mut World, name: &str) {
+		let row = row(world, name);
+		world
+			.entity_mut(row)
+			.trigger(|entity| OpenRecord { entity });
+		settle(world).await;
+	}
+
+	async fn set_hue(world: &mut World, name: &str, hue: &str) {
+		let row = row(world, name);
+		world
+			.get_mut::<Record>(row)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("hue")], hue)
+			.unwrap();
+		settle(world).await;
+	}
+
+	fn swatch(key: &str) -> RecordId {
+		RecordId::named(Nsid::parse(SWATCH).unwrap(), Rkey::parse(key).unwrap())
+	}
+
+	/// The user's records of `device`.
+	fn user_records(device: &Device) -> Records {
+		Records::user(TableStore::new(device.0.clone()))
+			.with_collection(Nsid::parse(SWATCH).unwrap(), Owner::User)
+	}
+
+	async fn stored(device: &Device, id: &RecordId) -> Option<Value> {
+		user_records(device).stored(id).await.unwrap()
+	}
+
+	async fn plant(device: &Device, key: &str, hue: &str) {
+		user_records(device)
+			.put(&swatch(key), value!({ "hue": hue, "size": 3 }))
+			.await
+			.unwrap();
+	}
+
+	/// The folder's files of its fields beside the user's records, each
+	/// marked where it lives.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn lists_files_beside_records_each_marked() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let mut world = boot_swatches(&device).await;
+		rows(&mut world).xpect_eq(vec![
+			("blue".into(), RowMark::Published, Value::str("blue")),
+			("green".into(), RowMark::Published, Value::str("green")),
+			("coral".into(), RowMark::Created, Value::str("pink")),
+		]);
+	}
+
+	/// Open binds a row into the editor, whose edit the row shows marked
+	/// unsaved; switching rows keeps each edit, a save of a file is a patch
+	/// over it, marked changed, and a revert removes it.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn opens_edits_saves_and_reverts_a_file() {
+		let device = Device::default();
+		let mut world = boot_swatches(&device).await;
+		open(&mut world, "blue").await;
+		edited(&mut world).xpect_eq(Value::str("blue"));
+		let blue = row(&mut world, "blue");
+		world.entity(blue).contains::<OpenedRow>().xpect_true();
+
+		set_hue(&mut world, "blue", "navy").await;
+		world.entity(blue).contains::<UnsavedRecord>().xpect_true();
+		// two rows mid-edit at once
+		open(&mut world, "green").await;
+		set_hue(&mut world, "green", "lime").await;
+		edited(&mut world).xpect_eq(Value::str("lime"));
+		world.entity(blue).contains::<OpenedRow>().xpect_false();
+		rows(&mut world)[0].2.clone().xpect_eq(Value::str("navy"));
+		let file = SeedFile::record_id(&fwd_path!("design/swatch/blue.json"));
+		stored(&device, &file).await.xpect_none();
+
+		let section = world.query_once::<(Entity, &Draft)>()[0].0;
+		world
+			.entity_mut(section)
+			.trigger(|entity| SaveDraft { entity });
+		settle(&mut world).await;
+		rows(&mut world)[0].1.xpect_eq(RowMark::Changed);
+		stored(&device, &file)
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "hue": "navy" }));
+
+		open(&mut world, "blue").await;
+		let editor = editor(&mut world);
+		world
+			.entity_mut(editor)
+			.trigger(|entity| RevertRecord { entity });
+		settle(&mut world).await;
+		stored(&device, &file).await.xpect_none();
+		rows(&mut world)[0].xpect_eq((
+			"blue".into(),
+			RowMark::Published,
+			Value::str("blue"),
+		));
+	}
+
+	/// Save as creates a record of the user's from a file's edit, never over
+	/// one held, and opens it, the file left as published.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn saves_a_file_as_a_record() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let mut world = boot_swatches(&device).await;
+		open(&mut world, "blue").await;
+		set_hue(&mut world, "blue", "navy").await;
+		let editor = editor(&mut world);
+		// an overwrite refused, the edit kept
+		world.entity_mut(editor).trigger(|entity| SaveRecordAs {
+			entity,
+			key: Some(Rkey::parse("coral").unwrap()),
+		});
+		settle(&mut world).await;
+		stored(&device, &swatch("coral"))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "hue": "pink", "size": 3 }));
+		edited(&mut world).xpect_eq(Value::str("navy"));
+
+		world.entity_mut(editor).trigger(|entity| SaveRecordAs {
+			entity,
+			key: Some(Rkey::parse("navy").unwrap()),
+		});
+		settle(&mut world).await;
+		stored(&device, &swatch("navy"))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "hue": "navy", "size": 3 }));
+		edited(&mut world).xpect_eq(Value::str("navy"));
+		let opened = row(&mut world, "navy");
+		world.entity(opened).contains::<OpenedRow>().xpect_true();
+		rows(&mut world)[0].xpect_eq((
+			"blue".into(),
+			RowMark::Published,
+			Value::str("blue"),
+		));
+	}
+
+	/// A rename moves a record to its new key in one apply, keeping it open,
+	/// and refuses a key held or illegal, naming the nearest legal one.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn renames_a_record() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		plant(&device, "other", "teal").await;
+		let mut world = boot_swatches(&device).await;
+		open(&mut world, "coral").await;
+		let editor = editor(&mut world);
+		world.entity_mut(editor).trigger(|entity| RenameRecord {
+			entity,
+			key: Rkey::parse("other").unwrap(),
+		});
+		settle(&mut world).await;
+		stored(&device, &swatch("coral")).await.xpect_some();
+
+		world.entity_mut(editor).trigger(|entity| RenameRecord {
+			entity,
+			key: Rkey::parse("rose").unwrap(),
+		});
+		settle(&mut world).await;
+		stored(&device, &swatch("coral")).await.xpect_none();
+		stored(&device, &swatch("rose"))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "hue": "pink", "size": 3 }));
+		let opened = row(&mut world, "rose");
+		world.entity(opened).contains::<OpenedRow>().xpect_true();
+		edited(&mut world).xpect_eq(Value::str("pink"));
+		Rkey::parse("my rose")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`my-rose` is legal");
+	}
+
+	/// A delete removes a record and announces what undoes it, a create
+	/// under the same key and value; a published file is never deleted.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn deletes_and_undoes() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let mut world = boot_swatches(&device).await;
+		let deleted = Store::<Vec<RecordDeleted>>::default();
+		world.add_observer(move |ev: On<RecordDeleted>| {
+			deleted.push(ev.event().clone());
+		});
+		let coral = row(&mut world, "coral");
+		world
+			.entity_mut(coral)
+			.trigger(|entity| DeleteRecord { entity });
+		settle(&mut world).await;
+		stored(&device, &swatch("coral")).await.xpect_none();
+		rows(&mut world).len().xpect_eq(2);
+		let undo = deleted.get()[0].clone();
+		undo.key.as_str().xpect_eq("coral");
+
+		let list = list(&mut world);
+		world.entity_mut(list).trigger(|entity| CreateRecord {
+			entity,
+			collection: undo.collection,
+			value: undo.value,
+			key: Some(undo.key),
+		});
+		settle(&mut world).await;
+		rows(&mut world)[2].clone().xpect_eq((
+			"coral".into(),
+			RowMark::Created,
+			Value::str("pink"),
+		));
+
+		let blue = row(&mut world, "blue");
+		world
+			.entity_mut(blue)
+			.trigger(|entity| DeleteRecord { entity });
+		settle(&mut world).await;
+		rows(&mut world).len().xpect_eq(3);
+	}
+
+	/// A page built for a url naming a row opens it, the url's edit laid into
+	/// its draft unsaved, and the row bound to the url by its name, its
+	/// edits encoded from its saved value.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn the_url_opens_a_row_and_its_unsaved_edit() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let mut world = boot_swatches_at(&device, "swatch=blue&hue=navy").await;
+		let blue = row(&mut world, "blue");
+		world.entity(blue).contains::<OpenedRow>().xpect_true();
+		world.entity(blue).contains::<UnsavedRecord>().xpect_true();
+		edited(&mut world).xpect_eq(Value::str("navy"));
+		let file = SeedFile::record_id(&fwd_path!("design/swatch/blue.json"));
+		stored(&device, &file).await.xpect_none();
+		let binding = world.get::<RecordParamsBinding>(blue).unwrap();
+		binding.selected.clone().xpect_eq(Some("blue".into()));
+		binding.base["hue"].clone().xpect_eq(Value::str("blue"));
+
+		// another row opened is bound in its place
+		open(&mut world, "coral").await;
+		world
+			.entity(blue)
+			.contains::<RecordParamsBinding>()
+			.xpect_false();
+		let coral = row(&mut world, "coral");
+		world
+			.get::<RecordParamsBinding>(coral)
+			.unwrap()
+			.selected
+			.clone()
+			.xpect_eq(Some("coral".into()));
+		rows(&mut world)[0].2.clone().xpect_eq(Value::str("navy"));
+	}
+
+	/// Its author's commit writes a file's edit into the package, the
+	/// user's patch over it gone, and a record of the user's is refused.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn commits_a_file_as_its_authors() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let mut world = boot_swatches(&device).await;
+		open(&mut world, "blue").await;
+		set_hue(&mut world, "blue", "navy").await;
+		let editor = editor(&mut world);
+		world
+			.entity_mut(editor)
+			.trigger(|entity| CommitRecord { entity });
+		settle(&mut world).await;
+		let path = fwd_path!("design/swatch/blue.json");
+		let bytes = PackageStore::get(&mut world)
+			.unwrap()
+			.get(&path)
+			.await
+			.unwrap();
+		MediaBytes::new(MediaType::Json, bytes)
+			.deserialize::<SeedDocument>()
+			.unwrap()
+			.value["hue"]
+			.clone()
+			.xpect_eq(Value::str("navy"));
+		stored(&device, &SeedFile::record_id(&path))
+			.await
+			.xpect_none();
+		rows(&mut world)[0].xpect_eq((
+			"blue".into(),
+			RowMark::Published,
+			Value::str("navy"),
+		));
+		let blue = row(&mut world, "blue");
+		world.entity(blue).contains::<UnsavedRecord>().xpect_false();
+
+		open(&mut world, "coral").await;
+		world
+			.entity_mut(editor)
+			.trigger(|entity| CommitRecord { entity });
+		settle(&mut world).await;
+		RaisedErrors::take()
+			.xfmt_debug()
+			.xpect_contains("saved rather than committed");
+	}
+
+	/// A collection whose layer fails to list marks the list and keeps its
+	/// rows as last listed.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_failed_listing_marks_the_list_and_keeps_its_rows() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let mut world = boot_swatches(&device).await;
+		// the device's store holding bytes that read as no table
+		let broken = BlobStore::temp();
+		broken
+			.insert(&fwd_path!("@root.json"), "not json")
+			.await
+			.unwrap();
+		let root = world.query_once::<(Entity, &UserTableStore)>()[0].0;
+		world
+			.entity_mut(root)
+			.insert(JsonTableStore::over(broken).unwrap());
+		let list = list(&mut world);
+		RecordRows::list(&mut world, list);
+		settle(&mut world).await;
+		world.entity(list).contains::<RecordFailure>().xpect_true();
+		rows(&mut world).len().xpect_eq(3);
+	}
+}

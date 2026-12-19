@@ -155,6 +155,8 @@ bevy_reflect = { version = "0.20", default-features = false, features = ["smol_s
 #💡 utility
 # default-features disabled so beet_core can build no_std; std consumers get the
 # std bits back transitively via `beet_core/std`.
+# float math ported to rust, the same on every target (`beet_core/libm`)
+libm = "0.2"
 bitflags = "2"
 thiserror = { version = "2", default-features = false }
 heck = "0.5"
@@ -333,7 +335,7 @@ include = [
 ]
 
 [features]
-default = ["std", "ui"]
+default = ["std", "ui", "libm"]
 
 # Standard library support (enabled by default). no_std consumers depend on beet
 # with `default-features = false`.
@@ -341,6 +343,11 @@ std = ["beet_core/std", "beet_action?/std", "beet_net?/std", "beet_scene?/std", 
 # Minimal no_std build for bare-metal targets (e.g. esp32 firmware): the libm /
 # critical-section shims, no ui/net/action/etc. Capabilities are opt-in.
 embedded = ["beet_core/embedded"]
+# One float math on every target, so a page the server renders and the tab
+# that boots it agree to the last digit (`beet_core/libm`). A native-only
+# consumer wanting the platform's faster float math opts out with
+# `default-features = false`.
+libm = ["beet_core/libm"]
 # The `#[template]`/`rsx!` proc-macros (compile-time only, no_std-safe).
 rsx = ["beet_core/rsx"]
 # Bevy color types (`Color`, `Srgba`, …) plus beet's `ColorExt`.

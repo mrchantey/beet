@@ -932,6 +932,91 @@ impl Records {
 			.await
 	}
 
+	/// Move the named record `from` to `to`, a key of the same collection:
+	/// its value put under `to` and `from` removed in one apply of its
+	/// owner's layer, so the two land together or not at all, and a
+	/// session's unsaved value of it moved with it in a second, the session
+	/// being a layer of its own.
+	///
+	/// ## Errors
+	/// Errors when either is no named record or they name two collections,
+	/// when `to` is held already, a rename never overwriting, when nothing
+	/// holds `from`, and as [`apply`](Self::apply) does.
+	pub async fn rename(&self, from: &RecordId, to: &RecordId) -> Result {
+		let (
+			RecordId::Named {
+				collection: from_collection,
+				..
+			},
+			RecordId::Named {
+				collection: to_collection,
+				..
+			},
+		) = (from, to)
+		else {
+			bevybail!(
+				"`{from}` is renamed `{to}`, and only a named record has a key \
+				 to rename"
+			);
+		};
+		if from_collection != to_collection {
+			bevybail!(
+				"`{from}` is renamed `{to}`, a record of another collection"
+			);
+		}
+		if from == to {
+			return OK;
+		}
+		if self.stored(to).await?.is_some() {
+			bevybail!("`{to}` is held already, and a rename never overwrites");
+		}
+		let below = Self {
+			session: None,
+			..self.clone()
+		};
+		let held = below.stored_below(from).await?;
+		let drafted = match self.session_of(from)? {
+			Some(session) => self.read_row(session, from).await?,
+			None => None,
+		};
+		if held.is_none() && drafted.is_none() {
+			bevybail!("nothing holds `{from}` to rename");
+		}
+		if let Some(value) = held {
+			below
+				.apply(vec![
+					LayerWrite::Put(to.clone(), value),
+					LayerWrite::Remove(from.clone()),
+				])
+				.await?;
+		}
+		if let Some(value) = drafted {
+			self.apply(vec![
+				LayerWrite::Put(to.clone(), value),
+				LayerWrite::Remove(from.clone()),
+			])
+			.await?;
+		}
+		OK
+	}
+
+	/// Drop the session's unsaved value of `id`, where one scopes it, so it
+	/// reads what its owner's layer holds again: one record's discard.
+	///
+	/// ## Errors
+	/// Errors as [`apply`](Self::apply) does.
+	pub async fn discard(&self, id: &RecordId) -> Result {
+		let Some(session) = self.session_of(id)? else {
+			return OK;
+		};
+		if self.raw_row(session, id).await?.is_none() {
+			return OK;
+		}
+		session
+			.apply(vec![Self::table_write(LayerWrite::Remove(id.clone()))?])
+			.await
+	}
+
 	/// Whether the session holds `id`, a write of it not yet saved to its
 	/// owner's layer: what a draft marks unsaved.
 	pub async fn is_drafted(
@@ -945,7 +1030,7 @@ impl Records {
 	}
 
 	/// Every record the session holds, inline and of each collection
-	/// declared mine, by its name: what a draft saves or discards. Empty
+	/// declared the user's, by its name: what a draft saves or discards. Empty
 	/// where no session scopes these records.
 	///
 	/// ## Errors
@@ -2946,12 +3031,12 @@ mod test {
 	/// space holds, and an explicit save moves its value down.
 	#[beet_core::test]
 	async fn a_session_lays_over_my_space() {
-		let (mine, session) = (tables(), tables());
-		Records::user(mine.clone())
+		let (user, session) = (tables(), tables());
+		Records::user(user.clone())
 			.put(&counter(), value!({ "count": 1, "step": 2 }))
 			.await
 			.unwrap();
-		let records = Records::user(mine.clone()).with_session(session.clone());
+		let records = Records::user(user.clone()).with_session(session.clone());
 		records.layer(&counter()).unwrap().xpect_eq(Layer::Session);
 		records
 			.get(&counter(), value!({}))
@@ -2974,14 +3059,14 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(value!({ "count": 5, "step": 2 }));
-		Records::user(mine.clone())
+		Records::user(user.clone())
 			.stored(&counter())
 			.await
 			.unwrap()
 			.xpect_eq(Some(value!({ "count": 1, "step": 2 })));
 
 		records.save(&counter()).await.unwrap();
-		Records::user(mine)
+		Records::user(user)
 			.stored(&counter())
 			.await
 			.unwrap()
@@ -2997,11 +3082,11 @@ mod test {
 	/// record stored in the user's space alone is no draft.
 	#[beet_core::test]
 	async fn a_session_lists_its_drafts() {
-		let mine = tables();
-		let records = Records::user(mine.clone())
+		let user = tables();
+		let records = Records::user(user.clone())
 			.with_collection(todos(), Owner::User)
 			.with_session(tables());
-		Records::user(mine)
+		Records::user(user)
 			.with_collection(todos(), Owner::User)
 			.put(&todo("3lf2a7kq3xc2b"), value!({ "title": "kept" }))
 			.await
@@ -3044,8 +3129,8 @@ mod test {
 	/// written beside it, and never by a read.
 	#[beet_core::test]
 	async fn creates_my_space_on_the_first_write() {
-		let mine = tables();
-		let records = Records::user(mine.clone()).with_upstream(upstream());
+		let user = tables();
+		let records = Records::user(user.clone()).with_upstream(upstream());
 		let held = async |store: &TableStore| {
 			store
 				.get("org.beet.upstream", UpstreamRecord::rkey())
@@ -3054,12 +3139,12 @@ mod test {
 				.map(|row| row.into_row().field("package").cloned())
 		};
 		records.get(&counter(), value!({})).await.unwrap();
-		held(&mine).await.xpect_none();
+		held(&user).await.xpect_none();
 		records
 			.put(&counter(), value!({ "count": 1 }))
 			.await
 			.unwrap();
-		held(&mine).await.xpect_eq(Some(Some(Value::str(
+		held(&user).await.xpect_eq(Some(Some(Value::str(
 			"@did:plc:7bxw2ljdoqcny4rio7oiqsru/site",
 		))));
 		// a session's writes create nothing below it
@@ -3075,7 +3160,7 @@ mod test {
 
 	/// Where a record stands: a default alone is the release's, a seed
 	/// record copied and left alone still upstream's, and what the user's space
-	/// changes or adds mine.
+	/// changes or adds local.
 	#[beet_core::test]
 	async fn tells_where_a_record_stands() {
 		let store = tables();
@@ -3157,7 +3242,7 @@ mod test {
 	/// never removed from above (item 73's discard and removal).
 	#[beet_core::test]
 	async fn discards_one_path_and_refuses_one_held_below() {
-		let (package, mine) = (tables(), tables());
+		let (package, user) = (tables(), tables());
 		let patch = |target: &str, hue: u32| {
 			PatchRecord::parse(target, PatchOp::Set(value!({ "hue": hue })))
 				.unwrap()
@@ -3165,7 +3250,7 @@ mod test {
 		let theme = "main.bsx#router/org.beet.ui#theme";
 		let card = "main.bsx#card/org.beet.ui#theme";
 		put_patch_row(&package, patch(theme, 10)).await;
-		let records = Records::user(mine).with_package(package);
+		let records = Records::user(user).with_package(package);
 		records.put_patch(patch(theme, 30)).await.unwrap();
 		records.put_patch(patch(card, 40)).await.unwrap();
 		let target =
@@ -3200,7 +3285,7 @@ mod test {
 	/// branch, and the user's home read by collection.
 	#[beet_core::test]
 	async fn lists_each_layers_patches() {
-		let (package, mine, session, home) =
+		let (package, user, session, home) =
 			(tables(), tables(), tables(), tables());
 		let theme = |hue: u32| {
 			PatchRecord::parse(
@@ -3211,9 +3296,9 @@ mod test {
 		};
 		put_patch_row(&package, theme(10)).await;
 		put_patch_row(&package, theme(20).with_branch(BranchName::MAIN)).await;
-		put_patch_row(&mine, theme(30)).await;
+		put_patch_row(&user, theme(30)).await;
 		put_patch_row(&session, theme(40)).await;
-		let records = Records::user(mine)
+		let records = Records::user(user)
 			.with_package(package)
 			.with_session(session)
 			.with_home(home.clone());
@@ -3251,9 +3336,9 @@ mod test {
 	/// the session and reads back as the session's own, the user's space untouched.
 	#[beet_core::test]
 	async fn reads_the_sessions_own_record() {
-		let (mine, session) = (tables(), tables());
+		let (user, session) = (tables(), tables());
 		let collection = Nsid::parse("org.beet.ui.theme").unwrap();
-		let records = Records::user(mine.clone())
+		let records = Records::user(user.clone())
 			.with_collection(collection.clone(), Owner::User);
 		records.session(&collection).await.unwrap().xpect_none();
 		let records = records.with_session(session);
@@ -3269,7 +3354,7 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(Some(value!({ "scheme": "Light" })));
-		Records::user(mine)
+		Records::user(user)
 			.with_collection(collection.clone(), Owner::User)
 			.stored(&RecordId::named(collection, Rkey::SELF))
 			.await
@@ -3282,9 +3367,9 @@ mod test {
 	/// package's tables are left alone.
 	#[beet_core::test]
 	async fn resets_my_space() {
-		let (mine, package) = (tables(), tables());
+		let (user, package) = (tables(), tables());
 		let visits = Nsid::parse("org.beet.beetmania.visits").unwrap();
-		let records = Records::user(mine.clone())
+		let records = Records::user(user.clone())
 			.with_package(package.clone())
 			.with_upstream(upstream())
 			.with_collection(todos(), Owner::User)
@@ -3295,7 +3380,7 @@ mod test {
 		)
 		.unwrap();
 		records.put_patch(hue.clone()).await.unwrap();
-		mine.get("org.beet.upstream", UpstreamRecord::rkey())
+		user.get("org.beet.upstream", UpstreamRecord::rkey())
 			.await
 			.unwrap()
 			.xpect_some();
@@ -3310,7 +3395,7 @@ mod test {
 		records.reset().await.unwrap();
 		records.patches().await.unwrap().xpect_empty();
 		records.list(&todos()).await.unwrap().xpect_empty();
-		mine.get("org.beet.upstream", UpstreamRecord::rkey())
+		user.get("org.beet.upstream", UpstreamRecord::rkey())
 			.await
 			.unwrap()
 			.xpect_none();

@@ -105,9 +105,9 @@ pub enum WorldOp {
 		/// The value to write.
 		value: Value,
 	},
-	/// `await world.create_record(entity, collection, value)`, replying with
-	/// no value: a record of `collection` created, `entity` the subject
-	/// asking, under the package declaring it.
+	/// `await world.create_record(entity, collection, value, key)`, replying
+	/// with no value: a record of `collection` created, under `key` where
+	/// given, `entity` the subject asking, under the package declaring it.
 	CreateRecord {
 		/// The subject, in [`entity_id`] form.
 		#[serde(with = "entity_id")]
@@ -116,6 +116,50 @@ pub enum WorldOp {
 		collection: Nsid,
 		/// What the record holds over its fields' defaults.
 		value: Value,
+		/// Its key, minted where absent.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		key: Option<Rkey>,
+	},
+	/// `await world.open_record(entity)`, replying with no value: the listed
+	/// row `entity` is, or is in, opened in every editor bound to its list.
+	OpenRecord {
+		/// The row or an entity in it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
+	/// `await world.rename_record(entity, key)`, replying with no value: the
+	/// named record `entity` is bound to renamed `key`.
+	RenameRecord {
+		/// The record's entity or one under it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+		/// The record's new key.
+		key: Rkey,
+	},
+	/// `await world.save_record_as(entity, key)`, replying with no value:
+	/// the listed record `entity` is bound to saved as a new record of its
+	/// list's collection, under `key` where given.
+	SaveRecordAs {
+		/// The record's entity or one under it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+		/// The new record's key, minted where absent.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		key: Option<Rkey>,
+	},
+	/// `await world.revert_record(entity)`, replying with no value: the
+	/// user's patch over the listed file `entity` is bound to removed.
+	RevertRecord {
+		/// The record's entity or one under it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
+	/// `await world.commit_record(entity)`, replying with no value: the
+	/// listed file `entity` is bound to written as its author's.
+	CommitRecord {
+		/// The record's entity or one under it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
 	},
 	/// `await world.delete_record(entity)`, replying with no value: the named
 	/// record `entity` is bound to deleted.
@@ -368,11 +412,42 @@ impl WorldOp {
 				entity,
 				collection,
 				value,
+				key,
 			} => world
 				.with(move |world| {
 					WorldWrite::create_record(
-						world, entity, collection, value, &config,
+						world, entity, collection, value, key, &config,
 					)
+				})
+				.await
+				.map(|_| None),
+			Self::OpenRecord { entity } => world
+				.with(move |world| {
+					WorldWrite::open_record(world, entity, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::RenameRecord { entity, key } => world
+				.with(move |world| {
+					WorldWrite::rename_record(world, entity, key, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::SaveRecordAs { entity, key } => world
+				.with(move |world| {
+					WorldWrite::save_record_as(world, entity, key, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::RevertRecord { entity } => world
+				.with(move |world| {
+					WorldWrite::revert_record(world, entity, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::CommitRecord { entity } => world
+				.with(move |world| {
+					WorldWrite::commit_record(world, entity, &config)
 				})
 				.await
 				.map(|_| None),

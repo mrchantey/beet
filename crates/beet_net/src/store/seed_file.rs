@@ -3,7 +3,7 @@
 //!
 //! A seed is its author's: a user's write to the record it lands as is kept
 //! in the user's layer ([`Records`], through the scene's inline records),
-//! named by the entity's place, and never reaches the file. The file is
+//! named by the file it patches, and never reaches the file. The file is
 //! written by its author alone, a schema commit ([`SeedFile::commit`]) or an
 //! edit of a schema document, whose value is the author's own.
 //!
@@ -43,9 +43,10 @@ use bevy::platform::sync::Mutex;
 /// the document's props do.
 ///
 /// A seed's value is its record's [`RecordDefault`], the record
-/// [`AuthoredRecord`], so what a user sets over it is stored in their layer
-/// and read back over it on the next build, and an author's changed seed
-/// reaches every field nobody wrote. Where the package designates no user
+/// [`AuthoredRecord`] and named by the file ([`record_id`](Self::record_id)),
+/// so what a user sets over it is one patch over the file, stored in their
+/// layer and read back over it on the next build wherever the file is read,
+/// and an author's changed seed reaches every field nobody wrote. Where the package designates no user
 /// tables a user's write stays on the entity.
 ///
 /// A **schema document** (one whose declared schema is the meta-schema) is
@@ -120,6 +121,13 @@ impl SeedFile {
 			path: path.into(),
 			..default()
 		}
+	}
+
+	/// The record a seed at `path` of its package lands as, named by the
+	/// file itself, its scene's root: what a user sets over it is one patch
+	/// over the file, the same wherever the file is read.
+	pub fn record_id(path: &FwdPath) -> RecordId {
+		RecordId::inline(path.clone().into(), vec![EntityKey::ROOT])
 	}
 
 	/// Write `entity`'s file as its author's: a seed's [`RecordDefault`], a
@@ -313,13 +321,9 @@ async fn read_seed_file(
 			}
 		})
 		.await?;
+	let id = SeedFile::record_id(&path);
 	let failure = |kind: RecordFailureKind, error: BevyError| {
-		RecordFailure::new(
-			RecordId::inline(path.clone().into(), vec![EntityKey::ROOT]),
-			Owner::Package,
-			kind,
-			error,
-		)
+		RecordFailure::new(id.clone(), Owner::Package, kind, error)
 	};
 	let read =
 		match MediaBytes::new(super::document_media_type(blob.path()), bytes)
@@ -375,7 +379,7 @@ async fn read_seed_file(
 					entity.remove::<SeedFileLoaded>();
 					entity.insert((document.bundle(), SeedFileLoaded));
 				}
-				None => land_seed(&mut entity, document),
+				None => land_seed(&mut entity, document, id),
 			}
 		})
 		.await?;
@@ -383,9 +387,13 @@ async fn read_seed_file(
 }
 
 /// Land a seed as its record's default, keeping what its user set over the
-/// previous one: the first read lands the record, a later one (an author's
-/// edit of the file) lays what was set over the new seed.
-fn land_seed(entity: &mut EntityWorldMut, document: SeedDocument) {
+/// previous one: the first read lands the record `id`, a later one (an
+/// author's edit of the file) lays what was set over the new seed.
+fn land_seed(
+	entity: &mut EntityWorldMut,
+	document: SeedDocument,
+	id: RecordId,
+) {
 	let SeedDocument { schema, value } = document;
 	// removed then re-added, so each landing is an `Added<SeedFileLoaded>`
 	entity.remove::<SeedFileLoaded>();
@@ -400,7 +408,14 @@ fn land_seed(entity: &mut EntityWorldMut, document: SeedDocument) {
 			record.value = next;
 		}
 		_ => {
-			entity.insert((Record::inline(value.clone()), AuthoredRecord));
+			entity.insert((
+				Record {
+					id: Some(id),
+					value: value.clone(),
+					author: None,
+				},
+				AuthoredRecord,
+			));
 		}
 	}
 	entity.insert((

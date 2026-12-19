@@ -13,7 +13,9 @@ use beet_ui::prelude::*;
 /// - **The request**: a `RecordParams` built for a request captures its params,
 ///   the url the page was opened at, a navigation, a reload or a move through
 ///   the tab's history alike, so the page reads its url as it is built and
-///   the server's first paint shows it.
+///   the server's first paint shows it. A [`RecordRows`] captures them too,
+///   opening the row its `select` param names, whose own `RecordParams`
+///   writes that name back as another row opens.
 /// - **An edit** of the record, or its base moving as a draft is saved or
 ///   discarded, replaces the params the adapter owns in the url its surface
 ///   shows: no navigation, no route invoked and nothing saved, a tab's own
@@ -32,6 +34,7 @@ pub struct RecordParamsPlugin;
 impl Plugin for RecordParamsPlugin {
 	fn build(&self, app: &mut App) {
 		app.add_observer(capture_request)
+			.add_observer(capture_rows_request)
 			.add_observer(share)
 			.add_systems(PostUpdate, (follow_records, write_urls).chain());
 	}
@@ -90,6 +93,23 @@ fn capture_request(
 	record_params.set_request(params);
 }
 
+/// Observer: capture the params of the request a [`RecordRows`]'s page is
+/// built for, so its first listing opens the row its url selects.
+fn capture_rows_request(
+	ev: On<Insert<RecordRows>>,
+	stack: Option<Res<RequestContextStack>>,
+	mut rows_query: Query<&mut RecordRows, Allow<Held>>,
+) {
+	let Ok(mut rows) = rows_query.get_mut(ev.entity) else {
+		return;
+	};
+	let params = stack
+		.as_ref()
+		.and_then(|stack| stack.try_current())
+		.map(|cx| cx.parts().params().clone());
+	rows.set_request(params);
+}
+
 /// System: each params-bound record edited, or its base moved, since its url
 /// was last written writes its changes into the url its surface shows,
 /// pending until [`write_urls`] writes it.
@@ -118,15 +138,6 @@ fn follow_records(
 			value: record.value.clone(),
 			base: binding.base.clone(),
 		};
-		let Some(written) = written else {
-			// arriving writes nothing
-			commands.entity(entity).insert(now);
-			continue;
-		};
-		if *written == now {
-			continue;
-		}
-		commands.entity(entity).insert(now);
 		let Some((surface, navigator, held)) =
 			surfaces.surface_of(entity).and_then(|surface| {
 				navigators
@@ -136,8 +147,25 @@ fn follow_records(
 			})
 		else {
 			// a page rendered once has no url to write
+			commands.entity(entity).insert(now);
 			continue;
 		};
+		let current = pending
+			.get(&surface)
+			.map(|next| &next.url)
+			.or(held.map(|held| &held.url))
+			.unwrap_or(navigator.current_url());
+		// arriving writes nothing, nor does a record its url already says,
+		// selection and all, so opening a listed row writes its selection
+		if written.is_none_or(|written| *written == now)
+			&& record_params.says_selection(current, binding.selected.as_ref())
+		{
+			if written.is_none() {
+				commands.entity(entity).insert(now);
+			}
+			continue;
+		}
+		commands.entity(entity).insert(now);
 		let next = pending.entry(surface).or_insert_with(|| match held {
 			Some(held) => held.clone(),
 			None => PendingUrl {
@@ -156,7 +184,11 @@ fn follow_records(
 						&binding.base,
 					)
 					.map(|changes| {
-						record_params.url_with(&contract, &next.url, changes)
+						record_params.url_selecting(
+							record_params
+								.url_with(&contract, &next.url, changes),
+							binding.selected.as_ref(),
+						)
 					})
 			});
 		let url = match url {
@@ -364,7 +396,18 @@ mod test {
 				Navigator::in_world(router, home),
 			))
 			.id();
-		drive_while(&mut app, |app| bound(app).is_none()).await;
+		// bound, and its page shown on the host, so an edit has a url to
+		// write, however late the page is bound to its surface
+		drive_while(&mut app, |app| {
+			bound(app).is_none_or(|entity| {
+				app.world_mut()
+					.with_state::<SurfaceQuery, _>(|surfaces| {
+						surfaces.surface_of(entity)
+					})
+					.is_none()
+			})
+		})
+		.await;
 		(app, host)
 	}
 
@@ -384,13 +427,19 @@ mod test {
 		panic!("never settled");
 	}
 
-	/// Drive `app` past the write interval, so a pending url is written.
+	/// Drive `app` past the write interval until no url is pending, so an
+	/// edit staged since is written, waiting on the write itself.
 	async fn drive_past_interval(app: &mut App) {
 		time_ext::sleep(RecordParamsPlugin::WRITE_INTERVAL).await;
-		for _ in 0..4 {
-			app.update();
-			time_ext::sleep_millis(0).await;
-		}
+		app.update();
+		drive_while(app, |app| {
+			app.world_mut()
+				.query::<&super::PendingUrl>()
+				.iter(app.world())
+				.next()
+				.is_some()
+		})
+		.await;
 	}
 
 	/// The params-bound record, once bound.

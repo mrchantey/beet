@@ -227,8 +227,10 @@
 //!                                    a value starting `$` the binding itself
 //!                                    (bx:for="$prop" iterates a list root)
 //! bx:for="$collection:org.beet.beetmania.todo"
-//!                                    {CollectionRows{collection:"org.beet.beetmania.todo"}},
+//!                                    {RecordRows{collection:"org.beet.beetmania.todo"}},
 //!                                    each row its own record of the collection
+//! bx:for="$folder:design/logo"       {RecordRows{folder:"design/logo"}},
+//!                                    each row a document of the folder
 //! <p bx:if="name">..</p>             <Show when=$record:name><template><p>..</p></template></Show>,
 //!                                    a value starting `$` the binding itself,
 //!                                    a fallback the `<Show>` written out with a

@@ -18,6 +18,7 @@ mod reflect_binding;
 pub mod reflect_value_ext;
 #[cfg(feature = "serde")]
 mod resource_binding;
+mod row_mark;
 mod seed_document;
 mod show;
 mod source_binding;
@@ -40,6 +41,7 @@ pub use record_sync::*;
 pub use reflect_binding::*;
 #[cfg(feature = "serde")]
 pub use resource_binding::*;
+pub use row_mark::*;
 pub use seed_document::*;
 pub use show::*;
 pub use source_binding::*;

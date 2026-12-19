@@ -106,6 +106,10 @@ pub struct RecordParamsBinding {
 	/// What the url was laid over, the defaults or the selected record as
 	/// its owner's layer holds it: what the address bar encodes from.
 	pub base: Value,
+	/// What the url's `select` param says with each write, a listed row's
+	/// name, so opening another row rewrites it; `None` leaves the url's
+	/// selection as it stands.
+	pub selected: Option<SmolStr>,
 }
 
 /// What is wrong with what a [`RecordParams`]'s url says, marked on the bound
@@ -505,6 +509,35 @@ impl RecordParams {
 		let params = url.params_mut();
 		params.retain(|_| false);
 		params.extend(kept);
+		url
+	}
+
+	/// Whether `url` already says `selected`, where it is one: a selection
+	/// left as it stands is said by any url.
+	pub fn says_selection(
+		&self,
+		url: &Url,
+		selected: Option<&SmolStr>,
+	) -> bool {
+		match (&self.select, selected) {
+			(Some(select), Some(selected)) => {
+				url.params().get(select) == Some(selected.as_str())
+			}
+			_ => true,
+		}
+	}
+
+	/// `url` saying `selected` in the `select` param, in its place or else
+	/// last, where it is one.
+	pub fn url_selecting(
+		&self,
+		mut url: Url,
+		selected: Option<&SmolStr>,
+	) -> Url {
+		if let (Some(select), Some(selected)) = (&self.select, selected) {
+			url.params_mut()
+				.set(select.clone(), ParamInput::Text(selected.clone()));
+		}
 		url
 	}
 

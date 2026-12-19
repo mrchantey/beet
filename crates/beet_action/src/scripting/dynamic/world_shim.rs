@@ -21,9 +21,11 @@
 /// `world.entity(id)` narrows the same API to one entity, the JS face of an
 /// [`AsyncEntity`]: `get`/`insert`/`remove`/`despawn` with the entity already
 /// supplied, plus the `get_field`/`set_field`/`with_field` record helpers and
-/// a record's verbs, `create_record`/`delete_record`, the recovery pair
-/// `reset_record`/`export_record`, a draft's `save_draft`/`discard_draft`,
-/// a params-bound record's `share_url` and the user's space's
+/// a record's verbs, `create_record`/`delete_record`, a listed row's
+/// `open_record`/`rename_record`/`save_record_as`/`revert_record`/
+/// `commit_record`, the recovery pair `reset_record`/`export_record`, a
+/// draft's `save_draft`/`discard_draft`, a params-bound record's `share_url`
+/// and the user's space's
 /// `reset_space`/`sync_space`. An event script is handed its own event target
 /// as `target`.
 ///
@@ -66,6 +68,11 @@ mod test {
 			"with_field",
 			"create_record",
 			"delete_record",
+			"open_record",
+			"rename_record",
+			"save_record_as",
+			"revert_record",
+			"commit_record",
 			"reset_record",
 			"export_record",
 			"share_url",
@@ -94,6 +101,11 @@ mod test {
 			"set_field",
 			"create_record",
 			"delete_record",
+			"open_record",
+			"rename_record",
+			"save_record_as",
+			"revert_record",
+			"commit_record",
 			"reset_record",
 			"export_record",
 			"share_url",

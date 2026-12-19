@@ -12,7 +12,8 @@ use beet_scene::prelude::*;
 /// one focusable row each in path order: activating one opens its scene,
 /// which is how the editor opens a scene nothing on screen uses, and how it
 /// edits itself. Every scene opens the same whatever format it was compiled
-/// from.
+/// from. Its rows are a [`RecordRows`] over the package's root, deep, the
+/// one lister of a package's documents, each row named by its path.
 ///
 /// Below the rows, a new document: a path typed into its labelled field and
 /// written into the package store as an authored document, a page under a
@@ -22,7 +23,14 @@ use beet_scene::prelude::*;
 pub fn DocumentPicker() -> impl Bundle {
 	rsx! {
 		<div {Classes::new([DOCUMENT_PICKER])}>
-			<div {DocumentPickerRows::default()}/>
+			<div {RecordRows::folder(FwdPath::default()).deep()}>
+				<template {Prefab}>
+					<div
+						{(DocumentPickerRow, Focusable, Classes::new([DOCUMENT_PICKER_ROW]))}
+						tabindex="0"
+					><RowLabel/></div>
+				</template>
+			</div>
 			<div {(Record::inline(value!({ "path": "" })), Classes::new([DOCUMENT_PICKER_NEW]))}>
 				<label>"New document"<TextField
 					field={FieldRef::new("path")}
@@ -34,16 +42,12 @@ pub fn DocumentPicker() -> impl Bundle {
 	}
 }
 
-/// Holds a [`DocumentPicker`]'s rows, remembering the documents they show.
-#[derive(Debug, Default, Component)]
-pub(super) struct DocumentPickerRows {
-	shown: Vec<FwdPath>,
-}
-
-/// One [`DocumentPicker`] row, the document it opens.
-#[derive(Debug, Clone, PartialEq, Eq, Component)]
+/// One [`DocumentPicker`] row, opening the document the [`RecordRow`] it is
+/// in lists.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, Default)]
 #[component(on_add = hook_ext::observe(open_on_activate))]
-pub struct DocumentPickerRow(pub FwdPath);
+pub struct DocumentPickerRow;
 
 /// The create button of a [`DocumentPicker`], writing the document its field
 /// names.
@@ -51,54 +55,25 @@ pub struct DocumentPickerRow(pub FwdPath);
 #[component(on_add = hook_ext::observe(create_on_activate))]
 pub struct NewDocument;
 
-/// System: rebuild each picker's rows as its package's documents change.
-pub(super) fn rebuild_document_pickers(
-	mut pickers: Query<(Entity, &mut DocumentPickerRows, Option<&Children>)>,
-	linked: LinkedPackageQuery,
-	mut commands: Commands,
-) {
-	for (entity, mut rows, children) in pickers.iter_mut() {
-		let documents = linked
-			.get(entity)
-			.map(|linked| {
-				linked
-					.package()
-					.scenes()
-					.0
-					.keys()
-					.cloned()
-					.collect::<Vec<_>>()
-			})
-			.unwrap_or_default();
-		if rows.shown == documents {
-			continue;
-		}
-		for child in children.into_iter().flat_map(|children| children.iter()) {
-			commands.entity(child).despawn();
-		}
-		for document in &documents {
-			let label = document.to_string();
-			commands.spawn(ChildOf(entity)).insert_template(rsx! {
-				<div
-					{(DocumentPickerRow(document.clone()), Focusable, Classes::new([DOCUMENT_PICKER_ROW]))}
-					tabindex="0"
-				>{label}</div>
-			});
-		}
-		rows.shown = documents;
-	}
-}
-
 /// Observer: an activated row asks for its document's scene in the editor.
 fn open_on_activate(
 	ev: On<PointerUp>,
-	rows: Query<&DocumentPickerRow>,
+	pickers: Query<(), With<DocumentPickerRow>>,
+	rows: AncestorQuery<&RecordRow>,
 	mut commands: Commands,
 ) {
-	let Ok(row) = rows.get(ev.event_target()) else {
+	let target = ev.event_target();
+	if !pickers.contains(target) {
+		return;
+	}
+	let Ok(RecordRow {
+		entry: RowEntry::File(path),
+		..
+	}) = rows.get(target)
+	else {
 		return;
 	};
-	commands.trigger(OpenSceneEditor(SceneTarget::document(row.0.clone())));
+	commands.trigger(OpenSceneEditor(SceneTarget::document(path.clone())));
 }
 
 /// Observer: the create button writes an authored document at the path its
@@ -158,17 +133,24 @@ mod test {
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn lists_and_opens_every_document() {
 		let (mut world, _) = test_ext::editor().await;
+		// each row the `<div>` its `<template>` holds, beneath its listed
+		// row, the template's own left out
 		let rows = world
-			.query::<&DocumentPickerRow>()
+			.query_filtered::<(Entity, &ChildOf), With<DocumentPickerRow>>()
 			.iter(&world)
-			.map(|row| row.0.to_string())
+			.filter_map(|(entity, parent)| {
+				let row = world.get::<RecordRow>(parent.parent())?;
+				(row.name.to_string(), entity).xsome()
+			})
 			.collect::<Vec<_>>();
-		rows.xpect_eq(vec!["main.bsx".to_string(), "page.bsx".to_string()]);
-		let main = world
-			.query::<(Entity, &DocumentPickerRow)>()
-			.iter(&world)
-			.find(|(_, row)| row.0.to_string() == "main.bsx")
-			.map(|(entity, _)| entity)
+		rows.iter()
+			.map(|(name, _)| name.clone())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["main.bsx".to_string(), "page.bsx".to_string()]);
+		let main = rows
+			.iter()
+			.find(|(name, _)| name == "main.bsx")
+			.map(|(_, entity)| *entity)
 			.unwrap();
 		test_ext::click_world(&mut world, main);
 		test_ext::settle(&mut world).await;

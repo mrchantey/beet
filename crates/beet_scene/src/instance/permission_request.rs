@@ -1,8 +1,8 @@
 //! [`PermissionRequest`]: the permissions a package requests where a record
 //! of the user's it is not authorized for is bound, and [`AuthorizeRequest`],
 //! the user's Allow.
-use super::named_record::CollectionRows;
 use super::named_record::NamedRecords;
+use super::record_rows::RecordRows;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -111,7 +111,7 @@ impl PermissionRequest {
 					entity
 						.world()
 						.with(move |world: &mut World| {
-							CollectionRows::list_all(world, &collection)
+							RecordRows::list_all(world, &collection)
 						})
 						.await;
 					for (bound, id) in requesting {

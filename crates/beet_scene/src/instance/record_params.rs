@@ -67,9 +67,12 @@ impl RecordParamsBinder {
 		let Ok(entity_ref) = world.get_entity(entity) else {
 			return;
 		};
-		// a template's original is never shown, its clones are
+		// a template's original is never shown, its clones are, and a
+		// binding landed with its `RecordParams`, an open listed row's, is
+		// its list's to keep
 		if entity_ref.contains::<Held>()
 			|| entity_ref.contains::<RecordParamsBound>()
+			|| entity_ref.contains::<RecordParamsBinding>()
 		{
 			return;
 		}
@@ -199,6 +202,7 @@ impl RecordParamsBinder {
 			schema,
 			defaults,
 			base,
+			selected: None,
 		});
 		if let Some(mut record) = entity_mut.get_mut::<Record>() {
 			record.value = value;
@@ -307,6 +311,7 @@ impl RecordParamsBinder {
 					schema,
 					defaults,
 					base: base.clone(),
+					selected: None,
 				});
 				(value != base).then_some((id, value))
 			})

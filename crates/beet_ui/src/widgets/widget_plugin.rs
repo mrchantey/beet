@@ -132,6 +132,9 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// the consent control, drawn wherever a package's ask lands
 	#[cfg(feature = "scene")]
 	app.install_types::<super::permission_prompt::PermissionPromptPlugin>();
+	// a list of records' row labels and its delete's undo
+	#[cfg(feature = "scene")]
+	app.install_types::<super::record_list::RecordListPlugin>();
 	// `Toast` is target-neutral, so its tag registration and expiry timer
 	// belong to the widget set rather than to the one renderer that pops toasts
 	// today (the charcell clipboard). `install_types` is idempotent, so a

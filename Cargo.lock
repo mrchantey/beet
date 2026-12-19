@@ -1311,6 +1311,7 @@ dependencies = [
  "itertools 0.14.0",
  "js-sys",
  "libc",
+ "libm",
  "linkme",
  "md-5 0.11.0",
  "notify",

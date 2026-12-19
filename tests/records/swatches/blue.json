@@ -1,0 +1,4 @@
+{
+	"schema": { "Ref": { "Document": "Swatch.bsx" } },
+	"value": { "hue": "blue" }
+}

@@ -118,6 +118,29 @@ A record anyone reads by name is a record of a collection the entry declares, ad
 <button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'Plant beets'})">Add</button>
 ```
 
+A list of records spreads `{RecordRows}` over an element holding a `<template>`, a row cloned from it per record, each holding its own: a collection's records by key, `collection`, beside the package's files under `folder` by stem, each read as a value of the document `fields` names, a file of other fields left out, so one list shows the package's designs beside the user's own. `bx:for="$collection:<name>"` and `bx:for="$folder:<path>"` are its shorthand. A user's edit of a file is a patch over it in their layer, never a write to it. Each row is marked where it lives, its elements carrying `record-published`, a file only the package holds, `record-changed`, a file the user's patch lies over, or `record-created`, a record the user created, a terminal leading them with the word, and `<RowLabel/>` and `<RowMarkLabel/>` show a row's name and its mark as text. `target.open_record()` opens a row: each element spreading `{RecordRef($entity:<list>)}` binds the open row's record, the row carrying `record-open`, so an editor beside the list edits whichever row is open, and beneath a draft each row keeps its edit, marked unsaved, until it is saved or discarded.
+
+A row answers the rest of the verbs. `create_record(collection, value, key)` creates under `key`, `save_record_as(key)` creates a record of the list's collection from the open row's value, dropping the source's edit once the create lands, `rename_record(key)` moves a record to its key in one write of its layer, `delete_record()` removes it, the page offering its undo in a toast, a create under the same key and value, and `revert_record()` removes the user's patch over a file, which `commit_record()` writes into the file itself instead, refused unless the package's author runs it from its source, so a visitor's save stays a patch of theirs and nothing is released, published or committed to git. A create, save as, rename and delete each write the record's layer beneath any draft, and none overwrites a record held: a key held is refused, as is one that is no legal record key, naming the nearest legal spelling. A rename and a delete act on a record of a collection alone, so a published file offers neither. `select` names the url param holding the open row's name, so the open row and its unsaved edit survive a reload, the session ending with its tab: the edit rides in the url's other params as a selected `RecordParams`'s does, laid into the draft again as the page is built for that url. A list whose layer fails to answer is marked with its failure, its rows kept as last listed, and every list is listed again as a verb or another tab writes.
+
+```html
+<!-- main.bsx: <Collection name="org.beet.beetmania.logo" key="any" fields="design/Logo.bsx"/> -->
+<section {Draft}>
+	<ul bx:ref="logos" {RecordRows{folder:"design/logos", collection:"org.beet.beetmania.logo", fields:"design/Logo.bsx", select:"logo"}}>
+		<template>
+			<li><RowLabel/> <RowMarkLabel/> <button bx:onclick="target.open_record()">Open</button></li>
+		</template>
+	</ul>
+	<div {RecordRef($entity:logos)}>
+		<p>{$record:hue}</p>
+		<button bx:onclick="target.save_record_as('coral')">Save as coral</button>
+		<button bx:onclick="target.rename_record('teal')">Rename</button>
+		<button bx:onclick="target.delete_record()">Delete</button>
+		<button bx:onclick="target.revert_record()">Revert</button>
+	</div>
+	<button bx:onclick="target.save_draft()">Save</button>
+</section>
+```
+
 A record that does not exist reads its default, and a record its layer cannot answer is never read as one that does not exist. A layer that did not answer, refused, or answered bytes that are no value fails the record, as does a named record whose collection's fields refuse what is stored, `invalid`, or whose fields cannot be resolved. A failed record keeps its default on screen and is marked: its elements carry the classes `record-failed` and `record-<kind>`, ie `record-invalid`, for a page to style in its own words, and a terminal leads them with `[invalid]`. Nothing is written to it while it is failed, an edit made meanwhile staying on the page, and the next build of the scene reads it again. Its bytes are never rewritten until its owner acts: `target.reset_record()` removes what is stored, so the record reads its default again with any edit laid over it, and `await target.export_record()` answers `{ row, failure }`, the row as written and why it failed, to keep or repair by hand.
 
 A subtree spreading `{Draft}` edits a draft: every record a write beneath it reaches is written to the session, read beneath it over what is stored, so the subtree sees its edits while every element beside it shows the saved value, and each element bound to a drafted record carries the class `record-unsaved`, a terminal leading it with `[unsaved]`. `target.save_draft()` writes the draft into each record's own layer, one write per layer, and `target.discard_draft()` drops it with nothing written, each emptying the draft so every element beneath it reads what is stored again. A reset in a draft is an edit like any other, setting the working value to its fields' defaults until it is saved, while a reset outside one removes the record, so it reads its defaults and nothing stores them. A draft's tables are its own, so it sits on an element declaring none.

@@ -61,7 +61,7 @@ path = "tests/test_test.rs"
 
 
 [features]
-default = ["std"]
+default = ["std", "libm"]
 std = [
 	"bevy_color",
 	"bevy/std",
@@ -98,9 +98,15 @@ std = [
 # vendored bevy_async bridge + beet's high-level AsyncWorld/AsyncEntity layer.
 # std-independent: only the default task spawner differs by target.
 bevy_async = ["dep:beet_async"]
-# no_std build for bare-metal targets (e.g. esp32): the libm / critical-section
-# shims bevy needs without std. Capabilities like `bevy_color` are opt-in.
-embedded = ["bevy/libm", "bevy/critical-section"]
+# no_std build for bare-metal targets (e.g. esp32): the libm math and the
+# critical-section shim bevy needs without std. Capabilities like
+# `bevy_color` are opt-in.
+embedded = ["libm", "bevy/critical-section"]
+# One float math on every target: bevy_math, glam and bevy_color compute with
+# the `libm` crate, as does `math_ext`, so a page the server renders and the tab
+# that boots it agree to the last digit. Default, so a consumer wanting the
+# platform's faster float math on native opts out with `default-features = false`.
+libm = ["dep:libm", "bevy/libm"]
 ctrlc = ["dep:ctrlc"]
 tokio = ["dep:tokio"]
 nightly = []
@@ -253,6 +259,7 @@ linkme = { version = "0.3", optional = true }
 critical-section = { version = "1", optional = true }
 bytes.workspace = true
 bevy.workspace = true
+libm = { workspace = true, optional = true }
 bevy_reflect.workspace = true
 
 #💡 utils

@@ -1,8 +1,10 @@
 //! The marks of a record's state, and their Material Design 3 rules: a
 //! failed record ([`RecordFailure::classes`]) or one whose url does not read
 //! ([`RecordParamsFault::classes`]), one a draft holds unsaved
-//! ([`UnsavedRecord::CLASS`]) and one its url no longer says
-//! ([`RecordParamsStale::classes`]).
+//! ([`UnsavedRecord::CLASS`]), one its url no longer says
+//! ([`RecordParamsStale::classes`]), and a listed row's, the file a user's
+//! patch lies over ([`RowMark::Changed`]) and the row its list has open
+//! ([`OpenedRow::CLASS`]).
 //!
 //! The web underlines what an element shows of the record, the terminal
 //! leads it with the state in brackets instead (`[invalid]`, `[unsaved]`),
@@ -57,4 +59,22 @@ pub fn record_params_stale() -> Rule {
 		.with_canonical(DecorationLine::underline())
 		.with_value(style::properties::DecorationStyleProp, DecorationStyle::Double)
 		.with_token(style::properties::DecorationColor, colors::Error).unwrap()
+}
+
+/// A listed file the user's patch lies over, underlined in the
+/// secondary color: what it shows is theirs, over what its package holds.
+pub fn record_changed() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Screen)
+		.with_selector(Selector::class(RowMark::Changed.class()))
+		.with_canonical(DecorationLine::underline())
+		.with_value(style::properties::DecorationStyleProp, DecorationStyle::Solid)
+		.with_token(style::properties::DecorationColor, colors::Secondary).unwrap()
+}
+
+/// The row its list has open, filled with the secondary container.
+pub fn record_open() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(OpenedRow::CLASS))
+		.with_token(style::properties::BackgroundColor, colors::SecondaryContainer).unwrap()
 }
