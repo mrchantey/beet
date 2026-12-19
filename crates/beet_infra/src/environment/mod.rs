@@ -4,13 +4,16 @@
 //! [`Fragment`]s beneath it that it shares with other environments, and an
 //! engine component beside it or on an ancestor. Each engine component lands
 //! the erased [`EnvironmentEngine`] on its entity, which verifies or builds
-//! the environment and starts a process in it with a live two-way stream:
+//! the environment and starts a process in it with a live two-way stream,
+//! killed with all it started when its handle drops or this process ends,
+//! however it ends. What an engine cannot carry it refuses by name
+//! ([`EngineLimits`]):
 //!
-//! | Engine | Kind | Provisioned by |
-//! | --- | --- | --- |
-//! | [`HostEngine`] | `host`, the machine as it is | verifying its tools |
-//! | [`HakoniwaEngine`] | `sandbox`, linked | verifying its tools |
-//! | [`PodmanEngine`] | `container`, driven as a binary | building its image |
+//! | Engine | Kind | Provisioned by | Refuses |
+//! | --- | --- | --- | --- |
+//! | [`HostEngine`] | `host`, the machine as it is | verifying its tools | a closed network, a read only share, a mask |
+//! | [`HakoniwaEngine`] | `sandbox`, linked | verifying its tools | nothing |
+//! | [`PodmanEngine`] | `container`, driven as a binary | building its image | subordinate ids |
 //!
 //! [`ProvisionEnvironment`] and [`RunInEnvironment`] are the routes over
 //! whichever environment they sit beneath, resolved by [`EnvironmentQuery`],

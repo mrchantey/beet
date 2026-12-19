@@ -22,8 +22,12 @@ into a directory of its own per image (`ImageBuildDir`).
     beet --entry=examples/infra/environments.bsx container provision
     beet --entry=examples/infra/environments.bsx sandbox run --cwd=. -- cargo test -p beet_infra
 
-`sandbox` needs unprivileged user namespaces and the user's systemd for its
-memory ceiling, `container` needs podman.
+`host` runs each process in a systemd user scope of its own, `sandbox` needs
+unprivileged user namespaces and the user's systemd for its memory ceiling,
+`container` needs podman. A run's process and all it started are killed when
+its caller goes away, and its stdin is the request's body. The `infra`
+fragment's provision fills the runner's tofu plugin cache, under `home/`, from
+the network once.
 -->
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>

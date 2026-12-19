@@ -48,6 +48,14 @@ impl Provider {
 		version: Cow::Borrowed("5.26.0"),
 	};
 
+	/// Every provider beet's configs pin, which a plugin cache holds for an
+	/// offline init.
+	pub const PINNED: [Self; 2] = [Self::AWS, Self::CLOUDFLARE];
+
+	/// Where a home caches downloaded providers, unless
+	/// `TF_PLUGIN_CACHE_DIR` names another.
+	pub const PLUGIN_CACHE: &str = ".cache/tofu-plugins";
+
 	/// Create a custom provider definition pinned to the exact `version`.
 	pub fn new(
 		name: impl Into<String>,

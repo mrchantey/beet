@@ -129,8 +129,9 @@ bindings_aws_all = [
 bindings_cloudflare_common = []
 # Environments and their engines: `host`, and `container` by podman, driven.
 environments = ["dep:blocking"]
-# The `sandbox` environment, hakoniwa linked, on Linux alone.
-env_sandbox = ["environments", "dep:hakoniwa"]
+# The `sandbox` environment, hakoniwa linked, on Linux alone, `libc` killing
+# a sandbox by its pidfd.
+env_sandbox = ["environments", "dep:hakoniwa", "dep:libc"]
 
 [[bin]]
 name = "bindings"
@@ -165,6 +166,7 @@ prettyplease = { workspace = true, optional = true }
 # the `sandbox` engine, Linux namespaces; `cgroups` for an environment's
 # memory ceiling, under the user's systemd
 hakoniwa = { workspace = true, optional = true, features = ["cgroups"] }
+libc = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 async-process = { workspace = true }

@@ -57,6 +57,8 @@ pub struct Environment {
 	pub masks: Vec<AbsPath>,
 	/// What it reaches of the network.
 	pub network: Network,
+	/// The user ids a process inside holds.
+	pub ids: UserIds,
 	/// The host's variables a process inside starts with as the host holds
 	/// them, ie `PATH` or `USER`; one the host lacks stays unset.
 	#[set_with(skip)]
@@ -99,6 +101,19 @@ pub enum Network {
 		/// The gateway's socket.
 		socket: AbsPath,
 	},
+}
+
+/// The user ids a process inside an environment holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub enum UserIds {
+	/// The operator's own id alone, seen as itself.
+	#[default]
+	Own,
+	/// The operator's own as root, and the operator's subordinate ids
+	/// (`/etc/subuid`, `/etc/subgid`) beneath it, so a process inside may
+	/// hand ids of its own out, ie rootless podman running a container.
+	Subordinate,
 }
 
 impl Environment {

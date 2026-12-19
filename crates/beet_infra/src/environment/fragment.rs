@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// A part of an environment's declaration several environments include, ie
@@ -36,6 +37,10 @@ pub struct Tool {
 	pub name: SmolStr,
 	/// The program and arguments that answer when it is present.
 	pub probe: Vec<SmolStr>,
+	/// The program and arguments that install it into the environment's
+	/// home where the probe fails, ie the tofu plugin cache; empty where the
+	/// machine or the image holds it.
+	pub install: Vec<SmolStr>,
 }
 
 impl Fragment {
@@ -62,12 +67,15 @@ impl Fragment {
 	}
 
 	/// The `infra` fragment: what `beet_infra`'s suite drives beside cargo,
-	/// opentofu, an ssh server, and zig under `cargo-zigbuild`.
+	/// opentofu with every provider its configs pin in the plugin cache
+	/// under the environment's home, an ssh server, and zig under
+	/// `cargo-zigbuild`.
 	pub fn infra() -> Self {
 		Self {
 			name: "infra".into(),
 			tools: vec![
 				Tool::new("tofu", ["tofu", "version"]),
+				Tool::tofu_plugins(),
 				Tool::new("sshd", ["sh", "-c", "command -v sshd"]),
 				Tool::new("zig", ["zig", "version"]),
 				Tool::new("cargo-zigbuild", ["cargo-zigbuild", "--version"]),
@@ -140,7 +148,62 @@ impl Tool {
 		Self {
 			name: name.into(),
 			probe: probe.into_iter().map(Into::into).collect(),
+			install: Vec::new(),
 		}
+	}
+
+	/// Installs the tool with `install` where its probe fails.
+	pub fn with_install(
+		mut self,
+		install: impl IntoIterator<Item = impl Into<SmolStr>>,
+	) -> Self {
+		self.install = install.into_iter().map(Into::into).collect();
+		self
+	}
+
+	/// Every pinned provider ([`terra::Provider::PINNED`]) in the tofu
+	/// plugin cache, which `beet_infra`'s suite inits from with no network:
+	/// installed into the environment's home by one networked init.
+	pub fn tofu_plugins() -> Self {
+		// the cache as tofu.rs resolves it, from inside the environment
+		let cache = format!(
+			"cache=\"${{TF_PLUGIN_CACHE_DIR:-$HOME/{}}}\"",
+			terra::Provider::PLUGIN_CACHE
+		);
+		let probe = terra::Provider::PINNED
+			.iter()
+			.map(|provider| {
+				format!(
+					"test -d \"$cache/registry.opentofu.org/{}/{}\"",
+					provider.short_source(),
+					provider.version
+				)
+			})
+			.collect::<Vec<_>>()
+			.join(" && ");
+		let required = terra::Provider::PINNED
+			.iter()
+			.map(|provider| {
+				format!(
+					r#""{}":{{"source":"{}","version":"{}"}}"#,
+					provider.local_name(),
+					provider.short_source(),
+					provider.constraint()
+				)
+			})
+			.collect::<Vec<_>>()
+			.join(",");
+		let config = format!(
+			r#"{{"terraform":{{"required_providers":{{{required}}}}}}}"#
+		);
+		// a throwaway work directory, its config passed as `$1`
+		let install = format!(
+			"set -e; {cache}; mkdir -p \"$cache\"; work=$(mktemp -d); \
+			trap 'rm -rf \"$work\"' EXIT; printf %s \"$1\" > \"$work/main.tf.json\"; \
+			cd \"$work\"; TF_PLUGIN_CACHE_DIR=\"$cache\" tofu init -input=false >&2"
+		);
+		Self::new("tofu plugins", ["sh", "-c", &format!("{cache}; {probe}")])
+			.with_install(["sh", "-c", &install, "sh", &config])
 	}
 
 	/// The program the tool is, the first word of its name.
@@ -152,5 +215,13 @@ impl Tool {
 	pub fn probe_process(&self) -> ChildProcess {
 		ChildProcess::new(self.probe[0].clone())
 			.with_args(self.probe[1..].iter().cloned())
+	}
+
+	/// The install as a process, `None` where it declares none.
+	pub fn install_process(&self) -> Option<ChildProcess> {
+		let (program, args) = self.install.split_first()?;
+		ChildProcess::new(program.clone())
+			.with_args(args.iter().cloned())
+			.xsome()
 	}
 }

@@ -47,7 +47,7 @@ fn plugin_cache_dir() -> Option<AbsPath> {
 		Ok(dir) if !dir.is_empty() => AbsPath::new(dir.as_str()).ok()?,
 		_ => AbsPath::new(env_ext::var("HOME").ok()?.as_str())
 			.ok()?
-			.join(".cache/tofu-plugins"),
+			.join(terra::Provider::PLUGIN_CACHE),
 	};
 	fs_ext::create_dir_all(&dir).ok()?;
 	Some(dir)

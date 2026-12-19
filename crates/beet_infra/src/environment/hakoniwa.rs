@@ -1,13 +1,19 @@
 use crate::prelude::*;
+use beet_core::exports::async_channel;
 use beet_core::prelude::*;
 
 /// `sandbox`: hakoniwa, linked (design item 50). The host's own tools read
-/// only, a fresh `/dev` and `/tmp`, and writes confined to the writable
-/// shares, in new user, mount and pid namespaces, and a network namespace
-/// unless the network is open.
+/// only, a fresh `/dev`, `/tmp` and `/run`, and writes confined to the
+/// writable shares, in new user, mount and pid namespaces, and a network
+/// namespace unless the network is open. It carries everything an
+/// environment declares, [`UserIds::Subordinate`] through `newuidmap` and
+/// `newgidmap`.
 ///
 /// hakoniwa forks this process and sets the namespaces up before its `exec`,
-/// so a process is started off the async executor.
+/// its fork dying with the thread that made it, so each process is started
+/// and waited on by a thread of its own that lives exactly as long. The
+/// process is pid 1 of its namespace, so killing it, as dropping its handle
+/// does, kills all it started.
 #[derive(Debug, Clone, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = EnvironmentEngine::on_insert::<Self>)]
@@ -31,6 +37,9 @@ impl HakoniwaEngine {
 			.map_err(|err| bevyhow!("sandbox rootfs: {err}"))?
 			.devfsmount("/dev")
 			.tmpfsmount("/tmp")
+			// the host's `/run` is never seen, and a podman inside writes its
+			// own state there
+			.tmpfsmount("/run")
 			// a bind's remount keeps the flags its source locks, ie sysfs's
 			// `nodev` and `noexec`, which a user namespace may never drop
 			.runctl(hakoniwa::Runctl::MountFallback);
@@ -65,8 +74,15 @@ impl HakoniwaEngine {
 			resources.memory(memory);
 			container.cgroups_resources(resources);
 		}
+		// a podman inside reads which cgroup version the host runs
+		if environment.ids == UserIds::Subordinate {
+			let (uid, gid) = SubordinateIds::current()?;
+			container.uidmaps(&uid.maps());
+			container.gidmaps(&gid.maps());
+			container.bindmount_ro("/sys/fs/cgroup", "/sys/fs/cgroup");
+		}
 		match &environment.network {
-			// `/etc/resolv.conf` links under `/run`, which is not mounted: its
+			// `/etc/resolv.conf` links under `/run`, which is private: its
 			// target is bound alone
 			Network::Open => {
 				if let Ok(resolver) = std::fs::canonicalize("/etc/resolv.conf")
@@ -188,41 +204,65 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 			.collect::<Vec<_>>();
 		Box::pin(async move {
 			let container = container?;
-			let mut child = blocking::unblock(move || {
-				let mut command = container.command(&program);
-				command
-					.args(&args)
-					.current_dir(cwd.to_string())
-					.stdin(hakoniwa::Stdio::piped())
-					.stdout(hakoniwa::Stdio::piped())
-					.stderr(hakoniwa::Stdio::piped());
-				for (key, value) in &envs {
-					command.env(key, value);
-				}
-				command.spawn()
-			})
-			.await
-			.map_err(|err| bevyhow!("sandbox spawn: {err}"))?;
-			let stdin = child
-				.stdin
-				.take()
-				.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
-			let stdout = child
-				.stdout
-				.take()
-				.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
-			let stderr = child
-				.stderr
-				.take()
-				.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
+			let (spawned_send, spawned) = async_channel::bounded(1);
+			let (exited_send, exited) = async_channel::bounded(1);
+			std::thread::Builder::new()
+				.name("beet-sandbox".into())
+				.spawn(move || {
+					let mut command = container.command(&program);
+					command
+						.args(&args)
+						.current_dir(cwd.to_string())
+						.stdin(hakoniwa::Stdio::piped())
+						.stdout(hakoniwa::Stdio::piped())
+						.stderr(hakoniwa::Stdio::piped());
+					for (key, value) in &envs {
+						command.env(key, value);
+					}
+					let mut child = match command.spawn() {
+						Ok(child) => child,
+						Err(err) => {
+							spawned_send.send_blocking(Err(err)).ok();
+							return;
+						}
+					};
+					// opened before the wait below reaps it, so the kill can
+					// never reach another process given the same pid
+					let pidfd = PidFd::open(child.id());
+					let pipes = (
+						child.stdin.take(),
+						child.stdout.take(),
+						child.stderr.take(),
+					);
+					spawned_send.send_blocking(Ok((pipes, pidfd))).ok();
+					exited_send.send_blocking(child.wait()).ok();
+				})?;
+			let ((stdin, stdout, stderr), pidfd) = spawned
+				.recv()
+				.await
+				.map_err(|_| bevyhow!("sandbox spawn: its thread ended"))?
+				.map_err(|err| bevyhow!("sandbox spawn: {err}"))?;
+			let kill = match pidfd {
+				Some(pidfd) => KillOnDrop::new(move || pidfd.kill()),
+				None => KillOnDrop::new(|| {}),
+			};
+			let stdin =
+				stdin.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
+			let stdout =
+				stdout.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
+			let stderr =
+				stderr.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
 			EnvironmentProcess::new(stdin, stdout, stderr, async move {
-				let status = blocking::unblock(move || child.wait())
+				let status = exited
+					.recv()
 					.await
+					.map_err(|_| bevyhow!("sandbox wait: its thread ended"))?
 					.map_err(|err| bevyhow!("sandbox wait: {err}"))?;
+				kill.disarm();
 				match status.exit_code {
 					Some(code) => Ok(code),
-					// the whole sandbox killed, ie at its memory ceiling, its
-					// process with it
+					// the whole sandbox killed, ie at its memory ceiling or by
+					// its dropped handle, its process with it
 					None if status.reason == Self::KILLED => Ok(128 + 9),
 					// a setup failure inside never ran the program
 					None if status.code == Self::SETUP_FAILURE => {
@@ -234,5 +274,108 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 			})
 			.xok()
 		})
+	}
+}
+
+/// A process's pidfd, which signals that process alone however long it is
+/// held, unlike its pid, which is free for reuse once it is reaped.
+struct PidFd(std::os::fd::OwnedFd);
+
+impl PidFd {
+	/// Opens `pid`'s pidfd, `None` where the kernel has none (before 5.3).
+	fn open(pid: u32) -> Option<Self> {
+		use std::os::fd::FromRawFd;
+		// SAFETY: `pidfd_open` takes a pid and no flags, and answers a new
+		// file descriptor this process owns, or -1
+		let fd = unsafe {
+			libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0)
+		};
+		// SAFETY: a nonnegative answer is a descriptor no one else holds
+		(fd >= 0).then(|| {
+			Self(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as i32) })
+		})
+	}
+
+	/// Sends `SIGKILL`, a no-op once the process is reaped.
+	fn kill(&self) {
+		use std::os::fd::AsRawFd;
+		// SAFETY: a valid pidfd, a signal number, no siginfo and no flags
+		unsafe {
+			libc::syscall(
+				libc::SYS_pidfd_send_signal,
+				self.0.as_raw_fd(),
+				libc::SIGKILL,
+				core::ptr::null::<libc::siginfo_t>(),
+				0u32,
+			);
+		}
+	}
+}
+
+/// The operator's subordinate range of one kind of id, `/etc/subuid` or
+/// `/etc/subgid`, and the operator's own id, which maps to root beside it.
+struct SubordinateIds {
+	/// The operator's own id.
+	own: u32,
+	/// The first subordinate id.
+	start: u32,
+	/// How many subordinate ids follow it.
+	count: u32,
+}
+
+impl SubordinateIds {
+	/// The operator's user and group ranges.
+	fn current() -> Result<(Self, Self)> {
+		// SAFETY: `getuid` and `getgid` never fail
+		let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+		let name = Self::user_name(uid)?;
+		(
+			Self::read("/etc/subuid", uid, &name)?,
+			Self::read("/etc/subgid", gid, &name)?,
+		)
+			.xok()
+	}
+
+	/// The maps a user namespace takes, `(inside, outside, count)`: the
+	/// operator as root, and the subordinate range from 1.
+	fn maps(&self) -> [(u32, u32, u32); 2] {
+		[(0, self.own, 1), (1, self.start, self.count)]
+	}
+
+	/// The first range `path` grants `own` by id or by `name`.
+	fn read(path: &str, own: u32, name: &str) -> Result<Self> {
+		fs_ext::read_to_string(path)?
+			.lines()
+			.filter_map(|line| {
+				let mut fields = line.trim().split(':');
+				let (owner, start, count) =
+					(fields.next()?, fields.next()?, fields.next()?);
+				(owner == name || owner == own.to_string()).then_some(())?;
+				Self {
+					own,
+					start: start.parse().ok()?,
+					count: count.parse().ok()?,
+				}
+				.xsome()
+			})
+			.next()
+			.ok_or_else(|| {
+				bevyhow!(
+					"{path} grants {name} no subordinate ids, which an \
+					environment mapping them needs"
+				)
+			})
+	}
+
+	/// The name `/etc/passwd` gives `uid`.
+	fn user_name(uid: u32) -> Result<String> {
+		fs_ext::read_to_string("/etc/passwd")?
+			.lines()
+			.find_map(|line| {
+				let fields = line.split(':').collect::<Vec<_>>();
+				(fields.get(2)? == &uid.to_string())
+					.then(|| fields[0].to_string())
+			})
+			.ok_or_else(|| bevyhow!("/etc/passwd names no user {uid}"))
 	}
 }

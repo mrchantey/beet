@@ -1420,6 +1420,7 @@ dependencies = [
  "bytes",
  "hakoniwa",
  "heck",
+ "libc",
  "pretty_env_logger",
  "prettyplease 0.2.37",
  "proc-macro2",
