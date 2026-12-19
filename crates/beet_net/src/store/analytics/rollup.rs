@@ -257,6 +257,7 @@ impl TableStoreRow for AnalyticsRollup {
 	}
 }
 
+#[cfg(feature = "json")]
 impl AnalyticsRollup {
 	/// The [`version`](Self::version) a stored row was written at, `None`
 	/// where it holds none.
