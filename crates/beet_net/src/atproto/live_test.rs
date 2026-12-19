@@ -118,3 +118,14 @@ async fn reads_the_live_appview() {
 		.uri
 		.xpect_eq(uris[0].clone());
 }
+
+/// beet.org's author feed lists its own posts, each authored by it, paged to
+/// its end.
+#[ignore = "live: talks to the public network"]
+#[beet_core::test(timeout_ms = 60_000)]
+async fn reads_a_live_author_feed() {
+	let did = Did::parse(BEET_ORG).unwrap();
+	let posts = AppView::default().author_posts(&did).await.unwrap();
+	posts.len().xpect_greater_than(0);
+	posts.iter().all(|post| post.author.did == did).xpect_true();
+}

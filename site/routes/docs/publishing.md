@@ -60,7 +60,11 @@ A thread syndicates less than a top-level post: a reply reaches its thread's rea
 
 An announcement is what its page says. Its text is the page's description, its links, mentions and hashtags made live; its `createdAt` is the page's `created`; its link card carries the page's url, title, description and social card. Every run compares each announcement with what its page now implies and rewrites any that differ in place, `createdAt` and its thread included, since the author is in charge of when a thing was written. Naming it is only needed for its first announcement.
 
-Bluesky's AppView ignores an edited post, so the app may go on showing the post as first indexed. The repo is accurate, and an AppView may catch up later.
+Bluesky's AppView ignores an edited post, so the app goes on showing the post as first indexed: the repo is accurate, the app is not. `--reannounce=<name>` deletes an announcement and posts it afresh at what its page now implies, its thread's replies with it, for a change the app must show. Its replies, reposts and likes go with the old post.
+
+## Dates on the same day
+
+An AppView lists one post an author dates a given instant in their profile feed, and keeps the instant even once that post is deleted, so posts sharing a `created` day would collapse into one entry. An account's announcements dated the same day are therefore a second apart, in the order they are announced: each folder index ahead of its items, the items in their folder's order, so a thread reads top to bottom. The second comes from the content alone, so a second run dates each the same, while the millisecond is the post's own: a new post takes one that is never 0, as a day's start is, nor that of the post it replaces, and a post in its second stands as written. A `created` written with a time is dated to its second. `beet social probe` checks every announcement is listed in its account's author feed, naming the `--reannounce` for one that is not.
 
 ## Identity follows redirects
 
@@ -84,5 +88,5 @@ The accident to avoid is the current post whose `created` is a stale UTC day, ie
 
 - `site/main.bsx`, "The publication", lists the verbs and what each writes.
 - `FolderMeta` declares `threaded_announce`, beside `DocMeta` and `RouteMeta` in the [router crate](/docs/crates/beet_router)'s metadata.
-- An account with `auto_repost` reposts every announcement crediting it as an author, except those of a publication nested in one it publishes, so a folder published from its own account is never syndicated by the site around it.
+- An account with `auto_repost` reposts every announcement crediting it as an author, except those of a publication nested in one it publishes, so a folder published from its own account is never syndicated by the site around it. A backfill, an announcement dated more than 23 hours before the run, is never reposted, since a repost is dated when made and would surface it in followers' timelines as news; a repost it already has stays.
 - The [router crate](/docs/crates/beet_router) declares `<StandardSite/>` and the publish steps.

@@ -30,6 +30,8 @@ impl AppView {
 	pub const PUBLIC: &'static str = "https://public.api.bsky.app";
 	/// The most uris one `getPosts` call takes.
 	pub const MAX_GET_POSTS_URIS: usize = 25;
+	/// The most entries one `getAuthorFeed` page holds.
+	pub const MAX_AUTHOR_FEED_PAGE: usize = 100;
 	/// Bluesky's Discover feed, a stable published generator for demos and
 	/// live tests of [`AppView::get_feed`].
 	pub const DISCOVER_FEED: &'static str = "at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot";
@@ -87,6 +89,44 @@ impl AppView {
 		.await?
 		.json::<GetFeedResponse>()
 		.await
+	}
+
+	/// Every post `actor` authored as their author feed lists it, replies
+	/// included, newest first, paged to its end. A post the AppView does not
+	/// list is absent, ie one it collapsed with another the author dated the
+	/// same instant, as are the author's reposts.
+	pub async fn author_posts(&self, actor: &Did) -> Result<Vec<PostView>> {
+		let mut posts = Vec::new();
+		let mut cursor = None::<SmolStr>;
+		loop {
+			let request = self
+				.xrpc("app.bsky.feed.getAuthorFeed")
+				.with_param("actor", &actor.to_string())
+				.with_param("filter", "posts_with_replies")
+				.with_param("limit", &Self::MAX_AUTHOR_FEED_PAGE.to_string());
+			let page = match &cursor {
+				Some(cursor) => request.with_param("cursor", cursor),
+				None => request,
+			}
+			.send()
+			.await?
+			.into_result()
+			.await?
+			.json::<GetFeedResponse>()
+			.await?;
+			let ended = page.feed.is_empty();
+			posts.extend(
+				page.feed
+					.into_iter()
+					.map(|entry| entry.post)
+					.filter(|post| &post.author.did == actor),
+			);
+			match page.cursor {
+				Some(next) if !ended => cursor = Some(next),
+				_ => break,
+			}
+		}
+		Ok(posts)
 	}
 
 	/// The thread around the post at `uri`: its replies `depth` levels down

@@ -31,8 +31,13 @@ use beet_net::prelude::*;
 /// embeds its `link_url`, `video_url` or `image_url`, the first it declares,
 /// with no thumb and no refs. A run rewrites a post differing from what it
 /// announces in place (`putRecord`), `createdAt` and its reply included,
-/// since the author is in charge; Bluesky's AppView ignores an edit, so the
-/// repo is accurate and an AppView may catch up. A text over a Bluesky
+/// since the author is in charge; Bluesky's AppView ignores an edit, so
+/// `--reannounce` deletes an announcement and posts it afresh, its posted
+/// replies with it, where the app must show the change. An account's
+/// announcements dated the same instant are a second apart in announcement
+/// order ([`Announceable::offset`]), an AppView listing one post an author
+/// dates an instant, and each new post takes a millisecond of its own in
+/// that second, as an AppView keeps the instant of a deleted post. A text over a Bluesky
 /// post's 300 graphemes refuses the run before any write, dry run included,
 /// and `beet check` flags such a description beforehand.
 ///
@@ -47,6 +52,8 @@ use beet_net::prelude::*;
 ///
 /// A repost is found by its subject, and only reposts of a publication's
 /// announcements are ever the run's, an author's own reposts staying theirs.
+/// A backfill, an announcement dated more than
+/// [`ARCHIVE_AFTER`](Publishing::ARCHIVE_AFTER) before the run, gains none.
 /// An account never reposts the announcements of a publication nested in
 /// one it publishes, so a folder published from its own account is never
 /// syndicated by the site around it.
@@ -74,18 +81,32 @@ pub async fn StandardSiteAnnounce(
 			site.announceable(name).map(|(_, item)| item.name.clone())
 		})
 		.collect::<Result<Vec<_>>>()?;
-	site.refuse_announcements(&announce, Timestamp::now())
-		.await?;
+	let reannounced = announce
+		.reannounce
+		.iter()
+		.map(|name| site.announceable(name).map(|(_, item)| item.name.clone()))
+		.collect::<Result<Vec<_>>>()?;
+	let now = Timestamp::now();
+	site.refuse_announcements(&announce, now).await?;
 	for publishing in &site.publications {
 		let mut records = publishing.records().await?;
 		let posts = publishing.pds.list::<FeedPost>().await?;
 		// each announcement as it stands, by name, with its reply
 		let mut posted =
 			HashMap::<FwdPath, (StrongRef, Option<ReplyRef>)>::default();
-		// each announcement and the accounts it credits, for the reposts
-		let mut credited = Vec::<(StrongRef, Vec<Did>)>::new();
+		// each announcement, the accounts it credits and its date, for the
+		// reposts
+		let mut credited = Vec::<Credited>::new();
+		// the posts deleted to be posted afresh, whose reposts go with them
+		let mut replaced = Vec::<AtUri>::new();
 		for item in &publishing.announceables {
-			let first = named.contains(&item.name);
+			// a posted reply to a reannounced post is reannounced with it
+			let renewed = reannounced.contains(&item.name)
+				|| item
+					.thread
+					.as_ref()
+					.is_some_and(|root| reannounced.contains(root));
+			let mut first = named.contains(&item.name);
 			let document = match item.document_page() {
 				Some(page) => {
 					match publishing.published(&records, page)?.cloned() {
@@ -101,7 +122,19 @@ pub async fn StandardSiteAnnounce(
 				}
 				None => None,
 			};
-			let existing = publishing.announced(&records, item, &posts)?;
+			let mut existing = publishing.announced(&records, item, &posts)?;
+			// the instant a deleted predecessor held, which an AppView keeps
+			let mut predecessor = None;
+			if renewed && let Some(entry) = existing.take() {
+				predecessor = Timestamp::parse_iso8601(&entry.value.created_at);
+				publishing
+					.pds
+					.delete_record(&FeedPost::COLLECTION, entry.rkey())
+					.await?;
+				info!("{}", ConvergeVerb::Removed.line(dry_run, &entry.uri));
+				replaced.push(entry.uri.clone());
+				first = true;
+			}
 			if existing.is_none() && !first {
 				continue;
 			}
@@ -132,19 +165,21 @@ pub async fn StandardSiteAnnounce(
 				item,
 				document.as_ref(),
 				existing.as_ref(),
+				predecessor,
 				reply.clone(),
 			)
 			.await?;
 			posted.insert(item.name.clone(), (post.clone(), reply));
-			credited.push((
-				post.clone(),
-				publishing
+			credited.push(Credited {
+				post: post.clone(),
+				accounts: publishing
 					.contributors(&world, &item.name, &item.meta)
 					.await?
 					.into_iter()
 					.map(|contributor| contributor.did)
 					.collect(),
-			));
+				at: Publishing::announced_at(item)?,
+			});
 			let Some(document) = document else {
 				continue;
 			};
@@ -178,6 +213,8 @@ pub async fn StandardSiteAnnounce(
 			publishing,
 			&site.enclosing(publishing),
 			&credited,
+			&replaced,
+			now,
 			&mut input,
 			dry_run,
 		)
@@ -190,13 +227,15 @@ impl StandardSiteAnnounce {
 	/// Converge the announcement of `item`, its standard site `document`
 	/// where it has one, on what it announces: `existing` rewritten in place
 	/// where it differs, else a post created, replying where `reply` names a
-	/// thread. Answers the post as it stands.
+	/// thread, never at the instant a deleted `predecessor` held. Answers the
+	/// post as it stands.
 	async fn converge(
 		publishing: &Publishing,
 		records: &StandardSiteRecords,
 		item: &Announceable,
 		document: Option<&RecordEntry<StandardSiteDocument>>,
 		existing: Option<&RecordEntry<FeedPost>>,
+		predecessor: Option<Timestamp>,
 		reply: Option<ReplyRef>,
 	) -> Result<StrongRef> {
 		let url = publishing.url(item)?.ok_or_else(|| {
@@ -268,10 +307,17 @@ impl StandardSiteAnnounce {
 		let text =
 			RichText::resolve(Publishing::announcement(item)?, &default())
 				.await?;
+		let created_at = Self::created_at(
+			Publishing::announced_at(item)?,
+			existing.and_then(|entry| {
+				Timestamp::parse_iso8601(&entry.value.created_at)
+			}),
+			predecessor,
+		);
 		let wanted = FeedPost {
 			embed: Some(card.into_union()?),
 			reply,
-			..FeedPost::new(text, Publishing::announced_at(item)?)
+			..FeedPost::new(text, created_at)
 		};
 		let dry_run = publishing.pds.is_dry_run();
 		if let Some(entry) = existing
@@ -308,15 +354,47 @@ impl StandardSiteAnnounce {
 		}
 	}
 
+	/// The `createdAt` of an announcement dated `at`: the second is the
+	/// content's, the millisecond the post's own. An AppView lists one post
+	/// an author dates an instant, and keeps the instant a deleted post held,
+	/// so a new post takes a millisecond that is never 0, as a date's start
+	/// is, nor its deleted `predecessor`'s, and a `posted` one in `at`'s
+	/// second stands as written.
+	fn created_at(
+		at: Timestamp,
+		posted: Option<Timestamp>,
+		predecessor: Option<Timestamp>,
+	) -> Timestamp {
+		let second = at.millis().div_euclid(1000) * 1000;
+		if let Some(posted) = posted
+			&& posted.millis().div_euclid(1000) * 1000 == second
+		{
+			return posted;
+		}
+		let taken = predecessor
+			.map(|predecessor| predecessor.millis().rem_euclid(1000));
+		let mut millis = Timestamp::now().millis().rem_euclid(999) + 1;
+		if Some(millis) == taken {
+			millis = millis % 999 + 1;
+		}
+		Timestamp::from_millis(second + millis)
+	}
+
 	/// Converge the reposts of each of `announced`'s announcements by each
 	/// `auto_repost` account it credits, the announcing account and those
 	/// publishing an `enclosing` publication aside, each account's public
-	/// repo the dry one `request` carries when `dry_run`.
+	/// repo the dry one `request` carries when `dry_run`. A backfill, an
+	/// announcement dated more than [`Publishing::ARCHIVE_AFTER`] before
+	/// `now`, gains no repost, a repost being dated when made and so
+	/// surfacing it in followers' feeds as news; one it has stays. A repost
+	/// of a `replaced` post is removed.
 	async fn reposts(
 		world: &AsyncWorld,
 		publishing: &Publishing,
 		enclosing: &[Did],
-		announced: &[(StrongRef, Vec<Did>)],
+		announced: &[Credited],
+		replaced: &[AtUri],
+		now: Timestamp,
 		request: &mut Request,
 		dry_run: bool,
 	) -> Result {
@@ -340,15 +418,19 @@ impl StandardSiteAnnounce {
 			.await;
 		let announcements = announced
 			.iter()
-			.map(|(post, _)| post.uri.clone())
+			.map(|credited| credited.post.uri.clone())
+			.chain(replaced.iter().cloned())
 			.collect::<HashSet<_>>();
+		let backfill = |credited: &Credited| {
+			now.millis() - credited.at.millis()
+				> Publishing::ARCHIVE_AFTER.as_millis() as i64
+		};
 		for (account, did) in reposters {
 			let subjects = announced
 				.iter()
-				.filter(|(_, credited)| credited.contains(&did))
-				.map(|(post, _)| post.clone())
+				.filter(|credited| credited.accounts.contains(&did))
 				.collect::<Vec<_>>();
-			if subjects.is_empty() {
+			if subjects.is_empty() && replaced.is_empty() {
 				continue;
 			}
 			let pds = world
@@ -359,17 +441,20 @@ impl StandardSiteAnnounce {
 				.xmap(|pds| DryRunRepos::resolve(request, pds, dry_run));
 			// an existing repost is kept as it is, since its time is its own
 			let existing = pds.list::<FeedRepost>().await?;
-			let wanted = subjects.into_iter().map(|subject| {
-				existing
+			let wanted = subjects.into_iter().filter_map(|credited| {
+				let subject = &credited.post;
+				match existing
 					.iter()
 					.find(|entry| entry.value.subject.uri == subject.uri)
-					.map(|entry| entry.clone().into_rkeyed())
-					.unwrap_or_else(|| {
-						Rkeyed::new(
-							Tid::now().into(),
-							FeedRepost::new(subject, Timestamp::now()),
-						)
-					})
+				{
+					Some(entry) => entry.clone().into_rkeyed().xsome(),
+					None if backfill(credited) => None,
+					None => Rkeyed::new(
+						Tid::now().into(),
+						FeedRepost::new(subject.clone(), Timestamp::now()),
+					)
+					.xsome(),
+				}
 			});
 			let scope = announcements.clone();
 			pds.converge(
@@ -383,5 +468,40 @@ impl StandardSiteAnnounce {
 			.xmap(Publishing::log);
 		}
 		Ok(())
+	}
+}
+
+/// An announcement as the reposts read it: the post, the accounts it credits
+/// and the instant it is dated.
+struct Credited {
+	post: StrongRef,
+	accounts: Vec<Did>,
+	at: Timestamp,
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A post in its second keeps its instant; a new one takes a millisecond
+	/// of that second that is never 0 nor its deleted predecessor's.
+	#[beet_core::test]
+	fn a_new_post_takes_a_millisecond_of_its_own() {
+		let at = Timestamp::from_millis(10_000);
+		let posted = Timestamp::from_millis(10_123);
+		StandardSiteAnnounce::created_at(at, Some(posted), None)
+			.xpect_eq(posted);
+		for taken in 0..1000 {
+			let predecessor = Timestamp::from_millis(10_000 + taken);
+			let created = StandardSiteAnnounce::created_at(
+				at,
+				Some(Timestamp::from_millis(11_000)),
+				Some(predecessor),
+			)
+			.millis();
+			(created / 1000).xpect_eq(10);
+			(created % 1000 != 0 && created != predecessor.millis())
+				.xpect_true();
+		}
 	}
 }

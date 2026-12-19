@@ -9,6 +9,15 @@
         },
         "documents": [
           {
+            "path": "/blog/a-variety-of-varieties",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvlikn73kw",
+            "cid": "bafyreicu6b2bm5ra6mot5zsxhzvj5rqt56tjujecvznjtvmq34q4jjmk44",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmysdrmkw",
+              "cid": "bafyreihzeorueabpftlbn4dhbbkipt44r5otd5yfvgblmyndbqzrbafp5m"
+            }
+          },
+          {
             "path": "/blog/every-name-for-a-beet",
             "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2s2xbamucqd",
             "cid": "bafyreigah6xoigakwnlpdxn5ltiwwavxq4qzhkxcljvvy6zlwqhj6nhawi",
@@ -29,10 +38,10 @@
           {
             "path": "/blog/the-great-beet-harvest",
             "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2rvxnjmwcba",
-            "cid": "bafyreicrcd6rhom4jcmn3myagvpy3f2bxcsgfjz72euryyplfdvgpvo2i4",
+            "cid": "bafyreicnlvnrc7wxfa4roarezkzw6oi72tahzo6g2zm5e3jev3fhstqdo4",
             "bsky_post": {
               "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s2pafhsxis",
-              "cid": "bafyreiekhqohef7l7ne5nimi6lmfybzt6scxx6heciu5flucuysafxq7zq"
+              "cid": "bafyreidwoml54hgz2rtzemcdg2kzjqkfuxaan4cizpl6uq67adxtgwaro4"
             }
           },
           {
@@ -56,28 +65,172 @@
           {
             "path": "/recipes/borscht",
             "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4wqvgoujchv",
-            "cid": "bafyreierrtfd7npqgraus4k3bkx5xnnxfv3t7ktldujv5m5w6scnzsfhqu",
+            "cid": "bafyreic6epyk432eruwg3wm7u77ncneukrgrbwt3for6vspcziyfbukera",
             "bsky_post": {
-              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvru662hv",
-              "cid": "bafyreifwvifclu5ams3v4jkhg4ypsgk6yveszpkpxer646zhoxeql6ezqa"
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zwxdmics4q",
+              "cid": "bafyreihhgfpdl7akqiddsswbmkgzgi42onca23ecnura5svczncnoftg34"
             }
           },
           {
             "path": "/recipes/quick-pickled-beets",
             "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4wqvgq2pshv",
-            "cid": "bafyreihfcew6oud475u3aiwyj5zfppy7drif3cmrlfcl3rloeeixpry7la",
+            "cid": "bafyreifijuha52dnwhzuitmje6b5q3zwkncqlw2nrdrugb4hi5bgvu7pke",
             "bsky_post": {
-              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvt7yz6hv",
-              "cid": "bafyreif7lpjpqqq2moa3q73cgfflaco3qi6cg6yirtrbzr2hz2fkokjeru"
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zwxc33ce4q",
+              "cid": "bafyreibo6vrjyonnggua67xyjtbgfpfmkmmwk7agqdktpqqra5azogkqqa"
             }
           },
           {
             "path": "/recipes/roasted-beets",
             "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4wqvgr2xuhv",
-            "cid": "bafyreicyinplbfcx6la6hcd5r4z3bz4zxu7t7qrytuhn5gnzps36shhgru",
+            "cid": "bafyreieoo7yed6nuvhhlxfxspdzpscxrt6csjyzagohrth2swkpwlcew2i",
             "bsky_post": {
-              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvukcsehv",
-              "cid": "bafyreiacwnneivzk2bfbne3soznz7zr5d5nelhegvqplk7g2b3i6fzyoai"
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zwxag24t4q",
+              "cid": "bafyreihwnlz6ueg45jggeh6sjsixdpiwu57babeyggy7etpwtjb7v4fi7e"
+            }
+          },
+          {
+            "path": "/varieties/albino",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljts7nkw",
+            "cid": "bafyreih5cgnztm562xwosgqrtlo3opdtaxo2e4nkhjmbfwkpv7fjxeimp4",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmw4odykw",
+              "cid": "bafyreib2dpwi4xf7pfdwld7kwr2zmjjyz5ka3cr2dcszpk3lr4aooumysq"
+            }
+          },
+          {
+            "path": "/varieties/avalanche",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljtxcskw",
+            "cid": "bafyreieenabqsedfib5dnb5c72hclev3psg2qa6xmgqkryv6o37tbhs27m",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvncplzxkw",
+              "cid": "bafyreiapcpt4jdw2su4fdcyrzoz2xoyu6vjwutf36wplkw4imff3aiw7le"
+            }
+          },
+          {
+            "path": "/varieties/boro",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvlju46vkw",
+            "cid": "bafyreif4fz54vkihvtxofd6zryp57whohcfue2pcc66lyp74nlfwp7ugrq",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvn6eueskw",
+              "cid": "bafyreidirfmbgr3fkcjh2nm3v5lpios7ucf5jwg36ngcozkooyvlbefdgq"
+            }
+          },
+          {
+            "path": "/varieties/bulls-blood",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljubwgkw",
+            "cid": "bafyreigupa4dyrzqnn7qwl24moqzobbqy6a5nkahf2odi3d74c3hlfowza",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmtfu2nkw",
+              "cid": "bafyreih6fvzubcmzcjipcy2jj7qfak53dctpzlyc3jkeu2arkgjeelrn2i"
+            }
+          },
+          {
+            "path": "/varieties/chioggia",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljuglgkw",
+            "cid": "bafyreifoyq2p3c654az5r3wlsmgwtpenxjjl2jrundqmdww5ttmqdm5oae",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmqokk2kw",
+              "cid": "bafyreigof3a6sv66xfewd2ay2mgmb3zue2va3idmxf65ec6vjvq4yvgaki"
+            }
+          },
+          {
+            "path": "/varieties/crosbys-egyptian",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljukyfkw",
+            "cid": "bafyreiae26f4zhpvoa35t4iluplc2vx4ygopwehjtfc4hx7vpolk2h2hgm",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvn2dqnikw",
+              "cid": "bafyreic24j2x7eeefdt5mmzdi2xhmhdguzel7sq6zmihw2hul6jhptyccm"
+            }
+          },
+          {
+            "path": "/varieties/cylindra",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljupc2kw",
+            "cid": "bafyreidafcf43b3syj7lqcwyldaxprc7vlnw6db2337ylfydzp2efgyrm4",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmuq7zskw",
+              "cid": "bafyreibmo7akxwgw3xt34tqpvzzn3rp4ytffi2habdgfo4u5flhjqvxn7a"
+            }
+          },
+          {
+            "path": "/varieties/detroit-dark-red",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljuuzekw",
+            "cid": "bafyreie4tv2he6aa5gayl5ith65dopzaqjc2o62f5laqp5oe7zohhabdku",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmnpxzqkw",
+              "cid": "bafyreiaqjjblswefaziwoqj7u4ldklrrlzjzdk3bzcha6rvfbnmgdcmtoq"
+            }
+          },
+          {
+            "path": "/varieties/early-wonder",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljva6xkw",
+            "cid": "bafyreibsdm6pcebclekzeeg4vvmtwi4hzi6fsdwg2nscz3gq5nqhysj5ra",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmxgpnnkw",
+              "cid": "bafyreibj6gra3u7qewg4xtgzbjdqclwvewcfeloldtmvvjpu424hhzgraa"
+            }
+          },
+          {
+            "path": "/varieties/golden",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljvghzkw",
+            "cid": "bafyreiaglprkx6hmdsqo4gakkuu64vzwib7vnjmtigmlfvd32japtaagwq",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvms4qv7kw",
+              "cid": "bafyreidn6aeul244ovls5nnvghshh3ktsowvyrra4ps6bcr7a6gt3x25jy"
+            }
+          },
+          {
+            "path": "/varieties/lutz-green-leaf",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljvlstkw",
+            "cid": "bafyreiffjj44hswwqcsda2deuqr2vseae2yikbyaelbcmkjqe2nb64jphe",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvn3qivdkw",
+              "cid": "bafyreihwyc5xcn5lib7a22f6q2vtqk3yiugn4gpdupve3h7vg2s3u2zjxm"
+            }
+          },
+          {
+            "path": "/varieties/mammoth-red-mangel",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljvqvzkw",
+            "cid": "bafyreif4jq4xztcvppydeauvusqfuthcrad6suvnfodyk3cwfry4so7use",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvne3ni2kw",
+              "cid": "bafyreidtackj4lrfwmqfm47me3ohkjdjzo2nlwpitszft3ytygqaujrxfe"
+            }
+          },
+          {
+            "path": "/varieties/red-ace",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljvvufkw",
+            "cid": "bafyreigxbzvr2umjk7v6qbtp3ovrhunlmwda3ibdmhscthwcowjpgk4y34",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvn7ptifkw",
+              "cid": "bafyreih2ytb3fk7p66g52knxwbh64jxjoyxiv6yjhnvs4zabc6kbr4s2ie"
+            }
+          },
+          {
+            "path": "/varieties/ruby-queen",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljw37okw",
+            "cid": "bafyreidblfewfgy3itt3hhleefvkfadzh4rp67hqtte4bb6fdakditttha",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvnbbxjmkw",
+              "cid": "bafyreiaksrlyx4osb5twxgnqh3zimenqcjfbv5qclhyg4423r6a5awuyue"
+            }
+          },
+          {
+            "path": "/varieties/sugar-beet",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljwaa7kw",
+            "cid": "bafyreiezttwb7kf3njiqwr627e3tvbspm6a3hn43qojccznlegfh323tey",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvnfgsgxkw",
+              "cid": "bafyreieds3btgnfknvwlkymexsocchqgrbcdcpscw5nqyd5dbxyvzihpti"
+            }
+          },
+          {
+            "path": "/varieties/touchstone-gold",
+            "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n4zvljwexckw",
+            "cid": "bafyreicpkrc7i2d6tmite34ol5vuuwkgogjiqawtkmplcgajjkswe3uaya",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvn54akekw",
+              "cid": "bafyreiab76qziqsl3u5xowttl7zf2q5ig5a5uuhzz6irmcgkvqs6tqf2pa"
             }
           }
         ],
@@ -85,36 +238,43 @@
           {
             "path": "/",
             "bsky_post": {
-              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvlzb5uhv",
-              "cid": "bafyreid33b6w7iwpk3fqjjbzin6n44k4m2576rfpzwohxpkxiwawsp63we"
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zwx5pgge4q",
+              "cid": "bafyreieswp5ec7au2brqiy6zs5dbggk532vz2chvjkk3app4w2wqjdezhu"
             }
           },
           {
             "path": "/about",
             "bsky_post": {
-              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvn4fn6hv",
-              "cid": "bafyreie5k4w7h4sno32ez2uk2b3axmpkc24nxxt455k6jc4esujgdi5v74"
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmgznzqkw",
+              "cid": "bafyreifokj642zvwevwdycriflgd6q5ldmaplie4zw3rs6n5p3mtblquze"
             }
           },
           {
             "path": "/blog",
             "bsky_post": {
-              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvoeiqhhv",
-              "cid": "bafyreibresyc5vy5baijz532hftossnsayws3py4ivvhgnsvnbquxz3ytu"
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmfplogkw",
+              "cid": "bafyreiew7e2gjmzfrllitk4ubfrgxhjp7ayirtxjtlaq3kvsj53uopjioe"
             }
           },
           {
             "path": "/guides",
             "bsky_post": {
-              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvpgm7qhv",
-              "cid": "bafyreid4a4ces4kpypxurk3ooad4n2k3dxfbnz452ldxnomid4rry3o7rm"
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmec4dckw",
+              "cid": "bafyreicm7z4eo7p42o7hbw2m4ysh2k7nkqpylsxwqepsuxju4astdtv4xm"
             }
           },
           {
             "path": "/recipes",
             "bsky_post": {
-              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4wqvqk2jjhv",
-              "cid": "bafyreicjgmq35545qxoobmlghcrgtwlg55as6n5tzwrwi3252ue23aujhy"
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zwx723364q",
+              "cid": "bafyreicy222653yf6lkmwee3gplivuhsaypfx2kkfce5ascipun5mjfuwy"
+            }
+          },
+          {
+            "path": "/varieties",
+            "bsky_post": {
+              "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n4zvmia3rkkw",
+              "cid": "bafyreihu4blhnqlirbmktmsqxoqoxw64qyqlrbzls42unyvvu3qfn3z6qq"
             }
           }
         ]
@@ -122,7 +282,7 @@
     ]
   },
   "org.beet.core#provenance": {
-    "created": "2026-12-18T10:10:33.328Z",
+    "created": "2026-12-19T16:36:45.038Z",
     "sources": [],
     "ttl": null
   }

@@ -381,7 +381,11 @@ graphemes refuses the run before anything is written, and `beet check site`
 flags it first. A first announcement Bluesky would label archived by accident,
 its `created` more than 23 and less than 48 hours ago (a stale UTC day),
 refuses naming the day to write, unless `--allow-recent-archive`; see
-`/docs/publishing`.
+`/docs/publishing`. An account's announcements dated the same day are a second
+apart in announcement order, since an AppView lists one post an author dates an
+instant, and the AppView ignoring an edit, `--reannounce=<name>` posts one
+afresh, its replies with it. A backfill, dated more than 23 hours before the
+run, is never reposted.
 
 The verb writes through the accounts' atproto OAuth sessions (`BEET_ORG_OAUTH`,
 `PETE_BEET_ORG_OAUTH`, kept in this machine's per-user store outside every

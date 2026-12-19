@@ -12,7 +12,10 @@ use beet_net::prelude::*;
 /// - each publication's well-known file answers its uri;
 /// - each document's canonical page answers 200 and links both its
 ///   publication and the document in its head;
-/// - the committed index matches the public repos, else `publish` rewrites it.
+/// - the committed index matches the public repos, else `publish` rewrites it;
+/// - each announcement is listed in its account's author feed on the
+///   [`AppView`] above the step, the public one where none is declared, an
+///   AppView listing one post an author dates an instant.
 ///
 /// Reports the documents with no announcement beside, which is no failure.
 /// Read only and unauthenticated, the shape of `<AtprotoHandleProbe/>`: run
@@ -25,20 +28,49 @@ pub async fn StandardSiteProbe(
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let site = PublishingSite::resolve(&cx.caller).await?;
-	StandardSiteProbe::audit(&site, async |url: Url| {
-		Request::get(url).with_accept(MediaType::Html).send().await
-	})
+	let step = cx.caller.id();
+	let app_view = cx
+		.caller
+		.world()
+		.with_state::<AncestorQuery<&AppView>, _>(move |app_views| {
+			app_views.get(step).cloned().unwrap_or_default()
+		})
+		.await;
+	StandardSiteProbe::audit(
+		&site,
+		async |url: Url| {
+			Request::get(url).with_accept(MediaType::Html).send().await
+		},
+		|did: Did| {
+			let app_view = app_view.clone();
+			async move {
+				app_view
+					.author_posts(&did)
+					.await?
+					.into_iter()
+					.map(|post| post.uri)
+					.collect::<Vec<_>>()
+					.xok()
+			}
+		},
+	)
 	.await?;
 	Ok(Pass(cx.input))
 }
 
 impl StandardSiteProbe {
 	/// Check `site`'s records against the site `fetch` answers for an
-	/// absolute url. A plain [`Fn`] rather than an [`AsyncFn`], whose
-	/// borrowing call future rustc cannot prove `Send` inside an action.
-	async fn audit<Fut: Future<Output = Result<Response>>>(
+	/// absolute url, and its announcements against the posts `author_feed`
+	/// answers an account's author feed lists. Plain [`Fn`]s rather than
+	/// [`AsyncFn`]s, whose borrowing call futures rustc cannot prove `Send`
+	/// inside an action.
+	async fn audit<
+		Fut: Future<Output = Result<Response>>,
+		FeedFut: Future<Output = Result<Vec<AtUri>>>,
+	>(
 		site: &PublishingSite,
 		fetch: impl Fn(Url) -> Fut,
+		author_feed: impl Fn(Did) -> FeedFut,
 	) -> Result {
 		let index = site.index().await?;
 		let mut failures = Vec::new();
@@ -88,6 +120,43 @@ impl StandardSiteProbe {
 						}
 					}
 					Err(err) => failures.push(err.to_string()),
+				}
+			}
+		}
+		// each announcement shows in its account's author feed
+		for publishing in &site.publications {
+			let records = publishing.records().await?;
+			let posts = publishing.pds.list::<FeedPost>().await?;
+			let mut announced = Vec::new();
+			for item in &publishing.announceables {
+				if let Some(post) =
+					publishing.announced(&records, item, &posts)?
+				{
+					announced.push((item.label(), post.uri.clone()));
+				}
+			}
+			if announced.is_empty() {
+				continue;
+			}
+			let listed = match author_feed(publishing.pds.did().clone()).await {
+				Ok(listed) => listed,
+				Err(err) => {
+					failures.push(format!(
+						"reading {}'s author feed: {err}",
+						publishing.pds.describe()
+					));
+					continue;
+				}
+			};
+			for (label, uri) in announced {
+				if !listed.contains(&uri) {
+					failures.push(format!(
+						"`{label}`'s announcement {uri} is missing from {}'s \
+						 author feed, which an AppView lists one post an author \
+						 dates an instant in: post it afresh, \
+						 `--reannounce={label}`",
+						publishing.pds.describe()
+					));
 				}
 			}
 		}
@@ -165,23 +234,51 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// Probe `site` against what its own router serves.
+	/// Probe `site` against what its own router serves, each author feed
+	/// listing every post.
 	#[cfg(feature = "compile")]
-	async fn probe(site: &mut Site) -> Result {
+	async fn probe(site: &mut Site) -> Result { probe_hiding(site, &[]).await }
+
+	/// Probe `site` against what its own router serves, each author feed
+	/// listing every post its account holds but `hidden`, as an AppView
+	/// collapsing them would.
+	#[cfg(feature = "compile")]
+	async fn probe_hiding(site: &mut Site, hidden: &[AtUri]) -> Result {
 		let (root, standard_site) = (site.root, site.standard_site);
 		let step = site.world.spawn(StandardSiteRef(standard_site)).id();
+		let hidden = hidden.to_vec();
 		site.world
 			.run_async_then(async move |world| {
 				let site = PublishingSite::resolve(&world.entity(step)).await?;
-				StandardSiteProbe::audit(&site, |url: Url| {
-					let entity = world.entity(root);
-					async move {
-						entity
-							.exchange(Request::get(url.path_string()))
-							.await
-							.xok()
-					}
-				})
+				let mut feeds = HashMap::<Did, Vec<AtUri>>::default();
+				for publishing in &site.publications {
+					let listed = publishing
+						.pds
+						.list::<FeedPost>()
+						.await?
+						.into_iter()
+						.map(|entry| entry.uri)
+						.filter(|uri| !hidden.contains(uri))
+						.collect();
+					feeds.insert(publishing.pds.did().clone(), listed);
+				}
+				StandardSiteProbe::audit(
+					&site,
+					|url: Url| {
+						let entity = world.entity(root);
+						async move {
+							entity
+								.exchange(Request::get(url.path_string()))
+								.await
+								.xok()
+						}
+					},
+					|did: Did| {
+						let listed =
+							feeds.get(&did).cloned().unwrap_or_default();
+						async move { listed.xok() }
+					},
+				)
 				.await
 			})
 			.await
@@ -218,5 +315,21 @@ mod test {
 				"blog/ecs-router carries no `<link rel=\"site.standard.document\"",
 			)
 			.xpect_contains("differs from the public repos");
+	}
+
+	/// An announcement the author feed leaves out fails the probe, naming
+	/// the reannouncement that posts it afresh.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn the_probe_fails_a_collapsed_post() {
+		let mut site = Site::new().await;
+		let post = announced(&mut site).await;
+		probe(&mut site).await.unwrap();
+		probe_hiding(&mut site, &[post.uri.clone()])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("missing from")
+			.xpect_contains("`--reannounce=blog/full-stack-bevy`");
 	}
 }

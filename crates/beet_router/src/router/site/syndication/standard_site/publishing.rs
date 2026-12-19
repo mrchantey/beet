@@ -27,6 +27,11 @@ pub(crate) struct StandardSiteAnnounceParams {
 	/// with no page by its package path, ie `routes/talks/1-intro.md`.
 	/// Repeatable; an announced one converges whether named or not.
 	pub announce: Vec<String>,
+	/// Delete the announcement at this name and post it afresh, its replies
+	/// with it, named as `--announce` names: the AppView ignores an edited
+	/// `createdAt`, so a post it collapsed or dated wrongly shows anew only
+	/// as a new record. Repeatable.
+	pub reannounce: Vec<String>,
 	/// Create an announcement Bluesky would label archived, its page's
 	/// `created` more than 23 and less than 48 hours ago, rather than
 	/// refusing it as a stale day written by accident.
@@ -109,6 +114,10 @@ pub(super) struct Announceable {
 	/// The name of the folder index whose announcement this one replies to,
 	/// its folder's where that threads and is announced beside it.
 	pub thread: Option<FwdPath>,
+	/// How far past the instant its `created` begins its announcement is
+	/// dated, setting it apart from its account's others dated that instant
+	/// ([`Publishing::announced_at`]).
+	pub offset: Duration,
 }
 
 impl Announceable {
@@ -305,8 +314,9 @@ impl PublishingSite {
 	/// archived by accident ([`Publishing::refuse_accidental_archive`]), or
 	/// that would reply to its folder index's announcement where that is
 	/// neither posted nor named. One already announced is exempt, an edit's
-	/// `createdAt` being ignored by the AppView. Reads each public repo,
-	/// writing nothing.
+	/// `createdAt` being ignored by the AppView. Refuse a `--reannounce`
+	/// naming one not yet announced, or one it would post archived by
+	/// accident. Reads each public repo, writing nothing.
 	pub async fn refuse_announcements(
 		&self,
 		announce: &StandardSiteAnnounceParams,
@@ -353,6 +363,22 @@ impl PublishingSite {
 					root.label(),
 					root.label()
 				);
+			}
+		}
+		for name in &announce.reannounce {
+			let (publishing, item) = self.announceable(name)?;
+			let records = publishing.records().await?;
+			let posts = publishing.pds.list::<FeedPost>().await?;
+			if publishing.announced(&records, item, &posts)?.is_none() {
+				bevybail!(
+					"`{}` has no announcement to post afresh: announce it, \
+					 `--announce={}`",
+					item.label(),
+					item.label()
+				);
+			}
+			if !announce.allow_recent_archive {
+				Publishing::refuse_accidental_archive(item, now)?;
 			}
 		}
 		Ok(())
@@ -458,12 +484,14 @@ impl Publishing {
 	}
 
 	/// The instant an announcement of `item` is dated, when it was written:
-	/// the instant its `created` unit begins.
+	/// the instant its `created` unit begins, past it by the item's
+	/// [`offset`](Announceable::offset).
 	///
 	/// # Errors
 	/// Errors for an item with no `created`.
 	pub fn announced_at(item: &Announceable) -> Result<Timestamp> {
-		item.meta
+		let start = item
+			.meta
 			.created
 			.ok_or_else(|| {
 				bevyhow!(
@@ -472,7 +500,8 @@ impl Publishing {
 					item.label()
 				)
 			})?
-			.timestamp()
+			.timestamp()?;
+		Ok(start + item.offset)
 	}
 
 	/// Refuse a first announcement of `item` Bluesky would label archived by
@@ -838,7 +867,7 @@ impl PublishingQuery<'_, '_> {
 			.next()
 			.map(|cards| self.stores.get(cards).cloned())
 			.transpose()?;
-		let publications = publications
+		let mut publications = publications
 			.into_iter()
 			.map(|(route, publication, pds)| {
 				let claims = |path: &FwdPath| {
@@ -905,6 +934,7 @@ impl PublishingQuery<'_, '_> {
 				.xok()
 			})
 			.collect::<Result<Vec<_>>>()?;
+		Self::spread(&mut publications)?;
 		PublishingSite {
 			entity,
 			store: self.stores.get(entity)?.clone(),
@@ -932,6 +962,34 @@ impl PublishingQuery<'_, '_> {
 			.collect()
 	}
 
+	/// Set apart the announcements an account dates the same instant, a
+	/// second apart in announcement order, the first at the instant itself:
+	/// an AppView lists one post an author dates an instant, so a folder and
+	/// its items written the same day would otherwise collapse into one entry
+	/// of the author's feed. A `created` written with a time is dated as
+	/// written. Derived from the content alone, so a second run dates each
+	/// alike.
+	fn spread(publications: &mut [Publishing]) -> Result {
+		let mut taken = HashMap::<(Did, i64), u64>::default();
+		for publishing in publications {
+			let did = publishing.pds.did().clone();
+			for item in &mut publishing.announceables {
+				let Some(created) = item.meta.created else {
+					continue;
+				};
+				if created.precision() == DatePrecision::YearMonthDayTime {
+					continue;
+				}
+				let rank = taken
+					.entry((did.clone(), created.timestamp()?.millis()))
+					.or_default();
+				item.offset = Duration::from_secs(*rank);
+				*rank += 1;
+			}
+		}
+		Ok(())
+	}
+
 	/// What a publication announces: each of its listed `pages` that is a
 	/// folder index or dated, and each dated listed document of `pageless`,
 	/// which no route serves, each threaded under its folder's index where
@@ -951,6 +1009,7 @@ impl PublishingQuery<'_, '_> {
 				document: page.document.clone(),
 				page: Some(page.clone()),
 				thread: None,
+				offset: Duration::ZERO,
 			})
 			.chain(pageless.filter_map(|mirror| {
 				let meta = mirror.doc()?;
@@ -961,6 +1020,7 @@ impl PublishingQuery<'_, '_> {
 						document: Some(mirror.path().clone()),
 						page: None,
 						thread: None,
+						offset: Duration::ZERO,
 					},
 				)
 			}))
@@ -994,6 +1054,15 @@ impl PublishingQuery<'_, '_> {
 		for (item, thread) in announceables.iter_mut().zip(roots) {
 			item.thread = thread;
 		}
+		// each tier in its folders' order, the order a listing reads them in
+		let mut announceables =
+			SortOrder::default().sort(announceables, |item, field| {
+				let document = item.document.as_ref()?;
+				mirrors
+					.iter()
+					.find(|mirror| mirror.path() == document)?
+					.sort_key(field)
+			});
 		announceables.sort_by_key(|item| {
 			let depth = item
 				.document
@@ -1543,7 +1612,11 @@ pub(super) mod test {
 
 	/// The fixture's post published and announced, answering its
 	/// announcement.
-	async fn announced(site: &mut Site) -> RecordEntry<FeedPost> {
+	/// A `createdAt` to the second, its millisecond being the post's own.
+	pub fn second(created_at: &str) -> &str { &created_at[..19] }
+
+	/// Publish and announce `blog/full-stack-bevy`, answering its post.
+	pub async fn announced(site: &mut Site) -> RecordEntry<FeedPost> {
 		site.publish(
 			"--only=blog/full-stack-bevy --announce=blog/full-stack-bevy",
 		)
@@ -1596,10 +1669,7 @@ pub(super) mod test {
 	async fn an_edited_created_edits_created_at() {
 		let mut site = Site::new().await;
 		let post = announced(&mut site).await;
-		post.value
-			.created_at
-			.as_str()
-			.xpect_eq("2025-07-11T00:00:00.000Z");
+		second(&post.value.created_at).xpect_eq("2025-07-11T00:00:00");
 		site.edit_post(|meta| {
 			meta.created = PrecisionDate::parse("2025-07-12").ok()
 		});
@@ -1607,11 +1677,7 @@ pub(super) mod test {
 		let posts = site.posts().await;
 		posts.len().xpect_eq(1);
 		posts[0].uri.clone().xpect_eq(post.uri);
-		posts[0]
-			.value
-			.created_at
-			.as_str()
-			.xpect_eq("2025-07-12T00:00:00.000Z");
+		second(&posts[0].value.created_at).xpect_eq("2025-07-12T00:00:00");
 	}
 
 	/// An announcement embedding a url a `<Redirect>` now sends on is the
@@ -1713,12 +1779,8 @@ pub(super) mod test {
 		let mut site = Site::new().await;
 		let created = Timestamp::now() - Duration::from_secs(50 * 60 * 60);
 		site.edit_post(|meta| meta.created = Some(created.into()));
-		announced(&mut site)
-			.await
-			.value
-			.created_at
-			.as_str()
-			.xpect_eq(created.format_iso8601().as_str());
+		second(&announced(&mut site).await.value.created_at)
+			.xpect_eq(second(&created.format_iso8601()));
 	}
 
 	/// `--allow-recent-archive` creates the announcement the guard would
@@ -1751,11 +1813,8 @@ pub(super) mod test {
 		let posts = site.posts().await;
 		posts.len().xpect_eq(1);
 		posts[0].uri.clone().xpect_eq(post.uri);
-		posts[0]
-			.value
-			.created_at
-			.as_str()
-			.xpect_eq(created.format_iso8601().as_str());
+		second(&posts[0].value.created_at)
+			.xpect_eq(second(&created.format_iso8601()));
 	}
 
 	/// A draft is never published, named or not, and a slug naming no page
@@ -1834,8 +1893,8 @@ pub(super) mod test {
 	}
 
 	/// An announcement links the page's card and both records, the document
-	/// points back at it, its author reposts it; a run interrupted after the
-	/// post resumes without posting twice.
+	/// points back at it, its author reposts it, the post being fresh; a run
+	/// interrupted after the post resumes without posting twice.
 	#[beet_core::test]
 	async fn announces_once_and_resumes() {
 		announce_suite(&mut Site::new().await).await;
@@ -1844,6 +1903,9 @@ pub(super) mod test {
 	/// The announcement suite, run against any publishing public repo: the emulator
 	/// here, the test org behind the live gate.
 	async fn announce_suite(site: &mut Site) {
+		site.edit_post(|meta| {
+			meta.created = Some(PrecisionDate::from(Timestamp::now()))
+		});
 		let canonical = format!(
 			"{}/full-stack-bevy",
 			site.publishing_url().trim_end_matches('/')
@@ -2250,11 +2312,7 @@ pub(super) mod test {
 		]);
 		let talks =
 			post_at(&site.beetmania, "https://beetmania.beet.org/talks").await;
-		talks
-			.value
-			.created_at
-			.as_str()
-			.xpect_eq("2025-02-01T00:00:00.000Z");
+		second(&talks.value.created_at).xpect_eq("2025-02-01T00:00:00");
 		talks.value.text.as_str().xpect_eq("all about Talks");
 		let refs = talks.value.external().unwrap().external.associated_refs;
 		refs.len().xpect_eq(1);
@@ -2444,6 +2502,12 @@ pub(super) mod test {
 		for mut account in accounts.iter_mut(&mut site.world) {
 			*account = account.clone().with_auto_repost(true);
 		}
+		// fresh, as a backfill is never reposted
+		for title in ["Post", "Notes"] {
+			site.edit(title, |meta| {
+				meta.created = Some(PrecisionDate::from(Timestamp::now()))
+			});
+		}
 		site.publish("--all --announce=blog/post --announce=@lover/notes")
 			.await
 			.unwrap();
@@ -2462,5 +2526,184 @@ pub(super) mod test {
 			.await
 			.unwrap()
 			.xpect_empty();
+	}
+
+	/// A folder of talks given the same day as its index, beside another
+	/// folder indexed that day: `closing` comes first in the folder,
+	/// `opening` second.
+	#[cfg(feature = "markdown")]
+	async fn same_day() -> Site {
+		let page = |title: &str, rest: &str| {
+			format!(
+				"+++\ntitle = \"{title}\"\ndescription = \"all about {title}\"\ncreated = \"2025-02-01\"\n{rest}+++\n\n# {title}"
+			)
+		};
+		let (notes, opening, closing) = (
+			page("Notes", ""),
+			page("Opening", "\n[RouteMeta]\norder = 2\n"),
+			page("Closing", "\n[RouteMeta]\norder = 1\n"),
+		);
+		let mut site = folders(&[
+			("routes/notes/index.md", notes.as_str()),
+			("routes/talks/opening.md", opening.as_str()),
+			("routes/talks/closing.md", closing.as_str()),
+		])
+		.await;
+		site.publish(
+			"--all --announce=notes --announce=talks --announce=talks/opening --announce=talks/closing",
+		)
+		.await
+		.unwrap();
+		site
+	}
+
+	/// The second of the `createdAt` of the post of `site` embedding
+	/// `path`'s page.
+	#[cfg(feature = "markdown")]
+	async fn created_at(site: &Site, path: &str) -> String {
+		let post = post_at(
+			&site.beetmania,
+			&format!("https://beetmania.beet.org/{path}"),
+		)
+		.await;
+		second(&post.value.created_at).to_string()
+	}
+
+	/// Announcements an account dates the same day are a second apart, each
+	/// folder index ahead of the items in it, so an AppView lists each.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn same_day_announcements_get_distinct_instants() {
+		let site = same_day().await;
+		let mut instants = Vec::new();
+		for path in ["notes", "talks", "talks/closing", "talks/opening"] {
+			instants.push(created_at(&site, path).await);
+		}
+		instants.xpect_eq(vec![
+			"2025-02-01T00:00:00".to_string(),
+			"2025-02-01T00:00:01".into(),
+			"2025-02-01T00:00:02".into(),
+			"2025-02-01T00:00:03".into(),
+		]);
+	}
+
+	/// A thread's replies are dated in their folder's order, not their
+	/// names', each replying to the folder's announcement.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn a_thread_reads_in_folder_order() {
+		let site = same_day().await;
+		let talks =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks").await;
+		for path in ["talks/closing", "talks/opening"] {
+			post_at(
+				&site.beetmania,
+				&format!("https://beetmania.beet.org/{path}"),
+			)
+			.await
+			.value
+			.reply
+			.unwrap()
+			.parent
+			.xpect_eq(talks.strong_ref());
+		}
+		(created_at(&site, "talks/closing").await
+			< created_at(&site, "talks/opening").await)
+			.xpect_true();
+	}
+
+	/// The instants are the content's, so a second run writes nothing.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn a_second_run_keeps_its_instants() {
+		let mut site = same_day().await;
+		let versions = site.versions().await;
+		site.publish("").await.unwrap();
+		site.versions().await.xpect_eq(versions);
+	}
+
+	/// A backfill, dated long before the run, is announced but not reposted.
+	#[beet_core::test]
+	async fn no_repost_for_a_backfill() {
+		let mut site = Site::new().await;
+		announced(&mut site).await;
+		site.beetlover
+			.list::<FeedRepost>()
+			.await
+			.unwrap()
+			.xpect_empty();
+	}
+
+	/// A repost made while its announcement was fresh stays once the
+	/// announcement is dated as a backfill.
+	#[beet_core::test]
+	async fn an_existing_repost_stays() {
+		let mut site = Site::new().await;
+		site.edit_post(|meta| {
+			meta.created = Some(PrecisionDate::from(Timestamp::now()))
+		});
+		announced(&mut site).await;
+		let reposts = site.beetlover.list::<FeedRepost>().await.unwrap();
+		reposts.len().xpect_eq(1);
+		site.edit_post(|meta| {
+			meta.created = PrecisionDate::parse("2025-07-11").ok()
+		});
+		site.publish("").await.unwrap();
+		site.beetlover
+			.list::<FeedRepost>()
+			.await
+			.unwrap()
+			.xpect_eq(reposts);
+	}
+
+	/// A reannouncement deletes the post and posts it afresh, its replies
+	/// with it, each document following; one never announced refuses.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	async fn reannounce_replaces_a_post_and_its_replies() {
+		let mut site = folders(&[]).await;
+		site.publish("--reannounce=talks")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`talks` has no announcement to post afresh");
+		site.publish(
+			"--only=talks/intro --announce=talks/intro --announce=talks",
+		)
+		.await
+		.unwrap();
+		let talks =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks").await;
+		let intro =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks/intro")
+				.await;
+		site.publish("--reannounce=talks").await.unwrap();
+		let posts = site.beetmania.list::<FeedPost>().await.unwrap();
+		posts.len().xpect_eq(2);
+		posts
+			.iter()
+			.any(|entry| entry.uri == talks.uri || entry.uri == intro.uri)
+			.xpect_false();
+		let renewed =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks").await;
+		let reply =
+			post_at(&site.beetmania, "https://beetmania.beet.org/talks/intro")
+				.await;
+		reply
+			.value
+			.reply
+			.clone()
+			.unwrap()
+			.root
+			.xpect_eq(renewed.strong_ref());
+		// the same second, at an instant the deleted post never held
+		second(&renewed.value.created_at)
+			.xpect_eq(second(&talks.value.created_at));
+		(renewed.value.created_at != talks.value.created_at).xpect_true();
+		site.document("/talks/intro")
+			.await
+			.value
+			.bsky_post_ref
+			.xpect_eq(Some(reply.strong_ref()));
 	}
 }

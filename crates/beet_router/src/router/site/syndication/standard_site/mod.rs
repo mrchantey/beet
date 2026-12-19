@@ -37,7 +37,8 @@
 //!   announcements of its folders, dated pages and documents with no page,
 //!   threaded where a folder asks, and the reposts), `StandardSiteIndexWrite` (the index,
 //!   rewritten from the public repos), and `StandardSiteProbe`, the live site
-//!   checked against the public repos. The repos are their memory,
+//!   checked against the public repos and each announcement against its
+//!   account's author feed on the AppView. The repos are their memory,
 //!   [`StandardSiteRecords`] read by listing, so a run interrupted anywhere
 //!   resumes
 //! - a document's `content`, the post rendered as a member of the lexicon def
