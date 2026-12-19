@@ -18,8 +18,31 @@ impl LexiconSet {
 	/// and the [`SceneLink`] its `links` carries, the float every record
 	/// writes a float as, and the package space type,
 	/// `org.beet.space.package`, which defines no schema.
-	pub fn beet(domain: &str) -> Result<Self> {
+	///
+	/// `tables` are the typed tables of crates this one cannot name, each a
+	/// collection under [`BEET`](Self::BEET) whose lexicon its fields
+	/// generate, filled by whoever publishes the set, ie `beet_infra`'s
+	/// `AtprotoLexiconBlock` with `beet_net`'s analytics tables.
+	///
+	/// # Errors
+	/// Errors when a table lies outside beet's authority, or a field has no
+	/// lexicon form.
+	pub fn beet(
+		domain: &str,
+		tables: impl IntoIterator<Item = CollectionDecl>,
+	) -> Result<Self> {
 		let mut set = Self::default();
+		for table in tables {
+			if !table.name.as_str().starts_with(&format!("{}.", Self::BEET)) {
+				bevybail!(
+					"the table `{}` lies outside beet's authority `{}`, so \
+					 its own crate publishes its lexicon",
+					table.name,
+					Self::BEET
+				);
+			}
+			table.insert_lexicon(&mut set)?;
+		}
 		set.insert_record::<BranchRecord>()?;
 		set.insert_record::<PackageRecord>()?;
 		set.insert_record::<ReleaseRecord>()?;
@@ -137,7 +160,7 @@ mod test {
 
 	#[crate::test]
 	fn generates_beets_lexicons() {
-		print(&LexiconSet::beet("beet.org").unwrap()).xpect_snapshot();
+		print(&LexiconSet::beet("beet.org", []).unwrap()).xpect_snapshot();
 	}
 
 	/// A home record as the protocol's json writes it, its components under
@@ -181,7 +204,7 @@ mod test {
 	/// where, and keeps a key it does not declare, a plugin's component.
 	#[crate::test]
 	fn refuses_what_a_lexicon_does_not_say() {
-		let set = LexiconSet::beet("beet.org").unwrap();
+		let set = LexiconSet::beet("beet.org", []).unwrap();
 		let core = "org.beet.core";
 		let check = |record: Value| {
 			set.validate("org.beet.home", &record)
@@ -221,12 +244,40 @@ mod test {
 		.xpect_contains("not nullable");
 	}
 
+	/// A downstream crate's typed table joins the set under beet's
+	/// authority, moving with it under a rehearsal's, its own record
+	/// beside the rest, and a table outside the authority is refused.
+	#[crate::test]
+	fn holds_a_crates_typed_tables() {
+		let table = |name: &str| {
+			CollectionDecl::table(
+				Nsid::parse(name).unwrap(),
+				RecordKeyKind::Tid,
+				ValueSchema::of::<SceneLink>(),
+			)
+		};
+		let set = LexiconSet::beet("beetmania.beet.org", [table(
+			"org.beet.net.visit",
+		)])
+		.unwrap();
+		set.get("org.beet.beetmania.net.visit").xpect_some();
+		set.lexicon_records()
+			.contains(&"_lexicon.net.beetmania.beet.org".to_string())
+			.xpect_true();
+		LexiconSet::beet("beet.org", [table("com.example.visit")])
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"`com.example.visit` lies outside beet's authority",
+			);
+	}
+
 	/// A rehearsal's lexicons are beet's under another authority, every id,
 	/// reference and record key moved with them, each resolving through its
 	/// own `_lexicon` record, the space type through its own.
 	#[crate::test]
 	fn moves_under_a_rehearsal_authority() {
-		let set = LexiconSet::beet("beetmania.beet.org").unwrap();
+		let set = LexiconSet::beet("beetmania.beet.org", []).unwrap();
 		set.docs()
 			.all(|doc| doc.id.as_str().starts_with("org.beet.beetmania."))
 			.xpect_true();
@@ -243,7 +294,7 @@ mod test {
 			),
 		)
 		.unwrap();
-		LexiconSet::beet("beet.org")
+		LexiconSet::beet("beet.org", [])
 			.unwrap()
 			.lexicon_records()
 			.xpect_eq(vec![

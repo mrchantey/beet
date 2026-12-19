@@ -99,18 +99,23 @@
       "record": {
         "properties": {
           "broken_links": {
+            "description": "A map of string keys to integers.",
             "type": "unknown"
           },
           "by_client_kind": {
+            "description": "A map of string keys to integers.",
             "type": "unknown"
           },
           "by_country": {
+            "description": "A map of string keys to integers.",
             "type": "unknown"
           },
           "by_referrer": {
+            "description": "A map of string keys to integers.",
             "type": "unknown"
           },
           "by_status_class": {
+            "description": "A map of string keys to integers.",
             "type": "unknown"
           },
           "clicks": {
@@ -139,7 +144,7 @@
             "type": "integer"
           },
           "scope": {
-            "type": "unknown"
+            "type": "string"
           },
           "scroll": {
             "ref": "org.beet.net#buckets",

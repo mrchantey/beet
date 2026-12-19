@@ -51,7 +51,8 @@
 //! - [`Home`], an account's home package by name
 //! - [`UpstreamRecord`], the package the user's space for someone else's package
 //!   follows, which names that space
-//! - beet's own lexicons, [`LexiconSet::beet`], and [`SceneLink`], the
+//! - beet's own lexicons, [`LexiconSet::beet`], a downstream crate's typed
+//!   tables among them, and [`SceneLink`], the
 //!   pointer a standard site document carries to its post's scene record
 //! - the names, [`PackageName`], [`BranchName`], [`RuntimeName`], [`PackageKey`] and
 //!   [`PackageAddress`], versions being beet's one [`Version`] and

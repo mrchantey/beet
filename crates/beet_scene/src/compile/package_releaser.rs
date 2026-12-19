@@ -1496,7 +1496,7 @@ mod test {
 			.await
 			.unwrap();
 
-		let lexicons = LexiconSet::beet("beet.org").unwrap();
+		let lexicons = LexiconSet::beet("beet.org", []).unwrap();
 		let mut read = Vec::new();
 		for pds in [space(&source, "todos"), public(&source)] {
 			for collection in [

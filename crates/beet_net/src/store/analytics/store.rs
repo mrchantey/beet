@@ -35,14 +35,26 @@ impl AnalyticsStore {
 	/// Where the tables live, for any error naming them.
 	pub fn describe(&self) -> String { self.store.describe() }
 
-	/// Hoist the events' and the aggregates' collections onto the scene
-	/// being compiled, from a component keeping them.
+	/// The events' and the aggregates' collections, which a package keeping
+	/// the tables declares ([`declare_collections`](Self::declare_collections))
+	/// and beet publishes the lexicons of ([`LexiconSet::beet`]).
+	pub fn collections() -> Vec<CollectionDecl> {
+		[AnalyticsEvent::collection(), AnalyticsRollup::collection()]
+			.into_iter()
+			.flatten()
+			.collect()
+	}
+
+	/// Hoist the events' and the aggregates' [`collections`](Self::collections)
+	/// onto the scene being compiled, from a component keeping them.
 	///
 	/// ## Errors
 	/// Errors when another declaration holds either name.
 	pub fn declare_collections(cx: &mut SceneMetaContext) -> Result {
-		AnalyticsEvent::declare_collection(cx)?;
-		AnalyticsRollup::declare_collection(cx)
+		for decl in Self::collections() {
+			Collections::hoist(cx, decl)?;
+		}
+		OK
 	}
 
 	/// Write `event` as a new row, retrying a key another writer took.
@@ -107,6 +119,37 @@ impl AnalyticsStore {
 		}
 		.xsome()
 		.xok()
+	}
+
+	/// Each aggregate written at another version than
+	/// [`AnalyticsRollup::VERSION`], by key and day, which a full rollup
+	/// rebuilds and retires, read as stored since no such row decodes.
+	///
+	/// ## Errors
+	/// Errors when a row holds no readable day.
+	pub async fn superseded_rollups(&self) -> Result<Vec<(TableKey, Date)>> {
+		let mut superseded = Vec::new();
+		for row in self.rollups().scan_stored(Scan::default()).await? {
+			let (key, _, row) = row.into_parts();
+			if AnalyticsRollup::version_of(&row)
+				== Some(AnalyticsRollup::VERSION)
+			{
+				continue;
+			}
+			let date = row
+				.field("date")
+				.and_then(|date| date.as_str().ok())
+				.and_then(|date| Date::parse(date).ok())
+				.ok_or_else(|| {
+					bevyhow!(
+						"the analytics aggregate {key} in {} holds no readable \
+						 `date`",
+						self.describe()
+					)
+				})?;
+			superseded.push((key, date));
+		}
+		superseded.xok()
 	}
 
 	/// Compose the [`AnalyticsSummary`] of everything recorded: the daily
@@ -228,40 +271,36 @@ mod test {
 	use std::sync::atomic::Ordering;
 
 	/// The analytics tables' lexicons, generated from the collections they
-	/// declare: a stored event valid against its own, and an aggregate
-	/// refused by its own, its pair lists and scope shapes no lexicon says
-	/// and its cids pinned, so its stored form stands
-	/// (`AnalyticsRollup`'s `keeps_the_stored_form`).
+	/// declare, each stored event and aggregate valid against its own.
 	#[beet_core::test]
 	fn generates_the_analytics_lexicons() {
 		let mut set = LexiconSet::default();
-		for decl in
-			[AnalyticsEvent::collection(), AnalyticsRollup::collection()]
-		{
-			decl.unwrap().insert_lexicon(&mut set).unwrap();
+		for decl in AnalyticsStore::collections() {
+			decl.insert_lexicon(&mut set).unwrap();
 		}
 		let events = [
 			analytics_test::page_view(1, "/a", 1),
+			// a linked 404, so the aggregate's every count map holds a key
 			AnalyticsEvent::new("/b", AnalyticsEventData::Request {
 				status: 404,
 				method: "GET".into(),
 				user_agent: Some("curl".into()),
-				referrer: None,
-			}),
+				referrer: Some("https://beetmania.beet.org/".into()),
+			})
+			.with_country(Some("AU".into())),
 		];
 		for event in &events {
 			let row = event.clone().into_row().unwrap();
 			set.validate("org.beet.net.analyticsEvent", &row.into_json_form())
 				.unwrap();
 		}
-		let rollup = AnalyticsRollup::from_events(&events).remove(0);
-		set.validate(
-			"org.beet.net.analyticsRollup",
-			&rollup.into_row().unwrap().into_json_form(),
-		)
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("expected an object, found list");
+		for rollup in AnalyticsRollup::from_events(&events) {
+			set.validate(
+				"org.beet.net.analyticsRollup",
+				&rollup.into_row().unwrap().into_json_form(),
+			)
+			.unwrap();
+		}
 		set.docs()
 			.map(|doc| {
 				let mut value = Value::from_serde(doc).unwrap();

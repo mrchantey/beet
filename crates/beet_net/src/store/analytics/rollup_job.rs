@@ -10,9 +10,12 @@ use serde::Serialize;
 /// Each complete UTC day after the last one rolled up is scanned (one key
 /// range of `org.beet.net.analyticsEvent`), reduced to [`AnalyticsRollup`] rows, and each
 /// row written and read back. The rows are keyed by day and scope, so a rerun
-/// rewrites the same rows: idempotent, and `full` rebuilds every day from its
-/// rows and its archive both, for a new aggregate schema. Then every day older than `keep_days` is moved to the
-/// archive bucket as one SQLite file, `analytics/events/<date>.db`
+/// rewrites the same rows: idempotent. A `full` run rebuilds every day from
+/// its rows and its archive both, then retires every aggregate of an earlier
+/// [`version`](AnalyticsRollup::VERSION), which no other run reads past, and
+/// refuses before writing anything when such an aggregate's day has nothing
+/// left to rebuild it from. Then every day older than `keep_days` is moved to
+/// the archive bucket as one SQLite file, `analytics/events/<date>.db`
 /// ([`TableArchive`]), and its rows retired from the table, so the hot table
 /// holds a bounded window while the aggregates and the archives hold
 /// everything.
@@ -63,18 +66,26 @@ impl AnalyticsRollupRun {
 			..default()
 		};
 		let first = self.store.first_day().await?;
-		let archived = match self.full {
-			true => self.archived_days().await?,
-			false => Vec::new(),
+		let (archived, superseded) = match self.full {
+			true => {
+				let archived = self.archived_days().await?;
+				let superseded = self.store.superseded_rollups().await?;
+				Self::refuse_unrebuilt(&superseded, first, &archived)?;
+				(archived, superseded)
+			}
+			false => default(),
 		};
 		let Some(start) =
 			first.into_iter().chain(archived.iter().copied()).min()
 		else {
 			return report.xok();
 		};
-		let start = match (self.full, self.store.last_rolled_day().await?) {
-			(false, Some(last)) => last.add_days(1).max(start),
-			_ => start,
+		let start = match self.full {
+			true => start,
+			false => match self.store.last_rolled_day().await? {
+				Some(last) => last.add_days(1).max(start),
+				None => start,
+			},
 		};
 		let mut date = start;
 		while date < today {
@@ -86,6 +97,7 @@ impl AnalyticsRollupRun {
 			}
 			date = date.add_days(1);
 		}
+		report.superseded = self.retire(superseded).await?;
 		if let (Some(archive), Some(first)) = (&self.archive, first) {
 			cfg_if! {
 				if #[cfg(feature = "sqlite")] {
@@ -134,6 +146,52 @@ impl AnalyticsRollupRun {
 			write(row).await?;
 		}
 		(written as u32).xok()
+	}
+
+	/// Refuse a full run that would retire an aggregate of an earlier version
+	/// whose day it cannot rebuild, before the run writes anything: a day
+	/// before the table's `first` with no archive, ie one whose raw events
+	/// expired before archiving began.
+	fn refuse_unrebuilt(
+		superseded: &[(TableKey, Date)],
+		first: Option<Date>,
+		archived: &[Date],
+	) -> Result {
+		let unrebuilt = superseded
+			.iter()
+			.map(|(_, date)| *date)
+			.filter(|date| {
+				!archived.contains(date)
+					&& first.is_none_or(|first| *date < first)
+			})
+			.collect::<BTreeSet<_>>();
+		if unrebuilt.is_empty() {
+			return OK;
+		}
+		bevybail!(
+			"{} days hold analytics aggregates of an earlier version and no \
+			 events or archive to rebuild them from, so a full rollup would \
+			 lose them: {}",
+			unrebuilt.len(),
+			unrebuilt
+				.iter()
+				.map(Date::to_string)
+				.collect::<Vec<_>>()
+				.join(", ")
+		)
+	}
+
+	/// Remove each superseded aggregate, answering how many, once every day
+	/// is rebuilt at the current version.
+	async fn retire(&self, superseded: Vec<(TableKey, Date)>) -> Result<u32> {
+		let table = self.store.rollups();
+		let retired = superseded.len() as u32;
+		async_ext::try_join_all_bounded(
+			BlobStore::GET_ALL_CONCURRENCY,
+			superseded.into_iter().map(|(key, _)| table.remove(key)),
+		)
+		.await?;
+		retired.xok()
 	}
 
 	/// The events of `date`: the table's, and its archive's when it has one,
@@ -230,6 +288,8 @@ pub struct AnalyticsRollupReport {
 	pub dates: Vec<SmolStr>,
 	/// Aggregate rows written and verified.
 	pub rollups: u32,
+	/// Aggregates of an earlier version a full run retired.
+	pub superseded: u32,
 	/// Archive files written and verified.
 	pub archived: Vec<SmolStr>,
 	/// Raw events moved out of the table into those archives.
@@ -250,7 +310,11 @@ impl core::fmt::Display for AnalyticsRollupReport {
 		{
 			writeln!(f, "  days:       {first} .. {last}")?;
 		}
-		writeln!(f, "  aggregates: {} rows", self.rollups)?;
+		write!(f, "  aggregates: {} rows", self.rollups)?;
+		if self.superseded > 0 {
+			write!(f, ", {} of an earlier version retired", self.superseded)?;
+		}
+		writeln!(f)?;
 		write!(
 			f,
 			"  archived:   {} days, {} events",
@@ -295,7 +359,8 @@ pub async fn AnalyticsRollupJob(
 	#[field(required)]
 	#[entities]
 	archive: Entity,
-	/// Rebuilds every day, archived ones included, not only new days.
+	/// Rebuilds every day, archived ones included, not only new days, and
+	/// retires the aggregates of an earlier version.
 	#[param]
 	full: bool,
 	/// Complete days of raw events kept in the table before archiving.
@@ -568,6 +633,143 @@ mod test {
 		store.summary(false).await.unwrap().page_views.xpect_eq(3);
 	}
 
+	/// A page view of `path` at noon on `date`, in session `session`.
+	fn page_view_on(date: &str, path: &str, session: u128) -> AnalyticsEvent {
+		page_view(0, path, session).with_timestamp(
+			Date::parse(date).unwrap().timestamp()
+				+ Duration::from_secs(12 * 3600),
+		)
+	}
+
+	/// Store `rollup` as version 1 wrote it: its counts pair lists, its scope
+	/// tagged and its id another.
+	async fn put_version_1(store: &AnalyticsStore, rollup: AnalyticsRollup) {
+		let id = Uuid::new_v5(
+			&Uuid::NAMESPACE_OID,
+			format!("1:{}:{}", rollup.date, rollup.scope.key()).as_bytes(),
+		);
+		let scope = match &rollup.scope {
+			AnalyticsScope::Site => Value::from("Site"),
+			AnalyticsScope::Path(path) => {
+				Value::Map(Map::new([("Path", path.as_str())]))
+			}
+		};
+		let mut row = rollup.clone().into_row().unwrap().into_map();
+		for field in [
+			"by_country",
+			"by_referrer",
+			"by_client_kind",
+			"by_status_class",
+			"broken_links",
+		] {
+			let pairs = row
+				.get(field)
+				.unwrap()
+				.as_map()
+				.unwrap()
+				.iter()
+				.map(|(key, count)| {
+					Value::List(vec![Value::from(key.as_str()), count.clone()])
+				})
+				.collect();
+			row.insert(field, Value::List(pairs));
+		}
+		row.insert("id", id.to_string());
+		row.insert("version", 1u32);
+		row.insert("scope", scope);
+		let table = store.rollups();
+		let stored =
+			StoredRow::new(format!("{}:{id}", rollup.date), Row::new(row))
+				.unwrap();
+		table
+			.store()
+			.put(table.spec().clone(), stored, Precondition::Any)
+			.await
+			.unwrap();
+	}
+
+	/// A full run over a store version 1 left rebuilds every day from its
+	/// archive at version 2 and retires every version 1 aggregate, which
+	/// every other reader refuses by name until it does.
+	#[cfg(feature = "sqlite")]
+	#[beet_core::test]
+	async fn full_retires_an_earlier_version() {
+		let store = recorded(&[
+			page_view_on("2026-08-01", "/a", 1),
+			page_view_on("2026-08-01", "/b", 2),
+			page_view_on("2026-08-02", "/a", 3),
+		])
+		.await;
+		let archive = BlobStore::temp();
+		AnalyticsRollupRun::new(store.clone(), Some(archive.clone()))
+			.call()
+			.await
+			.unwrap()
+			.retired
+			.xpect_eq(3);
+		// the store as version 1 left it
+		let rollups = store.rollups().get_all().await.unwrap();
+		for rollup in &rollups {
+			store.rollups().remove(rollup.key()).await.unwrap();
+			put_version_1(&store, rollup.clone()).await;
+		}
+		store
+			.summary(false)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("is version 1")
+			.xpect_contains("`rollup --full`");
+
+		let report = AnalyticsRollupRun::new(store.clone(), Some(archive))
+			.with_full(true)
+			.call()
+			.await
+			.unwrap();
+		report.superseded.xpect_eq(rollups.len() as u32);
+		report
+			.to_string()
+			.xpect_contains("5 rows, 5 of an earlier version retired");
+		store.superseded_rollups().await.unwrap().xpect_empty();
+		store.rollups().get_all().await.unwrap().xpect_eq(rollups);
+		store.summary(false).await.unwrap().page_views.xpect_eq(3);
+		store
+			.rollups()
+			.scan_stored(Scan::default())
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|row| format!("{} {}", row.key(), row.cid()))
+			.collect::<Vec<_>>()
+			.join("\n")
+			.xpect_snapshot();
+	}
+
+	/// A full run that would retire a version 1 aggregate whose day has no
+	/// events or archive left to rebuild it from refuses before writing
+	/// anything, naming the day.
+	#[beet_core::test]
+	async fn full_refuses_a_day_it_cannot_rebuild() {
+		let store = recorded(&[page_view_on("2026-08-02", "/a", 1)]).await;
+		for rollup in
+			AnalyticsRollup::from_events(&[page_view_on("2026-08-01", "/a", 2)])
+		{
+			put_version_1(&store, rollup).await;
+		}
+		let before = store.rollups().list().await.unwrap();
+		AnalyticsRollupRun::new(store.clone(), None)
+			.with_full(true)
+			.call()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"1 days hold analytics aggregates of an earlier version",
+			)
+			.xpect_contains("lose them: 2026-08-01");
+		store.rollups().list().await.unwrap().xpect_eq(before);
+	}
+
 	/// A day whose run died before its site-wide row is not complete: the
 	/// summary reads its raw events, and the next run redoes it.
 	#[beet_core::test]
@@ -681,6 +883,49 @@ mod test {
 		.unwrap();
 		report.rollups.xpect_eq(2);
 		report.retired.xpect_eq(1);
+	}
+
+	/// A full run beneath its package retires the aggregates of an earlier
+	/// version, which the aggregates' collection grants it, and is refused
+	/// the removal without that grant.
+	#[cfg(feature = "sqlite")]
+	#[beet_core::test]
+	async fn the_rollup_retires_under_its_grant() {
+		let full_run = async |collections: Collections| {
+			let tables = InMemoryTableStore::new();
+			let event = page_view_on("2026-08-02", "/a", 1);
+			let store =
+				recorded_in(TableStore::new(tables.clone()), &[event.clone()])
+					.await;
+			for rollup in AnalyticsRollup::from_events(&[event]) {
+				put_version_1(&store, rollup).await;
+			}
+			let scope = PartitionScope::new(tables, None).with_grants(
+				Caller::Action(fwd_path!("analytics/rollup")),
+				collections,
+			);
+			AnalyticsRollupRun::new(
+				AnalyticsStore::new(scope.direct().clone()),
+				Some(BlobStore::temp()),
+			)
+			.with_full(true)
+			.call()
+			.await
+		};
+		full_run(analytics_collections())
+			.await
+			.unwrap()
+			.superseded
+			.xpect_eq(2);
+
+		let mut ungranted = analytics_collections();
+		ungranted.0[1] = AnalyticsRollup::collection()
+			.unwrap()
+			.with_grant(RecordVerb::Delete, [Grantee::Nobody]);
+		GrantRefusal::of(&full_run(ungranted).await.unwrap_err())
+			.unwrap()
+			.verb
+			.xpect_eq(RecordVerb::Delete);
 	}
 
 	/// The job reads the partition its scope hands it and archives to its

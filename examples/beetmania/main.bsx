@@ -98,8 +98,8 @@ A publication moved to a folder above its own is adopted in place, as
 
 The same account rehearses beet's own lexicons under its own authority,
 `org.beet.beetmania.*` for `org.beet.*`: `social deploy` declares the
-`_lexicon.beetmania.beet.org` and `_lexicon.space.beetmania.beet.org` records
-naming it, `social publish` converges every lexicon into its public repo
+`_lexicon.beetmania.beet.org`, `_lexicon.net.beetmania.beet.org` and
+`_lexicon.space.beetmania.beet.org` records naming it, `social publish` converges every lexicon into its public repo
 first (`--prune-lexicons` deletes one beet no longer generates), and
 `social probe` resolves each as a stranger does.
 
@@ -301,8 +301,9 @@ judge or delete.
 			<DeployRoutes deploy=$entity:social_up destroy=$entity:social_down/>
 			<AtprotoHandleBlock domain="beet.org" stage="prod" accounts=[$entity:beetmania, $entity:beetlover]/>
 			<!-- beet's lexicons rehearsed as `org.beet.beetmania.*`, the
-			     publisher named by `_lexicon.beetmania.beet.org` and, for the
-			     space type, `_lexicon.space.beetmania.beet.org` -->
+			     publisher named by `_lexicon.beetmania.beet.org`, for the
+			     analytics tables `_lexicon.net.beetmania.beet.org` and for
+			     the space type `_lexicon.space.beetmania.beet.org` -->
 			<AtprotoLexiconBlock domain="beetmania.beet.org" stage="prod" account=$entity:beetmania/>
 			<Route path="publish" {(ExchangeSequence, StandardSiteRef($entity:standard_site))}>
 				<AtprotoLexiconPublish/>

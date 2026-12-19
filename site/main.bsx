@@ -48,7 +48,7 @@ The job is the `analytics/rollup` route, an action run inside the package's tabl
 
     beet --entry=site analytics summary           # the aggregates + the raws after them, from the store the site writes to
     beet --entry=site --stage=prod --service-access=remote analytics summary   # the same config, deployed, through the Worker's mount
-    beet --entry=site analytics rollup --full     # rebuild every day, archived ones included
+    beet --entry=site analytics rollup --full     # rebuild every day, archived ones included, retiring aggregates of an earlier version
 
 ## The served site
 
@@ -301,12 +301,13 @@ token (plus AWS for the social stack's state bucket).
 
 Every beet record names its lexicon in `$type`, `org.beet.package`, and
 `beet.org` publishes them so a stranger resolves each: generated from the
-types that write the records (`LexiconSet::beet`), one
-`com.atproto.lexicon.schema` record per lexicon in `beet.org`'s public repo.
-An NSID resolves through its authority alone, never a parent domain, so the
-social stack's `<AtprotoLexiconBlock/>` declares `_lexicon.beet.org` and, for
-the package space type `org.beet.space.package`, `_lexicon.space.beet.org`,
-both naming `beet.org`. `social/publish` converges the lexicons before the
+types that write the records (`LexiconSet::beet`), the analytics tables'
+`org.beet.net.analyticsEvent` and `org.beet.net.analyticsRollup` among them,
+one `com.atproto.lexicon.schema` record per lexicon in `beet.org`'s public
+repo. An NSID resolves through its authority alone, never a parent domain, so
+the social stack's `<AtprotoLexiconBlock/>` declares `_lexicon.beet.org`, for
+the analytics tables `_lexicon.net.beet.org` and for the package space type
+`org.beet.space.package` `_lexicon.space.beet.org`, each naming `beet.org`. `social/publish` converges the lexicons before the
 blog's records, and `social/probe` resolves each as a stranger does. A change
 to them is rehearsed on `examples/beetmania` first, under
 `org.beet.beetmania.*`.
@@ -866,8 +867,9 @@ binary serves the records and the comments (`atproto`).
 			<AtprotoHandleBlock domain="beet.org" stage="prod"
 				accounts=[$entity:beet_org, $entity:pete]/>
 			<!-- beet's lexicons, `org.beet.*`, published by `beet.org`: one
-			     TXT record per authority, `_lexicon.beet.org` and
-			     `_lexicon.space.beet.org`, see "The lexicons" above -->
+			     TXT record per authority, `_lexicon.beet.org`,
+			     `_lexicon.net.beet.org` and `_lexicon.space.beet.org`, see
+			     "The lexicons" above -->
 			<AtprotoLexiconBlock domain="beet.org" stage="prod" account=$entity:beet_org/>
 			<!-- the lexicons, then the blog's records on `beet.org`'s public
 			     repo, published on purpose and one post at a time, see "The

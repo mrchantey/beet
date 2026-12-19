@@ -192,8 +192,8 @@ impl Accumulator {
 				// the summary reports the page they point at
 				let broken = rollup
 					.broken_links
-					.iter()
-					.map(|(_, count)| *count as usize)
+					.values()
+					.map(|count| *count as usize)
 					.sum::<usize>();
 				if broken > 0 {
 					*self.broken_links.entry(path.clone()).or_default() +=

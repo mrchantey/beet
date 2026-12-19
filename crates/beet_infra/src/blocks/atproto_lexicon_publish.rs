@@ -92,7 +92,11 @@ mod test {
 
 	fn rehearsal(pds: Pds) -> DeclaredLexicons {
 		DeclaredLexicons {
-			lexicons: LexiconSet::beet("beetmania.beet.org").unwrap(),
+			lexicons: LexiconSet::beet(
+				"beetmania.beet.org",
+				AnalyticsStore::collections(),
+			)
+			.unwrap(),
 			authority: "org.beet.beetmania".into(),
 			did: pds.did().clone(),
 			pds,

@@ -6,14 +6,16 @@
 //! account whose public repo holds the lexicon as a
 //! `com.atproto.lexicon.schema` record. A resolver never walks up to a parent
 //! domain, so every authority a set's lexicons are named under takes its own
-//! record, `org.beet.space.package`'s `_lexicon.space.beet.org` beside it.
+//! record, `org.beet.space.package`'s `_lexicon.space.beet.org` and the
+//! analytics tables' `_lexicon.net.beet.org` beside it.
 //! The block declares them, `<AtprotoLexiconPublish/>` writes the lexicons,
 //! and `<AtprotoLexiconProbe/>` resolves each the way a stranger does.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Beet's lexicons named under `domain` ([`LexiconSet::beet`]), each
+/// Beet's lexicons named under `domain` ([`LexiconSet::beet`]), its
+/// analytics tables' among them ([`AnalyticsStore::collections`]), each
 /// authority's `_lexicon` TXT record naming the declared account:
 ///
 /// ```html
@@ -23,8 +25,8 @@ use beet_net::prelude::*;
 ///
 /// `beet.org` names beet's own `org.beet.*`; any other domain the same
 /// lexicons under its reversed authority, `beetmania.beet.org` the rehearsal's
-/// `org.beet.beetmania.*`, which resolve through `_lexicon.beetmania.beet.org`
-/// and `_lexicon.space.beetmania.beet.org`.
+/// `org.beet.beetmania.*`, which resolve through `_lexicon.beetmania.beet.org`,
+/// `_lexicon.net.beetmania.beet.org` and `_lexicon.space.beetmania.beet.org`.
 #[derive(Debug, Clone, Get, SetWith, Component, Reflect, MapEntities)]
 #[reflect(Component, Default, MapEntities)]
 #[component(immutable, on_insert = ErasedBlock::on_insert::<Self>,
@@ -76,9 +78,10 @@ impl AtprotoLexiconBlock {
 		}
 	}
 
-	/// The lexicons this block names the publisher of.
+	/// The lexicons this block names the publisher of: beet's, and the
+	/// analytics tables', whose crate `beet_core` cannot name.
 	pub fn lexicons(&self) -> Result<LexiconSet> {
-		LexiconSet::beet(&self.domain)
+		LexiconSet::beet(&self.domain, AnalyticsStore::collections())
 	}
 
 	/// The authority the lexicons are named under, ie `org.beet` of
@@ -347,6 +350,11 @@ mod test {
 					"did=did:plc:7bxw2ljdoqcny4rio7oiqsru",
 				),
 				(
+					"social__prod__beetmania_beet_org_lexicon_net",
+					"_lexicon.net.beetmania.beet.org",
+					"did=did:plc:7bxw2ljdoqcny4rio7oiqsru",
+				),
+				(
 					"social__prod__beetmania_beet_org_lexicon_space",
 					"_lexicon.space.beetmania.beet.org",
 					"did=did:plc:7bxw2ljdoqcny4rio7oiqsru",
@@ -356,13 +364,20 @@ mod test {
 			.iter()
 			.map(|(_, name, _)| name.clone())
 			.collect::<Vec<_>>();
-		let lexicons = LexiconSet::beet("beetmania.beet.org").unwrap();
+		let lexicons =
+			AtprotoLexiconBlock::new("beetmania.beet.org", Entity::PLACEHOLDER)
+				.lexicons()
+				.unwrap();
 		for doc in lexicons.docs() {
 			names.contains(&doc.id.lexicon_record()).xpect_true();
 		}
-		lexicons
-			.get("org.beet.beetmania.space.package")
-			.xpect_some();
+		for id in [
+			"org.beet.beetmania.space.package",
+			"org.beet.beetmania.net.analyticsEvent",
+			"org.beet.beetmania.net.analyticsRollup",
+		] {
+			lexicons.get(id).xpect_some();
+		}
 	}
 
 	/// Only the owning stage publishes the records.
@@ -386,6 +401,7 @@ mod test {
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![
 			"_lexicon.beet.org".to_string(),
+			"_lexicon.net.beet.org".to_string(),
 			"_lexicon.space.beet.org".to_string(),
 		]);
 	}
