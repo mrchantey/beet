@@ -1,6 +1,6 @@
 +++
 title = "Syrinscape, a Dungeons and Dragons audio engine"
-description = "Reduced user conversion friction from 10 minutes to 10 seconds by leading a port of a legacy Unity audio engine to the web."
+description = "Rewrote the native Syrinscape audio engine for the web, reducing user onboarding flow from 10 minutes to 10 seconds."
 created = "2021"
 link_url = "https://syrinscape.com/web-player/"
 DateRange = "2021/2022"

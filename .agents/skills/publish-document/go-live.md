@@ -1,12 +1,12 @@
 # Going live: beet.org's root and pete.beet.org
 
-The one-time runs that move beet.org's publication to its root, announce its folders and talks, and start pete.beet.org's publication and its experience thread. Each step is a dry run the agent reads line by line, then the operator's live run, both from a runner's clone detached at `main`. Log every uri in [log.md](log.md). The verbs are the [skill's](SKILL.md); check each against it and `site/main.bsx` before running.
+The one-time runs that move beet.org's publication to its root, announce its folders and talks, and start pete.beet.org's publication and its experience thread. Each step is a dry run read line by line, then its live run, both from a runner's clone detached at `main`, in the sitting that syncs prod's first release from main, the cutover. Log every uri in [log.md](log.md). The verbs are the [skill's](SKILL.md); check each against it and `site/main.bsx` before running.
 
 ## Before
 
 1. Prod is cut over ([the skill's check](SKILL.md#is-prod-cut-over)), and the release about to sync serves `/presentations` and `/@pete/experience`: every announcement links a page, so none posts before its page resolves.
 2. `just site-shared push` has published `site/assets`, so the release serves the social cards and the archived meetup page (`/assets/extra/sydney-meetup-2017.html`).
-3. The operator has signed off the posts' text, each page's `description`.
+3. The posts' text, each page's `description`, is as the operator signed it off on 2026-12-21: a page edited since then is shown to the operator before its post.
 
 ## 1. The adoption, with the release
 

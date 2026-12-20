@@ -1,6 +1,6 @@
 +++
 title = "Tool Engines"
-description = "What long-lived, moddable game engines can teach the rest of software, presented at Local-first Conf in Berlin on 13 July 2026."
+description = "Evaluating beet as an engine, not a framework, in the spirit of malleable software that calls for tools, not apps."
 created = "2026-07-13"
 authors = ["Pete Hayman"]
 video_url = "https://youtu.be/eRpMQhOR93U"

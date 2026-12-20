@@ -1,6 +1,6 @@
 +++
 title = "Intermediate Representations for Reactive Structures"
-description = "Networking in Bevy with ECS replication, presented online at Bevy Meetup #9 on 6 March 2025."
+description = "Thoughts on the amplified benefits of tool sharing between adjacent ecosystems like games and web."
 created = "2025-03-06"
 authors = ["Pete Hayman"]
 video_url = "https://youtu.be/JeXOajFv8Dk"
