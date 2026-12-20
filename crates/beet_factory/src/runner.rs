@@ -67,7 +67,9 @@ impl Runner {
 	pub async fn read_all(root: &Path) -> Result<Vec<Self>> {
 		let cwds = Self::process_cwds();
 		let mut folders = std::fs::read_dir(root)
-			.map_err(|err| bevyhow!("no runners at `{}`: {err}", root.display()))?
+			.map_err(|err| {
+				bevyhow!("no runners at `{}`: {err}", root.display())
+			})?
 			.filter_map(|entry| entry.ok().map(|entry| entry.path()))
 			.filter(|path| path.join("repos").is_dir())
 			.collect::<Vec<_>>();
@@ -86,7 +88,9 @@ impl Runner {
 				entries
 					.filter_map(|entry| entry.ok().map(|entry| entry.path()))
 					// a clone, never a link to one beside it
-					.filter(|path| !path.is_symlink() && path.join(".git").exists())
+					.filter(|path| {
+						!path.is_symlink() && path.join(".git").exists()
+					})
 					.collect::<Vec<_>>()
 			})
 			.unwrap_or_default();
@@ -118,9 +122,15 @@ impl Runner {
 				entries
 					.filter_map(|entry| entry.ok())
 					.filter(|entry| {
-						entry.file_name().to_string_lossy().parse::<u32>().is_ok()
+						entry
+							.file_name()
+							.to_string_lossy()
+							.parse::<u32>()
+							.is_ok()
 					})
-					.filter_map(|entry| std::fs::read_link(entry.path().join("cwd")).ok())
+					.filter_map(|entry| {
+						std::fs::read_link(entry.path().join("cwd")).ok()
+					})
 					.collect()
 			})
 			.unwrap_or_default()
@@ -262,19 +272,45 @@ mod test {
 		git(&upstream, &["init", "--quiet", "--initial-branch=main"]).await;
 		std::fs::write(upstream.join("file"), "one").unwrap();
 		git(&upstream, &["add", "file"]).await;
-		git(&upstream, &["-c", "user.name=a", "-c", "user.email=a@b", "commit", "--quiet", "-m", "one"]).await;
+		git(&upstream, &[
+			"-c",
+			"user.name=a",
+			"-c",
+			"user.email=a@b",
+			"commit",
+			"--quiet",
+			"-m",
+			"one",
+		])
+		.await;
 		let runners = root.join("runners");
 		for name in ["r2", "r10"] {
 			let repos = runners.join(name).join("repos");
 			std::fs::create_dir_all(&repos).unwrap();
-			git(&repos, &["clone", "--quiet", &upstream.to_string_lossy(), "beet"]).await;
+			git(&repos, &[
+				"clone",
+				"--quiet",
+				&upstream.to_string_lossy(),
+				"beet",
+			])
+			.await;
 		}
 		std::fs::create_dir_all(runners.join("cache")).unwrap();
 		// work runs on a detached HEAD, as a runner's clone holds it
 		let ahead = runners.join("r10/repos/beet");
 		git(&ahead, &["checkout", "--quiet", "--detach"]).await;
 		std::fs::write(ahead.join("file"), "two").unwrap();
-		git(&ahead, &["-c", "user.name=a", "-c", "user.email=a@b", "commit", "--quiet", "-am", "two"]).await;
+		git(&ahead, &[
+			"-c",
+			"user.name=a",
+			"-c",
+			"user.email=a@b",
+			"commit",
+			"--quiet",
+			"-am",
+			"two",
+		])
+		.await;
 		std::fs::write(ahead.join("file"), "three").unwrap();
 
 		let read = Runner::read_all(&runners).await.unwrap();

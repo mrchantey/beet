@@ -44,11 +44,14 @@ use beet_net::prelude::*;
 /// ## Every stage that deploys
 ///
 /// A launch renders the stacks of one stage, and a credential is per entry, so
-/// the policies are lowered at the launch's stage AND at `prod`
+/// the deploy policy is lowered at the launch's stage AND at `prod`
 /// ([`DeployCredential::render_stages`]): an elevated `dev` deploy can never
-/// narrow what prod needs. The reverse holds for the sealed record: a prod
-/// launch renders prod alone, so it keeps the dev boundary's grant as the
-/// last dev launch sealed it rather than dropping a line it never rendered.
+/// narrow what prod's next deploy needs. A runtime boundary is the ceiling on
+/// what a stage's principals run now, so it is converged only by a launch
+/// deploying that stage, and every other stage's boundary is kept as the
+/// account holds it and its grant as the last launch of that stage sealed it:
+/// a dev launch's render of prod is what prod becomes at its next deploy, and
+/// narrowing prod's ceiling to it would refuse what prod still runs.
 ///
 /// ## The order of operations, which this enforces
 ///
@@ -168,7 +171,7 @@ impl DeployCredentialProvider for AwsDeployCredential {
 	}
 }
 
-/// One app's deploy policy, the boundary of each stage this launch rendered,
+/// One app's deploy policy, the boundary of each stage this launch deploys,
 /// and the principals those stacks name, which is what decides whether the
 /// deploy policy may carry the boundary conditions.
 struct AppPolicies {
@@ -367,9 +370,10 @@ impl AwsDeployCredential {
 
 	/// Whether a held grant `line` is one a converge keeps without rendering
 	/// it: the boundary of one of this entry's `apps` at a stage this launch
-	/// did not render. A prod launch renders prod alone, so dev's boundary
-	/// stays as a dev launch sealed it; every other line is this launch's to
-	/// judge and replace.
+	/// does not deploy. A prod launch renders prod alone, so dev's boundary
+	/// stays as a dev launch sealed it, and a dev launch deploys dev alone, so
+	/// prod's stays as a prod launch sealed it; every other line is this
+	/// launch's to judge and replace.
 	fn keeps(apps: &[AppPolicies], line: &str) -> bool {
 		let name = line.split_once(' ').map_or(line, |(name, _)| name);
 		apps.iter().any(|app| {
@@ -611,38 +615,9 @@ impl AwsDeployCredential {
 		if rendered.is_empty() {
 			return None.xok();
 		}
-		let mut apps = BTreeMap::<SmolStr, AppPolicies>::new();
-		for (stack, _deployment, config) in rendered.iter() {
-			let app = apps.remove(stack.name().as_str()).unwrap_or_else(|| {
-				AppPolicies {
-					deploy: AwsDeployPolicy::new(
-						stack.name().clone(),
-						state_bucket.clone(),
-					),
-					boundaries: BTreeMap::new(),
-					principals: Vec::new(),
-				}
-			});
-			let mut principals = app.principals;
-			principals.extend(RuntimeBoundary::principals(config)?);
-			let mut boundaries = app.boundaries;
-			let boundary = boundaries
-				.remove(stack.stage())
-				.unwrap_or_else(|| {
-					RuntimeBoundary::new(
-						stack.name().clone(),
-						stack.stage().clone(),
-					)
-				})
-				.lower(config)?;
-			boundaries.insert(stack.stage().clone(), boundary);
-			apps.insert(stack.name().clone().into(), AppPolicies {
-				deploy: app.deploy.lower(stack, config)?,
-				boundaries,
-				principals,
-			});
-		}
-		Some(apps.into_values().collect::<Vec<_>>()).xok()
+		AppPolicies::lower_all(&rendered, &state_bucket)?
+			.xsome()
+			.xok()
 	}
 
 	/// The state bucket the policies grant, `None` when state is kept locally:
@@ -1552,6 +1527,59 @@ pub(crate) mod aws_seam {
 }
 
 impl AppPolicies {
+	/// The policies of every app `rendered` names, in app order, granting
+	/// `state_bucket`: each deploy policy lowered from every stage rendered,
+	/// each boundary only from a stage the launch deploys
+	/// ([`StageRender::deploys`]).
+	fn lower_all(
+		rendered: &[StageRender],
+		state_bucket: &SmolStr,
+	) -> Result<Vec<Self>> {
+		let mut apps = BTreeMap::<SmolStr, AppPolicies>::new();
+		for StageRender {
+			stack,
+			config,
+			deploys,
+			..
+		} in rendered.iter()
+		{
+			let app =
+				apps.remove(stack.name().as_str()).unwrap_or_else(|| Self {
+					deploy: AwsDeployPolicy::new(
+						stack.name().clone(),
+						state_bucket.clone(),
+					),
+					boundaries: BTreeMap::new(),
+					principals: Vec::new(),
+				});
+			let mut principals = app.principals;
+			principals.extend(RuntimeBoundary::principals(config)?);
+			// a boundary caps the principals its stage runs NOW, so only a
+			// launch deploying the stage converges it: a dev launch's render
+			// of prod is what prod becomes at its next deploy, and narrowing
+			// prod's ceiling to it would refuse what prod still runs
+			let mut boundaries = app.boundaries;
+			if *deploys {
+				let boundary = boundaries
+					.remove(stack.stage())
+					.unwrap_or_else(|| {
+						RuntimeBoundary::new(
+							stack.name().clone(),
+							stack.stage().clone(),
+						)
+					})
+					.lower(config)?;
+				boundaries.insert(stack.stage().clone(), boundary);
+			}
+			apps.insert(stack.name().clone().into(), Self {
+				deploy: app.deploy.lower(stack, config)?,
+				boundaries,
+				principals,
+			});
+		}
+		apps.into_values().collect::<Vec<_>>().xok()
+	}
+
 	/// Whether any stage of this app has a boundary to condition its deploy
 	/// policy on: none when no stack renders a principal, so its policy is
 	/// unconditioned for good rather than waiting on a cap.
@@ -1864,6 +1892,65 @@ mod test {
 				..default()
 			},
 		}
+	}
+
+	/// A dev launch converges dev's boundary alone: prod, rendered beside it,
+	/// lowers the deploy policy and leaves prod's boundary as the account
+	/// holds it, its grant as a prod launch sealed it.
+	///
+	/// REGRESSION: a dev launch converged prod's boundary from the checkout's
+	/// render of prod, which had retired prod's rollup Lambda, so the first
+	/// elevated dev deploy would have denied the Lambda prod still ran its
+	/// logs and its schedule its invoke.
+	#[beet_core::test]
+	fn converges_the_boundary_of_the_stage_it_deploys() {
+		let render = |stage: StageName, deploys: bool| {
+			let (stack, region) = Stack::test_local();
+			let (scope, dir) = RenderScope::test_render_stack(
+				(stack.with_stage(stage), region),
+				|parent| {
+					parent.spawn(PackageStoreBlock::test_store());
+					parent.spawn(LambdaBlock::default());
+				},
+			);
+			let (stack, deployment, config) = scope.finish().unwrap();
+			(
+				StageRender {
+					stack,
+					deployment,
+					config,
+					deploys,
+				},
+				dir,
+			)
+		};
+		let (dev, _dev_dir) = render(StageName::DEV, true);
+		let (prod, _prod_dir) = render(StageName::PROD, false);
+		let apps =
+			AppPolicies::lower_all(&[dev, prod], &"state".into()).unwrap();
+		apps.len().xpect_eq(1);
+		apps[0]
+			.boundaries
+			.keys()
+			.cloned()
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![StageName::DEV]);
+		// both stages' principals, so the deploy policy waits on prod's caps
+		apps[0]
+			.principals
+			.iter()
+			.any(|(_, name)| name.contains("--prod--"))
+			.xpect_true();
+		AwsDeployCredential::keeps(
+			&apps,
+			"beet-infra--prod--runtime-boundary 44",
+		)
+		.xpect_true();
+		AwsDeployCredential::keeps(
+			&apps,
+			"beet-infra--dev--runtime-boundary 33",
+		)
+		.xpect_false();
 	}
 
 	/// An elevated prod deploy renders prod alone, so it replaces the lines of

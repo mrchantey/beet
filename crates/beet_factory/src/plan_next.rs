@@ -122,8 +122,7 @@ impl PlanIndex {
 				match start {
 					Some(start) => return Some(text[start..offset].trim()),
 					None if trimmed.trim_start_matches('#').trim()
-						== Self::NEXT
-						&& trimmed.starts_with("## ") =>
+						== Self::NEXT && trimmed.starts_with("## ") =>
 					{
 						start = Some(offset + line.len());
 					}
@@ -176,7 +175,11 @@ impl PlanIndex {
 		Self::next_section(bytes.as_utf8()?)
 			.map(str::to_string)
 			.ok_or_else(|| {
-				bevyhow!("`{}` has no `## {}` section", self.document, Self::NEXT)
+				bevyhow!(
+					"`{}` has no `## {}` section",
+					self.document,
+					Self::NEXT
+				)
 			})
 	}
 }

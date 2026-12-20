@@ -884,15 +884,14 @@ pub impl AsyncWorld {
 	{
 		let location = Location::caller();
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		let fut =
-			self.exclusive(BeetAsyncSyncPoint, move |world: &mut World| {
-				let mut out = None;
-				let _ = js_runtime::catch_no_abort(|| {
-					out = Some(func(world));
-					Ok(())
-				});
-				out
+		let fut = self.exclusive(BeetAsyncSyncPoint, move |world: &mut World| {
+			let mut out = None;
+			let _ = js_runtime::catch_no_abort(|| {
+				out = Some(func(world));
+				Ok(())
 			});
+			out
+		});
 		#[cfg(not(all(target_arch = "wasm32", feature = "std")))]
 		let fut = self.exclusive(BeetAsyncSyncPoint, func);
 		async move {

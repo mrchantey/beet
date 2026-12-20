@@ -34,6 +34,21 @@ impl fmt::Debug for DeployCredential {
 	}
 }
 
+/// One stack [`DeployCredential::render_stages`] rendered, at one stage.
+pub struct StageRender {
+	/// The stack, resolved at its stage.
+	pub stack: ResolvedStack,
+	/// Where its state lives.
+	pub deployment: Deployment,
+	/// Its rendered config.
+	pub config: terra::Config,
+	/// Whether the launch's own stage rendered it, so this launch deploys
+	/// it, rather than `prod` rendered beside it for what the credential
+	/// must keep covering: a stage's own resources, ie its runtime boundary,
+	/// are converged only by a launch that deploys it.
+	pub deploys: bool,
+}
+
 impl DeployCredential {
 	/// The key a credential's sealed record carries its grants under, in the
 	/// record's [`metadata`](SecretRecord::metadata): one line per grant, what
@@ -165,17 +180,22 @@ impl DeployCredential {
 	/// launch runs one stage, so lowering the launch's stage alone would let an
 	/// elevated `dev` deploy narrow the credential to what dev declares and
 	/// break the next prod deploy. A stack pinned to a stage renders the same
-	/// under both, so each name and stage is kept once.
-	pub fn render_stages(
-		world: &mut World,
-	) -> Result<Vec<(ResolvedStack, Deployment, terra::Config)>> {
+	/// under both, so each name and stage is kept once, as the launch's own
+	/// pass rendered it ([`StageRender::deploys`]).
+	pub fn render_stages(world: &mut World) -> Result<Vec<StageRender>> {
+		let launch = BootstrapConfig::get().stage.clone();
 		let mut rendered = Vec::new();
 		let mut seen = HashSet::<(StackName, StageName)>::default();
 		for stage in Self::lowered_stages() {
 			for scope in RenderScope::render_all_at(world, &stage)? {
 				let (stack, deployment, config) = scope.finish()?;
 				if seen.insert((stack.name().clone(), stack.stage().clone())) {
-					rendered.push((stack, deployment, config));
+					rendered.push(StageRender {
+						stack,
+						deployment,
+						config,
+						deploys: stage == launch,
+					});
 				}
 			}
 		}
@@ -540,7 +560,9 @@ mod test {
 		let mut rendered = DeployCredential::render_stages(&mut world)
 			.unwrap()
 			.into_iter()
-			.map(|(stack, ..)| format!("{}--{}", stack.name(), stack.stage()))
+			.map(|render| {
+				format!("{}--{}", render.stack.name(), render.stack.stage())
+			})
 			.collect::<Vec<_>>();
 		rendered.sort();
 		rendered.xpect_eq(vec![

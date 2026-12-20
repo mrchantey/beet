@@ -2199,33 +2199,36 @@ pub(super) mod test {
 	}
 
 	/// Runtimes launched together on a source never compiled all compile it
-	/// at once: a scene another wrote first is the same content, and each
-	/// compile lands. Found by the root `beetmania` suite's parallel tests
-	/// over a cold `.beet/pds/`.
-	#[cfg(not(target_arch = "wasm32"))]
+	/// at once, and one whose branch record another wrote between its read
+	/// and its write compiles again and lands. Its write waits at a gate
+	/// until the other has landed, so the race is the case, every run. Found
+	/// by the root `beetmania` suite's parallel tests over a cold
+	/// `.beet/pds/`.
 	#[beet_core::test]
 	async fn concurrent_cold_compiles_all_land() {
-		// a directory, whose reads and writes yield as a launch's do
-		let dir = TempDir::new().unwrap();
-		let source = BlobStore::new(FsStore::new(dir.path().clone()));
-		let fixture = todos().await;
-		for path in fixture.list().await.unwrap() {
-			source
-				.insert(&path, fixture.get(&path).await.unwrap())
-				.await
-				.unwrap();
-		}
-		let compiler = compiler(&source);
+		let source = todos().await;
 		let entry = fwd_path!("todos/main.bsx");
-		(0..8)
-			.map(|_| compiler.compile_current(&source, &entry))
-			.xmap(async_ext::join_all)
-			.await
-			.into_iter()
-			.collect::<Result<Vec<_>>>()
-			.unwrap()
-			.len()
-			.xpect_eq(8);
+		let pds = PackageLoader::local_pds(&source);
+		let (gated, gate) = pds.gated(BranchRecord::COLLECTION);
+		let parsers = DocParsers::of(&world());
+		let other = async {
+			gate.arrived().await;
+			let landed = PackageCompiler::new(parsers.clone(), pds.clone())
+				.compile(&source, &entry)
+				.await;
+			gate.open();
+			landed
+		};
+		let (held, other) = beet_core::exports::futures_lite::future::zip(
+			PackageCompiler::new(parsers.clone(), gated)
+				.compile_current(&source, &entry),
+			other,
+		)
+		.await;
+		let other = other.unwrap();
+		let held = held.unwrap();
+		held.wrote_nothing().xpect_true();
+		held.branch_record.xpect_eq(other.branch_record);
 	}
 
 	#[beet_core::test]
@@ -3149,10 +3152,7 @@ pub(super) mod test {
 		scene(&source, &report, "good.md").await;
 		scene(&source, &report, "bad.bsx").await;
 		compile_failed(
-			&[
-				("todos/main.bsx", "<Entity/>"),
-				("todos/bad.bsx", BAD),
-			],
+			&[("todos/main.bsx", "<Entity/>"), ("todos/bad.bsx", BAD)],
 			"bad.bsx",
 		)
 		.await

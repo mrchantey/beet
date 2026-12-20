@@ -160,7 +160,8 @@ impl RoutesFolder {
 		let package = linked.package();
 		let mut spawned = Vec::new();
 		let mut failed = Vec::new();
-		let mut gathered = BTreeMap::<FwdPath, Vec<(Option<u32>, FwdPath)>>::new();
+		let mut gathered =
+			BTreeMap::<FwdPath, Vec<(Option<u32>, FwdPath)>>::new();
 		for (document, within, scene) in
 			declaration.pages(package.scenes(), package.entry())
 		{
@@ -192,8 +193,11 @@ impl RoutesFolder {
 		for (within, mut documents) in gathered {
 			// a numbered page by its number, the rest after them by path
 			documents.sort_by(|(order_a, path_a), (order_b, path_b)| {
-				(order_a.is_none(), order_a, path_a)
-					.cmp(&(order_b.is_none(), order_b, path_b))
+				(order_a.is_none(), order_a, path_a).cmp(&(
+					order_b.is_none(),
+					order_b,
+					path_b,
+				))
 			});
 			match Self::spawn_gathered(
 				world,
@@ -594,7 +598,10 @@ mod test {
 			r#"<RoutesFolder src="plans" gathered="*/reviews/*"/>"#,
 			&[
 				("plans/folders/reviews/4-index/concept-diff.md", "the diff"),
-				("plans/folders/reviews/4-index/10-reply.md", "the second reply"),
+				(
+					"plans/folders/reviews/4-index/10-reply.md",
+					"the second reply",
+				),
 				("plans/folders/reviews/4-index/2-reply.md", "the reply"),
 				("plans/folders/reviews/4-index/1-stop.md", "the stop"),
 				("plans/folders/index.md", "the plan"),
@@ -624,7 +631,9 @@ mod test {
 		])
 		.await;
 		paths(&world, root).xpect_eq(vec!["bad".to_string(), "good".into()]);
-		get(&mut world, root, "good").await.xpect_contains("as written");
+		get(&mut world, root, "good")
+			.await
+			.xpect_contains("as written");
 		get(&mut world, root, "bad")
 			.await
 			.xpect_contains("`routes/bad.md` does not compile")

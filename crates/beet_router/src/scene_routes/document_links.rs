@@ -131,10 +131,12 @@ mod test {
 
 	#[beet_core::test]
 	fn parses_relative_links() {
-		RelativeLink::parse("../diffs/4.md#items").xpect_eq(Some(RelativeLink {
-			path: "../diffs/4.md",
-			suffix: "#items",
-		}));
+		RelativeLink::parse("../diffs/4.md#items").xpect_eq(Some(
+			RelativeLink {
+				path: "../diffs/4.md",
+				suffix: "#items",
+			},
+		));
 		RelativeLink::parse("concept-diff.md").xpect_eq(Some(RelativeLink {
 			path: "concept-diff.md",
 			suffix: "",

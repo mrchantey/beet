@@ -20,26 +20,27 @@ use beet_core::prelude::*;
 /// - [`RotateToVelocity2d`]
 /// - [`RotateToVelocity3d`]
 pub fn movement_plugin(app: &mut App) {
-	app.add_message::<RequestFrame>().add_systems(
-		Update,
-		(
+	app.add_message::<RequestFrame>()
+		.add_systems(
+			Update,
 			(
-				integrate_force,
-				(rotate_to_velocity_2d, rotate_to_velocity_3d),
-			)
-				.chain()
-				.in_set(PostTickSet),
-			(hover, translate).in_set(TickSet).after(RunClockSet),
-		),
-	)
-	.register_type::<Mass>()
-	.register_type::<Velocity>()
-	.register_type::<InsertOn<Velocity>>()
-	.register_type::<Impulse>()
-	.register_type::<Force>()
-	.register_type::<RotateToVelocity2d>()
-	.register_type::<RotateToVelocity3d>()
-	.register_type::<VelocityScalar>();
+				(
+					integrate_force,
+					(rotate_to_velocity_2d, rotate_to_velocity_3d),
+				)
+					.chain()
+					.in_set(PostTickSet),
+				(hover, translate).in_set(TickSet).after(RunClockSet),
+			),
+		)
+		.register_type::<Mass>()
+		.register_type::<Velocity>()
+		.register_type::<InsertOn<Velocity>>()
+		.register_type::<Impulse>()
+		.register_type::<Force>()
+		.register_type::<RotateToVelocity2d>()
+		.register_type::<RotateToVelocity3d>()
+		.register_type::<VelocityScalar>();
 	let world = app.world_mut();
 	world.register_bundle::<ForceBundle>();
 }

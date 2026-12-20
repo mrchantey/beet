@@ -133,7 +133,10 @@ impl ReviewTurn {
 		let mut last = BTreeMap::<FwdPath, Self>::new();
 		for turn in documents.into_iter().filter_map(Self::parse) {
 			let folder = turn.folder();
-			if last.get(&folder).is_none_or(|held| held.number < turn.number) {
+			if last
+				.get(&folder)
+				.is_none_or(|held| held.number < turn.number)
+			{
 				last.insert(folder, turn);
 			}
 		}
@@ -144,7 +147,9 @@ impl ReviewTurn {
 
 	/// The review's folder, ie
 	/// `beet/plans/current/folders/reviews/4-the-folder-index`.
-	pub fn folder(&self) -> FwdPath { self.document.parent().unwrap_or_default() }
+	pub fn folder(&self) -> FwdPath {
+		self.document.parent().unwrap_or_default()
+	}
 
 	/// The review as a reader names it, its repository folder, plan and
 	/// review, ie `beet folders 4-the-folder-index`.
@@ -165,7 +170,10 @@ mod test {
 	use super::*;
 
 	fn paths(paths: &[&str]) -> Vec<FwdPath> {
-		paths.iter().map(|path| FwdPath::new(path).unwrap()).collect()
+		paths
+			.iter()
+			.map(|path| FwdPath::new(path).unwrap())
+			.collect()
 	}
 
 	#[beet_core::test]

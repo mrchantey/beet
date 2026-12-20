@@ -529,7 +529,8 @@ mod test {
 			.unwrap();
 		let captured = |name: &str, text: &str| {
 			spans.iter().any(|span| {
-				span.capture.as_deref() == Some(name) && span.text.contains(text)
+				span.capture.as_deref() == Some(name)
+					&& span.text.contains(text)
 			})
 		};
 		captured("diff.minus", "pub(crate)").xpect_true();

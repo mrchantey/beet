@@ -158,6 +158,7 @@ impl DeployGate {
 		}
 		let relay = Self::relay(
 			Self::program(cx.caller.world()).await,
+			BootstrapConfig::get(),
 			&cx.input,
 			&declared,
 		);
@@ -701,18 +702,23 @@ impl DeployGate {
 	/// `program`, this launch's knobs and the request's recognised params, its
 	/// gate params replaced by `--elevated`. Composed from what was parsed
 	/// rather than the raw argv, which may hold the very typo that led here.
+	/// The stage is always named, though `launch` renders none at its
+	/// default, since a launch reads a stage it is not given from
+	/// `BEET_STAGE`: the relay deploys the stage this launch assessed in any
+	/// shell, never prod for dev.
 	fn relay(
 		program: Vec<SmolStr>,
+		launch: &BootstrapConfig,
 		input: &Request,
 		declared: &ParamsPattern,
 	) -> String {
 		program
 			.into_iter()
+			.chain(launch.to_argv().unwrap_or_default())
 			.chain(
-				BootstrapConfig::get()
-					.to_argv()
-					.unwrap_or_default()
-					.into_iter(),
+				(launch.stage == StageName::default()).then(|| {
+					SmolStr::from(format!("--stage={}", launch.stage))
+				}),
 			)
 			.chain(
 				Self::request_args(input, declared)
@@ -1479,6 +1485,7 @@ mod test {
 		super::DeployGate::refusal(
 			&super::DeployGate::relay(
 				vec!["beet".into()],
+				&default(),
 				&Request::from_cli_str("mail/deploy"),
 				&declared(),
 			),
@@ -1563,11 +1570,38 @@ mod test {
 		args.iter()
 			.any(|arg| arg.starts_with("--dry") || arg == "--roll")
 			.xpect_false();
-		super::DeployGate::relay(vec!["beet".into()], &request, &declared())
-			.xpect_starts_with("beet ")
-			.xpect_contains("mail/deploy")
-			.xpect_contains("'--note=a b'")
-			.xpect_ends_with("--elevated");
+		super::DeployGate::relay(
+			vec!["beet".into()],
+			&default(),
+			&request,
+			&declared(),
+		)
+		.xpect_starts_with("beet ")
+		.xpect_contains("mail/deploy")
+		.xpect_contains("'--note=a b'")
+		.xpect_ends_with("--elevated");
+	}
+
+	/// A relayed command names its stage, the default included, so a shell
+	/// whose `BEET_STAGE` says otherwise deploys the stage assessed.
+	///
+	/// REGRESSION: a dev deploy's relay named no stage, which run where
+	/// `BEET_STAGE=prod` would have deployed prod elevated.
+	#[beet_core::test]
+	fn relays_the_stage_assessed() {
+		let request = Request::from_cli_str("site/deploy");
+		let relay = |stage: &str| {
+			let mut launch = BootstrapConfig::default();
+			launch.stage = StageName::parse(stage).unwrap();
+			super::DeployGate::relay(
+				vec!["beet".into()],
+				&launch,
+				&request,
+				&declared(),
+			)
+		};
+		relay("dev").xpect_contains(" --stage=dev ");
+		relay("prod").matches("--stage=").count().xpect_eq(1);
 	}
 
 	/// REGRESSION: the gate assessed a `destroy` on the apply's plan, which
@@ -1625,6 +1659,7 @@ mod test {
 		super::DeployGate::refusal(
 			&super::DeployGate::relay(
 				vec!["beet".into()],
+				&default(),
 				&request,
 				&declared(),
 			),

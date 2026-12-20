@@ -393,10 +393,8 @@ impl CloudflareDeployCredential {
 		caller
 			.with_world(|world, _| {
 				let mut lowered = CloudflareDeployToken::default();
-				for (stack, _deployment, config) in
-					DeployCredential::render_stages(world)?.iter()
-				{
-					lowered = lowered.lower(stack, config)?;
+				for render in DeployCredential::render_stages(world)? {
+					lowered = lowered.lower(&render.stack, &render.config)?;
 				}
 				// at each stage, since a bucket an action names may compose
 				// through its stack

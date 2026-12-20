@@ -64,19 +64,20 @@ pub async fn PackagePush(
 		})
 		.await;
 
-	// compile into the package's own compiled form, again where another
-	// compile of it wrote between this one's read and its write, ie the
-	// launch's own watch recompiling a source a `<Derive/>` just rewrote
+	// compile into the package's own compiled form
 	let source = BlobStore::new(FsStore::new(package.into_abs()));
 	let entry = FwdPath::new(entry.as_deref().unwrap_or_default())?;
 	let entry = PackageCompiler::entry_in(&parsers, &source, &entry).await?;
 	let pds = PackageLoader::writable_pds(&source)?;
 	let pds_store = source.with_subfolder(PackageLoader::PDS_FOLDER);
-	let compiled = PackageCompiler::new(parsers, pds.clone())
-		.with_directory(PdsDirectory::network_or_offline())
-		.with_registration(registration)
-		.compile_current(&source, &entry)
-		.await?;
+	let compiled = PackagePush::compile(
+		parsers,
+		registration,
+		pds.clone(),
+		&source,
+		&entry,
+	)
+	.await?;
 	info!("{compiled}");
 	// the commit the package record names, best effort: a push from outside
 	// a git checkout ships anyway
@@ -143,6 +144,24 @@ impl PackagePush {
 			package: Some(package.into()),
 			entry: None,
 		}
+	}
+
+	/// Compile the package `entry` of `source` names into `pds`, its
+	/// compiled form, again where another compile of it wrote between this
+	/// one's read and its write, ie the launch's own watch recompiling a
+	/// source a `<Derive/>` just rewrote.
+	async fn compile(
+		parsers: DocParsers,
+		registration: Option<CrateRegistration>,
+		pds: Pds,
+		source: &BlobStore,
+		entry: &FwdPath,
+	) -> Result<CompileReport> {
+		PackageCompiler::new(parsers, pds)
+			.with_directory(PdsDirectory::network_or_offline())
+			.with_registration(registration)
+			.compile_current(source, entry)
+			.await
 	}
 
 	/// Refuse a prerelease, which `latest` never names, so a stage would
@@ -222,21 +241,22 @@ mod test {
 			.xok()
 	}
 
-	/// A push lands beside other compiles of its directory, as a launch's
-	/// own watch recompiles the package when a `<Derive/>` before the push
-	/// rewrites one of its sources.
+	/// A push's compile lands though another compile of its directory wrote
+	/// the branch record between the push's read and its write, as a
+	/// launch's own watch recompiles the package when a `<Derive/>` before
+	/// the push rewrites one of its sources. The push's write waits at a
+	/// gate until the other has landed, so the race is the case, every run.
 	///
 	/// REGRESSION: the push compiled once, so the site's `local` failed on
 	/// its branch record when `<Derive/>` regenerated its social cards.
 	#[beet_core::test]
 	async fn lands_beside_another_compile() {
-		let store = StoreUri::parse("memory://package-push-race").unwrap();
-		let _held = BlobStore::from_uri(&store).unwrap();
 		let (_dir, site) = package("1.0.0", "Hello");
-		let source = BlobStore::new(FsStore::new(site.clone().into_abs()));
-		let parsers = DocParsers::of(
-			&(AsyncPlugin, BootstrapPlugin, InfraPlugin).into_world(),
-		);
+		let source = BlobStore::new(FsStore::new(site.into_abs()));
+		let mut world =
+			(AsyncPlugin, BootstrapPlugin, InfraPlugin).into_world();
+		let parsers = DocParsers::of(&world);
+		let registration = CrateRegistration::primary(&mut world);
 		let entry = PackageCompiler::entry_in(
 			&parsers,
 			&source,
@@ -244,22 +264,29 @@ mod test {
 		)
 		.await
 		.unwrap();
-		let compiler = PackageCompiler::new(
-			parsers,
-			PackageLoader::writable_pds(&source).unwrap(),
-		);
-		let compiles = (0..4)
-			.map(|_| compiler.compile_current(&source, &entry))
-			.xmap(async_ext::join_all);
-		let (served, compiled) = beet_core::exports::futures_lite::future::zip(
-			push(&site, &store),
-			compiles,
+		let pds = PackageLoader::writable_pds(&source).unwrap();
+		let (gated, gate) = pds.gated(BranchRecord::COLLECTION);
+		let other = async {
+			gate.arrived().await;
+			let landed = PackageCompiler::new(parsers.clone(), pds.clone())
+				.compile(&source, &entry)
+				.await;
+			gate.open();
+			landed
+		};
+		let (pushed, other) = beet_core::exports::futures_lite::future::zip(
+			PackagePush::compile(
+				parsers.clone(),
+				registration,
+				gated,
+				&source,
+				&entry,
+			),
+			other,
 		)
 		.await;
-		served.unwrap();
-		for compile in compiled {
-			compile.unwrap();
-		}
+		other.unwrap().written.is_empty().xpect_false();
+		pushed.unwrap().wrote_nothing().xpect_true();
 	}
 
 	/// A declared native runtime built into the package ships as a file of
