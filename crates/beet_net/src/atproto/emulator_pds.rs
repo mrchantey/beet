@@ -143,11 +143,16 @@ impl EmulatorPds {
 		match fs_ext::try_lock_file(&path)? {
 			Some(lock) => self.writer = Some(lock),
 			None => bevybail!(
-				"`{root}` is written by another process (pid {}): one process \
-				 writes a package's compiled form at a time, since each write \
-				 retires the blobs it no longer names. Stop it, or run this \
-				 through it",
-				fs_ext::read_to_string(&path).unwrap_or_default().trim()
+				"`{root}` is written by another process{}: one process writes \
+				 a package's compiled form at a time, since each write retires \
+				 the blobs it no longer names. Stop it, or run this through it",
+				// a holder taking the lock this instant has not written its pid
+				fs_ext::read_to_string(&path)
+					.ok()
+					.map(|pid| pid.trim().to_string())
+					.filter(|pid| !pid.is_empty())
+					.map(|pid| format!(" (pid {pid})"))
+					.unwrap_or_default()
 			),
 		}
 		self.xok()

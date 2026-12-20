@@ -262,7 +262,9 @@ impl EnvSource for DocumentFile {
 			let mut document =
 				SecretsDocument::parse(media_type, &fs_ext::read(&path)?)?;
 			document.roll(&AgeIdentityFile::require()?, &name, &value)?;
-			fs_ext::write(&path, document.to_bytes()?)?;
+			// replaced whole, so a launch loading it meanwhile never reads
+			// a torn document
+			fs_ext::write_replacing(&path, document.to_bytes()?)?;
 			Ok(())
 		})
 	}

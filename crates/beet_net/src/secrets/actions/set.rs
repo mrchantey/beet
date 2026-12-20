@@ -188,8 +188,27 @@ impl ValueSource {
 		}
 	}
 
-	/// The value for the record `name`.
+	/// The value for the record `name`, refusing an empty one: no credential
+	/// is empty, and a pipe whose source failed leaves stdin so, which would
+	/// otherwise overwrite the record with nothing.
 	async fn resolve(
+		self,
+		name: &str,
+		document: &SecretsDocument,
+		identity: &AgeIdentityFile,
+	) -> Result<String> {
+		let value = self.resolve_any(name, document, identity).await?;
+		if value.is_empty() {
+			bevybail!(
+				"the value for `{name}` is empty, so nothing was written: a \
+				pipe into `secrets/set` whose source failed leaves stdin empty"
+			);
+		}
+		value.xok()
+	}
+
+	/// The value the source names, empty or not.
+	async fn resolve_any(
 		self,
 		name: &str,
 		document: &SecretsDocument,
@@ -631,6 +650,39 @@ mod test {
 		unsafe {
 			env_ext::remove_var("BEET_TEST_SET_FROM_ENV").unwrap();
 		}
+	}
+
+	/// An empty value writes nothing, the record keeping its own.
+	///
+	/// REGRESSION: `secrets/get X | secrets/set X` in one package emptied the
+	/// record, the second launch refused by the first's hold on the package's
+	/// compiled form, so `get` printed nothing and `set` read an empty stdin.
+	#[beet_core::test]
+	async fn refuses_an_empty_value() {
+		let mut fixture = VerbWorld::new();
+		fixture
+			.call_str(
+				SecretsSet,
+				Request::from_cli_str("--value=hunter2")
+					.with_capture("name", "TOKEN"),
+			)
+			.await
+			.unwrap();
+		fixture
+			.call(
+				SecretsSet,
+				Request::from_cli_str("--value= --note=renamed")
+					.with_capture("name", "TOKEN"),
+			)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("is empty, so nothing was written");
+		let document = fixture.document().await;
+		let opened = document.open(&fixture.identities()).unwrap();
+		let token = opened.get("TOKEN").unwrap();
+		token.value.expose().xpect_eq("hunter2");
+		token.record.note.xpect_none();
 	}
 
 	/// Where nobody can type the value, the refusal says what to pass.
