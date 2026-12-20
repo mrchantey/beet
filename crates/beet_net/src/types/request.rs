@@ -54,6 +54,9 @@ pub struct Request {
 	/// Whether the client follows a `3xx` itself, [`Redirects::Follow`] by
 	/// default. Ignored by a server, which never follows anything.
 	pub redirects: Redirects,
+	/// Which certificates the client accepts from the peer,
+	/// [`PeerTrust::PublicRoots`] by default. Ignored by a server.
+	pub trust: PeerTrust,
 	/// What the handlers it threads through carry to the next, never sent.
 	pub extensions: Extensions,
 }
@@ -178,6 +181,7 @@ impl Request {
 			parts: RequestParts::new(method, url),
 			body: default(),
 			redirects: default(),
+			trust: default(),
 			extensions: default(),
 		}
 	}
@@ -188,6 +192,7 @@ impl Request {
 			parts,
 			body,
 			redirects: default(),
+			trust: default(),
 			extensions: default(),
 		}
 	}
@@ -195,6 +200,12 @@ impl Request {
 	/// Sets whether the client follows a `3xx` itself.
 	pub fn with_redirects(mut self, redirects: Redirects) -> Self {
 		self.redirects = redirects;
+		self
+	}
+
+	/// Sets which certificates the client accepts from the peer.
+	pub fn with_trust(mut self, trust: PeerTrust) -> Self {
+		self.trust = trust;
 		self
 	}
 
@@ -465,6 +476,7 @@ impl Request {
 			parts,
 			body,
 			redirects: default(),
+			trust: default(),
 			extensions: default(),
 		}
 	}
@@ -491,6 +503,7 @@ impl Request {
 			parts: RequestParts::from(args),
 			body: default(),
 			redirects: default(),
+			trust: default(),
 			extensions: default(),
 		};
 		match body {

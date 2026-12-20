@@ -62,8 +62,10 @@ use bytes::Bytes;
 /// record as a [`MissingDerivedFiles`] warning, and once every manifest of an
 /// output folder holding it exists, one naming a file none lists is refused.
 ///
-/// A path dependency within the same source directory compiles first into its
-/// own space, and its documents are named through its prefix.
+/// A path dependency compiles first into its own space, and its documents are
+/// named through its prefix. One beside this package shares its source
+/// directory, and one in another checkout, ie `../beet_linux`, is a source
+/// directory of its own, which only a filesystem store reaches.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -461,21 +463,23 @@ impl PackageCompiler {
 		&self,
 		directory: BlobStore,
 		entry: FwdPath,
-		mut visiting: Vec<FwdPath>,
+		mut visiting: Vec<VisitedEntry>,
 	) -> LifetimeSendBoxedFuture<'_, Result<CompileReport>> {
 		Box::pin(async move {
-			if visiting.contains(&entry) {
-				visiting.push(entry);
+			let visited = VisitedEntry::new(&directory, &entry);
+			if visiting.contains(&visited) {
+				let first = visiting[0].directory.clone();
+				visiting.push(visited);
 				bevybail!(
 					"a path dependency cycle: {}",
 					visiting
 						.iter()
-						.map(|entry| format!("`{entry}`"))
+						.map(|visited| visited.describe(&first))
 						.collect::<Vec<_>>()
 						.join(" depends on ")
 				);
 			}
-			visiting.push(entry.clone());
+			visiting.push(visited);
 			let folder = entry.parent().unwrap_or_default();
 			let (store, entry_path) = Self::package_root(&directory, &entry);
 			// the entry's declarations, read before anything else, so they
@@ -1238,22 +1242,33 @@ impl PackageCompiler {
 		folder: &FwdPath,
 		key: &PackageName,
 		path: &SmolPath,
-		visiting: &[FwdPath],
+		visiting: &[VisitedEntry],
 	) -> Result<DependencyPackage> {
 		let joined = folder.as_smol_path().join(path.as_str());
-		if joined.as_str().split('/').next() == Some("..") {
-			bevybail!(
-				"the dependency `{key}` at `{path}` is outside the source \
-				 directory: a path dependency is a package beside this one"
-			);
-		}
-		let dependency_folder = FwdPath::new(joined.as_str())?;
-		let dependency_entry =
-			Self::find_entry(directory, &dependency_folder, &self.parsers)
-				.await?;
+		// a package beside this one shares its source directory, and one in
+		// another checkout is a source directory of its own
+		let (dependency_directory, dependency_folder) =
+			match joined.first_segment() == Some("..") {
+				false => (directory.clone(), FwdPath::new(joined.as_str())?),
+				true => (
+					directory.reroot_at(joined.as_str()).map_err(|err| {
+						bevyhow!(
+							"the dependency `{key}` at `{path}` is in another \
+							 source directory, which this one cannot reach: {err}"
+						)
+					})?,
+					FwdPath::default(),
+				),
+			};
+		let dependency_entry = Self::find_entry(
+			&dependency_directory,
+			&dependency_folder,
+			&self.parsers,
+		)
+		.await?;
 		let report = self
 			.compile_package(
-				directory.clone(),
+				dependency_directory,
 				dependency_entry,
 				visiting.to_vec(),
 			)
@@ -1631,6 +1646,40 @@ impl PackageCompiler {
 			.filter(|path| PackageSource::is_entry(path, parsers))
 			.collect::<Vec<_>>()
 			.xok()
+	}
+}
+
+/// A package's entry as the path dependency cycle check compares it, with the
+/// source directory it is read from, since every checkout's entry is its own
+/// `main.bsx`.
+#[derive(Debug, Clone, PartialEq)]
+struct VisitedEntry {
+	/// The store's root and subfolder, ie `fs:/home/me/beet_linux/`.
+	directory: SmolStr,
+	/// The entry within it.
+	entry: FwdPath,
+}
+
+impl VisitedEntry {
+	fn new(directory: &BlobStore, entry: &FwdPath) -> Self {
+		Self {
+			directory: format!(
+				"{}/{}",
+				directory.root_key(),
+				directory.subfolder()
+			)
+			.into(),
+			entry: entry.clone(),
+		}
+	}
+
+	/// The entry, prefixed by its source directory where that is not `first`,
+	/// the compile's own.
+	fn describe(&self, first: &SmolStr) -> String {
+		match &self.directory == first {
+			true => format!("`{}`", self.entry),
+			false => format!("`{}` in `{}`", self.entry, self.directory),
+		}
 	}
 }
 
@@ -2811,6 +2860,61 @@ pub(super) mod test {
 			.scenes
 			.len()
 			.xpect_eq(2);
+	}
+
+	/// A path dependency in another checkout is a source directory of its own,
+	/// the filesystem re-rooted above this one, its entry `main.bsx` as this
+	/// package's is, never mistaken for a cycle.
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn compiles_a_dependency_in_another_checkout() {
+		let dir = TempDir::new_ws().unwrap();
+		for (path, text) in [
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/></Package>
+<Instance document="widgets/Card.bsx" props={title:"x"}/>"#,
+			),
+			("widgets/main.bsx", WIDGETS),
+			("widgets/Card.bsx", CARD),
+		] {
+			fs_ext::write(dir.join(path), text).unwrap();
+		}
+		let store = BlobStore::new(FsStore::new(dir.join("todos")));
+		let report = compiler(&store)
+			.compile(&store, &fwd_path!("main.bsx"))
+			.await
+			.unwrap();
+		report.dependencies.len().xpect_eq(1);
+		report.dependencies[0]
+			.package
+			.name
+			.as_str()
+			.xpect_eq("widgets");
+		package_record(&store, "todos:main")
+			.await
+			.body()
+			.get::<LoadSets>()
+			.unwrap()
+			.0[&fwd_path!("main.bsx")]
+			.scenes
+			.len()
+			.xpect_eq(2);
+	}
+
+	/// A store with no parent universe holds no other checkout.
+	#[beet_core::test]
+	async fn refuses_another_checkout_in_a_bucket() {
+		let source = source(&[(
+			"todos/main.bsx",
+			r#"<Package name="todos" version="0.1.0"><Dependency path="../../widgets"/></Package>"#,
+		)])
+		.await;
+		compile(&source)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("in another source directory");
 	}
 
 	/// The compiling binary's registration: `web_ui` enabling `web`, which

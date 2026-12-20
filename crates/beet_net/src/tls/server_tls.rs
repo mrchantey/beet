@@ -16,7 +16,7 @@ pub struct ServerTls {
 
 impl ServerTls {
 	/// Build the acceptor from a [`Tls`] config. Uses an explicit `ring`
-	/// provider, matching the wss client (`default_rustls_client_config`), to
+	/// provider, matching every client (`PeerTrust::rustls_client_config`), to
 	/// avoid the multi-provider runtime panic.
 	pub fn from_component(tls: &Tls) -> Result<Self> {
 		let (certs, key) = match (&tls.cert, &tls.key) {
@@ -35,12 +35,11 @@ impl ServerTls {
 				generated dev certificate)"
 			),
 		};
-		let provider = rustls::crypto::ring::default_provider();
-		let config =
-			rustls::ServerConfig::builder_with_provider(Arc::new(provider))
-				.with_safe_default_protocol_versions()?
-				.with_no_client_auth()
-				.with_single_cert(certs, key)?;
+		let provider = rustls_ext::ring_provider();
+		let config = rustls::ServerConfig::builder_with_provider(provider)
+			.with_safe_default_protocol_versions()?
+			.with_no_client_auth()
+			.with_single_cert(certs, key)?;
 		Self {
 			acceptor: TlsAcceptor::from(Arc::new(config)),
 			provided: tls.provided(),

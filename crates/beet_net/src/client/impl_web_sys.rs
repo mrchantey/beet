@@ -23,6 +23,12 @@ pub(super) async fn send_wasm(request: Request) -> Result<Response> {
 }
 
 fn into_request(req: Request) -> Result<web_sys::Request> {
+	if let PeerTrust::PinnedKey(pin) = &req.trust {
+		bevybail!(
+			"a browser trusts only its own roots, so a request pinning `{pin}` \
+			 runs on a native client"
+		);
+	}
 	let init = web_sys::RequestInit::new();
 	init.set_method(req.method().as_str());
 	// the browser owns the hop: `manual` answers an opaque response, so a

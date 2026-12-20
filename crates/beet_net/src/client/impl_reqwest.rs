@@ -8,11 +8,13 @@ use std::sync::LazyLock;
 pub(super) async fn send_reqwest(req: Request) -> Result<Response> {
 	super::send::check_https_features(&req)?;
 	let redirects = req.redirects;
+	let client = match &req.trust {
+		PeerTrust::PublicRoots => client(redirects),
+		PeerTrust::PinnedKey(pin) => pinned_client(redirects, pin)?,
+	};
 	let req: reqwest::Request = into_request(req)?;
 	async_ext::on_tokio(async move {
-		let res = RequestBuilder::from_parts(client(redirects), req)
-			.send()
-			.await?;
+		let res = RequestBuilder::from_parts(client, req).send().await?;
 		into_response(res).await
 	})
 	.await
@@ -22,9 +24,10 @@ pub(super) async fn send_reqwest(req: Request) -> Result<Response> {
 /// statics, so the connection pool is shared with them; an unusual hop budget
 /// pays for its own client rather than making a third static nobody reuses.
 fn client(redirects: Redirects) -> Client {
-	static FOLLOW: LazyLock<Client> = LazyLock::new(Client::new);
+	static FOLLOW: LazyLock<Client> =
+		LazyLock::new(|| builder().build().unwrap_or_else(|_| Client::new()));
 	static MANUAL: LazyLock<Client> = LazyLock::new(|| {
-		Client::builder()
+		builder()
 			.redirect(reqwest::redirect::Policy::none())
 			.build()
 			.unwrap_or_else(|_| Client::new())
@@ -32,11 +35,45 @@ fn client(redirects: Redirects) -> Client {
 	match redirects {
 		Redirects::None => MANUAL.clone(),
 		Redirects::Follow(Redirects::DEFAULT_MAX) => FOLLOW.clone(),
-		Redirects::Follow(max) => Client::builder()
+		Redirects::Follow(max) => builder()
 			.redirect(reqwest::redirect::Policy::limited(max as usize))
 			.build()
 			.unwrap_or_else(|_| FOLLOW.clone()),
 	}
+}
+
+/// What every client shares: header names written in their title case
+/// (`Content-Type`), as the ureq client writes them, since some embedded
+/// servers compare names exactly.
+fn builder() -> reqwest::ClientBuilder {
+	Client::builder().http1_title_case_headers()
+}
+
+/// A client pinned to `pin`, its tls a [`PeerTrust`] rustls config. Built
+/// per request: a pinned peer is a LAN device, rarely called in bulk.
+#[cfg(feature = "rustls-tls")]
+fn pinned_client(redirects: Redirects, pin: &PublicKeyPin) -> Result<Client> {
+	let policy = match redirects {
+		Redirects::None => reqwest::redirect::Policy::none(),
+		Redirects::Follow(max) => {
+			reqwest::redirect::Policy::limited(max as usize)
+		}
+	};
+	builder()
+		.redirect(policy)
+		.use_preconfigured_tls(
+			PeerTrust::PinnedKey(pin.clone()).rustls_client_config()?,
+		)
+		.build()?
+		.xok()
+}
+
+#[cfg(not(feature = "rustls-tls"))]
+fn pinned_client(_redirects: Redirects, pin: &PublicKeyPin) -> Result<Client> {
+	bevybail!(
+		"pinning a peer's key (`{pin}`) needs the `rustls-tls` feature, \
+		 which checks a certificate by its key alone"
+	)
 }
 
 fn into_request(request: Request) -> Result<reqwest::Request> {

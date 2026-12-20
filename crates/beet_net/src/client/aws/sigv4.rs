@@ -79,8 +79,9 @@ impl SigV4 {
 		credentials: &AwsCredentials,
 		signed: Timestamp,
 	) -> Result<Request> {
-		// the redirect policy rides the request, not its parts
+		// the client policies ride the request, not its parts
 		let redirects = request.redirects;
+		let trust = request.trust.clone();
 		let (mut parts, body) = request.into_parts();
 		let body = body.into_bytes().await?;
 		let uri: http::Uri = parts.uri().parse()?;
@@ -120,6 +121,7 @@ impl SigV4 {
 		}
 		Request::from_parts(parts, body.into())
 			.with_redirects(redirects)
+			.with_trust(trust)
 			.xok()
 	}
 

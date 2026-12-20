@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::prelude::PeerTrust;
 use crate::prelude::sockets::Message;
 use crate::prelude::sockets::*;
 use beet_core::prelude::*;
@@ -17,11 +18,21 @@ use web_sys::WebSocket;
 /// Connect to a WebSocket endpoint in the browser and return a cross-platform `Socket`.
 ///
 /// This function:
+/// - Refuses a [`PeerTrust::PinnedKey`], which a browser cannot check
 /// - Creates a `WebSocket` using `web_sys`
 /// - Configures binary frames to arrive as `ArrayBuffer`
 /// - Hooks up event listeners to stream incoming messages as `Message`
 /// - Awaits the `open` event before returning so the socket is ready to send
-pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
+pub(crate) async fn connect_wasm(
+	url: &Url,
+	trust: &PeerTrust,
+) -> Result<Socket> {
+	if let PeerTrust::PinnedKey(pin) = trust {
+		bevybail!(
+			"a browser trusts only its own roots, so a socket pinning `{pin}` \
+			 connects from a native client"
+		);
+	}
 	let ws = WebSocket::new(&url.to_string()).map_jserr()?;
 	ws.set_binary_type(BinaryType::Arraybuffer);
 

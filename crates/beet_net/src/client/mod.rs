@@ -52,6 +52,9 @@ mod impl_reqwest;
 use reqwest as _;
 #[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
 mod impl_ureq;
+// the rustls config each `PeerTrust` connects with, and the pin's probe
+#[cfg(all(feature = "rustls-tls", not(target_arch = "wasm32")))]
+mod pinned_tls;
 // the fetch transport rides `std`: its response stream goes through the
 // std-gated `futures-lite` streams and `send_wrapper`.
 #[cfg(all(target_arch = "wasm32", feature = "std"))]

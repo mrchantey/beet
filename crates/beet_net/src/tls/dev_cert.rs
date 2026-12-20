@@ -1,5 +1,6 @@
 //! The generated + cached self-signed dev certificate backing
 //! [`Tls`](crate::prelude::Tls) when no cert paths are provided.
+use super::rustls_ext;
 use beet_core::prelude::*;
 use futures_rustls::rustls;
 use rustls_pki_types::CertificateDer;
@@ -7,7 +8,6 @@ use rustls_pki_types::PrivateKeyDer;
 use rustls_pki_types::pem::PemObject;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 /// The self-signed dev certificate: generated with `rcgen` on first use and
 /// cached as PEM, so browser exceptions survive restarts (Firefox pins an
@@ -143,8 +143,8 @@ impl DevCert {
 		for cert in CertificateDer::pem_slice_iter(&cert_pem) {
 			root_store.add(cert?)?;
 		}
-		let provider = rustls::crypto::ring::default_provider();
-		rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+		let provider = rustls_ext::ring_provider();
+		rustls::ClientConfig::builder_with_provider(provider)
 			.with_safe_default_protocol_versions()?
 			.with_root_certificates(root_store)
 			.with_no_client_auth()

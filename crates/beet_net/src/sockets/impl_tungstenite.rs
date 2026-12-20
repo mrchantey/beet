@@ -1,4 +1,5 @@
 use crate::prelude::MaybeTls;
+use crate::prelude::PeerTrust;
 use crate::prelude::sockets::Message;
 use crate::prelude::sockets::*;
 use crate::prelude::stream_sniff;
@@ -61,11 +62,15 @@ where
 /// Connect to a WebSocket endpoint using async-tungstenite and return a cross-platform `Socket`.
 ///
 /// This function:
-/// - Establishes a client connection to `url`
+/// - Establishes a client connection to `url`, a `wss://` one accepting the
+///   certificates `trust` names
 /// - Splits the Tungstenite stream/sink
 /// - Adapts the inbound `tungstenite::Message` stream into our cross-platform `Message`
 /// - Wraps the sink in a writer that implements the `SocketWriter` trait
-pub(crate) async fn connect_tungstenite(url: &Url) -> Result<Socket> {
+pub(crate) async fn connect_tungstenite(
+	url: &Url,
+	trust: &PeerTrust,
+) -> Result<Socket> {
 	// split the authority; a bracketed ipv6 host is unwrapped for DNS/TLS
 	let host = url
 		.host()
@@ -112,40 +117,7 @@ pub(crate) async fn connect_tungstenite(url: &Url) -> Result<Socket> {
 			(Box::new(sink), Box::pin(stream))
 		}
 		Scheme::Wss => {
-			#[cfg(feature = "native-tls")]
-			{
-				let connector = TlsConnector::new();
-				let tls_stream = connector
-					.connect(&host, tcp_stream)
-					.await
-					.map_err(|e| bevyhow!("TLS connect failed: {}", e))?;
-				let (ws_stream, _resp) =
-					client_async(url_string.as_str(), tls_stream)
-						.await
-						.map_err(|e| {
-							bevyhow!("WebSocket connect failed: {}", e)
-						})?;
-				let (sink, stream) = ws_stream.split();
-				(Box::new(sink), Box::pin(stream))
-			}
-			#[cfg(all(feature = "rustls-tls", not(feature = "native-tls")))]
-			{
-				let config = default_rustls_client_config()?;
-				let (sink, stream) = rustls_connect(
-					url_string.as_str(),
-					tcp_stream,
-					&host,
-					config,
-				)
-				.await?;
-				(sink, stream)
-			}
-			#[cfg(not(any(feature = "native-tls", feature = "rustls-tls")))]
-			{
-				return Err(bevyhow!(
-					"WSS requires the native-tls or rustls-tls feature"
-				));
-			}
+			wss_handshake(url_string.as_str(), tcp_stream, &host, trust).await?
 		}
 		other => {
 			return Err(bevyhow!("Unsupported URL scheme: {other}"));
@@ -165,31 +137,49 @@ pub(crate) async fn connect_tungstenite(url: &Url) -> Result<Socket> {
 	Ok(Socket::new(reader, writer))
 }
 
-/// Build a [`rustls::ClientConfig`] that trusts the Mozilla-curated root CAs
-/// from the `webpki-roots` crate.
-///
-/// Uses an explicit `ring` crypto provider to avoid the runtime panic that
-/// occurs when multiple providers (eg `ring` + `aws-lc-rs`) are enabled as
-/// cargo features on `rustls`.
-#[cfg(feature = "rustls-tls")]
-#[allow(unused)]
-pub(crate) fn default_rustls_client_config() -> Result<rustls::ClientConfig> {
-	let provider = rustls::crypto::ring::default_provider();
-	let mut root_store = rustls::RootCertStore::empty();
-	root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-	rustls::ClientConfig::builder_with_provider(Arc::new(provider))
-		.with_safe_default_protocol_versions()
-		.map_err(|err| bevyhow!("rustls protocol version error: {}", err))?
-		.with_root_certificates(root_store)
-		.with_no_client_auth()
-		.xok()
+/// The TLS handshake for a `wss://` url, then the WebSocket upgrade:
+/// native-tls for public roots where it is enabled, else rustls, which alone
+/// checks a [`PeerTrust::PinnedKey`].
+async fn wss_handshake(
+	url: &str,
+	stream: Async<TcpStream>,
+	host: &str,
+	trust: &PeerTrust,
+) -> Result<(Box<DynTungSink>, Pin<Box<DynTungStream>>)> {
+	#[cfg(feature = "native-tls")]
+	if *trust == PeerTrust::PublicRoots {
+		let tls_stream = TlsConnector::new()
+			.connect(host, stream)
+			.await
+			.map_err(|e| bevyhow!("TLS connect failed: {}", e))?;
+		let (ws_stream, _resp) = client_async(url, tls_stream)
+			.await
+			.map_err(|e| bevyhow!("WebSocket connect failed: {}", e))?;
+		let (sink, stream) = ws_stream.split();
+		return Ok((Box::new(sink), Box::pin(stream)));
+	}
+	cfg_if! {
+		if #[cfg(feature = "rustls-tls")] {
+			rustls_connect(url, stream, host, trust.rustls_client_config()?)
+				.await
+		} else {
+			let _ = (url, stream, host);
+			match trust {
+				PeerTrust::PinnedKey(pin) => bevybail!(
+					"a socket pinning `{pin}` needs the `rustls-tls` feature"
+				),
+				PeerTrust::PublicRoots => bevybail!(
+					"WSS requires the native-tls or rustls-tls feature"
+				),
+			}
+		}
+	}
 }
 
 /// Perform a rustls TLS handshake over `stream` then upgrade to WebSocket.
 ///
 /// Returns the boxed sink and stream halves ready for [`Socket`] construction.
 #[cfg(feature = "rustls-tls")]
-#[allow(unused)]
 pub(crate) async fn rustls_connect(
 	url: &str,
 	stream: Async<TcpStream>,
@@ -597,6 +587,7 @@ mod tests {
 	#[cfg(feature = "secure")]
 	mod secure_tests {
 		use super::super::*;
+		use crate::prelude::PublicKeyPin;
 		use crate::prelude::Tls;
 		// explicit: the sockets enum must win over bevy's `Message` trait
 		use crate::sockets::Message;
@@ -652,6 +643,44 @@ mod tests {
 				.xpect_contains("beet socket server")
 				.xpect_contains("ws://");
 		}
+
+		/// A `wss://` client trusts the dev cert by its pinned key alone.
+		#[beet_core::test]
+		async fn trusts_the_pinned_key_alone() {
+			let server = SocketServer::new_test();
+			let port = server.0.port.unwrap();
+			std::thread::spawn(move || {
+				App::new()
+					.add_plugins((
+						MinimalPlugins,
+						SocketServerPlugin::default(),
+					))
+					.spawn((server, Tls::default()))
+					.run();
+			});
+			time_ext::sleep_millis(300).await;
+			let url = format!("wss://127.0.0.1:{port}");
+			let pin = PublicKeyPin::probe("127.0.0.1", port).await.unwrap();
+
+			let mut client =
+				Socket::connect_with_trust(&url, PeerTrust::PinnedKey(pin))
+					.await
+					.unwrap();
+			client.send(Message::text("pinned")).await.unwrap();
+			client.close(None).await.ok();
+
+			let other = PublicKeyPin::parse(
+				"sha256//47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+			)
+			.unwrap();
+			Socket::connect_with_trust(&url, PeerTrust::PinnedKey(other))
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("not the pinned");
+			// no public root vouches for a dev cert
+			Socket::connect(&url).await.xpect_err();
+		}
 	}
 
 	/// Tests for rustls-tls WSS: spin up a local WSS server backed by a
@@ -662,6 +691,7 @@ mod tests {
 		use super::super::DynTungSink;
 		use super::super::DynTungStream;
 		use super::super::rustls_connect;
+		use crate::prelude::rustls_ext;
 		use async_io::Async;
 		use async_tungstenite::accept_async;
 		use async_tungstenite::tungstenite::Message as TungMessage;
@@ -678,7 +708,7 @@ mod tests {
 			rustls::pki_types::CertificateDer<'static>,
 			rustls::ServerConfig,
 		) {
-			let provider = rustls::crypto::ring::default_provider();
+			let provider = rustls_ext::ring_provider();
 			let cert =
 				rcgen::generate_simple_self_signed(vec!["localhost".into()])
 					.expect("rcgen cert generation failed");
@@ -691,7 +721,7 @@ mod tests {
 				),
 			);
 			let server_config =
-				rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+				rustls::ServerConfig::builder_with_provider(provider)
 					.with_safe_default_protocol_versions()
 					.expect("failed to set protocol versions")
 					.with_no_client_auth()
@@ -704,10 +734,10 @@ mod tests {
 		fn make_test_client_config(
 			cert_der: rustls::pki_types::CertificateDer<'static>,
 		) -> rustls::ClientConfig {
-			let provider = rustls::crypto::ring::default_provider();
+			let provider = rustls_ext::ring_provider();
 			let mut root_store = rustls::RootCertStore::empty();
 			root_store.add(cert_der).expect("failed to add test cert");
-			rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+			rustls::ClientConfig::builder_with_provider(provider)
 				.with_safe_default_protocol_versions()
 				.expect("failed to set protocol versions")
 				.with_root_certificates(root_store)
@@ -790,13 +820,6 @@ mod tests {
 					_ => continue,
 				}
 			}
-		}
-
-		/// Verify [`default_rustls_client_config`] succeeds even when
-		/// multiple crypto provider features are enabled simultaneously.
-		#[beet_core::test]
-		fn default_config_does_not_panic() {
-			super::super::default_rustls_client_config().unwrap();
 		}
 	}
 }

@@ -149,6 +149,18 @@ impl BlobStore {
 			.xok()
 	}
 
+	/// This store re-rooted at `root`, relative to its own root, carrying no
+	/// entry as [`rebase_at`](Self::rebase_at) does: how a path dependency in
+	/// another checkout (`../beet_linux`) becomes a source directory of its own.
+	/// A filesystem store climbs above itself with `..`, every other store
+	/// refuses to ([`BlobProvider::reroot`]).
+	pub fn reroot_at(&self, root: &str) -> Result<BlobStore> {
+		BlobStore::from_arc(Arc::from(
+			self.provider.reroot(&SmolPath::new(root))?,
+		))
+		.xok()
+	}
+
 	/// Whether `other` resolves the same scope: same backing store and subfolder. The
 	/// [`FolderPath`] change-detection uses it to skip a no-op re-scope, so a cascade of
 	/// ancestor [`BlobStore`] inserts settles instead of re-firing forever.
@@ -322,6 +334,9 @@ impl BlobProvider for BlobStore {
 		root: &SmolPath,
 	) -> Result<(Box<dyn BlobProvider>, FwdPath)> {
 		self.provider.rebase(entry_name, root)
+	}
+	fn reroot(&self, root: &SmolPath) -> Result<Box<dyn BlobProvider>> {
+		self.provider.reroot(root)
 	}
 	fn root_key(&self) -> SmolStr { self.provider.root_key() }
 	fn subfolder(&self) -> FwdPath { self.provider.subfolder() }

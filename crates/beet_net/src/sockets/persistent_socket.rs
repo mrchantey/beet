@@ -1,4 +1,5 @@
 //! [`PersistentSocket`]: a client [`Socket`] that keeps itself connected.
+use crate::prelude::PeerTrust;
 use crate::sockets::*;
 use beet_core::prelude::Url;
 use beet_core::prelude::*;
@@ -22,6 +23,10 @@ pub struct PersistentSocket {
 	/// field is reflect-opaque; construct via [`Self::new`].
 	#[reflect(ignore)]
 	pub url: Url,
+	/// The certificates a `wss://` server is accepted by,
+	/// [`PeerTrust::PublicRoots`] by default.
+	#[reflect(default)]
+	pub trust: PeerTrust,
 	/// The redial policy: how long to wait between failed connection attempts.
 	#[reflect(ignore, default = "PersistentSocket::default_backoff")]
 	pub backoff: Backoff,
@@ -32,8 +37,15 @@ impl PersistentSocket {
 	pub fn new(url: impl Into<Url>) -> Self {
 		Self {
 			url: url.into(),
+			trust: default(),
 			backoff: Self::default_backoff(),
 		}
+	}
+
+	/// Accept the certificates `trust` names from a `wss://` server.
+	pub fn with_trust(mut self, trust: PeerTrust) -> Self {
+		self.trust = trust;
+		self
 	}
 
 	/// 250ms doubling to a 10s ceiling, forever.
@@ -66,7 +78,9 @@ async fn connection_loop(entity: AsyncEntity) -> Result {
 		// dial until connected, backing off to the ceiling
 		let mut frames = config.backoff.iter();
 		let socket = loop {
-			match Socket::connect(&config.url).await {
+			match Socket::connect_with_trust(&config.url, config.trust.clone())
+				.await
+			{
 				Ok(socket) => break socket,
 				Err(err) => {
 					let delay = frames

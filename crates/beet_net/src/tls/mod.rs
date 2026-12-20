@@ -25,6 +25,8 @@ mod tls;
 pub use tls::*;
 #[cfg(all(feature = "secure", not(target_arch = "wasm32")))]
 mod dev_cert;
+#[cfg(all(feature = "rustls-tls", not(target_arch = "wasm32")))]
+pub mod rustls_ext;
 #[cfg(all(feature = "secure", not(target_arch = "wasm32")))]
 pub use dev_cert::*;
 #[cfg(all(feature = "secure", not(target_arch = "wasm32")))]

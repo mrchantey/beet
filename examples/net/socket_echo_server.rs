@@ -7,14 +7,16 @@
 //! `beet_esp/main.bsx`); unlike `socket_server.rs` (a loopback demo with a fixed
 //! reply), it binds all interfaces and echoes generically.
 //!
-//! Run with: `cargo run --example socket_echo_server --features tungstenite,action`
+//! Run with: `cargo run --example socket_echo_server --features tungstenite,action`,
+//! adding `secure` to also serve `wss://` with the dev cert, the key a `secure`
+//! esp build pins.
 
 use beet::prelude::sockets::*;
 use beet::prelude::*;
 
 fn main() -> Result {
 	let port = socket_server_port();
-	info!("beet socket-server: binding ws://0.0.0.0:{port} (echo)");
+	info!("beet socket-server: binding 0.0.0.0:{port} (echo)");
 	App::new()
 		.add_plugins((
 			MinimalPlugins,
@@ -22,7 +24,7 @@ fn main() -> Result {
 			SocketServerPlugin::default(),
 		))
 		.add_systems(Startup, move |mut commands: Commands| {
-			commands.spawn((
+			let mut server = commands.spawn((
 				SocketServer::new(port).bind_all(),
 				OnSpawn::observe(common_handlers::echo_message),
 				OnSpawn::observe(common_handlers::echo_close),
@@ -30,6 +32,11 @@ fn main() -> Result {
 				OnSpawn::observe(common_handlers::log_recv),
 				CallOnReady::on_spawn(),
 			));
+			// wss beside ws on the same port, serving the dev cert
+			#[cfg(feature = "secure")]
+			server.insert(Tls::default());
+			#[cfg(not(feature = "secure"))]
+			let _ = &mut server;
 		})
 		.run();
 

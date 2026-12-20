@@ -533,6 +533,9 @@ web = ["router_render", "json", "markdown", "serde_plain", "style", "template", 
 rustls-tls = [
 "net", "beet_net/rustls-tls",
 ]
+# `PublicKeyPin::of_spki`, for a TLS stack beside rustls (the esp's) to check a
+# `PeerTrust::PinnedKey` with.
+key_pin = ["net", "beet_net/key_pin"]
 # TLS serving: the `Tls` component (self-signed dev certs for a LAN secure
 # context, or provided PEM files). See beet_net's docs.
 secure = ["rustls-tls", "beet_net/secure"]

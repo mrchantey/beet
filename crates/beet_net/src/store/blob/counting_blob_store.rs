@@ -179,6 +179,11 @@ impl BlobProvider for CountingBlobStore {
 		)
 			.xok()
 	}
+	fn reroot(&self, root: &SmolPath) -> Result<Box<dyn BlobProvider>> {
+		(Box::new(self.scoped(self.inner.reroot(root)?))
+			as Box<dyn BlobProvider>)
+			.xok()
+	}
 	fn root_key(&self) -> SmolStr { self.inner.root_key() }
 	fn subfolder(&self) -> FwdPath { self.inner.subfolder() }
 	fn watch_dir(&self) -> Option<AbsPath> { self.inner.watch_dir() }

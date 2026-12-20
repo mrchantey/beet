@@ -39,6 +39,7 @@ mod header_map;
 mod media_bytes_ext;
 mod multipart;
 mod parts;
+mod peer_trust;
 mod request;
 mod response;
 // http interop for the core `Url`: header-map conversions and the `http`
@@ -54,6 +55,7 @@ pub(crate) use http_interop::*;
 pub use listener_addr::*;
 pub use media_bytes_ext::*;
 pub use multipart::*;
+pub use peer_trust::*;
 pub use response::*;
 mod param_pattern;
 pub use param_pattern::*;

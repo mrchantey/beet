@@ -125,10 +125,10 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 	use beet_net::sockets::*;
 	// explicit: `sockets::Message` must win over bevy's `Message` trait
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 	use beet_net::sockets::Message;
 
 	/// A change to the package store reaches every client as a store change

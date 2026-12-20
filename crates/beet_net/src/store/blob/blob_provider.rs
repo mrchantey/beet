@@ -186,6 +186,28 @@ pub trait BlobProvider: StoreBackend {
 		(provider, entry_name).xok()
 	}
 
+	/// This store re-rooted at `root`, relative to its own root, with no entry
+	/// to carry: a key-prefix view for a root at or under its own, an error
+	/// for one above it (`..`), since a store with no parent universe holds
+	/// nothing there. A provider whose backing has one (an [`FsStore`]'s
+	/// filesystem) overrides this to re-root above, as it does
+	/// [`rebase`](Self::rebase).
+	fn reroot(&self, root: &SmolPath) -> Result<Box<dyn BlobProvider>> {
+		if root.first_segment() == Some("..") {
+			bevybail!(
+				"the root `{root}` is above the store itself, and a `{}` \
+				 store has no parent universe, so it holds nothing there",
+				self.id()
+			);
+		}
+		let root = FwdPath::new(root)?;
+		match root.is_empty() {
+			true => self.box_clone(),
+			false => self.with_subfolder(root),
+		}
+		.xok()
+	}
+
 	/// [`id`](StoreBackend::id) plus the backing-instance identity, *without* the subfolder.
 	/// Two stores with the same `root_key` are the same effective store:
 	/// - fs:           `"fs:{path}"`             (the base store directory)
@@ -641,6 +663,9 @@ impl BlobProvider for Box<dyn BlobProvider> {
 		root: &SmolPath,
 	) -> Result<(Box<dyn BlobProvider>, FwdPath)> {
 		self.as_ref().rebase(entry_name, root)
+	}
+	fn reroot(&self, root: &SmolPath) -> Result<Box<dyn BlobProvider>> {
+		self.as_ref().reroot(root)
 	}
 	fn root_key(&self) -> SmolStr { self.as_ref().root_key() }
 	fn subfolder(&self) -> FwdPath { self.as_ref().subfolder() }

@@ -475,7 +475,8 @@ pub struct Dependency {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub package: Option<PackageAddress>,
 	/// A local directory relative to this package, for development, ie
-	/// `../widgets`, within the same source directory.
+	/// `../widgets` beside it, or another checkout's (`../../beet_linux`), a
+	/// source directory of its own.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub path: Option<SmolPath>,
 	/// Its runtimes are matched before every other dependency's when the

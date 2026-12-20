@@ -20,8 +20,11 @@ pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 	// read before the parts are taken: the policy rides the request, not its
 	// parts, since a server never follows anything
 	let max_redirects = req.redirects.max();
+	let agent = match &req.trust {
+		PeerTrust::PublicRoots => agent().clone(),
+		PeerTrust::PinnedKey(pin) => pinned_agent(pin)?,
+	};
 	let (parts, body) = req.into_parts();
-	let agent = agent();
 
 	// Convert to http::Request
 	let http_parts: http::request::Parts = parts.try_into()?;
@@ -29,7 +32,7 @@ pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 	// the redirect budget is the one setting a request overrides, so every
 	// policy shares the agent's connection pool
 	let http_req = agent
-		.configure_request(http::Request::from_parts(http_parts, body))
+		.configure_request(title_cased(http_parts, body)?)
 		// `0` answers the `3xx` to the caller rather than erroring:
 		// `max_redirects_do_error` is `max_redirects > 0 && ..`
 		.max_redirects(max_redirects)
@@ -53,6 +56,67 @@ pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 	.await
 }
 
+/// The request with each header name in its title case (`Content-Type`), as
+/// curl and most clients write them. Names are case-insensitive, yet some
+/// embedded servers compare them exactly, ie Samsung's IP Control answers a
+/// lowercase `host` or `content-length` with a `400`. `Host` and a body's
+/// `Content-Length` are set here rather than left to ureq, which writes the
+/// headers it generates in lowercase.
+fn title_cased(
+	parts: http::request::Parts,
+	body: Vec<u8>,
+) -> Result<http::Request<Vec<u8>>> {
+	use http::Method;
+	use http::header;
+	let host = parts
+		.uri
+		.authority()
+		.filter(|_| !parts.headers.contains_key(header::HOST))
+		.map(|authority| authority.as_str().to_owned());
+	let sized = (!body.is_empty()
+		|| matches!(parts.method, Method::POST | Method::PUT | Method::PATCH))
+		&& !parts.headers.contains_key(header::CONTENT_LENGTH)
+		&& !parts.headers.contains_key(header::TRANSFER_ENCODING);
+	let mut builder = http::Request::builder()
+		.method(parts.method)
+		.uri(parts.uri)
+		.version(parts.version);
+	for (name, value) in parts.headers.iter() {
+		builder = ureq_proto::client::header_raw(
+			builder,
+			&title_case(name.as_str()),
+			value.as_bytes(),
+		);
+	}
+	if let Some(host) = host {
+		builder =
+			ureq_proto::client::header_raw(builder, "Host", host.as_bytes());
+	}
+	if sized {
+		builder = ureq_proto::client::header_raw(
+			builder,
+			"Content-Length",
+			body.len().to_string().as_bytes(),
+		);
+	}
+	builder.body(body)?.xok()
+}
+
+/// `content-type` as `Content-Type`, each hyphenated word capitalized.
+fn title_case(name: &str) -> String {
+	let mut cased = String::with_capacity(name.len());
+	let mut word_start = true;
+	for ch in name.chars() {
+		cased.push(if word_start {
+			ch.to_ascii_uppercase()
+		} else {
+			ch
+		});
+		word_start = ch == '-';
+	}
+	cased
+}
+
 /// The longest a request may take to connect, tls included.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -61,25 +125,174 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 fn agent() -> &'static ureq::Agent {
 	static AGENT: std::sync::LazyLock<ureq::Agent> =
 		std::sync::LazyLock::new(|| {
-			// 4xx/5xx are answers, not io failures: the caller wants the
-			// response whatever its status, so only a connection error fails
-			// the request.
-			let config = ureq::config::Config::builder()
-				.http_status_as_error(false)
-				// the socket and the tls handshake, never the response: a
-				// stalled connect otherwise waits out the operating system's
-				// SYN retries
-				.timeout_connect(Some(CONNECT_TIMEOUT))
-				.xmap(with_tls)
-				.build();
 			ureq::Agent::with_parts(
-				config,
+				agent_config().xmap(with_tls).build(),
 				DefaultConnector::new(),
 				ReachableFirst::default(),
 			)
 		});
 	&AGENT
 }
+
+/// What every agent shares, whatever its tls.
+fn agent_config() -> AgentConfig {
+	ureq::config::Config::builder()
+		// 4xx/5xx are answers, not io failures: the caller wants the response
+		// whatever its status, so only a connection error fails the request.
+		.http_status_as_error(false)
+		// the socket and the tls handshake, never the response: a stalled
+		// connect otherwise waits out the operating system's SYN retries
+		.timeout_connect(Some(CONNECT_TIMEOUT))
+}
+
+/// A request pinned to a peer's key ([`PeerTrust::PinnedKey`]) runs on an
+/// agent of its own, its tls ureq's rustls connector over a config ureq's
+/// `TlsConfig` cannot express.
+#[cfg(feature = "rustls-tls")]
+mod pinned {
+	use super::*;
+	use futures_rustls::rustls;
+	use std::io::Write;
+	use ureq::unversioned::transport::Buffers;
+	use ureq::unversioned::transport::ConnectionDetails;
+	use ureq::unversioned::transport::Connector;
+	use ureq::unversioned::transport::Either;
+	use ureq::unversioned::transport::LazyBuffers;
+	use ureq::unversioned::transport::TcpConnector;
+	use ureq::unversioned::transport::Transport;
+	use ureq::unversioned::transport::TransportAdapter;
+
+	/// The agent a request pinned to `pin` runs on, one per pin, so each pinned
+	/// peer pools its own connections and none is reused under another trust.
+	pub(super) fn pinned_agent(pin: &PublicKeyPin) -> Result<ureq::Agent> {
+		static AGENTS: std::sync::LazyLock<
+			std::sync::Mutex<HashMap<PublicKeyPin, ureq::Agent>>,
+		> = std::sync::LazyLock::new(default);
+		let mut agents = AGENTS.lock().unwrap_or_else(|err| err.into_inner());
+		if let Some(agent) = agents.get(pin) {
+			return agent.clone().xok();
+		}
+		let tls = PeerTrust::PinnedKey(pin.clone()).rustls_client_config()?;
+		let agent = ureq::Agent::with_parts(
+			agent_config().build(),
+			TcpConnector::default().chain(PinnedTlsConnector {
+				config: Arc::new(tls),
+			}),
+			ReachableFirst::default(),
+		);
+		agents.insert(pin.clone(), agent.clone());
+		agent.xok()
+	}
+
+	/// ureq's own rustls connector with a [`PeerTrust`] config, which ureq's
+	/// `TlsConfig` cannot express: it wraps a plain transport for an `https`
+	/// url, and passes anything else through.
+	struct PinnedTlsConnector {
+		config: Arc<rustls::ClientConfig>,
+	}
+
+	impl<In: Transport> Connector<In> for PinnedTlsConnector {
+		type Out = Either<In, PinnedTlsTransport>;
+
+		fn connect(
+			&self,
+			details: &ConnectionDetails,
+			chained: Option<In>,
+		) -> Result<Option<Self::Out>, ureq::Error> {
+			let Some(transport) = chained else {
+				return Err(ureq::Error::Tls("tls needs a chained transport"));
+			};
+			if !details.needs_tls() || transport.is_tls() {
+				return Ok(Some(Either::A(transport)));
+			}
+			// an ipv6 literal keeps its brackets in the uri
+			let host = details
+				.uri
+				.host()
+				.ok_or(ureq::Error::Tls("an https url without a host"))?
+				.trim_matches(['[', ']'])
+				.to_string();
+			let name = rustls::pki_types::ServerName::try_from(host).map_err(
+				|_| ureq::Error::Tls("an https host that is no server name"),
+			)?;
+			// the handshake runs on the first write, as ureq's own connector's
+			let conn =
+				rustls::ClientConnection::new(self.config.clone(), name)?;
+			let sock = TransportAdapter::new(
+				transport.boxed(),
+				details.current_time.clone(),
+			);
+			Ok(Some(Either::B(PinnedTlsTransport {
+				buffers: LazyBuffers::new(
+					details.config.input_buffer_size(),
+					details.config.output_buffer_size(),
+				),
+				stream: rustls::StreamOwned { conn, sock },
+			})))
+		}
+	}
+
+	impl core::fmt::Debug for PinnedTlsConnector {
+		fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+			f.debug_struct("PinnedTlsConnector").finish_non_exhaustive()
+		}
+	}
+
+	/// A tls session [`PinnedTlsConnector`] opened, as ureq's `RustlsTransport`.
+	struct PinnedTlsTransport {
+		buffers: LazyBuffers,
+		stream: rustls::StreamOwned<rustls::ClientConnection, TransportAdapter>,
+	}
+
+	impl Transport for PinnedTlsTransport {
+		fn buffers(&mut self) -> &mut dyn Buffers { &mut self.buffers }
+
+		fn transmit_output(
+			&mut self,
+			amount: usize,
+			timeout: NextTimeout,
+		) -> Result<(), ureq::Error> {
+			self.stream.get_mut().set_timeout(timeout);
+			let output = &self.buffers.output()[..amount];
+			self.stream.write_all(output)?;
+			Ok(())
+		}
+
+		fn await_input(
+			&mut self,
+			timeout: NextTimeout,
+		) -> Result<bool, ureq::Error> {
+			self.stream.get_mut().set_timeout(timeout);
+			let input = self.buffers.input_append_buf();
+			let amount = self.stream.read(input)?;
+			self.buffers.input_appended(amount);
+			Ok(amount > 0)
+		}
+
+		fn is_open(&mut self) -> bool {
+			self.stream.get_mut().get_mut().is_open()
+		}
+
+		fn is_tls(&self) -> bool { true }
+	}
+
+	impl core::fmt::Debug for PinnedTlsTransport {
+		fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+			f.debug_struct("PinnedTlsTransport").finish_non_exhaustive()
+		}
+	}
+}
+#[cfg(feature = "rustls-tls")]
+use pinned::pinned_agent;
+
+#[cfg(not(feature = "rustls-tls"))]
+fn pinned_agent(pin: &PublicKeyPin) -> Result<ureq::Agent> {
+	bevybail!(
+		"pinning a peer's key (`{pin}`) needs the `rustls-tls` feature, \
+		 which checks a certificate by its key alone"
+	)
+}
+
 
 /// ureq's [`DefaultResolver`] with the reachable address first.
 ///
@@ -417,6 +630,54 @@ mod test {
 		peers[0].is_empty().xpect_false();
 		peers.dedup();
 		peers.len().xpect_eq(1);
+	}
+
+	/// Header names reach the wire title cased, `Host` and `Content-Length`
+	/// included, the casing Samsung's IP Control demands. A raw listener, since every beet
+	/// server reads names case-insensitively, as it should.
+	#[beet_core::test]
+	async fn writes_title_cased_headers() {
+		use std::io::Read;
+		use std::io::Write;
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let url = format!("http://{}/", listener.local_addr().unwrap());
+		let server = std::thread::spawn(move || {
+			let (mut stream, _) = listener.accept().unwrap();
+			let mut head = Vec::new();
+			let mut byte = [0u8];
+			while !head.ends_with(b"\r\n\r\n") {
+				stream.read_exact(&mut byte).unwrap();
+				head.push(byte[0]);
+			}
+			stream
+				.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+				.unwrap();
+			String::from_utf8(head).unwrap()
+		});
+		Request::post(&url)
+			.with_header_raw("accept", "application/json")
+			.with_body("{}")
+			.with_content_type(MediaType::Json)
+			.send()
+			.await
+			.unwrap();
+		let head = server.join().unwrap();
+		head.as_str()
+			.xpect_contains("\r\nAccept: application/json\r\n");
+		head.as_str()
+			.xpect_contains("\r\nContent-Type: application/json\r\n");
+		head.as_str().xpect_contains("\r\nContent-Length: 2\r\n");
+		head.as_str().xpect_contains(&format!(
+			"\r\nHost: {}\r\n",
+			url.trim_start_matches("http://").trim_end_matches('/')
+		));
+	}
+
+	#[beet_core::test]
+	fn title_cases_names() {
+		super::title_case("content-type").xpect_eq("Content-Type");
+		super::title_case("x-amz-date").xpect_eq("X-Amz-Date");
+		super::title_case("accept").xpect_eq("Accept");
 	}
 
 	/// [`Redirects::None`] answers the `3xx` itself, so a caller can carry a

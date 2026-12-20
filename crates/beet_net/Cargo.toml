@@ -205,7 +205,7 @@ http = [
 	"dep:eventsource-stream",
 ]
 reqwest = ["std", "http", "dep:reqwest", "beet_core/tokio"]
-ureq = ["std", "http", "dep:ureq", "dep:blocking"]
+ureq = ["std", "http", "dep:ureq", "dep:ureq-proto", "dep:blocking"]
 # the same-port upgrade seam (`WebSocketUpgrade`, the `mini_http_server` hand-off)
 # is a server concern, so `tungstenite` pulls `server`; the side-port `SocketServer`
 # and the `Socket` client ride the same feature.
@@ -214,6 +214,9 @@ webdriver = ["tungstenite", "ureq", "json", "dep:async-process", "bevy/keyboard"
 # the async webdriver matchers (`page.get(..)`, `xpect_text` etc), for consumer
 # test builds: pulls the beet_core matcher/panic machinery
 testing = ["beet_core/testing", "dep:async-lock"]
+# `PublicKeyPin::of_spki`: a public key hashed and written as a pin, all no_std,
+# for a TLS stack beside rustls (the esp's) to check the pin with.
+key_pin = ["dep:sha2", "dep:base64"]
 native-tls = [
 	"reqwest?/default",
 	"ureq?/native-tls",
@@ -225,6 +228,11 @@ rustls-tls = [
 	"ureq?/rustls",
 	"dep:futures-rustls",
 	"dep:webpki-roots",
+	# `PeerTrust::PinnedKey`: a certificate's key read and pinned, and the
+	# probe's blocking handshake
+	"key_pin",
+	"dep:rustls-webpki",
+	"dep:blocking",
 	# ring, not aws-lc-rs: the rest of the rustls stack here is ring-backed and
 	# aws-lc-rs needs a C/cmake toolchain the zigbuild cross-compile lacks.
 	"russh?/ring",
@@ -351,7 +359,14 @@ async-trait = { version = "0.1", optional = true }
 reqwest = { version = "0.12", default-features = false, optional = true, features = [
 	"stream",
 ] }
-ureq = { version = "3.1", default-features = false, optional = true }
+# `~`: the pinned tls connector implements ureq's `unversioned` transport,
+# which a minor release may change
+ureq = { version = "~3.6", default-features = false, optional = true }
+# the request builder's `header_raw`, which keeps a header name's casing: its
+# casing record is matched by type, so this is the one ureq links
+ureq-proto = { version = "0.7.2", default-features = false, features = [
+	"client",
+], optional = true }
 # Only the runtime-agnostic half is used: `accept_async`/`client_async` take a
 # stream beet already owns, so none of the `*-runtime` features (each of which
 # drags in a whole executor — `async-std-runtime` pulled async-std) are needed.
@@ -363,6 +378,8 @@ async-native-tls = { version = "0.6", optional = true }
 # ureq uses ring instead of aws-lc-rs so we must too
 futures-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring", "logging", "tls12"] }
 webpki-roots = { version = "1", optional = true }
+# reads the public key a certificate carries, for `PeerTrust::PinnedKey`
+rustls-webpki = { version = "0.103", optional = true, default-features = false, features = ["alloc"] }
 #💡 secure (TLS serving): self-signed dev cert generation + PEM loading
 rcgen = { version = "0.14", optional = true }
 rustls-pki-types = { version = "1", optional = true, features = ["std"] }

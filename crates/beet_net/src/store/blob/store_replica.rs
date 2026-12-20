@@ -571,6 +571,18 @@ impl BlobProvider for StoreReplica {
 			.xok()
 	}
 
+	/// Every half re-roots through its own rules, the cache as the upstream.
+	fn reroot(&self, root: &SmolPath) -> Result<Box<dyn BlobProvider>> {
+		let reroot = |store: &BlobStore| store.reroot_at(root.as_str());
+		(Box::new(Self {
+			local: reroot(&self.local)?,
+			upstream: reroot(&self.upstream)?,
+			cache: self.cache.as_ref().map(reroot).transpose()?,
+			mark: self.mark.clone(),
+		}) as Box<dyn BlobProvider>)
+			.xok()
+	}
+
 	fn root_key(&self) -> SmolStr {
 		format!(
 			"replica:{}+{}",

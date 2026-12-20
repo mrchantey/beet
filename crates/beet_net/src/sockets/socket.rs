@@ -1,3 +1,4 @@
+use crate::prelude::PeerTrust;
 use beet_core::prelude::Url;
 use beet_core::prelude::*;
 use bevy::platform::sync::Arc;
@@ -193,15 +194,35 @@ impl Socket {
 	/// `ws://127.0.0.1:8338` (strings convert via `Url::coerce`), through the
 	/// socket transport ([`Socket::try_install_default_client`]).
 	///
-	/// Returns a connected [`Socket`] that can be used to send and receive messages.
+	/// Returns a connected [`Socket`] that can be used to send and receive
+	/// messages. A `wss://` peer must hold a certificate a public root vouches
+	/// for: [`Self::connect_with_trust`] pins a LAN peer's key instead.
 	pub async fn connect(url: impl Into<Url>) -> Result<Socket> {
-		Self::try_install_default_client()?(url.into()).await
+		Self::connect_with_trust(url, PeerTrust::PublicRoots).await
+	}
+
+	/// [`Self::connect`], accepting the certificates `trust` names from a
+	/// `wss://` peer. A plain `ws://` connection carries no certificate, so
+	/// ignores it.
+	pub async fn connect_with_trust(
+		url: impl Into<Url>,
+		trust: PeerTrust,
+	) -> Result<Socket> {
+		Self::try_install_default_client()?(url.into(), trust).await
 	}
 	/// Returns an [`OnSpawn`] callback that connects to the URL and inserts the socket.
 	pub fn insert_on_connect(url: impl Into<Url>) -> OnSpawn {
+		Self::insert_on_connect_with_trust(url, PeerTrust::PublicRoots)
+	}
+
+	/// [`Self::insert_on_connect`], connecting with [`Self::connect_with_trust`].
+	pub fn insert_on_connect_with_trust(
+		url: impl Into<Url>,
+		trust: PeerTrust,
+	) -> OnSpawn {
 		let url = url.into();
 		OnSpawn::new_async_local(async move |entity| -> Result {
-			let socket = Socket::connect(url).await?;
+			let socket = Socket::connect_with_trust(url, trust).await?;
 			entity.insert(socket).await?;
 			Ok(())
 		})
@@ -251,9 +272,13 @@ impl Socket {
 /// build's features select ([`Socket::try_install_default_client`]), so a
 /// bare-metal adapter (an esp WiFi crate, …) plugs in its own transport
 /// without living in `beet_net`. Owns the [`Url`] so the returned future
-/// carries it; `url.host()`/`url.port_or_default()` split the authority.
-pub type SocketConnectFn =
-	fn(url: Url) -> MaybeSendBoxedFuture<'static, Result<Socket>>;
+/// carries it; `url.host()`/`url.port_or_default()` split the authority. A
+/// transport honors the [`PeerTrust`] for a `wss://` url, refusing one it
+/// cannot check rather than trusting the peer.
+pub type SocketConnectFn = fn(
+	url: Url,
+	trust: PeerTrust,
+) -> MaybeSendBoxedFuture<'static, Result<Socket>>;
 
 static SOCKET_CLIENT: BackendSlot<SocketConnectFn> =
 	BackendSlot::new("WebSocket transport");
@@ -281,17 +306,20 @@ impl Socket {
 			.get_or_install(|| {
 				cfg_if! {
 					if #[cfg(target_arch = "wasm32")] {
-						let connect: SocketConnectFn = |url| {
+						let connect: SocketConnectFn = |url, trust| {
 							Box::pin(async move {
-								super::impl_web_sys::connect_wasm(&url).await
+								super::impl_web_sys::connect_wasm(&url, &trust)
+									.await
 							})
 						};
 						connect.xok()
 					} else if #[cfg(feature = "tungstenite")] {
-						let connect: SocketConnectFn = |url| {
+						let connect: SocketConnectFn = |url, trust| {
 							Box::pin(async move {
-								super::impl_tungstenite::connect_tungstenite(&url)
-									.await
+								super::impl_tungstenite::connect_tungstenite(
+									&url, &trust,
+								)
+								.await
 							})
 						};
 						connect.xok()

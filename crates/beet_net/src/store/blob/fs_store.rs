@@ -235,6 +235,17 @@ impl BlobProvider for FsStore {
 			.xok()
 	}
 
+	/// Re-roots at the absolute resolved directory, `..` climbing above the
+	/// store's own as [`rebase`](BlobProvider::rebase) does.
+	fn reroot(&self, root: &SmolPath) -> Result<Box<dyn BlobProvider>> {
+		(Box::new(FsStore {
+			path: self.effective_root().join(root),
+			subfolder: None,
+			..self.clone()
+		}) as Box<dyn BlobProvider>)
+			.xok()
+	}
+
 	fn root_key(&self) -> SmolStr { format!("fs:{}", self.path).into() }
 
 	fn subfolder(&self) -> FwdPath {

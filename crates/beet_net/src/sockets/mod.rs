@@ -2,7 +2,8 @@
 //!
 //! This module provides cross-platform WebSocket support:
 //!
-//! - **Client**: [`Socket::connect`] for establishing connections
+//! - **Client**: [`Socket::connect`] for establishing connections, and
+//!   [`Socket::connect_with_trust`] to pin a LAN peer's key
 //! - **Server**: [`SocketServer`] for accepting incoming connections
 //!
 //! ## Platform Support
