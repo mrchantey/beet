@@ -65,7 +65,7 @@ starts cold with no purge).
 Every route the site serves is one it names: `<Status/>` answers the runtime's
 state at `/status` (a page, or json for the health check),
 `<AnalyticsBeacon/>` takes the page views the analytics script posts,
-`<ServeRecords/>` the package's own records at `/_records`, each change checked
+`<ServeRecords/>` the package's own records as xrpc methods at `/xrpc`, each change checked
 against its collection's grants, ie the increment of the visit count the
 layout's recorder sends per page load, counted in the package tables apart
 from analytics, and
@@ -516,7 +516,7 @@ binary serves the records and the comments (`atproto`).
 			<!-- the address every page's server islands are fetched from,
 			     `/_server-islands/<page>/<name>`, listed by none of the above -->
 			<ServerIslands/>
-			<!-- `/_records`, the package's own records to its visitors: each
+			<!-- `/xrpc`, the package's own records to its visitors: each
 			     page load the layout's `<VisitRecorder/>` announces increments
 			     `org.beet.visits`, answering the home page's `visits` island -->
 			<ServeRecords/>

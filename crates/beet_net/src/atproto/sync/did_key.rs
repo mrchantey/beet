@@ -79,7 +79,7 @@ impl DidKey {
 		self.0.to_sec1_point(false).as_bytes().to_vec()
 	}
 
-	fn base58_encode(bytes: &[u8]) -> String {
+	pub(crate) fn base58_encode(bytes: &[u8]) -> String {
 		let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
 		// base 58 digits, least significant first
 		let mut digits: Vec<u8> = Vec::new();
@@ -105,7 +105,7 @@ impl DidKey {
 			.collect()
 	}
 
-	fn base58_decode(text: &str) -> Result<Vec<u8>> {
+	pub(crate) fn base58_decode(text: &str) -> Result<Vec<u8>> {
 		let zeros = text.bytes().take_while(|byte| *byte == b'1').count();
 		// base 256 bytes, least significant first
 		let mut bytes: Vec<u8> = Vec::new();

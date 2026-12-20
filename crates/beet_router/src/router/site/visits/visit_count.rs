@@ -203,11 +203,11 @@ pub(super) mod test {
 						ops: VisitRecorder::ops(),
 						page: Some(page.into()),
 						island: island.map(Into::into),
+						token: Some(token),
 					})
 					.unwrap(),
 			)
 			.with_content_type(MediaType::Json)
-			.with_header_raw(RecordWriter::TOKEN_HEADER, &token.to_string())
 	}
 
 	pub(in crate::router::site::visits) async fn island(

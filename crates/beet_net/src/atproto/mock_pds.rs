@@ -89,6 +89,9 @@ struct MockState {
 	issued: u32,
 	/// The confidential client's published key, by client id.
 	clients: HashMap<SmolStr, Value>,
+	/// The endpoint of each service a call is proxied to, by its did and
+	/// `#fragment`, as a PDS reads it from the service's did document.
+	services: HashMap<SmolStr, String>,
 	host: HostState,
 	/// What the mock saw, for a test to read.
 	pub seen: Seen,
@@ -172,6 +175,7 @@ impl MockPds {
 			refresh: default(),
 			issued: 0,
 			clients: default(),
+			services: default(),
 			host: default(),
 			seen: default(),
 		}));
@@ -194,6 +198,25 @@ impl MockPds {
 			.unwrap()
 			.accounts
 			.insert(did.clone(), MockAccount::new(did.clone()));
+	}
+
+	/// Proxy a call naming `aud` (`atproto-proxy`, a did and `#fragment`)
+	/// to `endpoint`, as a PDS does once the service's did document names
+	/// it there.
+	pub fn add_service(&self, aud: &str, endpoint: &str) {
+		self.state
+			.lock()
+			.unwrap()
+			.services
+			.insert(aud.into(), endpoint.trim_end_matches('/').to_string());
+	}
+
+	/// A service auth token `did`'s key signs to call `lxm` at `aud`, as
+	/// `getServiceAuth` answers it.
+	pub fn service_auth(&self, did: &Did, aud: &str, lxm: &Nsid) -> String {
+		ServiceAuth::new(did.clone(), aud, lxm.clone(), Timestamp::now())
+			.sign(&self.state.lock().unwrap().accounts[did].signing)
+			.unwrap()
 	}
 
 	/// The resolver answering the mock's accounts' documents.
@@ -450,7 +473,7 @@ impl MockState {
 	fn nonce(&self) -> String { format!("nonce-{}", self.nonce) }
 
 	/// The query parameters any call reads.
-	const PARAMS: [&'static str; 18] = [
+	const PARAMS: [&'static str; 20] = [
 		"space",
 		"repo",
 		"did",
@@ -469,10 +492,14 @@ impl MockState {
 		"credentialKey",
 		"token",
 		"challenge",
+		"aud",
+		"lxm",
 	];
 
 	async fn answer(state: Arc<Mutex<Self>>, request: Request) -> Response {
 		let path = request.url().path_string();
+		let query_string = request.parts().query_string();
+		let http_method = *request.method();
 		let headers = request.headers.clone();
 		let method = request.method().into_http().as_str().to_string();
 		let url = state.lock().unwrap().url.clone();
@@ -534,6 +561,52 @@ impl MockState {
 			"/xrpc/com.atproto.space.authorizeSpaceSync" => {
 				Self::authorize_sync(&state, &body_json).await
 			}
+			"/xrpc/com.atproto.server.getServiceAuth" => {
+				let did = match Self::authenticate(
+					&state, &headers, &method, &full_url, false,
+				) {
+					Ok(did) => did,
+					Err(refused) => return refused,
+				};
+				let (Some(aud), Some(lxm)) = (
+					query.get("aud"),
+					query.get("lxm").and_then(|lxm| Nsid::parse(lxm).ok()),
+				) else {
+					return bad_request(
+						"InvalidRequest",
+						"names no aud and lxm",
+					);
+				};
+				let token = ServiceAuth::new(
+					did.clone(),
+					aud.clone(),
+					lxm,
+					Timestamp::now(),
+				)
+				.sign(&state.lock().unwrap().accounts[&did].signing)
+				.unwrap();
+				json(value!({ "token": (token) }))
+			}
+			path if path.starts_with("/xrpc/")
+				&& headers.first_raw(XrpcPds::PROXY_HEADER).is_some() =>
+			{
+				let did = match Self::authenticate(
+					&state, &headers, &method, &full_url, false,
+				) {
+					Ok(did) => did,
+					Err(refused) => return refused,
+				};
+				Self::proxy(
+					&state,
+					&did,
+					&headers,
+					http_method,
+					path,
+					&query_string,
+					body.to_vec(),
+				)
+				.await
+			}
 			path if path.starts_with("/xrpc/") => {
 				let call = Call {
 					xrpc: path.trim_start_matches("/xrpc/").to_string(),
@@ -544,6 +617,55 @@ impl MockState {
 				Self::resource(&state, &method, &full_url, call).await
 			}
 			_ => Response::from_status(StatusCode::NOT_FOUND),
+		}
+	}
+
+	/// Forward `did`'s call of `path` to the service its `atproto-proxy`
+	/// header names, presenting a service auth token the account's key
+	/// signs for that service and method, and answer what the service does.
+	async fn proxy(
+		state: &Arc<Mutex<Self>>,
+		did: &Did,
+		headers: &HeaderMap,
+		method: HttpMethod,
+		path: &str,
+		query_string: &str,
+		body: Vec<u8>,
+	) -> Response {
+		let aud = headers.first_raw(XrpcPds::PROXY_HEADER).unwrap_or_default();
+		let lxm = path.trim_start_matches("/xrpc/");
+		let (Some(endpoint), Ok(lxm)) = (
+			state.lock().unwrap().services.get(aud).cloned(),
+			Nsid::parse(lxm),
+		) else {
+			return bad_request(
+				"InvalidRequest",
+				"the proxied service names no endpoint",
+			);
+		};
+		let token = ServiceAuth::new(did.clone(), aud, lxm, Timestamp::now())
+			.sign(&state.lock().unwrap().accounts[did].signing)
+			.unwrap();
+		let url = match query_string.is_empty() {
+			true => format!("{endpoint}{path}"),
+			false => format!("{endpoint}{path}?{query_string}"),
+		};
+		let mut request = Request::new(method, url.as_str()).with_header_raw(
+			"authorization",
+			&format!("{} {token}", ServiceAuth::SCHEME),
+		);
+		if let Some(content_type) = headers.first_raw("content-type") {
+			request = request
+				.with_header_raw("content-type", content_type)
+				.with_body(body);
+		}
+		match request.send().await {
+			Ok(response) => response,
+			Err(err) => refuse(
+				StatusCode::BAD_GATEWAY,
+				"UpstreamFailure",
+				&err.to_string(),
+			),
 		}
 	}
 

@@ -70,6 +70,9 @@ impl XrpcPds {
 	/// How many times one call is retried while its credential recovers: a
 	/// fresh nonce, then a refreshed token.
 	const RECOVERIES: usize = 2;
+	/// The header naming the service a call is proxied to, its did and
+	/// `#fragment`.
+	pub const PROXY_HEADER: &'static str = "atproto-proxy";
 
 	/// The public repo of `did`, its PDS resolved on first use, read only
 	/// until it is given a credential.
@@ -116,7 +119,10 @@ impl XrpcPds {
 	/// `atproto/login beetmania.beet.org` keeps it) unless the environment
 	/// holds it (a runner's), or `None` after a warning naming the missing
 	/// secret, so a live write test skips on a machine never signed in.
-	pub fn test_org() -> Option<Pds> {
+	pub fn test_org() -> Option<Pds> { Self::test_org_repo().map(Pds::new) }
+
+	/// [`test_org`](Self::test_org) as its xrpc repo.
+	pub(crate) fn test_org_repo() -> Option<Self> {
 		let secret = SecretRef::new(Self::TEST_ORG_SECRET);
 		let store = match env_ext::var(Self::TEST_ORG_SECRET).is_ok() {
 			true => SecretStore::new(EnvSecretStore).xsome(),
@@ -134,7 +140,7 @@ impl XrpcPds {
 		let did = Did::parse(Self::TEST_ORG_DID).ok()?;
 		let auth =
 			AtprotoOAuth::new(did.clone(), StoredSecret::new(store, secret));
-		Pds::new(Self::new(did).with_auth(Some(auth))).xsome()
+		Self::new(did).with_auth(Some(auth)).xsome()
 	}
 
 	/// This machine's per-user store where it keeps `secret`.
@@ -271,6 +277,71 @@ impl XrpcPds {
 				continue;
 			}
 			return Err(error.into());
+		}
+	}
+
+	/// Send `request` to the service `aud` names through this PDS
+	/// (`atproto-proxy`), retrying while the credential recovers and
+	/// answering every other response as the service sent it.
+	async fn proxy_call(
+		&self,
+		aud: &str,
+		request: Request,
+	) -> Result<Response> {
+		let Some(lxm) = request.url().path().last().cloned() else {
+			bevybail!("a proxied call names its xrpc method");
+		};
+		let query = request.parts().query_string();
+		let method = *request.method();
+		let content_type = request
+			.headers()
+			.first_raw("content-type")
+			.map(ToString::to_string);
+		let body = request.body.into_bytes().await?;
+		let mut url = format!("{}/xrpc/{lxm}", self.endpoint().await?);
+		if !query.is_empty() {
+			url = format!("{url}?{query}");
+		}
+		let mut recoveries = 0;
+		loop {
+			let mut request = Request::new(method, url.as_str())
+				.with_header_raw(Self::PROXY_HEADER, aud);
+			if let Some(content_type) = &content_type {
+				request = request
+					.with_header_raw("content-type", content_type)
+					.with_body(body.clone());
+			}
+			let response =
+				self.auth()?.authorize(request).await?.send().await?;
+			if response.status().is_ok() {
+				return Ok(response);
+			}
+			let (parts, body) = response.into_parts();
+			let bytes = body.into_bytes().await?;
+			let error = json_ext::from_str::<XrpcErrorBody>(
+				core::str::from_utf8(&bytes).unwrap_or_default(),
+			)
+			.ok();
+			if recoveries < Self::RECOVERIES
+				&& self
+					.auth()?
+					.recover(&AuthFailure {
+						status: parts.status,
+						code: error
+							.as_ref()
+							.map(|error| error.error.clone())
+							.unwrap_or_default(),
+						message: error
+							.and_then(|error| error.message)
+							.unwrap_or_default(),
+						headers: parts.headers.clone(),
+					})
+					.await?
+			{
+				recoveries += 1;
+				continue;
+			}
+			return Response::from_parts(parts, bytes).xok();
 		}
 	}
 
@@ -857,6 +928,19 @@ impl PdsProvider for XrpcPds {
 	}
 
 	fn did(&self) -> &Did { &self.did }
+
+	/// Only a signed-in account's own repo proxies, never a read-only one
+	/// or another member's.
+	fn proxies(&self) -> bool { self.auth.is_some() && self.foreign.is_none() }
+
+	fn proxy(
+		&self,
+		aud: SmolStr,
+		request: Request,
+	) -> SendBoxedFuture<Result<Response>> {
+		let this = self.clone();
+		Box::pin(async move { this.proxy_call(&aud, request).await })
+	}
 
 	fn scope(&self) -> &RepoScope { &self.scope }
 

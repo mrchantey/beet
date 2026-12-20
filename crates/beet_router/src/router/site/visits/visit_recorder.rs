@@ -46,11 +46,12 @@ impl VisitRecorder {
 	/// The name of the island a page shows its committed count in.
 	pub const ISLAND: &'static str = "visits";
 
-	/// The path of the record a load increments, below the records route.
+	/// The records' change method, called on the record a load increments.
 	pub fn action() -> SmolStr {
 		format!(
-			"{}/{}/{}",
+			"{}/{}?collection={}&rkey={}",
 			RecordsClient::PATH,
+			RecordsClient::CHANGE_RECORD,
 			VisitCount::COLLECTION,
 			Rkey::SELF
 		)
@@ -86,11 +87,7 @@ impl VisitRecorder {
 	async fn record_in_world(router: AsyncEntity, url: Url) -> Result {
 		let serves = match LivePage::find_route(
 			&router,
-			Self::action()
-				.trim_start_matches('/')
-				.split('/')
-				.map(SmolStr::from)
-				.collect(),
+			Url::coerce(Self::action().as_str()).path().clone(),
 		)
 		.await?
 		{
@@ -113,16 +110,13 @@ impl VisitRecorder {
 			ops: Self::ops(),
 			page: Some(format!("/{}", url.path().join("/")).into()),
 			island: None,
+			token: Some(uuid_ext::now_v7()),
 		};
 		router
 			.exchange(
 				Request::post(Self::action().as_str())
 					.with_body(MediaType::Json.serialize(&change)?)
-					.with_content_type(MediaType::Json)
-					.with_header_raw(
-						RecordWriter::TOKEN_HEADER,
-						&uuid_ext::now_v7().to_string(),
-					),
+					.with_content_type(MediaType::Json),
 			)
 			.await
 			.into_result()
@@ -287,9 +281,10 @@ mod test {
 				.await;
 		cache_control(&response).xpect_contains("no-store");
 		response
-			.json::<Option<StoredRecord>>()
+			.json::<RecordReply>()
 			.await
 			.unwrap()
+			.record
 			.unwrap()
 			.value
 			.xpect_eq(value!({ "count": 1 }));
@@ -348,17 +343,19 @@ mod test {
 				.xpect_eq(status);
 		}
 		// a refusal names who holds the verb refused
-		send(
+		let refused = send(
 			&mut world,
 			router,
 			change(r#"{"ops":[{"verb":"set","value":{"count":1000000}}]}"#),
 		)
 		.await
-		.json::<GrantRefusal>()
+		.text()
 		.await
-		.unwrap()
-		.kind
-		.xpect_eq(GrantRefusalKind::Counter);
+		.unwrap();
+		RecordsClient::refusal_of(&refused)
+			.unwrap()
+			.kind
+			.xpect_eq(GrantRefusalKind::Counter);
 		count(&store).await.xpect_eq(0);
 	}
 
@@ -441,7 +438,7 @@ mod test {
 			.await
 			.xpect_contains(
 				"<beet-visit hidden data-beet-fx \
-				 fx-action=\"/_records/org.beet.visits/self\" \
+				 fx-action=\"/xrpc/org.beet.records.changeRecord?collection=org.beet.visits&amp;rkey=self\" \
 				 fx-method=\"POST\" \
 				 data-beet-ops=\"[{&quot;verb&quot;:&quot;increment&quot;,&quot;field&quot;:&quot;count&quot;,&quot;by&quot;:1}]\" \
 				 fx-trigger=\"beet:page-load\" \

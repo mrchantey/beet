@@ -24,7 +24,7 @@ impl RecordsChannel {
 	/// outside a browser, a Worker included, which has neither.
 	pub async fn announce() {
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		if !js_runtime::environment().is_visitor() {
+		if !js_runtime::environment().is_browser() {
 			return;
 		}
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
@@ -57,7 +57,7 @@ impl RecordsChannel {
 	#[cfg(all(target_arch = "wasm32", feature = "std"))]
 	pub fn listen() -> Result<Option<HtmlEventListener<web_sys::MessageEvent>>>
 	{
-		if !js_runtime::environment().is_visitor() {
+		if !js_runtime::environment().is_browser() {
 			return Ok(None);
 		}
 		web_sys::BroadcastChannel::new(Self::NAME)
@@ -79,7 +79,7 @@ mod test {
 	/// scene it builds, and an announcement is a no-op.
 	#[beet_core::test]
 	async fn outside_a_browser_listens_for_nothing() {
-		js_runtime::environment().is_visitor().xpect_false();
+		js_runtime::environment().is_browser().xpect_false();
 		RecordsChannel::listen().unwrap().is_none().xpect_true();
 		RecordsChannel::announce().await;
 	}

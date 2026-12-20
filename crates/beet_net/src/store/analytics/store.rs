@@ -224,17 +224,18 @@ impl SceneMeta for AnalyticsConfig {
 
 /// Observer: attach the [`AnalyticsStore`] over the package tables of an
 /// [`AnalyticsConfig`]'s entity to it, unless it is [`Inert`] and no
-/// [`RequestHost`], ie an export, or the process cannot reach them
-/// ([`PackageTableStore::reachable`]).
+/// [`RequestHost`], ie an export, or the runtime is a visitor's, holding
+/// none of its package's runtime keys ([`RuntimeKeyQuery::holds`]).
 pub(super) fn spawn_store_on_config(
 	ev: On<Add<AnalyticsConfig>>,
 	stores: Query<&AnalyticsStore>,
 	inert: AncestorQuery<(), (With<Inert>, Without<RequestHost>)>,
+	keys: RuntimeKeyQuery,
 	commands: AsyncCommands,
 ) {
 	if stores.contains(ev.entity)
 		|| inert.contains(ev.entity)
-		|| !PackageTableStore::reachable()
+		|| !keys.holds(ev.entity)
 	{
 		return;
 	}

@@ -191,7 +191,8 @@ async fn page_loads_share_the_package_tables() {
 	} = analytics_world(ServeRecords {}.into_snippet_bundle(), Some(VISITS)).await;
 	let session = Uuid::new_v4();
 	for _ in 0..2 {
-		let change = RecordChange::new(VisitRecorder::ops());
+		let change =
+			RecordChange::new(VisitRecorder::ops()).with_token(Uuid::new_v4());
 		world
 			.entity_mut(root)
 			.exchange(
@@ -199,10 +200,6 @@ async fn page_loads_share_the_package_tables() {
 					.with_header_raw(
 						"cookie",
 						&format!("beet_session={session}"),
-					)
-					.with_header_raw(
-						RecordWriter::TOKEN_HEADER,
-						&Uuid::new_v4().to_string(),
 					)
 					.with_body(MediaType::Json.serialize(&change).unwrap())
 					.with_content_type(MediaType::Json),

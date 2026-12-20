@@ -278,7 +278,7 @@ mod test {
 					(
 						"main.bsx",
 						&format!(
-							"<AccountSpaceStore {{SyncTableStore}}/>{MAIN}"
+							"<PackageSpaceStore {{SyncTableStore}}/>{MAIN}"
 						),
 					),
 					("seeds/todos.json", SEED),

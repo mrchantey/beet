@@ -319,17 +319,15 @@ impl Plugin for StorePlugin {
 			.add_observer(on_remove_json_table_blobs)
 			.add_observer(on_remove_json_tables);
 
-		// a visitor's package layer, one store over its origin's records
-		// route; a visitor served from no origin has none, its package layer
-		// refused by name
+		// a visitor's package layer, one store over the records route of the
+		// origin the launch opened its package from; a launch from no origin
+		// has none, a visitor's package layer refused by name
 		#[cfg(feature = "json")]
-		if !PackageTableStore::reachable() {
-			match OriginRecords::origin() {
-				Ok(origin) => {
-					app.insert_resource(origin);
-				}
-				Err(err) => debug!("no origin records: {err}"),
+		match OriginRecords::origin() {
+			Ok(origin) => {
+				app.insert_resource(origin);
 			}
+			Err(err) => debug!("no origin records: {err}"),
 		}
 
 		// the http-served store, so a scene declares a remote package store it reads.

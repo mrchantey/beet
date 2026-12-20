@@ -93,7 +93,7 @@ const SHELL_BSX: &str = r#"<PageShell>
 /// How many page-load records this document has sent.
 async fn records_sent(page: &Page) -> usize {
 	page.evaluate_value(
-		"performance.getEntriesByType('resource').filter((entry) => entry.name.endsWith('/_records/org.beet.visits/self')).length",
+		"performance.getEntriesByType('resource').filter((entry) => entry.name.includes('/xrpc/org.beet.records.changeRecord?')).length",
 	)
 	.await
 	.unwrap()

@@ -30,29 +30,18 @@ use beet_core::prelude::*;
 pub struct PackageTableStore;
 
 impl PackageTableStore {
-	/// Why a visitor's runtime reaches no package tables
-	/// ([`reachable`](Self::reachable)): the package's records are one shared
-	/// copy its server writes, which a visitor reaches through its origin's
-	/// records route ([`OriginRecords`]), refused with this where its
-	/// package serves none or it was served from no origin.
-	pub const UNREACHABLE: &'static str = "a visitor's runtime, a browser \
-	                                       tab or its service worker, reaches \
-	                                       its package's records through its \
-	                                       origin's routes, never its tables";
-
-	/// Whether this process reaches its package's tables: every runtime but
-	/// a visitor's (`JsEnvironment::is_visitor`), a browser tab or its
-	/// service worker, which holds no credential for them, so a row it would
-	/// write is its origin's to write.
-	pub fn reachable() -> bool {
-		cfg_if! {
-			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
-				!js_runtime::environment().is_visitor()
-			} else {
-				true
-			}
-		}
-	}
+	/// Why a visitor's runtime reaches no package tables: the package's
+	/// records are one shared copy its server writes, which a runtime
+	/// holding none of the package's runtime keys
+	/// ([`RuntimeKeyQuery::holds`]), a browser tab or another account's
+	/// runtime opening the package, reaches through its origin's records
+	/// route ([`OriginRecords`]), refused with this where its package serves
+	/// none or it opened the package from no origin.
+	pub const UNREACHABLE: &'static str = "a visitor's runtime, holding none \
+	                                       of its package's runtime keys, \
+	                                       reaches its package's records \
+	                                       through its origin's routes, never \
+	                                       its tables";
 
 	/// The tables of the package `entity` belongs to, waiting out a
 	/// designated declaration whose table store is still attaching.

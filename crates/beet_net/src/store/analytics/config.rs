@@ -21,15 +21,15 @@ use beet_core::prelude::*;
 /// since a config with nowhere to record is the failure this design exists
 /// to make unrepresentable. A config in a tree built to render rather than
 /// run ([`Inert`]) records nothing and resolves nothing, and so does one in a
-/// visitor's browser, a tab booting the page it was served
-/// ([`PackageTableStore::reachable`]), whose page views its page's beacon
-/// reports to the origin.
+/// visitor's runtime, holding none of its package's runtime keys
+/// ([`RuntimeKeyQuery::holds`]), ie a tab booting the page it was served,
+/// whose page views its page's beacon reports to the origin.
 ///
 /// Its tables are collections of its package, the config hoisting them
 /// ([`AnalyticsStore::declare_collections`]).
 ///
 /// [`PackageTableStore`]: crate::prelude::PackageTableStore
-/// [`PackageTableStore::reachable`]: crate::prelude::PackageTableStore::reachable
+/// [`RuntimeKeyQuery::holds`]: crate::prelude::RuntimeKeyQuery::holds
 /// [`AnalyticsStore::declare_collections`]: crate::prelude::AnalyticsStore::declare_collections
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]

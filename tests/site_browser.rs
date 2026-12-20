@@ -327,16 +327,14 @@ async fn verify_visit_count(page: &mut Browser, base: &str) {
 		.evaluate_value(
 			r#"Promise.all([
 				fetch('/', { cache: 'no-store' }).then(async res => [res.headers.get('cache-control'), await res.text()]),
-				fetch('/_records/org.beet.visits/self', {
+				fetch('/xrpc/org.beet.records.changeRecord?collection=org.beet.visits&rkey=self', {
 					method: 'POST',
 					cache: 'no-store',
-					headers: {
-						'content-type': 'application/json',
-						'idempotency-key': crypto.randomUUID(),
-					},
+					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify({
 						ops: [{ verb: 'increment', field: 'count', by: 1 }],
 						page: '/',
+						token: crypto.randomUUID(),
 					}),
 				}).then(res => [String(res.status), res.headers.get('cache-control')]),
 			])"#,

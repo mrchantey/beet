@@ -6,12 +6,9 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
-/// The greedy capture the records route takes a collection and a key into.
-const RECORD_PATH_PARAM: &str = "record_path";
-
-/// The package's own records at `/_records`, the one way a visitor's
-/// runtime reads and changes them ([`RecordsClient`]), declared once at a
-/// router's root:
+/// The package's own records as three xrpc methods at `/xrpc`
+/// ([`RecordsClient`] holds the protocol), the one way a visitor's runtime
+/// reads and changes them, declared once at a router's root:
 ///
 /// ```bsx
 /// <ServeRecords/>
@@ -22,15 +19,22 @@ const RECORD_PATH_PARAM: &str = "record_path";
 /// each is checked against the collection's grants for the caller, made on
 /// the record the package's tables hold and answered with the record made
 /// ([`Records::change_package`]). A refusal is a `403` holding the
-/// [`GrantRefusal`], a change retried under one `Idempotency-Key` changes
-/// the record once, and a change naming a page's island answers that island
-/// rendered with the record it made ([`CommittedRecord`]), as a page-load
-/// counter does ([`VisitRecorder`]).
+/// [`GrantRefusal`] ([`RecordsClient::refusal`]), a change retried under one
+/// token changes the record once, and a change naming a page's island
+/// answers that island rendered with the record it made
+/// ([`CommittedRecord`]), as a page-load counter does ([`VisitRecorder`]).
 ///
 /// The caller is who the request proves it is: one of the package's own
-/// runtimes by its runtime key signature, the caller an in-world exchange
-/// carries in its extensions, anyone else anonymous. Membership of the
-/// package's space is read only for a collection granting members a verb.
+/// runtimes by its runtime key signature, an account by the service auth
+/// token its PDS signed for the call ([`ServiceAuth`]), proxying it to the
+/// package's records service, the caller an in-world exchange carries in
+/// its extensions, anyone else anonymous. The service is
+/// `did:web:<host>#beet_records` ([`RecordsClient::service`]), its host the
+/// package's homepage (`<RuntimeConfig homepage>`), whose did document it
+/// serves at [`DID_DOCUMENT`](Self::DID_DOCUMENT) so a PDS finds it; a
+/// package declaring no homepage names no service and admits no account.
+/// Membership of the package's space is read only for a collection
+/// granting members a verb.
 ///
 /// Only a collection the package owns is served, a user's own records
 /// never leaving the user's devices this way, beside the package's own
@@ -40,18 +44,20 @@ const RECORD_PATH_PARAM: &str = "record_path";
 /// [`Self::MAX_BODY`] a `413`.
 #[template]
 pub fn ServeRecords() -> impl Bundle {
-	(
+	children![
+		ServeRecords::method(&RecordsClient::GET_RECORD),
+		ServeRecords::method(&RecordsClient::LIST_RECORDS),
+		ServeRecords::method(&RecordsClient::CHANGE_RECORD),
 		route::exchange(
-			&format!("{}/*{RECORD_PATH_PARAM}", RecordsClient::PATH),
+			ServeRecords::DID_DOCUMENT,
 			Action::<Request, Response>::new_async(
 				async move |cx: ActionContext<Request>| -> Result<Response> {
 					let route = cx.caller.clone();
-					ServeRecords::respond(&route, cx.take()).await
+					ServeRecords::did_document(&route).await
 				},
 			),
 		),
-		RecordsRoute,
-	)
+	]
 }
 
 /// The record a change just made, carried in the [`Extensions`] of the
@@ -83,41 +89,118 @@ impl CommittedRecord {
 impl ServeRecords {
 	/// The longest change body read.
 	pub const MAX_BODY: usize = 16 * 1024;
+	/// Where the records service's did document is served.
+	pub const DID_DOCUMENT: &'static str = "/.well-known/did.json";
+	/// The type the did document names the records service by.
+	pub const SERVICE_TYPE: &'static str = "BeetRecords";
 
-	/// Answer `request`, matched from the records `route`.
+	/// The route answering one of the records' methods.
+	fn method(method: &Nsid) -> impl Bundle {
+		(
+			route::exchange(
+				&format!("{}/{method}", RecordsClient::PATH),
+				Action::<Request, Response>::new_async(
+					async move |cx: ActionContext<Request>| -> Result<Response> {
+						let route = cx.caller.clone();
+						ServeRecords::respond(&route, cx.take()).await
+					},
+				),
+			),
+			RecordsRoute,
+		)
+	}
+
+	/// The host of the package's homepage, its records service's did
+	/// `did:web:<host>`, `None` where it declares none.
+	async fn host(route: &AsyncEntity) -> Result<Option<SmolStr>> {
+		route
+			.world()
+			.with(|world: &mut World| {
+				world
+					.get_resource::<RuntimeConfig>()
+					.and_then(|config| config.homepage.as_ref())
+					.and_then(|homepage| {
+						homepage.authority().map(SmolStr::from)
+					})
+			})
+			.await
+			.xok()
+	}
+
+	/// The did document of the package's records service, `did:web:<host>`
+	/// naming the service at the homepage, so an account's PDS proxies a
+	/// call to it; `404` where the package declares no homepage.
+	async fn did_document(route: &AsyncEntity) -> Result<Response> {
+		let Some(host) = Self::host(route).await? else {
+			return Err(HttpError::new(
+				StatusCode::NOT_FOUND,
+				"the package declares no homepage (`<RuntimeConfig \
+				 homepage>`), so names no records service",
+			)
+			.into());
+		};
+		let service = RecordsClient::service(&host);
+		let did = service.trim_end_matches(RecordsClient::SERVICE);
+		Response::with_json(&value!({
+			"@context": ["https://www.w3.org/ns/did/v1"],
+			"id": (did),
+			"service": [{
+				"id": (RecordsClient::SERVICE),
+				"type": (Self::SERVICE_TYPE),
+				"serviceEndpoint": (format!("https://{host}")),
+			}],
+		}))
+	}
+
+	/// Answer `request`, a call of one of the records' methods.
 	async fn respond(
 		route: &AsyncEntity,
 		request: Request,
 	) -> Result<Response> {
 		SameOrigin::check(request.parts())?;
-		let segments = request
-			.captures()
-			.get(RECORD_PATH_PARAM)
-			.map(<[SmolStr]>::to_vec)
-			.unwrap_or_default();
-		let (collection, key) = match segments.as_slice() {
-			[collection] => (Nsid::parse(collection)?, None),
-			[collection, key] => {
-				(Nsid::parse(collection)?, Some(Rkey::parse(key)?))
-			}
-			_ => {
-				return Err(HttpError::bad_request(format!(
-					"{} names a collection, then optionally a record key",
-					RecordsClient::PATH
+		let method = request
+			.url()
+			.path()
+			.last()
+			.map(|method| Nsid::parse(method))
+			.transpose()?
+			.ok_or_else(|| HttpError::bad_request("names no xrpc method"))?;
+		let param = |name: &str| request.params().get(name).map(SmolStr::from);
+		let collection = param("collection")
+			.ok_or_else(|| {
+				HttpError::bad_request(format!(
+					"`{method}` names its `collection`"
 				))
-				.into());
+			})?
+			.xmap(|collection| Nsid::parse(&collection))?;
+		let key = param("rkey").map(|key| Rkey::parse(&key)).transpose()?;
+		let cursor = param("cursor")
+			.map(|cursor| Rkey::parse(&cursor))
+			.transpose()?;
+		let expected = match method {
+			ref method if *method == RecordsClient::CHANGE_RECORD => {
+				HttpMethod::Post
 			}
+			_ => HttpMethod::Get,
 		};
+		if *request.method() != expected {
+			return Err(HttpError::new(
+				StatusCode::METHOD_NOT_ALLOWED,
+				format!("`{method}` is called by {expected}"),
+			)
+			.into());
+		}
 		if collection == PatchRecord::COLLECTION {
-			return Self::patches(route, &request, key.as_ref())
+			return Self::patches(route, &method, &request, key.as_ref())
 				.await?
 				.xmap(Self::no_store)
 				.xok();
 		}
-		let (caller, request) = match Self::caller(route, request).await? {
-			Ok(proved) => proved,
-			Err(refusal) => return refusal.xok(),
-		};
+		let (caller, request) =
+			match Self::caller(route, &method, request).await? {
+				Ok(proved) => proved,
+				Err(refusal) => return refusal.xok(),
+			};
 		let package = PackageCollections::of(route).await?;
 		let decl = package
 			.collections
@@ -134,33 +217,34 @@ impl ServeRecords {
 			false => false,
 		};
 		let records = package.records.with_caller(caller, member);
-		let answer = match (*request.method(), key) {
-			(HttpMethod::Get, Some(key)) => records
-				.package_writer(&collection)
-				.await?
-				.read(&key)
-				.await
-				.and_then(|record| Response::with_json(&record)),
-			(HttpMethod::Get, None) => {
-				let cursor = request
-					.params()
-					.get("cursor")
-					.map(|cursor| Rkey::parse(cursor))
-					.transpose()?;
+		let answer = match (method, key) {
+			(method, Some(key)) if method == RecordsClient::GET_RECORD => {
+				records
+					.package_writer(&collection)
+					.await?
+					.read(&key)
+					.await
+					.and_then(|record| {
+						Response::with_json(&RecordReply { record })
+					})
+			}
+			(method, _) if method == RecordsClient::LIST_RECORDS => {
 				Self::page(&records, &collection, cursor.as_ref())
 					.await
 					.and_then(|page| Response::with_json(&page))
 			}
-			(HttpMethod::Post, Some(key)) => {
+			(method, Some(key)) if method == RecordsClient::CHANGE_RECORD => {
 				Self::change(route, &records, &collection, &key, request).await
 			}
 			(method, _) => {
 				return Err(HttpError::new(
-					StatusCode::METHOD_NOT_ALLOWED,
+					StatusCode::NOT_FOUND,
 					format!(
-						"{} reads by GET and changes a record by POST, never \
-						 {method}",
-						RecordsClient::PATH
+						"the records answer `{}`, `{}` and `{}`, each naming \
+						 its record's `rkey` but a list, never `{method}`",
+						RecordsClient::GET_RECORD,
+						RecordsClient::LIST_RECORDS,
+						RecordsClient::CHANGE_RECORD,
 					),
 				)
 				.into());
@@ -169,8 +253,7 @@ impl ServeRecords {
 		let response = match answer {
 			Ok(response) => response,
 			Err(err) => match GrantRefusal::of(&err) {
-				Some(refusal) => Response::with_json(refusal)?
-					.with_status(StatusCode::FORBIDDEN),
+				Some(refusal) => RecordsClient::refusal(refusal)?,
 				None => return Err(err),
 			},
 		};
@@ -191,10 +274,11 @@ impl ServeRecords {
 	/// cursor, read from the package's tables and never changed here.
 	async fn patches(
 		route: &AsyncEntity,
+		method: &Nsid,
 		request: &Request,
 		key: Option<&Rkey>,
 	) -> Result<Response> {
-		if *request.method() != HttpMethod::Get {
+		if *method == RecordsClient::CHANGE_RECORD {
 			return Err(HttpError::new(
 				StatusCode::METHOD_NOT_ALLOWED,
 				"the package's patches are read here and changed by its \
@@ -211,13 +295,15 @@ impl ServeRecords {
 				row.into_json_form(),
 			)
 		};
-		match key {
+		match key.filter(|_| *method == RecordsClient::GET_RECORD) {
 			Some(key) => store
 				.get(table.as_str(), key.as_str())
 				.await?
 				.map(record)
 				.transpose()
-				.and_then(|record| Response::with_json(&record)),
+				.and_then(|record| {
+					Response::with_json(&RecordReply { record })
+				}),
 			None => {
 				let cursor = request.params().get("cursor").map(SmolStr::from);
 				let mut after = store
@@ -277,17 +363,6 @@ impl ServeRecords {
 		key: &Rkey,
 		request: Request,
 	) -> Result<Response> {
-		let token = request
-			.headers()
-			.first_raw(RecordWriter::TOKEN_HEADER)
-			.map(Uuid::parse_str)
-			.transpose()
-			.map_err(|err| {
-				HttpError::bad_request(format!(
-					"`{}` is no uuid: {err}",
-					RecordWriter::TOKEN_HEADER
-				))
-			})?;
 		let (parts, body) = request.into_parts();
 		let change: RecordChange = MediaType::Json
 			.deserialize(&body.into_bytes_within(Self::MAX_BODY).await?)
@@ -301,7 +376,7 @@ impl ServeRecords {
 			.into());
 		}
 		let made = records
-			.change_package(collection, key, change.ops, token)
+			.change_package(collection, key, change.ops, change.token)
 			.await?;
 		match (change.page, change.island) {
 			(Some(page), Some(island)) => {
@@ -321,7 +396,7 @@ impl ServeRecords {
 				});
 				ServerIsland::respond(route, path, island, page).await
 			}
-			_ => Response::with_json(&made),
+			_ => Response::with_json(&RecordReply { record: made }),
 		}
 	}
 
@@ -330,10 +405,22 @@ impl ServeRecords {
 	/// does not verify.
 	async fn caller(
 		route: &AsyncEntity,
+		method: &Nsid,
 		request: Request,
 	) -> Result<Result<(Caller, Request), Response>> {
 		if let Some(caller) = request.extensions.get::<Caller>() {
 			return Ok(Ok((caller.clone(), request)));
+		}
+		if let Some(token) = request
+			.headers()
+			.first_raw("authorization")
+			.and_then(|value| value.strip_prefix("Bearer "))
+			.map(|token| token.trim().to_string())
+		{
+			return Self::account(route, method, &token)
+				.await
+				.map(|did| (Caller::Account(did), request))
+				.xok();
 		}
 		let signed = request
 			.headers()
@@ -355,6 +442,62 @@ impl ServeRecords {
 			Ok(request) => Ok(Ok((Caller::Package, request))),
 			Err(refusal) => Ok(Err(refusal.into_response())),
 		}
+	}
+
+	/// The account a service auth token proves for a call of `method`, its
+	/// `aud` the package's records service, else the `401` refusing it.
+	async fn account(
+		route: &AsyncEntity,
+		method: &Nsid,
+		token: &str,
+	) -> Result<Did, Response> {
+		cfg_if! {
+			if #[cfg(feature = "atproto")] {
+				let host = match Self::host(route).await {
+					Ok(Some(host)) => host,
+					Ok(None) => {
+						return Err(Self::unauthorized(
+							"the package declares no homepage (`<RuntimeConfig \
+							 homepage>`), so names no records service an \
+							 account calls",
+						));
+					}
+					Err(err) => return Err(Self::unauthorized(&err.to_string())),
+				};
+				let resolver = route
+					.world()
+					.with(|world: &mut World| {
+						world.get_resource::<DidResolver>().cloned().unwrap_or_default()
+					})
+					.await;
+				ServiceAuth::verify(
+					token,
+					&RecordsClient::service(&host),
+					method,
+					&resolver,
+					Timestamp::now(),
+				)
+				.await
+				.map(|auth| auth.iss)
+				.map_err(|err| Self::unauthorized(&err.to_string()))
+			} else {
+				let _ = (route, method, token);
+				Err(Self::unauthorized(
+					"this build identifies no account, linking no `atproto` \
+					 feature",
+				))
+			}
+		}
+	}
+
+	/// The `401` refusing a caller's proof, as an xrpc error.
+	fn unauthorized(message: &str) -> Response {
+		Response::with_json(&value!({
+			"error": "InvalidToken",
+			"message": message,
+		}))
+		.unwrap_or_else(|_| Response::from_status(StatusCode::UNAUTHORIZED))
+		.with_status(StatusCode::UNAUTHORIZED)
 	}
 
 	/// Whether `caller` is a member of the space of `route`'s package: its
@@ -430,23 +573,43 @@ mod test {
 		Caller::Account(Did::parse("did:web:beetlover.beet.org").unwrap())
 	}
 
-	/// A request to `path` below the records route, sent by `caller`.
-	fn request(method: HttpMethod, path: &str, caller: &Caller) -> Request {
-		let mut request = Request::new(
-			method,
-			format!("{}/{path}", RecordsClient::PATH).as_str(),
-		);
+	/// A call of the records' `method` on `collection`'s record `key`, or
+	/// the collection where `None`, by an unproved caller.
+	fn call(method: &Nsid, collection: &str, key: Option<&str>) -> Request {
+		let verb = match *method == RecordsClient::CHANGE_RECORD {
+			true => HttpMethod::Post,
+			false => HttpMethod::Get,
+		};
+		let request = Request::new(
+			verb,
+			format!("{}/{method}", RecordsClient::PATH).as_str(),
+		)
+		.with_param("collection", collection);
+		match key {
+			Some(key) => request.with_param("rkey", key),
+			None => request,
+		}
+	}
+
+	/// `request` as an in-world exchange carrying `caller`.
+	fn by(caller: &Caller, mut request: Request) -> Request {
 		request.extensions.insert(caller.clone());
 		request
 	}
 
-	/// `ops` sent to `collection`'s record [`KEY`] by `caller`.
-	fn change(
-		collection: &str,
-		ops: Vec<RecordOp>,
-		caller: &Caller,
-	) -> Request {
-		request(HttpMethod::Post, &format!("{collection}/{KEY}"), caller)
+	/// The record [`KEY`] of `collection`.
+	fn get(collection: &str) -> Request {
+		call(&RecordsClient::GET_RECORD, collection, Some(KEY))
+	}
+
+	/// The first page of `collection`.
+	fn list(collection: &str) -> Request {
+		call(&RecordsClient::LIST_RECORDS, collection, None)
+	}
+
+	/// `ops` sent to `collection`'s record [`KEY`].
+	fn change(collection: &str, ops: Vec<RecordOp>) -> Request {
+		call(&RecordsClient::CHANGE_RECORD, collection, Some(KEY))
 			.with_body(
 				MediaType::Json.serialize(&RecordChange::new(ops)).unwrap(),
 			)
@@ -473,6 +636,16 @@ mod test {
 		world.entity_mut(router).exchange(request).await
 	}
 
+	/// The refusal a `403` answered.
+	async fn refusal(response: Response) -> GrantRefusal {
+		RecordsClient::refusal_of(&response.text().await.unwrap()).unwrap()
+	}
+
+	/// The record a read or change answered.
+	async fn record(response: Response) -> Option<StoredRecord> {
+		response.json::<RecordReply>().await.unwrap().record
+	}
+
 	/// A todo is created and read by the team's members alone, a stranger
 	/// refused with who holds the verb.
 	#[beet_core::test]
@@ -481,36 +654,33 @@ mod test {
 		let refused = send(
 			&mut world,
 			router,
-			change(TODO, create("title", "Sow"), &stranger()),
+			by(&stranger(), change(TODO, create("title", "Sow"))),
 		)
 		.await;
 		refused.status().xpect_eq(StatusCode::FORBIDDEN);
-		refused.json::<GrantRefusal>().await.unwrap().kind.xpect_eq(
-			GrantRefusalKind::NotHeld {
+		refusal(refused)
+			.await
+			.kind
+			.xpect_eq(GrantRefusalKind::NotHeld {
 				holders: vec![Grantee::Members],
-			},
-		);
-		send(
-			&mut world,
-			router,
-			change(TODO, create("title", "Sow"), &owner),
+			});
+		record(
+			send(
+				&mut world,
+				router,
+				by(&owner, change(TODO, create("title", "Sow"))),
+			)
+			.await,
 		)
 		.await
-		.json::<Option<StoredRecord>>()
-		.await
-		.unwrap()
 		.unwrap()
 		.author
 		.xpect_eq(owner.did().cloned());
-		send(
-			&mut world,
-			router,
-			request(HttpMethod::Get, &format!("{TODO}/{KEY}"), &stranger()),
-		)
-		.await
-		.status()
-		.xpect_eq(StatusCode::FORBIDDEN);
-		send(&mut world, router, request(HttpMethod::Get, TODO, &owner))
+		send(&mut world, router, by(&stranger(), get(TODO)))
+			.await
+			.status()
+			.xpect_eq(StatusCode::FORBIDDEN);
+		send(&mut world, router, by(&owner, list(TODO)))
 			.await
 			.json::<RecordsPage>()
 			.await
@@ -527,77 +697,59 @@ mod test {
 	#[beet_core::test]
 	async fn chat_is_edited_by_its_author() {
 		let (mut world, router, owner) = site().await;
-		send(
-			&mut world,
-			router,
-			change(MESSAGE, create("text", "hi"), &Caller::Anonymous),
-		)
-		.await
-		.status()
-		.xpect_eq(StatusCode::FORBIDDEN);
-		send(
-			&mut world,
-			router,
-			change(MESSAGE, create("text", "hi"), &stranger()),
-		)
-		.await
-		.into_result()
-		.await
-		.unwrap();
-		send(
-			&mut world,
-			router,
-			change(MESSAGE, set("text", "bye"), &owner),
-		)
-		.await
-		.status()
-		.xpect_eq(StatusCode::FORBIDDEN);
-		send(
-			&mut world,
-			router,
-			change(MESSAGE, set("text", "hello"), &stranger()),
-		)
-		.await
-		.into_result()
-		.await
-		.unwrap();
-		send(
-			&mut world,
-			router,
-			change(MESSAGE, set("text", "moderated"), &Caller::Package),
-		)
-		.await
-		.into_result()
-		.await
-		.unwrap();
-		let read = send(
-			&mut world,
-			router,
-			request(
-				HttpMethod::Get,
-				&format!("{MESSAGE}/{KEY}"),
-				&Caller::Anonymous,
+		for (caller, ops, status) in [
+			(
+				Caller::Anonymous,
+				create("text", "hi"),
+				StatusCode::FORBIDDEN,
 			),
+			(stranger(), create("text", "hi"), StatusCode::OK),
+			(owner, set("text", "bye"), StatusCode::FORBIDDEN),
+			(stranger(), set("text", "hello"), StatusCode::OK),
+			(Caller::Package, set("text", "moderated"), StatusCode::OK),
+		] {
+			send(&mut world, router, by(&caller, change(MESSAGE, ops)))
+				.await
+				.status()
+				.xpect_eq(status);
+		}
+		let read = record(
+			send(&mut world, router, by(&Caller::Anonymous, get(MESSAGE)))
+				.await,
 		)
 		.await
-		.json::<Option<StoredRecord>>()
-		.await
-		.unwrap()
 		.unwrap();
 		read.value.xpect_eq(value!({ "text": "moderated" }));
 		read.author.xpect_eq(stranger().did().cloned());
 	}
 
-	/// A collection of the user's is never served, nor an undeclared one.
+	/// A collection of the user's is never served, nor an undeclared one,
+	/// nor a method of another's name or verb.
 	#[beet_core::test]
 	async fn serves_the_package_collections_alone() {
 		let (mut world, router, owner) = site().await;
 		for path in ["org.beet.beetmania.draft", "org.beet.beetmania.nothing"] {
-			send(&mut world, router, request(HttpMethod::Get, path, &owner))
+			send(&mut world, router, by(&owner, list(path)))
 				.await
 				.status()
 				.xpect_eq(StatusCode::NOT_FOUND);
 		}
+		send(
+			&mut world,
+			router,
+			by(&owner, get(MESSAGE).with_method(HttpMethod::Post)),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::METHOD_NOT_ALLOWED);
+		send(
+			&mut world,
+			router,
+			by(&owner, Request::get("/xrpc/org.beet.records.getRecord")),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::BAD_REQUEST);
 	}
 
 	/// The package's own patches are served to anyone, read alone, so a
@@ -633,7 +785,7 @@ mod test {
 		send(
 			&mut world,
 			router,
-			request(HttpMethod::Get, &collection, &Caller::Anonymous),
+			by(&Caller::Anonymous, list(&collection)),
 		)
 		.await
 		.json::<RecordsPage>()
@@ -643,11 +795,19 @@ mod test {
 		.into_iter()
 		.map(|record| record.value)
 		.collect::<Vec<_>>()
-		.xpect_eq(vec![patch]);
+		.xpect_eq(vec![patch.clone()]);
+		record(
+			send(&mut world, router, by(&Caller::Anonymous, get(&collection)))
+				.await,
+		)
+		.await
+		.unwrap()
+		.value
+		.xpect_eq(patch);
 		send(
 			&mut world,
 			router,
-			request(HttpMethod::Post, &format!("{collection}/{KEY}"), &owner),
+			by(&owner, change(&collection, set("hue", "300"))),
 		)
 		.await
 		.status()
@@ -673,10 +833,10 @@ mod test {
 		world
 			.run_async_local_then(async move |world| {
 				let router = world.entity(router);
-				// a signed-in visitor, as their origin's session proves them
+				// a signed-in visitor, as their account's service auth proves
 				let client =
-					RecordsClient::new("records:test", move |mut request| {
-						request.extensions.insert(stranger());
+					RecordsClient::new("records:test", move |request| {
+						let request = by(&stranger(), request);
 						let router = router.clone();
 						Box::pin(
 							async move { router.exchange(request).await.xok() },
@@ -719,5 +879,282 @@ mod test {
 			})
 			.await
 			.unwrap();
+	}
+
+	/// A native runtime holding none of its package's runtime keys is a
+	/// visitor's, its package layer its origin's records route, never the
+	/// tables its declaration attaches.
+	#[beet_core::test]
+	async fn a_native_visitor_reads_through_the_route() {
+		let (mut world, router, _) = site().await;
+		send(
+			&mut world,
+			router,
+			by(&stranger(), change(MESSAGE, create("text", "hi"))),
+		)
+		.await
+		.into_result()
+		.await
+		.unwrap();
+		// the same package opened by a runtime without its key
+		let mut visitor = (AsyncPlugin, RouterPlugin).into_world();
+		let page =
+			test_package::load_own_files(&mut visitor, &[("main.bsx", MAIN)])
+				.await;
+		// its keyring refusing, as one opened from a published package lands
+		let key = visitor.spawn((ChildOf(page), RuntimeKey::default())).id();
+		visitor.entity_mut(key).insert(RuntimeKeyring::refusing(
+			RuntimeKey::LABEL,
+			"a visitor's runtime",
+		));
+		world
+			.run_async_local_then(async move |world| {
+				let router = world.entity(router);
+				visitor.insert_resource(OriginRecords::new(
+					RecordsClient::new("records:origin", move |request| {
+						let router = router.clone();
+						Box::pin(
+							async move { router.exchange(request).await.xok() },
+						)
+					}),
+				));
+				let records = visitor
+					.with_state::<(RecordsQuery, LinkedPackageQuery), _>(
+						|(query, linked)| {
+							let collections = linked
+								.get(page)
+								.unwrap()
+								.package()
+								.body()
+								.try_get::<Collections>()
+								.unwrap()
+								.unwrap();
+							query
+								.of(page)
+								.unwrap()
+								.with_collections(&collections)
+						},
+					);
+				let id =
+					RecordId::named(Nsid::parse(MESSAGE)?, Rkey::parse(KEY)?);
+				records
+					.get(&id, value!({ "text": "" }))
+					.await?
+					.xpect_eq(value!({ "text": "hi" }));
+				// anonymous, so refused what only the signed in may do
+				GrantRefusal::of(
+					&records
+						.put(&id, value!({ "text": "bye" }))
+						.await
+						.unwrap_err(),
+				)
+				.unwrap()
+				.verb
+				.xpect_eq(RecordVerb::Set);
+				OK
+			})
+			.await
+			.unwrap();
+	}
+
+	/// The homepage a signed site declares, its records service
+	/// `did:web:beetmania.beet.org#beet_records`.
+	const HOMEPAGE: &str = "https://beetmania.beet.org";
+
+	/// An account with its `#atproto` key, its document answered by a
+	/// [`directory`].
+	struct Account {
+		did: Did,
+		key: Es256Key,
+	}
+
+	impl Account {
+		fn new(did: &str) -> Self {
+			Self {
+				did: Did::parse(did).unwrap(),
+				key: Es256Key::generate().unwrap(),
+			}
+		}
+
+		/// The token its PDS signs for a call of `lxm` at `aud`, issued at
+		/// `now`.
+		fn token_at(&self, aud: &str, lxm: &Nsid, now: Timestamp) -> String {
+			ServiceAuth::new(self.did.clone(), aud, lxm.clone(), now)
+				.sign(&self.key)
+				.unwrap()
+		}
+
+		/// The token for a call of `lxm` at the site's records service.
+		fn token(&self, lxm: &Nsid) -> String {
+			self.token_at(&service(), lxm, Timestamp::now())
+		}
+
+		/// `request` as the PDS proxying it sends it, its token for the
+		/// method `request` calls.
+		fn call(&self, request: Request) -> Request {
+			let lxm =
+				Nsid::parse(request.url().path().last().unwrap()).unwrap();
+			bearer(request, &self.token(&lxm))
+		}
+	}
+
+	fn service() -> SmolStr {
+		RecordsClient::service(
+			Url::parse(HOMEPAGE).unwrap().authority().unwrap(),
+		)
+	}
+
+	fn bearer(request: Request, token: &str) -> Request {
+		request.with_header_raw("authorization", &format!("Bearer {token}"))
+	}
+
+	/// A plc directory answering each of `accounts`' documents, its url.
+	async fn directory(accounts: &[&Account]) -> String {
+		let documents = accounts
+			.iter()
+			.map(|account| {
+				let did = account.did.to_string();
+				let document = value!({
+					"id": (did.as_str()),
+					"verificationMethod": [{
+						"id": (format!("{did}#atproto")),
+						"type": "Multikey",
+						"controller": (did.as_str()),
+						"publicKeyMultibase": (DidKey::of(&account.key).multibase()),
+					}],
+				});
+				(format!("/{did}"), document)
+			})
+			.collect::<HashMap<_, _>>();
+		HttpServer::spawn_test(exchange_ext::handler_async(
+			move |request: Request| {
+				let path = format!("/{}", request.url().path().join("/"));
+				let answer = match documents.get(&path) {
+					Some(document) => Response::with_json(document).unwrap(),
+					None => Response::from_status(StatusCode::NOT_FOUND),
+				};
+				async move { answer }
+			},
+		))
+		.await
+	}
+
+	/// The site declaring its homepage, resolving accounts through a
+	/// directory of `accounts`.
+	async fn signed_site(accounts: &[&Account]) -> (World, Entity) {
+		let (mut world, router, _) = site().await;
+		world.insert_resource(DidResolver {
+			plc_directory: directory(accounts).await.into(),
+		});
+		world.resource_mut::<RuntimeConfig>().homepage =
+			Some(Url::parse(HOMEPAGE).unwrap());
+		(world, router)
+	}
+
+	/// Over http an account is the caller its service auth proves, as its
+	/// PDS proxies the call: a chat message is created and edited by its
+	/// author alone, and a todo refused to an account outside the team.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_account_calls_by_its_service_auth() {
+		let alice = Account::new("did:plc:aaaaaaaaaaaaaaaaaaaaaaaa");
+		let bob = Account::new("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb");
+		let (mut world, router) = signed_site(&[&alice, &bob]).await;
+		for (account, ops, status) in [
+			(&alice, create("text", "hi"), StatusCode::OK),
+			(&bob, set("text", "mine"), StatusCode::FORBIDDEN),
+			(&alice, set("text", "hello"), StatusCode::OK),
+		] {
+			send(&mut world, router, account.call(change(MESSAGE, ops)))
+				.await
+				.status()
+				.xpect_eq(status);
+		}
+		let read = record(send(&mut world, router, get(MESSAGE)).await)
+			.await
+			.unwrap();
+		read.value.xpect_eq(value!({ "text": "hello" }));
+		read.author.xpect_eq(Some(alice.did.clone()));
+		refusal(
+			send(
+				&mut world,
+				router,
+				bob.call(change(TODO, create("title", "Sow"))),
+			)
+			.await,
+		)
+		.await
+		.kind
+		.xpect_eq(GrantRefusalKind::NotHeld {
+			holders: vec![Grantee::Members],
+		});
+	}
+
+	/// A token forged, expired, for another service or another method, or
+	/// none at all, is a `401`, nothing changed; so is any token where the
+	/// package declares no homepage.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn refuses_every_other_token() {
+		let alice = Account::new("did:plc:aaaaaaaaaaaaaaaaaaaaaaaa");
+		let mallory = Account::new("did:plc:cccccccccccccccccccccccc");
+		let (mut world, router) = signed_site(&[&alice]).await;
+		let lxm = &RecordsClient::CHANGE_RECORD;
+		let forged = Account {
+			did: alice.did.clone(),
+			key: mallory.key,
+		};
+		let expired = Timestamp::from_secs(Timestamp::now().secs() - 10 * 60);
+		for token in [
+			forged.token(lxm),
+			alice.token_at(&service(), lxm, expired),
+			alice.token_at(
+				"did:web:another.org#beet_records",
+				lxm,
+				Timestamp::now(),
+			),
+			alice.token(&RecordsClient::GET_RECORD),
+			"not.a.token".to_string(),
+		] {
+			send(
+				&mut world,
+				router,
+				bearer(change(MESSAGE, create("text", "hi")), &token),
+			)
+			.await
+			.status()
+			.xpect_eq(StatusCode::UNAUTHORIZED);
+		}
+		world.resource_mut::<RuntimeConfig>().homepage = None;
+		send(
+			&mut world,
+			router,
+			alice.call(change(MESSAGE, create("text", "hi"))),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::UNAUTHORIZED);
+		record(send(&mut world, router, get(MESSAGE)).await)
+			.await
+			.xpect_none();
+	}
+
+	/// The records service's did document names the site's homepage, so
+	/// an account's PDS finds where to proxy a call.
+	#[beet_core::test]
+	async fn serves_its_service_document() {
+		let (mut world, router) = signed_site(&[]).await;
+		send(&mut world, router, Request::get(ServeRecords::DID_DOCUMENT))
+			.await
+			.json::<Value>()
+			.await
+			.unwrap()
+			.xpect_eq(value!({
+				"@context": ["https://www.w3.org/ns/did/v1"],
+				"id": "did:web:beetmania.beet.org",
+				"service": [{
+					"id": "#beet_records",
+					"type": "BeetRecords",
+					"serviceEndpoint": "https://beetmania.beet.org",
+				}],
+			}));
 	}
 }

@@ -2404,10 +2404,55 @@ pub struct RecordsQuery<'w, 's> {
 	public: NearestTablesQuery<'w, 's, PublicTableStore>,
 	upstream: AncestorQuery<'w, 's, &'static UpstreamRecord>,
 	sync: SyncTableStoreQuery<'w, 's>,
+	/// Whether a subject's runtime holds its package's runtime keys, else
+	/// is a visitor's.
+	keys: PackageKeys<'w, 's>,
 	/// The route the package serves its records at, a visitor's way to them.
 	routes: Query<'w, 's, (), With<RecordsRoute>>,
 	/// A visitor's one store over its origin's records route.
 	origin: Option<Res<'w, OriginRecords>>,
+	/// The account a visitor is signed in as, whose PDS its calls go
+	/// through.
+	#[cfg(feature = "atproto")]
+	accounts: PdsQuery<'w, 's>,
+}
+
+impl RecordsQuery<'_, '_> {
+	/// The store and client `subject`'s visitor reaches its origin's records
+	/// through: as the account it is signed in to where its PDS proxies a
+	/// call, else anonymously.
+	fn through(
+		&self,
+		origin: &OriginRecords,
+		subject: Entity,
+	) -> (TableStore, RecordsClient) {
+		#[cfg(feature = "atproto")]
+		if let Ok(account) = self.accounts.get(subject) {
+			return origin.account(&account);
+		}
+		let _ = subject;
+		(origin.store().clone(), origin.client().clone())
+	}
+}
+
+/// The runtime keys a [`RecordsQuery`] asks a subject's runtime holds.
+#[cfg(feature = "std")]
+type PackageKeys<'w, 's> = RuntimeKeyQuery<'w, 's>;
+/// The runtime keys a [`RecordsQuery`] asks a subject's runtime holds.
+#[cfg(not(feature = "std"))]
+type PackageKeys<'w, 's> = NoRuntimeKeys<'w, 's>;
+
+/// A runtime without `std`, which reads no key and keeps none, so reaches
+/// its package's tables.
+#[cfg(not(feature = "std"))]
+#[derive(SystemParam)]
+struct NoRuntimeKeys<'w, 's> {
+	marker: core::marker::PhantomData<(&'w (), &'s ())>,
+}
+
+#[cfg(not(feature = "std"))]
+impl NoRuntimeKeys<'_, '_> {
+	fn holds(&self, _asker: Entity) -> bool { true }
 }
 
 impl RecordsQuery<'_, '_> {
@@ -2441,23 +2486,8 @@ impl RecordsQuery<'_, '_> {
 		// a visitor's package layer is its origin's, whatever its
 		// declaration attaches in this build
 		let (package, package_client) =
-			match (&self.origin, PackageTableStore::reachable()) {
-				(Some(_), _) if self.routes.is_empty() => (
-					LayerStore::Refused(
-						format!(
-							"{}, and its package serves no records route \
-						 (`<ServeRecords/>`)",
-							PackageTableStore::UNREACHABLE
-						)
-						.into(),
-					),
-					None,
-				),
-				(Some(origin), _) => (
-					LayerStore::Store(origin.store().clone()),
-					Some(origin.client().clone()),
-				),
-				(None, true) => (
+			match (self.keys.holds(subject), &self.origin) {
+				(true, _) => (
 					layer(
 						package,
 						LayerStore::Refused(
@@ -2467,10 +2497,26 @@ impl RecordsQuery<'_, '_> {
 					),
 					None,
 				),
-				(None, false) => (
+				(false, Some(_)) if self.routes.is_empty() => (
 					LayerStore::Refused(
 						format!(
-							"{}, and this runtime was served from no origin",
+							"{}, and its package serves no records route \
+							 (`<ServeRecords/>`)",
+							PackageTableStore::UNREACHABLE
+						)
+						.into(),
+					),
+					None,
+				),
+				(false, Some(origin)) => {
+					let (store, client) = self.through(origin, subject);
+					(LayerStore::Store(store), Some(client))
+				}
+				(false, None) => (
+					LayerStore::Refused(
+						format!(
+							"{}, and this runtime opened its package from no \
+							 origin",
 							PackageTableStore::UNREACHABLE
 						)
 						.into(),
@@ -2988,15 +3034,21 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A visitor reads its package layer through its package's records
-	/// route, one store for every `Records` of it, so a layer read once is
-	/// never asked again; a package serving no route holds no such layer.
+	/// A visitor, a runtime holding none of its package's runtime keys,
+	/// reads its package layer through its origin's records route, one
+	/// store for every `Records` of it, so a layer read once is never asked
+	/// again; a package serving no route holds no such layer. A runtime
+	/// holding the key reads its own tables, though it opened its package
+	/// from an origin.
 	#[beet_core::test]
 	fn a_visitors_package_layer_is_one_store() {
 		let mut world = StorePlugin.into_world();
 		world.insert_resource(unanswered());
 		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
 		world.spawn((ChildOf(root), tables(), UserTableStore));
+		let own = tables();
+		world.spawn((ChildOf(root), own.clone(), PackageTableStore));
+		let key = world.spawn((ChildOf(root), RuntimeKey::default())).id();
 		let page = world.spawn(ChildOf(root)).id();
 		let package_store = |world: &mut World| {
 			world.with_state::<RecordsQuery, _>(|query| {
@@ -3009,10 +3061,19 @@ mod test {
 					.map(|(_, store)| store.clone())
 			})
 		};
+		package_store(&mut world)
+			.unwrap()
+			.identity()
+			.xpect_eq(own.identity());
+		world.entity_mut(key).insert(RuntimeKeyring::refusing(
+			RuntimeKey::LABEL,
+			"another account's runtime",
+		));
 		package_store(&mut world).is_some().xpect_false();
 		world.spawn(RecordsRoute);
 		// the first held, so a second store could never share its address
 		let first = package_store(&mut world).unwrap();
+		first.identity().xpect_not_eq(own.identity());
 		package_store(&mut world)
 			.unwrap()
 			.identity()

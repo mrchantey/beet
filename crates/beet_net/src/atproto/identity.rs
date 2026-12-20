@@ -7,8 +7,10 @@ use beet_core::prelude::*;
 /// directory, a `did:web` from its host's `/.well-known/did.json`.
 ///
 /// The did is permanent and the document is where it says what moves: the
-/// PDS hosting the repo and the handle it claims.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// PDS hosting the repo and the handle it claims. A world's resource is the
+/// one a service verifying an account's token resolves through, the public
+/// directory where it holds none.
+#[derive(Debug, Clone, PartialEq, Eq, Resource)]
 pub struct DidResolver {
 	/// The PLC directory a `did:plc` resolves through.
 	pub plc_directory: SmolStr,
@@ -114,6 +116,27 @@ impl DidDocument {
 			.ok_or_else(|| {
 				bevyhow!("the did document of {} names no PDS", self.id)
 			})
+	}
+
+	/// The account's `#atproto` key, which signs its repo and the service
+	/// auth tokens its PDS mints for it ([`ServiceAuth`]).
+	pub fn signing_key(&self) -> Result<AccountKey> {
+		self.verification_method
+			.iter()
+			.find(|method| {
+				method.id.ends_with("#atproto")
+					&& (method.controller.is_empty()
+						|| method.controller == self.id.as_str())
+			})
+			.ok_or_else(|| {
+				bevyhow!(
+					"the did document of {} names no `#atproto` signing key",
+					self.id
+				)
+			})?
+			.public_key_multibase
+			.as_str()
+			.xmap(AccountKey::from_multibase)
 	}
 
 	/// The account's `#atproto_kem` key: the P-256 key a space's syncer

@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 ///
 /// A record's creator is stamped at create beside its value, never by the
 /// caller ([`StoredRecord::author`]). A change named by a token
-/// ([`Idempotency-Key`](Self::TOKEN_HEADER)) leaves a receipt holding the
+/// ([`RecordChange::token`]) leaves a receipt holding the
 /// record it made, so the same change sent again answers that record and
 /// changes nothing, for a day and the day after.
 ///
@@ -64,14 +64,20 @@ pub struct RecordWriter {
 }
 
 /// One change of a package's record as a client sends it to the package's
-/// records route: its verbs, and where a page sends it, that page and the
-/// island of it to answer with, rendered with the record the change made.
-/// The change's token rides its [`RecordWriter::TOKEN_HEADER`].
+/// records route, the body of its `changeRecord` call
+/// ([`RecordsClient::CHANGE_RECORD`]): its verbs, the token naming it so a
+/// retry changes the record once, and where a page sends it, that page and
+/// the island of it to answer with, rendered with the record the change
+/// made. The token rides the body, since a PDS proxying the call forwards
+/// no header of the client's.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordChange {
 	/// The verbs, made as one change.
 	pub ops: Vec<RecordOp>,
+	/// The change's token, the receipt a retry finds.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub token: Option<Uuid>,
 	/// The path of the page sending it, ie `/blog`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub page: Option<SmolStr>,
@@ -86,10 +92,26 @@ impl RecordChange {
 	pub fn new(ops: Vec<RecordOp>) -> Self {
 		Self {
 			ops,
+			token: None,
 			page: None,
 			island: None,
 		}
 	}
+
+	/// This change named by `token`, so a retry changes the record once.
+	pub fn with_token(mut self, token: Uuid) -> Self {
+		self.token = Some(token);
+		self
+	}
+}
+
+/// A record as the records route answers one, absent where none is held:
+/// an xrpc call answers an object.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct RecordReply {
+	/// The record.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub record: Option<StoredRecord>,
 }
 
 /// A record as its single writer holds it: its key, its value and who
@@ -148,8 +170,6 @@ impl StoredRecord {
 }
 
 impl RecordWriter {
-	/// The header naming a change's token, the IETF `Idempotency-Key`.
-	pub const TOKEN_HEADER: &'static str = "idempotency-key";
 	/// The most receipts older than yesterday one change expires.
 	pub const EXPIRE_PER_CHANGE: usize = 16;
 

@@ -889,12 +889,11 @@ mod test {
 			.xpect_contains("1 days from 1 raw events");
 
 		let mut forged = Request::post(
-			format!(
-				"{}/org.beet.net.analyticsEvent/3lf2a7kq3xc2a",
-				RecordsClient::PATH
-			)
-			.as_str(),
+			format!("{}/{}", RecordsClient::PATH, RecordsClient::CHANGE_RECORD)
+				.as_str(),
 		)
+		.with_param("collection", "org.beet.net.analyticsEvent")
+		.with_param("rkey", "3lf2a7kq3xc2a")
 		.with_body(
 			MediaType::Json
 				.serialize(&RecordChange::new(vec![RecordOp::Create {

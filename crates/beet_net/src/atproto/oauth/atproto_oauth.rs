@@ -50,11 +50,16 @@ impl AtprotoOAuth {
 	/// The scope every session must be granted.
 	pub const ATPROTO: &'static str = "atproto";
 	/// The scope a beet login asks for: the public repo's collections and
-	/// blobs, for what is published, and every package space with its
+	/// blobs, for what is published; every package space with its
 	/// lifecycle, its collections listed so the grant resolves no space type
-	/// declaration.
+	/// declaration; and each of the records' methods ([`RecordsClient`]) at
+	/// any package's records service, so a visitor signed in calls any
+	/// package it opens through its PDS.
 	pub const SCOPE: &'static str = "atproto repo:* blob:*/* \
-		space:org.beet.space.package?skey=*&collection=*&manage=create&manage=update&manage=delete";
+		space:org.beet.space.package?skey=*&collection=*&manage=create&manage=update&manage=delete \
+		rpc:org.beet.records.getRecord?aud=* \
+		rpc:org.beet.records.listRecords?aud=* \
+		rpc:org.beet.records.changeRecord?aud=*";
 	/// The error a resource server refuses a lapsed token with.
 	const EXPIRED: [&'static str; 3] =
 		["ExpiredToken", "InvalidToken", "invalid_token"];
@@ -222,5 +227,26 @@ impl RequestAuth for AtprotoOAuth {
 			}
 			Ok(false)
 		})
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A login grants a call of each of the records' methods.
+	#[beet_core::test]
+	fn grants_the_records_methods() {
+		for method in [
+			RecordsClient::GET_RECORD,
+			RecordsClient::LIST_RECORDS,
+			RecordsClient::CHANGE_RECORD,
+		] {
+			AtprotoOAuth::SCOPE
+				.split(' ')
+				.any(|scope| scope == format!("rpc:{method}?aud=*"))
+				.xpect_true();
+		}
 	}
 }

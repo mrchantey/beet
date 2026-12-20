@@ -262,6 +262,9 @@ hmac = { version = "0.13", default-features = false }
 # protocol's credential keys and key encapsulation. The generation matching
 # `sha2 0.11` and `hmac 0.13`; no tokio, compiles to wasm.
 p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh", "ecdsa", "sha256"] }
+# secp256k1 for atproto: the curve most accounts sign with, read to verify
+# their service auth tokens (ES256K). The generation matching `p256 0.14`.
+k256 = { version = "0.14", default-features = false, features = ["ecdsa", "sha256"] }
 # HKDF-SHA256, the key schedule of the spaces protocol's shared secret (HPKE's
 # secret export composed from `p256` and this, per proposal 0016's appendix).
 hkdf = { version = "0.13", default-features = false }

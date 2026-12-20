@@ -355,18 +355,18 @@ fn beet_runtime_plugin(app: &mut App) {
 		CrateCheckPlugin,
 	)>();
 	if app.get_error_handler().is_none() {
-		app.set_error_handler(match cfg!(debug_assertions) && !visitor() {
+		app.set_error_handler(match cfg!(debug_assertions) && !browser() {
 			true => debug_error_handler,
 			false => release_error_handler,
 		});
 	}
 }
 
-/// Whether this runtime is a visitor's, a browser tab or its service worker.
-fn visitor() -> bool {
+/// Whether this runtime is a browser's, a tab or its service worker.
+fn browser() -> bool {
 	cfg_if! {
 		if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
-			js_runtime::environment().is_visitor()
+			js_runtime::environment().is_browser()
 		} else {
 			false
 		}

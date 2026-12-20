@@ -166,8 +166,8 @@ impl RuntimeKeyring {
 			.xok()
 	}
 
-	/// No key in this runtime, every use refused with `why`, ie a browser
-	/// tab, which is a visitor's runtime and never the package's.
+	/// No key in this runtime, every use refused with `why`: a visitor's
+	/// runtime, ie a browser tab, which never holds the package's key.
 	pub fn refusing(
 		label: impl Into<SmolStr>,
 		why: impl Into<SmolStr>,
@@ -186,6 +186,15 @@ impl RuntimeKeyring {
 
 	/// The declaration's label.
 	pub fn label(&self) -> &str { &self.label }
+
+	/// Why this runtime holds no key, `None` where it holds one: a
+	/// visitor's runtime is one whose keyring is [`refusing`](Self::refusing).
+	pub fn refusal(&self) -> Option<&str> {
+		match &self.source {
+			KeySource::Refused(why) => Some(why),
+			KeySource::Stored(_) | KeySource::Local(_) => None,
+		}
+	}
 
 	/// Where the ring is read, for a log and a refusal: the label and the
 	/// store's address, never a value.

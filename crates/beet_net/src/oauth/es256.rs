@@ -78,10 +78,11 @@ impl Es256Key {
 	}
 
 	/// The key's ECDSA P-256 SHA-256 signature of `message`, the 64 byte
-	/// `r || s` a JWS and an HTTP message signature carry.
+	/// `r || s` a JWS and an HTTP message signature carry, its S the low
+	/// one, as atproto requires of every signature.
 	pub fn sign(&self, message: &[u8]) -> [u8; 64] {
 		let signature: Signature = self.0.sign(message);
-		signature.to_bytes().into()
+		signature.normalize_s().to_bytes().into()
 	}
 
 	/// Verify the 64 byte `r || s` `signature` of `message` against
@@ -138,8 +139,7 @@ impl Es256Key {
 			Self::encode(header.to_json_string().as_bytes()),
 			Self::encode(claims.to_json_string().as_bytes())
 		);
-		let signature: Signature = self.0.sign(input.as_bytes());
-		format!("{input}.{}", Self::encode(&signature.to_bytes())).xok()
+		format!("{input}.{}", Self::encode(&self.sign(input.as_bytes()))).xok()
 	}
 
 	/// Verify the compact JWS `token` against the P-256 JWK `jwk`,
@@ -171,7 +171,7 @@ impl Es256Key {
 		base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 	}
 
-	fn decode(text: &str) -> Result<Vec<u8>> {
+	pub(crate) fn decode(text: &str) -> Result<Vec<u8>> {
 		base64::engine::general_purpose::URL_SAFE_NO_PAD
 			.decode(text)?
 			.xok()

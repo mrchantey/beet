@@ -27,8 +27,8 @@ pub struct IslandControl {
 	/// The request's method, `fx-method`.
 	pub method: IslandMethod,
 	/// The verbs a post sends, as json ([`RecordOp`](beet_core::prelude::RecordOp)s),
-	/// its body's `ops` beside the page and the island it lands in, each
-	/// page load's token its `Idempotency-Key`, `data-beet-ops`.
+	/// its body's `ops` beside the page, the island it lands in and the
+	/// page load's token, `data-beet-ops`.
 	pub ops: Option<SmolStr>,
 	/// The one DOM event name that sends the request, `fx-trigger`, absent
 	/// `fx:inited`, so the control requests once as fixi binds it.
@@ -203,7 +203,7 @@ mod test {
 	fn every_option_spells_its_attribute() {
 		rendered(
 			&IslandControl {
-				action: Some("/_records/org.beet.visits/self".into()),
+				action: Some("/xrpc/org.beet.records.changeRecord".into()),
 				method: IslandMethod::Post,
 				ops: Some(r#"[{"verb":"increment","field":"count"}]"#.into()),
 				trigger: Some(IslandControl::PAGE_LOAD.into()),
@@ -216,7 +216,7 @@ mod test {
 			Some("/_server-islands/visits"),
 		)
 		.xpect_eq(
-			"data-beet-fx fx-action=/_records/org.beet.visits/self \
+			"data-beet-fx fx-action=/xrpc/org.beet.records.changeRecord \
 			 fx-method=POST \
 			 data-beet-ops=[{\"verb\":\"increment\",\"field\":\"count\"}] \
 			 fx-trigger=beet:page-load fx-target=beet-island[name=visits] \

@@ -20,9 +20,11 @@ use bevy::ecs::system::SystemParam;
 /// ring minted into the process environment, so a local launch needs no
 /// setup; under remote access the stack's secret store by
 /// [`label`](Self::label), which `beet_infra` lands; in a Worker its secret
-/// binding named [`env`](Self::env), through `WorkerSecretStore`; in a
-/// browser none, since a page's runtime is a visitor's. The rules are `beet_core`'s
-/// `secrets` module docs, "Runtime keys".
+/// binding named [`env`](Self::env), through `WorkerSecretStore`. A runtime
+/// holding none is a visitor's ([`RuntimeKeyring::refusal`]): a browser's,
+/// which holds no secret, and a local launch of a published package
+/// (`--package`) whose environment hands it no key. The rules are
+/// `beet_core`'s `secrets` module docs, "Runtime keys".
 #[derive(Debug, Clone, PartialEq, Eq, Get, SetWith, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = RuntimeKey::on_insert)]
@@ -88,21 +90,58 @@ impl RuntimeKey {
 				)
 				.xsome()
 			} else {
-				#[cfg(target_arch = "wasm32")]
-				if js_runtime::environment().is_visitor() {
+				if Self::in_browser() {
 					return RuntimeKeyring::refusing(
 						self.label.clone(),
-						"a page's runtime is a visitor's, never the package's",
+						"a browser's runtime holds no secret, so it is a \
+						 visitor's, never the package's",
 					)
 					.xsome();
 				}
-				match BootstrapConfig::get().service_access {
-					ServiceAccess::Local => {
-						RuntimeKeyring::local(self.label.clone(), &self.env).xsome()
-					}
-					ServiceAccess::Remote => None,
-				}
+				self.land_with(BootstrapConfig::get())
 			}
+		}
+	}
+
+	/// Whether this runtime is a browser's, a tab or its service worker,
+	/// which holds no secret, so none of its package's runtime keys,
+	/// declared in its build or not.
+	fn in_browser() -> bool {
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", not(feature = "cloudflare")))] {
+				js_runtime::environment().is_browser()
+			} else {
+				false
+			}
+		}
+	}
+
+	/// The keyring a launch of `config` outside a browser lands: locally the
+	/// environment's, else one minted, unless the launch opened a published
+	/// package; under remote access none, its stack's store landing it.
+	#[cfg(not(all(target_arch = "wasm32", feature = "cloudflare")))]
+	fn land_with(&self, config: &BootstrapConfig) -> Option<RuntimeKeyring> {
+		match (config.service_access, &config.package) {
+			// a published package opened locally is another's,
+			// held only where the launch hands its key over
+			(ServiceAccess::Local, Some(package))
+				if env_ext::var(&self.env).is_err() =>
+			{
+				RuntimeKeyring::refusing(
+					self.label.clone(),
+					format!(
+						"this runtime opened `{package}`, a published \
+								 package, holding none of its runtime keys \
+								 (`{}`), so it is a visitor's",
+						self.env
+					),
+				)
+				.xsome()
+			}
+			(ServiceAccess::Local, _) => {
+				RuntimeKeyring::local(self.label.clone(), &self.env).xsome()
+			}
+			(ServiceAccess::Remote, _) => None,
 		}
 	}
 
@@ -194,6 +233,28 @@ impl RuntimeKeyQuery<'_, '_> {
 					.join(", ")
 			),
 		}
+	}
+
+	/// Whether `asker`'s runtime holds its package's runtime keys, so
+	/// reaches the package's tables: a visitor's holds none, a browser's
+	/// never, and elsewhere every declaration of its package
+	/// [`refusing`](RuntimeKeyring::refusing) makes one a visitor's. A
+	/// package declaring none in the build keeps nothing a key guards, and a
+	/// keyring still landing is held.
+	pub fn holds(&self, asker: Entity) -> bool {
+		if RuntimeKey::in_browser() {
+			return false;
+		}
+		let Ok(root) = self.package.root(asker) else {
+			return true;
+		};
+		!self
+			.keys
+			.iter()
+			.filter(|(entity, ..)| self.package.is_in(*entity, root))
+			.any(|(_, _, keyring)| {
+				keyring.is_some_and(|keyring| keyring.refusal().is_some())
+			})
 	}
 
 	/// The keyring of `asker`.
@@ -288,5 +349,54 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("not the one this runtime runs");
+	}
+
+	/// A local launch of its package's sources holds its key, and one
+	/// opening a published package holds none unless its environment hands
+	/// it over, so it is a visitor's; under remote access the stack lands it.
+	#[beet_core::test]
+	fn a_published_package_opened_locally_is_a_visitors() {
+		let key = RuntimeKey::default().with_env("BEET_TEST_RUNTIME_KEY_UNSET");
+		let opened = |package: Option<&str>, service_access| {
+			key.land_with(&BootstrapConfig {
+				package: package.map(|uri| StoreUri::parse(uri).unwrap()),
+				service_access,
+				..default()
+			})
+		};
+		opened(None, ServiceAccess::Local)
+			.unwrap()
+			.refusal()
+			.xpect_none();
+		opened(
+			Some("https://beetmania.beet.org/package"),
+			ServiceAccess::Local,
+		)
+		.unwrap()
+		.refusal()
+		.unwrap()
+		.xpect_contains("a visitor's")
+		.xpect_contains("BEET_TEST_RUNTIME_KEY_UNSET");
+		opened(Some("s3://site"), ServiceAccess::Remote).xpect_none();
+	}
+
+	/// A runtime holds its package's key unless a declaration of the
+	/// package refuses it, a package declaring none keeping nothing a key
+	/// guards.
+	#[beet_core::test]
+	fn holds_unless_refused() {
+		let mut world = StorePlugin.into_world();
+		let root = driver(&mut world);
+		let asker = world.spawn(ChildOf(root)).id();
+		let holds = |world: &mut World| {
+			world.with_state::<RuntimeKeyQuery, _>(|query| query.holds(asker))
+		};
+		holds(&mut world).xpect_true();
+		let key = world.spawn((ChildOf(root), RuntimeKey::default())).id();
+		holds(&mut world).xpect_true();
+		world
+			.entity_mut(key)
+			.insert(RuntimeKeyring::refusing(RuntimeKey::LABEL, "a visitor's"));
+		holds(&mut world).xpect_false();
 	}
 }

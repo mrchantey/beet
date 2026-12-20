@@ -3,26 +3,34 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+#[cfg(feature = "atproto")]
+use bevy::platform::sync::Mutex;
 
 /// A visitor's runtime's way to its package's records, the package's layer
-/// of its [`Records`]: a browser tab or its service worker holds no
+/// of its [`Records`]: a runtime holding none of the package's runtime keys,
+/// a browser tab or another account's runtime opening the package, holds no
 /// credential for the package's tables, so it reads them through its
 /// origin's records route and changes them by sending the verbs a change
 /// makes ([`RecordOp`]) for the package's server to check against the
 /// collection's grants and apply.
 ///
-/// The protocol, below its mount (`/_records` at the origin):
+/// The protocol is three xrpc methods at the origin's `/xrpc`, so a
+/// signed-in visitor's account calls them through its own PDS
+/// ([`through`](Self::through)), which proxies each to the package's
+/// records service, its did `did:web:<host>` and its `#fragment`
+/// [`SERVICE`](Self::SERVICE):
 ///
 /// | request | answer |
 /// |---|---|
-/// | `GET <collection>/<key>` | the [`StoredRecord`] as json, `null` where none is held |
-/// | `GET <collection>?cursor=<key>` | a page, `{ records, cursor }`, of the records after the cursor |
-/// | `POST <collection>/<key>`, a [`RecordChange`], its token in `Idempotency-Key` | the record made, `null` once deleted, or the island it names |
+/// | `GET` [`GET_RECORD`](Self::GET_RECORD)`?collection=..&rkey=..` | a [`RecordReply`], its record absent where none is held |
+/// | `GET` [`LIST_RECORDS`](Self::LIST_RECORDS)`?collection=..&cursor=..` | a page, `{ records, cursor }`, of the records after the cursor |
+/// | `POST` [`CHANGE_RECORD`](Self::CHANGE_RECORD)`?collection=..&rkey=..`, a [`RecordChange`] | a [`RecordReply`] of the record made, absent once deleted, or the island it names |
 ///
-/// A refused read or change answers `403` with the [`GrantRefusal`] as
-/// json, which the client raises as the typed refusal. As a
-/// [`TableProvider`] it reads alone: a row is a record with its `$type`, and
-/// every write is refused naming the verbs.
+/// A refused read or change answers `403`, an xrpc error `GrantRefused`
+/// carrying the [`GrantRefusal`] ([`refusal`](Self::refusal)), which the
+/// client raises as the typed refusal. As a [`TableProvider`] it reads
+/// alone: a row is a record with its `$type`, and every write is refused
+/// naming the verbs.
 #[derive(Clone)]
 pub struct RecordsClient {
 	/// The mount, its path the prefix every request's path is joined to.
@@ -52,39 +60,93 @@ pub struct RecordsRoute;
 
 /// The package records a runtime reaches through its package's records
 /// route rather than its tables, a visitor's: inserted by the store plugin
-/// where [`PackageTableStore::reachable`] is false, over
-/// [`RecordsClient::origin`]. It is held once for its world since a layer's
-/// reads are keyed by its store's identity, so every [`Records`] of the
-/// package layer shares this one store.
+/// wherever the launch opened its package from an origin
+/// ([`RecordsClient::origin`]), and read only by a runtime holding none of
+/// its package's runtime keys ([`RuntimeKeyQuery::holds`]). It is held once
+/// for its world since a layer's reads are keyed by its store's identity,
+/// so every [`Records`] of the package layer shares this one store.
+///
+/// A visitor signed in to an account reaches them as that account, through
+/// its PDS to the origin's records service ([`account`](Self::account)),
+/// each account's store held once beside the anonymous one.
 #[derive(Debug, Clone, Resource)]
 pub struct OriginRecords {
 	store: TableStore,
 	client: RecordsClient,
+	/// The origin's records service, its did and `#fragment`, `None` where
+	/// the origin names no host.
+	service: Option<SmolStr>,
+	/// Each signed-in account's store and client, by its did.
+	#[cfg(feature = "atproto")]
+	accounts: Arc<Mutex<HashMap<Did, (TableStore, RecordsClient)>>>,
 }
 
 impl OriginRecords {
-	/// The package records `client` reaches.
+	/// The package records `client` reaches, anonymously.
 	pub fn new(client: RecordsClient) -> Self {
 		Self {
 			store: TableStore::new(client.clone()),
 			client,
+			service: None,
+			#[cfg(feature = "atproto")]
+			accounts: default(),
 		}
 	}
 
-	/// The records at this runtime's origin.
+	/// These records, a signed-in account reaching them through the
+	/// records service `service`, a did and [`RecordsClient::SERVICE`].
+	pub fn with_service(mut self, service: impl Into<SmolStr>) -> Self {
+		self.service = Some(service.into());
+		self
+	}
+
+	/// The records at this runtime's origin, its records service the
+	/// origin's host's.
 	///
 	/// ## Errors
 	/// Errors as [`RecordsClient::origin`] does, in a runtime served from
 	/// no origin.
 	pub fn origin() -> Result<Self> {
-		RecordsClient::origin()?.xmap(Self::new).xok()
+		let client = RecordsClient::origin()?;
+		let service = client
+			.base
+			.authority()
+			.map(|authority| RecordsClient::service(authority));
+		let origin = Self::new(client);
+		match service {
+			Some(service) => origin.with_service(service),
+			None => origin,
+		}
+		.xok()
 	}
 
-	/// The package's tables, read through its records route.
+	/// The package's tables, read through its records route anonymously.
 	pub fn store(&self) -> &TableStore { &self.store }
 
-	/// The client the package's verbs are sent through.
+	/// The client the package's verbs are sent through anonymously.
 	pub fn client(&self) -> &RecordsClient { &self.client }
+
+	/// The store and client `account` reaches these records through, its
+	/// calls sent through its PDS to the origin's records service, held
+	/// once per account; the anonymous ones where the account's PDS
+	/// proxies no call or the origin names no service.
+	#[cfg(feature = "atproto")]
+	pub fn account(&self, account: &Pds) -> (TableStore, RecordsClient) {
+		let Some(service) = self.service.as_ref().filter(|_| account.proxies())
+		else {
+			return (self.store.clone(), self.client.clone());
+		};
+		self.accounts
+			.lock()
+			.unwrap_or_else(|err| err.into_inner())
+			.entry(account.did().clone())
+			.or_insert_with(|| {
+				let client =
+					RecordsClient::through(account.clone(), service.clone());
+				(TableStore::new(client.clone()), client)
+			})
+			.clone()
+	}
 }
 
 /// One page of a collection's records as the route answers it.
@@ -98,13 +160,25 @@ pub struct RecordsPage {
 }
 
 impl RecordsClient {
-	/// Where a package serves its records, below its origin.
-	pub const PATH: &'static str = "/_records";
+	/// Where a package serves its records' methods, below its origin.
+	pub const PATH: &'static str = "/xrpc";
+	/// The method reading one record.
+	pub const GET_RECORD: Nsid = nsid!("org.beet.records.getRecord");
+	/// The method reading a page of a collection's records.
+	pub const LIST_RECORDS: Nsid = nsid!("org.beet.records.listRecords");
+	/// The method changing one record by the verbs a [`RecordChange`]
+	/// sends.
+	pub const CHANGE_RECORD: Nsid = nsid!("org.beet.records.changeRecord");
+	/// The `#fragment` naming a package's records service in its did
+	/// document, and in the `aud` of a token calling it.
+	pub const SERVICE: &'static str = "#beet_records";
+	/// The xrpc error a refused read or change answers.
+	pub const REFUSED: &'static str = "GrantRefused";
 	/// The most records one page answers.
 	pub const PAGE: usize = 100;
 
-	/// The records served at `base`, ie `/_records` at the page's origin,
-	/// sent as ordinary requests.
+	/// The records served at `base`, ie `/xrpc` at the page's origin, sent
+	/// as ordinary requests.
 	///
 	/// ## Errors
 	/// Errors where `base` is no url.
@@ -122,12 +196,14 @@ impl RecordsClient {
 		.xok()
 	}
 
-	/// The records a visitor's runtime, a browser tab or its service worker,
-	/// reaches at [`Self::PATH`] of the origin that served it.
+	/// The records a visitor's runtime reaches at [`Self::PATH`] of the
+	/// origin it opened its package from: a browser tab or its service
+	/// worker the origin that served it, a native runtime the one its
+	/// `--package` names, an http store.
 	///
 	/// ## Errors
-	/// Errors in a runtime served from no origin, which reaches its
-	/// package's records some other way.
+	/// Errors in a runtime that opened its package from no origin, ie from
+	/// its own sources or an account's repo.
 	pub fn origin() -> Result<Self> {
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
@@ -138,10 +214,24 @@ impl RecordsClient {
 					);
 				};
 				Self::http(format!("{origin}{}", Self::PATH))
+			} else if #[cfg(feature = "std")] {
+				match &BootstrapConfig::get().package {
+					// an origin-relative store is the canonical loopback
+					// server's, as the transport resolves it
+					Some(StoreUri::Http { origin, .. }) => Self::http(format!(
+						"{}{}",
+						origin.as_deref().unwrap_or_default(),
+						Self::PATH
+					)),
+					_ => bevybail!(
+						"this runtime opened its package from no http origin \
+						 to reach its records through"
+					),
+				}
 			} else {
 				bevybail!(
-					"only a visitor's runtime, a browser tab or its service \
-					 worker, reaches its package's records through its origin"
+					"only a runtime opening its package over http reaches its \
+					 records through its origin"
 				)
 			}
 		}
@@ -162,10 +252,60 @@ impl RecordsClient {
 		}
 	}
 
-	/// The url of `segments` below the mount.
-	fn url(&self, segments: &[&str]) -> Url {
+	/// The records the account `pds` reaches, each call sent through the
+	/// account's PDS to the records service `aud` (a did and
+	/// [`SERVICE`](Self::SERVICE)), which identifies the account by the
+	/// token its PDS signs for the call.
+	#[cfg(feature = "atproto")]
+	pub fn through(pds: Pds, aud: impl Into<SmolStr>) -> Self {
+		let aud = aud.into();
+		Self {
+			base: Url::parse(Self::PATH).expect("the records path parses"),
+			describe: format!("records:{aud} as {}", pds.did()).into(),
+			send: Arc::new(move |request: Request| {
+				let (pds, aud) = (pds.clone(), aud.clone());
+				Box::pin(async move { pds.proxy(&aud, request).await })
+					as SendBoxedFuture<Result<Response>>
+			}),
+		}
+	}
+
+	/// The records service of the package served at `host`, its did and
+	/// [`SERVICE`](Self::SERVICE), ie
+	/// `did:web:beetmania.beet.org#beet_records`.
+	pub fn service(host: &str) -> SmolStr {
+		format!("did:web:{}{}", host.replace(':', "%3A"), Self::SERVICE).into()
+	}
+
+	/// The refusal a refused read or change answers, `403` with
+	/// [`REFUSED`](Self::REFUSED) and the [`GrantRefusal`] beside its
+	/// message.
+	///
+	/// ## Errors
+	/// Errors where the refusal does not serialize.
+	pub fn refusal(refusal: &GrantRefusal) -> Result<Response> {
+		Response::with_json(&value!({
+			"error": (Self::REFUSED),
+			"message": (refusal.to_string()),
+			"refusal": (Value::from_serde(refusal)?),
+		}))?
+		.with_status(StatusCode::FORBIDDEN)
+		.xok()
+	}
+
+	/// The [`GrantRefusal`] a refusal's body holds ([`Self::refusal`]),
+	/// `None` where `body` is no refusal.
+	pub fn refusal_of(body: &str) -> Option<GrantRefusal> {
+		Value::parse_json(body)
+			.ok()
+			.filter(|body| body["error"].as_str().ok() == Some(Self::REFUSED))
+			.and_then(|body| body["refusal"].clone().into_serde().ok())
+	}
+
+	/// The url of `method` below the mount.
+	fn url(&self, method: &Nsid) -> Url {
 		let mut path = self.base.path().clone();
-		path.extend(segments.iter().map(|segment| SmolStr::from(*segment)));
+		path.push(SmolStr::from(method.as_str()));
 		Url::new(
 			self.base.scheme().clone(),
 			self.base.authority().map(SmolStr::from),
@@ -186,9 +326,9 @@ impl RecordsClient {
 		})?;
 		if response.status() == StatusCode::FORBIDDEN {
 			let err = response.into_error().await;
-			return match json_ext::from_str::<GrantRefusal>(&err.message) {
-				Ok(refusal) => Err(refusal.into()),
-				Err(_) => Err(err.into()),
+			return match Self::refusal_of(&err.message) {
+				Some(refusal) => Err(refusal.into()),
+				None => Err(err.into()),
 			};
 		}
 		response.into_result().await.map_err(|err| {
@@ -211,12 +351,18 @@ impl RecordsClient {
 		key: &Rkey,
 	) -> Result<Option<StoredRecord>> {
 		self.exchange(
-			Request::get(self.url(&[collection.as_str(), key.as_str()]))
-				.with_accept(MediaType::Json),
+			Request::get(
+				self.url(&Self::GET_RECORD)
+					.with_param("collection", collection.as_str())
+					.with_param("rkey", key.as_str()),
+			)
+			.with_accept(MediaType::Json),
 		)
 		.await?
-		.json::<Option<StoredRecord>>()
-		.await
+		.json::<RecordReply>()
+		.await?
+		.record
+		.xok()
 	}
 
 	/// The page of `collection`'s records after `cursor`.
@@ -228,7 +374,9 @@ impl RecordsClient {
 		collection: &Nsid,
 		cursor: Option<&Rkey>,
 	) -> Result<RecordsPage> {
-		let mut url = self.url(&[collection.as_str()]);
+		let mut url = self
+			.url(&Self::LIST_RECORDS)
+			.with_param("collection", collection.as_str());
 		if let Some(cursor) = cursor {
 			url = url.with_param("cursor", cursor.as_str());
 		}
@@ -252,23 +400,23 @@ impl RecordsClient {
 		ops: &[RecordOp],
 		token: Option<Uuid>,
 	) -> Result<Option<StoredRecord>> {
-		let mut request =
-			Request::post(self.url(&[collection.as_str(), key.as_str()]))
-				.with_body(
-					MediaType::Json
-						.serialize(&RecordChange::new(ops.to_vec()))?,
-				)
-				.with_content_type(MediaType::Json)
-				.with_accept(MediaType::Json);
-		if let Some(token) = token {
-			request
-				.headers_mut()
-				.set_raw(RecordWriter::TOKEN_HEADER, token.to_string());
-		}
-		self.exchange(request)
-			.await?
-			.json::<Option<StoredRecord>>()
-			.await
+		let mut change = RecordChange::new(ops.to_vec());
+		change.token = token;
+		self.exchange(
+			Request::post(
+				self.url(&Self::CHANGE_RECORD)
+					.with_param("collection", collection.as_str())
+					.with_param("rkey", key.as_str()),
+			)
+			.with_body(MediaType::Json.serialize(&change)?)
+			.with_content_type(MediaType::Json)
+			.with_accept(MediaType::Json),
+		)
+		.await?
+		.json::<RecordReply>()
+		.await?
+		.record
+		.xok()
 	}
 
 	/// The refusal of a write through the table interface.
@@ -410,5 +558,75 @@ impl TableProvider for RecordsClient {
 		let refusal = TableError::unsupported(self, Capability::Indexes);
 		let _ = index;
 		Box::pin(async move { Err(refusal.into()) })
+	}
+}
+
+#[cfg(all(
+	test,
+	feature = "atproto",
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+mod test {
+	use crate::atproto::mock_pds::MockPds;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	fn did() -> Did { Did::parse("did:plc:mockmockmockmockmockmock").unwrap() }
+
+	/// A signed-in visitor's client calls through its PDS, which proxies
+	/// the call to the package's records service under a token its
+	/// account's key signed, so the service knows the account calling.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn calls_through_the_account_pds() {
+		let mock = MockPds::spawn(did()).await;
+		let service = RecordsClient::service("beetmania.beet.org");
+		// the package's records service, answering the account it verified
+		let resolver = mock.resolver();
+		let verifies = service.clone();
+		let endpoint = HttpServer::spawn_test(exchange_ext::handler_async(
+			move |request: Request| {
+				let (resolver, service) = (resolver.clone(), verifies.clone());
+				async move {
+					let lxm = Nsid::parse(request.url().path().last().unwrap())
+						.unwrap();
+					let token = request
+						.headers()
+						.first_raw("authorization")
+						.and_then(|value| value.strip_prefix("Bearer "))
+						.unwrap_or_default()
+						.to_string();
+					let auth = ServiceAuth::verify(
+						&token,
+						&service,
+						&lxm,
+						&resolver,
+						Timestamp::now(),
+					)
+					.await
+					.unwrap();
+					Response::with_json(&RecordReply {
+						record: Some(StoredRecord {
+							key: Rkey::SELF,
+							value: value!({ "text": "hi" }),
+							author: Some(auth.iss),
+						}),
+					})
+					.unwrap()
+				}
+			},
+		))
+		.await;
+		mock.add_service(&service, &endpoint);
+		let (pds, _) = mock.pds(&mock.login().await);
+		pds.proxies().xpect_true();
+		RecordsClient::through(pds, service)
+			.get(&nsid!("org.beet.beetmania.message"), &Rkey::SELF)
+			.await
+			.unwrap()
+			.unwrap()
+			.author
+			.xpect_eq(Some(did()));
 	}
 }

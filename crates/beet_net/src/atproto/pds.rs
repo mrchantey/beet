@@ -100,6 +100,22 @@ impl Pds {
 	/// The repo of the account this handle is scoped to.
 	pub fn scope(&self) -> &RepoScope { self.provider.scope() }
 
+	/// Whether this is an account's PDS, which proxies a call to a
+	/// service as the account ([`proxy`](Self::proxy)).
+	pub fn proxies(&self) -> bool { self.provider.proxies() }
+
+	/// Send `request`, an xrpc call, to the service `aud` names (its did
+	/// and `#fragment`) through this account's PDS, which forwards it with a
+	/// service auth token it signs for the account ([`ServiceAuth`]),
+	/// answering the service's response as it is, a refusal included.
+	///
+	/// ## Errors
+	/// Errors where this is no account's PDS, or the PDS refuses the
+	/// account's credential.
+	pub async fn proxy(&self, aud: &str, request: Request) -> Result<Response> {
+		self.provider.proxy(aud.into(), request).await
+	}
+
 	/// The handle to `scope` of the same account.
 	///
 	/// ## Errors
@@ -556,6 +572,23 @@ pub trait PdsProvider: 'static + Send + Sync {
 
 	/// See [`Pds::scope`].
 	fn scope(&self) -> &RepoScope;
+
+	/// See [`Pds::proxies`].
+	fn proxies(&self) -> bool { false }
+
+	/// See [`Pds::proxy`]; only an account's PDS proxies a call.
+	fn proxy(
+		&self,
+		aud: SmolStr,
+		request: Request,
+	) -> SendBoxedFuture<Result<Response>> {
+		let _ = (aud, request);
+		let refusal = bevyhow!(
+			"{} proxies no call: only an account's PDS signs one for a service",
+			self.describe()
+		);
+		Box::pin(async move { Err(refusal) })
+	}
 
 	/// See [`Pds::scoped`].
 	fn scoped(&self, scope: RepoScope) -> Result<Box<dyn PdsProvider>>;

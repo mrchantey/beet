@@ -490,7 +490,7 @@ mod test {
 			rsx! {
 				<beet-visit hidden {OnSpawn::new(|entity: &mut EntityWorldMut| {
 					IslandControl {
-						action: Some("/_records/org.beet.visits/self".into()),
+						action: Some("/xrpc/org.beet.records.changeRecord".into()),
 						method: IslandMethod::Post,
 						trigger: Some(IslandControl::PAGE_LOAD.into()),
 						target: Some("beet-island[name=visits]".into()),
@@ -506,7 +506,7 @@ mod test {
 		html(&mut world, router, "/")
 			.await
 			.xpect_contains(
-				"<beet-visit hidden data-beet-fx fx-action=\"/_records/org.beet.visits/self\" \
+				"<beet-visit hidden data-beet-fx fx-action=\"/xrpc/org.beet.records.changeRecord\" \
 				 fx-method=\"POST\" fx-trigger=\"beet:page-load\" \
 				 fx-target=\"beet-island[name=visits]\" \
 				 data-beet-target=\"optional\" fx-swap=\"innerHTML\">",

@@ -114,6 +114,8 @@ pub use pds_store::*;
 pub use space::*;
 pub use sync::*;
 #[cfg(feature = "atproto")]
+mod account_key;
+#[cfg(feature = "atproto")]
 mod identity;
 #[cfg(feature = "atproto")]
 mod lexicon_resolver;
@@ -131,16 +133,22 @@ mod live_test;
 	feature = "ureq",
 	not(target_arch = "wasm32")
 ))]
-mod mock_pds;
+pub(crate) mod mock_pds;
 #[cfg(feature = "atproto")]
 mod oauth;
 #[cfg(feature = "atproto")]
+mod service_auth;
+#[cfg(feature = "atproto")]
 mod xrpc_pds;
+#[cfg(feature = "atproto")]
+pub use account_key::*;
 #[cfg(feature = "atproto")]
 pub use identity::*;
 #[cfg(feature = "atproto")]
 pub use lexicon_resolver::*;
 #[cfg(feature = "atproto")]
 pub use oauth::*;
+#[cfg(feature = "atproto")]
+pub use service_auth::*;
 #[cfg(feature = "atproto")]
 pub use xrpc_pds::*;

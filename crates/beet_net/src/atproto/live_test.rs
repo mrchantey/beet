@@ -82,6 +82,85 @@ async fn converges_a_live_repo() {
 	super::converge::test::converge_suite(&pds).await;
 }
 
+/// The test org's PDS runs a version whose proxy checks a `did#service`
+/// audience (`@atproto/pds` 0.5.31), and signs a service auth token for a
+/// call of the records' methods, which verifies against the account's did
+/// document through the public PLC directory.
+#[ignore = "live: talks to the public network"]
+#[beet_core::test(timeout_ms = 60_000)]
+async fn signs_a_live_service_auth() {
+	let Some(repo) = XrpcPds::test_org_repo() else {
+		return;
+	};
+	let health = Request::get(format!(
+		"{}/xrpc/_health",
+		repo.endpoint().await.unwrap()
+	))
+	.send()
+	.await
+	.unwrap()
+	.json::<Value>()
+	.await
+	.unwrap();
+	runs_at_least_0_5_31(health["version"].as_str().unwrap())
+		.await
+		.xpect_true();
+	let aud = RecordsClient::service("beet.org");
+	let lxm = RecordsClient::GET_RECORD;
+	let token = repo
+		.call("com.atproto.server.getServiceAuth", true, |url| {
+			Request::get(url)
+				.with_param("aud", &aud)
+				.with_param("lxm", lxm.as_str())
+				.xok()
+		})
+		.await
+		.unwrap()
+		.json::<Value>()
+		.await
+		.unwrap()["token"]
+		.as_str()
+		.unwrap()
+		.to_string();
+	ServiceAuth::verify(
+		&token,
+		&aud,
+		&lxm,
+		&DidResolver::default(),
+		Timestamp::now(),
+	)
+	.await
+	.unwrap()
+	.iss
+	.xpect_eq(Did::parse(XrpcPds::TEST_ORG_DID).unwrap());
+}
+
+/// Whether a PDS reporting `version` at `_health` runs `@atproto/pds`
+/// 0.5.31 or later: a release by its number, else a build of Bluesky's
+/// hosted PDS, which reports its commit, by GitHub's comparison of that
+/// commit with the release's tag.
+async fn runs_at_least_0_5_31(version: &str) -> bool {
+	const TAG: &str = "@atproto/pds@0.5.31";
+	let release = version
+		.split('.')
+		.map(|part| part.parse::<u32>())
+		.collect::<Result<Vec<_>, _>>();
+	if let Ok(release) = release {
+		return release >= vec![0, 5, 31];
+	}
+	let compare = Request::get(format!(
+		"https://api.github.com/repos/bluesky-social/atproto/compare/{TAG}...{version}"
+	))
+	.with_user_agent("beet-live-test")
+	.send()
+	.await
+	.unwrap()
+	.json::<Value>()
+	.await
+	.unwrap();
+	matches!(compare["status"].as_str(), Ok("ahead" | "identical"))
+}
+
 /// The AppView's hydration paths: a published feed page, the same posts
 /// fetched again by uri, and the thread of the first.
 #[ignore = "live: talks to the public network"]
