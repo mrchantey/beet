@@ -139,6 +139,14 @@ impl DomRenderer {
 		(roots, adoption)
 	}
 
+	/// Whether `element` shows `tag` in the namespace it stands in.
+	pub(super) fn shows_tag(element: &web_sys::Element, tag: &str) -> bool {
+		let namespace = element
+			.namespace_uri()
+			.filter(|namespace| namespace != XHTML_NAMESPACE);
+		DomPainter::element_matches(element, tag, namespace.as_deref())
+	}
+
 	/// Tags the DOM sink never paints: the head is the served page's, a
 	/// script has already run, and a style is baked into that head.
 	pub(super) fn is_skipped(tag: &str) -> bool {
@@ -774,10 +782,12 @@ impl NodeVisitor for DomPainter<'_> {
 		let element = match adopted {
 			Some(node) => {
 				let element = node.unchecked_into::<web_sys::Element>();
-				self.adopt_attributes(cx.entity, &element, &view);
+				// the user's edit first, since an attribute patched, ie a
+				// range's `max`, may clamp it
 				if view.element.displays_value() {
 					self.adopt_value(cx.entity, &element, &view);
 				}
+				self.adopt_attributes(cx.entity, &element, &view);
 				// a textarea's served child is its value, never surplus
 				self.frames.push(match view.tag() {
 					"textarea" => Frame::painting(element.clone()),
@@ -1087,6 +1097,38 @@ mod test {
 		adopt(&mut app, host, &target);
 		app.update();
 		field(app.world(), host, "name").xpect_eq(Value::str("pete"));
+	}
+
+	/// An edit is read before the attributes are patched: a range whose
+	/// page script raised its `max` and moved it keeps its value though the
+	/// world's `max` clamps the served control.
+	///
+	/// REGRESSION: the splash's live player opened at zero, its static form's
+	/// time clamped away by the world's `max="0"` before the mount read it.
+	#[beet_core::test(browser)]
+	fn an_edit_is_read_before_an_attribute_clamps_it() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<input type="range" min="0" max="0" step="0.01" {Value::Float(0.)}/>
+		});
+		let target = serve(&mut app, host);
+		let range = target
+			.query_selector("input")
+			.unwrap()
+			.unwrap()
+			.dyn_into::<web_sys::HtmlInputElement>()
+			.unwrap();
+		// the page's script, before the wasm arrived
+		range.set_max("5");
+		range.set_value("2.5");
+		adopt(&mut app, host, &target);
+		app.update();
+		let input = element(app.world_mut(), "input");
+		app.world()
+			.get::<Value>(input)
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::Float(2.5));
 	}
 
 	/// An inline svg paints in its own namespace with `viewBox` in its case

@@ -152,6 +152,7 @@ impl TimelineRenderer {
 	/// What a frame is drawn over where nothing else is, ie by a video,
 	/// which has no transparency: the scheme's `Background` from the tones
 	/// in the picture's scope, else white.
+	#[cfg(feature = "video")]
 	pub(crate) fn background(&self, world: &mut World) -> Color {
 		self.colors(world).0
 	}

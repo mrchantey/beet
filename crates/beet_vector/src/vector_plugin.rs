@@ -92,11 +92,15 @@ impl Plugin for VectorPlugin {
 			#[cfg(feature = "std")]
 			app.register_type::<beet_av::prelude::Speaker>();
 		}
-		// cues shown as text in the picture, and a static player played from
-		// its baked timeline on a runtime's surface
-		#[cfg(feature = "player")]
+		// a static player, played from its baked timeline on a runtime's
+		// surface, and cues shown as text in the picture
+		#[cfg(feature = "static_player")]
 		app.install_types::<StaticPlayer>()
-			.add_plugins((Subtitles::register, BakedPlayer::register));
+			.register_type::<PlayerPoster>()
+			.register_type::<PlayerSpeaker>()
+			.register_type_data::<StaticPlayer, ReflectLazyReferences>();
+		#[cfg(feature = "player")]
+		app.add_plugins((Subtitles::register, BakedPlayer::register));
 		// a timeline's sound and words, answered as `audio/wav` and `text/vtt`
 		#[cfg(all(feature = "audio", feature = "ui"))]
 		app.install(WavRenderer).install(WebVttRenderer);

@@ -915,3 +915,69 @@ async fn a_bake_and_a_live_run_agree() {
 	ended.get().xpect_eq(Some(Outcome::PASS));
 	(compared > 10).xpect_true();
 }
+
+/// A field a binding values keeps its bound value as a baked timeline is
+/// shown at any instant, and after the sync that follows: the leaf's
+/// translation, bound to its instance's props, stands while the scale of
+/// the same `Transform` is sampled.
+#[beet_core::test]
+async fn a_sample_keeps_a_bound_field() {
+	let mut world =
+		(MinimalPlugins, VectorPlugin, SceneStorePlugin, RecordPlugin)
+			.into_world();
+	world
+		.resource::<AppTypeRegistry>()
+		.write()
+		.register::<Transform>();
+	world.insert_resource(TimeUpdateStrategy::ManualDuration(STEP));
+	let store = BlobStore::temp();
+	store
+		.insert(
+			&fwd_path!("leaf.bsx"),
+			r#"<ListField name="tip"><F64Field/></ListField>
+<rect bx:ref="leaf" {Transform{translation: $prop:tip, scale: [0, 0, 1]}}/>
+<Tween field="Transform.scale" to=[1, 1, 1] duration="100ms" ease=EaseFunction::Linear {(RunOnReady, ActionOf($entity:leaf))}/>"#,
+		)
+		.await
+		.unwrap();
+	let site = load(
+		&mut world,
+		store,
+		r#"<Instance document="leaf.bsx" props={tip: [1, 2, 0]}/>"#,
+	)
+	.await;
+	world
+		.run_async_local_then(async move |world| {
+			TimelineBaker::default().bake_at(&world, site).await
+		})
+		.await
+		.unwrap();
+	let baked = world.get::<BakedTimeline>(site).unwrap().clone();
+	let leaf = world
+		.query_filtered::<Entity, (With<Element>, With<Transform>)>()
+		.single(&world)
+		.unwrap();
+	let tip = Vec3::new(1., 2., 0.);
+	world
+		.get::<Transform>(leaf)
+		.unwrap()
+		.translation
+		.xpect_eq(tip);
+	let sampler = baked.sampler(&world).unwrap();
+	for time in [0, 50, 100, 25] {
+		sampler.apply(&mut world, site, millis(time)).unwrap();
+		let transform = world.get::<Transform>(leaf).unwrap();
+		transform.translation.xpect_eq(tip);
+		transform
+			.scale
+			.x
+			.xpect_close_within(time as f32 / 100., 1e-4);
+	}
+	// the next sync reads the bound value back, so it stands
+	step(&mut world, 2).await;
+	world
+		.get::<Transform>(leaf)
+		.unwrap()
+		.translation
+		.xpect_eq(tip);
+}

@@ -749,6 +749,17 @@ impl RuleSetQuery<'_, '_> {
 		layers
 	}
 
+	/// Whether the rule set at `scope` is one `entity` resolves through, a
+	/// layer of its cascade.
+	pub fn reads_scope(
+		&self,
+		entity: Entity,
+		scope: Entity,
+		memo: &mut CascadeMemo,
+	) -> bool {
+		self.layers(entity, memo).contains(&scope)
+	}
+
 	/// The schema of each declaration of `key` in a rule set `entity`
 	/// resolves through, in any rule or its `:root` defaults, whatever it
 	/// selects or is gated on, empty where none declares it.

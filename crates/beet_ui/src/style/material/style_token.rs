@@ -484,13 +484,21 @@ impl StyleToken {
 	/// System: refuses a binding to a declared token that no scope it reads
 	/// declares, or declares holding another schema than the binding reads,
 	/// naming it, among the inline styles and rule sets changed since its
-	/// last run.
+	/// last run. A token whose bound value has yet to arrive declares
+	/// nothing yet, so a binding its scope reads waits for it rather than
+	/// being refused.
 	pub fn check_bindings(
 		rules: RuleSetQuery,
 		styles: Query<(Entity, &InlineStyle), Changed<InlineStyle>>,
 		rule_sets: Query<(Entity, &RuleSet), Changed<RuleSet>>,
+		tokens: Query<(Entity, &StyleToken)>,
+		all_rule_sets: Query<&RuleSet>,
+		scopes: AncestorQuery<Entity, With<RuleSet>>,
 	) -> Result {
 		let mut memo = CascadeMemo::default();
+		// each bound token declaring nothing yet, by its name and scope,
+		// gathered only once a binding would be refused
+		let mut arriving = None::<Vec<(SmolStr, Entity)>>;
 		let bound = styles
 			.iter()
 			.flat_map(|(entity, style)| {
@@ -512,6 +520,31 @@ impl StyleToken {
 				let schemas =
 					rules.declared_schemas(entity, token.key(), &mut memo);
 				if schemas.is_empty() {
+					let arriving = arriving.get_or_insert_with(|| {
+						tokens
+							.iter()
+							.filter(|(_, token)| {
+								token.value == StyleTokenValue::Bound
+							})
+							.filter(|(entity, _)| {
+								all_rule_sets.iter().all(|rule_set| {
+									rule_set.owned(*entity).next().is_none()
+								})
+							})
+							.map(|(entity, token)| {
+								let scope = scopes
+									.get(entity)
+									.unwrap_or(scopes.global_entity());
+								(token.name.clone(), scope)
+							})
+							.collect()
+					});
+					if arriving.iter().any(|(arriving, scope)| {
+						arriving.as_str() == name
+							&& rules.reads_scope(entity, *scope, &mut memo)
+					}) {
+						continue;
+					}
 					refused.push(format!(
 						"`$token:{name}` names no design token: no `<StyleToken name=\"{name}\"/>` is declared in the scope of {entity}"
 					));
@@ -763,6 +796,39 @@ mod test {
 			.xpect_contains("primary-24);");
 		resolved::<Color>(&mut world, light, BackgroundColor)
 			.xpect_eq(Some(tone(&world, 30)));
+		errors().xpect_eq("");
+	}
+
+	/// A token whose bound value has yet to arrive declares nothing, and a
+	/// binding to it in its scope is not refused meanwhile, as a record
+	/// still arriving leaves it: it declares once the value lands.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn a_bound_value_still_arriving_is_not_refused() {
+		let mut world = (MaterialStylePlugin, RecordPlugin).into_world();
+		RaisedErrors::record(&mut world);
+		let record = world.spawn(Record::inline(value!({}))).id();
+		let root = spawn(
+			&mut world,
+			r#"
+			<StyleToken name="LogoBottom" value=$record:light/>
+			<Rule class="leaf" background-color="$token:LogoBottom"/>
+			<div class="leaf"/>"#,
+		);
+		world.entity_mut(root).insert(ChildOf(record));
+		let settle = |world: &mut World| {
+			for _ in 0..2 {
+				world.update_local();
+			}
+		};
+		settle(&mut world);
+		errors().xpect_eq("");
+		world.get_mut::<Record>(record).unwrap().value =
+			value!({ "light": "$token:Primary24" });
+		settle(&mut world);
+		css(&mut world, root).xpect_contains(
+			"--declared-logo-bottom: var(--org-beet-ui-themeTones-primary-24);",
+		);
 		errors().xpect_eq("");
 	}
 

@@ -11,8 +11,15 @@ published design's `SeedFile`, or any other of `design/Logo.bsx`, by
 Its tokens are named by the design's colored parts, each declared per scheme
 as an alias of the tone the design names, so a changed design changes them
 and the picture follows a user's scheme and theme through the token
-variables. Each part wears its published token, so the picture is the
-published logo.
+variables.
+
+Its `<Sequence>` is the splash: every part starts at zero scale and grows
+from its tip, each beet born in `LogoRight` and aging toward its published
+token as the next one grows on a boop. The stem grows after a held fifth and
+turns up on the octave, the whole logo turns once and the narration names
+it, ending on the published logo. Its words are the narration's cues, which
+a player shows as its captions and an mp4 carries as its caption track. The
+sounds are `assets/splash`'s, which the entry's derivations write.
 -->
 <DocumentField document="./LogoParts.bsx"/>
 <StyleToken name="LogoRight" value=$prop:parts.right.light scheme="light"/>
@@ -26,19 +33,54 @@ published logo.
 <Rule class="logo-part" fill="$token:LogoRight"/>
 
 <ShapeView size=$prop:view>
-	<GroupShape bx:ref="logo">
+	<GroupShape bx:ref="logo" {Transform}>
 		<PolygonShape bx:ref="bottom" class="logo-part" round=$prop:round
 			vertices=$prop:parts.bottom.vertices
-			{(Transform{translation: $prop:parts.bottom.tip}, Fill{paint: "$token:LogoBottom"})}/>
+			{(Transform{translation: $prop:parts.bottom.tip, scale: [0, 0, 1]}, Fill{paint: "$token:LogoRight"})}/>
 		<PolygonShape bx:ref="left" class="logo-part" round=$prop:round
 			vertices=$prop:parts.left.vertices
-			{(Transform{translation: $prop:parts.left.tip}, Fill{paint: "$token:LogoLeft"})}/>
+			{(Transform{translation: $prop:parts.left.tip, scale: [0, 0, 1]}, Fill{paint: "$token:LogoRight"})}/>
 		<PolygonShape bx:ref="right" class="logo-part" round=$prop:round
 			vertices=$prop:parts.right.vertices
-			{Transform{translation: $prop:parts.right.tip}}/>
+			{Transform{translation: $prop:parts.right.tip, scale: [0, 0, 1]}}/>
 		<PolygonShape bx:ref="stem" round=$prop:round
 			vertices=$prop:parts.stem.vertices
 			bx:style="fill=$token:LogoStem"
-			{Transform{translation: $prop:parts.stem.tip}}/>
+			{Transform{translation: $prop:parts.stem.tip, scale: [0, 0, 1]}}/>
 	</GroupShape>
 </ShapeView>
+
+<Sequence {RunOnReady}>
+	<!-- square to the beet before anything shows -->
+	<Tween field="Transform.rotation:z" to=$prop:parts.stem.angle duration="0s" {ActionOf($entity:stem)}/>
+	<!-- beat one, the bottom beet -->
+	<Tween field="Transform.scale" to=[1, 1, 1] duration="600ms" ease=EaseFunction::BackOut {ActionOf($entity:bottom)}/>
+	<!-- beat two, the left beet, the bottom one aging -->
+	<Parallel>
+		<PlayAudio src="assets/splash/root.wav"/>
+		<Tween field="Transform.scale" to=[1, 1, 1] duration="600ms" ease=EaseFunction::BackOut {ActionOf($entity:left)}/>
+		<Tween field="Fill.paint" to="$token:LogoLeft" duration="600ms" {ActionOf($entity:bottom)}/>
+	</Parallel>
+	<!-- beat three, the right beet, both others aging -->
+	<Parallel>
+		<PlayAudio src="assets/splash/third.wav"/>
+		<Tween field="Transform.scale" to=[1, 1, 1] duration="600ms" ease=EaseFunction::BackOut {ActionOf($entity:right)}/>
+		<Tween field="Fill.paint" to="$token:LogoLeft" duration="600ms" {ActionOf($entity:left)}/>
+		<Tween field="Fill.paint" to="$token:LogoBottom" duration="600ms" {ActionOf($entity:bottom)}/>
+	</Parallel>
+	<!-- the moment of tension, then beat four, the stem -->
+	<Parallel>
+		<PlayAudio src="assets/splash/fifth.wav"/>
+		<EndInDuration duration="250ms"/>
+	</Parallel>
+	<Tween field="Transform.scale" to=[1, 1, 1] duration="600ms" ease=EaseFunction::BackOut {ActionOf($entity:stem)}/>
+	<!-- the octave releases it, and the name is spoken over the turn -->
+	<Parallel>
+		<PlayAudio src="assets/splash/octave.wav"/>
+		<PlayAudio src="assets/splash/narration.wav" {Cues{src: "assets/splash/narration.vtt"}}/>
+		<Sequence>
+			<Tween field="Transform.rotation:z" to=0 duration="400ms" {ActionOf($entity:stem)}/>
+			<Tween field="Transform.rotation:z" by=360 duration="1200ms" {ActionOf($entity:logo)}/>
+		</Sequence>
+	</Parallel>
+</Sequence>

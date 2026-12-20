@@ -27,19 +27,26 @@
 	keep();
 	show(0);
 
-	// reduced motion shows the finished picture, as the file's own media
-	// query does, and playing undoes that query, since a person pressed play
-	let moving = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+	// the file's motion, the rules under its own reduced motion query, is
+	// off until it is played or sought where its poster is its end or motion
+	// is reduced, showing the finished picture, and a person pressing play
+	// or seeking turns it on
+	const motion = [];
+	for (const style of svg.querySelectorAll("style"))
+		for (const rule of style.sheet?.cssRules ?? [])
+			if (
+				rule instanceof CSSMediaRule &&
+				rule.conditionText.includes("prefers-reduced-motion")
+			)
+				motion.push(rule);
+	let moving =
+		player.dataset.poster !== "end" &&
+		!matchMedia("(prefers-reduced-motion: reduce)").matches;
+	if (!moving) for (const rule of motion) rule.media.mediaText = "not all";
 	const move = () => {
 		if (moving) return;
 		moving = true;
-		for (const style of svg.querySelectorAll("style"))
-			for (const rule of style.sheet?.cssRules ?? [])
-				if (
-					rule instanceof CSSMediaRule &&
-					rule.conditionText.includes("prefers-reduced-motion")
-				)
-					rule.media.mediaText = "all";
+		for (const rule of motion) rule.media.mediaText = "all";
 		keep();
 	};
 

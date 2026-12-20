@@ -75,6 +75,11 @@ pub struct NewSessionOptions {
 	headless: bool,
 	/// Whether to disable GPU acceleration, default `true`.
 	disable_gpu: bool,
+	/// Whether Chromium plays sound on the machine's output device, default
+	/// `false`, so a test never reaches a speaker: its sound plays on a
+	/// timer of its own, as on a machine with no device, whatever the
+	/// machine's devices are doing.
+	audio_output: bool,
 	/// Extra flags appended to the browser launch args verbatim, eg
 	/// `--enable-unsafe-webgpu` (pair with `disable_gpu: false`) for a
 	/// WebGPU-granting headless chrome.
@@ -94,6 +99,7 @@ impl Default for NewSessionOptions {
 		Self {
 			headless: true,
 			disable_gpu: true,
+			audio_output: false,
 			extra_args: Vec::new(),
 			user_data_dir: None,
 		}
@@ -183,6 +189,9 @@ impl Client {
 				}
 				if opts.disable_gpu {
 					args.push("--disable-gpu".to_string());
+				}
+				if !opts.audio_output {
+					args.push("--disable-audio-output".to_string());
 				}
 				if let Some(dir) = profile {
 					args.push(format!("--user-data-dir={dir}"));

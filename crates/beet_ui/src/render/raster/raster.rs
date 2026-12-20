@@ -3,17 +3,20 @@ use beet_core::prelude::*;
 use resvg::tiny_skia;
 
 /// A picture's pixels, drawn by [`SvgPicture::render`](super::SvgPicture::render)
-/// or read from a png, compared by the two metrics of [`Agreement`] and kept
-/// as a png snapshot compared pixel for pixel.
+/// or read from a png or a decoder's rgba, compared by the metrics of
+/// [`Agreement`] and kept as a png snapshot compared pixel for pixel.
 #[derive(Clone, PartialEq)]
 pub struct Raster(tiny_skia::Pixmap);
 
-/// How far two pictures of one scene sit apart, each channel 0 to 255, by
-/// the two metrics two renderers drawing one picture right stay under.
-/// Renderers differ along edges, where one right pixel may differ by 90,
-/// so neither a largest difference nor a share of changed pixels can be
-/// the test. Compare at 1080 square with strokes 2px or wider, since
-/// `resvg` draws a hairline differently.
+/// How far two pictures of one scene sit apart, each channel 0 to 255.
+/// Two renderers drawing one picture right stay under the first two
+/// metrics ([`Self::agrees_as_shapes`]): renderers differ along edges,
+/// where one right pixel may differ by 90, so neither a largest difference
+/// nor a share of changed pixels can be the test. Compare at 1080 square
+/// with strokes 2px or wider, since `resvg` draws a hairline differently.
+/// A picture and its lossy encode stay under the third
+/// ([`Self::agrees_as_encoded`]), since the encode moves every edge a
+/// little.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Agreement {
 	/// How far a pixel lies outside the range the other picture takes over
@@ -24,6 +27,9 @@ pub struct Agreement {
 	/// blind to a fill off by less than about 20, it catches half a pixel,
 	/// and is the one metric for text, compared as outlines.
 	pub smeared: f32,
+	/// The mean absolute difference of every channel over the whole
+	/// picture: blind to any one edge, it catches a picture that moved.
+	pub mean: f32,
 }
 
 impl core::fmt::Debug for Raster {
@@ -45,6 +51,33 @@ impl Raster {
 
 	pub(super) fn from_pixmap(pixmap: tiny_skia::Pixmap) -> Self {
 		Self(pixmap)
+	}
+
+	/// The straight alpha rgba `bytes` of a `size` picture, row by row, as
+	/// an image or a decoder holds them.
+	///
+	/// # Errors
+	/// Errors where a side is zero or `bytes` hold another size.
+	pub fn from_rgba(size: UVec2, bytes: &[u8]) -> Result<Self> {
+		let expected = size.x as usize * size.y as usize * 4;
+		if bytes.len() != expected {
+			bevybail!(
+				"{} bytes are no {}x{} rgba raster, which holds {expected}",
+				bytes.len(),
+				size.x,
+				size.y
+			);
+		}
+		let mut raster = Self::new(size)?;
+		for (pixel, rgba) in
+			raster.0.pixels_mut().iter_mut().zip(bytes.chunks_exact(4))
+		{
+			*pixel = tiny_skia::ColorU8::from_rgba(
+				rgba[0], rgba[1], rgba[2], rgba[3],
+			)
+			.premultiply();
+		}
+		raster.xok()
 	}
 
 	/// The png in `bytes`.
@@ -150,6 +183,7 @@ impl Raster {
 			smeared: left
 				.minus(&right)
 				.window_mean_max(5, |max, mean| max.max(mean.abs())),
+			mean: left.minus(&right).mean_abs(),
 		}
 		.xok()
 	}
@@ -178,6 +212,18 @@ impl Agreement {
 	/// The most [`Self::smeared`] two right pictures reach, the worst over
 	/// outlined text being 15.6 and over shapes 20.8.
 	pub const SMEARED: f32 = 24.;
+	/// The most [`Self::mean`] a picture and its H.264 encode reach, the
+	/// splash at 540 square reaching 2.03.
+	pub const ENCODED_MEAN: f32 = 3.;
+
+	/// Whether two pictures of shapes agree, by both edge metrics, since
+	/// each misses what the other catches.
+	pub fn agrees_as_shapes(&self) -> bool {
+		self.unexplained < Self::UNEXPLAINED && self.smeared < Self::SMEARED
+	}
+
+	/// Whether a picture and its lossy encode agree, by [`Self::mean`].
+	pub fn agrees_as_encoded(&self) -> bool { self.mean < Self::ENCODED_MEAN }
 }
 
 /// Asserting two pictures of one scene agree.
@@ -192,9 +238,7 @@ pub impl Raster {
 	#[track_caller]
 	fn xpect_agrees_with(&self, other: &Raster) -> &Self {
 		let agreement = self.agreement(other).unwrap();
-		if agreement.unexplained >= Agreement::UNEXPLAINED
-			|| agreement.smeared >= Agreement::SMEARED
-		{
+		if !agreement.agrees_as_shapes() {
 			panic_ext::panic_expected_received_display_debug(
 				&format!(
 					"unexplained under {} and smeared under {}",
@@ -302,6 +346,17 @@ impl Channels {
 		})
 	}
 
+	/// The mean absolute value of every channel of every pixel.
+	fn mean_abs(&self) -> f32 {
+		let sum = self
+			.values
+			.iter()
+			.flatten()
+			.map(|value| value.abs() as f64)
+			.sum::<f64>();
+		(sum / (self.values.len() * 3).max(1) as f64) as f32
+	}
+
 	/// The mean of each channel over every `side` square window within the
 	/// picture, folded by `fold` from zero, through a summed area table.
 	fn window_mean_max(
@@ -362,6 +417,7 @@ mod test {
 		raster.agreement(&raster).unwrap().xpect_eq(Agreement {
 			unexplained: 0.,
 			smeared: 0.,
+			mean: 0.,
 		});
 		raster.xpect_agrees_with(&raster);
 	}
@@ -383,6 +439,32 @@ mod test {
 			.unwrap()
 			.unexplained
 			.xpect_less_than(Agreement::UNEXPLAINED);
+	}
+
+	/// The mean forgives an edge an encode moves, never a picture that moved.
+	#[beet_core::test]
+	fn the_mean_holds_an_encode_to_its_picture() {
+		let right = square(20., 20., "#006C4F");
+		right
+			.agreement(&square(20.5, 20., "#006C4F"))
+			.unwrap()
+			.agrees_as_encoded()
+			.xpect_true();
+		right
+			.agreement(&square(30., 20., "#006C4F"))
+			.unwrap()
+			.agrees_as_encoded()
+			.xpect_false();
+	}
+
+	#[beet_core::test]
+	fn reads_back_its_rgba() {
+		let raster = square(10., 30., "red");
+		let size = UVec2::new(raster.width(), raster.height());
+		Raster::from_rgba(size, &raster.to_rgba())
+			.unwrap()
+			.xpect_eq(raster.clone());
+		Raster::from_rgba(size, &[0; 4]).xpect_err();
 	}
 
 	#[beet_core::test]

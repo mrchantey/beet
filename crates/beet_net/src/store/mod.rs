@@ -216,6 +216,7 @@ impl Plugin for StorePlugin {
 			.add_observer(on_insert_folder_path)
 			.add_observer(on_insert_blob_path)
 			.add_observer(on_insert_child_of)
+			.add_observer(on_insert_scope_of)
 			.add_observer(on_insert_store)
 			.add_observer(on_remove_store)
 			// the two propagation observers marking matching BlobStore / Blob

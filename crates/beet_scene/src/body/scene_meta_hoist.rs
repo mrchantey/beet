@@ -306,14 +306,17 @@ impl<'a> SceneMetaHoist<'a> {
 	/// The kind of edge a reference held by a component of `registration`
 	/// makes, `kind` its entity's: an [`Instance`]'s is its entity's, a
 	/// derivation's ([`DerivedOutput`]) lazy, since it reads its sources as
-	/// it derives and never as its document loads, and any other eager.
+	/// it derives and never as its document loads, as is that of any type
+	/// marked [`ReflectLazyReferences`], and any other eager.
 	pub(crate) fn edge_kind(
 		registration: &bevy_reflect::TypeRegistration,
 		kind: ImportKind,
 	) -> ImportKind {
 		if registration.type_id() == TypeId::of::<Instance>() {
 			kind
-		} else if registration.data::<ReflectDerivedOutput>().is_some() {
+		} else if registration.data::<ReflectDerivedOutput>().is_some()
+			|| registration.data::<ReflectLazyReferences>().is_some()
+		{
 			ImportKind::Lazy
 		} else {
 			ImportKind::Eager

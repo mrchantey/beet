@@ -16,7 +16,10 @@
 //! `PartitionHost` its `<DurableObjectStore/>` resolves to locally, so a
 //! page's visit records as it does there.
 //! The tab also drives the site's own chrome: the app bar at every width and
-//! the sidebar's drawer on a phone. Beside them the entry's deploy
+//! the sidebar's drawer on a phone. The splash page plays the logo's splash
+//! in its three forms, the static player's animated svg, the same player
+//! live once the runtime boots, and the derived mp4, each picture agreeing
+//! with the others at the same instants. Beside them the entry's deploy
 //! declarations are read from its source, what the lean binary must still
 //! bind and which compute publishes which hostname at which stage.
 //!
@@ -54,13 +57,14 @@ async fn terminal() -> TuiHost {
 }
 
 /// The site served and a tab opened on nothing yet, with the deploy blocks
-/// the binary registers, so its package tables bind.
+/// the binary registers, so its package tables bind, and its shapes and
+/// players, so the splash page's player renders.
 async fn browser() -> BrowserHost {
 	BrowserHost::serve_with_plugins(
 		ExampleStore::disk(ENTRY_DIR),
 		ENTRY,
 		SERVE,
-		InfraPlugin,
+		(InfraPlugin, VectorPlugin),
 	)
 	.await
 }
@@ -473,6 +477,274 @@ mod browser_only {
 		(main_rect(&host).await.min.x >= 200.).xpect_true();
 		nav_display(&host).await.xpect_eq("flex");
 		host.close().await;
+	}
+
+	/// The splash page: its player and its video.
+	const SPLASH: &str = "/docs/design/splash";
+	/// The instants the splash's forms are compared at, in seconds, each a
+	/// different picture: a beet grown, two aging, the held fifth, the stem
+	/// grown, and early and late in the turn.
+	const SPLASH_TIMES: [f64; 6] = [0.5, 1.5, 2.0, 2.5, 3.5, 4.0];
+	/// An instant past the splash's last change, in seconds, where it shows
+	/// the logo it ends on, its poster.
+	const SPLASH_END: f64 = 5.75;
+	/// The side each form's picture is compared at, in px.
+	const SPLASH_SIZE: u32 = 540;
+
+	/// The splash in its three forms, each its picture at the same instants:
+	/// the static form shows the finished logo on arrival and plays to its
+	/// end, its animated svg matching the mp4's frames, then the runtime
+	/// booted on the scheme toggle opens where the static form was and plays
+	/// it live, matching the static form, and follows the scheme the toggle
+	/// sets. The console stays clean throughout.
+	#[beet_core::test(timeout_ms = 600_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver + ffmpeg"]
+	async fn the_splash_agrees_in_every_form() {
+		let mut host = browser().await;
+		host.set_viewport(1280, 1000).await.unwrap();
+		host.load(SPLASH).await;
+		// the sound loaded, so its duration is known
+		host.evaluate(
+			"new Promise(done => { const audio = document.querySelector('figure audio');\
+			 audio.readyState > 2 ? done() : audio.addEventListener('canplaythrough', done, { once: true }) })",
+		)
+		.await
+		.unwrap();
+		let mut strays = Vec::new();
+		// its poster, the logo it ends on
+		xpect_splash_agrees(
+			&mut strays,
+			["poster", "mp4"],
+			SPLASH_END,
+			[
+				&splash_picture(&host).await.unwrap(),
+				&mp4_frame(SPLASH_END).await,
+			],
+			Agreement::agrees_as_encoded,
+		);
+		let mut statics = Vec::new();
+		for time in SPLASH_TIMES {
+			let shown = splash_at(&host, time).await;
+			let framed = mp4_frame(time).await;
+			// the mp4 is lossy, smearing every edge
+			xpect_splash_agrees(
+				&mut strays,
+				["static", "mp4"],
+				time,
+				[&shown, &framed],
+				Agreement::agrees_as_encoded,
+			);
+			statics.push(shown);
+		}
+
+		// pressed, it plays to its end and stops there: a click the browser
+		// trusts, since a script's own may not start the sound
+		host.evaluate(
+			"(() => { const audio = document.querySelector('figure audio');\
+			 audio.currentTime = 0;\
+			 window.splashEnded = new Promise(done => audio.addEventListener('ended', () =>\
+			 	requestAnimationFrame(() => requestAnimationFrame(() =>\
+			 		done([audio.duration, document.querySelector('figure button').textContent,\
+			 			document.querySelector('figure svg').getAnimations({ subtree: true })[0].currentTime / 1000]))),\
+			 	{ once: true })); })()",
+		)
+		.await
+		.unwrap();
+		host.find("figure button").await.click().await.unwrap();
+		let ended = host.evaluate_value("window.splashEnded").await.unwrap();
+		let ended = ended.as_list().unwrap();
+		let duration = ended[0].as_f64().unwrap();
+		duration.xpect_close_within(5.8, 0.1);
+		ended[1].xpect_eq(Value::Str("Play".into()));
+		ended[2]
+			.as_f64()
+			.unwrap()
+			.xpect_close_within(duration, 0.05);
+
+		// the scheme toggle boots the runtime, which plays the declaration
+		// live from its baked timeline, the static form's sound and script
+		// removed, in the light scheme the toggle sets first, opening where
+		// the static form was left
+		let left = 3;
+		splash_at(&host, SPLASH_TIMES[left]).await;
+		host.find("[data-color-scheme-toggle]")
+			.await
+			.click()
+			.await
+			.unwrap();
+		host.painted(SPLASH).await;
+		// live once the static form is removed and the bake adopted, its
+		// slider then reaching the timeline's end
+		BrowserHost::poll_work(async || {
+			let live = host
+				.evaluate_value(
+					"document.querySelector('figure audio') === null\
+					 && Number(document.querySelector('figure input[type=range]').max) > 0",
+				)
+				.await?
+				.as_bool()?;
+			Ok(match live {
+				true => core::ops::ControlFlow::Break(()),
+				false => core::ops::ControlFlow::Continue(()),
+			})
+		})
+		.await
+		.unwrap();
+		let opened = BrowserHost::poll_work(async || {
+			let shown = splash_picture(&host).await?;
+			Ok(match shown.agreement(&statics[left])?.agrees_as_shapes() {
+				true => core::ops::ControlFlow::Break(shown),
+				false => core::ops::ControlFlow::Continue(()),
+			})
+		})
+		.await
+		.unwrap();
+		xpect_splash_agrees(
+			&mut strays,
+			["opened", "static"],
+			SPLASH_TIMES[left],
+			[&opened, &statics[left]],
+			Agreement::agrees_as_shapes,
+		);
+		for (time, shown) in SPLASH_TIMES.into_iter().zip(&statics) {
+			let live = splash_at(&host, time).await;
+			xpect_splash_agrees(
+				&mut strays,
+				["live", "static"],
+				time,
+				[&live, shown],
+				Agreement::agrees_as_shapes,
+			);
+		}
+		strays.xpect_empty();
+
+		// the live picture follows the scheme the toggle sets next
+		let stem = "getComputedStyle(document.querySelector('figure svg').querySelectorAll('path')[3]).fill";
+		let light = host.evaluate_value(stem).await.unwrap().to_string();
+		host.find("[data-color-scheme-toggle]")
+			.await
+			.click()
+			.await
+			.unwrap();
+		BrowserHost::poll_work(async || {
+			let dark = host.evaluate_value(stem).await?.to_string();
+			Ok(match dark != light {
+				true => core::ops::ControlFlow::Break(()),
+				false => core::ops::ControlFlow::Continue(()),
+			})
+		})
+		.await
+		.unwrap();
+		host.close().await;
+	}
+
+	/// The splash page's picture as the tab draws it at [`SPLASH_SIZE`]
+	/// square.
+	async fn splash_picture(host: &BrowserHost) -> Result<Raster> {
+		Raster::from_png(&splash_png(host).await?)
+	}
+
+	/// [`splash_picture`] as the png the tab screenshots.
+	async fn splash_png(host: &BrowserHost) -> Result<Vec<u8>> {
+		// a sheet of its own, so a patch of the svg's style keeps its size
+		host.evaluate(&format!(
+			"(() => {{ if (!document.getElementById('splash-size')) {{\
+			 const sheet = document.createElement('style'); sheet.id = 'splash-size';\
+			 sheet.textContent = 'figure svg {{ display: block; width: {SPLASH_SIZE}px !important; height: {SPLASH_SIZE}px !important; }}';\
+			 document.head.append(sheet); }}\
+			 return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); }})()"
+		))
+		.await?;
+		host.find("figure svg").await.screenshot().await
+	}
+
+	/// The splash page's picture seeked to `time` seconds by its slider,
+	/// paused, as [`splash_picture`] draws it: once it has changed from the
+	/// picture before the seek and two frames in a row agree, so neither a
+	/// seek still landing nor a patch still painting is taken for it. Each
+	/// instant asked shows a different picture.
+	async fn splash_at(host: &BrowserHost, time: f64) -> Raster {
+		let picture = async || splash_png(host).await;
+		let before = picture().await.unwrap();
+		host.evaluate(&format!(
+			"(() => {{ const seek = document.querySelector('figure input[type=range]');\
+			 seek.value = {time}; seek.dispatchEvent(new Event('input', {{ bubbles: true }})); }})()"
+		))
+		.await
+		.unwrap();
+		let mut last = None::<Vec<u8>>;
+		let shown = BrowserHost::poll_work(async || {
+			let shown = picture().await?;
+			let settled = shown != before && last.as_ref() == Some(&shown);
+			last = Some(shown.clone());
+			Ok(match settled {
+				true => core::ops::ControlFlow::Break(shown),
+				false => core::ops::ControlFlow::Continue(()),
+			})
+		})
+		.await
+		.unwrap();
+		Raster::from_png(&shown).unwrap()
+	}
+
+	/// The derived mp4's frame at `time` seconds, its picture cropped from
+	/// the 16:9 frame it is centered in and scaled to [`SPLASH_SIZE`].
+	async fn mp4_frame(time: f64) -> Raster {
+		let mp4 =
+			AbsPath::workspace_root().join("site/assets/splash/splash.mp4");
+		let png = ChildProcess::new("ffmpeg")
+			.with_args([
+				"-v".to_string(),
+				"error".into(),
+				"-ss".into(),
+				time.to_string(),
+				"-i".into(),
+				mp4.to_string(),
+				"-frames:v".into(),
+				"1".into(),
+				"-vf".into(),
+				format!("crop=ih:ih,scale={SPLASH_SIZE}:{SPLASH_SIZE}"),
+				"-f".into(),
+				"image2pipe".into(),
+				"-vcodec".into(),
+				"png".into(),
+				"-".into(),
+			])
+			.run_async()
+			.await
+			.unwrap()
+			.stdout;
+		Raster::from_png(&png).unwrap()
+	}
+
+	/// Records in `strays` where `pictures`, two forms of the splash at
+	/// `time` named by `forms`, fail to agree by `agrees`, leaving both in
+	/// `target/webdriver-fixtures/` to be looked at.
+	fn xpect_splash_agrees(
+		strays: &mut Vec<String>,
+		[form, against]: [&str; 2],
+		time: f64,
+		[shown, expected]: [&Raster; 2],
+		agrees: fn(&Agreement) -> bool,
+	) {
+		let agreement = shown.agreement(expected).unwrap();
+		if agrees(&agreement) {
+			return;
+		}
+		let fixtures =
+			AbsPath::workspace_root().join("target/webdriver-fixtures");
+		fs_ext::create_dir_all(&fixtures).unwrap();
+		for (name, raster) in [(form, shown), (against, expected)] {
+			fs_ext::write(
+				fixtures
+					.join(format!("splash-{form}-{against}-{time}-{name}.png")),
+				raster.to_png().unwrap(),
+			)
+			.unwrap();
+		}
+		strays.push(format!(
+			"{form} against {against} at {time}s: {agreement:?}"
+		));
 	}
 }
 

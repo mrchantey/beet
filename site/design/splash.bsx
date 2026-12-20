@@ -1,0 +1,14 @@
+<!--
+design/splash.bsx: the logo splash as published, `design/LogoSplash.bsx`
+drawn from the published design.
+
+The published design is a `SeedFile`'s record of `design/Logo.bsx`'s fields,
+`BeetLogo.parts` answers the splash's props from it, and the instance reads
+them by `props=$record`, so the splash is the published logo's geometry and
+tones, as every file `scripts/logo.js` derives is.
+-->
+<SeedFile path="design/logo/default.json">
+	<div {ScriptRecord{src:"scripts/logo.js", call:"BeetLogo.parts", input:$record}}>
+		<Instance document="design/LogoSplash.bsx" props=$record/>
+	</div>
+</SeedFile>

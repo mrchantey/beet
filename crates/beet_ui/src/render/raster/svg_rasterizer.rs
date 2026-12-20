@@ -191,8 +191,8 @@ impl SvgRasterizer {
 	///
 	/// # Errors
 	/// Errors where `svg` does not parse, holds a paint `resvg` would draw
-	/// black (`var(` or `color-mix(`), or sets text with no font to set it
-	/// in.
+	/// black (`var(` or `color-mix(`), or writes text with no font to set
+	/// it in.
 	pub fn parse(&self, svg: &str) -> Result<SvgPicture> {
 		if let Some(unread) = ["var(", "color-mix("]
 			.into_iter()
@@ -205,7 +205,7 @@ impl SvgRasterizer {
 				 resolve every variable and mix to a color first"
 			);
 		}
-		if self.fonts.is_empty() && svg.contains("<text") {
+		if self.fonts.is_empty() && Self::writes_text(svg) {
 			bevybail!(
 				"the picture sets text and the raster holds no font to set \
 				 it in"
@@ -227,6 +227,24 @@ impl SvgRasterizer {
 			..default()
 		};
 		SvgPicture(usvg::Tree::from_str(svg, &options)?).xok()
+	}
+
+	/// Whether any `<text>` in `svg` writes something, its content more than
+	/// whitespace, so an empty one, ie subtitles between cues, needs no font.
+	fn writes_text(svg: &str) -> bool {
+		svg.match_indices("<text").any(|(start, _)| {
+			let rest = &svg[start..];
+			let Some(open) = rest.find('>') else {
+				return false;
+			};
+			if rest[..open].ends_with('/') {
+				return false;
+			}
+			let content = &rest[open + 1..];
+			let end = content.find("</text>").unwrap_or(content.len());
+			// markup between, ie a `<tspan>`, holds text of its own
+			!content[..end].trim().is_empty()
+		})
 	}
 }
 
@@ -363,5 +381,15 @@ mod test {
 			.unwrap()
 			.to_string()
 			.xpect_contains("holds no font");
+	}
+
+	/// Text writing nothing needs no font.
+	#[beet_core::test]
+	fn draws_empty_text_with_no_font() {
+		for empty in ["<text/>", "<text x=\"1\"> </text>"] {
+			SvgRasterizer::default()
+				.parse(&SQUARE.replace("<rect", &format!("{empty}<rect")))
+				.unwrap();
+		}
 	}
 }

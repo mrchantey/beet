@@ -457,9 +457,7 @@ async fn xpect_agrees_in_chromium(
 			let sampled =
 				seen.frames.frame(&mut seen.world, millis(*time)).unwrap();
 			let agreement = shown.agreement(&sampled).unwrap();
-			if agreement.unexplained >= Agreement::UNEXPLAINED
-				|| agreement.smeared >= Agreement::SMEARED
-			{
+			if !agreement.agrees_as_shapes() {
 				for (picture, raster) in
 					[("chromium", &shown), ("sampler", &sampled)]
 				{

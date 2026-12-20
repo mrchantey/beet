@@ -555,6 +555,33 @@ mod test {
 		.xpect_eq(Account("acct".into()));
 	}
 
+	/// Fields written for an enum error rather than panicking where a
+	/// dynamic struct would represent it, ie a held `Transform{..}` read
+	/// against the css `Transform`.
+	#[beet_core::test]
+	fn fields_for_an_enum_name_it() {
+		#[derive(Reflect, PartialEq, Debug, Default)]
+		enum Turn {
+			#[default]
+			None,
+			Rotate(f32),
+		}
+		let registry = TypeRegistry::default();
+		let mut resolver = |_: &str| Entity::PLACEHOLDER;
+		LiteralReflect::resolve(
+			&DataLiteral::Struct(vec![(
+				"scale".into(),
+				DataLiteral::Scalar(Value::Uint(1)),
+			)]),
+			Some(Turn::type_info()),
+			&registry,
+			&mut resolver,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`Turn` has no named fields");
+	}
+
 	/// A malformed pattern errors rather than panicking inside the glob
 	/// validator, since a markup attribute is authored input.
 	#[beet_core::test]

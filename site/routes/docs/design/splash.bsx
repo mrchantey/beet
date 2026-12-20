@@ -1,0 +1,18 @@
+<!--
+The logo's splash in its forms, each derived from `design/splash.bsx` by the
+entry's derivations into `assets/splash`: the player plays the css animated
+svg beside its one sound file where the page has no runtime, and the baked
+timeline where it has one, its sound on the browser's speaker, both in the
+visitor's theme and showing the finished logo until played. The mp4 wears
+the published light tones.
+-->
+<article {RouteMeta{visibility: RouteVisibility::Unlisted}}>
+	<h1>Splash</h1>
+	<p>
+		The logo grows part by part to four boops, turns once and is named. It is authored once, in <code>site/design/LogoSplash.bsx</code>, and played here in the page's theme.
+	</p>
+	<StaticPlayer src="design/splash.bsx" folder="assets/splash" speaker="default"/>
+	<h2>Video</h2>
+	<p>The same timeline exported as an mp4, with its sound and subtitles, in the published tones.</p>
+	<video src="/assets/splash/splash.mp4" controls preload="metadata"/>
+</article>

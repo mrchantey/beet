@@ -674,14 +674,21 @@ vector_raster = ["vector", "beet_vector/raster", "beet_router?/vector"]
 # timeline as its own SMIL animation, answered as `image/svg+xml` by a render
 # accepting it, and derived by `<AnimatedSvgDerivation/>`.
 vector_animated_svg = ["vector", "beet_vector/animated_svg", "beet_router?/vector"]
-# Sound and words over time (beet_vector's `audio` and `player`): `<PlayAudio>`
-# played live on a declared `Speaker`, `<Cues>` and their WebVTT shown as
-# `<Subtitles/>`, a timeline's mix down and cues answered as `audio/wav`,
-# `audio/ogg` (natively, building libopus) and `text/vtt` by a render
-# accepting them, an animated svg and its sound played by `<StaticPlayer/>`,
-# and lines, tones and a document's mix and cues derived by
+# The `<StaticPlayer/>` declaration (beet_vector's `static_player`), an
+# animated svg and its sound played on a page with no runtime: what every
+# binary rendering such a page needs, with no audio of its own.
+vector_static_player = ["vector", "beet_vector/static_player"]
+# Sound and words over time played (beet_vector's `audio` and `player`):
+# `<PlayAudio>` played live on a declared `Speaker`, `<Cues>` shown as
+# `<Subtitles/>`, a timeline's mix down and cues answered as `audio/wav` and
+# `text/vtt` by a render accepting them, and a `<StaticPlayer/>` played from
+# its baked timeline where a runtime shows it. Builds no C, so a browser
+# runtime plays a page's players live.
+vector_player = ["vector_static_player", "beet_vector/player"]
+# `vector_player` with what derives a document's sound: `audio/ogg`, building
+# libopus, and lines, tones and a document's mix and cues derived by
 # `<SpeechDerivation/>`, `<ToneDerivation/>` and `<AudioMixDerivation/>`.
-vector_audio = ["vector", "beet_vector/audio", "beet_vector/player", "beet_vector/opus", "beet_router?/vector_audio"]
+vector_audio = ["vector_player", "beet_vector/opus", "beet_router?/vector_audio"]
 # Video (beet_vector's `video`): a document's timeline exported as an mp4 with
 # its sound and cues by `beet export-video`, and derived by
 # `<VideoDerivation/>`, natively where `ffmpeg` is installed.
@@ -947,7 +954,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui
 name = "site"
 path = "tests/site.rs"
 harness = false
-required-features = ["router", "style", "json", "markdown", "fs", "http_server", "tui", "tui_server", "quickjs", "bindings_aws_dynamo", "sqlite", "scene", "compile", "testing", "webdriver"]
+required-features = ["router", "style", "json", "markdown", "fs", "http_server", "tui", "tui_server", "quickjs", "bindings_aws_dynamo", "sqlite", "scene", "compile", "testing", "webdriver", "vector_static_player", "vector_raster"]
 
 # the deploy skill's check `b`: drive the live site (`BEET_BASE_URL`) through the
 # in-house webdriver, failing on any console error or 4xx/5xx response, and

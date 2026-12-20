@@ -1,9 +1,11 @@
 //! What a compiled scene carries and what its package record says of it:
 //! [`Imports`], the scene meta beside [`DocumentSchema`]; [`Scenes`] and
-//! [`LoadSets`], the package meta; and the instance's [`LoadRoot`] and
-//! [`Preload`].
+//! [`LoadSets`], the package meta; the instance's [`LoadRoot`] and
+//! [`Preload`]; and [`ReflectLazyReferences`], a type whose references are
+//! lazy edges.
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use bevy::reflect::CreateTypeData;
 
 /// `org.beet.core#imports`, on scene meta: every path this document references
 /// through a [`DocPath`] in any component, package absolute with its
@@ -96,6 +98,20 @@ pub struct LoadRoot;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct Preload;
+
+/// Type data marking a type whose references load on their own schedule and
+/// never as its document loads, ie a player building its document only where
+/// a runtime plays it: each [`DocPath`] it holds is an
+/// [`ImportKind::Lazy`] edge, out of every load set, so what the referenced
+/// document needs never reaches the page holding the reference. Registered
+/// as `#[reflect(LazyReferences)]`, or by
+/// `app.register_type_data::<T, ReflectLazyReferences>()`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ReflectLazyReferences;
+
+impl<T> CreateTypeData<T> for ReflectLazyReferences {
+	fn create_type_data(_input: ()) -> Self { Self }
+}
 
 /// `org.beet.core#scenes`, on a package record: every document of the
 /// package, sub packages excluded, keyed by its path in `Files`.

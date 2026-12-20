@@ -15,7 +15,7 @@ use beet_core::exports::bevy::ecs::world::DeferredWorld;
 ///
 /// Raises the device's failure to open through the world's command error
 /// handler, naming it, and a world with no async runtime holds no speaker.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
+#[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = Speaker::on_insert)]
 pub struct Speaker {
@@ -43,6 +43,12 @@ enum SpeakerAsk {
 	Play(AudioFrame),
 	/// Drop what is queued.
 	Clear,
+}
+
+/// The backend's default speaker, so `<Speaker/>` plays where the platform
+/// does.
+impl Default for Speaker {
+	fn default() -> Self { Self::new(DeviceInfo::DEFAULT) }
 }
 
 impl Speaker {

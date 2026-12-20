@@ -136,10 +136,12 @@ impl VideoExport {
 
 		// the sound and its words are read from files, the frames piped
 		let dir = TempDir::new()?;
+		let channels = sound.as_ref().map(|mix| mix.format.channels);
 		let sound = match sound {
-			Some(sound) => {
+			Some(mix) => {
 				let path = dir.join("sound.wav");
-				fs_ext::write_async(&path, sound.bytes()).await?;
+				let wav = AudioClip::Pcm(mix).into_wav()?;
+				fs_ext::write_async(&path, wav.bytes()).await?;
 				Some(path)
 			}
 			None => None,
@@ -156,7 +158,12 @@ impl VideoExport {
 		let mut child = self
 			.ffmpeg
 			.command()
-			.with_args(self.args(sound.as_ref(), cues.as_ref(), &output))
+			.with_args(self.args(
+				sound.as_ref(),
+				channels.unwrap_or(1),
+				cues.as_ref(),
+				&output,
+			))
 			.spawn_piped()?;
 		let mut stdin = child
 			.take_stdin()
@@ -251,7 +258,7 @@ impl VideoExport {
 						.mix_down();
 				let cues = Cues::of_timeline(&baked);
 				(
-					AudioClip::Pcm(mix).into_wav()?.xsome(),
+					mix.xsome(),
 					(!cues.cues.is_empty()).then(|| cues.to_webvtt()),
 				)
 			}
@@ -268,10 +275,12 @@ impl VideoExport {
 	}
 
 	/// The arguments `ffmpeg` is run with: raw frames on its input, the
-	/// sound and cues from their files, the mp4 written to `output`.
+	/// sound of `channels` and cues from their files, the mp4 written to
+	/// `output`.
 	fn args(
 		&self,
 		sound: Option<&AbsPath>,
+		channels: u16,
 		cues: Option<&AbsPath>,
 		output: &AbsPath,
 	) -> Vec<String> {
@@ -300,6 +309,9 @@ impl VideoExport {
 		for map in maps {
 			args.extend(["-map".into(), map]);
 		}
+		// 96 kbps a channel: `ffmpeg` 9.1's own aac encoder never finishes
+		// mono that opens on silence at 192 kbps
+		let bitrate = format!("{}k", 96 * channels.max(1) as u32);
 		args.extend(
 			[
 				// sRGB converted to the matrix and range players assume
@@ -324,7 +336,7 @@ impl VideoExport {
 				"-c:a",
 				"aac",
 				"-b:a",
-				"192k",
+				&bitrate,
 				"-c:s",
 				"mov_text",
 				// no creation time or metadata of its own
@@ -354,8 +366,8 @@ struct ExportParts {
 	background: Color,
 	/// How long the timeline runs.
 	duration: Duration,
-	/// The mix down as a wav, `None` with no timeline.
-	sound: Option<MediaBytes>,
+	/// The mix down, `None` with no timeline.
+	sound: Option<AudioFrame>,
 	/// The cues as WebVTT, `None` with none.
 	cues: Option<String>,
 }
@@ -377,11 +389,18 @@ mod test {
 	ease=EaseFunction::Linear {(RunOnReady, ActionOf($entity:dot))}/>
 <PlayAudio src="tone.wav" {(RunOnReady, Cues{src:"words.vtt"})}/>"##;
 
-	/// A 440 Hz tone at half scale, 48 kHz mono, half a second long.
-	fn tone() -> Vec<u8> {
+	/// A 440 Hz tone at half scale, 48 kHz mono, half a second long, after
+	/// `lead` of silence.
+	fn tone(lead: Duration) -> Vec<u8> {
+		let mut samples = vec![0.; AudioFormat::VOICE.frames_in(lead)];
+		samples.extend(signal_ext::tone(
+			440.,
+			48_000,
+			Duration::from_millis(500),
+		));
 		AudioClip::Pcm(AudioFrame::new(
 			AudioFormat::VOICE,
-			signal_ext::tone(440., 48_000, Duration::from_millis(500)),
+			samples,
 			Instant::now(),
 		))
 		.into_wav()
@@ -391,10 +410,16 @@ mod test {
 	}
 
 	/// [`BLOOM`] loaded and baked, and the site it was built at.
-	async fn bloom() -> (World, Entity) {
+	async fn bloom() -> (World, Entity) { bloom_after(Duration::ZERO).await }
+
+	/// [`BLOOM`] with its tone after `lead` of silence.
+	async fn bloom_after(lead: Duration) -> (World, Entity) {
 		let mut world = world();
 		let store = BlobStore::temp();
-		store.insert(&fwd_path!("tone.wav"), tone()).await.unwrap();
+		store
+			.insert(&fwd_path!("tone.wav"), tone(lead))
+			.await
+			.unwrap();
 		store
 			.insert(
 				&fwd_path!("words.vtt"),
@@ -512,6 +537,31 @@ mod test {
 		signal_ext::rms(&sound).xpect_close_within(0.5 / 2f32.sqrt(), 0.03);
 	}
 
+	/// Mono that opens on silence encodes, which `ffmpeg` 9.1's aac encoder
+	/// never finishes at 192 kbps.
+	#[beet_core::test(timeout_ms = 60_000)]
+	#[ignore = "needs ffmpeg: just test-video"]
+	async fn encodes_mono_opening_on_silence() {
+		let (mut world, site) = bloom_after(Duration::from_secs(1)).await;
+		let mp4 = world
+			.run_async_local_then(async move |world| {
+				small().export(&world, site).await
+			})
+			.await
+			.unwrap();
+		probe_text("ffprobe", &mp4, &[
+			"-select_streams",
+			"a",
+			"-show_entries",
+			"stream=codec_name,channels",
+			"-of",
+			"csv=p=0",
+			"{}",
+		])
+		.await
+		.xpect_eq("aac,1\n");
+	}
+
 	/// Two exports of one document are the same file.
 	#[beet_core::test(timeout_ms = 60_000)]
 	#[ignore = "needs ffmpeg: just test-video"]
@@ -544,16 +594,14 @@ mod test {
 			let expected = renderer
 				.frame(&mut world, Duration::from_millis(index as u64 * 100))
 				.unwrap()
-				.over(background)
-				.to_rgba();
-			// the mean difference a channel, lossy color at a quarter size
-			let difference = frame
-				.iter()
-				.zip(&expected)
-				.map(|(found, expected)| found.abs_diff(*expected) as u64)
-				.sum::<u64>() as f32
-				/ size as f32;
-			difference.xpect_less_than(3.);
+				.over(background);
+			// lossy color at a quarter size
+			Raster::from_rgba(UVec2::new(64, 48), frame)
+				.unwrap()
+				.agreement(&expected)
+				.unwrap()
+				.agrees_as_encoded()
+				.xpect_true();
 		}
 		// the dot's center, and the background beside a square picture
 		let pixel = |frame: usize, x: usize, y: usize| {

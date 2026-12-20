@@ -95,7 +95,8 @@ fn scalar_value(item: &DataLiteral) -> Option<Value> {
 ///
 /// A field the target does not have is an error naming both: `FromReflect`
 /// would drop it in silence, which is a declaration (a sync's `paths:".."`
-/// after the field moved) that quietly does something else.
+/// after the field moved) that quietly does something else. So is a target
+/// with no named fields at all, ie an enum.
 pub(super) fn struct_to_reflect(
 	fields: &[(SmolStr, DataLiteral)],
 	field_info: Option<&'static TypeInfo>,
@@ -110,7 +111,11 @@ pub(super) fn struct_to_reflect(
 	}
 	let struct_info = match field_info {
 		Some(TypeInfo::Struct(info)) => Some(info),
-		_ => None,
+		Some(info) => bevybail!(
+			"`{}` has no named fields, so `{{..}}` writes nothing it holds",
+			info.type_path_table().short_path()
+		),
+		None => None,
 	};
 	let mut dynamic = DynamicStruct::default();
 	for (name, literal) in fields {

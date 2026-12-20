@@ -128,6 +128,53 @@ impl ReflectFieldRef {
 	/// The `GetPath` access string for the bound field, ie `.field.path` (empty
 	/// for the whole component).
 	fn access(&self) -> String { reflect_value_ext::field_access(&self.field) }
+
+	/// Writes each binding's [`Value`] into the field it binds where its
+	/// target is among `written`, entities whose components a load just
+	/// replaced whole with what their scene holds, ie a scene plan showing
+	/// another body, an edit or a timeline's sample, where a bound field is
+	/// held as authored. So a bound field keeps its binding's value through a
+	/// load, and the next sync reads that value back, never the authored one
+	/// into the record. A binding not yet valued is left alone.
+	pub fn restore(world: &mut World, written: &HashSet<Entity>) {
+		if written.is_empty() {
+			return;
+		}
+		let registry = world.resource::<AppTypeRegistry>().clone();
+		let registry = registry.read();
+		let def_ids = world.resource::<DefIds>().clone();
+		let bindings = world
+			.query::<(Entity, &Value, &ReflectFieldRef)>()
+			.iter(world)
+			.filter(|(_, value, _)| !value.is_null())
+			.map(|(entity, _, binding)| (entity, binding.clone()))
+			.collect::<Vec<_>>();
+		for (entity, binding) in bindings {
+			let Some(target) = binding
+				.target
+				.resolve(world, entity)
+				.filter(|target| written.contains(target))
+			else {
+				continue;
+			};
+			let Some(reflect_component) = reflect_value_ext::registration(
+				world,
+				&registry,
+				&def_ids,
+				&binding.component,
+			)
+			.and_then(|registration| registration.data::<ReflectComponent>()) else {
+				continue;
+			};
+			reflect_value_ext::write_field_from_value(
+				world,
+				entity,
+				target,
+				&binding.access(),
+				reflect_component,
+			);
+		}
+	}
 }
 
 /// One-way component-source binding: mirrors a field of a component on the

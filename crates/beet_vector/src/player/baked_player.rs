@@ -12,9 +12,14 @@ use core::time::Duration;
 /// derived svg and baked once, then shown each update at the player's time by
 /// sampling the baked timeline, never by the live player its tweens would
 /// otherwise play on ([`TimelinePlayer`]), its sound the same timeline's mix
-/// down, played on the [`HeldSpeaker`] declared above it, and its captions
-/// the cues showing then. The `<audio>` and script only a page with no runtime
-/// plays are removed ([`StaticForm`]).
+/// down, played on the [`HeldSpeaker`] declared at or above it, and its
+/// captions the cues showing then. The `<audio>` and script only a page with
+/// no runtime plays are removed ([`StaticForm`]).
+///
+/// It opens at the time the static form was at, its slider's as the mount
+/// adopted it, showing its [`PlayerPoster`] where that was never moved, until
+/// it is played or sought. A [`PlayerSpeaker`] is declared as a [`Speaker`]
+/// on the `<figure>` as it adopts, so only a runtime playing it opens one.
 ///
 /// Its time is its own [`RunClock`]'s, which a [`BakedPlayer::pause`] stops
 /// by its speed, from the instant [`BakedPlayer::seek`] last set, so seeking
@@ -40,6 +45,8 @@ pub struct BakedPlayer {
 	seeked_to: Duration,
 	/// The time last shown.
 	shown: Option<Duration>,
+	/// The time shown until it is played or sought, its poster's.
+	poster: Option<Duration>,
 	/// The seconds the slider was last moved to by the player.
 	slid: Option<f64>,
 	/// The speaker its sound plays on, once one is found.
@@ -100,6 +107,7 @@ impl BakedPlayer {
 		if time >= duration {
 			Self::seek(world, player, Duration::ZERO)?;
 		}
+		world.get_mut::<Self>(player).unwrap().poster = None;
 		world.get_mut::<RunClock>(player).unwrap().speed = 1.;
 		Ok(())
 	}
@@ -131,6 +139,7 @@ impl BakedPlayer {
 		live.seeked_at = now;
 		live.seeked_to = time.min(live.duration);
 		live.shown = None;
+		live.poster = None;
 		if let Some(output) = &mut live.output {
 			output.written = None;
 			output.speaker.clear()?;
@@ -234,16 +243,32 @@ impl BakedPlayer {
 	/// How long a player's document has to load.
 	const DEADLINE: Duration = Duration::from_secs(30);
 
-	/// Holds the timeline baked at `site` on `player`, shown at its start.
+	/// Holds the timeline baked at `site` on `player`, shown at the static
+	/// form's time, else its poster, and declares its speaker.
 	fn adopted(world: &mut World, player: Entity, site: Entity) -> Result {
 		let baked = world
 			.get::<BakedTimeline>(site)
 			.cloned()
 			.ok_or_else(|| bevyhow!("{site} was baked into no timeline"))?;
+		let duration = baked.timeline().duration();
+		// where the static form was, a slider never moved holding zero
+		let picked = Self::controls::<PlayerSeek>(world, player)
+			.into_iter()
+			.find_map(|slider| {
+				world
+					.get::<Value>(slider)
+					.and_then(|value| value.as_f64().ok())
+			})
+			.filter(|seconds| *seconds > 0.)
+			.map(|seconds| Duration::from_secs_f64(seconds).min(duration));
+		let poster = match (picked, world.get::<PlayerPoster>(player)) {
+			(None, Some(PlayerPoster::End) | None) => Some(duration),
+			_ => None,
+		};
 		let live = Self {
 			site,
 			sampler: Arc::new(baked.sampler(world)?),
-			duration: baked.timeline().duration(),
+			duration,
 			cues: Arc::new(Cues::of_timeline(&baked).cues),
 			mix: Arc::new(
 				AudioMixer::of_timeline(&baked, &SampleTypes::of(world))?
@@ -254,13 +279,19 @@ impl BakedPlayer {
 				.get::<RunClock>(player)
 				.map(RunClock::now)
 				.unwrap_or_default(),
-			seeked_to: Duration::ZERO,
+			seeked_to: picked.unwrap_or_default(),
 			shown: None,
+			poster,
 			slid: None,
 			output: None,
 		};
 		let seconds = live.duration.as_secs_f64();
 		world.entity_mut(player).remove::<Adopting>().insert(live);
+		if let Some(PlayerSpeaker(device)) =
+			world.get::<PlayerSpeaker>(player).cloned()
+		{
+			world.entity_mut(player).insert(Speaker::new(device));
+		}
 		for slider in Self::controls::<PlayerSeek>(world, player) {
 			ElementWorldMut::new(world.entity_mut(slider))
 				.set_attribute("max", seconds);
@@ -346,9 +377,10 @@ impl BakedPlayer {
 		if playing && time >= live.duration {
 			world.get_mut::<RunClock>(player).unwrap().speed = 0.;
 		}
-		if live.shown != Some(time) {
-			live.sampler.apply(world, live.site, time)?;
-			live.shown = Some(time);
+		let pictured = live.poster.unwrap_or(time);
+		if live.shown != Some(pictured) {
+			live.sampler.apply(world, live.site, pictured)?;
+			live.shown = Some(pictured);
 		}
 		live.give_sound(world, player, time, playing)?;
 		// the captions, button and slider
@@ -516,10 +548,24 @@ mod test {
 	/// The rate of the speaker and the clip, so none is resampled.
 	const FORMAT: AudioFormat = AudioFormat::new(1000, 1);
 
-	/// A [`StaticPlayer`] of [`GARDEN`] shown on a surface, beside a
-	/// scripted speaker, once its runtime form is built: the world, the
-	/// player, and what the speaker heard.
+	/// A [`StaticPlayer`] of [`GARDEN`] posted at its start, shown on a
+	/// surface beside a scripted speaker, once its runtime form is built: the
+	/// world, the player, and what the speaker heard.
 	async fn player() -> (World, Entity, ScriptedOutput) {
+		player_of(
+			r#"<StaticPlayer src="garden.bsx" folder="assets/garden" poster=PlayerPoster::Start/>"#,
+			None,
+		)
+		.await
+	}
+
+	/// The player `markup` declares, of [`GARDEN`], shown on a surface beside
+	/// a scripted speaker, its slider at `slid` seconds as a mount adopting
+	/// a static form moved there leaves it, once its runtime form is built.
+	async fn player_of(
+		markup: &str,
+		slid: Option<f64>,
+	) -> (World, Entity, ScriptedOutput) {
 		let mut world = world();
 		let store = BlobStore::temp();
 		let hum = AudioFrame::new(FORMAT, vec![0.5; 1000], Instant::now());
@@ -542,11 +588,7 @@ mod test {
 		}
 		let linked = linked(&mut world, &store).await;
 		let (output, speaker) = AudioOutput::scripted(FORMAT);
-		let body = BsxParser::body(
-			&world,
-			r#"<StaticPlayer src="garden.bsx" folder="assets/garden"/>"#,
-		)
-		.unwrap();
+		let body = BsxParser::body(&world, markup).unwrap();
 		let surface = world
 			.spawn((
 				SurfaceRef::self_referential(),
@@ -561,6 +603,13 @@ mod test {
 			.insert(ChildOf(surface))
 			.id();
 		TemplatePending::settle_owned(&mut world).await;
+		if let Some(seconds) = slid {
+			let slider = world
+				.query_filtered::<Entity, With<PlayerSeek>>()
+				.single(&world)
+				.unwrap();
+			world.entity_mut(slider).insert(Value::Float(seconds));
+		}
 		for _ in 0..20 {
 			step(&mut world, 1).await;
 			if world.get::<BakedPlayer>(figure).is_some() {
@@ -611,6 +660,34 @@ mod test {
 			.unwrap()
 			.duration()
 			.xpect_eq(millis(1000));
+	}
+
+	/// Its poster, its end by default, shows until it is played, which plays
+	/// from its start.
+	#[beet_core::test]
+	async fn shows_its_poster_until_played() {
+		let (mut world, player, _) = player_of(
+			r#"<StaticPlayer src="garden.bsx" folder="assets/garden"/>"#,
+			None,
+		)
+		.await;
+		step(&mut world, 1).await;
+		radius(&mut world).xpect_eq(1.);
+		BakedPlayer::play(&mut world, player).unwrap();
+		step(&mut world, 1).await;
+		radius(&mut world).xpect_less_than(0.6);
+	}
+
+	/// Built over a static form moved to 750ms, it opens there.
+	#[beet_core::test]
+	async fn opens_where_the_static_form_was() {
+		let (mut world, _, _) = player_of(
+			r#"<StaticPlayer src="garden.bsx" folder="assets/garden"/>"#,
+			Some(0.75),
+		)
+		.await;
+		step(&mut world, 1).await;
+		radius(&mut world).xpect_close_within(0.875, 1e-3);
 	}
 
 	/// Pressing play runs its clock, the picture, captions and sound

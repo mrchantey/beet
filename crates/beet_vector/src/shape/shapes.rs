@@ -93,9 +93,10 @@ impl SvgShape for ShapeView {
 				view.width(),
 				view.height(),
 			])
+			// the page's text settings reset, as numbers resvg also reads
 			.set(
 				"style",
-				"font-optical-sizing:none;letter-spacing:normal;word-spacing:0",
+				"font-optical-sizing:none;letter-spacing:0;word-spacing:0",
 			);
 	}
 }

@@ -185,6 +185,46 @@ fn draws_in_its_scheme() {
 	(at_rest(ColorScheme::Light) != at_rest(ColorScheme::Dark)).xpect_true();
 }
 
+/// A picture whose token is declared per scheme alone draws in the light
+/// scheme where neither its frames nor its tree pin one, as its sheet's
+/// background does.
+#[beet_core::test]
+fn draws_light_where_no_scheme_is_pinned() {
+	let draw = |scheme: Option<ColorScheme>| {
+		let mut world = world();
+		world.spawn(
+			StyleToken::alias("Leaf", "Primary40")
+				.with_scheme(ColorScheme::Light),
+		);
+		world.spawn(
+			StyleToken::alias("Leaf", "Primary80")
+				.with_scheme(ColorScheme::Dark),
+		);
+		let view = world
+			.spawn(ShapeView {
+				size: Vec2::splat(2.),
+				min: None,
+			})
+			.id();
+		world.spawn((
+			CircleShape { radius: 0.5 },
+			Fill::new(Paint::parse("$token:Leaf").unwrap()),
+			ChildOf(view),
+		));
+		let renderer =
+			TimelineRenderer::new(view).with_fit(RasterFit::Width(32));
+		match scheme {
+			Some(scheme) => renderer.with_scheme(scheme),
+			None => renderer,
+		}
+		.frame(&mut world, Duration::ZERO)
+		.unwrap()
+	};
+	let light = draw(Some(ColorScheme::Light));
+	(light != draw(Some(ColorScheme::Dark))).xpect_true();
+	draw(None).xpect_eq(light);
+}
+
 /// A sheet at the timeline's boundaries and between, its labels set in the
 /// face the world declares.
 #[beet_core::test]

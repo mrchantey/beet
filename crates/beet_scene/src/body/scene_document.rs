@@ -265,20 +265,21 @@ impl SceneDocument {
 			.collect::<Vec<_>>();
 		let registry = app_registry.read();
 		let mut resources_written = false;
+		let mut written = HashSet::<Entity>::default();
 		for site in uses {
 			match plan.rebuilds_instances {
 				true => {
 					Activation::reload(world, site, prefab.clone())?;
 				}
 				false => {
-					plan.commit(
+					written.extend(plan.commit(
 						world,
 						site,
 						&registry,
 						&def_ids,
 						&next,
 						!resources_written,
-					);
+					));
 					resources_written = true;
 					plan.rebuild_instances(world, site)?;
 					if let Some(mut activation) =
@@ -290,6 +291,7 @@ impl SceneDocument {
 			}
 		}
 		drop(registry);
+		ReflectFieldRef::restore(world, &written);
 		if record {
 			let types = SampleTypes::of(world);
 			let (before, after) =
@@ -671,8 +673,10 @@ impl ScenePlan {
 
 	/// Apply the plan to the instance at `site`, through its activation's key map,
 	/// writing the resources where `write_resources` asks, once per edit
-	/// whatever the instances. Infallible by construction: every lookup it needs
-	/// was made while planning.
+	/// whatever the instances, answering each entity a component was written
+	/// to, whose bound fields [`ReflectFieldRef::restore`] then gives back
+	/// their bindings' values. Infallible by construction: every lookup it
+	/// needs was made while planning.
 	fn commit(
 		&self,
 		world: &mut World,
@@ -681,9 +685,10 @@ impl ScenePlan {
 		def_ids: &DefIds,
 		next: &Value,
 		write_resources: bool,
-	) {
+	) -> HashSet<Entity> {
+		let mut written = HashSet::default();
 		let Some((root, mut entity_map)) = Self::built(world, site) else {
-			return;
+			return written;
 		};
 		// removed entities despawn with their subtrees, which the plan proved
 		// the document no longer references
@@ -711,6 +716,9 @@ impl ScenePlan {
 		};
 		for plan in &self.entities {
 			let entity = entity_map.world(&plan.key).unwrap();
+			if !plan.apply.is_empty() {
+				written.insert(entity);
+			}
 			for component in &plan.apply {
 				apply_value(
 					world,
@@ -770,6 +778,7 @@ impl ScenePlan {
 			order_children(world, entity_map.world(&parent).unwrap(), &ordered);
 		}
 		Self::set_keys(world, site, entity_map);
+		written
 	}
 
 	/// The root and key map of the scene built at `site`, an activation's
@@ -830,8 +839,10 @@ impl ScenePlan {
 			),
 			(false, _) => {
 				let registry = app_registry.read();
-				plan.commit(world, site, &registry, &def_ids, &next, true);
+				let written =
+					plan.commit(world, site, &registry, &def_ids, &next, true);
 				drop(registry);
+				ReflectFieldRef::restore(world, &written);
 				plan.rebuild_instances(world, site)?;
 			}
 		}

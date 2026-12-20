@@ -246,25 +246,82 @@ pub fn registration_by_name<'a>(
 }
 
 /// [`registration_by_name`] for a name an entity carries, a tag or a scene
-/// body's key, so an ambiguous short path resolves in favour of its sole
-/// component or resource: a plain value type sharing the name (registered by
-/// `bevy/reflect_auto_register`, ie the data `Rule` beside the `<Rule>`
-/// component) is no candidate for a slot only a component fills.
+/// body's key: only a component, a resource or a template, so an ambiguous
+/// short path resolves to its sole carried type, and a name only a plain
+/// value type answers resolves to none. A plain value sharing the name
+/// (registered by `bevy/reflect_auto_register`, ie the data `Rule` beside
+/// the `<Rule>` component, or the css `Transform` beside bevy's) is no
+/// candidate for a slot only a component fills, so a binary lacking the
+/// component holds the name unregistered rather than misreading it.
 pub fn carried_registration_by_name<'a>(
 	registry: &'a TypeRegistry,
 	name: &str,
 ) -> Option<&'a TypeRegistration> {
 	if let Some(registration) = registration_by_name(registry, name) {
-		return Some(registration);
+		return is_carried(registration).then_some(registration);
 	}
 	if !registry.is_ambiguous(name) {
 		return None;
 	}
 	let mut carried = registry.iter().filter(|registration| {
 		registration.type_info().type_path_table().short_path() == name
-			&& (registration.data::<ReflectComponent>().is_some()
-				|| registration.data::<ReflectResource>().is_some())
+			&& is_carried(registration)
 	});
 	let first = carried.next()?;
 	carried.next().is_none().then_some(first)
+}
+
+/// Whether an entity carries `registration`'s type: a component, a resource
+/// or a template.
+fn is_carried(registration: &TypeRegistration) -> bool {
+	registration.data::<ReflectComponent>().is_some()
+		|| registration.data::<ReflectResource>().is_some()
+		|| registration
+			.data::<crate::template::ReflectTemplate>()
+			.is_some()
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use bevy_reflect::TypeRegistry;
+
+	/// A component and a plain value sharing one short path, as bevy's
+	/// `Transform` and the css one do.
+	mod component {
+		use crate::prelude::*;
+		/// The component.
+		#[derive(Default, Component, Reflect)]
+		#[reflect(Component, Default)]
+		pub struct Turn;
+	}
+	mod plain {
+		use crate::prelude::*;
+		/// The plain value.
+		#[derive(Default, Reflect)]
+		#[allow(dead_code)]
+		pub enum Turn {
+			#[default]
+			None,
+		}
+	}
+
+	/// The type path a name carried on an entity resolves to.
+	fn carried(registry: &TypeRegistry) -> Option<&'static str> {
+		reflect_ext::carried_registration_by_name(registry, "Turn")
+			.map(|registration| registration.type_info().type_path())
+	}
+
+	/// An ambiguous name resolves to its component, and a name only a plain
+	/// value answers to none, so a binary lacking the component holds it.
+	#[beet_core::test]
+	fn a_carried_name_is_never_a_plain_value() {
+		let mut registry = TypeRegistry::default();
+		registry.register::<plain::Turn>();
+		carried(&registry).xpect_none();
+		registry.register::<component::Turn>();
+		carried(&registry)
+			.unwrap()
+			.xpect_contains("component::Turn");
+	}
 }

@@ -695,7 +695,7 @@ _test-live-reload-browser *args:
 # every case compiles the one `site/` directory, and a compile retires the
 # blobs its own record no longer names.
 test-site *args:
-	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite" {{ args }} -- --test-threads=1
+	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster" {{ args }} -- --test-threads=1
 
 # beet.org on both surfaces: build the site's runtime, then every shared case
 # in a terminal and in a tab booting it, beside the tab's own: the counter's
@@ -709,7 +709,7 @@ test-site-browser *args:
 
 _test-site-browser *args:
 	just beet-site site/assets
-	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite" {{ args }} -- --include-ignored --test-threads=1
+	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster" {{ args }} -- --include-ignored --test-threads=1
 
 # The todo list's six cases in an in-process terminal.
 test-dynamic-view *args:

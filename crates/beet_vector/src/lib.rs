@@ -11,7 +11,7 @@ mod animated_svg;
 mod audio;
 #[cfg(feature = "raster")]
 mod frame;
-#[cfg(feature = "player")]
+#[cfg(feature = "static_player")]
 mod player;
 #[cfg(feature = "ui")]
 mod shape;
@@ -31,7 +31,7 @@ pub mod prelude {
 	pub use crate::audio::*;
 	#[cfg(feature = "raster")]
 	pub use crate::frame::*;
-	#[cfg(feature = "player")]
+	#[cfg(feature = "static_player")]
 	pub use crate::player::*;
 	#[cfg(feature = "ui")]
 	pub use crate::shape::*;

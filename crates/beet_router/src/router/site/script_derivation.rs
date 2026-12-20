@@ -895,15 +895,17 @@ mod test {
 	}
 
 	/// The splash's typed shapes drawn from a design (a `ScriptRecord` of the
-	/// parts call over the design's `SeedFile`), rasterized as a frame of the timeline its render bakes in
-	/// each scheme, against the svg the published files are drawn as from
-	/// the same design, which `draws_the_site_logo_unchanged` holds byte for
-	/// byte: the two forms of the logo agree, the published design's and an
-	/// edited one's, whose gap and tone move the shapes and change the
-	/// tokens. The bake waits on the answered record, so its frame samples it.
-	#[cfg(all(feature = "compile", feature = "vector"))]
+	/// parts call over the design's `SeedFile`), rasterized as the frame its
+	/// render bakes past the splash's end in each scheme, against the svg the
+	/// published files are drawn as from the same design, which
+	/// `draws_the_site_logo_unchanged` holds byte for byte: the splash ends on
+	/// the logo, the published design's and an edited one's, whose gap and
+	/// tone move the shapes and change the tokens. The bake waits on the
+	/// answered record, so its frame samples it.
+	#[cfg(all(feature = "compile", feature = "vector_audio"))]
 	#[beet_core::test]
-	async fn the_splash_draws_the_published_logo() {
+	async fn the_splash_ends_on_the_published_logo() {
+		use beet_av::prelude::*;
 		use beet_vector::prelude::*;
 		let edited =
 			include_str!("../../../../../site/design/logo/default.json")
@@ -933,6 +935,32 @@ mod test {
 			.collect::<Vec<_>>();
 		let (store, linked) =
 			test_package::link_files(&mut world, &files).await;
+		// the splash's sounds, a tenth of a second each, and its words
+		let sound = AudioClip::Pcm(AudioFrame::new(
+			AudioFormat::VOICE,
+			vec![0.; 4_800],
+			Instant::now(),
+		))
+		.into_wav()
+		.unwrap()
+		.bytes()
+		.to_vec();
+		for name in ["root", "third", "fifth", "octave", "narration"] {
+			store
+				.insert(
+					&FwdPath::new(format!("assets/splash/{name}.wav")).unwrap(),
+					sound.clone(),
+				)
+				.await
+				.unwrap();
+		}
+		store
+			.insert(
+				&fwd_path!("assets/splash/narration.vtt"),
+				"WEBVTT\n\n00:00.000 --> 00:00.100\nBeet\n",
+			)
+			.await
+			.unwrap();
 		// the svg files of each design, as the site derives them
 		let derive = |design: &str, folder: FwdPath| ScriptDerivation {
 			src: fwd_path!("scripts/logo.js").into(),
@@ -964,7 +992,9 @@ mod test {
 				let request = Request::get("/")
 					.with_header::<header::Accept>(vec![MediaType::Png])
 					.with_param(ColorSchemeParams::KEY, scheme.keyword())
-					.with_param("width", "480");
+					.with_param("width", "480")
+					// past the splash's end, which is its last frame
+					.with_param("time", "10s");
 				let png = world
 					.run_async_local_then(async move |world| {
 						DocumentRender::new(DocPath::parse(document).unwrap())

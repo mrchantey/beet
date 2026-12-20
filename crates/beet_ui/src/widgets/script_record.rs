@@ -237,6 +237,19 @@ mod test {
 			.unwrap()
 	}
 
+	/// Before its first answer the record holds nothing, so an instance
+	/// reading it reads its defaults, as one reading any record still
+	/// arriving does: here its input's record never arrives.
+	#[beet_core::test]
+	async fn reads_its_defaults_before_the_first_answer() {
+		let (mut world, root) =
+			package(&badge("Badge.props", "$record:recipe"), None).await;
+		world.run_schedule(RecordSync);
+		html(&mut world, root).xpect_contains("<p>Waiting</p>");
+		let entity = declaration(&mut world);
+		world.get::<Loading>(entity).xpect_some();
+	}
+
 	#[beet_core::test]
 	async fn answers_a_literal_input() {
 		let (mut world, root) = settled(

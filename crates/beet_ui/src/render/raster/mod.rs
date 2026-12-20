@@ -6,8 +6,9 @@
 //! [`Raster`] at the size a [`RasterFit`] asks: the one raster path of the
 //! terminal, the social cards, the icon set and a timeline frame. A picture's
 //! text is set in the faces its scope declares ([`ScopeFonts`]). Two rasters of one
-//! scene drawn by two renderers are compared by [`Agreement`], whose two
-//! metrics forgive the edges renderers draw apart, and a raster is kept as a
+//! scene drawn by two renderers, or a picture and its encode, are compared by
+//! [`Agreement`], whose metrics forgive the edges renderers draw apart and
+//! the edges an encode smears, and a raster is kept as a
 //! png snapshot compared pixel for pixel, `resvg` repeating itself exactly.
 mod svg_markup;
 pub use svg_markup::*;

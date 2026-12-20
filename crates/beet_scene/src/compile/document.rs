@@ -725,4 +725,88 @@ mod test {
 				def_ids.of(&registry, TypeId::of::<Stored>()).unwrap(),
 			]);
 	}
+
+	/// A component whose document loads on its own schedule, as a player's
+	/// does only where a runtime plays it.
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Component, Default, LazyReferences)]
+	struct Player {
+		src: Option<DocPath>,
+	}
+
+	/// A reference held by a type marked [`ReflectLazyReferences`] is a lazy
+	/// edge, so the referenced document's needs stay out of the holder's
+	/// load set.
+	#[beet_core::test]
+	fn a_lazy_references_type_makes_lazy_edges() {
+		let world = (ScenePlugin, RecordPlugin).into_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Player>();
+		let parsers = DocParsers::of(&world);
+		let files = Files(
+			[(
+				fwd_path!("splash.bsx"),
+				BlobRef::of(b"<Entity/>", MediaType::Bsx),
+			)]
+			.into_iter()
+			.collect(),
+		);
+		let namespace = Namespace::new(files, default(), default());
+		CompiledDocument::compile(
+			&parsers,
+			&namespace,
+			&FwdPath::new("page.bsx").unwrap(),
+			&MediaBytes::new_str(
+				MediaType::Bsx,
+				r#"<Entity {Player{src: "splash.bsx"}}/>"#,
+			),
+		)
+		.unwrap()
+		.record
+		.get::<Imports>()
+		.unwrap()
+		.0[&fwd_path!("splash.bsx")]
+			.kind
+			.xpect_eq(ImportKind::Lazy);
+	}
+
+	/// A plain value sharing a component's short path, as the css
+	/// `Transform` does bevy's.
+	#[derive(Default, Reflect)]
+	#[allow(dead_code)]
+	enum Turn {
+		#[default]
+		None,
+		Rotate(f32),
+	}
+
+	/// A spread naming a component this binary lacks compiles, its name held,
+	/// though a plain value of that name is registered.
+	///
+	/// REGRESSION: the held `Turn{scale:..}` was read against the plain enum,
+	/// panicking in a dynamic struct representing it.
+	#[beet_core::test]
+	fn holds_a_spread_only_a_plain_value_names() {
+		let world = (ScenePlugin, RecordPlugin).into_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Turn>();
+		let parsers = DocParsers::of(&world);
+		let path = FwdPath::new("turn.bsx").unwrap();
+		CompiledDocument::compile(
+			&parsers,
+			&Namespace::default(),
+			&path,
+			&MediaBytes::new_str(
+				MediaType::Bsx,
+				"<Entity {Turn{scale: [0, 0, 1]}}/>",
+			),
+		)
+		.unwrap()
+		.path
+		.xpect_eq(path);
+	}
 }

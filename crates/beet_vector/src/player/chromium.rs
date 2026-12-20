@@ -87,9 +87,8 @@ impl Files {
 		}
 	}
 
-	/// The page a `<StaticPlayer src="garden.bsx" folder="assets/garden"/>`
-	/// renders beside the svg.
-	async fn page(&self) -> String {
+	/// The page the player `markup` of `garden.bsx` renders beside the svg.
+	async fn page(&self, markup: &str) -> String {
 		let mut world = world_ext::ui_app()
 			.add_plugins(VectorPlugin)
 			.world_mut()
@@ -99,11 +98,7 @@ impl Files {
 			.insert(&fwd_path!("assets/garden/garden.svg"), self.svg.clone())
 			.await
 			.unwrap();
-		let body = BsxParser::body(
-			&world,
-			r#"<StaticPlayer src="garden.bsx" folder="assets/garden"/>"#,
-		)
-		.unwrap();
+		let body = BsxParser::body(&world, markup).unwrap();
 		let root = world.spawn_template(body).unwrap().insert(store).id();
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		let player = HtmlRenderer::new()
@@ -122,14 +117,24 @@ impl Files {
 	}
 }
 
-/// A browser on the served player of [`GARDEN`], with no audio output and
-/// `args` beside that, its console collected from the start.
-async fn served(args: &[&str]) -> (PageHarness, Collector<ConsoleEntry>) {
+/// The player of [`GARDEN`], showing its finished picture until played.
+const PLAYER: &str =
+	r#"<StaticPlayer src="garden.bsx" folder="assets/garden"/>"#;
+
+/// The player of [`GARDEN`] showing its first frame until played.
+const POSTED_AT_START: &str = r#"<StaticPlayer src="garden.bsx" folder="assets/garden" poster=PlayerPoster::Start/>"#;
+
+/// A browser on the served player `markup` of [`GARDEN`], launched with
+/// `args`, its console collected from the start. A test browser has no audio
+/// output.
+async fn served(
+	args: &[&str],
+	markup: &str,
+) -> (PageHarness, Collector<ConsoleEntry>) {
 	let files = Files::new().await;
-	let page = files.page().await;
+	let page = files.page(markup).await;
 	let Files { sound, cues, .. } = files;
-	let mut args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-	args.push("--disable-audio-output".into());
+	let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
 	let mut harness = PageHarness::serve_with_opts(
 		(),
 		exchange_ext::handler(move |cx| {
@@ -219,7 +224,7 @@ fn xpect_clean(console: &Collector<ConsoleEntry>) {
 #[beet_core::test(timeout_ms = 120_000)]
 #[ignore = "smoketest: chromedriver"]
 async fn plays_pauses_and_seeks() {
-	let (harness, console) = served(&[]).await;
+	let (harness, console) = served(&[], POSTED_AT_START).await;
 	// never on load, the picture at its start
 	harness
 		.evaluate_value(&format!(
@@ -261,7 +266,7 @@ async fn plays_pauses_and_seeks() {
 #[beet_core::test(timeout_ms = 120_000)]
 #[ignore = "smoketest: chromedriver"]
 async fn holds_to_the_sound() {
-	let (harness, console) = served(&[]).await;
+	let (harness, console) = served(&[], PLAYER).await;
 	// each frame's offset, how long since the last play, resume or seek,
 	// and whether it was paused, through a pause, a resume and a seek
 	let offsets = on_play(
@@ -309,12 +314,31 @@ async fn holds_to_the_sound() {
 	xpect_clean(&console);
 }
 
+/// Its poster, the finished picture, shows until play is pressed, which
+/// plays from the start.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "smoketest: chromedriver"]
+async fn shows_its_poster_until_played() {
+	xpect_finished_until_played(served(&[], PLAYER).await).await;
+}
+
 /// With reduced motion the picture is its finished one until play is
-/// pressed, which undoes the file's own query so it plays.
+/// pressed, whatever its poster, which undoes the file's own query so it
+/// plays.
 #[beet_core::test(timeout_ms = 120_000)]
 #[ignore = "smoketest: chromedriver"]
 async fn plays_with_reduced_motion() {
-	let (harness, console) = served(&["--force-prefers-reduced-motion"]).await;
+	xpect_finished_until_played(
+		served(&["--force-prefers-reduced-motion"], POSTED_AT_START).await,
+	)
+	.await;
+}
+
+/// Asserts the served player shows its finished picture, no animation
+/// running, until a press plays it from its start.
+async fn xpect_finished_until_played(
+	(harness, console): (PageHarness, Collector<ConsoleEntry>),
+) {
 	let radius =
 		"parseFloat(getComputedStyle(document.querySelector('circle')).r)";
 	number(
@@ -324,6 +348,7 @@ async fn plays_with_reduced_motion() {
 	.await
 	.xpect_eq(0.);
 	let finished = number(&harness, radius).await;
+	finished.xpect_close_within(0.8, 1e-3);
 	let seen = on_play(
 		&harness,
 		&format!(

@@ -35,6 +35,9 @@ pub struct DomRenderSet;
 /// patched exactly once.
 #[derive(SystemParam)]
 struct DomChanges<'w, 's> {
+	/// An element's tag, ie a shape that turned from a `<polygon>` into a
+	/// `<path>`.
+	tags: Query<'w, 's, Entity, (Changed<Element>, With<DomNode>)>,
 	/// A text node's content, or a control's value.
 	values: Query<
 		'w,
@@ -67,10 +70,14 @@ fn sync_dom(world: &mut World, state: &mut SystemState<DomChanges>) {
 	if changes.painted.is_empty() {
 		return;
 	}
+	let tags: Vec<Entity> = changes.tags.iter().collect();
 	let values: Vec<Entity> = changes.values.iter().collect();
 	let attributes: Vec<Entity> = changes.attributes.iter().collect();
 	let classes: Vec<Entity> = changes.classes.iter().collect();
 	let children: Vec<Entity> = changes.children.iter().collect();
+	for entity in tags {
+		sync_tag(world, entity);
+	}
 	for entity in values {
 		sync_value(world, entity);
 	}
@@ -100,6 +107,36 @@ fn sync_dom(world: &mut World, state: &mut SystemState<DomChanges>) {
 	});
 	for (entity, target) in targets {
 		sync_children(world, entity, target);
+	}
+}
+
+/// A changed [`Element`] whose node shows another tag: the element painted
+/// afresh in the node's place, its bound children moved into it, since a
+/// node's tag never changes.
+fn sync_tag(world: &mut World, entity: Entity) {
+	let (Some(node), Some(tag)) = (
+		world
+			.get::<DomNode>(entity)
+			.and_then(DomNode::element)
+			.cloned(),
+		world
+			.get::<Element>(entity)
+			.map(|element| element.tag().to_string()),
+	) else {
+		return;
+	};
+	let Some(parent) = node.parent_element() else {
+		return;
+	};
+	if DomRenderer::shows_tag(&node, &tag) {
+		return;
+	}
+	// the binding's removal takes the node with it
+	let next = node.next_sibling();
+	world.entity_mut(entity).remove::<DomNode>();
+	let painted = DomRenderer::new(parent.clone()).render(world, entity);
+	for fresh in &painted {
+		parent.insert_before(fresh, next.as_ref()).ok();
 	}
 }
 
@@ -441,6 +478,42 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use wasm_bindgen::JsCast;
+
+	/// An element whose tag changes, as a shape's does on rounding its
+	/// corners, is painted afresh where it stood, in its namespace, with its
+	/// attributes and its children, the same nodes moved into it.
+	#[beet_core::test(browser)]
+	fn a_changed_tag_paints_afresh() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<svg viewBox="0 0 2 2">
+				<polygon points="0,0 2,0 0,2"><title>"beet"</title></polygon>
+				<circle r="1"/>
+			</svg>
+		});
+		let target = paint(&mut app, host);
+		let shape = element(app.world_mut(), "polygon");
+		let title = element(app.world_mut(), "title");
+		let title = node_of(app.world(), title);
+		app.world_mut()
+			.entity_mut(shape)
+			.insert(Element::new("path"));
+		app.update();
+		let svg = target.query_selector("svg").unwrap().unwrap();
+		let path = svg.first_element_child().unwrap();
+		path.local_name().xpect_eq("path");
+		path.namespace_uri()
+			.xpect_eq(Some("http://www.w3.org/2000/svg".to_string()));
+		path.get_attribute("points")
+			.xpect_eq(Some("0,0 2,0 0,2".to_string()));
+		path.first_child().xpect_eq(Some(title));
+		path.next_element_sibling()
+			.unwrap()
+			.local_name()
+			.xpect_eq("circle");
+		svg.child_element_count().xpect_eq(2);
+		node_of(app.world(), shape).xpect_eq(web_sys::Node::from(path));
+	}
 
 	/// A changed inline style is set as its element's important properties,
 	/// its tokens as the page's sheet names them, a property it no longer

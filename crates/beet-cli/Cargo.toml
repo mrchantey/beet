@@ -241,6 +241,16 @@ web_ui = ["web", "beet/scripting", "beet/compile"]
 # +0.3 MB brotli. Every native build links the engine already (the non-wasm
 # dependency table below), so this feature only changes a wasm one.
 quickjs = ["beet/quickjs"]
+# A page's `<StaticPlayer/>` rendered as its static form, an animated svg
+# beside its sound, composed onto a binary serving pages that hold one, as
+# `quickjs` is (`features={["web_sw", "static_player"]}`). Without it such a
+# player is held unregistered and renders nothing.
+static_player = ["beet/vector_static_player"]
+# A page's `<StaticPlayer/>` played live in a browser runtime
+# (`features={["web_ui", "quickjs", "player"]}`): the document built, baked
+# and sampled in the tab, following the visitor's theme, its sound on the
+# browser's speaker (`beet/av_media_devices`).
+player = ["static_player", "beet/vector_player", "beet/av_media_devices"]
 # `beet-render.wasm`, the render middle: the browser binary plus the windowed
 # render stack (`winit` pulls bevy_default, spatial and extra), so
 # a wgpu scene `.bsx` boots in a tab without hauling the full binary's thread/tui/

@@ -2,6 +2,7 @@
 //! shown as text in its picture, [`StaticPlayer`], its animated svg and its
 //! sound on a page with no runtime, and [`BakedPlayer`], the same declaration
 //! played from its baked timeline where the page has one.
+#[cfg(feature = "player")]
 mod baked_player;
 #[cfg(all(
 	test,
@@ -11,7 +12,10 @@ mod baked_player;
 ))]
 mod chromium;
 mod static_player;
+#[cfg(feature = "player")]
 mod subtitles;
+#[cfg(feature = "player")]
 pub use baked_player::*;
 pub use static_player::*;
+#[cfg(feature = "player")]
 pub use subtitles::*;

@@ -737,12 +737,29 @@ impl<'a> TrackReader<'a> {
 		}
 	}
 
+	/// The value a track begins at, `base`, else an attribute absent, else
+	/// the default of its type: a field of a component the scene holds no
+	/// value of, ie one a component it holds requires, is the field a run
+	/// begins changing.
 	fn read_base(&self, base: Option<&Value>) -> Result<TrackValue> {
 		match (base, self.target) {
 			(Some(value), _) => self.read(value),
 			(None, TimelineTarget::Attribute) => TrackValue::Absent.xok(),
-			(None, TimelineTarget::Field(_)) => {
-				bevybail!("has no base, and only an attribute may be absent")
+			(None, TimelineTarget::Field(type_id)) => {
+				let Some(default) =
+					self.registry.get_type_data::<ReflectDefault>(type_id)
+				else {
+					bevybail!(
+						"has no base, and its type no default to begin at"
+					)
+				};
+				TrackValue::Field(
+					Arc::from(default.default()),
+					self.registry
+						.get_type_data::<ReflectInterpolate>(type_id)
+						.copied(),
+				)
+				.xok()
 			}
 		}
 	}
@@ -906,6 +923,21 @@ mod test {
 			tracks.push(address, segment, types)?;
 		}
 		tracks.xok()
+	}
+
+	/// A field of a component the scene holds no value of, ie one another
+	/// component requires, begins at its type's default.
+	#[beet_core::test]
+	fn a_field_with_no_base_begins_at_its_default() {
+		let types = types();
+		let address = field(&types, "number");
+		tracks(&types, &address, None, [])
+			.unwrap()
+			.sample_address(&address, secs(0.))
+			.unwrap()
+			.field::<f32>()
+			.unwrap()
+			.xpect_eq(0.);
 	}
 
 	/// A quarter of the way from `from` to `to` at a [`Plant`]'s `path`,
@@ -1160,15 +1192,5 @@ mod test {
 			Value::from(1.),
 		)
 		.xpect_contains("points at a component nothing registers");
-	}
-
-	#[beet_core::test]
-	fn only_an_attribute_may_be_absent() {
-		let types = types();
-		tracks(&types, &field(&types, "number"), None, [])
-			.err()
-			.unwrap()
-			.to_string()
-			.xpect_contains("only an attribute may be absent");
 	}
 }

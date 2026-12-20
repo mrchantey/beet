@@ -411,14 +411,17 @@ binary serves the records and the comments (`atproto`).
      browser runtime its live pages boot (`just build-wasm-site`, or the
      deploy's `<WasmRuntime/>`), the page set with the embedded engine, so a
      page's scripts run in the one engine the build and the terminal run them
-     in; the service worker answering a returning user's pages; and the
+     in, and the player, so the splash plays live once a page boots; the
+     service worker answering a returning user's pages; and the
      server the box runs (the deploy's `<NativeRuntime/>`). The Worker is no
      runtime of the package: its deploy builds it, with the features its
-     `<CloudflareWorkerBlock>` names -->
+     `<CloudflareWorkerBlock>` names. Each binary rendering pages carries
+     `static_player`, so the splash page's player renders wherever it is
+     served -->
 <Package name="beet-site" version="0.0.9">
-	<Runtime name="beet-site" platform="browser" features=["web_ui", "quickjs"]/>
-	<Runtime name="beet-sw" platform="browser" features=["web_sw"]/>
-	<Runtime name="beet-site-server" platform="linux-x64" features=["aws", "ssh", "geoip", "atproto", "sqlite"]/>
+	<Runtime name="beet-site" platform="browser" features=["web_ui", "quickjs", "player"]/>
+	<Runtime name="beet-sw" platform="browser" features=["web_sw", "static_player"]/>
+	<Runtime name="beet-site-server" platform="linux-x64" features=["aws", "ssh", "geoip", "atproto", "sqlite", "static_player"]/>
 </Package>
 <!-- `assets/` is hydrated from the shared bucket and gitignored, and still
      files of the package, so a release serves them -->
@@ -461,6 +464,21 @@ binary serves the records and the comments (`atproto`).
 	     variables. Declared before the icon set, which reads both. -->
 	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo" document="design/Logo.bsx" props="design/logo/default.json" resources=["ThemeTones"]/>
 	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" folder="assets/logo/page" document="design/Logo.bsx" props="design/logo/default.json" resources=["ThemeTones"] fills=DrawingFills::Variables/>
+	<!-- the logo splash, `design/splash.bsx`, and what it plays, written
+	     into `site/assets/splash` by `<Derive/>`: a boop as each part lands,
+	     the root, third, fifth and octave of C major, its name spoken by a
+	     local Kokoro with its cue, then from one bake its css animated svg,
+	     its sound and cues for the static player, and its mp4. Declared in
+	     that order, since each form plays the sounds before it. -->
+	<ToneDerivation folder="assets/splash" name="root" pitch=523.25 duration="150ms"/>
+	<ToneDerivation folder="assets/splash" name="third" pitch=659.26 duration="150ms"/>
+	<ToneDerivation folder="assets/splash" name="fifth" pitch=783.99 duration="150ms"/>
+	<ToneDerivation folder="assets/splash" name="octave" pitch=1046.5 duration="200ms"/>
+	<SpeechDerivation text="Beet, a person-centered OS for homegrown tech" folder="assets/splash" name="narration"
+	                  {OpenAiSpeechSynth{url:"http://127.0.0.1:9000/v1/audio/speech", model:"kokoro", voice:"am_michael", key:None}}/>
+	<AnimatedSvgDerivation src="design/splash.bsx" folder="assets/splash" animation=SvgAnimation::Css/>
+	<AudioMixDerivation src="design/splash.bsx" folder="assets/splash"/>
+	<VideoDerivation src="design/splash.bsx" folder="assets/splash"/>
 	<!-- Browser tabs use the square-fitted drawing, while launcher and
 	     publication icons use the regular logo. -->
 	<IconSet src="assets/logo/logo.svg" dark="assets/logo/logo-dark.svg"
@@ -717,7 +735,7 @@ binary serves the records and the comments (`atproto`).
 			     box's requests with. Its hosts are custom domains, each at the
 			     stage it names, `www` among them so the edge's redirect has
 			     proxied traffic to answer. -->
-			<CloudflareWorkerBlock bx:ref="site_worker" label="site" features=["sqlite", "atproto"] {(R2BucketRef($entity:package), ReadsSecrets([$entity:runtime_key]))}>
+			<CloudflareWorkerBlock bx:ref="site_worker" label="site" features=["sqlite", "atproto", "static_player"] {(R2BucketRef($entity:package), ReadsSecrets([$entity:runtime_key]))}>
 				<DnsRecord authority="beet.org" stage="prod"/>
 				<DnsRecord authority="www.beet.org" stage="prod"/>
 				<DnsRecord authority="dev.beet.org" stage="dev"/>

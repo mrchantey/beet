@@ -19,7 +19,12 @@
 //! drops the produced component when its backing store goes away. Both touch
 //! descendants only, never the store entity itself, so the cascade is re-entrancy
 //! safe. [`on_insert_child_of`] covers the third way an ancestor store changes,
-//! the entity (or a subtree) being parented under one after it spawned.
+//! the entity (or a subtree) being parented under one after it spawned, and
+//! [`on_insert_scope_of`] the fourth, a tree scoped to another place.
+//!
+//! The nearest store is the nearest of the entity's lineage, as
+//! [`AncestorQuery`] walks it: its parents, through each [`ScopeOf`], then
+//! the global entity.
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -77,12 +82,19 @@ impl BlobPath {
 /// entity itself produced.
 fn nearest_store<'a>(
 	entity: Entity,
-	parents: &Query<&ChildOf>,
-	stores: &'a Query<&BlobStore>,
+	stores: &'a AncestorQuery<&BlobStore>,
 ) -> Option<(Entity, &'a BlobStore)> {
-	parents.iter_ancestors(entity).find_map(|ancestor| {
-		stores.get(ancestor).ok().map(|store| (ancestor, store))
-	})
+	stores
+		.lineage(entity)
+		.into_iter()
+		.skip(1)
+		.find_map(|ancestor| {
+			stores
+				.query()
+				.get(ancestor)
+				.ok()
+				.map(|store| (ancestor, store))
+		})
 }
 
 /// (Re)compute a [`FolderPath`] entity's scoped store from its nearest ancestor store,
@@ -90,18 +102,18 @@ fn nearest_store<'a>(
 fn resolve_folder_path(
 	entity: Entity,
 	folders: &Query<&FolderPath>,
-	parents: &Query<&ChildOf>,
-	stores: &Query<&BlobStore>,
+	stores: &AncestorQuery<&BlobStore>,
 	commands: &mut Commands,
 ) {
 	let Ok(folder) = folders.get(entity) else {
 		return;
 	};
-	let Some((_, store)) = nearest_store(entity, parents, stores) else {
+	let Some((_, store)) = nearest_store(entity, stores) else {
 		return;
 	};
 	let scoped = store.with_subfolder(folder.0.clone());
 	if stores
+		.query()
 		.get(entity)
 		.is_ok_and(|current| current.same_scope(&scoped))
 	{
@@ -126,17 +138,19 @@ fn resolve_folder_path(
 fn resolve_blob_path(
 	entity: Entity,
 	blob_paths: &Query<&BlobPath>,
-	parents: &Query<&ChildOf>,
-	stores: &Query<&BlobStore>,
+	stores: &AncestorQuery<&BlobStore>,
 	blobs: &Query<&Blob>,
 	commands: &mut Commands,
 ) {
 	let Ok(blob_path) = blob_paths.get(entity) else {
 		return;
 	};
-	let Some(store) = stores.get(entity).ok().or_else(|| {
-		nearest_store(entity, parents, stores).map(|(_, store)| store)
-	}) else {
+	let Some(store) = stores
+		.query()
+		.get(entity)
+		.ok()
+		.or_else(|| nearest_store(entity, stores).map(|(_, store)| store))
+	else {
 		return;
 	};
 	let blob = store.blob(blob_path.0.clone());
@@ -153,30 +167,21 @@ fn resolve_blob_path(
 pub(crate) fn on_insert_folder_path(
 	ev: On<Insert<FolderPath>>,
 	folders: Query<&FolderPath>,
-	parents: Query<&ChildOf>,
-	stores: Query<&BlobStore>,
+	stores: AncestorQuery<&BlobStore>,
 	mut commands: Commands,
 ) {
-	resolve_folder_path(ev.entity, &folders, &parents, &stores, &mut commands);
+	resolve_folder_path(ev.entity, &folders, &stores, &mut commands);
 }
 
 /// On [`BlobPath`] insert, resolve the [`Blob`] from the nearest ancestor store.
 pub(crate) fn on_insert_blob_path(
 	ev: On<Insert<BlobPath>>,
 	blob_paths: Query<&BlobPath>,
-	parents: Query<&ChildOf>,
-	stores: Query<&BlobStore>,
+	stores: AncestorQuery<&BlobStore>,
 	blobs: Query<&Blob>,
 	mut commands: Commands,
 ) {
-	resolve_blob_path(
-		ev.entity,
-		&blob_paths,
-		&parents,
-		&stores,
-		&blobs,
-		&mut commands,
-	);
+	resolve_blob_path(ev.entity, &blob_paths, &stores, &blobs, &mut commands);
 }
 
 /// (Re)compute every [`FolderPath`]/[`BlobPath`] in `entities` against its nearest
@@ -185,18 +190,15 @@ fn resolve_paths(
 	entities: impl IntoIterator<Item = Entity>,
 	folders: &Query<&FolderPath>,
 	blob_paths: &Query<&BlobPath>,
-	parents: &Query<&ChildOf>,
-	stores: &Query<&BlobStore>,
+	stores: &AncestorQuery<&BlobStore>,
 	blobs: &Query<&Blob>,
 	commands: &mut Commands,
 ) {
 	for entity in entities {
 		if folders.contains(entity) {
-			resolve_folder_path(entity, folders, parents, stores, commands);
+			resolve_folder_path(entity, folders, stores, commands);
 		} else if blob_paths.contains(entity) {
-			resolve_blob_path(
-				entity, blob_paths, parents, stores, blobs, commands,
-			);
+			resolve_blob_path(entity, blob_paths, stores, blobs, commands);
 		}
 	}
 }
@@ -211,8 +213,7 @@ pub(crate) fn on_insert_store(
 	children: Query<&Children>,
 	folders: Query<&FolderPath>,
 	blob_paths: Query<&BlobPath>,
-	parents: Query<&ChildOf>,
-	stores: Query<&BlobStore>,
+	stores: AncestorQuery<&BlobStore>,
 	blobs: Query<&Blob>,
 	mut commands: Commands,
 ) {
@@ -220,7 +221,6 @@ pub(crate) fn on_insert_store(
 		resolve_blob_path(
 			ev.entity,
 			&blob_paths,
-			&parents,
 			&stores,
 			&blobs,
 			&mut commands,
@@ -230,7 +230,6 @@ pub(crate) fn on_insert_store(
 		children.iter_descendants(ev.entity),
 		&folders,
 		&blob_paths,
-		&parents,
 		&stores,
 		&blobs,
 		&mut commands,
@@ -245,8 +244,7 @@ pub(crate) fn on_insert_child_of(
 	children: Query<&Children>,
 	folders: Query<&FolderPath>,
 	blob_paths: Query<&BlobPath>,
-	parents: Query<&ChildOf>,
-	stores: Query<&BlobStore>,
+	stores: AncestorQuery<&BlobStore>,
 	blobs: Query<&Blob>,
 	mut commands: Commands,
 ) {
@@ -254,7 +252,29 @@ pub(crate) fn on_insert_child_of(
 		children.iter_descendants_inclusive(ev.entity),
 		&folders,
 		&blob_paths,
-		&parents,
+		&stores,
+		&blobs,
+		&mut commands,
+	);
+}
+
+/// On [`ScopeOf`] insert, re-resolve the scoped entity and its subtree, whose
+/// lookups now continue at the scope's anchor: a tree built apart from the
+/// place it belongs to, ie a document rendered in a declaration's scope,
+/// reads the store that place resolves.
+pub(crate) fn on_insert_scope_of(
+	ev: On<Insert<ScopeOf>>,
+	children: Query<&Children>,
+	folders: Query<&FolderPath>,
+	blob_paths: Query<&BlobPath>,
+	stores: AncestorQuery<&BlobStore>,
+	blobs: Query<&Blob>,
+	mut commands: Commands,
+) {
+	resolve_paths(
+		children.iter_descendants_inclusive(ev.entity),
+		&folders,
+		&blob_paths,
 		&stores,
 		&blobs,
 		&mut commands,
@@ -270,8 +290,7 @@ pub(crate) fn on_remove_store(
 	children: Query<&Children>,
 	folders: Query<&FolderPath>,
 	blob_paths: Query<&BlobPath>,
-	parents: Query<&ChildOf>,
-	stores: Query<&BlobStore>,
+	stores: AncestorQuery<&BlobStore>,
 	mut commands: Commands,
 ) {
 	// a blob beside the removed store read from it
@@ -279,7 +298,7 @@ pub(crate) fn on_remove_store(
 		commands.entity(ev.entity).try_remove::<Blob>();
 	}
 	for descendant in children.iter_descendants(ev.entity) {
-		let backed_by_removed = nearest_store(descendant, &parents, &stores)
+		let backed_by_removed = nearest_store(descendant, &stores)
 			.is_some_and(|(holder, _)| holder == ev.entity);
 		if !backed_by_removed {
 			continue;
@@ -305,12 +324,15 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// A world whose observers are the store-path resolution pair under test.
+	/// A world whose observers are the store-path resolution pair under test,
+	/// beside the global entity every lineage ends at.
 	fn store_app() -> App {
 		let mut app = App::new();
-		app.add_observer(on_insert_folder_path)
+		app.add_plugins(CorePlugin)
+			.add_observer(on_insert_folder_path)
 			.add_observer(on_insert_blob_path)
 			.add_observer(on_insert_child_of)
+			.add_observer(on_insert_scope_of)
 			.add_observer(on_insert_store)
 			.add_observer(on_remove_store);
 		app
@@ -353,6 +375,22 @@ mod test {
 		let child = child_of(app.world(), root);
 		let blob = app.world().entity(child).get::<Blob>().unwrap();
 		blob.path().to_string().xpect_eq("notes.md");
+	}
+
+	/// A [`BlobPath`] in a tree scoped to a place holding a store, with no
+	/// parent holding one, resolves its blob there, as a document rendered in
+	/// a declaration's scope reads its package's files.
+	#[beet_core::test]
+	fn blob_path_resolves_through_a_scope() {
+		let mut app = store_app();
+		let place = app.world_mut().spawn(BlobStore::temp()).id();
+		let root = app
+			.world_mut()
+			.spawn((ScopeOf(place), children![BlobPath(fwd_path!("notes.md"))]))
+			.id();
+		app.update();
+		let child = child_of(app.world(), root);
+		app.world().entity(child).get::<Blob>().xpect_some();
 	}
 
 	/// A [`FolderPath`] whose ancestor store arrives later still resolves: the

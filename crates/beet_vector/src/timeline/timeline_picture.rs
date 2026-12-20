@@ -14,7 +14,7 @@ pub(crate) struct TimelinePicture {
 	view: Entity,
 	/// The timeline and where its document was built.
 	baked: Option<BakedSite>,
-	/// The scheme it is shown in, the tree's own where `None`.
+	/// The scheme it is shown in, the tree's own where `None`, else light.
 	scheme: Option<ColorScheme>,
 }
 
@@ -139,9 +139,18 @@ impl TimelinePicture {
 	}
 
 	/// Pins the scheme and syncs the tree, after a change written outside a
-	/// timeline's show.
+	/// timeline's show. Where it is shown in no scheme and its tree wears
+	/// none, it is pinned light, as [`Self::scheme`] reads it, so a token
+	/// declared per scheme alone resolves.
 	pub fn sync(&self, world: &mut World) {
-		if let Some(scheme) = self.scheme
+		let scheme = self.scheme.or_else(|| {
+			world
+				.with_state::<AncestorQuery<&ColorScheme>, _>(|schemes| {
+					schemes.get(self.view).is_err()
+				})
+				.then_some(ColorScheme::Light)
+		});
+		if let Some(scheme) = scheme
 			&& world.get::<ColorScheme>(self.view) != Some(&scheme)
 		{
 			world.entity_mut(self.view).insert(scheme);
