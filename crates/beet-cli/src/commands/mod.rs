@@ -29,6 +29,9 @@ mod store_sync;
 // (`just check-wasm-render`).
 #[cfg(test)]
 mod browser_check;
+// the package path against the test org's PDS (`just test-atproto-live`)
+#[cfg(test)]
+mod live_test;
 #[cfg(test)]
 mod wasm_boot_check;
 #[cfg(test)]

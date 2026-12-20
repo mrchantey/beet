@@ -61,14 +61,35 @@ impl BlobRef {
 		})
 	}
 
-	/// The reference `uploadBlob` would answer for `bytes`, computed locally,
-	/// so a file compares against a record's blob without an upload.
+	/// The reference `uploadBlob` would answer for `bytes` uploaded as
+	/// `mime_type`, computed locally, so a file compares against a record's
+	/// blob without an upload. Its type is the one a PDS stores
+	/// ([`stored_type`](Self::stored_type)), which a record referencing the
+	/// blob must name.
 	pub fn of(bytes: &[u8], mime_type: MediaType) -> Self {
 		Self {
 			cid: Cid::raw(bytes),
-			mime_type,
+			mime_type: Self::stored_type(bytes, mime_type),
 			size: bytes.len() as u64,
 		}
+	}
+
+	/// The type a PDS stores `bytes` under when uploaded as `declared`: the
+	/// name its sniffer gives the content where that differs from beet's
+	/// (an icon) or no extension carries it (an executable), else
+	/// `declared`. A PDS refuses a record whose blob names another type
+	/// (`InvalidMimeType`).
+	pub fn stored_type(bytes: &[u8], declared: MediaType) -> MediaType {
+		let sniffed = match bytes {
+			[0x7F, b'E', b'L', b'F', ..] => "application/x-elf",
+			[0xCF, 0xFA, 0xED, 0xFE, ..]
+			| [0xCE, 0xFA, 0xED, 0xFE, ..]
+			| [0xCA, 0xFE, 0xBA, 0xBE, ..] => "application/x-mach-binary",
+			[b'M', b'Z', ..] => "application/x-msdownload",
+			[0x00, 0x00, 0x01, 0x00, ..] => "image/x-icon",
+			_ => return declared,
+		};
+		MediaType::Other(sniffed.into())
 	}
 }
 
@@ -140,6 +161,27 @@ mod test {
 			.as_utf8()
 			.unwrap()
 			.xpect_eq(json);
+	}
+
+	/// An executable and an icon are named as a PDS stores them, whatever
+	/// they were uploaded as, and any other content keeps its declared type.
+	#[crate::test]
+	fn names_the_type_a_pds_stores() {
+		BlobRef::of(b"\x7FELF\x02\x01", MediaType::Bytes)
+			.mime_type
+			.xpect_eq(MediaType::Other("application/x-elf".into()));
+		BlobRef::of(&[0xCF, 0xFA, 0xED, 0xFE, 0x0C], MediaType::Bytes)
+			.mime_type
+			.xpect_eq(MediaType::Other("application/x-mach-binary".into()));
+		BlobRef::of(b"MZ\x90\0", MediaType::Bytes)
+			.mime_type
+			.xpect_eq(MediaType::Other("application/x-msdownload".into()));
+		BlobRef::of(&[0, 0, 1, 0, 1, 0], MediaType::Ico)
+			.mime_type
+			.xpect_eq(MediaType::Other("image/x-icon".into()));
+		BlobRef::of(b"<svg/>", MediaType::Svg)
+			.mime_type
+			.xpect_eq(MediaType::Svg);
 	}
 
 	#[crate::test]

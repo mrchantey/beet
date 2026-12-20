@@ -68,8 +68,12 @@
 //! A test that writes to a real PDS writes to the test org,
 //! `beetmania.beet.org`, the account the `beetmania` example publishes from
 //! (its README's "Test accounts" lists it beside the test user). A live test
-//! only ever writes records it deletes again, under its own collection or
-//! publication url, so the org's own publication is never touched. Its
+//! either deletes what it writes, under its own collection or publication
+//! url, so the org's own publication is never touched, or converges, a second
+//! run writing nothing: `beet-cli`'s package path keeps the example's package
+//! in the org's `beetmania` space and its release published as the org's
+//! home, beside a `widgets` package whose release it rewrites and puts back.
+//! Its
 //! atproto OAuth session is the example's own, `BEETMANIA_BEET_ORG_OAUTH`,
 //! kept in this machine's per-user store (`UserSecretStore`, outside every
 //! checkout) by signing in once from the example, whose entry declares the

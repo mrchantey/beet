@@ -430,10 +430,12 @@ _test-pkgs-wasm pkgs *args:
 # The atproto suites that talk to the network: unauthenticated reads of real
 # accounts, and writes to the test org `beet_net`'s `atproto` module docs set
 # up, skipped with a note naming its secret when it is absent:
-# the converge, then the whole standard.site publish sequence.
+# the converge, the whole standard.site publish sequence, then the package
+# path: the example compiled into a space, released, published and booted.
 test-atproto-live *args:
 	cargo test -p beet_net --lib --features atproto,vault,fs,ureq,rustls-tls {{ args }} -- --include-ignored --include '*live_test*'
 	cargo test -p beet_router --lib --features atproto,compile,vault,beet_net/fs,beet_net/rustls-tls {{ args }} -- --include-ignored --include '*publishes_to_a_live_repo*'
+	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*live_test*'
 
 test-wasm-sqlite *args:
 	{{ _wasm-test }} -p beet_net --lib \

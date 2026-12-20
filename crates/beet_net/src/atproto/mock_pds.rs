@@ -566,11 +566,14 @@ impl MockState {
 					.map(MediaType::from_content_type)
 					.unwrap_or(MediaType::Bytes);
 				let bytes = Bytes::from(body.to_vec());
-				let blob = BlobRef::of(&bytes, mime.clone());
+				let blob = BlobRef::of(&bytes, mime);
 				if let Some(account) =
 					state.lock().unwrap().accounts.get_mut(&did)
 				{
-					account.pool.insert(blob.cid.clone(), (bytes, mime));
+					account.pool.insert(
+						blob.cid.clone(),
+						(bytes, blob.mime_type.clone()),
+					);
 				}
 				json(value!({ "blob": (Value::from_serde(&blob).unwrap()) }))
 			}
@@ -1228,13 +1231,14 @@ impl MockState {
 	}
 
 	/// Copy every pooled blob `record` references into the scope it is
-	/// written to, as a reference makes an upload the repo's.
+	/// written to, as a reference makes an upload the repo's, refusing a
+	/// reference naming another type than the upload was stored under.
 	async fn take_blobs(
 		state: &Arc<Mutex<Self>>,
 		did: &Did,
 		pds: &Pds,
 		record: &AtprotoValue,
-	) -> Result {
+	) -> Result<Option<Response>> {
 		for blob in record.blob_refs() {
 			let pooled = state
 				.lock()
@@ -1243,10 +1247,20 @@ impl MockState {
 				.get(did)
 				.and_then(|account| account.pool.get(&blob.cid).cloned());
 			if let Some((bytes, mime)) = pooled {
+				if mime != blob.mime_type {
+					return Ok(Some(bad_request(
+						"InvalidMimeType",
+						&format!(
+							"Referenced Mimetype does not match stored blob. \
+							 Expected: {mime}, Got: {}",
+							blob.mime_type
+						),
+					)));
+				}
 				pds.upload_blob(bytes, mime).await?;
 			}
 		}
-		OK
+		Ok(None)
 	}
 
 	/// The MAC headers answering `call`'s `Accept-Signature` for `profile`
@@ -1367,7 +1381,11 @@ impl MockState {
 			}
 			"com.atproto.repo.putRecord" => {
 				let record = record()?;
-				Self::take_blobs(state, &did, &pds, &record).await?;
+				if let Some(refused) =
+					Self::take_blobs(state, &did, &pds, &record).await?
+				{
+					return Ok(refused);
+				}
 				let precondition = match call.body.get("swapRecord") {
 					None => Precondition::Any,
 					Some(Value::Null) => Precondition::Absent,
@@ -1389,7 +1407,11 @@ impl MockState {
 			"com.atproto.space.putRecord"
 			| "com.atproto.space.createRecord" => {
 				let record = record()?;
-				Self::take_blobs(state, &did, &pds, &record).await?;
+				if let Some(refused) =
+					Self::take_blobs(state, &did, &pds, &record).await?
+				{
+					return Ok(refused);
+				}
 				let precondition = match call.xrpc.ends_with("createRecord") {
 					true => Precondition::Absent,
 					false => Precondition::Any,
@@ -1461,7 +1483,11 @@ impl MockState {
 					if let RecordWrite::Create { record, .. }
 					| RecordWrite::Update { record, .. } = write
 					{
-						Self::take_blobs(state, &did, &pds, record).await?;
+						if let Some(refused) =
+							Self::take_blobs(state, &did, &pds, record).await?
+						{
+							return Ok(refused);
+						}
 					}
 				}
 				let results = pds
@@ -2304,6 +2330,50 @@ mod test {
 		pds.put_record(&collection(), note("a")).await.unwrap();
 		// the push, the code and the refresh
 		mock.seen().assertions.xpect_eq(3);
+	}
+
+	/// A record names its blob as the PDS stored it, sniffed from the
+	/// content: an executable uploaded as raw bytes is stored as one, a
+	/// reference naming it raw bytes is refused, and [`BlobRef::of`]'s is
+	/// admitted, as Bluesky's PDS answers.
+	#[beet_core::test]
+	async fn a_blob_is_referenced_as_stored() {
+		let mock = MockPds::spawn(did()).await;
+		let (public, _) = mock.pds(&mock.login().await);
+		let space = public.package_space("todos").unwrap();
+		space.create_space().await.unwrap();
+		let bytes = b"\x7FELF\x02\x01\x01";
+		let blob = space
+			.upload_blob(&bytes[..], MediaType::Bytes)
+			.await
+			.unwrap();
+		blob.mime_type
+			.xpect_eq(MediaType::Other("application/x-elf".into()));
+		let record = |blob: &BlobRef| -> Rkeyed<AtprotoValue> {
+			Rkeyed::new(
+				Rkey::parse("a").unwrap(),
+				value!({ "main": (Value::from_serde(blob).unwrap()) })
+					.try_into()
+					.unwrap(),
+			)
+		};
+		let as_bytes = BlobRef {
+			mime_type: MediaType::Bytes,
+			..blob.clone()
+		};
+		space
+			.put_record(&collection(), record(&as_bytes))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("InvalidMimeType");
+		space
+			.put_record(
+				&collection(),
+				record(&BlobRef::of(bytes, MediaType::Bytes)),
+			)
+			.await
+			.unwrap();
 	}
 
 	/// A publish over one PDS copies no bytes: the public copy's reference
