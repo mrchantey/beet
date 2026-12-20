@@ -1405,6 +1405,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "beet_fork_hakoniwa"
+version = "1.8.1-beet.1"
+dependencies = [
+ "bitflags 2.13.1",
+ "caps",
+ "close_fds",
+ "libc",
+ "libcgroups",
+ "log",
+ "nix 0.29.0",
+ "oci-spec",
+ "postcard",
+ "procfs",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "beet_infra"
 version = "0.0.9"
 dependencies = [
@@ -1412,6 +1431,7 @@ dependencies = [
  "base64 0.22.1",
  "beet_action",
  "beet_core",
+ "beet_fork_hakoniwa",
  "beet_infra",
  "beet_net",
  "beet_router",
@@ -1419,7 +1439,6 @@ dependencies = [
  "blocking",
  "brotli",
  "bytes",
- "hakoniwa",
  "heck",
  "libc",
  "pretty_env_logger",
@@ -7617,27 +7636,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
-]
-
-[[package]]
-name = "hakoniwa"
-version = "1.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37bf157dfca4344f38117401ef768f982aaf39a922432e1bec6570b2c81efeb6"
-dependencies = [
- "bitflags 2.13.1",
- "caps",
- "close_fds",
- "libc",
- "libcgroups",
- "log",
- "nix 0.29.0",
- "oci-spec",
- "postcard",
- "procfs",
- "serde",
- "tempfile",
- "thiserror 2.0.21",
 ]
 
 [[package]]

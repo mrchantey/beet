@@ -293,6 +293,24 @@ impl KillOnDrop {
 		Self(Some(KillAction::Sentinel(writer))).xok()
 	}
 
+	/// `first` then `second` as one process, for a guard whose kill takes
+	/// two steps, ie a scope killed then a container's record removed.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn then(first: ChildProcess, second: ChildProcess) -> ChildProcess {
+		// each word single quoted, a quote inside closed, escaped and reopened
+		let line = |process: &ChildProcess| {
+			core::iter::once(process.command())
+				.chain(process.args())
+				.map(|word| format!("'{}'", word.replace('\'', r"'\''")))
+				.collect::<Vec<_>>()
+				.join(" ")
+		};
+		ChildProcess::new("sh").with_args([
+			"-c".into(),
+			SmolStr::from(format!("{}; exec {}", line(&first), line(&second))),
+		])
+	}
+
 	/// Lets go without killing, ie once the process has exited.
 	pub fn disarm(mut self) {
 		match self.0.take() {
@@ -338,6 +356,9 @@ pub struct EnvironmentProcess {
 	/// signal's number for a process killed by one. Holds the engine's
 	/// [`KillOnDrop`], so dropping it unresolved kills the process.
 	exit: SendBoxedFuture<Result<i32>>,
+	/// The systemd scope it runs in, its [`EnvironmentUnit`]'s, where it has
+	/// one.
+	scope: Option<SmolStr>,
 }
 
 /// Why the stdout pump stopped early.
@@ -378,8 +399,19 @@ impl EnvironmentProcess {
 			stdout,
 			stderr,
 			exit: Box::pin(exit),
+			scope: None,
 		}
 	}
+
+	/// Names the systemd scope it runs in.
+	pub fn with_scope(mut self, scope: impl Into<SmolStr>) -> Self {
+		self.scope = Some(scope.into());
+		self
+	}
+
+	/// The systemd scope it runs in, ie for its accounting, `None` where its
+	/// engine makes none.
+	pub fn scope(&self) -> Option<&str> { self.scope.as_deref() }
 
 	/// Waits for the exit code, leaving the streams to their takers.
 	pub async fn wait(self) -> Result<i32> { self.exit.await }

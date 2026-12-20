@@ -10,7 +10,10 @@ use beet_core::prelude::*;
 /// Each process runs in a container named for it, removed whole when the
 /// process's handle drops or this process is killed, since killing the
 /// `podman run` client alone leaves the container running under its
-/// monitor.
+/// monitor. On Linux the client, its monitor and the container run in one
+/// scope, their [`EnvironmentUnit`] beneath the runner's slice, with podman's
+/// own cgroups off: the scope holds the ceiling, so the client and monitor
+/// count against it, and a kill at the ceiling is answered as one.
 #[derive(Debug, Clone, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = EnvironmentEngine::on_insert::<Self>)]
@@ -51,10 +54,18 @@ impl PodmanEngine {
 			// the operator's own groups (`uucp`) open a passed device
 			args.push("--group-add=keep-groups".into());
 		}
-		if let Some(memory_mib) = environment.memory_mib {
-			// a swap limit equal to the memory limit allows no swap
-			args.push(format!("--memory={memory_mib}m").into());
-			args.push(format!("--memory-swap={memory_mib}m").into());
+		cfg_if! {
+			if #[cfg(target_os = "linux")] {
+				// the container stays in the client's scope, which holds the
+				// ceiling
+				args.push("--cgroups=disabled".into());
+			} else {
+				if let Some(memory_mib) = environment.memory_mib {
+					// a swap limit equal to the memory limit allows no swap
+					args.push(format!("--memory={memory_mib}m").into());
+					args.push(format!("--memory-swap={memory_mib}m").into());
+				}
+			}
 		}
 		match &environment.network {
 			Network::Closed => args.push("--network=none".into()),
@@ -76,24 +87,10 @@ impl PodmanEngine {
 }
 
 impl PodmanEngine {
-	/// A container's name, unique to this process and run.
-	fn container_name(spec: &EnvironmentSpec) -> String {
-		use std::sync::atomic::AtomicU64;
-		use std::sync::atomic::Ordering;
-		static RUN: AtomicU64 = AtomicU64::new(0);
-		let name = spec
-			.name()
-			.chars()
-			.map(|ch| match ch.is_ascii_alphanumeric() {
-				true => ch,
-				false => '-',
-			})
-			.collect::<String>();
-		format!(
-			"beet-env-{name}-{}-{}",
-			std::process::id(),
-			RUN.fetch_add(1, Ordering::Relaxed)
-		)
+	/// The container's name for `scope`, the scope's own less its suffix,
+	/// so the two are found by one name.
+	fn container_name(scope: &str) -> String {
+		scope.trim_end_matches(".scope").replace('_', "-")
 	}
 }
 
@@ -129,14 +126,33 @@ impl EnvironmentEngineProvider for PodmanEngine {
 		spec: &EnvironmentSpec,
 		process: &ChildProcess,
 	) -> SendBoxedFuture<Result<EnvironmentProcess>> {
-		let name = Self::container_name(spec);
+		let unit = EnvironmentUnit::new(spec);
+		let scope = unit.scope(EnvironmentUnit::next_id());
+		let name = Self::container_name(&scope);
 		let process = ChildProcess::new("podman")
 			.with_args(Self::run_args(spec, process, &name));
-		let kill = KillOnDrop::command(
-			ChildProcess::new("podman")
-				.with_args(["rm", "--force", "--time=0", &name]),
-		);
-		// `--rm` removes a container whose process exited
-		Box::pin(async move { HostEngine::spawn(process, kill?, false) })
+		// the container's record, which `--rm` leaves behind a killed client
+		let remove = ChildProcess::new("podman")
+			.with_args(["rm", "--force", "--ignore", "--time=0", &name]);
+		cfg_if! {
+			if #[cfg(target_os = "linux")] {
+				let process = unit.wrap(&scope, &process);
+				// the scope killed first, the client and monitor with it
+				let kill = KillOnDrop::command(KillOnDrop::then(
+					EnvironmentUnit::kill(&scope),
+					remove,
+				));
+				Box::pin(async move {
+					HostEngine::spawn(process, kill?, true, Some((unit, scope)))
+				})
+			} else {
+				let _ = unit;
+				let kill = KillOnDrop::command(remove);
+				// `--rm` removes a container whose process exited
+				Box::pin(async move {
+					HostEngine::spawn(process, kill?, false, None)
+				})
+			}
+		}
 	}
 }

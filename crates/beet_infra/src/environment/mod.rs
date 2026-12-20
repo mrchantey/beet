@@ -6,8 +6,10 @@
 //! the erased [`EnvironmentEngine`] on its entity, which verifies or builds
 //! the environment and starts a process in it with a live two-way stream,
 //! killed with all it started when its handle drops or this process ends,
-//! however it ends. What an engine cannot carry it refuses by name
-//! ([`EngineLimits`]):
+//! however it ends. On Linux each process runs in a systemd unit of its own
+//! beneath the slice this process runs in, ie its runner's, holding the
+//! environment's memory ceiling ([`EnvironmentUnit`]). What an engine cannot
+//! carry it refuses by name ([`EngineLimits`]):
 //!
 //! | Engine | Kind | Provisioned by | Refuses |
 //! | --- | --- | --- | --- |
@@ -25,6 +27,7 @@ mod environment;
 mod environment_actions;
 mod environment_engine;
 mod environment_query;
+mod environment_unit;
 mod fragment;
 #[cfg(all(feature = "env_sandbox", target_os = "linux"))]
 mod hakoniwa;
@@ -36,6 +39,7 @@ pub use environment::*;
 pub use environment_actions::*;
 pub use environment_engine::*;
 pub use environment_query::*;
+pub use environment_unit::*;
 pub use fragment::*;
 #[cfg(all(feature = "env_sandbox", target_os = "linux"))]
 pub use hakoniwa::*;

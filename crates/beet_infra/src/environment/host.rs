@@ -7,8 +7,9 @@ use beet_core::prelude::*;
 /// only or mask a path.
 ///
 /// On Linux each process runs in a transient systemd user scope of its own,
-/// which holds the environment's memory ceiling and is killed whole when the
-/// process exits or its handle drops, so nothing it started outlives it.
+/// its [`EnvironmentUnit`], which holds the environment's memory ceiling
+/// beneath its runner's slice and is killed whole when the process exits or
+/// its handle drops, so nothing it started outlives it.
 #[derive(Debug, Clone, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = EnvironmentEngine::on_insert::<Self>)]
@@ -37,16 +38,32 @@ impl EnvironmentEngineProvider for HostEngine {
 		spec: &EnvironmentSpec,
 		process: &ChildProcess,
 	) -> SendBoxedFuture<Result<EnvironmentProcess>> {
-		let scoped = Self::scoped(spec, process).map(|(scoped, kill)| {
-			let scoped = scoped
+		// a scope execs in place, so it starts with the variables and the
+		// directory the process does
+		let place = |started: ChildProcess| {
+			started
 				.with_envs(spec.process_envs(process))
-				.with_cwd(spec.process_cwd(process));
-			(scoped, kill)
-		});
-		Box::pin(async move {
-			let (process, kill) = scoped?;
-			Self::spawn(process, kill, true)
-		})
+				.with_cwd(spec.process_cwd(process))
+		};
+		cfg_if! {
+			if #[cfg(target_os = "linux")] {
+				let unit = EnvironmentUnit::new(spec);
+				let scope = unit.scope(EnvironmentUnit::next_id());
+				let process = place(unit.wrap(&scope, process));
+				let kill = KillOnDrop::command(EnvironmentUnit::kill(&scope));
+				Box::pin(async move {
+					Self::spawn(process, kill?, true, Some((unit, scope)))
+				})
+			} else {
+				let process = place(
+					ChildProcess::new(process.command().clone())
+						.with_args(process.args().iter().cloned()),
+				);
+				Box::pin(async move {
+					Self::spawn(process, KillOnDrop::new(|| {}), true, None)
+				})
+			}
+		}
 	}
 }
 
@@ -54,22 +71,22 @@ impl HostEngine {
 	/// Spawns `process` as it is, its stdio piped, `kill` held by its exit
 	/// beside the process itself: how every engine driven as a binary starts
 	/// that binary. With `sweep`, `kill` also runs once the process exits,
-	/// taking what it left running.
+	/// taking what it left running. Started in a unit's scope, the exit is
+	/// that unit's [`answer`](EnvironmentUnit::answer), a kill at its ceiling
+	/// failing as one.
 	pub fn spawn(
 		process: ChildProcess,
 		kill: KillOnDrop,
 		sweep: bool,
+		scope: Option<(EnvironmentUnit, SmolStr)>,
 	) -> Result<EnvironmentProcess> {
+		let scope_name = scope.as_ref().map(|(_, scope)| scope.clone());
 		let mut handle = process.spawn_piped()?;
 		let stdin = handle.take_stdin().map(|pipe| Box::new(pipe) as _);
 		let stdout = handle.take_stdout().map(|pipe| Box::new(pipe) as _);
 		let stderr = handle.take_stderr().map(|pipe| Box::new(pipe) as _);
 		EnvironmentProcess::new(stdin, stdout, stderr, async move {
 			let status = handle.status().await?;
-			match sweep {
-				true => drop(kill),
-				false => kill.disarm(),
-			}
 			// a process killed by a signal answers 128 and its number, as a
 			// shell's `$?` does
 			let signal = || {
@@ -82,79 +99,22 @@ impl HostEngine {
 					}
 				}
 			};
-			status.code().or_else(signal).unwrap_or(-1).xok()
+			let code = status.code().or_else(signal).unwrap_or(-1);
+			// read before the sweep, which would leave the scope killed
+			let answer = match scope {
+				Some((unit, scope)) => unit.answer(&scope, code).await,
+				None => code.xok(),
+			};
+			match sweep {
+				true => drop(kill),
+				false => kill.disarm(),
+			}
+			answer
+		})
+		.xmap(|process| match scope_name {
+			Some(scope) => process.with_scope(scope),
+			None => process,
 		})
 		.xok()
-	}
-
-	/// `process` inside a transient systemd scope of its own on Linux,
-	/// holding the environment's memory ceiling where it declares one, and
-	/// the guard killing the scope whole, even once this process is killed. Elsewhere `process` as it is, its
-	/// handle killing it alone.
-	fn scoped(
-		spec: &EnvironmentSpec,
-		process: &ChildProcess,
-	) -> Result<(ChildProcess, KillOnDrop)> {
-		cfg_if! {
-			if #[cfg(target_os = "linux")] {
-				let unit = Self::unit_name(spec);
-				let ceiling = spec.environment.memory_mib.map(|memory_mib| {
-					[
-						format!("--property=MemoryMax={memory_mib}M").into(),
-						"--property=MemorySwapMax=0".into(),
-					]
-				});
-				let scoped = ChildProcess::new("systemd-run").with_args(
-					[
-						"--user".into(),
-						"--scope".into(),
-						"--quiet".into(),
-						// unloaded once done, even killed at its ceiling
-						"--collect".into(),
-						SmolStr::from(format!("--unit={unit}")),
-					]
-					.into_iter()
-					.chain(ceiling.into_iter().flatten())
-					.chain(["--".into(), process.command().clone()])
-					.chain(process.args().iter().cloned()),
-				);
-				let kill = KillOnDrop::command(
-					ChildProcess::new("systemctl").with_args([
-						"--user",
-						"kill",
-						"--signal=SIGKILL",
-						"--kill-whom=all",
-						&unit,
-					]),
-				)?;
-				(scoped, kill).xok()
-			} else {
-				let unscoped = ChildProcess::new(process.command().clone())
-					.with_args(process.args().iter().cloned());
-				(unscoped, KillOnDrop::new(|| {})).xok()
-			}
-		}
-	}
-
-	/// A scope unit's name, unique to this process and run: the
-	/// environment's name with what a unit name refuses replaced.
-	#[cfg(target_os = "linux")]
-	fn unit_name(spec: &EnvironmentSpec) -> String {
-		use std::sync::atomic::AtomicU64;
-		use std::sync::atomic::Ordering;
-		static RUN: AtomicU64 = AtomicU64::new(0);
-		let name = spec
-			.name()
-			.chars()
-			.map(|ch| match ch.is_ascii_alphanumeric() || ch == '_' {
-				true => ch,
-				false => '_',
-			})
-			.collect::<String>();
-		format!(
-			"beet-env-{name}-{}-{}.scope",
-			std::process::id(),
-			RUN.fetch_add(1, Ordering::Relaxed)
-		)
 	}
 }

@@ -74,6 +74,11 @@ pub struct Environment {
 	/// beyond it; `None` leaves them bounded by the machine alone.
 	#[set_with(unwrap_option)]
 	pub memory_mib: Option<u32>,
+	/// The systemd slice its processes run beneath, ie
+	/// [`EnvironmentUnit::OOMTEST`]; `None` runs them beneath the slice this
+	/// process runs in, its runner's ([`EnvironmentUnit`]).
+	#[set_with(unwrap_option, into)]
+	pub slice: Option<SmolStr>,
 }
 
 /// A host path visible inside an environment, at the same path.

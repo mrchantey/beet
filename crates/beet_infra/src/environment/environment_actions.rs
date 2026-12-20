@@ -129,23 +129,6 @@ mod test {
 			.with_env("PATH", "/usr/bin:/bin")
 	}
 
-	/// The answer to a command holding far more than a 64MiB ceiling.
-	async fn over_the_ceiling(engine: impl Bundle) -> Result<String> {
-		call_on(
-			engine,
-			environment().with_memory_mib(64),
-			default(),
-			RunInEnvironment,
-			// `tail` holds a newline free input whole
-			Request::from_cli_str(
-				"-- sh -c 'head -c 512M /dev/zero | tail >/dev/null'",
-			),
-		)
-		.await?
-		.text()
-		.await
-	}
-
 	/// Stdout is the answer, and a failing command fails the route after it.
 	#[beet_core::test]
 	async fn runs_a_command() {
@@ -193,22 +176,6 @@ mod test {
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("lacks: tool first, tool second");
-	}
-
-	/// A command over its environment's ceiling is killed, never the machine's.
-	#[beet_core::test]
-	async fn kills_at_the_memory_ceiling() {
-		over_the_ceiling(HostEngine)
-			.await
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("exited 137");
-		#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
-		over_the_ceiling(HakoniwaEngine)
-			.await
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("exited 137");
 	}
 
 	/// Each engine a case runs on, as the component landing it.
@@ -297,6 +264,20 @@ mod test {
 						request,
 					)
 					.await
+				}
+			}
+		}
+
+		/// The engine's handle for `spec`, building the container's image
+		/// first.
+		async fn handle(self, spec: &EnvironmentSpec) -> EnvironmentEngine {
+			match self {
+				Self::Host => EnvironmentEngine::new(HostEngine),
+				#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
+				Self::Sandbox => EnvironmentEngine::new(HakoniwaEngine),
+				Self::Container => {
+					Self::build_image(&spec.environment).await;
+					EnvironmentEngine::new(PodmanEngine)
 				}
 			}
 		}
@@ -556,6 +537,67 @@ mod test {
 		}
 	}
 
+	/// Each engine runs its process in a unit of its own beneath the slice
+	/// this process runs in, ie its runner's.
+	#[beet_core::test(timeout_ms = 300_000)]
+	async fn runs_beneath_its_slice() {
+		let slice = EnvironmentUnit::new(&EnvironmentSpec {
+			environment: Environment::default(),
+			fragments: default(),
+		})
+		.slice()
+		.to_string();
+		for engine in Engine::all() {
+			let dir = TempDir::new().unwrap();
+			let spec = EnvironmentSpec {
+				environment: Engine::environment(&dir),
+				fragments: vec![Engine::fragment()],
+			};
+			let process = engine
+				.handle(&spec)
+				.await
+				.start(&spec, &ChildProcess::new("sleep").with_args(["30"]))
+				.await
+				.unwrap();
+			let scope = process.scope().unwrap().to_string();
+			// `systemd-run` makes the scope once started
+			let placed = within(10, async || {
+				ChildProcess::new("systemctl")
+					.with_args(["--user", "show", "--property=Slice", &scope])
+					.run_async_stdout()
+					.await
+					.unwrap_or_default()
+					== format!("Slice={slice}\n")
+			})
+			.await;
+			(engine, placed).xpect_eq((engine, true));
+		}
+	}
+
+	/// A command over its environment's ceiling is killed in its own unit,
+	/// never the machine's, and answered as killed at the ceiling, in the
+	/// group a watcher stays quiet about.
+	#[beet_core::test(timeout_ms = 300_000)]
+	async fn kills_at_the_memory_ceiling() {
+		for engine in Engine::all() {
+			let dir = TempDir::new().unwrap();
+			let err = engine
+				.run(
+					Engine::environment(&dir)
+						.with_memory_mib(256)
+						.with_slice(EnvironmentUnit::OOMTEST),
+					// `tail` holds a newline free input whole
+					"sh -c 'head -c 1G /dev/zero | tail >/dev/null'",
+				)
+				.await
+				.unwrap_err()
+				.to_string();
+			(engine, err.contains("memory ceiling of 256MiB"))
+				.xpect_eq((engine, true));
+			err.xpect_contains("the unit oomtest-engine_cases-");
+		}
+	}
+
 	/// A process left unread for longer than an idle thread lives still
 	/// runs to its end: a sandbox dies with the thread that forked it.
 	#[beet_core::test(timeout_ms = 300_000)]
@@ -566,16 +608,9 @@ mod test {
 				environment: Engine::environment(&dir),
 				fragments: vec![Engine::fragment()],
 			};
-			let handle = match engine {
-				Engine::Host => EnvironmentEngine::new(HostEngine),
-				#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
-				Engine::Sandbox => EnvironmentEngine::new(HakoniwaEngine),
-				Engine::Container => {
-					Engine::build_image(&spec.environment).await;
-					EnvironmentEngine::new(PodmanEngine)
-				}
-			};
-			let process = handle
+			let process = engine
+				.handle(&spec)
+				.await
 				.start(
 					&spec,
 					&ChildProcess::new("sh")

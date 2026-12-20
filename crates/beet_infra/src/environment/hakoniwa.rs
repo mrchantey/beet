@@ -9,6 +9,10 @@ use beet_core::prelude::*;
 /// environment declares, [`UserIds::Subordinate`] through `newuidmap` and
 /// `newgidmap`.
 ///
+/// Each process runs in a scope of its own, its [`EnvironmentUnit`] beneath
+/// its runner's slice, which hakoniwa makes before the process starts and
+/// which holds the environment's memory ceiling.
+///
 /// hakoniwa forks this process and sets the namespaces up before its `exec`,
 /// its fork dying with the thread that made it, so each process is started
 /// and waited on by a thread of its own that lives exactly as long. The
@@ -24,11 +28,12 @@ impl HakoniwaEngine {
 	const ROOTFS: [&str; 7] =
 		["/bin", "/etc", "/lib", "/lib64", "/lib32", "/sbin", "/usr"];
 
-	/// The container a process starts in, declared from `spec` and the
-	/// variables the process starts with.
+	/// The container a process starts in, declared from `spec`, the
+	/// variables the process starts with and the unit it runs in.
 	fn container(
 		spec: &EnvironmentSpec,
 		envs: &[(SmolStr, SmolStr)],
+		unit: &EnvironmentUnit,
 	) -> Result<hakoniwa::Container> {
 		let environment = &spec.environment;
 		let mut container = hakoniwa::Container::new();
@@ -64,16 +69,20 @@ impl HakoniwaEngine {
 		if spec.devices().next().is_some() {
 			container.bindmount_ro("/sys", "/sys");
 		}
-		// a cgroup of its own under the user's systemd, which kills the
+		// the unit's scope, made whatever the ceiling, which kills the
 		// sandbox's processes together at the ceiling rather than the machine's
-		if let Some(memory_mib) = environment.memory_mib {
+		let mut resources = hakoniwa::cgroups::Resources::default();
+		if let Some(memory_mib) = unit.memory_mib() {
 			let bytes = memory_mib as i64 * 1024 * 1024;
 			let mut memory = hakoniwa::cgroups::Memory::default();
+			// memory and swap together, so no swap beyond it
 			memory.limit(bytes).swap(bytes);
-			let mut resources = hakoniwa::cgroups::Resources::default();
 			resources.memory(memory);
-			container.cgroups_resources(resources);
 		}
+		container
+			.cgroups_resources(resources)
+			.cgroups_slice(unit.slice())
+			.cgroups_scope_prefix(unit.prefix());
 		// a podman inside reads which cgroup version the host runs
 		if environment.ids == UserIds::Subordinate {
 			let (uid, gid) = SubordinateIds::current()?;
@@ -194,7 +203,8 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 		process: &ChildProcess,
 	) -> SendBoxedFuture<Result<EnvironmentProcess>> {
 		let envs = spec.process_envs(process);
-		let container = Self::container(spec, &envs);
+		let unit = EnvironmentUnit::new(spec);
+		let container = Self::container(spec, &envs, &unit);
 		let cwd = spec.process_cwd(process);
 		let program = Self::resolve(process.command(), &envs);
 		let args = process
@@ -234,10 +244,27 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 						child.stdout.take(),
 						child.stderr.take(),
 					);
-					spawned_send.send_blocking(Ok((pipes, pidfd))).ok();
-					exited_send.send_blocking(child.wait()).ok();
+					let scope = unit.scope(child.id());
+					spawned_send
+						.send_blocking(Ok((pipes, pidfd, scope.clone())))
+						.ok();
+					// the scope is delegated, which systemd watches no memory of,
+					// so its kills are read as they happen until the exit
+					let kills = MemoryEvents::open(&unit, &scope)
+						.zip(PidFd::open(child.id()))
+						.map(|(events, exit)| events.kills_until(&exit))
+						.unwrap_or_default();
+					let answer = child
+						.wait()
+						.map_err(|err| bevyhow!("sandbox wait: {err}"))
+						.and_then(Self::exit_code)
+						.and_then(|code| match kills {
+							0 => Ok(code),
+							_ => Err(unit.killed(&scope)),
+						});
+					exited_send.send_blocking(answer).ok();
 				})?;
-			let ((stdin, stdout, stderr), pidfd) = spawned
+			let ((stdin, stdout, stderr), pidfd, scope) = spawned
 				.recv()
 				.await
 				.map_err(|_| bevyhow!("sandbox spawn: its thread ended"))?
@@ -253,27 +280,34 @@ impl EnvironmentEngineProvider for HakoniwaEngine {
 			let stderr =
 				stderr.map(|pipe| Box::new(blocking::Unblock::new(pipe)) as _);
 			EnvironmentProcess::new(stdin, stdout, stderr, async move {
-				let status = exited
+				let answer = exited
 					.recv()
 					.await
-					.map_err(|_| bevyhow!("sandbox wait: its thread ended"))?
-					.map_err(|err| bevyhow!("sandbox wait: {err}"))?;
+					.map_err(|_| bevyhow!("sandbox wait: its thread ended"))?;
 				kill.disarm();
-				match status.exit_code {
-					Some(code) => Ok(code),
-					// the whole sandbox killed, ie at its memory ceiling or by
-					// its dropped handle, its process with it
-					None if status.reason == Self::KILLED => Ok(128 + 9),
-					// a setup failure inside never ran the program
-					None if status.code == Self::SETUP_FAILURE => {
-						bevybail!("sandbox: {}", status.reason)
-					}
-					// a signal, 128 + its number
-					None => Ok(status.code),
-				}
+				answer
 			})
+			.with_scope(scope)
 			.xok()
 		})
+	}
+}
+
+impl HakoniwaEngine {
+	/// The code a finished sandbox answers.
+	fn exit_code(status: hakoniwa::ExitStatus) -> Result<i32> {
+		match status.exit_code {
+			Some(code) => Ok(code),
+			// the whole sandbox killed, ie at its memory ceiling or by its
+			// dropped handle, its process with it
+			None if status.reason == Self::KILLED => Ok(128 + 9),
+			// a setup failure inside never ran the program
+			None if status.code == Self::SETUP_FAILURE => {
+				bevybail!("sandbox: {}", status.reason)
+			}
+			// a signal, 128 + its number
+			None => Ok(status.code),
+		}
 	}
 }
 
@@ -308,6 +342,62 @@ impl PidFd {
 				core::ptr::null::<libc::siginfo_t>(),
 				0u32,
 			);
+		}
+	}
+}
+
+/// A cgroup's `memory.events`, which the kernel bumps and wakes a poller on
+/// as it kills in the cgroup for want of memory.
+struct MemoryEvents(std::fs::File);
+
+impl MemoryEvents {
+	/// `scope`'s, `None` where it has no cgroup.
+	fn open(unit: &EnvironmentUnit, scope: &str) -> Option<Self> {
+		let path = unit.cgroup(scope)?.join("memory.events");
+		std::fs::File::open(path).ok().map(Self)
+	}
+
+	/// How many processes the kernel has killed in it, `None` once the
+	/// cgroup is removed.
+	fn kills(&self) -> Option<u64> {
+		use std::os::unix::fs::FileExt;
+		let mut buffer = [0u8; 512];
+		let read = self.0.read_at(&mut buffer, 0).ok()?;
+		String::from_utf8_lossy(&buffer[..read])
+			.lines()
+			.find_map(|line| line.strip_prefix("oom_kill "))
+			.and_then(|count| count.trim().parse().ok())
+	}
+
+	/// Blocks until `process` exits, answering the most kills read: each is
+	/// read as the kernel announces it, while the cgroup still stands.
+	fn kills_until(&self, process: &PidFd) -> u64 {
+		use std::os::fd::AsRawFd;
+		let mut kills = self.kills().unwrap_or_default();
+		loop {
+			let mut fds = [
+				libc::pollfd {
+					fd: process.0.as_raw_fd(),
+					events: libc::POLLIN,
+					revents: 0,
+				},
+				libc::pollfd {
+					fd: self.0.as_raw_fd(),
+					events: libc::POLLPRI,
+					revents: 0,
+				},
+			];
+			// SAFETY: two valid descriptors, waiting with no timeout
+			let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+			kills = kills.max(self.kills().unwrap_or_default());
+			// a pidfd reads once its process has exited
+			let exited = fds[0].revents & libc::POLLIN != 0;
+			let interrupted = ready < 0
+				&& std::io::Error::last_os_error().kind()
+					== std::io::ErrorKind::Interrupted;
+			if exited || (ready < 0 && !interrupted) {
+				return kills;
+			}
 		}
 	}
 }
