@@ -1,7 +1,7 @@
 +++
 title = "Teaching"
 description = "Teaching coding in classrooms and on YouTube."
-created = "2026-12-17"
+created = "2017"
 image_url = "/assets/@pete/pete-youtube-teaching.png"
 link_url = "https://youtube.com/c/chantey"
 DateRange = "2017/.."

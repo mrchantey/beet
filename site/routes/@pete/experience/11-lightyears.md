@@ -1,7 +1,7 @@
 +++
 title = "Lightyears, an AR installation"
 description = "An AR portal at the Powerhouse Museum celebrating the women who made major contributions to astronomy in Australia."
-created = "2026-12-17"
+created = "2019"
 video_url = "https://youtu.be/juOpOus0BVw"
 DateRange = "2019/2020"
 

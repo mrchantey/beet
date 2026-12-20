@@ -39,7 +39,7 @@ A publication announces three kinds of thing, each its own post:
 
 - **A folder.** Every listed folder index inside a publication, the declaring one included, is announced, its text the index's `description` and its date the index's `created`, both of which `beet check` requires of it. A folder has no standard site document, so its card refs the publication alone. It is named by its route path, `--announce=presentations`, the root's by `--announce=/`. A folder's index is never an article, whatever its `created`: it gets no article header, no feed entry and no document.
 - **A dated page.** Every listed dated page is a document, and its announcement refs it.
-- **A dated document with no page.** A document no `<RoutesFolder/>` serves is announced all the same, its card embedding its `link_url`, `video_url` or `image_url`, the first it declares, and it gets no document. Having no route, it is named by its package path, `--announce=routes/@pete/experience/1-nao.md`.
+- **A dated document with no page.** A document no `<RoutesFolder/>` serves is announced all the same, its card embedding its `link_url`, `video_url` or `image_url`, the first it declares, and it gets no document. Having no route, it is named by its package path, `--announce=routes/@pete/experience/9-nao.md`.
 
 An undated document is never announced.
 

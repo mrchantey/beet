@@ -1,7 +1,7 @@
 +++
 title = "Intermediate Representations for Reactive Structures"
 description = "Networking in Bevy with ECS replication, presented online at Bevy Meetup #9 on 6 March 2025."
-created = "2026-12-17"
+created = "2025-03-06"
 authors = ["Pete Hayman"]
 video_url = "https://youtu.be/JeXOajFv8Dk"
 

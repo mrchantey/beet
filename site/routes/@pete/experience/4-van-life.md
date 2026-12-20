@@ -1,7 +1,7 @@
 +++
 title = "Van life"
 description = "Living in a van and working at festivals, from bar staff and traffic control to venue lighting and networking."
-created = "2026-12-17"
+created = "2014"
 image_url = "/assets/@pete/pete-wapengo.jpg"
 DateRange = "2014/2016"
 

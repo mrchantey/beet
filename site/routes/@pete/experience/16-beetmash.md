@@ -1,7 +1,7 @@
 +++
 title = "Beetmash"
 description = "Founder of a company for malleable software applied in education and upskilling."
-created = "2026-12-17"
+created = "2023"
 link_url = "https://beetmash.com"
 DateRange = "2023/.."
 

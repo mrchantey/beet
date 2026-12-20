@@ -1,7 +1,7 @@
 +++
 title = "Sydney VR Hackathon"
 description = "Second prize of nine teams, writing the 3D flocking system."
-created = "2026-12-17"
+created = "2017"
 DateRange = "2017/2017"
 
 [RouteMeta]

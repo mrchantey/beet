@@ -1,7 +1,7 @@
 +++
 title = "VR for HP and Devika"
 description = "A VR contractor creating apps for HP laptops and Sally Fitzgibbons Surfboard Painter, its texture painting moved to the GPU."
-created = "2026-12-17"
+created = "2020"
 video_url = "https://youtu.be/_bffJw2lvnw"
 DateRange = "2020/2021"
 

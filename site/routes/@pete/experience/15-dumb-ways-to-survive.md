@@ -1,7 +1,7 @@
 +++
 title = "Dumb Ways to Survive, for Netflix Games"
 description = "A software engineer at PlaySide Studios, designing and implementing the enemy AI."
-created = "2026-12-17"
+created = "2022"
 video_url = "https://youtu.be/d9bRM27QjuY"
 DateRange = "2022/2023"
 

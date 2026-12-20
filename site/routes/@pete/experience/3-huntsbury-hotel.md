@@ -1,7 +1,7 @@
 +++
 title = "Huntsbury Hotel"
 description = "Duty manager of a Sydney pub, directing its staff and balancing its tills."
-created = "2026-12-17"
+created = "2013"
 DateRange = "2013/2014"
 
 [RouteMeta]

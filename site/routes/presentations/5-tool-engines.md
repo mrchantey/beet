@@ -1,7 +1,7 @@
 +++
 title = "Tool Engines"
 description = "What long-lived, moddable game engines can teach the rest of software, presented at Local-first Conf in Berlin on 13 July 2026."
-created = "2026-12-17"
+created = "2026-07-13"
 authors = ["Pete Hayman"]
 video_url = "https://youtu.be/eRpMQhOR93U"
 

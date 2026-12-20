@@ -1,7 +1,7 @@
 +++
 title = "NAO, humanoids in aged care"
 description = "VR and robotics specialist at Mark Moran Vaucluse, letting aged care staff program NAO humanoid robots through a real-time instructions web interface."
-created = "2026-12-17"
+created = "2018"
 video_url = "https://youtu.be/JKZQMVu10WI"
 DateRange = "2018/2019"
 

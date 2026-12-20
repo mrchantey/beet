@@ -1,7 +1,7 @@
 +++
 title = "Blue Pie Records"
 description = "Content manager of a 100,000 song database, a full time role landed by automating the internship that managed it."
-created = "2026-12-17"
+created = "2012"
 DateRange = "2012/2014"
 
 [RouteMeta]

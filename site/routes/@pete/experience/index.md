@@ -1,7 +1,7 @@
 +++
 title = "Experience"
 description = "A career spanning robots, games, teaching and the web, on the way to building beet."
-created = "2026-12-17"
+created = "2003"
 
 [RouteMeta]
 order = 1
