@@ -95,7 +95,12 @@ Layouts nest, so the blog is a subtree with its own chrome: the root
 `<RoutesFolder/>` excludes `blog/**` and a second, scoped one under `<Route
 path="blog">` serves those posts instead, wrapping them in `ArticleLayout`
 INSIDE the site `Layout`. The presentations are a subtree wearing the same
-chrome, each talk's page a post whose video is the talk. Urls are unchanged, since a listed route composes
+chrome, each talk's page a post whose video is the talk. Each route also
+declares a `FrontmatterBody`, which of a page's frontmatter fields it opens
+with, so a post never repeats its title, byline or video by hand, and
+`@pete/experience` is its own route for its entries' title, video and image;
+a page's own `[FrontmatterBody]` replaces its route's, and a folder's index
+opens with only its own. Urls are unchanged, since a listed route composes
 its ancestors' paths either way.
 
 `site/assets` is a real directory whose source of record is the site's own shared
@@ -560,7 +565,7 @@ binary serves the records and the comments (`atproto`).
 			     purge of the Worker's cache -->
 			<ServeTables prefix="_tables" {StoreRef($entity:tables)}/>
 			<PurgeCache path="_cache/purge"/>
-			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**", "presentations/**"]}/>
+			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**", "presentations/**", "@pete/experience/**"]}/>
 			<!-- the blog is its own url subtree so it can wear its own chrome: the
 			     posts are discovered here rather than by the root folder (which excludes
 			     them), so they render inside `ArticleLayout` nested within the site
@@ -570,7 +575,7 @@ binary serves the records and the comments (`atproto`).
 			     The redirects are the urls the blog served at before its posts were
 			     named: the files stay numbered so they read in order, and every link
 			     ever published keeps resolving, with a 301 to the name. -->
-			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
+			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))} {FrontmatterBody{title: true, byline: true, video: true}}>
 				<RoutesFolder src="routes/blog"/>
 				<!-- the feed belongs to the blog, so it is declared in the blog:
 				     it serves at /blog/rss.xml and carries these posts alone. -->
@@ -593,8 +598,13 @@ binary serves the records and the comments (`atproto`).
 			</Route>
 			<!-- the presentations wear the blog's chrome, each talk's page its
 			     byline, its video and the replies to its announcement -->
-			<Route path="presentations" {Layout(Document("templates/ArticleLayout.bsx"))}>
+			<Route path="presentations" {Layout(Document("templates/ArticleLayout.bsx"))} {FrontmatterBody{title: true, byline: true, video: true}}>
 				<RoutesFolder src="routes/presentations"/>
+			</Route>
+			<!-- each experience opens with its title, its video and its image,
+			     from its frontmatter -->
+			<Route path="@pete/experience" {FrontmatterBody{title: true, video: true, image: true}}>
+				<RoutesFolder src="routes/@pete/experience"/>
 			</Route>
 			<AssetsFolder src="assets" cache="1h"/>
 			<!-- the site's own scripts, tracked source unlike `assets`: the

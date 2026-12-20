@@ -39,6 +39,8 @@ A first item announcement refuses while its folder's is neither posted nor named
 
 Bluesky's AppView never shows an edit, so a post it collapsed or dated wrongly shows anew only when `--reannounce=<name>` deletes it and posts it afresh, its posted replies with it, losing its replies, reposts and likes: dry run first, expecting `would remove` and `would create` for the post and each reply. After the sync, the probe names any announcement missing from its account's author feed and the `--reannounce` for it.
 
+beet.org's root, its folders and talks, and pete.beet.org's publication go live once, by [go-live.md](go-live.md).
+
 A publish that refuses naming `--adopt` means a publication moved to a folder above its own (ie the blog's into the site's) and has not been adopted yet; run [the adoption](#adopting-a-moved-publication) first.
 
 ## Is prod cut over?
@@ -57,11 +59,11 @@ Once cut over, the sync builds the runtimes and derived files, pushes the releas
 1. Rehearse on beetmania first, its own accounts signed in (`just beetmania atproto/login beetmania.beet.org`, `just beetmania atproto/login beetlover.beet.org`), with the same verbs (`just beetmania social publish ..`, `just beetmania sync --stage=prod`, `just beetmania social probe --stage=prod`). Its almanac is already adopted, so a further `--adopt` there refuses.
 2. Dry run:
    ```sh
-   talks="--only=presentations/thinking-spatially --only=presentations/better-game-dev --only=presentations/intermediate-representations-for-reactive-structures --only=presentations/unifying-the-fuller-stack-with-ecs --only=presentations/tool-engines"
+   talks="--only=presentations/cosmic-simulation --only=presentations/better-game-dev --only=presentations/intermediate-representations-for-reactive-structures --only=presentations/unifying-the-fuller-stack-with-ecs --only=presentations/tool-engines"
    just site-social publish --adopt=https://beet.org/blog $talks --dry-run
    ```
    Expect `adopting the publication at https://beet.org/blog as https://beet.org`, `would update` for the publication `3n34doib5mggb` and the three published documents (`3n34dokl57dgb`, `3n455oemxkhba`, `3n4pcfh42p6pk`), five `would create` documents (the talks, no announcement), `would update` for the three announcements (`3n3ktcgprjt6l`, `3n45fja6r3u2h`, `3n4pcfp56bipk`), dated their pages' `created` rather than the day they were posted (`blog/full-stack-bevy` one second past midnight, after the blog's index sharing its day), each followed by its document again, the three reposts `unchanged`, `would update derived/standard-site.json`, and `would update` for any lexicon a type change touched since the last run. Stop on any `would delete`, a sixth created document or a created post.
-3. Run it without `--dry-run`, then sync and probe as above. Prod served no well-known record for `/blog` before the cutover, so the adoption leaves nothing live behind; the root's well-known record and each page's `<link>` arrive with the next release.
+3. Run it without `--dry-run` in the same sitting as the release that first serves the root's folders, right before its sync, then probe as above. Announce the folders and talks only after that sync, once the pages they link resolve. Prod served no well-known record for `/blog` before the cutover, so the adoption leaves nothing live behind; the root's well-known record and each page's `<link>` arrive with the next release.
 4. Log it in [log.md](log.md). A second `--adopt` refuses, the root already holding the publication.
 
 ## Changing the pipeline

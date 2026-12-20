@@ -9,6 +9,8 @@ mod date_range;
 pub use date_range::*;
 mod folder_meta;
 pub use folder_meta::*;
+mod frontmatter_body;
+pub use frontmatter_body::*;
 mod sort_order;
 pub use sort_order::*;
 #[cfg(feature = "scene")]

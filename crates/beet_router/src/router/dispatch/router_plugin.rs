@@ -219,9 +219,9 @@ impl Plugin for RouterPlugin {
 					FolderIndex,
 					// a form over a route's inputs, invoking it on submission
 					RouteFormPlugin,
-					// the article chrome a blog layout places above the post body,
-					// rendered from the page's own `DocMeta`
-					ArticleHeader,
+					// the opening a layout places above a page's body, the fields
+					// of its own `DocMeta` its `FrontmatterBody` names
+					FrontmatterHeader,
 					YouTubeEmbed,
 					// the page shell a layout wraps its pages in, a tool's as it
 					// stands (`<Router {Layout(Template("PageShell"))}>`) and a

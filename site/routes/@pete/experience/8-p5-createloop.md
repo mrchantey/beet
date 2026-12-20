@@ -1,6 +1,6 @@
 +++
 title = "p5.createLoop"
-description = "An officially listed p5.js library for exporting looping computer graphics as GIFs, with over a hundred stars on GitHub."
+description = "An officially listed p5.js library for looping computer graphics and exporting as GIFs."
 created = "2018"
 link_url = "https://www.npmjs.com/package/p5.createloop"
 DateRange = "2018/2018"
@@ -9,6 +9,4 @@ DateRange = "2018/2018"
 slug = "p5-createloop"
 +++
 
-# p5.createLoop
-
-Authored an [officially listed](https://p5js.org/libraries/) [p5.js library](https://www.npmjs.com/package/p5.createloop) providing looping utilities for seamless animated GIFs, with over a hundred stars on GitHub.
+Authored a [p5.js npm package](https://www.npmjs.com/package/p5.createloop) providing looping utilities for seamless animated GIFs, officially listed on the [p5.js site](https://p5js.org/libraries/) with over a hundred stars on [GitHub](https://github.com/mrchantey/p5.createLoop).

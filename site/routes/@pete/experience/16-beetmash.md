@@ -9,6 +9,4 @@ DateRange = "2023/.."
 slug = "beetmash"
 +++
 
-# Beetmash
-
 I founded [Beetmash](https://beetmash.com), a company for malleable software applied in education and upskilling, built on [beet](https://beet.org).

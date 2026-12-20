@@ -20,10 +20,10 @@ mod page_shell;
 mod speech_derivation;
 #[cfg(feature = "vector_audio")]
 mod tone_derivation;
-// the article chrome (`<ArticleHeader/>`, `<YouTubeEmbed/>`) a layout places
-// above a post's body. std-only: it renders through the beet_ui widget layer.
+// the frontmatter a page opens with (`<FrontmatterHeader/>`, `<YouTubeEmbed/>`),
+// placed by a layout. std-only: it renders through the beet_ui widget layer.
 #[cfg(feature = "std")]
-mod article_header;
+mod frontmatter_header;
 // the browser half of server islands: vendored fixi, beet's adapter and the
 // managed control options it reads
 #[cfg(feature = "std")]
@@ -86,14 +86,14 @@ mod visits;
 
 #[cfg(feature = "vector")]
 pub use animated_svg_derivation::*;
-#[cfg(feature = "std")]
-pub use article_header::*;
 #[cfg(all(feature = "vector_audio", not(target_arch = "wasm32")))]
 pub use audio_mix_derivation::*;
 #[cfg(feature = "std")]
 pub use fixi::*;
 #[cfg(feature = "std")]
 pub use folder_index::*;
+#[cfg(feature = "std")]
+pub use frontmatter_header::*;
 #[cfg(feature = "std")]
 pub use help::*;
 #[cfg(feature = "std")]

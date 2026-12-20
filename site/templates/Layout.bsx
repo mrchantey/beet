@@ -3,7 +3,10 @@ The document layout wrapping every route: the site's whole chrome, its header,
 sidebar and footer, composed on the crate's page shell, `<PageShell>` in its
 document flow, which owns only the document itself (the route's `<head>`, the
 web head chrome and the body's `page` and color-scheme classes). The layout
-middleware transcludes each route's body into the `<slot/>` inside `<main>`.
+middleware transcludes each route's body into the `<slot/>` inside `<main>`,
+below `<FrontmatterHeader/>`, which opens the page with the fields of its
+frontmatter its `FrontmatterBody` names, a page's own or its route's in
+`main.bsx`, so no page repeats its title, description, video or image by hand.
 
 The `head` slot preloads the self hosted Inter the brand type names, its faces
 declared once as `<FontFace>` in `Styles.bsx`, which the page sheet writes. The icons
@@ -75,6 +78,7 @@ showing it. A terminal records at its navigator instead.
 	<div class="container">
 		<RouteSidebar home=false/>
 		<main>
+			<FrontmatterHeader/>
 			<slot/>
 		</main>
 	</div>

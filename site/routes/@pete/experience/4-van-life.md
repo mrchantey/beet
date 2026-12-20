@@ -1,6 +1,6 @@
 +++
 title = "Van life"
-description = "Living in a van and working at festivals, from bar staff and traffic control to venue lighting and networking."
+description = "Living in a van and working at festivals across Australia."
 created = "2014"
 image_url = "/assets/@pete/pete-wapengo.jpg"
 DateRange = "2014/2016"
@@ -9,11 +9,7 @@ DateRange = "2014/2016"
 slug = "van-life"
 +++
 
-# Van life
-
 Living in a van and working at festivals up and down the east coast.
-
-![Living in a van and working at festivals](/assets/@pete/pete-wapengo.jpg)
 
 ## Festival work
 

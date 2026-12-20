@@ -391,7 +391,7 @@ fn carries_default_slot(
 /// of the layout's own, so the descent must reach the real content element.
 ///
 /// The descent stops at a level that declares slots of its own, since those ARE
-/// the layout's: a chrome-only layout (`<ArticleHeader/><slot/>`) puts its
+/// the layout's: a chrome-only layout (`<FrontmatterHeader/><slot/>`) puts its
 /// `<slot>` beside an element rather than inside one, and descending would anchor
 /// the body inside that element, a sibling of the slot it belongs in.
 ///

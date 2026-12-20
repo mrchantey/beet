@@ -3,7 +3,7 @@ The blog listing, generated from each post's frontmatter: <FolderIndex/> lists
 the posts in this document's folder, newest first. The `{DocMeta{..}}` spread
 is the page's metadata, what frontmatter is to a markdown page, its `created`
 the date of the folder's announcement, and the heading is written here because
-`<ArticleHeader/>` renders nothing for a folder's index.
+a folder's index takes no `FrontmatterBody` from its route, declaring none.
 -->
 <Entity {DocMeta{title: "The Beetmania Almanac", description: "News, harvests and the odd experiment from the Beetmania patch.", created: "2025-03-14"}} {RouteMeta{sidebar_label: "Almanac", order: 2, expanded: true}}>
 	<h1>The Beetmania Almanac</h1>

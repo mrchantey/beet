@@ -56,12 +56,14 @@ impl Plugin for ParsePlugin {
 		// its script on a click.
 		#[cfg(feature = "scene")]
 		app.install_types::<crate::prelude::BsxDefaultsPlugin>();
-		// a document's root metadata, its route's, its span's and its
-		// folder's, which frontmatter declares and writes
+		// a document's root metadata, its route's, its span's, its folder's
+		// and which of it the body opens with, which frontmatter declares and
+		// writes
 		app.register_type::<DocMeta>()
 			.register_type::<RouteMeta>()
 			.register_type::<DateRange>()
 			.register_type::<FolderMeta>()
+			.register_type::<FrontmatterBody>()
 			.register_type::<InlineBlob>();
 		LiteralParser::register::<DateRange>(DateRange::literal_parser());
 		// how a listing is ordered, ie `sort="order desc"`

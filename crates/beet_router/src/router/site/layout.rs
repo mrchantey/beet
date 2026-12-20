@@ -36,9 +36,9 @@
 //! `<main>` and what a layout put inside it, `--root=content` only the route
 //! content the layouts transclude, and no `--root` the whole page.
 //!
-//! The two differ by what an inner layout adds inside `<main>`. The site's
-//! `ArticleLayout` renders `ArticleHeader` (the `<h1>` title, the byline and
-//! the companion video, all from `DocMeta`) above the post: a `main` render
+//! The two differ by what a layout adds inside `<main>`. The site's `Layout`
+//! renders `FrontmatterHeader` (the `<h1>` title, the byline and the companion
+//! video a post's route declares, all from `DocMeta`) above the post: a `main` render
 //! keeps that header, which a reader asking for the main content wants, and a
 //! `content` render leaves it out, which every syndication target wants since
 //! its record already carries the title and dates.
@@ -778,7 +778,7 @@ mod test {
 	/// The shapes a layout document may take: the `<slot/>` is not always inside
 	/// an element, and the body must reach it in every one.
 	///
-	/// A chrome-only layout (`<ArticleHeader/><slot/>`) is the regression this
+	/// A chrome-only layout (`<FrontmatterHeader/><slot/>`) is the regression this
 	/// covers: a multi-root document anchored its transcluded body inside the
 	/// FIRST element it found, a sibling of the slot the body belonged in, and a
 	/// bare `<slot/>` passthrough built its target onto the very entity holding

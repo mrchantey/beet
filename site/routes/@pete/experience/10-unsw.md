@@ -9,11 +9,7 @@ DateRange = "2019/2020"
 slug = "unsw"
 +++
 
-# UNSW
-
 Studying [Interactive Media](https://youtu.be/B2I_v4tGxww) at UNSW.
-
-<YouTubeEmbed url="https://youtu.be/B2I_v4tGxww" title="Birdcage Clock presentation"/>
 
 ![Birdcage Clock](/assets/@pete/birdcage-clock.jpg)
 

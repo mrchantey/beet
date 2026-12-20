@@ -306,8 +306,9 @@ pub(crate) mod test_fixtures {
 
 	/// The fixture site wearing layouts as `site/` declares its own: a
 	/// document shell (a head, a nav, a `<main>` around the page, a footer) on
-	/// every page, and inside it the article layout, `<ArticleHeader/>` above
-	/// the post, on the blog's dated post `blog/full-stack-bevy`.
+	/// every page, and inside it the article layout, `<FrontmatterHeader/>`
+	/// above the post its route declares an article's opening for, on the
+	/// blog's dated post `blog/full-stack-bevy`.
 	#[cfg(feature = "compile")]
 	pub async fn spawn_layout_router(world: &mut World) -> Entity {
 		let store = BlobStore::temp();
@@ -317,7 +318,7 @@ pub(crate) mod test_fixtures {
 				"<html><head><title>Beet</title><style>main { margin: 0 }</style></head>\
 				 <body><nav>Home</nav><main><slot/></main><footer>Bye</footer></body></html>",
 			),
-			("ArticleLayout.bsx", "<ArticleHeader/><slot/>"),
+			("ArticleLayout.bsx", "<FrontmatterHeader/><slot/>"),
 		] {
 			store
 				.insert(&FwdPath::new(path).unwrap(), source)
@@ -339,6 +340,7 @@ pub(crate) mod test_fixtures {
 					(
 						PathPartial::new("blog"),
 						Layout::document(fwd_path!("ArticleLayout.bsx")),
+						FrontmatterBody::ARTICLE,
 						children![page(
 							"full-stack-bevy",
 							post("Full Stack Bevy", "2025-07-11")

@@ -1,6 +1,6 @@
 +++
 title = "NAO, humanoids in aged care"
-description = "VR and robotics specialist at Mark Moran Vaucluse, letting aged care staff program NAO humanoid robots through a real-time instructions web interface."
+description = "Exploring applications for humanoid robots in aged care."
 created = "2018"
 video_url = "https://youtu.be/JKZQMVu10WI"
 DateRange = "2018/2019"
@@ -9,8 +9,4 @@ DateRange = "2018/2019"
 slug = "nao"
 +++
 
-# NAO, humanoids in aged care
-
-As the VR and robotics specialist at Mark Moran Vaucluse, an aged care facility, I developed software for its NAO humanoid robots. A real-time instructions web interface let the staff modify what the robots do, without a programmer in the room.
-
-<YouTubeEmbed url="https://youtu.be/JKZQMVu10WI" title="NAO robot demo"/>
+As VR and Robotics Specialist at the Mark Moran Vaucluse aged care facility I developed 'Improvise', a malleable layer over the humanoid robots allowing the staff to design behaviors without technical assistance.

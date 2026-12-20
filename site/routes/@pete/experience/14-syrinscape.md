@@ -9,6 +9,4 @@ DateRange = "2021/2022"
 slug = "syrinscape"
 +++
 
-# Syrinscape, a Dungeons and Dragons audio engine
-
 As a software engineer at [Syrinscape](https://syrinscape.com/), I led the port of its legacy Unity audio engine to the [web](https://syrinscape.com/web-player/), cutting the friction for a new user from 10 minutes to 10 seconds.

@@ -118,7 +118,7 @@
 //!
 //! # The companion video
 //!
-//! A post's companion video is its `DocMeta::video_url`, which `ArticleHeader`
+//! A post's companion video is its `DocMeta::video_url`, which `FrontmatterHeader`
 //! renders and a `--root=content` render therefore leaves out. The renderer
 //! reads it off the `DocMeta` on the render root, as the cover image reads
 //! `social_image_url`, and leads the document with it: a `blocks.iframe` of
