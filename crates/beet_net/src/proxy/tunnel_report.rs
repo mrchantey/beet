@@ -106,7 +106,8 @@ pub enum TunnelOutcome {
 	MethodNotAllowed,
 	/// No valid credential: `407` with a fresh challenge.
 	Unauthorized,
-	/// The port is off the allowlist: `403`.
+	/// The decider refused the target, or it is on a private network:
+	/// `403`.
 	Forbidden,
 	/// Every tunnel is taken: `503`.
 	OverLimit,

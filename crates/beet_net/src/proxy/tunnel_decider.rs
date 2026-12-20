@@ -15,7 +15,8 @@ use core::future::Future;
 /// the address its name resolved to, unless it is told
 /// [`allow_private_targets`](ForwardProxy::allow_private_targets).
 ///
-/// [`AllowedPorts`] is the decider a proxy has unless given another.
+/// [`AllowedPorts`] is the decider a proxy has unless given another,
+/// [`AllowedHosts`] one admitting the hosts its rules name.
 pub trait TunnelDecider: 'static + Send + Sync + fmt::Debug {
 	/// Answer whether `ask`'s client may reach its target.
 	fn decide(&self, ask: &TunnelAsk) -> impl Future<Output = TunnelDecision>;
@@ -90,7 +91,7 @@ pub enum TunnelDecision {
 /// 	.xpect_eq(TunnelDecision::Refuse("port 22 is not allowed".into()));
 /// # });
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Deref)]
+#[derive(Debug, Clone, PartialEq, Eq, Deref, Reflect)]
 pub struct AllowedPorts(pub Vec<u16>);
 
 impl Default for AllowedPorts {
