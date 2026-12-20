@@ -12,7 +12,18 @@ use bevy::reflect::TypeRegistration;
 /// that are its fields, ie `<Rule>`, whose attributes are style declarations.
 /// Register `#[reflect(FromElement)]` and the lowering hands its tag here,
 /// its value the component as a save would write it. Read with no world.
+///
+/// A binding values one of its [`BOUND_ATTRIBUTES`](Self::BOUND_ATTRIBUTES)
+/// as it values an html attribute: the attribute is an entity of its own
+/// ([`Attribute`]), its [`Value`] synced from the source, which the component
+/// reads at run time, so `<StyleToken value=$prop:tone>` follows its prop.
+/// [`from_element`](Self::from_element) still sees the binding as written,
+/// and refuses one valuing any other attribute.
 pub trait FromElement: Sized {
+	/// The attributes a binding may value, none unless the component reads
+	/// them from its attribute entities.
+	const BOUND_ATTRIBUTES: &'static [&'static str] = &[];
+
 	/// Read the component off `element`, its directives rewritten.
 	fn from_element(element: &BsxElement) -> Result<Self>;
 }
@@ -22,6 +33,17 @@ pub trait FromElement: Sized {
 #[derive(Clone)]
 pub struct ReflectFromElement {
 	from_element: fn(&BsxElement) -> Result<Box<dyn Reflect>>,
+	/// [`FromElement::BOUND_ATTRIBUTES`].
+	bound_attributes: &'static [&'static str],
+}
+
+impl ReflectFromElement {
+	/// Whether `attr` is an attribute a binding values, lowered as the
+	/// element's own.
+	fn binds(&self, attr: &BsxAttribute) -> bool {
+		self.bound_attributes.contains(&attr.key.as_str())
+			&& matches!(attr.value, AttrValue::Expr(ValueExpr::Binding(_)))
+	}
 }
 
 impl<T: FromElement + Reflect> CreateTypeData<T> for ReflectFromElement {
@@ -31,6 +53,7 @@ impl<T: FromElement + Reflect> CreateTypeData<T> for ReflectFromElement {
 				T::from_element(element)
 					.map(|value| Box::new(value) as Box<dyn Reflect>)
 			},
+			bound_attributes: T::BOUND_ATTRIBUTES,
 		}
 	}
 }
@@ -290,13 +313,22 @@ impl Lowering<'_> {
 		let component =
 			self.parsers.def_ids().of(self.types, info.type_id())?;
 		self.entity(key).insert(component.as_str(), value);
-		if registration.data::<ReflectFromElement>().is_none() {
-			self.field_bindings(el, registration, key, component)?;
-			for attr in el
-				.plain_attributes()
-				.filter(|attr| Self::is_element_attribute(attr, registration))
-			{
-				self.html_attribute(attr, key)?;
+		match registration.data::<ReflectFromElement>() {
+			Some(from_element) => {
+				for attr in el
+					.plain_attributes()
+					.filter(|attr| from_element.binds(attr))
+				{
+					self.html_attribute(attr, key)?;
+				}
+			}
+			None => {
+				self.field_bindings(el, registration, key, component)?;
+				for attr in el.plain_attributes().filter(|attr| {
+					Self::is_element_attribute(attr, registration)
+				}) {
+					self.html_attribute(attr, key)?;
+				}
 			}
 		}
 		for (prop, binding) in bound_props {
@@ -712,5 +744,34 @@ mod test {
 			.to_string()
 			.xpect_contains("neither slots children nor binds props")
 			.xpect_contains("`<Instance ..>`");
+	}
+
+	/// A spread names a type as a tag does, so an ambiguous short path is its
+	/// sole component, ie bevy's `Transform` beside the css one, and a bound
+	/// field becomes a bound attribute rather than a null in a held value.
+	#[beet_core::test]
+	fn a_spread_binds_the_sole_component_of_an_ambiguous_name() {
+		mod plain {
+			use beet_core::prelude::*;
+			/// A plain value sharing the component's short path.
+			#[derive(Reflect)]
+			#[allow(dead_code)]
+			pub struct Path {
+				path: SmolStr,
+			}
+		}
+		let world = world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<plain::Path>();
+		let body =
+			BsxParser::body(&world, r#"<Entity {Path{path: $prop:tip}}/>"#)
+				.unwrap();
+		let entity = &body.entities[&EntityKey::parse("0").unwrap()];
+		entity.contains_typed::<Path>().xpect_true();
+		body.entities
+			.contains_key(&EntityKey::parse("0/@path").unwrap())
+			.xpect_true();
 	}
 }

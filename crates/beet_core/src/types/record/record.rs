@@ -470,6 +470,14 @@ pub struct InlineHome(#[entities] pub Entity);
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
 pub struct ImpliedRecord;
 
+/// Marks an entity whose [`Record`] a component on it produces from inputs
+/// of its own, ie a script's answer (`ScriptRecord`): a binding valuing one
+/// of the entity's own fields reads the record it was authored under, never
+/// the one it produces, as an instance's props read the caller's, while
+/// what sits beneath it reads the produced one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+pub struct RecordProducer;
+
 /// Marks an entity whose inline [`Record`] is its scene's: one a document
 /// authored there, the root its bindings are at home on ([`InlineHome`]), or
 /// the one a seed is read into, its seed the default. What tells it from a

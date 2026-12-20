@@ -15,6 +15,10 @@ pub struct RecordResolver<'w, 's> {
 	record_refs: AncestorQuery<'w, 's, &'static RecordRef>,
 	/// whether each record is an [`ImpliedRecord`]
 	records: Query<'w, 's, Has<ImpliedRecord>, With<Record>>,
+	/// each element a [`RecordProducer`] produces the record of
+	producers: Query<'w, 's, (), With<RecordProducer>>,
+	/// the element an attribute entity belongs to
+	attributes: Query<'w, 's, &'static AttributeOf>,
 	props: Query<'w, 's, (), With<Props>>,
 	homes: Query<'w, 's, &'static InlineHome>,
 }
@@ -52,7 +56,17 @@ impl RecordResolver<'_, '_> {
 					.ancestors_inclusive(subject)
 					.find_map(|entity| self.homes.get(entity).ok())
 					.map(|home| home.0);
+				// a producer's own fields read the record above it
+				let producer = self
+					.attributes
+					.get(subject)
+					.map(|attribute| **attribute)
+					.unwrap_or(subject)
+					.xmap(|element| {
+						self.producers.contains(element).then_some(element)
+					});
 				self.ancestors_inclusive(subject)
+					.filter(|entity| Some(*entity) != producer)
 					.find_map(|entity| match self.record_ref(entity) {
 						Some(record) => Some(record),
 						None => self

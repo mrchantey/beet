@@ -135,6 +135,42 @@ impl InstancePrefab {
 	/// The document's schema, `None` for one declaring no field.
 	pub fn schema(&self) -> Option<&DocumentSchema> { self.schema.as_ref() }
 
+	/// A design of this document, `value` or its defaults where `None`,
+	/// completed against its fields within its package
+	/// ([`DocumentSchema::complete_design`]): the props a derivation draws.
+	/// `design` names it in a refusal, ie `` `design/logo/default.json` ``.
+	///
+	/// ## Errors
+	/// Errors when the document declares no field, and as
+	/// [`DocumentSchema::complete_design`] does.
+	pub async fn complete_design(
+		&self,
+		world: &AsyncWorld,
+		design: impl 'static + Send + core::fmt::Display,
+		value: Option<Value>,
+	) -> Result<Value> {
+		let schema = self.schema.clone().ok_or_else(|| {
+			bevyhow!(
+				"`{}` declares no field, so it shapes no design",
+				self.path
+			)
+		})?;
+		let (package, path) = (self.package.clone(), self.path.clone());
+		world
+			.with(move |world: &mut World| {
+				let schemas =
+					world.get_resource_or_init::<SchemaRegistry>().clone();
+				let types = world.resource::<AppTypeRegistry>().clone();
+				let types = types.read();
+				let resolver = SchemaResolver::new(&schemas, &types)
+					.with_package(&package);
+				async_ext::try_block_on(
+					schema.complete_design(resolver, &design, &path, value),
+				)
+			})
+			.await?
+	}
+
 	/// Why the document's fields do not fold into a schema, where they do
 	/// not.
 	pub fn refused(&self) -> Option<&SmolStr> { self.refused.as_ref() }

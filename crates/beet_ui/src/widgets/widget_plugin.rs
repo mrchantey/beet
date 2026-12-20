@@ -158,7 +158,10 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	#[cfg(all(feature = "net", feature = "scene"))]
 	app.install_types::<super::inline_svg::InlineSvg>();
 	#[cfg(feature = "scripting")]
-	app.install_types::<super::script_picture::ScriptPicture>();
+	app.install_types::<(
+		super::script_picture::ScriptPicture,
+		super::script_record::ScriptRecord,
+	)>();
 	#[cfg(feature = "style")]
 	app.install_types::<(Stylesheet, ThemeData)>();
 }

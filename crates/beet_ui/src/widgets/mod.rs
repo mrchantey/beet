@@ -13,7 +13,8 @@
 //! edit the scene a page is, [`chrome`] the page frame, [`browser`] the
 //! web-target `<style>`/`<script>` emitters, [`debug`] the ones that
 //! surface the running runtime to whoever is working on it, and, with
-//! `scripting`, `ScriptPicture` the picture a drawing script draws, and
+//! `scripting`, `ScriptPicture` the picture a drawing script draws,
+//! `ScriptRecord` a record a drawing script answers, and
 //! `InlineSvg` an svg of the package placed inline. Everything is
 //! re-exported flat, so an author names a widget, not its domain.
 //!
@@ -80,7 +81,11 @@ pub(crate) mod scene_editor;
 mod schema_ui;
 // a drawing script runs on beet_action's `Script`
 #[cfg(feature = "scripting")]
+mod script_call;
+#[cfg(feature = "scripting")]
 mod script_picture;
+#[cfg(feature = "scripting")]
+mod script_record;
 /// Shared harness for the widget tests.
 #[cfg(test)]
 pub(crate) mod test_ext;
@@ -111,6 +116,8 @@ pub use scene_editor::*;
 pub use schema_ui::*;
 #[cfg(feature = "scripting")]
 pub use script_picture::*;
+#[cfg(feature = "scripting")]
+pub use script_record::*;
 pub use toast::*;
 pub(crate) use widget_plugin::widget_plugin;
 // `button::Button` collides with bevy's deprecated `bevy::ui::widget::Button`,

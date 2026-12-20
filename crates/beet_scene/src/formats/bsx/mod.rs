@@ -186,7 +186,9 @@
 //! a [`ReflectSourceRef`], ie `<Show when=$entity:Instance/DateRange.end>`),
 //! and as spread-tuple items
 //! (`{(Slider{value:3}, $entity:Slider.value)}`), pairing a component insert with
-//! a binding on the same entity.
+//! a binding on the same entity. A tag read from its whole element
+//! ([`FromElement`]) binds only the attributes it names, each an attribute
+//! entity it reads at run time, ie `<StyleToken value=$prop:tone/>`.
 //!
 //! ## HTML's words and beet's
 //!

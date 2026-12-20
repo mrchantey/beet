@@ -1,10 +1,10 @@
 //! `<ScriptPicture/>`: a drawing of a document's props, redrawn as they
 //! change.
+use super::script_call::ScriptCall;
+use super::script_call::ScriptCaller;
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
-use bevy::ecs::change_detection::ComponentTicks;
 use bevy::ecs::change_detection::Tick;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
@@ -34,7 +34,7 @@ use bevy::ecs::world::DeferredWorld;
 /// flight and one queued behind it, the queued one the newest input.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
-#[require(PictureDraws)]
+#[require(PictureDraws, ScriptCall)]
 #[component(on_add = ScriptPicture::on_add)]
 pub struct ScriptPicture {
 	/// The drawing script, a file of the package.
@@ -52,34 +52,13 @@ pub struct ScriptPicture {
 	pub alt: SmolStr,
 }
 
-/// What a [`ScriptPicture`] has drawn and is drawing.
+/// What a [`ScriptPicture`] shows and holds.
 #[derive(Debug, Default, Component)]
 struct PictureDraws {
-	/// The newest input asked for, drawn, in flight or queued, `None` until
-	/// the first drawing is asked for. An input equal to it draws nothing.
-	latest: Option<Value>,
-	/// One drawing in flight, and whether another was asked for meanwhile,
-	/// drawn from [`latest`](Self::latest) once it lands.
-	drawing: CoalescingTrigger,
-	/// The script last read.
-	script: Option<ReadScript>,
+	/// The first drawing's hold on the build, until it lands.
+	first: Option<PendingGuard>,
 	/// The `<img>` showing the picture, once one has landed.
 	image: Option<Entity>,
-}
-
-/// A drawing script as read for a declaration's `src` and `call`.
-#[derive(Debug, Clone)]
-struct ReadScript {
-	src: DocPath,
-	call: SmolStr,
-	script: DrawingScript,
-}
-
-impl ReadScript {
-	/// Whether this is the script `picture` draws with.
-	fn draws(&self, picture: &ScriptPicture) -> bool {
-		self.src == picture.src && self.call == picture.call
-	}
 }
 
 /// Registers the picture and its redraws, served at the async sync point
@@ -90,8 +69,79 @@ impl TypeInstaller for ScriptPicture {
 			.register_type::<Self>()
 			.add_systems(
 				Update,
-				redraw_pictures.run_if(any_with_component::<Self>),
+				ScriptCall::recall::<Self>.run_if(any_with_component::<Self>),
 			);
+	}
+}
+
+impl ScriptCaller for ScriptPicture {
+	fn src(&self) -> &DocPath { &self.src }
+	fn call(&self) -> &SmolStr { &self.call }
+	fn resources(&self) -> &[ReflectName] { &self.resources }
+
+	/// The nearest instance's props with the overrides assigned.
+	fn props(
+		&self,
+		world: &mut World,
+		entity: Entity,
+	) -> Result<Option<Value>> {
+		let instance = Self::props_entity(world, entity);
+		let mut props = world
+			.get::<Props>(instance)
+			.map(|props| props.0.clone())
+			.unwrap_or_else(|| Value::Map(default()));
+		for (path, value) in self.overrides.iter() {
+			props.set_path(
+				&FieldPath::parse(path).into_inner(),
+				value.clone(),
+			)?;
+		}
+		props.xsome().xok()
+	}
+
+	fn props_changed(
+		world: &mut World,
+		entity: Entity,
+		last_run: Tick,
+		this_run: Tick,
+	) -> bool {
+		let instance = Self::props_entity(world, entity);
+		world
+			.entity(instance)
+			.get_change_ticks::<Props>()
+			.is_some_and(|ticks| ticks.is_changed(last_run, this_run))
+	}
+
+	/// Show the svg answered, resolving the first drawing's hold on the
+	/// build. A failed first drawing is a failed build.
+	fn land(world: &mut World, entity: Entity, answer: Result<Value>) {
+		let first = world
+			.get_mut::<PictureDraws>(entity)
+			.and_then(|mut draws| draws.first.take());
+		let call = world
+			.get::<Self>(entity)
+			.map(|picture| picture.call.clone())
+			.unwrap_or_default();
+		match answer
+			.and_then(|value| Drawing::answered(&call, value)?.into_text())
+		{
+			Ok(svg) => {
+				let url = Url::from_media_bytes(&MediaBytes::new(
+					MediaType::Svg,
+					svg.into_bytes(),
+				));
+				Self::show(world, entity, url.to_string());
+			}
+			Err(err) if first.is_some() => {
+				if let Ok(mut entity) = world.get_entity_mut(entity) {
+					entity.insert(TemplateError::new(err));
+				}
+			}
+			Err(err) => world.handle_command_error::<Self>(err),
+		}
+		if let Some(first) = first {
+			first.resolve(world);
+		}
 	}
 }
 
@@ -109,112 +159,19 @@ impl ScriptPicture {
 		});
 	}
 
-	/// Park the first drawing on `root` and start it.
+	/// Park the first drawing on `root` and ask for it.
 	fn first_draw(world: &mut World, entity: Entity, root: Entity) {
 		let Some(picture) = world.get::<Self>(entity) else {
 			return;
 		};
-		let guard = TemplatePending::park_on(
-			world,
-			root,
-			PendingKind::Passive,
-			format!("<ScriptPicture src=\"{}\">", picture.src),
-		);
-		match Self::input(world, entity) {
-			Ok(input) => {
-				if let Some(mut draws) = world.get_mut::<PictureDraws>(entity) {
-					draws.latest = Some(input.clone());
-					draws.drawing.start();
-				}
-				Self::start(world, entity, input, Some(guard));
-			}
-			Err(err) => {
-				world.entity_mut(entity).insert(TemplateError::new(err));
-				guard.resolve(world);
-			}
+		let label = format!("<ScriptPicture src=\"{}\">", picture.src);
+		let guard =
+			TemplatePending::park_on(world, root, PendingKind::Passive, label);
+		match world.get_mut::<PictureDraws>(entity) {
+			Some(mut draws) => draws.first = Some(guard),
+			None => return guard.resolve(world),
 		}
-	}
-
-	/// Draw again if the input changed since the newest asked for, queueing
-	/// behind a drawing in flight.
-	fn request(world: &mut World, entity: Entity) {
-		let input = match Self::input(world, entity) {
-			Ok(input) => input,
-			Err(err) => {
-				world.handle_command_error::<Self>(err);
-				return;
-			}
-		};
-		let Some(mut draws) = world.get_mut::<PictureDraws>(entity) else {
-			return;
-		};
-		if draws.latest.as_ref() == Some(&input) {
-			return;
-		}
-		draws.latest = Some(input.clone());
-		if draws.drawing.start() {
-			Self::start(world, entity, input, None);
-		}
-	}
-
-	/// The input `entity` draws now: its props with the overrides assigned,
-	/// and each resource beside them.
-	fn input(world: &mut World, entity: Entity) -> Result<Value> {
-		let picture = world
-			.get::<Self>(entity)
-			.cloned()
-			.ok_or_else(|| bevyhow!("the picture {entity:?} is gone"))?;
-		let instance = Self::props_entity(world, entity);
-		let mut props = world
-			.get::<Props>(instance)
-			.map(|props| props.0.clone())
-			.unwrap_or_else(|| Value::Map(default()));
-		for (path, value) in picture.overrides.iter() {
-			props.set_path(
-				&FieldPath::parse(path).into_inner(),
-				value.clone(),
-			)?;
-		}
-		let resources = picture
-			.resources
-			.iter()
-			.map(|name| {
-				(name.clone(), Self::resource(world, entity, name)?).xok()
-			})
-			.collect::<Result<Vec<_>>>()?;
-		// an `<img>` reads no variable of the page, so its colors are literal
-		DrawingScript::input(props, DrawingFills::Literal, resources)
-	}
-
-	/// The resource `name` names for `entity`, read from its scope, but for
-	/// [`ThemeTones`], which are its user's ([`UserTonesQuery`]), so a
-	/// picture on a session's surface draws in the colors that session
-	/// sees.
-	fn resource(
-		world: &mut World,
-		entity: Entity,
-		name: &ReflectName,
-	) -> Result<Value> {
-		if !Self::names_tones(world, name) {
-			return name.read_scoped(world, entity);
-		}
-		let tones = world.with_state::<UserTonesQuery, _>(|user| {
-			user.tones(entity).cloned()
-		});
-		let Some(tones) = tones else {
-			return Value::Null.xok();
-		};
-		let registry = world.resource::<AppTypeRegistry>().read();
-		reflect_value_ext::reflect_to_value(&tones, &registry)
-			.ok_or_else(|| bevyhow!("`{name}` does not serialize"))
-	}
-
-	/// Whether `name` names [`ThemeTones`].
-	fn names_tones(world: &World, name: &ReflectName) -> bool {
-		name.carried_registration(&world.resource::<AppTypeRegistry>().read())
-			.is_some_and(|registration| {
-				registration.type_id() == core::any::TypeId::of::<ThemeTones>()
-			})
+		ScriptCall::request::<Self>(world, entity);
 	}
 
 	/// The entity holding the props `entity` draws.
@@ -222,118 +179,6 @@ impl ScriptPicture {
 		world.with_state::<RecordResolver, _>(|resolver| {
 			resolver.entity(entity, &RecordPath::Props)
 		})
-	}
-
-	/// Draw `input` off a task of `entity`, landing it when done.
-	fn start(
-		world: &mut World,
-		entity: Entity,
-		input: Value,
-		guard: Option<PendingGuard>,
-	) {
-		let Some(picture) = world.get::<Self>(entity).cloned() else {
-			return;
-		};
-		let script = world
-			.get::<PictureDraws>(entity)
-			.and_then(|draws| draws.script.clone())
-			.filter(|script| script.draws(&picture));
-		world.entity_mut(entity).run_async_local(
-			async move |entity: AsyncEntity| {
-				let drawn = Self::draw(&entity, picture, script, input).await;
-				let id = entity.id();
-				entity
-					.world()
-					.with(move |world: &mut World| {
-						Self::land(world, id, drawn, guard)
-					})
-					.await;
-			},
-		);
-	}
-
-	/// The script, read through the package unless already read, and the
-	/// picture it draws of `input` as a `data:` url.
-	async fn draw(
-		entity: &AsyncEntity,
-		picture: ScriptPicture,
-		script: Option<ReadScript>,
-		input: Value,
-	) -> Result<(ReadScript, String)> {
-		let script = match script {
-			Some(script) => script,
-			None => {
-				let src = picture.src.clone();
-				let source = entity
-					.with_state::<PackageFilesQuery, Result<Blob>>(
-						move |entity, packages| packages.resolve(entity, &src),
-					)
-					.await??
-					.get()
-					.await?;
-				ReadScript {
-					script: DrawingScript::new(
-						str::from_utf8(&source)?,
-						picture.call.clone(),
-					),
-					src: picture.src,
-					call: picture.call,
-				}
-			}
-		};
-		let svg = script
-			.script
-			.draw(input, entity.world().clone())
-			.await?
-			.into_text()?;
-		let url = Url::from_media_bytes(&MediaBytes::new(
-			MediaType::Svg,
-			svg.into_bytes(),
-		));
-		(script, url.to_string()).xok()
-	}
-
-	/// Show what landed, resolve the first drawing's hold on the build, and
-	/// start the drawing queued behind it.
-	fn land(
-		world: &mut World,
-		entity: Entity,
-		drawn: Result<(ReadScript, String)>,
-		guard: Option<PendingGuard>,
-	) {
-		let queued = world.get::<PictureDraws>(entity).and_then(|draws| {
-			let queued = draws
-				.drawing
-				.finish()
-				.then(|| draws.latest.clone())
-				.flatten();
-			if queued.is_none() {
-				// asked for with no input left to draw: release it
-				draws.drawing.finish();
-			}
-			queued
-		});
-		match drawn {
-			Ok((script, url)) => {
-				if let Some(mut draws) = world.get_mut::<PictureDraws>(entity) {
-					draws.script = Some(script);
-				}
-				Self::show(world, entity, url);
-			}
-			// a failed first drawing is a failed build
-			Err(err) if guard.is_some() => {
-				if let Ok(mut entity) = world.get_entity_mut(entity) {
-					entity.insert(TemplateError::new(err));
-				}
-			}
-			Err(err) => world.handle_command_error::<Self>(err),
-		}
-		if let Some(guard) = guard {
-			guard.resolve(world);
-		}
-		if let Some(input) = queued {
-			Self::start(world, entity, input, None);
-		}
 	}
 
 	/// Point the `<img>` at `url`, spawning it for the first picture.
@@ -369,68 +214,12 @@ impl ScriptPicture {
 			}
 		}
 	}
-
-	/// Whether an input of `entity` changed between `last_run` and
-	/// `this_run`: the declaration, its props or a resource it names. A
-	/// changed declaration draws again whatever its input, since its script
-	/// may be another, while its addition is the first drawing's, asked for
-	/// by its hook.
-	fn input_changed(
-		world: &mut World,
-		entity: Entity,
-		last_run: Tick,
-		this_run: Tick,
-	) -> bool {
-		let changed = |ticks: Option<ComponentTicks>| {
-			ticks.is_some_and(|ticks| ticks.is_changed(last_run, this_run))
-		};
-		let declaration = world.entity(entity).get_change_ticks::<Self>();
-		if changed(declaration)
-			&& !declaration
-				.is_some_and(|ticks| ticks.is_added(last_run, this_run))
-		{
-			if let Some(mut draws) = world.get_mut::<PictureDraws>(entity) {
-				draws.latest = None;
-			}
-			return true;
-		}
-		let instance = Self::props_entity(world, entity);
-		if changed(world.entity(instance).get_change_ticks::<Props>()) {
-			return true;
-		}
-		let resources = world
-			.get::<Self>(entity)
-			.map(|picture| picture.resources.clone())
-			.unwrap_or_default();
-		resources
-			.iter()
-			.any(|name| changed(name.scoped_change_ticks(world, entity)))
-			|| resources.iter().any(|name| Self::names_tones(world, name))
-				&& UserTonesQuery::changed(world, entity, last_run, this_run)
-	}
-}
-
-/// Redraw each picture an input of which changed since the last run, once
-/// its first drawing was asked for.
-fn redraw_pictures(world: &mut World, mut last_run: Local<Tick>) {
-	let this_run = world.change_tick();
-	let last = core::mem::replace(&mut *last_run, this_run);
-	let pictures = world
-		.query::<(Entity, &PictureDraws)>()
-		.iter(world)
-		.filter(|(_, draws)| draws.latest.is_some())
-		.map(|(entity, _)| entity)
-		.collect::<Vec<_>>();
-	for entity in pictures {
-		if ScriptPicture::input_changed(world, entity, last, this_run) {
-			ScriptPicture::request(world, entity);
-		}
-	}
 }
 
 #[cfg(all(test, feature = "quickjs"))]
 mod test {
 	use super::*;
+	use beet_net::prelude::*;
 	use bevy::platform::sync::Arc;
 	use core::sync::atomic::AtomicUsize;
 	use core::sync::atomic::Ordering;
@@ -641,7 +430,10 @@ mod test {
 		// each change asks for a drawing before any lands
 		for size in 1..=5 {
 			harness.set_prop("size", size);
-			ScriptPicture::request(&mut harness.world, harness.picture);
+			ScriptCall::request::<ScriptPicture>(
+				&mut harness.world,
+				harness.picture,
+			);
 		}
 		harness.settle().await;
 		harness.svg().xpect_contains("data-size=\"5\"");

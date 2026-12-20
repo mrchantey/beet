@@ -144,11 +144,6 @@ impl ScriptDerivation {
 			})
 			.await??;
 		let prefab = linked.prefab(&cx.world(), document).await?;
-		let schema = prefab.schema().cloned().ok_or_else(|| {
-			bevyhow!(
-				"`{document}` declares no field, so it shapes no props to draw"
-			)
-		})?;
 		let mut read = Self::read_documents(cx, &linked, &prefab).await?;
 		let props = match &self.props {
 			Some(path) => {
@@ -172,27 +167,12 @@ impl ScriptDerivation {
 			}
 			None => None,
 		};
-		let package = prefab.package().clone();
 		let design = self
 			.props
 			.as_ref()
 			.map(|path| format!("`{path}`"))
 			.unwrap_or_else(|| "of defaults".into());
-		let document = document.clone();
-		let props = cx
-			.world()
-			.with(move |world: &mut World| {
-				let schemas =
-					world.get_resource_or_init::<SchemaRegistry>().clone();
-				let types = world.resource::<AppTypeRegistry>().clone();
-				let types = types.read();
-				let resolver = SchemaResolver::new(&schemas, &types)
-					.with_package(&package);
-				async_ext::try_block_on(
-					schema.complete_design(resolver, &design, &document, props),
-				)
-			})
-			.await??;
+		let props = prefab.complete_design(&cx.world(), design, props).await?;
 		(props, read).xok()
 	}
 
@@ -446,15 +426,10 @@ mod test {
 		.xpect_eq("<rect fill=\"#006C4F\"/>");
 	}
 
-	/// The logo the site publishes, its published design drawn by its own
-	/// script in its own theme (`site/main.bsx`), with the pair a page places
-	/// inline drawn in variable fills beside it, so a change to `logo.js` or
-	/// the design that moves a published byte fails here.
+	/// The site's theme, `site/main.bsx`'s, on `world`.
 	#[cfg(feature = "compile")]
-	#[beet_core::test]
-	async fn draws_the_site_logo_unchanged() {
+	fn site_theme(world: &mut World) {
 		let hex = |hex: &str| Some(Color::from(Srgba::hex(hex).unwrap()));
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		world.global_mut().insert(Theme {
 			color: Color::from(Srgba::hex("#006c4f").unwrap()),
 			primary: hex("#006c4f"),
@@ -467,25 +442,53 @@ mod test {
 			..default()
 		});
 		world.flush();
-		let (store, linked) = test_package::link_files(&mut world, &[
-			(
-				"design/Logo.bsx",
-				include_str!("../../../../../site/design/Logo.bsx"),
-			),
-			(
-				"design/LogoPart.bsx",
-				include_str!("../../../../../site/design/LogoPart.bsx"),
-			),
-			(
-				"design/logo/default.json",
-				include_str!("../../../../../site/design/logo/default.json"),
-			),
-			(
-				"scripts/logo.js",
-				include_str!("../../../../../site/scripts/logo.js"),
-			),
-		])
-		.await;
+	}
+
+	/// The site's logo files: its design, the parts it is drawn as and the
+	/// script drawing both.
+	#[cfg(feature = "compile")]
+	const SITE_LOGO: &[(&str, &str)] = &[
+		(
+			"design/Logo.bsx",
+			include_str!("../../../../../site/design/Logo.bsx"),
+		),
+		(
+			"design/LogoPart.bsx",
+			include_str!("../../../../../site/design/LogoPart.bsx"),
+		),
+		(
+			"design/LogoParts.bsx",
+			include_str!("../../../../../site/design/LogoParts.bsx"),
+		),
+		(
+			"design/LogoShape.bsx",
+			include_str!("../../../../../site/design/LogoShape.bsx"),
+		),
+		(
+			"design/LogoSplash.bsx",
+			include_str!("../../../../../site/design/LogoSplash.bsx"),
+		),
+		(
+			"design/logo/default.json",
+			include_str!("../../../../../site/design/logo/default.json"),
+		),
+		(
+			"scripts/logo.js",
+			include_str!("../../../../../site/scripts/logo.js"),
+		),
+	];
+
+	/// The logo the site publishes, its published design drawn by its own
+	/// script in its own theme (`site/main.bsx`), with the pair a page places
+	/// inline drawn in variable fills beside it, so a change to `logo.js` or
+	/// the design that moves a published byte fails here.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn draws_the_site_logo_unchanged() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		site_theme(&mut world);
+		let (store, linked) =
+			test_package::link_files(&mut world, SITE_LOGO).await;
 		let logo = ScriptDerivation {
 			src: fwd_path!("scripts/logo.js").into(),
 			document: Some(fwd_path!("design/Logo.bsx").into()),
@@ -738,5 +741,263 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("a file with no path");
+	}
+
+	/// The splash as phase 5 first wrote it by hand from `logo.js`'s
+	/// geometry: each part's tip and its vertices from that tip.
+	#[cfg(feature = "compile")]
+	const SPLASH_PARTS: &[(&str, [f64; 2], &[[f64; 2]])] = &[
+		("bottom", [0.598, 0.322], &[
+			[-0.705, 0.85],
+			[-1.089, 0.185],
+			[-0.982, 0.],
+			[0., 0.],
+			[-0.491, 0.85],
+		]),
+		("left", [-0.577, 0.357], &[
+			[0., 0.],
+			[-0.491, -0.85],
+			[-0.384, -1.035],
+			[0.384, -1.035],
+			[0.491, -0.85],
+		]),
+		("right", [-0.297, 0.172], &[
+			[0.981, 0.],
+			[0., 0.],
+			[0.491, -0.85],
+			[0.704, -0.85],
+			[1.088, -0.185],
+		]),
+		("stem", [0.621, -0.309], &[
+			[0.003, -0.039],
+			[0.041, -0.473],
+			[0.277, -0.48],
+			[0.389, -0.272],
+			[0.032, -0.022],
+		]),
+	];
+
+	/// `BeetLogo.parts` answers the published design as typed shapes, one of
+	/// `design/LogoParts.bsx`, its tips and vertices the splash's first
+	/// hand written numbers, and refuses a design with a stroke, a gradient
+	/// or stripes, naming the knob.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn answers_the_logos_parts() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let (_store, linked) =
+			test_package::link_files(&mut world, SITE_LOGO).await;
+		let published =
+			include_str!("../../../../../site/design/logo/default.json");
+		// the value of a design's text
+		let value = |text: &str| {
+			MediaBytes::new_json(text)
+				.deserialize::<SeedDocument>()
+				.unwrap()
+				.value
+		};
+		// `design` completed against `document`'s fields
+		let completed =
+			async |world: &mut World, document: &str, design: Value| {
+				let (linked, document) =
+					(linked.clone(), DocPath::parse(document).unwrap());
+				world
+					.run_async_local_then(async move |world| {
+						linked
+							.prefab(&world, &document)
+							.await?
+							.complete_design(&world, "under test", Some(design))
+							.await
+					})
+					.await
+			};
+		let parts = async |world: &mut World, design: Value| {
+			let props =
+				completed(world, "design/Logo.bsx", design).await.unwrap();
+			world
+				.run_async_local_then(async move |world| {
+					let input =
+						DrawingScript::input(props, DrawingFills::Literal, [])
+							.unwrap();
+					DrawingScript::new(
+						include_str!("../../../../../site/scripts/logo.js"),
+						"BeetLogo.parts",
+					)
+					.answer(input, world)
+					.await
+				})
+				.await
+		};
+		let answer = parts(&mut world, value(published)).await.unwrap();
+
+		// the answer is one of `LogoParts.bsx`, its numbers taking the
+		// fields' types
+		let answer = completed(&mut world, "design/LogoParts.bsx", answer)
+			.await
+			.unwrap();
+
+		// its numbers those phase 5 wrote by hand
+		let near = |value: &Value, expected: f64| {
+			value.as_f64().unwrap().xpect_close_within(expected, 0.001);
+		};
+		let view = answer.field("view").unwrap().as_list().unwrap();
+		near(&view[0], 2.704);
+		near(&view[1], 2.704);
+		near(answer.field("round").unwrap(), 0.04);
+		for (name, tip, vertices) in SPLASH_PARTS {
+			let part = answer.field("parts").unwrap().field(name).unwrap();
+			let found = part.field("tip").unwrap().as_list().unwrap();
+			near(&found[0], tip[0]);
+			near(&found[1], tip[1]);
+			near(&found[2], 0.);
+			let found = part.field("vertices").unwrap().as_list().unwrap();
+			found.len().xpect_eq(vertices.len());
+			for (found, expected) in found.iter().zip(vertices.iter()) {
+				let found = found.as_list().unwrap();
+				near(&found[0], expected[0]);
+				near(&found[1], expected[1]);
+			}
+		}
+		answer
+			.field("parts")
+			.unwrap()
+			.field("bottom")
+			.unwrap()
+			.field("light")
+			.unwrap()
+			.xpect_eq(Value::str("$token:Primary24"));
+
+		// a knob only an svg draws is refused by name
+		for (from, to, refusal) in [
+			(
+				r#""stroke": 0.0"#,
+				r#""stroke": 0.02"#,
+				"`style.stroke` must be 0, not 0.02",
+			),
+			(
+				r#""gradient": 0"#,
+				r#""gradient": 10"#,
+				"`colors.gradient` must be 0, not 10",
+			),
+			(
+				r#""stripes": 0"#,
+				r#""stripes": 5"#,
+				"`style.stripes` must be 0, not 5",
+			),
+		] {
+			parts(&mut world, value(&published.replace(from, to)))
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("`BeetLogo.parts` refused")
+				.xpect_contains(refusal);
+		}
+	}
+
+	/// The splash's typed shapes drawn from a design (a `ScriptRecord` of the
+	/// parts call over the design's `SeedFile`), rasterized as a frame of the timeline its render bakes in
+	/// each scheme, against the svg the published files are drawn as from
+	/// the same design, which `draws_the_site_logo_unchanged` holds byte for
+	/// byte: the two forms of the logo agree, the published design's and an
+	/// edited one's, whose gap and tone move the shapes and change the
+	/// tokens. The bake waits on the answered record, so its frame samples it.
+	#[cfg(all(feature = "compile", feature = "vector"))]
+	#[beet_core::test]
+	async fn the_splash_draws_the_published_logo() {
+		use beet_vector::prelude::*;
+		let edited =
+			include_str!("../../../../../site/design/logo/default.json")
+				.replace("\"gap\": 0.15", "\"gap\": 0.3")
+				.replace("\"tone_light\": 24", "\"tone_light\": 35");
+		let splash = |design: &str| {
+			format!(
+				r#"<SeedFile path="{design}"><div {{ScriptRecord{{src:"scripts/logo.js", call:"BeetLogo.parts", input:$record}}}}><Instance document="design/LogoSplash.bsx" props=$record/></div></SeedFile>"#
+			)
+		};
+		let mut world =
+			(AsyncPlugin, BsxDefaultsPlugin, RouterPlugin, VectorPlugin)
+				.into_world();
+		site_theme(&mut world);
+		let files = SITE_LOGO
+			.iter()
+			.map(|(path, text)| (*path, text.to_string()))
+			.chain([
+				("design/logo/edited.json", edited.clone()),
+				("Published.bsx", splash("design/logo/default.json")),
+				("Edited.bsx", splash("design/logo/edited.json")),
+			])
+			.collect::<Vec<_>>();
+		let files = files
+			.iter()
+			.map(|(path, text)| (*path, text.as_str()))
+			.collect::<Vec<_>>();
+		let (store, linked) =
+			test_package::link_files(&mut world, &files).await;
+		// the svg files of each design, as the site derives them
+		let derive = |design: &str, folder: FwdPath| ScriptDerivation {
+			src: fwd_path!("scripts/logo.js").into(),
+			document: Some(fwd_path!("design/Logo.bsx").into()),
+			props: Some(FwdPath::new(design).unwrap()),
+			..declaration("BeetLogo.files", folder)
+		};
+		let root = world
+			.spawn((
+				store.clone(),
+				PackageFiles::new(store.clone()),
+				linked,
+				children![
+					derive("design/logo/default.json", fwd_path!("published")),
+					derive("design/logo/edited.json", fwd_path!("edited")),
+				],
+			))
+			.flush();
+		let children = world.entity(root).get::<Children>().unwrap().to_vec();
+		for entity in children {
+			ensure(&mut world, entity, &store).await.unwrap();
+		}
+		let fit = RasterFit::Width(480);
+		let mut frames = Vec::new();
+		for (document, folder) in
+			[("Published.bsx", "published"), ("Edited.bsx", "edited")]
+		{
+			for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+				let request = Request::get("/")
+					.with_header::<header::Accept>(vec![MediaType::Png])
+					.with_param(ColorSchemeParams::KEY, scheme.keyword())
+					.with_param("width", "480");
+				let png = world
+					.run_async_local_then(async move |world| {
+						DocumentRender::new(DocPath::parse(document).unwrap())
+							.with_parent(root)
+							.render(&world, [request.parts().clone()])
+							.await
+					})
+					.await
+					.unwrap()
+					.media
+					.remove(0);
+				let frame = Raster::from_png(png.bytes()).unwrap();
+				let svg = store
+					.get(
+						&FwdPath::new(format!(
+							"{folder}/logo-{}.svg",
+							scheme.keyword()
+						))
+						.unwrap(),
+					)
+					.await
+					.unwrap();
+				SvgRasterizer::default()
+					.parse(str::from_utf8(&svg).unwrap())
+					.unwrap()
+					.render(fit)
+					.unwrap()
+					.xpect_agrees_with(&frame);
+				frames.push(frame);
+			}
+		}
+		// the edit moved the shapes and changed the tokens
+		let moved = frames[0].agreement(&frames[2]).unwrap();
+		(moved.unexplained >= Agreement::UNEXPLAINED).xpect_true();
 	}
 }

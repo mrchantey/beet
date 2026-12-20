@@ -516,26 +516,26 @@ mod test {
 		paint("$token:org.beet.ui#primary")
 			.to_string()
 			.xpect_eq("$token:Primary");
-		paint("$token:org.beet.ui.declared#LogoOld")
+		paint("$token:org.beet.ui.declared#LogoBottom")
 			.to_string()
-			.xpect_eq("$token:LogoOld");
+			.xpect_eq("$token:LogoBottom");
 	}
 
 	/// Any other name is a declared token's, known only in scope.
 	#[beet_core::test]
 	fn reads_a_declared_token() {
 		let paint =
-			paint("color-mix(in srgb, $token:LogoOld, $token:Primary 25%)");
-		paint
-			.to_string()
-			.xpect_eq("color-mix(in srgb, $token:LogoOld, $token:Primary 25%)");
+			paint("color-mix(in srgb, $token:LogoBottom, $token:Primary 25%)");
+		paint.to_string().xpect_eq(
+			"color-mix(in srgb, $token:LogoBottom, $token:Primary 25%)",
+		);
 		paint
 			.tokens()
 			.into_iter()
 			.map(|token| token.key().to_string())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				"org.beet.ui.declared#LogoOld".to_string(),
+				"org.beet.ui.declared#LogoBottom".to_string(),
 				"org.beet.ui#primary".to_string(),
 			]);
 	}

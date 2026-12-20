@@ -85,10 +85,12 @@ impl<'a> LiteralValues<'a> {
 			.xok()
 	}
 
-	/// The registration `name` resolves to: a type by short or full path, or
-	/// the enum a `Type::Variant` names.
+	/// The registration `name` resolves to on an entity, as a tag's does
+	/// ([`DefIds::resolve_key`]): a type by short or full path, an ambiguous
+	/// short path its sole component or resource, or the enum a
+	/// `Type::Variant` names.
 	pub fn registration(&self, name: &str) -> Option<&'a TypeRegistration> {
-		reflect_ext::registration_by_name(self.types, name)
+		reflect_ext::carried_registration_by_name(self.types, name)
 			.or_else(|| enum_variant_registration(self.types, name))
 	}
 

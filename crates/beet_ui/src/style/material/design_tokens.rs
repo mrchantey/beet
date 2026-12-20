@@ -1,5 +1,5 @@
 //! [`DesignTokens`], the design tokens by the names markup binds them with,
-//! `$token:Primary`, `$token:Primary24` and `$token:LogoOld`.
+//! `$token:Primary`, `$token:Primary24` and `$token:LogoBottom`.
 use crate::prelude::*;
 use crate::style::material::ThemeTones;
 use crate::style::material::colors;
@@ -21,13 +21,13 @@ use bevy::platform::sync::LazyLock;
 /// Any other name is a [declared](Self::declared) token, one a document
 /// declares in scope with a
 /// [`StyleToken`](crate::style::material::StyleToken), ie
-/// `<StyleToken name="LogoOld" value="$token:Primary24"/>`. A declaration
+/// `<StyleToken name="LogoBottom" value="$token:Primary24"/>`. A declaration
 /// of a name Rust names is one more rule for its key.
 pub struct DesignTokens;
 
 impl DesignTokens {
 	/// The lexicon a declared token's key is a def of, ie
-	/// `org.beet.ui.declared#LogoOld`.
+	/// `org.beet.ui.declared#LogoBottom`.
 	pub const DECLARED_LEXICON: &str = "org.beet.ui.declared";
 
 	/// Every Material design token by name, built once.
@@ -71,8 +71,8 @@ impl DesignTokens {
 
 	/// The token `text` binds where a value of `schema` is read, a name or a
 	/// key: a token Rust names ([`Self::named`]), else the token a document
-	/// declares by that name (`LogoOld`) or key
-	/// (`org.beet.ui.declared#LogoOld`), of `schema`. Whether a declared
+	/// declares by that name (`LogoBottom`) or key
+	/// (`org.beet.ui.declared#LogoBottom`), of `schema`. Whether a declared
 	/// token is declared, and of that schema, is known only in scope
 	/// ([`StyleToken::check_bindings`]).
 	///
@@ -90,19 +90,19 @@ impl DesignTokens {
 	/// 	.key()
 	/// 	.to_string()
 	/// 	.xpect_eq("org.beet.ui#primary24");
-	/// DesignTokens::bind("LogoOld", &color)
+	/// DesignTokens::bind("LogoBottom", &color)
 	/// 	.unwrap()
 	/// 	.key()
 	/// 	.to_string()
-	/// 	.xpect_eq("org.beet.ui.declared#LogoOld");
-	/// DesignTokens::bind("logo-old", &color).unwrap_err();
+	/// 	.xpect_eq("org.beet.ui.declared#LogoBottom");
+	/// DesignTokens::bind("logo-bottom", &color).unwrap_err();
 	/// DesignTokens::bind("Primary", &ValueSchema::type_ref::<f32>()).unwrap_err();
 	/// ```
 	///
 	/// [`StyleToken::check_bindings`]: crate::style::material::StyleToken::check_bindings
 	///
 	/// # Errors
-	/// Errors where `text` is neither, ie `logo-old`, names a tone past 100,
+	/// Errors where `text` is neither, ie `logo-bottom`, names a tone past 100,
 	/// or names a token Rust names holding another schema than `schema`.
 	pub fn bind(text: &str, schema: &ValueSchema) -> Result<Token> {
 		let Some(token) = Self::named(text) else {
@@ -119,7 +119,7 @@ impl DesignTokens {
 	}
 
 	/// The name of the declared token `text` binds by name or key, ie
-	/// `LogoOld` of `org.beet.ui.declared#LogoOld`.
+	/// `LogoBottom` of `org.beet.ui.declared#LogoBottom`.
 	fn declared_name(text: &str) -> &str {
 		text.strip_prefix(Self::DECLARED_LEXICON)
 			.and_then(|rest| rest.strip_prefix('#'))
@@ -137,16 +137,16 @@ impl DesignTokens {
 			.map_err(|_| {
 				bevyhow!(
 					"`{name}` is no token name: 1 to 63 letters and digits \
-					 starting with a letter, ie `LogoOld`"
+					 starting with a letter, ie `LogoBottom`"
 				)
 			})?
 			.xmap(TokenKey::new)
 			.xok()
 	}
 
-	/// The token a document declares as `name`, ie `LogoOld`, holding a
-	/// value of `schema`, keyed `org.beet.ui.declared#LogoOld` and so its css
-	/// variable `--org-beet-ui-declared-logo-old`, which the sheet names as
+	/// The token a document declares as `name`, ie `LogoBottom`, holding a
+	/// value of `schema`, keyed `org.beet.ui.declared#LogoBottom` and so its css
+	/// variable `--org-beet-ui-declared-logo-bottom`, which the sheet names as
 	/// it names every other.
 	///
 	/// # Errors

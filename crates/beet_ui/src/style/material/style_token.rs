@@ -19,11 +19,11 @@ use bevy::reflect::Typed;
 /// and a [`Paint`].
 ///
 /// ```html
-/// <StyleToken name="LogoOld" value="$token:Primary24"/>
-/// <StyleToken name="LogoOld" value="$token:Primary45" scheme="dark"/>
+/// <StyleToken name="LogoBottom" value="$token:Primary24"/>
+/// <StyleToken name="LogoBottom" value="$token:Primary45" scheme="dark"/>
 /// <StyleToken name="LogoCorner" type=Length value=Px(8.0)/>
 /// <StyleToken class="light-scheme" name="Primary" value="$token:Primary40"/>
-/// <Rule class="logo-part" fill="$token:LogoOld"/>
+/// <Rule class="logo-part" fill="$token:LogoBottom"/>
 /// ```
 ///
 /// - **An alias**, `value="$token:Primary24"`, is followed through the
@@ -32,6 +32,10 @@ use bevy::reflect::Typed;
 ///   overrides in the browser with no world, and the terminal and a raster
 ///   resolve it in scope. Any other `value` is a literal, constant, parsed
 ///   as its schema's literal is in a `<Rule>`.
+/// - **A binding**, `value=$prop:tone`, is read as it is written, an alias
+///   where it holds `$token:..` text and a literal otherwise, and declared
+///   again each time its source changes, declaring nothing while it holds
+///   null: `<StyleToken name="LogoBottom" value=$prop:parts.bottom.light scheme="light"/>`.
 /// - **Its schema** is its key's where Rust names the token, ie `Primary`,
 ///   else the aliased token's, or for a literal the reflected type `type`
 ///   names, ie `type=Length`. A literal for a new name with no `type`, a
@@ -43,7 +47,7 @@ use bevy::reflect::Typed;
 ///   goes with its entity. Of two declaring one name the later wins, as
 ///   between rules, and declaring a token Rust names is one more rule for
 ///   its key, shadowing none.
-/// - **A new name is keyed** `org.beet.ui.declared#LogoOld`
+/// - **A new name is keyed** `org.beet.ui.declared#LogoBottom`
 ///   ([`DesignTokens::declared`]), its variable named from that key by the
 ///   sheet's [`FormatVariables`](crate::style::FormatVariables) like every
 ///   other, and a binding naming one no scope it reads declares is refused
@@ -56,7 +60,7 @@ use bevy::reflect::Typed;
 #[reflect(opaque)]
 #[component(on_insert = StyleToken::on_insert(), on_discard = StyleToken::on_discard())]
 pub struct StyleToken {
-	/// The name it is bound by, ie `LogoOld`, or a name Rust names, ie
+	/// The name it is bound by, ie `LogoBottom`, or a name Rust names, ie
 	/// `Primary`.
 	#[set_with(skip)]
 	name: SmolStr,
@@ -88,6 +92,12 @@ pub enum StyleTokenValue {
 	Literal(Value),
 	/// A typed value, as code builds one.
 	Value(TypedValue),
+	/// Whatever its `value` attribute's binding holds now, an [`Alias`] of
+	/// `$token:..` text, else a [`Literal`].
+	///
+	/// [`Alias`]: Self::Alias
+	/// [`Literal`]: Self::Literal
+	Bound,
 }
 
 impl StyleToken {
@@ -135,6 +145,57 @@ impl StyleToken {
 		world: &World,
 		entity: Entity,
 	) -> Result<(Token, TokenValue)> {
+		match self.value {
+			StyleTokenValue::Bound => self
+				.bound(world, entity)
+				.ok_or_else(|| {
+					bevyhow!(
+						"`<StyleToken name=\"{}\">`'s bound value holds nothing yet",
+						self.name
+					)
+				})?
+				.declaration(world, entity),
+			_ => self.declared(world, entity),
+		}
+	}
+
+	/// This with its bound value as it stands on `entity`, `None` where the
+	/// value is no binding's or the binding holds null.
+	fn bound(&self, world: &World, entity: Entity) -> Option<Self> {
+		let value = match Self::bound_value(world, entity)? {
+			Value::Null => return None,
+			Value::Str(text) => match text.strip_prefix(Paint::TOKEN_PREFIX) {
+				Some(target) => StyleTokenValue::Alias(target.into()),
+				None => StyleTokenValue::Literal(Value::Str(text.clone())),
+			},
+			other => StyleTokenValue::Literal(other.clone()),
+		};
+		Self {
+			value,
+			..self.clone()
+		}
+		.xsome()
+	}
+
+	/// The value of `entity`'s `value` attribute, where a binding values it.
+	fn bound_value(world: &World, entity: Entity) -> Option<&Value> {
+		world
+			.get::<Attributes>(entity)?
+			.iter()
+			.find(|attribute| {
+				world
+					.get::<Attribute>(*attribute)
+					.is_some_and(|attribute| attribute.as_str() == "value")
+			})
+			.and_then(|attribute| world.get::<Value>(attribute))
+	}
+
+	/// [`Self::declaration`] of a value that is no binding's.
+	fn declared(
+		&self,
+		world: &World,
+		entity: Entity,
+	) -> Result<(Token, TokenValue)> {
 		let named = DesignTokens::named(&self.name).transpose()?;
 		let registry = world.resource::<AppTypeRegistry>().read();
 		let typed = self
@@ -167,6 +228,12 @@ impl StyleToken {
 					.xmap(TokenValue::Value)
 			}
 			StyleTokenValue::Value(value) => TokenValue::Value(value.clone()),
+			StyleTokenValue::Bound => {
+				bevybail!(
+					"`<StyleToken name=\"{}\">`'s bound value is read before it is declared",
+					self.name
+				)
+			}
 		};
 		let schema = value.schema().clone();
 		if let Some(expected) = expected
@@ -185,9 +252,16 @@ impl StyleToken {
 	}
 
 	/// The rule declaring it for `entity`: its selector and gates, and its
-	/// token's one declaration.
-	fn rule(&self, world: &World, entity: Entity) -> Result<Rule> {
-		let (token, value) = self.declaration(world, entity)?;
+	/// token's one declaration, `None` while a binding values it with null.
+	fn rule(&self, world: &World, entity: Entity) -> Result<Option<Rule>> {
+		let token = match self.value {
+			StyleTokenValue::Bound => match self.bound(world, entity) {
+				Some(token) => token,
+				None => return Ok(None),
+			},
+			_ => self.clone(),
+		};
+		let (token, value) = token.declared(world, entity)?;
 		let mut rule = Rule::new().with_selector(self.selector.clone());
 		rule.insert(token, value)?;
 		if let Some(media) = self.media {
@@ -197,6 +271,7 @@ impl StyleToken {
 			Some(scheme) => rule.with_scheme(scheme),
 			None => rule,
 		}
+		.xsome()
 		.xok()
 	}
 
@@ -325,14 +400,41 @@ impl StyleToken {
 			let rule = world
 				.get::<Self>(cx.entity)
 				.map(|token| token.rule(&world, cx.entity));
+			let entity = cx.entity;
 			match rule {
-				Some(Ok(rule)) => {
-					RuleSet::declare_owned(&mut world, cx.entity, rule)
+				Some(Ok(Some(rule))) => {
+					RuleSet::declare_owned(&mut world, entity, rule)
+				}
+				// a binding holding null declares nothing, nor what it held
+				Some(Ok(None)) => {
+					world.commands().queue(move |world: &mut World| {
+						RuleSet::remove_owned_anywhere(world, entity)
+					});
 				}
 				Some(Err(err)) => {
 					world.commands().handle_command_error::<Self>(err)
 				}
 				None => {}
+			}
+		}
+	}
+
+	/// System: declares again each token whose bound value changed since
+	/// its last run, inserting it again so its hook reads the new value.
+	pub(crate) fn declare_bound(
+		changed: Query<(&Attribute, &AttributeOf), Changed<Value>>,
+		tokens: Query<&StyleToken>,
+		mut commands: Commands,
+	) {
+		for (_, owner) in changed
+			.iter()
+			.filter(|(attribute, _)| attribute.as_str() == "value")
+		{
+			let owner = owner.get();
+			if let Ok(token) = tokens.get(owner)
+				&& token.value == StyleTokenValue::Bound
+			{
+				commands.entity(owner).try_insert(token.clone());
 			}
 		}
 	}
@@ -566,38 +668,101 @@ mod test {
 		let root = spawn(
 			&mut world,
 			r#"
-			<StyleToken name="LogoOld" value="$token:Primary24"/>
-			<StyleToken name="LogoOld" value="$token:Primary45" scheme="dark"/>
-			<Rule class="leaf" background-color="$token:LogoOld"/>
+			<StyleToken name="LogoBottom" value="$token:Primary24"/>
+			<StyleToken name="LogoBottom" value="$token:Primary45" scheme="dark"/>
+			<Rule class="leaf" background-color="$token:LogoBottom"/>
 			<div class="light-scheme"><div class="leaf light"/></div>
 			<div class="dark-scheme"><div class="leaf dark"/></div>"#,
 		);
 		let (light, dark) =
 			(find(&mut world, "light"), find(&mut world, "dark"));
-		let (old, dark_old) = (
+		let (bottom, dark_bottom) = (
 			tone(&world, root, ThemePalette::Primary, 24),
 			tone(&world, root, ThemePalette::Primary, 45),
 		);
 		css(&mut world, root)
 			.xpect_contains(
-				"--declared-logo-old: var(--org-beet-ui-themeTones-primary-24);",
+				"--declared-logo-bottom: var(--org-beet-ui-themeTones-primary-24);",
 			)
 			.xpect_contains(
-				"--declared-logo-old: var(--org-beet-ui-themeTones-primary-45);",
+				"--declared-logo-bottom: var(--org-beet-ui-themeTones-primary-45);",
 			)
 			.xpect_contains(format!(
 				"--org-beet-ui-themeTones-primary-24: {};",
-				old.as_css_value().unwrap()
+				bottom.as_css_value().unwrap()
 			))
 			.xpect_contains(format!(
 				"--org-beet-ui-themeTones-primary-45: {};",
-				dark_old.as_css_value().unwrap()
+				dark_bottom.as_css_value().unwrap()
 			))
-			.xpect_contains("background-color: var(--declared-logo-old);");
+			.xpect_contains("background-color: var(--declared-logo-bottom);");
 		resolved::<Color>(&mut world, light, BackgroundColor)
-			.xpect_eq(Some(old));
+			.xpect_eq(Some(bottom));
 		resolved::<Color>(&mut world, dark, BackgroundColor)
-			.xpect_eq(Some(dark_old));
+			.xpect_eq(Some(dark_bottom));
+		errors().xpect_eq("");
+	}
+
+	/// A value bound to a record's field declares the token in each scheme,
+	/// on the web and on the terminal, and declares it again as the field
+	/// changes.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn declares_a_bound_value() {
+		let mut world = (MaterialStylePlugin, RecordPlugin).into_world();
+		RaisedErrors::record(&mut world);
+		let record = world
+			.spawn(Record::inline(value!({
+				"light": "$token:Primary24",
+				"dark": "$token:Primary45"
+			})))
+			.id();
+		let root = spawn(
+			&mut world,
+			r#"
+			<StyleToken name="LogoBottom" value=$record:light scheme="light"/>
+			<StyleToken name="LogoBottom" value=$record:dark scheme="dark"/>
+			<Rule class="leaf" background-color="$token:LogoBottom"/>
+			<div class="light-scheme"><div class="leaf light"/></div>
+			<div class="dark-scheme"><div class="leaf dark"/></div>"#,
+		);
+		world.entity_mut(root).insert(ChildOf(record));
+		let settle = |world: &mut World| {
+			for _ in 0..2 {
+				world.update_local();
+			}
+		};
+		settle(&mut world);
+		let (light, dark) =
+			(find(&mut world, "light"), find(&mut world, "dark"));
+		let tone = |world: &World, number| {
+			tone(world, root, ThemePalette::Primary, number)
+		};
+		css(&mut world, root)
+			.xpect_contains(
+				"--declared-logo-bottom: var(--org-beet-ui-themeTones-primary-24);",
+			)
+			.xpect_contains(
+				"--declared-logo-bottom: var(--org-beet-ui-themeTones-primary-45);",
+			);
+		resolved::<Color>(&mut world, light, BackgroundColor)
+			.xpect_eq(Some(tone(&world, 24)));
+		resolved::<Color>(&mut world, dark, BackgroundColor)
+			.xpect_eq(Some(tone(&world, 45)));
+		// the design changes the tone the light scheme wears
+		world.get_mut::<Record>(record).unwrap().value = value!({
+			"light": "$token:Primary30",
+			"dark": "$token:Primary45"
+		});
+		settle(&mut world);
+		css(&mut world, root)
+			.xpect_contains(
+				"--declared-logo-bottom: var(--org-beet-ui-themeTones-primary-30);",
+			)
+			.xnot()
+			.xpect_contains("primary-24);");
+		resolved::<Color>(&mut world, light, BackgroundColor)
+			.xpect_eq(Some(tone(&world, 30)));
 		errors().xpect_eq("");
 	}
 
@@ -629,17 +794,17 @@ mod test {
 	fn selects_by_class() {
 		let mut world = world();
 		world.spawn(
-			StyleToken::alias("LogoOld", "Primary24")
+			StyleToken::alias("LogoBottom", "Primary24")
 				.with_selector(Selector::class("brand")),
 		);
 		let brand = div(&mut world, None, &["brand"]);
 		let leaf = div(&mut world, Some(brand), &[]);
 		let plain = div(&mut world, None, &[]);
-		let old = tone(&world, brand, ThemePalette::Primary, 24);
-		declared_color(&mut world, leaf, "LogoOld").xpect_eq(Some(old));
-		declared_color(&mut world, plain, "LogoOld").xpect_none();
+		let bottom = tone(&world, brand, ThemePalette::Primary, 24);
+		declared_color(&mut world, leaf, "LogoBottom").xpect_eq(Some(bottom));
+		declared_color(&mut world, plain, "LogoBottom").xpect_none();
 		css(&mut world, brand).xpect_contains(
-			".brand {\n  --declared-logo-old: var(--org-beet-ui-themeTones-primary-24);\n}",
+			".brand {\n  --declared-logo-bottom: var(--org-beet-ui-themeTones-primary-24);\n}",
 		);
 	}
 
@@ -651,17 +816,17 @@ mod test {
 		let declaring = world.spawn(RuleSet::default()).id();
 		let token = world
 			.spawn((
-				StyleToken::alias("LogoOld", "Primary24"),
+				StyleToken::alias("LogoBottom", "Primary24"),
 				ChildOf(declaring),
 			))
 			.id();
 		let inside = div(&mut world, Some(declaring), &[]);
 		let outside = div(&mut world, None, &[]);
-		let old = tone(&world, declaring, ThemePalette::Primary, 24);
-		declared_color(&mut world, inside, "LogoOld").xpect_eq(Some(old));
-		declared_color(&mut world, outside, "LogoOld").xpect_none();
+		let bottom = tone(&world, declaring, ThemePalette::Primary, 24);
+		declared_color(&mut world, inside, "LogoBottom").xpect_eq(Some(bottom));
+		declared_color(&mut world, outside, "LogoBottom").xpect_none();
 		world.entity_mut(token).despawn();
-		declared_color(&mut world, inside, "LogoOld").xpect_none();
+		declared_color(&mut world, inside, "LogoBottom").xpect_none();
 	}
 
 	/// A token Rust names declared in a subtree is one more rule for its key,
@@ -709,7 +874,7 @@ mod test {
 		let root = world.global().id();
 		declared(&css(&mut world, root))
 			.xpect_eq(ThemeTones::fixed_tokens().len());
-		world.spawn(StyleToken::alias("LogoOld", "Primary24"));
+		world.spawn(StyleToken::alias("LogoBottom", "Primary24"));
 		declared(&css(&mut world, root))
 			.xpect_eq(ThemeTones::fixed_tokens().len() + 1);
 	}
@@ -785,8 +950,8 @@ mod test {
 		refused(StyleToken::alias("Primary", "ShapeMedium"))
 			.xpect_contains("`<StyleToken name=\"Primary\">` holds a")
 			.xpect_contains("and its value is a");
-		refused(StyleToken::alias("logo-old", "Primary24"))
-			.xpect_contains("`logo-old` is no token name");
+		refused(StyleToken::alias("logo-bottom", "Primary24"))
+			.xpect_contains("`logo-bottom` is no token name");
 
 		let first = world
 			.spawn(StyleToken::value("LogoCorner", Length::Px(8.)).unwrap())

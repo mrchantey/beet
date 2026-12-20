@@ -39,8 +39,8 @@ fn declare_face(world: &mut World) {
 /// and `seed`, a circle at rest in the scheme's `Primary`, each keyed as a
 /// document keys it in the scene activated at the returned site.
 fn fixture(world: &mut World) -> (Entity, Entity) {
-	world.spawn(StyleToken::alias("LogoYoung", "Primary65"));
-	world.spawn(StyleToken::alias("LogoOld", "Primary24"));
+	world.spawn(StyleToken::alias("LogoRight", "Primary65"));
+	world.spawn(StyleToken::alias("LogoBottom", "Primary24"));
 	let view = world
 		.spawn(ShapeView {
 			size: Vec2::splat(2.),
@@ -58,7 +58,7 @@ fn fixture(world: &mut World) -> (Entity, Entity) {
 				round: 0.04,
 			},
 			Transform::from_xyz(0.4, 0.4, 0.).with_scale(Vec3::new(0., 0., 1.)),
-			Fill::new(Paint::parse("$token:LogoYoung").unwrap()),
+			Fill::new(Paint::parse("$token:LogoRight").unwrap()),
 			ChildOf(view),
 		))
 		.id();
@@ -86,7 +86,7 @@ fn fixture(world: &mut World) -> (Entity, Entity) {
 }
 
 /// The fixture's run: `bottom` grows over 600ms with `BackOut` while its
-/// fill ages from `LogoYoung` to `LogoOld`.
+/// fill eases from `LogoRight` to `LogoBottom`.
 fn timeline(world: &World) -> Timeline {
 	let registry = world.resource::<AppTypeRegistry>().read();
 	let def_ids = world.resource::<DefIds>();
@@ -118,7 +118,7 @@ fn timeline(world: &World) -> Timeline {
 		)
 		.push_ease(
 			paint,
-			Segment::new(token("LogoYoung"), token("LogoOld")).lasting(span),
+			Segment::new(token("LogoRight"), token("LogoBottom")).lasting(span),
 		);
 	timeline
 }

@@ -108,10 +108,10 @@
 //! a `<Rule>` is:
 //!
 //! ```html
-//! <StyleToken name="LogoOld" value="$token:Primary24"/>
-//! <StyleToken name="LogoOld" value="$token:Primary45" scheme="dark"/>
+//! <StyleToken name="LogoBottom" value="$token:Primary24"/>
+//! <StyleToken name="LogoBottom" value="$token:Primary45" scheme="dark"/>
 //! <StyleToken name="LogoCorner" type=Length value=Px(8.0)/>
-//! <Rule class="logo-part" fill="$token:LogoOld"/>
+//! <Rule class="logo-part" fill="$token:LogoBottom"/>
 //! ```
 //!
 //! An alias is followed through the cascade, written on the web as `var(..)`

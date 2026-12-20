@@ -1,0 +1,5 @@
+<!-- design/LogoShape.bsx: one part of the logo as a typed shape draws it, its points about its tip and the tone it wears in each scheme -->
+<ListField name="tip" description="The point the part grows from, its translation from the view's center, [x, y, 0]"><F64Field/></ListField>
+<ListField name="vertices" description="The part's corners relative to its tip, each [x, y]"><ListField><F64Field/></ListField></ListField>
+<StringField name="light" default="$token:Primary40" description="The tone token the part wears in the light scheme, ie $token:Primary24, the scheme's primary where none is answered"/>
+<StringField name="dark" default="$token:Primary80" description="The tone token the part wears in the dark scheme, the scheme's primary where none is answered"/>

@@ -82,6 +82,8 @@ impl DeclaredRule {
 /// shape, typed as the token is inserted, where the type registry is in
 /// reach.
 impl FromElement for StyleToken {
+	const BOUND_ATTRIBUTES: &'static [&'static str] = &["value"];
+
 	fn from_element(el: &BsxElement) -> Result<Self> {
 		const CONTEXT: &str = "<StyleToken>";
 		if !el.children.is_empty() {
@@ -103,9 +105,12 @@ impl FromElement for StyleToken {
 		};
 		let name = string_value(CONTEXT, required("name")?, "name")?;
 		let value = required("value")?;
-		let value = match token_binding(value) {
-			Some(target) => StyleTokenValue::Alias(target.into()),
-			None => attr_literal(CONTEXT, "value", value)?
+		let value = match (token_binding(value), value) {
+			(Some(target), _) => StyleTokenValue::Alias(target.into()),
+			(None, AttrValue::Expr(ValueExpr::Binding(_))) => {
+				StyleTokenValue::Bound
+			}
+			(None, _) => attr_literal(CONTEXT, "value", value)?
 				.xmap(|literal| {
 					LiteralValues::new(
 						&TypeRegistry::empty(),

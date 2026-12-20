@@ -166,6 +166,7 @@ impl Plugin for MaterialStylePlugin {
 				rebuild_theme_tones,
 				UserScopes::derive,
 				UserScheme::follow.before(crate::style::sync_color_scheme),
+				StyleToken::declare_bound,
 				StyleToken::check_declarations,
 				StyleToken::check_bindings,
 			)

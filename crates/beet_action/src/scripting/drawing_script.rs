@@ -19,12 +19,16 @@ use beet_core::prelude::*;
 /// ([`ReflectName::read_scoped`]), ie `input.ThemeTones.primary[40]` in the
 /// theme of the subtree the declaration sits in. The
 /// call answers text, an svg, or an object of file path to text
-/// ([`Drawing`]). It declares no knobs, holds no defaults the caller cannot
-/// see and touches no DOM, and it runs with no `world` bridge, so a drawing
-/// depends on its input and nothing else.
+/// ([`Drawing`], [`Self::draw`]), or for a consumer wanting data, any value
+/// ([`Self::answer`]), ie the typed shapes `BeetLogo.parts` answers. It
+/// declares no knobs, holds no defaults the caller cannot see and touches no
+/// DOM, and it runs with no `world` bridge, so a drawing depends on its input
+/// and nothing else.
 ///
-/// `ScriptDerivation` writes the files a drawing answers into a store, and
-/// `ScriptPicture` shows the svg one answers, both through [`Self::draw`].
+/// `ScriptDerivation` writes the files a drawing answers into a store and
+/// `ScriptPicture` shows the svg one answers, both through [`Self::draw`],
+/// and `ScriptRecord` makes its entity's record the value one answers,
+/// through [`Self::answer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawingScript {
 	/// The classic script defining the global `call` names.
@@ -114,6 +118,22 @@ impl DrawingScript {
 		input: Value,
 		world: AsyncWorld,
 	) -> Result<Drawing> {
+		self.answer(input, world)
+			.await?
+			.xmap(|value| Drawing::answered(&self.call, value))
+	}
+
+	/// What the call answers of `input`, built by [`Self::input`], whatever
+	/// value it is, with no `world` bridge.
+	///
+	/// # Errors
+	/// Errors naming the call when the script fails to evaluate or the call
+	/// throws.
+	pub async fn answer(
+		&self,
+		input: Value,
+		world: AsyncWorld,
+	) -> Result<Value> {
 		let body =
 			format!("{{\n{}\nreturn {}(input);\n}}", self.source, self.call);
 		let config = ScriptConfig {
@@ -122,14 +142,20 @@ impl DrawingScript {
 		};
 		Script::<Value, Value>::new(body)
 			.run(input, world, &config)
-			.await?
-			.xmap(|value| self.drawing(value))
+			.await
+			.map_err(|err| bevyhow!("`{}` refused: {err}", self.call))
 	}
+}
 
-	/// What the script answered, as a [`Drawing`].
-	fn drawing(&self, value: Value) -> Result<Drawing> {
+impl Drawing {
+	/// What `call` answered ([`DrawingScript::answer`]), as a drawing: text,
+	/// or an object of file path to text.
+	///
+	/// # Errors
+	/// Errors naming `call` when it answered neither.
+	pub fn answered(call: &str, value: Value) -> Result<Self> {
 		match value {
-			Value::Str(text) => Drawing::Text(text.to_string()).xok(),
+			Value::Str(text) => Self::Text(text.to_string()).xok(),
 			Value::Map(files) => files
 				.into_iter()
 				.map(|(path, text)| match text {
@@ -137,24 +163,20 @@ impl DrawingScript {
 						(FwdPath::new(&path)?, text.to_string()).xok()
 					}
 					other => bevybail!(
-						"`{}` answered the file `{path}` as {}, not text",
-						self.call,
+						"`{call}` answered the file `{path}` as {}, not text",
 						other.kind()
 					),
 				})
 				.collect::<Result<BTreeMap<_, _>>>()?
-				.xmap(Drawing::Files)
+				.xmap(Self::Files)
 				.xok(),
 			other => bevybail!(
-				"`{}` answered {}, but a drawing answers text or an object of file path to text",
-				self.call,
+				"`{call}` answered {}, but a drawing answers text or an object of file path to text",
 				other.kind()
 			),
 		}
 	}
-}
 
-impl Drawing {
 	/// The one text drawn.
 	///
 	/// # Errors
@@ -195,6 +217,16 @@ mod test {
 		AsyncPlugin::world()
 			.run_async_local_then(move |world| async move {
 				script.draw(input, world).await
+			})
+			.await
+	}
+
+	/// What `Draw.call` of `source` answers of `input`.
+	async fn answer(source: &str, input: Value) -> Result<Value> {
+		let script = DrawingScript::new(source, "Draw.call");
+		AsyncPlugin::world()
+			.run_async_local_then(move |world| async move {
+				script.answer(input, world).await
 			})
 			.await
 	}
@@ -247,6 +279,41 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("not text");
+	}
+
+	#[beet_core::test]
+	async fn answers_any_value() {
+		answer(
+			"const Draw = { call: (input) => ({ size: input.props.size, tips: [[0, 1]] }) };",
+			input(),
+		)
+		.await
+		.unwrap()
+		.xpect_eq(value!({ "size": 2, "tips": [[0, 1]] }));
+		answer(
+			"const Draw = { call: (input) => [input.props.size, 'a'] };",
+			input(),
+		)
+		.await
+		.unwrap()
+		.xpect_eq(value!([2, "a"]));
+		answer("const Draw = { call: () => 0.5 };", input())
+			.await
+			.unwrap()
+			.xpect_eq(Value::from(0.5));
+	}
+
+	#[beet_core::test]
+	async fn a_throw_is_refused_naming_its_call() {
+		answer(
+			"const Draw = { call: () => { throw new Error('no stroke'); } };",
+			input(),
+		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`Draw.call` refused")
+		.xpect_contains("no stroke");
 	}
 
 	#[beet_core::test]

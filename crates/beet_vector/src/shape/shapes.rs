@@ -529,10 +529,10 @@ mod test {
 	fn tweens_between_declared_tokens() {
 		use bevy::math::StableInterpolate;
 		let mut world = world();
-		world.spawn(StyleToken::alias("LogoMiddle", "Primary43"));
-		world.spawn(StyleToken::alias("LogoOld", "Primary24"));
+		world.spawn(StyleToken::alias("LogoLeft", "Primary43"));
+		world.spawn(StyleToken::alias("LogoBottom", "Primary24"));
 		let (view, circle) =
-			circle_in_view(&mut world, Fill::new(paint("$token:LogoMiddle")));
+			circle_in_view(&mut world, Fill::new(paint("$token:LogoLeft")));
 		// halfway through a second's change of the fill's paint
 		let registry = world.resource::<AppTypeRegistry>().clone();
 		let registry = registry.read();
@@ -548,7 +548,7 @@ mod test {
 		let mut timeline = Timeline::default();
 		timeline.push_ease(
 			address.clone(),
-			Segment::new(value("$token:LogoMiddle"), value("$token:LogoOld")),
+			Segment::new(value("$token:LogoLeft"), value("$token:LogoBottom")),
 		);
 		let halfway = TimelineSampler::new(
 			&timeline,
@@ -567,14 +567,14 @@ mod test {
 
 		let (_, css) = web(&mut world, view);
 		css.xpect_contains(
-			"--declared-logo-middle: var(--org-beet-ui-themeTones-primary-43);",
+			"--declared-logo-left: var(--org-beet-ui-themeTones-primary-43);",
 		)
 		.xpect_contains(
-			"--declared-logo-old: var(--org-beet-ui-themeTones-primary-24);",
+			"--declared-logo-bottom: var(--org-beet-ui-themeTones-primary-24);",
 		)
 		.xpect_contains("--org-beet-ui-themeTones-primary-43: ")
 			.xpect_contains(
-				"fill: color-mix(in srgb, var(--declared-logo-middle), var(--declared-logo-old) 50%) !important;",
+				"fill: color-mix(in srgb, var(--declared-logo-left), var(--declared-logo-bottom) 50%) !important;",
 			);
 		let tones = ThemeTones::of(&world, view).unwrap();
 		let tone = |tone| {

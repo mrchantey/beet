@@ -1,0 +1,44 @@
+<!--
+design/LogoSplash.bsx: the beet logo as typed shapes, the splash's picture.
+
+Its props are the answer of `BeetLogo.parts` (`scripts/logo.js`), shaped by
+`design/LogoParts.bsx`, so each part's points, its tip and the view are the
+very geometry the published svg files are drawn from, bound and never copied.
+An instance reads them from a `ScriptRecord` calling `BeetLogo.parts` on the
+published design's `SeedFile`, or any other of `design/Logo.bsx`, by
+`props=$record`.
+
+Its tokens are named by the design's colored parts, each declared per scheme
+as an alias of the tone the design names, so a changed design changes them
+and the picture follows a user's scheme and theme through the token
+variables. Each part wears its published token, so the picture is the
+published logo.
+-->
+<DocumentField document="./LogoParts.bsx"/>
+<StyleToken name="LogoRight" value=$prop:parts.right.light scheme="light"/>
+<StyleToken name="LogoRight" value=$prop:parts.right.dark scheme="dark"/>
+<StyleToken name="LogoLeft" value=$prop:parts.left.light scheme="light"/>
+<StyleToken name="LogoLeft" value=$prop:parts.left.dark scheme="dark"/>
+<StyleToken name="LogoBottom" value=$prop:parts.bottom.light scheme="light"/>
+<StyleToken name="LogoBottom" value=$prop:parts.bottom.dark scheme="dark"/>
+<StyleToken name="LogoStem" value=$prop:parts.stem.light scheme="light"/>
+<StyleToken name="LogoStem" value=$prop:parts.stem.dark scheme="dark"/>
+<Rule class="logo-part" fill="$token:LogoRight"/>
+
+<ShapeView size=$prop:view>
+	<GroupShape bx:ref="logo">
+		<PolygonShape bx:ref="bottom" class="logo-part" round=$prop:round
+			vertices=$prop:parts.bottom.vertices
+			{(Transform{translation: $prop:parts.bottom.tip}, Fill{paint: "$token:LogoBottom"})}/>
+		<PolygonShape bx:ref="left" class="logo-part" round=$prop:round
+			vertices=$prop:parts.left.vertices
+			{(Transform{translation: $prop:parts.left.tip}, Fill{paint: "$token:LogoLeft"})}/>
+		<PolygonShape bx:ref="right" class="logo-part" round=$prop:round
+			vertices=$prop:parts.right.vertices
+			{Transform{translation: $prop:parts.right.tip}}/>
+		<PolygonShape bx:ref="stem" round=$prop:round
+			vertices=$prop:parts.stem.vertices
+			bx:style="fill=$token:LogoStem"
+			{Transform{translation: $prop:parts.stem.tip}}/>
+	</GroupShape>
+</ShapeView>

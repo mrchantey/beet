@@ -476,17 +476,23 @@ impl TemplatePending {
 	}
 
 	/// What a settle is waiting on once its world has caught up: the dropped
-	/// guards swept, and where nothing is outstanding, the bindings synced
-	/// ([`RecordSync::settle`]) and counted again, since a sync may build
-	/// more, ie a list's rows. So a record landing between frames reaches
-	/// what binds it before a settle returns, as it does before a render.
+	/// guards swept, and where nothing is outstanding but what waits on the
+	/// world, the bindings synced ([`RecordSync::settle`]) and counted
+	/// again, since a sync may build more, ie a list's rows, or start a read,
+	/// ie a reader's bound input arriving. So a record landing between
+	/// frames reaches what binds it before a settle returns, as it does
+	/// before a render, even in a world that never updates.
 	#[cfg(all(feature = "bevy_async", feature = "std"))]
 	fn caught_up(world: &mut World, root: Option<Entity>) -> Vec<Outstanding> {
 		// apply queued registrations so a just-inserted dependency counts.
 		world.flush();
 		Self::sweep_dropped(world);
 		let outstanding = Self::outstanding(world, root);
-		if !outstanding.is_empty() {
+		// a dependency or a read in flight lands of its own accord
+		if outstanding
+			.iter()
+			.any(|outstanding| !outstanding.waits_on_world())
+		{
 			return outstanding;
 		}
 		#[cfg(feature = "serde")]
@@ -532,6 +538,18 @@ enum Outstanding {
 		loading: Loading,
 		name: Option<SmolStr>,
 	},
+}
+
+#[cfg(all(feature = "bevy_async", feature = "std"))]
+impl Outstanding {
+	/// Whether it waits on the world rather than a read of its own: a
+	/// reader with no read running, which a sync may start.
+	fn waits_on_world(&self) -> bool {
+		matches!(self, Self::Reader {
+			loading: Loading::Pending,
+			..
+		})
+	}
 }
 
 #[cfg(all(feature = "bevy_async", feature = "std"))]
@@ -976,6 +994,50 @@ mod test {
 			.unwrap()
 			.clone()
 			.xpect_eq(Value::str("Kvass"));
+	}
+
+	/// A reader pending on what a record binds it to is synced by a settle
+	/// in a world that never updates, rather than waited on forever.
+	#[cfg(feature = "serde")]
+	#[crate::test]
+	async fn a_settle_syncs_a_reader_pending_on_a_binding() {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin, TemplatePlugin))
+			.add_plugins(RecordPlugin)
+			// the reader's read: done once its bound value arrives
+			.add_systems(
+				RecordSync,
+				(|mut commands: Commands,
+				  readers: Query<(Entity, &Value), With<Loading>>| {
+					for (entity, value) in readers {
+						if !value.is_null() {
+							commands.entity(entity).remove::<Loading>();
+						}
+					}
+				})
+				.in_set(RecordSyncSet::Apply),
+			);
+		let record = app
+			.world_mut()
+			.spawn(Record::inline(value!({ "title": "Borscht" })))
+			.id();
+		let reader = app
+			.world_mut()
+			.spawn((
+				ChildOf(record),
+				Value::default(),
+				FieldRef::new("title"),
+				Loading::Pending,
+			))
+			.id();
+		app.world_mut()
+			.run_async_local_then(|world| async move {
+				TemplatePending::settle_before(&world, Duration::from_secs(5))
+					.await
+			})
+			.await
+			.unwrap();
+		app.world().get::<Loading>(reader).xpect_none();
 	}
 
 	/// With nothing outstanding the bounded settle returns immediately, ie the

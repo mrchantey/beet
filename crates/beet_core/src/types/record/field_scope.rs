@@ -203,8 +203,9 @@ pub(super) fn field_bindings_need_update(
 /// ticks cannot see.
 ///
 /// For each changed entity (scope or [`RecordRef`] add/mutate/removal, a
-/// record, props or home landing, or a reparent), descend its subtree and recompute
-/// every [`FieldRef`] found. A record landing after a binding beneath it
+/// record, props or home landing, or a reparent), descend its subtree, each
+/// element's [`Attributes`] with its children, and recompute every
+/// [`FieldRef`] found. A record landing after a binding beneath it
 /// resolved elsewhere, as a body's components land in key order, is so found.
 /// Nothing beneath is sealed off: a terminating scope and a [`RecordRef`] each
 /// bound one record, and a ref may bind another.
@@ -225,6 +226,7 @@ pub(super) fn update_field_bindings(
 	mut removed_scopes: RemovedComponents<FieldScope>,
 	mut removed_refs: RemovedComponents<RecordRef>,
 	children: Query<&Children>,
+	attributes: Query<&Attributes>,
 	records: RecordResolver,
 	resolver: FieldScopeQuery,
 	has_ref: Query<&FieldRef>,
@@ -271,6 +273,10 @@ pub(super) fn update_field_bindings(
 			}
 			if let Ok(kids) = children.get(node) {
 				stack.extend(kids.iter());
+			}
+			// an attribute's binding, ie a component field's, is beneath too
+			if let Ok(attributes) = attributes.get(node) {
+				stack.extend(attributes.iter());
 			}
 		}
 	}
@@ -460,6 +466,31 @@ mod test {
 		resolved_path(&mut world, attribute).xpect_eq(scoped);
 		// and reads the surrounding record, not an isolated empty one
 		read_value(&mut world, text).xpect_eq(Value::Int(5));
+		read_value(&mut world, attribute).xpect_eq(Value::Int(5));
+	}
+
+	/// A record landing above an attribute binding after it resolved
+	/// elsewhere, as a seed's lands after its scene builds, relinks it.
+	#[crate::test]
+	fn a_record_landing_relinks_an_attribute_binding() {
+		let mut world = RecordPlugin::world();
+		let outer = world.spawn(Record::inline(value!({ "count": 1i64 }))).id();
+		let seed = world.spawn(ChildOf(outer)).id();
+		let element = world.spawn((ChildOf(seed), Element::new("div"))).id();
+		let attribute = world
+			.spawn((
+				AttributeOf::new(element),
+				Value::default(),
+				FieldRef::new("count"),
+			))
+			.id();
+		world.update_local();
+		read_value(&mut world, attribute).xpect_eq(Value::Int(1));
+
+		world
+			.entity_mut(seed)
+			.insert(Record::inline(value!({ "count": 5i64 })));
+		world.update_local();
 		read_value(&mut world, attribute).xpect_eq(Value::Int(5));
 	}
 

@@ -1,0 +1,21 @@
+<!--
+design/LogoParts.bsx: the published logo as typed shapes draw it, the answer
+of `BeetLogo.parts` (`scripts/logo.js`) for a design of `design/Logo.bsx`.
+
+Every value is the drawing script's geometry, the very one the published svg
+files are drawn from, so the shapes binding them never drift from the files.
+-->
+<ListField name="view" description="The view's size, the square the published svg fits, [side, side]"><F64Field/></ListField>
+<F64Field name="round" description="The corner rounding radius every part takes"/>
+<GroupField name="parts">
+	<DocumentField name="bottom" document="./LogoShape.bsx"/>
+	<DocumentField name="left" document="./LogoShape.bsx"/>
+	<DocumentField name="right" document="./LogoShape.bsx"/>
+	<GroupField name="stem">
+		<ListField name="tip" description="The point the stem's two sides converge, its translation from the view's center, [x, y, 0]"><F64Field/></ListField>
+		<ListField name="vertices" description="The stem's corners relative to its tip, each [x, y], turned as published"><ListField><F64Field/></ListField></ListField>
+		<StringField name="light" default="$token:Primary40" description="The tone token the stem wears in the light scheme, the scheme's primary where none is answered"/>
+		<StringField name="dark" default="$token:Primary80" description="The tone token the stem wears in the dark scheme, the scheme's primary where none is answered"/>
+		<I16Field name="angle" min=-90 max=90 description="The design's turn of the stem from square to the beet, in degrees, which turning it clockwise by undoes"/>
+	</GroupField>
+</GroupField>

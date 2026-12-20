@@ -492,7 +492,7 @@ mod test {
 		let mut app = dom_app();
 		app.add_plugins((MaterialStylePlugin, StylePlugin));
 		app.world_mut()
-			.spawn(StyleToken::alias("LogoOld", "Primary24"));
+			.spawn(StyleToken::alias("LogoBottom", "Primary24"));
 		app.world_mut()
 			.global_mut()
 			.get_mut::<RuleSet>()
@@ -502,7 +502,7 @@ mod test {
 					.with_selector(Selector::class("logo-part"))
 					.with_value(
 						FillProp,
-						Paint::parse("$token:LogoOld").unwrap(),
+						Paint::parse("$token:LogoBottom").unwrap(),
 					),
 			);
 		let host = build(&mut app, rsx! {
