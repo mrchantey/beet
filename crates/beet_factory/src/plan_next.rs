@@ -1,10 +1,12 @@
-//! A current plan's Next section, its live state ([`PlanIndex`]), and
-//! [`PlanNexts`], the inbox's list of every one.
+//! A plan's `index.md` ([`PlanIndex`]), where it stands ([`PlanState`]), its
+//! Next section, its live state, and [`PlanNexts`], the inbox's list of every
+//! started plan's. A plan is the factory's interim shape of a goal, scheduled
+//! for deletion ([crate docs](crate)).
 use crate::prelude::*;
 use beet_router::prelude::*;
 use beet_scene::prelude::*;
 
-/// Every current plan's Next section, each under its plan's name linked to
+/// Every started plan's Next section, each under its plan's name linked to
 /// the plan's page: what phase runs, where, and what waits on whom.
 ///
 /// ```bsx
@@ -23,9 +25,9 @@ pub fn PlanNexts(
 ) -> Result<impl Bundle> {
 	let cx = stack.current();
 	let linked = linked.get(cx.route())?;
-	let plans = PlanIndex::current(linked.package().scenes().0.keys());
+	let plans = PlanIndex::started(linked.package().scenes().0.keys());
 	if plans.is_empty() {
-		return rsx! { <p>"No plan is current."</p> }.xok();
+		return rsx! { <p>"No plan is started."</p> }.xok();
 	}
 	let served = pages.pages(cx.router());
 	let items = plans
@@ -57,32 +59,81 @@ pub fn PlanNexts(
 	rsx! { {items} }.xok()
 }
 
-/// A current plan's `index.md`, ie `beet/plans/current/folders/index.md`
-/// under a repository's folder.
+/// A plan's `index.md`, ie `plans/started/folders/index.md`, its state
+/// the folder holding it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanIndex {
 	/// The plan's `index.md`, a path in the package.
 	pub document: FwdPath,
+	/// Where the plan stands.
+	pub state: PlanState,
+}
+
+/// Where a plan stands, the folder under `plans/` holding it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PlanState {
+	/// Written, awaiting the operator's approval: `proposed`.
+	Proposed,
+	/// Approved, awaiting a runner: `approved`.
+	Approved,
+	/// Holding a runner, working or waiting on a reply: `started`, or
+	/// `running` as a factory named it before.
+	Started,
+	/// Stopped on something outside it: `blocked`.
+	Blocked,
+	/// Every phase merged: `completed`.
+	Completed,
+}
+
+impl PlanState {
+	/// The state the folder named `folder` holds, `None` for any other
+	/// folder.
+	pub fn parse(folder: &str) -> Option<Self> {
+		match folder {
+			"proposed" => Some(Self::Proposed),
+			"approved" => Some(Self::Approved),
+			"started" | "running" => Some(Self::Started),
+			"blocked" => Some(Self::Blocked),
+			"completed" => Some(Self::Completed),
+			_ => None,
+		}
+	}
+
+	/// The state's word, ie `started`.
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Proposed => "proposed",
+			Self::Approved => "approved",
+			Self::Started => "started",
+			Self::Blocked => "blocked",
+			Self::Completed => "completed",
+		}
+	}
 }
 
 impl PlanIndex {
 	/// The heading of the section holding the plan's live state.
 	pub const NEXT: &'static str = "Next";
 
+	/// The line naming the plan's parent goal, ie `Parent: software-factory`.
+	pub const PARENT: &'static str = "Parent:";
+
 	/// The plan `document` is the index of, `None` for any other document.
 	pub fn parse(document: &FwdPath) -> Option<Self> {
 		let segments = document.segments();
-		let [.., plans, current, _plan, "index.md"] = segments.as_slice()
-		else {
+		let [.., plans, state, _plan, "index.md"] = segments.as_slice() else {
 			return None;
 		};
-		(*plans == "plans" && *current == "current").then_some(Self {
+		(*plans == "plans").then_some(())?;
+		Self {
 			document: document.clone(),
-		})
+			state: PlanState::parse(state)?,
+		}
+		.xsome()
 	}
 
-	/// Each current plan among `documents`, in path order.
-	pub fn current<'a>(
+	/// Each plan among `documents`, in path order.
+	pub fn all<'a>(
 		documents: impl IntoIterator<Item = &'a FwdPath>,
 	) -> Vec<Self> {
 		let mut plans = documents
@@ -93,16 +144,42 @@ impl PlanIndex {
 		plans
 	}
 
-	/// The plan as a reader names it, its repository folder and name, ie
-	/// `beet folders`.
+	/// Each started plan among `documents`, in path order.
+	pub fn started<'a>(
+		documents: impl IntoIterator<Item = &'a FwdPath>,
+	) -> Vec<Self> {
+		Self::all(documents)
+			.into_iter()
+			.filter(|plan| plan.state == PlanState::Started)
+			.collect()
+	}
+
+	/// The plan's name, its folder's, ie `folders`.
+	pub fn name(&self) -> &str {
+		let segments = self.document.segments();
+		segments[segments.len() - 2]
+	}
+
+	/// The plan as a reader names it, its name led by any folder holding
+	/// `plans`, ie `folders`.
 	pub fn label(&self) -> String {
 		let segments = self.document.segments();
 		let count = segments.len();
-		let repository = segments[..count - 4].join("/");
-		match repository.is_empty() {
-			true => segments[count - 2].to_string(),
-			false => format!("{repository} {}", segments[count - 2]),
+		let leading = segments[..count - 4].join("/");
+		match leading.is_empty() {
+			true => self.name().to_string(),
+			false => format!("{leading} {}", self.name()),
 		}
+	}
+
+	/// The parent goal `text`, a plan's index, names on its `Parent:` line
+	/// above its first section, `None` where it names none.
+	pub fn parent(text: &str) -> Option<&str> {
+		text.lines()
+			.take_while(|line| !line.starts_with("## "))
+			.find_map(|line| line.strip_prefix(Self::PARENT))
+			.map(|name| name.trim().trim_matches('`'))
+			.filter(|name| !name.is_empty())
 	}
 
 	/// The body of `text`'s Next section, the lines between its `## Next`
@@ -191,20 +268,54 @@ mod test {
 	#[beet_core::test]
 	fn parses_a_plan() {
 		let plan =
-			PlanIndex::parse(&fwd_path!("beet/plans/current/folders/index.md"))
+			PlanIndex::parse(&fwd_path!("plans/started/folders/index.md"))
 				.unwrap();
-		plan.label().xpect_eq("beet folders");
-		PlanIndex::parse(&fwd_path!("plans/current/folders/index.md"))
+		plan.state.xpect_eq(PlanState::Started);
+		plan.name().xpect_eq("folders");
+		plan.label().xpect_eq("folders");
+		PlanIndex::parse(&fwd_path!("factory/plans/approved/folders/index.md"))
 			.unwrap()
 			.label()
-			.xpect_eq("folders");
+			.xpect_eq("factory folders");
+		// the word before `started`
+		PlanIndex::parse(&fwd_path!("plans/running/folders/index.md"))
+			.unwrap()
+			.state
+			.xpect_eq(PlanState::Started);
 		for path in [
-			"beet/plans/done/folders/index.md",
-			"beet/plans/current/folders/record.md",
-			"beet/plans/current/folders/reviews/index.md",
+			"plans/current/folders/index.md",
+			"plans/started/folders/record.md",
+			"plans/started/folders/reviews/index.md",
 		] {
 			PlanIndex::parse(&FwdPath::new(path).unwrap()).xpect_none();
 		}
+	}
+
+	#[beet_core::test]
+	fn lists_the_started() {
+		let documents = [
+			"plans/started/tools/index.md",
+			"plans/approved/chat/index.md",
+			"plans/running/folders/index.md",
+			"plans/completed/voice/index.md",
+		]
+		.map(|path| FwdPath::new(path).unwrap());
+		PlanIndex::started(&documents)
+			.iter()
+			.map(PlanIndex::name)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["folders", "tools"]);
+	}
+
+	#[beet_core::test]
+	fn reads_the_parent() {
+		PlanIndex::parent("# Chat\n\nParent: software-factory\n\nwhy\n")
+			.xpect_eq(Some("software-factory"));
+		PlanIndex::parent("# Chat\n\nParent: `software-factory`\n")
+			.xpect_eq(Some("software-factory"));
+		// a line in a later section is prose, never the plan's parent
+		PlanIndex::parent("# Chat\n\n## Next\n\nParent: other\n").xpect_none();
+		PlanIndex::parent("# Chat\n").xpect_none();
 	}
 
 	#[beet_core::test]

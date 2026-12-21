@@ -2,8 +2,9 @@
 use crate::prelude::*;
 use beet_ui::prelude::*;
 
-/// Registers the inbox's widgets, [`OpenReviews`], [`PlanNexts`] and
-/// [`Runners`], and the rules laying out what they show.
+/// Registers the factory's widgets, the inbox's [`OpenReviews`],
+/// [`PlanNexts`] and [`Runners`] and a plan page's [`PlanGoals`], and the
+/// rules laying out what they show.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FactoryPlugin;
 
@@ -11,17 +12,143 @@ pub struct FactoryPlugin;
 /// as written, which markdown would join into one paragraph.
 pub const PLAN_NEXT: ClassName = ClassName::new_static("plan-next");
 
+/// A plan page's parent goal and child goals ([`PlanGoals`]).
+pub const PLAN_GOALS: ClassName = ClassName::new_static("plan-goals");
+
 impl Plugin for FactoryPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(OpenReviews, PlanNexts, Runners)>();
+		app.install_types::<(OpenReviews, PlanNexts, PlanGoals, Runners)>();
 		app.world_mut()
 			.global_mut()
 			.get_or_init::<RuleSet>()
-			.extend_rules([Rule::new()
-				.with_selector(Selector::descendant(
-					Selector::class(PLAN_NEXT),
-					Selector::tag("p"),
-				))
-				.with_canonical(style::WhiteSpace::PreWrap)]);
+			.extend_rules([
+				Rule::new()
+					.with_selector(Selector::descendant(
+						Selector::class(PLAN_NEXT),
+						Selector::tag("p"),
+					))
+					.with_canonical(style::WhiteSpace::PreWrap),
+				// set apart from the page's title beneath it
+				Rule::new()
+					.with_selector(Selector::class(PLAN_GOALS))
+					.with_value(
+						style::properties::MarginProp,
+						style::Spacing {
+							bottom: style::Length::Rem(1.),
+							..style::Spacing::DEFAULT
+						},
+					),
+			]);
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_net::prelude::*;
+	use beet_router::prelude::*;
+
+	/// A factory of two started plans, one under the word before `started`,
+	/// each with a review awaiting a reply, one in the word before
+	/// `summary`, and a child goal approved.
+	const FACTORY: &[(&str, &str)] = &[
+		(
+			"main.bsx",
+			r#"<Router {Layout(Document("templates/Layout.bsx"))}>
+	<RoutesFolder src="." filter=GlobFilter{exclude:["templates/**"]} gathered="**/reviews/*"/>
+</Router>"#,
+		),
+		(
+			"templates/Layout.bsx",
+			"<html><body><PlanGoals/><main><slot/></main></body></html>",
+		),
+		("index.bsx", "<h1>Inbox</h1><OpenReviews/><PlanNexts/>"),
+		(
+			"plans/running/factory/index.md",
+			"# Factory\n\n## Next\n\nPhase: 3\n",
+		),
+		("plans/running/factory/reviews/3-old/1-stop.md", "the stop"),
+		(
+			"plans/started/chat/index.md",
+			"# Chat\n\nParent: factory\n\n## Next\n\nPhase: 2\n",
+		),
+		(
+			"plans/started/chat/reviews/2-words/1-summary.md",
+			"the summary",
+		),
+		(
+			"plans/approved/review/index.md",
+			"# Review\n\nParent: factory\n\n## Next\n\nPhase: 1\n",
+		),
+	];
+
+	/// `files` loaded as a launch loads them, each page's html by its path.
+	async fn serve(files: &[(&str, &str)]) -> impl AsyncFnMut(&str) -> String {
+		let store = BlobStore::temp();
+		for (path, text) in files {
+			store
+				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		let mut world = (AsyncPlugin, RouterPlugin, FactoryPlugin).into_world();
+		let root = entry_build::load_entry_owned(
+			&mut world,
+			ResolvedEntry::source(store, fwd_path!("main.bsx")),
+		)
+		.await
+		.unwrap();
+		async move |path: &str| {
+			world
+				.entity_mut(root)
+				.exchange(Request::get(path).with_accept(MediaType::Html))
+				.await
+				.unwrap_str()
+				.await
+		}
+	}
+
+	/// A summary synced in appears in the inbox, and leaves it once its
+	/// reply is written, a review in the old words read as one in the new.
+	#[beet_core::test]
+	async fn the_inbox_lists_what_awaits_a_reply() {
+		let mut get = serve(FACTORY).await;
+		get("/")
+			.await
+			.xpect_contains("chat 2-words")
+			.xpect_contains("factory 3-old")
+			.xpect_contains("Phase: 2")
+			.xpect_contains("Phase: 3")
+			// an approved plan's Next is no started plan's
+			.xnot()
+			.xpect_contains("Phase: 1");
+		let mut replied = FACTORY.to_vec();
+		replied
+			.push(("plans/started/chat/reviews/2-words/2-reply.md", "merge"));
+		let mut get = serve(&replied).await;
+		get("/")
+			.await
+			.xpect_contains("factory 3-old")
+			.xnot()
+			.xpect_contains("chat 2-words");
+	}
+
+	/// A plan's page links its parent goal and lists its child goals, and
+	/// any other page shows neither.
+	#[beet_core::test]
+	async fn a_plan_links_its_goals() {
+		let mut get = serve(FACTORY).await;
+		get("/plans/running/factory")
+			.await
+			.xpect_contains("Child goals")
+			.xpect_contains(r#"href="/plans/started/chat""#)
+			.xpect_contains(r#"href="/plans/approved/review""#)
+			.xnot()
+			.xpect_contains("Parent goal");
+		get("/plans/started/chat")
+			.await
+			.xpect_contains("Parent goal")
+			.xpect_contains(r#"href="/plans/running/factory""#);
+		get("/").await.xnot().xpect_contains("Parent goal");
 	}
 }
