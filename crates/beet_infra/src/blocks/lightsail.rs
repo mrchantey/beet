@@ -206,6 +206,10 @@ impl LightsailBlock {
 	/// today and a box built next month are the same box. Bump deliberately.
 	pub const CADDY_VERSION: &'static str = "2.11.4";
 
+	/// The managed policy the box's runtime user is attached to, rendered
+	/// untyped since no binding is generated for it.
+	const RUNTIME_POLICY_TYPE: &'static str = "aws_iam_policy";
+
 	/// How many CONSECUTIVE passes the release gate needs before it calls a box
 	/// served.
 	///
@@ -1473,8 +1477,10 @@ impl LightsailBlock {
 		);
 		let user_name_ref = user.field_ref("name");
 
-		// One inline least-privilege policy naming exactly the resources this box
-		// uses. Lightsail cannot carry an IAM role (a hard service limit, which is
+		// One least-privilege policy naming exactly the resources this box
+		// uses, managed rather than inline: a user's inline policies share
+		// 2048 bytes, which a box reaching an old backend and its successor
+		// at once exceeds, and a managed one holds 6144. Lightsail cannot carry an IAM role (a hard service limit, which is
 		// why this block issues a static key at all), so the key is the whole
 		// security boundary and its scope is the only thing that bounds a
 		// compromise. It previously carried `AmazonS3FullAccess` +
@@ -1487,23 +1493,34 @@ impl LightsailBlock {
 		// and roll carry the weight instead.
 		let policy_ident =
 			stack.resource_ident(self.build_label("runtime-policy"));
+		let policy_label = policy_ident.label().to_string();
+		config.add_untyped_resource(
+			Self::RUNTIME_POLICY_TYPE,
+			&policy_label,
+			&value!({
+				"name": (policy_ident.primary_identifier().to_string()),
+				"policy": (self.runtime_policy(
+					stack,
+					package,
+					access,
+					&secrets
+						.iter()
+						.map(ReadSecret::secret)
+						.chain(self.ssh_host(stack).host_secrets())
+						.collect::<Vec<_>>(),
+				)?),
+				"tags": (Value::from_serde(stack.tags())?)
+			}),
+		)?;
 		let policy = terra::ResourceDef::new_secondary(
-			policy_ident.clone(),
-			AwsIamUserPolicyDetails {
-				name: Some(policy_ident.primary_identifier().clone()),
+			stack.resource_ident(self.build_label("runtime-policy-attachment")),
+			AwsIamUserPolicyAttachmentDetails {
 				user: user_name_ref.clone().into(),
-				policy: self
-					.runtime_policy(
-						stack,
-						package,
-						access,
-						&secrets
-							.iter()
-							.map(ReadSecret::secret)
-							.chain(self.ssh_host(stack).host_secrets())
-							.collect::<Vec<_>>(),
-					)?
-					.into(),
+				policy_arn: format!(
+					"${{{}.{policy_label}.arn}}",
+					Self::RUNTIME_POLICY_TYPE
+				)
+				.into(),
 				..default()
 			},
 		);
@@ -1897,7 +1914,7 @@ mod tests {
 			[bucket.access_key_secret(), bucket.secret_key_secret()]
 				.map(|secret| stack.secret_path(&secret));
 		let policy = config
-			.resources_of_type("aws_iam_user_policy")
+			.resources_of_type("aws_iam_policy")
 			.map(|(_, body)| {
 				body.get("policy").unwrap().as_str().unwrap().to_string()
 			})
@@ -2211,6 +2228,30 @@ mod tests {
 			.xpect_eq(vec![22, 80, 443, u64::from(block.management_ssh_port)]);
 	}
 
+	/// The box's grant is a managed policy attached to its user, never an
+	/// inline one: a user's inline policies share 2048 bytes, which a box
+	/// reaching an old backend and its successor at once exceeded
+	/// (`LimitExceeded` at a cutover's apply, after the old box was gone).
+	#[beet_core::test]
+	fn grants_through_a_managed_policy() {
+		let block = LightsailBlock::default();
+		let (scope, _dir) = render_block(&block);
+		let config = scope.finish().unwrap().2;
+		config
+			.resources_of_type("aws_iam_user_policy")
+			.count()
+			.xpect_eq(0);
+		config
+			.resources_of_type("aws_iam_policy")
+			.count()
+			.xpect_eq(1);
+		config
+			.resources_of_type("aws_iam_user_policy_attachment")
+			.map(|(_, body)| body.get("policy_arn").unwrap().to_string())
+			.collect::<String>()
+			.xpect_contains("${aws_iam_policy.");
+	}
+
 	/// The log group is destroyed only after the box: `user_data` names it as
 	/// a literal, so the edge has to be explicit. Without it a teardown deleted
 	/// the group while the terminating box's agent was still shipping, which
@@ -2239,7 +2280,7 @@ mod tests {
 			["depends_on"][1]
 			.as_str()
 			.unwrap()
-			.xpect_starts_with("aws_iam_user_policy.");
+			.xpect_starts_with("aws_iam_user_policy_attachment.");
 	}
 
 	/// The stack's log group owns retention; the box's CloudWatch agent only
@@ -2537,7 +2578,7 @@ mod tests {
 				.collect::<Vec<_>>()
 				.join("\n")
 		};
-		policies("aws_iam_user_policy")
+		policies("aws_iam_policy")
 			.as_str()
 			.xpect_contains(&format!(r#""Resource":["{parameter}"]"#))
 			.xpect_contains(r#""Action":["ssm:GetParameter"]"#)
@@ -2588,7 +2629,7 @@ mod tests {
 			stack.secret_path(&SecretRef::new(RuntimeKey::LABEL))
 		);
 		config
-			.resources_of_type("aws_iam_user_policy")
+			.resources_of_type("aws_iam_policy")
 			.map(|(_, body)| {
 				body.get("policy").unwrap().as_str().unwrap().to_string()
 			})

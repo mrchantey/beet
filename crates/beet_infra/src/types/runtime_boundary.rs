@@ -25,7 +25,7 @@ use beet_core::prelude::*;
 /// ## What it holds, and why it is derived rather than written
 ///
 /// The union of every IAM policy document the app's stacks render: each
-/// `aws_iam_role_policy` and `aws_iam_user_policy` body ([`IamPolicy`]'s
+/// `aws_iam_role_policy`, `aws_iam_user_policy` and `aws_iam_policy` body ([`IamPolicy`]'s
 /// lowering of the stack's declared grants plus whatever each compute seeds for
 /// itself), plus the AWS-managed policies those principals attach. So it says
 /// exactly "no principal this app creates may ever exceed this app's runtime
@@ -61,9 +61,13 @@ pub struct RuntimeBoundary {
 }
 
 impl RuntimeBoundary {
-	/// The resource types whose body carries an inline policy document.
-	const INLINE_POLICY_TYPES: &'static [&'static str] =
-		&["aws_iam_role_policy", "aws_iam_user_policy"];
+	/// The resource types whose body carries a policy document: an inline
+	/// one, or a managed one the render declares and attaches.
+	const INLINE_POLICY_TYPES: &'static [&'static str] = &[
+		"aws_iam_role_policy",
+		"aws_iam_user_policy",
+		"aws_iam_policy",
+	];
 
 	/// Attributes of a principal that grant it permissions without a separate
 	/// resource, which this lowering does not read. No block sets one today,
@@ -275,6 +279,10 @@ impl RuntimeBoundary {
 							"`{resource_type}.{label}` carries no `policy_arn`"
 						)
 					})?;
+				// a policy the render declares, its document read above
+				if arn.starts_with("${aws_iam_policy.") {
+					continue;
+				}
 				let actions = Self::MANAGED
 					.iter()
 					.find(|(managed, _)| *managed == arn)
@@ -664,6 +672,49 @@ mod test {
 			// the reference itself never reaches the document
 			.xnot()
 			.xpect_contains("${");
+	}
+
+	/// A managed policy the render declares and attaches is read as its
+	/// document, so the boundary caps the principal at exactly what the
+	/// policy grants, and the attachment's reference to it is no unknown
+	/// managed policy.
+	#[beet_core::test]
+	fn reads_a_rendered_managed_policy() {
+		let mut config = terra::Config::new();
+		config
+			.add_untyped_resource(
+				"aws_iam_policy",
+				"app__prod__runtime_policy",
+				&value!({
+					"name": "app--prod--runtime-policy",
+					"policy": (value!({
+						"Version": "2012-10-17",
+						"Statement": [{
+							"Effect": "Allow",
+							"Action": ["s3:GetObject"],
+							"Resource": ["arn:aws:s3:::app--prod--package/*"],
+						}],
+					})
+					.to_json_string()),
+				}),
+			)
+			.unwrap()
+			.add_untyped_resource(
+				"aws_iam_user_policy_attachment",
+				"app__prod__runtime_policy_attachment",
+				&value!({
+					"user": "x",
+					"policy_arn": "${aws_iam_policy.app__prod__runtime_policy.arn}",
+				}),
+			)
+			.unwrap();
+		RuntimeBoundary::new("app", StageName::PROD)
+			.lower(&config)
+			.unwrap()
+			.to_json()
+			.to_json_string()
+			.xpect_contains("s3:GetObject")
+			.xpect_contains("arn:aws:s3:::app--prod--package/*");
 	}
 
 	/// A managed policy no beet block is known to attach fails the lowering:
