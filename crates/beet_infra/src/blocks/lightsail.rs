@@ -278,9 +278,28 @@ impl LightsailBlock {
 				SmolStr::from(Self::RUNTIME_KEY_VAR),
 				SmolStr::from(ServedRelease::blob_key(&blob).as_str()),
 			)])
-			.map(|(key, value)| format!("{key}={value}\n"))
-			.collect::<String>()
-			.xok()
+			.map(|(key, value)| {
+				Self::env_value(&value).map(|value| format!("{key}={value}\n"))
+			})
+			.collect::<Result<String>>()
+	}
+
+	/// `value` as both a shell `.` and a systemd `EnvironmentFile=` read it:
+	/// bare when every character is inert to both, else single quoted, so a
+	/// store uri's `&` never backgrounds the assignment it ends. A value
+	/// holding a `'` is refused, which no single quoting carries for both.
+	fn env_value(value: &str) -> Result<String> {
+		let inert = |char: char| {
+			char.is_ascii_alphanumeric() || "-_./:@+,%".contains(char)
+		};
+		match value {
+			value if value.chars().all(inert) => value.to_string().xok(),
+			value if value.contains('\'') => bevybail!(
+				"the release pointer cannot carry `{value}`: a `'` has no \
+				quoting a shell and systemd both read"
+			),
+			value => format!("'{value}'").xok(),
+		}
 	}
 
 
@@ -2944,7 +2963,11 @@ mod tests {
 		let (_, blob) = served.runtime(Platform::LinuxX64, None).unwrap();
 		pointer
 			.as_str()
-			.xpect_contains(&format!("BEET_PACKAGE={}\n", served.package_uri()))
+			.xpect_contains(&format!(
+				"BEET_PACKAGE={}\n",
+				LightsailBlock::env_value(&served.package_uri().to_string())
+					.unwrap()
+			))
 			.xpect_contains(&format!(
 				"BEET_PACKAGE_CID={}\n",
 				served.record().cid
@@ -2954,6 +2977,32 @@ mod tests {
 				LightsailBlock::RUNTIME_KEY_VAR,
 				blob.cid
 			));
+	}
+
+	/// A store uri holding `&` (an R2 package store's `?endpoint=..&region=
+	/// auto&profile=..`) is single quoted: sourced bare, the `&` backgrounded
+	/// the assignment, the launch saw no `BEET_PACKAGE` and the box crash
+	/// looped looking for `main.bsx`. A plain value stays bare.
+	#[beet_core::test]
+	fn the_pointer_quotes_what_a_shell_would_split() {
+		let uri = "at://did:web:localhost/app@1.0.0?pds=s3://app--dev--package?endpoint=https://acct.r2.cloudflarestorage.com&region=auto&profile=package";
+		LightsailBlock::env_value(uri)
+			.unwrap()
+			.xpect_eq(format!("'{uri}'"));
+		LightsailBlock::env_value("bafyreidc36mykkuomn4q47x")
+			.unwrap()
+			.xpect_eq("bafyreidc36mykkuomn4q47x");
+		LightsailBlock::env_value("it's").unwrap_err();
+		// a shell sources it whole
+		let out = std::process::Command::new("sh")
+			.arg("-c")
+			.arg(format!(
+				"BEET_PACKAGE={}; printf %s \"$BEET_PACKAGE\"",
+				LightsailBlock::env_value(uri).unwrap()
+			))
+			.output()
+			.unwrap();
+		String::from_utf8(out.stdout).unwrap().xpect_eq(uri);
 	}
 
 	/// REGRESSION: Caddy is installed from the upstream static binary, never the
