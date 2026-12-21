@@ -87,8 +87,9 @@ async fn verifies_client() {
 	cross_log!("stage: visit count done");
 	// `Page::click` re-queries on staleness: the client-side router
 	// re-renders the page, invalidating held node references
-	page.navigate(&base).await.unwrap();
+	page.navigate(&format!("{base}{TALK}")).await.unwrap();
 	verify_presentation_videos(&mut page).await;
+	page.navigate(&base).await.unwrap();
 	page.click("a[href='/blog']").await.unwrap();
 	page.xpect_url(&format!("{base}/blog")).await;
 	page.click("a[href='/blog/bevys-five-and-beets-alive']")
@@ -233,13 +234,14 @@ async fn verifies_client() {
 			"/",
 			"/blog",
 			"/blog/bevys-five-and-beets-alive",
+			TALK,
 			"/docs/design/logo",
 			"/docs/design/inputs",
 		] {
 			page.navigate(&format!("{base}{path}")).await.unwrap();
 			page.find("body").await;
 			page.xpect_no_horizontal_overflow().await;
-			if path == "/" {
+			if path == TALK {
 				verify_presentation_videos(&mut page).await;
 			}
 			// open the drawer: still no overflow with the rail overlaid
@@ -348,10 +350,15 @@ async fn verify_visit_count(page: &mut Browser, base: &str) {
 		.xpect_contains(r#"["200","no-cache, no-store, must-revalidate"]"#);
 }
 
+/// A talk, whose page opens with its video.
+const TALK: &str = "/presentations/tool-engines";
+
+/// Each video in the page's `main` is a centered 16:9 block, as wide as its
+/// column up to 30rem.
 async fn verify_presentation_videos(page: &mut Browser) {
 	page.evaluate_value(
 		r#"(() => {
-			const frames = [...document.querySelectorAll('main blockquote iframe[src]')];
+			const frames = [...document.querySelectorAll('main iframe[src]')];
 			const cap = 30 * parseFloat(getComputedStyle(document.documentElement).fontSize);
 			if (!frames.length) return ['no presentation videos'];
 			return frames.flatMap(frame => {

@@ -76,7 +76,6 @@ nav summary::-webkit-details-marker {
 iframe {
 	display: block;
 	width: 100%;
-	max-width: 30rem;
 	/* clears the following block, replacing the per-post `<br/>` spacers */
 	margin-bottom: 2rem;
 	aspect-ratio: 16 / 9;
@@ -85,8 +84,11 @@ iframe {
 }
 
 /* The generated prose margin shorthand follows this sheet. Keep its block
-   spacing without letting it override the embed's horizontal centering. */
+   spacing without letting it override the embed's horizontal centering, and
+   outrank the content column's `main > *` measure, which would otherwise
+   widen an embed placed directly in `main`, ie a talk's video. */
 iframe[src] {
+	max-width: 30rem;
 	margin-inline: auto;
 }
 
