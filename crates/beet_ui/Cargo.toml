@@ -53,7 +53,7 @@ default = ["std","rsx", "style", "template", "scene", "libm"]
 libm = ["beet_core/libm"]
 # Without it the style system (values, tokens, rules and the cascade) and the
 # charcell renderer build for bare metal, held by `just check-embedded`.
-std = ["beet_core/std", "beet_core/toml", "beet_net/std"]
+std = ["beet_core/std", "beet_core/toml", "beet_net/std", "zeno?/std"]
 # Backend-agnostic keyboard input: the keyboard half of the focus model
 # (`input/keyboard.rs`) reads bevy `KeyboardInput` messages and routes them to
 # the focused entity (Tab traversal, Enter activation, text entry into its
@@ -82,6 +82,11 @@ serde = ["dep:serde"]
 # terminal, the social cards, the icon set and a still, with the metrics two
 # rasters of one scene are compared by.
 raster = ["std", "style", "dep:resvg", "beet_core/bevy_async"]
+# A surface of pixels (`PixelBuffer`) laid out by the one layout engine and
+# painted through zeno's path coverage: backgrounds, borders and rounded
+# corners, text in a bitmap face and inline svg shapes, into a panel's own
+# pixel format with the damage each frame leaves. no_std.
+pixel = ["style", "dep:zeno"]
 tui = ["style", "raster", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm", "beet_core/bevy_mouse", "beet_core/bevy_window"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
@@ -162,6 +167,7 @@ image = { workspace = true, optional = true, features = ["png", "jpeg", "gif", "
 # features the text layout and system fonts the terminal's labelled diagrams
 # need.
 resvg = { workspace = true, optional = true }
+zeno = { workspace = true, optional = true }
 # decode/rasterise off the world thread: beet runs bevy single-threaded, so an
 # inline `image::load_from_memory` + `resvg::render` freezes every connection
 blocking = { workspace = true, optional = true }

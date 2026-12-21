@@ -19,12 +19,11 @@ use crate::style::VisualStyle;
 use crate::style::WhiteSpace;
 use beet_core::prelude::*;
 use bevy::math::IRect;
-use bevy::math::IVec2;
 use bevy::math::UVec2;
 
 /// A contiguous run of text sharing one resolved [`VisualStyle`], sourced from
 /// a single descendant node.
-struct InlineRun {
+pub(crate) struct InlineRun {
 	text: String,
 	style: VisualStyle,
 	entity: Entity,
@@ -33,11 +32,64 @@ struct InlineRun {
 }
 
 /// A styled segment of a single flowed line, ready to paint.
-struct InlineSpan {
-	text: String,
-	style: VisualStyle,
-	entity: Entity,
-	link: Option<SmolStr>,
+pub(crate) struct InlineSpan {
+	pub text: String,
+	pub style: VisualStyle,
+	pub entity: Entity,
+	pub link: Option<SmolStr>,
+}
+
+/// The rectangle each span of an inline formatting context's text takes,
+/// beside the entity whose text it is, recorded on the context's owner by the
+/// layout in the owner's layout space. A surface resolves a point to the text
+/// under it from these, whatever it painted.
+#[derive(Component, Debug, Default, Clone, PartialEq)]
+pub struct InlineRects(pub Vec<(Entity, IRect)>);
+
+/// A span of an inline formatting context placed where it paints.
+pub(crate) struct PlacedSpan {
+	pub span: InlineSpan,
+	/// The span's columns by its line, in units, its top left where its first
+	/// glyph paints.
+	pub rect: IRect,
+}
+
+/// Flow `node`'s inline runs into `content_rect` on `surface`, each span
+/// placed where it paints: wrapped at the content width, each line aligned
+/// and a [`TextSetting`] cell tall. The block font's multi-row glyphs place
+/// no spans, painted whole by their owner.
+pub(crate) fn place_inline_spans(
+	node: &CharcellNodeData,
+	query: &CharcellQuery,
+	content_rect: IRect,
+	surface: SurfaceContext,
+) -> (TextSetting, Vec<PlacedSpan>) {
+	let setting = TextSetting::of(node.visual_style(), surface);
+	let columns = setting.columns(content_rect.width().max(0) as u32);
+	let mut runs = collect_inline_runs(node, query);
+	match setting.font_scale {
+		FontScale::Block => return (setting, Vec::new()),
+		FontScale::Wide => widen_runs(&mut runs),
+		FontScale::Normal => {}
+	}
+	let cell = setting.extent(UVec2::ONE).as_ivec2();
+	let align = node.visual_style().text_align;
+	let mut placed = Vec::new();
+	let lines = flow_inline(&runs, columns, is_preformatted(node));
+	for (row, line) in lines.into_iter().enumerate() {
+		let y = content_rect.min.y + row as i32 * cell.y;
+		let offset = align_offset(line_width(&line), columns, align) as i32;
+		let mut x = content_rect.min.x + offset * cell.x;
+		for span in line {
+			let width = text_ext::display_width(&span.text) as i32 * cell.x;
+			placed.push(PlacedSpan {
+				rect: IRect::new(x, y, x + width, y + cell.y),
+				span,
+			});
+			x += width;
+		}
+	}
+	(setting, placed)
 }
 
 /// Whether `node` establishes an inline formatting context: a non-flex,
@@ -57,7 +109,7 @@ struct InlineSpan {
 /// Out-of-flow children are skipped rather than counted: an absolutely
 /// positioned child (a dropdown, a tooltip) is not part of its parent's flow, so
 /// it can neither make a container inline nor prevent it from being one.
-pub(super) fn establishes_inline_flow(
+pub(crate) fn establishes_inline_flow(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 ) -> bool {
@@ -68,6 +120,7 @@ pub(super) fn establishes_inline_flow(
 	for child in node.flow_child_nodes(query) {
 		any = true;
 		if (child.is_control() && !child.is_marker_input())
+			|| child.intrinsic_aspect().is_some()
 			|| !child.is_inline_level()
 		{
 			return false;
@@ -77,7 +130,7 @@ pub(super) fn establishes_inline_flow(
 }
 
 /// Whether the container preserves whitespace and newlines (`white-space: pre`).
-pub(super) fn is_preformatted(node: &CharcellNodeData) -> bool {
+pub(crate) fn is_preformatted(node: &CharcellNodeData) -> bool {
 	node.layout_style().white_space == WhiteSpace::Pre
 }
 
@@ -89,113 +142,53 @@ pub(super) fn is_preformatted(node: &CharcellNodeData) -> bool {
 /// nested lists indent one marker-width per level. Inline list items emit their
 /// marker through the inline flow instead, and generated leaves like `<hr>`
 /// paint it as their whole content, so both return `0`.
-pub(super) fn marker_gutter(
+pub(crate) fn marker_gutter(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
+	surface: SurfaceContext,
 ) -> u32 {
 	if establishes_inline_flow(node, query) {
 		return 0;
 	}
 	match node.marker() {
 		Some(marker) if node.has_child_nodes(query) => {
-			text_ext::display_width(marker) as u32
+			TextSetting::of(node.visual_style(), surface)
+				.extent(UVec2::new(text_ext::display_width(marker) as u32, 0))
+				.x
 		}
 		_ => 0,
 	}
 }
 
-/// Measure an inline formatting context: returns `(max_line_width, line_count)`.
-pub(super) fn measure_inline_flow(
+/// Measure an inline formatting context on `surface`: its widest line and
+/// its lines, in units. Every run sets at the container's [`TextSetting`].
+pub(crate) fn measure_inline_flow(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	available_width: u32,
+	surface: SurfaceContext,
 ) -> UVec2 {
+	let setting = TextSetting::of(node.visual_style(), surface);
+	let columns = setting.columns(available_width);
 	let mut runs = collect_inline_runs(node, query);
 	// font-size scaling: above 2em the whole context is one block-font run;
 	// above 1em every run is remapped to fullwidth and flows as usual.
-	match FontScale::of_style(node.visual_style()) {
+	match setting.font_scale {
 		FontScale::Block => {
-			return measure_block_text(&inline_text(&runs), available_width);
+			return setting
+				.extent(measure_block_text(&inline_text(&runs), columns));
 		}
 		FontScale::Wide => widen_runs(&mut runs),
 		FontScale::Normal => {}
 	}
-	let lines = flow_inline(&runs, available_width, is_preformatted(node));
+	let lines = flow_inline(&runs, columns, is_preformatted(node));
 	let max_w = lines.iter().map(line_width).max().unwrap_or(0);
-	UVec2::new(max_w, lines.len() as u32)
-}
-
-/// Paint an inline formatting context into `content_rect`, flowing the
-/// container's descendant runs into wrapped, aligned lines.
-pub(super) fn paint_inline_flow(
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
-	content_rect: IRect,
-	buffer: &mut impl AsBuffer,
-	clip: Clip,
-) {
-	let mut runs = collect_inline_runs(node, query);
-	// font-size scaling mirrors `measure_inline_flow`: paint the context as one
-	// block-font run above 2em, or remap every run to fullwidth above 1em.
-	match FontScale::of_style(node.visual_style()) {
-		FontScale::Block => {
-			let visual = node.visual_style();
-			paint_block_text(
-				&inline_text(&runs),
-				content_rect,
-				visual,
-				visual.text_align,
-				node.entity,
-				buffer,
-				clip,
-			);
-			return;
-		}
-		FontScale::Wide => widen_runs(&mut runs),
-		FontScale::Normal => {}
-	}
-	let width = content_rect.width().max(0) as u32;
-	let lines = flow_inline(&runs, width, is_preformatted(node));
-	let align = node.visual_style().text_align;
-
-	for (row, line) in lines.iter().enumerate() {
-		let y = content_rect.min.y + row as i32;
-		if y >= content_rect.max.y {
-			break;
-		}
-		let mut x = content_rect.min.x
-			+ align_offset(line_width(line), width, align) as i32;
-		for span in line {
-			if x >= content_rect.max.x {
-				break;
-			}
-			let avail = (content_rect.max.x - x).max(0) as usize;
-			let text = truncate_to_width(&span.text, avail);
-			buffer.write_text(
-				IVec2::new(x, y),
-				text,
-				span.style.clone(),
-				span.entity,
-				clip,
-			);
-			let span_width = text_ext::display_width(text) as i32;
-			// wrap the painted columns in this run's OSC-8 link (stdout only)
-			if let Some(link) = &span.link {
-				for col in x.max(0)..(x + span_width).max(0) {
-					buffer.set_link(
-						UVec2::new(col as u32, y.max(0) as u32),
-						link,
-					);
-				}
-			}
-			x += span_width;
-		}
-	}
+	setting.extent(UVec2::new(max_w, lines.len() as u32))
 }
 
 /// Depth-first collect every descendant text [`Value`] as a styled run, in
 /// document order. Each run carries its own resolved style and source entity.
-fn collect_inline_runs(
+pub(crate) fn collect_inline_runs(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 ) -> Vec<InlineRun> {
@@ -250,7 +243,7 @@ fn collect_runs_inner(
 }
 
 /// Concatenate run texts into the raw string the block font renders.
-fn inline_text(runs: &[InlineRun]) -> String {
+pub(crate) fn inline_text(runs: &[InlineRun]) -> String {
 	runs.iter().map(|run| run.text.as_str()).collect()
 }
 
@@ -259,7 +252,7 @@ fn inline_text(runs: &[InlineRun]) -> String {
 /// into the wide render rather than left to the cascade (see the `font` module
 /// docs). An underline (eg a wide link) reads poorly under fullwidth glyphs, so
 /// the decoration is dropped at this scale; the link color and hover remain.
-fn widen_runs(runs: &mut [InlineRun]) {
+pub(crate) fn widen_runs(runs: &mut [InlineRun]) {
 	for run in runs.iter_mut() {
 		run.text = to_fullwidth(&run.text);
 		run.style.font_weight = FontWeight::Bold;
@@ -272,7 +265,7 @@ fn widen_runs(runs: &mut [InlineRun]) {
 /// In preformatted mode whitespace and newlines are preserved verbatim;
 /// otherwise whitespace is collapsed, lines wrap on word boundaries (hard
 /// breaking words longer than the column), and `\n` forces a line break.
-fn flow_inline(
+pub(crate) fn flow_inline(
 	runs: &[InlineRun],
 	max_w: u32,
 	preformatted: bool,
@@ -306,7 +299,7 @@ const TAB_WIDTH: usize = 4;
 /// Tabs are expanded to spaces up to the next [`TAB_WIDTH`] stop, since a raw
 /// `\t` left in a cell makes the terminal jump to its own tab stop and overflow
 /// the code block's box (the web expands tabs via `tab-size`).
-pub(super) fn split_pre_lines(
+pub(crate) fn split_pre_lines(
 	chars: &[(char, usize)],
 ) -> Vec<Vec<(char, usize)>> {
 	let mut lines = Vec::new();
@@ -440,14 +433,14 @@ fn group_spans(line: &[(char, usize)], runs: &[InlineRun]) -> Vec<InlineSpan> {
 }
 
 /// Total display width of a flowed line.
-fn line_width(line: &Vec<InlineSpan>) -> u32 {
+pub(crate) fn line_width(line: &Vec<InlineSpan>) -> u32 {
 	line.iter()
 		.map(|span| text_ext::display_width(&span.text) as u32)
 		.sum()
 }
 
 /// Leading-column offset for a line of `line_w` columns within `width`.
-pub(super) fn align_offset(line_w: u32, width: u32, align: TextAlign) -> u32 {
+pub(crate) fn align_offset(line_w: u32, width: u32, align: TextAlign) -> u32 {
 	let pad = width.saturating_sub(line_w);
 	match align {
 		TextAlign::Left => 0,
@@ -457,7 +450,7 @@ pub(super) fn align_offset(line_w: u32, width: u32, align: TextAlign) -> u32 {
 }
 
 /// Truncate `text` to at most `max_cols` display columns.
-pub(super) fn truncate_to_width(text: &str, max_cols: usize) -> &str {
+pub(crate) fn truncate_to_width(text: &str, max_cols: usize) -> &str {
 	let mut width = 0;
 	for (i, ch) in text.char_indices() {
 		let w = unicode_width(ch) as usize;

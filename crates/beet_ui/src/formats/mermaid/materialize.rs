@@ -22,7 +22,7 @@ pub(crate) enum DiagramForm {
 	Svg,
 	/// Box-drawing text in a `<pre class="diagram-text">`. `columns` is the
 	/// width the art was last fitted to by the charcell reflow after layout
-	/// (`render/charcell/reflow.rs`), `None` unbounded: the web, or a terminal
+	/// (`render/layout/reflow.rs`), `None` unbounded: the web, or a terminal
 	/// figure not yet laid out. A change of width refits the art in place
 	/// rather than rebuilding the figure, so the target never names columns.
 	Text { columns: Option<usize> },

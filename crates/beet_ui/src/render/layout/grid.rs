@@ -25,11 +25,12 @@ impl GridGeometry {
 	fn new(
 		node: &CharcellNodeData,
 		content_width: u32,
-		viewport: UVec2,
+		surface: SurfaceContext,
 	) -> Self {
 		let grid = &node.layout_style().grid;
 		let columns = grid.columns.0.max(1);
-		let column_gap = node.flexbox().column_gap_cells(viewport);
+		let column_gap =
+			surface.gap(node.flexbox().column_gap, LayoutAxis::Horizontal);
 		let track_total =
 			content_width.saturating_sub(column_gap * (columns - 1));
 		let track = track_total / columns;
@@ -38,7 +39,7 @@ impl GridGeometry {
 			column_gap,
 			track,
 			remainder: track_total % columns,
-			row_height: grid.rows.cells(track, viewport),
+			row_height: surface.track_rows(grid.rows, track),
 		}
 	}
 
@@ -55,34 +56,38 @@ impl GridGeometry {
 
 /// Measure a grid container: full available width, rows sized by the track
 /// height and the row-major child count.
-pub(super) fn measure_grid(
+pub(crate) fn measure_grid(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	available: UVec2,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> UVec2 {
-	let geometry = GridGeometry::new(node, available.x, viewport);
+	let geometry = GridGeometry::new(node, available.x, surface);
 	let count = node.flow_child_nodes(query).count() as u32;
 	let rows = count.div_ceil(geometry.columns);
-	let row_gap = node.flexbox().row_gap_cells(viewport);
+	let row_gap = surface.gap(node.flexbox().row_gap, LayoutAxis::Vertical);
 	let height = rows * geometry.row_height + row_gap * rows.saturating_sub(1);
 	UVec2::new(available.x, height)
 }
 
 /// Grid flow: assign each in-flow child its row-major track cell.
-pub(super) fn grid_layout_rects(
+pub(crate) fn grid_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	container_rect: IRect,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) -> Result {
-	let box_model = BoxModel::from_node(node, viewport);
-	let content_rect =
-		scrollport_of(node, query, box_model.content_rect(container_rect));
+	let box_model = BoxModel::from_node(node, surface);
+	let content_rect = scrollport_of(
+		node,
+		query,
+		box_model.content_rect(container_rect),
+		surface,
+	);
 	let geometry =
-		GridGeometry::new(node, content_rect.width().max(0) as u32, viewport);
-	let row_gap = node.flexbox().row_gap_cells(viewport);
+		GridGeometry::new(node, content_rect.width().max(0) as u32, surface);
+	let row_gap = surface.gap(node.flexbox().row_gap, LayoutAxis::Vertical);
 	// a scroll container lays out its full overflow region; otherwise rows
 	// past the content box are dropped like block flow
 	let scrolls = node.is_scroll_container();

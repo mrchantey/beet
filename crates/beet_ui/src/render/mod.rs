@@ -80,10 +80,26 @@
 //! [`Portal`]: crate::prelude::Portal
 //! [`RenderTreeQuery`]: crate::prelude::RenderTreeQuery
 //! [`RequestParts::default()`]: beet_net::prelude::RequestParts
+// the units every surface's layout resolves lengths in, cells or pixels
+#[cfg(feature = "style")]
+mod surface;
+#[cfg(feature = "style")]
+pub use surface::*;
+// the layout engine every surface shares
+#[cfg(feature = "style")]
+pub(crate) mod layout;
+#[cfg(feature = "style")]
+pub use layout::*;
+// the terminal's surfaces, painted in character cells
 #[cfg(feature = "style")]
 pub(crate) mod charcell;
 #[cfg(feature = "style")]
 pub use charcell::*;
+// a panel's surface, painted in pixels
+#[cfg(feature = "pixel")]
+mod pixel;
+#[cfg(feature = "pixel")]
+pub use pixel::*;
 #[cfg(feature = "style")]
 mod raster;
 #[cfg(feature = "style")]
@@ -126,3 +142,5 @@ mod ansi_term;
 pub use ansi_term::*;
 mod charcell_renderer;
 pub use charcell_renderer::*;
+mod pixel_renderer;
+pub use pixel_renderer::*;

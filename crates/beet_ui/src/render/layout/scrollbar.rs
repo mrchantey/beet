@@ -1,18 +1,16 @@
-//! Scrollbar gutter reservation (layout) and track/thumb paint (charcell).
+//! Scrollbar gutter reservation and geometry.
 //!
 //! The gutter is reserved in layout so content reflows around it, exactly like a
-//! CSS scrollbar: a vertical scrollbar takes the right column, a horizontal one
-//! the bottom row, plus the corner cell when both scroll. The bar itself paints
-//! in that reserved space from the [`ScrollState`] geometry. Styling is Task 07;
-//! these are the plain box-drawing defaults.
+//! CSS scrollbar: a vertical scrollbar takes the right edge, a horizontal one
+//! the bottom, plus the corner where both scroll, each as wide as the
+//! surface's [`SurfaceMetrics::scrollbar`]. Each surface paints its bar in that
+//! reserved space from the [`ScrollbarGeometry`] its hit test also reads.
 
 use super::*;
 use crate::prelude::*;
 // shadow the leaked bevy_ui `ScrollPosition` (see query.rs).
 use crate::input::ScrollPosition;
 use crate::style::Overflow;
-use crate::style::ScrollbarWidth;
-use crate::style::VisualStyle;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
@@ -23,15 +21,14 @@ use bevy::math::UVec2;
 /// Layout may have changed the content size or scrollport (eg a window resize or
 /// content edit), so an offset valid last frame can now point past the end. This
 /// runs after [`layout_nodes`](super::layout_nodes) and before
-/// [`paint_nodes`](super::paint_nodes), per buffer root so the real viewport
-/// drives the box model. A clamped change repaints via change detection.
-pub(crate) fn clamp_scroll_positions<B: Component + AsBuffer>(
+/// any surface paints, per surface root so its own metrics
+/// drive the box model. A clamped change repaints via change detection.
+pub(crate) fn clamp_scroll_positions(
 	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
 	tree: CharcellTree,
-	roots: Populated<(Entity, &B)>,
+	surfaces: SurfaceContexts,
 ) {
-	for (root, buffer) in roots.iter() {
-		let viewport = buffer.size();
+	for (root, surface) in surfaces.iter() {
 		// snapshot the clamp target per container from the read-only node view,
 		// then write back (the borrows can't overlap).
 		let targets: Vec<(Entity, IVec2)> = {
@@ -43,7 +40,7 @@ pub(crate) fn clamp_scroll_positions<B: Component + AsBuffer>(
 					node.is_scroll_container().then(|| {
 						(
 							entity,
-							scroll_state(&node, &charcell, viewport)
+							scroll_state(&node, &charcell, surface)
 								.max_offset(),
 						)
 					})
@@ -75,16 +72,16 @@ pub(crate) fn clamp_scroll_positions<B: Component + AsBuffer>(
 /// keyboard routing ask it while walking for a target, and scroll-into-view asks
 /// it to clamp a focused element's rect into the scrollport.
 #[cfg(any(feature = "tui", feature = "keyboard"))]
-pub(super) fn scrollable_extent(
+pub(crate) fn scrollable_extent(
 	entity: Entity,
 	query: &CharcellQuery,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> Option<IVec2> {
 	query
 		.unresolved_node(entity)
 		.ok()
 		.filter(|node| node.is_scroll_container())
-		.map(|node| scroll_state(&node, query, viewport).max_offset())
+		.map(|node| scroll_state(&node, query, surface).max_offset())
 }
 
 /// Build the [`ScrollState`] for a scroll-container node: its scrollable content
@@ -97,12 +94,12 @@ pub(super) fn scrollable_extent(
 /// own [`IntrinsicSize`], which an explicit `height` would clamp to the
 /// scrollport and defeat scrolling. A container with only inline/text content
 /// (no child boxes) falls back to its own intrinsic content size.
-pub(super) fn scroll_state(
+pub(crate) fn scroll_state(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> ScrollState {
-	let scrollport = scrollport_rect(node, query, viewport);
+	let scrollport = scrollport_rect(node, query, surface);
 	let scrollport_size = UVec2::new(
 		scrollport.width().max(0) as u32,
 		scrollport.height().max(0) as u32,
@@ -125,7 +122,7 @@ pub(super) fn scroll_state(
 /// `auto` overflow check). A non-wrapping `<pre>` overflows horizontally, a tall
 /// column vertically. A container with only inline/text content (no child boxes)
 /// falls back to the `origin` size.
-pub(super) fn scroll_content_size(
+pub(crate) fn scroll_content_size(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	origin: IRect,
@@ -152,31 +149,24 @@ pub(super) fn scroll_content_size(
 /// The scrollport rect of a node from its laid-out [`LayoutRect`]: content rect
 /// (box model) minus the reserved gutter. The single source the clamp and paint
 /// both read, matching the layout pass (same `viewport`).
-pub(super) fn scrollport_rect(
+pub(crate) fn scrollport_rect(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> IRect {
-	let box_model = BoxModel::from_node(node, viewport);
-	scrollport_of(node, query, box_model.content_rect(node.layout_rect()))
+	let box_model = BoxModel::from_node(node, surface);
+	scrollport_of(
+		node,
+		query,
+		box_model.content_rect(node.layout_rect()),
+		surface,
+	)
 }
-
-/// Default vertical track/thumb glyphs (`scrollbar-width: auto`).
-const V_TRACK: &str = "│";
-const V_THUMB: &str = "█";
-/// Default horizontal track/thumb glyphs.
-const H_TRACK: &str = "─";
-const H_THUMB: &str = "█";
-/// Lighter glyphs for `scrollbar-width: thin`.
-const V_TRACK_THIN: &str = "┊";
-const V_THUMB_THIN: &str = "▐";
-const H_TRACK_THIN: &str = "┄";
-const H_THUMB_THIN: &str = "▄";
 
 /// Which scrollbar gutters a node reserves, derived from its overflow axes and
 /// whether its content overflows (for `auto`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ScrollGutters {
+pub(crate) struct ScrollGutters {
 	/// Reserve the right column for a vertical scrollbar.
 	pub vertical: bool,
 	/// Reserve the bottom row for a horizontal scrollbar.
@@ -205,13 +195,16 @@ impl ScrollGutters {
 		}
 	}
 
-	/// The gutter inset (in cells) to subtract from the content rect to get the
-	/// scrollport: a right column for the vertical bar, a bottom row for the
-	/// horizontal one.
-	pub fn inset(&self) -> URect {
+	/// The gutter inset to subtract from the content rect to get the
+	/// scrollport: a right column `bar` wide for the vertical bar, a bottom row
+	/// `bar` tall for the horizontal one ([`SurfaceMetrics::scrollbar`]).
+	pub fn inset(&self, bar: UVec2) -> URect {
 		URect {
 			min: UVec2::ZERO,
-			max: UVec2::new(self.vertical as u32, self.horizontal as u32),
+			max: UVec2::new(
+				self.vertical as u32 * bar.x,
+				self.horizontal as u32 * bar.y,
+			),
 		}
 	}
 
@@ -223,7 +216,7 @@ impl ScrollGutters {
 /// gutter). A non-scroll node reserves nothing. `Auto` consults the actual
 /// [`scroll_content_size`] (the children's extent), not the node's own
 /// [`IntrinsicSize`], which an explicit `height` clamps to the box.
-pub(super) fn node_gutters(
+pub(crate) fn node_gutters(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	content_rect: IRect,
@@ -249,15 +242,16 @@ pub(super) fn node_gutters(
 	)
 }
 
-/// The rows a scroll container's horizontal bar adds below content laid out at
-/// `content_width`: one when the bar is reserved (`scroll`, or `auto` with a
+/// The units a scroll container's horizontal bar adds below content laid out
+/// at `content_width`: the bar's height when it is reserved (`scroll`, or `auto` with a
 /// child wider than the width), else none. An auto-height box grows by its
 /// bar as a css box does, so the bar never covers the last content row; an
 /// explicit `height` clamps the total as it clamps everything else.
-pub(super) fn horizontal_gutter_rows(
+pub(crate) fn horizontal_gutter_rows(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	content_width: u32,
+	surface: SurfaceContext,
 ) -> u32 {
 	if !node.is_scroll_container()
 		|| !node.scrollbar_style().width.reserves_gutter()
@@ -278,19 +272,22 @@ pub(super) fn horizontal_gutter_rows(
 		UVec2::new(content_width, 0),
 	)
 	.horizontal as u32
+		* surface.metrics.scrollbar.y
 }
 
 /// The scrollport: the node's content rect inset by any reserved scrollbar
 /// gutter. Children lay out within this, and the bar paints in the gutter just
 /// past it. For a non-scroll node this is the content rect unchanged.
-pub(super) fn scrollport_of(
+pub(crate) fn scrollport_of(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	content_rect: IRect,
+	surface: SurfaceContext,
 ) -> IRect {
 	inset_rect(
 		content_rect,
-		node_gutters(node, query, content_rect).inset(),
+		node_gutters(node, query, content_rect)
+			.inset(surface.metrics.scrollbar),
 	)
 }
 
@@ -302,7 +299,7 @@ pub(super) fn scrollport_of(
 /// `track_start`/`track_len` span the track along the scroll axis, and
 /// `thumb_start`/`thumb_len` the thumb within it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct AxisBar {
+pub(crate) struct AxisBar {
 	/// Cross-axis screen coordinate: the gutter column (vertical) or row (horizontal).
 	pub line: i32,
 	/// Along-axis screen start of the track.
@@ -343,7 +340,7 @@ impl AxisBar {
 /// The screen-space scrollbar geometry of a scroll container: the active axes'
 /// track + thumb spans. The hit-test and the paint share this so they agree.
 #[derive(Debug, Default, Clone, Copy)]
-pub(super) struct ScrollbarGeometry {
+pub(crate) struct ScrollbarGeometry {
 	/// The vertical bar (right gutter), present when that axis overflows + reserves.
 	pub vertical: Option<AxisBar>,
 	/// The horizontal bar (bottom gutter).
@@ -356,10 +353,10 @@ pub(super) struct ScrollbarGeometry {
 /// `screen_offset` is the node's accumulated ancestor scroll translation (its
 /// [`PaintContext`](super::PaintContext) offset), so the geometry is in the same
 /// screen space the paint draws into and the hit-test reads.
-pub(super) fn scrollbar_geometry(
+pub(crate) fn scrollbar_geometry(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	screen_offset: IVec2,
 ) -> Option<ScrollbarGeometry> {
 	if !node.is_scroll_container() {
@@ -367,13 +364,13 @@ pub(super) fn scrollbar_geometry(
 	}
 	let layout_rect = translate_rect(node.layout_rect(), screen_offset);
 	let content_rect =
-		BoxModel::from_node(node, viewport).content_rect(layout_rect);
+		BoxModel::from_node(node, surface).content_rect(layout_rect);
 	let gutters = node_gutters(node, query, content_rect);
 	if !gutters.any() {
 		return None;
 	}
-	let scrollport = scrollport_of(node, query, content_rect);
-	let state = scroll_state(node, query, viewport);
+	let scrollport = scrollport_of(node, query, content_rect, surface);
+	let state = scroll_state(node, query, surface);
 	let offset = node.scroll_offset();
 	let max_offset = state.max_offset();
 
@@ -407,85 +404,6 @@ pub(super) fn scrollbar_geometry(
 		vertical,
 		horizontal,
 	})
-}
-
-/// Paint the track and thumb for a scroll container into its reserved gutter,
-/// styled by the resolved [`ScrollbarStyle`].
-///
-/// Reads the shared [`scrollbar_geometry`] so the painted bar matches exactly
-/// what the mouse hit-test acts on. Thumb/track colors come from
-/// `scrollbar-color`, the glyph weight from `scrollbar-width` (`thin` lighter).
-pub(super) fn paint_scrollbar(
-	buffer: &mut impl AsBuffer,
-	node: &CharcellNodeData,
-	query: &CharcellQuery,
-	viewport: UVec2,
-	screen_offset: IVec2,
-	clip: Clip,
-) {
-	let Some(geometry) =
-		scrollbar_geometry(node, query, viewport, screen_offset)
-	else {
-		return;
-	};
-	let entity = node.entity;
-	let style = node.scrollbar_style();
-	let thin = matches!(style.width, ScrollbarWidth::Thin);
-	if let Some(bar) = geometry.vertical {
-		let track_glyph = if thin { V_TRACK_THIN } else { V_TRACK };
-		let thumb_glyph = if thin { V_THUMB_THIN } else { V_THUMB };
-		paint_bar(buffer, entity, bar.track_len, clip, |row| {
-			let along = bar.track_start + row as i32;
-			let glyph = if along >= bar.thumb_start
-				&& along < bar.thumb_start + bar.thumb_len as i32
-			{
-				(thumb_glyph, style.thumb)
-			} else {
-				(track_glyph, style.track)
-			};
-			(IVec2::new(bar.line, along), glyph)
-		});
-	}
-	if let Some(bar) = geometry.horizontal {
-		let track_glyph = if thin { H_TRACK_THIN } else { H_TRACK };
-		let thumb_glyph = if thin { H_THUMB_THIN } else { H_THUMB };
-		paint_bar(buffer, entity, bar.track_len, clip, |col| {
-			let along = bar.track_start + col as i32;
-			let glyph = if along >= bar.thumb_start
-				&& along < bar.thumb_start + bar.thumb_len as i32
-			{
-				(thumb_glyph, style.thumb)
-			} else {
-				(track_glyph, style.track)
-			};
-			(IVec2::new(along, bar.line), glyph)
-		});
-	}
-	// the corner cell where both bars meet stays blank (the browser's empty
-	// scrollbar corner).
-}
-
-/// Paint a single scrollbar axis: for each of `track_len` cells call `cell` to
-/// get its position and `(glyph, color)`, writing it through `clip`.
-fn paint_bar(
-	buffer: &mut impl AsBuffer,
-	entity: Entity,
-	track_len: u32,
-	clip: Clip,
-	cell: impl Fn(u32) -> (IVec2, (&'static str, Option<Color>)),
-) {
-	for i in 0..track_len {
-		let (pos, (glyph, color)) = cell(i);
-		let style = VisualStyle {
-			foreground: color,
-			..default()
-		};
-		buffer.set_composite_clipped(
-			pos,
-			Cell::new(glyph, style, entity),
-			clip,
-		);
-	}
 }
 
 #[cfg(test)]

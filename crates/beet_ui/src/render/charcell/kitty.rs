@@ -808,6 +808,7 @@ pub(crate) fn place_kitty_images(
 		&DoubleBuffer,
 		Option<&KittyGraphicsSupport>,
 	)>,
+	surfaces: SurfaceContexts,
 	charcell: CharcellQuery,
 	tree: CharcellTree,
 	images: Query<&KittyImage>,
@@ -835,8 +836,11 @@ pub(crate) fn place_kitty_images(
 			state.viewport = viewport;
 		}
 
+		let Some(surface) = surfaces.get(root) else {
+			continue;
+		};
 		let desired =
-			desired_placements(root, viewport, &charcell, &tree, &images);
+			desired_placements(root, surface, &charcell, &tree, &images);
 
 		// remove placements for images gone from the frame
 		let stale = state
@@ -886,14 +890,14 @@ pub(crate) fn place_kitty_images(
 #[cfg(feature = "tui")]
 fn desired_placements(
 	root: Entity,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	charcell: &CharcellQuery,
 	tree: &CharcellTree,
 	images: &Query<&KittyImage>,
 ) -> HashMap<Entity, PlacedImage> {
 	let ordered = tree.pre_order(root);
-	let contexts = resolve_contexts(root, &ordered, charcell, tree, viewport);
-	let screen = IRect::new(0, 0, viewport.x as i32, viewport.y as i32);
+	let contexts = resolve_contexts(root, &ordered, charcell, tree, surface);
+	let screen = IRect::new(0, 0, surface.size.x as i32, surface.size.y as i32);
 	let mut desired = HashMap::default();
 	for &entity in &ordered {
 		let Ok(image) = images.get(entity) else {
@@ -903,7 +907,7 @@ fn desired_placements(
 			continue;
 		};
 		let cx = contexts.get(&entity).copied().unwrap_or_default();
-		let rect = BoxModel::from_node(&node, viewport)
+		let rect = BoxModel::from_node(&node, surface)
 			.content_rect(translate_rect(node.layout_rect(), cx.offset));
 		if rect.width() <= 0 || rect.height() <= 0 {
 			continue;

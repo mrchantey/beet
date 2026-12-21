@@ -1,0 +1,430 @@
+use super::*;
+use crate::style::DecorationLine;
+use crate::style::ScrollbarStyle;
+use crate::style::ScrollbarWidth;
+use crate::style::Visibility;
+use beet_core::prelude::*;
+use bevy::ecs::system::SystemParam;
+use bevy::math::IRect;
+use bevy::math::IVec2;
+use bevy::math::UVec2;
+use bevy::math::Vec2;
+
+/// ECS system: paint every [`PixelBuffer`]'s tree, repainting the regions
+/// whose primitives changed since its last frame.
+pub(crate) fn paint_pixels(
+	mut roots: Populated<(Entity, &mut PixelBuffer)>,
+	nodes: PixelNodes,
+	mut scratch: Local<PaintScratch>,
+) -> Result {
+	for (root, mut buffer) in roots.iter_mut() {
+		let Some(list) = nodes.display_list(root, buffer.ink()) else {
+			continue;
+		};
+		buffer.paint(list, &mut scratch);
+	}
+	Ok(())
+}
+
+/// What a pixel surface reads of its tree to list the primitives it paints.
+#[derive(SystemParam)]
+pub(crate) struct PixelNodes<'w, 's> {
+	charcell: CharcellQuery<'w, 's>,
+	tree: CharcellTree<'w, 's>,
+	surfaces: SurfaceContexts<'w, 's>,
+	drawings: Query<'w, 's, &'static SvgDrawing>,
+}
+
+impl PixelNodes<'_, '_> {
+	/// Every primitive the surface rooted at `root` paints, in paint order,
+	/// `ink` the color of text and borders that set none.
+	pub fn display_list(
+		&self,
+		root: Entity,
+		ink: Rgba8,
+	) -> Option<DisplayList> {
+		let surface = self.surfaces.get(root)?;
+		let screen = IRect::from_corners(IVec2::ZERO, surface.size.as_ivec2());
+		let ordered = self.tree.pre_order(root);
+		let contexts = resolve_contexts(
+			root,
+			&ordered,
+			&self.charcell,
+			&self.tree,
+			surface,
+		);
+		// an svg's tree is its drawing, painted whole by the `<svg>`
+		let drawn = ordered
+			.iter()
+			.filter(|entity| self.drawings.contains(**entity))
+			.flat_map(|entity| self.tree.descendants(*entity))
+			.collect::<HashSet<_>>();
+		let mut list = DisplayList::default();
+		for entity in paint_order(root, &self.charcell, &self.tree) {
+			if drawn.contains(&entity) {
+				continue;
+			}
+			let Ok(node) = self.charcell.unresolved_node(entity) else {
+				continue;
+			};
+			let cx = contexts.get(&entity).copied().unwrap_or_default();
+			let clip = cx.clip.intersect(screen);
+			let paints = self
+				.node_paints(&node, surface, cx, ink)
+				.into_iter()
+				.map(|primitive| Paint::new(primitive, clip))
+				.filter(|paint| !paint.bounds.is_empty())
+				.collect();
+			list.push(entity, paints);
+		}
+		Some(list)
+	}
+
+	/// The primitives `node` paints: its background, its border, then its
+	/// content, an svg's drawing, the inline text it flows or its own text.
+	fn node_paints(
+		&self,
+		node: &CharcellNodeData,
+		surface: SurfaceContext,
+		cx: PaintContext,
+		ink: Rgba8,
+	) -> Vec<Primitive> {
+		let visual = node.visual_style();
+		let box_model = BoxModel::from_node(node, surface);
+		let layout_rect = translate_rect(node.layout_rect(), cx.offset);
+		let border_rect = box_model.border_rect(layout_rect);
+		let inner_rect = box_model.inner_rect(layout_rect);
+		let foreground = visual.foreground.map(Rgba8::from).unwrap_or(ink);
+		let radii = node
+			.box_style()
+			.map(|style| radii(&style.radius, surface, border_rect))
+			.unwrap_or_default();
+		let mut paints = Vec::new();
+
+		// 1. the background fills the border box, as css's border-box clip
+		if let Some(background) = visual.background {
+			paints.push(Primitive::Rect {
+				rect: border_rect,
+				radii,
+				color: Rgba8::from(background),
+			});
+		}
+
+		// 2. the border, a ring where every side matches, else each side
+		let sides = box_model.border;
+		if sides.any() {
+			let style = node.box_style();
+			let color = |side: Option<&Option<Color>>| {
+				side.and_then(|color| *color)
+					.map(Rgba8::from)
+					.unwrap_or(foreground)
+			};
+			let colors = [
+				color(style.map(|style| &style.border_top)),
+				color(style.map(|style| &style.border_right)),
+				color(style.map(|style| &style.border_bottom)),
+				color(style.map(|style| &style.border_left)),
+			];
+			let uniform = sides.all()
+				&& sides.top == sides.right
+				&& sides.top == sides.bottom
+				&& sides.top == sides.left
+				&& colors.iter().all(|color| *color == colors[0]);
+			if uniform {
+				let width = sides.top as f32;
+				paints.push(Primitive::Ring {
+					outer: border_rect,
+					outer_radii: radii,
+					inner: inner_rect,
+					inner_radii: radii.map(|radius| (radius - width).max(0.)),
+					color: colors[0],
+				});
+			} else {
+				let (min, max) = (border_rect.min, border_rect.max);
+				let edges = [
+					IRect::new(min.x, min.y, max.x, min.y + sides.top as i32),
+					IRect::new(max.x - sides.right as i32, min.y, max.x, max.y),
+					IRect::new(
+						min.x,
+						max.y - sides.bottom as i32,
+						max.x,
+						max.y,
+					),
+					IRect::new(min.x, min.y, min.x + sides.left as i32, max.y),
+				];
+				for (rect, color) in edges.into_iter().zip(colors) {
+					if !rect.is_empty() {
+						paints.push(Primitive::Rect {
+							rect,
+							radii: [0.; 4],
+							color,
+						});
+					}
+				}
+			}
+		}
+
+		// 3. the content, scrolled by the node's own offset
+		let content_rect = translate_rect(
+			box_model.content_rect(layout_rect),
+			-node.scroll_offset(),
+		);
+		if let Ok(drawing) = self.drawings.get(node.entity) {
+			let placement = drawing.placement(content_rect);
+			for shape in &drawing.shapes {
+				let shape = match shape {
+					SvgItem::Path(path) => path,
+					SvgItem::Text(text) => {
+						paints
+							.extend(svg_text_paint(text, &placement, surface));
+						continue;
+					}
+				};
+				let transform = from_transform(
+					&to_transform(&shape.transform).then(&placement),
+				);
+				if let Some((color, fill)) = shape.fill {
+					paints.push(Primitive::Path {
+						commands: shape.commands.clone(),
+						transform,
+						style: PathStyle::Fill(fill),
+						color,
+					});
+				}
+				if let Some((color, width)) = shape.stroke {
+					paints.push(Primitive::Path {
+						commands: shape.commands.clone(),
+						transform,
+						style: PathStyle::Stroke(width),
+						color,
+					});
+				}
+			}
+		} else if establishes_inline_flow(node, &self.charcell) {
+			let (setting, spans) =
+				place_inline_spans(node, &self.charcell, content_rect, surface);
+			for placed in spans {
+				text_paints(
+					&mut paints,
+					placed.rect.min,
+					placed.span.text,
+					&placed.span.style,
+					setting,
+					ink,
+				);
+			}
+		} else if let Some(text) = node
+			.marker()
+			.map(str::to_string)
+			.or_else(|| node.value().map(|value| value.to_string()))
+		{
+			let setting = TextSetting::of(visual, surface);
+			let columns = setting.columns(content_rect.width().max(0) as u32);
+			let cell = setting.extent(UVec2::ONE).as_ivec2();
+			for (row, line) in
+				word_wrap(&text, columns, ' ').into_iter().enumerate()
+			{
+				let width = text_ext::display_width(&line) as u32;
+				let offset =
+					align_offset(width, columns, visual.text_align) as i32;
+				let origin = content_rect.min
+					+ IVec2::new(offset * cell.x, row as i32 * cell.y);
+				text_paints(&mut paints, origin, line, visual, setting, ink);
+			}
+		}
+
+		// 4. a scroll container's track and thumb, fixed in its gutter
+		if node.is_scroll_container()
+			&& let Some(geometry) =
+				scrollbar_geometry(node, &self.charcell, surface, cx.offset)
+		{
+			scrollbar_paints(
+				&mut paints,
+				geometry,
+				node.scrollbar_style(),
+				surface.metrics.scrollbar,
+				ink,
+			);
+		}
+		paints
+	}
+}
+
+/// The glyphs of an svg `text` placed on the surface by `placement`, its
+/// size the nearest whole multiple of the face, or `None` where it is
+/// unfilled or the surface sets no bitmap face.
+fn svg_text_paint(
+	text: &SvgText,
+	placement: &zeno::Transform,
+	surface: SurfaceContext,
+) -> Option<Primitive> {
+	let TextMeasure::Bitmap(face) = surface.text else {
+		return None;
+	};
+	let color = text.fill?;
+	let [a, b, c, d, e, f] =
+		from_transform(&to_transform(&text.transform).then(placement));
+	let anchor = Vec2::new(
+		a * text.at.x + c * text.at.y + e,
+		b * text.at.x + d * text.at.y + f,
+	);
+	// the uniform scale the matrix applies, an area's square root
+	let scale = ops::sqrt((a * d - b * c).abs());
+	let cell = face.glyph_size();
+	let multiple =
+		(ops::round(text.size * scale / cell.y as f32) as u32).max(1);
+	let width = (text.text.chars().count() as u32 * cell.x * multiple) as f32;
+	let start = match text.anchor {
+		SvgTextAnchor::Start => 0.,
+		SvgTextAnchor::Middle => width / 2.,
+		SvgTextAnchor::End => width,
+	};
+	let origin = IVec2::new(
+		ops::round(anchor.x - start) as i32,
+		ops::round(anchor.y) as i32 - ((face.baseline() + 1) * multiple) as i32,
+	);
+	Some(Primitive::Glyphs {
+		origin,
+		text: text.text.clone(),
+		face,
+		multiple,
+		color,
+	})
+}
+
+/// Paint a scroll container's bars from the geometry the hit test reads: a
+/// faint track filling the gutter and a rounded thumb over it, narrower for
+/// `scrollbar-width: thin`.
+fn scrollbar_paints(
+	paints: &mut Vec<Primitive>,
+	geometry: ScrollbarGeometry,
+	style: ScrollbarStyle,
+	bar: UVec2,
+	ink: Rgba8,
+) {
+	let track = style.track.map(Rgba8::from).unwrap_or(ink.fade(0.08));
+	let thumb = style.thumb.map(Rgba8::from).unwrap_or(ink.fade(0.4));
+	let thin = matches!(style.width, ScrollbarWidth::Thin);
+	// the rect spanning `start..start + len` along an axis, `breadth` across
+	let span =
+		|vertical: bool, line: i32, start: i32, len: u32, breadth: u32| {
+			let (along, across) = (len as i32, breadth as i32);
+			if vertical {
+				IRect::new(line, start, line + across, start + along)
+			} else {
+				IRect::new(start, line, start + along, line + across)
+			}
+		};
+	let bars = [
+		(true, geometry.vertical, bar.x),
+		(false, geometry.horizontal, bar.y),
+	];
+	for (vertical, axis, breadth) in bars {
+		let Some(axis) = axis else { continue };
+		paints.push(Primitive::Rect {
+			rect: span(
+				vertical,
+				axis.line,
+				axis.track_start,
+				axis.track_len,
+				breadth,
+			),
+			radii: [0.; 4],
+			color: track,
+		});
+		// a thin thumb keeps to the gutter's middle half
+		let (inset, thumb_breadth) = match thin {
+			true => (breadth / 4, (breadth / 2).max(1)),
+			false => (0, breadth),
+		};
+		let rect = span(
+			vertical,
+			axis.line + inset as i32,
+			axis.thumb_start,
+			axis.thumb_len,
+			thumb_breadth,
+		);
+		paints.push(Primitive::Rect {
+			rect,
+			radii: [thumb_breadth as f32 / 2.; 4],
+			color: thumb,
+		});
+	}
+}
+
+/// Paint `text` from `origin` in `style` at `setting`: its glyphs, and an
+/// underline or strikethrough where its decoration sets one.
+fn text_paints(
+	paints: &mut Vec<Primitive>,
+	origin: IVec2,
+	text: String,
+	style: &crate::style::VisualStyle,
+	setting: TextSetting,
+	ink: Rgba8,
+) {
+	let TextMeasure::Bitmap(face) = setting.measure else {
+		return;
+	};
+	// hidden text keeps its space and paints nothing
+	if text.trim().is_empty() || style.visibility == Visibility::Hidden {
+		return;
+	}
+	let color = style.foreground.map(Rgba8::from).unwrap_or(ink);
+	let multiple = setting.multiple as i32;
+	let cell = face.glyph_size().as_ivec2() * multiple;
+	let width = text.chars().count() as i32 * cell.x;
+	let decoration = style.decoration_color.map(Rgba8::from).unwrap_or(color);
+	let line = |y: i32| Primitive::Rect {
+		rect: IRect::new(origin.x, y, origin.x + width, y + multiple),
+		radii: [0.; 4],
+		color: decoration,
+	};
+	let baseline = origin.y + (face.baseline() as i32 + 1) * multiple;
+	let DecorationLine {
+		underline,
+		overline,
+		line_through,
+	} = style.decoration_line;
+	if underline {
+		paints.push(line(baseline));
+	}
+	if overline {
+		paints.push(line(origin.y));
+	}
+	if line_through {
+		paints.push(line(origin.y + cell.y / 2));
+	}
+	paints.push(Primitive::Glyphs {
+		origin,
+		text,
+		face,
+		multiple: setting.multiple,
+		color,
+	});
+}
+
+/// The corner radii of a box `rect` in pixels, clockwise from the top left,
+/// a percentage of the box's shorter side.
+fn radii(
+	radius: &crate::style::CornerRadii,
+	surface: SurfaceContext,
+	rect: IRect,
+) -> [f32; 4] {
+	let side = rect.size().min_element().max(0) as u32;
+	[
+		radius.top_left,
+		radius.top_right,
+		radius.bottom_right,
+		radius.bottom_left,
+	]
+	.map(|length| {
+		surface
+			.resolve_extent(
+				length,
+				LengthRole::Size,
+				LayoutAxis::Horizontal,
+				Some(side),
+			)
+			.unwrap_or_default() as f32
+	})
+}

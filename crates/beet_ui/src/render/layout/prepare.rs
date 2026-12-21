@@ -19,12 +19,13 @@ use beet_core::prelude::*;
 /// A [`Comment`]/[`Doctype`] node is non-visual (the terminal twin of the HTML
 /// renderer skipping comments): it gets no layout box, so it reserves no row and
 /// `CharcellQuery` drops it for lacking an [`IntrinsicSize`].
-pub(crate) fn prepare_charcell_tree<B: Component>(
+pub(crate) fn prepare_charcell_tree(
 	mut commands: Commands,
-	roots: Populated<Entity, With<B>>,
+	roots: Populated<Entity, With<SurfaceMetrics>>,
 	tree: CharcellTree,
 	has_intrinsic: Query<(), With<IntrinsicSize>>,
 	has_layout: Query<(), With<LayoutRect>>,
+	has_inline: Query<(), With<InlineRects>>,
 	// a node becomes a scroll container when its resolved layout style scrolls an
 	// axis; it then carries a persistent ScrollPosition.
 	layout: Query<&LayoutStyle>,
@@ -42,6 +43,9 @@ pub(crate) fn prepare_charcell_tree<B: Component>(
 			}
 			if !has_layout.contains(entity) {
 				commands.entity(entity).insert(LayoutRect::default());
+			}
+			if !has_inline.contains(entity) {
+				commands.entity(entity).insert(InlineRects::default());
 			}
 			let scrolls = layout.get(entity).is_ok_and(|style| {
 				style.overflow_x.is_scroll() || style.overflow_y.is_scroll()

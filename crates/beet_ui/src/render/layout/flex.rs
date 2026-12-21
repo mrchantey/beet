@@ -13,7 +13,9 @@ use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::UVec2;
 
-use super::axis_cells;
+use super::LayoutAxis;
+use super::SurfaceContext;
+use super::axis_extent;
 use super::establishes_inline_flow;
 use super::explicit_box_size;
 use super::horizontal_gutter_rows;
@@ -31,21 +33,35 @@ use super::scrollport_of;
 
 // ── Helper functions ──────────────────────────────────────────────────────────
 
+/// The explicit `width` and `height` of the flex item `entity` within an
+/// `available` container, `None` on an axis it sizes automatically.
+fn explicit_cross(
+	entity: Entity,
+	query: &CharcellQuery,
+	surface: SurfaceContext,
+	available: UVec2,
+) -> (Option<u32>, Option<u32>) {
+	query
+		.unresolved_node(entity)
+		.map(|node| explicit_box_size(&node, surface, available))
+		.unwrap_or_default()
+}
+
 /// Resolve the effective direction based on viewport dimensions.
-pub(super) fn resolve_direction(
+pub(crate) fn resolve_direction(
 	direction: Direction,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> Direction {
 	match direction {
 		Direction::ViewportMin => {
-			if viewport.x <= viewport.y {
+			if surface.size.x <= surface.size.y {
 				Direction::Horizontal
 			} else {
 				Direction::Vertical
 			}
 		}
 		Direction::ViewportMax => {
-			if viewport.x >= viewport.y {
+			if surface.size.x >= surface.size.y {
 				Direction::Horizontal
 			} else {
 				Direction::Vertical
@@ -56,8 +72,8 @@ pub(super) fn resolve_direction(
 }
 
 /// Whether `flexbox`'s main axis runs vertically (a column) at `viewport`.
-fn is_vertical(flexbox: &FlexBox, viewport: UVec2) -> bool {
-	resolve_direction(flexbox.direction, viewport) == Direction::Vertical
+fn is_vertical(flexbox: &FlexBox, surface: SurfaceContext) -> bool {
+	resolve_direction(flexbox.direction, surface) == Direction::Vertical
 }
 
 /// The main-axis extent of `size`: its height in a column, else its width.
@@ -71,18 +87,22 @@ fn cross_of(size: UVec2, vertical: bool) -> u32 {
 }
 
 /// The gap between adjacent items of a line, in cells.
-fn main_gap(flexbox: &FlexBox, vertical: bool, viewport: UVec2) -> u32 {
+fn main_gap(flexbox: &FlexBox, vertical: bool, surface: SurfaceContext) -> u32 {
 	match vertical {
-		true => flexbox.row_gap_cells(viewport),
-		false => flexbox.column_gap_cells(viewport),
+		true => surface.gap(flexbox.row_gap, LayoutAxis::Vertical),
+		false => surface.gap(flexbox.column_gap, LayoutAxis::Horizontal),
 	}
 }
 
 /// The gap between adjacent lines, in cells.
-fn cross_gap(flexbox: &FlexBox, vertical: bool, viewport: UVec2) -> u32 {
+fn cross_gap(
+	flexbox: &FlexBox,
+	vertical: bool,
+	surface: SurfaceContext,
+) -> u32 {
 	match vertical {
-		true => flexbox.column_gap_cells(viewport),
-		false => flexbox.row_gap_cells(viewport),
+		true => surface.gap(flexbox.column_gap, LayoutAxis::Horizontal),
+		false => surface.gap(flexbox.row_gap, LayoutAxis::Vertical),
 	}
 }
 
@@ -90,10 +110,10 @@ fn cross_gap(flexbox: &FlexBox, vertical: bool, viewport: UVec2) -> u32 {
 fn line_gaps(
 	flexbox: &FlexBox,
 	vertical: bool,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	count: usize,
 ) -> u32 {
-	main_gap(flexbox, vertical, viewport) * (count as u32).saturating_sub(1)
+	main_gap(flexbox, vertical, surface) * (count as u32).saturating_sub(1)
 }
 
 // ── Flex items ────────────────────────────────────────────────────────────────
@@ -101,7 +121,7 @@ fn line_gaps(
 /// The flex container an item is sized against.
 struct FlexFrame<'a, 'w, 's> {
 	query: &'a CharcellQuery<'w, 's>,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	/// Whether the main axis runs vertically (a column).
 	vertical: bool,
 	/// The container's content extent on the main axis, which a percent
@@ -177,13 +197,13 @@ impl FlexItem {
 		let vertical = frame.vertical;
 		let layout = child.layout_style();
 		let overhead = main_of(
-			BoxModel::from_node(child, frame.viewport).overhead(),
+			BoxModel::from_node(child, frame.surface).overhead(),
 			vertical,
 		);
 		let outer = |length: Option<Length>| {
 			length
 				.and_then(|length| {
-					axis_cells(length, frame.viewport, frame.main, vertical)
+					axis_extent(length, frame.surface, frame.main, vertical)
 				})
 				.map(|cells| cells.saturating_add(overhead))
 		};
@@ -246,7 +266,7 @@ impl FlexItem {
 			return self.main.overhead;
 		}
 		let content = match (frame.vertical, self.specified) {
-			(false, _) => min_content_width(child, frame.query, frame.viewport),
+			(false, _) => min_content_width(child, frame.query, frame.surface),
 			// a column item's content height is its size before flexing, unless
 			// a `height` stood in for it
 			(true, None) => self.size.y,
@@ -254,9 +274,9 @@ impl FlexItem {
 				resolve_content_height(
 					child,
 					frame.query,
-					&BoxModel::from_node(child, frame.viewport),
+					&BoxModel::from_node(child, frame.surface),
 					self.size.x.min(frame.cross),
-					frame.viewport,
+					frame.surface,
 					frame.port_rows,
 				) + self.main.overhead
 			}
@@ -294,13 +314,13 @@ pub(crate) fn measure_flex(
 	query: &CharcellQuery,
 	sizes: &HashMap<Entity, UVec2>,
 	available: UVec2,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> Result<UVec2> {
 	let flexbox = node.flexbox();
-	let vertical = is_vertical(flexbox, viewport);
+	let vertical = is_vertical(flexbox, surface);
 	let frame = FlexFrame {
 		query,
-		viewport,
+		surface,
 		vertical,
 		main: None,
 		cross: cross_of(available, vertical),
@@ -314,10 +334,10 @@ pub(crate) fn measure_flex(
 			.expect("unreachable, postorder populated sizes hashmap")
 	});
 	let lines =
-		form_lines(items, flexbox, main_of(available, vertical), viewport);
+		form_lines(items, flexbox, main_of(available, vertical), surface);
 	// lines stack along the cross axis: the main extent is the longest line, the
 	// cross extent the sum of each line's largest item
-	let line_gap = cross_gap(flexbox, vertical, viewport);
+	let line_gap = cross_gap(flexbox, vertical, surface);
 	let (main, cross) = lines.iter().enumerate().fold(
 		(0u32, 0u32),
 		|(main, cross), (idx, line)| {
@@ -325,7 +345,7 @@ pub(crate) fn measure_flex(
 				.iter()
 				.map(|item| item.main.hypothetical())
 				.fold(0u32, u32::saturating_add)
-				+ line_gaps(flexbox, vertical, viewport, line.len());
+				+ line_gaps(flexbox, vertical, surface, line.len());
 			let line_cross = line
 				.iter()
 				.map(|item| cross_of(item.size, vertical))
@@ -356,16 +376,16 @@ pub(crate) fn measure_flex(
 /// `port_rows` is the height of the nearest scroll port this node renders into
 /// (the viewport when nothing clips), bounding a raster to a box its port can
 /// actually show.
-pub(super) fn resolve_height(
+pub(crate) fn resolve_height(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	width: u32,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	port_rows: u32,
 ) -> u32 {
-	let box_model = BoxModel::from_node(node, viewport);
+	let box_model = BoxModel::from_node(node, surface);
 	let content_height = resolve_content_height(
-		node, query, &box_model, width, viewport, port_rows,
+		node, query, &box_model, width, surface, port_rows,
 	);
 	// an explicit `height` overrides the resolved content height; `min-height`
 	// floors it (eg `100vh` to fill the terminal window) and `max-height` caps it.
@@ -388,7 +408,7 @@ fn resolve_content_height(
 	query: &CharcellQuery,
 	box_model: &BoxModel,
 	width: u32,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	port_rows: u32,
 ) -> u32 {
 	let content_width = width.saturating_sub(box_model.overhead().x);
@@ -404,22 +424,24 @@ fn resolve_content_height(
 		Display::None => 0,
 		// a bare text leaf inherits its ancestor's display (eg `flex` inside a
 		// flex footer): resolve it as the text run it is, never as a container
-		_ if node.is_text_leaf() => measure_text(node, content_width).y,
+		_ if node.is_text_leaf() => {
+			measure_text(node, content_width, surface).y
+		}
 		Display::Flex => resolve_flex_height(
 			node,
 			query,
 			content_width,
-			viewport,
+			surface,
 			child_port_rows,
 		),
 		Display::Grid => {
-			measure_grid(node, query, UVec2::new(content_width, 0), viewport).y
+			measure_grid(node, query, UVec2::new(content_width, 0), surface).y
 		}
 		Display::Table => resolve_table_height(
 			node,
 			query,
 			content_width,
-			viewport,
+			surface,
 			child_port_rows,
 		),
 		// a kitty raster contains within the assigned width *and* its scroll port's
@@ -429,6 +451,11 @@ fn resolve_content_height(
 		// so the picture stays inside the port and aspect-correct rather than
 		// overflowing. The generic explicit-`height` override in `resolve_height`
 		// is skipped for rasters so it cannot re-impose the overflowing height.
+		_ if let Some(aspect) = node.intrinsic_aspect() => {
+			aspect
+				.size(box_model.width, box_model.height, content_width)
+				.y
+		}
 		_ if let Some(image) = node.kitty_image() => {
 			image
 				.cell_size_constrained(
@@ -445,25 +472,28 @@ fn resolve_content_height(
 		_ if let Some(marker) =
 			node.marker().filter(|_| !node.has_child_nodes(query)) =>
 		{
-			measure_scaled(node.visual_style(), marker, content_width).y
+			measure_scaled(node.visual_style(), marker, content_width, surface)
+				.y
 		}
 		// text leaf (eg a paragraph's text node) or a control
-		_ if node.has_own_text() => measure_text(node, content_width).y,
+		_ if node.has_own_text() => {
+			measure_text(node, content_width, surface).y
+		}
 		// container of inline content: flow descendants as wrapped text
 		_ if establishes_inline_flow(node, query) => {
-			measure_inline_flow(node, query, content_width).y
+			measure_inline_flow(node, query, content_width, surface).y
 		}
 		// block container: stack children, each flowed at the constrained width
 		_ => resolve_block_height(
 			node,
 			query,
 			content_width,
-			viewport,
+			surface,
 			child_port_rows,
 		),
 	};
 	// a horizontal scrollbar takes a row below the content it scrolls
-	content_height + horizontal_gutter_rows(node, query, content_width)
+	content_height + horizontal_gutter_rows(node, query, content_width, surface)
 }
 
 /// Block flow height: children stack, each laid out at the content width (less
@@ -472,10 +502,11 @@ fn resolve_block_height(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	content_width: u32,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	port_rows: u32,
 ) -> u32 {
-	let child_width = content_width.saturating_sub(marker_gutter(node, query));
+	let child_width =
+		content_width.saturating_sub(marker_gutter(node, query, surface));
 	let children: Vec<_> = node.flow_child_nodes(query).collect();
 	let last = children.len().saturating_sub(1);
 	children
@@ -483,13 +514,13 @@ fn resolve_block_height(
 		.enumerate()
 		.map(|(i, child)| {
 			let height =
-				resolve_height(child, query, child_width, viewport, port_rows)
-					.max(1);
+				resolve_height(child, query, child_width, surface, port_rows)
+					.max(surface.metrics.min_block_extent);
 			// the last child's trailing margin doesn't reserve a row (matches
 			// `measure_block` and `block_layout_rects`).
 			match i == last {
 				true => {
-					height.saturating_sub(node_bottom_margin(child, viewport))
+					height.saturating_sub(node_bottom_margin(child, surface))
 				}
 				false => height,
 			}
@@ -503,14 +534,14 @@ fn resolve_flex_height(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	content_width: u32,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	port_rows: u32,
 ) -> u32 {
 	let flexbox = node.flexbox();
-	let vertical = is_vertical(flexbox, viewport);
+	let vertical = is_vertical(flexbox, surface);
 	let frame = FlexFrame {
 		query,
-		viewport,
+		surface,
 		vertical,
 		// a column's height is what this resolves, so not yet known
 		main: (!vertical).then_some(content_width),
@@ -526,8 +557,8 @@ fn resolve_flex_height(
 			true => {
 				let (explicit_w, _) = explicit_box_size(
 					child,
-					viewport,
-					UVec2::new(content_width, viewport.y),
+					surface,
+					UVec2::new(content_width, surface.size.y),
 				);
 				let width = column_item_width(
 					child,
@@ -539,17 +570,17 @@ fn resolve_flex_height(
 				);
 				UVec2::new(
 					size.x,
-					resolve_height(child, query, width, viewport, port_rows),
+					resolve_height(child, query, width, surface, port_rows),
 				)
 			}
 			false => size,
 		}
 	});
 	let container_main = match vertical {
-		true => viewport.y,
+		true => surface.size.y,
 		false => content_width,
 	};
-	let mut lines = form_lines(items, flexbox, container_main, viewport);
+	let mut lines = form_lines(items, flexbox, container_main, surface);
 	match vertical {
 		// columns sit side by side: height is the tallest column
 		true => lines
@@ -558,7 +589,7 @@ fn resolve_flex_height(
 				line.iter()
 					.map(|item| item.main.hypothetical())
 					.fold(0u32, u32::saturating_add)
-					+ line_gaps(flexbox, vertical, viewport, line.len())
+					+ line_gaps(flexbox, vertical, surface, line.len())
 			})
 			.max()
 			.unwrap_or(0),
@@ -568,7 +599,7 @@ fn resolve_flex_height(
 			.enumerate()
 			.map(|(idx, line)| {
 				let gap = if idx > 0 {
-					cross_gap(flexbox, vertical, viewport)
+					cross_gap(flexbox, vertical, surface)
 				} else {
 					0
 				};
@@ -636,7 +667,7 @@ fn resolve_line_sizes(
 							&child,
 							frame.query,
 							main,
-							frame.viewport,
+							frame.surface,
 							frame.port_rows,
 						)
 					})
@@ -659,15 +690,19 @@ pub(crate) fn flex_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	container_rect: IRect,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 	port_rows: u32,
 ) -> Result {
 	let flexbox = node.flexbox();
 
-	let box_model = BoxModel::from_node(node, viewport);
-	let content_rect =
-		scrollport_of(node, query, box_model.content_rect(container_rect));
+	let box_model = BoxModel::from_node(node, surface);
+	let content_rect = scrollport_of(
+		node,
+		query,
+		box_model.content_rect(container_rect),
+		surface,
+	);
 	// flex math works in unsigned cell sizes; the signed content rect origin is
 	// re-added when each child rect is placed.
 	let available = UVec2::new(
@@ -675,13 +710,13 @@ pub(crate) fn flex_layout_rects(
 		content_rect.height().max(0) as u32,
 	);
 
-	let direction = resolve_direction(flexbox.direction, viewport);
+	let direction = resolve_direction(flexbox.direction, surface);
 	let vertical = direction == Direction::Vertical;
 	let container_main = main_of(available, vertical);
 	let container_cross = cross_of(available, vertical);
 	let frame = FlexFrame {
 		query,
-		viewport,
+		surface,
 		vertical,
 		main: Some(container_main),
 		cross: container_cross,
@@ -692,7 +727,7 @@ pub(crate) fn flex_layout_rects(
 	// pass left content-sized) with that resolved size.
 	let items = flex_items(node, &frame, |child| {
 		let (explicit_w, explicit_h) =
-			explicit_box_size(child, viewport, available);
+			explicit_box_size(child, surface, available);
 		// a raster is a replaced element: size it against *this line's*
 		// available width (the measure pass could only clamp to the viewport,
 		// which overflows a container narrower than the screen), aspect-
@@ -723,14 +758,14 @@ pub(crate) fn flex_layout_rects(
 					intrinsic.x,
 					available.x,
 				),
-				viewport,
+				surface,
 				port_rows,
 			),
 			(false, None) => intrinsic.y,
 		};
 		UVec2::new(width, height)
 	});
-	let mut lines = form_lines(items, flexbox, container_main, viewport);
+	let mut lines = form_lines(items, flexbox, container_main, surface);
 
 	// Final per-line item sizes: flexed along the main axis, with each item's
 	// cross size (a row's heights) resolved at its assigned width so a
@@ -756,13 +791,13 @@ pub(crate) fn flex_layout_rects(
 		flexbox,
 		&line_cross_sizes,
 		container_cross,
-		viewport,
+		surface,
 	);
 	// `align-content: stretch` shares the cross space the lines leave among them
 	let stretch_bonus = container_cross
 		.saturating_sub(line_cross_sizes.iter().sum::<u32>())
 		.saturating_sub(
-			cross_gap(flexbox, vertical, viewport)
+			cross_gap(flexbox, vertical, surface)
 				* (line_cross_sizes.len() as u32).saturating_sub(1),
 		) / (line_cross_sizes.len() as u32).max(1);
 
@@ -784,7 +819,7 @@ pub(crate) fn flex_layout_rects(
 
 				let final_sizes = &final_per_line[line_idx];
 				let main_positions =
-					apply_justify(flexbox, final_sizes, available.x, viewport);
+					apply_justify(flexbox, final_sizes, available.x, surface);
 
 				for (item_idx, (item, fsize)) in
 					line.iter().zip(final_sizes.iter()).enumerate()
@@ -792,8 +827,17 @@ pub(crate) fn flex_layout_rects(
 					let entity = item.entity;
 					let align =
 						resolve_align(entity, query, flexbox.align_items);
+					// only an auto cross size stretches, as css's does
 					let child_h = match align {
-						AlignItems::Stretch => line_h,
+						AlignItems::Stretch
+							if explicit_cross(
+								entity, query, surface, available,
+							)
+							.1
+							.is_none() =>
+						{
+							line_h
+						}
 						_ => fsize.y.min(line_h),
 					};
 					let child_y = line_y
@@ -829,7 +873,7 @@ pub(crate) fn flex_layout_rects(
 
 				let final_sizes = &final_per_line[line_idx];
 				let main_positions =
-					apply_justify(flexbox, final_sizes, available.y, viewport);
+					apply_justify(flexbox, final_sizes, available.y, surface);
 
 				for (item_idx, (item, fsize)) in
 					line.iter().zip(final_sizes.iter()).enumerate()
@@ -837,8 +881,17 @@ pub(crate) fn flex_layout_rects(
 					let entity = item.entity;
 					let align =
 						resolve_align(entity, query, flexbox.align_items);
+					// only an auto cross size stretches, as css's does
 					let child_w = match align {
-						AlignItems::Stretch => line_w,
+						AlignItems::Stretch
+							if explicit_cross(
+								entity, query, surface, available,
+							)
+							.0
+							.is_none() =>
+						{
+							line_w
+						}
 						_ => fsize.x.min(line_w),
 					};
 					let child_x = line_x
@@ -857,7 +910,7 @@ pub(crate) fn flex_layout_rects(
 			}
 		}
 		_ => {
-			unreachable!("resolve_direction should eliminate viewport variants")
+			unreachable!("resolve_direction should eliminate surface variants")
 		}
 	}
 	Ok(())
@@ -872,9 +925,9 @@ fn form_lines(
 	items: Vec<FlexItem>,
 	flexbox: &FlexBox,
 	container_main: u32,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> Vec<Vec<FlexItem>> {
-	let gap = main_gap(flexbox, is_vertical(flexbox, viewport), viewport);
+	let gap = main_gap(flexbox, is_vertical(flexbox, surface), surface);
 	let mut lines: Vec<Vec<FlexItem>> = vec![];
 	let mut current: Vec<FlexItem> = vec![];
 	let mut main_used = 0u32;
@@ -954,7 +1007,7 @@ fn resolve_line_main(
 	frame: &FlexFrame,
 	container_main: u32,
 ) -> Vec<u32> {
-	let gaps = line_gaps(flexbox, frame.vertical, frame.viewport, line.len());
+	let gaps = line_gaps(flexbox, frame.vertical, frame.surface, line.len());
 	let space = container_main.saturating_sub(gaps);
 	// only an overflowing line shrinks its items toward their minimums
 	let hypothetical = line
@@ -1093,11 +1146,11 @@ fn apply_justify(
 	flexbox: &FlexBox,
 	final_sizes: &[UVec2],
 	container_main: u32,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> Vec<u32> {
-	let vertical = is_vertical(flexbox, viewport);
-	let gap = main_gap(flexbox, vertical, viewport);
-	let gap_total = line_gaps(flexbox, vertical, viewport, final_sizes.len());
+	let vertical = is_vertical(flexbox, surface);
+	let gap = main_gap(flexbox, vertical, surface);
+	let gap_total = line_gaps(flexbox, vertical, surface, final_sizes.len());
 
 	let total_main: u32 =
 		final_sizes.iter().map(|s| main_of(*s, vertical)).sum();
@@ -1163,9 +1216,9 @@ fn apply_align_content(
 	flexbox: &FlexBox,
 	line_cross_sizes: &[u32],
 	container_cross: u32,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> Vec<u32> {
-	let line_gap = cross_gap(flexbox, is_vertical(flexbox, viewport), viewport);
+	let line_gap = cross_gap(flexbox, is_vertical(flexbox, surface), surface);
 	let gap_total =
 		line_gap * (line_cross_sizes.len() as u32).saturating_sub(1);
 	let total_cross: u32 = line_cross_sizes.iter().sum();

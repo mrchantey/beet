@@ -1,4 +1,4 @@
-//! Core query types for the charcell render pipeline.
+//! Core query types for the layout engine and every surface's paint.
 //!
 //! Provides [`CharcellNodeData`] (a flat per-node style view without children),
 //! and [`CharcellQuery`] (the shared system parameter).
@@ -16,7 +16,7 @@ use bevy::math::UVec2;
 ///
 /// Children are traversed separately through the [`CharcellTree`] flow.
 /// A new instance is created per node during each render phase.
-pub(super) struct CharcellNodeData<'a> {
+pub(crate) struct CharcellNodeData<'a> {
 	pub entity: Entity,
 	intrinsic_size: &'a IntrinsicSize,
 	layout_rect: &'a LayoutRect,
@@ -32,6 +32,7 @@ pub(super) struct CharcellNodeData<'a> {
 	scrollbar: Option<&'a ScrollbarStyle>,
 	transition: Option<&'a VisualTransition>,
 	kitty: Option<&'a KittyImage>,
+	aspect: Option<&'a IntrinsicAspect>,
 	focused: bool,
 }
 
@@ -145,6 +146,9 @@ impl CharcellNodeData<'_> {
 	/// The kitty-graphics raster backing this `<img>`, if attached.
 	pub fn kitty_image(&self) -> Option<&KittyImage> { self.kitty }
 
+	/// The aspect this replaced box keeps, ie an `<svg>` its surface draws.
+	pub fn intrinsic_aspect(&self) -> Option<&IntrinsicAspect> { self.aspect }
+
 	/// Whether this node is a raster with no explicit `width`: a replaced box
 	/// layout contains within its column and its scroll port, so it is never
 	/// overflow of the rect it is given (its measured [`IntrinsicSize`] is the
@@ -174,7 +178,7 @@ impl CharcellNodeData<'_> {
 		self.element.is_none() && self.value.is_some()
 	}
 
-	pub(super) fn child_nodes<'a>(
+	pub(crate) fn child_nodes<'a>(
 		&'a self,
 		query: &'a CharcellQuery,
 	) -> impl 'a + Iterator<Item = CharcellNodeData<'a>> {
@@ -196,7 +200,7 @@ impl CharcellNodeData<'_> {
 	/// (absolute/fixed) children, which the flow layout must ignore so siblings
 	/// lay out as if they are absent. The out-of-flow children are placed against
 	/// their containing block in the positioning pass.
-	pub(super) fn flow_child_nodes<'a>(
+	pub(crate) fn flow_child_nodes<'a>(
 		&'a self,
 		query: &'a CharcellQuery,
 	) -> impl 'a + Iterator<Item = CharcellNodeData<'a>> {
@@ -205,7 +209,7 @@ impl CharcellNodeData<'_> {
 	}
 
 	/// Whether this node has any renderable child nodes.
-	pub(super) fn has_child_nodes(&self, query: &CharcellQuery) -> bool {
+	pub(crate) fn has_child_nodes(&self, query: &CharcellQuery) -> bool {
 		self.child_nodes(query).next().is_some()
 	}
 }
@@ -376,7 +380,7 @@ impl CharcellTree<'_, '_> {
 	}
 }
 
-/// System parameter shared by all charcell render systems.
+/// System parameter shared by the layout and every surface's paint.
 #[derive(SystemParam)]
 pub(crate) struct CharcellQuery<'w, 's> {
 	nodes: Query<
@@ -397,6 +401,7 @@ pub(crate) struct CharcellQuery<'w, 's> {
 			Option<&'static ScrollbarStyle>,
 			Option<&'static VisualTransition>,
 			Option<&'static KittyImage>,
+			Option<&'static IntrinsicAspect>,
 		),
 	>,
 	// the flow `child_nodes` reads, shared with every phase's traversal.
@@ -419,7 +424,7 @@ impl CharcellQuery<'_, '_> {
 
 	/// Build a node for an entity that is already [`Portal`]-resolved,
 	/// without following holders again.
-	pub(super) fn unresolved_node(
+	pub(crate) fn unresolved_node(
 		&self,
 		entity: Entity,
 	) -> Result<CharcellNodeData<'_>> {
@@ -438,6 +443,7 @@ impl CharcellQuery<'_, '_> {
 			scrollbar,
 			transition,
 			kitty,
+			aspect,
 		) = self.nodes.get(entity)?;
 		Ok(CharcellNodeData {
 			intrinsic_size,
@@ -455,6 +461,7 @@ impl CharcellQuery<'_, '_> {
 			scrollbar,
 			transition,
 			kitty,
+			aspect,
 			focused: self.is_focused(entity),
 		})
 	}

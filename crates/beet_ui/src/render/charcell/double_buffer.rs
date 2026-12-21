@@ -13,12 +13,12 @@ use core::ops::DerefMut;
 /// are written to the terminal on each render.
 ///
 /// Requires a [`MediaViewport`], kept in lockstep with the buffer width by
-/// [`sync_media_viewport`](super::plugin) — the width context width-gated
+/// [`sync_surface`](super::sync_surface) — the width context width-gated
 /// media rules resolve against, and the change-detection shadow that lets a
 /// resize (and only a resize) re-run the style cascade, and declares its
 /// [`Medium::Terminal`].
 #[derive(Component)]
-#[require(MediaViewport, Medium = Medium::Terminal)]
+#[require(MediaViewport, Medium = Medium::Terminal, SurfaceMetrics = SurfaceMetrics::CHARCELL)]
 pub struct DoubleBuffer {
 	buffers: [Buffer; 2],
 	current: usize,

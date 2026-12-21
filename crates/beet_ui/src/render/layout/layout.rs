@@ -27,13 +27,17 @@ use super::query::CharcellQuery;
 pub struct LayoutRect(pub IRect);
 
 /// ECS system: assign [`LayoutRect`] to all nodes top-down.
-pub(crate) fn layout_nodes<B: Component + AsBuffer>(
-	mut params: ParamSet<(CharcellQuery, Query<&mut LayoutRect>)>,
+pub(crate) fn layout_nodes(
+	mut params: ParamSet<(
+		CharcellQuery,
+		Query<&mut LayoutRect>,
+		Query<&mut InlineRects>,
+	)>,
 	tree: CharcellTree,
-	roots: Populated<(Entity, &B)>,
+	surfaces: SurfaceContexts,
 ) -> Result {
-	for (root, buffer) in roots {
-		let viewport_size = buffer.size();
+	for (root, surface) in surfaces.iter() {
+		let viewport_size = surface.size;
 		let ordered = tree.pre_order(root);
 
 		// Root gets the full viewport rect
@@ -46,6 +50,8 @@ pub(crate) fn layout_nodes<B: Component + AsBuffer>(
 		// above the root, so its port is the whole screen.
 		let mut ports = HashMap::<Entity, IRect>::new();
 		ports.insert(root, viewport_rect);
+		// each inline formatting context's spans, where they paint
+		let mut inline_rects = HashMap::<Entity, Vec<(Entity, IRect)>>::new();
 
 		// Read phase: use CharcellQuery to distribute rects to children.
 		// `managed` holds the structural rows/wrappers a table laid out itself, so
@@ -91,7 +97,7 @@ pub(crate) fn layout_nodes<B: Component + AsBuffer>(
 					&node,
 					&charcell,
 					&parents,
-					viewport_size,
+					surface,
 					port,
 					&mut layout_rects,
 				);
@@ -102,13 +108,8 @@ pub(crate) fn layout_nodes<B: Component + AsBuffer>(
 
 				// this node's children are bounded by its own scrollport when it
 				// clips, else by whatever port bounds the node itself.
-				let child_port = child_port(
-					&node,
-					&charcell,
-					node_rect,
-					viewport_size,
-					port,
-				);
+				let child_port =
+					child_port(&node, &charcell, node_rect, surface, port);
 				for child in tree.children_of(entity) {
 					ports.insert(child, child_port);
 				}
@@ -119,7 +120,7 @@ pub(crate) fn layout_nodes<B: Component + AsBuffer>(
 						&node,
 						&charcell,
 						node_rect,
-						viewport_size,
+						surface,
 						&mut layout_rects,
 						child_port_rows,
 					)?,
@@ -127,14 +128,14 @@ pub(crate) fn layout_nodes<B: Component + AsBuffer>(
 						&node,
 						&charcell,
 						node_rect,
-						viewport_size,
+						surface,
 						&mut layout_rects,
 					)?,
 					Display::Table => table_layout_rects(
 						&node,
 						&charcell,
 						node_rect,
-						viewport_size,
+						surface,
 						&mut layout_rects,
 						&mut managed,
 						child_port_rows,
@@ -147,7 +148,7 @@ pub(crate) fn layout_nodes<B: Component + AsBuffer>(
 							&node,
 							&charcell,
 							node_rect,
-							viewport_size,
+							surface,
 							&mut layout_rects,
 							child_port_rows,
 						)?
@@ -156,11 +157,29 @@ pub(crate) fn layout_nodes<B: Component + AsBuffer>(
 						&node,
 						&charcell,
 						node_rect,
-						viewport_size,
+						surface,
 						&mut layout_rects,
 					)?,
 					// removed from layout, already skipped with its subtree above
 					Display::None => {}
+				}
+				if establishes_inline_flow(&node, &charcell) {
+					// the content scrolls with its owner's own offset, as paint
+					// shifts it
+					let content = translate_rect(
+						BoxModel::from_node(&node, surface)
+							.content_rect(node_rect),
+						-node.scroll_offset(),
+					);
+					let (_, spans) =
+						place_inline_spans(&node, &charcell, content, surface);
+					inline_rects.insert(
+						entity,
+						spans
+							.into_iter()
+							.map(|placed| (placed.span.entity, placed.rect))
+							.collect(),
+					);
 				}
 			}
 		}
@@ -173,6 +192,10 @@ pub(crate) fn layout_nodes<B: Component + AsBuffer>(
 			let rect = layout_rects.get(&entity).copied().unwrap_or_default();
 			if let Ok(mut layout_rect) = params.p1().get_mut(entity) {
 				layout_rect.set_if_neq(LayoutRect(rect));
+			}
+			let spans = inline_rects.remove(&entity).unwrap_or_default();
+			if let Ok(mut inline) = params.p2().get_mut(entity) {
+				inline.set_if_neq(InlineRects(spans));
 			}
 		}
 	}
@@ -194,15 +217,15 @@ fn child_port(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	node_rect: IRect,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	inherited: IRect,
 ) -> IRect {
 	if !(node.is_scroll_container() || node.layout_style().clips()) {
 		return inherited;
 	}
-	let box_model = BoxModel::from_node(node, viewport);
+	let box_model = BoxModel::from_node(node, surface);
 	translate_rect(
-		scrollport_of(node, query, box_model.content_rect(node_rect)),
+		scrollport_of(node, query, box_model.content_rect(node_rect), surface),
 		node.scroll_offset(),
 	)
 }
@@ -215,22 +238,26 @@ pub(crate) fn block_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	container_rect: IRect,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 	port_rows: u32,
 ) -> Result {
-	let box_model = BoxModel::from_node(node, viewport);
+	let box_model = BoxModel::from_node(node, surface);
 	// a scroll container reserves its scrollbar gutter, so children flow within
 	// the scrollport (content rect minus gutter), reflowing around the bar.
-	let content_rect =
-		scrollport_of(node, query, box_model.content_rect(container_rect));
+	let content_rect = scrollport_of(
+		node,
+		query,
+		box_model.content_rect(container_rect),
+		surface,
+	);
 	let containing = UVec2::new(
 		content_rect.width().max(0) as u32,
 		content_rect.height().max(0) as u32,
 	);
 	// a list item's marker occupies a left gutter; its children are inset past
 	// it (the marker itself paints into the gutter in the paint phase).
-	let gutter = marker_gutter(node, query) as i32;
+	let gutter = marker_gutter(node, query, surface) as i32;
 	let child_min_x = (content_rect.min.x + gutter).min(content_rect.max.x);
 	let full_width = (content_rect.max.x - child_min_x).max(0) as u32;
 	let mut child_y = content_rect.min.y;
@@ -254,7 +281,7 @@ pub(crate) fn block_layout_rects(
 		// explicit height when one is given), narrowed to hold the aspect when its
 		// rows would outgrow the scroll port.
 		let (explicit_w, explicit_h) =
-			explicit_box_size(child, viewport, containing);
+			explicit_box_size(child, surface, containing);
 		let raster_w = child.kitty_image().map(|image| {
 			image
 				.cell_size_constrained(
@@ -271,7 +298,7 @@ pub(crate) fn block_layout_rects(
 		// height resolved at the assigned width, not the wider measured width, so
 		// a narrowed column reserves every wrapped row instead of clipping the tail.
 		let child_height = explicit_h.unwrap_or_else(|| {
-			resolve_height(child, query, child_width, viewport, port_rows)
+			resolve_height(child, query, child_width, surface, port_rows)
 		});
 		// the last child keeps its full box so its own bottom-margin inset never
 		// clips content; the container was already measured one margin shorter
@@ -290,7 +317,7 @@ pub(crate) fn block_layout_rects(
 			bottom,
 		);
 		layout_rects.insert(child.entity, child_rect);
-		child_y += child_height.max(1) as i32;
+		child_y += child_height.max(surface.metrics.min_block_extent) as i32;
 	}
 	Ok(())
 }
@@ -302,12 +329,16 @@ pub(crate) fn inline_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	container_rect: IRect,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) -> Result {
-	let box_model = BoxModel::from_node(node, viewport);
-	let content_rect =
-		scrollport_of(node, query, box_model.content_rect(container_rect));
+	let box_model = BoxModel::from_node(node, surface);
+	let content_rect = scrollport_of(
+		node,
+		query,
+		box_model.content_rect(container_rect),
+		surface,
+	);
 	let max_width = content_rect.width().max(0) as u32;
 
 	// Form rows: greedily pack children left-to-right, wrapping as needed
@@ -346,7 +377,7 @@ pub(crate) fn inline_layout_rects(
 			layout_rects.insert(entity, child_rect);
 			child_x += size.x as i32;
 		}
-		row_y += row_height.max(1) as i32;
+		row_y += row_height.max(surface.metrics.min_block_extent) as i32;
 	}
 	Ok(())
 }
@@ -382,7 +413,7 @@ fn position_node(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	parents: &HashMap<Entity, Entity>,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	port: IRect,
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) {
@@ -399,14 +430,14 @@ fn position_node(
 			let dx = inset_axis(
 				style.left(),
 				style.right(),
-				viewport,
+				surface,
 				containing.x,
 				true,
 			);
 			let dy = inset_axis(
 				style.top(),
 				style.bottom(),
-				viewport,
+				surface,
 				containing.y,
 				false,
 			);
@@ -415,29 +446,32 @@ fn position_node(
 		}
 		Position::Absolute | Position::Fixed => {
 			let block = match style.position {
-				Position::Fixed => {
-					IRect::new(0, 0, viewport.x as i32, viewport.y as i32)
-				}
+				Position::Fixed => IRect::new(
+					0,
+					0,
+					surface.size.x as i32,
+					surface.size.y as i32,
+				),
 				// absolute: nearest positioned ancestor's padding box, else viewport
 				_ => containing_block(
 					entity,
 					query,
 					parents,
 					layout_rects,
-					viewport,
+					surface,
 				),
 			};
-			let rect = absolute_rect(node, &style, block, viewport);
+			let rect = absolute_rect(node, &style, block, surface);
 			let rect = match style.try_fallbacks {
 				PositionTry::None => rect,
 				PositionTry::FlipBlock => {
-					flip_block_to_fit(node, &style, block, viewport, port, rect)
+					flip_block_to_fit(node, &style, block, surface, port, rect)
 				}
 			};
 			layout_rects.insert(entity, rect);
 		}
 		Position::Sticky => {
-			sticky_clamp(entity, node, query, parents, viewport, layout_rects);
+			sticky_clamp(entity, node, query, parents, surface, layout_rects);
 		}
 	}
 }
@@ -450,7 +484,7 @@ fn containing_block(
 	query: &CharcellQuery,
 	parents: &HashMap<Entity, Entity>,
 	layout_rects: &HashMap<Entity, IRect>,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> IRect {
 	let mut current = entity;
 	while let Some(&parent) = parents.get(&current) {
@@ -462,13 +496,13 @@ fn containing_block(
 					.get(&parent)
 					.copied()
 					.unwrap_or_else(|| parent_node.layout_rect());
-				return BoxModel::from_node(&parent_node, viewport)
+				return BoxModel::from_node(&parent_node, surface)
 					.inner_rect(rect);
 			}
 		}
 		current = parent;
 	}
-	IRect::new(0, 0, viewport.x as i32, viewport.y as i32)
+	IRect::new(0, 0, surface.size.x as i32, surface.size.y as i32)
 }
 
 /// The rect of an absolute/fixed box within its containing `block`.
@@ -484,29 +518,25 @@ fn absolute_rect(
 	node: &CharcellNodeData,
 	style: &PositionStyle,
 	block: IRect,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> IRect {
 	let block_w = (block.width().max(0)) as u32;
 	let block_h = (block.height().max(0)) as u32;
 	let box_model =
-		BoxModel::from_node_in(node, viewport, UVec2::new(block_w, block_h));
+		BoxModel::from_node_in(node, surface, UVec2::new(block_w, block_h));
 	let intrinsic = node.intrinsic_size();
 
 	let (left, right) = (
-		style
-			.left()
-			.map(|l| inset_cells(l, viewport, block_w, true)),
+		style.left().map(|l| inset_units(l, surface, block_w, true)),
 		style
 			.right()
-			.map(|l| inset_cells(l, viewport, block_w, true)),
+			.map(|l| inset_units(l, surface, block_w, true)),
 	);
 	let (top, bottom) = (
-		style
-			.top()
-			.map(|l| inset_cells(l, viewport, block_h, false)),
+		style.top().map(|l| inset_units(l, surface, block_h, false)),
 		style
 			.bottom()
-			.map(|l| inset_cells(l, viewport, block_h, false)),
+			.map(|l| inset_units(l, surface, block_h, false)),
 	);
 	let overhead = box_model.overhead();
 	let explicit_w = box_model.width.map(|w| w + overhead.x);
@@ -561,7 +591,7 @@ fn flip_block_to_fit(
 	node: &CharcellNodeData,
 	style: &PositionStyle,
 	block: IRect,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	port: IRect,
 	natural: IRect,
 ) -> IRect {
@@ -571,7 +601,7 @@ fn flip_block_to_fit(
 		return natural;
 	}
 	let flipped_style = style.flipped_block();
-	let flipped = absolute_rect(node, &flipped_style, block, viewport);
+	let flipped = absolute_rect(node, &flipped_style, block, surface);
 	if fits(flipped) {
 		return flipped;
 	}
@@ -664,7 +694,7 @@ fn sticky_clamp(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	parents: &HashMap<Entity, Entity>,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 ) {
 	let Some(&rect) = layout_rects.get(&entity) else {
@@ -693,7 +723,8 @@ fn sticky_clamp(
 	let scrollport = scrollport_of(
 		&scroller,
 		query,
-		BoxModel::from_node(&scroller, viewport).content_rect(scroller_rect),
+		BoxModel::from_node(&scroller, surface).content_rect(scroller_rect),
+		surface,
 	);
 	let offset = scroller.scroll_offset();
 	// the node's flow position is fixed in content space; as the container
@@ -701,7 +732,7 @@ fn sticky_clamp(
 	// painted top to `scrollport.min.y + top` once it would scroll above that.
 	let mut sticky = rect;
 	if let Some(top) = style.top() {
-		let pin = scrollport.min.y + inset_cells(top, viewport, 0, false);
+		let pin = scrollport.min.y + inset_units(top, surface, 0, false);
 		// painted top after scroll = rect.min.y - offset.y; pin to `pin` if higher
 		let painted_top = rect.min.y - offset.y;
 		if painted_top < pin {
@@ -711,7 +742,7 @@ fn sticky_clamp(
 		}
 	}
 	if let Some(left) = style.left() {
-		let pin = scrollport.min.x + inset_cells(left, viewport, 0, true);
+		let pin = scrollport.min.x + inset_units(left, surface, 0, true);
 		let painted_left = rect.min.x - offset.x;
 		if painted_left < pin {
 			let delta = pin - painted_left;
@@ -726,15 +757,15 @@ fn sticky_clamp(
 fn inset_axis(
 	lead: Option<Length>,
 	trail: Option<Length>,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	containing: u32,
 	x_axis: bool,
 ) -> i32 {
 	let lead = lead
-		.map(|l| inset_cells(l, viewport, containing, x_axis))
+		.map(|l| inset_units(l, surface, containing, x_axis))
 		.unwrap_or(0);
 	let trail = trail
-		.map(|l| inset_cells(l, viewport, containing, x_axis))
+		.map(|l| inset_units(l, surface, containing, x_axis))
 		.unwrap_or(0);
 	lead - trail
 }
@@ -921,7 +952,7 @@ mod tests {
 	/// The web's narrow-screen sidebar collapse applies in the terminal too:
 	/// the same `MaxWidth`-gated rules hide the rail and reveal the menu button
 	/// at or below the breakpoint (`SIDEBAR_BREAKPOINT_PX` = 90 columns via
-	/// `MEDIA_PX_PER_CELL`, boundary inclusive like CSS `max-width`), and a
+	/// `SurfaceMetrics::CHARCELL`'s media px, boundary inclusive like CSS `max-width`), and a
 	/// live resize across it re-resolves the cascade both ways. End-to-end
 	/// regression for width-gated media in the charcell cascade (previously
 	/// web-only, so the terminal always kept the rail).

@@ -38,6 +38,48 @@ pub struct BoxStyle {
 	/// engine clamps the resolved (or content-sized) height to it, the height twin
 	/// of [`max_width`](Self::max_width).
 	pub max_height: Option<Length>,
+	/// Each corner's radius (CSS `border-radius`), resolved from the
+	/// [`Shape`] a rule gives the box. A terminal's cells draw no curve, a
+	/// pixel surface rounds its background and border by it.
+	pub radius: CornerRadii,
+}
+
+/// The radius of each corner of a box, a [`Shape`]'s corner token resolved
+/// onto the corners its edge rounds.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct CornerRadii {
+	pub top_left: Length,
+	pub top_right: Length,
+	pub bottom_right: Length,
+	pub bottom_left: Length,
+}
+
+impl CornerRadii {
+	/// Every corner sharp.
+	pub const DEFAULT: Self = Self {
+		top_left: Length::DEFAULT,
+		top_right: Length::DEFAULT,
+		bottom_right: Length::DEFAULT,
+		bottom_left: Length::DEFAULT,
+	};
+
+	/// `corner` on the corners `edge` rounds, as [`Shape`] writes its css.
+	pub fn new(corner: Length, edge: &ShapeEdge) -> Self {
+		let zero = Length::DEFAULT;
+		let [top_left, top_right, bottom_right, bottom_left] = match edge {
+			ShapeEdge::None => [corner; 4],
+			ShapeEdge::Top => [corner, corner, zero, zero],
+			ShapeEdge::End => [zero, corner, corner, zero],
+			ShapeEdge::Start => [corner, zero, zero, corner],
+			ShapeEdge::Bottom => [zero, zero, corner, corner],
+		};
+		Self {
+			top_left,
+			top_right,
+			bottom_right,
+			bottom_left,
+		}
+	}
 }
 
 impl BoxStyle {
@@ -55,6 +97,7 @@ impl BoxStyle {
 		height: None,
 		min_height: None,
 		max_height: None,
+		radius: CornerRadii::DEFAULT,
 	};
 	/// Set all four border colors at once.
 	pub fn with_border_color(mut self, color: impl Into<Color>) -> Self {
@@ -111,32 +154,33 @@ impl Default for Length {
 	fn default() -> Self { Self::DEFAULT }
 }
 
-/// Pixels per rem, the CSS-standard 16px default font size.
-const REM_PIXELS: f32 = 16.0;
-
 impl Length {
 	pub const DEFAULT: Self = Self::Px(0.0);
-	/// Convert to pixels, mapping 1 rem to [`REM_PIXELS`] (16) pixels
+	/// Pixels per rem, the CSS-standard 16px default font size.
+	pub const REM_PIXELS: f32 = 16.0;
+	/// Convert to pixels, mapping 1 rem to [`Self::REM_PIXELS`] (16) pixels
 	pub fn into_px(self, viewport: Vec2) -> f32 {
-		self.into_rem(viewport) * REM_PIXELS
+		self.into_rem(viewport) * Self::REM_PIXELS
 	}
-	/// Convert to unit size, mapping [`REM_PIXELS`] (16) pixels to 1 rem
+	/// Convert to unit size, mapping [`Self::REM_PIXELS`] (16) pixels to 1 rem
 	pub fn into_rem(self, viewport: Vec2) -> f32 {
 		match self {
-			Self::Px(value) => value / REM_PIXELS,
+			Self::Px(value) => value / Self::REM_PIXELS,
 			Self::Rem(value) => value,
-			Self::Percent(value) => value / 100.0 * viewport.y / REM_PIXELS,
+			Self::Percent(value) => {
+				value / 100.0 * viewport.y / Self::REM_PIXELS
+			}
 			Self::ViewportMin(value) => {
-				value / 100.0 * viewport.min_element() / REM_PIXELS
+				value / 100.0 * viewport.min_element() / Self::REM_PIXELS
 			}
 			Self::ViewportMax(value) => {
-				value / 100.0 * viewport.max_element() / REM_PIXELS
+				value / 100.0 * viewport.max_element() / Self::REM_PIXELS
 			}
 			Self::ViewportWidth(value) => {
-				value / 100.0 * viewport.x / REM_PIXELS
+				value / 100.0 * viewport.x / Self::REM_PIXELS
 			}
 			Self::ViewportHeight(value) => {
-				value / 100.0 * viewport.y / REM_PIXELS
+				value / 100.0 * viewport.y / Self::REM_PIXELS
 			}
 		}
 	}

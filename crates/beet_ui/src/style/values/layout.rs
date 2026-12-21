@@ -86,19 +86,6 @@ pub enum GridRows {
 	Length(Length),
 }
 
-impl GridRows {
-	/// The track height in cells for a `column_width`-cell track.
-	pub fn cells(&self, column_width: u32, viewport: UVec2) -> u32 {
-		match self {
-			Self::Square => (column_width / 2).max(1),
-			Self::Length(length) => {
-				length.into_rem(viewport.as_vec2()).xmap(ops::round).max(1.)
-					as u32
-			}
-		}
-	}
-}
-
 impl AsCssValue for GridRows {
 	fn as_css_value(&self) -> Result<CssValue> {
 		match self {
@@ -339,8 +326,8 @@ impl LayoutStyle {
 ///
 /// Gaps are stored as [`Length`] (resolution-independent), not pre-rounded
 /// cells: a pixel native renderer wants pixels and a viewport-relative gap needs
-/// the real viewport, so each target converts at layout time. The charcell
-/// engine uses [`FlexBox::row_gap_cells`]/[`FlexBox::column_gap_cells`].
+/// the real viewport, so each target converts at layout time through its
+/// [`SurfaceContext::gap`](crate::prelude::SurfaceContext::gap).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlexBox {
 	pub direction: Direction,
@@ -416,24 +403,6 @@ impl FlexBox {
 		self.column_gap = gap;
 		self
 	}
-
-	/// The row gap rounded to whole terminal cells, resolving any
-	/// viewport-relative length against `viewport` (in cells).
-	pub fn row_gap_cells(&self, viewport: UVec2) -> u32 {
-		gap_cells(self.row_gap, viewport)
-	}
-
-	/// The column gap rounded to whole terminal cells, resolving any
-	/// viewport-relative length against `viewport` (in cells).
-	pub fn column_gap_cells(&self, viewport: UVec2) -> u32 {
-		gap_cells(self.column_gap, viewport)
-	}
-}
-
-/// Round a gap [`Length`] to whole terminal cells (1rem ≈ 1 cell), matching how
-/// [`Spacing`] insets convert in the charcell box model.
-fn gap_cells(gap: Length, viewport: UVec2) -> u32 {
-	gap.into_rem(viewport.as_vec2()).xmap(ops::round).max(0.) as u32
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
@@ -613,20 +582,6 @@ impl Spacing {
 			right: length,
 			bottom: length,
 			left: length,
-		}
-	}
-
-	/// Create a URect where the min represents left and top,
-	/// and the max represents right and bottom
-	pub fn rem_urect(&self, viewport: Vec2) -> URect {
-		let left = self.left.into_rem(viewport).xmap(ops::round) as u32;
-		let right = self.right.into_rem(viewport).xmap(ops::round) as u32;
-		let top = self.top.into_rem(viewport).xmap(ops::round) as u32;
-		let bottom = self.bottom.into_rem(viewport).xmap(ops::round) as u32;
-
-		URect {
-			min: UVec2::new(left, top),
-			max: UVec2::new(right, bottom),
 		}
 	}
 

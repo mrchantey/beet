@@ -79,6 +79,10 @@ pub struct RenderParams {
 	/// terminal or plain charcell render out at that width.
 	#[reflect(@ParamOptions::flatten())]
 	pub charcell: CharcellParams,
+	/// The pixel target's own params, flattened: `--pixel-width=135` lays a
+	/// pixel render out at that width, `--pixel-height` at that height.
+	#[reflect(@ParamOptions::flatten())]
+	pub pixel: PixelParams,
 	/// The `image/png` target's own params, flattened: `--time=1.2s` draws the
 	/// page's picture at that instant of its timeline, several `--time` or an
 	/// `--interval` a sheet of them.

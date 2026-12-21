@@ -23,11 +23,61 @@
 use super::*;
 use beet_core::prelude::*;
 
+/// The nodes under `root` that paint themselves, back to front: the
+/// [stacking order](stacking_order) less the descendants an inline formatting
+/// context's owner paints ([`managed_set`]) and every `display: none` subtree,
+/// whose rect layout no longer places (so it goes stale once it was visible).
+/// Every surface paints, and hit tests, in this order.
+pub(crate) fn paint_order(
+	root: Entity,
+	query: &CharcellQuery,
+	tree: &CharcellTree,
+) -> Vec<Entity> {
+	let managed = managed_set(root, query, tree);
+	let mut hidden = HashSet::<Entity>::default();
+	for entity in tree.pre_order(root) {
+		if hidden.contains(&entity) {
+			continue;
+		}
+		if query.unresolved_node(entity).is_ok_and(|node| {
+			node.layout_style().display == crate::style::Display::None
+		}) {
+			hidden.insert(entity);
+			hidden.extend(tree.descendants(entity));
+		}
+	}
+	stacking_order(root, query, tree, &managed)
+		.into_iter()
+		.filter(|entity| !managed.contains(entity) && !hidden.contains(entity))
+		.collect()
+}
+
+/// The descendants each inline formatting context's owner paints itself,
+/// skipped by the paint walk and the hit test alike.
+pub(crate) fn managed_set(
+	root: Entity,
+	query: &CharcellQuery,
+	tree: &CharcellTree,
+) -> HashSet<Entity> {
+	let mut managed = HashSet::<Entity>::default();
+	for entity in tree.pre_order(root) {
+		if managed.contains(&entity) {
+			continue;
+		}
+		if let Ok(node) = query.unresolved_node(entity)
+			&& establishes_inline_flow(&node, query)
+		{
+			managed.extend(tree.descendants(entity));
+		}
+	}
+	managed
+}
+
 /// The back-to-front paint order for a buffer tree rooted at `root`.
 ///
 /// `managed` holds descendants of an inline formatting context, painted by their
 /// owner, so they are skipped here exactly as the old pre-order skipped them.
-pub(super) fn stacking_order(
+pub(crate) fn stacking_order(
 	root: Entity,
 	query: &CharcellQuery,
 	tree: &CharcellTree,

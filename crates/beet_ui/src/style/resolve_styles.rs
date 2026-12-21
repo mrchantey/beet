@@ -101,7 +101,7 @@ pub(crate) fn resolve_styles(
 		Or<(Changed<Element>, Changed<Classes>, Changed<ElementStateMap>)>,
 	>,
 	// a resized surface re-evaluates width-gated media rules for its whole
-	// tree. `MediaViewport` is `set_if_neq`-maintained (`sync_media_viewport`),
+	// tree. `MediaViewport` is `set_if_neq`-maintained (`sync_surface`),
 	// so this fires on a real resize or first sight, not on paint's per-frame
 	// buffer writes.
 	resized: Query<Entity, Changed<MediaViewport>>,
@@ -428,8 +428,8 @@ fn resolve_layout(
 		.resolve(entity, AlignContentProp, memo)
 		.unwrap_or_default();
 	// gaps stay as `Length` here (the resolution-independent value): each renderer
-	// converts at layout time, where the real viewport is known. The charcell
-	// engine rounds to whole cells via `FlexBox::{row,column}_gap_cells`.
+	// converts at layout time, where the real viewport is known, through
+	// `SurfaceContext::gap`.
 	let row_gap = query.resolve(entity, RowGapProp, memo).unwrap_or_default();
 	let column_gap = query
 		.resolve(entity, ColumnGapProp, memo)
@@ -581,8 +581,28 @@ fn resolve_box(
 		height: query.resolve(entity, Height, memo),
 		min_height: query.resolve(entity, MinHeight, memo),
 		max_height: query.resolve(entity, MaxHeight, memo),
+		radius: resolve_radius(query, entity, memo),
 	}
 	.xok()
+}
+
+/// The corner radii of `entity`'s [`Shape`], its corner token resolved to the
+/// length it names, sharp where no rule shapes it.
+fn resolve_radius(
+	query: &RuleSetQuery,
+	entity: Entity,
+	memo: &mut CascadeMemo,
+) -> CornerRadii {
+	query
+		.resolve(entity, ShapeProps, memo)
+		.and_then(|shape| {
+			query
+				.resolve_untyped(entity, &shape.corner, memo)?
+				.into_serde::<Length>()
+				.ok()
+				.map(|corner| CornerRadii::new(corner, &shape.edge))
+		})
+		.unwrap_or_default()
 }
 
 #[cfg(test)]

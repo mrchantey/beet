@@ -1,4 +1,5 @@
-//! Glyph scaling for the charcell renderer, driven by the resolved `font-size`.
+//! Glyph scaling for a terminal's cells ([`TextMeasure::Cells`]), driven by
+//! the resolved `font-size`.
 //!
 //! Three rendering modes (see [`FontScale`]):
 //! - `<= 1em` **Normal**: one cell per ASCII glyph (the default path).
@@ -7,22 +8,16 @@
 //!   normal measure/paint path — fullwidth glyphs already measure as 2 columns.
 //! - `> 2em`  **Block**: the multi-row box-drawing font in `font.txt`, 3 rows
 //!   tall, with uppercase letters drawn in the double-pipe variant. This has a
-//!   dedicated path: [`measure_block_text`] and [`paint_block_text`], dispatched
-//!   from the measure and paint phases.
+//!   dedicated path: [`measure_block_text`] here and the terminal paint's
+//!   `paint_block_text`, dispatched from the measure and paint phases.
 //!
 //! Both scaled modes hardcode [`FontWeight::Bold`](crate::style::FontWeight):
 //! a thin-stroke fullwidth or box-drawing glyph reads spindly at these sizes,
 //! so the weight is baked into the font render rather than left to the cascade.
-use super::AsBuffer;
-use super::Clip;
-use super::align_offset;
 use super::text_ext;
 use crate::style::Length;
-use crate::style::TextAlign;
 use crate::style::VisualStyle;
 use beet_core::prelude::*;
-use bevy::math::IRect;
-use bevy::math::IVec2;
 use bevy::math::UVec2;
 use bevy::math::Vec2;
 use bevy::platform::sync::LazyLock;
@@ -72,18 +67,18 @@ impl FontScale {
 
 /// The fullwidth (ideographic) space, two cells wide. Used as the inter-word
 /// separator for fullwidth text so the gap scales with the glyphs.
-pub(super) const FULLWIDTH_SPACE: char = '\u{3000}';
+pub(crate) const FULLWIDTH_SPACE: char = '\u{3000}';
 
 /// Map ASCII printable characters to their Unicode fullwidth twins, so they
 /// render at double width through the existing wide-character path. Space maps
 /// to the [`FULLWIDTH_SPACE`] (also two cells); other characters pass through
 /// unchanged.
-pub(super) fn to_fullwidth(text: &str) -> String {
+pub(crate) fn to_fullwidth(text: &str) -> String {
 	text.chars().map(fullwidth_char).collect()
 }
 
 /// Fullwidth twin of a single character (see [`to_fullwidth`]).
-fn fullwidth_char(ch: char) -> char {
+pub(crate) fn fullwidth_char(ch: char) -> char {
 	match ch {
 		' ' => FULLWIDTH_SPACE,
 		// ASCII '!'..='~' sit 0xFEE0 below their fullwidth forms 'Ａ'..
@@ -122,17 +117,17 @@ const BLOCK_LINE_GAP: u32 = 1;
 const BLOCK_FALLBACK_WIDTH: u32 = 2;
 
 /// One glyph of the [`BlockFont`]: `height` rows each `width` columns wide.
-struct Glyph {
-	width: u32,
-	rows: Vec<SmolStr>,
+pub(crate) struct Glyph {
+	pub width: u32,
+	pub rows: Vec<SmolStr>,
 }
 
 /// The multi-row box-drawing font, parsed from `font.txt`.
 ///
 /// Glyphs are keyed by their uppercase form, so `a` and `A` share a glyph; the
 /// case selects the pipe style at paint time (uppercase -> double pipe).
-pub(super) struct BlockFont {
-	height: u32,
+pub(crate) struct BlockFont {
+	pub height: u32,
 	/// Columns advanced for a space between words, from the `space` directive.
 	word_space: u32,
 	glyphs: HashMap<char, Glyph>,
@@ -143,7 +138,7 @@ static BLOCK_FONT: LazyLock<BlockFont> =
 	LazyLock::new(|| parse_block_font(include_str!("font.txt")));
 
 /// The shared block font.
-pub(super) fn block_font() -> &'static BlockFont { &BLOCK_FONT }
+pub(crate) fn block_font() -> &'static BlockFont { &BLOCK_FONT }
 
 /// Parse a `font.txt` source into a [`BlockFont`].
 ///
@@ -211,13 +206,13 @@ fn pad_to_width(row: &str, width: usize) -> SmolStr {
 
 impl BlockFont {
 	/// Glyph for `ch`, keyed by its uppercase form (`a` and `A` share a glyph).
-	fn glyph(&self, ch: char) -> Option<&Glyph> {
+	pub fn glyph(&self, ch: char) -> Option<&Glyph> {
 		self.glyphs.get(&ch.to_ascii_uppercase())
 	}
 
 	/// Columns a character advances: the configured word space, its glyph width,
 	/// or the fallback width when the font has no glyph for it.
-	fn advance(&self, ch: char) -> u32 {
+	pub fn advance(&self, ch: char) -> u32 {
 		match ch {
 			' ' => self.word_space,
 			_ => self.glyph(ch).map_or(BLOCK_FALLBACK_WIDTH, |g| g.width),
@@ -225,14 +220,14 @@ impl BlockFont {
 	}
 
 	/// Total advance of an already-wrapped line.
-	fn line_width(&self, line: &str) -> u32 {
+	pub fn line_width(&self, line: &str) -> u32 {
 		line.chars().map(|ch| self.advance(ch)).sum()
 	}
 }
 
 /// Map a single-pipe box-drawing character to its double-pipe twin, the
 /// uppercase variant (per `font.md`). Non-box characters pass through.
-fn to_double_pipe(ch: char) -> char {
+pub(crate) fn to_double_pipe(ch: char) -> char {
 	match ch {
 		'┌' => '╔',
 		'─' => '═',
@@ -251,7 +246,11 @@ fn to_double_pipe(ch: char) -> char {
 
 /// Greedy word-wrap of `text` to `max_w` columns using block-glyph advances.
 /// Splits on `\n`, breaks on word boundaries, and hard-breaks an overlong word.
-fn block_wrap(font: &BlockFont, text: &str, max_w: u32) -> Vec<String> {
+pub(crate) fn block_wrap(
+	font: &BlockFont,
+	text: &str,
+	max_w: u32,
+) -> Vec<String> {
 	if max_w == 0 {
 		return vec![];
 	}
@@ -293,11 +292,13 @@ fn block_wrap(font: &BlockFont, text: &str, max_w: u32) -> Vec<String> {
 }
 
 /// Row stride between wrapped block-font lines (glyph height plus the gap).
-fn block_line_stride(font: &BlockFont) -> u32 { font.height + BLOCK_LINE_GAP }
+pub(crate) fn block_line_stride(font: &BlockFont) -> u32 {
+	font.height + BLOCK_LINE_GAP
+}
 
 /// Measure `text` in the block font wrapped to `max_w`, returning
 /// `(max_line_width, total_rows)`. Empty text reserves no rows.
-pub(super) fn measure_block_text(text: &str, max_w: u32) -> UVec2 {
+pub(crate) fn measure_block_text(text: &str, max_w: u32) -> UVec2 {
 	if text.trim().is_empty() {
 		return UVec2::ZERO;
 	}
@@ -314,93 +315,6 @@ pub(super) fn measure_block_text(text: &str, max_w: u32) -> UVec2 {
 	let rows = lines.len() as u32 * font.height
 		+ (lines.len() as u32).saturating_sub(1) * BLOCK_LINE_GAP;
 	UVec2::new(width, rows)
-}
-
-/// Paint `text` in the block font into `content_rect`, wrapping to its width and
-/// aligning each line. Uppercase letters use the double-pipe variant. Always
-/// paints bold (see the module docs).
-pub(super) fn paint_block_text(
-	text: &str,
-	content_rect: IRect,
-	style: &VisualStyle,
-	align: TextAlign,
-	entity: Entity,
-	buffer: &mut impl AsBuffer,
-	clip: Clip,
-) {
-	if text.trim().is_empty() {
-		return;
-	}
-	// wide glyphs are always bold, thin box-drawing strokes read spindly
-	let style = &style.clone().bold();
-	let font = block_font();
-	let width = content_rect.width().max(0) as u32;
-	let lines = block_wrap(font, text, width);
-	let stride = block_line_stride(font) as i32;
-	let mut y = content_rect.min.y;
-	for line in &lines {
-		if y >= content_rect.max.y {
-			break;
-		}
-		let mut x = content_rect.min.x
-			+ align_offset(font.line_width(line), width, align) as i32;
-		for ch in line.chars() {
-			paint_glyph(
-				font,
-				ch,
-				IVec2::new(x, y),
-				style,
-				entity,
-				buffer,
-				clip,
-			);
-			x += font.advance(ch) as i32;
-		}
-		y += stride;
-	}
-}
-
-/// Paint one block glyph at `origin`. A space advances only; a missing glyph
-/// falls back to its fullwidth twin on the middle row.
-fn paint_glyph(
-	font: &BlockFont,
-	ch: char,
-	origin: IVec2,
-	style: &VisualStyle,
-	entity: Entity,
-	buffer: &mut impl AsBuffer,
-	clip: Clip,
-) {
-	if ch == ' ' {
-		return;
-	}
-	let Some(glyph) = font.glyph(ch) else {
-		// no glyph: drop the fullwidth twin on the middle row so nothing is lost
-		let mid = origin.y + (font.height as i32) / 2;
-		buffer.write_text(
-			IVec2::new(origin.x, mid),
-			&fullwidth_char(ch).to_string(),
-			style.clone(),
-			entity,
-			clip,
-		);
-		return;
-	};
-	let double = ch.is_ascii_uppercase();
-	for (row, line) in glyph.rows.iter().enumerate() {
-		let cased: String = if double {
-			line.chars().map(to_double_pipe).collect()
-		} else {
-			line.to_string()
-		};
-		buffer.write_text(
-			IVec2::new(origin.x, origin.y + row as i32),
-			&cased,
-			style.clone(),
-			entity,
-			clip,
-		);
-	}
 }
 
 #[cfg(test)]

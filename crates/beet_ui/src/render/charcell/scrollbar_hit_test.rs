@@ -64,7 +64,8 @@ pub struct ScrollbarDrag {
 pub struct ScrollbarHitTest<'w, 's> {
 	charcell: CharcellQuery<'w, 's>,
 	tree: CharcellTree<'w, 's>,
-	roots: Query<'w, 's, (Entity, &'static DoubleBuffer)>,
+	roots: Query<'w, 's, Entity, With<DoubleBuffer>>,
+	surfaces: SurfaceContexts<'w, 's>,
 }
 
 impl ScrollbarHitTest<'_, '_> {
@@ -75,17 +76,18 @@ impl ScrollbarHitTest<'_, '_> {
 		surface: Entity,
 	) -> HashMap<Entity, ScrollbarGeometry> {
 		let mut map = HashMap::<Entity, ScrollbarGeometry>::default();
-		let Ok((root, buffer)) = self.roots.get(surface) else {
+		let (Ok(root), Some(surface_cx)) =
+			(self.roots.get(surface), self.surfaces.get(surface))
+		else {
 			return map;
 		};
-		let viewport = buffer.current_buffer().size();
 		let ordered = self.tree.pre_order(root);
 		let contexts = resolve_contexts(
 			root,
 			&ordered,
 			&self.charcell,
 			&self.tree,
-			viewport,
+			surface_cx,
 		);
 		for entity in ordered {
 			let Ok(node) = self.charcell.unresolved_node(entity) else {
@@ -96,7 +98,7 @@ impl ScrollbarHitTest<'_, '_> {
 				.map(|cx| cx.offset)
 				.unwrap_or(IVec2::ZERO);
 			if let Some(geometry) =
-				scrollbar_geometry(&node, &self.charcell, viewport, offset)
+				scrollbar_geometry(&node, &self.charcell, surface_cx, offset)
 			{
 				map.insert(entity, geometry);
 			}

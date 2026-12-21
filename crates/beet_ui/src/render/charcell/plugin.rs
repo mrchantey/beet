@@ -1,11 +1,8 @@
 use super::*;
 #[cfg(feature = "tui")]
 use crate::formats::RealtimeParsePlugin;
-use crate::prelude::MediaViewport;
-use crate::prelude::Medium;
-use crate::style::DiagramSet;
+#[cfg(feature = "tui")]
 use crate::style::ResolveStylesSet;
-use crate::style::StylePlugin;
 use beet_core::prelude::PostParseTree;
 use beet_core::prelude::*;
 use bevy::ecs::component::Mutable;
@@ -89,68 +86,35 @@ impl Plugin for CharcellTuiPlugin {
 		app.add_systems(
 			PostParseTree,
 			crate::widgets::sync_sidebar_breakpoint
-				.after(sync_media_viewport::<DoubleBuffer>)
+				.after(SyncSurfaceSet)
 				.before(ResolveStylesSet),
 		);
 	}
 }
 
+/// The terminal's surfaces: the shared [`SurfaceLayoutPlugin`] with each
+/// charcell buffer synced and painted, and under `tui` a live terminal's
+/// output.
 #[derive(Default)]
 pub struct CharcellPlugin;
 
 impl Plugin for CharcellPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<StylePlugin>()
-			.register_type::<crate::prelude::ScrollPosition>()
-			.register_type::<MediaViewport>()
-			.register_type::<Medium>()
+		app.install_types::<SurfaceLayoutPlugin>()
 			.add_plugins((
-				// layout + paint pipeline per buffer type; each only acts on entities
-				// carrying its own buffer component, so registering both is harmless.
-				buffer_plugin::<DoubleBuffer>,
-				buffer_plugin::<FlexBuffer>,
+				// paint per buffer type; each only acts on entities carrying its
+				// own buffer component, so registering both is harmless.
+				paint_plugin::<DoubleBuffer>,
+				paint_plugin::<FlexBuffer>,
 			))
-			// surface size → `MediaViewport`, before the cascade reads it (and
-			// before `resolve_styles`'s `Changed` trigger scans it this frame),
-			// and before the diagram passes read the surface for their sink
 			.add_systems(
 				PostParseTree,
-				(
-					sync_media_viewport::<DoubleBuffer>,
-					sync_media_viewport::<FlexBuffer>,
-				)
-					.before(DiagramSet)
-					.before(ResolveStylesSet),
+				(sync_surface::<DoubleBuffer>, sync_surface::<FlexBuffer>)
+					.in_set(SyncSurfaceSet),
 			)
-			// decorations run after styles resolve, and only while a charcell
-			// surface exists to paint them, so an html render pays nothing for
-			// them; the paint pipeline after both decorations and the style
-			// transitions it reads displayed values from
 			.configure_sets(
 				PostParseTree,
-				(
-					DecorateSet.after(ResolveStylesSet).run_if(
-						|double: Query<(), With<DoubleBuffer>>,
-						 flex: Query<(), With<FlexBuffer>>| {
-							!double.is_empty() || !flex.is_empty()
-						},
-					),
-					CharcellRenderSet
-						.after(DecorateSet)
-						.after(crate::style::AnimateStylesSet),
-				),
-			)
-			// post-resolve decorations consumed by the charcell paint pipeline
-			.add_systems(
-				PostParseTree,
-				(
-					apply_hyperlinks,
-					apply_markers,
-					apply_color_swatches,
-					apply_table_vertical_borders,
-					apply_disclosure,
-				)
-					.in_set(DecorateSet),
+				CharcellRenderSet.after(SurfaceLayoutSet),
 			);
 
 		// Terminal output: render the diffed buffer, overlay kitty rasters,
@@ -221,74 +185,20 @@ impl Plugin for CharcellPlugin {
 	}
 }
 
-/// Px a terminal cell is worth to a width-gated media breakpoint
-/// ([`MediaQuery::MaxWidth`](crate::prelude::MediaQuery::MaxWidth)).
-///
-/// A cell is one character, while 16px of proportional web text averages
-/// roughly two, so mapping a cell to a full 16px rem makes the terminal look
-/// twice as spacious to a breakpoint as it reads — narrow layouts would
-/// persist into genuinely cramped column counts (the sidebar's 1024px
-/// collapse landed at 64 columns). Tuned denser so that collapse lands at 90
-/// columns; every px breakpoint shifts consistently.
-const MEDIA_PX_PER_CELL: f32 = 1024.0 / 90.0;
-
-/// Mirror each surface buffer's size onto its required [`MediaViewport`]
-/// ([`MEDIA_PX_PER_CELL`] px per cell), the context width-gated media rules
-/// resolve against. `set_if_neq`, so paint's per-frame buffer writes never
-/// dirty the cascade — only a real resize fires `Changed<MediaViewport>`,
-/// which `resolve_styles` picks up to re-cascade the surface's tree, ahead of
-/// which this is ordered.
-fn sync_media_viewport<B: Component + AsBuffer>(
-	mut buffers: Query<(&B, &mut MediaViewport)>,
-) {
-	for (buffer, mut viewport) in buffers.iter_mut() {
-		viewport.set_if_neq(MediaViewport::new(
-			buffer.size().x as f32 * MEDIA_PX_PER_CELL,
-			buffer.size().y as f32 * MEDIA_PX_PER_CELL,
-		));
-	}
+impl SurfaceExtent for DoubleBuffer {
+	fn extent(&self) -> UVec2 { self.size() }
 }
 
-/// Register the charcell `prepare → measure → layout → paint` pipeline for
-/// buffer type `B` in the [`PostParseTree`] schedule's [`CharcellRenderSet`].
-fn buffer_plugin<B: Component<Mutability = Mutable> + AsBuffer>(app: &mut App) {
-	app.add_systems(
-		PostParseTree,
-		(
-			prepare_charcell_tree::<B>,
-			measure_nodes::<B>,
-			layout_nodes::<B>,
-			// a text diagram's art fits the columns layout gave it, the rects
-			// settling again beneath its new rows
-			#[cfg(feature = "mermaid")]
-			reflow_diagrams::<B>,
-			// re-clamp scroll offsets against the freshly laid-out geometry before
-			// paint reads them to translate descendants.
-			clamp_scroll_positions::<B>,
-			paint_nodes::<B>,
-		)
-			.chain()
-			.in_set(CharcellRenderSet),
-	);
-	// keyboard focus pulls its element into view, against this frame's fresh
-	// rects and before the clamp settles the offset it writes.
-	#[cfg(feature = "keyboard")]
-	app.add_systems(
-		PostParseTree,
-		scroll_focus_into_view::<B>
-			.after(layout_nodes::<B>)
-			.before(clamp_scroll_positions::<B>)
-			.in_set(CharcellRenderSet),
-	);
+impl SurfaceExtent for FlexBuffer {
+	fn extent(&self) -> UVec2 { self.size() }
 }
 
-/// [`PostParseTree`] set for post-resolve structural decorations: list/quote
-/// markers and hyperlinks, run only while a charcell surface (a
-/// [`DoubleBuffer`] or [`FlexBuffer`]) exists. A natural extension point, add
-/// your own [`Marker`]-inserting systems here.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct DecorateSet;
+/// Register the charcell paint for buffer type `B` in the [`PostParseTree`]
+/// schedule's [`CharcellRenderSet`].
+fn paint_plugin<B: Component<Mutability = Mutable> + AsBuffer>(app: &mut App) {
+	app.add_systems(PostParseTree, paint_nodes::<B>.in_set(CharcellRenderSet));
+}
 
-/// [`PostParseTree`] set containing node layout, terminal render, and flush.
+/// [`PostParseTree`] set containing charcell paint, terminal render, and flush.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct CharcellRenderSet;

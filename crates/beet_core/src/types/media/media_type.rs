@@ -177,6 +177,10 @@ pub enum MediaType {
 	/// it, each row a line, with no escape sequences: the deterministic,
 	/// diffable render of a page
 	Charcell,
+	/// `image/vnd.beet.pixel+png`, a png of a page laid out and painted as
+	/// a pixel panel paints it, its text in a bitmap face: the
+	/// deterministic picture of a page on a screen
+	PixelPng,
 	/// An unrecognized media type, which must not be an exact
 	/// match for the content type of any other variant
 	Other(SmolStr),
@@ -254,6 +258,7 @@ impl MediaType {
 	const GRAPHQL: &'static str = "application/graphql";
 	const ANSI_TERM: &'static str = "text/ansi-term";
 	const CHARCELL: &'static str = "text/vnd.beet.charcell";
+	const PIXEL_PNG: &'static str = "image/vnd.beet.pixel+png";
 
 	/// Parse a list of media types from an `Accept` header string, which may
 	/// contain multiple comma-separated media types with optional parameters.
@@ -351,6 +356,7 @@ impl MediaType {
 			val if val.contains(Self::GRAPHQL) => MediaType::GraphQl,
 			val if val.contains(Self::ANSI_TERM) => MediaType::AnsiTerm,
 			val if val.contains(Self::CHARCELL) => MediaType::Charcell,
+			val if val.contains(Self::PIXEL_PNG) => MediaType::PixelPng,
 			other => MediaType::Other(other.into()),
 		}
 	}
@@ -469,7 +475,7 @@ impl MediaType {
 			MediaType::Toml => Some("toml"),
 			MediaType::Sql => Some("sql"),
 			MediaType::GraphQl => Some("graphql"),
-			MediaType::Png => Some("png"),
+			MediaType::Png | MediaType::PixelPng => Some("png"),
 			MediaType::Jpeg => Some("jpg"),
 			MediaType::Gif => Some("gif"),
 			MediaType::Webp => Some("webp"),
@@ -608,6 +614,7 @@ impl MediaType {
 			MediaType::GraphQl => Self::GRAPHQL,
 			MediaType::AnsiTerm => Self::ANSI_TERM,
 			MediaType::Charcell => Self::CHARCELL,
+			MediaType::PixelPng => Self::PIXEL_PNG,
 			MediaType::Other(val) => val.as_str(),
 		}
 	}
@@ -701,6 +708,7 @@ impl MediaType {
 		matches!(
 			self,
 			MediaType::Png
+				| MediaType::PixelPng
 				| MediaType::Jpeg
 				| MediaType::Gif
 				| MediaType::Webp
@@ -985,6 +993,7 @@ mod test {
 			MediaType::MultipartMixed,
 			MediaType::AnsiTerm,
 			MediaType::Charcell,
+			MediaType::PixelPng,
 		];
 		for media_type in types {
 			MediaType::from_content_type(media_type.as_str())

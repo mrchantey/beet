@@ -59,7 +59,7 @@
 //!   or a session gaining or losing graphics rebuilds it. A render error keeps the source visible under a material error box, and
 //!   warns; a raster failure is the `<img>`'s alt marker beside the error box.
 //! - The charcell pipeline fits the art after layout
-//!   (`render/charcell/reflow.rs`): nothing before layout knows the columns
+//!   (`render/layout/reflow.rs`): nothing before layout knows the columns
 //!   the figure ends up with (the docs column, a sidebar rail), so once the
 //!   rects are known each `<pre>`'s art is re-rendered in place to its
 //!   assigned width and the rects settle again beneath the new rows. A

@@ -26,11 +26,11 @@ const FOCUS_SCROLL_MARGIN: i32 = 1;
 /// [`LayoutRect`](super::LayoutRect)s it reads, and before
 /// [`clamp_scroll_positions`](super::clamp_scroll_positions), so the write is
 /// settled and painted in the same frame the focus moved.
-pub(crate) fn scroll_focus_into_view<B: Component + AsBuffer>(
+pub(crate) fn scroll_focus_into_view(
 	focused: Populated<Entity, Added<Focus>>,
 	surfaces: SurfaceQuery,
+	contexts: SurfaceContexts,
 	tree: RenderTreeQuery,
-	roots: Query<&B>,
 	// `CharcellQuery` (p0) reads `ScrollPosition`, so it can't coexist with the
 	// `&mut ScrollPosition` writer (p1) outside a `ParamSet`.
 	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
@@ -39,10 +39,9 @@ pub(crate) fn scroll_focus_into_view<B: Component + AsBuffer>(
 	// snapshotting the writes (the read and write borrows can't overlap).
 	let mut targets = Vec::new();
 	for entity in focused.iter() {
-		let Some(viewport) = surfaces
+		let Some(surface) = surfaces
 			.surface_of(entity)
-			.and_then(|surface| roots.get(surface).ok())
-			.map(|buffer| buffer.size())
+			.and_then(|root| contexts.get(root))
 		else {
 			continue;
 		};
@@ -53,7 +52,7 @@ pub(crate) fn scroll_focus_into_view<B: Component + AsBuffer>(
 			tree.iter_ancestors_inclusive(entity)
 				.skip(1)
 				.find(|ancestor| {
-					scrollable_extent(*ancestor, &charcell, viewport)
+					scrollable_extent(*ancestor, &charcell, surface)
 						.is_some_and(|max| max != IVec2::ZERO)
 				});
 		let (Some(container), Ok(focus_node)) =
@@ -66,7 +65,7 @@ pub(crate) fn scroll_focus_into_view<B: Component + AsBuffer>(
 		};
 		// the scrollport is the window the container currently shows, in the same
 		// unscrolled layout space the focused rect is in.
-		let port = scrollport_rect(&node, &charcell, viewport);
+		let port = scrollport_rect(&node, &charcell, surface);
 		let rect = focus_node.layout_rect();
 		let offset = node.scroll_offset();
 		let delta = IVec2::new(
@@ -81,7 +80,7 @@ pub(crate) fn scroll_focus_into_view<B: Component + AsBuffer>(
 			targets.push((
 				container,
 				delta,
-				scroll_state(&node, &charcell, viewport),
+				scroll_state(&node, &charcell, surface),
 			));
 		}
 	}

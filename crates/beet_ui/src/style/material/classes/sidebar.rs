@@ -12,7 +12,7 @@ use crate::style::material::*;
 /// [`MENU_BUTTON`] toggle, on both targets: the width-gated rules here are
 /// evaluated by the browser (as serialized `@media`) and by the charcell
 /// cascade (against its surface's `MediaViewport`, whose cell→px density
-/// `MEDIA_PX_PER_CELL` lands this collapse at 90 columns). Also injected into
+/// `SurfaceMetrics::CHARCELL` lands this collapse at 90 columns). Also injected into
 /// the `sidebar.js` resize handler and read by its native twin
 /// `sync_sidebar_breakpoint`, so every evaluator agrees.
 pub const SIDEBAR_BREAKPOINT_PX: u32 = 1024;

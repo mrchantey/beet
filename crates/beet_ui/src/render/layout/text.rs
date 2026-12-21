@@ -1,19 +1,15 @@
 use crate::prelude::*;
-use crate::style::FontWeight;
 use crate::style::VisualStyle;
 use beet_core::prelude::*;
-use bevy::math::IRect;
-use bevy::math::IVec2;
 use bevy::math::UVec2;
 
 use super::FULLWIDTH_SPACE;
 use super::FontScale;
-use super::align_offset;
+use super::SurfaceContext;
+use super::TextMeasure;
 use super::measure_block_text;
-use super::paint_block_text;
 use super::query::CharcellNodeData;
 use super::to_fullwidth;
-use super::truncate_to_width;
 
 /// Compute the intrinsic size of a text node.
 ///
@@ -26,22 +22,74 @@ use super::truncate_to_width;
 /// form emits for a fresh row would be unreachable. A `<select>` keeps its row
 /// through its marker: the empty value is submission state, but the marker label
 /// is what paints.
-pub(crate) fn measure_text(node: &CharcellNodeData, max_width: u32) -> UVec2 {
+pub(crate) fn measure_text(
+	node: &CharcellNodeData,
+	max_width: u32,
+	surface: SurfaceContext,
+) -> UVec2 {
 	let value = node
 		.value()
 		.map(|value| value.to_string())
 		.unwrap_or_default();
 	if value.is_empty() && node.marker().is_none() {
 		return match node.is_control() {
-			true => UVec2::ONE,
+			true => {
+				TextSetting::of(node.visual_style(), surface).extent(UVec2::ONE)
+			}
 			false => UVec2::ZERO,
 		};
 	}
-	measure_scaled(node.visual_style(), &value, max_width)
+	measure_scaled(node.visual_style(), &value, max_width, surface)
+}
+
+/// How text at one style sets on a surface: the terminal's glyph scaling, or
+/// a whole multiple of a pixel panel's bitmap face. Lines wrap in columns
+/// either way, which this converts to and from the surface's units.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TextSetting {
+	/// The terminal's glyph scaling, always [`FontScale::Normal`] on a face
+	/// that scales by multiples instead.
+	pub font_scale: FontScale,
+	/// The surface's text measure.
+	pub measure: TextMeasure,
+	/// The multiple of the face the text is set at, `1` in a terminal.
+	pub multiple: u32,
+}
+
+impl TextSetting {
+	/// The setting of text at `style` on `surface`.
+	pub fn of(style: &VisualStyle, surface: SurfaceContext) -> Self {
+		match surface.text {
+			TextMeasure::Cells => Self {
+				font_scale: FontScale::of_style(style),
+				measure: surface.text,
+				multiple: 1,
+			},
+			measure => Self {
+				font_scale: FontScale::Normal,
+				measure,
+				multiple: measure
+					.scale(style.font_size, surface.metrics.rem_px),
+			},
+		}
+	}
+
+	/// The whole columns `units` hold, an unbounded width staying unbounded.
+	pub fn columns(&self, units: u32) -> u32 {
+		match units {
+			u32::MAX => u32::MAX,
+			units => self.measure.columns(units, self.multiple),
+		}
+	}
+
+	/// `columns` by `lines` of text, in units.
+	pub fn extent(&self, columns_lines: UVec2) -> UVec2 {
+		self.measure.extent(columns_lines, self.multiple)
+	}
 }
 
 /// Wrap `text` to `max_width` columns and return `(max_line_width, line_count)`.
-pub(super) fn measure_str(text: &str, max_width: u32) -> UVec2 {
+pub(crate) fn measure_str(text: &str, max_width: u32) -> UVec2 {
 	measure_str_spaced(text, max_width, ' ')
 }
 
@@ -58,178 +106,31 @@ fn measure_str_spaced(text: &str, max_width: u32, space: char) -> UVec2 {
 	)
 }
 
-/// Measure `text` at `style`'s [`FontScale`]: the multi-row box-drawing block
-/// font above 2em, fullwidth glyphs above 1em, else the plain single-cell
-/// measure.
-pub(super) fn measure_scaled(
+/// Measure `text` at `style` on `surface`, wrapped to `max_width` units: in
+/// a terminal the multi-row box-drawing block font above 2em, fullwidth
+/// glyphs above 1em, else the plain single-cell measure, on a panel its face
+/// at the style's multiple ([`TextSetting`]).
+pub(crate) fn measure_scaled(
 	style: &VisualStyle,
 	text: &str,
 	max_width: u32,
+	surface: SurfaceContext,
 ) -> UVec2 {
-	match FontScale::of_style(style) {
-		FontScale::Block => measure_block_text(text, max_width),
+	let setting = TextSetting::of(style, surface);
+	let columns = setting.columns(max_width);
+	let measured = match setting.font_scale {
+		FontScale::Block => measure_block_text(text, columns),
 		FontScale::Wide => {
-			measure_str_spaced(&to_fullwidth(text), max_width, FULLWIDTH_SPACE)
+			measure_str_spaced(&to_fullwidth(text), columns, FULLWIDTH_SPACE)
 		}
-		FontScale::Normal => measure_str(text, max_width),
-	}
-}
-
-/// Paint text into the buffer from a [`CharcellNodeData`].
-///
-/// Uses the node's generated [`Marker`] (eg the `<hr>` rule or a `<select>`'s
-/// label — generated content replaces a raw [`Value`], which for a form
-/// control is submission state, not display text), else its [`Value`]; a
-/// no-op when it has neither.
-///
-/// A focused text control also paints an insertion [`CARET`] past its value.
-pub(super) fn paint_text(
-	node: &CharcellNodeData,
-	content_rect: IRect,
-	buffer: &mut impl AsBuffer,
-	clip: Clip,
-) -> Result {
-	// a focused text control shows where the next character lands. A `<select>`
-	// or checkbox is excluded by its [`Marker`]: state to read, not text to type.
-	let caret =
-		node.is_focused() && node.is_control() && node.marker().is_none();
-	let mut text = match (node.marker(), node.value()) {
-		(Some(marker), _) => marker.to_string(),
-		(None, Some(value)) => value.to_string(),
-		// nothing typed: the caret alone, in the cell [`measure_text`] reserves
-		(None, None) => {
-			if caret {
-				paint_caret(node, content_rect, content_rect.min, buffer, clip);
-			}
-			return Ok(());
-		}
+		FontScale::Normal => measure_str(text, columns),
 	};
-	let mut visual = node.visual_style().clone();
-	let entity = node.entity;
-	// font-size scaling: the block font paints its own multi-row glyphs and
-	// returns; fullwidth remaps the text and falls through to the normal path,
-	// where fullwidth glyphs lay out as wide characters and words are joined by
-	// the 2-cell `FULLWIDTH_SPACE`. Both scaled paths hardcode bold — thin wide
-	// glyphs read spindly — rather than leaving weight to the cascade.
-	let scale = FontScale::of_style(&visual);
-	match scale {
-		FontScale::Block => {
-			paint_block_text(
-				&text,
-				content_rect,
-				&visual,
-				visual.text_align,
-				entity,
-				buffer,
-				clip,
-			);
-			return Ok(());
-		}
-		FontScale::Wide => {
-			text = to_fullwidth(&text);
-			visual.font_weight = FontWeight::Bold;
-			// an underline (eg a wide link) reads poorly under fullwidth glyphs, so
-			// drop the decoration at this scale; the link color and hover remain.
-			visual.decoration_line = DecorationLine::DEFAULT;
-		}
-		FontScale::Normal => {}
-	}
-	let space = match scale {
-		FontScale::Wide => FULLWIDTH_SPACE,
-		_ => ' ',
-	};
-	// a marker-only leaf can still carry a link (eg an `<iframe>`/`<img>` collapsed
-	// to its title/alt text); wrap its painted cells in the OSC-8 link, matching
-	// the inline flow.
-	let link = node.hyperlink();
-	// a text decoration (eg the iframe link's underline) must underline only the
-	// glyphs, not the row-filling padding, so the line is painted in two passes:
-	// the full aligned line with the decoration stripped, then the glyphs alone
-	// with the decoration. Skipped (single pass) when there's nothing to decorate.
-	let decorated = visual.decoration_line != DecorationLine::DEFAULT;
-	let undecorated =
-		visual.clone().with_decoration_line(DecorationLine::DEFAULT);
-	let width = content_rect.width().max(0) as u32;
-	let lines = word_wrap(&text, width, space);
-	// the caret follows the last painted line's glyphs: the edit model is
-	// append-only, so the insertion point is always the end of the value.
-	let mut caret_pos = None;
-	for (i, line) in lines.iter().enumerate() {
-		let y = content_rect.min.y + i as i32;
-		if y >= content_rect.max.y {
-			break;
-		}
-		let aligned = align_line(line, width, visual.text_align);
-		let origin = IVec2::new(content_rect.min.x, y);
-		// the glyph columns this row actually paints, used by both the decorated
-		// overlay and the OSC-8 link so neither bleeds into the padding.
-		let glyphs = truncate_to_width(line, width as usize);
-		let glyph_width = text_ext::display_width(glyphs) as u32;
-		let offset = align_offset(glyph_width, width, visual.text_align);
-		if decorated {
-			buffer.write_text(
-				origin,
-				&aligned,
-				undecorated.clone(),
-				entity,
-				clip,
-			);
-			buffer.write_text(
-				IVec2::new(content_rect.min.x + offset as i32, y),
-				glyphs,
-				visual.clone(),
-				entity,
-				clip,
-			);
-		} else {
-			buffer.write_text(origin, &aligned, visual.clone(), entity, clip);
-		}
-		// the link covers only the painted glyph columns, not the row-filling
-		// padding, so the terminal's hyperlink underline ends at the text.
-		if let Some(link) = link {
-			let start = (content_rect.min.x + offset as i32).max(0) as u32;
-			for col in start..start + glyph_width {
-				buffer.set_link(UVec2::new(col, y.max(0) as u32), link);
-			}
-		}
-		if caret {
-			caret_pos = Some(IVec2::new(
-				content_rect.min.x + (offset + glyph_width) as i32,
-				y,
-			));
-		}
-	}
-	// painted last, so the caret is never overwritten by its own line
-	if let Some(pos) = caret_pos {
-		paint_caret(node, content_rect, pos, buffer, clip);
-	}
-	Ok(())
+	setting.extent(measured)
 }
 
 /// The insertion caret of a focused text control: a bar on the left edge of the
 /// cell the next character lands in.
-const CARET: &str = "▏";
-
-/// Paint the [`CARET`] at `pos`, unless the value has already filled the box and
-/// left no cell for it: a typed character is worth more than the caret.
-fn paint_caret(
-	node: &CharcellNodeData,
-	content_rect: IRect,
-	pos: IVec2,
-	buffer: &mut impl AsBuffer,
-	clip: Clip,
-) {
-	if pos.x >= content_rect.max.x {
-		return;
-	}
-	buffer.write_text(
-		pos,
-		CARET,
-		node.visual_style().clone(),
-		node.entity,
-		clip,
-	);
-}
+pub(crate) const CARET: &str = "▏";
 
 // ── Word wrap ─────────────────────────────────────────────────────────────────
 
@@ -257,20 +158,20 @@ fn split_at_display_width(text: &str, max_cols: usize) -> (&str, &str) {
 /// The no-break space, a character rather than a gap: it neither collapses
 /// nor breaks in normal flow, so a run of them indents (a tree's guides) where
 /// plain spaces would collapse to one.
-pub(super) const NO_BREAK_SPACE: char = '\u{a0}';
+pub(crate) const NO_BREAK_SPACE: char = '\u{a0}';
 
 /// Whether `ch` collapses into an inter-word gap in normal flow: CSS's
 /// document white space (a space, a tab, a segment break) and the
 /// [`FULLWIDTH_SPACE`] the scaled path substitutes for a space. Every other
 /// character, the [`NO_BREAK_SPACE`] included, is part of a word.
-pub(super) fn collapsible(ch: char) -> bool {
+pub(crate) fn collapsible(ch: char) -> bool {
 	matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{c}' | FULLWIDTH_SPACE)
 }
 
 /// Wrap `text` to `max_w` columns on word boundaries, joining words with
 /// `space`: a plain space normally, the 2-cell [`FULLWIDTH_SPACE`] for fullwidth
 /// text so the inter-word gap scales with the glyphs.
-pub(super) fn word_wrap(text: &str, max_w: u32, space: char) -> Vec<String> {
+pub(crate) fn word_wrap(text: &str, max_w: u32, space: char) -> Vec<String> {
 	let max_w = max_w as usize;
 	if max_w == 0 {
 		return vec![];
@@ -310,7 +211,7 @@ pub(super) fn word_wrap(text: &str, max_w: u32, space: char) -> Vec<String> {
 	lines
 }
 
-pub(super) fn align_line(line: &str, width: u32, align: TextAlign) -> String {
+pub(crate) fn align_line(line: &str, width: u32, align: TextAlign) -> String {
 	let w = width as usize;
 	let len = text_ext::display_width(line);
 	if len >= w {

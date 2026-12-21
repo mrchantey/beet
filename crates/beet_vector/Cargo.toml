@@ -30,6 +30,8 @@ animated_svg = ["std", "ui", "dep:beet_net"]
 # Timeline frames and their sheets, a picture at an instant of its timeline
 # drawn to pixels by `beet_ui`'s raster, and the `image/png` renderer.
 raster = ["std", "ui", "dep:beet_net", "beet_ui/raster"]
+# Shapes drawn by `beet_ui`'s pixel surface, a panel's own paint.
+pixel = ["ui", "beet_ui/pixel"]
 # Sound and words over time: `PlayAudio` and its live playback on a declared
 # `Speaker`, `Cues` and their WebVTT, the mixer a timeline's sound is mixed
 # down by, and the `audio/wav` and `text/vtt` renderers.

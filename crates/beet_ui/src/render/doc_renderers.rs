@@ -193,6 +193,8 @@ impl Plugin for RenderPlugin {
 		));
 		#[cfg(feature = "style")]
 		app.install((AnsiTermRenderer::default(), CharcellRenderer));
+		#[cfg(all(feature = "pixel", feature = "raster"))]
+		app.install(PixelRenderer);
 		// the lexicon registries, filled by each lexicon's installer
 		app.init_resource::<LexiconRenderers>()
 			.init_resource::<LexiconParsers>()

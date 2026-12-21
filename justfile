@@ -499,6 +499,8 @@ check-embedded:
 	check cargo check -p beet_vector $bare_metal
 	check cargo check -p beet_vector $bare_metal --features ui
 	check cargo check -p beet_ui $bare_metal --features style
+	check cargo check -p beet_ui $bare_metal --features pixel
+	check cargo check -p beet_vector $bare_metal --features pixel
 	check cargo check -p beet_net $bare_metal --features sockets
 	check cargo check -p beet_net $bare_metal --features proxy
 	check cargo check -p beet_action $bare_metal --features scripting

@@ -586,6 +586,83 @@ mod test {
 		RaisedErrors::take().xpect_empty();
 	}
 
+	/// Shapes drawn by a pixel surface agree with resvg's picture of the
+	/// markup they lower to, placed and transformed alike.
+	#[cfg(all(feature = "pixel", feature = "raster"))]
+	#[beet_core::test]
+	fn a_pixel_surface_draws_as_resvg() {
+		use beet_ui::prelude::*;
+		use beet_ui::style::material::MaterialStylePlugin;
+		use bevy::prelude::Transform;
+		let mut world = (
+			MinimalPlugins,
+			MaterialStylePlugin::default(),
+			VectorPlugin,
+			PixelPlugin,
+		)
+			.into_world();
+		let size = 400;
+		let root = world
+			.spawn(PixelBuffer::new(UVec2::splat(size), PixelFormat::Rgb888))
+			.id();
+		let view = world
+			.spawn((
+				ShapeView {
+					size: Vec2::splat(100.),
+					min: Some(Vec2::ZERO),
+				},
+				ChildOf(root),
+			))
+			.id();
+		world.spawn((
+			RectShape {
+				half_size: Vec2::new(20., 12.),
+				round: 4.,
+			},
+			Transform::from_xyz(30., 25., 0.),
+			Fill::new(paint("#B3261E")),
+			ChildOf(view),
+		));
+		world.spawn((
+			CircleShape { radius: 16. },
+			Transform::from_xyz(72., 28., 0.),
+			Fill::new(paint("#006C4F")),
+			ChildOf(view),
+		));
+		world.spawn((
+			EllipseShape {
+				half_size: Vec2::new(18., 9.),
+			},
+			Transform::from_xyz(30., 70., 0.)
+				.with_rotation(Quat::from_rotation_z(30f32.to_radians())),
+			Fill::new(paint("#6750A4")),
+			ChildOf(view),
+		));
+		world.spawn((
+			PolygonShape {
+				vertices: vec![
+					Vec2::new(0., -15.),
+					Vec2::new(14., 12.),
+					Vec2::new(-14., 12.),
+				],
+				round: 0.,
+			},
+			Transform::from_xyz(72., 72., 0.),
+			Fill::new(paint("#FFB000")),
+			ChildOf(view),
+		));
+		world.run_schedule(PostParseTree);
+		let expected = SvgRasterizer::default()
+			.parse(&raster(&mut world, view))
+			.unwrap()
+			.render(RasterFit::Width(size))
+			.unwrap();
+		let buffer = world.get::<PixelBuffer>(root).unwrap();
+		Raster::from_rgba(buffer.size(), &buffer.to_rgba())
+			.unwrap()
+			.xpect_agrees_with(&expected);
+	}
+
 	/// A tweened field draws again.
 	#[beet_core::test]
 	fn a_changed_fill_draws_again() {

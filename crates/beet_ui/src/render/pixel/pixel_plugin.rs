@@ -1,0 +1,43 @@
+use super::*;
+use crate::style::ResolveStylesSet;
+use beet_core::prelude::*;
+use bevy::math::UVec2;
+
+/// Pixel surfaces: the shared [`SurfaceLayoutPlugin`] with each
+/// [`PixelBuffer`] synced, its `<svg>`s read into drawings before the layout
+/// sizes them, and painted in [`PixelRenderSet`].
+#[derive(Default)]
+pub struct PixelPlugin;
+
+impl Plugin for PixelPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<SurfaceLayoutPlugin>()
+			.register_type::<PixelFormat>()
+			.add_systems(
+				PostParseTree,
+				sync_surface::<PixelBuffer>.in_set(SyncSurfaceSet),
+			)
+			// a drawing reads the looks the cascade gives its shapes, and
+			// the layout sizes its `<svg>` by its view
+			.add_systems(
+				PostParseTree,
+				attach_svg_drawings
+					.run_if(svg_drawings_may_have_changed)
+					.after(ResolveStylesSet)
+					.before(SurfaceLayoutSet),
+			)
+			.configure_sets(
+				PostParseTree,
+				PixelRenderSet.after(SurfaceLayoutSet),
+			)
+			.add_systems(PostParseTree, paint_pixels.in_set(PixelRenderSet));
+	}
+}
+
+/// [`PostParseTree`] set painting every [`PixelBuffer`], after its layout.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub struct PixelRenderSet;
+
+impl SurfaceExtent for PixelBuffer {
+	fn extent(&self) -> UVec2 { self.size() }
+}

@@ -37,12 +37,12 @@ const MOUSE_SCROLL_LINES: i32 = 3;
 const KEY_SCROLL_LINES: i32 = 1;
 const PAGE_SCROLL_LINES: i32 = 10;
 
-/// Per-buffer hit-test substrate: the tree, node data, and viewport needed to map
-/// a cursor cell to the topmost entity under it. A renderer-agnostic resolver
-/// over [`LayoutRect`] and the scroll transform, reusable by another renderer.
+/// The terminal's hit test: a cursor cell resolved to the topmost entity under
+/// it by the geometry every surface shares ([`SurfaceHit`]), refined by the
+/// entity that painted the cell.
 #[derive(SystemParam)]
 pub struct HitTest<'w, 's> {
-	charcell: CharcellQuery<'w, 's>,
+	geometry: SurfaceHit<'w, 's>,
 	tree: CharcellTree<'w, 's>,
 	roots: Query<'w, 's, (Entity, &'static DoubleBuffer)>,
 }
@@ -79,25 +79,7 @@ impl HitTest<'_, '_> {
 			.flatten();
 		// the geometric topmost: the deepest box in stacking order covering the
 		// cell (a full-width block, eg a sidebar link, even with no painted fill).
-		let viewport = buffer.current_buffer().size();
-		let ordered = self.tree.pre_order(root);
-		let contexts = resolve_contexts(
-			root,
-			&ordered,
-			&self.charcell,
-			&self.tree,
-			viewport,
-		);
-		let geo = stacking_order(
-			root,
-			&self.charcell,
-			&self.tree,
-			&managed_set(root, &self.charcell, &self.tree),
-		)
-		.iter()
-		.rev()
-		.find(|&&entity| hit(entity, cell, &contexts, &self.charcell))
-		.copied();
+		let geo = self.geometry.box_at(root, cell);
 		match (geo, painted) {
 			// the painted entity refines `geo` (is it, or an inline descendant of it)
 			(Some(geo), Some(painted))
@@ -141,55 +123,6 @@ impl HitTest<'_, '_> {
 			.collect::<Vec<_>>();
 		Some((*columns.first()?, *columns.last()?))
 	}
-}
-
-/// Whether `entity`'s scroll-transformed, clipped rect contains `cell`.
-fn hit(
-	entity: Entity,
-	cell: IVec2,
-	contexts: &HashMap<Entity, PaintContext>,
-	query: &CharcellQuery,
-) -> bool {
-	let Ok(node) = query.unresolved_node(entity) else {
-		return false;
-	};
-	// display:none nodes have no painted rect; a zero-area rect can't be hit.
-	let rect = node.layout_rect();
-	if rect.is_empty() {
-		return false;
-	}
-	let cx = contexts.get(&entity).copied().unwrap_or(PaintContext {
-		clip: Clip::NONE,
-		offset: IVec2::ZERO,
-	});
-	let screen = translate_rect(rect, cx.offset);
-	// the clip keeps a scrolled-away cell unhittable, exactly as it is unpainted.
-	cx.clip.cell(cell).is_some()
-		&& cell.x >= screen.min.x
-		&& cell.x < screen.max.x
-		&& cell.y >= screen.min.y
-		&& cell.y < screen.max.y
-}
-
-/// Recompute the inline-flow `managed` skip-set (descendants painted by their IFC
-/// owner), so the hit-test stacking order matches paint.
-fn managed_set(
-	root: Entity,
-	query: &CharcellQuery,
-	tree: &CharcellTree,
-) -> HashSet<Entity> {
-	let mut managed = HashSet::<Entity>::default();
-	for entity in tree.pre_order(root) {
-		if managed.contains(&entity) {
-			continue;
-		}
-		if let Ok(node) = query.unresolved_node(entity) {
-			if establishes_inline_flow(&node, query) {
-				managed.extend(tree.descendants(entity));
-			}
-		}
-	}
-	managed
 }
 
 /// ECS system: dispatch [`Pointer*`](crate::prelude::PointerDown) events from the
@@ -321,7 +254,8 @@ pub(crate) fn scroll_input(
 	render_tree: RenderTreeQuery,
 	// the page scrollport fallback, the first scrollable node of the flow.
 	tree: CharcellTree,
-	roots: Query<(Entity, &DoubleBuffer)>,
+	roots: Query<Entity, With<DoubleBuffer>>,
+	contexts: SurfaceContexts,
 	// `CharcellQuery` (p0) reads `ScrollPosition`, so it can't coexist with the
 	// `&mut ScrollPosition` writer (p1) outside a `ParamSet`.
 	mut params: ParamSet<(CharcellQuery, Query<&mut ScrollPosition>)>,
@@ -392,12 +326,14 @@ pub(crate) fn scroll_input(
 		if delta == IVec2::ZERO {
 			continue;
 		}
-		// the surface's own buffer root and viewport, so the box model resolves the
+		// the surface's own buffer root and context, so the box model resolves the
 		// same way layout did and the scrollable-extent check matches the geometry.
-		let Ok((root, buffer)) = roots.get(surface) else {
+		let Ok(root) = roots.get(surface) else {
 			continue;
 		};
-		let viewport = buffer.size();
+		let Some(surface_cx) = contexts.get(root) else {
+			continue;
+		};
 
 		// resolve the container to scroll, in DOM priority order, scoped to this
 		// surface, skipping any container that can't scroll on the delta's axis — so
@@ -407,7 +343,7 @@ pub(crate) fn scroll_input(
 			let charcell = params.p0();
 			// whether `entity` is a scroll container that can move on the delta axis.
 			let can_scroll = |entity: Entity| {
-				scrollable_extent(entity, &charcell, viewport).is_some_and(
+				scrollable_extent(entity, &charcell, surface_cx).is_some_and(
 					|max| {
 						(delta.y != 0 && max.y > 0)
 							|| (delta.x != 0 && max.x > 0)

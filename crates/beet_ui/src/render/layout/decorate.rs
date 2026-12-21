@@ -1,8 +1,8 @@
-//! Charcell decorations: post-parse annotations consumed by the paint pipeline.
+//! Decorations: post-parse annotations every surface's layout and paint read.
 //!
 //! These attach extra components to existing element entities rather than
 //! splicing nodes into the parsed document, so the same tree drives both the
-//! visitor and charcell renderers.
+//! visitor and the surface renderers.
 use crate::prelude::*;
 use crate::style::BoxStyle;
 use crate::style::Display;

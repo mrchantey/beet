@@ -1,29 +1,11 @@
 use super::*;
+use crate::style::BoxStyle;
+use crate::style::ScrollbarWidth;
+use crate::style::VisualStyle;
 
 use beet_core::prelude::*;
 use bevy::ecs::component::Mutable;
 use bevy::math::IVec2;
-use bevy::math::UVec2;
-
-/// The paint context handed to each node: the clip it draws within and the
-/// accumulated scroll translation applied to its rects. Reused by the hit-test
-/// so a cursor maps through the same transform the paint applied.
-#[derive(Clone, Copy)]
-pub(super) struct PaintContext {
-	pub clip: Clip,
-	/// Accumulated translation from ancestor scroll containers, applied to this
-	/// node's own box (its descendants additionally shift by this node's offset).
-	pub offset: IVec2,
-}
-
-impl Default for PaintContext {
-	fn default() -> Self {
-		Self {
-			clip: Clip::NONE,
-			offset: IVec2::ZERO,
-		}
-	}
-}
 
 /// ECS system: paint all nodes in each [`DoubleBuffer`] tree.
 ///
@@ -31,7 +13,7 @@ impl Default for PaintContext {
 /// draws its border, then paints text. Pre-order ensures parents fill first so
 /// children naturally overlay their margin area without any parent lookup.
 ///
-/// Nodes inside an [inline formatting context](inline) are painted by their
+/// Nodes inside an inline formatting context are painted by their
 /// container, so the whole subtree below an IFC owner is skipped here.
 ///
 /// Each node carries a [`PaintContext`]: a clip (an overflow container narrows
@@ -39,126 +21,48 @@ impl Default for PaintContext {
 /// container shifts its descendants by `-offset`). Both flow top-down.
 pub(crate) fn paint_nodes<B: Component<Mutability = Mutable> + AsBuffer>(
 	mut roots: Populated<(Entity, &mut B)>,
+	surfaces: SurfaceContexts,
 	charcell: CharcellQuery,
 	tree: CharcellTree,
 ) -> Result {
 	for (root, mut buffer) in roots.iter_mut() {
-		let viewport_size = buffer.size();
+		let Some(surface) = surfaces.get(root) else {
+			continue;
+		};
 		let ordered = tree.pre_order(root);
-
-		// descendants of an IFC owner are painted by the owner, not themselves
-		let mut managed = HashSet::<Entity>::default();
-		// a `display: none` subtree is skipped entirely: layout doesn't re-place it
-		// (so its rect goes stale once it was visible), and without this skip paint
-		// would redraw it at that stale geometry — eg a `<details>` body that pops
-		// back after being collapsed.
-		let mut hidden = HashSet::<Entity>::default();
-		for &entity in &ordered {
-			if managed.contains(&entity) {
-				continue;
-			}
-			let Ok(node) = charcell.unresolved_node(entity) else {
-				continue;
-			};
-			if establishes_inline_flow(&node, &charcell) {
-				managed.extend(tree.descendants(entity));
-			}
-			if node.layout_style().display == crate::style::Display::None {
-				hidden.insert(entity);
-				hidden.extend(tree.descendants(entity));
-			}
-		}
 
 		// resolve the clip + scroll translation for every node (parent-aware).
 		let contexts =
-			resolve_contexts(root, &ordered, &charcell, &tree, viewport_size);
-
-		// paint in CSS stacking order (z-index + positioning + scroll containers),
-		// not raw tree order, so positioned/overlapping content layers correctly.
-		let painted = stacking_order(root, &charcell, &tree, &managed);
+			resolve_contexts(root, &ordered, &charcell, &tree, surface);
 
 		// full reset may become a problematic pattern if we want to do
 		// partial paints
 		buffer.reset();
 
-		for &entity in &painted {
-			if managed.contains(&entity) || hidden.contains(&entity) {
-				continue;
-			}
+		// paint in CSS stacking order (z-index + positioning + scroll
+		// containers), not raw tree order, so positioned/overlapping content
+		// layers correctly, skipping what an inline flow's owner paints and
+		// every `display: none` subtree (eg a collapsed `<details>` body).
+		for entity in paint_order(root, &charcell, &tree) {
 			let Ok(node) = charcell.unresolved_node(entity) else {
 				continue;
 			};
 			let cx = contexts.get(&entity).copied().unwrap_or_default();
-			paint_node(&node, &charcell, viewport_size, &mut *buffer, cx)?;
+			paint_node(&node, &charcell, surface, &mut *buffer, cx)?;
 		}
 	}
 	Ok(())
 }
 
-/// The [`PaintContext`] each node paints with, computed top-down.
-///
-/// The root paints within the full viewport ([`Clip::NONE`]) at zero offset. A
-/// node whose [`LayoutStyle::clips`] narrows the clip handed to its descendants:
-/// to its scrollport for a scroll container (so content does not paint under the
-/// bar), or to its padding box ([`BoxModel::inner_rect`]) for plain
-/// `overflow:hidden`. A scroll container additionally shifts its descendants by
-/// `-offset`. (CSS promotes a lone `visible` axis to `auto` when the other
-/// clips, so clipping either axis clips both.)
-pub(super) fn resolve_contexts(
-	root: Entity,
-	ordered: &[Entity],
-	query: &CharcellQuery,
-	tree: &CharcellTree,
-	viewport: UVec2,
-) -> HashMap<Entity, PaintContext> {
-	let mut contexts = HashMap::<Entity, PaintContext>::default();
-	contexts.insert(root, PaintContext::default());
-	// pre-order visits a parent before its children, so each node's context is
-	// set before we compute and propagate its children's.
-	for &entity in ordered {
-		let cx = contexts.get(&entity).copied().unwrap_or_default();
-		let Ok(node) = query.unresolved_node(entity) else {
-			continue;
-		};
-		// the clip and translation apply in the node's own (already-translated)
-		// space, so derive the child context from this node's rect shifted by `cx`.
-		let translated_rect = translate_rect(node.layout_rect(), cx.offset);
-		let child_clip = if node.is_scroll_container() {
-			// clip content to the scrollport so it never paints under the bar
-			let scrollport = translate_rect(
-				scrollport_rect(&node, query, viewport),
-				cx.offset,
-			);
-			Clip(cx.clip.intersect(scrollport))
-		} else if node.layout_style().clips() {
-			let padding_box = BoxModel::from_node(&node, viewport)
-				.inner_rect(translated_rect);
-			Clip(cx.clip.intersect(padding_box))
-		} else {
-			cx.clip
-		};
-		// descendants additionally scroll by this node's own offset
-		let child_offset = cx.offset - node.scroll_offset();
-		let child_cx = PaintContext {
-			clip: child_clip,
-			offset: child_offset,
-		};
-		for child in tree.children_of(entity) {
-			contexts.insert(child, child_cx);
-		}
-	}
-	contexts
-}
-
 fn paint_node(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	buffer: &mut impl AsBuffer,
 	cx: PaintContext,
 ) -> Result {
 	let clip = cx.clip;
-	let box_model = BoxModel::from_node(node, viewport);
+	let box_model = BoxModel::from_node(node, surface);
 	// the node's box is painted at its laid-out rect shifted by the accumulated
 	// ancestor scroll translation.
 	let layout_rect = translate_rect(node.layout_rect(), cx.offset);
@@ -210,17 +114,289 @@ fn paint_node(
 	//    to the container (not scrolled with the content). The shared geometry
 	//    (read here and by the mouse hit-test) is derived from the screen offset.
 	if node.is_scroll_container() {
-		paint_scrollbar(
-			&mut *buffer,
-			node,
-			query,
-			viewport,
-			cx.offset,
-			cx.clip,
-		);
+		paint_scrollbar(&mut *buffer, node, query, surface, cx.offset, cx.clip);
 	}
 
 	Ok(())
+}
+
+/// Draw the present border sides inside `rect` using box-drawing characters.
+///
+/// A full box (all four sides) is drawn with corners; otherwise each present
+/// side is drawn as a straight edge, so a lone right border becomes a vertical
+/// divider and a lone bottom border an underline. Per-side colors come from
+/// [`BoxStyle`]. No-ops when the rect is too small (width or height < 2).
+pub(super) fn draw_border(
+	buffer: &mut impl AsBuffer,
+	rect: IRect,
+	sides: BorderSides,
+	node: &CharcellNodeData,
+	clip: Clip,
+) {
+	let box_style = node.box_style();
+	let entity = node.entity;
+
+	let width = rect.width();
+	let height = rect.height();
+
+	if width < 2 || height < 2 {
+		return; // too small for a border
+	}
+
+	// Borders sit on the node's own background (CSS border-box), so an app bar's
+	// bottom divider or a card's edge reads in that element's color rather than
+	// the page beneath. A node with no background of its own leaves this `None`,
+	// composing the border over whatever fill already sits beneath it.
+	let border_bg = node.visual_style().background;
+	let top_style = side_style(box_style.and_then(|b| b.border_top), border_bg);
+	let bottom_style =
+		side_style(box_style.and_then(|b| b.border_bottom), border_bg);
+	let left_style =
+		side_style(box_style.and_then(|b| b.border_left), border_bg);
+	let right_style =
+		side_style(box_style.and_then(|b| b.border_right), border_bg);
+
+	let (left, right) = (rect.min.x, rect.max.x - 1);
+	let (top, bottom) = (rect.min.y, rect.max.y - 1);
+
+	// per-side border weight: a thick rule (eg the blockquote callout's left
+	// border) draws with the heavy box-drawing glyphs so the weight reads in the
+	// terminal, where a border is otherwise a single light cell.
+	let heavy = |width: fn(&BoxStyle) -> crate::style::Length| {
+		box_style.map(|b| is_heavy(width(b))).unwrap_or(false)
+	};
+	let (heavy_top, heavy_bottom, heavy_left, heavy_right) = (
+		heavy(|b| b.border.top),
+		heavy(|b| b.border.bottom),
+		heavy(|b| b.border.left),
+		heavy(|b| b.border.right),
+	);
+
+	// a corner joins two sides; it reads heavy only when both meeting sides do.
+	let corner = |a, b, heavy_glyph, light_glyph| {
+		if a && b { heavy_glyph } else { light_glyph }
+	};
+
+	if sides.all() {
+		// full box: corners join the sides
+		buffer.set_composite_clipped(
+			rect.min,
+			Cell::new(
+				corner(heavy_top, heavy_left, "┏", "┌"),
+				top_style.clone(),
+				entity,
+			),
+			clip,
+		);
+		buffer.set_composite_clipped(
+			IVec2::new(right, top),
+			Cell::new(
+				corner(heavy_top, heavy_right, "┓", "┐"),
+				top_style.clone(),
+				entity,
+			),
+			clip,
+		);
+		buffer.set_composite_clipped(
+			IVec2::new(left, bottom),
+			Cell::new(
+				corner(heavy_bottom, heavy_left, "┗", "└"),
+				bottom_style.clone(),
+				entity,
+			),
+			clip,
+		);
+		buffer.set_composite_clipped(
+			IVec2::new(right, bottom),
+			Cell::new(
+				corner(heavy_bottom, heavy_right, "┛", "┘"),
+				bottom_style.clone(),
+				entity,
+			),
+			clip,
+		);
+	}
+
+	// horizontal edges span the full width (corners overwrite the ends above)
+	if sides.top > 0 {
+		let glyph = if heavy_top { "━" } else { "─" };
+		for x in left..=right {
+			buffer.set_composite_clipped(
+				IVec2::new(x, top),
+				Cell::new(glyph, top_style.clone(), entity),
+				clip,
+			);
+		}
+	}
+	if sides.bottom > 0 {
+		let glyph = if heavy_bottom { "━" } else { "─" };
+		for x in left..=right {
+			buffer.set_composite_clipped(
+				IVec2::new(x, bottom),
+				Cell::new(glyph, bottom_style.clone(), entity),
+				clip,
+			);
+		}
+	}
+	// vertical edges span the full height
+	if sides.left > 0 {
+		let glyph = if heavy_left { "┃" } else { "│" };
+		for y in top..=bottom {
+			buffer.set_composite_clipped(
+				IVec2::new(left, y),
+				Cell::new(glyph, left_style.clone(), entity),
+				clip,
+			);
+		}
+	}
+	if sides.right > 0 {
+		let glyph = if heavy_right { "┃" } else { "│" };
+		for y in top..=bottom {
+			buffer.set_composite_clipped(
+				IVec2::new(right, y),
+				Cell::new(glyph, right_style.clone(), entity),
+				clip,
+			);
+		}
+	}
+
+	if sides.all() {
+		// re-draw corners so they sit on top of the straight edges
+		buffer.set_composite_clipped(
+			rect.min,
+			Cell::new(
+				corner(heavy_top, heavy_left, "┏", "┌"),
+				top_style.clone(),
+				entity,
+			),
+			clip,
+		);
+		buffer.set_composite_clipped(
+			IVec2::new(right, top),
+			Cell::new(
+				corner(heavy_top, heavy_right, "┓", "┐"),
+				top_style,
+				entity,
+			),
+			clip,
+		);
+		buffer.set_composite_clipped(
+			IVec2::new(left, bottom),
+			Cell::new(
+				corner(heavy_bottom, heavy_left, "┗", "└"),
+				bottom_style.clone(),
+				entity,
+			),
+			clip,
+		);
+		buffer.set_composite_clipped(
+			IVec2::new(right, bottom),
+			Cell::new(
+				corner(heavy_bottom, heavy_right, "┛", "┘"),
+				bottom_style,
+				entity,
+			),
+			clip,
+		);
+	}
+}
+
+/// Default vertical track/thumb glyphs (`scrollbar-width: auto`).
+const V_TRACK: &str = "│";
+
+const V_THUMB: &str = "█";
+
+/// Default horizontal track/thumb glyphs.
+const H_TRACK: &str = "─";
+
+const H_THUMB: &str = "█";
+
+/// Lighter glyphs for `scrollbar-width: thin`.
+const V_TRACK_THIN: &str = "┊";
+
+const V_THUMB_THIN: &str = "▐";
+
+const H_TRACK_THIN: &str = "┄";
+
+const H_THUMB_THIN: &str = "▄";
+
+/// Paint the track and thumb for a scroll container into its reserved gutter,
+/// styled by the resolved [`ScrollbarStyle`].
+///
+/// Reads the shared [`scrollbar_geometry`] so the painted bar matches exactly
+/// what the mouse hit-test acts on. Thumb/track colors come from
+/// `scrollbar-color`, the glyph weight from `scrollbar-width` (`thin` lighter).
+pub(super) fn paint_scrollbar(
+	buffer: &mut impl AsBuffer,
+	node: &CharcellNodeData,
+	query: &CharcellQuery,
+	surface: SurfaceContext,
+	screen_offset: IVec2,
+	clip: Clip,
+) {
+	let Some(geometry) =
+		scrollbar_geometry(node, query, surface, screen_offset)
+	else {
+		return;
+	};
+	let entity = node.entity;
+	let style = node.scrollbar_style();
+	let thin = matches!(style.width, ScrollbarWidth::Thin);
+	if let Some(bar) = geometry.vertical {
+		let track_glyph = if thin { V_TRACK_THIN } else { V_TRACK };
+		let thumb_glyph = if thin { V_THUMB_THIN } else { V_THUMB };
+		paint_bar(buffer, entity, bar.track_len, clip, |row| {
+			let along = bar.track_start + row as i32;
+			let glyph = if along >= bar.thumb_start
+				&& along < bar.thumb_start + bar.thumb_len as i32
+			{
+				(thumb_glyph, style.thumb)
+			} else {
+				(track_glyph, style.track)
+			};
+			(IVec2::new(bar.line, along), glyph)
+		});
+	}
+	if let Some(bar) = geometry.horizontal {
+		let track_glyph = if thin { H_TRACK_THIN } else { H_TRACK };
+		let thumb_glyph = if thin { H_THUMB_THIN } else { H_THUMB };
+		paint_bar(buffer, entity, bar.track_len, clip, |col| {
+			let along = bar.track_start + col as i32;
+			let glyph = if along >= bar.thumb_start
+				&& along < bar.thumb_start + bar.thumb_len as i32
+			{
+				(thumb_glyph, style.thumb)
+			} else {
+				(track_glyph, style.track)
+			};
+			(IVec2::new(along, bar.line), glyph)
+		});
+	}
+	// the corner cell where both bars meet stays blank (the browser's empty
+	// scrollbar corner).
+}
+
+/// Paint a single scrollbar axis: for each of `track_len` cells call `cell` to
+/// get its position and `(glyph, color)`, writing it through `clip`.
+fn paint_bar(
+	buffer: &mut impl AsBuffer,
+	entity: Entity,
+	track_len: u32,
+	clip: Clip,
+	cell: impl Fn(u32) -> (IVec2, (&'static str, Option<Color>)),
+) {
+	for i in 0..track_len {
+		let (pos, (glyph, color)) = cell(i);
+		let style = VisualStyle {
+			foreground: color,
+			..default()
+		};
+		buffer.set_composite_clipped(
+			pos,
+			Cell::new(glyph, style, entity),
+			clip,
+		);
+	}
 }
 
 #[cfg(test)]

@@ -17,14 +17,12 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Exclusive step between layout and paint: fit every text diagram under a
-/// `B` surface, and when any art changed run the measure and the layout again
+/// surface, and when any art changed run the measure and the layout again
 /// so paint reads rects that hold the new rows.
-pub(super) fn reflow_diagrams<B: Component + AsBuffer>(
-	world: &mut World,
-) -> Result {
-	if world.run_system_cached(fit_text_diagrams::<B>)? {
-		world.run_system_cached::<(), _, _>(measure_nodes::<B>)?;
-		world.run_system_cached::<(), _, _>(layout_nodes::<B>)?;
+pub(crate) fn reflow_diagrams(world: &mut World) -> Result {
+	if world.run_system_cached(fit_text_diagrams)? {
+		world.run_system_cached::<(), _, _>(measure_nodes)?;
+		world.run_system_cached::<(), _, _>(layout_nodes)?;
 	}
 	Ok(())
 }
@@ -33,11 +31,11 @@ pub(super) fn reflow_diagrams<B: Component + AsBuffer>(
 /// the columns its art was fitted to, writing the art into the `<pre>`'s text
 /// node so the resolved styles hold, and recording the fit on the figure's
 /// [`DiagramForm`]. Returns whether any art changed.
-fn fit_text_diagrams<B: Component + AsBuffer>(
+fn fit_text_diagrams(
 	// the charcell view and the cascade read every `Value`, the write lands
 	// after them
 	mut params: ParamSet<((CharcellQuery, RuleSetQuery), Query<&mut Value>)>,
-	buffers: Query<&B>,
+	surfaces: SurfaceContexts,
 	mut figures: Query<(Entity, &MermaidDiagram, &mut DiagramForm, &Children)>,
 	art: Query<(&Classes, &Children)>,
 ) -> bool {
@@ -48,11 +46,10 @@ fn fit_text_diagrams<B: Component + AsBuffer>(
 		let DiagramForm::Text { columns } = *form else {
 			continue;
 		};
-		// under a `B` surface, whose cell size the box model resolves against
-		let Some(viewport) = rules
+		// under a surface, whose metrics the box model resolves against
+		let Some(surface) = rules
 			.surface_viewport(figure)
-			.and_then(|(surface, _)| buffers.get(surface).ok())
-			.map(|buffer| buffer.size())
+			.and_then(|(root, _)| surfaces.get(root))
 		else {
 			continue;
 		};
@@ -69,7 +66,7 @@ fn fit_text_diagrams<B: Component + AsBuffer>(
 		let Ok(node) = charcell.unresolved_node(pre) else {
 			continue;
 		};
-		let fitted = BoxModel::from_node(&node, viewport)
+		let fitted = BoxModel::from_node(&node, surface)
 			.content_rect(node.layout_rect())
 			.width()
 			.max(1) as usize;

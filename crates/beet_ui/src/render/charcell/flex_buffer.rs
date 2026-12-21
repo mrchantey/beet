@@ -22,11 +22,11 @@ pub(crate) const AUTO_GROW_VIEWPORT_HEIGHT: u32 = u16::MAX as u32;
 /// [`render_cells_ansi`] emits them here as on the fixed [`Buffer`].
 ///
 /// Requires a [`MediaViewport`], kept in lockstep with the buffer width by
-/// [`sync_media_viewport`](super::plugin), so width-gated media rules apply to
+/// [`sync_surface`](crate::render::sync_surface), so width-gated media rules apply to
 /// one-shot renders exactly as they do to live surfaces, and declares its
 /// [`Medium::Terminal`].
 #[derive(Component)]
-#[require(MediaViewport, Medium = Medium::Terminal)]
+#[require(MediaViewport, Medium = Medium::Terminal, SurfaceMetrics = SurfaceMetrics::CHARCELL)]
 pub struct FlexBuffer {
 	width: u32,
 	cells: Vec<Cell>,

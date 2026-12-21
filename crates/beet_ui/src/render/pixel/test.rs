@@ -1,0 +1,346 @@
+//! The pixel surface end to end: a tree laid out in pixels, painted as a
+//! png, damaged only where it changed, hit by the inline text under a point,
+//! drawing svg as resvg does and rendered as a document.
+use crate::prelude::*;
+use crate::style::material::MaterialStylePlugin;
+use crate::style::material::classes;
+use crate::style::material::geometry;
+use crate::style::properties::*;
+use crate::style::*;
+use beet_core::prelude::*;
+use bevy::math::IRect;
+use bevy::math::IVec2;
+use bevy::math::UVec2;
+
+/// A world painting pixel surfaces in the material theme, `rules` added.
+fn world(rules: Vec<Rule>) -> World {
+	let mut world = (PixelPlugin, MaterialStylePlugin::default()).into_world();
+	world
+		.global_mut()
+		.get_or_init::<RuleSet>()
+		.extend_rules(rules);
+	world
+}
+
+/// `bundle` on a `size` page of pixels, painted.
+fn paint(world: &mut World, size: UVec2, bundle: impl Bundle) -> Entity {
+	let root = world
+		.spawn((
+			PixelBuffer::new(size, PixelFormat::Rgb888),
+			Classes::new([classes::PAGE]),
+		))
+		.with_child(bundle)
+		.id();
+	world.run_schedule(PostParseTree);
+	root
+}
+
+/// The surface rooted at `root` as a picture.
+fn raster(world: &World, root: Entity) -> Raster {
+	let buffer = world.get::<PixelBuffer>(root).unwrap();
+	Raster::from_rgba(buffer.size(), &buffer.to_rgba()).unwrap()
+}
+
+/// The text node holding `text`.
+fn text_node(world: &mut World, text: &str) -> Entity {
+	world
+		.query::<(Entity, &Value)>()
+		.iter(world)
+		.find(|(_, value)| value.to_string() == text)
+		.map(|(entity, _)| entity)
+		.unwrap()
+}
+
+/// Text sets in the face's 10 by 20 cells, so a run is ten pixels a
+/// character and a line twenty tall.
+#[beet_core::test]
+fn text_measures_in_the_bitmap_face() {
+	let mut world = world(vec![]);
+	paint(&mut world, UVec2::new(200, 100), rsx! { <p>"Hello"</p> });
+	let text = text_node(&mut world, "Hello");
+	world
+		.get::<IntrinsicSize>(text)
+		.unwrap()
+		.0
+		.xpect_eq(UVec2::new(50, 20));
+}
+
+#[beet_core::test]
+fn paints_a_page() {
+	let mut world = world(vec![]);
+	let root = paint(&mut world, UVec2::new(240, 200), rsx! {
+		<main>
+			<h1>"Beet"</h1>
+			<p>"A page on a "<a href="/panel">"panel"</a>"."</p>
+			<button class="btn-filled">"Press"</button>
+		</main>
+	});
+	raster(&world, root).xpect_file_snapshot_as("page");
+}
+
+/// The shape an `<svg>` draws sits beneath the button laid out after it.
+#[beet_core::test]
+fn paints_a_button_with_a_shape_beneath_it() {
+	let mut world = world(vec![
+		Rule::class("icon")
+			.with_value(Width, Length::Px(64.))
+			.with_value(Height, Length::Px(64.)),
+	]);
+	let root = paint(&mut world, UVec2::new(160, 120), rsx! {
+		<div>
+			<button class="btn-outlined">"Go"</button>
+			<svg class="icon" viewBox="0 0 10 10">
+				<circle cx="5" cy="5" r="4" fill="#006C4F"/>
+				<path d="M2 8 L5 2 L8 8 Z" fill="none" stroke="#FFFFFF" stroke-width="0.8"/>
+			</svg>
+		</div>
+	});
+	raster(&world, root).xpect_file_snapshot_as("button-and-shape");
+}
+
+/// Each case of the box model: spacing, a border whole or by side, and
+/// rounded corners filled and outlined.
+#[beet_core::test]
+fn paints_each_box_model_case() {
+	let fill = Color::srgb(0.9, 0.6, 0.2);
+	let line = Color::srgb(0.1, 0.3, 0.8);
+	let cases: Vec<(&str, Rule)> = vec![
+		(
+			"padding",
+			Rule::class("case")
+				.with_value(BackgroundColor, fill)
+				.with_value(Padding, Spacing::all(Length::Px(12.))),
+		),
+		(
+			"margin",
+			Rule::class("case")
+				.with_value(BackgroundColor, fill)
+				.with_value(MarginProp, Spacing::all(Length::Px(12.))),
+		),
+		(
+			"border",
+			Rule::class("case")
+				.with_value(OutlineWidth, Length::Px(3.))
+				.with_value(BorderColorProp, line)
+				.with_value(Padding, Spacing::all(Length::Px(4.))),
+		),
+		(
+			"border-side",
+			Rule::class("case")
+				.with_value(BorderLeftWidth, Length::Px(6.))
+				.with_value(BorderColorProp, line),
+		),
+		(
+			"rounded",
+			Rule::class("case")
+				.with_value(BackgroundColor, fill)
+				.with_value(Padding, Spacing::all(Length::Px(8.)))
+				.with_token(ShapeProps, geometry::ShapeLarge)
+				.unwrap(),
+		),
+		(
+			"rounded-border",
+			Rule::class("case")
+				.with_value(OutlineWidth, Length::Px(2.))
+				.with_value(BorderColorProp, line)
+				.with_value(Padding, Spacing::all(Length::Px(8.)))
+				.with_token(ShapeProps, geometry::ShapeLarge)
+				.unwrap(),
+		),
+	];
+	for (name, rule) in cases {
+		let mut world = world(vec![rule]);
+		let root = paint(&mut world, UVec2::new(120, 64), rsx! {
+			<div class="case">"Box"</div>
+		});
+		raster(&world, root).xpect_file_snapshot_as(&format!("box-{name}"));
+	}
+}
+
+/// A changed label repaints its own rectangle and nothing else.
+#[beet_core::test]
+fn a_changed_label_damages_only_its_rectangle() {
+	let mut world = world(vec![]);
+	let root = paint(&mut world, UVec2::new(200, 120), rsx! {
+		<div>
+			<h2>"Count"</h2>
+			<p>"7"</p>
+			<p>"below"</p>
+		</div>
+	});
+	let surface = IRect::new(0, 0, 200, 120);
+	world
+		.get_mut::<PixelBuffer>(root)
+		.unwrap()
+		.take_damage()
+		.xpect_eq(vec![surface]);
+	let label = text_node(&mut world, "7");
+	world.entity_mut(label).insert(Value::str("8"));
+	world.run_schedule(PostParseTree);
+	let rect = world.get::<LayoutRect>(label).unwrap().0;
+	let damage = world.get_mut::<PixelBuffer>(root).unwrap().take_damage();
+	damage.is_empty().xpect_false();
+	damage
+		.iter()
+		.all(|region| region.union(rect) == rect)
+		.xpect_true();
+}
+
+/// A point on a link's words resolves to the link's text, flowed inline by
+/// its paragraph, with no painted cells to read.
+#[beet_core::test]
+fn hits_inline_text_by_its_rectangle() {
+	let mut world = world(vec![]);
+	paint(&mut world, UVec2::new(300, 80), rsx! {
+		<p>"go to "<a href="/beet">"beet"</a></p>
+	});
+	let (lead, link) = (
+		text_node(&mut world, "go to "),
+		text_node(&mut world, "beet"),
+	);
+	let paragraph = world.get::<ChildOf>(lead).unwrap().parent();
+	let surface = world.get::<ChildOf>(paragraph).unwrap().parent();
+	let spans = world.get::<InlineRects>(paragraph).unwrap().0.clone();
+	let center = |entity: Entity| {
+		spans
+			.iter()
+			.find(|(span, _)| *span == entity)
+			.map(|(_, rect)| rect.center())
+			.unwrap()
+	};
+	let (on_lead, on_link) = (center(lead), center(link));
+	world
+		.with_state::<SurfaceHit, _>(|hit| {
+			(
+				hit.entity_at(surface, on_lead),
+				hit.entity_at(surface, on_link),
+			)
+		})
+		.xpect_eq((Some(lead), Some(link)));
+	// past the text, the paragraph's own box
+	world
+		.with_state::<SurfaceHit, _>(|hit| {
+			hit.entity_at(surface, IVec2::new(290, on_link.y))
+		})
+		.xpect_eq(Some(paragraph));
+}
+
+/// The shapes an `<svg>` draws agree with resvg's picture of its markup.
+#[beet_core::test]
+fn svg_agrees_with_resvg() {
+	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+		<rect x="10" y="10" width="40" height="30" rx="6" fill="#B3261E"/>
+		<circle cx="70" cy="30" r="18" fill="#006C4F"/>
+		<path d="M10 90 C30 50 70 50 90 90 Z" fill="#6750A4"/>
+		<g transform="translate(50 70) rotate(45)">
+			<rect x="-8" y="-8" width="16" height="16" fill="#FFB000"/>
+		</g>
+		<line x1="5" y1="95" x2="95" y2="55" stroke="#1D1B20" stroke-width="2"/>
+	</svg>"##;
+	let size = 512;
+	let mut world = world(vec![]);
+	// the same markup as a tree
+	let root = world
+		.spawn((
+			PixelBuffer::new(UVec2::splat(size), PixelFormat::Rgb888),
+			rsx! {
+				<svg viewBox="0 0 100 100">
+					<rect x="10" y="10" width="40" height="30" rx="6" fill="#B3261E"/>
+					<circle cx="70" cy="30" r="18" fill="#006C4F"/>
+					<path d="M10 90 C30 50 70 50 90 90 Z" fill="#6750A4"/>
+					<g transform="translate(50 70) rotate(45)">
+						<rect x="-8" y="-8" width="16" height="16" fill="#FFB000"/>
+					</g>
+					<line x1="5" y1="95" x2="95" y2="55" stroke="#1D1B20" stroke-width="2"/>
+				</svg>
+			},
+		))
+		.id();
+	world.run_schedule(PostParseTree);
+	let expected = SvgRasterizer::default()
+		.parse(svg)
+		.unwrap()
+		.render(RasterFit::Width(size))
+		.unwrap();
+	raster(&world, root).xpect_agrees_with(&expected);
+}
+
+/// The png renderer lays a page out at the asked width and, with no height
+/// asked, paints it as tall as it measured: the same picture a request for
+/// that height draws.
+#[beet_core::test]
+fn renders_a_page_as_tall_as_its_content() {
+	use beet_net::prelude::*;
+	let mut world = world(vec![]);
+	let root = world
+		.spawn(Classes::new([classes::PAGE]))
+		.with_child(rsx! {
+			<h1>"Beet"</h1>
+			<p>"A page on a panel, its words wrapped at the asked width."</p>
+		})
+		.id();
+	world.run_schedule(PostParseTree);
+	let mut render = |params: &[(&str, &str)]| {
+		let request = params
+			.iter()
+			.fold(
+				Request::get("/")
+					.with_header::<header::Accept>(vec![MediaType::PixelPng]),
+				|request, (key, value)| request.with_param(key, value),
+			)
+			.parts()
+			.clone();
+		let png = PixelRenderer
+			.render(&mut RenderContext::new(&mut world, root, &request))
+			.unwrap();
+		png.media_type().xpect_eq(MediaType::PixelPng);
+		Raster::from_png(png.bytes()).unwrap()
+	};
+	let page = render(&[("pixel-width", "200")]);
+	page.width().xpect_eq(200);
+	// taller than one line, since the paragraph wraps
+	(page.height() > 60).xpect_true();
+	let height = page.height().to_string();
+	render(&[("pixel-width", "200"), ("pixel-height", &height)]).xpect_eq(page);
+}
+
+/// A nested list's bullets paint in their gutters, and a scroll container
+/// paints its track and thumb in the gutter it reserves.
+#[beet_core::test]
+fn paints_list_markers_and_a_scrollbar() {
+	let mut world = world(vec![
+		Rule::class("scroller")
+			.with_value(Height, Length::Px(80.))
+			.with_value(OverflowXProp, Overflow::Hidden)
+			.with_value(OverflowYProp, Overflow::Scroll),
+	]);
+	let root = paint(&mut world, UVec2::new(240, 200), rsx! {
+		<ul>
+			<li>"one"</li>
+			<li>
+				"two"
+				<ul><li>"inner"</li></ul>
+			</li>
+		</ul>
+		<div class="scroller">
+			<p>"a"</p><p>"b"</p><p>"c"</p><p>"d"</p><p>"e"</p><p>"f"</p>
+		</div>
+	});
+	raster(&world, root).xpect_file_snapshot_as("list-and-scrollbar");
+}
+
+/// An svg's text sets in the bitmap face at its scaled size, centered on
+/// its anchor, over the shapes before it.
+#[beet_core::test]
+fn paints_svg_text() {
+	let mut world = world(vec![]);
+	let root = paint(&mut world, UVec2::new(200, 100), rsx! {
+		<svg viewBox="0 0 100 50">
+			<rect x="5" y="5" width="90" height="40" rx="8" fill="#FFD8E4"/>
+			<text x="50" y="32" font-size="20" text-anchor="middle" fill="#B3261E">
+				"Beet"
+			</text>
+		</svg>
+	});
+	raster(&world, root).xpect_file_snapshot_as("svg-text");
+}

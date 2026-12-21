@@ -1,29 +1,11 @@
+use crate::render::Clip;
 use crate::render::DoubleBuffer;
+use crate::render::unicode_width;
 use crate::style::VisualStyle;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
-
-/// Returns the display width (in terminal columns) for a character.
-///
-/// Wide characters (CJK, fullwidth) return 2; everything else returns 1.
-pub(crate) fn unicode_width(c: char) -> u16 {
-	match c as u32 {
-		0x1100..=0x115F
-		| 0x2E80..=0x303E
-		| 0x3040..=0xA4CF
-		| 0xA960..=0xA97F
-		| 0xAC00..=0xD7FF
-		| 0xF900..=0xFAFF
-		| 0xFE10..=0xFE1F
-		| 0xFE30..=0xFE4F
-		| 0xFF01..=0xFF60
-		| 0xFFE0..=0xFFE6
-		| 0x1F300..=0x1FAFF => 2,
-		_ => 1,
-	}
-}
 
 /// Shared interface over the fixed [`Buffer`], the auto-growing [`FlexBuffer`],
 /// and [`DoubleBuffer`].
@@ -160,39 +142,6 @@ pub trait AsBuffer {
 				self.set(UVec2::new(x as u32, y as u32), cell.clone());
 			}
 		}
-	}
-}
-
-/// A paint clip: the rectangular region (in signed cell space) cells may be
-/// written to. `overflow: visible` uses [`Clip::NONE`] (the full viewport), an
-/// overflow container narrows it to its padding box. Composes with the buffer's
-/// own `[0, size)` bound, so this only carries the overflow clip.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Clip(pub IRect);
-
-impl Clip {
-	/// An effectively unbounded clip (`overflow: visible`): the buffer's own
-	/// `[0, size)` bound still applies at write time.
-	pub const NONE: Self = Self(IRect {
-		min: IVec2::new(i32::MIN / 2, i32::MIN / 2),
-		max: IVec2::new(i32::MAX / 2, i32::MAX / 2),
-	});
-
-	/// Intersect this clip with `other`, the operation that nests clips as the
-	/// paint walk descends into overflow containers.
-	pub fn intersect(self, other: IRect) -> IRect { self.0.intersect(other) }
-
-	/// Map a signed cell position to the unsigned grid, returning `None` when it
-	/// falls outside the clip or has a negative component. The `>= size` upper
-	/// bound is enforced by [`AsBuffer::set`].
-	pub fn cell(self, pos: IVec2) -> Option<UVec2> {
-		(pos.x >= self.0.min.x
-			&& pos.y >= self.0.min.y
-			&& pos.x < self.0.max.x
-			&& pos.y < self.0.max.y
-			&& pos.x >= 0
-			&& pos.y >= 0)
-			.then(|| UVec2::new(pos.x as u32, pos.y as u32))
 	}
 }
 

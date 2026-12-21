@@ -1,4 +1,4 @@
-//! Table layout for the charcell engine.
+//! Table layout for the shared engine.
 //!
 //! A `<table>` ([`Display::Table`]) is laid out as a column-aligned grid: every
 //! column takes the width of its widest cell (narrowed to fit the table, see
@@ -70,7 +70,7 @@ fn column_widths(
 	rows: &[TableRow],
 	query: &CharcellQuery,
 	available: u32,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> Vec<u32> {
 	let cols = rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
 	// each column's (min-content, max-content) width, at least one cell
@@ -84,7 +84,7 @@ fn column_widths(
 			let cell_max = node.intrinsic_size().x.max(1);
 			max[col] = max[col].max(cell_max);
 			min[col] = min[col]
-				.max(min_content_width(&node, query, viewport).min(cell_max));
+				.max(min_content_width(&node, query, surface).min(cell_max));
 		}
 	}
 	let (min_total, max_total) =
@@ -115,7 +115,7 @@ fn row_height(
 	row: &TableRow,
 	query: &CharcellQuery,
 	widths: &[u32],
-	viewport: UVec2,
+	surface: SurfaceContext,
 	port_rows: u32,
 ) -> u32 {
 	row.cells
@@ -125,7 +125,7 @@ fn row_height(
 			let width = widths.get(col).copied().unwrap_or(0);
 			match query.unresolved_node(cell) {
 				Ok(node) => {
-					resolve_height(&node, query, width, viewport, port_rows)
+					resolve_height(&node, query, width, surface, port_rows)
 						.max(1)
 				}
 				Err(_) => 1,
@@ -137,37 +137,37 @@ fn row_height(
 
 /// The intrinsic content size of a table: the summed column widths and row
 /// heights, clamped to the available width.
-pub(super) fn measure_table(
+pub(crate) fn measure_table(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	available: UVec2,
-	viewport: UVec2,
+	surface: SurfaceContext,
 ) -> UVec2 {
 	let mut rows = Vec::new();
 	collect_rows(node.entity, query, &mut rows, &mut HashSet::default());
-	let widths = column_widths(&rows, query, available.x, viewport);
+	let widths = column_widths(&rows, query, available.x, surface);
 	// the measure pass bounds a raster by the viewport, not a scroll port it
 	// cannot know yet (see `measure_node`).
 	let height = rows
 		.iter()
-		.map(|row| row_height(row, query, &widths, viewport, available.y))
+		.map(|row| row_height(row, query, &widths, surface, available.y))
 		.sum();
 	UVec2::new(widths.iter().sum::<u32>().min(available.x), height)
 }
 
 /// A table's content height at a constrained width (block-flow resolution path).
-pub(super) fn resolve_table_height(
+pub(crate) fn resolve_table_height(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	content_width: u32,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	port_rows: u32,
 ) -> u32 {
 	let mut rows = Vec::new();
 	collect_rows(node.entity, query, &mut rows, &mut HashSet::default());
-	let widths = column_widths(&rows, query, content_width, viewport);
+	let widths = column_widths(&rows, query, content_width, surface);
 	rows.iter()
-		.map(|row| row_height(row, query, &widths, viewport, port_rows))
+		.map(|row| row_height(row, query, &widths, surface, port_rows))
 		.sum()
 }
 
@@ -176,29 +176,33 @@ pub(super) fn resolve_table_height(
 /// the managed wrapper/row entities so the caller skips re-laying them out.
 /// `port_rows` is the scroll port height bounding the cells laid out here (see
 /// [`resolve_height`]).
-pub(super) fn table_layout_rects(
+pub(crate) fn table_layout_rects(
 	node: &CharcellNodeData,
 	query: &CharcellQuery,
 	container_rect: IRect,
-	viewport: UVec2,
+	surface: SurfaceContext,
 	layout_rects: &mut HashMap<Entity, IRect>,
 	managed: &mut HashSet<Entity>,
 	port_rows: u32,
 ) -> Result {
-	let box_model = BoxModel::from_node(node, viewport);
-	let content =
-		scrollport_of(node, query, box_model.content_rect(container_rect));
+	let box_model = BoxModel::from_node(node, surface);
+	let content = scrollport_of(
+		node,
+		query,
+		box_model.content_rect(container_rect),
+		surface,
+	);
 	let mut rows = Vec::new();
 	collect_rows(node.entity, query, &mut rows, managed);
 	let widths =
-		column_widths(&rows, query, content.width().max(0) as u32, viewport);
+		column_widths(&rows, query, content.width().max(0) as u32, surface);
 
 	let mut row_y = content.min.y;
 	for row in &rows {
 		if row_y >= content.max.y {
 			break;
 		}
-		let height = row_height(row, query, &widths, viewport, port_rows);
+		let height = row_height(row, query, &widths, surface, port_rows);
 		let row_bottom = (row_y + height as i32).min(content.max.y);
 		let mut col_x = content.min.x;
 		for (col, &cell) in row.cells.iter().enumerate() {

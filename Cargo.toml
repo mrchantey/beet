@@ -280,6 +280,9 @@ image = { version = "0.25", default-features = false }
 # and a social card. Keep it current: an older resvg pins an older codec line
 # (zune-jpeg, gif, png) and duplicates the one `image` already pulls.
 resvg = { version = "0.48" }
+# path coverage for the pixel surface (`beet_ui/pixel`): a no_std rasterizer
+# beet composites into a panel's own pixel format.
+zeno = { version = "0.3", default-features = false, features = ["eval", "libm"] }
 # glyph advances, for a social card's text wrap: the font reader `resvg`'s own
 # text layout shapes with, so the version follows the one `usvg` pins
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
