@@ -354,6 +354,7 @@ mod test {
 	/// A local launch of its package's sources holds its key, and one
 	/// opening a published package holds none unless its environment hands
 	/// it over, so it is a visitor's; under remote access the stack lands it.
+	#[cfg(not(all(target_arch = "wasm32", feature = "cloudflare")))]
 	#[beet_core::test]
 	fn a_published_package_opened_locally_is_a_visitors() {
 		let key = RuntimeKey::default().with_env("BEET_TEST_RUNTIME_KEY_UNSET");

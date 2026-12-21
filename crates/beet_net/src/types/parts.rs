@@ -53,7 +53,10 @@ const DEFAULT_CLI_VERSION: &str = "0.1.0";
 /// assert_eq!(parts.path(), &["api", "users"]);
 /// assert_eq!(parts.method(), &HttpMethod::Get);
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, TypePath)]
+///
+/// Reflected but for the router's captures, so a binding reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Reflect)]
+#[reflect(Debug, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct RequestParts {
 	/// The HTTP method (GET, POST, etc.),
@@ -70,6 +73,7 @@ pub struct RequestParts {
 	/// What the matched route's path pattern captured, a source of its own
 	/// beside the url's params, set by the router once a route matches.
 	#[cfg_attr(feature = "serde", serde(skip))]
+	#[reflect(ignore)]
 	captures: PathCaptures,
 	/// The path a forwarding route stripped before handing this request to
 	/// the url space answering it, ie `/@beetmania.beet.org`, empty for none,
@@ -378,7 +382,10 @@ impl RequestParts {
 }
 
 /// Response-specific parts including HTTP status code, headers, and version.
-#[derive(Debug, Clone)]
+///
+/// Reflected but for its report and extensions, so a binding reads it.
+#[derive(Debug, Clone, Reflect)]
+#[reflect(Debug, Default)]
 pub struct ResponseParts {
 	/// The HTTP status code of the response.
 	pub status: StatusCode,
@@ -388,9 +395,11 @@ pub struct ResponseParts {
 	pub version: SmolStr,
 	/// An internal error's unredacted report, which never goes on the wire:
 	/// the CLI claims it, a remote client's response logs it once sent.
+	#[reflect(ignore)]
 	pub report: Option<FailureReport>,
 	/// What the handlers it threads back through carry, never sent, ie the
 	/// [`Answer`] a CLI streams to stdout whatever the status.
+	#[reflect(ignore)]
 	pub extensions: Extensions,
 }
 

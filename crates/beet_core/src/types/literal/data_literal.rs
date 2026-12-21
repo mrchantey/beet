@@ -175,7 +175,7 @@ pub struct BindingExpr {
 	pub source: BindingSource,
 	/// Where in the source, parsed with the root the source names.
 	pub address: SceneAddress,
-	/// The `=init` initializer literal, `$record` only.
+	/// The `=init` initializer literal, `$record` or `$param` only.
 	pub init: Option<DataLiteral>,
 }
 
@@ -203,4 +203,7 @@ pub enum BindingSource {
 	Entity,
 	/// `$prop:` what the [`Instance`] using the document passed.
 	Prop,
+	/// `$param:` a param of the request the process launched with, read one
+	/// way, ie `$param:filter` for `--filter=bevy`, see [`ParamRef`].
+	Param,
 }

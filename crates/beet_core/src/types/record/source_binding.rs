@@ -14,6 +14,8 @@
 
 use crate::prelude::*;
 use bevy::ecs::component::ComponentId;
+use bevy::platform::sync::atomic::AtomicBool;
+use bevy::platform::sync::atomic::Ordering;
 
 /// The entity a binding resolves against, mirroring [`RecordPath`] naming.
 ///
@@ -36,6 +38,19 @@ pub enum BindingTarget {
 	/// build time. Unresolvable targets are silently skipped until the marker
 	/// appears in the ancestry.
 	Reserved(SmolStr),
+	/// The nearest self-or-ancestor entity carrying `ancestor`, as
+	/// [`Self::Reserved`], then down through each of `steps` to the one
+	/// descendant carrying it, ie `$entity:AlvikRobot/LeftWheel/WheelState`
+	/// reaching a wheel beside the scene that reads it. A step matching no
+	/// descendant is skipped until one appears, one matching several warns
+	/// and resolves nothing. Re-resolved each sync pass, a caller keeping the
+	/// last target checks it with [`Self::still_resolves`] first.
+	Descendant {
+		/// The short type path of the component the ancestor carries.
+		ancestor: SmolStr,
+		/// The short type path of the component each step down carries.
+		steps: Vec<SmolStr>,
+	},
 	/// The instance of the document the binding is written in, the reserved
 	/// `$entity:Instance/` place, settled to its entity as the document builds
 	/// so content slotted into another document reads its own author's. A
@@ -55,7 +70,9 @@ impl BindingTarget {
 		match self {
 			Self::This => Some(binding_entity),
 			Self::Entity(entity) => Some(*entity),
-			Self::Reserved(_) | Self::Instance => None,
+			Self::Reserved(_) | Self::Descendant { .. } | Self::Instance => {
+				None
+			}
 		}
 	}
 
@@ -80,24 +97,106 @@ impl BindingTarget {
 	) -> Option<Entity> {
 		match self {
 			Self::Reserved(name) => {
-				let component_id = component_id_by_short_path(world, name)?;
-				// the nearest holder of the named component in the binding's
-				// lineage, the global entity's where none nearer holds one
-				AncestorQuery::world_lineage(world, binding_entity)
-					.into_iter()
-					.find_map(|entity| {
-						world
-							.get_entity(entity)
-							.ok()?
-							.contains_id(component_id)
-							// a render root linked to detached content (the layout case)
-							// resolves into the content; a self-referential one stays put.
-							.then(|| ContentRef::terminal(world, entity).ok())
-							.flatten()
-					})
+				Self::nearest_holder(world, binding_entity, name)
+			}
+			Self::Descendant { ancestor, steps } => {
+				let mut current =
+					Self::nearest_holder(world, binding_entity, ancestor)?;
+				for step in steps {
+					current = Self::sole_descendant(world, current, step)?;
+				}
+				Some(current)
 			}
 			_ => self.fixed(binding_entity),
 		}
+	}
+
+	/// Whether `last`, the target this binding resolved to before, is still
+	/// where a [`Self::Descendant`] leads: it carries the last step's
+	/// component below the ancestor the binding reaches now. A caller keeps
+	/// such a target rather than searching the subtree again. Always `false`
+	/// for every other target.
+	pub fn still_resolves(
+		&self,
+		world: &World,
+		binding_entity: Entity,
+		last: Entity,
+	) -> bool {
+		let Self::Descendant { ancestor, steps } = self else {
+			return false;
+		};
+		let Some(last_step) = steps.last() else {
+			return false;
+		};
+		let (Some(component_id), Some(ancestor)) = (
+			component_id_by_short_path(world, last_step),
+			Self::nearest_holder(world, binding_entity, ancestor),
+		) else {
+			return false;
+		};
+		world
+			.get_entity(last)
+			.is_ok_and(|entity| entity.contains_id(component_id))
+			&& AncestorQuery::world_lineage(world, last).contains(&ancestor)
+	}
+
+	/// The nearest self-or-ancestor of `entity` holding the component `name`
+	/// names, the global entity's where none nearer holds one.
+	fn nearest_holder(
+		world: &World,
+		entity: Entity,
+		name: &str,
+	) -> Option<Entity> {
+		let component_id = component_id_by_short_path(world, name)?;
+		AncestorQuery::world_lineage(world, entity)
+			.into_iter()
+			.find_map(|entity| {
+				world
+					.get_entity(entity)
+					.ok()?
+					.contains_id(component_id)
+					// a render root linked to detached content (the layout case)
+					// resolves into the content; a self-referential one stays put.
+					.then(|| ContentRef::terminal(world, entity).ok())
+					.flatten()
+			})
+	}
+
+	/// The one strict descendant of `entity` holding the component `name`
+	/// names, `None` for none, or for several, warning.
+	fn sole_descendant(
+		world: &World,
+		entity: Entity,
+		name: &str,
+	) -> Option<Entity> {
+		let component_id = component_id_by_short_path(world, name)?;
+		let mut found = None;
+		let mut stack = vec![entity];
+		while let Some(next) = stack.pop() {
+			let Some(children) = world.get::<Children>(next) else {
+				continue;
+			};
+			for child in children.iter() {
+				if world
+					.get_entity(child)
+					.is_ok_and(|child| child.contains_id(component_id))
+				{
+					if found.replace(child).is_some() {
+						// warned once, since each sync pass resolves it again
+						static WARNED: AtomicBool = AtomicBool::new(false);
+						if !WARNED.swap(true, Ordering::Relaxed) {
+							warn!(
+								"a binding step `{name}` matches several \
+								 descendants, and a step names exactly one"
+							);
+						}
+						return None;
+					}
+				}
+				stack.push(child);
+			}
+		}
+		found
 	}
 }
 

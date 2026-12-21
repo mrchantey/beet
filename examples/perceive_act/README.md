@@ -77,7 +77,7 @@ Instead of the fox, an Arduino Alvik can connect as the body and drive off each 
 # 1. flash the firmware
 beet flash
 # 2. load the scene
-beet load templates/alvik/perceive-act-body.bsx
+beet load examples/alvik/perceive-act-body.bsx
 # 3. monitor
 beet monitor
 ```

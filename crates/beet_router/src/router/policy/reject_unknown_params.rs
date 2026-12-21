@@ -49,6 +49,8 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	#[cfg(feature = "scene")]
+	use beet_scene::prelude::*;
 
 	/// The flag a step of the `audit` sequence reads.
 	#[derive(Reflect)]
@@ -341,5 +343,90 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains("deployed");
+	}
+
+	/// A feed's filter, a component a scene binds to a launch param.
+	#[cfg(feature = "scene")]
+	#[derive(Debug, Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct LaunchFilter {
+		text: Option<String>,
+	}
+
+	/// The strict CLI of [`spawn_cli`] launched with `args`, beneath it a
+	/// scene binding `LaunchFilter.text` to `$param:filter`, returning the
+	/// root and the filter's entity.
+	#[cfg(feature = "scene")]
+	fn launch_scene(world: &mut World, args: &str) -> (Entity, Entity) {
+		world
+			.resource_mut::<AppTypeRegistry>()
+			.write()
+			.register::<LaunchFilter>();
+		world.insert_resource(LaunchParams::parse(args));
+		let root = spawn_cli(world, CliServer::default());
+		let body =
+			BsxParser::body(world, r#"<LaunchFilter text=$param:filter/>"#)
+				.unwrap();
+		world.spawn(ChildOf(root)).insert_template(body).unwrap();
+		world.update_local();
+		let filter = world
+			.query_filtered::<Entity, With<LaunchFilter>>()
+			.single(world)
+			.unwrap();
+		(root, filter)
+	}
+
+	/// A scene's `$param:` binding reads its launch param into the field, is
+	/// listed by `--help`, and is a param the strict server accepts.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	async fn a_launch_param_binding_is_declared() {
+		let mut world = router_world();
+		let (root, filter) = launch_scene(&mut world, "--filter=bevy");
+		world
+			.entity(filter)
+			.get::<LaunchFilter>()
+			.unwrap()
+			.text
+			.clone()
+			.xpect_eq(Some("bevy".to_string()));
+		let router = router(&world, root);
+		world
+			.entity_mut(router)
+			.exchange(
+				Request::from_cli_str("deploy --help")
+					.with_header::<header::Accept>(vec![MediaType::Html]),
+			)
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("<td>filter");
+		send(&mut world, root, "deploy --filter=bevy")
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("deployed");
+		let response = send(&mut world, root, "deploy --filtre=bevy").await;
+		response.status().xpect_eq(StatusCode::BAD_REQUEST);
+		response
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("did you mean `--filter`?");
+	}
+
+	/// An absent launch param leaves the bound field its default.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn an_absent_launch_param_keeps_the_default() {
+		let mut world = router_world();
+		let (_, filter) = launch_scene(&mut world, "");
+		world
+			.entity(filter)
+			.get::<LaunchFilter>()
+			.unwrap()
+			.text
+			.clone()
+			.xpect_none();
 	}
 }

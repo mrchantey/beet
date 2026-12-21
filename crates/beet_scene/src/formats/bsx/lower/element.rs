@@ -586,8 +586,9 @@ impl Lowering<'_> {
 		Ok(())
 	}
 
-	/// `named` without its binding valued fields, with the component they
-	/// bind and each binding, where it names a registered component.
+	/// `named` without its binding valued fields, each with an `=init`
+	/// holding it, with the component they bind and each binding, where it
+	/// names a registered component.
 	fn take_bound_fields(
 		&self,
 		named: &NamedLiteral,
@@ -615,17 +616,21 @@ impl Lowering<'_> {
 			.parsers
 			.def_ids()
 			.of(self.types, registration.type_id())?;
-		let (bound, unbound): (Vec<_>, Vec<_>) = fields
+		let (bound, mut unbound): (Vec<_>, Vec<_>) = fields
 			.iter()
 			.cloned()
 			.partition(|(_, literal)| is_bound(literal));
-		let bound = bound
+		let bound: Vec<_> = bound
 			.into_iter()
 			.filter_map(|(field, literal)| match literal {
 				DataLiteral::Binding(binding) => Some((field, *binding)),
 				_ => None,
 			})
 			.collect();
+		// a bound field holds its `=init` until its source lands
+		unbound.extend(bound.iter().filter_map(|(field, binding)| {
+			binding.init.clone().map(|init| (field.clone(), init))
+		}));
 		let named = NamedLiteral {
 			name: named.name.clone(),
 			fields: NamedFields::Struct(unbound),

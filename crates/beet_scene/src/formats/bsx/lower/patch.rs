@@ -9,7 +9,7 @@ use bevy::reflect::structs::DynamicStruct;
 
 impl Lowering<'_> {
 	/// The value of `el`'s attributes as the registered type: its fields
-	/// among them, a binding being no field's value.
+	/// among them, a binding being no field's value but its `=init`.
 	pub fn attributes_value(
 		&self,
 		el: &BsxElement,
@@ -26,14 +26,17 @@ impl Lowering<'_> {
 			.map(|info| {
 				el.plain_attributes()
 					.filter(|attr| info.field(&attr.key).is_some())
-					.filter(|attr| !attr.is_binding())
+					// a binding's field holds its `=init` until its source lands
+					.filter(|attr| {
+						!attr.is_binding() || Self::bound_init(attr).is_some()
+					})
 					.collect::<Vec<_>>()
 			})
 			.unwrap_or_default();
 		for attr in &fields {
-			let reflected = attr
-				.value
-				.literal()
+			let reflected = Self::bound_init(attr)
+				.cloned()
+				.map_or_else(|| attr.value.literal(), Ok)
 				.and_then(|literal| {
 					LiteralReflect::resolve(
 						&literal,
@@ -64,16 +67,31 @@ impl Lowering<'_> {
 			fields
 				.iter()
 				.filter_map(|attr| {
-					attr.value.literal().ok().map(|literal| {
-						(
-							SmolStr::from(attr.key.as_str()),
-							values.literal_to_held(&literal),
-						)
-					})
+					Self::bound_init(attr)
+						.cloned()
+						.map_or_else(|| attr.value.literal(), Ok)
+						.ok()
+						.map(|literal| {
+							(
+								SmolStr::from(attr.key.as_str()),
+								values.literal_to_held(&literal),
+							)
+						})
 				})
 				.collect::<Map>()
 				.xmap(Value::Map)
 		})
+	}
+
+	/// The `=init` of `attr`'s binding, which its field holds until the
+	/// source lands.
+	pub(super) fn bound_init(attr: &BsxAttribute) -> Option<&DataLiteral> {
+		match &attr.value {
+			AttrValue::Expr(ValueExpr::Binding(binding)) => {
+				binding.init.as_ref()
+			}
+			_ => None,
+		}
 	}
 
 	/// Refuse an attribute naming no field of a struct component or resource,

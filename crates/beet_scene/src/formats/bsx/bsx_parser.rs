@@ -167,4 +167,189 @@ mod test {
 			.unwrap();
 		world.entity(root).contains::<Inert>().xpect_true();
 	}
+
+	#[derive(Event, Reflect)]
+	struct Rang;
+	#[derive(Event, Reflect)]
+	struct Knocked;
+
+	/// A generic spread names its instantiation, so `{RunOn<Rang>}` resolves
+	/// where the bare base name is ambiguous.
+	#[beet_core::test]
+	fn spawn_checked_resolves_a_generic_instantiation() {
+		use beet_action::prelude::*;
+		let mut app = App::new();
+		app.add_plugins((ScenePlugin, ActionPlugin))
+			.install_types::<(RunOn<Rang>, RunOn<Knocked>)>();
+		let world = app.world_mut();
+		let root = BsxParser::spawn_checked(world, "<Sequence {RunOn<Rang>}/>")
+			.unwrap();
+		world
+			.query_filtered::<(), With<RunOn<Rang>>>()
+			.iter(world)
+			.count()
+			.xpect_eq(1);
+		world.entity(root).contains::<Inert>().xpect_true();
+	}
+
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Pose {
+		x: i64,
+	}
+
+	/// A `Log`'s value binds another entity's component, so a scene logs
+	/// live state with no leaf of its own.
+	#[beet_core::test]
+	fn log_binds_a_component_value() {
+		use beet_action::prelude::*;
+		let mut app = App::new();
+		app.add_plugins((ScenePlugin, RecordPlugin, ActionPlugin))
+			.register_type::<Pose>();
+		let world = app.world_mut();
+		BsxParser::spawn(
+			world,
+			r#"<Entity><Entity bx:ref="robot" {Pose{x:3}}/><Log message="pose" value=$entity:robot/Pose/></Entity>"#,
+		)
+		.unwrap();
+		world.update_local();
+		world
+			.query_once::<&Log>()
+			.first()
+			.and_then(|log| log.value.clone())
+			.map(|value| value.to_json_string())
+			.xpect_eq(Some(r#"{"x":3}"#.to_string()));
+	}
+
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Robot;
+
+	/// A place naming a component rather than a `bx:ref` binds its nearest
+	/// holder, so a scene loaded beneath a robot logs the robot's state.
+	#[beet_core::test]
+	fn log_binds_an_ancestor_by_component() {
+		use beet_action::prelude::*;
+		let mut app = App::new();
+		app.add_plugins((ScenePlugin, RecordPlugin, ActionPlugin))
+			.register_type::<Pose>()
+			.register_type::<Robot>();
+		let world = app.world_mut();
+		let robot = world.spawn((Robot, Pose { x: 5 })).id();
+		let scene = BsxParser::spawn(
+			world,
+			r#"<Log message="pose" value=$entity:Robot/Pose/>"#,
+		)
+		.unwrap();
+		world.entity_mut(scene).insert(ChildOf(robot));
+		world.update_local();
+		world
+			.query_once::<&Log>()
+			.first()
+			.and_then(|log| log.value.clone())
+			.map(|value| value.to_json_string())
+			.xpect_eq(Some(r#"{"x":5}"#.to_string()));
+	}
+
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct LeftWheel;
+
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct RightWheel;
+
+	/// Components joined by `/` step up to the nearest holder of the first,
+	/// then down to the one holder of each next, so a scene loaded beneath a
+	/// robot logs one wheel beside it, and follows it as it changes.
+	#[beet_core::test]
+	fn log_binds_a_descendant_by_component() {
+		use beet_action::prelude::*;
+		let mut app = App::new();
+		app.add_plugins((ScenePlugin, RecordPlugin, ActionPlugin))
+			.register_type::<Pose>()
+			.register_type::<Robot>()
+			.register_type::<LeftWheel>()
+			.register_type::<RightWheel>();
+		let world = app.world_mut();
+		let robot = world.spawn(Robot).id();
+		let left = world.spawn((LeftWheel, Pose { x: 1 }, ChildOf(robot))).id();
+		world.spawn((RightWheel, Pose { x: 2 }, ChildOf(robot)));
+		let scene = BsxParser::spawn(
+			world,
+			r#"<Log message="left" value=$entity:Robot/LeftWheel/Pose/>"#,
+		)
+		.unwrap();
+		world.entity_mut(scene).insert(ChildOf(robot));
+		let logged = |world: &mut World| {
+			world
+				.query_once::<&Log>()
+				.first()
+				.and_then(|log| log.value.clone())
+				.map(|value| value.to_json_string())
+		};
+		world.update_local();
+		logged(world).xpect_eq(Some(r#"{"x":1}"#.to_string()));
+		world.entity_mut(left).insert(Pose { x: 7 });
+		world.update_local();
+		logged(world).xpect_eq(Some(r#"{"x":7}"#.to_string()));
+	}
+
+	/// A step matching several descendants resolves nothing, rather than
+	/// guessing between them.
+	#[beet_core::test]
+	fn an_ambiguous_step_binds_nothing() {
+		use beet_action::prelude::*;
+		let mut app = App::new();
+		app.add_plugins((ScenePlugin, RecordPlugin, ActionPlugin))
+			.register_type::<Pose>()
+			.register_type::<Robot>();
+		let world = app.world_mut();
+		let robot = world.spawn(Robot).id();
+		world.spawn((Pose { x: 1 }, ChildOf(robot)));
+		world.spawn((Pose { x: 2 }, ChildOf(robot)));
+		let scene = BsxParser::spawn(
+			world,
+			r#"<Log message="pose" value=$entity:Robot/Pose/Pose/>"#,
+		)
+		.unwrap();
+		world.entity_mut(scene).insert(ChildOf(robot));
+		world.update_local();
+		world
+			.query_once::<&Log>()
+			.first()
+			.and_then(|log| log.value.clone())
+			.xpect_none();
+	}
+
+	/// A field bound to a launch param.
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Host {
+		name: String,
+	}
+
+	/// A `$param:` binding's `=init` is its field's value from spawn, before
+	/// the binding first syncs, and stays it while the flag is absent, as a
+	/// tag's attribute and as a spread's field.
+	#[beet_core::test]
+	fn a_param_default_holds_from_spawn() {
+		for markup in [
+			r#"<Host name=$param:host="example.com"/>"#,
+			r#"<Entity {Host{name:$param:host="example.com"}}/>"#,
+		] {
+			let mut app = App::new();
+			app.add_plugins((ScenePlugin, RecordPlugin))
+				.register_type::<Host>()
+				.insert_resource(LaunchParams::parse(""));
+			let world = app.world_mut();
+			BsxParser::spawn(world, markup).unwrap();
+			world.flush();
+			let name =
+				|world: &mut World| world.query_once::<&Host>()[0].name.clone();
+			name(world).xpect_eq("example.com");
+			world.update_local();
+			name(world).xpect_eq("example.com");
+		}
+	}
 }

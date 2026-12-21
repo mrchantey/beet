@@ -81,17 +81,22 @@ impl Plugin for RecordPlugin {
 		#[cfg(feature = "serde")]
 		app.register_type::<ReflectFieldRef>()
 			.register_type::<ReflectSourceRef>()
-			.register_type::<ResourceFieldRef>();
+			.register_type::<ResourceFieldRef>()
+			.register_type::<ParamRef>();
 
 		// the binding syncs mirror a `Value` to/from a reflected component or
 		// resource field, the generalization of the `Value`-component bind. They
 		// run after the record drives `Value` so the read direction lands first.
-		// Resources sync before components so a chained pair (eg
-		// `<MyComponent value=$res:Type.field>`) seeds outside-in: the resource
-		// fills the `Value`, which the component sync then propagates.
+		// Launch params and resources sync before components so a chained pair
+		// (eg `<MyComponent value=$res:Type.field>`) seeds outside-in: the
+		// source fills the `Value`, which the component sync then propagates.
 		#[cfg(feature = "serde")]
-		let reflect_sync =
-			(sync_resource_field_bindings, sync_reflect_field_bindings).chain();
+		let reflect_sync = (
+			sync_param_bindings,
+			sync_resource_field_bindings,
+			sync_reflect_field_bindings,
+		)
+			.chain();
 		#[cfg(not(feature = "serde"))]
 		let reflect_sync = || {};
 

@@ -236,7 +236,9 @@ pub struct ScriptLimits {
 	/// Maximum bytes the engine may allocate. Default 128MB.
 	pub memory: u64,
 	/// Maximum interpreter stack in bytes, so runaway recursion becomes a
-	/// catchable `RangeError` rather than a host stack overflow. Default 256KB.
+	/// catchable `RangeError` rather than a host stack overflow. Default 64KB,
+	/// which fits the smallest stack a script runs on, the esp32 main task, so
+	/// a deep script raises there too rather than hard-faulting.
 	///
 	/// Always set explicitly, never left to the engine default: QuickJS defaults
 	/// to 1MB, exactly the wasm shadow-stack size, and its `stack_top - 1MB`
@@ -249,7 +251,7 @@ impl Default for ScriptLimits {
 		Self {
 			timeout: Duration::from_secs(10),
 			memory: 128 * 1024 * 1024,
-			stack: 256 * 1024,
+			stack: 64 * 1024,
 		}
 	}
 }

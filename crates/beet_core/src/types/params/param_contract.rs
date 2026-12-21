@@ -422,6 +422,31 @@ impl ParamField {
 		.xok()
 	}
 
+	/// A param `name` a request may omit, of the reflected type `info`, an
+	/// `Option` declared as the type it holds: one whose absence leaves
+	/// whatever it lands in as it was, ie a launch param bound into a field.
+	///
+	/// ## Errors
+	///
+	/// Errors when `name` is not a field name.
+	pub fn optional_of_info(
+		name: &str,
+		info: &'static TypeInfo,
+	) -> Result<Self> {
+		field_name_ext::assert_valid(name)?;
+		let info = reflect_ext::option_some_inner(info).unwrap_or(info);
+		let mut field = Self::reflected_schema(name, info);
+		field.required = false;
+		field.on_missing = None;
+		Self {
+			field,
+			target: vec![name.into()],
+			short: None,
+			leaf: Some(ParamType(info)),
+		}
+		.xok()
+	}
+
 	/// The param a reflected struct's `field` declares, landing at `target`.
 	fn reflected(
 		field: &NamedField,

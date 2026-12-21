@@ -15,6 +15,9 @@
 //!   service ([`MDnsService`]). The parse + engine are `no_std`; only
 //!   [`MdnsBrowser::run`] (the std socket driver) needs `std`.
 //!
+//! - [`advertiser`]: the responder's declaration, [`MdnsAdvertiser`], which a
+//!   server's backend drives.
+//!
 //! The platform-specific piece (binding the socket, joining multicast, sending
 //! the periodic query) is supplied by the caller via the [`udp`](crate::udp)
 //! traits — on std by [`MdnsBrowser::run`], on esp by a downstream embassy loop
@@ -24,5 +27,7 @@ pub mod wire;
 pub use wire::MdnsRecord;
 pub use wire::MdnsResponse;
 
+mod advertiser;
+pub use advertiser::*;
 mod browser;
 pub use browser::*;

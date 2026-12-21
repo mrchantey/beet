@@ -48,6 +48,10 @@ enum CompTarget {
 	This,
 	Entity(EntityKey),
 	Reserved(SmolStr),
+	Descendant {
+		ancestor: SmolStr,
+		steps: Vec<SmolStr>,
+	},
 	Instance,
 }
 
@@ -87,6 +91,11 @@ impl Lowering<'_> {
 				self.seed_value(key)?;
 				let field = self.resource_ref(binding)?;
 				self.insert(key, &field)
+			}
+			BindingSource::Param => {
+				self.seed_value(key)?;
+				let param = Self::param_ref(binding)?;
+				self.insert(key, &param)
 			}
 			BindingSource::Entity => {
 				self.seed_value(key)?;
@@ -153,6 +162,10 @@ impl Lowering<'_> {
 			BindingSource::Res => {
 				let field = self.resource_ref(binding)?;
 				self.insert(&key, &field)
+			}
+			BindingSource::Param => {
+				let param = Self::param_ref(binding)?;
+				self.insert(&key, &param)
 			}
 			BindingSource::Entity if binding.address.attribute().is_some() => {
 				self.bind_attribute(binding, &key, site)
@@ -318,6 +331,16 @@ impl Lowering<'_> {
 		.xok()
 	}
 
+	/// The launch param a `$param` binding names.
+	fn param_ref(binding: &BindingExpr) -> Result<ParamRef> {
+		let param = ParamRef::new(binding.address.field().to_string())?;
+		match &binding.init {
+			Some(init) => param.with_default(LiteralValues::plain(init)?),
+			None => param,
+		}
+		.xok()
+	}
+
 	/// The `component` field an `$entity` binding names, on `target`.
 	fn component_ref(
 		binding: &BindingExpr,
@@ -333,6 +356,9 @@ impl Lowering<'_> {
 			CompTarget::This => BindingTarget::This,
 			CompTarget::Entity(key) => BindingTarget::Entity(keys.entity(key)),
 			CompTarget::Reserved(name) => BindingTarget::Reserved(name),
+			CompTarget::Descendant { ancestor, steps } => {
+				BindingTarget::Descendant { ancestor, steps }
+			}
 			CompTarget::Instance => BindingTarget::Instance,
 		};
 		field
@@ -341,13 +367,49 @@ impl Lowering<'_> {
 	/// What an `$entity:name/` place targets: the entity `name` keys, or a
 	/// reserved one the sync pass resolves.
 	fn place(&self, name: &EntityKey) -> Result<CompTarget> {
+		if let Some(target) = self.descendant_place(name.as_str()) {
+			return target.xok();
+		}
 		match ReservedRef::parse(name.as_str()) {
 			Some(ReservedRef::PageRoot | ReservedRef::Router) => {
 				CompTarget::Reserved(name.as_str().into()).xok()
 			}
 			Some(ReservedRef::Instance) => CompTarget::Instance.xok(),
+			// a name no `bx:ref` takes that names a registered component is
+			// the nearest holder of it, resolved lazily as `Router` is
+			None if !self.refs.contains(name.as_str())
+				&& self.names_component(name.as_str()) =>
+			{
+				CompTarget::Reserved(name.as_str().into()).xok()
+			}
 			_ => self.reference(name.as_str()).map(CompTarget::Entity),
 		}
+	}
+
+	/// Components joined by `/`, ie `AlvikRobot/LeftWheel`: the nearest
+	/// holder of the first, then down to the one holder of each next,
+	/// resolved lazily as `Router` is. `None` where any part names no
+	/// registered component, or the first a `bx:ref`.
+	fn descendant_place(&self, name: &str) -> Option<CompTarget> {
+		let (ancestor, steps) = name.split_once('/')?;
+		let steps = steps.split('/').map(SmolStr::from).collect::<Vec<_>>();
+		(ReservedRef::parse(ancestor).is_none()
+			&& !self.refs.contains(ancestor)
+			&& self.names_component(ancestor)
+			&& steps.iter().all(|step| self.names_component(step)))
+		.then(|| CompTarget::Descendant {
+			ancestor: ancestor.into(),
+			steps,
+		})
+	}
+
+	/// Whether `name` is the short type path of a registered component.
+	fn names_component(&self, name: &str) -> bool {
+		self.types
+			.get_with_short_type_path(name)
+			.is_some_and(|registration| {
+				registration.data::<ReflectComponent>().is_some()
+			})
 	}
 
 	/// Seed a default [`Value`] for a binding's sync to fill, keeping one

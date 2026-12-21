@@ -32,7 +32,7 @@ pub(super) struct Lowering<'a> {
 	/// Where each of them was written.
 	pub spans: SourceMap,
 	/// Every name a `bx:ref` declares.
-	refs: HashSet<SmolStr>,
+	pub(super) refs: HashSet<SmolStr>,
 	/// The document's root key, what `BuildRoot` and `SnippetRoot` name.
 	pub root: EntityKey,
 	/// Each `$entity` binding to an attribute, which may be written later.

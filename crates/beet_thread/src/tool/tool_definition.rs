@@ -193,7 +193,12 @@ impl FunctionToolDefinition {
 		meta: &ActionMeta,
 		pattern: &PathPattern,
 	) -> Result<Option<Self>> {
-		// a tool needs a concrete callable path with a description and input schema.
+		// a tool needs a concrete callable path with a description and input
+		// schema, its params; a route taking the `Request` or its parts answers
+		// the transport, which describes no params a model could fill.
+		if meta.input_is::<Request>() || meta.input_is::<RequestParts>() {
+			return Ok(None);
+		}
 		let (true, Some(description), Some(params_schema)) = (
 			pattern.is_static(),
 			meta.description(),
@@ -263,5 +268,34 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`read.blob`");
+	}
+
+	/// Answers the transport.
+	#[cfg(feature = "action")]
+	#[derive(Reflect)]
+	struct Transport;
+
+	/// A route taking the `Request` or its parts is no tool, though both
+	/// reflect a schema.
+	#[cfg(feature = "action")]
+	#[beet_core::test]
+	fn a_transport_route_is_no_tool() {
+		use beet_action::prelude::*;
+		use beet_net::prelude::*;
+		use bevy::reflect::Typed;
+		fn meta<In: Typed>() -> ActionMeta {
+			ActionMeta::of::<Transport, In, Response>().with_type_info(
+				Some(Transport::type_info()),
+				Some(In::type_info()),
+				None,
+			)
+		}
+		let pattern = PathPattern::new("transport").unwrap();
+		FunctionToolDefinition::from_meta(&meta::<Request>(), &pattern)
+			.unwrap()
+			.xpect_none();
+		FunctionToolDefinition::from_meta(&meta::<RequestParts>(), &pattern)
+			.unwrap()
+			.xpect_none();
 	}
 }

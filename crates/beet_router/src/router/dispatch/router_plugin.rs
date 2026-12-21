@@ -124,6 +124,36 @@ impl Plugin for RouterPlugin {
 			.register_type::<RouteMatrix>()
 			.register_type::<RouteMatrixStep>();
 
+		// the server model, on every target: routers and servers go together,
+		// so a server spread on a router starts when its entity's start walk
+		// reaches it, and an embedded entry declares its own
+		// `<HttpServer {CallOnReady}>`
+		app.install_types::<ServerPlugin>()
+			// every beet_net registration: the store types and the store-path
+			// resolution observers (`FolderPath` / `BlobPath` -> scoped
+			// `BlobStore` / `Blob`), which `ServeBlobs` resolves by ancestry,
+			// the request leaf and the vault declarations
+			.install_types::<NetPlugin>();
+		// the scripted route marker in the one instantiation `<ScriptRoute>`
+		// builds: the whole request in, whatever the script returned out.
+		// `Script<Value, Value>` itself is registered upstream by
+		// `ActionPlugin`, the sole registered instantiation, so base-name tag
+		// resolution stays unambiguous.
+		#[cfg(feature = "scripting")]
+		app.register_type::<ExchangeScript<
+			Value,
+			Value,
+			ScriptInputMarker,
+			ScriptAnswerMarker,
+		>>()
+		// the markup-friendly `<ScriptRoute path=".." script=".."/>` front-end
+		.install_types::<ScriptRoute>()
+		// the console-capturing entry action, so a
+		// `<script {ExchangeScriptElement}>` entry resolves it. The backend it
+		// runs on is `Script`'s compile-time choice, so this rides the
+		// backend-agnostic `scripting` feature.
+		.register_type::<ExchangeScriptElement>();
+
 		// std-only: the scene/asset/charcell rendering pipeline (help pages,
 		// markdown/html scenes → ANSI/text) and the reflect registrations for
 		// the help/navigate middleware, which live in the std-only `help` /
@@ -138,24 +168,10 @@ impl Plugin for RouterPlugin {
 			// a record bound to the query of the page showing it
 			// (`{RecordParams}` on the record)
 			app.install_types::<RecordParamsPlugin>();
-			app
-				// every beet_net registration: the store types + the store-path
-				// resolution observers (`FolderPath` / `BlobPath` -> scoped
-				// `BlobStore` / `Blob`), which `ServeBlobs` resolves by
-				// ancestry, and the vault declarations.
-				.install_types::<(
-					NetPlugin,
-					// the server model: routers and servers go together, so a server
-					// spread on a router starts when its entity's start walk reaches it.
-					// `ServerPlugin` installs the `HttpServer` backend and registers the
-					// server types.
-					ServerPlugin,
-					// every document a route serves parses through the parser
-					// registry, and every scene route renders through the render
-					// target registry
-					ParsePlugin,
-					RenderPlugin,
-				)>();
+			// every document a route serves parses through the parser
+			// registry, and every scene route renders through the render
+			// target registry
+			app.install_types::<(ParsePlugin, RenderPlugin)>();
 			// the Office formats a route serves and writes
 			#[cfg(feature = "ooxml")]
 			app.install_types::<OoxmlPlugin>();
@@ -362,27 +378,6 @@ impl Plugin for RouterPlugin {
 				// layer sets, on every page it opens
 				PageClasses::declare_scheme_on::<SshTuiServer>(),
 			));
-			// the scripted route marker in the one instantiation `<ScriptRoute>`
-			// builds: the whole request in, whatever the script returned out.
-			// `Script<Value, Value>` itself is registered upstream by
-			// `ActionPlugin`, the sole registered instantiation, so base-name tag
-			// resolution stays unambiguous.
-			#[cfg(feature = "scripting")]
-			app.register_type::<ExchangeScript<
-				Value,
-				Value,
-				ScriptInputMarker,
-				ScriptAnswerMarker,
-			>>()
-			// the markup-friendly `<ScriptRoute path=".." script=".."/>` front-end.
-			.install_types::<ScriptRoute>();
-
-			// the `ExchangeScriptElement` console-capturing entry action, so a
-			// `<script {ExchangeScriptElement}>` entry resolves it. The backend it
-			// runs on is `Script`'s compile-time choice, so this registration rides
-			// the backend-agnostic `scripting` feature.
-			#[cfg(feature = "scripting")]
-			app.register_type::<ExchangeScriptElement>();
 			// files a script derives from resources, ie the logo svgs
 			#[cfg(feature = "scripting")]
 			app.register_type::<ScriptDerivation>();

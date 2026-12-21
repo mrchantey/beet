@@ -14,9 +14,9 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use core::marker::PhantomData;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::marker::PhantomData;
 
 /// Runs the marked element's script body as a regular `Request -> Response`
 /// action, capturing `console.log` into the response body (`console.error` to
@@ -144,7 +144,7 @@ where
 	fn clone(&self) -> Self { Self::default() }
 }
 
-impl<Input, Output, M1, M2> std::fmt::Debug
+impl<Input, Output, M1, M2> core::fmt::Debug
 	for ExchangeScript<Input, Output, M1, M2>
 where
 	Input: 'static + Send + Sync + Serialize + FromRequest<M1>,
@@ -156,7 +156,7 @@ where
 	M1: 'static + Send + Sync,
 	M2: 'static + Send + Sync,
 {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		f.debug_struct("ExchangeScript").finish()
 	}
 }

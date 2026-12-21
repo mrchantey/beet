@@ -5,3 +5,5 @@ pub use command::*;
 pub mod exchange_ext;
 mod reverse_proxy;
 pub use reverse_proxy::*;
+mod fetch;
+pub use fetch::*;

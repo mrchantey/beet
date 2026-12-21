@@ -26,12 +26,17 @@ use beet_core::prelude::*;
 /// case-insensitive as http names are. Nothing else is rewritten: `_` is a
 /// legal name character distinct from `-`, and some apis name headers with
 /// it (the AWS access portal's `x-amz-sso_bearer_token`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+///
+/// Reflected opaque, its entries read through its methods.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Reflect)]
+#[reflect(opaque)]
+#[reflect(Debug, PartialEq, Default)]
 #[cfg_attr(
 	feature = "serde",
 	derive(serde::Serialize, serde::Deserialize),
 	serde(transparent)
 )]
+#[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub struct HeaderMap(MultiMap<String, String>);
 
 /// Normalize a header key to lowercase, [`Cow::Borrowed`] when it already

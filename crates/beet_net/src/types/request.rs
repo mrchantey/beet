@@ -42,14 +42,16 @@ use bytes::Bytes;
 /// assert_eq!(request.method(), &HttpMethod::Get);
 /// assert_eq!(request.path(), &["api", "users"]);
 /// ```
-// `TypePath` (path strings only, no field reflection) lets reflected types
-// name `Request` in a generic param, ie `SweepDescendants<StartRunning<Request>>`.
-#[derive(Debug, Default, Component, Get, TypePath)]
+///
+/// Reflected but for its body and extensions, so a binding reads its parts.
+#[derive(Debug, Default, Component, Get, Reflect)]
+#[reflect(Component, Default)]
 #[component(on_add = on_add)]
 pub struct Request {
 	/// The request metadata, including method, path, headers, etc.
 	parts: RequestParts,
 	/// The request body, which may be bytes or a stream.
+	#[reflect(ignore)]
 	pub body: Body,
 	/// Whether the client follows a `3xx` itself, [`Redirects::Follow`] by
 	/// default. Ignored by a server, which never follows anything.
@@ -58,6 +60,7 @@ pub struct Request {
 	/// [`PeerTrust::PublicRoots`] by default. Ignored by a server.
 	pub trust: PeerTrust,
 	/// What the handlers it threads through carry to the next, never sent.
+	#[reflect(ignore)]
 	pub extensions: Extensions,
 }
 
@@ -87,7 +90,8 @@ pub struct Request {
 /// On wasm the browser owns the redirect: [`Self::None`] asks `fetch` for a
 /// manual redirect, which answers an opaque response with no `location`
 /// header, so a caller that must read the hop cannot run there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
+#[reflect(Debug, PartialEq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Redirects {
 	/// Follow up to this many hops.
@@ -172,6 +176,10 @@ impl core::ops::Deref for RequestMeta {
 }
 
 impl Request {
+	/// The url's path segments, as [`RequestParts::path`], named here so
+	/// it reads past the reflected [`GetPath::path`].
+	pub fn path(&self) -> &Vec<SmolStr> { self.parts.path() }
+
 	/// Creates a new request with the given method and URL.
 	///
 	/// Accepts anything that converts [`Into<Url>`], including

@@ -31,6 +31,9 @@ use beet_core::prelude::*;
 /// </CliServer>
 /// ```
 ///
+/// It dispatches once its scene settles ([`Self::SETTLE_DEADLINE`]), so a
+/// reader's first answer is in what it renders.
+///
 /// Being a one-shot it resolves the call rather than holding it, so the process
 /// exits once [`CallOnReady::call`] has streamed its response. Resolving removes
 /// the entity's `Running<Response>`, which signals any co-resident facet: a bare
@@ -44,7 +47,7 @@ use beet_core::prelude::*;
 /// ([`BootParams`]) from [`ServerPlugin`]; the launch only knobs (`--entry`,
 /// `--stage`, ..) never reach it, stripped from the process request
 /// ([`BootstrapConfig::strip`]).
-#[derive(Default, Component, Reflect)]
+#[derive(Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(RejectUnknownParams)]
 #[component(on_add = hook_ext::component_hook(CliServer::add_facet))]
@@ -62,9 +65,29 @@ pub struct CliServer {
 	/// spelling it takes, ie `accept="text/ansi-term"` keeps color through a
 	/// pipe. Empty for ANSI to a terminal and markdown when stdout is none.
 	pub accept: Vec<MediaType>,
+	/// Whether a bare `beet` (no `--server`) dispatches through this server.
+	/// `true` by default; clear it beside a long-lived server, ie
+	/// `{(HttpServer, CliServer{default_boot:false})}`, so a bare run serves
+	/// and `--server=cli` renders once.
+	pub default_boot: bool,
+}
+
+impl Default for CliServer {
+	fn default() -> Self {
+		Self {
+			always: false,
+			accept: Vec::new(),
+			default_boot: true,
+		}
+	}
 }
 
 impl CliServer {
+	/// How long a dispatch waits for its scene to settle, every
+	/// [`TemplatePending`] drained and [`Loading`] reader landed, before it
+	/// fails rather than answering with a scene still arriving.
+	pub const SETTLE_DEADLINE: Duration = Duration::from_secs(30);
+
 	/// This server's [`RunningSet`] facet: dispatch the start request, resolve the
 	/// parked call with the response, and complete. There is no listener to close,
 	/// so it holds nothing open across the shutdown signal.
@@ -72,6 +95,7 @@ impl CliServer {
 		// an `always` dispatcher (the workspace command entry) acts on every
 		// start; otherwise `--server` decides, defaulting to acting.
 		let always = self.always;
+		let default_boot = self.default_boot;
 		let accept = self.accept.clone();
 		move |entity: &mut EntityCommands| {
 			RunningSet::<Request, Response>::add(
@@ -79,7 +103,11 @@ impl CliServer {
 				"cli",
 				move |request: &Request| {
 					always
-						|| ServerFilter::selects(request.params(), "cli", true)
+						|| ServerFilter::selects(
+							request.params(),
+							"cli",
+							default_boot,
+						)
 				},
 				move |entity, request, _shutdown| {
 					// the future owns its dispatch, so nothing borrows the input
@@ -150,6 +178,18 @@ async fn route_and_end(
 		.into_iter()
 		.find(|accept| !accept.is_empty())
 		.unwrap_or_else(default_accept);
+	// a one-shot answers with what its scene settles to, ie a reader's first
+	// answer landed, rather than what it shows the instant it loads; one
+	// never settling fails the run, naming what it waited on
+	#[cfg(feature = "std")]
+	if let Err(err) = TemplatePending::settle_before(
+		server.world(),
+		CliServer::SETTLE_DEADLINE,
+	)
+	.await
+	{
+		return server.queue(EndRun(Response::from(err))).await?;
+	}
 	// a server holds no dispatch of its own: hop down to the router child.
 	let response = server
 		.exchange_child(request.with_header::<header::Accept>(accept))
@@ -196,5 +236,83 @@ mod tests {
 			}
 			Body::Stream(_) => panic!("an argv body is never a stream"),
 		}
+	}
+
+	/// A `CliServer` cleared of `default_boot` dispatches only when
+	/// `--server=cli` names it, so it sits beside a long-lived server a bare
+	/// run boots.
+	#[beet_core::test]
+	async fn default_boot_waits_to_be_named() {
+		for (args, dispatched) in [("", 0), ("--server=cli", 1)] {
+			let log = Store::<Vec<&'static str>>::default();
+			let mut app = App::new();
+			app.add_plugins((MinimalPlugins, ServerPlugin));
+			let entity = app
+				.world_mut()
+				.spawn((
+					CliServer {
+						default_boot: false,
+						..default()
+					},
+					children![exchange_ext::handler(move |_| {
+						log.push("dispatched");
+						Response::ok()
+					})],
+				))
+				.id();
+			app.world_mut().flush();
+			app.world_mut()
+				.entity_mut(entity)
+				.call_with(
+					Request::from_cli_str(args),
+					OutHandler::<Response>::new(|_, _| Ok(())),
+				)
+				.unwrap();
+			for _ in 0..16 {
+				app.update();
+				AsyncRunner::tick(app.world()).await;
+			}
+			log.len().xpect_eq(dispatched);
+		}
+	}
+
+	/// A one-shot waits for its scene to settle, so a reader still loading
+	/// holds the dispatch until its answer lands.
+	#[cfg(feature = "std")]
+	#[beet_core::test]
+	async fn dispatches_once_settled() {
+		let log = Store::<Vec<&'static str>>::default();
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, ServerPlugin));
+		let reader = app.world_mut().spawn(Loading::InFlight).id();
+		let entity = app
+			.world_mut()
+			.spawn((CliServer::default(), children![exchange_ext::handler(
+				move |_| {
+					log.push("dispatched");
+					Response::ok()
+				}
+			)]))
+			.id();
+		app.world_mut().flush();
+		app.world_mut()
+			.entity_mut(entity)
+			.call_with(
+				Request::from_cli_str(""),
+				OutHandler::<Response>::new(|_, _| Ok(())),
+			)
+			.unwrap();
+		let pump = async |app: &mut App| {
+			for _ in 0..16 {
+				app.update();
+				AsyncRunner::tick(app.world()).await;
+				time_ext::sleep_millis(2).await;
+			}
+		};
+		pump(&mut app).await;
+		log.len().xpect_eq(0);
+		app.world_mut().entity_mut(reader).remove::<Loading>();
+		pump(&mut app).await;
+		log.len().xpect_eq(1);
 	}
 }

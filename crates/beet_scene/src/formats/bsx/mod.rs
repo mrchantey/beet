@@ -127,9 +127,11 @@
 //!         | "$res"  ":" component [ "." field ]
 //!         | "$entity" ":" [ name "/" ] component [ "." field ]
 //!         | "$entity" ":" [ name "/" ] "@" attribute
+//!         | "$param" ":" key init?
 //! component = the type as markup names it, ie Slider, or its def id, ie org.beet.ui#theme
 //! field     = a field path, eg count, user.name or rows.[0].name
-//! init      = "=" literal             record only, eg {$record:count=0}
+//! key       = a field name, eg filter or display_name
+//! init      = "=" literal             record or param, eg {$record:count=0}
 //! ```
 //!
 //! - `$record:` the nearest [`Record`], a [`FieldRef`], the `=init` the
@@ -167,6 +169,14 @@
 //!   page reads its own (`$entity:Instance/DocMeta.title`), in content
 //!   slotted into another as anywhere else. A binding never takes a step `>`
 //!   into the scene an instance shows.
+//! - `$entity:Type/..`, where `Type` names no `bx:ref` of the document but a
+//!   registered component, targets the nearest self-or-ancestor entity
+//!   carrying it, resolved lazily each sync pass as `Router` is, ie a scene
+//!   pushed under a robot reading its sensors,
+//!   `<Log value=$entity:AlvikRobot/LineSensors/>`. Components joined by `/`
+//!   step down from there, each to the one descendant carrying it, ie
+//!   `$entity:AlvikRobot/LeftWheel/WheelState.speed` reading a wheel beside
+//!   the scene; a step matching several warns and binds nothing.
 //! - `$entity:Name/@fill` binds an attribute, both ways, ie
 //!   `<rect stroke=$entity:bottom/@fill/>` follows the `fill` of
 //!   `<rect bx:ref="bottom" fill="red"/>`, and `$entity:@fill` is the element's
@@ -177,6 +187,15 @@
 //!   slotted into another document as anywhere else, at a path its fields
 //!   declare; a bare `$prop` reads them whole, and a bare `$record` the whole
 //!   nearest record
+//! - `$param:` a param of the request the process launched with, a
+//!   [`ParamRef`], read one way, ie `<FeedGenerator hostname=$param:hostname/>`
+//!   launched with `--hostname=feed.example.com`. An absent param writes its
+//!   `=init` default, ie `$param:hostname="example.com"`, which `--help`
+//!   lists, or with none leaves the field its authored or default value. A
+//!   bound field holds its `=init` from spawn, so it reads right before the
+//!   binding first syncs. Under a `ServerPlugin` each is
+//!   declared, optional and typed as its field, on its document's root, so
+//!   `--help` lists it and `RejectUnknownParams` accepts it
 //!
 //! Bindings work in attribute position (`value=$res:Theme.contrast`), text
 //! position (`{$record:name}`), as a component's field, a tag's attribute
@@ -362,7 +381,9 @@
 //!
 //! A generic type resolves by base name to its sole registered instantiation,
 //! as a tag exactly as in a spread, so `<Repeat>`, `<Sequence>` and
-//! `<RepeatTimes total_times=2>` all author directly.
+//! `<RepeatTimes total_times=2>` all author directly. Where several are
+//! registered a spread names one by its arguments, its short type path:
+//! `<Sequence {RunOn<Shaken>}>`.
 //!
 //! `<Tag/>` resolves a component or template by short type path, keys it in the
 //! body by its def id ([`DefIds`]), and spawns its own entity; `{Spread}` /

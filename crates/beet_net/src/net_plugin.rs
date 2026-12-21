@@ -3,7 +3,9 @@ use beet_core::prelude::*;
 
 /// Plugin that registers all beet_net types for world serialization.
 ///
-/// Includes [`StorePlugin`] for typed store and blob registration,
+/// Includes [`StorePlugin`] for typed store and blob registration, the
+/// reflected [`Request`] and [`Response`], the [`Fetch`] request leaf under
+/// `action`,
 /// [`AtprotoPlugin`] for account declarations under `dag_cbor` and, under
 /// the `vault` feature, `SecretsPlugin` (which brings `VaultPlugin`) for the
 /// `<Secrets>` declaration and the `vault` and `secrets` verbs.
@@ -13,6 +15,17 @@ pub struct NetPlugin;
 impl Plugin for NetPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<StorePlugin>();
+		// a request and its answer, reflected so a binding reads their parts
+		app.register_type::<Request>().register_type::<Response>();
+		// the request leaf, keeping its answer, on every target
+		#[cfg(feature = "action")]
+		app.register_type::<Fetch>();
+		// the service browser and the responder's declaration, authorable on
+		// every target, each driven by the platform's socket
+		#[cfg(feature = "mdns")]
+		app.install_types::<MdnsBrowserPlugin>()
+			.register_type::<MdnsBrowser>()
+			.register_type::<MdnsAdvertiser>();
 		// the external-process leaf, its relative `cwd` resolved against a
 		// local store; native std only, since it spawns a child process
 		#[cfg(all(feature = "std", not(target_arch = "wasm32")))]

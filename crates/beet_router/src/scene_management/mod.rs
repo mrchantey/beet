@@ -18,6 +18,11 @@
 
 // Shared core + HTTP scene server: no_std-friendly, gated on `scene`
 // since both load/save scenes through world serde.
+// the entry a binary carries in its image, loaded as its root scene
+#[cfg(feature = "scene")]
+mod baked_entry;
+#[cfg(feature = "scene")]
+pub use baked_entry::*;
 #[cfg(feature = "scene")]
 mod scene_root;
 #[cfg(feature = "scene")]

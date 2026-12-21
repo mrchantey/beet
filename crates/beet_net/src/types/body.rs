@@ -282,6 +282,14 @@ impl Body {
 		value.xok()
 	}
 
+	/// The bytes of an in-memory body, `None` for a stream.
+	pub fn as_bytes(&self) -> Option<&Bytes> {
+		match self {
+			Body::Bytes(bytes) => Some(bytes),
+			Body::Stream(_) => None,
+		}
+	}
+
 	/// Attempts to extract bytes without consuming a stream.
 	///
 	/// Returns `None` if this is a streaming body.

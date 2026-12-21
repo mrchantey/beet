@@ -15,14 +15,13 @@ use beet_core::prelude::*;
 /// The default policy dials immediately, then backs off 250ms doubling to a
 /// 10s ceiling, forever.
 #[derive(Debug, Clone, Component, Reflect)]
-#[reflect(Component)]
+#[reflect(Component, Default)]
 #[component(on_add = hook_ext::entity_hook(|entity| { entity.queue_async_local(connection_loop); }))]
 pub struct PersistentSocket {
-	/// The socket url to keep connected to, eg `ws://192.168.1.7:8338`.
-	/// [`Url`] carries no `Reflect` impl (its params ride a `MultiMap`), so the
-	/// field is reflect-opaque; construct via [`Self::new`].
-	#[reflect(ignore)]
-	pub url: Url,
+	/// The socket url to keep connected to, eg `ws://192.168.1.7:8338`, kept
+	/// as text so markup authors it (`<PersistentSocket url="ws://..">`) and
+	/// parsed at each dial.
+	pub url: SmolStr,
 	/// The certificates a `wss://` server is accepted by,
 	/// [`PeerTrust::PublicRoots`] by default.
 	#[reflect(default)]
@@ -32,11 +31,22 @@ pub struct PersistentSocket {
 	pub backoff: Backoff,
 }
 
+/// No url yet: markup builds from this, then writes the url.
+impl Default for PersistentSocket {
+	fn default() -> Self {
+		Self {
+			url: default(),
+			trust: default(),
+			backoff: Self::default_backoff(),
+		}
+	}
+}
+
 impl PersistentSocket {
 	/// A persistent socket to `url` with the default redial policy.
 	pub fn new(url: impl Into<Url>) -> Self {
 		Self {
-			url: url.into(),
+			url: url.into().to_string().into(),
 			trust: default(),
 			backoff: Self::default_backoff(),
 		}
@@ -78,8 +88,11 @@ async fn connection_loop(entity: AsyncEntity) -> Result {
 		// dial until connected, backing off to the ceiling
 		let mut frames = config.backoff.iter();
 		let socket = loop {
-			match Socket::connect_with_trust(&config.url, config.trust.clone())
-				.await
+			match Socket::connect_with_trust(
+				config.url.as_str(),
+				config.trust.clone(),
+			)
+			.await
 			{
 				Ok(socket) => break socket,
 				Err(err) => {

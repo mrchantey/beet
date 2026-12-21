@@ -75,17 +75,24 @@ impl MDnsService {
 	}
 }
 
-/// Config component describing a service type to browse for.
+/// Config component describing a service type to browse for, each instance
+/// found logged and kept as an [`MDnsService`] entity.
 ///
 /// Spawn an entity carrying this (and, on the driving side, the socket) to start
-/// a browser. The agnostic engine only reads the `service_type`; the
+/// a browser, ie `<MdnsBrowser service_type="_http._tcp.local"/>`. The agnostic
+/// engine only reads the `service_type`; the
 /// [`UdpEndpoint`](crate::udp::UdpEndpoint) the socket is opened from is supplied
 /// by the driver ([`MdnsBrowser::run`] on std), keeping this component
 /// platform-free.
-#[derive(Debug, Clone, Component)]
+#[derive(Debug, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
 pub struct MdnsBrowser {
 	/// The DNS-SD service type to enumerate, e.g. `_http._tcp.local`.
 	pub service_type: SmolStr,
+}
+
+impl Default for MdnsBrowser {
+	fn default() -> Self { Self::http() }
 }
 
 impl MdnsBrowser {
@@ -231,6 +238,7 @@ fn reconcile_instance(
 
 	if goodbye {
 		if let Some((entity, _)) = existing {
+			info!("mdns: {instance} left");
 			commands.entity(entity).despawn();
 		}
 		return;
@@ -252,6 +260,7 @@ fn reconcile_instance(
 		}
 		// First sighting: spawn a new service entity.
 		None => {
+			info!("mdns: found {instance} at {}:{}", next.host, next.port);
 			commands.spawn(next);
 		}
 	}

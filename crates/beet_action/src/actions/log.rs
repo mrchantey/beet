@@ -5,8 +5,15 @@ use beet_core::prelude::*;
 /// Logs a message when called, then returns [`Outcome::PASS`].
 ///
 /// With a `message` it logs that string, otherwise it names the caller: its
-/// [`Name`] when it has one, else its entity id. Logs at info level via the
-/// `log` crate, visible on every platform.
+/// [`Name`] when it has one, else its entity id. A `value` follows it, read at
+/// call time, so a scene logs live state by binding it, ie a component on a
+/// named entity:
+///
+/// ```bsx
+/// <Log message="pose" value=$entity:robot/RobotPose/>
+/// ```
+///
+/// Logs at info level via the `log` crate, visible on every platform.
 ///
 /// # Example
 /// ```
@@ -22,14 +29,21 @@ pub async fn Log(
 	/// The message to log; absent names the caller instead.
 	#[field]
 	message: Option<SmolStr>,
+	/// A value logged after the message, usually a binding.
+	#[field]
+	value: Option<Value>,
 	cx: ActionContext,
 ) -> Result<Outcome> {
-	match message {
-		Some(message) => info!("{message}"),
+	let head = match message {
+		Some(message) => message.to_string(),
 		None => match cx.caller.get(|name: &Name| name.to_string()).await {
-			Ok(name) => info!("Running: {name}"),
-			Err(_) => info!("Running: {}", cx.id()),
+			Ok(name) => format!("Running: {name}"),
+			Err(_) => format!("Running: {}", cx.id()),
 		},
+	};
+	match value {
+		Some(value) => info!("{head}: {value}"),
+		None => info!("{head}"),
 	}
 	Outcome::PASS.xok()
 }
@@ -39,6 +53,7 @@ impl Log {
 	pub fn new(message: impl Into<SmolStr>) -> Self {
 		Self {
 			message: Some(message.into()),
+			value: None,
 		}
 	}
 }

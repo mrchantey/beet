@@ -28,10 +28,22 @@ use crate::prelude::*;
 /// 	})
 /// 	.unwrap()
 /// 	.xpect_true();
+/// Inert::holds(&world, child).xpect_true();
 /// ```
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct Inert;
+
+impl Inert {
+	/// Whether `entity` or an ancestor is [`Inert`], the check for code
+	/// holding the [`World`] rather than a system's [`AncestorQuery`], ie a
+	/// hook's queued command claiming hardware.
+	pub fn holds(world: &World, entity: Entity) -> bool {
+		AncestorQuery::world_lineage(world, entity)
+			.into_iter()
+			.any(|entity| world.get::<Inert>(entity).is_some())
+	}
+}
 
 /// Marks an [`Inert`] tree whose host answers real requests itself, a
 /// Cloudflare Worker or a browser's service worker: nothing in it starts

@@ -152,9 +152,10 @@ fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 		"prop" => (BindingSource::Prop, AddressRoot::Value),
 		"res" => (BindingSource::Res, AddressRoot::Resources),
 		"entity" => (BindingSource::Entity, AddressRoot::Entities),
+		"param" => (BindingSource::Param, AddressRoot::Value),
 		other => bevybail!(
 			"unknown reference scheme `${other}`, expected `entity`, `record`, \
-			 `prop`, `res` or `token`, ie `$entity:name` or `$record:count`"
+			 `prop`, `res`, `token` or `param`, ie `$entity:name` or `$record:count`"
 		),
 	};
 	if !cursor.eat(":") {
@@ -166,7 +167,8 @@ fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 			.chars()
 			.next()
 			.is_none_or(|ch| matches!(ch, '}' | ')' | ']' | ',' | '"'));
-		if root == AddressRoot::Value && ends {
+		if root == AddressRoot::Value && ends && source != BindingSource::Param
+		{
 			return Reference::Binding(BindingExpr {
 				source,
 				address: default(),
@@ -183,9 +185,20 @@ fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 		&& !written.contains(['/', '.', '#', '@', '>', '['])
 	{
 		if cursor.peek() == Some('=') {
-			bevybail!("an `=init` is only valid on a `$record` binding");
+			bevybail!(
+				"an `=init` is only valid on a `$record` or `$param` binding"
+			);
 		}
 		return Reference::Entity(written.into()).xok();
+	}
+	// a launch param is one flag, named as a field is
+	if source == BindingSource::Param && !field_name_ext::is_valid(written) {
+		bevybail!(
+			"`$param:{written}` names no param, a param is a field name, ie \
+			 `$param:{}` for `--{}`",
+			field_name_ext::nearest(written),
+			field_name_ext::flag(&field_name_ext::nearest(written)),
+		);
 	}
 	let address = SceneAddress::parse(written, root)?;
 	if address.place().len() > 1 {
@@ -194,10 +207,13 @@ fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 			 reaches into the scene an instance shows"
 		);
 	}
-	// an optional `=literal` initializer, `$record` only.
+	// an optional `=literal` initializer, `$record` and `$param` only: a
+	// record field's value until it is written, a param's when its flag is absent
 	let init = if cursor.peek() == Some('=') {
-		if source != BindingSource::Record {
-			bevybail!("an `=init` is only valid on a `$record` binding");
+		if !matches!(source, BindingSource::Record | BindingSource::Param) {
+			bevybail!(
+				"an `=init` is only valid on a `$record` or `$param` binding"
+			);
 		}
 		cursor.bump();
 		Some(parse_literal(cursor)?)
@@ -357,7 +373,8 @@ fn parse_ident_value(cursor: &mut Cursor) -> Result<DataLiteral> {
 }
 
 /// Parse a named literal `Name`, `Name(..)`, or `Name { .. }`, the form shared
-/// by enum variants and spread components/templates.
+/// by enum variants and spread components/templates. A generic type's name
+/// carries its arguments, `RunOn<Shaken>`, spelled as its short type path.
 fn parse_named_literal(cursor: &mut Cursor) -> Result<NamedLiteral> {
 	cursor.skip_ws();
 	let name =
@@ -365,11 +382,46 @@ fn parse_named_literal(cursor: &mut Cursor) -> Result<NamedLiteral> {
 	if name.is_empty() {
 		bevybail!("expected a name in spread or enum value");
 	}
+	let name = match cursor.peek() {
+		Some('<') => format!("{name}{}", parse_generic_args(cursor)?).into(),
+		_ => SmolStr::from(name),
+	};
 	let fields = parse_named_fields(cursor)?;
-	Ok(NamedLiteral {
-		name: name.into(),
-		fields,
-	})
+	Ok(NamedLiteral { name, fields })
+}
+
+/// Parse a balanced `<..>` argument list trailing a type name, normalized to
+/// the short type path's spelling, `<A, B<C>>`, so it resolves exactly.
+fn parse_generic_args(cursor: &mut Cursor) -> Result<String> {
+	let mut args = String::new();
+	let mut depth = 0usize;
+	loop {
+		match cursor.peek() {
+			Some(ch @ ('<' | '(')) => {
+				depth += 1;
+				args.push(ch);
+			}
+			Some(ch @ ('>' | ')')) => {
+				depth = depth.checked_sub(1).ok_or_else(|| {
+					bevyhow!("unbalanced `{ch}` in generic arguments")
+				})?;
+				args.push(ch);
+			}
+			Some(',') => args.push_str(", "),
+			Some(ch) if ch.is_whitespace() => {}
+			Some(ch) if ch.is_alphanumeric() || ch == '_' || ch == ':' => {
+				args.push(ch)
+			}
+			Some(ch) => {
+				bevybail!("unexpected {ch:?} in generic arguments")
+			}
+			None => bevybail!("unclosed `<` in generic arguments"),
+		}
+		cursor.bump();
+		if depth == 0 {
+			return args.xok();
+		}
+	}
 }
 
 /// Parse the fields trailing a name: nothing (unit), `(..)` (tuple), or `{..}`
@@ -495,6 +547,34 @@ mod test {
 	}
 
 	#[crate::test]
+	fn spread_generic_instantiation() {
+		let SpreadExpr::Named(named) =
+			parse_spread(&mut Cursor::new("RunOn<Shaken>")).unwrap()
+		else {
+			panic!("expected a named spread");
+		};
+		named.name.as_str().xpect_eq("RunOn<Shaken>");
+		let SpreadExpr::Tuple(items) = parse_spread(&mut Cursor::new(
+			"(Sequence<(),()>, Pair<A,B<C>>{x:1})",
+		))
+		.unwrap() else {
+			panic!("expected a tuple spread");
+		};
+		let names = items
+			.iter()
+			.map(|item| match item {
+				SpreadItem::Named(named) => named.name.to_string(),
+				SpreadItem::Binding(_) => panic!("expected a name"),
+			})
+			.collect::<Vec<_>>();
+		names.xpect_eq(vec![
+			"Sequence<(), ()>".to_string(),
+			"Pair<A, B<C>>".to_string(),
+		]);
+		parse_spread(&mut Cursor::new("RunOn<Shaken")).xpect_err();
+	}
+
+	#[crate::test]
 	fn spread_named_and_tuple() {
 		let SpreadExpr::Named(named) =
 			parse_spread(&mut Cursor::new("MyComponent{foo:\"bar\"}")).unwrap()
@@ -540,6 +620,13 @@ mod test {
 		parsed
 			.init
 			.xpect_eq(Some(DataLiteral::Scalar(Value::Str("x".into()))));
+		// a launch param's default, written while its flag is absent
+		let parsed = binding("$param:hostname=\"example.com\"");
+		parsed.source.xpect_eq(BindingSource::Param);
+		parsed.address.to_string().xpect_eq("hostname");
+		parsed.init.xpect_eq(Some(DataLiteral::Scalar(Value::Str(
+			"example.com".into(),
+		))));
 	}
 
 	#[crate::test]
@@ -615,6 +702,16 @@ mod test {
 			parsed.source.xpect_eq(source);
 			parsed.address.xpect_eq(SceneAddress::default());
 		}
+	}
+
+	#[crate::test]
+	fn param_binding() {
+		let parsed = binding("$param:display_name");
+		parsed.source.xpect_eq(BindingSource::Param);
+		parsed.address.to_string().xpect_eq("display_name");
+		parse_err("$param").xpect_contains("expected `:`");
+		parse_err("$param:display-name")
+			.xpect_contains("`$param:display_name`");
 	}
 
 	#[crate::test]

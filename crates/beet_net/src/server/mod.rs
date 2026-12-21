@@ -150,8 +150,17 @@ mod boot_watch;
 mod mini_http_server;
 #[cfg(feature = "std")]
 pub(crate) use boot_watch::*;
-#[cfg(feature = "std")]
+// The server types' registrations, on every target a server runs on (the esp
+// firmware's among them); the boot watch and request stats ride std.
+#[cfg(feature = "action")]
 mod server_plugin;
+// a `$param:` binding's param, declared on its document's root
+#[cfg(feature = "action")]
+mod launch_params;
+#[cfg(feature = "action")]
+pub use launch_params::LAUNCH_PARAMS;
+#[cfg(feature = "action")]
+pub(crate) use launch_params::declare_launch_param;
 // Classify accepted connections by their first bytes (TLS ClientHello vs
 // plaintext http) with replay: the seam that lets a `Tls` listener keep
 // serving plaintext peers, and any socket listener answer a browser `GET`.
@@ -164,5 +173,5 @@ pub mod stream_sniff;
 	not(target_arch = "wasm32")
 ))]
 pub use echo_http_server::*;
-#[cfg(feature = "std")]
+#[cfg(feature = "action")]
 pub use server_plugin::*;

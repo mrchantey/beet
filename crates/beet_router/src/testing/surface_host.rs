@@ -169,7 +169,11 @@ pub trait SurfaceHost {
 }
 
 /// Whether `page` shows each of `texts` in order, each after the end of the
-/// one before it.
+/// one before it, read by the surface hosts.
+#[cfg(any(
+	feature = "tui",
+	all(feature = "webdriver", not(target_arch = "wasm32"))
+))]
 pub(crate) fn shows_in_order(page: &str, texts: &[&str]) -> bool {
 	texts
 		.iter()
@@ -222,8 +226,13 @@ macro_rules! on_every_surface {
 }
 pub use crate::on_every_surface;
 
-
-#[cfg(test)]
+#[cfg(all(
+	test,
+	any(
+		feature = "tui",
+		all(feature = "webdriver", not(target_arch = "wasm32"))
+	)
+))]
 mod test {
 	use super::*;
 

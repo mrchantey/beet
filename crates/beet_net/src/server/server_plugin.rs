@@ -6,8 +6,9 @@ use beet_core::prelude::*;
 /// Plugin for running Bevy HTTP servers.
 ///
 /// Sets up the async runtime needed for action-based exchange handling,
-/// registers reflection for the server component and event types, and warns
-/// of an [`HttpServer`] nothing boots. The
+/// registers reflection for the server component and event types, and under
+/// `std` warns of an [`HttpServer`] nothing boots. Builds on no_std, so an
+/// embedded entry declares its own `<HttpServer {CallOnReady}>`. The
 /// [`HttpServer`] backend is chosen at first start
 /// ([`HttpServer::try_install_default_backend`]).
 #[derive(Default)]
@@ -20,7 +21,6 @@ impl Plugin for ServerPlugin {
 			.register_type::<HttpServer>()
 			.register_type::<ServerLimits>()
 			.register_type::<Listening>()
-			.register_type::<Tls>()
 			// the markup load verb, so an `<HttpServer>` entry, a `{CallOnReady}`
 			// script or behavior scene resolves it.
 			.register_type::<CallOnReady>()
@@ -44,9 +44,17 @@ impl Plugin for ServerPlugin {
 				>(),
 			));
 
+		// a scene's `$param:` binding lists its param where the launch request
+		// arrives, for `--help` and `RejectUnknownParams`
+		app.add_observer(declare_launch_param);
+
+		// the listener's certificate, std's alone like its tls module
+		#[cfg(feature = "std")]
+		app.register_type::<Tls>();
+
 		// the repl reads a real stdin on a background thread, so it exists only
 		// where there is one.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 		app.register_type::<ReplServer>();
 
 		// a start whose `--server` selected no facet fails the call in the
@@ -64,6 +72,7 @@ impl Plugin for ServerPlugin {
 
 		// a server spawned with nothing to call it says so, rather than
 		// staying silent, where a clock times its grace
+		#[cfg(feature = "std")]
 		app.init_resource::<BootWatch>().add_systems(
 			PostUpdate,
 			BootWatch::watch.run_if(resource_exists::<Time<Real>>),

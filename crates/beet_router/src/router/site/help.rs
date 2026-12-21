@@ -332,9 +332,26 @@ pub(crate) struct RouteParam {
 	pub short: Option<String>,
 	/// The param description, if any.
 	pub description: Option<String>,
+	/// What an absent param leaves, if declared, ie a `$param:` binding's
+	/// `=init`.
+	pub default: Option<String>,
 }
 
 impl RouteParam {
+	/// A default as its flag is written, ie `example.com` or `7`: a scalar
+	/// other than `false`, which every absent flag already is. A composite
+	/// default reads as no flag's spelling, so it is left out.
+	fn written_default(value: &Value) -> Option<String> {
+		match value {
+			Value::Str(_)
+			| Value::Int(_)
+			| Value::Uint(_)
+			| Value::Float(_)
+			| Value::Bool(true) => Some(value.to_string()),
+			_ => None,
+		}
+	}
+
 	/// The rows `field` lists as: itself, or for a dotted group one row per
 	/// member at any depth, ie `theme.primary`, required only where every
 	/// group above it is.
@@ -345,6 +362,7 @@ impl RouteParam {
 			required: field.is_required(),
 			short: field.short().map(|short| short.to_string()),
 			description: field.description().map(String::from),
+			default: field.default_value().and_then(Self::written_default),
 		};
 		let members = field.members();
 		if members.is_empty() {
@@ -496,9 +514,10 @@ fn route_entry_item(entry: RouteEntry) -> impl Bundle {
 }
 
 /// A route's params as a table: name (with any short flag), the concrete `kind`
-/// (Rust type), whether it is required, and a description column when any param
-/// carries one.
+/// (Rust type), whether it is required, and a default and a description column
+/// when any param carries one.
 fn params_table(params: Vec<RouteParam>) -> impl Bundle {
+	let with_default = params.iter().any(|param| param.default.is_some());
 	let with_desc = params.iter().any(|param| param.description.is_some());
 	let rows: Vec<_> = params
 		.into_iter()
@@ -509,6 +528,7 @@ fn params_table(params: Vec<RouteParam>) -> impl Bundle {
 				required,
 				short,
 				description,
+				default,
 			} = param;
 			// fold a short flag into the name cell, eg `release (-r)`
 			let name = match short {
@@ -516,6 +536,8 @@ fn params_table(params: Vec<RouteParam>) -> impl Bundle {
 				None => name,
 			};
 			let required = if required { "yes" } else { "no" };
+			let default_cell = with_default
+				.then(|| rsx! { <td>{default.unwrap_or_default()}</td> });
 			let desc_cell = with_desc
 				.then(|| rsx! { <td>{description.unwrap_or_default()}</td> });
 			rsx! {
@@ -523,11 +545,13 @@ fn params_table(params: Vec<RouteParam>) -> impl Bundle {
 					<td>{name}</td>
 					<td>{kind}</td>
 					<td>{required.to_string()}</td>
+					{default_cell}
 					{desc_cell}
 				</tr>
 			}
 		})
 		.collect();
+	let default_header = with_default.then(|| rsx! { <th>"default"</th> });
 	let desc_header = with_desc.then(|| rsx! { <th>"description"</th> });
 	rsx! {
 		<Table>
@@ -535,6 +559,7 @@ fn params_table(params: Vec<RouteParam>) -> impl Bundle {
 				<th>"name"</th>
 				<th>"kind"</th>
 				<th>"required"</th>
+				{default_header}
 				{desc_header}
 			</tr>
 			{rows}

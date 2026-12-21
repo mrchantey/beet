@@ -49,6 +49,11 @@ use std::collections::BTreeMap;
 /// window is a [`PageWindow`]: its rows are drawn as the window's records
 /// land, so a page rendered once, ie an http `GET`, holds them.
 ///
+/// Oldest first by default, a chat read downward to its tail.
+/// [`newest_first`](Self::newest_first) turns it over, a feed: the newest
+/// post on top, the follow pinned to the top and older posts read in near the
+/// bottom, `<ThreadView newest_first=true {ThreadRef($entity:feed)}/>`.
+///
 /// Log posts render as dividers, a join naming its actor. The view reads
 /// what is shown ([`ThreadRecords::shown`]): an edited post shows its new
 /// body and that it was edited, a deleted one that it was, with no body, and
@@ -59,12 +64,24 @@ use std::collections::BTreeMap;
 #[reflect(Component, Default)]
 #[require(ThreadRows)]
 #[component(on_add = thread_view_on_add)]
-pub struct ThreadView;
+pub struct ThreadView {
+	/// Draw the newest post first, ie a feed, rather than the oldest.
+	#[reflect(default)]
+	pub newest_first: bool,
+}
 
 impl ThreadView {
-	/// A view bound to `thread`. Its scroll container is attached in `on_add`,
-	/// so the bundle works both as a direct spawn and as a markup spread.
-	pub fn new(thread: Entity) -> impl Bundle { (Self, ThreadRef(thread)) }
+	/// A view bound to `thread`, oldest first. Its scroll container is
+	/// attached in `on_add`, so the bundle works both as a direct spawn and
+	/// as a markup spread.
+	pub fn new(thread: Entity) -> impl Bundle {
+		(Self::default(), ThreadRef(thread))
+	}
+
+	/// A view bound to `thread`, newest first.
+	pub fn newest_first(thread: Entity) -> impl Bundle {
+		(Self { newest_first: true }, ThreadRef(thread))
+	}
 }
 
 /// A [`ThreadView`]'s rows: the row entity of each loaded post, and the
@@ -365,11 +382,11 @@ pub(crate) struct ThreadRowsDraw<'w, 's> {
 		'w,
 		's,
 		(
+			&'static ThreadView,
 			&'static ThreadRef,
 			&'static mut ThreadRows,
 			Option<&'static mut ThreadScroll>,
 		),
-		With<ThreadView>,
 	>,
 	documents: Query<'w, 's, &'static mut Record, With<ThreadRow>>,
 }
@@ -390,7 +407,8 @@ impl ThreadRowsDraw<'_, '_> {
 			views,
 			documents,
 		} = self;
-		let Ok((thread_ref, mut rows, mut thread_scroll)) = views.get_mut(view)
+		let Ok((thread_view, thread_ref, mut rows, mut thread_scroll)) =
+			views.get_mut(view)
 		else {
 			return;
 		};
@@ -446,27 +464,38 @@ impl ThreadRowsDraw<'_, '_> {
 				None => spawned.push((id, document)),
 			}
 		}
-		// a row landing above one already drawn shifts what a scrolled up
-		// reader sees
-		let newest_drawn = rows.rows.keys().next_back().copied();
-		if spawned
-			.iter()
-			.any(|(id, _)| newest_drawn.is_some_and(|newest| *id < newest))
+		// a row landing above one already drawn shifts what a scrolled
+		// reader sees: an older one oldest first, a newer one newest first
+		let newest_first = thread_view.newest_first;
+		let lands_above = |id: PostId| match newest_first {
+			false => {
+				rows.rows.keys().next_back().is_some_and(|last| id < *last)
+			}
+			true => rows.rows.keys().next().is_some_and(|first| id > *first),
+		};
+		if spawned.iter().any(|(id, _)| lands_above(*id))
 			&& let Some(thread_scroll) = thread_scroll.as_mut()
 		{
 			thread_scroll.keep_place = FOLLOW_FRAMES;
 		}
-		// newest first, so each row's successor is already in place
-		spawned.sort_by_key(|(id, _)| core::cmp::Reverse(*id));
+		// each row's successor is placed first: the newer row oldest first,
+		// the older row newest first
+		match newest_first {
+			false => spawned.sort_by_key(|(id, _)| core::cmp::Reverse(*id)),
+			true => spawned.sort_by_key(|(id, _)| *id),
+		}
 		for (id, document) in spawned {
-			let next = rows
-				.rows
-				.range((
-					core::ops::Bound::Excluded(id),
-					core::ops::Bound::Unbounded,
-				))
-				.next()
-				.map(|(_, row)| *row);
+			let next = match newest_first {
+				false => rows
+					.rows
+					.range((
+						core::ops::Bound::Excluded(id),
+						core::ops::Bound::Unbounded,
+					))
+					.next(),
+				true => rows.rows.range(..id).next_back(),
+			}
+			.map(|(_, row)| *row);
 			let row = commands
 				.spawn((ThreadRow(id), post_row(&document), document))
 				.id();
@@ -570,15 +599,12 @@ fn place_row(
 /// before the view has drawn them and held the reader's place.
 pub(crate) fn read_older_on_scroll(
 	mut commands: AsyncCommands,
-	views: Query<
-		(Entity, &ThreadRef, &ThreadScroll, &ThreadRows),
-		With<ThreadView>,
-	>,
+	views: Query<(Entity, &ThreadView, &ThreadRef, &ThreadScroll, &ThreadRows)>,
 	windows: Query<&ThreadRecords, (With<ThreadStore>, Without<ReadingOlder>)>,
 	tree: RenderTreeQuery,
 	scrolls: Query<&ScrollPosition>,
 ) {
-	for (view, thread_ref, thread_scroll, rows) in views.iter() {
+	for (view, thread_view, thread_ref, thread_scroll, rows) in views.iter() {
 		let window = thread_ref.thread();
 		if thread_scroll.keep_place > 0
 			|| !windows.get(window).is_ok_and(|records| {
@@ -593,7 +619,10 @@ pub(crate) fn read_older_on_scroll(
 				.iter_ancestors_inclusive(view)
 				.filter_map(|entity| scrolls.get(entity).ok())
 				.find(|scroll| scroll.max.y > 0)
-				.is_some_and(|scroll| scroll.offset.y <= READ_OLDER_WITHIN);
+				.is_some_and(|scroll| match thread_view.newest_first {
+					false => scroll.offset.y <= READ_OLDER_WITHIN,
+					true => scroll.offset.y >= scroll.max.y - READ_OLDER_WITHIN,
+				});
 		if near_oldest {
 			commands.entity(window).insert(ReadingOlder);
 			commands.run(async move |world: AsyncWorld| -> Result {
@@ -606,7 +635,7 @@ pub(crate) fn read_older_on_scroll(
 	}
 }
 
-/// How near its top, in cells, a view's scroll reads older posts.
+/// How near its oldest end, in cells, a view's scroll reads older posts.
 const READ_OLDER_WITHIN: i32 = 2;
 
 /// Marks a window reading its older posts, so a view asks once at a time.
@@ -615,8 +644,9 @@ pub struct ReadingOlder;
 
 /// Follow-on-append: when a [`ThreadView`]'s rows change (a post was added
 /// or grew) *or* its rows spawn in, arm a follow, then for the next
-/// few frames pin every scroll container showing the transcript to the bottom
-/// by parking its offset past the end. `clamp_scroll_positions` re-clamps that
+/// few frames pin every scroll container showing the transcript to its tail,
+/// the bottom or for a [`newest_first`](ThreadView::newest_first) view the
+/// top, by parking its offset past that end. `clamp_scroll_positions` re-clamps that
 /// to the true max against the laid-out content.
 ///
 /// The follow spans frames rather than landing in one because the geometry
@@ -637,10 +667,7 @@ pub struct ReadingOlder;
 /// the follow moves the reader's offset by that growth, so the rows they were
 /// reading stay put.
 pub(crate) fn follow_thread_scroll(
-	views: Query<
-		(Entity, Ref<ThreadRows>, Option<Ref<Children>>),
-		With<ThreadView>,
-	>,
+	views: Query<(Entity, &ThreadView, Ref<ThreadRows>, Option<Ref<Children>>)>,
 	children: Query<&Children>,
 	// the transcript and every container it renders inside, innermost first:
 	// ancestry is visual, so a router page reaches the surface scrollport
@@ -650,7 +677,7 @@ pub(crate) fn follow_thread_scroll(
 	mut transcripts: Query<&mut ThreadScroll>,
 	mut scrolls: Query<&mut ScrollPosition>,
 ) {
-	for (view, drawn, rows) in views.iter() {
+	for (view, thread_view, drawn, rows) in views.iter() {
 		// the transcript container is the view entity itself (the `<div>` merges
 		// onto it on insert) or a descendant carrying `ThreadScroll`.
 		let Some(transcript) = std::iter::once(view)
@@ -669,7 +696,12 @@ pub(crate) fn follow_thread_scroll(
 			.filter_map(|entity| scrolls.get(*entity).ok())
 			.find(|scroll| scroll.max.y > 0);
 		let max = scroller.map(|scroll| scroll.max.y).unwrap_or_default();
-		let at_bottom = scroller.is_none_or(|scroll| scroll.at_bottom());
+		// the tail is the bottom oldest first, the top newest first
+		let at_tail =
+			scroller.is_none_or(|scroll| match thread_view.newest_first {
+				false => scroll.at_bottom(),
+				true => scroll.offset.y <= 0,
+			});
 		let new_content =
 			drawn.is_changed() || rows.is_some_and(|rows| rows.is_changed());
 		let Ok(mut thread_scroll) = transcripts.get_mut(transcript) else {
@@ -697,7 +729,7 @@ pub(crate) fn follow_thread_scroll(
 		// with the geometry stable and no new content, wherever the reader has
 		// left the scroll *is* their intent: at the bottom means keep tailing.
 		if !new_content && max == thread_scroll.last_max {
-			thread_scroll.following = at_bottom;
+			thread_scroll.following = at_tail;
 		}
 		// new posts, or rows still laying out (the extent is still moving, and
 		// which container scrolls can change hands as the transcript outgrows
@@ -712,10 +744,14 @@ pub(crate) fn follow_thread_scroll(
 			continue;
 		}
 		thread_scroll.pending_follow -= 1;
-		// `clamp_scroll_positions` settles each of these to its own bottom
+		// `clamp_scroll_positions` settles each of these to its own tail
+		let tail = match thread_view.newest_first {
+			false => ScrollPosition::END,
+			true => ScrollPosition::START,
+		};
 		for entity in path {
 			if let Ok(mut scroll) = scrolls.get_mut(entity) {
-				scroll.offset.y = ScrollPosition::END;
+				scroll.offset.y = tail;
 			}
 		}
 	}
@@ -921,6 +957,43 @@ mod test {
 		app.update();
 		app.update();
 		row_count(&app, view).xpect_eq(2);
+	}
+
+	/// A newest first view draws each row above the older ones, however
+	/// the posts arrive.
+	#[beet_core::test]
+	fn draws_newest_first() {
+		let mut app = App::new();
+		app.add_plugins(MinimalPlugins).install_types::<(
+			RecordPlugin,
+			ThreadPlugin,
+			ThreadUiPlugin,
+		)>();
+		let thread = app
+			.world_mut()
+			.spawn((Thread::default(), ThreadRecords::default()))
+			.id();
+		let view = app.world_mut().spawn(ThreadView::newest_first(thread)).id();
+		push_post(&mut app, thread, "first");
+		push_post(&mut app, thread, "second");
+		app.update();
+		app.update();
+		push_post(&mut app, thread, "third");
+		app.update();
+		app.update();
+		let world = app.world();
+		world
+			.entity(view)
+			.get::<Children>()
+			.unwrap()
+			.iter()
+			.filter_map(|child| world.get::<ThreadRow>(child))
+			.map(|row| row.0)
+			.collect::<Vec<_>>()
+			.windows(2)
+			.all(|pair| pair[0] > pair[1])
+			.xpect_true();
+		row_count(&app, view).xpect_eq(3);
 	}
 
 	/// The same live tail, but with the view built through the template

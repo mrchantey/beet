@@ -576,9 +576,8 @@ mod test {
 			serve(r#"RequestProps{pin:["mode"]}"#, false).await;
 		text(&mut world, root, Request::from_cli_str("card --help"))
 			.await
-			.xpect_contains(
-				"<td>title</td><td>string</td><td>no</td><td>The heading</td>",
-			)
+			.xpect_contains("<td>title</td><td>string</td><td>no</td>")
+			.xpect_contains("<td>The heading</td>")
 			.xpect_contains("<td>count</td>")
 			.xnot()
 			.xpect_contains("<td>mode</td>");
@@ -777,9 +776,8 @@ mod test {
 			.xpect_contains("<b>4</b>");
 		text(&mut world, root, Request::from_cli_str("card --help"))
 			.await
-			.xpect_contains(
-				"<td>title</td><td>string</td><td>no</td><td>The heading</td>",
-			)
+			.xpect_contains("<td>title</td><td>string</td><td>no</td>")
+			.xpect_contains("<td>The heading</td>")
 			.xnot()
 			.xpect_contains("<td>mode</td>");
 		refusal(&mut world, root, Request::get("card?titel=x"))

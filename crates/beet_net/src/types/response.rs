@@ -37,12 +37,17 @@ use core::convert::Infallible;
 /// let response = Response::ok();
 /// assert_eq!(response.status(), StatusCode::OK);  // From ResponseParts
 /// ```
-#[derive(Debug, Component, Get)]
+///
+/// Reflected but for its body, so a binding reads its parts, ie
+/// `$entity:example/Response.parts.status`.
+#[derive(Debug, Component, Get, Reflect)]
+#[reflect(Component)]
 #[require(ResponseMarker = ResponseMarker{_sealed:()})]
 pub struct Response {
 	/// The response metadata including status code and headers.
 	pub parts: ResponseParts,
 	/// The response body, which may be bytes or a stream.
+	#[reflect(ignore)]
 	pub body: Body,
 }
 

@@ -23,8 +23,13 @@ use beet_core::prelude::*;
 /// let custom = StatusCode::new(201);
 /// assert!(custom.is_ok());
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// Reflected opaque, so a binding reads it as one value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
+#[reflect(opaque)]
+#[reflect(Debug, PartialEq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub struct StatusCode(u16);
 
 impl Default for StatusCode {

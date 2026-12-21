@@ -253,7 +253,14 @@ fn sync_reflect_sources(
 		) else {
 			continue;
 		};
-		let Some(target) = source.target.resolve(world, entity) else {
+		// a descendant target found before is kept while it still holds
+		let Some(target) = cache
+			.source_targets
+			.get(&entity)
+			.copied()
+			.filter(|last| source.target.still_resolves(world, entity, *last))
+			.or_else(|| source.target.resolve(world, entity))
+		else {
 			continue;
 		};
 		if world.get_entity(target).is_err() {
@@ -334,8 +341,17 @@ pub(crate) fn sync_reflect_field_bindings(world: &mut World) {
 			) else {
 				continue;
 			};
-			// silently skipped until a lazy reserved target resolves.
-			let Some(target) = binding.target.resolve(world, entity) else {
+			// silently skipped until a lazy reserved target resolves, a
+			// descendant target found before kept while it still holds
+			let Some(target) = cache
+				.reserved_targets
+				.get(&entity)
+				.copied()
+				.filter(|last| {
+					binding.target.still_resolves(world, entity, *last)
+				})
+				.or_else(|| binding.target.resolve(world, entity))
+			else {
 				continue;
 			};
 			if world.get_entity(target).is_err() {
@@ -344,10 +360,13 @@ pub(crate) fn sync_reflect_field_bindings(world: &mut World) {
 			// a reserved target resolving for the first time (or to a new
 			// entity, eg a reparent) forces a read-back: the component's change
 			// tick may have fired long before the marker became reachable.
-			let target_resolved =
-				matches!(binding.target, BindingTarget::Reserved(_))
-					&& cache.reserved_targets.insert(entity, target)
-						!= Some(target);
+			let target_resolved = matches!(
+				binding.target,
+				BindingTarget::Reserved(_) | BindingTarget::Descendant { .. }
+			) && cache
+				.reserved_targets
+				.insert(entity, target)
+				!= Some(target);
 			let access = binding.access();
 			if value_changed {
 				// read direction: the Value (document-driven or edited) writes the field.
