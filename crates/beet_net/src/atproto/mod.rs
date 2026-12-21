@@ -94,6 +94,8 @@ mod bsky;
 mod converge;
 mod dry_run_pds;
 mod emulator_pds;
+// its gate's channels are `std`'s alone
+#[cfg(feature = "std")]
 mod gated_pds;
 mod pds;
 mod pds_directory;
@@ -108,6 +110,7 @@ pub use bsky::*;
 pub use converge::*;
 pub use dry_run_pds::*;
 pub use emulator_pds::*;
+#[cfg(feature = "std")]
 pub use gated_pds::*;
 pub use pds::*;
 pub use pds_directory::*;
