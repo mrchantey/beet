@@ -29,7 +29,7 @@ Use `curl` without following redirects when asserting a status or `Location`. Ve
 | `/runtime/beet-full.wasm`, `/wasm/beet-full.wasm`, `/assets/wasm/beet-full.wasm` | `404`, old workspace build outputs must not ship |
 | `/` and an unknown path with `Accept: application/json` | `200` with JSON for `/`, `404` for the miss, never `500` |
 | `/_tables` and `/_cache/purge` unsigned, any method | `401`, kept to the package's runtimes |
-| dev and prod: `www.<apex>/blog?x=1` (prod `https://www.beet.org/blog?x=1`) | `301` to `https://beet.org/blog?x=1`, the same path and query on the apex |
+| prod: `https://www.beet.org/blog?x=1` (dev declares no `www`) | `301` to `https://beet.org/blog?x=1`, the same path and query on the apex |
 | dev and prod: `/` twice | the second answers `cf-cache-status: HIT` |
 
 Every page carries an `application/vnd.beet.bootstrap` script and the loader that boots it on an intent (a click or a toggle). Only the counter and `/docs/design/color_schemes` boot on load, each with a `<script type="module">` importing `/runtime/beet-site/browser/main.js?build=<cid>`: fetch the referenced URL and confirm `200`, and confirm no other page carries a `<script type="module">`. [`tests/site.rs`](../../../tests/site.rs) covers the in-process wiring and its `only_the_live_pages_boot_on_load` sweeps every page in a browser. A legacy wasm path serving successfully suggests a stale or incorrectly borrowed file under `site/assets`, since pulling assets does not prune that tree.
