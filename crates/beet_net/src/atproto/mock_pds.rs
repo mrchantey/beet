@@ -142,6 +142,9 @@ pub(crate) struct Seen {
 	pub confirmations: u32,
 	/// Credentialed reads that asked for no MAC.
 	pub unmacd: u32,
+	/// Nonce refusals answering a call that carried a body, which a real
+	/// PDS may refuse unread, closing the connection mid-body.
+	pub refused_bodies: u32,
 }
 
 #[derive(Clone)]
@@ -497,6 +500,19 @@ impl MockState {
 	];
 
 	async fn answer(state: Arc<Mutex<Self>>, request: Request) -> Response {
+		let carried =
+			!matches!(&request.body, Body::Bytes(bytes) if bytes.is_empty());
+		let response = Self::respond(state.clone(), request).await;
+		if carried
+			&& response.status() == StatusCode::UNAUTHORIZED
+			&& response.headers().first_raw(DpopNonce::HEADER).is_some()
+		{
+			state.lock().unwrap().seen.refused_bodies += 1;
+		}
+		response
+	}
+
+	async fn respond(state: Arc<Mutex<Self>>, request: Request) -> Response {
 		let path = request.url().path_string();
 		let query_string = request.parts().query_string();
 		let http_method = *request.method();
@@ -2199,6 +2215,20 @@ mod test {
 		mock.rotate_nonce();
 		pds.put_record(&collection(), note("b")).await.unwrap();
 		mock.seen().nonce_refusals.xpect_eq(before + 1);
+	}
+
+	/// A first call carrying a body is never the one refused for a nonce: a
+	/// bodiless call learns it first.
+	#[beet_core::test]
+	async fn learns_the_nonce_before_a_body() {
+		let mock = MockPds::spawn(did()).await;
+		let (pds, _) = mock.pds(&mock.login().await);
+		pds.put_record(&collection(), note("a")).await.unwrap();
+		mock.seen().refused_bodies.xpect_eq(0);
+		// a rotated nonce is still learned by the call that finds it stale
+		mock.rotate_nonce();
+		pds.put_record(&collection(), note("b")).await.unwrap();
+		mock.seen().refused_bodies.xpect_eq(1);
 	}
 
 	/// The credential an app password session is: a bearer token, which the

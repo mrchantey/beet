@@ -18,13 +18,13 @@ The runs write through the OAuth sessions of `beet.org` and `pete.beet.org` in t
 ```sh
 just site-social publish --only=<route> --announce=<route> --dry-run   # read every line first
 just site-social publish --only=<route> --announce=<route>
-just beet-sync --stage=prod      # only once prod is cut over, see below
+just beet-sync --stage=prod
 just site-social probe --stage=prod
 ```
 
 1. Read every dry-run line before the write. Expect one new document, one announcement, one repost and an index update, no repost where the page is a backfill, dated more than 23 hours before the run. Already published documents and their announcements stay `unchanged`, except where their page changed since the last run: an edited page reads `would update` for its document, its announcement (`app.bsky.feed.post`) and the document again as it takes up the post's new cid. The announcement text is the description alone, at most 300 graphemes. A dry run after a type change reads `would update` for the lexicons it touched, and one after the package's space compiles fresh reads `would update` for every document, its `links` cid moving; both are expected. Stop on anything else.
 2. Never pass `--all`. Prune a deleted or drafted page only after a dry run naming the exact record. Every run converges every announcement on its page, so an edit to a published page's description, title, `created` or slug edits its live post in place; make such an edit on purpose, with a bare `publish` dry run, then a bare `publish`. Rename a published page only behind a `<Redirect>` from its old route, or `beet check` refuses the dead url. A first announcement whose `created` is 23 to 48 hours old refuses as an accidental archive, naming the UTC day to write; fix `created` rather than passing `--allow-recent-archive`, unless an archived post is meant.
-3. Write once, then sync promptly where the sync is due (below). Verify the live post and its repost. Where the sync ran, also verify in its log the Worker's upload naming the new release and the box's roll onto it, then a passing probe, the page's card with author and `created` date, and its comments reply link. On a partial failure, check what landed before resuming.
+3. Write once, then sync promptly: the served index (`site/derived/standard-site.json`) reaches the page's `<link>` tag, a pasted url's card and the comments island only with a release, so the probe fails for a document published since the last sync. The sync builds the runtimes and derived files, pushes the release, uploads the Worker with the release in its `vars` (a new version, so Workers Cache starts cold with no purge) and rolls the box's ssh runtime onto it. Verify the live post and its repost, then in the sync's log the Worker's upload naming the new release and the box's roll onto it, then a passing probe, the page's card with author and `created` date, and its comments reply link. On a partial failure, check what landed before resuming.
 4. Log the run in [log.md](log.md): its date, publication, route and every uri written. Leave `site/derived/standard-site.json` unstaged for the operator to commit.
 
 ## Announcing a folder
@@ -42,15 +42,6 @@ Bluesky's AppView never shows an edit, so a post it collapsed or dated wrongly s
 beet.org's root, its folders and talks, and pete.beet.org's publication go live once, by [go-live.md](go-live.md).
 
 A publish that refuses naming `--adopt` means a publication moved to a folder above its own (ie the blog's into the site's) and has not been adopted yet; run [the adoption](#adopting-a-moved-publication) first.
-
-## Is prod cut over?
-
-Main declares the Worker and box split, so a `beet-sync --stage=prod` from main against a prod still serving from the box is the cutover itself: it replaces the box, moves `beet.org` to the Worker and switches the analytics database, unrehearsed and with no migration. Prod is cut over once `curl -s -o /dev/null -w '%{http_code}\n' https://beet.org/_tables` answers `401` (the Worker's signed mount refusing an unsigned request); the box's older release answers `404`. Until then:
-
-- Run the publish and the probe, and **skip the sync**. The records, the announcement and the repost live in the PDS and need no deploy. The served index (`site/derived/standard-site.json`) waits for the next release, so the page's `<link>` tag, a pasted url's card and the comments island catch up at the cutover, and the probe fails for the new document alone. Every earlier document passing is the probe's pass until then.
-- If a sync refuses naming `--elevated`, do not pass the refusal on as something to run elevated: it is the cutover's credential change, which only the `workers-deploy` plan runs.
-
-Once cut over, the sync builds the runtimes and derived files, pushes the release, uploads the Worker with the release in its `vars` (a new version, so Workers Cache starts cold with no purge) and rolls the box's ssh runtime onto it.
 
 ## Adopting a moved publication
 

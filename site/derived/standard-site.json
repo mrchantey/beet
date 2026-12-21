@@ -2,37 +2,274 @@
   "org.beet.router#standardSiteIndex": {
     "publications": [
       {
-        "path": "blog",
+        "path": "",
         "publication": {
           "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.publication/3n34doib5mggb",
-          "cid": "bafyreidgw24ivketwadcldtzt5jbcejcnkdgoyvsgl6s5o35wu4vpu6xy4"
+          "cid": "bafyreidule2navnfbyuznb7nrdgdfmlnol4ix2o4rond4vze7bkseipsve"
         },
         "documents": [
           {
-            "path": "/bevys-five-and-beets-alive",
+            "path": "/blog/bevys-five-and-beets-alive",
             "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n4pcfh42p6pk",
-            "cid": "bafyreibpnf4jedfo3aqwifhn4npdcbku7vxazly4n7amcedjj33lstlpfi",
+            "cid": "bafyreif3jgu3p2jpeqrsxlqqgbeibnirtajlxpk2v3y6x2qqtuznvelbua",
             "bsky_post": {
               "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n4pcfp56bipk",
-              "cid": "bafyreidraf3oc7b6bemjt34vui6fj4ndja2vzqkys4k2ne2pmjru4rgt54"
+              "cid": "bafyreiepzrcdz4tkvfcwasjjfkfqfa6gmo6jqxf2xwp5d75wv7coosolma"
             }
           },
           {
-            "path": "/ecs-router",
+            "path": "/blog/ecs-router",
             "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n455oemxkhba",
-            "cid": "bafyreihls3ketf34ywtx3p7r5cgv4qyzjctdelqyzrxejzhezw7wniugmi",
+            "cid": "bafyreid2pscpwi22ojw6kwb6n4yno4uov467oino57oe5tvs65rkcrzxc4",
             "bsky_post": {
               "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n45fja6r3u2h",
-              "cid": "bafyreiehn4dpz3oz5doe4dkx7ejekiam55563nrpiy6rolil6ef6y65qs4"
+              "cid": "bafyreicmgjydabqby5iytolf7r2bn3awua3ydnlox6kjbckmfxxli2kcyu"
             }
           },
           {
-            "path": "/full-stack-bevy",
+            "path": "/blog/full-stack-bevy",
             "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n34dokl57dgb",
-            "cid": "bafyreibirfsjxof7eaotjeekbmg43tc5bodbfzhiaxxrl7gygdjhfda2qu",
+            "cid": "bafyreifbie2h2btccovwttclyudq6s64urgxqyk25mc6o62w3bddbkwahq",
             "bsky_post": {
               "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n3ktcgprjt6l",
-              "cid": "bafyreianipcjsiz574p2h6u4v4rg3dmmb7wzlaudeet3bna3zmzszddkty"
+              "cid": "bafyreifhcq5iuyivpn3oolja4i43n7z7noclne3v7gheg7z42aleslurjq"
+            }
+          },
+          {
+            "path": "/presentations/better-game-dev",
+            "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n564aoi4ghhx",
+            "cid": "bafyreigewkewdzz7rscnr2ocr76gqlst4k4don6m44qwhr6rr324p5zpj4",
+            "bsky_post": {
+              "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n565igoa4mbd",
+              "cid": "bafyreietdeyobc3fzyl4wnizhebhol6na6gvqawogos3prren6osegedby"
+            }
+          },
+          {
+            "path": "/presentations/cosmic-simulation",
+            "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n564ap6zqxhx",
+            "cid": "bafyreibv64dpofpwfuzwrty7czwnxjwiqoiiifpfg4wgcf7i52wnq765mm",
+            "bsky_post": {
+              "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n565ien6a5bd",
+              "cid": "bafyreibtuus2qw2lij2f3nxi2nfidiaec4a6nel7jv2xyp2qzqsip35jau"
+            }
+          },
+          {
+            "path": "/presentations/intermediate-representations-for-reactive-structures",
+            "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n564ap7f6ehx",
+            "cid": "bafyreih6whym3v7ufg3qy34jvi6zhcn7nwbf4t76hm2xpfdygjkirbx7da",
+            "bsky_post": {
+              "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n565ii7ud4bd",
+              "cid": "bafyreidqxvoe5apnpswihk4m3wqg6yzgxvncuve2kxfe4pnckkuarfmuzu"
+            }
+          },
+          {
+            "path": "/presentations/tool-engines",
+            "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n564aptrubhx",
+            "cid": "bafyreifumilkc3qso4adwxdsrcpwqtxjkc7gcby4r6bow7pmkqj5nrrhym",
+            "bsky_post": {
+              "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n565ikz6ilbd",
+              "cid": "bafyreictubofit2gp6k6mfuvwhka52zjb4ha6pbw732lt2lq4xtfjh3bxe"
+            }
+          },
+          {
+            "path": "/presentations/unifying-the-fuller-stack-with-ecs",
+            "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n564aqiunlhx",
+            "cid": "bafyreihbpd7gp7okk7sxxtfomstbpcgb7erz5zzsvbxuban4acmjvjkw7q",
+            "bsky_post": {
+              "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n565ijmvyqbd",
+              "cid": "bafyreib5y56u35p6nsa2u4546srduggufidxrgxovqkdynw6ss4i6opude"
+            }
+          }
+        ],
+        "folders": [
+          {
+            "path": "/",
+            "bsky_post": {
+              "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n565ib54egbd",
+              "cid": "bafyreiful6cp2gzw4dnw6emqvsvr2uilqof35qfysfra4fvyhctzdd3pom"
+            }
+          },
+          {
+            "path": "/blog",
+            "bsky_post": {
+              "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n565icd5pmbd",
+              "cid": "bafyreibhrwd4f64sdqkjfsmoeped6v7my5zerdgwkcoelamh3tlj5bnvai"
+            }
+          },
+          {
+            "path": "/presentations",
+            "bsky_post": {
+              "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n565idhlo3bd",
+              "cid": "bafyreihkxvz37abgaydnh2ibmeh2cj3bsfopvvztk54f4g2xxg636z4vxu"
+            }
+          }
+        ]
+      },
+      {
+        "path": "@pete",
+        "publication": {
+          "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.publication/3n564azb4d2hx",
+          "cid": "bafyreigkg54cmw7hyvy3axdbcoua6vmspkyexs7dxvsy5bfj23gqles4ze"
+        },
+        "documents": [
+          {
+            "path": "/experience/beetmash",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565l3fgzk5d",
+            "cid": "bafyreibfjyy5vbeeys7bicdlm2rf4uupero4pq4bmre7h4vzhlpmgcjxre",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n56636hddsuy",
+              "cid": "bafyreihkg2lhaxjivajmfopfyuzyh33mmgl3mqc7m25styp2iun6aj2bwe"
+            }
+          },
+          {
+            "path": "/experience/blue-pie-records",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565l3fsmj5d",
+            "cid": "bafyreiaxsvrcnmt3mxzipqjvqumkpqbh7dj6nzzmszx7qabi5x3kuennj4",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662mmgzuuy",
+              "cid": "bafyreifuma4f2edcq5v3puh5qjp36cmoi3uggefbiosdvt3ugobsllw44i"
+            }
+          },
+          {
+            "path": "/experience/codespace",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565l3g2jn5d",
+            "cid": "bafyreihmehbtsqksfgi3rwadozposuv5zn5zkjk4tvobnuo27i2oulludq",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662qjscuuy",
+              "cid": "bafyreicfal7gp4rcrhdfdqlzkfamlgta66gz74gpupfykkxe2bxgk24vmq"
+            }
+          },
+          {
+            "path": "/experience/dumb-ways-to-survive",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565l3genm5d",
+            "cid": "bafyreicul6r46xq2cfofc3liu5bjqfqauel2elku35vm4kibcrzrgrv4ie",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n566356gznuy",
+              "cid": "bafyreickskqo25uq6isiyrrnf4ewk6zwtbweiyy245agsrulotuksl44qq"
+            }
+          },
+          {
+            "path": "/experience/huntsbury-hotel",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565l54cex5d",
+            "cid": "bafyreifhebpcj76c57obvtxmz7oh2omqrsft6rcktkwspz3psxxy6bwywa",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662nr5sauy",
+              "cid": "bafyreihorcbqec4qjexckcs5s77kecedqzoyggni5k66qiklmsmmgx2ztu"
+            }
+          },
+          {
+            "path": "/experience/lightyears",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565l54n4n5d",
+            "cid": "bafyreiayljgg3b3uxdrxg7ey2rz7yjxl2k77vpb3d4ifrctoy4ye3ybbsu",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662yatuduy",
+              "cid": "bafyreiclotvjziehpiunwtnzvu46hjxqbnvd2o5umnaukndyiqakbtfowy"
+            }
+          },
+          {
+            "path": "/experience/nao",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565l5mlm75d",
+            "cid": "bafyreichmk3styzngsf24zga7ywkfepng366sljnsooe5v2enbke6tqyq4",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662vmn3euy",
+              "cid": "bafyreieee3rwbnfu2znkbbcsnp5cxvybdrn6m5nzogjqxab6t3haa7zgrq"
+            }
+          },
+          {
+            "path": "/experience/open-source",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565l66uwo5d",
+            "cid": "bafyreicj5gxhprqlu65ppkmdsmebphagi5irnarj2d43vcv77luqru6n4y",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n56632pw7buy",
+              "cid": "bafyreiedd472qqtvwwcs7mznfbcbjc72bghfhwjiaa2gsfoe36sugu6ddy"
+            }
+          },
+          {
+            "path": "/experience/p5-createloop",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565l67blx5d",
+            "cid": "bafyreib7cgpvdwohap7z7ts65hehen5jumua7gsofgdta2fdrlzomarfo4",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662uf4spuy",
+              "cid": "bafyreifbeflkej347x2sqjdz5ullqpvjixmy5vvobrurwouelpslrkwp3q"
+            }
+          },
+          {
+            "path": "/experience/robocup",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565zwhvqeuy",
+            "cid": "bafyreidmnvusecnu34xd5cfc7xxc6hffhjsinv6zj277kkq45xzzitqyh4",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n56cmdmtafkt",
+              "cid": "bafyreigfu2huklpooodxl2yqmgwcebihilyobgz5aja7vdg5vaagzfnpsa"
+            }
+          },
+          {
+            "path": "/experience/sydney-vr-hackathon",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565zyebvouy",
+            "cid": "bafyreicosmvgoljnihifprc7he65cwyu3i6fa6bo2zzd3z2gth3j5xqrjm",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662rxbvxuy",
+              "cid": "bafyreiar3vgbel33tytwfpedlievmea273kauyvtvsktu3z36b3nwyxqb4"
+            }
+          },
+          {
+            "path": "/experience/syrinscape",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565zysydvuy",
+            "cid": "bafyreibcslt3ymtohp6g4jw5lmaqftrdlgd3w7jbsgji5yr5aboscr3lk4",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n56633vkz7uy",
+              "cid": "bafyreib5k5rrzvn4xet7wl34ac3umys2s3uf5qwtarnrcq4gorqsoer5nm"
+            }
+          },
+          {
+            "path": "/experience/unsw",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565zytctuuy",
+            "cid": "bafyreia4ef7dzmxmvjcrnp5xnilsvww7iv65sr7qr26u4x43ud5up6spne",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662wzuucuy",
+              "cid": "bafyreif5fxwbjehgkoiqa35yrcvksqz3m55jeaujhkh5lvhqx7ccp6hu6e"
+            }
+          },
+          {
+            "path": "/experience/van-life",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565zzazv6uy",
+            "cid": "bafyreid4dqff5uzsfadkg6hzfjhpcxup2omwya4ytjkgzob37bmq4xrnh4",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662p35fiuy",
+              "cid": "bafyreihy2yxoakwlghrtp2x4ekzorbx63xvp4qtc4hyyfttb7jotkt4xv4"
+            }
+          },
+          {
+            "path": "/experience/vr-contractor",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n565zzovdmuy",
+            "cid": "bafyreia6cqfgzrkjs4vd5rw44o3yml5y5lltd2obd76wdmefkzompnsjmi",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662zh63duy",
+              "cid": "bafyreiattyxrdg2nunq74bis76hhjfnjczws6bna3wfjgpxedc4rm7koka"
+            }
+          },
+          {
+            "path": "/experience/youtube-courses",
+            "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/site.standard.document/3n566222ym7uy",
+            "cid": "bafyreiavmkqjexxa2lt6bzo52xhge2rn5otoqmqwkuk2b3jb3nzpvy7ifm",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662t7xx5uy",
+              "cid": "bafyreigzrjkm5erqoic2ofoemwknyrmrl25bqc3xbzkltvx5ugbc6iaphi"
+            }
+          }
+        ],
+        "folders": [
+          {
+            "path": "/",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662jihfcuy",
+              "cid": "bafyreihhiufdc3qnuglzeykzknzwnblmu6q6vvqvvo3tjgijejirs2k73e"
+            }
+          },
+          {
+            "path": "/experience",
+            "bsky_post": {
+              "uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3n5662ki546uy",
+              "cid": "bafyreihda6aqbpgk2aefkjkyemn4hvzm7omt342wsg5gbwws5akt3phmyu"
             }
           }
         ]
@@ -40,7 +277,7 @@
     ]
   },
   "org.beet.core#provenance": {
-    "created": "2026-12-15T11:02:24.233Z",
+    "created": "2026-12-21T10:15:58.333Z",
     "sources": [],
     "ttl": null
   }

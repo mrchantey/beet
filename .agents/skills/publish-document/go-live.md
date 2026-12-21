@@ -4,7 +4,7 @@ The one-time runs that move beet.org's publication to its root, announce its fol
 
 ## Before
 
-1. Prod is cut over ([the skill's check](SKILL.md#is-prod-cut-over)), and the release about to sync serves `/presentations` and `/@pete/experience`: every announcement links a page, so none posts before its page resolves.
+1. Prod serves from the Worker (`https://beet.org/_tables` answers `401`), and the release about to sync serves `/presentations` and `/@pete/experience`: every announcement links a page, so none posts before its page resolves.
 2. `just site-shared push` has published `site/assets`, so the release serves the social cards and the archived meetup page (`/assets/extra/sydney-meetup-2017.html`).
 3. The posts' text, each page's `description`, is as the operator signed it off on 2026-12-21: a page edited since then is shown to the operator before its post.
 
