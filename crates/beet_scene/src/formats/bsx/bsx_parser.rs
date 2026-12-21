@@ -84,6 +84,24 @@ impl BsxParser {
 		world.spawn_template(body)?.id().xok()
 	}
 
+	/// Spawn `markup` held [`Inert`], so no verb it declares starts, refusing
+	/// it where any tag or spread loads [`Unregistered`], naming each: the
+	/// check that a document loads whole under `world`'s registrations, ie a
+	/// downstream crate's example under its plugin, since a load alone is
+	/// quiet about what it cannot resolve.
+	///
+	/// ## Errors
+	///
+	/// Errors when `markup` fails to parse or build, or holds an
+	/// unregistered tag or spread.
+	pub fn spawn_checked(world: &mut World, markup: &str) -> Result<Entity> {
+		let body = Self::body(world, markup)?;
+		let root = world.spawn(Inert).id();
+		world.entity_mut(root).insert_template(body)?;
+		world.with_state::<UnregisteredQuery, _>(|query| query.refuse(root))?;
+		root.xok()
+	}
+
 	/// `markup` as a `.bsx` document, lowered as `world`'s registry reads it.
 	pub fn body(world: &World, markup: &str) -> Result<SceneBody> {
 		let bytes = MediaBytes::new_bsx(markup);
@@ -124,4 +142,29 @@ impl DocParser for BsxParser {
 
 impl Installer for BsxParser {
 	fn install(self, app: &mut App) { DocParsers::register_on(app, self); }
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	#[beet_core::test]
+	fn spawn_checked_refuses_an_unregistered_tag() {
+		BsxParser::spawn_checked(
+			&mut ScenePlugin::world(),
+			"<div><NoSuchThing/></div>",
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("NoSuchThing");
+	}
+
+	#[beet_core::test]
+	fn spawn_checked_passes_a_registered_document() {
+		let mut world = ScenePlugin::world();
+		let root = BsxParser::spawn_checked(&mut world, "<div><p>hi</p></div>")
+			.unwrap();
+		world.entity(root).contains::<Inert>().xpect_true();
+	}
 }

@@ -19,6 +19,11 @@ use beet_net::prelude::*;
 /// stored file: whatever an earlier build left in the package's `runtime/`
 /// is rebuilt here, and cargo makes an unchanged one a no-op, so its bytes
 /// and its blob are the same and a push skips it.
+///
+/// A runtime is a build of `beet-cli`'s `beet` by default. A downstream
+/// registering types of its own deploys its own thin binary instead,
+/// naming its crate and target:
+/// `<NativeRuntime package="examples/chatbot" cargo_package="beet_discord" bin="beet-discord"/>`.
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -38,6 +43,12 @@ pub async fn NativeRuntime(
 	/// current workspace when absent.
 	#[field]
 	workspace_dir: Option<SmolPath>,
+	/// The binary crate each runtime is a build of, `beet-cli` when absent.
+	#[field]
+	cargo_package: Option<SmolStr>,
+	/// Its binary target, `beet` when absent.
+	#[field]
+	bin: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let dir = package.into_abs();
@@ -49,11 +60,16 @@ pub async fn NativeRuntime(
 		|platform| platform.is_native(),
 	)
 	.await?;
-	let build = match workspace_dir {
-		Some(dir) => RuntimeBuild::default()
-			.with_workspace_dir(AbsPath::from_workspace(&dir)),
-		None => RuntimeBuild::default(),
-	};
+	let mut build = RuntimeBuild::default();
+	if let Some(dir) = workspace_dir {
+		build = build.with_workspace_dir(AbsPath::from_workspace(&dir));
+	}
+	if let Some(cargo_package) = cargo_package {
+		build = build.with_cargo_package(cargo_package);
+	}
+	if let Some(bin) = bin {
+		build = build.with_bin(bin);
+	}
 	// built outside the log line: a disabled level never evaluates its
 	// arguments, so a build inside one would never run
 	let report = build.build(&dir, &runtimes).await?;
@@ -69,6 +85,8 @@ impl NativeRuntime {
 			entry: None,
 			runtime: None,
 			workspace_dir: None,
+			cargo_package: None,
+			bin: None,
 		}
 	}
 }

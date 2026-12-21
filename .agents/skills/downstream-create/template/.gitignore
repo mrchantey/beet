@@ -3,6 +3,12 @@
 target
 # the local tofu state backend a deploy entry defaults to
 .beet/infra
+# a source directory's compiled form, every launch's and `beet compile`'s
+# packages and their spaces, wherever the source directory sits
+**/.beet/pds
+**/.beet/pds.lock
+# what each file last synced at, a source directory's own (`beet pull`)
+**/.beet/sync
 .env
 dump.*
 out.txt

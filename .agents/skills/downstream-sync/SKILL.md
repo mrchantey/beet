@@ -1,6 +1,6 @@
 ---
 name: downstream-sync
-description: Refresh every downstream package (beet_atproto, beet_egress, beet_esp, beet_eval, beet_linux, beet_yoto, beetmash) with beet's MIT/Apache licenses, shared config files and the CLAUDE.md link. Use after changing the licenses or rustfmt.toml.
+description: Refresh every downstream package (beet_atproto, beet_discord, beet_egress, beet_esp, beet_eval, beet_linux, beet_yoto, beetmash, book-scan) with beet's MIT/Apache licenses, shared config files and the CLAUDE.md link. Use after changing the licenses or rustfmt.toml.
 ---
 
 # Downstream Sync
@@ -10,12 +10,14 @@ Beet has downstream packages (each its own git repo, building on beet via a path
 ## Downstream packages
 
 - `/home/pete/me/beet_atproto`
+- `/home/pete/me/beet_discord`
 - `/home/pete/me/beet_egress`
 - `/home/pete/me/beet_esp`
 - `/home/pete/me/beet_eval`
 - `/home/pete/me/beet_linux`
 - `/home/pete/me/beet_yoto`
 - `/home/pete/me/beetmash`, the business built on beet, which is not open source and so takes no license files (the `UNLICENSED` array below)
+- `/home/pete/me/book-scan`, a phone on a tripod as a book scanner, named for what it does rather than `beet_<name>`
 
 `downstream-create` adds a new package to this list and to the `DOWNSTREAM` array below.
 
@@ -38,7 +40,7 @@ Nothing of beet's `AGENTS.md` or its skills is copied into a downstream. A downs
 
 ```sh
 BEET=/home/pete/me/beet
-DOWNSTREAM=(/home/pete/me/beet_atproto /home/pete/me/beet_egress /home/pete/me/beet_esp /home/pete/me/beet_eval /home/pete/me/beet_linux /home/pete/me/beet_yoto /home/pete/me/beetmash)
+DOWNSTREAM=(/home/pete/me/beet_atproto /home/pete/me/beet_discord /home/pete/me/beet_egress /home/pete/me/beet_esp /home/pete/me/beet_eval /home/pete/me/beet_linux /home/pete/me/beet_yoto /home/pete/me/beetmash /home/pete/me/book-scan)
 # not open source: beet's conventions, never its licenses
 UNLICENSED=(/home/pete/me/beetmash)
 
