@@ -159,13 +159,17 @@ async fn call_function(
 impl ToolAnswer {
 	/// The answer `router` gives `request`, made for `call`: a JSON body as
 	/// it is, a body of bytes, ie an image, as a file, any other as a JSON
-	/// string, or the error it answered with.
+	/// string, or the error it answered with. The request carries `call`
+	/// among its extensions, so middleware knows the call it serves, ie
+	/// [`AskPermission`].
 	pub(crate) async fn exchange(
 		router: &AsyncEntity,
 		request: Request,
 		call: &OwnedFunctionCall,
 	) -> Self {
-		let request = request.with_header::<header::Accept>(MediaType::Json);
+		let mut request =
+			request.with_header::<header::Accept>(MediaType::Json);
+		request.extensions.insert(call.clone());
 		let res = match router.call::<Request, Response>(request).await {
 			Ok(res) => match res.into_result().await {
 				Ok(res) => res,

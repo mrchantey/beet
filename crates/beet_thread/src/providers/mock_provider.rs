@@ -37,8 +37,9 @@ fn next_id(prefix: &str) -> String {
 /// - **With a script**: plays its turns in order, one per call: a
 ///   [`MockTurn::Call`] calls the tool at its route path, a [`MockTurn::Text`]
 ///   answers, a [`MockTurn::Hold`] streams its text in progress, completing
-///   it once its [`gate`](Self::gate) is released, and a [`MockTurn::Fail`]
-///   fails the call.
+///   it once its [`gate`](Self::gate) is released, a [`MockTurn::Chunks`]
+///   streams a chunk per release, a [`MockTurn::Silent`] says nothing until
+///   one, and a [`MockTurn::Fail`] fails the call.
 ///   Once the script is spent it answers with text, so a
 ///   [`RepeatWhileFunctionCallOutput`] loop ends, unless it
 ///   [`cycles`](Self::cycle), playing it again from the start
@@ -71,7 +72,7 @@ pub struct MockPostStreamer {
 	/// The next turn of the script, advanced on every call.
 	#[reflect(ignore)]
 	cursor: usize,
-	/// Released once for each [`MockTurn::Hold`] to complete.
+	/// Released once for each gated step to go on ([`MockGate`]).
 	#[reflect(ignore)]
 	gate: MockGate,
 }
@@ -95,9 +96,17 @@ pub enum MockTurn {
 	/// Fails the model call with this message, as a provider refusing a key
 	/// or erroring mid stream does.
 	Fail(String),
+	/// Streams this text a chunk at a time, in progress, each chunk after the
+	/// first held until the streamer's [`MockGate`] is released, then
+	/// completes it, ie a reply arriving as a model writes it.
+	Chunks(Vec<String>),
+	/// Says nothing until the streamer's [`MockGate`] is released, then
+	/// answers with this text, ie a model slow to begin.
+	Silent(String),
 }
 
-/// Releases the [`MockTurn::Hold`] steps of a [`MockPostStreamer`], one per
+/// Releases the gated steps of a [`MockPostStreamer`], ie a [`MockTurn::Hold`],
+/// [`MockTurn::Chunks`] or [`MockTurn::Silent`], one per
 /// [`release`](Self::release), in order. Clones share their releases.
 #[derive(Debug, Clone)]
 pub struct MockGate(Arc<async_lock::Semaphore>);
@@ -162,10 +171,10 @@ impl MockPostStreamer {
 		}
 	}
 
-	/// Hold its [`MockTurn::Hold`] steps for `gate` to release.
+	/// Hold its gated steps for `gate` to release ([`MockGate`]).
 	pub fn with_gate(self, gate: MockGate) -> Self { Self { gate, ..self } }
 
-	/// The gate releasing its [`MockTurn::Hold`] steps.
+	/// The gate releasing its gated steps ([`MockGate`]).
 	pub fn gate(&self) -> &MockGate { &self.gate }
 
 	/// The scripted turn for this call, advancing the cursor on `caller`:
@@ -308,6 +317,28 @@ impl PostStreamer for MockPostStreamer {
 					);
 				}
 				Some(MockTurn::Fail(message)) => bevybail!("{message}"),
+				Some(MockTurn::Chunks(chunks)) => {
+					return Self::stream_chunks(
+						agent_id,
+						thread_id,
+						response_id,
+						chunks,
+						gate,
+						input,
+					)
+					.xok();
+				}
+				Some(MockTurn::Silent(text)) => {
+					return Self::stream_silent(
+						agent_id,
+						thread_id,
+						response_id,
+						text,
+						gate,
+						input,
+					)
+					.xok();
+				}
 				Some(MockTurn::Hold(text)) => {
 					return Self::stream_held(
 						agent_id,
@@ -408,6 +439,78 @@ impl MockPostStreamer {
 					Ok(done)
 				}),
 			));
+		PostStream::new("mock", "mock-model", agent_id, thread_id, stream)
+	}
+
+	/// A stream of `chunks` in progress, the text so far each time, each
+	/// after the first once `gate` is released, then the whole completed.
+	fn stream_chunks(
+		agent_id: ActorId,
+		thread_id: ThreadId,
+		response_id: String,
+		chunks: Vec<String>,
+		gate: MockGate,
+		input: u32,
+	) -> PostStream {
+		let mut written = String::new();
+		let partials = chunks
+			.into_iter()
+			.enumerate()
+			.map(|(index, chunk)| {
+				written.push_str(&chunk);
+				let mut partial = Self::text_partial(
+					response_id.clone(),
+					written.clone(),
+					PostStatus::InProgress,
+					input,
+				);
+				partial.status = ResponseStatus::InProgress;
+				partial.token_usage = None;
+				(index > 0, partial)
+			})
+			.collect::<Vec<_>>();
+		let done = Self::text_partial(
+			response_id,
+			written,
+			PostStatus::Completed,
+			input,
+		);
+		let stream: ResPartialStream = Box::pin(
+			futures_lite::stream::iter(partials)
+				.then(move |(held, partial)| {
+					let gate = gate.clone();
+					async move {
+						if held {
+							gate.wait().await;
+						}
+						Ok(partial)
+					}
+				})
+				.chain(futures_lite::stream::once(Ok(done))),
+		);
+		PostStream::new("mock", "mock-model", agent_id, thread_id, stream)
+	}
+
+	/// A stream saying nothing until `gate` is released, then completing
+	/// with `text`.
+	fn stream_silent(
+		agent_id: ActorId,
+		thread_id: ThreadId,
+		response_id: String,
+		text: String,
+		gate: MockGate,
+		input: u32,
+	) -> PostStream {
+		let stream: ResPartialStream =
+			Box::pin(futures_lite::stream::once_future(async move {
+				gate.wait().await;
+				Ok(Self::text_partial(
+					response_id,
+					text,
+					PostStatus::Completed,
+					input,
+				))
+			}));
 		PostStream::new("mock", "mock-model", agent_id, thread_id, stream)
 	}
 

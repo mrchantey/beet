@@ -35,6 +35,10 @@ mod thread_joins;
 #[cfg(feature = "action")]
 pub use thread_joins::*;
 #[cfg(feature = "action")]
+mod put_choice;
+#[cfg(feature = "action")]
+pub(crate) use put_choice::pass_chosen;
+#[cfg(feature = "action")]
 mod attended;
 #[cfg(feature = "action")]
 pub use attended::*;
@@ -50,6 +54,8 @@ pub use turn::InterruptOnPost;
 pub use turn::InterruptTurn;
 #[cfg(feature = "action")]
 pub use turn::LastWord;
+#[cfg(feature = "action")]
+pub(crate) use turn::PersonTurn;
 #[cfg(feature = "action")]
 pub(crate) use turn::TurnGuard;
 #[cfg(feature = "action")]

@@ -256,7 +256,7 @@ fn build_text_message(
 				},
 			)
 		}
-		// Agent (other) or Human -> user message with XML wrapping
+		// Agent (other) or User -> user message with XML wrapping
 		_ => {
 			let wrapped = post.wrap_user_text(text);
 			ChatCompletionRequestMessage::User(

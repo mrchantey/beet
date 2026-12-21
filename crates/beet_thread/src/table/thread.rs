@@ -11,7 +11,7 @@ use beet_net::prelude::*;
 /// records alone:
 ///
 /// - [`Self::spawned_by`]: the post whose action started this thread, ie a
-///   loop's decision, a delegate call or a person opening a sub-thread. Causal
+///   loop's decision, a delegate call or an actor opening a sub-thread. Causal
 ///   only, no context comes with it.
 /// - [`Self::branch_of`]: the post this thread continues the history of before
 ///   going its own way. Its history is its ancestors' posts up to each branch

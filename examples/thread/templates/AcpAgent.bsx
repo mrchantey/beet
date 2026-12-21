@@ -1,0 +1,26 @@
+<!--
+The behavior `acp_agent.bsx`'s server holds for each session: the person prompts, then the
+agent answers, calling its tools while it has outputs to read. Its one `<Thread>` mounts no
+store, since the server names the thread.
+
+The person's turn comes first, so a session loaded where the agent spoke last waits for the
+next prompt. Each file tool asks permission (`{AskPermission}`), and a consent given always
+stands for the rest of the session.
+-->
+<Thread {Sequence}>
+	<CreateActor name="System" kind="System">
+		<CreatePost text="You are a helpful coding agent with a file store of your own. Use list-blobs, read-blob, write-text, edit-text and remove-blob to work in it, and answer briefly."/>
+	</CreateActor>
+	<Repeat>
+		<Sequence>
+			<CreateActor name="Person" kind="User" {UserInput}/>
+			<RepeatWhileFunctionCallOutput>
+				<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:OpenAi}}>
+					<Router {(AskPermission, FsStore{path:"target/acp_agent/files"})}>
+						<StoreToolset/>
+					</Router>
+				</CreateActor>
+			</RepeatWhileFunctionCallOutput>
+		</Sequence>
+	</Repeat>
+</Thread>

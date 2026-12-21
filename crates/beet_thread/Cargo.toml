@@ -15,7 +15,7 @@ categories.workspace = true
 keywords.workspace = true
 
 [features]
-default = ["fs","action","agent"]
+default = ["fs","action","agent","acp"]
 rustls-tls = ["beet_net/rustls-tls"]
 native-tls = ["beet_net/native-tls"]
 fs = ["beet_core/fs"]
@@ -24,6 +24,10 @@ action = ["dep:beet_action"]
 # per-provider streamer constructors. Rides `action`, since a streamer is an
 # action and the completions mapper drives one.
 agent = ["action", "dep:async-openai", "dep:beet_av"]
+# A thread answering an editor as an agent over the Agent Client Protocol
+# (`AcpServer`), its types the published schema crate's, read and written with
+# beet's own json.
+acp = ["action", "dep:agent-client-protocol-schema"]
 # Reactive chat UI on top of beet_ui: the `ThreadView` charcell widget and the
 # `ThreadRecords` -> `Document` projection. Pulls beet_ui's template + charcell
 # (`tui`) stack plus the reactive document chain.
@@ -57,6 +61,7 @@ beet_action = { workspace = true, optional = true, features = ["std", "reflect",
 beet_ui = { workspace = true, optional = true, features = ["std", "rsx", "style", "template", "scene", "tui", "json"] }
 bevy.workspace = true
 heck.workspace = true
+agent-client-protocol-schema = { workspace = true, optional = true }
 async-openai = { version = "0.41", optional=true, default-features=false, features=["chat-completion-types"] }
 serde.workspace = true
 futures-lite.workspace = true

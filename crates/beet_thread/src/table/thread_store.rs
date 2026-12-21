@@ -39,7 +39,7 @@ use std::sync::atomic::Ordering;
 ///
 /// The store holds everything, a deleted post's body and an edit's original
 /// included, and so does every read of it ([`Self::posts`], [`Self::open`]):
-/// what a person or an agent reads is the records shown
+/// what an actor reads is the records shown
 /// ([`ThreadRecords::shown`]). An edit or a deletion is written by the window
 /// making it, as one batch ([`EditPost`], [`DeletePost`]).
 #[derive(Clone, Component)]
@@ -351,7 +351,7 @@ impl ThreadStore {
 	/// its own partition, the actors that authored them and their metadata,
 	/// and the run's start where older posts exist
 	/// ([`ThreadRecords::has_older`]). The run reaches back to the last word
-	/// at least, so a person's turn reads it ([`ThreadRecords::last_word`]).
+	/// at least, so an actor's turn reads it ([`ThreadRecords::last_word`]).
 	///
 	/// ## Errors
 	///

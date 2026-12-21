@@ -18,7 +18,7 @@ use std::sync::Arc;
 /// ([`Self::changed_since`]), so each does work proportional to the change.
 ///
 /// The records hold everything, a deleted post's body and an edit's original
-/// included ([`Self::posts`]). What a person or an agent reads is shown
+/// included ([`Self::posts`]). What an actor reads is shown
 /// ([`Self::shown`]), the same posts with those emptied, so a reader handed
 /// a [`ShownPosts`] is known clean.
 ///
@@ -117,7 +117,7 @@ impl ThreadRecords {
 	// ── posts ───────────────────────────────────────────────────────────
 
 	/// Every post, everything included: a deleted post's body and an edit's
-	/// original are here, so a person or an agent reads [`Self::shown`].
+	/// original are here, so an actor reads [`Self::shown`].
 	pub fn posts(&self) -> &[Arc<Post>] { &self.posts }
 	pub fn is_empty(&self) -> bool { self.posts.is_empty() }
 	pub fn last_post(&self) -> Option<&Post> {
@@ -389,7 +389,9 @@ impl ThreadRecords {
 				_ => ModelPost::Post(view),
 			};
 			self.push_note(&mut items, &mut noted);
-			items.push(item);
+			if !view.post.is_unsaid() {
+				items.push(item);
+			}
 			items.extend(Self::interruption_note(&view).map(ModelPost::Note));
 		}
 		self.push_note(&mut items, &mut noted);
@@ -508,19 +510,26 @@ impl ThreadRecords {
 	/// The note an interrupted text is read with, after it: the text stands
 	/// whole as it was written, ie a spoken reply's full transcript, and the
 	/// note says only that it was cut short, so a reader judges what of it
-	/// may need saying again. `None` for any other post.
+	/// may need saying again. An empty one, a turn cut short before it said
+	/// anything, is read as its note alone. `None` for any other post.
 	///
 	/// ```text
 	/// <system>Coach was interrupted partway through that post.</system>
+	/// <system>Coach was interrupted before saying anything.</system>
 	/// ```
 	pub fn interruption_note(view: &AuthoredPost) -> Option<String> {
 		(view.post.status() == PostStatus::Interrupted
 			&& view.post.kind() == &PostKind::Text)
 			.then(|| {
-				format!(
-					"<system>{} was interrupted partway through that post.</system>",
-					view.actor.name()
-				)
+				let name = view.actor.name();
+				match view.post.is_unsaid() {
+					true => format!(
+						"<system>{name} was interrupted before saying anything.</system>"
+					),
+					false => format!(
+						"<system>{name} was interrupted partway through that post.</system>"
+					),
+				}
 			})
 	}
 
@@ -1206,12 +1215,14 @@ impl ThreadRecordsQuery<'_, '_> {
 			})
 	}
 
-	/// The [`ActorId`] a behavior entity acts as.
+	/// The [`ActorId`] a behavior entity acts as, the nearest [`ActorRef`]
+	/// at or above it, so a tool route beneath an agent acts as the agent.
 	pub fn actor_id(&self, entity: Entity) -> Result<ActorId> {
-		self.actor_refs
-			.get(entity)
+		self.ancestors
+			.iter_ancestors_inclusive(entity)
+			.find_map(|ancestor| self.actor_refs.get(ancestor).ok())
 			.map(|actor_ref| actor_ref.0.clone())
-			.map_err(|_| bevyhow!("entity {entity} has no ActorRef"))
+			.ok_or_else(|| bevyhow!("no ActorRef at or above entity {entity}"))
 	}
 
 	/// The [`Actor`] a behavior entity acts as, from the window's records.
@@ -1528,7 +1539,8 @@ mod test {
 	}
 
 	/// An interrupted text reads whole, followed by a note saying it was
-	/// cut short, whoever wrote it; a completed one has no note.
+	/// cut short, whoever wrote it, an empty one as its note alone; a
+	/// completed one has no note.
 	#[beet_core::test]
 	fn an_interrupted_text_reads_whole_with_its_note() {
 		let thread = ThreadId::now();
@@ -1541,6 +1553,7 @@ mod test {
 			(&person, "what should I charge?", PostStatus::Completed),
 			(&agent, "Charge per weekend, then", PostStatus::Interrupted),
 			(&person, "wait, per day", PostStatus::Interrupted),
+			(&agent, "", PostStatus::Interrupted),
 		] {
 			records.upsert_post(AgentPost::new_text(
 				author.id().clone(),
@@ -1564,6 +1577,7 @@ mod test {
 					"<system>Coach was interrupted partway through that post.</system>",
 					"wait, per day",
 					"<system>Ann was interrupted partway through that post.</system>",
+					"<system>Coach was interrupted before saying anything.</system>",
 				]
 				.map(String::from)
 				.to_vec(),

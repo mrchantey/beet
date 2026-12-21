@@ -2,6 +2,8 @@
 
 beet_core::test_main!();
 
+#[cfg(feature = "acp")]
+pub mod acp;
 pub mod o11s;
 mod partial;
 // Every provider is a set of constructors for the two streamers, one of which is
@@ -19,6 +21,8 @@ mod types;
 pub mod ui;
 
 pub mod prelude {
+	#[cfg(feature = "acp")]
+	pub use crate::acp::*;
 	pub use crate::actor_id;
 	pub use crate::o11s;
 	pub use crate::partial::*;

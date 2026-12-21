@@ -726,12 +726,16 @@ pub(crate) fn follow_thread_scroll(
 const FOLLOW_FRAMES: u8 = 4;
 
 /// The text a row shows: a log post as a divider line, a join, a voice
-/// flip and a reconnect naming their actor, a compaction how far it covers,
+/// flip and a reconnect naming their actor, a choice its question and
+/// options, an answer the option chosen, a compaction how far it covers,
 /// never its text, and any other kind by its name, and any other post as its
 /// body.
 fn row_text(view: &AuthoredPost) -> String {
 	if view.post.is_deleted() {
 		return "(deleted)".to_string();
+	}
+	if view.post.is_unsaid() {
+		return "(interrupted)".to_string();
 	}
 	if SessionOpened::opens(view.post) {
 		return format!("── {} joined ──", view.actor.name());
@@ -748,6 +752,30 @@ fn row_text(view: &AuthoredPost) -> String {
 				"── {} is catching up, reconnecting ──",
 				view.actor.name()
 			);
+		}
+		PostKind::Choice => {
+			if let Some(choice) = view.post.log::<Choice>() {
+				let options = choice
+					.options
+					.iter()
+					.map(|option| option.label.as_str())
+					.collect::<Vec<_>>()
+					.join(" | ");
+				return format!(
+					"── {} asks: {} [{options}] ──",
+					view.actor.name(),
+					choice.question
+				);
+			}
+		}
+		PostKind::Chosen => {
+			if let Some(chosen) = view.post.log::<Chosen>() {
+				return format!(
+					"── {} chose {} ──",
+					view.actor.name(),
+					chosen.option
+				);
+			}
 		}
 		_ => {}
 	}

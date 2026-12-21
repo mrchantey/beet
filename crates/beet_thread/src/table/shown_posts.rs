@@ -1,4 +1,4 @@
-//! What a person or an agent reads of a thread, see [`ShownPosts`].
+//! What an actor reads of a thread, see [`ShownPosts`].
 use crate::prelude::*;
 use beet_core::prelude::*;
 use std::sync::Arc;
@@ -64,7 +64,7 @@ impl ShownPosts {
 }
 
 impl ThreadRecords {
-	/// The posts of `span` as shown, a person's and an agent's reading of
+	/// The posts of `span` as shown, an actor's reading of
 	/// the records, so a reader takes only what it needs, ie a view one
 	/// changed post at a time.
 	pub fn shown(

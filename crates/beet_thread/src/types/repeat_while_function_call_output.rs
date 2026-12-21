@@ -32,7 +32,7 @@ async fn has_pending_function_call_output(
 /// then call the model again if it has outputs to read.
 ///
 /// Returns [`Outcome::Pass`] when that post is anything else, ie a text
-/// response, a person's post, or the output of a call an [`InterruptTurn`]
+/// response, another actor's post, or the output of a call an [`InterruptTurn`]
 /// cut short, so an interrupted turn ends its loop.
 /// Returns [`Outcome::Fail`] immediately if the child fails.
 #[action]

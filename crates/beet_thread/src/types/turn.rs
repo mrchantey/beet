@@ -237,12 +237,26 @@ impl ThreadRecords {
 	/// closed as [`PostStatus::Interrupted`], and each of its function calls
 	/// after `since` without an output given one saying it was interrupted,
 	/// itself interrupted, so a provider still reads every call answered.
+	///
+	/// A turn cut short before anyone said a word since `since` is recorded
+	/// as an empty interrupted text of `actor`'s, its word, so the actor it
+	/// answered waits for a new post ([`UserInput`]) rather than being
+	/// answered again.
 	pub(crate) fn close_interrupted(
 		&mut self,
 		actor: &ActorId,
 		thread: ThreadId,
 		since: Option<PostId>,
 	) {
+		if !self.posts_since(since).iter().any(|post| post.is_word()) {
+			self.upsert_post(AgentPost::new_text(
+				actor.clone(),
+				thread,
+				"",
+				PostStatus::Interrupted,
+			));
+			return;
+		}
 		let in_progress = self
 			.in_progress()
 			.filter(|post| post.author() == actor)
@@ -355,6 +369,7 @@ pub(crate) fn pass_person_turns(
 
 #[cfg(all(test, feature = "agent"))]
 mod test {
+	use super::AgentTurn;
 	use crate::prelude::*;
 	use crate::types::hold_thread::held_test::pump_until;
 	use beet_action::prelude::*;
@@ -612,6 +627,47 @@ mod test {
 				.map(String::from)
 				.to_vec(),
 		);
+	}
+
+	/// A turn cut short before the agent said anything is recorded as its
+	/// empty interrupted word, so the person's turn waits for their next post
+	/// rather than the agent answering the last one again.
+	#[beet_core::test]
+	async fn a_turn_cut_before_a_word_keeps_the_person_waiting() {
+		let gate = MockGate::default();
+		let (mut app, ..) = run(chat(agent("agent-2", &gate, [
+			MockTurn::Silent("late".into()),
+			MockTurn::Text("answered".into()),
+		])));
+		pump_until(&mut app, "began its turn", |world| {
+			world
+				.query_filtered::<(), With<AgentTurn>>()
+				.iter(world)
+				.next()
+				.is_some()
+		});
+		let agent = actor_entity(&mut app, "agent-2");
+		app.world_mut().trigger(InterruptTurn::new(agent));
+		for _ in 0..30 {
+			app.update();
+		}
+		said(app.world())
+			.xpect_eq(["go", " (Interrupted)"].map(String::from).to_vec());
+		let records = records(app.world());
+		records
+			.model_posts(&records.shown(..), &actor_id!("agent-2"), None)
+			.last()
+			.unwrap()
+			.xmap(|item| match item {
+				ModelPost::Note(note) => note.clone(),
+				_ => String::new(),
+			})
+			.xpect_eq(
+				"<system>Agent was interrupted before saying anything.</system>",
+			);
+		let thread = thread_entity(&mut app);
+		post(&mut app, thread, "next");
+		pump_until(&mut app, "answered", |world| holds(world, "answered"));
 	}
 
 	/// An interrupted tool call's side effect never lands, its output says

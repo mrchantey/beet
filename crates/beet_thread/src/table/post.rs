@@ -137,6 +137,11 @@ pub enum PostKind {
 	/// A log: an agent's voice connection reopening on a compacted context
 	/// ([`VoiceReconnecting`]).
 	VoiceReconnecting,
+	/// A log: a choice put to the people of the thread, its subject what it
+	/// is about ([`Choice`]).
+	Choice,
+	/// A log: an option chosen, its subject the choice ([`Chosen`]).
+	Chosen,
 	/// A log of another crate, ie `beet_eval/decision`.
 	Other(SmolStr),
 }
@@ -161,6 +166,8 @@ impl PostKind {
 			Self::VoiceOpened => "voice_opened",
 			Self::VoiceClosed => "voice_closed",
 			Self::VoiceReconnecting => "voice_reconnecting",
+			Self::Choice => "choice",
+			Self::Chosen => "chosen",
 			Self::Other(name) => name,
 		}
 	}
@@ -185,6 +192,8 @@ impl PostKind {
 			"voice_opened" => Self::VoiceOpened,
 			"voice_closed" => Self::VoiceClosed,
 			"voice_reconnecting" => Self::VoiceReconnecting,
+			"choice" => Self::Choice,
+			"chosen" => Self::Chosen,
 			other => Self::Other(other.into()),
 		}
 	}
@@ -201,6 +210,8 @@ impl PostKind {
 				| Self::VoiceOpened
 				| Self::VoiceClosed
 				| Self::VoiceReconnecting
+				| Self::Choice
+				| Self::Chosen
 				| Self::Other(_)
 		)
 	}
@@ -359,6 +370,15 @@ impl Post {
 		let closed_call = self.status == PostStatus::Interrupted
 			&& self.kind == PostKind::ToolOutput;
 		!self.is_log() && !closed_call
+	}
+
+	/// Whether the post is a turn cut short before it said anything, an
+	/// empty interrupted text, read by a model as its note alone
+	/// ([`ThreadRecords::interruption_note`]).
+	pub fn is_unsaid(&self) -> bool {
+		self.status == PostStatus::Interrupted
+			&& self.kind == PostKind::Text
+			&& self.text().is_none_or(str::is_empty)
 	}
 
 	/// Whether the post is still streaming.

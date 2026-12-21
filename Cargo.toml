@@ -160,6 +160,10 @@ libm = "0.2"
 bitflags = "2"
 thiserror = { version = "2", default-features = false }
 heck = "0.5"
+# the Agent Client Protocol's wire types alone, which `beet_thread`'s `acp`
+# reads and writes with beet's own json; `schemars` off, since nothing here
+# generates the protocol's schema
+agent-client-protocol-schema = { version = "1.26", default-features = false }
 send_wrapper = { version = "0.6", features = ["futures"] }
 itertools = { version = "0.14", default-features = false }
 # default-features off (drops `std`) so dependents can compile on no_std;

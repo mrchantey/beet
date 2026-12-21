@@ -383,6 +383,37 @@ async fn held_chat_scene_holds_its_behavior() {
 		.xpect_eq(1);
 }
 
+/// An ACP server holding a behavior per session, whose agent asks
+/// permission before each tool call.
+#[beet::test]
+async fn acp_agent_scene_serves_its_held_thread() {
+	let mut app =
+		reduce(include_str!("../examples/thread/acp_agent.bsx")).await;
+	assert_crate_check_passed(&mut app);
+	let (mount, hold) = app
+		.world_mut()
+		.query_filtered_once::<(&MountThreadStore, &HoldThread), With<AcpServer>>(
+		)
+		.into_iter()
+		.map(|(mount, hold)| (mount.clone(), hold.clone()))
+		.next()
+		.unwrap();
+	mount.path.as_str().xpect_eq("sessions");
+	match &hold.source {
+		TemplateSource::Document(document) => {
+			document.as_str().xpect_eq("templates/AcpAgent.bsx")
+		}
+		TemplateSource::Template(name) => panic!("a template, `{name}`"),
+	};
+	let mut app =
+		reduce(include_str!("../examples/thread/templates/AcpAgent.bsx")).await;
+	agent_count(&mut app).xpect_eq(1);
+	app.world_mut()
+		.query_once::<&AskPermission>()
+		.len()
+		.xpect_eq(1);
+}
+
 #[beet::test]
 async fn by_the_way_scene_reduces() {
 	let mut app =

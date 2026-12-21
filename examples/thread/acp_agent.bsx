@@ -1,0 +1,25 @@
+<!--
+An agent an editor runs, speaking the Agent Client Protocol over stdio. Run it through the
+one binary, as the command an editor's custom agent names:
+
+    beet --entry=examples/thread/acp_agent.bsx --server=acp
+
+In Zed, add it to `agent_servers` in `settings.json`, then pick "beet" in the agent panel:
+
+    "beet": {
+        "type": "custom",
+        "command": "beet",
+        "args": ["--entry=/path/to/beet/examples/thread/acp_agent.bsx", "--server=acp"]
+    }
+
+`{AcpServer}` serves the thread its `{HoldThread}` holds, `templates/AcpAgent.bsx`, so each
+session the editor opens is a thread of its own under `sessions`, stored as rows of the
+json file under `target/acp_agent` that `{JsonTableStore}` keeps. A session the editor
+loads again replays what was said, and its agent carries on from there.
+
+The agent's tools are the file tools of its own store, each call asking permission first
+in the editor's own permission prompt.
+-->
+<CallOnReady {(AcpServer, FsStore{path:"target/acp_agent"}, JsonTableStore, MountThreadStore{path:"sessions"}, HoldThread{source:Document("templates/AcpAgent.bsx")})}>
+	<RequireCfg cfg="feature:thread"/>
+</CallOnReady>

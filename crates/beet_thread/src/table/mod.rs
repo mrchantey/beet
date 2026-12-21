@@ -12,8 +12,12 @@
 //! - **Thread.** A conversation: a sequence of posts, kept as rows in a table
 //!   store ([`Thread`], named by its [`ThreadId`]).
 //! - **Actor.** A participant, a person, an agent or the system, all on equal
-//!   footing ([`Actor`], its [`ActorKind`]). An actor is a record; it is an
-//!   entity only as behavior, the action that takes its turn.
+//!   footing ([`Actor`], its [`ActorKind`]). People and agents post, take
+//!   turns, are interrupted, join and answer choices the same way, so actor
+//!   is the word for almost everything here; person or agent names only
+//!   what is truly one's alone, ie a person's typing and voice, an agent's
+//!   model and its tool calls. An actor is a record; it is an entity only
+//!   as behavior, the action that takes its turn.
 //! - **Post.** One event of a thread, authored by one actor ([`Post`]): a
 //!   message, a reasoning step, a tool call, its output, or a log of
 //!   something that happened, which is its kind (Posts, below).
@@ -101,7 +105,7 @@
 //!
 //! | kind | body | a model reads | a view shows |
 //! | --- | --- | --- | --- |
-//! | `text` | `text` | its text, in its author's role; interrupted, its whole text then a note saying so | its text |
+//! | `text` | `text` | its text, in its author's role; interrupted, its whole text then a note saying so, empty, the note alone | its text, empty and interrupted `(interrupted)` |
 //! | `url` | `url`, `media_type`, `file_stem`? | an image as an image by url; on open responses any other as a file by url, on completions a video as `[Video: <url>]` and any other as its url in text | its url |
 //! | `media` | `blob`, `file_stem`? | its bytes (Bytes, below): an image as an image; on open responses any other as a file, on completions a text file as its text and any other as a line naming it | its media type and size |
 //! | `refusal` | `text` | its text, in its author's role | its text |
@@ -116,6 +120,8 @@
 //! | `compaction` | `text`, `from`, `previous`, `seed`; `subject` the last post it covers | its author's newest, unless stale, as a note opening its context (Contexts and compaction); no other | a divider saying how far it covers |
 //! | `voice_opened`, `voice_closed` | none | nothing | `── Ann turned voice on ──`, `── Ann turned voice off ──` ([`realtime`](crate::realtime), "Voice on and off") |
 //! | `voice_reconnecting` | none | nothing | `── Coach is catching up, reconnecting ──` ([`realtime`](crate::realtime), "Compaction" and "Reconnects") |
+//! | `choice` | `question`, `options`, each `id`, `label` and `consent`?; `subject`? what it is about | nothing | its question and options (Choices, below) |
+//! | `chosen` | `option`; `subject` the choice | nothing | the option chosen |
 //! | any other log | that kind's fields | nothing | a divider naming its kind |
 //!
 //! A post's **role** is relative to the agent reading it, the same on every
@@ -123,7 +129,7 @@
 //! developer message, neither wrapped; the reading agent's own is native, an
 //! assistant message and its calls and their outputs call items; anyone
 //! else's is a user message wrapped in a `<post author=..>` naming its
-//! author, so a group chat's people read apart. Another actor's call is never
+//! author, so a group chat's actors read apart. Another actor's call is never
 //! sent as a call, since the reader did not make it. A note is a user message
 //! whoever it is about. A blob a provider cannot carry is one line naming it
 //! ([`PostFile::line`]), ie `[file: report.pdf, application/pdf, 12 KB]`.
@@ -329,7 +335,9 @@
 //!   whole, as it was written, followed by its own note
 //!   ([`ThreadRecords::interruption_note`]),
 //!   `<system>Coach was interrupted partway through that post.</system>`,
-//!   saying nothing of how much of it landed, which the reader judges.
+//!   saying nothing of how much of it landed, which the reader judges. An
+//!   empty one is read as its note alone,
+//!   `<system>Coach was interrupted before saying anything.</system>`.
 //!
 //! # Posting and turns
 //!
@@ -350,7 +358,10 @@
 //!   and the same for every provider, since no request API takes input
 //!   during a response: the model's stream is dropped, the post in progress
 //!   closed as interrupted, the turn's tool calls cancelled, each given an
-//!   output saying so, and the turn passes. [`InterruptOnPost`](crate::prelude::InterruptOnPost) on an agent is
+//!   output saying so, and the turn passes. A turn cut short before anyone
+//!   said a word since it began is recorded as an empty interrupted text,
+//!   its actor's word, so the turn it answered waits for a new post rather
+//!   than being answered again. [`InterruptOnPost`](crate::prelude::InterruptOnPost) on an agent is
 //!   that agent's manners: any post by another actor that is not a log
 //!   interrupts it, so a join interrupts nobody.
 //!
@@ -466,6 +477,19 @@
 //!   the surrounding url space becomes a tool through
 //!   [`<RouteTool/>`](crate::prelude::RouteTool).
 //!
+//! # Choices
+//!
+//! - **Choice.** A question put to the actors of a thread with the options
+//!   it allows ([`Choice`]), a log, so it neither takes the last word nor
+//!   reaches a model. Whoever put it waits for its answer, a
+//!   [`Chosen`] log naming one option, which any window may post and whose
+//!   first stands ([`ThreadRecords::chosen`]). An agent puts one through
+//!   its [`<AskChoice/>`](crate::prelude::AskChoice) tool.
+//! - **Permission.** A choice about a tool call, its subject the call, each
+//!   option a [`Consent`] ([`AskPermission`](crate::prelude::AskPermission)):
+//!   allowed the call runs, rejected its output says so, and a consent
+//!   given always answers every later call of the tool in the thread.
+//!
 //! # Lineage
 //!
 //! Two relations between threads live on the [`Thread`] record, each naming a
@@ -473,7 +497,7 @@
 //! param:
 //!
 //! - **Spawned** (`--spawned-by`): started by the action of a post in another
-//!   thread, ie a delegate call, a loop's decision or a person opening a
+//!   thread, ie a delegate call, a loop's decision or an actor opening a
 //!   sub-thread from a post. Causal only, no context comes with it.
 //! - **Branch** (`--branch-of`): a thread continuing another's history up to
 //!   a post, then going its own way, reading its ancestors' partitions rather
@@ -537,6 +561,8 @@ pub use agent_post::*;
 mod post;
 mod post_file;
 pub use post_file::*;
+mod choice;
+pub use choice::*;
 mod post_log;
 mod post_ref;
 pub use post_ref::*;
