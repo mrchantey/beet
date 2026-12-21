@@ -119,16 +119,22 @@ impl DeployCredentialProvider for AwsDeployCredential {
 		&[Self::KEY_ID, Self::KEY_SECRET]
 	}
 
+	/// Every type the deploy policy places: any AWS stack may hold in its
+	/// state a resource of a service it no longer declares
+	/// ([`Self::unreachable`]).
 	fn guards(&self, declared: &str) -> bool {
-		Self::REMOVAL_DENIED.contains(&declared)
-			|| Self::WRITE_DENIED.contains(&declared)
+		matches!(AwsDeployPolicy::service(declared), Ok(Some(_)))
 	}
 
 	fn protects(
 		&self,
 		change: &tofu::PlannedChange,
 		stack: &ResolvedStack,
+		declared: &[&str],
 	) -> Option<String> {
+		if let Some(reason) = Self::unreachable(change, declared) {
+			return Some(reason);
+		}
 		if *stack.stage() == StageName::DEV {
 			return None;
 		}
@@ -247,6 +253,34 @@ impl AwsDeployCredential {
 		"aws_s3_bucket_versioning",
 		"aws_s3_bucket_lifecycle_configuration",
 	];
+
+	/// Why `change` is one the deploy key cannot make at any stage: a
+	/// resource of a service the stack no longer declares, which its state
+	/// still holds, ie the rollup Lambda a release moved off. The deploy
+	/// policy is lowered from the declarations, so the key cannot so much as
+	/// read it, and an elevated deploy removes it as the administrator
+	/// session it hands its child. Judged on this stack's declarations alone,
+	/// a narrower set than the policy's, which may elevate a removal another
+	/// stack of the app keeps in reach.
+	fn unreachable(
+		change: &tofu::PlannedChange,
+		declared: &[&str],
+	) -> Option<String> {
+		let service = AwsDeployPolicy::service(&change.resource_type)
+			.ok()
+			.flatten()?;
+		let reached = declared.iter().any(|kind| {
+			matches!(AwsDeployPolicy::service(kind), Ok(Some(other)) if other == service)
+		});
+		(!reached).then(|| {
+			format!(
+				"this deploy would {} `{}`, whose service `{service}` the stack \
+				no longer declares, so the deploy policy lowered from its \
+				declarations cannot reach it: an administrator removes it",
+				change.action, change.address
+			)
+		})
+	}
 
 	/// Where the sealed pair stands against the policies this launch's
 	/// declarations render, by the grants its key id's record carries. The
@@ -2162,41 +2196,76 @@ mod test {
 		let dev = Stack::new(stack_name!("app"))
 			.with_stage(StageName::DEV)
 			.resolve(&default());
+		let declared = &["aws_s3_bucket", "aws_dynamodb_table", "aws_instance"];
 		AwsDeployCredential
-			.protects(&change("aws_s3_bucket", "delete"), &prod)
+			.protects(&change("aws_s3_bucket", "delete"), &prod, declared)
 			.xpect_some();
 		AwsDeployCredential
-			.protects(&change("aws_dynamodb_table", "replace"), &prod)
+			.protects(&change("aws_dynamodb_table", "replace"), &prod, declared)
 			.xpect_some();
 		AwsDeployCredential
-			.protects(&change("aws_s3_bucket", "update"), &prod)
+			.protects(&change("aws_s3_bucket", "update"), &prod, declared)
 			.xpect_none();
 		AwsDeployCredential
-			.protects(&change("aws_s3_bucket", "delete"), &dev)
+			.protects(&change("aws_s3_bucket", "delete"), &dev, declared)
 			.xpect_none();
 		AwsDeployCredential
-			.protects(&change("aws_instance", "delete"), &prod)
+			.protects(&change("aws_instance", "delete"), &prod, declared)
 			.xpect_none();
 		AwsDeployCredential
-			.protects(&change("aws_ebs_volume", "replace"), &prod)
+			.protects(&change("aws_ebs_volume", "replace"), &prod, declared)
 			.xpect_some();
 		AwsDeployCredential
-			.protects(&change("aws_ebs_volume", "update"), &prod)
+			.protects(&change("aws_ebs_volume", "update"), &prod, declared)
 			.xpect_none();
 		for kind in [
 			"aws_s3_bucket_versioning",
 			"aws_s3_bucket_lifecycle_configuration",
 		] {
 			AwsDeployCredential
-				.protects(&change(kind, "create"), &prod)
+				.protects(&change(kind, "create"), &prod, declared)
 				.xpect_some();
 			AwsDeployCredential
-				.protects(&change(kind, "update"), &prod)
+				.protects(&change(kind, "update"), &prod, declared)
 				.xpect_some();
 			AwsDeployCredential
-				.protects(&change(kind, "update"), &dev)
+				.protects(&change(kind, "update"), &dev, declared)
 				.xpect_none();
 		}
+	}
+
+	/// Removing a resource of a service the stack no longer declares is
+	/// protected at every stage: the deploy policy, lowered from the
+	/// declarations, cannot so much as read it. A removal within a declared
+	/// service is the key's to make.
+	#[beet_core::test]
+	fn protects_a_service_the_stack_no_longer_declares() {
+		let change = |kind: &str| tofu::PlannedChange {
+			address: format!("{kind}.x").into(),
+			resource_type: kind.into(),
+			action: "delete".into(),
+		};
+		let dev = Stack::new(stack_name!("app"))
+			.with_stage(StageName::DEV)
+			.resolve(&default());
+		let declared = &["aws_s3_bucket", "aws_lightsail_instance"];
+		AwsDeployCredential
+			.protects(&change("aws_lambda_function"), &dev, declared)
+			.unwrap()
+			.xpect_contains("service `lambda`");
+		AwsDeployCredential
+			.protects(&change("aws_scheduler_schedule"), &dev, declared)
+			.xpect_some();
+		AwsDeployCredential
+			.protects(&change("aws_s3_bucket_policy"), &dev, declared)
+			.xpect_none();
+		// so the gate plans every stack declaring an AWS type
+		AwsDeployCredential
+			.guards("aws_lightsail_instance")
+			.xpect_true();
+		AwsDeployCredential
+			.guards("cloudflare_r2_bucket")
+			.xpect_false();
 	}
 
 	/// An absent user is `NoSuchEntity`, which is no failure: the user is

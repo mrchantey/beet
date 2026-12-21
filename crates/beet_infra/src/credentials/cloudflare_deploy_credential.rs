@@ -183,6 +183,7 @@ impl DeployCredentialProvider for CloudflareDeployCredential {
 		&self,
 		change: &tofu::PlannedChange,
 		_stack: &ResolvedStack,
+		_declared: &[&str],
 	) -> Option<String> {
 		let needs = CloudflareDeployToken::elevated_for(&change.resource_type);
 		(!needs.is_empty()).then(|| {

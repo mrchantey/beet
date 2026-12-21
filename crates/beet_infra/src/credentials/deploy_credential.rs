@@ -81,8 +81,9 @@ impl DeployCredential {
 		&self,
 		change: &tofu::PlannedChange,
 		stack: &ResolvedStack,
+		declared: &[&str],
 	) -> Option<String> {
-		self.provider.protects(change, stack)
+		self.provider.protects(change, stack, declared)
 	}
 
 	/// See [`DeployCredentialProvider::status`].
@@ -274,12 +275,14 @@ pub trait DeployCredentialProvider: 'static + Send + Sync {
 	/// for the check.
 	fn guards(&self, declared: &str) -> bool;
 
-	/// Why `change`, planned under `stack`, is one no stored credential of
-	/// this provider may make, `None` when it may.
+	/// Why `change`, planned under `stack`, whose config declares the
+	/// `declared` types, is one no stored credential of this provider may
+	/// make, `None` when it may.
 	fn protects(
 		&self,
 		change: &tofu::PlannedChange,
 		stack: &ResolvedStack,
+		declared: &[&str],
 	) -> Option<String>;
 
 	/// What this launch's declarations need of the credential and whether the

@@ -83,8 +83,10 @@ use beet_core::prelude::*;
 /// - **A resource the config no longer declares but the state still holds**, ie
 ///   a block removed before its resource was destroyed, or a destroy
 ///   interrupted partway. The policy is lowered from what the config declares,
-///   so a destroy of something undeclared is denied. Put the declaration back,
-///   destroy, then remove it.
+///   so the key cannot read, let alone destroy, a resource of a service no
+///   longer declared. The deploy gate refuses such a plan naming `--elevated`,
+///   whose child runs as the administrator session
+///   (`AwsDeployCredential::protects`).
 #[derive(Debug, Clone)]
 pub struct AwsDeployPolicy {
 	/// The app every name is scoped to, ie `beet-site`.
@@ -321,7 +323,7 @@ impl AwsDeployPolicy {
 	/// The IAM service `declared` belongs to, `None` for a provider no IAM
 	/// policy grants ([`NO_GRANT`](Self::NO_GRANT)), an error for a type with
 	/// no entry at all.
-	fn service(declared: &str) -> Result<Option<&'static str>> {
+	pub(crate) fn service(declared: &str) -> Result<Option<&'static str>> {
 		if Self::NO_GRANT
 			.iter()
 			.any(|prefix| declared.starts_with(prefix))

@@ -401,10 +401,11 @@ impl DeployGate {
 			};
 			for change in changes {
 				for index in guarding.iter() {
-					if let Some(reason) = assessed[*index]
-						.credential
-						.protects(&change, project.stack())
-					{
+					if let Some(reason) = assessed[*index].credential.protects(
+						&change,
+						project.stack(),
+						&declared,
+					) {
 						assessed[*index].protected.push(match label {
 							Some(label) => format!("{label}: {reason}"),
 							None => reason,
@@ -917,6 +918,7 @@ mod test {
 			&self,
 			_change: &tofu::PlannedChange,
 			_stack: &ResolvedStack,
+			_declared: &[&str],
 		) -> Option<String> {
 			None
 		}
