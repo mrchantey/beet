@@ -3,6 +3,7 @@
 //! a browser's service worker, held in a [`FetchSlot`].
 use crate::prelude::*;
 use beet_core::exports::SendWrapper;
+use beet_core::exports::futures_lite;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
@@ -69,11 +70,21 @@ pub struct FetchWorld {
 }
 
 /// Where a fetch host keeps a [`FetchWorld`] between requests, in a
-/// `static` of its own: the world, built on its first request, behind the
-/// lock a request holds while it has it, so a host handed fetches
-/// concurrently answers them one at a time and builds one world. A host
-/// driving two worlds (a Worker's, and its objects' apart from it) keeps
-/// two slots, so a request holding one never waits on the other.
+/// `static` of its own: the world, built on its first request, held by the
+/// request whose turn it is, so a host handed fetches concurrently answers
+/// them one at a time and builds one world. A host driving two worlds (a
+/// Worker's, and its objects' apart from it) keeps two slots, so a request
+/// holding one never waits on the other.
+///
+/// Turns are granted in arrival order to requests that prove they are
+/// alive by polling on their own timers, never by a drop: a host may
+/// abandon a request's future without dropping it, as a Worker does a
+/// request whose client disconnects or whose `waitUntil` runs out, so a
+/// release run only on drop would hold every later request forever. A
+/// waiter silent for [`STALE`](Self::STALE) loses its place, and a turn
+/// whose [`Heartbeat`] is silent as long is taken over: the next turn gets
+/// no world and builds one, the abandoned world dropped if its turn ever
+/// ends.
 ///
 /// `World` is `!Send` on wasm and a fetch host is single threaded, so the
 /// world is held in a [`SendWrapper`]: a slot is touched from the thread
@@ -103,129 +114,248 @@ pub struct FetchWorld {
 /// # .unwrap();
 /// ```
 pub struct FetchSlot {
-	/// The world, held by the request whose turn it is.
-	world: async_lock::Mutex<Option<SendWrapper<FetchWorld>>>,
-	/// The requests waiting a [`polled`](Self::polled) turn, in arrival
-	/// order.
-	queue: std::sync::Mutex<TurnQueue>,
+	/// How long a waiter or a turn may go unheard before it is presumed
+	/// abandoned.
+	stale: Duration,
+	/// The world, the turn holding it and the requests waiting.
+	state: std::sync::Mutex<SlotState>,
 }
 
 impl FetchSlot {
+	/// How long a waiter or a turn goes unheard before it is presumed
+	/// abandoned: longer than any stretch a busy single threaded host runs
+	/// one request without yielding, so a live request is never passed over.
+	pub const STALE: Duration = Duration::from_secs(10);
+
+	/// How often [`lock`](Self::lock) polls for its turn.
+	pub const INTERVAL: Duration = Duration::from_millis(1);
+
 	/// An empty slot, its world built on its first turn.
-	pub const fn new() -> Self {
+	pub const fn new() -> Self { Self::with_stale(Self::STALE) }
+
+	/// An empty slot presuming a request abandoned after `stale` unheard.
+	pub const fn with_stale(stale: Duration) -> Self {
 		Self {
-			world: async_lock::Mutex::new(None),
-			queue: std::sync::Mutex::new(TurnQueue {
-				next: 0,
+			stale,
+			state: std::sync::Mutex::new(SlotState {
+				world: None,
+				held: None,
+				generation: 0,
+				next_ticket: 0,
 				waiting: VecDeque::new(),
 			}),
 		}
 	}
 
-	/// Wait for a turn with the slot's world.
-	pub async fn lock(&self) -> FetchTurn<'_> {
-		FetchTurn(self.world.lock().await)
-	}
+	/// Wait for a turn with the slot's world, polled every
+	/// [`INTERVAL`](Self::INTERVAL).
+	pub async fn lock(&self) -> FetchTurn<'_> { self.polled(Self::INTERVAL).await }
 
 	/// A turn with the slot's world polled every `interval` on the caller's
-	/// own timer, for a host that must wait on its own events rather than
-	/// on another request's release, ie a Worker, whose runtime cancels as
-	/// hung a request waiting on nothing of its own. Turns are granted in
-	/// the order they were asked for, so a burst is answered first come
-	/// first served and no request starves behind the ones polling luckier,
-	/// each waiting no longer than the turns ahead of it (a runtime key's
-	/// hold bounds that wait, [`RuntimeKeySignature::HOLD_SECS`]).
+	/// own timer, so a host whose runtime cancels as hung a request waiting
+	/// on nothing of its own (a Worker) never sees one, and a burst is
+	/// answered first come first served, no request starving behind the ones
+	/// polling luckier.
 	pub async fn polled(&self, interval: Duration) -> FetchTurn<'_> {
-		let ticket = TurnTicket::take(&self.queue);
+		let ticket = Ticket {
+			slot: self,
+			ticket: self.state().join(),
+		};
 		loop {
-			if ticket.is_next()
-				&& let Some(world) = self.world.try_lock()
-			{
-				return FetchTurn(world);
+			if let Some(turn) = self.try_turn(ticket.ticket) {
+				return turn;
 			}
 			time_ext::sleep(interval).await;
 		}
 	}
+
+	/// The turn for `ticket` if it is next and the world is free, having
+	/// passed over whatever ahead of it went unheard.
+	fn try_turn(&self, ticket: u64) -> Option<FetchTurn<'_>> {
+		let now = Instant::now();
+		let mut state = self.state();
+		state.forget_stale(now, self.stale);
+		// passed over while unheard, ie a host starved of cpu: wait again
+		if !state.waiting.iter().any(|waiter| waiter.ticket == ticket) {
+			state.waiting.push_back(Waiter { ticket, heard: now });
+		}
+		for waiter in state.waiting.iter_mut() {
+			if waiter.ticket == ticket {
+				waiter.heard = now;
+			}
+		}
+		if state.held.is_some() || state.waiting.front()?.ticket != ticket {
+			return None;
+		}
+		state.waiting.pop_front();
+		state.generation += 1;
+		let generation = state.generation;
+		state.held = Some(now);
+		Some(FetchTurn {
+			slot: self,
+			generation,
+			world: state.world.take(),
+		})
+	}
+
+	fn state(&self) -> std::sync::MutexGuard<'_, SlotState> {
+		self.state.lock().unwrap_or_else(|err| err.into_inner())
+	}
 }
 
-/// The tickets of a [`FetchSlot`]'s polled turns.
-struct TurnQueue {
+/// What a [`FetchSlot`] holds between and during turns.
+struct SlotState {
+	/// The world, while no turn holds it.
+	world: Option<SendWrapper<FetchWorld>>,
+	/// When the turn holding the world last beat, `None` while none does.
+	held: Option<Instant>,
+	/// The turn granted last, so a turn taken over releases nothing.
+	generation: u64,
 	/// The ticket handed out next.
-	next: u64,
-	/// The tickets still waiting, oldest first.
-	waiting: VecDeque<u64>,
+	next_ticket: u64,
+	/// The requests waiting, oldest first.
+	waiting: VecDeque<Waiter>,
 }
 
-/// A place in a [`TurnQueue`], left as it drops: on its turn, or when the
-/// request waiting is cancelled.
-struct TurnTicket<'a> {
-	queue: &'a std::sync::Mutex<TurnQueue>,
+impl SlotState {
+	/// Join the back of the queue.
+	fn join(&mut self) -> u64 {
+		let ticket = self.next_ticket;
+		self.next_ticket += 1;
+		self.waiting.push_back(Waiter {
+			ticket,
+			heard: Instant::now(),
+		});
+		ticket
+	}
+
+	/// Pass over every waiter and the turn unheard for `stale`.
+	fn forget_stale(&mut self, now: Instant, stale: Duration) {
+		self.waiting
+			.retain(|waiter| now.saturating_duration_since(waiter.heard) < stale);
+		if self
+			.held
+			.is_some_and(|beat| now.saturating_duration_since(beat) >= stale)
+		{
+			// its world is lost with it: the next turn builds another
+			self.held = None;
+			self.generation += 1;
+		}
+	}
+}
+
+/// A place in a [`FetchSlot`]'s queue, left as it drops, on its turn or
+/// when its request is cancelled; a request abandoned undropped is passed
+/// over once [`STALE`](FetchSlot::STALE).
+struct Ticket<'a> {
+	slot: &'a FetchSlot,
 	ticket: u64,
 }
 
-impl<'a> TurnTicket<'a> {
-	/// Join the back of `queue`.
-	fn take(queue: &'a std::sync::Mutex<TurnQueue>) -> Self {
-		let mut tickets = queue.lock().unwrap_or_else(|err| err.into_inner());
-		let ticket = tickets.next;
-		tickets.next += 1;
-		tickets.waiting.push_back(ticket);
-		Self { queue, ticket }
-	}
-
-	/// Whether every ticket ahead of this one has had its turn.
-	fn is_next(&self) -> bool {
-		self.queue
-			.lock()
-			.unwrap_or_else(|err| err.into_inner())
-			.waiting
-			.front() == Some(&self.ticket)
-	}
-}
-
-impl Drop for TurnTicket<'_> {
+impl Drop for Ticket<'_> {
 	fn drop(&mut self) {
-		self.queue
-			.lock()
-			.unwrap_or_else(|err| err.into_inner())
+		self.slot
+			.state()
 			.waiting
-			.retain(|ticket| *ticket != self.ticket);
+			.retain(|waiter| waiter.ticket != self.ticket);
 	}
 }
 
-/// A request's turn with a [`FetchSlot`]'s world, released on drop.
-pub struct FetchTurn<'a>(
-	async_lock::MutexGuard<'a, Option<SendWrapper<FetchWorld>>>,
-);
+/// A request waiting a turn.
+struct Waiter {
+	ticket: u64,
+	/// When it last polled.
+	heard: Instant,
+}
 
-impl FetchTurn<'_> {
+/// A request's turn with a [`FetchSlot`]'s world, its world returned to the
+/// slot as it drops, unless the slot took the turn over meanwhile.
+pub struct FetchTurn<'a> {
+	slot: &'a FetchSlot,
+	generation: u64,
+	world: Option<SendWrapper<FetchWorld>>,
+}
+
+impl<'a> FetchTurn<'a> {
 	/// The slot's world, `None` until built.
 	pub fn world(&mut self) -> Option<&mut FetchWorld> {
-		self.0.as_mut().map(|world| &mut **world)
+		self.world.as_mut().map(|world| &mut **world)
 	}
 
-	/// Settle the slot's world, where it is built, then release the turn. A
-	/// request's turn spans its settle, so the work its exchange left in
-	/// flight finishes before the next turn's exchange drives the world: in a
-	/// Worker each request's I/O runs in its own request's context, which
-	/// workerd requires of every stream and body.
-	pub async fn settle(mut self) {
-		if let Some(world) = self.world() {
-			world.settle().await;
+	/// What keeps this turn alive while it awaits work of its own.
+	pub fn heartbeat(&self) -> Heartbeat<'a> {
+		Heartbeat {
+			slot: self.slot,
+			generation: self.generation,
 		}
 	}
 
-	/// The slot's world, built with `build` on its first turn. A build that
-	/// fails leaves the slot empty, so the next turn builds again.
+	/// Settle the slot's world, where it is built, then release the turn,
+	/// beating throughout. A request's turn spans its settle, so the work its
+	/// exchange left in flight finishes before the next turn's exchange
+	/// drives the world: in a Worker each request's I/O runs in its own
+	/// request's context, which workerd requires of every stream and body.
+	pub async fn settle(mut self) {
+		let heartbeat = self.heartbeat();
+		if let Some(world) = self.world() {
+			heartbeat.during(world.settle()).await;
+		}
+	}
+
+	/// The slot's world, built with `build` on its first turn, or the first
+	/// after one was taken over. A build that fails leaves the slot empty, so
+	/// the next turn builds again.
 	pub async fn get_or_build(
 		&mut self,
 		build: impl AsyncFnOnce() -> Result<FetchWorld>,
 	) -> Result<&mut FetchWorld> {
-		let world = match self.0.take() {
+		let world = match self.world.take() {
 			Some(world) => world,
-			None => SendWrapper::new(build().await?),
+			None => SendWrapper::new(self.heartbeat().during(build()).await?),
 		};
-		Ok(&mut **self.0.insert(world))
+		Ok(&mut **self.world.insert(world))
+	}
+}
+
+impl Drop for FetchTurn<'_> {
+	fn drop(&mut self) {
+		let mut state = self.slot.state();
+		// a turn taken over drops its world, the slot's being another's
+		if state.generation == self.generation {
+			state.held = None;
+			state.world = self.world.take();
+		}
+	}
+}
+
+/// Proof a [`FetchTurn`] is alive, given while it awaits work of its own,
+/// ie an exchange awaiting a bucket or an object: a turn silent for the
+/// slot's [`STALE`](FetchSlot::STALE) is presumed abandoned and taken over.
+#[derive(Clone, Copy)]
+pub struct Heartbeat<'a> {
+	slot: &'a FetchSlot,
+	generation: u64,
+}
+
+impl Heartbeat<'_> {
+	/// Await `work`, beating every [`INTERVAL`](FetchSlot::INTERVAL) on the
+	/// caller's own timer until it completes.
+	pub async fn during<F: Future>(self, work: F) -> F::Output {
+		let beat = async {
+			loop {
+				self.beat();
+				time_ext::sleep(FetchSlot::INTERVAL).await;
+			}
+		};
+		futures_lite::future::or(work, beat).await
+	}
+
+	fn beat(&self) {
+		let mut state = self.slot.state();
+
+		if state.generation == self.generation && state.held.is_some() {
+			state.held = Some(Instant::now());
+		}
 	}
 }
 
@@ -583,6 +713,77 @@ mod test {
 		.await
 		.is_ok()
 		.xpect_true();
+	}
+
+	/// A waiter its host abandoned undropped, ie a Worker request whose
+	/// client disconnected, is passed over once silent, so the queue behind
+	/// it still moves.
+	#[beet_core::test]
+	async fn an_abandoned_wait_is_passed_over() {
+		let slot = FetchSlot::with_stale(Duration::from_millis(50));
+		let held = slot.lock().await;
+		let mut abandoned = Box::pin(slot.polled(Duration::from_millis(1)));
+		futures_lite::future::poll_once(&mut abandoned).await;
+		core::mem::forget(abandoned);
+		drop(held);
+		async_ext::timeout(
+			Duration::from_secs(1),
+			slot.polled(Duration::from_millis(1)),
+		)
+		.await
+		.is_ok()
+		.xpect_true();
+	}
+
+	/// A turn its host abandoned undropped is taken over once silent, the
+	/// next turn starting with no world.
+	#[beet_core::test]
+	async fn a_silent_turn_is_taken_over() {
+		let slot = FetchSlot::with_stale(Duration::from_millis(50));
+		core::mem::forget(slot.lock().await);
+		async_ext::timeout(
+			Duration::from_secs(1),
+			slot.polled(Duration::from_millis(1)),
+		)
+		.await
+		.unwrap()
+		.world()
+		.is_none()
+		.xpect_true();
+	}
+
+	/// A turn beating while it works is never taken over, however long the
+	/// work.
+	#[beet_core::test]
+	async fn a_beating_turn_keeps_its_world() {
+		// a stale window far wider than a loaded test runner's timer jitter
+		let slot = FetchSlot::with_stale(Duration::from_secs(1));
+		let turn = slot.lock().await;
+		let work = turn.heartbeat().during(time_ext::sleep_secs(3));
+		let waiter = async_ext::timeout(
+			Duration::from_secs(2),
+			slot.polled(Duration::from_millis(1)),
+		);
+		let (_, waited) = futures_lite::future::zip(work, waiter).await;
+		waited.is_err().xpect_true();
+	}
+
+	/// A turn taken over returns nothing as it ends: the slot is the newer
+	/// turn's.
+	#[beet_core::test]
+	async fn a_turn_taken_over_returns_nothing() {
+		let (fetch_world, _) = fetch_world(&[("main.bsx", ENTRY)]).await;
+		let slot = FetchSlot::with_stale(Duration::from_millis(20));
+		let mut silent = slot.lock().await;
+		silent
+			.get_or_build(async move || fetch_world.xok())
+			.await
+			.unwrap();
+		let mut newer = slot.polled(Duration::from_millis(1)).await;
+		newer.world().is_none().xpect_true();
+		drop(newer);
+		drop(silent);
+		slot.lock().await.world().is_none().xpect_true();
 	}
 
 	/// A turn spans its settle: the next polled turn comes only once the

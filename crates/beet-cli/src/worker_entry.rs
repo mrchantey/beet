@@ -114,11 +114,16 @@ async fn dispatch_scheduled(cron: &str) -> Result {
 	let invokes = CronInvokes::from_env()?;
 	for invoke in invokes.fired_by(cron)?.iter().cloned() {
 		let mut turn = turn(&WORKER_WORLD).await;
+		let heartbeat = turn.heartbeat();
 		let world = turn.get_or_build(build_worker_world).await?;
-		let report = invoke
-			.dispatch(async |request| world.exchange_command(request).await)
+		let report = heartbeat
+			.during(
+				invoke.dispatch(async |request| {
+					world.exchange_command(request).await
+				}),
+			)
 			.await?;
-		world.settle().await;
+		heartbeat.during(world.settle()).await;
 		info!("⏱ {report}");
 	}
 	Ok(())
@@ -151,11 +156,9 @@ async fn handle(req: WorkerRequest, ctx: &Context) -> Result<WorkerResponse> {
 	let request = WorkerEnv::to_request(req).await?;
 	// one request at a time has the world, so a burst builds it once
 	let mut turn = turn(&WORKER_WORLD).await;
-	let response = turn
-		.get_or_build(build_worker_world)
-		.await?
-		.exchange(request)
-		.await;
+	let heartbeat = turn.heartbeat();
+	let world = turn.get_or_build(build_worker_world).await?;
+	let response = heartbeat.during(world.exchange(request)).await;
 	// the turn spans the settle: the work this request left in flight runs
 	// after the response, in this request's context and before the next
 	// request's exchange, never on another's or lost with the isolate
@@ -174,12 +177,15 @@ async fn object_action(request: Request) -> Result<Response> {
 		Ok(())
 	})?;
 	let mut turn = turn(&OBJECT_WORLD).await;
+	let heartbeat = turn.heartbeat();
 	let fetch_world = turn
 		.get_or_build(async || {
 			build(CliApp::new((FetchRuntimePlugin, DurableObjectWorld))).await
 		})
 		.await?;
-	DurableObjectWorld::call(fetch_world.world_mut(), request).await
+	heartbeat
+		.during(DurableObjectWorld::call(fetch_world.world_mut(), request))
+		.await
 }
 
 /// The Worker's world, over this binary's [`CliApp`].
@@ -203,8 +209,9 @@ async fn build(app: App) -> Result<FetchWorld> {
 /// A turn with `slot`'s world, polled on this request's own timer, in
 /// arrival order. The runtime cancels as hung a request whose context has
 /// nothing pending, which a request parked on the lock while another awaits
-/// a bucket or an object would be: the release wakes it from the other
-/// request's context.
+/// a bucket or an object would be, and abandons a cancelled request's
+/// future undropped, so each turn beats while it works ([`Heartbeat`]) and
+/// one gone silent is taken over rather than held forever.
 async fn turn(slot: &FetchSlot) -> FetchTurn<'_> {
 	slot.polled(Duration::from_millis(1)).await
 }

@@ -400,6 +400,16 @@ impl DeployGate {
 				}
 			};
 			for change in changes {
+				// the plan the gate judged, so a dry run shows it whole
+				info!(
+					"{}planned: {} `{}`",
+					label
+						.as_deref()
+						.map(|label| format!("{label}: "))
+						.unwrap_or_default(),
+					change.action,
+					change.address
+				);
 				for index in guarding.iter() {
 					if let Some(reason) = assessed[*index].credential.protects(
 						&change,
