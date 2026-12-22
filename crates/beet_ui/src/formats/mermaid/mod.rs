@@ -14,14 +14,14 @@
 //!   renders where no post-parse pass runs (a BSX page on the string sink).
 //!   A brace in BSX text opens an expression, so a `{Decision}` node needs
 //!   `src` or a fence.
-//! - Per page or package: `bx:style="diagram-render=Text"` on the page root, or a
+//! - Per page or package: `bx:token:diagram-render=Text` on the page root, or a
 //!   `<Rule>`; the paint roles the same way (`diagram-node-fill=$token:..`).
 //!
 //! ## Modes
 //!
 //! The form a diagram takes is the `diagram-render` cascade property
 //! ([`DiagramRender`]): `Auto`, `Svg` or `Text`. Inherited, so it is set per
-//! package (a `<Rule>`), per page (`bx:style="diagram-render=Text"` on the page
+//! package (a `<Rule>`), per page (`bx:token:diagram-render=Text` on the page
 //! root) or per diagram (a fence's `form`, ```` ```mermaid form=text ````).
 //!
 //! - `Text` is unicode box-drawing art through `mermaid-text` on every sink,
@@ -41,7 +41,7 @@
 //!
 //! A fence is read by [`MermaidParser`] into a `<figure class="diagram">`
 //! carrying [`MermaidDiagram`], a fence's `form` (`text | svg | auto`) its
-//! [`InlineStyle`]. Drawing it is the one pass here, in [`DiagramSet`], ahead
+//! [`InlineTokens`]. Drawing it is the one pass here, in [`DiagramSet`], ahead
 //! of the highlighter and the cascade:
 //!
 //! - [`materialize_diagrams`] resolves the figure's mode and builds its form:
@@ -90,7 +90,7 @@
 //! Font sizes, the corner radius (`ShapeCornerSmall`) and stroke width
 //! (`OutlineWidthThin`) are numbers the crate lays out with, resolved for the
 //! figure in px (`theme.rs`). A page or a rule re-paints with
-//! `bx:style="diagram-node-fill=$token:TertiaryContainer"`. On the web the
+//! `bx:token:diagram-node-fill=$token:TertiaryContainer`. On the web the
 //! svg carries `var(--diagram-node-fill)` (a custom property survives the
 //! stylesheet builder's variable renaming, a token variable does not), so the
 //! picture follows the `.light-scheme`/`.dark-scheme` class with no

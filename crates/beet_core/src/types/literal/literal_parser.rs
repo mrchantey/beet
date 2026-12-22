@@ -107,6 +107,15 @@ pub struct LiteralParser {
 	/// The text a value of this type is written as, which `parse` reads
 	/// back (see [`LiteralParser::format`]).
 	format: Option<Arc<dyn Fn(&Value) -> Option<SmolStr> + Send + Sync>>,
+	/// Reads a whole literal the type takes apart itself (see
+	/// [`LiteralParser::with_literal`]).
+	literal: Option<
+		Arc<
+			dyn Fn(&DataLiteral) -> Result<Option<Box<dyn PartialReflect>>>
+				+ Send
+				+ Sync,
+		>,
+	>,
 }
 
 impl core::fmt::Debug for LiteralParser {
@@ -130,6 +139,37 @@ impl LiteralParser {
 			}),
 			hint: None,
 			format: None,
+			literal: None,
+		}
+	}
+
+	/// Read a whole authored literal as this type, before any structural
+	/// walk: for a type whose fields are named by data rather than by its
+	/// reflection, ie an element's own token declarations,
+	/// `{InlineTokens{max-width:Rem(40.0)}}`, each value parsed by its key.
+	/// It sees the literal as authored, an enum with fields included, which
+	/// no [`Value`] carries; as with [`Self::new`], `Ok(None)` declines.
+	pub fn with_literal<T: 'static + Send + Sync + PartialReflect>(
+		mut self,
+		parse: impl 'static + Send + Sync + Fn(&DataLiteral) -> Result<Option<T>>,
+	) -> Self {
+		self.literal = Some(Arc::new(move |literal| {
+			parse(literal).map(|parsed| {
+				parsed.map(|parsed| Box::new(parsed) as Box<dyn PartialReflect>)
+			})
+		}));
+		self
+	}
+
+	/// Parse `literal` into `type_id` whole, where its parser reads whole
+	/// literals ([`Self::with_literal`]), `Ok(None)` otherwise.
+	pub fn parse_literal_type(
+		type_id: TypeId,
+		literal: &DataLiteral,
+	) -> Result<Option<Box<dyn PartialReflect>>> {
+		match Self::get(type_id).and_then(|parser| parser.literal) {
+			Some(parse) => parse(literal),
+			None => Ok(None),
 		}
 	}
 

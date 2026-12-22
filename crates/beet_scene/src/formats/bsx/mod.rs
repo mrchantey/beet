@@ -188,7 +188,7 @@
 //! (`{(Slider{value:3}, $entity:Slider.value)}`), pairing a component insert with
 //! a binding on the same entity. A tag read from its whole element
 //! ([`FromElement`]) binds only the attributes it names, each an attribute
-//! entity it reads at run time, ie `<StyleToken value=$prop:tone/>`.
+//! entity it reads at run time, ie `<Token value=$prop:tone/>`.
 //!
 //! ## HTML's words and beet's
 //!
@@ -204,7 +204,7 @@
 //! runs is `<script bx:run>`, run by beet rather than by the browser on load,
 //! under the grant a sibling spread gives it (`beet_action`'s
 //! `ScriptConfig`); a bare `<script>` stays page content the HTML renderer
-//! emits for the browser. An event handler is `<script bx:event="click">`, a
+//! emits for the browser. An event handler is `<script bx:event:click>`, a
 //! child of the element it answers for, which the plugin owning the event
 //! runs with the event target bound to `target`: no mirror is lowered onto the
 //! host, the script writing the real record through the same walk a display
@@ -237,11 +237,12 @@
 //!                                    a value starting `$` the binding itself,
 //!                                    a fallback the `<Show>` written out with a
 //!                                    <template slot="fallback">
-//! bx:style="decls"                   {InlineStyle{declarations:"decls"}}
+//! bx:token:display=Flex              {InlineTokens{display:Flex}}, every
+//!                                    `bx:token:<name>` on the element in one
 //! <script bx:run>                    <script {RunScript}>
-//! <script bx:event="click">          <script {OnEvent{event:"click"}}>
-//! bx:onclick="src"                   a child <script bx:event="click">src</script>,
-//!                                    one `bx:on<event>` directive for every event
+//! <script bx:event:click>            <script {OnEvent{event:"click"}}>
+//! bx:event:click="src"               a child <script bx:event:click>src</script>,
+//!                                    one `bx:event:<event>` directive for every event
 //! ```
 //!
 //! A downstream directive is a [`BsxDirective`] installed like any registry
@@ -256,7 +257,7 @@
 //! let mut world = (ScenePlugin, RecordPlugin).into_world();
 //! let section = BsxParser::spawn(
 //!     &mut world,
-//!     r#"<section bx:scope="user"><p>{$record:name="Ada"}</p><button bx:onclick="target.with_field('clicks', clicks => clicks + 1)">+</button></section>"#,
+//!     r#"<section bx:scope="user"><p>{$record:name="Ada"}</p><button bx:event:click="target.with_field('clicks', clicks => clicks + 1)">+</button></section>"#,
 //! )
 //! .unwrap();
 //! world.update_local();

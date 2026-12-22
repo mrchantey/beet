@@ -131,7 +131,7 @@ pub struct MaterialStylePlugin;
 impl Plugin for MaterialStylePlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(TokenPlugin, CssPlugin)>()
-			.register_type::<(Theme, ThemeTones, StyleToken, ThemeKeys, UserScheme)>(
+			.register_type::<(Theme, ThemeTones, DeclaredToken, ThemeKeys, UserScheme)>(
 			)
 			.add_observer(derive_on_insert);
 		// Extend the global rule set rather than replacing it, so the prose
@@ -166,9 +166,9 @@ impl Plugin for MaterialStylePlugin {
 				rebuild_theme_tones,
 				UserScopes::derive,
 				UserScheme::follow.before(crate::style::sync_color_scheme),
-				StyleToken::declare_bound,
-				StyleToken::check_declarations,
-				StyleToken::check_bindings,
+				DeclaredToken::declare_bound,
+				DeclaredToken::check_declarations,
+				DeclaredToken::check_bindings,
 			)
 				.chain()
 		};

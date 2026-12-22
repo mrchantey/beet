@@ -7,11 +7,14 @@
 //! [`Focused`](crate::prelude::ElementState::Focused) state so
 //! `:focus`/`:focus-visible` rules apply.
 //!
-//! Which input drives it is the renderer's: the terminal routes its keys
-//! through the `keyboard` half (`input/keyboard.rs`: `Tab` traversal, `Enter`
-//! activation, text entry into the focused [`Value`]), while the browser's
-//! native controls own their keys and the DOM input mirrors the document's
-//! focus into this model (`focusin` inserts, `focusout` removes).
+//! Which input drives it is the renderer's. A control bound to
+//! [`FocusNext`](crate::prelude::FocusNext) or
+//! [`FocusPrevious`](crate::prelude::FocusPrevious) steps focus through the
+//! focusables in document order, and the terminal writes its keys into
+//! controls through the `keyboard` half (`input/keyboard.rs`, with text
+//! entry into the focused [`Value`]), while the browser's native controls
+//! own their keys and the DOM input mirrors the document's focus into this
+//! model (`focusin` inserts, `focusout` removes).
 use crate::prelude::ElementState;
 use crate::prelude::ElementStateMap;
 use crate::prelude::PointerDown;
@@ -137,8 +140,11 @@ fn clear_on_submit(
 /// Marks an element that can receive keyboard [`Focus`].
 ///
 /// Auto-inferred from the tag (`<input>`/`<button>`/`<a>`/`<textarea>`) by
-/// [`infer_focusable`], or inserted directly. [`tab_focus`] cycles focus through
-/// focusables in document (tree) order.
+/// [`infer_focusable`], or inserted directly. [`FocusNext`] and
+/// [`FocusPrevious`] cycle focus through focusables in document (tree) order.
+///
+/// [`FocusNext`]: crate::prelude::FocusNext
+/// [`FocusPrevious`]: crate::prelude::FocusPrevious
 #[derive(Debug, Default, Clone, Copy, Reflect, Component)]
 #[reflect(Component)]
 pub struct Focusable;
@@ -148,19 +154,26 @@ pub struct Focusable;
 ///
 /// `summary` is in the list for the same reason a browser puts it there: it is
 /// the control half of a `<details>`, so a disclosure a mouse can open is one
-/// Tab can reach. The keyboard half's Enter activation synthesizes the
+/// Tab can reach. Its [`Activate`](crate::prelude::Activate) synthesizes the
 /// `PointerUp` its toggle listens for, so Enter opens it with nothing else.
 pub(super) const FOCUSABLE_TAGS: &[&str] =
 	&["input", "button", "a", "textarea", "select", "summary"];
 
-/// Registers the focus model: focusable inference, click-to-focus and the
-/// `:focus` state sync, plus under `keyboard` the key routing of the
-/// keyboard half (Tab traversal, Enter activation and text entry into the
-/// focused [`Value`]).
+/// Registers the focus model: focusable inference, click-to-focus, the
+/// `:focus` state sync and the focus steps of [`FocusNext`] and
+/// [`FocusPrevious`], plus under `keyboard` the keyboard half: its keys
+/// written into controls, their default bindings (`Tab`, `Shift+Tab`,
+/// `Enter` on the focused element) and text entry into the focused
+/// [`Value`].
 ///
 /// Backend-agnostic: whoever assembles the runtime adds this alongside the
 /// renderer plugins. The input systems run in `Update`, after each backend's
-/// input collection has buffered its keys and [`PointerDown`]s.
+/// input collection has buffered its keys and [`PointerDown`]s, and the
+/// focus state syncs before the claims resolve, so a focus move rebinds what
+/// the focused element claims.
+///
+/// [`FocusNext`]: crate::prelude::FocusNext
+/// [`FocusPrevious`]: crate::prelude::FocusPrevious
 #[derive(Default)]
 pub struct FocusPlugin;
 
@@ -178,19 +191,30 @@ impl Plugin for FocusPlugin {
 		// `template`-gated form widgets.
 		#[cfg(feature = "template")]
 		app.add_observer(clear_on_submit);
+		// the focused element's claims resolve before the frame's input routes,
+		// so the focus state syncs ahead of them too
+		#[cfg(feature = "serde")]
+		app.install_types::<crate::prelude::IntentPlugin>()
+			.add_observer(step_focus)
+			.add_systems(
+				PreUpdate,
+				sync_focus_state.before(crate::prelude::ResolveClaimsSet),
+			);
 		// the message registration is idempotent, so the key systems validate
 		// even when no input plugin is composed in
 		#[cfg(feature = "keyboard")]
-		app.add_message::<bevy::input::keyboard::KeyboardInput>()
-			.add_systems(
-				Update,
-				(
-					super::keyboard::tab_focus,
-					super::keyboard::activate_focused_on_enter,
-					super::keyboard::write_focus_input,
-					super::keyboard::emit_key_chords,
-				),
-			);
+		{
+			super::keyboard::install_key_bindings(app);
+			app.add_message::<bevy::input::keyboard::KeyboardInput>()
+				.add_systems(
+					Update,
+					(
+						super::keyboard::write_key_controls,
+						super::keyboard::write_focus_input,
+						super::keyboard::emit_key_chords,
+					),
+				);
+		}
 	}
 }
 
@@ -219,6 +243,123 @@ fn focus_on_click(
 	if focusables.contains(target) {
 		commands.entity(target).insert(Focus);
 	}
+}
+
+/// Observer: a [`FocusNext`] or [`FocusPrevious`] press moves [`Focus`] to
+/// the next or previous [`Focusable`] of its claimant's surface in document
+/// order, wrapping at the ends, the first where nothing is focused.
+///
+/// [`FocusNext`]: crate::prelude::FocusNext
+/// [`FocusPrevious`]: crate::prelude::FocusPrevious
+#[cfg(feature = "serde")]
+fn step_focus(
+	ev: On<crate::prelude::IntentEdge>,
+	focusables: Query<Entity, With<Focusable>>,
+	children: Query<&Children>,
+	parents: Query<&ChildOf>,
+	layouts: LayoutQuery,
+	surfaces: SurfaceQuery,
+	focused: Query<Entity, With<Focus>>,
+	mut commands: Commands,
+) {
+	let direction = match ev.pressed {
+		true if ev.is::<crate::prelude::FocusNext>() => 1,
+		true if ev.is::<crate::prelude::FocusPrevious>() => -1,
+		_ => return,
+	};
+	let Some(surface) = surfaces.surface_of(ev.entity) else {
+		return;
+	};
+	// the focusables on this surface, in document order.
+	let order = focusables_in_order(&focusables, &children, &parents, &layouts)
+		.into_iter()
+		.filter(|entity| surfaces.matches(*entity, surface))
+		.collect::<Vec<_>>();
+	if order.is_empty() {
+		return;
+	}
+	let current = focused
+		.iter()
+		.find(|entity| surfaces.matches(*entity, surface))
+		.and_then(|current| order.iter().position(|entity| *entity == current));
+	let next = match current {
+		// wrap forward/back around the focusable ring
+		Some(index) => {
+			(index as i32 + direction).rem_euclid(order.len() as i32) as usize
+		}
+		// nothing focused yet: start at the first
+		None => 0,
+	};
+	commands.entity(order[next]).insert(Focus);
+}
+
+cfg_if! {
+	if #[cfg(feature = "style")] {
+		/// The resolved layouts a focus walk prunes by.
+		#[cfg(feature = "serde")]
+		type LayoutQuery<'w, 's> =
+			Query<'w, 's, &'static crate::style::LayoutStyle>;
+		/// Whether `entity` is removed from layout (`display: none`, ie a
+		/// `hidden` element), taking its subtree with it.
+		#[cfg(feature = "serde")]
+		fn is_removed(layouts: &LayoutQuery, entity: Entity) -> bool {
+			layouts.get(entity).is_ok_and(|layout| {
+				layout.display == crate::style::Display::None
+			})
+		}
+	} else {
+		/// Without the style pipeline nothing resolves a display.
+		#[cfg(feature = "serde")]
+		type LayoutQuery<'w, 's> = ();
+		#[cfg(feature = "serde")]
+		fn is_removed(_layouts: &LayoutQuery, _entity: Entity) -> bool { false }
+	}
+}
+
+/// The focusables in document (tree pre-order) order, roots sorted by entity for
+/// stability. A focusable with no [`ChildOf`] is its own root. A subtree removed
+/// from layout is skipped whole: it has no rect, so focus there would be
+/// invisible and activating it would press an element nobody can see.
+#[cfg(feature = "serde")]
+fn focusables_in_order(
+	focusables: &Query<Entity, With<Focusable>>,
+	children: &Query<&Children>,
+	parents: &Query<&ChildOf>,
+	layouts: &LayoutQuery,
+) -> Vec<Entity> {
+	let is_focusable: HashSet<Entity> = focusables.iter().collect();
+	// roots: ancestors-most entity of each focusable (walk up ChildOf).
+	let mut roots: Vec<Entity> = is_focusable
+		.iter()
+		.map(|&entity| {
+			let mut root = entity;
+			while let Ok(child_of) = parents.get(root) {
+				root = child_of.parent();
+			}
+			root
+		})
+		.collect::<HashSet<_>>()
+		.into_iter()
+		.collect();
+	roots.sort();
+
+	// pre-order each root, collecting focusables in document order.
+	let mut order = Vec::new();
+	for root in roots {
+		let mut stack = vec![root];
+		while let Some(entity) = stack.pop() {
+			if is_removed(layouts, entity) {
+				continue;
+			}
+			if is_focusable.contains(&entity) {
+				order.push(entity);
+			}
+			if let Ok(child_list) = children.get(entity) {
+				stack.extend(child_list.iter().rev());
+			}
+		}
+	}
+	order
 }
 
 /// System: keep the focused entity's [`ElementStateMap`] carrying

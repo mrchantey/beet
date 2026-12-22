@@ -290,7 +290,7 @@ pub trait AsCssRule {
 	fn on_demand(&self) -> bool { false }
 	/// The schema of the token's value and the css form any variable of that
 	/// schema is written in, so a token declared at runtime with no resolver
-	/// of its own, ie a `<StyleToken>`'s, writes as this one does.
+	/// of its own, ie a `<Token>`'s, writes as this one does.
 	fn variable_css(&self) -> Option<(ValueSchema, VariableCss)> { None }
 }
 

@@ -66,7 +66,7 @@ pub enum Paint {
 
 impl Paint {
 	/// What a design token's text begins with, `$token:Primary`.
-	pub const TOKEN_PREFIX: &str = "$token:";
+	pub const TOKEN_PREFIX: &str = DataLiteral::TOKEN_PREFIX;
 
 	/// The paint `text` writes: `none`, a hex color, `rgb(..)`, a design
 	/// token `$token:Name`, `var(..)` or `color-mix(in srgb, ..)`.

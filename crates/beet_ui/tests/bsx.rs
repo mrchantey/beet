@@ -809,7 +809,7 @@ async fn click(world: &mut World, entity: Entity) {
 	AsyncRunner::settle_async_tasks(world).await;
 }
 
-/// A `bx:onclick` runs its authored script against the live world, and the script
+/// A `bx:event:click` runs its authored script against the live world, and the script
 /// is the whole vocabulary: nothing in rust knows what "increment" means.
 #[cfg(feature = "scripting")]
 #[beet_core::test]
@@ -819,7 +819,7 @@ async fn click_runs_its_script() {
 	let button = spawn_bsx_under(
 		&mut world,
 		Some(doc),
-		r#"<button bx:onclick="target.with_field('count', count => count + 1)">+</button>"#,
+		r#"<button bx:event:click="target.with_field('count', count => count + 1)">+</button>"#,
 	);
 	world.update_local();
 	// the host carries no mirror: the script writes the document, not a local Value.
@@ -847,7 +847,7 @@ async fn scoped_counter_page() {
 	let mut world = world();
 	let root = spawn_bsx(
 		&mut world,
-		r#"<article bx:scope="counter"><p>clicked {$record:count=0} times</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#,
+		r#"<article bx:scope="counter"><p>clicked {$record:count=0} times</p><button bx:event:click="target.with_field('count', count => count + 1)">More</button></article>"#,
 	);
 	// settle the init -> document chain
 	world.update_local();
@@ -906,8 +906,8 @@ async fn scoped_counter_page() {
 const COUNTER_BSX: &str = r#"<article bx:scope="counter">
 	<Instance document="widgets/Card.bsx" props={title:"Counter"}>
 		<p>You have clicked {$record:count=0} times.</p>
-		<button bx:onclick="target.with_field('count', count => count + 1)">More</button>
-		<button bx:onclick="target.with_field('count', count => count - 1)">Less</button>
+		<button bx:event:click="target.with_field('count', count => count + 1)">More</button>
+		<button bx:event:click="target.with_field('count', count => count - 1)">Less</button>
 	</Instance>
 </article>"#;
 

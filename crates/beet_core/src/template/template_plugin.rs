@@ -42,7 +42,7 @@ impl Plugin for TemplatePlugin {
 			.register_type::<Element>()
 			// a text node, and the whole of a plain text or foreign document
 			.register_type::<Value>()
-			// a script, and the event a `bx:on<event>` handler answers
+			// a script, and the event a `bx:event:<event>` handler answers
 			.register_type::<RunScript>()
 			.register_type::<OnEvent>()
 			// a subtree that renders but does not behave

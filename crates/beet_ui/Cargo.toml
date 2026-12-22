@@ -55,11 +55,13 @@ libm = ["beet_core/libm"]
 # charcell renderer build for bare metal, held by `just check-embedded`.
 std = ["beet_core/std", "beet_core/toml", "beet_net/std", "zeno?/std"]
 # Backend-agnostic keyboard input: the keyboard half of the focus model
-# (`input/keyboard.rs`) reads bevy `KeyboardInput` messages and routes them to
-# the focused entity (Tab traversal, Enter activation, text entry into its
-# `Value`). Opt-in so a plain `beet_ui` build does not pull `bevy/keyboard`.
-# Terminal renderers enable it; the browser's native controls own their keys.
-keyboard = ["std", "beet_core/bevy_keyboard"]
+# (`input/keyboard.rs`) reads bevy `KeyboardInput` messages, writing each key
+# into its surface's `Control` with the keyboard's default bindings (Tab and
+# Shift+Tab step focus, Enter activates the focused element), and typing into
+# the focused `Value`. Opt-in so a plain `beet_ui` build does not pull
+# `bevy/keyboard`. Terminal renderers enable it; the browser's native
+# controls own their keys.
+keyboard = ["std", "serde", "beet_core/bevy_keyboard"]
 action = ["dep:beet_action", "net"]
 # The std half of the `beet_net` integration: the `BlobStore` + serde. wasm-safe
 # — it deliberately omits the native-only `fs`/`http` (a render/document consumer
@@ -101,14 +103,15 @@ ooxml = ["scene", "beet_core/bsx", "dep:zip", "dep:flate2"]
 # Synthetic fixtures for a downstream's tests, ie `WordFixture` under `ooxml`.
 testing = ["beet_core/testing"]
 # Documents read and scenes loaded, saved and edited through `beet_scene`: the
-# formats' styling side (a `<Rule>`, an inline style, a mermaid fence), the
-# default `bx:on<event>` handlers, the scene editor and the scene lexicon.
+# formats' styling side (a `<Rule>`, an element's own `bx:token` declarations,
+# a mermaid fence), the default `bx:event:<event>` handlers, the scene editor
+# and the scene lexicon.
 scene = ["template", "serde", "dep:beet_scene", "beet_scene/bsx"]
-# The `bx:on<event>` script runner: an event handler's body is a JavaScript
+# The `bx:event:<event>` script runner: an event handler's body is a JavaScript
 # program run through beet_action's world bridge, which is the whole event
 # vocabulary, so adding a behavior is authoring a document, not recompiling. Pulls
 # the engine-agnostic scripting surface plus the async seat its `world` calls
-# are served at; an engine is the separate axis below. Without it a `bx:on<event>`
+# are served at; an engine is the separate axis below. Without it a `bx:event:<event>`
 # handler still builds and simply carries no behavior.
 scripting = ["scene", "action", "beet_core/bevy_async", "beet_action/scripting"]
 # The embedded QuickJS backend for the event scripts above.

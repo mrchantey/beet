@@ -50,7 +50,7 @@ impl TestHost {
 		// terminal, its paired Terminal, and the DoubleBuffer the pipeline paints.
 		//
 		// `SurfaceRef(self)` makes it its own surface, which is what the
-		// per-surface input systems resolve against: `tab_focus` and
+		// per-surface input systems resolve against: its controls and
 		// `write_focus_input` scope their work to elements whose surface matches
 		// the key's window, so without it every keystroke in a test is discarded
 		// as belonging to no session.

@@ -17,7 +17,7 @@ use beet_core::prelude::*;
 /// every rewrite, so its configuration is set once at registration.
 pub trait BsxDirective: 'static + Send + Sync + Clone + Installer {
 	/// The keys this directive matches as an author reads them, ie
-	/// `bx:on<event>`, named in the error for a key nothing matches.
+	/// `bx:event:<event>`, named in the error for a key nothing matches.
 	fn pattern(&self) -> SmolStr;
 
 	/// Whether this directive rewrites an attribute keyed `key`.
@@ -59,8 +59,7 @@ impl Default for BsxDirectives {
 			.register(ScopeDirective)
 			.register(ForDirective)
 			.register(IfDirective)
-			.register(OnEventDirective)
-			.register(StyleDirective)
+			.register(TokenDirective)
 			.register(RunDirective)
 			.register(EventDirective)
 			.register(RefDirective)

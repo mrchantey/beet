@@ -9,7 +9,7 @@ use beet_scene::prelude::*;
 /// `render=code`, and a document of its own.
 ///
 /// A fence's `form` (`text | svg | auto`, [`MermaidFence`]) is an
-/// [`InlineStyle`] declaring `diagram-render`, as `bx:style` would: a
+/// [`InlineTokens`] declaring `diagram-render`, as `bx:token` would: a
 /// preference each sink resolves, never a choice made as the page parses.
 #[derive(Debug, Default, Clone)]
 pub struct MermaidParser {
@@ -54,7 +54,7 @@ impl DocParser for MermaidParser {
 			.with_typed(&Element::new("figure"))?
 			.with_typed(&MermaidDiagram::new(bytes.as_utf8()?))?;
 		if let Some(form) = self.fence.form {
-			figure.insert_typed(&InlineStyle::parse(&form.declaration())?)?;
+			figure.insert_typed(&InlineTokens::parse(&form.declaration())?)?;
 		}
 		ParsedDocument::from(SceneBody::root(figure)).xok()
 	}

@@ -52,7 +52,7 @@ impl Plugin for ParsePlugin {
 			.world_mut()
 			.get_resource_or_init::<DocParsers>()
 			.set_metadata_type(DocMeta::short_type_path());
-		// the default BSX event vocabulary, so every `bx:onclick="..."` runs
+		// the default BSX event vocabulary, so every `bx:event:click="..."` runs
 		// its script on a click.
 		#[cfg(feature = "scene")]
 		app.install_types::<crate::prelude::BsxDefaultsPlugin>();

@@ -9,7 +9,7 @@ use crate::prelude::*;
 /// It gates the ways an action starts unasked, each asking
 /// `AncestorQuery<(), With<Inert>>::contains` and nothing else: the load verb
 /// (`CallOnReady`), the start verb (`CallOnStart`) and an input event reaching
-/// a handler (a `bx:on<event>` script). An explicit call still runs, since it
+/// a handler (a `bx:event:<event>` script). An explicit call still runs, since it
 /// is deliberate. A plain system is not reached and keeps running unless it
 /// filters on the marker.
 ///

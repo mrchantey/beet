@@ -19,7 +19,7 @@ use crate::prelude::*;
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub struct RunScript;
 
-/// Names the event a script answers: the child a `bx:on<event>="source"`
+/// Names the event a script answers: the child a `bx:event:<event>="source"`
 /// directive lowers to, carrying [`RunScript`] and the source as its
 /// [`Value`], so a saved document keeps its handlers. The plugin owning the
 /// event runs it when the event reaches the child's parent; an event no
@@ -29,7 +29,7 @@ pub struct RunScript;
 #[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[require(RunScript)]
 pub struct OnEvent {
-	/// The event name, ie `click` for `bx:onclick`.
+	/// The event name, ie `click` for `bx:event:click`.
 	pub event: SmolStr,
 }
 

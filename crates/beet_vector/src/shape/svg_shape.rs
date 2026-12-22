@@ -3,7 +3,7 @@
 use crate::prelude::*;
 use beet_ui::style::LayoutStyle;
 use beet_ui::style::PositionStyle;
-use beet_ui::style::TypedInlineStyleSet;
+use beet_ui::style::TypedInlineTokensSet;
 use bevy::ecs::component::Mutable;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::system::SystemParam;
@@ -20,7 +20,7 @@ use bevy::shape::Aabb2d;
 /// never what was derived from it. Its [`Transform`] and its placement
 /// ([`ShapePlacement`]) write its `transform`, and its looks are the style
 /// system's, ie a [`Fill`](beet_ui::style::Fill) declaring them in its
-/// [`InlineStyle`].
+/// [`InlineTokens`].
 ///
 /// A shape requires its [`ShapeWriter`] and hooks it as it is inserted, so
 /// its element is whole before any schedule runs:
@@ -74,18 +74,18 @@ impl Plugin for ShapePlugin {
 			// bevy's own, so observed rather than hooked
 			.add_observer(ShapeWriter::on_transform_inserted)
 			.add_observer(ShapeWriter::on_transform_removed)
-			// an svg is whole, its typed inline styles declared, before
+			// an svg is whole, its typed inline tokens declared, before
 			// the terminal rasterizes it, which is before the cascade
 			.configure_sets(
 				PostParseTree,
 				ShapeSyncSet
-					.after(TypedInlineStyleSet)
+					.after(TypedInlineTokensSet)
 					.before(SvgRasterSet)
 					.before(ResolveStylesSet),
 			)
 			.configure_sets(
 				PostUpdate,
-				ShapeSyncSet.after(TypedInlineStyleSet),
+				ShapeSyncSet.after(TypedInlineTokensSet),
 			);
 		// and before the live DOM patches what changed
 		#[cfg(target_arch = "wasm32")]
@@ -565,7 +565,7 @@ impl<T: SvgShape> ShapeSync<'_, '_, T> {
 }
 
 /// System: write the element of each `T` that changed, or whose transform,
-/// inline style or placement may have, since the last run. An insert or a
+/// own declarations or placement may have, since the last run. An insert or a
 /// removal is hooked.
 fn sync_shapes<T: SvgShape>(
 	changed: Query<
@@ -573,7 +573,7 @@ fn sync_shapes<T: SvgShape>(
 		Or<(
 			Changed<T>,
 			Changed<Transform>,
-			Changed<InlineStyle>,
+			Changed<InlineTokens>,
 			Changed<Classes>,
 			Changed<ElementStateMap>,
 			Changed<LayoutStyle>,
@@ -629,7 +629,7 @@ mod test {
 		// and its look is its element's own declaration
 		world
 			.entity(rect)
-			.get::<InlineStyle>()
+			.get::<InlineTokens>()
 			.unwrap()
 			.get(&style::properties::FillProp.into())
 			.xpect_some();

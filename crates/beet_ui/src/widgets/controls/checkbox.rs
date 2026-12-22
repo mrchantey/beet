@@ -5,9 +5,9 @@
 //! through [`Value::edit_text`], which rejects a boolean outright, so a bool
 //! leaf has no other widget to dispatch to.
 //!
-//! Activation — a click, or Enter while focused via `activate_focused_on_enter`,
-//! which synthesizes the same `PointerUp` — flips the local [`Value`]
-//! ([`toggle_checkbox_on_activate`], registered by
+//! Activation, a click or the [`Activate`](crate::prelude::Activate) a
+//! focused element claims (Enter on a keyboard), which synthesizes the same
+//! `PointerUp`, flips the local [`Value`] ([`toggle_checkbox_on_activate`], registered by
 //! [`FormPlugin`](super::FormPlugin)); the document sync chain carries the
 //! flip into the bound field, exactly as typing does for a text field. The
 //! value is the box's state, read through [`ElementView::checked`]: HTML

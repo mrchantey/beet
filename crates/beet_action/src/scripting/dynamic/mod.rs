@@ -36,7 +36,7 @@
 //! binding does: the subject entity's nearest ancestor
 //! [`Record`](beet_core::prelude::Record), prefixed by any
 //! [`FieldScope`](beet_core::prelude::FieldScope) between them. So a
-//! `bx:on<event>` script writes the field its own markup names without ever naming
+//! `bx:event:<event>` script writes the field its own markup names without ever naming
 //! a document, and the change fans out to every widget bound to it. Reach is
 //! checked against `Record` itself, so a config narrowing components narrows
 //! the helpers with it.

@@ -335,7 +335,7 @@ impl Lowering<'_> {
 			(node, None) => self.leaf(node, &key)?,
 		}
 		// a child that never renders, a `<script {OnEvent}>` a
-		// `bx:onclick` rewrote to, is behavior of the tag itself and
+		// `bx:event:click` rewrote to, is behavior of the tag itself and
 		// stays on it, never slotted
 		if slotted.is_some() {
 			let components = self.entity(&key);
@@ -729,18 +729,18 @@ mod test {
 	}
 
 	/// A directive rewrites in a binary lacking the type it names, which then
-	/// holds that type as any unregistered name: core has no `InlineStyle`.
+	/// holds that type as any unregistered name: core has no `InlineTokens`.
 	#[beet_core::test]
-	fn a_lean_binary_holds_an_inline_style() {
-		let (world, root) = build(r#"<div bx:style="display=Flex"/>"#);
+	fn a_lean_binary_holds_inline_tokens() {
+		let (world, root) = build(r#"<div bx:token:display=Flex/>"#);
 		world
 			.entity(root)
 			.get::<Unregistered>()
 			.unwrap()
 			.clone()
 			.xpect_eq(Unregistered::new(
-				"InlineStyle",
-				value!({ "declarations": "display=Flex" }),
+				"InlineTokens",
+				value!({ "display": "Flex" }),
 			));
 	}
 

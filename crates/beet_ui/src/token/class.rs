@@ -53,7 +53,7 @@ impl Declaration {
 /// [`RuleSet`] (only once) and add `class` to the element's [`Classes`].
 ///
 /// The shared runtime of the `inline_class!` macro, [`InlineRule`] and the
-/// `bx:style` markup directive, each minting `class` from its declarations.
+/// `bx:token` markup directive, each minting `class` from its declarations.
 /// The caller seeds `rule` with `Selector::Class(class.as_selector())`.
 pub(crate) fn register_inline_rule(
 	entity: &mut EntityWorldMut,
@@ -84,7 +84,7 @@ pub(crate) fn register_inline_rule(
 }
 
 /// A one-off author [`Rule`] for its element at class specificity, so a more
-/// specific rule outranks it, unlike an [`InlineStyle`] which outranks every
+/// specific rule outranks it, unlike an [`InlineTokens`] which outranks every
 /// rule: what a reader declares a look it computed with where a theme may
 /// override it, ie a Word run's direct formatting read to cascade.
 ///
@@ -163,7 +163,7 @@ impl InlineRule {
 				return;
 			};
 			let rule = inline.rule();
-			// the rule lands synchronously where it can, as an `InlineStyle`'s
+			// the rule lands synchronously where it can, as an `InlineTokens`'s
 			// does: a stylesheet baked later in the same build reads the rule
 			// set before any command flush
 			if let Some(mut rules) = RuleSet::scope_mut(&mut world, cx.entity)

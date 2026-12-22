@@ -111,7 +111,7 @@ mod test {
 
 	/// Spawn a `<Button>` whose action (a `PointerUp` observer) counts firings,
 	/// returning the `<button>` entity. Activation (click or Enter) fires
-	/// `PointerUp`, the same path `bx:onclick` rides.
+	/// `PointerUp`, the same path `bx:event:click` rides.
 	fn spawn_button(app: &mut App) -> Entity {
 		app.world_mut()
 			.spawn_template(rsx! { <div><Button>"Save"</Button></div> })
@@ -164,16 +164,21 @@ mod test {
 		app.world_mut()
 			.entity_mut(button)
 			.insert((Focus, SurfaceRef(window)));
-		app.world_mut().write_message(KeyboardInput {
-			key_code: bevy::input::keyboard::KeyCode::Enter,
-			logical_key: Key::Enter,
-			state: ButtonState::Pressed,
-			text: None,
-			repeat: false,
-			window,
-		});
+		// the focused element claims Enter once its claims resolve
 		app.update();
-		// the activate-on-enter system fired PointerUp on the focused button
+		// a terminal bridges a key as its press and its release
+		for state in [ButtonState::Pressed, ButtonState::Released] {
+			app.world_mut().write_message(KeyboardInput {
+				key_code: bevy::input::keyboard::KeyCode::Enter,
+				logical_key: Key::Enter,
+				state,
+				text: None,
+				repeat: false,
+				window,
+			});
+		}
+		app.update();
+		// the focused button's claim on Enter fired PointerUp on it
 		(activations(&app) >= 1).xpect_true();
 	}
 }

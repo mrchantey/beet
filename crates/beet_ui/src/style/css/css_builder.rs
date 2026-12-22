@@ -13,21 +13,20 @@ impl Plugin for CssPlugin {
 		// a one-off rule a reader computed, carried through a scene body
 		app.register_type::<InlineRule>();
 		// an element's own declarations, read by the cascade above every rule
-		app.register_type::<InlineStyle>()
+		app.register_type::<InlineTokens>()
 			.register_type::<Declarations>();
 		// markup, and what it writes of a style: the `<Rule>` tag declares a
 		// named rule into the `RuleSet` at build time, the no-code analogue of a
-		// typed `Rule` in Rust, and `bx:style` rewrites to an `InlineStyle`,
-		// its declarations authored as text.
+		// typed `Rule` in Rust, and `bx:token` rewrites to an `InlineTokens`,
+		// each declaration by its token's name.
 		#[cfg(feature = "scene")]
 		{
 			app.install_types::<beet_scene::prelude::ScenePlugin>()
 				.register_type::<DeclaredRule>();
-			Declarations::register_text();
-			// each property's value type, which a `<StyleToken type=..>` names
-			PropResolver::register_types(
-				&mut app.world().resource::<AppTypeRegistry>().write(),
-			);
+			InlineTokens::register_literal();
+			// every style property by its css name, each value type
+			// registered so a `<Token type=..>` names it
+			app.install(TokenNames::style());
 		}
 	}
 }
@@ -156,6 +155,14 @@ impl CssBuilder {
 			.filter_map(|rule| {
 				let kept = keep(rule);
 				match CssRule::from_rule(css_map, rule) {
+					// a rule declaring only tokens no sheet holds, an input's,
+					// is no rule of the sheet
+					Ok(css)
+						if css.declarations().is_empty()
+							&& !rule.declarations().is_empty() =>
+					{
+						None
+					}
 					Ok(css) => Some(Ok((kept, css))),
 					Err(err) if kept => Some(Err(err)),
 					Err(_) => None,
@@ -248,9 +255,10 @@ impl CssBuilder {
 		css_rule: &CssRule,
 	) -> Result<String, CollisionFound> {
 		let selector = css_rule.selector_to_css();
-		// a direct look outranks every author rule, as a `style` attribute does
+		// a direct look outranks every author rule, as a `style` attribute
+		// does, and a user's rule every declaration of the document
 		let important = match css_rule.origin() {
-			RuleOrigin::Direct => " !important",
+			RuleOrigin::Direct | RuleOrigin::User => " !important",
 			_ => "",
 		};
 		let mut declarations =
@@ -620,6 +628,29 @@ mod tests {
 		css.xref()
 			.xpect_contains("--beet-ui-plain-tint: ")
 			.xpect_contains("--org-beet-ui-plain-tint: ");
+	}
+
+	/// An input token writes no css, and a rule declaring nothing else is
+	/// no rule of the sheet.
+	#[beet_core::test]
+	fn an_input_token_writes_no_css() {
+		let mut app = App::new();
+		app.add_plugins((CssPlugin, IntentPlugin));
+		let rule_set = RuleSet::default()
+			.with_rule(
+				Rule::tag("button")
+					.with_value(Activate, ControlBinding::new("Enter")),
+			)
+			.with_rule(
+				Rule::tag("a")
+					.with_value(Activate, ControlBinding::new("Space"))
+					.with_value(style::properties::OpacityProp, 0.5_f32),
+			);
+		let css = test_builder()
+			.build(app.world().resource::<CssTokenMap>(), &rule_set)
+			.unwrap();
+		css.contains("button").xpect_false();
+		css.xref().xpect_contains("opacity: 0.5");
 	}
 
 	/// Two tokens claiming one fixed name refuse the bake.

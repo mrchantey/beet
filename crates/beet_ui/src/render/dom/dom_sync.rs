@@ -20,7 +20,7 @@ impl Plugin for DomRenderPlugin {
 		#[cfg(feature = "style")]
 		app.add_systems(
 			PostUpdate,
-			sync_inline_styles.after(sync_dom).in_set(DomRenderSet),
+			sync_inline_tokens.after(sync_dom).in_set(DomRenderSet),
 		);
 	}
 }
@@ -201,7 +201,7 @@ fn sync_attribute(world: &mut World, entity: Entity) {
 }
 
 /// An element's merged `class`: its `Classes`, its `class` attribute and its
-/// inline style's class, or none.
+/// [`InlineTokens`]' class, or none.
 fn sync_classes(world: &mut World, entity: Entity) {
 	let Some(element) = world
 		.get::<DomNode>(entity)
@@ -211,11 +211,11 @@ fn sync_classes(world: &mut World, entity: Entity) {
 		return;
 	};
 	let inline = world
-		.get::<InlineStyle>(entity)
+		.get::<InlineTokens>(entity)
 		.filter(|style| !style.is_empty())
-		.map(InlineStyle::class);
+		.map(InlineTokens::class);
 	let class = world.with_state::<ElementQuery, _>(|elements| {
-		InlineStyle::class_attribute(
+		InlineTokens::class_attribute(
 			elements
 				.get(entity)
 				.ok()
@@ -233,17 +233,17 @@ fn sync_classes(world: &mut World, entity: Entity) {
 	}
 }
 
-/// The [`InlineStyle`] changes since the last pass.
+/// The [`InlineTokens`] changes since the last pass.
 #[cfg(feature = "style")]
 #[derive(SystemParam)]
-struct InlineStyleChanges<'w, 's> {
-	restyled: Query<'w, 's, Entity, (Changed<InlineStyle>, With<DomNode>)>,
-	unstyled: RemovedComponents<'w, 's, InlineStyle>,
+struct InlineTokenChanges<'w, 's> {
+	restyled: Query<'w, 's, Entity, (Changed<InlineTokens>, With<DomNode>)>,
+	unstyled: RemovedComponents<'w, 's, InlineTokens>,
 	rule_sets: Query<'w, 's, (), Changed<RuleSet>>,
 	css_map: Res<'w, CssTokenMap>,
 }
 
-/// The CSSOM properties [`sync_inline_styles`] set, and the variable names it
+/// The CSSOM properties [`sync_inline_tokens`] set, and the variable names it
 /// writes them with.
 #[cfg(feature = "style")]
 #[derive(Default)]
@@ -256,17 +256,17 @@ struct InlineProperties {
 	names: HashMap<Vec<Entity>, HashMap<CssVariable, CssVariable>>,
 }
 
-/// System: set a changed [`InlineStyle`] as its element's CSSOM properties,
+/// System: set a changed [`InlineTokens`] as its element's CSSOM properties,
 /// important as the sheet writes the minted class's rule, so a style
 /// changing every frame (a tween) never waits on a sheet re-bake. A style
 /// gone takes its properties with it.
 #[cfg(feature = "style")]
-fn sync_inline_styles(
+fn sync_inline_tokens(
 	world: &mut World,
-	state: &mut SystemState<InlineStyleChanges>,
+	state: &mut SystemState<InlineTokenChanges>,
 	mut properties: Local<InlineProperties>,
 ) -> Result {
-	// a world without the style system has no inline style to set
+	// a world without the style system has no inline tokens to set
 	let Ok(mut changes) = state.get_mut(world) else {
 		return Ok(());
 	};
@@ -289,7 +289,7 @@ fn sync_inline_styles(
 			continue;
 		};
 		let declarations = world
-			.get::<InlineStyle>(entity)
+			.get::<InlineTokens>(entity)
 			.filter(|style| !style.is_empty())
 			.map(|style| {
 				CssRule::from_rule(
@@ -515,13 +515,13 @@ mod test {
 		node_of(app.world(), shape).xpect_eq(web_sys::Node::from(path));
 	}
 
-	/// A changed inline style is set as its element's important properties,
+	/// Changed [`InlineTokens`] are set as their element's important properties,
 	/// its tokens as the page's sheet names them, a property it no longer
 	/// declares leaves, and a style gone takes its properties and class with
 	/// it.
 	#[cfg(feature = "style")]
 	#[beet_core::test(browser)]
-	fn an_inline_style_sets_its_properties() {
+	fn inline_tokens_set_their_properties() {
 		let mut app = dom_app();
 		app.add_plugins((material::MaterialStylePlugin, StylePlugin));
 		let host = build(&mut app, rsx! { <p>"beets"</p> });
@@ -530,7 +530,7 @@ mod test {
 		let restyle = |app: &mut App, source: &str| {
 			app.world_mut()
 				.entity_mut(para)
-				.insert(InlineStyle::parse(source).unwrap());
+				.insert(InlineTokens::parse(source).unwrap());
 			app.update();
 		};
 		restyle(&mut app, "opacity=0.5 fill=\"#ff0000\"");
@@ -546,7 +546,7 @@ mod test {
 			.get_property_value("fill")
 			.unwrap()
 			.xpect_eq("var(--primary)");
-		app.world_mut().entity_mut(para).remove::<InlineStyle>();
+		app.world_mut().entity_mut(para).remove::<InlineTokens>();
 		app.update();
 		style.get_property_value("fill").unwrap().xpect_eq("");
 		element.class_name().xpect_eq("");
@@ -565,7 +565,7 @@ mod test {
 		let mut app = dom_app();
 		app.add_plugins((MaterialStylePlugin, StylePlugin));
 		app.world_mut()
-			.spawn(StyleToken::alias("LogoBottom", "Primary24"));
+			.spawn(DeclaredToken::alias("LogoBottom", "Primary24"));
 		app.world_mut()
 			.global_mut()
 			.get_mut::<RuleSet>()

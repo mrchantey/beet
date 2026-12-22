@@ -214,8 +214,8 @@
 //!
 //! - **Direct looks.** What a file formats directly and no element says, ie
 //!   a color, a fill, a size or an alignment, a reader declares in the
-//!   element's own [`InlineStyle`](crate::prelude::InlineStyle), as
-//!   `bx:style` does, which outranks every rule as an HTML `style` attribute
+//!   element's own [`InlineTokens`](crate::prelude::InlineTokens), as
+//!   `bx:token` does, which outranks every rule as an HTML `style` attribute
 //!   does, so the terminal, the web's stylesheet and a writer all see the
 //!   file's look. Read to cascade ([`DirectFormatting::Cascade`]) it is an
 //!   [`InlineRule`](crate::prelude::InlineRule) instead, a class rule a more

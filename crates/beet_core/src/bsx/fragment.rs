@@ -413,7 +413,7 @@ mod test {
 				.to_string()
 		};
 		refused("<el {MyComponent}>").xpect_contains("`.mdx`");
-		refused(r#"<p bx:style="a=b">"#).xpect_contains("`.mdx`");
+		refused(r#"<p bx:token:a=b>"#).xpect_contains("`.mdx`");
 	}
 
 	/// Mdx embeds BSX: an unquoted value is the value grammar, a spread

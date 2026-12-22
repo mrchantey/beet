@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 /// System parameter building CSS from the [`RuleSet`] an entity resolves:
 /// its scope's layers flattened ([`RuleSet::flatten`]), so a page under a
 /// themed subtree bakes that subtree's tones and rules, and the rule of each
-/// distinct [`InlineStyle`] in its tree ([`Self::inline_rules`]).
+/// distinct [`InlineTokens`] in its tree ([`Self::inline_rules`]).
 #[derive(SystemParam, Get)]
 pub struct StyleQuery<'w, 's> {
 	#[get(skip)]
@@ -16,7 +16,7 @@ pub struct StyleQuery<'w, 's> {
 	#[get(skip)]
 	tree: RenderTreeQuery<'w, 's>,
 	#[get(skip)]
-	inline_styles: Query<'w, 's, &'static InlineStyle>,
+	inline_tokens: Query<'w, 's, &'static InlineTokens>,
 }
 
 impl StyleQuery<'_, '_> {
@@ -82,17 +82,17 @@ impl StyleQuery<'_, '_> {
 			.unwrap_or(entity)
 	}
 
-	/// The rule of each distinct [`InlineStyle`] in the tree `entity` is
+	/// The rule of each distinct [`InlineTokens`] in the tree `entity` is
 	/// part of, in document order, each selecting the class the html writer
-	/// adds to the elements carrying it ([`InlineStyle::class`]).
+	/// adds to the elements carrying it ([`InlineTokens::class`]).
 	pub fn inline_rules(&self, entity: Entity) -> Vec<Rule> {
 		let root = self.tree_root(entity);
 		let mut classes = HashSet::<ClassName>::default();
 		self.tree
 			.iter_descendants_inclusive_depth_first(root)
-			.filter_map(|node| self.inline_styles.get(node).ok())
+			.filter_map(|node| self.inline_tokens.get(node).ok())
 			.filter(|style| !style.is_empty() && classes.insert(style.class()))
-			.map(InlineStyle::rule)
+			.map(InlineTokens::rule)
 			.collect()
 	}
 

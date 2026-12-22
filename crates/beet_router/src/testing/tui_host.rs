@@ -48,7 +48,7 @@ impl TuiHost {
 	/// a `FixedPage` tree a second surface that scoped input would be routed
 	/// to, so the load is held [`Inert`]. Only the load: once its `Ready`
 	/// sweep has passed, the root is released, so a click runs a
-	/// `bx:on<event>` script as a person's would.
+	/// `bx:event:<event>` script as a person's would.
 	pub async fn boot(store: BlobStore, entry: &str, size: UVec2) -> Self {
 		let entry = FwdPath::new(entry).unwrap();
 		let mut app = App::new();
@@ -609,7 +609,7 @@ mod test {
 			),
 			(
 				"routes/index.bsx",
-				r#"<article bx:scope="counter"><p>You have clicked {$record:count=0} times.</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#,
+				r#"<article bx:scope="counter"><p>You have clicked {$record:count=0} times.</p><button bx:event:click="target.with_field('count', count => count + 1)">More</button></article>"#,
 			),
 		] {
 			store

@@ -93,54 +93,8 @@ impl CascadeQuery<'_, '_> {
 pub(crate) fn resolve_styles(
 	mut commands: Commands,
 	cascade: CascadeQuery,
-	// classes drive the cascade (eg `.dark-scheme`), so a runtime class change
-	// must re-resolve even when the [`Element`] itself is untouched. Interactive
-	// state (eg `:focus`) does too, so a focus change re-resolves the cascade.
-	query: Query<
-		Entity,
-		Or<(Changed<Element>, Changed<Classes>, Changed<ElementStateMap>)>,
-	>,
-	// a resized surface re-evaluates width-gated media rules for its whole
-	// tree. `MediaViewport` is `set_if_neq`-maintained (`sync_surface`),
-	// so this fires on a real resize or first sight, not on paint's per-frame
-	// buffer writes.
-	resized: Query<Entity, Changed<MediaViewport>>,
-	// a surface whose user laid other defaults over its scopes re-resolves
-	// its whole tree, the tones it shows being its user's
-	reviewed: Query<Entity, Changed<UserDefaults>>,
-	// a scope whose tones moved, its theme patched or reset, re-resolves
-	// every tree the cascade owns, whatever scope each reads through
-	retoned: Query<(), Changed<crate::style::material::ThemeTones>>,
-	// an element's own declarations re-resolve it and what inherits from it,
-	// never its whole tree, so a tween restyles one element each frame
-	restyled: Query<Entity, Changed<InlineStyle>>,
-	mut unstyled: RemovedComponents<InlineStyle>,
-	// an attribute selector (`[hidden]`) reads an element's attributes, so an
-	// attribute added after the element first resolved re-resolves it, ie a
-	// card deck hiding the cards a render does not show
-	attributes: Query<
-		&AttributeOf,
-		Or<(Changed<AttributeOf>, Changed<Attribute>)>,
-	>,
-	// as does a new value of one a rule reads, ie `aria-hidden` toggled,
-	// while a bound value no rule reads, ie a slider's, re-resolves nothing
-	values: Query<(&AttributeOf, &Attribute, Ref<Value>), Changed<Value>>,
-	// and one removed, ie `open` toggled off, which leaves its element's
-	// attributes changed, or removes them with the last
-	(removed, mut emptied): (
-		Query<Entity, (With<Element>, Changed<Attributes>)>,
-		RemovedComponents<Attributes>,
-	),
-	ancestors: Query<&ChildOf>,
-	// content transcluded by reference has no `ChildOf` edge to the layout, so the
-	// traversal follows holders to re-resolve referenced content under the layout's
-	// cascade (eg the color scheme), even when the content itself is unchanged.
+	mut changes: CascadeChanges,
 	tree: RenderTreeQuery,
-	// the nodes the cascade owns: what the change filters above watch
-	owned: Query<
-		Entity,
-		Or<(With<Element>, With<Classes>, With<ElementStateMap>)>,
-	>,
 	mut styles: Query<(
 		Option<&mut VisualStyle>,
 		Option<&mut LayoutStyle>,
@@ -150,58 +104,7 @@ pub(crate) fn resolve_styles(
 	)>,
 	mut transitions: Query<Option<&mut TransitionStyle>>,
 ) -> Result {
-	// an added attribute is seeded above, so only a value written in place
-	// is weighed, against the attributes the rules read, collected once
-	let mut written = values.iter().filter(|(_, _, value)| !value.is_added());
-	let written = match written.next() {
-		Some(first) => {
-			let read = cascade.rules().read_attributes();
-			core::iter::once(first)
-				.chain(written)
-				.filter(|(_, key, _)| read.contains(key.as_str()))
-				.map(|(owner, _, _)| owner.get())
-				.collect::<Vec<_>>()
-		}
-		None => Vec::new(),
-	};
-	let retoned = match retoned.is_empty() {
-		true => Vec::new(),
-		false => owned.iter().collect(),
-	};
-	let mut roots = query
-		.iter()
-		.chain(attributes.iter().map(|attribute| attribute.get()))
-		.chain(written)
-		.chain(removed.iter())
-		.chain(emptied.read())
-		.chain(retoned)
-		.map(|entity| ancestors.root_ancestor(entity))
-		.collect::<HashSet<_>>();
-	// a resized surface seeds the traversal (its whole tree, portals included,
-	// re-resolves below) — only worth it when a width-gated rule exists to
-	// change the outcome — as does a surface whose user's defaults moved.
-	// The seeds are the nearest nodes the cascade owns: a bare buffer host,
-	// or a text node carrying an authored style, is walked through rather
-	// than resolved, so a resize never touches a node nothing in the cascade
-	// would otherwise reach.
-	let resized = match resized.is_empty() || !cascade.rules().has_width_media()
-	{
-		true => Vec::new(),
-		false => resized.iter().collect(),
-	};
-	let mut pending = resized
-		.into_iter()
-		.chain(reviewed.iter())
-		.map(|entity| tree.resolve(entity))
-		.collect::<Vec<_>>();
-	while let Some(entity) = pending.pop() {
-		if owned.contains(entity) {
-			roots.insert(entity);
-			continue;
-		}
-		pending.extend(tree.children(entity));
-	}
-
+	let changed = changes.read();
 	// within-pass cascade memo, keyed by `(entity, token)`. Resolving the page
 	// touches ~30 properties per entity and inherited tokens re-walk ancestors;
 	// without this the ancestor re-walk is O(n²). Fresh each run so no stale
@@ -213,22 +116,13 @@ pub(crate) fn resolve_styles(
 	// a root walked up from a node under a held prefab is the held entity
 	// itself, which Bevy's default filters leave out of every style query,
 	// as they do an authored `Disabled` one, and nothing renders
-	let mut queue = roots
+	let mut queue = changed
+		.roots
 		.iter()
 		.map(|root| tree.resolve(*root))
-		.filter(|root| styles.contains(*root))
+		.chain(changed.restyled.iter().copied())
+		.filter(|entity| styles.contains(*entity))
 		.collect::<Vec<_>>();
-	// a restyled element under no tree already queued is its own seed
-	queue.extend(
-		restyled
-			.iter()
-			.chain(unstyled.read())
-			.filter(|entity| {
-				!roots.contains(&ancestors.root_ancestor(*entity))
-					&& styles.contains(*entity)
-			})
-			.collect::<HashSet<_>>(),
-	);
 	while !queue.is_empty() {
 		for entity in queue.drain(..).collect::<Vec<_>>() {
 			let computed = cascade.resolve(entity, &mut memo)?;
@@ -695,7 +589,7 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A tweened typed inline style re-resolves its own element alone: a
+	/// A tweened typed inline token re-resolves its own element alone: a
 	/// rule added since, which no resolve watches, reaches it and not its
 	/// sibling.
 	#[beet_core::test]
@@ -717,20 +611,54 @@ mod test {
 		let visual = |world: &World, entity: Entity| {
 			world.entity(entity).get::<VisualStyle>().unwrap().clone()
 		};
-		let (tweened_before, sibling_before) =
-			(visual(&world, tweened), visual(&world, sibling));
+		// a sentinel on each, which a re-resolve overwrites
+		let mut sentinel = visual(&world, sibling);
+		sentinel.foreground = Some(Color::srgb(0., 1., 0.));
+		for paragraph in [tweened, sibling] {
+			*world.get_mut::<VisualStyle>(paragraph).unwrap() =
+				sentinel.clone();
+		}
+		world.get_mut::<Opacity>(tweened).unwrap().0 = 0.5;
+		world.run_schedule(PostParseTree);
+		visual(&world, tweened).xpect_not_eq(sentinel.clone());
+		visual(&world, sibling).xpect_eq(sentinel);
+	}
+
+	/// A rule declared after its elements first resolved restyles them, on
+	/// a terminal as on the web.
+	#[beet_core::test]
+	fn a_rule_declared_late_restyles() {
+		let mut world = StylePlugin.into_world();
+		world.spawn((rsx! { <div><p>"words"</p></div> }, FlexBuffer::new(40)));
+		let paragraph = world
+			.query::<(Entity, &Element)>()
+			.iter(&world)
+			.find(|(_, element)| element.tag() == "p")
+			.unwrap()
+			.0;
+		world.run_schedule(PostParseTree);
+		let red = Color::srgb(1., 0., 0.);
+		world
+			.entity(paragraph)
+			.get::<VisualStyle>()
+			.unwrap()
+			.foreground
+			.xpect_not_eq(Some(red));
 		world
 			.global_mut()
 			.get_mut::<RuleSet>()
 			.unwrap()
-			.insert_rule(Rule::tag("p").with_value(
-				style::properties::ForegroundColor,
-				Color::srgb(1., 0., 0.),
-			));
-		world.get_mut::<Opacity>(tweened).unwrap().0 = 0.5;
+			.insert_rule(
+				Rule::tag("p")
+					.with_value(style::properties::ForegroundColor, red),
+			);
 		world.run_schedule(PostParseTree);
-		(visual(&world, tweened) != tweened_before).xpect_true();
-		visual(&world, sibling).xpect_eq(sibling_before);
+		world
+			.entity(paragraph)
+			.get::<VisualStyle>()
+			.unwrap()
+			.foreground
+			.xpect_eq(Some(red));
 	}
 
 	/// An attribute added after its element first resolved re-resolves it,

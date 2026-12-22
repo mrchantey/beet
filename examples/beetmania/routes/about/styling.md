@@ -33,14 +33,14 @@ They sit side by side because a second rule, `design-row`, lays its children out
 
 ## Inline styles
 
-For a true one-off, put a `bx:style` directive straight on the element. It is the markup twin of Rust's `inline_class!`: the declarations are the same kebab property names and enum values, registered as a unique rule keyed to that one element.
+For a true one-off, put a `bx:token` directive straight on the element. It is the markup twin of an element's `InlineTokens` in Rust: the declarations are the same kebab property names and enum values, kept on that one element as its own declarations, which outrank every rule.
 
 ```html
-<section bx:style="display=Flex flex-direction=Vertical align-items=Center max-width=Rem(40.0)">
+<section bx:token:display=Flex bx:token:flex-direction=Vertical bx:token:align-items=Center bx:token:max-width=Rem(40.0)>
 ```
 
 The landing page hero is exactly this: a centered column constrained to a readable measure, declared once with no stylesheet. Note the enum form is `flex-direction=Vertical` (a CSS column), matching the value type rather than the CSS keyword.
 
 ## When to use which
 
-Reach for a `<Rule>` whenever a style is shared by more than one element, so the vocabulary lives in one place. Reach for `bx:style` for a layout that belongs to a single element and nowhere else.
+Reach for a `<Rule>` whenever a style is shared by more than one element, so the vocabulary lives in one place. Reach for `bx:token` for a layout that belongs to a single element and nowhere else.

@@ -16,7 +16,7 @@ use bevy::reflect::TypeRegistration;
 /// A binding values one of its [`BOUND_ATTRIBUTES`](Self::BOUND_ATTRIBUTES)
 /// as it values an html attribute: the attribute is an entity of its own
 /// ([`Attribute`]), its [`Value`] synced from the source, which the component
-/// reads at run time, so `<StyleToken value=$prop:tone>` follows its prop.
+/// reads at run time, so `<Token value=$prop:tone>` follows its prop.
 /// [`from_element`](Self::from_element) still sees the binding as written,
 /// and refuses one valuing any other attribute.
 pub trait FromElement: Sized {

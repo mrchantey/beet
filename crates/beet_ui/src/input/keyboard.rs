@@ -1,66 +1,101 @@
-//! The keyboard half of the focus model: the terminal's keys routed to the
-//! focused entity.
+//! The keyboard half of the focus model: the terminal's keys written into
+//! controls, and typing into the focused entity.
 //!
-//! `Tab`/`Shift+Tab` move [`Focus`] through the focusables in document order
-//! ([`tab_focus`]), `Enter` activates the focused element through the click
-//! path ([`activate_focused_on_enter`]), and typing edits the focused
-//! [`Value`] ([`write_focus_input`]). All of it reads bevy's [`KeyboardInput`]
-//! stream, which is why it sits behind the `keyboard` feature: a browser's
-//! native controls own their text, caret and IME, so the web composes the
-//! [`focus`](super::focus) model without this half.
+//! Each key is a [`Control`] of its surface named for it ([`write_key_controls`]),
+//! so `Tab`, `Shift+Tab` and `Enter` mean what the cascade binds them to:
+//! by default focus next and previous on the page, and activate on the
+//! focused element ([`install_key_bindings`]). Typing edits the focused
+//! [`Value`] ([`write_focus_input`]). All of it reads bevy's
+//! [`KeyboardInput`] stream, which is why it sits behind the `keyboard`
+//! feature: a browser's native controls own their text, caret and IME, so
+//! the web composes the [`focus`](super::focus) model without this half.
 //!
 //! Text entry knows nothing about [`Record`](beet_core::prelude::Record)
 //! or [`FieldRef`](beet_core::prelude::FieldRef): it only writes
 //! `Changed<Value>` on the focused entity. The bidi sync chain carries that
 //! change into the document.
-use super::focus::*;
-use crate::prelude::KeyChord;
-use crate::prelude::Modifiers;
-use crate::prelude::PointerDown;
-use crate::prelude::PointerUp;
-use crate::prelude::SurfaceQuery;
-use crate::prelude::SurfaceRefs;
+use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
 use bevy::input::keyboard::KeyCode;
 use bevy::input::keyboard::KeyboardInput;
 
-/// System: pressing Enter on the focused element activates it, by firing
-/// `PointerDown`+`PointerUp` on it.
+/// A keyboard's default bindings, the rules a board ships at
+/// [`RuleOrigin::UserAgent`]: on the page root `Tab` and `Shift+Tab` step
+/// focus, and the focused element activates on [`PrimaryInput`], bound to
+/// `Enter` beside [`SecondaryInput`] on `Shift+Enter`.
+pub(super) fn install_key_bindings(app: &mut App) {
+	let mut rule_set = app.world_mut().global_mut().get_or_init::<RuleSet>();
+	rule_set.default_rule_mut().push_declarations(
+		Rule::new()
+			.with_value(FocusNext, ControlBinding::new("Tab"))
+			.with_value(
+				FocusPrevious,
+				ControlBinding::new("Tab").with_held(vec!["Shift".into()]),
+			)
+			.with_value(PrimaryInput, ControlBinding::new("Enter"))
+			.with_value(
+				SecondaryInput,
+				ControlBinding::new("Enter").with_held(vec!["Shift".into()]),
+			),
+	);
+	rule_set.extend_rules([Rule::new()
+		.with_selector(Selector::state(ElementState::Focused))
+		.with_origin(RuleOrigin::UserAgent)
+		.with_token(Activate, PrimaryInput)
+		.expect("both tokens hold a binding")]);
+}
+
+/// System: writes each key into the [`Control`] of its surface named for
+/// it, in the order the keys came, so a press and its release in one frame
+/// are both edges. A key no claim names has no control and is skipped.
 ///
-/// Keyboard activation reuses the click path, so a focused `<button>` runs its
-/// `bx:onclick` script and a focused `<a>` navigates, with no separate keyboard
-/// wiring. Fires only on a focused element (a plain text input gets no `<button>`
-/// activation; Enter in a text field is handled by the text-entry system).
-pub(super) fn activate_focused_on_enter(
+/// A press of a key already down, a held key's repeat, is a release and a
+/// press, so a held `Tab` walks focus as a browser's does.
+pub(super) fn write_key_controls(
 	mut keys: MessageReader<KeyboardInput>,
-	focused: Query<Entity, With<Focus>>,
-	surfaces: SurfaceQuery,
+	surfaces: Query<&Controls>,
+	controls: Query<(&Control, &ControlState)>,
 	mut commands: Commands,
 ) {
-	// the surfaces (windows) Enter was pressed on this frame.
-	let enter_windows = keys
-		.read()
-		.filter(|key| {
-			key.state == ButtonState::Pressed && key.logical_key == Key::Enter
-		})
-		.map(|key| key.window)
-		.collect::<HashSet<_>>();
-	if enter_windows.is_empty() {
-		return;
-	}
-	// activate the focused element of each surface Enter landed on.
-	for target in focused.iter() {
-		if enter_windows
-			.iter()
-			.any(|window| surfaces.matches(target, *window))
-		{
-			// the activation reuses the click path; consumers read the target, not
-			// the pointer, so the target itself stands in as the pointer entity.
-			commands.entity(target).trigger(PointerDown::new(target));
-			commands.entity(target).trigger(PointerUp::new(target));
+	for key in keys.read() {
+		let Ok(surface_controls) = surfaces.get(key.window) else {
+			continue;
+		};
+		let name = key_control_name(key.key_code);
+		let Some((control, state)) =
+			surface_controls.iter().find_map(|entity| {
+				let (control, state) = controls.get(entity).ok()?;
+				(control.name().as_str() == name.as_str())
+					.then_some((entity, state))
+			})
+		else {
+			continue;
+		};
+		match key.state {
+			ButtonState::Pressed => {
+				if key.repeat || state.value != 0. {
+					commands.trigger(ControlInput::new(control, 0.));
+				}
+				commands.trigger(ControlInput::new(control, 1.));
+			}
+			ButtonState::Released => {
+				commands.trigger(ControlInput::new(control, 0.));
+			}
 		}
+	}
+}
+
+/// The control a key is: a modifier's either side alike, ie `Shift`,
+/// `Control`, `Alt` and `Super`, else its code's name, ie `Enter`, `KeyZ`.
+fn key_control_name(code: KeyCode) -> SmolStr {
+	match code {
+		KeyCode::ShiftLeft | KeyCode::ShiftRight => "Shift".into(),
+		KeyCode::ControlLeft | KeyCode::ControlRight => "Control".into(),
+		KeyCode::AltLeft | KeyCode::AltRight => "Alt".into(),
+		KeyCode::SuperLeft | KeyCode::SuperRight => "Super".into(),
+		other => format!("{other:?}").into(),
 	}
 }
 
@@ -127,134 +162,6 @@ fn chord_key(code: KeyCode) -> Option<SmolStr> {
 		.or_else(|| name.strip_prefix("Digit"))
 		.filter(|key| key.len() == 1)
 		.map(|key| SmolStr::new(key.to_lowercase()))
-}
-
-/// System: move [`Focus`] to the next/previous [`Focusable`] in document order on
-/// `Tab`/`Shift+Tab`, wrapping at the ends.
-///
-/// Tab moves focus rather than typing a tab character, so a text field never
-/// receives `\t`. Document order is tree pre-order from the roots; focusables
-/// with no tree position (eg standalone) trail in entity order so the ring is
-/// still stable.
-pub(super) fn tab_focus(
-	mut keys: MessageReader<KeyboardInput>,
-	focusables: Query<Entity, With<Focusable>>,
-	children: Query<&Children>,
-	parents: Query<&ChildOf>,
-	layouts: LayoutQuery,
-	surfaces: SurfaceQuery,
-	focused: Query<Entity, With<Focus>>,
-	mut commands: Commands,
-) {
-	// per surface (window): the net tab count and whether Shift was held. The
-	// terminal bridge emits Shift+Tab as a ShiftLeft press bracketing the Tab
-	// press, so both land in the same frame's stream for that window.
-	let mut per_window = HashMap::<Entity, (i32, bool)>::default();
-	for key in keys.read().filter(|key| key.state == ButtonState::Pressed) {
-		let entry = per_window.entry(key.window).or_default();
-		match &key.logical_key {
-			Key::Tab => entry.0 += 1,
-			Key::Shift => entry.1 = true,
-			_ => {}
-		}
-	}
-
-	let full_order =
-		focusables_in_order(&focusables, &children, &parents, &layouts);
-	for (window, (tabs, shift)) in per_window {
-		if tabs == 0 {
-			continue;
-		}
-		let direction = if shift { -tabs } else { tabs };
-		// the focusables on this surface, in document order.
-		let order = full_order
-			.iter()
-			.copied()
-			.filter(|entity| surfaces.matches(*entity, window))
-			.collect::<Vec<_>>();
-		if order.is_empty() {
-			continue;
-		}
-		// the element currently focused on this surface, if any.
-		let current = focused
-			.iter()
-			.find(|entity| surfaces.matches(*entity, window));
-		let next =
-			match current.and_then(|c| order.iter().position(|&e| e == c)) {
-				// wrap forward/back around the focusable ring
-				Some(idx) => {
-					((idx as i32 + direction).rem_euclid(order.len() as i32))
-						as usize
-				}
-				// nothing focused yet: start at the first
-				None => 0,
-			};
-		commands.entity(order[next]).insert(Focus);
-	}
-}
-
-cfg_if! {
-	if #[cfg(feature = "style")] {
-		/// The resolved layouts a Tab walk prunes by.
-		type LayoutQuery<'w, 's> =
-			Query<'w, 's, &'static crate::style::LayoutStyle>;
-		/// Whether `entity` is removed from layout (`display: none`, ie a
-		/// `hidden` element), taking its subtree with it.
-		fn is_removed(layouts: &LayoutQuery, entity: Entity) -> bool {
-			layouts.get(entity).is_ok_and(|layout| {
-				layout.display == crate::style::Display::None
-			})
-		}
-	} else {
-		/// Without the style pipeline nothing resolves a display.
-		type LayoutQuery<'w, 's> = ();
-		fn is_removed(_layouts: &LayoutQuery, _entity: Entity) -> bool { false }
-	}
-}
-
-/// The focusables in document (tree pre-order) order, roots sorted by entity for
-/// stability. A focusable with no [`ChildOf`] is its own root. A subtree removed
-/// from layout is skipped whole: it has no rect, so focus there would be
-/// invisible and Enter would activate an element nobody can see.
-fn focusables_in_order(
-	focusables: &Query<Entity, With<Focusable>>,
-	children: &Query<&Children>,
-	parents: &Query<&ChildOf>,
-	layouts: &LayoutQuery,
-) -> Vec<Entity> {
-	let is_focusable: HashSet<Entity> = focusables.iter().collect();
-	// roots: ancestors-most entity of each focusable (walk up ChildOf).
-	let mut roots: Vec<Entity> = is_focusable
-		.iter()
-		.map(|&entity| {
-			let mut root = entity;
-			while let Ok(child_of) = parents.get(root) {
-				root = child_of.parent();
-			}
-			root
-		})
-		.collect::<HashSet<_>>()
-		.into_iter()
-		.collect();
-	roots.sort();
-
-	// pre-order each root, collecting focusables in document order.
-	let mut order = Vec::new();
-	for root in roots {
-		let mut stack = vec![root];
-		while let Some(entity) = stack.pop() {
-			if is_removed(layouts, entity) {
-				continue;
-			}
-			if is_focusable.contains(&entity) {
-				order.push(entity);
-			}
-			if let Ok(child_list) = children.get(entity) {
-				stack.extend(child_list.iter().rev());
-			}
-		}
-	}
-	order
 }
 
 /// Turns buffered key presses into text edits on the focused entity's [`Value`],
@@ -365,26 +272,48 @@ mod test {
 		app
 	}
 
-	/// A pressed [`KeyboardInput`] for `key`, tagged with its source `window`.
+	/// A pressed [`KeyboardInput`] for `key`, tagged with its source
+	/// `window`, with the code a terminal's bridge pairs it with.
 	fn press(window: Entity, key: Key) -> KeyboardInput {
+		key_input(window, key, ButtonState::Pressed)
+	}
+
+	/// A [`KeyboardInput`] for `key` in `state` from `window`.
+	fn key_input(
+		window: Entity,
+		key: Key,
+		state: ButtonState,
+	) -> KeyboardInput {
+		let key_code = match &key {
+			Key::Tab => KeyCode::Tab,
+			Key::Enter => KeyCode::Enter,
+			Key::Shift => KeyCode::ShiftLeft,
+			_ => KeyCode::KeyA,
+		};
 		KeyboardInput {
-			key_code: bevy::input::keyboard::KeyCode::KeyA,
+			key_code,
 			logical_key: key,
-			state: ButtonState::Pressed,
+			state,
 			text: None,
 			repeat: false,
 			window,
 		}
 	}
 
-	/// Sends each `key` as a press from `window` and runs one frame.
+	/// Sends each `key` as a press and release from `window`, as a
+	/// terminal's bridge does, and runs one frame.
 	fn type_keys(
 		app: &mut App,
 		window: Entity,
 		keys: impl IntoIterator<Item = Key>,
 	) {
 		for key in keys {
-			app.world_mut().write_message(press(window, key));
+			app.world_mut().write_message(press(window, key.clone()));
+			app.world_mut().write_message(key_input(
+				window,
+				key,
+				ButtonState::Released,
+			));
 		}
 		app.update();
 	}
@@ -587,7 +516,7 @@ mod test {
 	}
 
 	/// `Tab` cycles focus forward through focusables in document order, `Shift+Tab`
-	/// back, wrapping at the ends.
+	/// back, wrapping at the ends, by the keyboard's default bindings.
 	#[beet_core::test]
 	fn tab_cycles_focus() {
 		let mut app = app();
@@ -611,9 +540,93 @@ mod test {
 		// Tab wraps back to first
 		type_keys(&mut app, window, [Key::Tab]);
 		is_focused(&app, first).xpect_true();
-		// Shift+Tab goes back, wrapping to the last
-		type_keys(&mut app, window, [Key::Shift, Key::Tab]);
+		// Shift+Tab goes back, wrapping to the last, the terminal bridging it
+		// as Shift held about the Tab
+		for (key, state) in [
+			(Key::Shift, ButtonState::Pressed),
+			(Key::Tab, ButtonState::Pressed),
+			(Key::Tab, ButtonState::Released),
+			(Key::Shift, ButtonState::Released),
+		] {
+			app.world_mut().write_message(key_input(window, key, state));
+		}
+		app.update();
 		is_focused(&app, second).xpect_true();
+	}
+
+	/// `Enter` activates the focused element through the click path, by
+	/// the keyboard's default bindings.
+	#[beet_core::test]
+	fn enter_activates_the_focused_element() {
+		#[derive(Resource, Default)]
+		struct Activated(Vec<Entity>);
+		let mut app = app();
+		app.init_resource::<Activated>().add_observer(
+			|ev: On<PointerUp>, mut activated: ResMut<Activated>| {
+				activated.0.push(ev.event_target());
+			},
+		);
+		let first = app.world_mut().spawn(Element::new("button")).id();
+		let second = app.world_mut().spawn(Element::new("button")).id();
+		let window = app.world_mut().spawn_empty().id();
+		app.world_mut()
+			.spawn(SurfaceRef(window))
+			.add_children(&[first, second]);
+		app.update();
+
+		type_keys(&mut app, window, [Key::Tab]);
+		is_focused(&app, first).xpect_true();
+		app.add_observer(|ev: On<IntentEdge>| {
+			println!("PROBE edge {:?}", ev.event())
+		});
+		type_keys(&mut app, window, [Key::Enter]);
+		let activated =
+			core::mem::take(&mut app.world_mut().resource_mut::<Activated>().0);
+		activated.contains(&first).xpect_true();
+		activated.contains(&second).xpect_false();
+	}
+
+	/// `Shift+Enter` activates the element aliasing [`SecondaryInput`]
+	/// wherever focus is, as the counter's subtract button claims it.
+	#[beet_core::test]
+	fn shift_enter_activates_the_secondary_claim() {
+		#[derive(Resource, Default)]
+		struct Activated(Vec<Entity>);
+		let mut app = app();
+		app.init_resource::<Activated>().add_observer(
+			|ev: On<PointerUp>, mut activated: ResMut<Activated>| {
+				activated.0.push(ev.event_target());
+			},
+		);
+		let add = app.world_mut().spawn((Element::new("button"), Focus)).id();
+		let subtract = app
+			.world_mut()
+			.spawn((
+				Element::new("button"),
+				InlineTokens::default()
+					.with(Activate, SecondaryInput)
+					.unwrap(),
+			))
+			.id();
+		let window = app.world_mut().spawn_empty().id();
+		app.world_mut()
+			.spawn(SurfaceRef(window))
+			.add_children(&[add, subtract]);
+		app.update();
+
+		for (key, state) in [
+			(Key::Shift, ButtonState::Pressed),
+			(Key::Enter, ButtonState::Pressed),
+			(Key::Enter, ButtonState::Released),
+			(Key::Shift, ButtonState::Released),
+		] {
+			app.world_mut().write_message(key_input(window, key, state));
+		}
+		app.update();
+		let activated =
+			core::mem::take(&mut app.world_mut().resource_mut::<Activated>().0);
+		activated.contains(&subtract).xpect_true();
+		activated.contains(&add).xpect_false();
 	}
 
 	/// A subtree removed from layout (a `hidden` link's `display: none`) takes

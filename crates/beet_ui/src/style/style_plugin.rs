@@ -11,9 +11,9 @@ impl Plugin for StylePlugin {
 			.register_type::<FontFace>()
 			.register_type::<Paint>()
 			.add_plugins((
-				TypedInlineStylePlugin::<Fill>::default(),
-				TypedInlineStylePlugin::<Stroke>::default(),
-				TypedInlineStylePlugin::<Opacity>::default(),
+				TypedInlineTokensPlugin::<Fill>::default(),
+				TypedInlineTokensPlugin::<Stroke>::default(),
+				TypedInlineTokensPlugin::<Opacity>::default(),
 			));
 		// a paint is authored as its text, `{Fill{paint: "$token:Primary"}}`
 		LiteralParser::register::<Paint>(

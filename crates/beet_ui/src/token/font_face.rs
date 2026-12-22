@@ -9,7 +9,7 @@ use beet_net::prelude::*;
 /// A face text is set in, declared for its scope as css's `@font-face` is,
 /// authored `<FontFace family="Inter" src=["assets/fonts/Inter.woff2",
 /// "assets/fonts/Inter.ttf"] weight="100 900"/>`. It lands in its nearest
-/// scope's [`RuleSet`], owned by its entity as a `<StyleToken>`'s rule is,
+/// scope's [`RuleSet`], owned by its entity as a `<Token>`'s rule is,
 /// and goes with it.
 ///
 /// Each target reads it as it can:

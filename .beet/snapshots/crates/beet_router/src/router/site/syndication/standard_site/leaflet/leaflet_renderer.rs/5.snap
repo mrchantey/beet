@@ -19,7 +19,7 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.blockquote",
-            "plaintext": "Update, December 2026. The verb model this post explores has since been retired. A page's state is a document its elements bind to, and its behavior is event scripts, ie bx:onclick=\"target.with_field('count', count => count + 1)\", run sandboxed in QuickJS on every surface, so a page is no longer limited to the verbs a client library ships. See scenes and scripts for how it works today.",
+            "plaintext": "Update, December 2026. The verb model this post explores has since been retired. A page's state is a document its elements bind to, and its behavior is event scripts, ie bx:event:click=\"target.with_field('count', count => count + 1)\", run sandboxed in QuickJS on every surface, so a page is no longer limited to the verbs a client library ships. See scenes and scripts for how it works today.",
             "facets": [
               {
                 "index": {
@@ -35,7 +35,7 @@
               {
                 "index": {
                   "byteStart": 170,
-                  "byteEnd": 229
+                  "byteEnd": 233
                 },
                 "features": [
                   {
@@ -45,8 +45,8 @@
               },
               {
                 "index": {
-                  "byteStart": 346,
-                  "byteEnd": 352
+                  "byteStart": 350,
+                  "byteEnd": 356
                 },
                 "features": [
                   {
@@ -57,8 +57,8 @@
               },
               {
                 "index": {
-                  "byteStart": 357,
-                  "byteEnd": 364
+                  "byteStart": 361,
+                  "byteEnd": 368
                 },
                 "features": [
                   {

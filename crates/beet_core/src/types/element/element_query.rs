@@ -54,7 +54,7 @@ impl ElementQuery<'_, '_> {
 
 	/// The [`Value`] of the sole child when present, ie the text content
 	/// of an element whose only child is a text node, what never renders (a
-	/// `bx:onclick` handler) not counted.
+	/// `bx:event:click` handler) not counted.
 	fn collect_inner_text(
 		&self,
 		children: Option<&Children>,

@@ -218,11 +218,11 @@ web_min = ["web", "beet/compile"]
 # `just build-wasm-sw`.
 web_sw = ["web"]
 # `beet-ui.wasm`, the editor middle: the browser binary plus the scripting seam
-# (`beet/scripting`: the engine-agnostic `Script` and the `bx:on<event>` runner),
+# (`beet/scripting`: the engine-agnostic `Script` and the `bx:event:<event>` runner),
 # so the scene editor runs in the tab and a page's event scripts run there. The
 # editor itself (`beet_ui`'s `template`/`style`/`scene` widgets) already rides
 # `web`, since the base `beet` dep below carries those features on every target;
-# what `web_min` lacks is behavior behind a `bx:onclick`, and the compiler
+# what `web_min` lacks is behavior behind a `bx:event:click`, and the compiler
 # (`beet/compile`), so a document the editor creates in the tab compiles into the
 # browser's local store and serves as a route.
 # No engine: scripts run through the iframe backend, the sandbox the browser

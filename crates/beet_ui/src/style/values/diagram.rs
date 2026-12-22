@@ -4,7 +4,7 @@ use beet_core::prelude::*;
 
 /// The form a diagram (a ```` ```mermaid ```` fence, a `<Mermaid>`) takes: the
 /// `diagram-render` cascade property. Inherited like a text prop, so it is set
-/// per package (a rule), per page (`bx:style` on the page root) or per diagram
+/// per package (a rule), per page (`bx:token` on the page root) or per diagram
 /// (the fence's `form`, ```` ```mermaid form=text ````).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -23,8 +23,11 @@ pub enum DiagramRender {
 }
 
 impl DiagramRender {
-	/// This mode as the declaration `bx:style` would write.
-	pub fn declaration(&self) -> String { format!("diagram-render={self:?}") }
+	/// This mode as the inline tokens declaring it, ie
+	/// `{diagram-render:Svg}`.
+	pub fn declaration(&self) -> String {
+		format!("{{diagram-render:{self:?}}}")
+	}
 }
 
 impl AsCssValue for DiagramRender {
@@ -213,7 +216,7 @@ mod test {
 		.xpect_eq(vec!["--diagram-render: text".to_string()]);
 	}
 
-	/// A page root's `bx:style` reaches every figure below it (the prop is
+	/// A page root's `bx:token` reaches every figure below it (the prop is
 	/// inherited), and a nested declaration overrides it.
 	#[cfg(feature = "scene")]
 	#[beet_core::test]
@@ -221,7 +224,7 @@ mod test {
 		let mut world = MaterialStylePlugin::world();
 		let body = BsxParser::body(
 			&world,
-			r#"<div bx:style="diagram-render=Text"><figure/><div bx:style="diagram-render=Svg"><figure/></div></div>"#,
+			r#"<div bx:token:diagram-render=Text><figure/><div bx:token:diagram-render=Svg><figure/></div></div>"#,
 		)
 		.unwrap();
 		let page = world.spawn_template(body).unwrap().id();

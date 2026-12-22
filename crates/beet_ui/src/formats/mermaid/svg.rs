@@ -186,7 +186,7 @@ fn spawn_inline_svg(
 
 /// Drop the root's `width` and `height` so the stylesheet sizes it from the
 /// `viewBox`, and pin its natural width as the one-off rule
-/// `bx:style="max-width=Px(..)"` would declare.
+/// `bx:token:max-width=Px(..)` would declare.
 fn make_responsive(world: &mut World, root: Entity, width: f32) -> Result {
 	let mut svg = ElementWorldMut::new(world.entity_mut(root));
 	for key in ["width", "height"] {

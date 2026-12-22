@@ -39,6 +39,9 @@ enum Reference {
 	Entity(SmolStr),
 	/// A reactive binding, ie `$record:count` or `$entity:slider/Slider.value`.
 	Binding(BindingExpr),
+	/// `$token:Name`, a token by the name markup binds it with, ie
+	/// `$token:Primary`, lowering to [`DataLiteral::token`].
+	Token(SmolStr),
 }
 
 /// Parse an attribute-value or text-position value: a literal or a reference.
@@ -48,6 +51,9 @@ pub(crate) fn parse_value_expr(cursor: &mut Cursor) -> Result<ValueExpr> {
 		Some('$') => match parse_reference(cursor)? {
 			Reference::Entity(name) => ValueExpr::EntityRef(name),
 			Reference::Binding(binding) => ValueExpr::Binding(binding),
+			Reference::Token(name) => {
+				ValueExpr::Literal(DataLiteral::token(&name))
+			}
 		}
 		.xok(),
 		_ => parse_literal(cursor).map(ValueExpr::Literal),
@@ -72,6 +78,10 @@ pub(crate) fn parse_spread(cursor: &mut Cursor) -> Result<SpreadExpr> {
 					Reference::Entity(name) => bevybail!(
 						"`$entity:{name}` names an entity, and a spread binds \
 						 a value, ie `$entity:{name}/Type.field`"
+					),
+					Reference::Token(name) => bevybail!(
+						"`$token:{name}` names a token, and a spread binds a \
+						 value, ie `$record:field`"
 					),
 				},
 				_ => parse_named_literal(cursor).map(SpreadItem::Named)?,
@@ -100,6 +110,7 @@ pub(crate) fn parse_literal(cursor: &mut Cursor) -> Result<DataLiteral> {
 			Reference::Binding(binding) => {
 				DataLiteral::Binding(Box::new(binding))
 			}
+			Reference::Token(name) => DataLiteral::token(&name),
 		}
 		.xok(),
 		Some(ch) if ch.is_ascii_digit() || ch == '-' || ch == '+' => {
@@ -124,6 +135,18 @@ pub(crate) fn parse_literal(cursor: &mut Cursor) -> Result<DataLiteral> {
 fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 	cursor.eat("$");
 	let scheme = cursor.take_while(|ch| ch.is_alphanumeric());
+	if scheme == "token" {
+		if !cursor.eat(":") {
+			bevybail!(
+				"expected `:` after the `$token` scheme, ie `$token:Primary`"
+			);
+		}
+		let name = cursor.take_while(|ch| ch.is_alphanumeric() || ch == '_');
+		if name.is_empty() {
+			bevybail!("`$token:` names no token, ie `$token:Primary`");
+		}
+		return Reference::Token(name.into()).xok();
+	}
 	let (source, root) = match scheme {
 		"record" => (BindingSource::Record, AddressRoot::Value),
 		"prop" => (BindingSource::Prop, AddressRoot::Value),
@@ -131,7 +154,7 @@ fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 		"entity" => (BindingSource::Entity, AddressRoot::Entities),
 		other => bevybail!(
 			"unknown reference scheme `${other}`, expected `entity`, `record`, \
-			 `prop` or `res`, ie `$entity:name` or `$record:count`"
+			 `prop`, `res` or `token`, ie `$entity:name` or `$record:count`"
 		),
 	};
 	if !cursor.eat(":") {
@@ -287,7 +310,16 @@ fn parse_struct(cursor: &mut Cursor) -> Result<Vec<(SmolStr, DataLiteral)>> {
 		if cursor.eat("}") {
 			break;
 		}
-		let key = cursor.take_while(|ch| ch.is_alphanumeric() || ch == '_');
+		// a key may hold `-` past its first character, a kebab name as a
+		// css property is, ie `{max-width:Rem(40.0)}`
+		let key = match cursor.peek() {
+			Some(ch) if ch.is_alphanumeric() || ch == '_' => {
+				cursor.take_while(|ch| {
+					ch.is_alphanumeric() || ch == '_' || ch == '-'
+				})
+			}
+			_ => "",
+		};
 		if key.is_empty() {
 			bevybail!("expected a struct field name");
 		}
@@ -400,6 +432,33 @@ mod test {
 		};
 		fields.len().xpect_eq(2);
 		fields[0].0.as_str().xpect_eq("x");
+	}
+
+	/// A key may be a kebab name, as a css property's is.
+	#[crate::test]
+	fn struct_literal_kebab_key() {
+		let ValueExpr::Literal(DataLiteral::Struct(fields)) =
+			value("{max-width:1,row_gap:2}")
+		else {
+			panic!("expected struct");
+		};
+		fields[0].0.as_str().xpect_eq("max-width");
+		fields[1].0.as_str().xpect_eq("row_gap");
+	}
+
+	/// A token reference is the text a token's value reads, in attribute
+	/// position and nested in a literal alike.
+	#[crate::test]
+	fn token_reference() {
+		value("$token:PrimaryInput")
+			.xpect_eq(ValueExpr::Literal(DataLiteral::token("PrimaryInput")));
+		let ValueExpr::Literal(DataLiteral::List(items)) =
+			value("[$token:Primary]")
+		else {
+			panic!("expected list");
+		};
+		items[0].as_token().xpect_eq(Some("Primary"));
+		parse_err("$token:").xpect_contains("names no token");
 	}
 
 	#[crate::test]

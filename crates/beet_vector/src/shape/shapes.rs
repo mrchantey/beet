@@ -376,9 +376,9 @@ fn origin_bounds(primitive: impl Bounded2d) -> Option<Aabb2d> {
 mod test {
 	use super::super::test_ext::*;
 	use crate::prelude::*;
+	use beet_ui::prelude::DeclaredToken;
 	use beet_ui::style::Fill;
 	use beet_ui::style::Paint;
-	use beet_ui::style::material::StyleToken;
 	use beet_ui::style::material::ThemePalette;
 	use beet_ui::style::material::ThemeTones;
 	use beet_ui::style::material::colors;
@@ -509,7 +509,7 @@ mod test {
 		);
 		let (view, circle) =
 			circle_in_view(&mut world, Fill::new(paint("#00FF00")));
-		let class = world.entity(circle).get::<InlineStyle>().unwrap().class();
+		let class = world.entity(circle).get::<InlineTokens>().unwrap().class();
 		let (html, css) = web(&mut world, view);
 		html.xpect_contains(format!(
 			"<circle r=\"1\" class=\"{}\">",
@@ -530,8 +530,8 @@ mod test {
 	fn tweens_between_declared_tokens() {
 		use bevy::math::StableInterpolate;
 		let mut world = world();
-		world.spawn(StyleToken::alias("LogoLeft", "Primary43"));
-		world.spawn(StyleToken::alias("LogoBottom", "Primary24"));
+		world.spawn(DeclaredToken::alias("LogoLeft", "Primary43"));
+		world.spawn(DeclaredToken::alias("LogoBottom", "Primary24"));
 		let (view, circle) =
 			circle_in_view(&mut world, Fill::new(paint("$token:LogoLeft")));
 		// halfway through a second's change of the fill's paint

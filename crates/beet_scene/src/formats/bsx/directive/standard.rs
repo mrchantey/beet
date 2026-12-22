@@ -14,10 +14,11 @@
 //! bx:for="$folder:design/logo"         {RecordRows{folder:"design/logo"}},
 //!                                      the children wrapped in a <template>
 //! <p bx:if="name"/>                    <Show when=$record:name><template><p/></template></Show>
-//! bx:style="decls"                     {InlineStyle{declarations:"decls"}}
+//! bx:token:display=Flex bx:token:max-width=Rem(40.0)
+//!                                      {InlineTokens{display:Flex, max-width:Rem(40.0)}}
 //! <script bx:run>                      <script {RunScript}>
-//! <script bx:event="click">            <script {OnEvent{event:"click"}}>
-//! bx:onclick="src"                     a child <script bx:event="click">src</script>
+//! <script bx:event:click>              <script {OnEvent{event:"click"}}>
+//! bx:event:click="src"                 a child <script bx:event:click>src</script>
 //! bx:cfg="feature:infra"               {Cfg{cfg:"feature:infra"}}
 //! bx:ref="name"                        the entity's key
 //! ```
@@ -319,24 +320,55 @@ impl Installer for RunDirective {
 	fn install(self, app: &mut App) { BsxDirectives::register_on(app, self); }
 }
 
-/// `<script bx:event="click">` is `<script {OnEvent{event:"click"}}>`: a
-/// script beet runs when the event reaches the element it is a child of.
-/// `OnEvent` requires `RunScript`, so no `bx:run` is needed beside it.
+/// `bx:event:<event>` runs a script when the event reaches its element, one
+/// directive for every event: the event name is data, so a new event needs
+/// no rebuild, and the plugin owning the event runs the script.
+///
+/// - `<script bx:event:click>` is `<script {OnEvent{event:"click"}}>`, a
+///   script beet runs when the event reaches the element it is a child of.
+///   `OnEvent` requires `RunScript`, so no `bx:run` is needed beside it.
+/// - `<button bx:event:click="src">` is a child `<script bx:event:click>`
+///   holding `src`.
 #[derive(Debug, Default, Clone)]
 pub struct EventDirective;
 
-impl BsxDirective for EventDirective {
-	fn pattern(&self) -> SmolStr { "bx:event".into() }
+impl EventDirective {
+	const PREFIX: &'static str = "bx:event:";
+}
 
-	fn matches(&self, key: &str) -> bool { key == "bx:event" }
+impl BsxDirective for EventDirective {
+	fn pattern(&self) -> SmolStr { "bx:event:<event>".into() }
+
+	fn matches(&self, key: &str) -> bool {
+		key.len() > Self::PREFIX.len() && key.starts_with(Self::PREFIX)
+	}
 
 	fn rewrite(&self, key: &str, element: &mut BsxElement) -> Result {
-		require_script(key, element)?;
-		let event = element.take_str_attribute(key)?;
-		element.push_spread(SpreadItem::component("OnEvent", [(
-			"event",
-			DataLiteral::Scalar(Value::new(event)),
-		)]));
+		let event = &key[Self::PREFIX.len()..];
+		let is_script = element.tag == "script";
+		match (is_script, element.take_attribute(key)) {
+			(true, Some(AttrValue::Flag)) => {
+				element.push_spread(SpreadItem::component("OnEvent", [(
+					"event",
+					DataLiteral::Scalar(Value::new(event)),
+				)]));
+			}
+			(true, _) => bevybail!(
+				"`{key}` on a `<script>` is a flag, ie `<script {key}>`"
+			),
+			(false, Some(AttrValue::Str(source))) => {
+				element.self_closing = false;
+				element.children.push(BsxNode::Element(BsxElement::new(
+					"script",
+					vec![BsxAttribute::new(key, AttrValue::Flag)],
+					vec![BsxNode::Text(source.into())],
+				)));
+			}
+			_ => bevybail!(
+				"`{key}` expects a script string, ie \
+				 `{key}=\"target.with_field('count', count => count + 1)\"`"
+			),
+		}
 		Ok(())
 	}
 }
@@ -356,70 +388,63 @@ fn require_script(key: &str, element: &BsxElement) -> Result {
 	}
 }
 
-/// `bx:on<event>="src"` is a child `<script bx:event="<event>">` holding
-/// `src`, one directive for every event: the event name is data, so a new
-/// event needs no rebuild, and the plugin owning the event runs the script
-/// when it reaches the element.
+/// `bx:token:<name>=<value>` declares the element's own value of the token
+/// `name`, every one on the element gathered into one
+/// `{InlineTokens{<name>:<value>, ..}}`: stored on it and outranking every
+/// rule, as an html `style` attribute's do, for a token of any kind, a
+/// style property (`bx:token:display=Flex`) or an input
+/// (`bx:token:activate=$token:PrimaryInput`). `InlineTokens` lives where the
+/// token types do (`beet_ui`), so a binary without it holds the name as
+/// unregistered.
 #[derive(Debug, Default, Clone)]
-pub struct OnEventDirective;
+pub struct TokenDirective;
 
-impl OnEventDirective {
-	const PREFIX: &'static str = "bx:on";
+impl TokenDirective {
+	const PREFIX: &'static str = "bx:token:";
 }
 
-impl BsxDirective for OnEventDirective {
-	fn pattern(&self) -> SmolStr { "bx:on<event>".into() }
+impl BsxDirective for TokenDirective {
+	fn pattern(&self) -> SmolStr { "bx:token:<name>".into() }
 
 	fn matches(&self, key: &str) -> bool {
 		key.len() > Self::PREFIX.len() && key.starts_with(Self::PREFIX)
 	}
 
-	fn rewrite(&self, key: &str, element: &mut BsxElement) -> Result {
-		let source = element.take_attribute(key);
-		let Some(AttrValue::Str(source)) = source else {
-			bevybail!(
-				"`{key}` expects a script string, ie \
-				 `{key}=\"target.with_field('count', count => count + 1)\"`"
-			);
-		};
-		let event = &key[Self::PREFIX.len()..];
-		element.self_closing = false;
-		element.children.push(BsxNode::Element(BsxElement::new(
-			"script",
-			vec![BsxAttribute::new("bx:event", AttrValue::Str(event.into()))],
-			vec![BsxNode::Text(source.into())],
-		)));
+	fn rewrite(&self, _key: &str, element: &mut BsxElement) -> Result {
+		let mut declarations = Vec::new();
+		let mut index = 0;
+		while index < element.attributes.len() {
+			let attribute = &element.attributes[index];
+			let Some(name) =
+				attribute.key.strip_prefix(Self::PREFIX).map(SmolStr::from)
+			else {
+				index += 1;
+				continue;
+			};
+			let literal = match &attribute.value {
+				AttrValue::Flag => bevybail!(
+					"`{}` declares a value, ie `{}=Flex`",
+					attribute.key,
+					attribute.key
+				),
+				value => value
+					.literal()
+					.map_err(|err| bevyhow!("`{}`: {err}", attribute.key))?,
+			};
+			declarations.push((name, literal));
+			element.attributes.remove(index);
+		}
+		element.push_spread(SpreadItem::component(
+			"InlineTokens",
+			declarations
+				.iter()
+				.map(|(name, literal)| (name.as_str(), literal.clone())),
+		));
 		Ok(())
 	}
 }
 
-impl Installer for OnEventDirective {
-	fn install(self, app: &mut App) { BsxDirectives::register_on(app, self); }
-}
-
-/// `bx:style="decls"` is `{InlineStyle{declarations:"decls"}}`: the
-/// element's own declarations, stored on it and outranking every rule, as an
-/// html `style` attribute's do. `InlineStyle` lives where the style types do
-/// (`beet_ui`), so a binary without it holds the name as unregistered.
-#[derive(Debug, Default, Clone)]
-pub struct StyleDirective;
-
-impl BsxDirective for StyleDirective {
-	fn pattern(&self) -> SmolStr { "bx:style".into() }
-
-	fn matches(&self, key: &str) -> bool { key == "bx:style" }
-
-	fn rewrite(&self, key: &str, element: &mut BsxElement) -> Result {
-		let declarations = element.take_str_attribute(key)?;
-		element.push_spread(SpreadItem::component("InlineStyle", [(
-			"declarations",
-			DataLiteral::Scalar(Value::new(declarations)),
-		)]));
-		Ok(())
-	}
-}
-
-impl Installer for StyleDirective {
+impl Installer for TokenDirective {
 	fn install(self, app: &mut App) { BsxDirectives::register_on(app, self); }
 }
 
@@ -472,17 +497,19 @@ mod test {
 		));
 		// a binding written whole, and the element's other directives
 		// rewritten inside its template
-		rewritten(r#"<img bx:if="$prop:image_url" bx:style="width=Full"/>"#)
+		rewritten(r#"<img bx:if="$prop:image_url" bx:token:width=Full/>"#)
 			.xpect_eq(parsed(
-				r#"<Show when=$prop:image_url><template><img {InlineStyle{declarations:"width=Full"}}/></template></Show>"#,
+				r#"<Show when=$prop:image_url><template><img {InlineTokens{width:Full}}/></template></Show>"#,
 			));
 	}
 
 	#[beet_core::test]
 	fn an_event_is_a_script_child() {
-		rewritten(r#"<button bx:onclick="go()">+</button>"#).xpect_eq(parsed(
-			r#"<button>+<script {OnEvent{event:"click"}}>go()</script></button>"#,
-		));
+		rewritten(r#"<button bx:event:click="go()">+</button>"#).xpect_eq(
+			parsed(
+				r#"<button>+<script {OnEvent{event:"click"}}>go()</script></button>"#,
+			),
+		);
 	}
 
 	#[beet_core::test]
@@ -493,24 +520,32 @@ mod test {
 
 	#[beet_core::test]
 	fn event_is_an_on_event() {
-		rewritten(r#"<script bx:event="click">go()</script>"#).xpect_eq(
-			parsed(r#"<script {OnEvent{event:"click"}}>go()</script>"#),
-		);
+		rewritten(r#"<script bx:event:click>go()</script>"#).xpect_eq(parsed(
+			r#"<script {OnEvent{event:"click"}}>go()</script>"#,
+		));
+		// a script's event is a flag, its source the script's body
+		rewrite_error(r#"<script bx:event:click="go()"/>"#)
+			.xpect_contains("is a flag");
 	}
 
 	/// A script directive is refused on any element but `<script>`.
 	#[beet_core::test]
 	fn script_directives_need_a_script() {
-		for markup in [r#"<div bx:run/>"#, r#"<div bx:event="click"/>"#] {
-			rewrite_error(markup).xpect_contains("is on `<div>`");
-		}
+		rewrite_error(r#"<div bx:run/>"#).xpect_contains("is on `<div>`");
 	}
 
 	#[beet_core::test]
-	fn style_is_an_inline_style() {
-		rewritten(r#"<div bx:style="display=Flex"/>"#).xpect_eq(parsed(
-			r#"<div {InlineStyle{declarations:"display=Flex"}}/>"#,
+	fn token_is_inline_tokens() {
+		// every token on the element gathers into one, its values as
+		// authored, a token reference included
+		rewritten(
+			r#"<div bx:token:display=Flex id="a" bx:token:max-width=Rem(40.0) bx:token:activate=$token:PrimaryInput/>"#,
+		)
+		.xpect_eq(parsed(
+			r#"<div id="a" {InlineTokens{display:Flex, max-width:Rem(40.0), activate:$token:PrimaryInput}}/>"#,
 		));
+		rewrite_error(r#"<div bx:token:display/>"#)
+			.xpect_contains("declares a value");
 	}
 
 	/// A rewrite's output is rewritten in turn, so a directive inside a
@@ -528,7 +563,7 @@ mod test {
 	fn an_unmatched_key_refuses_the_document() {
 		rewrite_error(r#"<div bx:slot="x"/>"#)
 			.xpect_contains("`bx:slot` on `<div>`")
-			.xpect_contains("`bx:on<event>`");
+			.xpect_contains("`bx:event:<event>`");
 	}
 
 	#[beet_core::test]
@@ -573,7 +608,8 @@ mod test {
 		}
 		let mut app = App::new();
 		app.install(Upper);
-		let mut nodes = parsed(r#"<div bx:scope="user" bx:onclick="go()"/>"#);
+		let mut nodes =
+			parsed(r#"<div bx:scope="user" bx:event:click="go()"/>"#);
 		BsxDirectives::of(&DocParsers::of(app.world()))
 			.rewrite(&mut nodes)
 			.unwrap();

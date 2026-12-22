@@ -142,7 +142,7 @@ pub enum SvgPaints {
 /// The looks the style system gives each element of an svg, written as the
 /// presentation attributes a rasterizer reads, since a raster reads no sheet,
 /// state or variable: each property the element's own cascade declares, a
-/// rule's, a class's or its [`InlineStyle`]'s, with every paint resolved to
+/// rule's, a class's or its [`InlineTokens`]'s, with every paint resolved to
 /// plain hex from the tones its user wears ([`UserTonesQuery`]). What an
 /// element inherits it reads from
 /// its parent as svg does, so only what it declares is written, and the root

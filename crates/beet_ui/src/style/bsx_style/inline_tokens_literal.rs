@@ -1,83 +1,74 @@
-//! The text form of an [`InlineStyle`]'s declarations, what `bx:style`
-//! rewrites to:
+//! The literal an element's own [`InlineTokens`] are authored as, what
+//! `bx:token:<name>` rewrites to:
 //!
 //! ```html
-//! <div bx:style="display=Flex flex-direction=Column align-items=Center
-//!                max-width=Rem(40.0) margin-inline=Auto" />
+//! <div bx:token:display=Flex bx:token:max-width=Rem(40.0)/>
+//! <div {InlineTokens{display:Flex, max-width:Rem(40.0)}}/>
 //! ```
 //!
-//! Its value is space-separated `prop=value` pairs in the BSX enum-value
-//! grammar, through the same declaration surface as `<Rule>`
-//! ([`parse_declarations`]), so a value parses identically to the typed
-//! `Rule::with_value`.
+//! Each field is a token by the name [`TokenNames`] installs and its value
+//! in the BSX value grammar, read through the same declaration surface as
+//! `<Rule>` ([`parse_declaration`]), so a value parses identically to the
+//! typed `Rule::with_value`.
 use crate::prelude::*;
-use crate::style::parse_declarations;
-use alloc::collections::BTreeMap;
+use crate::style::parse_declaration;
 use beet_core::prelude::*;
 
-impl InlineStyle {
-	/// The inline style `source` declares, ie `display=Flex`.
+impl InlineTokens {
+	/// The tokens the literal `source` declares, ie `{display:Flex}`.
 	///
 	/// # Errors
-	/// Errors on an unknown property or a value its type refuses.
+	/// Errors on a malformed literal, a name no token holds or a value its
+	/// type refuses.
 	pub fn parse(source: &str) -> Result<Self> {
-		Self {
-			declarations: Declarations::parse(source)?,
+		let ValueExpr::Literal(literal) = ValueExpr::parse_str(source)? else {
+			bevybail!("`{source}` declares no tokens, ie `{{display:Flex}}`");
+		};
+		Self::from_literal(&literal)?.ok_or_else(|| {
+			bevyhow!("`{source}` declares no tokens, ie `{{display:Flex}}`")
+		})
+	}
+
+	/// The tokens `literal` declares, its every field a token by name, ie
+	/// `{display:Flex}`, `None` for the stored form, `{declarations:..}`,
+	/// which builds structurally.
+	///
+	/// # Errors
+	/// Errors on a name no token holds or a value its type refuses.
+	pub fn from_literal(literal: &DataLiteral) -> Result<Option<Self>> {
+		let fields = match literal {
+			DataLiteral::Struct(fields) => fields,
+			DataLiteral::Enum(NamedLiteral {
+				fields: NamedFields::Struct(fields),
+				..
+			}) => fields,
+			DataLiteral::Enum(NamedLiteral {
+				fields: NamedFields::Unit,
+				..
+			}) => return Self::default().xsome().xok(),
+			_ => return Ok(None),
+		};
+		if let [(name, _)] = fields.as_slice()
+			&& name == "declarations"
+		{
+			return Ok(None);
 		}
-		.xok()
-	}
-}
-
-impl Declarations {
-	/// The declarations `source` writes, ie `display=Flex max-width=Rem(40.0)`.
-	///
-	/// # Errors
-	/// Errors on an unknown property or a value its type refuses.
-	pub fn parse(source: &str) -> Result<Self> {
-		let pairs = Self::pairs(source)?;
-		let borrowed = pairs.iter().map(|(key, value)| (key.as_str(), value));
-		parse_declarations("bx:style", borrowed)?
-			.into_iter()
-			.map(|(token, value)| (token.key().clone(), value))
-			.collect::<BTreeMap<_, _>>()
-			.xmap(Self)
-			.xok()
+		let mut tokens = Self::default();
+		for (name, literal) in fields {
+			let (token, value) = parse_declaration("bx:token", name, literal)?;
+			tokens.declarations.insert(token.key().clone(), value);
+		}
+		tokens.xsome().xok()
 	}
 
-	/// Teaches every authoring seam that declarations are written as text,
-	/// `{InlineStyle{declarations:"display=Flex"}}`.
-	pub(crate) fn register_text() {
+	/// Teaches every authoring seam that inline tokens are written by
+	/// name, `{InlineTokens{display:Flex}}`.
+	pub(crate) fn register_literal() {
 		LiteralParser::register::<Self>(
-			LiteralParser::new(|value: &Value| match value {
-				Value::Str(text) => Self::parse(text).map(Some),
-				_ => Ok(None),
-			})
-			.with_hint("declarations, ie `display=Flex max-width=Rem(40.0)`"),
+			LiteralParser::new(|_: &Value| Ok(None::<Self>))
+				.with_literal(Self::from_literal)
+				.with_hint("tokens by name, ie `{display:Flex}`"),
 		);
-	}
-
-	/// Split `source` into `(kebab-prop-name, value)` pairs, parsing each
-	/// value through the BSX value grammar ([`ValueExpr::parse_str`]) so
-	/// `Flex` and `Rem(40.0)` reflect exactly as in the typed API. A
-	/// `"$token:Name"` binding is kept as a string for
-	/// [`parse_declarations`] to recognise.
-	fn pairs(source: &str) -> Result<Vec<(SmolStr, AttrValue)>> {
-		source
-			.split_whitespace()
-			.map(|pair| {
-				let (key, raw) = pair.split_once('=').ok_or_else(|| {
-					bevyhow!(
-						"`bx:style`: `{pair}` must be a `prop=value` pair, \
-						 ie `display=Flex`"
-					)
-				})?;
-				let value = match raw.strip_prefix(Paint::TOKEN_PREFIX) {
-					Some(_) => AttrValue::Str(raw.into()),
-					None => AttrValue::Expr(ValueExpr::parse_str(raw)?),
-				};
-				Ok((SmolStr::from(key), value))
-			})
-			.collect()
 	}
 }
 
@@ -90,9 +81,9 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_scene::prelude::*;
 
-	/// Spawn `markup` (a single element carrying `bx:style`) into a Material
+	/// Spawn `markup` (a single element carrying `bx:token`) into a Material
 	/// world, answering the built element.
-	fn inline_style_world(markup: &str) -> (World, Entity) {
+	fn inline_tokens_world(markup: &str) -> (World, Entity) {
 		let mut world =
 			(MaterialStylePlugin::default(), StylePlugin).into_world();
 		let body = BsxParser::body(&world, markup).unwrap();
@@ -107,7 +98,7 @@ mod test {
 		T: TypedToken + Into<Token>,
 		T::Value: bevy::reflect::Typed + serde::de::DeserializeOwned,
 	{
-		let style = world.entity(element).get::<InlineStyle>().unwrap();
+		let style = world.entity(element).get::<InlineTokens>().unwrap();
 		match style.get(&token.into()).unwrap() {
 			TokenValue::Value(value) => value.into_typed::<T::Value>().unwrap(),
 			TokenValue::Token(token) => panic!("a token, {token}"),
@@ -130,12 +121,52 @@ mod test {
 		(world, root)
 	}
 
+	/// An intent is declared as a style property is, its binding an alias to
+	/// a board's binding token or the controls themselves.
+	#[beet_core::test]
+	fn declares_an_intent() {
+		let mut world =
+			(MaterialStylePlugin::default(), StylePlugin, IntentPlugin)
+				.into_world();
+		let body = BsxParser::body(
+			&world,
+			r#"<div>
+				<button bx:token:activate=$token:PrimaryInput bx:token:display=Flex/>
+				<button bx:token:activate="Shift+Enter"/>
+				<button bx:token:activate=["ButtonA","Space"]/>
+			</div>"#,
+		)
+		.unwrap();
+		let root = world.spawn_template(body).unwrap().id();
+		world.flush();
+		let buttons = world
+			.entity(root)
+			.get::<Children>()
+			.unwrap()
+			.iter()
+			.collect::<Vec<_>>();
+		let activate = |world: &World, entity: Entity| {
+			world
+				.entity(entity)
+				.get::<InlineTokens>()
+				.unwrap()
+				.get(&Activate.into())
+				.unwrap()
+				.clone()
+		};
+		activate(&world, buttons[0]).xpect_eq(TokenValue::token(PrimaryInput));
+		declared(&world, buttons[1], Activate)
+			.xpect_eq(Binding::parse("Shift+Enter").unwrap());
+		declared(&world, buttons[2], Activate)
+			.xpect_eq(Binding::parse("ButtonA, Space").unwrap());
+	}
+
 	/// The declarations are stored on the element, parsed, and mint no class
 	/// or rule.
 	#[beet_core::test]
 	fn stores_parsed_declarations() {
-		let (world, element) = inline_style_world(
-			r#"<div bx:style="display=Flex flex-direction=Vertical align-items=Center max-width=Rem(40.0)"/>"#,
+		let (world, element) = inline_tokens_world(
+			r#"<div bx:token:display=Flex bx:token:flex-direction=Vertical bx:token:align-items=Center bx:token:max-width=Rem(40.0)/>"#,
 		);
 		declared(&world, element, style::properties::DisplayProp)
 			.xpect_eq(style::Display::Flex);
@@ -155,14 +186,14 @@ mod test {
 			.xpect_false();
 	}
 
-	/// A `bx:style` directive on a block element embedded in **mdx** lowers
+	/// A `bx:token` directive on a block element embedded in **mdx** lowers
 	/// as in `.bsx`. Regression for the markdown path silently dropping the
 	/// directive (the hero stayed unstyled on the landing page).
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
 	fn lowers_in_mdx() {
 		let (world, root) = mdx_world(
-			"<div bx:style=\"display=Flex max-width=Rem(40.0)\">inner</div>",
+			"<div bx:token:display=Flex bx:token:max-width=Rem(40.0)>inner</div>",
 		);
 		let div = world.entity(root).get::<Children>().unwrap()[0];
 		declared(&world, div, style::properties::MaxWidth)
@@ -176,8 +207,8 @@ mod test {
 	#[beet_core::test]
 	fn keeps_two_apart_in_mdx() {
 		let (world, root) = mdx_world(
-			"<div bx:style=\"max-width=Rem(10.0)\">a</div>\n\n\
-			 <div bx:style=\"max-width=Rem(20.0)\">b</div>",
+			"<div bx:token:max-width=Rem(10.0)>a</div>\n\n\
+			 <div bx:token:max-width=Rem(20.0)>b</div>",
 		);
 		let kids = world.entity(root).get::<Children>().unwrap();
 		declared(&world, kids[0], style::properties::MaxWidth)
@@ -192,12 +223,12 @@ mod test {
 	#[cfg(feature = "template")]
 	#[beet_core::test]
 	fn two_alike_share_one_class() {
-		let (mut world, root) = inline_style_world(
-			r#"<div><p bx:style="max-width=Rem(20.0)"/><p bx:style="max-width=Rem(20.0)"/></div>"#,
+		let (mut world, root) = inline_tokens_world(
+			r#"<div><p bx:token:max-width=Rem(20.0)/><p bx:token:max-width=Rem(20.0)/></div>"#,
 		);
 		let paragraphs = world.entity(root).get::<Children>().unwrap().to_vec();
 		let class = |world: &World, entity: Entity| {
-			world.entity(entity).get::<InlineStyle>().unwrap().class()
+			world.entity(entity).get::<InlineTokens>().unwrap().class()
 		};
 		let shared = class(&world, paragraphs[0]);
 		class(&world, paragraphs[1]).xpect_eq(shared.clone());
@@ -227,16 +258,22 @@ mod test {
 
 	#[beet_core::test]
 	fn unknown_prop_errors() {
-		InlineStyle::parse("not-a-prop=Flex")
+		let world = (MaterialStylePlugin::default(), StylePlugin).into_world();
+		BsxParser::body(&world, r#"<div bx:token:not-a-prop=Flex/>"#)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("not a known style property");
+			.xpect_contains("no token this build names");
 	}
 
 	/// A paint binds a design token as the paint of it.
 	#[beet_core::test]
 	fn binds_a_token_in_a_paint() {
-		let style = InlineStyle::parse("fill=$token:Primary").unwrap();
+		let ValueExpr::Literal(literal) =
+			ValueExpr::parse_str("{fill:$token:Primary}").unwrap()
+		else {
+			panic!("a literal");
+		};
+		let style = InlineTokens::from_literal(&literal).unwrap().unwrap();
 		match style.get(&style::properties::FillProp.into()).unwrap() {
 			TokenValue::Value(value) => value.into_typed::<Paint>().unwrap(),
 			TokenValue::Token(_) => panic!("a paint holds its token"),
@@ -249,14 +286,14 @@ mod test {
 	/// included, and a change to it re-resolves the element.
 	#[beet_core::test]
 	fn outranks_every_rule() {
-		let (mut world, _) = inline_style_world(
+		let (mut world, _) = inline_tokens_world(
 			r#"<Entity>
 	<Rule tag="div" max-width=Rem(10.0)/>
-	<div bx:style="max-width=Rem(20.0)"/>
+	<div bx:token:max-width=Rem(20.0)/>
 </Entity>"#,
 		);
 		let div = world
-			.query_filtered::<Entity, With<InlineStyle>>()
+			.query_filtered::<Entity, With<InlineTokens>>()
 			.single(&world)
 			.unwrap();
 		world
@@ -280,7 +317,7 @@ mod test {
 		};
 		resolve(&mut world).xpect_eq(Some(style::Length::Rem(20.0)));
 		world
-			.get_mut::<InlineStyle>(div)
+			.get_mut::<InlineTokens>(div)
 			.unwrap()
 			.insert_value(style::properties::MaxWidth, style::Length::Rem(25.0))
 			.unwrap();
@@ -293,7 +330,7 @@ mod test {
 	#[beet_core::test]
 	fn survives_a_save_and_a_load() {
 		let (mut world, element) =
-			inline_style_world(r#"<div bx:style="max-width=Rem(12.0)"/>"#);
+			inline_tokens_world(r#"<div bx:token:max-width=Rem(12.0)/>"#);
 		let bytes = TemplateSaver::new()
 			.save_roots(&mut world, MediaType::Json, [element])
 			.unwrap();
@@ -301,7 +338,7 @@ mod test {
 			.as_utf8()
 			.unwrap()
 			.xref()
-			.xpect_contains(DefId::of::<InlineStyle>().as_str());
+			.xpect_contains(DefId::of::<InlineTokens>().as_str());
 		let mut loaded = MaterialStylePlugin::world();
 		let element = TemplateLoader::new(&mut loaded).load(&bytes).unwrap()[0];
 		loaded.flush();

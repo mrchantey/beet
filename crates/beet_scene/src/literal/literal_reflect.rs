@@ -67,6 +67,13 @@ impl LiteralReflect {
 			option.set_represented_type(field_info);
 			return Ok(Box::new(option));
 		}
+		// a type reading its literal whole takes it first, as authored
+		if let Some(info) = field_info
+			&& let Some(parsed) =
+				LiteralParser::parse_literal_type(info.type_id(), literal)?
+		{
+			return Ok(parsed);
+		}
 		// a `Value` target takes the literal as data whatever its shape, so a
 		// field holding arbitrary JSON (a tool call's arguments) is authored as
 		// `{path:"a.txt", bytes:[104]}` rather than as an escaped string

@@ -408,7 +408,7 @@ impl AsCssValue for Visibility {
 	Debug, Clone, Copy, PartialEq, Deref, DerefMut, Component, Reflect,
 )]
 #[reflect(Component, Default)]
-#[require(InlineStyle)]
+#[require(InlineTokens)]
 #[component(on_insert = Self::declare_hook, on_remove = Self::retract_hook)]
 pub struct Opacity(pub f32);
 
@@ -416,7 +416,7 @@ impl Default for Opacity {
 	fn default() -> Self { Self(1.) }
 }
 
-impl TypedInlineStyle for Opacity {
+impl TypedInlineTokens for Opacity {
 	fn declarations(&self) -> Result<Vec<(Token, Option<TokenValue>)>> {
 		vec![Self::declaration(OpacityProp, &Some(self.0))?].xok()
 	}

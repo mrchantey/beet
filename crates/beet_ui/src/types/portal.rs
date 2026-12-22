@@ -68,7 +68,7 @@ impl PortalRefs {
 /// upward walk always terminates.
 ///
 /// The downward walk yields only what is shown: never a [`NotRendered`] entity
-/// (a script beet runs, ie a `bx:onclick` handler under a button) nor one
+/// (a script beet runs, ie a `bx:event:click` handler under a button) nor one
 /// Bevy's default query filters leave out, a [`Held`] prefab subtree (a list's
 /// `<template>`) or an authored [`Disabled`] entity, nor the subtree of
 /// either. The tags a text walk skips are owned here too:

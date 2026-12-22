@@ -13,8 +13,9 @@ use bevy::reflect::Typed;
 /// and [`MediaViewport`] of the surface an element renders into.
 ///
 /// Its [`origin`](Self::origin) ranks it in the cascade before specificity,
-/// as CSS's origins do: a [`Direct`](RuleOrigin::Direct) look outranks every
-/// author rule, and every author rule outranks a
+/// as CSS's origins do: a [`User`](RuleOrigin::User) rule outranks every
+/// declaration of the document, a [`Direct`](RuleOrigin::Direct) look
+/// outranks every author rule, and every author rule outranks a
 /// [`UserAgent`](RuleOrigin::UserAgent) default.
 #[derive(Debug, Default, Clone, Reflect, Get, GetMut, SetWith)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -55,10 +56,15 @@ pub enum RuleOrigin {
 	#[default]
 	Author,
 	/// A look an element carries directly, as an HTML `style` attribute does:
-	/// the rule a page's sheet writes an [`InlineStyle`] as, which the
+	/// the rule a page's sheet writes an [`InlineTokens`] as, which the
 	/// cascade itself reads from the element above every rule. Serialized
 	/// with `!important` so the browser ranks it as the cascade does.
 	Direct,
+	/// The user's own rule, ie a remapped binding, from the surface's
+	/// [`UserDefaults`]: above every declaration a document makes, its
+	/// element's own included, as CSS's user `!important` sits. Serialized
+	/// with `!important` after every other rule.
+	User,
 }
 
 /// An `@media` at-rule gate for a [`Rule`].

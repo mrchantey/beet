@@ -7,8 +7,6 @@ pub mod material_plugin;
 pub mod motion;
 mod theme_tones;
 pub use theme_tones::*;
-mod style_token;
-pub use style_token::*;
 pub mod themes;
 pub mod tones;
 pub mod typography;

@@ -19,10 +19,10 @@ use bevy::ecs::query::Allow;
 /// <ul bx:for="$collection:org.beet.beetmania.todo">
 /// 	<li>
 /// 		{$record:title}
-/// 		<button bx:onclick="target.delete_record()">Remove</button>
+/// 		<button bx:event:click="target.delete_record()">Remove</button>
 /// 	</li>
 /// </ul>
-/// <button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'water'})">Add</button>
+/// <button bx:event:click="target.create_record('org.beet.beetmania.todo', {title: 'water'})">Add</button>
 /// ```
 ///
 /// - **A file** of the folder is a document of the package, listed from the

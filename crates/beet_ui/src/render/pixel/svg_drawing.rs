@@ -98,7 +98,7 @@ pub(crate) fn svg_drawings_may_have_changed(
 			Changed<Element>,
 			Changed<Value>,
 			Changed<Children>,
-			Changed<InlineStyle>,
+			Changed<InlineTokens>,
 			Changed<Classes>,
 			Changed<ElementStateMap>,
 			Changed<RuleSet>,

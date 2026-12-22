@@ -135,7 +135,9 @@ mod test {
 	fn what_a_directive_wrote_answers_for_its_host() {
 		positions(
 			"a.bsx",
-			MediaBytes::new_bsx("<main>\n<button bx:onclick=\"go()\"/></main>"),
+			MediaBytes::new_bsx(
+				"<main>\n<button bx:event:click=\"go()\"/></main>",
+			),
 		)
 		.xpect_eq(vec![
 			("button".into(), "a.bsx:2:1".into()),
@@ -361,7 +363,7 @@ mod test {
 		refused(
 			"a.md",
 			MediaBytes::new_markdown(
-				"# Hi\n\n<div>\n<b bx:style=\"x\"></b>\n</div>",
+				"# Hi\n\n<div>\n<b bx:token:x=\"y\"></b>\n</div>",
 			),
 		)
 		.xpect_starts_with("a.md:4:4: `bx:` directives require bsx");

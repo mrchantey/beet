@@ -6,9 +6,9 @@
 	<section {Draft}>
 		<div {Record{id:"org.beet.beetmania.settings"}}>
 			<p>drafted motto {$record:motto}</p>
-			<button bx:onclick="target.set_field('motto', 'carrots')">Draft carrots</button>
+			<button bx:event:click="target.set_field('motto', 'carrots')">Draft carrots</button>
 		</div>
-		<button bx:onclick="target.save_draft()">Save draft</button>
-		<button bx:onclick="target.discard_draft()">Discard draft</button>
+		<button bx:event:click="target.save_draft()">Save draft</button>
+		<button bx:event:click="target.discard_draft()">Discard draft</button>
 	</section>
 </main>

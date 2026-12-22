@@ -130,10 +130,10 @@ fn materialize(
 	Ok(())
 }
 
-/// Declare `form` on `entity` exactly as `bx:style="diagram-render=.."`
-/// would, in its [`InlineStyle`], as a fence's `form` does too.
+/// Declare `form` on `entity` exactly as `bx:token:diagram-render=..`
+/// would, in its [`InlineTokens`], as a fence's `form` does too.
 fn declare_render(entity: &mut EntityWorldMut, form: DiagramRender) -> Result {
-	let mut style = entity.get::<InlineStyle>().cloned().unwrap_or_default();
+	let mut style = entity.get::<InlineTokens>().cloned().unwrap_or_default();
 	style.insert_value(DiagramRenderProp, form)?;
 	entity.insert(style);
 	Ok(())

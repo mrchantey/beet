@@ -23,7 +23,7 @@ pub struct OfficeReadOptions {
 /// Where a reader registers the looks a file formats directly.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum DirectFormatting {
-	/// In the element's own [`InlineStyle`], outranking every rule as an
+	/// In the element's own [`InlineTokens`], outranking every rule as an
 	/// HTML `style` attribute does.
 	#[default]
 	Override,
@@ -38,7 +38,7 @@ pub enum DirectFormatting {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DirectStyle {
 	/// The element's own declarations, outranking every rule.
-	Inline(InlineStyle),
+	Inline(InlineTokens),
 	/// A class rule, which a more specific author rule outranks.
 	Rule(InlineRule),
 }
@@ -539,7 +539,7 @@ impl DirectLook {
 			return Ok(None);
 		}
 		match options.direct_formatting() {
-			DirectFormatting::Override => InlineStyle {
+			DirectFormatting::Override => InlineTokens {
 				declarations: Declarations(declarations.into_iter().collect()),
 			}
 			.xmap(DirectStyle::Inline)

@@ -286,7 +286,16 @@ impl UserScopes {
 	) -> Result {
 		for surface in gone.read() {
 			if let Ok(mut entity) = commands.get_entity(surface) {
-				entity.try_remove::<(UserScopes, UserDefaults)>();
+				// the theme's defaults go, the user's own rules stay
+				entity.try_remove::<UserScopes>().queue(
+					|mut entity: EntityWorldMut| {
+						if let Some(mut defaults) =
+							entity.get_mut::<UserDefaults>()
+						{
+							defaults.replace_defaults(default());
+						}
+					},
+				);
 			}
 		}
 		let themes_moved = removed.read().count() > 0
@@ -298,9 +307,11 @@ impl UserScopes {
 				continue;
 			}
 			if user.is_empty() {
-				commands
-					.entity(surface)
-					.try_remove::<(UserScopes, UserDefaults)>();
+				commands.entity(surface).try_remove::<UserScopes>();
+				if let Some(mut defaults) = defaults {
+					// the user's own rules stay, the theme's defaults go
+					defaults.replace_defaults(default());
+				}
 				continue;
 			}
 			let mut derived = Self::default();
@@ -324,8 +335,12 @@ impl UserScopes {
 				// an unchanged palette leaves the surface's tree resolved
 				(Some(mut scopes), Some(mut defaults)) => {
 					if scopes.set_if_neq(derived) {
-						*defaults = laid;
+						defaults.replace_defaults(laid);
 					}
+				}
+				(_, Some(mut defaults)) => {
+					defaults.replace_defaults(laid);
+					commands.entity(surface).try_insert(derived);
 				}
 				_ => {
 					commands.entity(surface).try_insert((derived, laid));

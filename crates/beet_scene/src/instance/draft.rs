@@ -16,8 +16,8 @@ use beet_net::prelude::*;
 /// ```html
 /// <section {Draft}>
 /// 	<DynamicForm/>
-/// 	<button bx:onclick="target.save_draft()">Save</button>
-/// 	<button bx:onclick="target.discard_draft()">Discard</button>
+/// 	<button bx:event:click="target.save_draft()">Save</button>
+/// 	<button bx:event:click="target.discard_draft()">Discard</button>
 /// </section>
 /// ```
 ///

@@ -25,6 +25,27 @@ pub enum DataLiteral {
 }
 
 impl DataLiteral {
+	/// What leads a token reference, `$token:Primary`, as written and as the
+	/// text it lowers to.
+	pub const TOKEN_PREFIX: &str = "$token:";
+
+	/// The literal `$token:name` lowers to, its text, which a value naming
+	/// a token reads, ie a paint's.
+	pub fn token(name: &str) -> Self {
+		Self::Scalar(Value::Str(format!("{}{name}", Self::TOKEN_PREFIX).into()))
+	}
+
+	/// The token name `$token:name` text holds, `None` for any other
+	/// literal.
+	pub fn as_token(&self) -> Option<&str> {
+		match self {
+			Self::Scalar(Value::Str(text)) => {
+				text.strip_prefix(Self::TOKEN_PREFIX)
+			}
+			_ => None,
+		}
+	}
+
 	/// The plain [`Value`] of this literal, or `None` for a non-literal (an
 	/// entity ref carries no inline value).
 	///

@@ -15,7 +15,7 @@
 //! - `<slot/>` lowers to a `SlotTarget` marker; `slot="x"` on a
 //!   node lowers to a `SlotChild` marker. The walker resolves them.
 //! - `on*` events lower to observers, taking a rust handler expression. A
-//!   `bx:on<event>` is the BSX seam's JavaScript half and is not lowered here; in
+//!   `bx:event:<event>` is the BSX seam's JavaScript half and is not lowered here; in
 //!   `rsx!` it stays an ordinary attribute.
 use super::ast::*;
 use alloc::format;

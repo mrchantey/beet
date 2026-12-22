@@ -7,12 +7,12 @@
 	<ul bx:for="$collection:org.beet.beetmania.todo">
 		<li>
 			<p>{$record:title} done {$record:done}</p>
-			<button bx:onclick="target.with_field('done', done => !done)">Tick {$record:title}</button>
-			<button bx:onclick="target.delete_record()">Remove {$record:title}</button>
-			<button bx:onclick="target.reset_record()">Reset {$record:title}</button>
+			<button bx:event:click="target.with_field('done', done => !done)">Tick {$record:title}</button>
+			<button bx:event:click="target.delete_record()">Remove {$record:title}</button>
+			<button bx:event:click="target.reset_record()">Reset {$record:title}</button>
 		</li>
 	</ul>
-	<button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'water'})">Add water</button>
-	<button bx:onclick="target.sync_space()">Sync my space</button>
-	<button bx:onclick="target.reset_space()">Reset my space</button>
+	<button bx:event:click="target.create_record('org.beet.beetmania.todo', {title: 'water'})">Add water</button>
+	<button bx:event:click="target.sync_space()">Sync my space</button>
+	<button bx:event:click="target.reset_space()">Reset my space</button>
 </main>

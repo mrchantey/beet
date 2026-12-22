@@ -22,14 +22,14 @@ a player shows as its captions and an mp4 carries as its caption track. The
 sounds are `assets/splash`'s, which the entry's derivations write.
 -->
 <DocumentField document="./LogoParts.bsx"/>
-<StyleToken name="LogoRight" value=$prop:parts.right.light scheme="light"/>
-<StyleToken name="LogoRight" value=$prop:parts.right.dark scheme="dark"/>
-<StyleToken name="LogoLeft" value=$prop:parts.left.light scheme="light"/>
-<StyleToken name="LogoLeft" value=$prop:parts.left.dark scheme="dark"/>
-<StyleToken name="LogoBottom" value=$prop:parts.bottom.light scheme="light"/>
-<StyleToken name="LogoBottom" value=$prop:parts.bottom.dark scheme="dark"/>
-<StyleToken name="LogoStem" value=$prop:parts.stem.light scheme="light"/>
-<StyleToken name="LogoStem" value=$prop:parts.stem.dark scheme="dark"/>
+<Token name="LogoRight" value=$prop:parts.right.light scheme="light"/>
+<Token name="LogoRight" value=$prop:parts.right.dark scheme="dark"/>
+<Token name="LogoLeft" value=$prop:parts.left.light scheme="light"/>
+<Token name="LogoLeft" value=$prop:parts.left.dark scheme="dark"/>
+<Token name="LogoBottom" value=$prop:parts.bottom.light scheme="light"/>
+<Token name="LogoBottom" value=$prop:parts.bottom.dark scheme="dark"/>
+<Token name="LogoStem" value=$prop:parts.stem.light scheme="light"/>
+<Token name="LogoStem" value=$prop:parts.stem.dark scheme="dark"/>
 <Rule class="logo-part" fill="$token:LogoRight"/>
 
 <ShapeView size=$prop:view>
@@ -45,7 +45,7 @@ sounds are `assets/splash`'s, which the entry's derivations write.
 			{Transform{translation: $prop:parts.right.tip, scale: [0, 0, 1]}}/>
 		<PolygonShape bx:ref="stem" round=$prop:round
 			vertices=$prop:parts.stem.vertices
-			bx:style="fill=$token:LogoStem"
+			bx:token:fill=$token:LogoStem
 			{Transform{translation: $prop:parts.stem.tip, scale: [0, 0, 1]}}/>
 	</GroupShape>
 </ShapeView>

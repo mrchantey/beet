@@ -42,7 +42,7 @@ const COUNTER_BSX: &str = r#"
 <article bx:scope="counter">
 	<Instance document="templates/widgets/Card" props={title:"Counter"}>
 		<p>You have clicked {$record:count=0} times.</p>
-		<button bx:onclick="target.with_field('count', count => count + 1)">More</button>
+		<button bx:event:click="target.with_field('count', count => count + 1)">More</button>
 	</Instance>
 </article>
 "#;
@@ -343,9 +343,9 @@ async fn counter_page_renders_its_bindings() {
 		.xpect_contains("<h2>Counter</h2>")
 		// the scoped `$record:count=0` init paints its value
 		.xpect_contains("You have clicked 0 times.")
-		// the `bx:onclick` script is a directive, never an emitted html attribute
+		// the `bx:event:click` script is a directive, never an emitted html attribute
 		.xnot()
-		.xpect_contains("bx:onclick");
+		.xpect_contains("bx:event:click");
 	// exactly one og:site_name: the default head owns it, no duplicate.
 	html.matches("og:site_name").count().xpect_eq(1);
 }

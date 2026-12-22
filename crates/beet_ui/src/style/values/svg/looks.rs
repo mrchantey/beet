@@ -1,5 +1,5 @@
 //! How an svg element's inside is filled and its outline stroked: the values
-//! beside its [`Paint`], and [`Fill`] and [`Stroke`], the typed inline styles
+//! beside its [`Paint`], and [`Fill`] and [`Stroke`], the typed inline tokens
 //! declaring them.
 use crate::prelude::*;
 use crate::style::properties::*;
@@ -120,7 +120,7 @@ impl AsCssValue for DashArray {
 /// declaring no fill is black, as in svg.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(InlineStyle)]
+#[require(InlineTokens)]
 #[component(on_insert = Self::declare_hook, on_remove = Self::retract_hook)]
 pub struct Fill {
 	/// What the inside is painted with, `fill`.
@@ -141,7 +141,7 @@ impl Fill {
 	}
 }
 
-impl TypedInlineStyle for Fill {
+impl TypedInlineTokens for Fill {
 	fn declarations(&self) -> Result<Vec<(Token, Option<TokenValue>)>> {
 		vec![
 			Self::declaration(FillProp, &self.paint)?,
@@ -156,7 +156,7 @@ impl TypedInlineStyle for Fill {
 /// shape declaring no stroke has no outline, as in svg.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(InlineStyle)]
+#[require(InlineTokens)]
 #[component(on_insert = Self::declare_hook, on_remove = Self::retract_hook)]
 pub struct Stroke {
 	/// What the outline is painted with, `stroke`.
@@ -186,7 +186,7 @@ impl Stroke {
 	}
 }
 
-impl TypedInlineStyle for Stroke {
+impl TypedInlineTokens for Stroke {
 	fn declarations(&self) -> Result<Vec<(Token, Option<TokenValue>)>> {
 		vec![
 			Self::declaration(StrokeProp, &self.paint)?,

@@ -1,0 +1,196 @@
+//! [`Control`], a physical control as an entity holding its live value, and
+//! the routing of its edges to the claim that wins them.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// A physical control, one entity each, ie a key, a button or a touch point,
+/// on the surface its [`ControlOf`] names, its live value written by its
+/// driver through [`ControlInput`].
+///
+/// Spawned when a claim on its surface first names it, so a keyboard's keys
+/// are entities only where a document binds them.
+#[derive(Debug, Clone, PartialEq, Eq, Get, Component, Reflect)]
+#[reflect(Component)]
+#[require(ControlState, ControlCapture)]
+pub struct Control {
+	/// The control's name on its board, ie `Enter`, `ButtonA`.
+	name: ControlName,
+}
+
+impl Control {
+	/// The control named `name`.
+	pub fn new(name: impl Into<ControlName>) -> Self {
+		Self { name: name.into() }
+	}
+}
+
+/// A [`Control`]'s live value: a button's `1` pressed and `0` released, an
+/// axis' position.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct ControlState {
+	/// The raw value its driver wrote.
+	pub value: f32,
+}
+
+/// The surface a [`Control`] belongs to, a keyboard's its window, the
+/// source half of [`Controls`].
+#[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component)]
+#[relationship(relationship_target = Controls)]
+pub struct ControlOf(#[entities] pub Entity);
+
+/// Every [`Control`] of a surface, despawned with it.
+#[derive(Debug, Default, Clone, Deref, Component, Reflect)]
+#[reflect(Component)]
+#[relationship_target(relationship = ControlOf, linked_spawn)]
+pub struct Controls(Vec<Entity>);
+
+/// The claim a [`Control`]'s press went to, so its release follows it there
+/// however the claims move between.
+#[derive(Debug, Default, Clone, Component)]
+pub struct ControlCapture(Option<Capture>);
+
+/// A press a [`ControlCapture`] holds.
+#[derive(Debug, Clone)]
+struct Capture {
+	entity: Entity,
+	intent: TokenKey,
+	shape: AxisShape,
+}
+
+/// A driver's write of a [`Control`]'s raw value, routed in the order its
+/// driver wrote them, so a press and its release in one frame are two edges.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct ControlInput {
+	/// The control.
+	#[event_target]
+	pub entity: Entity,
+	/// Its raw value, ie `1.` pressed.
+	pub value: f32,
+}
+
+impl ControlInput {
+	/// A write of `value` to `control`.
+	pub fn new(control: Entity, value: f32) -> Self {
+		Self {
+			entity: control,
+			value,
+		}
+	}
+}
+
+/// Observer: writes a [`ControlInput`] into its [`ControlState`] and routes
+/// its edge, a press to the winning claim, captured, and a release to the
+/// captured one.
+///
+/// Of the claims a press satisfies, with every control each holds pressed,
+/// the winner is the one holding the most controls, so `Shift+Tab` beats
+/// `Tab` while Shift is down, then the one of the highest
+/// [`RuleOrigin`], then the nearest the surface's focus, along its visual
+/// ancestry (the page root where nothing is focused), then the most
+/// specific.
+pub(super) fn route_control_input(
+	ev: On<ControlInput>,
+	mut controls: Query<(
+		&mut ControlState,
+		&mut ControlCapture,
+		Option<&Claimants>,
+		&ControlOf,
+	)>,
+	claims: Query<&Claims>,
+	focused: Query<Entity, With<Focus>>,
+	surfaces: SurfaceQuery,
+	pages: Query<&SurfaceRefs>,
+	tree: RenderTreeQuery,
+	mut commands: Commands,
+) -> Result {
+	let control = ev.entity;
+	let value = ev.value;
+	let (previous, claimants, surface) = {
+		let (mut state, mut capture, claimants, surface) =
+			controls.get_mut(control)?;
+		let previous = state.value;
+		state.set_if_neq(ControlState { value });
+		// a captured press is released by its own shape, at its own claimant
+		if let Some(held) = &capture.0 {
+			if !held.shape.is_pressed(value) {
+				commands.trigger(IntentEdge {
+					entity: held.entity,
+					intent: held.intent.clone(),
+					control,
+					pressed: false,
+				});
+				capture.0 = None;
+			}
+			return Ok(());
+		}
+		let claimants =
+			claimants.map(|list| list.0.clone()).unwrap_or_default();
+		(previous, claimants, surface.0)
+	};
+
+	// the focus path nearness is measured along, nearest first
+	let focus_path = match focused
+		.iter()
+		.find(|entity| surfaces.matches(*entity, surface))
+	{
+		Some(focus) => tree.iter_ancestors_inclusive(focus).collect(),
+		None => pages
+			.get(surface)
+			.map(|refs| vec![refs.page()])
+			.unwrap_or_default(),
+	};
+	let nearness = |entity: Entity| {
+		focus_path
+			.iter()
+			.position(|step| *step == entity)
+			.unwrap_or(usize::MAX)
+	};
+
+	// every claim this edge presses, with its held controls down
+	let is_down = |held: &Entity| {
+		controls.get(*held).is_ok_and(|(state, ..)| {
+			state.value >= AxisShape::default().threshold
+		})
+	};
+	let winner = claimants
+		.iter()
+		.filter_map(|entity| {
+			claims.get(*entity).ok().map(|list| (*entity, list))
+		})
+		.flat_map(|(entity, list)| {
+			list.iter()
+				.filter(|claim| claim.control == control)
+				.map(move |claim| (entity, claim))
+		})
+		.filter(|(_, claim)| {
+			claim.shape.is_pressed(value)
+				&& !claim.shape.is_pressed(previous)
+				&& claim.held.iter().all(is_down)
+		})
+		.min_by_key(|(entity, claim)| {
+			(
+				core::cmp::Reverse(claim.held.len()),
+				core::cmp::Reverse(claim.rank.origin),
+				nearness(*entity),
+				core::cmp::Reverse(claim.rank.specificity),
+			)
+		})
+		.map(|(entity, claim)| Capture {
+			entity,
+			intent: claim.intent.clone(),
+			shape: claim.shape,
+		});
+	let Some(winner) = winner else {
+		return Ok(());
+	};
+	commands.trigger(IntentEdge {
+		entity: winner.entity,
+		intent: winner.intent.clone(),
+		control,
+		pressed: true,
+	});
+	controls.get_mut(control)?.1.0 = Some(winner);
+	Ok(())
+}

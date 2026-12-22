@@ -1,6 +1,6 @@
-//! Typed inline styles: components standing for some of their element's
-//! [`InlineStyle`] declarations, so an inspector edits and a tween addresses
-//! a field, `Fill.paint`, while the [`InlineStyle`] stays the one place the
+//! Typed inline tokens: components standing for some of their element's
+//! [`InlineTokens`] declarations, so an inspector edits and a tween addresses
+//! a field, `Fill.paint`, while the [`InlineTokens`] stays the one place the
 //! cascade and every writer read.
 //!
 //! ```
@@ -12,7 +12,7 @@
 //! let entity = world.spawn(Fill::new(Paint::parse("#006C4F").unwrap())).id();
 //! world
 //! 	.entity(entity)
-//! 	.get::<InlineStyle>()
+//! 	.get::<InlineTokens>()
 //! 	.unwrap()
 //! 	.get(&FillProp.into())
 //! 	.xpect_some();
@@ -25,17 +25,17 @@ use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
 
 /// A component whose fields are declarations in its element's
-/// [`InlineStyle`], each declared only where it is set.
+/// [`InlineTokens`], each declared only where it is set.
 ///
 /// Inserted, it declares its set fields and stops declaring its unset ones,
-/// changed, [`TypedInlineStylePlugin`] does the same before the cascade
+/// changed, [`TypedInlineTokensPlugin`] does the same before the cascade
 /// reads, and removed, it stops declaring all of them:
 ///
 /// ```ignore
-/// #[require(InlineStyle)]
+/// #[require(InlineTokens)]
 /// #[component(on_insert = Self::declare_hook, on_remove = Self::retract_hook)]
 /// ```
-pub trait TypedInlineStyle: Component<Mutability = Mutable> + Sized {
+pub trait TypedInlineTokens: Component<Mutability = Mutable> + Sized {
 	/// Each field's token and its value, `None` where unset.
 	fn declarations(&self) -> Result<Vec<(Token, Option<TokenValue>)>>;
 
@@ -59,7 +59,7 @@ pub trait TypedInlineStyle: Component<Mutability = Mutable> + Sized {
 
 	/// Writes these declarations into `style`, changing it only where they
 	/// differ, so an untouched element never re-resolves.
-	fn declare(&self, style: &mut Mut<InlineStyle>) -> Result {
+	fn declare(&self, style: &mut Mut<InlineTokens>) -> Result {
 		let mut next = style.as_ref().clone();
 		for (token, value) in self.declarations()? {
 			match value {
@@ -75,7 +75,7 @@ pub trait TypedInlineStyle: Component<Mutability = Mutable> + Sized {
 		Ok(())
 	}
 
-	/// Hook: declares the inserted fields in the element's [`InlineStyle`].
+	/// Hook: declares the inserted fields in the element's [`InlineTokens`].
 	fn declare_hook(mut world: DeferredWorld, cx: HookContext) {
 		let Some(declarations) =
 			world.get::<Self>(cx.entity).map(Self::declarations)
@@ -83,7 +83,7 @@ pub trait TypedInlineStyle: Component<Mutability = Mutable> + Sized {
 			return;
 		};
 		let result = declarations.and_then(|declarations| {
-			let Some(mut style) = world.get_mut::<InlineStyle>(cx.entity)
+			let Some(mut style) = world.get_mut::<InlineTokens>(cx.entity)
 			else {
 				return Ok(());
 			};
@@ -111,7 +111,7 @@ pub trait TypedInlineStyle: Component<Mutability = Mutable> + Sized {
 		else {
 			return;
 		};
-		if let Some(mut style) = world.get_mut::<InlineStyle>(cx.entity) {
+		if let Some(mut style) = world.get_mut::<InlineTokens>(cx.entity) {
 			for (token, _) in declarations {
 				style.remove(token);
 			}
@@ -119,49 +119,49 @@ pub trait TypedInlineStyle: Component<Mutability = Mutable> + Sized {
 	}
 }
 
-/// Keeps each typed inline style's [`InlineStyle`] in step with its changed
+/// Keeps each typed component's [`InlineTokens`] in step with its changed
 /// fields, before the cascade reads them ([`ResolveStylesSet`]) and the live
 /// DOM sets them ([`DomRenderSet`]).
-pub struct TypedInlineStylePlugin<T>(PhantomData<T>);
+pub struct TypedInlineTokensPlugin<T>(PhantomData<T>);
 
-impl<T> Default for TypedInlineStylePlugin<T> {
+impl<T> Default for TypedInlineTokensPlugin<T> {
 	fn default() -> Self { Self(PhantomData) }
 }
 
-impl<T: TypedInlineStyle + bevy::reflect::GetTypeRegistration> Plugin
-	for TypedInlineStylePlugin<T>
+impl<T: TypedInlineTokens + bevy::reflect::GetTypeRegistration> Plugin
+	for TypedInlineTokensPlugin<T>
 {
 	fn build(&self, app: &mut App) {
 		app.register_type::<T>()
 			.configure_sets(
 				PostParseTree,
-				TypedInlineStyleSet.before(ResolveStylesSet),
+				TypedInlineTokensSet.before(ResolveStylesSet),
 			)
 			.add_systems(
 				PostParseTree,
-				sync_typed_inline::<T>.in_set(TypedInlineStyleSet),
+				sync_typed_inline::<T>.in_set(TypedInlineTokensSet),
 			)
 			.add_systems(
 				PostUpdate,
-				sync_typed_inline::<T>.in_set(TypedInlineStyleSet),
+				sync_typed_inline::<T>.in_set(TypedInlineTokensSet),
 			);
 		#[cfg(target_arch = "wasm32")]
 		app.configure_sets(
 			PostUpdate,
-			TypedInlineStyleSet.before(DomRenderSet),
+			TypedInlineTokensSet.before(DomRenderSet),
 		);
 	}
 }
 
-/// The set each [`TypedInlineStyle`] declares its changed fields in, in
+/// The set each [`TypedInlineTokens`] declares its changed fields in, in
 /// [`PostParseTree`] and [`PostUpdate`], for whatever reads an
-/// [`InlineStyle`] to order after.
+/// [`InlineTokens`] to order after.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct TypedInlineStyleSet;
+pub struct TypedInlineTokensSet;
 
-/// System: declares each changed `T`'s fields in its [`InlineStyle`].
-fn sync_typed_inline<T: TypedInlineStyle>(
-	mut query: Query<(&T, &mut InlineStyle), Changed<T>>,
+/// System: declares each changed `T`'s fields in its [`InlineTokens`].
+fn sync_typed_inline<T: TypedInlineTokens>(
+	mut query: Query<(&T, &mut InlineTokens), Changed<T>>,
 ) -> Result {
 	for (typed, mut style) in query.iter_mut() {
 		typed.declare(&mut style)?;
@@ -183,7 +183,7 @@ mod test {
 	) -> bool {
 		world
 			.entity(entity)
-			.get::<InlineStyle>()
+			.get::<InlineTokens>()
 			.and_then(|style| style.get(&token.into()))
 			.is_some()
 	}
@@ -196,7 +196,7 @@ mod test {
 		let mut world = StylePlugin::world();
 		let entity = world
 			.spawn((
-				InlineStyle::parse("display=Flex").unwrap(),
+				InlineTokens::parse("{display:Flex}").unwrap(),
 				Stroke::new(Paint::parse("#000000").unwrap(), 2.),
 			))
 			.id();

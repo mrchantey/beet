@@ -19,7 +19,7 @@ canonical_property!(
 // renames as it does a token variable, so an inline svg's
 // `fill="var(--diagram-node-fill)"` resolves against whatever the cascade
 // declares for its figure: the material `:root` defaults (`formats/mermaid`), a
-// page root's `bx:style`, or a `<Rule>`. Inherited, like every text prop.
+// page root's `bx:token`, or a `<Rule>`. Inherited, like every text prop.
 css_property!(
 	DiagramSurfaceProp,
 	Color,

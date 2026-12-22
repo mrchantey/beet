@@ -33,7 +33,7 @@ pub struct HtmlRenderer {
 	/// The value of the `<select>` being written, so the `<option>` it names
 	/// is marked `selected`.
 	select_value: Option<String>,
-	/// The class each element carrying an [`InlineStyle`] wears, which the
+	/// The class each element carrying an [`InlineTokens`] wears, which the
 	/// page's sheet declares its declarations under.
 	inline_classes: HashMap<Entity, ClassName>,
 }
@@ -258,7 +258,7 @@ impl NodeVisitor for HtmlRenderer {
 		// deterministic `class="…"`, so widget-emitted semantic classes reach the
 		// rendered HTML (and the stylesheet that targets them), and last the
 		// class the sheet declares the element's own style under
-		if let Some(class) = InlineStyle::class_attribute(
+		if let Some(class) = InlineTokens::class_attribute(
 			view.class_attribute(),
 			self.inline_classes.get(&cx.entity),
 		) {
@@ -339,7 +339,7 @@ impl DocRenderer for HtmlRenderer {
 		cx: &mut RenderContext,
 	) -> Result<MediaBytes, RenderError> {
 		cx.check_accepts(&[MediaType::Html])?;
-		self.inline_classes = InlineStyle::classes(cx.world);
+		self.inline_classes = InlineTokens::classes(cx.world);
 		cx.walk(self);
 		MediaBytes::new_string(
 			MediaType::Html,

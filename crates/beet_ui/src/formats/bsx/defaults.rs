@@ -1,9 +1,9 @@
 //! The default BSX event handlers.
 //!
-//! Core rewrites `bx:on<event>` to a `<script {OnEvent}>` child and knows no
+//! Core rewrites `bx:event:<event>` to a `<script {OnEvent}>` child and knows no
 //! concrete event, and no way to evaluate a script, so neither bevy picking nor a JS
 //! engine enters it. This plugin runs the `click` handlers, so every
-//! `bx:onclick="await target.set_field('count', 1)"` works. A runtime that wants
+//! `bx:event:click="await target.set_field('count', 1)"` works. A runtime that wants
 //! another trigger adds its own observer beside this one.
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -14,7 +14,7 @@ use beet_scene::prelude::*;
 ///
 /// Builds on [`ScenePlugin`]. With the `scripting` feature it also runs `click`
 /// handlers and installs the [`AsyncPlugin`] their evaluations resolve
-/// against; without it a `bx:on<event>` directive still builds, its handler
+/// against; without it a `bx:event:<event>` directive still builds, its handler
 /// inert.
 #[derive(Default)]
 pub struct BsxDefaultsPlugin;

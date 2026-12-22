@@ -3,5 +3,5 @@
 <StringField name="label"/>
 <section>
 	<p>{$prop:label} counted {$record:count=0}</p>
-	<button bx:onclick="target.with_field('count', count => count + 1)">More {$prop:label}</button>
+	<button bx:event:click="target.with_field('count', count => count + 1)">More {$prop:label}</button>
 </section>

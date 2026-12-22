@@ -114,7 +114,7 @@ impl DomRenderer {
 		frame: Frame,
 	) -> (Vec<web_sys::Node>, Adoption) {
 		let bound = world.query::<&DomNode>();
-		let inline_classes = InlineStyle::classes(world);
+		let inline_classes = InlineTokens::classes(world);
 		let mut walker = SystemState::<NodeWalker>::new(world);
 		let mut painter = DomPainter::new(&self.target, world, &bound, frame);
 		painter.inline_classes = inline_classes;
@@ -274,7 +274,7 @@ struct DomPainter<'w> {
 	/// The value of the `<select>` being painted fresh, for the `<option>`
 	/// it names; an adopted select's served options already carry theirs.
 	select_value: Option<String>,
-	/// The class each element carrying an [`InlineStyle`] wears, as the
+	/// The class each element carrying an [`InlineTokens`] wears, as the
 	/// string sink writes it.
 	inline_classes: HashMap<Entity, ClassName>,
 }
@@ -510,7 +510,7 @@ impl<'w> DomPainter<'w> {
 	/// `entity`'s `class` attribute as the string sink writes it, its inline
 	/// style's class last.
 	fn class_of(&self, entity: Entity, view: &ElementView) -> Option<String> {
-		InlineStyle::class_attribute(
+		InlineTokens::class_attribute(
 			view.class_attribute(),
 			self.inline_classes.get(&entity),
 		)
@@ -854,7 +854,7 @@ mod test {
 		let host = build(app, rsx! {
 			<main class="page" {Classes::new(["note"])}>
 				<h1 id="title">"Garden & <friends>"</h1>
-				<p data-kind="note" {InlineStyle::parse("opacity=0.5").unwrap()}>
+				<p data-kind="note" {InlineTokens::parse("opacity=0.5").unwrap()}>
 					"Every "<em>"entity"</em>" is a scene"
 				</p>
 				<TextField field={FieldRef::new("name")} placeholder="who"/>
@@ -883,7 +883,7 @@ mod test {
 
 	/// The parity probe: what the DOM sink paints serializes exactly as the
 	/// string sink writes, through attributes in order, merged classes (an
-	/// inline style's among them),
+	/// element's [`InlineTokens`]' among them),
 	/// escaped text, a control's value, a checkbox's `checked` and a select's
 	/// marked option.
 	#[beet_core::test(browser)]

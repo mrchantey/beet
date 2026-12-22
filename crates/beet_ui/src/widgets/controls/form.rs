@@ -393,7 +393,7 @@ fn submit_form_on_enter(
 	}
 	for target in focused.iter() {
 		// only text controls submit on Enter; a select/button/checkbox does not
-		// (Enter activates those through `activate_focused_on_enter`)
+		// (Enter activates those through the focused element's `Activate` claim)
 		if !elements
 			.get(target)
 			.map(|view| {

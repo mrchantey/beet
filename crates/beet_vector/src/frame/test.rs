@@ -5,9 +5,9 @@ use alloc::sync::Arc;
 use beet_core::prelude::reflect_value_ext;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
+use beet_ui::prelude::DeclaredToken;
 use beet_ui::style::Fill;
 use beet_ui::style::material::MaterialStylePlugin;
-use beet_ui::style::material::StyleToken;
 use core::time::Duration;
 
 /// A world drawing shapes in the material tones, errors recorded rather than
@@ -39,8 +39,8 @@ fn declare_face(world: &mut World) {
 /// and `seed`, a circle at rest in the scheme's `Primary`, each keyed as a
 /// document keys it in the scene activated at the returned site.
 fn fixture(world: &mut World) -> (Entity, Entity) {
-	world.spawn(StyleToken::alias("LogoRight", "Primary65"));
-	world.spawn(StyleToken::alias("LogoBottom", "Primary24"));
+	world.spawn(DeclaredToken::alias("LogoRight", "Primary65"));
+	world.spawn(DeclaredToken::alias("LogoBottom", "Primary24"));
 	let view = world
 		.spawn(ShapeView {
 			size: Vec2::splat(2.),
@@ -193,11 +193,11 @@ fn draws_light_where_no_scheme_is_pinned() {
 	let draw = |scheme: Option<ColorScheme>| {
 		let mut world = world();
 		world.spawn(
-			StyleToken::alias("Leaf", "Primary40")
+			DeclaredToken::alias("Leaf", "Primary40")
 				.with_scheme(ColorScheme::Light),
 		);
 		world.spawn(
-			StyleToken::alias("Leaf", "Primary80")
+			DeclaredToken::alias("Leaf", "Primary80")
 				.with_scheme(ColorScheme::Dark),
 		);
 		let view = world

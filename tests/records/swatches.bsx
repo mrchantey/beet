@@ -9,22 +9,22 @@
 			<template>
 				<li>
 					<p>row <RowLabel/> is <RowMarkLabel/> hue {$record:hue}</p>
-					<button bx:onclick="target.open_record()">Open <RowLabel/></button>
+					<button bx:event:click="target.open_record()">Open <RowLabel/></button>
 				</li>
 			</template>
 		</ul>
 		<div {RecordRef($entity:swatches)}>
 			<p>editing hue {$record:hue}</p>
-			<button bx:onclick="target.set_field('hue', 'navy')">Hue navy</button>
-			<button bx:onclick="target.set_field('hue', 'lime')">Hue lime</button>
-			<button bx:onclick="target.save_record_as('teal')">Save as teal</button>
-			<button bx:onclick="target.save_record_as('navy')">Save as navy</button>
-			<button bx:onclick="target.rename_record('rose')">Rename rose</button>
-			<button bx:onclick="target.delete_record()">Delete</button>
-			<button bx:onclick="target.revert_record()">Revert</button>
+			<button bx:event:click="target.set_field('hue', 'navy')">Hue navy</button>
+			<button bx:event:click="target.set_field('hue', 'lime')">Hue lime</button>
+			<button bx:event:click="target.save_record_as('teal')">Save as teal</button>
+			<button bx:event:click="target.save_record_as('navy')">Save as navy</button>
+			<button bx:event:click="target.rename_record('rose')">Rename rose</button>
+			<button bx:event:click="target.delete_record()">Delete</button>
+			<button bx:event:click="target.revert_record()">Revert</button>
 		</div>
-		<button bx:onclick="target.create_record('org.beet.beetmania.swatch', {hue: 'teal'}, 'teal')">New teal</button>
-		<button bx:onclick="target.save_draft()">Save draft</button>
-		<button bx:onclick="target.discard_draft()">Discard draft</button>
+		<button bx:event:click="target.create_record('org.beet.beetmania.swatch', {hue: 'teal'}, 'teal')">New teal</button>
+		<button bx:event:click="target.save_draft()">Save draft</button>
+		<button bx:event:click="target.discard_draft()">Discard draft</button>
 	</section>
 </main>

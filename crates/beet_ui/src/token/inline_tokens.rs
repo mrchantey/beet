@@ -1,4 +1,4 @@
-//! [`InlineStyle`], an element's own declarations.
+//! [`InlineTokens`], an element's own declarations of any token.
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use beet_core::prelude::*;
@@ -10,25 +10,27 @@ use bevy::reflect::Typed;
 /// origin, with no selector to match, so changing them re-resolves that
 /// element and what inherits from it alone.
 ///
-/// `bx:style="display=Flex"` writes one, `{InlineStyle{declarations:"display=Flex"}}`,
-/// parsed as the document builds, and a typed component standing for some
-/// of them (a shape's `Fill`) writes its own declarations here as it changes.
+/// `bx:token:display=Flex` writes one, `{InlineTokens{display:Flex}}`, each
+/// field a token by name, parsed as the document builds, a style property
+/// or an input alike (`bx:token:activate=$token:PrimaryInput`), and a typed
+/// component standing for some of them (a shape's `Fill`) writes its own
+/// declarations here as it changes.
 ///
 /// The web keeps css classes rather than `style` attributes: a page's sheet
-/// mints one class per distinct inline style among the elements it renders
+/// mints one class per distinct set of declarations among the elements it renders
 /// ([`Self::class`]), in the [`Direct`](RuleOrigin::Direct) origin, which
 /// the html writer adds to each element carrying it, while the live DOM sets
 /// the element's own CSSOM properties as they change.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct InlineStyle {
+pub struct InlineTokens {
 	/// Each property the element declares and its value.
 	pub declarations: Declarations,
 }
 
-impl InlineStyle {
-	/// An inline style declaring `value` for `token`.
+impl InlineTokens {
+	/// These declarations with `value` declared for `token`.
 	pub fn with(
 		mut self,
 		token: impl Into<Token>,
@@ -92,7 +94,7 @@ impl InlineStyle {
 		ClassName::from_inline_source(&format!("style:{declarations}"))
 	}
 
-	/// The class each element carrying a non empty inline style wears on
+	/// The class each element carrying non empty declarations wears on
 	/// the web, its [`Self::class`].
 	pub fn classes(world: &mut World) -> HashMap<Entity, ClassName> {
 		world
@@ -104,7 +106,7 @@ impl InlineStyle {
 	}
 
 	/// An element's `class` attribute as the web writes it: its own classes
-	/// `class`, then the class its inline style is written under.
+	/// `class`, then the class its declarations are written under.
 	pub fn class_attribute(
 		class: Option<String>,
 		inline: Option<&ClassName>,
@@ -132,9 +134,9 @@ impl InlineStyle {
 	}
 }
 
-/// Each property an [`InlineStyle`] declares and its value, in the order of
-/// their keys, so equal declarations hash alike. Authored as the text
-/// `bx:style` takes, `display=Flex max-width=Rem(40.0)`, and stored as the
+/// Each property an [`InlineTokens`] declares and its value, in the order of
+/// their keys, so equal declarations hash alike. Authored by name,
+/// `{display:Flex, max-width:Rem(40.0)}`, and stored as the
 /// values it parses to.
 #[derive(Debug, Default, Clone, PartialEq, Deref, DerefMut, Reflect)]
 #[reflect(opaque)]

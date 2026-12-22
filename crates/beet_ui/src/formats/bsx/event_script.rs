@@ -1,4 +1,4 @@
-//! The concrete `bx:on<event>` handler: a `click` reaching an element runs each
+//! The concrete `bx:event:<event>` handler: a `click` reaching an element runs each
 //! of its `OnEvent { event: "click" }` children against the live world.
 use crate::prelude::*;
 use beet_action::prelude::*;
@@ -16,7 +16,7 @@ use beet_core::prelude::*;
 /// The prelude makes the composed source a block, so the authored body has to
 /// carry its own `return` only where its *own* shape is a block. An expression
 /// body needs neither `return` nor `await`, which is why the counter is one
-/// line: `bx:onclick="target.with_field('count', count => count + 1)"` becomes
+/// line: `bx:event:click="target.with_field('count', count => count + 1)"` becomes
 /// `return (..)` inside an async function, whose promise the run adopts, so the
 /// write is awaited and its errors reported rather than left floating.
 ///
@@ -39,7 +39,7 @@ fn event_script_body(script: &str) -> String {
 /// a saved scene runs as one authored in markup. What it may reach is the
 /// host's own [`ScriptConfig`] when it carries one, so narrowing a button's
 /// grant is an ordinary spread
-/// (`<button bx:onclick=".." {ScriptConfig{write:["Document"]}}>`); absent one
+/// (`<button bx:event:click=".." {ScriptConfig{write:["Document"]}}>`); absent one
 /// it is [`ScriptConfig::default`], world-capable and unrestricted.
 pub(super) fn run_click_scripts(
 	ev: On<PointerDown>,
@@ -124,7 +124,7 @@ mod test {
 		let button = click_target(
 			&mut world,
 			doc,
-			r#"<button bx:onclick="target.with_field('count', count => count + 1)">+</button>"#,
+			r#"<button bx:event:click="target.with_field('count', count => count + 1)">+</button>"#,
 		);
 		click(&mut world, button).await;
 		count(&world, doc, "count").xpect_eq(1);
@@ -143,7 +143,7 @@ mod test {
 		let button = click_target(
 			&mut world,
 			doc,
-			r#"<button bx:onclick="target.with_field('count', count => count + 1)">+</button>"#,
+			r#"<button bx:event:click="target.with_field('count', count => count + 1)">+</button>"#,
 		);
 		click(&mut world, button).await;
 		count(&world, doc, "count").xpect_eq(0);
@@ -162,7 +162,7 @@ mod test {
 		let button = click_target(
 			&mut world,
 			doc,
-			r#"<button bx:onclick="target.with_field('user', user => { user.name = 'ada lovelace' })">rename</button>"#,
+			r#"<button bx:event:click="target.with_field('user', user => { user.name = 'ada lovelace' })">rename</button>"#,
 		);
 		click(&mut world, button).await;
 		let doc = world.entity(doc).get::<Record>().unwrap();
@@ -184,7 +184,7 @@ mod test {
 		let button = click_target(
 			&mut world,
 			doc,
-			r#"<div bx:scope="counter"><button bx:onclick="target.set_field('count', 7)">+</button></div>"#,
+			r#"<div bx:scope="counter"><button bx:event:click="target.set_field('count', 7)">+</button></div>"#,
 		)
 		.xmap(|div| world.entity(div).get::<Children>().unwrap()[0]);
 		click(&mut world, button).await;
@@ -205,7 +205,7 @@ mod test {
 		let button = click_target(
 			&mut world,
 			doc,
-			r#"<button bx:onclick="{
+			r#"<button bx:event:click="{
 				const status = await target.get_field('status');
 				await target.set_field('status', status === 'done' ? 'pending' : 'done');
 			}">ok</button>"#,
@@ -237,7 +237,7 @@ mod test {
 		let button = click_target(
 			&mut world,
 			doc,
-			r#"<button bx:onclick="target.set_field('count', 7)">+</button>"#,
+			r#"<button bx:event:click="target.set_field('count', 7)">+</button>"#,
 		);
 		HtmlRenderer::new()
 			.render(&mut RenderContext::new(
@@ -254,13 +254,13 @@ mod test {
 
 	/// A handler is data, so it survives a save and a reload and still runs,
 	/// written explicitly as a `<script {OnEvent}>` child or as the
-	/// `bx:onclick` that is sugar for one.
+	/// `bx:event:click` that is sugar for one.
 	#[cfg(feature = "json")]
 	#[beet_core::test]
 	async fn a_handler_survives_a_save_and_a_reload() {
 		for markup in [
-			r#"<button>+<script bx:event="click">target.with_field('count', count => count + 1)</script></button>"#,
-			r#"<button bx:onclick="target.with_field('count', count => count + 1)">+</button>"#,
+			r#"<button>+<script bx:event:click>target.with_field('count', count => count + 1)</script></button>"#,
+			r#"<button bx:event:click="target.with_field('count', count => count + 1)">+</button>"#,
 		] {
 			let mut world = world_ext::ui_world();
 			let doc = world.spawn(Record::inline(value!({ "count": 0 }))).id();

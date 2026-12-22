@@ -77,17 +77,17 @@
 //!
 //! # An element's own declarations
 //!
-//! An [`InlineStyle`](crate::prelude::InlineStyle) holds an element's own
+//! An [`InlineTokens`](crate::prelude::InlineTokens) holds an element's own
 //! parsed declarations, as an html `style` attribute does: the cascade reads
 //! it above every rule of every origin with no selector to match, so
 //! changing it re-resolves that element and what inherits from it alone.
-//! `bx:style="fill=$token:Primary"` writes one, the ooxml reader's direct
-//! formatting lands in one, and a typed inline style ([`Fill`], [`Stroke`],
+//! `bx:token:fill=$token:Primary` writes one, the ooxml reader's direct
+//! formatting lands in one, and a typed inline token ([`Fill`], [`Stroke`],
 //! [`Opacity`]) is a component whose set fields are declarations in it, what
-//! an inspector edits and a tween addresses ([`TypedInlineStyle`]).
+//! an inspector edits and a tween addresses ([`TypedInlineTokens`]).
 //!
 //! Each target writes it its own way. The web keeps css classes: a page's
-//! sheet mints one class per distinct inline style among the elements it
+//! sheet mints one class per distinct [`InlineTokens`] among the elements it
 //! renders, in the `Direct` origin, which the html writer and the DOM both
 //! add, so identical declarations share one and no `style` attribute is
 //! written, while the live DOM sets a changed one's CSSOM properties rather
@@ -97,20 +97,20 @@
 //!
 //! # Design tokens
 //!
-//! A `$token:Name` binding, in a `<Rule>`, a `bx:style`, an
-//! [`InlineStyle`](crate::prelude::InlineStyle) or a [`Paint`], names a
+//! A `$token:Name` binding, in a `<Rule>`, a `bx:token`, an
+//! [`InlineTokens`](crate::prelude::InlineTokens) or a [`Paint`], names a
 //! design token ([`DesignTokens::bind`](material::DesignTokens::bind)): one
 //! Rust names, a Material role or ref, `$token:Primary`, or any tone of a
 //! palette, `$token:Primary24`, else one a document declares in scope.
 //!
 //! A document declares a token's value as a `<Rule>` declares a property's,
-//! with [`StyleToken`](material::StyleToken), scoped, selected and gated as
+//! with [`DeclaredToken`](crate::prelude::DeclaredToken), scoped, selected and gated as
 //! a `<Rule>` is:
 //!
 //! ```html
-//! <StyleToken name="LogoBottom" value="$token:Primary24"/>
-//! <StyleToken name="LogoBottom" value="$token:Primary45" scheme="dark"/>
-//! <StyleToken name="LogoCorner" type=Length value=Px(8.0)/>
+//! <Token name="LogoBottom" value="$token:Primary24"/>
+//! <Token name="LogoBottom" value="$token:Primary45" scheme="dark"/>
+//! <Token name="LogoCorner" type=Length value=Px(8.0)/>
 //! <Rule class="logo-part" fill="$token:LogoBottom"/>
 //! ```
 //!

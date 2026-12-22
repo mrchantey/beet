@@ -198,7 +198,8 @@ pub fn press_enter(app: &mut App, window: Entity) {
 	press_key(app, window, bevy::input::keyboard::Key::Enter);
 }
 
-/// Press the named `key` on `window`, ie an arrow or Enter, then settle.
+/// Press and release the named `key` on `window`, ie an arrow or Enter,
+/// then settle.
 #[cfg(feature = "tui")]
 pub fn press_key(
 	app: &mut App,
@@ -220,8 +221,14 @@ pub fn press_key(
 		Key::End => KeyCode::End,
 		_ => KeyCode::KeyA,
 	};
-	app.world_mut()
-		.write_message(key_message(window, key_code, key, None));
+	// a terminal bridges a key as its press and its release
+	let pressed = key_message(window, key_code, key, None);
+	let released = bevy::input::keyboard::KeyboardInput {
+		state: bevy::input::ButtonState::Released,
+		..pressed.clone()
+	};
+	app.world_mut().write_message(pressed);
+	app.world_mut().write_message(released);
 	settle(app);
 }
 

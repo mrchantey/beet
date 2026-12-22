@@ -142,9 +142,9 @@ mod test {
 	// a shape's own transform, not the css value of the same name
 	use bevy::prelude::Transform;
 
-	/// An inline style declaring `top` and `left`, where given.
-	fn insets(top: Option<Length>, left: Option<Length>) -> InlineStyle {
-		let mut style = InlineStyle::default();
+	/// Declarations of `top` and `left`, where given.
+	fn insets(top: Option<Length>, left: Option<Length>) -> InlineTokens {
+		let mut style = InlineTokens::default();
 		if let Some(top) = top {
 			style.insert_value(InsetTop, top).unwrap();
 		}
@@ -224,7 +224,7 @@ mod test {
 	#[beet_core::test]
 	fn transforms_after_placing() {
 		let mut world = world();
-		let mut centered = InlineStyle::default();
+		let mut centered = InlineTokens::default();
 		centered
 			.insert_value(AlignSelfProp, AlignSelf::Center)
 			.unwrap();

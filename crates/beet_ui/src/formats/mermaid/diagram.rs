@@ -30,7 +30,7 @@ impl MermaidDiagram {
 
 	/// Add [`DIAGRAM`] to the entity's [`Classes`], whatever classes it
 	/// already holds: a `require` would lose to any `Classes` that landed
-	/// first, an inline style's or an authored `class`.
+	/// first, its [`InlineTokens`]' or an authored `class`.
 	fn on_insert() -> impl FnOnce(DeferredWorld, HookContext) {
 		hook_ext::entity_hook(|entity| {
 			entity
@@ -103,7 +103,7 @@ mod test {
 	}
 
 	/// The diagram's class joins the classes the entity already holds, so
-	/// a fence's inline style landing first keeps both.
+	/// a fence's own declarations landing first keeps both.
 	#[beet_core::test]
 	fn joins_the_classes_it_finds() {
 		let mut world = World::new();

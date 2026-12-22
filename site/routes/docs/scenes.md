@@ -111,11 +111,11 @@ A record anyone reads by name is a record of a collection the entry declares, ad
 <ul bx:for="$collection:org.beet.beetmania.todo">
 	<li>
 		{$record:title}
-		<button bx:onclick="target.with_field('done', done => !done)">Done</button>
-		<button bx:onclick="target.delete_record()">Remove</button>
+		<button bx:event:click="target.with_field('done', done => !done)">Done</button>
+		<button bx:event:click="target.delete_record()">Remove</button>
 	</li>
 </ul>
-<button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'Plant beets'})">Add</button>
+<button bx:event:click="target.create_record('org.beet.beetmania.todo', {title: 'Plant beets'})">Add</button>
 ```
 
 A list of records spreads `{RecordRows}` over an element holding a `<template>`, a row cloned from it per record, each holding its own: a collection's records by key, `collection`, beside the package's files under `folder` by stem, each read as a value of the document `fields` names, a file of other fields left out, so one list shows the package's designs beside the user's own. `bx:for="$collection:<name>"` and `bx:for="$folder:<path>"` are its shorthand. A user's edit of a file is a patch over it in their layer, never a write to it. Each row is marked where it lives, its elements carrying `record-published`, a file only the package holds, `record-changed`, a file the user's patch lies over, or `record-created`, a record the user created, a terminal leading them with the word, and `<RowLabel/>` and `<RowMarkLabel/>` show a row's name and its mark as text. `target.open_record()` opens a row: each element spreading `{RecordRef($entity:<list>)}` binds the open row's record, the row carrying `record-open`, so an editor beside the list edits whichever row is open, and beneath a draft each row keeps its edit, marked unsaved, until it is saved or discarded.
@@ -127,17 +127,17 @@ A row answers the rest of the verbs. `create_record(collection, value, key)` cre
 <section {Draft}>
 	<ul bx:ref="logos" {RecordRows{folder:"design/logos", collection:"org.beet.beetmania.logo", fields:"design/Logo.bsx", select:"logo"}}>
 		<template>
-			<li><RowLabel/> <RowMarkLabel/> <button bx:onclick="target.open_record()">Open</button></li>
+			<li><RowLabel/> <RowMarkLabel/> <button bx:event:click="target.open_record()">Open</button></li>
 		</template>
 	</ul>
 	<div {RecordRef($entity:logos)}>
 		<p>{$record:hue}</p>
-		<button bx:onclick="target.save_record_as('coral')">Save as coral</button>
-		<button bx:onclick="target.rename_record('teal')">Rename</button>
-		<button bx:onclick="target.delete_record()">Delete</button>
-		<button bx:onclick="target.revert_record()">Revert</button>
+		<button bx:event:click="target.save_record_as('coral')">Save as coral</button>
+		<button bx:event:click="target.rename_record('teal')">Rename</button>
+		<button bx:event:click="target.delete_record()">Delete</button>
+		<button bx:event:click="target.revert_record()">Revert</button>
 	</div>
-	<button bx:onclick="target.save_draft()">Save</button>
+	<button bx:event:click="target.save_draft()">Save</button>
 </section>
 ```
 
@@ -148,9 +148,9 @@ A subtree spreading `{Draft}` edits a draft: every record a write beneath it rea
 ```html
 <section {Draft}>
 	<p>{$record:count=0} beets planted</p>
-	<button bx:onclick="target.with_field('count', count => count + 1)">Plant</button>
-	<button bx:onclick="target.save_draft()">Save</button>
-	<button bx:onclick="target.discard_draft()">Discard</button>
+	<button bx:event:click="target.with_field('count', count => count + 1)">Plant</button>
+	<button bx:event:click="target.save_draft()">Save</button>
+	<button bx:event:click="target.discard_draft()">Discard</button>
 </section>
 ```
 

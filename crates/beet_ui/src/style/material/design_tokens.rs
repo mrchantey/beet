@@ -9,8 +9,8 @@ use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
 
 /// The design tokens by name, the target of a `$token:Name` binding in a
-/// `<Rule>`, a `bx:style`, a [`Paint`](crate::style::Paint) or a
-/// `<StyleToken>` alias.
+/// `<Rule>`, a `bx:token`, a [`Paint`](crate::style::Paint) or a
+/// `<Token>` alias.
 ///
 /// A name is a token Rust names where it is one: a Material color role
 /// (`Primary`, `OnSurface`), a typography ref (`TypefaceMono`,
@@ -20,8 +20,8 @@ use bevy::platform::sync::LazyLock;
 /// [`ThemeTones::parse_token`](crate::style::material::ThemeTones::parse_token)).
 /// Any other name is a [declared](Self::declared) token, one a document
 /// declares in scope with a
-/// [`StyleToken`](crate::style::material::StyleToken), ie
-/// `<StyleToken name="LogoBottom" value="$token:Primary24"/>`. A declaration
+/// [`DeclaredToken`](crate::prelude::DeclaredToken), ie
+/// `<Token name="LogoBottom" value="$token:Primary24"/>`. A declaration
 /// of a name Rust names is one more rule for its key.
 pub struct DesignTokens;
 
@@ -51,6 +51,12 @@ impl DesignTokens {
 		match text.split_once('#') {
 			None => match Self::get(text) {
 				Some(token) => token.clone().xok().xsome(),
+				#[cfg(feature = "scene")]
+				None if let Some(token) =
+					crate::style::TokenNames::token(text) =>
+				{
+					token.xok().xsome()
+				}
 				None => ThemeTones::parse_token(text),
 			},
 			Some((lexicon, _)) if lexicon == Self::DECLARED_LEXICON => None,
@@ -74,7 +80,7 @@ impl DesignTokens {
 	/// declares by that name (`LogoBottom`) or key
 	/// (`org.beet.ui.declared#LogoBottom`), of `schema`. Whether a declared
 	/// token is declared, and of that schema, is known only in scope
-	/// ([`StyleToken::check_bindings`]).
+	/// ([`DeclaredToken::check_bindings`]).
 	///
 	/// ```
 	/// # use beet_ui::style::material::DesignTokens;
@@ -99,7 +105,7 @@ impl DesignTokens {
 	/// DesignTokens::bind("Primary", &ValueSchema::type_ref::<f32>()).unwrap_err();
 	/// ```
 	///
-	/// [`StyleToken::check_bindings`]: crate::style::material::StyleToken::check_bindings
+	/// [`DeclaredToken::check_bindings`]: crate::prelude::DeclaredToken::check_bindings
 	///
 	/// # Errors
 	/// Errors where `text` is neither, ie `logo-bottom`, names a tone past 100,

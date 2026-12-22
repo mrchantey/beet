@@ -10,7 +10,7 @@
 //! sheet spawned while no rule set changed reuses the last bake of its scope
 //! ([`StylesheetBakes`]), so a page per request does not rebuild the sheet.
 //!
-//! The sheet also bakes each distinct inline style of its page
+//! The sheet also bakes each distinct [`InlineTokens`] of its page
 //! ([`StyleQuery::inline_rules`]), again before a one-shot render
 //! ([`settle_stylesheets`]) where one changed since. A live page leaves them
 //! be, its DOM setting each element's own properties as they change.
@@ -59,7 +59,7 @@ impl BakedStylesheet {
 }
 
 /// The css each scope's sheet last baked, keyed by its layers
-/// ([`StyleQuery::layers`]), its page's inline styles and `minify`, so a
+/// ([`StyleQuery::layers`]), its page's [`InlineTokens`] and `minify`, so a
 /// sheet spawned under rule sets unchanged since reuses it rather than
 /// re-baking the whole sheet.
 ///
@@ -141,13 +141,13 @@ pub(crate) fn refresh_stylesheets(
 	rebake(bakes, params, sheets);
 }
 
-/// [`refresh_stylesheets`], also re-baking where an [`InlineStyle`] changed
+/// [`refresh_stylesheets`], also re-baking where an [`InlineTokens`] changed
 /// or went since this last ran: the one-shot render's, whose page is built
 /// between frames.
 fn refresh_page_stylesheets(
 	changed: Query<(), Changed<RuleSet>>,
-	restyled: Query<(), Changed<InlineStyle>>,
-	mut unstyled: RemovedComponents<InlineStyle>,
+	restyled: Query<(), Changed<InlineTokens>>,
+	mut unstyled: RemovedComponents<InlineTokens>,
 	css_map: Res<CssTokenMap>,
 	bakes: Option<ResMut<StylesheetBakes>>,
 	params: ParamSet<(StyleQuery, Query<&mut Value>)>,

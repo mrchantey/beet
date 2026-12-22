@@ -1,6 +1,6 @@
 //! The `<Rule>` markup tag, a named style [`Rule`] declared at runtime, and
-//! the reader of `<StyleToken>`
-//! ([`StyleToken`](crate::style::material::StyleToken)), which shares its
+//! the reader of `<Token>`
+//! ([`DeclaredToken`](crate::prelude::DeclaredToken)), which shares its
 //! selectors, its gates and its lifecycle, an owned rule in its nearest
 //! scope's [`RuleSet`].
 //!
@@ -23,16 +23,14 @@
 //! The selector comes from `class`/`tag`/`state`, its gates from `media` and
 //! `scheme` (`light`/`dark`, [`Rule::scheme`]); every other attribute
 //! is a declaration whose key is a kebab property name
-//! [`PropResolver::name_map`] and whose value is the BSX
+//! [`TokenNames::property`] and whose value is the BSX
 //! enum form (`Flex`, `Rem(1.0)`), parsed identically to the typed
 //! `Rule::with_value`. A `"$token:Name"` value is a token-to-token binding
 //! (`Rule::with_token`) to a color role, a typography ref, a shape, a
 //! palette tone or a token a document declares ([`DesignTokens`]), the
 //! markup form of `color_scheme_rules`.
 use crate::prelude::*;
-use crate::style::PropResolver;
-use crate::style::material::StyleToken;
-use crate::style::material::StyleTokenValue;
+use crate::style::TokenNames;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::ecs::lifecycle::HookContext;
@@ -77,15 +75,15 @@ impl DeclaredRule {
 	}
 }
 
-/// `<StyleToken name value type/>` and `<Rule>`'s selector attributes,
+/// `<Token name value type/>` and `<Rule>`'s selector attributes,
 /// selecting every element with none. Its literal is held in its serde
 /// shape, typed as the token is inserted, where the type registry is in
 /// reach.
-impl FromElement for StyleToken {
+impl FromElement for DeclaredToken {
 	const BOUND_ATTRIBUTES: &'static [&'static str] = &["value"];
 
 	fn from_element(el: &BsxElement) -> Result<Self> {
-		const CONTEXT: &str = "<StyleToken>";
+		const CONTEXT: &str = "<Token>";
 		if !el.children.is_empty() {
 			bevybail!(
 				"`{CONTEXT}` declares a design token and cannot have children"
@@ -105,10 +103,10 @@ impl FromElement for StyleToken {
 		};
 		let name = string_value(CONTEXT, required("name")?, "name")?;
 		let value = required("value")?;
-		let value = match (token_binding(value), value) {
-			(Some(target), _) => StyleTokenValue::Alias(target.into()),
+		let value = match (token_reference(value), value) {
+			(Some(target), _) => DeclaredTokenValue::Alias(target.into()),
 			(None, AttrValue::Expr(ValueExpr::Binding(_))) => {
-				StyleTokenValue::Bound
+				DeclaredTokenValue::Bound
 			}
 			(None, _) => attr_literal(CONTEXT, "value", value)?
 				.xmap(|literal| {
@@ -118,9 +116,9 @@ impl FromElement for StyleToken {
 					)
 					.literal_to_held(&literal)
 				})
-				.xmap(StyleTokenValue::Literal),
+				.xmap(DeclaredTokenValue::Literal),
 		};
-		let mut token = StyleToken::new(name, value).with_selector(
+		let mut token = DeclaredToken::new(name, value).with_selector(
 			parse_selector(CONTEXT, el)?.unwrap_or(Selector::Any),
 		);
 		if let Some(r#type) = attr(el, "type") {
@@ -178,33 +176,46 @@ pub(crate) fn apply_declarations<'a>(
 	Ok(rule)
 }
 
-/// Each `(kebab-prop-name, value)` declaration as its property token and
-/// value, the shared body of the `<Rule>` tag and an inline style's text.
-/// Each prop name resolves through [`PropResolver::name_map`] and its value is
-/// either a `"$token:Name"` binding to a design token ([`PropResolver::bind`])
-/// or a literal parsed against the property's value type.
+/// Each `(kebab-prop-name, value)` attribute as its property token and
+/// value, the body of the `<Rule>` tag, each read by [`parse_declaration`].
 ///
-/// `context` names the caller for error messages, eg `<Rule>` or `bx:style`.
+/// `context` names the caller for error messages, eg `<Rule>`.
 pub(crate) fn parse_declarations<'a>(
 	context: &str,
 	declarations: impl IntoIterator<Item = (&'a str, &'a AttrValue)>,
 ) -> Result<Vec<(Token, TokenValue)>> {
-	let prop_names = PropResolver::name_map();
 	declarations
 		.into_iter()
 		.map(|(key, value)| {
-			let resolver = prop_names.get(key).ok_or_else(|| {
-				bevyhow!("`{context}`: `{key}` is not a known style property")
-			})?;
-			let value = match token_binding(value) {
-				Some(name) => resolver.bind(name).map_err(|err| {
-					bevyhow!("`{context}`: `{key}=\"$token:{name}\"`: {err}")
-				})?,
-				None => resolver.parse(&attr_literal(context, key, value)?)?,
-			};
-			(resolver.token.clone(), value).xok()
+			parse_declaration(context, key, &attr_literal(context, key, value)?)
 		})
 		.collect()
+}
+
+/// A declaration of the token named `key` as its token and value, shared
+/// by a `<Rule>`'s attributes and an element's own [`InlineTokens`]. The
+/// name resolves through [`TokenNames::property`] and the value is either a
+/// `$token:Name` reference to a token ([`TokenResolver::bind`]) or a literal
+/// parsed against the token's value type.
+///
+/// `context` names the caller for error messages, eg `<Rule>`.
+///
+/// [`TokenResolver::bind`]: crate::style::TokenResolver::bind
+pub(crate) fn parse_declaration(
+	context: &str,
+	key: &str,
+	literal: &DataLiteral,
+) -> Result<(Token, TokenValue)> {
+	let resolver = TokenNames::property(key).ok_or_else(|| {
+		bevyhow!("`{context}`: `{key}` is no token this build names")
+	})?;
+	let value = match literal.as_token() {
+		Some(name) => resolver.bind(name).map_err(|err| {
+			bevyhow!("`{context}`: `{key}=$token:{name}`: {err}")
+		})?,
+		None => resolver.parse(literal)?,
+	};
+	(resolver.token.clone(), value).xok()
 }
 
 /// The selector attributes, which name the rule's target rather than a
@@ -333,17 +344,14 @@ fn parse_max_width(value: &str) -> Option<MediaQuery> {
 		.map(MediaQuery::MaxWidth)
 }
 
-/// The token name carried by an attribute value, if it is a quoted
-/// `"$token:Name"` token-binding form.
-fn token_binding(value: &AttrValue) -> Option<&str> {
-	let text = match value {
-		AttrValue::Str(text) => text.as_str(),
-		AttrValue::Expr(ValueExpr::Literal(DataLiteral::Scalar(
-			Value::Str(text),
-		))) => text.as_str(),
-		_ => return None,
-	};
-	text.strip_prefix(Paint::TOKEN_PREFIX)
+/// The token name a `$token:Name` attribute value references, quoted or
+/// not.
+fn token_reference(value: &AttrValue) -> Option<&str> {
+	match value {
+		AttrValue::Str(text) => text.strip_prefix(DataLiteral::TOKEN_PREFIX),
+		AttrValue::Expr(ValueExpr::Literal(literal)) => literal.as_token(),
+		_ => None,
+	}
 }
 
 /// The literal of a declaration attribute, for parsing against the property's

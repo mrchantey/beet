@@ -217,7 +217,7 @@ impl RuleSet {
 		world.get_mut::<Self>(scope)
 	}
 
-	/// The rules `owner` declared here, ie a `<StyleToken>`'s.
+	/// The rules `owner` declared here, ie a `<Token>`'s.
 	pub fn owned(&self, owner: Entity) -> impl Iterator<Item = &Rule> {
 		self.rules
 			.iter()
@@ -227,7 +227,7 @@ impl RuleSet {
 
 	/// Declares `rule` as `owner`'s in its nearest scope's rule set
 	/// ([`Self::scope_mut`]), replacing what it declared before: the insert
-	/// of a component declaring one rule, a `<Rule>` or a `<StyleToken>`. It
+	/// of a component declaring one rule, a `<Rule>` or a `<Token>`. It
 	/// lands synchronously, so a stylesheet baked later in the same build
 	/// reads it, and in a world with no rule set yet in the global entity's
 	/// once commands flush.
@@ -507,6 +507,10 @@ pub struct CascadeMemo {
 	/// entity -> the scope entities of the rule sets it resolves through,
 	/// outermost (the global entity's) first.
 	layers: HashMap<Entity, Vec<Entity>>,
+	/// element -> its surface and the index of each of that surface's
+	/// [`UserDefaults`] rules matching it, for an element whose surface's
+	/// user has rules.
+	user_rules: HashMap<Entity, (Entity, Vec<usize>)>,
 	/// query [`Entity`] -> its nearest-ancestor element entity, so the
 	/// `get_in_ancestors` walk + [`ElementView`] build runs once per entity
 	/// rather than once per resolved property.
@@ -550,7 +554,7 @@ pub struct RuleSetQuery<'w, 's> {
 	mediums: Query<'w, 's, &'static Medium>,
 	element_query: ElementQuery<'w, 's>,
 	// an element's own declarations, ranked above every rule
-	inline_styles: Query<'w, 's, &'static InlineStyle>,
+	inline_tokens: Query<'w, 's, &'static InlineTokens>,
 	// the surface a page renders on, and the defaults its user lays over
 	// the scopes the page resolves through
 	surface_refs: Query<'w, 's, &'static SurfaceRef>,
@@ -798,17 +802,17 @@ impl RuleSetQuery<'_, '_> {
 		&self,
 		matched: &[(Entity, usize)],
 		key: &Token,
-	) -> Option<&TokenValue> {
+	) -> Option<(CascadeRank, &TokenValue)> {
 		matched
 			.iter()
 			.filter_map(|&(scope, index)| {
 				let rule = self.layer(scope)?.rule(index);
-				rule.get(key).ok().flatten().map(|value| {
-					((*rule.origin(), rule.selector().specificity()), value)
-				})
+				rule.get(key)
+					.ok()
+					.flatten()
+					.map(|value| (CascadeRank::of(rule), value))
 			})
 			.reduce(|best, next| if next.0 >= best.0 { next } else { best })
-			.map(|(_, value)| value)
 	}
 
 	/// The winning declaration of `key` among `scheme`'s class rules matching
@@ -833,7 +837,7 @@ impl RuleSetQuery<'_, '_> {
 					.map(move |index| (scope, index))
 			})
 			.collect::<Vec<_>>();
-		self.cascade_in(&matched, key)
+		self.cascade_in(&matched, key).map(|(_, value)| value)
 	}
 
 	/// The surface `entity` renders into and its [`MediaViewport`]: the nearest
@@ -998,24 +1002,35 @@ impl RuleSetQuery<'_, '_> {
 	}
 
 	/// The winning declaration of `token` for `entity`'s nearest element:
-	/// its own [`InlineStyle`]'s, else that of the rules matching it in its
-	/// layers, the `:root` defaults aside, `None` when none declares it or
-	/// `entity` is under no element.
+	/// a rule of its surface's user, else its own [`InlineTokens`]'s, else
+	/// that of the rules matching it in its layers, the `:root` defaults
+	/// aside, `None` when none declares it or `entity` is under no element.
 	pub fn cascade<'a>(
 		&'a self,
 		entity: Entity,
 		token: &Token,
 		memo: &mut CascadeMemo,
 	) -> Option<&'a TokenValue> {
+		self.cascade_ranked(entity, token, memo)
+			.map(|(_, value)| value)
+	}
+
+	/// [`Self::cascade`] beside the winner's [`CascadeRank`], so two
+	/// elements' declarations of one token compare as the cascade weighs
+	/// them, ie the claims on one control.
+	pub fn cascade_ranked<'a>(
+		&'a self,
+		entity: Entity,
+		token: &Token,
+		memo: &mut CascadeMemo,
+	) -> Option<(CascadeRank, &'a TokenValue)> {
 		// fast path: once an entity's nearest element and that element's matched
 		// rules are cached, skip the `get_in_ancestors` walk and `ElementView`
 		// build entirely (the common case across an entity's ~30 properties).
 		if let Some(element) = memo.nearest_element.get(&entity).copied()
-			&& let Some(matched) = memo.matched_rules.get(&element)
+			&& memo.matched_rules.contains_key(&element)
 		{
-			return self
-				.inline_declaration(element, token)
-				.or_else(|| self.cascade_in(matched, token));
+			return self.ranked_in(element, token, memo);
 		}
 		// cold path: resolve the nearest ancestor element (handling text and
 		// fragment nodes) and the rules matching it, caching both.
@@ -1049,18 +1064,119 @@ impl RuleSetQuery<'_, '_> {
 				})
 				.collect();
 			memo.matched_rules.insert(el.entity, matched);
+			// no surface's user has rules: walk to no surface
+			if self
+				.user_defaults
+				.iter()
+				.any(|user| !user.rules().is_empty())
+			{
+				let user_rules =
+					self.surface(el.entity, memo).and_then(|surface| {
+						let user = self.user_defaults.get(surface).ok()?;
+						let matched = user
+							.rules()
+							.iter()
+							.enumerate()
+							.filter(|(_, rule)| {
+								rule.media().is_none_or(|query| {
+									query.matches(
+										*media.medium(),
+										*media.viewport(),
+									)
+								}) && rule.selector().matches(&el, &ancestors)
+							})
+							.map(|(index, _)| index)
+							.collect::<Vec<_>>();
+						(surface, matched).xsome()
+					});
+				if let Some(user_rules) = user_rules {
+					memo.user_rules.insert(el.entity, user_rules);
+				}
+			}
 		}
-		self.inline_declaration(el.entity, token)
-			.or_else(|| self.cascade_in(&memo.matched_rules[&el.entity], token))
+		self.ranked_in(el.entity, token, memo)
 	}
 
-	/// The declaration of `token` in `element`'s own [`InlineStyle`].
+	/// The winning declaration of `token` for `element`, whose matched rules
+	/// are memoized: its surface user's, else its own, else its rules'.
+	fn ranked_in<'a>(
+		&'a self,
+		element: Entity,
+		token: &Token,
+		memo: &CascadeMemo,
+	) -> Option<(CascadeRank, &'a TokenValue)> {
+		self.user_declaration(element, token, memo)
+			.or_else(|| {
+				self.inline_declaration(element, token)
+					.map(|value| (CascadeRank::INLINE, value))
+			})
+			.or_else(|| self.cascade_in(&memo.matched_rules[&element], token))
+	}
+
+	/// The winning declaration of `token` among the rules `element`'s
+	/// surface user lays over it, the most specific winning and of two alike
+	/// the later.
+	fn user_declaration<'a>(
+		&'a self,
+		element: Entity,
+		token: &Token,
+		memo: &CascadeMemo,
+	) -> Option<(CascadeRank, &'a TokenValue)> {
+		let (surface, matched) = memo.user_rules.get(&element)?;
+		let rules = self.user_defaults.get(*surface).ok()?.rules();
+		matched
+			.iter()
+			.filter_map(|&index| {
+				let rule = rules.get(index)?;
+				rule.get(token)
+					.ok()
+					.flatten()
+					.map(|value| (CascadeRank::of(rule), value))
+			})
+			.reduce(|best, next| if next.0 >= best.0 { next } else { best })
+	}
+
+	/// The declaration of `token` in `element`'s own [`InlineTokens`].
 	fn inline_declaration(
 		&self,
 		element: Entity,
 		token: &Token,
 	) -> Option<&TokenValue> {
-		self.inline_styles.get(element).ok()?.get(token)
+		self.inline_tokens.get(element).ok()?.get(token)
+	}
+}
+
+/// Where a declaration ranks in the cascade: its rule's [`RuleOrigin`]
+/// first, then its selector's specificity, so of two the greater wins and
+/// of two equal the later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CascadeRank {
+	/// The origin of the rule declaring it.
+	pub origin: RuleOrigin,
+	/// Its selector's [specificity](Selector::specificity).
+	pub specificity: u32,
+}
+
+impl CascadeRank {
+	/// An element's own declaration's, above every [`Direct`](RuleOrigin::Direct)
+	/// rule and below every [`User`](RuleOrigin::User) one.
+	pub const INLINE: Self = Self {
+		origin: RuleOrigin::Direct,
+		specificity: u32::MAX,
+	};
+
+	/// A `:root` default's, below every rule's.
+	pub const ROOT: Self = Self {
+		origin: RuleOrigin::UserAgent,
+		specificity: 0,
+	};
+
+	/// The rank of a declaration of `rule`.
+	pub fn of(rule: &Rule) -> Self {
+		Self {
+			origin: *rule.origin(),
+			specificity: rule.selector().specificity(),
+		}
 	}
 }
 
@@ -1353,6 +1469,50 @@ mod tests {
 				)
 			})
 			.xpect_eq((3, 2));
+	}
+
+	/// A rule of the surface's user outranks every declaration of the
+	/// document, the element's own included, and the ranked cascade names
+	/// the origin each winner holds.
+	#[beet_core::test]
+	fn a_user_rule_outranks_the_document() {
+		let mut world = CorePlugin::world();
+		world.global_mut().insert(
+			RuleSet::default().with_rule(
+				Rule::new()
+					.with_origin(RuleOrigin::Direct)
+					.with_selector(Selector::tag("p"))
+					.with_value(Foo, 2u32),
+			),
+		);
+		let surface = world
+			.spawn(
+				UserDefaults::default()
+					.with_rule(Rule::tag("p").with_value(Foo, 9u32)),
+			)
+			.id();
+		let mut inline = InlineTokens::default();
+		inline.insert(Foo, TypedValue::new(5u32).unwrap()).unwrap();
+		let page = world.spawn((SurfaceRef(surface), rsx! { <p/> })).id();
+		let para = tag_entity(&mut world, "p");
+		world.entity_mut(para).insert(inline);
+		let ranked = |world: &mut World| {
+			world.with_state::<RuleSetQuery, _>(|query| {
+				query
+					.cascade_ranked(para, &Foo.into(), &mut default())
+					.map(|(rank, value)| (rank.origin, value.clone()))
+			})
+		};
+		ranked(&mut world).xpect_eq(Some((
+			RuleOrigin::User,
+			TokenValue::value(9u32).unwrap(),
+		)));
+		// without the surface the element's own declaration wins
+		world.entity_mut(page).remove::<SurfaceRef>();
+		ranked(&mut world).xpect_eq(Some((
+			RuleOrigin::Direct,
+			TokenValue::value(5u32).unwrap(),
+		)));
 	}
 
 	// transcluded content (eg a live page under a buffer host's `Portal` slot)

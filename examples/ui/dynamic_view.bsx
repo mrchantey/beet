@@ -86,7 +86,7 @@ over its source until discarded.
 					</section>
 					<!-- what the keys do on each surface, one line per surface forked
 					     by the `terminal-only`/`terminal-hidden` utilities. -->
-					<footer class="text-body-small" bx:style="color=$token:OnSurfaceVariant">
+					<footer class="text-body-small" bx:token:color=$token:OnSurfaceVariant>
 						<span class="terminal-only">Tab moves · Enter activates · ↑↓ scrolls · Ctrl+C quits</span>
 						<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay in this browser</span>
 					</footer>
