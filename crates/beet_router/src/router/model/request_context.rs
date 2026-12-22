@@ -54,12 +54,18 @@ impl RequestContextStack {
 	/// The one push site: a request renders its CONTENT and then its LAYOUT, and
 	/// widgets in either read these facts (`<FolderIndex/>` in a page,
 	/// `<RouteSidebar/>` in a layout), so both go through here rather than each
-	/// hand-rolling the pair.
+	/// hand-rolling the pair. Content built for a surface keeping a session
+	/// is lent that session first ([`LiveSurface::lend_session`]), so its
+	/// records are placed knowing where their user keeps them.
 	pub fn scoped<O>(
 		world: &mut World,
 		cx: RequestContext,
 		build: impl FnOnce(&mut World) -> O,
 	) -> O {
+		#[cfg(feature = "json")]
+		if let Some(surface) = cx.surface() {
+			LiveSurface::lend_session(world, surface, cx.content());
+		}
 		world.resource_mut::<Self>().push(cx);
 		let out = build(world);
 		world.resource_mut::<Self>().pop();

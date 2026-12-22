@@ -81,15 +81,16 @@ impl WorldWrite {
 		Ok(())
 	}
 
-	/// Rename the named record `subject` is bound to as `key`: a
-	/// [`RenameRecord`] the runtime keeping the package's records answers.
+	/// Rename the named record `subject` is bound to as `key`, else the name
+	/// its list's name field holds: a [`RenameRecord`] the runtime keeping
+	/// the package's records answers.
 	///
 	/// # Errors
 	/// Errors when the config excludes [`Record`] or the subject is gone.
 	pub fn rename_record(
 		world: &mut World,
 		subject: Entity,
-		key: Rkey,
+		key: Option<Rkey>,
 		config: &ScriptConfig,
 	) -> Result {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
@@ -116,19 +117,21 @@ impl WorldWrite {
 		Ok(())
 	}
 
-	/// Commit the listed file `subject` is bound to as its author's: a
-	/// [`CommitRecord`] the runtime keeping the package's records answers.
+	/// Commit the listed file `subject` is bound to as its author's, or its
+	/// open value as a new file `name`: a [`CommitRecord`] the runtime
+	/// keeping the package's records answers.
 	///
 	/// # Errors
 	/// Errors when the config excludes [`Record`] or the subject is gone.
 	pub fn commit_record(
 		world: &mut World,
 		subject: Entity,
+		name: Option<Rkey>,
 		config: &ScriptConfig,
 	) -> Result {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
 		Self::entity_mut(world, subject)?
-			.trigger(|entity| CommitRecord { entity });
+			.trigger(|entity| CommitRecord { entity, name });
 		Ok(())
 	}
 

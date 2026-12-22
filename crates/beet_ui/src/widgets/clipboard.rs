@@ -1,0 +1,69 @@
+//! [`Clipboard`]: text copied to the clipboard of whoever a surface is shown
+//! to.
+#[cfg(any(feature = "tui", target_arch = "wasm32"))]
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// The clipboard of whoever a surface is shown to: a terminal's client, over
+/// ssh too, by an OSC-52 escape ([`CopyToClipboard`](crate::prelude::CopyToClipboard)),
+/// and a browser tab's own. Each copy is confirmed by a toast on the surface.
+pub struct Clipboard;
+
+impl Clipboard {
+	/// The toast confirming a copy.
+	pub const COPIED: &'static str = "Copied to clipboard";
+
+	/// Copy `text` to the clipboard of whoever `surface` is shown to,
+	/// refused by name where nothing shown there holds one.
+	pub fn copy(
+		commands: &mut Commands,
+		surface: Entity,
+		text: impl Into<SmolStr>,
+	) {
+		let text = text.into();
+		commands.queue(move |world: &mut World| -> Result {
+			#[cfg(feature = "tui")]
+			if world.get::<Terminal>(surface).is_some() {
+				world.write_message(CopyToClipboard {
+					surface,
+					content: text,
+				});
+				return OK;
+			}
+			Self::copy_in_browser(world, surface, text)
+		});
+	}
+
+	/// Write `text` to the browser's clipboard, then confirm it on
+	/// `surface`.
+	#[cfg(target_arch = "wasm32")]
+	fn copy_in_browser(
+		world: &mut World,
+		surface: Entity,
+		text: SmolStr,
+	) -> Result {
+		world.run_async_local(async move |world: AsyncWorld| -> Result {
+			WebClipboard::write_text(&text).await?;
+			world
+				.with(move |world: &mut World| {
+					Toast::show(&mut world.commands(), surface, Self::COPIED)
+				})
+				.await;
+			OK
+		});
+		OK
+	}
+
+	/// No browser holds a clipboard here.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn copy_in_browser(
+		_world: &mut World,
+		surface: Entity,
+		_text: SmolStr,
+	) -> Result {
+		bevybail!(
+			"the surface {surface} is shown to no clipboard: select the text \
+			 to copy it"
+		)
+	}
+}

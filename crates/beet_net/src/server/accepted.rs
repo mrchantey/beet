@@ -14,9 +14,9 @@ pub(crate) struct Accepted {
 }
 
 impl Accepted {
-	/// `request` stamped with its [`ListenerAddr`] and, from an IP peer, the
-	/// peer address header a router middleware (eg analytics) reads the
-	/// client from.
+	/// `request` stamped with its [`ListenerAddr`] and [`PeerAddr`] and,
+	/// from an IP peer, the peer address header a router middleware (eg
+	/// analytics) reads the client from.
 	pub fn stamp(&self, request: Request) -> Request {
 		match self.peer.socket_addr() {
 			Some(peer) => {
@@ -25,6 +25,7 @@ impl Accepted {
 			None => request,
 		}
 		.xmap(|request| ListenerAddr(self.listener.clone()).stamp(request))
+		.xmap(|request| PeerAddr(self.peer.clone()).stamp(request))
 	}
 
 	/// Whether the client is on this machine, which a TLS server serves

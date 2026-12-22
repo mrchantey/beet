@@ -20,7 +20,8 @@
 //!       background-color="$token:Primary" color="$token:OnPrimary" />
 //! ```
 //!
-//! The selector comes from `class`/`tag`/`state`, its gates from `media` and
+//! The selector comes from `class`/`tag`/`state`, narrowed to an element
+//! under an ancestor of the classes `within` names, its gates from `media` and
 //! `scheme` (`light`/`dark`, [`Rule::scheme`]); every other attribute
 //! is a declaration whose key is a kebab property name
 //! [`TokenNames::property`] and whose value is the BSX
@@ -94,7 +95,7 @@ impl FromElement for DeclaredToken {
 				&& !matches!(attr.key.as_str(), "name" | "value" | "type")
 		}) {
 			bevybail!(
-				"`{CONTEXT}` takes `name`, `value`, `type`, `class`, `tag`, `state`, `media` and `scheme`, not `{}`",
+				"`{CONTEXT}` takes `name`, `value`, `type`, `class`, `tag`, `state`, `within`, `media` and `scheme`, not `{}`",
 				attr.key
 			);
 		}
@@ -221,15 +222,42 @@ pub(crate) fn parse_declaration(
 /// The selector attributes, which name the rule's target rather than a
 /// declaration.
 fn is_selector_attr(key: &str) -> bool {
-	matches!(key, "class" | "tag" | "state" | "media" | "scheme")
+	matches!(
+		key,
+		"class" | "tag" | "state" | "within" | "media" | "scheme"
+	)
 }
 
 /// The [`Selector`] `class`/`tag`/`state` name, `None` where none is
 /// given. Multiple of these compound into an [`Selector::AllOf`] (eg
 /// `class="color-box" + class child`), and a `class=["a", "b"]` list is
-/// itself an `AllOf` of class selectors. `context` names the tag for error
-/// messages, ie `<Rule>`.
+/// itself an `AllOf` of class selectors. `within` names the classes of an
+/// ancestor the element sits in, a [`Selector::descendant`], ie
+/// `within="record-published" class="row-delete"`. `context` names the tag
+/// for error messages, ie `<Rule>`.
 fn parse_selector(context: &str, el: &BsxElement) -> Result<Option<Selector>> {
+	let selector = parse_own_selector(context, el)?;
+	let Some(value) = attr(el, "within") else {
+		return Ok(selector);
+	};
+	let Some(selector) = selector else {
+		bevybail!(
+			"`{context}` `within` narrows a selector, so it needs `class=`, `tag=` or `state=` beside it"
+		);
+	};
+	let mut ancestor = class_selectors(context, value)?;
+	let ancestor = match ancestor.len() {
+		1 => ancestor.remove(0),
+		_ => Selector::AllOf(ancestor),
+	};
+	Ok(Some(Selector::descendant(ancestor, selector)))
+}
+
+/// The selector of the element itself, see [`parse_selector`].
+fn parse_own_selector(
+	context: &str,
+	el: &BsxElement,
+) -> Result<Option<Selector>> {
 	let mut parts = Vec::new();
 	if let Some(value) = attr(el, "class") {
 		parts.extend(class_selectors(context, value)?);
@@ -603,6 +631,19 @@ mod test {
 		rule_from(r#"<Rule class="a" scheme="dark" display=None/>"#)
 			.scheme()
 			.xpect_eq(Some(ColorScheme::Dark));
+	}
+
+	#[beet_core::test]
+	fn within_narrows_to_a_descendant() {
+		rule_from(
+			r#"<Rule within="record-published" class="row-delete" display=None/>"#,
+		)
+		.selector()
+		.clone()
+		.xpect_eq(Selector::descendant(
+			Selector::class("record-published"),
+			Selector::class("row-delete"),
+		));
 	}
 
 	#[beet_core::test]

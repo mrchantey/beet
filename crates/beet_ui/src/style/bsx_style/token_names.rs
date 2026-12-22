@@ -152,6 +152,7 @@ impl TokenNames {
 			("opacity", TokenResolver::of::<OpacityProp>()),
 			("overflow-x", TokenResolver::of::<OverflowXProp>()),
 			("overflow-y", TokenResolver::of::<OverflowYProp>()),
+			("aspect-ratio", TokenResolver::of::<AspectRatioProp>()),
 			("position", TokenResolver::of::<PositionProp>()),
 			("top", TokenResolver::of::<InsetTop>()),
 			("right", TokenResolver::of::<InsetRight>()),

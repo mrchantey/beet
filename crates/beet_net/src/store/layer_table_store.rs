@@ -22,6 +22,20 @@ use bevy::ecs::system::SystemParam;
 #[reflect(Component, Default)]
 pub struct SessionTableStore;
 
+/// On the root of a tree built for one session, ie a page a terminal session
+/// shows: that session's tables, which keep its user's records where the
+/// package designates no [`UserTableStore`]. An anonymous terminal has no
+/// device of its user's to keep a space on, so what they save lasts the
+/// session, as its theme does, and the changes text is how they keep it
+/// longer. Found by ancestry, so a [`Draft`](https://docs.rs/beet_scene)
+/// within the tree still holds its edits until they are saved here.
+///
+/// Lent by whatever builds the tree for the session, never authored: the
+/// tables are the session's own, a [`SessionTableStore`] on the surface the
+/// tree is shown on.
+#[derive(Debug, Clone, Component)]
+pub struct SessionUserTables(pub TableStore);
+
 /// Designates the [`TableStore`] declared on this entity as the user's home on this
 /// device (design items 135 and 140): records that apply in every package
 /// this runtime opens. A record whose collection is a component type's

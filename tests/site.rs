@@ -7,7 +7,9 @@
 //! The counter is the site's live page: its buttons run event scripts in
 //! QuickJS, the engine the terminal runs them in too, and the count they
 //! write repaints in place. The color schemes page boots too, its inspector
-//! editing the user's theme, and every other page boots only on intent, the
+//! editing the user's theme, and the logo designer, its designs listed
+//! beside a generated form and a live picture, and every other page boots
+//! only on intent, the
 //! header's scheme toggle clicked, which the browser's sweep over every page
 //! the site serves proves, its console and responses free of errors
 //! throughout. A user who set a theme is answered by the site's service
@@ -34,6 +36,7 @@
 beet::test_main!();
 
 use beet::prelude::*;
+use bevy::input::keyboard::Key;
 
 /// The site's directory, the entry's source directory.
 const ENTRY_DIR: &str = "site";
@@ -45,6 +48,10 @@ const SERVE: &str = "serve";
 const COUNTER: &str = "/docs/design/counter";
 /// The page editing the user's theme, the inspector aimed at the site's.
 const COLOR_SCHEMES: &str = "/docs/design/color_schemes";
+/// The logo designer, the published design open beside the user's own.
+const LOGO: &str = "/docs/design/logo";
+/// The logo designer's picture on the background it is published on.
+const LOGO_PICTURE: &str = "Background";
 
 /// The site booted into a terminal tall enough that no case scrolls.
 async fn terminal() -> TuiHost {
@@ -146,12 +153,116 @@ async fn pete_lists_experience(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
+/// The logo designer, opened on the published design.
+async fn logo_designer(host: &mut impl SurfaceHost) -> String {
+	host.goto(LOGO).await;
+	host.wait_for("Open default, published").await;
+	host.picture(LOGO_PICTURE).await
+}
+
+/// A knob changed redraws the picture, the edit unsaved on its row and
+/// carried in the address, and discarding it shows the published design again.
+async fn a_knob_redraws_the_logo(mut host: impl SurfaceHost) {
+	let published = logo_designer(&mut host).await;
+	host.click_control_of("Gap", 0).await;
+	host.type_text("5").await;
+	host.press(Key::Tab).await;
+	let changed = host.wait_for_picture(LOGO_PICTURE, &published).await;
+	// the row's mark, a terminal leading the row with it too
+	host.wait_for("unsaved").await;
+	host.wait_for_location("beets.gap=0.155").await;
+	host.click_text("Discard").await;
+	host.wait_for_absence("unsaved").await;
+	host.wait_for_picture(LOGO_PICTURE, &changed)
+		.await
+		.xpect_eq(published);
+	host.close().await;
+}
+
+/// A gap comparison clicked gives the open design its gap, the same edit a
+/// knob makes, so the picture redraws and the address carries it.
+async fn a_gap_comparison_takes_its_gap(mut host: impl SurfaceHost) {
+	let published = logo_designer(&mut host).await;
+	host.click_text("gap 0.3").await;
+	host.wait_for_picture(LOGO_PICTURE, &published).await;
+	host.wait_for("unsaved").await;
+	host.wait_for_location("beets.gap=0.3").await;
+	host.close().await;
+}
+
+/// The mark of a design the user saved, alone: the row's label before it
+/// is a minted key, long enough to wrap the list's column on a terminal.
+const CREATED: &str = "created";
+
+/// An edit saved as a design of the user's is listed as theirs, the
+/// published design reopened unchanged and theirs reopened with the edit,
+/// then deleted and its delete undone.
+async fn a_design_is_saved_reopened_and_deleted(mut host: impl SurfaceHost) {
+	let published = logo_designer(&mut host).await;
+	host.click_text("Swap primary and secondary").await;
+	let swapped = host.wait_for_picture(LOGO_PICTURE, &published).await;
+	host.click_text("Save as new").await;
+	host.wait_for(CREATED).await;
+	host.click_text("Open default").await;
+	host.wait_for_picture(LOGO_PICTURE, &swapped)
+		.await
+		.xpect_eq(published.clone());
+	host.click_text(CREATED).await;
+	host.wait_for_picture(LOGO_PICTURE, &published)
+		.await
+		.xpect_eq(swapped);
+	host.click_text("Delete").await;
+	host.wait_for_absence(CREATED).await;
+	host.click_text("Undo").await;
+	host.wait_for(CREATED).await;
+	host.close().await;
+}
+
+/// A design saved as new under the name typed beside the list is listed by
+/// that name, the field emptied, and renamed to the next name typed.
+async fn a_design_is_named_and_renamed(mut host: impl SurfaceHost) {
+	logo_designer(&mut host).await;
+	host.click_control_of("Design name", 0).await;
+	host.type_text("chunky").await;
+	host.click_text("Save as new").await;
+	host.wait_for("Open chunky, created").await;
+	host.click_control_of("Design name", 0).await;
+	host.type_text("chunkier").await;
+	host.click_text("Rename").await;
+	host.wait_for("Open chunkier, created").await;
+	host.wait_for_absence("Open chunky, created").await;
+	host.close().await;
+}
+
 on_every_surface!(
 	the_counter_counts,
+	a_knob_redraws_the_logo,
+	a_gap_comparison_takes_its_gap,
+	a_design_is_saved_reopened_and_deleted,
+	a_design_is_named_and_renamed,
 	the_pages_render,
 	home_lists_its_pins_then_recent_posts,
 	pete_lists_experience,
 );
+
+/// The terminal's own cases: what only a terminal can show.
+mod terminal_only {
+	use super::*;
+
+	/// An edit's changes copy to the terminal client's clipboard, over ssh
+	/// too, the copy confirmed on the surface: how an anonymous terminal
+	/// keeps a design past its session.
+	#[beet_core::test(timeout_ms = 300_000)]
+	async fn the_changes_copy_to_the_clipboard() {
+		let mut host = terminal().await;
+		logo_designer(&mut host).await;
+		host.click_text("Swap primary and secondary").await;
+		host.wait_for("colors.left.palette").await;
+		host.click_text("Copy").await;
+		host.wait_for(Clipboard::COPIED).await;
+		host.close().await;
+	}
+}
 
 /// The browser's own cases: what only a tab can show.
 mod browser_only {
@@ -210,8 +321,8 @@ mod browser_only {
 		host.close().await;
 	}
 
-	/// The sweep over every page the site serves: only the counter and the
-	/// color schemes page boot on load, each adopted with nothing replaced
+	/// The sweep over every page the site serves: only the counter, the
+	/// color schemes page and the logo designer boot on load, each adopted with nothing replaced
 	/// or patched, every other page holding its loader until an intent, and
 	/// no page that boots hosts a server island, whose content a booted
 	/// world would build in the tab.
@@ -231,7 +342,76 @@ mod browser_only {
 			}
 		}
 		booted.sort();
-		booted.xpect_eq(vec![COLOR_SCHEMES.to_string(), COUNTER.to_string()]);
+		booted.xpect_eq(vec![
+			COLOR_SCHEMES.to_string(),
+			COUNTER.to_string(),
+			LOGO.to_string(),
+		]);
+		host.close().await;
+	}
+
+	/// The logo designer's first paint is the server's, the published
+	/// design listed, opened and drawn before any wasm runs, and the world
+	/// booting on it adopts it whole.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
+	async fn the_logo_designer_paints_before_it_boots() {
+		let mut host = browser().await;
+		host.load(LOGO).await;
+		host.find_text("Open default, published").await;
+		host.picture(LOGO_PICTURE)
+			.await
+			.xpect_starts_with("data:image/svg+xml");
+		host.painted_clean(LOGO).await;
+		host.close().await;
+	}
+
+	/// A shared designer url reopens its edit: the server paints the open
+	/// design with the url's change laid over it, unsaved, and the booted
+	/// tab keeps it in the address.
+	///
+	/// REGRESSION: the server painted the published design, a row's read
+	/// of the url's session landing after the render.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
+	async fn a_shared_logo_url_reopens_its_edit() {
+		let mut host = browser().await;
+		host.load(LOGO).await;
+		host.find_text("Open default, published").await;
+		let published = host.picture(LOGO_PICTURE).await;
+		let shared = format!("{LOGO}?design=default&beets.gap=0.3");
+		// what the server paints, before any wasm: the edit in the changes
+		// text and the knob, the row marked unsaved
+		let served = host
+			.evaluate_value(&format!(
+				"fetch({shared:?}).then(res => res.text())"
+			))
+			.await
+			.unwrap();
+		served
+			.as_str()
+			.unwrap()
+			.xpect_contains("--beets.gap=0.3")
+			.xpect_contains("published unsaved");
+		host.load(&shared).await;
+		host.wait_for("unsaved").await;
+		host.wait_for_picture(LOGO_PICTURE, &published).await;
+		host.painted(&shared).await;
+		host.wait_for_location("beets.gap=0.3").await;
+		host.close().await;
+	}
+
+	/// On a phone the designer stacks its preview over its panel, nothing
+	/// spilling past the viewport's edge.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
+	async fn the_logo_designer_fits_a_phone() {
+		let mut host = browser().await;
+		host.set_viewport(375, 812).await.unwrap();
+		host.load(LOGO).await;
+		host.find_text("Open default, published").await;
+		host.painted(LOGO).await;
+		host.xpect_no_horizontal_overflow().await;
 		host.close().await;
 	}
 

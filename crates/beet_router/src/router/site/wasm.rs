@@ -77,7 +77,10 @@ use beet_ui::prelude::*;
 /// A world sending its store changes ([`StoreChangesServed`]) has the page's
 /// runtime watch its store too, through that channel
 /// ([`ClientIoWatch`](crate::prelude::ClientIoWatch)), so an edit on the
-/// server reloads what changed in the tab with no page reload.
+/// server reloads what changed in the tab with no page reload. A page its
+/// package's source launch serves tells its runtime so
+/// ([`PageRuntimeQuery::commits_files`]), which then commits its author's
+/// files through that launch.
 ///
 /// ```bsx
 /// <Wasm package="/package" server="dom"/>
@@ -115,12 +118,14 @@ pub fn Wasm(
 		Some(runtime) => {
 			let server = server.as_deref().map(ServerFilter::new);
 			let watch = store_changes.served();
+			let source_origin = page.commits_files();
 			let launch = match (page.repo(), &package) {
 				// served from records: the tab boots the same release by
 				// record, through the repo the page's mount publishes
 				(Some(repo), Some(url)) if !named => BootstrapConfig {
 					server,
 					watch,
+					source_origin,
 					..repo.launch_at(url, BootstrapConfig::get())?
 				},
 				_ => BootstrapConfig {
@@ -132,6 +137,7 @@ pub fn Wasm(
 						.or_else(|| Some(runtime.entry.as_str().into())),
 					server,
 					watch,
+					source_origin,
 					..BootstrapConfig::get().served_launch()
 				},
 			};
@@ -236,9 +242,36 @@ pub struct PageRuntimeQuery<'w, 's> {
 	layouts: Query<'w, 's, &'static Layout>,
 	linked: LinkedPackageQuery<'w, 's>,
 	repos: AncestorQuery<'w, 's, &'static PackageRepo>,
+	#[cfg(feature = "json")]
+	commit_routes: Query<'w, 's, (), With<CommitFileRoute>>,
 }
 
 impl PageRuntimeQuery<'_, '_> {
+	/// Whether the page being rendered is served by its package's source
+	/// launch, which commits a file its author writes through its records
+	/// route ([`CommitFileRoute`]), so the page's runtime offers the commit
+	/// (`--source-origin`).
+	pub fn commits_files(&self) -> bool {
+		let Some(cx) =
+			self.stack.as_ref().and_then(|stack| stack.try_current())
+		else {
+			return false;
+		};
+		cfg_if! {
+			if #[cfg(feature = "json")] {
+				let served = !self.commit_routes.is_empty();
+			} else {
+				// no records route without json, so no commit through one
+				let served = false;
+			}
+		}
+		served
+			&& self
+				.linked
+				.get(cx.route())
+				.is_ok_and(|linked| linked.is_source_launch())
+	}
+
 	/// The repo the runtime serving the page read its package from, where it
 	/// booted from records ([`PackageRepo`]).
 	pub fn repo(&self) -> Option<&PackageRepo> {

@@ -47,7 +47,28 @@ impl PackageCompiler {
 						decl.name
 					)
 				})?;
-			decl.fields = Some(schema.schema);
+			// self-contained, so a store checks a record against them with
+			// no resolver, each document they name inlined
+			let lookup = |named: &FwdPath| {
+				documents
+					.iter()
+					.find(|document| document.path == *named)
+					.and_then(|document| {
+						document.record.try_get::<DocumentSchema>().ok()?
+					})
+					.map(|schema| schema.schema)
+			};
+			let fields = schema
+				.schema
+				.resolve_documents(&path)?
+				.inline_documents(&lookup)
+				.map_err(|err| {
+					bevyhow!(
+						"the collection `{}` takes its fields from `{path}`: {err}",
+						decl.name
+					)
+				})?;
+			decl.fields = Some(fields);
 		}
 		declarations.insert(&collections)?;
 		collections.xok()

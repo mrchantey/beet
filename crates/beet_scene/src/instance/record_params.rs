@@ -198,7 +198,8 @@ impl RecordParamsBinder {
 		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
 			return;
 		};
-		entity_mut.remove::<Loading>().insert(RecordParamsBinding {
+		Loading::clear_on(&mut entity_mut);
+		entity_mut.insert(RecordParamsBinding {
 			schema,
 			defaults,
 			base,

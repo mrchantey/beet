@@ -117,30 +117,32 @@ impl LayeredRecord {
 		}
 	}
 
+	/// The id the inline record on `entity` is placed under, placed or not:
+	/// a seed file's record is named by its file, a patch over it wherever
+	/// the file is read, every other by its place. `None` where it has no
+	/// place yet.
+	pub(super) fn inline_id(world: &World, entity: Entity) -> Option<RecordId> {
+		let entity_ref = world.get_entity(entity).ok()?;
+		match (
+			entity_ref.contains::<SeedFile>(),
+			entity_ref
+				.get::<Record>()
+				.and_then(|record| record.id.clone()),
+		) {
+			(true, Some(id @ RecordId::Inline { .. })) => id.xsome(),
+			_ => {
+				let place = SceneTarget::place(world, entity).ok()?;
+				let scene = place.scene().clone()?;
+				RecordId::inline(scene, place.place().clone()).xsome()
+			}
+		}
+	}
+
 	/// Name the inline record on `entity` by its place, and read what is
 	/// stored over its default where its user's records are stored.
 	pub(super) fn place(world: &mut World, entity: Entity) {
-		if world.get_entity(entity).is_err() {
+		let Some(id) = Self::inline_id(world, entity) else {
 			return;
-		}
-		// a seed file's record is named by its file, a patch over it,
-		// wherever the file is read; every other by its place
-		let id = match (
-			world.entity(entity).contains::<SeedFile>(),
-			world
-				.get::<Record>(entity)
-				.and_then(|record| record.id.clone()),
-		) {
-			(true, Some(id @ RecordId::Inline { .. })) => id,
-			_ => {
-				let Ok(place) = SceneTarget::place(world, entity) else {
-					return;
-				};
-				let Some(scene) = place.scene().clone() else {
-					return;
-				};
-				RecordId::inline(scene, place.place().clone())
-			}
 		};
 		let RecordId::Inline { scene, .. } = &id else {
 			return;
@@ -164,11 +166,15 @@ impl LayeredRecord {
 		world
 			.resource_mut::<RecordOrphans>()
 			.recheck(scene, &records);
-		world.entity_mut(entity).insert(Self {
+		// its surface's first paint waits for the read, past a seed file's
+		// own clear, so a server never paints the default under an edit
+		let mut entity_mut = world.entity_mut(entity);
+		entity_mut.insert(Self {
 			records: records.clone(),
 			loaded: false,
 			stored: None,
 		});
+		Loading::hold(&mut entity_mut);
 		world.entity_mut(entity).run_async_local(
 			async move |entity: AsyncEntity| -> Result {
 				let read = async {
@@ -179,12 +185,17 @@ impl LayeredRecord {
 				}
 				.await;
 				entity
-					.with_world(move |world, entity| match read {
-						Ok((stored, drafted)) => {
-							Self::load(world, entity, &id, stored);
-							Self::mark_unsaved(world, entity, drafted);
+					.with_world(move |world, entity| {
+						match read {
+							Ok((stored, drafted)) => {
+								Self::load(world, entity, &id, stored);
+								Self::mark_unsaved(world, entity, drafted);
+							}
+							Err(failure) => Self::fail(world, entity, failure),
 						}
-						Err(failure) => Self::fail(world, entity, failure),
+						if let Ok(mut entity) = world.get_entity_mut(entity) {
+							Loading::release(&mut entity);
+						}
 					})
 					.await
 			},

@@ -131,11 +131,19 @@ impl Plugin for SceneStorePlugin {
 				crate::instance::RecordParamsBinder::record_params_inserted,
 			)
 			.add_observer(crate::instance::RecordParamsBinder::record_inserted)
+			// a record is placed inside the sync pass, so a settle, and the
+			// render after it, waits on the read of its layers it starts
 			.add_systems(
-				Update,
+				RecordSync,
 				(
 					LayeredRecord::place_added,
 					crate::instance::NamedRecords::place_added,
+				)
+					.in_set(RecordSyncSet::Read),
+			)
+			.add_systems(
+				Update,
+				(
 					RecordRows::list_added,
 					RecordRows::list_on_refresh,
 					SceneLayers::lay,

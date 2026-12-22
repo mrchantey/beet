@@ -98,6 +98,9 @@ impl TuiHost {
 				channel,
 				terminal,
 				PageHost::bundle(size),
+				// the session's own layer, as a served terminal's surface
+				// carries it
+				SessionTheme::layer(),
 				Navigator::in_world(router, "/"),
 				// deterministic frames whatever terminal runs the tests
 				KittyGraphicsSupport { enabled: false },
@@ -358,6 +361,8 @@ impl SurfaceHost for TuiHost {
 	}
 
 	async fn location(&mut self) -> String {
+		// a frame first, so a poll of it sees the world move
+		self.app.update();
 		self.current_url().path_and_query()
 	}
 
@@ -443,31 +448,36 @@ impl SurfaceHost for TuiHost {
 	async fn click_control_of(&mut self, label: &str, nth: usize) {
 		// a generated form paints its key above the control it names, and an
 		// empty control has no text to aim at, so the control is found from
-		// its box: down the key's column to the box top, then its bottom, and
-		// a click in the middle of the interior
+		// its box: the first box top below the key, at or right of its
+		// column (a range's number box sits beside its track), then that
+		// box's bottom, and a click in the middle of the interior
 		let (col, row) = self.cell_of_nth(label, nth);
 		let (col, row) = (col as usize, row as usize);
 		let cells = self.cells();
 		let glyph = |row: usize, col: usize| {
 			cells.get(row).and_then(|line| line.get(col)).copied()
 		};
-		let find = |from: usize, corner: char| {
-			(from..cells.len())
-				.find(|&row| glyph(row, col) == Some(corner))
-				.unwrap_or_else(|| {
-					panic!(
-						"no {corner:?} below occurrence {nth} of {label:?} at \
-						 column {col} in frame:\n{}",
-						self.frame()
-					)
-				})
+		let missing = |corner: char| -> ! {
+			panic!(
+				"no {corner:?} below occurrence {nth} of {label:?} at \
+				 column {col} in frame:\n{}",
+				self.frame()
+			)
 		};
-		let top = find(row + 1, '\u{250c}');
-		let bottom = find(top + 1, '\u{2514}');
-		let right = (col + 1..cells[top].len())
+		let (top, left) = (row + 1..cells.len())
+			.find_map(|row| {
+				(col..cells[row].len())
+					.find(|&col| glyph(row, col) == Some('\u{250c}'))
+					.map(|col| (row, col))
+			})
+			.unwrap_or_else(|| missing('\u{250c}'));
+		let bottom = (top + 1..cells.len())
+			.find(|&row| glyph(row, left) == Some('\u{2514}'))
+			.unwrap_or_else(|| missing('\u{2514}'));
+		let right = (left + 1..cells[top].len())
 			.find(|&col| glyph(top, col) == Some('\u{2510}'))
 			.unwrap();
-		self.click(((col + right) / 2) as u32, ((top + bottom) / 2) as u32);
+		self.click(((left + right) / 2) as u32, ((top + bottom) / 2) as u32);
 		self.settle(4);
 	}
 
@@ -552,6 +562,33 @@ impl SurfaceHost for TuiHost {
 			.iter(self.app.world())
 			.filter(|element| element.tag() == tag)
 			.count()
+	}
+
+	async fn picture(&mut self, alt: &str) -> String {
+		self.app.update();
+		self.app
+			.world_mut()
+			.run_system_once_with(
+				|In(alt): In<String>, elements: ElementQuery| {
+					elements.iter().find_map(|element| {
+						let shows = |key: &str| {
+							element
+								.attribute(key)
+								.and_then(|attribute| {
+									attribute.value.as_str().ok()
+								})
+								.map(str::to_string)
+						};
+						(element.tag() == "img"
+							&& shows("alt").as_deref() == Some(alt.as_str()))
+						.then(|| shows("src"))
+						.flatten()
+					})
+				},
+				alt.to_string(),
+			)
+			.unwrap()
+			.unwrap_or_else(|| panic!("the page holds no image {alt:?}"))
 	}
 
 	async fn wait_for_tags(&mut self, tag: &str, count: usize) {

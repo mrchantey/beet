@@ -99,6 +99,10 @@ pub struct BootstrapConfig {
 	pub replica: Option<StoreUri>,
 	/// Watch the entry's sources and live-reload.
 	pub watch: bool,
+	/// The page this launch boots in was served by its package's source
+	/// launch, which writes a file of the package its author commits from
+	/// the page through its records route, so the page offers the commit.
+	pub source_origin: bool,
 	/// Which declared servers boot.
 	pub server: Option<ServerFilter>,
 	/// The opening route a freshly-opened tui/ssh surface navigates to.
@@ -141,6 +145,7 @@ impl Default for BootstrapConfig {
 			package_cid: None,
 			replica: None,
 			watch: false,
+			source_origin: false,
 			server: None,
 			path: None,
 			host: None,
@@ -453,10 +458,16 @@ impl BootstrapConfig {
 		};
 		self.render(&mut push);
 		// bare flags: `--watch` parses back as a flag, so no value is rendered.
-		for (field, set) in [("watch", self.watch), ("headless", self.headless)]
-		{
+		for (field, set) in [
+			("watch", self.watch),
+			("source_origin", self.source_origin),
+			("headless", self.headless),
+		] {
 			if set {
-				argv.push(SmolStr::from(format!("--{field}")));
+				argv.push(SmolStr::from(format!(
+					"--{}",
+					field_name_ext::flag(field)
+				)));
 			}
 		}
 		for token in &argv {
@@ -544,6 +555,10 @@ impl BootstrapConfig {
 		self.render(&mut push);
 		// a flag's text is `true`, the one spelling a bool reads
 		push("watch", self.watch.then(|| "true".to_string()));
+		push(
+			"source_origin",
+			self.source_origin.then(|| "true".to_string()),
+		);
 		push("headless", self.headless.then(|| "true".to_string()));
 		pairs
 	}
@@ -572,7 +587,7 @@ impl BootstrapConfig {
 	/// selection, the opening path) is visible on argv, ambient service config
 	/// (the bind address, the ports, the stage) rides env.
 	///
-	/// The dev-harness fields (`entry`, `watch`, `tls_dir`,
+	/// The dev-harness fields (`entry`, `watch`, `source_origin`, `tls_dir`,
 	/// `headless`, `screenshot*`) belong to neither deploy channel and
 	/// are dropped: a deploy has no use for them, and a deployed process probes
 	/// its package store for the entry rather than being told.
@@ -746,6 +761,7 @@ mod test {
 			package_cid: Some(Cid::raw(b"release")),
 			replica: Some(StoreUri::parse("fs:/tmp/replica").unwrap()),
 			watch: true,
+			source_origin: true,
 			server: Some(ServerFilter::new("http,ssh")),
 			path: Some("/docs".into()),
 			host: Some("0.0.0.0".parse().unwrap()),

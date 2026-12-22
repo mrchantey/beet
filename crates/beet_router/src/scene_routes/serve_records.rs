@@ -42,12 +42,34 @@ use beet_scene::prelude::*;
 /// package's scenes, read alone. A browser request from
 /// another site's page is a `403` ([`SameOrigin`]), and a body longer than
 /// [`Self::MAX_BODY`] a `413`.
+///
+/// Where the package runs from its author's source, a fourth method writes a
+/// file of the package as their commit ([`RecordsClient::COMMIT_FILE`]),
+/// so a page it served commits where its author works: answered for a caller
+/// on this machine alone ([`ServeRecords::assert_author`]), and refused by
+/// every other launch.
 #[template]
 pub fn ServeRecords() -> impl Bundle {
 	children![
 		ServeRecords::method(&RecordsClient::GET_RECORD),
 		ServeRecords::method(&RecordsClient::LIST_RECORDS),
 		ServeRecords::method(&RecordsClient::CHANGE_RECORD),
+		(
+			route::exchange(
+				&format!(
+					"{}/{}",
+					RecordsClient::PATH,
+					RecordsClient::COMMIT_FILE
+				),
+				Action::<Request, Response>::new_async(
+					async move |cx: ActionContext<Request>| -> Result<Response> {
+						let route = cx.caller.clone();
+						ServeRecords::commit_file(&route, cx.take()).await
+					},
+				),
+			),
+			CommitFileRoute,
+		),
 		route::exchange(
 			ServeRecords::DID_DOCUMENT,
 			Action::<Request, Response>::new_async(
@@ -85,6 +107,12 @@ impl CommittedRecord {
 			.map(|committed| committed.value.clone())
 	}
 }
+
+/// Marks the route a source launch commits its author's files through
+/// ([`RecordsClient::COMMIT_FILE`]), so a page it serves knows to offer the
+/// commit.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct CommitFileRoute;
 
 impl ServeRecords {
 	/// The longest change body read.
@@ -150,6 +178,133 @@ impl ServeRecords {
 				"serviceEndpoint": (format!("https://{host}")),
 			}],
 		}))
+	}
+
+	/// Write the file a [`FileCommit`] names as its author's commit, as a
+	/// commit in this launch writes it: a new file refused where one is
+	/// held, else a write into the file held. Refused unless the package
+	/// runs here from its author's source and the caller is its author
+	/// ([`assert_author`](Self::assert_author)).
+	async fn commit_file(
+		route: &AsyncEntity,
+		request: Request,
+	) -> Result<Response> {
+		SameOrigin::check(request.parts())?;
+		if *request.method() != HttpMethod::Post {
+			return Err(HttpError::new(
+				StatusCode::METHOD_NOT_ALLOWED,
+				format!("`{}` is called by POST", RecordsClient::COMMIT_FILE),
+			)
+			.into());
+		}
+		Self::assert_author(&request)?;
+		let (_, body) = request.into_parts();
+		let commit: FileCommit = MediaType::Json
+			.deserialize(&body.into_bytes_within(Self::MAX_BODY).await?)
+			.map_err(|err| {
+				HttpError::bad_request(format!("commit body: {err}"))
+			})?;
+		let FileCommit {
+			path,
+			document,
+			create,
+		} = commit;
+		if path.extension() != Some("json") {
+			return Err(HttpError::bad_request(format!(
+				"`{path}` is no json document a commit writes"
+			))
+			.into());
+		}
+		let (_, bytes) = document.to_bytes(MediaType::Json)?.take();
+		let blob = route
+			.with_state::<(LinkedPackageQuery, PackageFilesQuery), _>({
+				let path = path.clone();
+				move |entity, (linked, files)| -> Result<Blob> {
+					if !linked
+						.get(entity)
+						.is_ok_and(|linked| linked.is_source_launch())
+					{
+						return Err(HttpError::new(
+							StatusCode::NOT_FOUND,
+							"the package runs here from no source of its \
+							 author's, so commits no file",
+						)
+						.into());
+					}
+					files.resolve(entity, &DocPath::from(path))
+				}
+			})
+			.await??;
+		match (create, blob.exists().await?) {
+			(true, true) => {
+				return Err(HttpError::new(
+					StatusCode::CONFLICT,
+					format!(
+						"`{path}` is held: a new file takes a name of its own"
+					),
+				)
+				.into());
+			}
+			(false, false) => {
+				return Err(HttpError::new(
+					StatusCode::NOT_FOUND,
+					format!("the package holds no `{path}` to commit into"),
+				)
+				.into());
+			}
+			_ => {}
+		}
+		blob.insert(bytes).await?;
+		Self::no_store(Response::ok()).xok()
+	}
+
+	/// Refuse `request` unless its caller is the package's author on this
+	/// machine: accepted from it, forwarded by no proxy ([`PeerAddr::is_local`]),
+	/// and addressing it by a loopback host, so neither a tunnel to the
+	/// launch nor a page of another site's name rebound to this machine
+	/// passes, the page's own origin checked beside ([`SameOrigin`]).
+	///
+	/// ## Errors
+	/// Errors with a `403` naming what the caller lacks.
+	pub fn assert_author(request: &Request) -> Result {
+		let refuse = |reason: &str| -> Result {
+			Err(HttpError::new(
+				StatusCode::FORBIDDEN,
+				format!(
+					"a file is committed by its author on the machine running \
+					 its package from source, and {reason}"
+				),
+			)
+			.into())
+		};
+		if !PeerAddr::is_local(request) {
+			return refuse("this request came from elsewhere");
+		}
+		let host = request
+			.headers()
+			.get::<header::Host>()
+			.and_then(Result::ok)
+			.unwrap_or_default();
+		match Self::is_loopback_host(&host) {
+			true => OK,
+			false => refuse(&format!("`{host}` is no name of this machine")),
+		}
+	}
+
+	/// Whether `host`, a `Host` header with any port, names this machine:
+	/// `localhost`, a name beneath it or a loopback address.
+	fn is_loopback_host(host: &str) -> bool {
+		let name = match host.strip_prefix('[') {
+			Some(bracketed) => bracketed
+				.split_once(']')
+				.map_or(bracketed, |(name, _)| name),
+			None => host.rsplit_once(':').map_or(host, |(name, _)| name),
+		};
+		name.eq_ignore_ascii_case("localhost")
+			|| name.to_ascii_lowercase().ends_with(".localhost")
+			|| name
+				.parse::<core::net::IpAddr>()
+				.is_ok_and(|ip| ip.is_loopback())
 	}
 
 	/// Answer `request`, a call of one of the records' methods.
@@ -957,8 +1112,95 @@ mod test {
 			.unwrap();
 	}
 
-	/// A signed site's accounts, each calling by its PDS's service auth.
-	#[cfg(feature = "atproto")]
+	/// A commit of `path` to the source launch, `create` a new file, from a
+	/// client at `peer` addressing it as `host`.
+	fn commit(path: &str, create: bool, peer: [u8; 4], host: &str) -> Request {
+		let commit = FileCommit {
+			path: FwdPath::new(path).unwrap(),
+			document: SeedDocument::new(
+				ValueSchema::document(fwd_path!("design/Note.bsx")),
+				value!({ "text": "hi" }),
+			),
+			create,
+		};
+		let request = Request::post(
+			format!("{}/{}", RecordsClient::PATH, RecordsClient::COMMIT_FILE)
+				.as_str(),
+		)
+		.with_header_raw("host", host)
+		.with_body(MediaType::Json.serialize(&commit).unwrap())
+		.with_content_type(MediaType::Json);
+		PeerAddr(StreamAddr::from(core::net::SocketAddr::from((peer, 5000))))
+			.stamp(request)
+	}
+
+	/// A source launch writes a file its author commits from a page it
+	/// served, a new one refused where one is held, and refuses a caller
+	/// elsewhere, a proxied one and one naming another host, so a tunnel or
+	/// a rebound name commits nothing.
+	#[beet_core::test]
+	async fn commits_a_file_for_its_author_alone() {
+		let (mut world, router, _) = site().await;
+		let path = "design/note/hello.json";
+		for refused in [
+			commit(path, true, [203, 0, 113, 7], "localhost:8337"),
+			commit(path, true, [127, 0, 0, 1], "evil.example:8337"),
+			commit(path, true, [127, 0, 0, 1], "localhost:8337")
+				.with_header_raw("x-forwarded-for", "203.0.113.7"),
+		] {
+			send(&mut world, router, refused)
+				.await
+				.status()
+				.xpect_eq(StatusCode::FORBIDDEN);
+		}
+		send(
+			&mut world,
+			router,
+			commit(path, true, [127, 0, 0, 1], "localhost:8337"),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::OK);
+		let blob = world
+			.with_state::<PackageFilesQuery, _>(|files| {
+				files.resolve(
+					router,
+					&DocPath::from(fwd_path!("design/note/hello.json")),
+				)
+			})
+			.unwrap();
+		blob.get()
+			.await
+			.unwrap()
+			.xmap(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
+			.xpect_contains(r#""hi""#);
+		send(
+			&mut world,
+			router,
+			commit(path, true, [127, 0, 0, 1], "127.0.0.1:8337"),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::CONFLICT);
+		send(
+			&mut world,
+			router,
+			commit(
+				"design/note/absent.json",
+				false,
+				[127, 0, 0, 1],
+				"[::1]:8337",
+			),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	/// A signed site's accounts, each calling by its PDS's service auth,
+	/// their documents answered by a directory served from a socket, so
+	/// native alone.
+	#[cfg(all(feature = "atproto", not(target_arch = "wasm32")))]
 	mod service_auth {
 		use super::*;
 

@@ -268,9 +268,17 @@ impl SourceFieldRef {
 	}
 }
 
+/// The host a [`SourceFieldRef`] last read, so a binding retargeted onto
+/// another host (a [`RecordRef`] moved, a record landing nearer) reads it
+/// though the host itself is unchanged. Runtime only, inserted by
+/// [`sync_source_field_refs`].
+#[derive(Component)]
+pub(crate) struct SourceHost(Entity);
+
 /// Mirror each [`SourceFieldRef`]'s source record field into its co-located
-/// [`Value`], gated on the source record's change tick (plus the initial
-/// sync on insert) and an inequality guard.
+/// [`Value`], gated on the source record's change tick, the initial sync on
+/// insert and a retarget onto another host ([`SourceHost`]), then an
+/// inequality guard.
 ///
 /// Runs after [`sync_record_to_local`] so a same-pass conflict with the
 /// co-located [`FieldRef`]'s read path resolves source-wins, and before
@@ -280,9 +288,15 @@ pub(super) fn sync_source_field_refs(
 	resolver: RecordResolver,
 	scopes: FieldScopeQuery,
 	hosts: Query<HostRef>,
-	mut sources: Populated<(Entity, Ref<SourceFieldRef>, &mut Value)>,
+	mut sources: Populated<(
+		Entity,
+		Ref<SourceFieldRef>,
+		&mut Value,
+		Option<&mut SourceHost>,
+	)>,
+	mut commands: Commands,
 ) -> Result {
-	for (entity, source, mut value) in sources.iter_mut() {
+	for (entity, source, mut value, last) in sources.iter_mut() {
 		// a reserved subject never occurs here: the props machinery only
 		// produces fixed subjects, and lazy resolution is component-sync only.
 		let Some(subject) = source.subject.fixed(entity) else {
@@ -304,8 +318,20 @@ pub(super) fn sync_source_field_refs(
 		else {
 			continue;
 		};
-		// only an actually-changed source (or a fresh binding) reads
-		if !host.is_changed() && !source.is_added() {
+		// only an actually-changed source, a fresh binding or one retargeted
+		// onto another host reads
+		let retargeted = match last {
+			Some(mut last) if last.0 != doc_entity => {
+				last.0 = doc_entity;
+				true
+			}
+			Some(_) => false,
+			None => {
+				commands.entity(entity).insert(SourceHost(doc_entity));
+				true
+			}
+		};
+		if !host.is_changed() && !source.is_added() && !retargeted {
 			continue;
 		}
 		// scopes at the subject apply, matching the authored tag site
@@ -390,6 +416,44 @@ mod test {
 			.unwrap()
 			.clone()
 			.xpect_eq(Value::Str("Alice".into()));
+	}
+
+	/// A binding retargeted onto a record changed while it bound another
+	/// reads it, though nothing changes the frame it moves.
+	#[crate::test]
+	fn follows_a_retargeted_ref() {
+		let mut world = RecordPlugin::world();
+		let alice = world
+			.spawn(Record::inline(value!({ "name": "Alice" })))
+			.id();
+		let bob = world.spawn(Record::inline(value!({ "name": "Bob" }))).id();
+		let holder = world.spawn(RecordRef(alice)).id();
+		let binding = world
+			.spawn((
+				ChildOf(holder),
+				Value::default(),
+				SourceFieldRef::new("name"),
+			))
+			.id();
+		world.update_local();
+		world.entity_mut(bob).get_mut::<Record>().unwrap().value =
+			value!({ "name": "Carol" });
+		world.update_local();
+		world
+			.entity(binding)
+			.get::<Value>()
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::Str("Alice".into()));
+
+		world.entity_mut(holder).insert(RecordRef(bob));
+		world.update_local();
+		world
+			.entity(binding)
+			.get::<Value>()
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::Str("Carol".into()));
 	}
 
 	#[crate::test]

@@ -553,8 +553,8 @@ mod test {
 	}
 
 	/// A shape filled by a token aliasing a tone follows that tone's
-	/// variable overridden in a doubled `:root`, as `theme.js` applies a
-	/// visitor's theme in the browser with no world.
+	/// variable overridden in a doubled `:root`, as a stylesheet laid over
+	/// the page's would recolor it with no world.
 	#[cfg(feature = "style")]
 	#[beet_core::test(browser)]
 	fn an_alias_follows_an_overridden_tone() {
@@ -614,7 +614,7 @@ mod test {
 			channel(tone.green),
 			channel(tone.blue)
 		));
-		// `theme.js`'s override of the tone a visitor's key derives
+		// an override of the tone a changed key derives
 		let overrides = document_ext::create_element("style");
 		overrides.set_text_content(Some(
 			":root:root{--org-beet-ui-themeTones-primary-24:#ff0000;}",

@@ -1,10 +1,11 @@
-//! [`RowMark`]: where a listed row's record lives, and [`OpenedRow`], the
-//! row its list has open.
+//! [`RowMark`]: where a listed row's record lives, [`OpenedRow`], the row
+//! its list has open, and [`CommittableRow`], a file its author may commit.
 use crate::prelude::*;
 
-/// Where a listed row's record lives (design item 348), marking the row and
-/// each element of it, which carries its [`class`](Self::class) on the web
-/// and leads with its [word](Self::as_str), ie `[changed]`, on a terminal.
+/// Where a listed row's record lives (design item 348), marking the row's
+/// element, which carries its [`class`](Self::class) on the web and leads
+/// with its [word](Self::as_str), ie `[changed]`, on a terminal, so a rule
+/// reaches what sits in it by `within`.
 /// What a row offers follows from it: a `published` file opens and saves as,
 /// a `changed` one also reverts, and a record the user `created` also saves,
 /// renames and deletes.
@@ -44,7 +45,7 @@ impl RowMark {
 	fn classes(&self) -> [ClassName; 1] { [self.class()] }
 }
 
-/// Marks the row its list has open, and each element of it.
+/// Marks the row its list has open, its element carrying the class.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
 #[component(
 	on_insert = Classes::mark(OpenedRow::classes),
@@ -55,6 +56,25 @@ pub struct OpenedRow;
 impl OpenedRow {
 	/// The class the open row carries.
 	pub const CLASS: ClassName = ClassName::new_static("record-open");
+
+	fn classes(&self) -> [ClassName; 1] { [Self::CLASS] }
+}
+
+/// Marks a listed row its author may commit into the package, its list's
+/// package run from their source here or by the launch serving the page: a
+/// file into itself, and any row as a new file under its list's name
+/// ([`CommitRecord`]). Its element carries the class, so a page offers the
+/// commit there alone.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+#[component(
+	on_insert = Classes::mark(CommittableRow::classes),
+	on_discard = Classes::unmark(CommittableRow::classes)
+)]
+pub struct CommittableRow;
+
+impl CommittableRow {
+	/// The class a committable row carries.
+	pub const CLASS: ClassName = ClassName::new_static("record-committable");
 
 	fn classes(&self) -> [ClassName; 1] { [Self::CLASS] }
 }

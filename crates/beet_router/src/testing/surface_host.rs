@@ -43,7 +43,9 @@ pub trait SurfaceHost {
 	/// Click into the first form control holding `value`, or showing it as
 	/// its placeholder while empty, its caret at the end.
 	async fn click_control(&mut self, value: &str);
-	/// Click into the control the `nth` (0-based) label `label` names.
+	/// Click into the control the `nth` (0-based) label `label` names, a
+	/// range's number box rather than its track, the caret at the end of
+	/// its text.
 	async fn click_control_of(&mut self, label: &str, nth: usize);
 	/// Choose `option` in the last select showing `current`.
 	async fn choose(&mut self, current: &str, option: &str);
@@ -79,6 +81,48 @@ pub trait SurfaceHost {
 	async fn count_tag(&mut self, tag: &str) -> usize;
 	/// Wait until the page holds `count` elements of `tag`.
 	async fn wait_for_tags(&mut self, tag: &str, count: usize);
+	/// The url the first image whose alternative text is `alt` shows, ie
+	/// a drawing's `data:` url, read for a change only a picture shows.
+	async fn picture(&mut self, alt: &str) -> String;
+	/// Wait until the first image whose alternative text is `alt` shows
+	/// a url other than `from`, answering it.
+	async fn wait_for_picture(&mut self, alt: &str, from: &str) -> String {
+		poll_ext::poll_async_with(
+			async || {
+				let url = self.picture(alt).await;
+				Ok(match url != from {
+					true => ControlFlow::Break(url),
+					false => ControlFlow::Continue(()),
+				})
+			},
+			Duration::from_secs(30),
+			Duration::from_millis(100),
+		)
+		.await
+		.unwrap_or_else(|err| {
+			panic!("the picture {alt:?} never changed: {err}")
+		})
+	}
+	/// Wait until the address the surface shows carries `needle`, ie a
+	/// change a record's url writes.
+	async fn wait_for_location(&mut self, needle: &str) {
+		let mut last = String::new();
+		poll_ext::poll_async_with(
+			async || {
+				last = self.location().await;
+				Ok(match last.contains(needle) {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				})
+			},
+			Duration::from_secs(30),
+			Duration::from_millis(100),
+		)
+		.await
+		.unwrap_or_else(|err| {
+			panic!("the address never carried {needle:?}, last {last:?}: {err}")
+		})
+	}
 	/// The color the first text showing `text` is painted in, `None` where
 	/// the surface paints it in its own default, read for a change of
 	/// style no text shows, ie a theme's.

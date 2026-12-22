@@ -458,8 +458,8 @@ binary serves the records and the comments (`atproto`).
 		homepage="https://beet.org"
 		repository="https://github.com/mrchantey/beet"/>
 	<!-- a user's own versions of the logo, each a record of the fields of
-	     `design/Logo.bsx` -->
-	<Collection name="org.beet.site.logo" key="tid" fields="design/Logo.bsx"/>
+	     `design/Logo.bsx`, under the name they give it, else a minted one -->
+	<Collection name="org.beet.site.logo" fields="design/Logo.bsx"/>
 	<!-- the logo, the published design `design/logo/default.json` drawn in
 	     the theme's tones by `scripts/logo.js` (the designer at
 	     /docs/design/logo loads the same file), handed the `ThemeTones`

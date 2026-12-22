@@ -2,7 +2,7 @@
 //! the in-house replacement for the retired playwright `verify_client.js`:
 //! drive the live site through the webdriver, fail on any client error, and
 //! prove the counter page's first paint and its click round trip through the
-//! runtime it boots, the logo designer's controls, the palette editor's
+//! runtime it boots, the logo designer's first paint and shared url, the palette editor's
 //! stored key (the inspector aimed at the site's theme), the header logo
 //! following the page's tone variables, the home
 //! page's visit count, in-page navigability, stage-specific visibility of the
@@ -368,7 +368,7 @@ async fn verify_presentation_videos(page: &mut Browser) {
 				const width = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
 				const box = frame.getBoundingClientRect();
 				const faults = [];
-				if (Math.abs(box.width - Math.min(width, cap)) > 1)
+				if (Math.abs(box.width - width) > 1)
 					faults.push(`${frame.src}: ${box.width}px wide in a ${width}px column`);
 				if (Math.abs(box.left + box.width / 2 - (left + width / 2)) > 1)
 					faults.push(`${frame.src}: not centered`);
@@ -385,58 +385,55 @@ async fn verify_presentation_videos(page: &mut Browser) {
 	.xpect_empty();
 }
 
-/// The logo designer builds its controls from the page's prototypes, lays
-/// each knob out as one row, and redraws when a knob or its value changes.
+/// The logo designer paints the published design before its runtime boots,
+/// and a shared url reopens the design it carries: the open design's knob
+/// reads the shared value and the picture is drawn from it.
 async fn verify_logo_designer(page: &mut Page, base: &str) {
+	let picture = async |page: &mut Page| {
+		page.find(r#"img[alt="Background"][src]"#).await;
+		page.evaluate_value(
+			r#"document.querySelector('img[alt="Background"]').getAttribute('src')"#,
+		)
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string()
+	};
 	page.navigate(&format!("{base}/docs/design/logo"))
 		.await
 		.unwrap();
-	page.find("#logo-knob-gap").await;
-	page.evaluate_value(
-		r#"(async () => {
-			const faults = [];
-			// a redraw lands once the theme tones resolve
-			const settle = () => new Promise(resolve => setTimeout(resolve, 100));
-			const preview = () => document.querySelector('#logo-preview').innerHTML;
-			const range = document.querySelector('#logo-knob-gap');
-			const value = range.parentElement.querySelector('input[type=number]');
-			// a prototype's own marker never reaches a clone
-			if (document.querySelectorAll('#logo-controls [data-prototype]').length)
-				faults.push('a clone kept its data-prototype');
-			// label, range and value share one row
-			const row = [range.labels[0], range, value].map(el => el.getBoundingClientRect());
-			if (row.some(rect => rect.bottom < row[1].top || rect.top > row[1].bottom))
-				faults.push('the gap knob is not one row');
-			// dragging the range redraws and moves the value
-			const before = preview();
-			range.value = 0.3;
-			range.dispatchEvent(new Event('input'));
-			await settle();
-			if (preview() === before) faults.push('the range did not redraw');
-			if (value.value !== '0.3') faults.push(`the value reads ${value.value}`);
-			// typing the value moves the range
-			value.value = 0.1;
-			value.dispatchEvent(new Event('input'));
-			await settle();
-			if (range.value !== '0.1') faults.push(`the range reads ${range.value}`);
-			// an edit that is not an object is flagged, not loaded
-			const changed = document.querySelector('#logo-changed');
-			changed.value = '[';
-			changed.dispatchEvent(new Event('input'));
-			if (document.querySelector('#logo-changed-error').hidden)
-				faults.push('invalid json was not flagged');
-			changed.dispatchEvent(new Event('blur'));
-			return faults;
-		})()"#,
+	// the first paint holds the published drawing, no boot needed
+	let published = picture(page).await;
+	page.navigate(&format!(
+		"{base}/docs/design/logo?design=default&beets.gap=0.3"
+	))
+	.await
+	.unwrap();
+	until_booted(page).await;
+	page.find(r#"input[name="beets.gap"]"#).await;
+	poll_ext::poll_async_with(
+		async || {
+			let gap = page
+				.evaluate_value(
+					r#"document.querySelector('input[name="beets.gap"]').value"#,
+				)
+				.await?
+				.as_str()?
+				.to_string();
+			let shared = picture(page).await;
+			Ok(match gap == "0.3" && shared != published {
+				true => core::ops::ControlFlow::Break(()),
+				false => core::ops::ControlFlow::Continue(()),
+			})
+		},
+		Duration::from_secs(30),
+		Duration::from_millis(250),
 	)
 	.await
-	.unwrap()
-	.as_list()
-	.unwrap()
-	.iter()
-	.filter_map(|fault| fault.as_str().ok().map(str::to_string))
-	.collect::<Vec<_>>()
-	.xpect_empty();
+	.unwrap_or_else(|err| {
+		panic!("the shared url did not reopen its design: {err}")
+	});
 }
 
 /// Wait until the page's runtime has booted: the world takes the pre-boot

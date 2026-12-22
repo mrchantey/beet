@@ -53,6 +53,7 @@
 
 mod browser;
 mod chrome;
+mod clipboard;
 // `code_snippet` calls `SyntaxHighlighting`, which is native-only (tree-sitter),
 // so mirror its `not(wasm32)` gate.
 #[cfg(all(
@@ -94,6 +95,7 @@ mod widget_plugin;
 
 pub use browser::*;
 pub use chrome::*;
+pub use clipboard::*;
 #[cfg(all(
 	feature = "net",
 	feature = "syntax_highlighting",

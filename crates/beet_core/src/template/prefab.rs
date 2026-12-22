@@ -178,20 +178,24 @@ impl Prefab {
 
 	/// [`clone_under`](Self::clone_under), the clone being the prefab's
 	/// content as cloning HTML's `template.content` is: a `<template>` root
-	/// loses its [`Element`], so it renders as its children alone.
+	/// loses its [`Element`], so it renders as its children alone. The root
+	/// bundle lands once the content is in place, so what it marks, ie a
+	/// row's class ([`Classes::mark`]), finds the elements it renders as.
 	pub fn clone_content_under(
 		world: &mut World,
 		prefab: Entity,
 		target: Entity,
 		root_bundle: impl Bundle,
 	) -> Result<PrefabClone> {
-		let clone = Self::clone_under(world, prefab, target, root_bundle)?;
-		if world
-			.get::<Element>(clone.root)
+		let clone = Self::clone_under(world, prefab, target, ())?;
+		let mut root = world.entity_mut(clone.root);
+		if root
+			.get::<Element>()
 			.is_some_and(|element| element.tag() == "template")
 		{
-			world.entity_mut(clone.root).remove::<Element>();
+			root.remove::<Element>();
 		}
+		root.insert(root_bundle);
 		clone.xok()
 	}
 

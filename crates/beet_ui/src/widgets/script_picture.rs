@@ -18,9 +18,10 @@ use bevy::ecs::world::DeferredWorld;
 /// ```
 ///
 /// The drawing's `props` are the nearest instance's ([`RecordPath::Props`]),
-/// what its [`Instance`] passed, with each of `overrides` assigned over them
-/// by field path, so a comparison picture overrides one field of the same
-/// value and never needs a second drawing: `overrides={gap: 0}`. Each of
+/// what its [`Instance`] passed, with `overrides` merged over them, a map
+/// recursively, so a comparison picture overrides one field of the same
+/// value and never needs a second drawing:
+/// `overrides={colors: {background_opacity: 0}}`. Each of
 /// `resources` is handed beside `props` by name, read from the picture's
 /// scope ([`ReflectName::read_scoped`]), so a picture under a themed subtree
 /// draws in that subtree's tones.
@@ -29,9 +30,19 @@ use bevy::ecs::world::DeferredWorld;
 /// graphics terminal rasterises through its kitty path. The first drawing is
 /// part of the build, holding [`Ready`] until it lands, so a served page
 /// carries the picture. After that a change to a consumed input (the props,
-/// a named resource, this declaration) redraws it, and a change leaving the
-/// input as it was draws nothing. Drawings never pile up: at most one is in
+/// a named resource, this declaration) redraws it, the picture [`Loading`]
+/// while it draws so a tab's first paint shows the drawing it adopts, and a
+/// change leaving the input as it was draws nothing. Drawings never pile up: at most one is in
 /// flight and one queued behind it, the queued one the newest input.
+///
+/// With `download` the drawing is a link saving it under that file name
+/// rather than an image, its children the link's content, so what is shown
+/// is what downloads:
+///
+/// ```html
+/// <ScriptPicture src="scripts/logo.js" call="BeetLogo.svg"
+/// 	resources=["ThemeTones"] download="beet-logo.svg">Download svg</ScriptPicture>
+/// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
 #[require(PictureDraws, ScriptCall)]
@@ -44,12 +55,17 @@ pub struct ScriptPicture {
 	/// The resources the script is handed, each by a short or full type path.
 	#[reflect(default)]
 	pub resources: Vec<ReflectName>,
-	/// Values assigned over the props by dotted field path, ie `stem.height`.
+	/// Values merged over the props, a map recursively and anything else
+	/// replaced, so `{stem: {height: 0.8}}` overrides one field of `stem`.
 	#[reflect(default)]
 	pub overrides: Map,
 	/// The picture's alternative text.
 	#[reflect(default)]
 	pub alt: SmolStr,
+	/// The file name the drawing downloads as, a link in place of the
+	/// image where set.
+	#[reflect(default)]
+	pub download: SmolStr,
 }
 
 /// What a [`ScriptPicture`] shows and holds.
@@ -57,19 +73,23 @@ pub struct ScriptPicture {
 struct PictureDraws {
 	/// The first drawing's hold on the build, until it lands.
 	first: Option<PendingGuard>,
-	/// The `<img>` showing the picture, once one has landed.
-	image: Option<Entity>,
+	/// The `<img>` showing the picture, or the `<a>` downloading it, once
+	/// one has landed.
+	shown: Option<Entity>,
 }
 
-/// Registers the picture and its redraws, served at the async sync point
-/// its drawings land at.
+/// Registers the picture and its redraws, made in each [`RecordSync`] pass
+/// once the bindings valuing its props have synced, so a settle, and the
+/// paint it precedes, waits on the drawing a record just changed.
 impl TypeInstaller for ScriptPicture {
 	fn install(app: &mut App) {
 		app.install_types::<AsyncPlugin>()
 			.register_type::<Self>()
 			.add_systems(
-				Update,
-				ScriptCall::recall::<Self>.run_if(any_with_component::<Self>),
+				RecordSync,
+				ScriptCall::recall::<Self>
+					.run_if(any_with_component::<Self>)
+					.in_set(RecordSyncSet::Apply),
 			);
 	}
 }
@@ -79,7 +99,7 @@ impl ScriptCaller for ScriptPicture {
 	fn call(&self) -> &SmolStr { &self.call }
 	fn resources(&self) -> &[ReflectName] { &self.resources }
 
-	/// The nearest instance's props with the overrides assigned.
+	/// The nearest instance's props with the overrides merged.
 	fn props(
 		&self,
 		world: &mut World,
@@ -90,12 +110,7 @@ impl ScriptCaller for ScriptPicture {
 			.get::<Props>(instance)
 			.map(|props| props.0.clone())
 			.unwrap_or_else(|| Value::Map(default()));
-		for (path, value) in self.overrides.iter() {
-			props.set_path(
-				&FieldPath::parse(path).into_inner(),
-				value.clone(),
-			)?;
-		}
+		props.merge(Value::Map(self.overrides.clone()));
 		props.xsome().xok()
 	}
 
@@ -112,9 +127,20 @@ impl ScriptCaller for ScriptPicture {
 			.is_some_and(|ticks| ticks.is_changed(last_run, this_run))
 	}
 
+	/// Marked [`Loading`] while it draws, so a settle and a paint wait for
+	/// the drawing its props just asked for.
+	fn started(world: &mut World, entity: Entity) {
+		if let Ok(mut entity) = world.get_entity_mut(entity) {
+			entity.insert(Loading::InFlight);
+		}
+	}
+
 	/// Show the svg answered, resolving the first drawing's hold on the
 	/// build. A failed first drawing is a failed build.
 	fn land(world: &mut World, entity: Entity, answer: Result<Value>) {
+		if let Ok(mut entity) = world.get_entity_mut(entity) {
+			Loading::clear_on(&mut entity);
+		}
 		let first = world
 			.get_mut::<PictureDraws>(entity)
 			.and_then(|mut draws| draws.first.take());
@@ -181,37 +207,61 @@ impl ScriptPicture {
 		})
 	}
 
-	/// Point the `<img>` at `url`, spawning it for the first picture.
+	/// Point the `<img>`, or the `<a>` of a download, at `url`, spawning it
+	/// for the first picture.
 	fn show(world: &mut World, entity: Entity, url: String) {
-		let Some(draws) = world.get::<PictureDraws>(entity) else {
+		let (Some(draws), Some(picture)) =
+			(world.get::<PictureDraws>(entity), world.get::<Self>(entity))
+		else {
 			return;
 		};
-		// each picture a fresh `src`, so its insert observers see every draw
-		let src = draws.image.and_then(|image| {
+		let picture = picture.clone();
+		let attribute = match picture.download.is_empty() {
+			true => "src",
+			false => "href",
+		};
+		// each picture a fresh url, so its insert observers see every draw
+		let shown = draws.shown.and_then(|shown| {
 			world.with_state::<ElementQuery, _>(|elements| {
 				elements
-					.get(image)
+					.get(shown)
 					.ok()?
-					.attribute("src")
-					.map(|src| src.entity)
+					.attribute(attribute)
+					.map(|attribute| attribute.entity)
 			})
 		});
-		match src {
-			Some(src) => {
-				world.entity_mut(src).insert(Value::str(url));
-			}
-			None => {
-				let alt = world
-					.get::<Self>(entity)
-					.map(|picture| picture.alt.to_string())
-					.unwrap_or_default();
-				let image = world
+		if let Some(attribute) = shown {
+			world.entity_mut(attribute).insert(Value::str(url));
+			return;
+		}
+		let shown = match picture.download.is_empty() {
+			true => {
+				let alt = picture.alt.to_string();
+				world
 					.spawn((ChildOf(entity), rsx! { <img src=url alt=alt/> }))
-					.id();
-				if let Some(mut draws) = world.get_mut::<PictureDraws>(entity) {
-					draws.image = Some(image);
-				}
+					.id()
 			}
+			// the declaration's children become the link's content
+			false => {
+				let content = world
+					.get::<Children>(entity)
+					.map(|children| children.to_vec())
+					.unwrap_or_default();
+				let name = picture.download.to_string();
+				let link = world
+					.spawn((
+						ChildOf(entity),
+						rsx! { <a href=url download=name/> },
+					))
+					.id();
+				for child in content {
+					world.entity_mut(child).insert(ChildOf(link));
+				}
+				link
+			}
+		};
+		if let Some(mut draws) = world.get_mut::<PictureDraws>(entity) {
+			draws.shown = Some(shown);
 		}
 	}
 }
@@ -293,6 +343,7 @@ mod test {
 					resources: vec!["Ink".into()],
 					overrides,
 					alt: "a drawing".into(),
+					download: default(),
 				}))
 				.id();
 			let mut harness = Self {
@@ -312,7 +363,7 @@ mod test {
 		/// The svg the `<img>` shows.
 		fn svg(&mut self) -> String {
 			let image =
-				self.world.get::<PictureDraws>(self.picture).unwrap().image;
+				self.world.get::<PictureDraws>(self.picture).unwrap().shown;
 			let src =
 				ElementWorldMut::new(self.world.entity_mut(image.unwrap()))
 					.attribute("src")
@@ -358,6 +409,43 @@ mod test {
 	}
 
 	#[beet_core::test]
+	async fn a_download_links_its_drawing() {
+		let mut harness = Harness::new(value!({ "size": 2 }), default()).await;
+		let store = harness
+			.world
+			.get::<BlobStore>(harness.site)
+			.unwrap()
+			.clone();
+		let site = harness
+			.world
+			.spawn((store, Props(value!({ "size": 3 })), children![(
+				ScriptPicture {
+					src: DocPath::parse("scripts/draw.js").unwrap(),
+					call: "Draw.svg".into(),
+					resources: vec!["Ink".into()],
+					overrides: default(),
+					alt: default(),
+					download: "drawing.svg".into(),
+				},
+				children![Value::str("Save it")]
+			)]))
+			.id();
+		harness.settle().await;
+		HtmlRenderer::new()
+			.render(&mut RenderContext::new(
+				&mut harness.world,
+				site,
+				&RequestParts::default(),
+			))
+			.unwrap()
+			.to_string()
+			.xpect_contains("<a href=\"data:image/svg+xml;base64,")
+			.xpect_contains("download=\"drawing.svg\">Save it</a>")
+			.xnot()
+			.xpect_contains("<img");
+	}
+
+	#[beet_core::test]
 	async fn redraws_a_nested_props_change() {
 		let mut harness = Harness::new(
 			value!({ "size": 2, "stem": { "height": 0.5 } }),
@@ -369,6 +457,26 @@ mod test {
 		harness.settle().await;
 		harness.svg().xpect_contains("data-height=\"0.8\"");
 		harness.shown().xpect_eq(2);
+	}
+
+	/// A sync settle alone, as a tab's paint gate runs, starts the redraw a
+	/// props change asks for, the picture arriving until it lands.
+	///
+	/// REGRESSION: a redraw started only on a frame and marked nothing, so a
+	/// tab adopting a shared url painted the published picture first.
+	#[beet_core::test]
+	async fn a_settle_waits_on_a_redraw() {
+		let mut harness = Harness::new(value!({ "size": 2 }), default()).await;
+		harness.world.get::<Loading>(harness.picture).xpect_none();
+		harness.set_prop("size", 3);
+		RecordSync::settle(&mut harness.world);
+		harness
+			.world
+			.get::<Loading>(harness.picture)
+			.xpect_eq(Some(&Loading::InFlight));
+		harness.settle().await;
+		harness.world.get::<Loading>(harness.picture).xpect_none();
+		harness.svg().xpect_contains("data-size=\"3\"");
 	}
 
 	#[beet_core::test]
@@ -407,6 +515,18 @@ mod test {
 		harness.settle().await;
 		harness.svg().xpect_contains("data-size=\"4\"");
 		harness.shown().xpect_eq(2);
+	}
+
+	#[beet_core::test]
+	async fn a_nested_override_keeps_its_siblings() {
+		Harness::new(
+			value!({ "size": 2, "stem": { "height": 0.5 } }),
+			Map::new([("stem", value!({ "height": 0.9 }))]),
+		)
+		.await
+		.svg()
+		.xpect_contains("data-size=\"2\"")
+		.xpect_contains("data-height=\"0.9\"");
 	}
 
 	#[beet_core::test]
@@ -467,6 +587,7 @@ mod test {
 				resources: default(),
 				overrides: default(),
 				alt: "a drawing".into(),
+				download: default(),
 			}
 		]));
 		// an svg rasterises at 2x
@@ -509,11 +630,12 @@ mod test {
 				resources: vec!["ThemeTones".into()],
 				overrides: default(),
 				alt: default(),
+				download: default(),
 			}))
 			.id();
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		let svg = |world: &mut World| {
-			let image = world.get::<PictureDraws>(picture).unwrap().image;
+			let image = world.get::<PictureDraws>(picture).unwrap().shown;
 			let src = ElementWorldMut::new(world.entity_mut(image.unwrap()))
 				.attribute("src")
 				.unwrap()
@@ -562,6 +684,7 @@ mod test {
 				resources: default(),
 				overrides: default(),
 				alt: default(),
+				download: default(),
 			}))
 			.id();
 		harness.settle().await;

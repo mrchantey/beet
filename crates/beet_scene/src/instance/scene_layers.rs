@@ -257,10 +257,18 @@ impl SceneLayers {
 	/// Raise each row read as no patch once, but one at an inline record's
 	/// key, its record raising it as its own failure ([`RecordFailure`]).
 	fn raise_unreadable(world: &mut World, unreadable: Vec<UnreadablePatch>) {
+		// a record's key whether or not it is placed yet, its read of the
+		// layers landing either side of this one
 		let record_keys = world
-			.query_once::<&Record>()
-			.iter()
-			.filter_map(|record| record.id.as_ref()?.target())
+			.query_once::<(Entity, &Record)>()
+			.into_iter()
+			.map(|(entity, record)| (entity, record.id.clone()))
+			.collect::<Vec<_>>()
+			.into_iter()
+			.filter_map(|(entity, id)| {
+				id.or_else(|| LayeredRecord::inline_id(world, entity))
+			})
+			.filter_map(|id| id.target())
 			.map(|target| PatchRecord::rkey_of(&target, &None))
 			.collect::<HashSet<_>>();
 		for row in unreadable {

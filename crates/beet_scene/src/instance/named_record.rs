@@ -241,6 +241,8 @@ impl NamedRecords {
 				let Ok(mut entity) = world.get_entity_mut(entity) else {
 					return;
 				};
+				// held from the pass it lands, before its read begins
+				Loading::hold(&mut entity);
 				entity.run_async_local(
 					async move |entity: AsyncEntity| -> Result {
 						Self::place(&entity, id).await
@@ -250,8 +252,21 @@ impl NamedRecords {
 		}
 	}
 
-	/// Resolve the record `id` on `entity` and land it, or mark it failed.
+	/// Resolve the record `id` on `entity` and land it, or mark it failed,
+	/// its surface held until it does ([`Loading::hold`]).
 	pub(super) async fn place(entity: &AsyncEntity, id: RecordId) -> Result {
+		entity.with(|mut entity| Loading::hold(&mut entity)).await?;
+		let placed = Self::read_and_land(entity, id).await;
+		// the entity may be gone, with nothing left to release
+		entity
+			.with(|mut entity| Loading::release(&mut entity))
+			.await
+			.ok();
+		placed
+	}
+
+	/// [`place`](Self::place)'s read and landing.
+	async fn read_and_land(entity: &AsyncEntity, id: RecordId) -> Result {
 		let RecordId::Named { collection, key } = &id else {
 			return OK;
 		};
@@ -906,6 +921,45 @@ mod test {
 			.map(|(_, record)| record.value.clone())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![value!({ "hue": "red" })]);
+	}
+
+	/// A collection's fields naming another document hold its fields, so a
+	/// record of it is checked and created like any other.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn its_fields_inline_a_document_they_name() {
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.logo" key="literal:self" fields="design/Logo.bsx"/>
+	<p {Record{id:"org.beet.beetmania.logo"}}>{$record:left.tone}</p>
+</main>"#;
+		let logo = r#"<DocumentField name="left" document="./Part.bsx" default={tone:40}/>"#;
+		let part = r#"<U8Field name="tone" max=100/>"#;
+		let device = Device::default();
+		let mut world = boot(
+			&[
+				("main.bsx", entry),
+				("design/Logo.bsx", logo),
+				("design/Part.bsx", part),
+			],
+			&device,
+		)
+		.await;
+		let record =
+			world.query_filtered_once::<Entity, With<LayeredRecord>>()[0];
+		world.get_mut::<Record>(record).unwrap().value =
+			value!({ "left": { "tone": 60 } });
+		settle(&mut world).await;
+		RaisedErrors::take().xpect_empty();
+		row(
+			&device,
+			&RecordId::named(
+				Nsid::parse("org.beet.beetmania.logo").unwrap(),
+				Rkey::SELF,
+			),
+		)
+		.await
+		.unwrap()["left"]["tone"]
+			.to_string()
+			.xpect_eq("60");
 	}
 
 	/// The compile error `entry` and `documents` beside it refuse with,

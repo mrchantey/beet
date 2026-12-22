@@ -16,16 +16,16 @@
 // Lengths are in grid units, the distance between neighboring horizontal lines.
 //
 // A drawing script (`DrawingScript` in beet_action) defining the one global
-// `BeetLogo`, whose `svg`, `files` and `parts` each take
+// `BeetLogo`, whose `svg`, `framed`, `files` and `parts` each take
 // `input = { props, fills, mode, ThemeTones }`. `props` is a design whole,
 // shaped by the fields of `design/Logo.bsx`, which hold every default: the
 // script holds none. `mode` is the scheme `svg` draws, `light`, `dark` or
 // `auto` (its default), wearing the light tones and the dark ones where the
-// user prefers a dark scheme. The logo designer page loads it with
-// `<script src>`, `design/Logo.bsx` draws its props with it as a
-// `<ScriptPicture>`, and the entry's `<ScriptDerivation>` runs `files` over the
-// published design, handed the `ThemeTones` resource, to write the files it
-// answers into `assets/logo`. `parts` answers the same geometry as data for
+// user prefers a dark scheme. `design/Logo.bsx` draws its props with `framed`
+// as a `<ScriptPicture>`, the logo designer page its icon previews and
+// download with `svg`, and the entry's `<ScriptDerivation>` runs `files` over
+// the published design, handed the `ThemeTones` resource, to write the files
+// it answers into `assets/logo`. `parts` answers the same geometry as data for
 // the typed shapes of `design/LogoSplash.bsx`, shaped by the fields of
 // `design/LogoParts.bsx`.
 const BeetLogo = (() => {
@@ -229,6 +229,15 @@ const BeetLogo = (() => {
 	 */
 	function svg(input, options) {
 		return draw(knobs(input.props), input, input.mode ?? "auto", options);
+	}
+
+	/**
+	 * The logo as [`svg`] draws it, framed as wide as its zero-gap outline,
+	 * so a preview holds still as the gap changes and a wider gap reads as
+	 * smaller beets.
+	 */
+	function framed(input) {
+		return svg(input, { tight: false });
 	}
 
 	/**
@@ -534,5 +543,5 @@ ${rects}
 	const round = value => Math.round(value * 1000) / 1000;
 	const fmt = point => `${round(point[0])},${round(point[1])}`;
 
-	return { PALETTES, PARTS, color, svg, files, parts };
+	return { PALETTES, PARTS, color, svg, framed, files, parts };
 })();

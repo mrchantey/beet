@@ -4,7 +4,8 @@ design/Logo.bsx: every input of the beet logo, and the picture they draw.
 The fields are the design, the shape of the published design
 (`design/logo/default.json`), of each preset beside it and of a user's own
 versions, the records of `org.beet.site.logo` (`main.bsx`). The body draws the
-props with `scripts/logo.js`, in the user's tones. How a drawing is colored and
+props with `scripts/logo.js`, in the user's tones, framed to hold still as
+the gap changes. How a drawing is colored and
 which scheme it wears are the drawing's inputs, never the design's.
 -->
 <GroupField name="framing" label="Framing">
@@ -44,4 +45,6 @@ which scheme it wears are the drawing's inputs, never the design's.
 	<F64Field name="stripe_fill" min=0.05 max=0.95 step=0.01 default=0.6 description="The filled fraction of each stripe"/>
 	<F64Field name="padding" min=0 max=0.6 step=0.01 default=0.08 description="Space around the logo"/>
 </GroupField>
-<ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] alt="The beet logo"/>
+<ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] alt="The beet logo"/>
+<!-- a page's own drawings of the same props beside it, ie icon previews -->
+<slot/>

@@ -481,9 +481,11 @@ impl BrowserHost {
 
 	/// A script expression answering the innermost element whose rendered
 	/// text holds `text`, as a terminal finds the cell its text starts at.
+	/// An element rendering no box is passed over, its `innerText` being its
+	/// source text, ie a row's control a rule hides.
 	fn showing(text: &str) -> String {
 		format!(
-			"(() => {{ const shows = (el) => (el.innerText || '').replaceAll('\\u00a0', ' ').includes({text:?}); \
+			"(() => {{ const shows = (el) => el.getClientRects().length > 0 && (el.innerText || '').replaceAll('\\u00a0', ' ').includes({text:?}); \
 			return [...document.body.querySelectorAll('*')].find((el) => shows(el) && ![...el.children].some(shows)); }})()"
 		)
 	}
@@ -719,10 +721,23 @@ impl SurfaceHost for BrowserHost {
 	}
 
 	async fn click_control_of(&mut self, label: &str, nth: usize) {
-		self.click_marked(&format!(
-			"[...document.querySelectorAll('label')].filter((label) => label.firstChild && label.firstChild.textContent.trim() === {label:?})[{nth}]?.querySelector('input, select, textarea')"
-		))
-		.await;
+		// a range's number box rather than its track, which a click would set
+		let control = format!(
+			"[...document.querySelectorAll('label')].filter((label) => label.firstChild && label.firstChild.textContent.trim() === {label:?})[{nth}]?.querySelector('input:not([type=range]), select, textarea')"
+		);
+		self.click_marked(&control).await;
+		// the caret at the end of text, as `click_control` leaves it
+		let typed = self
+			.evaluate_value(&format!(
+				"(() => {{ const el = {control}; return !!el && el.tagName !== 'SELECT'; }})()"
+			))
+			.await
+			.unwrap()
+			.as_bool()
+			.unwrap();
+		if typed {
+			self.page.press(Key::End).await.unwrap();
+		}
 	}
 
 	async fn choose(&mut self, current: &str, option: &str) {
@@ -826,6 +841,20 @@ impl SurfaceHost for BrowserHost {
 		.unwrap()
 		.as_u64()
 		.unwrap() as usize
+	}
+
+	async fn picture(&mut self, alt: &str) -> String {
+		let selector = format!("img[alt={alt:?}]");
+		self.evaluate_value(&format!(
+			"document.querySelector({selector:?})?.getAttribute('src') ?? ''"
+		))
+		.await
+		.unwrap()
+		.as_str()
+		.ok()
+		.filter(|src| !src.is_empty())
+		.unwrap_or_else(|| panic!("the page holds no image {alt:?}"))
+		.to_string()
 	}
 
 	async fn wait_for_tags(&mut self, tag: &str, count: usize) {

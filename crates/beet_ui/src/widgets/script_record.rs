@@ -96,7 +96,7 @@ impl ScriptCaller for ScriptRecord {
 		let Ok(mut entity) = world.get_entity_mut(entity) else {
 			return;
 		};
-		entity.remove::<Loading>();
+		Loading::clear_on(&mut entity);
 		match answer {
 			Ok(value) => {
 				entity.remove::<RecordFailure>();

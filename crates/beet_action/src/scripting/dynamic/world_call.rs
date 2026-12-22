@@ -128,13 +128,15 @@ pub enum WorldOp {
 		entity: Entity,
 	},
 	/// `await world.rename_record(entity, key)`, replying with no value: the
-	/// named record `entity` is bound to renamed `key`.
+	/// named record `entity` is bound to renamed `key`, else the name its
+	/// list's name field holds.
 	RenameRecord {
 		/// The record's entity or one under it, in [`entity_id`] form.
 		#[serde(with = "entity_id")]
 		entity: Entity,
-		/// The record's new key.
-		key: Rkey,
+		/// The record's new key, its list's name field's where omitted.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		key: Option<Rkey>,
 	},
 	/// `await world.save_record_as(entity, key)`, replying with no value:
 	/// the listed record `entity` is bound to saved as a new record of its
@@ -154,12 +156,16 @@ pub enum WorldOp {
 		#[serde(with = "entity_id")]
 		entity: Entity,
 	},
-	/// `await world.commit_record(entity)`, replying with no value: the
-	/// listed file `entity` is bound to written as its author's.
+	/// `await world.commit_record(entity, name)`, replying with no value:
+	/// the listed file `entity` is bound to written as its author's, or the
+	/// open value written as a new file `name` of the list's folder.
 	CommitRecord {
 		/// The record's entity or one under it, in [`entity_id`] form.
 		#[serde(with = "entity_id")]
 		entity: Entity,
+		/// The new file's name, where it writes one.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		name: Option<Rkey>,
 	},
 	/// `await world.delete_record(entity)`, replying with no value: the named
 	/// record `entity` is bound to deleted.
@@ -445,9 +451,9 @@ impl WorldOp {
 				})
 				.await
 				.map(|_| None),
-			Self::CommitRecord { entity } => world
+			Self::CommitRecord { entity, name } => world
 				.with(move |world| {
-					WorldWrite::commit_record(world, entity, &config)
+					WorldWrite::commit_record(world, entity, name, &config)
 				})
 				.await
 				.map(|_| None),

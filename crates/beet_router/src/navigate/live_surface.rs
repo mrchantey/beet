@@ -28,4 +28,27 @@ impl LiveSurface {
 	pub fn of(extensions: &Extensions) -> Option<Entity> {
 		extensions.get::<Self>().map(|surface| surface.0)
 	}
+
+	/// Lend `root`, a tree built for `surface`, the session `surface` keeps
+	/// ([`SessionTableStore`]) as its user's tables ([`SessionUserTables`]),
+	/// so a package designating none keeps what the session's user saves
+	/// for the session. A surface keeping none lends nothing.
+	#[cfg(feature = "json")]
+	pub(crate) fn lend_session(
+		world: &mut World,
+		surface: Entity,
+		root: Entity,
+	) {
+		let Some(tables) = world
+			.get_entity(surface)
+			.ok()
+			.filter(|surface| surface.contains::<SessionTableStore>())
+			.and_then(|surface| surface.get::<TableStore>().cloned())
+		else {
+			return;
+		};
+		if let Ok(mut root) = world.get_entity_mut(root) {
+			root.insert(SessionUserTables(tables));
+		}
+	}
 }

@@ -62,6 +62,7 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		SliderField,
 		ColorField,
 		RecordChanges,
+		RecordName,
 	)>();
 	// a form's controls follow their fields wherever a form renders, a
 	// server's or a service worker's page as much as a tab's or a
@@ -100,22 +101,23 @@ pub(crate) fn widget_plugin(app: &mut App) {
 			.before(crate::prelude::DomRenderSet),
 	);
 	// a schema-driven widget regenerates its subtree when the schema it renders
-	// changes, so a committed schema edit reaches every form and view of it —
+	// changes, so a committed schema edit reaches every form and view of it,
 	// and a widget reading its document's schema generates itself when the
-	// document arrives.
-	app.add_systems(
-		Update,
-		super::schema_ui::schema_rebuild::rebuild_schema_widgets.run_if(
-			super::schema_ui::schema_rebuild::schema_widgets_may_rebuild,
-		),
-	);
-	// ...and the value-driven twin, for the controls a schema alone does not
-	// decide: a list's rows, a map's entries, an enum's payload. A generation
-	// of the document's own shape reconciles inside the sync pass, between the
-	// read path and the write-back (see `RecordSyncSet::Rebuild`).
+	// document arrives or its ref retargets. Then the value-driven twin, for
+	// the controls a schema alone does not decide: a list's rows, a map's
+	// entries, an enum's payload. Both reconcile inside the sync pass, between
+	// the read path and the write-back (see `RecordSyncSet::Rebuild`), so a
+	// settle, and the render it precedes, sees the generation a record just
+	// bound produces.
 	app.add_systems(
 		RecordSync,
-		super::schema_ui::value_rebuild::rebuild_value_widgets
+		(
+			super::schema_ui::schema_rebuild::rebuild_schema_widgets.run_if(
+				super::schema_ui::schema_rebuild::schema_widgets_may_rebuild,
+			),
+			super::schema_ui::value_rebuild::rebuild_value_widgets,
+		)
+			.chain()
 			.in_set(RecordSyncSet::Rebuild),
 	);
 	// a schema editor commits every change of the schema document it names
@@ -163,5 +165,5 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::script_record::ScriptRecord,
 	)>();
 	#[cfg(feature = "style")]
-	app.install_types::<(Stylesheet, ThemeData)>();
+	app.install_types::<Stylesheet>();
 }

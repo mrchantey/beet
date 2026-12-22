@@ -165,6 +165,47 @@ impl ValueSchema {
 		found
 	}
 
+	/// This schema with each [`SchemaRef::Document`] at any depth replaced
+	/// by the schema of the document it names, as `lookup` answers it, and
+	/// that schema's own in turn, so it reads with no resolver, ie the
+	/// fields a store checks a collection's records against.
+	///
+	/// # Errors
+	/// Errors when `lookup` answers no schema for a document named, or a
+	/// document names itself through others.
+	pub fn inline_documents(
+		mut self,
+		lookup: &impl Fn(&FwdPath) -> Option<ValueSchema>,
+	) -> Result<Self> {
+		self.inline_documents_in(lookup, &mut Vec::new())?;
+		self.xok()
+	}
+
+	fn inline_documents_in(
+		&mut self,
+		lookup: &impl Fn(&FwdPath) -> Option<ValueSchema>,
+		visiting: &mut Vec<FwdPath>,
+	) -> Result {
+		for named in self.documents_mut() {
+			let ValueSchema::Ref(SchemaRef::Document(path)) = named else {
+				continue;
+			};
+			let path = path.fwd_path()?;
+			if visiting.contains(&path) {
+				bevybail!("the document `{path}` names itself");
+			}
+			let Some(target) = lookup(&path) else {
+				bevybail!("the document `{path}` declares no field");
+			};
+			let mut target = target.resolve_documents(&path)?;
+			visiting.push(path);
+			target.inline_documents_in(lookup, visiting)?;
+			visiting.pop();
+			*named = target;
+		}
+		OK
+	}
+
 	fn collect_documents_mut<'a>(&'a mut self, found: &mut Vec<&'a mut Self>) {
 		match self {
 			Self::Ref(SchemaRef::Document(_)) => found.push(self),
@@ -251,5 +292,54 @@ impl ValueSchema {
 			ValueSchema::Enum(schema) => schema.description.as_ref(),
 			_ => None,
 		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+
+	fn part() -> ValueSchema {
+		ValueSchema::Struct(StructSchema {
+			name: None,
+			description: None,
+			allow_additional: false,
+			fields: vec![NamedFieldSchema::new(
+				"tone",
+				ValueSchema::U64(default()),
+			)],
+		})
+	}
+
+	/// A document named at any depth reads as its schema, and one naming
+	/// itself is refused rather than looped.
+	#[beet_core::test]
+	fn inlines_each_document_named() {
+		let logo = ValueSchema::Struct(StructSchema {
+			name: None,
+			description: None,
+			allow_additional: false,
+			fields: vec![NamedFieldSchema::new(
+				"left",
+				ValueSchema::document(fwd_path!("design/Part.bsx")),
+			)],
+		});
+		let lookup =
+			|path: &FwdPath| (path.as_str() == "design/Part.bsx").then(part);
+		let inlined = logo.inline_documents(&lookup).unwrap();
+		inlined.documents().xpect_empty();
+		let ValueSchema::Struct(inlined) = inlined else {
+			panic!("a struct inlines as one");
+		};
+		inlined.fields[0].schema.clone().xpect_eq(part());
+
+		let cyclic = |_: &FwdPath| {
+			ValueSchema::document(fwd_path!("design/Part.bsx")).xsome()
+		};
+		ValueSchema::document(fwd_path!("design/Part.bsx"))
+			.inline_documents(&cyclic)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("names itself");
 	}
 }

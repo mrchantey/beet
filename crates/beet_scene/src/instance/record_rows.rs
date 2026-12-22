@@ -47,7 +47,9 @@ use bevy::ecs::query::Allow;
 ///   draft, never over a record held: [`CreateRecord`], [`SaveRecordAs`],
 ///   [`RenameRecord`] (one apply), [`DeleteRecord`] (announced as
 ///   [`RecordDeleted`] for its undo), [`RevertRecord`] (a file's patch
-///   removed) and [`CommitRecord`] (a file written as its author's).
+///   removed) and [`CommitRecord`] (a file written as its author's, here or
+///   through the source launch serving the page). A verb naming no key
+///   takes the text of the list's [`RecordNameField`] where it holds one.
 ///
 /// Rows are [`Derived`], listed again as the element is built, after a write
 /// of a verb reaching it and as the layers are read again for another
@@ -56,8 +58,12 @@ use bevy::ecs::query::Allow;
 /// A source that fails to list (the collection's layer refused or
 /// unreachable) marks the list with its [`RecordFailure`] and leaves its rows
 /// as last listed, until a listing succeeds again.
+///
+/// A list is [`Loading`] until a listing first lays its rows, so a surface
+/// paints it listed, never empty then filled.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(Loading)]
 pub struct RecordRows {
 	/// The collection whose records are listed, which the entry declares.
 	#[reflect(default)]
@@ -81,8 +87,12 @@ pub struct RecordRows {
 	/// page is built for that url.
 	#[reflect(default)]
 	pub select: Option<SmolStr>,
+	/// The row the list opens where the url names none, ie the
+	/// published design a plain url shows.
+	#[reflect(default)]
+	pub open: Option<SmolStr>,
 	/// The params of the request the list is built for, captured as it is
-	/// built, read once by its first listing.
+	/// built, read once by the first listing to reach its files.
 	#[reflect(ignore)]
 	request: Option<RequestParams>,
 }
@@ -131,6 +141,13 @@ pub struct OpenRow(pub RowEntry);
 #[component(clone_behavior = Ignore)]
 pub(crate) struct RowsListed(u64);
 
+/// Marks a [`RecordRows`] whose listing has read the row its url opens, so no
+/// later one opens it again, and never cloned, so a list cloned from a
+/// prefab reads its own.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+#[component(clone_behavior = Ignore)]
+pub(crate) struct RowsOpened;
+
 /// A file of a [`RecordRows`]'s folder as listed.
 struct ListedFile {
 	path: FwdPath,
@@ -164,16 +181,17 @@ impl RecordRows {
 		self.request = params;
 	}
 
-	/// The name of the row the url opens, where the list has a `select`
-	/// param and the request it is built for says it.
-	fn url_selection(&self) -> Option<SmolStr> {
-		let (Some(select), Some(params)) = (&self.select, &self.request) else {
-			return None;
-		};
-		params
-			.get(select)
+	/// The name of the row the list opens once: the one the url names,
+	/// where the list has a `select` param and the request it is built for
+	/// says it, else [`open`](Self::open).
+	fn first_selection(&self) -> Option<SmolStr> {
+		self.select
+			.as_ref()
+			.zip(self.request.as_ref())
+			.and_then(|(select, params)| params.get(select))
 			.filter(|name| !name.is_empty())
 			.map(SmolStr::new)
+			.or_else(|| self.open.clone())
 	}
 
 	/// The url adapter of the list's open row, where it has a `select`
@@ -229,30 +247,42 @@ impl RecordRows {
 		entity_mut.insert(generation);
 		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
-				// the url is read once, by the first listing
-				let rows = entity
-					.get_mut(|mut rows: Mut<RecordRows>| {
-						let listed = rows.clone();
-						rows.bypass_change_detection().request = None;
-						listed
-					})
-					.await?;
+				let rows = entity.get(|rows: &RecordRows| rows.clone()).await?;
+				let opening = !entity.contains::<RowsOpened>().await;
 				let mut resolved = PackageCollections::of(&entity).await?;
 				let files =
 					Self::files(&entity, &rows, &resolved.records).await?;
-				let opened = match rows.url_selection() {
-					Some(name) => {
-						Self::lay_url(
-							&entity,
-							&rows,
-							&name,
-							&files,
-							&mut resolved,
-						)
-						.await?
-					}
-					None => None,
-				};
+				// the url is read once, by the first listing to reach it, so
+				// one ending early, ie before the package is linked, opens
+				// nothing and leaves it for the next
+				if opening {
+					let opened = match rows.first_selection() {
+						Some(name) => {
+							Self::lay_url(
+								&entity,
+								&rows,
+								&name,
+								&files,
+								&mut resolved,
+							)
+							.await?
+						}
+						None => None,
+					};
+					entity
+						.with(move |mut entity| {
+							if let Some(entry) = opened {
+								entity.insert(OpenRow(entry));
+							}
+							entity.insert(RowsOpened);
+							if let Some(mut rows) =
+								entity.get_mut::<RecordRows>()
+							{
+								rows.bypass_change_detection().request = None;
+							}
+						})
+						.await?;
+				}
 				let records = match &rows.collection {
 					Some(collection) => {
 						match Self::records(&entity, &mut resolved, collection)
@@ -260,24 +290,22 @@ impl RecordRows {
 						{
 							Some(records) => Some(records),
 							// a collection the user has not shared asks, never
-							// raises
-							None => return OK,
+							// raises, the list as listed as it will be
+							None => return Loading::clear(&entity).await,
 						}
 					}
 					None => None,
 				};
 				entity
 					.with_world(move |world, entity| {
-						// the row the url opens, which only the first listing reads
-						if let Some(entry) = opened {
-							world.entity_mut(entity).insert(OpenRow(entry));
-						}
 						// a later listing read the layers after this one did
 						if world.get::<RowsListed>(entity) != Some(&generation)
 						{
 							return OK;
 						}
-						Self::reconcile(world, entity, &rows, files, records)
+						Self::reconcile(world, entity, &rows, files, records)?;
+						Loading::clear_on(&mut world.entity_mut(entity));
+						OK
 					})
 					.await?
 			},
@@ -666,8 +694,23 @@ impl RecordRows {
 				)?;
 			}
 		}
+		Self::mark_committable(world, entity);
 		Self::bind_open(world, entity);
 		OK
+	}
+
+	/// Mark each row of the list `entity` a [`CommittableRow`] where its
+	/// author commits its package's files ([`FileCommits`]): a file into
+	/// itself, and any row as a new file under its list's name.
+	fn mark_committable(world: &mut World, entity: Entity) {
+		if FileCommits::of(world, entity).is_none() {
+			return;
+		}
+		for (_, row) in Self::rows_of(world, entity) {
+			if !world.entity(row).contains::<CommittableRow>() {
+				world.entity_mut(row).insert(CommittableRow);
+			}
+		}
 	}
 
 	/// Bind every editor bound to `row` to `list` instead.
@@ -805,7 +848,8 @@ impl RecordRows {
 	}
 
 	/// The list `subject` acts on and the row it is bound to: the row it is
-	/// in, or the one its editor binds, else the nearest list above it.
+	/// in, or the one its editor binds, else the list it is bound to, else
+	/// the nearest list above it.
 	fn list_of(
 		world: &mut World,
 		subject: Entity,
@@ -813,16 +857,25 @@ impl RecordRows {
 		let bound = world.with_state::<RecordResolver, _>(|records| {
 			records.entity(subject, &RecordPath::Ancestor)
 		});
+		if world
+			.get_entity(bound)
+			.is_ok_and(|bound| bound.contains::<RecordRows>())
+		{
+			return (bound, None).xsome();
+		}
 		let rows = world.with_state::<AncestorQuery<&RecordRow>, _>(|rows| {
 			rows.get_entity(subject).ok()
 		});
-		let row = [Some(bound), rows]
-			.into_iter()
-			.flatten()
-			.find(|row| world.entity(*row).contains::<RecordRow>());
+		let row = [Some(bound), rows].into_iter().flatten().find(|row| {
+			world
+				.get_entity(*row)
+				.is_ok_and(|row| row.contains::<RecordRow>())
+		});
 		if let Some(row) = row
 			&& let Some(list) = world.get::<ChildOf>(row).map(ChildOf::parent)
-			&& world.entity(list).contains::<RecordRows>()
+			&& world
+				.get_entity(list)
+				.is_ok_and(|list| list.contains::<RecordRows>())
 		{
 			return (list, Some(row)).xsome();
 		}
@@ -831,6 +884,66 @@ impl RecordRows {
 				lists.get_entity(subject).ok()
 			})
 			.map(|list| (list, None))
+	}
+
+	/// The name the [`RecordNameField`] bound to `list` holds, the field
+	/// beside it, `None` where none is bound or the one bound is empty: the
+	/// nearest legal key to the text its user typed ([`Rkey::nearest`]).
+	///
+	/// ## Errors
+	/// Errors where the text holds nothing a key keeps.
+	fn field_name(
+		world: &mut World,
+		list: Entity,
+	) -> Result<Option<(Entity, Rkey)>> {
+		let fields = world
+			.query_filtered_once::<Entity, With<RecordNameField>>()
+			.into_iter()
+			.collect::<Vec<_>>();
+		let Some(field) = fields.into_iter().find(|field| {
+			Self::list_of(world, *field).is_some_and(|(bound, _)| bound == list)
+		}) else {
+			return Ok(None);
+		};
+		let text = world
+			.get::<Value>(field)
+			.map(|value| value.as_str().map(|text| text.trim().to_string()))
+			.transpose()?
+			.unwrap_or_default();
+		if text.is_empty() {
+			return Ok(None);
+		}
+		match Rkey::nearest(&text) {
+			Some(key) => (field, key).xsome().xok(),
+			None => bevybail!("`{text}` holds nothing a name keeps"),
+		}
+	}
+
+	/// The key a verb naming `key` or none makes in `list`: `key`, else the
+	/// name its [`RecordNameField`] holds, with the field to empty once the
+	/// verb lands.
+	fn key_or_field(
+		world: &mut World,
+		list: Option<Entity>,
+		key: Option<Rkey>,
+	) -> Result<(Option<Rkey>, Option<Entity>)> {
+		match (key, list) {
+			(Some(key), _) => (Some(key), None).xok(),
+			(None, Some(list)) => match Self::field_name(world, list)? {
+				Some((field, key)) => (Some(key), Some(field)).xok(),
+				None => (None, None).xok(),
+			},
+			(None, None) => (None, None).xok(),
+		}
+	}
+
+	/// Empty the name `field` held, once a verb took it.
+	fn empty_field(world: &mut World, field: Option<Entity>) {
+		if let Some(mut field) =
+			field.and_then(|field| world.get_entity_mut(field).ok())
+		{
+			field.insert(Value::str(""));
+		}
 	}
 
 	/// List again every [`RecordRows`] of `collection`.
@@ -887,7 +1000,7 @@ impl RecordRows {
 			value,
 			key,
 		} = ev.event().clone();
-		commands.queue(move |world: &mut World| {
+		commands.queue(move |world: &mut World| -> Result {
 			let list = Self::list_of(world, entity)
 				.map(|(list, _)| list)
 				.filter(|list| {
@@ -895,8 +1008,9 @@ impl RecordRows {
 						rows.collection.as_ref() == Some(&collection)
 					})
 				});
+			let (key, field) = Self::key_or_field(world, list, key)?;
 			let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
-				return;
+				return OK;
 			};
 			entity_mut.run_async_local(
 				async move |entity: AsyncEntity| -> Result {
@@ -906,6 +1020,7 @@ impl RecordRows {
 					entity
 						.world()
 						.with(move |world: &mut World| {
+							Self::empty_field(world, field);
 							if let Some(list) = list {
 								world
 									.entity_mut(list)
@@ -917,6 +1032,7 @@ impl RecordRows {
 					OK
 				},
 			);
+			OK
 		});
 	}
 
@@ -1007,12 +1123,16 @@ impl RecordRows {
 
 	/// Delete the named record a [`DeleteRecord`] reaches, then list its
 	/// collection again, which despawns its row: announced as
-	/// [`RecordDeleted`], with what a create undoing it needs.
+	/// [`RecordDeleted`], with what a create undoing it needs, from the list
+	/// it was asked within, as a control in the row despawns with it.
 	pub(crate) fn delete(ev: On<DeleteRecord>, mut commands: Commands) {
 		let subject = ev.entity;
 		commands.queue(move |world: &mut World| -> Result {
 			let (entity, collection, key) =
 				Self::named_of(world, subject, "delete_record")?;
+			let announcer = Self::list_of(world, subject)
+				.map(|(list, _)| list)
+				.unwrap_or(subject);
 			let id = RecordId::named(collection.clone(), key.clone());
 			world.entity_mut(entity).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
@@ -1033,7 +1153,7 @@ impl RecordRows {
 							Self::list_all(world, &collection);
 							if let Some(value) = value {
 								world.trigger(RecordDeleted {
-									entity: subject,
+									entity: announcer,
 									collection,
 									key,
 									value,
@@ -1058,12 +1178,18 @@ impl RecordRows {
 		commands.queue(move |world: &mut World| -> Result {
 			let (entity, collection, from) =
 				Self::named_of(world, subject, "rename_record")?;
-			let reopen = Self::list_of(world, entity)
-				.map(|(list, _)| list)
-				.filter(|list| {
-					world.get::<OpenRow>(*list)
-						== Some(&OpenRow(RowEntry::Record(from.clone())))
-				});
+			let list = Self::list_of(world, subject).map(|(list, _)| list);
+			let (Some(key), field) = Self::key_or_field(world, list, key)?
+			else {
+				bevybail!(
+					"a rename names the new key, or its list's name field \
+					 (`<RecordName/>`) holds it"
+				);
+			};
+			let reopen = list.filter(|list| {
+				world.get::<OpenRow>(*list)
+					== Some(&OpenRow(RowEntry::Record(from.clone())))
+			});
 			world.entity_mut(entity).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
 					let resolved = PackageCollections::of(&entity).await?;
@@ -1078,6 +1204,7 @@ impl RecordRows {
 					entity
 						.world()
 						.with(move |world: &mut World| {
+							Self::empty_field(world, field);
 							if let Some(list) = reopen {
 								world
 									.entity_mut(list)
@@ -1118,6 +1245,7 @@ impl RecordRows {
 			let Some(record) = world.get::<Record>(row).cloned() else {
 				bevybail!("the row of {subject} holds no record to save");
 			};
+			let (key, field) = Self::key_or_field(world, Some(list), key)?;
 			world.entity_mut(row).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
 					let key = Self::create_record(
@@ -1133,6 +1261,7 @@ impl RecordRows {
 					}
 					entity
 						.with_world(move |world, row| {
+							Self::empty_field(world, field);
 							LayeredRecord::read_again(world, row);
 							world
 								.entity_mut(list)
@@ -1150,13 +1279,29 @@ impl RecordRows {
 	/// row's value written into the package's file, then the user's patch
 	/// over it and any unsaved edit removed, so it reads as the file now
 	/// holds it. The file is written first, so a failure partway leaves the
-	/// patch as it was.
+	/// patch as it was. With a name the open value is a new file instead
+	/// ([`commit_as`](Self::commit_as)).
 	pub(crate) fn commit(ev: On<CommitRecord>, mut commands: Commands) {
-		let subject = ev.entity;
+		let CommitRecord {
+			entity: subject,
+			name,
+		} = ev.event().clone();
 		commands.queue(move |world: &mut World| -> Result {
 			let Some((list, Some(row))) = Self::list_of(world, subject) else {
 				bevybail!("{subject} is bound to no listed file to commit");
 			};
+			let Some(commits) = FileCommits::of(world, list) else {
+				bevybail!(
+					"the package's files are committed only by its author \
+					 running it from source: a visitor's save is a patch of \
+					 theirs"
+				);
+			};
+			if let (Some(name), field) =
+				Self::key_or_field(world, Some(list), name)?
+			{
+				return Self::commit_as(world, commits, list, row, name, field);
+			}
 			let Some(RowEntry::File(path)) =
 				world.get::<RecordRow>(row).map(|row| row.entry.clone())
 			else {
@@ -1165,30 +1310,42 @@ impl RecordRows {
 					 user's own, which is saved rather than committed"
 				);
 			};
-			let source = world.with_state::<LinkedPackageQuery, _>(|linked| {
-				linked
-					.get(list)
-					.is_ok_and(|linked| linked.is_source_launch())
-			});
-			if !source {
-				bevybail!(
-					"`{path}` is the package's, committed only by its author \
-					 running it from source: a visitor's save is a patch of \
-					 theirs"
-				);
-			}
 			let Some(value) =
 				world.get::<Record>(row).map(|record| record.value.clone())
 			else {
 				bevybail!("the row of {subject} holds no record to commit");
 			};
+			#[cfg(feature = "json")]
+			let schema = world
+				.get::<DocumentSchema>(row)
+				.map(|schema| schema.schema.clone());
 			// the value the file is written as, and what the row reads under
 			// the patch removed
-			world.entity_mut(row).insert(RecordDefault(value));
+			world.entity_mut(row).insert(RecordDefault(value.clone()));
 			let id = SeedFile::record_id(&path);
 			world.entity_mut(row).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
-					SeedFile::commit(entity.clone()).await?;
+					match commits {
+						FileCommits::Here => {
+							SeedFile::commit(entity.clone()).await?;
+						}
+						#[cfg(feature = "json")]
+						FileCommits::Origin(client) => {
+							let Some(schema) = schema else {
+								bevybail!(
+									"`{path}` declares no schema to commit \
+									 under"
+								);
+							};
+							client
+								.commit_file(&FileCommit {
+									path: path.clone(),
+									document: SeedDocument::new(schema, value),
+									create: false,
+								})
+								.await?;
+						}
+					}
 					let resolved = PackageCollections::of(&entity).await?;
 					resolved.records.discard(&id).await?;
 					resolved
@@ -1207,6 +1364,85 @@ impl RecordRows {
 			);
 			OK
 		});
+	}
+
+	/// Write the value of the list's open `row`, a file's or a record's, as
+	/// the new file `name` of its folder, its fields' document its schema,
+	/// then list again: a preset beside the package's others, a checkout
+	/// change for its author to commit. The row keeps its edit, so nothing
+	/// shown is lost before a compile lists the new file. Refused where the
+	/// file is held.
+	fn commit_as(
+		world: &mut World,
+		commits: FileCommits,
+		list: Entity,
+		row: Entity,
+		name: Rkey,
+		field: Option<Entity>,
+	) -> Result {
+		let Some((Some(folder), Some(fields))) = world
+			.get::<RecordRows>(list)
+			.map(|rows| (rows.folder.clone(), rows.fields.clone()))
+		else {
+			bevybail!(
+				"a list names its `folder` and their `fields` to commit a new \
+				 file into"
+			);
+		};
+		let Some(value) =
+			world.get::<Record>(row).map(|record| record.value.clone())
+		else {
+			bevybail!("the open row of {list} holds no record to commit");
+		};
+		let path = folder.join(&FwdPath::new(format!("{name}.json"))?);
+		let document =
+			SeedDocument::new(ValueSchema::document(fields.fwd_path()?), value);
+		let blob = match &commits {
+			FileCommits::Here => world
+				.with_state::<PackageFilesQuery, _>(|packages| {
+					packages.resolve(list, &DocPath::from(path.clone()))
+				})?
+				.xsome(),
+			#[cfg(feature = "json")]
+			FileCommits::Origin(_) => None,
+		};
+		world.entity_mut(list).run_async_local(
+			async move |entity: AsyncEntity| -> Result {
+				match (commits, blob) {
+					(FileCommits::Here, Some(blob)) => {
+						if blob.exists().await? {
+							bevybail!(
+								"`{path}` is held: a new file takes a name of \
+								 its own"
+							);
+						}
+						let (_, bytes) =
+							document.to_bytes(MediaType::Json)?.take();
+						blob.insert(bytes).await?;
+					}
+					#[cfg(feature = "json")]
+					(FileCommits::Origin(client), _) => {
+						client
+							.commit_file(&FileCommit {
+								path,
+								document,
+								create: true,
+							})
+							.await?;
+					}
+					(FileCommits::Here, None) => {
+						bevybail!("`{path}` resolved to no file to write")
+					}
+				}
+				entity
+					.with_world(move |world, list| {
+						Self::empty_field(world, field);
+						Self::list(world, list)
+					})
+					.await
+			},
+		);
+		OK
 	}
 
 	/// Revert the listed file a [`RevertRecord`] reaches: the user's patch
@@ -1247,6 +1483,44 @@ impl RecordRows {
 			);
 			OK
 		});
+	}
+}
+
+/// Where an author's commit of a list's files is written: here where its
+/// package runs from their source, else through the source launch that
+/// served the page ([`OriginRecords::commits`]), so a tab on the author's
+/// local serve commits where they work.
+enum FileCommits {
+	/// This launch runs the package from its author's source.
+	Here,
+	/// The source launch serving the page writes it.
+	#[cfg(feature = "json")]
+	Origin(RecordsClient),
+}
+
+impl FileCommits {
+	/// Where the list `list`'s author commits its files, `None` where
+	/// nothing here commits them, a visitor's save a patch of theirs.
+	fn of(world: &mut World, list: Entity) -> Option<Self> {
+		let source = world.with_state::<LinkedPackageQuery, _>(|linked| {
+			linked
+				.get(list)
+				.is_ok_and(|linked| linked.is_source_launch())
+		});
+		if source {
+			return Some(Self::Here);
+		}
+		cfg_if! {
+			if #[cfg(feature = "json")] {
+				world
+					.get_resource::<OriginRecords>()
+					.and_then(OriginRecords::commits)
+					.cloned()
+					.map(Self::Origin)
+			} else {
+				None
+			}
+		}
 	}
 }
 
@@ -1431,7 +1705,7 @@ mod test {
 	}
 
 	/// The folder's files of its fields beside the user's records, each
-	/// marked where it lives.
+	/// marked where it lives, the list loading until they land.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn lists_files_beside_records_each_marked() {
 		let device = Device::default();
@@ -1442,6 +1716,86 @@ mod test {
 			("green".into(), RowMark::Published, Value::str("green")),
 			("coral".into(), RowMark::Created, Value::str("pink")),
 		]);
+		// listed, so a surface may paint it
+		let list = list(&mut world);
+		world.entity(list).contains::<Loading>().xpect_false();
+	}
+
+	/// A row renders as its template's content, so its mark's class lands
+	/// on the `<li>` it shows as, where a rule reaches it, and follows the
+	/// row as it is opened.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_rows_element_carries_its_mark() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let mut world = boot_swatches(&device).await;
+		let classes = |world: &mut World, name: &str| {
+			let row = row(world, name);
+			let item = world.get::<Children>(row).unwrap()[0];
+			world
+				.get::<Classes>(item)
+				.map(|classes| {
+					classes
+						.iter()
+						.map(|class| class.as_selector().to_string())
+						.collect::<Vec<_>>()
+						.join(" ")
+				})
+				.unwrap_or_default()
+		};
+		classes(&mut world, "blue").xpect_contains("record-published");
+		classes(&mut world, "coral").xpect_contains("record-created");
+		open(&mut world, "blue").await;
+		classes(&mut world, "blue").xpect_contains("record-open");
+	}
+
+	/// A list naming a row to `open` opens it unasked, the editor beside it
+	/// bound to that row's record.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn opens_its_named_row_unasked() {
+		let device = Device::default();
+		let entry = ENTRY.replace(
+			r#"fields:"design/Swatch.bsx"}}"#,
+			r#"fields:"design/Swatch.bsx", open:"green"}}"#,
+		);
+		let green = swatch_file("green");
+		let mut world = boot(
+			&[
+				("main.bsx", &entry),
+				("design/Swatch.bsx", FIELDS),
+				("design/swatch/green.json", &green),
+			],
+			&device,
+		)
+		.await;
+		edited(&mut world).xpect_eq(Value::str("green"));
+		let green = row(&mut world, "green");
+		world.entity(green).contains::<OpenedRow>().xpect_true();
+	}
+
+	/// An editor bound to a file row reads its fields' schema, the one the
+	/// file names by document, so a generated form edits it.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_open_file_row_resolves_its_fields() {
+		let device = Device::default();
+		let mut world = boot_swatches(&device).await;
+		open(&mut world, "blue").await;
+		let editor = editor(&mut world);
+		world
+			.run_system_once(move |records: RecordQuery| {
+				records.field_schema(editor, &FieldRef::default())
+			})
+			.unwrap()
+			.and_then(|schema| match schema {
+				ValueSchema::Struct(schema) => schema
+					.fields
+					.iter()
+					.map(|field| field.key.to_string())
+					.collect::<Vec<_>>()
+					.xsome(),
+				_ => None,
+			})
+			.xpect_eq(Some(vec!["hue".to_string(), "size".to_string()]));
 	}
 
 	/// Open binds a row into the editor, whose edit the row shows marked
@@ -1533,6 +1887,48 @@ mod test {
 		));
 	}
 
+	/// A verb naming no key takes the name its list's name field holds, the
+	/// nearest legal key to the text typed, and empties the field once it
+	/// lands: a save as, then a rename of what it saved.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_name_field_names_the_next_verb() {
+		let device = Device::default();
+		let mut world = boot_swatches(&device).await;
+		open(&mut world, "blue").await;
+		set_hue(&mut world, "blue", "navy").await;
+		let editor = editor(&mut world);
+		let list = list(&mut world);
+		let field = world
+			.spawn((RecordNameField, RecordRef(list), Value::str("deep navy")))
+			.id();
+		world
+			.entity_mut(editor)
+			.trigger(|entity| SaveRecordAs { entity, key: None });
+		settle(&mut world).await;
+		stored(&device, &swatch("deep-navy"))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "hue": "navy", "size": 3 }));
+		world
+			.get::<Value>(field)
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::str(""));
+
+		world.entity_mut(field).insert(Value::str("midnight"));
+		world
+			.entity_mut(editor)
+			.trigger(|entity| RenameRecord { entity, key: None });
+		settle(&mut world).await;
+		stored(&device, &swatch("deep-navy")).await.xpect_none();
+		stored(&device, &swatch("midnight")).await.xpect_some();
+		world
+			.get::<Value>(field)
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::str(""));
+	}
+
 	/// A rename moves a record to its new key in one apply, keeping it open,
 	/// and refuses a key held or illegal, naming the nearest legal one.
 	#[beet_core::test(timeout_ms = 30_000)]
@@ -1545,14 +1941,14 @@ mod test {
 		let editor = editor(&mut world);
 		world.entity_mut(editor).trigger(|entity| RenameRecord {
 			entity,
-			key: Rkey::parse("other").unwrap(),
+			key: Some(Rkey::parse("other").unwrap()),
 		});
 		settle(&mut world).await;
 		stored(&device, &swatch("coral")).await.xpect_some();
 
 		world.entity_mut(editor).trigger(|entity| RenameRecord {
 			entity,
-			key: Rkey::parse("rose").unwrap(),
+			key: Some(Rkey::parse("rose").unwrap()),
 		});
 		settle(&mut world).await;
 		stored(&device, &swatch("coral")).await.xpect_none();
@@ -1570,7 +1966,8 @@ mod test {
 	}
 
 	/// A delete removes a record and announces what undoes it, a create
-	/// under the same key and value; a published file is never deleted.
+	/// under the same key and value, from the list, which outlives the row
+	/// that asked; a published file is never deleted.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn deletes_and_undoes() {
 		let device = Device::default();
@@ -1589,14 +1986,17 @@ mod test {
 		rows(&mut world).len().xpect_eq(2);
 		let undo = deleted.get()[0].clone();
 		undo.key.as_str().xpect_eq("coral");
+		// the row that asked is gone, so the undo is the list's
+		undo.entity.xpect_eq(list(&mut world));
 
-		let list = list(&mut world);
-		world.entity_mut(list).trigger(|entity| CreateRecord {
-			entity,
-			collection: undo.collection,
-			value: undo.value,
-			key: Some(undo.key),
-		});
+		world
+			.entity_mut(undo.entity)
+			.trigger(|entity| CreateRecord {
+				entity,
+				collection: undo.collection,
+				value: undo.value,
+				key: Some(undo.key),
+			});
 		settle(&mut world).await;
 		rows(&mut world)[2].clone().xpect_eq((
 			"coral".into(),
@@ -1658,7 +2058,7 @@ mod test {
 		let editor = editor(&mut world);
 		world
 			.entity_mut(editor)
-			.trigger(|entity| CommitRecord { entity });
+			.trigger(|entity| CommitRecord { entity, name: None });
 		settle(&mut world).await;
 		let path = fwd_path!("design/swatch/blue.json");
 		let bytes = PackageStore::get(&mut world)
@@ -1686,11 +2086,54 @@ mod test {
 		open(&mut world, "coral").await;
 		world
 			.entity_mut(editor)
-			.trigger(|entity| CommitRecord { entity });
+			.trigger(|entity| CommitRecord { entity, name: None });
 		settle(&mut world).await;
 		RaisedErrors::take()
 			.xfmt_debug()
 			.xpect_contains("saved rather than committed");
+	}
+
+	/// A named commit writes the open value as a new file of the folder, a
+	/// record's as readily as a file's, its fields' document its schema,
+	/// and refuses a name a file holds.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn commits_a_value_as_a_new_file() {
+		let device = Device::default();
+		plant(&device, "coral", "pink").await;
+		let mut world = boot_swatches(&device).await;
+		open(&mut world, "coral").await;
+		let editor = editor(&mut world);
+		world.entity_mut(editor).trigger(|entity| CommitRecord {
+			entity,
+			name: Some(Rkey::parse("rose").unwrap()),
+		});
+		settle(&mut world).await;
+		let bytes = PackageStore::get(&mut world)
+			.unwrap()
+			.get(&fwd_path!("design/swatch/rose.json"))
+			.await
+			.unwrap();
+		let document = MediaBytes::new(MediaType::Json, bytes)
+			.deserialize::<SeedDocument>()
+			.unwrap();
+		document.value["hue"].clone().xpect_eq(Value::str("pink"));
+		document
+			.schema
+			.xpect_eq(ValueSchema::document(fwd_path!("design/Swatch.bsx")));
+		// the source kept as it was
+		stored(&device, &swatch("coral"))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "hue": "pink", "size": 3 }));
+
+		world.entity_mut(editor).trigger(|entity| CommitRecord {
+			entity,
+			name: Some(Rkey::parse("blue").unwrap()),
+		});
+		settle(&mut world).await;
+		RaisedErrors::take()
+			.xfmt_debug()
+			.xpect_contains("`design/swatch/blue.json` is held");
 	}
 
 	/// A collection whose layer fails to list marks the list and keeps its

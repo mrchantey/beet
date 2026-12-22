@@ -348,8 +348,10 @@ impl<'w> DomPainter<'w> {
 	/// The served node at the cursor when `matches` accepts it, else a
 	/// mismatch: the served node in that place (if any) is removed and
 	/// counted as replaced, so the caller's fresh paint lands where it stood.
+	/// `painting` names what the world paints there, for the mismatch's log.
 	fn adopt(
 		&mut self,
+		painting: &str,
 		matches: impl FnOnce(&web_sys::Node) -> bool,
 	) -> Option<web_sys::Node> {
 		if !self.frames.last().is_some_and(|frame| frame.adopting) {
@@ -366,8 +368,19 @@ impl<'w> DomPainter<'w> {
 		{
 			parent.remove_child(node).ok();
 		}
+		let within = frame
+			.parent
+			.as_ref()
+			.map(|parent| {
+				format!(
+					"<{} class={:?}>",
+					parent.tag_name(),
+					parent.class_name()
+				)
+			})
+			.unwrap_or_else(|| "the page's roots".into());
 		debug!(
-			"adoption replaced a served {:?}",
+			"adoption replaced a served {:?} with {painting} in {within}",
 			served.map(|node| node.node_name())
 		);
 		self.adoption.replaced += 1;
@@ -651,7 +664,7 @@ impl<'w> DomPainter<'w> {
 		let Some(served) = served else {
 			return match text.is_empty() {
 				true => None,
-				false => self.adopt(|_| false),
+				false => self.adopt(&format!("text {text:?}"), |_| false),
 			};
 		};
 		let data = served.data();
@@ -705,7 +718,10 @@ impl NodeVisitor for DomPainter<'_> {
 			self.bound.get_manual(self.world, cx.entity)
 		{
 			let node = (**node).clone();
-			if self.adopt(|served| *served == node).is_none() {
+			if self
+				.adopt("a painted subtree", |served| *served == node)
+				.is_none()
+			{
 				self.place(&node);
 			}
 			return true;
@@ -740,9 +756,9 @@ impl NodeVisitor for DomPainter<'_> {
 		if !comment.starts_with("bx") {
 			return;
 		}
-		let node = match self
-			.adopt(|node| node.dyn_ref::<web_sys::Comment>().is_some())
-		{
+		let node = match self.adopt("a comment", |node| {
+			node.dyn_ref::<web_sys::Comment>().is_some()
+		}) {
 			Some(node) => {
 				let served = node.unchecked_ref::<web_sys::Comment>();
 				let data = served.data();
@@ -774,7 +790,7 @@ impl NodeVisitor for DomPainter<'_> {
 			_ => {}
 		}
 		let namespace = self.namespace_for(view.tag());
-		let adopted = self.adopt(|node| {
+		let adopted = self.adopt(&format!("<{}>", view.tag()), |node| {
 			node.dyn_ref::<web_sys::Element>().is_some_and(|element| {
 				Self::element_matches(element, view.tag(), namespace.as_deref())
 			})

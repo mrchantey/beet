@@ -103,6 +103,15 @@ css_property!(
 	"overflow-y"
 );
 
+// the box's width over its height, a unitless `f32`, ie `1.0` for a square;
+// the web's alone, a terminal sizing each box by its content and its tracks
+css_property!(
+	AspectRatioProp,
+	f32,
+	TokenInheritance::NotInherited,
+	"aspect-ratio"
+);
+
 css_property!(
 	MarginProp,
 	Spacing,
@@ -211,6 +220,7 @@ pub(crate) fn token_map() -> CssTokenMap {
 		.insert(GridAutoRowsProp)
 		.insert(OverflowXProp)
 		.insert(OverflowYProp)
+		.insert(AspectRatioProp)
 		.insert(BreakAfterProp)
 		.insert(JustifySelfProp)
 }

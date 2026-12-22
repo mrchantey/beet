@@ -24,7 +24,8 @@ use bevy::ecs::system::SystemParam;
 /// [`UpstreamRecord`] naming the package it follows, so a visit that writes
 /// nothing creates nothing. Neither table store is opted into: a package
 /// designating neither keeps every record in memory, and one designating
-/// either keeps its users' in memory where none is theirs, while a package
+/// either keeps its users' in memory where none is theirs, or in the
+/// session a tree was built for ([`SessionUserTables`]), while a package
 /// record with no tables to live in is refused by name, as shared state
 /// kept by one process would be lost to every other.
 ///
@@ -582,10 +583,8 @@ impl Records {
 	) -> Result<Option<Value>, RecordFailure> {
 		let store = match self.store_of(self.resolved_owner(id)?) {
 			LayerStore::Store(store) => store,
-			// held in a session alone
-			LayerStore::Memory if self.session_of(id)?.is_some() => {
-				return Ok(None);
-			}
+			// kept on its entity or in a session, never in a store below
+			LayerStore::Memory => return Ok(None),
 			_ => self.store(id)?,
 		};
 		if let Some(value) = self.read_row(store, id).await? {
@@ -2391,7 +2390,8 @@ enum PackageChange {
 
 /// Resolves the [`Records`] an entity reads and writes: its package's
 /// tables ([`PackageTableStoreQuery`]) and its users'
-/// ([`UserTableStoreQuery`]), the session, home and public repo nearest it
+/// ([`UserTableStoreQuery`], else the [`SessionUserTables`] of the session
+/// it was built for), the session, home and public repo nearest it
 /// ([`NearestTablesQuery`]), and the package its space follows
 /// ([`UpstreamRecord`] on its linked package's root), which is the package
 /// asking for the user's home's grants.
@@ -2400,6 +2400,9 @@ pub struct RecordsQuery<'w, 's> {
 	user: UserTableStoreQuery<'w, 's>,
 	package: PackageTableStoreQuery<'w, 's>,
 	session: NearestTablesQuery<'w, 's, SessionTableStore>,
+	/// The session a tree was built for, its user's tables where the package
+	/// designates none.
+	session_user: AncestorQuery<'w, 's, &'static SessionUserTables>,
 	home: NearestTablesQuery<'w, 's, HomeTableStore>,
 	public: NearestTablesQuery<'w, 's, PublicTableStore>,
 	upstream: AncestorQuery<'w, 's, &'static UpstreamRecord>,
@@ -2467,6 +2470,11 @@ impl RecordsQuery<'_, '_> {
 				None => none,
 			}
 		};
+		let session_user = self
+			.session_user
+			.get(subject)
+			.ok()
+			.map(|tables| tables.0.clone());
 		let (user, package, session, home, public) = (
 			self.user.designated(subject),
 			self.package.designated(subject),
@@ -2475,6 +2483,7 @@ impl RecordsQuery<'_, '_> {
 			self.public.designated(subject).and_then(Result::ok),
 		);
 		if user.is_none()
+			&& session_user.is_none()
 			&& package.is_none()
 			&& session.is_none()
 			&& home.is_none()
@@ -2525,7 +2534,12 @@ impl RecordsQuery<'_, '_> {
 				),
 			};
 		Records {
-			user: layer(user, LayerStore::Memory),
+			// an anonymous session keeps its user's records where the
+			// package designates no tables for them
+			user: layer(
+				user,
+				session_user.map_or(LayerStore::Memory, LayerStore::Store),
+			),
 			package,
 			session,
 			home,
@@ -2655,6 +2669,46 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("nothing declares");
+	}
+
+	/// A tree built for a session its package designates no user tables for
+	/// keeps its user's records in that session's, a draft within it holding
+	/// its edits over them until a save writes beneath it.
+	#[beet_core::test]
+	async fn a_session_keeps_its_users_records_where_none_are_designated() {
+		let mut world = StorePlugin.into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		let surface = tables();
+		let page = world
+			.spawn((ChildOf(root), SessionUserTables(surface.clone())))
+			.id();
+		let draft = tables();
+		let section = world
+			.spawn((ChildOf(page), draft.clone(), SessionTableStore))
+			.id();
+		let records = world
+			.with_state::<RecordsQuery, _>(|query| query.of(section))
+			.unwrap();
+		records.in_memory(&counter()).xpect_false();
+		records
+			.put(&counter(), value!({ "count": 1 }))
+			.await
+			.unwrap();
+		Records::user(draft)
+			.stored(&counter())
+			.await
+			.unwrap()
+			.xpect_some();
+		records
+			.without_session()
+			.put(&counter(), value!({ "count": 2 }))
+			.await
+			.unwrap();
+		Records::user(surface)
+			.get(&counter(), value!({}))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "count": 2 }));
 	}
 
 	/// A user record lives in its package's `UserTableStore`, in a session
@@ -3020,18 +3074,19 @@ mod test {
 	}
 
 	/// A package designating its own tables alone keeps its users' records
-	/// in memory.
+	/// in memory, where nothing is stored of them, so a read finds none
+	/// rather than refusing.
 	#[beet_core::test]
-	fn keeps_a_users_records_in_memory() {
+	async fn keeps_a_users_records_in_memory() {
 		let mut world = StorePlugin.into_world();
 		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
 		world.spawn((ChildOf(root), tables(), PackageTableStore));
 		let page = world.spawn(ChildOf(root)).id();
-		world
+		let records = world
 			.with_state::<RecordsQuery, _>(|query| query.of(page))
-			.unwrap()
-			.in_memory(&counter())
-			.xpect_true();
+			.unwrap();
+		records.in_memory(&counter()).xpect_true();
+		records.stored(&counter()).await.unwrap().xpect_none();
 	}
 
 	/// A visitor, a runtime holding none of its package's runtime keys,

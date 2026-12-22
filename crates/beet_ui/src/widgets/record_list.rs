@@ -46,7 +46,9 @@ pub struct UndoDelete {
 
 /// Installs the list widgets: each [`RowLabel`] labelled once its row lands,
 /// each [`RowMarkLabel`] as its row's mark changes, and a deleted record's
-/// toast offering its undo.
+/// toast offering its undo. The labels are written inside the sync pass
+/// ([`RecordSyncSet::Rebuild`]), so a settle, and the render it precedes,
+/// reads them as the rows now stand.
 #[derive(Default)]
 pub(crate) struct RecordListPlugin;
 
@@ -55,7 +57,11 @@ impl Plugin for RecordListPlugin {
 		app.register_type::<RowLabel>()
 			.register_type::<RowMarkLabel>()
 			.add_observer(UndoDelete::offer)
-			.add_systems(Update, (RowLabel::label, RowMarkLabel::label));
+			.add_systems(
+				RecordSync,
+				(RowLabel::label, RowMarkLabel::label)
+					.in_set(RecordSyncSet::Rebuild),
+			);
 	}
 }
 
@@ -161,5 +167,44 @@ impl UndoDelete {
 		if let Ok(toast) = toasts.get_entity(ev.event_target()) {
 			commands.entity(toast).despawn();
 		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A sync settle alone, as a server runs before it renders, labels a
+	/// row with its name and its mark.
+	///
+	/// REGRESSION: the labels followed their rows only on a frame, so a
+	/// server painted a shared url's unsaved row as `published` alone.
+	#[beet_core::test]
+	fn a_settle_labels_the_row() {
+		let mut world =
+			(TemplatePlugin, RecordPlugin, RecordListPlugin).into_world();
+		let row = world
+			.spawn((
+				RecordRow {
+					name: "default".into(),
+					entry: RowEntry::File(fwd_path!(
+						"design/logo/default.json"
+					)),
+				},
+				RowMark::Published,
+				UnsavedRecord,
+			))
+			.id();
+		let labels = [
+			world.spawn((RowLabel, ChildOf(row))).id(),
+			world.spawn((RowMarkLabel, ChildOf(row))).id(),
+		];
+		RecordSync::settle(&mut world);
+		labels
+			.map(|label| {
+				let text = world.get::<Children>(label).unwrap()[0];
+				world.get::<Value>(text).unwrap().to_string()
+			})
+			.xpect_eq(["default", "published unsaved"].map(String::from));
 	}
 }

@@ -175,6 +175,7 @@ pub fn all_rules() -> Vec<Rule> {
 		record_params_failed(),
 		record_changed(),
 		record_open(),
+		row_marks(),
 		// sidebar (the generic disclosure rules live in `style::elements`)
 		sidebar_summary(),
 		sidebar_branch(),

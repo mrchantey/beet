@@ -73,6 +73,9 @@ pub struct RecordsRoute;
 pub struct OriginRecords {
 	store: TableStore,
 	client: RecordsClient,
+	/// Whether the origin is its package's source launch, which commits a
+	/// file its author writes ([`commits`](Self::commits)).
+	source: bool,
 	/// The origin's records service, its did and `#fragment`, `None` where
 	/// the origin names no host.
 	service: Option<SmolStr>,
@@ -87,10 +90,25 @@ impl OriginRecords {
 		Self {
 			store: TableStore::new(client.clone()),
 			client,
+			source: false,
 			service: None,
 			#[cfg(feature = "atproto")]
 			accounts: default(),
 		}
+	}
+
+	/// These records, served by their package's source launch, which
+	/// commits a file its author writes ([`commits`](Self::commits)).
+	pub fn with_source(mut self) -> Self {
+		self.source = true;
+		self
+	}
+
+	/// The client an author's commit of a file of the package goes through
+	/// ([`RecordsClient::commit_file`]), where the origin is the package's
+	/// source launch, `None` elsewhere.
+	pub fn commits(&self) -> Option<&RecordsClient> {
+		self.source.then_some(&self.client)
 	}
 
 	/// These records, a signed-in account reaching them through the
@@ -112,7 +130,15 @@ impl OriginRecords {
 			.base
 			.authority()
 			.map(|authority| RecordsClient::service(authority));
-		let origin = Self::new(client);
+		// a page its package's source launch served commits through it
+		#[cfg(feature = "std")]
+		let source = BootstrapConfig::get().source_origin;
+		#[cfg(not(feature = "std"))]
+		let source = false;
+		let origin = match source {
+			true => Self::new(client).with_source(),
+			false => Self::new(client),
+		};
 		match service {
 			Some(service) => origin.with_service(service),
 			None => origin,
@@ -149,6 +175,20 @@ impl OriginRecords {
 	}
 }
 
+/// A file of a package its author commits from a page its source launch
+/// served ([`RecordsClient::commit_file`]): a [`SeedDocument`] written at a
+/// path of the package's files, as a commit in the launch itself writes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileCommit {
+	/// The file, a `.json` path of the package's files.
+	pub path: FwdPath,
+	/// What it holds.
+	pub document: SeedDocument,
+	/// Whether it is a new file, refused where one is held, else a write
+	/// into the file held, refused where none is.
+	pub create: bool,
+}
+
 /// One page of a collection's records as the route answers it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecordsPage {
@@ -169,6 +209,9 @@ impl RecordsClient {
 	/// The method changing one record by the verbs a [`RecordChange`]
 	/// sends.
 	pub const CHANGE_RECORD: Nsid = nsid!("org.beet.records.changeRecord");
+	/// The method writing a file of the package as its author's commit
+	/// ([`FileCommit`]), answered by its source launch alone.
+	pub const COMMIT_FILE: Nsid = nsid!("org.beet.records.commitFile");
 	/// The `#fragment` naming a package's records service in its did
 	/// document, and in the `aud` of a token calling it.
 	pub const SERVICE: &'static str = "#beet_records";
@@ -417,6 +460,22 @@ impl RecordsClient {
 		.await?
 		.record
 		.xok()
+	}
+
+	/// Write `commit`'s document as a file of the package, its author's
+	/// commit through the source launch serving these records.
+	///
+	/// ## Errors
+	/// Errors where the records are served by no source launch, the caller
+	/// is no author on its machine, or the launch refuses the file.
+	pub async fn commit_file(&self, commit: &FileCommit) -> Result {
+		self.exchange(
+			Request::post(self.url(&Self::COMMIT_FILE))
+				.with_body(MediaType::Json.serialize(commit)?)
+				.with_content_type(MediaType::Json),
+		)
+		.await?;
+		OK
 	}
 
 	/// The refusal of a write through the table interface.

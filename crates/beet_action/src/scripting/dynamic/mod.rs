@@ -70,11 +70,16 @@
 //! `target.rename_record(key)` moves a record of the user's to a new key
 //! ([`RenameRecord`](beet_core::prelude::RenameRecord)),
 //! `target.save_record_as(key)` saves its value as a new record of the list's
-//! collection ([`SaveRecordAs`](beet_core::prelude::SaveRecordAs)) and
+//! collection ([`SaveRecordAs`](beet_core::prelude::SaveRecordAs)), each
+//! verb naming no key taking the text of its list's name field
+//! ([`RecordNameField`](beet_core::prelude::RecordNameField)) where it holds
+//! one, and
 //! `target.revert_record()` removes the user's patch over a file
 //! ([`RevertRecord`](beet_core::prelude::RevertRecord)), which
 //! `target.commit_record()` writes into the package's file instead, its
-//! author's ([`CommitRecord`](beet_core::prelude::CommitRecord)).
+//! author's ([`CommitRecord`](beet_core::prelude::CommitRecord)), and
+//! `target.commit_record(name)` writes the open value as a new file of the
+//! list's folder, a preset.
 //! A draft's pair takes any subject beneath a `Draft`:
 //! `target.save_draft()` writes every record it holds to its owner's layer
 //! ([`SaveDraft`](beet_core::prelude::SaveDraft)), and

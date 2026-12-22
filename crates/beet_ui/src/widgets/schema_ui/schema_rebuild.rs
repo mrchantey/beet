@@ -125,18 +125,21 @@ impl SchemaRebuild {
 	}
 }
 
-/// Run condition for [`rebuild_schema_widgets`]: the three ways the schema a
-/// holder renders can change — a registry edit, a document declaring a new
-/// schema (or arriving with one), and a holder built after the document it
-/// reads.
+/// Run condition for [`rebuild_schema_widgets`]: the four ways the schema a
+/// holder renders can change, a registry edit, a document declaring a new
+/// schema (or arriving with one), a holder built after the document it
+/// reads, and a [`RecordRef`] above it retargeted to another document, ie a
+/// list's open row.
 pub(in crate::widgets) fn schema_widgets_may_rebuild(
 	registry: Option<Res<SchemaRegistry>>,
 	changed_schemas: Query<(), Changed<DocumentSchema>>,
 	new_holders: Query<(), Added<SchemaRebuild>>,
+	retargeted: Query<(), Changed<RecordRef>>,
 ) -> bool {
 	registry.is_some_and(|registry| registry.is_changed())
 		|| !changed_schemas.is_empty()
 		|| !new_holders.is_empty()
+		|| !retargeted.is_empty()
 }
 
 /// Respawn the generation of every [`SchemaRebuild`] whose schema changed,
@@ -376,6 +379,34 @@ mod test {
 			Record::inline(value!({ "name": "buy milk" })),
 			DocumentSchema::of::<RebuildProfile>(),
 		));
+		test_ext::settle_world(&mut world);
+
+		test_ext::render_world(&mut world, root)
+			.xpect_contains("Name")
+			.xpect_contains("buy milk");
+	}
+
+	/// A form bound through a [`RecordRef`] takes the schema of whichever
+	/// document the ref targets, regenerated when it is retargeted, ie to a
+	/// list's open row after the form was built.
+	#[beet_core::test]
+	fn a_retargeted_ref_regenerates_the_form() {
+		let mut world = world_ext::ui_world();
+		let empty = world.spawn(Record::inline(Value::Null)).id();
+		let row = world
+			.spawn((
+				Record::inline(value!({ "name": "buy milk" })),
+				DocumentSchema::of::<RebuildProfile>(),
+			))
+			.id();
+		let root = world.spawn_template(rsx! { <DynamicForm/> }).unwrap().id();
+		world.entity_mut(root).insert(RecordRef(empty));
+		test_ext::settle_world(&mut world);
+		test_ext::render_world(&mut world, root)
+			.xnot()
+			.xpect_contains("Name");
+
+		world.entity_mut(root).insert(RecordRef(row));
 		test_ext::settle_world(&mut world);
 
 		test_ext::render_world(&mut world, root)

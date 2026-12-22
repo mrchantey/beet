@@ -13,7 +13,8 @@ use crate::prelude::*;
 
 /// Create a record of `collection`, `value` laid over its fields' defaults,
 /// under `key` where given, else one minted on the device as the
-/// collection's key kind says. `entity` is the subject asking, any entity
+/// collection's key kind says, the text of the [`RecordNameField`] of a list
+/// the subject acts on where it holds one. `entity` is the subject asking, any entity
 /// under the package that declares the collection, so the records it reaches
 /// are that package's, and where it lists the collection (a row's or a
 /// list's editor) the record is opened there. A create omitting a `required`
@@ -49,7 +50,8 @@ pub struct DeleteRecord {
 /// undo it, which a page offers its user for a moment.
 #[derive(Debug, Clone, Event)]
 pub struct RecordDeleted {
-	/// The entity that asked, on the surface the delete was made from.
+	/// The entity that asked, on the surface the delete was made from, or
+	/// the list it asked within, which outlives the row it deleted.
 	pub entity: Entity,
 	/// The record's collection.
 	pub collection: Nsid,
@@ -71,13 +73,15 @@ pub struct OpenRecord {
 /// Rename the named record `entity` is bound to, as [`DeleteRecord`] finds
 /// it: a record's name is its key, so a rename puts its value under `key`
 /// and removes the old in one apply of its layer, refused where `key` is
-/// held already or is no legal key of its collection.
+/// held already or is no legal key of its collection. With no `key` the
+/// new one is its list's [`RecordNameField`]'s text, refused where that is
+/// empty.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct RenameRecord {
 	/// The record's entity, or one under it.
 	pub entity: Entity,
-	/// The record's new key.
-	pub key: Rkey,
+	/// The record's new key, its list's name field's where `None`.
+	pub key: Option<Rkey>,
 }
 
 /// Save the value of the listed record `entity` is bound to, as
@@ -89,7 +93,8 @@ pub struct RenameRecord {
 pub struct SaveRecordAs {
 	/// The record's entity, or one under it.
 	pub entity: Entity,
-	/// The new record's key, minted where `None`.
+	/// The new record's key, where `None` its list's [`RecordNameField`]'s
+	/// text, else minted.
 	pub key: Option<Rkey>,
 }
 
@@ -103,17 +108,25 @@ pub struct RevertRecord {
 	pub entity: Entity,
 }
 
-/// Commit the listed file `entity` is bound to, as [`DeleteRecord`] finds
-/// it, as its author's: the open row's value written into the package's
+/// Commit the listed row `entity` is bound to, as [`DeleteRecord`] finds
+/// it, as its author's: the open file's value written into the package's
 /// file ([`SeedFile::commit`](https://docs.rs/beet_net)), the user's patch
-/// over it and any unsaved edit removed. Refused for a record of a
-/// collection, the user's own, and where the package is not run from its
-/// source, its author's launch, so a visitor's save is a patch of theirs.
-/// No release, publish or git commit is made.
+/// over it and any unsaved edit removed. With a `name` the open row's value,
+/// a file's or a record's, is written as a new file of the list's folder
+/// instead, `<folder>/<name>.json`, a preset beside the rest, refused where
+/// one is held. Refused for a record of a collection without a `name`, the
+/// user's own, and where the package is not run from its source, its
+/// author's launch, here or by the launch serving the page, which writes
+/// the file for its author on its machine, so a visitor's save is a patch of
+/// theirs. No release, publish or git commit is made.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct CommitRecord {
 	/// The record's entity, or one under it.
 	pub entity: Entity,
+	/// The new file's name, its stem, where the value is written as a new
+	/// file rather than into the open one, its list's [`RecordNameField`]'s
+	/// text where `None` and it holds one.
+	pub name: Option<Rkey>,
 }
 
 /// Reset the record `entity` is bound to, named or inline, the nearest as

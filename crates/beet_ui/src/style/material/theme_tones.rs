@@ -6,8 +6,9 @@
 //! them from its scope rather than recomputing: the `:root` tone declarations
 //! the css bake and the charcell cascade resolve, a role resolved outside the
 //! cascade ([`ThemeTones::resolve`]: a browser tint, a social card, a
-//! syndicated record), a page's scripts (`<ThemeData/>`) and a derived file's
-//! script (a logo drawn in the brand), which names the tones as its input.
+//! syndicated record) and a drawing's script (a logo drawn in the brand, a
+//! `ScriptPicture`'s or a derived file's), which names the tones as its
+//! input.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 use crate::prelude::*;
 use crate::style::Paint;
