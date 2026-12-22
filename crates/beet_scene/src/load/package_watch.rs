@@ -424,20 +424,26 @@ async fn reload_package(
 
 	world
 		.with(move |world: &mut World| -> Result {
-			world.entity_mut(root).insert(relinked);
-			let sites = targets.iter().map(|(site, _)| *site).collect();
-			let mut root = root;
-			for (site, key) in targets {
-				if !outermost(world, site, &sites) {
-					continue;
+			// one batch, so what the relinked package and the reloaded
+			// activations wake, ie every page declaring its params again,
+			// settles once as it ends rather than once a page
+			let root = WorldBatch::scoped(world, |world| -> Result<Entity> {
+				world.entity_mut(root).insert(relinked);
+				let sites = targets.iter().map(|(site, _)| *site).collect();
+				let mut root = root;
+				for (site, key) in targets {
+					if !outermost(world, site, &sites) {
+						continue;
+					}
+					let reloaded =
+						Activation::reload(world, site, prefabs[&key].clone())?;
+					if site == root {
+						root = reloaded;
+					}
 				}
-				let reloaded =
-					Activation::reload(world, site, prefabs[&key].clone())?;
-				if site == root {
-					root = reloaded;
-				}
-			}
-			world.flush();
+				world.flush();
+				Ok(root)
+			})?;
 			world
 				.entity_mut(root)
 				.trigger_target(PackageReloaded { changed: named });
