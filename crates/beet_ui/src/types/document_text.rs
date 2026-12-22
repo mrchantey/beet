@@ -28,7 +28,7 @@ pub struct DocumentText<'w, 's> {
 
 impl DocumentText<'_, '_> {
 	/// The elements that are paragraphs.
-	pub const BLOCKS: &[&str] =
+	pub const BLOCKS: &'static [&'static str] =
 		&["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "pre"];
 
 	/// Whether `tag` is one of the [`BLOCKS`](Self::BLOCKS).

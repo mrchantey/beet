@@ -55,7 +55,7 @@ pub use beet_scene as scene;
 pub use beet_spatial as spatial;
 #[cfg(feature = "thread")]
 pub use beet_thread as thread;
-#[cfg(feature = "ui")]
+#[cfg(any(feature = "ui", feature = "pixel"))]
 pub use beet_ui as ui;
 #[cfg(feature = "vector")]
 pub use beet_vector as vector;
@@ -95,7 +95,7 @@ pub mod prelude {
 	// covered by the widget re-export further down.
 	#[cfg(all(feature = "ui", not(feature = "template")))]
 	pub use crate::ui::prelude::Button;
-	#[cfg(feature = "ui")]
+	#[cfg(any(feature = "ui", feature = "pixel"))]
 	pub use crate::ui::prelude::*;
 	#[cfg(feature = "vector")]
 	pub use crate::vector::prelude::*;
@@ -166,7 +166,7 @@ pub mod exports {
 	#[cfg(feature = "net")]
 	#[allow(unused)]
 	pub use beet_net::exports::*;
-	#[cfg(feature = "ui")]
+	#[cfg(any(feature = "ui", feature = "pixel"))]
 	#[allow(unused)]
 	pub use beet_ui::exports::*;
 	pub use bevy;

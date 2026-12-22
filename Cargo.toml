@@ -501,7 +501,7 @@ native-tls = [
 # Documents read as scenes and instantiated in one another: the structured
 # formats, the loader and saver, and `<Instance>`. no_std, so firmware loads a
 # pushed scene; every std router links it.
-scene = ["net", "dep:beet_scene", "beet_router?/scene", "beet_ui?/scene"]
+scene = ["net", "dep:beet_scene", "beet_router?/scene"]
 # BSX, HTML and XML documents, which the router and `beet_ui` turn on with
 # `scene`.
 bsx = ["scene", "beet_scene?/bsx"]
@@ -612,7 +612,10 @@ quickjs = ["scripting", "beet_action/quickjs","beet_router?/quickjs","beet_ui?/q
 # `CreatePostForm`, `ThreadUiPlugin`) when `thread` is present. `net` because
 # every render answers a request (`RequestParts`), which beet_ui always depends
 # on.
-ui = ["dep:beet_ui", "net", "beet_thread?/ui"]
+ui = ["dep:beet_ui", "net", "beet_ui?/std", "beet_ui?/rsx", "beet_ui?/style", "beet_ui?/template", "beet_ui?/scene", "beet_thread?/ui"]
+# The pixel surface and the input model without std, a device's panel and
+# controls: `beet_ui`'s `pixel`, never `ui`'s renderers and widgets.
+pixel = ["dep:beet_ui", "beet_ui?/pixel"]
 # The `beet_ui` function-component widget set (Header, Button, Sidebar, Table)
 # and the `rsx!`/`#[template]` lowering runtime. std-only, so it stays opt-in.
 template = ["ui", "beet_ui?/template"]
@@ -732,7 +735,9 @@ beet_infra = { workspace = true, optional = true }
 beet_scene = { workspace = true, optional = true }
 beet_thread = { workspace = true, optional = true }
 beet_net = { workspace = true, optional = true }
-beet_ui = { workspace = true, optional = true, features = ["std", "rsx", "style", "template", "scene"] }
+# Bare: `ui` turns on the std renderers and widgets, `pixel` a device's surface
+# alone.
+beet_ui = { workspace = true, optional = true }
 # Declared explicitly (not via `workspace = true`) so the facade can set
 # `default-features = false`: no_std consumers (`router_embedded`) get the no_std
 # core; the std `router` feature re-adds `beet_router/std` (+ markdown + http).
