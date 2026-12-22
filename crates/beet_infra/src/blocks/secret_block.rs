@@ -31,7 +31,9 @@ use beet_net::prelude::*;
 ///   contributor without the identity), `label` in the stack's secret store
 ///   when deployed, where absence is an error naming the deploy that writes
 ///   it. A consumer names this entity by relation, ie
-///   `{SshHostKeyRef($entity:ssh_host_key)}`.
+///   `{SshHostKeyRef($entity:ssh_host_key)}`, or reads `env` by name from
+///   beneath the stack, ie a model's `OPENAI_API_KEY`
+///   ([`SecretQuery::nearest`]).
 ///
 /// So the value is in no rendered config: not a box's `user_data`, not
 /// `main.tf.json`, not a plan, not the tofu state, and not a file on the box.
@@ -315,10 +317,10 @@ impl SecretBlock {
 }
 
 /// Observer: land the [`StoredSecret`] a `<SecretBlock/>` means for how its
-/// stack's secrets are read ([`StackQuery::secret_access`]) on its entity.
-/// Deferred through the command
-/// queue like every attach, so the stack's store declaration, on the stack or
-/// an ancestor, has landed when it resolves.
+/// stack's secrets are read ([`StackQuery::secret_access`]) on its entity,
+/// named by its record ([`SecretName`]). Deferred through the command queue
+/// like every attach, so the stack's store declaration, on the stack or an
+/// ancestor, has landed when it resolves.
 pub(crate) fn attach_secret_block(
 	ev: On<Insert<SecretBlock>>,
 	mut commands: Commands,
@@ -334,7 +336,7 @@ pub(crate) fn attach_secret_block(
 						stacks.secret_store(entity)
 					})
 				})?;
-			entity.insert(stored);
+			entity.insert((stored, SecretName(block.env.clone())));
 			Ok(())
 		});
 }
@@ -544,6 +546,42 @@ mod test {
 			.as_str()
 			.xpect_eq("BEET_TEST_LOCAL_KEY");
 		stored.supplied_by().xpect_none();
+	}
+
+	/// A read by name beneath the stack, ie a model's `OPENAI_API_KEY`,
+	/// finds the declaration naming its record before the stack's store, so
+	/// one scene reads the record locally and the parameter when deployed.
+	#[beet_core::test]
+	fn a_read_by_name_finds_its_declaration() {
+		let mut world = infra_world();
+		let root = stack_root(
+			&mut world,
+			SecretStore::new(MemorySecretStore::default()),
+		);
+		world.spawn((
+			SecretBlock::new("model-key", "BEET_TEST_BY_NAME"),
+			ChildOf(root),
+		));
+		let route = world.spawn(ChildOf(root)).id();
+		let caller = world.spawn(ChildOf(route)).id();
+		world.flush();
+
+		let declared =
+			StoredSecret::nearest(&mut world, caller, "BEET_TEST_BY_NAME");
+		declared.store().id().xpect_eq(EnvSecretStore::ID);
+		declared
+			.secret()
+			.label()
+			.as_str()
+			.xpect_eq("BEET_TEST_BY_NAME");
+		// as declared: a local launch's absence is legal
+		declared.supplied_by().xpect_none();
+
+		// a name no declaration answers reads the nearest store
+		StoredSecret::nearest(&mut world, caller, "BEET_TEST_UNDECLARED")
+			.store()
+			.id()
+			.xpect_eq(MemorySecretStore::ID);
 	}
 
 	/// REGRESSION: a deployed role at the local stage, the box's beside a

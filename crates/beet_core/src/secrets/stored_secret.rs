@@ -62,19 +62,13 @@ impl StoredSecret {
 		}
 	}
 
-	/// The record `label` in the nearest [`SecretStore`] at or above
-	/// `entity`, else the launch's environment ([`EnvSecretStore`]), its
-	/// absence a fault naming the secrets document: the key a provider
-	/// declared on a scene reads as it calls, ie `OPENAI_API_KEY`.
+	/// The record `label` as `entity` reads it by name, its absence a fault
+	/// naming the secrets document: the key a provider declared on a scene
+	/// reads as it calls, ie `OPENAI_API_KEY` ([`SecretQuery::nearest`]).
 	pub fn nearest(world: &mut World, entity: Entity, label: &str) -> Self {
-		let store = world
-			.with_state::<AncestorQuery<&SecretStore>, _>(|stores| {
-				stores.get(entity).ok().cloned()
-			})
-			.unwrap_or_else(|| SecretStore::new(EnvSecretStore));
-		Self::new(store, SecretRef::new(label)).required(alloc::format!(
-			"set the `{label}` record, ie in `secrets.toml`"
-		))
+		world.with_state::<SecretQuery, _>(|secrets| {
+			secrets.nearest(entity, label)
+		})
 	}
 
 	/// The same secret with absence a fault, the error naming `supplied_by`,
@@ -133,6 +127,65 @@ impl StoredSecret {
 		bevybail!(
 			"entity {target} has no `StoredSecret`: name a secret declaration, \
 			ie `<SecretBlock/>`, which lands one"
+		)
+	}
+}
+
+/// The record a secret declaration answers for, landed beside its
+/// [`StoredSecret`] so a read by name finds the declaration rather than a
+/// store ([`SecretQuery::nearest`]): `beet_infra`'s
+/// `<SecretBlock env="OPENAI_API_KEY"/>` names `OPENAI_API_KEY`.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+pub struct SecretName(pub SmolStr);
+
+/// Resolves a secret read by name, ie a model's `OPENAI_API_KEY`.
+#[derive(SystemParam)]
+pub struct SecretQuery<'w, 's> {
+	stores: AncestorQuery<'w, 's, &'static SecretStore>,
+	children: Query<'w, 's, &'static Children>,
+	declarations: Query<'w, 's, (&'static SecretName, &'static StoredSecret)>,
+}
+
+impl SecretQuery<'_, '_> {
+	/// The record `label` as `entity` reads it, nearest first at each
+	/// ancestor: a declaration naming it ([`SecretName`]) on the ancestor or
+	/// one of its children, so a `<SecretBlock/>` answers as its launch reads
+	/// it, else the ancestor's [`SecretStore`]; past the root the global
+	/// store, else the launch's environment ([`EnvSecretStore`]). A store's
+	/// record is [`required`](StoredSecret::required), its absence naming the
+	/// secrets document; a declaration's is as it declared.
+	pub fn nearest(&self, entity: Entity, label: &str) -> StoredSecret {
+		for ancestor in self.stores.ancestors_inclusive(entity) {
+			if let Some(declared) = self.declared(ancestor, label) {
+				return declared;
+			}
+			if let Ok(store) = self.stores.query().get(ancestor) {
+				return Self::by_label(store.clone(), label);
+			}
+		}
+		let store = self
+			.stores
+			.get(entity)
+			.ok()
+			.cloned()
+			.unwrap_or_else(|| SecretStore::new(EnvSecretStore));
+		Self::by_label(store, label)
+	}
+
+	/// The secret a declaration on `entity` or one of its children lands
+	/// for `label`.
+	fn declared(&self, entity: Entity, label: &str) -> Option<StoredSecret> {
+		core::iter::once(entity)
+			.chain(self.children.get(entity).into_iter().flatten().copied())
+			.filter_map(|candidate| self.declarations.get(candidate).ok())
+			.find(|(name, _)| name.0 == label)
+			.map(|(_, stored)| stored.clone())
+	}
+
+	/// The record `label` in `store`, its absence a fault.
+	fn by_label(store: SecretStore, label: &str) -> StoredSecret {
+		StoredSecret::new(store, SecretRef::new(label)).required(
+			alloc::format!("set the `{label}` record, ie in `secrets.toml`"),
 		)
 	}
 }

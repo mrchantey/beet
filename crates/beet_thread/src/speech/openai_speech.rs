@@ -22,8 +22,7 @@ use bevy::ecs::world::DeferredWorld;
 ///
 /// It answers a clip, 24 kHz mono PCM, and speaks it through a given output,
 /// having no speaker of its own. The key is read when each line is asked
-/// for, through the nearest [`SecretStore`] at or above the declaration,
-/// else the launch's environment.
+/// for, by name from the declaration ([`StoredSecret::nearest`]).
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = OpenAiSpeechSynth::on_insert)]

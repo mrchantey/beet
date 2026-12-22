@@ -27,9 +27,9 @@ pub struct ModelDef {
 
 impl ModelDef {
 	/// The bearer token for a request the agent at `caller` makes: [`auth`]
-	/// read through the caller's nearest [`SecretStore`], else the launch's
-	/// environment ([`EnvSecretStore`]). A missing key is an error, which the
-	/// turn renders as its error post.
+	/// read by name from the caller ([`StoredSecret::nearest`]), so a
+	/// `<SecretBlock/>` declaring it answers as its launch reads it. A
+	/// missing key is an error, which the turn renders as its error post.
 	///
 	/// [`auth`]: Self::auth
 	pub async fn bearer(
@@ -39,20 +39,14 @@ impl ModelDef {
 		let Some(secret) = &self.auth else {
 			return Ok(None);
 		};
-		let store = caller
-			.get_in_ancestors_cloned::<SecretStore>()
+		let label = secret.label().clone();
+		caller
+			.with_world(move |world, entity| {
+				StoredSecret::nearest(world, entity, &label)
+			})
+			.await?
+			.get()
 			.await
-			.unwrap_or_else(|_| SecretStore::new(EnvSecretStore));
-		match store.get(secret).await? {
-			Some(token) => Ok(Some(token)),
-			None => bevybail!(
-				"no `{}` in {}: set it in the package's secrets document or the \
-				 environment to call {}",
-				secret.label(),
-				store.describe(),
-				self.model_slug
-			),
-		}
 	}
 }
 
