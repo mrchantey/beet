@@ -81,20 +81,25 @@ impl WakeRunnerPlugin {
 
 	/// Rests between the update that began at `start` and the next, serving
 	/// the world's requests as they arrive. The next is due a frame after
-	/// `start` once anything wakes the runner, else at rest's end.
-	fn rest(
-		&self,
-		app: &mut App,
-		spawner: &AsyncSpawner,
-		waker: &FrameWaker,
-		start: Instant,
-	) {
+	/// `start` once anything wakes the runner, else at rest's end. A loop
+	/// another runner owns rests here too, at the end of each update, ie the
+	/// windowless winit loop.
+	///
+	/// A world with no [`AsyncSpawner`] or [`FrameWaker`] rests on an empty
+	/// executor, woken by nothing but the heartbeat.
+	pub fn rest(&self, world: &mut World, start: Instant) {
+		let spawner = world
+			.get_resource::<AsyncSpawner>()
+			.cloned()
+			.unwrap_or_default();
+		let waker = world
+			.get_resource::<FrameWaker>()
+			.cloned()
+			.unwrap_or_default();
 		let mut due = start + self.rest;
-		while let Some(wake) = Self::run_tasks_until(spawner, waker, due) {
+		while let Some(wake) = Self::run_tasks_until(&spawner, &waker, due) {
 			if wake == Wake::Requests {
-				beet_async::async_world_sync_point::<BeetAsyncSyncPoint>(
-					app.world_mut(),
-				);
+				beet_async::async_world_sync_point::<BeetAsyncSyncPoint>(world);
 			}
 			due = due.min(start + self.frame);
 		}
@@ -145,13 +150,6 @@ impl Plugin for WakeRunnerPlugin {
 				app.finish();
 				app.cleanup();
 			}
-			// an `App` without `AsyncPlugin` runs an empty executor and is
-			// woken by nothing but its tasks, harmlessly
-			let spawner = app
-				.world()
-				.get_resource::<AsyncSpawner>()
-				.cloned()
-				.unwrap_or_default();
 			let waker = app
 				.world()
 				.get_resource::<FrameWaker>()
@@ -168,7 +166,7 @@ impl Plugin for WakeRunnerPlugin {
 				if let Some(exit) = app.should_exit() {
 					return exit;
 				}
-				runner.rest(&mut app, &spawner, &waker, start);
+				runner.rest(app.world_mut(), start);
 			}
 		});
 	}

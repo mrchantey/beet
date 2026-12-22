@@ -43,8 +43,9 @@ use bytes::Bytes;
 /// Nothing is lowered that did not change either: a compiler and its clones
 /// hold each document they compiled by its source's content, so compiling
 /// again after an edit lowers the edited document alone, every other scene
-/// reused. A file added or removed changes what a reference may name, so the
-/// next compile of that package lowers everything once more.
+/// reused. A file added or removed lowers again only the documents with a
+/// reference it answers differently, ie one it makes ambiguous or one naming
+/// the file removed ([`CompiledDocument::stands_in`]).
 ///
 /// A package's files are what its folder holds and nothing else: no
 /// hidden path, nothing its entry's [`PackageIgnore`] leaves out (the
@@ -112,13 +113,10 @@ pub struct PackageCompiler {
 #[derive(Default)]
 struct CompiledDocuments(HashMap<FwdPath, Arc<PackageDocuments>>);
 
-/// One package's compiled documents, valid while every name a reference may
-/// take stays the same, since a reference resolves against those alone.
-struct PackageDocuments {
-	/// The key of the namespace they were lowered against.
-	namespace: String,
-	documents: HashMap<(FwdPath, Cid), Arc<CompiledDocument>>,
-}
+/// One package's compiled documents, by path and source cid, each reused
+/// while its references resolve alike.
+#[derive(Default)]
+struct PackageDocuments(HashMap<(FwdPath, Cid), Arc<CompiledDocument>>);
 
 impl PackageCompiler {
 	/// How many times [`compile_current`](Self::compile_current) compiles
@@ -1482,8 +1480,9 @@ impl PackageCompiler {
 	}
 
 	/// Compile every document of `source`, the package entered at `entry`,
-	/// reusing each this compiler compiled before from the same source
-	/// against the same paths, and keeping only those compiled this time.
+	/// reusing each this compiler compiled before from the same source whose
+	/// references `namespace` answers alike, and keeping only those compiled
+	/// this time.
 	async fn compile_documents(
 		&self,
 		entry_path: &FwdPath,
@@ -1492,15 +1491,7 @@ impl PackageCompiler {
 		source: &PackageSource,
 		warnings: &mut Vec<CompileWarning>,
 	) -> Result<Vec<Arc<CompiledDocument>>> {
-		let key = namespace.key();
-		let previous = self
-			.compiled
-			.lock()
-			.unwrap()
-			.0
-			.get(entry)
-			.filter(|held| held.namespace == key)
-			.cloned();
+		let previous = self.compiled.lock().unwrap().0.get(entry).cloned();
 		let mut documents = Vec::new();
 		let mut kept = HashMap::default();
 		for (path, blob) in &source.files.0 {
@@ -1510,8 +1501,10 @@ impl PackageCompiler {
 				continue;
 			}
 			let id = (path.clone(), blob.cid.clone());
-			if let Some(document) =
-				previous.as_ref().and_then(|held| held.documents.get(&id))
+			if let Some(document) = previous
+				.as_ref()
+				.and_then(|held| held.0.get(&id))
+				.filter(|document| document.stands_in(namespace))
 			{
 				kept.insert(id, document.clone());
 				documents.push(document.clone());
@@ -1552,13 +1545,11 @@ impl PackageCompiler {
 				}
 			}
 		}
-		self.compiled.lock().unwrap().0.insert(
-			entry.clone(),
-			Arc::new(PackageDocuments {
-				namespace: key,
-				documents: kept,
-			}),
-		);
+		self.compiled
+			.lock()
+			.unwrap()
+			.0
+			.insert(entry.clone(), Arc::new(PackageDocuments(kept)));
 		documents.xok()
 	}
 
@@ -2468,15 +2459,16 @@ pub(super) mod test {
 		}
 	}
 
-	/// A compiler compiling again lowers the edited document alone, and every
-	/// document once more after a file is added, since a reference may then
-	/// name it.
+	/// A compiler compiling again lowers the edited document alone, a file
+	/// added lowers nothing more, and a reference answered differently
+	/// lowers the document holding it.
 	#[beet_core::test]
 	async fn relowers_the_edited_document_alone() {
 		let source = source(&[
 			("main.bsx", "<main/>"),
 			("a.bsx", "<a {Counted}/>"),
-			("b.bsx", "<b {Counted}/>"),
+			("b.bsx", r#"<b {Counted}><Instance document="card"/></b>"#),
+			("card.bsx", "<div/>"),
 		])
 		.await;
 		let world = world();
@@ -2501,7 +2493,15 @@ pub(super) mod test {
 		(lowered() - start).xpect_eq(3);
 		source.insert(&fwd_path!("c.txt"), "new").await.unwrap();
 		compiler.compile(&source, &entry).await.unwrap();
-		(lowered() - start).xpect_eq(5);
+		(lowered() - start).xpect_eq(3);
+		// `card` now names the markdown
+		source.remove(&fwd_path!("card.bsx")).await.unwrap();
+		source
+			.insert(&fwd_path!("card.md"), "# Card")
+			.await
+			.unwrap();
+		compiler.compile(&source, &entry).await.unwrap();
+		(lowered() - start).xpect_eq(4);
 	}
 
 	#[beet_core::test]

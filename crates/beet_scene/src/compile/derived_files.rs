@@ -81,23 +81,6 @@ impl DerivedFiles {
 			.collect()
 	}
 
-	/// The part of a namespace's key these output folders make: every one and
-	/// what its manifest lists, so a derive that lists another file lowers
-	/// every document again.
-	pub fn key(&self) -> String {
-		let mut key = String::new();
-		for listed_folder in &self.outputs {
-			key.push_str(&format!(
-				"{} {}\n",
-				listed_folder.output.folder, listed_folder.output.manifest
-			));
-			for path in listed_folder.listed.iter().flatten() {
-				key.push_str(&format!("  {path}\n"));
-			}
-		}
-		key
-	}
-
 	/// The file `path`, which `reference` names and no file of the package
 	/// is, is in an output folder: `None` where no derivation writes there. A
 	/// file a manifest lists completes its extension as a file does, and one

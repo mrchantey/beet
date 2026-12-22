@@ -36,6 +36,12 @@ pub(super) struct CompiledDocument {
 	/// Every file of an output folder the body names that is not made
 	/// yet, for the package's [`MissingDerivedFiles`].
 	pub missing: BTreeSet<FwdPath>,
+	/// Every reference the body holds and the file it resolved to: all its
+	/// lowering read of the names a reference may take, so it lowers alike
+	/// against any namespace answering each the same ([`stands_in`]).
+	///
+	/// [`stands_in`]: Self::stands_in
+	pub references: Vec<(DocPath, FwdPath)>,
 	/// The heads of the Automerge document it compiled from, none for any
 	/// other format.
 	pub heads: Vec<ChangeHash>,
@@ -47,6 +53,19 @@ impl CompiledDocument {
 		self.record
 			.get::<BlobRef>()
 			.expect("a compiled document's record holds its blob")
+	}
+
+	/// Whether this document, lowered against another namespace, lowers the
+	/// same against `namespace`: each of its references resolves to the file
+	/// it did, made or not made as it was. A file added or removed elsewhere
+	/// leaves it standing.
+	pub fn stands_in(&self, namespace: &Namespace) -> bool {
+		self.references.iter().all(|(reference, resolved)| {
+			namespace
+				.complete(&self.path, reference)
+				.is_ok_and(|now| &now == resolved)
+				&& namespace.exists(resolved) != self.missing.contains(resolved)
+		})
 	}
 
 	/// The scene body its blob holds.
@@ -186,27 +205,6 @@ impl Namespace {
 		Ok(())
 	}
 
-	/// The key of this namespace: every name a reference may take, so a
-	/// compile reusing a document lowered against another is refused, while
-	/// a file moved behind an unchanged export changes nothing.
-	pub fn key(&self) -> String {
-		let mut key = String::new();
-		for path in self.files.0.keys() {
-			key.push_str(path.as_str());
-			key.push('\n');
-		}
-		for (prefix, dependency) in &self.dependencies {
-			for name in dependency.names.names() {
-				key.push_str(&format!("{prefix}/{name}\n"));
-			}
-		}
-		key.push_str(&self.derived.key());
-		for (name, from) in &self.preludes {
-			key.push_str(&format!("{name} {from}\n"));
-		}
-		key
-	}
-
 	/// The file `reference`, written in the document at `document`, names,
 	/// package absolute with its extension: through a dependency's prefix a
 	/// name it exports, else this package's file or a prelude's name, which
@@ -326,6 +324,7 @@ impl CompiledDocument {
 		// resolve every reference, recording each edge and every instance
 		let mut imports = Imports::default();
 		let mut instances = Vec::new();
+		let mut references = Vec::new();
 		let keys = EntityKeys::new(body.entities.keys().cloned());
 		let held = SceneMetaHoist::held(&body);
 		for (key, entity) in body.entities.iter_mut() {
@@ -340,6 +339,7 @@ impl CompiledDocument {
 				held.contains(key),
 				&mut imports,
 				&mut instances,
+				&mut references,
 			)
 			.map_err(|err| located(key, err))?;
 		}
@@ -388,6 +388,7 @@ impl CompiledDocument {
 			field_documents,
 			types,
 			missing,
+			references,
 			heads,
 		}
 		.xok()
@@ -621,6 +622,7 @@ impl CompiledDocument {
 		held: bool,
 		imports: &mut Imports,
 		instances: &mut Vec<BodyInstance>,
+		references: &mut Vec<(DocPath, FwdPath)>,
 	) -> Result {
 		let kind = match (
 			entity.key_of::<LoadRoot>().is_some(),
@@ -662,6 +664,7 @@ impl CompiledDocument {
 				if let Some(text) = text {
 					*text = Value::Str(resolved.as_str().into());
 				}
+				references.push((reference.clone(), resolved.clone()));
 				imports.insert(resolved, ImportEdge {
 					kind: edge,
 					instance: is_instance,
@@ -676,9 +679,11 @@ impl CompiledDocument {
 					.try_as_reflect()
 					.and_then(|reflected| reflected.downcast_ref::<Instance>())
 			{
+				let document = namespace.complete(path, &instance.document)?;
+				references.push((instance.document.clone(), document.clone()));
 				instances.push(BodyInstance {
 					key: key.clone(),
-					document: namespace.complete(path, &instance.document)?,
+					document,
 					props: instance.props.clone(),
 					bound: Vec::new(),
 				});

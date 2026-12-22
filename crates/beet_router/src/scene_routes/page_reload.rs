@@ -57,9 +57,9 @@ pub(crate) fn follow_package_reload(
 	});
 }
 
-/// The [`ScenePage`] routes serving exactly the `changed` package paths,
-/// `None` (every page) when any change backs no page directly or nothing
-/// specific changed.
+/// The page routes serving exactly the `changed` package paths, a
+/// [`ScenePage`]'s document or one of a [`FolderPage`]'s, `None` (every page)
+/// when any change backs no page directly or nothing specific changed.
 fn changed_routes(
 	world: &mut World,
 	changed: &[FwdPath],
@@ -67,17 +67,62 @@ fn changed_routes(
 	if changed.is_empty() {
 		return None;
 	}
-	let by_document = world
-		.with_state::<Query<(Entity, &ScenePage), Without<Retired>>, _>(
-			|routes| {
-				routes
-					.iter()
-					.map(|(entity, page)| (page.document.clone(), entity))
-					.collect::<HashMap<_, _>>()
-			},
-		);
-	changed
-		.iter()
-		.map(|path| by_document.get(path).copied())
-		.collect()
+	// a document may back several pages, ie its own and its folder's
+	let mut by_document = HashMap::<FwdPath, Vec<Entity>>::default();
+	world.with_state::<Query<
+		(Entity, Option<&ScenePage>, Option<&FolderPage>),
+		(Or<(With<ScenePage>, With<FolderPage>)>, Without<Retired>),
+	>, _>(|routes| {
+		for (entity, page, folder) in routes.iter() {
+			let documents = page
+				.map(|page| &page.document)
+				.into_iter()
+				.chain(folder.into_iter().flat_map(|folder| &folder.documents));
+			for document in documents {
+				by_document
+					.entry(document.clone())
+					.or_default()
+					.push(entity);
+			}
+		}
+	});
+	let mut routes = HashSet::default();
+	for path in changed {
+		routes.extend(by_document.get(path)?);
+	}
+	Some(routes)
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A change to one of a gathered folder's documents narrows the pass to
+	/// the pages serving it, its own and its folder's, and a change backing
+	/// no page widens it to every page.
+	#[beet_core::test]
+	fn narrows_to_the_pages_serving_a_change() {
+		let mut world = World::new();
+		let stop = world
+			.spawn(ScenePage::new(fwd_path!("review/1-stop.md")))
+			.id();
+		let folder = world
+			.spawn(FolderPage::new([
+				fwd_path!("review/1-stop.md"),
+				fwd_path!("review/2-reply.md"),
+			]))
+			.id();
+		world.spawn(ScenePage::new(fwd_path!("index.md")));
+
+		changed_routes(&mut world, &[fwd_path!("review/2-reply.md")])
+			.xpect_eq(Some(HashSet::from_iter([folder])));
+		changed_routes(&mut world, &[fwd_path!("review/1-stop.md")])
+			.xpect_eq(Some(HashSet::from_iter([stop, folder])));
+		changed_routes(&mut world, &[
+			fwd_path!("review/2-reply.md"),
+			fwd_path!("templates/Layout.bsx"),
+		])
+		.xpect_none();
+		changed_routes(&mut world, &[]).xpect_none();
+	}
 }

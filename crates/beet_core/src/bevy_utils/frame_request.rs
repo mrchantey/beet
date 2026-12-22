@@ -72,35 +72,12 @@ impl FrameWaker {
 		.await
 	}
 
-	/// Drops the wakes an update about to run answers.
+	/// Drops the wakes an update about to run answers, called by a runner
+	/// before each update.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn clear(&self) {
+	pub fn clear(&self) {
 		self.frame.clear();
 		self.requests.clear();
-	}
-
-	/// Calls `func` from a thread of its own once per wake, until it returns
-	/// false, ie forwarding wakes into an event loop that owns the main
-	/// thread. A wake for an update is followed by at most one more a `frame`
-	/// later, a wake for requests by the next at once.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub fn forward(
-		&self,
-		frame: Duration,
-		mut func: impl 'static + Send + FnMut() -> bool,
-	) {
-		let waker = self.clone();
-		std::thread::spawn(move || {
-			loop {
-				let wake = futures_lite::future::block_on(waker.woken());
-				if !func() {
-					break;
-				}
-				if wake == Wake::Frame {
-					std::thread::sleep(frame);
-				}
-			}
-		});
 	}
 
 	/// Wakes the runner for the frames requested this update.
