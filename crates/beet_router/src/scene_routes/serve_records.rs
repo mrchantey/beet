@@ -957,204 +957,218 @@ mod test {
 			.unwrap();
 	}
 
-	/// The homepage a signed site declares, its records service
-	/// `did:web:beetmania.beet.org#beet_records`.
-	const HOMEPAGE: &str = "https://beetmania.beet.org";
+	/// A signed site's accounts, each calling by its PDS's service auth.
+	#[cfg(feature = "atproto")]
+	mod service_auth {
+		use super::*;
 
-	/// An account with its `#atproto` key, its document answered by a
-	/// [`directory`].
-	struct Account {
-		did: Did,
-		key: Es256Key,
-	}
+		/// The homepage a signed site declares, its records service
+		/// `did:web:beetmania.beet.org#beet_records`.
+		const HOMEPAGE: &str = "https://beetmania.beet.org";
 
-	impl Account {
-		fn new(did: &str) -> Self {
-			Self {
-				did: Did::parse(did).unwrap(),
-				key: Es256Key::generate().unwrap(),
+		/// An account with its `#atproto` key, its document answered by a
+		/// [`directory`].
+		struct Account {
+			did: Did,
+			key: Es256Key,
+		}
+
+		impl Account {
+			fn new(did: &str) -> Self {
+				Self {
+					did: Did::parse(did).unwrap(),
+					key: Es256Key::generate().unwrap(),
+				}
+			}
+
+			/// The token its PDS signs for a call of `lxm` at `aud`, issued at
+			/// `now`.
+			fn token_at(
+				&self,
+				aud: &str,
+				lxm: &Nsid,
+				now: Timestamp,
+			) -> String {
+				ServiceAuth::new(self.did.clone(), aud, lxm.clone(), now)
+					.sign(&self.key)
+					.unwrap()
+			}
+
+			/// The token for a call of `lxm` at the site's records service.
+			fn token(&self, lxm: &Nsid) -> String {
+				self.token_at(&service(), lxm, Timestamp::now())
+			}
+
+			/// `request` as the PDS proxying it sends it, its token for the
+			/// method `request` calls.
+			fn call(&self, request: Request) -> Request {
+				let lxm =
+					Nsid::parse(request.url().path().last().unwrap()).unwrap();
+				bearer(request, &self.token(&lxm))
 			}
 		}
 
-		/// The token its PDS signs for a call of `lxm` at `aud`, issued at
-		/// `now`.
-		fn token_at(&self, aud: &str, lxm: &Nsid, now: Timestamp) -> String {
-			ServiceAuth::new(self.did.clone(), aud, lxm.clone(), now)
-				.sign(&self.key)
-				.unwrap()
+		fn service() -> SmolStr {
+			RecordsClient::service(
+				Url::parse(HOMEPAGE).unwrap().authority().unwrap(),
+			)
 		}
 
-		/// The token for a call of `lxm` at the site's records service.
-		fn token(&self, lxm: &Nsid) -> String {
-			self.token_at(&service(), lxm, Timestamp::now())
+		fn bearer(request: Request, token: &str) -> Request {
+			request.with_header_raw("authorization", &format!("Bearer {token}"))
 		}
 
-		/// `request` as the PDS proxying it sends it, its token for the
-		/// method `request` calls.
-		fn call(&self, request: Request) -> Request {
-			let lxm =
-				Nsid::parse(request.url().path().last().unwrap()).unwrap();
-			bearer(request, &self.token(&lxm))
+		/// A plc directory answering each of `accounts`' documents, its url.
+		async fn directory(accounts: &[&Account]) -> String {
+			let documents = accounts
+				.iter()
+				.map(|account| {
+					let did = account.did.to_string();
+					let document = value!({
+						"id": (did.as_str()),
+						"verificationMethod": [{
+							"id": (format!("{did}#atproto")),
+							"type": "Multikey",
+							"controller": (did.as_str()),
+							"publicKeyMultibase": (DidKey::of(&account.key).multibase()),
+						}],
+					});
+					(format!("/{did}"), document)
+				})
+				.collect::<HashMap<_, _>>();
+			HttpServer::spawn_test(exchange_ext::handler_async(
+				move |request: Request| {
+					let path = format!("/{}", request.url().path().join("/"));
+					let answer = match documents.get(&path) {
+						Some(document) => {
+							Response::with_json(document).unwrap()
+						}
+						None => Response::from_status(StatusCode::NOT_FOUND),
+					};
+					async move { answer }
+				},
+			))
+			.await
 		}
-	}
 
-	fn service() -> SmolStr {
-		RecordsClient::service(
-			Url::parse(HOMEPAGE).unwrap().authority().unwrap(),
-		)
-	}
+		/// The site declaring its homepage, resolving accounts through a
+		/// directory of `accounts`.
+		async fn signed_site(accounts: &[&Account]) -> (World, Entity) {
+			let (mut world, router, _) = site().await;
+			world.insert_resource(DidResolver {
+				plc_directory: directory(accounts).await.into(),
+			});
+			world.resource_mut::<RuntimeConfig>().homepage =
+				Some(Url::parse(HOMEPAGE).unwrap());
+			(world, router)
+		}
 
-	fn bearer(request: Request, token: &str) -> Request {
-		request.with_header_raw("authorization", &format!("Bearer {token}"))
-	}
+		/// Over http an account is the caller its service auth proves, as its
+		/// PDS proxies the call: a chat message is created and edited by its
+		/// author alone, and a todo refused to an account outside the team.
+		#[beet_core::test(timeout_ms = 30_000)]
+		async fn an_account_calls_by_its_service_auth() {
+			let alice = Account::new("did:plc:aaaaaaaaaaaaaaaaaaaaaaaa");
+			let bob = Account::new("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb");
+			let (mut world, router) = signed_site(&[&alice, &bob]).await;
+			for (account, ops, status) in [
+				(&alice, create("text", "hi"), StatusCode::OK),
+				(&bob, set("text", "mine"), StatusCode::FORBIDDEN),
+				(&alice, set("text", "hello"), StatusCode::OK),
+			] {
+				send(&mut world, router, account.call(change(MESSAGE, ops)))
+					.await
+					.status()
+					.xpect_eq(status);
+			}
+			let read = record(send(&mut world, router, get(MESSAGE)).await)
+				.await
+				.unwrap();
+			read.value.xpect_eq(value!({ "text": "hello" }));
+			read.author.xpect_eq(Some(alice.did.clone()));
+			refusal(
+				send(
+					&mut world,
+					router,
+					bob.call(change(TODO, create("title", "Sow"))),
+				)
+				.await,
+			)
+			.await
+			.kind
+			.xpect_eq(GrantRefusalKind::NotHeld {
+				holders: vec![Grantee::Members],
+			});
+		}
 
-	/// A plc directory answering each of `accounts`' documents, its url.
-	async fn directory(accounts: &[&Account]) -> String {
-		let documents = accounts
-			.iter()
-			.map(|account| {
-				let did = account.did.to_string();
-				let document = value!({
-					"id": (did.as_str()),
-					"verificationMethod": [{
-						"id": (format!("{did}#atproto")),
-						"type": "Multikey",
-						"controller": (did.as_str()),
-						"publicKeyMultibase": (DidKey::of(&account.key).multibase()),
-					}],
-				});
-				(format!("/{did}"), document)
-			})
-			.collect::<HashMap<_, _>>();
-		HttpServer::spawn_test(exchange_ext::handler_async(
-			move |request: Request| {
-				let path = format!("/{}", request.url().path().join("/"));
-				let answer = match documents.get(&path) {
-					Some(document) => Response::with_json(document).unwrap(),
-					None => Response::from_status(StatusCode::NOT_FOUND),
-				};
-				async move { answer }
-			},
-		))
-		.await
-	}
-
-	/// The site declaring its homepage, resolving accounts through a
-	/// directory of `accounts`.
-	async fn signed_site(accounts: &[&Account]) -> (World, Entity) {
-		let (mut world, router, _) = site().await;
-		world.insert_resource(DidResolver {
-			plc_directory: directory(accounts).await.into(),
-		});
-		world.resource_mut::<RuntimeConfig>().homepage =
-			Some(Url::parse(HOMEPAGE).unwrap());
-		(world, router)
-	}
-
-	/// Over http an account is the caller its service auth proves, as its
-	/// PDS proxies the call: a chat message is created and edited by its
-	/// author alone, and a todo refused to an account outside the team.
-	#[beet_core::test(timeout_ms = 30_000)]
-	async fn an_account_calls_by_its_service_auth() {
-		let alice = Account::new("did:plc:aaaaaaaaaaaaaaaaaaaaaaaa");
-		let bob = Account::new("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb");
-		let (mut world, router) = signed_site(&[&alice, &bob]).await;
-		for (account, ops, status) in [
-			(&alice, create("text", "hi"), StatusCode::OK),
-			(&bob, set("text", "mine"), StatusCode::FORBIDDEN),
-			(&alice, set("text", "hello"), StatusCode::OK),
-		] {
-			send(&mut world, router, account.call(change(MESSAGE, ops)))
+		/// A token forged, expired, for another service or another method, or
+		/// none at all, is a `401`, nothing changed; so is any token where the
+		/// package declares no homepage.
+		#[beet_core::test(timeout_ms = 30_000)]
+		async fn refuses_every_other_token() {
+			let alice = Account::new("did:plc:aaaaaaaaaaaaaaaaaaaaaaaa");
+			let mallory = Account::new("did:plc:cccccccccccccccccccccccc");
+			let (mut world, router) = signed_site(&[&alice]).await;
+			let lxm = &RecordsClient::CHANGE_RECORD;
+			let forged = Account {
+				did: alice.did.clone(),
+				key: mallory.key,
+			};
+			let expired =
+				Timestamp::from_secs(Timestamp::now().secs() - 10 * 60);
+			for token in [
+				forged.token(lxm),
+				alice.token_at(&service(), lxm, expired),
+				alice.token_at(
+					"did:web:another.org#beet_records",
+					lxm,
+					Timestamp::now(),
+				),
+				alice.token(&RecordsClient::GET_RECORD),
+				"not.a.token".to_string(),
+			] {
+				send(
+					&mut world,
+					router,
+					bearer(change(MESSAGE, create("text", "hi")), &token),
+				)
 				.await
 				.status()
-				.xpect_eq(status);
-		}
-		let read = record(send(&mut world, router, get(MESSAGE)).await)
-			.await
-			.unwrap();
-		read.value.xpect_eq(value!({ "text": "hello" }));
-		read.author.xpect_eq(Some(alice.did.clone()));
-		refusal(
+				.xpect_eq(StatusCode::UNAUTHORIZED);
+			}
+			world.resource_mut::<RuntimeConfig>().homepage = None;
 			send(
 				&mut world,
 				router,
-				bob.call(change(TODO, create("title", "Sow"))),
-			)
-			.await,
-		)
-		.await
-		.kind
-		.xpect_eq(GrantRefusalKind::NotHeld {
-			holders: vec![Grantee::Members],
-		});
-	}
-
-	/// A token forged, expired, for another service or another method, or
-	/// none at all, is a `401`, nothing changed; so is any token where the
-	/// package declares no homepage.
-	#[beet_core::test(timeout_ms = 30_000)]
-	async fn refuses_every_other_token() {
-		let alice = Account::new("did:plc:aaaaaaaaaaaaaaaaaaaaaaaa");
-		let mallory = Account::new("did:plc:cccccccccccccccccccccccc");
-		let (mut world, router) = signed_site(&[&alice]).await;
-		let lxm = &RecordsClient::CHANGE_RECORD;
-		let forged = Account {
-			did: alice.did.clone(),
-			key: mallory.key,
-		};
-		let expired = Timestamp::from_secs(Timestamp::now().secs() - 10 * 60);
-		for token in [
-			forged.token(lxm),
-			alice.token_at(&service(), lxm, expired),
-			alice.token_at(
-				"did:web:another.org#beet_records",
-				lxm,
-				Timestamp::now(),
-			),
-			alice.token(&RecordsClient::GET_RECORD),
-			"not.a.token".to_string(),
-		] {
-			send(
-				&mut world,
-				router,
-				bearer(change(MESSAGE, create("text", "hi")), &token),
+				alice.call(change(MESSAGE, create("text", "hi"))),
 			)
 			.await
 			.status()
 			.xpect_eq(StatusCode::UNAUTHORIZED);
+			record(send(&mut world, router, get(MESSAGE)).await)
+				.await
+				.xpect_none();
 		}
-		world.resource_mut::<RuntimeConfig>().homepage = None;
-		send(
-			&mut world,
-			router,
-			alice.call(change(MESSAGE, create("text", "hi"))),
-		)
-		.await
-		.status()
-		.xpect_eq(StatusCode::UNAUTHORIZED);
-		record(send(&mut world, router, get(MESSAGE)).await)
-			.await
-			.xpect_none();
-	}
 
-	/// The records service's did document names the site's homepage, so
-	/// an account's PDS finds where to proxy a call.
-	#[beet_core::test]
-	async fn serves_its_service_document() {
-		let (mut world, router) = signed_site(&[]).await;
-		send(&mut world, router, Request::get(ServeRecords::DID_DOCUMENT))
-			.await
-			.json::<Value>()
-			.await
-			.unwrap()
-			.xpect_eq(value!({
-				"@context": ["https://www.w3.org/ns/did/v1"],
-				"id": "did:web:beetmania.beet.org",
-				"service": [{
-					"id": "#beet_records",
-					"type": "BeetRecords",
-					"serviceEndpoint": "https://beetmania.beet.org",
-				}],
-			}));
+		/// The records service's did document names the site's homepage, so
+		/// an account's PDS finds where to proxy a call.
+		#[beet_core::test]
+		async fn serves_its_service_document() {
+			let (mut world, router) = signed_site(&[]).await;
+			send(&mut world, router, Request::get(ServeRecords::DID_DOCUMENT))
+				.await
+				.json::<Value>()
+				.await
+				.unwrap()
+				.xpect_eq(value!({
+					"@context": ["https://www.w3.org/ns/did/v1"],
+					"id": "did:web:beetmania.beet.org",
+					"service": [{
+						"id": "#beet_records",
+						"type": "BeetRecords",
+						"serviceEndpoint": "https://beetmania.beet.org",
+					}],
+				}));
+		}
 	}
 }

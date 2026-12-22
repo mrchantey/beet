@@ -37,6 +37,10 @@ use serde::Serialize;
 /// capability `501` and a limit `413`, each read back by the client as the
 /// same typed error.
 ///
+/// A scan answers at most [`PAGE`](Self::PAGE) rows a page whatever its
+/// `limit`, so a listing left unbounded pages by cursor rather than answering
+/// a whole table at once, which a Worker cannot hold in its memory.
+///
 /// `_action` runs a partition action ([`TableProvider::call`]): its method,
 /// params, headers and body forwarded untouched to the action at `<path>`,
 /// whose answer returns as is. A host answers it
@@ -46,6 +50,9 @@ use serde::Serialize;
 pub struct TableWire;
 
 impl TableWire {
+	/// The most rows a scan's page answers.
+	pub const PAGE: usize = 1000;
+
 	/// The reserved segment of an atomic batch.
 	const APPLY: &'static str = "_apply";
 	/// The reserved segment of an index scan.
@@ -254,8 +261,9 @@ impl TableWire {
 				Response::from_status(StatusCode::NO_CONTENT).xok()
 			}
 			(HttpMethod::Post, [segment]) if segment == Self::SCAN_INDEX => {
-				let body = Self::body::<ScanIndexBody>(request).await?;
+				let mut body = Self::body::<ScanIndexBody>(request).await?;
 				let index = body.table.index(&body.index)?.clone();
+				body.scan.limit = Self::bounded(body.scan.limit);
 				provider
 					.scan_index(&body.table, &index, body.scan)
 					.await?
@@ -353,10 +361,17 @@ impl TableWire {
 		if let Some(key) = params.before {
 			scan.end = Bound::Excluded(key.into());
 		}
-		scan.limit = params.limit;
+		scan.limit = Self::bounded(params.limit);
 		scan.reverse = params.reverse;
 		scan.cursor = params.cursor.map(ScanCursor::new);
 		scan.xok()
+	}
+
+	/// A page's `limit`, at most [`PAGE`](Self::PAGE) rows.
+	fn bounded(limit: Option<usize>) -> Option<usize> {
+		limit
+			.map_or(Self::PAGE, |limit| limit.min(Self::PAGE))
+			.xsome()
 	}
 
 	/// The query params a scan is sent as, [`scan_of`](Self::scan_of)'s
@@ -933,6 +948,39 @@ mod test {
 		scan(RequestParts::get("/?reverse=false")).xpect_false();
 		scan(RequestParts::get("/")).xpect_false();
 		TableWire::scan_of(&RequestParts::get("/?limit=x")).unwrap_err();
+	}
+
+	/// A scan's page is bounded by [`TableWire::PAGE`], asked or not.
+	#[beet_core::test]
+	fn scan_bounds_its_page() {
+		let limit = |path: &str| {
+			TableWire::scan_of(&RequestParts::get(path)).unwrap().limit
+		};
+		limit("/").xpect_eq(Some(TableWire::PAGE));
+		limit("/?limit=5").xpect_eq(Some(5));
+		limit(&format!("/?limit={}", TableWire::PAGE + 1))
+			.xpect_eq(Some(TableWire::PAGE));
+	}
+
+	/// An unbounded listing through the wire answers a page and a cursor,
+	/// and a read of every row follows it to the last.
+	#[beet_core::test]
+	async fn pages_an_unbounded_listing() {
+		let store = in_process(InMemoryTableStore::new()).await;
+		let rows = store.table::<table_test::NamedRow>();
+		for i in 0..=TableWire::PAGE {
+			rows.put(table_test::NamedRow::new(format!("{i:05}"), i as i64))
+				.await
+				.unwrap();
+		}
+		let page = rows.scan(Scan::default()).await.unwrap();
+		page.rows.len().xpect_eq(TableWire::PAGE);
+		page.cursor.is_some().xpect_true();
+		rows.get_all()
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(TableWire::PAGE + 1);
 	}
 
 	fn json_tables(blobs: BlobStore) -> JsonTableProvider {
