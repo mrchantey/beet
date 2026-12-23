@@ -1,7 +1,6 @@
 //! An [`AcpServer`] driven over a transport as an editor drives it, its
 //! held thread's agent the mock.
 use crate::prelude::*;
-use crate::types::AgentTurn;
 use crate::types::hold_thread::held_test::*;
 use agent_client_protocol_schema::ProtocolVersion;
 use agent_client_protocol_schema::v1::AGENT_METHOD_NAMES;
@@ -489,10 +488,9 @@ async fn a_cancel_before_a_word_waits_for_the_next_prompt() {
 	let prompt = editor.prompt(&session, "think");
 	pump_until(&mut app, "began its turn", |world| {
 		world
-			.query_filtered::<(), With<AgentTurn>>()
+			.query::<&MockPostStreamer>()
 			.iter(world)
-			.next()
-			.is_some()
+			.any(|mock| mock.turns_begun() == 1)
 	});
 	editor.notify(
 		AGENT_METHOD_NAMES.session_cancel,

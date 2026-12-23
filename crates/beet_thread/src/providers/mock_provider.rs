@@ -177,6 +177,10 @@ impl MockPostStreamer {
 	/// The gate releasing its gated steps ([`MockGate`]).
 	pub fn gate(&self) -> &MockGate { &self.gate }
 
+	/// How many of its scripted turns it has begun, ie for a test that
+	/// interrupts one only once it is under way.
+	pub fn turns_begun(&self) -> usize { self.cursor }
+
 	/// The scripted turn for this call, advancing the cursor on `caller`:
 	/// `None` with no script, or once it is spent and does not cycle.
 	async fn next_turn(caller: &AsyncEntity) -> Result<Option<MockTurn>> {

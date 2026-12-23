@@ -270,8 +270,8 @@ mod test {
 	}
 
 	/// A key resolves through the caller's nearest store when the request is
-	/// made, and a missing one names itself and the store, the error post a
-	/// turn renders.
+	/// made, and a missing one names itself and where to set it, the error
+	/// post a turn renders.
 	#[beet_core::test]
 	async fn bearer_reads_the_nearest_store() {
 		let store = SecretStore::new(MemorySecretStore::default());
@@ -302,7 +302,7 @@ mod test {
 					.await
 					.unwrap_err()
 					.to_string()
-					.xpect_contains("no `TEST_MODEL_MISSING`");
+					.xpect_contains("set the `TEST_MODEL_MISSING` record");
 			})
 			.await;
 	}

@@ -462,7 +462,6 @@ pub(crate) fn pass_person_turns(
 
 #[cfg(all(test, feature = "agent"))]
 mod test {
-	use super::AgentTurn;
 	use crate::prelude::*;
 	use crate::types::hold_thread::held_test::pump_until;
 	use beet_action::prelude::*;
@@ -734,10 +733,9 @@ mod test {
 		])));
 		pump_until(&mut app, "began its turn", |world| {
 			world
-				.query_filtered::<(), With<AgentTurn>>()
+				.query::<&MockPostStreamer>()
 				.iter(world)
-				.next()
-				.is_some()
+				.any(|mock| mock.turns_begun() == 1)
 		});
 		let agent = actor_entity(&mut app, "agent-2");
 		app.world_mut().trigger(InterruptTurn::new(agent));
