@@ -81,11 +81,15 @@
 //! [`RunningSet`]: beet_action::prelude::RunningSet
 mod acp_agent;
 mod acp_connection;
+mod acp_harness;
+#[cfg(all(test, feature = "agent"))]
+mod acp_harness_test;
 mod acp_server;
 mod acp_session;
 #[cfg(all(test, feature = "agent"))]
 mod acp_test;
 pub use acp_connection::*;
+pub use acp_harness::*;
 pub use acp_server::*;
 pub use acp_session::AcpSession;
 pub(crate) use acp_session::send_session_updates;

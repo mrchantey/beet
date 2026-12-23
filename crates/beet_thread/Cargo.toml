@@ -24,8 +24,9 @@ action = ["dep:beet_action"]
 # per-provider streamer constructors. Rides `action`, since a streamer is an
 # action and the completions mapper drives one.
 agent = ["action", "dep:async-openai", "dep:beet_av"]
-# A thread answering an editor as an agent over the Agent Client Protocol
-# (`AcpServer`), its types the published schema crate's, read and written with
+# Both sides of the Agent Client Protocol: a thread answering an editor as an
+# agent (`AcpServer`), and an agent whose turn is a harness speaking it
+# (`AcpHarness`), its types the published schema crate's, read and written with
 # beet's own json.
 acp = ["action", "dep:agent-client-protocol-schema"]
 # Reactive chat UI on top of beet_ui: the `ThreadView` charcell widget and the

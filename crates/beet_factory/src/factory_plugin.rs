@@ -4,7 +4,8 @@ use beet_ui::prelude::*;
 
 /// Registers the factory's widgets, the inbox's [`OpenReviews`],
 /// [`PlanNexts`] and [`Runners`] and a plan page's [`PlanGoals`], and the
-/// rules laying out what they show.
+/// rules laying out what they show, and the sessions its service holds
+/// ([`RunnerSessions`]) and the command starting one ([`StartPlan`]).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FactoryPlugin;
 
@@ -17,7 +18,26 @@ pub const PLAN_GOALS: ClassName = ClassName::new_static("plan-goals");
 
 impl Plugin for FactoryPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(OpenReviews, PlanNexts, PlanGoals, Runners)>();
+		app.install_types::<(OpenReviews, PlanNexts, PlanGoals, Runners)>()
+			.register_type::<RunnerSessions>()
+			.register_type::<RunnerSession>()
+			.register_type::<SessionState>()
+			.register_type::<StartPlan>()
+			.add_systems(
+				Update,
+				(
+					crate::runner_session::tend_sessions.run_if(
+						bevy::time::common_conditions::on_timer(
+							Duration::from_secs(2),
+						),
+					),
+					crate::runner_session::refresh_factories.run_if(
+						bevy::time::common_conditions::on_timer(
+							Duration::from_secs(120),
+						),
+					),
+				),
+			);
 		app.world_mut()
 			.global_mut()
 			.get_or_init::<RuleSet>()

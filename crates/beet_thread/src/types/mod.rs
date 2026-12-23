@@ -47,7 +47,7 @@ pub use thread_plugin::*;
 #[cfg(feature = "action")]
 mod turn;
 #[cfg(feature = "action")]
-pub(crate) use turn::AgentTurn;
+pub use turn::AgentTurn;
 #[cfg(feature = "action")]
 pub use turn::InterruptOnPost;
 #[cfg(feature = "action")]

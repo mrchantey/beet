@@ -159,7 +159,9 @@ where
 				.await??;
 		}
 	}
-	call_functions(cx.caller, function_calls.into_values()).await?;
+	if !streamer.runs_own_tools() {
+		call_functions(cx.caller, function_calls.into_values()).await?;
+	}
 
 	Ok(())
 }

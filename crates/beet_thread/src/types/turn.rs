@@ -132,7 +132,7 @@ pub(crate) struct PersonTurn {
 /// An interruptible turn in progress on an agent's behavior entity, its
 /// interrupt fired by the first [`InterruptTurn`].
 #[derive(Component)]
-pub(crate) struct AgentTurn {
+pub struct AgentTurn {
 	/// The newest post when the turn began: a post after it was made during
 	/// the turn.
 	since: Option<PostId>,

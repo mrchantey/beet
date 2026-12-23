@@ -1435,10 +1435,12 @@ dependencies = [
 name = "beet_factory"
 version = "0.0.9"
 dependencies = [
+ "beet_action",
  "beet_core",
  "beet_net",
  "beet_router",
  "beet_scene",
+ "beet_thread",
  "beet_ui",
  "bevy",
 ]

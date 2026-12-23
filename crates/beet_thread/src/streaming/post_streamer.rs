@@ -53,6 +53,9 @@ impl ModelDef {
 pub trait PostStreamer {
 	fn provider_slug(&self) -> &str;
 	fn model_slug(&self) -> &str;
+	/// Whether the streamer runs the tool calls it streams itself, ie a
+	/// harness ([`AcpHarness`]), so its turn never runs them again.
+	fn runs_own_tools(&self) -> bool { false }
 
 	fn stream_posts(
 		&self,

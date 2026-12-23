@@ -98,12 +98,14 @@ impl Plugin for ThreadPlugin {
 		// an agent of the Agent Client Protocol, each session's thread sent
 		// to its client before its prompt is settled
 		#[cfg(feature = "acp")]
-		app.register_type::<AcpServer>().add_systems(
-			PostUpdate,
-			(crate::acp::send_session_updates, crate::acp::settle_prompts)
-				.chain()
-				.after(sync_windows),
-		);
+		app.register_type::<AcpServer>()
+			.register_type::<AcpHarness>()
+			.add_systems(
+				PostUpdate,
+				(crate::acp::send_session_updates, crate::acp::settle_prompts)
+					.chain()
+					.after(sync_windows),
+			);
 
 		// the async-openai-backed completions streamer, plus the model selection
 		// driven by the provider constructors beside it

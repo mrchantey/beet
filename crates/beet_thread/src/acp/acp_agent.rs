@@ -189,7 +189,7 @@ impl core::error::Error for UnknownSession {}
 
 /// The params of a request read as a `T`, else the protocol's error for
 /// params it cannot read.
-fn read<T: DeserializeOwned>(params: Value) -> Result<T, AcpError> {
+pub(super) fn read<T: DeserializeOwned>(params: Value) -> Result<T, AcpError> {
 	params.into_serde::<T>().map_err(|err| {
 		let mut error = AcpError::invalid_params();
 		error.message = format!("{}: {err}", error.message);
@@ -198,7 +198,7 @@ fn read<T: DeserializeOwned>(params: Value) -> Result<T, AcpError> {
 }
 
 /// `err` as the protocol's internal error, its message beet's.
-fn internal(err: BevyError) -> AcpError {
+pub(super) fn internal(err: BevyError) -> AcpError {
 	let mut error = AcpError::internal_error();
 	error.message = err.to_string();
 	error
