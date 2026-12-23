@@ -128,7 +128,7 @@ impl Url {
 		// fragment first, then query: each ends the part before it
 		let (before_fragment, fragment) = match input.split_once('#') {
 			Some((before, fragment)) if !fragment.is_empty() => {
-				(before, Some(percent::decode(fragment, false)))
+				(before, Some(percent_ext::decode(fragment, false)))
 			}
 			Some((before, _)) => (before, None),
 			None => (input, None),
@@ -494,7 +494,7 @@ impl Url {
 	/// What this url leaves unescaped, `safe` unless its escapes are strict.
 	fn safe<'a>(&self, safe: &'a str) -> &'a str {
 		match self.strict_escapes {
-			true => percent::UNRESERVED,
+			true => percent_ext::UNRESERVED,
 			false => safe,
 		}
 	}
@@ -566,7 +566,7 @@ impl Url {
 				.path
 				.iter()
 				.map(|segment| {
-					percent::encode(segment, self.safe(percent::PATH_SAFE))
+					percent_ext::encode(segment, self.safe(percent_ext::PATH_SAFE))
 				})
 				.collect::<Vec<_>>()
 				.join("/"),
@@ -584,8 +584,8 @@ impl Url {
 	/// The query string, percent-encoded, every occurrence in order.
 	pub fn query_string(&self) -> String {
 		self.params.to_query_escaping(
-			self.safe(percent::PARAM_KEY_SAFE),
-			self.safe(percent::PARAM_VALUE_SAFE),
+			self.safe(percent_ext::PARAM_KEY_SAFE),
+			self.safe(percent_ext::PARAM_VALUE_SAFE),
 		)
 	}
 
@@ -695,7 +695,7 @@ impl Url {
 	pub fn split_path(path: &str) -> Vec<SmolStr> {
 		path.split('/')
 			.filter(|segment| !segment.is_empty())
-			.map(|segment| percent::decode(segment, false))
+			.map(|segment| percent_ext::decode(segment, false))
 			.collect()
 	}
 }
@@ -744,7 +744,7 @@ fn normalize_segments(segments: Vec<SmolStr>) -> Vec<SmolStr> {
 ///
 /// Each component has its own safe set, since `&` delimits a query pair but is
 /// ordinary in a path, and `?` begins a query but is ordinary in a fragment.
-pub(crate) mod percent {
+pub mod percent_ext {
 	use crate::prelude::*;
 
 	/// What is never escaped but for letters and digits, the unreserved marks
@@ -865,7 +865,7 @@ impl core::fmt::Display for Url {
 			write!(
 				formatter,
 				"#{}",
-				percent::encode(fragment, self.safe(percent::FRAGMENT_SAFE))
+				percent_ext::encode(fragment, self.safe(percent_ext::FRAGMENT_SAFE))
 			)?;
 		}
 		Ok(())

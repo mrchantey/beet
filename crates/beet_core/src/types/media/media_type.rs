@@ -65,6 +65,8 @@ pub enum MediaType {
 	Css,
 	/// `text/vtt`, WebVTT captions and subtitles.
 	Vtt,
+	/// `text/x-diff`, a unified diff or git patch, ie `changes.patch`.
+	Diff,
 	/// `application/javascript`
 	Javascript,
 	/// `image/png`
@@ -204,6 +206,7 @@ impl MediaType {
 	const EVENT_STREAM: &'static str = "text/event-stream";
 	const CSS: &'static str = "text/css";
 	const VTT: &'static str = "text/vtt";
+	const DIFF: &'static str = "text/x-diff";
 	const JAVASCRIPT: &'static str = "application/javascript";
 	const PNG: &'static str = "image/png";
 	const JPEG: &'static str = "image/jpeg";
@@ -304,6 +307,9 @@ impl MediaType {
 			val if val.contains(Self::BYTES) => MediaType::Bytes,
 			val if val.contains(Self::CSS) => MediaType::Css,
 			val if val.contains(Self::VTT) => MediaType::Vtt,
+			val if val.contains(Self::DIFF) || val.contains("text/x-patch") => {
+				MediaType::Diff
+			}
 			val if val.contains(Self::JAVASCRIPT) => MediaType::Javascript,
 			val if val.contains(Self::PNG) => MediaType::Png,
 			val if val.contains(Self::JPEG) => MediaType::Jpeg,
@@ -387,6 +393,7 @@ impl MediaType {
 			"html" | "htm" => MediaType::Html,
 			"css" => MediaType::Css,
 			"vtt" => MediaType::Vtt,
+			"patch" | "diff" => MediaType::Diff,
 			"js" | "mjs" | "cjs" => MediaType::Javascript,
 			"json" | "geojson" => MediaType::Json,
 			"jsonl" => MediaType::Jsonl,
@@ -461,6 +468,7 @@ impl MediaType {
 			MediaType::Html => Some("html"),
 			MediaType::Css => Some("css"),
 			MediaType::Vtt => Some("vtt"),
+			MediaType::Diff => Some("patch"),
 			MediaType::Javascript => Some("js"),
 			MediaType::Json => Some("json"),
 			MediaType::Jsonl => Some("jsonl"),
@@ -562,6 +570,7 @@ impl MediaType {
 			MediaType::EventStream => Self::EVENT_STREAM,
 			MediaType::Css => Self::CSS,
 			MediaType::Vtt => Self::VTT,
+			MediaType::Diff => Self::DIFF,
 			MediaType::Javascript => Self::JAVASCRIPT,
 			MediaType::Png => Self::PNG,
 			MediaType::Jpeg => Self::JPEG,
@@ -684,6 +693,7 @@ impl MediaType {
 				| MediaType::EventStream
 				| MediaType::Css
 				| MediaType::Vtt
+				| MediaType::Diff
 				| MediaType::Javascript
 				| MediaType::Svg
 				| MediaType::Url
@@ -968,6 +978,7 @@ mod test {
 			MediaType::EventStream,
 			MediaType::Css,
 			MediaType::Vtt,
+			MediaType::Diff,
 			MediaType::Javascript,
 			MediaType::Png,
 			MediaType::Jpeg,

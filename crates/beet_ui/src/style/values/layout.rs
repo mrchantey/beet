@@ -158,6 +158,34 @@ impl AsCssValue for Overflow {
 	}
 }
 
+/// CSS `scroll-target-group`: whether the links inside a box are its scroll
+/// markers, so the one whose target is in view matches
+/// [`ElementState::InView`] (`:target-current`), as a table of contents marks
+/// the section being read.
+///
+/// The browser tracks the target as the page scrolls; the terminal has no
+/// such marker, so it reads the box as written.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum ScrollTargetGroup {
+	/// Its links are plain links.
+	#[default]
+	None,
+	/// Its links to targets on the page are scroll markers.
+	Auto,
+}
+
+impl AsCssValue for ScrollTargetGroup {
+	fn as_css_value(&self) -> Result<CssValue> {
+		match self {
+			Self::None => "none",
+			Self::Auto => "auto",
+		}
+		.xmap(CssValue::expression)
+		.xok()
+	}
+}
+
 /// Fragmentation break forced after a box, mapping to CSS `break-after`.
 ///
 /// Only meaningful for paginated media (print); the `@media print` rule that

@@ -16,7 +16,6 @@
 //! [`ParamContract`]'s resolution; the lookups here are the raw view, for
 //! forwarding, inspection and a consumer reading no contract.
 
-use crate::path::percent;
 use crate::prelude::*;
 
 /// What followed the key in one occurrence.
@@ -71,19 +70,19 @@ impl ParamEntry {
 
 	/// This occurrence as one encoded query pair, ie `stem.height=0.8`.
 	pub fn to_query_pair(&self) -> String {
-		self.query_pair(percent::PARAM_KEY_SAFE, percent::PARAM_VALUE_SAFE)
+		self.query_pair(percent_ext::PARAM_KEY_SAFE, percent_ext::PARAM_VALUE_SAFE)
 	}
 
 	/// [`to_query_pair`](Self::to_query_pair) leaving only these unescaped.
 	fn query_pair(&self, key_safe: &str, value_safe: &str) -> String {
-		let key = percent::encode(&self.key, key_safe);
+		let key = percent_ext::encode(&self.key, key_safe);
 		match &self.input {
 			ParamInput::Bare => key,
 			ParamInput::Text(text) => {
-				format!("{key}={}", percent::encode(text, value_safe))
+				format!("{key}={}", percent_ext::encode(text, value_safe))
 			}
 			ParamInput::Json(json) => {
-				format!("{key}:={}", percent::encode(json, value_safe))
+				format!("{key}:={}", percent_ext::encode(json, value_safe))
 			}
 			ParamInput::Remove => format!("{key}:="),
 		}
@@ -281,8 +280,8 @@ impl RequestParams {
 					Some((key, value)) => (key, Some(value)),
 					None => (pair, None),
 				};
-				let key = percent::decode(key, true);
-				let value = value.map(|value| percent::decode(value, true));
+				let key = percent_ext::decode(key, true);
+				let value = value.map(|value| percent_ext::decode(value, true));
 				ParamEntry::from_parts(&key, value.as_deref())
 			})
 			.collect()
@@ -292,8 +291,8 @@ impl RequestParams {
 	/// [module](self) docs.
 	pub fn to_query(&self) -> String {
 		self.to_query_escaping(
-			percent::PARAM_KEY_SAFE,
-			percent::PARAM_VALUE_SAFE,
+			percent_ext::PARAM_KEY_SAFE,
+			percent_ext::PARAM_VALUE_SAFE,
 		)
 	}
 

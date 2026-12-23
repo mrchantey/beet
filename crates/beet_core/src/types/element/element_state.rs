@@ -17,6 +17,10 @@ pub enum ElementState {
 	Disabled,
 	/// It is selected.
 	Selected,
+	/// It is a link whose target is the one in view, a scroll marker of a
+	/// box declaring `scroll-target-group`, ie the table of contents entry of
+	/// the section being read.
+	InView,
 	/// A state named by its user.
 	Custom(SmolStr),
 }

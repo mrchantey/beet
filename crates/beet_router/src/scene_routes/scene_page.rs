@@ -34,8 +34,8 @@ pub async fn ScenePage(
 /// Serves the documents at `documents` of the package linked above the route
 /// as one page, each activated into a `<section>` of its own in the order
 /// given, as [`ScenePage`] activates one: what a [`RoutesFolder`] spawns per
-/// folder it [gathers](RoutesFolder::gathered), ie a review's turns and its
-/// concept diff read top to bottom.
+/// folder it [gathers](RoutesFolder::gathered), ie a review's turns, its
+/// concept diff and its patch read top to bottom.
 ///
 /// ```bsx
 /// <Route path="review" {FolderPage{documents:["review/1-stop.md","review/2-reply.md"]}}/>

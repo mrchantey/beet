@@ -271,6 +271,7 @@ impl CssRule {
 			ElementState::Focused => ":focus-visible".to_string(),
 			ElementState::Pressed => ":active".to_string(),
 			ElementState::Selected => "[aria-selected=\"true\"]".to_string(),
+			ElementState::InView => ":target-current".to_string(),
 			ElementState::Dragged => "[data-dragging=\"true\"]".to_string(),
 			ElementState::Disabled => ":disabled".to_string(),
 			ElementState::Custom(val) => format!("[data-state-{}]", val),

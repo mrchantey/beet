@@ -41,7 +41,7 @@
 //!
 //! A fence is read by [`MermaidParser`] into a `<figure class="diagram">`
 //! carrying [`MermaidDiagram`], a fence's `form` (`text | svg | auto`) its
-//! [`InlineTokens`]. Drawing it is the one pass here, in [`DiagramSet`], ahead
+//! [`InlineTokens`]. Drawing it is the one pass here, in [`DrawSet`], ahead
 //! of the highlighter and the cascade:
 //!
 //! - [`materialize_diagrams`] resolves the figure's mode and builds its form:
