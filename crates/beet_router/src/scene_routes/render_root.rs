@@ -89,6 +89,11 @@ pub struct RenderParams {
 	#[cfg(feature = "vector")]
 	#[reflect(@ParamOptions::flatten())]
 	pub frame: beet_vector::prelude::TimelineFrameParams,
+	/// The `image/svg+xml` target's own params, flattened:
+	/// `--svg-animation=css` writes the page's picture animated by css.
+	#[cfg(feature = "vector")]
+	#[reflect(@ParamOptions::flatten())]
+	pub svg: beet_vector::prelude::SvgAnimationParams,
 }
 
 impl RenderParams {

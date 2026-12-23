@@ -1,0 +1,156 @@
+//! The site's how-to guides followed as a reader follows them, so the code on
+//! each page is code that runs.
+//!
+//! A [`Guide`] takes its page's fences in order, in a directory of its own. A
+//! markup fence led by a comment naming a path is written there, and each
+//! `beet` line of a shell fence is run by the `beet` this package builds,
+//! refused where it fails.
+beet::test_main!();
+
+use beet::prelude::*;
+use std::process::Command;
+
+/// A guide's page and the directory it is followed in.
+struct Guide {
+	/// The page's markdown.
+	page: String,
+	/// Where its files are written and its commands run.
+	dir: TempDir,
+}
+
+impl Guide {
+	/// The guide at `page`, a path of the workspace.
+	fn new(page: &str) -> Self {
+		Self {
+			page: fs_ext::read_to_string(
+				AbsPath::new_workspace_rel(page).unwrap(),
+			)
+			.unwrap(),
+			dir: TempDir::new().unwrap(),
+		}
+	}
+
+	/// This guide with the workspace's `src` at `dest`, a file its reader is
+	/// asked to bring.
+	fn with_file(self, src: &str, dest: &str) -> Self {
+		let bytes =
+			fs_ext::read(AbsPath::new_workspace_rel(src).unwrap()).unwrap();
+		fs_ext::write(self.dir.path().join(dest), bytes).unwrap();
+		self
+	}
+
+	/// The page's fences in order, each its language and its body.
+	fn fences(&self) -> Vec<(&str, &str)> {
+		self.page
+			.split("```")
+			.skip(1)
+			.step_by(2)
+			.map(|fence| fence.split_once('\n').unwrap())
+			.collect()
+	}
+
+	/// Writes `body` where its leading comment names, answering whether it
+	/// names one.
+	fn write(&self, body: &str) -> bool {
+		let Some(path) = body
+			.strip_prefix("<!-- ")
+			.and_then(|rest| rest.split_once(" -->"))
+			.map(|(path, _)| path)
+		else {
+			return false;
+		};
+		fs_ext::write(self.dir.path().join(path), body).unwrap();
+		true
+	}
+
+	/// Runs `line` in the guide's directory, its `beet` this package's.
+	fn run(&self, line: &str) {
+		let beet = env!("CARGO_BIN_EXE_beet");
+		let output = Command::new("sh")
+			.arg("-c")
+			.arg(line.replacen("beet", beet, 1))
+			.current_dir(self.dir.path())
+			.output()
+			.unwrap();
+		if !output.status.success() {
+			panic!(
+				"`{line}` failed:\n{}",
+				String::from_utf8_lossy(&output.stderr)
+			);
+		}
+	}
+
+	/// The file at `path` in the guide's directory.
+	fn read(&self, path: &str) -> Vec<u8> {
+		fs_ext::read(self.dir.path().join(path)).unwrap()
+	}
+}
+
+/// The vector crate's README draws its example, its command as printed.
+#[beet::test(timeout_ms = 120_000)]
+async fn draws_the_vector_readmes_example() {
+	let guide = Guide::new("crates/beet_vector/README.md")
+		.with_file("assets/fonts/FiraSans-Bold.ttf", "fonts/FiraSans-Bold.ttf");
+	guide.write(
+		r#"<!-- main.bsx -->
+<CallOnReady {CliServer}>
+<Router>
+	<RenderPackage/>
+	<FontFace family="Fira Sans" src=["fonts/FiraSans-Bold.ttf"]/>
+</Router>
+</CallOnReady>"#,
+	);
+	let [(_, picture), (_, command)] = guide.fences()[..2] else {
+		panic!("the example is a picture, then its command");
+	};
+	guide.write(&format!("<!-- dot.bsx -->\n{picture}"));
+	guide.run(&command.replace("<package>", "."));
+	Raster::from_png(&guide.read("sheet.png")).unwrap();
+}
+
+/// The picture guide's every step but the two needing more than `beet`, the
+/// server a reader leaves running and the video `ffmpeg` encodes.
+#[beet::test(timeout_ms = 120_000)]
+async fn animates_a_picture() {
+	let guide = Guide::new("site/routes/docs/animate-a-picture.md")
+		.with_file("assets/fonts/FiraSans-Bold.ttf", "fonts/FiraSans-Bold.ttf");
+	for (lang, body) in guide.fences() {
+		match lang {
+			"jsx" if guide.write(body) => {}
+			// the one line added to the picture
+			"jsx" => {
+				let picture = "pictures/sprout.bsx";
+				let text = String::from_utf8(guide.read(picture)).unwrap();
+				let parallel = "\t<Parallel>\n";
+				text.contains(parallel).xpect_true();
+				guide.write(&text.replacen(
+					parallel,
+					&format!("{parallel}{body}"),
+					1,
+				));
+			}
+			"sh" => body
+				.lines()
+				.filter(|line| {
+					!line.contains("--server") && !line.contains("export-video")
+				})
+				.for_each(|line| guide.run(line)),
+			lang => panic!("a guide has no `{lang}` fence"),
+		}
+	}
+
+	// the frames looked at are drawn, the sheet of 0s to 1.8s two rows of four
+	let sheet = Raster::from_png(&guide.read("sheet.png")).unwrap();
+	let gap = TimelineFrameSheet::GAP;
+	sheet.width().xpect_eq(gap + 4 * (240 + gap));
+	// the drawing is there, a leaf left of its middle
+	let still = Raster::from_png(&guide.read("still.png")).unwrap();
+	still.pixel(148, 200).xpect_eq([0x6a, 0xa8, 0x4f, 255]);
+	// the page plays the picture and its sound
+	for path in ["assets/sprout/sprout.svg", "sprout.svg"] {
+		String::from_utf8(guide.read(path))
+			.unwrap()
+			.xpect_contains("#E69138");
+	}
+	(guide.read("assets/sprout/sprout.ogg").len() > 1000).xpect_true();
+}

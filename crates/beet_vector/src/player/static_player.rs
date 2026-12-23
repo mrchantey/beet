@@ -44,7 +44,7 @@ pub fn StaticPlayer(
 	/// The device its runtime form plays its sound on, by name, ie
 	/// `default`, opened only as the runtime adopts it, so a page served or
 	/// shown with no runtime opens none. With none named the runtime form
-	/// plays on a [`Speaker`] declared above it, else silent.
+	/// plays on a [`Speaker`](beet_av::prelude::Speaker) declared above it, else silent.
 	speaker: Option<SmolStr>,
 ) -> Result<impl Bundle> {
 	let (Some(src), Some(folder)) = (src, folder) else {
@@ -101,7 +101,7 @@ impl PlayerPoster {
 }
 
 /// The device a [`StaticPlayer`]'s runtime form plays on, by name, on its
-/// `<figure>`, declared as a [`Speaker`] there once a [`BakedPlayer`]
+/// `<figure>`, declared as a [`Speaker`](beet_av::prelude::Speaker) there once a [`BakedPlayer`]
 /// adopts it.
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
@@ -189,7 +189,7 @@ mod test {
 	}
 
 	/// The speaker a player names waits on its `<figure>` for a runtime to
-	/// adopt it, declaring no [`Speaker`] where it is only served.
+	/// adopt it, declaring no [`Speaker`](beet_av::prelude::Speaker) where it is only served.
 	#[cfg(feature = "player")]
 	#[beet_core::test]
 	fn holds_its_speaker_for_a_runtime() {

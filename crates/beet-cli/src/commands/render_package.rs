@@ -20,7 +20,9 @@ use beet::prelude::*;
 /// the same commit renders the same bytes on every machine, offline included.
 /// `--accept=image/png` draws the page's or document's picture, its
 /// outermost `<svg>`, at `--time` of its timeline, or a sheet of instants
-/// ([`TimelineFrameParams`]):
+/// ([`TimelineFrameParams`]), and `--accept=image/svg+xml` writes it as an
+/// animated svg, in the form `--svg-animation` names
+/// ([`SvgAnimationParams`]):
 ///
 /// ```sh
 /// beet render examples/beetmania --route=/recipes/borscht --accept=text/markdown
@@ -426,7 +428,7 @@ mod test {
 	}
 
 	/// A document's and a page's actions are baked, so its svg animates the
-	/// timeline they make.
+	/// timeline they make, in the form `--svg-animation` names.
 	#[cfg(feature = "vector")]
 	#[beet::test]
 	async fn writes_an_animated_svg() {
@@ -434,6 +436,9 @@ mod test {
 		let fill = r##"<animate attributeName="fill" values="#000000;#FFFFFF" begin="0" dur="1" fill="freeze"/>"##;
 		svg(&dir, "--document=grow.bsx").await.xpect_contains(fill);
 		svg(&dir, "--route=grow").await.xpect_contains(fill);
+		svg(&dir, "--document=grow.bsx --svg-animation=css")
+			.await
+			.xpect_contains("@keyframes");
 	}
 
 	/// A document or page with no picture is refused as unacceptable.

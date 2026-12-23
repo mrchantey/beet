@@ -24,14 +24,15 @@ use beet_ui::prelude::*;
 ///
 /// A prop bound by the picture moves it at once, whatever time it shows, and
 /// the timeline is baked again from the new props once an edit pauses, the
-/// player keeping its time and playing on.
+/// player keeping its time and playing on. A value is bound or animated,
+/// never both, so a tween reads a prop as its `to`.
 #[template]
 pub fn InstancePlayer(
 	/// What it shows before it is played or sought, its end by default.
 	poster: Option<PlayerPoster>,
 	/// The device it plays its sound on, by name, ie `default`, opened only
-	/// on a live surface. With none named it plays on a [`Speaker`] declared
-	/// above it, else silent.
+	/// on a live surface. With none named it plays on a
+	/// [`Speaker`](beet_av::prelude::Speaker) declared above it, else silent.
 	speaker: Option<SmolStr>,
 ) -> impl Bundle {
 	rsx! {

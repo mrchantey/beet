@@ -419,6 +419,33 @@ async fn parts_compose_and_the_whole_takes_over() {
 	.xpect_close_within(0., 1e-3);
 }
 
+/// A list is added to its own as long, each number to the one there.
+#[beet_core::test]
+async fn adds_a_list_to_the_value_there() {
+	let mut world = world();
+	let (site, ..) =
+		picture_of(&mut world, Transform::from_xyz(1., 2., 0.), |leaf| {
+			(
+				Tween::by("Transform.translation", value!([2., -4., 0.]))
+					.unwrap()
+					.lasting(millis(1000))
+					.eased(EaseFunction::Linear),
+				ActionOf(leaf),
+			)
+		});
+	let timeline = bake(&mut world, site).await.unwrap();
+	let translation = address::<Transform>(&world, "translation");
+	for (time, expected) in [
+		(0, vec3(1., 2., 0.)),
+		(500, vec3(2., 0., 0.)),
+		(1000, vec3(3., -2., 0.)),
+	] {
+		sample::<Vec3>(&world, &timeline, &translation, millis(time))
+			.distance(expected)
+			.xpect_close_within(0., 1e-5);
+	}
+}
+
 /// What a tween cannot reach or add is refused, naming the tween.
 #[beet_core::test]
 async fn refuses_what_it_cannot_change() {
@@ -445,6 +472,13 @@ async fn refuses_what_it_cannot_change() {
 				..Tween::new("Transform.scale", value!([1., 1., 1.])).unwrap()
 			},
 			"holds both `to` and `by`",
+		),
+		(
+			Tween {
+				to: None,
+				..Tween::new("Transform.scale", value!([1., 1., 1.])).unwrap()
+			},
+			"holds neither `to` nor `by`",
 		),
 	] {
 		let mut world = world();

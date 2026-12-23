@@ -81,7 +81,7 @@ style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_
 serde = ["dep:serde"]
 
 # Pictures drawn to pixels (`SvgRasterizer`), the one raster path of the
-# terminal, the social cards, the icon set and a still, with the metrics two
+# terminal, the social cards, the icon set and a timeline frame, with the metrics two
 # rasters of one scene are compared by.
 raster = ["std", "style", "dep:resvg", "beet_core/bevy_async"]
 # A surface of pixels (`PixelBuffer`) laid out by the one layout engine and

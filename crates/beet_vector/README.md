@@ -1,98 +1,123 @@
 # beet_vector
 
-Typed shapes, the svg they write, the actions animating them, and the sound and words beside them. A path or a transform is a value, a shape is geometry styled and placed by `beet_ui`'s style system, and a tween is an action changing one value over time, played live or baked into a timeline. A timeline itself, its sampler and stored form are `beet_scene`'s (its `timeline` module docs, the reference), a fraction and an ease written as bezier pieces live in `beet_core`, and a `Paint` in `beet_ui`'s style values.
+Pictures that move: typed shapes written as svg, the actions animating them, and the sound and words beside them. A document's run is played live or baked into a timeline, and one timeline is drawn as frames, written as an animated svg, played on a page and exported as a video.
 
-## Primitives
+This is the cheatsheet. Each type's own docs are its reference, a timeline's is `beet_scene`'s `timeline` module, [Timelines](https://beet.org/docs/timelines) explains the model and [How to animate a picture](https://beet.org/docs/animate-a-picture) walks the whole loop.
 
-- **Svg values.** An `SvgValue` is an attribute as svg writes it, ie path data, a transform, a length or a paint (`ui`), read once so that what lies between two of them is arithmetic. Markup has no types, so that is decided by what both read as, the table on `SvgValue`.
-- **Path data.** `PathData` is a path's commands each made absolute, so two drawn with the same commands morph coordinate by coordinate, and `PathData::points` every point it names, whose bounds hold it.
+```jsx
+<ShapeView size=[2, 2]>
+	<CircleShape bx:ref="dot" radius=0.8 {(Transform{scale: [0, 0, 1]}, Fill{paint: "#006C4F"})}/>
+</ShapeView>
+<Sequence {RunOnReady}>
+	<Tween field="Transform.scale" to=[1, 1, 1] duration="600ms" ease=EaseFunction::BackOut {ActionOf($entity:dot)}/>
+	<Tween field="Fill.paint" to="#e69138" duration="400ms" {ActionOf($entity:dot)}/>
+</Sequence>
+```
 
-## Timelines
-
-A timeline is `beet_scene`'s, every edit made to a scene and when, sampled at any instant over that scene (its `timeline` module docs). This crate gives it what a picture needs:
-
-- **Attributes** ease by the table on `SvgValue`, `SvgValue::INTERPOLATION`, which `VectorPlugin` inserts as the world's `AttributeInterpolation`, so `leaf/@fill` eases from one paint to another and `@width` from `10px` to `20px`.
-- **Colors** ease by `ReflectInterpolate`, registered by `VectorPlugin` for bevy's colors and, with `ui`, a `Paint`, beside the math types `beet_scene`'s `TimelinePlugin` registers, which `VectorPlugin` installs.
-- **A baked timeline.** `BakedTimeline` is the timeline a site's document was baked into beside the bodies it is sampled over, what a frame of any picture beneath the site samples.
+```sh
+beet render <package> --document=dot.bsx --accept=image/png --interval=200ms > sheet.png
+```
 
 ## Shapes
 
-Shapes are the `ui` feature, a picture living in geometry, transforms and a hierarchy rather than a document's flow.
+| tag | fields | written as |
+| --- | --- | --- |
+| `<ShapeView>` | `size`, `min` (`-size / 2`) | `<svg>`, one whole picture |
+| `<GroupShape>` | | `<g>` |
+| `<RectShape>` | `half_size`, `round` | `<rect>` |
+| `<CircleShape>` | `radius` | `<circle>` |
+| `<EllipseShape>` | `half_size` | `<ellipse>` |
+| `<LineShape>` | `vertices`, two | `<line>` |
+| `<PolylineShape>` | `vertices` | `<polyline>` |
+| `<PolygonShape>` | `vertices`, `round` | `<polygon>`, a `<path>` where rounded |
+| `<PathShape>` | `data`, svg path data | `<path>` |
+| `<TextShape>` | `text` | `<text>` |
 
-- **Typed shapes.** `ShapeView` is one whole picture, an `<svg>` showing `size` of its plane, an ordinary layout box sized as a div is. `GroupShape`, `RectShape { half_size, round }`, `CircleShape { radius }`, `EllipseShape { half_size }`, `LineShape { vertices }`, `PolylineShape { vertices }`, `PolygonShape { vertices, round }`, `PathShape { data }` and `TextShape { text }` are the shapes within it, each a component authored under its own tag (`<CircleShape radius=2/>`) and lowered to the svg element it is most like. A `PolygonShape` whose `round` is above zero cuts each corner with a quadratic curve, never past half an edge, and is a `<path>`. Raw svg mixes with them either way.
-- **The origin is the pivot.** A shape is geometry about its own origin, converting to its `bevy::shape` primitive so `Bounded2d` answers its bounds, and it scales and turns about that origin, so a part growing from its tip is authored with its tip at the origin and placed by translation. A view centers on its origin, as a bevy 2D camera does, unless `min` puts its corner elsewhere.
-- **Transforms.** A shape's `Transform` is written after its placement, as css's `transform` applies after layout: `translate(placed + translation)`, then `rotate(angle) scale(scale)` where the turn is about Z, else the `matrix` of its projection, the top left 2×2 of the rotation times the scale with no perspective, so a turn about Y squashes a shape to a line at a quarter turn and mirrors it past one. Z translation and Z scale are ignored.
-- **Coordinates** are svg's, y down, a positive rotation clockwise, painted in document order.
-- **Styled as a div is.** A shape's looks are the style system's: `fill`, `stroke` and the rest are declared beside every other property, so rules, classes, `$token:` bindings and color schemes reach a shape as they reach a div, a picture's own names, ie `$token:LogoBottom`, being `<Token>` aliases of the theme's tones (`beet_ui`'s style module docs, Design tokens), and `Fill`, `Stroke` and `Opacity` are typed inline tokens declaring theirs in the element's `InlineTokens`. A shape declaring no fill is black and one declaring no stroke has none, as in svg. Text reads its size, font and anchor from the cascade, and a `ShapeView` resets the page's pixel spacing and never lets the engine choose an optical size, a length in it being a unit of its plane. A shape is an element, its tag taking `class` and `id` as a div does (`ElementAttributes`), `<PolygonShape class="logo-part">`.
-- **Placed as an absolute box is** (`ShapePlacement`). Every shape is out of flow, placed against its nearest view by the insets `top`, `right`, `bottom` and `left`, a `Px` one view unit and a `Percent` of the view, and by `justify-self` and `align-self`. A placement translates the shape's untransformed bounds, so a tweened scale or turn never moves it, and a group moves as one by the union of its children's bounds. It is resolved through the cascade as the shape is written, into its `transform`, so both targets draw the same, and on the terminal, whose cascade is live, a placement under a state follows it.
-- **The component is the truth.** A shape requires its `Element` and its `ShapeWriter`, and every attribute it writes is an entity marked `Derived`, rewritten only where its value changes, as the shape, its `Transform` or what places it changes. `ShapeBounds` holds where it was last placed, for a group's bounds and an editor's selection. Its sync runs in `ShapeSyncSet`, ordered before the terminal rasterizes an svg and the live DOM patches.
+- **The origin is the pivot.** A shape scales and turns about its own origin, so a part growing from its tip is drawn with the tip there and moved by `Transform.translation`. Y points down and a positive turn is clockwise.
+- **Styled as a div is**, by rules, classes and tokens, or by the components `Fill{paint, opacity, rule}`, `Stroke{paint, width, cap, join, dash, ..}` and `Opacity`. A typed shape takes `class` and `id` and no svg attribute, so `fill=".."` on one is refused. With neither it is black with no stroke.
+- **Placed** by its `Transform`, by the insets and `align-self` and `justify-self` against its view (`ShapePlacement`), or both.
+- **Raw svg** mixes with shapes either way, its attributes tweened as `@fill`.
 
-A downstream shape implements `SvgShape`, requires its element and `ShapeWriter::of::<Self>()`, hooks `ShapeWriter::on_change` on insert, and installs by type with `SvgShape::install_shape`.
+## Actions
 
-## Timeline frames
+Each acts on the entity its `ActionOf` names and passes when it is over, so all compose with `Sequence`, `Parallel`, `Race` and `Repeat`.
 
-A timeline frame is one instant of a timeline drawn as an image, and a timeline frame sheet one image of several, each labeled with its time (the glossary's Timeline). Both are the `raster` feature, how a timeline is seen without a browser, by a person or a test.
+| tag | does |
+| --- | --- |
+| `<Tween field to duration ease from>` | changes one value, over `1s` by `CubicInOut` unless set, at once with `duration="0s"` |
+| `<Tween field by ..>` | the same, `by` added to the value there |
+| `<InsertInstance document props>` | adds an instance of a document as the last child, passing once built |
+| `<RemoveEntity>` | removes the entity and all that goes with it |
+| `<PlayAudio src gain fade_in fade_out>` | plays a wav of the package, passing at its end |
+| `<EndInDuration duration>` | waits (`beet_action`) |
 
-- **Applying an instant.** `TimelineSampler::apply` (`beet_scene`) shows the sample at a time at a site, an entity holding an `Activation` or a `TransientScene`, as a scene load shows a body, from the instant last shown there, so a frame seeks back as well as forward and an entity the timeline inserts spawns and despawns with it.
-- **Drawing it.** `TimelineRenderer` draws one outermost `<svg>`, ie a `ShapeView`, at any instant: the sample applied, the tree synced, the picture written as a rasterizer reads it (`beet_ui`'s `SvgRasterMarkup`, its tones resolved from its scope in the renderer's `ColorScheme`) and drawn by `SvgRasterizer` to a `Raster` at a `RasterFit`. With no timeline every frame is the picture as it is. Frames are transparent.
-- **Fonts.** A frame's text is set only in the faces its scope declares, each a `<FontFace>` (`beet_ui`'s style module docs, Fonts) whose TrueType or OpenType file the package's store holds, so a frame is the same on every machine, and text with no face is refused rather than drawn blank.
-- **A sheet.** `TimelineFrameSheet` lays frames in a grid of `columns` on the scheme's background, each labeled with its time in seconds as text in the scope's plain typeface, its times given, every so often or `Timeline::boundaries`, the instants an edit starts or ends.
-- **As `image/png`.** `PngRenderer`, installed by `VectorPlugin`, answers a render accepting `image/png` with a tree's outermost `<svg>`, one frame at `--time`, or a sheet for several `--time` or an `--interval`, at `--width` and `--height` (`TimelineFrameParams`, flattened into every scene route's render params with `beet_router`'s `vector` feature), in `--color-scheme`. A tree holding no `<svg>` is refused with `406`. So `beet render --accept=image/png` draws a page or a document (`beet-cli`'s README), and a served route answers the same frame to a client accepting it.
-- **Tested by pixel.** A `Raster` is a file snapshot (`xpect_file_snapshot_as`) compared pixel for pixel, and `xpect_agrees_with` checks two drawings agree by the `unexplained` and `smeared` metrics (`Agreement`), so a frame is checked against a browser's screenshot.
+| a tween's `field` | its value |
+| --- | --- |
+| `Transform.scale`, `Transform.translation` | a list, `[1, 1, 1]` |
+| `Transform.rotation:z` | degrees, passing a full turn, where `Transform.rotation` turns the shortest way |
+| `Fill.paint`, `Stroke.width`, `CircleShape.radius` | any component's field |
+| `@fill`, `@d`, `@transform` | an attribute, eased by the table on `SvgValue` |
+| `PlayAudio.gain` | a fade of any shape |
 
-## Animated svg
+`{Cues{cues: [Cue{start, end, text}]}}`, or `{Cues{src: "line.vtt"}}`, beside any action captions it, and `<Subtitles/>` shows them in the picture.
 
-An animated svg is a picture carrying its timeline as its own animation, SMIL or css (`SvgAnimation`), so a browser plays it with no runtime (the glossary's Animated svg). It is the `animated_svg` feature, and how it is written is its module docs, `src/animated_svg/mod.rs`.
+- **The newest change wins** and holds its end, and an interrupted one freezes its value where it was.
+- **Bound or animated, never both.** A tween reads a prop as its `to`.
+- **A bake refuses**, by name, a wait on a person, a network or an endless loop: the table on `TimelineBaker`.
 
-- **Writing one.** `AnimatedSvg` writes one outermost `<svg>` with the timeline its site was baked into, every change an animation of its own agreeing with the sampler, every paint plain hex in its scheme, and an end that reduced motion and anything that cannot animate show. SMIL, the default, writes a still copy of its end beside the group that moves, and refuses an ease between two theme tones, since it cannot follow a theme. Css writes one tree, its plain attributes the end, its rules and keyframes named by a digest of the file so two are safe on one page, and a paint following a palette tone as that tone's variable, so a themed page's picture follows a theme change mid animation.
-- **As `image/svg+xml`.** `AnimatedSvgRenderer`, installed by `VectorPlugin`, answers a render accepting `image/svg+xml` with a tree's outermost `<svg>` animated, in `--color-scheme` and `--svg-animation` (`smil` or `css`), refusing a tree holding none with `406`, so `beet render --accept=image/svg+xml` writes a page's or a document's, each baked first as a png's is. `beet_router`'s `<AnimatedSvgDerivation/>` writes one into a package's files with provenance.
-- **Tested in a browser.** `just test-browser` seeks animated svgs in headless Chromium and checks each instant agrees with the sampler's frame at 1080 square, for every ease and every kind of change in both forms, two css files on one page, and a css file following a theme changed mid animation.
+## Forms
 
-## Tweens
+What a document's timeline is rendered as, by `beet render <package> --document=.. --accept=..`, or by a served route answering the same:
 
-Tweens are the `action` feature: a picture changing because ordinary actions change it, so one authored run is played live in a runtime and baked into the timeline everything else reads.
+| accept | answers | params |
+| --- | --- | --- |
+| `image/png` | the frame at a time, or a labeled sheet for several times or an interval | `--time`, `--interval`, `--columns`, `--width`, `--height`, `--color-scheme` |
+| `image/svg+xml` | the animated svg | `--svg-animation=smil\|css`, `--color-scheme` |
+| `audio/wav`, `audio/ogg` | the mix down | |
+| `text/vtt` | the cues | |
 
-- **Tween.** A `Tween` is an action changing one value of its entity, a `TweenField` such as `Transform.scale`, `Transform.rotation:z` or `@fill`, from the value there (or `from`) to `to`, or by `by`, over `duration`, shaped by `ease`, passing when its clock reaches the change's end, so it composes with `Sequence`, `Parallel`, `Race`, `Fallback` and `Repeat` as any action does. Its entity is the one it acts on (`ActionOfQuery`), the nearest `ActionOf`'s target at or above it, else its tree's root. `to`, `by` and `from` are read through the spellings every seam takes, so `"#006C4F"` is a color, and with no duration it is a set. `by` is added to the value there in its stored form, a number to a number and a list to a list as long, so a spin is a tween of an angle by one, `<Tween field="Transform.rotation:z" by=360/>`, clockwise when positive and passing a full turn. A tween takes exactly one of `to` and `by`. Of two changing one value the newest begun wins and holds its end, two changing parts of one value compose, and one interrupted freezes the value where it was. Authored `<Tween field="Transform.scale" to=[1, 1, 1] duration="600ms" ease=EaseFunction::BackOut {ActionOf($entity:bottom)}/>`.
-- **Structure.** `InsertInstance` adds an `Instance` of its `document`, passing `props`, as the last child of its entity, passing once the instance has built, so a tween after it finds the instance's entities, and `RemoveEntity` removes its entity, passing first, its caller hearing the outcome before the entity goes, and everything removing it takes going with it, its children, its attributes and every action related to it, by each relation linked by spawn (`beet_core`'s `ReflectRelationship`), which a bake's one recorded remove takes alike. Each finds its entity by `ActionOf`, as a tween does, so neither names a place. An inserted instance is keyed beside its entity by its action and how many times that action has inserted before (`beet_scene`'s `ScenePatch::spawn_key`), `logo/~<id>.2` for a loop's third, so it has a place and two bakes of one document key alike. Authored `<InsertInstance document="Seed.bsx" {ActionOf($entity:logo)}/>` and `<RemoveEntity {ActionOf($entity:seed)}/>`.
-- **The clock.** A tween ends on its `RunClock` (`beet_action`'s `run_clock` module docs), the nearest above it, else the global entity's, by a `RunWake`, never by counting frames, so a picture paused by its own clock holds still beside one that plays on.
-- **The live player.** Starting, a tween adds one change to the `TimelinePlayer` beside its clock, made on first use, holding `beet_scene`'s `TrackMap` of `LiveAddress`, an entity and a field, and the player writes every change active each frame, pruning what has finished, so a document animates in a runtime with no bake and no setup. A recording player (`TimelinePlayer::recording`) also keeps every change it is given as a timeline edit, a whole value changed at once a set and anything else an ease, keyed by its place in the scene built at the player's site as it records it, every call its site's `CallTrace` (`beet_action`) reports, from when it began for as long as it ran, each inserted instance as an insert of the one entity holding its `Instance`, and each removal as one remove of the entity.
-- **The baker.** `TimelineBaker::bake` runs a document's load verbs (`RunOnReady`) at its site on a bake's clock, jumping from wake to wake, and answers the timeline they made, every edit and call keyed by its place in the document (`beet_scene`'s `SceneTarget::place_within`) as it is recorded, beside the bodies of its document and every document it enters or inserts (`BakedTimeline`), so a timeline of many seconds bakes at once. An inserted instance's own load verbs are called as it is inserted, the timeline ending once they end too, as a live run runs them on its ready. Work that settles, an inserted document's load among it, takes no timeline time, and a bake refuses, by name, a wait on a person or event, work that never settles, an endless timeline, an entity or action the run spawned other than by `InsertInstance`, which has no place, and a document entity gone at the run's end that no `RemoveEntity` removed (`TimelineSampler::gone`). A site's `BakedTimeline` is what its frames sample (`TimelineBaker::bake_at` bakes and holds it), so `beet render --document --accept=image/png` bakes the document before drawing it, and a page held inert, ie by `beet render --route` or a served request, bakes each document it shows before its first png (`beet_router`'s `LivePage::render`), while a live page draws as it stands.
+`beet export-video <package> --document=..` writes an mp4 (`beet-cli`'s README), needing `ffmpeg`. A frame's text, and a sheet's labels, are set only in a `<FontFace>` its scope declares, in a TrueType or OpenType cut, and refused with none.
 
-## Audio
+Smil reads the same in an `<img>`, a page and a rasterizer. Css is the one to place inline on a themed page, its tones following the theme.
 
-Sound and words over time are the `audio` feature, a clip played as an action so it composes and bakes as a tween does, and how they run is its module docs, `src/audio/mod.rs`.
+## Players
 
-- **PlayAudio.** `<PlayAudio src="assets/splash/intro.wav" gain=0.8 fade_in="200ms" fade_out="300ms"/>` plays a wav of its package, 16 bit or float, read as the document builds, and passes when it ends, so it composes with `Sequence`, `Parallel` and `Race`, each run a call in its timeline. Its `gain` is a value like any other, so a `Tween` of `PlayAudio.gain` is a fade of any shape, and `fade_in` and `fade_out` are two such changes, linear in amplitude, one from silence as it starts and one to silence over its last part. A run cut short stops its sound there, its fade out withdrawn and a fade in held where it reached. A file of any other format is refused as the document builds, naming it.
-- **Live.** A run plays on the `Speaker` declared at or above it (`beet_av`), every sound playing there mixed by a `LiveMixer` on its clock, which writes the sound behind the clock by `LiveMixer::CUSHION` so a sound starting now is heard whole. A paused clock drops what its speakers have queued. Sound plays at its own rate whatever its clock's speed, and with no speaker declared a run is silent and keeps its time.
-- **Cues.** `Cues` sit beside whatever they caption, each `Cue` a start, an end and its text (the glossary's Cue), timed from each call of it, so moving a clip moves its words, and they work beside any action that runs over time. Written inline or read from a WebVTT file as the document builds, `{Cues{src:"assets/splash/intro.vtt"}}`, and read and written as WebVTT (`Cues::parse_webvtt`, `Cues::to_webvtt`). A timeline's cues are every call's, each moved to when the call began and cut where it ended (`Cues::of_timeline`).
-- **The mixer.** `AudioMixer` answers any window of every clip it holds, each from when its call began and gained by a function of time, resampling each clip to its format as it is added. The mix down (`AudioMixer::of_timeline`) is every `PlayAudio` call of a baked timeline gained by its track of `PlayAudio.gain`, at 48 kHz in as many channels as its widest clip, lasting as long as the timeline, silence included. The live mixer reads the same gain from its clock's player, so what is heard and what is exported are one code path.
-- **Baked.** A bake records each run's clip and cues by its place in the document (`TimelineMedia`), carried on its `BakedTimeline`, so a mix down and a timeline's cues need no world.
-- **As `audio/wav`, `audio/ogg` and `text/vtt`.** `WavRenderer` and `WebVttRenderer` (`ui`), and `OggOpusRenderer` (`opus`, native only), installed by `VectorPlugin`, answer a render accepting them with the mix down and the cues of the timeline a tree was baked into, refusing a tree baked into none with `406`, so `beet render --accept=audio/wav` writes a document's sound, `--accept=audio/ogg` the same sound as Opus in an Ogg stream (`beet_av`'s `AudioClip::into_ogg_opus`), small enough to ship on a page, and `--accept=text/vtt` its subtitles, each baked first as a png's is.
-- **Subtitles.** `<Subtitles/>` (`player`) is a `TextShape` showing the cues of each action running in its tree: as a captioned run starts its cues are scheduled as sets of `TextShape.text`, so a bake records them as any change is and a frame, an animated svg or a video shows them with no player of its own, and its end withdraws what it scheduled past it.
-- **Derived.** `beet_router`'s `<SpeechDerivation/>` speaks a line through the synthesizer its scope declares into a clip and the cue it carries, and `<ToneDerivation/>` writes a short tone, each into a package's files with provenance.
+| tag | plays |
+| --- | --- |
+| `<StaticPlayer src folder>` | the files derived from `src` into `folder`, on a page with no runtime |
+| `<InstancePlayer>` | the one `<Instance>` it holds, baked again as its props change |
 
-## Player
+Where the page has a runtime either plays from its baked timeline (`BakedPlayer`), on the `speaker` it names. `poster=PlayerPoster::Start` shows the first frame until played, in place of the last.
 
-What plays a document's picture and sound together is the `static_player` feature, the static form a page renders, and the `player` feature, which adds the live form, and how both run is their module docs, `src/player/mod.rs`.
+`beet_router` declares the files, each written by `<Derive/>` and named by `beet check` once stale:
 
-- **StaticPlayer.** `<StaticPlayer src="pictures/splash.bsx" folder="assets/splash"/>` (`static_player`) plays a document as the files its derivations wrote into `folder`, on a page with no runtime: the css form of its animated svg inline, and its sound and cues as an `<audio>` and its captions track, with a play button and a seek slider. Its script pauses every clock of the svg and seeks it each frame to the time heard, eased while it plays and snapped on a pause or a seek, draws the captions from the track, and starts only on a press. Until it is played or sought it shows its `PlayerPoster`, the finished picture by default (`poster=PlayerPoster::Start` for its first frame), as reduced motion always does. `beet_router`'s `<AnimatedSvgDerivation animation=SvgAnimation::Css/>` and `<AudioMixDerivation/>` of the same `src` and `folder` write its files, `<src stem>.svg`, `.ogg` and `.vtt`, so the sound and its words come from one bake. Its `src` is a lazy reference, so the document's own needs, a runtime among them, never reach the page.
-- **InstancePlayer.** `<InstancePlayer speaker="default"><Instance document="design/LogoSplash.bsx" props=$record/></InstancePlayer>` (`static_player`) plays the instance it holds where it stands, with the same controls, following its props: what an editor shows beside the controls editing them. A prop the picture binds moves it at once, whatever time it shows, and the timeline is baked again from the new props, the player keeping its time. A field is bound or animated, never both, so a tween reads a prop as its `to`. It has no derived files, so on a page with no runtime the picture stands as it is authored.
-- **BakedPlayer.** Shown on a live surface (`player`), either declaration plays in the runtime: the baked timeline of its document, a static player's built in place of the derived svg, each update sampling the baked timeline at its own `RunClock`'s time, so a seek samples elsewhere and never runs the document again, its sound the timeline's mix down on the `HeldSpeaker` at or above it and its captions the cues showing then. It bakes a twin, the same document of the same props built out of sight in the page's scope, so a run never shows, and again when either changes, once the change pauses, taking the sounds and words the picture already read (`ReadMedia`). It opens at the time the static form was at, else on its poster, and its controls answer as the static form's do. `speaker="default"` names the device it plays on, declared as a `Speaker` only as the runtime adopts it, so a server rendering the page opens none.
-- **Tested in a browser.** `just test-browser` serves a static player's derived files to headless Chromium, sound playing with no output device, and checks a press plays, pauses and seeks, the picture holds to the time heard, exactly while paused and within 50ms once settled after a play or a seek, and reduced motion shows the end until played.
+| tag | writes |
+| --- | --- |
+| `<AnimatedSvgDerivation src folder animation scheme>` | `<stem>.svg`, a player's with `animation=SvgAnimation::Css` |
+| `<AudioMixDerivation src folder>` | `<stem>.ogg` and `<stem>.vtt` |
+| `<VideoDerivation src folder width height fps scheme>` | `<stem>.mp4` |
+| `<ToneDerivation folder name pitch duration>` | `<name>.wav`, a short tone |
+| `<SpeechDerivation text folder name>` | `<name>.wav` and `<name>.vtt`, a spoken line and its cue |
 
-## Video
+## In rust
 
-A picture's timeline exported as an mp4 is the `video` feature, native only, and how it runs is its module docs, `src/video/mod.rs`.
-
-- **VideoExport.** `VideoExport` draws a frame of a tree's outermost `<svg>` every `1 / fps` from the start of its baked timeline to its end, each by the sampler and the raster as a png frame is, fit within the video's size and centered on its scheme's `Background`, and pipes them to `ffmpeg`, encoded as H.264 in `yuv420p` and muxed with the timeline's mix down as AAC and its cues as a subtitle track. Its size is even, 1920 by 1080 and 60 frames a second unless set. Each frame is drawn in a world access of its own, so a world serving others is never held for an encode, and the file carries no creation time or metadata of its own, so two exports of one document by one `ffmpeg` are the same bytes.
-- **Where ffmpeg is.** `Ffmpeg` runs `ffmpeg` from the `PATH`, and an export where it is missing, or lacks the `libx264`, `aac` or `mov_text` encoder, is refused naming what is missing.
-- **As a verb and a derived file.** `beet export-video <package> --document=splash.bsx` writes one (`beet-cli`'s README), and `beet_router`'s `<VideoDerivation/>` writes one into a package's files with provenance, in the light scheme unless set, since a file leaving the page wears the published tones.
-- **Tested against ffmpeg.** `just test-video` reads an export's streams, sound, words and frames back through `ffmpeg`, each frame within H.264's loss of the png frame at its instant, and exports one document twice to the same bytes.
-
-## What it never holds
-
-A world, outside the shapes, their application, their frames, their animated svgs, the tweens, the sound and the video. Everything else here is a value and everything done with one is arithmetic, so nothing else names an entity.
+`VectorPlugin` installs all of it. `TimelineBaker::bake_at` bakes a site and holds its `BakedTimeline`, which `TimelineRenderer` draws, `AnimatedSvg` writes, `AudioMixer::of_timeline` mixes, `Cues::of_timeline` reads and `VideoExport` encodes. A shape of your own implements `SvgShape`.
 
 ## Features
 
-With none the crate is `no_std` and needs `beet_core` and `beet_scene`. `ui` adds the shapes and paints between two attribute values, on `beet_ui`'s style, `action` (`std`) tweens, the live player and the baker, on `beet_action`, `raster` (`std`) timeline frames, their sheets and the `image/png` renderer, on `beet_ui`'s `raster`, `animated_svg` (`std`) the animated svg and the `image/svg+xml` renderer, `audio` (`std`) `PlayAudio`, its live mixer, cues and the mix down, on `beet_av`, with `ui` the `audio/wav` and `text/vtt` renderers, `opus` (`audio`, native only) the `audio/ogg` renderer, on `beet_av`'s `opus`, `static_player` (`ui`) `StaticPlayer` and `InstancePlayer`, on `beet_ui`'s `net` and `scene`, `player` (`static_player` and `audio`) `Subtitles` and `BakedPlayer`, and `video` (`raster` and `audio`, native only) `VideoExport`, which runs `ffmpeg`. `webdriver` runs the animated svg's and the static player's browser tests. The umbrella crate's `vector` feature implies `ui` and `scene`, its `vector_raster` adds `raster`, its `vector_animated_svg` adds `animated_svg`, its `vector_static_player` adds `static_player`, its `vector_player` adds `player`, its `vector_audio` adds `player` and `opus`, its `vector_video` adds `video`, and its `action` adds `action` wherever `vector` is on.
+With none the crate is `no_std` and holds the svg values and `BakedTimeline`, on `beet_core` and `beet_scene`.
+
+| feature | adds | umbrella |
+| --- | --- | --- |
+| `ui` | shapes, paints | `vector` |
+| `action` | tweens, the live player, the baker | with `action` |
+| `raster` | frames, sheets, `image/png` | `vector_raster` |
+| `animated_svg` | `image/svg+xml` | `vector_animated_svg` |
+| `static_player` | `StaticPlayer`, `InstancePlayer` | `vector_static_player` |
+| `audio`, `player` | `PlayAudio`, cues, `audio/wav`, `text/vtt`, `BakedPlayer`, `Subtitles` | `vector_player` |
+| `opus`, native | `audio/ogg` | `vector_audio` |
+| `video`, native | `VideoExport` | `vector_video` |
+
+## Testing
+
+A frame is a pixel exact snapshot (`xpect_file_snapshot_as`) and two drawings agree by `xpect_agrees_with`. `just test-browser` checks the animated svgs and the players in headless Chromium, `just test-video` an export through `ffmpeg`, and `just test-vector-rig` the sound on this machine's virtual devices.

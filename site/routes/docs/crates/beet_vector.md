@@ -19,4 +19,4 @@ It holds seven things:
 - **Player**: a document's picture and sound played together, as its derived files on a page with no runtime (`<StaticPlayer/>`) and sampled from its baked timeline where the page has one, or an instance played beside the controls editing it (`<InstancePlayer/>`).
 - **Video**: a document's timeline exported as an mp4 with its sound and subtitles, each frame drawn as a png frame is and encoded by `ffmpeg`, which is how `beet export-video` writes one.
 
-Its reference is the [crate README](https://docs.rs/beet_vector).
+[How to animate a picture](/docs/animate-a-picture) makes one from start to finish, [Timelines](/docs/timelines) explains the model beneath it, and the reference is the [crate README](https://docs.rs/beet_vector).

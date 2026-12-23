@@ -9,7 +9,7 @@ use core::time::Duration;
 /// is almost finished.
 ///
 /// A long-running action: while [`Running`] the [`trigger_on_animation_end`]
-/// system watches the agent's [`AnimationPlayer`] each frame and ends the
+/// system watches the target's [`AnimationPlayer`] each frame and ends the
 /// run with `payload` once the active animation is within
 /// [`transition_duration`] of finishing.
 ///
@@ -31,7 +31,7 @@ where
 	/// The result payload to return when the animation ends.
 	pub payload: P,
 	/// Path to the animation clip, resolved to a graph node index against the
-	/// agent's [`AnimationGraphClips`] each frame.
+	/// target's [`AnimationGraphClips`] each frame.
 	pub clip: SmolStr,
 	/// The duration before the animation ends to trigger the action.
 	/// This should usually match the [`AnimationTransitions`] duration for
@@ -67,7 +67,7 @@ pub(crate) fn trigger_on_animation_end<P>(
 	asset_server: When<Res<AssetServer>>,
 	graph_clips: Query<&AnimationGraphClips>,
 	query: Populated<(Entity, &TriggerOnAnimationEnd<P>), With<Running<P>>>,
-	agents: ActionOfQuery<&AnimationPlayer>,
+	targets: ActionOfQuery<&AnimationPlayer>,
 ) -> Result
 where
 	P: 'static
@@ -80,22 +80,22 @@ where
 		+ TypePath,
 {
 	for (action, on_end) in query.iter() {
-		// resolve the clip path to a node index and asset handle on the agent root
-		let agent = agents.entity(action);
+		// resolve the clip path to a node index and asset handle on the target root
+		let target = targets.entity(action);
 		let animation_index = graph_clips
-			.get(agent)
+			.get(target)
 			.map_err(|_| {
 				bevyhow!(
-					"TriggerOnAnimationEnd on {action} has no AnimationGraphClips on agent root {agent}"
+					"TriggerOnAnimationEnd on {action} has no AnimationGraphClips on target root {target}"
 				)
 			})?
 			.index(&on_end.clip)
 			.ok_or_else(|| {
-				bevyhow!("clip `{}` not in agent's AnimationGraph", on_end.clip)
+				bevyhow!("clip `{}` not in target's AnimationGraph", on_end.clip)
 			})?;
 		let handle =
 			asset_server.load::<AnimationClip>(on_end.clip.to_string());
-		let player = agents.get_descendent(action)?;
+		let player = targets.get_descendent(action)?;
 		// assets are gated to be loaded before Ready, so a missing clip
 		// asset is a real error, not a wait.
 		let clip = clips

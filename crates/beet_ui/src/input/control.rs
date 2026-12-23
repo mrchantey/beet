@@ -36,7 +36,7 @@ pub struct ControlState {
 /// The surface a [`Control`] belongs to, a keyboard's its window, the
 /// source half of [`Controls`].
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component)]
+#[reflect(Component, Relationship)]
 #[relationship(relationship_target = Controls)]
 pub struct ControlOf(#[entities] pub Entity);
 

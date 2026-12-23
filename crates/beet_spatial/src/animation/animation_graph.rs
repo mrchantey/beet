@@ -25,7 +25,7 @@ impl AnimationGraphClips {
 	///
 	/// [`AnimationTransitions`] is *not* part of this bundle: it belongs on the glb's
 	/// [`AnimationPlayer`] (a descendant spawned later), where `init_scene_animators`
-	/// adds it. Putting it on this (player-less) agent root would be dead weight bevy
+	/// adds it. Putting it on this (player-less) target root would be dead weight bevy
 	/// never advances, and a split-brain hazard against the real player's.
 	///
 	/// The reusable core of a markup `<CreateAnimationGraph>` template, replacing the

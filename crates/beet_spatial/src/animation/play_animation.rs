@@ -8,16 +8,16 @@ use core::time::Duration;
 pub(super) const DEFAULT_ANIMATION_TRANSITION: Duration =
 	Duration::from_millis(250);
 
-/// Play an animation on the agent when this action runs, then pass.
+/// Play an animation on the target when this action runs, then pass.
 ///
 /// ## Errors
-/// Errors if no [`AnimationPlayer`] could be resolved on the agent.
+/// Errors if no [`AnimationPlayer`] could be resolved on the target.
 #[action]
 #[derive(Debug, Component, Reflect)]
 #[reflect(Default, Component)]
 pub fn PlayAnimation(
 	/// Path to the animation clip, resolved to a graph node index against the
-	/// agent's [`AnimationGraphClips`] when the action runs.
+	/// target's [`AnimationGraphClips`] when the action runs.
 	#[field]
 	clip: SmolStr,
 	/// Trigger once again if the animation is already playing
@@ -33,18 +33,18 @@ pub fn PlayAnimation(
 	transition_duration: Duration,
 	cx: In<ActionContext>,
 	graph_clips: Query<&AnimationGraphClips>,
-	mut agents: ActionOfQuery<(
+	mut targets: ActionOfQuery<(
 		&mut AnimationPlayer,
 		&mut AnimationTransitions,
 	)>,
 ) -> Result<Outcome> {
 	// resolve the clip path to a node index before borrowing the player mutably
-	let agent = agents.entity(cx.id());
-	let animation = graph_clips.get(agent)
-		.map_err(|_| bevyhow!("PlayAnimation on {} has no AnimationGraphClips on its agent root {agent}; build the graph with AnimationGraphClips::build/<CreateAnimationGraph>", cx.id()))?
+	let target = targets.entity(cx.id());
+	let animation = graph_clips.get(target)
+		.map_err(|_| bevyhow!("PlayAnimation on {} has no AnimationGraphClips on its target root {target}; build the graph with AnimationGraphClips::build/<CreateAnimationGraph>", cx.id()))?
 		.index(&clip)
-		.ok_or_else(|| bevyhow!("clip `{clip}` is not in the agent's AnimationGraph"))?;
-	let (mut player, mut transitions) = agents.get_descendent_mut(cx.id())?;
+		.ok_or_else(|| bevyhow!("clip `{clip}` is not in the target's AnimationGraph"))?;
+	let (mut player, mut transitions) = targets.get_descendent_mut(cx.id())?;
 
 	if !player.is_playing_animation(animation) || trigger_if_playing {
 		transitions
@@ -201,9 +201,9 @@ mod test {
 	// Sequence → Sequence(Idle) → PlayAnimation
 	#[beet_core::test]
 	async fn example_tree_plays_animation() {
-		let (mut app, store, agent, _index) = setup();
+		let (mut app, store, target, _index) = setup();
 
-		app.world_mut().entity_mut(agent).with_children(|builder| {
+		app.world_mut().entity_mut(target).with_children(|builder| {
 			builder.spawn((Sequence::new(), children![(
 				Sequence::new(),
 				children![PlayAnimation::new("test")],
@@ -212,7 +212,7 @@ mod test {
 
 		let behavior = app
 			.world()
-			.entity(agent)
+			.entity(target)
 			.get::<Children>()
 			.unwrap()
 			.iter()

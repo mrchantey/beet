@@ -498,6 +498,43 @@ mod test {
 		(raster(&mut world, light) != raster(&mut world, dark)).xpect_true();
 	}
 
+	/// Raw svg stands beside typed shapes, both drawn in the tones of the
+	/// nearest theme above them rather than the world's.
+	#[beet_core::test]
+	fn raw_svg_mixes_with_shapes_in_a_themed_scope() {
+		let mut world = world();
+		let theme = Theme {
+			color: Color::srgb(0.6, 0.1, 0.3),
+			..default()
+		};
+		let tone = |tones: &ThemeTones| {
+			Paint::Color(
+				tones
+					.resolve(ColorScheme::Light, colors::Primary)
+					.unwrap()
+					.to_srgba(),
+			)
+		};
+		let expected = tone(&ThemeTones::new(&theme));
+		(expected != tone(&ThemeTones::default())).xpect_true();
+		let (view, _) =
+			circle_in_view(&mut world, Fill::new(paint("$token:Primary")));
+		world.spawn((
+			Element::new("rect"),
+			Attribute::bundle("width", "2"),
+			ChildOf(view),
+		));
+		world
+			.spawn((Element::new("div"), theme, ColorScheme::Light))
+			.add_child(view);
+		raster(&mut world, view)
+			.xpect_contains(format!("fill=\"{expected}\""))
+			.xpect_contains("<rect width=\"2\"");
+		let (html, _) = web(&mut world, view);
+		html.xpect_contains("<circle r=\"1\"")
+			.xpect_contains("<rect width=\"2\"");
+	}
+
 	/// A `Fill` is the element's own declaration, outranking every rule on
 	/// both targets.
 	#[beet_core::test]

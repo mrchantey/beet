@@ -1,11 +1,11 @@
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 
-/// Applies constant translation to the agent, multiplied by how far its
+/// Applies constant translation to the target, multiplied by how far its
 /// [`RunClock`] moved each update.
 ///
 /// A long-running action: stays [`Running`] while active, translating
-/// the agent every frame.
+/// the target every frame.
 /// ## Example
 /// Translates to the right at 1 unit per second while running.
 /// ```
@@ -28,14 +28,14 @@ impl Translate {
 	/// Create a new translation action with the given translation as units/second.
 	pub fn new(translation: Vec3) -> Self { Self { translation } }
 }
-/// Moves each translating agent by how far its clock moved this update.
+/// Moves each translating target by how far its clock moved this update.
 pub(crate) fn translate(
 	actions: Populated<(Entity, &Translate), With<Running>>,
 	clocks: ClockQuery,
-	mut agents: ActionOfQuery<&mut Transform>,
+	mut targets: ActionOfQuery<&mut Transform>,
 ) -> Result {
 	for (action, translate) in actions.iter() {
-		agents.get_mut(action)?.translation +=
+		targets.get_mut(action)?.translation +=
 			translate.translation * clocks.delta(action)?.as_secs_f32();
 	}
 	Ok(())
@@ -54,7 +54,7 @@ mod test {
 		app.add_plugins((AsyncPlugin, ActionPlugin, BeetSpatialPlugins))
 			.init_resource::<Time>();
 
-		let agent = app
+		let target = app
 			.world_mut()
 			.spawn((
 				Transform::default(),
@@ -66,7 +66,7 @@ mod test {
 		app.update_with_secs(1);
 
 		app.world()
-			.get::<Transform>(agent)
+			.get::<Transform>(target)
 			.unwrap()
 			.translation
 			.xpect_eq(Vec3::new(1., 0., 0.));

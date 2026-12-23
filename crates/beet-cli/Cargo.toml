@@ -383,6 +383,13 @@ beet_core = { workspace = true }
 beet_av = { workspace = true, features = ["rig"] }
 beet_extra = { workspace = true }
 
+# the site's how-to guides, their files written and their commands run
+[[test]]
+name = "guides"
+path = "tests/guides.rs"
+harness = false
+required-features = ["vector"]
+
 # heard and seen on the audio rig, ignored by default: `just test-cli-rig`
 [[test]]
 name = "rig"

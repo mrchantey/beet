@@ -7,7 +7,7 @@ use resvg::usvg::fontdb;
 use std::sync::Arc;
 
 /// Draws svg to pixels with `resvg`, the one raster path of the terminal,
-/// the social cards, the icon set and a still.
+/// the social cards, the icon set and a timeline frame.
 ///
 /// What it draws with is its own: the faces it sets text in, the system's
 /// ([`Self::system`]) or only the fonts given ([`Self::with_font`]), so a

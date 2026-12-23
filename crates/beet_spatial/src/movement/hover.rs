@@ -2,11 +2,11 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 use core::f32::consts::TAU;
 
-/// Translates the agent up and down in a sine wave, from the middle as its
+/// Translates the target up and down in a sine wave, from the middle as its
 /// run starts, on its [`RunClock`].
 ///
 /// A long-running action: stays [`Running`] while active, hovering
-/// the agent every frame.
+/// the target every frame.
 /// ## Example
 /// Hovers up and down every two seconds, at a height of 0.1 meters.
 /// ```
@@ -42,17 +42,17 @@ impl Hover {
 	pub fn new(speed: f32, height: f32) -> Self { Self { speed, height } }
 }
 
-/// Places each hovering agent on its wave, at the time on its clock since its
+/// Places each hovering target on its wave, at the time on its clock since its
 /// run started.
 pub(crate) fn hover(
 	actions: Populated<(Entity, &Hover), With<Running>>,
 	clocks: ClockQuery,
-	mut agents: ActionOfQuery<&mut Transform>,
+	mut targets: ActionOfQuery<&mut Transform>,
 ) -> Result {
 	for (action, hover) in actions.iter() {
 		let elapsed = clocks.since_started(action)?.as_secs_f32();
 		let y = ops::sin(TAU * elapsed * hover.speed) * hover.height;
-		agents.get_mut(action)?.translation.y = y;
+		targets.get_mut(action)?.translation.y = y;
 	}
 	Ok(())
 }
@@ -70,7 +70,7 @@ mod test {
 		app.add_plugins((AsyncPlugin, ActionPlugin, BeetSpatialPlugins))
 			.init_resource::<Time>();
 
-		let agent = app
+		let target = app
 			.world_mut()
 			.spawn((
 				Transform::default(),
@@ -83,7 +83,7 @@ mod test {
 		app.update_with_millis(250);
 
 		app.world()
-			.get::<Transform>(agent)
+			.get::<Transform>(target)
 			.unwrap()
 			.translation
 			.xpect_eq(Vec3::new(0., 1., 0.));
@@ -95,7 +95,7 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins((AsyncPlugin, ActionPlugin, BeetSpatialPlugins))
 			.init_resource::<Time>();
-		let agent = app
+		let target = app
 			.world_mut()
 			.spawn((
 				RunClock::paused(),
@@ -106,7 +106,7 @@ mod test {
 			.id();
 		app.update_with_millis(250);
 		app.world()
-			.get::<Transform>(agent)
+			.get::<Transform>(target)
 			.unwrap()
 			.translation
 			.xpect_eq(Vec3::ZERO);

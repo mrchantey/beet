@@ -6,7 +6,8 @@
 //!
 //! An export draws one frame per world access, so a world serving others is
 //! never held for the length of an encode, and two exports of one document
-//! write the same file.
+//! by one `ffmpeg` write the same bytes, since the file carries no creation
+//! time.
 mod ffmpeg;
 mod video_export;
 pub use ffmpeg::*;

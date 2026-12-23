@@ -264,4 +264,72 @@ mod test {
 			.is_some()
 			.xpect_false();
 	}
+
+	/// Every reflected relationship the binary's capabilities register is
+	/// marked `#[reflect(Relationship)]`, which a scene resolves a removal by:
+	/// an unmarked one leaves the entities related to a removed one behind.
+	#[beet::test]
+	fn every_reflected_relationship_is_marked() {
+		use beet::exports::bevy::ecs::relationship::RelationshipAccessor;
+		let mut app = App::new();
+		app.add_plugins((
+			AsyncPlugin,
+			BsxDefaultsPlugin,
+			RouterPlugin,
+			IntentPlugin,
+		));
+		#[cfg(feature = "thread")]
+		app.add_plugins(ThreadUiPlugin);
+		#[cfg(feature = "infra")]
+		app.add_plugins(InfraPlugin);
+		let world = app.world_mut();
+		let reflected = world
+			.resource::<AppTypeRegistry>()
+			.read()
+			.iter()
+			.filter_map(|registration| {
+				let path = registration.type_info().type_path();
+				let component = registration.data::<ReflectComponent>()?;
+				path.starts_with("beet").then(|| {
+					(
+						path,
+						component.clone(),
+						registration.data::<ReflectRelationship>().is_some(),
+					)
+				})
+			})
+			.collect::<Vec<_>>();
+		// all registered before any is read: a relationship knows itself only
+		// once its target is registered too
+		let ids = reflected
+			.iter()
+			.map(|(_, component, _)| component.register_component(world))
+			.collect::<Vec<_>>();
+		let (marked, unmarked): (Vec<_>, Vec<_>) = reflected
+			.into_iter()
+			.zip(ids)
+			.filter(|(_, id)| {
+				matches!(
+					world
+						.components()
+						.get_info(*id)
+						.unwrap()
+						.relationship_accessor(),
+					Some(RelationshipAccessor::Relationship { .. })
+				)
+			})
+			.map(|((path, _, is_marked), _)| (path, is_marked))
+			.partition(|(_, is_marked)| *is_marked);
+		unmarked
+			.into_iter()
+			.map(|(path, ..)| path)
+			.collect::<Vec<_>>()
+			.xpect_eq(Vec::<&str>::new());
+		// registered before its target, so the reading above misses none for its
+		// order
+		marked
+			.iter()
+			.any(|(path, ..)| path.ends_with("::ControlOf"))
+			.xpect_true();
+	}
 }
