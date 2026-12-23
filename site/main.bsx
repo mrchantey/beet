@@ -460,6 +460,9 @@ binary serves the records and the comments (`atproto`).
 	<!-- a user's own versions of the logo, each a record of the fields of
 	     `design/Logo.bsx`, under the name they give it, else a minted one -->
 	<Collection name="org.beet.site.logo" fields="design/Logo.bsx"/>
+	<!-- a user's named palettes, each a value of the theme, its fields the
+	     component type's own (`/docs/design/color_schemes`) -->
+	<Collection name="org.beet.ui.theme"/>
 	<!-- the logo, the published design `design/logo/default.json` drawn in
 	     the theme's tones by `scripts/logo.js` (the designer at
 	     /docs/design/logo loads the same file), handed the `ThemeTones`

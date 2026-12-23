@@ -1,0 +1,8 @@
+<!-- the second designer: a sticker's designs, the package's published
+     sticker and preset beside the user's own, each opened, edited in a
+     draft, saved, saved as new and committed from this one page, which
+     holds no Rust and no controller of its own -->
+<main>
+	<h1>Stickers</h1>
+	<Designer document="Sticker.bsx" presets="stickers" collection="org.beet.beetmania.sticker" select="sticker"/>
+</main>

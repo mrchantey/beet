@@ -88,6 +88,37 @@ impl Instance {
 		self.props = Some(Value::Map(map));
 		self
 	}
+
+	/// The props of the instance it is spawned with follow the field `field`
+	/// of the record in reach, the whole record for an empty path: the Rust
+	/// form of `props=$record:field`, a bound attribute of the instance as
+	/// markup lowers one, so a template builds what a document writes.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let preview = (
+	/// 	Instance::new(DocPath::parse("design/Logo.bsx").unwrap()),
+	/// 	Instance::record_props(FieldPath::default()),
+	/// );
+	/// ```
+	#[cfg(feature = "serde")]
+	pub fn record_props<M>(field: impl IntoFieldPath<M>) -> OnSpawn {
+		let field = field.into_field_path();
+		OnSpawn::new(move |entity| {
+			let instance = entity.id();
+			entity.world_scope(|world| {
+				world.spawn((
+					AttributeOf::new(instance),
+					Value::default(),
+					FieldRef::new(FieldPath::default())
+						.with_record(RecordPath::PropsOf(instance)),
+					SourceFieldRef::new(field)
+						.with_record(RecordPath::Ancestor)
+						.with_subject(instance),
+				));
+			});
+		})
+	}
 }
 
 #[cfg(all(test, feature = "json"))]

@@ -110,7 +110,11 @@ impl ScriptCaller for ScriptPicture {
 			.get::<Props>(instance)
 			.map(|props| props.0.clone())
 			.unwrap_or_else(|| Value::Map(default()));
-		props.merge(Value::Map(self.overrides.clone()));
+		// a merge replaces a root that is no map, so a scalar or list design
+		// is drawn whole where nothing overrides it
+		if !self.overrides.is_empty() {
+			props.merge(Value::Map(self.overrides.clone()));
+		}
 		props.xsome().xok()
 	}
 
@@ -288,9 +292,9 @@ mod test {
 		color: SmolStr,
 	}
 
-	/// Draws its props' `size` and `stem.height` in the `Ink` color, or, as
-	/// `Draw.blank`, nothing.
-	const SCRIPT: &str = "const Draw = { svg: (input) => `<svg xmlns=\"http://www.w3.org/2000/svg\" data-size=\"${input.props.size}\" data-height=\"${input.props.stem?.height}\" fill=\"${input.Ink.color}\"/>`, blank: () => '<svg xmlns=\"http://www.w3.org/2000/svg\"/>' };";
+	/// Draws its props' `size` and `stem.height` in the `Ink` color, as
+	/// `Draw.whole` the props themselves, or, as `Draw.blank`, nothing.
+	const SCRIPT: &str = "const Draw = { svg: (input) => `<svg xmlns=\"http://www.w3.org/2000/svg\" data-size=\"${input.props.size}\" data-height=\"${input.props.stem?.height}\" fill=\"${input.Ink.color}\"/>`, whole: (input) => `<svg xmlns=\"http://www.w3.org/2000/svg\" data-props=\"${input.props}\"/>`, blank: () => '<svg xmlns=\"http://www.w3.org/2000/svg\"/>' };";
 
 	/// A picture under an instance passing `props`, `overrides` assigned over
 	/// them, and the number of pictures shown so far.
@@ -443,6 +447,47 @@ mod test {
 			.xpect_contains("download=\"drawing.svg\">Save it</a>")
 			.xnot()
 			.xpect_contains("<img");
+	}
+
+	/// Props that are no map, a scalar or a list design's, are drawn whole.
+	#[beet_core::test]
+	async fn draws_a_scalar_props_whole() {
+		let mut harness = Harness::new(value!({ "size": 2 }), default()).await;
+		let store = harness
+			.world
+			.get::<BlobStore>(harness.site)
+			.unwrap()
+			.clone();
+		let site = harness
+			.world
+			.spawn((store, Props(Value::Uint(7)), children![ScriptPicture {
+				src: DocPath::parse("scripts/draw.js").unwrap(),
+				call: "Draw.whole".into(),
+				resources: default(),
+				overrides: default(),
+				alt: "a seven".into(),
+				download: default(),
+			}]))
+			.id();
+		harness.settle().await;
+		let html = HtmlRenderer::new()
+			.render(&mut RenderContext::new(
+				&mut harness.world,
+				site,
+				&RequestParts::default(),
+			))
+			.unwrap()
+			.to_string();
+		let src = html
+			.split("src=\"")
+			.nth(1)
+			.and_then(|rest| rest.split('"').next())
+			.unwrap()
+			.to_string();
+		let bytes = Url::coerce(&src).media_bytes().unwrap();
+		String::from_utf8(bytes.bytes().to_vec())
+			.unwrap()
+			.xpect_contains("data-props=\"7\"");
 	}
 
 	#[beet_core::test]

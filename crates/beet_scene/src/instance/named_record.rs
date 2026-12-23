@@ -1064,6 +1064,15 @@ mod test {
 		.await
 		.unwrap()
 		.xpect_contains("`Todo.bsx` names no file of the package");
+		// a record is an object, so a document whose value is a scalar or a
+		// list shapes no collection
+		refused(
+			r#"<main><Collection name="org.beet.beetmania.tags" fields="Tags.bsx"/></main>"#,
+			&[("Tags.bsx", r#"<ListField><StringField/></ListField>"#)],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("whose value is no object");
 		refused(
 			r#"<main><Collection name="org.beet.beetmania.todo" seed="seeds/todos.json"><BoolField name="done"/></Collection></main>"#,
 			&[("seeds/todos.json", r#"{"3lf2a7kq3xc2a": {"done": "yes"}}"#)],

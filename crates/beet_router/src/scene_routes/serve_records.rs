@@ -426,7 +426,8 @@ impl ServeRecords {
 
 	/// The package's own patches, the layer every visitor's runtime lays
 	/// over its scenes: the one at `key`, else a page after the request's
-	/// cursor, read from the package's tables and never changed here.
+	/// cursor, read from the package's tables and never changed here, none
+	/// where the package designates no tables.
 	async fn patches(
 		route: &AsyncEntity,
 		method: &Nsid,
@@ -440,6 +441,22 @@ impl ServeRecords {
 				 authors alone",
 			)
 			.into());
+		}
+		// a package designating no tables keeps no patches, as its own
+		// runtime lays none
+		let designates = route
+			.with_state::<PackageTableStoreQuery, _>(|entity, query| {
+				query.designated(entity).is_some()
+			})
+			.await?;
+		if !designates {
+			return match key.filter(|_| *method == RecordsClient::GET_RECORD) {
+				Some(_) => Response::with_json(&RecordReply { record: None }),
+				None => Response::with_json(&RecordsPage {
+					cursor: None,
+					records: Vec::new(),
+				}),
+			};
 		}
 		let store = PackageTableStore::resolve(route).await?;
 		let table = PatchRecord::COLLECTION;
@@ -967,6 +984,36 @@ mod test {
 		.await
 		.status()
 		.xpect_eq(StatusCode::METHOD_NOT_ALLOWED);
+	}
+
+	/// A package designating no tables keeps no patches, so its layer is
+	/// served empty rather than refused.
+	#[beet_core::test]
+	async fn a_package_without_tables_serves_no_patches() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router = test_package::load_own_files(&mut world, &[(
+			"main.bsx",
+			"<Router><ServeRecords/></Router>",
+		)])
+		.await;
+		let collection = PatchRecord::COLLECTION.to_string();
+		send(
+			&mut world,
+			router,
+			by(&Caller::Anonymous, list(&collection)),
+		)
+		.await
+		.json::<RecordsPage>()
+		.await
+		.unwrap()
+		.records
+		.xpect_empty();
+		record(
+			send(&mut world, router, by(&Caller::Anonymous, get(&collection)))
+				.await,
+		)
+		.await
+		.xpect_none();
 	}
 
 	/// A visitor's records reach the package's through its records route

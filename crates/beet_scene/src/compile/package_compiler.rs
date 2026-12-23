@@ -2037,6 +2037,8 @@ pub(super) mod test {
 			registry.register::<Fires>();
 			registry.register::<KeepsScores>();
 			registry.register::<CallOnReady>();
+			// a store's list, which `SceneStorePlugin` registers
+			registry.register::<RecordRows>();
 		}
 		world
 	}
@@ -3155,7 +3157,8 @@ pub(super) mod test {
 	/// A scene holding a binding to a document needs a runtime at once,
 	/// carried into every load set holding it, while one binding only its
 	/// props or its instance's components needs none, a component field
-	/// bound through an attribute needing what its source does.
+	/// bound through an attribute needing what its source does, and a list
+	/// of records needs one to list them.
 	#[beet_core::test]
 	async fn hoists_the_runtime_a_page_needs() {
 		let (source, package) = compile_registered(&[
@@ -3171,6 +3174,7 @@ pub(super) mod test {
 				r#"<p bx:if="$entity:Instance/Instance.document">{$entity:Instance/Instance.document}</p>"#,
 			),
 			("todos/Toggle.bsx", r#"<p bx:if="$record:shown">shown</p>"#),
+			("todos/Rows.bsx", r#"<ul {RecordRows{folder:"things"}}/>"#),
 		])
 		.await
 		.unwrap();
@@ -3191,6 +3195,9 @@ pub(super) mod test {
 			.boot
 			.xpect_eq(BootPolicy::Never);
 		sets.0[&fwd_path!("Toggle.bsx")]
+			.boot
+			.xpect_eq(BootPolicy::Immediate);
+		sets.0[&fwd_path!("Rows.bsx")]
 			.boot
 			.xpect_eq(BootPolicy::Immediate);
 		let counter = &package.body().get::<Scenes>().unwrap().0

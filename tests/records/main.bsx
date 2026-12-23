@@ -4,10 +4,13 @@ each instance holding its own inline record, and a user's todos, a seeded
 collection of named records, their motto edited in a draft, a count carried
 in the page's url, all but the last kept on the user's device in the
 `UserTableStore` the package designates, a theme a user patches there,
-by hand or through the inspector the theme page carries, a checkout
+by hand or through the inspector the theme page carries, or kept as a
+named palette and applied again, a checkout
 reading the user's profiles by the permissions they authorize, and the
 package's swatch files listed beside the user's swatches, each a row a
-user opens, edits, saves, saves as, renames, deletes and reverts.
+user opens, edits, saves, saves as, renames, deletes and reverts, and the
+package's stickers beside the user's in a `<Designer>`, the second design
+edited from one page.
 
 The user's table store is the device's: the browser's storage in a tab, where
 `<LocalStorageStore>` lands the blob store its tables are kept in, and in a
@@ -30,6 +33,10 @@ terminal, where no server runs, the same folder of the package store.
 <Collection name="app.bsky.actor.profile" from="public" key="literal:self"/>
 <Collection name="org.beet.profile" from="home" key="literal:self"/>
 <Collection name="org.beet.beetmania.swatch" key="any" fields="Swatch.bsx"/>
+<Collection name="org.beet.beetmania.sticker" key="any" fields="Sticker.bsx"/>
+<!-- the user's named palettes, each a value of the theme, its fields the
+     component type's own -->
+<Collection name="org.beet.ui.theme"/>
 <Collection name="org.beet.beetmania.settings" key="literal:self">
 	<StringField name="motto" default="beets"/>
 </Collection>
@@ -40,6 +47,8 @@ terminal, where no server runs, the same folder of the package store.
 	<JsonTableStore bx:cfg="feature:tui" path=".sync" {SyncTableStore}/>
 	<Router {(Layout(Document("templates/Shell.bsx")), Theme{color:"#9c1f4a"})}>
 		<ServePackage/>
+		<!-- a tab's commit of a sticker file, its author running from source -->
+		<ServeRecords/>
 		<ServeBlobs prefix="sync" write {FolderPath(".sync")}/>
 		<ServeRuntimes/>
 		<Route path="/" {ScenePage{document:"counters.bsx"}}/>
@@ -49,5 +58,6 @@ terminal, where no server runs, the same folder of the package store.
 		<Route path="draft" {ScenePage{document:"draft.bsx"}}/>
 		<Route path="record-params" {ScenePage{document:"record_params.bsx"}}/>
 		<Route path="swatches" {ScenePage{document:"swatches.bsx"}}/>
+		<Route path="stickers" {ScenePage{document:"stickers.bsx"}}/>
 	</Router>
 </CallOnReady>

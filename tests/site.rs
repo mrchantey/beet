@@ -865,9 +865,9 @@ mod browser_only {
 		let host = designer_splash().await;
 		// room for its picture at the size compared at
 		host.evaluate(
-			"document.querySelector('.logo-panel').style.display = 'none';\
+			"document.querySelector('.designer-panel').style.display = 'none';\
 			 document.querySelector('.logo-splash').style.maxWidth = 'none';\
-			 Object.assign(document.querySelector('.logo-stage').style, { position: 'static', maxHeight: 'none' })",
+			 Object.assign(document.querySelector('.designer-stage').style, { position: 'static', maxHeight: 'none' })",
 		)
 		.await
 		.unwrap();

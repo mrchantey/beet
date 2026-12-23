@@ -1,88 +1,26 @@
 <!--
-The logo designer: the designs listed beside a generated form and a live
-preview, every part of it a shared widget over a record.
+The logo designer: a `<Designer>` over `design/Logo.bsx`, its designs listed
+beside a generated form and a live preview, with the page's own extras in its
+slots.
 
 The designs are the package's files of `design/logo`, `default.json` the
 published design `<Derive/>` draws the published logo from and every other a
 preset, beside the user's own, records of `org.beet.site.logo` (`main.bsx`),
 all of them values of `design/Logo.bsx`'s fields. The open design is edited
 in a draft, its edit carried in the url, and drawn by the same
-`scripts/logo.js` the derivation runs, in the user's tones. The splash beside
-it is `design/LogoSplash.bsx` over the same draft's parts, playing and
-scrubbing as the design changes.
+`scripts/logo.js` the derivation runs, in the user's tones. The splash
+beside it is `design/LogoSplash.bsx` over the same draft's parts, playing and
+scrubbing as the design changes. The icon previews, the gap comparisons and
+the download are drawn beside it by the same props, the swap sits with the
+draft's verbs and the theme's inspector below the editor.
 -->
 <article {RouteMeta{visibility: RouteVisibility::Unlisted}}>
 	<h1>Logo</h1>
 	<p>
 		The logo is drawn by <code>site/scripts/logo.js</code> from a design, every color a tone of the site theme's palettes, so it follows any theme you set below. Open a design to edit it: your edit is a draft, kept in this page's address, until you save it, a change to the published design or a preset is yours alone, over the package's, and saving as new keeps it as a design of your own, under the name you give it. The design changes carry an edit anywhere, pasted to load it. Download the svg to keep what you see.
 	</p>
-	<Rule class="logo-designer"
-	      display=Flex
-	      flex-wrap=Wrap
-	      align-items=Start
-	      column-gap=Rem(1.0)
-	      row-gap=Rem(1.0) />
-	<Rule class="logo-panel"
-	      display=Flex
-	      flex-direction=Vertical
-	      align-items=Stretch
-	      row-gap=Rem(1.0)
-	      flex-grow=1.0
-	      flex-basis=Rem(18.0)
-	      min-width=Rem(0.0) />
-	<!-- beside the panel it stays in view as the panel scrolls, scrolling
-	     itself where the window is shorter than it is -->
-	<Rule class="logo-stage"
-	      display=Flex
-	      flex-direction=Vertical
-	      row-gap=Rem(1.0)
-	      flex-grow=1.0
-	      flex-basis=Rem(16.0)
-	      min-width=Rem(0.0)
-	      position=Sticky
-	      top=Rem(1.0)
-	      max-height=ViewportHeight(90.0)
-	      overflow-y=Auto />
-	<!-- stacked over the panel it flows with the page, whole -->
-	<Rule class="logo-stage" media="max-width: 960px" position=Static max-height=Percent(100.0) overflow-y=Visible />
 	<!-- small enough to sit in view beneath the logo -->
 	<Rule class="logo-splash" max-width=Rem(14.0) />
-	<!-- a row of buttons, spaced by the panel's gap rather than a margin -->
-	<Rule class="logo-actions"
-	      display=Flex
-	      flex-wrap=Wrap
-	      align-items=Center
-	      column-gap=Rem(0.5)
-	      row-gap=Rem(0.5) />
-	<Rule class="logo-name" display=Flex flex-direction=Vertical row-gap=Rem(0.3) />
-	<Rule class="logo-designs"
-	      display=Flex
-	      flex-direction=Vertical
-	      row-gap=Rem(0.3) />
-	<Rule class="logo-design"
-	      display=Flex
-	      flex-wrap=Wrap
-	      align-items=Center
-	      column-gap=Rem(0.3) />
-	<Rule class="logo-design-open"
-	      display=Flex
-	      align-items=Center
-	      column-gap=Rem(0.5)
-	      flex-grow=1.0
-	      text-align=Left />
-	<Rule class="logo-thumbnail" width=Rem(2.5) height=Rem(2.5) flex-shrink=0.0 />
-	<!-- a row offers what its mark allows: only the user's own renames and
-	     deletes, only a file they changed reverts, and only a row of a
-	     package its author runs from source commits, a file into itself and
-	     any design as a new preset named above -->
-	<Rule within="record-published" class="logo-delete" display=None />
-	<Rule within="record-changed" class="logo-delete" display=None />
-	<Rule within="record-published" class="logo-rename" display=None />
-	<Rule within="record-changed" class="logo-rename" display=None />
-	<Rule within="record-published" class="logo-revert" display=None />
-	<Rule within="record-created" class="logo-revert" display=None />
-	<Rule class="logo-commit" display=None />
-	<Rule within="record-committable" class="logo-commit" display=Inline />
 	<!-- the icon previews, equal squares, the last two masked as a launcher
 	     would -->
 	<Rule class="logo-icons"
@@ -102,85 +40,36 @@ scrubbing as the design changes.
 	      row-gap=Rem(0.5) />
 	<Rule class="logo-gap" flex-direction=Vertical row-gap=Rem(0.3) flex-shrink=0.0 />
 	<Rule class="logo-gap-picture" width=Rem(4.5) height=Rem(4.5) />
-	<!-- the changes, one param per line, as wide as the panel -->
-	<Rule within="logo-changes" tag="textarea"
-	      width=Percent(100.0)
-	      font-family="$token:TypefaceMono"
-	      font-size="$token:FontSizeBodySmall" />
-	<section class="logo-designer" {Draft}>
-		<div class="logo-stage" {RecordRef($entity:designs)}>
-			<Instance document="design/Logo.bsx" props=$record>
-				<!-- a terminal has no player to show it by -->
-				<h2 class=["text-title-medium", "terminal-hidden"]>Splash</h2>
-				<div class=["logo-splash", "terminal-hidden"] {ScriptRecord{src:"scripts/logo.js", call:"BeetLogo.parts", input:$record}}>
-					<InstancePlayer speaker="default">
-						<Instance document="design/LogoSplash.bsx" props=$record/>
-					</InstancePlayer>
-				</div>
-				<p class=["text-body-small", "terminal-hidden"]>The open design's splash. It draws solid parts, so an outline, a gradient or stripes leave it on the last design it could draw.</p>
-				<h2 class="text-title-medium">Icon previews</h2>
-				<p class="text-body-small">The outer triangle fixes the center at every zoom. The circle preview uses the regular icon, while the maskable preview adds padding for launcher crops.</p>
-				<div class="logo-icons">
-					<div class="text-label-small"><div class="logo-icon"><ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] overrides={colors: {background_opacity: 0}} alt="Transparent"/></div>Transparent</div>
-					<div class="text-label-small"><div class="logo-icon"><ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] alt="Background"/></div>Background</div>
-					<div class="text-label-small"><div class=["logo-icon", "logo-icon-circle"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] alt="Circle"/></div>Circle</div>
-					<div class="text-label-small"><div class=["logo-icon", "logo-icon-maskable"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] alt="Maskable circle"/></div>Maskable circle</div>
-				</div>
-				<h2 class="text-title-medium">Compare gaps</h2>
-				<p class="text-body-small">The same design at each gap, framed alike, click one to take its gap.</p>
-				<div class="logo-gaps">
-					<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0}} alt="Gap 0"/></div>gap 0</Button>
-					<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.05)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.05}} alt="Gap 0.05"/></div>gap 0.05</Button>
-					<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.1)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.1}} alt="Gap 0.1"/></div>gap 0.1</Button>
-					<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.15)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.15}} alt="Gap 0.15"/></div>gap 0.15</Button>
-					<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.2)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.2}} alt="Gap 0.2"/></div>gap 0.2</Button>
-					<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.3)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.3}} alt="Gap 0.3"/></div>gap 0.3</Button>
-					<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.4)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.4}} alt="Gap 0.4"/></div>gap 0.4</Button>
-				</div>
-				<ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] download="beet-logo.svg">Download svg</ScriptPicture>
-			</Instance>
+	<Designer document="design/Logo.bsx" presets="design/logo" collection="org.beet.site.logo">
+		<!-- a terminal has no player to show it by -->
+		<h2 class=["text-title-medium", "terminal-hidden"]>Splash</h2>
+		<div class=["logo-splash", "terminal-hidden"] {ScriptRecord{src:"scripts/logo.js", call:"BeetLogo.parts", input:$record}}>
+			<InstancePlayer speaker="default">
+				<Instance document="design/LogoSplash.bsx" props=$record/>
+			</InstancePlayer>
 		</div>
-		<div class="logo-panel">
-			<fieldset class="card-outlined">
-				<legend class="text-title-small">Designs</legend>
-				<ul bx:ref="designs" class="logo-designs" {RecordRows{folder:"design/logo", collection:"org.beet.site.logo", fields:"design/Logo.bsx", select:"design", open:"default"}}>
-					<template>
-						<li>
-							<!-- the row's own element leads with its mark on a terminal, so its controls sit a level in -->
-							<div class="logo-design">
-								<Button variant=ButtonVariant::Text action class="logo-design-open" bx:event:click="target.open_record()">
-									<div class=["logo-thumbnail", "terminal-hidden"]><Instance document="design/Logo.bsx" props=$record/></div>
-									<span>Open <RowLabel/>, <RowMarkLabel/></span>
-								</Button>
-								<span class="logo-revert"><Button variant=ButtonVariant::Text action title="Remove your change, back to the package's" bx:event:click="target.revert_record()">Revert</Button></span>
-								<span class="logo-commit"><Button variant=ButtonVariant::Text action title="Write the design into the package for you to commit: into its file, or as a new preset under the name above" bx:event:click="target.commit_record()">Commit</Button></span>
-								<span class="logo-rename"><Button variant=ButtonVariant::Text action title="Rename your design to the name above" bx:event:click="target.rename_record()">Rename</Button></span>
-								<span class="logo-delete"><Button variant=ButtonVariant::Text action title="Delete your design, undone from the toast" bx:event:click="target.delete_record()">Delete</Button></span>
-							</div>
-						</li>
-					</template>
-				</ul>
-			</fieldset>
-			<div class="logo-panel" {RecordRef($entity:designs)}>
-				<!-- the name the next save as new, rename or commit takes -->
-				<label class="logo-name">
-					Design name
-					<RecordName/>
-				</label>
-				<div class="logo-actions">
-					<Button variant=ButtonVariant::Tonal action bx:event:click="target.save_draft()">Save</Button>
-					<Button variant=ButtonVariant::Tonal action bx:event:click="target.save_record_as()">Save as new</Button>
-					<Button variant=ButtonVariant::Outlined action bx:event:click="target.discard_draft()">Discard</Button>
-					<Button variant=ButtonVariant::Outlined action bx:event:click="target.reset_record()">Reset</Button>
-					<Button variant=ButtonVariant::Outlined action title="Every part on one palette moves to the other" bx:event:click="target.with_field('colors', colors => { for (const part of ['left', 'right', 'bottom', 'stem', 'background']) colors[part].palette = { primary: 'secondary', secondary: 'primary' }[colors[part].palette] ?? colors[part].palette; return colors; })">Swap primary and secondary</Button>
-				</div>
-				<label>
-					Design changes, paste to load
-					<RecordChanges class="logo-changes"/>
-				</label>
-				<DynamicForm/>
-			</div>
-			<ComponentInspector component="Theme"/>
+		<p class=["text-body-small", "terminal-hidden"]>The open design's splash. It draws solid parts, so an outline, a gradient or stripes leave it on the last design it could draw.</p>
+		<h2 class="text-title-medium">Icon previews</h2>
+		<p class="text-body-small">The outer triangle fixes the center at every zoom. The circle preview uses the regular icon, while the maskable preview adds padding for launcher crops.</p>
+		<div class="logo-icons">
+			<div class="text-label-small"><div class="logo-icon"><ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] overrides={colors: {background_opacity: 0}} alt="Transparent"/></div>Transparent</div>
+			<div class="text-label-small"><div class="logo-icon"><ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] alt="Background"/></div>Background</div>
+			<div class="text-label-small"><div class=["logo-icon", "logo-icon-circle"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] alt="Circle"/></div>Circle</div>
+			<div class="text-label-small"><div class=["logo-icon", "logo-icon-maskable"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] alt="Maskable circle"/></div>Maskable circle</div>
 		</div>
-	</section>
+		<h2 class="text-title-medium">Compare gaps</h2>
+		<p class="text-body-small">The same design at each gap, framed alike, click one to take its gap.</p>
+		<div class="logo-gaps">
+			<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0}} alt="Gap 0"/></div>gap 0</Button>
+			<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.05)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.05}} alt="Gap 0.05"/></div>gap 0.05</Button>
+			<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.1)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.1}} alt="Gap 0.1"/></div>gap 0.1</Button>
+			<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.15)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.15}} alt="Gap 0.15"/></div>gap 0.15</Button>
+			<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.2)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.2}} alt="Gap 0.2"/></div>gap 0.2</Button>
+			<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.3)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.3}} alt="Gap 0.3"/></div>gap 0.3</Button>
+			<Button variant=ButtonVariant::Text action class="logo-gap" bx:event:click="target.set_field('beets.gap', 0.4)"><div class=["logo-gap-picture", "terminal-hidden"]><ScriptPicture src="scripts/logo.js" call="BeetLogo.framed" resources=["ThemeTones"] overrides={beets: {gap: 0.4}} alt="Gap 0.4"/></div>gap 0.4</Button>
+		</div>
+		<ScriptPicture src="scripts/logo.js" call="BeetLogo.svg" resources=["ThemeTones"] download="beet-logo.svg">Download svg</ScriptPicture>
+		<Button slot="actions" variant=ButtonVariant::Outlined action title="Every part on one palette moves to the other" bx:event:click="target.with_field('colors', colors => { for (const part of ['left', 'right', 'bottom', 'stem', 'background']) colors[part].palette = { primary: 'secondary', secondary: 'primary' }[colors[part].palette] ?? colors[part].palette; return colors; })">Swap primary and secondary</Button>
+		<ComponentInspector slot="panel" component="Theme"/>
+	</Designer>
 </article>

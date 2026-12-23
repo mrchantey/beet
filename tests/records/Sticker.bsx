@@ -1,0 +1,9 @@
+<!-- a sticker's two knobs and the picture they draw: the second design a
+     `<Designer>` edits (`stickers.bsx`), the shape of the package's sticker
+     files and the user's sticker records alike -->
+<U8Field name="sides" min=3 max=12 step=1 default=5 description="How many corners the sticker has"/>
+<U16Field name="hue" max=359 step=1 default=140 description="The sticker's hue, in degrees around the color wheel"/>
+<ScriptPicture src="scripts/sticker.js" call="Sticker.svg" alt="The sticker"/>
+<p>sticker of {$prop:sides} sides at hue {$prop:hue}</p>
+<!-- a page's own drawings of the same props, beside it -->
+<slot/>

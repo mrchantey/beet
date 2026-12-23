@@ -68,6 +68,28 @@ impl PackageCompiler {
 						decl.name
 					)
 				})?;
+			// a record is an atproto record, an object of named fields
+			if matches!(
+				fields,
+				ValueSchema::Null
+					| ValueSchema::Bool(_)
+					| ValueSchema::I64(_)
+					| ValueSchema::U64(_)
+					| ValueSchema::F64(_)
+					| ValueSchema::String(_)
+					| ValueSchema::Bytes(_)
+					| ValueSchema::Entity(_)
+					| ValueSchema::Tuple(_)
+					| ValueSchema::List(_)
+			) {
+				bevybail!(
+					"the collection `{}` takes its fields from `{path}`, whose \
+					 value is no object: a record holds named fields, so name \
+					 the value as one, ie `<ListField name=\"tags\">`, or keep \
+					 its designs as files of the package alone",
+					decl.name
+				);
+			}
 			decl.fields = Some(fields);
 		}
 		declarations.insert(&collections)?;

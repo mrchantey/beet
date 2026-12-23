@@ -54,6 +54,9 @@
 mod browser;
 mod chrome;
 mod clipboard;
+// a component's values as its type's collection's records, over `beet_scene`
+#[cfg(feature = "scene")]
+mod component_record;
 // `code_snippet` calls `SyntaxHighlighting`, which is native-only (tree-sitter),
 // so mirror its `not(wasm32)` gate.
 #[cfg(all(
@@ -64,6 +67,9 @@ mod clipboard;
 mod code_snippet;
 mod controls;
 mod debug;
+// a tool built from a document, over `beet_scene`'s `RecordRows` and `Draft`
+#[cfg(feature = "scene")]
+mod designer;
 mod icon;
 // `<InlineSvg src>` reads through `beet_net`'s package files.
 #[cfg(all(feature = "net", feature = "scene"))]
@@ -75,6 +81,7 @@ mod mermaid;
 #[cfg(feature = "scene")]
 mod permission_prompt;
 // a list of records' widgets, `beet_scene`'s `RecordRows`
+mod record_action;
 #[cfg(feature = "scene")]
 mod record_list;
 #[cfg(feature = "scene")]
@@ -104,6 +111,8 @@ pub use clipboard::*;
 pub use code_snippet::*;
 pub use controls::*;
 pub use debug::*;
+#[cfg(feature = "scene")]
+pub use designer::*;
 pub use icon::*;
 #[cfg(all(feature = "net", feature = "scene"))]
 pub use inline_svg::*;
@@ -111,6 +120,7 @@ pub use inline_svg::*;
 pub use mermaid::*;
 #[cfg(feature = "scene")]
 pub use permission_prompt::*;
+pub use record_action::*;
 #[cfg(feature = "scene")]
 pub use record_list::*;
 #[cfg(feature = "scene")]

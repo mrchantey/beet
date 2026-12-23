@@ -10,7 +10,8 @@
 //! public repo and, by the permission they give it in place, their home,
 //! and the package's swatch files listed beside the user's swatches, every
 //! row's verb, mark and unsaved edit, the open row's carried through a
-//! reload in the url. Every case but the checkout's runs on both surfaces:
+//! reload in the url, and the package's stickers in a `<Designer>`, a second
+//! design edited, saved and committed from one page. Every case but the checkout's runs on both surfaces:
 //! booted into an in-process terminal, where the device's store is the
 //! package store a reboot reads again, and served as the binary serves it to
 //! a real tab, whose runtime keeps the records in the browser's storage.
@@ -22,6 +23,7 @@
 beet::test_main!();
 
 use beet::prelude::*;
+use bevy::input::keyboard::Key;
 
 /// The fixture's directory, the entry's source directory.
 const ENTRY_DIR: &str = "tests/records";
@@ -42,6 +44,11 @@ const SEEDED: &[&str] = &[
 	"Swatch.bsx",
 	"swatches/blue.json",
 	"swatches/green.json",
+	"stickers.bsx",
+	"Sticker.bsx",
+	"stickers/default.json",
+	"stickers/square.json",
+	"scripts/sticker.js",
 	"seeds/todos.json",
 	"templates/Shell.bsx",
 ];
@@ -273,6 +280,35 @@ async fn the_inspector_recolors_the_page(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
+/// The theme as its user wears it kept as a named palette, a record of the
+/// theme's own collection, then applied again after a reset of the whole:
+/// the page wearing it at once, across a reload.
+async fn a_named_palette_is_kept_and_applied(mut host: impl SurfaceHost) {
+	host.goto("/theme").await;
+	host.wait_for("Applies to").await;
+	let authored = host.color_of("themed text").await;
+	host.set_color(AUTHORED, "#0000ff").await;
+	let blue = host.wait_for_recolor("themed text", authored).await;
+	host.click_control_of("Palette name", 0).await;
+	host.type_text("ocean").await;
+	host.click_text("Keep this palette").await;
+	host.wait_for("Apply ocean").await;
+	host.click_text("Reset all").await;
+	host.wait_for_recolor("themed text", blue)
+		.await
+		.xpect_eq(authored);
+	host.click_text("Apply ocean").await;
+	host.wait_for_recolor("themed text", authored)
+		.await
+		.xpect_eq(blue);
+	host.reload().await;
+	host.wait_for("Apply ocean").await;
+	host.wait_for_recolor("themed text", authored)
+		.await
+		.xpect_eq(blue);
+	host.close().await;
+}
+
 /// Wait until the surface's address contains `needle`, a params-bound record's write
 /// landing once its interval has passed.
 async fn wait_for_location(host: &mut impl SurfaceHost, needle: &str) {
@@ -433,7 +469,99 @@ async fn an_external_swatch_is_listed(mut host: impl DeviceHost) {
 	host.close().await;
 }
 
+/// The alternative text of the sticker the designer's preview draws.
+const STICKER: &str = "The sticker";
+
+/// The stickers page, the second designer, the published sticker open and
+/// drawn beside the package's two: the drawing it shows.
+async fn stickers(host: &mut impl SurfaceHost) -> String {
+	host.goto("/stickers").await;
+	host.wait_for("sticker of 5 sides at hue 140").await;
+	host.wait_for("Open default, published").await;
+	host.wait_for("Open square, published").await;
+	host.picture(STICKER).await
+}
+
+/// A second design gets a working designer from its document, its drawing
+/// script and one page: a preset opened and drawn, a knob's edit redrawing
+/// it and marking its row unsaved, then saved as the user's own under the
+/// name typed beside the list, kept across a reload.
+async fn a_sticker_is_designed_and_saved(mut host: impl SurfaceHost) {
+	let published = stickers(&mut host).await;
+	host.click_text("Open square").await;
+	host.wait_for("sticker of 4 sides at hue 30").await;
+	let square = host.wait_for_picture(STICKER, &published).await;
+	host.click_control_of("Hue", 0).await;
+	host.type_text("0").await;
+	host.press(Key::Tab).await;
+	host.wait_for("sticker of 4 sides at hue 300").await;
+	host.wait_for_picture(STICKER, &square).await;
+	// the row's label wraps in a terminal's narrow panel
+	host.wait_for_in_order(&["Open square,", "unsaved"]).await;
+	host.click_control_of("Design name", 0).await;
+	host.type_text("dusk").await;
+	host.click_text("Save as new").await;
+	host.wait_for("Open dusk, created").await;
+	host.reload().await;
+	host.wait_for("Open dusk, created").await;
+	host.click_text("Open dusk").await;
+	host.wait_for("sticker of 4 sides at hue 300").await;
+	host.close().await;
+}
+
+/// The published sticker edited by its author, who runs the package from
+/// its source, and committed: the package's file rewritten in place, here
+/// on a terminal and through the source launch serving a tab, its row
+/// published with no patch of theirs over it.
+async fn the_published_sticker_is_committed(mut host: impl DeviceHost) {
+	stickers(&mut host).await;
+	host.click_control_of("Hue", 0).await;
+	host.press(Key::Backspace).await;
+	host.type_text("5").await;
+	host.press(Key::Tab).await;
+	host.wait_for("sticker of 5 sides at hue 145").await;
+	// the row's label wraps in a terminal's narrow panel
+	host.wait_for_in_order(&["Open default,", "unsaved"]).await;
+	host.click_text("Commit").await;
+	committed(&mut host, "stickers/default.json", 145).await;
+	host.wait_for_absence("unsaved").await;
+	host.wait_for("Open default, published").await;
+	host.reload().await;
+	host.wait_for("sticker of 5 sides at hue 145").await;
+	host.close().await;
+}
+
+/// Wait for the package's sticker file at `path` to hold `hue`.
+async fn committed(host: &mut impl DeviceHost, path: &str, hue: u64) {
+	let path = FwdPath::new(path).unwrap();
+	poll_ext::poll_async_with(
+		async || {
+			host.step().await;
+			let held = match host.package_store().get(&path).await {
+				Ok(bytes) => {
+					Value::parse_json(&String::from_utf8_lossy(&bytes))
+						.is_ok_and(|file| {
+							file["value"]["hue"] == Value::from(hue)
+						})
+				}
+				Err(_) => false,
+			};
+			match held {
+				true => ControlFlow::Break(()),
+				false => ControlFlow::Continue(()),
+			}
+			.xok()
+		},
+		Duration::from_secs(30),
+		poll_ext::DEFAULT_INTERVAL,
+	)
+	.await
+	.unwrap();
+}
+
 on_every_surface!(
+	a_sticker_is_designed_and_saved,
+	the_published_sticker_is_committed,
 	a_file_is_edited_saved_and_reverted,
 	the_open_rows_edit_survives_a_reload,
 	save_as_never_overwrites,
@@ -447,6 +575,7 @@ on_every_surface!(
 	a_reset_space_shows_the_seed_again,
 	todos_sync_between_devices,
 	the_inspector_recolors_the_page,
+	a_named_palette_is_kept_and_applied,
 	a_draft_is_saved_or_discarded,
 );
 

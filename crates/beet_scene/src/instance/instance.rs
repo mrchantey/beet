@@ -1369,6 +1369,34 @@ pub(crate) mod test {
 		);
 	}
 
+	/// A document nothing instantiates holds its props' defaults where a
+	/// reader resolving them by path finds them, ie a drawing in the page,
+	/// though no binding reads them.
+	#[beet_core::test]
+	async fn an_unused_documents_props_resolve_by_path() {
+		let mut world = world();
+		let root = spawn(&mut world, &[(
+			"main.bsx",
+			r#"<main><U8Field name="sides" default=5/><p>drawn</p></main>"#,
+		)])
+		.await;
+		settle(&mut world).await;
+		let paragraph = world
+			.query_once::<(Entity, &Element)>()
+			.into_iter()
+			.find(|(_, element)| element.tag() == "p")
+			.unwrap()
+			.0;
+		let holder = world.with_state::<RecordResolver, _>(|resolver| {
+			resolver.entity(paragraph, &RecordPath::Props)
+		});
+		world
+			.get::<Props>(holder)
+			.map(|props| props.0.clone())
+			.xpect_eq(Some(value!({ "sides": 5 })));
+		let _ = root;
+	}
+
 	/// A snapshot holds what an activation built and nothing of the reference,
 	/// its bindings still reading the instance they were built at.
 	#[beet_core::test]

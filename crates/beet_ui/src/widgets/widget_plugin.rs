@@ -63,7 +63,8 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		ColorField,
 		RecordChanges,
 		RecordName,
-	)>();
+	)>()
+	.register_type::<super::record_action::RecordAction>();
 	// a form's controls follow their fields wherever a form renders, a
 	// server's or a service worker's page as much as a tab's or a
 	// terminal's, so the set registering the controls installs what fills
@@ -137,6 +138,22 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// a list of records' row labels and its delete's undo
 	#[cfg(feature = "scene")]
 	app.install_types::<super::record_list::RecordListPlugin>();
+	// a listed row applied to the component its collection stores, and the
+	// component kept as a row, ie named palettes
+	#[cfg(feature = "scene")]
+	app.install_types::<super::component_record::ComponentRecordPlugin>();
+	// the designer, a tool built from a document, and its rules
+	#[cfg(feature = "scene")]
+	{
+		app.install_types::<super::designer::Designer>()
+			// it lists, opens and saves designs in the runtime
+			.register_type_data::<super::designer::Designer, ReflectNeedsRuntime>(
+			);
+		app.world_mut()
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules(super::designer::style::designer_rules());
+	}
 	// `Toast` is target-neutral, so its tag registration and expiry timer
 	// belong to the widget set rather than to the one renderer that pops toasts
 	// today (the charcell clipboard). `install_types` is idempotent, so a

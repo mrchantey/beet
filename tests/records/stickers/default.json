@@ -1,0 +1,4 @@
+{
+	"schema": { "Ref": { "Document": "Sticker.bsx" } },
+	"value": { "sides": 5, "hue": 140 }
+}

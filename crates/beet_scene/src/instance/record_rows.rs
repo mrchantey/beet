@@ -62,7 +62,7 @@ use bevy::ecs::query::Allow;
 /// A list is [`Loading`] until a listing first lays its rows, so a surface
 /// paints it listed, never empty then filled.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, NeedsRuntime)]
 #[require(Loading)]
 pub struct RecordRows {
 	/// The collection whose records are listed, which the entry declares.
@@ -160,6 +160,9 @@ struct ListedFile {
 type ListedRecords =
 	Result<(Value, Vec<(Rkey, Result<Value, RecordFailure>)>), RecordFailure>;
 
+/// A page holding one boots its runtime at once, which lists the records.
+impl NeedsRuntime for RecordRows {}
+
 impl RecordRows {
 	/// A list of the package's documents beneath `folder`, each its own row.
 	pub fn folder(folder: impl Into<FwdPath>) -> Self {
@@ -169,10 +172,48 @@ impl RecordRows {
 		}
 	}
 
+	/// A list of the records of `collection`, each its own row.
+	pub fn collection(collection: Nsid) -> Self {
+		Self {
+			collection: Some(collection),
+			..default()
+		}
+	}
+
 	/// This list naming every document beneath its folder, not only its
 	/// own, each by its path within it.
 	pub fn deep(mut self) -> Self {
 		self.deep = true;
+		self
+	}
+
+	/// This list also listing the documents beneath `folder`.
+	pub fn with_folder(mut self, folder: impl Into<FwdPath>) -> Self {
+		self.folder = Some(folder.into());
+		self
+	}
+
+	/// This list also listing the records of `collection`.
+	pub fn with_collection(mut self, collection: Nsid) -> Self {
+		self.collection = Some(collection);
+		self
+	}
+
+	/// This list reading each file as a value of the fields of `fields`.
+	pub fn with_fields(mut self, fields: DocPath) -> Self {
+		self.fields = Some(fields);
+		self
+	}
+
+	/// This list carrying its open row in the url param `select`.
+	pub fn with_select(mut self, select: impl Into<SmolStr>) -> Self {
+		self.select = Some(select.into());
+		self
+	}
+
+	/// This list opening the row `open` where the url names none.
+	pub fn with_open(mut self, open: impl Into<SmolStr>) -> Self {
+		self.open = Some(open.into());
 		self
 	}
 
@@ -849,8 +890,9 @@ impl RecordRows {
 
 	/// The list `subject` acts on and the row it is bound to: the row it is
 	/// in, or the one its editor binds, else the list it is bound to, else
-	/// the nearest list above it.
-	fn list_of(
+	/// the nearest list above it, how every verb a list answers finds its
+	/// list.
+	pub fn list_of(
 		world: &mut World,
 		subject: Entity,
 	) -> Option<(Entity, Option<Entity>)> {

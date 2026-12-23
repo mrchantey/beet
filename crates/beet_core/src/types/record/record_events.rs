@@ -1,8 +1,8 @@
 //! A record's lifecycle as events, [`CreateRecord`], [`DeleteRecord`],
 //! [`ResetRecord`] and [`ExportRecord`] with the observation
 //! [`RecordDeleted`], a listed row's, [`OpenRecord`],
-//! [`RenameRecord`], [`SaveRecordAs`], [`RevertRecord`] and
-//! [`CommitRecord`], a draft's,
+//! [`RenameRecord`], [`SaveRecordAs`], [`RevertRecord`],
+//! [`CommitRecord`], [`ApplyRecord`] and [`CaptureRecord`], a draft's,
 //! [`SaveDraft`] and [`DiscardDraft`], a params-bound record's, [`ShareUrl`],
 //! and the user's space's, [`ResetSpace`] and [`SyncSpace`]:
 //! triggered by whatever asks (a script's `target.create_record(..)`, a
@@ -127,6 +127,32 @@ pub struct CommitRecord {
 	/// file rather than into the open one, its list's [`RecordNameField`]'s
 	/// text where `None` and it holds one.
 	pub name: Option<Rkey>,
+}
+
+/// Apply the listed row `entity` is bound to, as [`DeleteRecord`] finds it,
+/// to the component its list's collection stores, the nearest of that type
+/// at or above `entity`: the row's value set at once as the user's fields of
+/// the component where it stands, its patch for this site, with no draft and
+/// no lifecycle of its own, ie a named palette applied to the page's
+/// `Theme`. Refused where the collection stores no component type, or no
+/// such component is in reach.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct ApplyRecord {
+	/// The record's entity, or one under it.
+	pub entity: Entity,
+}
+
+/// Save the component the list `entity` is bound to stores, the nearest of
+/// its collection's type at or above `entity`, as a new record of that
+/// collection under `key`: the component as it stands, every layer laid,
+/// ie the page's `Theme` kept as a named palette.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct CaptureRecord {
+	/// The list's entity, or one bound to it.
+	pub entity: Entity,
+	/// The new record's key, its list's [`RecordNameField`]'s text where
+	/// `None` and it holds one, else minted.
+	pub key: Option<Rkey>,
 }
 
 /// Reset the record `entity` is bound to, named or inline, the nearest as

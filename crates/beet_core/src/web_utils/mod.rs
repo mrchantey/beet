@@ -9,7 +9,6 @@
 //! # Modules
 //!
 //! - [`document_ext`] - Helpers for creating and querying DOM elements
-//! - [`file_ext`] - File upload and download utilities
 //! - [`search_params_ext`] - URL query string manipulation
 //! - [`js_runtime`] - Deno/browser runtime bindings for file I/O and environment
 
@@ -20,8 +19,6 @@ crate::cfg_if! {
 	if #[cfg(feature = "std")] {
 		mod animation_frame;
 		pub use self::animation_frame::*;
-		/// File upload and download utilities for the browser.
-		pub mod file_ext;
 		mod html_event_listener;
 		pub use self::html_event_listener::*;
 		mod interval;

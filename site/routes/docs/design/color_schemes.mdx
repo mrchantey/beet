@@ -18,6 +18,21 @@ visibility = "unlisted"
 		A terminal session wears a theme of its own, laid over every theme it shows and seen by no other session: the live terminal's <code>--color-scheme=light</code> and <code>--theme.primary=#ff0000</code>, or the same params in an ssh session's path, <code>ssh -t &lt;host&gt; '/docs?theme.primary=%23ff0000'</code>, each key a field of the theme. A session whose surface carries an account's home wears that home's theme record beneath its own keys, so a terminal keeps nothing of its own. What leaves the page, the icons, the social cards and every derived file, keeps the site's own colors.
 	</p>
 	<ComponentInspector component="Theme"/>
+	<h2>Palettes</h2>
+	<p>
+		Keep the theme as you wear it under a name, then apply a kept palette to wear it again at once. A palette is a record of the theme's own collection, <code>org.beet.ui.theme</code>, every field one of the theme's, and applying one sets each of its keys as yours, the same patch the form above writes, reset the same way.
+	</p>
+	<section>
+		<ul bx:ref="palettes" {RecordRows{collection:"org.beet.ui.theme"}}>
+			<template>
+				<li><RowLabel/> <Button variant=ButtonVariant::Text action {RecordAction::Apply}>Apply <RowLabel/></Button> <Button variant=ButtonVariant::Text action {RecordAction::Delete}>Delete</Button></li>
+			</template>
+		</ul>
+		<div {RecordRef($entity:palettes)}>
+			<label>Palette name <RecordName/></label>
+			<Button variant=ButtonVariant::Tonal action {RecordAction::Capture}>Keep this palette</Button>
+		</div>
+	</section>
 	<h2>Light</h2>
 	<div class="light-scheme">
 		<div>

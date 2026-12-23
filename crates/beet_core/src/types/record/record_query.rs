@@ -20,6 +20,9 @@ pub struct RecordResolver<'w, 's> {
 	/// the element an attribute entity belongs to
 	attributes: Query<'w, 's, &'static AttributeOf>,
 	props: Query<'w, 's, (), With<Props>>,
+	/// each element's attribute entities, one of a root holding the props
+	/// of a document nothing instantiates
+	attributes_of: Query<'w, 's, &'static Attributes>,
 	homes: Query<'w, 's, &'static InlineHome>,
 }
 
@@ -81,12 +84,22 @@ impl RecordResolver<'_, '_> {
 					.or(home)
 					.unwrap_or_else(|| self.traverse.root(subject))
 			}
-			// nearest instance above, ie what its [`Instance`] passed
+			// nearest instance above, ie what its [`Instance`] passed, else
+			// the props a document nothing instantiates holds in an
+			// attribute of its root, its fields' defaults
 			RecordPath::Props => self
 				.traverse
 				.ancestors_inclusive(subject)
 				.find(|entity| self.props.contains(*entity))
-				.unwrap_or_else(|| self.traverse.root(subject)),
+				.unwrap_or_else(|| {
+					let root = self.traverse.root(subject);
+					self.attributes_of
+						.get(root)
+						.into_iter()
+						.flat_map(|attributes| attributes.iter())
+						.find(|attribute| self.props.contains(*attribute))
+						.unwrap_or(root)
+				}),
 			RecordPath::PropsOf(entity) | RecordPath::Entity(entity) => *entity,
 			RecordPath::This => subject,
 		}

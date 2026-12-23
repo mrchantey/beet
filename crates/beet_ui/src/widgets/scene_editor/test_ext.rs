@@ -142,12 +142,38 @@ async fn opened(mut world: World) -> (World, Entity) {
 /// The entry `main.bsx` of `files` compiled and built onto a root in
 /// `world`, then settled: `(world, root)`.
 pub(crate) async fn entry_of(
+	world: World,
+	files: &[(&str, &str)],
+) -> (World, Entity) {
+	entry_on(world, files, |store| store).await
+}
+
+/// [`entry_of`] onto a root keeping the user's records in memory, the
+/// runtime's own package, so a test creates, saves and lists them.
+pub(crate) async fn user_entry_of(
+	world: World,
+	files: &[(&str, &str)],
+) -> (World, Entity) {
+	entry_on(world, files, |store| {
+		(
+			PackageStore::root(store),
+			UserTableStore,
+			InMemoryTableStore::default(),
+		)
+	})
+	.await
+}
+
+/// The entry `main.bsx` of `files` compiled and built onto the root `root`
+/// spawns over their store, then settled.
+async fn entry_on<B: Bundle>(
 	mut world: World,
 	files: &[(&str, &str)],
+	root: impl FnOnce(BlobStore) -> B,
 ) -> (World, Entity) {
 	let store = BlobStore::temp();
 	write_files(&store, files).await;
-	let root = world.spawn(store.clone()).id();
+	let root = world.spawn(root(store.clone())).id();
 	world
 		.run_async_local_then(async move |world| {
 			LinkedPackage::compile(

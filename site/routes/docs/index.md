@@ -49,6 +49,7 @@ A package belongs to an account and runs the same everywhere. Identity and sync 
 ## Where to go next
 
 - [Tutorials](/docs/tutorials) build one guestbook three times over, once at each layer of malleability. Start here if you are new.
+- [How-to guides](/docs/how-to) take one task from start to finish, ie building a tool from a document.
 - [Scenes](/docs/scenes), [Scripts](/docs/scripts) and [Plugins](/docs/plugins) explain the three layers, and the scenes page carries the draft standard beet implements.
 - [Timelines](/docs/timelines) explains how beet keeps what happens over time, and [How to animate a picture](/docs/animate-a-picture) makes one, from a drawing to a page and a video.
 - [Secrets](/docs/secrets) goes from nothing to a checked secrets document: one age identity per person, and no `.env`.

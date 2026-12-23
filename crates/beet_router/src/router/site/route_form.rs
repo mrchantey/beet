@@ -178,9 +178,23 @@ mod test {
 		Ok(format!("acted {count}"))
 	}
 
+	/// A page holding nothing but a form over `act`.
+	const FORM: &str =
+		r#"<RouteForm route="act"><button>"Go"</button></RouteForm>"#;
+
 	/// A surface onto a runtime serving `act` and a `page` holding a form
 	/// over it, answering the `App` and the surface once its page is bound.
 	async fn surface() -> (App, Entity, Entity) {
+		surface_of(&[("page.bsx", FORM)], UVec2::new(60, 20)).await
+	}
+
+	/// A surface of `size` onto a runtime serving `act` and the `page` of
+	/// `files`, answering the `App`, its root and the surface once its page
+	/// is bound.
+	async fn surface_of(
+		files: &[(&str, &str)],
+		size: UVec2,
+	) -> (App, Entity, Entity) {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
@@ -193,20 +207,17 @@ mod test {
 		.init_resource::<Acts>();
 		app.finish();
 		app.cleanup();
-		let root = test_package::load_files(app.world_mut(), &[
-			(
-				"main.bsx",
-				r#"<Router {HelpHandler}><Route path="act" {Act}/><Route path="page" {ScenePage{document:"page.bsx"}}/></Router>"#,
-			),
-			(
-				"page.bsx",
-				r#"<RouteForm route="act"><button>"Go"</button></RouteForm>"#,
-			),
-		])
-		.await;
+		let main = (
+			"main.bsx",
+			r#"<Router {HelpHandler}><Route path="act" {Act}/><Route path="page" {ScenePage{document:"page.bsx"}}/></Router>"#,
+		);
+		let files = core::iter::once(main)
+			.chain(files.iter().copied())
+			.collect::<Vec<_>>();
+		let root = test_package::load_files(app.world_mut(), &files).await;
 		let host = app
 			.world_mut()
-			.spawn(PageHost::open(root, "page", UVec2::new(60, 20)))
+			.spawn(PageHost::open(root, "page", size))
 			.id();
 		app.world_mut()
 			.entity_mut(host)
@@ -216,6 +227,16 @@ mod test {
 			.await
 			.unwrap();
 		(app, root, host)
+	}
+
+	/// The surface's painted frame after one more frame.
+	fn frame(app: &mut App, host: Entity) -> String {
+		app.update();
+		app.world()
+			.get::<DoubleBuffer>(host)
+			.unwrap()
+			.current_buffer()
+			.render_plain()
 	}
 
 	/// Update `app` until `done`, yielding between frames.
@@ -269,13 +290,7 @@ mod test {
 		}
 		app.world().resource::<Acts>().0.is_empty().xpect_true();
 		// a submission runs it once, addressed as a link to it reads
-		let form = app
-			.world_mut()
-			.query::<(Entity, &Element)>()
-			.iter(app.world())
-			.find(|(_, element)| element.tag() == "form")
-			.unwrap()
-			.0;
+		let form = form(&mut app);
 		app.world_mut().trigger(Submit {
 			form,
 			values: Value::map(),
@@ -291,5 +306,107 @@ mod test {
 			.current_url()
 			.to_string()
 			.xpect_contains("act?count=4");
+	}
+
+	/// The route's form element.
+	fn form(app: &mut App) -> Entity {
+		app.world_mut()
+			.query::<(Entity, &Element)>()
+			.iter(app.world())
+			.find(|(_, element)| element.tag() == "form")
+			.unwrap()
+			.0
+	}
+
+	/// Whether `entity` is beneath an element of the class `class`.
+	fn within_class(world: &World, entity: Entity, class: &str) -> bool {
+		let mut next = Some(entity);
+		while let Some(current) = next {
+			if world
+				.get::<Classes>(current)
+				.is_some_and(|classes| classes.contains_selector(class))
+			{
+				return true;
+			}
+			next = world.get::<ChildOf>(current).map(ChildOf::parent);
+		}
+		false
+	}
+
+	/// A designer's knob, drawn by the body beside it.
+	const KNOB: &str = r#"<U32Field name="count" default=1/>
+<p>knob {$prop:count}</p>"#;
+
+	/// A route's form beside a designer, both over a `count`.
+	const FORM_AND_DESIGNER: &str = r#"<main>
+	<RouteForm route="act"><button>"Go"</button></RouteForm>
+	<Designer document="Knob.bsx" presets="knobs"/>
+</main>"#;
+
+	/// A form's submission stays apart from a designer's live editing on
+	/// the same page: the open design's edit is drawn at once and runs
+	/// nothing, the route's draft leaves the design as it stands, and a
+	/// submission runs the route once with the draft's input alone.
+	#[beet_core::test]
+	async fn a_submission_stays_apart_from_live_editing() {
+		let (mut app, _, host) = surface_of(
+			&[
+				("page.bsx", FORM_AND_DESIGNER),
+				("Knob.bsx", KNOB),
+				(
+					"knobs/default.json",
+					r#"{"schema":{"Ref":{"Document":"Knob.bsx"}},"value":{"count":2}}"#,
+				),
+			],
+			UVec2::new(120, 80),
+		)
+		.await;
+		frame(&mut app, host).xpect_contains("knob 2");
+		// the designer's control edits the open design, drawn at once
+		let knob = app
+			.world_mut()
+			.query::<(Entity, &ResolvedFieldPath)>()
+			.iter(app.world())
+			.filter(|(_, resolved)| resolved.field_path.to_string() == "count")
+			.map(|(entity, _)| entity)
+			.collect::<Vec<_>>()
+			.into_iter()
+			.find(|entity| {
+				within_class(app.world(), *entity, "designer-editor")
+			})
+			.unwrap();
+		*app.world_mut().get_mut::<Value>(knob).unwrap() = Value::Uint(7);
+		for _ in 0..5 {
+			app.update();
+		}
+		frame(&mut app, host).xpect_contains("knob 7");
+		app.world().resource::<Acts>().0.is_empty().xpect_true();
+		let draft = single::<RouteSubmission>(&mut app);
+		app.world()
+			.get::<Record>(draft)
+			.unwrap()
+			.value
+			.get("count")
+			.is_some_and(|count| *count == Value::Uint(7))
+			.xpect_false();
+		// the route's draft leaves the design as it stands
+		app.world_mut().get_mut::<Record>(draft).unwrap().value =
+			value!({ "count": 4 });
+		for _ in 0..5 {
+			app.update();
+		}
+		frame(&mut app, host).xpect_contains("knob 7");
+		app.world().resource::<Acts>().0.is_empty().xpect_true();
+		// a submission runs the route once, with the draft's count
+		let form = form(&mut app);
+		app.world_mut().trigger(Submit {
+			form,
+			values: Value::map(),
+		});
+		drive_until(&mut app, |app| {
+			!app.world().resource::<Acts>().0.is_empty()
+		})
+		.await;
+		app.world().resource::<Acts>().0.clone().xpect_eq(vec![4]);
 	}
 }

@@ -139,6 +139,16 @@ impl UserFields {
 		}
 	}
 
+	/// Set `fields` as the whole of what is set, every other field unset, in
+	/// one write.
+	///
+	/// ## Errors
+	/// Errors when nothing keeps `subject`'s records, and as the write does.
+	pub async fn replace(&self, subject: &AsyncEntity, fields: Map) -> Result {
+		Self::records(subject).await?;
+		self.write(subject, fields).await
+	}
+
 	/// Unset every field, the patch or the home record removed.
 	///
 	/// ## Errors

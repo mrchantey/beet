@@ -447,8 +447,8 @@ fn instance_of(world: &World, root: Entity) -> Option<Entity> {
 ///
 /// A document nothing instantiates, ie a page or an entry, was passed nothing,
 /// so its bindings read its props completed from no value, which its
-/// activation holds ([`Activating`]), in a document related to `root` so it
-/// never renders.
+/// activation holds ([`Activating`]), in an attribute of `root` so it never
+/// renders, where [`RecordPath::Props`] resolves from anywhere beneath it.
 fn settle_props(
 	world: &mut World,
 	root: Entity,
@@ -469,15 +469,24 @@ fn settle_props(
 			})
 		})
 		.collect::<Vec<_>>();
-	if bound.is_empty() {
+	let unused = match instance {
+		Some(_) => None,
+		None => world
+			.get_resource::<Activating>()
+			.and_then(|activating| activating.unused.clone()),
+	};
+	// a document declaring fields holds its props even where nothing binds
+	// them, so a reader resolving them by path, ie a drawing, finds them
+	if bound.is_empty() && unused.is_none() {
 		return;
 	}
 	let props = instance.unwrap_or_else(|| {
-		let unused = world
-			.get_resource::<Activating>()
-			.and_then(|activating| activating.unused.clone())
-			.unwrap_or_else(Value::map);
-		world.spawn((AttributeOf::new(root), Props(unused))).id()
+		world
+			.spawn((
+				AttributeOf::new(root),
+				Props(unused.unwrap_or_else(Value::map)),
+			))
+			.id()
 	});
 	for entity in bound {
 		let mut entity = world.entity_mut(entity);

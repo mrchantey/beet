@@ -37,11 +37,18 @@ use alloc::collections::BTreeMap;
 /// - `permissions`, on a `from` collection alone, the [`Permission`]s it
 ///   requests of the user, atproto permission strings naming the
 ///   collection: a home collection requests `read` where it names none.
+/// - A collection named for a registered component type's def id, ie
+///   `org.beet.ui.theme` for [`Theme`](https://docs.rs/beet_ui), takes the
+///   type's fields where it declares none, defaulting as the type does, each
+///   record one of the type's values, ie a user's named palettes:
+///   `<Collection name="org.beet.ui.theme"/>`.
 /// - `fields` names a document of the package whose own fields are the
 ///   record's ([`DocumentSchema`]), so a shape a page edits is written once:
 ///   `<Collection name="org.beet.beetmania.logo" key="tid" fields="design/Logo.bsx"/>`.
 ///   It takes no field children and no `from`, and the compile fills the
-///   declaration's fields from the document as it hoists [`Collections`].
+///   declaration's fields from the document as it hoists [`Collections`],
+///   refusing a document whose value is no object, since a record holds
+///   named fields.
 /// - `key` is the lexicon's record key kind, `any` by default, `tid` or
 ///   `literal:self`.
 /// - `seed` is a file of the package holding the collection's first records
@@ -92,17 +99,27 @@ impl SceneMeta for Collection {
 			));
 		}
 		let declared = cx.get::<Self>()?.clone();
-		let decl = Self::decl(cx, declared)?;
+		let component = match (&declared.from, &declared.fields) {
+			(None, None) => Nsid::parse(&declared.name)
+				.ok()
+				.map(|name| Self::component_fields(cx.world, &name))
+				.transpose()?
+				.flatten(),
+			_ => None,
+		};
+		let decl = Self::decl(cx, declared, component)?;
 		Collections::hoist(cx, decl)
 	}
 }
 
 impl Collection {
 	/// The declaration `declared` hoists as, its fields folded from the
-	/// entity being applied.
+	/// entity being applied, else `component`'s, the fields of the component
+	/// type whose collection it names.
 	fn decl(
 		cx: &SceneMetaContext,
 		declared: Collection,
+		component: Option<ValueSchema>,
 	) -> Result<CollectionDecl> {
 		let error = |message: String| cx.error(message);
 		let name = Nsid::parse(&declared.name).map_err(|err| {
@@ -116,6 +133,15 @@ impl Collection {
 			.map_err(|err| error(err.to_string()))?
 			.unwrap_or_default();
 		let fields = FieldFold::collection(cx, cx.entity)?;
+		let fields = match (fields, component) {
+			(Some(_), Some(_)) => {
+				return Err(error(format!(
+					"the collection `{name}` is a component type's, its \
+					 fields the type's own, so it declares none"
+				)));
+			}
+			(fields, component) => fields.or(component),
+		};
 		match (&declared.from, &declared.fields, &fields) {
 			(Some(from), _, Some(_)) => {
 				return Err(error(format!(
@@ -138,8 +164,9 @@ impl Collection {
 			(None, None, None) => {
 				return Err(error(format!(
 					"the collection `{name}` declares no fields: add field \
-					 children, `fields` naming a document, or `from` for one \
-					 another package defined"
+					 children, `fields` naming a document, `from` for one \
+					 another package defined, or name a registered \
+					 component type's collection"
 				)));
 			}
 			_ => {}
@@ -177,6 +204,62 @@ impl Collection {
 			typed: false,
 		}
 		.xok()
+	}
+
+	/// The fields of the registered component type whose collection is
+	/// `name`, ie `Theme`'s for `org.beet.ui.theme`, so a record of it is one
+	/// of the type's values, `None` where no component type is stored in it.
+	///
+	/// ## Errors
+	/// Errors when the registry is malformed, a type's def id no def id.
+	fn component_fields(
+		world: &mut World,
+		name: &Nsid,
+	) -> Result<Option<ValueSchema>> {
+		let def_ids = DefIds::of_world(world);
+		let registry = world.resource::<AppTypeRegistry>().read();
+		for registration in registry.iter().filter(|registration| {
+			registration.data::<ReflectComponent>().is_some()
+		}) {
+			if def_ids
+				.def_of(registration)?
+				.is_some_and(|def| def.collection() == *name)
+			{
+				let mut schema =
+					ValueSchema::from_type_info(registration.type_info());
+				Self::default_fields(&mut schema, registration, &registry);
+				return Some(schema).xok();
+			}
+		}
+		None.xok()
+	}
+
+	/// Give each field of a component type's `schema` the type's own default,
+	/// ie a theme's `scheme`, where the schema alone would zero it.
+	fn default_fields(
+		schema: &mut ValueSchema,
+		registration: &bevy::reflect::TypeRegistration,
+		registry: &bevy::reflect::TypeRegistry,
+	) {
+		use bevy::reflect::std_traits::ReflectDefault;
+		let ValueSchema::Struct(fields) = schema else {
+			return;
+		};
+		let Some(Value::Map(default)) =
+			registration.data::<ReflectDefault>().and_then(|default| {
+				reflect_value_ext::reflect_to_value(
+					default.default().as_partial_reflect(),
+					registry,
+				)
+			})
+		else {
+			return;
+		};
+		for field in &mut fields.fields {
+			if let Ok(value) = default.get(&field.key) {
+				field.on_missing = Some(OnMissing::Default(value.clone()));
+			}
+		}
 	}
 
 	/// The permissions `declared` requests of its user, `read` of a home
