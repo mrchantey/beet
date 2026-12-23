@@ -47,9 +47,10 @@ pub trait SvgShape:
 	/// whose bounds are its children's).
 	fn bounds(&self) -> Option<Aabb2d> { None }
 
-	/// Registers the shape and keeps its element in sync as it changes,
-	/// wherever a tree is finished ([`PostParseTree`]) and every frame
-	/// ([`PostUpdate`]).
+	/// Registers the shape and keeps its element in sync as it changes:
+	/// wherever a tree is finished ([`PostParseTree`]), every frame
+	/// ([`PostUpdate`]) and behind the bindings writing it ([`RecordSync`]),
+	/// so a one-shot render draws what its record holds.
 	fn install_shape(app: &mut App) {
 		app.install_types::<ShapePlugin>()
 			.register_type::<Self>()
@@ -57,7 +58,11 @@ pub trait SvgShape:
 				PostParseTree,
 				sync_shapes::<Self>.in_set(ShapeSyncSet),
 			)
-			.add_systems(PostUpdate, sync_shapes::<Self>.in_set(ShapeSyncSet));
+			.add_systems(PostUpdate, sync_shapes::<Self>.in_set(ShapeSyncSet))
+			.add_systems(
+				RecordSync,
+				sync_shapes::<Self>.in_set(RecordSyncSet::Apply),
+			);
 	}
 }
 
@@ -633,6 +638,33 @@ mod test {
 			.unwrap()
 			.get(&style::properties::FillProp.into())
 			.xpect_some();
+	}
+
+	/// A shape bound to a record is drawn as the record lands, by the settle
+	/// before a one-shot render, in a world that never updates.
+	///
+	/// REGRESSION: the server served a bound picture's shapes empty, drawn
+	/// only once the page booted.
+	#[beet_core::test]
+	fn draws_what_a_settle_binds() {
+		let mut app = App::new();
+		app.add_plugins((RecordPlugin, VectorPlugin));
+		let world = app.world_mut();
+		let record = world.spawn(Record::inline(value!({ "radius": 1. }))).id();
+		let body =
+			BsxParser::body(world, "<CircleShape radius=$record:radius/>")
+				.unwrap();
+		let circle = world.spawn(ChildOf(record)).id();
+		world.entity_mut(circle).insert_template(body).unwrap();
+		RecordSync::settle(world);
+		world.get_mut::<Record>(record).unwrap().value =
+			value!({ "radius": 3. });
+		RecordSync::settle(world);
+		let shape = world
+			.query_filtered::<Entity, With<CircleShape>>()
+			.single(world)
+			.unwrap();
+		element(world, shape).xpect_contains("r=\"3\"");
 	}
 
 	/// Every shape with every field set.

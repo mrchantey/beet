@@ -16,7 +16,8 @@ const STEP: Duration = Duration::from_millis(16);
 /// stepped by [`STEP`].
 pub(crate) fn world() -> World {
 	let mut world =
-		(MinimalPlugins, VectorPlugin, SceneStorePlugin).into_world();
+		(MinimalPlugins, RecordPlugin, VectorPlugin, SceneStorePlugin)
+			.into_world();
 	world
 		.resource::<AppTypeRegistry>()
 		.write()

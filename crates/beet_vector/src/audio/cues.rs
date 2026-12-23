@@ -299,8 +299,12 @@ impl Cues {
 		);
 	}
 
-	/// The cues of the WebVTT file `src` in the store `entity` resolves.
+	/// The cues of the WebVTT file `src` in the store `entity` resolves, or as
+	/// another build of its document read them ([`ReadMedia`]).
 	async fn read(entity: &AsyncEntity, src: &FwdPath) -> Result<Self> {
+		if let Some(cues) = ReadMedia::cues(entity, src).await? {
+			return Self { cues, src: None }.xok();
+		}
 		let store = entity
 			.with_state::<AncestorQuery<&BlobStore>, _>(|entity, stores| {
 				stores.get(entity).cloned()

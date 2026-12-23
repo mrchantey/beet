@@ -56,6 +56,7 @@ mod audio_renderers;
 mod cues;
 mod live_mixer;
 mod play_audio;
+mod read_media;
 mod timeline_media;
 pub use audio_mixer::*;
 #[cfg(feature = "ui")]
@@ -63,6 +64,7 @@ pub use audio_renderers::*;
 pub use cues::*;
 pub use live_mixer::*;
 pub use play_audio::*;
+pub use read_media::*;
 pub use timeline_media::*;
 
 #[cfg(test)]

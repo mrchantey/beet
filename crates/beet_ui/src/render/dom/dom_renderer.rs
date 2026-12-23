@@ -375,7 +375,8 @@ impl<'w> DomPainter<'w> {
 				format!(
 					"<{} class={:?}>",
 					parent.tag_name(),
-					parent.class_name()
+					// never `class_name`, no string on an svg element
+					parent.get_attribute("class").unwrap_or_default()
 				)
 			})
 			.unwrap_or_else(|| "the page's roots".into());
@@ -965,6 +966,26 @@ mod test {
 		let first = element(app.world_mut(), "li");
 		node_of(app.world(), first)
 			.xpect_eq(kept.dyn_into::<web_sys::Node>().unwrap());
+	}
+
+	/// A mismatch inside an `<svg>` is replaced as one in html is.
+	///
+	/// REGRESSION: naming the parent for the log read its `className`, on an
+	/// svg element an object rather than a string, and the page trapped.
+	#[beet_core::test(browser)]
+	fn a_mismatch_in_an_svg_is_replaced_in_place() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<svg class="beet"><circle r="2"></circle></svg>
+		});
+		let target = container();
+		target.set_inner_html(
+			"<svg class=\"beet\"><rect width=\"2\"></rect></svg>",
+		);
+		adopt(&mut app, host, &target).replaced.xpect_eq(1);
+		target
+			.inner_html()
+			.xpect_eq(ssr_html(app.world_mut(), host));
 	}
 
 	/// A control served before its world filled it takes the world's value,

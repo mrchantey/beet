@@ -18,8 +18,8 @@ use crate::prelude::*;
 /// `audio/wav` and `text/vtt` with a timeline's mix down and cues
 /// ([`WavRenderer`], [`WebVttRenderer`]), with `opus` `audio/ogg` too
 /// ([`OggOpusRenderer`]). With `player` it shows each running action's cues
-/// as [`Subtitles`] and plays a [`StaticPlayer`] live on a runtime's surface
-/// ([`BakedPlayer`]).
+/// as [`Subtitles`] and plays a [`StaticPlayer`] and an [`InstancePlayer`]
+/// live on a runtime's surface ([`BakedPlayer`]).
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -92,10 +92,11 @@ impl Plugin for VectorPlugin {
 			#[cfg(feature = "std")]
 			app.register_type::<beet_av::prelude::Speaker>();
 		}
-		// a static player, played from its baked timeline on a runtime's
+		// the players, played from their baked timelines on a runtime's
 		// surface, and cues shown as text in the picture
 		#[cfg(feature = "static_player")]
-		app.install_types::<StaticPlayer>()
+		app.install_types::<(StaticPlayer, InstancePlayer)>()
+			.register_type::<PlayerInstance>()
 			.register_type::<PlayerPoster>()
 			.register_type::<PlayerSpeaker>()
 			.register_type_data::<StaticPlayer, ReflectLazyReferences>();

@@ -16,7 +16,7 @@ It holds seven things:
 - **Tweens**: actions changing a value on their clock, the actions inserting an instance of a document and removing an entity, the live player writing them each frame, and the baker running a document's actions at once into its timeline.
 - **Frames**: one instant of a timeline drawn to pixels, or a sheet of several, which is how `beet render --accept=image/png` draws a picture.
 - **Audio**: a clip played as an action, its fades changes of its gain, and the cues beside whatever they caption, mixed live on a declared speaker and mixed down from a baked timeline by one mixer, which is how `beet render --accept=audio/wav` writes a document's sound, `--accept=audio/ogg` the same sound compressed and `--accept=text/vtt` its subtitles.
-- **Player**: a document's picture and sound played together, as its derived files on a page with no runtime (`<StaticPlayer/>`) and sampled from its baked timeline where the page has one.
+- **Player**: a document's picture and sound played together, as its derived files on a page with no runtime (`<StaticPlayer/>`) and sampled from its baked timeline where the page has one, or an instance played beside the controls editing it (`<InstancePlayer/>`).
 - **Video**: a document's timeline exported as an mp4 with its sound and subtitles, each frame drawn as a png frame is and encoded by `ffmpeg`, which is how `beet export-video` writes one.
 
 Its reference is the [crate README](https://docs.rs/beet_vector).

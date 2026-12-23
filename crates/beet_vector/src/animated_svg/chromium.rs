@@ -487,9 +487,10 @@ fn fixtures() -> AbsPath {
 }
 
 /// A browser showing `svgs` inline in a served page of their own, each
-/// filling a [`SIZE`] square at its corner, one over another, so Chromium
-/// plays each from load, then paused: SMIL's clocks, and every css
-/// animation, kept from the start since a finished one leaves the list.
+/// filling a [`SIZE`] square at its corner, one over another, held at its
+/// start to be seeked: SMIL's clocks paused, and every css animation loaded
+/// paused, since one that ends before it is paused shows its end past its
+/// first seek.
 async fn page(svgs: &[String], name: &str) -> Browser {
 	let pictures = svgs
 		.iter()
@@ -503,6 +504,7 @@ async fn page(svgs: &[String], name: &str) -> Browser {
 			 html,body{{margin:0;background:white}}\
 			 .picture{{position:absolute;inset:0}}\
 			 .picture>svg{{display:block;width:{SIZE}px;height:{SIZE}px}}\
+			 .picture *{{animation-play-state:paused!important}}\
 			 </style></head><body>{pictures}</body></html>"
 		),
 	)

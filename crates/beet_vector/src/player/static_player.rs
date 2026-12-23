@@ -1,5 +1,6 @@
 //! [`StaticPlayer`], an animated svg playing with its sound on a page with no
 //! runtime.
+use super::instance_player::player_controls;
 use crate::prelude::*;
 use beet_ui::prelude::*;
 
@@ -59,26 +60,7 @@ pub fn StaticPlayer(
 	rsx! {
 		<figure data-poster={poster.name()} {(PlayerDocument(src), poster, OnSpawn::insert_option(speaker.map(PlayerSpeaker)))}>
 			<InlineSvg src={svg}/>
-			<figcaption aria-live="polite"/>
-			<div>
-				<button
-					type="button"
-					aria-label="Play"
-					{Classes::new([classes::BTN, classes::BTN_TONAL])}
-					{PlayerToggle}
-				>"Play"</button>
-				<input
-					type="range"
-					aria-label="Seek"
-					min="0"
-					max="0"
-					step="0.01"
-					{Value::Float(0.)}
-					{Classes::new([classes::SLIDER])}
-					{SliderInput}
-					{PlayerSeek}
-				/>
-			</div>
+			{player_controls()}
 			<audio src={audio} preload="auto" {StaticForm}>
 				<track kind="captions" src={cues}/>
 			</audio>

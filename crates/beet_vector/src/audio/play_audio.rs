@@ -161,13 +161,17 @@ impl PlayAudio {
 		);
 	}
 
-	/// The wav `src` in the store `entity` resolves, decoded.
+	/// The wav `src` in the store `entity` resolves, decoded, or as another
+	/// build of its document read it ([`ReadMedia`]).
 	async fn read(
 		entity: &AsyncEntity,
 		src: &FwdPath,
 	) -> Result<Arc<AudioFrame>> {
 		let named =
 			|err: BevyError| bevyhow!("`<PlayAudio src=\"{src}\">` {err}");
+		if let Some(clip) = ReadMedia::clip(entity, src).await? {
+			return Ok(clip);
+		}
 		let media_type = MediaType::from_path(src.as_str());
 		if media_type != MediaType::Wav {
 			return Err(named(bevyhow!(

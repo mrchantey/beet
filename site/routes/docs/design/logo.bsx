@@ -7,7 +7,9 @@ published design `<Derive/>` draws the published logo from and every other a
 preset, beside the user's own, records of `org.beet.site.logo` (`main.bsx`),
 all of them values of `design/Logo.bsx`'s fields. The open design is edited
 in a draft, its edit carried in the url, and drawn by the same
-`scripts/logo.js` the derivation runs, in the user's tones.
+`scripts/logo.js` the derivation runs, in the user's tones. The splash beside
+it is `design/LogoSplash.bsx` over the same draft's parts, playing and
+scrubbing as the design changes.
 -->
 <article {RouteMeta{visibility: RouteVisibility::Unlisted}}>
 	<h1>Logo</h1>
@@ -28,6 +30,8 @@ in a draft, its edit carried in the url, and drawn by the same
 	      flex-grow=1.0
 	      flex-basis=Rem(18.0)
 	      min-width=Rem(0.0) />
+	<!-- beside the panel it stays in view as the panel scrolls, scrolling
+	     itself where the window is shorter than it is -->
 	<Rule class="logo-stage"
 	      display=Flex
 	      flex-direction=Vertical
@@ -36,8 +40,13 @@ in a draft, its edit carried in the url, and drawn by the same
 	      flex-basis=Rem(16.0)
 	      min-width=Rem(0.0)
 	      position=Sticky
-	      top=Rem(1.0) />
-	<Rule class="logo-stage" media="max-width: 960px" position=Static />
+	      top=Rem(1.0)
+	      max-height=ViewportHeight(90.0)
+	      overflow-y=Auto />
+	<!-- stacked over the panel it flows with the page, whole -->
+	<Rule class="logo-stage" media="max-width: 960px" position=Static max-height=Percent(100.0) overflow-y=Visible />
+	<!-- small enough to sit in view beneath the logo -->
+	<Rule class="logo-splash" max-width=Rem(14.0) />
 	<!-- a row of buttons, spaced by the panel's gap rather than a margin -->
 	<Rule class="logo-actions"
 	      display=Flex
@@ -101,6 +110,14 @@ in a draft, its edit carried in the url, and drawn by the same
 	<section class="logo-designer" {Draft}>
 		<div class="logo-stage" {RecordRef($entity:designs)}>
 			<Instance document="design/Logo.bsx" props=$record>
+				<!-- a terminal has no player to show it by -->
+				<h2 class=["text-title-medium", "terminal-hidden"]>Splash</h2>
+				<div class=["logo-splash", "terminal-hidden"] {ScriptRecord{src:"scripts/logo.js", call:"BeetLogo.parts", input:$record}}>
+					<InstancePlayer speaker="default">
+						<Instance document="design/LogoSplash.bsx" props=$record/>
+					</InstancePlayer>
+				</div>
+				<p class=["text-body-small", "terminal-hidden"]>The open design's splash. It draws solid parts, so an outline, a gradient or stripes leave it on the last design it could draw.</p>
 				<h2 class="text-title-medium">Icon previews</h2>
 				<p class="text-body-small">The outer triangle fixes the center at every zoom. The circle preview uses the regular icon, while the maskable preview adds padding for launcher crops.</p>
 				<div class="logo-icons">

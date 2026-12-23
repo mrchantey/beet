@@ -687,15 +687,16 @@ vector_raster = ["vector", "beet_vector/raster", "beet_router?/vector"]
 # timeline as its own SMIL animation, answered as `image/svg+xml` by a render
 # accepting it, and derived by `<AnimatedSvgDerivation/>`.
 vector_animated_svg = ["vector", "beet_vector/animated_svg", "beet_router?/vector"]
-# The `<StaticPlayer/>` declaration (beet_vector's `static_player`), an
-# animated svg and its sound played on a page with no runtime: what every
+# The `<StaticPlayer/>` and `<InstancePlayer/>` declarations (beet_vector's
+# `static_player`), an animated svg and its sound played on a page with no
+# runtime and an instance a runtime plays: what every
 # binary rendering such a page needs, with no audio of its own.
 vector_static_player = ["vector", "beet_vector/static_player"]
 # Sound and words over time played (beet_vector's `audio` and `player`):
 # `<PlayAudio>` played live on a declared `Speaker`, `<Cues>` shown as
 # `<Subtitles/>`, a timeline's mix down and cues answered as `audio/wav` and
-# `text/vtt` by a render accepting them, and a `<StaticPlayer/>` played from
-# its baked timeline where a runtime shows it. Builds no C, so a browser
+# `text/vtt` by a render accepting them, and either player played from its
+# baked timeline where a runtime shows it. Builds no C, so a browser
 # runtime plays a page's players live.
 vector_player = ["vector_static_player", "beet_vector/player"]
 # `vector_player` with what derives a document's sound: `audio/ogg`, building

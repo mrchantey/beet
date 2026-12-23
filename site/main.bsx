@@ -416,12 +416,12 @@ binary serves the records and the comments (`atproto`).
      browser runtime its live pages boot (`just build-wasm-site`, or the
      deploy's `<WasmRuntime/>`), the page set with the embedded engine, so a
      page's scripts run in the one engine the build and the terminal run them
-     in, and the player, so the splash plays live once a page boots; the
-     service worker answering a returning user's pages; and the
+     in, and the player, so the splash plays live once a page boots and in the
+     logo designer; the service worker answering a returning user's pages; and the
      server the box runs (the deploy's `<NativeRuntime/>`). The Worker is no
      runtime of the package: its deploy builds it, with the features its
      `<CloudflareWorkerBlock>` names. Each binary rendering pages carries
-     `static_player`, so the splash page's player renders wherever it is
+     `static_player`, so the splash's players render wherever they are
      served -->
 <Package name="beet-site" version="0.0.9">
 	<Runtime name="beet-site" platform="browser" features=["web_ui", "quickjs", "player"]/>

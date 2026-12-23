@@ -432,25 +432,30 @@ impl TemplatePending {
 		})
 	}
 
-	/// What a settle is waiting on, everywhere in the world or, given a
-	/// `root`, its own dependencies and each reader at or below it: every
-	/// outstanding dependency and every [`Loading`] reader.
+	/// What a settle is waiting on within `scope`: every outstanding
+	/// dependency and every [`Loading`] reader.
 	#[cfg(all(feature = "bevy_async", feature = "std"))]
-	fn outstanding(
-		world: &mut World,
-		root: Option<Entity>,
-	) -> Vec<Outstanding> {
-		let under = root.map(|root| match world.get_entity_mut(root) {
-			Ok(mut root) => root.iter_descendants_inclusive(),
-			Err(_) => Vec::new(),
-		});
+	fn outstanding(world: &mut World, scope: SettleScope) -> Vec<Outstanding> {
+		let under = match scope {
+			SettleScope::World => None,
+			SettleScope::Root(root) | SettleScope::Tree(root) => {
+				match world.get_entity_mut(root) {
+					Ok(mut root) => root.iter_descendants_inclusive(),
+					Err(_) => Vec::new(),
+				}
+				.xsome()
+			}
+		};
 		let within = |entity: &Entity| {
 			under.as_ref().is_none_or(|under| under.contains(entity))
 		};
 		let dependencies = world
 			.query::<(Entity, &TemplatePending)>()
 			.iter(world)
-			.filter(|(entity, _)| root.is_none_or(|root| root == *entity))
+			.filter(|(entity, _)| match scope {
+				SettleScope::Root(root) => root == *entity,
+				SettleScope::World | SettleScope::Tree(_) => within(entity),
+			})
 			.flat_map(|(root, pending)| {
 				pending
 					.ids
@@ -483,11 +488,11 @@ impl TemplatePending {
 	/// frames reaches what binds it before a settle returns, as it does
 	/// before a render, even in a world that never updates.
 	#[cfg(all(feature = "bevy_async", feature = "std"))]
-	fn caught_up(world: &mut World, root: Option<Entity>) -> Vec<Outstanding> {
+	fn caught_up(world: &mut World, scope: SettleScope) -> Vec<Outstanding> {
 		// apply queued registrations so a just-inserted dependency counts.
 		world.flush();
 		Self::sweep_dropped(world);
-		let outstanding = Self::outstanding(world, root);
+		let outstanding = Self::outstanding(world, scope);
 		// a dependency or a read in flight lands of its own accord
 		if outstanding
 			.iter()
@@ -499,7 +504,7 @@ impl TemplatePending {
 		RecordSync::settle(world);
 		world.flush();
 		Self::sweep_dropped(world);
-		Self::outstanding(world, root)
+		Self::outstanding(world, scope)
 	}
 
 	/// The message a bounded settle fails with: every outstanding dependency
@@ -520,6 +525,19 @@ impl TemplatePending {
 			outstanding.len(),
 		)
 	}
+}
+
+/// What a settle waits on the arrival of.
+#[cfg(all(feature = "bevy_async", feature = "std"))]
+#[derive(Debug, Clone, Copy)]
+enum SettleScope {
+	/// Everything in the world.
+	World,
+	/// The dependencies of the one build this is the root of, and each
+	/// reader at or below it.
+	Root(Entity),
+	/// The dependencies of every build at or below this, and each reader.
+	Tree(Entity),
 }
 
 /// One thing a settle waits on.
@@ -756,8 +774,9 @@ impl TemplatePending {
 	pub async fn settle(world: &AsyncWorld) {
 		let mut last_warn = Instant::now();
 		loop {
-			let pending =
-				world.with(|world| Self::caught_up(world, None).len()).await;
+			let pending = world
+				.with(|world| Self::caught_up(world, SettleScope::World).len())
+				.await;
 			if pending == 0 {
 				return;
 			}
@@ -781,7 +800,8 @@ impl TemplatePending {
 			let pending = root
 				.world()
 				.with(move |world| {
-					!Self::caught_up(world, Some(entity)).is_empty()
+					!Self::caught_up(world, SettleScope::Root(entity))
+						.is_empty()
 				})
 				.await;
 			if !pending {
@@ -808,10 +828,39 @@ impl TemplatePending {
 		world: &AsyncWorld,
 		deadline: Duration,
 	) -> Result {
+		Self::settle_scope_before(world, SettleScope::World, deadline).await
+	}
+
+	/// [`Self::settle_before`] for the tree at `root` alone: every
+	/// [`TemplatePending`] set and [`Loading`] reader at or below it, so a
+	/// caller building beside a live page waits on nothing the page is still
+	/// reading. Returns too once `root` is gone.
+	///
+	/// ## Errors
+	/// Errors once `deadline` elapses, naming what is still arriving.
+	pub async fn settle_tree_before(
+		root: &AsyncEntity,
+		deadline: Duration,
+	) -> Result {
+		Self::settle_scope_before(
+			root.world(),
+			SettleScope::Tree(root.id()),
+			deadline,
+		)
+		.await
+	}
+
+	/// Awaits nothing arriving within `scope`, failing once `deadline`
+	/// elapses.
+	async fn settle_scope_before(
+		world: &AsyncWorld,
+		scope: SettleScope,
+		deadline: Duration,
+	) -> Result {
 		let started = Instant::now();
 		loop {
 			let outstanding =
-				world.with(|world| Self::caught_up(world, None)).await;
+				world.with(move |world| Self::caught_up(world, scope)).await;
 			if outstanding.is_empty() {
 				return Ok(());
 			}
@@ -848,7 +897,7 @@ impl TemplatePending {
 		let mut last_warn = Instant::now();
 		loop {
 			AsyncRunner::settle_async_tasks(world).await;
-			let pending = Self::caught_up(world, None).len();
+			let pending = Self::caught_up(world, SettleScope::World).len();
 			if pending == 0 {
 				return;
 			}
@@ -1038,6 +1087,40 @@ mod test {
 			.await
 			.unwrap();
 		app.world().get::<Loading>(reader).xpect_none();
+	}
+
+	/// A tree's settle waits on a build and a reader beneath its root, and on
+	/// nothing beside it.
+	#[crate::test]
+	async fn settle_tree_before_waits_on_its_tree_alone() {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin, TemplatePlugin));
+		let world = app.world_mut();
+		world.spawn((Loading::Pending, Name::new("recipe/borscht.json")));
+		let root = world.spawn_empty().id();
+		let nested = world.spawn(ChildOf(root)).id();
+		let settle = async move |world: AsyncWorld| {
+			TemplatePending::settle_tree_before(
+				&world.entity(root),
+				Duration::from_millis(50),
+			)
+			.await
+		};
+		world.run_async_local_then(settle).await.unwrap();
+		world
+			.entity_mut(nested)
+			.entry::<TemplatePending>()
+			.or_default()
+			.get_mut()
+			.register(PendingKind::Passive, "<PlayAudio src=\"hum.wav\">");
+		world
+			.run_async_local_then(settle)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("<PlayAudio src=\"hum.wav\">")
+			.xnot()
+			.xpect_contains("borscht");
 	}
 
 	/// With nothing outstanding the bounded settle returns immediately, ie the

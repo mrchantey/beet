@@ -242,11 +242,11 @@ web_ui = ["web", "beet/scripting", "beet/compile"]
 # dependency table below), so this feature only changes a wasm one.
 quickjs = ["beet/quickjs"]
 # A page's `<StaticPlayer/>` rendered as its static form, an animated svg
-# beside its sound, composed onto a binary serving pages that hold one, as
+# beside its sound, and its `<InstancePlayer/>` as its picture, composed onto a binary serving pages that hold one, as
 # `quickjs` is (`features={["web_sw", "static_player"]}`). Without it such a
 # player is held unregistered and renders nothing.
 static_player = ["beet/vector_static_player"]
-# A page's `<StaticPlayer/>` played live in a browser runtime
+# A page's `<StaticPlayer/>` or `<InstancePlayer/>` played live in a browser runtime
 # (`features={["web_ui", "quickjs", "player"]}`): the document built, baked
 # and sampled in the tab, following the visitor's theme, its sound on the
 # browser's speaker (`beet/av_media_devices`).

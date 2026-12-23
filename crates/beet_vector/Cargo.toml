@@ -39,12 +39,13 @@ audio = ["action", "dep:beet_av", "beet_av/resample", "dep:beet_net"]
 # The `audio/ogg` renderer, a timeline's sound as Ogg Opus, the form a page
 # plays. Builds libopus, so it needs CMake and a C compiler.
 opus = ["audio", "beet_av/opus"]
-# The `<StaticPlayer/>` declaration alone, the markup a page with no runtime
-# plays an animated svg and its sound with: what every binary rendering such
-# a page needs, and no audio.
+# The `<StaticPlayer/>` and `<InstancePlayer/>` declarations alone, the markup
+# a page with no runtime plays an animated svg and its sound with and the
+# markup a runtime plays an instance from: what every binary rendering such a
+# page needs, and no audio.
 static_player = ["ui", "beet_ui/net", "beet_ui/scene"]
 # The players: `Subtitles`, a picture's cues shown as text in it, and the
-# `BakedPlayer` a runtime plays a `<StaticPlayer/>` with.
+# `BakedPlayer` a runtime plays either declaration with.
 player = ["static_player", "audio"]
 # Video: a picture's timeline exported as an mp4, its frames drawn by the
 # raster and encoded with its sound and cues by `ffmpeg`, which it runs, so

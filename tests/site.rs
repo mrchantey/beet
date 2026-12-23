@@ -753,23 +753,7 @@ mod browser_only {
 			.await
 			.unwrap();
 		host.painted(SPLASH).await;
-		// live once the static form is removed and the bake adopted, its
-		// slider then reaching the timeline's end
-		BrowserHost::poll_work(async || {
-			let live = host
-				.evaluate_value(
-					"document.querySelector('figure audio') === null\
-					 && Number(document.querySelector('figure input[type=range]').max) > 0",
-				)
-				.await?
-				.as_bool()?;
-			Ok(match live {
-				true => core::ops::ControlFlow::Break(()),
-				false => core::ops::ControlFlow::Continue(()),
-			})
-		})
-		.await
-		.unwrap();
+		splash_live(&host).await;
 		let opened = BrowserHost::poll_work(async || {
 			let shown = splash_picture(&host).await?;
 			Ok(match shown.agreement(&statics[left])?.agrees_as_shapes() {
@@ -816,6 +800,159 @@ mod browser_only {
 		.await
 		.unwrap();
 		host.close().await;
+	}
+
+	/// The logo designer booted, its splash playable.
+	async fn designer_splash() -> BrowserHost {
+		let mut host = browser().await;
+		host.set_viewport(1280, 1000).await.unwrap();
+		host.load(LOGO).await;
+		host.painted(LOGO).await;
+		splash_live(&host).await;
+		host
+	}
+
+	/// A knob changed on the designer moves its splash's shapes with the
+	/// logo, whose published design it is discarded back to.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
+	async fn a_knob_moves_the_designers_splash() {
+		let mut host = designer_splash().await;
+		let shapes = async |host: &BrowserHost| {
+			host.evaluate_value(
+				"[...document.querySelectorAll('figure svg path')].map(path => path.getAttribute('d')).join()",
+			)
+			.await
+			.unwrap()
+			.to_string()
+		};
+		let changed_from = async |host: &BrowserHost, before: &str| {
+			BrowserHost::poll_work(async || {
+				let now = shapes(host).await;
+				Ok(match now != before {
+					true => core::ops::ControlFlow::Break(now),
+					false => core::ops::ControlFlow::Continue(()),
+				})
+			})
+			.await
+			.unwrap()
+		};
+		let published = shapes(&host).await;
+		published.xref().xpect_contains("M");
+		host.click_control_of("Gap", 0).await;
+		host.type_text("5").await;
+		host.press(Key::Tab).await;
+		let changed = changed_from(&host, &published).await;
+		host.wait_for_location("beets.gap=0.155").await;
+		host.click_text("Discard").await;
+		changed_from(&host, &changed).await.xpect_eq(published);
+		host.close().await;
+	}
+
+	/// The designer's splash sought to a time shows the frame the splash
+	/// page's static form does then, the published design open on both.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
+	async fn the_designers_splash_scrubs() {
+		let mut host = browser().await;
+		host.set_viewport(1280, 1000).await.unwrap();
+		host.load(SPLASH).await;
+		let mut statics = Vec::new();
+		for time in SPLASH_TIMES {
+			statics.push(splash_at(&host, time).await);
+		}
+		host.close().await;
+		let host = designer_splash().await;
+		// room for its picture at the size compared at
+		host.evaluate(
+			"document.querySelector('.logo-panel').style.display = 'none';\
+			 document.querySelector('.logo-splash').style.maxWidth = 'none';\
+			 Object.assign(document.querySelector('.logo-stage').style, { position: 'static', maxHeight: 'none' })",
+		)
+		.await
+		.unwrap();
+		let mut strays = Vec::new();
+		for (time, shown) in SPLASH_TIMES.into_iter().zip(&statics) {
+			let live = splash_at(&host, time).await;
+			xpect_splash_agrees(
+				&mut strays,
+				["designer", "static"],
+				time,
+				[&live, shown],
+				Agreement::agrees_as_shapes,
+			);
+		}
+		strays.xpect_empty();
+		host.close().await;
+	}
+
+	/// The designer's splash stays in view as its knobs are scrolled to, and
+	/// played it runs to its end and pauses there.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
+	async fn the_designers_splash_plays_to_its_end() {
+		let host = designer_splash().await;
+		// the button's word, and how far the slider is through its range
+		let state = async || {
+			let state = host
+				.evaluate_value(
+					"(() => { const seek = document.querySelector('figure input[type=range]');\
+					 return [document.querySelector('figure button').textContent, seek.valueAsNumber, Number(seek.max)]; })()",
+				)
+				.await?;
+			let state = state.as_list()?;
+			Ok::<_, BevyError>((
+				state[0].as_str()?.to_string(),
+				state[1].as_f64()?,
+				state[2].as_f64()?,
+			))
+		};
+		// a laptop's window, scrolled to the knobs
+		host.set_viewport(1280, 900).await.unwrap();
+		host.evaluate_value(
+			"scrollTo({ top: 600, behavior: 'instant' }), document.querySelector('figure button').getBoundingClientRect().bottom < innerHeight",
+		)
+		.await
+		.unwrap()
+		.xpect_eq(Value::Bool(true));
+		host.find("figure button").await.click().await.unwrap();
+		// part way through, then at its end
+		for (word, ended) in [("Pause", false), ("Play", true)] {
+			BrowserHost::poll_work(async || {
+				let (shown, at, end) = state().await?;
+				let reached = match ended {
+					true => (end - at).abs() < 0.05,
+					false => at > 0. && at < end,
+				};
+				Ok(match shown == word && reached {
+					true => core::ops::ControlFlow::Break(()),
+					false => core::ops::ControlFlow::Continue(()),
+				})
+			})
+			.await
+			.unwrap();
+		}
+		host.close().await;
+	}
+
+	/// Waits for the page's splash to be playable live, its static form
+	/// removed where it had one and its slider reaching the timeline's end.
+	async fn splash_live(host: &BrowserHost) {
+		BrowserHost::poll_work(async || {
+			let live = host
+				.evaluate_value(
+					"document.querySelector('figure audio') === null\
+					 && Number(document.querySelector('figure input[type=range]').max) > 0",
+				)
+				.await?
+				.as_bool()?;
+			Ok(match live {
+				true => core::ops::ControlFlow::Break(()),
+				false => core::ops::ControlFlow::Continue(()),
+			})
+		})
+		.await
+		.unwrap();
 	}
 
 	/// The splash page's picture as the tab draws it at [`SPLASH_SIZE`]
