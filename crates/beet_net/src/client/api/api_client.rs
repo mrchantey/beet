@@ -33,9 +33,9 @@ pub struct ApiRequest {
 /// - **Authorized** through its [`RequestAuth`], which is asked to recover
 ///   once where the reply is [`ApiFailureKind::Unauthorized`].
 /// - **Read** by its [`ReplyReader`], a refusal being an [`ApiError`].
-/// - **Sent again** up to three times. A [`Throttled`] call did not happen, so
-///   it waits until the vendor's own time, or by [`Backoff`] where none is
-///   named, whatever its [`Resend`]. An [`Unavailable`] or a lost connection is
+/// - **Sent again** as its [`Backoff`] has it, three attempts by default. A
+///   [`Throttled`] call did not happen, so it waits until the vendor's own
+///   time, or by the backoff where none is named, whatever its [`Resend`]. An [`Unavailable`] or a lost connection is
 ///   sent again where the [`Resend`] allows it, and is otherwise an
 ///   [`OutcomeUnknown`] saying where to look, unless the request never left
 ///   ([`RequestNotSent`]). A wait past the client's patience is answered as
@@ -151,6 +151,14 @@ impl ApiClient {
 	/// Hold every clone together to the pace the vendor publishes.
 	pub fn with_pace(mut self, pace: Pace) -> Self {
 		self.pace = Some(PaceKeeper::new(pace));
+		self
+	}
+
+	/// How many attempts a call has and how long apart, where the vendor names no
+	/// time. The default gives up within a second, so a quota counted by the
+	/// minute wants one that outlasts it.
+	pub fn with_backoff(mut self, backoff: Backoff) -> Self {
+		self.backoff = backoff;
 		self
 	}
 
@@ -616,6 +624,34 @@ mod test {
 			.xmap(failure);
 		(failed.kind, failed.status).xpect_eq((ApiFailureKind::Unavailable, 0));
 		product.calls().xpect_eq(3);
+	}
+
+	/// A vendor naming no time is asked as often as the client's backoff has it.
+	#[beet_core::test]
+	async fn outlasts_a_throttle() {
+		let throttled = || (0..4).map(|_| status(429));
+		let product = Product::new(throttled());
+		product
+			.client(NoAuth)
+			.send("read", Request::get("/cards"), Resend::Safe)
+			.await
+			.xmap(failure)
+			.kind
+			.xpect_eq(ApiFailureKind::Throttled);
+		product.calls().xpect_eq(3);
+
+		let product = Product::new(throttled().chain([status(200)]));
+		product
+			.client(NoAuth)
+			.with_backoff(Backoff::new(
+				5,
+				Duration::from_millis(1),
+				Duration::from_millis(5),
+			))
+			.send("read", Request::get("/cards"), Resend::Safe)
+			.await
+			.unwrap();
+		product.calls().xpect_eq(5);
 	}
 
 	/// A wait past the client's patience is the error, holding the time.

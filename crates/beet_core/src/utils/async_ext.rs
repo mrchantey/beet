@@ -117,7 +117,7 @@ pub async fn catch_panic<Out>(
 				Ok(output) => output,
 				Err(payload) => Err(bevyhow!(
 					"panicked: {}",
-					display_ext::try_downcast_str(&payload)
+					display_ext::try_downcast_str(payload.as_ref())
 						.unwrap_or_else(|| "unknown panic".to_string())
 				)),
 			}
@@ -498,6 +498,21 @@ mod test {
 		.await
 		.unwrap()
 		.xpect_eq(42);
+	}
+
+	/// What was said in the panic is what the error says.
+	#[cfg(all(feature = "std", panic = "unwind"))]
+	#[crate::test]
+	async fn catch_panic_names_the_payload() {
+		for said in [
+			async_ext::catch_panic(async { panic!("as a str") }).await,
+			async_ext::catch_panic(async { panic!("as a {}", "str") }).await,
+		] {
+			let said: Result<()> = said;
+			said.unwrap_err()
+				.to_string()
+				.xpect_contains("panicked: as a str");
+		}
 	}
 
 	/// The bounded join runs every future and keeps iteration order, while never
