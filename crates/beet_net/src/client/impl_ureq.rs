@@ -702,6 +702,7 @@ mod test {
 	}
 
 	/// A method HTTP itself does not define goes out with its body, ie WebDAV's.
+	#[cfg(feature = "hyper")]
 	#[beet_core::test]
 	async fn sends_extension_methods() {
 		let (server, on_spawn) =

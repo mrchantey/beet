@@ -47,6 +47,9 @@ async fn verifies_client() {
 	)
 	.await
 	.unwrap();
+	// a deployed Worker answers a cold write in up to about 5s, longer when
+	// a request waits out an isolate's stale turn (`FetchSlot::STALE`)
+	page.set_timeout(Duration::from_secs(30));
 	let console = page.console().await.unwrap();
 	let responses = page.responses().await.unwrap();
 	// desktop viewport: the headless default (800x600) collapses the

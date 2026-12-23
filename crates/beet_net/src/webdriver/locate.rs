@@ -30,14 +30,15 @@ impl Locator<'_> {
 	}
 }
 
-/// Issue a single `browsingContext.locateNodes`, returning an [`WebElement`]
-/// per matched node.
+/// Issue a single `browsingContext.locateNodes`, returning a [`WebElement`]
+/// per matched node, each keeping `timeout` as its auto-wait deadline.
 pub(crate) async fn locate_nodes(
 	session: &Session,
 	context_id: &str,
 	locator: &Locator<'_>,
 	start_node: Option<&WebElement>,
 	max_count: Option<u64>,
+	timeout: Duration,
 ) -> Result<Vec<WebElement>> {
 	let mut params = value!({
 		"context": context_id,
@@ -55,7 +56,9 @@ pub(crate) async fn locate_nodes(
 		.as_list()
 		.map_err(|_| bevyhow!("locateNodes: missing nodes array"))?
 		.iter()
-		.map(|node| WebElement::from_node_value(session, context_id, node))
+		.map(|node| {
+			WebElement::from_node_value(session, context_id, timeout, node)
+		})
 		.collect::<Result<Vec<_>>>()
 }
 
@@ -85,7 +88,14 @@ pub(crate) async fn find_polling(
 	loop {
 		let expired = start.elapsed() >= timeout;
 		let located =
-			locate_nodes(session, context_id, locator, start_node, Some(1))
+			locate_nodes(
+				session,
+				context_id,
+				locator,
+				start_node,
+				Some(1),
+				timeout,
+			)
 				.await
 				.map(|nodes| nodes.into_iter().next());
 		match located {
@@ -146,6 +156,7 @@ impl Page {
 			&Locator::Css(selector),
 			None,
 			None,
+			self.timeout(),
 		)
 		.await
 	}
@@ -153,14 +164,14 @@ impl Page {
 
 impl WebElement {
 	/// Find the first descendant matching the css `selector`, polling until
-	/// one appears (the page-default timeout).
+	/// one appears, bounded by [`Self::timeout`].
 	pub async fn try_find(&self, selector: &str) -> Result<WebElement> {
 		find_polling(
 			self.session(),
 			self.context_id(),
 			&Locator::Css(selector),
 			Some(self),
-			poll_ext::DEFAULT_TIMEOUT,
+			self.timeout(),
 		)
 		.await
 	}
@@ -177,6 +188,7 @@ impl WebElement {
 			&Locator::Css(selector),
 			Some(self),
 			None,
+			self.timeout(),
 		)
 		.await
 	}

@@ -21,8 +21,6 @@ Compare against the declared DNS and resource set. Tofu renders the box, the buc
 
 A code-only release changes nothing in the plan. The Worker uploads a new version with the release in its `vars`, and the box's bootstrap pointer moves without replacing it. A rolled SSH host key changes the write-only parameter version in place. A deliberate machine `user_data` change replaces the box and rolls its runtime access key. In that case, confirm the plan also reapplies the instance firewall and static IP attachment, and allow for cloud-init and a brief ssh outage.
 
-The cutover deploy of a stage still on the old topology (SKILL.md, "Before deploying") plans exactly these changes and no others: the R2 `package` and `cold-archive` buckets and the cold archive's lock added; the parameters of the runtime key and the parked R2 pairs added, with the box's policy gaining `ssm:GetParameter` on them; the box replaced for its `user_data` (the R2 fetch and its credentials profile); the apex's proxied record (and on prod `www`'s) removed for the Worker's custom domain; and the rollup Lambda, its role, policies, log group and schedule removed. The Dynamo table and the S3 `package` and `archive` buckets refresh unchanged.
-
 ## Run a long apply
 
 A full deploy can take 10–15 minutes. Run the chosen apply detached if the tool deadline could kill it, then monitor the log until it records the real exit code. For example, from the workspace root during the prod step:
@@ -73,13 +71,13 @@ If teardown is blocked by credentials, relay the refusal verbatim. If resources 
 The Worker is the origin of every web name. Tail it live with `wrangler tail beet-site--<stage>--site` under the operator's `wrangler login` (the deploy's log names the version it uploaded).
 
 - A `500` on every page with `failed to load entry` names the release the Worker could not boot. Check that the release in its `vars` is in the package bucket and that its blobs hash to their cids. A push skips a blob the bucket already holds, so an altered blob stays until rewritten.
-- Error `1102` or "Worker exceeded resource limits" is the Free plan's CPU limit (the `workers-deploy` plan's decision D13). Record the request and its duty.
+- Error `1102` or "Worker exceeded resource limits" is the CPU limit of Workers Free, the plan the site runs on. Record the request and its duty.
 - A `401` in the box's log from `_tables` means the box and the Worker hold different runtime keys. Both read the stack's ring at start, so a redeploy of the Worker after a key roll realigns them.
 - A cached page that should have changed without a new release is purged through the signed `<PurgeCache/>` route. A new release needs no purge, since the cache is keyed per Worker version.
 
 ## Diagnose a bad origin
 
-One Lightsail box per stage runs the ssh terminal and the native runtime behind it, with Caddy still answering the apex it no longer publishes, unreached until a rollback moves its record back. Its certificates for that apex cannot renew while the Worker holds the name, which Caddy logs and which matters only on a rollback. `release.env` in the machine bucket pins the package release and its runtime. The release step verifies the running CID, a successful loopback request, and stable `NRestarts`; it cannot see Caddy, DNS, or the edge certificate state. A single failed loopback probe followed by a pass is not a failure; repeated 5xx responses or climbing restart counts are.
+One Lightsail box per stage runs the ssh terminal and the native runtime behind it, Caddy answering only the box's own `app.` name. `release.env` in the machine bucket pins the package release and its runtime. The release step verifies the running CID, a successful loopback request, and stable `NRestarts`; it cannot see Caddy, DNS, or the edge certificate state. A single failed loopback probe followed by a pass is not a failure; repeated 5xx responses or climbing restart counts are.
 
 - For Cloudflare `521` or `522`, inspect the origin listener and the Lightsail firewall. A rebuilt box needs the port rules reapplied, including 443 and management SSH on 2222. For `525` or `526`, inspect Caddy's TLS logs and hostname certificates. Certificates back up to the machine bucket's `caddy/` prefix and restore on rebuild. Check for a Let's Encrypt validation outage before restarting Caddy repeatedly; retries consume the hostname's validation budget.
 - Use `just beet-ssh --stage=<stage>`, then check `systemctl is-active caddy beet-site`, `ss -lntp`, `journalctl -u beet-site`, `journalctl -u caddy`, and `/var/log/cloud-init-output.log`. A first boot can take several minutes after Lightsail says `running`. If the runtime is serving on loopback but Caddy is missing, inspect the Caddy install in cloud-init before touching the runtime.
@@ -88,7 +86,7 @@ One Lightsail box per stage runs the ssh terminal and the native runtime behind 
 
 ## Move a host back to the box
 
-A host is published by the one compute its `<DnsRecord>` sits under, so moving the apex from the Worker back to the box is moving its record and deploying. The Worker's custom domain holds the zone record, and the apply that publishes the box's record runs before the Worker's upload, so remove the custom domain by hand first (`DELETE /accounts/<account>/workers/domains/<domain id>`, its id from `GET /accounts/<account>/workers/domains?service=<worker>`), then deploy. The host is dark between the two. During the `workers-deploy` migration this is its backend rollback (that plan's `migration.md`), which also moves the tables.
+A host is published by the one compute its `<DnsRecord>` sits under, so moving the apex from the Worker back to the box is moving its record and deploying. The Worker's custom domain holds the zone record, and the apply that publishes the box's record runs before the Worker's upload, so remove the custom domain by hand first (`DELETE /accounts/<account>/workers/domains/<domain id>`, its id from `GET /accounts/<account>/workers/domains?service=<worker>`), then deploy. The host is dark between the two.
 
 ## Recover an interrupted apply
 

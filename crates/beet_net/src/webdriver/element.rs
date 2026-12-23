@@ -1,4 +1,5 @@
 use beet_core::prelude::*;
+use core::time::Duration;
 
 use super::Session;
 
@@ -15,12 +16,16 @@ use super::Session;
 ///
 /// If the node is removed from the DOM the reference goes stale and helpers
 /// surface the driver error.
+///
+/// An element keeps the auto-wait deadline of the [`Page`](super::Page) it
+/// was found from, bounding its own [`find`](Self::find) and async matchers.
 #[derive(Debug, Clone)]
 pub struct WebElement {
 	session: Session,
 	context_id: String,
 	handle: Option<String>,
 	shared_id: Option<String>,
+	timeout: Duration,
 }
 
 impl WebElement {
@@ -28,6 +33,7 @@ impl WebElement {
 	fn new(
 		session: &Session,
 		context_id: &str,
+		timeout: Duration,
 		handle: Option<String>,
 		shared_id: Option<String>,
 	) -> Self {
@@ -37,6 +43,7 @@ impl WebElement {
 			context_id: context_id.to_string(),
 			handle,
 			shared_id,
+			timeout,
 		}
 	}
 
@@ -46,6 +53,7 @@ impl WebElement {
 	pub(crate) fn from_bidi_response(
 		session: &Session,
 		context_id: &str,
+		timeout: Duration,
 		resp: &Value,
 	) -> Option<Self> {
 		let field = |name: &str| {
@@ -57,7 +65,7 @@ impl WebElement {
 		let handle = field("handle");
 		let shared_id = field("sharedId");
 		(handle.is_some() || shared_id.is_some())
-			.then(|| Self::new(session, context_id, handle, shared_id))
+			.then(|| Self::new(session, context_id, timeout, handle, shared_id))
 	}
 
 	/// Construct from a top-level node remote value, eg an entry of
@@ -65,6 +73,7 @@ impl WebElement {
 	pub(crate) fn from_node_value(
 		session: &Session,
 		context_id: &str,
+		timeout: Duration,
 		node: &Value,
 	) -> Result<Self> {
 		let field =
@@ -77,7 +86,7 @@ impl WebElement {
 				node.to_json_string()
 			);
 		}
-		Self::new(session, context_id, handle, shared_id).xok()
+		Self::new(session, context_id, timeout, handle, shared_id).xok()
 	}
 
 	/// The `RemoteReference` for `script.callFunction`'s `this`, carrying
@@ -112,6 +121,9 @@ impl WebElement {
 	pub(crate) fn session(&self) -> &Session { &self.session }
 	/// The browsing context id this element lives in.
 	pub(crate) fn context_id(&self) -> &str { &self.context_id }
+
+	/// The auto-wait deadline of the page this element was found from.
+	pub fn timeout(&self) -> Duration { self.timeout }
 
 	/// Low-level helper: invoke a function with `this` bound to element.
 	pub(crate) async fn call_function(
@@ -315,6 +327,7 @@ impl WebElement {
 mod test {
 	use crate::webdriver::test_fixtures;
 	use beet_core::prelude::*;
+	use core::time::Duration;
 
 	#[beet_core::test(timeout_ms = 30_000)]
 	#[ignore = "smoketest"]
@@ -360,6 +373,32 @@ mod test {
 			.unwrap();
 		page.xpect_url(&page_b).await;
 		page.find("h1").await.xpect_text("Page B").await;
+
+		page.kill().await.unwrap();
+	}
+
+	/// An element waits as long as the page it was found from, so a page
+	/// given a longer deadline sees text arriving past the 4s default.
+	#[beet_core::test(timeout_ms = 30_000)]
+	#[ignore = "smoketest"]
+	async fn keeps_its_page_timeout() {
+		let url = test_fixtures::page_url(
+			"element_timeout",
+			r#"<html><body><p><span>early</span></p>
+			<script>setTimeout(() => {
+				document.querySelector('span').textContent = 'late';
+			}, 5000)</script>
+			</body></html>"#,
+		);
+		let mut page = test_fixtures::visit(&url).await;
+		let timeout = Duration::from_secs(10);
+		page.set_timeout(timeout);
+
+		let para = page.find("p").await;
+		para.timeout().xpect_eq(timeout);
+		let span = para.find("span").await;
+		span.timeout().xpect_eq(timeout);
+		span.xpect_text("late").await;
 
 		page.kill().await.unwrap();
 	}

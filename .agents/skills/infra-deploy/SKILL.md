@@ -14,16 +14,15 @@ Run Local, Dev, and Prod in that order, one sub-agent per step. Give each agent 
 Each stage is two computes over one package store and one database:
 
 - **The Worker** (`beet-site--<stage>--site`) serves the web at the stage's names (`beet.org` and `www.beet.org` on prod, `dev.beet.org` on dev), each a custom domain. The edge answers `www` with a `301` to the apex before the Worker runs. The Worker reads the release from the R2 package bucket through its `PACKAGE` binding, pinned by its `vars`, and caches pages in Workers Cache, keyed per version. It holds the tables, one Durable Object per partition in the `TABLES` namespace, and it runs the nightly rollup from a cron trigger at 03:00 UTC, writing cold days to the R2 `cold-archive` bucket.
-- **The box** (one Lightsail instance) serves the ssh terminal at the DNS-only `app.beet.org` / `app.dev.beet.org` on port 22, with its management sshd on 2222. It boots the same release from the package bucket through its parked R2 read pair, and reads and writes the tables through the Worker's signed `<ServeTables/>` mount. Caddy still answers the apex it no longer publishes (`<CaddyHost/>`), so a rollback that moves the apex's record back finds it serving.
+- **The box** (one Lightsail instance) serves the ssh terminal at the DNS-only `app.beet.org` / `app.dev.beet.org` on port 22, with its management sshd on 2222. It boots the same release from the package bucket through its parked R2 read pair, and reads and writes the tables through the Worker's signed `<ServeTables/>` mount.
 
-`<RuntimeKey/>` signs the box's requests to the mount and an operator's to the Worker's `<PurgeCache/>`. An unsigned request to either answers `401`. The previous backend (the `events` Dynamo table, the S3 `package` and `archive` buckets) stays declared beside the new one, read only as a migration source and reached by the box's `Reaches` until its data has moved and been verified.
+`<RuntimeKey/>` signs the box's requests to the mount and an operator's to the Worker's `<PurgeCache/>`. An unsigned request to either answers `401`.
 
 ## Before deploying
 
 1. Hydrate both asset trees with `just beet-shared pull` and `just site-shared pull`. The release publishes what the checkout holds, and stale source assets ship silently. The deploy builds its own runtimes, so a pull is not a substitute for a build.
 2. Check for changes against the source of the last deployed release, not just against this branch. If the infra code or deploy render changed, [compare the rendered configs](operations.md#compare-rendered-configs) before applying. Recheck the baseline against prod before the prod step.
-3. **Know whether the stage has been cut over to the Worker.** A stage whose apex is still a proxied `A` record at the box's static IP has not been. Its next deploy or `beet-sync` from a checkout holding the Worker declarations is the cutover itself: it replaces the box, moves the web names to the Worker and switches every writer to the objects. Run it only as the `workers-deploy` plan's migration (its `migration.md`), never as a routine release, and never on a Tuesday morning in Wollongong, when the week's post is published and synced.
-4. Run the chosen deploy command with `--dry-run` before applying. If it requires `--elevated`, relay the refusal verbatim and let the operator run the command it prints. Do not handle MFA or dashboard login for them. Destroy uses the same credential gate, so confirm the operator can help if dev teardown is refused. The site uses `site/secrets.toml`, not a `.env` file.
+3. Run the chosen deploy command with `--dry-run` before applying. If it requires `--elevated`, relay the refusal verbatim and let the operator run the command it prints. Do not handle MFA or dashboard login for them. Destroy uses the same credential gate, so confirm the operator can help if dev teardown is refused. The site uses `site/secrets.toml`, not a `.env` file.
 
 ## 1. Local
 

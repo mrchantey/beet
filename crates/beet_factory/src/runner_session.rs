@@ -808,20 +808,19 @@ mod test {
 	/// A Next's phase names its repositories after its verb.
 	#[beet_core::test]
 	fn reads_the_phase_repos() {
-		let folder = std::env::temp_dir().join("beet_factory_phase_repos");
-		std::fs::create_dir_all(&folder).unwrap();
-		let index = folder.join("index.md");
+		let temp = TempDir::new().unwrap();
+		let index = temp.join("index.md");
 		std::fs::write(
 			&index,
 			"# A\n\n## Next\n\nPhase: 3 (build, beet, beet_linux), the work\n",
 		)
 		.unwrap();
-		phase_repos(&index)
+		phase_repos(index.as_ref())
 			.unwrap()
 			.xpect_eq(vec!["beet".to_string(), "beet_linux".to_string()]);
 		std::fs::write(&index, "# A\n\n## Next\n\nPhase: 2 (settle)\n")
 			.unwrap();
-		phase_repos(&index).unwrap().xpect_empty();
+		phase_repos(index.as_ref()).unwrap().xpect_empty();
 	}
 
 	/// A retry waits a minute, doubling to an hour.
@@ -833,11 +832,10 @@ mod test {
 	}
 
 	/// A factory whose plan `chat` is held by the runner `r3`, its review's
-	/// summary written and its draft open.
-	fn factory() -> (PathBuf, PathBuf) {
-		let root = std::env::temp_dir()
-			.join(format!("beet_factory_sessions_{}", std::process::id()));
-		let factory = root.join("factory");
+	/// summary written and its draft open, kept until the folder drops.
+	fn factory() -> (TempDir, PathBuf, PathBuf) {
+		let temp = TempDir::new().unwrap();
+		let factory = temp.join("factory");
 		let review = factory.join("plans/started/chat/reviews/1-words");
 		std::fs::create_dir_all(&review).unwrap();
 		std::fs::write(
@@ -847,11 +845,11 @@ mod test {
 		.unwrap();
 		std::fs::write(review.join("1-summary.md"), "the summary").unwrap();
 		std::fs::write(review.join("2-draft.md"), "").unwrap();
-		let runners = root.join("runners");
+		let runners = temp.join("runners");
 		std::fs::create_dir_all(runners.join("r3/cache/factory")).unwrap();
 		std::fs::write(runners.join("r3/cache/factory/held"), "chat\n")
 			.unwrap();
-		(factory, runners)
+		(temp, factory.into(), runners.into())
 	}
 
 	/// A harness answering each prompt `done: <its last block>`, the
@@ -943,6 +941,19 @@ mod test {
 		world.query::<&SessionState>().iter(world).next().copied()
 	}
 
+	/// Whether both of the session's actors have joined its thread, so a
+	/// post made now follows the note of their joining.
+	fn joined(world: &mut World) -> bool {
+		world.query::<&ThreadRecords>().iter(world).any(|records| {
+			records
+				.posts()
+				.iter()
+				.filter(|post| post.kind() == &PostKind::SessionOpened)
+				.count()
+				== 2
+		})
+	}
+
 	/// Whether the session's thread holds a post saying `text`.
 	fn holds(world: &mut World, text: &str) -> bool {
 		let session = world
@@ -962,7 +973,7 @@ mod test {
 	/// reply submitted is delivered as its next prompt.
 	#[beet_core::test]
 	fn takes_up_a_session_and_delivers_its_reply() {
-		let (factory, runners) = factory();
+		let (_temp, factory, runners) = factory();
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<(beet_thread::prelude::ThreadPlugin, FactoryPlugin)>(
@@ -1001,14 +1012,7 @@ mod test {
 			.unwrap();
 		let fake = fake_harness(app.world_mut());
 		app.world_mut().entity_mut(harness).insert(fake);
-		pump_until(&mut app, "opened its thread", |world| {
-			let session = world
-				.query_filtered::<Entity, With<RunnerSession>>()
-				.iter(world)
-				.next()
-				.unwrap();
-			RunnerSession::window(world, session).is_some()
-		});
+		pump_until(&mut app, "opened its thread", joined);
 		let session = app
 			.world_mut()
 			.query_filtered::<Entity, With<RunnerSession>>()
@@ -1048,7 +1052,7 @@ mod test {
 	/// a clean answer clears the retry.
 	#[beet_core::test]
 	fn prompts_again_after_an_error() {
-		let (factory, runners) = factory();
+		let (_temp, factory, runners) = factory();
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<(beet_thread::prelude::ThreadPlugin, FactoryPlugin)>(
@@ -1085,14 +1089,7 @@ mod test {
 			.unwrap();
 		let fake = fake_harness_failing(app.world_mut(), 1);
 		app.world_mut().entity_mut(harness).insert(fake);
-		pump_until(&mut app, "opened its thread", |world| {
-			let session = world
-				.query_filtered::<Entity, With<RunnerSession>>()
-				.iter(world)
-				.next()
-				.unwrap();
-			RunnerSession::window(world, session).is_some()
-		});
+		pump_until(&mut app, "opened its thread", joined);
 		let session = app
 			.world_mut()
 			.query_filtered::<Entity, With<RunnerSession>>()

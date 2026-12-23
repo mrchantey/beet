@@ -180,7 +180,7 @@ with the verbs it hosts) adds the tofu lifecycle routes
 stack hosts it, plus the two lifecycle verbs that run the `<Group>`s it names:
 `deploy` forward and `destroy` in reverse.
 
-The deploy publishes a version. Its group applies once per layer, and the order is the point: `<EnsureRuntimeKey/>` mints the package's runtime key ahead of the first apply that renders a reader of it, and `<TofuApply layer="storage"/>` brings up the package store, the archive buckets, the analytics table the migration reads and the box's machine bucket. `<NativeRuntime/>` and `<WasmRuntime/>` build the runtimes into the site, the borrowed and derived files land in its tree, and `<PackagePush/>` compiles the site into `site/.beet/pds/` (where a local `serve` compiles too, so an edit made there ships, each scene resolved), releases it at the version the push picks and publishes the release into the package store: the account's public repo, records and blobs by cid, so an unchanged file or runtime is never sent again. A release is created and never rewritten, so the push picks the version: the `<Package>` version is a floor, changed content ships as the next patch, an unchanged site publishes nothing, and a minor or major bump is declared there. A bare `<TofuApply/>` then converges the whole stack, removing any record a Worker's custom domain now holds, `<CloudflareWorkerDeployAction/>` builds the Worker and uploads it with the release pinned in its `vars`, its custom domains, its cron trigger and its secrets, and `<LightsailRelease/>` points the box at the release and rolls the unit onto it, the Worker first so the box's tables are reachable when it boots. Naming a layer no block declares is a loud error, never a silent skip.
+The deploy publishes a version. Its group applies once per layer, and the order is the point: `<EnsureRuntimeKey/>` mints the package's runtime key ahead of the first apply that renders a reader of it, and `<TofuApply layer="storage"/>` brings up the package store, the cold archive and the box's machine bucket. `<NativeRuntime/>` and `<WasmRuntime/>` build the runtimes into the site, the borrowed and derived files land in its tree, and `<PackagePush/>` compiles the site into `site/.beet/pds/` (where a local `serve` compiles too, so an edit made there ships, each scene resolved), releases it at the version the push picks and publishes the release into the package store: the account's public repo, records and blobs by cid, so an unchanged file or runtime is never sent again. A release is created and never rewritten, so the push picks the version: the `<Package>` version is a floor, changed content ships as the next patch, an unchanged site publishes nothing, and a minor or major bump is declared there. A bare `<TofuApply/>` then converges the whole stack, removing any record a Worker's custom domain now holds, `<CloudflareWorkerDeployAction/>` builds the Worker and uploads it with the release pinned in its `vars`, its custom domains, its cron trigger and its secrets, and `<LightsailRelease/>` points the box at the release and rolls the unit onto it, the Worker first so the box's tables are reachable when it boots. Naming a layer no block declares is a loud error, never a silent skip.
 
 Most deploys do NOT replace the box. The instance's cloud-init renders machine
 config only (Caddy, the sshd relocation, the CloudWatch agent, the unit), never a
@@ -196,7 +196,7 @@ ssh host key is a `<SecretBlock/>`, a parameter of the stack whose write-only
 value the full apply writes from this entry's `secrets.toml`, and the box reads it from
 there at every start, so it is in no rendered config, plan, state or disk.
 
-Each host is a `<DnsRecord>` beneath the compute that publishes it, at the stage it names, and the parent decides the lowering: under the Worker a custom domain wrangler creates and certifies, under the box an `A` record at its static IP. One authority is published by one compute at a stage, so moving a host between them is its record moving from one parent to the other, which the cutover is. The Worker answers the web names, `beet.org`, `www.beet.org` and `dev.beet.org`. ssh (and future live runtimes) ride the DNS-only `app.beet.org` / `app.dev.beet.org` hostnames straight to the box, which still serves `beet.org` and `dev.beet.org` through Caddy (`<CaddyHost/>`), unreached, so a rollback moving their records back finds it answering: the Caddyfile serves its names sorted, whichever declares them, so the move leaves the box as it was. `www` never reaches an origin, since the redirect answers ahead of one. Caddy's Let's Encrypt certificates
+Each host is a `<DnsRecord>` beneath the compute that publishes it, at the stage it names, and the parent decides the lowering: under the Worker a custom domain wrangler creates and certifies, under the box an `A` record at its static IP. One authority is published by one compute at a stage, so moving a host between them is its record moving from one parent to the other, which the cutover is. The Worker answers the web names, `beet.org`, `www.beet.org` and `dev.beet.org`. ssh (and future live runtimes) ride the DNS-only `app.beet.org` / `app.dev.beet.org` hostnames straight to the box. `www` never reaches an origin, since the redirect answers ahead of one. Caddy's Let's Encrypt certificates
 are saved to the machine bucket's `caddy/` prefix and restored on a rebuild, so a replaced box
 serves on the certificate the last one held rather than issuing at boot.
 `<CloudflareZoneSetup/>` converges the zone-level edge config, and
@@ -208,9 +208,8 @@ serves on the certificate the last one held rather than issuing at boot.
 `rollback` moves the stage back to an older release, `latest` in the package
 store rewritten as a copy of it, then applies and rolls the box onto it as a
 deploy does; `rollforward` moves it to the newest. Nothing a release names is
-ever deleted, so either reaches every version the stage has served.
-
-The previous backend stays declared beside the new one until its data has moved and been verified: the `events` Dynamo table the box wrote, the S3 `archive` bucket its cold days went to and the S3 `package` bucket it boots from, which the box keeps reaching (`Reaches`) until the deploy that replaces its process, and which `tables/copy`, `tables/verify` and `store-verify` read as the migration's source. A rollback past that deploy is a rollback of this document too, since the release it moves to names the backend it was built against.
+ever deleted from the package store, so either reaches every version published
+to it, every release since the stage moved to the Worker.
 
 The assets bucket lives on its own `shared` stage under the `shared/` route
 prefix, provisioned as its own stack since a source shared by developers is a
@@ -707,14 +706,6 @@ binary serves the records and the comments (`atproto`).
 			     file younger than thirty days. The objects write it through the
 			     Worker's `ARCHIVE` binding. -->
 			<R2BucketBlock bx:ref="archive" label="cold-archive" retain_days=30 {R2Binding("ARCHIVE")}/>
-			<!-- the previous backend, kept declared for the migration window:
-			     the box serving now boots from the S3 package bucket and records
-			     to the Dynamo table, so both keep their grants until a deploy
-			     replaces it, and the copy and the verify read them as the
-			     migration's source. Nothing designates them. -->
-			<DynamoTableBlock bx:ref="dynamo_events" label="events"/>
-			<S3BucketBlock bx:ref="s3_package" label="package"/>
-			<S3BucketBlock bx:ref="s3_archive" label="archive" runtime_write=true object_versioning=true/>
 			<!-- the box's ssh host key, so every start presents one fingerprint: the
 			     `BEET_SSH_HOST_KEY` record, written by the full apply into this
 			     stack's parameter `/beet-site/<stage>/ssh-host-key` as a write-only
@@ -728,18 +719,13 @@ binary serves the records and the comments (`atproto`).
 			<!-- the box: one `small_3_0` (2 GB, a known monthly price, no load
 			     balancer) running the release the stack serves, the beet ssh
 			     terminal on 22 and http behind Caddy, its own sshd moved to
-			     2222. It reads the host key and the runtime key, and reaches
-			     the previous backend the running box still writes (`Reaches`),
-			     its package bucket implied, nothing else. Each host is
-			     published by the one stage it names, so a `dev` deploy never
-			     touches the production apex: ssh on the DNS-only `app` names,
-			     since Cloudflare does not proxy raw TCP. The web names are the
-			     Worker's, the apexes kept in the Caddyfile alone
-			     (`<CaddyHost/>`), see "The deploy" above. -->
-			<LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve" {(ReadsSecrets([$entity:ssh_host_key, $entity:runtime_key]), Reaches([$entity:dynamo_events, $entity:s3_package, $entity:s3_archive]))}>
-				<CaddyHost authority="beet.org" stage="prod"/>
+			     2222. It reads the host key and the runtime key, nothing else.
+			     Each host is published by the one stage it names, so a `dev`
+			     deploy never touches the production apex: ssh on the DNS-only
+			     `app` names, since Cloudflare does not proxy raw TCP. The web
+			     names are the Worker's, see "The deploy" above. -->
+			<LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve" {ReadsSecrets([$entity:ssh_host_key, $entity:runtime_key])}>
 				<DnsRecord authority="app.beet.org" stage="prod"/>
-				<CaddyHost authority="dev.beet.org" stage="dev"/>
 				<DnsRecord authority="app.dev.beet.org" stage="dev"/>
 			</LightsailBlock>
 			<!-- the Worker: `beet-cli` compiled to wasm, serving the web from the

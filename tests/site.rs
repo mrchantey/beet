@@ -1150,8 +1150,8 @@ mod deploy {
 	}
 
 	/// Every host of a compute, the box's or the Worker's, by the compute,
-	/// the host's tag, its authority and its stage.
-	fn hosts() -> Vec<(String, String, String, String)> {
+	/// its authority and its stage.
+	fn hosts() -> Vec<(String, String, String)> {
 		entry_elements()
 			.into_iter()
 			.filter(|(element, _)| {
@@ -1164,12 +1164,10 @@ mod deploy {
 					.iter()
 					.filter_map(|node| match node {
 						BsxNode::Element(host)
-							if ["DnsRecord", "CaddyHost"]
-								.contains(&host.tag.as_str()) =>
+							if host.tag.as_str() == "DnsRecord" =>
 						{
 							Some((
 								compute.tag.clone(),
-								host.tag.clone(),
 								attr(host, "authority").unwrap(),
 								attr(host, "stage").unwrap(),
 							))
@@ -1181,41 +1179,32 @@ mod deploy {
 			.collect()
 	}
 
-	/// The authorities `compute` publishes at `stage` as `tag`.
-	fn published(compute: &str, tag: &str, stage: &str) -> Vec<String> {
+	/// The authorities `compute` publishes at `stage`.
+	fn published(compute: &str, stage: &str) -> Vec<String> {
 		hosts()
 			.into_iter()
-			.filter(|host| {
-				host.0 == compute && host.1 == tag && host.3 == stage
-			})
-			.map(|host| host.2)
+			.filter(|host| host.0 == compute && host.2 == stage)
+			.map(|host| host.1)
 			.collect()
 	}
 
 	/// Every host names the one stage that publishes it, so a `dev` deploy
 	/// never touches the apex: the Worker answers the web names, the box
-	/// the ssh ones, and keeps the apexes in its Caddyfile alone, for a
-	/// rollback.
+	/// the ssh ones.
 	#[beet_core::test]
 	fn each_stage_claims_its_own_names() {
-		published("CloudflareWorkerBlock", "DnsRecord", "prod")
+		published("CloudflareWorkerBlock", "prod")
 			.xpect_eq(vec!["beet.org", "www.beet.org"]);
-		published("CloudflareWorkerBlock", "DnsRecord", "dev")
+		published("CloudflareWorkerBlock", "dev")
 			.xpect_eq(vec!["dev.beet.org"]);
-		published("LightsailBlock", "DnsRecord", "prod")
-			.xpect_eq(vec!["app.beet.org"]);
-		published("LightsailBlock", "DnsRecord", "dev")
-			.xpect_eq(vec!["app.dev.beet.org"]);
-		published("LightsailBlock", "CaddyHost", "prod")
-			.xpect_eq(vec!["beet.org"]);
-		published("LightsailBlock", "CaddyHost", "dev")
-			.xpect_eq(vec!["dev.beet.org"]);
-		hosts().len().xpect_eq(7);
+		published("LightsailBlock", "prod").xpect_eq(vec!["app.beet.org"]);
+		published("LightsailBlock", "dev").xpect_eq(vec!["app.dev.beet.org"]);
+		hosts().len().xpect_eq(5);
 		// dev names nothing of prod's
 		hosts()
 			.iter()
-			.filter(|host| host.3 == "dev")
-			.all(|host| host.2.ends_with("dev.beet.org"))
+			.filter(|host| host.2 == "dev")
+			.all(|host| host.1.ends_with("dev.beet.org"))
 			.xpect_true();
 	}
 }
