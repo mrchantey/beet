@@ -7,8 +7,19 @@ use std::sync::Arc;
 pub struct Pace {
 	/// How many requests may be waiting on an answer together.
 	pub at_once: u32,
+	/// How many requests may start in any one second.
+	pub per_second: u32,
 	/// How many requests may start in any one minute.
 	pub per_minute: u32,
+}
+
+impl Pace {
+	/// No limit at all, what a constant leaves its other fields to.
+	pub const UNLIMITED: Self = Self {
+		at_once: 0,
+		per_second: 0,
+		per_minute: 0,
+	};
 }
 
 /// A [`Pace`] every clone of one client keeps together.
@@ -26,6 +37,7 @@ pub(super) struct PaceTurn {
 }
 
 impl PaceKeeper {
+	const SECOND: Duration = Duration::from_secs(1);
 	const MINUTE: Duration = Duration::from_secs(60);
 
 	pub fn new(pace: Pace) -> Self {
@@ -36,7 +48,7 @@ impl PaceKeeper {
 		}
 	}
 
-	/// Wait for a turn, answering how long is left where the minute's
+	/// Wait for a turn, answering how long is left where the
 	/// allowance frees up only past `patience`.
 	pub async fn turn(&self, patience: Duration) -> Result<PaceTurn, Duration> {
 		let place = match self.pace.at_once {
@@ -56,7 +68,11 @@ impl PaceKeeper {
 
 	/// Count a request as started now, else the wait until one may.
 	async fn start(&self) -> Option<Duration> {
-		if self.pace.per_minute == 0 {
+		let allowances = [
+			(self.pace.per_second, Self::SECOND),
+			(self.pace.per_minute, Self::MINUTE),
+		];
+		if allowances.iter().all(|(allowed, _)| *allowed == 0) {
 			return None;
 		}
 		let mut started = self.started.lock().await;
@@ -67,12 +83,19 @@ impl PaceKeeper {
 		{
 			started.pop_front();
 		}
-		if started.len() < self.pace.per_minute as usize {
+		// the last that must leave each span before another may start
+		let wait = allowances
+			.into_iter()
+			.filter(|(allowed, _)| *allowed != 0)
+			.filter_map(|(allowed, span)| {
+				let last = started.len().checked_sub(allowed as usize)?;
+				span.checked_sub(now.duration_since(started[last]))
+					.filter(|wait| !wait.is_zero())
+			})
+			.max();
+		if wait.is_none() {
 			started.push_back(now);
-			return None;
 		}
-		started
-			.front()
-			.map(|start| Self::MINUTE - now.duration_since(*start))
+		wait
 	}
 }

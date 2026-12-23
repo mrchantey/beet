@@ -49,6 +49,17 @@ pub struct OAuthDialect {
 	pub scope_separator: &'static str,
 	/// The token it ends a grant by.
 	pub revokes: RevokedToken,
+	/// Whether a public client ends a grant under its id as HTTP Basic, with
+	/// an empty secret, ie Xero's, rather than by its id in the body.
+	pub revokes_by_basic: bool,
+	/// Whether a code is redeemed with the scopes it was asked for, ie MYOB's.
+	pub code_scopes: bool,
+	/// The codes that say a grant is over beside the usual ones, ie LinkedIn's
+	/// `invalid_request`.
+	pub refused: &'static [&'static str],
+	/// The parameters of a token's request put in its address rather than its
+	/// body, ie Employment Hero's `grant_type`.
+	pub token_params: &'static [&'static str],
 }
 
 impl Default for OAuthDialect {
@@ -57,6 +68,10 @@ impl Default for OAuthDialect {
 			client_id: "client_id",
 			scope_separator: " ",
 			revokes: default(),
+			revokes_by_basic: false,
+			code_scopes: false,
+			refused: &[],
+			token_params: &[],
 		}
 	}
 }

@@ -39,7 +39,8 @@ impl GraphQlClient {
 	/// Send `document` with `variables`, naming it `operation`.
 	///
 	/// ## Errors
-	/// Fails where no `data` came. Refusals beside data are answered with it,
+	/// Fails where no `data` came, and as the refusal where one emptied every
+	/// field and `T` must have one. Any other beside data is answered with it,
 	/// for the caller to weigh: a hidden field reads as `None`, and is an
 	/// error where writing that `None` onward would erase something.
 	pub async fn send<T: DeserializeOwned>(
@@ -65,7 +66,7 @@ impl GraphQlClient {
 			.into_iter()
 			.map(|error| self.refusal(operation, &response, error))
 			.collect::<Vec<_>>();
-		if data.is_none_or(|data| data.is_null()) {
+		if data.as_ref().is_none_or(Value::is_null) {
 			let failure = refused.into_iter().next().unwrap_or_else(|| {
 				ApiFailure::new(
 					ApiFailureKind::Invalid,
@@ -74,7 +75,23 @@ impl GraphQlClient {
 			});
 			return Err(response.error(failure).into());
 		}
-		let Some(data) = response.json::<Envelope<T>>()?.data else {
+		// a refused field is emptied, so data of nothing else is why it holds no
+		// `T` that must have one
+		let is_emptied = data
+			.and_then(|data| {
+				data.as_map()
+					.ok()
+					.map(|data| data.values().all(Value::is_null))
+			})
+			.unwrap_or_default();
+		let data = match (response.json::<Envelope<T>>(), refused.first()) {
+			(Ok(envelope), _) => envelope.data,
+			(Err(_), Some(failure)) if is_emptied => {
+				return Err(response.error(failure.clone()).into());
+			}
+			(Err(err), _) => return Err(err),
+		};
+		let Some(data) = data else {
 			return Err(response
 				.error(ApiFailure::new(
 					ApiFailureKind::Invalid,
@@ -192,6 +209,29 @@ mod test {
 		let refused = &reply.refused[0];
 		refused.code.as_str().xpect_eq("ACCESS_DENIED");
 		refused.field.as_deref().xpect_eq(Some("shop.name"));
+	}
+
+	/// A field emptied where the data must have it is what refused it.
+	#[beet_core::test]
+	async fn fails_as_the_field_refused() {
+		#[derive(Debug, Deserialize)]
+		struct Whole {
+			#[expect(unused)]
+			shop: Data,
+		}
+		client(
+			r#"{"data": {"shop": null}, "errors": [{"message": "no access",
+				"extensions": {"code": "ACCESS_DENIED"}}]}"#,
+		)
+		.send::<Whole>("Shop", "query Shop", value!({ "id": 7 }), Resend::Safe)
+		.await
+		.unwrap_err()
+		.downcast_ref::<ApiError>()
+		.unwrap()
+		.failure
+		.code
+		.as_str()
+		.xpect_eq("ACCESS_DENIED");
 	}
 
 	/// A reply with no data is its error.
