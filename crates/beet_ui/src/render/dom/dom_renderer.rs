@@ -115,9 +115,15 @@ impl DomRenderer {
 	) -> (Vec<web_sys::Node>, Adoption) {
 		let bound = world.query::<&DomNode>();
 		let inline_classes = InlineTokens::classes(world);
+		#[cfg(feature = "style")]
+		let key_shortcuts = KeyShortcuts::of_world(world);
 		let mut walker = SystemState::<NodeWalker>::new(world);
 		let mut painter = DomPainter::new(&self.target, world, &bound, frame);
 		painter.inline_classes = inline_classes;
+		#[cfg(feature = "style")]
+		{
+			painter.key_shortcuts = key_shortcuts;
+		}
 		walker
 			.get(world)
 			.expect("infallible node query")
@@ -277,6 +283,9 @@ struct DomPainter<'w> {
 	/// The class each element carrying an [`InlineTokens`] wears, as the
 	/// string sink writes it.
 	inline_classes: HashMap<Entity, ClassName>,
+	/// The keys each element's claim means, as the string sink writes them.
+	#[cfg(feature = "style")]
+	key_shortcuts: HashMap<Entity, String>,
 }
 
 impl<'w> DomPainter<'w> {
@@ -300,6 +309,8 @@ impl<'w> DomPainter<'w> {
 			adoption: default(),
 			select_value: None,
 			inline_classes: default(),
+			#[cfg(feature = "style")]
+			key_shortcuts: default(),
 		}
 	}
 
@@ -518,6 +529,21 @@ impl<'w> DomPainter<'w> {
 	) {
 		if let Some(class) = self.class_of(entity, view) {
 			element.set_attribute("class", &class).ok();
+		}
+	}
+
+	/// The keys `entity`'s claim means, unless its author wrote their own.
+	#[cfg(feature = "style")]
+	fn apply_key_shortcuts(
+		&self,
+		entity: Entity,
+		element: &web_sys::Element,
+		view: &ElementView,
+	) {
+		if view.attribute(KeyShortcuts::ATTRIBUTE).is_none()
+			&& let Some(keys) = self.key_shortcuts.get(&entity)
+		{
+			element.set_attribute(KeyShortcuts::ATTRIBUTE, keys).ok();
 		}
 	}
 
@@ -805,6 +831,8 @@ impl NodeVisitor for DomPainter<'_> {
 					self.adopt_value(cx.entity, &element, &view);
 				}
 				self.adopt_attributes(cx.entity, &element, &view);
+				#[cfg(feature = "style")]
+				self.apply_key_shortcuts(cx.entity, &element, &view);
 				// a textarea's served child is its value, never surplus
 				self.frames.push(match view.tag() {
 					"textarea" => Frame::painting(element.clone()),
@@ -818,6 +846,8 @@ impl NodeVisitor for DomPainter<'_> {
 				self.apply_attributes(&element, &view);
 				self.apply_value(&element, &view);
 				self.apply_class(cx.entity, &element, &view);
+				#[cfg(feature = "style")]
+				self.apply_key_shortcuts(cx.entity, &element, &view);
 				self.place(&element);
 				self.frames.push(Frame::painting(element.clone()));
 				element
@@ -866,12 +896,14 @@ mod test {
 	use beet_core::prelude::*;
 	use wasm_bindgen::JsCast;
 
-	/// The control-heavy tree the probes run over.
+	/// The control-heavy tree the probes run over, its inline tokens named by
+	/// the style system.
 	fn controls_page(app: &mut App) -> Entity {
+		app.install_types::<crate::style::material::MaterialStylePlugin>();
 		let host = build(app, rsx! {
 			<main class="page" {Classes::new(["note"])}>
 				<h1 id="title">"Garden & <friends>"</h1>
-				<p data-kind="note" {InlineTokens::parse("opacity=0.5").unwrap()}>
+				<p data-kind="note" {InlineTokens::parse("{opacity:0.5}").unwrap()}>
 					"Every "<em>"entity"</em>" is a scene"
 				</p>
 				<TextField field={FieldRef::new("name")} placeholder="who"/>

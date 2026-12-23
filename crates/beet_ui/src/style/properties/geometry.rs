@@ -11,10 +11,48 @@ canonical_property!(
 );
 
 css_property!(
-	OutlineWidth,
+	BorderWidth,
 	Length,
 	TokenInheritance::NotInherited,
 	"border-width"
+);
+
+token!(
+	/// The width of the ring drawn outside an element's border box, css's
+	/// `outline-width`. It takes no space, so a focus ring never moves the
+	/// page. A set width is drawn solid, where css's `outline-style` would
+	/// default to none.
+	OutlineWidth,
+	Length,
+	TokenInheritance::NotInherited
+);
+
+impl AsCssRule for OutlineWidth {
+	fn as_css_rule(&self, value: &TokenValue) -> Result<CssRule> {
+		CssRule::from_props_value::<Length>(
+			vec![CssKey::static_property("outline-width")],
+			value,
+		)?
+		.with_declaration(
+			CssKey::static_property("outline-style"),
+			CssValue::expression("solid"),
+		)
+		.xok()
+	}
+
+	fn variable_css(&self) -> Option<(ValueSchema, VariableCss)> {
+		Some((
+			ValueSchema::type_ref::<Length>(),
+			CssRule::from_key_value::<Length>,
+		))
+	}
+}
+
+css_property!(
+	OutlineColorProp,
+	Color,
+	TokenInheritance::NotInherited,
+	"outline-color"
 );
 
 css_property!(
@@ -75,7 +113,9 @@ css_property!(
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
 		.insert(ElevationProp)
+		.insert(BorderWidth)
 		.insert(OutlineWidth)
+		.insert(OutlineColorProp)
 		.insert(OutlineOffset)
 		.insert(BorderColorProp)
 		.insert(BorderTopWidth)

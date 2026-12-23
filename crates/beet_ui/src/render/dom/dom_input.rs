@@ -88,7 +88,9 @@ impl DomListeners {
 			.listen("focusin", target.clone())
 			.listen("focusout", target.clone())
 			.listen_filtered("keydown", target.clone(), |ev| {
-				activates_without_native(ev) || chord_claimed(ev)
+				activates_without_native(ev)
+					|| shortcut_pressed(ev)
+					|| chord_claimed(ev)
 			})
 			.listen_filtered("submit", target, |ev| {
 				// the world serves the form; the page never navigates
@@ -175,6 +177,54 @@ const NATIVE_ACTIVATION: &[&str] = &[
 	"a", "button", "details", "input", "option", "select", "summary",
 	"textarea",
 ];
+
+/// Whether a key event is the shortcut of an element of the page, the
+/// browser's own action for it prevented.
+#[cfg(feature = "style")]
+fn shortcut_pressed(ev: &web_sys::Event) -> bool {
+	let pressed = shortcut_claimant(ev).is_some();
+	if pressed {
+		ev.prevent_default();
+	}
+	pressed
+}
+
+/// With no style system no element claims a shortcut.
+#[cfg(not(feature = "style"))]
+fn shortcut_pressed(_ev: &web_sys::Event) -> bool { false }
+
+/// The first element of the page whose [`KeyShortcuts::ATTRIBUTE`] names the
+/// key pressed, `None` where the key is a native control's own, ie Enter on a
+/// focused button, which the browser activates.
+#[cfg(feature = "style")]
+fn shortcut_claimant(ev: &web_sys::Event) -> Option<web_sys::Element> {
+	let key = ev.dyn_ref::<web_sys::KeyboardEvent>()?;
+	let target = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
+	if NATIVE_ACTIVATION.contains(&target.tag_name().to_lowercase().as_str()) {
+		return None;
+	}
+	let held = [
+		("Control", key.ctrl_key()),
+		("Alt", key.alt_key()),
+		("Shift", key.shift_key()),
+		("Meta", key.meta_key()),
+	]
+	.into_iter()
+	.filter_map(|(name, held)| held.then_some(name))
+	.collect::<Vec<_>>();
+	let claimants = target
+		.owner_document()?
+		.query_selector_all(&format!("[{}]", KeyShortcuts::ATTRIBUTE))
+		.ok()?;
+	(0..claimants.length())
+		.filter_map(|i| claimants.item(i))
+		.filter_map(|node| node.dyn_into::<web_sys::Element>().ok())
+		.find(|element| {
+			element.get_attribute(KeyShortcuts::ATTRIBUTE).is_some_and(
+				|names| KeyShortcuts::names(&names, &key.key(), &held),
+			)
+		})
+}
 
 /// Whether a key event is Enter or Space on a focusable the browser does not
 /// activate itself, the one case the world activates; its default is prevented
@@ -323,6 +373,15 @@ fn drain_dom_input(world: &mut World) {
 /// One event onto the entity its target paints: the mount root stands in as
 /// the pointer, as the terminal surface does.
 fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
+	// a shortcut activates its claimant, wherever the key was pressed
+	#[cfg(feature = "style")]
+	if ev.type_() == "keydown"
+		&& let Some(claimant) = shortcut_claimant(ev)
+			.and_then(|element| DomNode::entity_of(&element))
+			.filter(|claimant| world.get_entity(*claimant).is_ok())
+	{
+		return activate(world, root, claimant);
+	}
 	let Some(target) = ev
 		.target()
 		.and_then(|target| target.dyn_into::<web_sys::Node>().ok())
@@ -811,6 +870,55 @@ mod test {
 		let input_node = html_element(app.world(), input);
 		fire(&input_node, &ctrl_keydown("z", false)).xpect_false();
 		fire(&input_node, &ctrl_keydown("Z", true)).xpect_true();
+	}
+
+	/// A claimed key pressed outside any control activates its claimant, and
+	/// one pressed on a focused button is the browser's.
+	#[beet_core::test(browser)]
+	fn a_shortcut_activates_its_claimant() {
+		let mut app = dom_app();
+		app.install_types::<crate::style::material::MaterialStylePlugin>();
+		app.init_resource::<Pressed>();
+		let claim = InlineTokens::default()
+			.with(Activate, SecondaryInput)
+			.unwrap();
+		let host = build(&mut app, rsx! {
+			<div><p>"text"</p><button {claim}>"Less"</button></div>
+		});
+		paint(&mut app, host);
+		let button = element(app.world_mut(), "button");
+		app.world_mut().entity_mut(button).observe(
+			|_: On<PointerUp>, mut pressed: ResMut<Pressed>| {
+				pressed.0 = Value::Bool(true);
+			},
+		);
+		let button_node = html_element(app.world(), button);
+		button_node
+			.get_attribute(KeyShortcuts::ATTRIBUTE)
+			.xpect_eq(Some("Shift+Enter".to_string()));
+		let shift_enter = || {
+			let init = web_sys::KeyboardEventInit::new();
+			init.set_bubbles(true);
+			init.set_cancelable(true);
+			init.set_key("Enter");
+			init.set_shift_key(true);
+			web_sys::KeyboardEvent::new_with_keyboard_event_init_dict(
+				"keydown", &init,
+			)
+			.unwrap()
+		};
+		// the button's own key is the browser's, its native action kept
+		fire(&button_node, &shift_enter()).xpect_true();
+		app.update();
+		app.world().resource::<Pressed>().0.xpect_eq(Value::Null);
+		// pressed on the page it is the button's, the native action prevented
+		let text = element(app.world_mut(), "p");
+		fire(&html_element(app.world(), text), &shift_enter()).xpect_false();
+		app.update();
+		app.world()
+			.resource::<Pressed>()
+			.0
+			.xpect_eq(Value::Bool(true));
 	}
 
 	/// Hovering marks the element and its ancestors, leaving clears them.

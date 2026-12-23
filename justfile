@@ -480,7 +480,7 @@ check-runtimes:
 check-embedded:
 	#!/usr/bin/env bash
 	set -euo pipefail
-	features=embedded,bevy_color,scene,json,net,action,mdns,quickjs,rand,router_embedded,scripting,sockets,testing_embedded
+	features=embedded,bevy_color,scene,json,keyboard,net,action,mdns,pixel,quickjs,rand,router_embedded,scripting,sockets,style,template,testing_embedded,ui
 	tree="cargo tree -p beet --no-default-features --features $features --target xtensa-esp32s3-none-elf -e features,normal,no-proc-macro"
 	if $tree | grep -E 'beet[a-z_]* feature "std"'; then
 		echo "the embedded feature set enables a beet crate's std, trace it with: $tree -i <crate>"
@@ -499,10 +499,14 @@ check-embedded:
 	check cargo check -p beet $bare_metal --features embedded,bevy_color,scene,json,net,action,mdns,rand,router_embedded,sockets,testing_embedded
 	check cargo check -p beet $bare_metal --features embedded,router_embedded,sockets,json
 	check cargo check -p beet $bare_metal --features embedded,bevy_color,scene,json,bsx,net,pixel
+	check cargo check -p beet $bare_metal --features embedded,bevy_color,scene,json,bsx,net,action,rand,router_embedded,scripting,ui,style,template,pixel
 	check cargo check -p beet_vector $bare_metal
 	check cargo check -p beet_vector $bare_metal --features ui
 	check cargo check -p beet_ui $bare_metal --features style
 	check cargo check -p beet_ui $bare_metal --features pixel
+	# a scene's tags register the widget templates
+	check cargo check -p beet_ui $bare_metal --features template,scene
+	check cargo check -p beet_ui $bare_metal --features scripting,keyboard
 	check cargo check -p beet_vector $bare_metal --features pixel
 	check cargo check -p beet_net $bare_metal --features sockets
 	check cargo check -p beet_net $bare_metal --features proxy

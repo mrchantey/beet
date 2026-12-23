@@ -533,14 +533,14 @@ mod test {
 				.insert(InlineTokens::parse(source).unwrap());
 			app.update();
 		};
-		restyle(&mut app, "opacity=0.5 fill=\"#ff0000\"");
+		restyle(&mut app, "{opacity:0.5, fill:\"#ff0000\"}");
 		let element = html_element(app.world(), para);
 		let style = element.style();
 		style.get_property_value("opacity").unwrap().xpect_eq("0.5");
 		style.get_property_priority("opacity").xpect_eq("important");
 		element.class_name().xpect_starts_with("inline-");
 		// a token reads the variable by the name the page's sheet gives it
-		restyle(&mut app, "fill=$token:Primary");
+		restyle(&mut app, "{fill:$token:Primary}");
 		style.get_property_value("opacity").unwrap().xpect_eq("");
 		style
 			.get_property_value("fill")

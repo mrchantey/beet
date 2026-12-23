@@ -44,6 +44,12 @@ impl CssRule {
 		self.declarations
 	}
 
+	/// Adds one declaration, replacing any of the same key.
+	pub fn with_declaration(mut self, key: CssKey, value: CssValue) -> Self {
+		self.declarations.insert(key, value);
+		self
+	}
+
 	/// Keeps only the declarations `keep` admits.
 	pub fn retain_declarations(
 		&mut self,

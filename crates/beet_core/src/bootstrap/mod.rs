@@ -34,8 +34,5 @@ pub use store_uri::*;
 mod operator_prompt;
 #[cfg(feature = "std")]
 pub use operator_prompt::*;
-// `heck` casing and the workspace path helpers are std-only.
-#[cfg(feature = "std")]
 mod runtime_config;
-#[cfg(feature = "std")]
 pub use runtime_config::*;

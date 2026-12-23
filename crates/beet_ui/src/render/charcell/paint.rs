@@ -88,6 +88,7 @@ fn paint_node(
 	if box_model.border.any() {
 		draw_border(&mut *buffer, border_rect, box_model.border, node, clip);
 	}
+	draw_outline(&mut *buffer, border_rect, &box_model, node, clip);
 
 	// 3. Paint content: flow inline descendants if this owns an inline
 	//    formatting context, otherwise paint this node's own text (a no-op
@@ -118,6 +119,55 @@ fn paint_node(
 	}
 
 	Ok(())
+}
+
+/// Mark the outline of a node, ie the focus ring, on its own edge cells: `[`
+/// and `]` in the padding either side of its first line. The nearest cell
+/// outside the box is another element's text, so unlike a pixel surface's
+/// ring nothing is drawn there, and a node with no room keeps its content.
+/// A bordered node's brackets sit inside its border.
+fn draw_outline(
+	buffer: &mut impl AsBuffer,
+	border_rect: IRect,
+	box_model: &BoxModel,
+	node: &CharcellNodeData,
+	clip: Clip,
+) {
+	let Some(outline) = node
+		.box_style()
+		.map(|style| style.outline)
+		.filter(|outline| outline.width != crate::style::Length::DEFAULT)
+	else {
+		return;
+	};
+	let padding = box_model.padding;
+	if padding.min.x == 0 || padding.max.x == 0 {
+		return;
+	}
+	let border = box_model.border.inset();
+	let row = border_rect.min.y + (border.min.y + padding.min.y) as i32;
+	let left = border_rect.min.x + border.min.x as i32;
+	let right = border_rect.max.x - 1 - border.max.x as i32;
+	if left >= right || row >= border_rect.max.y {
+		return;
+	}
+	// an outline the color of the fill it now sits on reads in the text's
+	let visual = node.visual_style();
+	let style = VisualStyle {
+		foreground: outline
+			.color
+			.filter(|color| Some(*color) != visual.background)
+			.or(visual.foreground),
+		background: visual.background,
+		..default()
+	};
+	for (column, glyph) in [(left, "["), (right, "]")] {
+		buffer.set_composite_clipped(
+			IVec2::new(column, row),
+			Cell::new(glyph, style.clone(), node.entity),
+			clip,
+		);
+	}
 }
 
 /// Draw the present border sides inside `rect` using box-drawing characters.
@@ -477,7 +527,7 @@ mod tests {
 	fn overflow_hidden_keeps_border() {
 		let out = overflow_frame(Overflow::Hidden, vec![
 			Rule::class("container")
-				.with_value(style::properties::OutlineWidth, Length::Px(1.)),
+				.with_value(style::properties::BorderWidth, Length::Px(1.)),
 		]);
 		// the top border (and its corners) survive the clip at the padding box
 		out.as_str().xpect_contains("┌").xpect_contains("┐");

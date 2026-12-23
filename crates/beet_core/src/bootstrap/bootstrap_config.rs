@@ -679,8 +679,8 @@ static BOOTSTRAP: LazyLock<BootstrapConfig> = LazyLock::new(|| {
 });
 
 /// Loads a developer's `.env` into the process environment, validates the
-/// process [`BootstrapConfig`] at [`PreStartup`], and under `std` registers
-/// [`RuntimeConfig`] and inserts one for the readers that expect it.
+/// process [`BootstrapConfig`] at [`PreStartup`], and registers
+/// [`RuntimeConfig`], inserting one for the readers that expect it.
 ///
 /// The `.env` load ([`env_ext::load_dotenv`]) runs at build, so it lands
 /// before the first [`BootstrapConfig::get`] freezes the environment and no
@@ -705,7 +705,6 @@ impl Plugin for BootstrapPlugin {
 		// load into (no_std, a browser tab) is the other non-failure
 		env_ext::load_dotenv().ok();
 		app.add_systems(PreStartup, validate_process_config);
-		// `RuntimeConfig` is std-only (it kebab-cases cloud resource names).
 		// Registered here rather than by a router, so a routerless runtime can
 		// author `<RuntimeConfig package=".."/>` and a deploy can resolve it.
 		//
@@ -715,7 +714,6 @@ impl Plugin for BootstrapPlugin {
 		// readers that need it most. `init_resource` yields to a host that
 		// already supplied a `pkg_config!()`, and a markup `<RuntimeConfig/>`
 		// patches it afterwards, keeping whatever it does not name.
-		#[cfg(feature = "std")]
 		app.register_type::<RuntimeConfig>()
 			.init_resource::<RuntimeConfig>();
 	}

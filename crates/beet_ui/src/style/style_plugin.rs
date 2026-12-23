@@ -7,7 +7,12 @@ pub struct StylePlugin;
 
 impl Plugin for StylePlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(TokenPlugin, ParsePlugin, CssPlugin)>()
+		app.install_types::<(
+			TokenPlugin,
+			ParsePlugin,
+			CssPlugin,
+			IntentTokensPlugin,
+		)>()
 			.register_type::<FontFace>()
 			.register_type::<Paint>()
 			.add_plugins((

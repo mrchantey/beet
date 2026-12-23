@@ -358,7 +358,7 @@ default = ["std", "ui", "libm"]
 
 # Standard library support (enabled by default). no_std consumers depend on beet
 # with `default-features = false`.
-std = ["beet_core/std", "beet_action?/std", "beet_net?/std", "beet_scene?/std", "beet_spatial?/std", "beet_av?/std", "beet_vector?/std"]
+std = ["beet_core/std", "beet_action?/std", "beet_net?/std", "beet_scene?/std", "beet_ui?/std", "beet_spatial?/std", "beet_av?/std", "beet_vector?/std"]
 # Minimal no_std build for bare-metal targets (e.g. esp32 firmware): the libm /
 # critical-section shims, no ui/net/action/etc. Capabilities are opt-in.
 embedded = ["beet_core/embedded"]
@@ -622,12 +622,12 @@ quickjs = ["scripting", "beet_action/quickjs","beet_router?/quickjs","beet_ui?/q
 # `CreatePostForm`, `ThreadUiPlugin`) when `thread` is present. `net` because
 # every render answers a request (`RequestParts`), which beet_ui always depends
 # on.
-ui = ["dep:beet_ui", "net", "beet_ui?/std", "beet_ui?/rsx", "beet_ui?/style", "beet_ui?/template", "beet_ui?/scene", "beet_thread?/ui"]
+ui = ["dep:beet_ui", "net", "beet_ui?/rsx", "beet_ui?/style", "beet_ui?/template", "beet_ui?/scene", "beet_thread?/ui"]
 # The pixel surface and the input model without std, a device's panel and
 # controls: `beet_ui`'s `pixel`, never `ui`'s renderers and widgets.
 pixel = ["dep:beet_ui", "beet_ui?/pixel"]
 # The `beet_ui` function-component widget set (Header, Button, Sidebar, Table)
-# and the `rsx!`/`#[template]` lowering runtime. std-only, so it stays opt-in.
+# and the `rsx!`/`#[template]` lowering runtime. no_std.
 template = ["ui", "beet_ui?/template"]
 style = ["ui", "beet_ui?/style", "beet_router?/style"]
 # Backend-agnostic keyboard input routed to the focused entity (`FocusPlugin`).

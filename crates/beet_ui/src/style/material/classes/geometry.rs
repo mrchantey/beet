@@ -65,7 +65,7 @@ pub fn card_outlined() -> Rule {
 		.with_token(ShapeProps,geometry::ShapeMedium).unwrap()
 		.with_token(style::properties::ElevationProp,geometry::Elevation0).unwrap()
 		.with_token(style::properties::BorderColorProp,colors::OutlineVariant).unwrap()
-		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::BorderWidth,geometry::OutlineWidthThin).unwrap()
 		.with_value(style::properties::Padding, Spacing::all(Length::Rem(1.)))
 }
 

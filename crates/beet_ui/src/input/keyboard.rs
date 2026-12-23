@@ -33,13 +33,11 @@ pub(super) fn install_key_bindings(app: &mut App) {
 			.with_value(
 				FocusPrevious,
 				ControlBinding::new("Tab").with_held(vec!["Shift".into()]),
-			)
-			.with_value(PrimaryInput, ControlBinding::new("Enter"))
-			.with_value(
-				SecondaryInput,
-				ControlBinding::new("Enter").with_held(vec!["Shift".into()]),
 			),
 	);
+	rule_set
+		.default_rule_mut()
+		.push_declarations(KeyShortcuts::bindings());
 	rule_set.extend_rules([Rule::new()
 		.with_selector(Selector::state(ElementState::Focused))
 		.with_origin(RuleOrigin::UserAgent)
@@ -576,9 +574,6 @@ mod test {
 
 		type_keys(&mut app, window, [Key::Tab]);
 		is_focused(&app, first).xpect_true();
-		app.add_observer(|ev: On<IntentEdge>| {
-			println!("PROBE edge {:?}", ev.event())
-		});
 		type_keys(&mut app, window, [Key::Enter]);
 		let activated =
 			core::mem::take(&mut app.world_mut().resource_mut::<Activated>().0);

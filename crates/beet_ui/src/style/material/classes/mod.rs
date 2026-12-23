@@ -56,7 +56,7 @@ pub fn all_rules() -> Vec<Rule> {
 		button_error(),
 		button_icon(),
 		button_icon_standard(),
-		// the focus ring trails every variant so it wins their border color
+		// the focus ring, after every variant it rings
 		button_focus(),
 		card_filled(),
 		card_elevated(),

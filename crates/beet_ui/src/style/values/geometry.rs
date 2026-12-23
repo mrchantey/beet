@@ -42,6 +42,31 @@ pub struct BoxStyle {
 	/// [`Shape`] a rule gives the box. A terminal's cells draw no curve, a
 	/// pixel surface rounds its background and border by it.
 	pub radius: CornerRadii,
+	/// The ring outside the border box (CSS `outline`), taking no space.
+	pub outline: OutlineStyle,
+}
+
+/// The ring drawn round an element's border box, ie a focused button's, which
+/// lays nothing out. A pixel surface strokes it outside the box by its
+/// offset; a terminal, whose nearest cell outside is another element's, marks
+/// the element's own edge cells.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct OutlineStyle {
+	/// Its width, none where zero.
+	pub width: Length,
+	/// Its color, the element's text color where unset.
+	pub color: Option<Color>,
+	/// The gap between it and the border box.
+	pub offset: Length,
+}
+
+impl OutlineStyle {
+	/// No outline.
+	pub const DEFAULT: Self = Self {
+		width: Length::DEFAULT,
+		color: None,
+		offset: Length::DEFAULT,
+	};
 }
 
 /// The radius of each corner of a box, a [`Shape`]'s corner token resolved
@@ -98,6 +123,7 @@ impl BoxStyle {
 		min_height: None,
 		max_height: None,
 		radius: CornerRadii::DEFAULT,
+		outline: OutlineStyle::DEFAULT,
 	};
 	/// Set all four border colors at once.
 	pub fn with_border_color(mut self, color: impl Into<Color>) -> Self {

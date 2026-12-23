@@ -85,7 +85,7 @@ pub fn button_outlined() -> Rule {
 		.with_selector(Selector::class(BTN_OUTLINED))
 		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 		.with_token(style::properties::BorderColorProp,colors::Outline).unwrap()
-		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::BorderWidth,geometry::OutlineWidthThin).unwrap()
 		.with_token(style::properties::ElevationProp,geometry::Elevation0).unwrap()
 }
 
@@ -97,8 +97,9 @@ pub fn button_text() -> Rule {
 		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 }
 
-/// Focused button - a primary-colored outline, the button's half of the focus
-/// ring `.input:focus` gives a text field.
+/// Focused button - a primary-colored outline clear of the button, the button's
+/// half of the focus ring `.input:focus` gives a text field. An outline takes no
+/// space, so moving focus never moves the page.
 ///
 /// Matches the tag as well as the class, like [`button_base`], so a `.btn` link
 /// rings too. Without it Tab lands on `Remove` or `Apply` with nothing on
@@ -110,8 +111,9 @@ pub fn button_focus() -> Rule {
 			Selector::tag("button").merge_any(Selector::class(BTN)),
 			Selector::state(ElementState::Focused),
 		]))
-		.with_token(style::properties::BorderColorProp,colors::Primary).unwrap()
-		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::OutlineColorProp,colors::Primary).unwrap()
+		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthMedium).unwrap()
+		.with_value(style::properties::OutlineOffset, Length::Px(2.))
 }
 
 /// Tonal button - medium emphasis with secondary container color.

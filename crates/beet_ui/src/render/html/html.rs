@@ -36,6 +36,9 @@ pub struct HtmlRenderer {
 	/// The class each element carrying an [`InlineTokens`] wears, which the
 	/// page's sheet declares its declarations under.
 	inline_classes: HashMap<Entity, ClassName>,
+	/// The keys each element's claim means, its `aria-keyshortcuts`.
+	#[cfg(feature = "style")]
+	key_shortcuts: HashMap<Entity, String>,
 }
 
 /// Indentation style for pretty-printing.
@@ -77,6 +80,8 @@ impl HtmlRenderer {
 			),
 			in_raw_text_element: false,
 			inline_classes: default(),
+			#[cfg(feature = "style")]
+			key_shortcuts: default(),
 			select_value: None,
 		}
 	}
@@ -265,6 +270,13 @@ impl NodeVisitor for HtmlRenderer {
 			self.write_attribute("class", Some(&class));
 		}
 
+		#[cfg(feature = "style")]
+		if view.attribute(KeyShortcuts::ATTRIBUTE).is_none()
+			&& let Some(keys) = self.key_shortcuts.get(&cx.entity).cloned()
+		{
+			self.write_attribute(KeyShortcuts::ATTRIBUTE, Some(&keys));
+		}
+
 		let is_void = self.is_void_element(view.tag());
 		let is_raw = self.is_raw_text_element(view.tag());
 
@@ -340,6 +352,10 @@ impl DocRenderer for HtmlRenderer {
 	) -> Result<MediaBytes, RenderError> {
 		cx.check_accepts(&[MediaType::Html])?;
 		self.inline_classes = InlineTokens::classes(cx.world);
+		#[cfg(feature = "style")]
+		{
+			self.key_shortcuts = KeyShortcuts::of_world(cx.world);
+		}
 		cx.walk(self);
 		MediaBytes::new_string(
 			MediaType::Html,

@@ -433,6 +433,37 @@ mod test {
 		format!("\x1b[<{b};{};{}{m}", col + 1, row + 1).into_bytes()
 	}
 
+	/// Focus brackets a button in its own padding, moving no cell of the page.
+	#[beet_core::test]
+	fn a_focus_ring_moves_no_text() {
+		let mut host = TestHost::sized(UVec2::new(24, 4));
+		host.app
+			.install_types::<style::material::MaterialStylePlugin>();
+		host.spawn_content(rsx! {
+			<div><button class="btn btn-filled">"Go"</button><p>"after"</p></div>
+		});
+		host.step();
+		host.step();
+		let at_rest = host.frame_plain();
+		at_rest.contains('[').xpect_false();
+		let world = host.app.world_mut();
+		let button = world
+			.query::<(Entity, &Element)>()
+			.iter(world)
+			.find(|(_, element)| element.tag() == "button")
+			.map(|(entity, _)| entity)
+			.unwrap();
+		world.entity_mut(button).insert(Focus);
+		host.step();
+		host.step();
+		let focused = host.frame_plain();
+		focused.contains('[').xpect_true();
+		focused
+			.replace(['[', ']'], " ")
+			.trim_end()
+			.xpect_eq(at_rest.trim_end());
+	}
+
 	/// A fill-less deeper box wins the hit-test over the painted ancestor showing
 	/// through it: a full-width `display:block` child with no background of its own
 	/// sits over a container that paints the row, yet a cell past the child's text
@@ -1241,10 +1272,9 @@ mod test {
 	}
 
 	/// A press that reflows the page under a still cursor still delivers its
-	/// release to what was pressed. A focused button rings with a border (the
-	/// material focus ring is a `border-width`), so pressing a link below a
-	/// focused button moves the focus, drops the ring and pulls the link up two
-	/// rows before the release arrives; re-resolving the release against the new
+	/// release to what was pressed. A theme may ring its focused button with
+	/// a border, so pressing a link below a focused button moves the focus, drops
+	/// the ring and pulls the link up two rows before the release arrives; re-resolving the release against the new
 	/// geometry would land it two rows lower in the content.
 	///
 	/// Regression for the narrow-layout sidebar overlay: every click in it opened
@@ -1270,10 +1300,7 @@ mod test {
 						Selector::tag("button"),
 						Selector::state(ElementState::Focused),
 					]))
-					.with_value(
-						style::properties::OutlineWidth,
-						Length::Rem(1.),
-					)
+					.with_value(style::properties::BorderWidth, Length::Rem(1.))
 					.with_value(
 						style::properties::BorderColorProp,
 						Color::srgb(1., 1., 1.),

@@ -279,6 +279,12 @@ impl Lowering<'_> {
 			true => Self::take_bound_props(el)?,
 			false => (alloc::borrow::Cow::Borrowed(el), Vec::new()),
 		};
+		// a `FromElement` tag reads its attributes itself
+		let (el, bound_items) =
+			match registration.data::<ReflectFromElement>().is_some() {
+				true => (el, default()),
+				false => Self::take_bound_items(el)?,
+			};
 		let el = el.as_ref();
 		let mut value = match (
 			registration.data::<ReflectFromElement>(),
@@ -323,6 +329,9 @@ impl Lowering<'_> {
 				}
 			}
 			None => {
+				for (field, binding, span) in &bound_items {
+					self.bound_field(key, &component, field, binding, span)?;
+				}
 				self.field_bindings(el, registration, key, component)?;
 				for attr in el.plain_attributes().filter(|attr| {
 					Self::is_element_attribute(attr, registration)
@@ -388,6 +397,69 @@ impl Lowering<'_> {
 			false => (alloc::borrow::Cow::Owned(owned), bound),
 		}
 		.xok()
+	}
+
+	/// The binding valued items of `el`'s list attributes, ie
+	/// `args=["build", $param:board="alvik"]`, each left its `=init` in the
+	/// element, with the path of the item each binds.
+	fn take_bound_items(
+		el: alloc::borrow::Cow<'_, BsxElement>,
+	) -> Result<(
+		alloc::borrow::Cow<'_, BsxElement>,
+		Vec<(SmolStr, BindingExpr, SourceSpan)>,
+	)> {
+		let mut bound = Vec::new();
+		let mut attributes = el.attributes.clone();
+		for attr in attributes.iter_mut() {
+			let AttrValue::Expr(ValueExpr::Literal(literal)) = &mut attr.value
+			else {
+				continue;
+			};
+			let items = Self::take_list_bindings(&attr.key, literal)
+				.map_err(|error| attr.span.locate(error))?;
+			bound.extend(
+				items
+					.into_iter()
+					.map(|(path, binding)| (path, binding, attr.span.clone())),
+			);
+		}
+		if bound.is_empty() {
+			return (el, bound).xok();
+		}
+		let mut el = el.into_owned();
+		el.attributes = attributes;
+		(alloc::borrow::Cow::Owned(el), bound).xok()
+	}
+
+	/// The bindings among the items of `literal`, where it is the list of
+	/// `field`, each replaced by its `=init`.
+	///
+	/// # Errors
+	/// Errors on an item with no `=init`, since a list holds a value at every
+	/// index before a source lands.
+	fn take_list_bindings(
+		field: &str,
+		literal: &mut DataLiteral,
+	) -> Result<Vec<(SmolStr, BindingExpr)>> {
+		let DataLiteral::List(items) = literal else {
+			return Ok(default());
+		};
+		let mut bound = Vec::new();
+		for (index, item) in items.iter_mut().enumerate() {
+			let DataLiteral::Binding(binding) = item else {
+				continue;
+			};
+			let binding = (**binding).clone();
+			*item = binding.init.clone().ok_or_else(|| {
+				bevyhow!(
+					"item {index} of `{field}` is a binding with no `=init`: \
+					 a list holds a value at each index, ie \
+					 `[$param:board=\"alvik\"]`"
+				)
+			})?;
+			bound.push((format!("{field}.[{index}]").into(), binding));
+		}
+		Ok(bound)
 	}
 
 	/// Lower `el`'s children into the component holding them, each group a
@@ -586,9 +658,9 @@ impl Lowering<'_> {
 		Ok(())
 	}
 
-	/// `named` without its binding valued fields, each with an `=init`
-	/// holding it, with the component they bind and each binding, where it
-	/// names a registered component.
+	/// `named` without its binding valued fields and list items, each with
+	/// an `=init` holding it, with the component they bind and each binding,
+	/// where it names a registered component.
 	fn take_bound_fields(
 		&self,
 		named: &NamedLiteral,
@@ -598,6 +670,10 @@ impl Lowering<'_> {
 		};
 		let is_bound =
 			|literal: &DataLiteral| matches!(literal, DataLiteral::Binding(_));
+		let holds_bound = |literal: &DataLiteral| match literal {
+			DataLiteral::List(items) => items.iter().any(is_bound),
+			literal => is_bound(literal),
+		};
 		let registration =
 			self.values()
 				.registration(&named.name)
@@ -608,7 +684,7 @@ impl Lowering<'_> {
 					)
 				});
 		let Some(registration) = registration
-			.filter(|_| fields.iter().any(|(_, literal)| is_bound(literal)))
+			.filter(|_| fields.iter().any(|(_, literal)| holds_bound(literal)))
 		else {
 			return (named.clone(), None).xok();
 		};
@@ -620,7 +696,7 @@ impl Lowering<'_> {
 			.iter()
 			.cloned()
 			.partition(|(_, literal)| is_bound(literal));
-		let bound: Vec<_> = bound
+		let mut bound: Vec<_> = bound
 			.into_iter()
 			.filter_map(|(field, literal)| match literal {
 				DataLiteral::Binding(binding) => Some((field, *binding)),
@@ -631,6 +707,9 @@ impl Lowering<'_> {
 		unbound.extend(bound.iter().filter_map(|(field, binding)| {
 			binding.init.clone().map(|init| (field.clone(), init))
 		}));
+		for (field, literal) in unbound.iter_mut() {
+			bound.extend(Self::take_list_bindings(field, literal)?);
+		}
 		let named = NamedLiteral {
 			name: named.name.clone(),
 			fields: NamedFields::Struct(unbound),

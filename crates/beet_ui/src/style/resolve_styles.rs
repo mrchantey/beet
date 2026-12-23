@@ -449,7 +449,7 @@ fn resolve_box(
 	let border_color = query.resolve(entity, BorderColorProp, memo);
 	// per-side border widths fall back to the uniform `border-width`, so a rule
 	// can reserve a single edge (eg `border-right`) or a full box.
-	let uniform = query.resolve(entity, OutlineWidth, memo);
+	let uniform = query.resolve(entity, BorderWidth, memo);
 	let resolve_side =
 		|width: Option<Length>| width.or(uniform).unwrap_or(Length::DEFAULT);
 	BoxStyle {
@@ -476,6 +476,15 @@ fn resolve_box(
 		min_height: query.resolve(entity, MinHeight, memo),
 		max_height: query.resolve(entity, MaxHeight, memo),
 		radius: resolve_radius(query, entity, memo),
+		outline: OutlineStyle {
+			width: query
+				.resolve(entity, OutlineWidth, memo)
+				.unwrap_or_default(),
+			color: query.resolve(entity, OutlineColorProp, memo),
+			offset: query
+				.resolve(entity, OutlineOffset, memo)
+				.unwrap_or_default(),
+		},
 	}
 	.xok()
 }

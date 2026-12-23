@@ -120,7 +120,7 @@ fn paints_each_box_model_case() {
 		(
 			"border",
 			Rule::class("case")
-				.with_value(OutlineWidth, Length::Px(3.))
+				.with_value(BorderWidth, Length::Px(3.))
 				.with_value(BorderColorProp, line)
 				.with_value(Padding, Spacing::all(Length::Px(4.))),
 		),
@@ -141,7 +141,7 @@ fn paints_each_box_model_case() {
 		(
 			"rounded-border",
 			Rule::class("case")
-				.with_value(OutlineWidth, Length::Px(2.))
+				.with_value(BorderWidth, Length::Px(2.))
 				.with_value(BorderColorProp, line)
 				.with_value(Padding, Spacing::all(Length::Px(8.)))
 				.with_token(ShapeProps, geometry::ShapeLarge)
@@ -155,6 +155,35 @@ fn paints_each_box_model_case() {
 		});
 		raster(&world, root).xpect_file_snapshot_as(&format!("box-{name}"));
 	}
+}
+
+/// Focus rings a button clear of its box, which it neither moves nor grows.
+#[beet_core::test]
+fn a_focus_ring_never_moves_its_box() {
+	let mut world = world(vec![
+		Rule::class("frame").with_value(Padding, Spacing::all(Length::Px(8.))),
+	]);
+	let root = paint(&mut world, UVec2::new(120, 64), rsx! {
+		<div class="frame">
+			<button class="btn-filled">"Go"</button>
+		</div>
+	});
+	let button = world
+		.query::<(Entity, &Element)>()
+		.iter(&world)
+		.find(|(_, element)| element.tag() == "button")
+		.map(|(entity, _)| entity)
+		.unwrap();
+	let rect = |world: &World| world.get::<LayoutRect>(button).unwrap().0;
+	let (at_rest, plain) = (rect(&world), raster(&world, root));
+	world
+		.entity_mut(button)
+		.insert(ElementStateMap::with(ElementState::Focused));
+	world.run_schedule(PostParseTree);
+	rect(&world).xpect_eq(at_rest);
+	let ringed = raster(&world, root);
+	(ringed != plain).xpect_true();
+	ringed.xpect_file_snapshot_as("focus-ring");
 }
 
 /// A changed label repaints its own rectangle and nothing else.

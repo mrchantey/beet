@@ -209,6 +209,25 @@ pub(super) fn activate_on_edge(ev: On<IntentEdge>, mut commands: Commands) {
 	};
 }
 
+/// Installs the built-in intents and binding tokens, their names in markup
+/// and their value's spelling, and no behavior, so any styled document
+/// declaring a claim is read, a page rendered to be served included.
+#[derive(Default)]
+pub struct IntentTokensPlugin;
+
+impl Plugin for IntentTokensPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(
+			TokenPlugin,
+			Activate,
+			FocusNext,
+			FocusPrevious,
+			PrimaryInput,
+			SecondaryInput,
+		)>();
+	}
+}
+
 /// Registers the input model: the built-in intents and binding tokens,
 /// [`Claims`] resolved in [`ResolveClaimsSet`], each [`ControlInput`] routed
 /// to the claim winning it, and [`Activate`]'s effect.
@@ -221,24 +240,17 @@ pub struct IntentPlugin;
 
 impl Plugin for IntentPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(
-			TokenPlugin,
-			Activate,
-			FocusNext,
-			FocusPrevious,
-			PrimaryInput,
-			SecondaryInput,
-		)>()
-		.register_type::<Control>()
-		.register_type::<ControlState>()
-		.register_type::<ControlOf>()
-		.register_type::<Controls>()
-		.add_observer(super::control::route_control_input)
-		.add_observer(activate_on_edge)
-		.add_systems(
-			PreUpdate,
-			super::claims::resolve_claims.in_set(ResolveClaimsSet),
-		);
+		app.install_types::<IntentTokensPlugin>()
+			.register_type::<Control>()
+			.register_type::<ControlState>()
+			.register_type::<ControlOf>()
+			.register_type::<Controls>()
+			.add_observer(super::control::route_control_input)
+			.add_observer(activate_on_edge)
+			.add_systems(
+				PreUpdate,
+				super::claims::resolve_claims.in_set(ResolveClaimsSet),
+			);
 	}
 }
 

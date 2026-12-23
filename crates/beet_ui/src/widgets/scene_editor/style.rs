@@ -5,6 +5,7 @@ use crate::style::properties::*;
 use crate::prelude::*;
 use crate::style::*;
 use crate::style::material::*;
+use beet_core::prelude::*;
 
 // ── Class names ─────────────────────────────────────────────────────────────────
 

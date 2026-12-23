@@ -80,8 +80,8 @@ impl PixelNodes<'_, '_> {
 		Some(list)
 	}
 
-	/// The primitives `node` paints: its background, its border, then its
-	/// content, an svg's drawing, the inline text it flows or its own text.
+	/// The primitives `node` paints: its background, its border, its
+	/// outline, then its content, an svg's drawing, the inline text it flows or its own text.
 	fn node_paints(
 		&self,
 		node: &CharcellNodeData,
@@ -164,7 +164,42 @@ impl PixelNodes<'_, '_> {
 			}
 		}
 
-		// 3. the content, scrolled by the node's own offset
+		// 3. the outline, a ring outside the border box by its offset, its
+		// corners rounded about the same centers
+		if let Some(outline) = node.box_style().map(|style| style.outline) {
+			let extent = |length| {
+				surface
+					.resolve_extent(
+						length,
+						LengthRole::Size,
+						LayoutAxis::Horizontal,
+						None,
+					)
+					.unwrap_or_default() as i32
+			};
+			let width = extent(outline.width);
+			if width > 0 {
+				let gap = extent(outline.offset);
+				let grown = |by: i32| {
+					let radii = radii.map(|radius| match radius > 0. {
+						true => radius + by as f32,
+						false => 0.,
+					});
+					(border_rect.inflate(by), radii)
+				};
+				let (inner, inner_radii) = grown(gap);
+				let (outer, outer_radii) = grown(gap + width);
+				paints.push(Primitive::Ring {
+					outer,
+					outer_radii,
+					inner,
+					inner_radii,
+					color: outline.color.map(Rgba8::from).unwrap_or(foreground),
+				});
+			}
+		}
+
+		// 4. the content, scrolled by the node's own offset
 		let content_rect = translate_rect(
 			box_model.content_rect(layout_rect),
 			-node.scroll_offset(),
@@ -233,7 +268,7 @@ impl PixelNodes<'_, '_> {
 			}
 		}
 
-		// 4. a scroll container's track and thumb, fixed in its gutter
+		// 5. a scroll container's track and thumb, fixed in its gutter
 		if node.is_scroll_container()
 			&& let Some(geometry) =
 				scrollbar_geometry(node, &self.charcell, surface, cx.offset)

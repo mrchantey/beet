@@ -139,6 +139,10 @@ impl TokenNames {
 			("border-radius", TokenResolver::of::<ShapeProps>()),
 			("box-shadow", TokenResolver::of::<ElevationProp>()),
 			("border-color", TokenResolver::of::<BorderColorProp>()),
+			("border-width", TokenResolver::of::<BorderWidth>()),
+			("outline-width", TokenResolver::of::<OutlineWidth>()),
+			("outline-color", TokenResolver::of::<OutlineColorProp>()),
+			("outline-offset", TokenResolver::of::<OutlineOffset>()),
 			("border-top-width", TokenResolver::of::<BorderTopWidth>()),
 			(
 				"border-right-width",

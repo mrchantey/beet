@@ -18,8 +18,12 @@ impl ValueExpr {
 	/// Parse an attribute-value or text-position value expression from a string,
 	/// the entry a non-cursor caller (eg the markdown front-end) uses for a
 	/// `{..}` block.
+	///
+	/// # Errors
+	/// Errors on anything after the value, ie `opacity=0.5`, which would
+	/// otherwise read as the bare name `opacity`.
 	pub fn parse_str(source: &str) -> Result<ValueExpr> {
-		parse_value_expr(&mut Cursor::new(source))
+		Cursor::new(source).read(parse_value_expr)
 	}
 
 	/// Parse the value expression the `range` of `source` is, an error placed
@@ -661,6 +665,16 @@ mod test {
 		parsed.address.to_string().xpect_eq("myref/Bar.boo");
 		address("$entity:PageRoot/DocMeta.title")
 			.xpect_eq("PageRoot/DocMeta.title");
+	}
+
+	/// Text after a value is refused, never dropped.
+	#[crate::test]
+	fn refuses_text_after_a_value() {
+		ValueExpr::parse_str(" {a:1} ").unwrap();
+		ValueExpr::parse_str("opacity=0.5")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("unexpected `=0.5`");
 	}
 
 	#[crate::test]

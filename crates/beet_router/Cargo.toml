@@ -102,10 +102,10 @@ markdown = ["std", "beet_ui/markdown"]
 ooxml = ["std", "beet_ui/ooxml"]
 # A page painted into its charcell cells (`PageRender::view`), the form a
 # review compares by glyph and by color.
-style = ["std", "beet_ui/style"]
+style = ["beet_ui?/style"]
 # The live, interactive terminal target: the charcell TUI host + stdio terminal,
 # behind which the in-world `Navigator` browses the runtime's own routes (`TuiServer`).
-tui = ["style", "beet_ui/tui"]
+tui = ["std", "style", "beet_ui/tui"]
 # A mermaid diagram (`beet_ui/mermaid`) read as the fence it was written as,
 # by a target that writes the source rather than the picture (Leaflet).
 mermaid = ["std", "beet_ui/mermaid"]

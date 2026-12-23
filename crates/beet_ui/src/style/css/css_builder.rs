@@ -653,6 +653,24 @@ mod tests {
 		css.xref().xpect_contains("opacity: 0.5");
 	}
 
+	/// An outline states its style, which css would default to none, so a
+	/// width alone draws.
+	#[beet_core::test]
+	fn an_outline_width_is_drawn_solid() {
+		let mut app = App::new();
+		app.add_plugins(CssPlugin);
+		let rule_set = RuleSet::default().with_rule(
+			Rule::tag("button")
+				.with_value(style::properties::OutlineWidth, Length::Px(2.)),
+		);
+		test_builder()
+			.build(app.world().resource::<CssTokenMap>(), &rule_set)
+			.unwrap()
+			.xref()
+			.xpect_contains("outline-width: 2px")
+			.xpect_contains("outline-style: solid");
+	}
+
 	/// Two tokens claiming one fixed name refuse the bake.
 	#[beet_core::test]
 	fn refuses_a_fixed_name_claimed_twice() {

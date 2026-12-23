@@ -128,7 +128,7 @@ pub fn input_outlined() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(INPUT_OUTLINED))
 		.with_token(style::properties::BorderColorProp,colors::Outline).unwrap()
-		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::BorderWidth,geometry::OutlineWidthThin).unwrap()
 }
 
 /// Filled input - shaded container, no border.
@@ -287,7 +287,7 @@ pub fn select_outlined() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SELECT_OUTLINED))
 		.with_token(style::properties::BorderColorProp,colors::Outline).unwrap()
-		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::BorderWidth,geometry::OutlineWidthThin).unwrap()
 }
 
 /// Filled select - shaded container, no border.
@@ -335,7 +335,7 @@ pub fn select_dropdown() -> Rule {
 		.with_value(style::properties::OverflowYProp, Overflow::Auto)
 		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHigh).unwrap()
 		.with_token(style::properties::BorderColorProp,colors::Outline).unwrap()
-		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::BorderWidth,geometry::OutlineWidthThin).unwrap()
 }
 
 /// A `.select-dropdown` row.

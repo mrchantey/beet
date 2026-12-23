@@ -53,7 +53,7 @@ default = ["std","rsx", "style", "template", "scene", "libm"]
 libm = ["beet_core/libm"]
 # Without it the style system (values, tokens, rules and the cascade) and the
 # charcell renderer build for bare metal, held by `just check-embedded`.
-std = ["beet_core/std", "beet_core/toml", "beet_net/std", "zeno?/std"]
+std = ["beet_core/std", "beet_core/toml", "beet_net/std", "beet_action?/std", "beet_scene?/std", "zeno?/std"]
 # Backend-agnostic keyboard input: the keyboard half of the focus model
 # (`input/keyboard.rs`) reads bevy `KeyboardInput` messages, writing each key
 # into its surface's `Control` with the keyboard's default bindings (Tab and
@@ -61,8 +61,8 @@ std = ["beet_core/std", "beet_core/toml", "beet_net/std", "zeno?/std"]
 # the focused `Value`. Opt-in so a plain `beet_ui` build does not pull
 # `bevy/keyboard`. Terminal renderers enable it; the browser's native
 # controls own their keys.
-keyboard = ["std", "serde", "beet_core/bevy_keyboard"]
-action = ["dep:beet_action", "net"]
+keyboard = ["style", "serde", "beet_core/bevy_keyboard"]
+action = ["dep:beet_action", "beet_net/action"]
 # The std half of the `beet_net` integration: the `BlobStore` + serde. wasm-safe
 # — it deliberately omits the native-only `fs`/`http` (a render/document consumer
 # does not touch the filesystem store or the http transport directly; native
@@ -70,9 +70,8 @@ action = ["dep:beet_action", "net"]
 net = ["std", "beet_net/std", "beet_net/serde", "beet_net/action"]
 rsx = ["beet_core/rsx"]
 # The function-component widget layer: `#[template]` widgets and the `rsx!`
-# lowering-target node runtime. std-only, so it is opt-in; beet_core's no_std
-# core stays free of it.
-template = ["std", "rsx", "style"]
+# lowering-target node runtime. no_std.
+template = ["rsx", "style"]
 # `beet_core/bevy_curve` puts the easing curves (`EasingCurve`,
 # `EaseFunction`, `FunctionCurve`, `Interval`) the motion styles animate with
 # into the prelude, with the fractions and ease splines that write an ease as
@@ -94,12 +93,12 @@ tui = ["style", "raster", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
 postcard = ["serde", "beet_core/postcard"]
 # The markdown and mdx parser (`beet_scene/markdown`).
-markdown = ["scene", "beet_scene/markdown"]
+markdown = ["std", "scene", "beet_scene/markdown"]
 # Word files, workbooks and slide decks as media (`OoxmlPlugin`, which a
 # router installs): each read into the one document tree by a `DocParser` and
 # written from it by a `DocRenderer`, its looks through the style cascade,
 # every package read and written through `OpcPackage`, over `zip`.
-ooxml = ["scene", "beet_core/bsx", "dep:zip", "dep:flate2"]
+ooxml = ["std", "scene", "beet_core/bsx", "dep:zip", "dep:flate2"]
 # Synthetic fixtures for a downstream's tests, ie `WordFixture` under `ooxml`.
 testing = ["beet_core/testing"]
 # Documents read and scenes loaded, saved and edited through `beet_scene`: the
@@ -117,6 +116,7 @@ scripting = ["scene", "action", "beet_core/bevy_async", "beet_action/scripting"]
 # The embedded QuickJS backend for the event scripts above.
 quickjs = ["scripting", "beet_action/quickjs"]
 syntax_highlighting = [
+	"std",
 	"style",
 	"dep:tree-sitter",
 	"dep:tree-sitter-rust",
@@ -132,7 +132,7 @@ syntax_highlighting = [
 # Mermaid diagrams: a ```mermaid fence renders as box-drawing text on every
 # sink through `mermaid-text` (pure Rust, wasm-safe). The form a diagram takes
 # is the `diagram-render` cascade property; see `parse/mermaid`.
-mermaid = ["style", "scene", "dep:mermaid-text"]
+mermaid = ["std", "style", "scene", "dep:mermaid-text"]
 # The svg form of a diagram through `mermaid-rs-renderer` (pure Rust, 23
 # diagram types), themed by the token cascade. Native only: the crate reads a
 # clock on its layout path, so a wasm build keeps the text form.
@@ -149,8 +149,8 @@ beet_core = { workspace = true, features = ["serde"] }
 # no_std wire types are part of the render surface; `net` adds the std half.
 beet_net.workspace = true
 # the documents it reads, optional so a tree of rust renders with no parser
-beet_scene = { workspace = true, optional = true, features = ["std"] }
-beet_action = { workspace = true, optional = true, features = ["std", "reflect"] }
+beet_scene = { workspace = true, optional = true }
+beet_action = { workspace = true, optional = true, features = ["reflect"] }
 bevy.workspace = true
 extend.workspace = true
 bytes.workspace = true

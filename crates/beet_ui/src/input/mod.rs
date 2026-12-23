@@ -18,10 +18,15 @@ mod intent;
 pub use intent::*;
 mod key_chord;
 pub use key_chord::*;
+#[cfg(feature = "style")]
+mod key_shortcuts;
+#[cfg(feature = "style")]
+pub use key_shortcuts::*;
 #[cfg(feature = "keyboard")]
 mod keyboard;
-#[cfg(feature = "keyboard")]
-pub(crate) use keyboard::*;
+// a terminal's form submits on the Enter its field did not take
+#[cfg(feature = "tui")]
+pub(crate) use keyboard::write_focus_input;
 mod pointer;
 pub use pointer::*;
 mod scroll;

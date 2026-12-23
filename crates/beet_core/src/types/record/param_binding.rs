@@ -9,8 +9,11 @@
 //! and the sink coerces it into the field as a quoted attribute would be. An
 //! absent param writes its `=init` default where the binding has one
 //! (`$param:hostname="example.com"`), else nothing, so the field keeps its
-//! authored or default value. Each binding is declared on its document's root, so `--help` lists
-//! it and a strict server accepts it (beet_net's `ServerPlugin`).
+//! authored or default value. A binding inside a list replaces its item alone,
+//! ie `args=["build", $param:board="alvik"]`, its `=init` required since a
+//! list holds a value at every index. Each binding is declared on its
+//! document's root, so `--help` lists it and a strict server accepts it
+//! (beet_net's `ServerPlugin`).
 
 use crate::prelude::*;
 

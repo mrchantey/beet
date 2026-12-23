@@ -353,6 +353,12 @@ mod test {
 		text: Option<String>,
 	}
 
+	#[derive(Debug, Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct LaunchArgs {
+		args: Vec<String>,
+	}
+
 	/// The strict CLI of [`spawn_cli`] launched with `args`, beneath it a
 	/// scene binding `LaunchFilter.text` to `$param:filter`, returning the
 	/// root and the filter's entity.
@@ -413,6 +419,39 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_contains("did you mean `--filter`?");
+	}
+
+	/// A launch param bound inside a list replaces its item alone, a tag's
+	/// attribute and a spread's field alike, and an absent one leaves the
+	/// `=init`.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn a_launch_param_binds_a_list_item() {
+		let args = |launch: &str, markup: &str| {
+			let mut world = router_world();
+			world
+				.resource_mut::<AppTypeRegistry>()
+				.write()
+				.register::<LaunchArgs>();
+			world.insert_resource(LaunchParams::parse(launch));
+			let root = spawn_cli(&mut world, CliServer::default());
+			let body = BsxParser::body(&world, markup).unwrap();
+			world.spawn(ChildOf(root)).insert_template(body).unwrap();
+			world.update_local();
+			world
+				.query::<&LaunchArgs>()
+				.single(&world)
+				.unwrap()
+				.args
+				.join(" ")
+		};
+		for markup in [
+			r#"<LaunchArgs args=["build", $param:board="alvik", "now"]/>"#,
+			r#"<Entity {LaunchArgs{args: ["build", $param:board="alvik", "now"]}}/>"#,
+		] {
+			args("--board=stick", markup).xpect_eq("build stick now");
+			args("", markup).xpect_eq("build alvik now");
+		}
 	}
 
 	/// An absent launch param leaves the bound field its default.
