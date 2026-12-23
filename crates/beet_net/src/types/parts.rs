@@ -507,41 +507,18 @@ impl ResponseParts {
 // ============================================================================
 
 #[cfg(feature = "http")]
-impl From<http::request::Parts> for RequestParts {
-	fn from(http_parts: http::request::Parts) -> Self {
-		let uri = &http_parts.uri;
-
-		let scheme = scheme_from_http(uri.scheme());
-		let authority =
-			uri.authority().map(|auth| SmolStr::from(auth.as_str()));
-		let path = Url::split_path(uri.path());
-		let params = uri
-			.query()
-			.map(RequestParams::parse_query)
-			.unwrap_or_default();
-		let headers = http_header_map_to_header_map(&http_parts.headers);
-		let version =
-			SmolStr::new_static(http_ext::version_str(http_parts.version));
-		let method = HttpMethod::from(http_parts.method);
-
-		let url = Url::new(scheme, authority, path, params, None)
-			.with_trailing_slash(Url::ends_in_slash(uri.path()));
-
-		RequestParts {
-			method,
-			url,
-			headers,
-			version,
-			captures: default(),
-			mount: default(),
-			arrived_by: default(),
-		}
+impl TryFrom<http::request::Parts> for RequestParts {
+	type Error = BevyError;
+	fn try_from(http_parts: http::request::Parts) -> Result<Self> {
+		Self::try_from(&http_parts)
 	}
 }
 
+/// Errors for a method that is no [`HttpMethod`].
 #[cfg(feature = "http")]
-impl From<&http::request::Parts> for RequestParts {
-	fn from(http_parts: &http::request::Parts) -> Self {
+impl TryFrom<&http::request::Parts> for RequestParts {
+	type Error = BevyError;
+	fn try_from(http_parts: &http::request::Parts) -> Result<Self> {
 		let uri = &http_parts.uri;
 
 		let scheme = scheme_from_http(uri.scheme());
@@ -555,12 +532,12 @@ impl From<&http::request::Parts> for RequestParts {
 		let headers = http_header_map_to_header_map(&http_parts.headers);
 		let version =
 			SmolStr::new_static(http_ext::version_str(http_parts.version));
-		let method = HttpMethod::from(&http_parts.method);
+		let method = HttpMethod::try_from(&http_parts.method)?;
 
 		let url = Url::new(scheme, authority, path, params, None)
 			.with_trailing_slash(Url::ends_in_slash(uri.path()));
 
-		RequestParts {
+		Ok(RequestParts {
 			method,
 			url,
 			headers,
@@ -568,7 +545,7 @@ impl From<&http::request::Parts> for RequestParts {
 			captures: default(),
 			mount: default(),
 			arrived_by: default(),
-		}
+		})
 	}
 }
 
@@ -811,7 +788,7 @@ mod test {
 			.into_parts()
 			.0;
 
-		let parts = RequestParts::from(http_parts);
+		let parts = RequestParts::try_from(http_parts).unwrap();
 
 		(*parts.method()).xpect_eq(HttpMethod::Post);
 		parts.scheme().clone().xpect_eq(Scheme::Https);

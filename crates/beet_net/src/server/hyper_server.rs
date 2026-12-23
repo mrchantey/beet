@@ -175,7 +175,19 @@ where
 				let on_upgrade = hyper::upgrade::on(&mut req);
 				(req, on_upgrade)
 			};
-			let req = hyper_to_request(req, &accepted).await;
+			let req = match hyper_to_request(req, &accepted) {
+				Ok(req) => req,
+				// a method nobody here knows, which any client may send
+				Err(err) => {
+					debug!("{accepted} answering 501: {err}");
+					return response_to_hyper(
+						HttpError::from_status(StatusCode::NOT_IMPLEMENTED)
+							.xmap(Response::from),
+					)
+					.await
+					.xok::<Infallible>();
+				}
+			};
 			// one of the server's permits for the life of the build (see
 			// [`ServerLimits::max_in_flight`]). Per REQUEST, not per
 			// connection: http1 keep-alive means a connection outlives its
@@ -257,10 +269,11 @@ async fn spawn_hyper_upgrade(
 		.await;
 }
 
-async fn hyper_to_request(
+/// Errors where the method is no [`HttpMethod`].
+fn hyper_to_request(
 	req: hyper::Request<hyper::body::Incoming>,
 	accepted: &Accepted,
-) -> Request {
+) -> Result<Request> {
 	let (parts, body) = req.into_parts();
 
 	// Convert hyper body into a stream
@@ -279,10 +292,11 @@ async fn hyper_to_request(
 	// tag the direct peer address so a router middleware (eg analytics) can read
 	// the client address (a proxy's `x-forwarded-for` takes precedence
 	// downstream), and the listener it arrived on
-	Request::from_parts(RequestParts::from(parts), body)
+	Request::from_parts(RequestParts::try_from(parts)?, body)
 		.xmap(|request| accepted.stamp(request))
 		// stamped before the request waits for a dispatch permit
 		.xmap(|request| Arrival::now().stamp(request))
+		.xok()
 }
 
 async fn response_to_hyper(
@@ -538,6 +552,40 @@ mod test {
 				.xpect_ok();
 		}
 	}
+
+	/// A method nobody knows is refused, and the connection carries on.
+	#[beet_core::test]
+	async fn refuses_an_unknown_method() {
+		use std::io::Read;
+		use std::io::Write;
+
+		let server = HttpServer::bind_loopback(HttpServer::start_hyper_on);
+		let url = server.0.local_url();
+		let _handle = std::thread::spawn(|| {
+			App::new()
+				.add_plugins((MinimalPlugins, ServerPlugin))
+				.spawn((server, children![exchange_ext::handler(|_| {
+					Response::ok()
+				})]))
+				.run();
+		});
+		time_ext::sleep_millis(100).await;
+		let mut stream = std::net::TcpStream::connect(
+			url.trim_start_matches("http://").trim_end_matches('/'),
+		)
+		.unwrap();
+		stream
+			.write_all(
+				b"BREW /pot HTTP/1.1\r\nhost: localhost\r\n\r\n\
+				GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n",
+			)
+			.unwrap();
+		let mut replies = String::new();
+		stream.read_to_string(&mut replies).unwrap();
+		replies.xref().xpect_starts_with("HTTP/1.1 501");
+		replies.xpect_contains("HTTP/1.1 200");
+	}
+
 	/// A server under a resting runner answers a request within a few
 	/// frames: every hop between the socket and the world wakes the runner,
 	/// none waiting out its ten-second heartbeat.
