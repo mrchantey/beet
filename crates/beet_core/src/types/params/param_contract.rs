@@ -614,8 +614,8 @@ impl ParamField {
 	}
 
 	/// How the param is written, as `--help` names it: its type's authored
-	/// hint (`a YYYY-MM-DD date`), a unit enum's variants, else its type's
-	/// short name (`u16`), else its schema's kind.
+	/// hint (`a YYYY-MM-DD date`), a unit enum's variants, a list of them
+	/// repeated, else its type's short name (`u16`), else its schema's kind.
 	pub fn kind(&self) -> SmolStr {
 		let leaf = self.leaf_inner();
 		if let Some(hint) = leaf
@@ -628,28 +628,38 @@ impl ParamField {
 			ValueSchema::Optional(inner) => inner.as_ref(),
 			schema => schema,
 		};
-		if let ValueSchema::Enum(schema) = schema
-			&& !schema.variants.is_empty()
-			&& schema
-				.variants
-				.iter()
-				.all(|variant| variant.payload.is_none())
+		if let Some(variants) = Self::unit_variants(schema) {
+			return format!("one of: {variants}").into();
+		}
+		if let ValueSchema::List(list) = schema
+			&& let Some(variants) = Self::unit_variants(&list.item)
 		{
-			return format!(
-				"one of: {}",
-				schema
-					.variants
-					.iter()
-					.map(|variant| variant.name.as_str())
-					.collect::<Vec<_>>()
-					.join(", ")
-			)
-			.into();
+			return format!("each one of: {variants}").into();
 		}
 		match leaf {
 			Some(info) => info.type_path_table().short_path().into(),
 			None => schema.to_string().to_lowercase().into(),
 		}
+	}
+
+	/// A unit enum's variants, comma separated, `None` for any other schema.
+	fn unit_variants(schema: &ValueSchema) -> Option<String> {
+		let ValueSchema::Enum(schema) = schema else {
+			return None;
+		};
+		(!schema.variants.is_empty()
+			&& schema
+				.variants
+				.iter()
+				.all(|variant| variant.payload.is_none()))
+		.then(|| {
+			schema
+				.variants
+				.iter()
+				.map(|variant| variant.name.as_str())
+				.collect::<Vec<_>>()
+				.join(", ")
+		})
 	}
 
 	/// The param on one line as `--help` lists it: its flag, alias, kind and

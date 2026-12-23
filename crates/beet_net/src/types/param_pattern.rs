@@ -648,7 +648,7 @@ mod test {
 	}
 
 	/// The kind a param is written as: an authored hint, a unit enum's
-	/// variants, else the type's short name.
+	/// variants, a list of them repeated, else the type's short name.
 	#[beet_core::test]
 	fn kinds() {
 		#[derive(Reflect)]
@@ -664,6 +664,7 @@ mod test {
 			created: Option<Date>,
 			label: String,
 			shape: Option<Shape>,
+			shapes: Vec<Shape>,
 		}
 		let contract = ParamContract::of::<KindParams>().unwrap();
 		let kind = |key: &str| contract.find(key).unwrap().kind();
@@ -671,5 +672,6 @@ mod test {
 		kind("created").xpect_eq("a `YYYY-MM-DD` date");
 		kind("label").xpect_eq("String");
 		kind("shape").xpect_eq("one of: Round, SharpEdged");
+		kind("shapes").xpect_eq("each one of: Round, SharpEdged");
 	}
 }
