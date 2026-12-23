@@ -24,9 +24,9 @@
 //! `into_action` detaches from the entity, so it freezes the field values at
 //! conversion — a system action included, whose frozen values ride in as
 //! system *input* (bevy refuses to cache a non-ZST system) rather than in a
-//! closure. Middleware is the exception: its component genuinely lives on the
-//! host entity the call names as caller, so it keeps the live-fetching
-//! wrapper. A `#[field(mut)]` action emits no `IntoAction` at all, since a
+//! closure. Middleware is the exception: its component stays on the entity it
+//! wraps the routes of, the call's caller or an ancestor of it, so it keeps the
+//! live-fetching wrapper, reading the nearest. A `#[field(mut)]` action emits no `IntoAction` at all, since a
 //! detached action has nothing to write back to.
 //!
 //! # Params
@@ -407,15 +407,17 @@ fn parse(attr: TokenStream, item: ItemFn) -> syn::Result<TokenStream> {
 			sys_params,
 			provider_is_system,
 			is_system_handler,
+			is_middleware,
 			call_handler: &call_handler,
 			beet_action: &beet_action,
+			beet_core: &beet_core,
 			bevy: &bevy,
 		})
 	});
 
 	// a detached action has no component to read, so it freezes the fields at
-	// conversion. Middleware is the exception: its component lives on the host
-	// entity the call names as caller, so it keeps reading live.
+	// conversion. Middleware is the exception: its component stays on the caller
+	// or an ancestor of it, so it keeps reading live.
 	let capture_fields = has_fields && !is_middleware;
 	let into_action_body = if !has_fields {
 		quote! { #simple_factory(#action_fn_name #turbofish) }
@@ -934,13 +936,17 @@ struct WrapperArgs<'a> {
 	sys_params: &'a [SysParam],
 	provider_is_system: bool,
 	is_system_handler: bool,
+	is_middleware: bool,
 	call_handler: &'a dyn Fn(TokenStream) -> TokenStream,
 	beet_action: &'a syn::Path,
+	beet_core: &'a syn::Path,
 	bevy: &'a syn::Path,
 }
 
 /// The wrapper the `#[require]` site installs: read `Self` off the caller,
-/// bind its fields, then call the handler.
+/// bind its fields, then call the handler. Middleware reads the nearest `Self`
+/// at or above the caller, the route it wraps, which it may be declared on or
+/// on any router above.
 fn make_wrapper(args: WrapperArgs) -> TokenStream {
 	let WrapperArgs {
 		wrapper_fn_name,
@@ -954,8 +960,10 @@ fn make_wrapper(args: WrapperArgs) -> TokenStream {
 		sys_params,
 		provider_is_system,
 		is_system_handler,
+		is_middleware,
 		call_handler,
 		beet_action,
+		beet_core,
 		bevy,
 	} = args;
 	let (impl_generics, _, where_clause) = generics.split_for_impl();
@@ -968,15 +976,28 @@ fn make_wrapper(args: WrapperArgs) -> TokenStream {
 	if !provider_is_system {
 		// async: clone the bound fields off the caller before the body runs
 		let call = call_handler(quote! { #(#field_idents,)* __action_cx });
+		let read = match is_middleware {
+			true => quote! {
+				.with_state::<#beet_core::prelude::AncestorQuery<&'static #struct_ty>, _>(
+					|__action_entity, __action_query| {
+						__action_query
+							.get(__action_entity)
+							.map(|__action_item| (#(#reads,)*))
+					},
+				)
+				.await??
+			},
+			false => quote! {
+				.get::<#struct_ty, _>(|__action_item| (#(#reads,)*))
+				.await?
+			},
+		};
 		return quote! {
 			#[allow(non_snake_case, dead_code)]
 			async fn #wrapper_fn_name #impl_generics (
 				__action_cx: #beet_action::prelude::ActionContext<#in_type>,
 			) -> #result_ty #where_clause {
-				let (#(#field_idents,)*) = __action_cx
-					.caller
-					.get::<#struct_ty, _>(|__action_item| (#(#reads,)*))
-					.await?;
+				let (#(#field_idents,)*) = __action_cx.caller #read;
 				#(#field_checks)*
 				#call
 			}
@@ -1011,19 +1032,20 @@ fn make_wrapper(args: WrapperArgs) -> TokenStream {
 			},
 		)
 	} else {
-		(
-			quote! { __action_query: #bevy::ecs::system::Query<&#struct_ty> },
-			quote! {
-				let ::core::result::Result::Ok(__action_item) =
-					__action_query.get(__action_cx.id())
-				else {
-					return ::core::result::Result::Err(
-						__action_cx.missing_component::<#struct_ty>()
-					);
-				};
-				#(let #field_idents = #reads;)*
-			},
-		)
+		let query = match is_middleware {
+			true => quote! { #beet_core::prelude::AncestorQuery },
+			false => quote! { #bevy::ecs::system::Query },
+		};
+		(quote! { __action_query: #query<&#struct_ty> }, quote! {
+			let ::core::result::Result::Ok(__action_item) =
+				__action_query.get(__action_cx.id())
+			else {
+				return ::core::result::Result::Err(
+					__action_cx.missing_component::<#struct_ty>()
+				);
+			};
+			#(let #field_idents = #reads;)*
+		})
 	};
 
 	// a pure handler takes the bare context, a system handler the `In`-wrapped one
@@ -2477,8 +2499,9 @@ mod test {
 		assert!(result.contains("let Greet { name , .. } = __action_fields"));
 	}
 
-	/// Middleware's component lives on the live host entity the call names as
-	/// caller, so it keeps the live-fetching wrapper rather than freezing.
+	/// Middleware's component stays on the caller or a router above it, so it
+	/// keeps the live-fetching wrapper, reading the nearest, rather than
+	/// freezing.
 	#[test]
 	fn middleware_fields_stay_live() {
 		let result = parse_str(quote!(), syn::parse_quote! {
@@ -2489,6 +2512,7 @@ mod test {
 			) -> Result<Response> { todo!() }
 		});
 		assert!(result.contains("Action :: new_async (policy_action_fields)"));
+		assert!(result.contains("AncestorQuery < & 'static Policy >"));
 		assert!(!result.contains("let __action_fields = self"));
 	}
 

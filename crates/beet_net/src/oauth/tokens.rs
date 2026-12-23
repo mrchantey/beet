@@ -1,7 +1,8 @@
 use beet_core::prelude::*;
 
 /// An OAuth token set: the access token, its refresh token where the server
-/// issued one, when the access token lapses, and when the person signed in.
+/// issued one, when the access token lapses where the server says, and when
+/// the person signed in.
 ///
 /// `signed_in` is the interactive login's instant and survives every refresh
 /// ([`refreshed`](Self::refreshed)), so a rule bound to a human act (ie an
@@ -11,7 +12,8 @@ use beet_core::prelude::*;
 pub struct OAuthTokens {
 	access_token: SmolStr,
 	refresh_token: Option<SmolStr>,
-	expires_at: Timestamp,
+	#[serde(default)]
+	expires_at: Option<Timestamp>,
 	signed_in: Timestamp,
 }
 
@@ -30,17 +32,18 @@ impl OAuthTokens {
 	pub const REFRESH_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 	/// The tokens an interactive login at `now` was answered with, the
-	/// access token lapsing `expires_in` later.
+	/// access token lapsing `expires_in` later, `None` where the server names
+	/// no time.
 	pub fn signed_in(
 		access_token: impl Into<SmolStr>,
 		refresh_token: Option<SmolStr>,
-		expires_in: Duration,
+		expires_in: impl Into<Option<Duration>>,
 		now: Timestamp,
 	) -> Self {
 		Self {
 			access_token: access_token.into(),
 			refresh_token,
-			expires_at: now + expires_in,
+			expires_at: expires_in.into().map(|lifetime| now + lifetime),
 			signed_in: now,
 		}
 	}
@@ -51,13 +54,13 @@ impl OAuthTokens {
 		&self,
 		access_token: impl Into<SmolStr>,
 		refresh_token: Option<SmolStr>,
-		expires_in: Duration,
+		expires_in: impl Into<Option<Duration>>,
 		now: Timestamp,
 	) -> Self {
 		Self {
 			access_token: access_token.into(),
 			refresh_token: refresh_token.or_else(|| self.refresh_token.clone()),
-			expires_at: now + expires_in,
+			expires_at: expires_in.into().map(|lifetime| now + lifetime),
 			signed_in: self.signed_in,
 		}
 	}
@@ -70,16 +73,17 @@ impl OAuthTokens {
 		self.refresh_token.as_deref()
 	}
 
-	/// When the access token lapses.
-	pub fn expires_at(&self) -> Timestamp { self.expires_at }
+	/// When the access token lapses, `None` where the server named no time.
+	pub fn expires_at(&self) -> Option<Timestamp> { self.expires_at }
 
 	/// When the person signed in.
 	pub fn signed_in_at(&self) -> Timestamp { self.signed_in }
 
 	/// Whether the access token is good at `now` with the refresh window to
-	/// spare.
+	/// spare, one with no named end being good until it is refused.
 	pub fn is_fresh(&self, now: Timestamp) -> bool {
-		now + Self::REFRESH_WINDOW < self.expires_at
+		self.expires_at
+			.is_none_or(|expires_at| now + Self::REFRESH_WINDOW < expires_at)
 	}
 }
 
@@ -117,5 +121,20 @@ mod test {
 			.xpect_contains("access-2")
 			.xnot()
 			.xpect_contains("refresh-1");
+	}
+
+	/// A token with no named end stays fresh.
+	#[beet_core::test]
+	fn may_name_no_end() {
+		let tokens = OAuthTokens::signed_in(
+			"access",
+			None,
+			None,
+			Timestamp::from_secs(0),
+		);
+		tokens.expires_at().xpect_none();
+		tokens
+			.is_fresh(Timestamp::from_secs(4_000_000_000))
+			.xpect_true();
 	}
 }

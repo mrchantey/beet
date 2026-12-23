@@ -250,7 +250,7 @@ impl ThreadRecords {
 		self.posts.iter().filter_map(|post| {
 			self.actor(post.author())
 				.ok()
-				.map(|actor| AuthoredPost { post, actor })
+				.map(|actor| AuthoredPost::new(post, actor))
 		})
 	}
 
@@ -271,7 +271,7 @@ impl ThreadRecords {
 	pub fn authored(&self, id: PostId) -> Option<AuthoredPost<'_>> {
 		let post = self.post(id)?;
 		let actor = self.actor(post.author()).ok()?;
-		AuthoredPost { post, actor }.xsome()
+		AuthoredPost::new(post, actor).xsome()
 	}
 
 	/// Every authored post that is not a log: what was said, rather than
@@ -386,7 +386,10 @@ impl ThreadRecords {
 				{
 					continue;
 				}
-				_ => ModelPost::Post(view),
+				_ => ModelPost::Post(AuthoredPost {
+					replying_to: self.replied_to(shown, view.post),
+					..view
+				}),
 			};
 			self.push_note(&mut items, &mut noted);
 			if !view.post.is_unsaid() {
@@ -396,6 +399,35 @@ impl ThreadRecords {
 		}
 		self.push_note(&mut items, &mut noted);
 		items
+	}
+
+	/// The post `post` replies to, its subject where it is something said, as
+	/// `shown` holds it: `None` for a post replying to none, ie an output,
+	/// whose subject is its call.
+	fn replied_to<'a>(
+		&'a self,
+		shown: &'a ShownPosts,
+		post: &Post,
+	) -> Option<RepliedTo<'a>> {
+		if !post.kind().replies() {
+			return None;
+		}
+		let subject = post.subject()?;
+		let Some(replied) = shown.post(subject) else {
+			return RepliedTo::Unread.xsome();
+		};
+		match (replied.as_agent_post(), self.actor(replied.author())) {
+			(Some(AgentPost::Deleted(_)), _) => RepliedTo::Deleted,
+			// a log and reasoning are read by no model
+			(Some(said), Ok(actor)) if said.is_model_input() => {
+				RepliedTo::Post {
+					post: replied,
+					actor,
+				}
+			}
+			_ => RepliedTo::Unread,
+		}
+		.xsome()
 	}
 
 	/// What a request of `reader` sends of `shown`, chained to the stored
@@ -481,7 +513,7 @@ impl ThreadRecords {
 		for view in shown.iter().filter_map(|post| {
 			self.actor(post.author())
 				.ok()
-				.map(|actor| AuthoredPost { post, actor })
+				.map(|actor| AuthoredPost::new(post, actor))
 		}) {
 			match view.post.kind() {
 				PostKind::ToolCall => {
@@ -521,7 +553,7 @@ impl ThreadRecords {
 		(view.post.status() == PostStatus::Interrupted
 			&& view.post.kind() == &PostKind::Text)
 			.then(|| {
-				let name = view.actor.name();
+				let name = ModelText::name(view.actor.name());
 				match view.post.is_unsaid() {
 					true => format!(
 						"<system>{name} was interrupted before saying anything.</system>"
@@ -811,6 +843,34 @@ impl ThreadChanges {
 pub struct AuthoredPost<'a> {
 	pub post: &'a Post,
 	pub actor: &'a Actor,
+	/// The post this one replies to, resolved for a model reading it
+	/// ([`ThreadRecords::model_posts`]) and `None` anywhere else.
+	pub replying_to: Option<RepliedTo<'a>>,
+}
+
+/// The post another replies to, its subject, as a model reads it.
+#[derive(Debug, Clone, Copy)]
+pub enum RepliedTo<'a> {
+	/// A post the reader may read, and its author.
+	Post { post: &'a Post, actor: &'a Actor },
+	/// A post its author deleted.
+	Deleted,
+	/// A post the window has not loaded, or one no model reads.
+	Unread,
+}
+
+impl RepliedTo<'_> {
+	/// Who is replied to and the start of what they said, ie
+	/// `Coach: shall I book it?`.
+	fn text(&self) -> String {
+		match self {
+			Self::Post { post, actor } => {
+				format!("{}: {}", actor.name(), ModelText::quote(post))
+			}
+			Self::Deleted => "a deleted post".to_string(),
+			Self::Unread => "an earlier post".to_string(),
+		}
+	}
 }
 
 impl std::ops::Deref for AuthoredPost<'_> {
@@ -818,19 +878,52 @@ impl std::ops::Deref for AuthoredPost<'_> {
 	fn deref(&self) -> &Self::Target { self.post }
 }
 
-impl AuthoredPost<'_> {
+impl<'a> AuthoredPost<'a> {
+	/// `post` by `actor`.
+	pub fn new(post: &'a Post, actor: &'a Actor) -> Self {
+		Self {
+			post,
+			actor,
+			replying_to: None,
+		}
+	}
+
 	pub fn actor_id(&self) -> &ActorId { self.actor.id() }
 
-	/// Wraps text in XML metadata tags so models can distinguish speakers.
-	/// Used for non-assistant, non-system, non-developer messages.
+	/// `text` wrapped with its author, and what it replies to if anything, so
+	/// a model tells speakers apart. Used for non-assistant, non-system,
+	/// non-developer messages.
+	///
+	/// Neither the author's name nor `text` can close the wrapper or open a
+	/// note: the attributes are quoted and escaped, and the thread's own tags
+	/// in `text` are.
+	///
+	/// ```text
+	/// <post author="Ann" author_kind="human" author_id="ann" replying_to="Coach: shall I book it?">yes</post>
+	/// ```
 	pub fn wrap_user_text(&self, text: &str) -> String {
+		let replying_to = self
+			.replying_to
+			.map(|replied| {
+				format!(
+					" replying_to=\"{}\"",
+					ModelText::attribute(&replied.text())
+				)
+			})
+			.unwrap_or_default();
 		format!(
-			"<post author={} author_kind={} author_id={}>{}</post>",
-			self.actor.name(),
+			"<post author=\"{}\" author_kind=\"{}\" author_id=\"{}\"{replying_to}>{}</post>",
+			ModelText::attribute(self.actor.name()),
 			self.actor.kind().input_str(),
-			self.actor.id(),
-			text
+			ModelText::attribute(self.actor.id().as_str()),
+			ModelText::said(text)
 		)
+	}
+
+	/// The wrapped `line` naming a file sent beside it as itself, where the
+	/// post replies to another, which the file alone could not say.
+	pub fn reply_line(&self, line: &str) -> Option<String> {
+		self.replying_to.map(|_| self.wrap_user_text(line))
 	}
 
 	/// The text of this call and its `output`, the text its answer reads
@@ -1527,7 +1620,7 @@ mod test {
 				.map(|output| RequestBlobs::default().output_text(output)),
 		)
 		.xpect_eq(
-			"<post author=Other author_kind=agent author_id=other>called `search` with {}, which answered found</post>",
+			"<post author=\"Other\" author_kind=\"agent\" author_id=\"other\">called `search` with {}, which answered found</post>",
 		);
 		// the caller reads its own call as a call
 		records

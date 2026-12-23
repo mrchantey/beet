@@ -215,7 +215,8 @@ impl Request {
 			true => Body::default(),
 			false => Body::Bytes(body.into()),
 		};
-		Request::from_parts(parts, body).xok()
+		Request::from_parts(parts.with_arrived_by(ArrivedBy::Server), body)
+			.xok()
 	}
 }
 

@@ -77,7 +77,12 @@ impl ToolAnswer {
 	) -> Self {
 		match router {
 			Some(router) => {
-				call_function(&agent.world().entity(router), call).await
+				let request = Request::get(
+					FunctionToolDefinition::decode_name(call.name()),
+				)
+				.with_body(call.arguments())
+				.with_header::<header::ContentType>(MediaType::Json);
+				Self::exchange(agent, router, request, call).await
 			}
 			None => Self::Text(format!(
 				"Function call refused '{}': this agent has no tools",
@@ -143,33 +148,21 @@ impl ToolAnswer {
 	}
 }
 
-/// The answer of one call exchanged with the agent's `router`, its
-/// arguments the JSON body.
-async fn call_function(
-	router: &AsyncEntity,
-	call: &OwnedFunctionCall,
-) -> ToolAnswer {
-	let request =
-		Request::get(FunctionToolDefinition::decode_name(call.name()))
-			.with_body(call.arguments())
-			.with_header::<header::ContentType>(MediaType::Json);
-	ToolAnswer::exchange(router, request, call).await
-}
-
 impl ToolAnswer {
-	/// The answer `router` gives `request`, made for `call`: a JSON body as
-	/// it is, a body of bytes, ie an image, as a file, any other as a JSON
-	/// string, or the error it answered with. The request carries `call`
-	/// among its extensions, so middleware knows the call it serves, ie
+	/// The answer the agent's `router` gives `request`, made for its `call`:
+	/// a JSON body as it is, a body of bytes, ie an image, as a file, any
+	/// other as a JSON string, or the error it answered with. The request
+	/// serves the call ([`AgentCall`]), so middleware knows it, ie
 	/// [`AskPermission`].
 	pub(crate) async fn exchange(
-		router: &AsyncEntity,
+		agent: &AsyncEntity,
+		router: Entity,
 		request: Request,
 		call: &OwnedFunctionCall,
 	) -> Self {
-		let mut request =
-			request.with_header::<header::Accept>(MediaType::Json);
-		request.extensions.insert(call.clone());
+		let router = agent.world().entity(router);
+		let request = AgentCall::new(agent.id(), call.clone())
+			.stamp(request.with_header::<header::Accept>(MediaType::Json));
 		let res = match router.call::<Request, Response>(request).await {
 			Ok(res) => match res.into_result().await {
 				Ok(res) => res,

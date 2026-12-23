@@ -37,19 +37,33 @@ impl InterruptTurn {
 #[reflect(Component, Default)]
 pub struct InterruptOnPost;
 
-/// A person's turn: a wait on the records, passing once the last word
-/// ([`ThreadRecords::last_word`]) is its actor's.
+/// A person's turn: a wait on the records, passing once a person is owed an
+/// answer.
 ///
-/// It reads no composer: any post by its actor passes it, from whichever
-/// window, so a post made while another actor works passes it the moment it
-/// comes round. Spread it onto a User actor,
-/// `<CreateActor name=".." kind="User" {UserInput}/>`.
+/// It reads no composer: a post passes it from whichever window it was made
+/// in, so one made while another actor works passes it the moment it comes
+/// round. Whose words it waits for is where it is put:
+///
+/// - on a User actor, `<CreateActor name=".." kind="User" {UserInput}/>`,
+///   that actor's: it passes once the last word
+///   ([`ThreadRecords::last_word`]) is theirs;
+/// - on an entity that is no actor, `<Sequence {UserInput}/>`, any
+///   person's, one the scene never named included ([`EntryPosts`]): it
+///   passes once a person's words are ones no agent has read
+///   ([`ThreadRecords::unread_word`]), even where an agent has spoken since.
+///
+/// It passes too where an agent is owed its turn ([`OwedTurn`]).
 #[action]
 #[derive(Debug, Default, Clone, Copy, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn UserInput(cx: ActionContext) -> Result<Outcome> {
 	let (signal, posted) = OnceValue::oneshot();
-	cx.caller.insert(PersonTurn(Some(signal))).await?;
+	cx.caller
+		.insert(PersonTurn {
+			since: None,
+			passed: Some(signal),
+		})
+		.await?;
 	// waiting on a person is not work
 	AsyncSpawner::idle(posted.wait()).await;
 	Ok(Pass(()))
@@ -57,7 +71,9 @@ pub async fn UserInput(cx: ActionContext) -> Result<Outcome> {
 
 /// `<LastWord actor="coach"/>`: a condition passing when the last word
 /// ([`ThreadRecords::last_word`]) is `actor`'s, failing otherwise, at once:
-/// the fact a person's [`UserInput`] waits on, under any holder.
+/// the fact a person's [`UserInput`] waits on, under any holder. It fails
+/// too where `actor` is owed its turn ([`OwedTurn`]), its last word being no
+/// answer.
 ///
 /// A behavior starting again, its agent's turn guarded, waits for the
 /// person where the agent had spoken last:
@@ -82,12 +98,16 @@ pub async fn LastWord(
 	cx: ActionContext,
 ) -> Result<Outcome> {
 	cx.caller
-		.with_state::<ThreadRecordsQuery, _>(
-			move |entity, query| -> Result<Outcome> {
-				match query
-					.records(entity)?
-					.last_word()
-					.is_some_and(|post| post.author() == &actor)
+		.with_state::<(ThreadRecordsQuery, Query<&OwedTurn>), _>(
+			move |entity, (query, owed)| -> Result<Outcome> {
+				let is_owed = owed
+					.get(query.thread_entity(entity)?)
+					.is_ok_and(|owed| **owed == actor);
+				match !is_owed
+					&& query
+						.records(entity)?
+						.last_word()
+						.is_some_and(|post| post.author() == &actor)
 				{
 					true => Outcome::PASS,
 					false => Outcome::FAIL,
@@ -99,9 +119,15 @@ pub async fn LastWord(
 }
 
 /// A [`UserInput`] turn waiting, signalled and removed by [`pass_person_turns`]
-/// once the last word is its actor's.
+/// once a person is owed an answer.
 #[derive(Component)]
-pub(crate) struct PersonTurn(Option<OnceValue<()>>);
+pub(crate) struct PersonTurn {
+	/// The revision of the records last read, so an unchanged window is
+	/// skipped.
+	since: Option<Revision>,
+	/// Fired once, as it passes.
+	passed: Option<OnceValue<()>>,
+}
 
 /// An interruptible turn in progress on an agent's behavior entity, its
 /// interrupt fired by the first [`InterruptTurn`].
@@ -112,6 +138,11 @@ pub(crate) struct AgentTurn {
 	since: Option<PostId>,
 	/// Fired once, on the first [`InterruptTurn`].
 	interrupt: Option<OnceValue<()>>,
+}
+
+impl AgentTurn {
+	/// The newest post when the turn began.
+	pub(crate) fn since(&self) -> Option<PostId> { self.since }
 }
 
 /// Holds an agent's turn open for the action taking it.
@@ -132,7 +163,8 @@ impl TurnGuard {
 	///
 	/// The guard is held before the turn lands, so a call dropped while it
 	/// lands still closes it: the guard's close is queued after the insert,
-	/// and no [`AgentTurn`] is ever left without one.
+	/// and no [`AgentTurn`] is ever left without one. A turn owed is paid by
+	/// it ([`OwedTurn`]).
 	pub(crate) async fn begin(
 		caller: AsyncEntity,
 	) -> Result<(Self, impl Future<Output = ()>)> {
@@ -148,11 +180,20 @@ impl TurnGuard {
 		};
 		caller
 			.with_world(move |world, entity| -> Result {
-				let since = world.with_state::<ThreadRecordsQuery, _>(
-					|query| -> Result<Option<PostId>> {
-						query.records(entity)?.last_post().map(Post::id).xok()
-					},
-				)?;
+				let (window, since) = world
+					.with_state::<ThreadRecordsQuery, _>(
+						|query| -> Result<(Entity, Option<PostId>)> {
+							(
+								query.thread_entity(entity)?,
+								query
+									.records(entity)?
+									.last_post()
+									.map(Post::id),
+							)
+								.xok()
+						},
+					)?;
+				world.entity_mut(window).remove::<OwedTurn>();
 				world.entity_mut(entity).insert(AgentTurn {
 					since,
 					interrupt: Some(interrupt),
@@ -303,6 +344,44 @@ impl ThreadRecords {
 		}
 	}
 
+	/// The newest words of a person no agent has read, `None` where every
+	/// person has been answered: a completed post, not deleted, by an actor
+	/// of kind User, after the newest post any agent's own words were written
+	/// having read ([`ResponseMeta::read`]).
+	///
+	/// So a person speaking while an agent writes is unread, though the
+	/// agent's post ends after theirs. A model call that failed read what it
+	/// was given, so its person is told once and not asked for again.
+	pub fn unread_word(&self) -> Option<&Post> {
+		let is_of = |post: &Post, kind: ActorKind| {
+			self.actor(post.author())
+				.is_ok_and(|actor| actor.kind() == kind)
+		};
+		let read = self
+			.posts()
+			.iter()
+			.filter(|post| !post.is_log() && is_of(post, ActorKind::Agent))
+			.filter_map(|post| match self.meta(post.id()) {
+				Some(meta) => meta.read,
+				// words no model call wrote, ie a seed or a turn cut short,
+				// were written having read what is before them, a tool's
+				// output and what was said elsewhere never
+				None => (post.kind() != &PostKind::ToolOutput
+					&& post.origin().is_none())
+				.then(|| post.id()),
+			})
+			.max();
+		self.posts_since(read)
+			.iter()
+			.rev()
+			.find(|post| {
+				post.is_word()
+					&& post.status() == PostStatus::Completed
+					&& is_of(post, ActorKind::User)
+			})
+			.map(|post| &**post)
+	}
+
 	/// Whether an actor other than `actor` made a post that is not a log
 	/// after `since`.
 	fn posted_by_other_since(
@@ -348,19 +427,33 @@ pub(crate) fn interrupt_on_post(
 	}
 }
 
-/// Pass each [`UserInput`] turn whose actor had the last word.
+/// Pass each [`UserInput`] turn whose person is owed an answer, or whose
+/// thread owes an agent its turn.
 pub(crate) fn pass_person_turns(
-	mut turns: Populated<(Entity, &ActorRef, &mut PersonTurn)>,
+	mut turns: Populated<(Entity, Option<&ActorRef>, &mut PersonTurn)>,
 	query: ThreadRecordsQuery,
+	owed: Query<(), With<OwedTurn>>,
 	mut commands: Commands,
 ) {
 	for (entity, actor, mut turn) in turns.iter_mut() {
-		let passed = query.records(entity).is_ok_and(|records| {
-			records
-				.last_word()
-				.is_some_and(|post| post.author() == &actor.0)
-		});
-		if passed && let Some(signal) = turn.0.take() {
+		let (Ok(window), Ok(records)) =
+			(query.thread_entity(entity), query.records(entity))
+		else {
+			continue;
+		};
+		let is_owed = owed.contains(window);
+		if !is_owed && turn.since == Some(records.revision()) {
+			continue;
+		}
+		turn.since = Some(records.revision());
+		let passed = is_owed
+			|| match actor {
+				Some(actor) => records
+					.last_word()
+					.is_some_and(|post| post.author() == &actor.0),
+				None => records.unread_word().is_some(),
+			};
+		if passed && let Some(signal) = turn.passed.take() {
 			signal.signal(());
 			commands.entity(entity).try_remove::<PersonTurn>();
 		}
@@ -997,5 +1090,84 @@ mod test {
 				answers(world, window).len() == 2
 			});
 		}
+	}
+
+	/// A loop of a person's turn on no actor then an agent playing `script`,
+	/// `landed` set as its tool `wait` lands, a person having said `go`.
+	fn open_chat(
+		gate: &MockGate,
+		script: impl IntoIterator<Item = MockTurn>,
+	) -> impl Bundle {
+		(Repeat::new(), children![(
+			Thread::default(),
+			Sequence::new(),
+			children![
+				person(Some("go"), false),
+				UserInput,
+				(agent("agent-2", gate, script), children![wait_tool(
+					gate,
+					Store::default()
+				)])
+			]
+		)])
+	}
+
+	/// A person's turn on no actor passes on words no agent has read, though
+	/// an agent spoke since, then waits once they are read.
+	#[beet_core::test]
+	async fn a_turn_of_no_actor_passes_on_unread_words() {
+		let gate = MockGate::default();
+		let (mut app, ..) = run(open_chat(&gate, [
+			call_wait(),
+			MockTurn::Text("read".into()),
+			MockTurn::Text("read again".into()),
+		]));
+		pump_until(&mut app, "called the tool", |world| holds(world, "call"));
+		let thread = thread_entity(&mut app);
+		post(&mut app, thread, "by the way");
+		gate.release();
+		pump_until(&mut app, "read", |world| holds(world, "read"));
+		pump(&mut app);
+		said(app.world()).xpect_eq(
+			["go", "call", "by the way", "output", "read"]
+				.map(String::from)
+				.to_vec(),
+		);
+		records(app.world()).unread_word().xpect_none();
+	}
+
+	/// A model call that failed is not made again until a person speaks.
+	#[beet_core::test]
+	async fn a_failed_call_waits_for_new_words() {
+		let gate = MockGate::default();
+		let (mut app, ..) = run(open_chat(&gate, [
+			MockTurn::Fail("no key".into()),
+			MockTurn::Text("mended".into()),
+		]));
+		pump_until(&mut app, "failed", |world| holds(world, "no key"));
+		pump(&mut app);
+		said(app.world()).len().xpect_eq(2);
+		let thread = thread_entity(&mut app);
+		post(&mut app, thread, "try now");
+		pump_until(&mut app, "answered", |world| holds(world, "mended"));
+	}
+
+	/// A thread's turn is open while its agent's tool runs, seen from any
+	/// window, and a person's turn is none.
+	#[beet_core::test]
+	async fn an_agents_turn_is_open_until_it_ends() {
+		fn is_open(world: &mut World) -> bool {
+			let id = world.query::<&Thread>().iter(world).next().unwrap().id();
+			world
+				.with_state::<ThreadWindows, _>(|windows| windows.turn_open(id))
+		}
+		let gate = MockGate::default();
+		let (mut app, ..) = run(open_chat(&gate, [call_wait()]));
+		pump_until(&mut app, "called the tool", |world| holds(world, "call"));
+		is_open(app.world_mut()).xpect_true();
+		gate.release();
+		pump_until(&mut app, "answered", |world| holds(world, "output"));
+		pump(&mut app);
+		is_open(app.world_mut()).xpect_false();
 	}
 }

@@ -274,7 +274,8 @@ async fn serve_request(
 ) -> Result {
 	let mut parts = RequestParts::new(method, url);
 	parts.headers = headers;
-	let request = Request::from_parts(parts, Body::Bytes(Bytes::from(body)));
+	let request = Request::from_parts(parts, Body::Bytes(Bytes::from(body)))
+		.xmap(|request| Arrival::now().stamp(request));
 	let response = if connection
 		.get(|meta: &ActionMeta| meta.matches::<Request, Response>())
 		.await
@@ -355,6 +356,37 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_eq("/hello/world".to_string());
+	}
+
+	/// What a peer asks over a socket came through a server, whatever it says.
+	#[beet_core::test]
+	async fn a_peers_request_arrived_by_a_server() {
+		let mut world = AsyncPlugin::world();
+		let (client, server) = socket_pair();
+		world.spawn((
+			server,
+			ExchangeSocket::postcard(),
+			exchange_ext::handler(|req| {
+				Response::ok().with_body(format!("{:?}", req.arrived_by()))
+			}),
+		));
+		let origin = world.spawn((client, ExchangeSocket::postcard())).id();
+		world.flush();
+		world
+			.entity_mut(origin)
+			.run_async_then(move |origin| async move {
+				origin
+					.call_detached(
+						ExchangeSocket::action(origin.id()),
+						Request::get("hello"),
+					)
+					.await
+			})
+			.await
+			.unwrap()
+			.unwrap_str()
+			.await
+			.xpect_eq("Server".to_string());
 	}
 
 	/// A request's params cross the socket as written: a bare key stays bare,

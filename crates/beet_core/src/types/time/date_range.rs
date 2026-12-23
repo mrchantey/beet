@@ -1,6 +1,6 @@
 //! A span of dates, declared by a markdown frontmatter `[DateRange]` table,
 //! its EDTF interval (`DateRange = "2016-03/2018-11"`) or a BSX root spread,
-//! beside the document's own [`DocMeta`](crate::prelude::DocMeta).
+//! beside the document's own metadata.
 //!
 //! ```toml
 //! title = "Teaching"
@@ -10,9 +10,7 @@
 //! end = "2018-11"
 //! ```
 
-use beet_core::prelude::*;
-#[cfg(feature = "scene")]
-use beet_scene::prelude::ReflectFrontmatter;
+use crate::prelude::*;
 use core::fmt;
 
 /// A span from one [`PrecisionDate`] through another, each at the precision
@@ -34,9 +32,10 @@ use core::fmt;
 	Debug, Clone, Copy, PartialEq, Eq, Hash, Component, Reflect, LexiconDef,
 )]
 #[reflect(Component, LexiconDef)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+// the name published records hold
+#[lexicon_def(def = "org.beet.ui#dateRange")]
 // read field by field, as authored: no `ReflectDeserialize`
-#[cfg_attr(feature = "scene", reflect(Frontmatter))]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct DateRange {
 	/// The first unit of the span.
 	pub start: PrecisionDate,
@@ -70,6 +69,32 @@ impl DateRange {
 			bevybail!("the date range `{range}` ends before it starts");
 		}
 		range.xok()
+	}
+
+	/// The whole days from `first` through `last`, in no time zone.
+	///
+	/// # Errors
+	///
+	/// Errors when `last` is before `first`.
+	pub fn days(first: Date, last: Date) -> Result<Self> {
+		Self::new(first.into(), Some(last.into()))
+	}
+
+	/// The first and last day, the last included.
+	///
+	/// # Errors
+	///
+	/// Errors where the range has no end, or either date is coarser or finer
+	/// than a day.
+	pub fn to_days(&self) -> Result<(Date, Date)> {
+		let day = |date: PrecisionDate| match date {
+			PrecisionDate::YearMonthDay(day) => day.xok(),
+			_ => bevybail!("`{date}` in the date range `{self}` is not a day"),
+		};
+		let Some(end) = self.end else {
+			bevybail!("the date range `{self}` has no last day");
+		};
+		(day(self.start)?, day(end)?).xok()
 	}
 
 	/// Parse an EDTF interval, its two dates either side of a `/`:
@@ -192,85 +217,13 @@ impl fmt::Display for DateRange {
 
 #[cfg(test)]
 mod test {
-	use super::*;
+	use crate::prelude::*;
 
 	fn date(text: &str) -> PrecisionDate { PrecisionDate::parse(text).unwrap() }
 
 	fn range(text: &str) -> DateRange { DateRange::parse(text).unwrap() }
 
-	/// The range a frontmatter block declares, read as a scan reads one.
-	#[cfg(feature = "scene")]
-	fn frontmatter(content: &str, media_type: MediaType) -> Result<DateRange> {
-		use crate::prelude::*;
-		use beet_scene::prelude::*;
-		Frontmatter::parse(content, media_type)?
-			.get::<DateRange>(&DocParsers::of(&ParsePlugin::world()))?
-			.ok_or_else(|| bevyhow!("no `DateRange` declared"))
-	}
-
-	/// Its table in either format, beside the document's own keys, and a
-	/// written range reads back as itself, a range having no default to
-	/// leave fields out against.
-	#[cfg(feature = "scene")]
-	#[beet_core::test]
-	fn date_range_reads_from_frontmatter() {
-		use crate::prelude::*;
-		use beet_scene::prelude::*;
-		let expected = range("2016-03/2018-11");
-		frontmatter(
-			"title = \"Teaching\"\n\n[DateRange]\nstart = \"2016-03\"\nend = \"2018-11\"",
-			MediaType::Toml,
-		)
-		.unwrap()
-		.xpect_eq(expected);
-		frontmatter(
-			"title: Teaching\nDateRange:\n  start: 2016-03\n  end: \"2018-11\"",
-			MediaType::Yaml,
-		)
-		.unwrap()
-		.xpect_eq(expected);
-		let mut world = ParsePlugin::world();
-		let entity = world.spawn(expected).id();
-		let block = Frontmatter::write(
-			&world,
-			entity,
-			&DocMeta::short_type_path().into(),
-			&MediaType::Toml,
-		)
-		.unwrap()
-		.unwrap();
-		block.clone().xpect_eq(
-			"+++\n[DateRange]\nstart = \"2016-03\"\nend = \"2018-11\"\n+++\n",
-		);
-		frontmatter(
-			block.trim_matches(|c| c == '+' || c == '\n'),
-			MediaType::Toml,
-		)
-		.unwrap()
-		.xpect_eq(expected);
-	}
-
-	/// An unsectioned key spelled as the type declares it from its EDTF
-	/// interval.
-	#[cfg(feature = "scene")]
-	#[beet_core::test]
-	fn date_range_reads_an_edtf_interval() {
-		frontmatter(
-			"title = \"Teaching\"\nDateRange = \"2016-03/2018-11\"",
-			MediaType::Toml,
-		)
-		.unwrap()
-		.xpect_eq(range("2016-03/2018-11"));
-		frontmatter("DateRange: 2016/..", MediaType::Yaml)
-			.unwrap()
-			.xpect_eq(range("2016/.."));
-		frontmatter("DateRange = \"2016\"", MediaType::Toml)
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("an EDTF interval");
-	}
-
-	#[beet_core::test]
+	#[crate::test]
 	fn an_open_range_is_ongoing() {
 		let range = range("2016/..");
 		range.is_ongoing().xpect_true();
@@ -285,7 +238,7 @@ mod test {
 
 	/// The end runs through its unit, so a range ending within its start's
 	/// unit is whole, and only an end before the start begins is refused.
-	#[beet_core::test]
+	#[crate::test]
 	fn date_range_refuses_an_end_before_its_start() {
 		DateRange::parse("2018/2016")
 			.unwrap_err()
@@ -303,18 +256,36 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("an EDTF interval");
-		// a table is checked as an interval is
-		#[cfg(feature = "scene")]
-		frontmatter(
-			"[DateRange]\nstart = \"2018\"\nend = \"2016\"",
-			MediaType::Toml,
-		)
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("ends before it starts");
 	}
 
-	#[beet_core::test]
+	/// Records are published under this name, whichever crate holds the type.
+	#[crate::test]
+	fn keeps_its_published_name() {
+		DateRange::DEF.as_str().xpect_eq("org.beet.ui#dateRange");
+	}
+
+	#[crate::test]
+	fn whole_days_hold_their_last() {
+		let day = |text: &str| Date::parse(text).unwrap();
+		let days = DateRange::days(day("2026-12-14"), day("2026-12-16"));
+		days.unwrap().xpect_eq(range("2026-12-14/2026-12-16"));
+		range("2026-12-14/2026-12-16")
+			.to_days()
+			.unwrap()
+			.xpect_eq((day("2026-12-14"), day("2026-12-16")));
+		DateRange::days(day("2026-12-14"), day("2026-12-14")).xpect_ok();
+		DateRange::days(day("2026-12-16"), day("2026-12-14")).xpect_err();
+		for text in [
+			"2026-12-14/..",
+			"2026-12/2026-12-16",
+			"2026-12-14/2026",
+			"2026-12-14/2026-12-16T09:00:00Z",
+		] {
+			range(text).to_days().xpect_err();
+		}
+	}
+
+	#[crate::test]
 	fn format_long_spells_the_span() {
 		range("2020/2020").format_long().xpect_eq("2020");
 		range("2016-03/2018")
@@ -325,7 +296,7 @@ mod test {
 
 	/// An end compares as the instant its unit ends, so a coarser end is the
 	/// later one, the order `DateRange.end` sorts by.
-	#[beet_core::test]
+	#[crate::test]
 	fn ends_at_the_end_of_its_unit() {
 		let end = |text: &str| range(text).end_instant().unwrap().unwrap();
 		end("2016/2018").xpect_greater_than(end("2016/2018-06"));

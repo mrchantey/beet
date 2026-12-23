@@ -99,7 +99,7 @@ impl SessionOpened {
 			.unwrap_or_default();
 		format!(
 			"{} joined at {}{gap}.",
-			join.actor.name(),
+			ModelText::name(join.actor.name()),
 			joined.format_iso8601_mins()
 		)
 	}
@@ -466,7 +466,7 @@ mod test {
 			.xpect_eq(Some("response-1"));
 		messages(&request, "input").xpect_eq(vec![(
 			"user".to_string(),
-			"<post author=Person author_kind=human author_id=person>by the way</post>"
+			"<post author=\"Person\" author_kind=\"human\" author_id=\"person\">by the way</post>"
 				.to_string(),
 		)]);
 	}
@@ -545,11 +545,11 @@ mod test {
 				("system", "be brief"),
 				(
 					"user",
-					"<post author=Person author_kind=human author_id=person>hi</post>",
+					"<post author=\"Person\" author_kind=\"human\" author_id=\"person\">hi</post>",
 				),
 				(
 					"user",
-					r#"<post author=Other author_kind=agent author_id=other>called `search` with {"q":"cats"}, which answered found</post>"#,
+					r#"<post author="Other" author_kind="agent" author_id="other">called `search` with {"q":"cats"}, which answered found</post>"#,
 				),
 			]
 			.map(|(role, content)| (role.to_string(), content.to_string()))

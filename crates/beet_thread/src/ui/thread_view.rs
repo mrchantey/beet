@@ -445,10 +445,7 @@ impl ThreadRowsDraw<'_, '_> {
 				continue;
 			}
 			let shown = records.shown(id..=id);
-			let shown = AuthoredPost {
-				post: &shown[0],
-				actor: post.actor,
-			};
+			let shown = AuthoredPost::new(&shown[0], post.actor);
 			let document = row_document(&shown, records.was_edited(id));
 			let controls = editor
 				.as_ref()
@@ -797,8 +794,12 @@ fn row_text(view: &AuthoredPost) -> String {
 					.map(|option| option.label.as_str())
 					.collect::<Vec<_>>()
 					.join(" | ");
+				let details = choice
+					.details
+					.map(|details| format!("\n{details}"))
+					.unwrap_or_default();
 				return format!(
-					"── {} asks: {} [{options}] ──",
+					"── {} asks: {} [{options}] ──{details}",
 					view.actor.name(),
 					choice.question
 				);

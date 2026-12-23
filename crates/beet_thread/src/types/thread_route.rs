@@ -29,7 +29,8 @@ use beet_router::prelude::*;
 ///    from the request, naming the thread it continues, and the request's
 ///    [`ThreadEntryParams`] overriding it; then posts
 ///    `message`, each `{param}` filled from the request, by `actor`, else
-///    the first User actor the scene authors;
+///    the first User actor the scene authors, or in its place the
+///    [`EntryPosts`] the request carries, by their own author;
 /// 3. runs the template's behavior to its [`Outcome`], writing nothing for
 ///    its end;
 /// 4. waits for every completed post to reach its [`ThreadStore`]
@@ -39,6 +40,11 @@ use beet_router::prelude::*;
 ///    body on a pass, and a `500` naming the failure on a fail, or where
 ///    their last word is an error post, ie a model call that failed, which
 ///    passes its turn so a chat never hangs but leaves a function no answer.
+///
+/// A request carrying [`EntryPosts`] is answered once however often it is
+/// made: where the thread holds their origin and an agent has read them, its
+/// behavior is not run and the answer is the last text again, unless that is
+/// an error.
 ///
 /// The mount is the template's own, or the route's, read off the route and
 /// never by ancestry, which a template's thread mounting none is given, so
@@ -77,7 +83,9 @@ pub async fn ThreadRoute(
 		cx.input.parts().clone(),
 		ThreadEntryParams::clone(&entry),
 	);
-	if let Some(message) = &message {
+	if let Some(posts) = EntryPosts::of(&cx.input) {
+		entry = entry.with_posts(posts.clone());
+	} else if let Some(message) = &message {
 		entry = entry.with_message(message, actor)?;
 	}
 	let source = source.load(&route).await?;
@@ -761,5 +769,74 @@ mod test {
 			review(&mut app, router, Request::get("sit")).await;
 		status.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
 		text.xpect_contains("holds a `UserInput` on the actor `Owner`");
+	}
+
+	/// What Ann says in the message `origin`, brought to a review.
+	fn brought(origin: &str, text: &str) -> Request {
+		EntryPosts {
+			origin: Some(origin.into()),
+			..EntryPosts::new(Actor::new("Ann", ActorKind::User).unwrap(), [
+				text,
+			])
+		}
+		.stamp(Request::get("review/product"))
+	}
+
+	/// A request's own posts are posted in place of the route's message, by
+	/// their author, and asked again it answers what it answered, posting and
+	/// running nothing.
+	#[beet_core::test]
+	async fn answers_brought_posts_once() {
+		let (mut app, router, store) = url_space().await;
+		let expected = (StatusCode::OK, "you said: hello".to_string());
+		for _ in 0..2 {
+			review(&mut app, router, brought("shop:1", "hello"))
+				.await
+				.xpect_eq(expected.clone());
+		}
+		let (_, posts) = only_thread(&store, "threads/product").await;
+		texts(&posts)
+			.xpect_eq(vec!["hello".to_string(), "you said: hello".to_string()]);
+		posts
+			.iter()
+			.find(|post| post.origin().is_some())
+			.unwrap()
+			.author()
+			.xpect_eq(actor_id!("ann"));
+		// another message is another turn
+		review(&mut app, router, brought("shop:2", "and now?"))
+			.await
+			.1
+			.xpect_eq("you said: and now?");
+	}
+
+	/// Posts brought but never read, ie by a runtime that stopped before its
+	/// agent ran, are answered as they are asked again.
+	#[beet_core::test]
+	async fn answers_brought_posts_nobody_read() {
+		let (mut app, router, store) = url_space().await;
+		review(&mut app, router, brought("shop:1", "hello")).await;
+		let records = thread_store(&store, "threads/product");
+		let (thread, _) = only_thread(&store, "threads/product").await;
+		let mut unread = ThreadRecords::new();
+		unread.insert_actor(Actor::new("Ann", ActorKind::User).unwrap());
+		unread.upsert_post(
+			AgentPost::new_text(
+				actor_id!("ann"),
+				thread.id(),
+				"anyone?",
+				PostStatus::Completed,
+			)
+			.with_origin("shop:2"),
+		);
+		records.append(&thread, &unread).await.unwrap();
+		review(&mut app, router, brought("shop:2", "anyone?"))
+			.await
+			.xpect_eq((StatusCode::OK, "you said: anyone?".to_string()));
+		texts(&only_thread(&store, "threads/product").await.1)
+			.iter()
+			.filter(|text| *text == "anyone?")
+			.count()
+			.xpect_eq(1);
 	}
 }

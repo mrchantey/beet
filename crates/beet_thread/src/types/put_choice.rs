@@ -18,9 +18,60 @@ impl Choice {
 		caller: &AsyncEntity,
 		subject: Option<PostId>,
 	) -> Result<SmolStr> {
+		let (_, chosen, _guard) = self.ask(caller, subject).await?;
+		AsyncSpawner::idle(chosen.wait()).await.xok()
+	}
+
+	/// As [`Self::put`], waiting no longer than `wait`: `None` once it passes
+	/// with nobody choosing, the choice then answered `otherwise` by the actor
+	/// asking, so no window still offers it.
+	///
+	/// ## Errors
+	///
+	/// As [`Self::put`].
+	pub async fn put_within(
+		self,
+		caller: &AsyncEntity,
+		subject: Option<PostId>,
+		wait: Duration,
+		otherwise: Chosen,
+	) -> Result<Option<SmolStr>> {
+		let (choice, chosen, _guard) = self.ask(caller, subject).await?;
+		if let Ok(option) =
+			AsyncSpawner::idle(async_ext::timeout(wait, chosen.wait())).await
+		{
+			return option.xsome().xok();
+		}
+		caller
+			.with_state::<ThreadRecordsQuery, _>(
+				move |entity, mut query| -> Result<Option<SmolStr>> {
+					// chosen as the time ran out
+					if let Some(option) = query.records(entity)?.chosen(choice)
+					{
+						return option.xsome().xok();
+					}
+					let post = otherwise.into_post(
+						query.actor_id(entity)?,
+						query.thread_id(entity)?,
+						choice,
+					)?;
+					query.push_post(entity, post)?;
+					Ok(None)
+				},
+			)
+			.await?
+	}
+
+	/// Post this choice, answering its post, the option it will be answered
+	/// with, and the guard ending the wait.
+	async fn ask(
+		self,
+		caller: &AsyncEntity,
+		subject: Option<PostId>,
+	) -> Result<(PostId, OnceValueRx<SmolStr>, AwaitedGuard)> {
 		let (signal, chosen) = OnceValue::oneshot();
-		let awaited = caller
-			.with_world(move |world, entity| -> Result<Entity> {
+		let (awaited, choice) = caller
+			.with_world(move |world, entity| -> Result<(Entity, PostId)> {
 				let (window, choice) = world
 					.with_state::<ThreadRecordsQuery, _>(
 						|mut query| -> Result<(Entity, PostId)> {
@@ -35,18 +86,18 @@ impl Choice {
 							(window, choice).xok()
 						},
 					)?;
-				world
+				let awaited = world
 					.spawn(AwaitedChoice {
 						window,
 						choice,
 						since: default(),
 						chosen: Some(signal),
 					})
-					.id()
-					.xok()
+					.id();
+				(awaited, choice).xok()
 			})
 			.await??;
-		let _guard = AwaitedGuard {
+		let guard = AwaitedGuard {
 			entity: caller.world().entity(awaited),
 			spawner: caller
 				.world()
@@ -55,7 +106,7 @@ impl Choice {
 				})
 				.await,
 		};
-		AsyncSpawner::idle(chosen.wait()).await.xok()
+		(choice, chosen, guard).xok()
 	}
 }
 

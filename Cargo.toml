@@ -250,6 +250,11 @@ extend = "1"
 libc = "0.2"
 bytes = { version = "1", default-features = false }
 smol_str = { version = "0.2", default-features = false }
+# graphemes, as a reader and the atproto lexicons count text
+unicode-segmentation = "1"
+# wall clocks in IANA time zones (`beet_core/time_zone`), the zones compiled in
+# so no host's database is read
+jiff = { version = "1.1", default-features = false, features = ["alloc", "tzdb-bundle-always"] }
 # insertion-ordered map, no_std (alloc); `Map` keys a scene's entities in child order.
 indexmap = { version = "2", default-features = false }
 # no_std by default; std consumers re-enable `serde/std` (eg via `beet_core/std`).
@@ -262,6 +267,9 @@ base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.11", default-features = false }
 # the keyed digest AWS Signature Version 4 derives its signing key with
 hmac = { version = "0.13", default-features = false }
+# Ed25519, verified alone: a webhook signed with a public key. The generation
+# matching `sha2 0.11`, and the one `ssh-key` links.
+ed25519-dalek = { version = "3", default-features = false }
 # P-256 for atproto: ES256 DPoP proofs and client assertions, the spaces
 # protocol's credential keys and key encapsulation. The generation matching
 # `sha2 0.11` and `hmac 0.13`; no tokio, compiles to wasm.
@@ -389,6 +397,8 @@ tui_server = ["tui","router", "markdown", "beet_router?/tui", "beet_ui?/net"]
 serde = ["beet_core/serde", "beet_action?/serde", "beet_net?/serde", "beet_router?/serde", "beet_ui?/serde"]
 nightly = ["beet_core/nightly"]
 rand = ["beet_core/rand"]
+# Wall clocks in IANA time zones, `TimeZoneId`, `ZonedTime` and `TimeSpan`.
+time_zone = ["beet_core/time_zone"]
 json = ["serde", "beet_core/json", "beet_net?/json", "beet_scene?/json", "beet_router?/json"]
 # JSONL, a JSON value per line, and its zstd compressed `.jsonl.zst`.
 jsonl = ["json", "beet_core/jsonl"]

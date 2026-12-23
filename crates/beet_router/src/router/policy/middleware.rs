@@ -200,3 +200,55 @@ pub impl AsyncEntity {
 		})
 	}
 }
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_action::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// Answers with its own label, ahead of the route.
+	#[action]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	#[component(on_add = MiddlewareList::<Request, Response>::on_add::<Self>)]
+	async fn Label(
+		#[field] label: String,
+		_cx: ActionContext<(Request, Next<Request, Response>)>,
+	) -> Result<Response> {
+		Response::ok_text(label).xok()
+	}
+
+	#[action]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn Hello(_cx: ActionContext<RequestParts>) -> Response {
+		Response::ok_text("hello")
+	}
+
+	/// Middleware on a router reads its own fields for each route beneath it,
+	/// the nearest where a route declares it again.
+	#[beet_core::test]
+	async fn fields_are_the_nearest_declared() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let label = |label: &str| Label {
+			label: label.into(),
+		};
+		let root = world
+			.spawn((Router, label("router"), children![
+				route::exchange("beneath", Hello),
+				(route::exchange("own", Hello), label("route")),
+			]))
+			.flush();
+		for (path, expected) in [("beneath", "router"), ("own", "route")] {
+			world
+				.entity_mut(root)
+				.exchange(Request::get(path))
+				.await
+				.unwrap_str()
+				.await
+				.xpect_eq(expected.to_string());
+		}
+	}
+}

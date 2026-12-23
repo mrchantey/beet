@@ -13,6 +13,8 @@
 //! - [`Url`] / [`Scheme`]: URL representation and transport scheme
 //! - [`Body`]: Request/response body (bytes or stream)
 //! - [`Arrival`]: when a server accepted a request
+//! - [`ArrivedBy`] / [`Requester`]: how a request reached the process, and
+//!   who a middleware said is making it
 //! - [`PathPattern`]: URL pattern matching
 //! - [`Params`] / [`RouteParams`] / [`SubtreeParams`]: an extractor declares a
 //!   param by taking it, and a route's params are the union over everything
@@ -29,6 +31,7 @@
 
 // core types (moved from beet_core)
 mod arrival;
+mod arrived_by;
 mod body;
 mod extensions;
 pub mod header;
@@ -42,12 +45,14 @@ mod multipart;
 mod parts;
 mod peer_trust;
 mod request;
+mod requester;
 mod response;
 // http interop for the core `Url`: header-map conversions and the `http`
 // crate's scheme. The `Url` type itself lives in `beet_core::path`.
 #[cfg(feature = "http")]
 mod http_interop;
 pub use arrival::*;
+pub use arrived_by::*;
 pub use body::*;
 pub use extensions::*;
 pub use header_map::*;
@@ -77,6 +82,7 @@ pub use parts::*;
 pub use path_pattern::*;
 mod route_in_flight;
 pub use request::*;
+pub use requester::*;
 pub use route_in_flight::*;
 mod http_error;
 pub use http_error::*;

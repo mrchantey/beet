@@ -522,6 +522,13 @@ pub(crate) mod held_test {
 	use beet_router::prelude::*;
 	use beet_scene::prelude::*;
 
+	/// Stop the held thread at `root` as soon as it is unattended, so a test
+	/// lingers as long as it needs and no longer.
+	pub fn end_linger(world: &mut World, root: Entity) {
+		world.get_mut::<super::HeldThread>(root).unwrap().until =
+			HoldUntil::Unattended(Duration::ZERO);
+	}
+
 	/// An `App` over a store holding each of `templates` by name, its router
 	/// built from `routes` with the store on it.
 	pub async fn url_space(
@@ -958,7 +965,7 @@ mod test {
 <Route path="echo/:topic" {(MountThreadStore{path:"echo/{topic}"}, HoldThread{source:Document("Echo.bsx"), until:Unattended("0s")})}/>
 <Route path="seeded/:topic" {(MountThreadStore{path:"seeded/{topic}"}, HoldThread{source:Document("Seeded.bsx"), until:Unattended("0s")})}/>
 <Route path="stream/:topic" {(MountThreadStore{path:"stream/{topic}"}, HoldThread{source:Document("Stream.bsx"), until:Unattended("0s")})}/>
-<Route path="linger/:topic" {(MountThreadStore{path:"linger/{topic}"}, HoldThread{source:Document("Stream.bsx"), until:Unattended("300ms")})}/>
+<Route path="linger/:topic" {(MountThreadStore{path:"linger/{topic}"}, HoldThread{source:Document("Stream.bsx"), until:Unattended("10m")})}/>
 <Route path="finished/:topic" {(MountThreadStore{path:"finished/{topic}"}, HoldThread{source:Document("Stream.bsx"), until:Finished})}/>
 <Route path="once/:topic" {(MountThreadStore{path:"once/{topic}"}, HoldThread{source:Document("Once.bsx"), until:Unattended("0s")})}/>
 <Route path="failing" {(MountThreadStore{path:"failing"}, HoldThread{source:Document("Failing.bsx")})}/>
@@ -984,7 +991,7 @@ mod test {
 			app.world().get::<HoldThread>(route).unwrap().until.clone()
 		};
 		until(&mut app, "linger/{topic}")
-			.xpect_eq(HoldUntil::Unattended(Duration::from_millis(300)));
+			.xpect_eq(HoldUntil::Unattended(Duration::from_secs(600)));
 		until(&mut app, "finished/{topic}").xpect_eq(HoldUntil::Finished);
 		until(&mut app, "default")
 			.xpect_eq(HoldUntil::Unattended(Duration::from_secs(30)));
@@ -1259,6 +1266,7 @@ mod test {
 		held(app.world_mut()).xpect_eq(vec![root]);
 		streams(app.world(), second, "thinking").xpect_true();
 
+		end_linger(app.world_mut(), root);
 		app.world_mut().entity_mut(second).despawn();
 		pump_until_yielding(&mut app, "torn down", |world| {
 			held(world).is_empty()

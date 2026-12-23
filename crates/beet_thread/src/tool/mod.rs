@@ -3,6 +3,10 @@ pub use execution_outcome::*;
 mod tool_definition;
 pub use tool_definition::*;
 #[cfg(feature = "action")]
+mod agent_call;
+#[cfg(feature = "action")]
+pub use agent_call::*;
+#[cfg(feature = "action")]
 mod ask_choice;
 #[cfg(feature = "action")]
 pub use ask_choice::*;
@@ -10,6 +14,10 @@ pub use ask_choice::*;
 mod ask_permission;
 #[cfg(feature = "action")]
 pub use ask_permission::*;
+#[cfg(feature = "action")]
+mod permission_details;
+#[cfg(feature = "action")]
+pub use permission_details::*;
 #[cfg(feature = "action")]
 mod read_posts;
 #[cfg(feature = "action")]

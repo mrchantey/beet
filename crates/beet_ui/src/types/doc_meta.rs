@@ -136,66 +136,11 @@ impl Default for DocMetaRules {
 	}
 }
 
-/// A cap on a string's length in graphemes and in utf-8 bytes, the pair every
-/// atproto lexicon string limit is expressed as.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
-#[reflect(Default)]
-pub struct TextLimit {
-	/// The most graphemes, ie the units a reader sees.
-	pub graphemes: usize,
-	/// The most utf-8 bytes.
-	pub bytes: usize,
-}
-
-impl TextLimit {
-	/// The `app.bsky.feed.post.text` limit, 300 graphemes and 3000 bytes:
-	/// the whole text of a Bluesky post.
-	pub const BSKY_POST_TEXT: Self = Self::new(300, 3000);
-
-	/// A limit of `graphemes` and `bytes`.
-	pub const fn new(graphemes: usize, bytes: usize) -> Self {
-		Self { graphemes, bytes }
-	}
-
-	/// The [`TextLength`] of `text` when it exceeds this limit.
-	pub fn exceeded_by(&self, text: &str) -> Option<TextLength> {
-		let length = TextLength::of(text);
-		(length.graphemes > self.graphemes || length.bytes > self.bytes)
-			.then_some(length)
-	}
-}
-
-/// A string's length in both units a [`TextLimit`] caps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextLength {
-	/// The extended grapheme clusters.
-	pub graphemes: usize,
-	/// The utf-8 bytes.
-	pub bytes: usize,
-}
-
-impl TextLength {
-	/// The length of `text`.
-	pub fn of(text: &str) -> Self {
-		use unicode_segmentation::UnicodeSegmentation;
-		Self {
-			graphemes: text.graphemes(true).count(),
-			bytes: text.len(),
-		}
-	}
-}
-
 /// One way a [`DocMeta`] breaks its [`DocMetaRules`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DocMetaViolation {
 	/// A field longer than its limit.
-	#[error(
-		"`{field}` is {} graphemes and {} bytes, over the limit of {} graphemes and {} bytes",
-		length.graphemes,
-		length.bytes,
-		limit.graphemes,
-		limit.bytes
-	)]
+	#[error("`{field}` is {}, over the limit of {limit}", limit.describe(length))]
 	TooLong {
 		/// The frontmatter key, ie `description`, or `tags` for a single tag.
 		field: &'static str,

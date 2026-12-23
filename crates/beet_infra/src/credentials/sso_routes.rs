@@ -185,10 +185,15 @@ impl SsoStatus {
 			.iter()
 			.map(|account| format!("\n  {} ({})", account.name, account.id))
 			.collect::<String>();
+		let good = match session.tokens().expires_at() {
+			Some(expires_at) => {
+				format!("good for {}", Self::remaining(expires_at, now))
+			}
+			None => "good until refused".into(),
+		};
 		format!(
-			"signed in to {}, the token good for {}, {window}; reaches:{accounts}\n",
+			"signed in to {}, the token {good}, {window}; reaches:{accounts}\n",
 			session.start_url(),
-			Self::remaining(session.tokens().expires_at(), now)
 		)
 	}
 

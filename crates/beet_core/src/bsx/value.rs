@@ -317,7 +317,8 @@ fn parse_list(cursor: &mut Cursor) -> Result<DataLiteral> {
 	Ok(DataLiteral::List(items))
 }
 
-/// Parse a `{ key: value, .. }` struct literal body (braces inclusive).
+/// Parse a `{ key: value, .. }` struct literal body (braces inclusive), a map's
+/// key quoted where it is no identifier, ie `{"mail/send": true}`.
 fn parse_struct(cursor: &mut Cursor) -> Result<Vec<(SmolStr, DataLiteral)>> {
 	cursor.eat("{");
 	let mut fields = Vec::new();
@@ -329,12 +330,11 @@ fn parse_struct(cursor: &mut Cursor) -> Result<Vec<(SmolStr, DataLiteral)>> {
 		// a key may hold `-` past its first character, a kebab name as a
 		// css property is, ie `{max-width:Rem(40.0)}`
 		let key = match cursor.peek() {
-			Some(ch) if ch.is_alphanumeric() || ch == '_' => {
-				cursor.take_while(|ch| {
-					ch.is_alphanumeric() || ch == '_' || ch == '-'
-				})
-			}
-			_ => "",
+			Some('"') => parse_string(cursor)?,
+			Some(ch) if ch.is_alphanumeric() || ch == '_' => cursor
+				.take_while(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
+				.into(),
+			_ => SmolStr::default(),
 		};
 		if key.is_empty() {
 			bevybail!("expected a struct field name");
@@ -344,7 +344,7 @@ fn parse_struct(cursor: &mut Cursor) -> Result<Vec<(SmolStr, DataLiteral)>> {
 			bevybail!("expected `:` after struct field `{key}`");
 		}
 		let value = parse_literal(cursor)?;
-		fields.push((key.into(), value));
+		fields.push((key, value));
 		cursor.skip_ws();
 		if !cursor.eat(",") && cursor.peek() != Some('}') {
 			bevybail!("expected `,` or `}}` in struct");
@@ -496,6 +496,18 @@ mod test {
 		};
 		fields[0].0.as_str().xpect_eq("max-width");
 		fields[1].0.as_str().xpect_eq("row_gap");
+	}
+
+	/// A map's key may hold anything once quoted, ie a path.
+	#[crate::test]
+	fn struct_literal_quoted_key() {
+		let ValueExpr::Literal(DataLiteral::Struct(fields)) =
+			value(r#"{"mail/send":1,plain:2}"#)
+		else {
+			panic!("expected struct");
+		};
+		fields[0].0.as_str().xpect_eq("mail/send");
+		fields[1].0.as_str().xpect_eq("plain");
 	}
 
 	/// A token reference is the text a token's value reads, in attribute

@@ -278,7 +278,7 @@ mod test {
 		drive_until(&mut app, surface, "a long answer");
 		press(&mut app, surface, b"a note\r");
 		drive_until(&mut app, surface, "a note");
-		let note = "item: <post author=User author_kind=human author_id=user>a note</post>".to_string();
+		let note = "item: <post author=\"User\" author_kind=\"human\" author_id=\"user\">a note</post>".to_string();
 		held_test::pump_until(&mut app, "the note was sent", |world| {
 			heard(world).contains(&note)
 		});

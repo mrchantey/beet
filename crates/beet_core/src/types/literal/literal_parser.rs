@@ -176,7 +176,7 @@ impl LiteralParser {
 	/// Describe how this type is written, for a surface that names a value it
 	/// cannot show: `--help` renders it as the param's `kind`, so a
 	/// `--created` flag reads as `a YYYY-MM-DD date` rather than as
-	/// `beet_core::utils::date::Date`.
+	/// `beet_core::types::time::date::Date`.
 	///
 	/// Only worth setting where the type's own name does not already say it: a
 	/// `u16` or a `String` needs none.

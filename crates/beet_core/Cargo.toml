@@ -94,6 +94,7 @@ std = [
 	"rand?/std",
 	"rand?/thread_rng",
 	"uuid?/std",
+	"jiff?/std",
 ]
 # vendored bevy_async bridge + beet's high-level AsyncWorld/AsyncEntity layer.
 # std-independent: only the default task spawner differs by target.
@@ -108,6 +109,9 @@ embedded = ["libm", "bevy/critical-section"]
 # platform's faster float math on native opts out with `default-features = false`.
 libm = ["dep:libm", "bevy/libm"]
 ctrlc = ["dep:ctrlc"]
+# Wall clocks in IANA time zones, `TimeZoneId`, `ZonedTime` and `TimeSpan`,
+# with every zone compiled in. no_std.
+time_zone = ["dep:jiff"]
 tokio = ["dep:tokio"]
 nightly = []
 # `vault` so the runner loads the `secrets.<format>` beside the `.env` it
@@ -271,6 +275,10 @@ indexmap = { workspace = true }
 # `Map`'s table hasher, seeded by beet rather than bevy's public fixed seed
 foldhash = { version = "0.2", default-features = false }
 heck.workspace = true
+# the graphemes a `TextLength` counts. No dependencies of its own, and its
+# tables link only where they are used
+unicode-segmentation.workspace = true
+jiff = { workspace = true, optional = true }
 digest.workspace = true
 # the content id a blob and a record are addressed by (`atproto::Cid`)
 sha2.workspace = true

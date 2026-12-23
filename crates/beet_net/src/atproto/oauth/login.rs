@@ -108,19 +108,14 @@ impl AtprotoSignIn {
 	/// The operator's view: the url opened, and for a redirect that lands
 	/// elsewhere the address asked for.
 	async fn open(url: String, paste: bool) -> Result<Option<String>> {
-		OAuthBrowser::open("an atproto sign in", &url).await?;
-		if !paste {
-			return Ok(None);
+		let subject = "an atproto sign in";
+		match paste {
+			true => OAuthBrowser::open_and_paste(subject, &url).await?.xsome(),
+			false => {
+				OAuthBrowser::open(subject, &url).await?;
+				None
+			}
 		}
-		OperatorPrompt::ask(
-			OperatorAsk::secret_line(
-				"an atproto sign in",
-				"once approved, paste the address the browser landed on:",
-			)
-			.with_instead("run the login in a terminal"),
-		)
-		.await?
-		.xsome()
 		.xok()
 	}
 

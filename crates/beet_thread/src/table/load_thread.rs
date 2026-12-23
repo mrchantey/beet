@@ -142,6 +142,10 @@ pub struct ThreadEntry {
 	/// The author of the message, else the first User actor the scene
 	/// authors.
 	actor: Option<ActorId>,
+	/// What was said elsewhere, posted in place of the message.
+	posts: Option<EntryPosts>,
+	/// Whether the thread already held those posts.
+	repeats: bool,
 }
 
 impl ThreadEntry {
@@ -152,6 +156,8 @@ impl ThreadEntry {
 			params,
 			message: None,
 			actor: None,
+			posts: None,
+			repeats: false,
 		}
 	}
 
@@ -197,6 +203,16 @@ impl ThreadEntry {
 		self.actor = actor;
 		self
 	}
+
+	/// Post `posts` once the thread is entered, in place of any message.
+	pub fn with_posts(mut self, posts: EntryPosts) -> Self {
+		self.posts = Some(posts);
+		self
+	}
+
+	/// Whether this entry brought posts its thread already held, ie a vendor
+	/// telling twice, so it posted nothing. Known once the thread is joined.
+	pub fn repeats(&self) -> bool { self.repeats }
 
 	/// `text` with each `{param}` replaced by the request's value for it, the
 	/// values of a param holding several, ie a greedy path param's segments,
@@ -392,6 +408,37 @@ impl ThreadEntry {
 		SessionOpened {
 			spawned_by: self.params.spawned_by.clone(),
 		}
+	}
+
+	/// Post what the entry brings into `records`, `found` being what the
+	/// thread's store holds of it: its [`EntryPosts`], else its message. The
+	/// author of the posts joins unless they are `present`, answered where
+	/// they did.
+	///
+	/// ## Errors
+	///
+	/// Errors as [`EntryPosts::apply`], and when a message names no actor and
+	/// the records hold no User actor.
+	#[cfg(feature = "action")]
+	fn post_entry(
+		&mut self,
+		records: &mut ThreadRecords,
+		thread: ThreadId,
+		found: FoundOrigins,
+		is_present: impl Fn(&ActorId) -> bool,
+	) -> Result<Option<ActorId>> {
+		let Some(posts) = self.posts.clone() else {
+			self.post_message(records, thread)?;
+			return Ok(None);
+		};
+		let author = posts.author.id().clone();
+		let opened = (!is_present(&author)).then(|| self.opened());
+		let brought = !posts.posts.is_empty();
+		let posted = posts.post(records, thread, found, opened.as_ref())?;
+		self.repeats = brought && posted.is_empty();
+		(!self.repeats && brought && opened.is_some())
+			.then_some(author)
+			.xok()
 	}
 
 	/// Post the request's message into `records`, if the entry carries one.
@@ -592,12 +639,15 @@ impl Thread {
 	///    each agent's newest compaction where every agent compacts, the
 	///    whole thread for a window holding an agent, else the newest
 	///    [`MountThreadStore::load`], with the seed for a canonical window),
-	///    take a live window's unstored posts and its actors, post a join for
-	///    each actor the scene authors that is not of kind System and no
-	///    other window holds ([`PresentActors`]), then the request's message
-	///    if the entry carries one, and write them. A thread created here
-	///    records the last post of its seed ([`Thread::seed`]). The window
-	///    keeps the entry.
+	///    take a live window's unstored posts and its actors. Continuing in
+	///    the canonical window, answer each tool call the thread's last
+	///    runtime left without an output, owing its agent the turn again
+	///    ([`OwedTurn`]). Then post a join for each actor the scene authors
+	///    that is not of kind System and no other window holds
+	///    ([`PresentActors`]), then what the entry brings, its
+	///    [`EntryPosts`], else its message, and write them. A thread created
+	///    here records the last post of its seed ([`Thread::seed`]). The
+	///    window keeps the entry.
 	///
 	/// An entity that was opened ([`Self::open`]) keeps its records, the
 	/// scene's merged in, unless it joins another thread than it opened,
@@ -621,7 +671,7 @@ impl Thread {
 	) -> Result {
 		let ResolvedThread {
 			store,
-			entry,
+			mut entry,
 			thread: stored,
 			..
 		} = resolved;
@@ -632,6 +682,7 @@ impl Thread {
 		// a branch opens with its parent's posts, so only a fresh thread seeds
 		let keep_seeds = stored.is_none() && entry.params.branch_of.is_none();
 		let creating = stored.is_none() && store.is_some();
+		let continuing = stored.is_some();
 		let creator = entry.clone();
 		let (record, replace) = world
 			.with(move |world: &mut World| -> Result<(Thread, bool)> {
@@ -666,8 +717,8 @@ impl Thread {
 
 		let record_id = record.id();
 		// 4. load the stored posts the window opens on, take a live window's
-		// unstored ones, join each absent actor, then post the request's
-		// message
+		// unstored ones, close what the last runtime left open, join each
+		// absent actor, then post what the entry brings
 		let loaded = match &store {
 			Some(store) => {
 				let load = store.load();
@@ -700,11 +751,15 @@ impl Thread {
 			}
 			None => ThreadRecords::new(),
 		};
+		let found = match &entry.posts {
+			Some(posts) => posts.find(store.as_ref(), &record).await?,
+			None => FoundOrigins::default(),
+		};
 		let mut record = record;
 		let flush = world
 			.with(move |world: &mut World| -> Result<Option<ThreadFlush>> {
 				let id = record.id();
-				let present = world
+				let mut present = world
 					.get::<ThreadRecords>(entity)
 					.ok_or_else(|| bevyhow!("thread {entity} despawned"))?
 					.actors()
@@ -712,23 +767,36 @@ impl Thread {
 					.map(|actor| actor.id().clone())
 					.collect::<Vec<_>>();
 				let newest = loaded.last_post().map(Post::id);
-				let (live, absent) = world.with_state::<(
-					ThreadWindows,
-					Query<(&ThreadRecords, Option<&SyncedRecords>)>,
-				), _>(|(windows, records)| {
-					let live = windows
-						.of(id, entity)
-						.find_map(|window| records.get(window).ok())
-						.map(|(records, synced)| {
-							records.joining_changes(newest, synced)
+				let author =
+					entry.posts.as_ref().map(|posts| posts.author.id().clone());
+				let (live, absent, behaves, author_present) = world
+					.with_state::<(
+						ThreadWindows,
+						Query<(&ThreadRecords, Option<&SyncedRecords>)>,
+					), _>(|(windows, records)| {
+						let live = windows
+							.of(id, entity)
+							.find_map(|window| records.get(window).ok())
+							.map(|(records, synced)| {
+								records.joining_changes(newest, synced)
+							});
+						let absent = present
+							.iter()
+							.filter(|actor| {
+								!windows.holds_actor(id, entity, actor)
+							})
+							.cloned()
+							.collect::<Vec<_>>();
+						let author_present = author.is_some_and(|author| {
+							windows.holds_actor(id, entity, &author)
 						});
-					let absent = present
-						.iter()
-						.filter(|actor| !windows.holds_actor(id, entity, actor))
-						.cloned()
-						.collect::<Vec<_>>();
-					(live, absent)
-				});
+						(
+							live,
+							absent,
+							windows.holds_behavior(entity),
+							author_present,
+						)
+					});
 				let mut synced = SyncedRecords::default();
 				synced.hold_actors(loaded.actors());
 				let mut records = world
@@ -745,8 +813,15 @@ impl Thread {
 					synced.receive(&live);
 					records.apply_changes(&live);
 				}
+				let owed = (continuing && behaves)
+					.then(|| records.close_dangling(id))
+					.flatten();
 				records.join(id, absent, &entry.opened())?;
-				entry.post_message(&mut records, id)?;
+				let joined =
+					entry.post_entry(&mut records, id, found, |author| {
+						present.contains(author) || author_present
+					})?;
+				present.extend(joined);
 				// a thread created here is written whole, then listed
 				let flush = creating
 					.then(|| ThreadFlush::all(&record, &records, &mut synced));
@@ -759,6 +834,13 @@ impl Thread {
 						entry,
 					))
 					.remove::<OpenedThread>();
+				// owed only where the actor acts, else nothing ends the debt
+				if let Some(owed) = owed
+					&& world.with_state::<ThreadWindows, _>(|windows| {
+						windows.acts_as(entity, &owed)
+					}) {
+					world.entity_mut(entity).insert(owed);
+				}
 				flush.xok()
 			})
 			.await?;

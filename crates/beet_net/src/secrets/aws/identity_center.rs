@@ -143,18 +143,14 @@ impl IdentityCenterClient {
 			SsoPrompt::Browser(url) => {
 				OAuthBrowser::open("an Identity Center sign in", &url).await
 			}
-			SsoPrompt::Device { url, code } => OperatorPrompt::ask(
-				OperatorAsk::notice(
+			SsoPrompt::Device { url, code } => {
+				OAuthBrowser::show_code(
 					"an Identity Center sign in",
-					format!(
-						"open this url on any machine and confirm the code \
-						{code}:\n\n  {url}\n"
-					),
+					&url,
+					&code,
 				)
-				.with_instead("run the login in a terminal"),
-			)
-			.await
-			.map(|_| ()),
+				.await
+			}
 		}
 	}
 

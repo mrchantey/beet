@@ -329,10 +329,102 @@ impl HmacSha256 {
 	}
 }
 
+/// HMAC-SHA1 (RFC 2104), which older webhooks are still signed with, ie
+/// Trello's and Twilio's: computed, and checked in constant time. A MAC's
+/// strength never rested on collisions, yet nothing new is keyed with it,
+/// [`HmacSha256`] being that.
+pub struct HmacSha1;
+
+impl HmacSha1 {
+	/// The MAC of `message` under `key`.
+	pub fn sign(key: &[u8], message: &[u8]) -> [u8; 20] {
+		let mut mac = Self::keyed(key);
+		mac.update(message);
+		mac.finalize().into_bytes().into()
+	}
+
+	/// Whether `mac` is the MAC of `message` under `key`, compared in
+	/// constant time.
+	pub fn verify(key: &[u8], message: &[u8], mac: &[u8]) -> bool {
+		let mut keyed = Self::keyed(key);
+		keyed.update(message);
+		keyed.verify_slice(mac).is_ok()
+	}
+
+	fn keyed(key: &[u8]) -> hmac::Hmac<sha1::Sha1> {
+		hmac::Hmac::<sha1::Sha1>::new_from_slice(key)
+			.unwrap_or_else(|_| unreachable!("hmac takes a key of any length"))
+	}
+}
+
+/// `ed25519` (RFC 8032, RFC 9421 §3.3.6), checked and never signed: how a
+/// service proves a message with a public key it publishes, ie Discord's
+/// interactions.
+pub struct Ed25519;
+
+impl Ed25519 {
+	/// The algorithm's name in a signature's `alg` parameter.
+	pub const ALG: &'static str = "ed25519";
+
+	/// Whether `signature` is `public_key`'s over `message`, a key or a
+	/// signature that is not one being none. Strict, so a weak key signs
+	/// nothing.
+	pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+		let Ok(public_key) = <[u8; 32]>::try_from(public_key) else {
+			return false;
+		};
+		let Ok(signature) = <[u8; 64]>::try_from(signature) else {
+			return false;
+		};
+		ed25519_dalek::VerifyingKey::from_bytes(&public_key).is_ok_and(|key| {
+			key.verify_strict(
+				message,
+				&ed25519_dalek::Signature::from_bytes(&signature),
+			)
+			.is_ok()
+		})
+	}
+}
+
 #[cfg(test)]
 mod test {
 	use super::*;
 	use base64::Engine;
+
+	/// RFC 2202's second case, and a MAC of another message, key or length
+	/// refused.
+	#[beet_core::test]
+	fn signs_rfc_2202() {
+		let message = b"what do ya want for nothing?";
+		let mac = HmacSha1::sign(b"Jefe", message);
+		digest_ext::to_hex(&mac)
+			.xpect_eq("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79");
+		HmacSha1::verify(b"Jefe", message, &mac).xpect_true();
+		HmacSha1::verify(b"Jefe", b"another", &mac).xpect_false();
+		HmacSha1::verify(b"another", message, &mac).xpect_false();
+		HmacSha1::verify(b"Jefe", message, &mac[..19]).xpect_false();
+	}
+
+	/// RFC 8032 §7.1's second case, and another message, a cut signature and
+	/// the identity point's key refused.
+	#[beet_core::test]
+	fn verifies_rfc_8032() {
+		let hex = |text: &str| digest_ext::from_hex(text).unwrap();
+		let key = hex(
+			"3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+		);
+		let signature = hex(
+			"92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da\
+			085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+		);
+		Ed25519::verify(&key, &[0x72], &signature).xpect_true();
+		Ed25519::verify(&key, &[0x73], &signature).xpect_false();
+		Ed25519::verify(&key, &[0x72], &signature[..63]).xpect_false();
+		Ed25519::verify(&key[..31], &[0x72], &signature).xpect_false();
+		let mut identity = [0u8; 32];
+		identity[0] = 1;
+		Ed25519::verify(&identity, &[0x72], &signature).xpect_false();
+	}
 
 	/// RFC 9421 appendix B.1.5's shared secret.
 	const SHARED_SECRET: &str = "uzvJfB4u3N0Jy4T7NZ75MDVcr8zSTInedJtkgcu46YW4XByzNJjxBdtjUkdJPBtbmHhIDi6pcl8jsasjlTMtDQ==";

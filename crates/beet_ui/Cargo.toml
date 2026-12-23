@@ -178,9 +178,6 @@ serde = { workspace = true, optional = true }
 heck = { workspace = true, optional = true }
 bitflags = { workspace = true }
 thiserror.workspace = true
-# the graphemes `DocMetaRules` counts a title and a description in, as the
-# atproto lexicons' limits do
-unicode-segmentation = "1"
 variadics_please.workspace = true
 # always `libm` and never `std`: the crate refuses both at once, so a `std`
 # enabled by beet_ui would break any build where another crate unified `libm`.

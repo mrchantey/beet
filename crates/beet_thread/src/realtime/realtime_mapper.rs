@@ -103,7 +103,7 @@ impl RealtimePriming {
 
 	/// The item of one [`ModelPost`] read by `agent`: its own posts native,
 	/// a system or developer post a system message, anyone else's a user
-	/// message wrapped in `<post author=..>`, another actor's call with its
+	/// message wrapped in `<post author="..">`, another actor's call with its
 	/// output one user message, and a note as it is. A file is the line
 	/// naming it, since a realtime conversation carries no bytes.
 	pub fn item(agent: &ActorId, item: ModelPost) -> RealtimeItem {
@@ -260,7 +260,7 @@ mod test {
 			.map(|item| item.text().unwrap())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				"<post author=User author_kind=human author_id=user>hi</post>"
+				"<post author=\"User\" author_kind=\"human\" author_id=\"user\">hi</post>"
 					.to_string(),
 				"hello".to_string(),
 			]);
@@ -288,7 +288,7 @@ mod test {
 				records.note(&[records
 					.authored(records.posts()[3].id())
 					.unwrap()]),
-				"<post author=User author_kind=human author_id=user>typed</post>"
+				"<post author=\"User\" author_kind=\"human\" author_id=\"user\">typed</post>"
 					.to_string(),
 			]);
 		newest.xpect_eq(records.last_post().map(Post::id));

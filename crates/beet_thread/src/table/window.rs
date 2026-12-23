@@ -3,6 +3,8 @@
 //! each window holds.
 use crate::prelude::*;
 #[cfg(feature = "action")]
+use crate::types::AgentTurn;
+#[cfg(feature = "action")]
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "action")]
@@ -16,6 +18,12 @@ pub struct PresentActors(Vec<ActorId>);
 impl PresentActors {
 	pub fn new(actors: Vec<ActorId>) -> Self { Self(actors) }
 	pub fn contains(&self, actor: &ActorId) -> bool { self.0.contains(actor) }
+	/// Hold `actor` too, ie one whose words came from elsewhere.
+	pub fn insert(&mut self, actor: ActorId) {
+		if !self.contains(&actor) {
+			self.0.push(actor);
+		}
+	}
 }
 
 /// The windows of the world, found by the id of the stored thread they are
@@ -42,6 +50,8 @@ pub struct ThreadWindows<'w, 's> {
 	actor_refs: Query<'w, 's, &'static ActorRef, With<ActionMeta>>,
 	#[cfg(feature = "action")]
 	compacts: Query<'w, 's, &'static Compact>,
+	#[cfg(feature = "action")]
+	turns: Query<'w, 's, (), With<AgentTurn>>,
 }
 
 impl ThreadWindows<'_, '_> {
@@ -80,6 +90,23 @@ impl ThreadWindows<'_, '_> {
 					.actor(actor)
 					.is_ok_and(|actor| actor.kind() == ActorKind::Agent)
 			})
+	}
+
+	/// Whether the window `entity` holds behavior acting as `actor`.
+	#[cfg(feature = "action")]
+	pub fn acts_as(&self, entity: Entity, actor: &ActorId) -> bool {
+		self.children
+			.iter_descendants(entity)
+			.filter_map(|child| self.actor_refs.get(child).ok())
+			.any(|held| &held.0 == actor)
+	}
+
+	/// Whether a turn is open on the stored thread `id`, whichever window
+	/// holds its behavior: an agent writing, running a tool or waiting on a
+	/// permission for one. A person's turn, waiting on them, is none.
+	#[cfg(feature = "action")]
+	pub fn turn_open(&self, id: ThreadId) -> bool {
+		self.actors(id).any(|actor| self.turns.contains(actor))
 	}
 
 	/// The agents of the window `entity` when every one compacts by

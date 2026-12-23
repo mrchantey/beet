@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use crate::types::AgentTurn;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use core::pin::pin;
@@ -43,21 +44,30 @@ where
 	Ok(Pass(()))
 }
 
-/// Append `err` to the records as an error post by the agent at `caller`.
+/// Append `err` to the records as an error post by the agent at `caller`,
+/// having read what its turn began with, so a person waits to speak again
+/// rather than the failed call being made again.
 async fn push_error_post(caller: &AsyncEntity, err: BevyError) -> Result {
 	let message = err.to_string();
 	// also log for headless/non-TUI runs where the thread view isn't visible
 	error!("model streaming failed: {message}");
 	caller
-		.with_state::<ThreadRecordsQuery, _>(
-			move |entity, mut records| -> Result {
+		.with_state::<(ThreadRecordsQuery, Query<&AgentTurn>), _>(
+			move |entity, (mut query, turns)| -> Result {
 				let post = AgentPost::new_error(
-					records.actor_id(entity)?,
-					records.thread_id(entity)?,
+					query.actor_id(entity)?,
+					query.thread_id(entity)?,
 					message,
 					PostStatus::Completed,
 				);
-				records.push_post(entity, post)
+				let mut records = query.records_mut(entity)?;
+				records.set_meta(ResponseMeta {
+					post_id: post.id(),
+					read: turns.get(entity).ok().and_then(AgentTurn::since),
+					..default()
+				});
+				records.upsert_post(post);
+				Ok(())
 			},
 		)
 		.await?

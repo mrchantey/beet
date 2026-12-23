@@ -51,7 +51,8 @@
 //! choice's asker waits on, so the first answer from any window stands:
 //!
 //! - a permission ([`AskPermission`]) is a `session/request_permission`
-//!   about the call it gates, each option the consent it gives;
+//!   about the call it gates, its details the call's content and each
+//!   option the consent it gives;
 //! - any other choice ([`AskChoice`]) is a form of one field whose options
 //!   are the choice's (`elicitation/create`) where the client draws forms,
 //!   else a `session/request_permission` whose options are the choice's.

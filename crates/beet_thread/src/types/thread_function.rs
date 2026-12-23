@@ -220,7 +220,8 @@ impl ThreadFunction {
 	pub fn world(&self) -> &AsyncWorld { &self.world }
 
 	/// Enter every thread of the build with `entry`, run the template's
-	/// behavior to its [`Outcome`] and wait for every thread to reach its
+	/// behavior to its [`Outcome`], unless the entry asks again what was
+	/// answered, and wait for every thread to reach its
 	/// store, however the behavior ended.
 	///
 	/// ## Errors
@@ -237,13 +238,35 @@ impl ThreadFunction {
 		let thread = *threads
 			.first()
 			.ok_or_else(|| bevyhow!("`{template}` builds no `<Thread>`"))?;
-		let outcome = self.world.entity(behavior).call::<(), Outcome>(()).await;
+		let outcome = match self.is_answered(thread).await {
+			true => Outcome::PASS.xok(),
+			false => self.world.entity(behavior).call::<(), Outcome>(()).await,
+		};
 		RunThread::flush_all(&self.world, &threads).await?;
 		ThreadOutcome {
 			outcome: outcome?,
 			thread,
 		}
 		.xok()
+	}
+
+	/// Whether `thread` was asked again for an answer it already gave: the
+	/// entry's posts are ones it held ([`ThreadEntry::repeats`]), an agent
+	/// has read them, and its answer is no failure to be tried again.
+	async fn is_answered(&self, thread: Entity) -> bool {
+		self.world
+			.with(move |world: &mut World| {
+				let window = world.entity(thread);
+				window
+					.get::<ThreadEntry>()
+					.is_some_and(ThreadEntry::repeats)
+					&& !window.contains::<OwedTurn>()
+					&& window
+						.get::<ThreadRecords>()
+						.is_some_and(|records| records.unread_word().is_none())
+					&& Self::last_text(world, thread).is_ok()
+			})
+			.await
 	}
 
 	/// Refuse a template holding a [`UserInput`], naming its actor: nobody
@@ -265,15 +288,17 @@ impl ThreadFunction {
 					.map(|(entity, actor)| {
 						actor
 							.or_else(|| records.actor(entity).ok())
-							.map(|actor| actor.name().to_string())
-							.unwrap_or_default()
+							.map(|actor| {
+								format!("the actor `{}`", actor.name())
+							})
+							.unwrap_or_else(|| "no actor".to_string())
 					})
 					.next()
 			})
 			.await?;
 		match typing {
 			Some(actor) => bevybail!(
-				"`{template}` holds a `UserInput` on the actor `{actor}`, \
+				"`{template}` holds a `UserInput` on {actor}, \
 				 but a thread run as a function runs with nobody typing: a \
 				 thread a person sits in is held, by a `HoldThread` or a \
 				 `RunThread`"

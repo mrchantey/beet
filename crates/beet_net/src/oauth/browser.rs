@@ -24,6 +24,37 @@ impl OAuthBrowser {
 		OK
 	}
 
+	/// [`open`](Self::open) `url`, then ask for the address the browser landed
+	/// on, for a redirect nothing on this machine receives.
+	pub async fn open_and_paste(subject: &str, url: &str) -> Result<String> {
+		Self::open(subject, url).await?;
+		OperatorPrompt::ask(
+			OperatorAsk::secret_line(
+				subject,
+				"once approved, paste the address the browser landed on:",
+			)
+			.with_instead("run the login in a terminal"),
+		)
+		.await
+	}
+
+	/// Show `code` to the operator as `subject`, to confirm at `url` from any
+	/// machine.
+	pub async fn show_code(subject: &str, url: &str, code: &str) -> Result {
+		OperatorPrompt::ask(
+			OperatorAsk::notice(
+				subject,
+				format!(
+					"open this url on any machine and confirm the code \
+					{code}:\n\n  {url}\n"
+				),
+			)
+			.with_instead("run the login in a terminal"),
+		)
+		.await?;
+		OK
+	}
+
 	/// The platform's opener, best effort: a machine without one has the
 	/// printed url.
 	fn launch(url: &str) {

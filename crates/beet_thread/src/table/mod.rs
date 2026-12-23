@@ -96,9 +96,13 @@
 //! - **Status.** `in_progress` while it streams, then `completed`,
 //!   `interrupted` where an interrupt closed it, or `deleted`.
 //! - **Subject.** The post this one is about: the call an output answers, the
-//!   post edited or deleted, the last post a compaction covers. Two indexes
-//!   serve the reads, `by_subject` over `subject` and `by_kind` over `kind`
-//!   then `author`.
+//!   post edited or deleted, the last post a compaction covers, the post a
+//!   `text`, `url` or `media` post replies to.
+//! - **Origin.** What a post said elsewhere was brought from, ie a chat
+//!   product's message, unique to it and shared by the posts it became
+//!   ([`Post::origin`]). A post said here has none, and its row no field.
+//! - **Index.** Three serve the reads: `by_subject` over `subject`,
+//!   `by_kind` over `kind` then `author`, and `by_origin` over `origin`.
 //! - **Kind.** What the post is, from the closed list below. A post of any
 //!   other kind is a log, a downstream's kind prefixing its crate, ie
 //!   `beet_eval/decision`, its body that kind's fields ([`LogKind`]).
@@ -120,7 +124,7 @@
 //! | `compaction` | `text`, `from`, `previous`, `seed`; `subject` the last post it covers | its author's newest, unless stale, as a note opening its context (Contexts and compaction); no other | a divider saying how far it covers |
 //! | `voice_opened`, `voice_closed` | none | nothing | `── Ann turned voice on ──`, `── Ann turned voice off ──` ([`realtime`](crate::realtime), "Voice on and off") |
 //! | `voice_reconnecting` | none | nothing | `── Coach is catching up, reconnecting ──` ([`realtime`](crate::realtime), "Compaction" and "Reconnects") |
-//! | `choice` | `question`, `options`, each `id`, `label` and `consent`?; `subject`? what it is about | nothing | its question and options (Choices, below) |
+//! | `choice` | `question`, `details`?, `options`, each `id`, `label` and `consent`?; `subject`? what it is about | nothing | its question and options, its details beneath (Choices, below) |
 //! | `chosen` | `option`; `subject` the choice | nothing | the option chosen |
 //! | any other log | that kind's fields | nothing | a divider naming its kind |
 //!
@@ -128,8 +132,14 @@
 //! protocol: a System actor's is a system message and a Developer's a
 //! developer message, neither wrapped; the reading agent's own is native, an
 //! assistant message and its calls and their outputs call items; anyone
-//! else's is a user message wrapped in a `<post author=..>` naming its
-//! author, so a group chat's actors read apart. Another actor's call is never
+//! else's is a user message wrapped in a
+//! `<post author="Ann" author_kind="human" author_id="ann">` naming its
+//! author, so a group chat's actors read apart, and a reply's names what it
+//! replies to, `replying_to="Coach: We open at nine.."`, its start quoted, or
+//! that it was deleted or is not in the context. Every name, and every
+//! other actor's words, are escaped where they would open or close one of
+//! the tags the conversation itself is written in, so nobody passes for
+//! another actor or for a note. Another actor's call is never
 //! sent as a call, since the reader did not make it. A note is a user message
 //! whoever it is about. A blob a provider cannot carry is one line naming it
 //! ([`PostFile::line`]), ie `[file: report.pdf, application/pdf, 12 KB]`.
@@ -290,8 +300,11 @@
 //!   5. load the stored posts the window opens on, merged into what it
 //!      opened, take a live window's unstored ones, post a join for each
 //!      actor present that no other window of the runtime holds
-//!      ([`PresentActors`]), then post the request's message if the entry
-//!      carries one.
+//!      ([`PresentActors`]), then post what the entry brings, its
+//!      [`EntryPosts`], else its message. Continuing in the canonical window,
+//!      each tool call the last runtime left without an output is first
+//!      answered as interrupted, and its agent owed the turn (Posting and
+//!      turns).
 //!
 //! A caller naming the thread itself, ie the one a canonical window is
 //! already on, sets it on the resolved thread, so no param is rewritten.
@@ -306,6 +319,13 @@
 //! `{param}` filled from the request and posted after the joins, on every
 //! request. Without `actor` its author is the first actor of kind User the
 //! scene authors, and a thread holding none fails the request.
+//!
+//! **Entry posts** ([`EntryPosts`]) are what was said elsewhere, ie in a chat
+//! product, brought by the request in place of a message, or to a window
+//! already open ([`EntryPosts::apply`]): text and files by an author the
+//! scene need not name, who is added to the thread as they first speak and
+//! joins as any actor does. They land in one step, and a thread takes those
+//! of one origin once, however often it is told of them.
 //!
 //! # Sessions
 //!
@@ -352,8 +372,22 @@
 //! - **Turn.** An action. A thread's behavior decides when each actor's
 //!   action runs, and that is the whole of turn taking; a thread with no
 //!   behavior takes posts from whoever is present. A person's turn
-//!   ([`UserInput`](crate::prelude::UserInput)) is a wait on the records, passing once the last word is
-//!   its actor's.
+//!   ([`UserInput`](crate::prelude::UserInput)) is a wait on the records: on
+//!   an actor it passes once the last word is theirs, and on an entity that
+//!   is no actor once any person's words are unread.
+//! - **Open turn.** An agent's turn from its model call to its last tool's
+//!   answer, waiting on a permission included
+//!   ([`ThreadWindows::turn_open`]).
+//! - **Unread.** A person's words no agent has read, by the
+//!   [`ResponseMeta`]'s `read` of the agents' own posts, so words landing
+//!   while an agent writes are unread though its post ends after them
+//!   ([`ThreadRecords::unread_word`]).
+//! - **Owed turn.** One the runtime stopped in the middle of, a tool's
+//!   answer or a call without one its agent's last word. Joining the thread
+//!   again closes the call, its output saying it may or may not have run,
+//!   and the turn is owed ([`OwedTurn`](crate::prelude::OwedTurn)): a
+//!   person's turn passes and `<LastWord/>` fails for that agent, until any
+//!   turn begins.
 //! - **Interrupt.** A running turn cut short ([`InterruptTurn`](crate::prelude::InterruptTurn)), beet's own
 //!   and the same for every provider, since no request API takes input
 //!   during a response: the model's stream is dropped, the post in progress
@@ -488,7 +522,14 @@
 //! - **Permission.** A choice about a tool call, its subject the call, each
 //!   option a [`Consent`] ([`AskPermission`](crate::prelude::AskPermission)):
 //!   allowed the call runs, rejected its output says so, and a consent
-//!   given always answers every later call of the tool in the thread.
+//!   given always answers every later call of the tool in the thread. It
+//!   shows what the tool's route says the call is about
+//!   ([`PermissionDetails`](crate::prelude::PermissionDetails)), and one
+//!   nobody answers in ten minutes, by default, is refused.
+//! - **Asked each time.** A permission offering no consent for a later call
+//!   and heeding none given: one declared so, `AskPermission{each_time:true}`,
+//!   and any in a thread holding a post of another origin, where a
+//!   stranger's words may be what the agent acts on next.
 //!
 //! # Lineage
 //!
@@ -511,7 +552,7 @@
 //! Recorded here and built by nothing:
 //!
 //! - every surface of a template is the same User actor, since people have no
-//!   identity yet;
+//!   identity yet, and an [`EntryPosts`] author is who its maker says;
 //! - no route lists the threads of a store;
 //! - window sync is one runtime's, so windows in two runtimes see each other's
 //!   posts, and an edit, only on entering, and a backend's own change feed is
@@ -522,6 +563,8 @@
 //! - nothing erases for good, a deletion being a tombstone, and what another
 //!   post repeats of a deleted one stays, an agent's own reply included,
 //!   until its author removes it;
+//! - the posts of one origin are taken once by one runtime, so two bringing
+//!   them to one thread at the same moment may both post them;
 //! - an agent holding a tool over the blob store a `JsonTableStore` sits in,
 //!   or one reaching `ServeTables`, reads the rows themselves, so such a
 //!   thread is declared over a folder of its own;
@@ -564,6 +607,8 @@ pub use post_file::*;
 mod choice;
 pub use choice::*;
 mod post_log;
+mod model_text;
+pub(crate) use model_text::ModelText;
 mod post_ref;
 pub use post_ref::*;
 mod session;
@@ -584,6 +629,14 @@ mod shown_posts;
 pub use shown_posts::ShownPosts;
 mod edit_post;
 pub use edit_post::*;
+mod entry_posts;
+pub use entry_posts::EntryPosts;
+#[cfg(feature = "action")]
+pub(crate) use entry_posts::FoundOrigins;
+#[cfg(feature = "action")]
+mod owed_turn;
+#[cfg(feature = "action")]
+pub use owed_turn::OwedTurn;
 mod revision;
 pub use revision::PostRevision;
 pub use revision::Revision;

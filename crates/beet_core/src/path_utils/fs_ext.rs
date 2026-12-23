@@ -632,9 +632,13 @@ pub fn append(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> FsResult {
 
 /// Write a file only its owner may read, creating its directory: the shape a
 /// private key needs, since `ssh` refuses a group- or world-readable one and
-/// an age identity must never be one. On unix the file is created `0600` (and
-/// an existing one tightened to it), so there is no moment it is readable by
-/// anyone else; elsewhere this is a plain [`write`].
+/// an age identity must never be one. On unix the file is `0600` from the
+/// moment it exists; elsewhere this is a plain [`write`].
+///
+/// Written whole or not at all, as [`write_replacing`] is, and flushed to the
+/// disk before it replaces the old one: a crash part way leaves the old value,
+/// ie the one refresh token a session holds. A symlink at `path` is kept, the
+/// file it names replaced.
 pub fn write_private(
 	path: impl AsRef<Path>,
 	data: impl AsRef<[u8]>,
@@ -644,21 +648,31 @@ pub fn write_private(
 		if #[cfg(unix)] {
 			use std::io::Write;
 			use std::os::unix::fs::OpenOptionsExt;
-			use std::os::unix::fs::PermissionsExt;
 			if let Some(parent) = path.parent() {
 				fs_ext::create_dir_all(parent)?;
 			}
+			let target = match path.is_symlink() {
+				true => fs::canonicalize(path)
+					.map_err(|err| FsError::io(path, err))?,
+				false => path.to_path_buf(),
+			};
+			let temp = replacing_path(&target);
+			// one a crashed process of this pid left
+			fs::remove_file(&temp).ok();
 			fs::OpenOptions::new()
 				.write(true)
-				.create(true)
-				.truncate(true)
+				.create_new(true)
 				.mode(0o600)
-				.open(path)
-				.and_then(|mut file| file.write_all(data.as_ref()))
-				.and_then(|_| {
-					fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+				.open(&temp)
+				.and_then(|mut file| {
+					file.write_all(data.as_ref())?;
+					file.sync_all()
 				})
-				.map_err(|err| FsError::io(path, err))
+				.and_then(|_| fs::rename(&temp, &target))
+				.map_err(|err| {
+					fs::remove_file(&temp).ok();
+					FsError::io(path, err)
+				})
 		} else {
 			fs_ext::write(path, data)
 		}
@@ -740,23 +754,30 @@ pub fn write_replacing(
 		if #[cfg(target_arch = "wasm32")] {
 			fs_ext::write(path, data)
 		} else {
-			use core::sync::atomic::AtomicU64;
-			use core::sync::atomic::Ordering;
-			static NEXT: AtomicU64 = AtomicU64::new(0);
 			let path = path.as_ref();
-			let name = path
-				.file_name()
-				.map(|name| name.to_string_lossy().to_string())
-				.unwrap_or_default();
-			let temp = path.with_file_name(format!(
-				".{name}.{}-{}{REPLACING_SUFFIX}",
-				std::process::id(),
-				NEXT.fetch_add(1, Ordering::Relaxed)
-			));
+			let temp = replacing_path(path);
 			fs_ext::write(&temp, data)?;
 			fs::rename(&temp, path).map_err(|err| FsError::io(path, err))
 		}
 	}
+}
+
+/// A temporary sibling of `path` no other write uses, named with
+/// [`REPLACING_SUFFIX`].
+#[cfg(not(target_arch = "wasm32"))]
+fn replacing_path(path: &Path) -> PathBuf {
+	use core::sync::atomic::AtomicU64;
+	use core::sync::atomic::Ordering;
+	static NEXT: AtomicU64 = AtomicU64::new(0);
+	let name = path
+		.file_name()
+		.map(|name| name.to_string_lossy().to_string())
+		.unwrap_or_default();
+	path.with_file_name(format!(
+		".{name}.{}-{}{REPLACING_SUFFIX}",
+		std::process::id(),
+		NEXT.fetch_add(1, Ordering::Relaxed)
+	))
 }
 
 /// A directory locked by [`lock_dir`], until dropped.
@@ -1089,6 +1110,38 @@ mod test {
 		let mb = fs_ext::read_media(fs_ext::test_dir().join("mod.rs")).unwrap();
 		mb.media_type().xpect_eq(MediaType::Rust);
 		mb.bytes().len().xpect_greater_than(10);
+	}
+
+	/// A private file is replaced whole by an owner only one, leaving nothing
+	/// beside it, and a symlink to it stays one.
+	#[cfg(all(feature = "uuid", unix))]
+	#[crate::test]
+	fn write_private_replaces_whole() {
+		use std::os::unix::fs::MetadataExt;
+		use std::os::unix::fs::PermissionsExt;
+		let dir = TempDir::new_ws().unwrap();
+		let path = dir.path().join("nested/session");
+		fs_ext::write(&path, "one, world readable").unwrap();
+		std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+			.unwrap();
+		let before = std::fs::metadata(&path).unwrap().ino();
+		fs_ext::write_private(&path, "two").unwrap();
+		fs_ext::read_to_string(&path).unwrap().xpect_eq("two");
+		fs_ext::is_private(&path).unwrap().xpect_true();
+		(std::fs::metadata(&path).unwrap().ino() == before).xpect_false();
+
+		let link = dir.path().join("link");
+		std::os::unix::fs::symlink(&path, &link).unwrap();
+		fs_ext::write_private(&link, "three").unwrap();
+		std::fs::symlink_metadata(&link)
+			.unwrap()
+			.is_symlink()
+			.xpect_true();
+		fs_ext::read_to_string(&path).unwrap().xpect_eq("three");
+		std::fs::read_dir(path.parent().unwrap())
+			.unwrap()
+			.count()
+			.xpect_eq(1);
 	}
 
 	/// A file appended a part at a time reads back by range, the last range

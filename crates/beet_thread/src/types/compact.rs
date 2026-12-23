@@ -528,11 +528,11 @@ impl CompactPlan {
 							if let Some(edited) = log.log::<PostEdited>() {
 								was.set_body(edited.was);
 							}
-							Compaction::post_text(&was)
+							Self::changed_text(&was)
 						})
 						.unwrap_or_else(|| RequestBlobs::UNAVAILABLE.to_string());
 					let now = match post {
-						Some(post) if !post.is_deleted() => Compaction::post_text(post),
+						Some(post) if !post.is_deleted() => Self::changed_text(post),
 						_ => "(deleted)".to_string(),
 					};
 					format!(
@@ -563,6 +563,13 @@ impl CompactPlan {
 			);
 		}
 		parts.join("\n\n")
+	}
+
+	/// The text of a changed post, closing none of the tags around it.
+	fn changed_text(post: &Post) -> String {
+		ModelText::escape_tags(&Compaction::post_text(post), &[
+			"was", "now", "change", "changes", "posts",
+		])
 	}
 
 	/// One post of the message, as shown ([`Compaction::post_line`]).

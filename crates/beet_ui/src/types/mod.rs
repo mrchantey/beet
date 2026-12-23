@@ -5,8 +5,6 @@ mod doc_meta;
 pub use doc_meta::*;
 mod route_meta;
 pub use route_meta::*;
-mod date_range;
-pub use date_range::*;
 mod folder_meta;
 pub use folder_meta::*;
 mod frontmatter_body;

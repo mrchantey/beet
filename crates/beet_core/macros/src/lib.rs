@@ -325,7 +325,8 @@ pub fn beet_main(
 /// function, requiring the `Action` its handler implements.
 ///
 /// - `#[field]` parameters become struct fields, read live off the caller
-///   entity at call time.
+///   entity at call time, or for middleware off the nearest entity at or
+///   above it.
 /// - `#[param]` parameters (a doc comment and an optional `short = 'x'`) and
 ///   `Params<T>` parameters are request params, parsed off the request before
 ///   the body runs and declared by the same signature, so `--help` lists them

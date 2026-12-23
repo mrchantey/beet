@@ -97,6 +97,9 @@ pub struct Navigator {
 	/// The session's client country, resolved once when the surface opens and
 	/// stamped on every page view this navigator records.
 	country: Option<SmolStr>,
+	/// How the person browsing reached this process, stamped on every
+	/// in-world request.
+	arrived_by: ArrivedBy,
 	/// The current in-world page's land time and url, used to emit a page-view
 	/// analytics event with its dwell duration when navigating away or on
 	/// despawn. `None` until the first in-world page, and for network browsing.
@@ -228,6 +231,7 @@ impl Default for Navigator {
 			history_cursor: 0,
 			session: uuid_ext::now_v7(),
 			country: None,
+			arrived_by: default(),
 			current_page: None,
 		}
 	}
@@ -277,6 +281,15 @@ impl Navigator {
 	/// every page view it records, ie an ssh peer's.
 	pub fn with_country(mut self, country: Option<SmolStr>) -> Self {
 		self.country = country;
+		self
+	}
+
+	/// How the person this navigator's surface serves reached this process,
+	/// the arrival of every in-world request it makes, ie
+	/// [`ArrivedBy::Server`] for an ssh peer, whose pages are asked for on
+	/// their behalf.
+	pub fn with_arrived_by(mut self, arrived_by: ArrivedBy) -> Self {
+		self.arrived_by = arrived_by;
 		self
 	}
 
@@ -572,10 +585,12 @@ impl Navigator {
 			.world()
 			.with(move |world: &mut World| PageHost::of(world, navigator))
 			.await;
+		let arrived_by = entity.get(|nav: &Navigator| nav.arrived_by).await?;
 		for _ in 0..=REDIRECT_LIMIT {
 			let mut request = Request::get(&url)
 				.with_header::<header::UserAgent>(user_agent.clone())
 				.with_header::<header::Accept>(accepts.clone());
+			request.request_parts_mut().set_arrived_by(arrived_by);
 			if let Some(host) = host {
 				LiveSurface::insert(&mut request, host);
 			}

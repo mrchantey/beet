@@ -242,7 +242,7 @@
 //!   `--branch-of` too where the delegate needs the conversation so far
 //!   (`branch`). While it runs, each completed text of an agent in a window
 //!   its post spawned is forwarded to the model as it lands,
-//!   `<progress author=Researcher>..</progress>`, and its answer is the
+//!   `<progress author="Researcher">..</progress>`, and its answer is the
 //!   call's output.
 //! - **Silence** (`silence`). Lets the model say nothing, ie after a progress
 //!   update: answered at once, it asks for no response after it.

@@ -704,19 +704,29 @@ impl Ask {
 					ElicitationSessionScope::new(session),
 					schema,
 				),
-				choice.question,
+				match choice.details {
+					Some(details) => {
+						format!("{}\n\n{details}", choice.question)
+					}
+					None => choice.question,
+				},
 			));
 		}
 		// the call a permission gates, else the question as one
+		let mut fields = ToolCallUpdateFields::new();
+		fields.content = choice
+			.details
+			.clone()
+			.map(|details| vec![ToolCallContent::from(details)]);
 		let tool_call = match &call {
 			Some(call) => {
-				let mut fields = ToolCallUpdateFields::new().title(call.name());
+				let mut fields = fields.title(call.name());
 				fields.raw_input = json_ext::from_str(call.arguments()).ok();
 				ToolCallUpdate::new(ToolCallId::new(call.call_id()), fields)
 			}
 			None => ToolCallUpdate::new(
 				ToolCallId::new(format!("choice-{id}")),
-				ToolCallUpdateFields::new().title(choice.question.clone()),
+				fields.title(choice.question.clone()),
 			),
 		};
 		let options = choice

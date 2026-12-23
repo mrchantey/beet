@@ -10,17 +10,17 @@ pub struct AuthorizationCode {
 	pub code: SmolStr,
 	/// The redirect's `iss`, `None` when the server sent none.
 	pub issuer: Option<SmolStr>,
+	/// What else the redirect carried, ie QuickBooks' `realmId`, the company
+	/// the person chose.
+	pub params: BTreeMap<SmolStr, SmolStr>,
 }
 
 impl AuthorizationCode {
 	/// The code the redirect `url` carries, ie one the operator pasted from
 	/// the browser's address bar, its state checked against `state`.
 	pub fn from_redirect(url: &str, state: &OAuthState) -> Result<Self> {
-		let request = Request::get(url.trim());
-		AuthorizationAnswer::read(|name| {
-			request.get_param(name).map(SmolStr::new)
-		})
-		.into_code(state)
+		AuthorizationAnswer::read(Url::from(url.trim()).params())
+			.into_code(state)
 	}
 }
 
@@ -32,16 +32,25 @@ pub(crate) struct AuthorizationAnswer {
 	pub state: Option<SmolStr>,
 	pub error: Option<SmolStr>,
 	pub issuer: Option<SmolStr>,
+	pub params: BTreeMap<SmolStr, SmolStr>,
 }
 
 impl AuthorizationAnswer {
-	/// The answer `param` reads from a redirect's query.
-	pub fn read(param: impl Fn(&str) -> Option<SmolStr>) -> Self {
+	/// The answer a redirect's query carries.
+	pub fn read(params: &RequestParams) -> Self {
+		let mut params = params
+			.keys()
+			.into_iter()
+			.filter_map(|key| {
+				(key.clone(), SmolStr::new(params.get(key)?)).xsome()
+			})
+			.collect::<BTreeMap<_, _>>();
 		Self {
-			code: param("code"),
-			state: param("state"),
-			error: param("error"),
-			issuer: param("iss"),
+			code: params.remove("code"),
+			state: params.remove("state"),
+			error: params.remove("error"),
+			issuer: params.remove("iss"),
+			params,
 		}
 	}
 
@@ -56,6 +65,7 @@ impl AuthorizationAnswer {
 				bevyhow!("the redirect carried no authorization code")
 			})?,
 			issuer: self.issuer,
+			params: self.params,
 		}
 		.xok()
 	}
@@ -70,12 +80,14 @@ mod test {
 	fn reads_a_pasted_redirect() {
 		let state = OAuthState::new().unwrap();
 		let url = format!(
-			"https://beet.example/oauth/callback?code=abc&state={}&iss=https%3A%2F%2Fpds.example",
+			"https://beet.example/oauth/callback?code=abc&state={}&iss=https%3A%2F%2Fpds.example&realmId=42",
 			state.as_str()
 		);
 		let code = AuthorizationCode::from_redirect(&url, &state).unwrap();
 		code.code.as_str().xpect_eq("abc");
 		code.issuer.as_deref().xpect_eq(Some("https://pds.example"));
+		code.params
+			.xpect_eq([("realmId".into(), "42".into())].into_iter().collect());
 		AuthorizationCode::from_redirect(
 			"https://beet.example/oauth/callback?code=abc&state=forged",
 			&state,

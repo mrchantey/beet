@@ -40,11 +40,47 @@ impl Pkce {
 		}
 	}
 
+	/// The pair of `verifier` for a server that reads the challenge as
+	/// lowercase hex, whatever RFC 7636 says of `S256`.
+	pub fn from_verifier_hex(verifier: impl Into<SmolStr>) -> Self {
+		let verifier = verifier.into();
+		Self {
+			challenge: digest_ext::hex::<Sha256>(verifier.as_bytes()).into(),
+			verifier,
+		}
+	}
+
 	/// The verifier, sent only with the token request.
 	pub fn verifier(&self) -> &str { &self.verifier }
 
 	/// The challenge, sent in the authorization url.
 	pub fn challenge(&self) -> &str { &self.challenge }
+}
+
+/// How a server takes a [`Pkce`] pair.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PkceUse {
+	/// The challenge as base64url, what RFC 7636 says.
+	#[default]
+	S256,
+	/// The challenge as lowercase hex, still named `S256`, ie TikTok's.
+	S256Hex,
+	/// The server takes none.
+	Unused,
+}
+
+impl PkceUse {
+	/// A fresh pair in this shape, `None` where the server takes none.
+	pub fn pair(&self) -> Result<Option<Pkce>> {
+		match self {
+			Self::S256 => Pkce::new()?.xsome(),
+			Self::S256Hex => OAuthState::random_token()?
+				.xmap(Pkce::from_verifier_hex)
+				.xsome(),
+			Self::Unused => None,
+		}
+		.xok()
+	}
 }
 
 /// The value an authorization redirect must hand back unchanged, binding the
@@ -93,6 +129,22 @@ mod test {
 			.xpect_eq("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
 		format!("{pkce:?}").xnot().xpect_contains("dBjftJeZ4CVP");
 		Pkce::new().unwrap().verifier().len().xpect_eq(43);
+	}
+
+	/// The same digest in hex, for a server that reads that.
+	#[beet_core::test]
+	fn derives_a_hex_challenge() {
+		Pkce::from_verifier_hex("abc").challenge().xpect_eq(
+			"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+		);
+		PkceUse::Unused.pair().unwrap().xpect_none();
+		PkceUse::S256Hex
+			.pair()
+			.unwrap()
+			.unwrap()
+			.challenge()
+			.len()
+			.xpect_eq(64);
 	}
 
 	/// A state checks against itself alone.

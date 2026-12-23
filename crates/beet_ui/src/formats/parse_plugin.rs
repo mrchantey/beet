@@ -65,6 +65,9 @@ impl Plugin for ParsePlugin {
 			.register_type::<FolderMeta>()
 			.register_type::<FrontmatterBody>()
 			.register_type::<InlineBlob>();
+		// `beet_core`'s, which cannot name frontmatter
+		#[cfg(feature = "scene")]
+		app.register_type_data::<DateRange, ReflectFrontmatter>();
 		LiteralParser::register::<DateRange>(DateRange::literal_parser());
 		// how a listing is ordered, ie `sort="order desc"`
 		app.register_type::<SortOrder>();
@@ -374,6 +377,85 @@ mod test {
 	#[beet_core::test]
 	fn roundtrip_inline_code() {
 		roundtrip("use `foo()` here").xpect_contains("<code>foo()</code>");
+	}
+
+	#[cfg(feature = "scene")]
+	fn date_range(text: &str) -> DateRange { DateRange::parse(text).unwrap() }
+
+	/// The range a frontmatter block declares, read as a scan reads one.
+	#[cfg(feature = "scene")]
+	fn frontmatter(content: &str, media_type: MediaType) -> Result<DateRange> {
+		Frontmatter::parse(content, media_type)?
+			.get::<DateRange>(&DocParsers::of(&ParsePlugin::world()))?
+			.ok_or_else(|| bevyhow!("no `DateRange` declared"))
+	}
+
+	/// Its table in either format, beside the document's own keys, and a
+	/// written range reads back as itself, a range having no default to
+	/// leave fields out against.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn date_range_reads_from_frontmatter() {
+		let expected = date_range("2016-03/2018-11");
+		frontmatter(
+			"title = \"Teaching\"\n\n[DateRange]\nstart = \"2016-03\"\nend = \"2018-11\"",
+			MediaType::Toml,
+		)
+		.unwrap()
+		.xpect_eq(expected);
+		frontmatter(
+			"title: Teaching\nDateRange:\n  start: 2016-03\n  end: \"2018-11\"",
+			MediaType::Yaml,
+		)
+		.unwrap()
+		.xpect_eq(expected);
+		let mut world = ParsePlugin::world();
+		let entity = world.spawn(expected).id();
+		let block = Frontmatter::write(
+			&world,
+			entity,
+			&DocMeta::short_type_path().into(),
+			&MediaType::Toml,
+		)
+		.unwrap()
+		.unwrap();
+		block.clone().xpect_eq(
+			"+++\n[DateRange]\nstart = \"2016-03\"\nend = \"2018-11\"\n+++\n",
+		);
+		frontmatter(
+			block.trim_matches(|c| c == '+' || c == '\n'),
+			MediaType::Toml,
+		)
+		.unwrap()
+		.xpect_eq(expected);
+	}
+
+	/// An unsectioned key spelled as the type declares it from its EDTF
+	/// interval.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn date_range_reads_an_edtf_interval() {
+		frontmatter(
+			"title = \"Teaching\"\nDateRange = \"2016-03/2018-11\"",
+			MediaType::Toml,
+		)
+		.unwrap()
+		.xpect_eq(date_range("2016-03/2018-11"));
+		frontmatter("DateRange: 2016/..", MediaType::Yaml)
+			.unwrap()
+			.xpect_eq(date_range("2016/.."));
+		frontmatter("DateRange = \"2016\"", MediaType::Toml)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("an EDTF interval");
+		// a table is checked as an interval is
+		frontmatter(
+			"[DateRange]\nstart = \"2018\"\nend = \"2016\"",
+			MediaType::Toml,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("ends before it starts");
 	}
 
 	/// Every type this crate's plugins register is named by a def id of its

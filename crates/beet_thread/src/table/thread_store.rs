@@ -5,8 +5,7 @@ use beet_net::exports::bytes::Bytes;
 use beet_net::prelude::*;
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 
 /// The stored threads of one folder, the truth every window of them is
 /// open onto, in the table store declared at or above the mount.
@@ -33,7 +32,9 @@ use std::sync::atomic::Ordering;
 /// A window's records flush into it as they change, each flush one atomic
 /// batch of the posts it has not written and their metadata, a task of its
 /// own; [`ThreadStore::flush`] awaits every one, so a window is torn down
-/// only once its records are written. The bytes of a file a post holds are
+/// only once its records are written. A flush whose write failed is kept and
+/// written again with the next, and one still failing is `flush`'s error, so
+/// a caller answered `Ok` knows every completed post is stored. The bytes of a file a post holds are
 /// written to `blobs/<cid>` in the nearest blob store before its row, so a
 /// stored reference always resolves.
 ///
@@ -55,8 +56,11 @@ pub struct ThreadStore {
 	/// How many posts a window without an agent opens on, and how many
 	/// more each read of older posts takes.
 	load: usize,
-	/// The flushes spawned and not yet written.
-	in_flight: Arc<AtomicUsize>,
+	/// The flushes not yet written, oldest first, each kept until its write
+	/// lands ([`Self::write_queued`]).
+	queued: Arc<Mutex<Vec<Arc<ThreadFlush>>>>,
+	/// Held by the one task writing them.
+	writing: Arc<async_lock::Mutex<()>>,
 }
 
 /// How far back a window opens onto its thread ([`ThreadStore::open`]).
@@ -104,7 +108,8 @@ impl ThreadStore {
 			blobs: None,
 			folder,
 			load: MountThreadStore::DEFAULT_LOAD,
-			in_flight: default(),
+			queued: default(),
+			writing: default(),
 		}
 		.xok()
 	}
@@ -284,6 +289,69 @@ impl ThreadStore {
 			posts.append(&mut rows);
 		}
 		self.records_of(&lineage, posts, None).await
+	}
+
+	/// The posts of `origin` in `thread`'s history ([`Post::origin`]), by
+	/// [`PostId`], found by the `by_origin` index.
+	///
+	/// ## Errors
+	///
+	/// Errors as [`Self::open`].
+	pub async fn posts_of_origin(
+		&self,
+		thread: &Thread,
+		origin: &str,
+	) -> Result<Vec<Post>> {
+		self.scan_origins(thread, IndexScan::default().eq([origin]), None)
+			.await
+	}
+
+	/// Whether any post of `thread`'s history came from elsewhere, carrying
+	/// an origin ([`Post::origin`]).
+	///
+	/// ## Errors
+	///
+	/// Errors as [`Self::open`].
+	pub async fn holds_origin(&self, thread: &Thread) -> Result<bool> {
+		// a post of no origin sorts first, as null
+		let scan = IndexScan::default().after([Value::Null]);
+		let found = self.scan_origins(thread, scan, Some(1)).await?;
+		(!found.is_empty()).xok()
+	}
+
+	/// The posts of `thread`'s history within `scan` of the `by_origin`
+	/// index, by [`PostId`], stopping once `count` are found.
+	async fn scan_origins(
+		&self,
+		thread: &Thread,
+		mut scan: IndexScan,
+		count: Option<usize>,
+	) -> Result<Vec<Post>> {
+		scan.limit = count;
+		let enough =
+			|posts: &Vec<Post>| count.is_some_and(|count| posts.len() >= count);
+		let mut posts = Vec::new();
+		for (partition, until) in self.lineage(thread).await? {
+			let table = self.partition(partition)?.table::<Post>();
+			let mut cursor = None;
+			while !enough(&posts) {
+				let page = table
+					.scan_index("by_origin", scan.clone().with_cursor(cursor))
+					.await?;
+				for mut post in page.rows {
+					if until.is_none_or(|until| post.id() <= until) {
+						post.set_thread(partition);
+						posts.push(post);
+					}
+				}
+				cursor = page.cursor;
+				if cursor.is_none() {
+					break;
+				}
+			}
+		}
+		posts.sort_by_key(Post::id);
+		posts.xok()
 	}
 
 	/// The oldest of each of `agents`' newest compaction across `thread`'s
@@ -671,17 +739,70 @@ impl ThreadStore {
 
 	/// Write `flush` into its thread's partition as one atomic batch, its
 	/// bytes first.
-	async fn write(&self, flush: ThreadFlush) -> Result {
+	async fn write(&self, flush: &ThreadFlush) -> Result {
 		let partition = self.partition(flush.thread.id())?;
 		let writes = flush.writes(&partition)?;
 		self.write_blobs(&flush.posts).await?;
 		Self::apply(&partition, writes).await
 	}
 
-	/// Write the window `entity`'s records it has not yet written, then wait
-	/// out every flush already in flight, so once this returns the store holds
-	/// every completed post of the records. A thread with no store has nothing
-	/// to flush.
+	/// Write every queued flush, oldest first, one task at a time, each
+	/// leaving the queue only once written, so one that failed or whose task
+	/// was dropped is written by the next call. A failure never holds back
+	/// the flushes after it.
+	///
+	/// ## Errors
+	///
+	/// Answers the first failure, once every flush was tried.
+	async fn write_queued(&self) -> Result {
+		let _writing = self.writing.lock().await;
+		let queued =
+			|| self.queued.lock().unwrap_or_else(|err| err.into_inner());
+		let mut failed = None;
+		// only the task writing removes, and the rest push at the end
+		let mut index = 0;
+		loop {
+			let Some(flush) = queued().get(index).cloned() else {
+				break;
+			};
+			match self.write(&flush).await {
+				Ok(()) => {
+					let mut queued = queued();
+					queued.remove(index);
+					// a failed flush never writes what this one replaced
+					for older in &mut queued[..index] {
+						Arc::make_mut(older).leave_out(&flush);
+					}
+				}
+				Err(err) => {
+					failed.get_or_insert(err);
+					index += 1;
+				}
+			}
+		}
+		match failed {
+			Some(err) => Err(err),
+			None => Ok(()),
+		}
+	}
+
+	/// Queue `flush` to be written.
+	fn queue(&self, flush: ThreadFlush) {
+		self.queued
+			.lock()
+			.unwrap_or_else(|err| err.into_inner())
+			.push(Arc::new(flush));
+	}
+
+	/// Write the window `entity`'s records it has not yet written, waiting
+	/// out a flush in flight and writing again any that failed, so once this
+	/// returns `Ok` the store holds every completed post of the records. A
+	/// thread with no store has nothing to flush.
+	///
+	/// ## Errors
+	///
+	/// Errors when a write fails, an earlier flush's included, which stays
+	/// queued for the next.
 	pub async fn flush(entity: &AsyncEntity) -> Result {
 		let id = entity.id();
 		let Some((store, flush)) =
@@ -707,22 +828,17 @@ impl ThreadStore {
 			return Ok(());
 		};
 		if let Some(flush) = flush {
-			store.write(flush).await?;
+			store.queue(flush);
 		}
-		while store.in_flight.load(Ordering::SeqCst) > 0 {
-			async_ext::yield_now().await;
-			entity.world().with(|_| ()).await;
-		}
-		Ok(())
+		store.write_queued().await
 	}
 
-	/// Spawn `flush` as a task of its own, counted until it is written.
+	/// Queue `flush` and write it in a task of its own.
 	fn spawn_flush(&self, commands: &AsyncCommands, flush: ThreadFlush) {
+		self.queue(flush);
 		let store = self.clone();
-		let in_flight = InFlight::new(self.in_flight.clone());
 		commands.run(async move |_: AsyncWorld| -> Result {
-			let _in_flight = in_flight;
-			store.write(flush).await
+			store.write_queued().await
 		});
 	}
 
@@ -886,6 +1002,21 @@ impl ThreadStore {
 			ThreadFlush::all(thread, &records, &mut SyncedRecords::default());
 		self.create(&mut flush).await
 	}
+
+	/// Write every post of `records` to the stored `thread`, as a window's
+	/// flush would.
+	pub(crate) async fn append(
+		&self,
+		thread: &Thread,
+		records: &ThreadRecords,
+	) -> Result {
+		self.write(&ThreadFlush::all(
+			thread,
+			records,
+			&mut SyncedRecords::default(),
+		))
+		.await
+	}
 }
 
 /// A row of the folder index: the thread `{folder}//{thread}` lists.
@@ -909,20 +1040,6 @@ impl TableStoreRow for ThreadIndex {
 		index.key = key.clone();
 		index.xok()
 	}
-}
-
-/// One counted in-flight flush, released however its task ends.
-struct InFlight(Arc<AtomicUsize>);
-
-impl InFlight {
-	fn new(count: Arc<AtomicUsize>) -> Self {
-		count.fetch_add(1, Ordering::SeqCst);
-		Self(count)
-	}
-}
-
-impl Drop for InFlight {
-	fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
 }
 
 /// A window's flush progress: the revision of its records the flush last
@@ -1000,6 +1117,7 @@ impl SyncedRecords {
 /// posts, the metadata of its posts not yet written, and the authors of
 /// either that changed. A branch's inherited posts are its parent's, never
 /// written again.
+#[derive(Clone)]
 pub(crate) struct ThreadFlush {
 	thread: Thread,
 	actors: Vec<Actor>,
@@ -1086,6 +1204,20 @@ impl ThreadFlush {
 		})
 	}
 
+	/// Leave out each actor and meta `newer` writes, a row written over
+	/// rather than once.
+	fn leave_out(&mut self, newer: &Self) {
+		self.actors.retain(|actor| {
+			!newer.actors.iter().any(|other| other.id() == actor.id())
+		});
+		self.metas.retain(|meta| {
+			!newer
+				.metas
+				.iter()
+				.any(|other| other.post_id == meta.post_id)
+		});
+	}
+
 	/// The thread this flush writes.
 	#[cfg(any(test, feature = "action"))]
 	pub(crate) fn thread(&self) -> &Thread { &self.thread }
@@ -1122,8 +1254,7 @@ impl ThreadFlush {
 /// Flush each window's records to its [`ThreadStore`] whenever they change.
 ///
 /// Only records not yet in [`SyncedRecords`] are written ([`ThreadFlush`]).
-/// Each flush is a task counted on its store, which [`ThreadStore::flush`]
-/// awaits. A window without a [`ThreadStore`] is ignored, and so is an
+/// Each flush is a task of its own, which [`ThreadStore::flush`] awaits. A window without a [`ThreadStore`] is ignored, and so is an
 /// opened thread ([`OpenedThread`]): only [`Thread::join`] inserts the store,
 /// so opening never writes.
 pub(crate) fn sync_records_to_store(
@@ -1178,10 +1309,7 @@ pub(crate) mod thread_store_test {
 		for post in posts {
 			records.upsert_post(post);
 		}
-		let flush =
-			ThreadFlush::take(thread, &records, &mut SyncedRecords::default())
-				.unwrap();
-		store.write(flush).await.unwrap();
+		store.append(thread, &records).await.unwrap();
 	}
 
 	/// Exercises a [`ThreadStore`] over `table`: folders, ordering,
@@ -1272,7 +1400,7 @@ pub(crate) mod thread_store_test {
 		let mut synced = SyncedRecords::of(&records);
 		records.set_meta(meta.clone());
 		store
-			.write(ThreadFlush::take(&thread, &records, &mut synced).unwrap())
+			.write(&ThreadFlush::take(&thread, &records, &mut synced).unwrap())
 			.await
 			.unwrap();
 		store
@@ -1325,7 +1453,7 @@ pub(crate) mod thread_store_test {
 		records.upsert_post(forged);
 		store
 			.write(
-				ThreadFlush::take(
+				&ThreadFlush::take(
 					&thread,
 					&records,
 					&mut SyncedRecords::default(),
@@ -1655,6 +1783,68 @@ pub(crate) mod thread_store_test {
 			.unwrap();
 		records.last_word().unwrap().to_string().xpect_eq("said");
 		records.has_older().xpect_false();
+	}
+
+	/// A write that failed in the background is the next flush's error, and
+	/// is written once the store is back, with what came after it.
+	#[cfg(feature = "action")]
+	#[beet_core::test]
+	async fn a_failed_write_is_answered_and_kept() {
+		let mut app = App::new();
+		app.add_plugins(MinimalPlugins)
+			.install_types::<ThreadPlugin>();
+		RaisedErrors::record(app.world_mut());
+		let faulty = FaultyTableStore::new(InMemoryTableStore::new());
+		let window = app
+			.world_mut()
+			.spawn((
+				TableStore::new(faulty.clone()),
+				Thread::default(),
+				MountThreadStore::new(fwd_path!("threads")),
+				children![Actor::user()],
+			))
+			.id();
+		app.world_mut()
+			.run_async_local_then(async move |world: AsyncWorld| {
+				Thread::enter(world, window, default()).await
+			})
+			.await
+			.unwrap();
+		let id = app.world().get::<Thread>(window).unwrap().id();
+		let say = |app: &mut App, text: &str| {
+			app.world_mut()
+				.get_mut::<ThreadRecords>(window)
+				.unwrap()
+				.upsert_post(post(&ActorId::USER, id, text));
+		};
+		async fn flush(app: &mut App, window: Entity) -> Result {
+			app.world_mut()
+				.run_async_local_then(async move |world: AsyncWorld| {
+					ThreadStore::flush(&world.entity(window)).await
+				})
+				.await
+		}
+
+		faulty.set_fault(TableOp::Apply, Some(TableFault::Unavailable));
+		say(&mut app, "one");
+		for _ in 0..10 {
+			app.update();
+		}
+		RaisedErrors::take().is_empty().xpect_false();
+		flush(&mut app, window)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("unavailable");
+		faulty.set_fault(TableOp::Apply, None);
+		say(&mut app, "two");
+		flush(&mut app, window).await.unwrap();
+		let store = app.world().get::<ThreadStore>(window).unwrap().clone();
+		texts(&store.posts(id).await.unwrap())
+			.into_iter()
+			.filter(|text| text == "one" || text == "two")
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["one", "two"]);
 	}
 
 	/// A store lacking atomic batches or indexes is refused, naming the fix.

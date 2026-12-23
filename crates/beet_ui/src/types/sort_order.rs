@@ -17,7 +17,6 @@
 //! SortOrder::default().to_string().xpect_eq("order, created, path");
 //! ```
 
-use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::reflect::PartialReflect;
 use bevy::reflect::ReflectRef;

@@ -25,6 +25,10 @@ use core::fmt;
 #[derive(Default, Clone)]
 pub struct MemorySecretStore {
 	values: Arc<RwLock<BTreeMap<SmolStr, (SmolStr, SecretMeta)>>>,
+	/// Each secret's [`lock`](SecretStore::lock), this process being the
+	/// only one that could contend.
+	#[cfg(feature = "std")]
+	locks: Arc<RwLock<BTreeMap<SmolStr, Arc<async_lock::Mutex<()>>>>>,
 }
 
 impl fmt::Debug for MemorySecretStore {
@@ -169,5 +173,47 @@ impl SecretStoreProvider for MemorySecretStore {
 			.filter(|secret| values.remove(secret.label()).is_some())
 			.collect::<Vec<_>>();
 		Box::pin(async move { deleted.xok() })
+	}
+
+	#[cfg(feature = "std")]
+	fn lock(&self, secret: SecretRef) -> SendBoxedFuture<Result<SecretLock>> {
+		let lock = self
+			.locks
+			.write()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+			.entry(secret.label().clone())
+			.or_default()
+			.clone();
+		Box::pin(async move { SecretLock::new(lock.lock_arc().await).xok() })
+	}
+}
+
+#[cfg(all(test, feature = "std"))]
+mod test {
+	use crate::prelude::*;
+
+	/// A lock holds its own secret against every clone until it drops, and a
+	/// store without one says it holds nothing.
+	#[crate::test]
+	async fn locks_one_secret() {
+		let store = SecretStore::new(MemorySecretStore::default());
+		let (first, second) = (SecretRef::new("one"), SecretRef::new("two"));
+		let held = store.lock(&first).await.unwrap();
+		held.is_held().xpect_true();
+		store.lock(&second).await.unwrap().is_held().xpect_true();
+		let clone = store.clone();
+		let mut contender = Box::pin(async move { clone.lock(&first).await });
+		futures_lite::future::poll_once(&mut contender)
+			.await
+			.is_none()
+			.xpect_true();
+		drop(held);
+		contender.await.unwrap().is_held().xpect_true();
+		SecretStore::new(EnvSecretStore)
+			.lock(&second)
+			.await
+			.unwrap()
+			.is_held()
+			.xpect_false();
 	}
 }

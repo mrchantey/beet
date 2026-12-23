@@ -74,23 +74,64 @@ pub async fn RouteToolCall(
 		params,
 		accept,
 	};
-	let world = cx.world();
-	let (url_space, inputs, reads_request) = cx
-		.caller
-		.with_state::<(ThreadQuery, Query<&RouteTree>), _>({
-			let this = this.clone();
-			move |entity, (query, trees)| -> Result<_> {
-				let url_space = query.agent_url_space(entity)?;
-				let node = this.target(&query, &trees, url_space)?;
-				(url_space, this.inputs(node), node.reads_request()).xok()
-			}
-		})
-		.await??;
-	let request = this.forward(cx.input, &inputs, reads_request).await?;
-	world.entity(url_space).exchange(request).await.xok()
+	let forwarded = this.forward(&cx.caller, cx.input).await?;
+	cx.caller
+		.world()
+		.entity(forwarded.url_space)
+		.exchange(forwarded.request)
+		.await
+		.xok()
+}
+
+/// A call as a [`RouteTool`] forwards it.
+pub(crate) struct ForwardedCall {
+	/// The url space surrounding the agent, which answers it.
+	pub url_space: Entity,
+	/// The route it is for.
+	pub route: ActionNode,
+	/// The request the route is given.
+	pub request: Request,
 }
 
 impl RouteToolCall {
+	/// `call`, made of this tool at `tool`, as it is forwarded, still serving
+	/// the agent's call ([`AgentCall`]).
+	///
+	/// ## Errors
+	///
+	/// Errors when the url space surrounding the agent has no such route,
+	/// and when the call's arguments do not fit the route's inputs.
+	pub(crate) async fn forward(
+		&self,
+		tool: &AsyncEntity,
+		call: Request,
+	) -> Result<ForwardedCall> {
+		let this = self.clone();
+		let (url_space, route) = tool
+			.with_state::<(ThreadQuery, Query<&RouteTree>), _>(
+				move |entity, (query, trees)| -> Result<_> {
+					let url_space = query.agent_url_space(entity)?;
+					let node = this.target(&query, &trees, url_space)?;
+					(url_space, node.clone()).xok()
+				},
+			)
+			.await??;
+		let served = AgentCall::of(&call).cloned();
+		let inputs = self.inputs(&route);
+		let mut request =
+			self.request(call, &inputs, route.reads_request()).await?;
+		route.capture_path(request.request_parts_mut());
+		if let Some(served) = served {
+			request = served.stamp(request);
+		}
+		ForwardedCall {
+			url_space,
+			route,
+			request,
+		}
+		.xok()
+	}
+
 	/// The tool definition of this route: the target route's description, and
 	/// as its arguments its [`RouteInputs`], its own params less those pinned
 	/// beside a string per dynamic segment after [`path`](Self::path).
@@ -176,7 +217,7 @@ impl RouteToolCall {
 	///
 	/// Errors when the call sends a body that is not a JSON object, or its
 	/// arguments do not fit the route's inputs.
-	async fn forward(
+	async fn request(
 		&self,
 		call: Request,
 		inputs: &RouteInputs,

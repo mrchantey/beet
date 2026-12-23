@@ -29,6 +29,9 @@
 //!     response.text().await
 //! }
 //! ```
+// a vendor's api over this client, its answers json
+#[cfg(all(feature = "std", feature = "json"))]
+mod api;
 // AWS as Signature Version 4 requests over this client
 #[cfg(feature = "aws")]
 mod aws;
@@ -60,12 +63,18 @@ mod pinned_tls;
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
 mod impl_web_sys;
 #[cfg(feature = "std")]
+mod key_auth;
+#[cfg(feature = "std")]
 mod request_auth;
 mod send;
+#[cfg(all(feature = "std", feature = "json"))]
+pub use api::*;
 #[cfg(feature = "aws")]
 pub use aws::*;
 #[cfg(feature = "http")]
 pub use event_source::*;
+#[cfg(feature = "std")]
+pub use key_auth::*;
 #[cfg(feature = "std")]
 pub use request_auth::*;
 pub use send::*;

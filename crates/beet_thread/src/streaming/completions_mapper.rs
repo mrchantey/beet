@@ -42,7 +42,7 @@ use beet_core::prelude::*;
 /// "Posts"): a note as it is in the user role, another actor's call with its
 /// output as one user message, the reading agent's own posts native, a
 /// System or Developer post its role's message unwrapped, and anyone else's
-/// a user message wrapped in `<post author=..>`.
+/// a user message wrapped in `<post author="..">`.
 ///
 /// Each file is as `blobs` sends it. Completions carries an image as an
 /// image and a text file as its text; any other file reads as its line
@@ -62,7 +62,7 @@ pub fn post_to_completions_message(
 			let text = call.call_text(
 				output.as_ref().map(|output| blobs.output_text(output)),
 			);
-			let name = Some(call.actor.name().to_string());
+			let name = Some(ModelText::message_name(call.actor.name()));
 			let carried = output
 				.map(|output| carried_parts(blobs, output.post))
 				.unwrap_or_default();
@@ -87,7 +87,7 @@ pub fn post_to_completions_message(
 			let assistant = ChatCompletionRequestAssistantMessage {
 				content: None,
 				refusal: None,
-				name: Some(post.actor.name().to_string()),
+				name: Some(ModelText::message_name(post.actor.name())),
 				audio: None,
 				tool_calls: Some(vec![
 					ChatCompletionMessageToolCalls::Function(
@@ -119,7 +119,7 @@ pub fn post_to_completions_message(
 			return [tool].into_iter().chain(held).collect::<Vec<_>>().xok();
 		}
 		AgentPost::Url(view) if view.media_type().is_image() => {
-			build_image_user_message(&post, view.url().to_string())
+			build_image_user_message(&post, view.url(), view.url().to_string())
 		}
 		AgentPost::Url(view) if view.media_type().is_video() => {
 			build_text_message(
@@ -135,9 +135,11 @@ pub fn post_to_completions_message(
 		AgentPost::Media(_) => {
 			let file = blobs.files(post.post).into_iter().next();
 			match file.as_ref().and_then(carried_part) {
-				Some(UserPart::ImageUrl(image)) => {
-					build_image_user_message(&post, image.image_url.url)
-				}
+				Some(UserPart::ImageUrl(image)) => build_image_user_message(
+					&post,
+					&file.as_ref().map(RequestFile::text).unwrap_or_default(),
+					image.image_url.url,
+				),
 				Some(UserPart::Text(text)) => {
 					build_text_message(&post, &text.text, kind, is_self)
 				}
@@ -192,7 +194,7 @@ fn carried_part(file: &RequestFile) -> Option<UserPart> {
 		})
 		.xsome()
 	} else if media_type.is_text() {
-		text_part(std::str::from_utf8(bytes).ok()?.to_string()).xsome()
+		text_part(ModelText::said(std::str::from_utf8(bytes).ok()?)).xsome()
 	} else {
 		None
 	}
@@ -227,7 +229,7 @@ fn build_text_message(
 				content: ChatCompletionRequestSystemMessageContent::Text(
 					text.to_string(),
 				),
-				name: Some(post.actor.name().to_string()),
+				name: Some(ModelText::message_name(post.actor.name())),
 			},
 		),
 		ActorKind::Developer => ChatCompletionRequestMessage::Developer(
@@ -235,7 +237,7 @@ fn build_text_message(
 				content: ChatCompletionRequestDeveloperMessageContent::Text(
 					text.to_string(),
 				),
-				name: Some(post.actor.name().to_string()),
+				name: Some(ModelText::message_name(post.actor.name())),
 			},
 		),
 		ActorKind::Agent if is_self => {
@@ -249,7 +251,7 @@ fn build_text_message(
 						),
 					),
 					refusal: None,
-					name: Some(post.actor.name().to_string()),
+					name: Some(ModelText::message_name(post.actor.name())),
 					audio: None,
 					tool_calls: None,
 					function_call: None,
@@ -262,28 +264,36 @@ fn build_text_message(
 			ChatCompletionRequestMessage::User(
 				ChatCompletionRequestUserMessage {
 					content: UserContent::Text(wrapped),
-					name: Some(post.actor.name().to_string()),
+					name: Some(ModelText::message_name(post.actor.name())),
 				},
 			)
 		}
 	}
 }
 
-/// Builds a user message containing an image content part.
+/// Builds a user message containing an image content part, opened by its
+/// `line`, wrapped, where it replies to another post.
 fn build_image_user_message(
 	post: &AuthoredPost,
+	line: &str,
 	image_url: String,
 ) -> ChatCompletionRequestMessage {
-	user_message(
-		UserContent::Array(vec![UserPart::ImageUrl(
-			ChatCompletionRequestMessageContentPartImage {
-				image_url: ImageUrl {
-					url: image_url,
-					detail: None,
-				},
+	let image =
+		UserPart::ImageUrl(ChatCompletionRequestMessageContentPartImage {
+			image_url: ImageUrl {
+				url: image_url,
+				detail: None,
 			},
-		)]),
-		Some(post.actor.name().to_string()),
+		});
+	user_message(
+		UserContent::Array(
+			post.reply_line(line)
+				.map(text_part)
+				.into_iter()
+				.chain([image])
+				.collect(),
+		),
+		Some(ModelText::message_name(post.actor.name())),
 	)
 }
 

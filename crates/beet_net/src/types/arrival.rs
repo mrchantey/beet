@@ -13,7 +13,8 @@ use beet_core::prelude::*;
 /// An extension, so it is the process's own word and never sent: a request
 /// forwarded to another process is stamped again by the server accepting it.
 /// A request built in process carries none, and a reader falls back to its
-/// own clock.
+/// own clock. Stamping one says too that a server accepted the request
+/// ([`ArrivedBy::Server`]).
 ///
 /// ## Example
 ///
@@ -38,8 +39,12 @@ impl Arrival {
 	/// When the request arrived.
 	pub fn time(&self) -> Timestamp { self.0 }
 
-	/// `request` carrying this arrival, replacing any it carried.
+	/// `request` carrying this arrival, replacing any it carried, and arrived
+	/// by a server.
 	pub fn stamp(self, mut request: Request) -> Request {
+		request
+			.request_parts_mut()
+			.set_arrived_by(ArrivedBy::Server);
 		request.extensions.insert(self);
 		request
 	}

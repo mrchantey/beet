@@ -1,6 +1,5 @@
 //! [`AtprotoOAuth`]: a session in a secret store, presented on every call.
 use crate::prelude::*;
-use alloc::sync::Arc;
 use beet_core::prelude::*;
 
 /// The [`RequestAuth`] an atproto account writes through: the
@@ -12,12 +11,12 @@ use beet_core::prelude::*;
 ///   before the call, and one the PDS refuses as expired or invalid is
 ///   refreshed and the call retried. Refresh tokens are single use, so a
 ///   refresh holds the store's [`lock`](SecretStore::lock), reads the stored
-///   session again and takes one another process already rotated, and each
-///   rotated session is written back through the [`SecretStore`] it was
+///   session again and takes one another process already refreshed, and each
+///   refreshed session is written back through the [`SecretStore`] it was
 ///   read from ([`SecretStore::overwrite`]): this machine's per-user store,
 ///   the record of the document the launch's environment loaded it from,
 ///   a stack's parameter. A store that refuses (a session set by
-///   hand in the process environment) keeps the rotation in this process
+///   hand in the process environment) keeps the session in this process
 ///   alone, warning once: its login is spent when the process ends.
 /// - **Nonces.** The PDS's DPoP nonce is kept apart from the authorization
 ///   server's ([`DpopNonce`]); a `use_dpop_nonce` refusal carries a fresh
@@ -30,21 +29,22 @@ use beet_core::prelude::*;
 #[derive(Clone)]
 pub struct AtprotoOAuth {
 	did: Did,
-	secret: StoredSecret,
-	session: Arc<async_lock::Mutex<Option<AtprotoSession>>>,
+	slot: SessionSlot<AtprotoSession>,
 	server_nonce: DpopNonce,
 	resource_nonce: DpopNonce,
-	/// Whether the store refused a rotated session already, so it warns
-	/// once.
-	unpersisted: Arc<core::sync::atomic::AtomicBool>,
 	clock: fn() -> Timestamp,
+}
+
+impl StoredSession for AtprotoSession {
+	fn tokens(&self) -> &OAuthTokens { self.tokens() }
+	fn to_secret(&self) -> Result<String> { self.to_secret() }
 }
 
 impl core::fmt::Debug for AtprotoOAuth {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		f.debug_struct("AtprotoOAuth")
 			.field("did", &self.did)
-			.field("secret", &self.secret.describe())
+			.field("secret", &self.slot.secret().describe())
 			.finish_non_exhaustive()
 	}
 }
@@ -71,11 +71,9 @@ impl AtprotoOAuth {
 	pub fn new(did: Did, secret: StoredSecret) -> Self {
 		Self {
 			did,
-			secret,
-			session: default(),
+			slot: SessionSlot::new(secret),
 			server_nonce: default(),
 			resource_nonce: default(),
-			unpersisted: default(),
 			clock: Timestamp::now,
 		}
 	}
@@ -90,65 +88,46 @@ impl AtprotoOAuth {
 	pub fn did(&self) -> &Did { &self.did }
 
 	/// The session with a fresh access token: read from the secret on first
-	/// use, refreshed when inside its refresh window or when `force`d.
-	async fn fresh_session(&self, force: bool) -> Result<AtprotoSession> {
-		let mut slot = self.session.lock().await;
-		let session = match slot.take() {
-			Some(session) => session,
-			None => self.read_session().await?,
-		};
+	/// use, refreshed when inside its refresh window or when `refused`.
+	async fn fresh_session(&self, refused: bool) -> Result<AtprotoSession> {
 		let now = (self.clock)();
-		let session = match force || !session.tokens().is_fresh(now) {
-			true => self.refresh(session, now).await?,
-			false => session,
-		};
-		*slot = Some(session.clone());
-		session.xok()
+		let nonce = self.server_nonce.clone();
+		self.slot
+			.fresh(
+				refused,
+				now,
+				|value| self.read_session(value),
+				move |session| {
+					Box::pin(async move {
+						let meta = SecretMeta::new(
+							Some("atproto OAuth session, rolled on refresh"),
+							Some(SecretRoll::manual("beet atproto/login")),
+						);
+						(session.refresh(&nonce, now).await?, meta).xok()
+					})
+				},
+			)
+			.await
 	}
 
-	/// Refresh `held` under the store's lock, so across processes one holder
-	/// redeems a refresh token: the stored session is read again first, and
-	/// one another holder already rotated is taken rather than redeeming
-	/// the spent token, refreshed only where it is itself stale.
-	async fn refresh(
+	/// The session `value` holds, refused when it is for another account.
+	fn read_session(
 		&self,
-		held: AtprotoSession,
-		now: Timestamp,
+		value: Option<SecretValue>,
 	) -> Result<AtprotoSession> {
-		let _lock = self.secret.store().lock(self.secret.secret()).await?;
-		let session = match self.read_session().await {
-			Ok(stored)
-				if stored.tokens().refresh_token()
-					!= held.tokens().refresh_token() =>
-			{
-				if stored.tokens().is_fresh(now) {
-					return stored.xok();
-				}
-				stored
-			}
-			_ => held,
-		};
-		let refreshed = session.refresh(&self.server_nonce, now).await?;
-		self.persist(&refreshed).await;
-		refreshed.xok()
-	}
-
-	/// The session the secret holds, refused when it is for another account.
-	async fn read_session(&self) -> Result<AtprotoSession> {
-		let text = self.secret.get().await?.ok_or_else(|| {
+		let secret = self.slot.secret().describe();
+		let text = value.ok_or_else(|| {
 			bevyhow!(
-				"{} writes with the atproto OAuth session in {}, which is not \
-				 set: sign in with `beet atproto/login` and seal what it prints",
+				"{} writes with the atproto OAuth session in {secret}, which is \
+				 not set: sign in with `beet atproto/login` and seal what it \
+				 prints",
 				self.did,
-				self.secret.describe()
 			)
 		})?;
-		let session =
-			AtprotoSession::parse(&self.secret.describe(), text.expose())?;
+		let session = AtprotoSession::parse(&secret, text.expose())?;
 		if session.did != self.did {
 			bevybail!(
-				"{} holds a session for {}, not {}",
-				self.secret.describe(),
+				"{secret} holds a session for {}, not {}",
 				session.did,
 				self.did
 			);
@@ -167,8 +146,10 @@ impl AtprotoOAuth {
 		let Some(authority) = url.authority() else {
 			return Ok(());
 		};
-		let probe =
-			format!("{}://{authority}/xrpc/com.atproto.server.getSession", url.scheme());
+		let probe = format!(
+			"{}://{authority}/xrpc/com.atproto.server.getSession",
+			url.scheme()
+		);
 		let token = session.tokens().access_token().to_string();
 		let proof = DpopProof {
 			method: "GET",
@@ -186,37 +167,6 @@ impl AtprotoOAuth {
 			self.resource_nonce.update(response.headers());
 		}
 		Ok(())
-	}
-
-	/// Write a rotated session back, warning once where the store refuses.
-	async fn persist(&self, session: &AtprotoSession) {
-		let written = match session.to_secret() {
-			Ok(value) => {
-				self.secret
-					.store()
-					.overwrite(
-						self.secret.secret(),
-						&value,
-						Some("atproto OAuth session, rotated on refresh"),
-						Some(SecretRoll::manual("beet atproto/login")),
-					)
-					.await
-			}
-			Err(err) => Err(err),
-		};
-		if let Err(err) = written
-			&& !self
-				.unpersisted
-				.swap(true, core::sync::atomic::Ordering::Relaxed)
-		{
-			warn!(
-				"the refreshed atproto session of {} lives in this process \
-				 alone, since {} would not keep it ({err}): the next launch \
-				 signs in again",
-				self.did,
-				self.secret.describe()
-			);
-		}
 	}
 }
 

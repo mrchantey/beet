@@ -49,6 +49,8 @@ pub mod json_ext;
 pub mod jsonl_ext;
 /// Float math with no `std`, ported from `libm` as callers need it.
 pub mod math_ext;
+/// A string's length and its limits, in each unit one is counted in.
+mod text_limit;
 mod throttle;
 mod type_filter;
 // LazyPool is built on async_lock (std-only).
@@ -77,24 +79,17 @@ pub mod str_ext;
 /// Stream conversion utilities for byte-to-text streaming.
 #[cfg(feature = "std")]
 pub mod stream_ext;
+/// `FromStr` and serde through a type's `parse` and `Display`.
+mod string_serde;
 /// The test a thread runs code for, followed into the tasks it spawns.
 #[cfg(all(feature = "std", feature = "testing"))]
 mod test_scope;
 pub use into_option::*;
 #[cfg(feature = "std")]
 pub use stream_ext::TextStream;
-/// A UTC calendar day, `YYYY-MM-DD` in every text form, and the owner of the
-/// calendar math.
-mod date;
-/// A date at the precision it was written, with the [`Year`] and [`YearMonth`]
-/// units beside [`Date`].
-mod precision_date;
 /// Time and duration utilities. Sleep/clock helpers are std-gated per-function;
 /// [`time_ext::pretty_print_duration`] works on no_std.
 pub mod time_ext;
-/// An absolute, serializable wall-clock instant, the persistable counterpart of
-/// the monotonic [`Instant`].
-mod timestamp;
 /// Typed physical quantities ([`units::Angle`], [`units::Distance`],
 /// [`units::LinearVelocity`], [`units::AngularVelocity`]) shared by the robot
 /// transport and the `SetDrive` action.
@@ -120,7 +115,6 @@ pub use backoff::*;
 pub use bevy::tasks::BoxedFuture;
 pub use cli_args::*;
 pub use coalescing_trigger::*;
-pub use date::*;
 pub use debounce::*;
 #[cfg(feature = "rand")]
 pub use fast_random::*;
@@ -130,13 +124,13 @@ pub use line_col::*;
 pub use once_value::*;
 #[cfg(any(feature = "std", feature = "testing_embedded"))]
 pub(crate) use panic_context::*;
-pub use precision_date::*;
 #[cfg(feature = "rand")]
 pub use secure_random::*;
+pub(crate) use string_serde::string_serde;
 #[cfg(all(feature = "std", feature = "testing"))]
 pub use test_scope::*;
+pub use text_limit::*;
 pub use throttle::*;
-pub use timestamp::*;
 pub use tree::*;
 pub use type_filter::*;
 pub use xtend::*;

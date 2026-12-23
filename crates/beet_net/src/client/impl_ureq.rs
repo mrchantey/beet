@@ -50,10 +50,29 @@ pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 	blocking::unblock(move || {
 		agent
 			.run(http_req)
-			.map_err(BevyError::from)
+			.map_err(transport_error)
 			.and_then(into_response)
 	})
 	.await
+}
+
+/// `err`, as a [`RequestNotSent`] where no connection was made to send on.
+fn transport_error(err: ureq::Error) -> BevyError {
+	let not_sent = match &err {
+		ureq::Error::HostNotFound
+		| ureq::Error::ConnectionFailed
+		| ureq::Error::Timeout(
+			ureq::Timeout::Resolve | ureq::Timeout::Connect,
+		) => true,
+		ureq::Error::Io(err) => {
+			err.kind() == std::io::ErrorKind::ConnectionRefused
+		}
+		_ => false,
+	};
+	match not_sent {
+		true => RequestNotSent::new(err.to_string()).into(),
+		false => err.into(),
+	}
 }
 
 /// The request with each header name in its title case (`Content-Type`), as

@@ -355,7 +355,8 @@ fn start_session(
 			};
 			let navigator =
 				Navigator::in_world(router, SessionTheme::strip(url))
-					.with_country(country);
+					.with_country(country)
+					.with_arrived_by(ArrivedBy::Server);
 			entity.insert(SessionTheme::layer()).run_async_local(
 				async move |entity: AsyncEntity| -> Result {
 					let opened = SessionTheme::open(&entity, seed).await;
@@ -813,6 +814,28 @@ mod test {
 		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		expect_no_growth(&mut app, server, "Alpha page").await;
+	}
+
+	/// What an ssh peer browses came through a server, not this machine.
+	#[beet_core::test]
+	async fn a_peers_page_arrived_by_a_server() {
+		let mut app = ssh_tui_app();
+		let server = app
+			.world_mut()
+			.spawn((
+				SshTuiServer::default(),
+				OpeningRoute(Url::coerce("alpha")),
+				children![(Router, children![render_action::async_route(
+					"alpha",
+					async |cx: ActionContext<Request>| {
+						let arrived_by = format!("{:?}", cx.input.arrived_by());
+						rsx! { <p>{arrived_by}</p> }
+					}
+				)])],
+			))
+			.flush();
+		let connection = open_connection(&mut app, server, UVec2::new(40, 8));
+		drive_until(&mut app, connection, "Server").await;
 	}
 
 	/// Regression: a client that disconnects *while its opening page is still

@@ -23,7 +23,7 @@ use beet_core::prelude::*;
 /// [`crate::table`], "Posts"): a note as it is in the user role, another
 /// actor's call with its output as one user message, the reading agent's own
 /// posts native, a System or Developer post its role's message unwrapped, and
-/// anyone else's a user message wrapped in `<post author=..>`. Each file is
+/// anyone else's a user message wrapped in `<post author="..">`. Each file is
 /// as `blobs` sends it, carried as content parts, a tool's output included.
 pub fn post_to_o11s_input(
 	agent_id: &ActorId,
@@ -69,7 +69,21 @@ pub fn post_to_o11s_input(
 		_ if post.actor_id() == agent_id => MessageRole::Assistant,
 		_ => MessageRole::User,
 	};
-	let parts = |part: ContentPart| MessageContent::Parts(vec![part]);
+	// a part says nothing of what its post replies to, so a reply opens with
+	// its file's line, wrapped
+	let parts = |part: ContentPart, line: &str| {
+		let reply = match role {
+			MessageRole::User => post.reply_line(line),
+			_ => None,
+		};
+		MessageContent::Parts(
+			reply
+				.map(ContentPart::input_text)
+				.into_iter()
+				.chain([part])
+				.collect(),
+		)
+	};
 	// only another person's or agent's text is wrapped
 	let text = |value: &str| match role {
 		MessageRole::User => MessageContent::Text(post.wrap_user_text(value)),
@@ -110,22 +124,26 @@ pub fn post_to_o11s_input(
 		}
 		AgentPost::Url(view) if view.media_type().is_image() => message(
 			role,
-			parts(ContentPart::InputImage(o11s::InputImage::from_url(
+			parts(
+				ContentPart::InputImage(o11s::InputImage::from_url(view.url())),
 				view.url(),
-			))),
+			),
 		),
 		AgentPost::Url(view) => message(
 			role,
-			parts(ContentPart::InputFile(o11s::InputFile {
-				filename: Some(view.filename()),
-				file_data: None,
-				file_url: Some(view.url().to_string()),
-			})),
+			parts(
+				ContentPart::InputFile(o11s::InputFile {
+					filename: Some(view.filename()),
+					file_data: None,
+					file_url: Some(view.url().to_string()),
+				}),
+				view.url(),
+			),
 		),
 		AgentPost::Media(_) => {
 			match blobs.files(post.post).into_iter().next() {
 				Some(RequestFile::Carried(file, bytes)) => {
-					message(role, parts(file_part(&file, &bytes)))
+					message(role, parts(file_part(&file, &bytes), &file.line()))
 				}
 				Some(file) => message(role, text(&file.text())),
 				None => message(role, text(RequestBlobs::UNAVAILABLE)),
@@ -156,7 +174,7 @@ fn carried_parts(blobs: &RequestBlobs, post: &Post) -> Vec<ContentPart> {
 
 /// The content part carrying `bytes` of `file`: an image as an image and
 /// any other typed file as a file, base64 encoded in a data url, a text file
-/// as its text, and bytes of no known type as the file's line, since no
+/// as its text, escaped as a post's is, and bytes of no known type as the file's line, since no
 /// model reads them and a provider refuses the whole request over one.
 fn file_part(file: &PostFile, bytes: &[u8]) -> ContentPart {
 	let encode =
@@ -165,7 +183,7 @@ fn file_part(file: &PostFile, bytes: &[u8]) -> ContentPart {
 		MediaType::Bytes => ContentPart::input_text(file.line()),
 		media_type if media_type.is_text() => ContentPart::input_text(
 			std::str::from_utf8(bytes)
-				.map(str::to_string)
+				.map(ModelText::said)
 				.unwrap_or_else(|_| file.line()),
 		),
 		media_type if media_type.is_image() => ContentPart::InputImage(

@@ -70,11 +70,12 @@ sockets = ["action", "dep:sha1", "dep:base64"]
 # a record write's token is a `Uuid`, minted by `beet_core`'s no_std `uuid_ext`
 json = ["serde", "beet_core/json", "beet_action?/json", "dag_cbor", "beet_core/rand", "beet_core/uuid", "dep:uuid", "http_signature"]
 # RFC 9421 HTTP message signatures, RFC 9651 structured fields and RFC 9530
-# body digests (`HttpSignature`, `HmacSha256`, `ContentDigest`), and the
+# body digests (`HttpSignature`, `HmacSha256`, `ContentDigest`), the checks
+# webhooks are signed for beside them (`HmacSha1`, `Ed25519`), and the
 # crypto a signature's key is derived and keyed with: `hkdf`, `hmac` and
 # `sha2`, all no_std. `json` turns it on, since the table wire is signed, and
 # so does `atproto`, whose spaces profiles are built on it.
-http_signature = ["dep:base64", "dep:hmac", "dep:sha2", "dep:hkdf"]
+http_signature = ["dep:base64", "dep:hmac", "dep:sha2", "dep:sha1", "dep:hkdf", "dep:ed25519-dalek"]
 # The `atproto` module's data model half: the `Pds` family, `EmulatorPds`, the
 # converge and the `<AtprotoAccount/>` declaration, every record crossing
 # through `MediaType::DagCbor`, and a space repo's commit: its LtHash set hash
@@ -188,7 +189,9 @@ aws = [
 	"oauth",
 ]
 # The reusable pieces of an OAuth client (`Pkce`, `OAuthState`,
-# `LoopbackRedirect`, `DeviceGrant`, `OAuthTokens`), see `src/oauth/mod.rs`.
+# `LoopbackRedirect`, `DeviceGrant`, `OAuthTokens`), and with `json` a whole
+# client of any vendor's server (`OAuthFlow`, `RolledSession`), see
+# `src/oauth/mod.rs`.
 oauth = ["std", "http", "serde", "dep:sha2", "beet_core/rand"]
 # `Es256Key` and `DpopProof`: ES256 JSON Web Tokens and DPoP proofs over `p256`.
 dpop = ["oauth", "json", "dep:p256"]
@@ -320,7 +323,7 @@ async-lock = { workspace = true, optional = true }
 # serde
 base64 = { workspace = true, optional = true }
 # SHA-1 for the websocket `Sec-WebSocket-Accept` handshake (RFC 6455), see
-# `http_ext::sec_websocket_accept`; no_std, its digest api working on alloc
+# `http_ext::sec_websocket_accept`, and `HmacSha1`; no_std, its digest api working on alloc
 sha1 = { version = "0.11", default-features = false, optional = true }
 # the store mirror's change detection, see `BlobStat`
 md-5.workspace = true
@@ -338,6 +341,7 @@ eventsource-stream = { version = "0.2.3", optional = true }
 # (no SDK feature)
 sha2 = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
+ed25519-dalek = { workspace = true, optional = true }
 #💡 atproto
 p256 = { workspace = true, optional = true }
 k256 = { workspace = true, optional = true }

@@ -6,15 +6,15 @@ use beet_core::prelude::*;
 /// age file per secret under `<data dir>/beet/secrets/` (`fs_ext::data_dir`),
 /// sealed to the user's own identity ([`AgeIdentityFile::require`]), so
 /// every checkout and worktree on the machine reads one value. Where a
-/// credential that rotates on every use lives, ie an atproto OAuth session,
+/// credential that rolls on every use lives, ie an atproto OAuth session,
 /// which a committed document would dirty on each refresh and two checkouts
 /// would each hold a spent copy of.
 ///
 /// The default store finds its directory and identity on each use, so
 /// declaring one costs nothing on a machine without them until it is read.
-/// [`lock`](SecretStore::lock) holds the directory against every other
-/// process, so a holder reads a rotating secret again, redeems it and writes
-/// it back before the next does. Unscoped like the environment: every scope
+/// [`lock`](SecretStore::lock) holds one secret against every other holder in
+/// any process, so a holder reads a secret that rolls again, redeems it and
+/// writes it back before the next does. Unscoped like the environment: every scope
 /// is the same store. A secret keeps its value alone, no note or roll.
 ///
 /// ```no_run
@@ -56,6 +56,9 @@ impl UserSecretStore {
 	const DIR: &'static str = "beet/secrets";
 	/// The extension each secret's age file takes.
 	const EXTENSION: &'static str = "age";
+	/// The directory below the store's holding one directory per secret, the
+	/// one its lock is taken on.
+	const LOCKS: &'static str = ".locks";
 
 	/// The store at `dir`, sealed to `identity`'s recipients, ie a test's.
 	pub fn new(dir: AbsPath, identity: AgeIdentityFile) -> Self {
@@ -252,11 +255,18 @@ impl SecretStoreProvider for UserSecretStore {
 		})
 	}
 
-	fn lock(&self, _secret: SecretRef) -> SendBoxedFuture<Result<SecretLock>> {
-		self.unblock(|this| {
-			let dir = this.dir()?;
+	fn lock(&self, secret: SecretRef) -> SendBoxedFuture<Result<SecretLock>> {
+		self.unblock(move |this| {
+			// the secret's own directory, since its file is replaced by each
+			// write and a lock on the store's would hold every other secret
+			let dir = this.dir()?.join(Self::LOCKS).join(secret.label());
 			fs_ext::create_dir_all(&dir)?;
-			SecretLock::new(fs_ext::lock_dir(&dir)?).xok()
+			let lock = fs_ext::lock_dir(&dir)?;
+			match lock.is_held() {
+				true => SecretLock::new(lock),
+				false => SecretLock::none(),
+			}
+			.xok()
 		})
 	}
 }
@@ -312,5 +322,47 @@ mod test {
 			.len()
 			.xpect_eq(1);
 		store.get(&secret).await.unwrap().xpect_none();
+	}
+
+	/// A lock holds its own secret alone against another holder of the store,
+	/// and is no secret itself.
+	#[cfg(unix)]
+	#[beet_core::test]
+	async fn locks_one_secret() {
+		let (_dir, store) = UserSecretStore::temp();
+		let other = SecretStore::new(store.clone());
+		let store = SecretStore::new(store);
+		let secret = SecretRef::new("SESSION");
+		let held = store.lock(&secret).await.unwrap();
+		held.is_held().xpect_true();
+		other
+			.lock(&SecretRef::new("ANOTHER"))
+			.await
+			.unwrap()
+			.is_held()
+			.xpect_true();
+		let released =
+			std::sync::Arc::new(core::sync::atomic::AtomicBool::new(false));
+		let contender = {
+			let released = released.clone();
+			async move {
+				let lock = other.lock(&secret).await.unwrap();
+				released
+					.load(core::sync::atomic::Ordering::SeqCst)
+					.xpect_true();
+				lock
+			}
+		};
+		let release = async move {
+			time_ext::sleep_millis(50).await;
+			released.store(true, core::sync::atomic::Ordering::SeqCst);
+			drop(held);
+		};
+		futures_lite::future::zip(contender, release)
+			.await
+			.0
+			.is_held()
+			.xpect_true();
+		store.list().await.unwrap().is_empty().xpect_true();
 	}
 }

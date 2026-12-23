@@ -1080,7 +1080,11 @@ mod test {
 			.unwrap()
 			.xpect_eq(expr(r#"{title:"Hi", tags:["a b"]}"#));
 		// a struct that is no wrapped value keeps the grammar's own error
-		refused(r#"<a props={"a":1}/>"#).xpect_contains("struct field name");
+		refused("<a props={a:1,:2}/>").xpect_contains("struct field name");
+		// a quoted key makes a struct as any other does
+		read_value(r#"<a props={"a/b":1}/>"#)
+			.unwrap()
+			.xpect_eq(expr(r#"{"a/b":1}"#));
 	}
 
 	#[crate::test]

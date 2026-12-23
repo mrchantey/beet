@@ -10,7 +10,8 @@
 //! A permission is a choice about a tool call, its subject the call, each
 //! option carrying the [`Consent`] it gives ([`AskPermission`]). A consent
 //! given always stands for every later call of the same tool in the thread
-//! ([`ThreadRecords::standing_consent`]), so a thread is asked once.
+//! ([`ThreadRecords::standing_consent`]), so a thread is asked once, unless
+//! the tool asks each time.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -21,6 +22,10 @@ use beet_core::prelude::*;
 pub struct Choice {
 	/// What is asked, in a sentence.
 	pub question: String,
+	/// What it is about in full, shown beneath the question, ie the order a
+	/// refund names.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub details: Option<String>,
 	/// The options it allows, in the order they are shown.
 	pub options: Vec<ChoiceOption>,
 }
@@ -84,6 +89,8 @@ impl Consent {
 		Self::RejectOnce,
 		Self::RejectAlways,
 	];
+	/// Every consent standing for no later call.
+	pub const ONCE: [Self; 2] = [Self::AllowOnce, Self::RejectOnce];
 
 	/// The consent's written name, ie `allow_once`.
 	pub fn as_str(&self) -> &'static str {
@@ -116,8 +123,16 @@ impl Consent {
 	}
 }
 
-/// The log of an option chosen, authored by the actor choosing, its
-/// subject the [`Choice`].
+impl From<Consent> for Chosen {
+	fn from(consent: Consent) -> Self {
+		Self {
+			option: consent.as_str().into(),
+		}
+	}
+}
+
+/// The log of an option chosen, authored by the actor choosing, or by the
+/// one asking where nobody did, its subject the [`Choice`].
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chosen {
 	/// The id of the option chosen.
@@ -136,15 +151,19 @@ impl Choice {
 	) -> Self {
 		Self {
 			question: question.into(),
+			details: None,
 			options: options.into_iter().collect(),
 		}
 	}
 
-	/// The permission to run the call of `tool`, offering every [`Consent`].
-	pub fn permission(tool: &str) -> Self {
+	/// The permission to run the call of `tool`, offering `consents`.
+	pub fn permission(
+		tool: &str,
+		consents: impl IntoIterator<Item = Consent>,
+	) -> Self {
 		Self::new(
 			format!("Allow {tool}?"),
-			Consent::ALL.into_iter().map(ChoiceOption::consenting),
+			consents.into_iter().map(ChoiceOption::consenting),
 		)
 	}
 
@@ -216,6 +235,19 @@ impl ThreadRecords {
 			.filter(|post| post.subject() == Some(choice))
 			.find_map(|post| post.log::<Chosen>())
 			.map(|chosen| chosen.option)
+	}
+
+	/// The consent given to the call `call` itself, by an answer to a
+	/// permission about it.
+	pub fn consent_to(&self, call: PostId) -> Option<Consent> {
+		self.posts()
+			.iter()
+			.filter(|post| post.subject() == Some(call))
+			.find_map(|post| {
+				post.log::<Choice>()?
+					.option(&self.chosen(post.id())?)?
+					.consent
+			})
 	}
 
 	/// The consent given always for the calls of `tool`, the newest standing,
@@ -312,7 +344,7 @@ mod test {
 				"{}",
 				PostStatus::Completed,
 			);
-			let asked = Choice::permission(tool)
+			let asked = Choice::permission(tool, Consent::ALL)
 				.into_post(agent.clone(), thread, Some(call.id()))
 				.unwrap();
 			let chosen = Chosen {

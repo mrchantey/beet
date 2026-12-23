@@ -104,6 +104,8 @@ beet_av = { workspace = true, features = ["ring"] }
 # a test's documents compiled and linked as a package
 beet_scene = { workspace = true, features = ["std", "bsx", "compile"] }
 beet_core = { workspace = true, features = ["testing", "fs", "rand"] }
+# tables failing the operations a test names
+beet_net = { workspace = true, features = ["testing"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 beet_net = { workspace = true, features = ["sqlite", "aws", "native-tls"] }

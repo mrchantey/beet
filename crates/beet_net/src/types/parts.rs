@@ -80,6 +80,9 @@ pub struct RequestParts {
 	/// so a page that url space renders roots its own urls under it.
 	#[cfg_attr(feature = "serde", serde(skip))]
 	mount: SmolStr,
+	/// How the request reached this process.
+	#[cfg_attr(feature = "serde", serde(skip))]
+	arrived_by: ArrivedBy,
 }
 
 impl Default for RequestParts {
@@ -91,6 +94,7 @@ impl Default for RequestParts {
 			version: SmolStr::new_static(DEFAULT_HTTP_VERSION),
 			captures: default(),
 			mount: default(),
+			arrived_by: default(),
 		}
 	}
 }
@@ -114,6 +118,7 @@ impl RequestParts {
 			version: SmolStr::new_static(DEFAULT_HTTP_VERSION),
 			captures: default(),
 			mount: default(),
+			arrived_by: default(),
 		}
 	}
 
@@ -136,6 +141,21 @@ impl RequestParts {
 	/// Creates a PATCH request for the given URL.
 	pub fn patch(url: impl Into<Url>) -> Self {
 		Self::new(HttpMethod::Patch, url)
+	}
+
+	/// How the request reached this process, [`ArrivedBy::InProcess`] unless
+	/// a server or the command line read it.
+	pub fn arrived_by(&self) -> ArrivedBy { self.arrived_by }
+
+	/// Says how the request reached this process.
+	pub fn with_arrived_by(mut self, arrived_by: ArrivedBy) -> Self {
+		self.arrived_by = arrived_by;
+		self
+	}
+
+	/// Says how the request reached this process, in place.
+	pub fn set_arrived_by(&mut self, arrived_by: ArrivedBy) {
+		self.arrived_by = arrived_by;
 	}
 
 	/// Returns the HTTP method.
@@ -514,6 +534,7 @@ impl From<http::request::Parts> for RequestParts {
 			version,
 			captures: default(),
 			mount: default(),
+			arrived_by: default(),
 		}
 	}
 }
@@ -546,6 +567,7 @@ impl From<&http::request::Parts> for RequestParts {
 			version,
 			captures: default(),
 			mount: default(),
+			arrived_by: default(),
 		}
 	}
 }
@@ -609,6 +631,7 @@ impl From<CliArgs> for RequestParts {
 				.into(),
 			captures: default(),
 			mount: default(),
+			arrived_by: ArrivedBy::CommandLine,
 		}
 	}
 }

@@ -10,6 +10,8 @@
 //!   tag names.
 //! - [`HmacSha256`]: the one MAC every profile keys a base with, checked in
 //!   constant time.
+//! - [`HmacSha1`] and [`Ed25519`]: checks of what a service signs a webhook
+//!   with, where it is not [`HmacSha256`].
 //! - [`ContentDigest`]: a body's `sha-256` as the `Content-Digest` field.
 //! - [`SfDictionary`], [`SfMember`], [`SfItem`]: the structured fields
 //!   every signature header is.

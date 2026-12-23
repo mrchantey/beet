@@ -597,7 +597,7 @@ pub(crate) mod voice_test {
 	/// Each text, as another actor's post reads to the agent.
 	pub fn wrapped(text: &str) -> String {
 		format!(
-			"<post author=Person author_kind=human author_id=person>{text}</post>"
+			"<post author=\"Person\" author_kind=\"human\" author_id=\"person\">{text}</post>"
 		)
 	}
 }

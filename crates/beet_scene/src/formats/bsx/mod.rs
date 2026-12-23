@@ -57,6 +57,7 @@
 //! value=$record:level                   a reference, its address read on
 //! value=$entity:slider/Slider.value/>   past a `/` up to the `/>`
 //! props={title:"Hi"}                    a struct or map
+//! rules={"mail/send":Ask}               a map, a key that is no name quoted
 //! ```
 //!
 //! In markup a `{..}` escapes into a value: in text a block is one

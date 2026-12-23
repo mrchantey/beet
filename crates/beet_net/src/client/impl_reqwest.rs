@@ -14,7 +14,13 @@ pub(super) async fn send_reqwest(req: Request) -> Result<Response> {
 	};
 	let req: reqwest::Request = into_request(req)?;
 	async_ext::on_tokio(async move {
-		let res = RequestBuilder::from_parts(client, req).send().await?;
+		let res = RequestBuilder::from_parts(client, req)
+			.send()
+			.await
+			.map_err(|err| match err.is_connect() {
+				true => BevyError::from(RequestNotSent::new(err.to_string())),
+				false => err.into(),
+			})?;
 		into_response(res).await
 	})
 	.await

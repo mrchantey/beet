@@ -24,6 +24,26 @@ use beet_core::prelude::*;
 pub type HttpSendFn =
 	fn(Request) -> MaybeSendBoxedFuture<'static, Result<Response>>;
 
+/// Why a request never left, so that nothing it asks for has happened and
+/// sending it again repeats nothing: no address for its host, a refused
+/// connection, a build without a transport. A transport answers any other
+/// failure as its own error, the request then being one that may have arrived.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct RequestNotSent {
+	/// What stopped it.
+	pub reason: String,
+}
+
+impl RequestNotSent {
+	/// A request stopped by `reason`.
+	pub fn new(reason: impl Into<String>) -> Self {
+		Self {
+			reason: reason.into(),
+		}
+	}
+}
+
 static HTTP_CLIENT: BackendSlot<HttpSendFn> =
 	BackendSlot::new("http transport");
 
@@ -63,11 +83,12 @@ impl Request {
 							|request| Box::pin(super::impl_reqwest::send_reqwest(request));
 						send.xok()
 					} else {
-						bevybail!(
+						Err(RequestNotSent::new(
 							"this build enables no transport feature (ureq, \
 							 reqwest): enable one, or install one with \
-							 `Request::set_http_client`"
+							 `Request::set_http_client`",
 						)
+						.into())
 					}
 				}
 			})
@@ -81,9 +102,10 @@ pub(super) fn check_https_features(_req: &Request) -> Result {
 	#[cfg(not(any(feature = "rustls-tls", feature = "native-tls")))]
 	{
 		if _req.scheme() == &Scheme::Https {
-			beet_core::bevybail!(
-				"Please enable either `beet/rustls-tls` or `beet/native-tls` feature to use HTTPS requests."
-			);
+			return Err(RequestNotSent::new(
+				"Please enable either `beet/rustls-tls` or `beet/native-tls` feature to use HTTPS requests.",
+			)
+			.into());
 		}
 	}
 	Ok(())

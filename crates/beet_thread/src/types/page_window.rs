@@ -396,7 +396,7 @@ pub(crate) mod page_test {
 		let routes = [
 			held("echo", "Echo.bsx", "0s", false),
 			held("stream", "Stream.bsx", "0s", false),
-			held("linger", "Stream.bsx", "300ms", false),
+			held("linger", "Stream.bsx", "10m", false),
 			held("seeded", "Seeded.bsx", "0s", false),
 			held("spoken", "Spoken.bsx", "0s", true),
 			person("ann", "Ann"),
@@ -573,8 +573,9 @@ mod test {
 		let root = held(app.world_mut());
 		navigate(&mut app, surface, "/elsewhere").await;
 		navigate(&mut app, surface, "/linger/rust").await;
-		held(app.world_mut()).xpect_eq(root);
+		held(app.world_mut()).xpect_eq(root.clone());
 		streams(app.world(), lingering, "thinking").xpect_true();
+		end_linger(app.world_mut(), root[0]);
 		navigate(&mut app, surface, "/elsewhere").await;
 		pump_until_yielding(&mut app, "torn down", |world| {
 			held(world).is_empty()

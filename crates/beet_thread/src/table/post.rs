@@ -32,9 +32,13 @@ pub struct Post {
 	#[serde(default)]
 	status: PostStatus,
 	/// The post this one is about: the call an output answers, the post a
-	/// log edits or deletes.
+	/// log edits or deletes, the post a person replies to.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	subject: Option<PostId>,
+	/// The id of what the post was brought from, ie a message of a chat
+	/// elsewhere.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	origin: Option<SmolStr>,
 	/// The kind's own fields.
 	#[serde(default)]
 	body: Map,
@@ -80,6 +84,7 @@ impl TableStoreRow for Post {
 		vec![
 			TableIndex::new("by_subject", ["subject"]),
 			TableIndex::new("by_kind", ["kind", "author"]),
+			TableIndex::new("by_origin", ["origin"]),
 		]
 	}
 	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
@@ -222,6 +227,13 @@ impl PostKind {
 		matches!(self, Self::SessionOpened | Self::Edited | Self::Deleted)
 	}
 
+	/// Whether a post of this kind replies to its subject: something said, ie
+	/// text or a file, rather than a call, its output or a log, whose subject
+	/// is what they are about.
+	pub fn replies(&self) -> bool {
+		matches!(self, Self::Text | Self::Url | Self::Media)
+	}
+
 	/// The body field a post of this kind streams into, `None` for a kind
 	/// that never streams.
 	pub fn text_field(&self) -> Option<&'static str> {
@@ -339,6 +351,7 @@ impl Post {
 			kind,
 			status,
 			subject: None,
+			origin: None,
 			body,
 			bytes: Vec::new(),
 		}
@@ -356,6 +369,12 @@ impl Post {
 	pub fn kind(&self) -> &PostKind { &self.kind }
 	pub fn status(&self) -> PostStatus { self.status }
 	pub fn subject(&self) -> Option<PostId> { self.subject }
+	/// The id of what this post was brought from, unique to it wherever it
+	/// came from, ie `whatsapp/447700900123/wamid.HBg`: `None` for a post
+	/// made here. Several posts of one message share it ([`EntryPosts`]).
+	///
+	/// [`EntryPosts`]: crate::prelude::EntryPosts
+	pub fn origin(&self) -> Option<&SmolStr> { self.origin.as_ref() }
 	pub fn body(&self) -> &Map { &self.body }
 	/// The instant the post was created, its id's.
 	pub fn created(&self) -> Timestamp { self.id.created() }
@@ -397,6 +416,12 @@ impl Post {
 	/// This post about `subject`.
 	pub fn with_subject(mut self, subject: PostId) -> Self {
 		self.subject = Some(subject);
+		self
+	}
+
+	/// This post brought from `origin` ([`Self::origin`]).
+	pub fn with_origin(mut self, origin: impl Into<SmolStr>) -> Self {
+		self.origin = Some(origin.into());
 		self
 	}
 
@@ -698,5 +723,31 @@ mod test {
 				.unwrap();
 		read.set_thread(post.thread());
 		read.xpect_eq(post);
+	}
+
+	/// An origin is a field of the row where there is one, so a row written
+	/// before posts had any still reads.
+	#[beet_core::test]
+	fn an_origin_is_optional() {
+		let post = AgentPost::new_text(
+			ActorId::USER,
+			ThreadId::now(),
+			"hi",
+			PostStatus::Completed,
+		);
+		let row = post.clone().into_row().unwrap();
+		row.contains_key("origin").xpect_false();
+		Post::from_row(&post.key(), row)
+			.unwrap()
+			.origin()
+			.xpect_none();
+		let brought = post.with_origin("shop:1042");
+		let row = brought.clone().into_row().unwrap();
+		row.contains_key("origin").xpect_true();
+		Post::from_row(&brought.key(), row)
+			.unwrap()
+			.origin()
+			.map(SmolStr::as_str)
+			.xpect_eq(Some("shop:1042"));
 	}
 }

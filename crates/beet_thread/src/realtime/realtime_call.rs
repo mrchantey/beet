@@ -1165,8 +1165,8 @@ impl RealtimeCall {
 				let router = ToolAnswer::router(&entity).await?;
 				let answer = match (delegate, router) {
 					(Some(request), Some(router)) => {
-						let router = entity.world().entity(router);
-						ToolAnswer::exchange(&router, request, &call).await
+						ToolAnswer::exchange(&entity, router, request, &call)
+							.await
 					}
 					(_, router) => {
 						ToolAnswer::call(&entity, router, &call).await
@@ -1448,9 +1448,9 @@ pub(crate) fn forward_progress(
 					items.push(RealtimeItem::message(
 						RealtimeRole::User,
 						format!(
-							"<progress author={}>{}</progress>",
-							view.actor.name(),
-							view.post
+							"<progress author=\"{}\">{}</progress>",
+							ModelText::attribute(view.actor.name()),
+							ModelText::said(&view.post.to_string())
 						),
 					));
 				}
@@ -1662,7 +1662,7 @@ mod test {
 		let done = start(&mut app, root, true);
 		pump_until(&mut app, "progressed", |world| {
 			heard(world).contains(
-				&"item: <progress author=Researcher>found it</progress>"
+				&"item: <progress author=\"Researcher\">found it</progress>"
 					.to_string(),
 			)
 		});

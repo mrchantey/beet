@@ -18,6 +18,12 @@
 //!   a lapsed token, writing the rotated session back through its
 //!   `SecretStore`. Its two clients, `OAuthPublic` and `OAuthConfidential`,
 //!   are the `atproto` module's.
+//! - [`KeyAuth`]: a stored key, placed where its vendor reads one
+//!   ([`KeyPlacement`]). Nothing recovers a key refused.
+//! - `RolledSession` (the `oauth` feature): a person's OAuth 2.0 session with
+//!   any vendor, one holder of its secret refreshing it at a time.
+//! - `TradedSession` (the `oauth` feature): the tokens a client trades its own
+//!   id and secret for, traded again as they lapse.
 //! - [`NoAuth`]: nothing attached, ie an anonymous read of a public bucket.
 //!
 //! ## Why a handle and not a declared provider

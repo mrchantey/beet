@@ -35,7 +35,8 @@ impl LogKind for Compaction {
 impl Compaction {
 	/// One post as a compaction thread reads it, with its id, author and
 	/// time, ie `<post id="3mw.." author="Ann" at="2026-11-20T09:10Z">hi</post>`:
-	/// a join as `(joined)`, and with `everything` a deleted post's body
+	/// a reply with the id of the post it replies to as `replying_to`, a join
+	/// as `(joined)`, and with `everything` a deleted post's body
 	/// and an edit's original. `None` for what no model reads, reasoning, a
 	/// compaction and any other log.
 	pub fn post_line(
@@ -78,10 +79,17 @@ impl Compaction {
 			}
 			_ => Self::post_text(post),
 		};
+		let replying_to = post
+			.subject()
+			.filter(|_| post.kind().replies())
+			.map(|subject| format!(" replying_to=\"{subject}\""))
+			.unwrap_or_default();
 		format!(
-			"<post id=\"{}\" author=\"{author}\" at=\"{}\">{text}</post>",
+			"<post id=\"{}\" author=\"{}\" at=\"{}\"{replying_to}>{}</post>",
 			post.id(),
-			post.created().format_iso8601_mins()
+			ModelText::attribute(author),
+			post.created().format_iso8601_mins(),
+			ModelText::said(&text)
 		)
 		.xsome()
 	}
@@ -224,7 +232,7 @@ impl ThreadRecords {
 	pub fn compaction_note(compaction: &Post) -> String {
 		let text = compaction
 			.log::<Compaction>()
-			.map(|body| body.text)
+			.map(|body| ModelText::said(&body.text))
 			.unwrap_or_default();
 		let through = compaction
 			.subject()

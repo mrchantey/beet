@@ -268,9 +268,10 @@ impl SecretStore {
 	}
 
 	/// Hold `secret` against every other holder of this store, in any
-	/// process, until the answer drops: how a credential that rotates on
+	/// process, until the answer drops: how a credential that rolls on
 	/// use is read again, redeemed and written back by one holder at a
-	/// time. A store whose writes cannot race holds nothing.
+	/// time. A store with no lock to take holds nothing, and
+	/// [`SecretLock::is_held`] says so.
 	pub async fn lock(&self, secret: &SecretRef) -> Result<SecretLock> {
 		self.provider.lock(secret.clone()).await
 	}
@@ -283,8 +284,12 @@ pub struct SecretLock(
 );
 
 impl SecretLock {
-	/// A hold on nothing, for a store whose writes cannot race.
+	/// A hold on nothing, for a store with no lock to take.
 	pub fn none() -> Self { Self(None) }
+
+	/// Whether the secret is held against its other holders, so a caller
+	/// that must not race refuses a store that cannot promise it.
+	pub fn is_held(&self) -> bool { self.0.is_some() }
 
 	/// A hold kept by `hold`, released as it drops.
 	pub fn new(hold: impl 'static + Send + Sync) -> Self {

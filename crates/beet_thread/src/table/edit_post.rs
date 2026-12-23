@@ -40,7 +40,7 @@ impl PostEdited {
 				format!(" from {}", subject.created().format_iso8601_mins())
 			})
 			.unwrap_or_default();
-		format!("{} {verb} a post{made}.", log.actor.name())
+		format!("{} {verb} a post{made}.", ModelText::name(log.actor.name()))
 	}
 }
 

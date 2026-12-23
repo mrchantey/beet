@@ -236,160 +236,154 @@ impl PostStreamer for MockPostStreamer {
 		&self,
 		caller: AsyncEntity,
 	) -> BoxedFuture<'_, Result<PostStream>> {
+		Box::pin(async move {
+			let read = caller
+				.with_state::<ThreadRecordsQuery, _>(|entity, query| {
+					query.records(entity).map(ThreadRecords::read_through)
+				})
+				.await??;
+			self.answer(caller).await?.with_read(read).xok()
+		})
+	}
+}
+
+impl MockPostStreamer {
+	/// What this call answers.
+	async fn answer(&self, caller: AsyncEntity) -> Result<PostStream> {
 		let custom_response = self.custom_response.clone();
 		let scripted = !self.script.is_empty();
 		let gate = self.gate.clone();
+		let turn = Self::next_turn(&caller).await?;
+		let (agent_id, thread_id, last_user_text, first_tool, input) = caller
+			.with_state::<ThreadQuery, _>(
+				|actor_entity,
+				 query|
+				 -> Result<(
+					ActorId,
+					ThreadId,
+					String,
+					Option<(String, JsonSchema)>,
+					u32,
+				)> {
+					let (_, thread, records) =
+						query.thread_and_records(actor_entity)?;
+					let agent_id = query.actor_id(actor_entity)?;
 
-		Box::pin(async move {
-			let turn = Self::next_turn(&caller).await?;
-			let (agent_id, thread_id, last_user_text, first_tool, input) =
-				caller
-					.with_state::<ThreadQuery, _>(
-						|actor_entity,
-						 query|
-						 -> Result<(
-							ActorId,
-							ThreadId,
-							String,
-							Option<(String, JsonSchema)>,
-							u32,
-						)> {
-							let (_, thread, records) =
-								query.thread_and_records(actor_entity)?;
-							let agent_id = query.actor_id(actor_entity)?;
+					// the last text a User actor posted
+					let last_text = records
+						.content_posts()
+						.filter(|view| view.actor.kind() == ActorKind::User)
+						.last()
+						.and_then(|view| view.post.text())
+						.unwrap_or_default()
+						.to_string();
 
-							// the last text a User actor posted
-							let last_text = records
-								.content_posts()
-								.filter(|view| {
-									view.actor.kind() == ActorKind::User
-								})
-								.last()
-								.and_then(|view| view.post.text())
-								.unwrap_or_default()
-								.to_string();
+					// the first tool, if any
+					let first_tool = query
+						.tools(actor_entity)?
+						.into_iter()
+						.find_map(|(_, tool_def)| match tool_def {
+							ToolDefinition::Function(func) => Some((
+								func.path().to_string(),
+								func.params_schema().clone(),
+							)),
+							_ => None,
+						});
 
-							// the first tool, if any
-							let first_tool = query
-								.tools(actor_entity)?
-								.into_iter()
-								.find_map(|(_, tool_def)| match tool_def {
-									ToolDefinition::Function(func) => Some((
-										func.path().to_string(),
-										func.params_schema().clone(),
-									)),
-									_ => None,
-								});
-
-							// what a provider would report it read
-							let input = records
-								.context_tokens(&records.shown(..), &agent_id)
-								as u32;
-							(
-								agent_id,
-								thread.id(),
-								last_text,
-								first_tool,
-								input,
-							)
-								.xok()
-						},
-					)
-					.await??;
-
-			let response_id = next_id("mock-resp");
-
-			// what this call answers: the script's turn, else with no script the
-			// first tool's default call, else text
-			// a call names its tool's route path, which the mock encodes as a
-			// provider would
-			let call = match turn {
-				Some(MockTurn::Call { tool, arguments }) => {
-					Some((tool, arguments.to_json_string()))
-				}
-				Some(MockTurn::Text(text)) => {
-					return Self::stream(
-						agent_id,
-						thread_id,
-						response_id,
-						text,
-						input,
-					);
-				}
-				Some(MockTurn::Fail(message)) => bevybail!("{message}"),
-				Some(MockTurn::Chunks(chunks)) => {
-					return Self::stream_chunks(
-						agent_id,
-						thread_id,
-						response_id,
-						chunks,
-						gate,
-						input,
-					)
-					.xok();
-				}
-				Some(MockTurn::Silent(text)) => {
-					return Self::stream_silent(
-						agent_id,
-						thread_id,
-						response_id,
-						text,
-						gate,
-						input,
-					)
-					.xok();
-				}
-				Some(MockTurn::Hold(text)) => {
-					return Self::stream_held(
-						agent_id,
-						thread_id,
-						response_id,
-						text,
-						gate,
-						input,
-					)
-					.xok();
-				}
-				None if scripted => None,
-				None => first_tool
-					.map(|(path, params)| -> Result<(String, String)> {
-						(path, Self::default_arguments(&params)?).xok()
-					})
-					.transpose()?,
-			};
-			let posts = match call {
-				Some((path, arguments)) => vec![PostPartial {
-					key: PostPartialKey::Single {
-						responses_id: next_id("fc"),
-					},
-					status: PostStatus::Completed,
-					content: PartialContent::FunctionCall {
-						name: FunctionToolDefinition::encode_name(&path),
-						call_id: next_id("call"),
-						arguments,
-					},
-				}],
-				None => {
-					let text = custom_response.unwrap_or_else(|| {
-						format!("you said: {}", last_user_text)
-					});
-					return Self::stream(
-						agent_id,
-						thread_id,
-						response_id,
-						text,
-						input,
-					);
-				}
-			};
-			Self::stream_partials(
-				agent_id,
-				thread_id,
-				response_id,
-				posts,
-				input,
+					// what a provider would report it read
+					let input = records
+						.context_tokens(&records.shown(..), &agent_id)
+						as u32;
+					(agent_id, thread.id(), last_text, first_tool, input).xok()
+				},
 			)
-		})
+			.await??;
+
+		let response_id = next_id("mock-resp");
+
+		// what this call answers: the script's turn, else with no script the
+		// first tool's default call, else text
+		// a call names its tool's route path, which the mock encodes as a
+		// provider would
+		let call = match turn {
+			Some(MockTurn::Call { tool, arguments }) => {
+				Some((tool, arguments.to_json_string()))
+			}
+			Some(MockTurn::Text(text)) => {
+				return Self::stream(
+					agent_id,
+					thread_id,
+					response_id,
+					text,
+					input,
+				);
+			}
+			Some(MockTurn::Fail(message)) => bevybail!("{message}"),
+			Some(MockTurn::Chunks(chunks)) => {
+				return Self::stream_chunks(
+					agent_id,
+					thread_id,
+					response_id,
+					chunks,
+					gate,
+					input,
+				)
+				.xok();
+			}
+			Some(MockTurn::Silent(text)) => {
+				return Self::stream_silent(
+					agent_id,
+					thread_id,
+					response_id,
+					text,
+					gate,
+					input,
+				)
+				.xok();
+			}
+			Some(MockTurn::Hold(text)) => {
+				return Self::stream_held(
+					agent_id,
+					thread_id,
+					response_id,
+					text,
+					gate,
+					input,
+				)
+				.xok();
+			}
+			None if scripted => None,
+			None => first_tool
+				.map(|(path, params)| -> Result<(String, String)> {
+					(path, Self::default_arguments(&params)?).xok()
+				})
+				.transpose()?,
+		};
+		let posts = match call {
+			Some((path, arguments)) => vec![PostPartial {
+				key: PostPartialKey::Single {
+					responses_id: next_id("fc"),
+				},
+				status: PostStatus::Completed,
+				content: PartialContent::FunctionCall {
+					name: FunctionToolDefinition::encode_name(&path),
+					call_id: next_id("call"),
+					arguments,
+				},
+			}],
+			None => {
+				let text = custom_response
+					.unwrap_or_else(|| format!("you said: {}", last_user_text));
+				return Self::stream(
+					agent_id,
+					thread_id,
+					response_id,
+					text,
+					input,
+				);
+			}
+		};
+		Self::stream_partials(agent_id, thread_id, response_id, posts, input)
 	}
 }
 
