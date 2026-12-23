@@ -142,12 +142,13 @@ pub(super) fn resolve_claims(
 		resolved.insert(entity, Claims(next));
 	}
 
-	// write the claims that moved, an element claiming nothing carrying none
+	// write the claims that moved, an element claiming nothing carrying none,
+	// tolerating one despawned before the commands apply, ie a replaced page
 	let mut moved = unclaimed.read().count() > 0;
 	for (entity, next) in resolved.iter() {
 		match claims.get_mut(*entity) {
 			Ok(_) if next.is_empty() => {
-				table.commands.entity(*entity).remove::<Claims>();
+				table.commands.entity(*entity).try_remove::<Claims>();
 				moved = true;
 			}
 			Ok((_, mut current)) => {
@@ -155,7 +156,7 @@ pub(super) fn resolve_claims(
 			}
 			Err(_) if next.is_empty() => {}
 			Err(_) => {
-				table.commands.entity(*entity).insert(next.clone());
+				table.commands.entity(*entity).try_insert(next.clone());
 				moved = true;
 			}
 		}
