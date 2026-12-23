@@ -186,7 +186,7 @@ impl OAuthFlow {
 		};
 		let mut params = Vec::new();
 		if !scopes.is_empty() {
-			params.push(("scope", scopes.to_string()));
+			params.push(("scope", self.scope_text(scopes)));
 		}
 		let answer = self
 			.send("ask for a device code", device, params, Resend::Safe)
@@ -242,7 +242,7 @@ impl OAuthFlow {
 	pub async fn trade(&self, scopes: &ScopeSet) -> Result<OAuthSession> {
 		let mut params = vec![("grant_type", "client_credentials".to_string())];
 		if !scopes.is_empty() {
-			params.push(("scope", scopes.to_string()));
+			params.push(("scope", self.scope_text(scopes)));
 		}
 		let answer =
 			self.token("trade for tokens", Resend::Safe, params).await?;
@@ -285,10 +285,14 @@ impl OAuthFlow {
 		let Some(revoke) = &self.client.revoke else {
 			return false.xok();
 		};
-		let (token, hint) = match session.tokens.refresh_token() {
-			Some(token) => (token, "refresh_token"),
-			None => (session.tokens.access_token(), "access_token"),
-		};
+		let (token, hint) =
+			match (self.client.dialect.revokes, session.tokens.refresh_token())
+			{
+				(RevokedToken::Refresh, Some(token)) => {
+					(token, "refresh_token")
+				}
+				_ => (session.tokens.access_token(), "access_token"),
+			};
 		self.send(
 			"revoke",
 			revoke,
@@ -316,6 +320,11 @@ impl OAuthFlow {
 		}
 	}
 
+	/// `scopes` as the server is asked for them.
+	fn scope_text(&self, scopes: &ScopeSet) -> String {
+		scopes.join(self.client.dialect.scope_separator)
+	}
+
 	/// The authorize page for `scopes`.
 	fn authorize_url(
 		&self,
@@ -332,11 +341,14 @@ impl OAuthFlow {
 		let mut url = authorize
 			.clone()
 			.with_param("response_type", "code")
-			.with_param("client_id", self.client.client_id.as_str())
+			.with_param(
+				self.client.dialect.client_id,
+				self.client.client_id.as_str(),
+			)
 			.with_param("redirect_uri", redirect_uri)
 			.with_param("state", state.as_str());
 		if !scopes.is_empty() {
-			url = url.with_param("scope", scopes.to_string());
+			url = url.with_param("scope", self.scope_text(scopes));
 		}
 		if let Some(pkce) = pkce {
 			url = url
@@ -471,13 +483,14 @@ impl OAuthFlow {
 			Request::post(Url::default()).with_accept(MediaType::Json);
 
 		// who asks
+		let id_name = self.client.dialect.client_id;
 		let client_id = self.client.client_id.to_string();
 		match &self.client.client_auth {
-			ClientAuth::Public => params.push(("client_id", client_id)),
+			ClientAuth::Public => params.push((id_name, client_id)),
 			ClientAuth::Body(secret) => {
 				let secret = Self::client_secret(secret).await?;
 				secrets.push(secret.as_str().into());
-				params.push(("client_id", client_id));
+				params.push((id_name, client_id));
 				params.push(("client_secret", secret));
 			}
 			ClientAuth::Basic(secret) => {
@@ -708,6 +721,7 @@ mod test {
 			json_body: false,
 			placement: KeyPlacement::Bearer,
 			facts: vec!["realmId".into(), "team".into()],
+			dialect: default(),
 		}
 	}
 
@@ -1079,6 +1093,51 @@ mod test {
 		auth.sign_out().await.unwrap().xpect_true();
 		server.form(0)["token"].as_str().xpect_eq("refresh-1");
 		auth.session().await.unwrap().xpect_none();
+	}
+
+	/// A server with words of its own is spoken to in them, and one that ends a
+	/// grant by its access token is given one that is still good.
+	#[beet_core::test]
+	async fn speaks_a_dialect() {
+		let server = Server::new([ROLLED, ROLLED, (200, "")]);
+		let flow = server
+			.flow(OAuthClient {
+				dialect: OAuthDialect {
+					client_id: "client_key",
+					scope_separator: ",",
+					revokes: RevokedToken::Access,
+				},
+				..client()
+			})
+			.with_presenter(Arc::new(|prompt| {
+				Box::pin(async move {
+					let OAuthPrompt::Paste { url } = &prompt else {
+						bevybail!("asked for {prompt:?}");
+					};
+					let asked = Url::from(url);
+					let param = |name: &str| asked.get_param(name);
+					param("client_key").xpect_eq(Some("beetmania"));
+					param("client_id").xpect_none();
+					param("scope").xpect_eq(Some("read,write"));
+					format!(
+						"{}?code=code-secret&state={}",
+						param("redirect_uri").unwrap(),
+						param("state").unwrap()
+					)
+					.xsome()
+					.xok()
+				})
+			}));
+		flow.sign_in_pasted(&scopes()).await.unwrap();
+		server.form(0)["client_key"].as_str().xpect_eq("beetmania");
+		server.form(0).contains_key("client_id").xpect_false();
+
+		let auth = RolledSession::new(flow, stored("SESSION", ""));
+		auth.keep(session("access-1", "refresh-1", 0))
+			.await
+			.unwrap();
+		auth.sign_out().await.unwrap().xpect_true();
+		server.form(2)["token"].as_str().xpect_eq("access-2");
 	}
 
 	/// No error, nor anything printed, holds a code, a token or a secret.

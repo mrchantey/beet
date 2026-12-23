@@ -36,6 +36,39 @@ pub struct OAuthClient {
 	/// Callback and token fields kept as an [`OAuthSession`]'s facts, ie
 	/// `realmId`.
 	pub facts: Vec<SmolStr>,
+	/// Where its words differ from the standard's.
+	pub dialect: OAuthDialect,
+}
+
+/// Where a server's words differ from RFC 6749's, those of the RFC by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OAuthDialect {
+	/// What it calls the client's id, ie TikTok's `client_key`.
+	pub client_id: &'static str,
+	/// What parts the scopes it is asked for, ie TikTok's `,`.
+	pub scope_separator: &'static str,
+	/// The token it ends a grant by.
+	pub revokes: RevokedToken,
+}
+
+impl Default for OAuthDialect {
+	fn default() -> Self {
+		Self {
+			client_id: "client_id",
+			scope_separator: " ",
+			revokes: default(),
+		}
+	}
+}
+
+/// The token a grant is ended by.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RevokedToken {
+	/// The refresh token, or the access token where there is none.
+	#[default]
+	Refresh,
+	/// The access token, refreshed first where it lapsed, ie TikTok's.
+	Access,
 }
 
 /// How a client proves itself at a token endpoint.

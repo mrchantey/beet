@@ -80,15 +80,26 @@ impl RolledSession {
 	/// Forget the session, ending the grant where the server can, answering
 	/// whether it did.
 	pub async fn sign_out(&self) -> Result<bool> {
-		let revoked = match self.session().await {
-			Ok(Some(session)) => match self.flow.revoke(&session).await {
-				Ok(revoked) => revoked,
-				Err(err) => {
-					warn!("the grant was not ended: {err}");
-					false
-				}
-			},
-			_ => false,
+		let client = self.flow.client();
+		// a lapsed access token ends nothing
+		let is_by_access = client.revoke.is_some()
+			&& client.dialect.revokes == RevokedToken::Access;
+		let ended = async {
+			let Some(held) = self.session().await? else {
+				return false.xok();
+			};
+			let session = match is_by_access {
+				true => self.fresh(false).await?,
+				false => held,
+			};
+			self.flow.revoke(&session).await
+		};
+		let revoked = match ended.await {
+			Ok(revoked) => revoked,
+			Err(err) => {
+				warn!("the grant was not ended: {err}");
+				false
+			}
 		};
 		self.slot.forget().await?;
 		revoked.xok()

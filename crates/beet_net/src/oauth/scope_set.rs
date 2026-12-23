@@ -54,6 +54,16 @@ impl ScopeSet {
 		self.0.difference(&granted.0).cloned().collect()
 	}
 
+	/// Every scope as one text, `separator` between, for a server that reads
+	/// no spaces.
+	pub fn join(&self, separator: &str) -> String {
+		self.0
+			.iter()
+			.map(SmolStr::as_str)
+			.collect::<Vec<_>>()
+			.join(separator)
+	}
+
 	/// The scopes of both.
 	pub fn union(&self, other: &Self) -> Self {
 		self.0.union(&other.0).cloned().collect()
@@ -62,13 +72,7 @@ impl ScopeSet {
 
 impl core::fmt::Display for ScopeSet {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		for (index, scope) in self.0.iter().enumerate() {
-			if index > 0 {
-				f.write_str(" ")?;
-			}
-			f.write_str(scope)?;
-		}
-		Ok(())
+		f.write_str(&self.join(" "))
 	}
 }
 
@@ -87,6 +91,7 @@ mod test {
 	fn reads_and_compares() {
 		let granted = ScopeSet::parse("write,read  read");
 		granted.to_string().xpect_eq("read write");
+		granted.join(",").xpect_eq("read,write");
 		granted.covers(&ScopeSet::parse("read")).xpect_true();
 		granted.covers(&ScopeSet::parse("read admin")).xpect_false();
 		granted.union(&ScopeSet::parse("admin")).len().xpect_eq(3);
