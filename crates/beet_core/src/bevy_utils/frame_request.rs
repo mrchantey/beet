@@ -121,7 +121,7 @@ impl Signal {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn clear(&self) { self.receiver.try_recv().ok(); }
 
-	#[cfg(test)]
+	#[cfg(all(test, not(target_arch = "wasm32")))]
 	fn is_pending(&self) -> bool { !self.receiver.is_empty() }
 }
 

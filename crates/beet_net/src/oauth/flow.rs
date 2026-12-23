@@ -667,7 +667,11 @@ mod test {
 					let headers = request.headers().clone();
 					let body = request.body.into_string().await?;
 					// a real server takes a moment, so a race has one to lose
-					time_ext::sleep_millis(5).await;
+					let wait = time_ext::sleep_millis(5);
+					// a js timer is polled only on the thread that made it
+					#[cfg(target_arch = "wasm32")]
+					let wait = send_wrapper::SendWrapper::new(wait);
+					wait.await;
 					this.seen.lock().unwrap().push((headers, body));
 					let (status, body) =
 						this.answers.lock().unwrap().pop().unwrap();
