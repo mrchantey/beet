@@ -24,7 +24,7 @@ pub struct OAuthClient {
 	pub idle: Option<Duration>,
 	/// How the server takes a [`Pkce`] pair.
 	pub pkce: PkceUse,
-	/// The loopback address registered.
+	/// The redirect address registered.
 	pub redirect: RedirectShape,
 	/// More for the authorize page, ie Google's `access_type=offline`.
 	pub authorize_params: Vec<(SmolStr, SmolStr)>,

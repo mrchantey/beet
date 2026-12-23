@@ -36,10 +36,19 @@ impl LoopbackRedirect {
 
 	/// Listen in `world` for one redirect to the address `shape` describes, at
 	/// an OS-assigned port where it names none.
+	///
+	/// # Errors
+	/// Errors for a [`LoopbackHost::Hosted`], which is not this machine.
 	pub async fn open_shaped(
 		world: &AsyncWorld,
 		shape: &RedirectShape,
 	) -> Result<Self> {
+		if let LoopbackHost::Hosted(host) = &shape.host {
+			bevybail!(
+				"nothing here listens at `{host}`: sign in by pasting the \
+				 address the browser lands on"
+			);
+		}
 		let (server, on_spawn) = HttpServer::bind_loopback_at(
 			shape.port.unwrap_or_default(),
 			HttpServer::start_mini_on,
