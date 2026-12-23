@@ -470,23 +470,28 @@ impl Request {
 	pub fn into_parts(self) -> (RequestParts, Body) { (self.parts, self.body) }
 
 	/// Creates a request from an http::Request
+	///
+	/// ## Errors
+	/// Errors where its method is no [`HttpMethod`].
 	#[cfg(feature = "http")]
-	pub fn from_http<T: Into<Bytes>>(request: http::Request<T>) -> Self {
+	pub fn from_http<T: Into<Bytes>>(
+		request: http::Request<T>,
+	) -> Result<Self> {
 		let (http_parts, body) = request.into_parts();
 		let has_body = http_ext::has_body(&http_parts);
-		let parts = RequestParts::from(http_parts);
+		let parts = RequestParts::try_from(http_parts)?;
 		let body = if has_body {
 			Bytes::from(body.into()).into()
 		} else {
 			default()
 		};
-		Self {
+		Ok(Self {
 			parts,
 			body,
 			redirects: default(),
 			trust: default(),
 			extensions: default(),
-		}
+		})
 	}
 
 	/// Creates a request from CLI arguments.
@@ -787,8 +792,11 @@ where
 }
 
 #[cfg(feature = "http")]
-impl<T: Into<Bytes>> From<http::Request<T>> for Request {
-	fn from(request: http::Request<T>) -> Self { Self::from_http(request) }
+impl<T: Into<Bytes>> TryFrom<http::Request<T>> for Request {
+	type Error = BevyError;
+	fn try_from(request: http::Request<T>) -> Result<Self> {
+		Self::from_http(request)
+	}
 }
 
 #[cfg(test)]
@@ -879,7 +887,7 @@ mod test {
 			.body(Bytes::from("{}"))
 			.unwrap();
 
-		let request = Request::from_http(http_request);
+		let request = Request::from_http(http_request).unwrap();
 
 		(*request.method()).xpect_eq(HttpMethod::Post);
 		request

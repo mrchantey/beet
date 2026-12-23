@@ -138,29 +138,12 @@ impl HttpMethod {
 	pub fn into_http(self) -> http::Method { self.into() }
 }
 
+/// Errors for a method beyond [`HttpMethod::ALL`], which any client may send.
 #[cfg(feature = "http")]
-impl From<http::Method> for HttpMethod {
-	fn from(value: http::Method) -> Self { Self::from(&value) }
-}
-
-#[cfg(feature = "http")]
-impl From<&http::Method> for HttpMethod {
-	fn from(method: &http::Method) -> Self {
-		// case insensitive
-		match method.as_str().to_ascii_uppercase().as_str() {
-			"GET" => HttpMethod::Get,
-			"POST" => HttpMethod::Post,
-			"PUT" => HttpMethod::Put,
-			"PATCH" => HttpMethod::Patch,
-			"DELETE" => HttpMethod::Delete,
-			"OPTIONS" => HttpMethod::Options,
-			"HEAD" => HttpMethod::Head,
-			"TRACE" => HttpMethod::Trace,
-			"CONNECT" => HttpMethod::Connect,
-			"PROPFIND" => HttpMethod::Propfind,
-			"REPORT" => HttpMethod::Report,
-			_ => panic!("Unknown HTTP method: {}", method),
-		}
+impl TryFrom<&http::Method> for HttpMethod {
+	type Error = BevyError;
+	fn try_from(method: &http::Method) -> Result<Self> {
+		method.as_str().parse()
 	}
 }
 
@@ -285,7 +268,9 @@ mod test {
 				.unwrap()
 				.xpect_eq(method);
 			#[cfg(feature = "http")]
-			HttpMethod::from(method.into_http()).xpect_eq(method);
+			HttpMethod::try_from(&method.into_http())
+				.unwrap()
+				.xpect_eq(method);
 		}
 	}
 }
