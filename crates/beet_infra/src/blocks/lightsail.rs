@@ -2993,7 +2993,13 @@ mod tests {
 			.unwrap()
 			.xpect_eq("bafyreidc36mykkuomn4q47x");
 		LightsailBlock::env_value("it's").unwrap_err();
-		// a shell sources it whole
+	}
+
+	/// A shell sources the quoted uri whole.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	fn a_shell_sources_the_pointer_whole() {
+		let uri = "at://did:web:localhost/app@1.0.0?pds=s3://app--dev--package?endpoint=https://acct.r2.cloudflarestorage.com&region=auto&profile=package";
 		let out = std::process::Command::new("sh")
 			.arg("-c")
 			.arg(format!(

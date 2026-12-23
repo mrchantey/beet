@@ -214,4 +214,51 @@ mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![Value::str("Ada")]);
 	}
+
+	/// A show whose condition changes in the pass the row holding it is
+	/// replaced goes with the row, showing nothing under it.
+	#[cfg(feature = "json")]
+	#[crate::test]
+	fn a_replaced_row_drops_its_changed_show() {
+		let mut world = RecordPlugin::world();
+		let record =
+			world.spawn(Record::inline(value!({ "items": [""] }))).id();
+		world.spawn((
+			ChildOf(record),
+			ReactiveChildren::from_fn(|_, _| {
+				OnSpawn::new(|row| -> Result {
+					let show = row.id();
+					row.insert((Show::default(), children![(
+						Prefab,
+						children![Value::str("branch")]
+					)]));
+					let when =
+						ReflectFieldRef::of::<Show>("when")?.with_target(show);
+					row.world_scope(|world| {
+						world.spawn((
+							AttributeOf::new(show),
+							FieldRef::default(),
+							when,
+						));
+					});
+					Ok(())
+				})
+			})
+			.over(FieldRef::new("items")),
+		));
+		for _ in 0..3 {
+			world.update_local();
+		}
+		world.get_mut::<Record>(record).unwrap().value =
+			value!({ "items": ["Ada"] });
+		for _ in 0..3 {
+			world.update_local();
+		}
+		// the new row and the branch its show clones
+		world
+			.query_filtered::<(), With<ReactiveChild>>()
+			.iter(&world)
+			.count()
+			.xpect_eq(2);
+	}
 }

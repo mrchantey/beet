@@ -705,7 +705,7 @@ impl AsyncSpawner {
 		task: &AsyncTask,
 		fut: Fut,
 	) -> impl Future<Output = ()> + use<Fut> {
-		Counted::new(fut, &self.0.in_flight, task.idle_depth())
+		Counted::new(fut, &self.0.in_flight, task.idle_flag())
 	}
 }
 
