@@ -121,7 +121,7 @@ async fn home_lists_its_pins_then_recent_posts(mut host: impl SurfaceHost) {
 	.await;
 	// a card's alt text repeats its title on a terminal, so the pinned post
 	// is counted by its description
-	host.count_text("Exploring the requirements")
+	host.count_text("Exploring the requirements for tech")
 		.await
 		.xpect_eq(1);
 	host.shows("ATProto isn't malleable yet")
@@ -140,12 +140,12 @@ async fn pete_lists_experience(mut host: impl SurfaceHost) {
 		"NAO, humanoids in aged care",
 		// its span spelled for a reader
 		"2018 to 2019",
-		"VR for HP and Devika",
+		"VR Contractor",
 		"Syrinscape, a Dungeons and Dragons audio engine",
-		// the ongoing, the latest started first
+		// the ongoing, then the latest ended
 		"Beetmash",
 		"2023 to present",
-		"Open source",
+		"Dumb Ways to Survive",
 	])
 	.await;
 	host.click_link("Lightyears, an AR installation").await;
