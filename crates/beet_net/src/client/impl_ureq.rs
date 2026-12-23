@@ -159,6 +159,8 @@ fn agent_config() -> AgentConfig {
 		// 4xx/5xx are answers, not io failures: the caller wants the response
 		// whatever its status, so only a connection error fails the request.
 		.http_status_as_error(false)
+		// ie WebDAV's `PROPFIND` and `REPORT`
+		.allow_non_standard_methods(true)
 		// the socket and the tls handshake, never the response: a stalled
 		// connect otherwise waits out the operating system's SYN retries
 		.timeout_connect(Some(CONNECT_TIMEOUT))
@@ -697,6 +699,45 @@ mod test {
 		super::title_case("content-type").xpect_eq("Content-Type");
 		super::title_case("x-amz-date").xpect_eq("X-Amz-Date");
 		super::title_case("accept").xpect_eq("Accept");
+	}
+
+	/// A method HTTP itself does not define goes out with its body, ie WebDAV's.
+	#[beet_core::test]
+	async fn sends_extension_methods() {
+		let (server, on_spawn) =
+			HttpServer::bind_loopback(HttpServer::start_hyper_on);
+		let url = server.local_url();
+		std::thread::spawn(move || {
+			App::new()
+				.add_plugins((MinimalPlugins, ServerPlugin))
+				.spawn((server, on_spawn, children![exchange_ext::handler(
+					|cx| {
+						let request = cx.take();
+						let method = request.method().as_str();
+						let length = request
+							.headers()
+							.first_raw("content-length")
+							.unwrap_or_default();
+						Response::ok_text(format!("{method} {length}"))
+					}
+				)]))
+				.run();
+		});
+		time_ext::sleep_millis(200).await;
+		for (method, said) in [
+			(HttpMethod::Propfind, "PROPFIND 11"),
+			(HttpMethod::Report, "REPORT 11"),
+		] {
+			Request::new(method, url.as_str())
+				.with_body("<propfind/>")
+				.send()
+				.await
+				.unwrap()
+				.text()
+				.await
+				.unwrap()
+				.xpect_eq(said);
+		}
 	}
 
 	/// [`Redirects::None`] answers the `3xx` itself, so a caller can carry a

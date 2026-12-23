@@ -84,18 +84,7 @@ pub fn parse_http_request(raw: &[u8]) -> Result<Request> {
 		.next()
 		.ok_or_else(|| bevyhow!("missing HTTP path"))?;
 
-	let method = match method_str.to_ascii_uppercase().as_str() {
-		"GET" => HttpMethod::Get,
-		"POST" => HttpMethod::Post,
-		"PUT" => HttpMethod::Put,
-		"DELETE" => HttpMethod::Delete,
-		"PATCH" => HttpMethod::Patch,
-		"HEAD" => HttpMethod::Head,
-		"OPTIONS" => HttpMethod::Options,
-		other => {
-			return Err(bevyhow!("unsupported HTTP method: {other}"));
-		}
-	};
+	let method = method_str.parse::<HttpMethod>()?;
 
 	let mut request = Request::new(method, path);
 
@@ -117,22 +106,6 @@ pub fn parse_http_request(raw: &[u8]) -> Result<Request> {
 	}
 
 	Ok(request)
-}
-
-/// The uppercase HTTP token for a method (the [`HttpMethod`] `Display` is
-/// title-case, e.g. `Get`, so it can't be written on the wire directly).
-fn method_token(method: &HttpMethod) -> &'static str {
-	match method {
-		HttpMethod::Get => "GET",
-		HttpMethod::Post => "POST",
-		HttpMethod::Put => "PUT",
-		HttpMethod::Patch => "PATCH",
-		HttpMethod::Delete => "DELETE",
-		HttpMethod::Options => "OPTIONS",
-		HttpMethod::Head => "HEAD",
-		HttpMethod::Trace => "TRACE",
-		HttpMethod::Connect => "CONNECT",
-	}
 }
 
 /// Options controlling [`encode_request`]'s framing headers, so an upgrade
@@ -192,7 +165,7 @@ pub fn encode_request(
 	write!(
 		head,
 		"{} {} HTTP/1.1\r\n",
-		method_token(request.method()),
+		request.method().as_str(),
 		target
 	)
 	.ok();

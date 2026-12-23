@@ -63,17 +63,17 @@ pub enum HttpMethod {
 	Trace,
 	/// CONNECT request for tunneling.
 	Connect,
+	/// PROPFIND request for reading a resource's properties
+	/// ([RFC 4918](https://www.rfc-editor.org/rfc/rfc4918#section-9.1)).
+	Propfind,
+	/// REPORT request for querying a resource
+	/// ([RFC 3253](https://www.rfc-editor.org/rfc/rfc3253#section-3.6)).
+	Report,
 }
 
 impl HttpMethod {
-	#[allow(unused)]
-	const METHODS: [&str; 9] = [
-		"get", "post", "put", "delete", "head", "options", "connect", "trace",
-		"patch",
-	];
-
 	/// All HTTP methods.
-	pub const ALL: [HttpMethod; 9] = [
+	pub const ALL: [HttpMethod; 11] = [
 		HttpMethod::Get,
 		HttpMethod::Post,
 		HttpMethod::Put,
@@ -83,6 +83,8 @@ impl HttpMethod {
 		HttpMethod::Connect,
 		HttpMethod::Trace,
 		HttpMethod::Patch,
+		HttpMethod::Propfind,
+		HttpMethod::Report,
 	];
 
 	/// Whether a request made with `method` may dispatch to a route declaring
@@ -97,9 +99,16 @@ impl HttpMethod {
 
 	/// Returns whether this method typically has a request body.
 	///
-	/// Returns `true` for `POST`, `PUT`, and `PATCH`.
+	/// Returns `true` for `POST`, `PUT`, `PATCH`, `PROPFIND` and `REPORT`.
 	pub fn has_body(&self) -> bool {
-		matches!(self, HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch)
+		matches!(
+			self,
+			HttpMethod::Post
+				| HttpMethod::Put
+				| HttpMethod::Patch
+				| HttpMethod::Propfind
+				| HttpMethod::Report
+		)
 	}
 
 	/// The method as the wire spells it, ie `POST`.
@@ -114,6 +123,8 @@ impl HttpMethod {
 			HttpMethod::Head => "HEAD",
 			HttpMethod::Trace => "TRACE",
 			HttpMethod::Connect => "CONNECT",
+			HttpMethod::Propfind => "PROPFIND",
+			HttpMethod::Report => "REPORT",
 		}
 	}
 
@@ -146,6 +157,8 @@ impl From<&http::Method> for HttpMethod {
 			"HEAD" => HttpMethod::Head,
 			"TRACE" => HttpMethod::Trace,
 			"CONNECT" => HttpMethod::Connect,
+			"PROPFIND" => HttpMethod::Propfind,
+			"REPORT" => HttpMethod::Report,
 			_ => panic!("Unknown HTTP method: {}", method),
 		}
 	}
@@ -164,6 +177,10 @@ impl Into<http::Method> for HttpMethod {
 			HttpMethod::Head => http::Method::HEAD,
 			HttpMethod::Trace => http::Method::TRACE,
 			HttpMethod::Connect => http::Method::CONNECT,
+			extension => {
+				http::Method::from_bytes(extension.as_str().as_bytes())
+					.expect("a method's name is a token")
+			}
 		}
 	}
 }
@@ -180,6 +197,8 @@ impl fmt::Display for HttpMethod {
 			HttpMethod::Head => "Head",
 			HttpMethod::Trace => "Trace",
 			HttpMethod::Connect => "Connect",
+			HttpMethod::Propfind => "Propfind",
+			HttpMethod::Report => "Report",
 		})
 	}
 }
@@ -198,6 +217,8 @@ impl core::str::FromStr for HttpMethod {
 			"HEAD" => HttpMethod::Head,
 			"TRACE" => HttpMethod::Trace,
 			"CONNECT" => HttpMethod::Connect,
+			"PROPFIND" => HttpMethod::Propfind,
+			"REPORT" => HttpMethod::Report,
 			_ => bevybail!("Unknown HTTP method: {}", s),
 		})
 	}
@@ -246,5 +267,25 @@ impl MethodFilter {
 		self.sort();
 		self.dedup();
 		self
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// Each reads back from how the wire spells it, by either way in.
+	#[beet_core::test]
+	fn round_trips() {
+		for method in HttpMethod::ALL {
+			method
+				.as_str()
+				.parse::<HttpMethod>()
+				.unwrap()
+				.xpect_eq(method);
+			#[cfg(feature = "http")]
+			HttpMethod::from(method.into_http()).xpect_eq(method);
+		}
 	}
 }
