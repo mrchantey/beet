@@ -753,19 +753,30 @@ mod test {
 	}
 
 	/// A turn beating while it works is never taken over, however long the
-	/// work.
+	/// work, judged by the times it was heard rather than by racing the clock.
 	#[beet_core::test]
 	async fn a_beating_turn_keeps_its_world() {
-		// a stale window far wider than a loaded test runner's timer jitter
-		let slot = FetchSlot::with_stale(Duration::from_secs(1));
+		let slot = FetchSlot::new();
 		let turn = slot.lock().await;
-		let work = turn.heartbeat().during(time_ext::sleep_secs(3));
-		let waiter = async_ext::timeout(
-			Duration::from_secs(2),
-			slot.polled(Duration::from_millis(1)),
-		);
-		let (_, waited) = futures_lite::future::zip(work, waiter).await;
-		waited.is_err().xpect_true();
+		let heard = || slot.state().held.unwrap();
+		let granted = heard();
+		// work that ends only once the turn is heard again
+		let work = async {
+			while heard() == granted {
+				time_ext::sleep(FetchSlot::INTERVAL).await;
+			}
+		};
+		async_ext::timeout(
+			FetchSlot::STALE,
+			turn.heartbeat().during(work),
+		)
+		.await
+		.is_ok()
+		.xpect_true();
+		// a turn silent since it was granted would be forgotten here
+		let mut state = slot.state();
+		state.forget_stale(granted + FetchSlot::STALE, FetchSlot::STALE);
+		state.held.is_some().xpect_true();
 	}
 
 	/// A turn taken over returns nothing as it ends: the slot is the newer
