@@ -71,20 +71,19 @@ impl ParamEntry {
 
 	/// This occurrence as one encoded query pair, ie `stem.height=0.8`.
 	pub fn to_query_pair(&self) -> String {
-		let key = percent::encode(&self.key, percent::PARAM_KEY_SAFE);
+		self.query_pair(percent::PARAM_KEY_SAFE, percent::PARAM_VALUE_SAFE)
+	}
+
+	/// [`to_query_pair`](Self::to_query_pair) leaving only these unescaped.
+	fn query_pair(&self, key_safe: &str, value_safe: &str) -> String {
+		let key = percent::encode(&self.key, key_safe);
 		match &self.input {
 			ParamInput::Bare => key,
 			ParamInput::Text(text) => {
-				format!(
-					"{key}={}",
-					percent::encode(text, percent::PARAM_VALUE_SAFE)
-				)
+				format!("{key}={}", percent::encode(text, value_safe))
 			}
 			ParamInput::Json(json) => {
-				format!(
-					"{key}:={}",
-					percent::encode(json, percent::PARAM_VALUE_SAFE)
-				)
+				format!("{key}:={}", percent::encode(json, value_safe))
 			}
 			ParamInput::Remove => format!("{key}:="),
 		}
@@ -292,9 +291,22 @@ impl RequestParams {
 	/// The encoded query string, every occurrence in order, see the
 	/// [module](self) docs.
 	pub fn to_query(&self) -> String {
+		self.to_query_escaping(
+			percent::PARAM_KEY_SAFE,
+			percent::PARAM_VALUE_SAFE,
+		)
+	}
+
+	/// [`to_query`](Self::to_query) leaving only these unescaped in a key and
+	/// in a value.
+	pub(crate) fn to_query_escaping(
+		&self,
+		key_safe: &str,
+		value_safe: &str,
+	) -> String {
 		self.0
 			.iter()
-			.map(ParamEntry::to_query_pair)
+			.map(|entry| entry.query_pair(key_safe, value_safe))
 			.collect::<Vec<_>>()
 			.join("&")
 	}

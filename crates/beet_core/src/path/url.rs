@@ -74,6 +74,9 @@ pub struct Url {
 	params: RequestParams,
 	/// ie `#some-heading`
 	fragment: Option<SmolStr>,
+	/// Whether it is written with every reserved character escaped. See
+	/// [`with_strict_escapes`](Self::with_strict_escapes).
+	strict_escapes: bool,
 }
 
 /// The root url `/`: rooted, with no scheme, authority, path, params or
@@ -92,6 +95,7 @@ impl Url {
 		trailing_slash: false,
 		params: RequestParams::new(),
 		fragment: None,
+		strict_escapes: false,
 	};
 
 	/// Read `input` as a url, repairing whatever it can rather than failing.
@@ -117,6 +121,7 @@ impl Url {
 				trailing_slash: false,
 				params: default(),
 				fragment: None,
+				strict_escapes: false,
 			};
 		}
 
@@ -169,6 +174,7 @@ impl Url {
 			authority,
 			params,
 			fragment,
+			strict_escapes: false,
 		}
 	}
 
@@ -230,6 +236,7 @@ impl Url {
 			trailing_slash: false,
 			params,
 			fragment,
+			strict_escapes: false,
 		}
 	}
 
@@ -459,6 +466,39 @@ impl Url {
 		self
 	}
 
+	/// Write each segment, param and fragment with everything but letters,
+	/// digits and `-._~` escaped, ie `urn:li:share:1` as `urn%3Ali%3Ashare%3A1`,
+	/// for a server that reads a bare `:`, `(` or `,` as its own grammar, ie a
+	/// Rest.li one.
+	///
+	/// Kept by whatever is built from this url and by no string of it, so given
+	/// to the base of an api it covers every request beneath.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// Url::coerce("https://api.beet.example/boards")
+	/// 	.with_strict_escapes()
+	/// 	.push("urn:board:1")
+	/// 	.with_param("owner", "urn:person:(1,2)")
+	/// 	.to_string()
+	/// 	.xpect_eq(
+	/// 		"https://api.beet.example/boards/urn%3Aboard%3A1\
+	/// 		 ?owner=urn%3Aperson%3A%281%2C2%29",
+	/// 	);
+	/// ```
+	pub fn with_strict_escapes(mut self) -> Self {
+		self.strict_escapes = true;
+		self
+	}
+
+	/// What this url leaves unescaped, `safe` unless its escapes are strict.
+	fn safe<'a>(&self, safe: &'a str) -> &'a str {
+		match self.strict_escapes {
+			true => percent::UNRESERVED,
+			false => safe,
+		}
+	}
+
 	/// Whether an encoded path string ends in a `/` after at least one
 	/// segment, ie `/blog/` but not `/` or `//`.
 	pub fn ends_in_slash(path: &str) -> bool {
@@ -525,7 +565,9 @@ impl Url {
 			false => self
 				.path
 				.iter()
-				.map(|segment| percent::encode(segment, percent::PATH_SAFE))
+				.map(|segment| {
+					percent::encode(segment, self.safe(percent::PATH_SAFE))
+				})
 				.collect::<Vec<_>>()
 				.join("/"),
 		};
@@ -540,7 +582,12 @@ impl Url {
 	}
 
 	/// The query string, percent-encoded, every occurrence in order.
-	pub fn query_string(&self) -> String { self.params.to_query() }
+	pub fn query_string(&self) -> String {
+		self.params.to_query_escaping(
+			self.safe(percent::PARAM_KEY_SAFE),
+			self.safe(percent::PARAM_VALUE_SAFE),
+		)
+	}
 
 	/// The address within an origin, the path and any query, ie
 	/// `/edit?document=page.bsx`, what a tab's address bar shows past its
@@ -639,6 +686,7 @@ impl Url {
 			trailing_slash: other.trailing_slash,
 			params: self.params.clone(),
 			fragment: self.fragment.clone(),
+			strict_escapes: other.strict_escapes,
 		}
 	}
 
@@ -699,6 +747,9 @@ fn normalize_segments(segments: Vec<SmolStr>) -> Vec<SmolStr> {
 pub(crate) mod percent {
 	use crate::prelude::*;
 
+	/// What is never escaped but for letters and digits, the unreserved marks
+	/// of RFC 3986.
+	pub const UNRESERVED: &str = "-._~";
 	/// Legal unescaped in a path segment: the RFC 3986 unreserved set, the
 	/// sub-delims, and the `:@` a segment may carry. `/` is absent, so a
 	/// segment can never split itself in two.
@@ -814,7 +865,7 @@ impl core::fmt::Display for Url {
 			write!(
 				formatter,
 				"#{}",
-				percent::encode(fragment, percent::FRAGMENT_SAFE)
+				percent::encode(fragment, self.safe(percent::FRAGMENT_SAFE))
 			)?;
 		}
 		Ok(())
@@ -1171,6 +1222,20 @@ mod test {
 			.xpect_eq("caf\u{e9}");
 		// a malformed escape stays literal, then encodes to a stable form
 		Url::coerce("/a%zz").to_string().xpect_eq("/a%25zz");
+	}
+
+	/// What a base escapes is escaped in every url built from it, and names the
+	/// same thing to whoever reads it.
+	#[crate::test]
+	fn escapes_strictly() {
+		let base = Url::coerce("https://a.example/v1").with_strict_escapes();
+		let url = base.push("urn:li:share:1").with_param("q", "(a,b):*'c'");
+		url.to_string().xpect_eq(
+			"https://a.example/v1/urn%3Ali%3Ashare%3A1?q=%28a%2Cb%29%3A%2A%27c%27",
+		);
+		let read = Url::coerce(url.to_string());
+		read.path().xpect_eq(url.path().clone());
+		read.params().xpect_eq(url.params().clone());
 	}
 
 	/// A bare key is one urls agree on however it was made, and order is
