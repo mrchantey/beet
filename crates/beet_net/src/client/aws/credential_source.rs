@@ -823,13 +823,18 @@ mod endpoint_test {
 	/// Off EC2 nothing answers, and the link reports none within its second.
 	#[beet_core::test]
 	async fn imds_off_ec2_is_none() {
+		// a port that is open and silent, as a network may answer for any
+		// address beyond this machine
+		let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
 		let start = Instant::now();
-		// the documentation range never routes
-		ImdsCredentials::new("http://192.0.2.1")
-			.load()
-			.await
-			.unwrap()
-			.xpect_none();
+		ImdsCredentials::new(format!(
+			"http://{}",
+			silent.local_addr().unwrap()
+		))
+		.load()
+		.await
+		.unwrap()
+		.xpect_none();
 		start.elapsed().xpect_less_than(Duration::from_secs(3));
 	}
 

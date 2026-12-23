@@ -35,11 +35,14 @@ pub struct ApiRequest {
 /// - **Read** by its [`ReplyReader`], a refusal being an [`ApiError`].
 /// - **Sent again** as its [`Backoff`] has it, three attempts by default. A
 ///   [`Throttled`] call did not happen, so it waits until the vendor's own
-///   time, or by the backoff where none is named, whatever its [`Resend`]. An [`Unavailable`] or a lost connection is
-///   sent again where the [`Resend`] allows it, and is otherwise an
-///   [`OutcomeUnknown`] saying where to look, unless the request never left
-///   ([`RequestNotSent`]). A wait past the client's patience is answered as
-///   the error, holding the time. A streamed body is sent once.
+///   time, or by the backoff where none is named, a second and then twice the
+///   last by default, whatever its [`Resend`]. An [`Unavailable`] or a lost
+///   connection is sent again where the [`Resend`] allows it, and is otherwise
+///   an [`OutcomeUnknown`] saying where to look, as is a
+///   [`Keyed`](Resend::Keyed) call given up on once one of its attempts was
+///   lost, unless the request never left ([`RequestNotSent`]). A wait past the
+///   client's patience is answered as the error, holding the time. A streamed
+///   body is sent once.
 /// - **Redirected** only where it reads: a write's `3xx` is answered, since
 ///   following one repeats the write or turns it into a read.
 ///
@@ -83,7 +86,8 @@ pub struct ApiClient {
 	headers: Vec<(SmolStr, SmolStr)>,
 	shapers: Vec<ApiShaper>,
 	pace: Option<PaceKeeper>,
-	backoff: Backoff,
+	/// [`with_backoff`](Self::with_backoff), the default where `None`.
+	backoff: Option<Backoff>,
 	patience: Duration,
 	/// What a request carries in its body that no error may quote.
 	secrets: Vec<SmolStr>,
@@ -102,6 +106,9 @@ impl ApiClient {
 	/// The longest wait slept rather than answered, unless a client is given
 	/// another.
 	pub const PATIENCE: Duration = Duration::from_secs(60);
+	/// The first wait after a throttle that names none, by a client given no
+	/// backoff.
+	const THROTTLED: Duration = Duration::from_secs(1);
 
 	/// `product`'s api under `base`, authorized by `auth` and read by
 	/// `reader`.
@@ -119,7 +126,7 @@ impl ApiClient {
 			headers: default(),
 			shapers: default(),
 			pace: None,
-			backoff: default(),
+			backoff: None,
 			patience: Self::PATIENCE,
 			secrets: default(),
 			transport: None,
@@ -155,10 +162,10 @@ impl ApiClient {
 	}
 
 	/// How many attempts a call has and how long apart, where the vendor names no
-	/// time. The default gives up within a second, so a quota counted by the
-	/// minute wants one that outlasts it.
+	/// time. The default gives a throttle up within a few seconds, so a quota
+	/// counted by the minute wants one that outlasts it.
 	pub fn with_backoff(mut self, backoff: Backoff) -> Self {
-		self.backoff = backoff;
+		self.backoff = Some(backoff);
 		self
 	}
 
@@ -213,11 +220,17 @@ impl ApiClient {
 		// future stays `Send`
 		let waits = self
 			.backoff
+			.clone()
+			.unwrap_or_default()
 			.iter()
 			.map(|frame| frame.next_attempt)
 			.collect::<Vec<_>>();
 		let mut waits = waits.into_iter();
 		let mut recovered = false;
+		// the wait after a throttle naming none, and whether an attempt that
+		// may have acted was lost
+		let mut throttled = Self::THROTTLED;
+		let mut lost = false;
 		let mut request = self.address(&action, request).await?;
 		loop {
 			let again = Self::replay(&request);
@@ -228,9 +241,11 @@ impl ApiClient {
 
 			// ask, and read what came of it
 			let (failure, not_sent) = match self
-				.exchange(&action, authorized)
-				.await?
-			{
+				.exchange(authorized)
+				.await
+				.map_err(|failure| {
+					self.give_up(&action, failure, lost, &resend)
+				})? {
 				Ok((parts, body)) => {
 					let Some(failure) = self.reader.read(
 						&action,
@@ -289,23 +304,24 @@ impl ApiClient {
 				failure
 					.retry_at
 					.map(|at| Self::until(at, now))
-					.unwrap_or(wait)
+					.unwrap_or_else(|| match failure.kind {
+						ApiFailureKind::Throttled if self.backoff.is_none() => {
+							let wait = throttled;
+							throttled = wait * 2;
+							wait
+						}
+						_ => wait,
+					})
 			});
-			let repeats = failure.kind == ApiFailureKind::Unavailable
-				&& !not_sent && !resend
-				.is_safe_at(now + wait.unwrap_or_default());
-			if repeats {
-				let failure = ApiFailure {
-					kind: ApiFailureKind::OutcomeUnknown,
-					message: format!("{}: {}", failure.message, resend.look()),
-					..failure
-				};
-				return Err(self.error(action, failure).into());
-			}
-			let helps = matches!(
-				failure.kind,
-				ApiFailureKind::Throttled | ApiFailureKind::Unavailable
-			);
+			lost |= failure.kind == ApiFailureKind::Unavailable
+				&& !not_sent && resend != Resend::Safe;
+			let repeats =
+				lost && !resend.is_safe_at(now + wait.unwrap_or_default());
+			let helps = !repeats
+				&& matches!(
+					failure.kind,
+					ApiFailureKind::Throttled | ApiFailureKind::Unavailable
+				);
 			match (wait, again) {
 				(Some(wait), Some(again)) if helps && wait <= self.patience => {
 					debug!(
@@ -315,7 +331,11 @@ impl ApiClient {
 					Self::sleep(wait).await;
 					request = again;
 				}
-				_ => return Err(self.error(action, failure).into()),
+				_ => {
+					return Err(self
+						.give_up(&action, failure, lost, &resend)
+						.into());
+				}
 			}
 		}
 	}
@@ -405,25 +425,48 @@ impl ApiClient {
 		again.xsome()
 	}
 
+	/// The error of a call `failure` ended. A refusal of the vendor's own is the
+	/// answer, where a wait given up on says nothing of an attempt that was
+	/// `lost`.
+	fn give_up(
+		&self,
+		action: &SmolStr,
+		failure: ApiFailure,
+		lost: bool,
+		resend: &Resend,
+	) -> ApiError {
+		let is_wait = matches!(
+			failure.kind,
+			ApiFailureKind::Throttled | ApiFailureKind::Unavailable
+		);
+		let failure = match lost && is_wait {
+			true => ApiFailure {
+				kind: ApiFailureKind::OutcomeUnknown,
+				message: format!("{}: {}", failure.message, resend.look()),
+				..failure
+			},
+			false => failure,
+		};
+		self.error(action.clone(), failure)
+	}
+
 	/// Send `request` in its turn and read the answer whole, the inner error
 	/// the transport's, the outer one a turn too far off to wait for.
 	async fn exchange(
 		&self,
-		action: &SmolStr,
 		request: Request,
-	) -> Result<Result<(ResponseParts, Bytes)>> {
+	) -> Result<Result<(ResponseParts, Bytes)>, ApiFailure> {
 		let _turn = match &self.pace {
 			Some(pace) => match pace.turn(self.patience).await {
 				Ok(turn) => Some(turn),
 				Err(wait) => {
-					let failure = ApiFailure {
+					return Err(ApiFailure {
 						retry_at: Some(Timestamp::now() + wait),
 						..ApiFailure::new(
 							ApiFailureKind::Throttled,
-							"not sent, this minute's calls being spent",
+							"not sent, the calls allowed for now being spent",
 						)
-					};
-					return Err(self.error(action.clone(), failure).into());
+					});
 				}
 			},
 			None => None,
@@ -596,6 +639,32 @@ mod test {
 		}
 	}
 
+	/// What a keyed call came to is unknown once an attempt was lost, whatever
+	/// refuses the next for a while.
+	#[beet_core::test]
+	async fn keeps_what_was_lost() {
+		let throttled = || {
+			Response::from_status(StatusCode::new(429))
+				.with_header("retry-after", "3600")
+				.xok()
+		};
+		let until = Timestamp::now() + Duration::from_secs(60 * 60 * 24);
+		for (resend, kind) in [
+			(Resend::Keyed { until }, ApiFailureKind::OutcomeUnknown),
+			(Resend::Safe, ApiFailureKind::Throttled),
+		] {
+			let product = Product::new([lost(), throttled()]);
+			let failed = product
+				.client(NoAuth)
+				.send("pay", Request::post("/pay"), resend)
+				.await
+				.xmap(failure);
+			failed.kind.xpect_eq(kind);
+			failed.retry_at.is_some().xpect_true();
+			product.calls().xpect_eq(2);
+		}
+	}
+
 	/// A request that never left did not happen, nor did one refused for pace.
 	#[beet_core::test]
 	async fn resends_what_did_not_happen() {
@@ -682,6 +751,7 @@ mod test {
 			.with_pace(Pace {
 				at_once: 1,
 				per_minute: 2,
+				..Pace::UNLIMITED
 			})
 			.with_patience(Duration::from_secs(1));
 		let send = |client: ApiClient| async move {
@@ -695,6 +765,25 @@ mod test {
 		failed.kind.xpect_eq(ApiFailureKind::Throttled);
 		failed.retry_at.xpect_some();
 		product.calls().xpect_eq(2);
+	}
+
+	/// A second's allowance is waited for, whatever the minute's has left.
+	#[beet_core::test]
+	async fn keeps_a_second() {
+		let product = Product::new((0..3).map(|_| status(200)));
+		let client = product.client(NoAuth).with_pace(Pace {
+			per_second: 2,
+			per_minute: 60,
+			..Pace::UNLIMITED
+		});
+		let started = Instant::now();
+		for _ in 0..3 {
+			client
+				.send("read", Request::get("/cards"), Resend::Safe)
+				.await
+				.unwrap();
+		}
+		(started.elapsed() >= Duration::from_secs(1)).xpect_true();
 	}
 
 	/// An auth whose first credential is refused, recovering each time.

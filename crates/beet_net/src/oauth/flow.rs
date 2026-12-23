@@ -143,7 +143,8 @@ impl OAuthFlow {
 			self.authorize_url(&redirect_uri, scopes, &state, pkce.as_ref())?;
 		(self.present)(OAuthPrompt::Browser { url }).await?;
 		let code = receiver.wait(&state).await?;
-		self.redeem_code(code, &redirect_uri, pkce.as_ref()).await
+		self.redeem_code(code, &redirect_uri, scopes, pkce.as_ref())
+			.await
 	}
 
 	/// Sign in through a browser anywhere, the address it lands on pasted
@@ -164,7 +165,8 @@ impl OAuthFlow {
 			bevybail!("the sign in answered no redirect to read the code from");
 		};
 		let code = AuthorizationCode::from_redirect(&landed, &state)?;
-		self.redeem_code(code, &redirect_uri, pkce.as_ref()).await
+		self.redeem_code(code, &redirect_uri, scopes, pkce.as_ref())
+			.await
 	}
 
 	/// Sign in with a code confirmed from any machine (RFC 8628).
@@ -305,7 +307,7 @@ impl OAuthFlow {
 
 	/// Whether `err` is the server refusing the grant itself, rather than the
 	/// client, the request or the moment.
-	pub(crate) fn is_refused(err: &BevyError) -> bool {
+	pub(crate) fn is_refused(&self, err: &BevyError) -> bool {
 		let Some(ApiError { failure, .. }) = err.downcast_ref() else {
 			return false;
 		};
@@ -316,7 +318,10 @@ impl OAuthFlow {
 					ApiFailureKind::Invalid | ApiFailureKind::Unauthorized
 				) && matches!(failure.status, 400 | 401)
 			}
-			code => Self::REFUSED.contains(&code),
+			code => Self::REFUSED
+				.iter()
+				.chain(self.client.dialect.refused)
+				.any(|refused| *refused == code),
 		}
 	}
 
@@ -365,11 +370,13 @@ impl OAuthFlow {
 			.xok()
 	}
 
-	/// Redeem the `code` a redirect to `redirect_uri` carried.
+	/// Redeem the `code` a redirect to `redirect_uri` carried, asked for with
+	/// `scopes`.
 	async fn redeem_code(
 		&self,
 		code: AuthorizationCode,
 		redirect_uri: &str,
+		scopes: &ScopeSet,
 		pkce: Option<&Pkce>,
 	) -> Result<OAuthSession> {
 		let mut params = vec![
@@ -379,6 +386,9 @@ impl OAuthFlow {
 		];
 		if let Some(pkce) = pkce {
 			params.push(("code_verifier", pkce.verifier().to_string()));
+		}
+		if self.client.dialect.code_scopes {
+			params.push(("scope", self.scope_text(scopes)));
 		}
 		let answer = self
 			.token(
@@ -486,6 +496,12 @@ impl OAuthFlow {
 		let id_name = self.client.dialect.client_id;
 		let client_id = self.client.client_id.to_string();
 		match &self.client.client_auth {
+			ClientAuth::Public
+				if self.client.dialect.revokes_by_basic
+					&& self.client.revoke.as_ref() == Some(url) =>
+			{
+				request = Self::basic(request, &client_id, "")?;
+			}
 			ClientAuth::Public => params.push((id_name, client_id)),
 			ClientAuth::Body(secret) => {
 				let secret = Self::client_secret(secret).await?;
@@ -496,18 +512,7 @@ impl OAuthFlow {
 			ClientAuth::Basic(secret) => {
 				let secret = Self::client_secret(secret).await?;
 				secrets.push(secret.as_str().into());
-				// each half form encoded, as RFC 6749 §2.3.1 has it
-				let pair = [client_id, secret]
-					.iter()
-					.map(|half| {
-						serde_urlencoded::to_string([("", half)])
-							.unwrap_or_default()
-							.trim_start_matches('=')
-							.to_string()
-					})
-					.collect::<Vec<_>>()
-					.join(":");
-				request = KeyPlacement::BasicPair.place(request, &pair)?;
+				request = Self::basic(request, &client_id, &secret)?;
 				secrets.extend(
 					request
 						.headers()
@@ -519,6 +524,16 @@ impl OAuthFlow {
 		}
 
 		// what is asked
+		let in_address = match self.client.token == *url {
+			true => self.client.dialect.token_params,
+			false => &[],
+		};
+		let (asked, params): (Vec<_>, Vec<_>) = params
+			.into_iter()
+			.partition(|(name, _)| in_address.contains(name));
+		request = asked.into_iter().fold(request, |request, (name, value)| {
+			request.with_param(name, &value)
+		});
 		let request = match self.client.json_body {
 			true => {
 				let mut body = Map::default();
@@ -550,6 +565,25 @@ impl OAuthFlow {
 			resend,
 		)
 		.await
+	}
+
+	/// `request` under HTTP Basic, each half form encoded (RFC 6749 §2.3.1).
+	fn basic(
+		request: Request,
+		client_id: &str,
+		secret: &str,
+	) -> Result<Request> {
+		let pair = [client_id, secret]
+			.iter()
+			.map(|half| {
+				serde_urlencoded::to_string([("", half)])
+					.unwrap_or_default()
+					.trim_start_matches('=')
+					.to_string()
+			})
+			.collect::<Vec<_>>()
+			.join(":");
+		KeyPlacement::BasicPair.place(request, &pair)
 	}
 
 	async fn client_secret(secret: &StoredSecret) -> Result<String> {
@@ -647,6 +681,8 @@ mod test {
 	struct Server {
 		answers: Arc<Mutex<Vec<(u16, &'static str)>>>,
 		seen: Arc<Mutex<Vec<(HeaderMap, String)>>>,
+		/// The address of each.
+		addresses: Arc<Mutex<Vec<Url>>>,
 	}
 
 	impl Server {
@@ -656,6 +692,7 @@ mod test {
 			Self {
 				answers: Arc::new(Mutex::new(answers)),
 				seen: default(),
+				addresses: default(),
 			}
 		}
 
@@ -665,6 +702,7 @@ mod test {
 				let this = this.clone();
 				Box::pin(async move {
 					let headers = request.headers().clone();
+					this.addresses.lock().unwrap().push(request.url().clone());
 					let body = request.body.into_string().await?;
 					// a real server takes a moment, so a race has one to lose
 					let wait = time_ext::sleep_millis(5);
@@ -1110,6 +1148,8 @@ mod test {
 					client_id: "client_key",
 					scope_separator: ",",
 					revokes: RevokedToken::Access,
+					code_scopes: true,
+					..default()
 				},
 				..client()
 			})
@@ -1135,6 +1175,7 @@ mod test {
 		flow.sign_in_pasted(&scopes()).await.unwrap();
 		server.form(0)["client_key"].as_str().xpect_eq("beetmania");
 		server.form(0).contains_key("client_id").xpect_false();
+		server.form(0)["scope"].as_str().xpect_eq("read,write");
 
 		let auth = RolledSession::new(flow, stored("SESSION", ""));
 		auth.keep(session("access-1", "refresh-1", 0))
@@ -1142,6 +1183,88 @@ mod test {
 			.unwrap();
 		auth.sign_out().await.unwrap().xpect_true();
 		server.form(2)["token"].as_str().xpect_eq("access-2");
+	}
+
+	/// A server ends a grant in words of its own, and a public client's by its
+	/// id under HTTP Basic.
+	#[beet_core::test]
+	async fn ends_a_grant_in_a_dialect() {
+		let refused = (400, r#"{"error": "invalid_request"}"#);
+		let ended = |dialect: OAuthDialect| async move {
+			let server = Server::new([refused]);
+			let auth = RolledSession::new(
+				server.flow(OAuthClient {
+					dialect,
+					..client()
+				}),
+				stored("SESSION", ""),
+			);
+			auth.keep(session("access-1", "refresh-1", 0))
+				.await
+				.unwrap();
+			let err = token_of(&auth).await.unwrap_err();
+			OAuthSessionError::is_signed_out(&err)
+		};
+		ended(default()).await.xpect_false();
+		ended(OAuthDialect {
+			refused: &["invalid_request"],
+			..default()
+		})
+		.await
+		.xpect_true();
+
+		let server = Server::new([(200, "")]);
+		server
+			.flow(OAuthClient {
+				client_auth: ClientAuth::Public,
+				dialect: OAuthDialect {
+					revokes_by_basic: true,
+					..default()
+				},
+				..client()
+			})
+			.revoke(&session("access-1", "refresh-1", 0))
+			.await
+			.unwrap()
+			.xpect_true();
+		server.form(0).contains_key("client_id").xpect_false();
+		// `beetmania:`
+		server.seen.lock().unwrap()[0]
+			.0
+			.first_raw("authorization")
+			.unwrap()
+			.xpect_eq("Basic YmVldG1hbmlhOg==");
+	}
+
+	/// A token's request says in its address what its server reads there, its
+	/// secrets kept to the body.
+	#[beet_core::test]
+	async fn asks_in_the_address() {
+		let server = Server::new([ROLLED]);
+		server
+			.flow(OAuthClient {
+				client_auth: ClientAuth::Body(stored("SECRET", "hunter2")),
+				dialect: OAuthDialect {
+					token_params: &["grant_type", "refresh_token"],
+					..default()
+				},
+				..client()
+			})
+			.refresh(&session("access-1", "refresh-1", 0))
+			.await
+			.unwrap();
+		let address = server.addresses.lock().unwrap()[0].clone();
+		address
+			.get_param("grant_type")
+			.xpect_eq(Some("refresh_token"));
+		address
+			.get_param("refresh_token")
+			.xpect_eq(Some("refresh-1"));
+		server
+			.form(0)
+			.into_keys()
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["client_id".to_string(), "client_secret".into()]);
 	}
 
 	/// No error, nor anything printed, holds a code, a token or a secret.

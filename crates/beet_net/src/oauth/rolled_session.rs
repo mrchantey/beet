@@ -129,7 +129,7 @@ impl RolledSession {
 			return Err(self.signed_out().into());
 		};
 		match self.flow.refresh(&session).await {
-			Err(err) if OAuthFlow::is_refused(&err) => {
+			Err(err) if self.flow.is_refused(&err) => {
 				warn!(
 					"{} was refused a refresh: {err}",
 					self.slot.secret().describe()
