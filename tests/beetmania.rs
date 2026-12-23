@@ -196,3 +196,21 @@ async fn terminal_renders_full_layout() {
 		.xnot()
 		.xpect_contains("box-sizing");
 }
+
+/// Each page carries a policy naming the hosts the site declares, so a
+/// browser refuses any other.
+#[beet::test]
+async fn a_page_reaches_the_declared_hosts() {
+	let (mut world, _root, router) = site_world().await;
+	world
+		.entity_mut(router)
+		.exchange(html_get("/"))
+		.await
+		.headers
+		.get::<header::ContentSecurityPolicy>()
+		.unwrap()
+		.unwrap()
+		.xpect_eq(
+			"default-src 'self' https://beetmania.beet.org https://cdn.bsky.app 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:",
+		);
+}

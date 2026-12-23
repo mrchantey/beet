@@ -2,7 +2,7 @@ use crate::prelude::*;
 use beet_core::exports::async_channel;
 use beet_core::prelude::*;
 
-/// `sandbox`: hakoniwa, linked (design item 50). The host's own tools read
+/// `sandbox`: hakoniwa, linked (design item 50). The machine's own tools read
 /// only, a fresh `/dev`, `/tmp` and `/run`, and writes confined to the
 /// writable shares, in new user, mount and pid namespaces, and a network
 /// namespace unless the network is open. It carries everything an
@@ -24,7 +24,7 @@ use beet_core::prelude::*;
 pub struct HakoniwaEngine;
 
 impl HakoniwaEngine {
-	/// The host directories the sandbox's root sees, read only.
+	/// The machine's directories the sandbox's root sees, read only.
 	const ROOTFS: [&str; 7] =
 		["/bin", "/etc", "/lib", "/lib64", "/lib32", "/sbin", "/usr"];
 
@@ -42,7 +42,7 @@ impl HakoniwaEngine {
 			.map_err(|err| bevyhow!("sandbox rootfs: {err}"))?
 			.devfsmount("/dev")
 			.tmpfsmount("/tmp")
-			// the host's `/run` is never seen, and a podman inside writes its
+			// the machine's `/run` is never seen, and a podman inside writes its
 			// own state there
 			.tmpfsmount("/run")
 			// a bind's remount keeps the flags its source locks, ie sysfs's
@@ -83,7 +83,7 @@ impl HakoniwaEngine {
 			.cgroups_resources(resources)
 			.cgroups_slice(unit.slice())
 			.cgroups_scope_prefix(unit.prefix());
-		// a podman inside reads which cgroup version the host runs
+		// a podman inside reads which cgroup version the machine runs
 		if environment.ids == UserIds::Subordinate {
 			let (uid, gid) = SubordinateIds::current()?;
 			container.uidmaps(&uid.maps());
@@ -127,9 +127,9 @@ impl HakoniwaEngine {
 	/// it answers as a setup failure.
 	const KILLED: &str = "container received signal SIGKILL";
 
-	/// The host directories holding a tool the fragments name, outside the
+	/// The machine's directories holding a tool the fragments name, outside the
 	/// root and the shares: where `PATH` finds it, and where that resolves
-	/// to, so a host toolchain installed under the home answers inside.
+	/// to, so a toolchain installed under the home answers inside.
 	fn tool_dirs(
 		spec: &EnvironmentSpec,
 		envs: &[(SmolStr, SmolStr)],
@@ -171,7 +171,7 @@ impl HakoniwaEngine {
 	}
 
 	/// `program` as a path: hakoniwa calls `execve`, which searches no
-	/// `PATH`, and the sandbox's `/usr` is the host's, so the host resolves it.
+	/// `PATH`, and the sandbox's `/usr` is the machine's, so the machine resolves it.
 	fn resolve(program: &str, envs: &[(SmolStr, SmolStr)]) -> String {
 		if program.contains('/') {
 			return program.to_string();

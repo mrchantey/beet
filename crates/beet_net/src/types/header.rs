@@ -349,6 +349,35 @@ impl Header for CacheControl {
 }
 
 // ============================================================================
+// ContentSecurityPolicy
+// ============================================================================
+
+/// Typed `Content-Security-Policy` header, the policy a browser enforces on
+/// the page it arrives with.
+///
+/// ```
+/// # use beet_net::prelude::*;
+/// # use beet_net::headers;
+/// let mut map = HeaderMap::new();
+/// map.set::<headers::ContentSecurityPolicy>("default-src 'self'".to_string());
+/// assert_eq!(map.get::<headers::ContentSecurityPolicy>().unwrap().unwrap(), "default-src 'self'");
+/// ```
+pub struct ContentSecurityPolicy;
+
+impl Header for ContentSecurityPolicy {
+	type Value = String;
+	const KEY: &'static str = "content-security-policy";
+
+	fn parse(values: &Vec<String>) -> Result<Self::Value> {
+		values.first().cloned().ok_or_else(|| {
+			bevyhow!("content-security-policy header has no value")
+		})
+	}
+
+	fn serialize(value: String) -> Vec<String> { vec![value] }
+}
+
+// ============================================================================
 // ContentLength
 // ============================================================================
 

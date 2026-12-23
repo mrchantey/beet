@@ -5,7 +5,7 @@ use beet_core::prelude::*;
 /// one per image: `CARGO_BUILD_BUILD_DIR` at `<root>-<digest>`, the
 /// [`Fragment::digest`] of its recipe, since cargo's fingerprint never covers
 /// the system libraries an image links against. An environment on the
-/// host's userland keeps the build directory its cargo config names.
+/// machine's userland keeps the build directory its cargo config names.
 ///
 /// ```text
 /// <Environment name="container" {(PodmanEngine, ImageBuildDir{root:"../../cache/build"})}>

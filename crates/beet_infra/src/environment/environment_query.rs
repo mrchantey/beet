@@ -1,8 +1,10 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// Resolves the environment an entity runs in: the nearest [`Environment`]
-/// at or above it, the [`Fragment`]s beneath that environment, its
+/// at or above it, the [`Fragment`]s beneath that environment, the hosts it
+/// and everything inside it declare ([`AllowedHostsQuery`]), its
 /// [`ImageBuildDir`], and the [`EnvironmentEngine`] at or above it.
 #[derive(SystemParam)]
 pub struct EnvironmentQuery<'w, 's> {
@@ -12,6 +14,7 @@ pub struct EnvironmentQuery<'w, 's> {
 	fragments: Query<'w, 's, &'static Fragment>,
 	nested: Query<'w, 's, (), With<Environment>>,
 	build_dirs: Query<'w, 's, &'static ImageBuildDir>,
+	hosts: AllowedHostsQuery<'w, 's>,
 }
 
 impl EnvironmentQuery<'_, '_> {
@@ -33,6 +36,7 @@ impl EnvironmentQuery<'_, '_> {
 		EnvironmentSpec {
 			environment,
 			fragments,
+			hosts: self.hosts.reached_by(root),
 		}
 		.xok()
 	}
@@ -71,6 +75,7 @@ impl EnvironmentQuery<'_, '_> {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use beet_net::prelude::*;
 
 	/// An environment includes the fragments beneath it in authored order,
 	/// and a nested environment keeps its own.
@@ -80,7 +85,7 @@ mod test {
 		let root = world
 			.spawn((
 				Environment::new("outer", AbsPath::new_unchecked("/tmp")),
-				HostEngine,
+				DirectEngine,
 				children![
 					Fragment::rust(),
 					Fragment::infra(),
@@ -97,7 +102,7 @@ mod test {
 		let (spec, engine) = world
 			.with_state::<EnvironmentQuery, _>(|query| query.resolve(root))
 			.unwrap();
-		engine.id().xpect_eq("host");
+		engine.id().xpect_eq("direct");
 		spec.fragments
 			.iter()
 			.map(|fragment| fragment.name.as_str())
@@ -166,5 +171,36 @@ mod test {
 					.into(),
 			));
 		spec.fragments.len().xpect_eq(2);
+	}
+
+	/// A closed environment is refused where something inside it declares a
+	/// host, naming each, and an open one reaches them.
+	#[beet_core::test]
+	fn a_closed_environment_reaches_no_declared_host() {
+		let mut world = InfraPlugin::world();
+		let spawn = |world: &mut World, network: Network| {
+			world
+				.spawn((
+					Environment::new("frame", AbsPath::new_unchecked("/tmp"))
+						.with_network(network),
+					children![(Fragment::rust(), children![
+						AllowedHosts::new([HostPattern::new("example.org")])
+					])],
+				))
+				.id()
+		};
+		let closed = spawn(&mut world, Network::Closed);
+		let open = spawn(&mut world, Network::Open);
+		let (closed, open) = world.with_state::<EnvironmentQuery, _>(|query| {
+			(query.spec(closed).unwrap(), query.spec(open).unwrap())
+		});
+		closed
+			.refuse_unreachable_hosts()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"environment frame is closed, yet reaches hosts its gateway refuses: example.org",
+			);
+		open.refuse_unreachable_hosts().xpect_ok();
 	}
 }

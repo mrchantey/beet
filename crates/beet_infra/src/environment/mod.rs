@@ -1,7 +1,10 @@
-//! Environments: where a runner's process runs, and the engines that provision them.
+//! Environments: where a process runs, ie a runner's, and the engines that
+//! provision them.
 //!
 //! An environment is an entity: its [`Environment`] declaration, the
-//! [`Fragment`]s beneath it that it shares with other environments, and an
+//! [`Fragment`]s beneath it that it shares with other environments, the
+//! hosts it and everything inside it declare they reach ([`AllowedHosts`],
+//! refused at provision where its network is closed), and an
 //! engine component beside it or on an ancestor. Each engine component lands
 //! the erased [`EnvironmentEngine`] on its entity, which verifies or builds
 //! the environment and starts a process in it with a live two-way stream,
@@ -13,7 +16,7 @@
 //!
 //! | Engine | Kind | Provisioned by | Refuses |
 //! | --- | --- | --- | --- |
-//! | [`HostEngine`] | `host`, the machine as it is | verifying its tools | a closed network, a read only share, a mask |
+//! | [`DirectEngine`] | `direct`, the machine as it is | verifying its tools | a closed network, a read only share, a mask |
 //! | [`HakoniwaEngine`] | `sandbox`, linked | verifying its tools | nothing |
 //! | [`PodmanEngine`] | `container`, driven as a binary | building its image | subordinate ids |
 //!
@@ -23,6 +26,7 @@
 //! beneath: `sandbox provision`, `container run -- cargo test`. Each is
 //! declared as markup, `examples/infra/environments.bsx` declaring a
 //! runner's three.
+mod direct;
 mod environment;
 mod environment_actions;
 mod environment_engine;
@@ -31,10 +35,10 @@ mod environment_unit;
 mod fragment;
 #[cfg(all(feature = "env_sandbox", target_os = "linux"))]
 mod hakoniwa;
-mod host;
 mod image_build_dir;
 mod podman;
 
+pub use direct::*;
 pub use environment::*;
 pub use environment_actions::*;
 pub use environment_engine::*;
@@ -43,6 +47,5 @@ pub use environment_unit::*;
 pub use fragment::*;
 #[cfg(all(feature = "env_sandbox", target_os = "linux"))]
 pub use hakoniwa::*;
-pub use host::*;
 pub use image_build_dir::*;
 pub use podman::*;

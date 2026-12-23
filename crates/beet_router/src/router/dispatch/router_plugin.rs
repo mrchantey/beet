@@ -110,6 +110,8 @@ impl Plugin for RouterPlugin {
 			.register_type::<NoCacheHeaders>()
 			.register_type::<CacheHeaders>()
 			.register_type::<CacheHeadersMiddleware>()
+			// a page's policy, from the hosts its site declares
+			.register_type::<AllowedHostsPolicy>()
 			.register_type::<CorsHandler>()
 			.register_type::<CorsConfig>()
 			// the strict url space, refusing a param its route does not take

@@ -79,7 +79,7 @@ impl Plugin for InfraPlugin {
 		app.register_type::<crate::prelude::Environment>()
 			.register_type::<crate::prelude::Fragment>()
 			.register_type::<crate::prelude::ImageBuildDir>()
-			.register_type::<crate::prelude::HostEngine>()
+			.register_type::<crate::prelude::DirectEngine>()
 			.register_type::<crate::prelude::PodmanEngine>()
 			.register_type::<crate::prelude::ProvisionEnvironment>()
 			.register_type::<crate::prelude::RunInEnvironment>()

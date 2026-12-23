@@ -1,10 +1,10 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// `host`: no isolation, the machine as arch-config provisions it. Outside the
-/// gateway (design item 60), so it carries every device and the operator's
-/// own subordinate ids, and can never close the network, hold a share read
-/// only or mask a path.
+/// `direct`: no isolation, its processes started directly on the machine as
+/// arch-config provisions it. Outside the gateway (design item 60), so it
+/// carries every device and the operator's own subordinate ids, and can never
+/// close the network, hold a share read only or mask a path.
 ///
 /// On Linux each process runs in a transient systemd user scope of its own,
 /// its [`EnvironmentUnit`], which holds the environment's memory ceiling
@@ -13,13 +13,13 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = EnvironmentEngine::on_insert::<Self>)]
-pub struct HostEngine;
+pub struct DirectEngine;
 
-impl EnvironmentEngineProvider for HostEngine {
-	fn id(&self) -> &'static str { "host" }
+impl EnvironmentEngineProvider for DirectEngine {
+	fn id(&self) -> &'static str { "direct" }
 
 	fn limits(&self) -> EngineLimits {
-		// a host process holds the machine's network and every path the
+		// a direct process holds the machine's network and every path the
 		// operator can write, whatever it declares
 		EngineLimits {
 			no_closed_network: true,
@@ -67,7 +67,7 @@ impl EnvironmentEngineProvider for HostEngine {
 	}
 }
 
-impl HostEngine {
+impl DirectEngine {
 	/// Spawns `process` as it is, its stdio piped, `kill` held by its exit
 	/// beside the process itself: how every engine driven as a binary starts
 	/// that binary. With `sweep`, `kill` also runs once the process exits,

@@ -26,6 +26,11 @@ impl Plugin for NetPlugin {
 		app.install_types::<MdnsBrowserPlugin>()
 			.register_type::<MdnsBrowser>()
 			.register_type::<MdnsAdvertiser>();
+		// the hosts an environment reaches, ie
+		// `<Router {AllowedHosts{hosts:["example.org"]}}>`
+		app.register_type::<AllowedHosts>()
+			.register_type::<AllowedPorts>()
+			.register_type::<HostPattern>();
 		// the external-process leaf, its relative `cwd` resolved against a
 		// local store; native std only, since it spawns a child process
 		#[cfg(all(feature = "std", not(target_arch = "wasm32")))]

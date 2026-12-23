@@ -2,8 +2,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// `container`: rootless podman, driven as a binary (design item 50). Its own
-/// tools from an image built off the environment's fragments, the host's
-/// kernel, and the host's own user inside (`--userns=keep-id`), so what it
+/// tools from an image built off the environment's fragments, the machine's
+/// kernel, and the machine's own user inside (`--userns=keep-id`), so what it
 /// writes to a share is the operator's. It cannot map subordinate ids, which
 /// a rootless podman inside would need.
 ///
@@ -34,7 +34,7 @@ impl PodmanEngine {
 			format!("--name={name}").into(),
 			"--interactive".into(),
 			"--userns=keep-id".into(),
-			// a share keeps the host's labels, never relabelled per container
+			// a share keeps the machine's labels, never relabelled per container
 			"--security-opt=label=disable".into(),
 		];
 		args.extend(environment.shares.iter().map(|share| {
@@ -143,14 +143,14 @@ impl EnvironmentEngineProvider for PodmanEngine {
 					remove,
 				));
 				Box::pin(async move {
-					HostEngine::spawn(process, kill?, true, Some((unit, scope)))
+					DirectEngine::spawn(process, kill?, true, Some((unit, scope)))
 				})
 			} else {
 				let _ = unit;
 				let kill = KillOnDrop::command(remove);
 				// `--rm` removes a container whose process exited
 				Box::pin(async move {
-					HostEngine::spawn(process, kill?, false, None)
+					DirectEngine::spawn(process, kill?, false, None)
 				})
 			}
 		}

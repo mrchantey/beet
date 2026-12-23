@@ -1,4 +1,4 @@
-# The `rust` fragment as an image: the toolchain the host's runner builds with,
+# The `rust` fragment as an image: the toolchain the machine's runner builds with,
 # so a container builds what a sandbox builds, byte for byte.
 FROM docker.io/library/debian:trixie-slim
 RUN apt-get update \

@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// Where a runner's process runs: the paths, network, home and variables an
 /// entity's processes see. Its engine is a component beside it or on an
@@ -13,7 +14,7 @@ use beet_core::prelude::*;
 /// let entity = world
 /// 	.spawn((
 /// 		Environment::new("rust", AbsPath::new_unchecked("/tmp")),
-/// 		HostEngine,
+/// 		DirectEngine,
 /// 		children![Fragment::rust()],
 /// 	))
 /// 	.id();
@@ -37,7 +38,7 @@ use beet_core::prelude::*;
 /// </Environment>
 /// ```
 ///
-/// A path is shared at the path it has on the host, so a runner is one tree
+/// A path is shared at the path it has on the machine, so a runner is one tree
 /// at one path in every environment and a link in a message still opens.
 #[derive(Debug, Clone, Default, SetWith, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -47,11 +48,11 @@ pub struct Environment {
 	pub name: SmolStr,
 	/// The home a process inside sees, ie a runner's `home/`.
 	pub home: AbsPath,
-	/// Host paths visible inside, at the same path.
+	/// Paths on the machine visible inside, at the same path.
 	#[set_with(skip)]
 	pub shares: Vec<SharedPath>,
-	/// Host paths hidden inside by an empty directory, where an environment
-	/// seeing the host's own tree would otherwise see them, ie a config the
+	/// Paths on the machine hidden inside by an empty directory, where an environment
+	/// seeing the machine's own tree would otherwise see them, ie a config the
 	/// user namespace shows owned by `nobody`, which ssh refuses.
 	#[set_with(skip)]
 	pub masks: Vec<AbsPath>,
@@ -59,14 +60,14 @@ pub struct Environment {
 	pub network: Network,
 	/// The user ids a process inside holds.
 	pub ids: UserIds,
-	/// The host's variables a process inside starts with as the host holds
-	/// them, ie `PATH` or `USER`; one the host lacks stays unset.
+	/// The machine's variables a process inside starts with as the machine holds
+	/// them, ie `PATH` or `USER`; one the machine lacks stays unset.
 	#[set_with(skip)]
 	pub inherit: Vec<SmolStr>,
 	/// Variables every process inside starts with, over any inherited.
 	#[set_with(skip)]
 	pub envs: HashMap<SmolStr, SmolStr>,
-	/// Variables holding a host path, ie `RUSTUP_HOME`, authored as any path
+	/// Variables holding a path on the machine, ie `RUSTUP_HOME`, authored as any path
 	/// is so the value is absolute wherever the declaration is read.
 	#[set_with(skip)]
 	pub env_paths: HashMap<SmolStr, AbsPath>,
@@ -81,11 +82,11 @@ pub struct Environment {
 	pub slice: Option<SmolStr>,
 }
 
-/// A host path visible inside an environment, at the same path.
+/// A path on the machine visible inside an environment, at the same path.
 #[derive(Debug, Clone, Default, Reflect)]
 #[reflect(Default)]
 pub struct SharedPath {
-	/// The path, on the host and inside.
+	/// The path, on the machine and inside.
 	pub path: AbsPath,
 	/// Whether a process inside may write it.
 	pub writable: bool,
@@ -98,9 +99,9 @@ pub enum Network {
 	/// Nothing.
 	#[default]
 	Closed,
-	/// The host's network, unfiltered.
+	/// The machine's network, unfiltered.
 	Open,
-	/// Only the gateway, a unix socket on the host seen inside at the same
+	/// Only the gateway, a unix socket on the machine seen inside at the same
 	/// path.
 	Gateway {
 		/// The gateway's socket.
@@ -127,7 +128,7 @@ impl Environment {
 		Self::default().with_name(name).with_home(home)
 	}
 
-	/// Shares a host path at the same path.
+	/// Shares a path on the machine at the same path.
 	pub fn with_share(mut self, path: AbsPath, writable: bool) -> Self {
 		self.shares.push(SharedPath { path, writable });
 		self
@@ -139,7 +140,7 @@ impl Environment {
 		self
 	}
 
-	/// Passes the host's `key` in as the host holds it.
+	/// Passes the machine's `key` in as the machine holds it.
 	pub fn with_inherit(mut self, key: impl Into<SmolStr>) -> Self {
 		self.inherit.push(key.into());
 		self
@@ -155,7 +156,7 @@ impl Environment {
 		self
 	}
 
-	/// Sets a variable holding a host path.
+	/// Sets a variable holding a path on the machine.
 	pub fn with_env_path(
 		mut self,
 		key: impl Into<SmolStr>,
@@ -175,11 +176,29 @@ pub struct EnvironmentSpec {
 	pub environment: Environment,
 	/// The fragments it includes.
 	pub fragments: Vec<Fragment>,
+	/// The hosts it and everything inside it declare they reach, `None`
+	/// where nothing declares any.
+	pub hosts: Option<AllowedHosts>,
 }
 
 impl EnvironmentSpec {
 	/// The environment's name.
 	pub fn name(&self) -> &str { &self.environment.name }
+
+	/// Refuses a closed environment whose declarations reach any host,
+	/// naming each. An open one reaches them, and one behind the gateway
+	/// reaches what the gateway enforces, which is this declaration.
+	pub fn refuse_unreachable_hosts(&self) -> Result {
+		match (&self.environment.network, &self.hosts) {
+			(Network::Closed, Some(hosts)) => AllowedHosts::default()
+				.with_ports(AllowedPorts(Vec::new()))
+				.refuse_beyond(hosts)
+				.map_err(|err| {
+					bevyhow!("environment {} is closed, yet {err}", self.name())
+				}),
+			_ => Ok(()),
+		}
+	}
 
 	/// Every tool its fragments name.
 	pub fn tools(&self) -> impl Iterator<Item = &Tool> {
@@ -206,7 +225,7 @@ impl EnvironmentSpec {
 	}
 
 	/// The variables a process inside starts with, each over the last: the
-	/// host's it inherits, its own, its paths, `HOME`, then the process's.
+	/// machine's it inherits, its own, its paths, `HOME`, then the process's.
 	pub fn process_envs(
 		&self,
 		process: &ChildProcess,

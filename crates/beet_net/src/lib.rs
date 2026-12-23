@@ -10,6 +10,9 @@ beet_core::test_main!();
 
 /// Transport-agnostic request/response wire types — the no_std core.
 mod types;
+// The hosts an environment reaches, whatever enforces them: a proxy's
+// decider or a page's policy.
+mod allowed_hosts;
 // An account's PDS as a provider, and the converge over it. The family rides
 // `dag_cbor`; its network half is behind `atproto` inside the module.
 #[cfg(feature = "dag_cbor")]
@@ -121,6 +124,7 @@ pub mod prelude {
 
 	#[cfg(feature = "action")]
 	pub use crate::actions::*;
+	pub use crate::allowed_hosts::*;
 	#[cfg(feature = "dag_cbor")]
 	pub use crate::atproto::*;
 	pub use crate::byte_stream::*;

@@ -42,7 +42,7 @@ pub async fn ProvisionEnvironment(
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn RunInEnvironment(
-	/// The directory the command starts in, a host path at the same path
+	/// The directory the command starts in, a path on the machine at the same path
 	/// inside, by default the environment's home.
 	#[param]
 	cwd: Option<AbsPath>,
@@ -112,17 +112,17 @@ mod test {
 			.await
 	}
 
-	/// Calls `action` beneath a host environment including `fragment`.
+	/// Calls `action` beneath a direct environment including `fragment`.
 	async fn call(
 		fragment: Fragment,
 		action: impl Bundle,
 		request: Request,
 	) -> Result<Response> {
-		call_on(HostEngine, environment(), fragment, action, request).await
+		call_on(DirectEngine, environment(), fragment, action, request).await
 	}
 
 	/// An environment in the temp dir, reaching the network, its processes
-	/// finding the host's own tools.
+	/// finding the machine's own tools.
 	fn environment() -> Environment {
 		Environment::new("test", AbsPath::new(std::env::temp_dir()).unwrap())
 			.with_network(Network::Open)
@@ -181,7 +181,7 @@ mod test {
 	/// Each engine a case runs on, as the component landing it.
 	#[derive(Debug, Clone, Copy, PartialEq)]
 	enum Engine {
-		Host,
+		Direct,
 		#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
 		Sandbox,
 		Container,
@@ -191,7 +191,7 @@ mod test {
 		/// Every engine this build holds.
 		fn all() -> Vec<Self> {
 			vec![
-				Self::Host,
+				Self::Direct,
 				#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
 				Self::Sandbox,
 				Self::Container,
@@ -233,9 +233,9 @@ mod test {
 			request: Request,
 		) -> Result<Response> {
 			match self {
-				Self::Host => {
+				Self::Direct => {
 					call_on(
-						HostEngine,
+						DirectEngine,
 						environment,
 						Self::fragment(),
 						action,
@@ -272,7 +272,7 @@ mod test {
 		/// first.
 		async fn handle(self, spec: &EnvironmentSpec) -> EnvironmentEngine {
 			match self {
-				Self::Host => EnvironmentEngine::new(HostEngine),
+				Self::Direct => EnvironmentEngine::new(DirectEngine),
 				#[cfg(all(feature = "env_sandbox", target_os = "linux"))]
 				Self::Sandbox => EnvironmentEngine::new(HakoniwaEngine),
 				Self::Container => {
@@ -308,6 +308,7 @@ mod test {
 			let spec = EnvironmentSpec {
 				environment: environment.clone(),
 				fragments: vec![Self::fragment()],
+				hosts: None,
 			};
 			EnvironmentEngine::new(PodmanEngine)
 				.build(&spec)
@@ -329,13 +330,13 @@ mod test {
 		false
 	}
 
-	/// A share a case reads back on the host.
+	/// A share a case reads back on the machine.
 	fn read(dir: &TempDir, name: &str) -> String {
 		fs_ext::read_to_string(dir.path().join(name)).unwrap_or_default()
 	}
 
-	/// A closed network reaches nothing, not even the host's loopback, where
-	/// an open one does; `host` refuses to close it.
+	/// A closed network reaches nothing, not even the machine's loopback, where
+	/// an open one does; `direct` refuses to close it.
 	// the first case to reach `container` builds its image
 	#[beet_core::test(timeout_ms = 300_000)]
 	async fn closes_the_network() {
@@ -355,7 +356,7 @@ mod test {
 			let closed =
 				engine.run(open.with_network(Network::Closed), &connect);
 			match engine {
-				Engine::Host => closed
+				Engine::Direct => closed
 					.await
 					.unwrap_err()
 					.to_string()
@@ -370,7 +371,7 @@ mod test {
 	}
 
 	/// A network closed but for the gateway reaches its socket and nothing
-	/// else; `host` refuses it.
+	/// else; `direct` refuses it.
 	// the first case to reach `container` builds its image
 	#[beet_core::test(timeout_ms = 300_000)]
 	async fn reaches_the_gateway_alone() {
@@ -402,7 +403,7 @@ mod test {
 				format!("sh -c 'printf ping | socat - UNIX-CONNECT:{socket}'");
 			let asked = engine.run(environment.clone(), &ask);
 			match engine {
-				Engine::Host => {
+				Engine::Direct => {
 					asked.await.unwrap_err().to_string().xpect_contains(
 						format!(
 							"cannot carry: a network reaching {socket} alone"
@@ -424,12 +425,12 @@ mod test {
 		}
 	}
 
-	/// A writable share lands what is written inside as the host itself
-	/// would write it, and a read only one refuses a write; `host` refuses
+	/// A writable share lands what is written inside as the machine itself
+	/// would write it, and a read only one refuses a write; `direct` refuses
 	/// a read only share.
 	// the first case to reach `container` builds its image
 	#[beet_core::test(timeout_ms = 300_000)]
-	async fn shares_with_the_hosts_mode() {
+	async fn shares_with_the_machines_mode() {
 		use std::os::unix::fs::MetadataExt;
 		for engine in Engine::all() {
 			let dir = TempDir::new().unwrap();
@@ -440,7 +441,7 @@ mod test {
 				.await
 				.unwrap();
 			read(&dir, "written").xpect_eq("inside\n");
-			fs_ext::write(dir.path().join("reference"), "host").unwrap();
+			fs_ext::write(dir.path().join("reference"), "machine").unwrap();
 			let metadata = |name: &str| {
 				std::fs::metadata(dir.path().join(name).as_str()).unwrap()
 			};
@@ -457,7 +458,7 @@ mod test {
 			);
 			let refused = engine.run(read_only, &overwrite);
 			match engine {
-				Engine::Host => {
+				Engine::Direct => {
 					refused.await.unwrap_err().to_string().xpect_contains(
 						format!(
 							"cannot carry: the read only share {}",
@@ -475,7 +476,7 @@ mod test {
 		}
 	}
 
-	/// A masked path is empty inside; `host` refuses to mask.
+	/// A masked path is empty inside; `direct` refuses to mask.
 	// the first case to reach `container` builds its image
 	#[beet_core::test(timeout_ms = 300_000)]
 	async fn masks_a_path() {
@@ -489,7 +490,7 @@ mod test {
 				&list,
 			);
 			match engine {
-				Engine::Host => {
+				Engine::Direct => {
 					listed.await.unwrap_err().to_string().xpect_contains(
 						format!("cannot carry: the mask {masked}"),
 					);
@@ -544,6 +545,7 @@ mod test {
 		let slice = EnvironmentUnit::new(&EnvironmentSpec {
 			environment: Environment::default(),
 			fragments: default(),
+			hosts: None,
 		})
 		.slice()
 		.to_string();
@@ -552,6 +554,7 @@ mod test {
 			let spec = EnvironmentSpec {
 				environment: Engine::environment(&dir),
 				fragments: vec![Engine::fragment()],
+				hosts: None,
 			};
 			let process = engine
 				.handle(&spec)
@@ -607,6 +610,7 @@ mod test {
 			let spec = EnvironmentSpec {
 				environment: Engine::environment(&dir),
 				fragments: vec![Engine::fragment()],
+				hosts: None,
 			};
 			let process = engine
 				.handle(&spec)
@@ -668,7 +672,7 @@ mod test {
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn runs_podman_inside_a_sandbox() {
 		let dir = TempDir::new().unwrap();
-		// a root of links into the host's `/usr`, bound read only, so no
+		// a root of links into the machine's `/usr`, bound read only, so no
 		// image is pulled
 		let rootfs = dir.path().join("rootfs");
 		fs_ext::create_dir_all(rootfs.join("usr")).unwrap();
@@ -710,7 +714,7 @@ mod test {
 		let installable = Tool::new("marker", ["test", "-f", "marker"])
 			.with_install(["touch", "marker"]);
 		call_on(
-			HostEngine,
+			DirectEngine,
 			Engine::environment(&dir),
 			Fragment {
 				name: "installs".into(),
@@ -726,7 +730,7 @@ mod test {
 			.unwrap()
 			.xpect_true();
 		call_on(
-			HostEngine,
+			DirectEngine,
 			Engine::environment(&dir),
 			Fragment {
 				name: "unfixable".into(),

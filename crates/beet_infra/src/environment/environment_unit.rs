@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// killed with it, and a kill at the ceiling is answered as one rather than
 /// as a bare exit 137.
 ///
-/// `host` and `container` start their process through `systemd-run --scope`
+/// `direct` and `container` start their process through `systemd-run --scope`
 /// ([`wrap`](Self::wrap)), `sandbox` has hakoniwa make the scope with the
 /// same slice and prefix. An environment declaring its
 /// [`slice`](Environment::slice) runs there instead, ie a test proving a
@@ -270,6 +270,7 @@ mod test {
 		EnvironmentSpec {
 			environment,
 			fragments: default(),
+			hosts: None,
 		}
 	}
 

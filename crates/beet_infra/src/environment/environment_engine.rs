@@ -11,7 +11,7 @@ use beet_net::prelude::*;
 use std::sync::Arc;
 
 /// The engine an [`Environment`] runs on: the erased handle every engine
-/// component ([`HostEngine`], [`HakoniwaEngine`], [`PodmanEngine`]) lands on
+/// component ([`DirectEngine`], [`HakoniwaEngine`], [`PodmanEngine`]) lands on
 /// its entity, resolved by ancestry as a [`BlobStore`] is, so one engine
 /// declared on a runner serves every environment beneath it and a consumer
 /// never names an engine.
@@ -29,13 +29,13 @@ pub struct EnvironmentEngine {
 /// 58). Its futures own what they read, so a provider clones the
 /// [`EnvironmentSpec`] parts it needs.
 pub trait EnvironmentEngineProvider: 'static + Send + Sync {
-	/// Names the engine, ie `host`, `sandbox`, `container`.
+	/// Names the engine, ie `direct`, `sandbox`, `container`.
 	fn id(&self) -> &'static str;
 
 	/// What this engine cannot carry, refused at provision.
 	fn limits(&self) -> EngineLimits;
 
-	/// Builds what a built engine runs: an image, nothing for `host` and
+	/// Builds what a built engine runs: an image, nothing for `direct` and
 	/// `sandbox`.
 	fn build(&self, spec: &EnvironmentSpec) -> SendBoxedFuture<Result>;
 
@@ -109,11 +109,13 @@ impl EnvironmentEngine {
 	}
 
 	/// Builds `spec` where it is built, then proves every tool and device it
-	/// declares by probing from inside, installing a tool into the
+	/// declares by probing from inside, refusing first a closed network its
+	/// declarations reach past, installing a tool into the
 	/// environment's home where it declares how, and refusing with all that
 	/// is still missing.
 	pub async fn provision(&self, spec: &EnvironmentSpec) -> Result {
 		self.limits().refuse(spec)?;
+		spec.refuse_unreachable_hosts()?;
 		self.build(spec).await?;
 		let mut missing = Vec::new();
 		for device in spec.devices() {
@@ -575,8 +577,9 @@ mod test {
 			fragments: vec![Fragment::devices("board", [
 				AbsPath::new_unchecked("/dev/ttyACM0"),
 			])],
+			hosts: None,
 		};
-		HostEngine
+		DirectEngine
 			.limits()
 			.refuse(&spec)
 			.unwrap_err()
