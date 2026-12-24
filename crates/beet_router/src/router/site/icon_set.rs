@@ -765,8 +765,8 @@ mod test {
 		.into_rgba8()
 	}
 
-	// encodes the whole set twice, past the default budget under a loaded
-	// debug build
+	// this case and the three below encode the whole set twice, past the default
+	// budget under a loaded debug build
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn derives_the_set_idempotently() {
 		// wider than tall, so the square icons letterbox it
@@ -803,7 +803,7 @@ mod test {
 		outputs(&store).await.xpect_eq(first);
 	}
 
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn regenerates_a_changed_source() {
 		let (mut world, entity, store) = setup(png(512, 512, 0));
 		ensure(&mut world, entity, &store).await;
@@ -821,7 +821,7 @@ mod test {
 
 	/// A rebrand regenerates the set, whose padding and manifest wear the
 	/// theme, though no source changed.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn regenerates_a_rebrand() {
 		let (mut world, entity, store) = setup(png(512, 512, 0));
 		ensure(&mut world, entity, &store).await;
@@ -837,7 +837,7 @@ mod test {
 			));
 	}
 
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn restores_a_deleted_icon() {
 		let (mut world, entity, store) = setup(png(512, 512, 0));
 		ensure(&mut world, entity, &store).await;

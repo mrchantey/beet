@@ -17,7 +17,8 @@ const PATH: &str = "_script-sandbox";
 /// document inline, which such a policy stops from starting. With it a page
 /// needs only to let its own origin be framed (`frame-src 'self'`).
 ///
-/// The address names the document's own hash, so it is cached for good.
+/// The address names a hash of the document and its policy, so the response is
+/// cached for good.
 ///
 /// ```bsx
 /// <Router>
@@ -28,8 +29,10 @@ const PATH: &str = "_script-sandbox";
 pub fn ServeScriptSandbox() -> Result<impl Bundle> {
 	let document = ScriptSandbox::document();
 	let policy = ScriptSandbox::policy()?;
-	let src =
-		format!("/{PATH}?v={}", digest_ext::stable_id(document.as_bytes()));
+	// the policy is cached with the document, so a change to either moves it
+	let version =
+		digest_ext::stable_id(format!("{policy}{document}").as_bytes());
+	let src = format!("/{PATH}?v={version}");
 	(
 		route::exchange(
 			PATH,
@@ -156,7 +159,7 @@ mod browser_test {
 	/// every request beneath `/canary` counted in `log`.
 	async fn serve(log: &Store<Vec<String>>) -> PageHarness {
 		let log = log.clone();
-		let mut page = PageHarness::serve(
+		let page = PageHarness::serve(
 			RouterPlugin,
 			(Router, children![
 				route::exchange(
@@ -237,7 +240,7 @@ mod browser_test {
 			.as_map_mut()
 			.unwrap()
 			.insert(document.0, Value::Str(document.1.into()));
-		page.evaluate_value(&format!(
+		page.evaluate(&format!(
 			"run({})",
 			json_ext::to_string(&options).unwrap()
 		))
@@ -277,15 +280,15 @@ mod browser_test {
 	#[beet_core::test(timeout_ms = 60_000)]
 	#[ignore = "smoketest: chromedriver"]
 	async fn has_no_origin_at_the_top_level() {
-		let mut page = serve(&default()).await;
+		let page = serve(&default()).await;
 		let storage = "(() => { try { localStorage.setItem('key', 'val'); \
 			 return origin } catch (err) { return origin + ' ' + err.name } })()";
-		page.evaluate_value(storage)
+		page.evaluate(storage)
 			.await
 			.unwrap()
 			.xpect_eq(Value::Str(page.url().into()));
 		page.goto(&sandbox_src()).await.unwrap();
-		page.evaluate_value(storage)
+		page.evaluate(storage)
 			.await
 			.unwrap()
 			.xpect_eq(value!("null SecurityError"));
