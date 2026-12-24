@@ -220,11 +220,13 @@ so writing it would let a script widen its own",
 ///
 /// Every field is enforced by the embedded engine, which can interrupt and cap a
 /// running script directly. A host-realm backend enforces what its host allows
-/// and documents the rest as not provided: a sandboxed iframe, for instance,
-/// cannot be terminated mid-loop, so its module doc states [`timeout`] as an
-/// unenforced guarantee rather than pretending otherwise.
+/// and documents the rest as not provided: a browser's sandboxed worker is
+/// stopped at its [`timeout`], for instance, where nothing caps its heap, so its
+/// module doc states [`memory`] as an unenforced guarantee rather than pretending
+/// otherwise.
 ///
 /// [`timeout`]: Self::timeout
+/// [`memory`]: Self::memory
 #[derive(
 	Debug, Clone, Copy, PartialEq, Eq, Reflect, Serialize, serde::Deserialize,
 )]

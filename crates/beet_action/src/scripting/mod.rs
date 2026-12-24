@@ -10,6 +10,8 @@ mod script_action;
 #[cfg(feature = "scripting")]
 mod script_config;
 #[cfg(feature = "scripting")]
+mod script_sandbox;
+#[cfg(feature = "scripting")]
 pub use drawing_script::*;
 #[cfg(feature = "scripting")]
 pub use script::*;
@@ -17,6 +19,8 @@ pub use script::*;
 pub use script_action::*;
 #[cfg(feature = "scripting")]
 pub use script_config::*;
+#[cfg(feature = "scripting")]
+pub use script_sandbox::*;
 
 // The behavior-tree front-end: the `OutcomeScript` marker every `RunScript`
 // requires, which is all it takes to make a script a leaf.
@@ -62,8 +66,8 @@ mod quickjs_backend;
 pub(crate) use quickjs_backend::run_quickjs;
 
 // The browser fallback, compiled only when the embedded engine is absent: a
-// sandboxed iframe borrows its isolation from the tab, so a browser binary runs
-// scripts with no engine compiled in.
+// worker in a sandboxed iframe borrows its isolation from the browser, so a
+// browser binary runs scripts with no engine compiled in.
 #[cfg(all(
 	feature = "scripting",
 	feature = "std",

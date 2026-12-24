@@ -631,6 +631,12 @@ mod test {
 		.xpect_eq(vec!["undefined".to_string(); 4]);
 	}
 
+	/// Its failure is the one a browser's sandbox gives.
+	#[beet_core::test]
+	async fn a_host_global_is_a_reference_error() {
+		crate::scripting::test_ext::host_globals_are_reference_errors().await;
+	}
+
 	/// A runaway loop is cut off at the wall-clock deadline by the interrupt
 	/// handler, and the host is unharmed: the next script runs normally.
 	#[beet_core::test]
