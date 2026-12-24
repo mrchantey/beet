@@ -184,10 +184,15 @@ impl PlanIndex {
 			.filter(|name| !name.is_empty())
 	}
 
-	/// The body of `text`'s Next section, the lines between its `## Next`
-	/// heading and the next heading of its level or above, a fenced block's
-	/// lines never read as one. `None` where it has none.
+	/// The body of `text`'s Next section ([`Self::section`]).
 	pub fn next_section(text: &str) -> Option<&str> {
+		Self::section(text, Self::NEXT)
+	}
+
+	/// The body of the section of `text` headed `## <heading>`, the lines
+	/// between it and the next heading of its level or above, a fenced
+	/// block's lines never read as one. `None` where it has none.
+	pub fn section<'a>(text: &'a str, heading: &str) -> Option<&'a str> {
 		let mut fenced = false;
 		let mut start = None;
 		let mut offset = 0;
@@ -201,7 +206,7 @@ impl PlanIndex {
 				match start {
 					Some(start) => return Some(text[start..offset].trim()),
 					None if trimmed.trim_start_matches('#').trim()
-						== Self::NEXT && trimmed.starts_with("## ") =>
+						== heading && trimmed.starts_with("## ") =>
 					{
 						start = Some(offset + line.len());
 					}

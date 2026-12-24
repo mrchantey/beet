@@ -6,7 +6,8 @@ use bevy::time::common_conditions::on_real_timer;
 /// Registers the factory's widgets, the inbox's [`OpenReviews`],
 /// [`PlanNexts`] and [`Runners`] and a plan page's [`PlanGoals`], and the
 /// rules laying out what they show, and the sessions its service holds
-/// ([`RunnerSessions`]) and the command starting one ([`StartPlan`]).
+/// ([`RunnerSessions`]), the command starting one ([`StartPlan`]) and the
+/// window onto them ([`SessionWindow`]).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FactoryPlugin;
 
@@ -17,18 +18,48 @@ pub const PLAN_NEXT: ClassName = ClassName::new_static("plan-next");
 /// A plan page's parent goal and child goals ([`PlanGoals`]).
 pub const PLAN_GOALS: ClassName = ClassName::new_static("plan-goals");
 
+/// A [`SessionWindow`]'s row, the list beside the session chosen.
+pub const SESSIONS: ClassName = ClassName::new_static("sessions");
+
+/// The list of sessions ([`SessionList`]).
+pub const SESSION_LIST: ClassName = ClassName::new_static("session-list");
+
+/// The session chosen, its transcript scrolling above its composer.
+pub const SESSION_WINDOW: ClassName = ClassName::new_static("session-window");
+
+/// A review's decisions in a session's window ([`SessionDecisions`]).
+pub const SESSION_DECISIONS: ClassName =
+	ClassName::new_static("session-decisions");
+
+/// One option of a decision, its button beside what it means.
+pub const DECISION_OPTION: ClassName = ClassName::new_static("decision-option");
+
 impl Plugin for FactoryPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(OpenReviews, PlanNexts, PlanGoals, Runners)>()
+		app.install_types::<(
+			OpenReviews,
+			PlanNexts,
+			PlanGoals,
+			Runners,
+			SessionWindow,
+		)>()
 			.register_type::<RunnerSessions>()
 			.register_type::<RunnerSession>()
 			.register_type::<SessionState>()
 			.register_type::<StartPlan>()
+			.register_type::<SessionList>()
+			.register_type::<SessionDecisions>()
 			.add_systems(
 				Update,
 				(
 					crate::runner_session::tend_sessions
-						.run_if(Self::every(Duration::from_secs(2))),
+						.run_if(Self::every(RunnerSessions::TEND)),
+					(
+						crate::session_list::refresh_session_lists,
+						crate::decision::refresh_decisions,
+					)
+						.after(crate::runner_session::tend_sessions)
+						.run_if(Self::every(RunnerSessions::TEND)),
 					crate::runner_session::refresh_factories
 						.run_if(Self::every(Duration::from_secs(120))),
 				),
@@ -52,6 +83,78 @@ impl Plugin for FactoryPlugin {
 							bottom: style::Length::Rem(1.),
 							..style::Spacing::DEFAULT
 						},
+					),
+				// the row fills its host, whose transcript scrolls within it
+				Rule::new()
+					.with_selector(Selector::class(SESSIONS))
+					.with_value(
+						style::properties::DisplayProp,
+						style::Display::Flex,
+					)
+					.with_value(
+						style::properties::AlignItemsProp,
+						style::AlignItems::Stretch,
+					)
+					.with_value(style::properties::FlexGrowProp, 1_f32)
+					.with_value(
+						style::properties::MinHeight,
+						style::Length::Px(0.),
+					),
+				Rule::new()
+					.with_selector(Selector::class(SESSION_LIST))
+					.with_value(
+						style::properties::Width,
+						style::Length::Rem(18.),
+					)
+					.with_value(style::properties::FlexShrinkProp, 0_f32)
+					.with_value(
+						style::properties::OverflowYProp,
+						style::Overflow::Auto,
+					),
+				Rule::new()
+					.with_selector(Selector::class(SESSION_WINDOW))
+					.with_value(
+						style::properties::DisplayProp,
+						style::Display::Flex,
+					)
+					.with_value(
+						style::properties::FlexDirectionProp,
+						style::Direction::Vertical,
+					)
+					.with_value(
+						style::properties::AlignItemsProp,
+						style::AlignItems::Stretch,
+					)
+					.with_value(style::properties::FlexGrowProp, 1_f32)
+					.with_value(
+						style::properties::MinWidth,
+						style::Length::Px(0.),
+					)
+					.with_value(
+						style::properties::MinHeight,
+						style::Length::Px(0.),
+					),
+				// at most half the window, the conversation the rest
+				Rule::new()
+					.with_selector(Selector::class(SESSION_DECISIONS))
+					.with_value(
+						style::properties::MaxHeight,
+						style::Length::ViewportHeight(50.),
+					)
+					.with_value(style::properties::FlexShrinkProp, 0_f32)
+					.with_value(
+						style::properties::OverflowYProp,
+						style::Overflow::Auto,
+					),
+				Rule::new()
+					.with_selector(Selector::class(DECISION_OPTION))
+					.with_value(
+						style::properties::DisplayProp,
+						style::Display::Flex,
+					)
+					.with_value(
+						style::properties::ColumnGapProp,
+						style::Length::Rem(1.),
 					),
 			]);
 	}

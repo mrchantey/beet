@@ -99,7 +99,7 @@ impl TurnKind {
 	}
 
 	/// The kind its file name's `word` names.
-	fn parse(word: &str) -> Option<Self> {
+	pub fn parse(word: &str) -> Option<Self> {
 		match word {
 			"summary" => Some(Self::Summary),
 			"stop" => Some(Self::Stop),

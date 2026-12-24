@@ -275,6 +275,8 @@ impl<'a> TypedElementView<'a> for OrderedListView<'a> {
 			.and_then(|attr| match attr.value {
 				Value::Uint(num) => Some(*num as usize),
 				Value::Int(num) => Some(*num as usize),
+				// as markup writes it, ie a markdown list from `2.`
+				Value::Str(text) => text.trim().parse().ok(),
 				_ => None,
 			})
 			.unwrap_or(1);

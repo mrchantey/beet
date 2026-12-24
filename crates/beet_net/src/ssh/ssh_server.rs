@@ -14,6 +14,7 @@ impl Plugin for SshServerPlugin {
 		app.install_types::<AsyncPlugin>()
 			.register_type::<SshHostKeyRef>()
 			.register_type::<SshHostKeyRefs>()
+			.register_type::<SshAuthorizedKeys>()
 			.add_observer(RequirePty::clear_on_pty)
 			.add_message::<RequestFrame>()
 			.add_systems(Update, RequirePty::close_expired);
@@ -74,7 +75,8 @@ impl RequirePty {
 /// Optional username/password credentials for an SSH server.
 ///
 /// If set on [`SshServer`], only clients matching both fields are accepted.
-/// If absent, all authentication attempts are accepted.
+/// If absent, and with no [`SshAuthorizedKeys`], all authentication attempts
+/// are accepted.
 #[derive(Debug, Clone)]
 pub struct SshCredentials {
 	/// The required username.
@@ -121,8 +123,13 @@ pub struct SshServer {
 	/// The host address to bind to. Defaults to `[127, 0, 0, 1]` (localhost); use
 	/// `[0, 0, 0, 0]` to listen on all interfaces (required for deployed servers).
 	pub host: [u8; 4],
-	/// Optional credentials. If `None`, all connections are accepted.
+	/// Optional credentials. If `None`, and with no
+	/// [`authorized_keys`](Self::authorized_keys), all connections are accepted.
 	pub credentials: Option<SshCredentials>,
+	/// The text of the `authorized_keys` file naming the public keys that may
+	/// log in, beside any [`credentials`](Self::credentials). When `None` the
+	/// listener reads the file an [`SshAuthorizedKeys`] on its entity names.
+	pub authorized_keys: Option<String>,
 	/// How long a connection may go without traffic before the transport drops
 	/// it, [`DEFAULT_IDLE_TIMEOUT`] by default.
 	///
@@ -166,6 +173,7 @@ impl std::fmt::Debug for SshServer {
 					&"None"
 				},
 			)
+			.field("authorized_keys", &self.authorized_keys.is_some())
 			.field("idle_timeout", &self.idle_timeout)
 			.field("pty_timeout", &self.pty_timeout)
 			.field("host_key", &self.host_key)
@@ -211,6 +219,7 @@ impl SshServer {
 			port,
 			host,
 			credentials: None,
+			authorized_keys: None,
 			idle_timeout: DEFAULT_IDLE_TIMEOUT,
 			pty_timeout: None,
 			host_key: None,
@@ -230,6 +239,16 @@ impl SshServer {
 		password: impl Into<String>,
 	) -> Self {
 		self.credentials = Some(SshCredentials::new(username, password));
+		self
+	}
+
+	/// Accepts the public keys of `authorized_keys`, see
+	/// [`authorized_keys`](Self::authorized_keys).
+	pub fn with_authorized_keys(
+		mut self,
+		authorized_keys: impl Into<String>,
+	) -> Self {
+		self.authorized_keys = Some(authorized_keys.into());
 		self
 	}
 
@@ -380,6 +399,56 @@ impl SshHostKeyRef {
 #[reflect(Component)]
 #[relationship_target(relationship = SshHostKeyRef)]
 pub struct SshHostKeyRefs(Vec<Entity>);
+
+/// The public keys that may log in to the ssh server on this entity, an
+/// OpenSSH `authorized_keys` file read as the server starts. Every other login
+/// is refused, a passwordless one included, so a server whose sessions can act
+/// for its owner is safe beyond localhost:
+///
+/// ```bsx
+/// <SshTuiServer {SshAuthorizedKeys{path:"/home/me/.ssh/authorized_keys"}}/>
+/// ```
+///
+/// A file that cannot be read, names no key or holds a line that does not
+/// parse fails the server, which never falls back to accepting everyone. A
+/// key with options, ie `command="..."`, is refused as well, since none is
+/// enforced.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Reflect, Component)]
+#[reflect(Component, Default)]
+pub struct SshAuthorizedKeys {
+	/// Where the file is, a leading `~` this account's home.
+	pub path: SmolStr,
+}
+
+impl SshAuthorizedKeys {
+	/// The text of the file `entity` names, checked to parse wherever this
+	/// build can serve ssh, `None` where it names none.
+	///
+	/// ## Errors
+	///
+	/// Errors when the file cannot be read or does not parse.
+	pub async fn resolve(entity: &AsyncEntity) -> Result<Option<String>> {
+		let Ok(path) = entity.get::<Self, _>(|keys| keys.path.clone()).await
+		else {
+			return Ok(None);
+		};
+		let file = match path.strip_prefix("~/") {
+			Some(rest) => fs_ext::home_dir()?.join(rest),
+			None => path.as_str().into(),
+		};
+		let text =
+			fs_ext::read_to_string_async(&file).await.map_err(|err| {
+				bevyhow!("ssh authorized keys from {}: {err}", file.display())
+			})?;
+		#[cfg(all(feature = "russh_server", not(target_arch = "wasm32")))]
+		super::impl_russh_server::parse_authorized_keys(&text).map_err(
+			|err| {
+				bevyhow!("ssh authorized keys from {}: {err}", file.display())
+			},
+		)?;
+		Some(text).xok()
+	}
+}
 
 impl Default for SshServer {
 	/// Reads the process [`BootstrapConfig`] (`--ssh-port` / `BEET_SSH_PORT` and
@@ -760,5 +829,98 @@ mod tests {
 		let result =
 			SshSession::connect_raw(&addr, Some("admin"), Some("wrong")).await;
 		result.xpect_err();
+	}
+
+	/// A server with authorized keys lets in the holder of one and refuses
+	/// another key, no key and a password.
+	#[beet_core::test]
+	async fn authorized_keys_alone_log_in() {
+		use crate::ssh::impl_russh_server::parse_host_key;
+		use russh::keys::PrivateKey;
+		use russh::keys::PrivateKeyWithHashAlg;
+		use std::sync::Arc;
+
+		let held = parse_host_key(SshHostKey::DEBUG).unwrap();
+		let (server, on_spawn) = SshServer::new_test();
+		let server = server.with_authorized_keys(format!(
+			"# mine\n{} laptop\n",
+			held.public_key().to_openssh().unwrap()
+		));
+		let addr = server.local_address();
+		std::thread::spawn(move || {
+			let mut app = App::new();
+			app.add_plugins((MinimalPlugins, SshServerPlugin));
+			app.world_mut().spawn((server, on_spawn));
+			app.run();
+		});
+		let login = async |key: PrivateKey| -> bool {
+			let addr = addr.clone();
+			async_ext::on_tokio(async move {
+				let mut session = russh::client::connect(
+					Arc::new(russh::client::Config::default()),
+					addr,
+					crate::ssh::impl_russh_client::BeetClientHandler,
+				)
+				.await?;
+				session
+					.authenticate_publickey(
+						"me",
+						PrivateKeyWithHashAlg::new(Arc::new(key), None),
+					)
+					.await?
+					.success()
+					.xok::<BevyError>()
+			})
+			.await
+			.unwrap()
+		};
+		login(held).await.xpect_true();
+		// at once, since the server delays each refusal
+		let (other, anonymous, password) = async_ext::join3(
+			// another key, of the same kind
+			login(PrivateKey::from(
+				russh::keys::ssh_key::private::Ed25519Keypair::from_seed(
+					&[7; 32],
+				),
+			)),
+			SshSession::connect_raw(&addr, None, None),
+			SshSession::connect_raw(&addr, Some("me"), Some("password")),
+		)
+		.await;
+		other.xpect_false();
+		anonymous.xpect_err();
+		password.xpect_err();
+	}
+
+	/// Keys that cannot be read or enforced are an error, never an open
+	/// server.
+	#[beet_core::test]
+	async fn unreadable_authorized_keys_are_refused() {
+		use crate::ssh::impl_russh_server::parse_authorized_keys;
+		let key =
+			crate::ssh::impl_russh_server::parse_host_key(SshHostKey::DEBUG)
+				.unwrap()
+				.public_key()
+				.to_openssh()
+				.unwrap();
+		parse_authorized_keys(&key).unwrap().len().xpect_eq(1);
+		parse_authorized_keys("# none\n").xpect_err();
+		parse_authorized_keys("ssh-ed25519 nonsense\n").xpect_err();
+		parse_authorized_keys(&format!("command=\"true\" {key}\n")).xpect_err();
+
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin::default()));
+		let server = app
+			.world_mut()
+			.spawn(SshAuthorizedKeys {
+				path: "/no/such/authorized_keys".into(),
+			})
+			.id();
+		app.world_mut()
+			.run_async_local_then(async move |world: AsyncWorld| {
+				SshAuthorizedKeys::resolve(&world.entity(server)).await
+			})
+			.await
+			.xpect_err();
 	}
 }
