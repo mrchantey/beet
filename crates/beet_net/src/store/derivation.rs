@@ -601,15 +601,16 @@ impl DerivationOutputs {
 			self.0
 				.iter()
 				.map(async |output| -> Result<Option<Freshness>> {
-					if !store.exists(&output.path).await? {
-						return Some(Freshness::OutputMissing(
-							output.path.clone(),
-						))
-						.xok();
+					match store.cid(&output.path).await? {
+						None => {
+							Some(Freshness::OutputMissing(output.path.clone()))
+						}
+						Some(cid) if cid != output.cid => {
+							Some(Freshness::OutputChanged(output.path.clone()))
+						}
+						Some(_) => None,
 					}
-					(Cid::raw(&store.get(&output.path).await?) != output.cid)
-						.then(|| Freshness::OutputChanged(output.path.clone()))
-						.xok()
+					.xok()
 				}),
 		)
 		.await?;
@@ -721,10 +722,7 @@ impl SourceDigests {
 	async fn unchanged(&self, source: &ProvenanceSource) -> Result<bool> {
 		match source {
 			ProvenanceSource::File { path, cid } => {
-				match self.store.exists(path).await? {
-					true => Cid::raw(&self.store.get(path).await?) == *cid,
-					false => false,
-				}
+				self.store.cid(path).await?.as_ref() == Some(cid)
 			}
 			ProvenanceSource::Record(strong_ref) => {
 				self.record_unchanged(strong_ref).await?

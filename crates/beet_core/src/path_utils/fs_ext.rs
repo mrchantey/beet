@@ -98,22 +98,30 @@ pub fn copy_recursive(
 		if entry.is_dir() {
 			fs_ext::copy_recursive(&entry, destination.join(file_name))?;
 		} else {
-			fs::copy(&entry, destination.join(file_name))
-				.map_err(|err| FsError::io(entry, err))?;
+			fs_ext::copy(&entry, destination.join(file_name))?;
 		}
 	}
 	Ok(())
 }
 
 /// Copy a single file, creating the destination's parent directories if needed.
-/// Returns the number of bytes copied.
+/// Returns the number of bytes copied. The runner's filesystem on wasm copies
+/// none, so there it is read whole and written.
 pub fn copy(from: impl AsRef<Path>, to: impl AsRef<Path>) -> FsResult<u64> {
 	let from = from.as_ref();
 	let to = to.as_ref();
 	if let Some(parent) = to.parent() {
 		fs_ext::create_dir_all(parent)?;
 	}
-	fs::copy(from, to).map_err(|err| FsError::io(from, err))
+	cfg_if! {
+		if #[cfg(target_arch = "wasm32")] {
+			let bytes = fs_ext::read(from)?;
+			fs_ext::write(to, &bytes)?;
+			Ok(bytes.len() as u64)
+		} else {
+			fs::copy(from, to).map_err(|err| FsError::io(from, err))
+		}
+	}
 }
 
 /// Move the file at `from` to `to`, replacing any file there: atomic within
@@ -669,8 +677,11 @@ pub fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> FsResult {
 	}
 	cfg_if! {
 		if #[cfg(target_arch = "wasm32")] {
-			js_runtime::write_file(&path.to_string_lossy(), data.as_ref());
-			Ok(())
+			let path = path.to_string_lossy();
+			match js_runtime::write_file(&path, data.as_ref()) {
+				Some(err) => Err(FsError::other(path.as_ref(), err)),
+				None => Ok(()),
+			}
 		} else {
 			fs::write(path, data).map_err(|err| FsError::io(path, err))?;
 			Ok(())
@@ -1144,6 +1155,28 @@ mod test {
 		fs_ext::is_dir(dir.path()).xpect_true();
 		fs_ext::is_dir(&file).xpect_false();
 		fs_ext::is_dir(dir.join("missing")).xpect_false();
+	}
+
+	/// A file is copied, moved and refused alike on either target, one that
+	/// cannot be written left where it was.
+	///
+	/// REGRESSION: the runner's filesystem on wasm has neither copy nor
+	/// rename, and the write standing in for them dropped its error.
+	#[cfg(feature = "uuid")]
+	#[crate::test]
+	fn copies_and_moves_a_file() {
+		let dir = TempDir::new_ws().unwrap();
+		let file = dir.join("film");
+		let copy = dir.join("folder/copy");
+		let moved = dir.join("folder/moved");
+		fs_ext::write(&file, "bytes").unwrap();
+		fs_ext::copy(&file, &copy).unwrap().xpect_eq(5);
+		fs_ext::rename(&copy, &moved).unwrap();
+		fs_ext::exists(&copy).unwrap().xpect_false();
+		fs_ext::read_to_string(&moved).unwrap().xpect_eq("bytes");
+		// a folder is no place to write a file
+		fs_ext::rename(&moved, dir.join("folder")).unwrap_err();
+		fs_ext::read_to_string(&moved).unwrap().xpect_eq("bytes");
 	}
 
 	/// A held lock is shared within its process and released with its last

@@ -116,6 +116,10 @@
 //! the branch from elsewhere merge, and a pull refuses over a file changed
 //! since the last sync ([`DirtySource`]).
 //!
+//! A document is read whole to be parsed, and any other file never is: it is
+//! hashed as it is indexed, then copied under that cid from the source to the
+//! space, or from the space to the source, a part at a time.
+//!
 //! ```mermaid
 //! flowchart TD
 //!     files[the package's files] --> resolve_deps[each dependency resolved and pinned]

@@ -93,7 +93,7 @@ impl BlobCache {
 		{
 			return Err(Self::missing(pds, cid));
 		}
-		BlobSource::open(&self.store, &path)
+		BlobSource::open_sized(&self.store, &path)
 			.await?
 			.with_cid(cid.clone())
 			.xok()
