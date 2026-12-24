@@ -979,6 +979,14 @@ path = "tests/records.rs"
 harness = false
 required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
 
+# A site's user signed in to their own account from its pages, in Chromium and
+# Firefox against the mock PDS, the site a host that runs nothing.
+[[test]]
+name = "sign_in"
+path = "tests/sign_in.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "scene", "testing", "webdriver", "compile", "quickjs", "atproto"]
+
 [[test]]
 name = "site"
 path = "tests/site.rs"

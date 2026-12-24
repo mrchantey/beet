@@ -185,6 +185,10 @@ pub use store_ref::*;
 pub use table::*;
 // the Worker runtime's ambient env and request conversions, shared by the R2
 // blob store and the Durable Object table store, and its secret bindings
+#[cfg(all(target_arch = "wasm32", feature = "std", feature = "json"))]
+mod browser_secret_store;
+#[cfg(all(target_arch = "wasm32", feature = "std", feature = "json"))]
+pub use browser_secret_store::*;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 mod worker_env;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]

@@ -381,6 +381,28 @@ impl Url {
 		self.host_and_port().map(|(host, _)| host)
 	}
 
+	/// Whether this url's host is the machine reading it, see
+	/// [`is_loopback_host`](Self::is_loopback_host).
+	pub fn is_loopback(&self) -> bool {
+		self.authority()
+			.is_some_and(|authority| !authority.contains('@'))
+			&& self.host().is_some_and(Self::is_loopback_host)
+	}
+
+	/// Whether `host`, with no port, is the machine reading it: `localhost`,
+	/// a name beneath it or a loopback address, an ipv6 one bracketed or not.
+	pub fn is_loopback_host(host: &str) -> bool {
+		let host = host
+			.strip_prefix('[')
+			.and_then(|host| host.strip_suffix(']'))
+			.unwrap_or(host);
+		host.eq_ignore_ascii_case("localhost")
+			|| host.to_ascii_lowercase().ends_with(".localhost")
+			|| host
+				.parse::<core::net::IpAddr>()
+				.is_ok_and(|address| address.is_loopback())
+	}
+
 	/// The explicit port in the authority, if any.
 	pub fn port(&self) -> Option<u16> {
 		self.host_and_port().and_then(|(_, port)| port)

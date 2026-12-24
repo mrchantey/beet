@@ -457,6 +457,13 @@ web-sys = {workspace = true, features = [
 	"ReadableStreamDefaultReader",
 	# Style
 	"MediaQueryList",
+	# Channels
+	"BroadcastChannel",
+	"MessageEvent",
+	# Crypto
+	"Crypto",
+	"CryptoKey",
+	"SubtleCrypto",
 	# Events
 	"MouseEvent",
 	"KeyboardEvent",

@@ -630,6 +630,7 @@ test-browser *args:
 	just _test-island-browser {{ args }}
 	just build-wasm-records
 	just _test-records-browser {{ args }}
+	just test-sign-in-browser {{ args }}
 	just build-wasm-site
 	just _test-site-browser {{ args }}
 
@@ -750,6 +751,15 @@ test-records-browser *args:
 
 _test-records-browser *args:
 	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
+
+# A site's user signed in from its pages: build the fixture's runtime, then each
+# case in Chromium and in Firefox (`firefox` and `geckodriver` on the PATH).
+test-sign-in-browser *args:
+	just build-runtimes tests/sign_in
+	just _test-sign-in-browser {{ args }}
+
+_test-sign-in-browser *args:
+	cargo test --test sign_in --features "{{ _surface-features }} quickjs atproto" {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the browser
 # fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate

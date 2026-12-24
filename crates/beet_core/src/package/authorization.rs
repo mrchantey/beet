@@ -98,14 +98,7 @@ impl AuthorizationRecord {
 
 	/// Whether everything each of `requested` allows is authorized.
 	pub fn covers(&self, requested: &[Permission]) -> bool {
-		requested.iter().all(|permission| {
-			let (collection, source) =
-				(permission.collection(), permission.source());
-			permission
-				.actions()
-				.into_iter()
-				.all(|action| self.allows(&collection, source, action))
-		})
+		Permission::cover(&self.permissions, requested)
 	}
 
 	/// Authorize `permissions`, each replacing what was authorized for its

@@ -40,6 +40,10 @@
 //! `bsky` module's, plain data like the rest; reading them from a Bluesky
 //! AppView (`AppView`) is behind `atproto`.
 //!
+//! A browser's own user signs in from its pages (`UserSignIn`), the
+//! [`UserAccount`] on the global entity saying who they are and its [`Pds`]
+//! beside it reaching everything that declares no account of its own.
+//!
 //! Another account's repos are read through a [`PdsDirectory`], offline over
 //! the accounts it is given or over the network behind `atproto`. Behind
 //! `atproto` too, the names that resolve through DNS (`DohResolver`, the
@@ -105,8 +109,11 @@ mod pds;
 mod pds_directory;
 mod pds_query;
 mod pds_store;
+#[cfg(feature = "json")]
+mod pds_table_store;
 mod space;
 mod sync;
+mod user_account;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
 pub use blob_cache::*;
@@ -120,8 +127,11 @@ pub use pds::*;
 pub use pds_directory::*;
 pub use pds_query::*;
 pub use pds_store::*;
+#[cfg(feature = "json")]
+pub use pds_table_store::*;
 pub use space::*;
 pub use sync::*;
+pub use user_account::*;
 #[cfg(feature = "atproto")]
 mod account_key;
 #[cfg(feature = "atproto")]
@@ -136,13 +146,21 @@ mod lexicon_resolver;
 ))]
 mod live_test;
 #[cfg(all(
-	test,
+	any(test, feature = "testing"),
 	feature = "atproto",
 	feature = "server",
 	feature = "ureq",
 	not(target_arch = "wasm32")
 ))]
-pub(crate) mod mock_pds;
+mod mock_pds;
+#[cfg(all(
+	any(test, feature = "testing"),
+	feature = "atproto",
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+pub use mock_pds::*;
 #[cfg(feature = "atproto")]
 mod oauth;
 #[cfg(feature = "atproto")]

@@ -24,9 +24,9 @@
 /// a record's verbs, `create_record`/`delete_record`, a listed row's
 /// `open_record`/`rename_record`/`save_record_as`/`revert_record`/
 /// `commit_record`, the recovery pair `reset_record`/`export_record`, a
-/// draft's `save_draft`/`discard_draft`, a params-bound record's `share_url`
-/// and the user's space's
-/// `reset_space`/`sync_space`. An event script is handed its own event target
+/// draft's `save_draft`/`discard_draft`, a params-bound record's `share_url`,
+/// the user's space's `reset_space`/`sync_space` and the user's account's
+/// `sign_in`/`sign_out`. An event script is handed its own event target
 /// as `target`.
 ///
 /// `with_field(path, func)` is the read-apply-write pair composed in the shim,
@@ -80,6 +80,8 @@ mod test {
 			"discard_draft",
 			"reset_space",
 			"sync_space",
+			"sign_in",
+			"sign_out",
 		] {
 			WORLD_SHIM.xpect_contains(&format!("{method}: ("));
 		}
@@ -113,6 +115,8 @@ mod test {
 			"discard_draft",
 			"reset_space",
 			"sync_space",
+			"sign_in",
+			"sign_out",
 		] {
 			WORLD_SHIM.xpect_contains(&format!("op: \"{op}\""));
 		}

@@ -300,11 +300,7 @@ impl ServeRecords {
 				.map_or(bracketed, |(name, _)| name),
 			None => host.rsplit_once(':').map_or(host, |(name, _)| name),
 		};
-		name.eq_ignore_ascii_case("localhost")
-			|| name.to_ascii_lowercase().ends_with(".localhost")
-			|| name
-				.parse::<core::net::IpAddr>()
-				.is_ok_and(|ip| ip.is_loopback())
+		Url::is_loopback_host(name)
 	}
 
 	/// Answer `request`, a call of one of the records' methods.

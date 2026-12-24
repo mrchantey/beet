@@ -166,7 +166,6 @@ impl ServiceAuth {
 	not(target_arch = "wasm32")
 ))]
 mod test {
-	use crate::atproto::mock_pds::MockPds;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 

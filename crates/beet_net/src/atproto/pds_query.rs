@@ -11,14 +11,14 @@ use beet_core::prelude::*;
 #[reflect(Component, MapEntities)]
 pub struct AccountRef(#[entities] pub Entity);
 
-/// The [`Pds`] an entity reads and writes: walking from the entity up, the
-/// first that carries a `Pds` (an `<AtprotoAccount/>` or any other provider)
-/// or an [`AccountRef`] naming one wins.
+/// The [`Pds`] an entity reads and writes: the nearest at or above it, a
+/// tree built apart reached through its [`ScopeOf`], that carries a `Pds` (an
+/// `<AtprotoAccount/>` or any other provider) or an [`AccountRef`] naming one,
+/// else the account the runtime's user is signed in as ([`UserAccount`]).
 #[derive(SystemParam)]
 pub struct PdsQuery<'w, 's> {
-	parents: Query<'w, 's, &'static ChildOf>,
+	accounts: AncestorQuery<'w, 's, AnyOf<(&'static Pds, &'static AccountRef)>>,
 	pds: Query<'w, 's, &'static Pds>,
-	refs: Query<'w, 's, &'static AccountRef>,
 }
 
 impl PdsQuery<'_, '_> {
@@ -32,26 +32,31 @@ impl PdsQuery<'_, '_> {
 	/// needs when there is none, or when a referenced account has not landed
 	/// its PDS.
 	pub fn get(&self, entity: Entity) -> Result<Pds> {
-		let mut current = Some(entity);
-		while let Some(entity) = current {
-			if let Ok(pds) = self.pds.get(entity) {
-				return pds.clone().xok();
-			}
-			if let Ok(AccountRef(account)) = self.refs.get(entity) {
-				return self.pds.get(*account).cloned().map_err(|_| {
+		match self.accounts.get(entity) {
+			Ok((Some(pds), _)) => pds.clone().xok(),
+			Ok((None, Some(AccountRef(account)))) => {
+				self.pds.get(*account).cloned().map_err(|_| {
 					bevyhow!(
 						"entity {entity} names account {account}, which has no \
 						 PDS: it must be an `<AtprotoAccount/>`, and this build \
 						 must link the `atproto` feature to reach it"
 					)
-				});
+				})
 			}
-			current = self.parents.get(entity).ok().map(ChildOf::parent);
+			_ => bevybail!(
+				"entity {entity} has no PDS: declare it under an \
+				 `<AtprotoAccount/>`, name one with \
+				 `{{AccountRef($entity:account)}}`, or sign in"
+			),
 		}
-		bevybail!(
-			"entity {entity} has no PDS: declare it under an \
-			 `<AtprotoAccount/>`, or name one with `{{AccountRef($entity:account)}}`"
-		)
+	}
+
+	/// Whether `entity` declares no account at or above it, so what it reads
+	/// and writes is the runtime's user's, or nobody's until they sign in.
+	pub fn is_user(&self, entity: Entity) -> bool {
+		self.accounts
+			.get_entity(entity)
+			.map_or(true, |found| found == self.accounts.global_entity())
 	}
 }
 
@@ -62,7 +67,7 @@ mod test {
 
 	#[beet_core::test]
 	fn resolves_by_ancestry_then_reference() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let account = world.spawn(Pds::temp()).id();
 		let child = world.spawn(ChildOf(account)).id();
 		let elsewhere = world.spawn(AccountRef(account)).id();
@@ -78,5 +83,14 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("AccountRef");
+		let is_user = |world: &mut World, entity| {
+			world.with_state::<PdsQuery, _>(|query| query.is_user(entity))
+		};
+		is_user(&mut world, nested).xpect_false();
+		is_user(&mut world, orphan).xpect_true();
+		// signed in, what declares no account is the user's
+		world.global_mut().insert(Pds::temp());
+		PdsQuery::resolve(&mut world, orphan).unwrap();
+		is_user(&mut world, orphan).xpect_true();
 	}
 }

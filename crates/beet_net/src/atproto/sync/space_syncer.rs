@@ -603,7 +603,6 @@ impl SpaceSyncer {
 ))]
 mod test {
 	use super::*;
-	use crate::atproto::mock_pds::MockPds;
 
 	fn authority() -> Did {
 		Did::parse("did:plc:mockmockmockmockmockmock").unwrap()

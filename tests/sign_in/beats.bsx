@@ -1,0 +1,13 @@
+<!-- a user's beats, listed once they are signed in -->
+<main>
+	<h1>Beats</h1>
+	<UserAccountControl/>
+	<Show when=$entity:UserAccount/UserAccount.did>
+		<template>
+			<ul bx:for="$collection:org.beet.beetmania.beat">
+				<li>beat {$record:title}</li>
+			</ul>
+			<button bx:event:click="target.create_record('org.beet.beetmania.beat', {title: 'kick'})">Add kick</button>
+		</template>
+	</Show>
+</main>

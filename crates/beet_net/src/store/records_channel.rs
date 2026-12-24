@@ -7,7 +7,7 @@ use beet_core::prelude::*;
 
 /// The channel a browser's runtimes of one origin, its tabs and its service
 /// worker, tell each other on that a user's records changed, so each reads
-/// its layers again and shows what another wrote. A `BroadcastChannel`
+/// its layers again and shows what another wrote. A [`WebChannel`]
 /// named [`NAME`](Self::NAME); outside a browser every runtime holds its
 /// own records and nothing is told.
 pub struct RecordsChannel;
@@ -38,12 +38,7 @@ impl RecordsChannel {
 			{
 				warn!("the user's records could not be marked written: {err}");
 			}
-			if let Ok(channel) = web_sys::BroadcastChannel::new(Self::NAME) {
-				channel
-					.post_message(&wasm_bindgen::JsValue::from_str("written"))
-					.ok();
-				channel.close();
-			}
+			WebChannel::announce(Self::NAME);
 		})
 		.await;
 	}
@@ -57,16 +52,7 @@ impl RecordsChannel {
 	#[cfg(all(target_arch = "wasm32", feature = "std"))]
 	pub fn listen() -> Result<Option<HtmlEventListener<web_sys::MessageEvent>>>
 	{
-		if !js_runtime::environment().is_browser() {
-			return Ok(None);
-		}
-		web_sys::BroadcastChannel::new(Self::NAME)
-			.map_jserr()?
-			.xmap(|channel| {
-				HtmlEventListener::new_with_target("message", channel)
-			})
-			.xsome()
-			.xok()
+		WebChannel::listen(Self::NAME)
 	}
 }
 

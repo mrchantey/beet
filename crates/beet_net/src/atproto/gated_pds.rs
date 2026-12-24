@@ -131,7 +131,7 @@ impl PdsProvider for GatedPds {
 
 	fn scope(&self) -> &RepoScope { self.repo.scope() }
 
-	fn proxies(&self) -> bool { self.repo.proxies() }
+	fn proxies(&self, aud: &str) -> bool { self.repo.proxies(aud) }
 
 	fn proxy(
 		&self,

@@ -252,6 +252,39 @@ impl WorldWrite {
 		Self::answered(world, subject, event.reply.clone(), event, receiver)
 	}
 
+	/// Sign the runtime's user in to `account` for `subject`'s package: a
+	/// [`SignIn`] the runtime keeping its user's account answers through the
+	/// receiver returned, its refusal the caller's.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`], the subject is gone, or
+	/// nothing in the world signs anyone in.
+	pub fn sign_in(
+		world: &mut World,
+		subject: Entity,
+		account: SmolStr,
+		config: &ScriptConfig,
+	) -> Result<OnceValueRx<Result>> {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		let (event, receiver) = SignIn::new(subject, account);
+		Self::answered(world, subject, event.reply.clone(), event, receiver)
+	}
+
+	/// Sign the runtime's user out of their account: a [`SignOut`] answered as
+	/// [`sign_in`](Self::sign_in) is.
+	///
+	/// # Errors
+	/// Errors as [`sign_in`](Self::sign_in) does.
+	pub fn sign_out(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result<OnceValueRx<Result>> {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		let (event, receiver) = SignOut::new(subject);
+		Self::answered(world, subject, event.reply.clone(), event, receiver)
+	}
+
 	/// Trigger `event` on `subject`, answering its `receiver` once
 	/// something claims its `reply`, so the caller is never left waiting on
 	/// a world with nothing to answer.

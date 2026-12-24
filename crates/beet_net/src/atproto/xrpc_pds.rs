@@ -47,6 +47,9 @@ pub struct XrpcPds {
 	/// The reader of another member's repo, when the scope's author is not
 	/// this account.
 	foreign: Option<SpaceRepoReader>,
+	/// The scope its session was granted, `None` where it was granted
+	/// whatever is asked of it.
+	granted: Option<SmolStr>,
 	/// Each space's credential, shared by every scope of this handle.
 	spaces: Arc<RwLock<HashMap<SpaceRef, SpaceAccess>>>,
 }
@@ -84,6 +87,7 @@ impl XrpcPds {
 			resolver: default(),
 			auth: None,
 			foreign: None,
+			granted: None,
 			spaces: default(),
 		}
 	}
@@ -165,6 +169,14 @@ impl XrpcPds {
 		self
 	}
 
+	/// The scope the session it authenticates as was granted, so a call it
+	/// may not send through the PDS is known before one is refused
+	/// ([`Pds::proxies`]).
+	pub fn with_granted(mut self, scope: impl Into<SmolStr>) -> Self {
+		self.granted = Some(scope.into());
+		self
+	}
+
 	fn pinned(&self) -> Option<SmolStr> {
 		self.endpoint
 			.read()
@@ -215,6 +227,7 @@ impl XrpcPds {
 				let reader = Self {
 					scope: RepoScope::Public,
 					foreign: None,
+					granted: None,
 					..self.clone()
 				};
 				let access =
@@ -931,7 +944,14 @@ impl PdsProvider for XrpcPds {
 
 	/// Only a signed-in account's own repo proxies, never a read-only one
 	/// or another member's.
-	fn proxies(&self) -> bool { self.auth.is_some() && self.foreign.is_none() }
+	fn proxies(&self, aud: &str) -> bool {
+		self.auth.is_some()
+			&& self.foreign.is_none()
+			&& self
+				.granted
+				.as_deref()
+				.is_none_or(|granted| AtprotoOAuth::grants_rpc(granted, aud))
+	}
 
 	fn proxy(
 		&self,

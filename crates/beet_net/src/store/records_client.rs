@@ -152,13 +152,26 @@ impl OriginRecords {
 	/// The client the package's verbs are sent through anonymously.
 	pub fn client(&self) -> &RecordsClient { &self.client }
 
+	/// Forget each account's store, its session over or another's, so the
+	/// next call goes through the account as it is now.
+	#[cfg(feature = "atproto")]
+	pub(crate) fn forget_accounts(&self) {
+		self.accounts
+			.lock()
+			.unwrap_or_else(|err| err.into_inner())
+			.clear();
+	}
+
 	/// The store and client `account` reaches these records through, its
 	/// calls sent through its PDS to the origin's records service, held
 	/// once per account; the anonymous ones where the account's PDS
-	/// proxies no call or the origin names no service.
+	/// proxies it no call or the origin names no service.
 	#[cfg(feature = "atproto")]
 	pub fn account(&self, account: &Pds) -> (TableStore, RecordsClient) {
-		let Some(service) = self.service.as_ref().filter(|_| account.proxies())
+		let Some(service) = self
+			.service
+			.as_ref()
+			.filter(|service| account.proxies(service))
 		else {
 			return (self.store.clone(), self.client.clone());
 		};
@@ -628,7 +641,6 @@ impl TableProvider for RecordsClient {
 	not(target_arch = "wasm32")
 ))]
 mod test {
-	use crate::atproto::mock_pds::MockPds;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
@@ -679,7 +691,7 @@ mod test {
 		.await;
 		mock.add_service(&service, &endpoint);
 		let (pds, _) = mock.pds(&mock.login().await);
-		pds.proxies().xpect_true();
+		pds.proxies(&service).xpect_true();
 		RecordsClient::through(pds, service)
 			.get(&nsid!("org.beet.beetmania.message"), &Rkey::SELF)
 			.await

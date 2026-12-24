@@ -84,6 +84,31 @@ pub fn location_hash() -> String {
 	window().location().hash().unwrap_or_default()
 }
 
+/// The tab's whole address, its query and fragment with it.
+pub fn location_href() -> Result<String> {
+	window()
+		.location()
+		.href()
+		.map_err(|err| bevyhow!("the page has no address: {err:?}"))
+}
+
+/// Leave the page for `url`, which the tab's back button returns from.
+pub fn assign_location(url: &str) -> Result {
+	window()
+		.location()
+		.assign(url)
+		.map_err(|err| bevyhow!("the page would not leave for `{url}`: {err:?}"))
+}
+
+/// Leave the page for `url` in its place, so the tab's back button never
+/// returns to it.
+pub fn replace_location(url: &str) -> Result {
+	window()
+		.location()
+		.replace(url)
+		.map_err(|err| bevyhow!("the page would not leave for `{url}`: {err:?}"))
+}
+
 /// Set the attribute `name` on the page's root element, `<html>`, to
 /// `value`.
 pub fn set_root_attribute(name: &str, value: &str) -> Result {

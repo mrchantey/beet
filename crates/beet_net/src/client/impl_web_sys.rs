@@ -22,6 +22,29 @@ pub(super) async fn send_wasm(request: Request) -> Result<Response> {
 	into_response(res).await
 }
 
+impl Request {
+	/// Whether the host of `url` answers a page at all, though it tells it
+	/// nothing: what is left to ask of a request that failed, a browser
+	/// giving no reason, since one the host refuses other origins is sent
+	/// and answered all the same.
+	pub(crate) fn answers_a_page(
+		url: &str,
+	) -> impl Send + Future<Output = bool> {
+		let init = web_sys::RequestInit::new();
+		init.set_mode(web_sys::RequestMode::NoCors);
+		let request = web_sys::Request::new_with_str_and_init(url, &init);
+		// wasm is single threaded, so the js future never leaves its thread
+		send_wrapper::SendWrapper::new(async move {
+			let Ok(request) = request else {
+				return false;
+			};
+			wasm_bindgen_futures::JsFuture::from(global_fetch(&request))
+				.await
+				.is_ok()
+		})
+	}
+}
+
 fn into_request(req: Request) -> Result<web_sys::Request> {
 	if let PeerTrust::PinnedKey(pin) = &req.trust {
 		bevybail!(

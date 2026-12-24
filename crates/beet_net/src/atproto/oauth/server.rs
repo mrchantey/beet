@@ -21,6 +21,13 @@ pub struct AuthorizationServer {
 	pub token_endpoint: SmolStr,
 	/// Where an authorization request is pushed (PAR, RFC 9126).
 	pub pushed_authorization_request_endpoint: SmolStr,
+	/// Where a session is ended (RFC 7009), `None` where the server names
+	/// none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub revocation_endpoint: Option<SmolStr>,
+	/// How the server may answer a redirect, empty where it does not say.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub response_modes_supported: Vec<SmolStr>,
 }
 
 /// The token endpoint's answer.
@@ -78,6 +85,33 @@ impl TokenResponse {
 	}
 }
 
+/// A form the authorization server refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{url} answered {status} {code}: {message}")]
+pub struct TokenRefusal {
+	/// The endpoint asked.
+	pub url: SmolStr,
+	/// Its status.
+	pub status: StatusCode,
+	/// The OAuth error it names, ie `invalid_grant`.
+	pub code: SmolStr,
+	/// What it says of it.
+	pub message: SmolStr,
+}
+
+impl TokenRefusal {
+	/// The error of a grant that is over: a refresh token spent, revoked or
+	/// older than the server keeps one.
+	pub const INVALID_GRANT: &'static str = "invalid_grant";
+
+	/// Whether `err` is a refusal of a grant that is over, which only a sign
+	/// in mends.
+	pub fn is_over(err: &BevyError) -> bool {
+		err.downcast_ref::<Self>()
+			.is_some_and(|refusal| refusal.code == Self::INVALID_GRANT)
+	}
+}
+
 /// The latest DPoP nonce one server answered, shared by every clone: a
 /// server's nonce rotates, so each answer replaces the last.
 #[derive(Debug, Clone, Default)]
@@ -114,49 +148,181 @@ impl DpopNonce {
 impl AuthorizationServer {
 	/// The authorization server of the PDS at `pds`: its protected resource
 	/// metadata names the server, whose metadata names the endpoints, and
-	/// whose `issuer` must be the url it was fetched from.
+	/// whose `issuer` must be the url it was fetched from. The two are often
+	/// one host and need not be, a provider of many PDSs signing in at one
+	/// address for them all.
+	///
+	/// ## Errors
+	/// Errors with a [`ProviderLack`] where either lacks what a sign in needs.
 	pub async fn discover(pds: &str) -> Result<Self> {
 		let pds = pds.trim_end_matches('/');
-		let resource =
-			Request::get(format!("{pds}/.well-known/oauth-protected-resource"))
-				.send()
-				.await?
-				.into_result()
-				.await?
-				.json::<ProtectedResource>()
-				.await?;
+		Self::check_address(pds, pds)?;
+		let resource = Self::document(
+			format!("{pds}/.well-known/oauth-protected-resource"),
+			"offers no OAuth sign in",
+		)
+		.await?
+		.into_serde::<ProtectedResource>()?;
 		let Some(issuer) = resource.authorization_servers.first() else {
-			bevybail!("the PDS at {pds} names no authorization server");
+			return Err(ProviderLack::new(
+				pds,
+				"names no authorization server to sign in at",
+			)
+			.into());
 		};
 		let issuer = issuer.trim_end_matches('/');
-		let server = Request::get(format!(
-			"{issuer}/.well-known/oauth-authorization-server"
-		))
-		.send()
-		.await?
-		.into_result()
-		.await?
-		.json::<Self>()
+		Self::check_address(pds, issuer)?;
+		let metadata = Self::document(
+			format!("{issuer}/.well-known/oauth-authorization-server"),
+			"describes no OAuth sign in",
+		)
 		.await?;
+		if let Some(lack) = Self::lacks(&metadata) {
+			return Err(ProviderLack::new(issuer, lack).into());
+		}
+		let server = metadata.into_serde::<Self>()?;
 		if server.issuer.trim_end_matches('/') != issuer {
 			bevybail!(
 				"the authorization server at {issuer} names itself {}",
 				server.issuer
 			);
 		}
+		for url in [
+			&server.authorization_endpoint,
+			&server.token_endpoint,
+			&server.pushed_authorization_request_endpoint,
+		]
+		.into_iter()
+		.chain(&server.revocation_endpoint)
+		{
+			Self::check_address(issuer, url)?;
+		}
 		server.xok()
 	}
 
+	/// Refuse `url`, an address `provider` gives, unless it is https or this
+	/// machine's: a page navigates to one of them, where a `javascript:` url
+	/// would run as the page, and the rest are sent codes and tokens.
+	fn check_address(provider: &str, url: &str) -> Result {
+		let is_safe = Url::parse(url).is_ok_and(|url| match url.scheme() {
+			Scheme::Https => url.host().is_some_and(|host| !host.is_empty()),
+			Scheme::Http => url.is_loopback(),
+			_ => false,
+		});
+		if !is_safe {
+			return Err(ProviderLack::new(
+				provider,
+				format!("gives `{url}` as an address, which is not https"),
+			)
+			.into());
+		}
+		OK
+	}
+
+	/// The json document at `url`, a provider serving none lacking `lack`.
+	async fn document(url: String, lack: &'static str) -> Result<Value> {
+		let request = Request::get(url.as_str())
+			.with_header_raw("accept", "application/json");
+		let response = ProviderLack::send(request).await?;
+		if response.status() == StatusCode::NOT_FOUND {
+			return Err(ProviderLack::new(&url, lack).into());
+		}
+		response.into_result().await?.json::<Value>().await
+	}
+
+	/// What the server `metadata` describes lacks of what atproto's profile
+	/// asks of every one, `None` where nothing: an endpoint it must name, or
+	/// a list it gives that leaves out what the flow uses.
+	fn lacks(metadata: &Value) -> Option<String> {
+		let endpoints = [
+			("issuer", "name of its own"),
+			("authorization_endpoint", "page to approve a sign in on"),
+			("token_endpoint", "token endpoint"),
+			(
+				"pushed_authorization_request_endpoint",
+				"pushed authorization requests",
+			),
+		]
+		.into_iter()
+		.filter(|(name, _)| metadata[*name].as_str().is_err())
+		.map(|(_, lack)| lack.to_string());
+		let lists = [
+			("scopes_supported", AtprotoOAuth::ATPROTO),
+			("dpop_signing_alg_values_supported", "ES256"),
+			("code_challenge_methods_supported", Pkce::METHOD),
+		]
+		.into_iter()
+		.filter(|(name, needed)| {
+			metadata[*name].as_list().is_ok_and(|listed| {
+				!listed
+					.iter()
+					.any(|entry| entry.as_str().ok() == Some(needed))
+			})
+		})
+		.map(|(name, needed)| format!("`{needed}` among its `{name}`"));
+		let lacks = endpoints.chain(lists).collect::<Vec<_>>();
+		(!lacks.is_empty())
+			.then(|| format!("offers no {}", lacks.join(", no ")))
+	}
+
+	/// Whether a redirect may answer in its url's fragment, which a browser
+	/// sends to no host, so a code never reaches a static site's logs.
+	pub fn answers_in_fragment(&self) -> bool {
+		self.response_modes_supported
+			.iter()
+			.any(|mode| mode == Self::FRAGMENT)
+	}
+
+	/// The `response_mode` answering in the redirect's fragment.
+	pub const FRAGMENT: &'static str = "fragment";
+
 	/// POST the form `params` to `url` with a DPoP proof signed by `key`,
 	/// retried once on a fresh nonce, answering the json body.
+	///
+	/// ## Errors
+	/// Errors with a [`TokenRefusal`] where the server refuses, a
+	/// [`ProviderLack`] where it answers no page.
 	pub async fn send_form<T: DeserializeOwned>(
 		&self,
 		url: &str,
-		params: &[(&str, &str)],
-		key: &Es256Key,
+		params: &[(&str, String)],
+		key: &DpopKey,
 		nonce: &DpopNonce,
 		now: Timestamp,
 	) -> Result<T> {
+		self.post_form(url, params, key, nonce, now)
+			.await?
+			.json::<T>()
+			.await
+	}
+
+	/// End the session `refresh_token` keeps, where the server takes it.
+	pub async fn revoke(
+		&self,
+		client: &AtprotoClient,
+		refresh_token: &str,
+		key: &DpopKey,
+		now: Timestamp,
+	) -> Result {
+		let Some(url) = &self.revocation_endpoint else {
+			return OK;
+		};
+		let mut params = vec![("token", refresh_token.to_string())];
+		params.extend(client.authentication(self, now)?);
+		self.post_form(url, &params, key, &default(), now).await?;
+		OK
+	}
+
+	/// The server's answer to the form `params` posted to `url`, see
+	/// [`send_form`](Self::send_form).
+	async fn post_form(
+		&self,
+		url: &str,
+		params: &[(&str, String)],
+		key: &DpopKey,
+		nonce: &DpopNonce,
+		now: Timestamp,
+	) -> Result<Response> {
 		let body = serde_urlencoded::to_string(params)?;
 		let mut retried = false;
 		loop {
@@ -166,16 +332,16 @@ impl AuthorizationServer {
 				nonce: nonce.get().as_deref(),
 				access_token: None,
 			}
-			.sign(key, now)?;
-			let response = Request::post(url)
+			.sign(key, now)
+			.await?;
+			let request = Request::post(url)
 				.with_body(body.clone())
 				.with_content_type(MediaType::FormUrlEncoded)
-				.with_header_raw("DPoP", &proof)
-				.send()
-				.await?;
+				.with_header_raw("DPoP", &proof);
+			let response = ProviderLack::send(request).await?;
 			let fresh = nonce.update(response.headers());
 			if response.status().is_ok() {
-				return response.json::<T>().await;
+				return Ok(response);
 			}
 			let status = response.status();
 			let text = response.text().await.unwrap_or_default();
@@ -185,10 +351,23 @@ impl AuthorizationServer {
 				retried = true;
 				continue;
 			}
-			bevybail!(
-				"{url} answered {status} {code}: {}",
-				error["error_description"].as_str().unwrap_or(&text)
-			);
+			if code == DpopNonce::USE_NONCE && !fresh {
+				return Err(ProviderLack::new(
+					url,
+					"asks for a `DPoP-Nonce` and does not let a page read it",
+				)
+				.into());
+			}
+			return Err(TokenRefusal {
+				url: url.into(),
+				status,
+				message: error["error_description"]
+					.as_str()
+					.unwrap_or(&text)
+					.into(),
+				code: code.into(),
+			}
+			.into());
 		}
 	}
 
@@ -196,8 +375,8 @@ impl AuthorizationServer {
 	/// authorization url carries.
 	pub async fn push(
 		&self,
-		params: &[(&str, &str)],
-		key: &Es256Key,
+		params: &[(&str, String)],
+		key: &DpopKey,
 		nonce: &DpopNonce,
 		now: Timestamp,
 	) -> Result<SmolStr> {
@@ -236,4 +415,85 @@ struct ProtectedResource {
 #[derive(Deserialize)]
 struct PushedRequest {
 	request_uri: SmolStr,
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A provider's metadata, as the profile asks for it.
+	fn metadata() -> Value {
+		value!({
+			"issuer": "https://pds.example",
+			"authorization_endpoint": "https://pds.example/oauth/authorize",
+			"token_endpoint": "https://pds.example/oauth/token",
+			"pushed_authorization_request_endpoint": "https://pds.example/oauth/par",
+			"scopes_supported": ["atproto"],
+			"dpop_signing_alg_values_supported": ["ES256", "ES256K"],
+			"code_challenge_methods_supported": ["S256"],
+		})
+	}
+
+	/// What a server leaves out of the profile is said in words, a list it
+	/// gives none of assumed whole.
+	#[beet_core::test]
+	fn names_what_a_server_lacks() {
+		AuthorizationServer::lacks(&metadata()).xpect_none();
+		AuthorizationServer::lacks(&value!({
+			"issuer": "https://pds.example",
+			"authorization_endpoint": "https://pds.example/oauth/authorize",
+			"token_endpoint": "https://pds.example/oauth/token",
+			"pushed_authorization_request_endpoint": "https://pds.example/oauth/par",
+		}))
+		.xpect_none();
+		AuthorizationServer::lacks(&value!({
+			"issuer": "https://pds.example",
+			"authorization_endpoint": "https://pds.example/oauth/authorize",
+			"token_endpoint": "https://pds.example/oauth/token",
+			"scopes_supported": ["openid"],
+		}))
+		.xpect_eq(Some(
+			"offers no pushed authorization requests, no `atproto` among its \
+			 `scopes_supported`"
+				.to_string(),
+		));
+		ProviderLack::new("https://pds.example/oauth/par", "did not answer")
+			.to_string()
+			.xpect_eq("pds.example cannot sign you in here: it did not answer");
+	}
+
+	/// An address a page would leave for, or send a code or a token to, is
+	/// https or this machine's, so a provider runs nothing as the page.
+	#[beet_core::test]
+	fn refuses_an_unsafe_address() {
+		let check = |url| {
+			AuthorizationServer::check_address("https://pds.example", url)
+		};
+		for url in [
+			"https://pds.example/oauth/authorize",
+			"http://127.0.0.1:8337/oauth/authorize",
+			"http://localhost:8337/oauth/authorize",
+			"http://[::1]:8337/oauth/authorize",
+		] {
+			check(url).unwrap();
+		}
+		for url in [
+			"javascript:alert(document.domain)//",
+			" JavaScript:alert(1)//https://pds.example",
+			"data:text/html,<script></script>",
+			"http://pds.example/oauth/authorize",
+			"http://127.0.0.1@elsewhere.example/",
+			"http://[::1]@elsewhere.example/",
+			"//elsewhere.example/oauth/authorize",
+			"/oauth/authorize",
+			"https://",
+			"",
+		] {
+			check(url)
+				.unwrap_err()
+				.to_string()
+				.xpect_starts_with("pds.example cannot sign you in here");
+		}
+	}
 }

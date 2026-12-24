@@ -303,4 +303,39 @@ mod test {
 		run(&mut laptop, SyncSpace::new).await.unwrap();
 		titles(&mut laptop).xpect_eq(vec!["plant", "water"]);
 	}
+
+	/// Signing in moves what declares no account to the user's own, shown at
+	/// once, and signing out shows this device's again.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn follows_the_signed_in_user() {
+		let mut world = try_boot(
+			&[
+				(
+					"main.bsx",
+					&format!("<PackageSpaceStore {{UserTableStore}}/>{MAIN}"),
+				),
+				("seeds/todos.json", SEED),
+			],
+			(),
+		)
+		.await
+		.unwrap();
+		let water = |entity| CreateRecord {
+			entity,
+			collection: Nsid::parse("org.beet.beetmania.todo").unwrap(),
+			value: value!({ "title": "water" }),
+			key: None,
+		};
+		world.global_mut().insert(Pds::new(EmulatorPds::temp()));
+		world.trigger(UserAccountChanged);
+		settle(&mut world).await;
+		trigger(&mut world, water).await;
+		titles(&mut world).xpect_eq(vec!["plant", "water"]);
+
+		world.global_mut().remove::<Pds>();
+		world.trigger(UserAccountChanged);
+		settle(&mut world).await;
+		titles(&mut world).xpect_eq(vec!["plant"]);
+	}
 }
