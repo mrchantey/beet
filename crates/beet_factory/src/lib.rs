@@ -10,6 +10,7 @@ mod goal_board;
 mod plan_goals;
 mod plan_next;
 mod review;
+mod review_form;
 mod runner;
 mod runner_session;
 mod session_list;
@@ -25,6 +26,7 @@ pub mod prelude {
 	pub use crate::plan_goals::*;
 	pub use crate::plan_next::*;
 	pub use crate::review::*;
+	pub use crate::review_form::*;
 	pub use crate::runner::*;
 	pub use crate::runner_session::*;
 	pub use crate::session_list::*;

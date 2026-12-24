@@ -694,6 +694,7 @@ new file mode 100644
 
 	/// A link into a file the patch holds lands on the hunk holding its line,
 	/// else on the file's section, wherever the page is served.
+	#[cfg(feature = "markdown")]
 	#[beet_core::test]
 	fn links_a_symbol_to_its_hunk() {
 		let (mut app, page) = draw(

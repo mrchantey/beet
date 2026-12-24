@@ -7,7 +7,8 @@ use bevy::time::common_conditions::on_real_timer;
 /// [`PlanNexts`] and [`Runners`] and a plan page's [`PlanGoals`], and the
 /// rules laying out what they show, and the sessions its service holds
 /// ([`RunnerSessions`]), the command starting one ([`StartPlan`]) and the
-/// window onto them ([`SessionWindow`]).
+/// window onto them ([`SessionWindow`]), and a review's page answering it
+/// ([`ReviewForm`]) through the route it posts to ([`AnswerReview`]).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FactoryPlugin;
 
@@ -31,6 +32,9 @@ pub const SESSION_WINDOW: ClassName = ClassName::new_static("session-window");
 pub const SESSION_DECISIONS: ClassName =
 	ClassName::new_static("session-decisions");
 
+/// A review's decisions on its page ([`ReviewForm`]).
+pub const REVIEW_FORM: ClassName = ClassName::new_static("review-form");
+
 /// One option of a decision, its button beside what it means.
 pub const DECISION_OPTION: ClassName = ClassName::new_static("decision-option");
 
@@ -49,6 +53,7 @@ impl Plugin for FactoryPlugin {
 			GoalBoard,
 			Runners,
 			SessionWindow,
+			ReviewForm,
 		)>()
 		.register_type::<Goal>()
 		.register_type::<RunnerSessions>()
@@ -57,6 +62,8 @@ impl Plugin for FactoryPlugin {
 		.register_type::<StartPlan>()
 		.register_type::<SessionList>()
 		.register_type::<SessionDecisions>()
+		.register_type::<AnswerReview>()
+		.add_observer(crate::decision::DecisionForm::on_submit)
 		.add_systems(
 			Update,
 			(

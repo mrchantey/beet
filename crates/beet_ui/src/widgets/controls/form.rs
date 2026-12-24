@@ -360,7 +360,7 @@ fn fire_form_submit(
 	let Some(form) = ancestor_form(&elements, &parents, target) else {
 		return;
 	};
-	trigger_form_submit(form, &elements, &values, &mut commands);
+	trigger_form_submit(form, Some(target), &elements, &values, &mut commands);
 }
 
 /// On Enter while a text control inside a form is focused, fire [`Submit`] on the
@@ -409,20 +409,30 @@ fn submit_form_on_enter(
 			.any(|window| surfaces.matches(target, *window))
 			&& let Some(form) = ancestor_form(&elements, &parents, target)
 		{
-			trigger_form_submit(form, &elements, &values, &mut commands);
+			trigger_form_submit(form, None, &elements, &values, &mut commands);
 		}
 	}
 }
 
 /// Gather a form's named controls in document order and fire [`Submit`] on it,
 /// each control carrying its typed [`Value`] (an untouched `<select>` falls back
-/// to its first option, like a browser). Shared by the button and Enter paths.
+/// to its first option, like a browser), and the `submitter`, the button
+/// activated, its `name` carrying its `value` as a browser's form data does, so
+/// one form's buttons say which was pressed. Shared by the button, Enter and
+/// page paths.
 pub(crate) fn trigger_form_submit(
 	form: Entity,
+	submitter: Option<Entity>,
 	elements: &ElementQuery,
 	values: &Query<&Value>,
 	commands: &mut Commands,
 ) {
+	let pressed = submitter
+		.and_then(|submitter| elements.get(submitter).ok())
+		.and_then(|view| {
+			let name = view.attribute("name")?.value.as_str().ok()?.into();
+			(name, Value::str(view.attribute_string("value"))).xsome()
+		});
 	let gathered = elements
 		.iter_descendants_inclusive(form)
 		.filter(|view| matches!(view.tag(), "input" | "textarea" | "select"))
@@ -430,6 +440,7 @@ pub(crate) fn trigger_form_submit(
 			let name = view.attribute("name")?.value.as_str().ok()?.into();
 			(name, field_value(elements, values, &view)).xsome()
 		})
+		.chain(pressed)
 		.collect::<Map>()
 		.xmap(Value::Map);
 	commands.trigger(Submit {
@@ -634,6 +645,36 @@ mod test {
 			.as_str()
 			.unwrap()
 			.xpect_eq("engineer");
+	}
+
+	/// The button pressed is carried by its name, as a browser's form data
+	/// carries it, so one form's buttons each answer differently, and a
+	/// button of no name adds nothing.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	fn submit_carries_the_button_pressed() {
+		let mut app = test_ext::form_app();
+		let captured = Store::new(Vec::<Value>::new());
+		app.world_mut().add_observer(move |ev: On<Submit>| {
+			captured.push(ev.values.clone());
+		});
+		app.world_mut()
+			.spawn_template(rsx! {
+				<form>
+					<input type="hidden" name="decision" value="2"/>
+					<button type="submit" name="option" value="b">"b)"</button>
+					<button type="submit">"none"</button>
+				</form>
+			})
+			.unwrap();
+		app.update();
+		let buttons = test_ext::elements_in(app.world_mut(), "button");
+		test_ext::click(&mut app, buttons[0]);
+		test_ext::click(&mut app, buttons[1]);
+		captured.get().xpect_eq(vec![
+			value!({ "decision": "2", "option": "b" }),
+			value!({ "decision": "2" }),
+		]);
 	}
 
 	/// Pressing Enter while a text field is focused fires [`Submit`] on its form,
