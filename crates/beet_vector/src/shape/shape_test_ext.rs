@@ -9,7 +9,7 @@ use beet_ui::style::material::MaterialStylePlugin;
 
 /// A world drawing shapes in the material tones, errors recorded rather
 /// than raised.
-pub(super) fn world() -> World {
+pub(crate) fn world() -> World {
 	let mut world =
 		(MinimalPlugins, MaterialStylePlugin::default(), VectorPlugin)
 			.into_world();
@@ -18,7 +18,7 @@ pub(super) fn world() -> World {
 }
 
 /// `entity`'s tag, attributes and text as markup would write them.
-pub(super) fn element(world: &mut World, entity: Entity) -> String {
+pub(crate) fn element(world: &mut World, entity: Entity) -> String {
 	world.with_state::<ElementQuery, _>(|elements| {
 		let view = elements.get(entity).unwrap();
 		let attributes = view
@@ -35,7 +35,7 @@ pub(super) fn element(world: &mut World, entity: Entity) -> String {
 }
 
 /// The attribute `key` of `entity`'s element, if written.
-pub(super) fn attribute(
+pub(crate) fn attribute(
 	world: &mut World,
 	entity: Entity,
 	key: &str,
@@ -46,7 +46,7 @@ pub(super) fn attribute(
 }
 
 /// `root`'s tree as the web serves it, and the sheet its page bakes.
-pub(super) fn web(world: &mut World, root: Entity) -> (String, String) {
+pub(crate) fn web(world: &mut World, root: Entity) -> (String, String) {
 	let html = HtmlRenderer::new()
 		.render(&mut RenderContext::new(
 			world,
@@ -65,7 +65,7 @@ pub(super) fn web(world: &mut World, root: Entity) -> (String, String) {
 
 /// The `<svg>` `view` as the terminal rasterizes it, once the tree has
 /// settled.
-pub(super) fn raster(world: &mut World, view: Entity) -> String {
+pub(crate) fn raster(world: &mut World, view: Entity) -> String {
 	world.run_schedule(PostParseTree);
 	world
 		.with_state::<SvgRasterMarkup, _>(|markup| markup.write(view))

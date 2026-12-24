@@ -692,6 +692,9 @@ spatial = ["action", "dep:beet_spatial"]
 # as svg elements styled and placed by the style system, registered by
 # `BeetPlugins`.
 vector = ["ui", "scene", "dep:beet_vector", "beet_vector/ui"]
+# Charts (beet_vector's `chart`): a table's figures, or a scene's, drawn as
+# `<Chart>` on a page and in a terminal.
+vector_chart = ["vector", "beet_vector/chart"]
 # Timeline frames and their sheets (beet_vector's `raster`): a picture at an
 # instant of its timeline drawn to pixels, answered as `image/png` by a render
 # accepting it.
@@ -983,7 +986,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui
 name = "site"
 path = "tests/site.rs"
 harness = false
-required-features = ["router", "style", "json", "markdown", "fs", "http_server", "tui", "tui_server", "quickjs", "bindings_aws_dynamo", "sqlite", "scene", "compile", "testing", "webdriver", "vector_static_player", "vector_raster"]
+required-features = ["router", "style", "json", "markdown", "fs", "http_server", "tui", "tui_server", "quickjs", "bindings_aws_dynamo", "sqlite", "scene", "compile", "testing", "webdriver", "vector_static_player", "vector_raster", "vector_chart"]
 
 # the deploy skill's check `b`: drive the live site (`BEET_BASE_URL`) through the
 # in-house webdriver, failing on any console error or 4xx/5xx response, and

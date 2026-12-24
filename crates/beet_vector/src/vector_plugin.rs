@@ -57,6 +57,9 @@ impl Plugin for VectorPlugin {
 			PathShape,
 			TextShape,
 		)>();
+		// a series of numbers drawn as shapes, and as cells in a terminal
+		#[cfg(feature = "chart")]
+		app.install_types::<Chart>();
 		// tweens, played live on their clock
 		#[cfg(feature = "action")]
 		{

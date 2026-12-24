@@ -21,6 +21,9 @@ std = ["beet_core/std", "beet_scene/std", "beet_ui?/std", "beet_action?/std", "b
 # Typed shapes, styled and placed by `beet_ui`'s style system, and paints
 # between two attribute values.
 ui = ["dep:beet_ui", "beet_ui/style"]
+# Charts: a series of numbers from a table or entities, drawn as shapes on a
+# page and in character cells in a terminal.
+chart = ["ui"]
 # Tweens, the live player and the baker: actions changing values over time,
 # played on their clock or baked into a timeline keyed by its document.
 action = ["std", "dep:beet_action"]

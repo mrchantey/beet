@@ -26,6 +26,7 @@ impl Plugin for SurfaceLayoutPlugin {
 			.register_type::<SurfaceSize>()
 			.register_type::<TextMeasure>()
 			.register_type::<IntrinsicAspect>()
+			.add_message::<ContentReflowed>()
 			.add_plugins(layout_plugin)
 			// a surface's size reaches `MediaViewport` before the cascade reads
 			// it (and before `resolve_styles`'s `Changed` trigger scans it this
@@ -100,6 +101,26 @@ pub struct SurfaceLayoutSet;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct DecorateSet;
 
+/// [`PostParseTree`] set between the layout and the paint, for content fitted
+/// to the width it was laid out at, which nothing before the layout knows: a
+/// text diagram's art, a [`CellDrawing`]. A system here that changes how many
+/// rows its content takes writes [`ContentReflowed`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub struct SurfaceReflowSet;
+
+/// Content fitted in [`SurfaceReflowSet`] takes other rows than the layout
+/// gave it, so the layout settles again beneath them before the paint.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Message)]
+pub struct ContentReflowed;
+
+/// Measures and lays out again, so the paint reads rects that hold what was
+/// fitted in [`SurfaceReflowSet`].
+fn settle_layout(world: &mut World) -> Result {
+	world.run_system_cached::<(), _, _>(measure_nodes)?;
+	world.run_system_cached::<(), _, _>(layout_nodes)?;
+	Ok(())
+}
+
 /// Register the `prepare → measure → layout` pipeline every surface root runs
 /// in the [`PostParseTree`] schedule's [`SurfaceLayoutSet`], whatever it
 /// paints into.
@@ -110,10 +131,9 @@ fn layout_plugin(app: &mut App) {
 			prepare_charcell_tree,
 			measure_nodes,
 			layout_nodes,
-			// a text diagram's art fits the columns layout gave it, the rects
-			// settling again beneath its new rows
-			#[cfg(feature = "mermaid")]
-			reflow_diagrams,
+			// the rects settle again beneath content that took other rows
+			// than they gave it
+			settle_layout.run_if(on_message::<ContentReflowed>),
 			// re-clamp scroll offsets against the freshly laid-out geometry before
 			// paint reads them to translate descendants.
 			clamp_scroll_positions,
@@ -121,6 +141,15 @@ fn layout_plugin(app: &mut App) {
 			.chain()
 			.in_set(SurfaceLayoutSet),
 	);
+	app.configure_sets(
+		PostParseTree,
+		SurfaceReflowSet
+			.after(layout_nodes)
+			.before(settle_layout)
+			.in_set(SurfaceLayoutSet),
+	);
+	#[cfg(feature = "mermaid")]
+	app.add_systems(PostParseTree, fit_text_diagrams.in_set(SurfaceReflowSet));
 	// keyboard focus pulls its element into view, against this frame's fresh
 	// rects and before the clamp settles the offset it writes.
 	#[cfg(feature = "keyboard")]

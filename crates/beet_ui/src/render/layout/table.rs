@@ -14,13 +14,30 @@ use crate::style::Display;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::UVec2;
+use core::ops::Range;
 
-/// One table row: the entity that owns the row plus its cell entities in column
-/// order. Entities (not borrowed node views) are stored so a row outlives the
+/// One table row: the entity that owns the row plus its cells in column order. Entities (not borrowed node views) are stored so a row outlives the
 /// per-node query borrow used to collect it.
 struct TableRow {
 	node: Entity,
-	cells: Vec<Entity>,
+	cells: Vec<TableCell>,
+}
+
+/// A cell and the columns it takes, one or its `colspan`.
+struct TableCell {
+	entity: Entity,
+	columns: Range<usize>,
+}
+
+impl TableCell {
+	/// How wide it is among columns of `widths`.
+	fn width(&self, widths: &[u32]) -> u32 {
+		widths
+			.iter()
+			.take(self.columns.end)
+			.skip(self.columns.start)
+			.sum()
+	}
 }
 
 /// Collect a table's rows in document order, recording every structural wrapper
@@ -37,11 +54,19 @@ fn collect_rows(
 	let is_cell = |child: &CharcellNodeData| {
 		child.layout_style().display == Display::TableCell
 	};
-	let cells: Vec<Entity> = node
+	let mut free = 0;
+	let cells = node
 		.child_nodes(query)
 		.filter(is_cell)
-		.map(|cell| cell.entity)
-		.collect();
+		.map(|cell| {
+			let start = free;
+			free += query.colspan(cell.entity) as usize;
+			TableCell {
+				entity: cell.entity,
+				columns: start..free,
+			}
+		})
+		.collect::<Vec<_>>();
 	if cells.is_empty() {
 		// a wrapper (table/thead/tbody/tfoot): managed, recurse for its rows.
 		let children: Vec<Entity> =
@@ -72,20 +97,40 @@ fn column_widths(
 	available: u32,
 	surface: SurfaceContext,
 ) -> Vec<u32> {
-	let cols = rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
+	// a column none starts in, ie past a `colspan` wider than its table, has
+	// no width
+	let cols = rows
+		.iter()
+		.filter_map(|row| row.cells.last())
+		.map(|cell| cell.columns.start + 1)
+		.max()
+		.unwrap_or(0);
 	// each column's (min-content, max-content) width, at least one cell
 	let mut min = vec![1u32; cols];
 	let mut max = vec![1u32; cols];
-	for row in rows {
-		for (col, &cell) in row.cells.iter().enumerate() {
-			let Ok(node) = query.unresolved_node(cell) else {
-				continue;
-			};
-			let cell_max = node.intrinsic_size().x.max(1);
-			max[col] = max[col].max(cell_max);
-			min[col] = min[col]
-				.max(min_content_width(&node, query, surface).min(cell_max));
+	// narrowest first, so a spanning cell widens its columns only by what the
+	// cells within them leave short
+	let mut cells = rows.iter().flat_map(|row| &row.cells).collect::<Vec<_>>();
+	cells.sort_by_key(|cell| cell.columns.len());
+	for cell in cells {
+		let Ok(node) = query.unresolved_node(cell.entity) else {
+			continue;
+		};
+		let cell_max = node.intrinsic_size().x.max(1);
+		let cell_min = min_content_width(&node, query, surface).min(cell_max);
+		let columns = cell.columns.start..cell.columns.end.min(cols);
+		let count = columns.len() as u32;
+		for (widths, wanted) in [(&mut max, cell_max), (&mut min, cell_min)] {
+			let short = wanted.saturating_sub(cell.width(widths));
+			for (index, col) in columns.clone().enumerate() {
+				let left_over = (index as u32) < short % count;
+				widths[col] += short / count + left_over as u32;
+			}
 		}
+	}
+	// a span may ask more of a column than its own cells do
+	for (max, min) in max.iter_mut().zip(&min) {
+		*max = (*max).max(*min);
 	}
 	let (min_total, max_total) =
 		(min.iter().sum::<u32>(), max.iter().sum::<u32>());
@@ -120,16 +165,12 @@ fn row_height(
 ) -> u32 {
 	row.cells
 		.iter()
-		.enumerate()
-		.map(|(col, &cell)| {
-			let width = widths.get(col).copied().unwrap_or(0);
-			match query.unresolved_node(cell) {
-				Ok(node) => {
-					resolve_height(&node, query, width, surface, port_rows)
-						.max(1)
-				}
-				Err(_) => 1,
+		.map(|cell| match query.unresolved_node(cell.entity) {
+			Ok(node) => {
+				let width = cell.width(widths);
+				resolve_height(&node, query, width, surface, port_rows).max(1)
 			}
+			Err(_) => 1,
 		})
 		.max()
 		.unwrap_or(1)
@@ -205,15 +246,15 @@ pub(crate) fn table_layout_rects(
 		let height = row_height(row, query, &widths, surface, port_rows);
 		let row_bottom = (row_y + height as i32).min(content.max.y);
 		let mut col_x = content.min.x;
-		for (col, &cell) in row.cells.iter().enumerate() {
-			let width = widths.get(col).copied().unwrap_or(0);
+		for cell in &row.cells {
+			let width = cell.width(&widths);
 			let cell_rect = IRect::new(
 				col_x,
 				row_y,
 				(col_x + width as i32).min(content.max.x),
 				row_bottom,
 			);
-			layout_rects.insert(cell, cell_rect);
+			layout_rects.insert(cell.entity, cell_rect);
 			col_x += width as i32;
 		}
 		// the row node spans its cells, so a row-level background or border paints
@@ -272,6 +313,24 @@ mod test {
 		body.find("30").xpect_eq(header.find("Age"));
 		(body.find("30").unwrap() > body.find("Alice").unwrap() + 5)
 			.xpect_true();
+	}
+
+	/// A cell spanning columns starts where they do and is as wide as they
+	/// are, so the next one is over its own.
+	#[beet_core::test]
+	fn a_spanning_cell_covers_its_columns() {
+		let out = render(80, rsx! {
+			<table>
+				<tr><td>""</td><td colspan="2">"North"</td><td colspan="2">"South"</td></tr>
+				<tr><td>"Year"</td><td>"Picked"</td><td>"Sold"</td><td>"Picked"</td><td>"Lost"</td></tr>
+				<tr><td colspan="1000">"A note under all of them"</td></tr>
+			</table>
+		});
+		let line =
+			|word: &str| out.lines().find(|line| line.contains(word)).unwrap();
+		let (groups, heads) = (line("North"), line("Year"));
+		groups.find("North").xpect_eq(heads.find("Picked"));
+		groups.find("South").xpect_eq(heads.rfind("Picked"));
 	}
 
 	/// A table narrower than its content keeps every word whole while the

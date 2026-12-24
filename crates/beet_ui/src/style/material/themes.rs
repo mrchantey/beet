@@ -62,6 +62,14 @@ pub(crate) fn light_scheme() -> Rule {
 		.with_token(colors::Scrim, tones::NeutralLight0).unwrap()
 		.with_token(colors::InverseSurface, tones::NeutralDark20).unwrap()
 		.with_token(colors::InverseOnSurface, tones::NeutralDark95).unwrap()
+		.with_value(colors::Category1, Color::srgb_u8(37, 125, 224))
+		.with_value(colors::Category2, Color::srgb_u8(244, 114, 48))
+		.with_value(colors::Category3, Color::srgb_u8(0, 184, 148))
+		.with_value(colors::Category4, Color::srgb_u8(242, 166, 0))
+		.with_value(colors::Category5, Color::srgb_u8(238, 127, 172))
+		.with_value(colors::Category6, Color::srgb_u8(0, 138, 23))
+		.with_value(colors::Category7, Color::srgb_u8(106, 76, 226))
+		.with_value(colors::Category8, Color::srgb_u8(236, 70, 71))
 }
 
 /// Returns a [`Rule`] mapping semantic color tokens to their dark-scheme tones.
@@ -106,6 +114,14 @@ pub(crate) fn dark_scheme() -> Rule {
 		.with_token(colors::Scrim, tones::NeutralDark0).unwrap()
 		.with_token(colors::InverseSurface, tones::NeutralLight90).unwrap()
 		.with_token(colors::InverseOnSurface, tones::NeutralLight20).unwrap()
+		.with_value(colors::Category1, Color::srgb_u8(51, 140, 237))
+		.with_value(colors::Category2, Color::srgb_u8(231, 102, 36))
+		.with_value(colors::Category3, Color::srgb_u8(0, 168, 136))
+		.with_value(colors::Category4, Color::srgb_u8(210, 142, 5))
+		.with_value(colors::Category5, Color::srgb_u8(226, 77, 139))
+		.with_value(colors::Category6, Color::srgb_u8(10, 172, 35))
+		.with_value(colors::Category7, Color::srgb_u8(152, 135, 239))
+		.with_value(colors::Category8, Color::srgb_u8(235, 98, 99))
 }
 
 /// How the browser draws its own controls under `scheme`: in that scheme, so

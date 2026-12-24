@@ -117,6 +117,17 @@ impl Plugin for CharcellPlugin {
 				CharcellRenderSet.after(SurfaceLayoutSet),
 			);
 
+		// a picture with a form in cells draws itself, so it has its box
+		// before the cascade and is never rasterized
+		app.add_systems(
+			PostParseTree,
+			attach_cell_drawings
+				.after(SyncSurfaceSet)
+				.after(crate::style::DrawSet)
+				.before(SvgRasterSet)
+				.before(crate::style::ResolveStylesSet),
+		);
+
 		// Terminal output: render the diffed buffer, overlay kitty rasters,
 		// flush, restore on exit. Input is bridged to bevy by
 		// `CharcellTuiPlugin` (the live runtime), not here.

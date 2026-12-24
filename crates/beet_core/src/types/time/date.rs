@@ -34,7 +34,7 @@ pub struct Date(i64);
 
 impl Date {
 	/// The milliseconds in a UTC day, which has no leap seconds.
-	pub(crate) const MILLIS_PER_DAY: i64 = 86_400_000;
+	pub const MILLIS_PER_DAY: i64 = 86_400_000;
 
 	/// The latest year a day may fall in, inside a [`Timestamp`]'s reach.
 	pub const MAX_YEAR: i64 = 292_000_000;

@@ -1,0 +1,160 @@
++++
+title = "Charts"
+description = "A table's figures drawn as lines, bars and steps, on a page and in a terminal."
+
+[RouteMeta]
+visibility = "unlisted"
++++
+
+# Charts
+
+`<Chart>` draws the figures of the table inside it, as a picture on a page and in characters in a terminal. Every figure on this page is invented.
+
+## A line over time
+
+The first column holds the periods and each column after it is a series. North bed has no figure for 2020 and no row names 2022, so each line breaks there.
+
+<Chart title="Beets picked" unit="kilograms">
+
+| Year | North bed | South bed |
+|------|----------:|----------:|
+| 2018 |     1,120 |       760 |
+| 2019 |     1,200 |       800 |
+| 2020 |           |       840 |
+| 2021 |     1,310 |       900 |
+| 2023 |     1,250 |       610 |
+| 2024 |     1,380 |       700 |
+
+</Chart>
+
+And this is what was written:
+
+```txt
+<Chart title="Beets picked" unit="kilograms">
+
+| Year | North bed | South bed |
+|------|----------:|----------:|
+| 2018 |     1,120 |       760 |
+| 2019 |     1,200 |       800 |
+| 2020 |           |       840 |
+| 2021 |     1,310 |       900 |
+| 2023 |     1,250 |       610 |
+| 2024 |     1,380 |       700 |
+
+</Chart>
+```
+
+A period is a year, a month (`2024-03`), a day (`2024-03-14`), a financial year (`2023-24`) or a span (`2023-07/2024-06`). Periods sit by the time between them. Years and months that otherwise run regularly are given the ones they skip.
+
+## Bars across categories
+
+Names that are no dates are categories, and their figures bars. A zero is a sliver at the line, and a figure that is missing says so.
+
+<Chart title="Jars sold by kind" unit="jars">
+
+| Kind         | Jars |
+|--------------|-----:|
+| Golden       |  340 |
+| Chioggia     |  120 |
+| Bull's blood |      |
+| Detroit      |  510 |
+| Cylindra     |    0 |
+
+</Chart>
+
+## Levels and totals
+
+A line joins levels, each a point on its date. A bar or a step is a total and covers its whole period, so a chart may hold both and never joins one to the other. Here the figures are written as entities rather than a table, and the chart makes the table itself.
+
+<Chart title="The stall's year" unit="$">
+	<ChartSeries name="Takings" kind=ChartKind::Bar>
+		<ChartPoint period="2019-20" value=4200/>
+		<ChartPoint period="2020-21" value=5100/>
+		<ChartPoint period="2021-22"/>
+		<ChartPoint period="2022-23" value=3900 {ChartDetail{basis:Estimated, source:"The stall holder's memory"}}/>
+		<ChartPoint period="2023-24" value=6100/>
+	</ChartSeries>
+	<ChartSeries name="Costs" kind=ChartKind::Step>
+		<ChartPoint period="2019-20" value=3200/>
+		<ChartPoint period="2020-21" value=3100/>
+		<ChartPoint period="2021-22" value=3000/>
+		<ChartPoint period="2022-23" value=4100/>
+		<ChartPoint period="2023-24" value=4300/>
+	</ChartSeries>
+</Chart>
+
+```jsx
+<Chart title="The stall's year" unit="$">
+	<ChartSeries name="Takings" kind=ChartKind::Bar>
+		<ChartPoint period="2019-20" value=4200/>
+		<ChartPoint period="2021-22"/>
+	</ChartSeries>
+	<ChartSeries name="Costs" kind=ChartKind::Step>..</ChartSeries>
+</Chart>
+```
+
+## What a figure rests on
+
+`ChartDetail` on a cell or a point says whether its figure was measured, reported or estimated, and where it comes from. The mark's shape says which, and the notes beneath the chart say it in words.
+
+<Chart title="Rain on the garden" unit="millimeters">
+	<table>
+		<tr><th>Month</th><th>Rain</th></tr>
+		<tr><td>2024-01</td><td {ChartDetail{basis:Measured, source:"The gauge by the shed"}}>84</td></tr>
+		<tr><td>2024-02</td><td {ChartDetail{basis:Measured, source:"The gauge by the shed"}}>61</td></tr>
+		<tr><td>2024-03</td><td {ChartDetail{basis:Reported, source:"A neighbor"}}>97</td></tr>
+		<tr><td>2024-04</td><td {ChartDetail{basis:Estimated, source:"The tables page", link:"/docs/design/table"}}>70</td></tr>
+		<tr><td>2024-05</td><td {ChartDetail{basis:Measured, source:"The gauge by the shed"}}>42</td></tr>
+	</table>
+</Chart>
+
+```jsx
+<td {ChartDetail{basis:Reported, source:"A neighbor"}}>97</td>
+```
+
+## A panel for each group
+
+A second row of headers above the first, its cells spanning columns, puts each group in a panel. Every panel is on one scale, and a series keeps its color in all of them. `split=true` gives each series a panel of its own instead.
+
+<Chart title="Every bed" unit="kilograms">
+	<table>
+		<thead>
+			<tr><th></th><th colspan=2>North</th><th colspan=2>South</th><th colspan=2>Hill</th></tr>
+			<tr><th>Year</th><th>Picked</th><th>Sold</th><th>Picked</th><th>Sold</th><th>Picked</th><th>Sold</th></tr>
+		</thead>
+		<tr><td>2020</td><td>120</td><td>90</td><td>200</td><td>150</td><td>60</td><td>10</td></tr>
+		<tr><td>2021</td><td>135</td><td>88</td><td>190</td><td>155</td><td>75</td><td>30</td></tr>
+		<tr><td>2022</td><td>150</td><td>120</td><td></td><td>130</td><td>90</td><td>55</td></tr>
+		<tr><td>2023</td><td>140</td><td>125</td><td>170</td><td>120</td><td>110</td><td>80</td></tr>
+	</table>
+</Chart>
+
+## A figure far past the rest
+
+A figure twenty times the next or more is drawn at the edge with an arrow and its value, so the rest stay apart. `min` and `max` set the scale by hand.
+
+<Chart title="Visits to the stall" unit="visits">
+
+| Year | Visits |
+|------|-------:|
+| 2019 |     12 |
+| 2020 |     14 |
+| 2021 |      9 |
+| 2022 | 15,000 |
+| 2023 |     13 |
+| 2024 |     16 |
+
+</Chart>
+
+## Fields
+
+| `<Chart>` | |
+|---|---|
+| `title` | what it shows, written above it |
+| `unit` | what the figures count, `$` and `%` written against each number |
+| `kind` | `Line`, `Bar` or `Step`, else a line over periods and bars across categories |
+| `table` | the `id` of a table elsewhere in the document |
+| `split` | a panel for each series |
+| `min`, `max` | the ends of the scale |
+
+A `<tfoot>` is left out, so a row of totals goes there. A column holding only words is no series.

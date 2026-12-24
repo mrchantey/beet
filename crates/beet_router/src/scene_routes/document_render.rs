@@ -230,6 +230,12 @@ impl DocumentRender {
 		beet_vector::prelude::TimelineBaker::default()
 			.bake_at(world, site)
 			.await?;
+		// the tree is extended once, whatever is rendered, ie a chart drawn
+		world
+			.with(|world: &mut World| {
+				let _ = world.try_run_schedule(PostParseTree);
+			})
+			.await;
 		BuiltDocument { site, documents }.xok()
 	}
 
@@ -256,5 +262,63 @@ impl DocumentRender {
 				documents
 			},
 		)
+	}
+}
+
+#[cfg(all(test, feature = "compile"))]
+mod test {
+	use crate::launch::test_package;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+	use beet_ui::prelude::*;
+
+	/// What a document's tree is extended with once parsed is rendered, as
+	/// it is on a page.
+	#[beet_core::test]
+	async fn renders_the_extended_tree() {
+		let mut world = (
+			AsyncPlugin,
+			BsxDefaultsPlugin,
+			RouterPlugin,
+			|app: &mut App| {
+				app.add_systems(
+					PostParseTree,
+					|added: Query<(Entity, &Element), Added<Element>>,
+					 mut commands: Commands| {
+						for (entity, _) in added
+							.iter()
+							.filter(|(_, element)| element.tag() == "figure")
+						{
+							commands
+								.spawn((Value::str("drawn"), ChildOf(entity)));
+						}
+					},
+				);
+			},
+		)
+			.into_world();
+		let (store, linked) = test_package::link_files(&mut world, &[(
+			"figure.bsx",
+			"<figure></figure>",
+		)])
+		.await;
+		let root = world.spawn((store, linked)).flush();
+		let request = Request::get("/")
+			.with_header::<header::Accept>(vec![MediaType::Html]);
+		world
+			.run_async_local_then(async move |world| {
+				DocumentRender::new(DocPath::parse("figure.bsx").unwrap())
+					.with_parent(root)
+					.render(&world, [request.parts().clone()])
+					.await
+			})
+			.await
+			.unwrap()
+			.media
+			.remove(0)
+			.as_utf8()
+			.unwrap()
+			.xpect_contains("<figure>drawn</figure>");
 	}
 }

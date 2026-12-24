@@ -4,9 +4,9 @@
 //! column budget, and the right budget is the width layout assigns the
 //! `<pre>`: the surface less the docs column, the sidebar rail and every other
 //! ancestor inset, which nothing before layout knows. So the diagram pass
-//! builds the art unbounded and this pass, between layout and paint,
-//! re-renders it to the assigned columns in place, then settles the rects
-//! again beneath the new rows. The figure's own rect owes nothing to its art
+//! builds the art unbounded and this pass, in [`SurfaceReflowSet`],
+//! re-renders it to the assigned columns in place, the rects settling
+//! again beneath the new rows ([`ContentReflowed`]). The figure's own rect owes nothing to its art
 //! (a block scrolling its overflow), so the fit converges in one pass, and a
 //! later frame at the same width finds the art fitted and does nothing; a
 //! resize refits it the frame it lands.
@@ -16,29 +16,19 @@ use crate::formats::MermaidDiagram;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Exclusive step between layout and paint: fit every text diagram under a
-/// surface, and when any art changed run the measure and the layout again
-/// so paint reads rects that hold the new rows.
-pub(crate) fn reflow_diagrams(world: &mut World) -> Result {
-	if world.run_system_cached(fit_text_diagrams)? {
-		world.run_system_cached::<(), _, _>(measure_nodes)?;
-		world.run_system_cached::<(), _, _>(layout_nodes)?;
-	}
-	Ok(())
-}
-
-/// Re-render each text figure whose `<pre>` was laid out at a width other than
+/// ECS system: re-render each text figure whose `<pre>` was laid out at a width other than
 /// the columns its art was fitted to, writing the art into the `<pre>`'s text
 /// node so the resolved styles hold, and recording the fit on the figure's
-/// [`DiagramForm`]. Returns whether any art changed.
-fn fit_text_diagrams(
+/// [`DiagramForm`].
+pub(crate) fn fit_text_diagrams(
 	// the charcell view and the cascade read every `Value`, the write lands
 	// after them
 	mut params: ParamSet<((CharcellQuery, RuleSetQuery), Query<&mut Value>)>,
 	surfaces: SurfaceContexts,
 	mut figures: Query<(Entity, &MermaidDiagram, &mut DiagramForm, &Children)>,
 	art: Query<(&Classes, &Children)>,
-) -> bool {
+	mut reflowed: MessageWriter<ContentReflowed>,
+) {
 	// read phase: the text node and the art fitted to its assigned columns
 	let mut fits = Vec::new();
 	let (charcell, rules) = params.p0();
@@ -96,7 +86,9 @@ fn fit_text_diagrams(
 			changed = true;
 		}
 	}
-	changed
+	if changed {
+		reflowed.write(ContentReflowed);
+	}
 }
 
 #[cfg(all(test, feature = "markdown"))]
