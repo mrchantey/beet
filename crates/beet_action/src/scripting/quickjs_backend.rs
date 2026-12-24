@@ -252,7 +252,7 @@ enum Pumped {
 /// The one embedded evaluation path: evaluate `source` under `config`, serving
 /// every world call it makes through `bridge` as it makes it.
 ///
-/// `source` is an async function body wrapped by [`Script::async_body`], so the
+/// `source` is an async function body wrapped by [`ScriptBody::wrap`], so the
 /// evaluation always yields a promise; `input` is bound to the `input` global,
 /// and the value the script returns comes back as a [`Value`], absent when it
 /// returned none. What globals it sees at all is `config`'s to say: a withheld
@@ -265,7 +265,7 @@ enum Pumped {
 /// for, then each call served with nothing held — which is what lets an
 /// operation be asynchronous, and what makes a read see the write before it.
 ///
-/// [`Script::async_body`]: crate::prelude::Script
+/// [`ScriptBody::wrap`]: crate::prelude::ScriptBody::wrap
 pub(crate) async fn run_quickjs<Sink>(
 	source: &str,
 	input: &Value,
@@ -732,7 +732,7 @@ mod test {
 		let output = Rc::new(RefCell::new(ConsoleOutput::default()));
 		let sink = output.clone();
 		super::run_quickjs(
-			&Script::<(), ()>::async_body(script),
+			&ScriptBody::wrap(script),
 			&input,
 			&ScriptConfig::default(),
 			None,

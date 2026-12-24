@@ -1,6 +1,7 @@
 //! [`RuntimeBuild`]: the runtimes a package declares, built into it.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_ui::prelude::ThinWebRuntime;
 
 /// Builds the runtimes a package declares ([`Runtime`], under its
 /// `<Package>`) into the package, each at `runtime/<name>/<platform>/`, at
@@ -13,7 +14,9 @@ use beet_core::prelude::*;
 /// compile knows its crates before it is built. A browser runtime is a
 /// [`BuildWasm`] under the size profile, a native one a cargo build for its
 /// platform, cross compiled where that is not this machine's
-/// ([`NativeRuntime`]); bare metal is refused, naming it.
+/// ([`NativeRuntime`]), and a thin web one the script this binary holds
+/// ([`ThinWebRuntime`]), with no cargo in it; bare metal is refused, naming
+/// it.
 ///
 /// ```no_run
 /// # use beet_core::prelude::*;
@@ -91,7 +94,7 @@ impl RuntimeBuild {
 			bevybail!(
 				"`{dir}` declares no {} runtime{} to build",
 				match keep(Platform::Browser) {
-					true => "browser",
+					true => "web",
 					false => "native",
 				},
 				runtime
@@ -164,6 +167,11 @@ impl RuntimeBuild {
 						.await?;
 					built.push(format!("{}: {report}", runtime.folder()));
 				}
+				Platform::ThinWebRuntime => {
+					let main = dir.join(Platform::JS);
+					fs_ext::write(&main, ThinWebRuntime::body())?;
+					built.push(format!("{}: {main}", runtime.folder()));
+				}
 				platform if platform.is_native() => {
 					let cargo = self.native(platform, &runtime.features);
 					cargo.run().await?;
@@ -173,10 +181,9 @@ impl RuntimeBuild {
 					built.push(format!("{}: {main}", runtime.folder()));
 				}
 				platform => bevybail!(
-					"the runtime `{}` runs on `{platform}` ({}), which nothing \
-					 here builds: build it with its own toolchain",
-					runtime.name,
-					platform.triple()
+					"the runtime `{}` runs on `{platform}`, which nothing here \
+					 builds: build it with its own toolchain",
+					runtime.name
 				),
 			}
 		}
@@ -213,6 +220,7 @@ impl RuntimeBuild {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use beet_ui::prelude::ThinWebRuntime;
 
 	/// A Linux runtime is always cross linked through zigbuild, wherever it
 	/// is built, so a box with an older glibc runs it.
@@ -231,5 +239,28 @@ mod test {
 			.exe_path()
 			.ends_with("x86_64-unknown-linux-gnu/release/beet")
 			.xpect_true();
+	}
+
+	/// A thin web runtime is one script written into the package, built by no
+	/// cargo.
+	#[beet_core::test]
+	async fn a_thin_runtime_is_written() {
+		let dir = TempDir::new().unwrap();
+		let runtime = Runtime {
+			name: RuntimeName::parse("beet-thin").unwrap(),
+			platform: Platform::ThinWebRuntime,
+			features: default(),
+			crates: default(),
+		};
+		RuntimeBuild::default()
+			.build(&dir, &ExportRuntimes(vec![runtime]))
+			.await
+			.unwrap()
+			.xpect_starts_with("runtime/beet-thin/thin-web: ");
+		fs_ext::read_to_string(
+			dir.join("runtime/beet-thin/thin-web").join(Platform::JS),
+		)
+		.unwrap()
+		.xpect_eq(ThinWebRuntime::body());
 	}
 }

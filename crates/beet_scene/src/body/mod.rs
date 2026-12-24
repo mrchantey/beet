@@ -90,7 +90,7 @@ mod scene_source;
 mod template_builder;
 
 pub use body_components::*;
-pub(self) use cfg_prune::*;
+pub(crate) use cfg_prune::*;
 pub use dynamic_template::*;
 pub use loader::LoadTemplateSerde;
 pub use loader::TemplateLoader;

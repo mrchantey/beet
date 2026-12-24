@@ -60,13 +60,14 @@ impl Plugin for ActionPlugin {
 		// long-running action lifecycle: the clocks, ending the runs due
 		.add_message::<RequestFrame>()
 		.add_systems(Update, RunClock::advance.in_set(RunClockSet))
-		.add_plugins(running_plugin::<(), Outcome>);
-		// the world bridge: the envelope a scene grants a script, then the
-		// behavior-tree leaf every `RunScript` is where scripting is built in,
-		// `RunScript` itself being core data
+		.add_plugins(running_plugin::<(), Outcome>)
+		// what a scene grants a script, held by every runtime: one with no
+		// engine still says what a page's script may reach
+		.register_type::<ScriptConfig>();
+		// the behavior-tree leaf every `RunScript` is where scripting is built
+		// in, `RunScript` itself being core data
 		#[cfg(feature = "scripting")]
-		app.register_type::<ScriptConfig>()
-			.register_type::<OutcomeScript<Value, Value>>()
+		app.register_type::<OutcomeScript<Value, Value>>()
 			.register_type::<RunScript>()
 			.register_required_components::<RunScript, OutcomeScript>();
 	}

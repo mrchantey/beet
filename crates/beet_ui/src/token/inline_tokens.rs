@@ -22,11 +22,22 @@ use bevy::reflect::Typed;
 /// the html writer adds to each element carrying it, while the live DOM sets
 /// the element's own CSSOM properties as they change.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, NeedsRuntime)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct InlineTokens {
 	/// Each property the element declares and its value.
 	pub declarations: Declarations,
+}
+
+/// A style shows with no runtime at all, where an [`Intent`] is answered by a
+/// full one: a thin runtime matches no key.
+impl NeedsRuntime for InlineTokens {
+	fn need(&self) -> RuntimeNeed {
+		match self.declares_intent() {
+			true => RuntimeNeed::full(BootPolicy::Immediate),
+			false => RuntimeNeed::NEVER,
+		}
+	}
 }
 
 impl InlineTokens {
@@ -77,6 +88,15 @@ impl InlineTokens {
 	/// The value declared for `token`, if any.
 	pub fn get(&self, token: &Token) -> Option<&TokenValue> {
 		self.declarations.get(token.key())
+	}
+
+	/// Whether any of these is an [`Intent`], an input the element claims,
+	/// ie `bx:token:activate=$token:PrimaryInput`.
+	pub fn declares_intent(&self) -> bool {
+		let binding: Token = Activate.into();
+		self.declarations
+			.values()
+			.any(|value| value.schema() == binding.schema())
 	}
 
 	/// Whether nothing is declared.
@@ -148,3 +168,27 @@ impl InlineTokens {
 	reflect(Serialize, Deserialize)
 )]
 pub struct Declarations(pub BTreeMap<TokenKey, TokenValue>);
+
+#[cfg(all(test, feature = "style"))]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// An element claiming an intent needs what answers its key, where one
+	/// that is styled alone needs nothing.
+	#[beet_core::test]
+	fn an_intent_needs_a_full_runtime() {
+		InlineTokens::default()
+			.with(
+				style::properties::BackgroundColor, style::material::colors::Primary,
+			)
+			.unwrap()
+			.need()
+			.xpect_eq(RuntimeNeed::NEVER);
+		InlineTokens::default()
+			.with(Activate, PrimaryInput)
+			.unwrap()
+			.need()
+			.xpect_eq(RuntimeNeed::full(BootPolicy::Immediate));
+	}
+}

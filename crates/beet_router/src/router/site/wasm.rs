@@ -228,7 +228,7 @@ impl PageRuntime {
 ///
 /// The policy is the nearest [`BootPolicy`] placed at or above the page's
 /// content or its route, else the eagerest its documents need: the page's
-/// own load set ([`LoadSet::boot`]), the document a [`ScenePage`] serves or
+/// own load set ([`LoadSet::need`]), the document a [`ScenePage`] serves or
 /// the one its route is written in, and each layout document an ancestor
 /// route wraps it in. A page booting a runtime it names, an entry of
 /// another package, boots at once unless it places one.
@@ -303,7 +303,7 @@ impl PageRuntimeQuery<'_, '_> {
 		let boot = match (self.placed.get(cx.content()), named) {
 			(Ok(placed), _) => *placed,
 			(Err(_), Some(_)) => BootPolicy::Immediate,
-			(Err(_), None) => self.needed(&linked, cx.route())?,
+			(Err(_), None) => self.needed(&linked, cx.route())?.boot(),
 		};
 		if boot.is_never() {
 			return None.xok();
@@ -342,12 +342,12 @@ impl PageRuntimeQuery<'_, '_> {
 		.xok()
 	}
 
-	/// The eagerest runtime the documents of the page at `route` need.
+	/// What the documents of the page at `route` need of a runtime.
 	fn needed(
 		&self,
 		linked: &LinkedPackage,
 		route: Entity,
-	) -> Result<BootPolicy> {
+	) -> Result<RuntimeNeed> {
 		let page = match self.pages.get(route) {
 			Ok(page) => page.document.clone(),
 			Err(_) => match self.activations.get(route) {
@@ -365,13 +365,13 @@ impl PageRuntimeQuery<'_, '_> {
 			}
 			ancestor = self.parents.get(entity).ok().map(ChildOf::parent);
 		}
-		let mut boot = BootPolicy::Never;
+		let mut need = RuntimeNeed::NEVER;
 		for document in documents {
 			let (owner, document) = linked.locate(&document)?;
 			let (path, _) = owner.package().scene(&document)?;
-			boot = boot.max(owner.package().load_set(&path)?.boot);
+			need = need.union(owner.package().load_set(&path)?.need);
 		}
-		boot.xok()
+		need.xok()
 	}
 }
 
@@ -554,5 +554,87 @@ mod test {
 		};
 		served(false).xpect_false();
 		served(true).xpect_true();
+	}
+}
+
+#[cfg(all(test, feature = "compile"))]
+mod page_test {
+	use crate::launch::entry_build::test_package;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+	use beet_ui::prelude::*;
+
+	/// The entry shipping a browser runtime, each of its pages in a layout of
+	/// its own.
+	const MAIN: &str = r#"<Package name="ui" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+</Package>
+<Router>
+	<Route path="plain" {Layout(Document("Plain.bsx"))}><RoutesFolder src="routes"/></Route>
+	<Route path="edited" {Layout(Document("Edited.bsx"))}><RoutesFolder src="routes"/></Route>
+	<Route path="placed" {(BootPolicy::Never, Layout(Document("Edited.bsx")))}><RoutesFolder src="routes"/></Route>
+</Router>"#;
+
+	/// The page at `path` as a browser is served it.
+	async fn page(path: &str) -> String {
+		let store = test_package::store(&[
+			("main.bsx", MAIN),
+			(
+				"Plain.bsx",
+				"<html><head><Wasm/></head><body><slot/></body></html>",
+			),
+			(
+				"Edited.bsx",
+				"<html><head><Wasm/></head><body><EditButton/><slot/></body></html>",
+			),
+			("routes/still.bsx", "<p>still</p>"),
+			("routes/counter.bsx", "<p>{$record:count=0}</p>"),
+		])
+		.await;
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load(&mut world, &store).await;
+		let router = world
+			.run_system_cached_with::<_, Result<Entity>, _, _>(
+				find_router,
+				root,
+			)
+			.unwrap()
+			.unwrap();
+		world
+			.entity_mut(router)
+			.exchange_str(Request::get(path).with_accept(MediaType::Html))
+			.await
+	}
+
+	/// The loader of a page booting at once, its module in the page.
+	const LOADER: &str = "<script type=\"module\"";
+
+	/// A page boots as soon as the eagerest of its own document and its layout
+	/// needs, whichever runtime each could be served by: one runtime shipped
+	/// serves both.
+	#[beet_core::test]
+	async fn boots_as_soon_as_the_page_or_its_layout_needs() {
+		page("/plain/still")
+			.await
+			.xpect_contains("still")
+			.xnot()
+			.xpect_contains(PreBoot::GLOBAL);
+		page("/plain/counter").await.xpect_contains(LOADER);
+		page("/edited/still")
+			.await
+			.xpect_contains(PreBoot::GLOBAL)
+			.xnot()
+			.xpect_contains(LOADER);
+		page("/edited/counter").await.xpect_contains(LOADER);
+	}
+
+	/// A placed policy is its author's word over what the documents need.
+	#[beet_core::test]
+	async fn a_placed_policy_wins() {
+		page("/placed/counter")
+			.await
+			.xnot()
+			.xpect_contains(PreBoot::GLOBAL);
 	}
 }

@@ -76,6 +76,7 @@ impl Plugin for TemplatePlugin {
 			.register_type::<Runtime>()
 			.register_type::<ExportRuntimes>()
 			.register_type::<EntryRuntimes>()
+			.register_type::<EntryUserStore>()
 			.register_type::<BootPolicy>()
 			.register_type::<RuntimeNeed>()
 			.register_type::<Branch>()

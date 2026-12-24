@@ -116,6 +116,12 @@ pub fn DynamicView(
 	}
 }
 
+/// A record is read as it changes, by rows a list builds and a generation a
+/// schema edit replaces, which its document says nothing of but this tag.
+impl NeedsRuntime for DynamicView {
+	fn need(&self) -> RuntimeNeed { RuntimeNeed::full(BootPolicy::Immediate) }
+}
+
 /// The recursion's carried state: the registries a reference resolves against,
 /// and the chrome the author chose. `Copy`, so an arm passes it on rather than
 /// threading each piece.

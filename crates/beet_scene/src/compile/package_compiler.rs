@@ -1,5 +1,6 @@
 //! [`PackageCompiler`]: a branch compiled into scenes and one package record,
 //! in the package's space.
+use super::entry_user_store::UserStoreHoist;
 use super::*;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
@@ -947,6 +948,16 @@ impl PackageCompiler {
 				&resolved,
 				load_sets[&entry_path].requires.as_ref(),
 			)?;
+			let browser = entry_runtimes
+				.get(Platform::Browser)
+				.map(|chosen| Self::runtime_of(chosen, &runtimes, &resolved))
+				.transpose()?
+				.flatten();
+			let entry_user_store = UserStoreHoist {
+				body: entry_source.body(),
+				runtime: browser.as_ref(),
+			}
+			.store(&types, parsers.def_ids())?;
 
 			// every file of the package, each document with what it compiled
 			// to
@@ -1022,6 +1033,9 @@ impl PackageCompiler {
 			}
 			if !entry_runtimes.0.is_empty() {
 				package_body.insert(&entry_runtimes)?;
+			}
+			if let Some(store) = &entry_user_store {
+				package_body.insert(store)?;
 			}
 			let type_schemas = Self::type_schemas(
 				&types.read(),
@@ -1178,11 +1192,40 @@ impl PackageCompiler {
 			.xmap(ExportRuntimes)
 	}
 
+	/// The browser runtime `chosen` names, among the package's own `runtimes`
+	/// or those its dependency ships.
+	///
+	/// ## Errors
+	/// Errors when a dependency's record does not read.
+	fn runtime_of(
+		chosen: &RuntimeRef,
+		runtimes: &ExportRuntimes,
+		resolved: &BTreeMap<PackageName, DependencyPackage>,
+	) -> Result<Option<Runtime>> {
+		let shipped = match &chosen.dependency {
+			None => runtimes.clone(),
+			Some(dependency) => resolved
+				.get(dependency)
+				.map(|dependency| {
+					dependency.package.body().try_get::<ExportRuntimes>()
+				})
+				.transpose()?
+				.flatten()
+				.unwrap_or_default(),
+		};
+		shipped
+			.get(&chosen.name, Platform::Browser)
+			.cloned()
+			.xok()
+	}
+
 	/// The runtime the entry runs on per platform: the first meeting
 	/// `requires` among the package's own `runtimes`, then each dependency's
 	/// in declaration order, those with
 	/// [`runtime_priority`](Dependency::runtime_priority) first, a runtime
-	/// with no crates taken unverified. A platform whose every runtime is
+	/// with no crates taken unverified. A thin web runtime is the package's own
+	/// alone: a dependency shipping one never makes its host's pages thin. A
+	/// platform whose every runtime is
 	/// known to fall short refuses the compile, naming what each leaves
 	/// unmet, since a page would otherwise boot a binary its entry refuses.
 	fn entry_runtimes(
@@ -1223,6 +1266,9 @@ impl PackageCompiler {
 				shipped
 					.0
 					.into_iter()
+					.filter(|runtime| {
+						runtime.platform != Platform::ThinWebRuntime
+					})
 					.map(|runtime| (Some(key.clone()), runtime)),
 			);
 		}
@@ -2857,8 +2903,7 @@ pub(super) mod test {
 		runtimes.0.len().xpect_eq(1);
 		runtimes.0[0]
 			.platform
-			.triple()
-			.xpect_eq("wasm32-unknown-unknown");
+			.xpect_eq(Platform::Browser);
 		let branch = space(&source, "todos")
 			.get::<BranchRecord>(&Rkey::parse("todos:main").unwrap())
 			.await
@@ -3128,7 +3173,7 @@ pub(super) mod test {
 
 	/// Compile `files`' `todos` package, its runtimes expanded through
 	/// [`registration`].
-	async fn compile_registered(
+	pub(in crate::compile) async fn compile_registered(
 		files: &[(&str, &str)],
 	) -> Result<(BlobStore, PackageRecord)> {
 		let source = source(files).await;
@@ -3218,6 +3263,100 @@ pub(super) mod test {
 				dependency: Some(PackageName::parse("widgets").unwrap()),
 				name: RuntimeName::parse("widgets-web").unwrap(),
 			});
+	}
+
+	/// A thin web runtime stands beside the browser's under a platform of its
+	/// own, held to no requirement since it is built from no crate.
+	#[beet_core::test]
+	async fn resolves_a_thin_runtime_beside_the_browsers() {
+		let (_, package) = compile_registered(&[(
+			"todos/main.bsx",
+			&format!(
+				r#"<Package name="todos" version="0.1.0">{}<Runtime name="thin" platform="thin-web"/></Package>
+<RequireCfg cfg="feature:web"/>"#,
+				runtime("web", "web_ui")
+			),
+		)])
+		.await
+		.unwrap();
+		let body = package.body();
+		let entry = body.get::<EntryRuntimes>().unwrap();
+		entry
+			.get(Platform::Browser)
+			.unwrap()
+			.name
+			.as_str()
+			.xpect_eq("web");
+		entry
+			.get(Platform::ThinWebRuntime)
+			.unwrap()
+			.name
+			.as_str()
+			.xpect_eq("thin");
+		body.get::<ExportRuntimes>()
+			.unwrap()
+			.get(
+				&RuntimeName::parse("thin").unwrap(),
+				Platform::ThinWebRuntime,
+			)
+			.unwrap()
+			.crates
+			.is_empty()
+			.xpect_true();
+	}
+
+	/// A dependency shipping a thin runtime makes none of its host's pages
+	/// thin, where its browser runtime is its host's to run on.
+	#[beet_core::test]
+	async fn takes_no_thin_runtime_from_a_dependency() {
+		let (_, package) = compile_registered(&[
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/></Package>"#,
+			),
+			(
+				"widgets/main.bsx",
+				&format!(
+					r#"<Package name="widgets" version="0.2.0">{}<Runtime name="thin" platform="thin-web"/></Package>"#,
+					runtime("widgets-web", "web_ui")
+				),
+			),
+		])
+		.await
+		.unwrap();
+		let entry = package.body().get::<EntryRuntimes>().unwrap();
+		entry.get(Platform::Browser).is_some().xpect_true();
+		entry.get(Platform::ThinWebRuntime).xpect_none();
+	}
+
+	/// A thin runtime is no build of a crate, so naming features for one is
+	/// refused.
+	#[beet_core::test]
+	async fn refuses_features_on_a_thin_runtime() {
+		compile_err(&[(
+			"todos/main.bsx",
+			r#"<Package name="todos" version="0.1.0"><Runtime name="thin" platform="thin-web" features=["web"]/></Package>"#,
+		)])
+		.await
+		.xpect_contains("built from no crate");
+	}
+
+	/// A secrets document an entry spreads a store reference on is an export
+	/// target the verbs read, never one a launch loads.
+	#[beet_core::test]
+	async fn hoists_no_secrets_of_another_store() {
+		let (_, package) = compile_registered(&[(
+			"todos/main.bsx",
+			r#"<Package name="todos" version="0.1.0"/>
+<InMemoryStore bx:ref="cold"/>
+<Secrets path="secrets.toml"/>
+<Secrets path="cold.toml" {StoreRef($entity:cold)}/>"#,
+		)])
+		.await
+		.unwrap();
+		let secrets = package.body().get::<EntrySecrets>().unwrap();
+		secrets.0.len().xpect_eq(1);
+		secrets.0[0].path.as_str().xpect_eq("secrets.toml");
 	}
 
 	/// A dependency with `runtime_priority` is matched before one declared
@@ -3367,21 +3506,42 @@ pub(super) mod test {
 				r#"<p bx:if="$entity:Instance/Instance.document">{$entity:Instance/Instance.document}</p>"#,
 			),
 			("todos/Toggle.bsx", r#"<p bx:if="$record:shown">shown</p>"#),
+			(
+				"todos/List.bsx",
+				r#"<ul><li bx:for="todos">{$record:title}</li></ul>"#,
+			),
+			("todos/Field.bsx", "<input value=$record:name/>"),
+			("todos/Titled.bsx", "<p title=$record:name>named</p>"),
+			(
+				"todos/Script.bsx",
+				r#"<button bx:event:click="target.set_field('a', 1)">+</button><button bx:event:keydown="1">key</button>"#,
+			),
+			(
+				"todos/Click.bsx",
+				r#"<button bx:event:click="target.set_field('a', 1)">+</button>"#,
+			),
 			("todos/Rows.bsx", r#"<ul {RecordRows{folder:"things"}}/>"#),
 		])
 		.await
 		.unwrap();
 		let files = files_of(&source, &package).await;
-		let boots = |path: &str| {
-			files.load_set(&FwdPath::new(path).unwrap()).unwrap().boot
+		let needs = |path: &str| {
+			files.load_set(&FwdPath::new(path).unwrap()).unwrap().need
 		};
-		boots("main.bsx").xpect_eq(BootPolicy::Immediate);
-		boots("Counter.bsx").xpect_eq(BootPolicy::Immediate);
-		boots("Card.bsx").xpect_eq(BootPolicy::Never);
-		boots("Static.bsx").xpect_eq(BootPolicy::Never);
-		boots("Badge.bsx").xpect_eq(BootPolicy::Never);
-		boots("Toggle.bsx").xpect_eq(BootPolicy::Immediate);
-		boots("Rows.bsx").xpect_eq(BootPolicy::Immediate);
+		let full = RuntimeNeed::full(BootPolicy::Immediate);
+		let thin = RuntimeNeed::thin(BootPolicy::Immediate);
+		needs("main.bsx").xpect_eq(thin);
+		needs("Counter.bsx").xpect_eq(thin);
+		needs("Titled.bsx").xpect_eq(thin);
+		needs("Click.bsx").xpect_eq(thin);
+		needs("Card.bsx").xpect_eq(RuntimeNeed::NEVER);
+		needs("Static.bsx").xpect_eq(RuntimeNeed::NEVER);
+		needs("Badge.bsx").xpect_eq(RuntimeNeed::NEVER);
+		needs("Toggle.bsx").xpect_eq(full);
+		needs("Field.bsx").xpect_eq(full);
+		needs("Rows.bsx").xpect_eq(full);
+		needs("List.bsx").full.xpect_eq(BootPolicy::Immediate);
+		needs("Script.bsx").xpect_eq(full.union(thin));
 		let counter = files.scene(&fwd_path!("Counter.bsx")).unwrap();
 		space(&source, "todos")
 			.get::<SceneRecord>(&counter.record.rkey())
@@ -3392,7 +3552,7 @@ pub(super) mod test {
 			.body()
 			.get::<RuntimeNeed>()
 			.unwrap()
-			.xpect_eq(RuntimeNeed(BootPolicy::Immediate));
+			.xpect_eq(thin);
 	}
 
 	pub(in crate::compile) async fn compile_err(

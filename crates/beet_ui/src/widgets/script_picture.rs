@@ -44,7 +44,7 @@ use bevy::ecs::world::DeferredWorld;
 /// 	resources=["ThemeTones"] download="beet-logo.svg">Download svg</ScriptPicture>
 /// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component)]
+#[reflect(Component, NeedsRuntime)]
 #[require(PictureDraws, ScriptCall)]
 #[component(on_add = ScriptPicture::on_add)]
 pub struct ScriptPicture {
@@ -92,6 +92,13 @@ impl TypeInstaller for ScriptPicture {
 					.in_set(RecordSyncSet::Apply),
 			);
 	}
+}
+
+/// It draws again as the props of its instance change, with no binding to say
+/// so, so a page needs a full runtime only where something feeds them.
+impl NeedsRuntime for ScriptPicture {
+	fn need(&self) -> RuntimeNeed { RuntimeNeed::NEVER }
+	fn follows(&self) -> bool { true }
 }
 
 impl ScriptCaller for ScriptPicture {

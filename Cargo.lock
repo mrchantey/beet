@@ -1477,6 +1477,7 @@ dependencies = [
  "beet_net",
  "beet_router",
  "beet_scene",
+ "beet_ui",
  "blocking",
  "brotli",
  "bytes",

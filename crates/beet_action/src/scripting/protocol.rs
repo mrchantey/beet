@@ -140,9 +140,9 @@ impl JsonLine for ScriptEvent {}
 ///   reaches `__world_reply`. Spliced only for a world-bridged run, and never
 ///   awaited: it starts a listener or a background loop and returns.
 ///
-/// The source arrives already wrapped in an async IIFE by `Script::async_body`,
+/// The source arrives already wrapped in an async IIFE by `ScriptBody::wrap`,
 /// so it is one expression evaluating to a promise: `await` is legal anywhere
-/// inside it and the body answers as `Script::statements` shaped it. It runs through *indirect*
+/// inside it and the body answers as `ScriptBody::statements` shaped it. It runs through *indirect*
 /// `eval`, which evaluates it in global scope, out of reach of the runner's own
 /// bindings; the promise it yields is awaited before the output is emitted.
 const JS_RUNNER: &str = r#"

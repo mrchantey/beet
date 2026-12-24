@@ -114,12 +114,10 @@
 // place.
 pub mod entity_id;
 
-mod component_ident;
 mod world_bridge;
 mod world_call;
 mod world_read;
 mod world_write;
-pub use component_ident::*;
 pub use world_bridge::*;
 pub use world_call::*;
 pub use world_read::*;

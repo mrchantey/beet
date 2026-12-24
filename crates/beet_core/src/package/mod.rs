@@ -20,15 +20,16 @@
 //!   [`ExportRuntimes`], a dependency pinned by its [`ResolvedDependency`]
 //!   and read through the [`ExportedNames`] its exports give
 //! - what a package runs as: [`EntryRuntimes`], the runtime its entry runs
-//!   on per [`Platform`], and a page's [`BootPolicy`], hoisted as
-//!   [`RuntimeNeed`] from the types that declare [`NeedsRuntime`]
+//!   on per [`Platform`], a page's [`BootPolicy`], hoisted as
+//!   [`RuntimeNeed`] from the types that declare [`NeedsRuntime`], and the
+//!   store a tab keeps its user's records in, [`EntryUserStore`]
 //! - the scene meta the compiler writes, [`Imports`] and what an instance
 //!   may pass, [`DocumentSchema`], hoisted from a document's field components
 //!   ([`U8Field`], [`GroupField`], ..), and [`Slots`], from its
 //!   [`SlotTarget`]s (and [`RequireCfg`]'s union), and the instance
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`SourceCommit`], [`EntryDocument`],
-//!   [`RootFolder`], [`EntryRuntimes`] and [`TypeSchemas`], what a binary must reflect alike to read the scenes
+//!   [`RootFolder`], [`EntryRuntimes`], [`EntryUserStore`] and [`TypeSchemas`], what a binary must reflect alike to read the scenes
 //! - the tree of a package's files, [`FolderRecord`], one folder or a part
 //!   of a large one, keyed by content, a [`Folder`] whole, and the
 //!   [`FileIndex`] a reader keeps of the tree by path
@@ -75,6 +76,8 @@ mod collection;
 mod compile_warnings;
 #[cfg(feature = "serde")]
 mod derived_folders;
+#[cfg(feature = "serde")]
+mod entry_user_store;
 #[cfg(feature = "serde")]
 mod field_fold;
 #[cfg(feature = "serde")]
@@ -123,6 +126,8 @@ pub use collection::*;
 pub use compile_warnings::*;
 #[cfg(feature = "serde")]
 pub use derived_folders::*;
+#[cfg(feature = "serde")]
+pub use entry_user_store::*;
 #[cfg(feature = "serde")]
 pub use folder::*;
 #[cfg(feature = "serde")]

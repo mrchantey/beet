@@ -46,7 +46,7 @@ pub fn ColorSchemeToggle() -> impl Bundle {
 
 /// A page holding one boots its runtime on intent, the click on it.
 impl NeedsRuntime for ColorSchemeToggle {
-	fn boot(&self) -> BootPolicy { BootPolicy::Intent }
+	fn need(&self) -> RuntimeNeed { RuntimeNeed::full(BootPolicy::Intent) }
 }
 
 /// The state of a [`ColorSchemeToggle`]: the scheme its user sets, `None`

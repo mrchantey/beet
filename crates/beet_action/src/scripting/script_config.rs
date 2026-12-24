@@ -2,7 +2,6 @@
 //! resources.
 use crate::prelude::*;
 use beet_core::prelude::*;
-use serde::Serialize;
 
 /// Everything a [`Script`] is granted, beside the program itself.
 ///
@@ -227,9 +226,8 @@ so writing it would let a script widen its own",
 ///
 /// [`timeout`]: Self::timeout
 /// [`memory`]: Self::memory
-#[derive(
-	Debug, Clone, Copy, PartialEq, Eq, Reflect, Serialize, serde::Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[reflect(Default)]
 pub struct ScriptLimits {
 	/// Wall-clock budget for the whole evaluation, including any microtasks it
@@ -258,7 +256,7 @@ impl Default for ScriptLimits {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "scripting"))]
 mod test {
 	use crate::prelude::*;
 	use crate::scripting::dynamic::test_ext::*;
