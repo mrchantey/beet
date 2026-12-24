@@ -83,7 +83,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_scene::prelude::*;
+	use beet_router::prelude::*;
 
 	/// Stands in for a verb reporting on a subject.
 	#[action(exchange)]

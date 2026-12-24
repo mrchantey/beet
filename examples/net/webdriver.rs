@@ -13,9 +13,6 @@
 
 use beet::net::prelude::webdriver::*;
 use beet::prelude::*;
-// both preludes carry a `Provider` (the model streamer's is the other), so name
-// the webdriver one explicitly: an explicit import beats a glob.
-use beet::net::prelude::webdriver::Provider;
 
 fn main() {
 	App::new()
@@ -31,9 +28,9 @@ fn main() {
 
 fn run_webdriver(async_commands: AsyncCommands) {
 	async_commands.run_local(|world| async move {
-		ClientProcess::check_installed(Provider::Chromedriver).await?;
+		ClientProcess::check_installed(Driver::Chromedriver).await?;
 
-		let page = Browser::visit("https://example.com").await?;
+		let page = DrivenPage::visit("https://example.com").await?;
 
 		// try_find auto-waits for the selector, so no readiness dance
 		let heading = page.try_find("h1").await?.inner_text().await?;
@@ -44,15 +41,12 @@ fn run_webdriver(async_commands: AsyncCommands) {
 			.await?
 			.click()
 			.await?;
-		poll_ext::poll_async(async || {
-			match page.current_url().await?.contains("iana.org") {
-				true => ControlFlow::Break(()),
-				false => ControlFlow::Continue(()),
-			}
-			.xok()
-		})
-		.await?;
-		info!("landed on {}", page.current_url().await?);
+		let landed = page
+			.wait_for_url(Duration::from_secs(5), |url| {
+				url.contains("iana.org")
+			})
+			.await?;
+		info!("landed on {landed}");
 
 		// capture the landing page
 		let png = page.screenshot().await?;

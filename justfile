@@ -613,11 +613,13 @@ test-video *args:
 	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored video_derivation
 	cargo test -p beet-cli --all-features {{ args }} -- --include-ignored export_video
 
-# The native browser-driving smoketests: the beet_net webdriver suite against
-# local fixtures, and the example pages booting the wasm binary in the tab (which
+# The browser-driving smoketests: the beet_net webdriver suite against local
+# fixtures, in Firefox too where it and geckodriver are installed, the same page
+# suite from inside a tab, and the example pages booting the wasm binary in the tab (which
 # build it first). Same PATH deps.
 test-browser *args:
 	cargo test -p beet_net --features webdriver,testing --lib {{ args }} -- --include-ignored --include '*webdriver*'
+	just test-wasm-browser beet_net --features page {{ args }}
 	just _test-animated-svg-browser {{ args }}
 	just _test-player-browser {{ args }}
 	just build-wasm-ui build-wasm-sw

@@ -1,47 +1,41 @@
-//! WebDriver integration for automated browser testing.
+//! A browser driven from outside through WebDriver BiDi, Chrome and Firefox
+//! alike: the native provider of a [`Page`](crate::prelude::Page) and a
+//! [`Browser`](crate::prelude::Browser).
 //!
-//! This module provides a WebDriver BiDi protocol implementation for
-//! automated browser testing, supporting both Chrome and Firefox.
+//! A test or a script starts a [`DrivenPage`], or a [`PageHarness`] serving a
+//! layout beside one. A scene declares a [`WebDriverBrowser`].
 //!
 //! # Features
 //!
-//! - Session management with typed event subscriptions
-//! - Page navigation, script evaluation and auto-waiting element location
-//! - Trusted pointer/key input (a secret typed without a trace) and
-//!   console/network collectors, with a network-quiet drain
-//! - The browser's cookies, for a plain http client to carry its session
+//! - [`BidiPage`] and [`BidiBrowser`], the providers, with every
+//!   [`PageAbility`](crate::prelude::PageAbility)
+//! - [`Session`] management with typed event subscriptions
+//! - Console, network and response [`Collector`]s, with a network-quiet drain
 //! - A persistent profile, so a login outlives the session
-//! - Screenshot and PDF export
 
+mod bidi_browser;
+mod bidi_page;
 mod bidi_value;
-mod browser;
 mod client;
 mod collector;
-mod cookies;
-mod element;
-mod export_pdf;
+mod driven_page;
+mod driver_session;
 // the serve-a-bundle harness runs a real listener, so it needs the server half
 // beside the webdriver half
 #[cfg(all(any(test, feature = "testing"), feature = "server"))]
 mod harness;
-mod input;
-mod locate;
-#[cfg(any(test, feature = "testing"))]
-mod matchers;
-mod page;
-mod screenshot;
 mod session;
 #[cfg(test)]
 mod test_fixtures;
+mod webdriver_browser;
 
-pub use browser::*;
+pub use bidi_browser::*;
+pub use bidi_page::*;
 pub use client::*;
 pub use collector::*;
-pub use cookies::*;
-pub use element::*;
-pub use export_pdf::*;
+pub use driven_page::*;
+use driver_session::*;
 #[cfg(all(any(test, feature = "testing"), feature = "server"))]
 pub use harness::*;
-pub use page::*;
-pub use screenshot::*;
 pub use session::*;
+pub use webdriver_browser::*;

@@ -199,6 +199,29 @@ impl Prefab {
 		clone.xok()
 	}
 
+	/// Queue [`clone_content_under`](Self::clone_content_under) for the
+	/// generator `T` on `target`, its error raised as `T`'s.
+	///
+	/// A `target` gone by then clones nothing: a generator within another's
+	/// clone is despawned with it, in the same flush where both change.
+	pub(crate) fn queue_content_under<T>(
+		commands: &mut Commands,
+		prefab: Entity,
+		target: Entity,
+		root_bundle: impl Bundle,
+	) {
+		commands.queue(move |world: &mut World| {
+			if world.get_entity(target).is_err() {
+				return;
+			}
+			if let Err(err) =
+				Self::clone_content_under(world, prefab, target, root_bundle)
+			{
+				world.handle_command_error::<T>(err);
+			}
+		});
+	}
+
 	/// Every component whose type is marked [`ReflectDerived`].
 	fn derived_components(world: &World) -> Vec<ComponentId> {
 		let Some(registry) = world.get_resource::<AppTypeRegistry>() else {

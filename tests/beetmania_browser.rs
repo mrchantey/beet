@@ -116,7 +116,7 @@ async fn the_toggle_gives_up_a_pinned_scheme() {
 	host.click("[data-color-scheme-toggle]").await.unwrap();
 	host.find("html.light-scheme").await;
 	host.find("body:not(.dark-scheme)").await;
-	host.evaluate_value("location.search")
+	host.evaluate("location.search")
 		.await
 		.unwrap()
 		.as_str()

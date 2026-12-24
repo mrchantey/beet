@@ -250,6 +250,7 @@ fn brotli_size(bytes: &[u8]) -> Result<usize> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use beet_router::prelude::*;
 
 	#[beet_core::test]
 	fn brotli_size_shrinks_redundant_bytes() {
@@ -261,7 +262,7 @@ mod tests {
 	/// Two presets mount as two named routes, each keeping its own settings.
 	#[beet_core::test]
 	fn two_presets_mount_at_two_paths() {
-		let mut world = RouterPlugin::world();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
 			.spawn((Router, children![
 				route::new("build-wasm", BuildWasm::default()),
@@ -287,9 +288,7 @@ mod tests {
 		let mut world = World::new();
 		let entity = world.spawn(BuildWasm::default()).flush();
 		let pattern = world
-			.with_state::<beet_router::prelude::ParamsQuery, _>(|query| {
-				query.of(entity)
-			})
+			.with_state::<ParamsQuery, _>(|query| query.of(entity))
 			.unwrap();
 		pattern.declares("features").xpect_true();
 		pattern.declares("out").xpect_true();

@@ -301,6 +301,10 @@ where
 
 /// A 'static + Send, making it suitable for spawning on async runtimes
 pub type SendBoxedFuture<T> = Pin<Box<dyn 'static + Send + Future<Output = T>>>;
+/// A 'static + Send boxed [`Stream`](futures_lite::Stream), a provider's
+/// answer where it goes on answering.
+pub type SendBoxedStream<T> =
+	Pin<Box<dyn 'static + Send + futures_lite::Stream<Item = T>>>;
 /// A 'static + Send + Sync boxed [`Future`], required where the future is held
 /// across an await inside a `Send + Sync` value (eg a body stream awaiting
 /// [`time_ext::sleep`](crate::prelude::time_ext::sleep)).

@@ -1,9 +1,8 @@
-//! The browser's cookies, read through `storage.getCookies`: what a plain
+//! The browser's cookies: what a plain
 //! http client needs to act as the same session (the cookie hand-off: the
 //! browser logs in, the client fetches), and what a test asserts on after a
 //! login.
 
-use super::Page;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -68,28 +67,6 @@ impl Cookie {
 		};
 		cookie_path.ends_with('/') || rest.starts_with('/')
 	}
-
-	/// From one entry of `storage.getCookies`' `cookies` array; `None` for
-	/// a shape this does not read (a base64 value), with a warning.
-	fn parse(cookie: &Value) -> Option<Self> {
-		let field = |name: &str| cookie[name].as_str().ok();
-		let value = cookie.get("value")?;
-		if value["type"].as_str().ok() != Some("string") {
-			warn!(
-				"cookie `{}` has a non-string value, skipping",
-				field("name").unwrap_or("?")
-			);
-			return None;
-		}
-		Some(Self {
-			name: field("name")?.into(),
-			value: value["value"].as_str().ok()?.into(),
-			domain: field("domain")?.trim_start_matches('.').into(),
-			path: field("path").unwrap_or("/").into(),
-			http_only: cookie["httpOnly"].as_bool().unwrap_or(false),
-			secure: cookie["secure"].as_bool().unwrap_or(false),
-		})
-	}
 }
 
 impl core::fmt::Debug for Cookie {
@@ -111,17 +88,6 @@ impl core::fmt::Debug for Cookie {
 pub struct Cookies(Vec<Cookie>);
 
 impl Cookies {
-	/// From a `storage.getCookies` response.
-	fn parse(resp: &Value) -> Result<Self> {
-		resp["result"]["cookies"]
-			.as_list()
-			.map_err(|_| bevyhow!("storage.getCookies: cookies array missing"))?
-			.iter()
-			.filter_map(Cookie::parse)
-			.collect::<Self>()
-			.xok()
-	}
-
 	/// The cookies a request to `host` would carry, whatever its path: the
 	/// whole of one site's session, for holding across many requests.
 	/// [`Self::for_url`] narrows it to one request.
@@ -204,34 +170,23 @@ impl FromIterator<Cookie> for Cookies {
 	}
 }
 
-impl Page {
-	/// Every cookie the browser holds in its default partition, whatever
-	/// the host (`storage.getCookies` unfiltered: a filter by domain is an
-	/// exact match and misses a cookie set on a parent domain). Scope with
-	/// [`Cookies::for_host`].
-	pub async fn cookies(&self) -> Result<Cookies> {
-		self.session
-			.command("storage.getCookies", value!({}))
-			.await?
-			.xmap(|resp| Cookies::parse(&resp))
-	}
-}
-
 #[cfg(test)]
 mod test {
 	use super::*;
-	use crate::webdriver::*;
 
 	#[beet_core::test]
-	fn parses_scopes_and_redacts() {
-		let resp = value!({"id": 1, "result": {"cookies": [
-			{"name": "session", "value": {"type": "string", "value": "abc"}, "domain": "www.example.com", "path": "/", "httpOnly": true, "secure": true},
-			{"name": "shared", "value": {"type": "string", "value": "xyz"}, "domain": ".example.com", "path": "/"},
-			{"name": "other", "value": {"type": "string", "value": "no"}, "domain": "example.org", "path": "/"},
-			{"name": "bin", "value": {"type": "base64", "value": "AA=="}, "domain": "www.example.com", "path": "/"},
-		]}});
-		let cookies = Cookies::parse(&resp).unwrap();
-		cookies.len().xpect_eq(3);
+	fn scopes_and_redacts() {
+		let cookies = [
+			Cookie {
+				http_only: true,
+				secure: true,
+				..Cookie::new("session", "abc", "www.example.com")
+			},
+			Cookie::new("shared", "xyz", "example.com"),
+			Cookie::new("other", "no", "example.org"),
+		]
+		.into_iter()
+		.collect::<Cookies>();
 		let scoped = cookies.for_host("www.example.com");
 		scoped.names().xpect_eq(vec!["session", "shared"]);
 		scoped.header().xpect_eq("session=abc; shared=xyz");
@@ -317,30 +272,5 @@ mod test {
 			.headers
 			.first_raw("cookie")
 			.xpect_eq(Some("JSESSIONID=api; JSESSIONID=root"));
-	}
-
-	/// A served page's `set-cookie` lands in the jar and scopes to its host.
-	#[cfg(feature = "server")]
-	#[beet_core::test(timeout_ms = 30_000)]
-	#[ignore = "smoketest"]
-	async fn reads_a_served_cookie() {
-		let page = PageHarness::visit(
-			(),
-			exchange_ext::handler(|_| {
-				Response::ok_body("<h1>cookie</h1>", MediaType::Html)
-					.with_header(
-						"set-cookie",
-						"beet_session=abc; Path=/; HttpOnly",
-					)
-			}),
-			"/",
-		)
-		.await
-		.unwrap();
-		let host = Url::parse(page.url()).unwrap().host().unwrap().to_string();
-		let cookies = page.cookies().await.unwrap().for_host(&host);
-		cookies.get("beet_session").unwrap().value().xpect_eq("abc");
-		cookies.get("beet_session").unwrap().http_only.xpect_true();
-		page.kill().await.unwrap();
 	}
 }

@@ -1,0 +1,27 @@
+## Available routes
+
+- [/in/:space/get/:name](/in/:space/get/:name)
+  - **description:** Answers the record it is named.
+  - **input:** beet_net::types::parts::RequestParts
+  - **output:** beet_core::types::media::media_bytes::MediaBytes
+
+| name | kind | required | description |
+|---|---|---|---|
+| :space |  | yes |  |
+| :name | SmolStr | yes | The record. |
+
+## Inherited params
+
+Taken by every route above, read by the middleware or server declaring them.
+
+from **HelpHandler**
+
+| name | kind | required | description |
+|---|---|---|---|
+| help | bool | no | List the routes beneath this one and the params each takes, rather than calling it. |
+
+from **PageClasses**
+
+| name | kind | required | description |
+|---|---|---|---|
+| color-scheme | a color scheme, `light` or `dark` | no | Pin the page's color scheme over the negotiated one. |

@@ -39,19 +39,14 @@ async fn rehearses_the_package_path() {
 		.xpect_contains("0 blobs uploaded");
 	let releaser = PackageReleaser::new(org.clone())
 		.with_directory(PdsDirectory::network_or_offline());
-	if let NextRelease::Space(released) = releaser
-		.release_next(&compiled.package_record)
+	let released = releaser.release(&compiled.package_record).await.unwrap();
+	releaser.publish(&released.record, true).await.unwrap();
+	releaser
+		.publish(&released.record, true)
 		.await
 		.unwrap()
-	{
-		releaser.publish(&released.record, true).await.unwrap();
-		releaser
-			.publish(&released.record, true)
-			.await
-			.unwrap()
-			.is_noop()
-			.xpect_true();
-	}
+		.is_noop()
+		.xpect_true();
 	let (name, main) = PackageVariant::parse("beetmania#main").unwrap();
 	let anonymous = Pds::new(XrpcPds::new(org.did().clone())).public().unwrap();
 	let uri =
@@ -167,8 +162,22 @@ async fn sources(files: &[(&str, &str)]) -> BlobStore {
 }
 
 /// A package `widgets` at `version`, a card it exports, compiled into the
-/// test org, released and published, unchanged where it already is.
+/// test org, released and published, left alone where it already is: a
+/// release behind the newest is never made again.
 async fn publish_widgets(org: &Pds, version: &str) {
+	if org
+		.public()
+		.unwrap()
+		.get_record(
+			&ReleaseRecord::COLLECTION,
+			&Rkey::parse(&format!("widgets:{version}")).unwrap(),
+		)
+		.await
+		.unwrap()
+		.is_some()
+	{
+		return;
+	}
 	let source = sources(&[
 		(
 			"widgets/main.bsx",

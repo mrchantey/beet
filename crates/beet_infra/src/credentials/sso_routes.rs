@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_router::prelude::*;
 
 /// `<SsoRoutes/>`: the Identity Center verbs, authored under
 /// `<Route path="sso">` beside `admin`, as beet's own entry does:
@@ -106,7 +107,7 @@ impl SsoLogin {
 }
 
 /// End the Identity Center session, here and at Identity Center.
-#[action]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SsoLogout() -> Result<Response> {
@@ -128,7 +129,7 @@ pub async fn SsoLogout() -> Result<Response> {
 
 /// Name the Identity Center session: who it signs in to, the accounts it
 /// reaches, and the time left on it and on its admin window, on stderr.
-#[action]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SsoStatus() -> Result<Response> {

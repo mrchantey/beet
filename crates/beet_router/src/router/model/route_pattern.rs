@@ -234,6 +234,7 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_scene::prelude::*;
 
 	fn router_world() -> World { (AsyncPlugin, RouterPlugin).into_world() }
 
@@ -245,24 +246,28 @@ mod test {
 		/// The record.
 		#[param(path)]
 		name: SmolStr,
-	) -> Result<String> {
-		format!("name={name}").xok()
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("name={name}")).xok()
 	}
 
 	/// Answers the record it is named, or none.
 	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component, Default)]
-	async fn ReadMaybe(#[param(path)] name: Option<SmolStr>) -> Result<String> {
-		format!("name={name:?}").xok()
+	async fn ReadMaybe(
+		#[param(path)] name: Option<SmolStr>,
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("name={name:?}")).xok()
 	}
 
 	/// Answers each segment it captures.
 	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component, Default)]
-	async fn ReadParts(#[param(path)] parts: Vec<SmolStr>) -> Result<String> {
-		format!("parts={}", parts.join("|")).xok()
+	async fn ReadParts(
+		#[param(path)] parts: Vec<SmolStr>,
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("parts={}", parts.join("|"))).xok()
 	}
 
 	/// Answers each segment it captures, or none.
@@ -271,8 +276,8 @@ mod test {
 	#[reflect(Component, Default)]
 	async fn ReadMaybeParts(
 		#[param(path)] parts: Option<Vec<SmolStr>>,
-	) -> Result<String> {
-		format!("parts={parts:?}").xok()
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("parts={parts:?}")).xok()
 	}
 
 	/// Answers the rest of the path as one value.
@@ -283,8 +288,8 @@ mod test {
 		/// The target, a path or a url.
 		#[param(path, rest)]
 		target: String,
-	) -> Result<String> {
-		format!("target={target}").xok()
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("target={target}")).xok()
 	}
 
 	/// Answers the rest of the path as one value, or none.
@@ -293,8 +298,8 @@ mod test {
 	#[reflect(Component, Default)]
 	async fn ReadMaybeRest(
 		#[param(path, rest)] target: Option<String>,
-	) -> Result<String> {
-		format!("target={target:?}").xok()
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("target={target:?}")).xok()
 	}
 
 	/// Two captures, in argument order.
@@ -305,8 +310,8 @@ mod test {
 		#[param(path)] author: SmolStr,
 		#[param(path)] post: u32,
 		#[param] full: bool,
-	) -> Result<String> {
-		format!("{author}/{post}/{full}").xok()
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("{author}/{post}/{full}")).xok()
 	}
 
 	/// A step reading the capture of the route it runs for.
@@ -781,8 +786,8 @@ mod test {
 	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component, Default)]
-	async fn ReadTail(#[param] nested_args: Vec<String>) -> Result<String> {
-		nested_args.join(" ").xok()
+	async fn ReadTail(#[param] nested_args: Vec<String>) -> Result<MediaBytes> {
+		MediaBytes::new_text(nested_args.join(" ")).xok()
 	}
 
 	/// `--help` lists the captures in the pattern's order: the action's typed

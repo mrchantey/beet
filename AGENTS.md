@@ -16,6 +16,7 @@ Every agent reads this file, so it keeps only what every session needs and stays
 
 Situational cheatsheets, read before touching the subsystem:
 
+- A web page being worked, in a test or by an adapter (`Page`, `Browser`, their providers): `crates/beet_net/src/page/mod.rs`
 - Actions: one-per-entity, overloads, providers, `#[field]`, facets: `crates/beet_action/README.md`
 - Servers and the lifecycle verbs, stores and the package store, swappable backends (the erased-provider pattern): `crates/beet_net/README.md`
 - Cloud resources: stacks, grants, buckets, jobs, a box's ssh authority, provider addresses: `crates/beet_infra/README.md` + `.agents/skills/infra-deploy`

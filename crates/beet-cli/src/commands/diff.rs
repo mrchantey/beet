@@ -784,7 +784,7 @@ impl DiffSide {
 		&self,
 		cx: &ActionContext<RequestParts>,
 		routes: &[FwdPath],
-	) -> Result<Vec<Vec<u8>>> {
+	) -> Result<Vec<beet::exports::bytes::Bytes>> {
 		let world = cx.world();
 		let root = self.load(&world).await?;
 		let shots =

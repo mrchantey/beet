@@ -324,7 +324,7 @@ mod browser_test {
 	/// Poll until `expression` is true in the page.
 	async fn until(page: &Page, expression: &str) {
 		poll_ext::poll_result_async_with(
-			async || match page.evaluate_value(expression).await?.as_bool() {
+			async || match page.evaluate(expression).await?.as_bool() {
 				Ok(true) => Ok(()),
 				_ => bevybail!("never true: {expression}"),
 			},
@@ -337,7 +337,7 @@ mod browser_test {
 
 	/// The inner html of the island `name`.
 	async fn inner(page: &Page, name: &str) -> String {
-		page.evaluate_value(&format!(
+		page.evaluate(&format!(
 			"document.querySelector('beet-island[name={name}]').innerHTML"
 		))
 		.await
@@ -392,14 +392,14 @@ mod browser_test {
 					</main></body></html>
 				}
 			});
-		let (mut page, console) =
+		let (page, console) =
 			serve(fixture(&default(), default(), island_page)).await;
 		page.goto("/island").await.unwrap();
 		until(&page, "document.body.textContent.includes('greet live')").await;
 		inner(&page, "greet")
 			.await
 			.xpect_eq("<span>greet live</span>");
-		page.evaluate_value(
+		page.evaluate(
 			"document.querySelector('beet-island[name=greet]').hasAttribute('aria-busy')",
 		)
 		.await
@@ -414,7 +414,7 @@ mod browser_test {
 		builds.load(Ordering::SeqCst).xpect_eq(1);
 		inner(&page, "quiet").await.xpect_eq("<em>quiet later</em>");
 		// fixi came from this origin, with the integrity the page named
-		page.evaluate_value(&format!(
+		page.evaluate(&format!(
 			"performance.getEntriesByType('resource').every(entry => entry.name.startsWith(location.origin)) \
 			 && performance.getEntriesByType('resource').some(entry => entry.name.endsWith({:?}))",
 			IslandScript::src()
@@ -448,7 +448,7 @@ mod browser_test {
 				.into(),
 		]
 		.join("");
-		let (mut page, console) =
+		let (page, console) =
 			serve(fixture(&log, vec![("swaps", self::page(&body))], ())).await;
 		page.goto("/raw/swaps").await.unwrap();
 		until(&page, "document.body.textContent.includes('scripted')").await;
@@ -464,7 +464,7 @@ mod browser_test {
 		inner(&page, "none").await.xpect_eq("<i>fb</i>");
 		inner(&page, "outer").await.xpect_eq("<i>fb</i>");
 		inner(&page, "put").await.xpect_eq("<i>fb</i>");
-		page.evaluate_value("window.ran === undefined")
+		page.evaluate("window.ran === undefined")
 			.await
 			.unwrap()
 			.xpect_eq(Value::Bool(true));
@@ -548,7 +548,7 @@ mod browser_test {
 		)
 		.await;
 		until(&page, "!window.gone.hasAttribute('aria-busy')").await;
-		page.evaluate_value("window.gone.innerHTML")
+		page.evaluate("window.gone.innerHTML")
 			.await
 			.unwrap()
 			.xpect_eq(value!("<i>fb</i>"));
@@ -596,7 +596,7 @@ mod browser_test {
 			island("slow", on("go"), "/frag/ok?name=slow&ms=400", "<i>fb</i>"),
 		]
 		.join("");
-		let (mut page, _console) =
+		let (page, _console) =
 			serve(fixture(&log, vec![("sends", self::page(&body))], ())).await;
 		page.goto("/raw/sends").await.unwrap();
 		until(
@@ -676,7 +676,7 @@ mod browser_test {
 				"Every visit counts."
 			)
 		);
-		let (mut page, _console) = serve(fixture(
+		let (page, _console) = serve(fixture(
 			&log,
 			vec![("home", self::page(&home)), ("away", self::page(&recorder))],
 			(),
@@ -744,7 +744,7 @@ mod browser_test {
 		.await;
 		time_ext::sleep(SETTLE).await;
 		let restored = page
-			.evaluate_value("window.restored === true")
+			.evaluate("window.restored === true")
 			.await
 			.unwrap()
 			.as_bool()
@@ -772,7 +772,7 @@ mod browser_test {
 			island("early", default(), "/frag/ok?name=early", "<i>fb</i>"),
 			attributes(&recorder, "/frag/echo?name=visit")
 		);
-		let (mut page, console) =
+		let (page, console) =
 			serve(fixture(&log, vec![("late", body)], ())).await;
 		page.goto("/raw/late").await.unwrap();
 		until(&page, "document.readyState === 'complete'").await;
@@ -829,7 +829,7 @@ mod browser_test {
 		until(&page, "document.body.textContent.includes('deep arrived')")
 			.await;
 		time_ext::sleep(SETTLE).await;
-		page.evaluate_value("window.transitions")
+		page.evaluate("window.transitions")
 			.await
 			.unwrap()
 			.xpect_eq(value!(2));

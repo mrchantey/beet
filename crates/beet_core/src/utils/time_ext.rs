@@ -148,7 +148,10 @@ pub async fn sleep(duration: Duration) {
 		return sleeper(duration).await;
 	}
 	cfg_if! {
-		if #[cfg(target_arch = "wasm32")] {
+		if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+			// `Send` as native's is, so a wait boxes the same on every target
+			crate::exports::SendWrapper::new(Timeout::new(duration)).await;
+		} else if #[cfg(target_arch = "wasm32")] {
 			Timeout::new(duration).await;
 		} else if #[cfg(feature = "std")] {
 			async_io::Timer::after(duration).await;

@@ -1,4 +1,4 @@
-//! Flattens BiDi remote values into plain JSON.
+//! BiDi's encoding of script values, to and from plain JSON.
 //!
 //! `script.evaluate` responses encode results as tagged remote values, eg
 //! `{"type": "object", "value": [["count", {"type": "number", "value": 0}]]}`.
@@ -63,6 +63,41 @@ pub(crate) fn to_json(remote: &Value) -> Value {
 	}
 }
 
+/// Convert plain JSON into the BiDi local value a script argument is sent as.
+pub(crate) fn from_json(value: &Value) -> Value {
+	match value {
+		Value::Null => value!({"type": "null"}),
+		Value::Bool(flag) => value!({"type": "boolean", "value": *flag}),
+		Value::Int(_) | Value::Uint(_) | Value::Float(_) => {
+			value!({"type": "number", "value": value.clone()})
+		}
+		Value::Str(text) => value!({"type": "string", "value": text}),
+		Value::List(items) => value!({
+			"type": "array",
+			"value": Value::List(items.iter().map(from_json).collect()),
+		}),
+		Value::Bytes(bytes) => value!({
+			"type": "array",
+			"value": Value::List(
+				bytes.iter().map(|byte| from_json(&Value::from(*byte))).collect()
+			),
+		}),
+		Value::Map(map) => value!({
+			"type": "object",
+			"value": Value::List(
+				map.iter()
+					.map(|(key, value)| {
+						Value::List(vec![
+							Value::Str(key.clone()),
+							from_json(value),
+						])
+					})
+					.collect()
+			),
+		}),
+	}
+}
+
 /// An object entry key is either a plain string or itself a remote value.
 fn entry_key(key: &Value) -> SmolStr {
 	match key {
@@ -98,6 +133,17 @@ mod test {
 			"status": "pending",
 			"items": [1, null],
 		}));
+	}
+
+	/// What goes out as an argument comes back the same.
+	#[beet_core::test]
+	fn encodes_nested_arguments() {
+		let value = value!({
+			"count": 1,
+			"flag": true,
+			"items": ["one", null, {"nested": 2.5}],
+		});
+		to_json(&from_json(&value)).xpect_eq(value);
 	}
 
 	#[beet_core::test]

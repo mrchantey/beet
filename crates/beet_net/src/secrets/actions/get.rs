@@ -69,6 +69,6 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("missing required param `--name`");
+			.xpect_contains("missing path param `name`");
 	}
 }

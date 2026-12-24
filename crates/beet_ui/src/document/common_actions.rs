@@ -21,7 +21,6 @@
 //! a follow-up read can no longer recover.
 
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 use bevy::reflect::GetTypeRegistration;
 use bevy::reflect::Typed;
 

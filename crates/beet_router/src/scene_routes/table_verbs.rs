@@ -151,7 +151,7 @@ pub async fn ExportTables(
 /// ```sh
 /// beet store-verify --src=s3://beetmania--prod--archive --dest=r2://archive --include='analytics/events/*'
 /// ```
-#[action]
+#[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn VerifyStores(

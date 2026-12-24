@@ -59,21 +59,36 @@ impl NumberBounds {
 	///
 	/// [`Optional`]: ValueSchema::Optional
 	pub fn of(schema: &ValueSchema) -> Option<Self> {
+		Self::fold(schema, |_| true)
+	}
+
+	/// The bounds a numeric schema refuses a value by, [`of`](Self::of) with
+	/// each that only adjusts one left out.
+	pub fn refusing(schema: &ValueSchema) -> Option<Self> {
+		Self::fold(schema, |behavior| *behavior == ConstraintBehavior::Error)
+	}
+
+	/// The bounds of `schema` whose behavior `keeps`.
+	fn fold(
+		schema: &ValueSchema,
+		keeps: fn(&ConstraintBehavior) -> bool,
+	) -> Option<Self> {
 		/// Folds one numeric constraint list into bounds.
 		macro_rules! fold {
 			($constraints:expr, $constraint:ident) => {
 				$constraints.iter().fold(
 					Self::default(),
 					|bounds, constraint| match constraint {
-						$constraint::Min(min) => {
+						$constraint::Min(min) if keeps(&min.behavior) => {
 							bounds.with_min(min.value as f64)
 						}
-						$constraint::Max(max) => {
+						$constraint::Max(max) if keeps(&max.behavior) => {
 							bounds.with_max(max.value as f64)
 						}
-						$constraint::Step(step) => {
+						$constraint::Step(step) if keeps(&step.behavior) => {
 							bounds.with_step(step.value as f64)
 						}
+						_ => bounds,
 					},
 				)
 			};
@@ -88,7 +103,7 @@ impl NumberBounds {
 			ValueSchema::F64(schema) => {
 				fold!(schema.constraints, F64Constraint)
 			}
-			ValueSchema::Optional(inner) => return Self::of(inner),
+			ValueSchema::Optional(inner) => return Self::fold(inner, keeps),
 			_ => return None,
 		}
 		.xsome()

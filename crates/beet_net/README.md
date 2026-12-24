@@ -48,7 +48,7 @@ A `Request` carries its client policies, so a transport reads them per request a
 
 ## Swappable backends
 
-Every swappable backend is one erased-provider pattern: `BlobStore` over `BlobProvider`, `TableStore` over `TableProvider`, and `beet_core`'s `SecretStore` over `SecretStoreProvider`. It has four pieces. A provider trait (`'static + Send + Sync`, with `box_clone`, `id`, `describe`, and its async methods as `SendBoxedFuture`); a handle wrapping the trait object in an `Arc`, `Clone + Component`, with a redacting `Debug` and the typed conveniences; a reflect declaration per provider, whose attach observer lands the handle on the declaring entity; and a `SystemParam` resolving the handle. A downstream provider is exactly the trait implementation and its declaration, and nothing in the crate names it.
+Every swappable backend is one erased-provider pattern: `BlobStore` over `BlobProvider`, `TableStore` over `TableProvider`, `Page` over `PageProvider`, `Browser` over `BrowserProvider`, and `beet_core`'s `SecretStore` over `SecretStoreProvider`. It has four pieces. A provider trait (`'static + Send + Sync`, with `box_clone`, `id`, `describe`, and its async methods as `SendBoxedFuture`); a handle wrapping the trait object in an `Arc`, `Clone + Component`, with a redacting `Debug` and the typed conveniences; a reflect declaration per provider, whose attach observer lands the handle on the declaring entity; and a `SystemParam` resolving the handle. A downstream provider is exactly the trait implementation and its declaration, and nothing in the crate names it.
 
 ## Tables
 
@@ -136,7 +136,8 @@ App::new()
 | `ureq` | Use ureq as the HTTP client backend |
 | `tungstenite` | Native WebSocket support |
 | `russh_client` / `russh_server` | SSH client and server |
-| `webdriver` | WebDriver browser automation client: BiDi sessions, auto-waiting finds, trusted input (a secret typed without a trace), console/network collectors, cookies, persistent profiles, screenshots and PDF export |
+| `page` | `Page`, `WebElement` and `Browser`, a web page being worked whoever drives it: auto-waiting finds, input (a secret typed without a trace), watches, screenshots, pdf and cookies where the provider has them, and on wasm `WindowPage`, the provider for the window a runtime runs in and its frames (`src/page/mod.rs`) |
+| `webdriver` | The native provider of `page`, Chrome and Firefox driven through WebDriver BiDi: `<WebDriverBrowser/>`, `DrivenPage` for a test or script, console/network/response collectors, persistent profiles (`src/webdriver/mod.rs`) |
 | `mdns` / `udp` | mDNS service discovery and UDP sockets |
 | `tcp` | The `async-io` implementation of the no_std `ByteStream`, `StreamListener` and `StreamDialer` seam |
 | `proxy` | `ForwardProxy` and `ProxyServer`, an authenticated CONNECT-only forward proxy, no_std; with `tcp`, its native backend |

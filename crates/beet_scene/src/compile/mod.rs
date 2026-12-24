@@ -89,9 +89,11 @@
 //!
 //! Two verbs follow a compile ([`PackageReleaser`]). *Release* freezes a
 //! package record in the package's space, so a release may stay private, at
-//! its declared version, or for a deploy at the version picked from the
-//! releases already made, the declared one a floor
-//! ([`PackageReleaser::release_next`]).
+//! the version its changes require: what a dependent can rely on
+//! ([`PackageSurface`]) compares with the newest release's, each change a
+//! fix, an addition or a break ([`SurfaceDiff`]), and the version is the
+//! newest's next for the highest of them or the declared one where that is
+//! higher ([`ReleaseBasis`]).
 //! *Publish* copies a release to the account's public repo byte for byte with
 //! every scene and blob it names, so the copy's cid is the space's and the two
 //! agree exactly when their cids do; asked to, it also writes the account's
@@ -141,8 +143,11 @@ mod package_content;
 mod package_meta;
 mod package_releaser;
 mod package_resolver;
+mod package_surface;
+mod release_basis;
 mod source_sync;
 mod space_writer;
+mod surface_diff;
 use derived_files::*;
 use document::*;
 use git_ignore::*;
@@ -152,5 +157,8 @@ pub use package_releaser::*;
 #[cfg(all(test, feature = "bsx"))]
 pub(crate) use package_resolver::test as dependency_fixtures;
 pub use package_resolver::*;
+pub use package_surface::*;
+pub use release_basis::*;
 pub use source_sync::*;
 pub use space_writer::*;
+pub use surface_diff::*;

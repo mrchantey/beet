@@ -116,7 +116,7 @@ impl BiDiError {
 ///
 /// High‑Level Extensions
 /// ---------------------
-/// Higher constructs (e.g. `Page`, `WebElement`) compose over `Session` by
+/// Higher constructs (ie [`BidiPage`](super::BidiPage)) compose over `Session` by
 /// calling `command` with BiDi methods, interpreting the returned JSON,
 /// and introducing richer ergonomics / state tracking.
 ///
@@ -155,6 +155,22 @@ impl Session {
 		// so it must not be touched from this caller thread).
 		self.inner.cmd_tx.close();
 		Ok(())
+	}
+
+	/// An id no other command of this session has, ie to name a channel.
+	pub(super) fn next_id(&self) -> usize {
+		self.inner.next_id.fetch_add(1, Ordering::SeqCst)
+	}
+
+	/// Send a command whose response nobody awaits, ie from a `Drop`. It is lost
+	/// where the session has ended.
+	pub(super) fn notify(&self, method: &str, params: Value) {
+		let payload = value!({
+			"id": self.next_id(),
+			"method": method,
+			"params": params
+		});
+		self.inner.cmd_tx.try_send(payload.to_json_string()).ok();
 	}
 
 	/// Access session id.
@@ -202,7 +218,7 @@ impl Session {
 	/// containing at least "id" and usually "result"). A refused command errors
 	/// with a [`BiDiError`].
 	pub async fn command(&self, method: &str, params: Value) -> Result<Value> {
-		let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst) as u64;
+		let id = self.next_id() as u64;
 
 		let (tx, rx) = async_channel::bounded(1);
 		{
@@ -315,6 +331,7 @@ impl Session {
 					}
 				};
 				let (mut send, mut recv) = socket.split();
+				let ended = inner.clone();
 
 				// outbound: drain the command channel; when it closes (`kill`) or a
 				// send fails, close the socket gracefully on this thread.
@@ -372,6 +389,10 @@ impl Session {
 				// both halves drop here, on the thread that created them.
 				beet_core::exports::futures_lite::future::or(writer, reader)
 					.await;
+				// nothing more arrives, so whoever still awaits a response or
+				// an event is told so
+				ended.pending.lock().unwrap().clear();
+				ended.subscribers.lock().unwrap().clear();
 			})
 			.detach();
 		ready_rx

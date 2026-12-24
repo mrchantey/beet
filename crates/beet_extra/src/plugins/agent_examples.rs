@@ -14,6 +14,7 @@
 //! </RepeatWhileFunctionCallOutput>
 //! ```
 use beet_core::prelude::*;
+use beet_router::prelude::*;
 
 /// The two operands a calculator tool takes.
 #[derive(Reflect, serde::Deserialize, serde::Serialize)]

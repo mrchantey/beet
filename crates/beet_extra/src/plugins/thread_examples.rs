@@ -23,7 +23,7 @@ impl Plugin for ThreadExamplesPlugin {
 }
 
 /// Make a choice for what to do, following the schema. The `tool_call` example's
-/// inline tool, referenced by tag in `examples/thread/tool_call.bsx`.
+/// inline tool, spread on its route in `examples/thread/tool_call.bsx`.
 #[action(exchange, pure)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]

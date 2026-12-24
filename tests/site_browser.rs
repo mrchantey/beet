@@ -40,7 +40,7 @@ async fn verifies_client() {
 	};
 	let base = base.trim_end_matches('/').to_string();
 	// fixed ports above the per-test smoketest ranges
-	let mut page = Browser::new_with(
+	let mut page = DrivenPage::new_with(
 		Client::default()
 			.with_driver_port(8394)
 			.with_websocket_port(8395),
@@ -65,7 +65,7 @@ async fn verifies_client() {
 	// the sentence, since the locator is an exact innerText match
 	page.find_text("You have clicked 0 times.").await;
 	page.find_text("Less").await;
-	until_booted(&mut page).await;
+	until_booted(&page).await;
 	cross_log!("stage: counter booted");
 	// the round trip: a click runs the button's script, the count
 	// repainting in place
@@ -77,13 +77,13 @@ async fn verifies_client() {
 	page.find_text("You have clicked 1 times.").await;
 
 	cross_log!("stage: counter done");
-	verify_logo_designer(&mut page, &base).await;
+	verify_logo_designer(&page, &base).await;
 	cross_log!("stage: logo designer done");
-	verify_palette_editor(&mut page, &base).await;
+	verify_palette_editor(&page, &base).await;
 	cross_log!("stage: palette editor done");
-	verify_inline_logo(&mut page, &base).await;
+	verify_inline_logo(&page, &base).await;
 	cross_log!("stage: inline logo done");
-	verify_visit_count(&mut page, &base).await;
+	verify_visit_count(&page, &base).await;
 
 	// in-page navigability: the site's own links reach the blog and a post
 	// (proves navigation, not just direct loads)
@@ -91,7 +91,7 @@ async fn verifies_client() {
 	// `Page::click` re-queries on staleness: the client-side router
 	// re-renders the page, invalidating held node references
 	page.navigate(&format!("{base}{TALK}")).await.unwrap();
-	verify_presentation_videos(&mut page).await;
+	verify_presentation_videos(&page).await;
 	page.navigate(&base).await.unwrap();
 	page.click("a[href='/blog']").await.unwrap();
 	page.xpect_url(&format!("{base}/blog")).await;
@@ -105,7 +105,7 @@ async fn verifies_client() {
 	cross_log!("stage: in-page nav done");
 	page.navigate(&base).await.unwrap();
 	let visible_docs = page
-		.evaluate_value(
+		.evaluate(
 			r#"[...document.querySelectorAll("a[href^='/docs']")]
 				.filter(link => link.getClientRects().length > 0).length"#,
 		)
@@ -114,7 +114,7 @@ async fn verifies_client() {
 		.as_u64()
 		.unwrap();
 	(visible_docs == 0).xpect_eq(BootstrapConfig::get().is_prod());
-	page.evaluate_value(
+	page.evaluate(
 		r#"fetch('/sitemap.xml').then(res => res.text()).then(text => text.includes('/docs'))"#,
 	)
 	.await
@@ -123,7 +123,7 @@ async fn verifies_client() {
 	.unwrap()
 	.xpect_false();
 	page.navigate(&format!("{base}/docs")).await.unwrap();
-	page.evaluate_value(
+	page.evaluate(
 		r#"document.querySelector('meta[name=robots]')?.content ?? null"#,
 	)
 	.await
@@ -148,7 +148,7 @@ async fn verifies_client() {
 		.await
 		.unwrap();
 	let statuses = page
-		.evaluate_value(
+		.evaluate(
 			r#"Promise.all(
 				[...document.querySelectorAll('img[src],script[src],source[src],link[href]')]
 					.map(el => el.src || el.href)
@@ -181,7 +181,7 @@ async fn verifies_client() {
 			.unwrap();
 		page.find("main h1").await;
 		let swatch_faults = page
-			.evaluate_value(
+			.evaluate(
 				r#"(() => {
 					const swatches = [...document.querySelectorAll('.color-box')];
 					const size = swatch => getComputedStyle(swatch).fontSize;
@@ -207,10 +207,9 @@ async fn verifies_client() {
 				.filter_map(|fault| fault.as_str().ok())
 				.map(|fault| format!("{width}px color swatch {fault}")),
 		);
-		let prose =
-			DesktopLayout::measure(&mut page, &base, "/docs/about").await;
+		let prose = DesktopLayout::measure(&page, &base, "/docs/about").await;
 		for path in ["/docs/design/table", "/docs/crates", "/docs/secrets"] {
-			let layout = DesktopLayout::measure(&mut page, &base, path).await;
+			let layout = DesktopLayout::measure(&page, &base, path).await;
 			if layout.sidebar != prose.sidebar {
 				layout_faults.push(format!(
 					"{width}px {path}: sidebar {} != prose sidebar {}",
@@ -245,7 +244,7 @@ async fn verifies_client() {
 			page.find("body").await;
 			page.xpect_no_horizontal_overflow().await;
 			if path == TALK {
-				verify_presentation_videos(&mut page).await;
+				verify_presentation_videos(&page).await;
 			}
 			// open the drawer: still no overflow with the rail overlaid
 			page.find("#menu-button").await.click().await.unwrap();
@@ -282,10 +281,10 @@ async fn verifies_client() {
 /// the page stays edge-cacheable, the count its own load committed replaces
 /// the fallback in a line of the same height, a reload shows a strictly
 /// greater one, and a record is never stored.
-async fn verify_visit_count(page: &mut Browser, base: &str) {
+async fn verify_visit_count(page: &DrivenPage, base: &str) {
 	let island = "document.querySelector('beet-island[name=visits]')";
 	// the count the current load committed, once it has replaced the fallback
-	let read = async |page: &mut Browser| -> u64 {
+	let read = async |page: &DrivenPage| -> u64 {
 		page.find("beet-island[name=visits]")
 			.await
 			.xpect_contains_text("and counting")
@@ -310,7 +309,7 @@ async fn verify_visit_count(page: &mut Browser, base: &str) {
 	let second = read(page).await;
 	(second > first).xpect_true();
 	// the fallback and the count are one line of the same type
-	page.evaluate_value(&format!(
+	page.evaluate(&format!(
 		"(() => {{
 			const shown = {island}.querySelector('p');
 			const fallback = document.createElement('p');
@@ -329,7 +328,7 @@ async fn verify_visit_count(page: &mut Browser, base: &str) {
 	.unwrap()
 	.xpect_true();
 	let headers = page
-		.evaluate_value(
+		.evaluate(
 			r#"Promise.all([
 				fetch('/', { cache: 'no-store' }).then(async res => [res.headers.get('cache-control'), await res.text()]),
 				fetch('/xrpc/org.beet.records.changeRecord?collection=org.beet.visits&rkey=self', {
@@ -358,8 +357,8 @@ const TALK: &str = "/presentations/tool-engines";
 
 /// Each video in the page's `main` is a centered 16:9 block, as wide as its
 /// column up to 30rem.
-async fn verify_presentation_videos(page: &mut Browser) {
-	page.evaluate_value(
+async fn verify_presentation_videos(page: &DrivenPage) {
+	page.evaluate(
 		r#"(() => {
 			const frames = [...document.querySelectorAll('main iframe[src]')];
 			const cap = 30 * parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -391,10 +390,10 @@ async fn verify_presentation_videos(page: &mut Browser) {
 /// The logo designer paints the published design before its runtime boots,
 /// and a shared url reopens the design it carries: the open design's knob
 /// reads the shared value and the picture is drawn from it.
-async fn verify_logo_designer(page: &mut Page, base: &str) {
-	let picture = async |page: &mut Page| {
+async fn verify_logo_designer(page: &Page, base: &str) {
+	let picture = async |page: &Page| {
 		page.find(r#"img[alt="Background"][src]"#).await;
-		page.evaluate_value(
+		page.evaluate(
 			r#"document.querySelector('img[alt="Background"]').getAttribute('src')"#,
 		)
 		.await
@@ -418,7 +417,7 @@ async fn verify_logo_designer(page: &mut Page, base: &str) {
 	poll_ext::poll_async_with(
 		async || {
 			let gap = page
-				.evaluate_value(
+				.evaluate(
 					r#"document.querySelector('input[name="beets.gap"]').value"#,
 				)
 				.await?
@@ -441,12 +440,12 @@ async fn verify_logo_designer(page: &mut Page, base: &str) {
 
 /// Wait until the page's runtime has booted: the world takes the pre-boot
 /// queue once it has adopted the page, a 15 MB module on a cold cache.
-async fn until_booted(page: &mut Page) {
+async fn until_booted(page: &Page) {
 	poll_ext::poll_async_with(
 		async || {
 			Ok(
 				match page
-					.evaluate_value(&format!("!globalThis.{}", PreBoot::GLOBAL))
+					.evaluate(&format!("!globalThis.{}", PreBoot::GLOBAL))
 					.await?
 					.as_bool()?
 				{
@@ -467,7 +466,7 @@ async fn until_booted(page: &mut Page) {
 /// logo with it, whose fills are in-between tones no rule names; the change
 /// survives a reload, and the reset of the whole restores the server's
 /// tones, leaving the browser as found.
-async fn verify_palette_editor(page: &mut Page, base: &str) {
+async fn verify_palette_editor(page: &Page, base: &str) {
 	let url = format!("{base}/docs/design/color_schemes");
 	// the page's secondary tone, once `changed` says it moved from `from`
 	let variable = ThemeTones::variable(ThemePalette::Secondary, 40);
@@ -486,7 +485,7 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 	page.find(".scene-inspector").await;
 	until_booted(page).await;
 	let server = page
-		.evaluate_value(&format!(
+		.evaluate(&format!(
 			r#"(async () => {{
 				{tone}
 				const logo = () => getComputedStyle(
@@ -520,7 +519,7 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 	// stored, so the reloaded page paints the user's tone
 	page.navigate(&url).await.unwrap();
 	page.find(".scene-inspector").await;
-	page.evaluate_value(&format!(
+	page.evaluate(&format!(
 		r#"(async () => {{
 			{tone}
 			return await until(now => now === {changed:?});
@@ -533,7 +532,7 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 	.xpect_eq(changed.as_str());
 	// the reset restores the server's tones, leaving the browser as found
 	until_booted(page).await;
-	page.evaluate_value(&format!(
+	page.evaluate(&format!(
 		r#"(async () => {{
 			{tone}
 			[...document.querySelectorAll('button')]
@@ -553,12 +552,12 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 /// the published file's literal colors, the tones the page declares for it
 /// being the server's own, a tone variable declared on `:root` recolors it,
 /// and its ids are unique on the page.
-async fn verify_inline_logo(page: &mut Page, base: &str) {
+async fn verify_inline_logo(page: &Page, base: &str) {
 	page.navigate(&format!("{base}/?color-scheme=light"))
 		.await
 		.unwrap();
 	page.find("header svg.beet-logo-light").await;
-	page.evaluate_value(
+	page.evaluate(
 		r#"(async () => {
 			const faults = [];
 			const left = () => document.querySelector('header svg.beet-logo-light [id$="-beet-left"]');
@@ -605,11 +604,11 @@ struct DesktopLayout {
 
 impl DesktopLayout {
 	/// Navigate to `path` and measure its layout.
-	async fn measure(page: &mut Page, base: &str, path: &str) -> Self {
+	async fn measure(page: &Page, base: &str, path: &str) -> Self {
 		page.navigate(&format!("{base}{path}")).await.unwrap();
 		page.find("main h1").await;
 		let layout = page
-			.evaluate_value(
+			.evaluate(
 				r#"(() => {
 					const column = document.querySelector('main h1').getBoundingClientRect();
 					return {

@@ -1,6 +1,7 @@
 //! The template mounting every `secrets` verb.
 
 use super::*;
+use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// `<SecretsRoutes/>`: every `secrets` verb as children, authored under
@@ -59,9 +60,8 @@ mod test {
 			})
 			.collect::<Vec<_>>();
 		paths.sort();
-		// a `:name` segment displays bare
-		let mut expected =
-			vec!["check", "get/name", "ls", "rekey", "rm/name", "set/name"];
+		// each verb's captures are its action's, joined as the tree builds
+		let mut expected = vec!["check", "get", "ls", "rekey", "rm", "set"];
 		#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 		expected.push("exec");
 		expected.sort();

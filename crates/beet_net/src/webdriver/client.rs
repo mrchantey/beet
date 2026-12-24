@@ -16,8 +16,8 @@ use std::time::Duration;
 pub struct Client {
 	/// The driver host, default `http://127.0.0.1`.
 	host: SmolStr,
-	/// The browser driver process to speak to.
-	provider: Provider,
+	/// The driver process to speak to.
+	driver: Driver,
 	/// Port the driver process listens on. Concurrent drivers (eg parallel
 	/// tests) each need their own.
 	driver_port: u16,
@@ -51,15 +51,15 @@ impl Default for Client {
 			driver_port: DEFAULT_WEBDRIVER_PORT,
 			websocket_port: DEFAULT_WEBDRIVER_SESSION_PORT,
 			host: SmolStr::new_static("http://127.0.0.1"),
-			provider: default(),
+			driver: default(),
 			log_level: LogLevel::Warn,
 		}
 	}
 }
 
-/// Specifies the browser driver process to use.
-#[derive(Debug, Default, Clone, Copy)]
-pub enum Provider {
+/// The driver process, and so the browser, to use.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+pub enum Driver {
 	/// Chrome/Chromium via chromedriver.
 	#[default]
 	Chromedriver,
@@ -120,14 +120,14 @@ impl Client {
 	/// Creates a client configured for Chromium.
 	pub fn chromium() -> Self {
 		Self {
-			provider: Provider::Chromedriver,
+			driver: Driver::Chromedriver,
 			..default()
 		}
 	}
 	/// Creates a client configured for Firefox.
 	pub fn firefox() -> Self {
 		Self {
-			provider: Provider::Geckodriver,
+			driver: Driver::Geckodriver,
 			..default()
 		}
 	}
@@ -151,9 +151,9 @@ impl Client {
 		&self,
 		opts: NewSessionOptions,
 	) -> Result<Session> {
-		let browser_name = match self.provider {
-			Provider::Chromedriver => "chrome",
-			Provider::Geckodriver => "firefox",
+		let browser_name = match self.driver {
+			Driver::Chromedriver => "chrome",
+			Driver::Geckodriver => "firefox",
 		};
 
 		let mut always_match = value!({
@@ -170,8 +170,8 @@ impl Client {
 			None => Some(TempDir::new()?),
 		};
 		let profile = opts.user_data_dir.as_ref().or(owned_profile.as_deref());
-		match self.provider {
-			Provider::Chromedriver => {
+		match self.driver {
+			Driver::Chromedriver => {
 				let mut args = vec![
 					// remote-debugging-port results in 'cannot connect to renderer'
 					"--remote-debugging-pipe".into(),
@@ -202,7 +202,7 @@ impl Client {
 					value!({ "args": Value::new_list(args) }),
 				)?;
 			}
-			Provider::Geckodriver => {
+			Driver::Geckodriver => {
 				let mut args = vec![];
 				if opts.headless {
 					// geckodriver expects "-headless"
@@ -271,9 +271,9 @@ impl ClientProcess {
 
 	/// Creates a new client process with the given options.
 	pub fn new_with_opts(opts: Client) -> Result<Self> {
-		let process = match opts.provider {
-			Provider::Chromedriver => Self::spawn_chromedriver(&opts),
-			Provider::Geckodriver => Self::spawn_geckodriver(&opts),
+		let process = match opts.driver {
+			Driver::Chromedriver => Self::spawn_chromedriver(&opts),
+			Driver::Geckodriver => Self::spawn_geckodriver(&opts),
 		}?;
 		Self {
 			client: opts,
@@ -282,27 +282,25 @@ impl ClientProcess {
 		.xok()
 	}
 
-	/// Verify that the driver and a browser binary for `provider` are
+	/// Verify that the driver and a browser binary for `driver` are
 	/// discoverable on `PATH`. The browser ships under different names per
 	/// distro (github runners have `google-chrome`, arch has `chromium`), so
 	/// any candidate satisfies the check. Returns an error containing
 	/// platform-specific install instructions on a miss.
-	pub async fn check_installed(provider: Provider) -> Result<()> {
-		let (driver, browsers): (_, &[_]) = match provider {
-			Provider::Chromedriver => ("chromedriver", &[
+	pub async fn check_installed(driver: Driver) -> Result<()> {
+		let (binary, browsers): (_, &[_]) = match driver {
+			Driver::Chromedriver => ("chromedriver", &[
 				"chromium",
 				"chromium-browser",
 				"google-chrome",
 				"google-chrome-stable",
 				"chrome",
 			]),
-			Provider::Geckodriver => {
-				("geckodriver", &["firefox", "firefox-esr"])
-			}
+			Driver::Geckodriver => ("geckodriver", &["firefox", "firefox-esr"]),
 		};
 		let mut missing = Vec::new();
-		if !Self::binary_available(driver).await {
-			missing.push(driver.to_string());
+		if !Self::binary_available(binary).await {
+			missing.push(binary.to_string());
 		}
 		let mut browser_found = false;
 		for browser in browsers {
@@ -320,7 +318,7 @@ impl ClientProcess {
 		bevybail!(
 			"webdriver dependencies missing: {missing}\n{instructions}",
 			missing = missing.join(", "),
-			instructions = Self::install_instructions(provider)
+			instructions = Self::install_instructions(driver)
 		);
 	}
 
@@ -336,16 +334,16 @@ impl ClientProcess {
 			.unwrap_or(false)
 	}
 
-	/// Per-platform install hints for the given provider.
-	fn install_instructions(provider: Provider) -> String {
-		let (linux_arch, linux_debian, macos, windows_url) = match provider {
-			Provider::Chromedriver => (
+	/// Per-platform install hints for the given driver.
+	fn install_instructions(driver: Driver) -> String {
+		let (linux_arch, linux_debian, macos, windows_url) = match driver {
+			Driver::Chromedriver => (
 				"sudo pacman -S chromium",
 				"sudo apt install chromium-browser chromium-chromedriver",
 				"brew install --cask chromium && brew install chromedriver",
 				"https://googlechromelabs.github.io/chrome-for-testing/",
 			),
-			Provider::Geckodriver => (
+			Driver::Geckodriver => (
 				"sudo pacman -S firefox geckodriver",
 				"sudo apt install firefox-esr && cargo install geckodriver",
 				"brew install --cask firefox && brew install geckodriver",
@@ -413,7 +411,7 @@ mod test {
 	async fn firefox() {
 		// dev machines often lack geckodriver; ci pins its presence with an
 		// explicit verify step, so a graceful skip here masks nothing there
-		if ClientProcess::check_installed(Provider::Geckodriver)
+		if ClientProcess::check_installed(Driver::Geckodriver)
 			.await
 			.is_err()
 		{
@@ -421,7 +419,7 @@ mod test {
 			return;
 		}
 		let client = ClientProcess::new_with_opts(
-			test_fixtures::client().with_provider(Provider::Geckodriver),
+			test_fixtures::client().with_driver(Driver::Geckodriver),
 		)
 		.unwrap();
 		let session = client.new_session().await.unwrap();
@@ -441,8 +439,8 @@ mod test {
 			"<html><body>profile</body></html>",
 		);
 		let opts = NewSessionOptions::default().with_user_data_dir(dir.clone());
-		let mut browser =
-			Browser::new_with_opts(test_fixtures::client(), opts.clone())
+		let browser =
+			DrivenPage::new_with_opts(test_fixtures::client(), opts.clone())
 				.await
 				.unwrap();
 		browser.navigate(&url).await.unwrap();
@@ -451,12 +449,12 @@ mod test {
 			.await
 			.unwrap();
 		browser.kill().await.unwrap();
-		let mut browser = Browser::new_with_opts(test_fixtures::client(), opts)
+		let browser = DrivenPage::new_with_opts(test_fixtures::client(), opts)
 			.await
 			.unwrap();
 		browser.navigate(&url).await.unwrap();
 		browser
-			.evaluate_value("localStorage.getItem('beet')")
+			.evaluate("localStorage.getItem('beet')")
 			.await
 			.unwrap()
 			.xpect_eq(value!("kept"));

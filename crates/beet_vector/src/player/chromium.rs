@@ -135,7 +135,7 @@ async fn served(
 	let page = files.page(markup).await;
 	let Files { sound, cues, .. } = files;
 	let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-	let mut harness = PageHarness::serve_with_opts(
+	let harness = PageHarness::serve_with_opts(
 		(),
 		exchange_ext::handler(move |cx| {
 			match cx.input.path_string().as_str() {
@@ -174,7 +174,7 @@ async fn served(
 /// Evaluates `expression` on `harness`'s page, answering its number.
 async fn number(harness: &PageHarness, expression: &str) -> f64 {
 	harness
-		.evaluate_value(expression)
+		.evaluate(expression)
 		.await
 		.unwrap()
 		.as_f64()
@@ -205,7 +205,7 @@ async fn on_play(harness: &PageHarness, scenario: &str) -> Value {
 		.await
 		.unwrap();
 	harness.find("button").await.click().await.unwrap();
-	harness.evaluate_value("window.scenario").await.unwrap()
+	harness.evaluate("window.scenario").await.unwrap()
 }
 
 /// Asserts the page logged no error or warning.
@@ -227,7 +227,7 @@ async fn plays_pauses_and_seeks() {
 	let (harness, console) = served(&[], POSTED_AT_START).await;
 	// never on load, the picture at its start
 	harness
-		.evaluate_value(&format!(
+		.evaluate(&format!(
 			"(() => {{ {PARTS} return [audio.paused, shown() === 0]; }})()"
 		))
 		.await

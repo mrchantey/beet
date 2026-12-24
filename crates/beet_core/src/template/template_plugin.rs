@@ -95,6 +95,7 @@ impl Plugin for TemplatePlugin {
 			.register_type::<Files>()
 			.register_type::<Imports>()
 			.register_type::<DocumentSchema>()
+			.register_type::<Slots>()
 			.register_type::<Scenes>()
 			.register_type::<LoadSets>()
 			.register_type::<TypeSchemas>();

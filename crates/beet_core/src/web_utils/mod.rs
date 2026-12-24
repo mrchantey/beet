@@ -25,6 +25,8 @@ crate::cfg_if! {
 		pub use self::interval::*;
 		/// Runtime bindings for Deno/browser environments.
 		pub mod js_runtime;
+		mod mutation_listener;
+		pub use self::mutation_listener::*;
 		mod recv_stream;
 		pub(crate) use recv_stream::RecvStream;
 		mod resize_listener;

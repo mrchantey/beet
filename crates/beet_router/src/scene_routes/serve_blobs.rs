@@ -423,14 +423,15 @@ mod test {
 	/// key clamped back inside the store.
 	#[beet_core::test]
 	async fn refuses_a_path_climbing_out() {
-		router_world()
+		let response = router_world()
 			.spawn((Router::with_defaults(), css_store().await, children![
 				serve_route("assets")
 			]))
 			.exchange(Request::get("assets/../../style.css"))
-			.await
-			.status()
-			.xpect_eq(StatusCode::BAD_REQUEST);
+			.await;
+		let status = response.status();
+		response.text().await.unwrap().xpect_contains("climbs out");
+		status.xpect_eq(StatusCode::BAD_REQUEST);
 	}
 
 	/// A store co-located on the serve route entity also resolves (self is the

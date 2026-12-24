@@ -577,7 +577,9 @@ mod test {
 	fn action_at(path: &str) -> impl Bundle {
 		(
 			PathPartial::new(path),
-			Action::<(), ()>::new_pure(|_: ActionContext| Ok(())),
+			Action::<Request, Response>::new_pure(
+				|_: ActionContext<Request>| Response::ok().xok(),
+			),
 		)
 	}
 

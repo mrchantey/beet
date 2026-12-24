@@ -1,6 +1,7 @@
 //! The template mounting every `vault` verb.
 
 use super::*;
+use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// `<VaultRoutes/>`: every `vault` verb as children, authored under

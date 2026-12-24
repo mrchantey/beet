@@ -570,6 +570,30 @@ fn captures() {
 		.xpect_contains("`id` is captured from the path");
 }
 
+/// REGRESSION: a newtype's own parser refuses what breaks its invariant, a
+/// capture's or a flag's, so the caller is told rather than the build failing.
+#[crate::test]
+fn a_newtype_parses_as_itself() {
+	let contract = ParamContract::new([
+		ParamField::of_type::<Option<FwdPath>>("entry").unwrap(),
+	]);
+	let mut captures = PathCaptures::new();
+	captures.push("entry", ["..".into(), "plan.md".into()]);
+	contract
+		.resolver()
+		.with_captures(&captures)
+		.resolve(&default())
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("climbs out");
+	contract
+		.resolver()
+		.resolve(&CliArgs::parse("--entry=../plan.md").params)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("climbs out");
+}
+
 /// The fixture pinning `mode` at its root and `stem.height` beneath an input.
 fn pinned() -> ParamContract {
 	let mut contract = fixture();

@@ -194,10 +194,7 @@ mod test {
 		let target = world.spawn(named.clone()).id();
 		world.spawn((
 			ChildOf(router),
-			ServeTables {
-				prefix: "named".into(),
-			}
-			.into_snippet_bundle(),
+			route::new("named", ServeTables),
 			StoreRef(target),
 		));
 		world.flush();

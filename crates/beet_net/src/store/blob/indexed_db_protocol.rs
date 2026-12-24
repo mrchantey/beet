@@ -181,7 +181,7 @@ mod webdriver {
 			);
 			</script></body></html>"
 		);
-		let mut page = PageHarness::serve(
+		let page = PageHarness::serve(
 			(),
 			exchange_ext::handler(move |cx| {
 				let body = match cx.path_string().as_str() {
@@ -194,10 +194,10 @@ mod webdriver {
 		.await
 		.unwrap();
 		page.goto("/first").await.unwrap();
-		page.evaluate_value("window.held").await.unwrap();
+		page.evaluate("window.held").await.unwrap();
 		page.goto("/second").await.unwrap();
 		let settled = page
-			.evaluate_value(&format!(
+			.evaluate(&format!(
 				"Promise.race([window.settled, new Promise((done) => \
 				 setTimeout(() => done('stalled'), {DEADLINE_MS}))])"
 			))

@@ -114,7 +114,7 @@ async fn serve_with(
 
 /// Answer the script expression `expr` in the tab.
 async fn eval(host: &BrowserHost, expr: &str) -> Value {
-	host.evaluate_value(expr).await.unwrap()
+	host.evaluate(expr).await.unwrap()
 }
 
 /// How many requests for `path` reached the origin since the last take.
@@ -193,7 +193,7 @@ async fn a_booted_tab_loads_islands_through_fixi() {
 	host.wait_for("greet live").await;
 	host.quiesce().await;
 	reached(&mut host, "/_server-islands/loads").xpect_eq(0);
-	host.evaluate_value("globalThis.beetUnloaded")
+	host.evaluate("globalThis.beetUnloaded")
 		.await
 		.unwrap()
 		.xpect_eq(Value::Bool(false));
@@ -242,7 +242,7 @@ async fn each_page_load_counts_once() {
 	host.wait_for("Every visit counts.").await;
 	host.quiesce().await;
 	reached(&mut host, "/xrpc/org.beet.records.changeRecord").xpect_eq(0);
-	host.evaluate_value("globalThis.beetUnloaded")
+	host.evaluate("globalThis.beetUnloaded")
 		.await
 		.unwrap()
 		.xpect_eq(Value::Bool(false));

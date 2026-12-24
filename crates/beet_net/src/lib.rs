@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
 #![cfg_attr(not(feature = "std"), no_std)]
-// `#[track_caller]` on the async webdriver matchers, so their panics print
+// `#[track_caller]` on the async page matchers, so their panics print
 // the callsite rather than the matcher body
 #![cfg_attr(feature = "nightly", feature(async_fn_track_caller))]
 extern crate alloc;
@@ -39,6 +39,9 @@ mod actions;
 #[cfg(feature = "http_signature")]
 mod http_signature;
 mod net_plugin;
+// a web page being worked, whoever drives it, for every target
+#[cfg(feature = "page")]
+mod page;
 // a package's runtimes proving themselves to each other: needs the
 // signature code and the mint `json` brings, and a process to read from.
 #[cfg(feature = "oauth")]
@@ -84,7 +87,7 @@ pub mod ssh;
 // machinery stays behind `secure` (native only).
 #[cfg(feature = "std")]
 mod tls;
-/// WebDriver BiDi client for automated browser testing.
+/// A browser driven through WebDriver BiDi, the native provider of a `Page`.
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 pub mod webdriver;
 // A WebRTC peer, native only: webrtc-rs builds no wasm, where the browser's
@@ -136,6 +139,8 @@ pub mod prelude {
 	pub use crate::net_plugin::*;
 	#[cfg(feature = "oauth")]
 	pub use crate::oauth::*;
+	#[cfg(feature = "page")]
+	pub use crate::page::*;
 	#[cfg(all(feature = "webrtc", not(target_arch = "wasm32")))]
 	pub use crate::peer::*;
 	#[cfg(feature = "proxy")]
