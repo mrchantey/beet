@@ -84,6 +84,7 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use beet_router::prelude::*;
+	use beet_scene::prelude::*;
 
 	/// Stands in for a verb reporting on a subject.
 	#[action(exchange)]
