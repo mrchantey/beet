@@ -73,6 +73,11 @@ impl BoundedRuntime {
 		})));
 		let context = Context::full(&runtime)
 			.map_err(|err| bevyhow!("quickjs: {err}"))?;
+		// the engine's wasm build has no `Atomics`, so no backend holds one: a
+		// script runs on one thread and shares no memory to use it on
+		context
+			.with(|cx| cx.globals().remove("Atomics"))
+			.map_err(|err| bevyhow!("quickjs: {err}"))?;
 		Self {
 			_runtime: runtime,
 			context,

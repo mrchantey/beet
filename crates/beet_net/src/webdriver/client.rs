@@ -358,9 +358,24 @@ impl ClientProcess {
 		)
 	}
 
+	/// Start `driver` by `command`, one that is not installed named with how
+	/// to install it.
+	fn spawn(driver: Driver, mut command: Command) -> Result<Child> {
+		match command.spawn() {
+			Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+				bevybail!(
+					"{driver:?} is not on the PATH\n{}",
+					Self::install_instructions(driver)
+				)
+			}
+			result => result?.xok(),
+		}
+	}
+
 	/// start the chromedriver and return the child process
 	fn spawn_chromedriver(opts: &Client) -> Result<Child> {
-		Command::new("chromedriver")
+		let mut command = Command::new("chromedriver");
+		command
 			.arg(format!("--port={}", opts.driver_port))
 			.arg(format!("--log-level={}", match opts.log_level {
 				LogLevel::Info => "INFO",
@@ -371,13 +386,13 @@ impl ClientProcess {
 			}))
 			// the driver's banner and log are a log, never the answer
 			.stdout(std::io::stderr())
-			.kill_on_drop(true)
-			.spawn()?
-			.xok()
+			.kill_on_drop(true);
+		Self::spawn(Driver::Chromedriver, command)
 	}
 	/// start geckodriver and return the child process
 	fn spawn_geckodriver(opts: &Client) -> Result<Child> {
-		Command::new("geckodriver")
+		let mut command = Command::new("geckodriver");
+		command
 			.arg(format!("--port={}", opts.driver_port))
 			.arg(format!("--websocket-port={}", opts.websocket_port))
 			.arg(format!("--log={}", match opts.log_level {
@@ -389,9 +404,8 @@ impl ClientProcess {
 			}))
 			// the driver's banner and log are a log, never the answer
 			.stdout(std::io::stderr())
-			.kill_on_drop(true)
-			.spawn()?
-			.xok()
+			.kill_on_drop(true);
+		Self::spawn(Driver::Geckodriver, command)
 	}
 
 	/// Kills the WebDriver process.
@@ -405,6 +419,18 @@ impl ClientProcess {
 mod test {
 	use super::*;
 	use crate::webdriver::test_fixtures;
+
+	#[beet_core::test]
+	fn a_missing_driver_names_its_install() {
+		ClientProcess::spawn(
+			Driver::Geckodriver,
+			Command::new("no-such-geckodriver"),
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("Geckodriver is not on the PATH")
+		.xpect_contains("pacman -S firefox geckodriver");
+	}
 
 	#[beet_core::test(timeout_ms = 30_000)]
 	#[ignore = "smoketest"]

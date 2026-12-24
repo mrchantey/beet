@@ -40,6 +40,24 @@ impl Gate {
 		})
 	}
 
+	/// An async action resolving to `outcome` once `count` are parked at the
+	/// gate, so what it decides finds that work held rather than on its way.
+	pub(crate) fn once_parked(
+		&self,
+		count: usize,
+		outcome: Outcome,
+	) -> Action<(), Outcome> {
+		let gate = self.clone();
+		Action::new_async(move |_: ActionContext| {
+			let gate = gate.clone();
+			let outcome = outcome.clone();
+			async move {
+				gate.await_parked(count).await;
+				outcome.xok::<BevyError>()
+			}
+		})
+	}
+
 	/// Resolves once the gate is open, counted as parked while it waits.
 	pub(crate) async fn pass(&self) {
 		let _parked = Parked::new(&self.0);
@@ -75,7 +93,10 @@ impl Gate {
 	}
 
 	/// Drive `world` until only the `survivors` of a stop are parked, then
-	/// open the gate and drive until they have passed it.
+	/// open the gate and drive until they have passed it. The work to stop is
+	/// parked before its stop ([`await_parked`](Self::await_parked)): one a
+	/// worker is still polling towards the gate is not counted here, and would
+	/// pass once it opens.
 	pub(crate) async fn release(&self, world: &mut World, survivors: usize) {
 		let gate = self.clone();
 		world

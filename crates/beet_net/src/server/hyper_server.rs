@@ -522,7 +522,6 @@ mod test {
 	use beet_core::prelude::*;
 	use bytes::Bytes;
 	use std::time::Duration;
-	use std::time::Instant;
 
 	#[beet_core::test]
 	async fn roundtrip() {
@@ -606,10 +605,10 @@ mod test {
 		replies.xpect_contains("HTTP/1.1 200");
 	}
 
-	/// A server under a resting runner answers a request within a few
-	/// frames: every hop between the socket and the world wakes the runner,
-	/// none waiting out its ten-second heartbeat.
-	#[beet_core::test]
+	/// A server under a resting runner answers a request: every hop between
+	/// the socket and the world wakes the runner, whose heartbeat never comes,
+	/// so one that does not hangs.
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn answers_at_rest() {
 		let server = HttpServer::bind_loopback(HttpServer::start_hyper_on);
 		let url = server.0.local_url();
@@ -619,7 +618,10 @@ mod test {
 					MinimalPlugins
 						.build()
 						.disable::<bevy::app::ScheduleRunnerPlugin>()
-						.add(WakeRunnerPlugin::new(Duration::from_millis(30))),
+						.add(WakeRunnerPlugin {
+							rest: Duration::from_secs(3600),
+							..WakeRunnerPlugin::new(Duration::from_millis(30))
+						}),
 					ServerPlugin,
 				))
 				.spawn((server, children![exchange_ext::mirror()]))
@@ -627,7 +629,6 @@ mod test {
 		});
 		time_ext::sleep_millis(300).await;
 		for _ in 0..3 {
-			let start = Instant::now();
 			Request::post(&url)
 				.send()
 				.await
@@ -635,7 +636,6 @@ mod test {
 				.into_result()
 				.await
 				.xpect_ok();
-			start.elapsed().xpect_less_than(Duration::from_millis(500));
 			// let the runner rest again
 			time_ext::sleep_millis(100).await;
 		}

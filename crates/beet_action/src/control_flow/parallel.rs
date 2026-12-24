@@ -138,7 +138,7 @@ mod tests {
 		let parallel = world
 			.spawn((Parallel::new(), children![
 				gate.action(slow.clone()),
-				outcome_fail(),
+				gate.once_parked(1, Outcome::FAIL),
 			]))
 			.id();
 		world
