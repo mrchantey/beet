@@ -5,7 +5,6 @@ use bevy::platform::sync::Mutex;
 use core::future::Future;
 use core::pin::Pin;
 use core::sync::atomic::AtomicBool;
-use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering;
 use core::task::Context;
 use core::task::Poll;
@@ -52,9 +51,10 @@ struct AsyncTaskInner {
 	waker: Mutex<Option<Waker>>,
 	/// The wakers of every [`AsyncTask::ended`] waiting on the task.
 	ended: Mutex<Vec<Waker>>,
-	/// How many [`AsyncSpawner::idle`](crate::prelude::AsyncSpawner::idle)
-	/// waits the task is inside, shared with its in-flight count.
-	idle_depth: Arc<AtomicUsize>,
+	/// Whether the task is parked in an
+	/// [`AsyncSpawner::idle`](crate::prelude::AsyncSpawner::idle) wait, shared
+	/// with its in-flight count.
+	idle: Arc<AtomicBool>,
 }
 
 impl AsyncTask {
@@ -102,16 +102,12 @@ impl AsyncTask {
 	/// Whether the task is parked in an
 	/// [`AsyncSpawner::idle`](crate::prelude::AsyncSpawner::idle) wait, ie a
 	/// caller awaiting a call, so it is waiting on something outside itself
-	/// rather than working. Read between polls: a wait resolved but not yet
-	/// polled still reads idle.
-	pub fn is_idle(&self) -> bool {
-		self.0.idle_depth.load(Ordering::SeqCst) > 0
-	}
+	/// rather than working. A task woken reads working from the wake, before
+	/// it is polled.
+	pub fn is_idle(&self) -> bool { self.0.idle.load(Ordering::SeqCst) }
 
-	/// The idle depth its in-flight count shares.
-	pub(crate) fn idle_depth(&self) -> Arc<AtomicUsize> {
-		self.0.idle_depth.clone()
-	}
+	/// Whether it is parked idle, as its in-flight count shares it.
+	pub(crate) fn idle_flag(&self) -> Arc<AtomicBool> { self.0.idle.clone() }
 }
 
 impl Drop for AsyncTask {

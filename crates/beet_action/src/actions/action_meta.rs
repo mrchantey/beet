@@ -82,7 +82,7 @@ impl ActionMeta {
 
 	/// Whether this meta is still waiting for its canonical action, an
 	/// [`ActionOverload`] having landed ahead of the [`Action`] it adapts.
-	pub fn is_unset(&self) -> bool { self.handler.is::<NoAction>() }
+	pub(crate) fn is_unset(&self) -> bool { self.handler.is::<NoAction>() }
 
 	/// Adopt overloads already registered on the meta this one replaces, so
 	/// [`Action`] can refresh the canonical fields (and re-fire `Insert`) without

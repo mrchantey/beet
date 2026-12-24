@@ -263,15 +263,16 @@ impl TuiHost {
 		self.click_nth(text, count.saturating_sub(1));
 	}
 
-	/// Advance frames until `read`'s frame passes `done`, returning that
-	/// frame, else fail naming `waiting` and the frame.
-	fn step_until_frame(
+	/// Advance frames until one passes `done`, returning it, else fail naming
+	/// `waiting` and the frame. Tasks progress between frames, since on wasm
+	/// they share the thread and a page still loading would never paint.
+	async fn step_until_frame(
 		&mut self,
 		waiting: &str,
 		mut done: impl FnMut(&str) -> bool,
 	) -> String {
 		for _ in 0..Self::MAX_FRAMES {
-			self.app.update();
+			AsyncRunner::step(&mut self.app).await;
 			let frame = self.folded_frame();
 			if done(&frame) {
 				return frame;
@@ -395,7 +396,7 @@ impl SurfaceHost for TuiHost {
 			if link.is_some() {
 				break;
 			}
-			self.app.update();
+			AsyncRunner::step(&mut self.app).await;
 		}
 		let link = link.unwrap_or_else(|| {
 			panic!("no link reads {text:?} in frame:\n{}", self.frame())
@@ -440,7 +441,7 @@ impl SurfaceHost for TuiHost {
 				self.settle(4);
 				return;
 			}
-			self.app.update();
+			AsyncRunner::step(&mut self.app).await;
 		}
 		panic!("no control holds {value:?} in frame:\n{}", self.frame());
 	}
@@ -523,21 +524,24 @@ impl SurfaceHost for TuiHost {
 		self.step_until_frame(
 			&format!("the frame never showed {text:?} {count} times"),
 			|frame| frame.matches(text).count() >= count,
-		);
+		)
+		.await;
 	}
 
 	async fn wait_for_in_order(&mut self, texts: &[&str]) {
 		self.step_until_frame(
 			&format!("the frame never showed {texts:?} in order"),
 			|frame| shows_in_order(frame, texts),
-		);
+		)
+		.await;
 	}
 
 	async fn wait_for_absence(&mut self, text: &str) {
 		self.step_until_frame(
 			&format!("the frame kept showing {text:?}"),
 			|frame| !frame.contains(text),
-		);
+		)
+		.await;
 	}
 
 	async fn count_text(&mut self, text: &str) -> usize {
@@ -593,7 +597,7 @@ impl SurfaceHost for TuiHost {
 
 	async fn wait_for_tags(&mut self, tag: &str, count: usize) {
 		for _ in 0..Self::MAX_FRAMES {
-			self.app.update();
+			AsyncRunner::step(&mut self.app).await;
 			if self.count_tag(tag).await == count {
 				return;
 			}

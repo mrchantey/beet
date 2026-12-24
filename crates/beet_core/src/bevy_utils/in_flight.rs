@@ -2,8 +2,10 @@
 //! releases the polling task's count while it waits on something outside it.
 use crate::prelude::*;
 use bevy::platform::sync::Arc;
+use bevy::platform::sync::Mutex;
 use core::future::Future;
 use core::pin::Pin;
+use core::sync::atomic::AtomicBool;
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering;
 use core::task::Context;
@@ -11,41 +13,61 @@ use core::task::Poll;
 
 /// One task's share of its spawner's in-flight total: counted from spawn
 /// until the last of the task and its idle waits drop, and released while the
-/// task sits inside any [`AsyncSpawner::idle`].
+/// task is parked inside any [`AsyncSpawner::idle`].
 pub(crate) struct TaskCount {
 	/// The spawner's total.
 	in_flight: Arc<AtomicUsize>,
-	/// How many idle waits the task is inside, its count released while
-	/// above zero, so nested waits release it once, shared with its
-	/// [`AsyncTask`] so a holder can read it.
-	idle_depth: Arc<AtomicUsize>,
+	/// Whether the count is released, shared with the task's [`AsyncTask`] so
+	/// a holder can read it and written only under `state`.
+	idle: Arc<AtomicBool>,
+	/// What decides `idle`.
+	state: Mutex<TaskState>,
+}
+
+/// What a task is doing, idle only while parked in a wait nothing has woken.
+#[derive(Default)]
+struct TaskState {
+	/// How many idle waits the task is inside.
+	waits: usize,
+	/// Whether the task is being polled.
+	polling: bool,
+	/// Whether the task was woken since its last poll began.
+	woken: bool,
+}
+
+impl TaskState {
+	fn is_idle(&self) -> bool { self.waits > 0 && !self.polling && !self.woken }
 }
 
 impl TaskCount {
-	/// Counts a new task in `in_flight`, its idle waits counted in
-	/// `idle_depth`.
+	/// Counts a new task in `in_flight`, whether it is released kept in
+	/// `idle`.
 	pub(crate) fn acquire(
 		in_flight: &Arc<AtomicUsize>,
-		idle_depth: Arc<AtomicUsize>,
+		idle: Arc<AtomicBool>,
 	) -> Arc<Self> {
 		in_flight.fetch_add(1, Ordering::SeqCst);
 		Arc::new(Self {
 			in_flight: in_flight.clone(),
-			idle_depth,
+			idle,
+			state: default(),
 		})
 	}
 
-	// only an `Idle` that found its task enters, which needs the thread local
+	/// Changes the task's state, releasing its count as it turns idle and
+	/// taking it back as it turns to work.
+	// only an `Idle` that found its task waits, which needs the thread local
 	#[cfg_attr(not(feature = "std"), allow(dead_code))]
-	fn enter_idle(&self) {
-		if self.idle_depth.fetch_add(1, Ordering::SeqCst) == 0 {
-			self.in_flight.fetch_sub(1, Ordering::SeqCst);
+	fn update(&self, change: impl FnOnce(&mut TaskState)) {
+		let mut state = self.state.lock().unwrap();
+		change(&mut state);
+		let idle = state.is_idle();
+		if self.idle.swap(idle, Ordering::SeqCst) == idle {
+			return;
 		}
-	}
-
-	#[cfg_attr(not(feature = "std"), allow(dead_code))]
-	fn exit_idle(&self) {
-		if self.idle_depth.fetch_sub(1, Ordering::SeqCst) == 1 {
+		if idle {
+			self.in_flight.fetch_sub(1, Ordering::SeqCst);
+		} else {
 			self.in_flight.fetch_add(1, Ordering::SeqCst);
 		}
 	}
@@ -64,31 +86,39 @@ impl Drop for TaskCount {
 #[cfg(feature = "std")]
 std::thread_local! {
 	/// The task this thread is polling, set by [`Counted`] for the length of
-	/// its poll so an [`Idle`] inside it finds the count it releases.
+	/// its poll so an [`Idle`] inside it finds the task it waits in.
 	static POLLING: core::cell::Cell<*const TaskCount> =
 		const { core::cell::Cell::new(core::ptr::null()) };
 }
 
 /// A spawned task's future, holding its [`TaskCount`] and marking it as the
-/// task being polled.
+/// task being polled. A wake marks the task as working at once rather than
+/// when it is next polled, on whatever thread that is, so a task about to
+/// resume never reads idle, whichever of the waits it is inside was woken.
 pub(crate) struct Counted<Fut> {
 	fut: Fut,
 	/// Held for its count, read to mark the poll where there is a thread local.
 	#[cfg_attr(not(feature = "std"), allow(dead_code))]
 	task: Arc<TaskCount>,
+	/// The executor's waker last polled with and the [`TaskWaker`] over it,
+	/// kept so what the task waits on sees one waker across polls.
+	#[cfg(feature = "std")]
+	waker: Option<(core::task::Waker, core::task::Waker)>,
 }
 
 impl<Fut> Counted<Fut> {
-	/// Counts `fut` in `in_flight` until it drops, its idle waits in
-	/// `idle_depth`.
+	/// Counts `fut` in `in_flight` until it drops, whether it is parked idle
+	/// kept in `idle`.
 	pub(crate) fn new(
 		fut: Fut,
 		in_flight: &Arc<AtomicUsize>,
-		idle_depth: Arc<AtomicUsize>,
+		idle: Arc<AtomicBool>,
 	) -> Self {
 		Self {
 			fut,
-			task: TaskCount::acquire(in_flight, idle_depth),
+			task: TaskCount::acquire(in_flight, idle),
+			#[cfg(feature = "std")]
+			waker: None,
 		}
 	}
 }
@@ -102,11 +132,35 @@ impl<Fut: Future> Future for Counted<Fut> {
 		let fut = unsafe { Pin::new_unchecked(&mut this.fut) };
 		cfg_if! {
 			if #[cfg(feature = "std")] {
-				let previous =
-					POLLING.with(|polling| polling.replace(Arc::as_ptr(&this.task)));
-				let poll = fut.poll(cx);
-				POLLING.with(|polling| polling.set(previous));
-				poll
+				// 1. a waker marking the task woken, remade only for a new executor waker
+				let waker = match &this.waker {
+					Some((outer, waker)) if outer.will_wake(cx.waker()) => {
+						waker.clone()
+					}
+					_ => {
+						let waker = core::task::Waker::from(std::sync::Arc::new(
+							TaskWaker {
+								task: Arc::downgrade(&this.task),
+								waker: cx.waker().clone(),
+							},
+						));
+						this.waker = Some((cx.waker().clone(), waker.clone()));
+						waker
+					}
+				};
+				// 2. working for the length of the poll, a wake during it kept
+				// for the next
+				this.task.update(|state| {
+					state.polling = true;
+					state.woken = false;
+				});
+				let _polled = Polled {
+					task: &this.task,
+					previous: POLLING.with(|polling| {
+						polling.replace(Arc::as_ptr(&this.task))
+					}),
+				};
+				fut.poll(&mut Context::from_waker(&waker))
 			} else {
 				fut.poll(cx)
 			}
@@ -114,65 +168,50 @@ impl<Fut: Future> Future for Counted<Fut> {
 	}
 }
 
-/// The future of [`AsyncSpawner::idle`].
-struct Idle<Fut> {
-	fut: Fut,
-	/// The task released and the wake that ends its release, made on the
-	/// first poll inside one.
-	#[cfg(feature = "std")]
-	wait: Option<std::sync::Arc<IdleWait>>,
-}
-
-/// An idle wait's release of its task, ended the moment the wait is woken
-/// rather than when it is next polled, so a task whose wait has resolved
-/// reads working before it resumes, on whatever thread polls it.
+/// Ends a task's poll on drop, so one that panics ends too.
 #[cfg(feature = "std")]
-struct IdleWait {
-	task: Arc<TaskCount>,
-	/// Whether the task is released, false from a wake until the next poll.
-	idle: core::sync::atomic::AtomicBool,
-	/// The waker of the poll that released it, woken in turn.
-	waker: std::sync::Mutex<Option<core::task::Waker>>,
+struct Polled<'a> {
+	task: &'a TaskCount,
+	/// The task this thread was polling before.
+	previous: *const TaskCount,
 }
 
 #[cfg(feature = "std")]
-impl IdleWait {
-	/// Release the task, if it is not already.
-	fn release(&self) {
-		if !self.idle.swap(true, Ordering::SeqCst) {
-			self.task.enter_idle();
-		}
-	}
-
-	/// Count the task again, if it is released.
-	fn resume(&self) {
-		if self.idle.swap(false, Ordering::SeqCst) {
-			self.task.exit_idle();
-		}
+impl Drop for Polled<'_> {
+	fn drop(&mut self) {
+		POLLING.with(|polling| polling.set(self.previous));
+		self.task.update(|state| state.polling = false);
 	}
 }
 
-/// The waker an idle wait polls its future with, holding the wait weakly so
-/// a waker the future leaves behind, ie in a channel, never keeps its task
-/// counted.
+/// The waker a task is polled with, marking it woken before waking it. It
+/// holds the task weakly, so a waker left behind, ie in a channel, never keeps
+/// the task counted.
 #[cfg(feature = "std")]
-struct IdleWaker(std::sync::Weak<IdleWait>);
+struct TaskWaker {
+	task: bevy::platform::sync::Weak<TaskCount>,
+	/// The executor's own.
+	waker: core::task::Waker,
+}
 
 #[cfg(feature = "std")]
-impl std::task::Wake for IdleWaker {
+impl std::task::Wake for TaskWaker {
 	fn wake(self: std::sync::Arc<Self>) { self.wake_by_ref(); }
 
 	fn wake_by_ref(self: &std::sync::Arc<Self>) {
-		let Some(wait) = self.0.upgrade() else {
-			return;
-		};
-		wait.resume();
-		if let Some(waker) =
-			wait.waker.lock().ok().and_then(|mut waker| waker.take())
-		{
-			waker.wake();
+		if let Some(task) = self.task.upgrade() {
+			task.update(|state| state.woken = true);
 		}
+		self.waker.wake_by_ref();
 	}
+}
+
+/// The future of [`AsyncSpawner::idle`].
+struct Idle<Fut> {
+	fut: Fut,
+	/// The task waiting, found on the first poll inside one.
+	#[cfg(feature = "std")]
+	task: Option<Arc<TaskCount>>,
 }
 
 impl<Fut: Future> Future for Idle<Fut> {
@@ -182,51 +221,30 @@ impl<Fut: Future> Future for Idle<Fut> {
 		// SAFETY: `fut` is never moved out of the pinned `Idle`.
 		let this = unsafe { self.get_unchecked_mut() };
 		let fut = unsafe { Pin::new_unchecked(&mut this.fut) };
-		cfg_if! {
-			if #[cfg(feature = "std")] {
-				if this.wait.is_none() {
-					let polling = POLLING.with(|polling| polling.get());
-					if !polling.is_null() {
-						// SAFETY: `polling` is the `Arc` of the `Counted`
-						// polling this future, alive for the length of this
-						// poll, so taking a strong reference to it here is sound.
-						let task = unsafe {
-							Arc::increment_strong_count(polling);
-							Arc::from_raw(polling)
-						};
-						this.wait = Some(std::sync::Arc::new(IdleWait {
-							task,
-							idle: core::sync::atomic::AtomicBool::new(false),
-							waker: default(),
-						}));
-					}
-				}
-				match &this.wait {
-					// released for the wait, until whatever it waits on wakes it
-					Some(wait) => {
-						wait.release();
-						if let Ok(mut waker) = wait.waker.lock() {
-							*waker = Some(cx.waker().clone());
-						}
-						let waker = core::task::Waker::from(std::sync::Arc::new(
-							IdleWaker(std::sync::Arc::downgrade(wait)),
-						));
-						fut.poll(&mut Context::from_waker(&waker))
-					}
-					None => fut.poll(cx),
-				}
-			} else {
-				fut.poll(cx)
+		#[cfg(feature = "std")]
+		if this.task.is_none() {
+			let polling = POLLING.with(|polling| polling.get());
+			if !polling.is_null() {
+				// SAFETY: `polling` is the `Arc` of the `Counted` polling this
+				// future, alive for the length of this poll, so taking a strong
+				// reference to it here is sound.
+				let task = unsafe {
+					Arc::increment_strong_count(polling);
+					Arc::from_raw(polling)
+				};
+				task.update(|state| state.waits += 1);
+				this.task = Some(task);
 			}
 		}
+		fut.poll(cx)
 	}
 }
 
 #[cfg(feature = "std")]
 impl<Fut> Drop for Idle<Fut> {
 	fn drop(&mut self) {
-		if let Some(wait) = self.wait.take() {
-			wait.resume();
+		if let Some(task) = self.task.take() {
+			task.update(|state| state.waits -= 1);
 		}
 	}
 }
@@ -238,20 +256,21 @@ impl AsyncSpawner {
 	/// another call's result. A settle then returns while it waits, and the
 	/// task counts again from the moment `fut` resolves.
 	///
-	/// The task counts again the moment the wait is woken, before it is
-	/// polled, so a settle never reads a task about to resume as idle.
+	/// The task counts again the moment it is woken, before it is polled, so a
+	/// settle never reads a task about to resume as idle, whichever of several
+	/// waits it races was the one woken.
 	///
 	/// The count released is the whole task's, so wrap only a wait the task
-	/// has nothing else beside: inside an `or` or a join, a sibling's work
-	/// would read idle with it, which is why a server racing its loop against
-	/// its shutdown signal stays counted. Outside a spawned task, ie a test
+	/// has nothing else beside: inside an `or` or a join, a sibling's wait on
+	/// its own work would read idle with it, which is why a server racing its
+	/// loop against its shutdown signal stays counted. Outside a spawned task, ie a test
 	/// body awaiting directly, it is a plain await. Nested idle waits release
 	/// the task once.
 	pub fn idle<Fut: Future>(fut: Fut) -> impl Future<Output = Fut::Output> {
 		Idle {
 			fut,
 			#[cfg(feature = "std")]
-			wait: None,
+			task: None,
 		}
 	}
 }
@@ -300,6 +319,28 @@ mod test {
 		let task = spawner.spawn_local(async move {
 			AsyncSpawner::idle(gate.wait()).await;
 			busy_gate.wait().await;
+		});
+		AsyncRunner::tick(app.world()).await;
+		task.is_idle().xpect_true();
+		spawner.in_flight().xpect_eq(0);
+		open.signal(());
+		task.is_idle().xpect_false();
+		spawner.in_flight().xpect_eq(1);
+	}
+
+	/// A task racing several idle waits reads working from the moment one of
+	/// them is woken, whatever the rest still wait on.
+	#[crate::test]
+	async fn a_race_reads_working_once_one_wait_is_woken() {
+		let app = test_app();
+		let spawner = app.world().resource::<AsyncSpawner>().clone();
+		let (open, gate) = OnceValue::<()>::oneshot();
+		let (_other_open, other_gate) = OnceValue::<()>::oneshot();
+		let task = spawner.spawn_local(async move {
+			async_ext::race_all([gate, other_gate].map(|gate| {
+				AsyncSpawner::idle(async move { gate.wait().await })
+			}))
+			.await;
 		});
 		AsyncRunner::tick(app.world()).await;
 		task.is_idle().xpect_true();

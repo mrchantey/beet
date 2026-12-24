@@ -12,8 +12,10 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// Builds a route's [`ToolDefinition`] when its path or its [`ActionMeta`]
-/// lands, so an action replaced in place describes itself anew. A [`RouteToolCall`]'s is read off its target route when the
-/// tools are listed instead.
+/// lands: a route is composed as soon as its adapter can answer, which may be
+/// before the action the adapter calls, and the action is what describes it.
+/// A [`RouteToolCall`]'s is read off its target route when the tools are listed
+/// instead.
 #[cfg(feature = "action")]
 pub(crate) fn insert_tool_definition(
 	ev: On<Insert<(PathPattern, ActionMeta)>>,
