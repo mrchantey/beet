@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 use send_wrapper::SendWrapper;
 
 /// A store provider backed by a Cloudflare R2 bucket through the Worker runtime's
@@ -30,6 +31,9 @@ pub struct R2WorkersStore {
 }
 
 impl R2WorkersStore {
+	/// A file is taken whole up to 32 MiB, a quarter of an isolate's memory.
+	const FILES: WholeFiles = WholeFiles::up_to(32 * 1024 * 1024);
+
 	/// Creates a new R2-binding-backed store provider for the given binding name.
 	pub fn new(binding: impl Into<SmolStr>) -> Self {
 		Self {
@@ -137,6 +141,51 @@ impl BlobProvider for R2WorkersStore {
 		Box::pin(SendWrapper::new(async move {
 			bucket?.put(key, body.to_vec()).execute().await?;
 			().xok()
+		}))
+	}
+
+	/// One put of the whole body.
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		Self::FILES.insert_from(self, path, source)
+	}
+
+	/// The binding's ranged get, the rest of the object left in the bucket.
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		let bucket = self.bucket();
+		let key = self.effective_key(path);
+		Box::pin(SendWrapper::new(async move {
+			let bucket = bucket?;
+			// R2 refuses a range outside the object, so its size cuts it
+			let size = bucket
+				.head(key.clone())
+				.await?
+				.ok_or_else(|| BlobStore::not_found(&key))?
+				.size();
+			let end = range.end.min(size);
+			if range.start >= end {
+				return Bytes::new().xok();
+			}
+			let object = bucket
+				.get(&key)
+				.range(worker::Range::OffsetWithLength {
+					offset: range.start,
+					length: end - range.start,
+				})
+				.execute()
+				.await?
+				.ok_or_else(|| BlobStore::not_found(&key))?;
+			let body = object
+				.body()
+				.ok_or_else(|| bevyhow!("Object has no body: {key}"))?;
+			Bytes::from(body.bytes().await?).xok()
 		}))
 	}
 

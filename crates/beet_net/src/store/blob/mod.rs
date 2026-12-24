@@ -5,6 +5,7 @@
 mod blob;
 mod blob_event;
 mod blob_provider;
+mod blob_source;
 mod blob_store;
 // the store-agnostic mirror, over the provider trait's `list_stats`.
 mod blob_sync;
@@ -21,6 +22,7 @@ mod counting_blob_store;
 pub use blob::*;
 pub use blob_event::*;
 pub use blob_provider::*;
+pub use blob_source::*;
 pub use blob_store::*;
 pub use blob_sync::*;
 pub use blob_verify::*;
@@ -87,6 +89,11 @@ pub use r2_binding::*;
 mod r2_workers_store;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 pub use r2_workers_store::*;
+// a bucket answering S3's protocol, for tests of the store below
+#[cfg(all(feature = "aws", any(test, feature = "testing")))]
+mod mock_s3;
+#[cfg(all(feature = "aws", any(test, feature = "testing")))]
+pub use mock_s3::*;
 #[cfg(feature = "aws")]
 mod s3_store;
 #[cfg(feature = "aws")]

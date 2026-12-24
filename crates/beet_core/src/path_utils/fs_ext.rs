@@ -754,12 +754,94 @@ pub fn write_replacing(
 		if #[cfg(target_arch = "wasm32")] {
 			fs_ext::write(path, data)
 		} else {
-			let path = path.as_ref();
-			let temp = replacing_path(path);
-			fs_ext::write(&temp, data)?;
-			fs::rename(&temp, path).map_err(|err| FsError::io(path, err))
+			let mut file = ReplacingFile::create(path)?;
+			file.append(data)?;
+			file.commit()
 		}
 	}
+}
+
+/// A file written a part at a time and seen only once it is whole: the parts
+/// land in a sibling temporary file, named with [`REPLACING_SUFFIX`], which
+/// [`commit`](Self::commit) renames over the path. Dropped before that, by a
+/// failure or a cancelled task, it removes what it wrote and leaves the path
+/// as it was. Not on wasm, whose runner has neither an append nor a rename.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// let dir = TempDir::new().unwrap();
+/// let path = dir.join("large.bin");
+/// let mut file = fs_ext::ReplacingFile::create(&path).unwrap();
+/// file.append("one ").unwrap();
+/// file.append("two").unwrap();
+/// fs_ext::exists(&path).unwrap().xpect_false();
+/// file.commit().unwrap();
+/// fs_ext::read_to_string(&path).unwrap().xpect_eq("one two");
+/// ```
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub struct ReplacingFile {
+	/// The path replaced.
+	path: PathBuf,
+	/// Where the parts land until then.
+	temp: PathBuf,
+	file: fs::File,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ReplacingFile {
+	/// An empty file to replace `path`, its directory created where missing.
+	pub fn create(path: impl AsRef<Path>) -> FsResult<Self> {
+		let path = path.as_ref();
+		if let Some(parent) = path.parent() {
+			fs_ext::create_dir_all(parent)?;
+		}
+		let temp = replacing_path(path);
+		Self {
+			file: fs::File::create(&temp)
+				.map_err(|err| FsError::io(&temp, err))?,
+			path: path.to_path_buf(),
+			temp,
+		}
+		.xok()
+	}
+
+	/// A copy of the file at `from` to replace `path`, made by the filesystem
+	/// (a reflink where it has them) and keeping the permissions of `from`.
+	pub fn copy_of(
+		from: impl AsRef<Path>,
+		path: impl AsRef<Path>,
+	) -> FsResult<Self> {
+		let from = from.as_ref();
+		// opened first, so a missing source leaves no directory behind
+		fs::File::open(from).map_err(|err| FsError::io(from, err))?;
+		let this = Self::create(path)?;
+		fs::copy(from, &this.temp).map_err(|err| FsError::io(from, err))?;
+		this.xok()
+	}
+
+	/// Write `data` after what was written before.
+	pub fn append(&mut self, data: impl AsRef<[u8]>) -> FsResult {
+		use std::io::Write;
+		self.file
+			.write_all(data.as_ref())
+			.map_err(|err| FsError::io(&self.temp, err))
+	}
+
+	/// The file as written so far, to check before it is committed.
+	pub fn temp_path(&self) -> &Path { &self.temp }
+
+	/// Replace the path with what was written, in one step.
+	pub fn commit(self) -> FsResult {
+		// what the drop then removes is already gone
+		fs::rename(&self.temp, &self.path)
+			.map_err(|err| FsError::io(&self.path, err))
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for ReplacingFile {
+	fn drop(&mut self) { fs::remove_file(&self.temp).ok(); }
 }
 
 /// A temporary sibling of `path` no other write uses, named with

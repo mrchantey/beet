@@ -451,6 +451,10 @@ web-sys = {workspace = true, features = [
 	'BlobEvent',
 	'BlobEventInit',
 	'BlobPropertyBag',
+	# Streams
+	"ReadableStream",
+	"ReadableStreamDefaultController",
+	"ReadableStreamDefaultReader",
 	# Style
 	"MediaQueryList",
 	# Events

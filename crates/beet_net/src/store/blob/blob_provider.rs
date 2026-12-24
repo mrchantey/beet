@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 
 /// What a store knows about an object without handing over its bytes: its
 /// size and, where the backend can answer one, its MD5 hex digest. MD5 because
@@ -76,6 +77,14 @@ impl BlobVersion {
 
 	/// The token.
 	pub fn as_str(&self) -> &str { &self.0 }
+
+	/// The MD5 hex digest this version is, `None` for a token of another
+	/// shape, ie a multipart upload's.
+	pub fn md5(&self) -> Option<SmolStr> {
+		(self.0.len() == 32
+			&& self.0.bytes().all(|byte| byte.is_ascii_hexdigit()))
+		.then(|| self.0.to_ascii_lowercase().into())
+	}
 }
 
 /// What a conditional blob write ([`BlobProvider::insert_if`],
@@ -270,24 +279,35 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result>;
 
-	/// Insert the contents of a local file, for an object too large to hold
-	/// as [`Bytes`]. The default reads the file and inserts it; a filesystem
-	/// backend copies it into place instead. The file is left where it is.
-	/// A local file is a std concept, so the method is too.
-	#[cfg(feature = "std")]
-	fn insert_file(
+	/// Insert the file `source` names at `path`, for one too large to hold as
+	/// [`Bytes`]: read a part at a time and seen at `path` only once it is
+	/// whole and checked ([`BlobSource`]), so a transfer that fails or is
+	/// dropped leaves the store as it was.
+	///
+	/// A store whose storage has no parts takes the file whole and says so by
+	/// answering through [`WholeFiles`], which refuses one over the limit the
+	/// store states. There is no default, so none buffers without saying.
+	///
+	/// # Example
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// # async_ext::block_on(async {
+	/// let film = fwd_path!("film.mp4");
+	/// let from = BlobStore::temp();
+	/// from.insert(&film, "a long film").await?;
+	/// let to = BlobStore::temp();
+	/// to.insert_from(&film, BlobSource::open(&from, &film).await?).await?;
+	/// to.exists(&film).await?.xpect_true();
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
+	/// ```
+	fn insert_from(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
-	) -> SendBoxedFuture<Result> {
-		let this = self.box_clone();
-		let path = path.clone();
-		let file = file.clone();
-		Box::pin(async move {
-			let body = fs_ext::read_async(&file).await?;
-			this.insert(&path, Bytes::from(body)).await
-		})
-	}
+		source: BlobSource,
+	) -> SendBoxedFuture<Result>;
 
 	/// Insert every one of `entries` at its path, relative to this store:
 	/// a folder written in one step where the backend can (the store
@@ -401,28 +421,36 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>>;
 
-	/// Write the object at `path` to the local file `file`, for an object
-	/// too large to hold as [`Bytes`]. The default gets it and writes it; a
-	/// filesystem backend copies it, and S3 fetches it a part at a time. A
-	/// local file is a std concept, so the method is too.
-	#[cfg(feature = "std")]
-	fn get_file(
+	/// The bytes of the object at `path` within `range`, less where the object
+	/// ends first and none past its end, reading no more of it than that: how
+	/// a [`BlobSource`] reads an object of any size. A store whose storage
+	/// has no parts reads it whole and says so by answering through
+	/// [`WholeFiles`].
+	///
+	/// # Example
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// # async_ext::block_on(async {
+	/// let store = BlobStore::temp();
+	/// store.insert(&fwd_path!("file.txt"), "hello world").await?;
+	/// store
+	/// 	.get_range(&fwd_path!("file.txt"), 6..100)
+	/// 	.await?
+	/// 	.xpect_eq("world");
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
+	/// ```
+	fn get_range(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
-	) -> SendBoxedFuture<Result> {
-		let this = self.box_clone();
-		let path = path.clone();
-		let file = file.clone();
-		Box::pin(async move {
-			fs_ext::write_async(&file, this.get(&path).await?).await?;
-			().xok()
-		})
-	}
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>>;
 
 	/// The local file `path` names, for a store on this machine's
-	/// filesystem, so a copy to or from it can stream through
-	/// [`insert_file`](Self::insert_file) and [`get_file`](Self::get_file).
+	/// filesystem, so a copy between two of them is the filesystem's own and a
+	/// program can be handed it.
 	fn local_path(&self, path: &FwdPath) -> Option<AbsPath> {
 		let _ = path;
 		None
@@ -680,13 +708,12 @@ impl BlobProvider for Box<dyn BlobProvider> {
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		self.as_ref().insert(path, body)
 	}
-	#[cfg(feature = "std")]
-	fn insert_file(
+	fn insert_from(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
+		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
-		self.as_ref().insert_file(path, file)
+		self.as_ref().insert_from(path, source)
 	}
 	fn insert_many(
 		&self,
@@ -709,13 +736,12 @@ impl BlobProvider for Box<dyn BlobProvider> {
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		self.as_ref().get(path)
 	}
-	#[cfg(feature = "std")]
-	fn get_file(
+	fn get_range(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
-	) -> SendBoxedFuture<Result> {
-		self.as_ref().get_file(path, file)
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		self.as_ref().get_range(path, range)
 	}
 	fn local_path(&self, path: &FwdPath) -> Option<AbsPath> {
 		self.as_ref().local_path(path)

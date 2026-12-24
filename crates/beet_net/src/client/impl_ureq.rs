@@ -26,18 +26,6 @@ pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 	};
 	let (parts, body) = req.into_parts();
 
-	// Convert to http::Request
-	let http_parts: http::request::Parts = parts.try_into()?;
-	let body = Vec::from(body.into_bytes().await?);
-	// the redirect budget is the one setting a request overrides, so every
-	// policy shares the agent's connection pool
-	let http_req = agent
-		.configure_request(title_cased(http_parts, body)?)
-		// `0` answers the `3xx` to the caller rather than erroring:
-		// `max_redirects_do_error` is `max_redirects > 0 && ..`
-		.max_redirects(max_redirects)
-		.build();
-
 	// Run the whole blocking exchange on a thread pool, the body read included:
 	// `agent.run` resolves only the status and headers, handing back a reader that
 	// pulls the body straight off the socket. Reading it on the caller's thread
@@ -45,15 +33,155 @@ pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 	// every system, every connection and every other task also runs on (see
 	// [`AsyncSpawner`]). The sharp case is a beet process fetching its own server
 	// over the loopback port: the blocked thread is the one that owes it the body,
-	// so neither side can finish. Only [`create_streaming_body`] may cross back,
-	// and it does its reads on the same pool.
-	blocking::unblock(move || {
-		agent
-			.run(http_req)
-			.map_err(transport_error)
-			.and_then(into_response)
-	})
-	.await
+	// so neither side can finish. Only a streamed body crosses back, the
+	// response's ([`create_streaming_body`]) and the request's ([`SentBody`]),
+	// and both do their blocking on the same pool.
+	let http_parts: http::request::Parts = parts.try_into()?;
+	match body {
+		Body::Bytes(bytes) => {
+			let request = title_cased(http_parts, Some(bytes.len()))?;
+			blocking::unblock(move || {
+				run(&agent, request.map(|_| bytes.as_ref()), max_redirects)
+			})
+			.await
+		}
+		Body::Stream(stream) => {
+			let request = title_cased(http_parts, None)?;
+			let (sender, body) = SentBody::new(request.headers());
+			let send = blocking::unblock(move || {
+				let request =
+					request.map(|_| ureq::SendBody::from_owned_reader(body));
+				run(&agent, request, max_redirects)
+			});
+			let (response, sent) =
+				futures_lite::future::zip(send, sender.pump(stream)).await;
+			// the body's own error says why the exchange failed
+			sent?;
+			response
+		}
+	}
+}
+
+/// Run `request` to its response, blocking.
+fn run(
+	agent: &ureq::Agent,
+	request: http::Request<impl ureq::AsSendBody>,
+	max_redirects: u32,
+) -> Result<Response> {
+	// the redirect budget is the one setting a request overrides, so every
+	// policy shares the agent's connection pool
+	let request = agent
+		.configure_request(request)
+		// `0` answers the `3xx` to the caller rather than erroring:
+		// `max_redirects_do_error` is `max_redirects > 0 && ..`
+		.max_redirects(max_redirects)
+		.build();
+	agent
+		.run(request)
+		.map_err(transport_error)
+		.and_then(into_response)
+}
+
+/// A streamed request body as the blocking reader ureq pulls it through, a
+/// chunk at a time: [`SentBodySender::pump`] reads the next only as the last
+/// is taken.
+///
+/// A body dropped before its end is a read error, which fails the request with
+/// its connection, so a server never takes what it got for the whole.
+struct SentBody {
+	/// `None` ends the body; a closed channel is one left unfinished.
+	receiver: async_channel::Receiver<Option<Bytes>>,
+	chunk: Bytes,
+	ended: bool,
+}
+
+/// The async end of a [`SentBody`].
+struct SentBodySender {
+	sender: async_channel::Sender<Option<Bytes>>,
+	/// The `Content-Length` it is sent under, `None` for a chunked body.
+	length: Option<u64>,
+}
+
+impl SentBody {
+	/// The two ends of a body sent under `headers`.
+	fn new(headers: &http::HeaderMap) -> (SentBodySender, Self) {
+		let (sender, receiver) = async_channel::bounded(1);
+		let length = headers
+			.get(http::header::CONTENT_LENGTH)
+			.and_then(|length| length.to_str().ok()?.parse().ok());
+		(SentBodySender { sender, length }, Self {
+			receiver,
+			chunk: Bytes::new(),
+			ended: false,
+		})
+	}
+}
+
+impl SentBodySender {
+	/// Hand each chunk of `stream` on. An exchange over before the body is, ie
+	/// one refused by its length, takes no more of it.
+	///
+	/// ## Errors
+	/// The stream's own error, or a body of another length than it declared.
+	/// The chunk reaching that length is held until the stream ends, since the
+	/// client stops reading there: sent sooner, a longer body would arrive as
+	/// a whole one.
+	async fn pump(self, mut stream: BodyStream) -> Result {
+		use beet_core::exports::futures_lite::StreamExt;
+		let mut missing = self.length;
+		let mut last = None;
+		while let Some(chunk) = stream.next().await {
+			let chunk = chunk?;
+			if chunk.is_empty() {
+				continue;
+			}
+			if let Some(missing) = &mut missing {
+				*missing = missing.checked_sub(chunk.len() as u64).ok_or_else(
+					|| {
+						bevyhow!(
+							"the request body is longer than its \
+								 Content-Length"
+						)
+					},
+				)?;
+			}
+			if missing == Some(0) {
+				last = Some(chunk);
+			} else if self.sender.send(Some(chunk)).await.is_err() {
+				return Ok(());
+			}
+		}
+		if let Some(missing) = missing.filter(|missing| *missing > 0) {
+			bevybail!(
+				"the request body ended {missing} bytes short of its \
+				 Content-Length"
+			);
+		}
+		// a refusal here is an exchange that wanted no more
+		for chunk in last.map(Some).into_iter().chain([None]) {
+			self.sender.send(chunk).await.ok();
+		}
+		Ok(())
+	}
+}
+
+impl Read for SentBody {
+	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+		while self.chunk.is_empty() && !self.ended {
+			match self.receiver.recv_blocking() {
+				Ok(Some(chunk)) => self.chunk = chunk,
+				Ok(None) => self.ended = true,
+				Err(_) => {
+					return Err(std::io::Error::other(
+						"the request body stopped before its end",
+					));
+				}
+			}
+		}
+		let len = self.chunk.len().min(buf.len());
+		buf[..len].copy_from_slice(&self.chunk.split_to(len));
+		Ok(len)
+	}
 }
 
 /// `err`, as a [`RequestNotSent`] where no connection was made to send on.
@@ -80,11 +208,12 @@ fn transport_error(err: ureq::Error) -> BevyError {
 /// embedded servers compare them exactly, ie Samsung's IP Control answers a
 /// lowercase `host` or `content-length` with a `400`. `Host` and a body's
 /// `Content-Length` are set here rather than left to ureq, which writes the
-/// headers it generates in lowercase.
+/// headers it generates in lowercase. A streamed body, of no `len`, is chunked
+/// unless its caller declared one.
 fn title_cased(
 	parts: http::request::Parts,
-	body: Vec<u8>,
-) -> Result<http::Request<Vec<u8>>> {
+	len: Option<usize>,
+) -> Result<http::Request<()>> {
 	use http::Method;
 	use http::header;
 	let host = parts
@@ -92,10 +221,14 @@ fn title_cased(
 		.authority()
 		.filter(|_| !parts.headers.contains_key(header::HOST))
 		.map(|authority| authority.as_str().to_owned());
-	let sized = (!body.is_empty()
-		|| matches!(parts.method, Method::POST | Method::PUT | Method::PATCH))
-		&& !parts.headers.contains_key(header::CONTENT_LENGTH)
-		&& !parts.headers.contains_key(header::TRANSFER_ENCODING);
+	let sized = len.filter(|len| {
+		(*len > 0
+			|| matches!(
+				parts.method,
+				Method::POST | Method::PUT | Method::PATCH
+			)) && !parts.headers.contains_key(header::CONTENT_LENGTH)
+			&& !parts.headers.contains_key(header::TRANSFER_ENCODING)
+	});
 	let mut builder = http::Request::builder()
 		.method(parts.method)
 		.uri(parts.uri)
@@ -111,14 +244,14 @@ fn title_cased(
 		builder =
 			ureq_proto::client::header_raw(builder, "Host", host.as_bytes());
 	}
-	if sized {
+	if let Some(len) = sized {
 		builder = ureq_proto::client::header_raw(
 			builder,
 			"Content-Length",
-			body.len().to_string().as_bytes(),
+			len.to_string().as_bytes(),
 		);
 	}
-	builder.body(body)?.xok()
+	builder.body(())?.xok()
 }
 
 /// `content-type` as `Content-Type`, each hyphenated word capitalized.
@@ -484,7 +617,14 @@ fn into_response(res: http::Response<ureq::Body>) -> Result<Response> {
 		.and_then(|v| v.to_str().ok())
 		.map_or(false, |te| te.contains("chunked"));
 
-	let should_stream = is_event_stream || is_chunked;
+	// longer than a caller should be made to hold, as every client has it
+	let is_large = res
+		.headers()
+		.get("content-length")
+		.and_then(|length| length.to_str().ok()?.parse::<u64>().ok())
+		.is_some_and(|length| length > Body::MAX_BUFFER_SIZE as u64);
+
+	let should_stream = is_event_stream || is_chunked || is_large;
 
 	// Build ResponseParts with headers
 	let mut parts = ResponseParts::new(res.status().into());
@@ -495,7 +635,6 @@ fn into_response(res: http::Response<ureq::Body>) -> Result<Response> {
 	}
 
 	let body = if should_stream {
-		// Create a streaming body for SSE/chunked responses
 		create_streaming_body(res.into_body())
 	} else {
 		// `Body::read_to_vec` caps at 10MB; bypass via the unlimited reader.
@@ -512,12 +651,13 @@ fn into_response(res: http::Response<ureq::Body>) -> Result<Response> {
 fn create_streaming_body(ureq_body: ureq::Body) -> Body {
 	use futures_lite::stream;
 
-	let (sender, receiver) = async_channel::bounded::<Result<Bytes>>(16);
+	// a few chunks ahead of the reader and no more
+	let (sender, receiver) = async_channel::bounded::<Result<Bytes>>(4);
 
 	// Spawn the blocking reader on a thread pool
 	blocking::unblock(move || {
 		let mut reader = ureq_body.into_reader();
-		let mut buf = vec![0u8; 8192];
+		let mut buf = vec![0u8; 64 * 1024];
 
 		loop {
 			match reader.read(&mut buf) {
@@ -651,6 +791,133 @@ mod test {
 		peers[0].is_empty().xpect_false();
 		peers.dedup();
 		peers.len().xpect_eq(1);
+	}
+
+	/// The url of a server answering how a request's body arrived: its
+	/// `content-length`, its `transfer-encoding` and its length, else the
+	/// error it ended in, each sent to the channel too.
+	#[cfg(feature = "hyper")]
+	fn measuring_server() -> (String, async_channel::Receiver<String>) {
+		let (sender, receiver) = async_channel::unbounded();
+		let (server, on_spawn) =
+			HttpServer::bind_loopback(HttpServer::start_hyper_on);
+		let url = server.local_url();
+		std::thread::spawn(move || {
+			App::new()
+				.add_plugins((MinimalPlugins, ServerPlugin))
+				.spawn((server, on_spawn, children![
+					exchange_ext::handler_async(move |request| async move {
+						let header = |name: &str| {
+							request
+								.headers()
+								.first_raw(name)
+								.unwrap_or("none")
+								.to_string()
+						};
+						let (length, encoding) = (
+							header("content-length"),
+							header("transfer-encoding"),
+						);
+						let arrived = match request.body.into_bytes().await {
+							Ok(bytes) => {
+								format!("{length} {encoding} {}", bytes.len())
+							}
+							Err(_) => "cut short".to_string(),
+						};
+						sender.try_send(arrived.clone()).ok();
+						Response::ok_text(arrived)
+					})
+				]))
+				.run();
+		});
+		(url, receiver)
+	}
+
+	/// `count` chunks of 64 KiB, then `end`.
+	#[cfg(feature = "hyper")]
+	fn chunks(count: usize, end: Option<BevyError>) -> Body {
+		(0..count)
+			.map(|_| Ok(bytes::Bytes::from(vec![7; 64 * 1024])))
+			.chain(end.map(Err))
+			.collect::<Vec<_>>()
+			.xmap(futures_lite::stream::iter)
+			.xmap(Body::stream)
+	}
+
+	/// A streamed body goes out under the length its caller declared, else
+	/// chunked.
+	#[cfg(feature = "hyper")]
+	#[beet_core::test]
+	async fn streams_a_request_body() {
+		let (url, _) = measuring_server();
+		Request::put(&url)
+			.with_header::<header::ContentLength>(4u64 * 64 * 1024)
+			.with_body(chunks(4, None))
+			.send()
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap()
+			.xpect_eq("262144 none 262144");
+		Request::put(&url)
+			.with_body(chunks(3, None))
+			.send()
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap()
+			.xpect_eq("none chunked 196608");
+	}
+
+	/// A body that fails, or is not the length it declared, fails the request
+	/// with its own reason, and the server is never handed the part that was
+	/// sent as the whole.
+	#[cfg(feature = "hyper")]
+	#[beet_core::test]
+	async fn a_failed_request_body_fails_the_request() {
+		let (url, arrived) = measuring_server();
+		let send = async |length: Option<u64>, body: Body| {
+			let request = Request::put(&url).with_body(body);
+			match length {
+				Some(length) => {
+					request.with_header::<header::ContentLength>(length)
+				}
+				None => request,
+			}
+			.send()
+			.await
+			.unwrap_err()
+			.to_string()
+		};
+		// far past what a socket buffers, so the server has begun to read
+		let failing = || chunks(64, Some(bevyhow!("the disk is gone")));
+		send(Some(8 * 1024 * 1024), failing())
+			.await
+			.xpect_contains("the disk is gone");
+		send(None, failing())
+			.await
+			.xpect_contains("the disk is gone");
+		send(Some(8 * 1024 * 1024), chunks(64, None))
+			.await
+			.xpect_contains("bytes short");
+		send(Some(64 * 1024), chunks(2, None))
+			.await
+			.xpect_contains("longer than its Content-Length");
+		// a handler is dropped with its connection or reads the body's error,
+		// never a whole body; the next request is the first to arrive as one
+		Request::put(&url)
+			.with_header::<header::ContentLength>(64u64 * 1024)
+			.with_body(chunks(1, None))
+			.send()
+			.await
+			.unwrap();
+		while let Ok(arrived) = arrived.try_recv() {
+			if arrived != "cut short" {
+				arrived.xpect_eq("65536 none 65536");
+			}
+		}
 	}
 
 	/// Header names reach the wire title cased, `Host` and `Content-Length`

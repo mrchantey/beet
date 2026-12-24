@@ -199,7 +199,43 @@ where
 	// and an OOM kill on any box beet deploys to.
 	let header_end = http_ext::find_header_end(&buf);
 	if let Some(body_start) = header_end {
-		let content_length = http_ext::parse_content_length(&buf[..body_start]);
+		if http_ext::is_chunked(&buf[..body_start]) {
+			// a chunked body declares no length, so the cap is on what has
+			// arrived
+			let mut decoder = ChunkedDecoder::default();
+			let mut body = Vec::new();
+			let mut chunk = buf.split_off(body_start);
+			loop {
+				if let Err(err) = decoder.decode(&chunk, &mut body) {
+					let response = stream_sniff::malformed_body_response(&err);
+					return stream_sniff::write_and_close(stream, response)
+						.await;
+				}
+				if body.len() > guard.max_body_bytes() {
+					let response = stream_sniff::payload_too_large_response(
+						guard.max_body_bytes(),
+					);
+					return stream_sniff::write_and_close(stream, response)
+						.await;
+				}
+				if decoder.is_done() {
+					break;
+				}
+				chunk.resize(BODY_READ_CHUNK, 0);
+				let read_count = stream.read(&mut chunk).await?;
+				chunk.truncate(read_count);
+				if read_count == 0 {
+					debug!("{accepted} hung up inside a chunked body");
+					return Ok(());
+				}
+			}
+			buf.append(&mut body);
+		}
+		// a chunked body read above declares no length of its own that counts
+		let content_length = match http_ext::is_chunked(&buf[..body_start]) {
+			true => 0,
+			false => http_ext::parse_content_length(&buf[..body_start]),
+		};
 		if content_length > guard.max_body_bytes() {
 			let response = stream_sniff::payload_too_large_response(
 				guard.max_body_bytes(),
@@ -215,8 +251,15 @@ where
 			buf.resize(filled + want, 0);
 			let read_count = stream.read(&mut buf[filled..]).await?;
 			buf.truncate(filled + read_count);
+			// the client hung up part way, so there is nobody to answer and
+			// what arrived is no request: a `PUT` cut short would otherwise
+			// store the part of the file that made it
 			if read_count == 0 {
-				break;
+				debug!(
+					"{accepted} hung up {} bytes into a body of {content_length}",
+					total_read
+				);
+				return Ok(());
 			}
 			total_read += read_count;
 		}
@@ -596,6 +639,72 @@ mod test {
 		)
 		.await
 		.xpect_ends_with("hello world");
+	}
+
+	/// A chunked body arrives decoded and under the same cap, and one that is
+	/// no chunked body is refused.
+	#[beet_core::test]
+	async fn a_chunked_body_arrives_whole() {
+		let port = serve_with(
+			ServerLimits {
+				max_body_bytes: 64,
+				..default()
+			},
+			exchange_ext::handler(|cx| {
+				Response::ok().with_body(cx.take().body)
+			}),
+		);
+		let head =
+			"POST / HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n";
+		let exchange = async |body: &str| {
+			raw_exchange(port, format!("{head}{body}").as_bytes()).await
+		};
+		exchange("5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+			.await
+			.xpect_ends_with("\r\n\r\nhello world");
+		exchange(&format!("41\r\n{}\r\n0\r\n\r\n", "a".repeat(65)))
+			.await
+			.xpect_starts_with("HTTP/1.1 413");
+		exchange("hello world\r\n")
+			.await
+			.xpect_starts_with("HTTP/1.1 400");
+	}
+
+	/// A client hanging up part way through the body it declared reaches no
+	/// route, so an interrupted upload is never handled as a short one.
+	#[beet_core::test]
+	async fn a_body_cut_short_reaches_no_route() {
+		use futures_lite::AsyncReadExt;
+		use futures_lite::AsyncWriteExt;
+		let (sender, handled) = async_channel::unbounded();
+		let port = serve_with(
+			ServerLimits::default(),
+			exchange_ext::handler(move |_| {
+				sender.try_send(()).ok();
+				Response::ok()
+			}),
+		);
+		let mut client = async_io::Async::<std::net::TcpStream>::connect((
+			[127, 0, 0, 1],
+			port,
+		))
+		.await
+		.unwrap();
+		client
+			.write_all(
+				b"PUT / HTTP/1.1\r\nhost: x\r\ncontent-length: 11\r\n\r\nhello",
+			)
+			.await
+			.unwrap();
+		client
+			.get_ref()
+			.shutdown(std::net::Shutdown::Write)
+			.unwrap();
+		// the server closes its end in turn, having answered nothing
+		let mut reply = Vec::new();
+		client.read_to_end(&mut reply).await.unwrap();
+		reply.xpect_empty();
+		handled.is_empty().xpect_true();
 	}
 
 	/// A remote client of a failed route reads a `500` whose body is the

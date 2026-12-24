@@ -3,6 +3,7 @@ use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering;
 
@@ -43,14 +44,14 @@ pub struct CountingBlobStore {
 pub enum BlobOp {
 	/// [`BlobProvider::insert`].
 	Insert,
-	/// [`BlobProvider::insert_file`].
-	InsertFile,
+	/// [`BlobProvider::insert_from`].
+	InsertFrom,
 	/// [`BlobProvider::insert_if`].
 	InsertIf,
 	/// [`BlobProvider::get`].
 	Get,
-	/// [`BlobProvider::get_file`].
-	GetFile,
+	/// [`BlobProvider::get_range`].
+	GetRange,
 	/// [`BlobProvider::get_versioned`].
 	GetVersioned,
 	/// [`BlobProvider::exists`].
@@ -201,13 +202,12 @@ impl BlobProvider for CountingBlobStore {
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		self.write(BlobOp::Insert, self.inner.insert(path, body))
 	}
-	#[cfg(feature = "std")]
-	fn insert_file(
+	fn insert_from(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
+		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
-		self.write(BlobOp::InsertFile, self.inner.insert_file(path, file))
+		self.write(BlobOp::InsertFrom, self.inner.insert_from(path, source))
 	}
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.call(BlobOp::List);
@@ -224,14 +224,13 @@ impl BlobProvider for CountingBlobStore {
 		self.call(BlobOp::Get);
 		self.inner.get(path)
 	}
-	#[cfg(feature = "std")]
-	fn get_file(
+	fn get_range(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
-	) -> SendBoxedFuture<Result> {
-		self.call(BlobOp::GetFile);
-		self.inner.get_file(path, file)
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		self.call(BlobOp::GetRange);
+		self.inner.get_range(path, range)
 	}
 	fn local_path(&self, path: &FwdPath) -> Option<AbsPath> {
 		self.inner.local_path(path)

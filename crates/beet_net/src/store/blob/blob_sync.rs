@@ -11,8 +11,8 @@ use beet_core::prelude::*;
 /// [`list_stats`](BlobProvider::list_stats), so an object whose size and
 /// digest already match is never re-sent: on S3 one listing answers every
 /// stat, which is what keeps a content-only sync of a large tree quick. A
-/// copy to or from a local directory streams through the file, so an object
-/// of any size fits in memory.
+/// copy passes through memory a part at a time ([`BlobSource`]), so an
+/// object of any size moves between any two stores that stream one.
 ///
 /// The defaults are the conservative ones: additive. `delete` opts into a true
 /// mirror, where objects absent from the source are removed so the destination
@@ -90,24 +90,14 @@ impl BlobSync {
 		}
 	}
 
-	/// Copy `path` from the source to the destination. Where either end is a
-	/// local directory the copy streams through its file
-	/// ([`BlobProvider::insert_file`], [`BlobProvider::get_file`]), so an
-	/// object of any size passes through memory a part at a time; between
-	/// two remote ends it is read whole.
-	async fn copy(&self, path: &FwdPath) -> Result {
-		cfg_if! {
-			if #[cfg(feature = "std")] {
-				if let Some(file) = self.source.local_path(path) {
-					return self.dest.insert_file(path, &file).await;
-				}
-				if let Some(file) = self.dest.local_path(path) {
-					return self.source.get_file(path, &file).await;
-				}
-			}
-		}
-		let bytes = self.source.get(path).await?;
-		self.dest.insert(path, bytes).await
+	/// Copy `path` from the source, as `stat` describes it, to the
+	/// destination: a part at a time and checked against the stat
+	/// ([`BlobProvider::insert_from`]), so an object that changed since it was
+	/// listed fails the sync rather than landing as neither version.
+	async fn copy(&self, path: &FwdPath, stat: &BlobStat) -> Result {
+		let source =
+			BlobSource::new(self.source.clone(), path.clone(), stat.clone());
+		self.dest.insert_from(path, source).await
 	}
 
 	/// Refuse to mirror a source that would empty the destination.
@@ -152,6 +142,7 @@ impl BlobSync {
 			dry_run: self.dry_run,
 			..default()
 		};
+		let mut copies = Vec::new();
 		for (path, stat) in &source {
 			match dest.get(path) {
 				Some(existing) if self.same(existing, stat) => {
@@ -159,6 +150,7 @@ impl BlobSync {
 					report.unchanged_bytes += stat.size;
 				}
 				_ => {
+					copies.push((path, stat));
 					report.copied.push(path.clone());
 					report.copied_bytes += stat.size;
 				}
@@ -167,7 +159,7 @@ impl BlobSync {
 		if !self.dry_run {
 			async_ext::try_join_all_bounded(
 				self.concurrency,
-				report.copied.iter().map(|path| self.copy(path)),
+				copies.into_iter().map(|(path, stat)| self.copy(path, stat)),
 			)
 			.await?;
 		}

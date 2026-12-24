@@ -100,8 +100,9 @@ atproto = ["std", "json", "dag_cbor", "dpop", "dep:k256", "beet_core/rand", "htt
 # is in the native target table, so wasm simply does not get it — which is the
 # point, there being no thread there to hand a query to.
 # `rusqlite/serialize` reads and writes a whole database as bytes, how an
-# archive is built in memory and opened again from a bucket.
-sqlite = ["std", "json", "dep:rusqlite", "rusqlite/serialize", "dep:blocking"]
+# archive is built in memory and opened again from a bucket, and `rusqlite/blob`
+# a part of a stored file without the rest of its row.
+sqlite = ["std", "json", "dep:rusqlite", "rusqlite/serialize", "rusqlite/blob", "dep:blocking"]
 postcard = ["serde", "beet_core/postcard"]
 # offline geoip country lookup for analytics: pulls the pure-rust `maxminddb`
 # reader (cross-platform, in-memory). Off by default; the analytics country field

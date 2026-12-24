@@ -192,6 +192,21 @@ pub fn payload_too_large_response(limit: usize) -> Vec<u8> {
 	)
 	.into_bytes()
 }
+
+/// A `400` for a request whose body is not what its headers say, ie one
+/// declared chunked that is no chunked body.
+pub fn malformed_body_response(err: &BevyError) -> Vec<u8> {
+	let body = format!("{}\n", err.to_string().lines().next().unwrap_or(""));
+	format!(
+		"HTTP/1.1 400 Bad Request\r\n\
+		content-type: text/plain; charset=utf-8\r\n\
+		content-length: {}\r\n\
+		connection: close\r\n\r\n{body}",
+		body.len()
+	)
+	.into_bytes()
+}
+
 /// A `503` for a request whose wait for a dispatch permit expired (see
 /// [`ServerLimits::dispatch_timeout`](crate::prelude::ServerLimits::dispatch_timeout)).
 pub fn service_unavailable_response() -> Vec<u8> {
