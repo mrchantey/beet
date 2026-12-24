@@ -634,7 +634,7 @@ mod test {
 		run(&mut world, host, &adding).await;
 		run(&mut world, host, "members/list .")
 			.await
-			.xpect_eq(format!("{BOB} member, moderator\n"));
+			.xpect_eq(format!("{BOB} member, moderator, unconfirmed\n"));
 		run(
 			&mut world,
 			host,
@@ -652,7 +652,7 @@ mod test {
 			.xpect_eq("removed moderator, held by 1\n");
 		run(&mut world, host, "members/list .")
 			.await
-			.xpect_eq(format!("{BOB} member\n"));
+			.xpect_eq(format!("{BOB} member, unconfirmed\n"));
 		space.member_access(&did).await.unwrap().write.xpect_false();
 		run(&mut world, host, &format!("members/remove . --did={BOB}")).await;
 		space.member_access(&did).await.unwrap().read.xpect_false();
