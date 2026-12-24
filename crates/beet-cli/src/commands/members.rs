@@ -634,7 +634,7 @@ mod test {
 		run(&mut world, host, &adding).await;
 		run(&mut world, host, "members/list .")
 			.await
-			.xpect_eq(format!("{BOB} member, moderator\n"));
+			.xpect_eq(format!("{BOB} member, moderator, unconfirmed\n"));
 		run(
 			&mut world,
 			host,
