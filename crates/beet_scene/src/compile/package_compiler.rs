@@ -928,7 +928,16 @@ impl PackageCompiler {
 			)
 			.await?;
 
-			// the writes, each only where its content moved
+			// the writes, each only where its content moved, and none where the
+			// server would refuse one part way through
+			writer
+				.check_sizes(
+					&source,
+					previous_branch.files(),
+					&documents,
+					&patched,
+				)
+				.await?;
 			writer
 				.upload_files(&source, previous_branch.files())
 				.await?;
@@ -2348,6 +2357,46 @@ pub(super) mod test {
 		let held = held.unwrap();
 		held.wrote_nothing().xpect_true();
 		held.branch_record.xpect_eq(other.branch_record);
+	}
+
+	/// A file and a scene over the server's limit are both named, and nothing
+	/// of the package is sent, though its other files fit.
+	#[beet_core::test]
+	async fn sends_nothing_where_a_file_is_over_the_limit() {
+		let source = todos().await;
+		source
+			.insert(&fwd_path!("todos/film.mp4"), vec![0; 4001])
+			.await
+			.unwrap();
+		source
+			.insert(
+				&fwd_path!("todos/pages/Long.bsx"),
+				format!("<p>{}</p>", "a".repeat(3990)),
+			)
+			.await
+			.unwrap();
+		let root = BlobStore::temp();
+		let did = Did::parse(EmulatorPds::TEST_DID).unwrap();
+		let pds =
+			Pds::new(EmulatorPds::new(did, root.clone()).with_blob_limit(4000));
+		let refusal = PackageCompiler::new(DocParsers::of(&world()), pds)
+			.compile(&source, &fwd_path!("todos/main.bsx"))
+			.await
+			.unwrap_err()
+			.to_string();
+		refusal
+			.xpect_contains("takes a blob of up to 4000 bytes")
+			.xpect_contains("`film.mp4` is 4001 bytes")
+			.xpect_contains("`scene of pages/Long.bsx` is ")
+			.xnot()
+			.xpect_contains("logo.png");
+		root.list()
+			.await
+			.unwrap()
+			.into_iter()
+			.filter(|path| path.as_str().contains("blob"))
+			.count()
+			.xpect_eq(0);
 	}
 
 	#[beet_core::test]

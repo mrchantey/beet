@@ -115,6 +115,24 @@ impl BlobSource {
 			.xok()
 	}
 
+	/// The file read through once and named: its cid, its size and what its
+	/// type is told by, unlike [`md5`](Self::md5) always of the bytes read.
+	pub async fn hash(&self) -> Result<BlobHasher> {
+		let mut hasher = BlobHasher::default();
+		let mut parts = self.parts();
+		while let Some(part) = parts.next().await? {
+			hasher.update(&part);
+		}
+		hasher.xok()
+	}
+
+	/// The reference `uploadBlob` would answer for the file, its type told by
+	/// its name, else its first bytes ([`BlobRef::of`]).
+	pub async fn blob_ref(&self) -> Result<BlobRef> {
+		let declared = self.path.media_type().unwrap_or(MediaType::Bytes);
+		self.hash().await?.blob_ref(declared).xok()
+	}
+
 	/// The file from its start, a part at a time, checked as it passes.
 	pub fn parts(&self) -> BlobParts {
 		BlobParts {
@@ -356,17 +374,22 @@ impl WholeFiles {
 		let store = store.box_clone();
 		let path = path.clone();
 		Box::pin(async move {
-			let size = source.size();
-			if size > self.max {
-				bevybail!(
-					"`{}` takes a file whole, up to {} bytes, and `{path}` is \
-					 {size}",
-					store.describe(),
-					self.max
-				);
-			}
+			self.check(&store.describe(), path.as_str(), source.size())?;
 			store.insert(&path, source.into_bytes().await?).await
 		})
+	}
+
+	/// Refuse the file `name` of `size` bytes where it is over the limit of
+	/// `taker`, the store or client holding it whole.
+	pub(crate) fn check(self, taker: &str, name: &str, size: u64) -> Result {
+		if size > self.max {
+			bevybail!(
+				"`{taker}` takes a file whole, up to {} bytes, and `{name}` is \
+				 {size}",
+				self.max
+			);
+		}
+		Ok(())
 	}
 
 	/// [`BlobProvider::get_range`] for `store`: the file read whole and cut.

@@ -712,11 +712,16 @@ mod test {
 			.to_string()
 			.xpect_contains("changed while it was read");
 		left_as_it_was().await;
-		// 2. dropped once it has begun
+		// 2. dropped once it has begun, the rest of it never arriving
+		use futures_lite::StreamExt;
+		let stalled = Body::stream(
+			futures_lite::stream::once(Ok("second".into()))
+				.chain(futures_lite::stream::pending()),
+		);
 		futures_lite::future::or(
 			async {
-				store.insert_from(&path, source.clone()).await.unwrap();
-				panic!("the transfer finished before it was dropped");
+				store.insert_body(&path, stalled).await.unwrap();
+				panic!("a transfer that never ends has ended");
 			},
 			async {
 				while ReadDir::files(dir.path()).unwrap().len() == 1 {

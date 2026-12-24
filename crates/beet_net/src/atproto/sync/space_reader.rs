@@ -2,7 +2,6 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
-use bytes::Bytes;
 
 /// A read of `author`'s repo in a space through a [`SpaceAccess`]: what
 /// `XrpcPds` answers for a scope whose author is not its account.
@@ -129,15 +128,38 @@ impl SpaceRepoReader {
 		profile: Option<MacProfile>,
 		parse: impl Fn(&HeaderMap, &[u8], Option<&MacKey>) -> Result<T>,
 	) -> Result<T> {
+		let mut rekeyed = false;
+		loop {
+			let (response, mac) =
+				self.send(method, params, profile, &mut rekeyed).await?;
+			let headers = response.headers().clone();
+			let bytes = response.bytes().await?;
+			match parse(&headers, &bytes, mac.as_ref()) {
+				Err(err) if InvalidSpaceMac::of(&err).is_some() && !rekeyed => {
+					rekeyed = true;
+				}
+				answer => return answer,
+			}
+		}
+	}
+
+	/// The answer [`read`](Self::read) parses, its body unread, and the MAC
+	/// asked of it: `rekeyed` is whether the author's KEM key was refreshed.
+	async fn send(
+		&self,
+		method: &str,
+		params: &[(&str, &str)],
+		profile: Option<MacProfile>,
+		rekeyed: &mut bool,
+	) -> Result<(Response, Option<MacKey>)> {
 		let url = format!("{}/xrpc/{method}", self.endpoint().await?);
 		let space = self.access.space().to_string();
 		let mut reauthorized = false;
-		let mut rekeyed = false;
 		loop {
 			let mac = match profile {
 				Some(profile) => {
 					let (share, secret) =
-						SpaceKem::encapsulate(&self.kem_key(rekeyed).await?)?;
+						SpaceKem::encapsulate(&self.kem_key(*rekeyed).await?)?;
 					Some(MacKey {
 						profile,
 						share,
@@ -172,20 +194,13 @@ impl SpaceRepoReader {
 					self.access.invalidate().await;
 					continue;
 				}
-				if error.error == InvalidSpaceMac::NAME && !rekeyed {
-					rekeyed = true;
+				if error.error == InvalidSpaceMac::NAME && !*rekeyed {
+					*rekeyed = true;
 					continue;
 				}
 				return Err(error.into());
 			}
-			let headers = response.headers().clone();
-			let bytes = response.bytes().await?;
-			match parse(&headers, &bytes, mac.as_ref()) {
-				Err(err) if InvalidSpaceMac::of(&err).is_some() && !rekeyed => {
-					rekeyed = true;
-				}
-				answer => return answer,
-			}
+			return (response, mac).xok();
 		}
 	}
 
@@ -327,18 +342,19 @@ impl SpaceRepoReader {
 		}
 	}
 
-	/// The bytes of the blob `cid`, `None` when the repo holds none.
-	pub async fn get_blob(&self, cid: &Cid) -> Result<Option<Bytes>> {
+	/// The blob `cid` as it arrives, unchecked, `None` when the repo holds
+	/// none.
+	pub async fn open_blob(&self, cid: &Cid) -> Result<Option<Response>> {
 		match self
-			.read(
+			.send(
 				"com.atproto.space.getBlob",
 				&[("cid", cid.as_str())],
 				None,
-				|_, body, _| Bytes::copy_from_slice(body).xok(),
+				&mut false,
 			)
 			.await
 		{
-			Ok(bytes) => Ok(Some(bytes)),
+			Ok((response, _)) => Ok(Some(response)),
 			Err(err) if XrpcError::is(&err, "BlobNotFound") => Ok(None),
 			Err(err) => Err(err),
 		}

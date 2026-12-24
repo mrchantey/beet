@@ -221,8 +221,9 @@ impl Pds {
 	}
 
 	/// Write `record` at its rkey unless the record there already has its
-	/// cid, first uploading each blob it references, read from `from` and
-	/// verified, unless the two repos share one blob pool
+	/// cid, first copying each blob it references that this repo lacks from
+	/// `from`, verified ([`copy_blob`](Self::copy_blob)), unless the two repos
+	/// share one blob pool
 	/// ([`shares_blobs_with`](Self::shares_blobs_with)): a byte for byte copy, so the copy's cid is the original's and
 	/// the two are known to agree by comparing cids. The write is conditional
 	/// on what was read, so a record moved meanwhile is a [`RecordConflict`]
@@ -249,15 +250,17 @@ impl Pds {
 			false => record.blob_refs(),
 		};
 		for blob in blobs {
-			let bytes = from.get_blob(&blob.cid).await?.ok_or_else(|| {
-				bevyhow!(
-					"{} references blob {}, which {} does not hold",
-					self.uri(collection, record.rkey()),
-					blob.cid,
-					from.describe()
-				)
-			})?;
-			self.upload_blob(bytes, blob.mime_type.clone()).await?;
+			if let Err(err) = self.copy_blob(from, &blob).await {
+				match err.downcast_ref::<BlobMissing>() {
+					Some(_) => bevybail!(
+						"{} references blob {}, which {} does not hold",
+						self.uri(collection, record.rkey()),
+						blob.cid,
+						from.describe()
+					),
+					None => return Err(err),
+				}
+			}
 		}
 		let precondition =
 			existing.as_ref().map_or(Precondition::Absent, |existing| {
@@ -451,6 +454,55 @@ pub(crate) mod test {
 		public.delete_record(&collection, &rkey).await.unwrap();
 		public.get_blob(&blob.cid).await.unwrap().xpect_none();
 		copy().await.created.len().xpect_eq(1);
+	}
+
+	/// A blob the repo holds is not read again, so a copy needs only what it
+	/// lacks, and one neither holds is named beside its record.
+	#[beet_core::test]
+	async fn copies_only_the_blobs_a_repo_lacks() {
+		let from_store = BlobStore::temp();
+		let did = Did::parse(EmulatorPds::TEST_DID).unwrap();
+		let from = Pds::new(EmulatorPds::new(did, from_store.clone()));
+		let to = Pds::temp();
+		let blob = from.upload_blob("png", MediaType::Png).await.unwrap();
+		let record = |rkey: &str, blob: &BlobRef| {
+			Rkeyed::new(
+				Rkey::parse(rkey).unwrap(),
+				value!({
+					"$type": (Doc::COLLECTION.as_str()),
+					"image": (Value::from_serde(blob).unwrap()),
+				})
+				.try_into()
+				.unwrap(),
+			)
+		};
+		let copy = async |rkey: &str, blob: &BlobRef| {
+			to.converge_copy(
+				&from,
+				&Doc::COLLECTION,
+				record(rkey, blob),
+				&mut default(),
+			)
+			.await
+		};
+		copy("aaa", &blob).await.unwrap();
+		for path in from_store.list().await.unwrap() {
+			from_store.remove(&path).await.unwrap();
+		}
+		copy("bbb", &blob).await.unwrap();
+		to.get_blob(&blob.cid)
+			.await
+			.unwrap()
+			.unwrap()
+			.xpect_eq("png");
+		let lost = BlobRef::of(b"jpg", MediaType::Png);
+		copy("ccc", &lost)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("ccc references blob")
+			.xpect_contains(lost.cid.as_str())
+			.xpect_contains("does not hold");
 	}
 
 	/// A dry run's report carries the cid the write would produce.

@@ -93,6 +93,12 @@ struct MockState {
 	/// `#fragment`, as a PDS reads it from the service's did document.
 	services: HashMap<SmolStr, String>,
 	host: HostState,
+	/// The largest blob taken, and whether `describeServer` says so.
+	blob_limit: Option<(u64, bool)>,
+	/// Whether the next upload finds its access token lapsed.
+	lapse_upload: bool,
+	/// Whether a blob is altered on its way, up or down.
+	alter_blobs: bool,
 	/// What the mock saw, for a test to read.
 	pub seen: Seen,
 }
@@ -145,6 +151,10 @@ pub(crate) struct Seen {
 	/// Nonce refusals answering a call that carried a body, which a real
 	/// PDS may refuse unread, closing the connection mid-body.
 	pub refused_bodies: u32,
+	/// How many times the server was asked to describe itself.
+	pub descriptions: u32,
+	/// The length of each upload that arrived, refused ones among them.
+	pub uploads: Vec<usize>,
 }
 
 #[derive(Clone)]
@@ -180,6 +190,9 @@ impl MockPds {
 			clients: default(),
 			services: default(),
 			host: default(),
+			blob_limit: None,
+			lapse_upload: false,
+			alter_blobs: false,
 			seen: default(),
 		}));
 		let handler_state = state.clone();
@@ -231,6 +244,21 @@ impl MockPds {
 
 	/// Rotate the DPoP nonce, as a server does every few minutes.
 	pub fn rotate_nonce(&self) { self.state.lock().unwrap().nonce += 1; }
+
+	/// Take blobs of up to `limit` bytes, saying so in `describeServer` where
+	/// `stated`.
+	pub fn limit_blobs(&self, limit: u64, stated: bool) {
+		self.state.lock().unwrap().blob_limit = Some((limit, stated));
+	}
+
+	/// Lapse every access token as the next upload ends, as one whose token
+	/// ran out while it was sent finds it.
+	pub fn lapse_next_upload(&self) {
+		self.state.lock().unwrap().lapse_upload = true;
+	}
+
+	/// Alter every blob from here on, up or down, its length kept.
+	pub fn alter_blobs(&self) { self.state.lock().unwrap().alter_blobs = true; }
 
 	/// Lapse every live access token.
 	pub fn expire_tokens(&self) { self.state.lock().unwrap().access.clear(); }
@@ -528,8 +556,9 @@ impl MockState {
 					.map(|value| (name, SmolStr::new(value)))
 			})
 			.collect::<HashMap<_, _>>();
-		// a body refused or cut short is no empty one
-		let body = match request.body.into_bytes().await {
+		// a body refused or cut short is no empty one, and an upload is longer
+		// than a server lets most routes hold
+		let body = match request.body.into_bytes_within(Self::MAX_BODY).await {
 			Ok(body) => body,
 			Err(err) => return Response::from(err),
 		};
@@ -558,7 +587,24 @@ impl MockState {
 			path if path.starts_with("/did:") => {
 				Self::did_document(&state, &path[1..])
 			}
+			"/xrpc/com.atproto.server.describeServer" => {
+				let mut state = state.lock().unwrap();
+				state.seen.descriptions += 1;
+				let mut described = value!({ "did": "did:web:localhost" });
+				if let Some((limit, true)) = state.blob_limit {
+					described.insert("blobUploadLimit", limit).unwrap();
+				}
+				json(described)
+			}
 			"/xrpc/com.atproto.repo.uploadBlob" => {
+				let limit = {
+					let mut state = state.lock().unwrap();
+					state.seen.uploads.push(body.len());
+					if core::mem::take(&mut state.lapse_upload) {
+						state.access.clear();
+					}
+					state.blob_limit
+				};
 				let did = match Self::authenticate(
 					&state, &headers, &method, &full_url, false,
 				) {
@@ -569,7 +615,10 @@ impl MockState {
 					.first_raw("content-type")
 					.map(MediaType::from_content_type)
 					.unwrap_or(MediaType::Bytes);
-				let bytes = Bytes::from(body.to_vec());
+				if limit.is_some_and(|(limit, _)| body.len() as u64 > limit) {
+					return bad_request("BlobTooLarge", "this file is too big");
+				}
+				let bytes = Self::altered(&state, Bytes::from(body.to_vec()));
 				let blob = BlobRef::of(&bytes, mime);
 				if let Some(account) =
 					state.lock().unwrap().accounts.get_mut(&did)
@@ -1234,6 +1283,20 @@ impl MockState {
 			.map_err(|err| bad_request("InvalidRequest", &err.to_string()))
 	}
 
+	/// The longest body read.
+	const MAX_BODY: usize = 64 * 1024 * 1024;
+
+	/// `bytes` as they pass, their first flipped under
+	/// [`MockPds::alter_blobs`].
+	fn altered(state: &Arc<Mutex<Self>>, bytes: Bytes) -> Bytes {
+		if !state.lock().unwrap().alter_blobs || bytes.is_empty() {
+			return bytes;
+		}
+		let mut bytes = bytes.to_vec();
+		bytes[0] ^= 0xff;
+		bytes.into()
+	}
+
 	/// Copy every pooled blob `record` references into the scope it is
 	/// written to, as a reference makes an upload the repo's, refusing a
 	/// reference naming another type than the upload was stored under.
@@ -1444,7 +1507,9 @@ impl MockState {
 			}
 			"com.atproto.sync.getBlob" | "com.atproto.space.getBlob" => {
 				match pds.get_blob(&Cid::parse(&call.text("cid")?)?).await? {
-					Some(bytes) => Response::ok().with_body(bytes),
+					Some(bytes) => {
+						Response::ok().with_body(Self::altered(state, bytes))
+					}
 					None => bad_request("BlobNotFound", "no blob"),
 				}
 			}
@@ -2418,5 +2483,151 @@ mod test {
 			.unwrap()
 			.as_ref()
 			.xpect_eq(b"shared".as_slice());
+	}
+
+	/// A store holding `film.mp4` of `size` bytes, as a source and the blob it
+	/// comes to.
+	async fn film(size: usize) -> (BlobSource, BlobRef) {
+		let store = BlobStore::temp();
+		let path = fwd_path!("film.mp4");
+		let bytes = (0..size).map(|idx| idx as u8).collect::<Vec<_>>();
+		store.insert(&path, bytes).await.unwrap();
+		let source = BlobSource::open(&store, &path).await.unwrap();
+		let blob = source.blob_ref().await.unwrap();
+		(source, blob)
+	}
+
+	/// A record keeping `blob`, which a repo serves only once one does.
+	fn keeping(blob: &BlobRef) -> Rkeyed<AtprotoValue> {
+		Rkeyed::new(
+			Rkey::parse("film").unwrap(),
+			value!({ "film": (Value::from_serde(blob).unwrap()) })
+				.try_into()
+				.unwrap(),
+		)
+	}
+
+	/// A token that runs out while a file is sent is refreshed and the file
+	/// sent whole again, from its start, and it is fetched into a store as it
+	/// was.
+	#[beet_core::test]
+	async fn resends_a_whole_file_past_an_expired_token() {
+		const SIZE: usize = 1200 * 1024;
+		let mock = MockPds::spawn(did()).await;
+		let (pds, _) = mock.pds(&mock.login().await);
+		let (source, blob) = film(SIZE).await;
+		mock.lapse_next_upload();
+		pds.upload_blob_from(source, &blob)
+			.await
+			.unwrap()
+			.xpect_eq(blob.clone());
+		mock.seen().uploads.xpect_eq(vec![SIZE, SIZE]);
+		mock.seen().refreshes.xpect_eq(1);
+
+		pds.has_blob(&blob).await.unwrap().xpect_false();
+		pds.put_record(&collection(), keeping(&blob)).await.unwrap();
+		pds.has_blob(&blob).await.unwrap().xpect_true();
+		let store = BlobStore::temp();
+		let path = fwd_path!("fetched.mp4");
+		pds.fetch_blob(&blob.cid, &store, &path)
+			.await
+			.unwrap()
+			.xpect_true();
+		BlobSource::open(&store, &path)
+			.await
+			.unwrap()
+			.hash()
+			.await
+			.unwrap()
+			.cid()
+			.xpect_eq(blob.cid);
+	}
+
+	/// A token already stale is replaced before a long file is sent, never
+	/// after.
+	#[beet_core::test]
+	async fn recovers_a_stale_token_before_a_long_file() {
+		let mock = MockPds::spawn(did()).await;
+		let (pds, _) = mock.pds(&mock.login().await);
+		pds.put_record(&collection(), note("a")).await.unwrap();
+		mock.expire_tokens();
+		let (source, blob) = film(1200 * 1024).await;
+		pds.upload_blob_from(source, &blob).await.unwrap();
+		mock.seen().uploads.len().xpect_eq(1);
+	}
+
+	/// A blob altered on its way is an error either way, and no store shows
+	/// one.
+	#[beet_core::test]
+	async fn refuses_a_blob_altered_on_the_way() {
+		let mock = MockPds::spawn(did()).await;
+		let (pds, _) = mock.pds(&mock.login().await);
+		let (source, blob) = film(100).await;
+		pds.upload_blob_from(source.clone(), &blob).await.unwrap();
+		pds.put_record(&collection(), keeping(&blob)).await.unwrap();
+		mock.alter_blobs();
+		let store = BlobStore::temp();
+		let path = fwd_path!("fetched.mp4");
+		pds.fetch_blob(&blob.cid, &store, &path)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(blob.cid.as_str())
+			.xpect_contains("hashing to");
+		store.exists(&path).await.unwrap().xpect_false();
+		let cache = BlobCache::new(store);
+		cache.open(&pds, &blob.cid).await.unwrap_err();
+		cache.store().list().await.unwrap().xpect_empty();
+		pds.upload_blob_from(source, &blob)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("altered on the way");
+	}
+
+	/// A blob over the limit the server states is refused by name with none
+	/// of it sent, dry or not, the limit asked for once. One the repo already
+	/// holds is not.
+	#[beet_core::test]
+	async fn refuses_a_file_over_the_stated_limit() {
+		let mock = MockPds::spawn(did()).await;
+		let (pds, _) = mock.pds(&mock.login().await);
+		let (held_source, held) = film(12).await;
+		mock.limit_blobs(12, true);
+		pds.upload_blob_from(held_source, &held).await.unwrap();
+		pds.put_record(&collection(), keeping(&held)).await.unwrap();
+		let (source, blob) = film(13).await;
+		for pds in [&pds, &pds.dry()] {
+			pds.upload_blob_from(source.clone(), &blob)
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("`film.mp4` is 13 bytes")
+				.xpect_contains("up to 12 bytes")
+				.xpect_contains(&pds.describe());
+		}
+		pds.upload_file(
+			&fwd_path!("cover.png"),
+			"a cover image",
+			MediaType::Png,
+		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`cover.png` is 13 bytes");
+		mock.seen().uploads.xpect_eq(vec![12]);
+		mock.seen().descriptions.xpect_eq(1);
+	}
+
+	/// A server stating no limit is tried, and its own refusal the answer.
+	#[beet_core::test]
+	async fn passes_on_an_unstated_limit() {
+		let mock = MockPds::spawn(did()).await;
+		let (pds, _) = mock.pds(&mock.login().await);
+		mock.limit_blobs(12, false);
+		let (source, blob) = film(13).await;
+		let err = pds.upload_blob_from(source, &blob).await.unwrap_err();
+		XrpcError::is(&err, "BlobTooLarge").xpect_true();
+		mock.seen().uploads.xpect_eq(vec![13]);
 	}
 }

@@ -3,7 +3,6 @@
 use crate::prelude::*;
 use beet_core::exports::async_channel;
 use beet_core::prelude::*;
-use bytes::Bytes;
 
 /// A [`PdsProvider`] over another repo that holds every write to one
 /// collection at a [`WriteGate`] until the gate opens, everything else
@@ -199,14 +198,25 @@ impl PdsProvider for GatedPds {
 
 	fn upload_blob(
 		&self,
-		bytes: Bytes,
-		mime_type: MediaType,
+		origin: BlobOrigin,
+		blob: BlobRef,
 	) -> SendBoxedFuture<Result<BlobRef>> {
-		self.provider().upload_blob(bytes, mime_type)
+		self.provider().upload_blob(origin, blob)
 	}
 
-	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
-		self.provider().get_blob(cid)
+	fn open_blob(
+		&self,
+		cid: Cid,
+	) -> SendBoxedFuture<Result<Option<BlobContent>>> {
+		self.provider().open_blob(cid)
+	}
+
+	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>> {
+		self.provider().has_blob(blob)
+	}
+
+	fn blob_limit(&self) -> SendBoxedFuture<Result<Option<u64>>> {
+		self.provider().blob_limit()
 	}
 
 	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>> {

@@ -29,7 +29,9 @@ use core::ops::Range;
 /// ([`BlobProvider::insert_many`]) are one swap. A release is never written. Which
 /// credential reaches the space is the [`Pds`]'s business, so over an
 /// anonymous [`XrpcPds`](crate::prelude::XrpcPds) a write is refused by the
-/// PDS itself.
+/// PDS itself. A file of any length is uploaded a part at a time, up to what
+/// the server takes ([`Pds::check_blob_limit`]), and a range is read from the
+/// cache, or without one from the blob as it arrives.
 ///
 /// The table half ([`TableProvider`]) is the repo's collections: a table is a
 /// collection, named by its NSID, a key an rkey, so a declaration keeping rows
@@ -98,9 +100,6 @@ impl core::fmt::Debug for PdsStore {
 impl PdsStore {
 	/// The provider id.
 	pub const ID: &'static str = "pds";
-	/// A file is taken whole up to 100 MiB, as much as this end holds: a PDS
-	/// states a limit of its own, usually lower, and refuses over it.
-	const FILES: WholeFiles = WholeFiles::up_to(100 * 1024 * 1024);
 
 	/// The package `name` at its `variant` in the repo `pds` is scoped to.
 	pub fn new(pds: Pds, name: PackageName, variant: PackageVariant) -> Self {
@@ -374,7 +373,7 @@ impl PdsStore {
 	/// Upload `body`, the blob a file at `path` references.
 	async fn upload(&self, path: &FwdPath, body: Bytes) -> Result<BlobRef> {
 		let media_type = path.media_type().unwrap_or(MediaType::Bytes);
-		self.pds.upload_blob(body, media_type).await
+		self.pds.upload_file(path, body, media_type).await
 	}
 }
 
@@ -519,11 +518,11 @@ impl BlobProvider for PdsStore {
 					.map(|cached| cached.bytes),
 				None => this.pds.get_blob(&blob.cid).await.and_then(|bytes| {
 					bytes.ok_or_else(|| {
-						bevyhow!(
-							"{} holds no blob {}",
-							this.pds.describe(),
-							blob.cid
-						)
+						BlobMissing {
+							repo: this.pds.describe(),
+							cid: blob.cid.clone(),
+						}
+						.into()
 					})
 				}),
 			}
@@ -531,21 +530,61 @@ impl BlobProvider for PdsStore {
 		})
 	}
 
-	/// One `uploadBlob` of the whole file, then the branch record's reference.
+	/// The file read once to name its blob and once more to upload it, then
+	/// the branch record's reference.
 	fn insert_from(
 		&self,
 		path: &FwdPath,
 		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
-		Self::FILES.insert_from(self, path, source)
+		let this = self.clone();
+		let path = self.resolve(path);
+		Box::pin(async move {
+			let declared = path.media_type().unwrap_or(MediaType::Bytes);
+			let blob = source.hash().await?.blob_ref(declared);
+			this.pds
+				.check_blob_limit(&[(path.as_str().into(), blob.clone())])
+				.await?;
+			let blob = this.pds.upload_blob_from(source, &blob).await?;
+			this.edit_files(vec![(path, Some(blob))]).await
+		})
 	}
 
+	/// Read from the cache, the whole blob kept there first. Without one a
+	/// blob in a store is read there, and one arriving from a server is read
+	/// up to the range's end, its bytes unchecked, a part of a blob hashing
+	/// to nothing.
 	fn get_range(
 		&self,
 		path: &FwdPath,
 		range: Range<u64>,
 	) -> SendBoxedFuture<Result<Bytes>> {
-		Self::FILES.get_range(self, path, range)
+		let this = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			let blob = this
+				.blob_ref(&path)
+				.await?
+				.ok_or_else(|| this.not_found(&path))?;
+			let content = match &this.cache {
+				Some(cache) => cache
+					.open(&this.pds, &blob.cid)
+					.await
+					.map(BlobContent::File),
+				None => this.pds.open_blob(&blob.cid).await.and_then(|found| {
+					found.ok_or_else(|| {
+						BlobMissing {
+							repo: this.pds.describe(),
+							cid: blob.cid.clone(),
+						}
+						.into()
+					})
+				}),
+			};
+			async move { content?.into_range(range).await }
+				.await
+				.map_err(|err: BevyError| bevyhow!("`{path}`: {err}"))
+		})
 	}
 
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
@@ -1003,6 +1042,40 @@ mod test {
 			.count()
 			.xpect_eq(1);
 		listed(&space).await.len().xpect_eq(4);
+	}
+
+	/// A file is written from another store and read by range, with a cache
+	/// and without, the cache holding it whole.
+	#[beet_core::test]
+	async fn takes_a_file_from_a_store_and_reads_ranges() {
+		let space = space(&[("main.bsx", "<a/>")]).await;
+		let from = BlobStore::temp();
+		let path = fwd_path!("film.mp4");
+		from.insert(&path, "a long film").await.unwrap();
+		let store = PdsStore::new(space, name(), BRANCH);
+		let source = BlobSource::open(&from, &path)
+			.await
+			.unwrap()
+			.with_part_size(3);
+		BlobStore::new(store.clone())
+			.insert_from(&path, source)
+			.await
+			.unwrap();
+		let cache = BlobCache::new(BlobStore::temp());
+		for store in [store.clone(), store.with_cache(cache.clone())] {
+			let store = BlobStore::new(store);
+			for (range, expected) in
+				[(2..6, "long"), (7..99, "film"), (11..12, ""), (0..0, "")]
+			{
+				store
+					.get_range(&path, range)
+					.await
+					.unwrap()
+					.xpect_eq(expected);
+			}
+			store.get(&path).await.unwrap().xpect_eq("a long film");
+		}
+		cache.store().list().await.unwrap().len().xpect_eq(1);
 	}
 
 	/// Bytes altered under their cid are refused naming the path and both

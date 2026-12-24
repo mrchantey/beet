@@ -1,6 +1,7 @@
 //! Writing a compile into a package's space, each record only where its
 //! content moved, and the [`CompileReport`] of what was written.
 use super::*;
+use crate::prelude::PatchedScenes;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -162,6 +163,43 @@ impl SpaceWriter {
 		OK
 	}
 
+	/// Refuse a compile holding a file or a scene larger than the server
+	/// takes, before any of it is sent: each file of `source` that `previous`
+	/// does not hold at its path, and each scene.
+	///
+	/// ## Errors
+	/// Errors naming every one over the limit
+	/// ([`Pds::check_blob_limit`]).
+	pub async fn check_sizes(
+		&self,
+		source: &PackageSource,
+		previous: &FileIndex,
+		documents: &[Arc<CompiledDocument>],
+		patched: &PatchedScenes,
+	) -> Result {
+		let scenes = documents
+			.iter()
+			.map(|document| (document.path.as_str(), document.blob_ref()))
+			.chain(patched.blobs()?)
+			.map(|(path, blob)| (format!("scene of {path}").into(), blob));
+		let blobs = Self::moved(source, previous)
+			.map(|(path, blob)| (path.as_str().into(), blob.clone()))
+			.chain(scenes)
+			.collect::<Vec<_>>();
+		self.space.check_blob_limit(&blobs).await
+	}
+
+	/// Each file of `source` that `previous` does not hold at its path.
+	fn moved<'a>(
+		source: &'a PackageSource,
+		previous: &'a FileIndex,
+	) -> impl 'a + Iterator<Item = (&'a FwdPath, &'a BlobRef)> {
+		source
+			.files
+			.blobs()
+			.filter(|(path, blob)| previous.blob(path) != Some(*blob))
+	}
+
 	/// Upload each file of `source` that `previous` does not hold at its
 	/// path.
 	pub async fn upload_files(
@@ -169,10 +207,7 @@ impl SpaceWriter {
 		source: &PackageSource,
 		previous: &FileIndex,
 	) -> Result {
-		let moved = source
-			.files
-			.blobs()
-			.filter(|(path, blob)| previous.blob(path) != Some(*blob))
+		let moved = Self::moved(source, previous)
 			.map(|(path, blob)| (path.clone(), blob.clone()))
 			.collect::<Vec<_>>();
 		self.upload(moved.into_iter().map(|(path, blob)| async move {

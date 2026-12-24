@@ -308,6 +308,17 @@ impl PatchedScenes {
 		Ok(Ok((document, shown)))
 	}
 
+	/// The body's blob of each patched document's resolved scene, by path.
+	#[cfg(feature = "compile")]
+	pub fn blobs(&self) -> Result<Vec<(&str, BlobRef)>> {
+		self.resolved
+			.iter()
+			.map(|(path, (_, record))| {
+				(path.as_str(), record.get::<BlobRef>()?).xok()
+			})
+			.collect()
+	}
+
 	/// Write each patched document's resolved scene into
 	/// `space`, its body's blob and its record keyed by that blob's cid,
 	/// where no record holds that content yet: a scene is keyed by its
