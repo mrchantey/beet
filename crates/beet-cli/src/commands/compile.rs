@@ -527,6 +527,7 @@ pub(crate) mod test {
 				crate::commands::MergeBranch,
 				Release,
 				Publish,
+				crate::commands::MovePackage,
 				Verify,
 				crate::commands::Diff,
 				crate::commands::Check,

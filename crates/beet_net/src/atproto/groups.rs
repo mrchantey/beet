@@ -169,12 +169,94 @@ impl PersonGroups {
 		if let Ok(Some(about)) = about.await {
 			return about.value.display_name;
 		}
+		self.handle(group).await
+	}
+
+	/// The handle `account` goes by, else its did.
+	async fn handle(&self, account: &Did) -> SmolStr {
 		self.resolver
-			.resolve(group)
+			.resolve(account)
 			.await
 			.ok()
 			.and_then(|document| document.handle().map(SmolStr::new))
-			.unwrap_or_else(|| group.as_str().into())
+			.unwrap_or_else(|| account.as_str().into())
+	}
+
+	/// The roles the person holds in `group`, `None` where it has not let
+	/// them in, or has since let them go.
+	async fn roles(&self, group: &Did) -> Result<Option<Vec<RoleId>>> {
+		match self
+			.account
+			.group_members(group)?
+			.get::<MembershipRecord>(&MembershipRecord::rkey_of(
+				self.account.did(),
+			)?)
+			.await
+		{
+			Ok(membership) => {
+				membership.map(|membership| membership.value.roles).xok()
+			}
+			// only who is in it may read who is
+			Err(err) if XrpcError::is(&err, "AccountNotAuthorized") => {
+				None.xok()
+			}
+			Err(err) => Err(err),
+		}
+	}
+
+	/// How the person stands in `group`, never [`GroupStanding::Waiting`],
+	/// which its host tells only by being asked again
+	/// ([`join`](Self::join)).
+	pub async fn standing(&self, group: &Did) -> Result<GroupStanding> {
+		if let Some(roles) = self.roles(group).await? {
+			return match self.is_confirmed(group).await? {
+				true => GroupStanding::Member { roles },
+				false => GroupStanding::Admitted,
+			}
+			.xok();
+		}
+		let inbox = self.inbox().await?;
+		let is_invited = self
+			.invitations_of(&inbox, group)
+			.await
+			.unwrap_or_default()
+			.iter()
+			.any(|invitation| !invitation.is_expired());
+		match is_invited {
+			true => GroupStanding::Invited,
+			false => GroupStanding::Outside,
+		}
+		.xok()
+	}
+
+	/// `group` as the person may see it: what it is called, how they stand
+	/// in it and, where they are in it, each other member who said they are.
+	pub async fn read(&self, group: &Did) -> Result<UserGroup> {
+		let standing = self.standing(group).await?;
+		let mut members = Vec::new();
+		if matches!(
+			standing,
+			GroupStanding::Member { .. } | GroupStanding::Admitted
+		) {
+			let roster =
+				GroupRoster::read_by(self.account.clone(), group.clone());
+			for member in roster.list().await? {
+				if member.is_confirmed {
+					members.push(UserGroupMember {
+						name: self.handle(&member.did).await,
+						did: member.did,
+						roles: member.roles,
+					});
+				}
+			}
+		}
+		UserGroup {
+			group: group.clone(),
+			name: self.name(group).await,
+			standing,
+			members,
+		}
+		.xok()
 	}
 
 	/// Ask to join `group`, taking up its invitation where one waits in the
@@ -230,19 +312,23 @@ impl PersonGroups {
 	/// Write the person's own word that they are in `group`, kept where it
 	/// was given before.
 	async fn confirm(&self, group: &Did) -> Result {
-		let members = self.members(group)?;
-		if members
-			.get::<ConfirmationRecord>(&Rkey::SELF)
-			.await?
-			.is_none()
-		{
-			members
+		if !self.is_confirmed(group).await? {
+			self.members(group)?
 				.put(&Rkeyed::new(Rkey::SELF, ConfirmationRecord {
 					created_at: Timestamp::now(),
 				}))
 				.await?;
 		}
 		OK
+	}
+
+	/// Whether the person has said they are in `group`.
+	async fn is_confirmed(&self, group: &Did) -> Result<bool> {
+		self.members(group)?
+			.get::<ConfirmationRecord>(&Rkey::SELF)
+			.await?
+			.is_some()
+			.xok()
 	}
 
 	/// The person's own repo in `group`'s members space.
@@ -297,31 +383,10 @@ impl PersonGroups {
 		let mut groups = Vec::new();
 		for space in self.account.written_spaces(&SpaceRef::MEMBERS).await? {
 			let group = space.authority;
-			if self
-				.members(&group)?
-				.get::<ConfirmationRecord>(&Rkey::SELF)
-				.await?
-				.is_none()
-			{
+			if !self.is_confirmed(&group).await? {
 				continue;
 			}
-			// one that let them go no longer lets them read who is in it
-			let roles = match self
-				.account
-				.group_members(&group)?
-				.get::<MembershipRecord>(&MembershipRecord::rkey_of(
-					self.account.did(),
-				)?)
-				.await
-			{
-				Ok(membership) => membership
-					.map(|membership| membership.value.roles)
-					.unwrap_or_default(),
-				Err(err) if XrpcError::is(&err, "AccountNotAuthorized") => {
-					Vec::new()
-				}
-				Err(err) => return Err(err),
-			};
+			let roles = self.roles(&group).await?.unwrap_or_default();
 			groups.push(JoinedGroup {
 				name: self.name(&group).await,
 				group,
@@ -364,10 +429,12 @@ impl PersonGroups {
 }
 
 /// A group's own side of who is in it, through a session signed in as the
-/// group: its members, who it invites and who waits to be let in.
+/// group: its members, who it invites and who waits to be let in. A member
+/// reads the same roster as themselves ([`read_by`](Self::read_by)).
 #[derive(Clone)]
 pub struct GroupRoster {
-	group: Pds,
+	account: Pds,
+	group: Did,
 }
 
 /// One member of a group as its roster has them.
@@ -384,11 +451,22 @@ pub struct GroupMember {
 
 impl GroupRoster {
 	/// Who is in the group `group` is signed in as.
-	pub fn new(group: Pds) -> Self { Self { group } }
+	pub fn new(group: Pds) -> Self {
+		Self {
+			group: group.did().clone(),
+			account: group,
+		}
+	}
+
+	/// Who is in `group`, as its member `account` reads it, who changes
+	/// nothing there.
+	pub fn read_by(account: Pds, group: Did) -> Self {
+		Self { account, group }
+	}
 
 	/// The group's repo of its members space.
 	pub fn repo(&self) -> Result<Pds> {
-		self.group.group_members(self.group.did())
+		self.account.group_members(&self.group)
 	}
 
 	/// Each member, by did.
@@ -406,7 +484,7 @@ impl GroupRoster {
 			let is_confirmed = writers.contains(&did)
 				&& members
 					.scoped(RepoScope::space(
-						SpaceRef::members(self.group.did().clone()),
+						SpaceRef::members(self.group.clone()),
 						did.clone(),
 					))?
 					.get::<ConfirmationRecord>(&Rkey::SELF)
@@ -474,7 +552,7 @@ impl GroupRoster {
 			bevybail!("{did} is in the group already");
 		}
 		self.withdraw(did).await?;
-		self.group
+		self.account
 			.space(SpaceRef::inbox(did.clone()))?
 			.put(&Rkeyed::new(Rkey::from(Tid::now()), invite))
 			.await?;
@@ -484,7 +562,7 @@ impl GroupRoster {
 	/// Take back every invitation this group left in `did`'s inbox,
 	/// answering how many.
 	pub async fn withdraw(&self, did: &Did) -> Result<usize> {
-		let inbox = self.group.space(SpaceRef::inbox(did.clone()))?;
+		let inbox = self.account.space(SpaceRef::inbox(did.clone()))?;
 		let written = inbox.list::<InviteRecord>().await?;
 		for invite in &written {
 			inbox
@@ -510,7 +588,7 @@ impl GroupRoster {
 			if let Some(cursor) = &cursor {
 				request = request.with_param("cursor", cursor);
 			}
-			let page = answered(&method, self.group.xrpc(request).await?)
+			let page = answered(&method, self.account.xrpc(request).await?)
 				.await?
 				.json::<Page>()
 				.await?;
@@ -534,7 +612,7 @@ impl GroupRoster {
 		let method = GroupMethod::DENY_JOIN_REQUEST;
 		let request = Request::post(path(&method))
 			.with_json_body(&value!({ "member": (did.as_str()) }))?;
-		match answered(&method, self.group.xrpc(request).await?).await {
+		match answered(&method, self.account.xrpc(request).await?).await {
 			Ok(_) => OK,
 			Err(err)
 				if withdrawn > 0

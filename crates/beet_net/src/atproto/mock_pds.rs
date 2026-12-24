@@ -37,7 +37,11 @@
 //!   revoked by `jti`, `listWriters`, and every commit and record a
 //!   credential reads answered with its MAC;
 //! - write notifications, queued in an outbox a test delivers
-//!   ([`MockPds::deliver`]) or drops, as a host sends them asynchronously.
+//!   ([`MockPds::deliver`]) or drops, as a host sends them asynchronously;
+//! - atmosphere groups ([`MockPds::add_group`]) by their own specification:
+//!   a sign in as one approved by a member, its session held to their roles at
+//!   every request, a call of a person's proxied to the group's host, each
+//!   join policy and what a membership written or deleted does.
 use super::mock_group::MockGroup;
 use crate::prelude::*;
 use alloc::sync::Arc;

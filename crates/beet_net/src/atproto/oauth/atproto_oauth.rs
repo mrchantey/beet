@@ -82,15 +82,23 @@ impl AtprotoOAuth {
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
 		rpc:org.beet.records.changeRecord?aud=*";
+	/// What a person's own part in groups takes beside
+	/// [`ATPROTO`](Self::ATPROTO), all a page's user is asked for to join,
+	/// leave and see who is in one ([`UserGroup`]): the part of
+	/// [`SCOPE`](Self::SCOPE) that is a person's.
+	pub const PARTICIPATE: &'static str = "include:org.atgrp.authParticipate \
+		space:org.atgrp.members?authority=*&action=read \
+		space:org.atgrp.inbox?skey=self&manage=update";
 	/// The error a resource server refuses a lapsed token with.
 	const EXPIRED: [&'static str; 3] =
 		["ExpiredToken", "InvalidToken", "invalid_token"];
 
-	/// The scope to keep records in the space of the package `name`, created
-	/// where the account has none.
-	pub fn package_scope(name: &PackageName) -> String {
+	/// The scope to keep records in the account's package space `key`, ie
+	/// what a user saved for a package ([`UpstreamRecord::space_key`]),
+	/// created where the account has none.
+	pub fn package_scope(key: &Rkey) -> String {
 		format!(
-			"space:{}?skey={name}&collection=*&manage=create",
+			"space:{}?skey={key}&collection=*&manage=create",
 			SpaceRef::PACKAGE
 		)
 	}

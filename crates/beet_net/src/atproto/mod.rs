@@ -119,6 +119,7 @@ mod pds_table_store;
 mod space;
 mod sync;
 mod user_account;
+mod user_group;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
 pub use blob_cache::*;
@@ -139,8 +140,17 @@ pub use pds_table_store::*;
 pub use space::*;
 pub use sync::*;
 pub use user_account::*;
+pub use user_group::*;
 #[cfg(feature = "atproto")]
 mod account_key;
+#[cfg(all(
+	test,
+	feature = "atproto",
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+mod group_host_test;
 #[cfg(feature = "atproto")]
 mod groups;
 #[cfg(feature = "atproto")]
@@ -183,6 +193,8 @@ mod oauth;
 #[cfg(feature = "atproto")]
 mod service_auth;
 #[cfg(feature = "atproto")]
+mod user_groups;
+#[cfg(feature = "atproto")]
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
@@ -196,5 +208,7 @@ pub use lexicon_resolver::*;
 pub use oauth::*;
 #[cfg(feature = "atproto")]
 pub use service_auth::*;
+#[cfg(feature = "atproto")]
+pub use user_groups::*;
 #[cfg(feature = "atproto")]
 pub use xrpc_pds::*;

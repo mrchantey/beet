@@ -9,8 +9,8 @@ use beet_net::prelude::*;
 /// ([`PdsTableStore`]). The repo is the account's the declaration
 /// resolves ([`PdsQuery`], an `<AtprotoAccount/>` above it, one it names
 /// with `AccountRef`, or the one the runtime's user is signed in as), its
-/// space of the package created as it lands so the
-/// first write never waits on it; where none resolves, the repo the package
+/// space for the package ([`UpstreamRecord::space_of`]) created as it lands
+/// so the first write never waits on it; where none resolves, the repo the package
 /// was read from ([`LinkedPackage`]), so a launch of a source directory
 /// keeps them in its `.beet/pds/` beside the compiled package, and a tab in
 /// its own fork of that store.
@@ -93,11 +93,10 @@ impl PackageSpaceStore {
 			entity.world_scope(landed);
 			return OK;
 		}
-		let name = linked.package().package().name.clone();
+		let upstream = linked.upstream()?;
 		entity.run_async(async move |entity: AsyncEntity| -> Result {
 			let pds = entity.with_world(PdsQuery::resolve).await??;
-			let space = pds
-				.space(SpaceRef::package(pds.did().clone(), name.as_str())?)?;
+			let space = pds.space(upstream.space_of(pds.did().clone())?)?;
 			space.create_space().await?;
 			let store = TableStore::new(PdsTableStore::new(space));
 			entity

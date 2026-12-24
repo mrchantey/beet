@@ -91,7 +91,8 @@ impl PackageResolver {
 		}
 	}
 
-	/// Resolve `address` to the record it pins.
+	/// Resolve `address` to the record it pins, in the account a package that
+	/// moved is at now ([`MovedRecord`]).
 	///
 	/// ## Errors
 	/// Errors when its account or home record does not resolve, when a
@@ -118,6 +119,9 @@ impl PackageResolver {
 					 space, and this account holds no credential for it"
 				)
 			})?;
+			let FollowedPackage { pds: space, name, .. } =
+				self.directory.follow(space, name).await?;
+			let did = space.did().clone();
 			return Self::pin(
 				&space,
 				&did,
@@ -127,7 +131,13 @@ impl PackageResolver {
 			.await;
 		}
 		let requirement = parts.requirement;
-		let public = self.directory.public_of(&self.pds, &did)?;
+		let FollowedPackage {
+			pds: public, name, ..
+		} = self
+			.directory
+			.follow(self.directory.public_of(&self.pds, &did)?, name)
+			.await?;
+		let did = public.did().clone();
 		let mut searched = Vec::new();
 		let mut misread = Vec::new();
 		for repo in [Some(public), self.space(&did, &name)?]
@@ -200,11 +210,10 @@ impl PackageResolver {
 		let parts = address.parts();
 		let (name, _) =
 			PackageVariant::of_record(uri.collection(), uri.rkey())?;
-		let asked = parts.name.as_ref().is_none_or(|asked| asked == &name)
-			&& parts.requirement.as_ref().is_none_or(|requirement| {
-				requirement.matches(&previous.version)
-			}) && parts.branch.is_none()
-			&& self.did(address).await? == previous.did;
+		let asked = parts.requirement.as_ref().is_none_or(|requirement| {
+			requirement.matches(&previous.version)
+		}) && parts.branch.is_none()
+			&& self.leads_to(address, &previous.did, &name).await?;
 		if !asked {
 			return None.xok();
 		}
@@ -233,6 +242,31 @@ impl PackageResolver {
 			);
 		}
 		previous.clone().xsome().xok()
+	}
+
+	/// Whether `address` names the package `name` of `did`, where it is or was
+	/// on the way to where its accounts say it went.
+	async fn leads_to(
+		&self,
+		address: &PackageAddress,
+		did: &Did,
+		name: &PackageName,
+	) -> Result<bool> {
+		let asked_did = self.did(address).await?;
+		let asked = address.parts().name;
+		if &asked_did == did && asked.as_ref().is_none_or(|asked| asked == name)
+		{
+			return true.xok();
+		}
+		// a home package is its account's own to name
+		let Some(asked) = asked else {
+			return false.xok();
+		};
+		let public = self.directory.public_of(&self.pds, &asked_did)?;
+		let found = self.directory.follow(public, asked).await?;
+		let pinned = PackageAddress::parse(&format!("@{did}/{name}"))?;
+		(found.address()? == pinned || found.moved_from.contains(&pinned))
+			.xok()
 	}
 
 	/// Whether the release `pin` names is published: the public repo of its
@@ -633,6 +667,45 @@ pub(crate) mod test {
 			.to_string()
 			.xpect_contains("matches no release")
 			.xpect_contains("1.0.0, 1.2.0, 2.0.0-beta.1, 2.0.0");
+	}
+
+	/// Bob's widgets went to another account: his address resolves to the
+	/// release there, what was pinned where they were stays pinned, and so
+	/// does what his address pinned there.
+	#[beet_core::test]
+	async fn resolves_a_moved_package_where_it_is() {
+		let (alice, bob) = (Account::alice(), Account::bob());
+		let garden =
+			Account::new("garden.test", "did:plc:cccccccccccccccccccccccc");
+		let directory = directory(&[&alice, &bob, &garden]);
+		publish_widgets(&bob, "1.0.0").await;
+		let address = "@bob.test/widgets@1";
+		let before = resolve(&alice, &directory, address).await.unwrap();
+		publish_widgets(&garden, "1.1.0").await;
+		let to = format!("@{}/widgets", garden.pds.did());
+		bob.pds
+			.put(&Rkeyed::new(
+				MovedRecord::rkey(&PackageName::parse("widgets").unwrap()),
+				MovedRecord::new(PackageAddress::parse(&to).unwrap()).unwrap(),
+			))
+			.await
+			.unwrap();
+		let after = resolve(&alice, &directory, address).await.unwrap();
+		after.did.clone().xpect_eq(garden.pds.did().clone());
+		after.version.to_string().xpect_eq("1.1.0");
+		let resolver = PackageResolver::new(
+			default(),
+			alice.pds.clone(),
+			directory.clone(),
+		);
+		let address = PackageAddress::parse(address).unwrap();
+		for pin in [before, after] {
+			resolver
+				.check(&address, &pin)
+				.await
+				.unwrap()
+				.xpect_eq(Some(pin));
+		}
 	}
 
 	/// One type as two binaries reflect it.

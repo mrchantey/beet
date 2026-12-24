@@ -16,6 +16,7 @@ mod export_video;
 mod groups;
 #[cfg(feature = "atproto")]
 mod members;
+mod move_package;
 mod package_account;
 mod package_arg;
 #[cfg(feature = "pdf")]
@@ -56,6 +57,7 @@ pub use export_video::*;
 pub use groups::*;
 #[cfg(feature = "atproto")]
 pub use members::*;
+pub use move_package::*;
 pub(crate) use package_account::*;
 pub(crate) use package_arg::*;
 pub use permissions::*;
@@ -87,6 +89,7 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<MergeBranch>()
 			.register_type::<Release>()
 			.register_type::<Publish>()
+			.register_type::<MovePackage>()
 			.register_type::<Verify>()
 			.register_type::<Diff>()
 			.register_type::<EditsList>()

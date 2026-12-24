@@ -10,7 +10,8 @@ use crate::prelude::*;
 /// A runtime opening the old address opens the new one in its place, and
 /// asks the user before what they saved for the package goes with it, since
 /// that is kept by the package's account ([`UpstreamRecord::space_key`],
-/// [`AuthorizationRecord`]).
+/// [`AuthorizationRecord`]). A record naming the address it is kept at says
+/// the package is there, one come back.
 ///
 /// ```
 /// # use beet_core::prelude::*;
