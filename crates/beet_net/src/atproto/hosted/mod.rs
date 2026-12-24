@@ -1,5 +1,41 @@
-//! Hosting an account: [`HostedPds`], a PDS's own copy of a repo and its
-//! spaces laid out over one partition of a [`TableStore`](crate::prelude::TableStore).
+//! Hosting accounts: a PDS any atproto app, relay or other host speaks to,
+//! made of a [`TableStore`](crate::prelude::TableStore), a
+//! [`BlobStore`](crate::prelude::BlobStore) and two secrets, natively or in a
+//! Worker with each account a Durable Object.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     serve["ServePds, the network"] --> host[PdsHost]
+//!     verbs["PdsVerbs, the operator"] --> host
+//!     service["PdsService, the declaration"] --> host
+//!     host --> account["an account's partition: HostedPds, its keys and sign ins"]
+//!     host --> own["the host's partition: handles, standings, EventLog"]
+//!     account --> files["its files, in a BlobStore"]
+//!     account --> owed["what it owes: events, news of a space"]
+//!     owed -->|"settled, once the write is kept"| own
+//!     own --> relays[relays and syncers]
+//! ```
+//!
+//! - [`PdsService`] declares one, [`PdsVerbs`] are its
+//!   operator's commands and [`ServePds`] the routes the network calls, on
+//!   any server.
+//! - [`HostedPds`] is one account's repo and spaces, a
+//!   [`PdsProvider`](crate::prelude::PdsProvider), so code in the process
+//!   writes to it as to any [`Pds`](crate::prelude::Pds).
+//! - A write lands with a note of what it owes. Whoever serves it settles at
+//!   once, and `<PdsService/>` natively, or a schedule calling the `tend` verb
+//!   in a Worker, settles whatever a stopped host left.
+//! - Nothing is told of a write before the partition's rollup holds it
+//!   ([`TableStore::kept`](crate::prelude::TableStore::kept)), so a machine
+//!   lost takes nothing back that anyone has seen.
+//! - [`AccountMove`] moves an account between any two hosts, its spaces'
+//!   files included.
+//! - A space's rules are a [`SpacePolicyProvider`] chosen by the policy's `$type`,
+//!   checked inside the write.
+//!
+//! A test runs one over [`TestPlc`], a directory of dids on this machine, and
+//! `just test-pds-peers` and `just test-pds-worker` run it among Bluesky's
+//! own servers and as a Worker.
 mod account_move;
 mod account_rows;
 mod event_log;
@@ -25,6 +61,7 @@ mod pds_limits;
 mod pds_service;
 mod pds_verbs;
 mod plc_operation;
+mod private_collections;
 mod repo_car;
 mod repo_commit;
 mod repo_event;
@@ -77,6 +114,7 @@ pub use pds_limits::*;
 pub use pds_service::*;
 pub use pds_verbs::*;
 pub use plc_operation::*;
+pub use private_collections::*;
 pub use repo_car::*;
 pub use repo_commit::*;
 pub use repo_event::*;

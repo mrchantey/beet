@@ -26,7 +26,7 @@ pub(crate) struct RollupOwner {
 	"the partition `{partition}` belongs to another machine, which restored it \
 	 from {bucket}: this one's copy ended at epoch {epoch} and takes no more \
 	 writes. To bring the partition back here, take it with \
-	 `TableRollup::take`, or remove this copy and it is restored"
+	 `TableStore::take`, or remove this copy and it is restored"
 )]
 pub struct RollupLost {
 	/// The partition, `/` for the declaration's own.

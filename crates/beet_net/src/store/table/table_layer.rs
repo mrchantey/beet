@@ -24,6 +24,11 @@ pub(crate) trait TableLayer: 'static + Send + Sync + Clone {
 		let inner = self.inner().clone();
 		Box::pin(async move { inner.compact().await })
 	}
+	/// [`TableProvider::take`].
+	fn take(&self) -> SendBoxedFuture<Result> {
+		let inner = self.inner().clone();
+		Box::pin(async move { inner.take().await })
+	}
 	/// [`StoreBackend::store_remove`].
 	fn remove(&self) -> SendBoxedFuture<Result> {
 		let inner = self.inner().clone();
@@ -143,6 +148,7 @@ impl<L: TableLayer> TableProvider for LayeredTables<L> {
 	}
 	fn kept(&self) -> SendBoxedFuture<Result> { self.0.kept() }
 	fn compact(&self) -> SendBoxedFuture<Result> { self.0.compact() }
+	fn take(&self) -> SendBoxedFuture<Result> { self.0.take() }
 	fn holds_blob(&self, event: &BlobEvent) -> bool {
 		self.0.inner().holds_blob(event)
 	}

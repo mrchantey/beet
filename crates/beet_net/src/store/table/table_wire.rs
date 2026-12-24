@@ -26,6 +26,9 @@ use serde::Serialize;
 /// | `GET /<table>?from=&after=&through=&before=&limit=&reverse&cursor=` | a [`ScanPage`] |
 /// | `POST /_scan_index` `{table, index, scan}` | a [`ScanPage`] |
 /// | `POST /_apply` `{writes}` | `204`, every write or none |
+/// | `POST /_kept` | `204` once everything landed before it is kept wherever the partition is ([`TableProvider::kept`]) |
+/// | `POST /_compact` | `204`, whatever keeps the partition folded ([`TableProvider::compact`]) |
+/// | `POST /_take` | `204`, the partition the server's own again ([`TableProvider::take`]) |
 /// | `POST /_action/<path>` | the partition action's own answer |
 /// | `GET /_capabilities` | the [`Capability`]s supported |
 /// | `GET /_tables` | the tables holding a row, by name |
@@ -67,6 +70,8 @@ impl TableWire {
 	const KEPT: &'static str = "_kept";
 	/// The reserved segment folding what keeps a partition.
 	const COMPACT: &'static str = "_compact";
+	/// The reserved segment taking a partition for the server.
+	const TAKE: &'static str = "_take";
 	/// The reserved segment of a partition action.
 	const ACTION: &'static str = "_action";
 
@@ -272,6 +277,10 @@ impl TableWire {
 			}
 			(HttpMethod::Post, [segment]) if segment == Self::COMPACT => {
 				provider.compact().await?;
+				Response::from_status(StatusCode::NO_CONTENT).xok()
+			}
+			(HttpMethod::Post, [segment]) if segment == Self::TAKE => {
+				provider.take().await?;
 				Response::from_status(StatusCode::NO_CONTENT).xok()
 			}
 			(HttpMethod::Post, [segment]) if segment == Self::APPLY => {
@@ -774,6 +783,8 @@ impl TableProvider for TableWireClient {
 	fn compact(&self) -> SendBoxedFuture<Result> {
 		self.told(TableWire::COMPACT)
 	}
+
+	fn take(&self) -> SendBoxedFuture<Result> { self.told(TableWire::TAKE) }
 
 	/// The capabilities the server answered, none before they are fetched
 	/// ([`TableWireClient::connect`]).

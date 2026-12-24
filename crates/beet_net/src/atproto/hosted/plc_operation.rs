@@ -195,7 +195,8 @@ impl PlcSigner {
 				async || Ok(Es256Key::generate()?.secret().as_str().into()),
 			)
 			.await?;
-		Self::new(Es256Key::from_secret(value.expose())?).xok()
+		let secret = HostSecret::bytes(value.expose())?;
+		Self::new(Es256Key::from_secret(&Es256Key::encode(&secret))?).xok()
 	}
 
 	/// The key as an operation names it, a `did:key`.

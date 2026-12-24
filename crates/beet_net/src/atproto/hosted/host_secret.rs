@@ -59,16 +59,26 @@ impl HostSecret {
 		Self(Arc::new(SecureRandom::new()?.bytes())).xok()
 	}
 
-	/// The secret `text` is, as [`to_text`](Self::to_text) wrote it.
+	/// The secret `text` is, as [`to_text`](Self::to_text) wrote it or as
+	/// `openssl rand -hex 32` does.
 	pub fn parse(text: &str) -> Result<Self> {
-		let bytes = Es256Key::decode(text.trim())?;
-		let Ok(bytes) = <[u8; 32]>::try_from(bytes.as_slice()) else {
-			bevybail!(
-				"a host's secret is 32 bytes in base64url and this is {}",
-				bytes.len()
-			);
-		};
-		Self(Arc::new(bytes)).xok()
+		Self(Arc::new(Self::bytes(text)?)).xok()
+	}
+
+	/// The 32 bytes `text` spells in hex or base64url.
+	pub(super) fn bytes(text: &str) -> Result<[u8; 32]> {
+		let text = text.trim();
+		match text.len() {
+			64 => digest_ext::from_hex(text).ok(),
+			_ => Es256Key::decode(text).ok(),
+		}
+		.and_then(|bytes| bytes.try_into().ok())
+		.ok_or_else(|| {
+			bevyhow!(
+				"a secret of a PDS is 32 random bytes in hex or base64url, ie \
+				 `openssl rand -hex 32`"
+			)
+		})
 	}
 
 	/// The secret as its store keeps it.
@@ -171,6 +181,14 @@ mod test {
 	fn opens_only_its_own() {
 		let secret = HostSecret::generate().unwrap();
 		let kept = HostSecret::parse(&secret.to_text()).unwrap();
+		HostSecret::parse(&format!("{}\n", digest_ext::to_hex(&*secret.0)))
+			.unwrap()
+			.to_text()
+			.xpect_eq(secret.to_text());
+		HostSecret::parse("correct horse")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("openssl rand -hex 32");
 		let sealed = secret
 			.seal(HostSecretUse::AccountKey, "ada", b"key")
 			.unwrap();

@@ -231,6 +231,12 @@ impl AsyncIoListener {
 			#[cfg(unix)]
 			StreamAddr::Unix(path) => {
 				Self::clear_stale(path)?;
+				if let Some(folder) = std::path::Path::new(path.as_str())
+					.parent()
+					.filter(|folder| !folder.as_os_str().is_empty())
+				{
+					fs_ext::create_dir_all(folder)?;
+				}
 				Async::<UnixListener>::bind(path.as_str()).map(|listener| {
 					SocketListener::Unix {
 						listener,
@@ -427,8 +433,8 @@ mod test {
 		half_close(client, server).await;
 	}
 
-	/// A crashed listener's file is taken over, a live one's never is, and a
-	/// dropped listener removes its own.
+	/// A listener makes its file's folder, a crashed one's file is taken over,
+	/// a live one's never is, and a dropped listener removes its own.
 	#[cfg(unix)]
 	#[beet_core::test]
 	async fn unix_socket_file_lifecycle() {
@@ -439,6 +445,12 @@ mod test {
 		let path = addr.unix_path().unwrap().to_string();
 		// a stale socket, its listener gone without removing it
 		drop(UnixListener::bind(&path).unwrap());
+		drop(
+			AsyncIoListener::bind(StreamAddr::unix(
+				dir.as_ref().join("run/new.sock").to_string_lossy(),
+			))
+			.unwrap(),
+		);
 		let listener = AsyncIoListener::bind(addr.clone()).unwrap();
 		AsyncIoListener::bind(addr.clone())
 			.unwrap_err()

@@ -208,7 +208,7 @@ impl SecretStore {
 	/// roll one by accident. An existing value whose stored note or roll
 	/// differs from the declared is rewritten unchanged with the declared
 	/// metadata, since the mint site is where both are declared and the
-	/// store only mirrors them.
+	/// store only mirrors them, where it keeps any.
 	pub async fn ensure(
 		&self,
 		secret: &SecretRef,
@@ -219,7 +219,9 @@ impl SecretStore {
 		let address = self.address(secret);
 		if let Some(value) = self.get(secret).await? {
 			let declared = SecretMeta::new(note, Some(roll));
-			if self.meta(secret).await?.as_ref() != Some(&declared) {
+			if self.provider.keeps_meta()
+				&& self.meta(secret).await?.as_ref() != Some(&declared)
+			{
 				self.overwrite(secret, value.expose(), note, declared.roll)
 					.await?;
 				info!("converged the metadata of secret {address}");
@@ -317,6 +319,10 @@ pub trait SecretStoreProvider: 'static + Send + Sync {
 			None => self.id().to_string(),
 		}
 	}
+
+	/// Whether a secret's note and roll are kept beside its value, so a
+	/// declared one is converged with it.
+	fn keeps_meta(&self) -> bool { true }
 
 	/// The scope this provider composes its addresses under.
 	fn scope(&self) -> &SecretScope;

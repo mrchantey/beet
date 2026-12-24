@@ -185,6 +185,11 @@ impl TableStore {
 	/// ([`TableProvider::compact`]).
 	pub async fn compact(&self) -> Result { self.provider.compact().await }
 
+	/// Take this partition for this machine whichever has it
+	/// ([`TableProvider::take`]). Writes landed here and not
+	/// [`kept`](Self::kept) are lost.
+	pub async fn take(&self) -> Result { self.provider.take().await }
+
 	/// Whether this backend supports `capability`.
 	pub fn supports(&self, capability: Capability) -> bool {
 		self.provider.supports(capability)
@@ -358,17 +363,17 @@ impl TableStore {
 		cx: HookContext,
 	) {
 		match world.entity(cx.entity).get_or_else::<T>().cloned() {
-			Ok(provider) => {
-				world.commands().entity(cx.entity).queue_silenced(
-					move |mut entity: EntityWorldMut| {
-						RollupTo::resolve(&mut entity, move |entity, bucket| {
-							RollupTo::wrap(TableStore::new(provider), bucket)?
-								.land(entity);
-							OK
-						})
-					},
-				);
-			}
+			Ok(_) => TableLanding(|entity| {
+				let Some(provider) = entity.get::<T>().cloned() else {
+					return;
+				};
+				RollupTo::resolve(entity, move |entity, bucket| {
+					RollupTo::wrap(TableStore::new(provider), bucket)?
+						.land(entity);
+					OK
+				})
+			})
+			.queue(&mut world, cx.entity),
 			Err(err) => {
 				world.fallback_error_handler()(err, ErrorContext::Command {
 					name: core::any::type_name_of_val(

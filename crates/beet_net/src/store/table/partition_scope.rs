@@ -637,6 +637,16 @@ impl TableProvider for ScopedPartition {
 
 	fn compact(&self) -> SendBoxedFuture<Result> { self.inner.compact() }
 
+	/// Refused: the action's rows would be replaced under it.
+	fn take(&self) -> SendBoxedFuture<Result> {
+		let refusal = bevyhow!(
+			"a partition action cannot take its own partition, {}, which \
+			 replaces the rows it is reading",
+			self.name()
+		);
+		Box::pin(async move { Err(refusal) })
+	}
+
 	fn get_row(
 		&self,
 		table: &TableSpec,

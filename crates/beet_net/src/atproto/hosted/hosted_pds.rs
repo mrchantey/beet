@@ -39,6 +39,8 @@ pub struct HostedPds {
 	policies: SpacePolicies,
 	/// What an account not given limits of its own may use.
 	limits: PdsLimits,
+	/// What its public repo never takes.
+	private: PrivateCollections,
 }
 
 /// What a write to a hosted repo did.
@@ -86,6 +88,7 @@ impl HostedPds {
 			key: Arc::new(key),
 			policies: default(),
 			limits: PdsLimits::NONE,
+			private: default(),
 		}
 	}
 
@@ -113,6 +116,12 @@ impl HostedPds {
 	/// limit otherwise.
 	pub fn with_limits(mut self, limits: PdsLimits) -> Self {
 		self.limits = limits;
+		self
+	}
+
+	/// Keep `private` out of its public repo.
+	pub fn with_private(mut self, private: PrivateCollections) -> Self {
+		self.private = private;
 		self
 	}
 
@@ -499,6 +508,9 @@ impl HostedPds {
 					let value = match write {
 						RecordWrite::Create { record, .. }
 						| RecordWrite::Update { record, .. } => {
+							if self.scope == RepoScope::Public {
+								self.private.check(collection)?;
+							}
 							let value =
 								(**record).clone().into_record(collection)?;
 							let blobs = RepoDuties::check_record(

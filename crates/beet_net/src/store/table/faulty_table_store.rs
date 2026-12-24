@@ -237,6 +237,9 @@ impl TableProvider for FaultyTableStore {
 	fn compact(&self) -> SendBoxedFuture<Result> {
 		self.inner.provider().compact()
 	}
+	fn take(&self) -> SendBoxedFuture<Result> {
+		self.inner.provider().take()
+	}
 	fn get_row(
 		&self,
 		table: &TableSpec,

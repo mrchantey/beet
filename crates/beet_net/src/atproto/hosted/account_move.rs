@@ -118,7 +118,7 @@ impl AccountMove {
 			.await?;
 		Self {
 			from: from.clone(),
-			to: session.open(url),
+			to: session.open(url).with_resolver(from.resolver().clone()),
 		}
 		.xok()
 	}
@@ -317,7 +317,8 @@ impl AccountMove {
 
 	/// Name the new host in the account's did, signed by the old one for the
 	/// `code` it gave the person, then open the account there and close it
-	/// where it was.
+	/// where it was. A rotation key of the person's own stays, ahead of the
+	/// new host's.
 	///
 	/// ## Errors
 	/// Errors, the did unchanged, where the new host is missing anything
@@ -326,6 +327,9 @@ impl AccountMove {
 		self.check().await?;
 		let mut asked = self.credentials().await?;
 		asked.insert("token", code)?;
+		let mut keys = self.own_keys().await?;
+		keys.extend(asked["rotationKeys"].clone().into_serde::<Vec<SmolStr>>()?);
+		asked.insert("rotationKeys", Value::from_serde(&keys)?)?;
 		let signed = self
 			.from
 			.call("com.atproto.identity.signPlcOperation", true, |url| {
@@ -348,10 +352,35 @@ impl AccountMove {
 		OK
 	}
 
+	/// The rotation keys of the account's did that are not the old host's,
+	/// so the person's.
+	async fn own_keys(&self) -> Result<Vec<SmolStr>> {
+		let did = PdsProvider::did(&self.from);
+		let hosts = Self::recommended(&self.from).await?["rotationKeys"]
+			.clone()
+			.into_serde::<Vec<SmolStr>>()?;
+		PlcDirectory::new(&self.from.resolver().plc_directory)
+			.latest(did)
+			.await?
+			.ok_or_else(|| {
+				bevyhow!("the directory of dids knows nothing of {did}")
+			})?
+			.rotation_keys
+			.into_iter()
+			.map(|key| SmolStr::from(key.to_string()))
+			.filter(|key| !hosts.contains(key))
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
 	/// What the new host asks the account's did to say, ie for a person
 	/// signing it with a key of their own.
 	pub async fn credentials(&self) -> Result<Value> {
-		self.to
+		Self::recommended(&self.to).await
+	}
+
+	async fn recommended(host: &XrpcPds) -> Result<Value> {
+		host
 			.call(
 				"com.atproto.identity.getRecommendedDidCredentials",
 				true,
@@ -366,7 +395,8 @@ impl AccountMove {
 	pub async fn open(&self) -> Result {
 		self.to
 			.call("com.atproto.server.activateAccount", true, |url| {
-				Request::post(url).with_json_body(&value!({}))
+				// it takes no input, and Bluesky's server refuses one given
+				Request::post(url).xok()
 			})
 			.await?;
 		OK

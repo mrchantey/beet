@@ -286,6 +286,7 @@ impl Person<'_> {
 		PdsSession::sign_in(&self.host.url, self.did.as_str(), &code)
 			.await
 			.unwrap()
+			.with_resolver(self.host.resolver())
 	}
 
 	/// The code its operator gives them to change their did.
@@ -321,9 +322,10 @@ async fn two_hosts() -> (TestPds, TestPds) {
 #[beet_core::test(timeout_ms = 60_000)]
 async fn moves_there_and_back() {
 	let (first, second) = two_hosts().await;
+	let own = PlcSigner::new(Es256Key::generate().unwrap()).did_key();
 	let did = first
 		.host
-		.create_account("ada.pds.example", Vec::new())
+		.create_account("ada.pds.example", vec![own.clone()])
 		.await
 		.unwrap();
 	let at_first = Person {
@@ -394,6 +396,11 @@ async fn moves_there_and_back() {
 	let document = second.host.document(&did, true).await.unwrap();
 	document.pds_endpoint().unwrap().xpect_eq(second.url.clone());
 	document.handle().unwrap().xpect_eq("ada.other.example");
+	// and a key of their own still speaks for them, first
+	let keys = |host: &TestPds| {
+		vec![own.clone(), host.host.options().signer.did_key()]
+	};
+	first.plc.latest(&did).rotation_keys.xpect_eq(keys(&second));
 	let anyone =
 		|url: &str| Pds::new(XrpcPds::new(did.clone()).with_endpoint(url));
 	anyone(&second.url)
@@ -439,6 +446,7 @@ async fn moves_there_and_back() {
 	.await;
 	back.switch(&code).await.unwrap();
 	first.host.check_did(&did).await.unwrap();
+	first.plc.latest(&did).rotation_keys.xpect_eq(keys(&first));
 	back.arriving()
 		.call("app.bsky.actor.getPreferences", true, |url| {
 			Request::get(url).xok()

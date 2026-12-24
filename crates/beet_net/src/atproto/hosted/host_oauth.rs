@@ -408,7 +408,7 @@ impl PdsHost {
 		Response::ok_text(format!(
 			"{} asks to sign in as you, for `{}`.\n\n\
 			 This host has no page to say yes on. Whoever runs it lets the app \
-			 in with\n\n\tpds/app/approve --account=<you> --request={}\n",
+			 in with\n\n\tapp/approve?account=<you>&request={}\n",
 			request.name.as_ref().unwrap_or(&request.client),
 			request.scope,
 			request.uri

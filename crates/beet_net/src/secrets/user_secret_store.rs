@@ -160,6 +160,9 @@ impl SecretStoreProvider for UserSecretStore {
 
 	fn id(&self) -> &'static str { Self::ID }
 
+	/// A file is its value alone.
+	fn keeps_meta(&self) -> bool { false }
+
 	fn describe(&self) -> String {
 		match self.dir() {
 			Ok(dir) => format!("{} ({dir})", Self::ID),

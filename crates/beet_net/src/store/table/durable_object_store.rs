@@ -330,47 +330,38 @@ impl DurableObjectStore {
 	/// Land the [`TableStore`] over the client under the launch's
 	/// [`ServiceAccess`].
 	fn on_insert(mut world: DeferredWorld, cx: HookContext) {
-		if let Some(store) = world.entity(cx.entity).get::<Self>().cloned() {
-			#[cfg(feature = "std")]
-			let (access, stage) = {
-				let config = BootstrapConfig::get();
-				(config.service_access, config.stage.clone())
-			};
-			#[cfg(not(feature = "std"))]
-			let (access, stage) = (ServiceAccess::Local, StageName::default());
-			let object_world = world.contains_resource::<DurableObjectWorld>();
-			world.commands().entity(cx.entity).queue_silenced(
-				move |mut entity: EntityWorldMut| {
-					let mut store = store;
-					store.rolls_up = entity.contains::<RollupTo>();
-					store.rollup_binding =
-						entity.get::<RollupTo>().and_then(|bucket| {
-							entity
-								.world()
-								.get::<R2Binding>(bucket.0)
-								.map(|binding| binding.name().clone())
-						});
-					// a partition is kept by whatever hosts it, so only
-					// natively and local by this process
-					if object_world
-						|| access == ServiceAccess::Remote
-						|| cfg!(target_arch = "wasm32")
-					{
-						return store.land(
-							access,
-							stage,
-							object_world,
-							None,
-							&mut entity,
-						);
-					}
-					RollupTo::resolve(&mut entity, move |entity, bucket| {
-						store.land(access, stage, object_world, bucket, entity);
-						OK
-					})
-				},
-			);
+		TableLanding(Self::declare).queue(&mut world, cx.entity);
+	}
+
+	/// Land the store `entity` declares.
+	fn declare(entity: &mut EntityWorldMut) {
+		let Some(mut store) = entity.get::<Self>().cloned() else {
+			return;
+		};
+		#[cfg(feature = "std")]
+		let (access, stage) = {
+			let config = BootstrapConfig::get();
+			(config.service_access, config.stage.clone())
+		};
+		#[cfg(not(feature = "std"))]
+		let (access, stage) = (ServiceAccess::Local, StageName::default());
+		let object_world = entity.world().contains_resource::<DurableObjectWorld>();
+		// a partition is kept by whatever hosts it, so by neither the objects'
+		// own world nor a client of a deployed one
+		if object_world || access == ServiceAccess::Remote {
+			return store.land(access, stage, object_world, None, entity);
 		}
+		RollupTo::resolve(entity, move |entity, bucket| {
+			store.rolls_up = bucket.is_some();
+			store.rollup_binding = entity.get::<RollupTo>().and_then(|bucket| {
+				entity
+					.world()
+					.get::<R2Binding>(bucket.0)
+					.map(|binding| binding.name().clone())
+			});
+			store.land(access, stage, object_world, bucket, entity);
+			OK
+		})
 	}
 
 	/// Land the [`TableStore`] over the [resolved](Self::resolve) client on

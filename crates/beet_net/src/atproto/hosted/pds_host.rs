@@ -58,6 +58,8 @@ pub struct PdsHostOptions {
 	/// have is passed on to where it names none, ie an app's view of the
 	/// network.
 	pub proxy: Option<SmolStr>,
+	/// The collections it keeps out of every public repo.
+	pub private: PrivateCollections,
 }
 
 impl PdsHostOptions {
@@ -89,6 +91,7 @@ impl PdsHostOptions {
 			invite_only: false,
 			relays: Vec::new(),
 			proxy: None,
+			private: default(),
 		}
 	}
 }
@@ -342,6 +345,7 @@ impl PdsHost {
 		)
 		.with_policies(self.options.policies.clone())
 		.with_limits(self.options.limits.clone())
+		.with_private(self.options.private.clone())
 		.xok()
 	}
 

@@ -30,8 +30,8 @@ use serde::Serialize;
 /// partition this database never held takes it, by a conditional write, and
 /// restores what is in the bucket, so a new machine needs only the bucket. The
 /// machine it was taken from learns so before it next calls anything kept, and
-/// takes no more writes ([`RollupLost`]); [`take`](Self::take) brings the
-/// partition back.
+/// takes no more writes ([`RollupLost`]); [`TableStore::take`] brings
+/// the partition back.
 ///
 /// ## What a dead machine loses
 /// The last second of writes, none of which were called kept.
@@ -146,21 +146,6 @@ impl TableRollup {
 		}))
 	}
 
-	/// Take the partition `id` for this machine whoever has it, replacing
-	/// what is held here with what is in the bucket.
-	pub async fn take(&self, id: Option<PartitionId>) -> Result {
-		let partition = match id {
-			Some(id) => self.partition(id)?,
-			None => self.own.clone(),
-		};
-		let _shipping = partition.shipping.lock().await;
-		let mut landing = partition.landing.lock().await;
-		*landing = None;
-		partition.erase().await?;
-		*landing = partition.open().await?.xsome();
-		OK
-	}
-
 	/// The partition `id`, opened once however many ask.
 	fn partition(&self, id: PartitionId) -> Result<Arc<KeptPartition>> {
 		let mut partitions = self
@@ -216,6 +201,10 @@ impl TableLayer for RollupLayer {
 	fn compact(&self) -> SendBoxedFuture<Result> {
 		let partition = self.partition.clone();
 		Box::pin(async move { partition.compact().await })
+	}
+	fn take(&self) -> SendBoxedFuture<Result> {
+		let partition = self.partition.clone();
+		Box::pin(async move { partition.take().await })
 	}
 	/// The partition leaves the bucket too, and every one nested in it: here
 	/// first, so a removal cut short leaves a partition the bucket restores
@@ -473,7 +462,7 @@ impl KeptPartition {
 					bevybail!(
 						"the partition `{}` has rows in {} and a rollup of \
 						 others in {}: remove one, or take the rollup's with \
-						 `TableRollup::take`",
+						 `TableStore::take`",
 						self.name(),
 						self.tables.describe(),
 						self.folder.describe()
@@ -620,6 +609,17 @@ impl KeptPartition {
 					.await?;
 			}
 		}
+		OK
+	}
+
+	/// Take the partition for this machine whoever has it, replacing what is
+	/// held here with what is in the bucket.
+	async fn take(&self) -> Result {
+		let _shipping = self.shipping.lock().await;
+		let mut landing = self.landing.lock().await;
+		self.forget(&mut landing);
+		self.erase().await?;
+		*landing = self.open().await?.xsome();
 		OK
 	}
 
@@ -772,9 +772,13 @@ impl KeptPartition {
 						.collect(),
 				)
 				.await?;
-			if segment.to > held.seq() {
-				held.segments.push(segment);
+			// another process of this machine shipped some since the folder
+			// was read, and what follows a gap is never merged over it
+			if segment.from != held.seq() + 1 {
+				*shipping = None;
+				continue;
 			}
+			held.segments.push(segment);
 			if let Err(err) = self.tidy(owner, held).await {
 				// what was shipped stays shipped, the folder read again
 				*shipping = None;
@@ -1063,6 +1067,35 @@ mod test {
 			.xpect_eq("four=4 two=2");
 	}
 
+	/// Two processes of one machine, ie a server and its operator's command,
+	/// each ship what is waiting, and neither merges over what the other
+	/// shipped.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn shipped_by_two_processes() {
+		let bucket = BlobStore::temp();
+		let file = SqliteStore::memory("two-processes");
+		let process = || asked(TableStore::new(file.clone()), &bucket).store();
+		let (server, command) = (process(), process());
+		let mut expected = Vec::new();
+		for round in 0..3 {
+			for (name, tables, times) in
+				[("server", &server, KeptPartition::FAN), ("command", &command, 1)]
+			{
+				for time in 0..times {
+					let key = format!("{name}-{round}-{time:02}");
+					put(tables, &key, 1).await.unwrap();
+					tables.kept().await.unwrap();
+					expected.push(format!("{key}=1"));
+				}
+			}
+		}
+		server.compact().await.unwrap();
+		expected.sort();
+		rows(&machine("two-processes-lost", &bucket).store())
+			.await
+			.xpect_eq(expected.join(" "));
+	}
+
 	/// A partition goes to another machine and comes back, each time with
 	/// everything since.
 	#[beet_core::test(timeout_ms = 60_000)]
@@ -1074,7 +1107,7 @@ mod test {
 		let away = machine("away", &bucket).store();
 		put(&away, "two", 2).await.unwrap();
 		away.kept().await.unwrap();
-		home.take(None).await.unwrap();
+		home.store().take().await.unwrap();
 		rows(&home.store()).await.xpect_eq("one=1 two=2");
 		put(&home.store(), "three", 3).await.unwrap();
 		home.store().kept().await.unwrap();

@@ -427,6 +427,10 @@ _test-pkgs-wasm pkgs *args:
 # section". `sqlite-wasm-rs` 0.6 drops `strtod` from the shim, which fixes it;
 # `rusqlite`'s master already widened its range to allow 0.6, so this recipe
 # folds back into the one above on its next release.
+test-wasm-sqlite *args:
+	{{ _wasm-test }} -p beet_net --lib \
+		--features beet_net/std,beet_net/json,beet_net/sqlite {{ args }} -- {{ test-threads }}
+
 # The atproto suites that talk to the network: unauthenticated reads of real
 # accounts, and writes to the test org `beet_net`'s `atproto` module docs set
 # up, skipped with a note naming its secret when it is absent:
@@ -437,9 +441,64 @@ test-atproto-live *args:
 	cargo test -p beet_router --lib --features atproto,compile,vault,beet_net/fs,beet_net/rustls-tls {{ args }} -- --include-ignored --include '*publishes_to_a_live_repo*'
 	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*live_test*'
 
-test-wasm-sqlite *args:
-	{{ _wasm-test }} -p beet_net --lib \
-		--features beet_net/std,beet_net/json,beet_net/sqlite {{ args }} -- {{ test-threads }}
+# A PDS beet serves among servers beet did not write, Bluesky's PDS and relay and
+# the reference directory of dids, all on this machine: the relay reads it, an
+# account moves to Bluesky's server and back, and the suite beet's own passes
+# runs on theirs. Needs node and go.
+test-pds-peers *args:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	fixture=$PWD/crates/beet_router/tests/fixtures/pds_peers
+	dir=$PWD/target/pds-peers; data=$dir/data
+	rm -rf "$data"; mkdir -p "$data/relay" "$data/pds"
+	cp "$fixture"/* "$dir/"
+	(cd "$dir" && npm install --no-audit --no-fund)
+	# the relay as released, but for the guard keeping it off this machine's own
+	# addresses, where every server here is
+	indigo=$(cd / && go mod download -json github.com/bluesky-social/indigo@15c6a3782407eab263ca1f42b88a89ab829b18f3 | sed -n 's/.*"Dir": "\(.*\)",/\1/p')
+	rm -rf "$dir/indigo"; cp -r "$indigo" "$dir/indigo"; chmod -R u+w "$dir/indigo"
+	sed -i '/Control: *PublicOnlyControl,/d' "$dir/indigo/util/ssrf/ssrf.go"
+	(cd "$dir/indigo" && go build -o "$dir/relay-bin" ./cmd/relay)
+	trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+	node "$dir/servers.mjs" "$data/pds" > "$dir/servers.log" 2>&1 &
+	just _await-url http://localhost:2584
+	"$dir/relay-bin" --plc-host http://localhost:2582 --admin-password admin serve \
+		--db-url "sqlite://$data/relay/relay.sqlite" --persist-dir "$data/relay/persist" \
+		--allow-insecure-hosts --bind 127.0.0.1:2470 --metrics-listen 127.0.0.1:2471 \
+		> "$dir/relay.log" 2>&1 &
+	just _await-url http://localhost:2470
+	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored pds_peers
+
+# A PDS beet serves from a Worker, each account a Durable Object under
+# `wrangler dev`: the same suite, and a partition leaving its object for a SQLite
+# file and coming back by its rollup alone. Needs node, wrangler and
+# worker-build.
+test-pds-worker *args:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	fixtures=$PWD/crates/beet_router/tests/fixtures
+	dir=$PWD/target/pds-worker
+	rm -rf "$dir"; mkdir -p "$dir/data/pds"
+	cp "$fixtures"/pds_peers/* "$dir/"
+	(cd "$dir" && npm install --no-audit --no-fund)
+	worker-build --profile worker-release --no-opt crates/beet-cli -- --no-default-features --features cloudflare,sqlite,pds_host,beet/compile
+	export BEET_RUNTIME_KEY=$(openssl rand -hex 16 | tr 01 gh) WRANGLER_SEND_METRICS=false
+	config=(--config "$fixtures/pds_worker.jsonc" --persist-to "$dir/state")
+	wrangler r2 object put package/main.bsx --file "$fixtures/pds_worker.bsx" --local "${config[@]}"
+	trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+	node "$dir/servers.mjs" "$dir/data/pds" > "$dir/servers.log" 2>&1 &
+	just _await-url http://localhost:2584
+	wrangler dev --local --port 8787 "${config[@]}" \
+		--var "BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY" \
+		--var "PDS_SECRET:$(openssl rand -hex 32)" \
+		--var "PDS_ROTATION_KEY:$(openssl rand -hex 32)" \
+		> "$dir/worker.log" 2>&1 &
+	just _await-url http://127.0.0.1:8787
+	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored pds_worker
+
+# Wait until something answers at `url`, whatever it says.
+_await-url url:
+	@for _ in $(seq 120); do curl -s -o /dev/null {{ url }} && exit 0; sleep 0.5; done; echo "nothing answers at {{ url }}" >&2; exit 1
 
 test-core *args:
 	just _test-pkgs "{{ _core-pkgs }}" {{ args }}

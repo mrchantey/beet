@@ -62,6 +62,11 @@ pub struct PdsService {
 	/// have, ie `did:web:api.bsky.app#bsky_appview`.
 	#[reflect(default)]
 	pub proxy: Option<SmolStr>,
+	/// The collections it refuses in any public repo, each an nsid or
+	/// everything beneath one, ie `com.example.home.*`
+	/// ([`PrivateCollections`]).
+	#[reflect(default)]
+	pub private: Vec<SmolStr>,
 	/// The directory a `did:plc` is read from and changed in, the public one
 	/// where none is named.
 	#[reflect(default)]
@@ -84,6 +89,7 @@ impl Default for PdsService {
 			invite_only: false,
 			relays: Vec::new(),
 			proxy: None,
+			private: Vec::new(),
 			plc_directory: None,
 			limits: default(),
 		}
@@ -217,6 +223,7 @@ impl PdsService {
 		options.relays = self.relays;
 		options.proxy = self.proxy;
 		options.limits = self.limits;
+		options.private = PrivateCollections(self.private);
 		PdsHost::new(options)
 	}
 

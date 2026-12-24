@@ -104,6 +104,9 @@ impl SecretStoreProvider for EnvSecretStore {
 		&ROOT
 	}
 
+	/// A variable is its value alone.
+	fn keeps_meta(&self) -> bool { false }
+
 	/// The environment is flat, so every scope is this one.
 	fn for_scope(
 		&self,
@@ -193,6 +196,17 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(Some("hunter2".into()));
+		// one that must exist is read, though nothing can be noted of it
+		store
+			.ensure(
+				&SecretRef::new("BEET_TEST_ENV_STORE"),
+				Some("a note"),
+				SecretRoll::Remint,
+				async || Ok("another".into()),
+			)
+			.await
+			.unwrap()
+			.xpect_eq(("hunter2".into(), false));
 		let missing = SecretRef::new("BEET_TEST_ENV_STORE_UNSET");
 		store.get(&missing).await.unwrap().xpect_none();
 		store

@@ -1,0 +1,330 @@
+//! A PDS beet serves among servers beet did not write: Bluesky's PDS and
+//! relay and the reference directory of dids, each on its fixed local port.
+//! `just test-pds-peers` builds and starts them (`tests/fixtures/pds_peers`)
+//! and runs these.
+use super::serve_pds::Served;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use beet_net::sockets::Message;
+use beet_net::sockets::Socket;
+use bevy::tasks::futures_lite::StreamExt;
+
+/// The directory of dids.
+const PLC: &str = "http://localhost:2582";
+/// Bluesky's PDS.
+const PEER: &str = "http://localhost:2583";
+/// The code it last mailed to `/<did>`.
+const MAIL: &str = "http://localhost:2584";
+/// Bluesky's relay.
+const RELAY: &str = "http://localhost:2470";
+
+fn notes() -> Nsid { nsid!("com.example.note") }
+
+fn note(key: &str, value: Value) -> Rkeyed<AtprotoValue> {
+	Rkeyed::new(Rkey::parse(key).unwrap(), value.try_into().unwrap())
+}
+
+fn picture(key: &str, blob: &BlobRef) -> Rkeyed<AtprotoValue> {
+	Rkeyed::new(
+		Rkey::parse(key).unwrap(),
+		AtprotoValue::from_wire(value!({
+			"image": (Value::from_serde(blob).unwrap()),
+		}))
+		.unwrap(),
+	)
+}
+
+fn resolver() -> DidResolver {
+	DidResolver {
+		plc_directory: PLC.into(),
+	}
+}
+
+/// A PDS of beet's by the name the peers know this machine by, made known to
+/// the relay by its administrator, from whom alone it takes a host on its own
+/// machine.
+async fn served() -> Served {
+	let served = Served::new(|service| {
+		let url = service.url.take().unwrap().to_string();
+		service.url = Url::parse(&url.replace("127.0.0.1", "localhost"))
+			.unwrap()
+			.xsome();
+		service.plc_directory = Url::parse(PLC).unwrap().xsome();
+	})
+	.await;
+	Request::post(format!("{RELAY}/admin/pds/requestCrawl"))
+		.with_header_raw(
+			"authorization",
+			// `admin:admin`, the password it is started with
+			"Basic YWRtaW46YWRtaW4=",
+		)
+		.with_json_body(&value!({
+			"hostname": (served.url.replace("127.0.0.1", "localhost")),
+		}))
+		.unwrap()
+		.send()
+		.await
+		.unwrap()
+		.into_result()
+		.await
+		.unwrap();
+	served
+}
+
+/// The person `did` signed in to `served` by a code of its operator's.
+async fn sign_in(served: &Served, did: &Did) -> XrpcPds {
+	let code = served.verb(&format!("account/code/{did}")).await;
+	PdsSession::sign_in(&served.url, did.as_str(), &code)
+		.await
+		.unwrap()
+		.with_resolver(resolver())
+}
+
+/// An account begun at Bluesky's PDS.
+async fn peer_account(name: &str) -> XrpcPds {
+	Request::post(format!("{PEER}/xrpc/com.atproto.server.createAccount"))
+		.with_json_body(&value!({
+			"handle": (format!("{name}.peer.test")),
+			"email": (format!("{name}@peer.test")),
+			"password": "correct horse",
+		}))
+		.unwrap()
+		.send()
+		.await
+		.unwrap()
+		.into_result()
+		.await
+		.unwrap()
+		.json::<PdsSession>()
+		.await
+		.unwrap()
+		.open(PEER)
+		.with_resolver(resolver())
+}
+
+/// The latest commit `url` has of `did`, once it has one.
+async fn latest(url: &str, did: &Did) -> Option<(SmolStr, SmolStr)> {
+	let answer = Request::get(format!(
+		"{url}/xrpc/com.atproto.sync.getLatestCommit"
+	))
+	.with_param("did", did.as_str())
+	.send()
+	.await
+	.unwrap()
+	.into_result()
+	.await
+	.ok()?
+	.json::<Value>()
+	.await
+	.unwrap();
+	let read = |name: &str| SmolStr::from(answer[name].as_str().unwrap());
+	Some((read("cid"), read("rev")))
+}
+
+/// Wait until the relay has of `did` what its host does.
+async fn relay_agrees(served: &Served, did: &Did) {
+	let held = latest(&served.url, did).await;
+	held.is_some().xpect_true();
+	for _ in 0..300 {
+		if latest(RELAY, did).await == held {
+			return;
+		}
+		time_ext::sleep_millis(100).await;
+	}
+	panic!(
+		"the relay has {:?} of {did} and its host {held:?}",
+		latest(RELAY, did).await
+	);
+}
+
+/// A new account's record reaches a reader of Bluesky's relay, which checks
+/// each commit's signature and that it follows the last; and with the host
+/// stopped at each write it makes, the relay still ends with what the host
+/// holds.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn a_relay_reads_it() {
+	let served = served().await;
+	let did = Did::parse(&served.verb("account/create/ada.pds.example").await)
+		.unwrap();
+	let pds = Pds::new(sign_in(&served, &did).await);
+	let mut reader = Socket::connect(format!(
+		"{}/xrpc/com.atproto.sync.subscribeRepos?cursor=0",
+		RELAY.replace("http://", "ws://")
+	))
+	.await
+	.unwrap();
+	pds.put_record(&notes(), note("hello", value!({ "text": "a new voice" })))
+		.await
+		.unwrap();
+	loop {
+		if let Message::Binary(bytes) = reader.next().await.unwrap().unwrap() {
+			let text = String::from_utf8_lossy(&bytes);
+			if text.contains(did.as_str()) && text.contains("a new voice") {
+				break;
+			}
+		}
+	}
+	relay_agrees(&served, &did).await;
+
+	// its tables stop after ever more writes, and the next host over them
+	// carries on
+	let restart = async |writes: Option<usize>| {
+		served
+			.world
+			.with(move |world: &mut World| {
+				let (declared, service) = world
+					.query::<(Entity, &PdsService)>()
+					.single(world)
+					.map(|(entity, service)| (entity, service.clone()))
+					.unwrap();
+				let mut tables = world.entity_mut(service.tables.unwrap());
+				let store = tables.get::<SqliteStore>().unwrap().clone();
+				tables.insert(match writes {
+					Some(writes) => TableStore::new(
+						FaultyTableStore::new(store).stop_after(writes),
+					),
+					None => TableStore::new(store),
+				});
+				world.entity_mut(declared).insert(service);
+			})
+			.await
+	};
+	for writes in 0.. {
+		restart(Some(writes)).await;
+		let landed = pds
+			.put_record(
+				&notes(),
+				note(&format!("step-{writes}"), value!({ "step": writes })),
+			)
+			.await
+			.is_ok();
+		restart(None).await;
+		pds.put_record(&notes(), note("after", value!({ "step": writes })))
+			.await
+			.unwrap();
+		relay_agrees(&served, &did).await;
+		if landed {
+			// each write of a host's was one it stopped before
+			(writes >= 2).xpect_true();
+			break;
+		}
+	}
+	// and it is told of an account that goes
+	served
+		.verb(&format!("account/standing/{did}?to=takendown&reason=test"))
+		.await;
+	served.verb("tend").await;
+	for _ in 0..100 {
+		let status = Request::get(format!(
+			"{RELAY}/xrpc/com.atproto.sync.getRepoStatus"
+		))
+		.with_param("did", did.as_str())
+		.send()
+		.await
+		.unwrap()
+		.json::<Value>()
+		.await
+		.unwrap();
+		if status["status"].as_str().ok() == Some("takendown") {
+			return;
+		}
+		time_ext::sleep_millis(100).await;
+	}
+	panic!("the relay never heard {did} was taken down");
+}
+
+/// The suite every PDS of beet's passes is one Bluesky's passes too, so it
+/// asks nothing but the protocol.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn blueskys_conforms() {
+	pds_test::run(&Pds::new(peer_account("suite").await)).await;
+}
+
+/// An account with a public repo, two spaces and files moves from Bluesky's
+/// PDS to beet's and back: its did and the id of everything it holds
+/// unchanged, and each host writes it once it is there.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn moves_to_blueskys_and_back() {
+	let served = served().await;
+	let peer = peer_account("mover").await;
+	let did = PdsProvider::did(&peer).clone();
+	let pds = Pds::new(peer.clone());
+	let write = async |pds: &Pds, text: &'static str| {
+		let file = pds
+			.upload_blob(text.as_bytes().to_vec(), MediaType::Text)
+			.await
+			.unwrap();
+		pds.put_record(&notes(), picture("file", &file)).await.unwrap();
+		pds.put_record(&notes(), note("text", value!({ "text": text })))
+			.await
+			.unwrap();
+	};
+	write(&pds, "for anyone").await;
+	for (name, text) in [("todos", "for me"), ("diary", "for no one")] {
+		let space = pds.package_space(name).unwrap();
+		space.create_space().await.unwrap();
+		write(&space, text).await;
+	}
+
+	// to beet's
+	let moving = AccountMove::begin(&peer, &served.url, &MoveArrival {
+		handle: "mover.pds.example".into(),
+		..default()
+	})
+	.await
+	.unwrap();
+	let first = moving.carry().await.unwrap();
+	first.records.xpect_eq(2);
+	first.spaces.len().xpect_eq(2);
+	first.files.len().xpect_eq(3);
+	moving.request_code().await.unwrap();
+	let code = Request::get(format!("{MAIL}/{did}"))
+		.send()
+		.await
+		.unwrap()
+		.into_result()
+		.await
+		.unwrap()
+		.text()
+		.await
+		.unwrap();
+	moving.switch(&code).await.unwrap();
+	let there = moving.arriving().clone();
+	resolver()
+		.resolve(&did)
+		.await
+		.unwrap()
+		.pds_endpoint()
+		.unwrap()
+		.contains("localhost:2583")
+		.xpect_false();
+	// the relay heard it open here and takes what is signed here
+	served.verb("tend").await;
+	Pds::new(there.clone())
+		.put_record(&notes(), note("there", value!({ "n": 1 })))
+		.await
+		.unwrap();
+	relay_agrees(&served, &did).await;
+
+	// and home
+	let home = AccountMove::over(there, peer.clone());
+	let second = home.carry().await.unwrap();
+	second.records.xpect_eq(3);
+	second.spaces.xpect_eq(first.spaces);
+	second.files.xpect_eq(first.files);
+	let code = served
+		.verb(&format!("account/code/{did}?for=identity"))
+		.await;
+	home.switch(&code).await.unwrap();
+	pds.put_record(&notes(), note("home", value!({ "n": 2 })))
+		.await
+		.unwrap();
+	pds.package_space("todos")
+		.unwrap()
+		.put_record(&notes(), note("home", value!({ "n": 2 })))
+		.await
+		.unwrap();
+}

@@ -145,6 +145,11 @@ pub trait TableProvider: StoreBackend {
 	/// to fold.
 	fn compact(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
 
+	/// Take this partition for this machine whichever has it, what is held
+	/// here replaced by what keeps it elsewhere ([`TableRollup`]): how one
+	/// moved away comes back. A store kept nowhere else has nothing to take.
+	fn take(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
+
 	/// Whether `event` is of a blob these tables are kept in, which a watcher
 	/// of the blob store around them does not take for content. None for a
 	/// backend keeping no blobs.

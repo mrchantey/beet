@@ -1,0 +1,21 @@
+// The Worker of `pds_worker.bsx` under `wrangler dev`, started by
+// `just test-pds-worker`. Every bucket and object is local, its state beneath
+// `target/pds-worker`.
+{
+	"name": "pds-worker",
+	"main": "../../../beet-cli/build/index.js",
+	"compatibility_date": "2026-06-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"r2_buckets": [
+		{ "binding": "PACKAGE", "bucket_name": "package" },
+		{ "binding": "FILES", "bucket_name": "files" },
+		{ "binding": "ARCHIVE", "bucket_name": "archive" }
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "TABLES", "class_name": "BeetTableObject" }]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["BeetTableObject"] }
+	],
+	"vars": { "BEET_PACKAGE": "r2://PACKAGE" }
+}

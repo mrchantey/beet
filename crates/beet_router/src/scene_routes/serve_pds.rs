@@ -9,14 +9,18 @@ use bevy::tasks::futures_lite::StreamExt;
 
 /// A PDS served as an entry serves one: SQLite tables, a folder of files, and
 /// its operator's verbs, mounted for the test to call.
-struct Served {
-	url: String,
+pub(super) struct Served {
+	pub url: String,
+	/// The world serving it.
+	pub world: AsyncWorld,
 	plc: TestPlc,
 	_dir: TempDir,
 }
 
 impl Served {
-	async fn new(change: impl 'static + Send + FnOnce(&mut PdsService)) -> Self {
+	pub async fn new(
+		change: impl 'static + Send + FnOnce(&mut PdsService),
+	) -> Self {
 		let dir = TempDir::new_ws().unwrap();
 		let plc = TestPlc::spawn().await;
 		let mut service = PdsService {
@@ -24,13 +28,14 @@ impl Served {
 			plc_directory: Url::parse(&plc.url).unwrap().xsome(),
 			..default()
 		};
-		change(&mut service);
 		let path = dir.path().clone();
+		let (send, recv) = std::sync::mpsc::channel();
 		let url = HttpServer::spawn_test_world(move |app, server| {
 			app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin));
 			let world = app.world_mut();
 			service.url =
 				Url::parse(&server.0.local_url()).unwrap().xsome();
+			send.send(world.resource::<AsyncWorld>().clone()).unwrap();
 			service.tables = world
 				.spawn(SqliteStore::new(path.join("accounts.db")))
 				.id()
@@ -39,6 +44,7 @@ impl Served {
 				.spawn(FsStore::new(path.join("files")))
 				.id()
 				.xsome();
+			change(&mut service);
 			world.spawn((
 				SecretStore::new(MemorySecretStore::default()),
 				service,
@@ -53,13 +59,14 @@ impl Served {
 		.await;
 		Self {
 			url,
+			world: recv.recv().unwrap(),
 			plc,
 			_dir: dir,
 		}
 	}
 
 	/// The answer of one of the operator's verbs.
-	async fn verb(&self, verb: &str) -> String {
+	pub async fn verb(&self, verb: &str) -> String {
 		Request::post(format!("{}/pds/{verb}", self.url))
 			.send()
 			.await
@@ -96,7 +103,7 @@ impl Served {
 						.text()
 						.await?;
 					let request =
-						notice.split("--request=").nth(1).unwrap().trim();
+						notice.split("&request=").nth(1).unwrap().trim();
 					let landing = Request::post(format!(
 						"{url}/pds/app/approve"
 					))

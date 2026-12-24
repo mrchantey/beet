@@ -17,9 +17,41 @@ use beet_core::prelude::*;
 /// through the declaration's [`R2Binding`].
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
+#[component(on_insert = RollupTo::on_insert)]
 pub struct RollupTo(#[entities] pub Entity);
 
+/// How the table store an entity declares lands on it, kept there so a
+/// [`RollupTo`] written after the declaration lands it again, in its bucket.
+#[derive(Clone, Copy, Component)]
+pub(crate) struct TableLanding(pub fn(&mut EntityWorldMut));
+
+impl TableLanding {
+	/// Land the store of `entity`, from its declaration's own hook.
+	pub fn queue(self, world: &mut DeferredWorld, entity: Entity) {
+		world.commands().entity(entity).queue_silenced(
+			move |mut entity: EntityWorldMut| {
+				entity.insert(self);
+				self.0(&mut entity);
+			},
+		);
+	}
+}
+
 impl RollupTo {
+	/// Land the store again where its declaration came first, as a document
+	/// writes an entity's components one at a time: nothing is left holding
+	/// tables kept nowhere.
+	fn on_insert(mut world: DeferredWorld, cx: HookContext) {
+		world.commands().entity(cx.entity).queue_silenced(
+			|mut entity: EntityWorldMut| {
+				if let Some(landing) = entity.get::<TableLanding>().copied() {
+					entity.remove::<TableStore>();
+					landing.0(&mut entity);
+				}
+			},
+		);
+	}
+
 	/// Hand `entity`, a table store's declaration, to `land` with the bucket
 	/// its spread names, once that has landed, and at once with none where it
 	/// names none.
@@ -90,7 +122,8 @@ mod test {
 	use table_test::NamedRow;
 
 	/// The tables the declaration `bundle` lands, kept in `bucket`, whichever
-	/// of the two is declared first.
+	/// of the two is declared first, and whether its spread is written with
+	/// it or after, as a document does.
 	async fn declared(
 		bundle: impl Bundle,
 		bucket: BlobStore,
@@ -101,7 +134,9 @@ mod test {
 		if bucket_first {
 			world.entity_mut(backups).insert(bucket.clone());
 		}
-		let tables = world.spawn((bundle, RollupTo(backups))).id();
+		let tables = world.spawn(bundle).id();
+		world.flush();
+		world.entity_mut(tables).insert(RollupTo(backups));
 		world.flush();
 		if !bucket_first {
 			world.entity_mut(backups).insert(bucket);

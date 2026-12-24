@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 /// ```sh
 /// beet pds/account/create ada.pds.example
 /// beet pds/account/app-password ada.pds.example --name=laptop
-/// beet pds/account/takedown ada.pds.example --reason="a court order"
+/// beet pds/account/standing ada.pds.example --to=takendown --reason="a court order"
 /// ```
 ///
 /// An account is named by its handle or its did. A code or password is told
@@ -123,14 +123,14 @@ pub async fn PdsCode(
 	/// The account, by handle or did.
 	#[param]
 	account: SmolStr,
-	/// What it lets them do.
+	/// What it lets them do, sign in unless given.
 	#[param]
-	r#for: CodePurpose,
+	r#for: Option<CodePurpose>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host.find(&account).await?;
-	Response::ok_text(host.create_code(&did, r#for).await?).xok()
+	Response::ok_text(host.create_code(&did, r#for.unwrap_or_default()).await?).xok()
 }
 
 /// Give an account another standing, telling the network and recording it.

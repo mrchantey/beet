@@ -98,6 +98,9 @@ impl XrpcPds {
 		self
 	}
 
+	/// What resolves its dids.
+	pub fn resolver(&self) -> &DidResolver { &self.resolver }
+
 	/// Resolve dids through `resolver` rather than the public directory.
 	pub fn with_resolver(mut self, resolver: DidResolver) -> Self {
 		self.resolver = resolver;

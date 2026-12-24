@@ -91,3 +91,86 @@ impl PlcSignerProvider for KmsSigner {
 		})
 	}
 }
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	const ARN: &str = "arn:aws:kms:us-west-2:111122223333:key/example";
+
+	/// A KMS holding `key`, answering as the service documents, with the
+	/// high half of each signature, which it may.
+	fn kms(key: p256::ecdsa::SigningKey, spki: Vec<u8>) -> AwsClient {
+		AwsClient::new(AwsService::KMS, "us-west-2")
+			.with_credentials(AwsCredentials::new("AKID", "secret"))
+			.with_transport(move |request| {
+				let (key, spki) = (key.clone(), spki.clone());
+				Box::pin(async move {
+					let action = request
+						.headers
+						.first_raw("x-amz-target")
+						.unwrap()
+						.to_string();
+					let body = request.body.into_value(Some(MediaType::Json)).await?;
+					body["KeyId"].as_str()?.xpect_eq(ARN);
+					match action.as_str() {
+						"TrentService.GetPublicKey" => {
+							Response::with_json(&value!({
+								"PublicKey": (STANDARD.encode(&spki)),
+							}))
+						}
+						"TrentService.Sign" => {
+							let message =
+								STANDARD.decode(body["Message"].as_str()?)?;
+							let signature: p256::ecdsa::Signature =
+								p256::ecdsa::signature::Signer::sign(
+									&key, &message,
+								);
+							let low = signature.normalize_s();
+							let high = p256::ecdsa::Signature::from_scalars(
+								low.r().to_bytes(),
+								(-*low.s()).to_bytes(),
+							)?;
+							Response::with_json(&value!({
+								"Signature":
+									(STANDARD.encode(high.to_der())),
+							}))
+						}
+						other => bevybail!("an unexpected call of `{other}`"),
+					}
+				})
+			})
+	}
+
+	/// An operation KMS signs is one the directory takes: named by the
+	/// key's own `did:key`, and its signature the low half.
+	#[beet_core::test]
+	async fn signs_an_operation() {
+		let key = p256::ecdsa::SigningKey::from_bytes(&[7; 32].into()).unwrap();
+		let point = key.verifying_key().to_sec1_point(false);
+		let spki = [KmsSigner::SPKI.as_slice(), point.as_bytes()].concat();
+		let signer = PlcSigner::new(
+			KmsSigner::over(kms(key.clone(), spki), ARN).await.unwrap(),
+		);
+		PlcOperation {
+			r#type: PlcOperation::TYPE.into(),
+			rotation_keys: vec![signer.did_key()],
+			verification_methods: default(),
+			also_known_as: vec!["at://ada.pds.example".into()],
+			services: default(),
+			prev: None,
+			sig: None,
+		}
+		.sign(&signer)
+		.await
+		.unwrap()
+		.verify(&[signer.did_key()])
+		.unwrap();
+		// a key of another kind is refused as it is opened
+		KmsSigner::over(kms(key, vec![0; 91]), ARN)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no P-256 key");
+	}
+}
