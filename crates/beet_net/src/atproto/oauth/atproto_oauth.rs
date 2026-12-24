@@ -58,16 +58,27 @@ impl AtprotoOAuth {
 	/// blobs, for what is published; every package space of the account's
 	/// with its lifecycle, its collections listed so the grant resolves no
 	/// space type declaration, and of another account that let it in, to
-	/// read and to write its own repo there; the members and roles of its
-	/// own group to found and to write, and of any it is in to read; and
+	/// read and to write its own repo there; what the atmosphere groups
+	/// specification asks for a group ([`PermissionSet::ManageAdmin`]) and
+	/// for a person in groups ([`PermissionSet::Participate`]), with the
+	/// members and roles of any group they are in to read, their own to
+	/// found, and a sender's invitations to drop from their inbox; and
 	/// each of the records' methods ([`RecordsClient`]) at any package's
 	/// records service, so a visitor signed in calls any package it opens
 	/// through its PDS.
+	///
+	/// One scope for a person and a group alike, since a login learns which
+	/// it signs in to only from the account's own repo: a server grants what
+	/// applies, and a group's host narrows it to the roles of the member who
+	/// approves it.
 	pub const SCOPE: &'static str = "atproto repo:* blob:*/* \
 		space:org.beet.space.package?skey=*&collection=*&manage=create&manage=update&manage=delete \
 		space:org.beet.space.package?authority=*&collection=* \
-		space:org.atgrp.members?collection=*&manage=create&manage=update \
+		include:org.atgrp.authManageAdmin include:org.atgrp.authParticipate \
+		space:org.atgrp.meta?skey=self&collection=*&manage=create \
+		space:org.atgrp.members?skey=self&collection=*&manage=create \
 		space:org.atgrp.members?authority=*&action=read \
+		space:org.atgrp.inbox?skey=self&manage=update \
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
 		rpc:org.beet.records.changeRecord?aud=*";
@@ -93,7 +104,7 @@ impl AtprotoOAuth {
 	/// Whether `scope` grants a call of the service `aud`.
 	pub(crate) fn grants_rpc(scope: &str, aud: &str) -> bool {
 		let aud = Self::scope_param(aud);
-		scope
+		PermissionSet::expand(scope)
 			.split(' ')
 			.filter_map(|scope| scope.strip_prefix("rpc:"))
 			.flat_map(|rpc| rpc.split(['?', '&']))

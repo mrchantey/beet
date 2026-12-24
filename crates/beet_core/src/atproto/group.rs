@@ -135,11 +135,18 @@ impl RoleRecord {
 	/// What [`can_assign`](Self::can_assign) names every role by.
 	pub const ANY: &'static str = "*";
 
-	/// The role a group's founder holds, which may give every role.
+	/// The role a group's founder holds, which may do anything as the group
+	/// and give every role.
 	pub fn admin() -> Self {
 		Self {
 			display_name: Some("Admin".into()),
-			permissions: vec!["include:org.atgrp.authManageAdmin".into()],
+			permissions: vec![
+				PermissionSet::ManageAdmin.scope().into(),
+				"space:*?collection=*".into(),
+				"space:*?manage=create&manage=update&manage=delete".into(),
+				"repo:*".into(),
+				"blob:*/*".into(),
+			],
 			can_assign: vec![Self::ANY.into()],
 			..default()
 		}
@@ -190,6 +197,14 @@ impl GroupPolicy {
 	/// The policy's lexicon.
 	pub const NSID: Nsid = nsid!("org.atgrp.policy");
 
+	/// What a role needs in a package's space to merge into the group's own
+	/// branches and to release them.
+	pub const RELEASE: &'static str =
+		"space:org.beet.space.package?collection=*";
+	/// What a role needs in a package's space to change its policy.
+	pub const CONFIGURE: &'static str =
+		"space:org.beet.space.package?manage=update";
+
 	/// A new package's: `admin` everything, `member` read, so a member runs
 	/// the package and writes no branch of it until a role says so.
 	pub fn package() -> Self {
@@ -197,7 +212,11 @@ impl GroupPolicy {
 			grants: vec![
 				RoleGrant::new(RoleId::ADMIN)
 					.with_read(true)
-					.with_write(true),
+					.with_write(true)
+					.with_permissions(vec![
+						Self::RELEASE.into(),
+						Self::CONFIGURE.into(),
+					]),
 				RoleGrant::new(RoleId::MEMBER).with_read(true),
 			],
 			..default()
@@ -385,7 +404,15 @@ mod test {
 			Value::parse_json(include_str!("fixtures/atgrp_lexicons.json"))
 				.unwrap();
 		let mut set = LexiconSet::default();
+		// a method and a permission set are no record's schema
 		for doc in fixture["lexicons"].as_list().unwrap() {
+			let kind = &doc["defs"]["main"]["type"];
+			if ["query", "procedure", "permission-set"]
+				.iter()
+				.any(|other| kind.as_str().is_ok_and(|kind| kind == *other))
+			{
+				continue;
+			}
 			set.insert_doc(doc.clone().into_serde().unwrap()).unwrap();
 		}
 		set
@@ -418,6 +445,25 @@ mod test {
 			space: SpaceRef::package(ada(), "todos").unwrap(),
 			created_at: Timestamp::now(),
 		});
+		check(
+			&GroupAboutRecord::COLLECTION,
+			GroupAboutRecord::new("Garden club")
+				.with_description("Grows things")
+				.with_website("https://garden.example"),
+		);
+		check(&GroupConfigRecord::COLLECTION, GroupConfigRecord {
+			join_policy: JoinPolicy::Invite,
+		});
+		check(&DeclarationRecord::COLLECTION, DeclarationRecord {});
+		check(&ConfirmationRecord::COLLECTION, ConfirmationRecord {
+			created_at: Timestamp::now(),
+		});
+		check(
+			&InviteRecord::COLLECTION,
+			InviteRecord::new()
+				.with_expires_at(Timestamp::now())
+				.with_message("Come and dig"),
+		);
 		// the schemas are checking: a membership of no roles field is refused
 		lexicons()
 			.validate(

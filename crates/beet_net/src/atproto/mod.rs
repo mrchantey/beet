@@ -142,6 +142,8 @@ pub use user_account::*;
 #[cfg(feature = "atproto")]
 mod account_key;
 #[cfg(feature = "atproto")]
+mod groups;
+#[cfg(feature = "atproto")]
 mod identity;
 #[cfg(feature = "atproto")]
 mod lexicon_resolver;
@@ -152,6 +154,14 @@ mod lexicon_resolver;
 	not(target_arch = "wasm32")
 ))]
 mod live_test;
+#[cfg(all(
+	any(test, feature = "testing"),
+	feature = "atproto",
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+mod mock_group;
 #[cfg(all(
 	any(test, feature = "testing"),
 	feature = "atproto",
@@ -176,6 +186,8 @@ mod service_auth;
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
+#[cfg(feature = "atproto")]
+pub use groups::*;
 #[cfg(feature = "atproto")]
 pub use identity::*;
 #[cfg(feature = "atproto")]

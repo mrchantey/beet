@@ -82,10 +82,13 @@ mod entity_body_record;
 #[cfg(feature = "serde")]
 mod group;
 #[cfg(feature = "serde")]
+mod group_join;
+#[cfg(feature = "serde")]
 mod lexicon;
 mod lexicon_def;
 mod nsid;
 mod open_union;
+mod permission_set;
 mod precondition;
 mod provenance;
 mod repo_scope;
@@ -108,10 +111,13 @@ pub use entity_body_record::*;
 #[cfg(feature = "serde")]
 pub use group::*;
 #[cfg(feature = "serde")]
+pub use group_join::*;
+#[cfg(feature = "serde")]
 pub use lexicon::*;
 pub use lexicon_def::*;
 pub use nsid::*;
 pub use open_union::*;
+pub use permission_set::*;
 pub use precondition::*;
 pub use provenance::*;
 pub use repo_scope::*;

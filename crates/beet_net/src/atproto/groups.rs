@@ -1,0 +1,548 @@
+//! Being in an atmosphere group, from both its sides: [`PersonGroups`], what
+//! a person does as themselves, and [`GroupMembers`], what a group does as
+//! itself. The records are `beet_core::atproto`'s.
+//!
+//! ```mermaid
+//! flowchart TD
+//! 	open["PersonGroups::inbox: the person's inbox made"] --> invite["GroupMembers::invite: an InviteRecord written there"]
+//! 	invite --> read["PersonGroups::invitations"]
+//! 	read -->|join| admitted
+//! 	read -->|decline| dropped["the group dropped from the inbox's writers"]
+//! 	ask["PersonGroups::join, uninvited"] -->|open| admitted
+//! 	ask -->|approval| waiting["GroupMembers::requests"]
+//! 	waiting -->|a membership written, then join again| admitted
+//! 	waiting -->|deny| gone
+//! 	admitted["a MembershipRecord, and the person's own ConfirmationRecord"] -->|leave| gone["neither"]
+//! ```
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// An xrpc call's answer, a refusal its [`XrpcError`].
+async fn answered(method: &Nsid, response: Response) -> Result<Response> {
+	match response.status().is_ok() {
+		true => response.xok(),
+		false => Err(XrpcError::read(method.as_str(), response).await.into()),
+	}
+}
+
+/// The path a call of `method` is made at.
+fn path(method: &Nsid) -> String { format!("/xrpc/{method}") }
+
+/// A person's own side of the groups they are in, asked to or would join,
+/// through their account: their inbox, their confirmations and the calls
+/// their PDS signs to a group's host.
+#[derive(Clone)]
+pub struct PersonGroups {
+	account: Pds,
+	resolver: DidResolver,
+}
+
+/// An invitation in a person's inbox.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupInvitation {
+	/// The group inviting them.
+	pub group: Did,
+	/// What it is called, see [`PersonGroups::name`].
+	pub name: SmolStr,
+	/// Where the invitation is.
+	pub uri: AtUri,
+	/// What it says.
+	pub invite: InviteRecord,
+}
+
+impl GroupInvitation {
+	/// Whether it lets nobody in any longer.
+	pub fn is_expired(&self) -> bool {
+		self.invite.is_expired(Timestamp::now())
+	}
+}
+
+/// A group a person confirmed they are in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinedGroup {
+	/// The group.
+	pub group: Did,
+	/// What it is called, see [`PersonGroups::name`].
+	pub name: SmolStr,
+	/// The roles they hold, none where the group has since let them go.
+	pub roles: Vec<RoleId>,
+}
+
+/// How a person's asking to join a group was answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinOutcome {
+	/// They are in, their confirmation written.
+	Joined,
+	/// They wait for a member who may let them in, and ask again to learn
+	/// whether one did.
+	Waiting,
+}
+
+impl PersonGroups {
+	/// The groups of the person `account` is signed in as.
+	pub fn new(account: Pds) -> Self {
+		Self {
+			account,
+			resolver: default(),
+		}
+	}
+
+	/// Resolve dids through `resolver` rather than the public directory.
+	pub fn with_resolver(mut self, resolver: DidResolver) -> Self {
+		self.resolver = resolver;
+		self
+	}
+
+	/// The inbox groups write the person's invitations in, made here the
+	/// first time: until it is, no group can reach them.
+	pub async fn inbox(&self) -> Result<Pds> {
+		let inbox = self
+			.account
+			.space(SpaceRef::inbox(self.account.did().clone()))?;
+		inbox.create_space_under(SpacePolicy::inbox()).await?;
+		inbox.xok()
+	}
+
+	/// Every invitation in the person's inbox, the lapsed ones among them,
+	/// in the order they were written.
+	pub async fn invitations(&self) -> Result<Vec<GroupInvitation>> {
+		let inbox = self.inbox().await?;
+		let mut invitations = Vec::new();
+		for writer in inbox.list_writers().await? {
+			if &writer.repo == self.account.did() {
+				continue;
+			}
+			// one group's host out of reach hides no other's invitation
+			match self.invitations_of(&inbox, &writer.repo).await {
+				Ok(of_group) => invitations.extend(of_group),
+				Err(err) => {
+					warn!("{}'s invitations did not read: {err}", writer.repo)
+				}
+			}
+		}
+		invitations.sort_by_key(|invitation| invitation.invite.created_at);
+		invitations.xok()
+	}
+
+	/// The invitations `group` wrote in `inbox`: read from the group's own
+	/// repo there, so none is another's in its name.
+	async fn invitations_of(
+		&self,
+		inbox: &Pds,
+		group: &Did,
+	) -> Result<Vec<GroupInvitation>> {
+		let written = inbox
+			.scoped(RepoScope::space(
+				SpaceRef::inbox(self.account.did().clone()),
+				group.clone(),
+			))?
+			.list::<InviteRecord>()
+			.await?;
+		if written.is_empty() {
+			return Vec::new().xok();
+		}
+		let name = self.name(group).await;
+		written
+			.into_iter()
+			.map(|entry| GroupInvitation {
+				group: group.clone(),
+				name: name.clone(),
+				uri: entry.uri,
+				invite: entry.value,
+			})
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// What `group` is called: the name it gives itself where this person
+	/// may read it, else its handle, else its did.
+	pub async fn name(&self, group: &Did) -> SmolStr {
+		let about = async {
+			self.account
+				.scoped(RepoScope::space(
+					SpaceRef::meta(group.clone()),
+					group.clone(),
+				))?
+				.get::<GroupAboutRecord>(&Rkey::SELF)
+				.await
+		};
+		if let Ok(Some(about)) = about.await {
+			return about.value.display_name;
+		}
+		self.resolver
+			.resolve(group)
+			.await
+			.ok()
+			.and_then(|document| document.handle().map(SmolStr::new))
+			.unwrap_or_else(|| group.as_str().into())
+	}
+
+	/// Ask to join `group`, taking up its invitation where one waits in the
+	/// person's inbox, `message` said to whoever decides. Asking again says
+	/// whether someone has.
+	///
+	/// ## Errors
+	/// Errors where the group lets in only who it invites, naming an
+	/// invitation that lapsed.
+	pub async fn join(
+		&self,
+		group: &Did,
+		message: Option<&str>,
+	) -> Result<JoinOutcome> {
+		let inbox = self.inbox().await?;
+		let (lapsed, live) = self
+			.invitations_of(&inbox, group)
+			.await
+			.unwrap_or_default()
+			.into_iter()
+			.partition::<Vec<_>, _>(GroupInvitation::is_expired);
+		let mut body = value!({ "group": (group.as_str()) });
+		if let Some(invitation) = live.first() {
+			body.insert("invite", invitation.uri.to_string())?;
+		}
+		if let Some(message) = message {
+			body.insert("message", message)?;
+		}
+		let answer = self
+			.call(group, GroupMethod::REQUEST_JOIN, body)
+			.await
+			.map_err(|err| {
+				match XrpcError::is(&err, "JoinClosed") && !lapsed.is_empty() {
+					true => bevyhow!(
+						"the invitation from {group} has expired, and it lets \
+						 in only who it invites: ask it for another"
+					),
+					false => err,
+				}
+			})?
+			.json::<JoinAnswer>()
+			.await?;
+		match answer {
+			JoinAnswer::Pending { .. } => JoinOutcome::Waiting,
+			JoinAnswer::Admitted { .. } => {
+				self.confirm(group).await?;
+				JoinOutcome::Joined
+			}
+		}
+		.xok()
+	}
+
+	/// Write the person's own word that they are in `group`, kept where it
+	/// was given before.
+	async fn confirm(&self, group: &Did) -> Result {
+		let members = self.members(group)?;
+		if members
+			.get::<ConfirmationRecord>(&Rkey::SELF)
+			.await?
+			.is_none()
+		{
+			members
+				.put(&Rkeyed::new(Rkey::SELF, ConfirmationRecord {
+					created_at: Timestamp::now(),
+				}))
+				.await?;
+		}
+		OK
+	}
+
+	/// The person's own repo in `group`'s members space.
+	fn members(&self, group: &Did) -> Result<Pds> {
+		self.account.space(SpaceRef::members(group.clone()))
+	}
+
+	/// Stop waiting to be let in to `group`.
+	pub async fn cancel(&self, group: &Did) -> Result {
+		self.call(
+			group,
+			GroupMethod::CANCEL_JOIN_REQUEST,
+			value!({ "group": (group.as_str()) }),
+		)
+		.await?;
+		OK
+	}
+
+	/// Turn `group`'s invitations down: it is dropped from the inbox's
+	/// writers, the person's own space to say who writes, so the group is
+	/// told nothing and may invite them again.
+	///
+	/// ## Errors
+	/// Errors where no invitation of the group's waits.
+	pub async fn decline(&self, group: &Did) -> Result {
+		let inbox = self.inbox().await?;
+		if self.invitations_of(&inbox, group).await?.is_empty() {
+			bevybail!("no invitation from {group} waits in the inbox");
+		}
+		inbox.remove_writer(group).await
+	}
+
+	/// Leave `group`, the person's confirmation deleted with their
+	/// membership.
+	///
+	/// ## Errors
+	/// Errors where the group's host refuses, ie its only admin.
+	pub async fn leave(&self, group: &Did) -> Result {
+		self.call(
+			group,
+			GroupMethod::LEAVE_GROUP,
+			value!({ "group": (group.as_str()) }),
+		)
+		.await?;
+		self.members(group)?
+			.delete_record(&ConfirmationRecord::COLLECTION, &Rkey::SELF)
+			.await
+	}
+
+	/// Each group the person has confirmed they are in.
+	pub async fn list(&self) -> Result<Vec<JoinedGroup>> {
+		let mut groups = Vec::new();
+		for space in self.account.written_spaces(&SpaceRef::MEMBERS).await? {
+			let group = space.authority;
+			if self
+				.members(&group)?
+				.get::<ConfirmationRecord>(&Rkey::SELF)
+				.await?
+				.is_none()
+			{
+				continue;
+			}
+			// one that let them go no longer lets them read who is in it
+			let roles = match self
+				.account
+				.group_members(&group)?
+				.get::<MembershipRecord>(&MembershipRecord::rkey_of(
+					self.account.did(),
+				)?)
+				.await
+			{
+				Ok(membership) => membership
+					.map(|membership| membership.value.roles)
+					.unwrap_or_default(),
+				Err(err) if XrpcError::is(&err, "AccountNotAuthorized") => {
+					Vec::new()
+				}
+				Err(err) => return Err(err),
+			};
+			groups.push(JoinedGroup {
+				name: self.name(&group).await,
+				group,
+				roles,
+			});
+		}
+		groups.xok()
+	}
+
+	/// The service `group`'s host takes a person's calls at: the did the
+	/// group's PDS says it is, and the specification's fragment.
+	async fn host(&self, group: &Did) -> Result<SmolStr> {
+		#[derive(Deserialize)]
+		struct Described {
+			did: Did,
+		}
+		let pds = self.resolver.resolve(group).await?.pds_endpoint()?;
+		let method = nsid!("com.atproto.server.describeServer");
+		let response = Request::get(format!("{pds}{}", path(&method)))
+			.send()
+			.await?;
+		let described = answered(&method, response)
+			.await?
+			.json::<Described>()
+			.await?;
+		format!("{}#atgrp", described.did).xmap(SmolStr::from).xok()
+	}
+
+	/// Call `method` at `group`'s host as this person, through their PDS.
+	async fn call(
+		&self,
+		group: &Did,
+		method: Nsid,
+		body: Value,
+	) -> Result<Response> {
+		let host = self.host(group).await?;
+		let request = Request::post(path(&method)).with_json_body(&body)?;
+		answered(&method, self.account.proxy(&host, request).await?).await
+	}
+}
+
+/// A group's own side of who is in it, through a session signed in as the
+/// group: its members, who it invites and who waits to be let in.
+#[derive(Clone)]
+pub struct GroupMembers {
+	group: Pds,
+}
+
+/// One member of a group as its roster has them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupMember {
+	/// The member.
+	pub did: Did,
+	/// The roles they hold.
+	pub roles: Vec<RoleId>,
+	/// Whether they confirmed, so whether the roster shows them to others.
+	/// It decides nothing they may do.
+	pub is_confirmed: bool,
+}
+
+impl GroupMembers {
+	/// Who is in the group `group` is signed in as.
+	pub fn new(group: Pds) -> Self { Self { group } }
+
+	/// The group's repo of its members space.
+	pub fn repo(&self) -> Result<Pds> {
+		self.group.group_members(self.group.did())
+	}
+
+	/// Each member, by did.
+	pub async fn list(&self) -> Result<Vec<GroupMember>> {
+		let members = self.repo()?;
+		let writers = members
+			.list_writers()
+			.await?
+			.into_iter()
+			.map(|writer| writer.repo)
+			.collect::<HashSet<_>>();
+		let mut listed = Vec::new();
+		for membership in members.list::<MembershipRecord>().await? {
+			let did = Did::parse(membership.rkey().as_str())?;
+			let is_confirmed = writers.contains(&did)
+				&& members
+					.scoped(RepoScope::space(
+						SpaceRef::members(self.group.did().clone()),
+						did.clone(),
+					))?
+					.get::<ConfirmationRecord>(&Rkey::SELF)
+					.await?
+					.is_some();
+			listed.push(GroupMember {
+				did,
+				roles: membership.value.roles,
+				is_confirmed,
+			});
+		}
+		listed.xok()
+	}
+
+	/// Let `did` in at once holding exactly `roles`, answering a request of
+	/// theirs where one waits; a member's roles are changed.
+	///
+	/// ## Errors
+	/// Errors where the group's host lets in only who asked or was invited.
+	pub async fn admit(&self, did: &Did, roles: Vec<RoleId>) -> Result {
+		let members = self.repo()?;
+		let rkey = MembershipRecord::rkey_of(did)?;
+		let membership = match members.get::<MembershipRecord>(&rkey).await? {
+			Some(held) => MembershipRecord {
+				roles,
+				..held.value
+			},
+			None => MembershipRecord::new(roles),
+		};
+		match members.put(&Rkeyed::new(rkey, membership)).await {
+			Ok(_) => OK,
+			Err(err) if XrpcError::is(&err, "JoinRequestNotFound") => {
+				bevybail!(
+					"the group's host lets in only who asked to join, and \
+					 {did} has not: invite them (`beet members/invite`)"
+				)
+			}
+			Err(err) => Err(err),
+		}
+	}
+
+	/// Put `did` out of the group, wherever their roles reached.
+	pub async fn remove(&self, did: &Did) -> Result {
+		self.repo()?
+			.delete_record(
+				&MembershipRecord::COLLECTION,
+				&MembershipRecord::rkey_of(did)?,
+			)
+			.await
+	}
+
+	/// Invite `did`, the invitation written in their inbox in place of any
+	/// this group left there before.
+	///
+	/// ## Errors
+	/// Errors where they are a member already, and where they have no inbox:
+	/// they make one by looking at their invitations.
+	pub async fn invite(&self, did: &Did, invite: InviteRecord) -> Result {
+		if self
+			.repo()?
+			.get::<MembershipRecord>(&MembershipRecord::rkey_of(did)?)
+			.await?
+			.is_some()
+		{
+			bevybail!("{did} is in the group already");
+		}
+		self.withdraw(did).await?;
+		self.group
+			.space(SpaceRef::inbox(did.clone()))?
+			.put(&Rkeyed::new(Rkey::from(Tid::now()), invite))
+			.await?;
+		OK
+	}
+
+	/// Take back every invitation this group left in `did`'s inbox,
+	/// answering how many.
+	pub async fn withdraw(&self, did: &Did) -> Result<usize> {
+		let inbox = self.group.space(SpaceRef::inbox(did.clone()))?;
+		let written = inbox.list::<InviteRecord>().await?;
+		for invite in &written {
+			inbox
+				.delete_record(&InviteRecord::COLLECTION, invite.rkey())
+				.await?;
+		}
+		written.len().xok()
+	}
+
+	/// Who waits to be let in, oldest first.
+	pub async fn requests(&self) -> Result<Vec<JoinRequest>> {
+		#[derive(Deserialize)]
+		struct Page {
+			requests: Vec<JoinRequest>,
+			#[serde(default)]
+			cursor: Option<SmolStr>,
+		}
+		let method = GroupMethod::LIST_JOIN_REQUESTS;
+		let mut requests = Vec::new();
+		let mut cursor = None::<SmolStr>;
+		loop {
+			let mut request = Request::get(path(&method));
+			if let Some(cursor) = &cursor {
+				request = request.with_param("cursor", cursor);
+			}
+			let page = answered(&method, self.group.xrpc(request).await?)
+				.await?
+				.json::<Page>()
+				.await?;
+			let done = page.requests.is_empty() || page.cursor.is_none();
+			requests.extend(page.requests);
+			cursor = page.cursor;
+			if done {
+				requests.sort_by_key(|request| request.created_at);
+				return requests.xok();
+			}
+		}
+	}
+
+	/// Turn `did` down: their request denied, and any invitation this group
+	/// left them taken back.
+	///
+	/// ## Errors
+	/// Errors where neither waits.
+	pub async fn deny(&self, did: &Did) -> Result {
+		let withdrawn = self.withdraw(did).await?;
+		let method = GroupMethod::DENY_JOIN_REQUEST;
+		let request = Request::post(path(&method))
+			.with_json_body(&value!({ "member": (did.as_str()) }))?;
+		match answered(&method, self.group.xrpc(request).await?).await {
+			Ok(_) => OK,
+			Err(err)
+				if withdrawn > 0
+					&& XrpcError::is(&err, "JoinRequestNotFound") =>
+			{
+				OK
+			}
+			Err(err) => Err(err),
+		}
+	}
+}

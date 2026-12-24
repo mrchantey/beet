@@ -129,6 +129,18 @@ impl Pds {
 		self.provider.proxy(aud.into(), request).await
 	}
 
+	/// Send `request`, an xrpc call, to this account's own PDS as the
+	/// account, answering its response as it is, a refusal included: a
+	/// method no other call here has, ie one a group's host serves its
+	/// groups' sessions.
+	///
+	/// ## Errors
+	/// Errors where this is no account's PDS, or the PDS refuses the
+	/// account's credential.
+	pub async fn xrpc(&self, request: Request) -> Result<Response> {
+		self.provider.xrpc(request).await
+	}
+
 	/// The handle to `scope` of the same account.
 	///
 	/// ## Errors
@@ -588,6 +600,15 @@ impl Pds {
 	/// writer calls this before its first write. The authority's own space
 	/// must exist before it writes there.
 	pub async fn create_space(&self) -> Result<bool> {
+		self.create_space_under(SpacePolicy::personal()).await
+	}
+
+	/// [`create_space`](Self::create_space) under `policy`, which a space
+	/// that exists keeps its own over.
+	pub async fn create_space_under(
+		&self,
+		policy: SpacePolicy,
+	) -> Result<bool> {
 		let space = self.space_of("create a space")?;
 		if space.authority != *self.did() {
 			bevybail!(
@@ -595,7 +616,7 @@ impl Pds {
 				self.describe()
 			);
 		}
-		self.provider.create_space(SpacePolicy::personal()).await
+		self.provider.create_space(policy).await
 	}
 
 	/// Replace the policy of the space this handle is scoped within,
@@ -615,6 +636,13 @@ impl Pds {
 	/// The spaces of `type` this account is the authority of, in uri order.
 	pub async fn list_spaces(&self, r#type: &Nsid) -> Result<Vec<SpaceRef>> {
 		self.provider.list_spaces(r#type.clone()).await
+	}
+
+	/// The spaces of `type` of other accounts this one has written in, in
+	/// uri order: the groups a person confirmed they are in, by
+	/// [`SpaceRef::MEMBERS`].
+	pub async fn written_spaces(&self, r#type: &Nsid) -> Result<Vec<SpaceRef>> {
+		self.provider.written_spaces(r#type.clone()).await
 	}
 
 	/// This space repo's latest commit, `None` for a repo never written
@@ -673,6 +701,14 @@ impl Pds {
 		self.provider.remove_members(members).await
 	}
 
+	/// Drop `repo` from the writer set of the space this handle is scoped
+	/// within, so what it wrote there is no longer read, until it writes
+	/// again. Only the space's authority drops a writer.
+	pub async fn remove_writer(&self, repo: &Did) -> Result {
+		self.space_of("drop a writer")?;
+		self.provider.remove_writer(repo.clone()).await
+	}
+
 	/// The members the memberspace this handle is scoped within lists, by
 	/// did, its authority not among them.
 	pub async fn list_members(&self) -> Result<Vec<SpaceMember>> {
@@ -717,7 +753,10 @@ impl Pds {
 					.into_iter()
 					.find(|member| &member.did == did)
 					.map_or_else(
-						|| MemberAccess::none(did.clone()),
+						|| MemberAccess {
+							write: policy.public_write(),
+							..MemberAccess::none(did.clone())
+						},
 						|member| {
 							MemberAccess::listed(
 								member.did,
@@ -952,6 +991,16 @@ pub trait PdsProvider: 'static + Send + Sync {
 		Box::pin(async move { Err(refusal) })
 	}
 
+	/// See [`Pds::xrpc`]; only an account's PDS takes one.
+	fn xrpc(&self, request: Request) -> SendBoxedFuture<Result<Response>> {
+		let _ = request;
+		let refusal = bevyhow!(
+			"{} takes no xrpc call: it is no account's PDS",
+			self.describe()
+		);
+		Box::pin(async move { Err(refusal) })
+	}
+
 	/// See [`Pds::scoped`].
 	fn scoped(&self, scope: RepoScope) -> Result<Box<dyn PdsProvider>>;
 
@@ -1056,6 +1105,12 @@ pub trait PdsProvider: 'static + Send + Sync {
 		r#type: Nsid,
 	) -> SendBoxedFuture<Result<Vec<SpaceRef>>>;
 
+	/// See [`Pds::written_spaces`].
+	fn written_spaces(
+		&self,
+		r#type: Nsid,
+	) -> SendBoxedFuture<Result<Vec<SpaceRef>>>;
+
 	/// See [`Pds::latest_commit`], called on a space scope alone.
 	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>>;
 
@@ -1094,6 +1149,14 @@ pub trait PdsProvider: 'static + Send + Sync {
 		let describe = self.describe();
 		let _ = members;
 		Box::pin(async move { bevybail!("{describe} keeps no member list") })
+	}
+
+	/// See [`Pds::remove_writer`], called on a space scope alone; a provider
+	/// keeping no writer set of its own refuses, the default.
+	fn remove_writer(&self, repo: Did) -> SendBoxedFuture<Result> {
+		let describe = self.describe();
+		let _ = repo;
+		Box::pin(async move { bevybail!("{describe} drops no writer") })
 	}
 
 	/// See [`Pds::list_members`], called on a space scope alone; a provider
