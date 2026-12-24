@@ -25,19 +25,19 @@ pub enum OnTargetNotFound {
 }
 
 impl OnTargetNotFound {
-	/// Apply this policy for an `action` whose `agent` has an unresolvable
+	/// Apply this policy for an `action` whose `steerer` has an unresolvable
 	/// [`SteerTarget`], `err` describing why it did not resolve.
 	pub(crate) fn apply(
 		&self,
 		commands: &mut Commands,
 		action: Entity,
-		agent: Entity,
+		steerer: Entity,
 		err: BevyError,
 	) {
 		match self {
 			Self::Warn => log::warn!("{err}"),
 			Self::Clear => {
-				commands.entity(agent).remove::<SteerTarget>();
+				commands.entity(steerer).remove::<SteerTarget>();
 			}
 			Self::Ignore => {}
 			Self::Fail => {

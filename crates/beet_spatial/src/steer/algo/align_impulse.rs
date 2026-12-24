@@ -7,11 +7,11 @@ pub(crate) fn align_impulse<'a, T>(
 	target_entity: Entity,
 	position: Vec3,
 	align: &Align<T>,
-	agents: impl IntoIterator<Item = (Entity, &'a Transform, &'a Velocity)>,
+	steerers: impl IntoIterator<Item = (Entity, &'a Transform, &'a Velocity)>,
 ) -> Impulse {
 	let mut average = Vec3::default();
 	let mut total = 0;
-	for (entity, transform, velocity) in agents.into_iter() {
+	for (entity, transform, velocity) in steerers.into_iter() {
 		if entity == target_entity
 			|| Vec3::distance_squared(position, transform.translation)
 				> align.radius * align.radius
@@ -48,14 +48,14 @@ mod test {
 		spawn(&mut world, Vec3::ZERO, Vec3::new(0., 1., 0.));
 		spawn(&mut world, Vec3::new(100., 0., 0.), Vec3::new(30., 0., 0.));
 
-		let mut agents = world.query::<(Entity, &Transform, &Velocity)>();
-		let agents = agents.iter(&world);
+		let mut steerers = world.query::<(Entity, &Transform, &Velocity)>();
+		let steerers = steerers.iter(&world);
 
 		align_impulse(
 			entity,
 			Vec3::ZERO,
-			&Align::<GroupSteerAgent>::default(),
-			agents,
+			&Align::<GroupSteerer>::default(),
+			steerers,
 		)
 		.0
 		.xpect_eq(Vec3::new(0.5, 0.5, 0.));

@@ -1,4 +1,4 @@
-//! The demo agents' `#[template]` forms, so a scene `.bsx` names `<Foxie>` or
+//! The demos' `#[template]` forms, so a scene `.bsx` names `<Foxie>` or
 //! `<Flock/>`; the general render templates are `beet_spatial`'s. Registered by
 //! [`beet_extra_bevy_default_plugin`](crate::prelude::beet_extra_bevy_default_plugin).
 use crate::beet::prelude::*;
@@ -25,7 +25,7 @@ pub fn UiTerminal(
 	spawn_ui_terminal(commands, input);
 }
 
-/// The animated fox agent: loads `misc/fox.glb` and its idle (`Animation0`) + walk
+/// The animated fox: loads `misc/fox.glb` and its idle (`Animation0`) + walk
 /// (`Animation1`) `AnimationGraph` through the deferred [`BuildAssets`] path, so
 /// `Ready` waits for every clip and the glb scene before the tree runs.
 /// Hosts the behavior tree as children via `<slot/>` and carries the
@@ -82,16 +82,16 @@ pub fn IkTarget(
 
 
 
-/// A 2d steering agent that seeks a target forever: a sprite with the force/steer
+/// A 2d steerer that seeks a target forever: a sprite with the force/steer
 /// bundles, `RotateToVelocity2d`, a [`Seek`] action, and the [`RunOnReady`] that
 /// kicks the action into `Running` once the deferred sprite image has loaded. The
 /// data form of the imperative `seek` setup, so
-/// `<SeekAgent2d src="..." {SteerTarget::Entity($entity:planet)}/>` flies a ship at a
+/// `<Seeker2d src="..." {SteerTarget::Entity($entity:planet)}/>` flies a ship at a
 /// markup-referenced target. The image loads through [`BuildAssets`] so the run
 /// defers until it exists; the target rides a spread that resolves the ref into the
 /// `SteerTarget::Entity` variant.
 #[template(system)]
-pub fn SeekAgent2d(
+pub fn Seeker2d(
 	#[prop] src: String,
 	#[prop(default = 1.0_f32)] scale: f32,
 	#[prop(default = 500.0_f32)] scaled_dist: f32,
@@ -107,16 +107,16 @@ pub fn SeekAgent2d(
 		WrapAround,
 		ForceBundle::default(),
 		SteerBundle::default().scaled_dist(scaled_dist),
-		// the seek runs on a behavior child wired back to this agent via `ActionOf`,
+		// the seek runs on a behavior child wired back to this steerer via `ActionOf`,
 		// so it resolves its steering components here. A self-contained `Seek` on this
-		// (child-of-scene) entity would instead resolve its agent to the scene root,
+		// (child-of-scene) entity would instead resolve its target to the scene root,
 		// which has no steering (see `ActionOfQuery`); mirrors `FetchFox`'s wiring.
-		OnSpawn::new(|agent| {
-			let agent_id = agent.id();
-			agent.world_scope(|world| {
+		OnSpawn::new(|steerer| {
+			let steerer_id = steerer.id();
+			steerer.world_scope(|world| {
 				world.spawn((
-					ChildOf(agent_id),
-					ActionOf(agent_id),
+					ChildOf(steerer_id),
+					ActionOf(steerer_id),
 					RunOnReady,
 					Seek,
 				));
@@ -126,7 +126,7 @@ pub fn SeekAgent2d(
 }
 
 /// Spawns a flock of `count` boids, the data form of the imperative `flock` spawn
-/// loop, so `<Flock count=300/>` fills a 2d scene with group-steering agents. Markup
+/// loop, so `<Flock count=300/>` fills a 2d scene with group steerers. Markup
 /// has no loop, so the per-boid bundle (sprite + force/steer bundles + the group
 /// behaviors `Separate`/`Align`/`Cohere`/`Wander`, each called once spawned) is
 /// built here in Rust. The boids spawn at world positions, so they are top-level (not
@@ -156,10 +156,10 @@ pub fn Flock(
 				ForceBundle::default(),
 				SteerBundle::default().scaled_dist(SCALE),
 				VelocityScalar(Vec3::new(1., 1., 0.)),
-				GroupSteerAgent,
-				Separate::<GroupSteerAgent>::new(1.).scaled_dist(SCALE),
-				Align::<GroupSteerAgent>::new(1.).scaled_dist(SCALE),
-				Cohere::<GroupSteerAgent>::new(1.).scaled_dist(SCALE),
+				GroupSteerer,
+				Separate::<GroupSteerer>::new(1.).scaled_dist(SCALE),
+				Align::<GroupSteerer>::new(1.).scaled_dist(SCALE),
+				Cohere::<GroupSteerer>::new(1.).scaled_dist(SCALE),
 				Wander::new(1.).scaled_dist(SCALE),
 			))
 			.call::<(), Outcome>((), OutHandler::default());

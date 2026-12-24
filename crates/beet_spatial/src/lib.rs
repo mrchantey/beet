@@ -39,7 +39,7 @@ use beet_core::prelude::*;
 use bevy::app::PluginGroupBuilder;
 
 /// Runs before [`TickSet`], for systems that prepare state for the tick
-/// (e.g. spawning or repositioning agents).
+/// (ie spawning or repositioning what steers).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct PreTickSet;
 

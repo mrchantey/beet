@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// The distance at which an agent should begin to slow down, defaults to `0.5`
+/// The distance at which a steerer should begin to slow down, defaults to `0.5`
 #[derive(
 	Debug, Copy, Clone, PartialEq, Deref, DerefMut, Component, Reflect,
 )]

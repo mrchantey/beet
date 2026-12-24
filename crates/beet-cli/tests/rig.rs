@@ -34,8 +34,7 @@ fn declared<T: Clone + Component>(declaration: impl Bundle) -> T {
 /// back, by its transcript, as itself.
 async fn kokoro_comes_back_as_itself() {
 	let _rig = AudioRig::up(&[]);
-	let synth =
-		declared::<SpeechSynth>(OpenAiSpeechSynth::kokoro("am_michael"));
+	let synth = declared::<SpeechSynth>(ModelSpeechSynth::default());
 	// a cold Kokoro loads its model on the first line, which would land after
 	// the probe stops listening
 	synth.synthesize("warming up").await.unwrap();
@@ -73,7 +72,7 @@ async fn openai_hears_the_microphone() {
 		future::zip(listen, AudioRig::play(&mut mouth, sentence)).await;
 	let clip = AudioClip::Pcm(AudioFrame::new(format, samples, Instant::now()));
 	let recognizer =
-		declared::<SpeechRecognizer>(OpenAiSpeechRecognizer::default());
+		declared::<SpeechRecognizer>(ModelSpeechRecognizer::default());
 	let transcript = recognizer.transcribe(clip).await.unwrap().text;
 	info!("openai: heard {transcript:?}");
 	transcript

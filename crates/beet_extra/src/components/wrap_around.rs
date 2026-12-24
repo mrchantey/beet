@@ -4,7 +4,7 @@ use bevy::window::Window;
 const DEFAULT_WRAPAROUND_HALF_EXTENTS: f32 = 1.;
 
 /// Marker for an entity that wraps around the screen edges, the 2d "asteroids"
-/// wrap. Opt-in: without it an entity is never wrapped, so 3d agents (which move
+/// wrap. Opt-in: without it an entity is never wrapped, so 3d steerers (which move
 /// on all three axes) are unaffected by this 2d-only mechanic.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Component, Reflect)]
 #[reflect(Default, Component)]
@@ -35,7 +35,7 @@ impl WrapAroundBounds {
 
 /// Wraps every [`WrapAround`] entity around the [`WrapAroundBounds`], eg a boid
 /// leaving the right edge reappears on the left. Opt-in via the [`WrapAround`]
-/// marker, so an agent that should move freely (eg a 3d steering agent on the
+/// marker, so what should move freely (ie a 3d steerer on the
 /// ground plane) is never wrapped.
 pub(crate) fn wrap_around(
 	bounds: When<Res<WrapAroundBounds>>,
@@ -90,7 +90,7 @@ mod test {
 			.world_mut()
 			.spawn((Transform::from_xyz(12., 0., 12.), WrapAround))
 			.id();
-		// no marker: never wrapped, so a 3d agent moving freely (eg the seek_3d
+		// no marker: never wrapped, so a 3d steerer moving freely (eg the seek_3d
 		// fox on the ground plane) is unaffected.
 		let unmarked = app
 			.world_mut()

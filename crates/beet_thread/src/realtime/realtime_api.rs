@@ -113,15 +113,19 @@ mod test {
 	use crate::realtime::*;
 	use beet_core::prelude::*;
 
+	/// The provider reads the whole session a voice opens with, refusing a
+	/// model or a setting it does not know. Minting a key costs nothing.
 	#[beet_core::test]
 	#[ignore = "calls the provider"]
 	async fn mints_an_ephemeral_key() {
 		let key = env_ext::var(RealtimeApi::AUTH_ENV).unwrap();
 		RealtimeApi::client_secret(
-			&RealtimeSession {
-				model: Some(RealtimeSession::MODEL.into()),
+			&RealtimeStreamer {
+				voice: "marin".into(),
 				..default()
-			},
+			}
+			.session(Some("Be brief.".into()), &[])
+			.unwrap(),
 			&key,
 		)
 		.await

@@ -19,7 +19,7 @@ Target-agnostic audio devices and the processing between a device and a transpor
 
 ## What it never holds
 
-No network and no model provider. A peer, its tracks and data channels are `beet_net`'s, behind its `webrtc` feature, and a provider's session over the two is `beet_thread`'s `realtime` module. A speech provider that reaches a network implements the speech seam downstream, ie `beet_thread`'s `OpenAiSpeechSynth` and `OpenAiSpeechRecognizer` over OpenAI's audio api and any server speaking it, a local Kokoro among them; the browser's speech is the browser's, as its devices are. Keeping devices, processing and codec apart from any transport is what lets the realtime and the speech paths share this crate whole.
+No network and no model provider. A peer, its tracks and data channels are `beet_net`'s, behind its `webrtc` feature, and a provider's session over the two is `beet_thread`'s `realtime` module. A speech provider that reaches a network implements the speech seam downstream, ie `beet_thread`'s `ModelSpeechSynth` and `ModelSpeechRecognizer`, over a local Kokoro, a hosted service or any other server speaking OpenAI's audio api; the browser's speech is the browser's, as its devices are. Keeping devices, processing and codec apart from any transport is what lets the realtime and the speech paths share this crate whole.
 
 ## Backends
 

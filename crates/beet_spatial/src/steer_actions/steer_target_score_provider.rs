@@ -24,7 +24,7 @@ impl Default for SteerTargetScoreProvider {
 }
 
 impl SteerTargetScoreProvider {
-	/// Build a [`ScoreProvider`] that scores by distance to the agent's
+	/// Build a [`ScoreProvider`] that scores by distance to the steerer's
 	/// [`SteerTarget`].
 	pub fn provider(self) -> ScoreProvider<()> {
 		ScoreProvider(Action::<(), Score>::new_async(
@@ -50,9 +50,9 @@ impl SteerTargetScoreProvider {
 fn score_steer_target(
 	In((action, min_radius, max_radius)): In<(Entity, f32, f32)>,
 	transforms: Query<&GlobalTransform>,
-	agents: ActionOfQuery<(&GlobalTransform, &SteerTarget)>,
+	steerers: ActionOfQuery<(&GlobalTransform, &SteerTarget)>,
 ) -> Score {
-	let Ok((transform, target)) = agents.get(action) else {
+	let Ok((transform, target)) = steerers.get(action) else {
 		return Score::FAIL;
 	};
 	match target.get_position(&transforms) {

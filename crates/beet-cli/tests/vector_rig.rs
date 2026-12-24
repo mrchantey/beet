@@ -120,7 +120,7 @@ async fn lines_made_apart_play_together() {
 /// Each of [`LINES`] spoken by Kokoro through a `<SpeechDerivation/>` into
 /// `lines/` in `store`, each cue ending where its clip's last sound does.
 async fn derive_lines(store: &BlobStore) {
-	let synth = OpenAiSpeechSynth::kokoro("am_michael");
+	let synth = ModelSpeechSynth::default();
 	let mut world = (AsyncPlugin, RouterPlugin, VectorPlugin).into_world();
 	let parent = world.spawn((store.clone(), synth)).id();
 	// a cold Kokoro loads its model on its first line

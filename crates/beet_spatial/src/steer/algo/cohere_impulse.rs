@@ -8,11 +8,11 @@ pub(crate) fn cohere_impulse<'a, T>(
 	position: Vec3,
 	max_speed: MaxSpeed,
 	cohere: &Cohere<T>,
-	agents: impl IntoIterator<Item = (Entity, &'a Transform)>,
+	steerers: impl IntoIterator<Item = (Entity, &'a Transform)>,
 ) -> Impulse {
 	let mut average = Vec3::default();
 	let mut total = 0;
-	for (entity, transform) in agents.into_iter() {
+	for (entity, transform) in steerers.into_iter() {
 		if entity == target_entity
 			|| Vec3::distance_squared(position, transform.translation)
 				> cohere.radius * cohere.radius
@@ -47,15 +47,15 @@ mod test {
 		world.spawn(Transform::from_translation(Vec3::new(0., 0.1, 0.)));
 		world.spawn(Transform::from_translation(Vec3::new(1., 0., 0.)));
 
-		let mut agents = world.query::<(Entity, &Transform)>();
-		let agents = agents.iter(&world);
+		let mut steerers = world.query::<(Entity, &Transform)>();
+		let steerers = steerers.iter(&world);
 
 		cohere_impulse(
 			entity,
 			Vec3::ZERO,
 			MaxSpeed(2.),
-			&Cohere::<GroupSteerAgent>::default(),
-			agents,
+			&Cohere::<GroupSteerer>::default(),
+			steerers,
 		)
 		.xpect_close(Vec3::new(1.41, 1.41, 0.));
 	}

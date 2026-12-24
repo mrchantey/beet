@@ -2,7 +2,7 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 
-/// Flee where the agent's [`SteerTarget`] is *going* rather than where it is,
+/// Flee where the steerer's [`SteerTarget`] is *going* rather than where it is,
 /// the inverse of [`Pursue`].
 ///
 /// A long-running action: stays [`Running`] while active. Like [`Flee`] it
@@ -41,13 +41,13 @@ mod test {
 				Velocity(Vec3::new(0., 0., 1.)),
 			))
 			.id();
-		let agent = spawn_steer_agent(world, Evade, target.into());
+		let steerer = spawn_steerer(world, Evade, target.into());
 
 		app.update_with_secs(1);
 
 		// away from the interception point on both axes, the mirror of `Pursue`
 		let translation =
-			app.world().get::<Transform>(agent).unwrap().translation;
+			app.world().get::<Transform>(steerer).unwrap().translation;
 		(translation.x < 0.).xpect_true();
 		(translation.z < 0.).xpect_true();
 	}

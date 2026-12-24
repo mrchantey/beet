@@ -84,7 +84,7 @@ pub(crate) fn drive_character(
 /// changes: walk while moving *or* turning, idle only when fully stopped. Keyed on
 /// `Changed<DifferentialDrive>` — which only happens when a new `Drive` step runs — so
 /// the gait tracks the command, transitioning exactly at the behavior-tree step
-/// boundaries with no per-frame thrash. Resolves the clip against the agent's
+/// boundaries with no per-frame thrash. Resolves the clip against the model's
 /// `AnimationGraphClips` and plays it on the `AnimationPlayer` the glb spawns as a
 /// descendant, the same resolution `PlayAnimation` uses.
 pub(crate) fn drive_character_animation(

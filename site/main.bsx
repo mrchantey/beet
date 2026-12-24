@@ -482,7 +482,7 @@ binary serves the records and the comments (`atproto`).
 	<ToneDerivation folder="assets/splash" name="fifth" pitch=783.99 duration="150ms"/>
 	<ToneDerivation folder="assets/splash" name="octave" pitch=1046.5 duration="200ms"/>
 	<SpeechDerivation text="Beet, a person-centered OS for homegrown tech" folder="assets/splash" name="narration"
-	                  {OpenAiSpeechSynth{url:"http://127.0.0.1:9000/v1/audio/speech", model:"kokoro", voice:"am_michael", key:None}}/>
+	                  {ModelSpeechSynth{provider:Kokoro, voice:"am_michael"}}/>
 	<AnimatedSvgDerivation src="design/splash.bsx" folder="assets/splash" animation=SvgAnimation::Css/>
 	<AudioMixDerivation src="design/splash.bsx" folder="assets/splash"/>
 	<VideoDerivation src="design/splash.bsx" folder="assets/splash"/>

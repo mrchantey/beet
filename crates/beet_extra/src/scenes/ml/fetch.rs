@@ -90,7 +90,7 @@ pub fn FetchItems(
 /// so the fox is hosted under the scene's build root (eg `<Scene3d>`) and receives
 /// `Ready` once its deferred assets load. The behavior tree is spawned as
 /// the fox's children via an [`OnSpawn`] hook (which yields the fox entity), each
-/// tree root wired with `ActionOf(fox)` so the actions resolve their agent to the
+/// tree root wired with `ActionOf(fox)` so the actions resolve their target to the
 /// fox (its [`AnimationGraphClips`], [`SteerBundle`] and [`SteerTarget`] live here).
 /// The graph is built through the deferred [`BuildAssets`] path so `Ready`
 /// waits for both fox clips and the glb scene; the `Handle<Bert>` is reserved here
@@ -140,7 +140,7 @@ pub fn FetchFox(
 		// the fox's `SteerTarget` (scoped to the fox via `observe`).
 		OnSpawn::observe(announce_fetch),
 		// build the behavior tree as the fox's children, wiring each tree root's
-		// agent to the fox so its actions resolve here (`AnimationGraphClips`,
+		// target to the fox so its actions resolve here (`AnimationGraphClips`,
 		// `SteerBundle`, `SteerTarget`).
 		OnSpawn::new(move |fox| {
 			let fox_id = fox.id();

@@ -12,7 +12,7 @@ visibility = "unlisted"
 It covers the usual layers of motion:
 
 - **Movement**: translate, hover, rotate-to-velocity and force integration.
-- **Steering**: seek, wander, arrive, align, separate and cohere.
+- **Steering**: seek, wander, arrive, align, separate and cohere, each moving a steerer toward or away from its `SteerTarget`.
 - **Animation** and **inverse kinematics**.
 
 Add `BeetSpatialPlugins` to register the actions and their tick schedule, then spawn the ones you need as components on a moving entity.

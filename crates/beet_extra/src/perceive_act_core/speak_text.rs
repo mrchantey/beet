@@ -9,7 +9,7 @@ use beet_core::prelude::*;
 /// is nearby, distinct from your private train of thought.
 ///
 /// Spoken through the [`SpeechSynth`] declared above the action ([`SpeechQuery`]), ie
-/// Kokoro through `OpenAiSpeechSynth` natively or the browser's `WebSpeechSynth`,
+/// Kokoro through `ModelSpeechSynth` natively or the browser's `WebSpeechSynth`,
 /// answering once the line has been heard. It plays on the speaker named by
 /// `speaker`, else the synthesizer's own, else the default. Speech is best effort: a
 /// missing or failing synthesizer is logged, never failing the loop.

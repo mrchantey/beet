@@ -16,7 +16,7 @@ The fox chases a cursor-following cheese: its action tree plays the idle clip, t
 		<Repeat {(RunOnReady, ActionOf($entity:fox))}>
 			<Sequence>
 				<Sequence>
-					<InsertOn target_entity="Agent"/>
+					<InsertOn target_entity="ActionOf"/>
 					<PlayAnimation clip="misc/fox.glb#Animation0"/>
 					<TriggerOnAnimationEnd clip="misc/fox.glb#Animation0"/>
 				</Sequence>

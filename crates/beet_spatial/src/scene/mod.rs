@@ -31,7 +31,7 @@ pub(crate) fn scene_plugin(app: &mut App) {
 
 /// Registers [`CharacterDrive`] and the systems integrating its commanded
 /// velocity and crossfading its gait, so a scene spreads `{CharacterDrive}`
-/// onto a model to make it follow the agent's `<SetDrive>`.
+/// onto a model to make it follow each `<SetDrive>`.
 #[derive(Default)]
 pub struct CharacterDrivePlugin;
 

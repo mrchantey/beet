@@ -54,7 +54,7 @@ rig = ["webrtc", "beet_av/rig"]
 [dependencies]
 beet_net = { workspace = true, features = ["std", "serde", "fs", "http", "ureq", "json"] }
 beet_core = { workspace = true, features = ["std", "serde","bevy_reflect_documentation"] }
-# the speech seam the audio api providers implement, resampling a 24 kHz clip
+# the speech seam the audio api providers implement, resampling a clip
 # to the speaker it plays on
 beet_av = { workspace = true, optional = true, features = ["std", "resample"] }
 beet_router = { workspace = true, features = ["json"] }

@@ -6,7 +6,8 @@
 //! browser and the body for a device. The client is its own root so its route tree
 //! stays isolated from the agent's identically-named capabilities.
 use super::*;
-use crate::beet::prelude::OpenAiSpeechSynth;
+use crate::beet::prelude::ModelSpeechSynth;
+use crate::beet::prelude::SpeechProvider;
 use beet_core::prelude::*;
 use beet_net::sockets::*;
 use beet_router::prelude::*;
@@ -38,7 +39,7 @@ pub fn MockHead(
 		Router,
 		ClientRole(SmolStr::new("head")),
 		// the voice every `speak-text` below speaks in
-		OpenAiSpeechSynth::kokoro(voice),
+		ModelSpeechSynth::new(SpeechProvider::Kokoro).with_voice(voice),
 		children![
 			WhoAmI,
 			TakePhoto {

@@ -39,10 +39,10 @@ pub fn crate_lexicon(crate_name: &str, authority: Option<&str>) -> String {
 	}
 }
 
-/// A type's def name from its short type path, ie `Align<GroupSteerAgent>`:
+/// A type's def name from its short type path, ie `Align<GroupSteerer>`:
 /// its ident lower camel cased, then each type argument's own name with its
 /// first letter upper cased, in order and recursively, so
-/// `alignGroupSteerAgent`. Every word of the path counts in order, which
+/// `alignGroupSteerer`. Every word of the path counts in order, which
 /// names a nested argument, a tuple's items and a const's digits alike.
 ///
 /// A name past [`MAX_NAME`] keeps as much of its start as fits beside the
@@ -122,7 +122,7 @@ mod test {
 	#[test]
 	fn names_generics() {
 		assert_eq!(def_name("QTable"), "qTable");
-		assert_eq!(def_name("Align<GroupSteerAgent>"), "alignGroupSteerAgent");
+		assert_eq!(def_name("Align<GroupSteerer>"), "alignGroupSteerer");
 		assert_eq!(def_name("Foo<Bar<Baz>, u64>"), "fooBarBazU64");
 		assert_eq!(
 			def_id("beet_action", None, "InsertOn<Velocity>"),

@@ -61,9 +61,9 @@ fn plugin_2d(app: &mut App) {
 		.register_type::<WrapAroundBounds>()
 		.register_type::<WrapAround>()
 		.register_type::<FollowCursor2d>()
-		// the 2d demo templates, so `<SpaceScene/>`/`<SeekAgent2d/>`/`<Flock/>`
+		// the 2d demo templates, so `<SpaceScene/>`/`<Seeker2d/>`/`<Flock/>`
 		// resolve in a `.bsx`.
-		.install_types::<(SpaceScene, SeekAgent2d, Flock)>()
+		.install_types::<(SpaceScene, Seeker2d, Flock)>()
 		/*_*/;
 }
 

@@ -38,19 +38,19 @@ impl FindSteerTarget {
 
 pub(crate) fn find_steer_target(
 	mut commands: Commands,
-	agents: ActionOfQuery<&Transform>,
+	steerers: ActionOfQuery<&Transform>,
 	names: Query<(Entity, &Transform, &Name)>,
 	query: Query<(Entity, &FindSteerTarget), With<Running>>,
 ) -> Result {
 	for (action, find_target) in query.iter() {
-		if let Ok(agent_transform) = agents.get(action) {
+		if let Ok(steerer_transform) = steerers.get(action) {
 			let mut closest_dist = f32::MAX;
 			let mut closest_target = None;
 
 			for (entity, target_transform, name) in names.iter() {
 				if **name == find_target.name {
 					let new_dist = Vec3::distance(
-						agent_transform.translation,
+						steerer_transform.translation,
 						target_transform.translation,
 					);
 					if new_dist <= find_target.radius && new_dist < closest_dist

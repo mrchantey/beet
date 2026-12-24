@@ -35,7 +35,8 @@ impl DepthSensorScorer {
 		}
 	}
 
-	/// Build a [`ScoreProvider`] that scores by the agent's [`DepthValue`].
+	/// Build a [`ScoreProvider`] that scores by the [`DepthValue`] of the action's
+	/// target.
 	pub fn provider(self) -> ScoreProvider<()> {
 		ScoreProvider(Action::<(), Score>::new_async(
 			move |cx: ActionContext| {

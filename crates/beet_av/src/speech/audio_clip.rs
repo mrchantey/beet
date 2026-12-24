@@ -202,21 +202,23 @@ mod wav {
 		bytes
 	}
 
+	/// A chunk's length is clamped to the bytes there are, since a server
+	/// streaming a wav writes `u32::MAX` for the length it does not know.
 	pub(super) fn decode(bytes: &[u8]) -> Result<AudioFrame> {
 		if bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE")
 		{
 			bevybail!("not a wav: no RIFF WAVE header");
 		}
-		let mut offset = 12;
+		let mut offset = 12_usize;
 		let mut format = None;
-		while offset + 8 <= bytes.len() {
+		while offset.saturating_add(8) <= bytes.len() {
 			let id = &bytes[offset..offset + 4];
 			let len = u32::from_le_bytes(
 				bytes[offset + 4..offset + 8].try_into().unwrap(),
 			) as usize;
-			let body = bytes
-				.get(offset + 8..(offset + 8 + len).min(bytes.len()))
-				.unwrap_or_default();
+			let start = offset + 8;
+			let end = start.saturating_add(len).min(bytes.len());
+			let body = &bytes[start..end];
 			match id {
 				b"fmt " if body.len() >= 16 => {
 					let read16 = |offset: usize| {
@@ -260,7 +262,7 @@ mod wav {
 				_ => {}
 			}
 			// chunks pad to an even length
-			offset += 8 + len + (len & 1);
+			offset = start.saturating_add(len).saturating_add(len & 1);
 		}
 		bevybail!("a wav with no data chunk")
 	}
@@ -287,6 +289,25 @@ mod test {
 		frame.samples.len().xpect_eq(tone.len());
 		signal_ext::frequency(&frame.samples, 16_000)
 			.xpect_close_within(440., 2.);
+	}
+
+	/// A streamed wav names no length: `u32::MAX`, for the file and its data.
+	#[beet_core::test]
+	fn reads_a_streamed_wav() {
+		let mut bytes = AudioClip::from_pcm16(AudioFormat::new(44_100, 1), &[
+			0x00, 0x40, 0x00, 0xC0,
+		])
+		.into_wav()
+		.unwrap()
+		.bytes()
+		.to_vec();
+		bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+		bytes[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
+		let frame = AudioClip::Encoded(MediaBytes::new(MediaType::Wav, bytes))
+			.into_pcm()
+			.unwrap();
+		frame.format.xpect_eq(AudioFormat::new(44_100, 1));
+		frame.samples.len().xpect_eq(2);
 	}
 
 	#[beet_core::test]

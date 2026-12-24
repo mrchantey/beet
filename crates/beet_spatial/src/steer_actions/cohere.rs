@@ -46,12 +46,12 @@ impl<M> Cohere<M> {
 
 pub(crate) fn cohere<M: Component>(
 	boids: Query<(Entity, &Transform), With<M>>,
-	mut agents: ActionOfQuery<(Entity, &Transform, &mut Impulse, &MaxSpeed)>,
+	mut steerers: ActionOfQuery<(Entity, &Transform, &mut Impulse, &MaxSpeed)>,
 	query: Query<(Entity, &Cohere<M>), With<Running>>,
 ) -> Result {
 	for (action, cohere) in query.iter() {
 		let (entity, transform, mut impulse, max_speed) =
-			agents.get_mut(action)?;
+			steerers.get_mut(action)?;
 
 		**impulse += *cohere_impulse(
 			entity,

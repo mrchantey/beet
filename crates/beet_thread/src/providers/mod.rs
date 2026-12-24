@@ -1,10 +1,14 @@
 mod gemini;
+mod kokoro;
 mod mock_provider;
 mod model_streamer;
 mod ollama;
+mod open_router;
 mod openai;
 pub use gemini::*;
+pub use kokoro::*;
 pub use mock_provider::*;
 pub use model_streamer::*;
 pub use ollama::*;
+pub use open_router::*;
 pub use openai::*;

@@ -46,11 +46,11 @@ impl<M> Align<M> {
 
 pub(crate) fn align<M: Component>(
 	boids: Query<(Entity, &Transform, &Velocity), With<M>>,
-	mut agents: ActionOfQuery<(Entity, &Transform, &mut Impulse)>,
+	mut steerers: ActionOfQuery<(Entity, &Transform, &mut Impulse)>,
 	query: Query<(Entity, &Align<M>), With<Running>>,
 ) -> Result {
 	for (action, align) in query.iter() {
-		let (entity, transform, mut impulse) = agents.get_mut(action)?;
+		let (entity, transform, mut impulse) = steerers.get_mut(action)?;
 		**impulse +=
 			*align_impulse(entity, transform.translation, align, boids.iter());
 	}

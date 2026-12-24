@@ -8,11 +8,11 @@ pub(crate) fn separate_impulse<'a, T>(
 	position: Vec3,
 	max_speed: MaxSpeed,
 	separate: &Separate<T>,
-	agents: impl IntoIterator<Item = (Entity, &'a Transform)>,
+	steerers: impl IntoIterator<Item = (Entity, &'a Transform)>,
 ) -> Impulse {
 	let mut average = Vec3::default();
 	let mut total = 0;
-	for (entity, transform) in agents.into_iter() {
+	for (entity, transform) in steerers.into_iter() {
 		let sq_dist = Vec3::distance_squared(position, transform.translation);
 		let sq_max = separate.radius * separate.radius;
 
@@ -46,15 +46,15 @@ mod test {
 		world.spawn(Transform::from_translation(Vec3::new(0., 0.05, 0.)));
 		world.spawn(Transform::from_translation(Vec3::new(0.2, 0., 0.)));
 
-		let mut agents = world.query::<(Entity, &Transform)>();
-		let agents = agents.iter(&world);
+		let mut steerers = world.query::<(Entity, &Transform)>();
+		let steerers = steerers.iter(&world);
 
 		separate_impulse(
 			entity,
 			Vec3::ZERO,
 			MaxSpeed(2.),
-			&Separate::<GroupSteerAgent>::default(),
-			agents,
+			&Separate::<GroupSteerer>::default(),
+			steerers,
 		)
 		.xpect_close(Vec3::new(-1.6174722, -1.1763434, 0.0));
 	}

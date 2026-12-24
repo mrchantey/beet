@@ -122,8 +122,9 @@ impl Plugin for ThreadPlugin {
 			.register_type::<crate::realtime::MockRealtime>()
 			.register_type::<crate::realtime::MockVoice>()
 			// speech through the audio api, as beet_av's speech seam
-			.register_type::<OpenAiSpeechSynth>()
-			.register_type::<OpenAiSpeechRecognizer>()
+			.register_type::<ModelSpeechSynth>()
+			.register_type::<SpeechProvider>()
+			.register_type::<ModelSpeechRecognizer>()
 			.install_types::<ModelStreamer>();
 
 		app

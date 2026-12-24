@@ -356,7 +356,7 @@ mod test {
 
 	#[derive(Component, Reflect)]
 	#[reflect(Component)]
-	struct GroupSteerAgent;
+	struct GroupSteerer;
 
 	#[derive(Component, Reflect)]
 	#[reflect(Component)]
@@ -370,7 +370,7 @@ mod test {
 
 		#[derive(Component, Reflect)]
 		#[reflect(Component)]
-		pub struct GroupSteerAgent;
+		pub struct GroupSteerer;
 	}
 
 	fn registry(
@@ -386,25 +386,25 @@ mod test {
 	#[crate::test]
 	fn names_by_crate_and_ident() {
 		let registry = registry(|registry| {
-			registry.register::<GroupSteerAgent>();
+			registry.register::<GroupSteerer>();
 		});
 		DefIds::default()
-			.of(&registry, TypeId::of::<GroupSteerAgent>())
+			.of(&registry, TypeId::of::<GroupSteerer>())
 			.unwrap()
 			.as_str()
-			.xpect_eq("org.beet.core#groupSteerAgent");
+			.xpect_eq("org.beet.core#groupSteerer");
 	}
 
 	#[crate::test]
 	fn names_generic_arguments() {
 		let registry = registry(|registry| {
-			registry.register::<Align<GroupSteerAgent>>();
+			registry.register::<Align<GroupSteerer>>();
 		});
 		DefIds::default()
-			.of(&registry, TypeId::of::<Align<GroupSteerAgent>>())
+			.of(&registry, TypeId::of::<Align<GroupSteerer>>())
 			.unwrap()
 			.as_str()
-			.xpect_eq("org.beet.core#alignGroupSteerAgent");
+			.xpect_eq("org.beet.core#alignGroupSteerer");
 	}
 
 	#[crate::test]
@@ -420,14 +420,14 @@ mod test {
 	#[crate::test]
 	fn prefers_a_declared_authority() {
 		let registry = registry(|registry| {
-			registry.register::<GroupSteerAgent>();
+			registry.register::<GroupSteerer>();
 		});
 		DefIds::default()
 			.with_authority("beet_core", "com.example.plugin")
-			.of(&registry, TypeId::of::<GroupSteerAgent>())
+			.of(&registry, TypeId::of::<GroupSteerer>())
 			.unwrap()
 			.as_str()
-			.xpect_eq("com.example.plugin#groupSteerAgent");
+			.xpect_eq("com.example.plugin#groupSteerer");
 	}
 
 	/// A registration spawned into a world enters its authority into the
@@ -438,19 +438,19 @@ mod test {
 		world
 			.resource::<AppTypeRegistry>()
 			.write()
-			.register::<GroupSteerAgent>();
+			.register::<GroupSteerer>();
 		let def_of = |world: &World| {
 			world
 				.resource::<DefIds>()
 				.of(
 					&world.resource::<AppTypeRegistry>().read(),
-					TypeId::of::<GroupSteerAgent>(),
+					TypeId::of::<GroupSteerer>(),
 				)
 				.unwrap()
 		};
 		def_of(&world)
 			.as_str()
-			.xpect_eq("org.beet.core#groupSteerAgent");
+			.xpect_eq("org.beet.core#groupSteerer");
 		world.spawn(
 			CrateRegistration::new(
 				"beet_core",
@@ -460,21 +460,21 @@ mod test {
 		);
 		def_of(&world)
 			.as_str()
-			.xpect_eq("com.example.plugin#groupSteerAgent");
+			.xpect_eq("com.example.plugin#groupSteerer");
 	}
 
 	#[crate::test]
 	fn refuses_two_types_on_one_name() {
 		let registry = registry(|registry| {
-			registry.register::<GroupSteerAgent>();
-			registry.register::<elsewhere::GroupSteerAgent>();
+			registry.register::<GroupSteerer>();
+			registry.register::<elsewhere::GroupSteerer>();
 		});
 		DefIds::default()
-			.of(&registry, TypeId::of::<GroupSteerAgent>())
+			.of(&registry, TypeId::of::<GroupSteerer>())
 			.unwrap_err()
 			.to_string()
 			.xpect_contains(
-				"both name the def id `org.beet.core#groupSteerAgent`",
+				"both name the def id `org.beet.core#groupSteerer`",
 			);
 	}
 
@@ -515,13 +515,13 @@ mod test {
 	#[crate::test]
 	fn reads_back_by_def() {
 		let registry = registry(|registry| {
-			registry.register::<GroupSteerAgent>();
+			registry.register::<GroupSteerer>();
 		});
 		DefIds::default()
-			.registration(&registry, &def_id!("org.beet.core#groupSteerAgent"))
+			.registration(&registry, &def_id!("org.beet.core#groupSteerer"))
 			.unwrap()
 			.unwrap()
 			.type_id()
-			.xpect_eq(TypeId::of::<GroupSteerAgent>());
+			.xpect_eq(TypeId::of::<GroupSteerer>());
 	}
 }

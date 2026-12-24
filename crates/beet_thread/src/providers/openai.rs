@@ -27,15 +27,11 @@ impl OpenAiProvider {
 	/// OpenAI Chat Completions API URL.
 	pub const COMPLETIONS_URL: &str =
 		"https://api.openai.com/v1/chat/completions";
-	/// OpenAI audio API's speech URL, text to speech.
-	pub const SPEECH_URL: &str = "https://api.openai.com/v1/audio/speech";
 	/// OpenAI audio API's transcriptions URL, speech to text.
 	pub const TRANSCRIPTIONS_URL: &str =
 		"https://api.openai.com/v1/audio/transcriptions";
-	/// GPT-4o Mini TTS - text to speech.
-	pub const GPT_4O_MINI_TTS: &str = "gpt-4o-mini-tts";
-	/// GPT-4o Mini Transcribe - speech to text.
-	pub const GPT_4O_MINI_TRANSCRIBE: &str = "gpt-4o-mini-transcribe";
+	/// GPT Transcribe - speech to text, a clip or a realtime session's turn.
+	pub const GPT_TRANSCRIBE: &str = "gpt-transcribe";
 
 	/// Returns an [`O11sStreamer`] configured for GPT-5.4 Mini
 	/// via the OpenResponses endpoint.

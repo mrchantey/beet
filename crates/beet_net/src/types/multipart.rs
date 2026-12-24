@@ -349,7 +349,7 @@ mod test {
 	#[beet_core::test]
 	fn encodes_a_form() {
 		let form = Multipart::default()
-			.with_part(MultipartPart::field("model", "whisper-1"))
+			.with_part(MultipartPart::field("model", "gpt-transcribe"))
 			.with_part(
 				MultipartPart::new(MediaBytes::new(MediaType::Wav, vec![1, 2]))
 					.with_name("file")

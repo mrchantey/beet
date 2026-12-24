@@ -6,14 +6,14 @@ use beet_core::prelude::*;
 /// to create somewhat cohesive movement, see [wander_impulse].
 ///
 /// A long-running action: stays [`Running`] while active, applying a
-/// wander impulse to the agent every frame.
+/// wander impulse to the steerer every frame.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Default, Component)]
 #[require(ContinueRun)]
 pub struct Wander {
 	/// The scalar to apply to the impulse
 	pub scalar: f32,
-	/// The distance from the agent to the outer wander circle
+	/// The distance from the steerer to the outer wander circle
 	pub outer_distance: f32,
 	/// The radius of the outer circle
 	pub outer_radius: f32,
@@ -70,12 +70,17 @@ impl Wander {
 
 pub(crate) fn wander(
 	mut rng: ResMut<FastRandom>,
-	mut agents: ActionOfQuery<(&Transform, &Velocity, &MaxSpeed, &mut Impulse)>,
+	mut steerers: ActionOfQuery<(
+		&Transform,
+		&Velocity,
+		&MaxSpeed,
+		&mut Impulse,
+	)>,
 	mut query: Query<(Entity, &mut Wander), With<Running>>,
 ) -> Result {
 	for (action, mut wander) in query.iter_mut() {
 		let (transform, velocity, max_speed, mut impulse) =
-			agents.get_mut(action)?;
+			steerers.get_mut(action)?;
 		**impulse += *wander_impulse(
 			&transform.translation,
 			&velocity,
@@ -99,7 +104,7 @@ mod test {
 
 		app.add_plugins(BeetSpatialPlugins).init_resource::<Time>();
 
-		let agent = app
+		let steerer = app
 			.world_mut()
 			.spawn((
 				Transform::default(),
@@ -116,7 +121,7 @@ mod test {
 		app.update_with_secs(1);
 
 		app.world()
-			.entity(agent)
+			.entity(steerer)
 			.get::<Transform>()
 			.unwrap()
 			.translation

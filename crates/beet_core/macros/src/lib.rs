@@ -475,8 +475,8 @@ pub fn derive_set_with(
 ///   (`org.beet.vnd.bevyecs`).
 /// - **The name** is the type's ident lower camel cased, the module path
 ///   dropped so a move renames nothing stored, each generic argument's ident
-///   appended upper camel cased (`Align<GroupSteerAgent>` as
-///   `alignGroupSteerAgent`).
+///   appended upper camel cased (`Align<GroupSteerer>` as
+///   `alignGroupSteerer`).
 /// - **The override**, `#[lexicon_def(def = "..")]`, names it verbatim, and
 ///   is required where the computed name passes 63 characters. A lexicon's
 ///   main def is written bare.

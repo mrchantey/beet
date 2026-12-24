@@ -16,14 +16,14 @@ pub(crate) use algo::*;
 use beet_core::prelude::*;
 pub use steer_target::*;
 
-type M = GroupSteerAgent;
+type M = GroupSteerer;
 
 /// Add all systems and types for the steer actions:
 /// - [`SteerTarget`]
 /// - [`MaxForce`]
 /// - [`MaxSpeed`]
 /// - [`ArriveRadius`]
-/// - [`GroupSteerAgent`]
+/// - [`GroupSteerer`]
 /// Required Resources:
 /// - [`Time`]
 pub fn steer_plugin(app: &mut App) {
@@ -54,7 +54,7 @@ pub fn steer_plugin(app: &mut App) {
 	.register_type::<MaxForce>()
 	.register_type::<MaxSpeed>()
 	.register_type::<ArriveRadius>()
-	.register_type::<GroupSteerAgent>();
+	.register_type::<GroupSteerer>();
 
 	let world = app.world_mut();
 	world.register_bundle::<SteerBundle>();

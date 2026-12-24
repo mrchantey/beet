@@ -11,7 +11,7 @@ pub struct DebugGroupSteerPlugin<M> {
 	phantom: PhantomData<M>,
 }
 
-impl Default for DebugGroupSteerPlugin<GroupSteerAgent> {
+impl Default for DebugGroupSteerPlugin<GroupSteerer> {
 	fn default() -> Self {
 		Self {
 			toggle_key: KeyCode::KeyD,

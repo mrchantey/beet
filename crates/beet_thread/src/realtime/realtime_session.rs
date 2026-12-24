@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename = "realtime")]
 pub struct RealtimeSession {
-	/// The model, ie `gpt-realtime`.
+	/// The model, ie `gpt-realtime-2.1`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub model: Option<SmolStr>,
 	/// What the model is told before anything is said.
@@ -68,7 +68,7 @@ pub struct RealtimeAudioOutput {
 /// The model transcribing the person's speech.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RealtimeTranscription {
-	/// The transcription model, ie `gpt-4o-mini-transcribe`.
+	/// The transcription model, ie `gpt-transcribe`.
 	pub model: SmolStr,
 }
 
@@ -123,17 +123,19 @@ pub struct RealtimeTool {
 
 impl RealtimeSession {
 	/// The model a session runs when none is named.
-	pub const MODEL: &str = "gpt-realtime";
+	pub const MODEL: &str = "gpt-realtime-2.1";
 	/// The provider's own voices.
 	pub const VOICES: &[&str] = &[
 		"alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse",
 		"marin", "cedar",
 	];
-	/// The model transcribing the person.
-	pub const TRANSCRIPTION_MODEL: &str = "gpt-4o-mini-transcribe";
-	/// How long a silence ends the person's speech. The provider's own
-	/// default, 200 ms, ends it at a pause within a sentence, ie between
-	/// "Stop." and what follows.
+	/// The model transcribing the person, each turn as voice detection ends
+	/// it. `gpt-live-transcribe` transcribes as they speak, and turns voice
+	/// detection off.
+	pub const TRANSCRIPTION_MODEL: &str = "gpt-transcribe";
+	/// How long a silence ends the person's speech. A shorter one, ie 200 ms,
+	/// ends it at a pause within a sentence, ie between "Stop." and what
+	/// follows.
 	pub const SILENCE_DURATION: Duration = Duration::from_millis(500);
 }
 
@@ -172,7 +174,7 @@ mod test {
 		})
 		.unwrap()
 		.xpect_eq(
-			r#"{"type":"realtime","model":"gpt-realtime","audio":{"input":{"transcription":{"model":"gpt-4o-mini-transcribe"},"noise_reduction":{"type":"near_field"},"turn_detection":{"type":"server_vad","create_response":false,"interrupt_response":false,"silence_duration_ms":500}},"output":{"voice":"marin"}},"tools":[{"type":"function","name":"silence","description":"say nothing","parameters":{"type":"object"}}],"tool_choice":"auto"}"#,
+			r#"{"type":"realtime","model":"gpt-realtime-2.1","audio":{"input":{"transcription":{"model":"gpt-transcribe"},"noise_reduction":{"type":"near_field"},"turn_detection":{"type":"server_vad","create_response":false,"interrupt_response":false,"silence_duration_ms":500}},"output":{"voice":"marin"}},"tools":[{"type":"function","name":"silence","description":"say nothing","parameters":{"type":"object"}}],"tool_choice":"auto"}"#,
 		);
 	}
 }

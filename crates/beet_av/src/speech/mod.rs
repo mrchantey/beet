@@ -3,7 +3,7 @@
 //! declares above whoever speaks or listens ([`SpeechQuery`]). To a caller
 //! each is a device it speaks through or listens from, so the seam is this
 //! crate's; a provider reaching a network implements it downstream, ie
-//! `beet_thread`'s OpenAI audio api, and the browser's speech is the
+//! `beet_thread`'s `ModelSpeechSynth`, and the browser's speech is the
 //! browser's, as its devices are.
 mod audio_clip;
 #[cfg(feature = "std")]

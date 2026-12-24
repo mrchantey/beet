@@ -60,7 +60,7 @@ pub mod prelude {
 	#[cfg(feature = "bevy_default")]
 	pub use crate::scenes::IkTarget;
 	#[cfg(feature = "bevy_default")]
-	pub use crate::scenes::SeekAgent2d;
+	pub use crate::scenes::Seeker2d;
 	#[cfg(feature = "bevy_default")]
 	pub use crate::scenes::SpaceScene;
 	#[cfg(feature = "bevy_default")]
