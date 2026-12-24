@@ -91,8 +91,7 @@ mod test {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn writes_out_owner_only() {
-		let dir = std::env::temp_dir()
-			.join(format!("beet-decrypt-{}", Timestamp::now().millis()));
+		let dir = TempDir::new().unwrap();
 		let out = dir.join("mail.toml");
 		let mut fixture = VerbWorld::new();
 		fixture.write("mail.toml.age", "a = 1\n").await;
@@ -102,13 +101,12 @@ mod test {
 				Request::from_cli_str(&format!(
 					"--vault={} --out={}",
 					fixture.uri("mail.toml.age"),
-					out.to_string_lossy()
+					out
 				)),
 			)
 			.await
 			.unwrap()
 			.xpect_contains("6 bytes");
 		fs_ext::read_to_string(&out).unwrap().xpect_eq("a = 1\n");
-		fs_ext::remove(&dir).unwrap();
 	}
 }

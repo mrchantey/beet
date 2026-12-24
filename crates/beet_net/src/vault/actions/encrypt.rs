@@ -122,8 +122,7 @@ mod test {
 
 	#[beet_core::test]
 	async fn encrypts_a_file_replacing_the_vault() {
-		let dir = std::env::temp_dir()
-			.join(format!("beet-encrypt-{}", Timestamp::now().millis()));
+		let dir = TempDir::new().unwrap();
 		let file = dir.join("cert.pem");
 		fs_ext::write(&file, "A=file\n").unwrap();
 		let mut fixture = VerbWorld::new();
@@ -134,7 +133,7 @@ mod test {
 				VaultEncrypt,
 				Request::from_cli_str(&format!(
 					"--vault={uri} --file={}",
-					file.to_string_lossy()
+					file
 				)),
 			)
 			.await
@@ -169,7 +168,7 @@ mod test {
 				VaultEncrypt,
 				Request::from_cli_str(&format!(
 					"--vault={uri} --file={} --group=theirs",
-					file.to_string_lossy()
+					file
 				)),
 			)
 			.await
@@ -186,13 +185,12 @@ mod test {
 				VaultEncrypt,
 				Request::from_cli_str(&format!(
 					"--vault={uri} --file={} --group=nope",
-					file.to_string_lossy()
+					file
 				)),
 			)
 			.await
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`theirs`");
-		fs_ext::remove(&dir).unwrap();
 	}
 }

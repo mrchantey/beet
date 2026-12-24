@@ -39,14 +39,11 @@ async fn verifies_client() {
 		return;
 	};
 	let base = base.trim_end_matches('/').to_string();
-	// fixed ports above the per-test smoketest ranges
-	let mut page = DrivenPage::new_with(
-		Client::default()
-			.with_driver_port(8394)
-			.with_websocket_port(8395),
-	)
-	.await
-	.unwrap();
+	// a fixed port above the per-test smoketest ranges
+	let mut page =
+		DrivenPage::new_with(Client::default().with_driver_port(8394))
+			.await
+			.unwrap();
 	// a deployed Worker answers a cold write in up to about 5s, longer when
 	// a request waits out an isolate's stale turn (`FetchSlot::STALE`)
 	page.set_timeout(Duration::from_secs(30));

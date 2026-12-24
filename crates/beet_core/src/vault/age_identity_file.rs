@@ -317,8 +317,8 @@ mod test {
 	#[crate::test]
 	fn refuses_a_file_readable_by_others() {
 		use std::os::unix::fs::PermissionsExt;
-		let path = std::env::temp_dir()
-			.join(format!("beet-age-loose-{}.txt", Timestamp::now().millis()));
+		let dir = TempDir::new().unwrap();
+		let path = dir.path().join("loose.txt");
 		let mut file = AgeIdentityFile::default();
 		file.push(AgeIdentity::generate());
 		file.write(&path).unwrap();
@@ -329,8 +329,7 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("readable by others")
-			.xpect_contains(format!("chmod 600 {}", path.display()));
-		std::fs::remove_file(&path).unwrap();
+			.xpect_contains(format!("chmod 600 {path}"));
 	}
 
 	#[crate::test]
@@ -348,8 +347,8 @@ mod test {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[crate::test]
 	fn discover_prefers_env_then_config_files() {
-		let dir = std::env::temp_dir()
-			.join(format!("beet-age-{}", Timestamp::now().millis()));
+		let temp = TempDir::new().unwrap();
+		let dir: &std::path::Path = temp.as_ref();
 		let previous_xdg = env_ext::var("XDG_CONFIG_HOME").ok();
 		// SAFETY: test-only; no other test reads these variables
 		unsafe {
@@ -426,6 +425,5 @@ mod test {
 			}
 			.unwrap();
 		}
-		fs_ext::remove(&dir).unwrap();
 	}
 }

@@ -21,10 +21,6 @@ pub struct Client {
 	/// Port the driver process listens on. Concurrent drivers (eg parallel
 	/// tests) each need their own.
 	driver_port: u16,
-	/// Port to serve bidi websockets on.
-	/// this is for geckodriver only, chromedriver uses
-	/// the same `driver_port`.
-	websocket_port: u16,
 	/// Log verbosity for the driver process.
 	log_level: LogLevel,
 }
@@ -49,7 +45,6 @@ impl Default for Client {
 	fn default() -> Self {
 		Self {
 			driver_port: DEFAULT_WEBDRIVER_PORT,
-			websocket_port: DEFAULT_WEBDRIVER_SESSION_PORT,
 			host: SmolStr::new_static("http://127.0.0.1"),
 			driver: default(),
 			log_level: LogLevel::Warn,
@@ -111,13 +106,13 @@ impl Default for NewSessionOptions {
 }
 
 impl Client {
-	/// A client on OS-assigned free driver/websocket ports, so concurrently
-	/// running tests, harnesses and test binaries never fight over one driver
-	/// process. See [`HttpServer::free_port`] for the (rare) race.
+	/// A client on an OS-assigned free driver port, so concurrently running
+	/// tests, harnesses and test binaries never fight over one driver process.
+	/// See [`HttpServer::free_port`] for the race, here only as long as a
+	/// driver takes to start.
 	pub fn unique() -> Result<Self> {
 		Self::default()
 			.with_driver_port(HttpServer::free_port()?)
-			.with_websocket_port(HttpServer::free_port()?)
 			.xok()
 	}
 
@@ -413,7 +408,10 @@ impl ClientProcess {
 		let mut command = Command::new("geckodriver");
 		command
 			.arg(format!("--port={}", opts.driver_port))
-			.arg(format!("--websocket-port={}", opts.websocket_port))
+			// Firefox binds a port of its own for bidi, which the session it
+			// opens names: one picked here would be free for any server to
+			// take until the browser is up
+			.arg("--websocket-port=0")
 			.arg(format!("--log={}", match opts.log_level {
 				LogLevel::Info => "info",
 				LogLevel::Debug => "debug",

@@ -65,18 +65,14 @@ mod test {
 	/// Two calls append two identities, neither printed.
 	#[beet_core::test]
 	async fn appends_and_never_overwrites() {
-		let dir = std::env::temp_dir()
-			.join(format!("beet-keygen-{}", Timestamp::now().millis()));
+		let dir = TempDir::new().unwrap();
 		let path = dir.join("keys.txt");
 		let mut fixture = VerbWorld::new();
 		for count in 1..=2 {
 			let text = fixture
 				.call_str(
 					VaultKeygen,
-					Request::from_cli_str(&format!(
-						"--out={}",
-						path.to_string_lossy()
-					)),
+					Request::from_cli_str(&format!("--out={path}")),
 				)
 				.await
 				.unwrap();
@@ -87,6 +83,5 @@ mod test {
 				.xpect_contains(AgeIdentity::PREFIX);
 			AgeIdentityFile::read(&path).unwrap().len().xpect_eq(count);
 		}
-		fs_ext::remove(&dir).unwrap();
 	}
 }
