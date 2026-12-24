@@ -103,10 +103,11 @@ where
 	(out_handler, CallRx { recv, guard })
 }
 
-/// The caller's half of a call: awaiting it yields the output, and dropping it
-/// unresolved cancels the call, its [`CancelGuard`] cancelling the
-/// [`CancelToken`] the callee races against.
-struct CallRx<Out> {
+/// The caller's half of a call already started
+/// ([`start_call`](EntityWorldMutActionExt::start_call)): awaiting it yields
+/// the output, and dropping it unresolved cancels the call, its [`CancelGuard`]
+/// cancelling the [`CancelToken`] the callee races against.
+pub struct CallRx<Out> {
 	recv: OnceValueRx<Result<Out>>,
 	guard: CancelGuard,
 }
@@ -115,7 +116,10 @@ impl<Out> CallRx<Out> {
 	/// Awaits the output with the caller counted idle: the callee's own task
 	/// carries the work, so a chain of calls parked on an idle leaf, ie a
 	/// person's turn, lets the world settle.
-	async fn wait(self) -> Result<Out> {
+	///
+	/// # Errors
+	/// Errors as the call does, or as interrupted where it was stopped.
+	pub async fn wait(self) -> Result<Out> {
 		let Self { recv, guard } = self;
 		let output = AsyncSpawner::idle(recv.wait()).await;
 		// released once the output has landed, when there is nothing left to stop
@@ -194,6 +198,20 @@ pub impl EntityWorldMut<'_> {
 		input: Input,
 	) -> impl Future<Output = Result<Out>> {
 		call_polling::<Input, Out>(self, input)
+	}
+
+	/// Start an action call now, answering its [`CallRx`]. A parent running
+	/// several children starts each in one world access, so no clock or
+	/// observer sees some begun and others not.
+	///
+	/// # Errors
+	/// Errors if the entity serves no matching signature or the call fails to
+	/// start.
+	fn start_call<Input: 'static + Send + Sync, Out: 'static + Send + Sync>(
+		&mut self,
+		input: Input,
+	) -> Result<CallRx<Out>> {
+		call_with_oneshot::<Input, Out>(self, input)
 	}
 
 	fn call_with<Input: 'static + Send + Sync, Out: 'static + Send + Sync>(

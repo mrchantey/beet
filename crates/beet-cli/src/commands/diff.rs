@@ -12,6 +12,9 @@ use beet::prelude::*;
 /// ([`SceneDiff`]), each at the `path:line` its source writes it, read by
 /// parsing both sources again.
 ///
+/// Where `--before` is a release, the version releasing `--after` over it
+/// takes ([`NextRelease`]) and each change to what a dependent relies on.
+///
 /// `--view` loads both from their records and paints every public page of
 /// each as plain charcell at `--cols` with each island's fallback, so it
 /// renders the same on every machine, answering per route, changed routes
@@ -172,6 +175,10 @@ pub struct PackageDiff {
 	pub after: String,
 	/// Each difference, files, scenes, load sets then components.
 	pub differences: Vec<DiffEntry>,
+	/// Where `before` is a release with no prerelease, the release `after`
+	/// would be over it.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub release: Option<NextRelease>,
 	/// Under `--view`, every route either paints, changed routes first.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub views: Vec<RouteView>,
@@ -270,6 +277,7 @@ impl PackageDiff {
 			before: before.label.clone(),
 			after: after.label.clone(),
 			differences,
+			release: after.release_over(before).await?,
 			views: Vec::new(),
 			images: Vec::new(),
 			patches: Vec::new(),
@@ -434,6 +442,7 @@ impl PackageDiff {
 			<>
 				<p>{summary}</p>
 				<ul>{items}</ul>
+				{self.release.as_ref().map(crate::commands::next_release)}
 				{self.patches_scene()}
 				{self.views_scene()}
 				{self.images_scene()}
@@ -645,6 +654,31 @@ impl DiffSide {
 			name: compiled.package.name,
 			variant: PackageVariant::Branch(compiled.branch),
 		}
+		.xok()
+	}
+
+	/// The release this side would be over `before`, `None` where that is no
+	/// release a version follows from.
+	async fn release_over(&self, before: &Self) -> Result<Option<NextRelease>> {
+		let PackageVariant::Version(newest) = &before.variant else {
+			return None.xok();
+		};
+		if newest.is_prerelease() {
+			return None.xok();
+		}
+		let basis = ReleaseBasis::between(
+			newest.clone(),
+			(&before.space, &before.record),
+			(&self.space, &self.record),
+		)
+		.await?;
+		let declared = self.record.get::<Package>()?.version;
+		NextRelease {
+			package: self.name.clone(),
+			version: basis.version(&declared),
+			basis,
+		}
+		.xsome()
 		.xok()
 	}
 
@@ -880,7 +914,8 @@ mod test {
 			.text()
 			.await
 			.unwrap()
-			.xpect_contains("sources is release 0.1.0");
+			.xpect_contains("sources is release 0.1.0")
+			.xpect_contains("released now: clean@0.1.0, unchanged from 0.1.0");
 
 		fs_ext::write(
 			path("routes/about.md"),

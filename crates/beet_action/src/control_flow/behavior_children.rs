@@ -232,6 +232,37 @@ impl BehaviorChildren<'_, '_> {
 			.flatten()
 	}
 
+	/// Starts a call of each of `steps` with a clone of `input`, every one in
+	/// the same world access, answering each call's output as it lands. Siblings
+	/// so begin at one instant on their clock, however busy the machine is.
+	pub async fn start_all<Input, Out>(
+		world: &AsyncWorld,
+		steps: Vec<Entity>,
+		input: &Input,
+	) -> impl Iterator<Item = impl Future<Output = Result<Out>> + use<Input, Out>>
+	+ use<Input, Out>
+	where
+		Input: 'static + Send + Sync + Clone,
+		Out: 'static + Send + Sync,
+	{
+		let input = input.clone();
+		world
+			.with(move |world: &mut World| {
+				steps
+					.into_iter()
+					.map(|step| {
+						// a sibling's start may have despawned it
+						world
+							.get_entity_mut(step)?
+							.start_call::<Input, Out>(input.clone())
+					})
+					.collect::<Vec<_>>()
+			})
+			.await
+			.into_iter()
+			.map(|call| async move { call?.wait().await })
+	}
+
 	/// Why each of `steps` could not serve a call, one indented line each: its
 	/// action's signatures, else that it carries no action at all.
 	fn describe(&self, steps: impl Iterator<Item = Entity>) -> String {
@@ -326,5 +357,45 @@ mod test {
 			)
 			.unwrap();
 		steps.unwrap().xpect_empty();
+	}
+
+	/// Every step has started by the time the calls are answered, before any
+	/// is awaited, and one despawned by a sibling's start errors alone.
+	#[beet_core::test]
+	async fn starts_steps_together() {
+		let mut world = AsyncPlugin::world();
+		let started = Store::<u32>::default();
+		let step = |world: &mut World| {
+			let started = started.clone();
+			world
+				.spawn(Action::<(), Outcome>::new_pure(
+					move |_: ActionContext| {
+						started.set(started.get() + 1);
+						Outcome::PASS.xok()
+					},
+				))
+				.id()
+		};
+		let gone = world.spawn_empty().id();
+		world.despawn(gone);
+		let steps = vec![step(&mut world), gone, step(&mut world)];
+		let counted = started.clone();
+		world
+			.run_async_local_then(move |world: AsyncWorld| async move {
+				let calls = BehaviorChildren::start_all::<(), Outcome>(
+					&world,
+					steps,
+					&(),
+				)
+				.await
+				.collect::<Vec<_>>();
+				counted.get().xpect_eq(2);
+				async_ext::join_all(calls).await
+			})
+			.await
+			.into_iter()
+			.map(|call| call.is_ok())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![true, false, true]);
 	}
 }

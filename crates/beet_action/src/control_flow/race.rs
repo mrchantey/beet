@@ -3,8 +3,8 @@ use beet_core::prelude::*;
 
 /// Race control-flow component.
 ///
-/// Runs all child actions concurrently with a clone of the same input,
-/// resolving with the outcome of the first to finish, pass or fail, and
+/// Runs all child actions concurrently with a clone of the same input, every
+/// one started at the same instant on its clock, resolving with the outcome of the first to finish, pass or fail, and
 /// dropping the rest, which stops each at its next await (a dropped call
 /// cancels its callee). A child erroring first is the race's error. With no
 /// children it passes the input.
@@ -39,16 +39,10 @@ where
 	let world = cx.world().clone();
 	let input = cx.input;
 
-	let calls = children.into_iter().map(|child| {
-		let world = world.clone();
-		let input = input.clone();
-		async move {
-			world
-				.entity(child)
-				.call::<Input, Outcome<Input, Output>>(input)
-				.await
-		}
-	});
+	let calls = BehaviorChildren::start_all::<Input, Outcome<Input, Output>>(
+		&world, children, &input,
+	)
+	.await;
 
 	async_ext::race_all(calls)
 		.await

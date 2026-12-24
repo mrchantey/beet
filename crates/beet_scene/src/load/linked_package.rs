@@ -1090,7 +1090,7 @@ mod test {
 			.await
 			.unwrap()
 			.unwrap();
-		let releaser = PackageReleaser::new(pds.clone());
+		let releaser = PackageReleaser::new(default(), pds.clone());
 		let release = releaser.release(&package.strong_ref()).await.unwrap();
 		releaser.publish(&release.record, false).await.unwrap();
 		for (pds, variant, collection) in [
@@ -1215,7 +1215,7 @@ mod test {
 			.await
 			.unwrap()
 			.unwrap();
-		let releaser = PackageReleaser::new(pds.clone());
+		let releaser = PackageReleaser::new(default(), pds.clone());
 		let release = releaser.release(&package.strong_ref()).await.unwrap();
 		releaser.publish(&release.record, false).await.unwrap();
 		// the version rewritten in the public repo, `latest` left alone

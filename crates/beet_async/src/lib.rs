@@ -118,10 +118,12 @@ mod tests {
 	use bevy::platform::sync::atomic::Ordering;
 	use bevy::tasks::AsyncComputeTaskPool;
 
-	/// Updates `app` until `done` holds, at most 1000 times: a detached task
-	/// only progresses once the task pool polls it, which one tick races.
+	/// Updates `app` until `done` holds, failing only past a bound no machine
+	/// reaches: a detached task progresses once the task pool polls it, which
+	/// a busy one may put off for any number of updates.
 	fn update_until(app: &mut App, done: impl Fn() -> bool) {
-		for _ in 0..1000 {
+		let started = std::time::Instant::now();
+		while started.elapsed() < std::time::Duration::from_secs(30) {
 			app.update();
 			if done() {
 				return;

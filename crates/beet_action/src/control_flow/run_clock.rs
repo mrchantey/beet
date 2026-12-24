@@ -33,8 +33,9 @@
 //! ([`RunClock::LIVE_HOLD`]) then lets time flow on, as it does for a person
 //! watching, catching up on the next update. A bake's clock
 //! ([`ClockLimit::Unbounded`]) jumps from wake to wake without waiting on
-//! real time, holding for as long as work takes, and names a run that never
-//! ends ([`RunClock::endless`]).
+//! real time, holding while anything beneath it works, from its first run's
+//! start and for as long as that takes, and names a run that never ends
+//! ([`RunClock::endless`]).
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -131,12 +132,22 @@ impl RunStarted {
 	/// When on its clock the run started.
 	pub fn at(&self) -> Duration { self.0 }
 
-	/// Stamps the run of `entity` as starting now on its clock, where it has
-	/// one: a world with no global entity, or no [`ActionPlugin`], has none.
+	/// Stamps the run of `entity` as starting now on its clock, no longer idle,
+	/// where it has one: a world with no global entity, or no [`ActionPlugin`], has none.
 	pub(crate) fn stamp(mut entity: EntityWorldMut) {
-		if let Ok(Ok(now)) =
-			entity.try_with_state::<ClockQuery, _>(|id, clocks| clocks.now(id))
-		{
+		let Ok(Ok(clock)) = entity
+			.try_with_state::<ClockQuery, _>(|id, clocks| clocks.clock(id))
+		else {
+			return;
+		};
+		let now = entity.world_scope(|world| {
+			world.get_mut::<RunClock>(clock).map(|mut clock| {
+				// a clock with a run just started has something to do
+				clock.idle_updates = 0;
+				clock.now
+			})
+		});
+		if let Some(now) = now {
 			entity.insert(Self(now));
 		}
 	}
@@ -207,8 +218,9 @@ impl RunClock {
 	pub fn endless(&self) -> Option<Entity> { self.endless }
 
 	/// Advance by `feed`, the time the clock above moved, given whether
-	/// anything is still working in the runs it last ended and every run
-	/// waiting on it, answering the runs due now.
+	/// anything is still working, in the runs a live clock last ended or
+	/// anywhere beneath a bake's, and every run waiting on it, answering the
+	/// runs due now.
 	fn step(
 		&mut self,
 		feed: Duration,
@@ -222,19 +234,21 @@ impl RunClock {
 			self.behind += feed.mul_f32(self.speed.max(0.));
 		}
 
-		// 1. hold while what the last ends set off works
-		if let Some(hold) = &mut self.hold {
-			if working {
+		// 1. hold while what the last ends set off works, a bake for any work
+		// beneath it and for as long as it takes, its baker bounding it, since
+		// a run still starting has yet to say when it wakes
+		if working {
+			let updates = self.hold.as_mut().map(|hold| {
 				hold.updates += 1;
-				// a bake holds for as long as work takes, its baker bounding it
-				if self.limit == ClockLimit::Unbounded
-					|| hold.updates <= Self::LIVE_HOLD
-				{
-					return Vec::new();
-				}
+				hold.updates
+			});
+			if self.limit == ClockLimit::Unbounded
+				|| updates.is_some_and(|updates| updates <= Self::LIVE_HOLD)
+			{
+				return Vec::new();
 			}
-			self.hold = None;
 		}
+		self.hold = None;
 
 		// 2. the next wake, if the clock may reach it
 		let next = wakes.iter().map(|(_, at)| *at).min();
@@ -309,8 +323,11 @@ impl RunClock {
 				.unwrap_or(feed);
 			let trees = world
 				.get::<RunClock>(clock)
-				.and_then(|run_clock| run_clock.hold.as_ref())
-				.map(|hold| hold.trees.clone())
+				.map(|run_clock| match (run_clock.limit, &run_clock.hold) {
+					(ClockLimit::Unbounded, _) => vec![clock],
+					(ClockLimit::Elapsed, Some(hold)) => hold.trees.clone(),
+					(ClockLimit::Elapsed, None) => Vec::new(),
+				})
 				.unwrap_or_default();
 			let working = world.with_state::<ClockQuery, _>(|query| {
 				trees.iter().any(|tree| !query.working(*tree).is_empty())
@@ -592,6 +609,42 @@ mod test {
 		step(&mut clock, 0, &[]);
 		clock.is_idle().xpect_true();
 		clock.now().xpect_eq(Duration::from_secs(90));
+	}
+
+	/// A bake waits for a run still starting before its first wake, which a
+	/// live clock flows past.
+	#[beet_core::test]
+	fn a_bake_holds_before_its_first_wake() {
+		let entity = Entity::PLACEHOLDER;
+		let mut clock = RunClock::bake();
+		clock
+			.step(Duration::ZERO, true, &[(entity, millis(10))])
+			.xpect_empty();
+		clock.now().xpect_eq(Duration::ZERO);
+		step(&mut clock, 0, &[(entity, millis(10))]).xpect_eq(vec![entity]);
+		let mut live = RunClock::default();
+		live.step(millis(10), true, &[(entity, millis(10))])
+			.xpect_eq(vec![entity]);
+	}
+
+	/// A run starting ends its clock's idle count, so a bake never takes it
+	/// for one that has long had nothing to wake it.
+	#[beet_core::test]
+	fn a_start_is_not_idle() {
+		let mut world = (MinimalPlugins, ActionPlugin).into_world();
+		let clock = world.spawn(RunClock::bake()).id();
+		for _ in 0..3 {
+			world.update_local();
+		}
+		world.get::<RunClock>(clock).unwrap().is_idle().xpect_true();
+		world
+			.entity_mut(clock)
+			.with_child(Running::<Outcome>::new(OutHandler::default()));
+		world
+			.get::<RunClock>(clock)
+			.unwrap()
+			.is_idle()
+			.xpect_false();
 	}
 
 	#[beet_core::test]

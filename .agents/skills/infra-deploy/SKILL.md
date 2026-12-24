@@ -22,7 +22,8 @@ Each stage is two computes over one package store and one database:
 
 1. Hydrate both asset trees with `just beet-shared pull` and `just site-shared pull`. The release publishes what the checkout holds, and stale source assets ship silently. The deploy builds its own runtimes, so a pull is not a substitute for a build.
 2. Check for changes against the source of the last deployed release, not just against this branch. If the infra code or deploy render changed, [compare the rendered configs](operations.md#compare-rendered-configs) before applying. Recheck the baseline against prod before the prod step.
-3. Run the chosen deploy command with `--dry-run` before applying. If it requires `--elevated`, relay the refusal verbatim and let the operator run the command it prints. Do not handle MFA or dashboard login for them. Destroy uses the same credential gate, so confirm the operator can help if dev teardown is refused. The site uses `site/secrets.toml`, not a `.env` file.
+3. Leave the `version` in `site/main.bsx` alone. A release takes the version its changes require ([package versions](../../../site/routes/docs/versions.md)), and the declared one is only a floor, written by the operator to go higher.
+4. Run the chosen deploy command with `--dry-run` before applying. If it requires `--elevated`, relay the refusal verbatim and let the operator run the command it prints. Do not handle MFA or dashboard login for them. Destroy uses the same credential gate, so confirm the operator can help if dev teardown is refused. The site uses `site/secrets.toml`, not a `.env` file.
 
 ## 1. Local
 

@@ -1462,7 +1462,17 @@ impl PackageCompiler {
 
 	/// A resolver of addresses for the account this compiles into.
 	pub fn resolver(&self) -> PackageResolver {
-		PackageResolver::new(self.pds.clone(), self.directory.clone())
+		PackageResolver::new(
+			self.parsers.clone(),
+			self.pds.clone(),
+			self.directory.clone(),
+		)
+	}
+
+	/// A releaser of what this compiles, reading other accounts as it does.
+	pub fn releaser(&self) -> PackageReleaser {
+		PackageReleaser::new(self.parsers.clone(), self.pds.clone())
+			.with_directory(self.directory.clone())
 	}
 
 	/// A loader of the package `name`'s space this compiles into, fetching

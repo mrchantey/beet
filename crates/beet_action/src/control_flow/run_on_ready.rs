@@ -29,13 +29,49 @@ impl RunOnReady {
 	/// once it does. An [`Outcome`] is a branch rather than an error, so a
 	/// `Fail` resolves `Ok` too.
 	pub async fn call(entity: &AsyncEntity) -> Result {
-		match entity
-			.get(|meta: &ActionMeta| meta.matches::<(), Outcome>())
+		entity
+			.with(|mut entity| Self::start(&mut entity))
 			.await
-			.unwrap_or(false)
+			.flatten()?
+			.wait()
+			.await
+	}
+
+	/// Start `entity`'s behavior now as [`Self::call`] does, answering the wait
+	/// for its end, so several start in one world access and begin at the same
+	/// instant on their clock.
+	///
+	/// # Errors
+	/// Errors where the entity has no such behavior, or it fails to start.
+	pub fn start(entity: &mut EntityWorldMut) -> Result<ReadyRun> {
+		match entity
+			.get::<ActionMeta>()
+			.is_some_and(|meta| meta.matches::<(), Outcome>())
 		{
-			true => entity.call::<(), Outcome>(()).await.map(|_| ()),
-			false => entity.call::<(), ()>(()).await,
+			true => ReadyRun::Outcome(entity.start_call(())?),
+			false => ReadyRun::Unit(entity.start_call(())?),
+		}
+		.xok()
+	}
+}
+
+/// A behavior [`RunOnReady::start`] began, dropped to stop it.
+pub enum ReadyRun {
+	/// One answering an [`Outcome`].
+	Outcome(CallRx<Outcome>),
+	/// One answering nothing.
+	Unit(CallRx<()>),
+}
+
+impl ReadyRun {
+	/// Resolves once the behavior ends, whatever its [`Outcome`].
+	///
+	/// # Errors
+	/// Errors as the behavior does.
+	pub async fn wait(self) -> Result {
+		match self {
+			Self::Outcome(call) => call.wait().await.map(|_| ()),
+			Self::Unit(call) => call.wait().await,
 		}
 	}
 }

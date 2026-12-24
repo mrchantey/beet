@@ -3,7 +3,8 @@ use beet_core::prelude::*;
 
 /// Parallel control-flow component.
 ///
-/// Runs all child actions concurrently with a clone of the same input.
+/// Runs all child actions concurrently with a clone of the same input, every
+/// one started at the same instant on its clock.
 /// Returns the first [`Outcome::Fail`] if any child fails, otherwise
 /// [`Outcome::Pass`] with the original input once all children pass.
 ///
@@ -40,22 +41,17 @@ where
 	let world = cx.world().clone();
 	let input = cx.input;
 
-	// resolved up-front by the shared query, so they all run concurrently; a
-	// fail short-circuits the join as an `Err` beside a child's error, so
+	// a fail short-circuits the join as an `Err` beside a child's error, so
 	// either drops the rest
-	let calls = children.into_iter().map(|child| {
-		let world = world.clone();
-		let input = input.clone();
-		async move {
-			match world
-				.entity(child)
-				.call::<Input, Outcome<Input, Output>>(input)
-				.await
-			{
-				Ok(Outcome::Pass(_)) => Ok(()),
-				Ok(fail) => Err(Ok(fail)),
-				Err(err) => Err(Err(err)),
-			}
+	let calls = BehaviorChildren::start_all::<Input, Outcome<Input, Output>>(
+		&world, children, &input,
+	)
+	.await
+	.map(|call| async move {
+		match call.await {
+			Ok(Outcome::Pass(_)) => Ok(()),
+			Ok(fail) => Err(Ok(fail)),
+			Err(err) => Err(Err(err)),
 		}
 	});
 

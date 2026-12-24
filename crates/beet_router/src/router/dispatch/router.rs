@@ -19,7 +19,7 @@ use beet_net::prelude::*;
 /// `Reflect` is derived unconditionally: reflection works on no_std and is wanted
 /// there for scene loading.
 #[derive(Debug, Default, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, SceneMeta)]
 #[require(Action<Request, Response> = Router::action().with_meta(ActionMeta::of::<Self, Request, Response>()))]
 // a router is a url space: its subtree's routes are rooted at it and no ancestor
 // segment prepends, so a site mounted under a command route keeps its own urls
@@ -68,6 +68,7 @@ pub fn find_router(
 /// [`PathPartial`] (carrying a default [`Slot`](beet_core::prelude::SlotTarget) for
 /// the declared children) at build time, with no component left to re-fire on reload.
 #[template]
+#[reflect(SceneMeta)]
 pub fn Route(
 	/// The route path pattern, eg `docs/*rest?`; defaults to the root.
 	#[prop]

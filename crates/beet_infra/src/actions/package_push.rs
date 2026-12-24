@@ -70,7 +70,7 @@ pub async fn PackagePush(
 	let pds = PackageLoader::writable_pds(&source)?;
 	let pds_store = source.with_subfolder(PackageLoader::PDS_FOLDER);
 	let compiled = PackagePush::compile(
-		parsers,
+		parsers.clone(),
 		registration,
 		pds.clone(),
 		&source,
@@ -91,7 +91,7 @@ pub async fn PackagePush(
 	// release in the space, then publish into the store as its home: a
 	// release the store already holds, from this checkout or another, is
 	// served again, which after a rollback is a rollforward
-	let releaser = PackageReleaser::new(pds)
+	let releaser = PackageReleaser::new(parsers, pds)
 		.with_directory(PdsDirectory::network_or_offline())
 		.with_public(reach.repo());
 	let released = releaser.release(&compiled.package_record).await?;

@@ -60,7 +60,7 @@ Each tag is an entity and its head, the type it most is, its attributes that typ
 
 A package is an atproto space of its account, its private working home, and three records describe it there. A branch record is the working files, every path naming its blob, rewritten by every edit. A package record is that branch compiled: every document's scene by path, what each document needs loaded with it, and the meta the package's plugins hoisted. A release is a package record frozen under its version and never rewritten, and the newest without a prerelease is also `latest`.
 
-Releasing keeps a version in the space, so it may stay private. Publishing copies a release byte for byte, with every scene and blob it names, to the account's public repo, where anyone can read it. Every reference is a content id, so a release's own id commits to the whole version, and a runtime can check that what it fetched is what was released.
+Releasing keeps a version in the space, so it may stay private, numbered by what changed ([Package versions](/docs/versions)). Publishing copies a release byte for byte, with every scene and blob it names, to the account's public repo, where anyone can read it. Every reference is a content id, so a release's own id commits to the whole version, and a runtime can check that what it fetched is what was released.
 
 ## Loading
 

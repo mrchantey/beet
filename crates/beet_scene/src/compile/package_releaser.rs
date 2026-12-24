@@ -46,10 +46,11 @@ use beet_net::prelude::*;
 /// 	.insert(&fwd_path!("todos/main.bsx"), r#"<Package name="todos" version="1.0.0"/>"#)
 /// 	.await?;
 /// let pds = PackageLoader::local_pds(&source);
-/// let compiled = PackageCompiler::new(DocParsers::of(&ScenePlugin.into_world()), pds.clone())
+/// let parsers = DocParsers::of(&ScenePlugin.into_world());
+/// let compiled = PackageCompiler::new(parsers.clone(), pds.clone())
 /// 	.compile(&source, &fwd_path!("todos/main.bsx"))
 /// 	.await?;
-/// let releaser = PackageReleaser::new(pds);
+/// let releaser = PackageReleaser::new(parsers, pds);
 /// let release = releaser.release(&compiled.package_record).await?;
 /// release.record.uri.to_string().xpect_contains("/org.beet.release/todos:1.0.0");
 /// let published = releaser.publish(&release.record, false).await?;
@@ -58,8 +59,10 @@ use beet_net::prelude::*;
 /// # })
 /// # .unwrap();
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PackageReleaser {
+	/// What this binary reads, a dependency resolved to a release it can.
+	parsers: DocParsers,
 	pds: Pds,
 	/// Where a publish writes, the account's own public repo when `None`.
 	public: Option<Pds>,
@@ -72,9 +75,11 @@ impl PackageReleaser {
 	/// `<package>:latest`, the one release rkey written by put.
 	pub const LATEST: &'static str = "latest";
 
-	/// A releaser over the account `pds` is a repo of.
-	pub fn new(pds: Pds) -> Self {
+	/// A releaser over the account `pds` is a repo of, its binary reading
+	/// what `parsers` does.
+	pub fn new(parsers: DocParsers, pds: Pds) -> Self {
 		Self {
+			parsers,
 			pds,
 			public: None,
 			directory: default(),
@@ -105,7 +110,11 @@ impl PackageReleaser {
 
 	/// The resolver of this account's dependencies.
 	fn resolver(&self) -> PackageResolver {
-		PackageResolver::new(self.pds.clone(), self.directory.clone())
+		PackageResolver::new(
+			self.parsers.clone(),
+			self.pds.clone(),
+			self.directory.clone(),
+		)
 	}
 
 	/// The rkey of `package`'s `latest` release.
@@ -151,6 +160,32 @@ impl PackageReleaser {
 				_ => self.create(frozen, basis).await,
 			}
 		})
+	}
+
+	/// What [`release`](Self::release) would answer for `package_record`,
+	/// writing nothing: the version it would take and why.
+	///
+	/// ## Errors
+	/// Errors as [`release`](Self::release) does.
+	pub async fn preview(
+		&self,
+		package_record: &StrongRef,
+	) -> Result<NextRelease> {
+		let report = Self {
+			pds: self.pds.dry(),
+			public: self.public.as_ref().map(Pds::dry),
+			..self.clone()
+		}
+		.release(package_record)
+		.await?;
+		NextRelease {
+			package: report.package.name,
+			version: report.package.version,
+			basis: report.basis.ok_or_else(|| {
+				bevyhow!("a release says what it follows from")
+			})?,
+		}
+		.xok()
 	}
 
 	/// The newest release of `package` with no prerelease and the repo
@@ -960,7 +995,7 @@ mod test {
 	}
 
 	fn releaser(source: &BlobStore) -> PackageReleaser {
-		PackageReleaser::new(PackageLoader::local_pds(source))
+		PackageReleaser::new(default(), PackageLoader::local_pds(source))
 	}
 
 	fn public(source: &BlobStore) -> Pds {
@@ -1524,10 +1559,13 @@ mod test {
 		let source = todos("1.0.0").await;
 		let released = release(&source).await.unwrap();
 		let before = snapshot(&source).await;
-		let dry = PackageReleaser::new(PackageLoader::local_pds(&source).dry())
-			.publish(&released.record, true)
-			.await
-			.unwrap();
+		let dry = PackageReleaser::new(
+			default(),
+			PackageLoader::local_pds(&source).dry(),
+		)
+		.publish(&released.record, true)
+		.await
+		.unwrap();
 		dry.to_string().xpect_contains("would create");
 		dry.writes.created.len().xpect_eq(5);
 		snapshot(&source).await.xpect_eq(before);

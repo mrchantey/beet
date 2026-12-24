@@ -37,8 +37,7 @@ async fn rehearses_the_package_path() {
 		.to_string()
 		.xpect_contains("0 written")
 		.xpect_contains("0 blobs uploaded");
-	let releaser = PackageReleaser::new(org.clone())
-		.with_directory(PdsDirectory::network_or_offline());
+	let releaser = compiler.releaser();
 	let released = releaser.release(&compiled.package_record).await.unwrap();
 	releaser.publish(&released.record, true).await.unwrap();
 	releaser
@@ -192,8 +191,7 @@ async fn publish_widgets(org: &Pds, version: &str) {
 		.compile(&source, &fwd_path!("widgets/main.bsx"))
 		.await
 		.unwrap();
-	let releaser = PackageReleaser::new(org.clone())
-		.with_directory(PdsDirectory::network_or_offline());
+	let releaser = compiler(org).releaser();
 	let released = releaser.release(&compiled.package_record).await.unwrap();
 	releaser.publish(&released.record, false).await.unwrap();
 }

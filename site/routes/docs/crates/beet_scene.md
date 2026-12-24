@@ -23,7 +23,7 @@ assert_eq!(entity.get::<Element>().unwrap().tag(), "main");
 
 A body goes both ways. `TemplateLoader` builds one into a world, `TemplateSaver` writes a world's subtree back as one, and `SceneDocument` holds a loaded scene as an editable document the world follows.
 
-Compiling a package (`PackageCompiler`, its `compile` feature) turns each document into a scene, a scene body keyed by its content, and writes the package record, the branch compiled: every document's scene by path and the load set each one needs. A release is a package record frozen under its version (`PackageReleaser`), and publishing copies it to the account's public repo.
+Compiling a package (`PackageCompiler`, its `compile` feature) turns each document into a scene, a scene body keyed by its content, and writes the package record, the branch compiled: every document's scene by path and the load set each one needs. A release is a package record frozen under the version its changes since the last one require (`PackageReleaser`), and publishing copies it to the account's public repo.
 
 A runtime loads from those records alone (`PackageLoader`): given a scoped PDS and a package name it reads a branch's package record or a release, verifies every record and blob against the content id that named it, and fetches the entry's load set in one round trip through a cache that never invalidates. One document uses another by naming it, `<Instance document="widgets/Card.bsx" props={title:"Intro"}/>`, and the use binds to its scene by path through the linked package (`LinkedPackage`). The scene is held once as data, and each use builds it with entities of its own, its props and slots filled by whoever uses it.
 

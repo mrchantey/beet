@@ -20,6 +20,7 @@ mod exchange_script;
 // inside these and in the `help`/`sidebar` modules under `site`; the no_std build
 // falls back to a plain-text route listing.
 mod route_matrix;
+mod route_mounts;
 mod router;
 mod router_plugin;
 

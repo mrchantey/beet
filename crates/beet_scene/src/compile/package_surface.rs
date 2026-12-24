@@ -7,7 +7,7 @@ use beet_net::prelude::*;
 
 /// What a dependent can name in a package record or a release, and what each
 /// name takes: the names it exports, and behind each the media type of a
-/// plain file or the props, slots, request params and requirement of a
+/// plain file or the props, slots, routes, request params and requirement of a
 /// document; and the runtimes it ships.
 ///
 /// Read from records alone, the package's and the scene record of each
@@ -39,6 +39,8 @@ pub(super) struct DocumentSurface {
 	pub props: Option<DocumentSchema>,
 	/// Each slot it offers.
 	pub slots: Slots,
+	/// Each route it mounts, itself and through the documents it renders.
+	pub routes: BTreeSet<SmolStr>,
 	/// What it reads of the request rendering it, itself and through the
 	/// documents it renders.
 	pub inputs: DocumentInputs,
@@ -114,6 +116,7 @@ struct SurfaceReader {
 	files: Files,
 	scenes: Scenes,
 	load_sets: LoadSets,
+	routes: MountedRoutes,
 	inputs: RequestInputs,
 	dependencies: Dependencies,
 	runtimes: ExportRuntimes,
@@ -132,6 +135,7 @@ impl SurfaceReader {
 			files,
 			scenes: body.try_get()?.unwrap_or_default(),
 			load_sets: body.try_get()?.unwrap_or_default(),
+			routes: body.try_get()?.unwrap_or_default(),
 			inputs: body.try_get()?.unwrap_or_default(),
 			dependencies: body.try_get()?.unwrap_or_default(),
 			runtimes: body.try_get()?.unwrap_or_default(),
@@ -248,6 +252,7 @@ impl SurfaceReader {
 		DocumentSurface {
 			props,
 			slots: record.try_get()?.unwrap_or_default(),
+			routes: self.routes.0.get(path).cloned().unwrap_or_default(),
 			inputs,
 			requires: match self
 				.load_sets

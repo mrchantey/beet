@@ -350,7 +350,8 @@ impl ServedRelease {
 		.compile(&source, &fwd_path!("todos/main.bsx"))
 		.await
 		.unwrap();
-		let releaser = PackageReleaser::new(pds).with_public(reach.repo());
+		let releaser =
+			PackageReleaser::new(default(), pds).with_public(reach.repo());
 		let released =
 			releaser.release(&compiled.package_record).await.unwrap();
 		releaser.publish(&released.record, true).await.unwrap();

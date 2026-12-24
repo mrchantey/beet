@@ -68,6 +68,10 @@ mod param_pattern;
 pub use param_pattern::*;
 mod route_params;
 pub use route_params::*;
+#[cfg(feature = "serde")]
+mod mounted_routes;
+#[cfg(feature = "serde")]
+pub use mounted_routes::*;
 mod request_inputs;
 pub use request_inputs::*;
 mod props_projection;

@@ -25,7 +25,8 @@ use beet_net::prelude::*;
 /// 	.to_string()
 /// 	.xpect_eq("a break from 0.2.3\n  break: `Card.bsx` is no longer exported\n");
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ReleaseBasis {
 	/// No release came before it.
 	First,
@@ -56,25 +57,44 @@ impl ReleaseBasis {
 		body: &EntityBodyRecord,
 		newest: Option<(&Pds, &RecordEntry)>,
 	) -> Result<Self> {
-		let content = PackageContent::of(body)?;
+		PackageContent::of(body)?;
 		let Some((newest_repo, entry)) = newest else {
 			return Self::First.xok();
 		};
 		let newest = PackageReleaser::version_of(entry)?;
-		let before = EntityBodyRecord::try_from(entry.value.clone())
-			.and_then(|body| (PackageContent::of(&body)?, body).xok());
-		let changes = match before {
-			Ok((before, _)) if before == content => {
-				return Self::Unchanged { newest }.xok();
+		match EntityBodyRecord::try_from(entry.value.clone())
+			.and_then(|body| PackageContent::of(&body).map(|_| body))
+		{
+			Ok(before) => {
+				Self::between(newest, (newest_repo, &before), (repo, body))
+					.await
 			}
-			Ok((_, before)) => {
-				match PackageSurface::read(newest_repo, &before).await? {
-					Ok(before) => {
-						let after = PackageSurface::read(repo, body).await??;
-						SurfaceDiff::between(&before, &after).await
-					}
-					Err(why) => SurfaceDiff::unreadable(why),
-				}
+			Err(why) => Self::Changed {
+				newest,
+				changes: SurfaceDiff::unreadable(why),
+			}
+			.xok(),
+		}
+	}
+
+	/// What `after` is to `before`, the release at `newest`, each a body and
+	/// the repo holding its scenes.
+	///
+	/// ## Errors
+	/// Errors when either repo cannot be read, either body does not read, or
+	/// a scene `after` names does not.
+	pub async fn between(
+		newest: Version,
+		(before_repo, before): (&Pds, &EntityBodyRecord),
+		(after_repo, after): (&Pds, &EntityBodyRecord),
+	) -> Result<Self> {
+		if PackageContent::of(before)? == PackageContent::of(after)? {
+			return Self::Unchanged { newest }.xok();
+		}
+		let changes = match PackageSurface::read(before_repo, before).await? {
+			Ok(before) => {
+				let after = PackageSurface::read(after_repo, after).await??;
+				SurfaceDiff::between(&before, &after).await
 			}
 			Err(why) => SurfaceDiff::unreadable(why),
 		};
@@ -95,29 +115,78 @@ impl ReleaseBasis {
 	}
 }
 
-/// One line, ie `an addition to 0.2.3`, then each change indented.
+impl ReleaseBasis {
+	/// Each change to what a dependent relies on, none where nothing they
+	/// name changed.
+	pub fn changes(&self) -> &[SurfaceChange] {
+		match self {
+			Self::First | Self::Unchanged { .. } => &[],
+			Self::Changed { changes, .. } => &changes.0,
+		}
+	}
+
+	/// The release a caret requirement on it leaves this one out of: the
+	/// newest, where this breaks from it. None at `0.0.z`, whose caret range
+	/// holds that one version alone, a fix left out as a break is.
+	pub fn breaks_from(&self) -> Option<&Version> {
+		match self {
+			Self::Changed { newest, changes }
+				if changes.level() == ReleaseLevel::Break
+					&& (newest.major() > 0 || newest.minor() > 0) =>
+			{
+				Some(newest)
+			}
+			_ => None,
+		}
+	}
+
+	/// What it is in a few words, ie `an addition to 0.2.3`.
+	pub fn summary(&self) -> String {
+		match self {
+			Self::First => "the first release".into(),
+			Self::Unchanged { newest } => format!("unchanged from {newest}"),
+			Self::Changed { newest, changes } => match changes.level() {
+				ReleaseLevel::Fix => format!("a fix to {newest}"),
+				ReleaseLevel::Addition => format!("an addition to {newest}"),
+				ReleaseLevel::Break => format!("a break from {newest}"),
+			},
+		}
+	}
+}
+
+/// The [`summary`](ReleaseBasis::summary), then each change indented.
 impl core::fmt::Display for ReleaseBasis {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		match self {
-			Self::First => writeln!(f, "the first release"),
-			Self::Unchanged { newest } => {
-				writeln!(f, "unchanged from {newest}")
-			}
-			Self::Changed { newest, changes } => {
-				match changes.level() {
-					ReleaseLevel::Fix => writeln!(f, "a fix to {newest}")?,
-					ReleaseLevel::Addition => {
-						writeln!(f, "an addition to {newest}")?
-					}
-					ReleaseLevel::Break => {
-						writeln!(f, "a break from {newest}")?
-					}
-				}
-				for change in &changes.0 {
-					writeln!(f, "  {change}")?;
-				}
-				Ok(())
-			}
+		writeln!(f, "{}", self.summary())?;
+		for change in self.changes() {
+			writeln!(f, "  {change}")?;
 		}
+		Ok(())
+	}
+}
+
+/// The release a package would be, made now, and why: what `beet check` and
+/// `beet diff` answer before `beet release` makes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NextRelease {
+	/// The package.
+	pub package: PackageName,
+	/// The version it would take, the newest release's own where nothing
+	/// changed.
+	pub version: Version,
+	/// What the version follows from.
+	pub basis: ReleaseBasis,
+}
+
+/// One line, ie `widgets@0.3.0, a break from 0.2.3`.
+impl core::fmt::Display for NextRelease {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		write!(
+			f,
+			"{}@{}, {}",
+			self.package,
+			self.version,
+			self.basis.summary()
+		)
 	}
 }

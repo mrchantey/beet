@@ -1290,10 +1290,13 @@ mod test {
 				.unwrap()
 				.unwrap()
 				.strong_ref();
-			PackageReleaser::new(PackageLoader::local_pds(&self.source))
-				.release(&record)
-				.await
-				.unwrap()
+			PackageReleaser::new(
+				default(),
+				PackageLoader::local_pds(&self.source),
+			)
+			.release(&record)
+			.await
+			.unwrap()
 		}
 	}
 

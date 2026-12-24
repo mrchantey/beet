@@ -384,8 +384,7 @@ impl CompileRun {
 	/// A releaser over its compiled form, reading other accounts as a
 	/// compile does.
 	pub(crate) fn releaser(&self) -> PackageReleaser {
-		PackageReleaser::new(self.pds.clone())
-			.with_directory(PdsDirectory::network_or_offline())
+		self.compiler.releaser()
 	}
 }
 
@@ -551,6 +550,79 @@ pub(crate) mod test {
 		run(&mut world, host, "release .")
 			.await
 			.xpect_contains("clean@0.2.0, a break from 0.1.1");
+	}
+
+	/// `check` and `diff` name the version `release` then takes, over a
+	/// package whose change is each level, `check` warning of the break alone
+	/// and writing nothing.
+	#[beet::test]
+	async fn names_the_version_a_release_then_takes() {
+		let (mut world, host, site) = site_world();
+		let path = |path: &str| site.path().join(path);
+		let router = fs_ext::read_to_string(path("main.bsx")).unwrap();
+		let entry = format!(
+			r#"<Package name="clean" version="0.2.3"><Export path="Card.bsx"/></Package>
+{router}"#
+		);
+		fs_ext::write(path("main.bsx"), entry).unwrap();
+		let check = format!("check {}", site.path());
+		let mut newest = None::<&str>;
+		for (card, version, basis, change) in [
+			(
+				r#"<StringField name="title"/>"#,
+				"0.2.3",
+				"the first release",
+				None,
+			),
+			(
+				r#"<StringField name="title"/>"#,
+				"0.2.3",
+				"unchanged from 0.2.3",
+				None,
+			),
+			(
+				r#"<StringField name="title"/><p>card</p>"#,
+				"0.2.4",
+				"a fix to 0.2.3",
+				None,
+			),
+			(
+				r#"<StringField name="title"/><Route path="cards"/>"#,
+				"0.2.5",
+				"an addition to 0.2.4",
+				Some("addition: `Card.bsx` mounts `/cards`"),
+			),
+			(
+				r#"<StringField name="title"/>"#,
+				"0.3.0",
+				"a break from 0.2.5",
+				Some("break: `Card.bsx` no longer mounts `/cards`"),
+			),
+		] {
+			fs_ext::write(path("Card.bsx"), card).unwrap();
+			let expected = format!("released now: clean@{version}, {basis}");
+			let checked = run(&mut world, host, &check).await;
+			checked.as_str().xpect_contains(&expected);
+			checked
+				.contains("which a dependent requiring")
+				.xpect_eq(basis.starts_with("a break"));
+			let mut reports = vec![checked];
+			if let Some(newest) = newest {
+				let diff = format!("diff . --before={newest}");
+				let response = call(&mut world, host, &diff).await;
+				reports.push(response.text().await.unwrap());
+			}
+			for report in &reports {
+				report.as_str().xpect_contains(&expected);
+				if let Some(change) = change {
+					report.as_str().xpect_contains(change);
+				}
+			}
+			run(&mut world, host, "release .")
+				.await
+				.xpect_contains(&format!("clean@{version}, {basis}"));
+			newest = Some(version);
+		}
 	}
 
 	/// `verify` passes an unchanged release, listing the build it packages

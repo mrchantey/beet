@@ -12,7 +12,7 @@ use core::time::Duration;
 /// runs unasked. The baker gives the site a bake's [`RunClock`], jumping
 /// from wake to wake, and a recording [`TimelinePlayer`], then calls every
 /// [`RunOnReady`] entity of the document itself, all at once, through
-/// [`RunOnReady::call`], so an error is answered rather than logged. The
+/// [`RunOnReady::start`], so an error is answered rather than logged. The
 /// timeline ends when the last of them does. Every call beneath the site is
 /// recorded as it begins and ends ([`CallTrace`]), and each live entity a
 /// change or a call meets is keyed by its place in the document as it is
@@ -90,11 +90,17 @@ impl TimelineBaker {
 		// 2. every load verb at once, then those of each instance the run
 		// inserted, watched for a run that cannot end
 		let calls = async {
-			async_ext::try_join_all(runs.iter().map(|run| {
-				let entity = world.entity(*run);
-				async move { RunOnReady::call(&entity).await }
-			}))
-			.await?;
+			let started = world
+				.with(move |world: &mut World| -> Result<Vec<ReadyRun>> {
+					runs.into_iter()
+						.map(|run| {
+							RunOnReady::start(&mut world.get_entity_mut(run)?)
+						})
+						.collect()
+				})
+				.await?;
+			async_ext::try_join_all(started.into_iter().map(ReadyRun::wait))
+				.await?;
 			Self::inserted_runs(world, site).await
 		};
 		let ran = beet_core::exports::futures_lite::future::or(

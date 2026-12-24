@@ -40,8 +40,9 @@
 //! ([`PackageResolver`]) and pins the record it read on the package record:
 //! a version requirement to a release, the public repo's first and then the
 //! package's space where it holds a credential, `#branch` to a branch's
-//! package record, a path to the package compiled beside it. A pinned release
-//! is re-read every compile, refused naming both cids where it was rewritten,
+//! package record, a path to the package compiled beside it. A release whose
+//! scenes hold a type this binary reflects differently ([`TypeSchemas`]) is
+//! passed over. A pinned release is re-read every compile, refused naming both cids where it was rewritten,
 //! and moved only by an explicit update, the release pins committed beside
 //! the entry in `derived/dependencies.json` ([`PackageCompiler::PINS`]), so a
 //! fresh clone compiles against what its author's did and the compile

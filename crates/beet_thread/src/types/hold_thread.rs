@@ -1332,6 +1332,14 @@ mod test {
 		pump_until(&mut app, "finished again", |world| {
 			outcome(world).is_some()
 		});
+		// a post reaches its store after the turn that wrote it
+		let canonical = canonical(app.world_mut());
+		app.world_mut()
+			.run_async_local_then(async move |world: AsyncWorld| {
+				ThreadStore::flush(&world.entity(canonical)).await
+			})
+			.await
+			.unwrap();
 		texts(&stored(&store, "once/rust").await[0].1)
 			.xpect_eq(vec!["done".to_string(), "done".to_string()]);
 	}

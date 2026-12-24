@@ -30,6 +30,10 @@ pub struct CheckReport {
 	pub diagnostics: Vec<Diagnostic>,
 	/// The static route paths that were rendered and scanned.
 	pub checked: Vec<FwdPath>,
+	/// The release the package would be, made now, or why none can be named,
+	/// where [`check_release`](Self::check_release) asked.
+	#[cfg(feature = "compile")]
+	pub release: Option<Result<NextRelease, String>>,
 }
 
 impl CheckReport {
@@ -152,6 +156,64 @@ impl CheckReport {
 				.await?,
 		);
 		Ok(report)
+	}
+
+	/// Name the release the package linked at `root` would be, made now
+	/// ([`PackageReleaser::preview`]), a
+	/// [`BreakingRelease`](DiagnosticKind::BreakingRelease) diagnostic where
+	/// it breaks from the newest. A release that cannot be named, ie one
+	/// whose dependency cannot be reached, is said and is no diagnostic,
+	/// since the package serves. A linked release is what it is, so names
+	/// none.
+	#[cfg(feature = "compile")]
+	pub async fn check_release(&mut self, world: &AsyncWorld, root: Entity) {
+		let Some((parsers, config, linked)) = world
+			.with(move |world: &mut World| {
+				let linked = world.get::<LinkedPackage>(root)?.clone();
+				let config = world
+					.get_resource::<RenderDiagnostics>()
+					.cloned()
+					.unwrap_or_default();
+				(DocParsers::of(world), config, linked).xsome()
+			})
+			.await
+		else {
+			return;
+		};
+		if !matches!(linked.package().variant(), PackageVariant::Branch(_)) {
+			return;
+		}
+		let loader = linked.loader();
+		let next = PackageReleaser::new(parsers, loader.pds().clone())
+			.with_directory(loader.directory().clone())
+			.preview(linked.package().record())
+			.await
+			.map_err(|err| err.to_string());
+		let severity = config.severity(DiagnosticKind::BreakingRelease);
+		if severity != DiagnosticSeverity::Off
+			&& let Ok(next) = &next
+			&& let Some(newest) = next.basis.breaks_from()
+		{
+			self.diagnostics.push(Diagnostic::new(
+				DiagnosticKind::BreakingRelease,
+				severity,
+				format!(
+					"released now it is {next}, which a dependent requiring \
+					 `^{newest}` never takes: {}",
+					next.basis
+						.changes()
+						.iter()
+						.filter(|change| change.level == ReleaseLevel::Break)
+						.map(|change| format!(
+							"{} {}",
+							change.subject, change.change
+						))
+						.collect::<Vec<_>>()
+						.join("; ")
+				),
+			));
+		}
+		self.release = Some(next);
 	}
 
 	/// [`Self::check_routes`] narrowed to the `routes` entities, every static
