@@ -43,6 +43,12 @@ impl SpaceRef {
 	/// The type of the space an atmosphere group keeps its members and roles
 	/// in, one a group.
 	pub const MEMBERS: Nsid = nsid!("org.atgrp.members");
+	/// The type of the space an atmosphere group says what it is in, one a
+	/// group.
+	pub const META: Nsid = nsid!("org.atgrp.meta");
+	/// The type of the space a person's invitations to groups arrive in, one
+	/// a person.
+	pub const INBOX: Nsid = nsid!("org.atgrp.inbox");
 
 	/// `authority`'s space of `type` keyed `key`.
 	pub fn new(authority: Did, r#type: Nsid, key: Rkey) -> Self {
@@ -77,6 +83,16 @@ impl SpaceRef {
 	/// The space the group `authority` keeps its members and roles in.
 	pub fn members(authority: Did) -> Self {
 		Self::new(authority, Self::MEMBERS, Rkey::SELF)
+	}
+
+	/// The space the group `authority` says what it is in.
+	pub fn meta(authority: Did) -> Self {
+		Self::new(authority, Self::META, Rkey::SELF)
+	}
+
+	/// The space groups write `authority`'s invitations in.
+	pub fn inbox(authority: Did) -> Self {
+		Self::new(authority, Self::INBOX, Rkey::SELF)
 	}
 
 	/// Strict parse of `at:space/<authority>/<type>/<key>`. The alpha's

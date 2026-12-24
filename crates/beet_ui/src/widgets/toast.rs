@@ -69,15 +69,20 @@ impl Toast {
 	}
 }
 
-/// The toast's overlay style, colocated with the widget: fixed to the viewport's
-/// bottom-right corner and lifted above all page content (the z-index clears the
-/// `.select-dropdown`'s 1000), on the inverse-surface palette MD3 reserves for
-/// snackbars.
+/// The toast's overlay style, at the viewport's bottom right.
 fn toast_style() -> impl Bundle {
+	overlay_style((style::properties::InsetRight, Length::Rem(1.)))
+}
+
+/// The style of a box over all page content, what a runtime itself says: fixed
+/// to the bottom of the viewport at `side` and lifted above the page (the
+/// z-index clears the `.select-dropdown`'s 1000), on the inverse-surface palette
+/// MD3 reserves for snackbars.
+pub(super) fn overlay_style(side: impl IntoDeclaration) -> impl Bundle {
 	inline_class![
 		(style::properties::PositionProp, Position::Fixed),
 		(style::properties::InsetBottom, Length::Rem(1.)),
-		(style::properties::InsetRight, Length::Rem(1.)),
+		side,
 		(style::properties::ZIndexProp, 1100),
 		Declaration::token(
 			style::properties::BackgroundColor,

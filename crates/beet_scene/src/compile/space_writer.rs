@@ -112,7 +112,7 @@ impl SpaceWriter {
 			&& author == &space_ref.authority
 			&& author == space.did()
 		{
-			space.create_space().await?;
+			space.create_package_space().await?;
 		}
 		Self {
 			folders: FolderStore::new(space.clone()),

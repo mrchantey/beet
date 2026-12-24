@@ -26,7 +26,9 @@ use crate::prelude::*;
 /// key.as_str().xpect_starts_with("site~");
 /// key.as_str().len().xpect_eq("site~".len() + UpstreamRecord::DID_DIGEST_LEN);
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Component, Serialize, Deserialize)]
+#[derive(
+	Debug, Clone, PartialEq, Eq, Component, TypePath, Serialize, Deserialize,
+)]
 pub struct UpstreamRecord {
 	/// The package followed, by did, so a handle change moves nothing.
 	pub package: PackageAddress,
@@ -76,6 +78,16 @@ impl UpstreamRecord {
 			"{name}~{}",
 			&digest.as_str()[..Self::DID_DIGEST_LEN]
 		))
+	}
+
+	/// The space `account` keeps what it saves for the package followed in,
+	/// its own package too, so a package named as one of the account's own is
+	/// never handed that one's space.
+	///
+	/// ## Errors
+	/// Errors as [`space_key`](Self::space_key) does.
+	pub fn space_of(&self, account: Did) -> Result<SpaceRef> {
+		SpaceRef::package(account, self.space_key()?.as_str())
 	}
 
 	/// The lexicon form of the record.

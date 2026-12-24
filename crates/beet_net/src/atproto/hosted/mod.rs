@@ -85,6 +85,13 @@ mod space_rows;
 	feature = "ureq",
 	not(target_arch = "wasm32")
 ))]
+mod test_group;
+#[cfg(all(
+	any(test, feature = "testing"),
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
 mod test_pds;
 #[cfg(all(
 	any(test, feature = "testing"),

@@ -1,6 +1,7 @@
 //! The individual `beet` CLI commands, each implemented as an action.
 
 mod analytics;
+mod branches;
 #[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
 mod build_extension;
 mod build_runtimes;
@@ -13,7 +14,12 @@ mod edits;
 mod export_pdf;
 #[cfg(all(feature = "vector", not(target_arch = "wasm32")))]
 mod export_video;
+#[cfg(feature = "atproto")]
+mod groups;
+#[cfg(feature = "atproto")]
 mod members;
+mod move_package;
+mod package_account;
 mod package_arg;
 #[cfg(feature = "pdf")]
 pub mod pdf_ext;
@@ -40,6 +46,7 @@ mod wasm_boot_check;
 mod wasm_render_check;
 
 pub use analytics::*;
+pub use branches::*;
 #[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
 pub use build_extension::*;
 pub use build_runtimes::*;
@@ -50,7 +57,12 @@ pub use edits::*;
 pub use export_pdf::*;
 #[cfg(all(feature = "vector", not(target_arch = "wasm32")))]
 pub use export_video::*;
+#[cfg(feature = "atproto")]
+pub use groups::*;
+#[cfg(feature = "atproto")]
 pub use members::*;
+pub use move_package::*;
+pub(crate) use package_account::*;
 pub(crate) use package_arg::*;
 pub use permissions::*;
 #[cfg(feature = "qrcode")]
@@ -77,18 +89,12 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<Schema>()
 			.register_type::<Compile>()
 			.register_type::<Pull>()
-			.register_type::<MembersList>()
-			.register_type::<MembersAdd>()
-			.register_type::<MembersRemove>()
-			.register_type::<RolesList>()
-			.register_type::<RolesSet>()
-			.register_type::<RolesRemove>()
-			.register_type::<RolesGrant>()
 			.register_type::<Branches>()
 			.register_type::<MergeBranch>()
 			.register_type::<Release>()
 			.register_type::<Publish>()
 			.register_type::<Prune>()
+			.register_type::<MovePackage>()
 			.register_type::<Verify>()
 			.register_type::<Diff>()
 			.register_type::<EditsList>()
@@ -104,6 +110,23 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<CaptureScreenshot>();
 		#[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
 		app.register_type::<BuildExtension>();
+		// a group's members and roles, and a person's groups: atproto's own
+		#[cfg(feature = "atproto")]
+		app.register_type::<MembersList>()
+			.register_type::<MembersAdd>()
+			.register_type::<MembersRemove>()
+			.register_type::<MembersInvite>()
+			.register_type::<MembersRequests>()
+			.register_type::<MembersDeny>()
+			.register_type::<GroupsCreate>()
+			.register_type::<GroupsList>()
+			.register_type::<GroupsInvites>()
+			.register_type::<GroupsJoin>()
+			.register_type::<GroupsLeave>()
+			.register_type::<RolesList>()
+			.register_type::<RolesSet>()
+			.register_type::<RolesRemove>()
+			.register_type::<RolesGrant>();
 		#[cfg(feature = "qrcode")]
 		app.register_type::<QrCode>();
 		#[cfg(all(feature = "vector", not(target_arch = "wasm32")))]

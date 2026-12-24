@@ -70,6 +70,9 @@ mod debug;
 // a tool built from a document, over `beet_scene`'s `RecordRows` and `Draft`
 #[cfg(feature = "scene")]
 mod designer;
+// a group is its page's package's where none is named, `beet_scene`'s
+#[cfg(feature = "scene")]
+mod group_controls;
 mod icon;
 // `<InlineSvg src>` reads through `beet_net`'s package files.
 #[cfg(all(feature = "net", feature = "scene"))]
@@ -77,6 +80,9 @@ mod inline_svg;
 // `<Mermaid src>` reads through `beet_net`'s `BlobStore`.
 #[cfg(all(feature = "net", feature = "mermaid"))]
 mod mermaid;
+// a moved package's `MoveRequest`, `beet_scene`'s
+#[cfg(feature = "scene")]
+mod move_prompt;
 // a package's `PermissionRequest` for a record of the user's, `beet_scene`'s
 #[cfg(feature = "scene")]
 mod permission_prompt;
@@ -114,11 +120,15 @@ pub use controls::*;
 pub use debug::*;
 #[cfg(feature = "scene")]
 pub use designer::*;
+#[cfg(feature = "scene")]
+pub use group_controls::*;
 pub use icon::*;
 #[cfg(all(feature = "net", feature = "scene"))]
 pub use inline_svg::*;
 #[cfg(all(feature = "net", feature = "mermaid"))]
 pub use mermaid::*;
+#[cfg(feature = "scene")]
+pub use move_prompt::*;
 #[cfg(feature = "scene")]
 pub use permission_prompt::*;
 pub use record_action::*;

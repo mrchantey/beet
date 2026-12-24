@@ -37,6 +37,12 @@ pub async fn run(public: &Pds) {
 		.await
 		.unwrap()
 		.xpect_eq(vec![Rkey::parse("todos").unwrap()]);
+	// its own is none it wrote in as another's guest
+	public
+		.written_spaces(&SpaceRef::PACKAGE)
+		.await
+		.unwrap()
+		.xpect_empty();
 
 	// written, read back and listed past a page, in rkey order
 	let written = space
