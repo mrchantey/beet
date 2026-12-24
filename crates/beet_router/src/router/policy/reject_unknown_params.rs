@@ -212,10 +212,12 @@ mod test {
 	async fn names_a_missing_positional() {
 		let mut world = router_world();
 		let root = world
-			.spawn((CliServer::default(), children![(Router, children![(
-				PathPartial::new("records"),
-				children![route::new("get", Fetch)]
-			)])]))
+			.spawn((CliServer::default(), children![(
+				(Router, HelpHandler::default()),
+				children![(PathPartial::new("records"), children![route::new(
+					"get", Fetch
+				)])]
+			)]))
 			.flush();
 		for (args, expected) in [
 			("records/get", "the route is `records/get/:name`"),
@@ -227,6 +229,12 @@ mod test {
 			response.status().xpect_eq(StatusCode::BAD_REQUEST);
 			response.text().await.unwrap().xpect_contains(expected);
 		}
+		// its help needs no positional to be asked for
+		send(&mut world, root, "records/get --help")
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("The record to fetch.");
 		send(&mut world, root, "records")
 			.await
 			.status()

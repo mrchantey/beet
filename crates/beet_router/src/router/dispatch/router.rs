@@ -195,27 +195,34 @@ impl Router {
 						(action, entity)
 					}
 					Ok(None) => {
-						// a strict url space names the positional a path stops
-						// short of, and refuses a misspelt route exactly as it
-						// refuses a misspelt param
-						if let Some(node) = incomplete {
-							return node
-								.missing_positional(request.request_parts())
-								.xmap(Response::from)
-								.xok();
-						}
-						if let Some(near) = misspells {
+						// a strict url space refuses a misspelt route exactly as
+						// it refuses a misspelt param
+						if incomplete.is_none()
+							&& let Some(near) = misspells
+						{
 							return RouteTree::misspelt_route(&path, &near)
 								.xmap(Response::from)
 								.xok();
 						}
-						// no matching route — std builds a not-found response through the
-						// contextual help system so middleware still applies; no_std falls
-						// back to a plain-text route listing (no scene pipeline).
-						#[cfg(feature = "std")]
-						let action = ContextualNotFound.into_action();
-						#[cfg(not(feature = "std"))]
-						let action = not_found_action();
+						let action = match incomplete {
+							// a strict url space names the positional a path stops
+							// short of, behind the middleware so `--help` is
+							// answered first
+							Some(node) => Action::<Request, Response>::new_async(
+								async move |cx: ActionContext<Request>| -> Result<Response> {
+									node.missing_positional(cx.input.request_parts())
+										.xmap(Response::from)
+										.xok()
+								},
+							),
+							// no matching route — std builds a not-found response through the
+							// contextual help system so middleware still applies; no_std falls
+							// back to a plain-text route listing (no scene pipeline).
+							#[cfg(feature = "std")]
+							None => ContextualNotFound.into_action(),
+							#[cfg(not(feature = "std"))]
+							None => not_found_action(),
+						};
 						(action, cx.caller.clone())
 					}
 					Err(err) => return Ok(bevyhow!("{err}").into_response()),
