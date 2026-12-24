@@ -1,0 +1,9 @@
+<!-- a count a script shows beside a branch only a full runtime builds, the
+     route holding the runtime for whoever counts -->
+<main>
+	<p>planted {$record:count=0} beets</p>
+	<button bx:event:click="target.with_field('count', count => count + 1)">Plant</button>
+	<Show when=$record:count>
+		<template><p>The bed is planted</p></template>
+	</Show>
+</main>

@@ -21,6 +21,8 @@ const SEEDED: &[&str] = &[
 	"prose.bsx",
 	"scripts.bsx",
 	"live.bsx",
+	"shows.bsx",
+	"alone.bsx",
 	"templates/Shell.bsx",
 	"runtime/beet-ui/browser/main.wasm",
 	"runtime/beet-ui/browser/main.js",
@@ -437,6 +439,48 @@ async fn a_call_beyond_it_boots_a_full_runtime() {
 	wait_says(&host, "planted 2 beets, last 1 bed").await;
 	host.quiesce().await;
 	says(&host, "planted 2 beets, last 1 bed").await.xpect_true();
+	host.close().await;
+}
+
+/// A write to a field something else on the page follows is stored, then boots
+/// the runtime which shows it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_write_no_script_shows_boots_a_full_runtime() {
+	let mut host = fresh("/shows").await;
+	fetched_wasm(&mut host).xpect_false();
+	says(&host, "The bed is planted").await.xpect_false();
+	click(&host, "document", "Plant", 1).await;
+	wait_says(&host, "planted 1 beets").await;
+	host.painted("/shows").await;
+	wait_says(&host, "The bed is planted").await;
+	says(&host, "planted 1 beets").await.xpect_true();
+	host.close().await;
+}
+
+/// A package shipping no full runtime counts all the same, and refuses a call
+/// beyond a script's page by name, storing nothing its script wrote.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_package_with_no_full_runtime_refuses_the_call() {
+	let store = ExampleStore::seeded("tests/thin", SEEDED).await;
+	let mut host = BrowserHost::serve(store, "alone.bsx", "").await;
+	host.load("/scripts").await;
+	host.quiesce().await;
+	host.evaluate(
+		"(console.error = (...said) => { document.title = said.join(' '); }, true)",
+	)
+	.await
+	.unwrap();
+	click(&host, "document", "Dig a bed", 1).await;
+	wait_until(
+		&host,
+		"document.title.includes('needs a full runtime, and this package ships \
+		 none for the browser')",
+	)
+	.await;
+	click(&host, "document", "Plant", 1).await;
+	wait_says(&host, "planted 1 beets, last none").await;
 	host.close().await;
 }
 

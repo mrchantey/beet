@@ -49,13 +49,14 @@ The site is the router under the `serve` command:
 		<RoutesFolder src="routes"/>
 		<ServePackage/>
 		<ServeRuntimes cache="1h"/>
+		<ServeScriptSandbox/>
 	</Router>
 </Route>
 ```
 
 - The servers own the route: `HttpServer`, `TuiServer`, `SshTuiServer` and `DomServer` are transport components, and `--server` selects which boot, so the same markup serves every target with no host binary. A server a binary cannot boot (`SshTuiServer` in a lean build, `HttpServer` in the browser) boots nothing there and the entry keeps its shape.
 - `<Router>` is the `beet_router` dispatch component, the servers' child, and a url space of its own: its pages are rooted at `/` however deep the command, and no request reaches a sibling command.
-- `<ServePackage/>` publishes the site's own folder read-only at `/package`, the store the browser process reads this entry through; `<ServeRuntimes>` serves the runtime the `<Package>` declares at `/runtime`, the page's `beet-ui`, built into `runtime/beet-ui/browser/`.
+- `<ServePackage/>` publishes the site's own folder read-only at `/package`, the store the browser process reads this entry through; `<ServeRuntimes>` serves the runtime the `<Package>` declares at `/runtime`, the page's `beet-ui`, built into `runtime/beet-ui/browser/`, and `beet-thin`, the script that serves a page needing no world; `<ServeScriptSandbox/>` serves the frame a page's event scripts run in.
 - `<RuntimeConfig/>`, beside the commands, is a resource declaration: a capitalized tag naming a `#[reflect(Resource)]` type patches the live resource's named fields (here the site title, description and homepage), leaving the rest, eg the version, which is the package record's, untouched. It produces no markup.
 - The `{(..)}` spread stacks middleware components onto the router entity, exactly as a Rust `world.spawn((Router, RequestLogger, ..))` would: request logging, the cache policy (html edge-cacheable, purged by every deploy and `sync`), `--help`, terminal link navigation, and the layout.
 - `<Instance document="templates/Styles.bsx"/>` builds another document in place, named by its path: the site's style rules.
@@ -80,9 +81,11 @@ The same site renders on the web (a full HTML document), in the terminal (charce
 `routes/counter.bsx` is a single no-code page that runs on every target, unchanged:
 
 - **Terminal (in-process):** `beet serve --server=tui` drives the same `$record:count` and event scripts natively through the document sync, the count repainting in charcell on each click.
-- **Web (the browser runtime):** `beet serve --server=http` serves the page as its first paint, and the `<Wasm route="serve"/>` in `templates/Layout.bsx` boots the wasm `beet` binary on this same entry, read through `/package`, dispatching `serve` under `--server=dom` and opening at the page's own url. The tab then runs the page's world: a click reaches the button's entity through the DOM binding, its `bx:event:click` script runs in the sandboxed iframe backend, and the bound count repaints in place with no network round-trip. Until it boots, the served page is inert.
+- **Web (the thin runtime):** `beet serve --server=http` serves the page as its first paint, its bindings listed beside it with the script of each click. The thin runtime the `<Package>` ships (`<Runtime name="beet-thin" platform="thin-web"/>`), a few kilobytes of JavaScript, runs a click's `bx:event:click` script in the sandboxed frame `<ServeScriptSandbox/>` serves, stores the count in the browser's own IndexedDB and shows it in place, with no wasm and no network round-trip.
 
-There is no framework tier between SSR and the world: below wasm the page is plain HTML and CSS, and above it the browser is one more beet runtime, launched by the page.
+A page asking for more than a value to show and a field to write boots the browser runtime: the `<Wasm route="serve"/>` in `templates/Layout.bsx` boots the wasm `beet` binary on this same entry, read through `/package`, dispatching `serve` under `--server=dom` and opening at the page's own url. The tab then runs the page's world, reading the count the thin runtime stored.
+
+There is no framework tier between SSR and the world: with scripts off the page is plain HTML and CSS, and above the thin runtime the browser is one more beet runtime, launched by the page.
 
 ## Icons and link previews
 

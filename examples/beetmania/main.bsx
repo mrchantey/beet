@@ -33,12 +33,13 @@ store the browser process reads this entry through (deployed, the public repo
 its function read the release from, which the tab boots by record), and `<ServeRuntimes>` serves
 the runtime its `<Package>` declares at `/runtime`: `runtime/beet-ui/browser/` holds
 the build, at the features the `<Runtime>` names, which `just build-wasm-ui`
-provides and a deploy builds before publishing (`<WasmRuntime/>`). A page
-holding something a live world runs, the counter's event scripts, boots this
-same entry in the tab through the layout's `<Wasm route="serve"/>`, dispatching
-`serve` with the page's own url as the opening route, and every other page
-holds its loader until its user reaches for the header's scheme toggle (see
-`templates/Layout.bsx`).
+provides and a deploy builds before publishing (`<WasmRuntime/>`), and
+`runtime/beet-thin/thin-web/` the script that shows and answers what needs no
+world, the counter's bindings and event scripts, run in the sandbox
+`<ServeScriptSandbox/>` serves. A page asking for more boots this same entry in
+the tab through the layout's `<Wasm route="serve"/>`, dispatching `serve` with
+the page's own url as the opening route, here when its user reaches for the
+header's scheme toggle (see `templates/Layout.bsx`).
 
 ## The assets
 
@@ -156,10 +157,12 @@ judge or delete.
 
     just beetmania audit --stage=prod   # the zone holds exactly what we declare, under our names
 -->
-<!-- the package, and the browser runtime its page boots, built under
-     `runtime/` (`just build-wasm-ui`, or the deploy's `<WasmRuntime/>`) -->
+<!-- the package, the browser runtime its page boots and the thin one that
+     serves a page with no world, both built under `runtime/`
+     (`just build-wasm-ui`, or the deploy's `<WasmRuntime/>`) -->
 <Package name="beetmania" version="0.1.0">
 	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+	<Runtime name="beet-thin" platform="thin-web"/>
 	<!-- the server every compute deploying this package runs, the function
 	     below and the infra examples' box and task, a lambda-featured binary
 	     serving plainly anywhere but a function -->
@@ -231,6 +234,7 @@ judge or delete.
 			<ServePackage/>
 			<AssetsFolder src="assets" cache="1h"/>
 			<ServeRuntimes cache="1h"/>
+			<ServeScriptSandbox/>
 		</Router>
 	</Route>
 	<!-- the font the assets borrow from the workspace and the files they derive, into this

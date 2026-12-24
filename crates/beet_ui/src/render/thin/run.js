@@ -74,8 +74,8 @@ const runScript = (sandbox, { source, timeout, console: isHeard }, answer) => {
 /**
  * The calls of one event's scripts over the page's subjects: read from the
  * store once, at the first of them, each write kept back as `[index, path,
- * value]` and seen by the reads after it. A call only a full runtime can answer ends the run, and is refused
- * where the page `isAlone`, with none to boot.
+ * value]` and seen by the reads after it. A call only a full runtime can answer
+ * ends the run, and is refused where the page `isAlone`, with none to boot.
  */
 const openRun = (subjects, readTables, isAlone) => {
 	const writes = [];

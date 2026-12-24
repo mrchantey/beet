@@ -7,6 +7,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::webdriver::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
+use beet_ui::prelude::PreBoot;
 use bevy::input::keyboard::Key;
 use core::ops::ControlFlow;
 use core::ops::Deref;
@@ -523,6 +524,20 @@ impl BrowserHost {
 		self.evaluate(
 			"[...document.scripts].some(script => script.type === 'module' && script.textContent.includes('module_or_path'))",
 		)
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+	}
+
+	/// Boot the runtime whose loader the page holds, as its first intent
+	/// would, answering whether it holds one.
+	pub async fn boot(&self) -> bool {
+		self.evaluate(&format!(
+			"(() => {{ const held = globalThis.{}; held?.boot?.(); \
+			 return !!held?.boot; }})()",
+			PreBoot::GLOBAL
+		))
 		.await
 		.unwrap()
 		.as_bool()

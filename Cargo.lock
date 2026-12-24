@@ -1699,6 +1699,7 @@ dependencies = [
  "variadics_please",
  "vte",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "zeno",
  "zip 9.8.1",
