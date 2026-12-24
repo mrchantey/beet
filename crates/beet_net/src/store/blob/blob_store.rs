@@ -380,6 +380,13 @@ impl BlobProvider for BlobStore {
 	) -> SendBoxedFuture<Result> {
 		self.provider.insert_from(path, source)
 	}
+	fn insert_body(
+		&self,
+		path: &FwdPath,
+		body: Body,
+	) -> SendBoxedFuture<Result> {
+		self.provider.insert_body(path, body)
+	}
 	fn get_range(
 		&self,
 		path: &FwdPath,

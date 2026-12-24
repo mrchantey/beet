@@ -309,6 +309,59 @@ pub trait BlobProvider: StoreBackend {
 		source: BlobSource,
 	) -> SendBoxedFuture<Result>;
 
+	/// Insert `body` at `path` as it arrives, for one read once and of any
+	/// length, ie an upload: seen at `path` only once it has ended, so one that
+	/// fails or is dropped leaves the store as it was.
+	///
+	/// The default writes a streamed body to a temporary file, then takes it
+	/// from there ([`insert_from`](Self::insert_from)), as a store retrying
+	/// or digesting an upload reads it more than once. A directory writes it
+	/// in place. On wasm, which has no temporary file, a streamed body is
+	/// buffered, within the body's own limit
+	/// ([`Body::with_buffer_limit`]).
+	///
+	/// # Example
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// # async_ext::block_on(async {
+	/// let chunks = ["a long ", "film"].map(|chunk| Ok(chunk.into()));
+	/// let body =
+	///     Body::stream(beet_core::exports::futures_lite::stream::iter(chunks));
+	/// let store = BlobStore::temp();
+	/// let film = fwd_path!("film.mp4");
+	/// store.insert_body(&film, body).await?;
+	/// store.get(&film).await?.xpect_eq("a long film");
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
+	/// ```
+	fn insert_body(
+		&self,
+		path: &FwdPath,
+		body: Body,
+	) -> SendBoxedFuture<Result> {
+		let this = self.box_clone();
+		let path = path.clone();
+		Box::pin(async move {
+			cfg_if! {
+				if #[cfg(all(feature = "fs", not(target_arch = "wasm32")))] {
+					if body.as_bytes().is_none() {
+						// the directory lives until the file is taken from it
+						let dir = TempDir::new()?;
+						let spool =
+							BlobStore::new(FsStore::new(dir.path().clone()));
+						let file = fwd_path!("body");
+						spool.insert_body(&file, body).await?;
+						let source = BlobSource::open(&spool, &file).await?;
+						return this.insert_from(&path, source).await;
+					}
+				}
+			}
+			this.insert(&path, body.into_bytes().await?).await
+		})
+	}
+
 	/// Insert every one of `entries` at its path, relative to this store:
 	/// a folder written in one step where the backend can (the store
 	/// protocol's folder `PUT`, see [`StoreBatch`]). The default inserts
@@ -507,9 +560,10 @@ pub trait BlobProvider: StoreBackend {
 	}
 
 	/// The object's [`BlobVersion`] alone, `None` when it does not exist: what
-	/// a replica records an edit as made against. The default reads the
-	/// object, through [`get_versioned`](Self::get_versioned) where the
-	/// backend keeps versions; an `HttpStore` asks with a `HEAD`.
+	/// a replica records an edit as made against, and a read of a large file
+	/// names as its `ETag`. The default reads the object, through
+	/// [`get_versioned`](Self::get_versioned) where the backend keeps
+	/// versions; one that can say without the object overrides it.
 	fn version(
 		&self,
 		path: &FwdPath,
@@ -714,6 +768,13 @@ impl BlobProvider for Box<dyn BlobProvider> {
 		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
 		self.as_ref().insert_from(path, source)
+	}
+	fn insert_body(
+		&self,
+		path: &FwdPath,
+		body: Body,
+	) -> SendBoxedFuture<Result> {
+		self.as_ref().insert_body(path, body)
 	}
 	fn insert_many(
 		&self,

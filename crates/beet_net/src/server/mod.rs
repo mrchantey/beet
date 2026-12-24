@@ -147,6 +147,8 @@ pub use lambda_server::*;
 #[cfg(feature = "std")]
 mod boot_watch;
 #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+mod incoming_body;
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 mod mini_http_server;
 #[cfg(feature = "std")]
 pub(crate) use boot_watch::*;

@@ -437,26 +437,54 @@ impl Response {
 	/// `Content-Range`, and one wholly past it `416`. A streamed body, any
 	/// other status, or no range is answered as it is.
 	pub fn with_range(mut self, range: Option<headers::ByteRange>) -> Self {
-		self.parts.headers.set_raw("accept-ranges", "bytes");
-		let (Some(range), StatusCode::OK, Body::Bytes(bytes)) =
+		let (Some(_), StatusCode::OK, Body::Bytes(bytes)) =
 			(range, self.status(), &self.body)
 		else {
+			self.parts.headers.set_raw("accept-ranges", "bytes");
 			return self;
 		};
-		let len = bytes.len() as u64;
-		match range.of(len) {
-			Some(part) => {
-				let body = bytes.slice(part.start as usize..part.end as usize);
+		let bytes = bytes.clone();
+		self.with_range_of(range, bytes.len() as u64, |part| {
+			bytes.slice(part.start as usize..part.end as usize)
+		})
+	}
+
+	/// This response answering `range` of a file `len` bytes long, or all of
+	/// it, its body the part of the file `read` is asked for: what
+	/// [`with_range`](Self::with_range) is for a file no one holds. A
+	/// streamed body is told its length, so a client knows it whole from one
+	/// cut short.
+	pub fn with_range_of<B: Into<Body>>(
+		mut self,
+		range: Option<headers::ByteRange>,
+		len: u64,
+		read: impl FnOnce(core::ops::Range<u64>) -> B,
+	) -> Self {
+		let part = match range.map(|range| range.of(len)) {
+			Some(None) => {
+				return Self::from_status(StatusCode::RANGE_NOT_SATISFIABLE)
+					.with_header("accept-ranges", "bytes")
+					.with_header("content-range", &format!("bytes */{len}"));
+			}
+			Some(Some(part)) => {
 				let content_range =
 					format!("bytes {}-{}/{len}", part.start, part.end - 1);
-				self.with_status(StatusCode::PARTIAL_CONTENT)
-					.with_header("content-range", &content_range)
-					.with_body(body)
+				self = self
+					.with_status(StatusCode::PARTIAL_CONTENT)
+					.with_header("content-range", &content_range);
+				part
 			}
-			None => Self::from_status(StatusCode::RANGE_NOT_SATISFIABLE)
-				.with_header("accept-ranges", "bytes")
-				.with_header("content-range", &format!("bytes */{len}")),
+			None => 0..len,
+		};
+		self.parts.headers.set_raw("accept-ranges", "bytes");
+		let part_len = part.end - part.start;
+		self.body = read(part).into();
+		if let Body::Stream(_) = self.body {
+			self.parts
+				.headers
+				.set_raw("content-length", part_len.to_string());
 		}
+		self
 	}
 
 	/// Unwrap the ok status code and get the body as text	/// Unwrap the ok status code and get the body as text

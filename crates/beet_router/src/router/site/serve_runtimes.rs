@@ -63,6 +63,7 @@ pub(crate) async fn ServeRuntimesHandler(
 	build: Option<SmolStr>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
+	let read = BlobRead::of(&cx.input);
 	let path = cx
 		.input
 		.captures()
@@ -148,11 +149,11 @@ pub(crate) async fn ServeRuntimesHandler(
 		.into());
 	}
 	match build {
-		Some(_) => serve_blob(&store, &path)
+		Some(_) => serve_blob(&store, &path, read)
 			.await?
 			.with_header("cache-control", "public, max-age=31536000, immutable")
 			.xok(),
-		None => serve_blob(&store, &path).await,
+		None => serve_blob(&store, &path, read).await,
 	}
 }
 
