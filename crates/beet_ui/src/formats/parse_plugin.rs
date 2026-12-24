@@ -72,8 +72,10 @@ impl Plugin for ParsePlugin {
 		app.register_type_data::<DateRange, ReflectFrontmatter>();
 		LiteralParser::register::<DateRange>(DateRange::literal_parser());
 		// how a listing is ordered, ie `sort="order desc"`
-		app.register_type::<SortOrder>();
+		app.register_type::<SortOrder>()
+			.register_type::<EntryFilter>();
 		LiteralParser::register::<SortOrder>(SortOrder::literal_parser());
+		LiteralParser::register::<EntryFilter>(EntryFilter::literal_parser());
 		// the limits and vocabulary `beet check` holds every page's metadata to
 		app.register_type::<DocMetaRules>()
 			.register_type::<TextLimit>();

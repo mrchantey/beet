@@ -129,6 +129,7 @@ pub fn all_rules() -> Vec<Rule> {
 		slider_focus(),
 		select_focus(),
 		form_layout(),
+		narrow_form(),
 		form_button(),
 		label_field(),
 		input_base(),

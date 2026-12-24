@@ -77,10 +77,14 @@ impl CompiledDocument {
 	}
 
 	/// The document's metadata, every frontmatter component of its record
-	/// keyed by def id, which its [`SceneRef`] carries so a lister of the
-	/// package's documents fetches no scene.
-	pub fn metadata(&self, registry: &TypeRegistry) -> Map {
-		SceneMetaHoist::frontmatter(registry, &self.record)
+	/// `parsers` read, keyed by def id, which its [`SceneRef`] carries so a
+	/// lister of the package's documents fetches no scene.
+	pub fn metadata(&self, parsers: &DocParsers) -> Map {
+		SceneMetaHoist::frontmatter(
+			&parsers.types().read(),
+			parsers.def_ids(),
+			&self.record,
+		)
 	}
 
 	/// Where the entity at `key` was written, its document's path where it

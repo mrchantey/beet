@@ -67,7 +67,12 @@ impl<'a> LiteralValues<'a> {
 		body.xok()
 	}
 
-	/// One declaration: the name its value is keyed by and the value.
+	/// One declaration: the name its value is keyed by and the value, a type
+	/// declared by its schema alone ([`DefIds::declared`]) under its def id
+	/// and checked against that schema.
+	///
+	/// ## Errors
+	/// Errors as [`declarations`](Self::declarations) does.
 	pub fn declaration(
 		&self,
 		named: &NamedLiteral,
@@ -76,7 +81,17 @@ impl<'a> LiteralValues<'a> {
 			.registration(&named.name)
 			.filter(|registration| NameKind::of(registration).is_some())
 		else {
-			return (named.name.clone(), self.named_to_held(named)).xok();
+			let mut held = self.named_to_held(named);
+			let Some((def, schema)) = self.def_ids.declared_named(&named.name)
+			else {
+				return (named.name.clone(), held).xok();
+			};
+			async_ext::try_block_on(schema.assert_valid_in(
+				SchemaResolver::default().with_types(self.types),
+				&format!("`{}`", named.name),
+				&mut held,
+			))??;
+			return (SmolStr::new(def.as_str()), held).xok();
 		};
 		(
 			self.def_ids.key(self.types, registration)?,
