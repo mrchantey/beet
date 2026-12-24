@@ -158,7 +158,7 @@ impl AcpHarness {
 			.await?;
 		let cwd = match &self.cwd {
 			Some(cwd) => std::path::PathBuf::from(cwd.as_str()),
-			None => std::env::current_dir()?,
+			None => fs_ext::current_dir()?,
 		};
 		let id = match session {
 			Some(id) => {
