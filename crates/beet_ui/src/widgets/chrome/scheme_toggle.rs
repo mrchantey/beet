@@ -3,9 +3,6 @@
 use crate::prelude::*;
 use crate::style::material::classes;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
-#[cfg(feature = "scene")]
-use beet_scene::prelude::*;
 
 /// A header button cycling the scheme its user sets through auto, light and
 /// dark, its [`Icon`] naming the current one: [`Contrast`](IconName::Contrast),
@@ -235,7 +232,7 @@ impl SchemeWrites {
 			.await?;
 		match &self.place {
 			UserPlace::Session { .. } => OK,
-			UserPlace::Site { holder, .. } => {
+			UserPlace::Fields { holder, .. } => {
 				SchemePin::release_page(holder, self.toggle).await;
 				SchemePin::copy(holder).await
 			}

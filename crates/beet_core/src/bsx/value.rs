@@ -670,7 +670,7 @@ mod test {
 		for refused in
 			["$user:Theme", "$user:0/Theme.scheme", "$user:Theme.scheme=1"]
 		{
-			parse_value(refused).xpect_err();
+			ValueExpr::parse_str(refused).xpect_err();
 		}
 	}
 

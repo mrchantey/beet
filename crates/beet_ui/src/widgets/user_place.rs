@@ -319,7 +319,7 @@ mod test {
 
 	/// A page its author made dark, showing what its user chose, which one
 	/// button cycles and another unsets.
-	const MAIN: &str = r#"<main {Theme{scheme:"Dark"}}>
+	const MAIN: &str = r#"<main {Theme{scheme:"dark"}}>
 	<p title=$user:Theme.scheme>{$user:Theme.scheme}</p>
 	<button bx:event:click="
 		const theme = target.user('Theme');

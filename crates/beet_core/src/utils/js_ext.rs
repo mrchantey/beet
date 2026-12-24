@@ -205,7 +205,7 @@ mod test {
 			),
 			(
 				"return /^[/ , ]\\/ , $/.test(one / two / three);",
-				"return/^[/ , ]\\/ , $/.test(one / two / three);",
+				"return /^[/ , ]\\/ , $/.test(one / two / three);",
 			),
 		] {
 			compact(source).xpect_eq(expected);

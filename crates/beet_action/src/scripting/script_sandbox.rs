@@ -182,7 +182,7 @@ mod test {
 	#[beet_core::test]
 	fn the_worker_is_whole() {
 		SandboxDocument::worker()
-			.xpect_contains("globalThis.world = {")
+			.xpect_contains("globalThis.world={")
 			.xnot()
 			.xpect_contains("__WORLD_SHIM__");
 		SandboxDocument::default()

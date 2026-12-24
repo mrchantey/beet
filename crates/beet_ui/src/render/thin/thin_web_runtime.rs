@@ -117,7 +117,6 @@ impl ThinWebRuntime {
 #[cfg(all(test, feature = "quickjs", not(target_arch = "wasm32")))]
 mod test {
 	use super::*;
-	use beet_action::prelude::*;
 
 	/// The length of `text`, and compressed as a server sends it.
 	fn weigh(text: &str) -> (usize, usize) {

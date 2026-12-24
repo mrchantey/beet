@@ -270,7 +270,7 @@ impl CssBuilder {
 			)
 		};
 		let is_preferred = css_rule.is_preferred();
-		let selector = match *is_preferred && css_rule.scheme().is_none() {
+		let selector = match is_preferred && css_rule.scheme().is_none() {
 			true => unnamed(),
 			false => css_rule.selector_to_css(),
 		};
@@ -328,7 +328,7 @@ impl CssBuilder {
 			),
 		};
 		let rule = match css_rule.in_scheme() {
-			Some(scheme) if *is_preferred => self.wrap(
+			Some(scheme) if is_preferred => self.wrap(
 				&format!(
 					"@media (prefers-color-scheme: {})",
 					scheme.keyword()

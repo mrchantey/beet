@@ -623,7 +623,7 @@ mod test {
 			.xnot()
 			.xpect_contains(BootstrapConfig::SCRIPT_TYPE);
 		let pre_boot = html.find(PreBoot::GLOBAL).unwrap();
-		let loader = html.find("type=\"module\"").unwrap();
+		let loader = html.find("<script type=\"module\"").unwrap();
 		pre_boot.xpect_less_than(loader);
 	}
 
@@ -661,7 +661,7 @@ mod test {
 			"<script type=\"application/vnd.beet.bootstrap\">serve --entry=scene_editor.bsx --package=http:examples/ui --server=dom</script>",
 		);
 		let bootstrap = html.find(BootstrapConfig::SCRIPT_TYPE).unwrap();
-		let loader = html.find("type=\"module\"").unwrap();
+		let loader = html.find("<script type=\"module\"").unwrap();
 		bootstrap.xpect_less_than(loader);
 	}
 

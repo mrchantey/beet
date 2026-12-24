@@ -8,8 +8,6 @@
 //!
 //! What fills it knows where a user's fields are kept (beet_ui's `UserPlace`),
 //! as what answers an [`EditUserField`] does.
-
-
 use crate::prelude::*;
 
 /// Binds this entity's [`Value`] to what the user set of `field` of the
@@ -27,6 +25,7 @@ pub struct UserFieldRef {
 	/// The field of it.
 	pub field: FieldPath,
 	/// What the [`Value`] holds in place of the field's own.
+	#[reflect(default)]
 	#[cfg_attr(
 		feature = "serde",
 		serde(default, skip_serializing_if = "ShownAs::is_empty")
@@ -99,7 +98,7 @@ impl ShownAs {
 	/// Show one that is not set as `shown`.
 	pub fn unset(mut self, shown: impl Into<Value>) -> Self {
 		self.0
-			.insert(Value::Null.to_string().into(), shown.into());
+			.insert(Value::Null.to_string(), shown.into());
 		self
 	}
 
