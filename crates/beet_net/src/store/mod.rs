@@ -21,7 +21,7 @@
 //! - [`DurableObjectStore`]: tables whose every partition is a Cloudflare
 //!   Durable Object, natively a [`PartitionHost`] of SQLite files (requires
 //!   `json`)
-//! - [`HttpStore`]: a store served over http (a `<ServeBlobs>` mount), the
+//! - [`HttpStore`]: a store served over http (a `{ServeBlobs}` mount), the
 //!   client half of beet's store protocol
 //!   (requires `json`; reads need a transport, wasm's fetch or `ureq`/`reqwest`)
 //! - [`StoreReplica`]: a device's editable replica of a store it reads but

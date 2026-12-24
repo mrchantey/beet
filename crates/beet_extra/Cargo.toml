@@ -37,7 +37,7 @@ perceive_act_web = ["json", "dep:beet_net", "beet_net?/sockets", "dep:beet_route
 # The agent-thread example tool wiring (`ThreadExamplesPlugin`): the thread runtime
 # + its charcell chat UI + the example inline tools, so the `beet` binary can run
 # `examples/thread/*.bsx`. Headless-friendly (no render), so it is independent of
-# `bevy_default`. The inline tool is a `#[action(route)]`, so it pulls the
+# `bevy_default`. The inline tool is an `#[action(exchange)]`, so it pulls the
 # router/net surface the route registration expands to, and `json` for the tool
 # schemas' serde derives (which `json` forwards to `beet_action/json`).
 # `scene` (on top of the `sockets` that `beet_thread` drags in) gives the

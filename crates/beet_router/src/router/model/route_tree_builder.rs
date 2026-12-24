@@ -14,7 +14,11 @@ pub struct RouteTreeBuilder<'w, 's> {
 	paths: Query<'w, 's, &'static PathPartial>,
 	// the url space roots, bucketed ahead of the routes that land under them
 	space_roots: Query<'w, 's, (Entity, &'static PathPartial)>,
-	actions: Query<'w, 's, ActionQueryItem<'static>, Without<RouteHidden>>,
+	actions: Query<'w, 's, ActionQueryItem<'static>>,
+	hidden: Query<'w, 's, (), With<RouteHidden>>,
+	// the pattern each route last composed
+	composed: Query<'w, 's, (Entity, &'static PathPattern)>,
+	patterns: RoutePatternQuery<'w, 's>,
 	params: ParamsQuery<'w, 's>,
 	existing_trees: Query<'w, 's, Entity, With<RouteTree>>,
 	commands: Commands<'w, 's>,
@@ -48,11 +52,22 @@ impl RouteTreeBuilder<'_, '_> {
 	/// `Router` is a url space of its own, and reparenting is exactly when its
 	/// ancestry (and so its namespace) settles.
 	///
+	/// Each route's [`PathPattern`] is composed here ([`RoutePatternQuery`]), at
+	/// the one point its ancestry, its action and the params that action
+	/// declares have all landed, whichever order they did.
+	///
 	/// Any subtree entity that currently carries a [`RouteTree`] but is not a
 	/// bucket this pass, no longer a namespace root (reparented away) or a
 	/// document-root fallback left with no live routes, has it removed. This
 	/// closes the phantom-tree class: a stale tree that would otherwise keep
-	/// dispatching routes that no longer live there.
+	/// dispatching routes that no longer live there. An entity that is no
+	/// longer a route loses its [`PathPattern`] the same way.
+	///
+	/// ## Errors
+	///
+	/// Errors where a route's pattern or params contradict themselves
+	/// ([`RoutePattern`]), its action cannot answer a request, or two routes
+	/// answer one path.
 	pub fn rebuild_subtree(&mut self, root: Entity) -> Result {
 		// the url space roots first, so a routeless one still gets its tree
 		let mut spaces: Vec<(Entity, Vec<ActionNode>)> = self
@@ -64,14 +79,44 @@ impl RouteTreeBuilder<'_, '_> {
 			.map(|(entity, _)| (entity, Vec::new()))
 			.collect();
 		for item in self.actions.iter() {
-			if !self.is_at_or_under(item.0, root) {
+			let route = item.0;
+			if !self.is_route(route) || !self.is_at_or_under(route, root) {
 				continue;
 			}
-			let space_root = self.namespace_of(item.0);
-			let node = ActionNode::from_query(item, self.params.of(item.0)?);
+			let hidden = self.hidden.contains(route);
+			let pattern = self.patterns.of(route);
+			let path = match pattern.path() {
+				Ok(path) => path,
+				// a hidden route answers nothing, so it fails as it is shown
+				Err(_) if hidden => continue,
+				Err(err) => return Err(err),
+			};
+			if self.composed.get(route).ok().map(|(_, path)| path)
+				!= Some(&path)
+			{
+				self.commands.entity(route).insert(path.clone());
+			}
+			if hidden {
+				continue;
+			}
+			if !item.1.matches::<Request, Response>() {
+				bevybail!(
+					"{pattern}: the action `{}` is {}, so it cannot answer a request: declare it `#[action(exchange)]`, or mount it with `route::exchange`",
+					item.1.name(),
+					item.1.signatures(),
+				);
+			}
+			let params = self.params.of_pattern(route, &pattern, &path)?;
+			let node = ActionNode::from_query(item, path, params);
+			let space_root = self.namespace_of(route);
 			match spaces.iter_mut().find(|(space, _)| *space == space_root) {
 				Some((_, nodes)) => nodes.push(node),
 				None => spaces.push((space_root, vec![node])),
+			}
+		}
+		for (entity, _) in self.composed.iter() {
+			if !self.is_route(entity) && self.is_at_or_under(entity, root) {
+				self.commands.entity(entity).remove::<PathPattern>();
 			}
 		}
 		let stale: Vec<Entity> = self
@@ -89,6 +134,15 @@ impl RouteTreeBuilder<'_, '_> {
 				.insert(RouteTree::from_nodes(nodes)?);
 		}
 		Ok(())
+	}
+
+	/// Whether `entity` is a route: an action whose entity itself carries a
+	/// [`PathPartial`] that is not a url space root's. A child of a route, ie
+	/// a sequence's step, carries none and is no route. An adapter alone is one,
+	/// ie a [`RouteMatrixStep`], since it answers the request itself.
+	pub(crate) fn is_route(&self, entity: Entity) -> bool {
+		self.actions.contains(entity)
+			&& self.paths.get(entity).is_ok_and(|path| !path.is_root)
 	}
 
 	/// Whether `entity` is `root` or sits anywhere beneath it.
@@ -131,7 +185,7 @@ mod test {
 		world.spawn((
 			ChildOf(root),
 			ActionMeta::of::<(), Request, Response>(),
-			PathPattern::new("serve").unwrap(),
+			PathPartial::new("serve"),
 			RouteParams::new::<TreePortName>(),
 		));
 		world

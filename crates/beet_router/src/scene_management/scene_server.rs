@@ -46,15 +46,7 @@ impl SceneServer {
 	/// ```
 	pub fn routes() -> impl Bundle {
 		(
-			OnSpawn::insert_child((
-				PathPartial::new(format!(
-					"{}/*{}?",
-					Self::MOUNT,
-					SceneStore::PATH_PARAM
-				)),
-				SceneStore::default(),
-				route::exchange_overload::<Request, Response, _, _>(),
-			)),
+			OnSpawn::insert_child(route::new(Self::MOUNT, SceneStore)),
 			OnSpawn::insert_child(route::exchange("reset", Reset)),
 		)
 	}
@@ -63,7 +55,7 @@ impl SceneServer {
 /// Wires an HTTP path to a behavior tree. The tree is the route entity's single
 /// child; calling the route spawns a detached task that runs it, then returns at
 /// once. A scene supplies the path and the tree under it.
-#[action(route)]
+#[action(exchange)]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[type_path = "scene"]
@@ -109,6 +101,9 @@ pub async fn SpawnAction(cx: ActionContext<RequestParts>) -> Response {
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneStore(
+	/// The document's name, the whole mount when absent.
+	#[param(path, rest)]
+	scene_path: Option<FwdPath>,
 	/// Answer the loaded document's name as a JSON array, the listing an
 	/// `HttpStore` reads the mount through.
 	#[param]
@@ -118,12 +113,7 @@ pub async fn SceneStore(
 	folder: bool,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let path = match cx.input.captures().get(SceneStore::PATH_PARAM) {
-		Some(segments) => FwdPath::from_segments(segments).map_err(|err| {
-			HttpError::new(StatusCode::BAD_REQUEST, err.to_string())
-		})?,
-		None => FwdPath::default(),
-	};
+	let path = scene_path.unwrap_or_default();
 	let pushed = cx.caller.get_cloned::<PushedScene>().await.ok();
 	let method = *cx.input.method();
 	match method {
@@ -184,11 +174,6 @@ pub async fn SceneStore(
 		)
 		.into()),
 	}
-}
-
-impl SceneStore {
-	/// The greedy segment the document's name is captured into.
-	pub const PATH_PARAM: &'static str = "scene_path";
 }
 
 /// The document a [`SceneStore`] loaded, as it was pushed, kept on the

@@ -138,7 +138,7 @@ mod test {
 	use beet_net::prelude::*;
 	use beet_scene::prelude::*;
 
-	#[action]
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn Ping(_cx: ActionContext<RequestParts>) -> MediaBytes {

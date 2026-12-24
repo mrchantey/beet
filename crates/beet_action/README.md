@@ -94,22 +94,40 @@ Hand-written pairs remain permitted — the merge removes the *forced* two-type 
 An action reads request params by taking them in its signature, and that one statement is also their declaration, so nothing is declared in one place and read in another. A `#[param]` argument takes one param, a field of a hidden `{Action}Params` struct: its doc comment is its `--help` description, `short = 'x'` its short alias (`-x`), and its type alone says whether it is required. A `Params<T>` argument takes every field of a `Reflect` group, a nested struct a dotted group (`--markdown.frontmatter`) unless marked `#[reflect(@ParamOptions::flatten())]`, named only when more than one extractor takes it, and `AnyParams` every param the request carries, so a strict url space refuses nothing on its route. All are parsed off the request before the body runs:
 
 ```rust,ignore
-#[action(route = "audit")]
+#[action(exchange)]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 async fn Audit(
+	/// The zone audited.
+	#[param(path)]
+	zone: SmolStr,
 	/// Repair what the audit finds.
 	#[param(short = 'f')]
 	fix: bool,
 	entry: Params<EntryParams>,
 ) -> Result<String> {
-	// `fix` and `entry` are bound before the body runs
+	// `zone`, `fix` and `entry` are bound before the body runs
 }
 ```
 
+A `#[param(path)]` argument is a **path param**, positional rather than a flag: it reads a capture of the route's path, named by its ident in kebab case, and its type alone says which segment captures it. `rest` hands the body every trailing segment joined by `/` as one value, ie a file or a url:
+
+| argument | segment | the body binds |
+| --- | --- | --- |
+| `#[param(path)] name: T` | `:name` | one segment, parsed as `T` |
+| `#[param(path)] name: Option<T>` | `:name?` | one segment, or `None` |
+| `#[param(path)] name: Vec<T>` | `*name` | one or more segments, each parsed as `T` |
+| `#[param(path)] name: Option<Vec<T>>` | `*name?` | zero or more segments |
+| `#[param(path, rest)] name: T` | `*name` | one or more segments joined by `/`, parsed as one `T` |
+| `#[param(path, rest)] name: Option<T>` | `*name?` | the same, or `None` when there are none |
+
+An action names its inputs and never its place: the scene mounts it, `<Route path="audit" {Audit}/>`, and its path params follow the route's own segments in argument order, here `audit/:zone`. A greedy one ends the pattern, so it comes last, and an optional one is followed by none that is required, both compile errors otherwise.
+
+`#[action(exchange)]` adapts a typed action, ie `RequestParts -> String`, to the request and response a router dispatches. A `Request -> Response` action needs no adapter, so `exchange` on one is a compile error.
+
 The scope is inferred from the input: a plain action declares into `RouteParams`, read by the route it sits on, and middleware (a `Next` in its input) into `SubtreeParams`, read by every route beneath it. An action taking params returns `Result`, since a bad param is the caller's `400`, raised through `?` ahead of the body, and its input is a request (`Request` or `RequestParts`, alone or beside a `Next`), the `RequestParts` when it names none. A missing `Result` is a compile error, as is a param on an action without `#[derive(Component)]`, whose hook does the declaring.
 
-Bevy keeps one `on_add` per component, so the macro emits one generated hook, an associated fn so `Self` and a generic action's type params stay in scope, running in order the author's own `on_add` (taken out of their `#[component(..)]`), the params declaration, the exchange declaration and the provider guard. The exchange declaration is the adapter's: an `#[action(route)]` converts its request through `FromRequest` and its output through `IntoResponseWithRequestParts`, and each conversion declares what it reads, so a route answering a `PageRequest` takes the render params without naming them. The model, the collector, the strict refusal and `--help` are `beet_router`'s README, Params.
+Bevy keeps one `on_add` per component, so the macro emits one generated hook, an associated fn so `Self` and a generic action's type params stay in scope, running in order the author's own `on_add` (taken out of their `#[component(..)]`), the params declaration, the exchange declaration and the provider guard. The exchange declaration is the adapter's: an `#[action(exchange)]` converts its request through `FromRequest` and its output through `IntoResponseWithRequestParts`, and each conversion declares what it reads, so a route answering a `PageRequest` takes the render params without naming them. The model, the collector, the strict refusal and `--help` are `beet_router`'s README, Params.
 
 ## Groups: the same steps, forwards or backwards
 

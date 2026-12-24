@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// The table wire protocol, served by [`TableWire::serve`] and spoken by
-/// [`TableWireClient`]: a server facet over http (`<ServeTables/>`), a Durable
+/// [`TableWireClient`]: a server facet over http (`{ServeTables}`), a Durable
 /// Object over its stub fetch and the in-process [`PartitionHost`] all answer
 /// it, and one client reads all three.
 ///
@@ -34,7 +34,7 @@ use serde::Serialize;
 /// | `GET /_tables` | the tables holding a row, by name |
 /// | `GET` / `POST` / `DELETE` `/_store` | exists (`200`/`404`), create, remove |
 ///
-/// Rows alone: a mount of bytes is `<ServeBlobs/>`. A write's precondition
+/// Rows alone: a mount of bytes is `{ServeBlobs}`. A write's precondition
 /// rides its headers: `If-Match: "<cid>"` or `If-None-Match: *`. A failed one
 /// answers `412` with the [`TableError::Conflict`] as json, an unsupported
 /// capability `501` and a limit `413`, each read back by the client as the
@@ -506,7 +506,7 @@ pub struct TableWireTransport {
 }
 
 impl TableWireTransport {
-	/// Requests to the `<ServeTables/>` mounted at `base`, ie
+	/// Requests to the `{ServeTables}` mounted at `base`, ie
 	/// `http://127.0.0.1:8337/tables`, each signed by `client` with its
 	/// runtime key, so a table client over http is authenticated by
 	/// construction and no call site handles the key.
@@ -1150,7 +1150,7 @@ mod test {
 
 		/// The suite over http through a Worker under `wrangler dev`, each
 		/// partition a Durable Object: a document mounting
-		/// `<DurableObjectStore binding="TABLES"><ServeTables prefix="tables"/></DurableObjectStore>`,
+		/// `<DurableObjectStore binding="TABLES"><Route path="tables" {ServeTables}/></DurableObjectStore>`,
 		/// the Worker built with `worker-build` (`--features cloudflare,sqlite,beet/compile`).
 		/// In a partition of its own, since the suite removes the store it
 		/// is given and `archives_in_a_worker` records in the declaration's.
@@ -1181,7 +1181,7 @@ mod test {
 		/// The suite's row cases over http through a Worker under `wrangler
 		/// dev`, the rows json files on its R2 binding, so every write is the
 		/// binding's conditional put: a document mounting
-		/// `<R2WorkersStore binding="ARCHIVE" {JsonTableStore{path:"tables"}}><ServeTables prefix="r2"/></R2WorkersStore>`.
+		/// `<R2WorkersStore binding="ARCHIVE" {JsonTableStore{path:"tables"}}><Route path="r2" {ServeTables}/></R2WorkersStore>`.
 		#[beet_core::test(timeout_ms = 600_000)]
 		#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
 		async fn r2_binding() {

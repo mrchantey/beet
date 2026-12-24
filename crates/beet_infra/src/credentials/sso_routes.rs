@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_router::prelude::*;
 
 /// `<SsoRoutes/>`: the Identity Center verbs, authored under
 /// `<Route path="sso">` beside `admin`, as beet's own entry does:
@@ -50,15 +51,15 @@ use beet_net::prelude::*;
 #[template]
 pub fn SsoRoutes() -> impl Bundle {
 	Children::spawn((
-		Spawn(SsoLogin),
-		Spawn(SsoLogout),
-		Spawn(SsoStatus),
-		Spawn(SsoInvite),
+		Spawn(route::new("login", SsoLogin)),
+		Spawn(route::new("logout", SsoLogout)),
+		Spawn(route::new("status", SsoStatus)),
+		Spawn(route::new("invite", SsoInvite)),
 	))
 }
 
 /// Sign in to the declared Identity Center, keeping the session on tmpfs.
-#[action(route = "login")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SsoLogin(
@@ -106,7 +107,7 @@ impl SsoLogin {
 }
 
 /// End the Identity Center session, here and at Identity Center.
-#[action(route = "logout")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SsoLogout() -> Result<Response> {
@@ -128,7 +129,7 @@ pub async fn SsoLogout() -> Result<Response> {
 
 /// Name the Identity Center session: who it signs in to, the accounts it
 /// reaches, and the time left on it and on its admin window, on stderr.
-#[action(route = "status")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SsoStatus() -> Result<Response> {
@@ -207,12 +208,12 @@ impl SsoStatus {
 
 /// Invite a person: their Identity Center user, created when absent, added
 /// to the operator group, as the management account's administrator.
-#[action(route = "invite/:email")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SsoInvite(
 	/// The person's email, ie `pete@example.com`.
-	#[param]
+	#[param(path)]
 	email: String,
 	/// The person's given name, else the email's local part.
 	#[param]

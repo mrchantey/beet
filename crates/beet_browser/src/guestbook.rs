@@ -244,10 +244,16 @@ impl GuestbookPanel {
 }
 
 /// Signs the open guestbook through its page.
-#[action(route = "reply")]
+///
+/// Its path is its own rather than its scene's, since the form of a
+/// [`GuestbookPanel`] posts to it.
+#[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(HttpMethod = HttpMethod::Post)]
+#[require(
+	HttpMethod = HttpMethod::Post,
+	PathPartial = PathPartial::new(GuestbookReply::PATH)
+)]
 pub async fn GuestbookReply(
 	/// What to sign.
 	#[param]

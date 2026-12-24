@@ -60,7 +60,7 @@ impl TableStore {
 
 	/// The table store `entity` reads ([`StoreRefQuery`]), its own or an
 	/// ancestor's or the one an inherited [`StoreRef`] names, else the error
-	/// naming `asker`, ie `` `<ServeTables/>` ``. A partition action's entity
+	/// naming `asker`, ie `` `{ServeTables}` ``. A partition action's entity
 	/// ([`PartitionAction`]) is refused, since the store nearest it is the
 	/// one whose host is running it.
 	pub async fn nearest(

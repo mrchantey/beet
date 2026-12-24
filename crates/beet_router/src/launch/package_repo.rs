@@ -7,7 +7,7 @@ use beet_net::prelude::*;
 /// emulated PDS's store holding records and blobs by cid, the account's
 /// public repo a deploy published the release into. Landed on the launch's
 /// root ([`entry_build::load_entry`](crate::prelude::entry_build::load_entry)),
-/// so `<ServePackage/>` publishes the repo itself, and a page's `<Wasm>` and
+/// so `{ServePackage}` publishes the repo itself, and a page's `<Wasm>` and
 /// the origin's `<ServiceWorker>` boot on the same release by record, pinned to
 /// the same cid, as the serving process did, never compiling the package's
 /// sources in the browser.

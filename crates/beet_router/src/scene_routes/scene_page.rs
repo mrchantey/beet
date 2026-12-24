@@ -18,7 +18,7 @@ use beet_ui::prelude::*;
 /// ```bsx
 /// <Route path="guide" {ScenePage{document:"guide.md"}}/>
 /// ```
-#[action(route)]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn ScenePage(
@@ -40,7 +40,7 @@ pub async fn ScenePage(
 /// ```bsx
 /// <Route path="review" {FolderPage{documents:["review/1-stop.md","review/2-reply.md"]}}/>
 /// ```
-#[action(route)]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn FolderPage(

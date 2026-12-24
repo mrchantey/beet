@@ -118,9 +118,9 @@ pub(crate) fn attach_deploy_account<
 /// is; each provider refuses while a stack of the package still holds state.
 ///
 /// ```bsx
-/// <CloseDeployAccounts/>
+/// <Route path="close-account" {CloseDeployAccounts}/>
 /// ```
-#[action(route = "close-account")]
+#[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn CloseDeployAccounts(
@@ -203,7 +203,10 @@ mod test {
 		let mut world = (AsyncPlugin, RouterPlugin, InfraPlugin).into_world();
 		world.spawn(DeployAccount::new(Closed(closed)));
 		let root = world
-			.spawn((Router::with_defaults(), children![CloseDeployAccounts]))
+			.spawn((Router::with_defaults(), children![route::new(
+				"close-account",
+				CloseDeployAccounts
+			)]))
 			.flush();
 		let refused = world
 			.entity_mut(root)

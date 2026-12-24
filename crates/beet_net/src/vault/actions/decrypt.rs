@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 /// beet vault/decrypt --vault=infra/cert.pem.age
 /// beet vault/decrypt --vault=~/keys/id_ed25519.age --out=/tmp/id_ed25519
 /// ```
-#[action(route = "decrypt")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn VaultDecrypt(

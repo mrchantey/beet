@@ -50,7 +50,7 @@ use std::path::Path;
 /// `~/.aws/credentials` that every tool on the machine read without being
 /// asked. This reads one sealed document, hands two variables to one child, and
 /// authenticates nothing else.
-#[action(route = "aws")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AwsExec(

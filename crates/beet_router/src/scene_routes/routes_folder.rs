@@ -321,11 +321,11 @@ impl RoutesFolder {
 		spawned: &[Entity],
 	) -> Result<Entity> {
 		let path = within.clone();
-		if spawned.iter().any(|route| {
-			world
-				.get::<PathPattern>(*route)
-				.is_some_and(|pattern| pattern.annotated_path() == &path)
-		}) {
+		let partial = PathPartial::new(path.as_str());
+		if spawned
+			.iter()
+			.any(|route| world.get::<PathPartial>(*route) == Some(&partial))
+		{
 			bevybail!(
 				"a page already serves the folder's url, so it cannot be \
 				 gathered into one"
@@ -345,7 +345,7 @@ impl RoutesFolder {
 	}
 
 	/// Swap `folder`'s routes for the ones just `spawned`: every route a previous
-	/// spawn left (a child carrying a [`PathPattern`] not among them) is
+	/// spawn left (a child carrying a [`PathPartial`] not among them) is
 	/// retired first, then the new set is unhidden, so old and new paths never
 	/// coexist in the tree (a duplicate fails the rebuild). Runs in one world
 	/// access, so no request observes the window between; a route already
@@ -360,7 +360,7 @@ impl RoutesFolder {
 					.filter(|child| !spawned.contains(child))
 					.filter(|child| {
 						let child = world.entity(*child);
-						child.contains::<PathPattern>()
+						child.contains::<PathPartial>()
 							&& !child.contains::<Retired>()
 					})
 					.collect::<Vec<_>>()

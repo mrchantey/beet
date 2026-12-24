@@ -37,9 +37,11 @@ impl PersonParams {
 	}
 }
 
-/// The group a verb's `:group` names, by did or handle.
-async fn group_arg(cx: &ActionContext<RequestParts>) -> Result<Did> {
-	let name = crate::commands::path_arg(&cx.input, "group", "group")?;
+/// The did of the group `name` names, by did or handle.
+async fn group_did(
+	cx: &ActionContext<RequestParts>,
+	name: SmolStr,
+) -> Result<Did> {
 	let known = cx
 		.world()
 		.with_state::<AtprotoAccountQuery, _>({
@@ -67,7 +69,7 @@ async fn group_arg(cx: &ActionContext<RequestParts>) -> Result<Did> {
 /// ```sh
 /// beet groups/create --host=https://groups.example.com
 /// ```
-#[action(route = "groups/create")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn GroupsCreate(
@@ -164,7 +166,7 @@ async fn make_group(
 /// ```sh
 /// beet groups/list --account=ada.example.com
 /// ```
-#[action(route = "groups/list")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn GroupsList(
@@ -203,7 +205,7 @@ pub async fn GroupsList(
 /// beet groups/invites --account=ada.example.com
 /// beet groups/invites --decline=did:plc:gardengardengardengarden
 /// ```
-#[action(route = "groups/invites")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn GroupsInvites(
@@ -256,10 +258,13 @@ pub async fn GroupsInvites(
 /// ```sh
 /// beet groups/join/garden.example.com --message="I dig"
 /// ```
-#[action(route = "groups/join/:group")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn GroupsJoin(
+	/// The group, by its did or handle.
+	#[param(path)]
+	group: SmolStr,
 	/// Said to whoever decides.
 	#[param]
 	message: Option<SmolStr>,
@@ -267,7 +272,7 @@ pub async fn GroupsJoin(
 	person: Params<PersonParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let group = group_arg(&cx).await?;
+	let group = group_did(&cx, group).await?;
 	let groups = person.groups(&cx).await?;
 	match groups.join(&group, message.as_deref()).await? {
 		JoinOutcome::Joined => {
@@ -288,10 +293,13 @@ pub async fn GroupsJoin(
 /// ```sh
 /// beet groups/leave/garden.example.com
 /// ```
-#[action(route = "groups/leave/:group")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn GroupsLeave(
+	/// The group, by its did or handle.
+	#[param(path)]
+	group: SmolStr,
 	/// Take back an unanswered request to join instead.
 	#[param]
 	cancel: bool,
@@ -299,7 +307,7 @@ pub async fn GroupsLeave(
 	person: Params<PersonParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let group = group_arg(&cx).await?;
+	let group = group_did(&cx, group).await?;
 	let groups = person.groups(&cx).await?;
 	match cancel {
 		true => {

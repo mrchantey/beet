@@ -836,7 +836,11 @@ mod test {
 		(CliServer::default(), children![(
 			Stack::default(),
 			Router::with_defaults(),
-			children![Validate, Plan, SlotTarget::new()],
+			children![
+				route::new("validate", Validate),
+				route::new("plan", Plan),
+				SlotTarget::new()
+			],
 		)])
 	}
 

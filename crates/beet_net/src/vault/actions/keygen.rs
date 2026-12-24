@@ -12,7 +12,7 @@ use beet_core::prelude::*;
 /// beet vault/keygen
 /// beet vault/keygen --out=/tmp/keys.txt
 /// ```
-#[action(route = "keygen")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn VaultKeygen(

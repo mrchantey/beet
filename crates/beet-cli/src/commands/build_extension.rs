@@ -6,10 +6,13 @@ use beet::prelude::*;
 /// ```sh
 /// beet build-extension garden --out=target/garden-extension
 /// ```
-#[action(route = "build-extension/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn BuildExtension(
+	/// The package built, its folder.
+	#[param(path, rest)]
+	package: SmolPath,
 	/// The folder built into, replacing the build before.
 	#[param]
 	out: SmolStr,
@@ -18,7 +21,7 @@ pub async fn BuildExtension(
 	runtime: Option<RuntimeName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let package = AbsPath::new(crate::commands::package_arg(&cx.input)?)?;
+	let package = AbsPath::new(package.as_str())?;
 	let mut build = ExtensionBuild::default();
 	if let Some(runtime) = runtime {
 		build = build.with_runtime(runtime);
