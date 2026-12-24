@@ -228,14 +228,14 @@ impl PageRecords<'_, '_> {
 		builder: &TableBuilder,
 		entity: Entity,
 		value: &Value,
-	) -> Option<(NodePath, PageSlot, SmolStr)> {
+	) -> Option<(NodePath, BoundSlot, SmolStr)> {
 		if self.elements.get(entity).is_ok() {
 			return None;
 		}
 		let place = builder.nodes.place(entity)?;
 		(
 			place.path.clone()?,
-			PageSlot::Text {
+			BoundSlot::Text {
 				offset: place.offset as u32,
 			},
 			value.to_string().into(),
@@ -250,7 +250,7 @@ impl PageRecords<'_, '_> {
 		builder: &TableBuilder,
 		element: Entity,
 		bound: Entity,
-	) -> Option<(NodePath, PageSlot, SmolStr)> {
+	) -> Option<(NodePath, BoundSlot, SmolStr)> {
 		let view = self.elements.get(element).ok()?;
 		let attribute = view
 			.attributes
@@ -295,7 +295,7 @@ impl PageRecords<'_, '_> {
 		};
 		(
 			node,
-			PageSlot::Attribute {
+			BoundSlot::Attribute {
 				name: name.into(),
 				classes,
 			},

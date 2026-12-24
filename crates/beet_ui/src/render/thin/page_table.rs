@@ -64,7 +64,7 @@ pub struct PageBinding {
 	/// The text node, or the element an attribute is on.
 	pub node: NodePath,
 	/// Which part of the node.
-	pub slot: PageSlot,
+	pub slot: BoundSlot,
 	/// The index of the record in [`PageTable::subjects`].
 	pub subject: u32,
 	/// The field shown.
@@ -78,7 +78,7 @@ pub struct PageBinding {
 #[derive(Debug, Clone, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(Default)]
 #[serde(rename_all = "snake_case")]
-pub enum PageSlot {
+pub enum BoundSlot {
 	/// Part of a text node, which may hold the words around it too.
 	Text {
 		/// Where it starts as served, in UTF-16 units.
@@ -94,7 +94,7 @@ pub enum PageSlot {
 	},
 }
 
-impl Default for PageSlot {
+impl Default for BoundSlot {
 	fn default() -> Self { Self::Text { offset: 0 } }
 }
 
