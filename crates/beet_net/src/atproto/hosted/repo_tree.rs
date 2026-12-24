@@ -64,6 +64,66 @@ impl RepoTree {
 		format!("{collection}/{rkey}")
 	}
 
+	/// Read every block that setting `puts` and removing `removes` touches,
+	/// a level of the tree a round.
+	async fn load<Fut>(
+		&mut self,
+		puts: &[&str],
+		removes: &[&str],
+		read: impl Fn(Vec<Cid>) -> Fut,
+	) -> Result
+	where
+		Fut: Future<Output = Result<Vec<Bytes>>>,
+	{
+		for _ in 0..Self::MAX_ROUNDS {
+			let mut lacks =
+				self.tree.missing_blocks(&self.held, puts.iter().copied())?;
+			lacks.extend(self.tree.missing_blocks_for_remove(
+				&self.held,
+				removes.iter().copied(),
+			)?);
+			lacks.sort_unstable();
+			lacks.dedup();
+			if lacks.is_empty() {
+				return OK;
+			}
+			let blocks =
+				read(lacks.iter().map(Self::of_tree).collect()).await?;
+			self.hold(lacks, blocks)?;
+		}
+		bevybail!(
+			"the tree still lacks blocks after {} rounds",
+			Self::MAX_ROUNDS
+		)
+	}
+
+	/// The blocks proving what is at `path`, or that nothing is.
+	pub async fn prove<Fut>(
+		mut self,
+		path: &str,
+		read: impl Fn(Vec<Cid>) -> Fut,
+	) -> Result<Vec<(Cid, Bytes)>>
+	where
+		Fut: Future<Output = Result<Vec<Bytes>>>,
+	{
+		self.load(&[path], &[], read).await?;
+		self.proof([path])
+	}
+
+	fn proof<'a>(
+		&mut self,
+		paths: impl IntoIterator<Item = &'a str>,
+	) -> Result<Vec<(Cid, Bytes)>> {
+		self.tree
+			.covering_proof(&self.held, paths)?
+			.into_iter()
+			.map(|cid| match self.held.0.get(&cid) {
+				Some(block) => (Self::of_tree(&cid), block.clone()).xok(),
+				None => bevybail!("the proof names a block never read: {cid}"),
+			})
+			.collect()
+	}
+
 	/// Set each path to its cid, or remove it for `None`, reading the blocks
 	/// it lacks through `read`, called once a round with all of them.
 	pub async fn write<Fut>(
@@ -75,40 +135,14 @@ impl RepoTree {
 		Fut: Future<Output = Result<Vec<Bytes>>>,
 	{
 		let paths = || changes.iter().map(|(path, _)| path.as_str());
-		let puts = || {
+		let split = |put: bool| {
 			changes
 				.iter()
-				.filter(|(_, cid)| cid.is_some())
+				.filter(|(_, cid)| cid.is_some() == put)
 				.map(|(path, _)| path.as_str())
+				.collect::<Vec<_>>()
 		};
-		let removes = || {
-			changes
-				.iter()
-				.filter(|(_, cid)| cid.is_none())
-				.map(|(path, _)| path.as_str())
-		};
-
-		// every block the changes touch, a level of the tree a round
-		for round in 0.. {
-			let mut lacks = self.tree.missing_blocks(&self.held, puts())?;
-			lacks.extend(
-				self.tree.missing_blocks_for_remove(&self.held, removes())?,
-			);
-			lacks.sort_unstable();
-			lacks.dedup();
-			if lacks.is_empty() {
-				break;
-			}
-			if round == Self::MAX_ROUNDS {
-				bevybail!(
-					"the tree still lacks {} blocks after {round} rounds",
-					lacks.len()
-				);
-			}
-			let blocks =
-				read(lacks.iter().map(Self::of_tree).collect()).await?;
-			self.hold(lacks, blocks)?;
-		}
+		self.load(&split(true), &split(false), read).await?;
 
 		for (path, cid) in changes {
 			match cid {
@@ -131,15 +165,7 @@ impl RepoTree {
 				.iter()
 				.map(|(cid, block)| (*cid, Bytes::copy_from_slice(block))),
 		);
-		let proof = self
-			.tree
-			.covering_proof(&self.held, paths())?
-			.into_iter()
-			.map(|cid| match self.held.0.get(&cid) {
-				Some(block) => (Self::of_tree(&cid), block.clone()).xok(),
-				None => bevybail!("the proof names a block never read: {cid}"),
-			})
-			.collect::<Result<Vec<_>>>()?;
+		let proof = self.proof(paths())?;
 		TreeWrite {
 			root: Self::of_tree(&flushed.root),
 			blocks: flushed

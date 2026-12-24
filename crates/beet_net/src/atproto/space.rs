@@ -43,6 +43,11 @@ impl SpacePolicy {
 		self.0["publicRead"].as_bool().unwrap_or(false)
 	}
 
+	/// Whether the policy lets anyone write, a memberspace's `publicWrite`.
+	pub fn public_write(&self) -> bool {
+		self.0["publicWrite"].as_bool().unwrap_or(false)
+	}
+
 	/// The policy `value` declares, refused when it names no `$type`.
 	pub fn new(value: AtprotoValue) -> Result<Self> {
 		let policy = Self(value);

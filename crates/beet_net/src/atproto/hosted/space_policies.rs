@@ -40,12 +40,19 @@ impl SpacePolicies {
 		policy: &SpacePolicy,
 	) -> Result<&Arc<dyn SpacePolicyProvider>> {
 		let lexicon = policy.r#type()?;
-		self.0.get(&lexicon).ok_or_else(|| {
-			bevyhow!(
-				"PolicyNotSupported: this host keeps no space under \
-				 `{lexicon}`"
-			)
-		})
+		let refuse = |message: String| {
+			BevyError::from(PdsRefusal::new("UnsupportedPolicy", message))
+		};
+		let provider = self.0.get(&lexicon).ok_or_else(|| {
+			refuse(format!("this host keeps no space under `{lexicon}`"))
+		})?;
+		// a rule not kept is refused, never quietly dropped
+		match provider.unsupported(policy) {
+			Some(rule) => Err(refuse(format!(
+				"this host does not keep `{rule}` of `{lexicon}`"
+			))),
+			None => provider.xok(),
+		}
 	}
 }
 
@@ -53,6 +60,12 @@ impl SpacePolicies {
 pub trait SpacePolicyProvider: 'static + Send + Sync {
 	/// The lexicon a policy of this kind names in its `$type`.
 	fn lexicon(&self) -> Nsid;
+
+	/// The first rule `policy` sets that this provider does not keep.
+	fn unsupported(&self, policy: &SpacePolicy) -> Option<&'static str> {
+		let _ = policy;
+		None
+	}
 
 	/// Whether its authority lists members.
 	fn lists_members(&self) -> bool { false }
@@ -112,12 +125,22 @@ impl SpacePolicyProvider for PersonalSpacePolicy {
 	}
 }
 
-/// `com.atproto.memberspace.policy`: the authority and the members it lists.
+/// `com.atproto.memberspace.policy`: the authority and the members it lists,
+/// and whoever else its `publicRead` and `publicWrite` let.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MemberSpacePolicy;
 
 impl SpacePolicyProvider for MemberSpacePolicy {
 	fn lexicon(&self) -> Nsid { SpacePolicy::MEMBER }
+	fn unsupported(&self, policy: &SpacePolicy) -> Option<&'static str> {
+		let value = policy.value();
+		["publishPolicy", "publishMembers"]
+			.into_iter()
+			.find(|rule| value[*rule].as_bool().ok() == Some(true))
+			.or_else(|| {
+				value["allowedApps"].as_list().is_ok().then_some("allowedApps")
+			})
+	}
 	fn lists_members(&self) -> bool { true }
 	fn access(
 		&self,
@@ -127,7 +150,9 @@ impl SpacePolicyProvider for MemberSpacePolicy {
 		SpaceAccessRights {
 			read: policy.public_read()
 				|| member.is_some_and(|member| member.read),
-			write: member.is_some_and(|member| member.write),
+			// one listed as no writer is none, whoever else may
+			write: member
+				.map_or_else(|| policy.public_write(), |member| member.write),
 		}
 	}
 }

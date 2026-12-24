@@ -60,14 +60,18 @@ impl ServiceAuth {
 		key.sign_jwt(&value!({ "typ": "JWT" }), &self.claims()?)
 	}
 
-	/// The claims a signed token carries, `iat` a lifetime before `exp`
-	/// and a fresh `jti`.
+	/// The claims a signed token carries, `iat` a lifetime before `exp`,
+	/// never ahead of now, and a fresh `jti`.
 	pub fn claims(&self) -> Result<Value> {
+		let issued = self
+			.exp
+			.saturating_sub(Self::LIFETIME)
+			.min(SpaceToken::secs(Timestamp::now()));
 		value!({
 			"iss": (self.iss.as_str()),
 			"aud": (self.aud.as_str()),
 			"lxm": (self.lxm.as_str()),
-			"iat": (self.exp.saturating_sub(Self::LIFETIME)),
+			"iat": issued,
 			"exp": (self.exp),
 			"jti": (Es256Key::encode(&SecureRandom::new()?.bytes::<16>())),
 		})
@@ -87,6 +91,24 @@ impl ServiceAuth {
 		aud: &str,
 		lxm: &Nsid,
 		resolver: &DidResolver,
+		now: Timestamp,
+	) -> Result<Self> {
+		Self::verify_with(
+			token,
+			aud,
+			lxm,
+			|iss| async move { resolver.resolve(&iss).await?.signing_key() },
+			now,
+		)
+		.await
+	}
+
+	/// [`verify`](Self::verify), the issuer's `#atproto` key found by `key`.
+	pub async fn verify_with<Fut: Future<Output = Result<AccountKey>>>(
+		token: &str,
+		aud: &str,
+		lxm: &Nsid,
+		key: impl FnOnce(Did) -> Fut,
 		now: Timestamp,
 	) -> Result<Self> {
 		let mut parts = token.split('.');
@@ -133,7 +155,7 @@ impl ServiceAuth {
 			);
 		}
 		let iss = Did::parse(iss)?;
-		let key = resolver.resolve(&iss).await?.signing_key()?;
+		let key = key(iss.clone()).await?;
 		let alg = header_value["alg"].as_str().unwrap_or_default();
 		if alg != key.alg() {
 			bevybail!(

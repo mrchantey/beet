@@ -134,6 +134,11 @@ pub trait TableProvider: StoreBackend {
 		Box::pin(async move { Err(refusal.into()) })
 	}
 
+	/// Wait until every write landed so far outlives this store's machine,
+	/// ie its rollup holds it. A store kept nowhere else
+	/// answers at once: what it holds is as kept as it will be.
+	fn kept(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
+
 	/// Whether `event` is of a blob these tables are kept in, which a watcher
 	/// of the blob store around them does not take for content. None for a
 	/// backend keeping no blobs.

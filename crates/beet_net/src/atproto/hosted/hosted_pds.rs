@@ -1,6 +1,7 @@
 //! [`HostedPds`]: an account this process is the PDS of.
 use super::hosted_batch::*;
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bytes::Bytes;
@@ -36,6 +37,18 @@ pub struct HostedPds {
 	/// The `#atproto` key commits are signed with.
 	pub(super) key: Arc<Es256Key>,
 	policies: SpacePolicies,
+	/// What an account not given limits of its own may use.
+	limits: PdsLimits,
+}
+
+/// What a write to a hosted repo did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostedWrite {
+	/// Each record's version, `None` for one deleted.
+	pub records: Vec<Option<StrongRef>>,
+	/// The public repo's commit of it and the revision, `None` where nothing
+	/// changed or the repo is a space's.
+	pub commit: Option<(Cid, Tid)>,
 }
 
 impl core::fmt::Debug for HostedPds {
@@ -72,6 +85,7 @@ impl HostedPds {
 			rows,
 			key: Arc::new(key),
 			policies: default(),
+			limits: PdsLimits::NONE,
 		}
 	}
 
@@ -92,6 +106,13 @@ impl HostedPds {
 	/// Keep spaces under `policies`, the baseline ones otherwise.
 	pub fn with_policies(mut self, policies: SpacePolicies) -> Self {
 		self.policies = policies;
+		self
+	}
+
+	/// Hold the account to `limits` where it was given none of its own, no
+	/// limit otherwise.
+	pub fn with_limits(mut self, limits: PdsLimits) -> Self {
+		self.limits = limits;
 		self
 	}
 
@@ -132,11 +153,7 @@ impl HostedPds {
 		)?;
 		let mut batch = HostedBatch::new(self);
 		batch.account = Some((
-			HostedAccount {
-				did: self.did.clone(),
-				status,
-				writes: 0,
-			},
+			HostedAccount::new(self.did.clone(), status),
 			Precondition::Absent,
 		));
 		for event in events {
@@ -170,14 +187,107 @@ impl HostedPds {
 			.await
 	}
 
+	/// Hold the account to `limits` of its own, `None` being its host's.
+	pub async fn set_limits(&self, limits: Option<PdsLimits>) -> Result {
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = self.open().await?;
+				batch.account_mut()?.limits = limits.clone();
+				batch.land().await
+			})
+			.await
+	}
+
 	/// The events owed to the network, oldest first.
 	pub async fn owed(&self) -> Result<Vec<OwedEvent>> {
 		self.rows.table::<OwedEvent>().get_all().await
 	}
 
-	/// Forget the event `id`, its host having numbered it.
-	pub async fn settle(&self, id: Tid) -> Result {
-		self.rows.table::<OwedEvent>().remove(id.to_string()).await
+	/// Take `repo` out of the writer set of this scope's space, one the
+	/// account created, `false` where it was not in it.
+	pub async fn remove_writer(&self, repo: &Did) -> Result<bool> {
+		let space = self.scoped_space("remove a writer")?;
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = self.open_writable().await?;
+				let removed = batch.drop_writer(space, repo).await?;
+				if removed {
+					batch.land().await?;
+				}
+				removed.xok()
+			})
+			.await
+	}
+
+	/// Record `writer`'s repo, kept elsewhere, in `space`, one the account
+	/// created, its policy letting them write.
+	pub async fn record_writer(
+		&self,
+		space: &SpaceRef,
+		writer: WriterState,
+	) -> Result {
+		if !self.rights(space, Some(&writer.repo)).await?.write {
+			return Err(RepoDuties::not_a_writer(space, &writer.repo));
+		}
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = self.open().await?;
+				if batch.note_writer(space, writer.clone()).await? {
+					batch.land().await?;
+				}
+				OK
+			})
+			.await
+	}
+
+	/// Forget `events`, their host having numbered them.
+	pub async fn settle(&self, events: &[OwedEvent]) -> Result {
+		let table = self.rows.table::<OwedEvent>();
+		self.rows
+			.apply(
+				events
+					.iter()
+					.map(|event| {
+						table.remove_write(event.key(), Precondition::Any)
+					})
+					.collect(),
+			)
+			.await
+	}
+
+	/// Make the account active, owing the network who it is, that it is here
+	/// and where its repo stands, in that order; `false` for one already so.
+	pub async fn activate(&self, handle: Option<&str>) -> Result<bool> {
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = self.open().await?;
+				let account = batch.account_mut()?;
+				if account.status.is_active() {
+					return Ok(false);
+				}
+				account.status = AccountStatus::Active;
+				let Some(commit) = self.commit().await? else {
+					return Err(self.missing_repo());
+				};
+				batch.owe(RepoEvent::identity(&self.did, handle)?)?;
+				batch
+					.owe(RepoEvent::account(&self.did, AccountStatus::Active)?)?;
+				batch.owe(RepoEvent::sync(&commit)?)?;
+				batch.land().await?;
+				Ok(true)
+			})
+			.await
+	}
+
+	/// Owe the network `event`, whatever the account's status.
+	pub async fn owe(&self, event: RepoEvent) -> Result {
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = self.open().await?;
+				batch.owe(event.clone())?;
+				batch.land().await
+			})
+			.await
 	}
 
 	/// The public repo's latest signed commit.
@@ -229,6 +339,7 @@ impl HostedPds {
 					if row != blob || self.is_used(&blob.cid).await? {
 						return Ok(false);
 					}
+					batch.account_mut()?.spent.release(row.size);
 					batch.remove_if::<HostedBlob>(
 						blob.key(),
 						Precondition::Matches(cid),
@@ -250,7 +361,15 @@ impl HostedPds {
 	/// left saying so and the events owed for it.
 	pub async fn delete_account(&self, events: Vec<RepoEvent>) -> Result {
 		self.set_status(AccountStatus::Deleted, events).await?;
-		let kept = [HostedAccount::table_name(), OwedEvent::table_name()];
+		self.remove_all(&[HostedAccount::table_name(), OwedEvent::table_name()])
+			.await
+	}
+
+	/// Remove every row and file of the account, the row saying it was here
+	/// among them, so it can begin again.
+	pub async fn forget(&self) -> Result { self.remove_all(&[]).await }
+
+	async fn remove_all(&self, kept: &[SmolStr]) -> Result {
 		for table in self.rows.tables().await? {
 			if kept.contains(&table) {
 				continue;
@@ -292,10 +411,11 @@ impl HostedPds {
 		let Some((account, cid)) =
 			table.get_with_cid(HostedAccount::KEY).await?
 		else {
-			bevybail!(
-				"AccountNotFound: {} is no account of this host",
-				self.did
-			);
+			return Err(PdsRefusal::new(
+				"RepoNotFound",
+				format!("{} is no account of this host", self.did),
+			)
+			.into());
 		};
 		let mut batch = HostedBatch::new(self);
 		batch.account = Some((account, Precondition::Matches(cid)));
@@ -307,25 +427,35 @@ impl HostedPds {
 		let mut batch = self.open().await?;
 		let status = batch.account_mut()?.status;
 		if !status.takes_writes() {
-			bevybail!(
-				"AccountInactive: {} is {} and takes no write",
-				self.did,
-				status.reason().unwrap_or("active")
-			);
+			return Err(PdsRefusal::unauthorized(
+				status.refusal().unwrap_or("AccountInactive"),
+				format!(
+					"{} is {} and takes no write",
+					self.did,
+					status.reason().unwrap_or("active")
+				),
+			)
+			.into());
 		}
 		batch.xok()
 	}
 
 	/// Write `writes` to this scope's repo, each under the precondition
-	/// given or else its verb's own, all or none, answering each record's version.
-	async fn write(
+	/// given or else its verb's own, all or none, and only where the public
+	/// repo's latest commit is `swap` where one is given.
+	pub async fn write(
 		&self,
 		writes: &[(RecordWrite, Option<Precondition>)],
-	) -> Result<Vec<Option<StrongRef>>> {
+		swap: Option<&Cid>,
+	) -> Result<HostedWrite> {
 		let repo = HostedRepo::path_of(&self.scope);
 		ConflictRetry::default()
 			.run(|| async {
 				let mut batch = self.open_writable().await?;
+				if let Some(swap) = swap {
+					self.check_commit(swap).await?;
+				}
+				let mut points = 0;
 				let mut deltas = Vec::<RecordDelta>::new();
 				let mut written = Vec::with_capacity(writes.len());
 				for (write, precondition) in writes {
@@ -358,21 +488,23 @@ impl HostedPds {
 						)?,
 						None => write.check(&uri, found.as_ref())?,
 					}
+					points += PdsSpending::points(write, found.is_some());
 					let value = match write {
 						RecordWrite::Create { record, .. }
 						| RecordWrite::Update { record, .. } => {
 							let value =
 								(**record).clone().into_record(collection)?;
-							for blob in RepoDuties::check_record(
+							let blobs = RepoDuties::check_record(
 								&uri,
 								&value,
 								delta.previous.as_ref(),
-							)? {
-								if !self.holds_file(&blob).await? {
-									return Err(RepoDuties::missing_blob(
-										&uri, &blob,
-									));
-								}
+							)?;
+							for blob in value
+								.blob_refs()
+								.into_iter()
+								.filter(|blob| blobs.contains(&blob.cid))
+							{
+								self.check_file(&uri, &blob).await?;
 							}
 							written
 								.push(Some(StrongRef::new(uri, value.cid())));
@@ -391,21 +523,118 @@ impl HostedPds {
 				});
 				self.check_policy(&deltas).await?;
 				if deltas.is_empty() {
-					return Ok(written);
+					return Ok(HostedWrite {
+						records: written,
+						commit: None,
+					});
 				}
+				let account = batch.account_mut()?;
+				account.spent.write(
+					account.limits.as_ref().unwrap_or(&self.limits),
+					points,
+					Timestamp::now(),
+				)?;
 				batch.records(&repo, &deltas)?;
-				match &self.scope {
-					RepoScope::Public => {
-						batch.commit_public(&deltas, Announce::Changes).await?
-					}
+				let commit = match &self.scope {
+					RepoScope::Public => batch
+						.commit_public(&deltas, Announce::Changes)
+						.await?
+						.xsome(),
 					RepoScope::Space { .. } => {
-						batch.commit_space(&repo, &deltas).await?
+						batch.commit_space(&repo, &deltas).await?;
+						None
 					}
-				}
+				};
 				batch.land().await?;
-				written.xok()
+				HostedWrite {
+					records: written,
+					commit,
+				}
+				.xok()
 			})
 			.await
+	}
+
+	/// Refuse a write where the public repo's latest commit is not `swap`.
+	async fn check_commit(&self, swap: &Cid) -> Result {
+		match self.repo_row(HostedRepo::PUBLIC).await? {
+			Some(HostedRepo {
+				head: RepoHead::Tree { commit, .. },
+				..
+			}) if &commit == swap => OK,
+			_ => Err(PdsRefusal::new(
+				"InvalidSwap",
+				format!("the repo's latest commit is not {swap}"),
+			)
+			.into()),
+		}
+	}
+
+	/// The archive proving what the public repo holds at one record's place,
+	/// or that it holds nothing: its commit, the path down its tree and the
+	/// record.
+	pub async fn prove_record(
+		&self,
+		collection: &Nsid,
+		rkey: &Rkey,
+	) -> Result<Vec<u8>> {
+		self.whole(|| self.prove_now(collection, rkey)).await
+	}
+
+	/// What `read` reads of the account's rows as they were at one moment:
+	/// asked again where a write landed meanwhile.
+	pub(super) async fn whole<T, Fut>(
+		&self,
+		read: impl Fn() -> Fut,
+	) -> Result<T>
+	where
+		Fut: Future<Output = Result<T>>,
+	{
+		let writes = async || -> Result<Option<u64>> {
+			self.account().await?.map(|account| account.writes).xok()
+		};
+		let mut before = writes().await?;
+		for _ in 0..Self::MAX_READS {
+			let answer = read().await;
+			let after = writes().await?;
+			if after == before {
+				return answer;
+			}
+			before = after;
+		}
+		bevybail!(
+			"{} was written each of the {} times it was read",
+			self.describe(),
+			Self::MAX_READS
+		)
+	}
+
+	const MAX_READS: usize = 16;
+
+	async fn prove_now(
+		&self,
+		collection: &Nsid,
+		rkey: &Rkey,
+	) -> Result<Vec<u8>> {
+		let Some(commit) = self.commit().await? else {
+			return Err(self.missing_repo());
+		};
+		let (root, block) = commit.block()?;
+		let mut blocks = vec![(root.clone(), Bytes::from(block))];
+		blocks.extend(
+			RepoTree::new(Some(&commit.data))?
+				.prove(&RepoTree::path(collection, rkey), |cids| {
+					self.blocks(cids)
+				})
+				.await?,
+		);
+		if let Some(value) = self.value(collection, rkey).await? {
+			blocks.push((
+				value.cid(),
+				MediaType::DagCbor.serialize(&value)?.into(),
+			));
+		}
+		RepoCar::write(&root, blocks)
 	}
 
 	/// Remove every record of this space's repo, its files released with them.
@@ -441,12 +670,14 @@ impl HostedPds {
 		ConflictRetry::default()
 			.run(|| async {
 				let mut batch = self.open_writable().await?;
-				if self.space_row(space).await?.is_some() {
+				let held = self.any_space_row(space).await?;
+				if held.as_ref().is_some_and(|held| !held.deleted) {
 					return Ok(false);
 				}
 				batch.put(HostedSpace {
-					space: space.clone(),
-					policy: policy.clone(),
+					// one made again carries on from the one deleted
+					rev: held.and_then(|held| held.rev),
+					..HostedSpace::new(space.clone(), policy.clone())
 				})?;
 				batch.land().await?;
 				Ok(true)
@@ -462,12 +693,12 @@ impl HostedPds {
 		ConflictRetry::default()
 			.run(|| async {
 				let mut batch = self.open_writable().await?;
-				if self.space_row(space).await?.is_none() {
+				let Some(held) = self.space_row(space).await? else {
 					return Err(RepoDuties::space_not_found(space));
-				}
+				};
 				batch.put(HostedSpace {
-					space: space.clone(),
 					policy: policy.clone(),
+					..held
 				})?;
 				batch.land().await
 			})
@@ -482,12 +713,23 @@ impl HostedPds {
 		ConflictRetry::default()
 			.run(|| async {
 				let mut batch = self.open_writable().await?;
-				if space.authority == self.did
-					&& self.space_row(space).await?.is_none()
-				{
-					return Err(RepoDuties::space_not_found(space));
+				match self.space_row(space).await? {
+					Some(held) => batch.put(HostedSpace {
+						deleted: true,
+						..held
+					})?,
+					None if space.authority == self.did => {
+						return Err(RepoDuties::space_not_found(space));
+					}
+					None => {}
 				}
-				batch.remove::<HostedSpace>(path.clone());
+				for registration in self.registrations(space).await? {
+					batch.owe_notice(&registration, &SpaceNotice::SpaceDeleted)?;
+					batch.remove::<HostedRegistration>(registration.key());
+				}
+				for key in self.keys::<HostedWriter>(&path).await? {
+					batch.remove::<HostedWriter>(key);
+				}
 				for key in self.keys::<HostedMember>(&path).await? {
 					batch.remove::<HostedMember>(key);
 				}
@@ -550,19 +792,11 @@ impl HostedPds {
 				false => OK,
 			};
 		};
-		let policy = self.policies.of(&row.policy)?;
-		if author != &space.authority {
-			let member = self
-				.rows
-				.table::<HostedMember>()
-				.get(format!("{}/{author}", HostedSpace::path_of(space)))
-				.await?
-				.map(|row| row.member);
-			if !policy.access(&row.policy, member.as_ref()).write {
-				return Err(RepoDuties::not_a_writer(space, author));
-			}
+		if !self.rights_under(&row, Some(author)).await?.write {
+			return Err(RepoDuties::not_a_writer(space, author));
 		}
-		policy
+		self.policies
+			.of(&row.policy)?
 			.check_write(SpaceWrite {
 				space: space.clone(),
 				policy: row.policy,
@@ -582,6 +816,48 @@ impl HostedPds {
 			.await
 	}
 
+	/// What `who` may do in `space`, one the account created, `None` being
+	/// someone who does not say.
+	pub(super) async fn rights(
+		&self,
+		space: &SpaceRef,
+		who: Option<&Did>,
+	) -> Result<SpaceAccessRights> {
+		match self.space_row(space).await? {
+			Some(row) => self.rights_under(&row, who).await,
+			None => Err(RepoDuties::space_not_found(space)),
+		}
+	}
+
+	async fn rights_under(
+		&self,
+		row: &HostedSpace,
+		who: Option<&Did>,
+	) -> Result<SpaceAccessRights> {
+		if who == Some(&row.space.authority) {
+			return Ok(SpaceAccessRights {
+				read: true,
+				write: true,
+			});
+		}
+		let member = match who {
+			Some(did) => self
+				.rows
+				.table::<HostedMember>()
+				.get(format!("{}/{did}", HostedSpace::path_of(&row.space)))
+				.await?
+				.map(|row| row.member),
+			None => None,
+		};
+		let mut rights = self
+			.policies
+			.of(&row.policy)?
+			.access(&row.policy, member.as_ref());
+		// a repo is someone's
+		rights.write &= who.is_some();
+		rights.xok()
+	}
+
 	/// Store `bytes` as a file of the account, a repo free to reference it
 	/// from now.
 	async fn upload(
@@ -589,16 +865,22 @@ impl HostedPds {
 		bytes: Bytes,
 		mime_type: MediaType,
 	) -> Result<BlobRef> {
-		let blob = BlobRef::of(&bytes, mime_type.clone());
+		let blob = BlobRef::of(&bytes, mime_type);
 		let table = self.rows.table::<HostedBlob>();
 		ConflictRetry::default()
 			.run(|| async {
-				let held = table.get_with_cid(blob.cid.as_str()).await?;
-				let (path, precondition) = match held {
+				let mut batch = self.open_writable().await?;
+				let held = table.get(blob.cid.as_str()).await?;
+				let account = batch.account_mut()?;
+				account.spent.upload(
+					account.limits.as_ref().unwrap_or(&self.limits),
+					bytes.len() as u64,
+					held.is_none(),
+					Timestamp::now(),
+				)?;
+				let path = match held {
 					// kept where it is, its time to be referenced renewed
-					Some((held, cid)) => {
-						(held.path, Precondition::Matches(cid))
-					}
+					Some(held) => held.path,
 					None => {
 						let path = SmolStr::from(format!(
 							"{}/{}",
@@ -608,22 +890,17 @@ impl HostedPds {
 						self.files
 							.insert(&FwdPath::new(&path)?, bytes.clone())
 							.await?;
-						(path, Precondition::Absent)
+						path
 					}
 				};
-				table
-					.put_if(
-						HostedBlob {
-							cid: blob.cid.clone(),
-							mime_type: mime_type.clone(),
-							size: bytes.len() as u64,
-							path,
-							uploaded: Timestamp::now(),
-						},
-						precondition,
-					)
-					.await?;
-				OK
+				batch.put(HostedBlob {
+					cid: blob.cid.clone(),
+					mime_type: blob.mime_type.clone(),
+					size: bytes.len() as u64,
+					path,
+					uploaded: Timestamp::now(),
+				})?;
+				batch.land().await
 			})
 			.await?;
 		blob.xok()
@@ -650,8 +927,29 @@ impl HostedPds {
 		Some((blob, bytes)).xok()
 	}
 
-	async fn holds_file(&self, cid: &Cid) -> Result<bool> {
-		self.rows.table::<HostedBlob>().exists(cid.as_str()).await
+	/// Refuse a reference to a file never uploaded, or uploaded as another
+	/// type than `blob` says.
+	async fn check_file(&self, uri: &AtUri, blob: &BlobRef) -> Result {
+		match self
+			.rows
+			.table::<HostedBlob>()
+			.get(blob.cid.as_str())
+			.await?
+		{
+			None => Err(RepoDuties::missing_blob(uri, &blob.cid)),
+			Some(held) if held.mime_type != blob.mime_type => {
+				Err(PdsRefusal::new(
+					"InvalidMimeType",
+					format!(
+						"{uri} references blob {} as {} and it was uploaded \
+						 as {}",
+						blob.cid, blob.mime_type, held.mime_type
+					),
+				)
+				.into())
+			}
+			Some(_) => OK,
+		}
 	}
 
 	/// Whether any record of any repo references `cid`.
@@ -665,7 +963,7 @@ impl HostedPds {
 			.xok()
 	}
 
-	async fn value(
+	pub(super) async fn value(
 		&self,
 		collection: &Nsid,
 		rkey: &Rkey,
@@ -679,7 +977,7 @@ impl HostedPds {
 			.xok()
 	}
 
-	fn uri(&self, collection: &Nsid, rkey: &Rkey) -> AtUri {
+	pub(super) fn uri(&self, collection: &Nsid, rkey: &Rkey) -> AtUri {
 		AtUri::scoped(
 			self.did.clone(),
 			self.scope.clone(),
@@ -737,9 +1035,31 @@ impl HostedPds {
 		&self,
 		space: &SpaceRef,
 	) -> Result<Option<HostedSpace>> {
+		self.any_space_row(space)
+			.await?
+			.filter(|row| !row.deleted)
+			.xok()
+	}
+
+	/// The row of `space`, one deleted among them.
+	pub(super) async fn any_space_row(
+		&self,
+		space: &SpaceRef,
+	) -> Result<Option<HostedSpace>> {
 		self.rows
 			.table()
 			.get(HostedSpace::path_of(space).as_str())
+			.await
+	}
+
+	/// The syncers registered for `space`.
+	pub(super) async fn registrations(
+		&self,
+		space: &SpaceRef,
+	) -> Result<Vec<HostedRegistration>> {
+		self.rows
+			.table::<HostedRegistration>()
+			.scan_all(Self::beneath(&HostedSpace::path_of(space)))
 			.await
 	}
 
@@ -770,26 +1090,43 @@ impl HostedPds {
 		}
 	}
 
-	/// The writer set of this scope's space: every repo beneath it with its
-	/// commit.
+	/// Every space the account created or keeps a repo in, by path, each with
+	/// its row where it created it and its repo where it keeps one.
+	pub(super) async fn spaces(
+		&self,
+	) -> Result<BTreeMap<SmolStr, (Option<HostedSpace>, Option<HostedRepo>)>>
+	{
+		let mut spaces =
+			BTreeMap::<SmolStr, (Option<HostedSpace>, Option<HostedRepo>)>::new();
+		for row in self.rows.table::<HostedSpace>().get_all().await? {
+			if !row.deleted {
+				let path = HostedSpace::path_of(&row.space);
+				spaces.entry(path).or_default().0 = Some(row);
+			}
+		}
+		for row in self.rows.table::<HostedRepo>().get_all().await? {
+			if row.repo == HostedRepo::PUBLIC {
+				continue;
+			}
+			let (space, author) = HostedSpace::split_path(&row.repo)?;
+			if author == self.did.as_str() {
+				spaces.entry(HostedSpace::path_of(&space)).or_default().1 =
+					Some(row);
+			}
+		}
+		spaces.xok()
+	}
+
+	/// The writer set of this scope's space, one the account created: every
+	/// repo in it as last heard of.
 	pub(super) async fn writers(&self) -> Result<Vec<WriterState>> {
 		let space = self.scoped_space("list writers")?;
-		let path = HostedSpace::path_of(space);
 		self.rows
-			.table::<HostedRepo>()
-			.scan_all(Self::beneath(&path))
+			.table::<HostedWriter>()
+			.scan_all(Self::beneath(&HostedSpace::path_of(space)))
 			.await?
 			.into_iter()
-			.map(|row| {
-				let (rev, hash) = row.hash()?;
-				WriterState {
-					repo: Did::parse(&row.repo[path.len() + 1..])?,
-					repo_rev: rev,
-					data: hash.digest(),
-					space_rev: None,
-				}
-				.xok()
-			})
+			.map(|row| row.state())
 			.collect()
 	}
 
@@ -814,6 +1151,10 @@ impl HostedPds {
 	/// The ops logged after `since`, oldest first, each inlining the record's
 	/// current value where it is still the record's version.
 	async fn ops(&self, since: Option<Tid>) -> Result<RepoOps> {
+		self.whole(|| self.ops_now(since)).await
+	}
+
+	async fn ops_now(&self, since: Option<Tid>) -> Result<RepoOps> {
 		let Some(commit) = self.space_commit().await? else {
 			return Err(self.missing_repo());
 		};
@@ -839,7 +1180,7 @@ impl HostedPds {
 	}
 
 	pub(super) fn missing_repo(&self) -> BevyError {
-		bevyhow!("RepoNotFound: {} has never been written", self.describe())
+		RepoDuties::repo_not_found(self.describe())
 	}
 
 	/// This scope's space, else the error that `act` needs one.
@@ -868,14 +1209,14 @@ impl HostedPds {
 	}
 
 	/// The keys `<path>/..`.
-	fn beneath(path: &str) -> Scan {
+	pub(super) fn beneath(path: &str) -> Scan {
 		Scan::default()
 			.from(format!("{path}/"))
 			.before(Self::past(path))
 	}
 
 	/// The first key past every `<path>/..`, `0` being the byte after `/`.
-	fn past(path: &str) -> String { format!("{path}0") }
+	pub(super) fn past(path: &str) -> String { format!("{path}0") }
 }
 
 impl PdsProvider for HostedPds {
@@ -929,8 +1270,9 @@ impl PdsProvider for HostedPds {
 			this.write(&[(
 				RecordWrite::Update { collection, record },
 				Some(precondition),
-			)])
+			)], None)
 			.await?
+			.records
 			.pop()
 			.flatten()
 			.ok_or_else(|| bevyhow!("a record put answers its version"))
@@ -947,7 +1289,7 @@ impl PdsProvider for HostedPds {
 			this.write(&[(
 				RecordWrite::Delete { collection, rkey },
 				Some(Precondition::Any),
-			)])
+			)], None)
 			.await?;
 			OK
 		})
@@ -1023,8 +1365,11 @@ impl PdsProvider for HostedPds {
 					.into_iter()
 					.map(|write| (write, None))
 					.collect::<Vec<_>>(),
+				None,
 			)
-			.await
+			.await?
+			.records
+			.xok()
 		})
 	}
 
@@ -1072,6 +1417,7 @@ impl PdsProvider for HostedPds {
 				.scan_all(Self::beneath(&format!("{}/{type}", this.did)))
 				.await?
 				.into_iter()
+				.filter(|row| !row.deleted)
 				.map(|row| row.space)
 				.collect::<Vec<_>>()
 				.xok()
@@ -1096,11 +1442,18 @@ impl PdsProvider for HostedPds {
 	) -> SendBoxedFuture<Result<Option<(SpaceCommit, Vec<ArchiveRecord>)>>> {
 		let this = self.clone();
 		Box::pin(async move {
-			let Some(commit) = this.space_commit().await? else {
+			let repo = HostedRepo::path_of(&this.scope);
+			let Some((commit, records)) = this
+				.whole(|| async {
+					let Some(commit) = this.space_commit().await? else {
+						return Ok(None);
+					};
+					Some((commit, this.records(&repo).await?)).xok()
+				})
+				.await?
+			else {
 				return Ok(None);
 			};
-			let records =
-				this.records(&HostedRepo::path_of(&this.scope)).await?;
 			RepoDuties::check_archive(this.describe(), &commit, &records)?;
 			Some((commit, records)).xok()
 		})
@@ -1250,7 +1603,7 @@ mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["create", "update", "delete"]);
 		// settled, an event is forgotten
-		hosted.settle(owed[0].id).await.unwrap();
+		hosted.settle(&owed[..1]).await.unwrap();
 		hosted.owed().await.unwrap().len().xpect_eq(3);
 	}
 
@@ -1454,7 +1807,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("PolicyNotSupported");
+			.xpect_contains("UnsupportedPolicy");
 	}
 
 	#[beet_core::test]

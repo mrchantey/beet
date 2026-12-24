@@ -80,6 +80,22 @@ impl Did {
 		}
 	}
 
+	/// The `did:plc` whose genesis operation, signed, encodes to `genesis`
+	/// ([`MediaType::DagCbor`]): the first 24 base32 characters of its
+	/// sha-256, so the directory issues no other.
+	#[cfg(feature = "dag_cbor")]
+	pub fn plc_of(genesis: &[u8]) -> Self {
+		use sha2::Digest;
+		let digest = sha2::Sha256::digest(genesis);
+		Self(
+			format!(
+				"did:plc:{}",
+				&Cid::base32_encode(digest.as_slice())[..24]
+			)
+			.into(),
+		)
+	}
+
 	/// The method this did was issued by.
 	pub fn method(&self) -> DidMethod {
 		match self.0.starts_with("did:web:") {

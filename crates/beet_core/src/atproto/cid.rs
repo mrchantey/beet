@@ -175,7 +175,7 @@ impl Cid {
 		None
 	}
 
-	fn base32_encode(bytes: &[u8]) -> String {
+	pub(crate) fn base32_encode(bytes: &[u8]) -> String {
 		let mut out = String::with_capacity(bytes.len() * 8 / 5 + 1);
 		let (mut buffer, mut bits) = (0u32, 0u32);
 		for byte in bytes {

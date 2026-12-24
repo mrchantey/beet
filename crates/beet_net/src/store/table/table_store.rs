@@ -176,6 +176,11 @@ impl TableStore {
 		self.provider.call(request).await
 	}
 
+	/// Wait until every write landed so far outlives this store's machine
+	/// ([`TableProvider::kept`]): what is told to anyone who could not be
+	/// told otherwise waits for it.
+	pub async fn kept(&self) -> Result { self.provider.kept().await }
+
 	/// Whether this backend supports `capability`.
 	pub fn supports(&self, capability: Capability) -> bool {
 		self.provider.supports(capability)

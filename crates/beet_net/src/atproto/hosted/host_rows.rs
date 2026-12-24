@@ -1,0 +1,142 @@
+//! The rows of a host's own partition: which accounts it holds, their
+//! handles, and what it told the network of them.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// One account of the host, as the network last heard of it: what the host
+/// lists and finds it by without opening its partition, whose
+/// [`HostedAccount`] is the truth of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+#[serde(rename_all = "camelCase")]
+pub struct HostedListing {
+	/// The account.
+	pub did: Did,
+	/// Its handle, `None` for an account that arrived with another host's.
+	pub handle: Option<SmolStr>,
+	/// Its standing.
+	pub status: AccountStatus,
+	/// When the host took it in.
+	pub created: Timestamp,
+	/// The latest commit the network was told of, and its revision.
+	pub head: Option<(Cid, Tid)>,
+	/// The last of the account's events numbered, so one owed twice is told
+	/// once.
+	pub numbered: Option<Tid>,
+}
+
+impl TableStoreRow for HostedListing {
+	fn table_name() -> SmolStr { "pds_listing".into() }
+	fn key(&self) -> TableKey { self.did.as_str().into() }
+}
+
+/// A handle under one of the host's domains and the account it names, a row
+/// of its own so two accounts never take one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedHandle {
+	/// The handle, lowercase.
+	pub handle: SmolStr,
+	/// The account.
+	pub did: Did,
+}
+
+impl TableStoreRow for HostedHandle {
+	fn table_name() -> SmolStr { "pds_handle".into() }
+	fn key(&self) -> TableKey { self.handle.clone().into() }
+}
+
+/// The last number the host gave an event, the one row every numbering
+/// replaces.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedSequence {
+	/// The number.
+	pub seq: u64,
+}
+
+impl HostedSequence {
+	/// The key of the one row.
+	pub const KEY: &'static str = "self";
+}
+
+impl TableStoreRow for HostedSequence {
+	fn table_name() -> SmolStr { "pds_sequence".into() }
+	fn key(&self) -> TableKey { Self::KEY.into() }
+}
+
+/// An event told to the network, numbered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedEvent {
+	/// Its number, one more than the event before it.
+	pub seq: u64,
+	/// When it was numbered.
+	pub time: Timestamp,
+	/// The event.
+	pub event: RepoEvent,
+}
+
+impl HostedEvent {
+	/// The key of the event numbered `seq`, ordered as numbers are.
+	pub fn key_of(seq: u64) -> TableKey { format!("{seq:020}").into() }
+
+	/// The websocket message a reader is sent.
+	pub fn frame(&self) -> Result<Vec<u8>> {
+		self.event.frame(self.seq, self.time)
+	}
+}
+
+impl TableStoreRow for HostedEvent {
+	fn table_name() -> SmolStr { "pds_event".into() }
+	fn key(&self) -> TableKey { Self::key_of(self.seq) }
+}
+
+/// Something the host did to an account, kept for whoever asks why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedAct {
+	/// When, and the row's key.
+	pub id: Tid,
+	/// The account.
+	pub did: Did,
+	/// What was done, ie `takedown`.
+	pub act: SmolStr,
+	/// Why, in the operator's words.
+	pub reason: Option<SmolStr>,
+}
+
+impl TableStoreRow for HostedAct {
+	fn table_name() -> SmolStr { "pds_act".into() }
+	fn key(&self) -> TableKey { self.id.to_string().into() }
+}
+
+/// An account claimed here and not yet made whole: landed with its claim,
+/// so a host stopped partway makes it when it next runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedArrival {
+	/// The account.
+	pub did: Did,
+	/// Its keys, sealed.
+	pub keys: HostedKeys,
+	/// The first operation of a did this host issues, `None` for an account
+	/// arriving with one.
+	pub genesis: Option<PlcOperation>,
+}
+
+impl TableStoreRow for HostedArrival {
+	fn table_name() -> SmolStr { "pds_arrival".into() }
+	fn key(&self) -> TableKey { self.did.as_str().into() }
+}
+
+/// Leave for so many people to begin an account here, kept as its MAC under
+/// the host's secret.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedInvite {
+	/// Its MAC.
+	pub mac: SmolStr,
+	/// How many more accounts it lets begin.
+	pub uses: u32,
+	/// When it was made.
+	pub created: Timestamp,
+}
+
+impl TableStoreRow for HostedInvite {
+	fn table_name() -> SmolStr { "pds_invite".into() }
+	fn key(&self) -> TableKey { self.mac.clone().into() }
+}

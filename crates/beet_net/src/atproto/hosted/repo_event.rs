@@ -171,6 +171,15 @@ impl RepoEvent {
 		frame.xok()
 	}
 
+	/// The message telling a reader something of its subscription.
+	pub fn info_frame(name: &str, message: &str) -> Result<Vec<u8>> {
+		let mut frame = Self::header(value!({ "op": 1, "t": "#info" }))?;
+		frame.extend(MediaType::DagCbor.serialize(&AtprotoValue::try_from(
+			value!({ "name": name, "message": message }),
+		)?)?);
+		frame.xok()
+	}
+
 	/// The message ending a subscription a reader cannot be served.
 	pub fn error_frame(error: &str, message: &str) -> Result<Vec<u8>> {
 		let mut frame = Self::header(value!({ "op": (-1) }))?;

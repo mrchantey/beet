@@ -1,0 +1,496 @@
+//! [`ScopeGrants`]: what an OAuth sign in lets its app do.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// The scopes one sign in was granted, read once and asked of each call.
+///
+/// An app asks for them by the protocol's own spelling, ie
+/// `atproto repo:com.example.note?action=create blob:image/*`, and one this
+/// host does not understand is refused as it is asked for, so an app never
+/// believes it holds what it does not. `transition:generic`, from before
+/// these, is the public repo and every service, and never a space.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScopeGrants(Vec<ScopeGrant>);
+
+/// One scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ScopeGrant {
+	/// `transition:generic`.
+	Generic,
+	/// `transition:chat.bsky`.
+	Chat,
+	/// Writes to the public repo.
+	Repo {
+		collections: Vec<SmolStr>,
+		actions: Vec<SmolStr>,
+	},
+	/// Uploads of a media type.
+	Blob { accept: Vec<SmolStr> },
+	/// Calls to a service as the account.
+	Rpc { lxm: Vec<SmolStr>, aud: SmolStr },
+	/// Reads, writes and management of spaces.
+	Space {
+		r#type: SmolStr,
+		authority: SmolStr,
+		key: SmolStr,
+		collections: Vec<SmolStr>,
+		actions: Vec<SmolStr>,
+		manage: Vec<SmolStr>,
+	},
+	/// Reading or changing the account's own settings.
+	Account { attr: SmolStr, manage: bool },
+	/// Changing its handle, or its whole did document.
+	Identity { attr: SmolStr },
+}
+
+/// What a call does to a space, as a scope names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpaceAct<'a> {
+	/// Read the account's own repo in it.
+	ReadSelf,
+	/// Read every repo in it.
+	Read,
+	/// Write records of a collection: `create`, `update` or `delete`.
+	Write(&'static str, &'a str),
+	/// Change the space itself: `create`, `update` or `delete`.
+	Manage(&'static str),
+}
+
+/// A scope's text, split.
+struct ScopeText {
+	prefix: String,
+	positional: Option<SmolStr>,
+	params: Vec<(String, String)>,
+}
+
+impl ScopeText {
+	fn parse(scope: &str) -> Result<Self> {
+		let (head, query) = scope.split_once('?').unwrap_or((scope, ""));
+		let (prefix, positional) = match head.split_once(':') {
+			Some((prefix, rest)) => {
+				// percent decoding is a form value's
+				let decoded = serde_urlencoded::from_str::<
+					Vec<(String, String)>,
+				>(&format!(
+					"value={}",
+					rest.replace('+', "%2B")
+				))?;
+				(
+					prefix,
+					decoded.into_iter().next().map(|(_, value)| value.into()),
+				)
+			}
+			None => (head, None),
+		};
+		Self {
+			prefix: prefix.into(),
+			positional,
+			params: serde_urlencoded::from_str(query)?,
+		}
+		.xok()
+	}
+
+	/// Every value of `name`, `positional` its short spelling.
+	fn all(&self, name: &str, positional: bool) -> Vec<SmolStr> {
+		self.positional
+			.iter()
+			.filter(|_| positional)
+			.cloned()
+			.chain(
+				self.params
+					.iter()
+					.filter(|(key, _)| key == name)
+					.map(|(_, value)| value.into()),
+			)
+			.collect()
+	}
+
+	/// The one value of `name`, or `default`.
+	fn one(
+		&self,
+		name: &str,
+		positional: bool,
+		default: Option<&str>,
+	) -> Result<SmolStr> {
+		match (self.all(name, positional).as_slice(), default) {
+			([value], _) => value.clone().xok(),
+			([], Some(default)) => SmolStr::new(default).xok(),
+			([], None) => {
+				bevybail!("a `{}` scope names its `{name}`", self.prefix)
+			}
+			_ => bevybail!("a `{}` scope names one `{name}`", self.prefix),
+		}
+	}
+
+	/// Every value of `name`, each one of `known`, or `default`.
+	fn some_of(
+		&self,
+		name: &str,
+		known: &[&str],
+		default: &[&str],
+	) -> Result<Vec<SmolStr>> {
+		let values = self.all(name, false);
+		if let Some(unknown) =
+			values.iter().find(|value| !known.contains(&value.as_str()))
+		{
+			bevybail!(
+				"a `{}` scope's `{name}` is never `{unknown}`",
+				self.prefix
+			);
+		}
+		match values.is_empty() {
+			true => default.iter().copied().map(SmolStr::new).collect(),
+			false => values,
+		}
+		.xok()
+	}
+}
+
+impl ScopeGrants {
+	/// What a write does, as a scope spells it.
+	const WRITES: [&'static str; 3] = ["create", "update", "delete"];
+
+	/// The grants `scope` spells for the account `did`, whom `self` means.
+	///
+	/// ## Errors
+	/// Errors naming the first scope this host does not understand, and
+	/// where `atproto`, which every sign in needs, is not among them.
+	pub fn parse(scope: &str, did: &Did) -> Result<Self> {
+		let mut atproto = false;
+		let mut grants = Vec::new();
+		for text in scope.split(' ').filter(|text| !text.is_empty()) {
+			match text {
+				AtprotoOAuth::ATPROTO => atproto = true,
+				"transition:generic" => grants.push(ScopeGrant::Generic),
+				"transition:chat.bsky" => grants.push(ScopeGrant::Chat),
+				// an account here has no email to read yet asking is harmless
+				"transition:email" => {}
+				_ => grants.push(ScopeGrant::parse(text, did)?),
+			}
+		}
+		if !atproto {
+			bevybail!("a sign in needs the `atproto` scope");
+		}
+		Self(grants).xok()
+	}
+
+	/// Whether the public repo takes `action`, one of `create`, `update` and
+	/// `delete`, on a record of `collection`.
+	pub fn repo(&self, action: &str, collection: &Nsid) -> bool {
+		self.0.iter().any(|grant| match grant {
+			ScopeGrant::Generic => true,
+			ScopeGrant::Repo {
+				collections,
+				actions,
+			} => {
+				Self::has(actions, action)
+					&& Self::covers(collections, collection.as_str())
+			}
+			_ => false,
+		})
+	}
+
+	/// Whether a file of `media` may be uploaded.
+	pub fn blob(&self, media: &MediaType) -> bool {
+		let media = media.to_string().to_ascii_lowercase();
+		let kind = media.split('/').next().unwrap_or_default();
+		self.0.iter().any(|grant| match grant {
+			ScopeGrant::Generic => true,
+			ScopeGrant::Blob { accept } => accept.iter().any(|accept| {
+				accept == "*/*"
+					|| accept.eq_ignore_ascii_case(&media)
+					|| accept
+						.strip_suffix("/*")
+						.is_some_and(|accept| accept.eq_ignore_ascii_case(kind))
+			}),
+			_ => false,
+		})
+	}
+
+	/// Whether `lxm` may be called at the service `aud` as the account.
+	pub fn rpc(&self, lxm: &str, aud: &str) -> bool {
+		self.0.iter().any(|grant| match grant {
+			ScopeGrant::Generic => !lxm.starts_with("chat.bsky."),
+			ScopeGrant::Chat => lxm.starts_with("chat.bsky."),
+			ScopeGrant::Rpc {
+				lxm: granted,
+				aud: to,
+			} => Self::covers(granted, lxm) && (to == "*" || to == aud),
+			_ => false,
+		})
+	}
+
+	/// Whether `act` may be done to `space`.
+	pub fn space(&self, space: &SpaceRef, act: &SpaceAct) -> bool {
+		self.0.iter().any(|grant| {
+			let ScopeGrant::Space {
+				r#type,
+				authority,
+				key,
+				collections,
+				actions,
+				manage,
+			} = grant
+			else {
+				return false;
+			};
+			let named = |granted: &SmolStr, value: &str| {
+				granted == "*" || granted == value
+			};
+			named(r#type, space.r#type.as_str())
+				&& named(authority, space.authority.as_str())
+				&& named(key, space.key.as_str())
+				&& match act {
+					SpaceAct::Read => Self::has(actions, "read"),
+					SpaceAct::ReadSelf => {
+						Self::has(actions, "read")
+							|| Self::has(actions, "read_self")
+					}
+					SpaceAct::Write(action, collection) => {
+						Self::has(actions, action)
+							&& Self::covers(collections, collection)
+					}
+					SpaceAct::Manage(act) => Self::has(manage, act),
+				}
+		})
+	}
+
+	/// Whether every space of `type` and `authority` may be listed, `None`
+	/// being all of them.
+	pub fn lists_spaces(
+		&self,
+		r#type: Option<&str>,
+		authority: Option<&Did>,
+	) -> bool {
+		self.0.iter().any(|grant| {
+			let ScopeGrant::Space {
+				r#type: types,
+				authority: authorities,
+				key,
+				actions,
+				..
+			} = grant
+			else {
+				return false;
+			};
+			let named = |granted: &SmolStr, asked: Option<&str>| {
+				granted == "*" || Some(granted.as_str()) == asked
+			};
+			named(types, r#type)
+				&& named(authorities, authority.map(Did::as_str))
+				&& key == "*"
+				&& (Self::has(actions, "read")
+					|| Self::has(actions, "read_self"))
+		})
+	}
+
+	/// Whether the account's `attr` may be read, or changed where `manage`.
+	pub fn account(&self, attr: &str, manage: bool) -> bool {
+		self.0.iter().any(|grant| {
+			matches!(
+				grant,
+				ScopeGrant::Account { attr: granted, manage: may }
+					if granted == attr && (*may || !manage)
+			)
+		})
+	}
+
+	/// Whether the did's `attr` may be changed, `*` the whole document.
+	pub fn identity(&self, attr: &str) -> bool {
+		self.0.iter().any(|grant| {
+			matches!(
+				grant,
+				ScopeGrant::Identity { attr: granted }
+					if granted == "*" || granted == attr
+			)
+		})
+	}
+
+	fn has(granted: &[SmolStr], value: &str) -> bool {
+		granted.iter().any(|granted| granted == value)
+	}
+
+	fn covers(granted: &[SmolStr], value: &str) -> bool {
+		Self::has(granted, "*") || Self::has(granted, value)
+	}
+}
+
+impl ScopeGrant {
+	fn parse(scope: &str, did: &Did) -> Result<Self> {
+		let text = ScopeText::parse(scope)?;
+		let writes = ScopeGrants::WRITES;
+		let nsids = |values: Vec<SmolStr>| -> Result<Vec<SmolStr>> {
+			for value in values.iter().filter(|value| *value != "*") {
+				Nsid::parse(value)?;
+			}
+			values.xok()
+		};
+		match text.prefix.as_str() {
+			"repo" => Self::Repo {
+				collections: match text.all("collection", true) {
+					collections if collections.is_empty() => {
+						bevybail!("a `repo` scope names its `collection`")
+					}
+					collections => nsids(collections)?,
+				},
+				actions: text.some_of("action", &writes, &writes)?,
+			},
+			"blob" => Self::Blob {
+				accept: match text.all("accept", true) {
+					accept if accept.is_empty() => {
+						bevybail!("a `blob` scope names what it accepts")
+					}
+					accept => accept,
+				},
+			},
+			"rpc" => {
+				let lxm = nsids(text.all("lxm", true))?;
+				let aud = text.one("aud", false, None)?;
+				if lxm.is_empty()
+					|| (aud == "*" && ScopeGrants::has(&lxm, "*"))
+				{
+					bevybail!(
+						"an `rpc` scope names a method, or a service, or both"
+					);
+				}
+				Self::Rpc { lxm, aud }
+			}
+			"space" => Self::Space {
+				r#type: nsids(vec![text.one("spaceType", true, None)?])?
+					.remove(0),
+				authority: match text.one("authority", false, Some("self"))? {
+					own if own == "self" => did.as_str().into(),
+					authority => authority,
+				},
+				key: text.one("skey", false, Some("*"))?,
+				collections: nsids(text.all("collection", false))?,
+				actions: text.some_of(
+					"action",
+					&["read_self", "read", "create", "update", "delete"],
+					&["read", "create", "update", "delete"],
+				)?,
+				manage: text.some_of("manage", &writes, &[])?,
+			},
+			"account" => Self::Account {
+				attr: match text.one("attr", true, None)?.as_str() {
+					attr @ ("email" | "repo" | "status") => attr.into(),
+					other => bevybail!("an account has no `{other}`"),
+				},
+				manage: ScopeGrants::has(
+					&text.some_of("action", &["read", "manage"], &["read"])?,
+					"manage",
+				),
+			},
+			"identity" => Self::Identity {
+				attr: match text.one("attr", true, None)?.as_str() {
+					attr @ ("handle" | "*") => attr.into(),
+					other => bevybail!("an identity has no `{other}`"),
+				},
+			},
+			_ => bevybail!("this host knows no `{scope}` scope"),
+		}
+		.xok()
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	fn did() -> Did { Did::parse("did:web:ada.example").unwrap() }
+
+	fn grants(scope: &str) -> ScopeGrants {
+		ScopeGrants::parse(&format!("atproto {scope}"), &did()).unwrap()
+	}
+
+	fn space(authority: &str) -> SpaceRef {
+		SpaceRef::keyed(
+			Did::parse(authority).unwrap(),
+			nsid!("com.example.space"),
+			"notes",
+		)
+		.unwrap()
+	}
+
+	#[beet_core::test]
+	fn the_public_repo() {
+		let note = nsid!("com.example.note");
+		let grants =
+			grants("repo:com.example.note?action=create&action=update blob:image/*");
+		grants.repo("create", &note).xpect_true();
+		grants.repo("delete", &note).xpect_false();
+		grants
+			.repo("create", &nsid!("com.example.todo"))
+			.xpect_false();
+		grants.blob(&MediaType::Png).xpect_true();
+		grants.blob(&MediaType::Json).xpect_false();
+		grants
+			.space(&space("did:web:ada.example"), &SpaceAct::ReadSelf)
+			.xpect_false();
+	}
+
+	#[beet_core::test]
+	fn a_space() {
+		let own = space("did:web:ada.example");
+		let grants = grants(
+			"space:com.example.space?collection=com.example.note&manage=create",
+		);
+		for (act, allowed) in [
+			(SpaceAct::Read, true),
+			(SpaceAct::ReadSelf, true),
+			(SpaceAct::Write("delete", "com.example.note".into()), true),
+			(SpaceAct::Write("create", "com.example.todo".into()), false),
+			(SpaceAct::Manage("create"), true),
+			(SpaceAct::Manage("delete"), false),
+		] {
+			grants.space(&own, &act).xpect_eq(allowed);
+		}
+		// `self` is the account alone
+		grants
+			.space(&space("did:web:bob.example"), &SpaceAct::Read)
+			.xpect_false();
+	}
+
+	/// What came before these scopes reaches no space.
+	#[beet_core::test]
+	fn transitional() {
+		let grants = grants("transition:generic");
+		grants
+			.repo("delete", &nsid!("com.example.note"))
+			.xpect_true();
+		grants
+			.rpc("app.bsky.feed.getTimeline", "did:web:view.example#view")
+			.xpect_true();
+		grants
+			.rpc("chat.bsky.convo.listConvos", "did:web:chat.example#chat")
+			.xpect_false();
+		grants
+			.space(&space("did:web:ada.example"), &SpaceAct::ReadSelf)
+			.xpect_false();
+	}
+
+	/// The scope a beet login asks for is one a beet host grants whole.
+	#[beet_core::test]
+	fn beets_own() {
+		let grants = ScopeGrants::parse(AtprotoOAuth::SCOPE, &did()).unwrap();
+		grants
+			.rpc("org.beet.records.getRecord", "did:web:x.example#records")
+			.xpect_true();
+	}
+
+	#[beet_core::test]
+	fn refuses_what_it_does_not_know() {
+		for (scope, reason) in [
+			("repo:*", "needs the `atproto` scope"),
+			("atproto repo", "names its `collection`"),
+			("atproto repo:*?action=read", "never `read`"),
+			("atproto rpc:*?aud=*", "names a method"),
+			("atproto telepathy:*", "knows no `telepathy:*`"),
+		] {
+			ScopeGrants::parse(scope, &did())
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(reason);
+		}
+	}
+}

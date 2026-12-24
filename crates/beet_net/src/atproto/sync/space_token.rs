@@ -207,16 +207,19 @@ impl SpaceToken {
 	pub fn secs(now: Timestamp) -> u64 { now.secs().max(0) as u64 }
 
 	/// The host's check: the token is unexpired at `now`, about `space`,
-	/// signed by `issuer`'s key `jwk`, and (for a delegation) addressed to
+	/// signed by the issuer's `key`, and (for a delegation) addressed to
 	/// `aud`.
 	pub fn verify(
 		&self,
-		jwk: &Value,
+		key: &AccountKey,
 		space: &SpaceRef,
 		aud: Option<&str>,
 		now: Timestamp,
 	) -> Result {
-		Es256Key::verify_jwt(jwk, &self.jwt)?;
+		let Some((message, signature)) = self.jwt.rsplit_once('.') else {
+			bevybail!("a space token is a JWT of three parts");
+		};
+		key.verify(message.as_bytes(), &Es256Key::decode(signature)?)?;
 		if self.expired(now) {
 			bevybail!("the space token has expired");
 		}
@@ -304,11 +307,11 @@ mod test {
 			.expired(Timestamp::from_secs(now.secs() + 700))
 			.xpect_true();
 		credential
-			.verify(&authority.public_jwk(), &space, None, now)
+			.verify(&AccountKey::P256(authority.public_key()), &space, None, now)
 			.unwrap();
 		credential
 			.verify(
-				&authority.public_jwk(),
+				&AccountKey::P256(authority.public_key()),
 				&SpaceRef::package(did, "other").unwrap(),
 				None,
 				now,

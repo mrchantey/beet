@@ -281,6 +281,9 @@ k256 = { version = "0.14", default-features = false, features = ["ecdsa", "sha25
 # one, never its `crypto`, a second copy of both curves. Forked in beet_fork,
 # which names what it changes and when it returns upstream
 shrike = { package = "beet_fork_shrike", version = "0.10.0-beet.1", path = "../beet_fork/shrike", default-features = false, features = ["mst", "car"] }
+# XChaCha20-Poly1305, what a host seals its accounts' keys with. The generation
+# `age` and `russh` link
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 # HKDF-SHA256, the key schedule of the spaces protocol's shared secret (HPKE's
 # secret export composed from `p256` and this, per proposal 0016's appendix).
 hkdf = { version = "0.13", default-features = false }

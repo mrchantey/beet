@@ -46,41 +46,67 @@ impl RepoDuties {
 
 	/// The refusal of a record naming a blob never uploaded.
 	pub fn missing_blob(uri: &AtUri, blob: &Cid) -> BevyError {
-		bevyhow!(
-			"{uri} references blob {blob}, which was never uploaded to this \
-			 repo"
+		PdsRefusal::new(
+			"BlobNotFound",
+			format!(
+				"{uri} references blob {blob}, which was never uploaded to \
+				 this repo"
+			),
 		)
+		.into()
 	}
 
 	/// The refusal of a verb on a space there is none of.
 	pub fn space_not_found(space: &SpaceRef) -> BevyError {
-		bevyhow!("SpaceNotFound: `{space}` does not exist")
+		PdsRefusal::new("SpaceNotFound", format!("`{space}` does not exist"))
+			.into()
 	}
 
 	/// The refusal of a write to the account's own space before it is
 	/// created or after it is deleted.
 	pub fn space_not_created(space: &SpaceRef) -> BevyError {
-		bevyhow!(
-			"SpaceNotFound: `{space}` does not exist, so its authority cannot \
-			 write there: create it first (`Pds::create_space`)"
+		PdsRefusal::new(
+			"SpaceNotFound",
+			format!(
+				"`{space}` does not exist, so its authority cannot write \
+				 there: create it first (`Pds::create_space`)"
+			),
 		)
+		.into()
 	}
 
 	/// The refusal of a write by an author the space's policy does not let.
 	pub fn not_a_writer(space: &SpaceRef, author: &Did) -> BevyError {
-		bevyhow!(
-			"NotAuthorized: `{author}` is no writing member of `{space}`, so \
-			 the space takes no write of theirs: its authority lists members \
-			 (`Pds::put_members`)"
+		PdsRefusal::forbidden(
+			"NotAuthorized",
+			format!(
+				"`{author}` is no writing member of `{space}`, so the space \
+				 takes no write of theirs: its authority lists members \
+				 (`Pds::put_members`)"
+			),
 		)
+		.into()
 	}
 
 	/// The refusal of a member list on a space whose policy keeps none.
 	pub fn not_a_memberspace(space: &SpaceRef) -> BevyError {
-		bevyhow!(
-			"PolicyMismatch: `{space}` is no memberspace, so it lists no \
-			 members: migrate it first (`SpacePolicy::member`)"
+		PdsRefusal::new(
+			"PolicyMismatch",
+			format!(
+				"`{space}` is no memberspace, so it lists no members: migrate \
+				 it first (`SpacePolicy::member`)"
+			),
 		)
+		.into()
+	}
+
+	/// The refusal of a read of a repo no one has written.
+	pub fn repo_not_found(describe: impl core::fmt::Display) -> BevyError {
+		PdsRefusal::new(
+			"RepoNotFound",
+			format!("{describe} has never been written"),
+		)
+		.into()
 	}
 
 	/// Fold `changes` into a space repo's commit at one new revision,

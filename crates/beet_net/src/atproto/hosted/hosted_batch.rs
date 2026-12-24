@@ -36,8 +36,6 @@ pub(super) struct HostedBatch<'a> {
 	pub account: Option<(HostedAccount, Precondition)>,
 	/// A revision the public repo's next must follow too, an import's.
 	pub after: Option<Tid>,
-	/// The last event owed, so the next is later.
-	owed: Option<Tid>,
 	writes: Vec<TableWrite>,
 }
 
@@ -47,7 +45,6 @@ impl<'a> HostedBatch<'a> {
 			pds,
 			account: None,
 			after: None,
-			owed: None,
 			writes: Vec::new(),
 		}
 	}
@@ -120,12 +117,12 @@ impl<'a> HostedBatch<'a> {
 	}
 
 	/// Sign the public repo's tree with `deltas` made, and owe the network
-	/// the commit.
+	/// the commit, answering its cid and revision.
 	pub async fn commit_public(
 		&mut self,
 		deltas: &[RecordDelta],
 		announce: Announce,
-	) -> Result {
+	) -> Result<(Cid, Tid)> {
 		let pds = self.pds;
 		let Some(HostedRepo {
 			rev,
@@ -196,8 +193,9 @@ impl<'a> HostedBatch<'a> {
 				bytes: Value::Bytes(bytes.to_vec()),
 			})?;
 		}
-		self.head(&signed, head, block)?;
-		self.owe(event)
+		self.head(&signed, head.clone(), block)?;
+		self.owe(event)?;
+		(head, signed.rev).xok()
 	}
 
 	/// The first commit of a repo with no record.
@@ -273,6 +271,7 @@ impl<'a> HostedBatch<'a> {
 				op,
 			})?;
 		}
+		self.tell_authority(rev, &hash).await?;
 		self.put(HostedRepo {
 			repo: repo.clone(),
 			rev,
@@ -282,14 +281,140 @@ impl<'a> HostedBatch<'a> {
 		})
 	}
 
-	/// Owe the network `event`, after every one owed before it.
-	pub fn owe(&mut self, event: RepoEvent) -> Result {
-		let id = match self.owed {
-			Some(last) => Tid::after(last),
-			None => Tid::now(),
+	/// Tell this scope's space of its repo at `rev`: here and now where the
+	/// account created it, else owed to the host of whoever did.
+	pub async fn tell_authority(&mut self, rev: Tid, hash: &LtHash) -> Result {
+		let pds = self.pds;
+		let space = pds.scoped_space("tell a space of a write")?.clone();
+		let writer = WriterState {
+			repo: pds.scope.repo(&pds.did).clone(),
+			repo_rev: rev,
+			data: hash.digest(),
+			space_rev: None,
 		};
-		self.owed = Some(id);
+		match space.authority == pds.did {
+			true => {
+				self.note_writer(&space, writer).await?;
+				OK
+			}
+			false => self.put(OwedUpdate::new(&space, &writer)),
+		}
+	}
+
+	/// Owe the network `event`, after every one owed before it. What an
+	/// account not active writes is no news: its activation says where its
+	/// repo then stands.
+	pub fn owe(&mut self, event: RepoEvent) -> Result {
+		let account = self.account_mut()?;
+		if !account.status.is_active()
+			&& matches!(event.kind.as_str(), RepoEvent::COMMIT | RepoEvent::SYNC)
+		{
+			return OK;
+		}
+		let id = account.next_owed();
 		self.put(OwedEvent { id, event })
+	}
+
+	/// Record `writer`'s repo at a new revision of `space`, one the account
+	/// created, and owe each registered syncer the news; `false` where it is
+	/// no newer than what is recorded.
+	pub async fn note_writer(
+		&mut self,
+		space: &SpaceRef,
+		writer: WriterState,
+	) -> Result<bool> {
+		let pds = self.pds;
+		let Some(mut row) = pds.space_row(space).await? else {
+			return Err(RepoDuties::space_not_found(space));
+		};
+		let held = pds
+			.rows
+			.table::<HostedWriter>()
+			.get(HostedWriter::path_of(space, &writer.repo).as_str())
+			.await?;
+		if held.is_some_and(|held| held.rev >= writer.repo_rev) {
+			return Ok(false);
+		}
+		let prev_space_rev = row.rev;
+		let space_rev = row.next_rev();
+		let writer = WriterState {
+			space_rev: Some(space_rev),
+			..writer
+		};
+		self.put(row)?;
+		self.put(HostedWriter::new(space, &writer))?;
+		self.notify(space, space_rev, SpaceNotice::RepoWrite {
+			writer,
+			prev_space_rev,
+		})
+		.await?;
+		Ok(true)
+	}
+
+	/// Take `repo` out of `space`'s writer set at a new revision, telling
+	/// its syncers; `false` where it was not in it.
+	pub async fn drop_writer(
+		&mut self,
+		space: &SpaceRef,
+		repo: &Did,
+	) -> Result<bool> {
+		let pds = self.pds;
+		let Some(mut row) = pds.space_row(space).await? else {
+			return Err(RepoDuties::space_not_found(space));
+		};
+		let path = HostedWriter::path_of(space, repo);
+		if !pds
+			.rows
+			.table::<HostedWriter>()
+			.exists(path.as_str())
+			.await?
+		{
+			return Ok(false);
+		}
+		let prev_space_rev = row.rev;
+		let space_rev = row.next_rev();
+		self.put(row)?;
+		self.remove::<HostedWriter>(path);
+		self.notify(space, space_rev, SpaceNotice::RepoRemoved {
+			repo: repo.clone(),
+			space_rev,
+			prev_space_rev,
+		})
+		.await?;
+		Ok(true)
+	}
+
+	/// Owe `notice` to each syncer registered for `space`. One whose
+	/// credential has lapsed is owed the news of that instead, once.
+	async fn notify(
+		&mut self,
+		space: &SpaceRef,
+		space_rev: Tid,
+		notice: SpaceNotice,
+	) -> Result {
+		let now = Timestamp::now();
+		for mut registration in self.pds.registrations(space).await? {
+			if registration.expiry > now {
+				self.owe_notice(&registration, &notice)?;
+			} else if !registration.lapsed {
+				self.owe_notice(&registration, &SpaceNotice::RegistrationExpired {
+					space_rev,
+				})?;
+				registration.lapsed = true;
+				self.put(registration)?;
+			}
+		}
+		OK
+	}
+
+	/// Owe `notice` to `registration`'s syncer.
+	pub fn owe_notice(
+		&mut self,
+		registration: &HostedRegistration,
+		notice: &SpaceNotice,
+	) -> Result {
+		let id = self.account_mut()?.next_owed();
+		self.put(OwedNotice::new(id, registration, notice))
 	}
 
 	/// Land every row, or none: a [`TableError::Conflict`] when the account

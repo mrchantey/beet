@@ -8,6 +8,10 @@ use bytes::Bytes;
 impl HostedPds {
 	/// The public repo whole, as the archive another host imports.
 	pub async fn export(&self) -> Result<Vec<u8>> {
+		self.whole(|| self.export_now()).await
+	}
+
+	async fn export_now(&self) -> Result<Vec<u8>> {
 		let Some(commit) = self.commit().await? else {
 			return Err(self.missing_repo());
 		};
@@ -115,6 +119,10 @@ impl HostedPds {
 	/// A space the account created whole but for its repos, as the archive
 	/// another host imports.
 	pub async fn export_space(&self) -> Result<SpaceMetaArchive> {
+		self.whole(|| self.export_space_now()).await
+	}
+
+	async fn export_space_now(&self) -> Result<SpaceMetaArchive> {
 		let space = self.scoped_space("export a space")?.clone();
 		let Some(row) = self.space_row(&space).await? else {
 			return Err(RepoDuties::space_not_found(&space));
@@ -138,6 +146,49 @@ impl HostedPds {
 			writers: self.writers().await?,
 		}
 		.xok()
+	}
+
+	/// Take in a space the account created on another host, in place of any
+	/// here: its policy, whom it lists and its writer set. Each repo in it
+	/// follows on its own ([`import_repo`](Self::import_repo)).
+	pub async fn import_space(&self, archive: &SpaceMetaArchive) -> Result {
+		let space = self.scoped_space("import a space")?;
+		if &archive.space != space || space.authority != self.did {
+			return Err(PdsRefusal::new(
+				"InvalidSpaceMeta",
+				format!("the archive is of {}, never {space}", archive.space),
+			)
+			.into());
+		}
+		self.policies().of(&archive.policy)?;
+		let path = HostedSpace::path_of(space);
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = self.open().await?;
+				for key in self.keys::<HostedMember>(&path).await? {
+					batch.remove::<HostedMember>(key);
+				}
+				for key in self.keys::<HostedWriter>(&path).await? {
+					batch.remove::<HostedWriter>(key);
+				}
+				for (key, value) in &archive.policy_state {
+					if key.starts_with("member/") {
+						batch.put(HostedMember {
+							space: space.clone(),
+							member: value.clone().into_serde()?,
+						})?;
+					}
+				}
+				let mut row =
+					HostedSpace::new(space.clone(), archive.policy.clone());
+				for writer in &archive.writers {
+					row.rev = row.rev.max(writer.space_rev);
+					batch.put(HostedWriter::new(space, writer))?;
+				}
+				batch.put(row)?;
+				batch.land().await
+			})
+			.await
 	}
 
 	/// Replace this space repo with `records` at the commit `commit` names,
@@ -193,6 +244,7 @@ impl HostedPds {
 				for key in self.keys::<HostedOp>(&repo).await? {
 					batch.remove::<HostedOp>(key);
 				}
+				batch.tell_authority(commit.rev, &hash).await?;
 				batch.put(HostedRepo {
 					repo: repo.clone(),
 					rev: commit.rev,

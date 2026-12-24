@@ -887,7 +887,7 @@ impl MockState {
 		};
 		token
 			.verify(
-				&authority.signing.public_jwk(),
+				&AccountKey::P256(authority.signing.public_key()),
 				space,
 				None,
 				Timestamp::now(),
@@ -2012,7 +2012,7 @@ impl MockState {
 				};
 				if token
 					.verify(
-						&signing.public_jwk(),
+						&AccountKey::P256(signing.public_key()),
 						&space,
 						Some(&format!("{}#atproto_pds", space.authority)),
 						Timestamp::now(),

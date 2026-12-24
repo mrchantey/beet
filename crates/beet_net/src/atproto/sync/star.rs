@@ -311,6 +311,20 @@ impl RepoArchive {
 		)
 	}
 
+	/// The commit the archive `bytes` says it is of, read before anything of
+	/// it is verified.
+	pub fn commit_of(bytes: &[u8]) -> Result<SpaceCommit> {
+		let reader = StarReader::new(bytes, Self::LIMITS)?;
+		if reader.profile() != Self::TYPE {
+			bevybail!(
+				"a repo archive's profile is `{}`, not `{}`",
+				reader.profile(),
+				Self::TYPE
+			);
+		}
+		SpaceCommit::from_value(&reader.meta().clone().decode())
+	}
+
 	/// Read and verify the archive of `repo` in `space`, answering its commit
 	/// and every record, refused whole on any error (see the type docs).
 	pub fn read(

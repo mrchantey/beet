@@ -32,6 +32,34 @@ impl AccountStatus {
 		matches!(self, Self::Active | Self::Deactivated)
 	}
 
+	/// The status an event or a listing spells, the inverse of
+	/// [`is_active`](Self::is_active) and [`reason`](Self::reason).
+	pub fn of(active: bool, reason: Option<&str>) -> Result<Self> {
+		match (active, reason) {
+			(true, _) => Self::Active,
+			(false, Some("deactivated")) => Self::Deactivated,
+			(false, Some("takendown")) => Self::Takendown,
+			(false, Some("suspended")) => Self::Suspended,
+			(false, Some("deleted")) => Self::Deleted,
+			(false, other) => {
+				bevybail!("an unknown account status `{other:?}`")
+			}
+		}
+		.xok()
+	}
+
+	/// The error a read of it is refused with, `None` where the network
+	/// reads it.
+	pub fn refusal(&self) -> Option<&'static str> {
+		match self {
+			Self::Active => None,
+			Self::Deactivated => Some("RepoDeactivated"),
+			Self::Takendown => Some("RepoTakendown"),
+			Self::Suspended => Some("RepoSuspended"),
+			Self::Deleted => Some("RepoNotFound"),
+		}
+	}
+
 	/// Why it is not active, as the protocol spells it.
 	pub fn reason(&self) -> Option<&'static str> {
 		match self {
@@ -55,11 +83,33 @@ pub struct HostedAccount {
 	pub status: AccountStatus,
 	/// How many writes it has taken.
 	pub writes: u64,
+	/// The last event owed the network for it, so each is later than the one
+	/// before whichever machine owes it.
+	#[serde(default)]
+	pub owed: Option<Tid>,
+	/// What it may use of its host, `None` for what the host lets anyone.
+	#[serde(default)]
+	pub limits: Option<PdsLimits>,
+	/// What it has used.
+	#[serde(default)]
+	pub spent: PdsSpending,
 }
 
 impl HostedAccount {
 	/// The key of the one row.
 	pub const KEY: &'static str = "self";
+
+	/// An account at `status` with nothing done.
+	pub fn new(did: Did, status: AccountStatus) -> Self {
+		Self {
+			did,
+			status,
+			writes: 0,
+			owed: None,
+			limits: None,
+			spent: default(),
+		}
+	}
 }
 
 impl TableStoreRow for HostedAccount {
@@ -217,12 +267,50 @@ pub struct HostedSpace {
 	pub space: SpaceRef,
 	/// Who reads and writes it.
 	pub policy: SpacePolicy,
+	/// Its latest revision, one for each change to its writer set, `None`
+	/// before the first.
+	#[serde(default)]
+	pub rev: Option<Tid>,
+	/// Whether it was deleted: kept saying so, for the syncer that missed
+	/// the notice of it and asks again.
+	#[serde(default)]
+	pub deleted: bool,
 }
 
 impl HostedSpace {
+	/// `space` under `policy`, with nothing written.
+	pub fn new(space: SpaceRef, policy: SpacePolicy) -> Self {
+		Self {
+			space,
+			policy,
+			rev: None,
+			deleted: false,
+		}
+	}
+
 	/// The path every row of `space` is keyed beneath.
 	pub fn path_of(space: &SpaceRef) -> SmolStr {
 		format!("{}/{}/{}", space.authority, space.r#type, space.key).into()
+	}
+
+	/// The space a row is keyed beneath, and what follows it, the inverse of
+	/// [`path_of`](Self::path_of).
+	pub fn split_path(path: &str) -> Result<(SpaceRef, &str)> {
+		let mut parts = path.splitn(4, '/');
+		let (Some(authority), Some(kind), Some(key)) =
+			(parts.next(), parts.next(), parts.next())
+		else {
+			bevybail!("`{path}` is beneath no space");
+		};
+		(
+			SpaceRef::keyed(
+				Did::parse(authority)?,
+				Nsid::parse(kind)?,
+				key,
+			)?,
+			parts.next().unwrap_or_default(),
+		)
+			.xok()
 	}
 }
 
