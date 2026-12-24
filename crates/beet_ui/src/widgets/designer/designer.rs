@@ -371,6 +371,39 @@ mod test {
 		]);
 	}
 
+	/// A picture beside the preview draws the open design from its first
+	/// drawing, never the props before a design is open.
+	#[cfg(feature = "quickjs")]
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_picture_draws_the_open_design_first() {
+		let default = card_file("first");
+		let mut world = designer_of(&[
+			(
+				"main.bsx",
+				r#"<main>
+	<Collection name="org.beet.test.card" key="any" fields="Card.bsx"/>
+	<Designer document="Card.bsx" presets="cards" collection="org.beet.test.card">
+		<ScriptPicture src="scripts/card.js" call="Card.svg" alt="A card"/>
+	</Designer>
+</main>"#,
+			),
+			("Card.bsx", CARD),
+			("cards/default.json", &default),
+			(
+				"scripts/card.js",
+				r#"const Card = { svg: ({ props }) => `<svg xmlns="http://www.w3.org/2000/svg" data-title="${props.title.toUpperCase()}"/>` };"#,
+			),
+		])
+		.await;
+		RaisedErrors::take().xpect_empty();
+		world
+			.query_once::<&TemplateError>()
+			.into_iter()
+			.map(|err| format!("{err:?}"))
+			.collect::<Vec<_>>()
+			.xpect_empty();
+	}
+
 	/// Opening a row draws it, and saving the draft as new under the name
 	/// given lists the user's own design.
 	#[beet_core::test(timeout_ms = 30_000)]

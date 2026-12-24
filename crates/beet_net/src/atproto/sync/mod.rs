@@ -73,6 +73,8 @@ mod space_syncer;
 #[cfg(feature = "atproto")]
 mod space_token;
 #[cfg(feature = "atproto")]
+mod space_watch;
+#[cfg(feature = "atproto")]
 pub use credential_signature::*;
 #[cfg(feature = "atproto")]
 pub use did_key::*;
@@ -88,3 +90,5 @@ pub use space_sync_routes::*;
 pub use space_syncer::*;
 #[cfg(feature = "atproto")]
 pub use space_token::*;
+#[cfg(feature = "atproto")]
+pub use space_watch::*;

@@ -345,6 +345,8 @@ fn add_atproto(table: &mut Table) {
 			"an at uri, eg \"at://did:plc:../<collection>/<rkey>\"",
 			AtUri::parse,
 		);
+	#[cfg(feature = "serde")]
+	table.add_parsed::<RoleId>("a group's role, eg \"moderator\"");
 }
 
 /// The names a package and its documents are addressed by, each authored as

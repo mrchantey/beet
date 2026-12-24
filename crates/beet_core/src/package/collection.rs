@@ -61,7 +61,11 @@ use alloc::collections::BTreeMap;
 /// - `read`, `create`, `delete` and `set` grant the collection's verbs, and a
 ///   field's `set` or a [`CounterField`]'s `increment` and `decrement` its
 ///   own, each a comma separated list of [`Grantee`]s; a verb nobody grants
-///   is `nobody`'s, and a `user` collection takes none.
+///   is `nobody`'s, and a `user` collection takes none. `role:moderator`
+///   grants whoever holds that role in the package's account, a group's own
+///   roles ([`RoleRecord`]) and a person's `admin` and `member`, so
+///   `delete="author, role:moderator"` lets a moderator delete what another
+///   wrote.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default, SceneMeta)]
 pub struct Collection {
@@ -438,6 +442,12 @@ pub struct CollectionDecl {
 }
 
 impl CollectionDecl {
+	/// Whether the package keeps the collection's records itself, so each
+	/// verb on one is held by who its grants admit, never a user's own.
+	pub fn is_package_kept(&self) -> bool {
+		self.owner == Owner::Package && self.from.is_none()
+	}
+
 	/// The collection a typed row table is, its rows the package's own: every
 	/// verb held by the package's own process alone until
 	/// [`with_grant`](Self::with_grant) extends one, and each top level field
@@ -788,12 +798,15 @@ pub enum Grantee {
 	Anyone,
 	/// Anyone signed in.
 	SignedIn,
-	/// A member of the package's space.
+	/// An account let in to read the package's space: listed there, or
+	/// holding a role that reads it.
 	Members,
 	/// The record's creator, stamped by the package's server at create.
 	Author,
-	/// A role, parsed and refused at enforcement until roles exist.
-	Role(SmolStr),
+	/// Whoever holds the role in the package's group
+	/// ([`MembershipRecord`]); on a package of a person's own account the
+	/// account is `admin` and `member`, and each it shares it with `member`.
+	Role(RoleId),
 	/// No one but the package's own process.
 	Nobody,
 	/// A route of the entry, by path, whose handler alone holds the verb.
@@ -831,9 +844,7 @@ impl Grantee {
 			"author" => Self::Author,
 			"nobody" => Self::Nobody,
 			text => match text.split_once(':') {
-				Some(("role", role)) if !role.is_empty() => {
-					Self::Role(role.into())
-				}
+				Some(("role", role)) => Self::Role(RoleId::parse(role)?),
 				Some(("action", path)) => Self::Action(FwdPath::new(path)?),
 				_ => bevybail!(
 					"`{text}` is no grantee: `anyone`, `signed-in`, \
@@ -893,7 +904,7 @@ mod test {
 			.unwrap()
 			.xpect_eq(vec![
 				Grantee::Members,
-				Grantee::Role("mod".into()),
+				Grantee::Role(RoleId::parse("mod").unwrap()),
 				Grantee::Action(fwd_path!("scores/submit")),
 			]);
 		Grantee::parse("everyone")
