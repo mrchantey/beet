@@ -129,8 +129,8 @@ impl FaultyTableStore {
 		self.spared[op as usize].store(0, Ordering::SeqCst);
 	}
 
-	/// Keep every [`TableOp::Get`] and [`TableOp::Apply`] waiting until the
-	/// guard drops, in every clone: for a test acting while a read or a write
+	/// Keep every [`TableOp::Get`], [`TableOp::Scan`] of a table's rows and
+	/// [`TableOp::Apply`] waiting until the guard drops, in every clone: for a test acting while a read or a write
 	/// is in flight.
 	///
 	/// # Panics
@@ -258,7 +258,13 @@ impl TableProvider for FaultyTableStore {
 	) -> SendBoxedFuture<Result<ScanPage>> {
 		match self.call(TableOp::Scan, &table.name, "") {
 			Some(err) => fail(err),
-			None => self.inner.provider().scan_rows(table, scan),
+			None => {
+				let (this, table) = (self.clone(), table.clone());
+				Box::pin(async move {
+					this.gate.read().await;
+					this.inner.provider().scan_rows(&table, scan).await
+				})
+			}
 		}
 	}
 	fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {

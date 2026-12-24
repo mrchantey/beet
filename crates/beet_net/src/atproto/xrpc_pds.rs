@@ -173,6 +173,40 @@ impl XrpcPds {
 		}
 	}
 
+	/// The repo of `did`, as this machine is signed in to it: with the
+	/// session its per-user store (`UserSecretStore`) keeps for `did`,
+	/// whatever secret holds it, else anonymous.
+	pub fn signed_in(did: Did) -> Self {
+		cfg_if! {
+			if #[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))] {
+				Self::signed_in_from(did, UserSecretStore::default())
+			} else {
+				Self::new(did)
+			}
+		}
+	}
+
+	/// [`signed_in`](Self::signed_in) by a session `store` keeps.
+	#[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))]
+	pub(crate) fn signed_in_from(did: Did, store: UserSecretStore) -> Self {
+		let held = store
+			.find(|value| {
+				json_ext::from_str::<AtprotoSession>(value)
+					.is_ok_and(|session| session.did == did)
+			})
+			.unwrap_or_else(|err| {
+				warn!("reading {did} anonymously: {err}");
+				None
+			});
+		let auth = held.map(|secret| {
+			AtprotoOAuth::new(
+				did.clone(),
+				StoredSecret::new(SecretStore::new(store), secret),
+			)
+		});
+		Self::new(did).with_auth(auth)
+	}
+
 	/// Write with `auth`; `None` keeps the repo read only.
 	pub fn with_auth(mut self, auth: Option<impl RequestAuth>) -> Self {
 		self.auth = auth.map(|auth| Arc::new(auth) as Arc<dyn RequestAuth>);

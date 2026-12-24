@@ -218,12 +218,15 @@ fn collect_shapes(
 				(Some(radius), None) | (None, Some(radius)) => (radius, radius),
 				(None, None) => (0., 0.),
 			};
-			path.add_round_rect(
-				[get("x"), get("y")],
-				get("width"),
-				get("height"),
-				rx,
-				ry,
+			let min = Vec2::new(get("x"), get("y"));
+			let size = Vec2::new(get("width"), get("height"));
+			add_elliptic_rect(
+				&mut path,
+				Rect {
+					min,
+					max: min + size,
+				},
+				[Vec2::new(rx, ry); 4],
 			);
 		}
 		"circle" => {

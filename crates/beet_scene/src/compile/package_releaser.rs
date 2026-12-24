@@ -613,6 +613,159 @@ impl PackageReleaser {
 		.xok()
 	}
 
+	/// Delete `package`'s releases older than its newest `keep` from its
+	/// space and from the public repo, then each repo's folder records no
+	/// branch, package or release left there reaches and the space's scene
+	/// records no other record there names, so the PDS collects every blob
+	/// nothing still references. The release `latest` holds is always kept,
+	/// as is each prerelease. A public scene record stays, since a document
+	/// of the account's may link it.
+	///
+	/// A pruned version is gone for whoever pinned it. Never run beside a
+	/// compile or a publish of the same account, whose folders and scenes no
+	/// record names until its last write.
+	///
+	/// ## Errors
+	/// Errors when a repo cannot be listed or a delete is refused.
+	pub async fn prune(
+		&self,
+		package: &PackageName,
+		keep: usize,
+	) -> Result<PruneReport> {
+		let space = self.pds.package_space(package.as_str())?;
+		let mut report = PruneReport {
+			package: package.clone(),
+			dry_run: self.pds.is_dry_run(),
+			releases: default(),
+			folders: default(),
+			scenes: default(),
+			freed: 0,
+		};
+		for repo in [&self.public()?, &space] {
+			let latest = repo
+				.get_record(
+					&ReleaseRecord::COLLECTION,
+					&Self::latest_rkey(package),
+				)
+				.await?
+				.map(|entry| entry.cid);
+			let mut releases = Self::releases(repo, package).await?;
+			releases.truncate(releases.len().saturating_sub(keep));
+			releases.retain(|entry| Some(&entry.cid) != latest.as_ref());
+			let removed = releases
+				.iter()
+				.map(|entry| entry.uri.clone())
+				.collect::<HashSet<_>>();
+
+			// what every other record names, read before anything is deleted
+			let mut scenes = Vec::new();
+			let mut folders = HashMap::<Cid, RecordEntry>::default();
+			let mut named = String::new();
+			let mut held = HashSet::<Cid>::default();
+			let collections = match repo.scope() == space.scope() {
+				true => repo
+					.list_refs()
+					.await?
+					.into_iter()
+					.map(|entry| entry.uri.collection().clone())
+					.collect::<BTreeSet<_>>(),
+				false => [
+					BranchRecord::COLLECTION,
+					PackageRecord::COLLECTION,
+					ReleaseRecord::COLLECTION,
+					FolderRecord::COLLECTION,
+				]
+				.into_iter()
+				.collect(),
+			};
+			for collection in &collections {
+				for entry in repo.list_records(collection).await? {
+					if collection == &SceneRecord::COLLECTION {
+						scenes.push(entry);
+					} else if collection == &FolderRecord::COLLECTION {
+						folders.insert(entry.cid.clone(), entry);
+					} else if !removed.contains(&entry.uri) {
+						named.push_str(&Self::names(&entry.value));
+						held.extend(
+							entry
+								.value
+								.blob_refs()
+								.into_iter()
+								.map(|blob| blob.cid),
+						);
+					}
+				}
+			}
+			// every folder those reach names what is beneath it
+			let mut reached = folders
+				.keys()
+				.filter(|cid| named.contains(cid.to_string().as_str()))
+				.cloned()
+				.collect::<Vec<_>>();
+			while let Some(cid) = reached.pop() {
+				let Some(entry) = folders.remove(&cid) else {
+					continue;
+				};
+				named.push_str(&entry.value.to_json_string());
+				let folder = entry.value.into_serde::<FolderRecord>()?;
+				held.extend(folder.blobs().cloned());
+				reached.extend(folder.children().cloned());
+			}
+			// a scene is keyed by its content's cid, so its rkey names it
+			scenes.retain(|entry| {
+				let kept = named.contains(entry.uri.rkey().as_str());
+				if kept {
+					held.extend(
+						entry
+							.value
+							.blob_refs()
+							.into_iter()
+							.map(|blob| blob.cid),
+					);
+				}
+				!kept
+			});
+
+			// what names a record goes before it
+			for entry in releases
+				.into_iter()
+				.chain(folders.into_values())
+				.chain(scenes)
+			{
+				repo.delete_record(entry.uri.collection(), entry.uri.rkey())
+					.await?;
+				for blob in entry.value.blob_refs() {
+					// each blob once, one more reference to it frees nothing
+					if held.insert(blob.cid) {
+						report.freed += blob.size;
+					}
+				}
+				let collection = entry.uri.collection();
+				if collection == &ReleaseRecord::COLLECTION {
+					&mut report.releases
+				} else if collection == &FolderRecord::COLLECTION {
+					&mut report.folders
+				} else {
+					&mut report.scenes
+				}
+				.push(entry.strong_ref());
+			}
+		}
+		report.xok()
+	}
+
+	/// The text of `value`, which names every record it holds the cid of,
+	/// without the [`DroppedFolders`] its edits left behind.
+	fn names(value: &AtprotoValue) -> String {
+		match EntityBodyRecord::try_from(value.clone()) {
+			Ok(mut body) => {
+				body.remove(&DroppedFolders::DEF);
+				AtprotoValue::from(body).to_json_string()
+			}
+			Err(_) => value.to_json_string(),
+		}
+	}
+
 	/// Converge the lexicon of each collection the release declares into
 	/// `public`, one `com.atproto.lexicon.schema` record at its id, so a
 	/// stranger reading a record of it resolves its `$type`. A collection
@@ -945,6 +1098,50 @@ impl ReleaseReport {
 	/// Whether this run and its dependencies' wrote nothing.
 	pub fn is_noop(&self) -> bool {
 		self.writes.is_noop() && self.dependencies.iter().all(Self::is_noop)
+	}
+}
+
+/// What one [`PackageReleaser::prune`] deleted, or would.
+#[derive(Debug, Clone)]
+pub struct PruneReport {
+	/// The package pruned.
+	pub package: PackageName,
+	/// Whether nothing was deleted, over a [`Pds::dry`] handle.
+	pub dry_run: bool,
+	/// The release records, the public repo's then the space's.
+	pub releases: Vec<StrongRef>,
+	/// The folder records nothing reached, the public repo's then the
+	/// space's.
+	pub folders: Vec<StrongRef>,
+	/// The space's scene records nothing named.
+	pub scenes: Vec<StrongRef>,
+	/// The bytes of the blobs each repo no longer references, counted per
+	/// repo, so a blob both held is counted twice though an account's PDS
+	/// keeps one.
+	pub freed: u64,
+}
+
+/// A line per release, then the totals.
+impl core::fmt::Display for PruneReport {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		let verb = if self.dry_run {
+			"would delete"
+		} else {
+			"deleted"
+		};
+		for release in &self.releases {
+			writeln!(f, "{verb} {}", release.uri)?;
+		}
+		writeln!(
+			f,
+			"{}: {verb} {} release(s), {} unreached folder(s) and {} unnamed \
+			 scene(s), {:.1} MB",
+			self.package,
+			self.releases.len(),
+			self.folders.len(),
+			self.scenes.len(),
+			self.freed as f64 / 1e6
+		)
 	}
 }
 
@@ -1488,6 +1685,82 @@ mod test {
 			})
 			.count()
 			.xpect_eq(0);
+	}
+
+	/// A prune keeps the newest releases and `latest`'s, deletes the older
+	/// with the scenes only they named, frees their blobs, and leaves the
+	/// kept release and the branch readable. A dry one deletes nothing.
+	#[beet_core::test]
+	async fn prunes_the_oldest_releases() {
+		let source = todos("1.0.0").await;
+		for (version, page) in
+			[("1.0.0", "one"), ("1.1.0", "two"), ("1.2.0", "three")]
+		{
+			write(&source, &files(version, page)).await;
+			let released = release(&source).await.unwrap();
+			releaser(&source)
+				.publish(&released.record, false)
+				.await
+				.unwrap();
+		}
+		let name = PackageName::parse("todos").unwrap();
+		let versions = async |repo: Pds| {
+			PackageReleaser::releases(&repo, &name)
+				.await
+				.unwrap()
+				.iter()
+				.map(|entry| entry.uri.rkey().to_string())
+				.collect::<Vec<_>>()
+		};
+		let scenes = async || {
+			space(&source, "todos")
+				.list_records(&SceneRecord::COLLECTION)
+				.await
+				.unwrap()
+				.len()
+		};
+		let (before, blobs) = (
+			scenes().await,
+			space(&source, "todos").list_blobs().await.unwrap().len(),
+		);
+
+		let dry = PackageReleaser::new(
+			default(),
+			PackageLoader::local_pds(&source).dry(),
+		)
+		.prune(&name, 1)
+		.await
+		.unwrap();
+		dry.dry_run.xpect_true();
+		scenes().await.xpect_eq(before);
+		versions(public(&source)).await.len().xpect_eq(3);
+
+		let pruned = releaser(&source).prune(&name, 1).await.unwrap();
+		rkeys(&pruned.releases).xpect_eq(rkeys(&dry.releases));
+		rkeys(&pruned.scenes).xpect_eq(rkeys(&dry.scenes));
+		pruned.folders.len().xpect_eq(dry.folders.len());
+		pruned.freed.xpect_eq(dry.freed);
+		(pruned.freed > 0).xpect_true();
+		pruned.scenes.is_empty().xpect_false();
+		for repo in [public(&source), space(&source, "todos")] {
+			versions(repo.clone()).await.xpect_eq(vec!["todos:1.2.0"]);
+			latest(&repo).await.xpect_eq(Some("1.2.0".into()));
+			// both repos lose the folders of what was pruned
+			let scope = repo.scope().clone();
+			pruned
+				.folders
+				.iter()
+				.any(|folder| folder.uri.scope() == &scope)
+				.xpect_true();
+		}
+		(space(&source, "todos").list_blobs().await.unwrap().len() < blobs)
+			.xpect_true();
+		// everything left still loads, and nothing is left to prune
+		release(&source).await.unwrap().is_noop().xpect_true();
+		let again = releaser(&source).prune(&name, 0).await.unwrap();
+		again.releases.is_empty().xpect_true();
+		again.folders.is_empty().xpect_true();
+		again.scenes.is_empty().xpect_true();
 	}
 
 	/// A publish copies the release, its scenes and every blob byte for

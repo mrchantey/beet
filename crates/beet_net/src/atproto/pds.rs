@@ -1154,6 +1154,25 @@ impl RecordConflict {
 	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
 }
 
+/// A record naming a blob its repo does not hold: never uploaded, or retired
+/// since by another writer dropping its last reference, so the writer uploads
+/// it again. Recover it from a [`BevyError`] with [`RecordBlobMissing::of`].
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error(
+	"{uri} references blob {blob}, which this repo does not hold: it was never uploaded, or was retired since"
+)]
+pub struct RecordBlobMissing {
+	/// The record written.
+	pub uri: AtUri,
+	/// The blob it names.
+	pub blob: Cid,
+}
+
+impl RecordBlobMissing {
+	/// The missing blob `err` carries, if it is one.
+	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
+}
+
 /// One record as a package stores it: its address, its cid and its body, the
 /// `getRecord` answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

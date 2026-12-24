@@ -23,8 +23,8 @@ use beet_net::prelude::*;
 /// scene editor brings every instance of a document to an edit: a
 /// component a patch sets is applied where it stands, so nothing reloads
 /// and no state is lost. A scene built before its layers were read shows
-/// its package's scene until they land, the entry above all, whose stores
-/// it declares itself.
+/// its package's scene and is held [`Loading`] until they land, so a settle,
+/// and the render after it, waits for them.
 ///
 /// A patch entering an instance is checked against the scene it is
 /// rooted in once resolved: [shadowed](PatchStatus::Shadowed) where a patch
@@ -301,7 +301,8 @@ impl SceneLayers {
 	}
 
 	/// Lay every layer over each scene built since, or built before what it
-	/// reads moved: the system [`SceneStorePlugin`] runs each update.
+	/// reads moved: the system [`SceneStorePlugin`] runs each [`RecordSync`]
+	/// pass, so a settle lays what it waits for.
 	pub(crate) fn lay(world: &mut World) {
 		world.init_resource::<Self>();
 		// a table store attaching may be a layer a scene reads
@@ -396,7 +397,14 @@ impl SceneLayers {
 		// the layers read, or a read asked for and this scene left for it
 		let (patches, home) = match &records {
 			Some(records) => {
-				match Self::read_for(world, records, base.body()) {
+				let read = Self::read_for(world, records, base.body());
+				if let Ok(mut site) = world.get_entity_mut(built.site) {
+					match read {
+						Some(_) => Loading::release::<Self>(&mut site),
+						None => Loading::hold::<Self>(&mut site),
+					}
+				}
+				match read {
 					Some(read) => read,
 					None => return OK,
 				}
@@ -456,12 +464,23 @@ impl SceneLayers {
 			let records = records.clone();
 			world.run_async_local(async move |world: AsyncWorld| -> Result {
 				let mut answered = Vec::new();
+				let mut failures = Vec::new();
 				for collection in ask_home {
-					let value = records.home(&collection).await?;
+					// one unread lays nothing, and the failure is said
+					let value = match records.home(&collection).await {
+						Ok(value) => value,
+						Err(err) => {
+							failures.push(err);
+							None
+						}
+					};
 					answered.push((collection, value));
 				}
 				world
 					.with(move |world: &mut World| {
+						for err in failures {
+							world.handle_command_error::<Self>(err);
+						}
 						let mut layers = world.resource_mut::<Self>();
 						let read = layers.reads.entry(key).or_default();
 						for (collection, value) in answered {
@@ -1031,6 +1050,81 @@ pub(super) mod test {
 					&& patch.status() == &PatchStatus::Applied
 			})
 			.xpect_true();
+	}
+
+	/// A settle waits for a scene's layers, and what follows it reads them
+	/// laid.
+	///
+	/// REGRESSION: a page's settle ended with its layers still being read,
+	/// so it rendered what its package shows.
+	#[beet_core::test]
+	async fn a_settle_waits_for_the_layers() {
+		let device = InMemoryTableStore::new();
+		Records::user(TableStore::new(device.clone()))
+			.put_patch(hue_patch(
+				"main.bsx#0/a.0/org.beet.scene#hue",
+				PatchOp::Set(value!({ "hue": 300 })),
+			))
+			.await
+			.unwrap();
+		let slow = FaultyTableStore::new(device);
+		let held = slow.hold();
+		let mut world = hue_world();
+		let store = source(&[("main.bsx", MAIN)]).await;
+		// the runtime's own package, which its user's tables are found in
+		let root = world
+			.spawn((
+				PackageStore::root(store.clone()),
+				TableStore::new(slow),
+				UserTableStore,
+			))
+			.id();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::compile(
+					&world,
+					&store,
+					&fwd_path!("main.bsx"),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?
+				.build_entry(&world, root)
+				.await
+			})
+			.await
+			.unwrap();
+		world.update_local();
+		world.entity(root).contains::<Loading>().xpect_true();
+		drop(held);
+		world
+			.run_async_local_then(async move |world| {
+				TemplatePending::settle_root(&world.entity(root)).await;
+				world.with(|world: &mut World| hue(world, A)).await
+			})
+			.await
+			.xpect_eq(Hue { hue: 300, depth: 2 });
+		world.entity(root).contains::<Loading>().xpect_false();
+	}
+
+	/// A home that does not answer is said, and the scene settles without
+	/// it.
+	///
+	/// REGRESSION: a failed read of the home was held in flight for good.
+	#[beet_core::test]
+	async fn a_home_that_does_not_answer_lays_nothing() {
+		let home = FaultyTableStore::new(InMemoryTableStore::new())
+			.with_fault(TableOp::Get, TableFault::Unavailable);
+		let mut world = hue_world();
+		RaisedErrors::record(&mut world);
+		world
+			.global_mut()
+			.insert((TableStore::new(home), HomeTableStore));
+		let root = world.spawn_empty().id();
+		build_onto(&mut world, &[("main.bsx", MAIN)], root).await;
+		TemplatePending::settle_owned(&mut world).await;
+		hue(&mut world, A).xpect_eq(Hue { hue: 1, depth: 2 });
+		world.entity(root).contains::<Loading>().xpect_false();
+		RaisedErrors::take().is_empty().xpect_false();
 	}
 
 	/// A patch entering an instance lays over the document it shows, for

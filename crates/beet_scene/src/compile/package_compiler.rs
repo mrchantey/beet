@@ -98,6 +98,8 @@ pub struct PackageCompiler {
 	/// The compiling binary's own registration, which a declared runtime's
 	/// crates are expanded through ([`Runtime::with_crates`]).
 	registration: Option<CrateRegistration>,
+	/// The platform it compiles on, this machine's.
+	platform: Option<Platform>,
 	/// The account whose package spaces it compiles into, the handle's own
 	/// when `None`.
 	authority: Option<Did>,
@@ -149,6 +151,7 @@ impl PackageCompiler {
 			directory: default(),
 			update: false,
 			registration: None,
+			platform: Platform::host(),
 			authority: None,
 			author: None,
 			compiled: default(),
@@ -206,6 +209,14 @@ impl PackageCompiler {
 		self
 	}
 
+	/// Whether this compile reads `runtime`'s build. A browser's leaves a
+	/// native one out: a tab compiles only the package it runs, never one it
+	/// releases, and would fetch a whole server binary to hash it.
+	fn reads_build(&self, runtime: &Runtime) -> bool {
+		self.platform != Some(Platform::Browser)
+			|| !runtime.platform.is_native()
+	}
+
 	/// Read another account's repos, a dependency's, through `directory`.
 	pub fn with_directory(mut self, directory: PdsDirectory) -> Self {
 		self.directory = directory;
@@ -240,7 +251,8 @@ impl PackageCompiler {
 	}
 
 	/// [`compile`](Self::compile), again where a compile of the same branch
-	/// wrote between this one's read and its write, up to
+	/// wrote between this one's read and its write, or retired a blob this one
+	/// uploaded, up to
 	/// [`MAX_ATTEMPTS`](Self::MAX_ATTEMPTS) times: two runtimes launched on
 	/// one source directory compile it at once, and a compile of the sources
 	/// another just compiled writes nothing the second time. A conflict past
@@ -255,7 +267,8 @@ impl PackageCompiler {
 			match self.compile(source, entry).await {
 				Err(err)
 					if attempt < Self::MAX_ATTEMPTS
-						&& RecordConflict::of(&err).is_some() =>
+						&& (RecordConflict::of(&err).is_some()
+							|| RecordBlobMissing::of(&err).is_some()) =>
 				{
 					debug!("compile of `{entry}` raced another, again: {err}");
 					attempt += 1;
@@ -395,13 +408,7 @@ impl PackageCompiler {
 		source: &BlobStore,
 		entry: &FwdPath,
 	) -> Result<(SourceSync, Pds)> {
-		let (store, entry_path) = Self::package_root(source, entry);
-		let (declarations, _) = CompiledDocument::declarations(
-			&self.parsers,
-			&entry_path,
-			&store.get_media(&entry_path).await?,
-		)?;
-		let package = Self::declared_package(source, entry, &declarations)?;
+		let package = self.package(source, entry).await?;
 		let space = self.space_of(package.name.as_str())?;
 		(
 			SourceSync::new(
@@ -454,6 +461,22 @@ impl PackageCompiler {
 			declared.insert(def, component.schema);
 		}
 		declared.xok()
+	}
+
+	/// The package the entry `entry` of `source` declares, else one named by
+	/// its folder, read without a compile.
+	pub async fn package(
+		&self,
+		source: &BlobStore,
+		entry: &FwdPath,
+	) -> Result<Package> {
+		let (store, entry_path) = Self::package_root(source, entry);
+		let (declarations, _) = CompiledDocument::declarations(
+			&self.parsers,
+			&entry_path,
+			&store.get_media(&entry_path).await?,
+		)?;
+		Self::declared_package(source, entry, &declarations)
 	}
 
 	/// The package the entry `entry` of `directory` declares, else one named
@@ -565,6 +588,16 @@ impl PackageCompiler {
 			let runtimes = declarations
 				.try_get::<ExportRuntimes>()?
 				.unwrap_or_default();
+			let (built, unread): (Vec<_>, Vec<_>) = runtimes
+				.0
+				.iter()
+				.partition(|runtime| self.reads_build(runtime));
+			ignore.paths.extend(
+				unread
+					.iter()
+					.flat_map(|runtime| runtime.files())
+					.map(|path| SmolStr::from(format!("/{path}"))),
+			);
 			// so is what a declared derivation made, its manifest read first,
 			// unless the entry's own patterns leave it out
 			let derived_folders = declarations
@@ -580,15 +613,14 @@ impl PackageCompiler {
 				store,
 				parsers,
 				&ignore,
-				runtimes.0.iter().flat_map(Runtime::files).collect(),
+				built.iter().flat_map(|runtime| runtime.files()).collect(),
 				derived.files(),
 			)
 			.await?;
 			// a declared runtime with no build is compiled without it, and
 			// said so
-			let mut warnings = runtimes
-				.0
-				.iter()
+			let mut warnings = built
+				.into_iter()
 				.filter_map(|runtime| {
 					let missing = runtime
 						.files()
@@ -903,6 +935,7 @@ impl PackageCompiler {
 				.find(|document| document.path == entry_path)
 				.map(|document| document.record.clone())
 				.expect("the entry is a document");
+			Self::gather_typed_tables(&scenes, &entry_path, &mut declarations)?;
 			let collections = Self::fill_collection_fields(
 				&documents,
 				&entry_path,
@@ -2303,6 +2336,38 @@ pub(super) mod test {
 		])
 		.await;
 		compile(&source).await.unwrap();
+		package_record(&source, "todos:main")
+			.await
+			.body()
+			.try_get::<Collections>()
+			.unwrap()
+			.xpect_none();
+	}
+
+	/// A typed row table of a document the entry instances is the package's,
+	/// however deep, so its store is granted it at run time.
+	#[beet_core::test]
+	async fn a_typed_table_the_entry_instances_is_gathered() {
+		let source = source(&[
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0"/><Instance document="./Board"/>"#,
+			),
+			(
+				"todos/Board.bsx",
+				r#"<section><Instance document="./Scores"/></section>"#,
+			),
+			("todos/Scores.bsx", "<main {KeepsScores}/>"),
+		])
+		.await;
+		compile(&source).await.unwrap();
+		package_record(&source, "todos:main")
+			.await
+			.body()
+			.get::<Collections>()
+			.unwrap()
+			.get(&nsid!("com.example.score"))
+			.xpect_some();
 	}
 
 	#[beet_core::test]
@@ -2397,6 +2462,49 @@ pub(super) mod test {
 			.filter(|path| path.as_str().contains("blob"))
 			.count()
 			.xpect_eq(0);
+	}
+
+	/// A compile whose uploads another retired before it named them compiles
+	/// again: the other lands the same sources, then an edit of them, and
+	/// prunes the first version with its blobs.
+	#[beet_core::test]
+	async fn a_compile_outlives_its_blobs_retired() {
+		let source = todos().await;
+		let entry = fwd_path!("todos/main.bsx");
+		let pds = PackageLoader::local_pds(&source);
+		let (gated, gate) = pds.gated(FolderRecord::COLLECTION);
+		let parsers = DocParsers::of(&world());
+		let other = async {
+			gate.arrived().await;
+			let compiler = PackageCompiler::new(parsers.clone(), pds.clone());
+			let first = compiler.compile(&source, &entry).await.unwrap();
+			source
+				.insert(
+					&fwd_path!("todos/pages/About.bsx"),
+					r#"<p {Route{path:"/about"}}>later</p>"#.to_string(),
+				)
+				.await
+				.unwrap();
+			let landed = compiler.compile(&source, &entry).await;
+			PackageReleaser::new(parsers.clone(), pds.clone())
+				.prune(&first.package.name, 0)
+				.await
+				.unwrap()
+				.folders
+				.is_empty()
+				.xpect_false();
+			gate.open();
+			landed
+		};
+		let (held, other) = beet_core::exports::futures_lite::future::zip(
+			PackageCompiler::new(parsers.clone(), gated)
+				.compile_current(&source, &entry),
+			other,
+		)
+		.await;
+		held.unwrap()
+			.branch_record
+			.xpect_eq(other.unwrap().branch_record);
 	}
 
 	#[beet_core::test]
@@ -3194,6 +3302,46 @@ pub(super) mod test {
 		format!(
 			r#"<Runtime name="{name}" platform="browser" features=["{features}"]/>"#
 		)
+	}
+
+	/// REGRESSION: a tab serving a package from its source fetched the whole
+	/// native server binary to hash it, and refused to boot without it.
+	#[beet_core::test]
+	async fn a_browser_compile_leaves_native_builds_out() {
+		let source = source(&[
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0">
+	<Runtime name="web" platform="browser"/>
+	<Runtime name="server" platform="linux-x64"/>
+</Package>"#,
+			),
+			("todos/runtime/web/browser/main.wasm", "wasm"),
+			("todos/runtime/web/browser/main.js", "js"),
+			("todos/runtime/server/linux-x64/main", "server"),
+		])
+		.await;
+		let entry = fwd_path!("todos/main.bsx");
+		let server = fwd_path!("runtime/server/linux-x64/main");
+		for (platform, ships_server) in
+			[(Platform::LinuxX64, true), (Platform::Browser, false)]
+		{
+			let mut compiler = compiler(&source);
+			compiler.platform = Some(platform);
+			compiler.compile(&source, &entry).await.unwrap();
+			let package = package_record(&source, "todos:main").await;
+			package
+				.body()
+				.try_get::<CompileWarnings>()
+				.unwrap()
+				.xpect_none();
+			let files = files_of(&source, &package).await;
+			files.0.contains_key(&server).xpect_eq(ships_server);
+			files
+				.0
+				.contains_key(&fwd_path!("runtime/web/browser/main.wasm"))
+				.xpect_true();
+		}
 	}
 
 	/// The entry's runtime is the first of its own meeting its requirement,

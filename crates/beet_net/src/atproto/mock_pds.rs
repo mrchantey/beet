@@ -2699,6 +2699,45 @@ mod test {
 			.xpect_eq("# no sessions");
 	}
 
+	/// A space is read as the account this machine is signed in to, found by
+	/// its did whatever secret keeps it, beside secrets that are no session.
+	///
+	/// REGRESSION: a launch at `--package=at:space/..` read its account's
+	/// private space anonymously, so only a handle built in code opened one.
+	#[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_space_is_read_as_the_signed_in_account() {
+		let (_user_dir, user) = UserSecretStore::temp();
+		let store = SecretStore::new(user.clone());
+		let mock = MockPds::spawn(did()).await;
+		let read = async |user: UserSecretStore| {
+			let xrpc = XrpcPds::signed_in_from(did(), user)
+				.with_endpoint(&mock.url)
+				.with_resolver(mock.resolver());
+			Pds::new(xrpc)
+				.package_space("todos")
+				.unwrap()
+				.list_records(&collection())
+				.await
+		};
+		let signed = Pds::new(mock.xrpc(&mock.login().await));
+		let space = signed.package_space("todos").unwrap();
+		space.create_space().await.unwrap();
+		space.put_record(&collection(), note("a")).await.unwrap();
+
+		store
+			.overwrite(&SecretRef::new("A_KEY"), "beets", None, None)
+			.await
+			.unwrap();
+		read(user.clone()).await.unwrap_err();
+		let session = mock.login().await.to_secret().unwrap();
+		store
+			.overwrite(&SecretRef::new("TODOS_OAUTH"), &session, None, None)
+			.await
+			.unwrap();
+		read(user).await.unwrap().len().xpect_eq(1);
+	}
+
 	/// Two holders of one session in one per-user store, each holding a
 	/// copy the PDS has expired: one redeems the refresh token under the
 	/// store's lock, the other reads its rotation rather than redeeming the

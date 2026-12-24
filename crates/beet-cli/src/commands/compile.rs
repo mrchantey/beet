@@ -127,6 +127,38 @@ pub async fn Publish(
 	format!("{compiled}\n{released}{published}").xok()
 }
 
+/// Deletes a package's releases older than its newest `--keep`, and the
+/// scene records nothing names any more, so the blobs only they held are
+/// freed ([`PackageReleaser::prune`]). `latest` always stays, and a version
+/// deleted is gone for whoever pinned it, so it lists what would go and
+/// deletes nothing until told `--yes`:
+///
+/// ```sh
+/// beet prune site --keep=5
+/// beet prune site --keep=5 --yes
+/// ```
+#[action(route = "prune/*package")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn Prune(
+	/// How many of the newest releases stay.
+	#[param]
+	keep: usize,
+	/// Delete what is listed.
+	#[param]
+	yes: bool,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let run = CompileRun::of_request(&cx, None, !yes).await?;
+	let package = run.compiler.package(&run.root, &run.entry).await?;
+	let report = run.releaser().prune(&package.name, keep).await?;
+	match yes {
+		true => report.to_string(),
+		false => format!("{report}run again with --yes to delete\n"),
+	}
+	.xok()
+}
+
 /// Compiles a package's branch afresh, into a space in memory, and compares
 /// it with a release of it in the package's space ([`PackageContent`]): each
 /// file and scene whose cid differs, and each component, names what the

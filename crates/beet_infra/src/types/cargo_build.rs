@@ -205,15 +205,65 @@ impl CargoBuild {
 	/// ## Errors
 	/// Errors when the build fails.
 	pub async fn run(&self) -> Result {
-		let process = ChildProcess::new(self.target.program())
-			.with_args(self.cargo_args());
-		let process = match &self.workspace_dir {
-			Some(dir) => process.with_cwd(dir.clone()),
-			None => process,
+		let sysroot = self.rustc_print("sysroot").await?;
+		let triple = match self.target.target_triple() {
+			Some(triple) => SmolStr::from(triple),
+			None => SmolStr::from(self.rustc_print("host-tuple").await?),
 		};
+		let mut args = self.cargo_args();
+		args.push("--config".into());
+		args.push(Self::remap_config(&triple, &Self::cargo_home()?, &sysroot));
+		let process = self
+			.in_workspace(ChildProcess::new(self.target.program()))
+			.with_args(args);
 		info!("building: {process}");
 		process.run_async().await?;
 		Ok(())
+	}
+
+	/// The cargo config naming this machine's cargo home and toolchain by one
+	/// name everywhere, so a build is the same bytes whoever's home folder it
+	/// ran under and ships no path of it. Cargo joins it to the `rustflags`
+	/// the workspace declares for `triple`, where a `RUSTFLAGS` env would
+	/// replace them.
+	fn remap_config(triple: &str, cargo_home: &str, sysroot: &str) -> SmolStr {
+		format!(
+			"target.{triple}.rustflags=[\
+			 '--remap-path-prefix={cargo_home}=/cargo',\
+			 '--remap-path-prefix={sysroot}=/toolchain']"
+		)
+		.into()
+	}
+
+	/// Where cargo keeps the sources of the crates it fetched.
+	fn cargo_home() -> Result<String> {
+		match env_ext::var("CARGO_HOME") {
+			Ok(home) => home.to_string(),
+			Err(_) => fs_ext::home_dir()?
+				.join(".cargo")
+				.to_string_lossy()
+				.into_owned(),
+		}
+		.xok()
+	}
+
+	/// What the workspace's `rustc` prints of `what`, ie its `sysroot`.
+	async fn rustc_print(&self, what: &str) -> Result<String> {
+		self.in_workspace(ChildProcess::new("rustc"))
+			.with_args(["--print", what])
+			.run_async_stdout()
+			.await?
+			.trim()
+			.to_string()
+			.xok()
+	}
+
+	/// `process` in the checkout the build runs in.
+	fn in_workspace(&self, process: ChildProcess) -> ChildProcess {
+		match &self.workspace_dir {
+			Some(dir) => process.with_cwd(dir.clone()),
+			None => process,
+		}
 	}
 }
 
@@ -238,6 +288,23 @@ mod test {
 			.windows(2)
 			.any(|pair| pair[0] == "--profile" && pair[1] == "wasm-release")
 			.xpect_true();
+	}
+
+	/// No path of the building machine is left to its cargo home or its
+	/// toolchain.
+	#[beet_core::test]
+	fn remaps_the_machines_paths() {
+		CargoBuild::remap_config(
+			"wasm32-unknown-unknown",
+			"/home/ada/.cargo",
+			"/home/ada/.rustup/toolchains/nightly",
+		)
+		.as_str()
+		.xpect_eq(
+			"target.wasm32-unknown-unknown.rustflags=[\
+			 '--remap-path-prefix=/home/ada/.cargo=/cargo',\
+			 '--remap-path-prefix=/home/ada/.rustup/toolchains/nightly=/toolchain']",
+		);
 	}
 
 	#[test]

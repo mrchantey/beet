@@ -127,6 +127,8 @@ impl PdsStore {
 
 	/// The store a package uri names: its PDS (the did's own over xrpc, or
 	/// one emulated in the store `?pds=` names), scoped to the repo it names.
+	/// A space of the did's own PDS is read as the account this machine is
+	/// signed in to ([`XrpcPds::signed_in`]).
 	///
 	/// ## Errors
 	/// Errors on a uri naming no emulated PDS in a build with no network
@@ -138,6 +140,10 @@ impl PdsStore {
 				uri.did.clone(),
 				BlobStoreProvider::from_uri(store)?.into_blob_store(),
 			)),
+			// a space answers its account alone, where the public repo asks
+			// for no session
+			#[cfg(feature = "atproto")]
+			None if uri.space.is_some() => Pds::new(XrpcPds::signed_in(uri.did.clone())),
 			#[cfg(feature = "atproto")]
 			None => Pds::new(XrpcPds::new(uri.did.clone())),
 			#[cfg(not(feature = "atproto"))]

@@ -3,6 +3,7 @@ use crate::prelude::BitmapFace;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
+use bevy::math::Rect;
 use bevy::math::UVec2;
 use bevy::math::Vec2;
 use zeno::Command;
@@ -227,10 +228,33 @@ pub(crate) fn add_rounded_rect(
 	rect: IRect,
 	radii: [f32; 4],
 ) {
-	let (min, max) = (rect.min.as_vec2(), rect.max.as_vec2());
-	let limit = (max - min).min_element().max(0.) / 2.;
+	let rect = rect.as_rect();
+	let limit = rect.size().min_element().max(0.) / 2.;
+	add_elliptic_rect(
+		commands,
+		rect,
+		radii.map(|radius| Vec2::splat(radius.clamp(0., limit))),
+	);
+}
+
+/// Add `rect` to `commands`, each corner a quarter ellipse of its radii in
+/// `radii`, clockwise from the top left, held within half of each side.
+///
+/// Its curves come of arithmetic alone, where zeno's own arcs come of
+/// trigonometry, whose last bit differs between native and wasm.
+pub(crate) fn add_elliptic_rect(
+	commands: &mut Vec<Command>,
+	rect: Rect,
+	radii: [Vec2; 4],
+) {
+	let (min, max) = (rect.min, rect.max);
+	let limit = (max - min).max(Vec2::ZERO) / 2.;
 	let [top_left, top_right, bottom_right, bottom_left] =
-		radii.map(|radius| radius.clamp(0., limit));
+		radii.map(|radius| match radius.clamp(Vec2::ZERO, limit) {
+			// a corner flat on either axis is square
+			radius if radius.min_element() == 0. => Vec2::ZERO,
+			radius => radius,
+		});
 	// the cubic handle length placing a quarter circle's midpoint on the arc
 	const KAPPA: f32 = 0.552_284_8;
 	let corner =
@@ -241,40 +265,40 @@ pub(crate) fn add_rounded_rect(
 				to.to_array(),
 			);
 		};
-	commands.move_to([min.x + top_left, min.y]);
-	commands.line_to([max.x - top_right, min.y]);
-	if top_right > 0. {
+	commands.move_to([min.x + top_left.x, min.y]);
+	commands.line_to([max.x - top_right.x, min.y]);
+	if top_right != Vec2::ZERO {
 		corner(
 			commands,
-			Vec2::new(max.x - top_right, min.y),
-			Vec2::new(max.x, min.y + top_right),
+			Vec2::new(max.x - top_right.x, min.y),
+			Vec2::new(max.x, min.y + top_right.y),
 			Vec2::new(max.x, min.y),
 		);
 	}
-	commands.line_to([max.x, max.y - bottom_right]);
-	if bottom_right > 0. {
+	commands.line_to([max.x, max.y - bottom_right.y]);
+	if bottom_right != Vec2::ZERO {
 		corner(
 			commands,
-			Vec2::new(max.x, max.y - bottom_right),
-			Vec2::new(max.x - bottom_right, max.y),
+			Vec2::new(max.x, max.y - bottom_right.y),
+			Vec2::new(max.x - bottom_right.x, max.y),
 			Vec2::new(max.x, max.y),
 		);
 	}
-	commands.line_to([min.x + bottom_left, max.y]);
-	if bottom_left > 0. {
+	commands.line_to([min.x + bottom_left.x, max.y]);
+	if bottom_left != Vec2::ZERO {
 		corner(
 			commands,
-			Vec2::new(min.x + bottom_left, max.y),
-			Vec2::new(min.x, max.y - bottom_left),
+			Vec2::new(min.x + bottom_left.x, max.y),
+			Vec2::new(min.x, max.y - bottom_left.y),
 			Vec2::new(min.x, max.y),
 		);
 	}
-	commands.line_to([min.x, min.y + top_left]);
-	if top_left > 0. {
+	commands.line_to([min.x, min.y + top_left.y]);
+	if top_left != Vec2::ZERO {
 		corner(
 			commands,
-			Vec2::new(min.x, min.y + top_left),
-			Vec2::new(min.x + top_left, min.y),
+			Vec2::new(min.x, min.y + top_left.y),
+			Vec2::new(min.x + top_left.x, min.y),
 			Vec2::new(min.x, min.y),
 		);
 	}

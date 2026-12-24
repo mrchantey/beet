@@ -75,6 +75,27 @@ impl UserSecretStore {
 		fs_ext::exists(self.path(secret)?)?.xok()
 	}
 
+	/// The first secret kept, by label, whose value `matches`, ie the session
+	/// of one account whatever its declaration named it. One that does not
+	/// open is warned of and passed over.
+	///
+	/// ## Errors
+	/// Errors where there is no data directory.
+	pub fn find(
+		&self,
+		matches: impl Fn(&str) -> bool,
+	) -> Result<Option<SecretRef>> {
+		for label in self.labels()? {
+			let secret = SecretRef::new(label);
+			match self.read(&secret) {
+				Ok(Some(value)) if matches(&value) => return Ok(Some(secret)),
+				Ok(_) => {}
+				Err(err) => warn!("`{}` does not open: {err}", secret.label()),
+			}
+		}
+		Ok(None)
+	}
+
 	/// The directory holding the secrets.
 	fn dir(&self) -> Result<AbsPath> {
 		match &self.location {

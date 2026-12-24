@@ -624,10 +624,11 @@ impl EmulatorPds {
 			referenced.difference(&known).map(|blob| async move {
 				match self.store.exists(&Self::blob_path(blob)).await? {
 					true => OK,
-					false => bevybail!(
-						"{uri} references blob {blob}, which was never \
-						 uploaded to this repo"
-					),
+					false => Err(RecordBlobMissing {
+						uri: uri.clone(),
+						blob: blob.clone(),
+					}
+					.into()),
 				}
 			}),
 		)

@@ -84,6 +84,7 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<MergeBranch>()
 			.register_type::<Release>()
 			.register_type::<Publish>()
+			.register_type::<Prune>()
 			.register_type::<Verify>()
 			.register_type::<Diff>()
 			.register_type::<EditsList>()

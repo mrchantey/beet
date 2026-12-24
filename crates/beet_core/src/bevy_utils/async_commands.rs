@@ -1476,7 +1476,9 @@ impl AsyncEntity {
 			send.signal(func(entity).await);
 		})
 		.await?;
-		recv.wait().await
+		recv.answer().await.unwrap_or_else(|| {
+			bevybail!("the task panicked or was cancelled before it answered")
+		})
 	}
 
 	/// Spawns an async task on the local thread for this entity, resolving to
@@ -1872,9 +1874,10 @@ pub impl World {
 			AsyncRunner::poll_and_update(
 				spawner.clone(),
 				|| self.update_local(),
-				recv.wait(),
+				recv.answer(),
 			)
 			.await
+			.expect("the task panicked or was cancelled before it answered")
 		}
 	}
 
@@ -1903,9 +1906,10 @@ pub impl World {
 			AsyncRunner::poll_and_update(
 				spawner.clone(),
 				|| self.update_local(),
-				recv.wait(),
+				recv.answer(),
 			)
 			.await
+			.expect("the task panicked or was cancelled before it answered")
 		}
 	}
 }
@@ -2024,9 +2028,10 @@ pub impl EntityWorldMut<'_> {
 			AsyncRunner::poll_and_update(
 				spawner.clone(),
 				|| self.world_scope(World::update_local),
-				recv.wait(),
+				recv.answer(),
 			)
 			.await
+			.expect("the task panicked or was cancelled before it answered")
 		}
 	}
 
@@ -2061,9 +2066,10 @@ pub impl EntityWorldMut<'_> {
 			AsyncRunner::poll_and_update(
 				spawner.clone(),
 				|| self.world_scope(World::update_local),
-				recv.wait(),
+				recv.answer(),
 			)
 			.await
+			.expect("the task panicked or was cancelled before it answered")
 		}
 	}
 }
@@ -2513,5 +2519,20 @@ mod test {
 		}
 		AsyncRunner::flush_async_tasks(app.world_mut()).await;
 		deepest.get().xpect_eq(1);
+	}
+
+	/// REGRESSION: a panic inside the task dropped its sender, and the caller
+	/// waited for an answer until the test timed out. A panic on wasm unwinds
+	/// nothing, so drops no sender.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[crate::test]
+	#[should_panic]
+	async fn a_panicked_task_fails_its_caller() {
+		AsyncPlugin
+			.into_world()
+			.run_async_local_then::<_, _, ()>(async |_| {
+				panic!("inside the task")
+			})
+			.await;
 	}
 }

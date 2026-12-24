@@ -125,6 +125,7 @@ stays, an inert tag in a lean build.
 	<MergeBranch/>
 	<Release/>
 	<Publish/>
+	<Prune/>
 	<Verify/>
 	<Diff/>
 	<EditsList/>

@@ -137,6 +137,8 @@ impl Plugin for SceneStorePlugin {
 			.add_systems(
 				RecordSync,
 				(
+					// and a scene's layers for the same reason
+					SceneLayers::lay,
 					LayeredRecord::place_added,
 					crate::instance::NamedRecords::place_added,
 				)
@@ -150,11 +152,7 @@ impl Plugin for SceneStorePlugin {
 			)
 			.add_systems(
 				Update,
-				(
-					RecordRows::list_added,
-					RecordRows::list_on_refresh,
-					SceneLayers::lay,
-				),
+				(RecordRows::list_added, RecordRows::list_on_refresh),
 			)
 			.add_systems(
 				PostUpdate,
