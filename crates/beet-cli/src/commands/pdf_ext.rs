@@ -1,6 +1,7 @@
 //! Merging the per-page PDFs a headless browser prints into one document, for
 //! the [`ExportPdf`](super::ExportPdf) command.
 
+use beet::exports::bytes::Bytes;
 use beet::prelude::*;
 use lopdf::Document;
 use lopdf::Object;
@@ -11,7 +12,7 @@ use lopdf::dictionary;
 /// sequence. Each input is a self-contained PDF (one chromium print), so the
 /// merge renumbers every object to avoid id collisions, reparents all pages onto
 /// one `Pages` root, and rebuilds the catalog.
-pub fn merge(pdfs: Vec<Vec<u8>>) -> Result<Vec<u8>> {
+pub fn merge(pdfs: Vec<Bytes>) -> Result<Bytes> {
 	if pdfs.is_empty() {
 		bevybail!("no pdfs to merge");
 	}
@@ -94,7 +95,7 @@ pub fn merge(pdfs: Vec<Vec<u8>>) -> Result<Vec<u8>> {
 
 	let mut buffer = Vec::new();
 	document.save_to(&mut buffer)?;
-	Ok(buffer)
+	Bytes::from(buffer).xok()
 }
 
 /// The `/Type` name of a PDF object, read defensively so version churn in
@@ -113,7 +114,7 @@ mod test {
 	use lopdf::Document;
 
 	/// A minimal one-page PDF carrying `text`, so the merge has real input.
-	fn one_page_pdf(text: &str) -> Vec<u8> {
+	fn one_page_pdf(text: &str) -> Bytes {
 		let mut doc = Document::with_version("1.5");
 		let pages_id = doc.new_object_id();
 		let content = lopdf::content::Content {
@@ -146,7 +147,7 @@ mod test {
 		doc.trailer.set("Root", catalog_id);
 		let mut buffer = Vec::new();
 		doc.save_to(&mut buffer).unwrap();
-		buffer
+		buffer.into()
 	}
 
 	#[beet::test]

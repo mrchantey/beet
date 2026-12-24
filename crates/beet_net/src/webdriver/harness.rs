@@ -3,7 +3,7 @@
 //!
 //! [`PageHarness`] serves any exchange-shaped bundle (a `Router` subtree, a
 //! plain handler) on an OS-assigned port in a background `App`, opens a
-//! headless [`Browser`] beside it, and [`Deref`]s to it so the whole webdriver
+//! headless [`DrivenPage`] beside it, and [`Deref`]s to it so the whole webdriver
 //! surface (auto-waiting finds, trusted input, async matchers, collectors) runs
 //! against the served page:
 //!
@@ -12,7 +12,7 @@
 //! # use beet_net::prelude::*;
 //! # use beet_net::prelude::webdriver::*;
 //! # async fn demo() -> Result {
-//! let mut page = PageHarness::visit(
+//! let page = PageHarness::visit(
 //! 	(),
 //! 	exchange_ext::handler(|_| {
 //! 		Response::ok_body("<button id=\"go\">go</button>", MediaType::Html)
@@ -50,7 +50,7 @@ const LISTENER_DEADLINE: Duration = Duration::from_secs(30);
 /// One served beet `App` plus one driven browser: serve a bundle, visit it,
 /// assert on the live page. See the [module docs](self).
 pub struct PageHarness {
-	browser: Browser,
+	browser: DrivenPage,
 	/// The served `App`'s base url, `http://127.0.0.1:{port}`.
 	url: String,
 	/// Flags the served `App` to write `AppExit` on its next frame.
@@ -161,7 +161,8 @@ impl PageHarness {
 			.ok_or_else(|| {
 				bevyhow!("the served `App` listens on a unix socket, not a url")
 			})?;
-		let browser = Browser::new_with_opts(Client::unique()?, opts).await?;
+		let browser =
+			DrivenPage::new_with_opts(Client::unique()?, opts).await?;
 		Self {
 			browser,
 			url,
@@ -196,13 +197,13 @@ impl PageHarness {
 		host: impl Bundle,
 		path: &str,
 	) -> Result<Self> {
-		let mut harness = Self::serve(plugins, host).await?;
+		let harness = Self::serve(plugins, host).await?;
 		harness.goto(path).await?;
 		Ok(harness)
 	}
 
 	/// Navigate the page to `path` on the served `App`.
-	pub async fn goto(&mut self, path: &str) -> Result<()> {
+	pub async fn goto(&self, path: &str) -> Result<()> {
 		let url = self.route_url(path);
 		self.browser.navigate(&url).await
 	}
@@ -250,7 +251,7 @@ impl PageHarness {
 }
 
 impl core::ops::Deref for PageHarness {
-	type Target = Browser;
+	type Target = DrivenPage;
 	fn deref(&self) -> &Self::Target { &self.browser }
 }
 
@@ -299,7 +300,7 @@ mod test {
 	#[beet_core::test(timeout_ms = 30_000)]
 	#[ignore = "smoketest"]
 	async fn serves_with_session_opts() {
-		let mut page = PageHarness::serve_with_opts(
+		let page = PageHarness::serve_with_opts(
 			(),
 			exchange_ext::handler(|_| {
 				Response::ok_body("<html><body></body></html>", MediaType::Html)
@@ -313,7 +314,7 @@ mod test {
 		.unwrap();
 		page.goto("/").await.unwrap();
 
-		page.evaluate_value(
+		page.evaluate(
 			"navigator.mediaDevices.getUserMedia({ video: true })
 				.then(stream => stream.getVideoTracks()[0].readyState)",
 		)

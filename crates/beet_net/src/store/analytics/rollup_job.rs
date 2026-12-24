@@ -802,6 +802,7 @@ mod test {
 	}
 
 	/// The collections a package keeping the analytics tables declares.
+	#[cfg(feature = "sqlite")]
 	fn analytics_collections() -> Collections {
 		Collections(vec![
 			AnalyticsEvent::collection().unwrap(),

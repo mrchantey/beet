@@ -1,3 +1,4 @@
+use beet::exports::bytes::Bytes;
 use beet::prelude::webdriver::*;
 use beet::prelude::*;
 use core::time::Duration;
@@ -90,11 +91,11 @@ async fn capture(
 	selector: Option<String>,
 	wait_selector: Option<String>,
 	wait_duration: Option<Duration>,
-) -> Result<Vec<u8>> {
-	let (process, page) = Page::visit(&url).await?;
+) -> Result<Bytes> {
+	let browser = DrivenPage::visit(&url).await?;
 	let page = match wait_duration {
-		Some(duration) => page.with_timeout(duration),
-		None => page,
+		Some(duration) => browser.page().clone().with_timeout(duration),
+		None => browser.page().clone(),
 	};
 	page.set_viewport(width, height).await?;
 	// the viewport is set before the wait, so a page that lays out from its
@@ -113,7 +114,6 @@ async fn capture(
 		}
 		None => page.screenshot().await?,
 	};
-	page.kill().await?;
-	process.kill()?;
+	browser.kill().await?;
 	Ok(png)
 }

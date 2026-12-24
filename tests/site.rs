@@ -302,7 +302,7 @@ mod browser_only {
 		host.location().await.xpect_eq("/blog");
 		let views = BrowserHost::poll_work(async || {
 			let views = host
-				.evaluate_value(
+				.evaluate(
 					"beacons.map(text => JSON.parse(text)).filter(post => post.kind === 'page_view')",
 				)
 				.await?;
@@ -383,9 +383,7 @@ mod browser_only {
 		// what the server paints, before any wasm: the edit in the changes
 		// text and the knob, the row marked unsaved
 		let served = host
-			.evaluate_value(&format!(
-				"fetch({shared:?}).then(res => res.text())"
-			))
+			.evaluate(&format!("fetch({shared:?}).then(res => res.text())"))
 			.await
 			.unwrap();
 		served
@@ -417,7 +415,7 @@ mod browser_only {
 
 	/// The tone `variable` the page's root declares, as the tab computes it.
 	async fn root_tone(host: &BrowserHost, variable: &str) -> String {
-		host.evaluate_value(&format!(
+		host.evaluate(&format!(
 			"getComputedStyle(document.documentElement).getPropertyValue('{variable}').trim()"
 		))
 		.await
@@ -429,7 +427,7 @@ mod browser_only {
 
 	/// The computed fill of the header logo's stem, a tone no rule names.
 	async fn logo_stem(host: &BrowserHost) -> String {
-		host.evaluate_value(
+		host.evaluate(
 			"getComputedStyle(document.querySelector('header svg.beet-logo-light [id$=\"-stem\"]')).fill",
 		)
 		.await
@@ -481,7 +479,7 @@ mod browser_only {
 		root_tone(&host, &variable).await.xpect_eq(changed);
 		logo_stem(&host).await.xpect_not_eq(published_stem);
 		// no runtime booted, the page holding its loader for an intent
-		host.evaluate_value(&format!("!!globalThis.{}", PreBoot::GLOBAL))
+		host.evaluate(&format!("!!globalThis.{}", PreBoot::GLOBAL))
 			.await
 			.unwrap()
 			.as_bool()
@@ -497,7 +495,7 @@ mod browser_only {
 
 	/// The computed `display` of the header's nav-links cluster.
 	async fn nav_display(host: &BrowserHost) -> String {
-		host.evaluate_value(
+		host.evaluate(
 			"getComputedStyle(document.querySelector('.app-bar-nav')).display",
 		)
 		.await
@@ -510,7 +508,7 @@ mod browser_only {
 	/// The document's `clientWidth`: the viewport minus any scrollbar, the
 	/// width every box is measured against.
 	async fn client_width(host: &BrowserHost) -> f32 {
-		host.evaluate_value("document.documentElement.clientWidth")
+		host.evaluate("document.documentElement.clientWidth")
 			.await
 			.unwrap()
 			.as_f64()
@@ -524,7 +522,7 @@ mod browser_only {
 
 	/// The page's scrollable height, which opening the drawer must not grow.
 	async fn scroll_height(host: &BrowserHost) -> f64 {
-		host.evaluate_value("document.documentElement.scrollHeight")
+		host.evaluate("document.documentElement.scrollHeight")
 			.await
 			.unwrap()
 			.as_f64()
@@ -548,7 +546,7 @@ mod browser_only {
 			host.set_viewport(width, 800).await.unwrap();
 			host.load("/").await;
 			let height = host
-				.evaluate_value(
+				.evaluate(
 					"document.querySelector('.app-bar').getBoundingClientRect().height",
 				)
 				.await
@@ -624,7 +622,7 @@ mod browser_only {
 		// the drawer ends above the footer, a list outgrowing it scrolling
 		// within the drawer's own box rather than spilling over the footer
 		// or lengthening the page
-		host.evaluate_value(
+		host.evaluate(
 			"(() => { const sidebar = document.getElementById('sidebar'); \
 			 const footer = document.querySelector('footer'); \
 			 const fits = sidebar.getBoundingClientRect().bottom \
@@ -731,7 +729,7 @@ mod browser_only {
 		.await
 		.unwrap();
 		host.find("figure button").await.click().await.unwrap();
-		let ended = host.evaluate_value("window.splashEnded").await.unwrap();
+		let ended = host.evaluate("window.splashEnded").await.unwrap();
 		let ended = ended.as_list().unwrap();
 		let duration = ended[0].as_f64().unwrap();
 		duration.xpect_close_within(5.8, 0.1);
@@ -784,14 +782,14 @@ mod browser_only {
 
 		// the live picture follows the scheme the toggle sets next
 		let stem = "getComputedStyle(document.querySelector('figure svg').querySelectorAll('path')[3]).fill";
-		let light = host.evaluate_value(stem).await.unwrap().to_string();
+		let light = host.evaluate(stem).await.unwrap().to_string();
 		host.find("[data-color-scheme-toggle]")
 			.await
 			.click()
 			.await
 			.unwrap();
 		BrowserHost::poll_work(async || {
-			let dark = host.evaluate_value(stem).await?.to_string();
+			let dark = host.evaluate(stem).await?.to_string();
 			Ok(match dark != light {
 				true => core::ops::ControlFlow::Break(()),
 				false => core::ops::ControlFlow::Continue(()),
@@ -819,7 +817,7 @@ mod browser_only {
 	async fn a_knob_moves_the_designers_splash() {
 		let mut host = designer_splash().await;
 		let shapes = async |host: &BrowserHost| {
-			host.evaluate_value(
+			host.evaluate(
 				"[...document.querySelectorAll('figure svg path')].map(path => path.getAttribute('d')).join()",
 			)
 			.await
@@ -895,7 +893,7 @@ mod browser_only {
 		// the button's word, and how far the slider is through its range
 		let state = async || {
 			let state = host
-				.evaluate_value(
+				.evaluate(
 					"(() => { const seek = document.querySelector('figure input[type=range]');\
 					 return [document.querySelector('figure button').textContent, seek.valueAsNumber, Number(seek.max)]; })()",
 				)
@@ -909,7 +907,7 @@ mod browser_only {
 		};
 		// a laptop's window, scrolled to the knobs
 		host.set_viewport(1280, 900).await.unwrap();
-		host.evaluate_value(
+		host.evaluate(
 			"scrollTo({ top: 600, behavior: 'instant' }), document.querySelector('figure button').getBoundingClientRect().bottom < innerHeight",
 		)
 		.await
@@ -940,7 +938,7 @@ mod browser_only {
 	async fn splash_live(host: &BrowserHost) {
 		BrowserHost::poll_work(async || {
 			let live = host
-				.evaluate_value(
+				.evaluate(
 					"document.querySelector('figure audio') === null\
 					 && Number(document.querySelector('figure input[type=range]').max) > 0",
 				)
@@ -962,7 +960,9 @@ mod browser_only {
 	}
 
 	/// [`splash_picture`] as the png the tab screenshots.
-	async fn splash_png(host: &BrowserHost) -> Result<Vec<u8>> {
+	async fn splash_png(
+		host: &BrowserHost,
+	) -> Result<beet::exports::bytes::Bytes> {
 		// a sheet of its own, so a patch of the svg's style keeps its size
 		host.evaluate(&format!(
 			"(() => {{ if (!document.getElementById('splash-size')) {{\
@@ -989,7 +989,7 @@ mod browser_only {
 		))
 		.await
 		.unwrap();
-		let mut last = None::<Vec<u8>>;
+		let mut last = None::<beet::exports::bytes::Bytes>;
 		let shown = BrowserHost::poll_work(async || {
 			let shown = picture().await?;
 			let settled = shown != before && last.as_ref() == Some(&shown);

@@ -131,18 +131,20 @@ impl ReactiveChildren {
 		let row = (ChildOf(parent), ReactiveChild, Derived, row);
 		match (&self.build, prefab) {
 			(Some(build), _) => {
-				commands.spawn((row, (build.0)(index, item)));
-			}
-			(None, Some(prefab)) => {
+				let row = (row, (build.0)(index, item));
 				commands.queue(move |world: &mut World| {
-					// a row cloned from a `<template>` is its content, never a
-					// `<template>` itself
-					if let Err(err) =
-						Prefab::clone_content_under(world, prefab, parent, row)
-					{
-						world.handle_command_error::<ReactiveChildren>(err);
+					// the list may go with its own row in the same flush
+					if world.get_entity(parent).is_ok() {
+						world.spawn(row);
 					}
 				});
+			}
+			// a row cloned from a `<template>` is its content, never a
+			// `<template>` itself
+			(None, Some(prefab)) => {
+				Prefab::queue_content_under::<Self>(
+					commands, prefab, parent, row,
+				);
 			}
 			(None, None) => {}
 		}
@@ -216,7 +218,7 @@ pub(super) fn update_reactive_children(
 					.flatten()
 					.filter(|child| reactive_children.contains(**child))
 				{
-					commands.entity(*child).despawn();
+					commands.entity(*child).try_despawn();
 				}
 				for (index, item) in items.iter().enumerate() {
 					reactive.spawn_row(
@@ -251,7 +253,7 @@ pub(super) fn update_reactive_children(
 						Some(&child) => {
 							let scope = scope_at(index);
 							if child_scopes.get(child).ok() != Some(&scope) {
-								commands.entity(child).insert(scope);
+								commands.entity(child).try_insert(scope);
 							}
 						}
 						None => reactive.spawn_row(
@@ -268,7 +270,7 @@ pub(super) fn update_reactive_children(
 				for (_, child) in
 					existing.iter().filter(|(key, _)| !kept.contains(*key))
 				{
-					commands.entity(*child).despawn();
+					commands.entity(*child).try_despawn();
 				}
 			}
 		}
@@ -609,5 +611,37 @@ mod test {
 				);
 			}
 		}
+	}
+
+	/// REGRESSION: a list and the list within its row changing in one pass
+	/// despawns the row before the inner list's own rows land, which raised
+	/// `is no prefab` for a list nobody holds.
+	#[crate::test]
+	fn an_inner_list_changes_as_its_row_goes() {
+		let mut world = RecordPlugin::world();
+		RaisedErrors::record(&mut world);
+		let groups = |tag: &str| value!({ "groups": [{ "tags": [tag] }] });
+		let record = world.spawn(Record::inline(groups("old"))).id();
+		let list = world
+			.spawn((
+				ChildOf(record),
+				ReactiveChildren::from_fn(|_, _| {
+					OnSpawn::insert((
+						children![Prefab],
+						ReactiveChildren::default().over(FieldRef::new("tags")),
+					))
+				})
+				.over(FieldRef::new("groups")),
+			))
+			.id();
+		for tag in ["old", "new"] {
+			world.get_mut::<Record>(record).unwrap().value = groups(tag);
+			for _ in 0..4 {
+				world.update_local();
+			}
+			let row = reactive_children_of(&mut world, list)[0];
+			child_count(&mut world, row).xpect_eq(1);
+		}
+		RaisedErrors::take().xpect_empty();
 	}
 }

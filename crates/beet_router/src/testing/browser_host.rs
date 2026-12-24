@@ -397,7 +397,7 @@ impl BrowserHost {
 		poll_ext::poll_async_with(
 			async || {
 				let controlled = self
-					.evaluate_value("!!navigator.serviceWorker?.controller")
+					.evaluate("!!navigator.serviceWorker?.controller")
 					.await
 					.ok()
 					.and_then(|controlled| controlled.as_bool().ok())
@@ -418,7 +418,7 @@ impl BrowserHost {
 	/// of the page's own, rather than held by the pre-boot script for an
 	/// intent ([`PreBoot::INTENT`]) or absent.
 	pub async fn boots_on_load(&self) -> bool {
-		self.evaluate_value(
+		self.evaluate(
 			"[...document.scripts].some(script => script.type === 'module' && script.textContent.includes('module_or_path'))",
 		)
 		.await
@@ -438,22 +438,16 @@ impl BrowserHost {
 	}
 
 	/// The tab's rendered text, no-break spaces as spaces, empty while a
-	/// page between documents has none to read ([`BiDiError::is_transient`]).
+	/// page between documents has none to read ([`BrowserError::Stale`]).
 	async fn text(&self) -> String {
 		match self
-			.evaluate_value("document.body ? document.body.innerText : ''")
+			.evaluate("document.body ? document.body.innerText : ''")
 			.await
 		{
 			Ok(text) => {
 				text.as_str().unwrap_or_default().replace('\u{a0}', " ")
 			}
-			Err(err)
-				if err
-					.downcast_ref::<BiDiError>()
-					.is_some_and(BiDiError::is_transient) =>
-			{
-				String::new()
-			}
+			Err(err) if BrowserError::is_stale(&err) => String::new(),
 			Err(err) => panic!("the tab's text did not read: {err}"),
 		}
 	}
@@ -508,7 +502,7 @@ impl BrowserHost {
 		let mut last = None;
 		while Instant::now() < deadline {
 			let marked = self
-				.evaluate_value(&mark)
+				.evaluate(&mark)
 				.await
 				.ok()
 				.and_then(|found| found.as_bool().ok())
@@ -540,7 +534,7 @@ impl BrowserHost {
 			element.type_ahead(option).await?;
 			time_ext::sleep(Duration::from_millis(300)).await;
 			let chosen = self
-				.evaluate_value(&format!(
+				.evaluate(&format!(
 					"(() => {{ const marked = document.querySelector('[{target}]'); \
 					const select = marked && marked.isConnected ? marked : ({chosen}); \
 					return !!select && !!select.selectedOptions[0]?.textContent.startsWith({option:?}); }})()"
@@ -588,7 +582,7 @@ impl BrowserHost {
 	/// intent, or not at all, is ready as it loads.
 	async fn settled(&mut self) {
 		let booting = self
-			.evaluate_value("!!document.querySelector('script[type=module]')")
+			.evaluate("!!document.querySelector('script[type=module]')")
 			.await
 			.unwrap()
 			.as_bool()
@@ -601,7 +595,7 @@ impl BrowserHost {
 	/// The page's path and query, an error where the read raced a
 	/// navigation replacing its context.
 	async fn try_location(&self) -> Result<String> {
-		self.evaluate_value("location.pathname + location.search")
+		self.evaluate("location.pathname + location.search")
 			.await?
 			.as_str()?
 			.to_string()
@@ -629,7 +623,7 @@ impl SurfaceHost for BrowserHost {
 		poll_ext::poll_async_with(
 			async || {
 				let loaded = self
-					.evaluate_value(
+					.evaluate(
 						"!globalThis.beetReloading && document.readyState === 'complete'",
 					)
 					.await
@@ -703,7 +697,7 @@ impl SurfaceHost for BrowserHost {
 		poll_ext::poll_async_with(
 			async || {
 				let set = self
-					.evaluate_value(&format!(
+					.evaluate(&format!(
 						"(() => {{ const el = [...document.querySelectorAll('input[type=color]')].find((el) => el.value === {current:?}); if (!el) return false; el.value = {next:?}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); return true; }})()"
 					))
 					.await?
@@ -728,7 +722,7 @@ impl SurfaceHost for BrowserHost {
 		self.click_marked(&control).await;
 		// the caret at the end of text, as `click_control` leaves it
 		let typed = self
-			.evaluate_value(&format!(
+			.evaluate(&format!(
 				"(() => {{ const el = {control}; return !!el && el.tagName !== 'SELECT'; }})()"
 			))
 			.await
@@ -798,7 +792,7 @@ impl SurfaceHost for BrowserHost {
 	async fn color_of(&mut self, text: &str) -> Option<Color> {
 		// a computed color always reads in the legacy `rgb()` form
 		let color = self
-			.evaluate_value(&format!(
+			.evaluate(&format!(
 				"(() => {{ const el = {}; return el ? getComputedStyle(el).color : ''; }})()",
 				Self::showing(text)
 			))
@@ -834,18 +828,16 @@ impl SurfaceHost for BrowserHost {
 	}
 
 	async fn count_tag(&mut self, tag: &str) -> usize {
-		self.evaluate_value(&format!(
-			"document.querySelectorAll({tag:?}).length"
-		))
-		.await
-		.unwrap()
-		.as_u64()
-		.unwrap() as usize
+		self.evaluate(&format!("document.querySelectorAll({tag:?}).length"))
+			.await
+			.unwrap()
+			.as_u64()
+			.unwrap() as usize
 	}
 
 	async fn picture(&mut self, alt: &str) -> String {
 		let selector = format!("img[alt={alt:?}]");
-		self.evaluate_value(&format!(
+		self.evaluate(&format!(
 			"document.querySelector({selector:?})?.getAttribute('src') ?? ''"
 		))
 		.await
@@ -871,7 +863,7 @@ impl SurfaceHost for BrowserHost {
 	}
 
 	async fn focused(&mut self) -> String {
-		self.evaluate_value(
+		self.evaluate(
 			"document.activeElement.name || document.activeElement.textContent",
 		)
 		.await

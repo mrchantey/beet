@@ -466,6 +466,9 @@ web-sys = {workspace = true, features = [
 	"History",
 	"Location",
 	"UrlSearchParams",
+	# Mutation Observer
+	"MutationObserver",
+	"MutationObserverInit",
 	# Resize Observer
 	"ResizeObserver",
 	"ResizeObserverBoxOptions",

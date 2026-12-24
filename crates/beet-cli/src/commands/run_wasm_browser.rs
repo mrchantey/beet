@@ -123,8 +123,8 @@ pub(crate) async fn run(
 				.chain(chrome_args)
 				.collect(),
 		);
-	let mut browser =
-		Browser::new_with_opts(Client::unique()?, session_opts).await?;
+	let browser =
+		DrivenPage::new_with_opts(Client::unique()?, session_opts).await?;
 	let console = browser.console().await?;
 	browser.navigate(&url).await?;
 
@@ -133,7 +133,7 @@ pub(crate) async fn run(
 		for entry in console.drain() {
 			cross_log!("{}", entry.text);
 		}
-		let exit = browser.evaluate_value("globalThis.__beet_exit").await?;
+		let exit = browser.evaluate("globalThis.__beet_exit").await?;
 		if let Ok(code) = exit.as_i64() {
 			break code;
 		}

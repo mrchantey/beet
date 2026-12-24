@@ -213,8 +213,12 @@ ureq = ["std", "http", "dep:ureq", "dep:ureq-proto", "dep:blocking"]
 # is a server concern, so `tungstenite` pulls `server`; the side-port `SocketServer`
 # and the `Socket` client ride the same feature.
 tungstenite = ["std", "server", "dep:async-tungstenite","dep:async-io","dep:blocking", "dep:sha1", "dep:base64"]
-webdriver = ["tungstenite", "ureq", "json", "dep:async-process", "bevy/keyboard"]
-# the async webdriver matchers (`page.get(..)`, `xpect_text` etc), for consumer
+# `Page`, `WebElement` and `Browser`, a web page being worked whoever drives it,
+# and on wasm the provider for the window a runtime runs in. Every target.
+page = ["std", "json", "bevy/keyboard"]
+# The native provider of `page`, a browser driven through WebDriver BiDi.
+webdriver = ["page", "tungstenite", "ureq", "dep:async-process"]
+# the async page matchers (`page.find(..)`, `xpect_text` etc), for consumer
 # test builds: pulls the beet_core matcher/panic machinery
 testing = ["beet_core/testing", "dep:async-lock"]
 # `PublicKeyPin::of_spki`: a public key hashed and written as a pin, all no_std,
@@ -453,6 +457,19 @@ web-sys = { workspace = true, features = [
 	"MessageEvent",
 	"CloseEvent",
 	"ProgressEvent",
+	# a page worked from inside
+	"CssStyleDeclaration",
+	"Document",
+	"Element",
+	"HtmlElement",
+	"HtmlIFrameElement",
+	"Location",
+	"Node",
+	"NodeList",
+	# a page of the page tests
+	"Blob",
+	"BlobPropertyBag",
+	"Url",
 ] }
 
 [dev-dependencies]

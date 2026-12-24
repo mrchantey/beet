@@ -64,9 +64,9 @@ pub(super) fn update_shows(
 			.clone()
 			.filter(|child| shown_children.contains(*child))
 		{
-			commands.entity(child).despawn();
+			commands.entity(child).try_despawn();
 		}
-		commands.entity(entity).insert(Shown(truthy));
+		commands.entity(entity).try_insert(Shown(truthy));
 		// the branch routes to no slot, the fallback to its own
 		let slot = (!truthy).then_some(Show::FALLBACK);
 		let Some(prefab) = children.clone().find(|child| {
@@ -76,16 +76,12 @@ pub(super) fn update_shows(
 		}) else {
 			continue;
 		};
-		commands.queue(move |world: &mut World| {
-			if let Err(err) = Prefab::clone_content_under(
-				world,
-				prefab,
-				entity,
-				(ReactiveChild, Derived),
-			) {
-				world.handle_command_error::<Show>(err);
-			}
-		});
+		Prefab::queue_content_under::<Show>(
+			&mut commands,
+			prefab,
+			entity,
+			(ReactiveChild, Derived),
+		);
 	}
 }
 

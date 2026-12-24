@@ -390,7 +390,7 @@ async fn an_added_child_indents_under_its_parent() {
 /// Whether the browser's store holds a write of its own: its edited state,
 /// where the service worker reads it.
 async fn is_marked(host: &BrowserHost) -> bool {
-	host.evaluate_value(&format!(
+	host.evaluate(&format!(
 		"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
 		open.onupgradeneeded = () => open.transaction.abort(); open.onerror = () => done(false); \
 		open.onsuccess = () => {{ const db = open.result; try {{ \
@@ -460,10 +460,7 @@ async fn the_edit_button_boots_on_intent() {
 async fn booting_is_invisible() {
 	let mut host = browser().await;
 	let before = host.screenshot().await.unwrap();
-	let html_before = host
-		.evaluate_value("document.body.innerHTML")
-		.await
-		.unwrap();
+	let html_before = host.evaluate("document.body.innerHTML").await.unwrap();
 	// the intent without the gesture, so the page is exactly as served when
 	// the world adopts it
 	host.evaluate(&format!(
@@ -474,10 +471,7 @@ async fn booting_is_invisible() {
 	.unwrap();
 	host.painted_clean("/").await;
 	let after = host.screenshot().await.unwrap();
-	let html_after = host
-		.evaluate_value("document.body.innerHTML")
-		.await
-		.unwrap();
+	let html_after = host.evaluate("document.body.innerHTML").await.unwrap();
 	html_after.xpect_eq(html_before);
 	(after == before).xpect_true();
 	host.close().await;
@@ -521,7 +515,7 @@ async fn boot_clean(host: &mut BrowserHost, path: &str) {
 
 /// The status the tab's page load was answered with.
 async fn load_status(host: &BrowserHost) -> u64 {
-	host.evaluate_value(
+	host.evaluate(
 		"performance.getEntriesByType('navigation')[0].responseStatus",
 	)
 	.await
@@ -557,7 +551,7 @@ async fn a_returning_editor_is_served_their_edit() {
 	host.find("h1").await.xpect_text("Garden!").await;
 
 	host.origin_requests();
-	host.evaluate_value(
+	host.evaluate(
 		"fetch('/package/scene_editor/scene.bsx').then((res) => res.status)",
 	)
 	.await
@@ -601,7 +595,7 @@ async fn a_created_page_is_served_by_the_worker() {
 #[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
 async fn a_first_visitor_is_answered_by_the_preload() {
 	let mut host = browser_with_worker().await;
-	host.evaluate_value(
+	host.evaluate(
 		"navigator.serviceWorker.ready.then((registration) => registration.navigationPreload.getState()).then((state) => state.enabled)",
 	)
 	.await
@@ -640,7 +634,7 @@ async fn a_new_build_replaces_the_worker() {
 	BrowserHost::poll_work(async || {
 		Ok(
 			match host
-				.evaluate_value("globalThis.beetWorkerChanged")
+				.evaluate("globalThis.beetWorkerChanged")
 				.await?
 				.as_bool()
 				.unwrap_or_default()
@@ -738,7 +732,7 @@ async fn an_internal_link_is_followed_in_world() {
 	host.click_link("About").await;
 	host.wait_for_absence("#0 main").await;
 	host.location().await.xpect_eq("/about");
-	host.evaluate_value("globalThis.beetUnloaded")
+	host.evaluate("globalThis.beetUnloaded")
 		.await
 		.unwrap()
 		.xpect_eq(Value::Bool(false));
@@ -750,7 +744,7 @@ async fn an_internal_link_is_followed_in_world() {
 	host.back().await;
 	host.wait_for("#0 main").await;
 	host.location().await.xpect_eq(editor_url(None));
-	host.evaluate_value("globalThis.beetUnloaded")
+	host.evaluate("globalThis.beetUnloaded")
 		.await
 		.unwrap()
 		.xpect_eq(Value::Bool(false));
@@ -785,7 +779,7 @@ async fn other_links_keep_the_browser_behavior() {
 		))
 		.await
 		.unwrap();
-		host.evaluate_value("beetPrevented.pop()")
+		host.evaluate("beetPrevented.pop()")
 			.await
 			.unwrap()
 			.as_bool()
@@ -823,7 +817,7 @@ async fn other_links_keep_the_browser_behavior() {
 	)
 	.await
 	.unwrap();
-	host.evaluate_value("beetPrevented.pop()")
+	host.evaluate("beetPrevented.pop()")
 		.await
 		.unwrap()
 		.as_bool()

@@ -35,11 +35,11 @@ async fn boot_until(
 	page: String,
 	linked: LinkedPackage,
 	needle: &str,
-) -> (String, Browser) {
+) -> (String, DrivenPage) {
 	let port = serve_wasm_page(page, linked).await.unwrap();
 	let url = format!("http://127.0.0.1:{port}/");
-	let mut browser =
-		Browser::new_with_opts(Client::unique().unwrap(), default())
+	let browser =
+		DrivenPage::new_with_opts(Client::unique().unwrap(), default())
 			.await
 			.unwrap();
 	let console = browser.console().await.unwrap();
@@ -108,7 +108,7 @@ async fn browser_dom_boot() {
 	// the world's paint replaced the loader page's body (nothing served to
 	// adopt): the scene's heading is in the document, bound to its entity
 	let heading = browser
-		.evaluate_value(
+		.evaluate(
 			"[document.querySelector('h1')?.textContent, \
 			 typeof document.querySelector('h1')?.beetEntity].join(':')",
 		)
@@ -145,8 +145,8 @@ async fn browser_worker_boot() {
 	let linked = CheckRuntime::SW.linked().await.unwrap();
 	let page = wasm_page(rsx! { <ServiceWorkerScript/> }).unwrap();
 	let port = serve_wasm_page(page, linked).await.unwrap();
-	let mut browser =
-		Browser::new_with_opts(Client::unique().unwrap(), default())
+	let browser =
+		DrivenPage::new_with_opts(Client::unique().unwrap(), default())
 			.await
 			.unwrap();
 	let console = browser.console().await.unwrap();
@@ -155,7 +155,7 @@ async fn browser_worker_boot() {
 		.await
 		.unwrap();
 	browser
-		.evaluate_value(
+		.evaluate(
 			"navigator.serviceWorker.ready.then(() => new Promise((done) => { \
 			const check = () => navigator.serviceWorker.controller ? done(true) : setTimeout(check, 100); check(); }))",
 		)
@@ -166,7 +166,7 @@ async fn browser_worker_boot() {
 		.unwrap()
 		.replica_mark();
 	browser
-		.evaluate_value(&format!(
+		.evaluate(&format!(
 			"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
 			open.onupgradeneeded = () => open.result.createObjectStore({store:?}); \
 			open.onsuccess = () => {{ const db = open.result; const tx = db.transaction({store:?}, 'readwrite'); \

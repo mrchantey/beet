@@ -2,10 +2,10 @@
 //!
 //! A collector pairs a [`Session::events`] receiver with a parse function,
 //! accumulating typed events for later assertion ([`Collector::drain`]) or
-//! live streaming ([`Collector::recv`]). Construct via [`Page::console`] and
-//! [`Page::network`], which also issue the `session.subscribe`.
+//! live streaming ([`Collector::recv`]). Construct via [`BidiPage::console`] and
+//! [`BidiPage::network`], which also issue the `session.subscribe`.
 
-use super::Page;
+use super::BidiPage;
 use crate::prelude::*;
 use beet_core::exports::async_channel;
 use beet_core::prelude::*;
@@ -171,38 +171,32 @@ impl ResponseEvent {
 	}
 }
 
-impl Page {
+impl BidiPage {
 	/// Collect console output (and uncaught errors) for this page. The
 	/// receiver is registered before the subscribe resolves, so nothing
 	/// logged after the call can slip past.
 	pub async fn console(&self) -> Result<Collector<ConsoleEntry>> {
-		let rx = self.session.events("log.entryAdded");
-		self.session
-			.subscribe(&["log.entryAdded"], Some(&[&self.context_id]))
+		let rx = self.session().events("log.entryAdded");
+		self.session()
+			.subscribe(&["log.entryAdded"], Some(&[self.context()]))
 			.await?;
 		Collector::new(rx, ConsoleEntry::parse).xok()
 	}
 
 	/// Collect every request this page sends, from the moment of the call.
 	pub async fn network(&self) -> Result<Collector<RequestEvent>> {
-		let rx = self.session.events("network.beforeRequestSent");
-		self.session
-			.subscribe(
-				&["network.beforeRequestSent"],
-				Some(&[&self.context_id]),
-			)
+		let rx = self.session().events("network.beforeRequestSent");
+		self.session()
+			.subscribe(&["network.beforeRequestSent"], Some(&[self.context()]))
 			.await?;
 		Collector::new(rx, RequestEvent::parse).xok()
 	}
 
 	/// Collect every completed response, from the moment of the call.
 	pub async fn responses(&self) -> Result<Collector<ResponseEvent>> {
-		let rx = self.session.events("network.responseCompleted");
-		self.session
-			.subscribe(
-				&["network.responseCompleted"],
-				Some(&[&self.context_id]),
-			)
+		let rx = self.session().events("network.responseCompleted");
+		self.session()
+			.subscribe(&["network.responseCompleted"], Some(&[self.context()]))
 			.await?;
 		Collector::new(rx, ResponseEvent::parse).xok()
 	}

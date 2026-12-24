@@ -1,4 +1,5 @@
 use crate::commands::PackageServer;
+use beet::exports::bytes::Bytes;
 use beet::prelude::webdriver::*;
 use beet::prelude::*;
 use image::ImageFormat;
@@ -25,7 +26,7 @@ impl PageShots {
 		world: &AsyncWorld,
 		root: Entity,
 		routes: &[FwdPath],
-	) -> Result<Vec<Vec<u8>>> {
+	) -> Result<Vec<Bytes>> {
 		let server = PackageServer::boot(world, root).await?;
 		let shots = Self::shoot(&server.url, routes).await;
 		server.stop().await;
@@ -33,8 +34,8 @@ impl PageShots {
 	}
 
 	/// One browser session over `routes` of the server at `url`.
-	async fn shoot(url: &str, routes: &[FwdPath]) -> Result<Vec<Vec<u8>>> {
-		let mut page = Browser::new().await?;
+	async fn shoot(url: &str, routes: &[FwdPath]) -> Result<Vec<Bytes>> {
+		let page = DrivenPage::new().await?;
 		page.set_viewport(Self::VIEWPORT.0, Self::VIEWPORT.1)
 			.await?;
 		let mut shots = Vec::with_capacity(routes.len());
@@ -56,7 +57,7 @@ impl PageShots {
 	///
 	/// ## Errors
 	/// Errors where either does not decode as an image.
-	pub fn delta(before: &[u8], after: &[u8]) -> Result<Vec<u8>> {
+	pub fn delta(before: &[u8], after: &[u8]) -> Result<Bytes> {
 		let (before, after) = (
 			image::load_from_memory(before)?.to_rgba8(),
 			image::load_from_memory(after)?.to_rgba8(),
@@ -87,7 +88,7 @@ impl PageShots {
 		);
 		let mut png = Vec::new();
 		delta.write_to(&mut Cursor::new(&mut png), ImageFormat::Png)?;
-		png.xok()
+		Bytes::from(png).xok()
 	}
 }
 

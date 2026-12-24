@@ -77,7 +77,7 @@ async fn browser_render_boot() {
 	let url = format!("http://127.0.0.1:{port}/");
 
 	// -- the WebGPU boot claims a canvas and draws --
-	let mut browser = Browser::new_with_opts(
+	let browser = DrivenPage::new_with_opts(
 		Client::unique().unwrap(),
 		NewSessionOptions::default()
 			.with_disable_gpu(false)
@@ -100,7 +100,7 @@ async fn browser_render_boot() {
 	let deadline = Instant::now() + Duration::from_secs(180);
 	let (colors, width, height) = loop {
 		drain(&console, &mut log);
-		let probe = browser.evaluate_value(PIXEL_PROBE).await.unwrap();
+		let probe = browser.evaluate(PIXEL_PROBE).await.unwrap();
 		if let Ok(result) = probe.as_list() {
 			// the canvas is claimed; break once pixels are nonuniform (the
 			// first frames may still be clear-color only)
@@ -129,8 +129,8 @@ async fn browser_render_boot() {
 	browser.kill().await.unwrap();
 
 	// -- the GPU-less boot runs but stays surfaceless --
-	let mut browser =
-		Browser::new_with_opts(Client::unique().unwrap(), default())
+	let browser =
+		DrivenPage::new_with_opts(Client::unique().unwrap(), default())
 			.await
 			.unwrap();
 	let console = browser.console().await.unwrap();
@@ -150,7 +150,7 @@ async fn browser_render_boot() {
 	drain(&console, &mut log);
 	log.xnot().xpect_contains("panicked");
 	browser
-		.evaluate_value(PIXEL_PROBE)
+		.evaluate(PIXEL_PROBE)
 		.await
 		.unwrap()
 		// a claimed canvas here means the surfaceless constraint regressed

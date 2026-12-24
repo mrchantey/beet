@@ -92,7 +92,7 @@ const SHELL_BSX: &str = r#"<PageShell>
 
 /// How many page-load records this document has sent.
 async fn records_sent(page: &Page) -> usize {
-	page.evaluate_value(
+	page.evaluate(
 		"performance.getEntriesByType('resource').filter((entry) => entry.name.includes('/xrpc/org.beet.records.changeRecord?')).length",
 	)
 	.await
@@ -161,7 +161,7 @@ impl SiteFixture {
 	/// boots on [`Self::port`] and an edit to the entry rebinds it.
 	async fn serve(&self) -> PageHarness {
 		let dir = self.dir.to_string();
-		let mut page = PageHarness::serve_app(move |app| {
+		let page = PageHarness::serve_app(move |app| {
 			app.add_plugins(RouterPlugin);
 			app.world_mut().run_async_local(async move |world| {
 				let resolved =
@@ -187,7 +187,7 @@ impl SiteFixture {
 /// The computed background of the `.probe` swatch, eg `rgb(255, 0, 0)`. Errs
 /// mid-reload, when there is no document to ask.
 async fn probe_fill(page: &Page) -> Result<String> {
-	page.evaluate_value(
+	page.evaluate(
 		"getComputedStyle(document.querySelector('.probe')).backgroundColor",
 	)
 	.await?
@@ -291,7 +291,7 @@ async fn reloads_on_theme_edit() {
 	let page = site.serve().await;
 	let variable = ThemeTones::variable(ThemePalette::Primary, 40);
 	let tone = async || {
-		page.evaluate_value(&format!(
+		page.evaluate(&format!(
 			"getComputedStyle(document.documentElement).getPropertyValue('{variable}').trim()",
 		))
 		.await?
@@ -332,7 +332,7 @@ async fn a_runtime_follows_an_edit_in_place() {
 		async || {
 			Ok(
 				match page
-					.evaluate_value(&format!(
+					.evaluate(&format!(
 						"document.documentElement.hasAttribute('{}')",
 						ClientIoWatch::RUNTIME_ATTRIBUTE
 					))
@@ -374,7 +374,7 @@ async fn a_runtime_follows_an_edit_in_place() {
 	)
 	.await
 	.unwrap();
-	page.evaluate_value("window.kept === true")
+	page.evaluate("window.kept === true")
 		.await
 		.unwrap()
 		.as_bool()

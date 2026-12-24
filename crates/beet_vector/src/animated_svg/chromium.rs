@@ -358,8 +358,8 @@ async fn follows_a_theme_change_mid_animation() {
 		.filter_map(|rest| rest.split(',').next())
 		.collect::<Vec<_>>();
 	let (primary, secondary) = (tones[0], tones[tones.len() - 1]);
-	let mut browser = page(&[svg.clone()], "theme").await;
-	let tone = async |browser: &mut Browser, theme: [&str; 2], time: u64| {
+	let browser = page(&[svg.clone()], "theme").await;
+	let tone = async |browser: &DrivenPage, theme: [&str; 2], time: u64| {
 		browser
 			.evaluate(&format!(
 				"document.documentElement.style.setProperty('{primary}', '{}');\
@@ -380,9 +380,9 @@ async fn follows_a_theme_change_mid_animation() {
 			.all(|(seen, expected)| seen.abs_diff(expected) <= 2)
 	};
 	// half way from red to blue, then the theme turns them green and yellow
-	let first = tone(&mut browser, ["#FF0000", "#0000FF"], 500).await;
-	let changed = tone(&mut browser, ["#00FF00", "#FFFF00"], 500).await;
-	let later = tone(&mut browser, ["#00FF00", "#FFFF00"], 750).await;
+	let first = tone(&browser, ["#FF0000", "#0000FF"], 500).await;
+	let changed = tone(&browser, ["#00FF00", "#FFFF00"], 500).await;
+	let later = tone(&browser, ["#00FF00", "#FFFF00"], 750).await;
 	browser.kill().await.unwrap();
 	near(first, [128, 0, 128]).xpect_true();
 	near(changed, [128, 255, 0]).xpect_true();
@@ -436,12 +436,12 @@ async fn xpect_agrees_in_chromium(
 		.map(|seen| seen.svg.clone())
 		.collect::<Vec<_>>();
 	let name = format!("{name}-{}", animation.keyword());
-	let mut browser = page(&svgs, &name).await;
+	let browser = page(&svgs, &name).await;
 	let console = browser.console().await.unwrap();
 	let fixtures = fixtures();
 	let mut strays = Vec::new();
 	for time in times {
-		seek(&mut browser, animation, *time).await;
+		seek(&browser, animation, *time).await;
 		for (index, seen) in pictures.iter_mut().enumerate() {
 			// only this picture shows
 			browser
@@ -491,7 +491,7 @@ fn fixtures() -> AbsPath {
 /// start to be seeked: SMIL's clocks paused, and every css animation loaded
 /// paused, since one that ends before it is paused shows its end past its
 /// first seek.
-async fn page(svgs: &[String], name: &str) -> Browser {
+async fn page(svgs: &[String], name: &str) -> DrivenPage {
 	let pictures = svgs
 		.iter()
 		.map(|svg| format!("<div class=\"picture\">{svg}</div>"))
@@ -509,8 +509,9 @@ async fn page(svgs: &[String], name: &str) -> Browser {
 		),
 	)
 	.unwrap();
-	let mut browser =
-		Browser::new_with(Client::unique().unwrap()).await.unwrap();
+	let browser = DrivenPage::new_with(Client::unique().unwrap())
+		.await
+		.unwrap();
 	browser.set_viewport(SIZE, SIZE).await.unwrap();
 	browser.navigate(&format!("file://{page}")).await.unwrap();
 	browser
@@ -526,7 +527,7 @@ async fn page(svgs: &[String], name: &str) -> Browser {
 
 /// Seeks every picture of `browser`'s page to `time` milliseconds in
 /// `animation`'s clock, then waits two frames for it to show.
-async fn seek(browser: &mut Browser, animation: SvgAnimation, time: u64) {
+async fn seek(browser: &DrivenPage, animation: SvgAnimation, time: u64) {
 	let seek = match animation {
 		SvgAnimation::Smil => format!(
 			"document.querySelectorAll('svg').forEach(svg => svg.setCurrentTime({}));",
