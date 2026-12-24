@@ -345,12 +345,12 @@ struct ScopeGrants {
 
 impl ScopeGrants {
 	/// The context each grant is checked in: the action has no account, so
-	/// no `author` or `members` grant admits it.
+	/// no `author`, `members` or role grant admits it.
 	fn cx(&self) -> GrantContext<'_> {
 		GrantContext {
 			caller: &self.caller,
 			author: None,
-			member: false,
+			standing: &MemberStanding::None,
 		}
 	}
 

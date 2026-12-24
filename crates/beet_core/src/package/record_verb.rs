@@ -359,7 +359,7 @@ impl core::fmt::Display for Caller {
 }
 
 /// What a grant is checked against: the caller, the record's creator and
-/// whether the caller is a member of the package's space.
+/// what the caller is in the package's space.
 #[derive(Debug, Clone, Copy)]
 pub struct GrantContext<'a> {
 	/// Who asks.
@@ -367,34 +367,59 @@ pub struct GrantContext<'a> {
 	/// The record's creator, the caller for a create, `None` where it has
 	/// none.
 	pub author: Option<&'a Did>,
-	/// Whether the caller is a member of the package's space.
-	pub member: bool,
+	/// What the caller is in the package's space.
+	pub standing: &'a MemberStanding,
 }
 
 impl Grantee {
 	/// Whether `cx`'s caller holds what this grants: the package's own
 	/// process holds everything, an action what is granted to it by its
 	/// path, so a remote caller holds an action's grant only by calling it,
-	/// and a role nothing until roles exist.
+	/// and an account what `members` and each role it holds are granted.
 	pub fn admits(&self, cx: &GrantContext) -> bool {
 		match (self, cx.caller) {
 			(_, Caller::Package) => true,
 			(Self::Anyone, _) => true,
 			(Self::Action(granted), Caller::Action(path)) => granted == path,
 			(Self::SignedIn, Caller::Account(_)) => true,
-			(Self::Members, Caller::Account(_)) => cx.member,
+			(Self::Members, Caller::Account(_)) => {
+				cx.standing.access().is_some_and(|access| access.read)
+			}
+			(Self::Role(role), Caller::Account(_)) => cx
+				.standing
+				.access()
+				.is_some_and(|access| access.holds(role)),
 			(Self::Author, Caller::Account(did)) => cx.author == Some(did),
 			_ => false,
 		}
 	}
+
+	/// Whether any of `grantees` is held by what an account is in the
+	/// package's space.
+	fn any_needs_standing(grantees: &[Self]) -> bool {
+		grantees
+			.iter()
+			.any(|grantee| matches!(grantee, Self::Members | Self::Role(_)))
+	}
 }
 
 impl Grants {
-	/// Whether any verb is granted to members, so a check needs the
-	/// caller's membership.
-	pub fn names_members(&self) -> bool {
+	/// Whether any verb is granted to members or a role, so a check needs
+	/// the caller's [`MemberStanding`].
+	pub fn needs_standing(&self) -> bool {
 		self.all()
-			.any(|grantees| grantees.contains(&Grantee::Members))
+			.any(|grantees| Grantee::any_needs_standing(grantees))
+	}
+
+	/// Every role a verb is granted to, each once, in order.
+	pub fn roles(&self) -> BTreeSet<RoleId> {
+		self.all()
+			.flatten()
+			.filter_map(|grantee| match grantee {
+				Grantee::Role(role) => Some(role.clone()),
+				_ => None,
+			})
+			.collect()
 	}
 
 	/// Every verb's grantees.
@@ -523,9 +548,7 @@ impl Grants {
 				true => Ok(()),
 				false => Err(refuse(
 					field.map(SmolStr::from),
-					GrantRefusalKind::NotHeld {
-						holders: holders.to_vec(),
-					},
+					GrantRefusalKind::not_held(holders, cx.standing),
 				)),
 			}
 		};
@@ -554,6 +577,29 @@ impl Grants {
 		}
 	}
 
+	/// Whether `cx` holds `verb` on a record, a field's verb held on
+	/// `field`, or on any field where that names none: what a page asks
+	/// before it shows a control, the check itself being
+	/// [`check`](Self::check).
+	pub fn holds(
+		&self,
+		verb: RecordVerb,
+		field: Option<&str>,
+		cx: &GrantContext,
+	) -> bool {
+		let admits = |holders: &[Grantee]| {
+			holders.iter().any(|grantee| grantee.admits(cx))
+		};
+		match (verb.on_field(), field) {
+			(false, _) => admits(self.of_record(verb)),
+			(true, Some(field)) => self.of_field(verb, field).is_ok_and(admits),
+			(true, None) => self
+				.fields
+				.keys()
+				.any(|field| self.of_field(verb, field).is_ok_and(admits)),
+		}
+	}
+
 	/// Refuse a read of the record `key` of `collection` where `cx` holds
 	/// no read.
 	///
@@ -573,9 +619,7 @@ impl Grants {
 				verb: RecordVerb::Read,
 				field: None,
 				caller: cx.caller.clone(),
-				kind: GrantRefusalKind::NotHeld {
-					holders: self.read.clone(),
-				},
+				kind: GrantRefusalKind::not_held(&self.read, cx.standing),
 			}),
 		}
 	}
@@ -613,6 +657,15 @@ pub enum GrantRefusalKind {
 		/// Who holds it.
 		holders: Vec<Grantee>,
 	},
+	/// Its holders, a member or a role among them, while who is in the
+	/// package's space could not be read: the caller may hold it, and asks
+	/// again.
+	Unread {
+		/// Who holds it.
+		holders: Vec<Grantee>,
+		/// Why who is in the space could not be read.
+		why: SmolStr,
+	},
 	/// The collection declares no such field.
 	NoField,
 	/// The field is a counter, which takes increment and decrement alone.
@@ -625,6 +678,24 @@ pub enum GrantRefusalKind {
 		/// How far it moves.
 		by: u64,
 	},
+}
+
+impl GrantRefusalKind {
+	/// A verb `holders` hold and a caller of `standing` does not.
+	fn not_held(holders: &[Grantee], standing: &MemberStanding) -> Self {
+		let holders = holders.to_vec();
+		match standing {
+			MemberStanding::Unread { why }
+				if Grantee::any_needs_standing(&holders) =>
+			{
+				Self::Unread {
+					holders,
+					why: why.clone(),
+				}
+			}
+			_ => Self::NotHeld { holders },
+		}
+	}
 }
 
 impl GrantRefusal {
@@ -663,11 +734,16 @@ impl GrantRefusal {
 					self.caller
 				)
 			}
+			GrantRefusalKind::Unread { holders, why } => format!(
+				"{verb} of {target} is held by {}, and who is in the \
+				 package's space cannot be read just now: {why}",
+				Self::held_by(holders)
+			),
 		}
 	}
 
 	/// Who holds a verb, as a refusal says it: the action to call where one
-	/// holds it, a role noting that none exists yet.
+	/// holds it.
 	fn held_by(holders: &[Grantee]) -> String {
 		holders
 			.iter()
@@ -677,9 +753,7 @@ impl GrantRefusal {
 				Grantee::Members => "the package's members".into(),
 				Grantee::Author => "the record's author".into(),
 				Grantee::Role(role) => {
-					format!(
-						"the role `{role}`, which no one holds until roles exist"
-					)
+					format!("whoever holds the role `{role}`")
 				}
 				Grantee::Nobody => "nobody but the package".into(),
 				Grantee::Action(path) => {
@@ -708,7 +782,10 @@ mod test {
 			decrement: Some(vec![Grantee::Nobody]),
 		});
 		grants.fields.insert("title".into(), FieldGrants {
-			set: Some(vec![Grantee::Author, Grantee::Role("mod".into())]),
+			set: Some(vec![
+				Grantee::Author,
+				Grantee::Role(RoleId::parse("mod").unwrap()),
+			]),
 			..default()
 		});
 		grants.fields.insert("address".into(), FieldGrants {
@@ -725,10 +802,19 @@ mod test {
 	fn did(text: &str) -> Did { Did::parse(text).unwrap() }
 
 	fn check(op: RecordOp, caller: Caller, author: Option<&Did>) -> Result {
+		check_standing(op, caller, author, &MemberStanding::None)
+	}
+
+	fn check_standing(
+		op: RecordOp,
+		caller: Caller,
+		author: Option<&Did>,
+		standing: &MemberStanding,
+	) -> Result {
 		let cx = GrantContext {
 			caller: &caller,
 			author,
-			member: false,
+			standing,
 		};
 		grants()
 			.check(&nsid!("org.beet.test.todo"), &Rkey::SELF, &op, &cx)
@@ -763,7 +849,7 @@ mod test {
 			None,
 		)
 		.unwrap_err();
-		// the author alone sets the title, and no role exists yet
+		// the author sets the title, and no stranger
 		let title = RecordOp::Set {
 			value: value!({ "title": "milk" }),
 		};
@@ -775,7 +861,7 @@ mod test {
 		)
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("no one holds until roles exist");
+		.xpect_contains("the record's author or whoever holds the role `mod`");
 		// a group's fields are checked apart, the action named
 		check(
 			RecordOp::Set {
@@ -813,23 +899,70 @@ mod test {
 			.xpect_contains("is no counter");
 	}
 
+	/// `members` admits an account let in to read, a role whoever holds it,
+	/// and neither one the other's.
 	#[crate::test]
-	fn a_member_holds_what_members_do() {
-		let caller = Caller::Account(did("did:web:ada.example"));
-		let cx = GrantContext {
-			caller: &caller,
-			author: None,
-			member: true,
+	fn an_account_holds_what_its_standing_does() {
+		let bob = did("did:web:bob.example");
+		let create = RecordOp::Create { value: value!({}) };
+		let title = RecordOp::Set {
+			value: value!({ "title": "milk" }),
 		};
-		grants()
-			.check(
-				&nsid!("org.beet.test.todo"),
-				&Rkey::SELF,
-				&RecordOp::Create { value: value!({}) },
-				&cx,
+		let checked = |op: &RecordOp, standing: &MemberStanding| {
+			check_standing(
+				op.clone(),
+				Caller::Account(bob.clone()),
+				None,
+				standing,
 			)
-			.unwrap();
-		grants().names_members().xpect_true();
+		};
+		let member = MemberAccess::listed(bob.clone(), true, true).into();
+		checked(&create, &member).unwrap();
+		checked(&title, &member).unwrap_err();
+		let moderator = MemberAccess {
+			roles: vec![RoleId::parse("mod").unwrap()],
+			..MemberAccess::none(bob.clone())
+		}
+		.into();
+		checked(&title, &moderator).unwrap();
+		checked(&create, &moderator).unwrap_err();
+		grants().needs_standing().xpect_true();
+		grants()
+			.roles()
+			.into_iter()
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![RoleId::parse("mod").unwrap()]);
+	}
+
+	/// While who is in the space cannot be read, what members and roles hold
+	/// is refused saying so, and everyone else's goes on.
+	#[crate::test]
+	fn an_unread_space_refuses_members_alone() {
+		let bob = Caller::Account(did("did:web:bob.example"));
+		let unread = MemberStanding::Unread {
+			why: "the host did not answer".into(),
+		};
+		check_standing(
+			RecordOp::Create { value: value!({}) },
+			bob.clone(),
+			None,
+			&unread,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("the package's members")
+		.xpect_contains("cannot be read just now: the host did not answer");
+		check_standing(
+			RecordOp::increment("count"),
+			bob.clone(),
+			None,
+			&unread,
+		)
+		.unwrap();
+		check_standing(RecordOp::Delete, bob, None, &unread)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("held by the record's author, and");
 	}
 
 	#[crate::test]

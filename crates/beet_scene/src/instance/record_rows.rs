@@ -1141,7 +1141,7 @@ impl RecordRows {
 
 	/// The named record `subject` is bound to, as a binding beneath it
 	/// reaches it, `verb` naming what refused another.
-	fn named_of(
+	pub(super) fn named_of(
 		world: &mut World,
 		subject: Entity,
 		verb: &str,

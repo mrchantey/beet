@@ -53,13 +53,19 @@ impl AtprotoOAuth {
 	/// The scope every session must be granted.
 	pub const ATPROTO: &'static str = "atproto";
 	/// The scope a beet login asks for: the public repo's collections and
-	/// blobs, for what is published; every package space with its
-	/// lifecycle, its collections listed so the grant resolves no space type
-	/// declaration; and each of the records' methods ([`RecordsClient`]) at
-	/// any package's records service, so a visitor signed in calls any
-	/// package it opens through its PDS.
+	/// blobs, for what is published; every package space of the account's
+	/// with its lifecycle, its collections listed so the grant resolves no
+	/// space type declaration, and of another account that let it in, to
+	/// read and to write its own repo there; the members and roles of its
+	/// own group to found and to write, and of any it is in to read; and
+	/// each of the records' methods ([`RecordsClient`]) at any package's
+	/// records service, so a visitor signed in calls any package it opens
+	/// through its PDS.
 	pub const SCOPE: &'static str = "atproto repo:* blob:*/* \
 		space:org.beet.space.package?skey=*&collection=*&manage=create&manage=update&manage=delete \
+		space:org.beet.space.package?authority=*&collection=* \
+		space:org.atgrp.members?collection=*&manage=create&manage=update \
+		space:org.atgrp.members?authority=*&action=read \
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
 		rpc:org.beet.records.changeRecord?aud=*";

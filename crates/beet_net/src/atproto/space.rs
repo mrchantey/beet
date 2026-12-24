@@ -6,7 +6,10 @@ use beet_core::prelude::*;
 /// A space's policy: who reads it and who writes it, an object naming its
 /// lexicon in `$type`. Every PDS implements the three baseline policies;
 /// a package's space is [`personal`](Self::personal), its authority the one
-/// reader and writer, until collaborators migrate it to a memberspace.
+/// reader and writer, until collaborators migrate it to a memberspace, and a
+/// group's grants each role its reads and writes
+/// ([`of_group`](Self::of_group)). What each makes of one account is
+/// [`Pds::member_access`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SpacePolicy(AtprotoValue);
@@ -38,7 +41,40 @@ impl SpacePolicy {
 		)
 	}
 
-	/// Whether the policy lets anyone read, a memberspace's `publicRead`.
+	/// The policy of a group's space, which its host publishes to the
+	/// space's readers.
+	pub fn of_group(policy: &GroupPolicy) -> Self {
+		let mut value = Value::from_serde(policy)
+			.unwrap_or_else(|_| unreachable!("a group's policy serializes"));
+		value.insert("$type", GroupPolicy::NSID.as_str()).ok();
+		Self(
+			value
+				.try_into()
+				.unwrap_or_else(|_| unreachable!("a policy's fields seal")),
+		)
+	}
+
+	/// The policy as a group's, `None` where it is another.
+	///
+	/// ## Errors
+	/// Errors where a group's policy does not read.
+	pub fn group(&self) -> Result<Option<GroupPolicy>> {
+		match self.r#type()? == GroupPolicy::NSID {
+			true => self.0.clone().decode().into_serde().map(Some),
+			false => Ok(None),
+		}
+	}
+
+	/// Whether the space's host publishes the policy to its readers, as a
+	/// [`SpacePolicyRecord`]: a group's always, another where it says so.
+	pub fn is_published(&self) -> bool {
+		self.r#type()
+			.is_ok_and(|r#type| r#type == GroupPolicy::NSID)
+			|| self.0["publishPolicy"].as_bool().unwrap_or(false)
+	}
+
+	/// Whether the policy lets anyone read, a memberspace's or a group's
+	/// `publicRead`.
 	pub fn public_read(&self) -> bool {
 		self.0["publicRead"].as_bool().unwrap_or(false)
 	}
@@ -61,6 +97,19 @@ impl SpacePolicy {
 
 	/// The policy as the protocol carries it.
 	pub fn value(&self) -> &AtprotoValue { &self.0 }
+}
+
+/// `com.atproto.space.policy`, a space's policy as its host publishes it to
+/// the space's readers, at [`Rkey::SELF`] of the authority's repo there. The
+/// host alone writes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpacePolicyRecord {
+	/// The policy.
+	pub policy: SpacePolicy,
+}
+
+impl AtprotoRecord for SpacePolicyRecord {
+	const COLLECTION: Nsid = nsid!("com.atproto.space.policy");
 }
 
 /// One member of a memberspace as its host lists it: whether they read the
@@ -312,6 +361,7 @@ pub(crate) mod suite {
 
 		commits(&space).await;
 		members(&space).await;
+		group(public, &space).await;
 
 		// emptied, then deleted, refusing every write after
 		space.clear_records().await.unwrap();
@@ -367,6 +417,117 @@ pub(crate) mod suite {
 		space.remove_members(vec![member.did]).await.unwrap();
 		space.list_members().await.unwrap().xpect_empty();
 		space.update_space(SpacePolicy::personal()).await.unwrap();
+	}
+
+	/// A personal space is its authority's; a group's reads and writes by the
+	/// roles its members hold, and publishes its policy where a hand never
+	/// writes it.
+	async fn group(public: &Pds, space: &Pds) {
+		if space.is_dry_run() {
+			return;
+		}
+		let authority = space.did().clone();
+		let ada = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+		let access = async |did: &Did| space.member_access(did).await.unwrap();
+		access(&authority)
+			.await
+			.xpect_eq(MemberAccess::authority(authority.clone()));
+		access(&ada).await.xpect_eq(MemberAccess::none(ada.clone()));
+		// listed, she is a member
+		space
+			.update_space(SpacePolicy::member(false))
+			.await
+			.unwrap();
+		space
+			.put_members(vec![SpaceMember::writer(ada.clone())])
+			.await
+			.unwrap();
+		access(&ada).await.xpect_eq(MemberAccess::listed(
+			ada.clone(),
+			true,
+			true,
+		));
+
+		// the account made a group: its roles, and ada a treasurer
+		let role = |text: &str| RoleId::parse(text).unwrap();
+		let members =
+			public.space(SpaceRef::members(authority.clone())).unwrap();
+		members.create_space().await.unwrap();
+		members
+			.update_space(SpacePolicy::of_group(&GroupPolicy::package()))
+			.await
+			.unwrap();
+		for (id, record) in [
+			(RoleId::ADMIN, RoleRecord::admin()),
+			(RoleId::MEMBER, RoleRecord::member()),
+			(role("treasurer"), RoleRecord::default()),
+		] {
+			members.put(&Rkeyed::new(id.rkey(), record)).await.unwrap();
+		}
+		let hold = async |roles: Vec<RoleId>| {
+			members
+				.put(&Rkeyed::new(
+					MembershipRecord::rkey_of(&ada).unwrap(),
+					MembershipRecord::new(roles),
+				))
+				.await
+				.unwrap();
+		};
+		hold(vec![role("treasurer")]).await;
+		let mut policy = GroupPolicy::package();
+		space
+			.update_space(SpacePolicy::of_group(&policy))
+			.await
+			.unwrap();
+		space
+			.get_space()
+			.await
+			.unwrap()
+			.unwrap()
+			.group()
+			.unwrap()
+			.xpect_eq(Some(policy.clone()));
+		// a role that reads nothing here is held, and lets no one in
+		let treasurer = access(&ada).await;
+		treasurer.holds(&role("treasurer")).xpect_true();
+		(treasurer.read, treasurer.write).xpect_eq((false, false));
+		hold(vec![RoleId::MEMBER, role("treasurer")]).await;
+		let member = access(&ada).await;
+		(member.read, member.write).xpect_eq((true, false));
+		// the group itself holds every role it has
+		let group = access(&authority).await;
+		group.holds(&role("treasurer")).xpect_true();
+		(group.read, group.write).xpect_eq((true, true));
+
+		// the policy is published, and only by updating the space
+		policy.set_grant(RoleGrant::new(role("treasurer")).with_write(true));
+		space
+			.update_space(SpacePolicy::of_group(&policy))
+			.await
+			.unwrap();
+		let published = async || {
+			space
+				.get::<SpacePolicyRecord>(&Rkey::SELF)
+				.await
+				.unwrap()
+				.map(|entry| entry.value.policy.group().unwrap().unwrap())
+		};
+		published().await.xpect_eq(Some(policy.clone()));
+		access(&ada).await.write.xpect_true();
+		space
+			.delete_record(&SpacePolicyRecord::COLLECTION, &Rkey::SELF)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("written by its host");
+		space.clear_records().await.unwrap();
+		published().await.xpect_eq(Some(policy));
+
+		// personal again: nothing published, no one listed
+		space.update_space(SpacePolicy::personal()).await.unwrap();
+		published().await.xpect_none();
+		access(&ada).await.xpect_eq(MemberAccess::none(ada.clone()));
+		members.clear_records().await.unwrap();
 	}
 
 	/// The commit digests every record, the log folds to it from empty and
