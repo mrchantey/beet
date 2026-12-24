@@ -85,12 +85,11 @@ impl InlineSvgSource {
 		);
 		world.entity_mut(entity).run_async_local(
 			async move |entity: AsyncEntity| {
-				let read = src.clone();
 				let file = async {
 					let blob = entity
 						.with_state::<PackageFilesQuery, Result<Blob>>(
 							move |entity, packages| {
-								packages.resolve(entity, &read)
+								packages.resolve(entity, &src)
 							},
 						)
 						.await??
@@ -99,8 +98,7 @@ impl InlineSvgSource {
 					let text = String::from_utf8(blob.get().await?.to_vec())?;
 					Ok::<_, BevyError>((blob.path().clone(), text))
 				}
-				.await
-				.map_err(|err| bevyhow!("`<InlineSvg src=\"{src}\">`: {err}"));
+				.await;
 				let id = entity.id();
 				entity
 					.world()

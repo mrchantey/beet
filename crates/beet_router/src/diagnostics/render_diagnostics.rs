@@ -22,6 +22,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 
@@ -385,6 +386,7 @@ pub(super) struct DiagnosticsQuery<'w, 's> {
 	unregistered: UnregisteredQuery<'w, 's>,
 	children: Query<'w, 's, &'static Children>,
 	sources: SourceQuery<'w, 's>,
+	packages: LinkedPackageQuery<'w, 's>,
 }
 
 impl DiagnosticsQuery<'_, '_> {
@@ -423,34 +425,66 @@ impl DiagnosticsQuery<'_, '_> {
 	/// Fold every [`TemplateError`] and [`Unregistered`] in `root`'s subtree
 	/// into an [`Unregistered`](DiagnosticKind::Unregistered) error: the
 	/// surfacing path for a build that bailed, and for one whose tag or spread
-	/// resolved to nothing and was held instead.
+	/// resolved to nothing and was held instead. One that bailed on a derived
+	/// file not made yet is a
+	/// [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile) instead, as
+	/// it is to a compile.
 	fn collect_build_errors(
 		&self,
 		root: Entity,
 		config: &RenderDiagnostics,
 		out: &mut Vec<Diagnostic>,
 	) {
-		let severity = config.severity(DiagnosticKind::Unregistered);
-		if severity == DiagnosticSeverity::Off {
-			return;
-		}
 		let mut stack = vec![root];
 		while let Some(entity) = stack.pop() {
 			if let Ok(error) = self.errors.get(entity) {
-				out.push(
-					Diagnostic::new(
+				let (kind, message) = match self.underived(entity, error) {
+					Some(path) => (
+						DiagnosticKind::MissingDerivedFile,
+						format!(
+							"names `{path}`, a derived file not made yet: \
+							 `<Derive/>` makes it"
+						),
+					),
+					None => (
 						DiagnosticKind::Unregistered,
-						severity,
 						format!("template build error: {}", error.error),
-					)
-					.with_position(self.sources.position(entity)),
+					),
+				};
+				out.push(
+					Diagnostic::new(kind, config.severity(kind), message)
+						.with_position(self.sources.position(entity)),
 				);
 			}
 			if let Ok(children) = self.children.get(entity) {
 				stack.extend(children.iter());
 			}
 		}
-		out.extend(self.unregistered(root, severity));
+		let severity = config.severity(DiagnosticKind::Unregistered);
+		if severity != DiagnosticSeverity::Off {
+			out.extend(self.unregistered(root, severity));
+		}
+		out.retain(|diagnostic| diagnostic.severity != DiagnosticSeverity::Off);
+	}
+
+	/// The file `error` found missing at `entity`, where a derivation of the
+	/// package writes into the folder holding it.
+	fn underived(
+		&self,
+		entity: Entity,
+		error: &TemplateError,
+	) -> Option<FwdPath> {
+		let missing = CloneError::find::<MissingDocument>(&error.error)?;
+		self.packages
+			.get(entity)
+			.ok()?
+			.package()
+			.body()
+			.try_get::<DerivedFolders>()
+			.ok()??
+			.holding(&missing.path)
+			.next()?;
+		missing.path.clone().xmap(Some)
 	}
 
 	/// One diagnostic per component held [`Unregistered`] under `root`.
