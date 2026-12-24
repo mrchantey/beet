@@ -150,7 +150,7 @@ impl SourceSync {
 
 		// every projection first, so a refusal writes nothing
 		let mut projections = BTreeMap::new();
-		for (path, blob) in &files.0 {
+		for (path, blob) in files.blobs() {
 			let bytes = Self::blob(space, path, blob).await?;
 			projections.insert(path.clone(), Self::project(path, blob, bytes)?);
 		}
@@ -204,16 +204,15 @@ impl SourceSync {
 		// every merged document and replaced file first
 		let mut documents = BTreeMap::new();
 		let mut projections = BTreeMap::new();
-		for (path, blob) in &their_files.0 {
-			if own_files.0.get(path) == Some(blob) {
+		for (path, blob) in their_files.blobs() {
+			if own_files.blob(path) == Some(blob) {
 				continue;
 			}
 			let bytes = Self::blob(theirs, path, blob).await?;
 			let projection = match Self::is_held(path, blob) {
 				true => {
 					let document = match own_files
-						.0
-						.get(path)
+						.blob(path)
 						.filter(|own_blob| Self::is_held(path, own_blob))
 					{
 						Some(own_blob) => Self::merge_documents(
@@ -255,17 +254,12 @@ impl SourceSync {
 	}
 
 	/// The files of this sync's branch in `repo`, `None` where it has none.
-	async fn branch_files(&self, repo: &Pds) -> Result<Option<Files>> {
-		repo.get::<BranchRecord>(&self.branch.rkey())
+	async fn branch_files(&self, repo: &Pds) -> Result<Option<FileIndex>> {
+		FolderStore::new(repo.clone())
+			.read(&BranchRecord::COLLECTION, &self.branch.rkey())
 			.await?
-			.map(|record| {
-				record
-					.value
-					.body()
-					.try_get::<Files>()
-					.map(Option::unwrap_or_default)
-			})
-			.transpose()
+			.map(|found| found.tree.files)
+			.xok()
 	}
 
 	/// The bytes of `blob`, the file at `path`, read from `repo`.
@@ -403,7 +397,7 @@ impl SourceSync {
 		space: &Pds,
 		source: &mut PackageSource,
 		patterns: Option<&AutomergeFiles>,
-		existing: &Files,
+		existing: &FileIndex,
 		synced: &SyncedFiles,
 	) -> Result {
 		let patterns = patterns
@@ -413,13 +407,12 @@ impl SourceSync {
 		let stashed = merged.list().await?;
 		let candidates = source
 			.files
-			.0
-			.iter()
+			.blobs()
 			.filter(|(path, blob)| {
 				blob.mime_type != MediaType::Automerge
 					&& (patterns.excludes(path)
 						|| stashed.contains(*path)
-						|| existing.0.get(*path).is_some_and(|held| {
+						|| existing.blob(path).is_some_and(|held| {
 							held.mime_type == MediaType::Automerge
 						}))
 			})
@@ -436,7 +429,7 @@ impl SourceSync {
 			}
 			let bytes = source.read_file(&path, &blob).await?;
 			// the branch's document, a merge stashed since merged in
-			let document = match existing.0.get(&path) {
+			let document = match existing.blob(&path) {
 				Some(held) if held.mime_type == MediaType::Automerge => {
 					space.get_blob(&held.cid).await?
 				}
@@ -512,8 +505,7 @@ impl SourceSync {
 	pub(super) fn synced_of(source: &PackageSource) -> Result<SyncedFiles> {
 		source
 			.files
-			.0
-			.iter()
+			.blobs()
 			.map(|(path, blob)| {
 				let (file, heads) = match source.held(path) {
 					Some((file, bytes)) => (file.clone(), Self::heads(bytes)?),
@@ -580,16 +572,14 @@ mod test {
 
 	/// The value the branch's document at `path` holds in `space`.
 	async fn repo_value(space: &Pds, path: &str) -> Value {
-		let files = space
-			.get::<BranchRecord>(&branch().rkey())
+		let files = FolderStore::new(space.clone())
+			.read(&BranchRecord::COLLECTION, &branch().rkey())
 			.await
 			.unwrap()
 			.unwrap()
-			.value
-			.body()
-			.get::<Files>()
-			.unwrap();
-		let blob = &files.0[&FwdPath::new(path).unwrap()];
+			.tree
+			.files;
+		let blob = files.blob(&FwdPath::new(path).unwrap()).unwrap();
 		blob.mime_type.clone().xpect_eq(MediaType::Automerge);
 		let bytes = space.get_blob(&blob.cid).await.unwrap().unwrap();
 		automerge_ext::read(&bytes, None).unwrap()

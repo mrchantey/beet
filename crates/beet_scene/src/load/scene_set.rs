@@ -15,7 +15,7 @@ pub(crate) struct SceneSet {
 	/// dependency's by the name this package gives it.
 	pub records: BTreeMap<FwdPath, EntityBodyRecord>,
 	/// This package's files.
-	pub files: Files,
+	pub files: FileIndex,
 	/// The load set of each file of a dependency this package's documents
 	/// name, by that name: the dependency's own for a document, already
 	/// closed over everything it reaches, and the blob alone for a plain
@@ -24,6 +24,43 @@ pub(crate) struct SceneSet {
 	/// Each dependency's document in reach, by that name, with its package
 	/// record, which holds what that package's compile derived of it.
 	pub dependencies: BTreeMap<FwdPath, DependencyDocument>,
+}
+
+/// What one document brings to every load set holding it.
+struct LoadMember {
+	/// Its scene's body.
+	scene: Cid,
+	/// Its [`RequireCfg`].
+	requires: Option<SmolStr>,
+	/// Its [`RuntimeNeed`].
+	boot: BootPolicy,
+	/// Every path it imports but lazily, in order.
+	imports: Vec<FwdPath>,
+}
+
+impl LoadMember {
+	/// The part of the document whose scene record is `record`.
+	fn of(record: &EntityBodyRecord) -> Result<Self> {
+		Self {
+			scene: record.get::<BlobRef>()?.cid,
+			requires: record
+				.try_get::<RequireCfg>()?
+				.map(|require| require.cfg),
+			boot: record
+				.try_get::<RuntimeNeed>()?
+				.map(|need| need.0)
+				.unwrap_or_default(),
+			imports: record
+				.try_get::<Imports>()?
+				.unwrap_or_default()
+				.0
+				.into_iter()
+				.filter(|(_, edge)| edge.kind != ImportKind::Lazy)
+				.map(|(path, _)| path)
+				.collect(),
+		}
+		.xok()
+	}
 }
 
 impl SceneSet {
@@ -375,66 +412,68 @@ impl SceneSet {
 	/// the union of every member's [`RequireCfg`] and the eagerest of their
 	/// [`RuntimeNeed`]s; an edge into a dependency takes the dependency's set
 	/// for what it names whole.
-	pub fn load_sets(&self, documents: &[FwdPath]) -> Result<LoadSets> {
-		let mut sets = LoadSets::default();
+	pub fn load_sets(
+		&self,
+		documents: &[FwdPath],
+	) -> Result<BTreeMap<FwdPath, LoadSet>> {
+		// each document's own part, read once however many sets hold it
+		let mut members = HashMap::<FwdPath, LoadMember>::default();
+		let mut sets = BTreeMap::new();
 		for root in documents {
 			let mut set = LoadSet::default();
-			let mut requires = Vec::new();
-			let mut seen = BTreeSet::new();
+			let mut requires = BTreeSet::new();
+			let mut seen = HashSet::new();
+			let mut scenes = HashSet::new();
+			let mut blobs = HashSet::new();
 			let mut queue = vec![root.clone()];
 			while let Some(path) = queue.pop() {
 				if !seen.insert(path.clone()) {
 					continue;
 				}
 				if let Some(dependency) = self.dependency_sets.get(&path) {
-					for cid in &dependency.scenes {
-						if !set.scenes.contains(cid) {
-							set.scenes.push(cid.clone());
-						}
-					}
-					for cid in &dependency.blobs {
-						if !set.blobs.contains(cid) {
-							set.blobs.push(cid.clone());
-						}
-					}
-					if let Some(require) = &dependency.requires {
-						requires.push(require.clone());
-					}
+					set.scenes.extend(
+						dependency
+							.scenes
+							.iter()
+							.filter(|cid| scenes.insert((*cid).clone()))
+							.cloned(),
+					);
+					set.blobs.extend(
+						dependency
+							.blobs
+							.iter()
+							.filter(|cid| blobs.insert((*cid).clone()))
+							.cloned(),
+					);
+					requires.extend(dependency.requires.clone());
 					set.boot = set.boot.max(dependency.boot);
 					continue;
 				}
-				match self.records.get(&path) {
-					Some(record) => {
-						let cid = record.get::<BlobRef>()?.cid;
-						if !set.scenes.contains(&cid) {
-							set.scenes.push(cid);
-						}
-						if let Some(require) = record.try_get::<RequireCfg>()? {
-							requires.push(require.cfg);
-						}
-						if let Some(need) = record.try_get::<RuntimeNeed>()? {
-							set.boot = set.boot.max(need.0);
-						}
-						// visited in reverse so the stack pops in path order
-						for (target, edge) in
-							self.imports(&path)?.0.into_iter().rev()
-						{
-							if edge.kind != ImportKind::Lazy {
-								queue.push(target);
-							}
-						}
-					}
-					None => {
-						if let Some(blob) = self.files.0.get(&path) {
-							set.blobs.push(blob.cid.clone());
-						}
-					}
+				let Some(record) = self.records.get(&path) else {
+					set.blobs.extend(
+						self.files
+							.blob(&path)
+							.map(|blob| blob.cid.clone())
+							.filter(|cid| blobs.insert(cid.clone())),
+					);
+					continue;
+				};
+				if !members.contains_key(&path) {
+					members.insert(path.clone(), LoadMember::of(record)?);
 				}
+				let member = &members[&path];
+				if scenes.insert(member.scene.clone()) {
+					set.scenes.push(member.scene.clone());
+				}
+				requires.extend(member.requires.clone());
+				set.boot = set.boot.max(member.boot);
+				// visited in reverse so the stack pops in path order
+				queue.extend(member.imports.iter().rev().cloned());
 			}
 			set.requires =
 				RequireCfg::union(requires.iter().map(SmolStr::as_str))?
 					.map(|require| require.cfg);
-			sets.0.insert(root.clone(), set);
+			sets.insert(root.clone(), set);
 		}
 		sets.xok()
 	}

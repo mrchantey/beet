@@ -949,8 +949,7 @@ mod test {
 				.posts()
 				.iter()
 				.filter(|post| post.kind() == &PostKind::SessionOpened)
-				.count()
-				== 2
+				.count() == 2
 		})
 	}
 

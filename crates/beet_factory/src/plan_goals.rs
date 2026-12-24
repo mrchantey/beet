@@ -32,14 +32,15 @@ pub fn PlanGoals(
 	let linked = linked.get(cx.route())?;
 	let served = pages.pages(cx.router());
 	// every plan, each with its page's url where one serves it
-	let plans = PlanIndex::all(linked.package().scenes().0.keys())
-		.into_iter()
-		.map(|plan| ReadPlan {
-			url: served.get(&plan.document).map(DocumentPage::url),
-			plan,
-			text: None,
-		})
-		.collect::<Vec<_>>();
+	let plans =
+		PlanIndex::all(linked.package().files().scenes().map(|(path, _)| path))
+			.into_iter()
+			.map(|plan| ReadPlan {
+				url: served.get(&plan.document).map(DocumentPage::url),
+				plan,
+				text: None,
+			})
+			.collect::<Vec<_>>();
 	let goals = Snippet::from_bundle((
 		Element::new("nav"),
 		Classes::new([PLAN_GOALS]),

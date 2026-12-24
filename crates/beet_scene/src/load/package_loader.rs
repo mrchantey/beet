@@ -4,6 +4,7 @@ use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use bevy::platform::sync::RwLock;
 use bytes::Bytes;
 
 /// Reads a package from the repo its [`Pds`] is scoped to, given its name and
@@ -15,8 +16,9 @@ use bytes::Bytes;
 /// Every fetch is verified before anything uses it. A record is hashed
 /// against the cid its repo answered with, and a release read as `latest`
 /// against the version it names, so a rewritten version is refused rather
-/// than loaded; a scene body or a blob is hashed against the cid its package
-/// record names, in [`BlobCache::get`]. A mismatch is an error naming both
+/// than loaded; each folder of its tree is hashed against the cid naming it
+/// ([`FolderStore`]), and a scene body or a blob against the cid its folder
+/// names, in [`BlobCache::get`]. A mismatch is an error naming both
 /// cids, never a warning.
 ///
 /// A dependency is read from the pin its dependent's record holds
@@ -48,6 +50,11 @@ use bytes::Bytes;
 #[derive(Debug, Clone)]
 pub struct PackageLoader {
 	pds: Pds,
+	/// The repo's folders, kept across reads, so one after a change fetches
+	/// what changed.
+	folders: FolderStore,
+	/// The scene records read for what they say of their document, by cid.
+	scenes: Arc<RwLock<HashMap<Cid, Arc<SceneRecord>>>>,
 	cache: BlobCache,
 	/// Where another account's repos are read, a dependency's.
 	directory: PdsDirectory,
@@ -93,6 +100,8 @@ impl PackageLoader {
 	/// A loader reading the repo `pds` is scoped to, caching in memory.
 	pub fn new(pds: Pds) -> Self {
 		Self {
+			folders: FolderStore::new(pds.clone()),
+			scenes: default(),
 			pds,
 			cache: BlobCache::new(BlobStore::temp()),
 			directory: default(),
@@ -118,6 +127,9 @@ impl PackageLoader {
 	/// The repo this reads.
 	pub fn pds(&self) -> &Pds { &self.pds }
 
+	/// The folders of the repo this reads.
+	pub fn folders(&self) -> &FolderStore { &self.folders }
+
 	/// Where fetched blobs are kept.
 	pub fn cache(&self) -> &BlobCache { &self.cache }
 
@@ -130,6 +142,7 @@ impl PackageLoader {
 				package.package().name.clone(),
 				package.variant().clone(),
 			)
+			.with_folders(self.folders.clone())
 			.with_cache(self.cache.clone()),
 		)
 	}
@@ -148,16 +161,22 @@ impl PackageLoader {
 		name: &PackageName,
 		variant: &PackageVariant,
 	) -> Result<LoadedPackage> {
-		let (record, body) = match variant {
-			PackageVariant::Branch(_) => {
-				self.read_record(&PackageRecord::COLLECTION, name, variant)
-					.await?
+		let (mut record, mut body) = self.read_body(name, variant).await?;
+		// a folder missing beneath a record that moved is one an edit
+		// retired as it was walked, so the record it left is read
+		let tree = loop {
+			let root = body.try_get::<RootFolder>()?.map(|root| root.0);
+			match self.folders.tree(root.as_ref()).await {
+				Ok(tree) => break tree,
+				Err(err) if err.downcast_ref::<FolderMissing>().is_some() => {
+					let (moved, next) = self.read_body(name, variant).await?;
+					if moved.cid == record.cid {
+						return Err(err);
+					}
+					(record, body) = (moved, next);
+				}
+				Err(err) => return Err(err),
 			}
-			PackageVariant::Version(_) => {
-				self.read_record(&ReleaseRecord::COLLECTION, name, variant)
-					.await?
-			}
-			PackageVariant::Latest => self.read_latest(name).await?,
 		};
 		let patches = match variant {
 			PackageVariant::Branch(branch) => {
@@ -168,7 +187,27 @@ impl PackageLoader {
 				&body.try_get::<KeptPatches>()?.unwrap_or_default(),
 			)?,
 		};
-		LoadedPackage::new(record, variant.clone(), body, patches)
+		LoadedPackage::new(record, variant.clone(), body, tree.files, patches)
+	}
+
+	/// The record of `name` at its `variant`, a branch's package record or a
+	/// release's, verified.
+	async fn read_body(
+		&self,
+		name: &PackageName,
+		variant: &PackageVariant,
+	) -> Result<(StrongRef, EntityBodyRecord)> {
+		match variant {
+			PackageVariant::Branch(_) => {
+				self.read_record(&PackageRecord::COLLECTION, name, variant)
+					.await
+			}
+			PackageVariant::Version(_) => {
+				self.read_record(&ReleaseRecord::COLLECTION, name, variant)
+					.await
+			}
+			PackageVariant::Latest => self.read_latest(name).await,
+		}
 	}
 
 	/// The loader of the dependency `key` and its package, read from the pin
@@ -239,6 +278,7 @@ impl PackageLoader {
 		pin: &ResolvedDependency,
 	) -> Result<(Self, LoadedPackage)> {
 		let loader = Self {
+			folders: FolderStore::new(pds.clone()),
 			pds,
 			..self.clone()
 		};
@@ -259,17 +299,63 @@ impl PackageLoader {
 		package: &LoadedPackage,
 		path: &FwdPath,
 	) -> Result<Imports> {
-		let scene = package.scenes().0.get(path).ok_or_else(|| {
+		let scene = package.files().scene(path).ok_or_else(|| {
 			bevyhow!("`{path}` is no document of its package")
 		})?;
-		self.pds
-			.get::<SceneRecord>(scene.record.uri.rkey())
+		self.scene_record(&scene.record)
 			.await?
-			.map(|record| record.value.body().try_get::<Imports>())
-			.transpose()?
-			.flatten()
+			.body()
+			.try_get::<Imports>()?
 			.unwrap_or_default()
 			.xok()
+	}
+
+	/// The scene record `scene` names, read once: a record is named by its
+	/// content, so an edit of a package reads again only the scenes that
+	/// changed since the last.
+	///
+	/// ## Errors
+	/// Errors when the repo holds no such record, or another at its key.
+	pub(crate) async fn scene_record(
+		&self,
+		scene: &SceneKey,
+	) -> Result<Arc<SceneRecord>> {
+		if let Some(record) = self.scenes.read().unwrap().get(&scene.cid) {
+			return record.clone().xok();
+		}
+		let named = self.pds.scene_ref(scene);
+		let found = self
+			.pds
+			.get::<SceneRecord>(named.uri.rkey())
+			.await?
+			.ok_or_else(|| bevyhow!("no scene record at `{}`", named.uri))?;
+		if found.cid != scene.cid {
+			bevybail!(
+				"the scene record at `{}` is {}, not the {} its package names",
+				named.uri,
+				found.cid,
+				scene.cid
+			);
+		}
+		let record = Arc::new(found.value);
+		self.scenes
+			.write()
+			.unwrap()
+			.insert(scene.cid.clone(), record.clone());
+		record.xok()
+	}
+
+	/// Drop every scene record kept that `files` does not name, so a server
+	/// taking edits holds one package's scenes and not each it ever had.
+	pub(crate) fn retain_scenes(&self, files: &FileIndex) {
+		let named = files
+			.scenes()
+			.map(|(_, scene)| &scene.record.cid)
+			.collect::<HashSet<_>>();
+		self.scenes
+			.write()
+			.unwrap()
+			.retain(|cid, _| named.contains(cid));
 	}
 
 	/// [`read`](Self::read) a record that must be the version `pin` names,
@@ -393,9 +479,12 @@ pub struct LoadedPackage {
 	variant: PackageVariant,
 	package: Package,
 	entry: FwdPath,
-	scenes: Scenes,
-	load_sets: LoadSets,
-	files: Files,
+	/// Every file by its path, a document's scene and load set beside it.
+	files: Arc<FileIndex>,
+	/// Every path whose document compiled to each scene body, in order.
+	scene_paths: Arc<HashMap<Cid, Vec<FwdPath>>>,
+	/// The first path whose file is each blob.
+	blob_paths: Arc<HashMap<Cid, FwdPath>>,
 	/// The body whole, the package meta every plugin hoisted beside these.
 	body: EntityBodyRecord,
 	/// A branch's patches, laid over its scenes as they load; for a
@@ -409,6 +498,7 @@ impl LoadedPackage {
 		record: StrongRef,
 		variant: PackageVariant,
 		body: EntityBodyRecord,
+		files: FileIndex,
 		patches: BranchPatches,
 	) -> Result<Self> {
 		let package = body.get::<Package>().map_err(|err| {
@@ -423,10 +513,23 @@ impl LoadedPackage {
 				)
 			})?
 			.0;
+		let mut scene_paths = HashMap::<Cid, Vec<FwdPath>>::default();
+		for (path, scene) in files.scenes() {
+			scene_paths
+				.entry(scene.record.body.clone())
+				.or_default()
+				.push(path.clone());
+		}
+		let mut blob_paths = HashMap::<Cid, FwdPath>::default();
+		for (path, blob) in files.blobs() {
+			blob_paths
+				.entry(blob.cid.clone())
+				.or_insert_with(|| path.clone());
+		}
 		Self {
-			scenes: body.try_get::<Scenes>()?.unwrap_or_default(),
-			load_sets: body.try_get::<LoadSets>()?.unwrap_or_default(),
-			files: body.try_get::<Files>()?.unwrap_or_default(),
+			files: Arc::new(files),
+			scene_paths: Arc::new(scene_paths),
+			blob_paths: Arc::new(blob_paths),
 			record,
 			variant,
 			package,
@@ -465,11 +568,8 @@ impl LoadedPackage {
 	/// The document a runtime activates.
 	pub fn entry(&self) -> &FwdPath { &self.entry }
 
-	/// Every document's scene.
-	pub fn scenes(&self) -> &Scenes { &self.scenes }
-
-	/// Every file.
-	pub fn files(&self) -> &Files { &self.files }
+	/// Every file by its path, a document's scene and load set beside it.
+	pub fn files(&self) -> &FileIndex { &self.files }
 
 	/// The record's body, the package meta a plugin reads.
 	pub fn body(&self) -> &EntityBodyRecord { &self.body }
@@ -506,27 +606,18 @@ impl LoadedPackage {
 	/// leaving off an extension they differ by.
 	pub fn scene(&self, document: &DocPath) -> Result<(FwdPath, Cid)> {
 		let path = document.fwd_path()?;
-		let found = match self.scenes.0.contains_key(&path) {
-			true => vec![path.clone()],
-			false => {
-				let prefix = format!("{path}.");
-				self.scenes
-					.0
-					.keys()
-					.filter(|candidate| {
-						candidate
-							.as_str()
-							.strip_prefix(prefix.as_str())
-							.is_some_and(|extension| !extension.contains('/'))
-					})
-					.cloned()
-					.collect()
-			}
-		};
+		let found = self
+			.files
+			.completions(&path)
+			.into_iter()
+			.filter_map(|path| {
+				let body = self.files.scene(&path)?.record.body.clone();
+				Some((path, body))
+			})
+			.collect::<Vec<_>>();
 		match found.as_slice() {
-			[path] => {
-				let body = self.scenes.0[path].body_cid()?;
-				(path.clone(), self.patches.shown(path, &body)).xok()
+			[(path, body)] => {
+				(path.clone(), self.patches.shown(path, body)).xok()
 			}
 			[] => {
 				bevybail!("no document at `{path}` in `{}`", self.package.name)
@@ -534,7 +625,7 @@ impl LoadedPackage {
 			many => bevybail!(
 				"`{path}` names {}: write the extension",
 				many.iter()
-					.map(|path| format!("`{path}`"))
+					.map(|(path, _)| format!("`{path}`"))
 					.collect::<Vec<_>>()
 					.join(", ")
 			),
@@ -544,15 +635,15 @@ impl LoadedPackage {
 	/// Whether `path` is a document of the package, compiled into a scene:
 	/// a file no parser of the compiling binary reads is a plain file.
 	pub fn is_document(&self, path: &FwdPath) -> bool {
-		self.scenes.0.contains_key(path)
+		self.files.scene(path).is_some()
 	}
 
 	/// The set one round trip fetches when `path` is a load root.
 	///
 	/// ## Errors
-	/// Errors when the package record holds none for it.
+	/// Errors when the package holds none for it.
 	pub fn load_set(&self, path: &FwdPath) -> Result<&LoadSet> {
-		self.load_sets.0.get(path).ok_or_else(|| {
+		self.files.load_set(path).ok_or_else(|| {
 			bevyhow!(
 				"`{}` holds no load set for `{path}`: compile it again",
 				self.record.uri
@@ -560,30 +651,26 @@ impl LoadedPackage {
 		})
 	}
 
+	/// Every document whose scene is the body `cid`, one in the usual case,
+	/// in path order.
+	pub fn documents_of(&self, cid: &Cid) -> &[FwdPath] {
+		self.scene_paths
+			.get(cid)
+			.map(Vec::as_slice)
+			.unwrap_or_default()
+	}
+
 	/// Whether one of this package's scenes or files is the blob `cid`, so
 	/// its repo holds it.
 	pub fn holds(&self, cid: &Cid) -> bool {
-		self.scenes
-			.0
-			.values()
-			.any(|scene| scene.record.uri.rkey().as_str() == cid.as_str())
-			|| self.files.0.values().any(|blob| &blob.cid == cid)
+		self.scene_paths.contains_key(cid) || self.blob_paths.contains_key(cid)
 	}
 
 	/// The path whose scene or file is the blob `cid`, for an error to name.
 	pub fn path_of(&self, cid: &Cid) -> String {
-		self.scenes
-			.0
-			.iter()
-			.find(|(_, scene)| scene.record.uri.rkey().as_str() == cid.as_str())
-			.map(|(path, _)| path)
-			.or_else(|| {
-				self.files
-					.0
-					.iter()
-					.find(|(_, blob)| &blob.cid == cid)
-					.map(|(path, _)| path)
-			})
+		self.documents_of(cid)
+			.first()
+			.or_else(|| self.blob_paths.get(cid))
 			.map(|path| path.to_string())
 			.unwrap_or_else(|| cid.to_string())
 	}

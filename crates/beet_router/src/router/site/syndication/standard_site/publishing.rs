@@ -952,9 +952,8 @@ impl PublishingQuery<'_, '_> {
 		};
 		let (package, registry) = (linked.package(), self.types.read());
 		package
+			.files()
 			.scenes()
-			.0
-			.iter()
 			.filter(|(document, _)| *document != package.entry())
 			.map(|(document, scene)| {
 				FrontmatterMirror::new(document.clone(), &scene.meta, &registry)

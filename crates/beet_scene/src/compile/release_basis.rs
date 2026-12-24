@@ -45,8 +45,8 @@ pub enum ReleaseBasis {
 }
 
 impl ReleaseBasis {
-	/// What `body`, a package record's or a release's with its scenes in
-	/// `repo`, is to `newest`, the newest release and the repo holding it. A
+	/// What `body`, a package record's or a release's holding `files`, its
+	/// scenes in `repo`, is to `newest`, the newest release and the repo holding it. A
 	/// newest release that does not read is a break saying so, since nothing
 	/// shows the two compatible.
 	///
@@ -55,50 +55,102 @@ impl ReleaseBasis {
 	pub async fn of(
 		repo: &Pds,
 		body: &EntityBodyRecord,
+		files: &FileIndex,
 		newest: Option<(&Pds, &RecordEntry)>,
 	) -> Result<Self> {
-		PackageContent::of(body)?;
+		PackageContent::of(body, files)?;
 		let Some((newest_repo, entry)) = newest else {
 			return Self::First.xok();
 		};
 		let newest = PackageReleaser::version_of(entry)?;
-		match EntityBodyRecord::try_from(entry.value.clone())
-			.and_then(|body| PackageContent::of(&body).map(|_| body))
-		{
-			Ok(before) => {
-				Self::between(newest, (newest_repo, &before), (repo, body))
-					.await
+		let before = match EntityBodyRecord::try_from(entry.value.clone()) {
+			Ok(before) => Self::released(newest_repo, before).await?,
+			Err(why) => Err(why),
+		};
+		match before {
+			Ok((before, released)) => {
+				Self::between(
+					newest,
+					(newest_repo, &before, &released),
+					(repo, body, files),
+				)
+				.await
 			}
-			Err(why) => Self::Changed {
-				newest,
-				changes: SurfaceDiff::unreadable(why),
-			}
-			.xok(),
+			Err(why) => Self::unreadable(newest, why).xok(),
 		}
 	}
 
-	/// What `after` is to `before`, the release at `newest`, each a body and
-	/// the repo holding its scenes.
+	/// What `after` is to `before`, the release at `newest`, each a body, its
+	/// files and the repo holding its scenes. A release naming no root folder
+	/// holds nothing to compare with, so it is a break saying so.
 	///
 	/// ## Errors
 	/// Errors when either repo cannot be read, either body does not read, or
 	/// a scene `after` names does not.
 	pub async fn between(
 		newest: Version,
-		(before_repo, before): (&Pds, &EntityBodyRecord),
-		(after_repo, after): (&Pds, &EntityBodyRecord),
+		(before_repo, before, files_before): (
+			&Pds,
+			&EntityBodyRecord,
+			&FileIndex,
+		),
+		(after_repo, after, files_after): (&Pds, &EntityBodyRecord, &FileIndex),
 	) -> Result<Self> {
-		if PackageContent::of(before)? == PackageContent::of(after)? {
+		if before.try_get::<RootFolder>()?.is_none() {
+			return Self::unreadable(
+				newest,
+				bevyhow!("it names no root folder"),
+			)
+			.xok();
+		}
+		if PackageContent::of(before, files_before)?
+			== PackageContent::of(after, files_after)?
+		{
 			return Self::Unchanged { newest }.xok();
 		}
-		let changes = match PackageSurface::read(before_repo, before).await? {
+		match PackageSurface::read(before_repo, before, files_before).await? {
 			Ok(before) => {
-				let after = PackageSurface::read(after_repo, after).await??;
-				SurfaceDiff::between(&before, &after).await
+				let after =
+					PackageSurface::read(after_repo, after, files_after)
+						.await??;
+				Self::Changed {
+					newest,
+					changes: SurfaceDiff::between(&before, &after).await,
+				}
 			}
-			Err(why) => SurfaceDiff::unreadable(why),
+			Err(why) => Self::unreadable(newest, why),
+		}
+		.xok()
+	}
+
+	/// A break from `newest`, which does not read for the reason `why`.
+	fn unreadable(newest: Version, why: BevyError) -> Self {
+		Self::Changed {
+			newest,
+			changes: SurfaceDiff::unreadable(why),
+		}
+	}
+
+	/// The release `body` in `repo` and its files; the inner error says why
+	/// one that can be reached does not read.
+	///
+	/// ## Errors
+	/// Errors when `repo` cannot be read.
+	async fn released(
+		repo: &Pds,
+		body: EntityBodyRecord,
+	) -> Result<Result<(EntityBodyRecord, FileIndex)>> {
+		if let Err(why) = body.try_get::<RootFolder>() {
+			return Err(why).xok();
+		}
+		let files = match FolderStore::new(repo.clone()).files_of(&body).await {
+			Ok(files) => files,
+			Err(why) if why.is::<FolderMissing>() => return Err(why).xok(),
+			Err(why) => return Err(why),
 		};
-		Self::Changed { newest, changes }.xok()
+		PackageContent::of(&body, &files)
+			.map(|_| (body, files))
+			.xok()
 	}
 
 	/// The version a release takes, `declared` a floor: the newest release's

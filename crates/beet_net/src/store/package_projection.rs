@@ -14,7 +14,8 @@ use core::ops::Range;
 /// as files an agent greps and a reviewer diffs.
 ///
 /// ```text
-/// package.json              the package record, `Scenes`, `Files` and `LoadSets` by path, cids inside
+/// package.json              the package record
+/// index.json                every file by path: its blob, and a document's scene, metadata and load set, cids inside
 /// files/<path>              each file of the branch, its bytes as written
 /// scenes/<path>.json        each document's scene as its source compiles: { "meta": its scene record, "body": its scene body }
 /// resolved/<path>.json      each document's scene with the branch's patches laid over it, as a release freezes it
@@ -57,8 +58,7 @@ pub struct PackageProjection {
 struct ProjectedRecord {
 	/// The record as the protocol's json writes it, maps sorted.
 	value: Value,
-	files: Files,
-	scenes: Scenes,
+	files: FileIndex,
 	/// Each kept patch by the path it projects at.
 	patches: BTreeMap<FwdPath, KeptPatch>,
 	/// Every other record of the repo by the path it projects at.
@@ -80,6 +80,8 @@ impl PackageProjection {
 	pub const ID: &'static str = "projection";
 	/// The package record, as json.
 	pub const PACKAGE: FwdPath = fwd_path!("package.json");
+	/// Every file of the package by its path, as json: its folders flat.
+	pub const INDEX: FwdPath = fwd_path!("index.json");
 	/// The folder every file of the branch is under.
 	pub const FILES: FwdPath = fwd_path!("files");
 	/// The folder every document's scene is under.
@@ -92,8 +94,9 @@ impl PackageProjection {
 	pub const RECORDS: FwdPath = fwd_path!("records");
 	/// The collections of the compiled package itself, projected by path
 	/// rather than as records.
-	const COMPILED: [Nsid; 4] = [
+	const COMPILED: [Nsid; 5] = [
 		SceneRecord::COLLECTION,
+		FolderRecord::COLLECTION,
 		PackageRecord::COLLECTION,
 		BranchRecord::COLLECTION,
 		ReleaseRecord::COLLECTION,
@@ -173,8 +176,7 @@ impl PackageProjection {
 		let records = self.records(&patches).await?;
 		let record = ProjectedRecord {
 			value,
-			files: body.try_get::<Files>()?.unwrap_or_default(),
-			scenes: body.try_get::<Scenes>()?.unwrap_or_default(),
+			files: FolderStore::new(self.pds.clone()).files_of(&body).await?,
 			patches,
 			records,
 		};
@@ -216,9 +218,9 @@ impl PackageProjection {
 	/// Every path this projects, within the projection.
 	async fn paths(&self) -> Result<Vec<FwdPath>> {
 		let record = self.record().await?;
-		let mut paths = vec![Self::PACKAGE];
-		paths.extend(record.files.0.keys().map(|path| Self::FILES.join(path)));
-		for path in record.scenes.0.keys() {
+		let mut paths = vec![Self::PACKAGE, Self::INDEX];
+		paths.extend(record.files.paths().map(|path| Self::FILES.join(path)));
+		for (path, _) in record.files.scenes() {
 			let file = FwdPath::new(format!("{path}.json"))?;
 			paths.push(Self::SCENES.join(&file));
 			paths.push(Self::RESOLVED.join(&file));
@@ -236,8 +238,13 @@ impl PackageProjection {
 		if path == &Self::PACKAGE {
 			return Self::json(record.value).xsome().xok();
 		}
+		if path == &Self::INDEX {
+			let mut index = Value::from_serde(&record.files.0)?;
+			index.sort_maps();
+			return Self::json(index).xsome().xok();
+		}
 		if let Some(file) = path.strip_prefix(&Self::FILES) {
-			let Some(blob) = record.files.0.get(&file) else {
+			let Some(blob) = record.files.blob(&file) else {
 				return Ok(None);
 			};
 			return self.blob(&blob.cid).await?.xsome().xok();
@@ -265,7 +272,7 @@ impl PackageProjection {
 		else {
 			return Ok(None);
 		};
-		let Some(scene) = record.scenes.0.get(&document) else {
+		let Some(scene) = record.files.scene(&document) else {
 			return Ok(None);
 		};
 		match resolved {
@@ -311,7 +318,7 @@ impl PackageProjection {
 	/// The scene `scene` names as json: its scene record as `meta` and its
 	/// body as `body`.
 	async fn scene(&self, scene: &SceneRef) -> Result<Bytes> {
-		let rkey = scene.record.uri.rkey().clone();
+		let rkey = scene.record.rkey();
 		let entry = self
 			.pds
 			.get_record(&SceneRecord::COLLECTION, &rkey)
@@ -323,7 +330,7 @@ impl PackageProjection {
 				)
 			})?;
 		let meta = Value::from(entry.value);
-		let bytes = self.blob(&scene.body_cid()?).await?;
+		let bytes = self.blob(&scene.record.body).await?;
 		let body = MediaType::Postcard.deserialize::<SceneBody>(&bytes)?;
 		let mut scene = Map::default();
 		scene.insert("meta", meta);
@@ -538,15 +545,26 @@ mod test {
 			.put(&SceneRecord::accept(scene).unwrap().rkeyed())
 			.await
 			.unwrap();
-		let mut files = Files::default();
-		files.0.insert(fwd_path!("notes.txt"), notes);
-		let mut scenes = Scenes::default();
-		scenes.0.insert(fwd_path!("main.bsx"), SceneRef {
-			record: scene,
-			meta: default(),
-			heads: default(),
-			patched: None,
-		});
+		let source = pds
+			.upload_blob(b"<p>todos</p>".to_vec(), MediaType::Bsx)
+			.await
+			.unwrap();
+		let mut files = FileIndex::from_iter([
+			(fwd_path!("notes.txt"), notes),
+			(fwd_path!("main.bsx"), source),
+		]);
+		files.0.get_mut(&fwd_path!("main.bsx")).unwrap().scene =
+			Some(SceneRef {
+				record: SceneKey::of(&scene).unwrap(),
+				meta: default(),
+				heads: default(),
+				patched: None,
+			});
+		let root = FolderStore::new(pds.clone())
+			.write_files(files)
+			.await
+			.unwrap()
+			.unwrap();
 		let branch = Branch::new(name.clone(), BranchName::MAIN);
 		let package = EntityBodyRecord::new(PackageRecord::COLLECTION)
 			.with(&Provenance::default())
@@ -558,9 +576,7 @@ mod test {
 				Cid::new(Cid::DAG_CBOR, b"branch"),
 			)))
 			.unwrap()
-			.with(&files)
-			.unwrap()
-			.with(&scenes)
+			.with(&root)
 			.unwrap();
 		pds.put(&PackageRecord::accept(package).unwrap().rkeyed())
 			.await
@@ -573,7 +589,9 @@ mod test {
 	async fn lists_each_root_by_path() {
 		let (projection, _) = todos("projection-lists").await;
 		projection.list().await.unwrap().xpect_eq(vec![
+			fwd_path!("files/main.bsx"),
 			fwd_path!("files/notes.txt"),
+			fwd_path!("index.json"),
 			fwd_path!("package.json"),
 			fwd_path!("resolved/main.bsx.json"),
 			fwd_path!("scenes/main.bsx.json"),
@@ -666,8 +684,8 @@ mod test {
 			.xpect_contains(r#""done": false"#);
 	}
 
-	/// A file reads as written, and the package record as json naming its
-	/// documents by path.
+	/// A file reads as written, the package record as json, and the index
+	/// names every file by path, its folders flat.
 	#[beet_core::test]
 	async fn reads_files_and_the_package_record() {
 		let (projection, _) = todos("projection-reads").await;
@@ -677,9 +695,15 @@ mod test {
 			.unwrap()
 			.to_vec()
 			.xpect_eq(b"beets".to_vec());
-		let package = projection.get(&fwd_path!("package.json")).await.unwrap();
-		String::from_utf8(package.to_vec())
-			.unwrap()
+		let text = async |path: FwdPath| {
+			let bytes = projection.get(&path).await.unwrap();
+			String::from_utf8(bytes.to_vec()).unwrap()
+		};
+		text(fwd_path!("package.json"))
+			.await
+			.xpect_contains("org.beet.core#rootFolder");
+		text(fwd_path!("index.json"))
+			.await
 			.xpect_contains("\"main.bsx\"")
 			.xpect_contains("\"notes.txt\"");
 	}

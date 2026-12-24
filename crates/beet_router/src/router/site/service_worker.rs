@@ -92,22 +92,22 @@ impl ServiceWorker {
 	/// naming the verb that builds one.
 	pub(crate) async fn respond(
 		&self,
-		files: &Files,
+		files: &FileIndex,
 		repo: Option<&PackageRepo>,
 	) -> Result<Response> {
 		let wasm = self.file(Platform::WASM);
-		let digest =
-			files.0.get(&wasm).map(|blob| blob.cid.clone()).ok_or_else(
-				|| {
-					HttpError::new(
-						StatusCode::NOT_FOUND,
-						format!(
-							"no service worker build at `{wasm}`: `beet \
+		let digest = files
+			.blob(&wasm)
+			.map(|blob| blob.cid.clone())
+			.ok_or_else(|| {
+				HttpError::new(
+					StatusCode::NOT_FOUND,
+					format!(
+						"no service worker build at `{wasm}`: `beet \
 						 build-runtimes` builds it, then compile again"
-						),
-					)
-				},
-			)?;
+					),
+				)
+			})?;
 		Response::ok_body(
 			self.script(BootstrapConfig::get(), repo, digest.as_str())?,
 			MediaType::Javascript,

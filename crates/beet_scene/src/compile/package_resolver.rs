@@ -519,6 +519,14 @@ pub(crate) mod test {
 				.unwrap()
 				.value
 		}
+
+		/// Every file of `name`'s `main`, as compiled.
+		pub async fn files(&self, name: &str) -> FileIndex {
+			FolderStore::new(self.pds.package_space(name).unwrap())
+				.files_of(self.package_record(name).await.body())
+				.await
+				.unwrap()
+		}
 	}
 
 	/// A directory knowing every account of `accounts`.
@@ -905,7 +913,11 @@ pub(crate) mod test {
 			.to_string()
 			.xpect_contains("/org.beet.package/gadgets:main");
 		// main, the card, its badge, the dial
-		record.body().get::<LoadSets>().unwrap().0[&fwd_path!("main.bsx")]
+		alice
+			.files("todos")
+			.await
+			.load_set(&fwd_path!("main.bsx"))
+			.unwrap()
 			.scenes
 			.len()
 			.xpect_eq(4);
@@ -970,14 +982,13 @@ pub(crate) mod test {
 			.compile("todos/main.bsx", &directory)
 			.await
 			.unwrap();
-		let record = alice.package_record("todos").await;
-		let scene =
-			&record.body().get::<Scenes>().unwrap().0[&fwd_path!("main.bsx")];
+		let files = alice.files("todos").await;
+		let scene = files.scene(&fwd_path!("main.bsx")).unwrap();
 		alice
 			.pds
 			.package_space("todos")
 			.unwrap()
-			.get::<SceneRecord>(scene.record.uri.rkey())
+			.get::<SceneRecord>(&scene.record.rkey())
 			.await
 			.unwrap()
 			.unwrap()
@@ -1117,7 +1128,7 @@ pub(crate) mod test {
 			.compile("todos/main.bsx", &directory)
 			.await
 			.unwrap();
-		let before = alice.package_record("todos").await;
+		let before = alice.files("todos").await;
 		let card = widgets("1.1.0").remove(1).1;
 		bob.remove("widgets/ui/Card.bsx")
 			.await
@@ -1140,10 +1151,9 @@ pub(crate) mod test {
 			.unwrap();
 		let after = alice.package_record("todos").await;
 		before
-			.body()
-			.get::<Scenes>()
-			.unwrap()
-			.xpect_eq(after.body().get::<Scenes>().unwrap());
+			.scenes()
+			.collect::<Vec<_>>()
+			.xpect_eq(alice.files("todos").await.scenes().collect::<Vec<_>>());
 		after.body().get::<Dependencies>().unwrap().0
 			[&PackageName::parse("widgets").unwrap()]
 			.resolved

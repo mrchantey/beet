@@ -67,8 +67,8 @@ impl core::fmt::Display for DependencyName {
 }
 
 impl PackageSurface {
-	/// The surface of `body`, a package record's or a release's, the scene
-	/// records it names read from `repo`; the inner error says why one that
+	/// The surface of `body`, a package record's or a release's holding
+	/// `files`, the scene records they name read from `repo`; the inner error says why one that
 	/// can be reached does not read, ie a component this binary no longer
 	/// decodes.
 	///
@@ -77,9 +77,10 @@ impl PackageSurface {
 	pub async fn read(
 		repo: &Pds,
 		body: &EntityBodyRecord,
+		files: &FileIndex,
 	) -> Result<Result<Self>> {
 		// what the package's own record holds
-		let mut reader = match SurfaceReader::new(body) {
+		let mut reader = match SurfaceReader::new(body, files) {
 			Ok(reader) => reader,
 			Err(err) => return Ok(Err(err)),
 		};
@@ -89,8 +90,13 @@ impl PackageSurface {
 		while !wanted.is_empty() {
 			let records =
 				async_ext::try_join_all(wanted.into_iter().map(|path| {
-					let scene = reader.scenes.0[&path].record.clone();
+					let scene = files
+						.scene(&path)
+						.map(|scene| repo.scene_ref(&scene.record));
 					async move {
+						let scene = scene.ok_or_else(|| {
+							bevyhow!("`{path}` is no document of the package")
+						})?;
 						repo.get_record(
 							&SceneRecord::COLLECTION,
 							scene.uri.rkey(),
@@ -111,11 +117,9 @@ impl PackageSurface {
 
 /// A surface being read: the package record's part, and each scene record
 /// read so far.
-struct SurfaceReader {
+struct SurfaceReader<'a> {
 	names: ExportedNames,
-	files: Files,
-	scenes: Scenes,
-	load_sets: LoadSets,
+	files: &'a FileIndex,
 	routes: MountedRoutes,
 	inputs: RequestInputs,
 	dependencies: Dependencies,
@@ -124,17 +128,14 @@ struct SurfaceReader {
 	documents: BTreeMap<FwdPath, EntityBodyRecord>,
 }
 
-impl SurfaceReader {
-	fn new(body: &EntityBodyRecord) -> Result<Self> {
-		let files = body.try_get::<Files>()?.unwrap_or_default();
+impl<'a> SurfaceReader<'a> {
+	fn new(body: &EntityBodyRecord, files: &'a FileIndex) -> Result<Self> {
 		Self {
 			names: body
 				.try_get::<Exports>()?
 				.unwrap_or_default()
-				.names(&files)?,
+				.names(files)?,
 			files,
-			scenes: body.try_get()?.unwrap_or_default(),
-			load_sets: body.try_get()?.unwrap_or_default(),
 			routes: body.try_get()?.unwrap_or_default(),
 			inputs: body.try_get()?.unwrap_or_default(),
 			dependencies: body.try_get()?.unwrap_or_default(),
@@ -149,7 +150,7 @@ impl SurfaceReader {
 		self.names
 			.iter()
 			.map(|(_, path)| path)
-			.filter(|path| self.scenes.0.contains_key(*path))
+			.filter(|path| self.files.scene(path).is_some())
 			.cloned()
 			.collect()
 	}
@@ -191,7 +192,7 @@ impl SurfaceReader {
 		named
 			.into_iter()
 			.filter(|path| {
-				self.scenes.0.contains_key(path)
+				self.files.scene(path).is_some()
 					&& !self.documents.contains_key(path)
 			})
 			.collect::<BTreeSet<_>>()
@@ -217,9 +218,9 @@ impl SurfaceReader {
 		let mut files = BTreeMap::new();
 		let mut documents = BTreeMap::new();
 		for (_, path) in self.names.iter() {
-			if self.scenes.0.contains_key(path) {
+			if self.files.scene(path).is_some() {
 				documents.insert(path.clone(), self.document(path, &schemas)?);
-			} else if let Some(blob) = self.files.0.get(path) {
+			} else if let Some(blob) = self.files.blob(path) {
 				files.insert(path.clone(), blob.mime_type.clone());
 			}
 		}
@@ -255,9 +256,8 @@ impl SurfaceReader {
 			routes: self.routes.0.get(path).cloned().unwrap_or_default(),
 			inputs,
 			requires: match self
-				.load_sets
-				.0
-				.get(path)
+				.files
+				.load_set(path)
 				.and_then(|set| set.requires.as_ref())
 			{
 				Some(condition) => {
@@ -272,9 +272,9 @@ impl SurfaceReader {
 
 	/// Each dependency's document `roots` name, through the documents of the
 	/// package they name.
-	fn dependencies_of<'a>(
+	fn dependencies_of<'b>(
 		&self,
-		roots: impl Iterator<Item = &'a ValueSchema>,
+		roots: impl Iterator<Item = &'b ValueSchema>,
 		schemas: &SchemaRegistry,
 	) -> Result<BTreeMap<DependencyName, Version>> {
 		let mut found = BTreeMap::new();

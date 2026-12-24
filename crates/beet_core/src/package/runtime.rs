@@ -6,7 +6,7 @@
 //! A runtime is a name, a [`Platform`] and the cargo features of the binary
 //! crate it is built with. Its build lives in the package at
 //! `runtime/<name>/<platform>/`, a file like any other: the compile lists it
-//! in the record's [`Files`] by content, so whatever serves or runs it reads
+//! in its [`FileIndex`] by content, so whatever serves or runs it reads
 //! bytes that hash to the cid the record names, or refuses.
 //!
 //! ```mermaid

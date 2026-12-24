@@ -190,7 +190,7 @@ impl Export {
 	/// ## Errors
 	/// Errors on a name or path holding more than one `*`, and a name holding
 	/// a `*` its path does not.
-	pub fn names(&self, files: &Files) -> Result<Vec<(FwdPath, FwdPath)>> {
+	pub fn names(&self, files: &FileIndex) -> Result<Vec<(FwdPath, FwdPath)>> {
 		let name = self.exported_name();
 		let path = self.pattern();
 		let stars = |text: &str| text.matches('*').count();
@@ -236,7 +236,7 @@ impl Export {
 	/// ## Errors
 	/// Errors as [`names`](Self::names) does, and on an export naming no
 	/// file outside every output folder.
-	pub fn check(&self, files: &Files, derived: &DerivedFolders) -> Result {
+	pub fn check(&self, files: &FileIndex, derived: &DerivedFolders) -> Result {
 		if !self.names(files)?.is_empty() {
 			return Ok(());
 		}
@@ -377,7 +377,7 @@ impl Exports {
 	/// ## Errors
 	/// Errors as [`Export::names`] does, and on two exports giving one name to
 	/// two files, an ambiguity.
-	pub fn names(&self, files: &Files) -> Result<ExportedNames> {
+	pub fn names(&self, files: &FileIndex) -> Result<ExportedNames> {
 		let mut names = ExportedNames::default();
 		for (name, path) in &self.0 {
 			names.insert(&Export::new(name.clone(), path.clone()), files)?;
@@ -386,7 +386,7 @@ impl Exports {
 	}
 }
 
-/// What a package's [`Exports`] give over its [`Files`]: each exported name
+/// What a package's [`Exports`] give over its files: each exported name
 /// to the file behind it, the namespace a dependent names it by. Names are
 /// exact after mapping, an extension left off completing as a file's does.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -398,7 +398,7 @@ impl ExportedNames {
 	/// ## Errors
 	/// Errors as [`Export::names`] does, and when a name is already another
 	/// file's.
-	pub fn insert(&mut self, export: &Export, files: &Files) -> Result {
+	pub fn insert(&mut self, export: &Export, files: &FileIndex) -> Result {
 		for (name, file) in export.names(files)? {
 			match self.0.get(&name) {
 				Some(other) if other != &file => bevybail!(
@@ -421,7 +421,10 @@ impl ExportedNames {
 
 	/// Every name `name` may mean with its extension left off.
 	pub fn completions(&self, name: &FwdPath) -> Vec<FwdPath> {
-		Files::completions_among(self.0.keys(), name)
+		FileIndex::completions_among(
+			self.0.range(name.clone()..).map(|(name, _)| name),
+			name,
+		)
 	}
 
 	/// Every name, in order.

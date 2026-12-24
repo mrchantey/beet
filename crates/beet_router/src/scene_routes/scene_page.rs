@@ -80,7 +80,9 @@ impl ScenePage {
 	/// `caller`, the route serving them, carrying the request's extensions and
 	/// body ([`RequestContext::extensions`], [`RequestContext::body`]). One
 	/// document is activated onto the root itself, so it carries the
-	/// document's own components, several into a `<section>` each.
+	/// document's own components, several into a `<section>` each. Where the
+	/// package last failed to reload ([`ReloadFailure`]) the page says so
+	/// before its content, which is the last that did.
 	pub(crate) async fn serve(
 		caller: &AsyncEntity,
 		request: Request,
@@ -145,6 +147,18 @@ impl ScenePage {
 							}
 						}
 					}
+					let failure = world
+						.with_state::<AncestorQuery<&ReloadFailure>, _>(
+							|failures| failures.get(route).ok().cloned(),
+						);
+					if let Some(failure) = failure {
+						let notice = world
+							.spawn_template(rsx! {
+								<ReloadNotice reason=failure.reason/>
+							})?
+							.id();
+						world.entity_mut(content).insert_children(0, &[notice]);
+					}
 					// the instances its build queued land inside the scope, so a
 					// `RequestProps` among them captures this request
 					world.flush();
@@ -167,11 +181,65 @@ impl ScenePage {
 	}
 }
 
+/// Says that a page is its package's last good version, the package having
+/// since failed to reload for `reason`.
+#[template]
+pub fn ReloadNotice(#[prop] reason: SmolStr) -> impl Bundle {
+	rsx! {
+		<aside role="alert" {Classes::new([classes::CARD_FILLED])}>
+			<p {Classes::new([classes::ERROR_TEXT])}>
+				"This page is out of date: its package failed to reload."
+			</p>
+			<pre><code>{reason}</code></pre>
+		</aside>
+	}
+}
+
 #[cfg(all(test, feature = "compile"))]
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_scene::prelude::*;
+
+	/// A page of a package that failed to reload says so and why, over its
+	/// last good content.
+	#[beet_core::test]
+	async fn a_page_says_its_package_failed_to_reload() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, &[
+			("page.md", "# as written"),
+			(
+				"main.bsx",
+				r#"<Router><Route path="page" {ScenePage{document:"page.md"}}/></Router>"#,
+			),
+		])
+		.await;
+		let page = async |world: &mut World| {
+			world
+				.entity_mut(root)
+				.exchange(
+					Request::get("page")
+						.with_header::<header::Accept>(vec![MediaType::Html]),
+				)
+				.await
+				.unwrap_str()
+				.await
+		};
+		page(&mut world)
+			.await
+			.xpect_contains("as written")
+			.xnot()
+			.xpect_contains("failed to reload");
+		world.entity_mut(root).insert(ReloadFailure {
+			reason: "a record is too large".into(),
+		});
+		page(&mut world)
+			.await
+			.xpect_contains("as written")
+			.xpect_contains("failed to reload")
+			.xpect_contains("a record is too large");
+	}
 
 	/// A page whose root is an instance, of a document holding an instance
 	/// of its own, renders: the instance built onto the page's root authors

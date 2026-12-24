@@ -73,7 +73,10 @@ mod test {
 			),
 		])
 		.await;
-		package.scenes.0[&fwd_path!("presentations/index.md")]
+		package
+			.files
+			.scene(&fwd_path!("presentations/index.md"))
+			.unwrap()
 			.meta
 			.get(FolderMeta::DEF.as_str())
 			.unwrap()

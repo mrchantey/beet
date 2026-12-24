@@ -1,7 +1,7 @@
 //! The identity of a branch and what a branch holds: [`Branch`],
-//! [`SourceBranch`], [`SourceCommit`], [`EntryDocument`] and [`Files`].
+//! [`SourceBranch`], [`SourceCommit`] and [`EntryDocument`], beside the
+//! [`RootFolder`] its files are under.
 use crate::prelude::*;
-use alloc::collections::BTreeMap;
 
 /// `org.beet.core#branch`, the identity of a branch record and of the package
 /// record compiled from it, rkey `<package>:<branch>`, ie `todos:main`.
@@ -98,7 +98,7 @@ impl core::fmt::Display for SourceCommit {
 }
 
 /// `org.beet.core#entryDocument`, on a branch record, a package record and a
-/// release: the document a runtime activates, its path in [`Files`], ie
+/// release: the document a runtime activates, its path in the package, ie
 /// `main.bsx`. Named because a runtime given a scope and a package name has
 /// nothing else to find it by, and because one folder may hold several
 /// entries (`main-v1.bsx`, `main-v2.bsx`), the one compiled being the one
@@ -116,55 +116,3 @@ impl core::fmt::Display for SourceCommit {
 )]
 #[reflect(Component, LexiconDef, Serialize, Deserialize)]
 pub struct EntryDocument(pub FwdPath);
-
-/// `org.beet.core#files`, on a branch record, a package record and a release:
-/// every file of the package by its path, extension kept, so `Card.bsx` and
-/// `Card.md` are two files, each naming its blob. A file whose media type has
-/// a parser is a document and compiles into a scene; any other is loaded as
-/// its blob. Holding a [`BlobRef`] is what keeps each retained.
-#[derive(
-	Debug,
-	Default,
-	Clone,
-	PartialEq,
-	Eq,
-	Component,
-	Reflect,
-	LexiconDef,
-	Serialize,
-	Deserialize,
-)]
-#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct Files(pub BTreeMap<FwdPath, BlobRef>);
-
-impl Files {
-	/// Every path that names `path` with its extension left off, ie
-	/// `layouts/Article.bsx` for `layouts/Article`: the file itself where it
-	/// exists, else every file of that stem.
-	pub fn completions(&self, path: &FwdPath) -> Vec<FwdPath> {
-		Self::completions_among(self.0.keys(), path)
-	}
-
-	/// [`completions`](Self::completions) of `path` among `paths`, any set
-	/// of names a reference may take, ie a dependency's exported names.
-	pub fn completions_among<'a>(
-		paths: impl IntoIterator<Item = &'a FwdPath>,
-		path: &FwdPath,
-	) -> Vec<FwdPath> {
-		let prefix = format!("{path}.");
-		let mut found = Vec::new();
-		for candidate in paths {
-			if candidate == path {
-				return vec![path.clone()];
-			}
-			if candidate
-				.as_str()
-				.strip_prefix(prefix.as_str())
-				.is_some_and(|extension| !extension.contains('/'))
-			{
-				found.push(candidate.clone());
-			}
-		}
-		found
-	}
-}
