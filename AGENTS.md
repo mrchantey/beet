@@ -26,7 +26,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Request params, `--help`, strict and lenient url spaces: `crates/beet_router/README.md`, "Params"
 - Styling: `crates/beet_ui/src/style/mod.rs`
 - Scene editing (tree, inspector, entity and component pickers): `crates/beet_ui/src/widgets/scene_editor/mod.rs`
-- Rendering (web + charcell): the `beet-rendering` skill
+- Rendering (web + charcell): `.agents/skills/beet-rendering`
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
 - Vector pictures (`SvgValue`, typed shapes, tweens): `crates/beet_vector/README.md`, making one: `.agents/skills/animate-picture`; networks, stocks and loops (`NetworkView`): its "Networks"; `Timeline`, its edits and sampler: `crates/beet_scene/src/timeline/mod.rs`; `Paint` and inline declarations: `crates/beet_ui/src/style/mod.rs`; eases and curves: `crates/beet_core/src/curve/mod.rs`
 - Formulas in a table's cells (`data-formula`, `=Price * Qty` in markdown): `crates/beet_ui/src/formula/mod.rs`
@@ -70,7 +70,8 @@ Situational cheatsheets, read before touching the subsystem:
 - Continue `long().method().chains()` rather than storing temporaries; the `xtend.rs` blanket traits assist: `.xmap()` is `.map()` for any type, `bar(bazz).xmap(foo)` not `foo(bar(bazz))`, `.xok(foo)` not `Ok(foo)`.
 - Getters/setters: `#[derive(Get,Set,SetWith)]`, never by hand, adjusting the macros for a new use case. A validated string newtype over `SmolStr` derives `StringPrimitive`, its `parse` the one way in, never a `Default` its `parse` refuses.
 - Utility modules have the `_ext` suffix, are reexported as `pub mod`, and callers keep the qualifier: `async_ext::do_async_thing().await`.
-- Free items: a top-level `pub fn`/`pub const`/`pub static` lives only in a `*_ext` module, a sanctioned namespace module, a `#[template]` constructor or generated code, everything else an associated item or not pub; visibility is private until needed: the `beet-audit-free-fns` skill.
+- Free items: a top-level `pub fn`/`pub const`/`pub static` lives only in a `*_ext` module, a sanctioned namespace module, a `#[template]` constructor or generated code, everything else an associated item or not pub; visibility is private until needed: `.agents/skills/beet-audit-free-fns`.
+- A downstream, a repository whose Cargo manifest depends on beet, follows this file and these skills. It takes the `beet` facade, never an individual crate (`#[action]` and `#[template]` expand to `beet::` paths), bevy as `beet::exports::bevy`, and tests with `#[beet::test]` and `#[cfg(test)] beet::test_main!()`. Upstream only what beet's existing model already wants, saying which concept it extends, never for a downstream's need alone.
 - git: never create branches or make commits unless explicitly told to, whatever the checkout state; keep things as unstaged changes.
 - never pass through bundles unnecessarily: `fn default_router(bundle: impl Bundle) -> impl Bundle` is pointless and obscures the signature
 - Unless explicitly told to, never create extension methods on `App`, `World`, `EntityRef`, `Commands` or their async/mut counterparts: a registration is an installer, the type or value deciding what it registers, `app.install_types::<Route>()`, `app.install(LeafletRenderer)` (`crates/beet_core/src/bevy_utils/install.rs`).

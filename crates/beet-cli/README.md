@@ -86,6 +86,8 @@ fn main() -> AppExit {
 }
 ```
 
+Its features include `beet/compile`: without the compiler a source entry, ie `main.bsx`, loads only from a compiled form beside it.
+
 It then has the same entry resolution, load and process lifecycle this binary has. What it does NOT get is the dev commands below (`run-wasm`, `build-wasm`, `check`, `export-pdf`, …), which are `CliCommandsPlugin` and live here; this binary adds it alongside its other plugins, exactly as a downstream binary adds its own plugin.
 
 ## Development
