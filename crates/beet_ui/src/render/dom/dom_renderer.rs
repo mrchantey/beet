@@ -153,8 +153,9 @@ impl DomRenderer {
 		DomPainter::element_matches(element, tag, namespace.as_deref())
 	}
 
-	/// Tags the DOM sink never paints: the head is the served page's, a
-	/// script has already run, and a style is baked into that head.
+	/// Tags the DOM sink never paints: a script has already run, a style is
+	/// baked into the head, and the head is the served page's, an element of
+	/// it [bound in place](DomPainter::bind_head) at most.
 	pub(super) fn is_skipped(tag: &str) -> bool {
 		matches!(tag, "head" | "script" | "style")
 	}
@@ -280,6 +281,8 @@ struct DomPainter<'w> {
 	/// The value of the `<select>` being painted fresh, for the `<option>`
 	/// it names; an adopted select's served options already carry theirs.
 	select_value: Option<String>,
+	/// Whether the walk is within the `<head>`.
+	in_head: bool,
 	/// The class each element carrying an [`InlineTokens`] wears, as the
 	/// string sink writes it.
 	inline_classes: HashMap<Entity, ClassName>,
@@ -308,6 +311,7 @@ impl<'w> DomPainter<'w> {
 			edits: default(),
 			adoption: default(),
 			select_value: None,
+			in_head: false,
 			inline_classes: default(),
 			#[cfg(feature = "style")]
 			key_shortcuts: default(),
@@ -742,12 +746,76 @@ impl<'w> DomPainter<'w> {
 	}
 }
 
+/// The document's own elements, which no page paints and each binds where an
+/// attribute of it follows something.
+impl DomPainter<'_> {
+	/// Whether an attribute of `entity` follows anything, a record's field or a
+	/// component's.
+	fn has_bound_attribute(&self, entity: Entity) -> bool {
+		self.world
+			.get::<Attributes>(entity)
+			.into_iter()
+			.flat_map(|attributes| attributes.iter())
+			.any(|attribute| self.is_bound_attribute(attribute))
+	}
+
+	fn is_bound_attribute(&self, attribute: Entity) -> bool {
+		let attribute = self.world.entity(attribute);
+		attribute.contains::<FieldRef>()
+			|| attribute.contains::<UserFieldRef>()
+			|| attribute.contains::<ReflectFieldRef>()
+			|| attribute.contains::<ResourceFieldRef>()
+	}
+
+	/// Bind `entity` to `element` of the document, the attributes and the
+	/// entity of an earlier page no longer its own.
+	fn bind_document(
+		&mut self,
+		entity: Entity,
+		element: web_sys::Element,
+		view: &ElementView,
+	) {
+		self.adopt_attributes(entity, &element, view);
+		self.bind(entity, DomNode::document(element));
+	}
+
+	/// Bind an element of the head with a bound attribute to the served one it
+	/// is, the first of its tag with every other attribute it states. One the
+	/// served head lacks, ie that of a page navigated to, is never painted.
+	fn bind_head(&mut self, entity: Entity, view: &ElementView) {
+		let stated = view
+			.attributes
+			.iter()
+			.filter(|attribute| !self.is_bound_attribute(attribute.entity))
+			.map(|attribute| {
+				(attribute.key(), DomRenderer::text_of(attribute.value))
+			})
+			.collect::<Vec<_>>();
+		let children = document_ext::head().children();
+		let served = (0..children.length())
+			.filter_map(|index| children.item(index))
+			.find(|element| {
+				DomRenderer::shows_tag(element, view.tag())
+					&& stated.iter().all(|(key, text)| {
+						element.get_attribute(key).as_ref() == Some(text)
+					})
+			});
+		if let Some(element) = served {
+			self.bind_document(entity, element, view);
+		}
+	}
+}
+
 impl NodeVisitor for DomPainter<'_> {
 	fn skip_node(
 		&mut self,
 		cx: &VisitContext,
 		(_, _, element, ..): &NodeView,
 	) -> bool {
+		// the head holds nothing to paint, only what may follow something
+		if self.in_head {
+			return element.is_some() && !self.has_bound_attribute(cx.entity);
+		}
 		// a subtree already painted is reused where it stands in the walk
 		if let Ok(DomNode::Node(node)) =
 			self.bound.get_manual(self.world, cx.entity)
@@ -774,6 +842,10 @@ impl NodeVisitor for DomPainter<'_> {
 		else {
 			return false;
 		};
+		// the document's own, walked for what in it is bound
+		if tag == "head" {
+			return false;
+		}
 		// a skipped tag the served page carries is bound where it stands, so
 		// a later reconcile keeps it; one it lacks is never painted
 		if let Some(node) = self.take_if(|node| {
@@ -787,6 +859,9 @@ impl NodeVisitor for DomPainter<'_> {
 	}
 
 	fn visit_comment(&mut self, cx: &VisitContext, comment: &Comment) {
+		if self.in_head {
+			return;
+		}
 		// functional `bx` anchors paint; authoring comments never reach a page
 		if !comment.starts_with("bx") {
 			return;
@@ -814,8 +889,22 @@ impl NodeVisitor for DomPainter<'_> {
 
 	fn visit_element(&mut self, cx: &VisitContext, view: ElementView) {
 		match view.tag() {
+			_ if self.in_head => {
+				return self.bind_head(cx.entity, &view);
+			}
+			"head" => {
+				self.in_head = true;
+				return;
+			}
 			// the document's own: transparent, and the target stands in
-			"html" => return,
+			"html" => {
+				if self.has_bound_attribute(cx.entity)
+					&& let Some(root) = self.document.document_element()
+				{
+					self.bind_document(cx.entity, root, &view);
+				}
+				return;
+			}
 			"body" => {
 				let target = self.target.clone();
 				self.adopt_attributes(cx.entity, &target, &view);
@@ -867,9 +956,34 @@ impl NodeVisitor for DomPainter<'_> {
 	}
 
 	fn leave_element(&mut self, _cx: &VisitContext, element: &Element) {
-		if matches!(element.tag(), "html" | "body") {
+		match element.tag() {
+			"head" => self.in_head = false,
+			"html" | "body" => {}
+			_ if self.in_head => {}
+			_ => self.leave_painted(element),
+		}
+	}
+
+	fn visit_value(&mut self, cx: &VisitContext, value: &Value) {
+		if self.in_head {
 			return;
 		}
+		let text = value.to_string();
+		let node = match self.adopt_text(&text) {
+			Some(node) => node,
+			None => {
+				let node = self.document.create_text_node(&text);
+				self.place(&node);
+				node.into()
+			}
+		};
+		self.bind(cx.entity, DomNode::node(node));
+	}
+}
+
+impl DomPainter<'_> {
+	/// Close the frame of `element`, which the walk painted or adopted.
+	fn leave_painted(&mut self, element: &Element) {
 		let Some(frame) = self.frames.pop() else {
 			return;
 		};
@@ -883,19 +997,6 @@ impl NodeVisitor for DomPainter<'_> {
 			}) {
 			select.set_value(&value);
 		}
-	}
-
-	fn visit_value(&mut self, cx: &VisitContext, value: &Value) {
-		let text = value.to_string();
-		let node = match self.adopt_text(&text) {
-			Some(node) => node,
-			None => {
-				let node = self.document.create_text_node(&text);
-				self.place(&node);
-				node.into()
-			}
-		};
-		self.bind(cx.entity, DomNode::node(node));
 	}
 }
 

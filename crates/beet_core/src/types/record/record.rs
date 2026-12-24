@@ -187,6 +187,49 @@ pub trait FieldHost: 'static + Send + Sync {
 		current.xok()
 	}
 
+	/// Leave nothing of its own at `path`, over `base`, what is under it: what
+	/// `base` holds there, and where it holds nothing the key gone, with each
+	/// map that leaves empty. A field that is not there is left as it is.
+	///
+	/// ## Errors
+	/// Errors at an item of a list, which has no key to unset.
+	fn unset_field(
+		&mut self,
+		path: &[FieldSegment],
+		base: Option<&Value>,
+	) -> Result {
+		/// Whether anything of `value` is left once unset.
+		fn unset(
+			value: &mut Value,
+			path: &[FieldSegment],
+			base: Option<&Value>,
+		) -> Result<bool> {
+			let Some((segment, rest)) = path.split_first() else {
+				if let Some(base) = base {
+					*value = base.clone();
+				}
+				return base.is_some().xok();
+			};
+			let FieldSegment::ObjectKey(key) = segment else {
+				bevybail!("`{segment}` is an item of a list, which is no field to unset");
+			};
+			let Ok(map) = value.as_map_mut() else {
+				return true.xok();
+			};
+			let under = base.and_then(|base| base.get(key.as_str()));
+			if let Some(field) = map.get_mut(key)
+				&& !unset(field, rest, under)?
+			{
+				map.remove(key.as_str());
+			}
+			(base.is_some() || !map.is_empty()).xok()
+		}
+		if !unset(self.value_mut(), path, base)? {
+			*self.value_mut() = default();
+		}
+		Ok(())
+	}
+
 	/// Get a field by path, converting to type `T`.
 	///
 	/// ## Errors

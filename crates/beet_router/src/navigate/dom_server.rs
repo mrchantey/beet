@@ -5,6 +5,8 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(target_arch = "wasm32")]
+use beet_ui::prelude::PreBoot;
 
 /// The browser's server, the twin of [`TuiServer`](crate::prelude::TuiServer):
 /// a facet on its entity's [`RunningSet`] whose `--server=dom` boots the page

@@ -4,7 +4,8 @@
 //! [`RenameRecord`], [`SaveRecordAs`], [`RevertRecord`],
 //! [`CommitRecord`], [`ApplyRecord`] and [`CaptureRecord`], a draft's,
 //! [`SaveDraft`] and [`DiscardDraft`], a params-bound record's, [`ShareUrl`],
-//! the user's space's, [`ResetSpace`] and [`SyncSpace`], and the user's
+//! the user's space's, [`ResetSpace`] and [`SyncSpace`], the
+//! user's own fields of a component, [`EditUserField`], and the user's
 //! account's, [`SignIn`] and [`SignOut`]:
 //! triggered by whatever asks (a script's `target.create_record(..)`, a
 //! test, a widget) and answered by the runtime that keeps the package's
@@ -208,6 +209,37 @@ pub struct ShareUrl {
 	pub entity: Entity,
 	/// Where the answer goes, the link as text.
 	pub reply: EventReply<Result<Value>>,
+}
+
+/// Read or write what the user set of the nearest `component` above `entity`,
+/// where the user's own fields of it are kept: this site's, or a session's
+/// where its surface wears the component from there. The author's value and one
+/// set everywhere are never answered, only what a write here would replace.
+/// Its refusal is answered to whatever asked, never raised.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct EditUserField {
+	/// The entity asking, which finds the component.
+	pub entity: Entity,
+	/// The component's def id.
+	pub component: DefId,
+	/// The field of the component.
+	pub path: FieldPath,
+	/// What is done to it.
+	pub op: UserFieldOp,
+	/// Where the answer goes, the field as the user set it for a read and
+	/// `None` where they set none or it is written.
+	pub reply: EventReply<Result<Option<Value>>>,
+}
+
+/// What an [`EditUserField`] does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UserFieldOp {
+	/// Read the field.
+	Get,
+	/// Set it, whatever shows beneath.
+	Set(Value),
+	/// Unset it, so what is beneath shows.
+	Unset,
 }
 
 /// Discard everything the user's space on this device holds for the package

@@ -99,6 +99,9 @@ mod script_record;
 #[cfg(test)]
 pub(crate) mod test_ext;
 mod toast;
+// a user's own fields of a component, over `beet_scene`'s layers
+#[cfg(feature = "scene")]
+mod user_place;
 mod widget_plugin;
 
 pub use browser::*;
@@ -132,6 +135,8 @@ pub use script_picture::*;
 #[cfg(feature = "scripting")]
 pub use script_record::*;
 pub use toast::*;
+#[cfg(feature = "scene")]
+pub use user_place::*;
 pub use user_account_control::*;
 pub(crate) use widget_plugin::widget_plugin;
 // `button::Button` collides with bevy's deprecated `bevy::ui::widget::Button`,

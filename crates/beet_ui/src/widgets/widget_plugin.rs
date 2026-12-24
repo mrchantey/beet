@@ -154,6 +154,14 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// component kept as a row, ie named palettes
 	#[cfg(feature = "scene")]
 	app.install_types::<super::component_record::ComponentRecordPlugin>();
+	// what the user set of a component, bound by `$user:` and reached by a script
+	#[cfg(feature = "scene")]
+	app.add_observer(super::UserPlace::answer).add_systems(
+		RecordSync,
+		super::UserPlace::sync
+			.run_if(any_with_component::<UserFieldRef>)
+			.in_set(RecordSyncSet::Seed),
+	);
 	// the designer, a tool built from a document, and its rules
 	#[cfg(feature = "scene")]
 	{

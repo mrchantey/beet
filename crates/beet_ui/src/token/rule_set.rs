@@ -408,12 +408,9 @@ impl RuleSet {
 			.collect()
 	}
 
-	/// Whether `rule` is a scheme class rule, its selector the
-	/// `.light-scheme` or `.dark-scheme` class alone.
+	/// Whether `rule` is a scheme class rule.
 	fn is_scheme_rule(rule: &Rule) -> bool {
-		[ColorScheme::Light, ColorScheme::Dark]
-			.into_iter()
-			.any(|scheme| *rule.selector() == Selector::class(scheme.class()))
+		rule.selector().as_scheme().is_some()
 	}
 
 	/// Indices (into [`Self::rules`]) of `scheme`'s class rules matching

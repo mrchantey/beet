@@ -97,6 +97,11 @@ impl Lowering<'_> {
 				let param = Self::param_ref(binding)?;
 				self.insert(key, &param)
 			}
+			BindingSource::User => {
+				self.seed_value(key)?;
+				let field = self.user_ref(binding)?;
+				self.insert(key, &field)
+			}
 			BindingSource::Entity => {
 				self.seed_value(key)?;
 				if binding.address.attribute().is_some() {
@@ -166,6 +171,10 @@ impl Lowering<'_> {
 			BindingSource::Param => {
 				let param = Self::param_ref(binding)?;
 				self.insert(&key, &param)
+			}
+			BindingSource::User => {
+				let field = self.user_ref(binding)?;
+				self.insert(&key, &field)
 			}
 			BindingSource::Entity if binding.address.attribute().is_some() => {
 				self.bind_attribute(binding, &key, site)
@@ -336,6 +345,15 @@ impl Lowering<'_> {
 		ResourceFieldRef::new(
 			self.bound_type(binding)?,
 			binding.address.field().to_string(),
+		)
+		.xok()
+	}
+
+	/// The field of the user's a `$user` binding names.
+	fn user_ref(&self, binding: &BindingExpr) -> Result<UserFieldRef> {
+		UserFieldRef::new(
+			self.bound_type(binding)?,
+			binding.address.field().clone(),
 		)
 		.xok()
 	}

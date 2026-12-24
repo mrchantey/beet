@@ -427,21 +427,37 @@ impl Inspection {
 	/// Set `edited` at `reach` of the component `aimed` names.
 	async fn write(
 		world: &AsyncWorld,
-		_entity: Entity,
+		entity: Entity,
 		aimed: &Aimed,
 		reach: UserReach,
 		edited: Map,
 	) -> Result {
-		let target = aimed.target;
-		let def = aimed.def.clone();
-		let fields = world
-			.with(move |world: &mut World| {
-				UserFields::new(world, target, def, reach)
+		Self::place(world, entity, aimed, reach)
+			.await?
+			.edit(|fields| {
+				for (key, value) in edited {
+					fields.as_map_mut()?.insert(key, value);
+				}
+				OK
 			})
 			.await?;
-		let subject = world.entity(target);
-		fields.set(&subject, edited).await?;
-		Self::pinned(&subject, aimed).await
+		Self::pinned(&world.entity(aimed.target), aimed).await
+	}
+
+	/// Where the fields set at `reach` of the component `aimed` names are kept.
+	async fn place(
+		world: &AsyncWorld,
+		entity: Entity,
+		aimed: &Aimed,
+		reach: UserReach,
+	) -> Result<UserPlace> {
+		UserPlace::of(
+			&world.entity(entity),
+			aimed.target,
+			aimed.def.clone(),
+			reach,
+		)
+		.await
 	}
 
 	/// Copy the scheme a write to a [`Theme`] sets to the browser's
@@ -498,22 +514,30 @@ fn reset_fields(
 	};
 	let reach = Inspection::reach(record);
 	commands.queue_async_local(async move |world: AsyncWorld| -> Result {
-		let target = aimed.target;
-		let def = aimed.def.clone();
-		let fields = world
-			.with(move |world: &mut World| {
-				UserFields::new(world, target, def, reach)
-			})
-			.await?;
-		let subject = world.entity(target);
-		let reset = match reset {
-			InspectorReset::Field(key) => fields.unset(&subject, [key]).await,
-			InspectorReset::All => fields.clear(&subject).await,
-		};
-		let reset = match reset {
-			Ok(()) => Inspection::pinned(&subject, &aimed).await,
-			err => err,
-		};
+		let reset = async {
+			let place =
+				Inspection::place(&world, entity, &aimed, reach).await?;
+			match reset {
+				InspectorReset::Field(key) => {
+					place
+						.edit(|fields| {
+							fields.as_map_mut()?.remove(&key);
+							OK
+						})
+						.await
+				}
+				InspectorReset::All => {
+					place
+						.edit(|fields| {
+							fields.as_map_mut()?.clear();
+							OK
+						})
+						.await
+				}
+			}?;
+			Inspection::pinned(&world.entity(aimed.target), &aimed).await
+		}
+		.await;
 		Inspection::noted(&world, entity, reset.err()).await;
 		OK
 	});

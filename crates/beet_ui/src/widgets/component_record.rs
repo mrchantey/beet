@@ -10,7 +10,7 @@ use core::any::TypeId;
 /// Answers [`ApplyRecord`] and [`CaptureRecord`]. A row applied becomes the
 /// user's fields of the component where it stands at once, the fields it
 /// holds beyond its collection's defaults set and every other unset, as the
-/// inspector's edits write them ([`UserFields`]), so a palette and a hand
+/// inspector's edits write them ([`UserPlace`]), so a palette and a hand
 /// edit are one write and reset alike.
 ///
 /// ```html
@@ -76,13 +76,7 @@ impl InReach {
 					)
 				})?
 		};
-		let component_id = world
-			.components()
-			.get_id(type_id)
-			.ok_or_else(|| bevyhow!("no `{def}` is in reach of {subject}"))?;
-		let target = AncestorQuery::<()>::world_lineage(world, subject)
-			.into_iter()
-			.find(|ancestor| world.entity(*ancestor).contains_id(component_id))
+		let target = UserPlace::holder(world, subject, &def)
 			.ok_or_else(|| bevyhow!("no `{def}` is in reach of {subject}"))?;
 		Self {
 			target,
@@ -159,16 +153,17 @@ fn apply(ev: On<ApplyRecord>, mut commands: Commands) {
 			.unwrap_or_default();
 		let fields = set_fields(value, &default)?;
 		let reach = InReach::find(world, subject, &collection)?;
-		let user = UserFields::new(
-			world,
-			reach.target,
-			reach.def.clone(),
-			UserReach::Site,
-		)?;
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
-			let target = world.entity(reach.target);
-			user.replace(&target, fields).await?;
-			reach.pinned(&target).await
+			UserPlace::of(
+				&world.entity(subject),
+				reach.target,
+				reach.def.clone(),
+				UserReach::Site,
+			)
+			.await?
+			.replace(fields)
+			.await?;
+			reach.pinned(&world.entity(reach.target)).await
 		});
 		OK
 	});
