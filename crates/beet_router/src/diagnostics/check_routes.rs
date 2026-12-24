@@ -632,14 +632,7 @@ async fn build_and_scan(
 	let built = match route {
 		None => return Vec::new(),
 		Some(true) => PageRequest(entity).xok(),
-		Some(false) => {
-			world
-				.entity(entity)
-				.call::<Request, PageRequest>(Request::get(
-					path.with_leading_slash(),
-				))
-				.await
-		}
+		Some(false) => build_page(world, entity, &path).await,
 	};
 	match built {
 		Ok(PageRequest(content)) => {
@@ -694,6 +687,43 @@ async fn build_and_scan(
 		},
 	}
 }
+
+/// The page the route `entity` answers `path` with, everything it reads
+/// landed or failed, so what a scan finds never turns on which came first.
+///
+/// ## Errors
+/// Errors when the route does, or its page is still arriving after
+/// [`PAGE_DEADLINE`].
+async fn build_page(
+	world: &AsyncWorld,
+	entity: Entity,
+	path: &FwdPath,
+) -> Result<PageRequest> {
+	let page = world
+		.entity(entity)
+		.call::<Request, PageRequest>(Request::get(path.with_leading_slash()))
+		.await?;
+	match TemplatePending::settle_tree_before(
+		&world.entity(page.0),
+		PAGE_DEADLINE,
+	)
+	.await
+	{
+		Ok(()) => page.xok(),
+		Err(err) => {
+			let content = page.0;
+			world
+				.with(move |world: &mut World| {
+					despawn_ephemerals(world, content)
+				})
+				.await;
+			Err(err)
+		}
+	}
+}
+
+/// How long a page may take to land everything it reads.
+const PAGE_DEADLINE: Duration = Duration::from_secs(60);
 
 /// A [`DocMeta`](DiagnosticKind::DocMeta) diagnostic for each way the
 /// `content` root's [`DocMeta`] breaks the world's [`DocMetaRules`].
@@ -1584,6 +1614,67 @@ mod test {
 			.await
 			.unwrap();
 		check(&mut world, root).await.xmap(unmade).xpect_empty();
+	}
+
+	/// A page is checked once what it reads has landed or failed: a file that
+	/// is not there is an error every time, and a warning where a derivation
+	/// is yet to write it.
+	#[cfg(all(feature = "compile", feature = "quickjs"))]
+	#[beet_core::test]
+	async fn waits_for_what_a_page_reads() {
+		let mut world = check_world();
+		let store = test_package::store(&[
+			(
+				"main.bsx",
+				r#"<ScriptDerivation src="scripts/swatch.js" call="Swatch.files" folder="art"/><Router><RoutesFolder src="routes"/></Router>"#,
+			),
+			(
+				"scripts/swatch.js",
+				"const Swatch = { files: () => ({ 'swatch.svg': '<svg/>' }) };",
+			),
+			("routes/index.bsx", r#"<InlineSvg src="art/swatch.svg"/>"#),
+		])
+		.await;
+		test_package::load(&mut world, &store).await;
+		let router = world
+			.query_filtered::<Entity, With<Router>>()
+			.single(&world)
+			.unwrap();
+		let found = check(&mut world, router).await;
+		found.has_errors().xpect_false();
+		found
+			.diagnostics
+			.into_iter()
+			.filter(|diagnostic| diagnostic.route.is_some())
+			.map(|diagnostic| (diagnostic.kind, diagnostic.message))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![(
+				DiagnosticKind::MissingDerivedFile,
+				"names `art/swatch.svg`, a derived file not made yet: \
+				 `<Derive/>` makes it"
+					.to_string(),
+			)]);
+	}
+
+	/// A file a page reads that is not there, and that nothing derives, fails
+	/// the check every time.
+	#[beet_core::test]
+	async fn a_file_a_page_cannot_read_is_an_error() {
+		let mut world = check_world();
+		let router = world
+			.spawn((BlobStore::temp(), Router, children![
+				render_action::fixed_func_route("", || {
+					rsx! { <InlineSvg src="lost.svg"/> }
+				})
+			]))
+			.flush();
+		let report = check(&mut world, router).await;
+		report.diagnostics.len().xpect_eq(1);
+		report.diagnostics[0].is_error().xpect_true();
+		report.diagnostics[0]
+			.message
+			.as_str()
+			.xpect_contains("no document at `lost.svg`");
 	}
 
 	/// A runtime the package declares and never built is a warning naming

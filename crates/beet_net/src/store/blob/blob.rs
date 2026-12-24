@@ -32,6 +32,17 @@ pub struct Blob {
 	store: BlobStore,
 }
 
+/// No file is where a document names one, the error a caller matches to tell
+/// one not made yet from one that does not read.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("no document at `{path}` in `{store}`")]
+pub struct MissingDocument {
+	/// The path named, in the store.
+	pub path: FwdPath,
+	/// The store looked in, as it describes itself.
+	pub store: SmolStr,
+}
+
 impl Blob {
 	/// Create a new [`Blob`] from a provider and path.
 	pub fn new(store: BlobStore, path: FwdPath) -> Self { Self { path, store } }
@@ -53,7 +64,8 @@ impl Blob {
 	/// one file beside it of its name with an extension.
 	///
 	/// ## Errors
-	/// Errors when no file is, or several are.
+	/// Errors with a [`MissingDocument`] when no file is, and when several
+	/// are.
 	pub async fn complete(&self) -> Result<Self> {
 		if self.exists().await? {
 			return self.clone().xok();
@@ -73,11 +85,12 @@ impl Blob {
 			.collect::<Vec<_>>();
 		match found.as_slice() {
 			[found] => self.store.blob(found.clone()).xok(),
-			[] => bevybail!(
-				"no document at `{}` in `{}`",
-				self.path,
-				self.store.describe()
-			),
+			[] => MissingDocument {
+				path: self.path.clone(),
+				store: self.store.describe().into(),
+			}
+			.xmap(BevyError::from)
+			.xmap(Err),
 			found => bevybail!(
 				"`{}` names several documents, write its extension: {}",
 				self.path,
