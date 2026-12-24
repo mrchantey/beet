@@ -1,6 +1,5 @@
 //! [`PreBoot`]: what a served page runs before its wasm arrives, and what
 //! the world does with it once it has.
-use super::js_ext;
 use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
 

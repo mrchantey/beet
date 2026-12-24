@@ -8,11 +8,16 @@
 //! transport-shaped is what makes those backends swappable: a persistent runner
 //! or a pooled isolate is a change of transport, not a change of contract.
 //!
+//! The JavaScript half is the sandbox's worker ([`SandboxDocument::worker`]),
+//! one file for every transport: its first message is the [`ScriptRequest`],
+//! each after it a [`WorldReply`], and each it posts a [`ScriptEvent`]. The
+//! source arrives already wrapped in an async function by `ScriptBody::wrap`, so
+//! `await` is legal anywhere inside it, and is only ever data on its way in.
+//!
 //! The payload is JSON throughout, since every backend is a JavaScript host and
 //! JSON is the one value language they all share natively.
 
 use crate::prelude::*;
-use crate::scripting::dynamic::WORLD_SHIM;
 use beet_core::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -123,90 +128,6 @@ pub trait JsonLine: Sized + Serialize + DeserializeOwned {
 impl JsonLine for ScriptRequest {}
 impl JsonLine for ScriptEvent {}
 
-/// The JavaScript half of the protocol: the runner body every out-of-process
-/// backend evaluates, kept here beside the Rust types it must agree with.
-///
-/// Never evaluated as written: the two slots below are filled in by
-/// [`ScriptRequest::to_js_source`], which assembles the runnable form.
-///
-/// A transport contributes exactly three definitions and nothing else:
-///
-/// - `request` — the [`ScriptRequest`], always as a `JSON.parse` of a string
-///   literal, never spliced in as source. No fragment of a script or its input
-///   is ever interpreted as code on its way in.
-/// - `emit(event)` — how one [`ScriptEvent`] leaves this realm, a
-///   `postMessage` for either worker.
-/// - the receive half — how a [`WorldReply`] line arrives from the host and
-///   reaches `__world_reply`. Spliced only for a world-bridged run, and never
-///   awaited: it starts a listener or a background loop and returns.
-///
-/// The source arrives already wrapped in an async IIFE by `ScriptBody::wrap`,
-/// so it is one expression evaluating to a promise: `await` is legal anywhere
-/// inside it and the body answers as `ScriptBody::statements` shaped it. It runs through *indirect*
-/// `eval`, which evaluates it in global scope, out of reach of the runner's own
-/// bindings; the promise it yields is awaited before the output is emitted.
-const JS_RUNNER: &str = r#"
-const show = (arg) => {
-	if (typeof arg === "string") return arg;
-	// `JSON.stringify` yields undefined for undefined/functions/symbols and
-	// throws on BigInt, so fall back to the string form rather than an empty one.
-	try {
-		const json = JSON.stringify(arg);
-		return json === undefined ? String(arg) : json;
-	} catch { return String(arg); }
-};
-const write = (stream) => (...args) =>
-	emit({ event: "console", stream, line: args.map(show).join(" ") });
-// a thrown value as one message. V8's `stack` opens with the message and
-// QuickJS's does not, so the message is prepended unless it is already there.
-// Mirrors the same helper in the embedded engine's pump.
-const describe = (err) => {
-	if (!(err instanceof Error)) return String(err);
-	const stack = String(err.stack || "");
-	return stack.startsWith(err.name) ? stack : String(err) + "\n" + stack;
-};
-try {
-	// the console the host granted, or none at all: an ambient one left in place
-	// would bypass the protocol stream.
-	if (request.console) {
-		globalThis.console = {
-			log: write("stdout"), info: write("stdout"), debug: write("stdout"),
-			warn: write("stderr"), error: write("stderr"),
-		};
-	} else {
-		delete globalThis.console;
-	}
-	globalThis.input = request.input;
-	// the world bridge, installed only for a world-bridged request: the host's
-	// inbound hook, then the shim (which installs the outbound `__world_reply`),
-	// then this transport's way of feeding it. A plain run never enters this
-	// branch, so a pure script has no `world` to reach for.
-	if (request.world) {
-		globalThis.__world_send = (call) => emit({ event: "world", call });
-		__WORLD_SHIM__
-		__WORLD_RECEIVE__
-	}
-	let value = (0, eval)(request.source);
-	if (value instanceof Promise) value = await value;
-	// `JSON.stringify` drops an `undefined` value, so a script that produced
-	// none emits `{"event":"output"}`, which decodes as an absent value.
-	emit({ event: "output", value });
-} catch (err) {
-	emit({ event: "error", message: describe(err) });
-}
-"#;
-
-/// The placeholder [`JS_RUNNER`] reserves for the shared [`WORLD_SHIM`].
-///
-/// Spliced rather than written out inline: the shim is one string the embedded
-/// engine evaluates verbatim too, and a second copy here would be a second
-/// thing to keep in step. An identifier rather than a comment, so an unspliced
-/// runner fails loudly instead of silently omitting the bridge.
-const WORLD_SHIM_SLOT: &str = "__WORLD_SHIM__";
-
-/// The placeholder [`JS_RUNNER`] reserves for the transport's receive half.
-const WORLD_RECEIVE_SLOT: &str = "__WORLD_RECEIVE__";
-
 /// What one received protocol line means to a backend's read loop.
 ///
 /// The transport-independent half of every backend's loop: a stdio reader and a
@@ -244,43 +165,6 @@ where
 			Received::Done(Err(bevyhow!("{message}")))
 		}
 		Err(_) => Received::Continue,
-	}
-}
-
-impl ScriptRequest {
-	/// This request as a runnable module: the request prelude, the two
-	/// definitions this transport contributes, then the shared runner.
-	///
-	/// One assembly for every transport, because they differ only in how an
-	/// event leaves the realm and how a reply enters it. A backend assembling
-	/// its own would be free to drift in the parts that must not.
-	pub(crate) fn to_js_source(
-		&self,
-		emit: &str,
-		receive: &str,
-	) -> Result<String> {
-		let runner = JS_RUNNER
-			.replace(WORLD_SHIM_SLOT, WORLD_SHIM)
-			.replace(WORLD_RECEIVE_SLOT, receive);
-		let prelude = self.to_js_prelude()?;
-		// wrapped in an async IIFE so the whole assembly is an ordinary script
-		// rather than a module: the runner awaits a returned promise, and a
-		// transport that hands its source to `eval` (the iframe's bootstrap) has
-		// no module scope to put a top-level `await` in. Every transport gets the
-		// same wrap, so none of them is the odd one out.
-		format!("(async () => {{\n{prelude}\n{emit}\n{runner}\n}})();").xok()
-	}
-
-	/// This request as the `const request = ..` prelude the runner expects.
-	///
-	/// Double-encoded on purpose: the request line is itself JSON-encoded into a
-	/// string literal, so the emitted source carries the script and its input as
-	/// data the runner parses, never as code.
-	fn to_js_prelude(&self) -> Result<String> {
-		let literal = json_ext::to_string(&self.to_line()?).map_err(|err| {
-			bevyhow!("script protocol: encode request: {err}")
-		})?;
-		format!("const request = JSON.parse({literal});").xok()
 	}
 }
 
@@ -381,20 +265,6 @@ mod test {
 		ScriptEvent::from_line(r#"{"event":"output"}"#)
 			.unwrap()
 			.xpect_eq(ScriptEvent::Output { value: None });
-	}
-
-	/// A renamed slot would leave the sentinel in the source and the shim out of
-	/// it: a `ReferenceError` inside a sandbox rather than a build failure.
-	#[beet_core::test]
-	fn the_shared_shim_is_spliced_into_the_runner() {
-		let source = request()
-			.to_js_source("const emit = () => {};", "/* receive */")
-			.unwrap();
-		source.contains(WORLD_SHIM_SLOT).xpect_false();
-		source.contains(WORLD_RECEIVE_SLOT).xpect_false();
-		source
-			.xpect_contains("globalThis.world")
-			.xpect_contains("/* receive */");
 	}
 
 	/// The tags are the JS side's contract, so they are asserted literally: the

@@ -87,9 +87,17 @@ pub(crate) const SCRIPT_GLOBALS: &str = r#"{
 		.sort();
 }"#;
 
-/// The globals [`ScriptSandbox::WORKER`] keeps, sorted, read from its source.
+/// The sandbox's worker with every host global left in place.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn open_worker() -> String {
+	let open = SandboxDocument::worker().replace("!KEEP.has(name)", "false");
+	open.as_str().xnot().xpect_eq(SandboxDocument::worker());
+	open
+}
+
+/// The globals [`SandboxDocument::worker`] keeps, sorted, read from its source.
 pub(crate) fn kept_globals() -> Vec<String> {
-	let (_, rest) = ScriptSandbox::WORKER.split_once("new Set(").unwrap();
+	let (_, rest) = SandboxDocument::worker().split_once("new Set(").unwrap();
 	let mut names = rest
 		.split('"')
 		.nth(1)

@@ -24,17 +24,11 @@
 //! order the script made them; each reply goes back over the same port, which
 //! the shim routes to the promise its id names.
 //!
-//! The gap below covers them too, and more visibly: an isolate that ends itself
-//! emits no terminal event, so the run fails at the deadline with whatever the
-//! script had already done to the world left in place.
+//! ## One worker
 //!
-//! ## Known gap
-//!
-//! A script that ends its own isolate without going through the runner — the
-//! clearest case being `Deno.exit()` — produces no terminal event, and the
-//! worker's `onerror` does not fire for it either, so beet only learns of it
-//! when the deadline expires. A module that fails to load *is* covered, by the
-//! `onerror` handler below. The host is unaffected in every case.
+//! It runs the source the browser's does ([`SandboxDocument::worker`]), so a
+//! script holds the globals QuickJS does and no others: it has no `Deno` to end
+//! its own isolate with, and a source that fails to load reaches `onerror`.
 //!
 //! [`Deno`]: beet_core::prelude::JsEnvironment::Deno
 
@@ -46,24 +40,23 @@ use wasm_bindgen::closure::Closure;
 use web_sys::MessageEvent;
 use web_sys::Worker;
 
-/// This transport's `emit`: one protocol line per `postMessage`.
-///
-/// Lines rather than structured clones of the event object, so the host side
-/// decodes with the same [`JsonLine`] codec every other transport uses.
-const EMIT: &str = r#"
-const emit = (event) => self.postMessage(JSON.stringify(event));
-"#;
-
-/// This transport's receive half: the port's inbound side, handing each
-/// [`WorldReply`] line to the shim.
-const RECEIVE: &str = r#"
-self.onmessage = (event) => globalThis.__world_reply(JSON.parse(event.data));
-"#;
-
 /// Evaluate `request` in a permissionless Worker, forwarding each console line
 /// to `sink`, serving each world call through `bridge`, and returning the
 /// script's completion value.
 pub(crate) async fn run_deno_worker<Sink>(
+	request: ScriptRequest,
+	sink: Sink,
+	bridge: Option<&WorldBridge>,
+) -> Result<Option<Value>>
+where
+	Sink: FnMut(ConsoleStream, &str),
+{
+	run_in(SandboxDocument::worker(), request, sink, bridge).await
+}
+
+/// [`run_deno_worker`], over any worker source.
+async fn run_in<Sink>(
+	worker: &str,
 	request: ScriptRequest,
 	mut sink: Sink,
 	bridge: Option<&WorldBridge>,
@@ -72,12 +65,12 @@ where
 	Sink: FnMut(ConsoleStream, &str),
 {
 	let timeout = request.limits.timeout;
-	let source = request.to_js_source(EMIT, RECEIVE)?;
+	let request = request.to_line()?;
 	let (sender, receiver) = async_channel::unbounded::<String>();
 
 	// the guard owns the isolate: every exit path below (completion, script
 	// error, deadline) drops it, and dropping terminates.
-	let mut guard = WorkerGuard::spawn(&source)?;
+	let mut guard = WorkerGuard::spawn(worker)?;
 	let error_sender = sender.clone();
 	let on_message =
 		Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
@@ -108,6 +101,7 @@ where
 		.set_onerror(Some(on_error.as_ref().unchecked_ref()));
 	guard.on_message = Some(on_message);
 	guard.on_error = Some(on_error);
+	guard.post(&request)?;
 
 	let drain = async {
 		while let Ok(line) = receiver.recv().await {
@@ -118,13 +112,7 @@ where
 					// protocol to the port itself, which there is nothing to
 					// answer, so it is noise.
 					let Some(bridge) = bridge else { continue };
-					let reply = bridge.serve_line(call).await?;
-					guard
-						.worker
-						.post_message(&JsValue::from_str(&reply))
-						.map_err(|err| {
-							bevyhow!("deno worker: post world reply: {err:?}")
-						})?;
+					guard.post(&bridge.serve_line(call).await?)?;
 				}
 				protocol::Received::Done(result) => {
 					return result
@@ -193,6 +181,15 @@ to the host process, or enable the `quickjs` feature for the embedded engine \
 			on_error: None,
 		}
 		.xok()
+	}
+}
+
+impl WorkerGuard {
+	/// Post one line to the worker.
+	fn post(&self, line: &str) -> Result {
+		self.worker
+			.post_message(&line.into())
+			.map_err(|err| bevyhow!("deno worker: post: {err:?}"))
 	}
 }
 
@@ -369,7 +366,8 @@ mod test {
 	/// The isolate holds none of the host's authority, even though the beet deno
 	/// runner itself was granted read, write, net and env. Each of the runner's
 	/// own fs/env globals is also out of reach, since a Worker does not inherit
-	/// the main isolate's `globalThis`.
+	/// the main isolate's `globalThis`. Asked of a worker keeping every global, so
+	/// what refuses is the permission and never a name gone missing.
 	#[beet_core::test]
 	async fn denies_every_ambient_authority() {
 		let denied = [
@@ -382,13 +380,30 @@ mod test {
 			(r#"fetch("https://example.com")"#, "--allow-net"),
 		];
 		for (source, expected) in denied {
-			run_script::<(), ()>(source, ())
-				.await
-				.unwrap_err()
-				.to_string()
-				.xpect_contains("NotCapable")
-				.xpect_contains(expected);
+			super::run_in(
+				&open_worker(),
+				ScriptRequest {
+					source: ScriptBody::wrap(source),
+					input: Value::Null,
+					limits: default(),
+					world: false,
+					console: true,
+				},
+				|_, _| {},
+				None,
+			)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("NotCapable")
+			.xpect_contains(expected);
 		}
+	}
+
+	/// Its failure is the one the embedded engine gives.
+	#[beet_core::test]
+	async fn a_host_global_is_a_reference_error() {
+		host_globals_are_reference_errors().await;
 	}
 
 	/// The runner globals the beet deno harness installs on the *main* isolate

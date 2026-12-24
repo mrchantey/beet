@@ -20,9 +20,19 @@ use bevy::platform::sync::LazyLock;
 /// page itself, after its table: it shows what the [`PaintReplica`] holds of
 /// the user's records before anything paints. The [body](Self::body) is the
 /// runtime's own file, the same for every page: it shows what their store
-/// holds, corrects the replica by it, and follows what other tabs write
-/// ([`RecordsChannel`]). Either leaves a page that is not as its table says to
-/// a full runtime.
+/// holds, corrects the replica by it, follows what other tabs write
+/// ([`RecordsChannel`]), and answers a click with the page's own scripts. Either
+/// leaves a page that is not as its table says to a full runtime.
+///
+/// ## A click
+///
+/// Each script a click reaches runs in the page's [`ScriptSandbox`], one click
+/// at a time, reading and writing the records the table gives it. Its writes are
+/// held until every script of that click has answered, then stored in the one
+/// transaction they are read again in, so two tabs lose nothing of each other's
+/// and a click is stored whole or not at all. A call only a full runtime answers
+/// ends the run with nothing stored, and boots one with the click still queued
+/// ([`PreBoot`]).
 ///
 /// Each file is written against the names Rust gives it here, so no address,
 /// collection or bound is spelled twice, and `value.js` and `write.js` are held
@@ -37,10 +47,14 @@ impl ThinWebRuntime {
 				ThinWebRuntime::names(&[
 					("GLOBAL", PreBoot::GLOBAL),
 					("RECORDS", RecordsChannel::NAME),
+					("WRITTEN", RecordsChannel::WRITTEN),
 					("REPLICA", PaintReplica::PREFIX),
 					("UPSTREAM", UpstreamRecord::COLLECTION.as_str()),
 					("BLOBS", IndexedDbProtocol::OBJECT_STORE),
 					("FILE", JsonTableStore::FILE),
+					("SANDBOX", ScriptSandbox::SANDBOX),
+					("READY", ScriptSandbox::READY),
+					("TARGET", "target"),
 				]),
 				ThinWebRuntime::value_names(),
 				format!(
@@ -50,6 +64,7 @@ impl ThinWebRuntime {
 				),
 				js_ext::compact(&IndexedDbProtocol::script()),
 				js_ext::compact(include_str!("write.js")),
+				js_ext::compact(include_str!("run.js")),
 				js_ext::compact(include_str!("body.js")),
 			]
 			.join("\n")

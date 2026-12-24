@@ -13,8 +13,10 @@ the browser's own storage, as a site declares them.
 	<Router {Layout(Document("templates/Shell.bsx"))}>
 		<ServePackage/>
 		<ServeRuntimes/>
+		<ServeScriptSandbox/>
 		<Route path="/" {ScenePage{document:"garden.bsx"}}/>
 		<Route path="moved" {ScenePage{document:"moved.bsx"}}/>
+		<Route path="scripts" {ScenePage{document:"scripts.bsx"}}/>
 		<Route path="prose" {ScenePage{document:"prose.bsx"}}/>
 		<Route path="full" {(ScenePage{document:"garden.bsx"}, BootPolicy::Immediate)}/>
 	</Router>
