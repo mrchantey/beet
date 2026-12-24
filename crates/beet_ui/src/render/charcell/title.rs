@@ -29,10 +29,12 @@ pub(crate) struct Title(pub String);
 /// [`SurfaceRef`](crate::prelude::SurfaceRef) via [`SurfaceQuery`] and
 /// upserts the surface's [`Title`], but only when the string actually changes so
 /// [`flush_terminal_titles`]' `Changed` gate stays meaningful. A `<title>`
-/// outside any surface is skipped.
+/// outside any surface is skipped, and one in an `<svg>` names a part of the
+/// picture, as a browser reads it, never the page.
 #[cfg(feature = "tui")]
 pub(crate) fn collect_terminal_titles(
 	elements: ElementQuery,
+	parents: Query<&ChildOf>,
 	surfaces: SurfaceQuery,
 	titles: Query<&Title>,
 	mut commands: Commands,
@@ -45,6 +47,13 @@ pub(crate) fn collect_terminal_titles(
 		// OSC injection guard: strip control chars so the title cannot terminate
 		// the escape sequence early.
 		let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
+		if parents
+			.iter_ancestors(view.entity)
+			.filter_map(|ancestor| elements.get(ancestor).ok())
+			.any(|ancestor| ancestor.tag() == "svg")
+		{
+			continue;
+		}
 		let Some(surface) = surfaces.surface_of(view.entity) else {
 			continue;
 		};
@@ -139,6 +148,19 @@ mod test {
 			.xpect_contains(&osc_title("Beta"))
 			.xnot()
 			.xpect_contains("Alpha");
+
+		// a picture's title names a part of it, never the window
+		let page = app
+			.world_mut()
+			.query::<(Entity, &SurfaceRef)>()
+			.iter(app.world())
+			.find(|(_, surface)| **surface == SurfaceRef(alpha))
+			.map(|(page, _)| page)
+			.unwrap();
+		app.world_mut().entity_mut(page).with_child((
+			Element::new("svg"),
+			children![(Element::new("title"), children![Value::str("Gamma")])],
+		));
 
 		// an unchanged title does not re-write: the next frame emits no set-title.
 		app.update();

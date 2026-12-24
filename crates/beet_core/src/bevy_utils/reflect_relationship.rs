@@ -6,7 +6,8 @@ use bevy_reflect::CreateTypeData;
 
 /// Reflect type data of a [`Relationship`] component, for a reader holding
 /// only its type, ie a scene body's resolver removing an entity with every
-/// entity its removal takes.
+/// entity its removal takes, or a picture drawing the relationships a
+/// document names.
 ///
 /// Declared once where the type is:
 ///
@@ -24,11 +25,16 @@ use bevy_reflect::CreateTypeData;
 ///
 /// let mut types = TypeRegistry::new();
 /// types.register::<LeafOf>();
-/// types
+/// let leaf_of = types
 /// 	.get_type_data::<ReflectRelationship>(core::any::TypeId::of::<LeafOf>())
-/// 	.unwrap()
-/// 	.linked_spawn()
-/// 	.xpect_true();
+/// 	.unwrap();
+/// leaf_of.linked_spawn().xpect_true();
+///
+/// let mut world = World::new();
+/// let branch = world.spawn_empty().id();
+/// let leaf = world.spawn(LeafOf(branch)).id();
+/// leaf_of.target(world.entity(leaf)).xpect_eq(Some(branch));
+/// leaf_of.target(world.entity(branch)).xpect_none();
 /// ```
 ///
 /// A foreign type is marked at registration instead, as [`CorePlugin`] does
@@ -36,6 +42,7 @@ use bevy_reflect::CreateTypeData;
 #[derive(Debug, Clone, Copy)]
 pub struct ReflectRelationship {
 	linked_spawn: bool,
+	target: fn(EntityRef) -> Option<Entity>,
 }
 
 impl ReflectRelationship {
@@ -43,6 +50,12 @@ impl ReflectRelationship {
 	/// [`RelationshipTarget::LINKED_SPAWN`]: a child with its parent, an
 	/// attribute with its element.
 	pub fn linked_spawn(&self) -> bool { self.linked_spawn }
+
+	/// The entity `source` is related to, `None` where it holds no such
+	/// relationship.
+	pub fn target(&self, source: EntityRef) -> Option<Entity> {
+		(self.target)(source)
+	}
 }
 
 impl<T: Relationship> CreateTypeData<T> for ReflectRelationship {
@@ -50,6 +63,7 @@ impl<T: Relationship> CreateTypeData<T> for ReflectRelationship {
 		Self {
 			linked_spawn:
 				<T::RelationshipTarget as RelationshipTarget>::LINKED_SPAWN,
+			target: |source| source.get::<T>().map(Relationship::get),
 		}
 	}
 }

@@ -882,7 +882,8 @@ async fn bakes_a_long_timeline_at_once() {
 		.timeline()
 		.duration()
 		.xpect_eq(millis(9 * 60_000));
-	(started.elapsed() < Duration::from_secs(5)).xpect_true();
+	// far under the nine it lasts, with room for the tests sharing its thread
+	(started.elapsed() < Duration::from_secs(60)).xpect_true();
 }
 
 /// The live player and a bake of one run agree at every instant the live

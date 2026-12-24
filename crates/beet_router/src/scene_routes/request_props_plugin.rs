@@ -1059,4 +1059,98 @@ mod test {
 		world.flush();
 		RouteTree::rebuilds(&world).xpect_eq(1);
 	}
+
+	/// Someone living on a street.
+	#[derive(Debug, Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Neighbor {
+		name: SmolStr,
+		street: SmolStr,
+	}
+
+	/// Knows another neighbor.
+	#[derive(Debug, Component, Reflect)]
+	#[reflect(Component, Relationship)]
+	#[relationship(relationship_target = KnownBy)]
+	struct Knows(Entity);
+
+	/// What is known of a link.
+	#[derive(Debug, Default, Component, Reflect)]
+	#[reflect(Component, Default)]
+	struct Tie {
+		kind: SmolStr,
+		status: SmolStr,
+		source: SmolStr,
+	}
+
+	#[derive(Debug, Component)]
+	#[relationship_target(relationship = Knows)]
+	struct KnownBy(Vec<Entity>);
+
+	/// A network draws what its router holds for the page a request asks for,
+	/// each of its links another request that page answers: a node selected, a
+	/// group opened and both kept as the next is chosen.
+	#[beet_core::test]
+	async fn a_network_is_opened_by_its_address() {
+		use beet_vector::prelude::*;
+		let mut world =
+			(AsyncPlugin, RouterPlugin, VectorPlugin, |app: &mut App| {
+				app.register_type::<Neighbor>()
+					.register_type::<Knows>()
+					.register_type::<Tie>();
+			})
+				.into_world();
+		let root = test_package::load_files(&mut world, &[
+			(
+				"Neighbors.bsx",
+				r#"<SchemaField name="view" schema="org.beet.vector#networkState"/>
+				<NetworkView title="Who knows whom" view=$prop:view
+					nodes=["Neighbor"] links=["Knows"]
+					label="Neighbor.name" group="Neighbor.street"
+					kind="Tie.kind" certainty="Tie.status" certain=["seen", "said by one"]
+					detail=["Tie.source"] limit=2/>"#,
+			),
+			(
+				"main.bsx",
+				r#"<Router {RejectUnknownParams}>
+				<Route path="neighbors" {PrefabPage}><template><Instance document="Neighbors.bsx" {RequestProps}/></template></Route>
+				<Neighbor name="Ada" street="Hill" {Knows($entity:bo)}>
+					<Entity {(Knows($entity:cy), Tie{kind: "lent to", status: "said by one", source: "https://example.com/minutes"})}/>
+				</Neighbor>
+				<Neighbor bx:ref="bo" name="Bo" street="Hill"/>
+				<Neighbor bx:ref="cy" name="Cy" street="Quay"/>
+				</Router>"#,
+			),
+		])
+		.await;
+		let page = text(&mut world, root, Request::get("neighbors")).await;
+		page.as_str().xpect_contains("3 nodes and 2 links.");
+		// follows the first link of `html` holding `param`
+		let follow = |html: &str, param: &str| {
+			html.split("href=\"")
+				.skip(1)
+				.filter_map(|rest| rest.split('"').next())
+				.find(|href| href.contains(param))
+				.unwrap_or_else(|| panic!("no link holds `{param}`: {html}"))
+				.replace("&amp;", "&")
+				.split('#')
+				.next()
+				.unwrap()
+				.xmap(|query| format!("neighbors{query}"))
+		};
+		let opened = follow(&page, "view.open=");
+		let page = text(&mut world, root, Request::get(&opened)).await;
+		page.as_str().xpect_contains(", close</text>");
+		let selected = follow(&page, "view.select=ada&");
+		selected.as_str().xpect_contains("view.open=");
+		text(&mut world, root, Request::get(&selected))
+			.await
+			.xpect_contains("<strong>Ada</strong>")
+			.xpect_contains(", close</text>")
+			.xpect_contains("lent to Cy, said by one");
+		// a strict url space knows a view's fields and no others
+		refusal(&mut world, root, Request::get("neighbors?view.selct=ada"))
+			.await
+			.xpect_contains("did you mean `select`?");
+	}
 }

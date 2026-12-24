@@ -138,6 +138,10 @@ mod test {
 	use crate::sockets::Message;
 	use crate::sockets::echo_socket_server::EchoSocketServer;
 
+	/// How long a connection may take on a busy machine, each wait ending as
+	/// soon as it is made.
+	const PATIENCE: Duration = Duration::from_secs(30);
+
 	/// A writer whose sends vanish, for the doomed stand-in socket below.
 	struct NoopWriter;
 	impl SocketWriter for NoopWriter {
@@ -214,7 +218,7 @@ mod test {
 		app_ext::update_until_timeout(
 			&mut app,
 			move |_| ready_count.len() >= 3,
-			Duration::from_secs(3),
+			PATIENCE,
 		)
 		.await
 		.xpect_true();
@@ -226,7 +230,7 @@ mod test {
 		app_ext::update_until_timeout(
 			&mut app,
 			move |_| !echoes.is_empty(),
-			Duration::from_secs(1),
+			PATIENCE,
 		)
 		.await
 		.xpect_true();

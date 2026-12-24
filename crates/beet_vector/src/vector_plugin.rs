@@ -19,7 +19,8 @@ use crate::prelude::*;
 /// ([`WavRenderer`], [`WebVttRenderer`]), with `opus` `audio/ogg` too
 /// ([`OggOpusRenderer`]). With `player` it shows each running action's cues
 /// as [`Subtitles`] and plays a [`StaticPlayer`] and an [`InstancePlayer`]
-/// live on a runtime's surface ([`BakedPlayer`]).
+/// live on a runtime's surface ([`BakedPlayer`]). With `graph` it draws each
+/// [`NetworkView`].
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -57,6 +58,9 @@ impl Plugin for VectorPlugin {
 			PathShape,
 			TextShape,
 		)>();
+		// networks of a document's own entities
+		#[cfg(feature = "graph")]
+		app.install_types::<NetworkView>();
 		// tweens, played live on their clock
 		#[cfg(feature = "action")]
 		{
@@ -124,7 +128,7 @@ impl Plugin for VectorPlugin {
 impl VectorPlugin {
 	/// Teaches every authoring seam that `T` is written as text, read by
 	/// `parse`, ie a path authored `data="M0 0L1 1Z"`.
-	fn register_text<T: 'static + Send + Sync + PartialReflect>(
+	pub(crate) fn register_text<T: 'static + Send + Sync + PartialReflect>(
 		hint: &'static str,
 		parse: fn(&str) -> Result<T>,
 	) {

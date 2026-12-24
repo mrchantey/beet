@@ -92,6 +92,29 @@ pub fn humanize(key: &str) -> String {
 	}
 }
 
+/// A type's, variant's or field's name as words in a sentence, ie `NotSure`
+/// and `not_sure` as `not sure`. Text that is no such name, ie one already
+/// holding a space or an acronym, is returned as it is.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// field_name_ext::words("RepresentedBy").xpect_eq("represented by");
+/// field_name_ext::words("said_by_both").xpect_eq("said by both");
+/// field_name_ext::words("Said by Bo").xpect_eq("Said by Bo");
+/// field_name_ext::words("RSVP").xpect_eq("RSVP");
+/// ```
+pub fn words(name: &str) -> SmolStr {
+	let is_name = name.starts_with(|char: char| char.is_ascii_alphabetic())
+		&& name.contains(|char: char| char.is_ascii_lowercase())
+		&& name.chars().all(|char| {
+			char.is_ascii_alphanumeric() || matches!(char, '_' | '-')
+		});
+	match is_name {
+		true => nearest(name).replace('_', " ").into(),
+		false => name.into(),
+	}
+}
+
 /// The flag spelling of a field name, its underscores as hyphens: `stem_at`
 /// as `stem-at`. A key the grammar does not govern is returned as it is.
 pub fn flag(name: &str) -> SmolStr {
