@@ -311,7 +311,7 @@ mod test {
 			)
 		}
 
-		/// A client of a `<ServeTables/>` on a local http server, the mount
+		/// A client of a `{ServeTables}` on a local http server, the mount
 		/// over a native host beside the same actions, each request signed
 		/// with the package's runtime key.
 		#[cfg(feature = "json")]
@@ -326,10 +326,7 @@ mod test {
 							DurableObjectStore::new("TABLES").with_dir(dir),
 							PackageTableStore,
 							children![
-								ServeTables {
-									prefix: "tables".into()
-								}
-								.into_snippet_bundle(),
+								route::new("tables", ServeTables),
 								(Router, partition_test::partition_routes()),
 							]
 						)]),
@@ -463,7 +460,7 @@ mod test {
 		cases(Callers::native(&dir)).await;
 	}
 
-	/// Through a signed `<ServeTables/>`, which forwards each action to its
+	/// Through a signed `{ServeTables}`, which forwards each action to its
 	/// store's host.
 	#[cfg(feature = "json")]
 	#[beet_core::test(timeout_ms = 120_000)]

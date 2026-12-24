@@ -8,11 +8,17 @@ use beet::prelude::*;
 /// ```sh
 /// beet members/list site
 /// ```
-#[action(route = "members/list/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn MembersList(cx: ActionContext<RequestParts>) -> Result<String> {
-	let space = package_space(&cx).await?;
+pub async fn MembersList(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = package_space(&cx, &package).await?;
 	let members = match space.get_space().await? {
 		Some(policy) if policy.r#type()? == SpacePolicy::MEMBER => {
 			space.list_members().await?
@@ -41,16 +47,20 @@ pub async fn MembersList(cx: ActionContext<RequestParts>) -> Result<String> {
 /// ```sh
 /// beet members/invite site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// ```
-#[action(route = "members/invite/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersInvite(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The account invited.
 	#[param]
 	did: Did,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = package_space(&cx).await?;
+	let space = package_space(&cx, &package).await?;
 	match space.get_space().await? {
 		Some(policy) if policy.r#type()? == SpacePolicy::MEMBER => {}
 		Some(_) => space.update_space(SpacePolicy::member(false)).await?,
@@ -71,16 +81,20 @@ pub async fn MembersInvite(
 /// ```sh
 /// beet members/remove site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// ```
-#[action(route = "members/remove/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersRemove(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The account removed.
 	#[param]
 	did: Did,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	package_space(&cx)
+	package_space(&cx, &package)
 		.await?
 		.remove_members(vec![did.clone()])
 		.await?;
@@ -93,11 +107,17 @@ pub async fn MembersRemove(
 /// ```sh
 /// beet branches site
 /// ```
-#[action(route = "branches/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn Branches(cx: ActionContext<RequestParts>) -> Result<String> {
-	let run = CompileRun::of_request(&cx, None, false).await?;
+pub async fn Branches(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let run = CompileRun::new(&cx, &package, None, false).await?;
 	let (sync, _) = run.compiler.sync(&run.root, &run.entry).await?;
 	run.compiler
 		.branches(sync.branch().package.as_str())
@@ -116,10 +136,14 @@ pub async fn Branches(cx: ActionContext<RequestParts>) -> Result<String> {
 /// ```sh
 /// beet merge site --author=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// ```
-#[action(route = "merge/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MergeBranch(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The member whose branch is merged.
 	#[param]
 	author: Did,
@@ -128,16 +152,18 @@ pub async fn MergeBranch(
 	branch: Option<BranchName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, false).await?;
+	let run = CompileRun::new(&cx, &package, branch, false).await?;
 	let (sync, own) = run.compiler.sync(&run.root, &run.entry).await?;
 	let merged = sync.merge(&own, &own.member(author)?).await?;
 	format!("merged {} written\n", merged.written.len()).xok()
 }
 
-/// The package space of the package the request names, this account's own
-/// repo within it.
-async fn package_space(cx: &ActionContext<RequestParts>) -> Result<Pds> {
-	let run = CompileRun::of_request(cx, None, false).await?;
+/// The package space of `package`, this account's own repo within it.
+async fn package_space(
+	cx: &ActionContext<RequestParts>,
+	package: &FwdPath,
+) -> Result<Pds> {
+	let run = CompileRun::new(cx, package, None, false).await?;
 	run.compiler.sync(&run.root, &run.entry).await?.1.xok()
 }
 

@@ -38,7 +38,7 @@ cargo run --example router_serde     --features=router,quickjs,scene
 cargo run --example router_serde     --features=router,quickjs,scene -- greet --name=world
 ```
 
-### 2. Todo (`--features=router,json`)
+### 2. Todo and guestbook (`--features=router,json` / plus `http_server,fs`)
 
 Round-trip the todo document: list → create → list → delete → list, ending on `[]` so `examples/todo/todos.json` is left as found. Keep the `--body` single-quoted wherever the command is scripted: a word-split body routes to `/create/test",..` instead. A missing route (`-- nope`) answers the markdown not-found page and exits 1, like every beet CLI.
 
@@ -48,6 +48,15 @@ cargo run --example todo --features=router,json -- create --body='{"description"
 cargo run --example todo --features=router,json -- list
 cargo run --example todo --features=router,json -- delete --body=0
 cargo run --example todo --features=router,json -- list
+```
+
+The guestbook, the tutorial's finished runtime, which reads its scene and its book from the directory it runs in: sign, then read the signature back in a fresh process, removing the book after.
+
+```sh
+cd examples/guestbook
+cargo run --example guestbook --features=router,http_server,fs,json -- --server=cli sign --body='{"name":"Ada","message":"hello"}'
+cargo run --example guestbook --features=router,http_server,fs,json -- --server=cli list   # expect Ada's entry
+rm guestbook.json && cd ../..
 ```
 
 ### 3. Net (`--features=net,ureq,native-tls` / `--features=http_server`)

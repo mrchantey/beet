@@ -19,13 +19,15 @@ use serde::Serialize;
 /// beet schema Theme
 /// beet schema "org.beet.ui#theme" --accept=application/json
 /// ```
-#[action(route = "schema/:name")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Schema(
+	/// The type, by its name in markup or its def id.
+	#[param(path)]
+	name: SmolStr,
 	cx: ActionContext<RequestParts>,
 ) -> Result<DataPage<TypeDescription>> {
-	let name = crate::commands::path_arg(&cx.input, "name", "name")?;
 	let description = cx
 		.world()
 		.with(move |world: &mut World| {
@@ -226,7 +228,9 @@ mod test {
 	/// `schema <name>` answered as `accept`.
 	async fn run(name: &str, accept: MediaType) -> Response {
 		let mut world = crate::commands::render_world();
-		let host = world.spawn((Router, children![Schema])).id();
+		let host = world
+			.spawn((Router, children![route::new("schema", Schema)]))
+			.id();
 		world
 			.entity_mut(host)
 			.call::<Request, Response>(

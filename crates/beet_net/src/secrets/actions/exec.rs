@@ -35,7 +35,7 @@ use beet_core::prelude::*;
 /// under the wrong passphrase. `--only` is the answer where that matters: it
 /// hands over the records the tool needs by name, so what the other document
 /// lacks is a loud absence rather than a wrong value.
-#[action(route = "exec")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SecretsExec(

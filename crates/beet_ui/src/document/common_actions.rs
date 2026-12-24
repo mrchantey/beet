@@ -21,7 +21,6 @@
 //! a follow-up read can no longer recover.
 
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 use bevy::reflect::GetTypeRegistration;
 use bevy::reflect::Typed;
 
@@ -47,7 +46,7 @@ use bevy::reflect::Typed;
 ///
 /// let mut world = AsyncPlugin::world();
 /// let field = FieldRef::new("counter");
-/// let entity = world.spawn(Increment::bundle(field)).id();
+/// let entity = world.spawn((field, Increment)).id();
 /// ```
 #[action]
 #[derive(Debug, Clone, Component, Reflect)]
@@ -60,13 +59,6 @@ pub fn Increment(
 	let new_value = value.as_i64().unwrap_or(0) + 1;
 	*value = Value::Int(new_value);
 	Ok(new_value)
-}
-
-impl Increment {
-	/// Convenience constructor for increment with a field reference and path.
-	pub fn bundle(field: FieldRef) -> impl Bundle {
-		(field, PathPartial::new("increment"), Increment)
-	}
 }
 /// An action that decrements a numeric field in a document, returning the new value.
 ///
@@ -91,13 +83,6 @@ pub fn Decrement(
 	*value = Value::Int(new_value);
 	Ok(new_value)
 }
-
-impl Decrement {
-	/// Convenience constructor for decrement with a field reference and path.
-	pub fn bundle(field: FieldRef) -> impl Bundle {
-		(field, PathPartial::new("decrement"), Decrement)
-	}
-}
 /// An action that adds a value to a numeric field in a document.
 ///
 /// Takes the amount to add as input and returns the new value.
@@ -115,13 +100,6 @@ pub fn AddField(
 	let new_value = value.as_i64().unwrap_or(0) + cx.input;
 	*value = Value::Int(new_value);
 	Ok(new_value)
-}
-
-impl AddField {
-	/// Convenience constructor for add with a field reference and path.
-	pub fn bundle(field: FieldRef) -> impl Bundle {
-		(field, PathPartial::new("add"), AddField)
-	}
 }
 /// An action that sets a field to a specific [`Value`].
 ///
@@ -197,13 +175,6 @@ pub fn PushField(
 		.as_list_mut_or_init()?
 		.push(cx.input);
 	Ok(())
-}
-
-impl PushField {
-	/// Convenience constructor for a push against a field reference and path.
-	pub fn bundle(field: FieldRef) -> impl Bundle {
-		(field, PathPartial::new("push"), PushField)
-	}
 }
 
 /// An action that appends a typed value to a list-typed field.
@@ -487,7 +458,7 @@ mod test {
 	#[beet_core::test]
 	async fn increment_initializes_to_one() {
 		let mut world = AsyncPlugin::world();
-		let entity = world.spawn(Increment::bundle(count_field())).id();
+		let entity = world.spawn((count_field(), Increment)).id();
 
 		world
 			.entity_mut(entity)
@@ -500,7 +471,7 @@ mod test {
 	#[beet_core::test]
 	async fn increment_works_multiple_times() {
 		let mut world = AsyncPlugin::world();
-		let entity = world.spawn(Increment::bundle(count_field())).id();
+		let entity = world.spawn((count_field(), Increment)).id();
 
 		world
 			.entity_mut(entity)
@@ -527,7 +498,7 @@ mod test {
 	#[beet_core::test]
 	async fn decrement_initializes_to_negative_one() {
 		let mut world = AsyncPlugin::world();
-		let entity = world.spawn(Decrement::bundle(count_field())).id();
+		let entity = world.spawn((count_field(), Decrement)).id();
 
 		world
 			.entity_mut(entity)
@@ -542,7 +513,7 @@ mod test {
 		let mut world = AsyncPlugin::world();
 		// the field seeds the entity's Value, which the action reads and mutates
 		let entity = world
-			.spawn(Decrement::bundle(count_field().with_init(Value::Int(5))))
+			.spawn((count_field().with_init(Value::Int(5)), Decrement))
 			.id();
 
 		world
@@ -557,7 +528,7 @@ mod test {
 	async fn add_works() {
 		let mut world = AsyncPlugin::world();
 		let entity = world
-			.spawn(AddField::bundle(count_field().with_init(Value::Int(10))))
+			.spawn((count_field().with_init(Value::Int(10)), AddField))
 			.id();
 
 		world
@@ -726,8 +697,7 @@ mod test {
 		app.init();
 		app.update();
 
-		let entity =
-			app.world_mut().spawn(Increment::bundle(count_field())).id();
+		let entity = app.world_mut().spawn((count_field(), Increment)).id();
 
 		// Serialize
 		let template_bytes = TemplateSaver::new()

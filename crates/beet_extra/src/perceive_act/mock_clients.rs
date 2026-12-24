@@ -41,14 +41,14 @@ pub fn MockHead(
 		// the voice every `speak-text` below speaks in
 		ModelSpeechSynth::new(SpeechProvider::Kokoro).with_voice(voice),
 		children![
-			WhoAmI,
-			TakePhoto {
+			route::new("whoami", WhoAmI),
+			route::new("take-photo", TakePhoto {
 				camera: camera.map(Into::into),
-			},
-			SpeakText {
+			}),
+			route::new("speak-text", SpeakText {
 				speaker: speaker.map(Into::into),
-			},
-			ShowImage
+			}),
+			route::new("show-image", ShowImage)
 		],
 	)
 }
@@ -67,6 +67,9 @@ pub fn MockBody(
 		ExchangeSocket::json(),
 		Router,
 		ClientRole(SmolStr::new("body")),
-		children![WhoAmI, LogDriveForDuration],
+		children![
+			route::new("whoami", WhoAmI),
+			route::new("drive", LogDriveForDuration)
+		],
 	));
 }

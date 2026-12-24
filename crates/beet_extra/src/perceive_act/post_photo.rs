@@ -135,7 +135,10 @@ mod test {
 		app.add_plugins((MinimalPlugins, ThreadPlugin::default()));
 		let store = TakePhoto::fixture_store(2).await;
 		let root = app.world_mut().spawn((Router, store)).id();
-		app.world_mut().spawn((TakePhoto::default(), ChildOf(root)));
+		app.world_mut().spawn((
+			route::new("take-photo", TakePhoto::default()),
+			ChildOf(root),
+		));
 		let thread = app
 			.world_mut()
 			.spawn((Thread::default(), ChildOf(root)))

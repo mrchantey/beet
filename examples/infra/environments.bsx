@@ -42,8 +42,8 @@ the network once.
 			{DirectEngine}>
 			<RustFragment/>
 			<InfraFragment/>
-			<ProvisionEnvironment/>
-			<RunInEnvironment/>
+			<Route path="provision" {ProvisionEnvironment}/>
+			<Route path="run" {RunInEnvironment}/>
 		</Environment>
 	</Route>
 	<Route path="sandbox">
@@ -59,8 +59,8 @@ the network once.
 			{HakoniwaEngine}>
 			<RustFragment/>
 			<InfraFragment/>
-			<ProvisionEnvironment/>
-			<RunInEnvironment/>
+			<Route path="provision" {ProvisionEnvironment}/>
+			<Route path="run" {RunInEnvironment}/>
 		</Environment>
 	</Route>
 	<Route path="container">
@@ -77,8 +77,8 @@ the network once.
 			{(PodmanEngine, ImageBuildDir{root:"../../cache/build"})}>
 			<RustFragment/>
 			<InfraFragment/>
-			<ProvisionEnvironment/>
-			<RunInEnvironment/>
+			<Route path="provision" {ProvisionEnvironment}/>
+			<Route path="run" {RunInEnvironment}/>
 		</Environment>
 	</Route>
 </Router>

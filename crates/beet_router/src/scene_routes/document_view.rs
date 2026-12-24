@@ -13,18 +13,18 @@ use std::sync::Arc;
 /// package's own pages are compiled and served by [`ScenePage`].
 ///
 /// ```bsx
-/// <DocumentView/>
+/// <Route path="view" {DocumentView}/>
 /// ```
 ///
 /// ```sh
 /// beet view docs/plan.docx --accept=text/markdown
 /// ```
-#[action(route = "view/*file")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn DocumentView(
 	/// The file's path in the store, ie `docs/plan.docx`.
-	#[param]
+	#[param(path, rest)]
 	file: FwdPath,
 	cx: ActionContext<Request>,
 ) -> Result<PageRequest> {
@@ -125,7 +125,7 @@ mod test {
 			.unwrap();
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
-			.spawn((store, Router, children![DocumentView]))
+			.spawn((store, Router, children![route::new("view", DocumentView)]))
 			.flush();
 		let mut view = async |accept: MediaType| {
 			world
@@ -181,7 +181,7 @@ mod test {
 			.register_type::<Course>();
 		let world = app.world_mut();
 		let root = world
-			.spawn((store, Router, children![DocumentView]))
+			.spawn((store, Router, children![route::new("view", DocumentView)]))
 			.flush();
 		world
 			.entity_mut(root)

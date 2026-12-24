@@ -14,7 +14,7 @@ use beet::prelude::*;
 /// beet store-sync --src=s3://my-bucket/assets --dest=fs:assets
 /// beet store-sync --src=fs:assets --dest=s3://my-bucket/assets --delete
 /// ```
-#[action(route = "store-sync")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SyncStores(
@@ -71,7 +71,12 @@ mod test {
 		dest.insert(&fwd_path!("stale.txt"), "s").await.unwrap();
 		let run = async |flags: &str| {
 			let mut world = crate::commands::render_world();
-			let router = world.spawn((Router, children![SyncStores])).id();
+			let router = world
+				.spawn((Router, children![route::new(
+					"store-sync",
+					SyncStores
+				)]))
+				.id();
 			world
 				.entity_mut(router)
 				.call::<Request, Response>(

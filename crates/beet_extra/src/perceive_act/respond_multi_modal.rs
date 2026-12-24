@@ -18,7 +18,7 @@ use beet_router::prelude::*;
 /// input's `parallel` flag fans all three out at once instead. Face and speech failures
 /// are logged and tolerated (a missing client must not stop the robot's little life);
 /// the drive result is reported to the model so it knows whether it actually moved.
-#[action(route = "respond-multi-modal")]
+#[action(exchange)]
 #[derive(Debug, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn RespondMultiModal(
@@ -213,18 +213,21 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, ThreadPlugin::default()));
 		let router = app.world_mut().spawn(Router).id();
-		let image_entity =
-			app.world_mut().spawn((ShowImage, ChildOf(router))).id();
+		let image_entity = app
+			.world_mut()
+			.spawn((route::new("show-image", ShowImage), ChildOf(router)))
+			.id();
 		let drive_entity = app
 			.world_mut()
-			.spawn((LogDriveForDuration, ChildOf(router)))
+			.spawn((route::new("drive", LogDriveForDuration), ChildOf(router)))
 			.id();
 		let agent = app
 			.world_mut()
 			.spawn((Actor::agent(), ChildOf(router)))
 			.id();
 		let tools = app.world_mut().spawn((Router, ChildOf(agent))).id();
-		app.world_mut().spawn((config, ChildOf(tools)));
+		app.world_mut()
+			.spawn((route::new("respond-multi-modal", config), ChildOf(tools)));
 		app.world_mut().flush();
 
 		let request = Request::get("respond-multi-modal")

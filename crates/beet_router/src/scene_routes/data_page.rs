@@ -19,7 +19,7 @@ use beet_ui::prelude::Snippet;
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// # use beet_ui::prelude::*;
-/// #[action(route = "count")]
+/// #[action(exchange)]
 /// #[derive(Default, Component, Reflect)]
 /// #[reflect(Component, Default)]
 /// async fn Count(cx: ActionContext<Request>) -> Result<DataPage<u32>> {
@@ -160,7 +160,7 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	#[action(route = "count")]
+	#[action(exchange)]
 	#[derive(Default, Component, Reflect)]
 	#[reflect(Component, Default)]
 	async fn Count(cx: ActionContext<Request>) -> Result<DataPage<u32>> {
@@ -174,7 +174,9 @@ mod test {
 	async fn answers_its_scene_or_its_data() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
-			.spawn((Router::with_defaults(), children![Count]))
+			.spawn((Router::with_defaults(), children![route::new(
+				"count", Count
+			)]))
 			.flush();
 		let mut answer = async |accept: MediaType| {
 			world
@@ -205,7 +207,7 @@ mod test {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let server = world
 			.spawn((CliServer::default(), children![(Router, children![
-				Count
+				route::new("count", Count)
 			])]))
 			.flush();
 		let router = world.entity(server).get::<Children>().unwrap()[0];
@@ -230,7 +232,7 @@ mod test {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
 			.spawn((Router, children![
-				Count,
+				route::new("count", Count),
 				(PathPartial::new("plain"), FixedPage, children![rsx! {
 					<p>"three"</p>
 				}]),

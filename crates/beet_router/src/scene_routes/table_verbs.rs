@@ -14,7 +14,7 @@ use beet_net::prelude::*;
 /// beet --entry=site --service-access=remote tables/copy --from=dynamo://beetmania--prod--events
 /// beet tables/copy --from=sqlite:old.db --to=sqlite:new.db --since=2026-12-01
 /// ```
-#[action(route = "tables/copy")]
+#[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn CopyTables(
@@ -66,7 +66,7 @@ pub async fn CopyTables(
 /// ```sh
 /// beet --entry=site --service-access=remote tables/verify --from=dynamo://beetmania--prod--events > verify.json
 /// ```
-#[action(route = "tables/verify")]
+#[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn VerifyTables(
@@ -101,7 +101,7 @@ pub async fn VerifyTables(
 /// ```sh
 /// beet tables/export --from=sqlite:data.db --dest=fs:exports --path=data.db
 /// ```
-#[action(route = "tables/export")]
+#[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn ExportTables(
@@ -151,7 +151,7 @@ pub async fn ExportTables(
 /// ```sh
 /// beet store-verify --src=s3://beetmania--prod--archive --dest=r2://archive --include='analytics/events/*'
 /// ```
-#[action(route = "store-verify")]
+#[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn VerifyStores(
@@ -179,7 +179,7 @@ pub async fn VerifyStores(
 }
 
 /// Runs the table conformance suite through a Worker's signed
-/// `<ServeTables/>` mount in a partition of its own, removed after, then sends
+/// `{ServeTables}` mount in a partition of its own, removed after, then sends
 /// the mount an unsigned read and write, each refused `401`: check g's object
 /// path. The mount is `--mount`, else the one the package's tables declare for
 /// the launch's stage, and each request is signed with the package's runtime
@@ -196,11 +196,11 @@ pub async fn VerifyStores(
 /// Each run leaves an empty object in the namespace, the partition's, so it
 /// refuses the `prod` stage.
 #[cfg(feature = "testing")]
-#[action(route = "tables/conformance")]
+#[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn TableConformance(
-	/// The `<ServeTables/>` run through, ie `http://127.0.0.1:8787/_tables`,
+	/// The `{ServeTables}` run through, ie `http://127.0.0.1:8787/_tables`,
 	/// else the package's tables' mount at the launch's stage.
 	#[param]
 	mount: Option<Url>,
@@ -378,7 +378,12 @@ mod test {
 	/// Dispatch `args` into a router mounting the verbs.
 	async fn exchange(args: String) -> Response {
 		exchange_in(
-			children![CopyTables, VerifyTables, ExportTables, VerifyStores],
+			children![
+				route::new("tables/copy", CopyTables),
+				route::new("tables/verify", VerifyTables),
+				route::new("tables/export", ExportTables),
+				route::new("store-verify", VerifyStores)
+			],
 			&args,
 		)
 		.await
@@ -402,16 +407,19 @@ mod test {
 	#[cfg(feature = "testing")]
 	#[beet_core::test]
 	async fn conformance_runs_only_through_a_deployed_mount() {
-		exchange_in(children![TableConformance], "tables/conformance")
-			.await
-			.text()
-			.await
-			.unwrap()
-			.xpect_contains("pass `--service-access=remote`")
-			.xpect_contains("or `--mount`");
+		exchange_in(
+			children![route::new("tables/conformance", TableConformance)],
+			"tables/conformance",
+		)
+		.await
+		.text()
+		.await
+		.unwrap()
+		.xpect_contains("pass `--service-access=remote`")
+		.xpect_contains("or `--mount`");
 	}
 
-	/// Through a signed `<ServeTables/>` over a native host, the suite passes
+	/// Through a signed `{ServeTables}` over a native host, the suite passes
 	/// in a partition of its own and both unsigned requests are refused, the
 	/// verb signing with the package key its launch holds.
 	#[cfg(feature = "testing")]
@@ -429,12 +437,7 @@ mod test {
 						Router,
 						DurableObjectStore::new("TABLES").with_dir(path),
 						PackageTableStore,
-						children![
-							ServeTables {
-								prefix: "tables".into()
-							}
-							.into_snippet_bundle()
-						]
+						children![route::new("tables", ServeTables)]
 					)]),
 				]));
 		})
@@ -443,7 +446,10 @@ mod test {
 		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
 		world.spawn((ChildOf(root), RuntimeKey::default().with_env(KEY_ENV)));
 		let router = world
-			.spawn((ChildOf(root), Router, children![TableConformance]))
+			.spawn((ChildOf(root), Router, children![route::new(
+				"tables/conformance",
+				TableConformance
+			)]))
 			.id();
 		let response = world
 			.entity_mut(router)
