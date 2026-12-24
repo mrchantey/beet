@@ -34,6 +34,18 @@ impl CloneError {
 	pub fn new(error: impl Into<BevyError>) -> Self {
 		Self(Arc::new(error.into()))
 	}
+
+	/// The `E` that `error` is, itself or shared as a [`CloneError`], which a
+	/// plain `downcast_ref` stops at.
+	pub fn find<E: core::error::Error + 'static>(
+		error: &BevyError,
+	) -> Option<&E> {
+		error.downcast_ref::<E>().or_else(|| {
+			error
+				.downcast_ref::<Self>()
+				.and_then(|shared| Self::find(&shared.0))
+		})
+	}
 }
 
 impl core::ops::Deref for CloneError {

@@ -173,6 +173,37 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
+	/// A page there is nothing at, ie one a route captures the name of.
+	#[template]
+	fn NothingHere() -> Result<()> {
+		Err::<(), _>(HttpError::new(StatusCode::NOT_FOUND, "nothing here"))?;
+		Ok(())
+	}
+
+	/// REGRESSION: a page's widget answering with a status had it wrapped in
+	/// the name of its document, so its requester was told 500.
+	#[beet_core::test]
+	async fn a_widget_answers_with_a_status() {
+		let mut world = (AsyncPlugin, RouterPlugin, |app: &mut App| {
+			app.install_types::<NothingHere>();
+		})
+			.into_world();
+		let root = test_package::load_files(&mut world, &[
+			("page.bsx", "<NothingHere/>"),
+			(
+				"main.bsx",
+				r#"<Router><Route path="page" {ScenePage{document:"page.bsx"}}/></Router>"#,
+			),
+		])
+		.await;
+		world
+			.entity_mut(root)
+			.exchange(Request::get("page"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
 	/// A page whose root is an instance, of a document holding an instance
 	/// of its own, renders: the instance built onto the page's root authors
 	/// what it nests without authoring itself.
