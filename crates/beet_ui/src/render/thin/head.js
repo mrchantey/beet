@@ -65,7 +65,7 @@ const settle = (place) => {
 };
 
 /** What a place's node reads where its parts hold `held`. */
-const textOf = ({ name, classes, parts, served }, held) => {
+const textOf = ({ name, classes = [], parts, served }, held) => {
 	if (!name) {
 		// from the last, so an offset still counts what was served
 		return parts.reduceRight(

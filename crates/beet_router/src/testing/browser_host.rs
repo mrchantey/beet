@@ -230,12 +230,20 @@ impl BrowserHost {
 				// directory, and the package follows it
 				let store = BlobStore::new(provider.clone());
 				app.world_mut().spawn(provider);
-				// the primary registration the binary spawns: it serves the
-				// page and boots the web runtime the page names
+				// the primary registration the binary spawns: no browser's, so
+				// what a tab alone declares is not built here, its graph
+				// saying what the web runtime the page names does build
 				app.world_mut().spawn(
 					crate_registration!()
+						.with_graph(&[
+							("web_ui", &["web"]),
+							("web_sw", &["web"]),
+							("web", &[]),
+							("quickjs", &[]),
+							("player", &[]),
+							("static_player", &[]),
+						])
 						.with_feature("tui")
-						.with_feature("web")
 						.with_skip_prefix(),
 				);
 				app.world_mut().run_async_local(async move |world| {
