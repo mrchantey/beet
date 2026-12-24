@@ -8,6 +8,7 @@
 //! — wrapping at the content width and breaking on `\n` — and paints each
 //! run's characters with that run's style. This is what lets a paragraph mix
 //! plain text, emphasis, links and inline code on the same wrapped line.
+use super::text::CARET;
 use super::text::NO_BREAK_SPACE;
 use super::text::collapsible;
 use super::*;
@@ -239,6 +240,14 @@ fn collect_runs_inner(
 	// into this container's run would both duplicate it and wreck the line.
 	for child in node.flow_child_nodes(query) {
 		collect_runs_inner(&child, query, link, runs);
+	}
+	if node.is_cell_typed_in() {
+		runs.push(InlineRun {
+			text: CARET.into(),
+			style: node.visual_style().clone(),
+			entity: node.entity,
+			link: None,
+		});
 	}
 }
 

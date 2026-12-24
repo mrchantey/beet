@@ -100,6 +100,21 @@ pub fn is_formula(source: &str) -> bool {
 		})
 }
 
+/// The formula a [`FORMULA_ATTRIBUTE`] holds as a person types it into its
+/// cell, the `=` an attribute may leave out put before it.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::typed_formula("Price * Qty").xpect_eq("=Price * Qty");
+/// html_ext::typed_formula("=Price * Qty").xpect_eq("=Price * Qty");
+/// ```
+pub fn typed_formula(source: &str) -> SmolStr {
+	match source.trim_start().starts_with('=') {
+		true => source.into(),
+		false => format!("={source}").into(),
+	}
+}
+
 /// Entity pairs as `(html_entity, character)`.
 const HTML_ENTITY_PAIRS: &[(&str, &str)] = &[
 	// Structural / required escapes

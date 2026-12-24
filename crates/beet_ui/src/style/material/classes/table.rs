@@ -1,5 +1,6 @@
 //! Table classes and their Material Design 3 rules.
 #![cfg_attr(rustfmt, rustfmt_skip)]
+use beet_core::prelude::*;
 use crate::style::properties::*;
 use crate::prelude::*;
 use crate::style::*;
@@ -86,4 +87,17 @@ pub fn table_td() -> Rule {
 		.with_token(style::properties::BorderColorProp,colors::OutlineVariant).unwrap()
 		.with_token(style::properties::BorderBottomWidth,geometry::OutlineWidthThin).unwrap()
 		.with_value(style::properties::Padding, Spacing::all(Length::Rem(0.5)))
+}
+
+/// A cell being typed in, the only one the focus reaches - primary-colored,
+/// every space kept as typed, since a browser puts a no-break space for one it
+/// would collapse. The browser rings it, and the terminal shows its caret.
+pub fn table_cell_focus() -> Rule {
+	Rule::new()
+		.with_selector(Selector::AllOf(vec![
+			Selector::tag("td").merge_any(Selector::tag("th")),
+			Selector::state(ElementState::Focused),
+		]))
+		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
+		.with_value(style::properties::WhiteSpaceProp, WhiteSpace::PreWrap)
 }

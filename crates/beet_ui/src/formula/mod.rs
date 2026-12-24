@@ -58,9 +58,18 @@
 //! table's shape, finds every name again. Formulas that read each other are a
 //! circle, named in each of its cells.
 //!
+//! # Typing into a cell
+//!
+//! [`EditableCells`] on a table, or on anything around it, makes each unlocked
+//! cell of plain text an [`EditableCell`]. The [`Focus`] in one is a
+//! [`CellEdit`]: its text node holds the source as a draft, which no formula
+//! reads and no answer overwrites, committed as the focus leaves.
+//!
 //! What formulas compute is derived, so a saved document holds the formula
 //! and a rendered one its answer.
 mod a1_reference;
+mod cell_edit;
+mod editable_cells;
 mod formula_expr;
 mod formula_function;
 mod formula_parser;
@@ -70,6 +79,8 @@ mod formulas;
 mod linked_formula;
 mod workbook_formula;
 pub use a1_reference::*;
+pub use cell_edit::*;
+pub use editable_cells::*;
 pub use formula_expr::*;
 pub use formula_function::*;
 use formula_parser::*;

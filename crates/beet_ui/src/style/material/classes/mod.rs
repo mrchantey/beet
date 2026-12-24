@@ -168,6 +168,7 @@ pub fn all_rules() -> Vec<Rule> {
 		table_vertical_borders(),
 		table_th(),
 		table_td(),
+		table_cell_focus(),
 		// a record's marks, failed after unsaved so a record both reads failed
 		record_unsaved(),
 		record_failed(),

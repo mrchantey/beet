@@ -15,9 +15,12 @@ use beet_core::prelude::*;
 ///   bound nodes once the world has adopted the page
 ///   ([`take_queue`](Self::take_queue)); a typed value needs no replay,
 ///   adoption reads it;
+/// - a table cell a person may type in ([`EditableCell`](crate::prelude::EditableCell)) shows its formula
+///   as it takes the focus, keeping what was served under
+///   [`SERVED`](Self::SERVED), so adoption reads that too;
 /// - it decides when the wasm loads, the page's [`BootPolicy`]: at once, or
 ///   on the first click or toggle of an element marked
-///   [`INTENT`](Self::INTENT).
+///   [`INTENT`](Self::INTENT), or focus of a cell a person may type in.
 ///
 /// A returning editor needs nothing here: the origin's service worker serves
 /// the page from their fork, so the page they are served is already theirs.
@@ -31,24 +34,36 @@ impl PreBoot {
 	/// The attribute marking an element whose click or toggle is the intent
 	/// to boot: reaching for edit mode loads the wasm.
 	pub const INTENT: &'static str = "data-beet-boot";
+	/// The property a table cell focused before the world existed keeps its
+	/// served text under, its formula shown in its place.
+	pub const SERVED: &'static str = "beetServed";
 
 	/// The inline script: the capture queue always and, booting on intent,
 	/// the module `loader` body to inject on the first marked click or
 	/// toggle.
 	pub fn script(loader: Option<&str>) -> String {
 		let global = Self::GLOBAL;
+		let served = Self::SERVED;
+		let formula = html_ext::FORMULA_ATTRIBUTE;
 		let mut script = format!(
-			"const q=[],c=e=>q.push(e),s=e=>{{e.preventDefault();q.push(e)}};\
-			addEventListener(\"click\",c,true);addEventListener(\"submit\",s,true);\
-			globalThis.{global}={{q,off(){{removeEventListener(\"click\",c,true);removeEventListener(\"submit\",s,true)}}}};"
+			"const q=[],c=e=>q.push(e),s=e=>{{e.preventDefault();q.push(e)}},\
+			t=e=>e.target?.matches?.(\"td[contenteditable=plaintext-only],th[contenteditable=plaintext-only]\")?e.target:null,\
+			v=d=>{{const o=d.getAttribute(\"{formula}\");return o===null||o.trimStart().startsWith(\"=\")?o:\"=\"+o}},\
+			f=e=>{{const d=t(e);if(!d||d.{served}!==undefined)return;d.{served}=d.textContent;\
+			const o=v(d);if(o!==null){{d.textContent=o;getSelection().selectAllChildren(d);getSelection().collapseToEnd()}}}},\
+			o=e=>{{const d=t(e);if(d&&d.textContent===(v(d)??d.{served})){{d.textContent=d.{served};delete d.{served}}}}},\
+			k=e=>{{if(e.key===\"Enter\"&&!e.isComposing&&t(e)){{e.preventDefault();e.target.blur()}}}},\
+			l=[[\"click\",c],[\"submit\",s],[\"focusin\",f],[\"focusout\",o],[\"keydown\",k]];\
+			for(const[n,h]of l)addEventListener(n,h,true);\
+			globalThis.{global}={{q,off(){{for(const[n,h]of l)removeEventListener(n,h,true)}}}};"
 		);
 		if let Some(loader) = loader {
 			let intent = Self::INTENT;
 			script.push_str(&format!(
-				"const b=()=>{{removeEventListener(\"click\",i,true);removeEventListener(\"toggle\",i,true);\
+				"const b=()=>{{removeEventListener(\"click\",i,true);removeEventListener(\"toggle\",i,true);removeEventListener(\"focusin\",i,true);\
 				const m=document.createElement(\"script\");m.type=\"module\";m.textContent={loader:?};document.head.appendChild(m)}},\
-				i=e=>{{e.target?.closest?.(\"[{intent}]\")&&b()}};\
-				addEventListener(\"click\",i,true);addEventListener(\"toggle\",i,true)"
+				i=e=>{{(e.target?.closest?.(\"[{intent}]\")||t(e))&&b()}};\
+				addEventListener(\"click\",i,true);addEventListener(\"toggle\",i,true);addEventListener(\"focusin\",i,true)"
 			));
 		}
 		format!("(()=>{{{script}}})()")
@@ -99,7 +114,7 @@ mod test {
 		PreBoot::script(None)
 			.as_str()
 			.xpect_contains("globalThis.beetPreBoot=")
-			.xpect_contains("addEventListener(\"submit\",s,true)")
+			.xpect_contains("[\"submit\",s]")
 			.xnot()
 			.xpect_contains("toggle");
 		PreBoot::script(Some("await 1;"))

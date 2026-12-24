@@ -23,6 +23,7 @@
 use super::http_ext;
 use super::*;
 use beet_core::prelude::*;
+#[cfg(any(feature = "http", test))]
 use bytes::Bytes;
 
 /// A generalized request type that can represent HTTP requests, CLI commands,

@@ -10,7 +10,8 @@ reading the user's profiles by the permissions they authorize, and the
 package's swatch files listed beside the user's swatches, each a row a
 user opens, edits, saves, saves as, renames, deletes and reverts, and the
 package's stickers beside the user's in a `<Designer>`, the second design
-edited from one page.
+edited from one page, and a table typed into, one of its prices the user's
+record.
 
 The user's table store is the device's: the browser's storage in a tab, where
 `<LocalStorageStore>` lands the blob store its tables are kept in, and in a
@@ -39,6 +40,7 @@ terminal, where no server runs, the same folder of the package store.
 <Collection name="org.beet.ui.theme"/>
 <Collection name="org.beet.beetmania.settings" key="literal:self">
 	<StringField name="motto" default="beets"/>
+	<I64Field name="price" default=3/>
 </Collection>
 <CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
 	<RequireCfg cfg="feature:tui || feature:web"/>
@@ -58,6 +60,7 @@ terminal, where no server runs, the same folder of the package store.
 		<Route path="draft" {ScenePage{document:"draft.bsx"}}/>
 		<Route path="record-params" {ScenePage{document:"record_params.bsx"}}/>
 		<Route path="swatches" {ScenePage{document:"swatches.bsx"}}/>
+		<Route path="table" {ScenePage{document:"table.bsx"}}/>
 		<Route path="stickers" {ScenePage{document:"stickers.bsx"}}/>
 	</Router>
 </CallOnReady>
