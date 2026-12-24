@@ -40,6 +40,33 @@ pub struct RecordsClient {
 		Arc<dyn Fn(Request) -> SendBoxedFuture<Result<Response>> + Send + Sync>,
 	/// Where requests go, for any error naming it.
 	describe: SmolStr,
+	/// The account the calls are proved as, `None` for an anonymous client.
+	account: Option<Did>,
+	/// What the server answered beside the records it last answered.
+	known: Arc<RwLock<KnownRecords>>,
+}
+
+/// What a package's server answered beside its records, which a page asks
+/// its collections' grants with ([`Records::user_holds`]).
+#[derive(Debug, Default)]
+struct KnownRecords {
+	/// What the caller is in the package's space, as last answered for each
+	/// collection.
+	members: HashMap<Nsid, Option<MemberAccess>>,
+	/// Each record's creator, the record absent where none is held.
+	authors: HashMap<(Nsid, Rkey), Option<Did>>,
+}
+
+/// What a package's server answered beside one of its records
+/// ([`RecordsClient::known`]).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct KnownRecord {
+	/// The account that created it, `None` where the package did, none
+	/// signed in or no record is held.
+	pub author: Option<Did>,
+	/// What the caller is in the package's space, `None` where the
+	/// collection grants no member or role a verb.
+	pub member: Option<MemberAccess>,
 }
 
 impl core::fmt::Debug for RecordsClient {
@@ -210,6 +237,10 @@ pub struct RecordsPage {
 	/// The key after which the next page starts, `None` on the last.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub cursor: Option<Rkey>,
+	/// What the caller is in the package's space, as a
+	/// [`RecordReply::member`].
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub member: Option<MemberAccess>,
 }
 
 impl RecordsClient {
@@ -248,6 +279,8 @@ impl RecordsClient {
 				Box::pin(async move { request.send().await })
 					as SendBoxedFuture<Result<Response>>
 			}),
+			account: None,
+			known: default(),
 		}
 		.xok()
 	}
@@ -305,6 +338,8 @@ impl RecordsClient {
 			base: Url::parse(Self::PATH).expect("the records path parses"),
 			send: Arc::new(send),
 			describe: describe.into(),
+			account: None,
+			known: default(),
 		}
 	}
 
@@ -318,6 +353,8 @@ impl RecordsClient {
 		Self {
 			base: Url::parse(Self::PATH).expect("the records path parses"),
 			describe: format!("records:{aud} as {}", pds.did()).into(),
+			account: Some(pds.did().clone()),
+			known: default(),
 			send: Arc::new(move |request: Request| {
 				let (pds, aud) = (pds.clone(), aud.clone());
 				Box::pin(async move { pds.proxy(&aud, request).await })
@@ -406,19 +443,95 @@ impl RecordsClient {
 		collection: &Nsid,
 		key: &Rkey,
 	) -> Result<Option<StoredRecord>> {
-		self.exchange(
-			Request::get(
-				self.url(&Self::GET_RECORD)
-					.with_param("collection", collection.as_str())
-					.with_param("rkey", key.as_str()),
+		let reply = self
+			.exchange(
+				Request::get(
+					self.url(&Self::GET_RECORD)
+						.with_param("collection", collection.as_str())
+						.with_param("rkey", key.as_str()),
+				)
+				.with_accept(MediaType::Json),
 			)
-			.with_accept(MediaType::Json),
-		)
-		.await?
-		.json::<RecordReply>()
-		.await?
-		.record
-		.xok()
+			.await?
+			.json::<RecordReply>()
+			.await?;
+		self.learn(collection, reply.member, [(key, reply.record.as_ref())]);
+		reply.record.xok()
+	}
+
+	/// Who the package's server knows this client's calls of `collection`
+	/// by: the account it answered, else the one the calls go through.
+	pub fn caller(&self, collection: &Nsid) -> Caller {
+		self.known_records()
+			.members
+			.get(collection)
+			.and_then(|member| member.as_ref())
+			.map(|member| &member.did)
+			.or(self.account.as_ref())
+			.map(|account| Caller::Account(account.clone()))
+			.unwrap_or(Caller::Anonymous)
+	}
+
+	fn known_records(
+		&self,
+	) -> bevy::platform::sync::RwLockWriteGuard<'_, KnownRecords> {
+		self.known
+			.write()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+	}
+
+	/// What the server answered beside the record at `key` of `collection`
+	/// as it was last read, listed or changed, or beside any of them where
+	/// `None`, asked now where it has not been.
+	///
+	/// ## Errors
+	/// Errors as [`get`](Self::get) and [`page`](Self::page) do.
+	pub async fn known(
+		&self,
+		collection: &Nsid,
+		key: Option<&Rkey>,
+	) -> Result<KnownRecord> {
+		let known = || {
+			let known = self.known_records();
+			let member = known.members.get(collection)?.clone();
+			let author = match key {
+				Some(key) => known
+					.authors
+					.get(&(collection.clone(), key.clone()))?
+					.clone(),
+				None => None,
+			};
+			KnownRecord { author, member }.xsome()
+		};
+		if let Some(known) = known() {
+			return Ok(known);
+		}
+		match key {
+			Some(key) => {
+				self.get(collection, key).await?;
+			}
+			None => {
+				self.page(collection, None).await?;
+			}
+		}
+		known().unwrap_or_default().xok()
+	}
+
+	/// Keep what the server answered beside `records` of `collection`.
+	fn learn<'a>(
+		&self,
+		collection: &Nsid,
+		member: Option<MemberAccess>,
+		records: impl IntoIterator<Item = (&'a Rkey, Option<&'a StoredRecord>)>,
+	) {
+		let mut known = self.known_records();
+		known.members.insert(collection.clone(), member);
+		for (key, record) in records {
+			known.authors.insert(
+				(collection.clone(), key.clone()),
+				record.and_then(|record| record.author.clone()),
+			);
+		}
 	}
 
 	/// The page of `collection`'s records after `cursor`.
@@ -436,10 +549,19 @@ impl RecordsClient {
 		if let Some(cursor) = cursor {
 			url = url.with_param("cursor", cursor.as_str());
 		}
-		self.exchange(Request::get(url).with_accept(MediaType::Json))
+		let page = self
+			.exchange(Request::get(url).with_accept(MediaType::Json))
 			.await?
 			.json::<RecordsPage>()
-			.await
+			.await?;
+		self.learn(
+			collection,
+			page.member.clone(),
+			page.records
+				.iter()
+				.map(|record| (&record.key, Some(record))),
+		);
+		page.xok()
 	}
 
 	/// Send `ops` to the record at `key` of `collection` as one change,
@@ -458,21 +580,22 @@ impl RecordsClient {
 	) -> Result<Option<StoredRecord>> {
 		let mut change = RecordChange::new(ops.to_vec());
 		change.token = token;
-		self.exchange(
-			Request::post(
-				self.url(&Self::CHANGE_RECORD)
-					.with_param("collection", collection.as_str())
-					.with_param("rkey", key.as_str()),
+		let reply = self
+			.exchange(
+				Request::post(
+					self.url(&Self::CHANGE_RECORD)
+						.with_param("collection", collection.as_str())
+						.with_param("rkey", key.as_str()),
+				)
+				.with_body(MediaType::Json.serialize(&change)?)
+				.with_content_type(MediaType::Json)
+				.with_accept(MediaType::Json),
 			)
-			.with_body(MediaType::Json.serialize(&change)?)
-			.with_content_type(MediaType::Json)
-			.with_accept(MediaType::Json),
-		)
-		.await?
-		.json::<RecordReply>()
-		.await?
-		.record
-		.xok()
+			.await?
+			.json::<RecordReply>()
+			.await?;
+		self.learn(collection, reply.member, [(key, reply.record.as_ref())]);
+		reply.record.xok()
 	}
 
 	/// Write `commit`'s document as a file of the package, its author's
@@ -683,6 +806,7 @@ mod test {
 							value: value!({ "text": "hi" }),
 							author: Some(auth.iss),
 						}),
+						member: None,
 					})
 					.unwrap()
 				}
