@@ -54,15 +54,18 @@ async fn returning() -> BrowserHost {
 
 /// Wait for the script expression `expr` to hold in the tab.
 async fn wait_until(host: &BrowserHost, expr: &str) {
-	BrowserHost::poll_work(async || {
+	let held = BrowserHost::poll_work(async || {
 		match host.evaluate(expr).await?.as_bool()? {
 			true => ControlFlow::Break(()),
 			false => ControlFlow::Continue(()),
 		}
 		.xok()
 	})
-	.await
-	.unwrap_or_else(|err| panic!("`{expr}` never held: {err}"));
+	.await;
+	if let Err(err) = held {
+		let shown = host.evaluate("document.body.innerText").await;
+		panic!("`{expr}` never held: {err}\nthe page: {shown:?}");
+	}
 }
 
 /// Whether the page asked for any wasm since the last take.
@@ -408,6 +411,8 @@ async fn a_failed_script_costs_its_own_click() {
 	// none at all where the script held the page's thread
 	wait_until(&host, "window.ticks > 5").await;
 	host.quiesce().await;
+	host.claim_faults("script timed out").len().xpect_eq(1);
+	host.claim_faults("dropped").len().xpect_eq(1);
 	fetched_wasm(&mut host).xpect_false();
 	host.close().await;
 }

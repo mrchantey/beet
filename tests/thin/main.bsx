@@ -10,6 +10,8 @@ the browser's own storage, as a site declares them.
 </Package>
 <CallOnReady {(HttpServer, DomServer, SweepDescendants)}>
 	<IndexedDbStore bx:cfg="feature:web" db_name="beet-test-thin" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<!-- a component only a full runtime spawns -->
+	<DynamicComponent name="com.example.garden#bed" schema="u64"/>
 	<Router {Layout(Document("templates/Shell.bsx"))}>
 		<ServePackage/>
 		<ServeRuntimes/>

@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
+use std::collections::VecDeque;
 
 /// Runs the `click` handlers of the entity a [`PointerDown`] reaches, once
 /// per entity it propagates through, so a click on a button's label runs the
@@ -15,6 +16,9 @@ use beet_core::prelude::*;
 /// grant is an ordinary spread
 /// (`<button bx:event:click=".." {ScriptConfig{write:["Document"]}}>`); absent one
 /// it is [`ScriptConfig::default`], world-capable and unrestricted.
+///
+/// A page's scripts run one at a time ([`ScriptTurns`]), so of two elements a
+/// click reaches the outer one reads what the inner wrote.
 pub(super) fn run_click_scripts(
 	ev: On<PointerDown>,
 	inert: AncestorQuery<(), With<Inert>>,
@@ -22,6 +26,7 @@ pub(super) fn run_click_scripts(
 	events: Query<&OnEvent>,
 	text: ElementTextQuery,
 	configs: Query<&ScriptConfig>,
+	surfaces: SurfaceQuery,
 	mut commands: Commands,
 ) {
 	let host = ev.target;
@@ -29,27 +34,88 @@ pub(super) fn run_click_scripts(
 		return;
 	}
 	let config = configs.get(host).cloned().unwrap_or_default();
+	let root = surfaces.render_root(host);
 	for handler in children.get(host).into_iter().flatten().filter(|child| {
 		events
 			.get(**child)
 			.is_ok_and(|on_event| on_event.event == OnEvent::CLICK)
 	}) {
-		let script = Script::<Value, Value>::new(ScriptBody::event(
-			&text.script_source(*handler),
-		));
-		let config = config.clone();
+		let turn = ScriptTurn {
+			host,
+			script: Script::new(ScriptBody::event(
+				&text.script_source(*handler),
+			)),
+			config: config.clone(),
+		};
 		// queued rather than run inline: the evaluation needs the world, and
 		// every `world` call it makes is served at a sync point.
-		commands.queue(move |world: &mut World| {
-			// the event as a value: its target now, room for a payload (a
-			// key, a form value) as more triggers are registered.
-			let mut input = Map::default();
-			input.insert("target", entity_id::encode(host));
-			let input = Value::Map(input);
-			world.run_async_local(move |world| async move {
-				script.run(input, world, &config).await.map(|_| ())
-			});
-		});
+		commands
+			.queue(move |world: &mut World| ScriptTurns::push(world, root, turn));
+	}
+}
+
+/// The event scripts a page has yet to run, on its
+/// [render root](SurfaceQuery::render_root): one at a time in the order their
+/// events came, so two clicks on a counter count twice. Each is stopped at its
+/// own [`ScriptLimits::timeout`], the longest another waits on it.
+#[derive(Default, Component)]
+struct ScriptTurns {
+	waiting: VecDeque<ScriptTurn>,
+	/// Whether a task is running them.
+	is_running: bool,
+}
+
+impl ScriptTurns {
+	/// Run `turn` once every one before it has, nothing where the page is
+	/// gone.
+	fn push(world: &mut World, root: Entity, turn: ScriptTurn) {
+		let Ok(mut page) = world.get_entity_mut(root) else {
+			return;
+		};
+		let mut turns = page.entry::<Self>().or_default().into_mut();
+		turns.waiting.push_back(turn);
+		if !core::mem::replace(&mut turns.is_running, true) {
+			world.run_async_local(move |world| Self::run(world, root));
+		}
+	}
+
+	/// Run every script waiting on the page at `root`, one failing costing
+	/// itself alone.
+	async fn run(world: AsyncWorld, root: Entity) {
+		while let Some(turn) =
+			world.with(move |world| Self::next(world, root)).await
+		{
+			if let Err(err) = turn.run(world.clone()).await {
+				world.handle_command_error::<Script>(err).await;
+			}
+		}
+	}
+
+	fn next(world: &mut World, root: Entity) -> Option<ScriptTurn> {
+		let mut turns = world.get_mut::<Self>(root)?;
+		let turn = turns.waiting.pop_front();
+		turns.is_running = turn.is_some();
+		turn
+	}
+}
+
+/// One script an event at `host` runs.
+struct ScriptTurn {
+	host: Entity,
+	script: Script<Value, Value>,
+	config: ScriptConfig,
+}
+
+impl ScriptTurn {
+	/// Run the script with the event as a value: its target now, room for a
+	/// payload (a key, a form value) as more triggers are registered.
+	async fn run(self, world: AsyncWorld) -> Result {
+		let mut input = Map::default();
+		input.insert("target", entity_id::encode(self.host));
+		self.script
+			.run(Value::Map(input), world, &self.config)
+			.await
+			.map(|_| ())
 	}
 }
 
@@ -104,6 +170,35 @@ mod test {
 		count(&world, doc, "count").xpect_eq(1);
 		click(&mut world, button).await;
 		count(&world, doc, "count").xpect_eq(2);
+	}
+
+	/// Clicks made together run in turn, each reading what the one before it
+	/// wrote, one that throws costing itself alone.
+	#[beet_core::test]
+	async fn clicks_made_together_run_in_turn() {
+		let mut world = world_ext::ui_world();
+		RaisedErrors::record(&mut world);
+		let doc = world
+			.spawn(Record::inline(value!({ "count": 0, "last": "none" })))
+			.id();
+		let add = click_target(
+			&mut world,
+			doc,
+			r#"<button bx:event:click="target.with_field('count', count => count + 1)">+</button>"#,
+		);
+		let throw = click_target(
+			&mut world,
+			doc,
+			r#"<button bx:event:click="{ throw new Error('dropped'); }">x</button>"#,
+		);
+		for target in [add, throw, add, add] {
+			world
+				.entity_mut(target)
+				.trigger(PointerDown::new(target));
+		}
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		count(&world, doc, "count").xpect_eq(3);
+		RaisedErrors::take().xfmt_debug().xpect_contains("dropped");
 	}
 
 	/// An input event on an [`Inert`] subtree runs no handler: the preview a
