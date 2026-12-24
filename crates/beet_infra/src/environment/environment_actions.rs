@@ -9,7 +9,7 @@ use beet_net::prelude::*;
 /// ```sh
 /// beet --entry=examples/infra/environments.bsx sandbox provision
 /// ```
-#[action(route = "provision")]
+#[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn ProvisionEnvironment(
@@ -38,7 +38,7 @@ pub async fn ProvisionEnvironment(
 /// ```sh
 /// beet --entry=examples/infra/environments.bsx container run --cwd=. -- cargo test -p beet_infra
 /// ```
-#[action(route = "run")]
+#[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn RunInEnvironment(

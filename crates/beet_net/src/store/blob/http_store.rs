@@ -1,4 +1,4 @@
-//! [`HttpStore`]: a store over http, the client half of a `<ServeBlobs>`
+//! [`HttpStore`]: a store over http, the client half of a `{ServeBlobs}`
 //! mount, the store protocol's.
 
 use crate::prelude::*;
@@ -6,9 +6,9 @@ use beet_core::prelude::*;
 use bytes::Bytes;
 use core::ops::Range;
 
-/// A store served over http by a `<ServeBlobs>` mount, the client half of
+/// A store served over http by a `{ServeBlobs}` mount, the client half of
 /// beet's one store protocol: a site's package store as its
-/// `<ServePackage/>` serves it, read by the browser process the site's page
+/// `{ServePackage}` serves it, read by the browser process the site's page
 /// boots and by a native process pulling the site into a terminal
 /// (`beet --package=https://beetmania.beet.org/package --server=tui`), and
 /// a device's store a host writes to.
@@ -36,8 +36,8 @@ use core::ops::Range;
 /// canonical loopback server natively. A miss is the mount's 404, so a
 /// consumer distinguishes an absent file from a broken store.
 ///
-/// A mount serves writes only where it is declared to (`<ServeBlobs
-/// write/>`): a site's package mount refuses them with `405`, so a process
+/// A mount serves writes only where it is declared to (`{ServeBlobs{
+/// write:true}}`): a site's package mount refuses them with `405`, so a process
 /// on a remote package store keeps its edits in a [`StoreReplica`] rather than
 /// writing back.
 ///

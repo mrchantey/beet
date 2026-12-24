@@ -15,7 +15,7 @@ pub struct ClientRole(pub SmolStr);
 
 /// Announce which role this client serves, so the agent binds the matching
 /// capabilities to the connection. Reads the [`ClientRole`] on the client's root.
-#[action(route = "whoami")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn WhoAmI(cx: ActionContext<()>) -> Result<String> {

@@ -30,10 +30,13 @@ use beet::prelude::*;
 /// beet render examples/beetmania --route="recipes/*" --out=/tmp/recipes
 /// beet render examples/beetmania --document=logo.bsx --accept=image/png --time=1.2s > logo.png
 /// ```
-#[action(route = "render/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RenderPackage(
+	/// The package: its entry document, or the folder holding one.
+	#[param(path, rest)]
+	package: SmolPath,
 	/// The page to render, ie `--route=/recipes/borscht`, or a glob of
 	/// public pages to sweep, ie `--route="recipes/*"`; unset, every public
 	/// page.
@@ -57,8 +60,7 @@ pub async fn RenderPackage(
 	package_params: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let package_path = package_arg(&cx.input)?;
-	let root = package_params.load(&cx.caller, &package_path).await?;
+	let root = package_params.load(&cx.caller, &package).await?;
 	let router = cx
 		.world()
 		.with(move |world: &mut World| {
@@ -120,9 +122,7 @@ pub async fn RenderPackage(
 	}
 	let out = match out {
 		Some(out) => AbsPath::new(out)?,
-		None => {
-			AbsPath::new(format!("{}-render", package_name(&package_path)?))?
-		}
+		None => AbsPath::new(format!("{}-render", package_name(&package)?))?,
 	};
 	let mut written = String::new();
 	for path in paths {
@@ -151,7 +151,9 @@ mod test {
 		args: &str,
 		accept: MediaType,
 	) -> Response {
-		let host = world.spawn((Router, children![RenderPackage])).id();
+		let host = world
+			.spawn((Router, children![route::new("render", RenderPackage)]))
+			.id();
 		world
 			.entity_mut(host)
 			.call::<Request, Response>(

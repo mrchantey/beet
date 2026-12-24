@@ -52,8 +52,8 @@ LLM, `secure` the TLS serving; the page + assets ride the default native router.
 		     /examples is the package store the head page names, read over http. Each
 		     but the runtime sits outside this package, a store of the workspace's own. -->
 		<ServeRuntimes/>
-		<ServeBlobs prefix="assets" {FsStore{path: "assets"}}/>
-		<ServeBlobs prefix="examples" {FsStore{path: "examples"}}/>
+		<Route path="assets" {ServeBlobs} {FsStore{path: "assets"}}/>
+		<Route path="examples" {ServeBlobs} {FsStore{path: "examples"}}/>
 	</Router>
 	</HttpServer>
 </Entity>

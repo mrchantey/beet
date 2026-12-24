@@ -362,6 +362,38 @@ impl RouteTree {
 			.collect()
 	}
 
+	/// The route answering a request at `path` whose command line ended with
+	/// the `nested` tokens after a `--`, beside the path it answers at.
+	///
+	/// The tokens fill the route's greedy capture, each one segment kept
+	/// whole, so text opening with a dash reaches it unread as a flag:
+	/// `post/main -- '--new is a flag'` answers at `post/main/*text`. A route
+	/// taking the tail itself, by its [`RequestParams::NESTED_ARGS`] param or as
+	/// any param, is matched by `path` alone and keeps it.
+	pub fn find_nested(
+		&self,
+		path: &[SmolStr],
+		nested: &[SmolStr],
+	) -> Option<(&ActionNode, Vec<SmolStr>)> {
+		let takes_tail = |node: &ActionNode| {
+			node.params.takes_any()
+				|| node.params.declares(RequestParams::NESTED_ARGS)
+		};
+		let found = self.find(path);
+		if nested.is_empty() || found.is_some_and(takes_tail) {
+			return found.map(|node| (node, path.to_vec()));
+		}
+		let filled = path.iter().chain(nested).cloned().collect::<Vec<_>>();
+		self.find(&filled)
+			.filter(|node| {
+				!takes_tail(node)
+					&& node.path.last().is_some_and(|last| last.is_greedy())
+					&& path.len() + 1 >= node.path.len()
+			})
+			.map(|node| (node, filled))
+			.or_else(|| found.map(|node| (node, path.to_vec())))
+	}
+
 	/// Find a route node matching the given path segments.
 	///
 	/// Walks the tree looking for an exact match against
@@ -444,6 +476,19 @@ impl RouteTree {
 			})?;
 		}
 		Some(current)
+	}
+
+	/// The route `path` stops short of: a path the tree holds that no route
+	/// answers, one a further required capture would reach, ie `secrets/get`
+	/// for `secrets/get/:name`.
+	pub fn incomplete(&self, path: &[impl AsRef<str>]) -> Option<&ActionNode> {
+		let mut tree = self.find_subtree(path)?;
+		while tree.node.is_none() {
+			tree = tree.children.iter().find(|child| {
+				child.path.last().is_some_and(|last| !last.is_static())
+			})?;
+		}
+		tree.node.as_ref()
 	}
 
 	/// The route `path` most plausibly misspells, for a "did you mean" hint:
@@ -545,7 +590,9 @@ mod test {
 	fn action_at(path: &str) -> impl Bundle {
 		(
 			PathPartial::new(path),
-			Action::<(), ()>::new_pure(|_: ActionContext| Ok(())),
+			Action::<Request, Response>::new_pure(
+				|_: ActionContext<Request>| Response::ok().xok(),
+			),
 		)
 	}
 

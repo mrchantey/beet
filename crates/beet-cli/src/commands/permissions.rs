@@ -10,7 +10,7 @@ use beet::prelude::*;
 /// ```sh
 /// beet permissions/list
 /// ```
-#[action(route = "permissions/list")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PermissionsList(
@@ -38,19 +38,19 @@ pub async fn PermissionsList(
 /// ```sh
 /// beet permissions/revoke @did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/shop --collection=org.beet.profile
 /// ```
-#[action(route = "permissions/revoke/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PermissionsRevoke(
+	/// The package, ie `@did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/shop`.
+	#[param(path, rest)]
+	package: PackageAddress,
 	/// The collection whose permissions are revoked, every one the package
 	/// holds when absent.
 	#[param]
 	collection: Option<Nsid>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let package = crate::commands::path_arg(&cx.input, "package", "package")?
-		.xmap(|package| PackageAddress::parse(&package))
-		.map_err(|err| HttpError::bad_request(err.to_string()))?;
 	let revoked = authorizations(&cx)
 		.await?
 		.revoke(&package, collection.as_ref())
@@ -115,8 +115,8 @@ mod test {
 			.unwrap();
 		let host = world
 			.spawn((home, HomeTableStore, Router, children![
-				PermissionsList,
-				PermissionsRevoke
+				route::new("permissions/list", PermissionsList),
+				route::new("permissions/revoke", PermissionsRevoke)
 			]))
 			.id();
 		run(&mut world, host, "permissions/list")
@@ -157,7 +157,12 @@ mod test {
 			.xpect_contains("no package is authorized");
 
 		// a runtime designating no home has no authorizations to read
-		let homeless = world.spawn((Router, children![PermissionsList])).id();
+		let homeless = world
+			.spawn((Router, children![route::new(
+				"permissions/list",
+				PermissionsList
+			)]))
+			.id();
 		call(&mut world, homeless, "permissions/list")
 			.await
 			.text()

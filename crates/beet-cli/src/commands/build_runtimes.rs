@@ -10,16 +10,19 @@ use beet::prelude::*;
 /// beet build-runtimes examples/beetmania
 /// beet build-runtimes examples/ui/scene_editor.bsx --name=beet-sw
 /// ```
-#[action(route = "build-runtimes/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn BuildRuntimes(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The one runtime to build, every one declared when absent.
 	#[param]
 	name: Option<RuntimeName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 	let (source, parsers) = cx
 		.world()
 		.with(|world: &mut World| -> Result<_> {
@@ -27,7 +30,7 @@ pub async fn BuildRuntimes(
 		})
 		.await?;
 	let (entry, mut runtimes) =
-		PackageCompiler::declared_runtimes(&parsers, &source, &entry).await?;
+		PackageCompiler::declared_runtimes(&parsers, &source, &package).await?;
 	runtimes.0.retain(|runtime| {
 		name.as_ref().is_none_or(|name| &runtime.name == name)
 	});

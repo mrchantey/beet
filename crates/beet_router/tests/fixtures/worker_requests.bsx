@@ -27,7 +27,7 @@ Then the case:
 <Router {(AnalyticsMiddleware, AnalyticsConfig)}>
 	<RuntimeKey/>
 	<DurableObjectStore binding="TABLES" {PackageTableStore}>
-		<ServeTables prefix="tables"/>
+		<Route path="tables" {ServeTables}/>
 	</DurableObjectStore>
 	<Route path="visit" {FixedPage}><p>visited</p></Route>
 </Router>

@@ -472,14 +472,8 @@ mod test {
 	async fn router(world: &mut World, deck: bool) -> Entity {
 		let store = store().await;
 		let linked = test_package::link(world, &store).await;
-		let serve = || {
-			ServeBlobs {
-				prefix: "media".into(),
-				cache: default(),
-				write: false,
-			}
-			.into_snippet_bundle()
-		};
+		let serve =
+			|| route::new("media", ServeBlobs::default().into_snippet_bundle());
 		let root = match deck {
 			true => world.spawn((store, linked, Router, CardDeck, children![
 				RoutesFolder::default(),

@@ -49,7 +49,7 @@ mod test {
 	}
 
 	/// A routed tool, the shape of `tool_call`'s `AgentChoiceAction`.
-	#[action(pure, route = "probe-tool")]
+	#[action(exchange, pure)]
 	#[derive(Component, Reflect)]
 	#[reflect(Component)]
 	fn ProbeTool(cx: ActionContext<ProbeInput>) -> String { cx.value.clone() }
@@ -85,7 +85,7 @@ mod test {
 	<CreateActor name="System" kind="System"><CreatePost text="x"/></CreateActor>
 	<CreateActor name="Camera" kind="User" {TickStep}/>
 	<CreateActor name="Bot" kind="Agent" {ModelStreamer{provider:Ollama}}>
-		<Router><ProbeTool/></Router>
+		<Router><Route path="probe-tool" {ProbeTool}/></Router>
 	</CreateActor>
 </div>
 "#;
@@ -140,13 +140,13 @@ mod test {
 		kinds.contains(&ActorKind::Agent).xpect_true();
 	}
 
-	/// A routed `#[action]` referenced by tag in a runtime `.bsx` equips the same
-	/// tool an `rsx!` `children![Tool]` would: reflect-inserting the component
-	/// fires its `#[require]` chain (`Action`/`ExchangeOverload`/`PathPartial`) and
+	/// A route spreading an `#[action(exchange)]` in a runtime `.bsx` equips the
+	/// same tool a `route::new` child would: reflect-inserting the component
+	/// fires its `#[require]` chain (`Action`/`ExchangeOverload`) and
 	/// the tool-definition pipeline derives the [`ToolDefinition`] the agent sends
 	/// to the model. This is the contract the markup examples lean on.
 	#[beet_core::test]
-	fn bsx_tool_tag_fires_requires() {
+	fn bsx_tool_spread_fires_requires() {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
@@ -155,7 +155,7 @@ mod test {
 		let source = r#"
 <Thread>
 	<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:Ollama}}>
-		<Router><ProbeTool/></Router>
+		<Router><Route path="probe-tool" {ProbeTool}/></Router>
 	</CreateActor>
 </div>
 "#;

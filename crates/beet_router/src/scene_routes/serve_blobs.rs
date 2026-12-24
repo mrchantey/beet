@@ -4,19 +4,14 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The greedy segment name [`ServeBlobs`] captures the trailing file path into.
-/// Private: callers give [`ServeBlobs`] a mount prefix, never this capture name.
-pub(crate) const STORE_PATH_PARAM: &str = "store_path";
-
-/// Mounts a static-file route under `prefix`, serving the captured path from the
-/// nearest self-or-ancestor [`BlobStore`].
+/// Serves the files of the nearest self-or-ancestor [`BlobStore`] beneath the
+/// route it is mounted on, the rest of the path naming the file.
 ///
-/// `prefix` is the mount path, and the *only* thing it scopes: the greedy capture
-/// excludes it, so an unpaired `<ServeBlobs prefix="assets"/>` serves the store
-/// *root* under `/assets`. Serving a subfolder is composition: pair with a co-located
+/// The route's path is the *only* thing it scopes, so
+/// `<Route path="assets" {ServeBlobs}/>` serves the store *root* under
+/// `/assets`. Serving a subfolder is composition: pair with a co-located
 /// [`FolderPath`] scoping the inherited store (which is exactly [`AssetsFolder`]), or
-/// co-locate a store of its own. The greedy trailing capture and the
-/// request/response adapter are private details ServeBlobs inserts for itself.
+/// co-locate a store of its own.
 ///
 /// The mount is also the server half of beet's one store protocol, the store
 /// another process reads and, where declared `write`, writes through an
@@ -28,13 +23,10 @@ pub(crate) const STORE_PATH_PARAM: &str = "store_path";
 /// [`ServePackage`].
 ///
 /// ```bsx
-/// <ServeBlobs prefix="store" write/>
+/// <Route path="store" {ServeBlobs{write:true}}/>
 /// ```
 #[template]
 pub fn ServeBlobs(
-	/// The mount path the static files are served under, eg `assets`.
-	#[prop]
-	prefix: String,
 	/// Mark served files cacheable with this browser TTL (eg `cache="1h"`); the
 	/// edge TTL is the [`CacheHeaders`] default, refreshed early by a deploy
 	/// purge. Unset serves with no cache header (a live dev mount).
@@ -44,11 +36,11 @@ pub fn ServeBlobs(
 	#[prop(default)]
 	write: bool,
 ) -> impl Bundle {
-	serve_blobs(prefix, cache, write)
+	serve_blobs(cache, write)
 }
 
-/// Publishes the package the runtime serves at `/package`, the store a
-/// page's `<Wasm>` boots its tab through, and a terminal pulling the site
+/// Publishes the package the runtime serves, the store a
+/// page's `<Wasm package="/package">` boots its tab through, and a terminal pulling the site
 /// reads: a source launch's directory, with the compiled form the launch
 /// wrote beside its sources, or, for a runtime booted from records, the repo
 /// they were read from ([`PackageRepo`]), its records and blobs by cid, so the
@@ -56,13 +48,10 @@ pub fn ServeBlobs(
 /// is never served.
 ///
 /// ```bsx
-/// <ServePackage/>
+/// <Route path="package" {ServePackage}/>
 /// ```
 #[template(system)]
 pub fn ServePackage(
-	/// The mount path, `package` unless written.
-	#[prop(default = String::from("package"))]
-	prefix: String,
 	/// Mark served files cacheable with this browser TTL, as [`ServeBlobs`].
 	#[prop]
 	cache: Option<Duration>,
@@ -70,23 +59,13 @@ pub fn ServePackage(
 	repos: AncestorQuery<&PackageRepo>,
 ) -> impl Bundle {
 	let repo = repos.get(entity).ok().map(|repo| repo.store().clone());
-	(
-		serve_blobs(prefix, cache, false),
-		OnSpawn::insert_option(repo),
-	)
+	(serve_blobs(cache, false), OnSpawn::insert_option(repo))
 }
 
-/// A static-file route under `prefix` serving its nearest self-or-ancestor
-/// [`BlobStore`], the bundle [`ServeBlobs`] and [`ServePackage`] share.
-fn serve_blobs(
-	prefix: String,
-	cache: Option<Duration>,
-	write: bool,
-) -> impl Bundle {
+/// The handler and cache policy [`ServeBlobs`] and [`ServePackage`] share.
+fn serve_blobs(cache: Option<Duration>, write: bool) -> impl Bundle {
 	(
-		PathPartial::new(format!("{prefix}/*{STORE_PATH_PARAM}?")),
 		ServeBlobsHandler { write },
-		route::exchange_overload::<Request, Response, _, _>(),
 		OnSpawn::new(move |entity: &mut EntityWorldMut| {
 			if let Some(browser_max_age) = cache {
 				entity.insert(CacheHeaders {
@@ -99,10 +78,10 @@ fn serve_blobs(
 }
 
 /// The handler behind [`ServeBlobs`]: answers the store protocol over the
-/// greedy [`STORE_PATH_PARAM`] capture from the nearest self-or-ancestor
-/// [`BlobStore`], a read by static-host rules (see [`serve_blob`]), answering
-/// a byte range where one is asked for, and, where `write` is declared, a
-/// `PUT` or `DELETE` of a path or a folder.
+/// rest of the path from the nearest self-or-ancestor [`BlobStore`], a read by
+/// static-host rules (see [`serve_blob`]), answering a byte range where one is
+/// asked for, and, where `write` is declared, a `PUT` or `DELETE` of a path or a
+/// folder.
 ///
 /// A file passes through in parts, whatever its size, in and out. What its
 /// request must hold whole is within the server's
@@ -120,6 +99,9 @@ pub(crate) async fn ServeBlobsHandler(
 	/// Whether the store protocol's writes reach the store, else `405`.
 	#[field]
 	write: bool,
+	/// The path in the store, the store's root when absent.
+	#[param(path, rest)]
+	store_path: Option<FwdPath>,
 	/// Answer the keys under the path as a JSON array, relative to it, rather
 	/// than the file: the listing an `HttpStore` reads the mount through, its
 	/// `LIST_PARAM`.
@@ -139,14 +121,7 @@ pub(crate) async fn ServeBlobsHandler(
 			|entity, stores| stores.get(entity).cloned(),
 		)
 		.await??;
-	// an absent capture is the mount itself, its store's root, and a `..`
-	// climbing out of the mount is a bad request
-	let path = match cx.input.captures().get(STORE_PATH_PARAM) {
-		Some(segments) => FwdPath::from_segments(segments).map_err(|err| {
-			HttpError::new(StatusCode::BAD_REQUEST, err.to_string())
-		})?,
-		None => FwdPath::default(),
-	};
+	let path = store_path.unwrap_or_default();
 	// a secrets document sitting in the served store is never served,
 	// listed or written, however the store is mounted
 	let documents = cx
@@ -170,7 +145,7 @@ pub(crate) async fn ServeBlobsHandler(
 		}
 		HttpMethod::Put | HttpMethod::Delete if !write => Err(HttpError::new(
 			StatusCode::METHOD_NOT_ALLOWED,
-			"this mount is read only: declare `<ServeBlobs write/>` to accept writes",
+			"this mount is read only: declare `ServeBlobs{write:true}` to accept writes",
 		)
 		.into()),
 		HttpMethod::Put | HttpMethod::Delete => {
@@ -356,43 +331,25 @@ async fn list_blobs(
 	)
 }
 
-/// Mounts a named folder as static-file routes: serves the files under `src`
-/// (resolved against the nearest ancestor [`BlobStore`]) at the url `prefix`.
-///
-/// Pairs [`ServeBlobs`] (the mount path) with a [`FolderPath`] (scoping the inherited
-/// store to `src`), so `<AssetsFolder src="examples/wasm/assets" prefix="assets"/>`
-/// serves `examples/wasm/assets/…` at `/assets/…`. `prefix` defaults to `src`.
+/// Serves the files under the folder `src`, resolved against the nearest ancestor
+/// [`BlobStore`], beneath the route it is mounted on: [`ServeBlobs`] with a
+/// [`FolderPath`] scoping the inherited store to `src`.
 ///
 /// One store, no env: the deployed package bucket is a replica of the checkout, so
-/// `<AssetsFolder src="assets"/>` resolves the same relative path either side of a
-/// deploy.
+/// the same relative path resolves either side of a deploy.
+///
+/// ```bsx
+/// <Route path="assets" {AssetsFolder{src:"examples/wasm/assets", cache:"1h"}}/>
+/// ```
 #[template]
 pub fn AssetsFolder(
-	/// The folder to mount, relative to the nearest ancestor store root.
+	/// The folder served, relative to the nearest ancestor store root.
 	#[prop]
 	src: FwdPath,
-	/// The url prefix to serve under; defaults to `src`.
-	#[prop(default)]
-	prefix: String,
 	/// Browser cache TTL for the served files, forwarded to [`ServeBlobs`].
 	cache: Option<Duration>,
 ) -> impl Bundle {
-	let prefix = if prefix.is_empty() {
-		src.to_string()
-	} else {
-		prefix
-	};
-	// the props struct directly rather than `rsx!`: an already-`Option` prop has no
-	// call-site conversion, only the bare inner value does.
-	(
-		ServeBlobs {
-			prefix,
-			cache,
-			write: false,
-		}
-		.into_snippet_bundle(),
-		FolderPath(src),
-	)
+	(serve_blobs(cache, false), FolderPath(src))
 }
 
 // the tests assemble a router with a temp store, both adjacent (on an ancestor) and
@@ -419,12 +376,7 @@ mod test {
 	/// self-or-ancestor [`BlobStore`] (the [`ServeBlobs`] template expansion; the
 	/// `FolderPath`-scoped subfolder case is covered by `beetmania` end to end).
 	fn serve_route(mount: &str) -> impl Bundle {
-		ServeBlobs {
-			prefix: mount.into(),
-			cache: default(),
-			write: false,
-		}
-		.into_snippet_bundle()
+		route::new(mount, ServeBlobs::default().into_snippet_bundle())
 	}
 
 	/// A store on an ancestor (the router) backs a child serve route: the
@@ -464,14 +416,15 @@ mod test {
 	/// key clamped back inside the store.
 	#[beet_core::test]
 	async fn refuses_a_path_climbing_out() {
-		router_world()
+		let response = router_world()
 			.spawn((Router::with_defaults(), css_store().await, children![
 				serve_route("assets")
 			]))
 			.exchange(Request::get("assets/../../style.css"))
-			.await
-			.status()
-			.xpect_eq(StatusCode::BAD_REQUEST);
+			.await;
+		let status = response.status();
+		response.text().await.unwrap().xpect_contains("climbs out");
+		status.xpect_eq(StatusCode::BAD_REQUEST);
 	}
 
 	/// A store co-located on the serve route entity also resolves (self is the
@@ -536,7 +489,7 @@ mod test {
 	}
 
 	/// The real `site/` layout: a store rooted at the entry's directory plus
-	/// `<AssetsFolder src="assets"/>` serves a blog image out of `site/assets`, the
+	/// `<Route path="assets" {AssetsFolder{src:"assets"}}/>` serves a blog image out of `site/assets`, the
 	/// one resolution dev and the deployed package bucket share. Skipped on a
 	/// checkout without hydrated site assets (a fresh clone before
 	/// `just site-shared pull`).
@@ -552,12 +505,14 @@ mod test {
 		}
 		router_world()
 			.spawn((Router::with_defaults(), FsStore::new(site), children![
-				AssetsFolder {
-					src: fwd_path!("assets"),
-					prefix: default(),
-					cache: default(),
-				}
-				.into_snippet_bundle()
+				route::new(
+					"assets",
+					AssetsFolder {
+						src: fwd_path!("assets"),
+						cache: default(),
+					}
+					.into_snippet_bundle()
+				)
 			]))
 			.exchange(Request::get("assets/blog/kiama-sea-shanty-club.jpg"))
 			.await
@@ -622,14 +577,10 @@ mod test {
 				.spawn((server, on_spawn, store, children![(
 					Router::default(),
 					RejectUnknownParams,
-					children![
-						ServeBlobs {
-							prefix: "package".into(),
-							cache: default(),
-							write,
-						}
-						.into_snippet_bundle()
-					]
+					children![route::new(
+						"package",
+						ServeBlobs { write, ..default() }.into_snippet_bundle()
+					)]
 				)]))
 				.run();
 		});

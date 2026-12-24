@@ -115,23 +115,21 @@ impl fmt::Display for WasmHost {
 /// runner = "beet run-wasm"
 /// ```
 ///
-/// As a route it is served greedily (`run-wasm/*run-wasm-args`): the segments after
-/// `run-wasm` rejoin into the binary path, and any params are forwarded to the
-/// running module as flags, which the beet wasm test runner reads back via
-/// `Deno.args`. cargo passes an absolute binary path, which `CliArgs` keeps as
-/// one intact segment, so the rejoin reproduces it leading-`/` and all. The capture
-/// is named `run-wasm-args` to distinguish the route's own path capture from the
-/// module args it forwards.
-///
-/// It takes any param ([`AnyParams`]): a param its route does not declare
+/// Its positionals are the binary path, absolute as cargo passes it, then the
+/// module's own, and it takes any param ([`AnyParams`]): a param its route does not declare
 /// belongs to the module, ie the test runner's `--nocapture`, so a strict CLI
 /// refuses none. The module's launch knobs are this process's own
 /// [`BootstrapConfig`], delivered through [`ChildProcess::with_bootstrap`]
 /// rather than forwarded as flags.
-#[action(route = "run-wasm/*run-wasm-args")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RunWasm(
+	/// The `.wasm` binary's path, then the module's positional args, ie the
+	/// test filter cargo appends. Named for this command, since every other
+	/// param it is given is the module's own.
+	#[param(path)]
+	run_wasm_args: Vec<SmolStr>,
 	/// The host to execute the module in: `deno` (default) or `browser`. Also
 	/// read from `BEET_WASM_HOST`.
 	#[param]
@@ -144,18 +142,9 @@ pub async fn RunWasm(
 	any: AnyParams,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	// route `run-wasm/*run-wasm-args`: the first segment is the command, the rest
-	// are the absolute binary path (split on `/`) followed by any positional module
-	// args (eg a libtest name filter cargo appends after the binary).
-	let Some((_, segments)) = cx.input.path().split_first() else {
-		return Err(HttpError::bad_request(
-			"usage: beet run-wasm <binary-path> [args..]",
-		)
-		.into());
-	};
 	// the binary path ends at the `.wasm` segment; segments after it are positional
 	// module args (the filter), so the path is not over-joined into them.
-	let wasm_idx = segments
+	let wasm_idx = run_wasm_args
 		.iter()
 		.position(|segment| segment.ends_with(".wasm"))
 		.ok_or_else(|| {
@@ -163,8 +152,8 @@ pub async fn RunWasm(
 				"usage: beet run-wasm <binary-path>.wasm [args..]",
 			)
 		})?;
-	let exe_path = segments[..=wasm_idx].join("/");
-	let trailing = &segments[wasm_idx + 1..];
+	let exe_path = run_wasm_args[..=wasm_idx].join("/");
+	let trailing = &run_wasm_args[wasm_idx + 1..];
 
 	let pattern = cx
 		.caller

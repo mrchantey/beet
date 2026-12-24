@@ -1,81 +1,63 @@
-//! Serving a [`TableStore`] over the table wire protocol.
+//! Serving a [`TableStore`] over the table wire protocol, [`ServeTables`].
+//!
+//! ```html
+//! <SqliteStore path="data.db">
+//! 	<Route path="tables" {ServeTables}/>
+//! </SqliteStore>
+//! ```
+//!
+//! The store served is the one the route reads ([`TableStore::nearest`]), its
+//! own, an ancestor's or the one an inherited [`StoreRef`] names, so a store
+//! declared elsewhere, ie under the stack that deploys it, is named from the
+//! url space that serves it:
+//!
+//! ```html
+//! <Route path="_tables" {(ServeTables, StoreRef($entity:tables))}/>
+//! ```
+//!
+//! Declaring none is an error naming how ([`TableStore::missing`]): a blob
+//! store is not one.
+//!
+//! Beside [`ServeBlobs`] rather than merged with it: that route serves bytes
+//! as a static host does (an `index.html` for a directory, a redirect to a
+//! public url), this one serves rows exactly, every write guarded by its
+//! precondition.
+//!
+//! Signed, with no way to mount it unsigned: it carries
+//! [`RequireRuntimeKey`], so it refuses any request but one of the package's
+//! own runtimes', ie a [`TableWireClient`] over http, naming the fix. A visitor
+//! never reaches it; their writes go through the package's routes.
+//!
+//! A partition action (`_action`, [`TableStore::call`]) is forwarded to its
+//! store's `call` behind the same signature, so a runtime holding the key
+//! reaches the actions of a deployed Worker's objects from outside, and a
+//! store that hosts nothing refuses it `501`.
+//!
+//! Everything is served exactly as stored: a row is never filtered for who
+//! asks, so a thread's partitions answer with what its people edited away or
+//! deleted, which only a thread's own readers leave out (`beet_thread`'s
+//! `ShownPosts`).
 
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The greedy segment [`ServeTables`] captures the protocol path into.
-const TABLE_PATH_PARAM: &str = "table_path";
-
-/// Mounts the [`TableWire`] protocol under `prefix`, serving the
-/// [`TableStore`] it reads ([`TableStore::nearest`]), its own or an
-/// ancestor's or the one an inherited [`StoreRef`] names, every row of every partition of it, to a [`TableWireClient`] in
-/// another process. Declaring none is an error naming how
-/// ([`TableStore::missing`]): a blob store is not one.
-///
-/// Beside [`ServeBlobs`] rather than merged with it: that route serves bytes
-/// as a static host does (an `index.html` for a directory, a redirect to a
-/// public url), this one serves rows exactly, every write guarded by its
-/// precondition.
-///
-/// Signed, with no way to mount it unsigned: it carries
-/// [`RequireRuntimeKey`], so it answers only a request one of the package's
-/// own runtimes signed with its runtime key, ie a [`TableWireClient`] over
-/// http, and refuses any other naming the fix. A visitor never reaches it;
-/// their writes go through the package's routes.
-///
-/// A partition action (`_action`, [`TableStore::call`]) is forwarded to its
-/// store's `call` behind the same signature, so a runtime holding the key
-/// reaches the actions of a deployed Worker's objects from outside, and a
-/// store that hosts nothing refuses it `501`.
-///
-/// It serves everything, exactly as stored: a row is never filtered for who
-/// asks, so a thread's partitions answer with what its people edited away or
-/// deleted, which only a thread's own readers leave out (`beet_thread`'s
-/// `ShownPosts`).
-///
-/// ```html
-/// <SqliteStore path="data.db">
-/// 	<ServeTables prefix="tables"/>
-/// </SqliteStore>
-/// ```
-///
-/// A store declared elsewhere, ie under the stack that deploys it, is named
-/// from the url space that serves it:
-///
-/// ```html
-/// <ServeTables prefix="_tables" {StoreRef($entity:tables)}/>
-/// ```
-#[template]
-pub fn ServeTables(
-	/// The mount path the protocol is served under, eg `tables`.
-	#[prop]
-	prefix: String,
-) -> impl Bundle {
-	(
-		PathPartial::new(format!("{prefix}/*{TABLE_PATH_PARAM}?")),
-		ServeTablesHandler,
-		RequireRuntimeKey,
-		route::exchange_overload::<Request, Response, _, _>(),
-	)
-}
-
-/// The handler behind [`ServeTables`]: answers the captured protocol path
-/// from the [`TableStore`] it reads ([`TableStore::nearest`]).
+/// Serves the nearest table store's every row over the table wire protocol
+/// ([`TableWire`]), to another of the package's own runtimes: a request must be
+/// signed with its runtime key.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
-#[reflect(Component)]
-pub(crate) async fn ServeTablesHandler(
+#[reflect(Component, Default)]
+#[require(RequireRuntimeKey)]
+pub async fn ServeTables(
+	/// The protocol's path, ie a partition, a table and a key.
+	#[param(path)]
+	table_path: Option<Vec<SmolStr>>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let asker = "`<ServeTables/>`";
+	let asker = "`ServeTables`";
 	let store = TableStore::nearest(&cx.caller, asker).await?;
-	let path = cx
-		.input
-		.captures()
-		.get(TABLE_PATH_PARAM)
-		.map(<[SmolStr]>::to_vec)
-		.unwrap_or_default();
+	let path = table_path.unwrap_or_default();
 	TableWire::serve_path(store.provider(), &path, cx.input)
 		.await
 		.xok()
@@ -105,12 +87,10 @@ mod test {
 				.id()
 		});
 		let router = world
-			.spawn((ChildOf(root), Router, store, children![
-				ServeTables {
-					prefix: "tables".into()
-				}
-				.into_snippet_bundle()
-			]))
+			.spawn((ChildOf(root), Router, store, children![route::new(
+				"tables",
+				ServeTables
+			)]))
 			.flush();
 		let keyring = key.map(|key| {
 			world.entity(key).get::<RuntimeKeyring>().unwrap().clone()
@@ -216,10 +196,7 @@ mod test {
 		let target = world.spawn(named.clone()).id();
 		world.spawn((
 			ChildOf(router),
-			ServeTables {
-				prefix: "named".into(),
-			}
-			.into_snippet_bundle(),
+			route::new("named", ServeTables),
 			StoreRef(target),
 		));
 		world.flush();
@@ -398,10 +375,7 @@ mod test {
 				.spawn((PackageStore::root(BlobStore::temp()), children![
 					RuntimeKey::default().with_env(KEY_ENV),
 					(server, children![(Router, memory(), children![
-						ServeTables {
-							prefix: "tables".into()
-						}
-						.into_snippet_bundle()
+						route::new("tables", ServeTables)
 					])]),
 				]));
 		})
@@ -461,7 +435,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("`<ServeTables/>` needs a table store")
+			.xpect_contains("`ServeTables` needs a table store")
 			.xpect_contains("<SqliteStore");
 	}
 }
