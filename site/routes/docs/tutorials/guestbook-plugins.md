@@ -50,7 +50,7 @@ struct Entry {
 
 /// Append an entry to the book, then write the whole book back through the
 /// nearest ancestor store.
-#[action(route = "sign")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
 async fn SignGuestbook(cx: ActionContext<Entry>) -> Result<String> {
@@ -163,7 +163,7 @@ Copy your `main.bsx` from the previous lesson into this crate, next to `Cargo.to
 ```jsx
 <CallOnReady {(CliServer, HttpServer{port:8080})}>
 <Router>
-	<SignGuestbook/>
+	<Route path="sign" {SignGuestbook}/>
 	<FieldRoute path="list" field="entries" verb="Read" list/>
 	<Route path="/" {FixedPage}>
 		<h1>Guestbook</h1>
@@ -175,7 +175,7 @@ Copy your `main.bsx` from the previous lesson into this crate, next to `Cargo.to
 </CallOnReady>
 ```
 
-That is the whole change to the scene: one tag. `#[action(route = "sign")]` gave the action its path along with its handler, so `<SignGuestbook/>` needs no props.
+That is the whole change to the scene: one line. `<Route path="sign">` names the place and `{SignGuestbook}` is what answers there. The action takes an `Entry` and answers a `String`, and `#[action(exchange)]` is what lets a request reach it.
 
 ## Sign it, and restart it
 
@@ -221,7 +221,7 @@ Notice that there is no server running. Each of those commands was a separate pr
 
 ## Move the route without recompiling
 
-One last thing, to see what did not change. Open `main.bsx` and replace `<SignGuestbook/>` with this:
+One last thing, to see what did not change. Open `main.bsx` and change the path of the sign route:
 
 ```jsx
 	<Route path="guests/sign" {SignGuestbook}/>

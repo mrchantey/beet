@@ -45,7 +45,7 @@ use std::collections::VecDeque;
 /// # use beet_router::prelude::*;
 /// # async_ext::block_on(async {
 /// let store = BlobStore::temp();
-/// store.insert(&fwd_path!("main.bsx"), "<Router><Status/></Router>").await?;
+/// store.insert(&fwd_path!("main.bsx"), r#"<Router><Route path="status" {Status}/></Router>"#).await?;
 /// let mut app = App::new();
 /// app.add_plugins((AsyncPlugin, RouterPlugin, FetchRuntimePlugin));
 /// let resolved = ResolvedEntry::source(store, fwd_path!("main.bsx"));
@@ -102,7 +102,7 @@ pub struct FetchWorld {
 /// turn.world().is_none().xpect_true();
 /// turn.get_or_build(async || {
 /// 	let store = BlobStore::temp();
-/// 	store.insert(&fwd_path!("main.bsx"), "<Router><Status/></Router>").await?;
+/// 	store.insert(&fwd_path!("main.bsx"), r#"<Router><Route path="status" {Status}/></Router>"#).await?;
 /// 	let mut app = App::new();
 /// 	app.add_plugins((AsyncPlugin, RouterPlugin, FetchRuntimePlugin));
 /// 	FetchWorld::build(app, ResolvedEntry::source(store, fwd_path!("main.bsx"))).await
@@ -149,7 +149,9 @@ impl FetchSlot {
 
 	/// Wait for a turn with the slot's world, polled every
 	/// [`INTERVAL`](Self::INTERVAL).
-	pub async fn lock(&self) -> FetchTurn<'_> { self.polled(Self::INTERVAL).await }
+	pub async fn lock(&self) -> FetchTurn<'_> {
+		self.polled(Self::INTERVAL).await
+	}
 
 	/// A turn with the slot's world polled every `interval` on the caller's
 	/// own timer, so a host whose runtime cancels as hung a request waiting
@@ -231,8 +233,9 @@ impl SlotState {
 
 	/// Pass over every waiter and the turn unheard for `stale`.
 	fn forget_stale(&mut self, now: Instant, stale: Duration) {
-		self.waiting
-			.retain(|waiter| now.saturating_duration_since(waiter.heard) < stale);
+		self.waiting.retain(|waiter| {
+			now.saturating_duration_since(waiter.heard) < stale
+		});
 		if self
 			.held
 			.is_some_and(|beat| now.saturating_duration_since(beat) >= stale)
@@ -488,9 +491,9 @@ mod test {
 	}
 
 	const ENTRY: &str = r#"<Router>
-	<Status/>
+	<Route path="status" {Status}/>
 	<ServerIslands/>
-	<ServePackage/>
+	<Route path="package" {ServePackage}/>
 	<Route path="/" {FixedPage}><p>home</p></Route>
 	<RoutesFolder src="pages"/>
 </Router>"#;
@@ -766,13 +769,10 @@ mod test {
 				time_ext::sleep(FetchSlot::INTERVAL).await;
 			}
 		};
-		async_ext::timeout(
-			FetchSlot::STALE,
-			turn.heartbeat().during(work),
-		)
-		.await
-		.is_ok()
-		.xpect_true();
+		async_ext::timeout(FetchSlot::STALE, turn.heartbeat().during(work))
+			.await
+			.is_ok()
+			.xpect_true();
 		// a turn silent since it was granted would be forgotten here
 		let mut state = slot.state();
 		state.forget_stale(granted + FetchSlot::STALE, FetchSlot::STALE);

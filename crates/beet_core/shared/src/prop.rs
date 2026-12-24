@@ -17,6 +17,9 @@
 //!   from the default `pub`
 //! - `(short = 'x')` -> a single character short flag, only meaningful to an
 //!   `#[action]`'s `#[param]`
+//! - `(path)` -> a segment of the route's path rather than a flag, and
+//!   `(path, rest)` -> every remaining segment as one value, only meaningful to
+//!   an `#[action]`'s `#[param]`
 extern crate alloc;
 use crate::prelude::*;
 use alloc::vec::Vec;
@@ -41,6 +44,11 @@ pub struct PropArg {
 	pub no_clone: bool,
 	/// `(short = 'x')`, a param's short flag
 	pub short: Option<syn::Expr>,
+	/// `(path)`, a param captured from the route's path
+	pub path: bool,
+	/// `(path, rest)`, a path param taking every remaining segment as one
+	/// value
+	pub rest: bool,
 	/// the declared visibility, defaulting to `pub` so a markup patch resolves
 	/// across module boundaries
 	pub vis: syn::Visibility,
@@ -64,6 +72,8 @@ impl PropArg {
 		let mut mutable = false;
 		let mut no_clone = false;
 		let mut short = None;
+		let mut path = false;
+		let mut rest = false;
 		let mut vis: syn::Visibility = syn::parse_quote!(pub);
 		let mut default_expr = None;
 		let mut other_attrs: Vec<syn::Attribute> = Vec::new();
@@ -99,6 +109,16 @@ impl PropArg {
 						attr,
 						"`short` names a request param's flag, so only a `#[param]` takes it"
 					),
+					"path" | "rest" if attr_name != "param" => synbail!(
+						attr,
+						"`{key}` captures from a route's path, so only a `#[param]` takes it"
+					),
+					"path" | "rest" if map.get(key).is_some() => synbail!(
+						attr,
+						"`{key}` takes no value: the argument's name is the capture's, and the scene names the route, ie `<Route path=\"get\" {{MyAction}}/>`"
+					),
+					"path" => path = true,
+					"rest" => rest = true,
 					"into" => synbail!(
 						attr,
 						"`#[{attr_name}(into)]` has been removed; a prop takes its own type, or an `Option` of it"
@@ -123,6 +143,8 @@ impl PropArg {
 			mutable,
 			no_clone,
 			short,
+			path,
+			rest,
 			vis,
 			other_attrs,
 		})
@@ -350,6 +372,29 @@ mod test {
 		)
 		.unwrap();
 		assert!(prop.short.is_some());
+	}
+
+	#[test]
+	fn path_and_rest_are_parsed() {
+		let parse = |arg: syn::FnArg| PropArg::parse(&pat_type(arg), "param");
+		let prop = parse(syn::parse_quote! { #[param(path)] id: u32 }).unwrap();
+		assert!(prop.path && !prop.rest);
+		let prop =
+			parse(syn::parse_quote! { #[param(path, rest)] url: String })
+				.unwrap();
+		assert!(prop.path && prop.rest);
+		let err = parse(syn::parse_quote! { #[param(path = "id")] id: u32 })
+			.unwrap_err()
+			.to_string();
+		assert!(err.contains("`path` takes no value"), "{err}");
+		// a struct field is no part of a route's path
+		let err = PropArg::parse(
+			&pat_type(syn::parse_quote! { #[field(path)] id: u32 }),
+			"field",
+		)
+		.unwrap_err()
+		.to_string();
+		assert!(err.contains("only a `#[param]` takes it"), "{err}");
 	}
 
 	#[test]

@@ -136,7 +136,6 @@ impl ActionNode {
 pub(crate) type ActionQueryItem<'a> = (
 	Entity,
 	&'a ActionMeta,
-	&'a PathPattern,
 	Option<&'a HttpMethod>,
 	Has<PageRoute>,
 	Option<&'a RouteDescription>,
@@ -144,24 +143,24 @@ pub(crate) type ActionQueryItem<'a> = (
 
 impl ActionNode {
 	/// Create an [`ActionNode`] from a fetched [`ActionQueryItem`] and the
-	/// route's `params`. Takes the query item shape (`Has<PageRoute>` resolves
+	/// route's `path` and `params`. Takes the query item shape (`Has<PageRoute>` resolves
 	/// to a `bool`), not the query-data alias itself.
 	pub fn from_query(
-		(entity, meta, path, method, is_page_route, description): (
+		(entity, meta, method, is_page_route, description): (
 			Entity,
 			&ActionMeta,
-			&PathPattern,
 			Option<&HttpMethod>,
 			bool,
 			Option<&RouteDescription>,
 		),
+		path: PathPattern,
 		params: ParamsPattern,
 	) -> Self {
 		Self {
 			entity,
 			meta: meta.clone(),
 			params,
-			path: path.clone(),
+			path,
 			method: method.cloned(),
 			is_page_route,
 			description: description.map(|described| described.0.clone()),

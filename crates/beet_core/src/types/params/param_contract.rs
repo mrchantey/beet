@@ -14,6 +14,11 @@
 //! unless marked [`ParamOptions::flatten`], which lifts its fields into the
 //! parent's keys.
 //!
+//! A field marked [`ParamOptions::path`] is a path param, a segment of the
+//! route's path rather than a flag: its type decides which segment
+//! ([`ParamField::path`]), and the route's pattern, the resolution, `--help`
+//! and the strict refusal all read that one declaration.
+//!
 //! A contract may also pin values ([`ParamContract::with_pin`]): a path the
 //! request can never set, at, beneath or above it, which resolution writes
 //! after its defaults, ie a route adapter fixing a document field its inline
@@ -64,6 +69,8 @@ pub struct ParamField {
 	/// The reflected type the param reads into, `Option` included, absent for
 	/// a param declared from data.
 	leaf: Option<ParamType>,
+	/// The segment a path param captures, absent for a flag.
+	path: Option<PathPatternModifier>,
 }
 
 /// The reflected type a [`ParamField`] reads into, compared by type, so a
@@ -94,6 +101,11 @@ pub struct ParamOptions {
 	/// Whether a nested struct's fields are lifted into the parent's keys
 	/// rather than read as a dotted group.
 	flatten: bool,
+	/// Whether the field is a segment of the route's path rather than a flag.
+	path: bool,
+	/// Whether a path param takes every remaining segment joined by `/` as
+	/// its one value.
+	rest: bool,
 }
 
 impl ParamOptions {
@@ -127,6 +139,24 @@ impl ParamOptions {
 	pub fn flatten() -> Self {
 		Self {
 			flatten: true,
+			..default()
+		}
+	}
+
+	/// A path param, the segment its type decides, see [`ParamField::path`].
+	pub fn path() -> Self {
+		Self {
+			path: true,
+			..default()
+		}
+	}
+
+	/// A path param taking every remaining segment, joined by `/` as its one
+	/// value, ie a package's directory or a url.
+	pub fn rest() -> Self {
+		Self {
+			path: true,
+			rest: true,
 			..default()
 		}
 	}
@@ -337,7 +367,7 @@ impl ParamContract {
 			);
 		}
 		if self.fields.iter().any(|other| other.key() == key) {
-			bevybail!("`--{}` is declared twice", field.flag());
+			bevybail!("{} is declared twice", field.spelling());
 		}
 		self.fields.push(field);
 		Ok(())
@@ -351,6 +381,16 @@ impl ParamContract {
 		self.pins.extend(other.pins);
 		self.named.extend(other.named);
 		self.xok()
+	}
+
+	/// Mark the param `name` names, if any, as captured from the path under
+	/// `modifier`, see [`ParamField::with_path`].
+	pub fn capture(&mut self, name: &str, modifier: PathPatternModifier) {
+		for field in &mut self.fields {
+			if field.matches(name) {
+				*field = field.clone().with_path(modifier);
+			}
+		}
 	}
 
 	/// Each param, in declaration order.
@@ -400,6 +440,7 @@ impl ParamField {
 			field,
 			short: None,
 			leaf: None,
+			path: None,
 		}
 		.xok()
 	}
@@ -418,6 +459,7 @@ impl ParamField {
 			target: vec![name.into()],
 			short: None,
 			leaf: Some(ParamType(info)),
+			path: None,
 		}
 		.xok()
 	}
@@ -443,6 +485,7 @@ impl ParamField {
 			target: vec![name.into()],
 			short: None,
 			leaf: Some(ParamType(info)),
+			path: None,
 		}
 		.xok()
 	}
@@ -464,13 +507,46 @@ impl ParamField {
 		if let Some(description) = &options.description {
 			schema.description = Some(description.into());
 		}
+		let path = match options.path {
+			true => Some(Self::path_modifier(&mut schema, options)?),
+			false => None,
+		};
 		Self {
 			field: schema,
 			target,
 			short: options.short,
 			leaf: field.type_info().map(ParamType),
+			path,
 		}
 		.xok()
+	}
+
+	/// The segment a path param of `field`'s type captures, `field` left
+	/// with no default: what satisfies a path param is the route's match,
+	/// never an empty form.
+	fn path_modifier(
+		field: &mut NamedFieldSchema,
+		options: &ParamOptions,
+	) -> Result<PathPatternModifier> {
+		let (schema, optional) = match &field.schema {
+			ValueSchema::Optional(inner) => (inner.as_ref(), true),
+			schema => (schema, false),
+		};
+		let is_list = matches!(schema, ValueSchema::List(_));
+		if options.rest && is_list {
+			bevybail!(
+				"path param `{}` takes the rest of the path as one value, so its type is no list",
+				field.key
+			);
+		}
+		if let Some(short) = options.short {
+			bevybail!(
+				"path param `{}` is positional, so it has no `-{short}`",
+				field.key
+			);
+		}
+		field.on_missing = None;
+		PathPatternModifier::capture(options.rest || is_list, optional).xok()
 	}
 
 	/// A reflected field name, a raw identifier's `r#` dropped.
@@ -527,6 +603,14 @@ impl ParamField {
 		self
 	}
 
+	/// This param captured from the path under `modifier` rather than read
+	/// off a flag.
+	pub fn with_path(mut self, modifier: PathPatternModifier) -> Self {
+		self.path = Some(modifier);
+		self.short = None;
+		self
+	}
+
 	/// This param defaulting to `value` when absent.
 	pub fn with_default(mut self, value: impl Into<Value>) -> Self {
 		self.field.on_missing = Some(OnMissing::Default(value.into()));
@@ -547,6 +631,39 @@ impl ParamField {
 
 	/// The short alias, ie the `f` of `-f`.
 	pub fn short(&self) -> Option<char> { self.short }
+
+	/// The segment of the route's path this param captures, `None` for a
+	/// flag:
+	///
+	/// | type | segment | value |
+	/// | --- | --- | --- |
+	/// | `T` | `:name` | one segment |
+	/// | `Option<T>` | `:name?` | one segment or none |
+	/// | `Vec<T>` | `*name` | one or more segments, an item each |
+	/// | `Option<Vec<T>>` | `*name?` | zero or more segments, an item each |
+	/// | `T`, [`rest`](ParamOptions::rest) | `*name` | one or more segments joined by `/` |
+	/// | `Option<T>`, [`rest`](ParamOptions::rest) | `*name?` | the same, or none |
+	pub fn path(&self) -> Option<PathPatternModifier> { self.path }
+
+	/// Whether this is a path param reading every remaining segment as one
+	/// value joined by `/`, see [`ParamOptions::rest`].
+	pub fn is_rest(&self) -> bool {
+		let schema = match self.schema() {
+			ValueSchema::Optional(inner) => inner.as_ref(),
+			schema => schema,
+		};
+		self.path.is_some_and(|path| path.is_greedy())
+			&& !matches!(schema, ValueSchema::List(_))
+	}
+
+	/// How a caller names the param: a flag's `` `--out-dir` ``, a path
+	/// param's segment `` `*package` ``.
+	pub fn spelling(&self) -> String {
+		match self.path {
+			Some(path) => format!("`{}`", path.annotate(&self.flag())),
+			None => format!("`--{}`", self.flag()),
+		}
+	}
 
 	/// The field schema: the key, schema, requiredness, default and
 	/// description.
@@ -662,25 +779,27 @@ impl ParamField {
 		})
 	}
 
-	/// The param on one line as `--help` lists it: its flag, alias, kind and
-	/// description, ie ``--port`, `-p` (u16): The port to listen on.``
+	/// The param on one line as `--help` lists it: its
+	/// [`spelling`](Self::spelling), alias, kind and description, ie
+	/// ``--port`, `-p` (u16): The port to listen on.``
 	pub fn summary(&self) -> String {
 		let short = self
 			.short
 			.map(|short| format!(", `-{short}`"))
 			.unwrap_or_default();
-		let head = format!("`--{}`{short} ({})", self.flag(), self.kind());
+		let head = format!("{}{short} ({})", self.spelling(), self.kind());
 		match self.description() {
 			Some(description) => format!("{head}: {description}"),
 			None => head,
 		}
 	}
 
-	/// Whether `other` declares the same param: equal schemas, and equal
-	/// reflected types where both have one, so two opaque types are two
-	/// params however alike their schemas.
+	/// Whether `other` declares the same param: read from the same place,
+	/// equal schemas, and equal reflected types where both have one, so two
+	/// opaque types are two params however alike their schemas.
 	pub fn same_declaration(&self, other: &Self) -> bool {
-		self.schema() == other.schema()
+		self.path == other.path
+			&& self.schema() == other.schema()
 			&& match (self.leaf_type_id(), other.leaf_type_id()) {
 				(Some(left), Some(right)) => left == right,
 				_ => true,

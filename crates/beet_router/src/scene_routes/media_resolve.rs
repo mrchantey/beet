@@ -332,12 +332,10 @@ mod test {
 		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let router = world
 			.spawn((Router::with_defaults(), store, children![
-				ServeBlobs {
-					prefix: "media".into(),
-					cache: default(),
-					write: false,
-				}
-				.into_snippet_bundle(),
+				route::new(
+					"media",
+					ServeBlobs::default().into_snippet_bundle()
+				),
 				render_action::fixed_func_route("blog/post", page),
 				routes,
 			]))
@@ -656,14 +654,10 @@ mod test {
 				.add_plugins((MinimalPlugins, RouterPlugin))
 				.spawn((server, on_spawn, store, children![(
 					Router::default(),
-					children![
-						ServeBlobs {
-							prefix: "media".into(),
-							cache: default(),
-							write: false,
-						}
-						.into_snippet_bundle()
-					]
+					children![route::new(
+						"media",
+						ServeBlobs::default().into_snippet_bundle()
+					)]
 				)]))
 				.run();
 		});

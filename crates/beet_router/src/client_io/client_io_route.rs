@@ -8,16 +8,20 @@ use beet_net::sockets::*;
 /// The `/__client_io` route: a [`WebSocketUpgrade`] handler joining the
 /// [`ClientIo`] channel, which a router declares where it serves a page that
 /// listens ([`ClientIoScript`]) or a runtime that watches its store through
-/// it ([`ClientIoWatch`]).
+/// it ([`ClientIoWatch`]). Its path is its own rather than its scene's, since
+/// those clients hold the same [`ClientIo::PATH`].
 ///
 /// ```bsx
 /// <ClientIoRoute/>
 /// ```
-#[action(route = "__client_io")]
+#[action]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 // the upgrade handshake must never be cached
-#[require(CacheHeaders = CacheHeaders::no_store())]
+#[require(
+	CacheHeaders = CacheHeaders::no_store(),
+	PathPartial = PathPartial::new(ClientIo::PATH)
+)]
 pub fn ClientIoRoute(cx: ActionContext<Request>) -> Response {
 	WebSocketUpgrade::from_request(&cx).into()
 }

@@ -19,8 +19,8 @@ Make a directory with this entry in it, and put your font at `fonts/FiraSans-Bol
 <CallOnReady {(CliServer, HttpServer)}>
 <Router>
 	<!-- the verbs this guide runs -->
-	<RenderPackage/>
-	<ExportVideo/>
+	<Route path="render" {RenderPackage}/>
+	<Route path="export-video" {ExportVideo}/>
 	<Route path="derive" {ExchangeSequence}><Derive/></Route>
 	<!-- the face a picture's text, and a sheet's labels, are set in -->
 	<FontFace family="Fira Sans" src=["fonts/FiraSans-Bold.ttf"]/>
@@ -29,7 +29,7 @@ Make a directory with this entry in it, and put your font at `fonts/FiraSans-Bol
 	<AnimatedSvgDerivation src="pictures/sprout.bsx" folder="assets/sprout" animation=SvgAnimation::Css/>
 	<AudioMixDerivation src="pictures/sprout.bsx" folder="assets/sprout"/>
 	<!-- the pages -->
-	<AssetsFolder src="assets"/>
+	<Route path="assets" {AssetsFolder{src:"assets"}}/>
 	<RoutesFolder src="routes"/>
 </Router>
 </CallOnReady>

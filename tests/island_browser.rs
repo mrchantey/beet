@@ -35,7 +35,7 @@ const ENTRY: &str = r#"<Package name="islands" version="0.1.0">
 	<InMemoryTableStore {PackageTableStore}/>
 	<Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone"><CounterField name="count" increment="anyone"/></Collection>
 	<Router {(Layout(Document("Shell.bsx")), BootPolicy::Immediate)}>
-		<ServePackage/>
+		<Route path="package" {ServePackage}/>
 		<ServeRuntimes/>
 		<ServiceWorker runtime="beet-sw" package="/package" entry="main.bsx"/>
 		<ServerIslands/>

@@ -133,7 +133,7 @@
 //!   the package, as its package tables are; a consumer names another by
 //!   relation (`{RuntimeKeyRef($entity:key)}`), and two with no relation is an
 //!   error naming both. An http `TableWireTransport` signs by construction
-//!   and `<ServeTables/>` carries `RequireRuntimeKey`, so nothing between
+//!   and `{ServeTables}` carries `RequireRuntimeKey`, so nothing between
 //!   them handles a key.
 //! - **Opaque, as a crypto library's key is.** Each runtime holds a
 //!   `RuntimeKeyring`, the keys derived from the stored value: not
