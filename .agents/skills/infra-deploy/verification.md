@@ -84,7 +84,7 @@ The `rollup-daily` cron trigger on the Worker (`0 3 * * *`, UTC) dispatches `ana
 - **The job, by hand,** on local and dev: with a fixture event dated yesterday, `just beet-site --stage=<stage> --service-access=remote analytics rollup --keep-days=0` writes the day's aggregate rows, archives `analytics/events/<date>.db` to the cold archive and retires the archived rows. Reopen the archive (`analytics summary --store=sqlite:<downloaded file>`) and confirm it holds the day's events. A repeat reports `0 days`. The cold archive's lock refuses an overwrite of a file younger than 30 days, so `--full` over an archived day fails within that window by design.
 - **Prod** is read-only: confirm the trigger exists and that the last night's run wrote its aggregate. Never inject test events or run with `--full` or `--keep-days` on prod.
 
-A failed cron, error `1102` or "Worker exceeded resource limits" on any run is the Workers Free plan breaking (the `workers-deploy` plan's decision D13). Record which duty broke and do not retry it into a pass.
+A failed cron, error `1102` or "Worker exceeded resource limits" on any run means Workers Free, the plan the site runs on, is breaking. Record which duty broke and do not retry it into a pass.
 
 ## g. The object path
 

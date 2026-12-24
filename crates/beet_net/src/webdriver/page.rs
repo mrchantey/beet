@@ -25,8 +25,9 @@ use core::time::Duration;
 pub struct Page {
 	pub(super) session: Session,
 	pub(super) context_id: String,
-	/// The auto-wait deadline for [`Page::find`] and the async matchers,
-	/// default 4s (sits under the 5s default test timeout).
+	/// The auto-wait deadline for [`Page::find`], the async matchers and
+	/// every element found from this page, default 4s (sits under the 5s
+	/// default test timeout).
 	timeout: Duration,
 }
 
@@ -56,6 +57,12 @@ impl Page {
 
 	/// Set the auto-wait deadline for [`Page::find`] and the async matchers.
 	pub fn with_timeout(mut self, timeout: Duration) -> Self {
+		self.set_timeout(timeout);
+		self
+	}
+
+	/// [`Self::with_timeout`] in place, ie on a [`Browser`]'s page.
+	pub fn set_timeout(&mut self, timeout: Duration) -> &mut Self {
 		self.timeout = timeout;
 		self
 	}
@@ -279,6 +286,7 @@ impl Page {
 		if let Some(el) = WebElement::from_bidi_response(
 			&self.session,
 			&self.context_id,
+			self.timeout,
 			&resp,
 		) {
 			Ok(Some(el))

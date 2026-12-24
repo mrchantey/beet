@@ -15,8 +15,8 @@
 // `.env` is not loaded here: the module does it itself through
 // `js_runtime::load_dotenv`, over the `read_file` / `set_env` globals below.
 import init, * as bindgen from "./bindgen.js";
-import { dirname } from "https://deno.land/std/path/mod.ts";
-import { ensureDirSync, existsSync } from "https://deno.land/std/fs/mod.ts";
+// built in, so a run downloads nothing
+import { existsSync } from "node:fs";
 
 globalThis.cwd = () => {
 	return do_try(() => Deno.cwd());
@@ -60,7 +60,7 @@ globalThis.file_size = (path: string) => {
 	return do_try(() => Deno.statSync(path).size, null, true);
 };
 globalThis.create_dir_all = (path: string) => {
-	return do_try(() => ensureDirSync(path));
+	return do_try(() => Deno.mkdirSync(path, { recursive: true }));
 };
 globalThis.write_file = (path: string, content: Uint8Array) => {
 	return do_try(() => Deno.writeFileSync(path, content));

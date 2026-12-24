@@ -374,7 +374,9 @@ _core-features pkgs extra="":
 	exclude="/($base)\$"
 	feats=$(for c in {{ pkgs }}; do
 		# Crates may be nested (e.g. crates/beet_core/macros) — resolve by package name.
-		toml=$(grep -lE "^name *= *\"$c\"$" crates/$c/Cargo.toml crates/*/*/Cargo.toml 2>/dev/null | head -1)
+		toml=$(grep -lE "^name *= *\"$c\"$" crates/$c/Cargo.toml crates/*/*/Cargo.toml 2>/dev/null | head -1 || true)
+		# awk reads stdin for an empty path, ie hangs
+		[ -n "$toml" ] || { echo "_core-features: no crate \`$c\` under crates/" >&2; exit 1; }
 		# Match only `name = ...` feature lines, skipping comments (`#`) that may
 		# themselves contain an `=`.
 		awk -v C=$c '/^\[features\]/{f=1;next} /^\[/{f=0} f && /^[A-Za-z0-9_-]+[[:space:]]*=/{key=$0; sub(/[[:space:]]*=.*/,"",key); print C"/"key}' "$toml"

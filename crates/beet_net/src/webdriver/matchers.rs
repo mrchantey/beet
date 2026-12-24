@@ -3,8 +3,8 @@
 //! The same `xpect_*` vocabulary and panic semantics as the sync matchers in
 //! `beet_core::testing`, but async and auto-waiting (and, under the `nightly`
 //! feature, `#[track_caller]` so panics print the callsite): each assertion polls
-//! until it passes or the deadline expires ([`Page::timeout`] on pages, the
-//! default poll timeout on elements), so tests read like their cypress and
+//! until it passes or the deadline expires ([`Page::timeout`], which an
+//! element keeps from the page it was found from), so tests read like their cypress and
 //! playwright counterparts with no explicit waits:
 //!
 //! ```no_run
@@ -194,7 +194,7 @@ impl WebElement {
 	#[cfg_attr(feature = "nightly", track_caller)]
 	pub async fn xpect_text(&self, expected: &str) -> &Self {
 		assert_eventually(
-			poll_ext::DEFAULT_TIMEOUT,
+			self.timeout(),
 			async || self.text_trimmed().await,
 			|text| text == expected,
 			expected,
@@ -208,7 +208,7 @@ impl WebElement {
 	#[cfg_attr(feature = "nightly", track_caller)]
 	pub async fn xpect_contains_text(&self, expected: &str) -> &Self {
 		assert_eventually(
-			poll_ext::DEFAULT_TIMEOUT,
+			self.timeout(),
 			async || self.text_trimmed().await,
 			|text| text.contains(expected),
 			format!("text containing {expected:?}"),
@@ -222,7 +222,7 @@ impl WebElement {
 	#[cfg_attr(feature = "nightly", track_caller)]
 	pub async fn xpect_html(&self, expected: &str) -> &Self {
 		assert_eventually(
-			poll_ext::DEFAULT_TIMEOUT,
+			self.timeout(),
 			async || self.inner_html().await,
 			|html| html == expected,
 			expected,
@@ -236,7 +236,7 @@ impl WebElement {
 	#[cfg_attr(feature = "nightly", track_caller)]
 	pub async fn xpect_attr(&self, name: &str, expected: &str) -> &Self {
 		assert_eventually(
-			poll_ext::DEFAULT_TIMEOUT,
+			self.timeout(),
 			async || self.get_attribute(name).await.map(|a| display_option(&a)),
 			|attr| attr == expected,
 			expected,
@@ -251,7 +251,7 @@ impl WebElement {
 	#[cfg_attr(feature = "nightly", track_caller)]
 	pub async fn xpect_value(&self, expected: &str) -> &Self {
 		assert_eventually(
-			poll_ext::DEFAULT_TIMEOUT,
+			self.timeout(),
 			async || {
 				self.get_property("value").await?["result"]["result"]["value"]
 					.as_str()
@@ -274,7 +274,7 @@ impl WebElement {
 	#[cfg_attr(feature = "nightly", track_caller)]
 	pub async fn xpect_not_text(&self, expected: &str) -> &Self {
 		assert_eventually(
-			poll_ext::DEFAULT_TIMEOUT,
+			self.timeout(),
 			async || self.text_trimmed().await,
 			|text| text == expected,
 			expected,
@@ -288,7 +288,7 @@ impl WebElement {
 	#[cfg_attr(feature = "nightly", track_caller)]
 	pub async fn xpect_not_contains_text(&self, expected: &str) -> &Self {
 		assert_eventually(
-			poll_ext::DEFAULT_TIMEOUT,
+			self.timeout(),
 			async || self.text_trimmed().await,
 			|text| text.contains(expected),
 			format!("text containing {expected:?}"),
@@ -302,7 +302,7 @@ impl WebElement {
 	#[cfg_attr(feature = "nightly", track_caller)]
 	pub async fn xpect_no_selector(&self, selector: &str) -> &Self {
 		assert_eventually(
-			poll_ext::DEFAULT_TIMEOUT,
+			self.timeout(),
 			async || {
 				locate::locate_nodes(
 					self.session(),
@@ -310,6 +310,7 @@ impl WebElement {
 					&locate::Locator::Css(selector),
 					Some(self),
 					None,
+					self.timeout(),
 				)
 				.await
 				.map(|all| all.len())
