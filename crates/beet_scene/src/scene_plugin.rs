@@ -126,6 +126,7 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(crate::instance::SpaceVerbs::reset)
 			.add_observer(crate::instance::SpaceVerbs::sync)
 			.add_observer(PackageSpaceStore::user_account_changed)
+			.add_observer(crate::instance::HeldVerbs::user_account_changed)
 			.register_type::<beet_net::prelude::RecordParams>()
 			.register_type::<beet_net::prelude::RecordParamsSites>()
 			.add_observer(
