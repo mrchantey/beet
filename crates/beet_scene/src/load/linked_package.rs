@@ -123,14 +123,7 @@ impl SourceCompile {
 	/// Whether `event` changed one of the sources: a path of the source
 	/// directory that is not hidden, its `.beet/` compiled form among them.
 	pub fn source_changed(&self, event: &BlobEvent) -> bool {
-		self.source.did_change(event)
-			&& event
-				.root_relative_path()
-				.as_str()
-				.strip_prefix(self.source.subfolder().as_str())
-				.is_some_and(|path| {
-					!path.split('/').any(|segment| segment.starts_with('.'))
-				})
+		self.source.shows_change(event)
 	}
 }
 

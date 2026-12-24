@@ -24,8 +24,9 @@ pub struct ClientIoWatch;
 
 impl ClientIoWatch {
 	/// The attribute a page holding a runtime that watches its store carries
-	/// on its root element, so the page's own script leaves the reload to it
-	/// ([`ClientIoScript`]).
+	/// on its root element from when its channel opens, so the page's own
+	/// script leaves the reload to it ([`ClientIoScript`]), and reloads for a
+	/// change the runtime could not have heard.
 	pub const RUNTIME_ATTRIBUTE: &'static str = "data-beet-runtime";
 
 	/// Watch `store` through the channel of the server at `origin`.
@@ -34,15 +35,26 @@ impl ClientIoWatch {
 	}
 
 	/// Watch `store` through the channel of the server the page this process
-	/// runs in was served by, the page marked as holding a runtime.
+	/// runs in was served by, the page marked as holding a runtime
+	/// ([`Self::RUNTIME_ATTRIBUTE`]) once it opens.
 	///
 	/// ## Errors
 	/// Errors when the process runs in no page.
 	#[cfg(target_arch = "wasm32")]
 	pub fn page(store: BlobStore) -> Result<impl Bundle> {
 		let origin = Url::parse(document_ext::origin()?)?;
-		document_ext::set_root_attribute(Self::RUNTIME_ATTRIBUTE, "")?;
-		Self::new(store, &origin).xok()
+		(
+			Self::new(store, &origin),
+			OnSpawn::observe(
+				|_: On<beet_net::sockets::SocketReady>| -> Result {
+					document_ext::set_root_attribute(
+						Self::RUNTIME_ATTRIBUTE,
+						"",
+					)
+				},
+			),
+		)
+			.xok()
 	}
 }
 

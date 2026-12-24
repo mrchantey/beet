@@ -24,6 +24,19 @@ impl core::fmt::Debug for BlobStore {
 }
 
 impl BlobStore {
+	/// Whether `event` changed a path of this store that is not hidden, ie
+	/// what an author wrote rather than what a compile wrote into `.beet/`.
+	pub fn shows_change(&self, event: &BlobEvent) -> bool {
+		self.did_change(event)
+			&& event
+				.root_relative_path()
+				.as_str()
+				.strip_prefix(self.subfolder().as_str())
+				.is_some_and(|path| {
+					!path.split('/').any(|segment| segment.starts_with('.'))
+				})
+	}
+
 	/// How many reads a whole-store fan-out keeps in flight at once.
 	///
 	/// The single ceiling for every `get_all`-shaped read, blob or table. A

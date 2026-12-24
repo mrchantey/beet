@@ -110,6 +110,14 @@ pub struct PackageReloaded {
 	pub changed: Vec<FwdPath>,
 }
 
+/// On an entry's root while its package loads, from before its store is first
+/// read: a change to the store then is latched here, and followed once the
+/// load is over and this removed. Without it an edit made mid load would
+/// reach a root with nothing linked to follow it, or build the entry a second
+/// time beside the load's own build.
+#[derive(Debug, Default, Clone, Component)]
+pub struct PackageLoading;
+
 /// On an entry's root whose package last failed to reload, so it serves what
 /// it last loaded: a page read meanwhile says so and why, as a document that
 /// does not compile says in its own page. Gone once a reload succeeds.
@@ -157,7 +165,8 @@ struct PackageReloading(usize);
 
 /// Observer: latch [`PackageChanged`] on every entry root whose package the
 /// change concerns, a source of a package compiled here or the record one
-/// was read from.
+/// was read from, and for one still loading any change to its store but what
+/// its own compile writes.
 fn latch_package_changes(
 	ev: On<BlobEvent>,
 	mut roots: Query<(
@@ -165,15 +174,31 @@ fn latch_package_changes(
 		Option<&LinkedPackage>,
 		Option<&Activation>,
 		Option<&mut PackageChanged>,
+		Option<&BlobStore>,
+		Has<PackageLoading>,
 	)>,
 	#[cfg(feature = "compile")] compiles: Query<&SourceCompile>,
 	mut commands: Commands,
 ) {
-	for (entity, linked, activation, latched) in roots.iter_mut() {
+	for (entity, linked, activation, latched, store, loading) in
+		roots.iter_mut()
+	{
 		#[cfg(feature = "compile")]
-		let compile = compiles
-			.get(entity)
-			.is_ok_and(|compile| compile.source_changed(ev.event()));
+		let compile = compiles.get(entity).ok();
+		#[cfg(feature = "compile")]
+		let compiled_here = compile.is_some();
+		#[cfg(not(feature = "compile"))]
+		let compiled_here = false;
+		// what a load reads is not known until it ends, so any change counts
+		let loading = loading
+			&& store.is_some_and(|store| {
+				store.did_change(ev.event())
+					&& (!compiled_here || store.shows_change(ev.event()))
+			});
+		#[cfg(feature = "compile")]
+		let compile = loading
+			|| compile
+				.is_some_and(|compile| compile.source_changed(ev.event()));
 		#[cfg(not(feature = "compile"))]
 		let compile = false;
 		// a page's root carries its package too, and never reloads
@@ -181,7 +206,7 @@ fn latch_package_changes(
 			&& linked.is_some_and(|linked| {
 				linked.loader().pds().did_change(ev.event())
 			});
-		if !compile && !record {
+		if !compile && !record && !loading {
 			continue;
 		}
 		match latched {
@@ -194,7 +219,8 @@ fn latch_package_changes(
 }
 
 /// System: start the reload of every latched root whose tree has settled,
-/// none while another reload runs or an editor's write is in flight.
+/// none while it is still loading ([`PackageLoading`]), another reload runs
+/// or an editor's write is in flight.
 fn reload_changed_packages(world: &mut World) {
 	// none while another runs, nor while an editor's write is in flight: the
 	// reload reads what the write is writing, and follows it once it lands
@@ -204,9 +230,10 @@ fn reload_changed_packages(world: &mut World) {
 		return;
 	}
 	let latched =
-		world.with_state::<Query<Entity, With<PackageChanged>>, _>(|query| {
-			query.iter().collect::<Vec<_>>()
-		});
+		world.with_state::<Query<
+			Entity,
+			(With<PackageChanged>, Without<PackageLoading>),
+		>, _>(|query| query.iter().collect::<Vec<_>>());
 	for root in latched {
 		if TemplatePending::subtree_pending(world, root) {
 			continue;
