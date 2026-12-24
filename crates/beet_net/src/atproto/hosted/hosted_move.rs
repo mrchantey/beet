@@ -1,0 +1,207 @@
+//! An account's move between hosts: what a [`HostedPds`] writes out and takes
+//! in.
+use super::hosted_batch::*;
+use crate::prelude::*;
+use beet_core::prelude::*;
+use bytes::Bytes;
+
+impl HostedPds {
+	/// The public repo whole, as the archive another host imports.
+	pub async fn export(&self) -> Result<Vec<u8>> {
+		let Some(commit) = self.commit().await? else {
+			return Err(self.missing_repo());
+		};
+		let (root, _) = commit.block()?;
+		let mut blocks = self
+			.rows
+			.table::<HostedBlock>()
+			.get_all()
+			.await?
+			.into_iter()
+			.map(|block| {
+				(block.cid, Bytes::copy_from_slice(block.bytes.as_bytes()?))
+					.xok()
+			})
+			.collect::<Result<Vec<_>>>()?;
+		// the commit first, so a reader streaming the archive has it
+		blocks.sort_by_key(|(cid, _)| *cid != root);
+		let mut seen = HashSet::<Cid>::default();
+		for record in self.records(HostedRepo::PUBLIC).await? {
+			if seen.insert(record.cid.clone()) {
+				blocks.push((
+					record.cid,
+					MediaType::DagCbor.serialize(&record.value)?.into(),
+				));
+			}
+		}
+		RepoCar::write(&root, blocks)
+	}
+
+	/// Replace the public repo with `archive`'s, signing it anew: what a move
+	/// to this host brings. Its files follow ([`missing_blobs`]).
+	///
+	/// ## Errors
+	/// Errors when the archive is another account's or not whole.
+	///
+	/// [`missing_blobs`]: Self::missing_blobs
+	pub async fn import(&self, archive: &[u8]) -> Result {
+		let archive = RepoCar::read(archive)?;
+		if archive.commit.did != self.did {
+			bevybail!(
+				"the archive is of {}, never {}",
+				archive.commit.did,
+				self.did
+			);
+		}
+		let public = self.with_scope(RepoScope::Public);
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = public.open().await?;
+				let mut held = public
+					.records(HostedRepo::PUBLIC)
+					.await?
+					.into_iter()
+					.map(|record| (record.path(), record))
+					.collect::<HashMap<_, _>>();
+				let mut deltas = Vec::new();
+				for record in &archive.records {
+					let previous =
+						held.remove(&record.path()).map(|held| held.value);
+					deltas.push(RecordDelta {
+						collection: record.collection.clone(),
+						rkey: record.rkey.clone(),
+						previous,
+						value: Some(record.value.clone()),
+					});
+				}
+				deltas.extend(held.into_values().map(|record| RecordDelta {
+					collection: record.collection,
+					rkey: record.rkey,
+					previous: Some(record.value),
+					value: None,
+				}));
+				batch.after = Some(archive.commit.rev);
+				batch.records(HostedRepo::PUBLIC, &deltas)?;
+				batch.commit_public(&deltas, Announce::Whole).await?;
+				batch.land().await
+			})
+			.await
+	}
+
+	/// The files the account's records reference that were never uploaded
+	/// here, each repo's, a space's among them.
+	pub async fn missing_blobs(&self) -> Result<Vec<Cid>> {
+		let held = self
+			.rows
+			.table::<HostedBlob>()
+			.list()
+			.await?
+			.into_iter()
+			.collect::<HashSet<_>>();
+		let mut missing = self
+			.rows
+			.table::<HostedBlobUse>()
+			.get_all()
+			.await?
+			.into_iter()
+			.map(|used| used.cid)
+			.filter(|cid| !held.contains(&TableKey::from(cid.as_str())))
+			.collect::<Vec<_>>();
+		missing.sort();
+		missing.dedup();
+		missing.xok()
+	}
+
+	/// A space the account created whole but for its repos, as the archive
+	/// another host imports.
+	pub async fn export_space(&self) -> Result<SpaceMetaArchive> {
+		let space = self.scoped_space("export a space")?.clone();
+		let Some(row) = self.space_row(&space).await? else {
+			return Err(RepoDuties::space_not_found(&space));
+		};
+		let policy_state = self
+			.members(&space)
+			.await?
+			.into_iter()
+			.map(|member| {
+				(
+					format!("member/{}", member.did).into(),
+					AtprotoValue::from_serde(&member)?,
+				)
+					.xok()
+			})
+			.collect::<Result<Vec<_>>>()?;
+		SpaceMetaArchive {
+			space,
+			policy: row.policy,
+			policy_state,
+			writers: self.writers().await?,
+		}
+		.xok()
+	}
+
+	/// Replace this space repo with `records` at the commit `commit` names,
+	/// what a move to this host brings: the same revision and the same
+	/// digest, so a reader's copy still follows it.
+	///
+	/// ## Errors
+	/// Errors when the records do not digest to the commit.
+	pub async fn import_repo(
+		&self,
+		commit: &SpaceCommit,
+		records: Vec<ArchiveRecord>,
+	) -> Result {
+		let space = self.scoped_space("import a space's repo")?.clone();
+		commit.check(self.scope.repo(&self.did), &space)?;
+		RepoDuties::check_archive(self.describe(), commit, &records)?;
+		let repo = HostedRepo::path_of(&self.scope);
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = self.open().await?;
+				let mut held = self
+					.records(&repo)
+					.await?
+					.into_iter()
+					.map(|record| (record.path(), record.value))
+					.collect::<HashMap<_, _>>();
+				let mut hash = LtHash::default();
+				let mut deltas = Vec::new();
+				for record in &records {
+					hash.add(&LtHash::element(
+						&record.collection,
+						&record.rkey,
+						&record.cid,
+					));
+					deltas.push(RecordDelta {
+						collection: record.collection.clone(),
+						rkey: record.rkey.clone(),
+						previous: held.remove(&record.path()),
+						value: Some(record.value.clone()),
+					});
+				}
+				for (path, value) in held {
+					let (collection, rkey) = Self::split_path(&path)?;
+					deltas.push(RecordDelta {
+						collection,
+						rkey,
+						previous: Some(value),
+						value: None,
+					});
+				}
+				batch.records(&repo, &deltas)?;
+				// the log before the import is the old host's
+				for key in self.keys::<HostedOp>(&repo).await? {
+					batch.remove::<HostedOp>(key);
+				}
+				batch.put(HostedRepo {
+					repo: repo.clone(),
+					rev: commit.rev,
+					head: RepoHead::Hash {
+						state: Value::Bytes(hash.to_bytes()),
+					},
+				})?;
+				batch.land().await
+			})
+			.await
+	}
+}

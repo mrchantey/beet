@@ -227,10 +227,7 @@ impl EmulatorPds {
 			&& author == &self.did
 			&& !self.root.exists(&self.policy_path(space)?).await?
 		{
-			bevybail!(
-				"SpaceNotFound: `{space}` does not exist, so its authority \
-				 cannot write there: create it first (`Pds::create_space`)"
-			);
+			return Err(RepoDuties::space_not_created(space));
 		}
 		// a space this root hosts takes another author's writes from a
 		// writing member alone
@@ -244,11 +241,7 @@ impl EmulatorPds {
 					.iter()
 					.any(|member| &member.did == author && member.write);
 			if !writes {
-				bevybail!(
-					"NotAuthorized: `{author}` is no writing member of \
-					 `{space}`, so the space takes no write of theirs: its \
-					 authority lists members (`Pds::put_members`)"
-				);
+				return Err(RepoDuties::not_a_writer(space, author));
 			}
 		}
 		OK
@@ -272,11 +265,8 @@ impl EmulatorPds {
 		let space = self.scoped_space("list members")?;
 		match self.space_policy().await? {
 			Some(policy) if policy.r#type()? == SpacePolicy::MEMBER => {}
-			Some(_) => bevybail!(
-				"PolicyMismatch: `{space}` is no memberspace, so it lists no \
-				 members: migrate it first (`SpacePolicy::member`)"
-			),
-			None => bevybail!("SpaceNotFound: `{space}` does not exist"),
+			Some(_) => return Err(RepoDuties::not_a_memberspace(space)),
+			None => return Err(RepoDuties::space_not_found(space)),
 		}
 		let mut members = members;
 		members.sort();
@@ -457,7 +447,7 @@ impl EmulatorPds {
 		collection: Nsid,
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
-	) -> Result<(StrongRef, Change)> {
+	) -> Result<(StrongRef, RepoChange)> {
 		let record = record.try_map(|body| body.into_record(&collection))?;
 		let uri = self.uri(&collection, record.rkey());
 		self.check_writable().await?;
@@ -489,7 +479,7 @@ impl EmulatorPds {
 			}
 		}
 		self.release(dropped).await?;
-		let change = Change {
+		let change = RepoChange {
 			collection,
 			rkey: record.rkey().clone(),
 			prev,
@@ -510,24 +500,12 @@ impl EmulatorPds {
 		record: &AtprotoValue,
 		previous: Option<&AtprotoValue>,
 	) -> Result<HashSet<Cid>> {
-		let size = MediaType::DagCbor.serialize(record)?.len();
-		if size > Pds::MAX_RECORD_SIZE {
-			bevybail!(
-				"{uri} encodes to {size} bytes, over the {} a repo stores",
-				Pds::MAX_RECORD_SIZE
-			);
-		}
-		let referenced = Self::blob_cids(record);
-		let known = previous.map(Self::blob_cids).unwrap_or_default();
-		for blob in referenced.difference(&known) {
-			if !self.store.exists(&Self::blob_path(blob)).await? {
-				bevybail!(
-					"{uri} references blob {blob}, which was never uploaded \
-					 to this repo"
-				);
+		for blob in RepoDuties::check_record(uri, record, previous)? {
+			if !self.store.exists(&Self::blob_path(&blob)).await? {
+				return Err(RepoDuties::missing_blob(uri, &blob));
 			}
 		}
-		referenced.xok()
+		RepoDuties::blob_cids(record).xok()
 	}
 
 	/// Check `precondition` against the record at `path`, answering the
@@ -582,7 +560,7 @@ impl EmulatorPds {
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
-	) -> Result<Option<Change>> {
+	) -> Result<Option<RepoChange>> {
 		self.check_writable().await?;
 		let path = self.record_path(&collection, &rkey)?;
 		let Some(previous) = self.read(&path).await? else {
@@ -592,7 +570,7 @@ impl EmulatorPds {
 		let dropped = self.dropped_blobs(Some(&previous), &HashSet::default());
 		self.store.remove(&path).await?;
 		self.release(dropped).await?;
-		Change {
+		RepoChange {
 			collection,
 			rkey,
 			prev: Some(prev),
@@ -711,7 +689,7 @@ impl EmulatorPds {
 			.records()
 			.await?
 			.into_iter()
-			.map(|record| Change {
+			.map(|record| RepoChange {
 				collection: record.collection,
 				rkey: record.rkey,
 				prev: Some(record.cid),
@@ -782,35 +760,15 @@ impl EmulatorPds {
 	/// Fold `changes` into this space repo's commit at one new revision and
 	/// log them; the public repo keeps no commit, and a batch that changed
 	/// nothing moves nothing.
-	async fn commit(&self, changes: Vec<Change>) -> Result {
+	async fn commit(&self, changes: Vec<RepoChange>) -> Result {
 		if self.scope.space_ref().is_none() {
 			return OK;
 		}
-		let changes = changes
-			.into_iter()
-			.filter(|change| change.prev != change.cid)
-			.collect::<Vec<_>>();
-		if changes.is_empty() {
+		let Some((rev, hash, ops)) =
+			RepoDuties::fold(self.commit_state().await?, changes)
+		else {
 			return OK;
-		}
-		let (rev, mut hash) = match self.commit_state().await? {
-			Some((rev, hash)) => (Tid::after(rev), hash),
-			None => (Tid::now(), LtHash::default()),
 		};
-		let ops = changes
-			.into_iter()
-			.map(|change| RepoOp {
-				rev,
-				collection: change.collection,
-				rkey: change.rkey,
-				cid: change.cid,
-				prev: change.prev,
-				value: None,
-			})
-			.collect::<Vec<_>>();
-		for op in &ops {
-			op.apply_to(&mut hash);
-		}
 		self.store
 			.insert(
 				&self.log_path(rev)?,
@@ -893,22 +851,7 @@ impl EmulatorPds {
 			return Ok(None);
 		};
 		let records = self.records().await?;
-		let mut hash = LtHash::default();
-		for record in &records {
-			hash.add(&LtHash::element(
-				&record.collection,
-				&record.rkey,
-				&record.cid,
-			));
-		}
-		if hash.digest() != commit.data {
-			bevybail!(
-				"{}'s records do not digest to its commit at {}: the repo was \
-				 edited beneath its host",
-				self.describe(),
-				commit.rev
-			);
-		}
+		RepoDuties::check_archive(self.describe(), &commit, &records)?;
 		(commit, records).xsome().xok()
 	}
 
@@ -981,7 +924,7 @@ impl EmulatorPds {
 		let space = self.scoped_space("update a space")?;
 		let path = self.policy_path(space)?;
 		if !self.root.exists(&path).await? {
-			bevybail!("SpaceNotFound: `{space}` does not exist");
+			return Err(RepoDuties::space_not_found(space));
 		}
 		self.root
 			.insert(&path, self.storage_format.serialize(policy.value())?)
@@ -995,7 +938,7 @@ impl EmulatorPds {
 		if space.authority == self.did
 			&& !self.root.exists(&self.policy_path(space)?).await?
 		{
-			bevybail!("SpaceNotFound: `{space}` does not exist");
+			return Err(RepoDuties::space_not_found(space));
 		}
 		let folder = self.root.with_subfolder(self.space_folder(space));
 		for path in folder.list().await? {
@@ -1046,7 +989,7 @@ impl EmulatorPds {
 		kept: &HashSet<Cid>,
 	) -> HashSet<Cid> {
 		previous
-			.map(Self::blob_cids)
+			.map(RepoDuties::blob_cids)
 			.unwrap_or_default()
 			.into_iter()
 			.filter(|cid| !kept.contains(cid))
@@ -1069,7 +1012,7 @@ impl EmulatorPds {
 			.filter(|path| path.strip_prefix(&Self::RECORDS).is_some());
 		for path in records {
 			if let Some(record) = self.read(&path).await? {
-				for cid in Self::blob_cids(&record) {
+				for cid in RepoDuties::blob_cids(&record) {
 					candidates.remove(&cid);
 				}
 			}
@@ -1088,19 +1031,6 @@ impl EmulatorPds {
 		}
 		released.xok()
 	}
-
-	/// The cid of every blob `value` references.
-	fn blob_cids(value: &AtprotoValue) -> HashSet<Cid> {
-		value.blob_refs().into_iter().map(|blob| blob.cid).collect()
-	}
-}
-
-/// A change one write made at a path, what a commit folds in.
-struct Change {
-	collection: Nsid,
-	rkey: Rkey,
-	prev: Option<Cid>,
-	cid: Option<Cid>,
 }
 
 impl PdsProvider for EmulatorPds {

@@ -1,0 +1,133 @@
+//! [`SpacePolicies`]: the kinds of space a host keeps, each a provider.
+use crate::prelude::*;
+use alloc::sync::Arc;
+use beet_core::prelude::*;
+
+/// The space policies a host understands, by the lexicon each is. A space is
+/// created under one of them, and one it does not know is refused by name
+/// rather than read as something more open.
+#[derive(Clone, Resource)]
+pub struct SpacePolicies(HashMap<Nsid, Arc<dyn SpacePolicyProvider>>);
+
+impl core::fmt::Debug for SpacePolicies {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_set().entries(self.0.keys()).finish()
+	}
+}
+
+/// A personalspace and a memberspace.
+impl Default for SpacePolicies {
+	fn default() -> Self {
+		Self(default())
+			.with(PersonalSpacePolicy)
+			.with(MemberSpacePolicy)
+	}
+}
+
+impl SpacePolicies {
+	/// Understand `provider`'s policy too, in place of any of its lexicon.
+	pub fn with(mut self, provider: impl SpacePolicyProvider) -> Self {
+		self.0.insert(provider.lexicon(), Arc::new(provider));
+		self
+	}
+
+	/// The provider of `policy`.
+	///
+	/// ## Errors
+	/// Errors naming the policy when this host knows none of its lexicon.
+	pub fn of(
+		&self,
+		policy: &SpacePolicy,
+	) -> Result<&Arc<dyn SpacePolicyProvider>> {
+		let lexicon = policy.r#type()?;
+		self.0.get(&lexicon).ok_or_else(|| {
+			bevyhow!(
+				"PolicyNotSupported: this host keeps no space under \
+				 `{lexicon}`"
+			)
+		})
+	}
+}
+
+/// One kind of space: who reads it, who writes it, and what it refuses.
+pub trait SpacePolicyProvider: 'static + Send + Sync {
+	/// The lexicon a policy of this kind names in its `$type`.
+	fn lexicon(&self) -> Nsid;
+
+	/// Whether its authority lists members.
+	fn lists_members(&self) -> bool { false }
+
+	/// Whether `did`, not the authority, reads and writes the space, `member`
+	/// their entry in its list.
+	fn access(
+		&self,
+		policy: &SpacePolicy,
+		member: Option<&SpaceMember>,
+	) -> SpaceAccessRights;
+
+	/// Refuse a write for what it means, ie the last of a role removed, given
+	/// the account's rows as they are when it lands: it is asked again
+	/// wherever another write lands first.
+	fn check_write(&self, write: SpaceWrite) -> SendBoxedFuture<Result> {
+		let _ = write;
+		Box::pin(async { OK })
+	}
+}
+
+/// What a policy lets someone other than its authority do in a space.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SpaceAccessRights {
+	/// They read every repo in it.
+	pub read: bool,
+	/// They write their own repo in it.
+	pub write: bool,
+}
+
+/// A write to a space, as its policy is asked of it.
+pub struct SpaceWrite {
+	/// The space.
+	pub space: SpaceRef,
+	/// Its policy.
+	pub policy: SpacePolicy,
+	/// Whose repo is written.
+	pub author: Did,
+	/// Each record changed and its body, `None` for a delete.
+	pub changes: Vec<(Nsid, Rkey, Option<AtprotoValue>)>,
+	/// The account's rows.
+	pub rows: TableStore,
+}
+
+/// `com.atproto.personalspace.policy`: the authority alone.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PersonalSpacePolicy;
+
+impl SpacePolicyProvider for PersonalSpacePolicy {
+	fn lexicon(&self) -> Nsid { SpacePolicy::PERSONAL }
+	fn access(
+		&self,
+		_: &SpacePolicy,
+		_: Option<&SpaceMember>,
+	) -> SpaceAccessRights {
+		default()
+	}
+}
+
+/// `com.atproto.memberspace.policy`: the authority and the members it lists.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MemberSpacePolicy;
+
+impl SpacePolicyProvider for MemberSpacePolicy {
+	fn lexicon(&self) -> Nsid { SpacePolicy::MEMBER }
+	fn lists_members(&self) -> bool { true }
+	fn access(
+		&self,
+		policy: &SpacePolicy,
+		member: Option<&SpaceMember>,
+	) -> SpaceAccessRights {
+		SpaceAccessRights {
+			read: policy.public_read()
+				|| member.is_some_and(|member| member.read),
+			write: member.is_some_and(|member| member.write),
+		}
+	}
+}

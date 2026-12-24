@@ -277,6 +277,10 @@ p256 = { version = "0.14", default-features = false, features = ["arithmetic", "
 # secp256k1 for atproto: the curve most accounts sign with, read to verify
 # their service auth tokens (ES256K). The generation matching `p256 0.14`.
 k256 = { version = "0.14", default-features = false, features = ["ecdsa", "sha256"] }
+# the merkle search tree and CAR archive of an atproto repo, for a PDS hosting
+# one, never its `crypto`, a second copy of both curves. Forked in beet_fork,
+# which names what it changes and when it returns upstream
+shrike = { package = "beet_fork_shrike", version = "0.10.0-beet.1", path = "../beet_fork/shrike", default-features = false, features = ["mst", "car"] }
 # HKDF-SHA256, the key schedule of the spaces protocol's shared secret (HPKE's
 # secret export composed from `p256` and this, per proposal 0016's appendix).
 hkdf = { version = "0.13", default-features = false }

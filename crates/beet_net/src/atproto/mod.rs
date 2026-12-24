@@ -105,6 +105,7 @@ mod pds;
 mod pds_directory;
 mod pds_query;
 mod pds_store;
+mod repo_duties;
 mod space;
 mod sync;
 pub use atproto_account::*;
@@ -120,10 +121,13 @@ pub use pds::*;
 pub use pds_directory::*;
 pub use pds_query::*;
 pub use pds_store::*;
+pub(crate) use repo_duties::*;
 pub use space::*;
 pub use sync::*;
 #[cfg(feature = "atproto")]
 mod account_key;
+#[cfg(feature = "pds_host")]
+mod hosted;
 #[cfg(feature = "atproto")]
 mod identity;
 #[cfg(feature = "atproto")]
@@ -151,6 +155,8 @@ mod service_auth;
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
+#[cfg(feature = "pds_host")]
+pub use hosted::*;
 #[cfg(feature = "atproto")]
 pub use identity::*;
 #[cfg(feature = "atproto")]

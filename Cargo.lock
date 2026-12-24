@@ -1465,6 +1465,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "beet_fork_shrike"
+version = "0.10.0-beet.1"
+dependencies = [
+ "bumpalo",
+ "data-encoding",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "simdutf8",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "beet_infra"
 version = "0.0.9"
 dependencies = [
@@ -1530,6 +1543,7 @@ dependencies = [
  "base64 0.22.1",
  "beet_action",
  "beet_core",
+ "beet_fork_shrike",
  "bevy",
  "blake3",
  "blocking",

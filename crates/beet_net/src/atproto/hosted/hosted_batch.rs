@@ -1,0 +1,311 @@
+//! [`HostedBatch`]: one write of a [`HostedPds`], landing whole or not at all.
+use crate::prelude::*;
+use beet_core::prelude::*;
+use bytes::Bytes;
+
+/// One record as a write finds it and leaves it.
+#[derive(Debug, Clone)]
+pub(super) struct RecordDelta {
+	pub collection: Nsid,
+	pub rkey: Rkey,
+	pub previous: Option<AtprotoValue>,
+	pub value: Option<AtprotoValue>,
+}
+
+impl RecordDelta {
+	pub fn cids(&self) -> (Option<Cid>, Option<Cid>) {
+		(
+			self.previous.as_ref().map(AtprotoValue::cid),
+			self.value.as_ref().map(AtprotoValue::cid),
+		)
+	}
+}
+
+/// How the network hears of a commit.
+pub(super) enum Announce {
+	/// Each record changed, with the proof of it.
+	Changes,
+	/// The repo's new state alone, for one replaced whole.
+	Whole,
+}
+
+/// The rows one write leaves, landing together and only over the account it
+/// was read from.
+pub(super) struct HostedBatch<'a> {
+	pds: &'a HostedPds,
+	pub account: Option<(HostedAccount, Precondition)>,
+	/// A revision the public repo's next must follow too, an import's.
+	pub after: Option<Tid>,
+	/// The last event owed, so the next is later.
+	owed: Option<Tid>,
+	writes: Vec<TableWrite>,
+}
+
+impl<'a> HostedBatch<'a> {
+	pub fn new(pds: &'a HostedPds) -> Self {
+		Self {
+			pds,
+			account: None,
+			after: None,
+			owed: None,
+			writes: Vec::new(),
+		}
+	}
+
+	pub fn account_mut(&mut self) -> Result<&mut HostedAccount> {
+		self.account
+			.as_mut()
+			.map(|(account, _)| account)
+			.ok_or_else(|| bevyhow!("a write holds the account it is to"))
+	}
+
+	pub fn put<T: TableStoreRow>(&mut self, row: T) -> Result {
+		self.writes.push(
+			self.pds
+				.rows
+				.table::<T>()
+				.put_write(row, Precondition::Any)?,
+		);
+		OK
+	}
+
+	pub fn remove<T: TableStoreRow>(&mut self, key: impl Into<TableKey>) {
+		self.remove_if::<T>(key, Precondition::Any);
+	}
+
+	/// Remove the row at `key` only where `precondition` holds of it as the
+	/// batch lands.
+	pub fn remove_if<T: TableStoreRow>(
+		&mut self,
+		key: impl Into<TableKey>,
+		precondition: Precondition,
+	) {
+		self.writes
+			.push(self.pds.rows.table::<T>().remove_write(key, precondition));
+	}
+
+	/// Write each record of `repo`, and what files it references.
+	pub fn records(&mut self, repo: &str, deltas: &[RecordDelta]) -> Result {
+		for delta in deltas {
+			let record = format!("{}/{}", delta.collection, delta.rkey);
+			let path = SmolStr::from(format!("{repo}/{record}"));
+			let previous = delta
+				.previous
+				.as_ref()
+				.map(RepoDuties::blob_cids)
+				.unwrap_or_default();
+			let value = delta
+				.value
+				.as_ref()
+				.map(RepoDuties::blob_cids)
+				.unwrap_or_default();
+			for cid in previous.difference(&value) {
+				self.remove::<HostedBlobUse>(format!("{repo}/{cid}/{record}"));
+			}
+			for cid in value.difference(&previous) {
+				self.put(HostedBlobUse {
+					path: format!("{repo}/{cid}/{record}").into(),
+					cid: cid.clone(),
+				})?;
+			}
+			match &delta.value {
+				Some(value) => self.put(HostedRecord {
+					path,
+					value: value.clone(),
+				})?,
+				None => self.remove::<HostedRecord>(path),
+			}
+		}
+		OK
+	}
+
+	/// Sign the public repo's tree with `deltas` made, and owe the network
+	/// the commit.
+	pub async fn commit_public(
+		&mut self,
+		deltas: &[RecordDelta],
+		announce: Announce,
+	) -> Result {
+		let pds = self.pds;
+		let Some(HostedRepo {
+			rev,
+			head: RepoHead::Tree { commit, data },
+			..
+		}) = pds.repo_row(HostedRepo::PUBLIC).await?
+		else {
+			return Err(pds.missing_repo());
+		};
+		let changes = deltas
+			.iter()
+			.map(|delta| {
+				let (previous, value) = delta.cids();
+				(
+					RepoTree::path(&delta.collection, &delta.rkey),
+					previous,
+					value,
+				)
+			})
+			.filter(|(_, previous, value)| previous != value)
+			.collect::<Vec<_>>();
+		let write = RepoTree::new(Some(&data))?
+			.write(
+				&changes
+					.iter()
+					.map(|(path, _, value)| (path.clone(), value.clone()))
+					.collect::<Vec<_>>(),
+				|cids| pds.blocks(cids),
+			)
+			.await?;
+		let signed = RepoCommit::sign(
+			pds.did.clone(),
+			Tid::after(self.after.map_or(rev, |after| rev.max(after))),
+			write.root.clone(),
+			&pds.key,
+		)?;
+		let (head, block) = signed.block()?;
+
+		let event = match announce {
+			Announce::Changes => {
+				let mut blocks =
+					vec![(head.clone(), Bytes::from(block.clone()))];
+				blocks.extend(write.proof);
+				for delta in deltas {
+					if let Some(value) = &delta.value {
+						blocks.push((
+							value.cid(),
+							MediaType::DagCbor.serialize(value)?.into(),
+						));
+					}
+				}
+				RepoEvent::commit(CommitEvent {
+					commit: &signed,
+					previous: Some((rev, data)),
+					changes: &changes,
+					blocks,
+				})?
+			}
+			Announce::Whole => RepoEvent::sync(&signed)?,
+		};
+		self.remove::<HostedBlock>(commit.as_str());
+		for cid in write.retired {
+			self.remove::<HostedBlock>(cid.as_str());
+		}
+		for (cid, bytes) in write.blocks {
+			self.put(HostedBlock {
+				cid,
+				bytes: Value::Bytes(bytes.to_vec()),
+			})?;
+		}
+		self.head(&signed, head, block)?;
+		self.owe(event)
+	}
+
+	/// The first commit of a repo with no record.
+	pub fn commit_empty(&mut self, commit: &RepoCommit) -> Result {
+		let (head, block) = commit.block()?;
+		self.head(commit, head.clone(), block.clone())?;
+		// the empty tree's one block, which its root names
+		let empty = RepoTree::empty_block()?;
+		self.put(HostedBlock {
+			cid: commit.data.clone(),
+			bytes: Value::Bytes(empty.to_vec()),
+		})?;
+		self.owe(RepoEvent::commit(CommitEvent {
+			commit,
+			previous: None,
+			changes: &[],
+			blocks: vec![(head, block.into()), (commit.data.clone(), empty)],
+		})?)
+	}
+
+	/// Make `commit` the public repo's latest.
+	fn head(
+		&mut self,
+		commit: &RepoCommit,
+		cid: Cid,
+		block: Vec<u8>,
+	) -> Result {
+		self.put(HostedBlock {
+			cid: cid.clone(),
+			bytes: Value::Bytes(block),
+		})?;
+		self.put(HostedRepo {
+			repo: HostedRepo::PUBLIC.into(),
+			rev: commit.rev,
+			head: RepoHead::Tree {
+				commit: cid,
+				data: commit.data.clone(),
+			},
+		})
+	}
+
+	/// Fold `deltas` into a space repo's hash at one new revision, and log
+	/// them.
+	pub async fn commit_space(
+		&mut self,
+		repo: &SmolStr,
+		deltas: &[RecordDelta],
+	) -> Result {
+		let state = self
+			.pds
+			.repo_row(repo)
+			.await?
+			.map(|row| row.hash())
+			.transpose()?;
+		let changes = deltas
+			.iter()
+			.map(|delta| {
+				let (prev, cid) = delta.cids();
+				RepoChange {
+					collection: delta.collection.clone(),
+					rkey: delta.rkey.clone(),
+					prev,
+					cid,
+				}
+			})
+			.collect();
+		let Some((rev, hash, ops)) = RepoDuties::fold(state, changes) else {
+			return OK;
+		};
+		for (index, op) in ops.into_iter().enumerate() {
+			self.put(HostedOp {
+				path: format!("{repo}/{rev}/{index:06}").into(),
+				op,
+			})?;
+		}
+		self.put(HostedRepo {
+			repo: repo.clone(),
+			rev,
+			head: RepoHead::Hash {
+				state: Value::Bytes(hash.to_bytes()),
+			},
+		})
+	}
+
+	/// Owe the network `event`, after every one owed before it.
+	pub fn owe(&mut self, event: RepoEvent) -> Result {
+		let id = match self.owed {
+			Some(last) => Tid::after(last),
+			None => Tid::now(),
+		};
+		self.owed = Some(id);
+		self.put(OwedEvent { id, event })
+	}
+
+	/// Land every row, or none: a [`TableError::Conflict`] when the account
+	/// was written since it was read. A batch with nothing to say writes
+	/// nothing.
+	pub async fn land(mut self) -> Result {
+		let Some((mut account, precondition)) = self.account.take() else {
+			bevybail!("a write holds the account it is to");
+		};
+		account.writes += 1;
+		self.writes.push(
+			self.pds
+				.rows
+				.table::<HostedAccount>()
+				.put_write(account, precondition)?,
+		);
+		self.pds.rows.apply(self.writes).await
+	}
+}
