@@ -21,7 +21,9 @@ pub fn impl_enabled_features(input: TokenStream) -> TokenStream {
 		Ok((manifest_path, features)) => quote! {{
 			// tracks the manifest, so a feature added to it re-expands
 			const _: &[u8] = include_bytes!(#manifest_path);
-			&[#(#[cfg(feature = #features)] #features,)*]
+			// typed, since a crate declaring no feature has none to infer from
+			const FEATURES: &[&str] = &[#(#[cfg(feature = #features)] #features,)*];
+			FEATURES
 		}},
 		Err(err) => {
 			syn::Error::new(Span::call_site(), err).into_compile_error()
@@ -49,7 +51,8 @@ pub fn impl_feature_graph(input: TokenStream) -> TokenStream {
 			quote! {{
 				// tracks the manifest, so a feature added to it re-expands
 				const _: &[u8] = include_bytes!(#manifest_path);
-				&[#(#entries,)*]
+				const GRAPH: &[(&str, &[&str])] = &[#(#entries,)*];
+				GRAPH
 			}}
 		}
 		Err(err) => {

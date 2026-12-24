@@ -43,6 +43,7 @@ mod raw {
 		pub fn read_dir(path: &str) -> js_sys::Array;
 		pub fn create_dir_all(path: &str);
 		pub fn exists(path: &str) -> bool;
+		pub fn is_dir(path: &str) -> bool;
 		pub fn file_size(path: &str) -> Option<f64>;
 		pub fn write_file(path: &str, content: &[u8]) -> Option<String>;
 		pub fn remove(path: &str) -> Option<String>;
@@ -73,6 +74,8 @@ mod raw {
 		pub fn read_dir(path: &str) -> js_sys::Array;
 		#[wasm_bindgen(js_name = "test_exists")]
 		pub fn exists(path: &str) -> bool;
+		#[wasm_bindgen(js_name = "test_is_dir")]
+		pub fn is_dir(path: &str) -> bool;
 		#[wasm_bindgen(js_name = "test_file_size")]
 		pub fn file_size(path: &str) -> Option<f64>;
 		#[wasm_bindgen(js_name = "test_create_dir_all")]
@@ -368,6 +371,12 @@ pub fn exists(path: &str) -> bool {
 	} else {
 		false
 	}
+}
+
+/// Whether a path is a directory, ie `Deno.statSync().isDirectory`. `false` where
+/// the path is absent or the fs global is.
+pub fn is_dir(path: &str) -> bool {
+	has_global("is_dir") && raw::is_dir(path)
 }
 
 /// The size of a file in bytes from its metadata, ie `Deno.statSync().size`.

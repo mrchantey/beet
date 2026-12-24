@@ -817,6 +817,166 @@ pub(crate) mod test {
 		body_text.xpect_eq("hello");
 	}
 
+	/// Shared test suite of the bodies too large to hold: what a route may
+	/// buffer is bounded and what it streams is not, and an answer says how
+	/// long it is, so a client can tell a whole one.
+	pub async fn test_large_bodies<Func, Fut>(run_server: Func)
+	where
+		Func: 'static
+			+ Send
+			+ Sync
+			+ FnOnce(AsyncEntity, AsyncIoListener, OnceValueRx<()>) -> Fut,
+		Fut: 'static + Send + Sync + Future<Output = Result>,
+	{
+		/// Over what either server buffers before its route is called.
+		const LEN: usize = 3 * 1024 * 1024;
+		const MAX: usize = 64 * 1024;
+		/// A streamed file of [`LEN`] bytes, `sent` of them sent.
+		fn file(range: Option<header::ByteRange>, sent: usize) -> Response {
+			Response::ok().with_range_of(range, LEN as u64, |part| {
+				let bytes =
+					vec![b'a'; sent.min((part.end - part.start) as usize)]
+						.xmap(bytes::Bytes::from);
+				let chunks = (0..bytes.len())
+					.step_by(MAX)
+					.map(|start| {
+						bytes.slice(start..(start + MAX).min(bytes.len())).xok()
+					})
+					.collect::<Vec<_>>();
+				Body::stream(beet_core::exports::futures_lite::stream::iter(
+					chunks,
+				))
+			})
+		}
+		async fn answer(mut request: Request) -> Result<Response> {
+			match request.path_string().as_str() {
+				// passed through, a chunk at a time
+				"/count" => {
+					let mut len = 0;
+					while let Some(chunk) = request.body.next().await? {
+						len += chunk.len();
+					}
+					Response::ok().with_body(len.to_string())
+				}
+				// held whole
+				"/hold" => {
+					let body = request.body.into_bytes().await?;
+					Response::ok().with_body(body.len().to_string())
+				}
+				"/short" => file(None, MAX),
+				_ => file(
+					request.headers.get::<header::Range>().transpose()?,
+					LEN,
+				),
+			}
+			.xok()
+		}
+
+		let (server, on_spawn) = HttpServer::bind_loopback(run_server);
+		let url = server.local_url();
+		let addr = server.socket_addr();
+		std::thread::spawn(move || {
+			App::new()
+				.add_plugins((MinimalPlugins, ServerPlugin))
+				.spawn((
+					server,
+					on_spawn,
+					ServerLimits {
+						max_body_bytes: MAX,
+						..default()
+					},
+					children![exchange_ext::handler_async(async |request| {
+						answer(request).await.unwrap_or_else(Response::from)
+					})],
+				))
+				.run();
+		});
+		let url_of = |path: &str| Url::coerce(&url).push(path);
+		// what the server writes back to `request`, up to its closing
+		let raw = async |request: String| {
+			use futures_lite::AsyncReadExt;
+			use futures_lite::AsyncWriteExt;
+			let mut client =
+				async_io::Async::<std::net::TcpStream>::connect(addr)
+					.await
+					.unwrap();
+			client.write_all(request.as_bytes()).await.unwrap();
+			let mut reply = Vec::new();
+			let mut buffer = vec![0; MAX];
+			while let Ok(len) = client.read(&mut buffer).await
+				&& len > 0
+			{
+				reply.extend_from_slice(&buffer[..len]);
+			}
+			String::from_utf8(reply).unwrap()
+		};
+		let head = "host: localhost\r\nconnection: close\r\n";
+
+		// 1. a route streaming its body takes one far over the limit
+		Request::put(url_of("count"))
+			.with_body(vec![0u8; LEN])
+			.send()
+			.await
+			.unwrap()
+			.unwrap_str()
+			.await
+			.xpect_eq(LEN.to_string());
+		// 2. one holding it is refused, by the length declared before any of
+		// it is sent, else by what arrives
+		raw(format!(
+			"PUT /hold HTTP/1.1\r\n{head}content-length: {LEN}\r\n\r\n"
+		))
+		.await
+		.xpect_starts_with("HTTP/1.1 413");
+		raw(format!(
+			"PUT /hold HTTP/1.1\r\n{head}transfer-encoding: chunked\r\n\r\n\
+			 {:x}\r\n{}\r\n0\r\n\r\n",
+			MAX + 1,
+			"a".repeat(MAX + 1)
+		))
+		.await
+		.xpect_starts_with("HTTP/1.1 413");
+		// and not where it fits
+		Request::put(url_of("hold"))
+			.with_body(vec![0u8; MAX])
+			.send()
+			.await
+			.unwrap()
+			.unwrap_str()
+			.await
+			.xpect_eq(MAX.to_string());
+		// 3. a streamed answer names its length, as does a HEAD, alone
+		let length = format!("content-length: {LEN}\r\n");
+		let reply = raw(format!("GET /file HTTP/1.1\r\n{head}\r\n")).await;
+		let (reply_head, body) = reply.split_once("\r\n\r\n").unwrap();
+		format!("{reply_head}\r\n")
+			.to_lowercase()
+			.xpect_contains(&length)
+			.xnot()
+			.xpect_contains("transfer-encoding");
+		body.len().xpect_eq(LEN);
+		let reply = raw(format!("HEAD /file HTTP/1.1\r\n{head}\r\n")).await;
+		reply.to_lowercase().xpect_contains(&length);
+		reply.xpect_ends_with("\r\n\r\n");
+		// 4. a range is as long as it is
+		let reply = raw(format!(
+			"GET /file HTTP/1.1\r\n{head}range: bytes=5-9\r\n\r\n"
+		))
+		.await;
+		reply.xref().xpect_starts_with("HTTP/1.1 206");
+		reply
+			.to_lowercase()
+			.xpect_contains("content-length: 5\r\n")
+			.xpect_contains(&format!("content-range: bytes 5-9/{LEN}\r\n"))
+			.xpect_ends_with("\r\n\r\naaaaa");
+		// 5. and one cut short is no answer
+		match Request::get(url_of("short")).send().await {
+			Ok(response) => response.bytes().await.map(|_| ()),
+			Err(err) => Err(err),
+		}
+		.unwrap_err();
+	}
+
 	/// A real running mini server stops when its shutdown signal fires: it serves
 	/// before, and after the signal the port is closed (a connect is refused). The
 	/// end-to-end proof that the teardown shutdown tears down a live listener,

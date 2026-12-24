@@ -214,9 +214,9 @@ mod test {
 		let root = world
 			.spawn((CliServer::default(), children![(
 				(Router, HelpHandler::default()),
-				children![(PathPartial::new("records"), children![route::new(
-					"get", Fetch
-				)])]
+				children![(PathPartial::new("records"), children![
+					route::new("get", Fetch)
+				])]
 			)]))
 			.flush();
 		for (args, expected) in [

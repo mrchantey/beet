@@ -1,4 +1,5 @@
 use crate::bridge_ticker::BridgeTicker;
+use crate::bridge_work::DriverWork;
 use crate::plugin::AsyncTickBudget;
 use crate::plugin::StrongAsyncWorld;
 use crate::system_state::ErasedSystemStateCell;
@@ -7,7 +8,6 @@ use bevy::ecs::prelude::IntoSystemSet;
 use bevy::ecs::prelude::SystemSet;
 use bevy::ecs::prelude::World;
 use bevy::ecs::schedule::InternedSystemSet;
-use bevy::platform::prelude::Vec;
 use bevy::platform::prelude::vec;
 use bevy::platform::sync::Arc;
 use bevy::platform::sync::atomic::AtomicBool;
@@ -16,15 +16,10 @@ use core::task::Context;
 
 /// Drives the queued bridge work for `SyncPoint`.
 ///
-/// Every queued bridge request is guaranteed to be *woken*. That wake guarantees the corresponding
-/// async future gets a chance to poll.
-/// It does *not* however guarantee the poll will finish its ECS work, because that
-/// poll may still fail to finish its work for a *variety* of reasons, ie it is unable to acquire
-/// the typed `SystemState` lock and returns `Poll::Pending`.
-///
-/// For [`bevy::tasks::TaskPool::spawn_local`] we *are* actually guaranteed that the poll will finish
-/// its ECS work, because it is single threaded, so you can use `spawn_local` if you want
-/// determinism.
+/// Every queued bridge request is guaranteed to be *woken*, so a future this thread or a worker
+/// polls runs its own work while the world is published. Work its future has not run by the time
+/// the world is taken back, ie of a future on the JS event loop, which nothing here can poll, the
+/// driver runs itself, waking the future to collect the answer.
 ///
 /// This function attempts to tick queued work several times, up to `AsyncTickBudget`.
 /// If one internal tick finds no work, we opportunistically tick the world's executor and
@@ -133,7 +128,8 @@ impl AsyncWorldInner {
 	pub(crate) fn park(
 		&self,
 		system_set: InternedSystemSet,
-		system_state: Arc<dyn ErasedSystemStateCell>,
+		work: Arc<dyn DriverWork>,
+		system_state: Option<Arc<dyn ErasedSystemStateCell>>,
 		cx: &Context<'_>,
 	) -> Option<WakeSignaler> {
 		if self.contended() {
@@ -145,6 +141,7 @@ impl AsyncWorldInner {
 			.try_send(&system_set, BridgeRequest {
 				waker: cx.waker().clone(),
 				wake_waiter,
+				work,
 				system_state,
 			})
 			.ok()
@@ -197,14 +194,14 @@ impl AsyncWorldInner {
 	}
 
 	/// This ticks a single sync point, requesting the poll of all tasks in that sync point.
-	/// None of the tasks are guaranteed to actually return `Poll::Ready`, but all are guaranteed to
-	/// at least do a `Poll::Pending`
+	/// Each has its work run, by its own future or, where that never polled, by this driver.
 	///
 	/// The flow of logic is the following:
 	/// 1. We first drain the queue for our `SyncPoint`.
 	/// 2. Expose our `World` through `world_scope`.
-	/// 3. Wake all our `BridgeFuture`s.
-	/// 4. Apply our `SystemState` back into the `World`. (Things like `Commands`).
+	/// 3. Wake all our `BridgeFuture`s and give them the chance to poll.
+	/// 4. Run the work of those that did not.
+	/// 5. Apply our `SystemState` back into the `World`. (Things like `Commands`).
 	fn tick_sync_point(
 		&self,
 		sync_point: InternedSystemSet,
@@ -222,14 +219,13 @@ impl AsyncWorldInner {
 		if queued_requests.is_empty() {
 			return TickResult::NoWork;
 		}
-		// Make this `World` temporarily visible to our waking futures. Wake them all and wait
-		// until they all have at least *attempted* to poll.
-		// This is contractually obligated by the contract of `.wake()`. We are guaranteed one wake
-		// per call to our `.wake()`.
-		let completed_tasks = self
-			.publish(world, || wake_requests_and_wait(queued_requests, ticker));
-		for task in completed_tasks {
-			task.apply(world);
+		// Make this `World` temporarily visible to our waking futures, wake them all and
+		// wait for them to poll.
+		self.publish(world, || {
+			wake_requests_and_wait(&queued_requests, ticker)
+		});
+		for request in queued_requests {
+			request.finish(world);
 		}
 		TickResult::DidWork
 	}
@@ -291,73 +287,53 @@ pub(crate) struct BridgeRequest {
 	/// Our custom primitive that lets us wait until all the futures have tried to run before
 	/// continuing.
 	pub(crate) wake_waiter: crate::wake_signal::WakeWaiter,
-	pub(crate) system_state: Arc<dyn ErasedSystemStateCell>,
+	/// What the future wants of the world.
+	pub(crate) work: Arc<dyn DriverWork>,
+	/// Holds what the work deferred, `None` for exclusive access.
+	pub(crate) system_state: Option<Arc<dyn ErasedSystemStateCell>>,
 }
 
-/// A queued bridge request whose waker has already been fired.
-struct WokenBridgeRequest {
-	wake_signal: crate::wake_signal::WakeWaiter,
-	system_state: Arc<dyn ErasedSystemStateCell>,
+impl BridgeRequest {
+	/// Run the work if its future has not, apply what it deferred, and wake a
+	/// future that has an answer to collect.
+	fn finish(self, world: &mut World) {
+		let wake = self.work.run(world);
+		if let Some(system_state) = self.system_state {
+			system_state.apply(world);
+		}
+		if wake {
+			self.waker.wake();
+		}
+	}
 }
 
-/// A request that has finished its attempted poll and may need to apply deferred world state.
-struct CompletedBridgeRequest {
-	system_state: Arc<dyn ErasedSystemStateCell>,
-}
-
-impl CompletedBridgeRequest {
-	#[inline]
-	fn apply(self, world: &mut World) { self.system_state.apply(world); }
-}
-
-#[inline]
-fn wake_requests_and_wait(
-	queued_requests: Vec<BridgeRequest>,
-	ticker: &BridgeTicker,
-) -> Vec<CompletedBridgeRequest> {
-	let bridged_futures = queued_requests
-		.into_iter()
-		.map(
-			|BridgeRequest {
-			     system_state,
-			     waker,
-			     wake_waiter: wake_signal,
-			 }| {
-				// Trigger the `BridgeFuture` so it can poll while `world_scope`
-				// is active.
-				waker.wake();
-				WokenBridgeRequest {
-					system_state,
-					wake_signal,
-				}
-			},
-		)
-		// we re-collect to ensure we fully exhaust the prior iterator
-		// we want to have all the wakers call .wake() before the first barrier calls .wait()
-		.collect::<Vec<_>>();
-
+/// Wake every request's future, then tick until each has polled or
+/// [`MAX_WAITS`] shows that nothing here polls it.
+fn wake_requests_and_wait(requests: &[BridgeRequest], ticker: &BridgeTicker) {
+	// all are woken before the first is waited for
+	for request in requests {
+		request.waker.wake_by_ref();
+	}
 	ticker.tick();
 
-	bridged_futures
-		.into_iter()
-		.map(
-			|WokenBridgeRequest {
-			     system_state,
-			     wake_signal,
-			 }| {
-				// a woken future may be polled by this thread alone (a local
-				// task, or every task without worker threads), and one tick
-				// runs at most 100 tasks per executor, so keep ticking until it
-				// has polled rather than block on a poll only this thread makes
-				while !wake_signal.wait_timeout(TICK_INTERVAL) {
-					ticker.tick();
-				}
-				CompletedBridgeRequest { system_state }
-			},
-		)
-		.collect()
+	let mut waits = 0;
+	for request in requests {
+		// a woken future may be polled by this thread alone (a local task, or
+		// every task without worker threads), and one tick runs at most 100
+		// tasks per executor, so keep ticking rather than block on a poll only
+		// this thread makes
+		while waits < MAX_WAITS
+			&& !request.wake_waiter.wait_timeout(TICK_INTERVAL)
+		{
+			ticker.tick();
+			waits += 1;
+		}
+	}
 }
 
 /// How long the driver waits on a woken future's signal between ticks.
 const TICK_INTERVAL: core::time::Duration =
 	core::time::Duration::from_millis(1);
+
+/// How many times the driver waits before running what is left itself.
+const MAX_WAITS: usize = 20;

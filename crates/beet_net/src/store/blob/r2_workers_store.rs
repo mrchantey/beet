@@ -263,6 +263,22 @@ impl BlobProvider for R2WorkersStore {
 
 	fn conditional_writes(&self) -> bool { true }
 
+	/// The etag the binding's `head` answers, the object left in the bucket.
+	fn version(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobVersion>>> {
+		let bucket = self.bucket();
+		let key = self.effective_key(path);
+		Box::pin(SendWrapper::new(async move {
+			bucket?
+				.head(key)
+				.await?
+				.map(|object| BlobVersion::new(object.etag()))
+				.xok()
+		}))
+	}
+
 	/// The object and its etag, the version the binding's conditional put
 	/// compares.
 	fn get_versioned(

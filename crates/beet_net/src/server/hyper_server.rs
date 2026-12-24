@@ -175,7 +175,8 @@ where
 				let on_upgrade = hyper::upgrade::on(&mut req);
 				(req, on_upgrade)
 			};
-			let req = match hyper_to_request(req, &accepted) {
+			let is_head = req.method() == hyper::Method::HEAD;
+			let req = match hyper_to_request(req, &accepted, &guard) {
 				Ok(req) => req,
 				// a method nobody here knows, which any client may send
 				Err(err) => {
@@ -183,6 +184,7 @@ where
 					return response_to_hyper(
 						HttpError::from_status(StatusCode::NOT_IMPLEMENTED)
 							.xmap(Response::from),
+						is_head,
 					)
 					.await
 					.xok::<Infallible>();
@@ -200,6 +202,7 @@ where
 				return response_to_hyper(
 					HttpError::from_status(StatusCode::SERVICE_UNAVAILABLE)
 						.xmap(Response::from),
+					is_head,
 				)
 				.await
 				.xok::<Infallible>();
@@ -210,7 +213,7 @@ where
 			if http_ext::is_websocket_response(&res) {
 				spawn_hyper_upgrade(entity, on_upgrade).await;
 			}
-			let res = response_to_hyper(res).await;
+			let res = response_to_hyper(res, is_head).await;
 			res.xok::<Infallible>()
 		}
 	});
@@ -269,25 +272,27 @@ async fn spawn_hyper_upgrade(
 		.await;
 }
 
+/// A request as hyper read it, its body streamed as it arrives and no more of
+/// it buffered than the server's limit.
+///
 /// Errors where the method is no [`HttpMethod`].
 fn hyper_to_request(
 	req: hyper::Request<hyper::body::Incoming>,
 	accepted: &Accepted,
+	guard: &ServerGuard,
 ) -> Result<Request> {
 	let (parts, body) = req.into_parts();
 
 	// Convert hyper body into a stream
+	let declared = hyper::body::Body::size_hint(&body).exact();
 	let stream = http_body_util::BodyStream::new(body);
-	let stream = stream.map(|result| match result {
-		Ok(frame) => match frame.into_data() {
-			Ok(data) => Ok(data),
-			Err(_) => Err(bevyhow!("Failed to convert frame to data")),
-		},
-		Err(err) => Err(bevyhow!("Body stream error: {:?}", err)),
+	let stream = stream.filter_map(|result| match result {
+		// a frame that is no data is the trailers, which end the body
+		Ok(frame) => frame.into_data().ok().map(Ok),
+		Err(err) => Some(Err(bevyhow!("Body stream error: {:?}", err))),
 	});
-
-	// Create body based on size
-	let body = Body::stream(stream);
+	let body = Body::stream(stream)
+		.with_buffer_limit(guard.max_body_bytes(), declared);
 
 	// tag the direct peer address so a router middleware (eg analytics) can read
 	// the client address (a proxy's `x-forwarded-for` takes precedence
@@ -299,11 +304,18 @@ fn hyper_to_request(
 		.xok()
 }
 
+/// `res` as hyper writes it, to a `HEAD` where `is_head`.
 async fn response_to_hyper(
 	res: Response,
+	is_head: bool,
 ) -> hyper::Response<http_body_util::combinators::BoxBody<Bytes, std::io::Error>>
 {
-	let (parts, body) = res.into_parts();
+	let (mut parts, body) = res.into_parts();
+	// a body in memory is as long as it is, whatever length its route said,
+	// and only a HEAD has a length to name in place of a body
+	if !is_head && body.as_bytes().is_some() {
+		parts.headers.remove::<header::ContentLength>();
+	}
 
 	// Convert our ResponseParts to http::response::Parts
 	let http_parts: http::response::Parts =
@@ -515,6 +527,14 @@ mod test {
 	#[beet_core::test]
 	async fn roundtrip() {
 		super::super::http_server::test::test_server(
+			HttpServer::start_hyper_on,
+		)
+		.await;
+	}
+
+	#[beet_core::test]
+	async fn large_bodies() {
+		super::super::http_server::test::test_large_bodies(
 			HttpServer::start_hyper_on,
 		)
 		.await;

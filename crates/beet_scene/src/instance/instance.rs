@@ -509,7 +509,14 @@ impl Activation {
 				world.remove_resource::<Activating>();
 			}
 		}
-		keys.map_err(|err| bevyhow!("in `{}`: {err}", prefab.path()))
+		keys.map_err(|err| {
+			// what a page answers its requester keeps its type, which the
+			// response takes its status from
+			match HttpError::find(&err) {
+				Some(_) => err,
+				None => bevyhow!("in `{}`: {err}", prefab.path()),
+			}
+		})
 	}
 
 	/// Refuse a document authored within an instance of itself, which would never

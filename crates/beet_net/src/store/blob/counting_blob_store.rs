@@ -46,6 +46,8 @@ pub enum BlobOp {
 	Insert,
 	/// [`BlobProvider::insert_from`].
 	InsertFrom,
+	/// [`BlobProvider::insert_body`].
+	InsertBody,
 	/// [`BlobProvider::insert_if`].
 	InsertIf,
 	/// [`BlobProvider::get`].
@@ -54,6 +56,8 @@ pub enum BlobOp {
 	GetRange,
 	/// [`BlobProvider::get_versioned`].
 	GetVersioned,
+	/// [`BlobProvider::version`].
+	Version,
 	/// [`BlobProvider::exists`].
 	Exists,
 	/// [`BlobProvider::stat`].
@@ -75,7 +79,7 @@ pub enum BlobOp {
 }
 
 impl BlobOp {
-	const COUNT: usize = 15;
+	const COUNT: usize = 17;
 }
 
 impl Clone for CountingBlobStore {
@@ -209,6 +213,13 @@ impl BlobProvider for CountingBlobStore {
 	) -> SendBoxedFuture<Result> {
 		self.write(BlobOp::InsertFrom, self.inner.insert_from(path, source))
 	}
+	fn insert_body(
+		&self,
+		path: &FwdPath,
+		body: Body,
+	) -> SendBoxedFuture<Result> {
+		self.write(BlobOp::InsertBody, self.inner.insert_body(path, body))
+	}
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.call(BlobOp::List);
 		self.inner.list()
@@ -267,6 +278,13 @@ impl BlobProvider for CountingBlobStore {
 		condition: BlobCondition,
 	) -> SendBoxedFuture<Result> {
 		self.write(BlobOp::RemoveIf, self.inner.remove_if(path, condition))
+	}
+	fn version(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobVersion>>> {
+		self.call(BlobOp::Version);
+		self.inner.version(path)
 	}
 	fn stat(
 		&self,

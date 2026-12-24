@@ -695,6 +695,19 @@ impl BlobProvider for StoreReplica {
 		})
 	}
 
+	fn insert_body(
+		&self,
+		path: &FwdPath,
+		body: Body,
+	) -> SendBoxedFuture<Result> {
+		let replica = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			replica.record(&path, ReplicaEditKind::Written).await?;
+			replica.local.insert_body(&path, body).await
+		})
+	}
+
 	/// Read where [`get`](Self::get) reads it. A part is never kept in the
 	/// cache, which holds whole objects, so an unreachable upstream answers a
 	/// range only of what was once read whole.

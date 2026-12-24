@@ -80,21 +80,27 @@ impl HttpError {
 		}
 	}
 
-	/// Converts a [`BevyError`] into an [`HttpError`].
-	///
-	/// An [`HttpError`] is returned directly, and a [`ParamError`], a request
-	/// param the caller got wrong, is a `400` carrying its message. Anything
-	/// else is an [`internal_error`](Self::internal_error) reporting the
-	/// error with its cause ([`ErrorReport`]).
+	/// What `error` answers its requester with, `None` for a failure of the
+	/// server's own: an [`HttpError`] is itself, and a [`ParamError`], a
+	/// request param the caller got wrong, a `400` carrying its message. Either
+	/// is found however it was shared ([`CloneError`]), ie by the template
+	/// build it failed.
+	pub fn find(error: &BevyError) -> Option<Self> {
+		CloneError::find::<HttpError>(error).cloned().or_else(|| {
+			CloneError::find::<ParamError>(error)
+				.map(|param| Self::bad_request(param.to_string()))
+		})
+	}
+
+	/// Converts a [`BevyError`] into an [`HttpError`], the one it answers its
+	/// requester with ([`find`](Self::find)), else an
+	/// [`internal_error`](Self::internal_error) reporting the error with its
+	/// cause ([`ErrorReport`]).
 	pub fn from_opaque(error: impl Into<BevyError>) -> Self {
 		let error = error.into();
-		if let Some(inner) = error.downcast_ref::<HttpError>() {
-			inner.clone()
-		} else if let Some(param) = error.downcast_ref::<ParamError>() {
-			Self::bad_request(param.to_string())
-		} else {
+		Self::find(&error).unwrap_or_else(|| {
 			Self::internal_error(ErrorReport::new(&error).to_string())
-		}
+		})
 	}
 }
 
@@ -236,6 +242,17 @@ mod test {
 		HttpError::from_opaque(bevyhow!("disk on fire"))
 			.status_code
 			.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
+	}
+
+	/// An error is what it was however many times it was shared.
+	#[beet_core::test]
+	fn a_shared_error_keeps_its_status() {
+		HttpError::new(StatusCode::NOT_FOUND, "nothing here")
+			.xmap(CloneError::new)
+			.xmap(CloneError::new)
+			.xmap(HttpError::from_opaque)
+			.status_code
+			.xpect_eq(StatusCode::NOT_FOUND);
 	}
 
 	/// A writer collecting what a subscriber writes.

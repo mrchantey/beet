@@ -128,6 +128,15 @@ mod test {
 		}
 	}
 
+	/// REGRESSION: this crate declares no cargo feature, and the empty list
+	/// of them had no type to infer.
+	#[beet_core::test]
+	fn a_crate_of_no_features_registers() {
+		crate_registration!()
+			.crate_name()
+			.xpect_eq(env!("CARGO_PKG_NAME"));
+	}
+
 	/// A summary synced in appears in the inbox, and leaves it once its
 	/// reply is written, a review in the old words read as one in the new.
 	#[beet_core::test]

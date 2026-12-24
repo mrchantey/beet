@@ -528,7 +528,11 @@ impl MockState {
 					.map(|value| (name, SmolStr::new(value)))
 			})
 			.collect::<HashMap<_, _>>();
-		let body = request.body.into_bytes().await.unwrap_or_default();
+		// a body refused or cut short is no empty one
+		let body = match request.body.into_bytes().await {
+			Ok(body) => body,
+			Err(err) => return Response::from(err),
+		};
 		let form = serde_urlencoded::from_bytes::<Vec<(String, String)>>(&body)
 			.unwrap_or_default()
 			.into_iter()

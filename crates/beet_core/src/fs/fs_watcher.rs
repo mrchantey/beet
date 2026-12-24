@@ -21,6 +21,7 @@ use notify::EventKind;
 use notify::RecursiveMode;
 use notify::Watcher;
 use notify::event::CreateKind;
+use notify::event::ModifyKind;
 use notify::event::RemoveKind;
 use std::time::Duration;
 
@@ -165,12 +166,15 @@ fn start_fs_watcher(mut world: DeferredWorld, cx: HookContext) {
 					.map_err(|err| {
 						bevyhow!("Watch event contains errors: {err:?}")
 					})?;
-				let Some(ev) = DirEvent::new(burst)?.apply_filter(|ev| {
-					ev.path
-						.strip_prefix(&watcher.path)
-						.map(|rel| watcher.filter.passes(rel))
-						.unwrap_or_else(|| watcher.filter.passes(&ev.path))
-				}) else {
+				let Some(ev) = DirEvent::new(burst)?
+					.with_new_folder_files()?
+					.apply_filter(|ev| {
+						ev.path
+							.strip_prefix(&watcher.path)
+							.map(|rel| watcher.filter.passes(rel))
+							.unwrap_or_else(|| watcher.filter.passes(&ev.path))
+					})
+				else {
 					// empty after filter
 					continue;
 				};
@@ -268,6 +272,42 @@ impl DirEvent {
 			events: path_events,
 		}
 		.xok()
+	}
+
+	/// The event, with each file of a folder created or moved into place that
+	/// the os did not name: it watches a folder only once told of it, and says
+	/// nothing of what was written there before.
+	fn with_new_folder_files(mut self) -> Result<Self> {
+		let mut named = self
+			.events
+			.iter()
+			.map(|ev| ev.path.clone())
+			.collect::<HashSet<_>>();
+		let folders = self
+			.events
+			.iter()
+			.filter(|ev| {
+				matches!(
+					ev.kind,
+					EventKind::Create(_)
+						| EventKind::Modify(ModifyKind::Name(_))
+				) && fs_ext::is_dir(&ev.path)
+			})
+			.map(|ev| ev.path.clone())
+			.collect::<Vec<_>>();
+		for folder in folders {
+			// one already gone again holds nothing
+			for file in ReadDir::files_recursive(&folder).unwrap_or_default() {
+				let file = AbsPath::new(file)?;
+				if named.insert(file.clone()) {
+					self.events.push(PathEvent::new(
+						EventKind::Create(CreateKind::File),
+						file,
+					));
+				}
+			}
+		}
+		self.xok()
 	}
 
 	/// Consumes self and returns the inner events.
@@ -455,6 +495,58 @@ mod test {
 		fs_ext::create_dir_all(&dir).unwrap();
 		watch_until_write_lands(FsWatcher::default_cargo(), dir).await;
 		drop(tempdir);
+	}
+
+	/// REGRESSION: a file written as its folder is made, before the os watches
+	/// that folder, went unsaid.
+	#[crate::test]
+	async fn names_the_files_of_a_new_folder() {
+		let tempdir = TempDir::new().unwrap();
+		let dir = tempdir.path().clone();
+		let mut app = App::new();
+		let named = Store::<Vec<AbsPath>>::default();
+		let captor = named.clone();
+		app.add_plugins(AsyncPlugin)
+			.spawn(FsWatcher::default().with_path(dir.clone()))
+			.add_observer(move |ev: On<DirEvent>| {
+				for ev in ev.iter() {
+					captor.push(ev.path.clone());
+				}
+			});
+		let until_named = async |app: &mut App, path: AbsPath| {
+			let named = named.clone();
+			app_ext::update_until_timeout(
+				app,
+				move |_| named.get().contains(&path),
+				Duration::from_secs(4),
+			)
+			.await
+			.xpect_true();
+		};
+		// the watch is on once it names a file
+		app_ext::update_until_timeout(
+			&mut app,
+			{
+				let (dir, named) = (dir.clone(), named.clone());
+				move |_| {
+					fs_ext::write(dir.join("first.txt"), "first").unwrap();
+					!named.get().is_empty()
+				}
+			},
+			Duration::from_secs(4),
+		)
+		.await
+		.xpect_true();
+		// written whole, then moved into place
+		let nested = dir.join("made/within/second.txt");
+		fs_ext::write(&nested, "second").unwrap();
+		until_named(&mut app, nested).await;
+		let elsewhere = TempDir::new().unwrap();
+		fs_ext::write(elsewhere.path().join("held/third.txt"), "third")
+			.unwrap();
+		std::fs::rename(elsewhere.path().join("held"), dir.join("moved"))
+			.unwrap();
+		until_named(&mut app, dir.join("moved/third.txt")).await;
 	}
 
 	/// Removing [`FsWatcher`] closes the kill channel, ending the watcher task

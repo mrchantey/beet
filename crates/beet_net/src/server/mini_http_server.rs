@@ -8,9 +8,10 @@
 //!
 //! Selected automatically when the `server` feature is enabled but
 //! neither `hyper` nor `lambda` features are active.
+use super::incoming_body::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bytes::Bytes;
+use http_ext::ResponseFraming;
 use std::io::Write;
 
 impl HttpServer {
@@ -155,14 +156,23 @@ async fn serve_sniffed(
 	}
 }
 
-/// How much of a request body [`handle_connection`] reads per step, so the
-/// buffer grows with the bytes that arrive rather than with the length the
-/// client declared.
-const BODY_READ_CHUNK: usize = 8192;
+/// How much of a request's head [`handle_connection`] reads per step.
+const HEAD_READ_CHUNK: usize = 8192;
+
+/// The longest head a request may have, past which it is answered `431`.
+const MAX_HEAD: usize = 64 * 1024;
+
+/// How long a client still sending a body no route read is listened to once
+/// it is answered, see [`linger`].
+const LINGER: Duration = Duration::from_secs(1);
 
 /// Handle a single HTTP connection: read the request, dispatch it,
 /// and write the response. Generic over the transport so the sniffed
 /// plaintext ([`stream_sniff::ReplayStream`]) and TLS streams land here alike.
+///
+/// A body that fits a buffer ([`Body::MAX_BUFFER_SIZE`]) is read before the
+/// route is called, which then has it whole. A longer one is the route's to
+/// read as it arrives, so a file passes through without being held.
 async fn handle_connection<S>(
 	entity: AsyncEntity,
 	mut stream: S,
@@ -177,100 +187,123 @@ where
 		+ futures_lite::AsyncWrite,
 {
 	use futures_lite::AsyncReadExt;
-	use futures_lite::AsyncWriteExt;
 
-	// Read the raw HTTP request headers (and possibly partial body)
-	let mut buf = vec![0u8; 8192];
-	let bytes_read = stream.read(&mut buf).await?;
-	if bytes_read == 0 {
-		return Ok(());
-	}
-	buf.truncate(bytes_read);
-	// the request arrived with its first bytes, before its body is read or
-	// it waits for a dispatch permit
-	let arrival = Arrival::now();
-
-	// Read the rest of the body the headers declare, under the server's cap.
-	//
-	// The declared `content-length` is the one number a client picks, so it is
-	// refused rather than believed, and the buffer grows as bytes ARRIVE rather
-	// than to the declared length: a single `Content-Length: 2000000000` with no
-	// body at all used to allocate and zero two gigabytes, which is one request
-	// and an OOM kill on any box beet deploys to.
-	let header_end = http_ext::find_header_end(&buf);
-	if let Some(body_start) = header_end {
-		if http_ext::is_chunked(&buf[..body_start]) {
-			// a chunked body declares no length, so the cap is on what has
-			// arrived
-			let mut decoder = ChunkedDecoder::default();
-			let mut body = Vec::new();
-			let mut chunk = buf.split_off(body_start);
-			loop {
-				if let Err(err) = decoder.decode(&chunk, &mut body) {
-					let response = stream_sniff::malformed_body_response(&err);
-					return stream_sniff::write_and_close(stream, response)
-						.await;
-				}
-				if body.len() > guard.max_body_bytes() {
-					let response = stream_sniff::payload_too_large_response(
-						guard.max_body_bytes(),
-					);
-					return stream_sniff::write_and_close(stream, response)
-						.await;
-				}
-				if decoder.is_done() {
-					break;
-				}
-				chunk.resize(BODY_READ_CHUNK, 0);
-				let read_count = stream.read(&mut chunk).await?;
-				chunk.truncate(read_count);
-				if read_count == 0 {
-					debug!("{accepted} hung up inside a chunked body");
-					return Ok(());
-				}
-			}
-			buf.append(&mut body);
+	// 1. the head, which may take several packets, and whatever of the body
+	// came with it
+	let mut buf = Vec::new();
+	let mut arrival = None;
+	let body_start = loop {
+		let filled = buf.len();
+		buf.resize(filled + HEAD_READ_CHUNK, 0);
+		let read_count = stream.read(&mut buf[filled..]).await?;
+		buf.truncate(filled + read_count);
+		if read_count == 0 {
+			return Ok(());
 		}
-		// a chunked body read above declares no length of its own that counts
-		let content_length = match http_ext::is_chunked(&buf[..body_start]) {
-			true => 0,
-			false => http_ext::parse_content_length(&buf[..body_start]),
-		};
-		if content_length > guard.max_body_bytes() {
-			let response = stream_sniff::payload_too_large_response(
-				guard.max_body_bytes(),
-			);
-			return stream_sniff::write_and_close(stream, response).await;
+		// the request arrived with its first bytes, before its body is read
+		// or it waits for a dispatch permit
+		arrival.get_or_insert_with(Arrival::now);
+		if let Some(body_start) = http_ext::find_header_end(&buf) {
+			break body_start;
 		}
-		let mut total_read = buf.len() - body_start;
-		while total_read < content_length {
-			let want = (content_length - total_read).min(BODY_READ_CHUNK);
-			let filled = buf.len();
-			// `truncate` keeps the capacity, so a steady stream re-uses this
-			// grow rather than reallocating per chunk
-			buf.resize(filled + want, 0);
-			let read_count = stream.read(&mut buf[filled..]).await?;
-			buf.truncate(filled + read_count);
-			// the client hung up part way, so there is nobody to answer and
-			// what arrived is no request: a `PUT` cut short would otherwise
-			// store the part of the file that made it
-			if read_count == 0 {
-				debug!(
-					"{accepted} hung up {} bytes into a body of {content_length}",
-					total_read
-				);
-				return Ok(());
-			}
-			total_read += read_count;
+		if buf.len() > MAX_HEAD {
+			let status = StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE;
+			return write_response(
+				&mut stream,
+				HttpError::from_status(status).into(),
+				false,
+			)
+			.await;
 		}
-	}
+	};
+	let arrived = buf.split_off(body_start);
 
 	// Parse the raw HTTP request into our Request type, tagging the direct peer
 	// address so a router middleware (eg analytics) can read the client
 	// address, and the listener it arrived on.
 	let request = http_ext::parse_http_request(&buf)?
-		.xmap(|request| accepted.stamp(request))
-		.xmap(|request| arrival.stamp(request));
+		.xmap(|request| accepted.stamp(request));
+	let request = match arrival {
+		Some(arrival) => arrival.stamp(request),
+		None => request,
+	};
+
+	// 2. the body, as far as one buffer
+	let buffer = Body::MAX_BUFFER_SIZE.min(guard.max_body_bytes());
+	let mut incoming = IncomingBody::new(&buf, arrived);
+	let declared = incoming.remaining();
+	let mut first = bytes::BytesMut::new();
+	let is_whole = loop {
+		// one that will not fit is not begun
+		let expected = incoming.remaining().unwrap_or(0);
+		if first.len() as u64 + expected > buffer as u64 {
+			break false;
+		}
+		match incoming.next(&mut stream).await {
+			Ok(Some(chunk)) => first.extend_from_slice(&chunk),
+			Ok(None) => break true,
+			// there is nobody to answer, and what arrived is no request: a
+			// `PUT` cut short would otherwise store the part that made it
+			Err(IncomingBodyError::HungUp) => {
+				debug!("{accepted} hung up {} bytes into a body", first.len());
+				return Ok(());
+			}
+			Err(IncomingBodyError::Malformed(err)) => {
+				let response =
+					stream_sniff::malformed_body_response(&bevyhow!("{err}"));
+				return stream_sniff::write_and_close(stream, response).await;
+			}
+			Err(IncomingBodyError::Io(err)) => return Err(err.into()),
+		}
+	};
+	if is_whole {
+		let request = request.with_body(first.freeze());
+		return respond(entity, stream, request, accepted, guard).await;
+	}
+
+	// 3. or the route reads the rest as it arrives, holding no more of it
+	// than the limit
+	let mut stream = SharedStream::new(stream);
+	let (body, end) = incoming.into_body(first.freeze(), stream.clone());
+	let request = request
+		.with_body(body.with_buffer_limit(guard.max_body_bytes(), declared));
+	respond(entity, stream.clone(), request, accepted, guard).await?;
+	if !end.is_reached() {
+		linger(&mut stream).await;
+	}
+	Ok(())
+}
+
+/// Read and discard what a client is still sending, for up to [`LINGER`].
+///
+/// A connection closed with bytes unread is reset, which can take the answer
+/// just written with it, so a client refused part way through a file is given
+/// the time to read why.
+async fn linger(stream: &mut (impl futures_lite::AsyncRead + Unpin)) {
+	use futures_lite::AsyncReadExt;
+	let mut discarded = vec![0; IncomingBody::READ_CHUNK];
+	async_ext::timeout(LINGER, async {
+		while stream.read(&mut discarded).await.is_ok_and(|len| len > 0) {}
+	})
+	.await
+	.ok();
+}
+
+/// Dispatch `request` and write its response to `stream`.
+async fn respond<S>(
+	entity: AsyncEntity,
+	mut stream: S,
+	request: Request,
+	accepted: Accepted,
+	guard: ServerGuard,
+) -> Result
+where
+	S: 'static
+		+ Send
+		+ Unpin
+		+ futures_lite::AsyncRead
+		+ futures_lite::AsyncWrite,
+{
 	let is_head = request.method() == &HttpMethod::Head;
 
 	// Dispatch through the router child, holding one of the server's permits
@@ -298,61 +331,59 @@ where
 		return upgrade_connection(entity, stream, response).await;
 	}
 
-	let (parts, body) = response.into_parts();
-	// a HEAD is a GET whose body is dropped: the route answered as for a GET,
-	// and a body on the wire would corrupt the client's parse
-	let body = match is_head {
-		true => Body::Bytes(Bytes::new()),
-		false => body,
-	};
+	write_response(&mut stream, response, is_head).await
+}
 
-	match body {
-		Body::Bytes(bytes) => {
-			// Use standard serialization for non-streaming responses
-			let response = Response {
-				parts,
-				body: Body::Bytes(bytes),
-			};
-			let raw_response =
-				http_ext::serialize_http_response(response).await?;
-			stream.write_all(&raw_response).await?;
-			stream.flush().await?;
-		}
-		Body::Stream(body_stream) => {
-			// Write status line and headers with chunked transfer encoding
-			let status_code = parts.status();
-			let mut header_buf = Vec::new();
-			write!(
-				header_buf,
-				"HTTP/1.1 {} {}\r\n",
-				status_code.as_u16(),
-				status_code.message()
-			)?;
-			for (key, values) in parts.headers().iter_all() {
-				for value in values {
-					write!(header_buf, "{}: {}\r\n", key, value)?;
-				}
-			}
-			write!(header_buf, "transfer-encoding: chunked\r\n")?;
-			write!(header_buf, "connection: close\r\n")?;
-			write!(header_buf, "\r\n")?;
-			stream.write_all(&header_buf).await?;
-
-			// Write each chunk in HTTP chunked transfer encoding
-			let mut body = Body::Stream(body_stream);
-			while let Some(chunk) = body.next().await? {
-				let chunk_header = format!("{:x}\r\n", chunk.len());
-				stream.write_all(chunk_header.as_bytes()).await?;
+/// Write `response` to `stream`, a streamed body as it is read.
+///
+/// ## Errors
+/// Errors, leaving the response unfinished, where a streamed body fails or is
+/// not the length its `content-length` says, so a client never takes a part
+/// for the whole.
+async fn write_response(
+	stream: &mut (impl futures_lite::AsyncWrite + Unpin),
+	response: Response,
+	is_head: bool,
+) -> Result {
+	use futures_lite::AsyncWriteExt;
+	let (parts, mut body) = response.into_parts();
+	let framing = ResponseFraming::of(&parts, &body, is_head);
+	stream
+		.write_all(&http_ext::serialize_response_head(&parts, framing))
+		.await?;
+	// a HEAD is a GET whose body is dropped: the route may have answered as
+	// for a GET, and a body on the wire would corrupt the client's parse
+	if is_head {
+		stream.flush().await?;
+		return Ok(());
+	}
+	let mut written = 0;
+	while let Some(chunk) = body.next().await? {
+		written += chunk.len() as u64;
+		match framing {
+			// an empty chunk is what ends a chunked body
+			ResponseFraming::Chunked if chunk.is_empty() => continue,
+			ResponseFraming::Chunked => {
+				let size = format!("{:x}\r\n", chunk.len());
+				stream.write_all(size.as_bytes()).await?;
 				stream.write_all(&chunk).await?;
 				stream.write_all(b"\r\n").await?;
-				stream.flush().await?;
 			}
-			// Terminating zero-length chunk
-			stream.write_all(b"0\r\n\r\n").await?;
-			stream.flush().await?;
+			ResponseFraming::Length(length) if written > length => {
+				bevybail!("a body outran its content-length of {length}")
+			}
+			_ => stream.write_all(&chunk).await?,
 		}
+		stream.flush().await?;
 	}
-
+	match framing {
+		ResponseFraming::Chunked => stream.write_all(b"0\r\n\r\n").await?,
+		ResponseFraming::Length(length) if written < length => {
+			bevybail!("a body of {length} bytes ended after {written}")
+		}
+		_ => {}
+	}
+	stream.flush().await?;
 	Ok(())
 }
 
@@ -580,6 +611,16 @@ mod test {
 		port
 	}
 
+	/// A route answering the body it was sent, held whole.
+	fn holding() -> Action<Request, Response> {
+		exchange_ext::handler_async(async |request| {
+			match request.body.into_bytes().await {
+				Ok(body) => Response::ok().with_body(body),
+				Err(err) => Response::from(err),
+			}
+		})
+	}
+
 	/// Write `request` on a fresh connection and read the whole reply, which the
 	/// mini server terminates by closing.
 	async fn raw_exchange(port: u16, request: &[u8]) -> String {
@@ -598,8 +639,8 @@ mod test {
 		String::from_utf8_lossy(&reply).to_string()
 	}
 
-	/// A declared body length over the cap is answered `413` before a byte of
-	/// the body is read or allocated.
+	/// A declared body length over the cap is answered `413` to a route that
+	/// would hold it, before a byte of the body is read or allocated.
 	///
 	/// The read used to `resize` its buffer to whatever `content-length` said,
 	/// so one request carrying `Content-Length: 2000000000` and no body at all
@@ -613,7 +654,7 @@ mod test {
 				max_body_bytes: 64,
 				..default()
 			},
-			exchange_ext::handler(|_| Response::ok()),
+			holding(),
 		);
 		raw_exchange(
 			port,
@@ -650,9 +691,7 @@ mod test {
 				max_body_bytes: 64,
 				..default()
 			},
-			exchange_ext::handler(|cx| {
-				Response::ok().with_body(cx.take().body)
-			}),
+			holding(),
 		);
 		let head =
 			"POST / HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n";
@@ -705,6 +744,49 @@ mod test {
 		client.read_to_end(&mut reply).await.unwrap();
 		reply.xpect_empty();
 		handled.is_empty().xpect_true();
+	}
+
+	/// A request's head may take several packets, and has an end.
+	#[beet_core::test]
+	async fn a_head_arrives_in_pieces() {
+		use futures_lite::AsyncReadExt;
+		use futures_lite::AsyncWriteExt;
+		let port = serve_with(ServerLimits::default(), holding());
+		let mut client = async_io::Async::<std::net::TcpStream>::connect((
+			[127, 0, 0, 1],
+			port,
+		))
+		.await
+		.unwrap();
+		for piece in [
+			"POST / HTTP/1.1\r\nhost: x\r\ncontent-le",
+			"ngth: 11\r\n\r",
+			"\nhello",
+			" world",
+		] {
+			client.write_all(piece.as_bytes()).await.unwrap();
+			client.flush().await.unwrap();
+			time_ext::sleep_millis(20).await;
+		}
+		let mut reply = Vec::new();
+		client.read_to_end(&mut reply).await.unwrap();
+		String::from_utf8(reply)
+			.unwrap()
+			.xpect_ends_with("\r\n\r\nhello world");
+		// one past a packet, and one past the limit
+		let get = |len: usize| {
+			format!(
+				"GET / HTTP/1.1\r\nhost: x\r\npad: {}\r\n\r\n",
+				"a".repeat(len)
+			)
+		};
+		raw_exchange(port, get(20_000).as_bytes())
+			.await
+			.xpect_starts_with("HTTP/1.1 200");
+		let endless = "a".repeat(MAX_HEAD + 1);
+		raw_exchange(port, endless.as_bytes())
+			.await
+			.xpect_starts_with("HTTP/1.1 431");
 	}
 
 	/// A remote client of a failed route reads a `500` whose body is the
@@ -827,6 +909,15 @@ mod test {
 	async fn roundtrip() {
 		super::super::http_server::test::test_server(HttpServer::start_mini_on)
 			.await;
+	}
+
+	#[cfg(feature = "ureq")]
+	#[beet_core::test]
+	async fn large_bodies() {
+		super::super::http_server::test::test_large_bodies(
+			HttpServer::start_mini_on,
+		)
+		.await;
 	}
 
 	#[cfg(all(unix, feature = "ureq"))]

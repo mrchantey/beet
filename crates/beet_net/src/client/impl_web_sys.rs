@@ -188,14 +188,14 @@ impl Request {
 }
 
 impl Response {
-	/// This response as a browser's, its body collected: what a service
-	/// worker answers a fetch with.
+	/// This response as a browser's, a streamed body read as the page takes
+	/// it: what a service worker answers a fetch with.
 	///
 	/// ## Errors
-	/// Errors when the body cannot be collected or a header is refused.
+	/// Errors when a header is refused, or the body streams and the browser
+	/// has no `ReadableStream`.
 	pub async fn into_web_sys(self) -> Result<web_sys::Response> {
 		let (parts, body) = self.into_parts();
-		let bytes = body.into_bytes().await?;
 		let init = web_sys::ResponseInit::new();
 		init.set_status(parts.status().as_u16());
 		let headers = web_sys::Headers::new().map_jserr()?;
@@ -205,14 +205,24 @@ impl Response {
 			}
 		}
 		init.set_headers(&headers);
-		// a null body status (`204`, `304`) refuses any body, even an empty one
-		let mut body = bytes.to_vec();
-		match body.is_empty() {
-			true => web_sys::Response::new_with_opt_str_and_init(None, &init),
-			false => web_sys::Response::new_with_opt_u8_array_and_init(
-				Some(&mut body),
-				&init,
-			),
+		match body {
+			// a null body status (`204`, `304`) refuses any body, even an
+			// empty one
+			Body::Bytes(bytes) if bytes.is_empty() => {
+				web_sys::Response::new_with_opt_str_and_init(None, &init)
+			}
+			Body::Bytes(bytes) => {
+				web_sys::Response::new_with_opt_u8_array_and_init(
+					Some(&mut bytes.to_vec()),
+					&init,
+				)
+			}
+			Body::Stream(stream) => {
+				web_sys::Response::new_with_opt_readable_stream_and_init(
+					Some(&ReadableStreamSource::readable(stream)?),
+					&init,
+				)
+			}
 		}
 		.map_jserr()
 	}
@@ -239,6 +249,38 @@ fn header_pairs(headers: &web_sys::Headers) -> Result<Vec<(String, String)>> {
 #[cfg(test)]
 mod test {
 	use super::*;
+
+	/// A response's streamed body reaches the page whole, its error the
+	/// page's, and one with no body is one a `204` may have.
+	#[beet_core::test]
+	async fn streams_a_response_body() {
+		let read = async |chunks: Vec<Result<Bytes>>| {
+			let response = Response::ok()
+				.with_body(Body::stream(futures_lite::stream::iter(chunks)))
+				.into_web_sys()
+				.await
+				.unwrap();
+			wasm_bindgen_futures::JsFuture::from(
+				response.array_buffer().unwrap(),
+			)
+			.await
+			.map_jserr()
+			.map(|buffer| js_sys::Uint8Array::new(&buffer).to_vec())
+		};
+		read(vec![Ok("one ".into()), Ok("two".into())])
+			.await
+			.unwrap()
+			.xpect_eq(b"one two".to_vec());
+		read(vec![Ok("one ".into()), Err(bevyhow!("cut short"))])
+			.await
+			.unwrap_err();
+		Response::from_status(StatusCode::NO_CONTENT)
+			.into_web_sys()
+			.await
+			.unwrap()
+			.status()
+			.xpect_eq(204);
+	}
 
 	/// A streamed body reaches the browser whole, and its error fails the
 	/// request's body rather than ending it.
