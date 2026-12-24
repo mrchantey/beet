@@ -12,7 +12,6 @@ use super::incoming_body::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use http_ext::ResponseFraming;
-use std::io::Write;
 
 impl HttpServer {
 	/// Start a mini HTTP server on the entity's [`HttpServer::listen_addr`], a
@@ -409,6 +408,7 @@ where
 		+ futures_lite::AsyncRead
 		+ futures_lite::AsyncWrite,
 {
+	use std::io::Write;
 	// write the handshake by hand: a `101` keeps the connection open, so it must
 	// not get the `content-length`/`connection: close` `serialize_http_response`
 	// appends for a normal body.

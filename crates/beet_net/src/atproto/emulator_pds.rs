@@ -81,6 +81,12 @@ pub struct EmulatorPds {
 	/// The format a record body is stored in, [`MediaType::DagCbor`] by
 	/// default.
 	storage_format: MediaType,
+	/// The largest blob the repo says it takes ([`Pds::check_blob_limit`]),
+	/// as a server states its own: none by default, what the store beneath
+	/// takes being its own to refuse.
+	#[get(skip)]
+	#[set_with(unwrap_option)]
+	blob_limit: Option<u64>,
 	/// This process's hold on the root as its one writer, see
 	/// [`locked`](Self::locked).
 	#[cfg(feature = "std")]
@@ -119,6 +125,7 @@ impl EmulatorPds {
 			scope: RepoScope::Public,
 			store,
 			storage_format: MediaType::DagCbor,
+			blob_limit: None,
 			#[cfg(feature = "std")]
 			writer: None,
 		}
@@ -365,8 +372,15 @@ impl EmulatorPds {
 			let Some(found) = held.get(&key) else {
 				continue;
 			};
-			let bytes = source.get(&path).await?;
-			if Cid::new(cid.codec(), &bytes) != cid {
+			let Some(size) = source.size(&path).await? else {
+				continue;
+			};
+			let copy =
+				BlobSource::new(source.clone(), path.clone(), BlobStat {
+					size,
+					md5: None,
+				});
+			if copy.hash().await?.cid() != cid {
 				warn!(
 					"blob {path} in {} does not hash to its cid, so it repairs \
 					 nothing",
@@ -374,11 +388,19 @@ impl EmulatorPds {
 				);
 				continue;
 			}
-			// a listing with no digest, ie a multipart object, is read
-			let whole = match found.md5 {
-				Some(_) => found.matches(&BlobStat::of(&bytes)),
-				None => repo.get(&key).await? == bytes,
-			};
+			let whole = found.size == size
+				&& match &found.md5 {
+					Some(md5) => *md5 == copy.md5().await?,
+					// a listing with no digest, ie a multipart object, is read
+					None => {
+						let held = BlobSource::new(
+							repo.clone(),
+							key.clone(),
+							found.clone(),
+						);
+						held.hash().await?.cid() == cid
+					}
+				};
 			if whole {
 				continue;
 			}
@@ -386,7 +408,7 @@ impl EmulatorPds {
 				"blob {cid} in {} does not hash to its cid, rewriting it",
 				repo.describe()
 			);
-			repo.insert(&key, bytes).await?;
+			repo.insert_from(&key, copy.with_cid(cid.clone())).await?;
 			repaired.push(cid);
 		}
 		repaired.xok()
@@ -689,21 +711,36 @@ impl EmulatorPds {
 
 	async fn upload(
 		&self,
-		bytes: Bytes,
-		mime_type: MediaType,
+		origin: BlobOrigin,
+		blob: BlobRef,
 	) -> Result<BlobRef> {
-		let blob = BlobRef::of(&bytes, mime_type);
 		let path = Self::blob_path(&blob.cid);
+		let source = match origin.open(&blob.cid).await? {
+			BlobContent::File(source) => source,
+			BlobContent::Body(Body::Bytes(bytes)) => {
+				BlobSource::of_bytes(bytes).await?
+			}
+			// read once, so nothing here can be compared with it first
+			BlobContent::Body(body) => {
+				self.store.insert_body(&path, body).await?;
+				return blob.xok();
+			}
+		};
 		// a blob already here is checked rather than trusted, so a push
 		// repairs one a failed write or a hand left altered, which every boot
 		// of a release naming it would otherwise refuse
 		let held = match self.store.stat(&path).await? {
 			None => None,
-			Some(stat) if stat.md5.is_some() => {
-				Some(stat.matches(&BlobStat::of(&bytes)))
-			}
-			// a backend with no digest for it is read
-			Some(_) => Some(self.store.get(&path).await? == bytes),
+			Some(stat) if stat.size != blob.size => Some(false),
+			Some(stat) => match stat.md5.clone() {
+				Some(md5) => Some(md5 == source.md5().await?),
+				// a backend with no digest for it is read
+				None => {
+					let held =
+						BlobSource::new(self.store.clone(), path.clone(), stat);
+					Some(held.hash().await?.cid() == blob.cid)
+				}
+			},
 		};
 		match held {
 			Some(true) => {}
@@ -713,9 +750,9 @@ impl EmulatorPds {
 					blob.cid,
 					self.store.describe()
 				);
-				self.store.insert(&path, bytes).await?;
+				self.store.insert_from(&path, source).await?;
 			}
-			None => self.store.insert(&path, bytes).await?,
+			None => self.store.insert_from(&path, source).await?,
 		}
 		blob.xok()
 	}
@@ -1262,22 +1299,40 @@ impl PdsProvider for EmulatorPds {
 
 	fn upload_blob(
 		&self,
-		bytes: Bytes,
-		mime_type: MediaType,
+		origin: BlobOrigin,
+		blob: BlobRef,
 	) -> SendBoxedFuture<Result<BlobRef>> {
 		let this = self.clone();
-		Box::pin(async move { this.upload(bytes, mime_type).await })
+		Box::pin(async move { this.upload(origin, blob).await })
 	}
 
-	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
+	/// The blob's own file, its size alone asked, its cid being what checks it.
+	fn open_blob(
+		&self,
+		cid: Cid,
+	) -> SendBoxedFuture<Result<Option<BlobContent>>> {
 		let store = self.store.clone();
 		Box::pin(async move {
 			let path = Self::blob_path(&cid);
-			match store.exists(&path).await? {
-				true => store.get(&path).await?.xmap(Some).xok(),
-				false => Ok(None),
-			}
+			store
+				.size(&path)
+				.await?
+				.map(|size| {
+					let stat = BlobStat { size, md5: None };
+					BlobContent::File(BlobSource::new(store, path, stat))
+				})
+				.xok()
 		})
+	}
+
+	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>> {
+		let size = self.store.size(&Self::blob_path(&blob.cid));
+		Box::pin(async move { (size.await? == Some(blob.size)).xok() })
+	}
+
+	fn blob_limit(&self) -> SendBoxedFuture<Result<Option<u64>>> {
+		let limit = self.blob_limit;
+		Box::pin(async move { limit.xok() })
 	}
 
 	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>> {

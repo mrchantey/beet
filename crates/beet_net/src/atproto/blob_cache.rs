@@ -8,11 +8,11 @@ use bytes::Bytes;
 /// never invalidates. Shared by every package, every scope and every account,
 /// one blob per cid at `<cid>`.
 ///
-/// Every answer is verified before it is used: a hit is hashed against the cid
-/// that named it, a miss is fetched through [`Pds::get_blob`], which hashes it
-/// too, and only then kept. A cached blob that no longer hashes to its cid is
-/// an error naming both, never a refetch, since something wrote to a store
-/// only this type writes.
+/// A blob is checked against its cid as it is kept, and again as it is read
+/// whole ([`get`](Self::get)). One of any length is kept a part at a time and
+/// read by range ([`open`](Self::open)). A cached blob that no longer hashes to
+/// its cid is an error naming both, never a refetch, since something wrote to
+/// a store only this type writes.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -80,7 +80,35 @@ impl BlobCache {
 
 	fn path(cid: &Cid) -> FwdPath { FwdPath::from(cid) }
 
-	/// The blob `cid`, from the cache or else fetched from `pds` and kept.
+	/// The blob `cid` as a file of the cache, fetched from `pds` and kept
+	/// first where the cache lacks it, so none of it is held.
+	///
+	/// ## Errors
+	/// Errors when `pds` holds no such blob or answers another, and when the
+	/// cache cannot be read or written.
+	pub async fn open(&self, pds: &Pds, cid: &Cid) -> Result<BlobSource> {
+		let path = Self::path(cid);
+		if self.store.size(&path).await?.is_none()
+			&& !pds.fetch_blob(cid, &self.store, &path).await?
+		{
+			return Err(Self::missing(pds, cid));
+		}
+		BlobSource::open(&self.store, &path)
+			.await?
+			.with_cid(cid.clone())
+			.xok()
+	}
+
+	fn missing(pds: &Pds, cid: &Cid) -> BevyError {
+		BlobMissing {
+			repo: pds.describe(),
+			cid: cid.clone(),
+		}
+		.into()
+	}
+
+	/// The whole blob `cid`, from the cache or else fetched from `pds` and
+	/// kept.
 	///
 	/// ## Errors
 	/// Errors when `pds` holds no such blob, when either answers bytes
@@ -102,9 +130,10 @@ impl BlobCache {
 			}
 			.xok();
 		}
-		let bytes = pds.get_blob(cid).await?.ok_or_else(|| {
-			bevyhow!("{} holds no blob {cid}", pds.describe())
-		})?;
+		let bytes = pds
+			.get_blob(cid)
+			.await?
+			.ok_or_else(|| Self::missing(pds, cid))?;
 		self.store.insert(&path, bytes.clone()).await?;
 		CachedBlob {
 			bytes,

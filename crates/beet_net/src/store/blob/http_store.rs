@@ -387,23 +387,7 @@ impl BlobProvider for HttpStore {
 				// it starts past the object's end
 				StatusCode::RANGE_NOT_SATISFIABLE => Bytes::new().xok(),
 				StatusCode::PARTIAL_CONTENT => response.bytes().await,
-				_ => {
-					let mut response = response.into_result().await?;
-					let mut kept = bytes::BytesMut::new();
-					let mut offset = 0;
-					while offset < range.end
-						&& let Some(chunk) = response.body.next().await?
-					{
-						let len = chunk.len() as u64;
-						kept.extend_from_slice(&WholeFiles::cut(
-							&chunk,
-							range.start.saturating_sub(offset)
-								..range.end - offset,
-						));
-						offset += len;
-					}
-					kept.freeze().xok()
-				}
+				_ => response.into_result().await?.body.into_range(range).await,
 			}
 		})
 	}

@@ -2,12 +2,11 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
-use bytes::Bytes;
 
 /// A [`PdsProvider`] over another repo that keeps every write in memory:
 /// reads fall through to the repo beneath unless this run wrote or deleted
-/// the record, and a blob uploads nowhere, kept in memory so a later step
-/// can read it back. So a dry run is the real run against a dry repo, and
+/// the record, and a blob uploads nowhere, what it would be read from
+/// remembered ([`BlobOrigin`]) so a later step can read it back from there. So a dry run is the real run against a dry repo, and
 /// each of its steps reads what the steps before it would have written.
 ///
 /// [`Pds::dry`] makes one, and a [`ConvergeReport`] over one words its lines
@@ -36,8 +35,8 @@ pub struct DryRunPds {
 	/// What this run wrote (`Some`) or deleted (`None`), by scope, collection
 	/// and rkey, shared by every scope of the run.
 	writes: Arc<RwLock<HashMap<(RepoScope, Nsid, Rkey), Option<RecordEntry>>>>,
-	/// What this run uploaded, by scope and cid.
-	blobs: Arc<RwLock<HashMap<(RepoScope, Cid), Bytes>>>,
+	/// Where each blob this run uploaded is read from, by scope and cid.
+	blobs: Arc<RwLock<HashMap<(RepoScope, Cid), BlobOrigin>>>,
 	/// The spaces this run created or updated (`Some`) or deleted (`None`).
 	spaces: Arc<RwLock<HashMap<SpaceRef, Option<SpacePolicy>>>>,
 	/// The scopes this run cleared, read as empty beneath its later writes.
@@ -150,6 +149,15 @@ impl DryRunPds {
 			.read()
 			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
 			.get(&(self.repo.scope().clone(), collection.clone(), rkey.clone()))
+			.cloned()
+	}
+
+	/// Where the blob `cid` this run uploaded to the scope is read from.
+	fn uploaded(&self, cid: &Cid) -> Option<BlobOrigin> {
+		self.blobs
+			.read()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+			.get(&(self.repo.scope().clone(), cid.clone()))
 			.cloned()
 	}
 
@@ -304,31 +312,52 @@ impl PdsProvider for DryRunPds {
 
 	fn upload_blob(
 		&self,
-		bytes: Bytes,
-		mime_type: MediaType,
+		origin: BlobOrigin,
+		blob: BlobRef,
 	) -> SendBoxedFuture<Result<BlobRef>> {
-		let blob = BlobRef::of(&bytes, mime_type);
-		self.blobs
-			.write()
-			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
-			.insert((self.repo.scope().clone(), blob.cid.clone()), bytes);
-		Box::pin(async move { blob.xok() })
+		let this = self.clone();
+		Box::pin(async move {
+			// the one failure of the real run that is seen without reading it
+			if let BlobOrigin::Repo(from) = &origin
+				&& !from.has_blob(&blob).await?
+			{
+				return Err(BlobMissing {
+					repo: from.describe(),
+					cid: blob.cid,
+				}
+				.into());
+			}
+			this.blobs
+				.write()
+				.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+				.insert((this.repo.scope().clone(), blob.cid.clone()), origin);
+			blob.xok()
+		})
 	}
 
-	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
-		let uploaded = self
-			.blobs
-			.read()
-			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
-			.get(&(self.repo.scope().clone(), cid.clone()))
-			.cloned();
+	fn open_blob(
+		&self,
+		cid: Cid,
+	) -> SendBoxedFuture<Result<Option<BlobContent>>> {
+		let uploaded = self.uploaded(&cid);
 		let repo = self.repo.clone();
 		Box::pin(async move {
 			match uploaded {
-				Some(bytes) => Ok(Some(bytes)),
-				None => repo.get_blob(&cid).await,
+				Some(origin) => origin.open(&cid).await?.xsome().xok(),
+				None => repo.open_blob(&cid).await,
 			}
 		})
+	}
+
+	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>> {
+		let uploaded = self.uploaded(&blob.cid).is_some();
+		let repo = self.repo.clone();
+		Box::pin(async move { (uploaded || repo.has_blob(&blob).await?).xok() })
+	}
+
+	/// The repo's own, so a run it would refuse is refused dry.
+	fn blob_limit(&self) -> SendBoxedFuture<Result<Option<u64>>> {
+		self.repo.provider().blob_limit()
 	}
 
 	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>> {
@@ -613,5 +642,38 @@ mod test {
 			.unwrap()
 			.xpect_some();
 		pds.list_records(&NOTES).await.unwrap().xpect_empty();
+	}
+
+	/// An upload is read back from where it would have been sent, none of it
+	/// kept: the file's own store answers it, and one since altered is
+	/// refused.
+	#[beet_core::test]
+	async fn reads_an_upload_back_from_its_source() {
+		let pds = Pds::temp();
+		let dry = pds.dry();
+		let store = BlobStore::temp();
+		let path = fwd_path!("film.mp4");
+		store.insert(&path, "a film").await.unwrap();
+		let source = BlobSource::open(&store, &path).await.unwrap();
+		let blob = source.blob_ref().await.unwrap();
+		dry.upload_blob_from(source, &blob).await.unwrap();
+		dry.has_blob(&blob).await.unwrap().xpect_true();
+		pds.has_blob(&blob).await.unwrap().xpect_false();
+		dry.get_blob(&blob.cid)
+			.await
+			.unwrap()
+			.unwrap()
+			.xpect_eq("a film");
+		store.insert(&path, "a song").await.unwrap();
+		dry.get_blob(&blob.cid).await.unwrap_err();
+
+		// a copy naming a blob its repo lacks fails dry as it would for real
+		let lost = BlobRef::of(b"lost", MediaType::Text);
+		pds.dry()
+			.copy_blob(&Pds::temp(), &lost)
+			.await
+			.unwrap_err()
+			.downcast_ref::<BlobMissing>()
+			.xpect_some();
 	}
 }

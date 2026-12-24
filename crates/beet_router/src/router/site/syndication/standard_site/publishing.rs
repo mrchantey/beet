@@ -146,6 +146,8 @@ impl Announceable {
 
 /// A derived image a record embeds: its bytes and the blob they upload as.
 pub(super) struct DerivedImage {
+	/// Its path in the package.
+	path: FwdPath,
 	/// The image.
 	pub bytes: Bytes,
 	/// What uploading it answers, computed locally.
@@ -167,6 +169,7 @@ impl DerivedImage {
 		})?;
 		let bytes = store.get(path).await?;
 		Self {
+			path: path.clone(),
 			blob_ref: BlobRef::of(&bytes, media_type),
 			bytes,
 		}
@@ -175,8 +178,12 @@ impl DerivedImage {
 
 	/// Upload the image to `pds`.
 	pub async fn upload(&self, pds: &Pds) -> Result {
-		pds.upload_blob(self.bytes.clone(), self.blob_ref.mime_type.clone())
-			.await?;
+		pds.upload_file(
+			&self.path,
+			self.bytes.clone(),
+			self.blob_ref.mime_type.clone(),
+		)
+		.await?;
 		Ok(())
 	}
 }

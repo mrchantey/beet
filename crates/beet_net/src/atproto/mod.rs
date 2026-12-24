@@ -110,6 +110,7 @@ mod folder_store;
 #[cfg(feature = "std")]
 mod gated_pds;
 mod pds;
+mod pds_blob;
 mod pds_directory;
 mod pds_query;
 mod pds_store;
@@ -129,6 +130,7 @@ pub use folder_store::*;
 #[cfg(feature = "std")]
 pub use gated_pds::*;
 pub use pds::*;
+pub use pds_blob::*;
 pub use pds_directory::*;
 pub use pds_query::*;
 pub use pds_store::*;

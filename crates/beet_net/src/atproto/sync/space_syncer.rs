@@ -368,17 +368,16 @@ impl SpaceSyncer {
 		value: &AtprotoValue,
 	) -> Result {
 		for blob in value.blob_refs() {
-			if copy.get_blob(&blob.cid).await?.is_some() {
-				continue;
+			if let Err(err) = copy.copy_blob(remote, &blob).await {
+				match err.downcast_ref::<BlobMissing>() {
+					Some(_) => bevybail!(
+						"{} references blob {} it does not serve",
+						remote.describe(),
+						blob.cid
+					),
+					None => return Err(err),
+				}
 			}
-			let Some(bytes) = remote.get_blob(&blob.cid).await? else {
-				bevybail!(
-					"{} references blob {} it does not serve",
-					remote.describe(),
-					blob.cid
-				);
-			};
-			copy.upload_blob(bytes, blob.mime_type.clone()).await?;
 		}
 		OK
 	}
