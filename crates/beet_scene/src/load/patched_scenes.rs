@@ -375,11 +375,12 @@ impl PatchedScenes {
 	pub fn frontmatter(
 		&self,
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		path: &FwdPath,
 	) -> Option<Map> {
-		self.records
-			.get(path)
-			.map(|record| SceneMetaHoist::frontmatter(registry, record))
+		self.records.get(path).map(|record| {
+			SceneMetaHoist::frontmatter(registry, def_ids, record)
+		})
 	}
 
 	/// Log each warning, as a compile logs what it compiled anyway.

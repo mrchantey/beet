@@ -708,6 +708,7 @@ impl BranchRecordEdit {
 			{
 				scene.meta = SceneMetaHoist::frontmatter(
 					&parsers.types().read(),
+					parsers.def_ids(),
 					record,
 				);
 			}

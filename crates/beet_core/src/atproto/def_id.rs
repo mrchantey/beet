@@ -108,6 +108,18 @@ impl DefId {
 			.unwrap_or(Self::MAIN)
 	}
 
+	/// The def's name spelled as a type, ie `ThemeTones` of
+	/// `org.beet.ui#themeTones`, how a document writes a type with no path.
+	pub fn type_name(&self) -> SmolStr {
+		let mut chars = self.name().chars();
+		chars
+			.next()
+			.map(|first| first.to_ascii_uppercase())
+			.into_iter()
+			.chain(chars)
+			.collect()
+	}
+
 	/// Whether this is its lexicon's main def.
 	pub fn is_main(&self) -> bool { !self.0.contains('#') }
 

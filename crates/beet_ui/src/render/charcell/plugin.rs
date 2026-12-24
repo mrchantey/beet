@@ -85,7 +85,12 @@ impl Plugin for CharcellTuiPlugin {
 		#[cfg(feature = "template")]
 		app.add_systems(
 			PostParseTree,
-			crate::widgets::sync_sidebar_breakpoint
+			(
+				crate::widgets::sync_sidebar_breakpoint,
+				// the native twin of `narrow_list.js`, before the cascade so
+				// an entry hidden leaves the layout the same frame
+				crate::widgets::narrow_lists,
+			)
 				.after(SyncSurfaceSet)
 				.before(ResolveStylesSet),
 		);

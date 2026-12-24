@@ -1,6 +1,8 @@
+mod dynamic_component;
 mod dynamic_components;
 #[cfg(target_arch = "wasm32")]
 mod js;
+pub use dynamic_component::*;
 pub use dynamic_components::*;
 pub mod map;
 pub use map::*;

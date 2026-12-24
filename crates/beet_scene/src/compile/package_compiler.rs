@@ -114,9 +114,14 @@ pub struct PackageCompiler {
 struct CompiledDocuments(HashMap<FwdPath, Arc<PackageDocuments>>);
 
 /// One package's compiled documents, by path and source cid, each reused
-/// while its references resolve alike.
+/// while its references resolve alike and the package declares the types it
+/// did.
 #[derive(Default)]
-struct PackageDocuments(HashMap<(FwdPath, Cid), Arc<CompiledDocument>>);
+struct PackageDocuments {
+	/// The types the package declared, which every document was read against.
+	declared: BTreeMap<DefId, ValueSchema>,
+	documents: HashMap<(FwdPath, Cid), Arc<CompiledDocument>>,
+}
 
 impl PackageCompiler {
 	/// How many times [`compile_current`](Self::compile_current) compiles
@@ -409,6 +414,48 @@ impl PackageCompiler {
 			.xok()
 	}
 
+	/// Every type the entry `source` declares by its schema alone, each a
+	/// [`DynamicComponent`], so a document of the package writes it in its
+	/// frontmatter, `[Approach]` for `com.example.crm#approach`, with no rust
+	/// type behind it.
+	///
+	/// ## Errors
+	/// Errors placed at the declaration when its name is no def id with a
+	/// fragment, and when it would be written as another is: a type this
+	/// binary registers, or one the entry declares already.
+	fn declared_types(
+		parsers: &DocParsers,
+		source: &DocumentSource,
+	) -> Result<BTreeMap<DefId, ValueSchema>> {
+		let types = parsers.types().read();
+		let mut declared = BTreeMap::<DefId, ValueSchema>::new();
+		for (key, component) in SceneMetaHoist::components::<DynamicComponent>(
+			&types,
+			parsers.def_ids(),
+			source.body(),
+		)? {
+			let placed = |err: BevyError| match source.position(&key) {
+				Some(position) => bevyhow!("{position}: {err}"),
+				None => err,
+			};
+			let def = DynamicComponent::parse_name(&component.name)
+				.map_err(placed)?;
+			let name = def.type_name();
+			if reflect_ext::carried_registration_by_name(&types, &name)
+				.is_some() || declared
+				.keys()
+				.any(|other| other.type_name() == name)
+			{
+				return Err(placed(bevyhow!(
+					"`{def}` is written `{name}` in a document, which already \
+					 names another type: name it otherwise"
+				)));
+			}
+			declared.insert(def, component.schema);
+		}
+		declared.xok()
+	}
+
 	/// The package the entry `entry` of `directory` declares, else one named
 	/// by its folder.
 	fn declared_package(
@@ -485,10 +532,16 @@ impl PackageCompiler {
 			let entry_bytes = store.get_media(&entry_path).await?;
 			let (mut declarations, entry_source) =
 				CompiledDocument::declarations(
-					&self.parsers,
+					&self.parsers.clone().with_declared([]),
 					&entry_path,
 					&entry_bytes,
 				)?;
+			// every document from here on is read against the types it
+			// declares, never another package's
+			let parsers = self.parsers.clone().with_declared(
+				Self::declared_types(&self.parsers, &entry_source)?,
+			);
+			let parsers = &parsers;
 			let mut ignore =
 				declarations.try_get::<PackageIgnore>()?.unwrap_or_default();
 			// a declared secrets document never travels with its package,
@@ -525,7 +578,7 @@ impl PackageCompiler {
 			.await?;
 			let mut source = PackageSource::index(
 				store,
-				&self.parsers,
+				parsers,
 				&ignore,
 				runtimes.0.iter().flat_map(Runtime::files).collect(),
 				derived.files(),
@@ -553,7 +606,7 @@ impl PackageCompiler {
 			let entry_blob = source
 				.files
 				.blob(&entry_path)
-				.filter(|blob| self.parsers.reads(&blob.mime_type))
+				.filter(|blob| parsers.reads(&blob.mime_type))
 				.ok_or_else(|| {
 					bevyhow!(
 						"the entry `{entry}` is no document of its package"
@@ -591,13 +644,13 @@ impl PackageCompiler {
 			.await?;
 
 			// what this package exports, every name over its own files
-			let types = self.parsers.types().clone();
+			let types = parsers.types().clone();
 			{
 				let registry = types.read();
 				let mut names = ExportedNames::default();
 				for (key, export) in SceneMetaHoist::components::<Export>(
 					&registry,
-					self.parsers.def_ids(),
+					parsers.def_ids(),
 					entry_source.body(),
 				)? {
 					export
@@ -632,7 +685,7 @@ impl PackageCompiler {
 			for (key, dependency) in dependencies.0.iter_mut() {
 				let placed = |err: BevyError| {
 					CompiledDocument::place_declaration::<Dependency>(
-						&self.parsers,
+						parsers,
 						&entry_source,
 						&entry,
 						|declared| declared.key().ok().as_ref() == Some(key),
@@ -717,7 +770,7 @@ impl PackageCompiler {
 			for import in &package.imports {
 				namespace.import(import).map_err(|err| {
 					CompiledDocument::place_declaration::<Import>(
-						&self.parsers,
+						parsers,
 						&entry_source,
 						&entry,
 						|declared| declared == import,
@@ -729,6 +782,7 @@ impl PackageCompiler {
 			// every document into a scene, then what needs them all
 			let documents = self
 				.compile_documents(
+					parsers,
 					&entry_path,
 					&entry,
 					&namespace,
@@ -797,11 +851,7 @@ impl PackageCompiler {
 					}
 				}
 				PatchedScenes::resolve(
-					&self.parsers,
-					&space,
-					&patches,
-					&compiled,
-					&bodies,
+					parsers, &space, &patches, &compiled, &bodies,
 				)?
 			};
 			if !patched.is_empty() {
@@ -821,11 +871,8 @@ impl PackageCompiler {
 					read.insert(path, body);
 				}
 				let mut raised = patched.warnings.clone();
-				raised.extend(scenes.patch_diagnostics(
-					&self.parsers,
-					&paths,
-					&read,
-				)?);
+				raised
+					.extend(scenes.patch_diagnostics(parsers, &paths, &read)?);
 				PatchedScenes::log(&raised);
 				warnings.extend(raised);
 			} else {
@@ -893,7 +940,7 @@ impl PackageCompiler {
 			// runs on per platform
 			let runtimes = self.runtimes(runtimes);
 			let entry_runtimes = Self::entry_runtimes(
-				&self.parsers,
+				parsers,
 				&entry_source,
 				&entry,
 				&runtimes,
@@ -913,8 +960,12 @@ impl PackageCompiler {
 				file.scene = Some(SceneRef {
 					record,
 					meta: patched
-						.frontmatter(&registry, &document.path)
-						.unwrap_or_else(|| document.metadata(&registry)),
+						.frontmatter(
+							&registry,
+							parsers.def_ids(),
+							&document.path,
+						)
+						.unwrap_or_else(|| document.metadata(parsers)),
 					heads: document.heads.clone(),
 					patched: written.remove(&document.path),
 				});
@@ -974,7 +1025,7 @@ impl PackageCompiler {
 			}
 			let type_schemas = Self::type_schemas(
 				&types.read(),
-				self.parsers.def_ids(),
+				parsers.def_ids(),
 				&documents,
 			)?;
 			if !type_schemas.0.is_empty() {
@@ -1488,30 +1539,38 @@ impl PackageCompiler {
 	}
 
 	/// Compile every document of `source`, the package entered at `entry`,
-	/// reusing each this compiler compiled before from the same source whose
-	/// references `namespace` answers alike, and keeping only those compiled
-	/// this time.
+	/// against `parsers`, which read the types it declares, reusing each this
+	/// compiler compiled before from the same source whose references
+	/// `namespace` answers alike, and keeping only those compiled this time.
 	async fn compile_documents(
 		&self,
+		parsers: &DocParsers,
 		entry_path: &FwdPath,
 		entry: &FwdPath,
 		namespace: &Namespace,
 		source: &PackageSource,
 		warnings: &mut Vec<CompileWarning>,
 	) -> Result<Vec<Arc<CompiledDocument>>> {
-		let previous = self.compiled.lock().unwrap().0.get(entry).cloned();
+		let declared = parsers.def_ids().declared();
+		let previous = self
+			.compiled
+			.lock()
+			.unwrap()
+			.0
+			.get(entry)
+			.filter(|held| held.declared == *declared)
+			.cloned();
 		let mut documents = Vec::new();
 		let mut kept = HashMap::default();
 		for (path, blob) in source.files.blobs() {
-			if !self.parsers.reads(&blob.mime_type)
-				|| source.runtimes.contains(path)
+			if !parsers.reads(&blob.mime_type) || source.runtimes.contains(path)
 			{
 				continue;
 			}
 			let id = (path.clone(), blob.cid.clone());
 			if let Some(document) = previous
 				.as_ref()
-				.and_then(|held| held.0.get(&id))
+				.and_then(|held| held.documents.get(&id))
 				.filter(|document| document.stands_in(namespace))
 			{
 				kept.insert(id, document.clone());
@@ -1522,12 +1581,7 @@ impl PackageCompiler {
 				blob.mime_type.clone(),
 				source.read_file(path, blob).await?,
 			);
-			match CompiledDocument::compile(
-				&self.parsers,
-				namespace,
-				path,
-				&bytes,
-			) {
+			match CompiledDocument::compile(parsers, namespace, path, &bytes) {
 				Ok(document) => {
 					let document = Arc::new(document);
 					kept.insert(id, document.clone());
@@ -1544,7 +1598,7 @@ impl PackageCompiler {
 					};
 					error!("{warning}");
 					documents.push(Arc::new(CompiledDocument::compile(
-						&self.parsers,
+						parsers,
 						namespace,
 						path,
 						&Self::failed_page(path, &err),
@@ -1553,11 +1607,13 @@ impl PackageCompiler {
 				}
 			}
 		}
-		self.compiled
-			.lock()
-			.unwrap()
-			.0
-			.insert(entry.clone(), Arc::new(PackageDocuments(kept)));
+		self.compiled.lock().unwrap().0.insert(
+			entry.clone(),
+			Arc::new(PackageDocuments {
+				declared: declared.clone(),
+				documents: kept,
+			}),
+		);
 		documents.xok()
 	}
 
@@ -2558,6 +2614,100 @@ pub(super) mod test {
 			.unwrap();
 		compiler.compile(&source, &entry).await.unwrap();
 		(lowered() - start).xpect_eq(4);
+	}
+
+	/// A package declaring `Harvest`, its `yield` of `kind`, and a document of
+	/// one that weighs `harvest`.
+	async fn harvest(kind: &str, harvest: &str) -> BlobStore {
+		source(&[
+			(
+				"todos/main.bsx",
+				&format!(
+					r#"<main><DynamicComponent name="org.beetmania.farm#harvest" schema='{{"type":"object","properties":{{"yield":{{"type":"{kind}"}}}},"required":["yield"]}}'/></main>"#
+				),
+			),
+			(
+				"todos/a.md",
+				&format!("+++\n[Harvest]\nyield = {harvest}\n+++\n\nBeets."),
+			),
+		])
+		.await
+	}
+
+	/// The `Harvest` the package record holds of `a.md`, or why it holds none.
+	async fn harvested(source: &BlobStore) -> Result<Value, String> {
+		let package = package_record(source, "todos:main").await;
+		if let Some(warning) = package
+			.body()
+			.try_get::<CompileWarnings>()
+			.unwrap()
+			.and_then(|warnings| warnings.0.into_iter().next())
+		{
+			return Err(warning.to_string());
+		}
+		let files = files_of(source, &package).await;
+		files.scene(&fwd_path!("a.md")).unwrap().meta
+			["org.beetmania.farm#harvest"]
+			.clone()
+			.xok()
+	}
+
+	/// A type the entry declares by its schema alone is frontmatter like any,
+	/// on the package record under its def id, and one its schema refuses fails
+	/// its document.
+	#[beet_core::test]
+	async fn compiles_a_declared_type() {
+		let source = harvest("integer", "3").await;
+		compile(&source).await.unwrap();
+		harvested(&source)
+			.await
+			.xpect_eq(Ok(value!({ "yield": 3 })));
+		let source = harvest("integer", "\"plenty\"").await;
+		compile(&source).await.unwrap();
+		harvested(&source)
+			.await
+			.unwrap_err()
+			.xpect_contains("a.md")
+			.xpect_contains("Harvest");
+	}
+
+	/// The declaration is what a document was read against, so one changed
+	/// reads it again though its own source did not move.
+	#[beet_core::test]
+	async fn a_redeclared_type_reads_its_documents_again() {
+		let source = harvest("integer", "3").await;
+		let compiler = compiler(&source);
+		let entry = fwd_path!("todos/main.bsx");
+		compiler.compile(&source, &entry).await.unwrap();
+		harvested(&source).await.unwrap();
+		let redeclared = harvest("array", "3").await.get(&entry).await.unwrap();
+		source.insert(&entry, redeclared).await.unwrap();
+		compiler.compile(&source, &entry).await.unwrap();
+		harvested(&source).await.unwrap_err();
+	}
+
+	/// A name a document could not tell from another type's is refused at its
+	/// declaration.
+	#[beet_core::test]
+	async fn refuses_a_declared_type_another_is_named_as() {
+		for (name, reason) in [
+			("org.beetmania.farm#route", "already names another type"),
+			("org.beetmania.farm", "a def id with a fragment"),
+		] {
+			let source = source(&[(
+				"todos/main.bsx",
+				&format!(
+					r#"<main><DynamicComponent name="{name}" schema='{{"type":"object"}}'/></main>"#
+				),
+			)])
+			.await;
+			compile(&source)
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(reason)
+				.xpect_contains("main.bsx:1");
+		}
 	}
 
 	#[beet_core::test]

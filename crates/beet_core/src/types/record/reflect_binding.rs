@@ -31,6 +31,9 @@
 //! [`BindingTarget::Instance`] target is settled to an entity as its document
 //! builds, and reads nothing until it is.
 //!
+//! A component a scene declares by its schema alone ([`DynamicComponents`])
+//! holds a [`Value`] already, so both directions reach its field by path.
+//!
 //! Gated behind `serde`: the bridge between a [`Value`] and a reflected field
 //! goes through reflect serde.
 
@@ -125,10 +128,6 @@ impl ReflectFieldRef {
 		self
 	}
 
-	/// The `GetPath` access string for the bound field, ie `.field.path` (empty
-	/// for the whole component).
-	fn access(&self) -> String { reflect_value_ext::field_access(&self.field) }
-
 	/// Writes each binding's [`Value`] into the field it binds where its
 	/// target is among `written`, entities whose components a load just
 	/// replaced whole with what their scene holds, ie a scene plan showing
@@ -157,22 +156,16 @@ impl ReflectFieldRef {
 			else {
 				continue;
 			};
-			let Some(reflect_component) = reflect_value_ext::registration(
+			let Some(component) = BoundComponent::resolve(
 				world,
 				&registry,
 				&def_ids,
+				&mut default(),
 				&binding.component,
-			)
-			.and_then(|registration| registration.data::<ReflectComponent>()) else {
+			) else {
 				continue;
 			};
-			reflect_value_ext::write_field_from_value(
-				world,
-				entity,
-				target,
-				&binding.access(),
-				reflect_component,
-			);
+			component.write(world, entity, target, &binding.field);
 		}
 	}
 }
@@ -244,7 +237,7 @@ fn sync_reflect_sources(
 		.map(|(entity, source)| (entity, source.clone()))
 		.collect::<Vec<_>>();
 	for (entity, source) in sources {
-		let Some((reflect_component, component_id)) = resolve_component(
+		let Some(component) = BoundComponent::resolve(
 			world,
 			registry,
 			def_ids,
@@ -271,16 +264,10 @@ fn sync_reflect_sources(
 		if resolved
 			|| world
 				.entity(target)
-				.get_change_ticks_by_id(component_id)
+				.get_change_ticks_by_id(component.id())
 				.is_some_and(|ticks| ticks.is_changed(last_run, this_run))
 		{
-			reflect_value_ext::read_field_into_value(
-				world,
-				entity,
-				target,
-				&reflect_value_ext::field_access(&source.field),
-				reflect_component,
-			);
+			component.read(world, entity, target, &source.field);
 		}
 	}
 }
@@ -332,7 +319,7 @@ pub(crate) fn sync_reflect_field_bindings(world: &mut World) {
 			.reserved_targets
 			.retain(|entity, _| world.get_entity(*entity).is_ok());
 		for (entity, value_changed, value_added, binding) in bindings {
-			let Some((reflect_component, component_id)) = resolve_component(
+			let Some(component) = BoundComponent::resolve(
 				world,
 				&registry,
 				&def_ids,
@@ -367,31 +354,18 @@ pub(crate) fn sync_reflect_field_bindings(world: &mut World) {
 				.reserved_targets
 				.insert(entity, target)
 				!= Some(target);
-			let access = binding.access();
 			if value_changed {
 				// read direction: the Value (document-driven or edited) writes the field.
-				reflect_value_ext::write_field_from_value(
-					world,
-					entity,
-					target,
-					&access,
-					reflect_component,
-				);
+				component.write(world, entity, target, &binding.field);
 			} else if value_added
 				|| target_resolved
 				|| world
 					.entity(target)
-					.get_change_ticks_by_id(component_id)
+					.get_change_ticks_by_id(component.id())
 					.is_some_and(|ticks| ticks.is_changed(last_run, this_run))
 			{
 				// write-back: only when the component change tick fired (or first sync).
-				reflect_value_ext::read_field_into_value(
-					world,
-					entity,
-					target,
-					&access,
-					reflect_component,
-				);
+				component.read(world, entity, target, &binding.field);
 			}
 		}
 	});
@@ -410,20 +384,120 @@ struct ComponentBindingCache {
 	source_targets: HashMap<Entity, Entity>,
 }
 
-/// Resolve a component's def id to its [`ReflectComponent`] and
-/// [`ComponentId`], caching the id.
-fn resolve_component<'a>(
-	world: &World,
-	registry: &'a bevy::reflect::TypeRegistry,
-	def_ids: &DefIds,
-	cache: &mut reflect_value_ext::BindingTickCache,
-	component: &DefId,
-) -> Option<(&'a ReflectComponent, ComponentId)> {
-	let registration =
-		reflect_value_ext::registration(world, registry, def_ids, component)?;
-	let reflect_component = registration.data::<ReflectComponent>()?;
-	let component_id = cache.component_id(world, registration.type_id())?;
-	Some((reflect_component, component_id))
+/// The component a binding reads and writes, by what holds its fields.
+enum BoundComponent<'a> {
+	/// A rust type, reached by reflection.
+	Reflected(&'a ReflectComponent, ComponentId),
+	/// A type declared by its schema alone, a [`Value`].
+	Dynamic(ComponentId),
+}
+
+impl<'a> BoundComponent<'a> {
+	/// The component `def` names, `None` until the world has one: a
+	/// registered type with its [`ComponentId`] cached, else a
+	/// [`DynamicComponents`] name.
+	fn resolve(
+		world: &World,
+		registry: &'a bevy::reflect::TypeRegistry,
+		def_ids: &DefIds,
+		cache: &mut reflect_value_ext::BindingTickCache,
+		def: &DefId,
+	) -> Option<Self> {
+		match reflect_value_ext::registration(world, registry, def_ids, def) {
+			Some(registration) => Self::Reflected(
+				registration.data::<ReflectComponent>()?,
+				cache.component_id(world, registration.type_id())?,
+			),
+			None => Self::Dynamic(DynamicComponents::get(world, def.as_str())?),
+		}
+		.xsome()
+	}
+
+	fn id(&self) -> ComponentId {
+		match self {
+			Self::Reflected(_, id) | Self::Dynamic(id) => *id,
+		}
+	}
+
+	/// Read `field` of the component on `target` into the [`Value`] of
+	/// `value_entity`, left alone where they already agree.
+	fn read(
+		&self,
+		world: &mut World,
+		value_entity: Entity,
+		target: Entity,
+		field: &str,
+	) {
+		match self {
+			Self::Reflected(component, _) => {
+				reflect_value_ext::read_field_into_value(
+					world,
+					value_entity,
+					target,
+					&reflect_value_ext::field_access(field),
+					component,
+				)
+			}
+			Self::Dynamic(id) => {
+				let Some(found) =
+					DynamicComponents::value(world, world.entity(target), *id)
+						.and_then(|value| {
+							value.get_path(&FieldPath::parse(field)).cloned()
+						})
+				else {
+					return;
+				};
+				if let Some(mut value) =
+					world.entity_mut(value_entity).get_mut::<Value>()
+				{
+					value.set_if_neq(found);
+				}
+			}
+		}
+	}
+
+	/// Write the [`Value`] of `value_entity` to `field` of the component on
+	/// `target`, one the component's declared schema refuses raised.
+	fn write(
+		&self,
+		world: &mut World,
+		value_entity: Entity,
+		target: Entity,
+		field: &str,
+	) {
+		match self {
+			Self::Reflected(component, _) => {
+				reflect_value_ext::write_field_from_value(
+					world,
+					value_entity,
+					target,
+					&reflect_value_ext::field_access(field),
+					component,
+				)
+			}
+			Self::Dynamic(id) => {
+				let Some(value) = world.get::<Value>(value_entity).cloned()
+				else {
+					return;
+				};
+				let Some(mut component) =
+					DynamicComponents::value(world, world.entity(target), *id)
+						.cloned()
+				else {
+					return;
+				};
+				if let Err(err) = component
+					.set_path(&FieldPath::parse(field), value)
+					.and_then(|()| {
+						DynamicComponents::set_value(
+							world, target, *id, component,
+						)
+					}) {
+					world.handle_command_error::<Value>(err);
+				}
+			}
+		}
+	}
 }
 
 #[cfg(test)]
@@ -771,5 +845,48 @@ mod test {
 		mapping.insert(old_target, new_target);
 		binding.map_entities(&mut mapping);
 		binding.target.xpect_eq(BindingTarget::Entity(new_target));
+	}
+
+	/// A component declared by its schema alone binds as a rust one does, a
+	/// value its schema refuses leaving what was there.
+	#[crate::test]
+	fn binds_a_declared_component() {
+		let mut world = world();
+		let gauge = DynamicComponents::register(
+			&mut world,
+			"org.beetmania.farm#gauge",
+			ValueSchema::from_json(
+				r#"{"type": "object", "properties": {"level": {"type": "integer"}}}"#,
+			)
+			.unwrap(),
+		)
+		.unwrap();
+		let doc = world.spawn(Record::inline(value!({ "level": 7i64 }))).id();
+		let mut bound = world.spawn((
+			ChildOf(doc),
+			Value::default(),
+			FieldRef::new("level"),
+			ReflectFieldRef::new(def_id!("org.beetmania.farm#gauge"), "level"),
+		));
+		DynamicComponents::insert_value(
+			&mut bound,
+			gauge,
+			value!({ "level": 0i64 }),
+		);
+		let bound = bound.id();
+		world.update_local();
+		DynamicComponents::value(&world, world.entity(bound), gauge)
+			.unwrap()
+			.xpect_eq(value!({ "level": 7i64 }));
+		DynamicComponents::set_value(
+			&mut world,
+			bound,
+			gauge,
+			value!({ "level": "high" }),
+		)
+		.unwrap_err();
+		DynamicComponents::value(&world, world.entity(bound), gauge)
+			.unwrap()
+			.xpect_eq(value!({ "level": 7i64 }));
 	}
 }

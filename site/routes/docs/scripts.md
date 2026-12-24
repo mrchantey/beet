@@ -56,6 +56,28 @@ A scene can mint a component type the engine never shipped:
 
 The declaration is part of the scene, so a saved and reloaded scene still has the word. The schema is its meaning, so a write of the wrong shape is refused the same way a write outside the grant is, where the call was made.
 
+A package's documents can use the word as well. Declared in the entry, with a schema naming its fields:
+
+```jsx
+<DynamicComponent name="com.example.guestbook#guest" schema='{
+	"type": "object",
+	"properties": {"visits": {"type": "integer"}}
+}'/>
+```
+
+each document writes its own in frontmatter, under the last part of the name:
+
+```md
++++
+title = "Ada"
+
+[Guest]
+visits = 3
++++
+```
+
+A value the schema refuses fails the document as it compiles, and a `<FolderIndex/>` sorts, filters and narrows by its fields as by any other.
+
 ## Where the layer ends
 
 A script cannot hold authority, and durable storage, a network connection and a device are authority. When a scene needs one of those, the word for it is compiled into a [plugin](/docs/plugins), and the scene addresses it with the same tag it would use for any other component.

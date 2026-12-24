@@ -15,7 +15,8 @@ use core::any::TypeId;
 /// `<template>` hoisted onto the meta entity as declared, every apply run in
 /// body order, and the meta entity read back as a record, with the
 /// [`Imports`] its references make. A frontmatter component with an apply of
-/// its own hoists by that apply alone.
+/// its own hoists by that apply alone, and a type the package declares by its
+/// schema ([`DefIds::declared`]) hoists as written, from the document's root.
 ///
 /// A scene's meta is a function of its own body, so the same hoist serves the
 /// compiler and a runtime writing an edit, which holds no parser: an edited
@@ -238,7 +239,25 @@ impl<'a> SceneMetaHoist<'a> {
 		if !derived.0.is_empty() {
 			world.entity_mut(meta).insert(derived);
 		}
-		Self::record_of(&world, &registry, meta, SceneRecord::COLLECTION)
+		let mut record =
+			Self::record_of(&world, &registry, meta, SceneRecord::COLLECTION)?;
+		// a declared type reflects nothing, so its value is copied as it is
+		for (def, value) in body
+			.entities
+			.values()
+			.next()
+			.into_iter()
+			.flat_map(|root| root.iter())
+			.filter_map(|(name, value)| {
+				let def = DefId::parse(name).ok()?;
+				def_ids
+					.declared()
+					.contains_key(&def)
+					.then_some((def, value))
+			}) {
+			record.insert_value(def, AtprotoValue::from_serde(value)?);
+		}
+		record.xok()
 	}
 
 	/// The [`ReflectComponent`] a frontmatter component is hoisted by,
@@ -448,19 +467,22 @@ impl<'a> SceneMetaHoist<'a> {
 	}
 
 	/// The frontmatter of `record`, each component with [`Frontmatter`] type
-	/// data keyed by def id, which a [`SceneRef`] copies so a lister of a
-	/// package's documents fetches no scene.
+	/// data and each of a type `def_ids` holds as declared, keyed by def id,
+	/// which a [`SceneRef`] copies so a lister of a package's documents
+	/// fetches no scene.
 	pub fn frontmatter(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		record: &EntityBodyRecord,
 	) -> Map {
 		let mut meta = Map::default();
 		for (nsid, value) in record.components().filter(|(nsid, _)| {
-			ReflectLexiconDef::registration(registry, nsid).is_some_and(
-				|registration| {
-					registration.data::<ReflectFrontmatter>().is_some()
-				},
-			)
+			def_ids.declared().contains_key(*nsid)
+				|| ReflectLexiconDef::registration(registry, nsid).is_some_and(
+					|registration| {
+						registration.data::<ReflectFrontmatter>().is_some()
+					},
+				)
 		}) {
 			meta.insert(nsid.as_str(), Value::from(value.clone()));
 		}
