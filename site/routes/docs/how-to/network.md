@@ -66,7 +66,7 @@ Write a document taking the view as a prop, so its address can hold it:
 <SchemaField name="view" schema="org.beet.vector#networkState"/>
 <NetworkView title="Who knows whom" view=$prop:view
 	nodes=["Neighbor"] links=["Knows"]
-	label="Neighbor.name" group="Neighbor.street"
+	label="Neighbor.name" group=["Neighbor.street"]
 	kind="Tie.kind" certainty="Tie.status" certain=["seen", "said by one"]
 	detail=["Tie.source"]/>
 ```
@@ -87,6 +87,7 @@ Open `/neighbors`. Each node, line and group is a link, and what it opens is the
 ## Fit it to your data
 
 - If you have more than 40 nodes, set `group`: those sharing its value are drawn as one until opened. Raise or lower the number with `limit`.
+- If a group opens to more than that, name a second field, `group=["Neighbor.street", "Neighbor.trade"]`: it is drawn by that one, each of those opening in turn.
 - If a link is not beneath the node it starts at, name the relationship leading to that node with `from`.
 - If two nodes share a name, name a field that tells them apart with `key`, or which is `bo` and which `bo-2` may change.
 - If you want a kind or a certainty to look its own way, write a rule on its class, `kind-lent-to` or `certainty-said-by-one`.

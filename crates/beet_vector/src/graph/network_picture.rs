@@ -25,8 +25,6 @@ pub(super) enum Mark {
 	Node {
 		/// The node.
 		node: usize,
-		/// Its group.
-		group: Option<usize>,
 	},
 	/// A closed group, standing for its members.
 	Group {
@@ -50,13 +48,16 @@ pub(super) struct Tie {
 	pub links: Vec<usize>,
 }
 
-/// The nodes sharing one value of [`NetworkView::group`].
+/// The nodes sharing one value of a field of [`NetworkView::group`].
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct NodeGroup {
-	/// What names it in an address, ie `street:harbor`.
+	/// What names it in an address, ie `street:harbor`, after the key of the
+	/// group it is in, ie `street:harbor/trade:baker`.
 	pub key: SmolStr,
 	/// The value shared.
 	pub label: SmolStr,
+	/// The open group it is in, too many to draw by name.
+	pub within: Option<usize>,
 	/// Its nodes.
 	pub members: Vec<usize>,
 	/// Whether its members are drawn rather than it.
@@ -104,12 +105,13 @@ impl NetworkPicture {
 			}
 		}
 		let count = shown.iter().filter(|shown| **shown).count();
-		let groups = match &view.group {
-			Some(field) if count > view.limit as usize => {
-				Self::groups(network, &shown, &field.words(), state)
-			}
-			_ => Vec::new(),
-		};
+		let shown_nodes = (0..network.nodes.len())
+			.filter(|node| shown[*node])
+			.collect::<Vec<_>>();
+		let mut groups = Vec::new();
+		if count > view.limit as usize {
+			Self::group(network, view, None, &shown_nodes, 0, &mut groups);
+		}
 		// a mark for each closed group, then each node in none
 		let mut mark_of = vec![None; network.nodes.len()];
 		let mut marks = Vec::new();
@@ -117,6 +119,7 @@ impl NetworkPicture {
 			if group.open {
 				continue;
 			}
+			// one in a closed group is drawn as it
 			for member in &group.members {
 				mark_of[*member] = Some(marks.len());
 			}
@@ -125,19 +128,10 @@ impl NetworkPicture {
 				within: Vec::new(),
 			});
 		}
-		let mut group_of = vec![None; network.nodes.len()];
-		for (index, group) in groups.iter().enumerate() {
-			for member in &group.members {
-				group_of[*member] = Some(index);
-			}
-		}
 		for (node, shown) in shown.iter().enumerate() {
 			if *shown && mark_of[node].is_none() {
 				mark_of[node] = Some(marks.len());
-				marks.push(Mark::Node {
-					node,
-					group: group_of[node],
-				});
+				marks.push(Mark::Node { node });
 			}
 		}
 		let ties = Self::ties(network, &groups, &mark_of, &mut marks);
@@ -149,42 +143,81 @@ impl NetworkPicture {
 		}
 	}
 
-	/// The nodes shown by the value they share, one alone never a group.
-	fn groups(
+	/// Adds to `groups` the `nodes` sharing a value of the field at `depth`,
+	/// one alone never a group, and within each that is open and still past
+	/// [`NetworkView::limit`] those sharing the next field's.
+	fn group(
 		network: &Network,
-		shown: &[bool],
-		field: &SmolStr,
-		state: &NetworkState,
-	) -> Vec<NodeGroup> {
+		view: &NetworkView,
+		within: Option<usize>,
+		nodes: &[usize],
+		depth: usize,
+		groups: &mut Vec<NodeGroup>,
+	) {
+		let Some(field) = view.group.get(depth).map(ComponentField::words)
+		else {
+			return;
+		};
 		let mut members = BTreeMap::<Option<&SmolStr>, Vec<usize>>::new();
-		for (index, node) in network.nodes.iter().enumerate() {
-			if shown[index] {
-				members.entry(node.group.as_ref()).or_default().push(index);
-			}
+		for node in nodes {
+			members
+				.entry(network.nodes[*node].groups[depth].as_ref())
+				.or_default()
+				.push(*node);
 		}
-		let slug = Network::slug(field);
-		let mut groups = members
+		let slug = Network::slug(&field);
+		let outer = within
+			.map(|within| format!("{}/", groups[within].key))
+			.unwrap_or_default();
+		let mut found = members
 			.into_iter()
 			.filter(|(_, members)| members.len() > 1)
 			.map(|(value, members)| NodeGroup {
 				key: match value {
 					Some(value) => {
-						format!("{slug}:{}", Network::slug(value)).into()
+						format!("{outer}{slug}:{}", Network::slug(value)).into()
 					}
-					None => format!("{slug}:none").into(),
+					None => format!("{outer}{slug}:none").into(),
 				},
 				label: value
 					.cloned()
 					.unwrap_or_else(|| format!("no {field}").into()),
+				within,
 				members,
 				open: false,
 			})
 			.collect::<Vec<_>>();
-		Network::part_keys(groups.iter_mut().map(|group| &mut group.key), '-');
-		for group in &mut groups {
-			group.open = state.open.contains(&group.key);
+		Network::part_keys(found.iter_mut().map(|group| &mut group.key), '-');
+		for mut group in found {
+			group.open = view.view.open.contains(&group.key);
+			let inner = (group.open
+				&& group.members.len() > view.limit as usize)
+				.then(|| group.members.clone());
+			groups.push(group);
+			if let Some(members) = inner {
+				let index = groups.len() - 1;
+				Self::group(
+					network,
+					view,
+					Some(index),
+					&members,
+					depth + 1,
+					groups,
+				);
+			}
 		}
-		groups
+	}
+
+	/// The open group `mark` is drawn in, the innermost.
+	pub fn cluster(&self, mark: &Mark) -> Option<usize> {
+		match mark {
+			Mark::Group { group, .. } => self.groups[*group].within,
+			// a group follows the one it is in
+			Mark::Node { node } => self
+				.groups
+				.iter()
+				.rposition(|group| group.members.contains(node)),
+		}
 	}
 
 	/// A line for each link between two nodes drawn, and one for all from a
@@ -224,7 +257,7 @@ impl NetworkPicture {
 			}
 		}
 		let key = |mark: usize| match &marks[mark] {
-			Mark::Node { node, .. } => &network.nodes[*node].key,
+			Mark::Node { node } => &network.nodes[*node].key,
 			Mark::Group { group, .. } => &groups[*group].key,
 		};
 		ties.extend(merged.into_iter().map(|((source, target), links)| Tie {

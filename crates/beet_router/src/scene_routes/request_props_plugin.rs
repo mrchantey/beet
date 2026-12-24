@@ -1106,7 +1106,7 @@ mod test {
 				r#"<SchemaField name="view" schema="org.beet.vector#networkState"/>
 				<NetworkView title="Who knows whom" view=$prop:view
 					nodes=["Neighbor"] links=["Knows"]
-					label="Neighbor.name" group="Neighbor.street"
+					label="Neighbor.name" group=["Neighbor.street"]
 					kind="Tie.kind" certainty="Tie.status" certain=["seen", "said by one"]
 					detail=["Tie.source"] limit=2/>"#,
 			),

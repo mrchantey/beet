@@ -45,7 +45,7 @@ beet render <package> --document=dot.bsx --accept=image/png --interval=200ms > s
 ```jsx
 <SchemaField name="view" schema="org.beet.vector#networkState"/>
 <NetworkView title="Who knows whom" view=$prop:view nodes=["Person"] links=["Knows"]
-	group="Home.street" kind="Tie.kind" certainty="Tie.status" certain=["seen", "said"]/>
+	group=["Home.street"] kind="Tie.kind" certainty="Tie.status" certain=["seen", "said"]/>
 ```
 
 - **A link** is any entity holding one of `links`, so a relationship on a node and one on a child of it, with room for a period and a source, read alike.

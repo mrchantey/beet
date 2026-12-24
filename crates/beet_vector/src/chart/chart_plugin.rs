@@ -254,6 +254,41 @@ mod test {
 			.xpect_contains("<td>1,310</td>");
 	}
 
+	/// What a few figures rest on is read at once, and what many do unfolded.
+	#[beet_core::test]
+	fn many_notes_are_folded() {
+		let html = |count: usize| {
+			let mut world = shape_test_ext::world();
+			let points = (0..count)
+				.map(|index| {
+					let point = ChartPoint {
+						period: (2000 + index).to_string().into(),
+						value: Some(index as f64),
+					};
+					let detail = ChartDetail {
+						source: format!("Page {index}").into(),
+						..default()
+					};
+					(point, detail)
+				})
+				.collect::<Vec<_>>();
+			let root = world
+				.spawn((Chart::default(), children![(
+					ChartSeries::default(),
+					Children::spawn(SpawnIter(points.into_iter()))
+				)]))
+				.id();
+			world.run_schedule(PostParseTree);
+			shape_test_ext::web(&mut world, root).0
+		};
+		let folded = "<summary>What the figures rest on</summary>";
+		html(3)
+			.xpect_contains("Page 2")
+			.xnot()
+			.xpect_contains(folded);
+		html(20).xpect_contains("Page 19").xpect_contains(folded);
+	}
+
 	/// A year with no figure, blank in its row or with no row at all, breaks
 	/// the line, and no mark says zero.
 	#[beet_core::test]

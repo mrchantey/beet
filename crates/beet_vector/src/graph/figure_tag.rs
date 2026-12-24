@@ -174,7 +174,8 @@ impl Tag<'_> {
 		}
 	}
 
-	/// Each field held, its name and its value, an address as a link to it.
+	/// Each field held, its name and its value, an address, whole or from the
+	/// root of its site, as a link to it.
 	pub fn fields(&mut self, detail: &[NetworkDetail]) {
 		if detail.is_empty() {
 			return;
@@ -183,7 +184,7 @@ impl Tag<'_> {
 		for field in detail {
 			list.tag("dt").text(field.name.clone());
 			let mut value = list.tag("dd");
-			let is_address = ["https://", "http://"]
+			let is_address = ["https://", "http://", "/"]
 				.iter()
 				.any(|scheme| field.text.starts_with(scheme));
 			match is_address {

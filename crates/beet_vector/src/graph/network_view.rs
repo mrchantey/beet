@@ -14,7 +14,7 @@ use bevy::ecs::component::ComponentId;
 /// <SchemaField name="view" schema="org.beet.vector#networkState"/>
 /// <NetworkView title="Who knows whom" view=$prop:view
 /// 	nodes=["Person"] links=["Knows"]
-/// 	group="Home.street" kind="Tie.kind" certainty="Tie.status"
+/// 	group=["Home.street"] kind="Tie.kind" certainty="Tie.status"
 /// 	certain=["seen", "said"] detail=["Tie.since", "Tie.source"]/>
 /// ```
 ///
@@ -34,7 +34,8 @@ use bevy::ecs::component::ComponentId;
 ///   `certainty-said`, for a rule of the document's own.
 /// - **Past [`limit`](Self::limit) nodes** those sharing a
 ///   [`group`](Self::group) are one mark with its count, the links between
-///   two groups one line with theirs, and a group opens to its members.
+///   two groups one line with theirs, and a group opens to its members, or
+///   while they too are past it to those sharing the next.
 /// - **What its user chose** is [`view`](Self::view), which each thing drawn
 ///   links to another of where a [`RequestProps`] above it reads the page's
 ///   address: a selection, open groups, one node's neighbors, and one node
@@ -67,8 +68,9 @@ pub struct NetworkView {
 	/// What names a node in an address, its label where unset. Two nodes of
 	/// one name need it, or which is `bo` and which `bo-2` may change.
 	pub key: Option<ComponentField>,
-	/// What nodes are grouped by.
-	pub group: Option<ComponentField>,
+	/// What nodes are grouped by, each field after the first grouping what
+	/// an open group past [`limit`](Self::limit) holds.
+	pub group: Vec<ComponentField>,
 	/// What says a link's kind, its relationship's name where unset.
 	pub kind: Option<ComponentField>,
 	/// What says how sure a link is.
@@ -99,7 +101,7 @@ impl Default for NetworkView {
 			from: None,
 			label: None,
 			key: None,
-			group: None,
+			group: default(),
 			kind: None,
 			certainty: None,
 			certain: default(),

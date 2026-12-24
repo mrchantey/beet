@@ -9,6 +9,7 @@ use beet_ui::style::material::MaterialStylePlugin;
 struct Neighbor {
 	name: SmolStr,
 	street: SmolStr,
+	trade: SmolStr,
 }
 
 /// Knows another neighbor.
@@ -70,7 +71,7 @@ fn view() -> NetworkView {
 		nodes: vec!["Neighbor".into()],
 		links: vec!["Knows".into()],
 		label: field("Neighbor.name"),
-		group: field("Neighbor.street"),
+		group: field("Neighbor.street").into_iter().collect(),
 		kind: field("Tie.kind"),
 		certainty: field("Tie.status"),
 		certain: vec!["seen".into(), "said by one".into()],
@@ -91,6 +92,7 @@ fn neighbors(world: &mut World, names: &[&str]) -> (Entity, Vec<Entity>) {
 					Neighbor {
 						name: name.into(),
 						street: street.into(),
+						..default()
 					},
 					ChildOf(page),
 				))
@@ -310,6 +312,72 @@ fn groups_a_dense_network() {
 		.xpect_contains("Quay, 2 nodes");
 }
 
+/// An open group too large to draw by name is drawn by the next field, one of
+/// those opens to its members beside the rest, and a node's detail names each
+/// group it is in.
+#[beet_core::test]
+fn groups_what_an_open_group_holds() {
+	let mut world = world();
+	let page = world.spawn(Element::new("main")).id();
+	for (name, street, trade) in [
+		("Ada", "Hill", "Baker"),
+		("Bo", "Hill", "Baker"),
+		("Cy", "Hill", "Smith"),
+		("Di", "Hill", "Smith"),
+		("Eve", "Quay", "Baker"),
+		("Fay", "Quay", "Smith"),
+	] {
+		world.spawn((
+			Neighbor {
+				name: name.into(),
+				street: street.into(),
+				trade: trade.into(),
+			},
+			ChildOf(page),
+		));
+	}
+	let open = |open: &[&str]| NetworkView {
+		group: ["Neighbor.street", "Neighbor.trade"]
+			.map(|field| ComponentField::parse(field).unwrap())
+			.into(),
+		limit: 3,
+		view: NetworkState {
+			select: "ada".into(),
+			open: open.iter().map(|key| (*key).into()).collect(),
+			..default()
+		},
+		..view()
+	};
+	draw(&mut world, page, open(&[]))
+		.xref()
+		.xpect_contains("sharing a street or a trade are drawn as one, 2")
+		.xpect_contains(" street: Hill trade: Baker");
+	let html = draw(&mut world, page, open(&["street:hill"]));
+	html.as_str().xpect_contains(">Hill</text>");
+	list(&html).xpect_eq(
+		"The same as a list \
+		 Baker, 2 nodes, no links to another \
+		 Smith, 2 nodes, no links to another \
+		 Quay, 2 nodes, no links to another",
+	);
+	let html = draw(
+		&mut world,
+		page,
+		open(&["street:hill", "street:hill/trade:smith"]),
+	);
+	html.as_str()
+		.xpect_contains(">Hill</text>")
+		.xpect_contains(">Hill, Smith</text>");
+	list(&html)
+		.xpect_contains("Baker, 2 nodes")
+		.xpect_contains("Cy, no links")
+		.xpect_contains("Quay, 2 nodes");
+	// what is small enough is drawn by name at once
+	list(&draw(&mut world, page, open(&["street:quay"])))
+		.xpect_contains("Eve, no links")
+		.xpect_contains("Hill, 4 nodes");
+}
+
 /// One node alone with its neighbors.
 #[beet_core::test]
 fn shows_a_nodes_neighbors() {
@@ -448,6 +516,27 @@ fn links_to_each_view_of_itself() {
 	// the picture is no second stop for a keyboard or a reader
 	.xpect_contains(r#"aria-hidden="true""#)
 	.xpect_contains(r#"tabindex="-1""#);
+}
+
+/// What a link rests on is as likely a page of its own site.
+#[beet_core::test]
+fn links_to_a_page_of_its_own_site() {
+	let mut world = world();
+	let page = neighbors(&mut world, &["Ada:Hill"]).0;
+	world.spawn((
+		Neighbor {
+			name: "Bo".into(),
+			trade: "/neighbors/bo".into(),
+			..default()
+		},
+		ChildOf(page),
+	));
+	draw(&mut world, page, NetworkView {
+		view: NetworkState::default().selecting("bo"),
+		detail: vec![ComponentField::parse("Neighbor.trade").unwrap()],
+		..view()
+	})
+	.xpect_contains(r#"<a href="/neighbors/bo">"#);
 }
 
 /// A view follows what it reads: a node come, a field changed and a link

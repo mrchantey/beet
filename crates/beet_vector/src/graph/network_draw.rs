@@ -7,6 +7,7 @@ use super::network_picture::*;
 use super::view_address::ViewAddress;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 
 /// Everything drawn beneath a [`NetworkView`], built from one reading of it.
 pub(super) struct NetworkDraw<'a> {
@@ -48,7 +49,7 @@ impl<'a> NetworkDraw<'a> {
 			.links
 			.iter()
 			.map(|link| link.kind.clone())
-			.collect::<alloc::collections::BTreeSet<_>>();
+			.collect::<BTreeSet<_>>();
 		// the view's own order, then any it does not name
 		let mut certainties = view
 			.certain
@@ -59,7 +60,7 @@ impl<'a> NetworkDraw<'a> {
 			.links
 			.iter()
 			.filter_map(|link| link.certainty.as_ref())
-			.collect::<alloc::collections::BTreeSet<_>>()
+			.collect::<BTreeSet<_>>()
 		{
 			if *certainty != Network::UNKNOWN
 				&& !certainties.contains(certainty)
@@ -115,12 +116,16 @@ impl<'a> NetworkDraw<'a> {
 			.iter()
 			.filter(|mark| matches!(mark, Mark::Group { .. }))
 			.count();
-		if groups > 0
-			&& let Some(field) = &self.view.group
-		{
+		if groups > 0 {
+			let fields = self
+				.view
+				.group
+				.iter()
+				.map(|field| field.words().to_string())
+				.collect::<Vec<_>>();
 			said.push_str(&format!(
 				" Those sharing a {} are drawn as one, {} in all.",
-				field.words(),
+				fields.join(" or a "),
 				count(groups, "group")
 			));
 		}
@@ -215,24 +220,24 @@ impl<'a> NetworkDraw<'a> {
 			.iter()
 			.map(|mark| self.mark_box(mark))
 			.collect::<Vec<_>>();
-		// each open group a cluster, numbered as they come
-		let open = self
-			.picture
-			.groups
-			.iter()
-			.enumerate()
-			.filter(|(_, group)| group.open)
-			.map(|(index, _)| index)
-			.collect::<Vec<_>>();
-		let clusters = self
+		// each open group a mark is in a cluster, numbered as they come
+		let held = self
 			.picture
 			.marks
 			.iter()
-			.map(|mark| match mark {
-				Mark::Node {
-					group: Some(group), ..
-				} => open.iter().position(|open| open == group),
-				_ => None,
+			.map(|mark| self.picture.cluster(mark))
+			.collect::<Vec<_>>();
+		let open = held
+			.iter()
+			.flatten()
+			.copied()
+			.collect::<BTreeSet<_>>()
+			.into_iter()
+			.collect::<Vec<_>>();
+		let clusters = held
+			.iter()
+			.map(|group| {
+				open.iter().position(|open| Some(open) == group.as_ref())
 			})
 			.collect::<Vec<_>>();
 		let graph = Graph::new(
@@ -333,7 +338,7 @@ impl<'a> NetworkDraw<'a> {
 	/// The words and size of the box `mark` is drawn as.
 	fn mark_box(&self, mark: &Mark) -> MarkBox {
 		match mark {
-			Mark::Node { node, .. } => {
+			Mark::Node { node } => {
 				let note = self.what_if.as_ref().and_then(|what_if| {
 					match what_if.node == *node {
 						true => Some("imagined gone".to_string()),
@@ -379,14 +384,26 @@ impl<'a> NetworkDraw<'a> {
 			.child((
 				TextShape {
 					text: match self.address.is_some() {
-						true => format!("{}, close", group.label),
-						false => group.label.to_string(),
+						true => format!("{}, close", self.group_name(group)),
+						false => self.group_name(group),
 					}
 					.into(),
 				},
 				Transform::from_xyz(area.min.x + 12., area.min.y + 20., 0.),
 			))
 			.classes([network_classes::NOTE]);
+	}
+
+	/// What `group` is called with each it is in, ie `Harbor, Baker`.
+	fn group_name(&self, group: &NodeGroup) -> String {
+		match group.within {
+			Some(within) => format!(
+				"{}, {}",
+				self.group_name(&self.picture.groups[within]),
+				group.label
+			),
+			None => group.label.to_string(),
+		}
 	}
 
 	/// A line and its arrowhead.
@@ -458,7 +475,7 @@ impl<'a> NetworkDraw<'a> {
 	/// A box and the words in it.
 	fn mark(&self, svg: &mut Tag, mark: &Mark, held: &MarkBox, area: Rect) {
 		let (class, members, state, name) = match mark {
-			Mark::Node { node, .. } => {
+			Mark::Node { node } => {
 				let node_held = &self.network.nodes[*node];
 				(
 					network_classes::NODE,
@@ -518,7 +535,7 @@ impl<'a> NetworkDraw<'a> {
 	fn selected_marks(&self) -> Vec<usize> {
 		let holding = |node: usize| {
 			self.picture.marks.iter().position(|mark| match mark {
-				Mark::Node { node: held, .. } => *held == node,
+				Mark::Node { node: held } => *held == node,
 				Mark::Group { group, .. } => {
 					self.picture.groups[*group].members.contains(&node)
 				}
@@ -696,10 +713,10 @@ impl<'a> NetworkDraw<'a> {
 				let node = &self.network.nodes[*index];
 				let mut heading = section.tag("p");
 				heading.tag("strong").text(node.label.clone());
-				if let (Some(group), Some(field)) =
-					(&node.group, &self.view.group)
-				{
-					heading.text(format!(" {}: {group}", field.words()));
+				for (group, field) in node.groups.iter().zip(&self.view.group) {
+					if let Some(group) = group {
+						heading.text(format!(" {}: {group}", field.words()));
+					}
 				}
 				section.fields(&node.detail);
 				let mut actions = section.tag("p");
@@ -775,7 +792,7 @@ impl<'a> NetworkDraw<'a> {
 		for (index, mark) in self.picture.marks.iter().enumerate() {
 			let mut item = list.tag("li");
 			match mark {
-				Mark::Node { node, .. } => {
+				Mark::Node { node } => {
 					let held = &self.network.nodes[*node];
 					self.link(
 						&mut item,
@@ -830,7 +847,7 @@ impl<'a> NetworkDraw<'a> {
 			let mut links = item.tag("ul");
 			for tie in ties {
 				let words = match (mark, tie.links.as_slice()) {
-					(Mark::Node { node, .. }, [link]) => {
+					(Mark::Node { node }, [link]) => {
 						self.link_words(&self.network.links[*link], Some(*node))
 					}
 					_ => self.tie_words(tie),
@@ -869,7 +886,7 @@ impl<'a> NetworkDraw<'a> {
 			return self.link_words(&self.network.links[*link], None);
 		}
 		let name = |mark: usize| match &self.picture.marks[mark] {
-			Mark::Node { node, .. } => &self.network.nodes[*node].label,
+			Mark::Node { node } => &self.network.nodes[*node].label,
 			Mark::Group { group, .. } => &self.picture.groups[*group].label,
 		};
 		let mut kinds = BTreeMap::<&SmolStr, usize>::new();
@@ -888,11 +905,12 @@ impl<'a> NetworkDraw<'a> {
 		)
 	}
 
-	/// The word written on `tie`: its kind, or how many links it is.
+	/// The word written on `tie`: its kind, or how many links it is, a bare
+	/// number since many meet between groups.
 	fn tie_word(&self, tie: &Tie) -> SmolStr {
 		match tie.links.as_slice() {
 			[link] => self.network.links[*link].kind.clone(),
-			links => count(links.len(), "link").into(),
+			links => links.len().to_string().into(),
 		}
 	}
 

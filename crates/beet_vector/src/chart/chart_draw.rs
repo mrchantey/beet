@@ -81,6 +81,9 @@ struct ChartDraw<'a> {
 }
 
 impl ChartDraw<'_> {
+	/// The most lines on what the figures rest on shown unfolded.
+	const NOTES: usize = 12;
+
 	fn draw(&mut self, data: &ChartData) {
 		// the picture is first, whatever the author wrote after it
 		let svg = match self.child::<ChartView>() {
@@ -242,11 +245,22 @@ impl ChartDraw<'_> {
 		if notes.0.is_empty() {
 			return;
 		}
-		// beneath the picture, before the table it may be drawn from
 		let list = self.world.spawn(Element::new("ul")).id();
+		// more than are read at a glance are folded away
+		let drawn = match notes.0.len() > Self::NOTES {
+			true => {
+				let details = self.world.spawn(Element::new("details")).id();
+				let summary = self.element(details, "summary");
+				self.text(summary, "What the figures rest on");
+				self.world.entity_mut(details).add_child(list);
+				details
+			}
+			false => list,
+		};
+		// beneath the picture, before the table it may be drawn from
 		self.world
 			.entity_mut(self.chart)
-			.insert_children(1, &[list]);
+			.insert_children(1, &[drawn]);
 		for note in &notes.0 {
 			let item = self.element(list, "li");
 			let basis = note.detail.basis.map(ChartBasis::name);
@@ -281,11 +295,10 @@ impl ChartDraw<'_> {
 			}
 			self.text(item, format!(": {}", note.figures));
 		}
-		self.world.entity_mut(list).insert((
-			notes,
-			Derived,
-			Classes::new([CHART_NOTES]),
-		));
+		self.world
+			.entity_mut(list)
+			.insert(Classes::new([CHART_NOTES]));
+		self.world.entity_mut(drawn).insert((notes, Derived));
 	}
 
 	/// The figures of a chart of entities as a table, folded beneath it.

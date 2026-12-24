@@ -1,6 +1,7 @@
 //! [`FactoryPlugin`]: the factory's widgets and their rules.
 use crate::prelude::*;
 use beet_ui::prelude::*;
+use bevy::time::common_conditions::on_real_timer;
 
 /// Registers the factory's widgets, the inbox's [`OpenReviews`],
 /// [`PlanNexts`] and [`Runners`] and a plan page's [`PlanGoals`], and the
@@ -26,16 +27,10 @@ impl Plugin for FactoryPlugin {
 			.add_systems(
 				Update,
 				(
-					crate::runner_session::tend_sessions.run_if(
-						bevy::time::common_conditions::on_timer(
-							Duration::from_secs(2),
-						),
-					),
-					crate::runner_session::refresh_factories.run_if(
-						bevy::time::common_conditions::on_timer(
-							Duration::from_secs(120),
-						),
-					),
+					crate::runner_session::tend_sessions
+						.run_if(Self::every(Duration::from_secs(2))),
+					crate::runner_session::refresh_factories
+						.run_if(Self::every(Duration::from_secs(120))),
 				),
 			);
 		app.world_mut()
@@ -59,6 +54,15 @@ impl Plugin for FactoryPlugin {
 						},
 					),
 			]);
+	}
+}
+
+impl FactoryPlugin {
+	/// Run condition: `interval` has passed by the wall clock, a resting
+	/// server's virtual one moving a fraction of a second an update. Never in
+	/// a world built from its plugins alone, which has no such clock.
+	fn every(interval: Duration) -> impl SystemCondition<()> {
+		resource_exists::<Time<Real>>.and_then(on_real_timer(interval))
 	}
 }
 

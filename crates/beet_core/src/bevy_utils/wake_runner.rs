@@ -28,6 +28,11 @@ use core::time::Duration;
 /// what its work costs rather than a frame each. The update its changes need
 /// follows a frame later.
 ///
+/// The virtual clock, which [`Time`] is, moves at most its `max_delta` an
+/// update, a quarter of a second, so at rest it falls far behind. What is due
+/// by the wall clock runs by `Time<Real>`, ie `on_real_timer` rather than
+/// `on_timer`.
+///
 /// Bevy's `ScheduleRunnerPlugin::run_loop` sleeps out the gap, and a task
 /// spawned onto the world thread (every `spawn_local`, and every spawn in a
 /// single-threaded build) is only polled by the sync point's tick burst once

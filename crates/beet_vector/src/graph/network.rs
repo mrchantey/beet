@@ -23,8 +23,8 @@ pub(super) struct NetworkNode {
 	pub key: SmolStr,
 	/// What names it to a person.
 	pub label: SmolStr,
-	/// The value it is grouped by.
-	pub group: Option<SmolStr>,
+	/// Its value of each of [`NetworkView::group`].
+	pub groups: Vec<Option<SmolStr>>,
 	/// Each of [`NetworkView::detail`] it holds.
 	pub detail: Vec<NetworkDetail>,
 	/// Which of [`NetworkView::nodes`] makes it one, the first it holds.
@@ -66,7 +66,7 @@ struct NetworkReader {
 	from: Option<Relation>,
 	label: Option<ComponentReader>,
 	key: Option<ComponentReader>,
-	group: Option<ComponentReader>,
+	group: Vec<ComponentReader>,
 	kind: Option<ComponentReader>,
 	certainty: Option<ComponentReader>,
 	detail: Vec<(SmolStr, ComponentReader)>,
@@ -116,8 +116,8 @@ impl Network {
 			}
 		}
 		found.sort_by(|(_, a), (_, b)| {
-			(&a.key, &a.label, &a.group, &a.detail)
-				.cmp(&(&b.key, &b.label, &b.group, &b.detail))
+			(&a.key, &a.label, &a.groups, &a.detail)
+				.cmp(&(&b.key, &b.label, &b.groups, &b.detail))
 		});
 		for (position, (entity, _)) in found.iter().enumerate() {
 			index.insert(*entity, position);
@@ -236,12 +236,16 @@ impl NetworkReader {
 		};
 		let label = reader(&Some(label))?;
 		let key = reader(&view.key)?;
-		let group = reader(&view.group)?;
 		let kind = reader(&view.kind)?;
 		let certainty = reader(&view.certainty)?;
 		let said = said
 			.iter()
 			.map(|field| reader(field))
+			.collect::<Result<Vec<_>>>()?;
+		let group = view
+			.group
+			.iter()
+			.map(|field| field.reader(world))
 			.collect::<Result<Vec<_>>>()?;
 		let mut nodes = Vec::new();
 		for name in &view.nodes {
@@ -283,16 +287,11 @@ impl NetworkReader {
 			.chain(self.links.iter().map(|link| link.id))
 			.chain(self.from.iter().map(|from| from.id))
 			.chain(
-				[
-					&self.label,
-					&self.key,
-					&self.group,
-					&self.kind,
-					&self.certainty,
-				]
-				.into_iter()
-				.flatten()
-				.map(ComponentReader::id),
+				[&self.label, &self.key, &self.kind, &self.certainty]
+					.into_iter()
+					.flatten()
+					.chain(&self.group)
+					.map(ComponentReader::id),
 			)
 			.chain(self.detail.iter().map(|(_, reader)| reader.id()))
 			.chain(self.said.iter().flatten().map(ComponentReader::id))
@@ -319,7 +318,11 @@ impl NetworkReader {
 				key => key,
 			},
 			label,
-			group: self.group.text(world, entity),
+			groups: self
+				.group
+				.iter()
+				.map(|group| group.text(world, entity))
+				.collect(),
 			detail: self.detail(world, entity),
 			component,
 		}
