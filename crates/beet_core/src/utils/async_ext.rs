@@ -329,6 +329,24 @@ cfg_if! {
 	}
 }
 
+/// `future` as the `Send` one a contract asks for: itself where
+/// [`MaybeSendBoxedFuture`] is `Send`, else wrapped to panic if it is ever
+/// polled off the thread that made it, which a single-threaded build never
+/// does. Decided here, by the flag the alias is, since a dependent crate's own
+/// copy of that flag may be off while this crate's is on.
+#[cfg(feature = "std")]
+pub fn assume_send<'a, T: 'a>(
+	future: MaybeSendBoxedFuture<'a, T>,
+) -> LifetimeSendBoxedFuture<'a, T> {
+	cfg_if! {
+		if #[cfg(all(feature = "bevy_multithreaded", not(target_arch = "wasm32")))] {
+			future
+		} else {
+			Box::pin(send_wrapper::SendWrapper::new(future))
+		}
+	}
+}
+
 /// Yields execution back to the async runtime.
 pub fn yield_now() -> futures_lite::future::YieldNow {
 	futures_lite::future::yield_now()
@@ -502,6 +520,23 @@ mod test {
 		.await
 		.unwrap()
 		.xpect_eq(42);
+	}
+
+	/// A task moves between threads in a multithreaded build, so what it
+	/// awaits does too, begun on one and finished on another.
+	#[cfg(all(feature = "bevy_multithreaded", not(target_arch = "wasm32")))]
+	#[crate::test]
+	fn assume_send_crosses_threads() {
+		let mut future = async_ext::assume_send(Box::pin(async {
+			async_ext::yield_now().await;
+			42
+		}));
+		async_ext::block_on(futures_lite::future::poll_once(&mut future))
+			.xpect_none();
+		std::thread::spawn(move || async_ext::block_on(future))
+			.join()
+			.unwrap()
+			.xpect_eq(42);
 	}
 
 	/// What was said in the panic is what the error says.
