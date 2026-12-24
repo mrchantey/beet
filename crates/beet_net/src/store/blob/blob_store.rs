@@ -3,6 +3,7 @@ use beet_core::prelude::bevy_ecs::error::ErrorContext;
 use beet_core::prelude::*;
 use bevy::platform::sync::Arc;
 use bytes::Bytes;
+use core::ops::Range;
 
 /// Cross-service storage store for S3, filesystem, memory, or other providers.
 ///
@@ -372,21 +373,19 @@ impl BlobProvider for BlobStore {
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		self.provider.get(path)
 	}
-	#[cfg(feature = "std")]
-	fn insert_file(
+	fn insert_from(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
+		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
-		self.provider.insert_file(path, file)
+		self.provider.insert_from(path, source)
 	}
-	#[cfg(feature = "std")]
-	fn get_file(
+	fn get_range(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
-	) -> SendBoxedFuture<Result> {
-		self.provider.get_file(path, file)
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		self.provider.get_range(path, range)
 	}
 	fn local_path(&self, path: &FwdPath) -> Option<AbsPath> {
 		self.provider.local_path(path)
@@ -549,6 +548,7 @@ mod test {
 pub mod store_test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use bytes::Bytes;
 
 	/// A conditional write checked and written as one step: absent on an
 	/// existing object, matches on a changed one, and removes alike.
@@ -564,7 +564,7 @@ pub mod store_test {
 			.unwrap();
 		let (bytes, version) =
 			store.get_versioned(&path).await.unwrap().unwrap();
-		bytes.xpect_eq(bytes::Bytes::from("one"));
+		bytes.xpect_eq(Bytes::from("one"));
 		version.clone().xpect_eq(first.clone());
 		store
 			.insert_if(&path, "two".into(), BlobCondition::Absent)
@@ -588,11 +588,7 @@ pub mod store_test {
 			.await
 			.unwrap_err()
 			.xmap(is_conflict);
-		store
-			.get(&path)
-			.await
-			.unwrap()
-			.xpect_eq(bytes::Bytes::from("two"));
+		store.get(&path).await.unwrap().xpect_eq(Bytes::from("two"));
 		store
 			.remove_if(&path, BlobCondition::Matches(first.clone()))
 			.await
@@ -633,7 +629,7 @@ pub mod store_test {
 	pub async fn run_objects(store: &BlobStore) {
 		let store = store.clone();
 		let path = fwd_path!("test_path");
-		let body = bytes::Bytes::from("test_body");
+		let body = Bytes::from("test_body");
 		store.exists(&path).await.unwrap().xpect_false();
 		// a miss names what was missed, so whoever reports it says which
 		store
@@ -716,20 +712,42 @@ pub mod store_test {
 		store.stat(&path).await.unwrap().xpect_none();
 		conditional(&store).await;
 
-		// a file inserts as its bytes and is left in place
-		#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-		{
-			let dir = TempDir::new_ws().unwrap();
-			let file = dir.join("source.bin");
-			fs_ext::write(&file, "from a file").unwrap();
-			store.insert_file(&path, &file).await.unwrap();
+		// a file moves in from another store by its source, whole or not at
+		// all, and is read back by range
+		let file = Bytes::from_static(b"from another store");
+		let source = BlobSource::of_bytes(file.clone())
+			.await
+			.unwrap()
+			.with_part_size(5);
+		store.insert_from(&path, source.clone()).await.unwrap();
+		store.get(&path).await.unwrap().xpect_eq(file.clone());
+		for (range, expected) in [
+			(0..4, &file[..4]),
+			(5..12, &file[5..12]),
+			(12..100, &file[12..]),
+			(100..200, &[]),
+		] {
 			store
-				.get(&path)
+				.get_range(&path, range)
 				.await
 				.unwrap()
-				.xpect_eq(bytes::Bytes::from("from a file"));
-			fs_ext::exists(&file).unwrap().xpect_true();
-			store.remove(&path).await.unwrap();
+				.xpect_eq(Bytes::copy_from_slice(expected));
 		}
+		store
+			.get_range(&fwd_path!("missing"), 0..4)
+			.await
+			.unwrap_err()
+			.downcast_ref::<HttpError>()
+			.unwrap()
+			.status_code
+			.xpect_eq(StatusCode::NOT_FOUND);
+		// a source that is not what it says leaves what was there
+		store
+			.insert_from(&path, source.with_cid(Cid::raw(b"other")))
+			.await
+			.xpect_err();
+		store.get(&path).await.unwrap().xpect_eq(file);
+		store.list().await.unwrap().xpect_eq(vec![path.clone()]);
+		store.remove(&path).await.unwrap();
 	}
 }

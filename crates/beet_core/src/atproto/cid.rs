@@ -45,12 +45,19 @@ impl Cid {
 	/// The cid of `bytes` already encoded under `codec`, ie [`Self::DAG_CBOR`]
 	/// for a record's canonical encoding.
 	pub fn new(codec: u64, bytes: &[u8]) -> Self {
+		Self::from_hasher(codec, Sha256::new_with_prefix(bytes))
+	}
+
+	/// The cid under `codec` of everything `hasher` was fed, the one way a
+	/// cid is computed: bytes held whole ([`Self::new`]) or passing by a
+	/// chunk at a time ([`BlobHasher`]).
+	pub(crate) fn from_hasher(codec: u64, hasher: Sha256) -> Self {
 		let mut binary = Vec::with_capacity(36);
 		Self::write_varint(1, &mut binary);
 		Self::write_varint(codec, &mut binary);
 		binary.push(Self::SHA2_256);
 		binary.push(Self::DIGEST_LEN);
-		binary.extend_from_slice(Sha256::digest(bytes).as_slice());
+		binary.extend_from_slice(hasher.finalize().as_slice());
 		Self::from_binary(&binary)
 	}
 

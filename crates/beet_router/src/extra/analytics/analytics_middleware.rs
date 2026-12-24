@@ -251,6 +251,20 @@ mod stalled_store_test {
 			let path = path.clone();
 			Box::pin(async move { bevybail!("no row at {path}") })
 		}
+		fn insert_from(
+			&self,
+			path: &FwdPath,
+			source: BlobSource,
+		) -> SendBoxedFuture<Result> {
+			WholeFiles::up_to(0).insert_from(self, path, source)
+		}
+		fn get_range(
+			&self,
+			path: &FwdPath,
+			range: core::ops::Range<u64>,
+		) -> SendBoxedFuture<Result<Bytes>> {
+			WholeFiles::up_to(0).get_range(self, path, range)
+		}
 		fn exists(&self, _path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
 			Box::pin(async { false.xok() })
 		}

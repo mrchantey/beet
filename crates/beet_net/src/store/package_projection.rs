@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::platform::sync::RwLock;
 use bytes::Bytes;
+use core::ops::Range;
 
 /// A compiled package read as text, by path and never by cid: a read-only
 /// [`BlobProvider`] over the package record of a branch, or a release, in
@@ -448,6 +449,25 @@ impl BlobProvider for PackageProjection {
 				.await?
 				.ok_or_else(|| this.not_found(&path))
 		})
+	}
+
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		_source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		let refusal = self.refuse_write(path);
+		Box::pin(async move { Err(refusal) })
+	}
+
+	/// Cut from the whole file: a document is written out to be read.
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		let get = self.get(path);
+		Box::pin(async move { WholeFiles::cut(&get.await?, range).xok() })
 	}
 
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {

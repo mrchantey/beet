@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use rusqlite::params;
@@ -57,6 +58,10 @@ impl SqliteBlobStore {
 	pub fn from_uri(uri: &StoreUri) -> Result<Self> {
 		SqliteStore::from_uri(uri)?.xmap(Self::from).xok()
 	}
+
+	/// A file is taken whole up to 256 MiB, well within SQLite's own limit of
+	/// a gigabyte a row: a store of larger ones is a directory or a bucket.
+	const FILES: WholeFiles = WholeFiles::up_to(256 * 1024 * 1024);
 
 	/// The database the blobs are in.
 	pub fn database(&self) -> SqliteStore {
@@ -243,6 +248,41 @@ impl BlobProvider for SqliteBlobStore {
 			.optional()?
 			.map(Bytes::from)
 			.ok_or_else(|| BlobStore::not_found(&key))
+		})
+	}
+
+	/// Bound whole to one statement, SQLite holding a row as it writes it.
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		Self::FILES.insert_from(self, path, source)
+	}
+
+	/// Read by SQLite's incremental blob io, the rest of the row left on disk.
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		let key = self.qualify(path);
+		self.run(move |conn| {
+			let row = conn
+				.query_row(
+					"SELECT rowid FROM blobs WHERE path = ?1",
+					params![key],
+					|row| row.get::<_, i64>(0),
+				)
+				.optional()?
+				.ok_or_else(|| BlobStore::not_found(&key))?;
+			let blob = conn.blob_open("main", "blobs", "body", row, true)?;
+			let len = blob.len() as u64;
+			let start = range.start.min(len);
+			let mut bytes =
+				vec![0; (range.end.clamp(start, len) - start) as usize];
+			blob.read_at_exact(&mut bytes, start as usize)?;
+			Bytes::from(bytes).xok()
 		})
 	}
 

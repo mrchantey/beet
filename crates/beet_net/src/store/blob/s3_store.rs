@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 
 /// AWS S3-backed store, holding its configuration as serializable fields.
 /// Each call is an [`AwsClient`] request (`restXml`), signed as this store's
@@ -12,9 +13,10 @@ use bytes::Bytes;
 /// etag is no MD5, so the upload records the body's MD5 as object metadata
 /// and a [`BlobStat`] reads it back. An object another tool uploaded in parts
 /// has no recorded digest, so a mirror copies it once and compares it after.
-/// A local file moves a part at a time both ways
-/// ([`BlobProvider::insert_file`], [`BlobProvider::get_file`]), so a
-/// transfer holds one part in memory whatever the object's size.
+/// A file moves a part at a time both ways ([`BlobProvider::insert_from`],
+/// [`BlobProvider::get_range`]), so a transfer holds one part in memory
+/// whatever the object's size, and an object is seen only once its upload
+/// completes.
 #[derive(Debug, Clone, Component, Reflect, Get)]
 #[reflect(Component)]
 #[component(on_insert = BlobStore::on_insert::<Self>)]
@@ -72,7 +74,7 @@ pub struct S3Store {
 
 impl S3Store {
 	/// The part size a multipart upload uses unless the store names one.
-	pub const DEFAULT_PART_SIZE: u64 = 64 * 1024 * 1024;
+	pub const DEFAULT_PART_SIZE: u64 = BlobSource::PART_SIZE;
 	/// The most parts S3 takes in one upload; a body that would need more
 	/// sends larger parts.
 	const MAX_PARTS: u64 = 10_000;
@@ -312,16 +314,19 @@ impl S3Store {
 			.max(len.div_ceil(Self::MAX_PARTS))
 	}
 
-	/// `body` as a multipart upload to `key`, its MD5 recorded as the
-	/// object's [`Self::MD5_METADATA`] so a mirror can still compare it. A
-	/// failed part or completion aborts the upload, so no orphaned parts are
+	/// `source` as a multipart upload to `key`, its MD5 recorded as the
+	/// object's [`Self::MD5_METADATA`] so a mirror can still compare it. An
+	/// upload that fails or is dropped is aborted, so no orphaned parts are
 	/// stored.
-	async fn insert_parts(&self, key: &str, body: UploadBody) -> Result {
+	async fn insert_parts(&self, key: &str, source: BlobSource) -> Result {
 		let path = Self::key_path(key);
-		// 1. open the upload, recording the whole body's digest
+		let source = source
+			.clone()
+			.with_part_size(self.part_size_for(source.size()));
+		// 1. open the upload, recording the whole file's digest
 		let open = AwsRequest::post("CreateMultipartUpload", &path)
 			.with_flag("uploads")
-			.with_header(Self::MD5_METADATA, body.md5().await?);
+			.with_header(Self::MD5_METADATA, source.md5().await?);
 		let upload_id = self
 			.send_xml(self.as_object(open, key))
 			.await?
@@ -330,41 +335,40 @@ impl S3Store {
 			.ok_or_else(|| {
 				bevyhow!("s3 opened an upload of `{key}` with no id")
 			})?;
+		let upload = MultipartUpload {
+			store: self.clone(),
+			path,
+			upload_id: Some(upload_id.clone()),
+		};
 		// 2. send every part, then join them
 		let sent = async {
-			let etags = self.send_parts(&path, &upload_id, &body).await?;
-			self.complete_parts(key, &path, &upload_id, &etags).await
+			let etags =
+				self.send_parts(&upload.path, &upload_id, &source).await?;
+			self.complete_parts(key, &upload.path, &upload_id, &etags)
+				.await
 		}
 		.await;
 		// 3. abort on any failure
-		if sent.is_err() {
-			let abort = AwsRequest::delete("AbortMultipartUpload", &path)
-				.with_query("uploadId", &upload_id);
-			if let Err(err) = self.send(abort).await {
-				warn!("s3 upload of `{key}` failed and was not aborted: {err}");
-			}
+		match sent {
+			Ok(()) => upload.completed(),
+			Err(_) => upload.abort().await,
 		}
 		sent
 	}
 
-	/// Each part of `body` by `UploadPart`, one in memory at a time,
+	/// Each part of `source` by `UploadPart`, one in memory at a time,
 	/// answering their etags in order.
 	async fn send_parts(
 		&self,
 		path: &str,
 		upload_id: &str,
-		body: &UploadBody,
+		source: &BlobSource,
 	) -> Result<Vec<SmolStr>> {
-		let len = body.len();
-		let part_size = self.part_size_for(len);
+		let mut parts = source.parts();
 		let mut etags = Vec::new();
-		for (index, offset) in (0..len).step_by(part_size as usize).enumerate()
-		{
-			let part = body
-				.part(offset, part_size.min(len - offset) as usize)
-				.await?;
+		while let Some(part) = parts.next().await? {
 			let request = AwsRequest::put("UploadPart", path)
-				.with_query("partNumber", (index + 1).to_string())
+				.with_query("partNumber", (etags.len() + 1).to_string())
 				.with_query("uploadId", upload_id)
 				.with_body(part);
 			let response = self.send(request).await?;
@@ -405,67 +409,6 @@ impl S3Store {
 			);
 		}
 		().xok()
-	}
-
-	/// `key` written to `file` by ranged `GetObject`s of the part size, each
-	/// appended as it lands, so one part is in memory at a time. Every range
-	/// after the first names the etag the first answered, so an object
-	/// replaced mid download fails rather than tears.
-	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-	async fn get_ranges(&self, key: &str, file: &AbsPath) -> Result {
-		let path = Self::key_path(key);
-		let part_size = self.part_size.unwrap_or(Self::DEFAULT_PART_SIZE);
-		// the file starts empty, which is all an empty object writes
-		fs_ext::write(file, [])?;
-		let mut offset = 0;
-		let mut etag: Option<String> = None;
-		loop {
-			let request = AwsRequest::get("GetObject", &path).with_header(
-				"range",
-				format!("bytes={offset}-{}", offset + part_size - 1),
-			);
-			let request = match &etag {
-				Some(etag) => request.with_header("if-match", etag),
-				None => request,
-			};
-			let response = match self.send(request).await {
-				Ok(response) => response,
-				// no range of an empty object is satisfiable
-				Err(err)
-					if offset == 0 && AwsError::is(&err, &["InvalidRange"]) =>
-				{
-					return ().xok();
-				}
-				Err(err) if AwsError::is(&err, &["NoSuchKey", "NotFound"]) => {
-					return Err(BlobStore::not_found(key));
-				}
-				Err(err) => return Err(err),
-			};
-			// `bytes <first>-<last>/<total>`
-			let total = response
-				.headers()
-				.first_raw("content-range")
-				.and_then(|range| range.rsplit('/').next())
-				.and_then(|total| total.parse::<u64>().ok())
-				.ok_or_else(|| {
-					bevyhow!("s3 answered a range of `{key}` with no total")
-				})?;
-			if etag.is_none() {
-				etag = response
-					.headers()
-					.first_raw("etag")
-					.map(ToString::to_string);
-			}
-			let part = response.body.into_bytes().await?;
-			let received = part.len() as u64;
-			offset += received;
-			let file = file.clone();
-			async_ext::unblock(move || fs_ext::append(&file, part)).await?;
-			// an empty part ends it too, so a short answer never loops
-			if offset >= total || received == 0 {
-				return ().xok();
-			}
-		}
 	}
 
 	/// The region requests go to: this store's, else the launch's, else
@@ -874,36 +817,29 @@ impl BlobProvider for S3Store {
 		Box::pin(async move {
 			let len = body.len() as u64;
 			match len > this.part_size_for(len) {
-				true => this.insert_parts(&key, UploadBody::Bytes(body)).await,
+				true => {
+					let source = BlobSource::of_bytes(body).await?;
+					this.insert_parts(&key, source).await
+				}
 				false => this.put_object(&key, body).await,
 			}
 		})
 	}
 
-	/// A file above [`S3Store::part_size`] goes up a part at a time read
-	/// from disk, so it never passes through memory whole.
-	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-	fn insert_file(
+	/// `PutObject`, or for a file above [`S3Store::part_size`] a multipart
+	/// upload, each part read as the last is sent.
+	fn insert_from(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
+		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		let key = self.resolve_key(path);
-		let file = file.clone();
 		Box::pin(async move {
-			let len = fs_ext::file_size(&file)?;
-			match len > this.part_size_for(len) {
-				true => {
-					this.insert_parts(&key, UploadBody::File {
-						path: file,
-						len,
-					})
-					.await
-				}
+			match source.size() > this.part_size_for(source.size()) {
+				true => this.insert_parts(&key, source).await,
 				false => {
-					let body = fs_ext::read_async(&file).await?;
-					this.put_object(&key, body.into()).await
+					this.put_object(&key, source.into_bytes().await?).await
 				}
 			}
 		})
@@ -996,24 +932,34 @@ impl BlobProvider for S3Store {
 		})
 	}
 
-	/// Ranged `GetObject`s a part at a time, see [`S3Store::part_size`]; a
-	/// failed download removes the partial file.
-	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-	fn get_file(
+	/// A ranged `GetObject`.
+	fn get_range(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
-	) -> SendBoxedFuture<Result> {
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		if range.is_empty() {
+			return Box::pin(async { Bytes::new().xok() });
+		}
 		let this = self.clone();
 		let key = self.resolve_key(path);
-		let file = file.clone();
+		let request = AwsRequest::get("GetObject", Self::key_path(&key))
+			.with_header(
+				"range",
+				format!("bytes={}-{}", range.start, range.end - 1),
+			);
 		Box::pin(async move {
-			let fetched = this.get_ranges(&key, &file).await;
-			if fetched.is_err() {
-				// nothing to remove where the first write failed
-				fs_ext::remove(&file).ok();
+			match this.send(request).await {
+				Ok(response) => response.body.into_bytes().await,
+				// it starts past the object's end
+				Err(err) if AwsError::is(&err, &["InvalidRange"]) => {
+					Bytes::new().xok()
+				}
+				Err(err) if AwsError::is(&err, &["NoSuchKey", "NotFound"]) => {
+					Err(BlobStore::not_found(&key))
+				}
+				Err(err) => Err(err),
 			}
-			fetched
 		})
 	}
 
@@ -1168,57 +1114,55 @@ impl BlobProvider for S3Store {
 	}
 }
 
-/// What a multipart upload reads its parts from.
-enum UploadBody {
-	/// A body in memory, each part a slice of it.
-	Bytes(Bytes),
-	/// A local file, each part read from disk as it is sent.
-	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-	File { path: AbsPath, len: u64 },
+/// A multipart upload S3 holds open, aborted unless it
+/// [`completed`](Self::completed): a transfer dropped part way, ie by the
+/// failure of another beside it, leaves no parts the bucket goes on storing.
+struct MultipartUpload {
+	store: S3Store,
+	/// The object's request path.
+	path: String,
+	/// `None` once the upload is completed or aborted.
+	upload_id: Option<String>,
 }
 
-impl UploadBody {
-	/// The whole body's length.
-	fn len(&self) -> u64 {
-		match self {
-			Self::Bytes(bytes) => bytes.len() as u64,
-			#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-			Self::File { len, .. } => *len,
+impl MultipartUpload {
+	/// The object is in place, so there is nothing to abort.
+	fn completed(mut self) { self.upload_id = None; }
+
+	/// Abort now, a failure to a warning: the transfer's own error is the one
+	/// to answer.
+	async fn abort(mut self) {
+		if let Some(upload_id) = self.upload_id.take() {
+			Self::send_abort(&self.store, &self.path, &upload_id).await;
 		}
 	}
 
-	/// The whole body's MD5 hex digest, a file's read in chunks.
-	async fn md5(&self) -> Result<String> {
-		match self {
-			Self::Bytes(bytes) => digest_ext::hex::<md5::Md5>(bytes).xok(),
-			#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-			Self::File { path, .. } => {
-				let path = path.clone();
-				async_ext::unblock(move || {
-					digest_ext::hex_file::<md5::Md5>(&path)
-				})
-				.await?
-				.xok()
-			}
+	async fn send_abort(store: &S3Store, path: &str, upload_id: &str) {
+		let abort = AwsRequest::delete("AbortMultipartUpload", path)
+			.with_query("uploadId", upload_id);
+		if let Err(err) = store.send(abort).await {
+			warn!("s3 upload of `{path}` failed and was not aborted: {err}");
 		}
 	}
+}
 
-	/// The `len` bytes from `offset`.
-	async fn part(&self, offset: u64, len: usize) -> Result<Bytes> {
-		match self {
-			Self::Bytes(bytes) => {
-				let start = offset as usize;
-				bytes.slice(start..start + len).xok()
-			}
-			#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-			Self::File { path, .. } => {
-				let path = path.clone();
-				async_ext::unblock(move || {
-					fs_ext::read_range(&path, offset, len)
-				})
-				.await?
-				.xmap(Bytes::from)
-				.xok()
+impl Drop for MultipartUpload {
+	/// The transfer was dropped mid way, and a drop cannot wait: the abort is
+	/// sent from a thread of its own, or the page's own loop on wasm.
+	fn drop(&mut self) {
+		let Some(upload_id) = self.upload_id.take() else {
+			return;
+		};
+		let store = self.store.clone();
+		let path = core::mem::take(&mut self.path);
+		let abort = async move {
+			Self::send_abort(&store, &path, &upload_id).await;
+		};
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				wasm_bindgen_futures::spawn_local(abort);
+			} else {
+				std::thread::spawn(move || async_ext::block_on(abort));
 			}
 		}
 	}
@@ -1312,44 +1256,143 @@ mod test {
 	}
 
 	/// A file above the part size goes up and comes back a part at a time,
-	/// keeping its MD5; an empty object comes back as an empty file, and a
-	/// missing one as a 404 leaving no file.
+	/// keeping its MD5.
 	#[beet_core::test(timeout_ms = 300_000)]
 	#[ignore = "hits remote s3"]
 	async fn files_stream_by_part() {
 		let store = multipart_store(fwd_path!("multipart-files"));
-		let dir = TempDir::new_ws().unwrap();
 		let body = large_body();
-		let source = dir.path().join("large.bin");
-		fs_ext::write(&source, &body).unwrap();
-		let large = fwd_path!("large.bin");
-		store.insert_file(&large, &source).await.unwrap();
+		let path = fwd_path!("large.bin");
+		let source = BlobSource::of_bytes(body.clone()).await.unwrap();
+		store.insert_from(&path, source).await.unwrap();
 		store
-			.stat(&large)
+			.stat(&path)
 			.await
 			.unwrap()
 			.xpect_eq(Some(BlobStat::of(&body)));
-		let fetched = dir.path().join("fetched/large.bin");
-		store.get_file(&large, &fetched).await.unwrap();
-		fs_ext::read(&fetched).unwrap().xpect_eq(body.to_vec());
+		let fetched = BlobStore::temp();
+		fetched
+			.insert_from(&path, BlobSource::open(&store, &path).await.unwrap())
+			.await
+			.unwrap();
+		fetched.get(&path).await.unwrap().xpect_eq(body);
+		store.remove(&path).await.unwrap();
+	}
 
-		let empty = fwd_path!("empty.bin");
-		store.insert(&empty, Bytes::new()).await.unwrap();
-		let fetched_empty = dir.path().join("empty.bin");
-		store.get_file(&empty, &fetched_empty).await.unwrap();
-		fs_ext::read(&fetched_empty).unwrap().xpect_empty();
+	/// A bucket on a real loopback listener and the store over it, its parts
+	/// of 100 bytes.
+	#[cfg(all(
+		feature = "hyper",
+		feature = "ureq",
+		not(target_arch = "wasm32")
+	))]
+	fn mock() -> (MockS3, S3Store) {
+		let mock = MockS3::default();
+		let (mut server, on_spawn) =
+			HttpServer::bind_loopback(HttpServer::start_hyper_on);
+		// leave the process-global loopback port to whoever owns it
+		server.canonical = false;
+		let store = S3Store::new("bucket", "us-east-1")
+			.with_endpoint(server.local_url())
+			.with_credentials(AwsCredentials::new("beetmania", "secret"))
+			.with_part_size(100);
+		let action = mock.action();
+		std::thread::spawn(move || {
+			App::new()
+				.add_plugins((MinimalPlugins, ServerPlugin))
+				.spawn((server, on_spawn, children![action]))
+				.run();
+		});
+		(mock, store)
+	}
 
-		let missing = dir.path().join("missing.bin");
+	/// The store suite through S3's protocol, no network.
+	#[cfg(all(
+		feature = "hyper",
+		feature = "ureq",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn runs_against_a_mock() { store_test::run(mock().1).await; }
+
+	/// A file moves through a multipart upload and back by range, no request
+	/// carrying more than a part, its digest kept.
+	#[cfg(all(
+		feature = "hyper",
+		feature = "ureq",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn a_file_moves_by_parts() {
+		let (mock, store) = mock();
+		let store = BlobStore::new(store);
+		store.store_create().await.unwrap();
+		let body = (0..1050)
+			.map(|index| (index % 251) as u8)
+			.collect::<Vec<_>>()
+			.xmap(Bytes::from);
+		let path = fwd_path!("films/large.bin");
+		let source = BlobSource::of_bytes(body.clone()).await.unwrap();
+		store.insert_from(&path, source).await.unwrap();
+		mock.uploads().xpect_eq(1);
+		mock.open_uploads().xpect_eq(0);
+		// the completion names eleven parts, longer than any one of them
+		mock.largest_body().xpect_less_than(body.len());
+		let source = BlobSource::open(&store, &path).await.unwrap();
+		source.stat().clone().xpect_eq(BlobStat::of(&body));
+		let counting = CountingBlobStore::new(BlobStore::temp());
+		counting
+			.insert_from(&path, source.with_part_size(100))
+			.await
+			.unwrap();
+		counting.get(&path).await.unwrap().xpect_eq(body);
+	}
+
+	/// An upload that fails, and one dropped part way, leave the object as it
+	/// was and nothing the bucket goes on storing.
+	#[cfg(all(
+		feature = "hyper",
+		feature = "ureq",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn an_unfinished_upload_is_aborted() {
+		let (mock, s3) = mock();
+		let store = BlobStore::new(s3);
+		store.store_create().await.unwrap();
+		let path = fwd_path!("large.bin");
+		store.insert(&path, "first").await.unwrap();
+		let source = BlobSource::of_bytes(vec![7; 1050].into()).await.unwrap();
+		// 1. the last part is withheld, the source not being what it says
 		store
-			.get_file(&fwd_path!("missing.bin"), &missing)
+			.insert_from(&path, source.clone().with_cid(Cid::raw(b"other")))
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("not found");
-		fs_ext::exists(&missing).unwrap().xpect_false();
-
-		store.remove(&large).await.unwrap();
-		store.remove(&empty).await.unwrap();
+			.xpect_contains("changed while it was read");
+		mock.uploads().xpect_eq(1);
+		mock.open_uploads().xpect_eq(0);
+		// 2. dropped with a part sent
+		futures_lite::future::or(
+			async {
+				store.insert_from(&path, source).await.unwrap();
+				panic!("the upload finished before it was dropped");
+			},
+			async {
+				while mock.stored_parts() == 0 {
+					time_ext::sleep_millis(1).await;
+				}
+			},
+		)
+		.await;
+		async_ext::timeout(Duration::from_secs(10), async {
+			while mock.uploads() < 2 || mock.open_uploads() > 0 {
+				time_ext::sleep_millis(5).await;
+			}
+		})
+		.await
+		.unwrap();
+		store.get(&path).await.unwrap().xpect_eq("first");
 	}
 
 	/// The store suite against a local S3 server (SeaweedFS's gateway on

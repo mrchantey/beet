@@ -2,6 +2,7 @@ use crate::prelude::*;
 use base64::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 use js_sys::wasm_bindgen::JsCast;
 
 /// A store provider backed by browser localStorage.
@@ -52,6 +53,12 @@ impl LocalStorageStore {
 			.expect("LocalStorage is not available")
 			.expect("Failed to access localStorage")
 	}
+}
+
+impl LocalStorageStore {
+	/// A file is taken whole up to 3 MiB, what base64 leaves of the 5 MiB a
+	/// browser grants an origin.
+	const FILES: WholeFiles = WholeFiles::up_to(3 * 1024 * 1024);
 }
 
 impl StoreBackend for LocalStorageStore {
@@ -132,6 +139,23 @@ impl BlobProvider for LocalStorageStore {
 			Self::local_storage().set_item(&key, &value).map_jserr()?;
 			().xok()
 		})
+	}
+
+	/// One base64 string.
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		Self::FILES.insert_from(self, path, source)
+	}
+
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		Self::FILES.get_range(self, path, range)
 	}
 
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {

@@ -275,10 +275,10 @@ impl Request {
 	}
 
 	/// Sets the request body from a stream
-	pub fn with_body_stream<S>(mut self, stream: S) -> Self
-	where
-		S: 'static + Send + Sync + futures_core::Stream<Item = Result<Bytes>>,
-	{
+	pub fn with_body_stream(
+		mut self,
+		stream: impl 'static + MaybeSendStream,
+	) -> Self {
 		self.body = Body::stream(stream);
 		self
 	}

@@ -720,6 +720,88 @@ mod test {
 			.xpect_contains("read only");
 	}
 
+	/// A file moves through a mount by its source: streamed in one `PUT`, read
+	/// back by range, its stat answered from its headers, and one that is not
+	/// what its source says never stored.
+	#[cfg(all(
+		feature = "json",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn a_file_moves_through_a_mount() {
+		let mounted = CountingBlobStore::new(BlobStore::temp());
+		let http = BlobStore::new(HttpStore::new(serve_store(
+			BlobStore::new(mounted.clone()),
+			true,
+		)));
+		let body = (0..2000u32)
+			.flat_map(u32::to_le_bytes)
+			.collect::<Vec<_>>()
+			.xmap(beet_net::exports::bytes::Bytes::from);
+		let from = BlobStore::temp();
+		let path = fwd_path!("films/large.bin");
+		from.insert(&path, body.clone()).await.unwrap();
+		let source = BlobSource::open(&from, &path)
+			.await
+			.unwrap()
+			.with_part_size(1000);
+		// 1. in, as the one write a mount sees
+		http.insert_from(&path, source.clone()).await.unwrap();
+		mounted.get(&path).await.unwrap().xpect_eq(body.clone());
+		// 2. described without being fetched
+		http.stat(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Some(BlobStat::of(&body)));
+		http.size(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Some(body.len() as u64));
+		http.stat(&fwd_path!("missing")).await.unwrap().xpect_none();
+		// 3. and out again, a range at a time
+		let to = BlobStore::temp();
+		to.insert_from(
+			&path,
+			BlobSource::open(&http, &path)
+				.await
+				.unwrap()
+				.with_part_size(1000),
+		)
+		.await
+		.unwrap();
+		to.get(&path).await.unwrap().xpect_eq(body.clone());
+		http.get_range(&path, 7990..9000)
+			.await
+			.unwrap()
+			.xpect_eq(body.slice(7990..));
+		http.get_range(&path, 9000..9001)
+			.await
+			.unwrap()
+			.is_empty()
+			.xpect_true();
+		// 4. a source that changed sends less than it declared
+		http.insert_from(&path, source.with_cid(Cid::raw(b"other")))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("changed while it was read");
+		mounted.get(&path).await.unwrap().xpect_eq(body);
+		// an empty file is a file
+		let empty = fwd_path!("empty.txt");
+		from.insert(&empty, "").await.unwrap();
+		http.insert_from(
+			&empty,
+			BlobSource::open(&from, &empty).await.unwrap(),
+		)
+		.await
+		.unwrap();
+		http.stat(&empty)
+			.await
+			.unwrap()
+			.xpect_eq(Some(BlobStat::of(b"")));
+	}
+
 	/// A mount declared `write` is the whole store protocol through an
 	/// [`HttpStore`]: a put, a remove, a folder written in one request and
 	/// removed in another, and a conditional write on the version a read

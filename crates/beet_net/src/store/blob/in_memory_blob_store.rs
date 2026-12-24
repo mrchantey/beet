@@ -8,6 +8,7 @@ use bevy::platform::sync::RwLock;
 use bevy::platform::sync::Weak;
 use bevy::reflect::ReflectRef;
 use bytes::Bytes;
+use core::ops::Range;
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering;
 
@@ -237,6 +238,12 @@ impl InMemoryBlobStore {
 	}
 }
 
+impl InMemoryBlobStore {
+	/// A file is taken whole up to 256 MiB, past which it belongs in a store
+	/// that is not memory.
+	const FILES: WholeFiles = WholeFiles::up_to(256 * 1024 * 1024);
+}
+
 impl StoreBackend for InMemoryBlobStore {
 	fn id(&self) -> &'static str { "memory" }
 
@@ -322,6 +329,24 @@ impl BlobProvider for InMemoryBlobStore {
 			let _ = existed;
 			Ok(())
 		})
+	}
+
+	/// Held whole, as everything here is.
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		Self::FILES.insert_from(self, path, source)
+	}
+
+	/// A slice of the bytes held, never a copy.
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		Self::FILES.get_range(self, path, range)
 	}
 
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {

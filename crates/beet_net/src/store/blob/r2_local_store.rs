@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 
 /// An R2 bucket of a local `wrangler dev`, read and written through the dev
 /// server's local explorer api, so a process outside the Worker fills the
@@ -38,6 +39,10 @@ pub struct R2LocalStore {
 impl R2LocalStore {
 	/// The explorer api's path on a dev server.
 	pub const API: &'static str = "/cdn-cgi/local/explorer/api";
+
+	/// A file is taken whole up to 100 MiB, the largest body a Worker's own
+	/// request takes.
+	const FILES: WholeFiles = WholeFiles::up_to(100 * 1024 * 1024);
 
 	/// The bucket `bucket` of the dev server at `origin`.
 	pub fn new(origin: Url, bucket: impl Into<SmolStr>) -> Self {
@@ -287,6 +292,23 @@ impl BlobProvider for R2LocalStore {
 				.bytes()
 				.await
 		})
+	}
+
+	/// One `PUT`: the explorer api has no upload in parts.
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		Self::FILES.insert_from(self, path, source)
+	}
+
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		Self::FILES.get_range(self, path, range)
 	}
 
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
