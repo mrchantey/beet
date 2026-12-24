@@ -11,12 +11,12 @@ use beet_net::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
 
-/// Builds a route's [`ToolDefinition`] when its path lands, inserted with its
-/// [`ActionMeta`]. A [`RouteToolCall`]'s is read off its target route when the
+/// Builds a route's [`ToolDefinition`] when its path or its [`ActionMeta`]
+/// lands, so an action replaced in place describes itself anew. A [`RouteToolCall`]'s is read off its target route when the
 /// tools are listed instead.
 #[cfg(feature = "action")]
 pub(crate) fn insert_tool_definition(
-	ev: On<Insert<PathPattern>>,
+	ev: On<Insert<(PathPattern, ActionMeta)>>,
 	mut commands: Commands,
 	query: Query<(&ActionMeta, &PathPattern), Without<RouteToolCall>>,
 ) -> Result {
