@@ -42,6 +42,8 @@ impl Plugin for TemplatePlugin {
 			.register_type::<Element>()
 			// a text node, and the whole of a plain text or foreign document
 			.register_type::<Value>()
+			// a type a scene declares by its schema alone
+			.register_type::<DynamicComponent>()
 			// a script, and the event a `bx:event:<event>` handler answers
 			.register_type::<RunScript>()
 			.register_type::<OnEvent>()

@@ -71,8 +71,9 @@ pub trait DocParser: 'static + Send + Sync + Clone + Installer {
 ///
 /// It carries what every lowering reads with no world: the type registry names
 /// resolve against, the [`DefIds`] each resolved type is written under, and
-/// the component a document's unsectioned metadata declares. What a format reads of another it embeds, ie markdown of BSX's
-/// directives, is that format's registered parser ([`get`](Self::get)).
+/// the component a document's unsectioned metadata declares. What a format
+/// reads of another it embeds, ie markdown of BSX's directives, is that
+/// format's registered parser ([`get`](Self::get)).
 #[derive(Clone, Resource)]
 pub struct DocParsers {
 	parsers: Vec<Arc<dyn ErasedDocParser>>,
@@ -151,6 +152,16 @@ impl DocParsers {
 		metadata_type: impl Into<ReflectName>,
 	) -> &mut Self {
 		self.metadata_type = metadata_type.into();
+		self
+	}
+
+	/// These parsers reading `declared` as the one set of types declared by
+	/// schema alone, ie a package's own ([`DefIds::with_declared`]).
+	pub fn with_declared(
+		mut self,
+		declared: impl IntoIterator<Item = (DefId, ValueSchema)>,
+	) -> Self {
+		self.def_ids = self.def_ids.with_declared(declared);
 		self
 	}
 

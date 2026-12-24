@@ -7,7 +7,7 @@
 //! text in natural order, so `2-` sorts before `10-`. A
 //! [`FrontmatterMirror`](crate::prelude::FrontmatterMirror) supplies those
 //! keys for a document, so `DateRange.start desc` sorts by a component no
-//! listing code knows.
+//! listing code knows, and `Approach.fit + Approach.access desc` by a sum.
 //!
 //! ```
 //! # use beet_core::prelude::*;
@@ -37,21 +37,21 @@ use core::fmt;
 /// table sets, then the date a document was created, then its path.
 ///
 /// Written as a comma separated list of items through [`parse`](Self::parse),
-/// each a field path and an optional `asc` or `desc`, ie
-/// `sort="order desc"` in markup.
+/// each a field path, or several joined by `+` to sort by their sum, and an
+/// optional `asc` or `desc`, ie `sort="order desc"` in markup.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Reflect)]
 #[reflect(opaque)]
 #[reflect(Debug, PartialEq, Hash, Default)]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub struct SortOrder(Vec<SortItem>);
 
-/// One key of a [`SortOrder`]: the field an entry is compared by, and which
-/// way.
+/// One key of a [`SortOrder`]: the field an entry is compared by, or several
+/// by their sum, and which way.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Get)]
 pub struct SortItem {
-	/// The field compared, a path into the entry's frontmatter, ie
-	/// `created` or `DateRange.end`.
-	field: FieldPath,
+	/// The fields compared, each a path into the entry's frontmatter, ie
+	/// `created` or `DateRange.end`, several summed.
+	fields: Vec<FieldPath>,
 	/// Which way the field sorts.
 	direction: SortDirection,
 }
@@ -139,7 +139,7 @@ impl SortOrder {
 			.map(|entry| {
 				let keys = items
 					.iter()
-					.map(|item| key(&entry, &item.field))
+					.map(|item| item.key(|field| key(&entry, field)))
 					.collect::<Vec<_>>();
 				(keys, entry)
 			})
@@ -213,15 +213,39 @@ impl<'de> serde::Deserialize<'de> for SortOrder {
 impl SortItem {
 	/// Sort by `field` in `direction`.
 	pub fn new(field: FieldPath, direction: SortDirection) -> Self {
-		Self { field, direction }
+		Self {
+			fields: vec![field],
+			direction,
+		}
 	}
 
-	/// Parse one item, a field path and an optional `asc` or `desc`.
+	/// The key an entry sorts by here, `key` reading one of its fields: the
+	/// one field's own, or the sum of several, `None` where any of those is
+	/// no number.
+	pub fn key(
+		&self,
+		key: impl Fn(&FieldPath) -> Option<SortKey>,
+	) -> Option<SortKey> {
+		match self.fields.as_slice() {
+			[field] => key(field),
+			fields => fields
+				.iter()
+				.map(|field| match key(field) {
+					Some(SortKey::Number(number)) => Some(number),
+					_ => None,
+				})
+				.sum::<Option<f64>>()
+				.map(SortKey::Number),
+		}
+	}
+
+	/// Parse one item, field paths joined by `+` and an optional `asc` or
+	/// `desc`.
 	fn parse(text: &str) -> Result<Self> {
-		let mut words = text.split_whitespace();
-		let Some(field) = words.next() else {
-			bevybail!("a sort order has an empty item, expected a field path");
-		};
+		let mut terms = text.split('+').collect::<Vec<_>>();
+		// a direction is the last term's second word
+		let mut words = terms.pop().unwrap_or_default().split_whitespace();
+		let last = words.next().unwrap_or_default();
 		let direction = match words.next() {
 			None | Some("asc") => SortDirection::Ascending,
 			Some("desc") => SortDirection::Descending,
@@ -232,7 +256,21 @@ impl SortItem {
 		if let Some(extra) = words.next() {
 			bevybail!("`{text}` has `{extra}` after its direction");
 		}
-		Self::new(FieldPath::parse(field), direction).xok()
+		let fields = terms
+			.into_iter()
+			.map(str::trim)
+			.chain([last])
+			.map(|field| match field {
+				"" => bevybail!(
+					"a sort order has an empty item, expected a field path"
+				),
+				field if field.contains(char::is_whitespace) => bevybail!(
+					"`{field}` is no field path, expected `+` between two"
+				),
+				field => FieldPath::parse(field).xok(),
+			})
+			.collect::<Result<Vec<_>>>()?;
+		Self { fields, direction }.xok()
 	}
 
 	/// Compare two entries' keys for this item, a missing key last whatever
@@ -254,10 +292,15 @@ impl SortItem {
 	}
 }
 
-/// The field path, then ` desc` where it sorts descending.
+/// The field paths joined by ` + `, then ` desc` where it sorts descending.
 impl fmt::Display for SortItem {
 	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-		write!(formatter, "{}", self.field)?;
+		for (idx, field) in self.fields.iter().enumerate() {
+			if idx > 0 {
+				formatter.write_str(" + ")?;
+			}
+			write!(formatter, "{field}")?;
+		}
 		match self.direction {
 			SortDirection::Ascending => Ok(()),
 			SortDirection::Descending => formatter.write_str(" desc"),
@@ -318,6 +361,38 @@ impl SortKey {
 		}
 	}
 
+	/// The key a [`Value`] sorts by: a flag, number or text as itself, `None`
+	/// for any other.
+	pub fn of_value(value: &Value) -> Option<Self> {
+		match value {
+			Value::Bool(flag) => Self::Bool(*flag),
+			Value::Int(number) => Self::Number(*number as f64),
+			Value::Uint(number) => Self::Number(*number as f64),
+			Value::Float(number) => Self::Number(*number),
+			Value::Str(text) => Self::Text(text.clone()),
+			_ => return None,
+		}
+		.xsome()
+	}
+
+	/// Whether this is blank text, ie a key a document leaves to fill in.
+	pub fn is_blank(&self) -> bool {
+		matches!(self, Self::Text(text) if text.trim().is_empty())
+	}
+
+	/// `text` read as a key of this one's kind, `None` where it is none, so
+	/// an authored literal compares with what an entry holds.
+	pub fn parse_like(&self, text: &str) -> Option<Self> {
+		match self {
+			Self::Bool(_) => text.parse().ok().map(Self::Bool),
+			Self::Number(_) => text.parse().ok().map(Self::Number),
+			Self::Text(_) => Self::Text(text.into()).xsome(),
+			Self::Date(_) | Self::Instant(_) | Self::Ongoing => {
+				PrecisionDate::parse(text).ok().map(Self::Date)
+			}
+		}
+	}
+
 	/// The key one side of `range` sorts by, `field` naming the side: its
 	/// `start` as the instant it begins, its `end` as the instant it ends,
 	/// [`Ongoing`](Self::Ongoing) while it has none, and the whole range as
@@ -344,13 +419,16 @@ impl SortKey {
 
 	/// The key at `field` within `value`, stepping through each `Some`, struct
 	/// field, list index and map key, a [`DateRange`] met on the way read by
-	/// [`of_date_range`](Self::of_date_range).
+	/// [`of_date_range`](Self::of_date_range) and a [`Value`] by its own path.
 	pub fn at_path(
 		value: &dyn PartialReflect,
 		field: &[FieldSegment],
 	) -> Option<Self> {
 		if let Some(range) = value.try_downcast_ref::<DateRange>() {
 			return Self::of_date_range(range, field);
+		}
+		if let Some(value) = value.try_downcast_ref::<Value>() {
+			return value.get_path(field).and_then(Self::of_value);
 		}
 		let Some((segment, rest)) = field.split_first() else {
 			return Self::of_reflect(value);
@@ -376,6 +454,14 @@ impl SortKey {
 			_ => None,
 		}?;
 		Self::at_path(next, rest)
+	}
+
+	/// Whether both keys are the same, text exactly.
+	pub fn matches(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::Text(text_a), Self::Text(text_b)) => text_a == text_b,
+			_ => self.compare(other).is_eq(),
+		}
 	}
 
 	/// The kind's place when two keys of different kinds meet.
@@ -414,6 +500,22 @@ impl SortKey {
 	}
 }
 
+/// The key as a reader reads it, ie `11` or `2025-07`.
+impl fmt::Display for SortKey {
+	fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Bool(flag) => write!(formatter, "{flag}"),
+			Self::Number(number) => write!(formatter, "{number}"),
+			Self::Text(text) => write!(formatter, "{text}"),
+			Self::Date(date) => write!(formatter, "{date}"),
+			Self::Instant(instant) => {
+				formatter.write_str(&instant.format_iso8601())
+			}
+			Self::Ongoing => write!(formatter, "ongoing"),
+		}
+	}
+}
+
 #[cfg(test)]
 mod test {
 	use super::*;
@@ -428,7 +530,7 @@ mod test {
 			.unwrap()
 			.items()
 			.iter()
-			.map(|item| (item.field().to_string(), *item.direction()))
+			.map(|item| (item.fields()[0].to_string(), *item.direction()))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
 				("order".to_string(), SortDirection::Ascending),
@@ -438,11 +540,41 @@ mod test {
 			.unwrap()
 			.to_string()
 			.xpect_eq("DateRange.end desc");
+		SortOrder::parse("fit+Approach.access  desc, path")
+			.unwrap()
+			.to_string()
+			.xpect_eq("fit + Approach.access desc, path");
+		SortOrder::parse("fit + ").unwrap_err();
+		SortOrder::parse("fit access + timing").unwrap_err();
 		SortOrder::parse("order sideways")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("no sort direction");
 		SortOrder::parse("order,").unwrap_err();
+	}
+
+	/// Several fields sort by their sum, an entry lacking one having none.
+	#[beet_core::test]
+	fn sorts_by_a_sum() {
+		let key =
+			|entry: &(&str, f64, Option<f64>), field: &FieldPath| match field
+				.to_string()
+				.as_str()
+			{
+				"fit" => Some(SortKey::Number(entry.1)),
+				"access" => entry.2.map(SortKey::Number),
+				_ => None,
+			};
+		SortOrder::parse("fit + access desc")
+			.unwrap()
+			.sort(
+				[("a", 3., None), ("b", 3., Some(1.)), ("c", 2., Some(3.))],
+				key,
+			)
+			.into_iter()
+			.map(|entry| entry.0)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["c", "b", "a"]);
 	}
 
 	/// A missing value sorts last in both directions, and a tie falls to

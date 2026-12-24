@@ -622,6 +622,7 @@ test-browser *args:
 	just test-wasm-browser beet_net --features page {{ args }}
 	just _test-animated-svg-browser {{ args }}
 	just _test-player-browser {{ args }}
+	just test-narrow-browser {{ args }}
 	just build-wasm-ui build-wasm-sw
 	just _test-beetmania-browser {{ args }}
 	just _test-scene-editor-browser {{ args }}
@@ -642,6 +643,10 @@ _test-animated-svg-browser *args:
 # pause and seek, the picture held to the sound, reduced motion and captions.
 _test-player-browser *args:
 	cargo test -p beet_vector --features webdriver,player,opus --lib {{ args }} -- --include-ignored --include '*player/chromium*'
+
+# A listing narrowed by its reader in a real browser, its address kept.
+test-narrow-browser *args:
+	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored --include '*narrows_and_keeps_the_address*'
 
 # Server islands in a real browser: the island script's own suite against
 # hand written fixtures, then a seeded entry whose tab boots a runtime under

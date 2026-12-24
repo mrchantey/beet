@@ -61,12 +61,11 @@ impl Plugin for ActionPlugin {
 		.add_message::<RequestFrame>()
 		.add_systems(Update, RunClock::advance.in_set(RunClockSet))
 		.add_plugins(running_plugin::<(), Outcome>);
-		// the world bridge: the vocabulary a scene mints and the envelope it
-		// grants a script, then the behavior-tree leaf every `RunScript` is
-		// where scripting is built in, `RunScript` itself being core data
+		// the world bridge: the envelope a scene grants a script, then the
+		// behavior-tree leaf every `RunScript` is where scripting is built in,
+		// `RunScript` itself being core data
 		#[cfg(feature = "scripting")]
-		app.register_type::<DynamicComponent>()
-			.register_type::<ScriptConfig>()
+		app.register_type::<ScriptConfig>()
 			.register_type::<OutcomeScript<Value, Value>>()
 			.register_type::<RunScript>()
 			.register_required_components::<RunScript, OutcomeScript>();

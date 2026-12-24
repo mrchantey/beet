@@ -1,6 +1,7 @@
 //! [`DefIds`]: every stored type's def id and back, computed from its type
 //! path by the rule `beet_core_shared`'s `def_name_ext` holds.
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use bevy::platform::sync::RwLock;
 use bevy::reflect::TypeRegistration;
@@ -26,6 +27,10 @@ use core::any::TypeId;
 /// [`ReflectTemplate`] landing on a type registered without one makes it a
 /// stored type), a clone sharing the build.
 ///
+/// A package's own types have no rust type, a [`DynamicComponent`] naming each
+/// by its def id and schema, so the index holds those beside it
+/// ([`declared`](Self::declared)).
+///
 /// [`CorePlugin`] inserts it as a resource, and every [`CrateRegistration`]
 /// spawned into the world enters its authority, so code with a world reads
 /// that one rather than building its own.
@@ -45,6 +50,8 @@ use core::any::TypeId;
 pub struct DefIds {
 	/// The lexicon each crate declares, by crate name.
 	authorities: HashMap<SmolStr, SmolStr>,
+	/// The schema of each type declared by data, by def id.
+	declared: BTreeMap<DefId, ValueSchema>,
 	index: Arc<RwLock<DefIdIndex>>,
 }
 
@@ -79,6 +86,40 @@ impl DefIds {
 		self.authorities.insert(crate_name.into(), lexicon.into());
 		self.index = default();
 		self
+	}
+
+	/// Declare `def` a type `schema` describes, with no rust type of its own,
+	/// replacing what it was declared as.
+	pub fn declare(&mut self, def: DefId, schema: ValueSchema) -> &mut Self {
+		self.declared.insert(def, schema);
+		self
+	}
+
+	/// This index with `declared` its only declared types, ie a package's own
+	/// where the world has declared another's.
+	pub fn with_declared(
+		mut self,
+		declared: impl IntoIterator<Item = (DefId, ValueSchema)>,
+	) -> Self {
+		self.declared = declared.into_iter().collect();
+		self
+	}
+
+	/// Every type declared by its schema alone.
+	pub fn declared(&self) -> &BTreeMap<DefId, ValueSchema> { &self.declared }
+
+	/// The declared type `name` names: its def id, or its def's name spelled
+	/// as a type, `Approach` for `com.example.crm#approach`. `None` where no
+	/// declared type is named so, or several are.
+	pub fn declared_named(&self, name: &str) -> Option<(&DefId, &ValueSchema)> {
+		if let Ok(def) = DefId::parse(name) {
+			return self.declared.get_key_value(&def);
+		}
+		let mut named = self
+			.declared
+			.iter()
+			.filter(|(def, _)| def.type_name() == name);
+		named.next().filter(|_| named.next().is_none())
 	}
 
 	/// Enter the authority a [`CrateRegistration`] declares into the world's
@@ -523,5 +564,26 @@ mod test {
 			.unwrap()
 			.type_id()
 			.xpect_eq(TypeId::of::<GroupSteerer>());
+	}
+
+	/// A declared type is named by its def id or as a type, and by nothing
+	/// where two are named alike.
+	#[crate::test]
+	fn names_a_declared_type() {
+		let harvest = def_id!("org.beetmania.farm#harvest");
+		let mut def_ids = DefIds::default();
+		def_ids.declare(harvest.clone(), ValueSchema::default());
+		let named = |def_ids: &DefIds, name: &str| {
+			def_ids.declared_named(name).map(|(def, _)| def.clone())
+		};
+		named(&def_ids, "Harvest").xpect_eq(Some(harvest.clone()));
+		named(&def_ids, harvest.as_str()).xpect_eq(Some(harvest.clone()));
+		named(&def_ids, "harvest").xpect_none();
+		def_ids.declare(
+			def_id!("org.beetmania.barn#harvest"),
+			ValueSchema::default(),
+		);
+		named(&def_ids, "Harvest").xpect_none();
+		named(&def_ids, harvest.as_str()).xpect_eq(Some(harvest));
 	}
 }

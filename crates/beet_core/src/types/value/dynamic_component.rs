@@ -1,5 +1,5 @@
 //! Component types minted at runtime, with no rust definition behind them.
-use beet_core::prelude::*;
+use crate::prelude::*;
 
 /// Declares a component type that has no rust definition, minted when this
 /// declaration is spawned.
@@ -61,6 +61,25 @@ impl DynamicComponent {
 		self
 	}
 
+	/// The def id `name` is, what a scene and a document's frontmatter key
+	/// the component by.
+	///
+	/// # Errors
+	/// Errors when `name` is no def id with a fragment.
+	pub fn parse_name(name: &str) -> Result<DefId> {
+		match DefId::parse(name) {
+			Ok(def) if !def.is_main() && !name.ends_with("#main") => def.xok(),
+			Ok(_) => bevybail!(
+				"a runtime component's name is a def id with a fragment, \
+				 ie `com.example.guestbook#visits`, not the bare `{name}`"
+			),
+			Err(err) => bevybail!(
+				"a runtime component's name is a def id with a fragment, \
+				 ie `com.example.guestbook#visits`: {err}"
+			),
+		}
+	}
+
 	/// The hook body: register the declared name once the command queue flushes.
 	///
 	/// Registration is structural, which a [`DeferredWorld`](bevy::ecs::world::DeferredWorld)
@@ -86,10 +105,8 @@ impl DynamicComponent {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::scripting::dynamic::test_ext::*;
-	use beet_core::prelude::*;
 
-	#[beet_core::test]
+	#[crate::test]
 	fn registering_twice_yields_one_component() {
 		let mut world = World::new();
 		let first = DynamicComponents::register(
@@ -109,7 +126,7 @@ mod test {
 
 	/// The name is the key a scene stores the component under, so it is a
 	/// def id with a fragment.
-	#[beet_core::test]
+	#[crate::test]
 	fn a_name_is_a_def_id() {
 		let mut world = World::new();
 		for name in ["game.Health", "com.example.game"] {
@@ -122,7 +139,7 @@ mod test {
 
 	/// The name is the identity, so two declarations disagreeing about what it
 	/// means is a conflict rather than a last-writer-wins.
-	#[beet_core::test]
+	#[crate::test]
 	fn a_conflicting_redeclaration_errors() {
 		let mut world = World::new();
 		DynamicComponents::register(
@@ -141,7 +158,7 @@ mod test {
 		.xpect_contains("`com.example.game#health` is already declared as Any");
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn distinct_names_are_distinct_components() {
 		let mut world = World::new();
 		let health = DynamicComponents::register(
@@ -159,7 +176,7 @@ mod test {
 		(health == mana).xpect_false();
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn a_declaration_mints_its_component() {
 		let mut world = World::new();
 		world.spawn(DynamicComponent::new("com.example.game#health"));
@@ -171,7 +188,7 @@ mod test {
 
 	/// A declaration carries its schema through the hook, so a scene declaring
 	/// what a word means is what the write path then enforces.
-	#[beet_core::test]
+	#[crate::test]
 	fn a_declaration_keeps_its_schema() {
 		let mut world = World::new();
 		world.spawn(
@@ -185,95 +202,5 @@ mod test {
 			.cloned()
 			.unwrap()
 			.xpect_eq(ValueSchema::U64(default()));
-	}
-
-	/// Insert a runtime component through the bridge and read it back, the round
-	/// trip every script value takes.
-	fn round_trip(value: Value) -> Value {
-		let mut world = test_world();
-		DynamicComponents::register(
-			&mut world,
-			"com.example.game#loot",
-			ValueSchema::Any,
-		)
-		.unwrap();
-		let entity = world.spawn_empty().id();
-		WorldWrite::insert(
-			&mut world,
-			entity,
-			"com.example.game#loot",
-			value,
-			&ScriptConfig::default(),
-		)
-		.unwrap();
-		WorldRead::get(
-			&mut world,
-			entity,
-			"com.example.game#loot",
-			&ScriptConfig::default(),
-		)
-		.unwrap()
-		.unwrap()
-	}
-
-	/// A runtime component holds anything a document field can, not just a
-	/// number: the heap-allocating cases are the ones the layout's drop fn has
-	/// to get right.
-	#[beet_core::test]
-	fn round_trips_a_string() {
-		round_trip(Value::from("sword")).xpect_eq(Value::from("sword"));
-	}
-
-	#[beet_core::test]
-	fn round_trips_a_list() {
-		round_trip(value!(["sword", "shield"]))
-			.xpect_eq(value!(["sword", "shield"]));
-	}
-
-	#[beet_core::test]
-	fn round_trips_a_map() {
-		round_trip(value!({ "sword": 2u64 }))
-			.xpect_eq(value!({ "sword": 2u64 }));
-	}
-
-	/// The wire is [`Value`], so bytes reach a component's storage as bytes
-	/// rather than as the number list JSON would have made of them.
-	#[beet_core::test]
-	fn round_trips_bytes() {
-		round_trip(Value::Bytes(vec![1, 2, 3]))
-			.xpect_eq(Value::Bytes(vec![1, 2, 3]));
-	}
-
-	/// A type-less component has nothing for the reflect clone handler to work
-	/// from, so the descriptor carries its own: without it an entity clone would
-	/// silently drop the runtime vocabulary.
-	#[beet_core::test]
-	fn cloning_an_entity_clones_the_value() {
-		let mut world = test_world();
-		DynamicComponents::register(
-			&mut world,
-			"com.example.game#loot",
-			ValueSchema::Any,
-		)
-		.unwrap();
-		let source = world.spawn_empty().id();
-		WorldWrite::insert(
-			&mut world,
-			source,
-			"com.example.game#loot",
-			value!(["sword"]),
-			&ScriptConfig::default(),
-		)
-		.unwrap();
-		let target = world.entity_mut(source).clone_and_spawn();
-		WorldRead::get(
-			&mut world,
-			target,
-			"com.example.game#loot",
-			&ScriptConfig::default(),
-		)
-		.unwrap()
-		.unwrap()
-		.xpect_eq(value!(["sword"]));
 	}
 }

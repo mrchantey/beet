@@ -301,20 +301,29 @@ impl Lowering<'_> {
 			)
 		};
 		match binding.address.component() {
-			Some(AddressComponent::Def(def)) => self
-				.parsers
-				.def_ids()
-				.registration(self.types, def)?
-				.ok_or_else(unregistered)?
-				.xmap(|_| def.clone())
-				.xok(),
+			Some(AddressComponent::Def(def)) => {
+				let def_ids = self.parsers.def_ids();
+				match def_ids.registration(self.types, def)?.is_some()
+					|| def_ids.declared().contains_key(def)
+				{
+					true => def.clone().xok(),
+					false => Err(unregistered()),
+				}
+			}
 			Some(AddressComponent::Named(name)) => {
-				let registration = ReflectName::new(name.clone())
+				let def_ids = self.parsers.def_ids();
+				match ReflectName::new(name.clone())
 					.carried_registration(self.types)
-					.ok_or_else(unregistered)?;
-				self.parsers
-					.def_ids()
-					.of(self.types, registration.type_id())
+				{
+					Some(registration) => {
+						def_ids.of(self.types, registration.type_id())
+					}
+					// a type the package declares by its schema alone
+					None => def_ids
+						.declared_named(name)
+						.map(|(def, _)| def.clone())
+						.ok_or_else(unregistered),
+				}
 			}
 			None => {
 				bevybail!("the binding `{}` names no type", binding.address)

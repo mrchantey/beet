@@ -29,6 +29,10 @@ pub const SELECT_DROPDOWN: ClassName = ClassName::new_static("select-dropdown");
 pub const SELECT_OPTION: ClassName = ClassName::new_static("select-option");
 /// The open panel's filter line, what its rows are refined by.
 pub const SELECT_FILTER: ClassName = ClassName::new_static("select-filter");
+/// A [`NarrowList`](crate::prelude::NarrowList), its controls and entries.
+pub const NARROW_LIST: ClassName = ClassName::new_static("narrow-list");
+/// The controls narrowing a [`NARROW_LIST`].
+pub const NARROW_FORM: ClassName = ClassName::new_static("narrow-form");
 pub const ERROR_TEXT: ClassName = ClassName::new_static("error-text");
 /// Named for the box rather than the `error` color role, which author content
 /// names freely, ie a palette swatch.
@@ -46,6 +50,22 @@ pub fn form_layout() -> Rule {
 		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
 		.with_value(style::properties::AlignItemsProp, AlignItems::Stretch)
 		.with_value(style::properties::RowGapProp, Length::Rem(1.0))
+}
+
+/// Narrowing controls - a row above the list they narrow, wrapping where it is
+/// too narrow for them, rather than [`form_layout`]'s stack, which would push
+/// the list off the screen.
+pub fn narrow_form() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(NARROW_FORM))
+		.with_value(style::properties::FlexDirectionProp, Direction::Horizontal)
+		.with_value(style::properties::FlexWrapProp, FlexWrap::Wrap)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Center)
+		.with_value(style::properties::ColumnGapProp, Length::Rem(1.0))
+		.with_value(style::properties::MarginProp, Spacing {
+			bottom: Length::Rem(1.0),
+			..Spacing::DEFAULT
+		})
 }
 
 /// Field `<label>` - the key sitting just above its control, medium weight so

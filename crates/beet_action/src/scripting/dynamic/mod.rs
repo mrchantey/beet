@@ -98,8 +98,8 @@
 //!
 //! ## Vocabulary
 //!
-//! [`DynamicComponent`] mints a component type with no rust definition behind
-//! it, holding a [`Value`](beet_core::prelude::Value), so a scene can add words
+//! [`DynamicComponent`](beet_core::prelude::DynamicComponent) mints a component
+//! type with no rust definition behind it, holding a [`Value`](beet_core::prelude::Value), so a scene can add words
 //! the engine never shipped and a script can read and write them exactly as it
 //! does a registered one. Its
 //! [`ValueSchema`](beet_core::prelude::ValueSchema) is what the word *means*:
@@ -112,13 +112,11 @@
 pub mod entity_id;
 
 mod component_ident;
-mod dynamic_component;
 mod world_bridge;
 mod world_call;
 mod world_read;
 mod world_write;
 pub use component_ident::*;
-pub use dynamic_component::*;
 pub use world_bridge::*;
 pub use world_call::*;
 pub use world_read::*;

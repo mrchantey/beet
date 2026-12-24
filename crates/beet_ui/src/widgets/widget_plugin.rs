@@ -63,6 +63,7 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		ColorField,
 		RecordChanges,
 		RecordName,
+		NarrowList,
 	)>()
 	.register_type::<super::record_action::RecordAction>();
 	// a form's controls follow their fields wherever a form renders, a
