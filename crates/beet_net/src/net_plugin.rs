@@ -35,9 +35,10 @@ impl Plugin for NetPlugin {
 		// local store; native std only, since it spawns a child process
 		#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 		app.register_type::<crate::prelude::Command>();
-		// a browser's tabs, and the declaration of one driven through WebDriver
+		// a browser's tabs, the functions asked of a page, and the declaration
+		// of a browser driven through WebDriver
 		#[cfg(feature = "page")]
-		app.register_type::<Tab>();
+		app.install_types::<PagePlugin>().register_type::<Tab>();
 		#[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 		app.register_type::<webdriver::WebDriverBrowser>();
 		// account declarations load in every build; their PDS needs `atproto`

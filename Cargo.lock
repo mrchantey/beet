@@ -1220,6 +1220,7 @@ dependencies = [
  "beet",
  "beet_action",
  "beet_av",
+ "beet_browser",
  "beet_core",
  "beet_extra",
  "beet_factory",
@@ -1301,6 +1302,22 @@ dependencies = [
  "opus",
  "rubato",
  "sonora",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
+name = "beet_browser"
+version = "0.0.9"
+dependencies = [
+ "beet_core",
+ "beet_infra",
+ "beet_net",
+ "beet_scene",
+ "bevy",
+ "js-sys",
+ "send_wrapper",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

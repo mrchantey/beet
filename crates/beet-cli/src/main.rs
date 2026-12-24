@@ -51,3 +51,11 @@ pub async fn respond(
 ) -> wasm_bindgen::JsValue {
 	ServiceWorkerEntry::respond(request, warm).await
 }
+
+/// A browser extension's entry, exported for its background script to call once
+/// ([`ExtensionEntry::run`]).
+#[cfg(all(target_arch = "wasm32", feature = "web_extension"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn run_extension(package: String) {
+	ExtensionEntry::run(&package).await
+}

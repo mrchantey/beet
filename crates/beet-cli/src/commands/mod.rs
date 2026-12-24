@@ -1,6 +1,8 @@
 //! The individual `beet` CLI commands, each implemented as an action.
 
 mod analytics;
+#[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
+mod build_extension;
 mod build_runtimes;
 mod check;
 pub(crate) mod compile;
@@ -38,6 +40,8 @@ mod wasm_boot_check;
 mod wasm_render_check;
 
 pub use analytics::*;
+#[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
+pub use build_extension::*;
 pub use build_runtimes::*;
 pub use check::*;
 pub use compile::*;
@@ -97,6 +101,8 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<ExportPdf>()
 			.register_type::<SyncStores>()
 			.register_type::<CaptureScreenshot>();
+		#[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
+		app.register_type::<BuildExtension>();
 		#[cfg(feature = "qrcode")]
 		app.register_type::<QrCode>();
 		#[cfg(all(feature = "vector", not(target_arch = "wasm32")))]

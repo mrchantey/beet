@@ -19,6 +19,8 @@ mod winit_pacing;
 pub use beet_action as action;
 #[cfg(feature = "av")]
 pub use beet_av as av;
+#[cfg(feature = "extension")]
+pub use beet_browser as browser;
 pub use beet_core as core;
 pub use beet_core::cross_log;
 pub use beet_core::cross_log_error;
@@ -99,6 +101,8 @@ pub mod prelude {
 	pub use crate::ui::prelude::*;
 	#[cfg(feature = "vector")]
 	pub use crate::vector::prelude::*;
+	#[cfg(feature = "extension")]
+	pub use crate::browser::prelude::*;
 	#[cfg(any(
 		feature = "router",
 		feature = "router_render",

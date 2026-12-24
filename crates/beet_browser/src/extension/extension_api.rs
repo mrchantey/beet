@@ -1,0 +1,290 @@
+use beet_core::exports::async_channel;
+use beet_core::prelude::*;
+use js_sys::Function;
+use js_sys::JSON;
+use js_sys::Object;
+use js_sys::Reflect;
+use std::cell::Cell;
+use std::rc::Rc;
+use wasm_bindgen::prelude::*;
+
+/// What both browsers call `browser`, which `background.js` names in Chromium.
+#[wasm_bindgen]
+extern "C" {
+	/// One of the browser's events.
+	#[derive(Clone)]
+	type ApiEvent;
+	#[wasm_bindgen(method, js_name = addListener)]
+	fn add_listener(this: &ApiEvent, listener: &Function);
+	#[wasm_bindgen(method, js_name = removeListener)]
+	fn remove_listener(this: &ApiEvent, listener: &Function);
+
+	#[wasm_bindgen(thread_local_v2, js_namespace = ["browser", "tabs"], js_name = onCreated)]
+	static TAB_CREATED: ApiEvent;
+	#[wasm_bindgen(thread_local_v2, js_namespace = ["browser", "tabs"], js_name = onUpdated)]
+	static TAB_UPDATED: ApiEvent;
+	#[wasm_bindgen(thread_local_v2, js_namespace = ["browser", "tabs"], js_name = onRemoved)]
+	static TAB_REMOVED: ApiEvent;
+	#[wasm_bindgen(thread_local_v2, js_namespace = ["browser", "permissions"], js_name = onAdded)]
+	static SITE_ADDED: ApiEvent;
+	#[wasm_bindgen(thread_local_v2, js_namespace = ["browser", "permissions"], js_name = onRemoved)]
+	static SITE_REMOVED: ApiEvent;
+
+	#[wasm_bindgen(js_namespace = ["browser", "tabs"], js_name = get, catch)]
+	async fn tabs_get(tab: i32) -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "tabs"], js_name = query, catch)]
+	async fn tabs_query(filter: &JsValue) -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "tabs"], js_name = create, catch)]
+	async fn tabs_create(options: &JsValue) -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "tabs"], js_name = update, catch)]
+	async fn tabs_update(
+		tab: i32,
+		options: &JsValue,
+	) -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "tabs"], js_name = remove, catch)]
+	async fn tabs_remove(tab: i32) -> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "tabs"], js_name = connect, catch)]
+	fn tabs_connect(tab: i32, options: &JsValue) -> Result<Port, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "permissions"], js_name = contains, catch)]
+	async fn permissions_contains(filter: &JsValue)
+	-> Result<JsValue, JsValue>;
+	#[wasm_bindgen(js_namespace = ["browser", "scripting"], js_name = executeScript, catch)]
+	async fn execute_script(options: &JsValue) -> Result<JsValue, JsValue>;
+
+	/// One end of a channel to a page's script.
+	type Port;
+	#[wasm_bindgen(method, getter, js_name = onMessage)]
+	fn on_message(this: &Port) -> ApiEvent;
+	#[wasm_bindgen(method, getter, js_name = onDisconnect)]
+	fn on_disconnect(this: &Port) -> ApiEvent;
+	#[wasm_bindgen(method)]
+	fn disconnect(this: &Port);
+}
+
+/// The browsers' extension apis, each value plain data.
+pub(super) struct ExtensionApi;
+
+impl ExtensionApi {
+	/// Whether this runtime is an extension's.
+	pub fn is_available() -> bool {
+		Reflect::get(&js_sys::global(), &"browser".into())
+			.and_then(|browser| Reflect::get(&browser, &"scripting".into()))
+			.is_ok_and(|scripting| scripting.is_object())
+	}
+
+	/// The tab `tab`, `None` once it has closed.
+	pub async fn tab(tab: i32) -> Option<ApiTab> {
+		// refused for no reason but a tab that is not there
+		let tab = tabs_get(tab).await.ok()?;
+		ApiTab::from_js(&tab).ok()
+	}
+
+	/// Every tab open.
+	pub async fn tabs() -> Result<Vec<ApiTab>> {
+		js_sys::Array::from(&answer(tabs_query(&Object::new().into()).await)?)
+			.iter()
+			.map(|tab| ApiTab::from_js(&tab))
+			.collect()
+	}
+
+	/// Open a tab at `url`, in front where `active`.
+	pub async fn create(url: &str, active: bool) -> Result<i32> {
+		let options = to_js(&value!({ "url": url, "active": active }))?;
+		ApiTab::from_js(&answer(tabs_create(&options).await)?)?
+			.id
+			.xok()
+	}
+
+	/// Send `tab` to `url`.
+	pub async fn navigate(tab: i32, url: &str) -> Result {
+		answer(tabs_update(tab, &to_js(&value!({ "url": url }))?).await)?;
+		Ok(())
+	}
+
+	/// Close `tab`.
+	pub async fn close(tab: i32) -> Result {
+		answer(tabs_remove(tab).await)?;
+		Ok(())
+	}
+
+	/// Whether the extension holds `pattern`, a site's match pattern.
+	pub async fn is_shared(pattern: &str) -> Result<bool> {
+		let filter = to_js(&value!({ "origins": [pattern] }))?;
+		answer(permissions_contains(&filter).await)?
+			.is_truthy()
+			.xok()
+	}
+
+	/// Put the extension's file `path` in `tab`'s page, in the isolated world.
+	pub async fn execute_file(tab: i32, path: &str) -> Result {
+		let options =
+			to_js(&value!({ "target": { "tabId": tab }, "files": [path] }))?;
+		answer(execute_script(&options).await)?;
+		Ok(())
+	}
+
+	/// Run `func` in `tab`'s page, in the isolated world unless `main`,
+	/// answering the text it does, `None` where the page left first.
+	pub async fn execute(
+		tab: i32,
+		main: bool,
+		func: &Function,
+		args: Value,
+	) -> Result<Option<String>> {
+		let options = to_js(&value!({
+			"target": { "tabId": tab },
+			"world": match main { true => "MAIN", false => "ISOLATED" },
+			"args": args,
+		}))?;
+		Reflect::set(&options, &"func".into(), func).map_jserr()?;
+		let results =
+			js_sys::Array::from(&answer(execute_script(&options).await)?);
+		Reflect::get(&results.get(0), &"result".into())
+			.ok()
+			.and_then(|result| result.as_string())
+			.xok()
+	}
+
+	/// The function `name` as `functions.js` holds it for `realm`, `None`
+	/// where the build wrote no such one.
+	pub fn function(name: &str, realm: &str) -> Option<Function> {
+		["beetFunctions", name, realm]
+			.into_iter()
+			.try_fold(JsValue::from(js_sys::global()), |held, key| {
+				Reflect::get(&held, &key.into()).ok()
+			})?
+			.dyn_into()
+			.ok()
+	}
+
+	/// Call `func` as any tab opens, moves or closes and as any site is shared
+	/// or taken back.
+	pub fn on_tabs(func: impl 'static + Clone + Fn()) -> Vec<ApiListener> {
+		[
+			TAB_CREATED.with(Clone::clone),
+			TAB_UPDATED.with(Clone::clone),
+			TAB_REMOVED.with(Clone::clone),
+			SITE_ADDED.with(Clone::clone),
+			SITE_REMOVED.with(Clone::clone),
+		]
+		.into_iter()
+		.map(|event| ApiListener::new(event, func.clone()))
+		.collect()
+	}
+}
+
+/// A tab as its browser tells of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ApiTab {
+	pub id: i32,
+	/// Where it is, `None` on a site the extension does not hold.
+	pub url: Option<SmolStr>,
+	pub title: SmolStr,
+	/// Whether its document has loaded.
+	pub loaded: bool,
+}
+
+impl ApiTab {
+	fn from_js(tab: &JsValue) -> Result<Self> {
+		let field = |name: &str| Reflect::get(tab, &name.into()).map_jserr();
+		let text = |name: &str| field(name)?.as_string().xok::<BevyError>();
+		Self {
+			id: field("id")?
+				.as_f64()
+				.ok_or_else(|| bevyhow!("the browser named a tab by no id"))?
+				as i32,
+			url: text("url")?
+				.filter(|url| !url.is_empty())
+				.map(SmolStr::from),
+			title: text("title")?.unwrap_or_default().into(),
+			loaded: text("status")?.as_deref() == Some("complete"),
+		}
+		.xok()
+	}
+}
+
+/// A listener on one of the browser's events, taken off on drop.
+pub(super) struct ApiListener {
+	event: ApiEvent,
+	closure: Closure<dyn Fn()>,
+}
+
+impl ApiListener {
+	fn new(event: ApiEvent, func: impl 'static + Fn()) -> Self {
+		let closure = Closure::wrap(Box::new(func) as Box<dyn Fn()>);
+		event.add_listener(closure.as_ref().unchecked_ref());
+		Self { event, closure }
+	}
+}
+
+impl Drop for ApiListener {
+	fn drop(&mut self) {
+		self.event
+			.remove_listener(self.closure.as_ref().unchecked_ref());
+	}
+}
+
+/// A channel to the script in a tab's page, which tells of each change to the
+/// document it is in. Closed on drop, and by the page as that document goes.
+pub(super) struct ApiPort {
+	port: Port,
+	closed: Rc<Cell<bool>>,
+	_listeners: [ApiListener; 2],
+}
+
+impl ApiPort {
+	/// Open one to `tab`, ticking `ticker` as the page changes or leaves.
+	pub fn connect(
+		tab: i32,
+		ticker: async_channel::Sender<()>,
+	) -> Result<Self> {
+		let port = tabs_connect(tab, &to_js(&value!({ "frameId": 0 }))?)
+			.map_err(api_error)?;
+		let closed = Rc::new(Cell::new(false));
+		let _listeners = [
+			ApiListener::new(port.on_message(), {
+				let ticker = ticker.clone();
+				move || {
+					ticker.try_send(()).ok();
+				}
+			}),
+			ApiListener::new(port.on_disconnect(), {
+				let closed = closed.clone();
+				move || {
+					closed.set(true);
+					ticker.try_send(()).ok();
+				}
+			}),
+		];
+		Self {
+			port,
+			closed,
+			_listeners,
+		}
+		.xok()
+	}
+
+	/// Whether the page has closed its end.
+	pub fn is_closed(&self) -> bool { self.closed.get() }
+}
+
+impl Drop for ApiPort {
+	fn drop(&mut self) { self.port.disconnect(); }
+}
+
+fn to_js(value: &Value) -> Result<JsValue> {
+	JSON::parse(&value.to_json_string()).map_jserr()
+}
+
+fn answer(answer: Result<JsValue, JsValue>) -> Result<JsValue> {
+	answer.map_err(api_error)
+}
+
+/// What the browser refused with.
+fn api_error(err: JsValue) -> BevyError {
+	let message = Reflect::get(&err, &"message".into())
+		.ok()
+		.and_then(|message| message.as_string())
+		.unwrap_or_else(|| format!("{err:?}"));
+	bevyhow!("the browser refused: {message}")
+}

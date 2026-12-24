@@ -1,0 +1,7 @@
+<Package name="page-suite" version="0.0.1">
+	<Runtime name="page-suite" platform="browser" features=["web_extension_test"]/>
+</Package>
+<BrowserExtension title="Page suite" gecko_id="page-suite@example.org" sites=["http://127.0.0.1/*"]/>
+<Router>
+	<PageSuite/>
+</Router>

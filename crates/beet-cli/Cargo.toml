@@ -96,7 +96,7 @@ voice_rig = ["voice", "beet/voice_rig"]
 # tags from the same build rather than needing a feature of its own.
 # `beet/site_images` derives an `<IconSet/>`'s files and a `<SocialCards/>`
 # set, which the deploy's and the `assets` verb's `<Derive/>` regenerate.
-infra = ["beet/cloudflare_block", "beet/lambda_block", "beet/scheduled_job_block", "beet/lightsail_block", "beet/fargate_block", "aws", "beet/mail", "beet/site_images"]
+infra = ["beet/cloudflare_block", "beet/lambda_block", "beet/scheduled_job_block", "beet/lightsail_block", "beet/fargate_block", "aws", "beet/mail", "beet/site_images", "beet/extension_build"]
 # Where a process runs: the `host`, `sandbox` and `container` environments, so
 # one `beet` binary runs `examples/infra/environments.bsx`. Run with:
 # `cargo run -p beet-cli --features environments -- --entry=examples/infra/environments.bsx sandbox provision`.
@@ -218,6 +218,13 @@ web_min = ["web", "beet/compile"]
 # it carries no compiler. Exports `respond`, which its script calls. Build with:
 # `just build-wasm-sw`.
 web_sw = ["web"]
+# A browser extension's background: the `web` base linking a package its build
+# compiled, so no compiler, and the providers over the browser's extension apis.
+# Exports `run_extension`, which its script calls. Built by a package's
+# `beet build-extension`.
+web_extension = ["web", "beet/extension"]
+# The same holding `<PageSuite/>`, what `just test-extension` installs.
+web_extension_test = ["web_extension", "beet/testing"]
 # `beet-ui.wasm`, the editor middle: the browser binary plus the scripting seam
 # (`beet/scripting`: the engine-agnostic `Script` and the `bx:event:<event>` runner),
 # so the scene editor runs in the tab and a page's event scripts run there. The
