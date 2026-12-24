@@ -42,15 +42,18 @@ impl InputAction {
 }
 
 impl WebElement {
+	const SCROLL_INTO_VIEW: PageFunction = PageFunction::new(
+		"beet/scroll-into-view",
+		"function(){ this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'}); }",
+	);
+	const FOCUS: PageFunction =
+		PageFunction::new("beet/focus", "function(){ this.focus(); }");
+
 	/// Click the element's center. Hit-testing applies: a covered or invisible
 	/// element does not receive the click.
 	pub async fn click(&self) -> Result {
 		// a pointer cannot reach what is out of view
-		self.read(
-			"function(){ this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'}); }",
-			default(),
-		)
-		.await?;
+		self.read(Self::SCROLL_INTO_VIEW, default()).await?;
 		self.input(vec![
 			InputAction::MovePointer(self.node().clone()),
 			InputAction::PressPointer,
@@ -64,7 +67,7 @@ impl WebElement {
 	/// popup no key action reaches in a headless browser (a `<select>`), so
 	/// the keys that follow land on the control closed.
 	pub async fn focus(&self) -> Result {
-		self.read("function(){ this.focus(); }", default()).await?;
+		self.read(Self::FOCUS, default()).await?;
 		Ok(())
 	}
 

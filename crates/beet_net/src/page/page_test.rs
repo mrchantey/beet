@@ -207,7 +207,10 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 			value!({"text": "a \"quote\"", "list": [1, 2.5, null, true]});
 		page.call(
 			Realm::Page,
-			"function(first, second){ return [count, first, second]; }",
+			PageFunction::new(
+				"suite/arguments",
+				"function(first, second){ return [count, first, second]; }",
+			),
 			vec![args.clone(), "two".into()],
 		)
 		.await
@@ -217,7 +220,10 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 			.await
 			.call(
 				Realm::Page,
-				"async function(suffix){ return this.tagName + suffix; }",
+				PageFunction::new(
+					"suite/element",
+					"async function(suffix){ return this.tagName + suffix; }",
+				),
 				vec!["!".into()],
 			)
 			.await
@@ -231,7 +237,10 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 			.xpect_contains("boom");
 		page.call(
 			Realm::Page,
-			"function(){ return Promise.reject(new Error('bang')); }",
+			PageFunction::new(
+				"suite/reject",
+				"function(){ return Promise.reject(new Error('bang')); }",
+			),
 			default(),
 		)
 		.await
@@ -305,12 +314,7 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 			.xpect_contains("#never");
 		// an element waits as long as the page it was found from
 		let start = Instant::now();
-		hasty
-			.find("em")
-			.await
-			.try_find("#never")
-			.await
-			.unwrap_err();
+		hasty.find("em").await.try_find("#never").await.unwrap_err();
 		(start.elapsed() < page.timeout()).xpect_true();
 		let start = Instant::now();
 		page.try_find("li[").await.unwrap_err();
@@ -376,7 +380,12 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 			.xpect_eq(value!("a lie"));
 		if !page.supports(PageAbility::IsolatedRealm) {
 			Self::refuses(
-				page.call(Realm::Beet, "function(){}", default()).await,
+				page.call(
+					Realm::Beet,
+					PageFunction::new("suite/refused", "function(){}"),
+					default(),
+				)
+				.await,
 				PageAbility::IsolatedRealm,
 			);
 			Self::refuses(
@@ -405,7 +414,10 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 			.xpect_eq(value!("undefined"));
 		page.call(
 			Realm::Beet,
-			"function(){ document.body.dataset.by = beets; }",
+			PageFunction::new(
+				"suite/realm",
+				"function(){ document.body.dataset.by = beets; }",
+			),
 			default(),
 		)
 		.await
@@ -513,7 +525,10 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		input
 			.call(
 				Realm::Page,
-				"function(){ this.setSelectionRange(0, 0); }",
+				PageFunction::new(
+					"suite/caret",
+					"function(){ this.setSelectionRange(0, 0); }",
+				),
 				default(),
 			)
 			.await
@@ -658,6 +673,14 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		let png = |shot: &bytes::Bytes| {
 			shot.starts_with(&[0x89, b'P', b'N', b'G']).xpect_true();
 		};
+		match page.supports(PageAbility::Evaluate) {
+			true => {
+				page.evaluate("1 + 1").await.unwrap().xpect_eq(value!(2));
+			}
+			false => {
+				Self::refuses(page.evaluate("1").await, PageAbility::Evaluate)
+			}
+		}
 		match page.supports(PageAbility::Viewport) {
 			true => {
 				page.set_viewport(640, 480).await.unwrap();

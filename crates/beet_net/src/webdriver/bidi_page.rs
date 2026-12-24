@@ -158,7 +158,7 @@ impl BidiPage {
 		limit: Option<u32>,
 	) -> Result<Vec<NodeRef>> {
 		let located = self
-			.call_encoded(Realm::Beet, Locator::TEXT_FUNCTION, None, vec![
+			.call_encoded(Realm::Beet, Locator::FIND_TEXT.source(), None, vec![
 				value!({"type": "string", "value": text}),
 				within
 					.map(shared_ref)
@@ -293,7 +293,7 @@ impl PageProvider for BidiPage {
 	fn call(
 		&self,
 		realm: Realm,
-		function: SmolStr,
+		function: PageFunction,
 		this: Option<NodeRef>,
 		args: Vec<Value>,
 	) -> SendBoxedFuture<Result<Value>> {
@@ -301,7 +301,7 @@ impl PageProvider for BidiPage {
 		Box::pin(async move {
 			page.call_encoded(
 				realm,
-				&function,
+				function.source(),
 				this.as_ref().map(shared_ref),
 				args.iter().map(bidi_value::from_json).collect(),
 			)

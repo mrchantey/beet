@@ -29,6 +29,14 @@
 //! and a provider asked for what it lacks answers
 //! [`BrowserError::Unsupported`]. Every provider passes one suite, `page_test`.
 //!
+//! # Functions
+//!
+//! What a page is asked to run is a [`PageFunction`], declared beside its
+//! caller, so a provider may hold every function it will ever call. Text sent
+//! to run is [`Page::evaluate`], which only a provider driving the browser
+//! from outside has, [`PageAbility::Evaluate`]: a test's to use, never an
+//! adapter's.
+//!
 //! # Realms
 //!
 //! A page's own scripts may redefine any global they can reach, the DOM's
@@ -50,6 +58,7 @@ mod locator;
 #[cfg(any(test, feature = "testing"))]
 mod matchers;
 mod page;
+mod page_function;
 mod page_provider;
 #[cfg(any(test, feature = "testing"))]
 pub mod page_test;
@@ -69,6 +78,7 @@ pub use frame_browser::*;
 pub use input::*;
 pub use locator::*;
 pub use page::*;
+pub use page_function::*;
 pub use page_provider::*;
 pub use screenshot::*;
 pub(crate) use watched_nodes::*;

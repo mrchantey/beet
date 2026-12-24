@@ -223,7 +223,7 @@ impl PageWindow {
 					.xok()
 			}
 			Locator::Text(text) => self
-				.function(Locator::TEXT_FUNCTION)?
+				.function(Locator::FIND_TEXT.source())?
 				.call3(
 					&JsValue::UNDEFINED,
 					&text.as_str().into(),
@@ -377,7 +377,9 @@ impl PageProvider for WindowPage {
 		}
 	}
 
-	fn supports(&self, _ability: PageAbility) -> bool { false }
+	fn supports(&self, ability: PageAbility) -> bool {
+		ability == PageAbility::Evaluate
+	}
 
 	fn navigate(&self, url: &Url) -> SendBoxedFuture<Result> {
 		let url = url.clone();
@@ -406,7 +408,7 @@ impl PageProvider for WindowPage {
 	fn call(
 		&self,
 		realm: Realm,
-		function: SmolStr,
+		function: PageFunction,
 		this: Option<NodeRef>,
 		args: Vec<Value>,
 	) -> SendBoxedFuture<Result<Value>> {
@@ -429,7 +431,7 @@ impl PageProvider for WindowPage {
 				.unchecked_into::<Array>();
 			let answer = page
 				.0
-				.function(&function)?
+				.function(function.source())?
 				.apply(&this, &args)
 				.map_err(script_error)?;
 			page.0.settle(answer).await

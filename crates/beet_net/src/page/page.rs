@@ -27,6 +27,11 @@ impl core::fmt::Debug for Page {
 }
 
 impl Page {
+	const TITLE: PageFunction =
+		PageFunction::new("beet/title", "function(){ return document.title; }");
+	const URL: PageFunction =
+		PageFunction::new("beet/url", "function(){ return location.href; }");
+
 	/// The erased handle over `provider`.
 	pub fn new(provider: impl PageProvider) -> Self {
 		Self {
@@ -76,21 +81,21 @@ impl Page {
 	}
 
 	/// Run a script among the page's own globals, answering its completion
-	/// value as plain data, any promise awaited: what [`value!`] builds
-	/// compares with it directly. An exception is an error carrying its text.
+	/// value as [`Self::call`] answers: what [`value!`] builds compares with it
+	/// directly. Refused without [`PageAbility::Evaluate`].
 	pub async fn evaluate(&self, script: &str) -> Result<Value> {
 		self.provider.evaluate(Realm::Page, script.into()).await
 	}
 
-	/// Call a JavaScript `function` with `args`, answering as
-	/// [`Self::evaluate`] does.
+	/// Call `function` with `args`, any promise it returns awaited, answering
+	/// as plain data. An exception is an error carrying its text.
 	pub async fn call(
 		&self,
 		realm: Realm,
-		function: &str,
+		function: PageFunction,
 		args: Vec<Value>,
 	) -> Result<Value> {
-		self.provider.call(realm, function.into(), None, args).await
+		self.provider.call(realm, function, None, args).await
 	}
 
 	/// The realm the handles read through: Beet's own where the provider has
@@ -104,15 +109,11 @@ impl Page {
 
 	/// The document title.
 	pub async fn title(&self) -> Result<String> {
-		self.call(
-			self.reading_realm(),
-			"function(){ return document.title; }",
-			default(),
-		)
-		.await?
-		.as_str()
-		.map(str::to_string)
-		.map_err(|_| bevyhow!("missing document title"))
+		self.call(self.reading_realm(), Self::TITLE, default())
+			.await?
+			.as_str()
+			.map(str::to_string)
+			.map_err(|_| bevyhow!("missing document title"))
 	}
 
 	/// The page's url, auto-waiting through a navigation: a page mid-navigation
@@ -174,15 +175,11 @@ impl Page {
 
 	/// One `location.href` read, the probe both url methods poll.
 	async fn read_url(&self) -> Result<String> {
-		self.call(
-			self.reading_realm(),
-			"function(){ return location.href; }",
-			default(),
-		)
-		.await?
-		.as_str()
-		.map(str::to_string)
-		.map_err(|_| bevyhow!("missing location.href value"))
+		self.call(self.reading_realm(), Self::URL, default())
+			.await?
+			.as_str()
+			.map(str::to_string)
+			.map_err(|_| bevyhow!("missing location.href value"))
 	}
 
 	/// The element at a node this page's provider named, ie a

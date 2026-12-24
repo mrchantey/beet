@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// How a node is found: a css selector where one is written as text, ie
@@ -23,7 +24,7 @@ impl Locator {
 	/// Finds the nodes of [`Self::Text`], the same in every provider since
 	/// browsers differ in having their own: called with the text, the root to
 	/// search below or null for the document's body, and how many to answer.
-	pub(crate) const TEXT_FUNCTION: &'static str = "function(text, root, limit){
+	pub(crate) const FIND_TEXT: PageFunction = PageFunction::new("beet/find-text", "function(text, root, limit){
 		const read = (node) => node.innerText ?? node.textContent;
 		const shows = (node) => {
 			const range = document.createRange();
@@ -41,7 +42,7 @@ impl Locator {
 		for (const child of (root ?? document.body ?? document.documentElement).children)
 			search(child);
 		return found.slice(0, limit);
-	}";
+	}");
 
 	/// The elements matching a css selector.
 	pub fn css(selector: impl Into<SmolStr>) -> Self {

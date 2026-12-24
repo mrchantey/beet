@@ -31,13 +31,12 @@ pub trait PageProvider: 'static + Send + Sync {
 		limit: Option<u32>,
 	) -> SendBoxedFuture<Result<Vec<NodeRef>>>;
 
-	/// Call `function`, the source of a JavaScript `function` expression, with
-	/// `this` bound to a node, awaiting any promise it returns. Its answer is
-	/// plain data, whatever is not becoming null.
+	/// Call `function` with `this` bound to a node, awaiting any promise it
+	/// returns. Its answer is plain data, whatever is not becoming null.
 	fn call(
 		&self,
 		realm: Realm,
-		function: SmolStr,
+		function: PageFunction,
 		this: Option<NodeRef>,
 		args: Vec<Value>,
 	) -> SendBoxedFuture<Result<Value>>;
@@ -46,9 +45,11 @@ pub trait PageProvider: 'static + Send + Sync {
 	/// [`Self::call`] answers.
 	fn evaluate(
 		&self,
-		realm: Realm,
-		script: SmolStr,
-	) -> SendBoxedFuture<Result<Value>>;
+		_realm: Realm,
+		_script: SmolStr,
+	) -> SendBoxedFuture<Result<Value>> {
+		BrowserError::refuse(self, PageAbility::Evaluate)
+	}
 
 	/// Send pointer and key actions, in order.
 	fn input(&self, actions: Vec<InputAction>) -> SendBoxedFuture<Result>;
@@ -92,6 +93,8 @@ pub enum PageAbility {
 	/// [`PageProvider::input`] still sends the same events, which a site may
 	/// ignore.
 	TrustedInput,
+	/// [`PageProvider::evaluate`], any text run as code.
+	Evaluate,
 	/// [`Realm::Beet`], a world the page can neither see nor alter.
 	IsolatedRealm,
 	/// [`Locator::Role`].
@@ -108,8 +111,9 @@ pub enum PageAbility {
 
 impl PageAbility {
 	/// Every ability.
-	pub const ALL: [Self; 7] = [
+	pub const ALL: [Self; 8] = [
 		Self::TrustedInput,
+		Self::Evaluate,
 		Self::IsolatedRealm,
 		Self::RoleLocator,
 		Self::Screenshot,

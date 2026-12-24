@@ -62,24 +62,24 @@ impl WebElement {
 			.unwrap_or_else(|err| panic!("{err}"))
 	}
 
-	/// Call a JavaScript `function` with `this` bound to the element, answering
+	/// Call `function` with `this` bound to the element, answering
 	/// as [`Page::call`] does.
 	pub async fn call(
 		&self,
 		realm: Realm,
-		function: &str,
+		function: PageFunction,
 		args: Vec<Value>,
 	) -> Result<Value> {
 		self.page
 			.provider()
-			.call(realm, function.into(), Some(self.node.clone()), args)
+			.call(realm, function, Some(self.node.clone()), args)
 			.await
 	}
 
 	/// [`Self::call`] through the realm the handles read by.
 	pub(super) async fn read(
 		&self,
-		function: &str,
+		function: PageFunction,
 		args: Vec<Value>,
 	) -> Result<Value> {
 		self.call(self.page.reading_realm(), function, args).await
@@ -87,40 +87,30 @@ impl WebElement {
 
 	/// Get an attribute value (None if absent).
 	pub async fn get_attribute(&self, name: &str) -> Result<Option<String>> {
-		self.read("function(name){ return this.getAttribute(name); }", vec![
-			name.into(),
-		])
-		.await?
-		.xmap(optional_text)
-		.xok()
+		self.read(Self::GET_ATTRIBUTE, vec![name.into()])
+			.await?
+			.xmap(optional_text)
+			.xok()
 	}
 
 	/// Set an attribute value.
 	pub async fn set_attribute(&self, name: &str, value: &str) -> Result {
-		self.read(
-			"function(name, value){ this.setAttribute(name, value); }",
-			vec![name.into(), value.into()],
-		)
-		.await?;
+		self.read(Self::SET_ATTRIBUTE, vec![name.into(), value.into()])
+			.await?;
 		Ok(())
 	}
 
 	/// Remove an attribute if present.
 	pub async fn remove_attribute(&self, name: &str) -> Result {
-		self.read("function(name){ this.removeAttribute(name); }", vec![
-			name.into(),
-		])
-		.await?;
+		self.read(Self::REMOVE_ATTRIBUTE, vec![name.into()]).await?;
 		Ok(())
 	}
 
 	/// Get a JavaScript property as the page's own scripts see it, one they
 	/// defined included, as plain data.
 	pub async fn get_property(&self, name: &str) -> Result<Value> {
-		self.call(Realm::Page, "function(name){ return this[name]; }", vec![
-			name.into(),
-		])
-		.await
+		self.call(Realm::Page, Self::GET_PROPERTY, vec![name.into()])
+			.await
 	}
 
 	/// Set a JavaScript property as the page's own scripts do, answering what
@@ -130,17 +120,13 @@ impl WebElement {
 		name: &str,
 		value: Value,
 	) -> Result<Value> {
-		self.call(
-			Realm::Page,
-			"function(name, value){ this[name] = value; return this[name]; }",
-			vec![name.into(), value],
-		)
-		.await
+		self.call(Realm::Page, Self::SET_PROPERTY, vec![name.into(), value])
+			.await
 	}
 
 	/// The element's `innerHTML`.
 	pub async fn inner_html(&self) -> Result<String> {
-		self.read("function(){ return this.innerHTML; }", default())
+		self.read(Self::INNER_HTML, default())
 			.await?
 			.xmap(optional_text)
 			.ok_or_else(|| bevyhow!("the element has no innerHTML"))
@@ -148,16 +134,13 @@ impl WebElement {
 
 	/// Set the element's `innerHTML`.
 	pub async fn set_inner_html(&self, html: &str) -> Result {
-		self.read("function(html){ this.innerHTML = html; }", vec![
-			html.into(),
-		])
-		.await?;
+		self.read(Self::SET_INNER_HTML, vec![html.into()]).await?;
 		Ok(())
 	}
 
 	/// The element's text as it is rendered, its `innerText`.
 	pub async fn inner_text(&self) -> Result<String> {
-		self.read("function(){ return this.innerText; }", default())
+		self.read(Self::INNER_TEXT, default())
 			.await?
 			.xmap(optional_text)
 			.ok_or_else(|| bevyhow!("the element has no innerText"))
@@ -165,16 +148,13 @@ impl WebElement {
 
 	/// Set the element's `innerText`.
 	pub async fn set_inner_text(&self, text: &str) -> Result {
-		self.read("function(text){ this.innerText = text; }", vec![
-			text.into(),
-		])
-		.await?;
+		self.read(Self::SET_INNER_TEXT, vec![text.into()]).await?;
 		Ok(())
 	}
 
 	/// The element's `textContent`, rendered or not.
 	pub async fn text_content(&self) -> Result<Option<String>> {
-		self.read("function(){ return this.textContent; }", default())
+		self.read(Self::TEXT_CONTENT, default())
 			.await?
 			.xmap(optional_text)
 			.xok()
@@ -184,22 +164,12 @@ impl WebElement {
 	/// The layout-assertion primitive: an overlay proves itself by overlapping
 	/// the box it covers, a squeezed column by its width.
 	pub async fn bounding_rect(&self) -> Result<Rect> {
-		self.rect(
-			"function(){ const box = this.getBoundingClientRect(); \
-			 return [box.left, box.top, box.right, box.bottom]; }",
-		)
-		.await
+		self.rect(Self::BOUNDING_RECT).await
 	}
 
 	/// Capture just this element as png bytes, scrolled into view or not.
 	pub async fn screenshot(&self) -> Result<Bytes> {
-		let clip = self
-			.rect(
-				"function(){ const box = this.getBoundingClientRect(); \
-				 return [box.left + scrollX, box.top + scrollY, \
-				 box.right + scrollX, box.bottom + scrollY]; }",
-			)
-			.await?;
+		let clip = self.rect(Self::PAGE_RECT).await?;
 		self.page
 			.screenshot_with_options(&ScreenshotOptions {
 				clip: Some(clip),
@@ -209,7 +179,7 @@ impl WebElement {
 	}
 
 	/// The rect whose left, top, right and bottom `function` answers.
-	async fn rect(&self, function: &str) -> Result<Rect> {
+	async fn rect(&self, function: PageFunction) -> Result<Rect> {
 		let sides = self
 			.read(function, default())
 			.await?
@@ -224,6 +194,61 @@ impl WebElement {
 			_ => bevybail!("the element answered no bounding rect"),
 		}
 	}
+}
+
+/// What the handle asks of a page.
+impl WebElement {
+	const GET_ATTRIBUTE: PageFunction = PageFunction::new(
+		"beet/get-attribute",
+		"function(name){ return this.getAttribute(name); }",
+	);
+	const SET_ATTRIBUTE: PageFunction = PageFunction::new(
+		"beet/set-attribute",
+		"function(name, value){ this.setAttribute(name, value); }",
+	);
+	const REMOVE_ATTRIBUTE: PageFunction = PageFunction::new(
+		"beet/remove-attribute",
+		"function(name){ this.removeAttribute(name); }",
+	);
+	const GET_PROPERTY: PageFunction = PageFunction::new(
+		"beet/get-property",
+		"function(name){ return this[name]; }",
+	);
+	const SET_PROPERTY: PageFunction = PageFunction::new(
+		"beet/set-property",
+		"function(name, value){ this[name] = value; return this[name]; }",
+	);
+	const INNER_HTML: PageFunction = PageFunction::new(
+		"beet/inner-html",
+		"function(){ return this.innerHTML; }",
+	);
+	const SET_INNER_HTML: PageFunction = PageFunction::new(
+		"beet/set-inner-html",
+		"function(html){ this.innerHTML = html; }",
+	);
+	const INNER_TEXT: PageFunction = PageFunction::new(
+		"beet/inner-text",
+		"function(){ return this.innerText; }",
+	);
+	const SET_INNER_TEXT: PageFunction = PageFunction::new(
+		"beet/set-inner-text",
+		"function(text){ this.innerText = text; }",
+	);
+	const TEXT_CONTENT: PageFunction = PageFunction::new(
+		"beet/text-content",
+		"function(){ return this.textContent; }",
+	);
+	const BOUNDING_RECT: PageFunction = PageFunction::new(
+		"beet/bounding-rect",
+		"function(){ const box = this.getBoundingClientRect(); \
+			 return [box.left, box.top, box.right, box.bottom]; }",
+	);
+	const PAGE_RECT: PageFunction = PageFunction::new(
+		"beet/page-rect",
+		"function(){ const box = this.getBoundingClientRect(); \
+				 return [box.left + scrollX, box.top + scrollY, \
+				 box.right + scrollX, box.bottom + scrollY]; }",
+	);
 }
 
 /// The text a script answered, `None` where it answered none.
