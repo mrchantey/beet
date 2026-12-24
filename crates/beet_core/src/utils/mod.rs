@@ -41,6 +41,8 @@ mod glob_filter;
 /// HTML vocabulary: element kinds and character references.
 pub mod html_ext;
 mod into_option;
+/// Composing the scripts a page carries from the files they are written in.
+pub mod js_ext;
 /// JSON text for any serde type, through beet's own reader and writer.
 #[cfg(feature = "serde")]
 pub mod json_ext;

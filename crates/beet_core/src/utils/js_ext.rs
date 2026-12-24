@@ -1,5 +1,5 @@
 //! Composing the scripts a page carries from the files they are written in.
-use beet_core::prelude::*;
+use crate::prelude::*;
 
 /// `source` without its whole-line comments and its indentation, most of what
 /// a documented file weighs. A line is kept or left out and never rewritten, so
@@ -28,7 +28,7 @@ pub fn literal(text: &str) -> String {
 mod test {
 	use super::*;
 
-	#[beet_core::test]
+	#[crate::test]
 	fn keeps_code_alone() {
 		compact(
 			"// a file\n\n/** One\n * two. */\nconst one = {\n\ttwo, // too\n};\n\t/** Three. */\n\tone();\n",

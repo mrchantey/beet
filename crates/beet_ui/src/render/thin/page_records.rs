@@ -383,7 +383,9 @@ impl PageRecords<'_, '_> {
 			.nodes
 			.place(handler.host)
 			.and_then(|place| place.path.clone());
-		let (Some(node), true) = (node, config.world) else {
+		// a page whose router serves no sandbox has a full runtime run them
+		let is_sandboxed = builder.table.sandbox.is_some();
+		let (Some(node), true) = (node, config.world && is_sandboxed) else {
 			builder.needs_full = true;
 			return;
 		};

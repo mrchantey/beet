@@ -125,15 +125,11 @@ pub use world_call::*;
 pub use world_read::*;
 pub use world_write::*;
 
-// The JS half is only meaningful where something evaluates it, and both the
-// embedded engine and the browser's host-realm runner splice it, so it lives
-// beside the data types and stays crate-internal.
-#[cfg(any(feature = "quickjs", all(feature = "std", target_arch = "wasm32")))]
+// The JS half the embedded engine evaluates. A browser's sandbox holds the same
+// file in its own document.
+#[cfg(feature = "quickjs")]
 mod world_shim;
-#[cfg(any(
-	feature = "quickjs",
-	all(feature = "std", target_arch = "wasm32")
-))]
+#[cfg(feature = "quickjs")]
 pub(crate) use world_shim::WORLD_SHIM;
 
 #[cfg(test)]

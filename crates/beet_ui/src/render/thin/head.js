@@ -118,6 +118,7 @@ globalThis[GLOBAL].page = {
 		values.splice(0, values.length, ...held);
 		return project();
 	},
+	nodeAt,
 	/** What the body half reads and writes values by. */
 	value: { isFloat, isMap, fieldOf, byPoint, steps, lay },
 };

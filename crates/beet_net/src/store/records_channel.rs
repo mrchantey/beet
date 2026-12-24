@@ -16,13 +16,15 @@ pub struct RecordsChannel;
 impl RecordsChannel {
 	/// The channel's name.
 	pub const NAME: &'static str = "beet:records";
+	/// The word told on it, by a runtime written in script alike.
+	pub const WRITTEN: &'static str = "written";
 
 	/// Tell every runtime of this origin the user's records changed, this
 	/// one's other listeners included. A no-op outside a browser, a Worker
 	/// included.
 	pub fn announce() {
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		WebChannel::announce(Self::NAME, WebChannel::WRITTEN);
+		WebChannel::announce(Self::NAME, Self::WRITTEN);
 	}
 
 	/// Every announcement made after it opens, as a stream, `None` outside a

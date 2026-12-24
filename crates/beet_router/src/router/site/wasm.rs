@@ -836,7 +836,7 @@ mod page_test {
 		format!(
 			r#"<Package name="todos" version="0.1.0">{runtimes}</Package>
 <IndexedDbStore bx:cfg="feature:web" db_name="todos" {{(JsonTableStore{{path:".records"}}, UserTableStore)}}/>
-<Router {{Layout(Document("Page.bsx"))}}><RoutesFolder src="routes"/></Router>"#
+<Router {{Layout(Document("Page.bsx"))}}><ServeScriptSandbox/><RoutesFolder src="routes"/></Router>"#
 		)
 	}
 

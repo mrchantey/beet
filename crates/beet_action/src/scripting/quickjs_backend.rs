@@ -201,8 +201,8 @@ queue ran dry while it was still pending"
 /// reaches the host the moment the call runs (not buffered until `eval` returns).
 /// The IIFE returns `undefined`, leaving no stray value.
 ///
-/// Deliberately mirrors the shim in `protocol::JS_RUNNER`, which does the same job
-/// over a different transport. The formatting must stay identical between them, so
+/// Deliberately mirrors the shim in `dynamic/sandbox_worker.js`, which does the
+/// same job over a different transport. The formatting must stay identical between them, so
 /// a script's console output does not change shape with the backend.
 const CONSOLE_PRELUDE: &str = r#"
 (() => {
