@@ -1,7 +1,6 @@
 //! The template mounting every `secrets` verb.
 
 use super::*;
-use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// `<SecretsRoutes/>`: every `secrets` verb as children, authored under
