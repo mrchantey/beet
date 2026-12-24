@@ -95,7 +95,7 @@ async fn draws_the_vector_readmes_example() {
 		r#"<!-- main.bsx -->
 <CallOnReady {CliServer}>
 <Router>
-	<RenderPackage/>
+	<Route path="render" {RenderPackage}/>
 	<FontFace family="Fira Sans" src=["fonts/FiraSans-Bold.ttf"]/>
 </Router>
 </CallOnReady>"#,

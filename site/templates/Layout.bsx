@@ -45,7 +45,7 @@ service worker `main.bsx` declares, which answers a returning user's pages
 in the theme they set.
 
 `scripts/analytics.js` is the page-view beacon, posting to `main.bsx`'s
-`<AnalyticsBeacon/>` (web only; a terminal ignores a `<script>`, its page
+`{AnalyticsBeacon}` (web only; a terminal ignores a `<script>`, its page
 views coming from the in-world navigator instead), and it counts a page a
 booted tab follows in world, which loads no document, as a view of its own.
 

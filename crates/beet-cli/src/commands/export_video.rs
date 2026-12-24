@@ -17,10 +17,13 @@ use beet::prelude::*;
 /// ```sh
 /// beet export-video site --document=splash.bsx --width=1280 --height=720 --fps=30
 /// ```
-#[action(route = "export-video/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn ExportVideo(
+	/// The package: its entry document, or the folder holding one.
+	#[param(path, rest)]
+	package: SmolPath,
 	/// The document exported, ie `--document=splash.bsx`.
 	#[param]
 	document: String,
@@ -42,8 +45,7 @@ pub async fn ExportVideo(
 	package_params: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let package_path = package_arg(&cx.input)?;
-	let root = package_params.load(&cx.caller, &package_path).await?;
+	let root = package_params.load(&cx.caller, &package).await?;
 	let router = cx
 		.world()
 		.with(move |world: &mut World| {
@@ -107,7 +109,9 @@ mod test {
 	/// `args` run through a host carrying only the [`ExportVideo`] route.
 	async fn run(args: &str) -> Response {
 		let mut world = crate::commands::render_world();
-		let host = world.spawn((Router, children![ExportVideo])).id();
+		let host = world
+			.spawn((Router, children![route::new("export-video", ExportVideo)]))
+			.id();
 		world
 			.entity_mut(host)
 			.call::<Request, Response>(Request::from_cli_args(CliArgs::parse(

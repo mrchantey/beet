@@ -4,46 +4,6 @@ use alloc::collections::VecDeque;
 use beet_core::prelude::*;
 use thiserror::Error;
 
-/// Modifier for path pattern segments, aligned with URL Pattern API.
-///
-/// These modifiers control whether a segment is static or dynamic, and for dynamic
-/// segments they control cardinality and greediness:
-/// - `Static` - exact string match (default)
-/// - `Required` / `Optional` - match exactly one or zero-to-one segments (non-greedy)
-/// - `OneOrMore` / `ZeroOrMore` - match one+ or zero+ segments (greedy, consumes rest of path)
-#[derive(
-	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
-)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum PathPatternModifier {
-	/// Default - static segment, exact string match
-	#[default]
-	Static,
-	/// Exactly one segment required (`:param`)
-	Required,
-	/// Zero or one segment (`:param?`)
-	Optional,
-	/// One or more segments, greedy (`:param+` or `*param`)
-	OneOrMore,
-	/// Zero or more segments, greedy (`:param*` or `*param?`)
-	ZeroOrMore,
-}
-
-impl PathPatternModifier {
-	/// Returns true if this modifier allows zero matches
-	pub fn is_optional(&self) -> bool {
-		matches!(self, Self::Optional | Self::ZeroOrMore)
-	}
-
-	/// Returns true if this modifier is greedy (consumes multiple segments)
-	pub fn is_greedy(&self) -> bool {
-		matches!(self, Self::OneOrMore | Self::ZeroOrMore)
-	}
-
-	/// Returns true if this is a static segment
-	pub fn is_static(&self) -> bool { matches!(self, Self::Static) }
-}
-
 /// Represents the next part of the route pattern.
 /// All ancestor [`PathPartial`] will be prepended when determining the route pattern
 /// at this point in the tree, up to and including the nearest
@@ -171,34 +131,6 @@ impl PathPattern {
 			annotated,
 		}
 		.xok()
-	}
-
-	/// Collects a [`PathPattern`] by traversing ancestor [`PathPartial`] components.
-	// Exposed for use in RouteQuery
-	pub fn collect(
-		entity: Entity,
-		parents: &Query<&ChildOf>,
-		path_partials: &Query<&PathPartial>,
-	) -> Result<PathPattern> {
-		let mut partials = Vec::new();
-		for partial in parents
-			.iter_ancestors_inclusive(entity)
-			.filter_map(|entity| path_partials.get(entity).ok())
-		{
-			partials.push(partial.clone());
-			// a url space root ends the walk: nothing above it prepends.
-			if partial.is_root {
-				break;
-			}
-		}
-		partials
-			.into_iter()
-			// reverse to start from the url space root
-			.rev()
-			// extract the segments
-			.flat_map(|partial| partial.segments)
-			.collect::<Vec<_>>()
-			.xmap(Self::from_segments)
 	}
 
 	/// The entity starting `entity`'s url space: the nearest ancestor
@@ -469,13 +401,11 @@ impl PathPatternSegment {
 			..
 		} = self;
 		match self.modifier {
-			PathPatternModifier::Static => name.to_string(),
 			PathPatternModifier::Required => format!("{prefix}:{name}{suffix}"),
 			PathPatternModifier::Optional => {
 				format!("{prefix}:{name}{suffix}?")
 			}
-			PathPatternModifier::OneOrMore => format!("*{name}"),
-			PathPatternModifier::ZeroOrMore => format!("*{name}?"),
+			modifier => modifier.annotate(name),
 		}
 	}
 

@@ -42,12 +42,12 @@ pub fn WebHead(
 		// the voice every `speak-text` below speaks in
 		WebSpeechSynth::default(),
 		children![
-			WhoAmI,
-			TakePhoto {
+			route::new("whoami", WhoAmI),
+			route::new("take-photo", TakePhoto {
 				camera: Some(DeviceInfo::DEFAULT.into()),
-			},
-			SpeakText::default(),
-			ShowImage
+			}),
+			route::new("speak-text", SpeakText::default()),
+			route::new("show-image", ShowImage)
 		],
 	));
 }

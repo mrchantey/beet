@@ -19,9 +19,9 @@ use beet_net::prelude::*;
 /// observer to persist.
 ///
 /// ```bsx
-/// <AnalyticsBeacon/>
+/// <Route path="analytics" {AnalyticsBeacon}/>
 /// ```
-#[action(route = "analytics")]
+#[action]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(HttpMethod = HttpMethod::Post)]
@@ -109,7 +109,7 @@ mod test {
 			.spawn((
 				Router,
 				GeoIp::from_table([(NZ_IP.parse().unwrap(), "NZ")]),
-				children![AnalyticsBeacon],
+				children![route::new("analytics", AnalyticsBeacon)],
 			))
 			.flush();
 		world
@@ -169,7 +169,12 @@ mod test {
 	#[beet_core::test]
 	async fn malformed_body_is_a_bad_request() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let root = world.spawn((Router, children![AnalyticsBeacon])).flush();
+		let root = world
+			.spawn((Router, children![route::new(
+				"analytics",
+				AnalyticsBeacon
+			)]))
+			.flush();
 		for body in ["", "not-json", "[1,2,3]"] {
 			world
 				.entity_mut(root)

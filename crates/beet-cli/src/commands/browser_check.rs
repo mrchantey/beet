@@ -198,12 +198,14 @@ pub(crate) async fn serve_wasm_page(
 						})
 					),
 					ServeRuntimes { cache: default() }.into_snippet_bundle(),
-					AssetsFolder {
-						src: fwd_path!("examples"),
-						prefix: default(),
-						cache: default(),
-					}
-					.into_snippet_bundle(),
+					route::new(
+						"examples",
+						AssetsFolder {
+							src: fwd_path!("examples"),
+							cache: default(),
+						}
+						.into_snippet_bundle()
+					),
 					service_worker(),
 				],
 			)]));
