@@ -41,7 +41,7 @@
 //! [`DocMeta::social_image_url`](beet_ui::prelude::DocMeta::social_image_url):
 //! the page's own image, else its video's poster. A site-rooted image
 //! (`/assets/..`) is read from the store the cards are derived in, at the path
-//! `<AssetsFolder>` serves it from, a page-relative one resolved against the
+//! `{AssetsFolder}` serves it from, a page-relative one resolved against the
 //! page's url first, as a browser resolves it. A remote one is fetched once
 //! per derivation. An image that cannot be read or fetched fails the set
 //! naming the page and the url, never a card silently without its media.

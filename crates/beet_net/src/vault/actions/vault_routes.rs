@@ -14,15 +14,18 @@ use beet_core::prelude::*;
 #[template]
 pub fn VaultRoutes() -> impl Bundle {
 	Children::spawn((
-		Spawn(VaultKeygen),
-		Spawn(VaultEncrypt),
-		Spawn(VaultDecrypt),
-		Spawn(VaultRekey),
+		Spawn((PathPartial::new("keygen"), VaultKeygen)),
+		Spawn((PathPartial::new("encrypt"), VaultEncrypt)),
+		Spawn((PathPartial::new("decrypt"), VaultDecrypt)),
+		Spawn((PathPartial::new("rekey"), VaultRekey)),
 		SpawnWith(|spawner: &mut ChildSpawner| {
 			#[cfg(not(target_arch = "wasm32"))]
 			{
-				spawner.spawn(VaultBackup);
-				spawner.spawn(VaultRestoreIdentity);
+				spawner.spawn((PathPartial::new("backup"), VaultBackup));
+				spawner.spawn((
+					PathPartial::new("restore-identity"),
+					VaultRestoreIdentity,
+				));
 			}
 			// nothing native to mount in this build
 			let _ = spawner;

@@ -16,7 +16,7 @@ the package resource patched from markup -->
 <Router {(RequestLogger, Layout(Document("templates/Layout.bsx")))}>
 	<RuntimeConfig title="Beet Test Site" description="markup declared"/>
 	<RoutesFolder src="routes"/>
-	<ServeBlobs prefix="assets" {FolderPath("assets")}/>
+	<Route path="assets" {ServeBlobs} {FolderPath("assets")}/>
 </Router>
 "#;
 
@@ -57,7 +57,7 @@ async fn site_store() -> BlobStore {
 		("templates/widgets/Card.bsx", CARD_BSX),
 		("routes/index.md", "# Home\n\nwelcome"),
 		("routes/counter.bsx", COUNTER_BSX),
-		// a static asset the `<ServeBlobs prefix="assets"/>` mount streams
+		// a static asset the `assets` mount streams
 		("assets/style.css", "body { color: red; }"),
 		(
 			"routes/docs/intro.md",
@@ -157,7 +157,7 @@ async fn entry_components_land_on_root() {
 	tree.find(&["docs", "intro"]).is_some().xpect_true();
 }
 
-/// The markup `<ServeBlobs prefix="assets" {FolderPath("assets")}/>`
+/// The markup `<Route path="assets" {ServeBlobs} {FolderPath("assets")}/>`
 /// mounts the package's `assets/` folder (the `FolderPath` scopes the package store to
 /// that subfolder, resolved at insert time) and streams files beneath it.
 #[beet_core::test]

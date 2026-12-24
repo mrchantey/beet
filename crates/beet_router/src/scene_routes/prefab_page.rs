@@ -33,7 +33,7 @@ use beet_net::prelude::*;
 ///
 /// Errors naming the route when it has no `<template>` child or several, and
 /// with the clone's [`TemplateError`] when any part of it failed to build.
-#[action(route)]
+#[action(exchange)]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn PrefabPage(cx: ActionContext<Request>) -> Result<PageRequest> {

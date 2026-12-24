@@ -14,10 +14,14 @@ use beet::prelude::*;
 /// beet compile examples/beetmania --branch=dev
 /// beet compile site --update
 /// ```
-#[action(route = "compile/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Compile(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The branch compiled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -26,7 +30,7 @@ pub async fn Compile(
 	update: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, false).await?;
+	let run = CompileRun::new(&cx, &package, branch, false).await?;
 	run.compiler
 		.with_update(update)
 		.compile(&run.root, &run.entry)
@@ -47,16 +51,20 @@ pub async fn Compile(
 /// beet pull site
 /// beet pull examples/beetmania --branch=dev
 /// ```
-#[action(route = "pull/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Pull(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The branch pulled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, false).await?;
+	let run = CompileRun::new(&cx, &package, branch, false).await?;
 	let (sync, space) = run.compiler.sync(&run.root, &run.entry).await?;
 	let pulled = sync.pull(&space).await?;
 	format!(
@@ -79,16 +87,20 @@ pub async fn Pull(
 /// ```sh
 /// beet release site
 /// ```
-#[action(route = "release/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Release(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The branch released, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, false).await?;
+	let run = CompileRun::new(&cx, &package, branch, false).await?;
 	let compiled = run.compile().await?;
 	let released = run.releaser().release(&compiled.package_record).await?;
 	format!("{compiled}\n{released}").xok()
@@ -103,10 +115,14 @@ pub async fn Release(
 /// ```sh
 /// beet publish site --as-home --dry-run
 /// ```
-#[action(route = "publish/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Publish(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The branch published, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -119,7 +135,7 @@ pub async fn Publish(
 	dry_run: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, dry_run).await?;
+	let run = CompileRun::new(&cx, &package, branch, dry_run).await?;
 	let compiled = run.compile().await?;
 	let releaser = run.releaser();
 	let released = releaser.release(&compiled.package_record).await?;
@@ -144,10 +160,14 @@ pub async fn Publish(
 /// beet verify site --release=0.1.4
 /// beet verify examples/beetmania --release=bafyrei..
 /// ```
-#[action(route = "verify/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Verify(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The release compared, its version or its record's cid.
 	#[param]
 	release: String,
@@ -156,9 +176,8 @@ pub async fn Verify(
 	branch: Option<BranchName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 	let source = cx.world().with(PackageStore::get).await?;
-	let run = CompileRun::in_memory(&cx, source, &entry, branch).await?;
+	let run = CompileRun::in_memory(&cx, source, &package, branch).await?;
 	let compiled = run.compile().await?;
 	let name = compiled.package.name.clone();
 	let fresh = run.package_record(&compiled).await?;
@@ -242,18 +261,8 @@ pub(crate) struct CompileRun {
 }
 
 impl CompileRun {
-	/// The package the request's `package` names, an entry or the
-	/// folder holding one.
-	pub(crate) async fn of_request(
-		cx: &ActionContext<RequestParts>,
-		branch: Option<BranchName>,
-		dry_run: bool,
-	) -> Result<Self> {
-		let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
-		Self::new(cx, &entry, branch, dry_run).await
-	}
-
-	/// The package whose entry `path` names in the package store.
+	/// The package `path` names in the package store, its entry or the folder
+	/// holding one.
 	///
 	/// ## Errors
 	/// Errors when no entry is found, or another process writes the
@@ -411,21 +420,21 @@ pub(crate) mod test {
 		world.spawn((BlobStore::new(FsStore::new(dir.clone())), PackageStore));
 		let host = world
 			.spawn((Router, children![
-				Compile,
-				Pull,
-				crate::commands::MembersList,
-				crate::commands::MembersInvite,
-				crate::commands::MembersRemove,
-				crate::commands::Branches,
-				crate::commands::MergeBranch,
-				Release,
-				Publish,
-				Verify,
-				crate::commands::Diff,
-				crate::commands::Check,
-				crate::commands::EditsList,
-				crate::commands::EditsSet,
-				crate::commands::EditsDiscard
+				route::new("compile", Compile),
+				route::new("pull", Pull),
+				route::new("members/list", crate::commands::MembersList),
+				route::new("members/invite", crate::commands::MembersInvite),
+				route::new("members/remove", crate::commands::MembersRemove),
+				route::new("branches", crate::commands::Branches),
+				route::new("merge", crate::commands::MergeBranch),
+				route::new("release", Release),
+				route::new("publish", Publish),
+				route::new("verify", Verify),
+				route::new("diff", crate::commands::Diff),
+				route::new("check", crate::commands::Check),
+				route::new("edits/list", crate::commands::EditsList),
+				route::new("edits/set", crate::commands::EditsSet),
+				route::new("edits/discard", crate::commands::EditsDiscard)
 			]))
 			.id();
 		(world, host)

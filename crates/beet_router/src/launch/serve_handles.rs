@@ -16,8 +16,10 @@ use core::time::Duration;
 /// `/@beetmania.beet.org/docs` its `/docs`, the urls its pages render rooted
 /// under the handle ([`UrlMount`]).
 ///
-/// A route at `@:handle/*path?`, so a static route of the host's at the same
-/// level answers first (the [`RouteTree`]'s precedence) and any param is the
+/// Its path is `@:handle/*path?` wherever it is mounted, `@beetmania.beet.org`
+/// being how the network writes a handle, which the urls of the pages it
+/// hosts are rooted under. A static route of the host's at the same level
+/// answers first (the [`RouteTree`]'s precedence) and any param is the
 /// hosted package's to read. Each handle's package loads once however many
 /// first requests arrive together, and serves for
 /// [`refresh`](HostedHandles::with_refresh) before its `latest` is read
@@ -28,22 +30,21 @@ use core::time::Duration;
 /// ```bsx
 /// <Router><ServeHandles/>..</Router>
 /// ```
-#[action(route = "@:handle/*path?")]
+#[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(HostedHandles)]
+#[require(HostedHandles, PathPartial = PathPartial::new("@:handle"))]
 pub async fn ServeHandles(
+	/// The path in the hosted package, its home when absent.
+	#[param(path)]
+	path: Option<Vec<SmolStr>>,
 	_any: AnyParams,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let route = cx.caller.clone();
 	let mut request = cx.take();
 	let handle = request.captures().joined("handle").unwrap_or_default();
-	let path = request
-		.captures()
-		.get("path")
-		.map(<[SmolStr]>::to_vec)
-		.unwrap_or_default();
+	let path = path.unwrap_or_default();
 	let (root, _held) = HostedHandles::root(&route, &handle).await?;
 	let parts = request.request_parts_mut();
 	parts.push_mount(&format!("@{handle}"));

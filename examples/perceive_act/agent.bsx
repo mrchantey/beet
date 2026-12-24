@@ -17,7 +17,7 @@ turn, so the robot carries its memory across incarnations.
 One model call per cycle: the `Camera` actor (`{PostPhoto}`) captures via `take-photo`
 and posts the photo straight into the thread, then the `Robot` agent answers with a
 single forced `respond-multi-modal` tool call ({ToolChoice::RequiredAny},
-`<RespondMultiModal/>` its only tool, the one route of its own `<Router>`), which
+`{RespondMultiModal}` its only tool, the one route of its own `<Router>`), which
 fans out to the surrounding url space's `show-image`/`speak-text`/`drive` and awaits them all (by default speaking before it
 drives), so the next photo waits for the body to stop moving. The records keep every photo;
 the Robot's `{KeepBlobs{count:2}}` carries the newest two and lists the older ones by
@@ -39,10 +39,10 @@ esp body) are unaffected, and managed deployments (lambda/Fargate) serve plainte
 	<!-- capability routes, forwarded per role by the whoami binding; not offered to
 	     the model (outside the actor), the `respond-multi-modal` fan-out and the
 	     camera call them -->
-	<TakePhoto/>
-	<ShowImage/>
-	<SpeakText/>
-	<LogDriveForDuration/>
+	<Route path="take-photo" {TakePhoto}/>
+	<Route path="show-image" {ShowImage}/>
+	<Route path="speak-text" {SpeakText}/>
+	<Route path="drive" {LogDriveForDuration}/>
 	<Repeat {RunThread}>
 		<Thread {Sequence}>
 			<CreateActor name="System" kind="System">
@@ -62,7 +62,7 @@ esp body) are unaffected, and managed deployments (lambda/Fargate) serve plainte
 			<CreateActor name="Camera" kind="User" {PostPhoto}/>
 			<CreateActor name="Robot" kind="Agent"
 				{(RobotStreamer{effort:ReasoningEffort::None}, ToolChoice::RequiredAny, KeepBlobs{count:2})}>
-				<Router><RespondMultiModal max_drive_duration="4s" {StringEnumOptions{field:"image"}}/></Router>
+				<Router><Route path="respond-multi-modal" {RespondMultiModal{max_drive_duration:"4s"}} {StringEnumOptions{field:"image"}}/></Router>
 			</CreateActor>
 		</Thread>
 	</Repeat>

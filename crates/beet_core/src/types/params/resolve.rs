@@ -236,7 +236,9 @@ impl<'a> Walk<'a> {
 		};
 		match decoded {
 			Ok(decoded) => self.assign(field.target().to_vec(), decoded, false),
-			Err(problem) => self.issues.push(ParamIssue::new(&flag, problem)),
+			Err(problem) => {
+				self.issues.push(ParamIssue::of_field(field, problem))
+			}
 		}
 	}
 
@@ -690,7 +692,7 @@ impl<'a> Walk<'a> {
 		match self.get(field.target()).cloned() {
 			None if field.field().required => {
 				self.issues
-					.push(ParamIssue::new(&flag, ParamProblem::Missing));
+					.push(ParamIssue::of_field(field, ParamProblem::Missing));
 			}
 			None => {}
 			Some(value) => self.complete_value(&value, field.schema(), &flag),

@@ -36,9 +36,8 @@ pub fn ServeRuntimes(
 	cache: Option<Duration>,
 ) -> impl Bundle {
 	(
-		PathPartial::new(format!("{}/*{STORE_PATH_PARAM}?", Runtime::FOLDER)),
+		PathPartial::new(Runtime::FOLDER),
 		ServeRuntimesHandler,
-		route::exchange_overload::<RequestParts, Response, _, _>(),
 		OnSpawn::new(move |entity: &mut EntityWorldMut| {
 			if let Some(browser_max_age) = cache {
 				entity.insert(CacheHeaders {
@@ -53,10 +52,13 @@ pub fn ServeRuntimes(
 /// The handler behind [`ServeRuntimes`]: the manifest at its root, a
 /// [`ServiceWorker`]'s script, or a runtime's file read from the records of
 /// the package shipping it.
-#[action]
+#[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub(crate) async fn ServeRuntimesHandler(
+	/// The file beneath the folder, the manifest when absent.
+	#[param(path, rest)]
+	store_path: Option<FwdPath>,
 	/// The cid a file is named by, so a new build is a new url and the file
 	/// is cached for good.
 	#[param]
@@ -64,16 +66,7 @@ pub(crate) async fn ServeRuntimesHandler(
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
 	let read = BlobRead::of(&cx.input);
-	let path = cx
-		.input
-		.captures()
-		.get(STORE_PATH_PARAM)
-		.map(FwdPath::from_segments)
-		.transpose()
-		.map_err(|err| {
-			HttpError::new(StatusCode::BAD_REQUEST, err.to_string())
-		})?
-		.unwrap_or_default();
+	let path = store_path.unwrap_or_default();
 	let (linked, workers, repo) = cx
 		.caller
 		.with_state::<(

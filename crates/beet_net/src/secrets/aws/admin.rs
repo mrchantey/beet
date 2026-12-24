@@ -46,7 +46,7 @@ use beet_core::prelude::*;
 /// the operator just typed a code CAN use it, for as long as the operator sized
 /// it, and that is intended rather than a leak: the human factor was required,
 /// the grant is bounded, and it expires on its own.
-#[action(route = "admin")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AdminElevate(
