@@ -296,10 +296,9 @@ impl PackageReleaser {
 			.as_ref()
 			.unwrap_or(&self.pds)
 			.scoped(package_record.uri.scope().clone())?;
-		let own = self.pds.scoped(RepoScope::space(
-			space.clone(),
-			self.pds.did().clone(),
-		))?;
+		let own = self
+			.pds
+			.scoped(RepoScope::space(space.clone(), self.pds.did().clone()))?;
 		let entry =
 			Self::read_exact(&from, &PackageRecord::COLLECTION, package_record)
 				.await?;
@@ -353,8 +352,13 @@ impl PackageReleaser {
 		}
 		if let Some(root) = &root {
 			for folder in folders.records_of(root).await? {
-				to.converge_copy(from, &FolderRecord::COLLECTION, folder, writes)
-					.await?;
+				to.converge_copy(
+					from,
+					&FolderRecord::COLLECTION,
+					folder,
+					writes,
+				)
+				.await?;
 			}
 		}
 		OK

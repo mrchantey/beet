@@ -299,8 +299,7 @@ impl CompileRun {
 		let Some(member) = member.map(dry) else {
 			return Self::with_pds(cx, &entry, branch, |_| account.xok()).await;
 		};
-		let run =
-			Self::with_pds(cx, &entry, branch, |_| member.xok()).await?;
+		let run = Self::with_pds(cx, &entry, branch, |_| member.xok()).await?;
 		Self {
 			compiler: run.compiler.with_authority(account.did().clone()),
 			pds: account,

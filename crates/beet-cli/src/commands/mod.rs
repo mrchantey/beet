@@ -105,8 +105,7 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<CaptureScreenshot>();
 		// a group's members and roles, and a person's groups: atproto's own
 		#[cfg(feature = "atproto")]
-		app
-			.register_type::<MembersList>()
+		app.register_type::<MembersList>()
 			.register_type::<MembersAdd>()
 			.register_type::<MembersRemove>()
 			.register_type::<MembersInvite>()

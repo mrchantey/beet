@@ -34,18 +34,28 @@ const xrpc = async (method, body, token) => {
   return res.json();
 };
 
-// The harness publishes the spaces' lexicons, all its own apps ask by. Beet
-// asks by the permission sets too, so they are published beside them, by the
-// account the PDS resolves every lexicon from.
+// The PDS grants what a sign in asks for only by lexicons it can read, all of
+// them from one account here. The harness publishes the groups' spaces, all its
+// own apps ask by, and beet asks by the groups' permission sets and by the
+// space its packages are kept in.
 {
   const lexicons = join(checkout, 'lexicons/org/atgrp');
   const session = await xrpc('com.atproto.server.createSession', {
     identifier: 'lexicons.test',
     password: 'password'
   });
-  for (const file of readdirSync(lexicons).filter((file) => file.endsWith('.json'))) {
-    const doc = JSON.parse(readFileSync(join(lexicons, file), 'utf8'));
-    if (doc.defs?.main?.type !== 'permission-set') continue;
+  const sets = readdirSync(lexicons)
+    .filter((file) => file.endsWith('.json'))
+    .map((file) => JSON.parse(readFileSync(join(lexicons, file), 'utf8')))
+    .filter((doc) => doc.defs?.main?.type === 'permission-set');
+  const packages = {
+    lexicon: 1,
+    id: 'org.beet.space.package',
+    defs: {
+      main: { type: 'space', key: 'any', title: 'Beet package', collections: ['org.beet.release'] }
+    }
+  };
+  for (const doc of [...sets, packages]) {
     await xrpc(
       'com.atproto.repo.createRecord',
       {
@@ -97,6 +107,8 @@ const approve = async (url, name) => {
   page.setDefaultTimeout(30_000);
   try {
     await page.goto(url);
+    // refused before any page was shown, the app told why
+    if (new URL(page.url()).hostname === '127.0.0.1') return;
     if (new URL(page.url()).origin !== new URL(net.pds).origin) {
       await page.locator('html[data-hydrated]').waitFor({ state: 'attached' });
       const asked = page.url();

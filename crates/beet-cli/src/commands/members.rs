@@ -209,7 +209,11 @@ pub async fn MembersRequests(
 				.as_ref()
 				.map(|message| format!(": {message}"))
 				.unwrap_or_default();
-			format!("{} {}{message}\n", request.member, request.created_at.format_iso8601_secs())
+			format!(
+				"{} {}{message}\n",
+				request.member,
+				request.created_at.format_iso8601_secs()
+			)
 		})
 		.collect::<String>()
 		.xok()

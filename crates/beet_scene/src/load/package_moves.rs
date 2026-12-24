@@ -76,9 +76,11 @@ impl MoveRequest {
 		commands.entity(ev.entity).queue_async(
 			async move |entity: AsyncEntity| -> Result {
 				space_move.carry().await?;
-				entity.with(|mut entity: EntityWorldMut| {
-					entity.remove::<MoveRequest>();
-				}).await?;
+				entity
+					.with(|mut entity: EntityWorldMut| {
+						entity.remove::<MoveRequest>();
+					})
+					.await?;
 				entity.world().with(SpaceVerbs::read_again).await;
 				OK
 			},
@@ -168,12 +170,12 @@ impl PackageMoves {
 				&& !from.contains(&followed)
 			{
 				from.extend(
-					Self::before(&kept.linked, &followed)
-						.await
-						.unwrap_or_else(|err| {
+					Self::before(&kept.linked, &followed).await.unwrap_or_else(
+						|err| {
 							debug!("`{followed}` is not followed: {err}");
 							Vec::new()
-						}),
+						},
+					),
 				);
 			}
 		}
@@ -231,7 +233,9 @@ impl PackageMoves {
 		for root in launches.iter() {
 			commands
 				.entity(root)
-				.queue_async(async |root: AsyncEntity| Self::offer(&root).await);
+				.queue_async(async |root: AsyncEntity| {
+					Self::offer(&root).await
+				});
 		}
 	}
 
@@ -243,10 +247,9 @@ impl PackageMoves {
 		mut commands: Commands,
 	) {
 		for root in launches.iter() {
-			commands
-				.entity(root)
-				.remove::<MoveRequest>()
-				.queue_async(async |root: AsyncEntity| Self::offer(&root).await);
+			commands.entity(root).remove::<MoveRequest>().queue_async(
+				async |root: AsyncEntity| Self::offer(&root).await,
+			);
 		}
 	}
 }

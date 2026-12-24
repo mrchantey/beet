@@ -101,10 +101,12 @@ async fn make_group(
 		.with(|world: &mut World| world.get_resource::<DidResolver>().cloned())
 		.await
 		.unwrap_or_default();
-	let session =
-		sign_in.with_resolver(resolver.clone()).login(world).await?;
+	let session = sign_in.with_resolver(resolver.clone()).login(world).await?;
 	let did = session.did.clone();
-	let handle = session.handle.clone().unwrap_or_else(|| did.as_str().into());
+	let handle = session
+		.handle
+		.clone()
+		.unwrap_or_else(|| did.as_str().into());
 	let secret = secret.unwrap_or_else(|| {
 		handle
 			.chars()
@@ -127,14 +129,13 @@ async fn make_group(
 			Some(SecretRoll::manual("beet atproto/login")),
 		)
 		.await?;
-	let group = Pds::new(
-		XrpcPds::new(did.clone())
-			.with_resolver(resolver)
-			.with_auth(Some(AtprotoOAuth::new(
+	let group =
+		Pds::new(XrpcPds::new(did.clone()).with_resolver(resolver).with_auth(
+			Some(AtprotoOAuth::new(
 				did.clone(),
 				StoredSecret::new(store, reference),
-			))),
-	);
+			)),
+		));
 	let declaration = format!(
 		"<AtprotoAccount handle=\"{handle}\" did=\"{did}\" \
 		 secret=\"{secret}\" session_store=\"User\"/>"
@@ -151,8 +152,10 @@ async fn make_group(
 				 host's default ({err}). Declare it: {declaration}"
 			)
 		})?;
-	format!("made {handle}, which lets in who it invites. Declare it:\n{declaration}\n")
-		.xok()
+	format!(
+		"made {handle}, which lets in who it invites. Declare it:\n{declaration}\n"
+	)
+	.xok()
 }
 
 /// Lists the groups a person confirmed they are in and the roles they hold
@@ -223,14 +226,14 @@ pub async fn GroupsInvites(
 	invitations
 		.iter()
 		.map(|invitation| {
-			let expiry = match (
-				invitation.is_expired(),
-				invitation.invite.expires_at,
-			) {
-				(true, _) => ", expired".to_string(),
-				(false, Some(expiry)) => format!(", until {}", expiry.format_iso8601_secs()),
-				(false, None) => default(),
-			};
+			let expiry =
+				match (invitation.is_expired(), invitation.invite.expires_at) {
+					(true, _) => ", expired".to_string(),
+					(false, Some(expiry)) => {
+						format!(", until {}", expiry.format_iso8601_secs())
+					}
+					(false, None) => default(),
+				};
 			let message = invitation
 				.invite
 				.message
@@ -373,9 +376,8 @@ mod test {
 		/// Declare `handle`, or sign it in again.
 		async fn sign_in(&mut self, handle: &str) {
 			let pds = self.mock.pds(&self.mock.login_as(&did(handle)).await).0;
-			let declared = self
-				.world
-				.with_state::<AtprotoAccountQuery, _>(|accounts| {
+			let declared =
+				self.world.with_state::<AtprotoAccountQuery, _>(|accounts| {
 					accounts.by_handle(handle).ok().map(|(entity, _)| entity)
 				});
 			let entity = declared.unwrap_or_else(|| {
@@ -415,7 +417,9 @@ mod test {
 			.await
 			.xpect_contains("compiled ");
 		garden
-			.refused(&format!("members/invite . --account={GARDEN} --member={ADA} --did={bob}"))
+			.refused(&format!(
+				"members/invite . --account={GARDEN} --member={ADA} --did={bob}"
+			))
 			.await
 			.xpect_contains("beet groups/invites");
 		garden
@@ -433,10 +437,7 @@ mod test {
 			.xpect_contains(": dig");
 		// not a member yet, so no part of its package
 		let compile = format!("compile . --account={GARDEN} --member={BOB}");
-		garden
-			.refused(&compile)
-			.await
-			.xpect_contains("no role");
+		garden.refused(&compile).await.xpect_contains("no role");
 		garden
 			.run(&format!("groups/join/{GARDEN} --account={BOB}"))
 			.await
@@ -448,7 +449,10 @@ mod test {
 		garden
 			.run(&format!("members/list . --account={GARDEN} --member={ADA}"))
 			.await
-			.xpect_contains(&format!("{} admin, member, unconfirmed\n", did(ADA)))
+			.xpect_contains(&format!(
+				"{} admin, member, unconfirmed\n",
+				did(ADA)
+			))
 			.xpect_contains(&format!("{bob} member\n"));
 
 		// a member reads the package, and writes no branch until a role may
@@ -485,11 +489,7 @@ mod test {
 				"{}/org.beet.release/todos:0.1.0",
 				did(GARDEN)
 			));
-		garden
-			.run(&release)
-			.await
-			.xnot()
-			.xpect_contains("created");
+		garden.run(&release).await.xnot().xpect_contains("created");
 		garden
 			.run(&format!("publish . --account={GARDEN} --member={BOB}"))
 			.await

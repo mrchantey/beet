@@ -22,27 +22,35 @@ impl UserGroupsPlugin {
 	/// Observer: read the group.
 	fn read_group(ev: On<ReadGroup>, mut commands: Commands) {
 		let group = ev.group.clone();
-		Self::answer(&mut commands, ev.entity, &ev.reply, async move |_, groups| {
-			groups.read(&group).await
-		});
+		Self::answer(
+			&mut commands,
+			ev.entity,
+			&ev.reply,
+			async move |_, groups| groups.read(&group).await,
+		);
 	}
 
 	/// Observer: read the invitations.
 	fn read_invitations(ev: On<ReadInvitations>, mut commands: Commands) {
-		Self::answer(&mut commands, ev.entity, &ev.reply, async move |_, groups| {
-			groups
-				.invitations()
-				.await?
-				.into_iter()
-				.filter(|invitation| !invitation.is_expired())
-				.map(|invitation| UserInvitation {
-					group: invitation.group,
-					name: invitation.name,
-					message: invitation.invite.message,
-				})
-				.collect::<Vec<_>>()
-				.xok()
-		});
+		Self::answer(
+			&mut commands,
+			ev.entity,
+			&ev.reply,
+			async move |_, groups| {
+				groups
+					.invitations()
+					.await?
+					.into_iter()
+					.filter(|invitation| !invitation.is_expired())
+					.map(|invitation| UserInvitation {
+						group: invitation.group,
+						name: invitation.name,
+						message: invitation.invite.message,
+					})
+					.collect::<Vec<_>>()
+					.xok()
+			},
+		);
 	}
 
 	/// Observer: change how the user stands, and tell whatever shows it.
@@ -56,7 +64,9 @@ impl UserGroupsPlugin {
 				let standing = match op {
 					GroupOp::Join { message } => {
 						match groups.join(&group, message.as_deref()).await? {
-							JoinOutcome::Joined => groups.standing(&group).await?,
+							JoinOutcome::Joined => {
+								groups.standing(&group).await?
+							}
 							JoinOutcome::Waiting => GroupStanding::Waiting,
 						}
 					}
@@ -103,8 +113,7 @@ impl UserGroupsPlugin {
 		};
 		commands.queue(move |world: &mut World| {
 			let Some(account) = world.global().get::<Pds>().cloned() else {
-				return reply
-					.signal(Err(bevyhow!("sign in to be in a group")));
+				return reply.signal(Err(bevyhow!("sign in to be in a group")));
 			};
 			let resolver = world
 				.get_resource::<DidResolver>()

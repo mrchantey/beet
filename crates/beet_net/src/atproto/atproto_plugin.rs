@@ -23,7 +23,7 @@ impl Plugin for AtprotoPlugin {
 			SpaceSyncRoutes,
 			UserGroupsPlugin,
 		)>()
-			.register_type::<AppView>()
-			.add_observer(super::atproto_account::attach_account);
+		.register_type::<AppView>()
+		.add_observer(super::atproto_account::attach_account);
 	}
 }

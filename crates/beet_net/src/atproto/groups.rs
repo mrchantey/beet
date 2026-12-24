@@ -460,9 +460,7 @@ impl GroupRoster {
 
 	/// Who is in `group`, as its member `account` reads it, who changes
 	/// nothing there.
-	pub fn read_by(account: Pds, group: Did) -> Self {
-		Self { account, group }
-	}
+	pub fn read_by(account: Pds, group: Did) -> Self { Self { account, group } }
 
 	/// The group's repo of its members space.
 	pub fn repo(&self) -> Result<Pds> {

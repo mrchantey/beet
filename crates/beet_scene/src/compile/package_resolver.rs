@@ -119,8 +119,9 @@ impl PackageResolver {
 					 space, and this account holds no credential for it"
 				)
 			})?;
-			let FollowedPackage { pds: space, name, .. } =
-				self.directory.follow(space, name).await?;
+			let FollowedPackage {
+				pds: space, name, ..
+			} = self.directory.follow(space, name).await?;
 			let did = space.did().clone();
 			return Self::pin(
 				&space,
@@ -210,10 +211,11 @@ impl PackageResolver {
 		let parts = address.parts();
 		let (name, _) =
 			PackageVariant::of_record(uri.collection(), uri.rkey())?;
-		let asked = parts.requirement.as_ref().is_none_or(|requirement| {
-			requirement.matches(&previous.version)
-		}) && parts.branch.is_none()
-			&& self.leads_to(address, &previous.did, &name).await?;
+		let asked =
+			parts.requirement.as_ref().is_none_or(|requirement| {
+				requirement.matches(&previous.version)
+			}) && parts.branch.is_none()
+				&& self.leads_to(address, &previous.did, &name).await?;
 		if !asked {
 			return None.xok();
 		}
@@ -265,8 +267,7 @@ impl PackageResolver {
 		let public = self.directory.public_of(&self.pds, &asked_did)?;
 		let found = self.directory.follow(public, asked).await?;
 		let pinned = PackageAddress::parse(&format!("@{did}/{name}"))?;
-		(found.address()? == pinned || found.moved_from.contains(&pinned))
-			.xok()
+		(found.address()? == pinned || found.moved_from.contains(&pinned)).xok()
 	}
 
 	/// Whether the release `pin` names is published: the public repo of its

@@ -173,11 +173,8 @@ mod test {
 		let request = MoveRequest::new(
 			from.clone(),
 			to.clone(),
-			SpaceMove::new(
-				vec![from.clone()],
-				UpstreamRecord::new(to.clone()),
-			)
-			.with_home(home.clone()),
+			SpaceMove::new(vec![from.clone()], UpstreamRecord::new(to.clone()))
+				.with_home(home.clone()),
 		);
 		let show = |world: &mut World| {
 			let surface = world.spawn_empty().id();

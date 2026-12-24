@@ -731,10 +731,7 @@ mod test {
 		let session = sign_in.login(&world).await.unwrap();
 		session.did.clone().xpect_eq(group());
 		session.handle.as_deref().xpect_eq(Some("garden.example"));
-		GroupRoster::new(mock.pds(&session).0)
-			.list()
-			.await
-			.unwrap()[0]
+		GroupRoster::new(mock.pds(&session).0).list().await.unwrap()[0]
 			.did
 			.clone()
 			.xpect_eq(ada());

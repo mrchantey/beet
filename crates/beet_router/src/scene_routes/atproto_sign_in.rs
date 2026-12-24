@@ -35,7 +35,9 @@ use beet_ui::prelude::*;
 /// `<GroupMembership/>` or another of the group controls acts by.
 #[template]
 pub fn AtprotoSignInRoutes(#[prop] groups: bool) -> impl Bundle {
-	(OnSpawn::insert_option(groups.then_some(SignInGroups)), children![
+	(
+		OnSpawn::insert_option(groups.then_some(SignInGroups)),
+		children![
 		(
 			route::exchange(
 				OAuthPublic::METADATA_PATH,
@@ -56,7 +58,8 @@ pub fn AtprotoSignInRoutes(#[prop] groups: bool) -> impl Bundle {
 			},
 			children![rsx! { <p>"Signing you in…"</p> }],
 		),
-	])
+	],
+	)
 }
 
 /// The site's pages act in its user's groups, so signing in asks for it.
@@ -242,7 +245,8 @@ impl SignInScope<'_, '_> {
 				.flat_map(|moves| moves.0.iter().cloned())
 				.map(UpstreamRecord::new);
 			for upstream in moved.chain([linked.upstream()?]) {
-				scopes.push(AtprotoOAuth::package_scope(&upstream.space_key()?));
+				scopes
+					.push(AtprotoOAuth::package_scope(&upstream.space_key()?));
 			}
 		}
 		let serves_records = !self.records.is_empty()
@@ -281,7 +285,6 @@ impl SignInScope<'_, '_> {
 mod test {
 	use crate::launch::test_package;
 	use crate::prelude::*;
-	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use beet_ui::prelude::*;
@@ -329,6 +332,9 @@ mod test {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		world.insert_resource(mock.resolver());
 		let root = site(&mut world, &garden, "").await;
+		// wide enough that no line wraps
+		let request = Request::get("/").with_param("cols", "200");
+		let request = request.parts().clone();
 		let shown = |world: &mut World| {
 			[
 				HtmlRenderer::new()
@@ -339,12 +345,8 @@ mod test {
 					))
 					.unwrap()
 					.to_string(),
-				CharcellRenderer::new()
-					.render(&mut RenderContext::new(
-						world,
-						root,
-						&RequestParts::default(),
-					))
+				CharcellRenderer
+					.render(&mut RenderContext::new(world, root, &request))
 					.unwrap()
 					.to_string(),
 			]

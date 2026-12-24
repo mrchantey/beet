@@ -61,10 +61,7 @@ impl SpaceMove {
 	/// nowhere yet.
 	pub fn new(from: Vec<PackageAddress>, upstream: UpstreamRecord) -> Self {
 		Self {
-			from: from
-				.into_iter()
-				.map(|address| address.unpinned())
-				.collect(),
+			from: from.into_iter().map(|address| address.unpinned()).collect(),
 			upstream,
 			home: None,
 			device: None,
@@ -233,10 +230,7 @@ mod test {
 	}
 
 	fn space_move() -> SpaceMove {
-		SpaceMove::new(
-			vec![address(OLD)],
-			UpstreamRecord::new(address(NEW)),
-		)
+		SpaceMove::new(vec![address(OLD)], UpstreamRecord::new(address(NEW)))
 	}
 
 	/// The space on this device follows the package where it is now, and one
@@ -308,9 +302,7 @@ mod test {
 			}),
 		)
 		.await;
-		let text = |text: &str| {
-			value!({ "$type": "com.example.note", "text": (text) })
-		};
+		let text = |text: &str| value!({ "$type": "com.example.note", "text": (text) });
 		write(&old, "two", text("old")).await;
 		write(&new, "two", text("new")).await;
 		let space_move = space_move().with_account(account.clone());

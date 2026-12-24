@@ -22,8 +22,8 @@ struct GroupHostWorld {
 impl GroupHostWorld {
 	/// The world the recipe wrote.
 	fn read() -> Self {
-		let path = AbsPath::new_workspace_rel("target/group_host/world.json")
-			.unwrap();
+		let path =
+			AbsPath::new_workspace_rel("target/group_host/world.json").unwrap();
 		fs_ext::read_to_string(&path)
 			.expect("`just test-group-host` runs this")
 			.xmap(|text| json_ext::from_str(&text))
@@ -119,10 +119,7 @@ async fn joins_and_leaves_a_group_on_the_reference_host() {
 
 	person.invitations().await.unwrap().xpect_empty();
 	roster
-		.invite(
-			&world.bob,
-			InviteRecord::new().with_message("ride with us"),
-		)
+		.invite(&world.bob, InviteRecord::new().with_message("ride with us"))
 		.await
 		.unwrap();
 	let invitations = person.invitations().await.unwrap();

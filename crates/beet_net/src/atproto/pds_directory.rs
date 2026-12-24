@@ -302,9 +302,8 @@ mod test {
 			.await
 			.unwrap();
 		};
-		let follow = async || {
-			directory.follow(first.clone(), name("site")).await
-		};
+		let follow =
+			async || directory.follow(first.clone(), name("site")).await;
 		follow().await.unwrap().moved_from.xpect_empty();
 		moves(&first, "site", &second, "site").await;
 		moves(&second, "site", &third, "garden").await;

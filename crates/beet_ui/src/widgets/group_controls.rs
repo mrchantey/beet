@@ -183,8 +183,9 @@ impl GroupControlView {
 		if world.get_entity(view).is_err() || Prefab::holds(world, view) {
 			return;
 		}
-		let linked = world
-			.with_state::<LinkedPackageQuery, _>(|linked| linked.get(view).ok());
+		let linked = world.with_state::<LinkedPackageQuery, _>(|linked| {
+			linked.get(view).ok()
+		});
 		let is_signed_in = world
 			.global_mut()
 			.get::<UserAccount>()
@@ -232,9 +233,7 @@ impl GroupControlView {
 				shown
 			});
 			view.with(move |mut entity: EntityWorldMut| {
-				if entity
-					.get::<Self>()
-					.is_some_and(|view| view.reads == reads)
+				if entity.get::<Self>().is_some_and(|view| view.reads == reads)
 				{
 					Self::draw(&mut entity, control, shown);
 				}
@@ -358,8 +357,7 @@ impl GroupControlView {
 			group.standing,
 			GroupStanding::Member { .. } | GroupStanding::Admitted
 		) {
-			let private =
-				format!("Only who is in {} sees who is", group.name);
+			let private = format!("Only who is in {} sees who is", group.name);
 			world.spawn((ChildOf(view), rsx! { <p>{private}</p> }));
 			return;
 		}
@@ -461,8 +459,9 @@ impl GroupControlView {
 		button: GroupButton,
 		refusals: &Query<(Entity, &ChildOf), With<GroupRefusal>>,
 	) {
-		for (refusal, _) in
-			refusals.iter().filter(|(_, parent)| parent.parent() == view)
+		for (refusal, _) in refusals
+			.iter()
+			.filter(|(_, parent)| parent.parent() == view)
 		{
 			commands.entity(refusal).try_despawn();
 		}
@@ -497,13 +496,14 @@ pub struct GroupControlsPlugin;
 
 impl Plugin for GroupControlsPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(GroupMembership, GroupMembers, GroupInvitations)>()
-			.register_type_data::<GroupMembership, ReflectNeedsRuntime>()
-			.register_type_data::<GroupMembers, ReflectNeedsRuntime>()
-			.register_type_data::<GroupInvitations, ReflectNeedsRuntime>()
-			.add_observer(GroupControlView::placed)
-			.add_observer(GroupControlView::user_changed)
-			.add_observer(GroupControlView::group_changed);
+		app.install_types::<(GroupMembership, GroupMembers, GroupInvitations)>(
+		)
+		.register_type_data::<GroupMembership, ReflectNeedsRuntime>()
+		.register_type_data::<GroupMembers, ReflectNeedsRuntime>()
+		.register_type_data::<GroupInvitations, ReflectNeedsRuntime>()
+		.add_observer(GroupControlView::placed)
+		.add_observer(GroupControlView::user_changed)
+		.add_observer(GroupControlView::group_changed);
 	}
 }
 
