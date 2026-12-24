@@ -506,6 +506,14 @@ impl PdsProvider for DryRunPds {
 		})
 	}
 
+	fn written_spaces(
+		&self,
+		r#type: Nsid,
+	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
+		let this = self.clone();
+		Box::pin(async move { this.repo.written_spaces(&r#type).await })
+	}
+
 	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {
 		let this = self.clone();
 		Box::pin(async move {

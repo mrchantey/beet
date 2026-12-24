@@ -197,7 +197,14 @@ impl PdsHost {
 				)?;
 			}
 		}
-		self.check_writer(&space, &caller.did).await?;
+		// whoever may no longer write still takes back what they wrote
+		if !asked
+			.writes
+			.iter()
+			.all(|(write, _)| matches!(write, RecordWrite::Delete { .. }))
+		{
+			self.check_writer(&space, &caller.did).await?;
+		}
 		let written = self
 			.space_repo(&caller.did, &space)
 			.await?

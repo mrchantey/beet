@@ -1,10 +1,11 @@
+use crate::commands::AccountParams;
 use crate::commands::CompileRun;
 use beet::prelude::*;
 
 /// Lists the members of a package's space: on a person's account each it
 /// shares the package with and what they may do ([`Pds::list_members`]), on
-/// a group's each member of the group and the roles they hold
-/// ([`MembershipRecord`]).
+/// a group's each member of the group, the roles they hold and whether they
+/// confirmed they are in it ([`GroupRoster::list`]).
 ///
 /// ```sh
 /// beet members/list site
@@ -12,19 +13,27 @@ use beet::prelude::*;
 #[action(route = "members/list/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn MembersList(cx: ActionContext<RequestParts>) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+pub async fn MembersList(
+	/// Whose package it is.
+	account: Params<AccountParams>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &account).await?;
 	match &space.group {
 		Some(_) => space
-			.members()?
-			.list::<MembershipRecord>()
+			.roster()
+			.list()
 			.await?
 			.iter()
-			.map(|membership| {
+			.map(|member| {
+				let unconfirmed = match member.is_confirmed {
+					true => "",
+					false => ", unconfirmed",
+				};
 				format!(
-					"{} {}\n",
-					membership.rkey(),
-					list_roles(&membership.value.roles)
+					"{} {}{unconfirmed}\n",
+					member.did,
+					list_roles(&member.roles)
 				)
 			})
 			.collect::<String>(),
@@ -47,7 +56,9 @@ pub async fn MembersList(cx: ActionContext<RequestParts>) -> Result<String> {
 
 /// Lets an account into a package's space at once. On a group's package it
 /// is made a member of the group holding exactly the roles given, `member`
-/// where none are, so adding a member again changes their roles. On a
+/// where none are, so adding a member again changes their roles, and adding
+/// someone waiting to join lets them in. A group whose host lets in only who
+/// asked invites them instead (`beet members/invite`). On a
 /// person's own the package is shared with it: the space becomes a
 /// memberspace, each member's branches their own repo's within it, so two
 /// members' `main` are two branches, merged by `beet merge`.
@@ -66,9 +77,11 @@ pub async fn MembersAdd(
 	/// A role it holds, repeated for several, `member` when absent.
 	#[param]
 	role: Vec<RoleId>,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &account).await?;
 	let roles = match role.is_empty() {
 		true => vec![RoleId::MEMBER],
 		false => role,
@@ -97,16 +110,7 @@ pub async fn MembersAdd(
 	for role in &roles {
 		space.assert_role(role).await?;
 	}
-	let members = space.members()?;
-	let rkey = MembershipRecord::rkey_of(&did)?;
-	let membership = match members.get::<MembershipRecord>(&rkey).await? {
-		Some(held) => MembershipRecord {
-			roles: roles.clone(),
-			..held.value
-		},
-		None => MembershipRecord::new(roles.clone()),
-	};
-	members.put(&Rkeyed::new(rkey, membership)).await?;
+	space.roster().admit(&did, roles.clone()).await?;
 	format!("added {did} as {}\n", list_roles(&roles)).xok()
 }
 
@@ -124,22 +128,118 @@ pub async fn MembersRemove(
 	/// The account removed.
 	#[param]
 	did: Did,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &account).await?;
 	match &space.group {
-		Some(_) => {
-			space
-				.members()?
-				.delete_record(
-					&MembershipRecord::COLLECTION,
-					&MembershipRecord::rkey_of(&did)?,
-				)
-				.await?
-		}
+		Some(_) => space.roster().remove(&did).await?,
 		None => space.package.remove_members(vec![did.clone()]).await?,
 	}
 	format!("removed {did}\n").xok()
+}
+
+/// Invites an account to the group whose package is named, the invitation
+/// waiting in their inbox until they join, turn it down or it lapses
+/// ([`GroupRoster::invite`]). They make the inbox by looking at their
+/// invitations once (`beet groups/invites`).
+///
+/// ```sh
+/// beet members/invite site --account=garden.example.com --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb --days=14
+/// ```
+#[action(route = "members/invite/*package")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn MembersInvite(
+	/// The account invited.
+	#[param]
+	did: Did,
+	/// What the invitation says.
+	#[param]
+	message: Option<SmolStr>,
+	/// How many days it lets them in, until taken back when absent.
+	#[param]
+	days: Option<u32>,
+	/// Whose package it is.
+	account: Params<AccountParams>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &account).await?;
+	space.assert_group("who joins is invited")?;
+	let mut invite = InviteRecord::new();
+	if let Some(message) = message {
+		invite = invite.with_message(message);
+	}
+	if let Some(days) = days {
+		invite = invite.with_expires_at(
+			Timestamp::now()
+				+ Duration::from_secs(u64::from(days) * 24 * 60 * 60),
+		);
+	}
+	space.roster().invite(&did, invite).await?;
+	format!("invited {did}\n").xok()
+}
+
+/// Lists who waits to be let into the group whose package is named, oldest
+/// first: `members/add` lets one in and `members/deny` turns them down.
+///
+/// ```sh
+/// beet members/requests site --account=garden.example.com
+/// ```
+#[action(route = "members/requests/*package")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn MembersRequests(
+	/// Whose package it is.
+	account: Params<AccountParams>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &account).await?;
+	space.assert_group("who joins asks")?;
+	let requests = space.roster().requests().await?;
+	if requests.is_empty() {
+		return "nobody waits to join\n".to_string().xok();
+	}
+	requests
+		.iter()
+		.map(|request| {
+			let message = request
+				.message
+				.as_ref()
+				.map(|message| format!(": {message}"))
+				.unwrap_or_default();
+			format!(
+				"{} {}{message}\n",
+				request.member,
+				request.created_at.format_iso8601_secs()
+			)
+		})
+		.collect::<String>()
+		.xok()
+}
+
+/// Turns down an account waiting to join the group whose package is named,
+/// and takes back any invitation left for them. They may ask again.
+///
+/// ```sh
+/// beet members/deny site --account=garden.example.com --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
+/// ```
+#[action(route = "members/deny/*package")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn MembersDeny(
+	/// The account turned down.
+	#[param]
+	did: Did,
+	/// Whose package it is.
+	account: Params<AccountParams>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &account).await?;
+	space.assert_group("who joins is turned down")?;
+	space.roster().deny(&did).await?;
+	format!("denied {did}\n").xok()
 }
 
 /// Lists the roles a package's members may hold and what each may do in its
@@ -152,8 +252,12 @@ pub async fn MembersRemove(
 #[action(route = "roles/list/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn RolesList(cx: ActionContext<RequestParts>) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+pub async fn RolesList(
+	/// Whose package it is.
+	account: Params<AccountParams>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &account).await?;
 	let Some(policy) = &space.group else {
 		return "admin reads and writes\nmember reads and writes\n"
 			.to_string()
@@ -208,9 +312,15 @@ pub async fn RolesSet(
 	/// every one.
 	#[param]
 	assigns: Vec<SmolStr>,
+	/// What its holders may do acting as the group, an atproto permission,
+	/// repeated for several.
+	#[param]
+	permission: Vec<SmolStr>,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &account).await?;
 	space.assert_group("a role is made")?;
 	let members = space.members()?;
 	let mut record = members
@@ -222,6 +332,9 @@ pub async fn RolesSet(
 	record.description = description.or(record.description);
 	if !assigns.is_empty() {
 		record.can_assign = assigns;
+	}
+	if !permission.is_empty() {
+		record.permissions = permission;
 	}
 	members.put(&Rkeyed::new(role.rkey(), record)).await?;
 	format!("set {role}\n").xok()
@@ -241,9 +354,11 @@ pub async fn RolesRemove(
 	/// The role removed.
 	#[param]
 	role: RoleId,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &account).await?;
 	space.assert_group("a role is removed")?;
 	if [RoleId::ADMIN, RoleId::MEMBER].contains(&role) {
 		bevybail!("`{role}` is a role every group has");
@@ -297,15 +412,26 @@ pub async fn RolesGrant(
 	/// Write branches of the package.
 	#[param]
 	write: bool,
+	/// What its holders may do in the space acting as the group, an atproto
+	/// permission, repeated for several, ie to release:
+	/// `space:org.beet.space.package?collection=*`.
+	#[param]
+	permission: Vec<SmolStr>,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &account).await?;
 	let mut policy = space.assert_group("a role is granted")?.clone();
 	space.assert_role(&role).await?;
 	let grant = policy
 		.grant(&role)
 		.cloned()
 		.unwrap_or_else(|| RoleGrant::new(role.clone()));
+	let grant = match permission.is_empty() {
+		true => grant,
+		false => grant.with_permissions(permission),
+	};
 	policy.set_grant(grant.with_read(read).with_write(write));
 	space
 		.package
@@ -339,8 +465,14 @@ struct MemberSpace {
 impl MemberSpace {
 	/// ## Errors
 	/// Errors where the package has no space yet.
-	async fn of(cx: &ActionContext<RequestParts>) -> Result<Self> {
-		let package = package_space(cx).await?;
+	async fn of(
+		cx: &ActionContext<RequestParts>,
+		account: &AccountParams,
+	) -> Result<Self> {
+		let package = CompileRun::of_request(cx, account, None, false)
+			.await?
+			.package_space()
+			.await?;
 		let Some(policy) = package.space_policy().await? else {
 			bevybail!(
 				"{} has no space yet: compile the package first",
@@ -359,6 +491,9 @@ impl MemberSpace {
 	fn members(&self) -> Result<Pds> {
 		self.package.group_members(self.package.did())
 	}
+
+	/// Who is in the group.
+	fn roster(&self) -> GroupRoster { GroupRoster::new(self.package.clone()) }
 
 	/// Who a person's account shares the package with.
 	async fn shared(&self) -> Result<Vec<SpaceMember>> {
@@ -390,60 +525,6 @@ impl MemberSpace {
 			),
 		}
 	}
-}
-
-/// Lists a package's branches across every member of its space
-/// ([`PackageCompiler::branches`]), each by its author:
-///
-/// ```sh
-/// beet branches site
-/// ```
-#[action(route = "branches/*package")]
-#[derive(Component, Reflect)]
-#[reflect(Component)]
-pub async fn Branches(cx: ActionContext<RequestParts>) -> Result<String> {
-	let run = CompileRun::of_request(&cx, None, false).await?;
-	let (sync, _) = run.compiler.sync(&run.root, &run.entry).await?;
-	run.compiler
-		.branches(sync.branch().package.as_str())
-		.await?
-		.iter()
-		.map(|branch| format!("{} {}\n", branch.author, branch.branch.name))
-		.collect::<String>()
-		.xok()
-}
-
-/// Brings another member's branch of a package into its source directory
-/// ([`SourceSync::merge`]): a document both hold as Automerge merges, every
-/// other file of theirs replaces this directory's whole, refused over a file
-/// changed since the last sync. The next `beet compile` pushes the merge:
-///
-/// ```sh
-/// beet merge site --author=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
-/// ```
-#[action(route = "merge/*package")]
-#[derive(Component, Reflect)]
-#[reflect(Component)]
-pub async fn MergeBranch(
-	/// The member whose branch is merged.
-	#[param]
-	author: Did,
-	/// The branch merged, of both members, `main` when absent.
-	#[param]
-	branch: Option<BranchName>,
-	cx: ActionContext<RequestParts>,
-) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, false).await?;
-	let (sync, own) = run.compiler.sync(&run.root, &run.entry).await?;
-	let merged = sync.merge(&own, &own.member(author)?).await?;
-	format!("merged {} written\n", merged.written.len()).xok()
-}
-
-/// The package space of the package the request names, this account's own
-/// repo within it.
-async fn package_space(cx: &ActionContext<RequestParts>) -> Result<Pds> {
-	let run = CompileRun::of_request(cx, None, false).await?;
-	run.compiler.sync(&run.root, &run.entry).await?.1.xok()
 }
 
 #[cfg(test)]

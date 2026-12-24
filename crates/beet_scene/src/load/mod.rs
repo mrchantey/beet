@@ -28,6 +28,8 @@
 mod account_tables;
 mod linked_package;
 mod package_loader;
+#[cfg(feature = "json")]
+mod package_moves;
 mod package_space;
 #[cfg(feature = "json")]
 mod package_space_store;
@@ -39,6 +41,8 @@ mod scene_set;
 pub(crate) use account_tables::*;
 pub use linked_package::*;
 pub use package_loader::*;
+#[cfg(feature = "json")]
+pub use package_moves::*;
 pub use package_space::*;
 #[cfg(feature = "json")]
 pub use package_space_store::*;

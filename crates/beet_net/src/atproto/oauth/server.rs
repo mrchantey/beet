@@ -28,6 +28,10 @@ pub struct AuthorizationServer {
 	/// How the server may answer a redirect, empty where it does not say.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub response_modes_supported: Vec<SmolStr>,
+	/// What a client may ask the server to show the person, ie `create`,
+	/// empty where it does not say.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub prompt_values_supported: Vec<SmolStr>,
 }
 
 /// The token endpoint's answer.
@@ -272,6 +276,17 @@ impl AuthorizationServer {
 			.iter()
 			.any(|mode| mode == Self::FRAGMENT)
 	}
+
+	/// Whether a sign in may make the account it signs in to.
+	pub fn creates_accounts(&self) -> bool {
+		self.prompt_values_supported
+			.iter()
+			.any(|prompt| prompt == Self::CREATE)
+	}
+
+	/// The `prompt` asking for a new account, which atproto takes from
+	/// OpenID's.
+	pub const CREATE: &'static str = "create";
 
 	/// The `response_mode` answering in the redirect's fragment.
 	pub const FRAGMENT: &'static str = "fragment";

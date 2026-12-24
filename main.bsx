@@ -119,6 +119,14 @@ stays, an inert tag in a lean build.
 	<MembersList/>
 	<MembersAdd/>
 	<MembersRemove/>
+	<MembersInvite/>
+	<MembersRequests/>
+	<MembersDeny/>
+	<GroupsCreate/>
+	<GroupsList/>
+	<GroupsInvites/>
+	<GroupsJoin/>
+	<GroupsLeave/>
 	<RolesList/>
 	<RolesSet/>
 	<RolesRemove/>
@@ -128,6 +136,7 @@ stays, an inert tag in a lean build.
 	<Release/>
 	<Publish/>
 	<Prune/>
+	<MovePackage/>
 	<Verify/>
 	<Diff/>
 	<EditsList/>
