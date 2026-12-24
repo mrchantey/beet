@@ -54,6 +54,10 @@ pub use entity_key::*;
 mod scene_address;
 pub use scene_address::*;
 #[cfg(feature = "serde")]
+mod component_field;
+#[cfg(feature = "serde")]
+pub use component_field::*;
+#[cfg(feature = "serde")]
 mod scene_body;
 #[cfg(feature = "serde")]
 pub use scene_body::*;

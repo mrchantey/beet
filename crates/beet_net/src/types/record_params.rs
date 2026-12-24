@@ -490,25 +490,7 @@ impl RecordParams {
 			self.select.as_deref() != Some(entry.key.as_str())
 				&& contract.declares(&entry.key)
 		};
-		let entries = url.params().entries();
-		let position = entries.iter().position(owned);
-		let mut kept = entries
-			.iter()
-			.filter(|entry| !owned(entry))
-			.cloned()
-			.collect::<Vec<_>>();
-		let at = position
-			.map(|position| {
-				entries[..position]
-					.iter()
-					.filter(|entry| !owned(entry))
-					.count()
-			})
-			.unwrap_or(kept.len());
-		kept.splice(at..at, changes.iter().cloned());
-		let params = url.params_mut();
-		params.retain(|_| false);
-		params.extend(kept);
+		*url.params_mut() = url.params().replacing(owned, changes);
 		url
 	}
 

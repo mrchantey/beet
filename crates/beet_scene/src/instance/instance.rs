@@ -193,6 +193,15 @@ impl Activation {
 					requested,
 				)
 			});
+		if completed.is_ok() {
+			Self::bind_request(
+				world,
+				site,
+				prefab,
+				instance.props.as_ref(),
+				passed.clone(),
+			)?;
+		}
 		let root = world.spawn(ChildOf(site)).id();
 		let (value, defaulted) = match completed {
 			Ok(completed) => completed,
@@ -262,6 +271,42 @@ impl Activation {
 		props
 			.resolve(resolver, &schema.schema, passed)
 			.map_err(|err| err.to_string())
+	}
+
+	/// Keeps what the [`RequestProps`] on `site`, if any, laid its request
+	/// over, which an address of the same page is written from
+	/// ([`RequestPropsBinding`]).
+	fn bind_request(
+		world: &mut World,
+		site: Entity,
+		prefab: &InstancePrefab,
+		authored: Option<&Value>,
+		passed: Option<Value>,
+	) -> Result {
+		let (Some(props), Some(schema)) =
+			(world.get::<RequestProps>(site).cloned(), prefab.schema())
+		else {
+			return Ok(());
+		};
+		if props.request().is_none() {
+			return Ok(());
+		}
+		// one whose required fields only a request gives is no complete value
+		let base = Self::complete(world, prefab, authored, passed.clone())
+			.map(|(base, _)| base)
+			.unwrap_or_else(|_| passed.unwrap_or_else(Value::map));
+		let schemas = world.resource::<SchemaRegistry>().clone();
+		let types = world.resource::<AppTypeRegistry>().clone();
+		let binding = props.binding(
+			SchemaResolver::new(&schemas, &types.read())
+				.with_package(prefab.package()),
+			&schema.schema,
+			base,
+		)?;
+		if let Some(binding) = binding {
+			world.entity_mut(site).insert(binding);
+		}
+		Ok(())
 	}
 
 	/// The props `passed` to an instance completed against `prefab`'s

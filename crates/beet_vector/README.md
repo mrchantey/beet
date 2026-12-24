@@ -38,6 +38,21 @@ beet render <package> --document=dot.bsx --accept=image/png --interval=200ms > s
 - **Placed** by its `Transform`, by the insets and `align-self` and `justify-self` against its view (`ShapePlacement`), or both.
 - **Raw svg** mixes with shapes either way, its attributes tweened as `@fill`.
 
+## Networks
+
+`<NetworkView/>` draws the entities holding a component and the relationships between them, laid out the same for the same network every time (`GraphLayout`), beside a list that says the same for a terminal, a keyboard and a screen reader. [How to draw a network](https://beet.org/docs/how-to/network) builds one, and the type's docs list every field.
+
+```jsx
+<SchemaField name="view" schema="org.beet.vector#networkState"/>
+<NetworkView title="Who knows whom" view=$prop:view nodes=["Person"] links=["Knows"]
+	group="Home.street" kind="Tie.kind" certainty="Tie.status" certain=["seen", "said"]/>
+```
+
+- **A link** is any entity holding one of `links`, so a relationship on a node and one on a child of it, with room for a period and a source, read alike.
+- **Past `limit` nodes** those sharing a `group` are drawn as one with their count.
+- **Every choice is an address**: `NetworkState` is a prop, `RequestProps` reads it from the page's query, and each thing drawn links to another. The links are written by `RequestPropsBinding`, which any document can link to itself with.
+- **`ComponentField`** (`beet_core`) reads a component's field by name, ie `Tie.since`, for any view over components it is told of.
+
 ## Actions
 
 Each acts on the entity its `ActionOf` names and passes when it is over, so all compose with `Sequence`, `Parallel`, `Race` and `Repeat`.
@@ -110,6 +125,7 @@ With none the crate is `no_std` and holds the svg values and `BakedTimeline`, on
 | feature | adds | umbrella |
 | --- | --- | --- |
 | `ui` | shapes, paints | `vector` |
+| `graph` | `NetworkView` | `vector_graph` |
 | `action` | tweens, the live player, the baker | with `action` |
 | `raster` | frames, sheets, `image/png` | `vector_raster` |
 | `animated_svg` | `image/svg+xml` | `vector_animated_svg` |

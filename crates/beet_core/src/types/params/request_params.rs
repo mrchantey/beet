@@ -208,6 +208,35 @@ impl RequestParams {
 		self.0.retain(keep);
 	}
 
+	/// These with every occurrence `owned` accepts replaced by `changes`,
+	/// written where the first of them stood or else last, every other one
+	/// kept in place.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// RequestParams::parse_query("lang=en&hue=red&page=2&hue=blue")
+	/// 	.replacing(
+	/// 		|entry| entry.key == "hue",
+	/// 		RequestParams::parse_query("hue=green"),
+	/// 	)
+	/// 	.to_query()
+	/// 	.xpect_eq("lang=en&hue=green&page=2");
+	/// ```
+	pub fn replacing(
+		&self,
+		owned: impl Fn(&ParamEntry) -> bool,
+		changes: Self,
+	) -> Self {
+		let first = self.0.iter().position(&owned).unwrap_or(self.0.len());
+		let (before, after) = self.0.split_at(first);
+		before
+			.iter()
+			.cloned()
+			.chain(changes.0)
+			.chain(after.iter().filter(|entry| !owned(entry)).cloned())
+			.collect()
+	}
+
 	/// Whether any occurrence names `key`.
 	pub fn contains(&self, key: &str) -> bool {
 		self.0.iter().any(|entry| entry.key == key)
