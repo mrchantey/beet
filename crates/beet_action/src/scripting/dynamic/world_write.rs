@@ -33,9 +33,8 @@ impl WorldWrite {
 		config: &ScriptConfig,
 	) -> Result {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
-		let field = FieldRef::new(path).with_init(value.clone());
 		world.with_state::<RecordQuery, _>(|mut docs| {
-			docs.with_field(subject, &field, |slot| *slot = value)
+			docs.write_field(subject, &FieldRef::new(path), value)
 		})
 	}
 

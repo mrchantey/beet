@@ -276,11 +276,41 @@ impl<'w, 's> RecordQuery<'w, 's> {
 		field: &FieldRef,
 		func: impl FnOnce(&mut Value) -> Out,
 	) -> Result<Out> {
+		self.with_slot(subject, field, true, func)
+	}
+
+	/// Write `value` at `field`, creating its record and the path to it where
+	/// they are missing.
+	///
+	/// The write of a caller that declares no default, ie a script naming a
+	/// field nothing binds: unlike [`Self::with_field`] the
+	/// [`RecordDefault`] is left as it was, so the first write of such a
+	/// field differs from it and is stored as any other.
+	pub fn write_field(
+		&mut self,
+		subject: Entity,
+		field: &FieldRef,
+		value: Value,
+	) -> Result {
+		self.with_slot(subject, field, false, |slot| *slot = value)
+	}
+
+	/// Run `func` over the slot `field` names, created from its
+	/// [`FieldRef::on_missing`] where missing, which `declares` that init the
+	/// record's default as well.
+	fn with_slot<Out>(
+		&mut self,
+		subject: Entity,
+		field: &FieldRef,
+		declares: bool,
+		func: impl FnOnce(&mut Value) -> Out,
+	) -> Result<Out> {
 		// resolve the scope prefix fresh, so writes are reactive by construction
 		let (record_entity, field_path) = self.resolve(subject, field);
 
 		// an init is the record's default, never what was written over it
-		if let OnMissing::Default(init_value) = &field.on_missing
+		if declares
+			&& let OnMissing::Default(init_value) = &field.on_missing
 			&& !field.record.is_props()
 			&& self
 				.value(record_entity, &field.record)
@@ -322,7 +352,10 @@ impl<'w, 's> RecordQuery<'w, 's> {
 			// create an inline record and run the method with it
 			let mut record = Record::default();
 			record.init_field(&field_path, init_value)?;
-			let default = RecordDefault(record.value.clone());
+			let default = RecordDefault(match declares {
+				true => record.value.clone(),
+				false => Record::default().value,
+			});
 			let out = func(record.field_ref_mut(&field_path)?);
 			// a tree released before the queue applies (a per-request layout
 			// once rendered) takes the record with it, and one another field

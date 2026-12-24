@@ -594,6 +594,7 @@ impl RecordFailures {
 #[cfg(all(test, feature = "compile", feature = "bsx"))]
 pub(super) mod test {
 	use crate::prelude::*;
+	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
@@ -1208,6 +1209,32 @@ pub(super) mod test {
 		stored_value(&device, ROOT)
 			.await
 			.xpect_eq(Some(value!({ "count": 2 })));
+	}
+
+	/// A script's first write to a field nothing declares is an edit and is
+	/// stored, its value never taken for the field's default.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_first_write_to_an_undeclared_field_is_stored() {
+		let device = Device::default();
+		let mut world =
+			boot(&[("main.bsx", "<main>{$record:count=0}</main>")], &device)
+				.await;
+		let root = layered(&mut world, ROOT);
+		for (value, stored) in [
+			(value!(1), value!({ "late": 1 })),
+			(value!(2), value!({ "late": 2 })),
+		] {
+			WorldWrite::set_field(
+				&mut world,
+				root,
+				FieldPath::parse("late"),
+				value,
+				&ScriptConfig::default(),
+			)
+			.unwrap();
+			settle(&mut world).await;
+			stored_value(&device, ROOT).await.xpect_eq(Some(stored));
+		}
 	}
 
 	/// An edit made before the stored value has been read is the user's
