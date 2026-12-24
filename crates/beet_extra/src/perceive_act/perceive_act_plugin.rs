@@ -99,6 +99,8 @@ mod test {
 	/// `ToolDefinition` the agent can offer the model. Network-free: it never streams.
 	#[beet_core::test]
 	fn tools_resolve_to_definitions() {
+		use beet_router::prelude::*;
+
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
