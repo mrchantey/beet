@@ -41,6 +41,21 @@ impl SpacePolicy {
 		)
 	}
 
+	/// The policy of the space a person's invitations arrive in
+	/// ([`SpaceRef::inbox`]): any account writes its own repo there, and
+	/// only the person reads.
+	pub fn inbox() -> Self {
+		Self(
+			value!({
+				"$type": (Self::MEMBER.as_str()),
+				"publicRead": false,
+				"publicWrite": true,
+			})
+			.try_into()
+			.unwrap_or_else(|_| unreachable!("a string map seals")),
+		)
+	}
+
 	/// The policy of a group's space, which its host publishes to the
 	/// space's readers.
 	pub fn of_group(policy: &GroupPolicy) -> Self {
@@ -77,6 +92,12 @@ impl SpacePolicy {
 	/// `publicRead`.
 	pub fn public_read(&self) -> bool {
 		self.0["publicRead"].as_bool().unwrap_or(false)
+	}
+
+	/// Whether the policy lets any account write its own repo, a
+	/// memberspace's `publicWrite`.
+	pub fn public_write(&self) -> bool {
+		self.0["publicWrite"].as_bool().unwrap_or(false)
 	}
 
 	/// The policy `value` declares, refused when it names no `$type`.

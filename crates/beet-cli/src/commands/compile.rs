@@ -1,3 +1,5 @@
+use crate::commands::AccountParams;
+use crate::commands::PackageAccount;
 use beet::prelude::*;
 
 /// Compiles a package's branch into scene records and a package record, in
@@ -14,6 +16,14 @@ use beet::prelude::*;
 /// beet compile examples/beetmania --branch=dev
 /// beet compile site --update
 /// ```
+///
+/// `--account` compiles into a declared account's package on its own PDS
+/// instead, and on a group's into the member's own repo within it, so a
+/// branch is a member's:
+///
+/// ```sh
+/// beet compile site --account=garden.example.com --member=ada.example.com
+/// ```
 #[action(route = "compile/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -24,10 +34,14 @@ pub async fn Compile(
 	/// Resolve every dependency by address again, rather than keep its pin.
 	#[param]
 	update: bool,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, false).await?;
-	run.compiler
+	let run = CompileRun::of_request(&cx, &account, branch, false).await?;
+	run.ready()
+		.await?
+		.clone()
 		.with_update(update)
 		.compile(&run.root, &run.entry)
 		.await?
@@ -54,9 +68,11 @@ pub async fn Pull(
 	/// The branch pulled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, false).await?;
+	let run = CompileRun::of_request(&cx, &account, branch, false).await?;
 	let (sync, space) = run.compiler.sync(&run.root, &run.entry).await?;
 	let pulled = sync.pull(&space).await?;
 	format!(
@@ -79,6 +95,10 @@ pub async fn Pull(
 /// ```sh
 /// beet release site
 /// ```
+///
+/// A group's package is released as the group, taking the member's branch
+/// into the group's own repo first, by a session whose member's roles let
+/// them (`beet roles/grant --permission`).
 #[action(route = "release/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -86,9 +106,11 @@ pub async fn Release(
 	/// The branch released, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, false).await?;
+	let run = CompileRun::of_request(&cx, &account, branch, false).await?;
 	let compiled = run.compile().await?;
 	let released = run.releaser().release(&compiled.package_record).await?;
 	format!("{compiled}\n{released}").xok()
@@ -117,9 +139,11 @@ pub async fn Publish(
 	/// Report what would be written, writing nothing.
 	#[param]
 	dry_run: bool,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, dry_run).await?;
+	let run = CompileRun::of_request(&cx, &account, branch, dry_run).await?;
 	let compiled = run.compile().await?;
 	let releaser = run.releaser();
 	let released = releaser.release(&compiled.package_record).await?;
@@ -147,9 +171,11 @@ pub async fn Prune(
 	/// Delete what is listed.
 	#[param]
 	yes: bool,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, None, !yes).await?;
+	let run = CompileRun::of_request(&cx, &account, None, !yes).await?;
 	let package = run.compiler.package(&run.root, &run.entry).await?;
 	let report = run.releaser().prune(&package.name, keep).await?;
 	match yes {
@@ -186,16 +212,22 @@ pub async fn Verify(
 	/// The branch compiled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
+	/// Whose package it is.
+	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
 	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 	let source = cx.world().with(PackageStore::get).await?;
+	let account = PackageAccount::of(&cx, &account).await?;
 	let run = CompileRun::in_memory(&cx, source, &entry, branch).await?;
 	let compiled = run.compile().await?;
 	let name = compiled.package.name.clone();
 	let fresh = run.package_record(&compiled).await?;
-	let released_space =
-		PackageLoader::local_pds(&run.root).package_space(name.as_str())?;
+	let released_space = match account {
+		Some(account) => account.account,
+		None => PackageLoader::local_pds(&run.root),
+	}
+	.package_space(name.as_str())?;
 	let released =
 		CompileRun::release_of(&released_space, &name, &release).await?;
 	let differences = PackageContent::read(
@@ -267,22 +299,47 @@ pub(crate) struct CompileRun {
 	pub root: BlobStore,
 	/// The entry within [`root`](Self::root).
 	pub entry: FwdPath,
-	/// Its compiled form, a [`DryRunPds`] over it for a dry run.
+	/// The account whose package it is, a [`DryRunPds`] over it for a dry
+	/// run: the folder's own compiled form unless the request names one.
 	pub pds: Pds,
-	/// A compiler of `branch` into [`pds`](Self::pds).
+	/// A compiler of `branch` into [`pds`](Self::pds)'s spaces, on a group's
+	/// package into its member's own repo there.
 	pub compiler: PackageCompiler,
 }
 
 impl CompileRun {
 	/// The package the request's `package` names, an entry or the
-	/// folder holding one.
+	/// folder holding one, in the spaces of the account `account` names.
+	///
+	/// ## Errors
+	/// Errors as [`new`](Self::new) and [`PackageAccount::of`] do.
 	pub(crate) async fn of_request(
 		cx: &ActionContext<RequestParts>,
+		account: &AccountParams,
 		branch: Option<BranchName>,
 		dry_run: bool,
 	) -> Result<Self> {
 		let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
-		Self::new(cx, &entry, branch, dry_run).await
+		let Some(PackageAccount { account, member }) =
+			PackageAccount::of(cx, account).await?
+		else {
+			return Self::new(cx, &entry, branch, dry_run).await;
+		};
+		let dry = |pds: Pds| match dry_run {
+			true => pds.dry(),
+			false => pds,
+		};
+		let account = dry(account);
+		let Some(member) = member.map(dry) else {
+			return Self::with_pds(cx, &entry, branch, |_| account.xok()).await;
+		};
+		let run = Self::with_pds(cx, &entry, branch, |_| member.xok()).await?;
+		Self {
+			compiler: run.compiler.with_authority(account.did().clone()),
+			pds: account,
+			..run
+		}
+		.xok()
 	}
 
 	/// The package whose entry `path` names in the package store.
@@ -373,9 +430,47 @@ impl CompileRun {
 		.await
 	}
 
+	/// This package's own repo within its space, the account's.
+	pub(crate) async fn package_space(&self) -> Result<Pds> {
+		let (sync, _) = self.compiler.sync(&self.root, &self.entry).await?;
+		self.pds.package_space(sync.branch().package.as_str())
+	}
+
+	/// The compiler, the package's space there for it to write in: on a
+	/// group's package made by the group, where its member finds none.
+	///
+	/// ## Errors
+	/// Errors where the space is missing and this session may not act as the
+	/// group to make it.
+	pub(crate) async fn ready(&self) -> Result<&PackageCompiler> {
+		if self.compiler.pds().did() == self.pds.did() {
+			return self.compiler.xref().xok();
+		}
+		let space = self.package_space().await?;
+		// a member reads the space's policy where it exists
+		if matches!(
+			self.compiler
+				.pds()
+				.scoped(space.scope().clone())?
+				.space_policy()
+				.await,
+			Ok(Some(_))
+		) {
+			return self.compiler.xref().xok();
+		}
+		space.create_package_space().await.map_err(|err| {
+			bevyhow!(
+				"{} finds no space for this package to compile into, and it \
+				 is the group's to make: {err}",
+				self.compiler.pds().did()
+			)
+		})?;
+		self.compiler.xref().xok()
+	}
+
 	/// Compile the package.
 	pub(crate) async fn compile(&self) -> Result<CompileReport> {
-		self.compiler.compile(&self.root, &self.entry).await
+		self.ready().await?.compile(&self.root, &self.entry).await
 	}
 
 	/// The package record `compiled` wrote, read back from its space.
@@ -383,8 +478,8 @@ impl CompileRun {
 		&self,
 		compiled: &CompileReport,
 	) -> Result<RecordEntry> {
-		self.pds
-			.package_space(compiled.package.name.as_str())?
+		self.compiler
+			.space_of(compiled.package.name.as_str())?
 			.get_record(
 				&PackageRecord::COLLECTION,
 				compiled.package_record.uri.rkey(),
@@ -417,10 +512,12 @@ impl CompileRun {
 		})
 	}
 
-	/// A releaser over its compiled form, reading other accounts as a
-	/// compile does.
+	/// A releaser as the account whose package it is, reading what its
+	/// member compiled as them and other accounts as a compile does.
 	pub(crate) fn releaser(&self) -> PackageReleaser {
-		self.compiler.releaser()
+		self.compiler
+			.releaser_of(self.pds.clone())
+			.with_member(self.compiler.pds().clone())
 	}
 }
 
@@ -448,6 +545,13 @@ pub(crate) mod test {
 				crate::commands::MembersList,
 				crate::commands::MembersAdd,
 				crate::commands::MembersRemove,
+				crate::commands::MembersInvite,
+				crate::commands::MembersRequests,
+				crate::commands::MembersDeny,
+				crate::commands::GroupsList,
+				crate::commands::GroupsInvites,
+				crate::commands::GroupsJoin,
+				crate::commands::GroupsLeave,
 				crate::commands::RolesList,
 				crate::commands::RolesSet,
 				crate::commands::RolesRemove,
@@ -456,6 +560,7 @@ pub(crate) mod test {
 				crate::commands::MergeBranch,
 				Release,
 				Publish,
+				crate::commands::MovePackage,
 				Verify,
 				crate::commands::Diff,
 				crate::commands::Check,

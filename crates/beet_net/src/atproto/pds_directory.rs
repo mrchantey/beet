@@ -175,6 +175,97 @@ impl PdsDirectory {
 		self.public(did)?;
 		None.xok()
 	}
+
+	/// The package `name` of the repo `pds` where it is now, each move its
+	/// accounts recorded since followed ([`MovedRecord`]) to the same scope
+	/// of the next, a public repo to a public repo and a space to a space.
+	///
+	/// ## Errors
+	/// Errors when a repo does not read, when the package went to an account
+	/// this reader cannot reach or a space it holds no credential for, and
+	/// when two accounts each say it is at the other.
+	pub async fn follow(
+		&self,
+		pds: Pds,
+		name: PackageName,
+	) -> Result<FollowedPackage> {
+		let mut found = FollowedPackage {
+			pds,
+			name,
+			moved_from: Vec::new(),
+		};
+		loop {
+			let here = found.address()?;
+			let Some(moved) = found
+				.pds
+				.get::<MovedRecord>(&MovedRecord::rkey(&found.name))
+				.await?
+			else {
+				return found.xok();
+			};
+			let there = moved.value.package;
+			if there == here {
+				return found.xok();
+			}
+			if found.moved_from.contains(&there)
+				|| found.moved_from.len() == MovedRecord::MAX_FOLLOWED
+			{
+				bevybail!(
+					"`{here}` moved to `{there}`, and following it from \
+					 `{}` arrives nowhere",
+					found.moved_from.first().unwrap_or(&here)
+				);
+			}
+			let parts = there.parts();
+			let (Some(account), Some(name)) = (parts.account, parts.name)
+			else {
+				bevybail!("`{here}` moved to `{there}`, which is no package");
+			};
+			let did = Did::parse(&account)?;
+			let pds = match found.pds.scope() {
+				RepoScope::Public => self.public_of(&found.pds, &did)?,
+				RepoScope::Space { .. } => {
+					let space = SpaceRef::package(did.clone(), name.as_str())?;
+					self.repo(
+						&found.pds,
+						&did,
+						&RepoScope::space(space, did.clone()),
+					)?
+					.ok_or_else(|| {
+						bevyhow!(
+							"`{here}` moved to `{there}`, whose space this \
+							 reader holds no credential for"
+						)
+					})?
+				}
+			};
+			found.moved_from.push(here);
+			found.pds = pds;
+			found.name = name;
+		}
+	}
+}
+
+/// A package where it is now, what [`PdsDirectory::follow`] answers.
+#[derive(Debug, Clone)]
+pub struct FollowedPackage {
+	/// The repo it is read from.
+	pub pds: Pds,
+	/// Its name there.
+	pub name: PackageName,
+	/// Where it was before, by account and name, the address followed first,
+	/// none where it never moved.
+	pub moved_from: Vec<PackageAddress>,
+}
+
+impl FollowedPackage {
+	/// Where it is, by account and name.
+	///
+	/// ## Errors
+	/// Errors where its account and name form no address.
+	pub fn address(&self) -> Result<PackageAddress> {
+		PackageAddress::parse(&format!("@{}/{}", self.pds.did(), self.name))
+	}
 }
 
 #[cfg(test)]
@@ -187,6 +278,56 @@ mod test {
 			Did::parse(did).unwrap(),
 			BlobStore::temp(),
 		))
+	}
+
+	/// A package followed across two moves, one that came back read where it
+	/// is, and two accounts naming each other refused.
+	#[beet_core::test]
+	async fn follows_a_moved_package() {
+		let [first, second, third] = ["a", "b", "c"]
+			.map(|letter| account(&format!("did:plc:{}", letter.repeat(24))));
+		let directory = [&first, &second, &third].into_iter().fold(
+			PdsDirectory::default(),
+			|directory, pds| {
+				directory.with_account(pds.did().as_str(), pds.clone())
+			},
+		);
+		let name = |name: &str| PackageName::parse(name).unwrap();
+		let moves = async |from: &Pds, was: &str, to: &Pds, is: &str| {
+			let to = PackageAddress::parse(&format!("@{}/{is}", to.did()));
+			from.put(&Rkeyed::new(
+				MovedRecord::rkey(&name(was)),
+				MovedRecord::new(to.unwrap()).unwrap(),
+			))
+			.await
+			.unwrap();
+		};
+		let follow =
+			async || directory.follow(first.clone(), name("site")).await;
+		follow().await.unwrap().moved_from.xpect_empty();
+		moves(&first, "site", &second, "site").await;
+		moves(&second, "site", &third, "garden").await;
+		let found = follow().await.unwrap();
+		found.pds.did().clone().xpect_eq(third.did().clone());
+		found.name.clone().xpect_eq(name("garden"));
+		found
+			.moved_from
+			.iter()
+			.map(|address| address.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				format!("@{}/site", first.did()),
+				format!("@{}/site", second.did()),
+			]);
+		// back where it began, which is no loop once that account says so
+		moves(&third, "garden", &first, "site").await;
+		follow()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("arrives nowhere");
+		moves(&first, "site", &first, "site").await;
+		follow().await.unwrap().moved_from.xpect_empty();
 	}
 
 	#[beet_core::test]

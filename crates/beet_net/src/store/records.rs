@@ -2242,23 +2242,14 @@ impl Records {
 		let Some(upstream) = &self.upstream else {
 			return Ok(Vec::new());
 		};
-		let collection = UpstreamRecord::COLLECTION;
-		if store
-			.get(collection.as_str(), UpstreamRecord::rkey())
-			.await?
-			.is_some()
-		{
+		let table = store.table::<Rkeyed<UpstreamRecord>>();
+		if table.exists(UpstreamRecord::rkey()).await? {
 			return Ok(Vec::new());
 		}
-		let row = AtprotoValue::try_from(Value::from_serde(upstream)?)?
-			.into_record(&collection)?
-			.into_wire()
-			.xmap(Row::from_value)?;
-		vec![TableWrite::Put {
-			table: collection.as_str().into(),
-			row: StoredRow::new(UpstreamRecord::rkey(), row)?,
-			precondition: Precondition::Any,
-		}]
+		vec![table.put_write(
+			Rkeyed::new(UpstreamRecord::rkey(), upstream.clone()),
+			Precondition::Any,
+		)?]
 		.xok()
 	}
 

@@ -146,6 +146,37 @@ impl AtprotoAccountQuery<'_, '_> {
 			})
 	}
 
+	/// The one account that signs in, ie names a `secret`, where a command
+	/// is given none, `described` what the account is for.
+	///
+	/// ## Errors
+	/// Errors where none or several do, listing them.
+	pub fn only_signed_in(
+		&self,
+		described: &str,
+	) -> Result<(Entity, &AtprotoAccount)> {
+		let signed_in = self
+			.accounts
+			.iter()
+			.filter(|(_, account)| account.secret().is_some())
+			.collect::<Vec<_>>();
+		match signed_in.as_slice() {
+			[only] => (*only).xok(),
+			[] => bevybail!(
+				"{described} is no declared account: an `<AtprotoAccount/>` \
+				 naming a `secret` is, signed in by `beet atproto/login`"
+			),
+			several => bevybail!(
+				"{described} could be any of {}: name one",
+				several
+					.iter()
+					.map(|(_, account)| account.handle().as_str())
+					.collect::<Vec<_>>()
+					.join(", ")
+			),
+		}
+	}
+
 	/// Every declared account.
 	pub fn iter(&self) -> impl Iterator<Item = (Entity, &AtprotoAccount)> {
 		self.accounts.iter()
@@ -160,14 +191,14 @@ impl AtprotoAccountQuery<'_, '_> {
 			.unwrap_or_else(|_| SecretStore::new(EnvSecretStore))
 	}
 
-	/// The store `account`, declared on `entity`, keeps its session in, see
-	/// [`SessionStore`].
+	/// The store an account declared on `entity` keeps its session in, where
+	/// it chose `store`.
 	pub fn session_store(
 		&self,
 		entity: Entity,
-		account: &AtprotoAccount,
+		store: &SessionStore,
 	) -> SecretStore {
-		match account.session_store() {
+		match store {
 			SessionStore::Nearest => self.store(entity),
 			SessionStore::User => {
 				cfg_if! {
@@ -222,6 +253,7 @@ impl AtprotoAccountQuery<'_, '_> {
 pub(super) fn attach_account(
 	ev: On<Insert<AtprotoAccount>>,
 	accounts: AtprotoAccountQuery,
+	resolver: Option<Res<DidResolver>>,
 	mut commands: Commands,
 ) -> Result {
 	let (_, account) = accounts
@@ -232,13 +264,15 @@ pub(super) fn attach_account(
 		AtprotoOAuth::new(
 			account.did().clone(),
 			StoredSecret::new(
-				accounts.session_store(ev.entity, account),
+				accounts.session_store(ev.entity, account.session_store()),
 				SecretRef::new(secret.clone()),
 			),
 		)
 	});
 	commands.entity(ev.entity).try_insert(Pds::new(
-		XrpcPds::new(account.did().clone()).with_auth(auth),
+		XrpcPds::new(account.did().clone())
+			.with_resolver(resolver.as_deref().cloned().unwrap_or_default())
+			.with_auth(auth),
 	));
 	Ok(())
 }
