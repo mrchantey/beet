@@ -33,6 +33,9 @@ pub struct RecordPlugin;
 
 impl Plugin for RecordPlugin {
 	fn build(&self, app: &mut App) {
+		#[cfg(feature = "serde")]
+		app.register_type::<HeldVerb>()
+			.register_type::<RecordVerb>();
 		app
 			// a binding's `$entity:Name/` target resolves by ancestry
 			.install_types::<CorePlugin>()

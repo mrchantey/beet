@@ -106,6 +106,26 @@ impl LexiconSet {
 		Ok(())
 	}
 
+	/// Declare every def of `doc`, a lexicon as its authority publishes it,
+	/// each reference within it (`#grant`) named in full.
+	///
+	/// # Errors
+	/// Errors as [`insert`](Self::insert) does.
+	pub fn insert_doc(&mut self, mut doc: LexiconDoc) -> Result {
+		let id = doc.id.clone();
+		doc.rewrite_nsids(&|nsid| {
+			nsid.starts_with('#').then(|| format!("{id}{nsid}"))
+		})?;
+		for (name, schema) in doc.defs {
+			let def = match name.as_str() {
+				LexiconDoc::MAIN => id.main(),
+				name => DefId::parse(&format!("{id}#{name}"))?,
+			};
+			self.insert(&def, schema)?;
+		}
+		Ok(())
+	}
+
 	/// Declare `T`'s def at its [`LexiconDef::DEF`], and every named type it
 	/// reaches beside it.
 	pub fn insert_type<T: LexiconDef + Typed>(&mut self) -> Result {

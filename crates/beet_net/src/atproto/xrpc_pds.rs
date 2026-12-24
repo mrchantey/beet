@@ -1274,6 +1274,26 @@ impl XrpcError {
 				.unwrap_or_default(),
 			message: body.and_then(|body| body.message).unwrap_or(text),
 		}
+		.with_sign_in()
+	}
+
+	/// The errors a server names a call by when its session was never
+	/// granted it: the reference PDS, a group's host, and OAuth's own.
+	const UNGRANTED: [&'static str; 3] =
+		["ScopeMissing", "ScopeMissingError", "insufficient_scope"];
+
+	/// Say what grants a call the session was not signed in for: a session
+	/// holds what its login asked for, so one kept from before a runtime
+	/// asked for more signs in once more.
+	fn with_sign_in(mut self) -> Self {
+		if Self::UNGRANTED.contains(&self.error.as_str()) {
+			self.message = format!(
+				"{} (this session was not granted it: sign in again with \
+				 `beet atproto/login`)",
+				self.message
+			);
+		}
+		self
 	}
 
 	/// Whether `err` is an xrpc refusal named `name`.

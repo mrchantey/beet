@@ -99,12 +99,16 @@ impl ScriptCaller for ScriptPicture {
 	fn call(&self) -> &SmolStr { &self.call }
 	fn resources(&self) -> &[ReflectName] { &self.resources }
 
-	/// The nearest instance's props with the overrides merged.
+	/// The nearest instance's props with the overrides merged, none until
+	/// the picture is placed.
 	fn props(
 		&self,
 		world: &mut World,
 		entity: Entity,
 	) -> Result<Option<Value>> {
+		if !Self::is_placed(world, entity) {
+			return Ok(None);
+		}
 		let instance = Self::props_entity(world, entity);
 		let mut props = world
 			.get::<Props>(instance)
@@ -176,21 +180,24 @@ impl ScriptCaller for ScriptPicture {
 }
 
 impl ScriptPicture {
-	/// Ask for the first drawing, holding the build root this declaration
-	/// was built under until it lands.
+	/// Park the first drawing on the build root this declaration was built
+	/// under, holding it until the drawing lands, and ask for it at once
+	/// outside a build. A build still has to place it, so there the next
+	/// [`RecordSync`] pass asks.
 	fn on_add(mut world: DeferredWorld, cx: HookContext) {
 		let entity = cx.entity;
-		let root = world
-			.get_resource::<TemplateBuildRoot>()
-			.map(|root| **root)
-			.unwrap_or(entity);
+		let build_root =
+			world.get_resource::<TemplateBuildRoot>().map(|root| **root);
 		world.commands().queue(move |world: &mut World| {
-			Self::first_draw(world, entity, root)
+			Self::park_first(world, entity, build_root.unwrap_or(entity));
+			if build_root.is_none() {
+				ScriptCall::request::<Self>(world, entity);
+			}
 		});
 	}
 
-	/// Park the first drawing on `root` and ask for it.
-	fn first_draw(world: &mut World, entity: Entity, root: Entity) {
+	/// Park the first drawing on `root`.
+	fn park_first(world: &mut World, entity: Entity, root: Entity) {
 		let Some(picture) = world.get::<Self>(entity) else {
 			return;
 		};
@@ -199,9 +206,22 @@ impl ScriptPicture {
 			TemplatePending::park_on(world, root, PendingKind::Passive, label);
 		match world.get_mut::<PictureDraws>(entity) {
 			Some(mut draws) => draws.first = Some(guard),
-			None => return guard.resolve(world),
+			None => guard.resolve(world),
 		}
-		ScriptCall::request::<Self>(world, entity);
+	}
+
+	/// Whether the content of each tree `entity` is in has landed: until
+	/// then its slots are unresolved, so a picture passed to an instance is
+	/// not within it yet and its nearest props are another's.
+	fn is_placed(world: &mut World, entity: Entity) -> bool {
+		world.with_state::<(Query<&ChildOf>, Query<&TemplatePending>), _>(
+			|(parents, pending)| {
+				core::iter::once(entity)
+					.chain(parents.iter_ancestors(entity))
+					.filter_map(|ancestor| pending.get(ancestor).ok())
+					.all(TemplatePending::structural_empty)
+			},
+		)
 	}
 
 	/// The entity holding the props `entity` draws.
