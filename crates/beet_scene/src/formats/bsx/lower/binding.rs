@@ -456,6 +456,27 @@ mod test {
 			.clone()
 	}
 
+	/// An attribute's `=init` shows while nothing fills its field, and is the
+	/// record's default.
+	#[beet_core::test]
+	fn an_attribute_shows_its_init() {
+		let mut world = world();
+		BsxParser::spawn(
+			&mut world,
+			r#"<main {Record{value:{}}}><a title=$record:motto="beets"/></main>"#,
+		)
+		.unwrap();
+		world.update_local();
+		attribute(&mut world, "a", "title").xpect_eq(Value::str("beets"));
+		let main = element(&mut world, "main");
+		world
+			.get::<RecordDefault>(main)
+			.unwrap()
+			.0
+			.clone()
+			.xpect_eq(value!({ "motto": "beets" }));
+	}
+
 	/// An attribute is bound wherever its element is written, and followed
 	/// both ways.
 	#[beet_core::test]

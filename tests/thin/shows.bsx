@@ -2,8 +2,11 @@
      route holding the runtime for whoever counts -->
 <main>
 	<p>planted {$record:count=0} beets</p>
-	<button bx:event:click="target.with_field('count', count => count + 1)">Plant</button>
-	<Show when=$record:count>
+	<button bx:event:click="
+		await target.with_field('count', count => count + 1);
+		await target.set_field('bed', 'planted');
+	">Plant</button>
+	<Show when=$record:bed>
 		<template><p>The bed is planted</p></template>
 	</Show>
 </main>

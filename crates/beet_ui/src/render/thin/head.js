@@ -120,5 +120,5 @@ globalThis[GLOBAL].page = {
 	},
 	nodeAt,
 	/** What the body half reads and writes values by. */
-	value: { isFloat, isMap, fieldOf, byPoint, steps, lay },
+	value: { isFloat, isMap, fieldOf, byPoint, steps, read, lay },
 };

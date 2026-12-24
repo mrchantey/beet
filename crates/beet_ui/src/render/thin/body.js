@@ -6,7 +6,7 @@
 
 // none where a full runtime took the page first
 const page = globalThis[GLOBAL]?.page;
-const { isFloat, isMap, fieldOf, byPoint, steps, lay } = page?.value ?? {};
+const { isFloat, isMap, fieldOf, byPoint, steps, read, lay } = page?.value ?? {};
 
 const report = (err) => console.error("beet:", err);
 
