@@ -59,8 +59,12 @@ impl<'a> Target<'a> {
 	}
 
 	/// A single-field tuple struct's inner type, the one a newtype's schema
-	/// already describes.
+	/// already describes. A newtype holding an invariant its own
+	/// [`LiteralParser`] checks, ie a [`FwdPath`], is read as itself.
 	fn newtype_inner(info: &'static TypeInfo) -> &'static TypeInfo {
+		if LiteralParser::get(info.type_id()).is_some() {
+			return info;
+		}
 		match info {
 			TypeInfo::TupleStruct(newtype) if newtype.field_len() == 1 => {
 				match newtype.field_at(0).and_then(|field| field.type_info()) {

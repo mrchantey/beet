@@ -161,7 +161,7 @@ mod test {
 	struct Acts(Vec<u32>);
 
 	/// A route with a side effect: it records the count it ran with.
-	#[action(route)]
+	#[action(exchange)]
 	#[derive(Default, Component, Reflect)]
 	#[reflect(Component, Default)]
 	async fn Act(

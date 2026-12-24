@@ -71,14 +71,10 @@ pub(crate) async fn run(
 						// bare: no middleware, so nothing but the greedy
 						// mount answers
 						Router::default(),
-						children![
-							ServeBlobs {
-								prefix: default(),
-								cache: default(),
-								write: false,
-							}
-							.into_snippet_bundle()
-						],
+						children![route::new(
+							"",
+							ServeBlobs::default().into_snippet_bundle()
+						)],
 					)],
 				))
 				.id()

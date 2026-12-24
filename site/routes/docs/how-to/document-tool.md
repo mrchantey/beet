@@ -98,6 +98,6 @@ A child with `slot="actions"` sits beside the draft's verbs, and one with `slot=
 
 ## Commit designs into the package
 
-If you are the package's author, serve it from its source with `<ServeRecords/>` in its router, beside `<ServePackage/>`. Each design then offers commit, which writes it into its file under the folder, or as a new file under the name typed above the form, for you to commit with git. A visitor never sees the commit.
+If you are the package's author, serve it from its source with `<ServeRecords/>` in its router, beside `{ServePackage}`. Each design then offers commit, which writes it into its file under the folder, or as a new file under the name typed above the form, for you to commit with git. A visitor never sees the commit.
 
 The logo page at `site/routes/docs/design/logo.bsx` is a working tool built this way, and [designing stickers](/docs/tutorials/sticker-designer) builds one from an empty directory.

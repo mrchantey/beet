@@ -36,6 +36,7 @@ examples/thread/thread/
 examples/thread/thread_*/
 examples/router/router_serde.json
 examples/todo/todos.json
+examples/guestbook/guestbook.json
 examples/ui/scene_editor/scene.json
 Cargo.toml.full
 Cargo.toml.basic

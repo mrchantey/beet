@@ -61,7 +61,7 @@ fn site(app: &mut App) {
 			render_action::func_route("", |_: ()| home()),
 			render_action::func_route("about", |_: ()| about()),
 			// the load balancer's health check
-			Status,
+			route::new("status", Status),
 		])],
 	));
 }

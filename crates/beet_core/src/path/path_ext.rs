@@ -140,7 +140,8 @@ mod std_ext {
 	}
 
 	/// Wraps [`std::path::absolute`] error with a [`FsError`],
-	/// outputting the path that caused the error.
+	/// outputting the path that caused the error. The empty path is the
+	/// current directory, as a [`SmolPath`] holds `.`.
 	///
 	/// On wasm a relative path is resolved against the runtime cwd
 	/// ([`js_runtime::cwd`], ie `Deno.cwd()`), mirroring [`std::path::absolute`]'s
@@ -156,7 +157,11 @@ mod std_ext {
 					Ok(PathBuf::from(js_runtime::cwd()).join(path))
 				}
 			} else {
-				std::path::absolute(path).map_err(|e| FsError::io(path, e))
+				match path.as_os_str().is_empty() {
+					true => std::path::absolute("."),
+					false => std::path::absolute(path),
+				}
+				.map_err(|err| FsError::io(path, err))
 			}
 		}
 	}

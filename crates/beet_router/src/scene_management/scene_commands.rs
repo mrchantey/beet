@@ -22,7 +22,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// Registers the scene-command reflect types so a scene carrying them round-trips:
-/// the loader reconstructs each command's path/behavior from its require hooks.
+/// the loader reconstructs each command's behavior from its require hooks.
 pub struct SceneCommandsPlugin;
 
 impl Plugin for SceneCommandsPlugin {
@@ -64,22 +64,17 @@ impl SceneTargetParams {
 /// slash-bearing path is captured whole, and is read through the nearest
 /// ancestor [`BlobStore`] (the workspace store in dev, S3 in a deployed task),
 /// never the filesystem directly, so it works on every platform.
-#[action(route = "load/*scene")]
+#[action(exchange)]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneLoad(
+	/// The scene document, a path in the nearest store, ie `scenes/led.json`.
+	#[param(path, rest)]
+	scene: FwdPath,
 	target: Params<SceneTargetParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let path = cx.input.captures().joined("scene").unwrap_or_default();
-	if path.is_empty() {
-		return Err(HttpError::bad_request(
-			"usage: load <path-to-scene.json> --url=<device>",
-		)
-		.into());
-	}
 	let device = target.scene_store()?;
-	let path = FwdPath::new(path.as_str())?;
 	// read the scene through the nearest ancestor store (absent is an error).
 	let store = cx
 		.caller
@@ -87,8 +82,8 @@ pub async fn SceneLoad(
 			|entity, stores| stores.get(entity).cloned(),
 		)
 		.await??;
-	let bytes = store.get(&path).await?;
-	let name = FwdPath::new(path.file_name().unwrap_or("scene"))?;
+	let bytes = store.get(&scene).await?;
+	let name = FwdPath::new(scene.file_name().unwrap_or("scene"))?;
 	// the device may accept the upload but reject the scene (eg an unsupported
 	// media type, or a tag its firmware does not register), which its answer
 	// carries
@@ -101,7 +96,7 @@ pub async fn SceneLoad(
 
 /// `clear --url=<device>` — remove the device's scene, which despawns it and
 /// resets the hardware.
-#[action(route = "clear")]
+#[action(exchange)]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneClear(target: Params<SceneTargetParams>) -> Result<Response> {
@@ -113,7 +108,7 @@ pub async fn SceneClear(target: Params<SceneTargetParams>) -> Result<Response> {
 }
 
 /// `reset --url=<device>` — return the device hardware to its resting state.
-#[action(route = "reset")]
+#[action(exchange)]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneReset(target: Params<SceneTargetParams>) -> Result<Response> {
@@ -123,7 +118,7 @@ pub async fn SceneReset(target: Params<SceneTargetParams>) -> Result<Response> {
 
 /// `dump --url=<device>` — print the scene document the device runs, as it
 /// was pushed.
-#[action(route = "dump")]
+#[action(exchange)]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneDump(target: Params<SceneTargetParams>) -> Result<Response> {
@@ -142,15 +137,17 @@ pub async fn SceneDump(target: Params<SceneTargetParams>) -> Result<Response> {
 /// declare, in order: its `--url` stays here. Those other params are the
 /// device route's, so it takes any param and a strict server passes them
 /// through.
-#[action(route = "run/:route")]
+#[action]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneRun(
+	/// The device's route, ie `led-script`.
+	#[param(path)]
+	route: SmolStr,
 	target: Params<SceneTargetParams>,
 	any: AnyParams,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let route = cx.input.captures().joined("route").unwrap_or_default();
 	let url = target.device_url()?;
 	let target = Url::coerce(format!("{url}/{route}"));
 	let pattern = cx

@@ -14,7 +14,7 @@ Run Local, Dev, and Prod in that order, one sub-agent per step. Give each agent 
 Each stage is two computes over one package store and one database:
 
 - **The Worker** (`beet-site--<stage>--site`) serves the web at the stage's names (`beet.org` and `www.beet.org` on prod, `dev.beet.org` on dev), each a custom domain. The edge answers `www` with a `301` to the apex before the Worker runs. The Worker reads the release from the R2 package bucket through its `PACKAGE` binding, pinned by its `vars`, and caches pages in Workers Cache, keyed per version. It holds the tables, one Durable Object per partition in the `TABLES` namespace, and it runs the nightly rollup from a cron trigger at 03:00 UTC, writing cold days to the R2 `cold-archive` bucket.
-- **The box** (one Lightsail instance) serves the ssh terminal at the DNS-only `app.beet.org` / `app.dev.beet.org` on port 22, with its management sshd on 2222. It boots the same release from the package bucket through its parked R2 read pair, and reads and writes the tables through the Worker's signed `<ServeTables/>` mount.
+- **The box** (one Lightsail instance) serves the ssh terminal at the DNS-only `app.beet.org` / `app.dev.beet.org` on port 22, with its management sshd on 2222. It boots the same release from the package bucket through its parked R2 read pair, and reads and writes the tables through the Worker's signed `{ServeTables}` mount.
 
 `<RuntimeKey/>` signs the box's requests to the mount and an operator's to the Worker's `<PurgeCache/>`. An unsigned request to either answers `401`.
 

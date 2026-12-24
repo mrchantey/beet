@@ -23,7 +23,7 @@ pub struct LoggedDrive(pub DriveForDuration);
 /// body applies the command instead: the wgpu body (v2) through
 /// [`DriveFox`](super::DriveFox), the esp robot through its own handler — both drive the
 /// shared [`DriveForDuration`] via the canonical [`DriveForDuration`].
-#[action(route = "drive")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn LogDriveForDuration(

@@ -6,7 +6,7 @@ use qrcode::QrCode as QrCodeGenerator;
 ///
 /// `--input` is the encoded text/url, `--output` the file (default
 /// `qrcode.png`), and `--light`/`--dark` set the colors as `r,g,b`.
-#[action(route = "qrcode")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn QrCode(
