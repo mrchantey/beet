@@ -712,25 +712,21 @@ mod test {
 			.to_string()
 			.xpect_contains("changed while it was read");
 		left_as_it_was().await;
-		// 2. dropped once it has begun
-		futures_lite::future::or(
-			async {
-				store.insert_from(&path, source.clone()).await.unwrap();
-				panic!("the transfer finished before it was dropped");
-			},
-			async {
-				while ReadDir::files(dir.path()).unwrap().len() == 1 {
-					futures_lite::future::yield_now().await;
-				}
-				store
-					.list_folder(&FwdPath::default())
-					.await
-					.unwrap()
-					.files
-					.xpect_eq(vec![SmolStr::new("film.bin")]);
-			},
-		)
-		.await;
+		// 2. dropped once it has begun, held still while it is looked for
+		let mut transfer = Box::pin(store.insert_from(&path, source.clone()));
+		while ReadDir::files(dir.path()).unwrap().len() == 1 {
+			futures_lite::future::poll_once(&mut transfer)
+				.await
+				.xpect_none();
+			futures_lite::future::yield_now().await;
+		}
+		store
+			.list_folder(&FwdPath::default())
+			.await
+			.unwrap()
+			.files
+			.xpect_eq(vec![SmolStr::new("film.bin")]);
+		drop(transfer);
 		// the step it was dropped in may still be handing its file back
 		async_ext::timeout(Duration::from_secs(10), async {
 			while ReadDir::files(dir.path()).unwrap().len() > 1 {
