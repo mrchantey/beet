@@ -20,15 +20,11 @@ impl MockPds {
 	/// mock's own did and the specification's fragment.
 	pub const GROUP_SERVICE: &'static str = "did:web:localhost#atgrp";
 
-	/// Host the group `did`, founded by `founder`: its declaration, its meta
-	/// and members spaces, its `admin` and `member` roles and `founder`
+	/// Host the group `did`, founded by `founder`: its meta and members spaces, its `admin` and `member` roles and `founder`
 	/// holding both. It lets in whoever it invites.
 	pub async fn add_group(&self, did: &Did, founder: &Did) -> Result {
 		self.add_account(did);
 		let group = self.repo(did);
-		group
-			.put(&Rkeyed::new(Rkey::SELF, DeclarationRecord {}))
-			.await?;
 		let policy = |member: RoleGrant| {
 			SpacePolicy::of_group(&GroupPolicy {
 				grants: vec![
@@ -175,6 +171,22 @@ impl MockState {
 		let Some(member) = &grant.member else {
 			return Ok(None);
 		};
+		// a member reads as the group what they read themselves, and holds
+		// permissions for the rest
+		if call.is_space_read() {
+			let Some(space) =
+				space.filter(|space| space.authority == grant.account)
+			else {
+				return Ok(None);
+			};
+			let hosted = Self::group_repo(state, &grant.account)?
+				.space(space.clone())?;
+			if hosted.get_space().await?.is_none()
+				|| hosted.member_access(member).await?.read
+			{
+				return Ok(None);
+			}
+		}
 		let held =
 			Self::permissions(state, &grant.account, member, space).await?;
 		let forbidden = |error: &str| {
@@ -486,7 +498,7 @@ mod test {
 	async fn an_invited_person_joins_and_leaves() {
 		let mock = garden().await;
 		let garden = account(&mock, &group()).await;
-		let members = GroupMembers::new(garden.clone());
+		let members = GroupRoster::new(garden.clone());
 		let package = package(&garden).await;
 		// who never looked has no inbox to reach
 		members
@@ -555,7 +567,7 @@ mod test {
 	#[beet_core::test]
 	async fn each_policy_lets_in_who_it_should() {
 		let mock = garden().await;
-		let members = GroupMembers::new(account(&mock, &group()).await);
+		let members = GroupRoster::new(account(&mock, &group()).await);
 		let groups = person(&mock, &bob()).await;
 		groups
 			.join(&group(), None)
@@ -598,7 +610,7 @@ mod test {
 	#[beet_core::test]
 	async fn an_invitation_is_declined_or_lapses() {
 		let mock = garden().await;
-		let members = GroupMembers::new(account(&mock, &group()).await);
+		let members = GroupRoster::new(account(&mock, &group()).await);
 		let groups = person(&mock, &bob()).await;
 		groups.decline(&group()).await.unwrap_err();
 		groups.inbox().await.unwrap();
@@ -631,7 +643,7 @@ mod test {
 		let mock = garden().await;
 		let admin = account(&mock, &group()).await;
 		let package = package(&admin).await;
-		let members = GroupMembers::new(admin);
+		let members = GroupRoster::new(admin);
 		members
 			.admit(&bob(), vec![RoleId::ADMIN, RoleId::MEMBER])
 			.await
@@ -684,7 +696,7 @@ mod test {
 			.await
 			.unwrap();
 		let garden = mock.pds(&session).0;
-		let members = GroupMembers::new(garden.clone());
+		let members = GroupRoster::new(garden.clone());
 		members.admit(&bob(), vec![RoleId::MEMBER]).await.unwrap();
 		members
 			.repo()
@@ -719,7 +731,7 @@ mod test {
 		let session = sign_in.login(&world).await.unwrap();
 		session.did.clone().xpect_eq(group());
 		session.handle.as_deref().xpect_eq(Some("garden.example"));
-		GroupMembers::new(mock.pds(&session).0)
+		GroupRoster::new(mock.pds(&session).0)
 			.list()
 			.await
 			.unwrap()[0]

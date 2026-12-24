@@ -77,9 +77,9 @@ impl AtprotoRecord for GroupConfigRecord {
 	const COLLECTION: Nsid = nsid!("org.atgrp.config");
 }
 
-/// `org.atgrp.declaration`, an account saying in its public repo that it is a
-/// group, at [`Rkey::SELF`]. It says nothing else: a private group is one
-/// anyone may know of and only its members may read.
+/// `org.atgrp.declaration`, a group saying in its public repo that it is one,
+/// at [`Rkey::SELF`], so it may be found. A group need not, and it decides
+/// nothing: an account is a group by its members space.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeclarationRecord {}
 

@@ -264,7 +264,8 @@ impl DeclaredAccount {
 			site: account.client().clone(),
 			client_key: account.client_key().clone(),
 			store: accounts.store(entity),
-			session_store: accounts.session_store(entity, account),
+			session_store: accounts
+				.session_store(entity, account.session_store()),
 		}
 	}
 

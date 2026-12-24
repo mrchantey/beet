@@ -619,6 +619,35 @@ impl Pds {
 		self.provider.create_space(policy).await
 	}
 
+	/// Create the package space this handle is scoped within, where its
+	/// account has none, answering whether it was created: under
+	/// [`GroupPolicy::package`] where the account is a group, so its admins
+	/// do everything and its members read, and a person's own otherwise. One
+	/// that exists keeps its policy and asks no permission to make it.
+	///
+	/// ## Errors
+	/// Errors where another account is its authority, and where a group's
+	/// session may not create one, naming the permission.
+	pub async fn create_package_space(&self) -> Result<bool> {
+		if self.get_space().await?.is_some() {
+			return Ok(false);
+		}
+		let policy = match self.is_group().await? {
+			true => SpacePolicy::of_group(&GroupPolicy::package()),
+			false => SpacePolicy::personal(),
+		};
+		self.create_space_under(policy).await
+	}
+
+	/// Whether this handle's account is a group: it keeps a members space.
+	pub async fn is_group(&self) -> Result<bool> {
+		self.group_members(self.did())?
+			.get_space()
+			.await?
+			.is_some()
+			.xok()
+	}
+
 	/// Replace the policy of the space this handle is scoped within,
 	/// migrating it when the policy's type changes.
 	pub async fn update_space(&self, policy: SpacePolicy) -> Result {

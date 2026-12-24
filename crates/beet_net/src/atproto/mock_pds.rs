@@ -575,14 +575,12 @@ impl MockPds {
 	}
 
 	/// The session a public login of the first account signs in.
-	#[cfg(test)]
 	pub async fn login(&self) -> AtprotoSession {
 		self.login_as(&self.did).await
 	}
 
 	/// The session a public login of `did` through the mock signs in, its
 	/// loopback receiver in a world of its own.
-	#[cfg(test)]
 	pub async fn login_as(&self, did: &Did) -> AtprotoSession {
 		AtprotoSignIn::public(did.as_str())
 			.with_pds(self.url.as_str())
@@ -714,11 +712,36 @@ impl Call {
 			|| self.xrpc.starts_with("com.atproto.memberspace.")
 	}
 
+	/// The method's own name, its namespace left off.
+	fn method(&self) -> &str {
+		self.xrpc.rsplit('.').next().unwrap_or_default()
+	}
+
 	/// Whether it manages a space rather than its records.
 	pub(super) fn is_managing(&self) -> bool {
-		self.xrpc.ends_with("Space")
-			|| self.xrpc.ends_with("Members")
-			|| self.xrpc.ends_with("removeWriter")
+		[
+			"createSpace",
+			"updateSpace",
+			"deleteSpace",
+			"putMembers",
+			"removeMembers",
+			"removeWriter",
+		]
+		.contains(&self.method())
+	}
+
+	/// Whether it is a space's call changing nothing.
+	pub(super) fn is_space_read(&self) -> bool {
+		self.is_space()
+			&& !self.is_managing()
+			&& ![
+				"createRecord",
+				"putRecord",
+				"deleteRecord",
+				"applyWrites",
+				"clearRecords",
+			]
+			.contains(&self.method())
 	}
 
 	/// The collections of the public repo it writes.
@@ -764,7 +787,7 @@ impl<'a> SpaceScope<'a> {
 		space: Option<&SpaceRef>,
 		call: &Call,
 	) -> core::result::Result<(), Response> {
-		let method = call.xrpc.rsplit('.').next().unwrap_or_default();
+		let method = call.method();
 		let text = |name: &str| call.text(name).unwrap_or_default();
 		// a call naming no space names one of the holder's by its parts
 		let target = match space {

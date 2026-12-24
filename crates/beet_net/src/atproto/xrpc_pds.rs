@@ -310,7 +310,8 @@ impl XrpcPds {
 				return refusal
 					.clone()
 					.with_message(format!(
-						"no role {} holds there writes `{space}`",
+						"no role {} holds there writes `{space}`: an admin \
+						 gives one that does (`beet roles/grant --write`)",
 						self.did
 					))
 					.into();

@@ -1,15 +1,15 @@
 //! Being in an atmosphere group, from both its sides: [`PersonGroups`], what
-//! a person does as themselves, and [`GroupMembers`], what a group does as
+//! a person does as themselves, and [`GroupRoster`], what a group does as
 //! itself. The records are `beet_core::atproto`'s.
 //!
 //! ```mermaid
 //! flowchart TD
-//! 	open["PersonGroups::inbox: the person's inbox made"] --> invite["GroupMembers::invite: an InviteRecord written there"]
+//! 	open["PersonGroups::inbox: the person's inbox made"] --> invite["GroupRoster::invite: an InviteRecord written there"]
 //! 	invite --> read["PersonGroups::invitations"]
 //! 	read -->|join| admitted
 //! 	read -->|decline| dropped["the group dropped from the inbox's writers"]
 //! 	ask["PersonGroups::join, uninvited"] -->|open| admitted
-//! 	ask -->|approval| waiting["GroupMembers::requests"]
+//! 	ask -->|approval| waiting["GroupRoster::requests"]
 //! 	waiting -->|a membership written, then join again| admitted
 //! 	waiting -->|deny| gone
 //! 	admitted["a MembershipRecord, and the person's own ConfirmationRecord"] -->|leave| gone["neither"]
@@ -366,7 +366,7 @@ impl PersonGroups {
 /// A group's own side of who is in it, through a session signed in as the
 /// group: its members, who it invites and who waits to be let in.
 #[derive(Clone)]
-pub struct GroupMembers {
+pub struct GroupRoster {
 	group: Pds,
 }
 
@@ -382,7 +382,7 @@ pub struct GroupMember {
 	pub is_confirmed: bool,
 }
 
-impl GroupMembers {
+impl GroupRoster {
 	/// Who is in the group `group` is signed in as.
 	pub fn new(group: Pds) -> Self { Self { group } }
 
