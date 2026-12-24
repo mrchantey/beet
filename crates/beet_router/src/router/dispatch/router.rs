@@ -112,6 +112,7 @@ impl Router {
 					answered,
 					in_flight: _in_flight,
 					rejects_unknown_params,
+					incomplete,
 					misspells,
 				} = find_route(&world, caller.id(), path.clone(), nested).await;
 				// the tail after a `--` filled the route's greedy capture, so
@@ -194,8 +195,15 @@ impl Router {
 						(action, entity)
 					}
 					Ok(None) => {
-						// a strict url space refuses a misspelt route exactly as
-						// it refuses a misspelt param
+						// a strict url space names the positional a path stops
+						// short of, and refuses a misspelt route exactly as it
+						// refuses a misspelt param
+						if let Some(node) = incomplete {
+							return node
+								.missing_positional(request.request_parts())
+								.xmap(Response::from)
+								.xok();
+						}
 						if let Some(near) = misspells {
 							return RouteTree::misspelt_route(&path, &near)
 								.xmap(Response::from)
@@ -276,6 +284,9 @@ struct FoundRoute {
 	in_flight: Option<InFlightGuard>,
 	/// Whether the router's url space carries a [`RejectUnknownParams`].
 	rejects_unknown_params: bool,
+	/// For no match in a strict url space, the route the path stops short of
+	/// ([`RouteTree::incomplete`]).
+	incomplete: Option<ActionNode>,
 	/// For no match in a strict url space, the route the path most plausibly
 	/// misspells ([`RouteTree::closest`]).
 	misspells: Option<String>,
@@ -306,6 +317,7 @@ async fn find_route(
 					answered: None,
 					in_flight: None,
 					rejects_unknown_params,
+					incomplete: None,
 					misspells: None,
 				};
 			};
@@ -315,6 +327,9 @@ async fn find_route(
 				in_flight: node.and_then(|node| {
 					in_flight.get(node.entity).ok().map(RouteInFlight::begin)
 				}),
+				incomplete: (rejects_unknown_params && node.is_none())
+					.then(|| tree.incomplete(&path).cloned())
+					.flatten(),
 				misspells: (rejects_unknown_params && node.is_none())
 					.then(|| tree.closest(&path))
 					.flatten(),
