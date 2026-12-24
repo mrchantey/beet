@@ -501,6 +501,7 @@ impl RequestAuth for UserAuth {
 
 #[cfg(all(
 	test,
+	feature = "pds_host",
 	feature = "server",
 	feature = "ureq",
 	not(target_arch = "wasm32")
@@ -511,7 +512,7 @@ mod test {
 
 	const SITE: &str = "https://beetmania.beet.org";
 	const SCOPE: &str = "atproto repo:org.beet.beetmania.like";
-	const HANDLE: &str = "beetlover.example";
+	const HANDLE: &str = "beetlover.pds.example";
 
 	const TODOS: &str = "https://beetmania.beet.org/todos";
 
@@ -521,33 +522,33 @@ mod test {
 
 	fn did() -> Did { Did::parse(EmulatorPds::TEST_DID).unwrap() }
 
-	/// A page of a hosted site, its user's PDS the mock.
-	async fn page() -> (MockPds, UserSignIn, AsyncWorld) {
-		page_of(MockPds::spawn(did()).await)
+	/// A page of a hosted site, and its user's PDS.
+	async fn page() -> (TestPds, UserSignIn, AsyncWorld) {
+		page_of(TestPds::spawn(did()).await).await
 	}
 
-	fn page_of(mock: MockPds) -> (MockPds, UserSignIn, AsyncWorld) {
-		mock.set_handle(&mock.did, HANDLE);
-		mock.publish_client(OAuthPublic::metadata(SITE, "Beetmania", SCOPE));
+	async fn page_of(host: TestPds) -> (TestPds, UserSignIn, AsyncWorld) {
+		host.set_handle(&host.did, HANDLE).await;
+		host.publish_client(OAuthPublic::metadata(SITE, "Beetmania", SCOPE));
 		let store = SecretStore::new(MemorySecretStore::default());
-		let sign_in = open(&mock, store);
-		(mock, sign_in, crate::oauth::threaded_world())
+		let sign_in = open(&host, store);
+		(host, sign_in, crate::oauth::threaded_world())
 	}
 
 	/// The sign in of a page opened over what `store` keeps.
-	fn open(mock: &MockPds, store: SecretStore) -> UserSignIn {
+	fn open(host: &TestPds, store: SecretStore) -> UserSignIn {
 		UserSignIn::new(store, SITE)
-			.with_handles(mock.handles())
-			.with_resolver(mock.resolver())
+			.with_handles(host.handles())
+			.with_resolver(host.resolver())
 	}
 
 	/// Sign in from `/todos`, answering where the callback goes on to.
 	async fn sign_in(sign_in: &UserSignIn) -> SmolStr {
 		let url = sign_in
-			.begin(" @Beetlover.example ", SCOPE, package(), "/todos")
+			.begin(" @Beetlover.pds.example ", SCOPE, package(), "/todos")
 			.await
 			.unwrap();
-		let landed = MockPds::approve(url).await.unwrap().unwrap();
+		let landed = TestPds::approve(url).await.unwrap().unwrap();
 		landed.as_str().xpect_starts_with(&format!(
 			"{SITE}{}#",
 			OAuthPublic::CALLBACK_PATH
@@ -584,28 +585,30 @@ mod test {
 	/// their PDS and its authorization server at different addresses.
 	#[beet_core::test]
 	async fn signs_in_across_pages() {
-		let (mock, first, world) = page_of(MockPds::spawn_apart(did()).await);
-		mock.issuer().xpect_not_eq(mock.url.clone());
+		let (host, first, world) =
+			page_of(TestPds::spawn_apart(did()).await).await;
+		host.issuer().xpect_not_eq(host.url.clone());
 		first.restore(&world).await.unwrap();
 		let (visitor, pds) = account(&world).await;
 		visitor.did.xpect_none();
 		pds.xpect_none();
 
 		sign_in(&first).await.as_str().xpect_eq(TODOS);
-		mock.seen().scopes.xpect_eq(vec![SmolStr::from(SCOPE)]);
+		host.seen().scopes.xpect_eq(vec![SmolStr::from(SCOPE)]);
 
 		// another page, over what the last kept
-		let later = open(&mock, first.store.clone());
+		let later = open(&host, first.store.clone());
 		later.restore(&world).await.unwrap();
 		let (user, pds) = account(&world).await;
-		user.did.xpect_eq(Some(mock.did.clone()));
+		user.did.xpect_eq(Some(host.did.clone()));
 		user.handle.as_deref().xpect_eq(Some(HANDLE));
 		let pds = pds.unwrap();
-		mock.expire_tokens();
+		host.expire_tokens();
 		let (collection, record) = like();
 		pds.put_record(&collection, record).await.unwrap();
-		mock.seen().refreshes.xpect_eq(1);
-		mock.repo(&mock.did)
+		host.seen().refreshes.xpect_eq(1);
+		host.repo(&host.did)
+			.await
 			.get_record(&collection, &Rkey::parse("beetroot").unwrap())
 			.await
 			.unwrap()
@@ -617,7 +620,7 @@ mod test {
 		visitor.did.xpect_none();
 		visitor.failure.xpect_none();
 		pds.xpect_none();
-		mock.seen().revocations.xpect_eq(1);
+		host.seen().revocations.xpect_eq(1);
 	}
 
 	/// What a user is not let do, or chose not to, is told on the page they
@@ -629,7 +632,7 @@ mod test {
 			.begin(HANDLE, SCOPE, package(), "/todos")
 			.await
 			.unwrap();
-		let landed = MockPds::approve(url).await.unwrap().unwrap();
+		let landed = TestPds::approve(url).await.unwrap().unwrap();
 		let (callback, _) = landed.split_once('#').unwrap();
 		let state = AuthorizationAnswer::of_redirect(&landed).state.unwrap();
 		let denied = format!("{callback}#error=access_denied&state={state}");
@@ -660,26 +663,28 @@ mod test {
 	/// A handle is an account's only where the account claims it too.
 	#[beet_core::test]
 	async fn refuses_a_handle_its_account_does_not_claim() {
-		let (mock, page, _world) = page().await;
-		let elsewhere = MockPds::spawn(mock.did.clone()).await;
-		elsewhere.set_handle(&mock.did, "impostor.example");
+		let (host, page, _world) = page().await;
+		let elsewhere = TestPds::spawn(host.did.clone()).await;
+		elsewhere
+			.set_handle(&host.did, "impostor.pds.example")
+			.await;
 		page.with_handles(elsewhere.handles())
-			.begin("impostor.example", SCOPE, package(), "/")
+			.begin("impostor.pds.example", SCOPE, package(), "/")
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("goes by @beetlover.example");
+			.xpect_contains("goes by @beetlover.pds.example");
 	}
 
 	/// A session its server ended signs the user out, said once and never
 	/// tried again.
 	#[beet_core::test]
 	async fn a_lapsed_session_signs_out() {
-		let (mock, page, world) = page().await;
+		let (host, page, world) = page().await;
 		sign_in(&page).await;
 		page.restore(&world).await.unwrap();
 		let pds = account(&world).await.1.unwrap();
-		mock.expire_sessions();
+		host.expire_sessions().await;
 		let (collection, record) = like();
 		pds.put_record(&collection, record).await.unwrap_err();
 		page.restore(&world).await.unwrap();
@@ -697,7 +702,7 @@ mod test {
 	/// tells nobody their sign in lapsed.
 	#[beet_core::test]
 	async fn another_tabs_change_stands() {
-		let (mock, page, world) = page().await;
+		let (host, page, world) = page().await;
 		sign_in(&page).await;
 		page.restore(&world).await.unwrap();
 		let pds = account(&world).await.1.unwrap();
@@ -713,7 +718,7 @@ mod test {
 			.overwrite(&UserSignIn::SESSION, &kept, None, None)
 			.await
 			.unwrap();
-		mock.expire_tokens();
+		host.expire_tokens();
 		pds.put_record(&collection, record.clone())
 			.await
 			.unwrap_err()
@@ -734,7 +739,7 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_none();
-		mock.seen().refreshes.xpect_eq(0);
+		host.seen().refreshes.xpect_eq(0);
 	}
 
 	/// A sign in returns to its own origin whatever its page's path spells,
@@ -752,7 +757,7 @@ mod test {
 			.await
 			.unwrap();
 		page.store.get(&unread).await.unwrap().xpect_none();
-		let landed = MockPds::approve(url).await.unwrap().unwrap();
+		let landed = TestPds::approve(url).await.unwrap().unwrap();
 		page.finish(&landed)
 			.await
 			.unwrap()

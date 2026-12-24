@@ -1,0 +1,109 @@
+//! A PDS beet serves from a Worker, each account a Durable Object, under a
+//! local `wrangler dev`. `just test-pds-worker` builds and starts it
+//! (`tests/fixtures/pds_worker.bsx`) and runs these.
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+fn notes() -> Nsid { nsid!("com.example.note") }
+
+fn note(key: &str) -> Rkeyed<AtprotoValue> {
+	Rkeyed::new(
+		Rkey::parse(key).unwrap(),
+		value!({ "text": key }).try_into().unwrap(),
+	)
+}
+
+/// The Worker.
+const WORKER: &str = "http://127.0.0.1:8787";
+
+/// An account begun at the Worker, and its person signed in there.
+async fn worker_account(handle: &str) -> XrpcPds {
+	let verb = async |verb: String| {
+		Request::post(format!("{WORKER}/pds/{verb}"))
+			.send()
+			.await
+			.unwrap()
+			.into_result()
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap()
+	};
+	let did = verb(format!("account/create/{handle}.pds.example")).await;
+	let code = verb(format!("account/code/{did}")).await;
+	PdsSession::sign_in(WORKER, &did, &code)
+		.await
+		.unwrap()
+		.with_resolver(DidResolver {
+			plc_directory: "http://localhost:2582".into(),
+		})
+}
+
+/// A PDS in a Worker, each account a Durable Object, is one like any other.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "needs the Worker `just test-pds-worker` starts"]
+async fn conforms_in_a_worker() {
+	let pds = Pds::new(worker_account("suite").await);
+	pds_test::run(&pds).await;
+	pds_test::run_groups(&pds).await;
+}
+
+/// An account's partition goes from its Durable Object to a SQLite file and
+/// back by its rollup alone: whoever takes it up holds every row the last
+/// kept, and where it was adds nothing to it after.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the Worker `just test-pds-worker` starts"]
+async fn a_partition_leaves_its_object_and_returns() {
+	let account = worker_account("mover").await;
+	let did = PdsProvider::did(&account).clone();
+	let pds = Pds::new(account);
+	let write = async |key: &str| pds.put_record(&notes(), note(key)).await;
+	write("in-its-object").await.unwrap();
+	let object = TableStore::new(table_test::wrangler_dev("tables").await)
+		.partition(did.as_str())
+		.unwrap();
+	object.kept().await.unwrap();
+	// the same bucket, from this machine
+	let native = TableRollup::new(
+		TableStore::new(SqliteStore::memory("from-an-object")),
+		BlobStore::new(HttpStore::new(format!("{WORKER}/archive"))),
+	)
+	.unwrap()
+	.store()
+	.partition(did.as_str())
+	.unwrap();
+	let report = TableVerify::new(object.clone(), native.clone())
+		.run()
+		.await
+		.unwrap();
+	assert!(report.agrees(), "{report:#?}");
+	let mark = |key: &str| table_test::NamedRow::new(key, 1);
+	native
+		.table::<table_test::NamedRow>()
+		.put(mark("from-sqlite"))
+		.await
+		.unwrap();
+	native.kept().await.unwrap();
+	// the object finds it is no longer its own as it next ships, calls
+	// nothing kept and from then takes nothing
+	object.kept().await.unwrap();
+	write("lost").await.unwrap();
+	object.kept().await.unwrap_err();
+	write("refused").await.unwrap_err();
+	object.take().await.unwrap();
+	object
+		.table::<table_test::NamedRow>()
+		.get("from-sqlite")
+		.await
+		.unwrap()
+		.xpect_some();
+	write("home-again").await.unwrap();
+	object.kept().await.unwrap();
+	native
+		.table::<table_test::NamedRow>()
+		.put(mark("too-late"))
+		.await
+		.unwrap();
+	native.kept().await.unwrap_err();
+}

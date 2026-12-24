@@ -183,8 +183,23 @@ impl Request {
 	///
 	/// Returns an error if the request fails due to network issues,
 	/// invalid URLs, missing TLS features for HTTPS requests, or
-	/// an unsupported scheme.
+	/// an unsupported scheme, or if the answer is past its
+	/// [`bounds`](Self::bounds).
 	pub async fn send(self) -> Result<Response> {
+		let Some(bounds) = self.bounds else {
+			return self.route().await;
+		};
+		async_ext::timeout(bounds.timeout, async {
+			let (parts, body) = self.route().await?.into_parts();
+			let body = body.into_bytes_within(bounds.max_bytes).await?;
+			Response::from_parts(parts, body).xok()
+		})
+		.await
+		.map_err(|_| bevyhow!("no answer within {:?}", bounds.timeout))?
+	}
+
+	/// Send by the url's scheme.
+	async fn route(self) -> Result<Response> {
 		match self.scheme() {
 			Scheme::Http | Scheme::Https => send_http(self).await,
 			Scheme::None => {

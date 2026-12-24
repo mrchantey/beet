@@ -229,8 +229,9 @@ impl SqliteStore {
 	}
 
 	/// Open the database at `path`, creating it. WAL
-	/// journaling with normal sync: durable across a process crash, and a
-	/// reader never blocks the writer.
+	/// journaling with full sync: a write answered is on the disk, whatever
+	/// stops the process or the machine, and a reader never blocks the
+	/// writer.
 	///
 	/// Both of those are about a real file, so neither happens for a database
 	/// held [`in memory`](Self::in_memory), whose `path` is a name rather than
@@ -248,7 +249,7 @@ impl SqliteStore {
 				}
 				let conn = Connection::open(path.as_str())?;
 				conn.pragma_update(None, "journal_mode", "WAL")?;
-				conn.pragma_update(None, "synchronous", "NORMAL")?;
+				conn.pragma_update(None, "synchronous", "FULL")?;
 				conn
 			}
 		};
@@ -415,10 +416,10 @@ impl TableProvider for SqliteStore {
 		Ok(Box::new(self.partition_store(id)))
 	}
 
-	/// Everything but hosting actions: a file opened directly runs none,
-	/// its [`PartitionHost`] does.
+	/// Everything but what a host does: a file opened directly runs no
+	/// action, its [`PartitionHost`] does.
 	fn supports(&self, capability: Capability) -> bool {
-		capability != Capability::Actions
+		!capability.is_hosted()
 	}
 
 	fn get_row(
@@ -519,8 +520,13 @@ impl SqlEngine for Connection {
 		&self,
 		func: &mut dyn FnMut(&dyn SqlEngine) -> Result,
 	) -> Result {
-		// dropped uncommitted on an error, rolling every statement back
-		let tx = self.unchecked_transaction()?;
+		// the write lock is taken first, so what `func` reads is what it
+		// writes over whatever other process has the file open; dropped
+		// uncommitted on an error, rolling every statement back
+		let tx = rusqlite::Transaction::new_unchecked(
+			self,
+			rusqlite::TransactionBehavior::Immediate,
+		)?;
 		func(&*tx)?;
 		tx.commit()?;
 		Ok(())

@@ -1,0 +1,35 @@
+<!--
+# A PDS in a Worker, under wrangler dev
+
+The document a Worker built with `pds_host` serves to prove a PDS there: each
+account a partition of `TABLES`, so a Durable Object, its files in the `FILES`
+bucket, and every partition's tables kept in the `ARCHIVE` bucket
+(`RollupTo`). `/tables` answers the table wire signed, so the suites run
+against the objects from outside, `/archive` the bucket itself, so a partition is
+taken up by another machine, and `/pds` its operator's verbs, both to anyone, so
+this document stays local.
+
+## Usage
+
+`just test-pds-worker` builds the Worker, starts it on `127.0.0.1:8787` beside
+a directory of dids, and runs the tests of `beet_router`'s `pds_worker`.
+-->
+<Router>
+	<RuntimeKey/>
+	<R2WorkersStore bx:ref="files" binding="FILES"/>
+	<R2WorkersStore bx:ref="archive" binding="ARCHIVE" {R2Binding("ARCHIVE")}>
+		<ServeBlobs prefix="archive" write/>
+	</R2WorkersStore>
+	<DurableObjectStore bx:ref="accounts" binding="TABLES" {RollupTo($entity:archive)}>
+		<ServeTables prefix="tables"/>
+	</DurableObjectStore>
+	<PdsService
+		url="http://127.0.0.1:8787"
+		tables=$entity:accounts
+		files=$entity:files
+		plc_directory="http://127.0.0.1:2582"
+		handle_domains=["pds.example"]
+	/>
+	<ServePds/>
+	<Route path="pds"><PdsVerbs/></Route>
+</Router>

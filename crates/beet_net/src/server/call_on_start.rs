@@ -36,6 +36,8 @@ use beet_core::prelude::*;
 ///
 /// - `Request -> Outcome`, for a behavior whose start depends on the request
 ///   (a thread reading `--new`)
+/// - `Request -> Response`, for a second server the run keeps, ie one its
+///   operator alone reaches, `<HttpServer unix_socket=".." {CallOnStart}>`
 /// - `() -> Outcome`, a plain behavior
 ///
 /// The outcome is the behavior's own; nothing above a start consumes it, so
@@ -48,27 +50,28 @@ pub struct CallOnStart;
 
 /// On the start sweep reaching this entity, call its action with the start
 /// request, so a parked behavior never holds the sweep up, unless the subtree
-/// is [`Inert`].
+/// is [`Inert`]. A run announces its own start here too, which starts nothing.
 fn on_start_call(
 	ev: On<StartRunning<Request>>,
 	inert: AncestorQuery<(), With<Inert>>,
 	metas: Query<&ActionMeta>,
+	running: Query<(), Or<(With<Running<Response>>, With<Running<Outcome>>)>>,
 	mut commands: Commands,
 ) -> Result {
-	if inert.contains(ev.entity) {
+	if inert.contains(ev.entity) || running.contains(ev.entity) {
 		return Ok(());
 	}
 	let parts = ev.with(|request| request.parts().clone())?;
 	let mut entity = commands.entity(ev.entity);
-	match metas
-		.get(ev.entity)
-		.is_ok_and(|meta| meta.matches::<Request, Outcome>())
-	{
-		true => entity.call::<Request, Outcome>(
-			Request::from_parts(parts, default()),
-			OutHandler::default(),
-		),
-		false => entity.call::<(), Outcome>((), OutHandler::default()),
+	let request = Request::from_parts(parts, default());
+	match metas.get(ev.entity) {
+		Ok(meta) if meta.matches::<Request, Outcome>() => {
+			entity.call::<Request, Outcome>(request, OutHandler::default())
+		}
+		Ok(meta) if meta.matches::<Request, Response>() => {
+			entity.call::<Request, Response>(request, OutHandler::default())
+		}
+		_ => entity.call::<(), Outcome>((), OutHandler::default()),
 	}
 	Ok(())
 }
@@ -102,6 +105,47 @@ mod test {
 		world.flush();
 		world.update_local();
 		ran.get()
+	}
+
+	/// A run starts the server beneath it, once.
+	#[beet_core::test]
+	fn starts_a_server() {
+		let started = Store::new(0);
+		let recorded = started.clone();
+		let mut world =
+			(MinimalPlugins, AsyncPlugin, ActionPlugin).into_world();
+		let root = world
+			.spawn((
+				SweepDescendants::<StartRunning<Request>>::default(),
+				children![(
+					CallOnStart,
+					ContinueRun::<Request, Response>::default(),
+				)],
+			))
+			.id();
+		let server = world.entity(root).get::<Children>().unwrap()[0];
+		world.entity_mut(server).observe(
+			move |ev: On<StartRunning<Request>>| -> Result {
+				if ev.with(|request| request.has_param("port"))? {
+					recorded.set(recorded.get() + 1);
+				}
+				OK
+			},
+		);
+		world.entity_mut(root).trigger(|entity| {
+			StartRunning::new(
+				entity,
+				Request::default().with_param("port", "1"),
+			)
+		});
+		world.flush();
+		world.update_local();
+		world
+			.entity(server)
+			.contains::<Running<Response>>()
+			.xpect_true();
+		// the sweep's, then the run's own
+		started.get().xpect_eq(2);
 	}
 
 	/// A start reaches its verb, and none in an [`Inert`] subtree.

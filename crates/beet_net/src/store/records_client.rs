@@ -758,7 +758,7 @@ impl TableProvider for RecordsClient {
 
 #[cfg(all(
 	test,
-	feature = "atproto",
+	feature = "pds_host",
 	feature = "server",
 	feature = "ureq",
 	not(target_arch = "wasm32")
@@ -767,17 +767,17 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	fn did() -> Did { Did::parse("did:plc:mockmockmockmockmockmock").unwrap() }
+	fn did() -> Did { Did::parse("did:plc:hosthosthosthosthosthost").unwrap() }
 
 	/// A signed-in visitor's client calls through its PDS, which proxies
 	/// the call to the package's records service under a token its
 	/// account's key signed, so the service knows the account calling.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn calls_through_the_account_pds() {
-		let mock = MockPds::spawn(did()).await;
+		let host = TestPds::spawn(did()).await;
 		let service = RecordsClient::service("beetmania.beet.org");
 		// the package's records service, answering the account it verified
-		let resolver = mock.resolver();
+		let resolver = host.resolver();
 		let verifies = service.clone();
 		let endpoint = HttpServer::spawn_test(exchange_ext::handler_async(
 			move |request: Request| {
@@ -813,8 +813,8 @@ mod test {
 			},
 		))
 		.await;
-		mock.add_service(&service, &endpoint);
-		let (pds, _) = mock.pds(&mock.login().await);
+		host.add_service(&service, &endpoint);
+		let (pds, _) = host.pds(&host.login().await);
 		pds.proxies(&service).xpect_true();
 		RecordsClient::through(pds, service)
 			.get(&nsid!("org.beet.beetmania.message"), &Rkey::SELF)

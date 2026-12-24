@@ -219,12 +219,12 @@ impl SpaceWatch {
 
 #[cfg(all(
 	test,
+	feature = "pds_host",
 	feature = "server",
 	feature = "ureq",
 	not(target_arch = "wasm32")
 ))]
 mod test {
-	use crate::atproto::mock_pds::MockPds;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
@@ -266,7 +266,7 @@ mod test {
 	/// the watch, the reading before it answering till then.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn a_role_taken_is_told() {
-		let mock = MockPds::spawn(group()).await;
+		let mock = TestPds::spawn(group()).await;
 		let (pds, _) = mock.pds(&mock.login().await);
 		let space = pds.package_space("todos").unwrap();
 		space.create_space().await.unwrap();

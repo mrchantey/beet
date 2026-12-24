@@ -112,6 +112,9 @@ impl XrpcPds {
 		self
 	}
 
+	/// What resolves its dids.
+	pub fn resolver(&self) -> &DidResolver { &self.resolver }
+
 	/// Resolve dids through `resolver` rather than the public directory.
 	pub fn with_resolver(mut self, resolver: DidResolver) -> Self {
 		self.resolver = resolver;
@@ -534,7 +537,8 @@ impl XrpcPds {
 				Some("RecordAlreadyExists"),
 			),
 			(Some(_), Precondition::Matches(_)) => {
-				// no swap in a space: read, compare, then put
+				// the lexicon has no swap in a space, so a host may not check
+				// the one sent: read and compare first
 				let found = self
 					.get(collection.clone(), record.rkey().clone())
 					.await?
@@ -544,7 +548,10 @@ impl XrpcPds {
 					&self.uri(&collection, record.rkey()),
 					found.as_ref(),
 				)?;
-				("com.atproto.space.putRecord", None)
+				if let Precondition::Matches(cid) = &precondition {
+					body.insert("swapRecord", cid.as_str())?;
+				}
+				("com.atproto.space.putRecord", Some("InvalidSwap"))
 			}
 		};
 		match self.procedure(method, body).await {
@@ -1311,7 +1318,7 @@ impl PdsProvider for XrpcPds {
 		Box::pin(async move {
 			this.space_call(
 				"com.atproto.memberspace.removeMembers",
-				value!({ "members": (Value::from_serde(&members)?) }),
+				value!({ "dids": (Value::from_serde(&members)?) }),
 			)
 			.await?;
 			OK

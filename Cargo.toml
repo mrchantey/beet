@@ -279,6 +279,13 @@ p256 = { version = "0.14", default-features = false, features = ["arithmetic", "
 # secp256k1 for atproto: the curve most accounts sign with, read to verify
 # their service auth tokens (ES256K). The generation matching `p256 0.14`.
 k256 = { version = "0.14", default-features = false, features = ["ecdsa", "sha256"] }
+# the merkle search tree and CAR archive of an atproto repo, for a PDS hosting
+# one, never its `crypto`, a second copy of both curves. Forked in beet_fork,
+# which names what it changes and when it returns upstream
+shrike = { package = "beet_fork_shrike", version = "0.10.0-beet.1", path = "../beet_fork/shrike", default-features = false, features = ["mst", "car"] }
+# XChaCha20-Poly1305, what a host seals its accounts' keys with. The generation
+# `age` and `russh` link
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 # HKDF-SHA256, the key schedule of the spaces protocol's shared secret (HPKE's
 # secret export composed from `p256` and this, per proposal 0016's appendix).
 hkdf = { version = "0.13", default-features = false }
@@ -445,6 +452,10 @@ vault = ["beet_core/vault", "beet_net?/vault", "beet_router?/vault", "beet_infra
 # and its probe (`beet_infra/atproto`). The data model and the `Pds` family
 # need none of it: they ride `dag_cbor`.
 atproto = ["net", "json", "dag_cbor", "beet_net?/atproto", "beet_router?/atproto", "beet_infra?/atproto"]
+# A PDS of this runtime's own: accounts, their repos, spaces and files served
+# to the network (`<PdsService/>`, `<ServePds/>`), for the binary that hosts
+# them.
+pds_host = ["atproto", "beet_net?/pds_host", "beet_router?/pds_host"]
 # QR rendering in the terminal, so `vault backup --qr` prints an identity's
 # backup for paper (`beet_net/qrcode`); the cli's png command adds `image`.
 qrcode = ["beet_net?/qrcode"]
@@ -994,12 +1005,12 @@ harness = false
 required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
 
 # A site's user signed in to their own account from its pages, in Chromium and
-# Firefox against the mock PDS, the site a host that runs nothing.
+# Firefox against a PDS of beet's own, the site a host that runs nothing.
 [[test]]
 name = "sign_in"
 path = "tests/sign_in.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "scene", "testing", "webdriver", "compile", "quickjs", "atproto"]
+required-features = ["router", "style", "json", "fs", "http_server", "scene", "testing", "webdriver", "compile", "quickjs", "pds_host"]
 
 [[test]]
 name = "site"

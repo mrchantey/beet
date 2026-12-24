@@ -376,22 +376,6 @@ impl TableProvider for JsonTableProvider {
 		})
 	}
 
-	fn expire_rows(
-		&self,
-		table: &TableSpec,
-		keys: Vec<TableKey>,
-	) -> SendBoxedFuture<Result> {
-		self.apply(
-			keys.into_iter()
-				.map(|key| TableWrite::Remove {
-					table: table.clone(),
-					key,
-					precondition: Precondition::Any,
-				})
-				.collect(),
-		)
-	}
-
 	fn scan_index(
 		&self,
 		table: &TableSpec,

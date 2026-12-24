@@ -66,8 +66,16 @@ impl PartitionScope {
 	/// The scope of partition `id` over `provider`, that partition's own
 	/// database.
 	pub fn new(provider: impl TableProvider, id: Option<PartitionId>) -> Self {
+		Self::over(Arc::new(provider), id)
+	}
+
+	/// [`new`](Self::new) over a provider already erased.
+	pub(crate) fn over(
+		provider: Arc<dyn TableProvider>,
+		id: Option<PartitionId>,
+	) -> Self {
 		Self::scoped(
-			Arc::new(provider),
+			provider,
 			id,
 			Arc::new(Mutex::new(Transaction::default())),
 			None,
@@ -123,6 +131,33 @@ impl PartitionScope {
 	/// rolled back, for an action already safe to run again whose writes
 	/// would cost memory to hold.
 	pub fn direct(&self) -> &TableStore { &self.direct }
+
+	/// Run the partition action at `wake`'s path once its time comes, in
+	/// place of any wake of that action already waiting: held with the
+	/// action's own writes, so it is asked for exactly when they land. An
+	/// action may be woken whatever its grants, a wake being the host's row
+	/// and no collection of the package's.
+	pub fn wake(&self, wake: Wake) -> Result {
+		self.hold_wake(wake.action.clone(), Some(wake))
+	}
+
+	/// Wait no longer on the action at the path `action`.
+	pub fn unwake(&self, action: impl Into<SmolStr>) -> Result {
+		self.hold_wake(action.into(), None)
+	}
+
+	/// Hold the wake of `action`, `None` removing it.
+	fn hold_wake(&self, action: SmolStr, wake: Option<Wake>) -> Result {
+		let key = TableKey::from(action.as_str());
+		let row = wake
+			.map(|wake| StoredRow::new(key.clone(), wake.into_row()?))
+			.transpose()?;
+		self.transaction
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.hold(&TableSpec::of::<Wake>(), key, row);
+		OK
+	}
 
 	/// The partition, `None` for the declaration's own.
 	pub fn id(&self) -> Option<&PartitionId> { self.id.as_ref() }
@@ -583,7 +618,7 @@ impl TableProvider for ScopedPartition {
 	}
 
 	fn supports(&self, capability: Capability) -> bool {
-		capability != Capability::Actions && self.inner.supports(capability)
+		!capability.is_hosted() && self.inner.supports(capability)
 	}
 
 	/// Refused: the action holding this partition would wait on itself.
@@ -593,6 +628,24 @@ impl TableProvider for ScopedPartition {
 			 which runs one request at a time and is running it: run the \
 			 work in this action instead",
 			request.path_string(),
+			self.name()
+		);
+		Box::pin(async move { Err(refusal) })
+	}
+
+	fn kept(&self) -> SendBoxedFuture<Result> { self.inner.kept() }
+
+	fn compact(&self) -> SendBoxedFuture<Result> { self.inner.compact() }
+
+	/// Refused to an action, whose rows would be replaced under it, and the
+	/// partition's own to answer for whoever asks its host.
+	fn take(&self) -> SendBoxedFuture<Result> {
+		if self.transaction.is_none() {
+			return self.inner.take();
+		}
+		let refusal = bevyhow!(
+			"a partition action cannot take its own partition, {}, which \
+			 replaces the rows it is reading",
 			self.name()
 		);
 		Box::pin(async move { Err(refusal) })

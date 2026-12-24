@@ -36,18 +36,24 @@ impl DidResolver {
 	pub async fn resolve(&self, did: &Did) -> Result<DidDocument> {
 		let url = match did.method() {
 			DidMethod::Plc => format!("{}/{did}", self.plc_directory),
-			DidMethod::Web => format!(
-				"https://{}/.well-known/did.json",
-				did.identifier().replace("%3A", ":")
-			),
+			DidMethod::Web => {
+				let url = format!(
+					"https://{}/.well-known/did.json",
+					did.identifier().replace("%3A", ":")
+				);
+				// whoever named the did chose where this asks
+				Outbound::of(&self.plc_directory).check(&Url::parse(&url)?)?;
+				url
+			}
 		};
-		let document = ProviderLack::send(Request::get(url))
-			.await?
-			.into_result()
+		let request = Request::get(url.as_str()).with_bounds(Outbound::NAMED);
+		let response = ProviderLack::send(Outbound::bounded(request)).await?;
+		let document = Outbound::answered(&url, response)
 			.await
 			.map_err(|err| bevyhow!("resolving {did}: {err}"))?
-			.json::<DidDocument>()
-			.await?;
+			.xmap(|answer| {
+				MediaType::Json.deserialize::<DidDocument>(&answer)
+			})?;
 		if document.id != *did {
 			bevybail!(
 				"resolving {did} answered the document of {}",
@@ -80,14 +86,49 @@ pub struct DidDocument {
 pub struct VerificationMethod {
 	/// The key's id, `<did>#atproto` or `<did>#atproto_kem`.
 	pub id: SmolStr,
-	/// The key type, `Multikey`.
+	/// The key type, `Multikey` but in a document from before it, whose type
+	/// names the curve.
 	#[serde(rename = "type")]
 	pub r#type: SmolStr,
 	/// The did controlling the key, the document's own.
 	pub controller: SmolStr,
-	/// The public key, a multibase multikey.
+	/// The public key, a multibase multikey, else the bare point where the
+	/// type names the curve.
 	#[serde(rename = "publicKeyMultibase")]
 	pub public_key_multibase: SmolStr,
+}
+
+impl VerificationMethod {
+	/// The key, whichever way the document spells it.
+	///
+	/// ## Errors
+	/// Errors where it is no key of a curve atproto signs with.
+	pub fn key(&self) -> Result<AccountKey> {
+		let multibase = self.public_key_multibase.as_str();
+		let point = || {
+			multibase
+				.strip_prefix('z')
+				.ok_or_else(|| bevyhow!("a key is base58btc, prefixed `z`"))
+				.and_then(DidKey::base58_decode)
+		};
+		match self.r#type.as_str() {
+			"EcdsaSecp256k1VerificationKey2019" => {
+				k256::PublicKey::from_sec1_bytes(&point()?)
+					.map(AccountKey::K256)
+					.map_err(|_| {
+						bevyhow!("`{multibase}` is not a point on secp256k1")
+					})
+			}
+			"EcdsaSecp256r1VerificationKey2019" => {
+				p256::PublicKey::from_sec1_bytes(&point()?)
+					.map(AccountKey::P256)
+					.map_err(|_| {
+						bevyhow!("`{multibase}` is not a point on P-256")
+					})
+			}
+			_ => AccountKey::from_multibase(multibase),
+		}
+	}
 }
 
 /// One service a did document names.
@@ -137,9 +178,7 @@ impl DidDocument {
 					self.id
 				)
 			})?
-			.public_key_multibase
-			.as_str()
-			.xmap(AccountKey::from_multibase)
+			.key()
 	}
 
 	/// The account's `#atproto_kem` key: the P-256 key a space's syncer
@@ -160,9 +199,14 @@ impl DidDocument {
 					self.id
 				)
 			})?
-			.public_key_multibase
-			.as_str()
-			.xmap(DidKey::from_multibase)
+			.key()?
+			.xmap(|key| match key {
+				AccountKey::P256(key) => DidKey::new(key).xok(),
+				AccountKey::K256(_) => bevybail!(
+					"the `#atproto_kem` key of {} is no P-256 key",
+					self.id
+				),
+			})
 	}
 
 	/// Refuse a `handle` that resolves to this account though the account
@@ -246,13 +290,13 @@ impl HandleResolver {
 	/// The did `handle` resolves to; a handle nothing points at is an error
 	/// rather than an empty answer.
 	pub async fn resolve(&self, handle: &str) -> Result<Did> {
-		let handle = handle.trim_start_matches('@').to_ascii_lowercase();
+		let handle = Self::normal(handle)?;
 		match self {
 			Self::Service { host } => Self::ask(host, &handle).await,
 			Self::Browser { doh } => Self::walk(doh, &handle).await,
 			Self::Direct { doh } => match Self::record(doh, &handle).await? {
 				Some(did) => did.xok(),
-				None => Self::well_known(&handle).await,
+				None => Self::well_known(&handle, Outbound::of(doh)).await,
 			},
 		}
 	}
@@ -271,7 +315,7 @@ impl HandleResolver {
 			}
 			Err(err) => refusals.push(err.to_string()),
 		}
-		match Self::well_known(handle).await {
+		match Self::well_known(handle, Outbound::of(doh)).await {
 			Ok(did) => return Ok(did),
 			Err(err) => refusals.push(err.to_string()),
 		}
@@ -328,23 +372,47 @@ impl HandleResolver {
 			.xok()
 	}
 
+	/// `handle` as every resolver spells it, lowercase and with no `@`.
+	///
+	/// ## Errors
+	/// Errors where it is no handle, ie an address.
+	pub fn normal(handle: &str) -> Result<SmolStr> {
+		let handle = handle.trim_start_matches('@').to_ascii_lowercase();
+		let labels = handle.split('.').collect::<Vec<_>>();
+		let valid = handle.len() <= 253
+			&& labels.len() > 1
+			&& labels.iter().all(|label| {
+				(1..=63).contains(&label.len())
+					&& !label.starts_with('-')
+					&& !label.ends_with('-')
+					&& label.bytes().all(|byte| {
+						byte.is_ascii_alphanumeric() || byte == b'-'
+					})
+			}) && labels.last().is_some_and(|label| {
+			label.starts_with(|char: char| char.is_ascii_alphabetic())
+		});
+		match valid {
+			true => SmolStr::from(handle).xok(),
+			false => Err(PdsRefusal::new(
+				"InvalidHandle",
+				format!("`{handle}` is no handle"),
+			)
+			.into()),
+		}
+	}
+
 	/// The did the handle's own host serves.
-	async fn well_known(handle: &str) -> Result<Did> {
-		let body =
-			Request::get(format!("https://{handle}/.well-known/atproto-did"))
-				.send()
-				.await?
-				.into_result()
-				.await
-				.map_err(|err| {
-					bevyhow!(
-						"@{handle} does not resolve: no `_atproto.{handle}` TXT \
-				 record and no `/.well-known/atproto-did`: {err}"
-					)
-				})?
-				.text()
-				.await?;
-		Did::parse(body.trim()).map_err(|err| {
+	async fn well_known(handle: &str, outbound: Outbound) -> Result<Did> {
+		let body = outbound
+			.follow(&format!("https://{handle}/.well-known/atproto-did"))
+			.await
+			.map_err(|err| {
+				bevyhow!(
+					"@{handle} does not resolve: no `_atproto.{handle}` TXT \
+					 record and no `/.well-known/atproto-did`: {err}"
+				)
+			})?;
+		Did::parse(String::from_utf8_lossy(&body).trim()).map_err(|err| {
 			bevyhow!(
 				"@{handle} does not resolve: no `_atproto.{handle}` TXT \
 				 record, and `/.well-known/atproto-did` answers no did: {err}"
@@ -396,6 +464,7 @@ impl DohResolver {
 			.with_param("name", name)
 			.with_param("type", "TXT")
 			.with_header_raw("accept", "application/dns-json")
+			.xmap(Outbound::bounded)
 			.send()
 			.await?
 			.into_result()
@@ -469,5 +538,55 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("goes by @beetlover.beet.org");
+	}
+
+	/// A document from before multikeys names its keys' curves in their types
+	/// and holds the bare points, the same keys either way.
+	#[beet_core::test]
+	fn reads_keys_from_before_multikeys() {
+		let method = |id: &str, r#type: &str, key: &str| VerificationMethod {
+			id: id.into(),
+			r#type: r#type.into(),
+			controller: default(),
+			public_key_multibase: key.into(),
+		};
+		let old = "EcdsaSecp256r1VerificationKey2019";
+		let document = DidDocument {
+			id: Did::parse("did:plc:alp5fupg2ayndmljo3xrfxav").unwrap(),
+			also_known_as: Vec::new(),
+			verification_method: vec![
+				method(
+					"#atproto",
+					old,
+					"zRSmwTYgYZfchTtdD5488hasBMzsp1aur5qzumyHrJi5oLgKUacDZQYMVtHWPtGNTgPU7BnDpdDLSjBm2zGF66yVs",
+				),
+				method(
+					"#atproto_kem",
+					old,
+					"zS3kyTS3ugeJF28UNnwqJrNFG7CfhPniQwi9ha8x9GTWdT8kChaNviFbEoCZKQWGT29RJmRNrktMdE6XUdA2boCqG",
+				),
+			],
+			service: Vec::new(),
+		};
+		document.signing_key().unwrap().xpect_eq(
+			AccountKey::parse(
+				"did:key:zDnaedoMaZubAhSHvcMWwKrCQ4XAimw58eAFWrp9v2GJm5Sao",
+			)
+			.unwrap(),
+		);
+		document.kem_key().unwrap().xpect_eq(
+			DidKey::parse(
+				"did:key:zDnaey4SHiUhS7FA3BqSx7dZ71yfPnaJPuSDWMkfgqagUNV1q",
+			)
+			.unwrap(),
+		);
+		let k256 = "zRPGg5mtVANez96SLkcvKatw1fSwM6XmeMejN9E1pXqUoYxoqefiF6BSjRVaCchY54Dq2yWaKzBsy6KFiYoSvkBNQ";
+		method("#atproto", "EcdsaSecp256k1VerificationKey2019", k256)
+			.key()
+			.unwrap()
+			.alg()
+			.xpect_eq("ES256K");
+		// the other curve holds no such point
+		method("#atproto", old, k256).key().unwrap_err();
 	}
 }

@@ -232,6 +232,10 @@ impl Plugin for StorePlugin {
 			.add_observer(propagate_blob_store_changes)
 			.add_observer(propagate_blob_changes);
 
+		// the wakes of the partitions this process hosts, run while it serves
+		#[cfg(all(feature = "action", feature = "json"))]
+		app.add_observer(PartitionClock::start_while_listening);
+
 		// the consumer -> declared-store relationship, so markup binds a
 		// consumer to a declaration (`{StoreRef($entity:index)}`), the fs store,
 		// and the reactive substrate's global event bus and its drain.
@@ -309,6 +313,7 @@ impl Plugin for StorePlugin {
 		// scene declares `<DurableObjectStore binding="TABLES"/>`
 		#[cfg(feature = "json")]
 		app.register_type::<DurableObjectStore>()
+			.register_type::<RollupTo>()
 			.register_type::<TableMount>()
 			// the package's own tables, its users' and the ones they sync
 			// with, each designated on its declaration, and a session's and

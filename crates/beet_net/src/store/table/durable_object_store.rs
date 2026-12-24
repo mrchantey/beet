@@ -1,5 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use serde::Deserialize;
+use serde::Serialize;
 
 /// A table store whose every partition is a Cloudflare Durable Object: one
 /// object per partition, named by `id_from_name(<partition>)` (`@` for the
@@ -70,6 +72,15 @@ pub struct DurableObjectStore {
 	/// ([`mount_at`](Self::mount_at)).
 	#[reflect(default)]
 	mounts: Vec<TableMount>,
+	/// The [`R2Binding`] of the bucket its [`RollupTo`] names, which each
+	/// object keeps its partition through: read off the document as this
+	/// lands.
+	#[reflect(ignore)]
+	rollup_binding: Option<SmolStr>,
+	/// Whether it names a [`RollupTo`] at all, so a Worker refuses one no
+	/// binding reaches rather than keep nothing.
+	#[reflect(ignore)]
+	rolls_up: bool,
 }
 
 /// The url of the `<ServeTables/>` a Worker serves a [`DurableObjectStore`]
@@ -98,11 +109,12 @@ impl DurableObjectStore {
 	/// id, whose alphabet has no `@`.
 	pub const ROOT: &'static str = "@";
 	/// What every object supports: a SQLite file's tables, and hosting
-	/// partition actions.
-	pub(crate) const CAPABILITIES: [Capability; 3] = [
+	/// partition actions, now and at a time.
+	pub(crate) const CAPABILITIES: [Capability; 4] = [
 		Capability::AtomicApply,
 		Capability::Indexes,
 		Capability::Actions,
+		Capability::Wakes,
 	];
 
 	/// The store of the namespace `binding`.
@@ -111,6 +123,8 @@ impl DurableObjectStore {
 			binding: binding.into(),
 			dir: None,
 			mounts: Vec::new(),
+			rollup_binding: None,
+			rolls_up: false,
 		}
 	}
 
@@ -156,7 +170,8 @@ impl DurableObjectStore {
 		access: ServiceAccess,
 		stage: &StageName,
 		object_world: bool,
-	) -> Option<(TableWireClient, Option<PartitionHandlerCell>)> {
+		rollup: Option<BlobStore>,
+	) -> Option<(TableWireClient, HostParts)> {
 		if object_world {
 			return (
 				self.refusing(
@@ -165,20 +180,40 @@ impl DurableObjectStore {
 					 (`PartitionScope::of`, or the extractor) and never \
 					 through a stub, which would wait on it",
 				),
-				PartitionHandlerCell::default().xsome(),
+				(PartitionHandlerCell::default().xsome(), None),
 			)
 				.xsome();
 		}
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))] {
-				let _ = (access, stage);
-				(Self::object_client(self.binding.clone()), None).xsome()
+				// each object keeps its own partition, through the bucket's
+				// binding
+				let _ = (access, stage, rollup);
+				if self.rolls_up && self.rollup_binding.is_none() {
+					return (
+						self.refusing(
+							"names a `RollupTo` bucket its objects cannot \
+							 reach: spread `R2Binding(\"..\")` on the bucket's \
+							 declaration",
+						),
+						(None, None),
+					)
+						.xsome();
+				}
+				(
+					Self::object_client(
+						self.binding.clone(),
+						self.rollup_binding.clone(),
+					),
+					(None, None),
+				)
+					.xsome()
 			} else {
 				match (access, self.mount_at(stage)) {
-					(ServiceAccess::Local, _) => self.local().xsome(),
+					(ServiceAccess::Local, _) => self.local(rollup).xsome(),
 					(ServiceAccess::Remote, Some(_)) => None,
 					(ServiceAccess::Remote, None) => {
-						(self.refusing(&self.no_mount(stage)), None).xsome()
+						(self.refusing(&self.no_mount(stage)), (None, None)).xsome()
 					}
 				}
 			}
@@ -228,30 +263,48 @@ impl DurableObjectStore {
 		dead_code,
 		reason = "every build but a Worker's resolves through it"
 	)]
-	fn local(&self) -> (TableWireClient, Option<PartitionHandlerCell>) {
+	fn local(&self, rollup: Option<BlobStore>) -> (TableWireClient, HostParts) {
 		cfg_if! {
 			if #[cfg(feature = "sqlite")] {
 				let dir = match &self.dir {
 					Some(dir) => dir.clone(),
 					None => match ServiceAccess::local_store_dir(&self.binding) {
 						Ok(dir) => dir.into_abs(),
-						Err(err) => return (self.refusing(&err.to_string()), None),
+						Err(err) => {
+							return (self.refusing(&err.to_string()), (None, None));
+						}
 					},
 				};
 				let host = PartitionHost::new(dir);
+				let host = match rollup {
+					Some(bucket) => match host.with_rollup(bucket) {
+						Ok(host) => host,
+						Err(err) => {
+							return (
+								self.refusing(&err.to_string()),
+								(None, None),
+							);
+						}
+					},
+					None => host,
+				};
 				(
 					TableWireClient::new(host.transport())
 						.with_capabilities(Self::CAPABILITIES.to_vec()),
-					host.handler_cell().clone().xsome(),
+					(
+						host.handler_cell().clone().xsome(),
+						host.clock().xsome(),
+					),
 				)
 			} else {
+				let _ = rollup;
 				(
 					self.refusing(
 						"runs as Durable Objects in a Worker (a wasm build with \
 						 `cloudflare`) or as SQLite files natively (the `sqlite` \
 						 feature), and this build has neither",
 					),
-					None,
+					(None, None),
 				)
 			}
 		}
@@ -274,21 +327,40 @@ impl DurableObjectStore {
 	/// Land the [`TableStore`] over the client under the launch's
 	/// [`ServiceAccess`].
 	fn on_insert(mut world: DeferredWorld, cx: HookContext) {
-		if let Some(store) = world.entity(cx.entity).get::<Self>().cloned() {
-			#[cfg(feature = "std")]
-			let (access, stage) = {
-				let config = BootstrapConfig::get();
-				(config.service_access, config.stage.clone())
-			};
-			#[cfg(not(feature = "std"))]
-			let (access, stage) = (ServiceAccess::Local, StageName::default());
-			let object_world = world.contains_resource::<DurableObjectWorld>();
-			world.commands().entity(cx.entity).queue_silenced(
-				move |mut entity: EntityWorldMut| {
-					store.land(access, stage, object_world, &mut entity)
-				},
-			);
+		TableLanding(Self::declare).queue(&mut world, cx.entity);
+	}
+
+	/// Land the store `entity` declares.
+	fn declare(entity: &mut EntityWorldMut) {
+		let Some(mut store) = entity.get::<Self>().cloned() else {
+			return;
+		};
+		#[cfg(feature = "std")]
+		let (access, stage) = {
+			let config = BootstrapConfig::get();
+			(config.service_access, config.stage.clone())
+		};
+		#[cfg(not(feature = "std"))]
+		let (access, stage) = (ServiceAccess::Local, StageName::default());
+		let object_world =
+			entity.world().contains_resource::<DurableObjectWorld>();
+		// a partition is kept by whatever hosts it, so by neither the objects'
+		// own world nor a client of a deployed one
+		if object_world || access == ServiceAccess::Remote {
+			return store.land(access, stage, object_world, None, entity);
 		}
+		RollupTo::resolve(entity, move |entity, bucket| {
+			store.rolls_up = bucket.is_some();
+			store.rollup_binding =
+				entity.get::<RollupTo>().and_then(|bucket| {
+					entity
+						.world()
+						.get::<R2Binding>(bucket.0)
+						.map(|binding| binding.name().clone())
+				});
+			store.land(access, stage, object_world, bucket, entity);
+			OK
+		})
 	}
 
 	/// Land the [`TableStore`] over the [resolved](Self::resolve) client on
@@ -302,12 +374,16 @@ impl DurableObjectStore {
 		access: ServiceAccess,
 		stage: StageName,
 		object_world: bool,
+		rollup: Option<BlobStore>,
 		entity: &mut EntityWorldMut,
 	) {
-		match self.resolve(access, &stage, object_world) {
-			Some((client, cell)) => {
+		match self.resolve(access, &stage, object_world, rollup) {
+			Some((client, (cell, clock))) => {
 				if let Some(cell) = cell {
 					entity.insert(cell);
+				}
+				if let Some(clock) = clock {
+					entity.insert(clock);
 				}
 				TableStore::new(client).land(entity)
 			}
@@ -392,6 +468,11 @@ impl DurableObjectWorld {
 	}
 }
 
+/// What a store whose partitions are hosted by this process lands beside its
+/// client: where it finds what runs their actions, and the clock running
+/// their wakes.
+type HostParts = (Option<PartitionHandlerCell>, Option<PartitionClock>);
+
 /// The object a request to a [`DurableObjectStore`] reaches, which an object
 /// is never told otherwise: its namespace binding and its partition, `None`
 /// the declaration's own. The Worker's client sends it beside each request,
@@ -399,12 +480,15 @@ impl DurableObjectWorld {
 /// partition actions run through the router of its own declaration
 /// ([`DurableObjectWorld::call`]) and its [`PartitionScope`] names its
 /// partition.
-#[derive(Debug, Clone, PartialEq, Eq, Get)]
+#[derive(Debug, Clone, PartialEq, Eq, Get, Serialize, Deserialize)]
 pub struct DurableObjectAddress {
 	/// The namespace binding, ie `TABLES`.
 	binding: SmolStr,
 	/// The partition, `None` the declaration's own.
 	partition: Option<PartitionId>,
+	/// The binding of the bucket the object keeps its partition in
+	/// ([`RollupTo`]), `None` where it keeps it nowhere else.
+	rollup: Option<SmolStr>,
 }
 
 impl DurableObjectAddress {
@@ -416,7 +500,14 @@ impl DurableObjectAddress {
 		Self {
 			binding: binding.into(),
 			partition,
+			rollup: None,
 		}
+	}
+
+	/// This object, keeping its partition in the bucket bound as `rollup`.
+	pub fn with_rollup(mut self, rollup: Option<SmolStr>) -> Self {
+		self.rollup = rollup;
+		self
 	}
 
 	/// The header naming the object's namespace binding.
@@ -424,6 +515,9 @@ impl DurableObjectAddress {
 	/// The header naming the object's partition, absent for the
 	/// declaration's own.
 	const PARTITION: &'static str = "beet-object-partition";
+	/// The header naming the binding of the bucket it is kept in, absent for
+	/// none.
+	const ROLLUP: &'static str = "beet-object-rollup";
 
 	/// Address `request` to this object in the headers the Worker's client
 	/// sends across the one hop no caller reaches, replacing any address it
@@ -434,14 +528,17 @@ impl DurableObjectAddress {
 	)]
 	pub(crate) fn write(&self, request: &mut Request) {
 		let headers = request.request_parts_mut().headers_mut();
+		// setting a header adds a value beside any there, and an action's
+		// request carries its caller's own
+		headers.remove_raw(Self::BINDING);
+		headers.remove_raw(Self::PARTITION);
+		headers.remove_raw(Self::ROLLUP);
 		headers.set_raw(Self::BINDING, self.binding.as_str());
-		match &self.partition {
-			Some(partition) => {
-				headers.set_raw(Self::PARTITION, partition.to_string())
-			}
-			None => {
-				headers.remove_raw(Self::PARTITION);
-			}
+		if let Some(partition) = &self.partition {
+			headers.set_raw(Self::PARTITION, partition.to_string());
+		}
+		if let Some(rollup) = &self.rollup {
+			headers.set_raw(Self::ROLLUP, rollup.as_str());
 		}
 	}
 
@@ -472,7 +569,11 @@ impl DurableObjectAddress {
 			.and_then(|values| values.into_iter().next())
 			.map(|partition| PartitionId::parse(&partition))
 			.transpose()?;
-		Self::new(binding, partition).xok()
+		let rollup = headers
+			.remove_raw(Self::ROLLUP)
+			.and_then(|values| values.into_iter().next())
+			.map(SmolStr::from);
+		Self::new(binding, partition).with_rollup(rollup).xok()
 	}
 }
 
@@ -533,6 +634,7 @@ mod test {
 				ServiceAccess::Remote,
 				StageName::DEV,
 				false,
+				None,
 				&mut world.entity_mut(tables),
 			);
 		let key = world.spawn((ChildOf(root), RuntimeKey::default())).id();
@@ -628,6 +730,30 @@ mod test {
 			.with_mount(url("any.example.org"))
 			.mount_at(&staging)
 			.xpect_eq(Some(&url("any.example.org")));
+	}
+
+	/// A caller's own request naming an object, passed on by an action's
+	/// route, reaches the object the Worker chose.
+	#[beet_core::test]
+	fn overrides_a_callers_address() {
+		let address = |binding: &str, partition: Option<&str>| {
+			DurableObjectAddress::new(
+				binding,
+				partition.map(|id| PartitionId::parse(id).unwrap()),
+			)
+		};
+		for chosen in [address("TABLES", Some("ada")), address("TABLES", None)]
+		{
+			let mut request = Request::post("/count");
+			address("OTHER", Some("bob"))
+				.with_rollup(Some("PACKAGE".into()))
+				.write(&mut request);
+			chosen.write(&mut request);
+			DurableObjectAddress::take(&mut request)
+				.unwrap()
+				.xpect_eq(chosen);
+			request.headers().is_empty().xpect_true();
+		}
 	}
 
 	/// The address crosses to the object in two headers the object strips,

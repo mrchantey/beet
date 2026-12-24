@@ -1,5 +1,9 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use core::sync::atomic::AtomicI64;
+use core::sync::atomic::Ordering;
+use serde::Deserialize;
+use serde::Serialize;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -22,6 +26,15 @@ use std::sync::Mutex;
 /// through its [`PartitionScope`], so a wire request arriving meanwhile waits
 /// for it. A host with no handler answers an action `501` naming the seam.
 ///
+/// Each partition's [wakes](Wake) run here too, once [`run_wakes`] is called:
+/// the host keeps when each partition is next due in a database of its own,
+/// noted before the partition's write lands, so it opens only the partitions
+/// with something to do and loses none to a crash between the two. Where its
+/// partitions are kept in a bucket so is that database, and another machine
+/// wakes them as this one would.
+///
+/// [`run_wakes`]: Self::run_wakes
+///
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
@@ -43,25 +56,145 @@ pub struct PartitionHost {
 	locks: Arc<Mutex<HashMap<Option<PartitionId>, Arc<async_lock::Mutex<()>>>>>,
 	/// What runs a partition action, set once.
 	handler: PartitionHandlerCell,
+	/// When each partition is next due a [`Wake`].
+	times: TableStore,
+	/// The earliest of [`times`](Self::times), in milliseconds: read before
+	/// the database is, and lower than it until the first look.
+	next: Arc<AtomicI64>,
+	/// What keeps each partition in a bucket, over this host's own.
+	rollup: Option<TableRollup>,
+}
+
+/// When a partition is next due a [`Wake`], at the latest: the host's own
+/// row, noted before the wake lands and corrected once it has run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+struct WakeTime {
+	/// The partition, [`ROOT`](Self::ROOT) for the declaration's own.
+	partition: SmolStr,
+	/// When to look at it.
+	due: Timestamp,
+}
+
+impl WakeTime {
+	const DUE: &'static str = "due";
+	/// The declaration's own partition, which no [`PartitionId`] spells.
+	const ROOT: &'static str = "/";
+
+	fn key_of(id: Option<&PartitionId>) -> SmolStr {
+		id.map_or(Self::ROOT.into(), |id| id.as_str().into())
+	}
+
+	fn id(&self) -> Result<Option<PartitionId>> {
+		match self.partition == Self::ROOT {
+			true => None.xok(),
+			false => PartitionId::parse(&self.partition)?.xsome().xok(),
+		}
+	}
+}
+
+impl TableStoreRow for WakeTime {
+	fn table_name() -> SmolStr { "wake_times".into() }
+	fn key(&self) -> TableKey { self.partition.as_str().into() }
+	fn indexes() -> Vec<TableIndex> {
+		vec![TableIndex::new(Self::DUE, ["due"])]
+	}
+}
+
+/// One partition of a [`PartitionHost`], telling it of each [`Wake`] before
+/// the write asking for it lands.
+#[derive(Clone)]
+struct HostedPartition {
+	host: PartitionHost,
+	id: Option<PartitionId>,
+	database: TableStore,
+}
+
+impl TableLayer for HostedPartition {
+	fn inner(&self) -> &TableStore { &self.database }
+	fn partition(&self, id: &PartitionId) -> Result<Self> {
+		self.host
+			.partition(
+				match &self.id {
+					Some(parent) => parent.join(id),
+					None => id.clone(),
+				}
+				.xsome(),
+			)
+			.xok()
+	}
+	fn land(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			if let Some(due) = Wake::asked(&writes)? {
+				this.host.note_wake(this.id.as_ref(), due).await?;
+			}
+			this.database.provider().apply(writes).await
+		})
+	}
+	/// The declaration's own goes with every partition, and so with when each
+	/// is due.
+	fn remove(&self) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			if this.id.is_none() && this.host.times.store_exists().await? {
+				this.host.times.store_remove().await?;
+			}
+			this.database.store_remove().await
+		})
+	}
 }
 
 impl PartitionHost {
+	/// Where the bucket keeps when each partition is due, which no
+	/// [`PartitionId`] spells.
+	const WAKES: &'static str = "+wakes";
+
 	/// A host of SQLite files under `dir`.
 	pub fn new(dir: impl Into<AbsPath>) -> Self {
-		Self::over(SqliteStore::new(dir.into().join("root.db")))
+		let dir = dir.into();
+		Self::over(
+			SqliteStore::new(dir.join("root.db")),
+			SqliteStore::new(dir.join("wakes.db")),
+		)
 	}
 
 	/// A host holding its partitions in memory under `name`.
 	pub fn memory(name: impl AsRef<str>) -> Self {
-		Self::over(SqliteStore::memory(format!("{}/root.db", name.as_ref())))
+		let memory = |file: &str| {
+			SqliteStore::memory(format!("{}/{file}", name.as_ref()))
+		};
+		Self::over(memory("root.db"), memory("wakes.db"))
 	}
 
-	fn over(root: SqliteStore) -> Self {
+	fn over(root: SqliteStore, times: SqliteStore) -> Self {
 		Self {
 			root,
 			locks: default(),
 			handler: default(),
+			times: TableStore::new(times),
+			next: default(),
+			rollup: None,
 		}
+	}
+
+	/// This host with every partition kept in `bucket`
+	/// ([`TableRollup`]).
+	pub fn with_rollup(mut self, bucket: BlobStore) -> Result<Self> {
+		self.times = TableRollup::new(
+			self.times,
+			bucket.with_subfolder(FwdPath::new(Self::WAKES)?),
+		)?
+		.store();
+		let own = Self {
+			rollup: None,
+			..self.clone()
+		};
+		let tables = TableStore::new(LayeredTables(own.partition(None)));
+		Self {
+			rollup: TableRollup::new(tables, bucket)?.xsome(),
+			..self
+		}
+		.xok()
 	}
 
 	/// Where this host finds the handler running its partition actions,
@@ -90,6 +223,21 @@ impl PartitionHost {
 					);
 				}
 			};
+		let _held = self.hold(&id).await;
+		match self.tables(id.as_ref()) {
+			Ok(tables) => {
+				let scope = PartitionScope::over(tables, id);
+				TableWire::host(scope, self.handler.get(), &path, request).await
+			}
+			Err(err) => TableWire::error_response(err),
+		}
+	}
+
+	/// The partition `id` to one caller at a time.
+	async fn hold(
+		&self,
+		id: &Option<PartitionId>,
+	) -> async_lock::MutexGuardArc<()> {
 		let lock = self
 			.locks
 			.lock()
@@ -97,9 +245,178 @@ impl PartitionHost {
 			.entry(id.clone())
 			.or_default()
 			.clone();
-		let _guard = lock.lock().await;
-		let scope = PartitionScope::new(self.database(id.as_ref()), id);
-		TableWire::host(scope, self.handler.get(), &path, request).await
+		lock.lock_arc().await
+	}
+
+	/// The partition `id` as its actions and its wire see it.
+	fn tables(
+		&self,
+		id: Option<&PartitionId>,
+	) -> Result<Arc<dyn TableProvider>> {
+		let tables = match (&self.rollup, id) {
+			(None, _) => {
+				return Ok(Arc::new(LayeredTables(
+					self.partition(id.cloned()),
+				)));
+			}
+			(Some(rollup), None) => rollup.store(),
+			(Some(rollup), Some(id)) => {
+				rollup.store().partition(id.as_str())?
+			}
+		};
+		Arc::<dyn TableProvider>::from(tables.provider().box_clone_table())
+			.xok()
+	}
+
+	/// The partition `id`, whose wakes this host is told of.
+	fn partition(&self, id: Option<PartitionId>) -> HostedPartition {
+		HostedPartition {
+			host: self.clone(),
+			database: TableStore::new(self.database(id.as_ref())),
+			id,
+		}
+	}
+
+	/// Look at the partition `id` by `due` at the latest.
+	async fn note_wake(
+		&self,
+		id: Option<&PartitionId>,
+		due: Timestamp,
+	) -> Result {
+		let time = WakeTime {
+			partition: WakeTime::key_of(id),
+			due,
+		};
+		match self.note_time(&time).await {
+			// another machine ran this host's partitions meanwhile, and with
+			// this one back here so is when each is due
+			Err(err) if err.downcast_ref::<RollupLost>().is_some() => {
+				self.times.take().await?;
+				self.next.store(0, Ordering::SeqCst);
+				self.note_time(&time).await
+			}
+			noted => noted,
+		}
+	}
+
+	/// Note `time` unless a sooner one is, kept wherever the write asking for
+	/// it is before that lands.
+	async fn note_time(&self, time: &WakeTime) -> Result {
+		let times = self.times.table::<WakeTime>();
+		let sooner = times
+			.get(time.partition.as_str())
+			.await?
+			.is_none_or(|noted| time.due < noted.due);
+		if sooner {
+			times.put(time.clone()).await?;
+			self.times.kept().await?;
+		}
+		self.next.fetch_min(time.due.millis(), Ordering::SeqCst);
+		OK
+	}
+
+	/// Run every [`Wake`] of every partition whose time has come, each under
+	/// its partition's lock, answering when the next is due. A partition
+	/// failing holds up no other, and is looked at again.
+	pub async fn run_wakes(&self) -> Result<Option<Timestamp>> {
+		self.run_wakes_by(Timestamp::now()).await
+	}
+
+	/// [`run_wakes`](Self::run_wakes) as though it were `now`.
+	async fn run_wakes_by(&self, now: Timestamp) -> Result<Option<Timestamp>> {
+		let Some(handler) = self.handler.get() else {
+			return Ok(None);
+		};
+		if self.next.load(Ordering::SeqCst) > now.millis() {
+			return self.next_wake().xok();
+		}
+		// raised first, so a wake noted from here on lowers it again
+		self.next.store(i64::MAX, Ordering::SeqCst);
+		if let Err(err) = self.run_due(handler, now).await {
+			// when the next is due was not learned, so is asked again
+			self.next.store(0, Ordering::SeqCst);
+			return Err(err);
+		}
+		self.next_wake().xok()
+	}
+
+	/// Run every wake due by `now`, then learn when the next is.
+	async fn run_due(
+		&self,
+		handler: &PartitionHandler,
+		now: Timestamp,
+	) -> Result {
+		let times = self.times.table::<WakeTime>();
+		let due = times
+			.scan_index(
+				WakeTime::DUE,
+				IndexScan::default().through([Value::from_serde(&now)?]),
+			)
+			.await?
+			.rows;
+		for time in due {
+			if let Err(err) = self.wake_partition(&time, handler, now).await {
+				error!("waking the partition `{}`: {err}", time.partition);
+			}
+		}
+		if let Some(time) = times
+			.scan_index(WakeTime::DUE, IndexScan::default().limit(1))
+			.await?
+			.rows
+			.first()
+		{
+			self.next.fetch_min(time.due.millis(), Ordering::SeqCst);
+		}
+		OK
+	}
+
+	/// The earliest wake this host knows of.
+	fn next_wake(&self) -> Option<Timestamp> {
+		match self.next.load(Ordering::SeqCst) {
+			i64::MAX => None,
+			next => Timestamp::from_millis(next).xsome(),
+		}
+	}
+
+	/// Run the due wakes of the partition `time` names, then note when it is
+	/// next due.
+	async fn wake_partition(
+		&self,
+		time: &WakeTime,
+		handler: &PartitionHandler,
+		now: Timestamp,
+	) -> Result {
+		let id = time.id()?;
+		let _held = self.hold(&id).await;
+		let next =
+			Wake::run_due(self.tables(id.as_ref())?, id, handler, now, |_| {})
+				.await?;
+		let times = self.times.table::<WakeTime>();
+		match next {
+			Some(due) => {
+				times
+					.put(WakeTime {
+						due,
+						..time.clone()
+					})
+					.await?;
+			}
+			None => times.remove(time.partition.as_str()).await?,
+		}
+		OK
+	}
+
+	/// The clock running this host's wakes: a look at the next one each
+	/// second, which opens no database until it is due.
+	pub fn clock(&self) -> PartitionClock {
+		let host = self.clone();
+		PartitionClock::new(move || {
+			let host = host.clone();
+			async move {
+				host.run_wakes().await?;
+				Duration::from_secs(1).xok()
+			}
+		})
 	}
 
 	/// The transport answering requests with this host in process.
@@ -123,9 +440,13 @@ impl PartitionHost {
 
 #[cfg(test)]
 mod test {
+	use super::WakeTime;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use bevy::tasks::futures_lite::future;
+	use core::sync::atomic::AtomicUsize;
+	use core::sync::atomic::Ordering;
+	use std::sync::Arc;
 
 	/// Give way to whatever else is running `count` times: a wait a handler
 	/// may hold on every target, a browser's timer not being [`Send`].
@@ -226,6 +547,142 @@ mod test {
 			.unwrap()
 			.xpect_contains("`PartitionHandler`")
 			.xpect_contains("`RouterPlugin`");
+	}
+
+	/// A host whose actions are `ask`, which writes `count` and asks to be
+	/// woken `wait` later, answering an error where told to, and `tick`,
+	/// which counts, failing the first `failures` times.
+	fn waking(name: &str, failures: usize) -> PartitionHost {
+		let host = PartitionHost::memory(name);
+		let ran = Arc::new(AtomicUsize::new(0));
+		host.handler_cell()
+			.set(PartitionHandler::new(move |request: Request| {
+				let ran = ran.clone();
+				async move {
+					let scope = PartitionScope::of(&request)?;
+					let rows = scope.store().table::<table_test::NamedRow>();
+					let count =
+						rows.get("count").await?.map_or(0, |row| row.value);
+					rows.put(table_test::NamedRow::new("count", count + 1))
+						.await?;
+					match request.path_string().trim_matches('/') {
+						"ask" => {
+							let wait = request.get_param("wait").unwrap();
+							scope.wake(Wake::new(
+								"tick",
+								Timestamp::now()
+									+ Duration::from_millis(wait.parse()?),
+							))?;
+						}
+						_ if ran.fetch_add(1, Ordering::SeqCst) < failures => {
+							bevybail!("not yet")
+						}
+						_ => {}
+					}
+					if request.has_param("fail") {
+						bevybail!("told to");
+					}
+					Response::ok().xok()
+				}
+			}))
+			.unwrap();
+		host
+	}
+
+	/// An action wakes another: not before its time, once, in the partition
+	/// that asked, and never where the action asking failed.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn wakes_an_action() {
+		let host = waking("waking-host", 0);
+		let store = TableStore::new(host.client().await.unwrap());
+		store.supports(Capability::Wakes).xpect_true();
+		let ada = store.partition("ada").unwrap();
+		let bob = store.partition("bob").unwrap();
+		host.run_wakes().await.unwrap().xpect_none();
+		ada.call(Request::post("/ask?wait=60000")).await.unwrap();
+		let failed = bob
+			.call(Request::post("/ask?wait=0&fail"))
+			.await
+			.unwrap()
+			.status();
+		failed.is_success().xpect_false();
+		host.run_wakes().await.unwrap().is_some().xpect_true();
+		count(&ada).await.xpect_eq(1);
+		let later = Timestamp::now() + Duration::from_secs(61);
+		host.run_wakes_by(later).await.unwrap().xpect_none();
+		count(&ada).await.xpect_eq(2);
+		host.run_wakes_by(later).await.unwrap().xpect_none();
+		count(&ada).await.xpect_eq(2);
+		bob.table::<table_test::NamedRow>()
+			.get("count")
+			.await
+			.unwrap()
+			.xpect_none();
+	}
+
+	/// A wake that fails keeps none of its writes and is tried again, by
+	/// another host over the same files as by this one.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn tries_a_wake_again() {
+		let host = waking("failing-wakes", 1);
+		let store = TableStore::new(host.client().await.unwrap());
+		store.call(Request::post("/ask?wait=0")).await.unwrap();
+		let now = Timestamp::now();
+		let next = host.run_wakes_by(now).await.unwrap().unwrap();
+		next.xpect_eq(now + Wake::RETRY);
+		count(&store).await.xpect_eq(1);
+		waking("failing-wakes", 0)
+			.run_wakes_by(next)
+			.await
+			.unwrap()
+			.xpect_none();
+		count(&store).await.xpect_eq(2);
+	}
+
+	/// A wake asked for on a machine since lost runs on the next, which
+	/// knows of it from the bucket alone.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn wakes_on_another_machine() {
+		let bucket = BlobStore::temp();
+		let kept =
+			|name: &str| waking(name, 0).with_rollup(bucket.clone()).unwrap();
+		let first = kept("lost-wakes");
+		let ada = TableStore::new(first.client().await.unwrap())
+			.partition("ada")
+			.unwrap();
+		ada.call(Request::post("/ask?wait=0")).await.unwrap();
+		ada.kept().await.unwrap();
+		let second = kept("found-wakes");
+		// bringing the partition back notes its wake once more, so another
+		// look finds nothing
+		second.run_wakes().await.unwrap();
+		second.run_wakes().await.unwrap().xpect_none();
+		let found = TableStore::new(second.client().await.unwrap())
+			.partition("ada")
+			.unwrap();
+		count(&found).await.xpect_eq(2);
+		// brought back, the first keeps when it is due again too
+		found.kept().await.unwrap();
+		ada.take().await.unwrap();
+		ada.call(Request::post("/ask?wait=0")).await.unwrap();
+		first.run_wakes().await.unwrap();
+		count(&ada).await.xpect_eq(4);
+	}
+
+	/// A wake noted and never landed, a host stopped between the two, costs
+	/// one look at its partition.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn forgets_a_wake_that_never_landed() {
+		let host = waking("noted-wakes", 0);
+		host.note_wake(None, Timestamp::now()).await.unwrap();
+		host.run_wakes().await.unwrap().xpect_none();
+		host.times
+			.table::<WakeTime>()
+			.get_all()
+			.await
+			.unwrap()
+			.is_empty()
+			.xpect_true();
 	}
 
 	/// The suite through the protocol, the host answering in process.

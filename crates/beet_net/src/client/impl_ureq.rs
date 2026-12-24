@@ -24,6 +24,7 @@ pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 		PeerTrust::PublicRoots => agent().clone(),
 		PeerTrust::PinnedKey(pin) => pinned_agent(pin)?,
 	};
+	let bounds = req.bounds;
 	let (parts, body) = req.into_parts();
 
 	// Run the whole blocking exchange on a thread pool, the body read included:
@@ -41,7 +42,12 @@ pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 		Body::Bytes(bytes) => {
 			let request = title_cased(http_parts, Some(bytes.len()))?;
 			blocking::unblock(move || {
-				run(&agent, request.map(|_| bytes.as_ref()), max_redirects)
+				run(
+					&agent,
+					request.map(|_| bytes.as_ref()),
+					max_redirects,
+					bounds,
+				)
 			})
 			.await
 		}
@@ -51,7 +57,7 @@ pub(super) async fn send_ureq(req: Request) -> Result<Response> {
 			let send = blocking::unblock(move || {
 				let request =
 					request.map(|_| ureq::SendBody::from_owned_reader(body));
-				run(&agent, request, max_redirects)
+				run(&agent, request, max_redirects, bounds)
 			});
 			let (response, sent) =
 				futures_lite::future::zip(send, sender.pump(stream)).await;
@@ -67,6 +73,7 @@ fn run(
 	agent: &ureq::Agent,
 	request: http::Request<impl ureq::AsSendBody>,
 	max_redirects: u32,
+	bounds: Option<AnswerBounds>,
 ) -> Result<Response> {
 	// the redirect budget is the one setting a request overrides, so every
 	// policy shares the agent's connection pool
@@ -75,11 +82,15 @@ fn run(
 		// `0` answers the `3xx` to the caller rather than erroring:
 		// `max_redirects_do_error` is `max_redirects > 0 && ..`
 		.max_redirects(max_redirects)
+		// the thread waiting is no future to drop, so it is told when to stop
+		.timeout_global(bounds.map(|bounds| bounds.timeout))
 		.build();
 	agent
 		.run(request)
 		.map_err(transport_error)
-		.and_then(into_response)
+		.and_then(|response| {
+			into_response(response, bounds.map(|bounds| bounds.max_bytes))
+		})
 }
 
 /// A streamed request body as the blocking reader ureq pulls it through, a
@@ -603,7 +614,11 @@ cfg_if! {
 	}
 }
 
-fn into_response(res: http::Response<ureq::Body>) -> Result<Response> {
+/// `res` with its body, at most `max` bytes of it where given.
+fn into_response(
+	res: http::Response<ureq::Body>,
+	max: Option<usize>,
+) -> Result<Response> {
 	// Check if this is a streaming response (SSE or chunked)
 	let is_event_stream = res
 		.headers()
@@ -639,7 +654,17 @@ fn into_response(res: http::Response<ureq::Body>) -> Result<Response> {
 	} else {
 		// `Body::read_to_vec` caps at 10MB; bypass via the unlimited reader.
 		let mut bytes_vec = Vec::new();
-		res.into_body().into_reader().read_to_end(&mut bytes_vec)?;
+		let reader = res.into_body().into_reader();
+		match max {
+			// one more than may be, so a longer one is seen to be
+			Some(max) => {
+				reader.take(max as u64 + 1).read_to_end(&mut bytes_vec)?
+			}
+			None => {
+				let mut reader = reader;
+				reader.read_to_end(&mut bytes_vec)?
+			}
+		};
 		Body::Bytes(Bytes::from(bytes_vec))
 	};
 
@@ -1006,6 +1031,54 @@ mod test {
 				.unwrap()
 				.xpect_eq(said);
 		}
+	}
+
+	/// An answer longer or slower than it is bounded to is refused.
+	#[beet_core::test]
+	async fn takes_no_more_than_its_bounds() {
+		let (server, on_spawn) =
+			HttpServer::bind_loopback(HttpServer::start_mini_on);
+		let url = server.local_url();
+		std::thread::spawn(move || {
+			App::new()
+				.add_plugins((MinimalPlugins, ServerPlugin))
+				.spawn((server, on_spawn, children![exchange_ext::handler(
+					|cx| match cx.take().url().path_string().as_str() {
+						"/slow" => Response::ok_body(
+							Body::stream(futures_lite::stream::pending::<
+								Result<bytes::Bytes>,
+							>()),
+							MediaType::Bytes,
+						),
+						_ => Response::ok_text("x".repeat(1000)),
+					}
+				)]))
+				.run();
+		});
+		time_ext::sleep_millis(100).await;
+		let ask = async |path: &str, max_bytes: usize| {
+			Request::get(format!("{url}{path}"))
+				.with_bounds(AnswerBounds {
+					max_bytes,
+					timeout: Duration::from_millis(500),
+				})
+				.send()
+				.await
+		};
+		ask("/", 1000)
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(1000);
+		ask("/", 999)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("longer than 999 bytes");
+		ask("/slow", 1000).await.unwrap_err();
 	}
 
 	/// [`Redirects::None`] answers the `3xx` itself, so a caller can carry a

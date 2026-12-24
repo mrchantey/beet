@@ -82,6 +82,7 @@ impl SigV4 {
 		// the client policies ride the request, not its parts
 		let redirects = request.redirects;
 		let trust = request.trust.clone();
+		let bounds = request.bounds;
 		let (mut parts, body) = request.into_parts();
 		let body = body.into_bytes().await?;
 		let uri: http::Uri = parts.uri().parse()?;
@@ -122,6 +123,7 @@ impl SigV4 {
 		Request::from_parts(parts, body.into())
 			.with_redirects(redirects)
 			.with_trust(trust)
+			.with_bounds(bounds)
 			.xok()
 	}
 

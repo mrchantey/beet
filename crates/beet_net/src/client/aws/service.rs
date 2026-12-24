@@ -76,6 +76,11 @@ impl AwsService {
 		Self::regional("dynamodb", "dynamodb", AwsProtocol::AwsJson1_0 {
 			target_prefix: "DynamoDB_20120810",
 		});
+	/// KMS.
+	pub const KMS: Self =
+		Self::regional("kms", "kms", AwsProtocol::AwsJson1_1 {
+			target_prefix: "TrentService",
+		});
 	/// S3.
 	pub const S3: Self = Self::regional("s3", "s3", AwsProtocol::RestXml);
 	/// STS, at its regional endpoints.

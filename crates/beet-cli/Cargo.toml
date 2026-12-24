@@ -108,6 +108,11 @@ environments = ["beet/env_sandbox"]
 # entry's `social` stack resolves its tags. In the default set. Run with:
 # `cargo run -p beet-cli -- --entry=site social deploy --stage=prod`.
 atproto = ["beet/atproto"]
+# Hosting accounts, a PDS of its own (`<PdsService/>`, `<ServePds/>`), its
+# rows in SQLite files, on the server that streams a body, since an account
+# arrives as one of any size. Never in the default set: a binary that hosts no
+# one carries none of it.
+pds_host = ["beet/pds_host", "beet/hyper", "sqlite"]
 # The optional standard site content formats, Leaflet today, for a publication
 # naming `content="pub.leaflet.content"`. The site needs none of them, so it
 # never joins a deployed binary's features.

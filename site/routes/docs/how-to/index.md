@@ -12,3 +12,4 @@ Each guide takes one task from start to finish, assuming you have met beet alrea
 - [How to draw a network](/docs/how-to/network) draws a package's entities and the relationships between them, with a link to every view.
 - [How to draw stocks, flows and loops](/docs/how-to/system-diagrams) draws what a system holds, what moves what within it and who can move a decision.
 - [How to build a tool from a document](/docs/how-to/document-tool) turns a document with fields into a page that lists its designs, edits one in a form and draws it as it changes.
+- [How to host a PDS](/docs/how-to/host-a-pds) runs a personal data server for yourself and whoever you invite, with a copy of every account where losing the machine does not lose it.

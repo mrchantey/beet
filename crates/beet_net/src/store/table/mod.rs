@@ -41,8 +41,19 @@ mod durable_object_worker;
 #[cfg(any(test, feature = "testing"))]
 mod faulty_table_store;
 mod table_index;
+// something a partition's writes pass through on their way down
+#[cfg(feature = "sqlite")]
+mod table_layer;
 mod table_provider;
+// every change shipped to a bucket, and a partition restored from one
+#[cfg(feature = "sqlite")]
+mod rollup_folder;
+mod rollup_to;
+#[cfg(feature = "sqlite")]
+mod table_rollup;
 mod table_store;
+// a partition action run at a time
+mod wake;
 // the one retry policy of a read-modify-write, and the typed key-value view
 // built on it, both sleeping between attempts
 mod conflict_retry;
@@ -64,6 +75,11 @@ pub use json_table_store::*;
 pub use partition_host::*;
 pub(crate) use partition_rows::*;
 pub use partition_scope::*;
+#[cfg(feature = "sqlite")]
+pub use rollup_folder::RollupLost;
+#[cfg(feature = "sqlite")]
+pub(crate) use rollup_folder::*;
+pub use rollup_to::*;
 pub use row::*;
 pub use sql_table::*;
 #[cfg(feature = "sqlite")]
@@ -74,7 +90,12 @@ pub use table_copy::*;
 #[cfg(feature = "sqlite")]
 pub use table_export::*;
 pub use table_index::*;
+#[cfg(feature = "sqlite")]
+pub(crate) use table_layer::*;
 pub use table_provider::*;
+#[cfg(feature = "sqlite")]
+pub use table_rollup::*;
 pub use table_store::*;
 pub use table_verify::*;
 pub use table_wire::*;
+pub use wake::*;

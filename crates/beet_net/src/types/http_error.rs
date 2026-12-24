@@ -81,15 +81,18 @@ impl HttpError {
 	}
 
 	/// What `error` answers its requester with, `None` for a failure of the
-	/// server's own: an [`HttpError`] is itself, and a [`ParamError`], a
-	/// request param the caller got wrong, a `400` carrying its message. Either
-	/// is found however it was shared ([`CloneError`]), ie by the template
-	/// build it failed.
+	/// server's own: an [`HttpError`] is itself, a [`ParamError`], a request
+	/// param the caller got wrong, a `400` carrying its message, and a
+	/// `PdsRefusal` the status and reason a PDS gave. Each is found however it
+	/// was shared ([`CloneError`]), ie by the template build it failed.
 	pub fn find(error: &BevyError) -> Option<Self> {
-		CloneError::find::<HttpError>(error).cloned().or_else(|| {
-			CloneError::find::<ParamError>(error)
-				.map(|param| Self::bad_request(param.to_string()))
-		})
+		CloneError::find::<HttpError>(error)
+			.cloned()
+			.or_else(|| {
+				CloneError::find::<ParamError>(error)
+					.map(|param| Self::bad_request(param.to_string()))
+			})
+			.or_else(|| Self::refused(error))
 	}
 
 	/// Converts a [`BevyError`] into an [`HttpError`], the one it answers its
@@ -101,6 +104,22 @@ impl HttpError {
 		Self::find(&error).unwrap_or_else(|| {
 			Self::internal_error(ErrorReport::new(&error).to_string())
 		})
+	}
+
+	/// What a PDS in this process refused, told to whoever asked.
+	fn refused(error: &BevyError) -> Option<Self> {
+		cfg_if! {
+			if #[cfg(feature = "dag_cbor")] {
+				CloneError::find::<crate::prelude::PdsRefusal>(error).map(
+					|refusal| {
+						Self::new(refusal.status, refusal.message.clone())
+					},
+				)
+			} else {
+				let _ = error;
+				None
+			}
+		}
 	}
 }
 
@@ -253,6 +272,18 @@ mod test {
 			.xmap(HttpError::from_opaque)
 			.status_code
 			.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	/// What a PDS refuses is told to who asked, as its own status.
+	#[cfg(feature = "dag_cbor")]
+	#[beet_core::test]
+	fn a_refusal_says_why() {
+		let error = HttpError::from_opaque(PdsRefusal::unauthorized(
+			"HandleNotAvailable",
+			"`ada.pds.example` is taken",
+		));
+		error.status_code.xpect_eq(StatusCode::UNAUTHORIZED);
+		error.message.xpect_eq("`ada.pds.example` is taken");
 	}
 
 	/// A writer collecting what a subscriber writes.

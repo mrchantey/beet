@@ -1,0 +1,54 @@
+<!--
+# A PDS of your own
+
+A personal data server: the accounts of a household or a club on the open
+social network, on a machine and a domain of theirs. One entry and one binary,
+`beet` built with its `pds_host` feature. The guide is
+`site/routes/docs/how-to/host-a-pds.md`.
+
+    beet --entry=examples/pds serve     # answer the network, and the operator
+
+The accounts are rows in `data/accounts`, a database for each, and what they
+upload is in `data/files`. Every row written is kept in `backups` too, and a
+machine that has none of an account's rows takes them up from there, so
+`backups` and `files` belong somewhere this machine's loss does not reach: a
+bucket (`<S3Store/>`) in place of each `<FsStore/>`.
+
+Name your own domain in `url` before the first account: each one's did is
+entered in the network's public directory, for good, as living there.
+
+The operator speaks to the server through a socket beside the data, which only
+who can open the file reaches, and never through the address the network does:
+
+    curl --unix-socket data/operator.sock -X POST http://pds/account/create/ada.localhost
+    curl --unix-socket data/operator.sock -H 'Accept: text/markdown' http://pds/?help
+-->
+<!-- what the accounts keep is no part of this package -->
+<PackageIgnore paths=["data/", "backups/"]/>
+<CliServer always=true {CallOnReady}>
+<Router {HelpHandler}>
+	<RequireCfg cfg="feature:pds_host"/>
+	<!-- PDS_SECRET and PDS_ROTATION_KEY, sealed beside this entry -->
+	<Secrets/>
+	<FsStore bx:ref="backups" path="backups"/>
+	<FsStore bx:ref="files" path="data/files"/>
+	<SqliteStore bx:ref="accounts" path="data/accounts.db" {RollupTo($entity:backups)}/>
+	<PdsService
+		url="http://localhost:8337"
+		tables=$entity:accounts
+		files=$entity:files
+		invite_only=true
+	/>
+	<!-- an upload holds its turn for as long as it takes to arrive -->
+	<Route path="serve" {(HttpServer, ServerLimits{max_in_flight:256}, SweepDescendants)}>
+		<Router {RequestLogger}>
+			<ServePds/>
+		</Router>
+		<HttpServer unix_socket="data/operator.sock" canonical=false {CallOnStart}>
+			<Router {(RequestLogger, HelpHandler)}><PdsVerbs/></Router>
+		</HttpServer>
+	</Route>
+	<Route path="secrets"><SecretsRoutes/></Route>
+	<Route path="vault"><VaultRoutes/></Route>
+</Router>
+</CliServer>

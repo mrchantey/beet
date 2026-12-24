@@ -1,5 +1,5 @@
 //! The sign in fixture (`tests/sign_in/`), in Chromium and in Firefox against
-//! the mock PDS: a person signs in from a page, is still signed in after a
+//! a PDS of beet's own: a person signs in from a page, is still signed in after a
 //! reload, writes a record to their own repo and signs out, the site a host that
 //! runs nothing throughout, and two tabs of theirs refresh a lapsed session once
 //! between them. Their provider is one no page has heard of, found from their
@@ -37,7 +37,7 @@ const BEAT: &str = "org.beet.beetmania.beat";
 /// The site open in a tab, and the PDS its user's account is on.
 struct SignInHost {
 	host: BrowserHost,
-	pds: MockPds,
+	pds: TestPds,
 }
 
 impl core::ops::Deref for SignInHost {
@@ -51,12 +51,13 @@ impl core::ops::DerefMut for SignInHost {
 
 impl SignInHost {
 	/// The site served by a host that runs nothing to a tab of the browser `driver`
-	/// drives, its user's provider the mock `pds`.
-	async fn open(driver: Driver, pds: MockPds) -> Self {
+	/// drives, its user's provider `pds`.
+	async fn open(driver: Driver, pds: TestPds) -> Self {
 		let did = pds.did.clone();
-		pds.set_handle(&did, HANDLE);
+		pds.set_handle(&did, HANDLE).await;
 		let beat = Nsid::parse(BEAT).unwrap();
 		pds.repo(&did)
+			.await
 			.put(&Rkeyed::new(
 				Rkey::parse(BEAT).unwrap(),
 				Self::lexicon(&beat),
@@ -103,9 +104,9 @@ impl SignInHost {
 
 	/// A script standing in for the network past this machine: the resolver
 	/// of names' TXT records, holding only the lexicon's, the PLC directory
-	/// and the user's provider, the last two the mock's. No other host
+	/// and the user's provider. No other host
 	/// answers, so a sign in needs none.
-	fn stand_in(pds: &MockPds, collection: &Nsid) -> String {
+	fn stand_in(pds: &TestPds, collection: &Nsid) -> String {
 		format!(
 			"() => {{
 				const real = globalThis.fetch;
@@ -119,9 +120,9 @@ impl SignInHost {
 							headers: {{ 'content-type': 'application/dns-json' }},
 						}}));
 					}}
-					for (const service of ['https://{PROVIDER}', '{plc}']) {{
+					for (const [service, local] of [['https://{PROVIDER}', '{pds}'], ['{plc}', '{directory}']]) {{
 						if (url.href.startsWith(service)) {{
-							return real('{mock}' + url.href.slice(service.length), init);
+							return real(local + url.href.slice(service.length), init);
 						}}
 					}}
 					if (url.hostname !== '127.0.0.1') return Promise.reject(new TypeError('Failed to fetch'));
@@ -132,7 +133,8 @@ impl SignInHost {
 			did = pds.did,
 			doh = DohResolver::CLOUDFLARE,
 			plc = DidResolver::PLC_DIRECTORY,
-			mock = pds.url,
+			pds = pds.url,
+			directory = pds.plc.url,
 		)
 	}
 
@@ -180,7 +182,7 @@ impl SignInHost {
 	/// The titles of the beats in the user's repo.
 	async fn beats(&self) -> Vec<String> {
 		TableStore::new(PdsTableStore::new(
-			self.pds.repo(&self.pds.did).public().unwrap(),
+			self.pds.repo(&self.pds.did).await.public().unwrap(),
 		))
 		.scan(BEAT, default())
 		.await
@@ -202,7 +204,7 @@ fn did() -> Did { Did::parse(EmulatorPds::TEST_DID).unwrap() }
 /// server at different addresses.
 async fn a_person_signs_in_writes_and_signs_out(driver: Driver) {
 	let mut host =
-		SignInHost::open(driver, MockPds::spawn_apart(did()).await).await;
+		SignInHost::open(driver, TestPds::spawn_apart(did()).await).await;
 	host.sign_in("Approve").await;
 	host.wait_for(&format!("Signed in as {HANDLE}")).await;
 	host.pds.seen().scopes.xpect_eq(vec![SmolStr::new(format!(
@@ -227,7 +229,7 @@ async fn a_person_signs_in_writes_and_signs_out(driver: Driver) {
 
 /// A person who turns the site down is told so on the page they left.
 async fn a_person_turns_it_down(driver: Driver) {
-	let mut host = SignInHost::open(driver, MockPds::spawn(did()).await).await;
+	let mut host = SignInHost::open(driver, TestPds::spawn(did()).await).await;
 	host.sign_in("Deny").await;
 	host.wait_for("access_denied").await;
 	host.shows("Signed in as").await.xpect_false();
@@ -238,7 +240,7 @@ async fn a_person_turns_it_down(driver: Driver) {
 /// lacks, on the page the person is on.
 async fn a_provider_lacking_something_is_named(driver: Driver) {
 	let mut host =
-		SignInHost::open(driver, MockPds::spawn_apart(did()).await).await;
+		SignInHost::open(driver, TestPds::spawn_apart(did()).await).await;
 	host.pds.refuse_cross_origin("/oauth/par");
 	host.submit().await;
 	let issuer = host.pds.issuer().replace("http://", "");
@@ -252,7 +254,7 @@ async fn a_provider_lacking_something_is_named(driver: Driver) {
 /// Two tabs of one lapsed session each write, one refresh between them, and
 /// a sign out in one signs the other out.
 async fn two_tabs_refresh_once(driver: Driver) {
-	let mut host = SignInHost::open(driver, MockPds::spawn(did()).await).await;
+	let mut host = SignInHost::open(driver, TestPds::spawn(did()).await).await;
 	host.sign_in("Approve").await;
 	host.wait_for(&format!("Signed in as {HANDLE}")).await;
 	let other = host
