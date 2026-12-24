@@ -48,6 +48,24 @@ impl RequireCfg {
 		}
 	}
 
+	/// Each condition that must hold, the top level `&&` flattened and every
+	/// member as it parses back beside others: what two requirements are
+	/// compared by.
+	pub fn members(&self) -> Result<alloc::collections::BTreeSet<String>> {
+		match BuildCondition::parse(&self.cfg)? {
+			BuildCondition::All(all) => all
+				.iter()
+				.map(|member| match member {
+					BuildCondition::Any(_) => format!("({member})"),
+					_ => member.to_string(),
+				})
+				.collect::<alloc::collections::BTreeSet<_>>(),
+			any @ BuildCondition::Any(_) => [format!("({any})")].into(),
+			other => [other.to_string()].into(),
+		}
+		.xok()
+	}
+
 	/// One requirement holding exactly when every one of `conditions` does,
 	/// `None` for none: each parsed, its top level `&&` flattened, and the
 	/// members deduplicated and sorted, so the union is the same whatever
@@ -57,20 +75,7 @@ impl RequireCfg {
 	) -> Result<Option<Self>> {
 		let mut members = alloc::collections::BTreeSet::new();
 		for condition in conditions {
-			match BuildCondition::parse(condition)? {
-				BuildCondition::All(all) => {
-					members.extend(all.iter().map(|member| match member {
-						BuildCondition::Any(_) => format!("({member})"),
-						_ => member.to_string(),
-					}))
-				}
-				BuildCondition::Any(any) => {
-					members.insert(format!("({})", BuildCondition::Any(any)));
-				}
-				other => {
-					members.insert(other.to_string());
-				}
-			}
+			members.extend(Self::new(condition).members()?);
 		}
 		match members.is_empty() {
 			true => None,

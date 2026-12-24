@@ -17,7 +17,8 @@ use beet_core::prelude::*;
 /// never its uri, so a branch and the release frozen from it compare equal,
 /// as does a release copied into the public repo to the space's, while a
 /// compile laying none of the patches a release was resolved with differs
-/// by each scene they patched.
+/// by each scene they patched. A dependency's pin compares alike, by the
+/// release it names and its cid, never the repo it was read from.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -76,6 +77,21 @@ impl PackageContent {
 				version: Version::IMPLICIT,
 				..package
 			})?;
+		}
+		if let Some(mut dependencies) = body.try_get::<Dependencies>()? {
+			for pin in dependencies
+				.0
+				.values_mut()
+				.filter_map(|dependency| dependency.resolved.as_mut())
+			{
+				let uri = &pin.record.uri;
+				pin.record.uri = AtUri::new(
+					uri.did().clone(),
+					uri.collection().clone(),
+					uri.rkey().clone(),
+				);
+			}
+			body.insert(&dependencies)?;
 		}
 		let files = body
 			.try_get::<Files>()?

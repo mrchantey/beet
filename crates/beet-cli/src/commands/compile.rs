@@ -67,11 +67,14 @@ pub async fn Pull(
 	.xok()
 }
 
-/// Freezes a package's branch as a release at its version, in the package's
-/// space ([`PackageReleaser::release`]): compiled first, which writes
-/// nothing when it is current, then its package record copied into a
-/// release that is never rewritten, and `latest` moved when it is the newest
-/// version with no prerelease. A release stays private until published:
+/// Freezes a package's branch as a release, in the package's space
+/// ([`PackageReleaser::release`]): compiled first, which writes nothing when
+/// it is current, then its package record copied into a release that is
+/// never rewritten, and `latest` moved when it is the newest version with no
+/// prerelease. Its version is the one its changes since the newest release
+/// require, each printed, the declared `<Package version>` a floor, and
+/// unchanged content releases nothing. A release stays private until
+/// published:
 ///
 /// ```sh
 /// beet release site
@@ -94,8 +97,8 @@ pub async fn Release(
 /// Releases a package's branch, then copies the release to the account's
 /// public repo byte for byte with every scene and blob it names
 /// ([`PackageReleaser::publish`]), where an anonymous runtime reads it.
-/// `--as-home` makes it the account's home package; `--dry-run` reports what
-/// would be written and writes nothing:
+/// `--as-home` makes it the account's home package; `--dry-run` reports the
+/// version it would take, why, and what would be written, and writes nothing:
 ///
 /// ```sh
 /// beet publish site --as-home --dry-run
@@ -510,6 +513,44 @@ pub(crate) mod test {
 			.xpect_contains("created")
 			.xnot()
 			.xpect_contains("updated");
+	}
+
+	/// A changed package takes the version its change requires with its
+	/// `<Package>` left alone, a dry run naming it and why beforehand.
+	#[beet::test]
+	async fn releases_each_change_at_its_own_version() {
+		let (mut world, host, site) = site_world();
+		let write = |main: &str| {
+			fs_ext::write(
+				site.path().join("main.bsx"),
+				format!(
+					r#"<Package name="clean" version="0.1.0"><Export path="Card.bsx"/></Package>
+<p>{main}</p>"#
+				),
+			)
+			.unwrap()
+		};
+		let card = |fields: &str| {
+			fs_ext::write(site.path().join("Card.bsx"), fields).unwrap()
+		};
+		write("one");
+		card(r#"<StringField name="title"/>"#);
+		run(&mut world, host, "publish .")
+			.await
+			.xpect_contains("clean@0.1.0, the first release");
+		write("two");
+		run(&mut world, host, "release .")
+			.await
+			.xpect_contains("clean@0.1.1, a fix to 0.1.0");
+		card(r#"<StringField name="heading"/>"#);
+		run(&mut world, host, "publish . --dry-run")
+			.await
+			.xpect_contains("clean@0.2.0, a break from 0.1.1")
+			.xpect_contains("break: `Card.bsx` prop `title` removed")
+			.xpect_contains("would create");
+		run(&mut world, host, "release .")
+			.await
+			.xpect_contains("clean@0.2.0, a break from 0.1.1");
 	}
 
 	/// `verify` passes an unchanged release, listing the build it packages

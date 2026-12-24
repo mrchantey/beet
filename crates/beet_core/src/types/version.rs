@@ -50,10 +50,101 @@ impl Version {
 	/// Whether this is a prerelease, which `latest` never names.
 	pub fn is_prerelease(&self) -> bool { !self.0.pre.is_empty() }
 
-	/// The next patch release, any prerelease and build dropped, ie `0.1.3`
-	/// after `0.1.2`.
-	pub fn next_patch(&self) -> Self {
-		Self::new(self.major(), self.minor(), self.patch() + 1)
+	/// Whether a caret requirement on this version takes `other`, ie `1.4.0`
+	/// for `1.2.3` and never `2.0.0` or `1.2.2`.
+	pub fn is_compatible(&self, other: &Self) -> bool {
+		semver::VersionReq {
+			comparators: [semver::Comparator {
+				op: semver::Op::Caret,
+				major: self.0.major,
+				minor: Some(self.0.minor),
+				patch: Some(self.0.patch),
+				pre: self.0.pre.clone(),
+			}]
+			.into(),
+		}
+		.matches(&other.0)
+	}
+
+	/// The release after this one for a change of `level`, any prerelease
+	/// and build dropped: the lowest version that leaves a caret requirement
+	/// on this one exactly where the change is a [`ReleaseLevel::Break`].
+	/// Before `1.0.0` the leading nonzero number is the compatible one, and
+	/// at `0.0.z` no two versions are compatible, so every change takes the
+	/// next patch.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use ReleaseLevel::*;
+	/// let next = |version: &str, level| {
+	/// 	Version::parse(version).unwrap().next(level).to_string()
+	/// };
+	/// [Fix, Addition, Break]
+	/// 	.map(|level| next("1.2.3", level))
+	/// 	.xpect_eq(["1.2.4", "1.3.0", "2.0.0"].map(String::from));
+	/// [Fix, Addition, Break]
+	/// 	.map(|level| next("0.2.3", level))
+	/// 	.xpect_eq(["0.2.4", "0.2.4", "0.3.0"].map(String::from));
+	/// [Fix, Addition, Break]
+	/// 	.map(|level| next("0.0.3", level))
+	/// 	.xpect_eq(["0.0.4"; 3].map(String::from));
+	/// // so a caret requirement takes a fix and never a break
+	/// let accepts = |requirement: &str, version: &str| {
+	/// 	VersionReq::parse(requirement)
+	/// 		.unwrap()
+	/// 		.matches(&Version::parse(version).unwrap())
+	/// };
+	/// accepts("^0.2.3", "0.2.4").xpect_true();
+	/// accepts("^0.2.3", "0.3.0").xpect_false();
+	/// accepts("^0.0.3", "0.0.4").xpect_false();
+	/// ```
+	pub fn next(&self, level: ReleaseLevel) -> Self {
+		let (major, minor, patch) = (self.major(), self.minor(), self.patch());
+		match level {
+			ReleaseLevel::Break if major > 0 => Self::new(major + 1, 0, 0),
+			ReleaseLevel::Break if minor > 0 => Self::new(0, minor + 1, 0),
+			ReleaseLevel::Addition if major > 0 => {
+				Self::new(major, minor + 1, 0)
+			}
+			_ => Self::new(major, minor, patch + 1),
+		}
+	}
+}
+
+/// What a release's changes mean to whoever holds a caret requirement on
+/// the one before it, least first: [`Version::next`] takes the version each
+/// requires.
+#[derive(
+	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
+)]
+#[reflect(Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub enum ReleaseLevel {
+	/// The content changed and nothing a dependent names did.
+	#[default]
+	Fix,
+	/// A dependent can write something the release before refused.
+	Addition,
+	/// A dependent working against the release before can be refused, or
+	/// fail, against this one.
+	Break,
+}
+
+impl ReleaseLevel {
+	/// How it is written, ie `break`.
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Fix => "fix",
+			Self::Addition => "addition",
+			Self::Break => "break",
+		}
+	}
+}
+
+impl core::fmt::Display for ReleaseLevel {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.write_str(self.as_str())
 	}
 }
 

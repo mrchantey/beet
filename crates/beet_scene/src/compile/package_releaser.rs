@@ -4,14 +4,20 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The two verbs after a compile. *Release* freezes a package record under its
-/// version in the package's space: its body copied whole into a
-/// [`ReleaseRecord`], created and never put, so a version cannot be
-/// rewritten, each document its branch patches resolved
+/// The two verbs after a compile. *Release* freezes a package record in the
+/// package's space under the version its changes require: its body copied
+/// whole into a [`ReleaseRecord`], created and never put, so a version cannot
+/// be rewritten, each document its branch patches resolved
 /// ([`SceneRef::resolved`]), the patches staying on the branch. *Publish*
 /// copies a release from the space to the account's public repo byte for byte, with every scene it names and every blob, so
 /// the copy's cid is the space's and the two are known to agree by comparing
 /// cids. A release never published stays private.
+///
+/// No caller names the version. It follows from what changed since the
+/// newest release, in the space or the public repo ([`ReleaseBasis`]), the
+/// declared `<Package version>` a floor, so a dependent's caret requirement
+/// never resolves to a release that breaks it. Content the newest release
+/// already holds is that release, and writes nothing.
 ///
 /// Both work through one scoped [`Pds`], the account's, reading a space or
 /// the public repo by the scope a record's uri names, and a dry run is the
@@ -108,89 +114,70 @@ impl PackageReleaser {
 			.expect("a package name is rkey safe")
 	}
 
-	/// Freeze the package record `package_record` names as a release at its
-	/// version, in the space it lives in. A version already released with
-	/// the same cid is `unchanged`; one released with another cid is refused,
-	/// naming the version and both cids. A version with no prerelease newer
-	/// than the current `latest` is then copied whole to `latest`.
+	/// Release the package record `package_record` names, in the space it
+	/// lives in, at the version what changed since the newest release
+	/// requires ([`ReleaseBasis`]), or its declared version where that is
+	/// higher. Content (its files, its scenes as its patches resolve them
+	/// and its declarations, not when it compiled or its version) the newest
+	/// release already holds is that release, the space's where both repos
+	/// hold it. A version with no prerelease newer than the current `latest`
+	/// is then copied whole to `latest`.
 	///
 	/// ## Errors
 	/// Errors when the package record moved past `package_record`, when a
-	/// path dependency is unresolved or of another account, and on the
-	/// refusal above.
+	/// path dependency is unresolved or of another account, when a
+	/// collection's lexicon strands the records stored under the one last
+	/// published, when a repo cannot be read, and when the version is
+	/// already released with other content, which only a declared prerelease
+	/// or another release made meanwhile can be.
 	pub fn release<'a>(
 		&'a self,
 		package_record: &'a StrongRef,
 	) -> LifetimeSendBoxedFuture<'a, Result<ReleaseReport>> {
 		Box::pin(async move {
 			let frozen = self.freeze(package_record).await?;
-			let version = frozen.package.version.clone();
-			self.create(frozen, version).await
+			let newest =
+				self.newest(&frozen.space, &frozen.package.name).await?;
+			let basis = ReleaseBasis::of(
+				&frozen.space,
+				&frozen.body,
+				newest.as_ref().map(|(repo, entry)| (repo, entry)),
+			)
+			.await?;
+			match (&basis, newest) {
+				(ReleaseBasis::Unchanged { .. }, Some((repo, entry))) => {
+					Self::unchanged(frozen, basis, &repo, entry).await
+				}
+				_ => self.create(frozen, basis).await,
+			}
 		})
 	}
 
-	/// Release the package record `package_record` names at the version a
-	/// deploy picks for it, its declared version a floor. Where its content
-	/// (its files, its scenes as its patches resolve them and its
-	/// declarations, not when it compiled or its version) is the newest
-	/// release's, that release: the space's
-	/// unchanged, else the public repo's, already published. Else a new
-	/// release, at its declared version where that is newer than every
-	/// release, else the newest's next patch. So a changed package releases
-	/// without a bump, an unchanged one releases nothing, and a person bumps
-	/// the minor or major by declaring it.
-	///
-	/// ## Errors
-	/// Errors as [`release`](Self::release) does, and when a repo cannot be
-	/// listed.
-	pub async fn release_next(
+	/// The newest release of `package` with no prerelease and the repo
+	/// holding it, `space` or the public repo, the space's where both do.
+	async fn newest(
 		&self,
-		package_record: &StrongRef,
-	) -> Result<NextRelease> {
-		let frozen = self.freeze(package_record).await?;
-		let name = frozen.package.name.clone();
-		// the newest of each repo, the space's where both hold one version
-		let newest = [
-			Self::releases(&self.public()?, &name)
-				.await?
-				.pop()
-				.map(|entry| (entry, false)),
-			Self::releases(&frozen.space, &name)
-				.await?
-				.pop()
-				.map(|entry| (entry, true)),
-		]
-		.into_iter()
-		.flatten()
-		.max_by(|(a, _), (b, _)| Self::version_of(a).cmp(&Self::version_of(b)));
-		let Some((newest, in_space)) = newest else {
-			let version = frozen.package.version.clone();
-			return self.create(frozen, version).await.map(NextRelease::Space);
-		};
-		let newest_version = Self::version_of(&newest);
-		if PackageContent::of(&frozen.body)?
-			== PackageContent::of(&EntityBodyRecord::try_from(
-				newest.value.clone(),
-			)?)? {
-			return match in_space {
-				true => Self::unchanged(frozen, newest)
-					.await
-					.map(NextRelease::Space),
-				false => NextRelease::Published(newest.strong_ref()).xok(),
-			};
+		space: &Pds,
+		package: &PackageName,
+	) -> Result<Option<(Pds, RecordEntry)>> {
+		let mut newest = None::<(Version, Pds, RecordEntry)>;
+		for repo in [space.clone(), self.public()?] {
+			if let Some(entry) = Self::releases(&repo, package).await?.pop() {
+				let version = Self::version_of(&entry)?;
+				if newest.as_ref().is_none_or(|(found, ..)| version > *found) {
+					newest = Some((version, repo, entry));
+				}
+			}
 		}
-		let version = match frozen.package.version > newest_version {
-			true => frozen.package.version.clone(),
-			false => newest_version.next_patch(),
-		};
-		self.create(frozen, version).await.map(NextRelease::Space)
+		newest.map(|(_, repo, entry)| (repo, entry)).xok()
 	}
 
 	/// Every release of `package` in `repo` with no prerelease, oldest first,
-	/// `latest` left out.
+	/// `latest` left out, each by the version its rkey names, so one whose
+	/// body no longer reads is still listed.
 	///
 	/// ## Errors
-	/// Errors when the repo cannot be listed or a release has no version.
+	/// Errors when the repo cannot be listed or an rkey names no version.
 	pub async fn releases(
 		repo: &Pds,
 		package: &PackageName,
@@ -208,12 +195,7 @@ impl PackageReleaser {
 					.strip_prefix(&prefix)
 					.is_some_and(|version| version != Self::LATEST)
 			})
-			.map(|entry| {
-				let version = EntityBodyRecord::try_from(entry.value.clone())?
-					.get::<Package>()?
-					.version;
-				(version, entry).xok()
-			})
+			.map(|entry| (Self::version_of(&entry)?, entry).xok())
 			.collect::<Result<Vec<_>>>()?
 			.into_iter()
 			.filter(|(version, _)| !version.is_prerelease())
@@ -226,21 +208,20 @@ impl PackageReleaser {
 			.xok()
 	}
 
-	/// The version a release record holds, the implicit one where it holds
-	/// none, which [`releases`](Self::releases) has already refused.
-	fn version_of(entry: &RecordEntry) -> Version {
-		EntityBodyRecord::try_from(entry.value.clone())
-			.and_then(|body| body.get::<Package>())
-			.map(|package| package.version)
-			.unwrap_or_default()
+	/// The version the rkey of a release names, `<package>:<version>`.
+	///
+	/// ## Errors
+	/// Errors when it names none.
+	pub fn version_of(entry: &RecordEntry) -> Result<Version> {
+		let rkey = entry.uri.rkey().as_str();
+		let version = rkey.split_once(':').map_or(rkey, |(_, version)| version);
+		Version::parse(version).map_err(|err| bevyhow!("{}: {err}", entry.uri))
 	}
 
 	/// The release body of the package record `package_record` names, each
 	/// path dependency released first and pinned to its release.
 	async fn freeze(&self, package_record: &StrongRef) -> Result<Frozen> {
 		let space = self.pds.scoped(package_record.uri.scope().clone())?;
-		// the space a release is created in exists before its first write
-		space.create_space().await?;
 		let entry = Self::read_exact(
 			&space,
 			&PackageRecord::COLLECTION,
@@ -249,6 +230,10 @@ impl PackageReleaser {
 		.await?;
 		let mut body = EntityBodyRecord::try_from(entry.value)?;
 		let package = body.get::<Package>()?;
+		// refused before anything is written, a path dependency's release
+		// included, and the space exists before its first write
+		self.assert_evolves(&body).await?;
+		space.create_space().await?;
 
 		// each document as its branch's patches resolve it, the patches
 		// staying on the branch
@@ -291,16 +276,42 @@ impl PackageReleaser {
 		.xok()
 	}
 
-	/// Create `frozen` as a release at `version` in its space, `unchanged`
-	/// where that version is already released with the same cid, then
-	/// converge `latest`.
+	/// Create `frozen` as a release in its space, at the version `basis`
+	/// requires, then converge `latest`. A declared prerelease is never the
+	/// newest release, so one already released with this content is found
+	/// here, and is `unchanged`.
 	async fn create(
 		&self,
 		frozen: Frozen,
-		version: Version,
+		basis: ReleaseBasis,
 	) -> Result<ReleaseReport> {
-		self.assert_evolves(&frozen.body).await?;
+		let version = basis.version(&frozen.package.version);
 		let (rkey, value) = frozen.release_at(&version)?;
+		if let Some(existing) = frozen
+			.space
+			.get_record(&ReleaseRecord::COLLECTION, &rkey)
+			.await?
+		{
+			let same = existing.cid == value.cid()
+				|| EntityBodyRecord::try_from(existing.value.clone())
+					.and_then(|body| PackageContent::of(&body))
+					.is_ok_and(|content| {
+						PackageContent::of(&frozen.body)
+							.is_ok_and(|frozen| frozen == content)
+					});
+			if same {
+				let space = frozen.space.clone();
+				return Self::unchanged(frozen, basis, &space, existing).await;
+			}
+			bevybail!(
+				"`{}@{version}` is already released as {}, and releasing it \
+				 again would write {}: a release is never rewritten, so \
+				 declare a higher version",
+				frozen.package.name,
+				existing.cid,
+				value.cid()
+			);
+		}
 		let Frozen {
 			space,
 			mut package,
@@ -312,68 +323,56 @@ impl PackageReleaser {
 			dry_run: space.is_dry_run(),
 			..default()
 		};
-		let record =
-			match space.get_record(&ReleaseRecord::COLLECTION, &rkey).await? {
-				Some(existing) if existing.cid == value.cid() => {
-					writes.unchanged.push(existing.strong_ref());
-					existing.strong_ref()
-				}
-				Some(existing) => bevybail!(
-					"`{}@{}` is already released as {}, and releasing it again \
-				 would write {}: a release is never rewritten, so give the \
-				 package a new version",
-					package.name,
-					package.version,
-					existing.cid,
-					value.cid()
-				),
-				None => {
-					let created = space
-						.put_record_if(
-							&ReleaseRecord::COLLECTION,
-							Rkeyed::new(rkey.clone(), value.clone()),
-							Precondition::Absent,
-						)
-						.await?;
-					writes.created.push(created.clone());
-					created
-				}
-			};
+		let record = space
+			.put_record_if(
+				&ReleaseRecord::COLLECTION,
+				Rkeyed::new(rkey, value.clone()),
+				Precondition::Absent,
+			)
+			.await?;
+		writes.created.push(record.clone());
 		Self::converge_latest(&space, &space, &package, value, &mut writes)
 			.await?;
 		ReleaseReport {
 			package,
 			record,
+			basis: Some(basis),
 			writes,
 			dependencies,
 		}
 		.xok()
 	}
 
-	/// Answer the release `existing` of `frozen`'s space unchanged, then
-	/// converge `latest` there.
+	/// Answer the release `existing` of `repo`, which `frozen` already is,
+	/// then converge `latest` where `repo` is its space, a public repo's
+	/// being a publish's to move.
 	async fn unchanged(
 		frozen: Frozen,
+		basis: ReleaseBasis,
+		repo: &Pds,
 		existing: RecordEntry,
 	) -> Result<ReleaseReport> {
 		let package = EntityBodyRecord::try_from(existing.value.clone())?
 			.get::<Package>()?;
 		let mut writes = ConvergeReport {
-			dry_run: frozen.space.is_dry_run(),
+			dry_run: repo.is_dry_run(),
 			..default()
 		};
 		writes.unchanged.push(existing.strong_ref());
-		Self::converge_latest(
-			&frozen.space,
-			&frozen.space,
-			&package,
-			existing.value.clone(),
-			&mut writes,
-		)
-		.await?;
+		if repo.scope() == frozen.space.scope() {
+			Self::converge_latest(
+				repo,
+				repo,
+				&package,
+				existing.value.clone(),
+				&mut writes,
+			)
+			.await?;
+		}
 		ReleaseReport {
 			package,
 			record: existing.strong_ref(),
+			basis: Some(basis),
 			writes,
 			dependencies: frozen.dependencies,
 		}
@@ -385,9 +384,11 @@ impl PackageReleaser {
 	/// the release with every blob its [`Files`] and its scenes reference,
 	/// then `latest` where it is the newest with no prerelease. Each is
 	/// written only where the public copy is missing or behind, so a second
-	/// run is `unchanged` throughout. `as_home` writes the account's
-	/// [`HomeRecord`] naming this package, replacing one naming another,
-	/// which nothing else does.
+	/// run is `unchanged` throughout. A release only the public repo holds,
+	/// what [`release`](Self::release) answers for content already
+	/// published from elsewhere, copies nothing and moves `latest` alone.
+	/// `as_home` writes the account's [`HomeRecord`] naming this package,
+	/// replacing one naming another, which nothing else does.
 	///
 	/// ## Errors
 	/// Errors when the release, or a scene it names, is missing or no longer
@@ -398,8 +399,11 @@ impl PackageReleaser {
 		as_home: bool,
 	) -> LifetimeSendBoxedFuture<'a, Result<ReleaseReport>> {
 		Box::pin(async move {
-			let space = self.pds.scoped(release.uri.scope().clone())?;
 			let public = self.public()?;
+			if release.uri.scope() == public.scope() {
+				return Self::published(&public, release, as_home).await;
+			}
+			let space = self.pds.scoped(release.uri.scope().clone())?;
 			let entry =
 				Self::read_exact(&space, &ReleaseRecord::COLLECTION, release)
 					.await?;
@@ -505,11 +509,51 @@ impl PackageReleaser {
 			ReleaseReport {
 				package,
 				record,
+				basis: None,
 				writes,
 				dependencies,
 			}
 			.xok()
 		})
+	}
+
+	/// Publish the release `release` names, already in `public` with every
+	/// record it names, each written before it: `latest` moved to it where
+	/// it is the newest, and the home record.
+	async fn published(
+		public: &Pds,
+		release: &StrongRef,
+		as_home: bool,
+	) -> Result<ReleaseReport> {
+		let entry =
+			Self::read_exact(public, &ReleaseRecord::COLLECTION, release)
+				.await?;
+		let package = EntityBodyRecord::try_from(entry.value.clone())?
+			.get::<Package>()?;
+		let mut writes = ConvergeReport {
+			dry_run: public.is_dry_run(),
+			..default()
+		};
+		writes.unchanged.push(entry.strong_ref());
+		Self::converge_latest(
+			public,
+			public,
+			&package,
+			entry.value,
+			&mut writes,
+		)
+		.await?;
+		if as_home {
+			Self::converge_home(public, &package.name, &mut writes).await?;
+		}
+		ReleaseReport {
+			package,
+			record: release.clone(),
+			basis: None,
+			writes,
+			dependencies: Vec::new(),
+		}
+		.xok()
 	}
 
 	/// Converge the lexicon of each collection the release declares into
@@ -824,26 +868,18 @@ impl Frozen {
 	}
 }
 
-/// What [`PackageReleaser::release_next`] answered.
-#[derive(Debug, Clone)]
-pub enum NextRelease {
-	/// A release in the package's space, created or already there, for a
-	/// publish to copy.
-	Space(ReleaseReport),
-	/// The public repo's newest release, whose content this already is, so
-	/// there is nothing to release or publish.
-	Published(StrongRef),
-}
-
 /// What one [`PackageReleaser::release`] or [`PackageReleaser::publish`]
 /// wrote, for the package and each path dependency before it.
 #[derive(Debug, Clone)]
 pub struct ReleaseReport {
 	/// The package and version released or published.
 	pub package: Package,
-	/// The release as it stands: in the space for a release, in the public
-	/// repo for a publish.
+	/// The release as it stands: in the public repo for a publish, and for a
+	/// release in the space, unless only the public repo holds what it is.
 	pub record: StrongRef,
+	/// What the version follows from, `None` for a publish, which copies a
+	/// release as it is.
+	pub basis: Option<ReleaseBasis>,
 	/// Each record written or left alone.
 	pub writes: ConvergeReport,
 	/// Each path dependency's own release or publish.
@@ -857,14 +893,18 @@ impl ReleaseReport {
 	}
 }
 
-/// Each dependency's lines, then `<package>@<version>` and one converge line
-/// per record.
+/// Each dependency's lines, then `<package>@<version>`, what a release's
+/// version follows from, and one converge line per record.
 impl core::fmt::Display for ReleaseReport {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		for dependency in &self.dependencies {
 			write!(f, "{dependency}")?;
 		}
-		writeln!(f, "{}@{}", self.package.name, self.package.version)?;
+		write!(f, "{}@{}", self.package.name, self.package.version)?;
+		match &self.basis {
+			Some(basis) => write!(f, ", {basis}")?,
+			None => writeln!(f)?,
+		}
 		write!(f, "{}", self.writes)
 	}
 }
@@ -990,30 +1030,6 @@ mod test {
 		snapshot(&source).await.xpect_eq(before);
 	}
 
-	/// A version is never rewritten: changed content at a released version
-	/// is refused naming the version and both cids.
-	#[beet_core::test]
-	async fn refuses_a_rewritten_version() {
-		let source = todos("1.2.0").await;
-		let first = release(&source).await.unwrap();
-		write(&source, &files("1.2.0", "changed")).await;
-		let err = release(&source).await.unwrap_err().to_string();
-		err.clone()
-			.xpect_contains("todos@1.2.0")
-			.xpect_contains(first.record.cid.as_str())
-			.xpect_contains("new version");
-		// the cid the rewrite would have written beside the one standing
-		err.matches("bafyrei").count().xpect_eq(2);
-		// the release stands as it was
-		space(&source, "todos")
-			.get_record(&ReleaseRecord::COLLECTION, first.record.uri.rkey())
-			.await
-			.unwrap()
-			.unwrap()
-			.cid
-			.xpect_eq(first.record.cid);
-	}
-
 	/// The todos package at `version` declaring its todo collection with
 	/// `fields`.
 	async fn with_collection(source: &BlobStore, version: &str, fields: &str) {
@@ -1029,109 +1045,288 @@ mod test {
 	}
 
 	/// A release whose collection's lexicon strands records stored under the
-	/// one last published is refused naming the collection, the field and the
-	/// fix, a first release and an allowed change published.
+	/// one last published is refused at every version, naming the collection,
+	/// the field and the fix, with nothing written, a first release and an
+	/// allowed change published.
 	#[beet_core::test]
 	async fn refuses_a_breaking_lexicon_change() {
-		let source = todos("1.0.0").await;
 		let title = r#"<StringField name="title"/>"#;
-		with_collection(&source, "1.0.0", title).await;
-		let first = release(&source).await.unwrap();
-		releaser(&source)
-			.publish(&first.record, false)
-			.await
-			.unwrap();
-
-		with_collection(
-			&source,
-			"1.1.0",
-			&format!(r#"{title}<BoolField name="done"/>"#),
-		)
-		.await;
-		let allowed = release(&source).await.unwrap();
-		releaser(&source)
-			.publish(&allowed.record, false)
-			.await
-			.unwrap();
-
-		with_collection(&source, "1.2.0", r#"<I64Field name="title"/>"#).await;
-		release(&source)
-			.await
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("`org.beet.todos.todo`")
-			.xpect_contains("`title` changed from string to integer")
-			.xpect_contains("new NSID");
-	}
-
-	/// Compile then release `source`'s todos package at the version a
-	/// deploy picks, into the space.
-	async fn release_next(source: &BlobStore) -> Result<ReleaseReport> {
-		let compiled =
-			compiler(source).compile(source, &fwd_path!(ENTRY)).await?;
-		match releaser(source)
-			.release_next(&compiled.package_record)
-			.await?
-		{
-			NextRelease::Space(report) => report.xok(),
-			NextRelease::Published(record) => {
-				bevybail!("{} is already published", record.uri)
+		for version in ["0.0.3", "0.2.3", "1.2.3"] {
+			let source = todos(version).await;
+			for fields in
+				[title, &format!(r#"{title}<BoolField name="done"/>"#)]
+			{
+				with_collection(&source, version, fields).await;
+				let released = release(&source).await.unwrap();
+				releaser(&source)
+					.publish(&released.record, false)
+					.await
+					.unwrap();
 			}
+			let releases = async || {
+				PackageReleaser::releases(
+					&space(&source, "todos"),
+					&PackageName::parse("todos").unwrap(),
+				)
+				.await
+				.unwrap()
+				.len()
+			};
+			releases().await.xpect_eq(2);
+			// no declared version permits it
+			with_collection(&source, "9.0.0", r#"<I64Field name="title"/>"#)
+				.await;
+			release(&source)
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("`org.beet.todos.todo`")
+				.xpect_contains("`title` changed from string to integer")
+				.xpect_contains("new NSID");
+			releases().await.xpect_eq(2);
 		}
 	}
 
-	/// The declared version is a floor: unchanged content releases nothing,
-	/// changed content the newest's next patch, a newer declared version
-	/// itself, and content the public repo already released is that
-	/// release, however long after it compiled.
-	#[beet_core::test]
-	async fn release_next_picks_the_version() {
-		let source = todos("1.2.0").await;
-		let first = release_next(&source).await.unwrap();
-		first.package.version.to_string().xpect_eq("1.2.0");
-		releaser(&source)
-			.publish(&first.record, false)
-			.await
-			.unwrap();
-		release_next(&source).await.unwrap().is_noop().xpect_true();
+	/// The todos package at `version`, its card exported and declaring
+	/// `fields`.
+	async fn with_card(source: &BlobStore, version: &str, fields: &str) {
+		write(source, &[
+			(
+				ENTRY.into(),
+				format!(
+					r#"<Package name="todos" version="{version}"><Export path="Card.bsx"/></Package>"#
+				),
+			),
+			("todos/Card.bsx".into(), fields.into()),
+		])
+		.await;
+	}
 
-		write(&source, &files("1.2.0", "changed")).await;
-		let changed = release_next(&source).await.unwrap();
+	const TITLE: &str = r#"<StringField name="title"/>"#;
+	const TITLE_BODY: &str =
+		r#"<StringField name="title"/><h2>{$prop:title}</h2>"#;
+	const TITLE_COUNT: &str =
+		r#"<StringField name="title"/><U8Field name="count"/>"#;
+	const COUNT: &str = r#"<U8Field name="count"/>"#;
+
+	/// Each level of change takes its version from the newest release,
+	/// whether or not the declared one moved, and the declared one is a
+	/// floor alone.
+	#[beet_core::test]
+	async fn the_version_follows_the_change() {
+		for (newest, declared, card, expected) in [
+			// a fix, an addition and a break, nothing declared
+			("0.0.3", "0.0.3", TITLE_BODY, "0.0.4"),
+			("0.0.3", "0.0.3", TITLE_COUNT, "0.0.4"),
+			("0.0.3", "0.0.3", COUNT, "0.0.4"),
+			("0.2.3", "0.2.3", TITLE_BODY, "0.2.4"),
+			("0.2.3", "0.2.3", TITLE_COUNT, "0.2.4"),
+			("0.2.3", "0.2.3", COUNT, "0.3.0"),
+			("1.2.3", "1.2.3", TITLE_BODY, "1.2.4"),
+			("1.2.3", "1.2.3", TITLE_COUNT, "1.3.0"),
+			("1.2.3", "1.2.3", COUNT, "2.0.0"),
+			// a floor below the newest, between it and what the change
+			// requires, and above that
+			("1.2.3", "0.9.0", TITLE_COUNT, "1.3.0"),
+			("1.2.3", "1.2.9", TITLE_COUNT, "1.3.0"),
+			("1.2.3", "1.2.9", TITLE_BODY, "1.2.9"),
+			("1.2.3", "3.0.0", COUNT, "3.0.0"),
+		] {
+			let source = source(&[]).await;
+			with_card(&source, newest, TITLE).await;
+			let first = release(&source).await.unwrap();
+			first.package.version.to_string().xpect_eq(newest);
+			first.basis.xpect_eq(Some(ReleaseBasis::First));
+			with_card(&source, declared, card).await;
+			release(&source)
+				.await
+				.unwrap()
+				.package
+				.version
+				.to_string()
+				.xpect_eq(expected);
+		}
+	}
+
+	/// A release says what it compared with and each change, and one that
+	/// changes nothing says so and is the release it already is.
+	#[beet_core::test]
+	async fn a_release_says_why() {
+		let source = source(&[]).await;
+		with_card(&source, "0.2.3", TITLE).await;
+		release(&source)
+			.await
+			.unwrap()
+			.to_string()
+			.xpect_contains("todos@0.2.3, the first release\n");
+		with_card(&source, "0.2.3", COUNT).await;
+		let broken = release(&source).await.unwrap();
+		broken.to_string().xpect_contains(
+			"todos@0.3.0, a break from 0.2.3\n  break: `Card.bsx` prop \
+			 `title` removed\n  addition: `Card.bsx` prop `count` added\n",
+		);
+		let again = release(&source).await.unwrap();
+		again.is_noop().xpect_true();
+		again.record.xpect_eq(broken.record);
+		again
+			.to_string()
+			.xpect_contains("todos@0.3.0, unchanged from 0.3.0\n");
+	}
+
+	/// Content the public repo already released, ie from another checkout,
+	/// is that release however long after it compiled, and a publish of it
+	/// moves `latest` alone.
+	#[beet_core::test]
+	async fn a_published_release_is_not_made_again() {
+		let bucket = Pds::new(EmulatorPds::new(
+			Did::parse(PackageLoader::LOCAL_DID).unwrap(),
+			BlobStore::temp(),
+		));
+		let releaser =
+			|source: &BlobStore| releaser(source).with_public(bucket.clone());
+		let release = async |source: &BlobStore| {
+			let compiled = compiler(source)
+				.compile(source, &fwd_path!(ENTRY))
+				.await
+				.unwrap();
+			releaser(source)
+				.release(&compiled.package_record)
+				.await
+				.unwrap()
+		};
+		let here = todos("1.2.0").await;
+		let first = release(&here).await;
+		releaser(&here).publish(&first.record, false).await.unwrap();
+
+		let elsewhere = todos("1.2.0").await;
+		let same = release(&elsewhere).await;
+		same.is_noop().xpect_true();
+		same.record.uri.scope().xpect_eq(RepoScope::Public);
+		same.record.cid.clone().xpect_eq(first.record.cid.clone());
+		releaser(&elsewhere)
+			.publish(&same.record, false)
+			.await
+			.unwrap()
+			.is_noop()
+			.xpect_true();
+
+		// changed there, it follows the release published from here
+		write(&elsewhere, &files("1.2.0", "changed")).await;
+		let changed = release(&elsewhere).await;
 		changed.package.version.to_string().xpect_eq("1.2.1");
-		releaser(&source)
+		releaser(&elsewhere)
 			.publish(&changed.record, false)
 			.await
 			.unwrap();
+		latest(&bucket).await.xpect_eq(Some("1.2.1".into()));
+	}
 
-		// another checkout of the same sources, compiled later
-		let other = todos("1.2.0").await;
-		write(&other, &files("1.2.0", "changed")).await;
-		let compiled = compiler(&other)
-			.compile(&other, &fwd_path!(ENTRY))
+	/// A path dependency released from another checkout changes nothing of
+	/// its dependent, whichever repo its pin was read from.
+	#[beet_core::test]
+	async fn a_dependency_published_elsewhere_changes_nothing() {
+		let bucket = Pds::new(EmulatorPds::new(
+			Did::parse(PackageLoader::LOCAL_DID).unwrap(),
+			BlobStore::temp(),
+		));
+		let checkout = async || {
+			source(&[
+				(
+					ENTRY,
+					r#"<Package name="todos" version="1.0.0"><Dependency path="../widgets"/></Package>
+<Instance document="widgets/Card.bsx"/>"#,
+				),
+				("widgets/main.bsx", WIDGETS),
+				("widgets/Card.bsx", "<p>card</p>"),
+			])
 			.await
-			.unwrap();
-		let NextRelease::Published(record) = releaser(&other)
-			.with_public(public(&source))
-			.release_next(&compiled.package_record)
-			.await
-			.unwrap()
-		else {
-			panic!("the content is published");
 		};
-		record.cid.xpect_eq(changed.record.cid);
+		let push = async |source: &BlobStore| {
+			let compiled = compiler(source)
+				.compile(source, &fwd_path!(ENTRY))
+				.await
+				.unwrap();
+			let releaser = releaser(source).with_public(bucket.clone());
+			let released =
+				releaser.release(&compiled.package_record).await.unwrap();
+			releaser.publish(&released.record, false).await.unwrap();
+			released
+		};
+		let first = push(&checkout().await).await;
+		let elsewhere = push(&checkout().await).await;
+		elsewhere.is_noop().xpect_true();
+		elsewhere.record.cid.xpect_eq(first.record.cid);
+	}
 
-		write(&source, &files("1.3.0", "changed")).await;
-		release_next(&source)
+	/// The newest release holds no prerelease, so one declared is a floor
+	/// like any other, stands while its content does and is refused once
+	/// that changes.
+	#[beet_core::test]
+	async fn a_declared_prerelease_is_never_rewritten() {
+		let source = source(&[]).await;
+		with_card(&source, "0.2.3", TITLE).await;
+		release(&source).await.unwrap();
+		with_card(&source, "1.0.0-alpha.1", COUNT).await;
+		let alpha = release(&source).await.unwrap();
+		alpha.package.version.to_string().xpect_eq("1.0.0-alpha.1");
+		let again = release(&source).await.unwrap();
+		again.is_noop().xpect_true();
+		again.record.xpect_eq(alpha.record.clone());
+
+		with_card(&source, "1.0.0-alpha.1", TITLE_COUNT).await;
+		let err = release(&source).await.unwrap_err().to_string();
+		err.clone()
+			.xpect_contains("todos@1.0.0-alpha.1")
+			.xpect_contains(alpha.record.cid.as_str())
+			.xpect_contains("declare a higher version");
+		// the cid the rewrite would have written beside the one standing
+		err.matches("bafyrei").count().xpect_eq(2);
+		with_card(&source, "1.0.0-alpha.2", TITLE_COUNT).await;
+		release(&source)
 			.await
 			.unwrap()
 			.package
 			.version
 			.to_string()
-			.xpect_eq("1.3.0");
+			.xpect_eq("1.0.0-alpha.2");
 	}
 
-	/// `latest` follows the newest plain version: a prerelease and an older
-	/// version leave it alone.
+	/// A newest release whose surface does not read is a break saying why,
+	/// since nothing shows the two compatible.
+	#[beet_core::test]
+	async fn an_unreadable_release_is_a_break() {
+		let source = source(&[]).await;
+		with_card(&source, "0.2.3", TITLE).await;
+		let first = release(&source).await.unwrap();
+		let space = space(&source, "todos");
+		let scene = space
+			.get::<ReleaseRecord>(first.record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.body()
+			.get::<Scenes>()
+			.unwrap()
+			.0[&fwd_path!("Card.bsx")]
+			.record
+			.clone();
+		space
+			.delete_record(&SceneRecord::COLLECTION, scene.uri.rkey())
+			.await
+			.unwrap();
+		with_card(&source, "0.2.3", TITLE_BODY).await;
+		release(&source)
+			.await
+			.unwrap()
+			.to_string()
+			.xpect_contains("todos@0.3.0, a break from 0.2.3")
+			.xpect_contains("the release before it does not read")
+			.xpect_contains("the scene of `Card.bsx`");
+	}
+
+	/// `latest` follows the newest plain version: a prerelease leaves it
+	/// alone.
 	#[beet_core::test]
 	async fn latest_is_the_newest_plain_version() {
 		let source = todos("1.0.0").await;
@@ -1148,9 +1343,6 @@ mod test {
 			.xpect_eq(1);
 		latest(&space).await.xpect_eq(Some("1.0.0".into()));
 		write(&source, &files("2.0.0", "two")).await;
-		release(&source).await.unwrap();
-		latest(&space).await.xpect_eq(Some("2.0.0".into()));
-		write(&source, &files("1.1.0", "patch")).await;
 		release(&source).await.unwrap();
 		latest(&space).await.xpect_eq(Some("2.0.0".into()));
 		// latest is a whole copy, the release's cid at another rkey

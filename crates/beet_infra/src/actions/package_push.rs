@@ -16,12 +16,11 @@ use beet_scene::prelude::*;
 /// rewritten ([`EmulatorPds::repair_blobs`]), the release is created and
 /// never put, then `latest` moves to it.
 ///
-/// The push picks the version ([`PackageReleaser::release_next`]), the
-/// declared `<Package version>` a floor: content the newest release already
-/// holds is that release again, and changed content is the declared version
-/// where it is newer than every release, else the newest's next patch. So a
-/// change ships with no bump, and a person bumps the minor or major by
-/// declaring it. What the stage serves is its home package at `latest`
+/// The version is the one the package's changes require
+/// ([`PackageReleaser::release`]), the declared `<Package version>` a floor,
+/// and content the newest release already holds is that release again. So a
+/// change ships with no bump, and the log says what the version follows
+/// from. What the stage serves is its home package at `latest`
 /// ([`ServedRelease`]), which never names a prerelease, so a prerelease is
 /// refused before anything is published.
 ///
@@ -88,31 +87,18 @@ pub async fn PackagePush(
 		Some(commit) => info!("pushing {commit}"),
 		None => warn!("pushing from no git commit"),
 	}
-	PackagePush::refuse_prerelease(&compiled.package)?;
 
-	// release in the space at the version picked, then publish into the
-	// store as its home
+	// release in the space, then publish into the store as its home: a
+	// release the store already holds, from this checkout or another, is
+	// served again, which after a rollback is a rollforward
 	let releaser = PackageReleaser::new(pds)
 		.with_directory(PdsDirectory::network_or_offline())
 		.with_public(reach.repo());
-	let published =
-		match releaser.release_next(&compiled.package_record).await? {
-			NextRelease::Space(released) => {
-				info!("{released}");
-				let published =
-					releaser.publish(&released.record, true).await?;
-				info!("{published}");
-				published.record
-			}
-			// published already, from this checkout or another: served again,
-			// which after a rollback is a rollforward
-			NextRelease::Published(record) => {
-				let release = ServedRelease::find(&reach, &record).await?;
-				info!("{} holds this content already", release.describe());
-				ServedRelease::serve(&release).await?;
-				record
-			}
-		};
+	let released = releaser.release(&compiled.package_record).await?;
+	info!("{released}");
+	PackagePush::refuse_prerelease(&released.package)?;
+	let published = releaser.publish(&released.record, true).await?;
+	info!("{published}");
 
 	// a blob the publish skipped, the store holding its key, is checked
 	// against the copy compiled here, so an altered one is rewritten
@@ -125,11 +111,11 @@ pub async fn PackagePush(
 	let served = ServedRelease::read(&reach).await?.ok_or_else(|| {
 		bevyhow!("`{reach}` serves nothing after publishing to it")
 	})?;
-	if served.record().cid != published.cid {
+	if served.record().cid != published.record.cid {
 		bevybail!(
 			"`{reach}` serves {} after publishing {}",
 			served.describe(),
-			published.cid
+			published.record.cid
 		);
 	}
 	info!("the stage now serves {}", served.describe());

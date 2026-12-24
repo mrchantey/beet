@@ -547,6 +547,79 @@ pub(crate) mod test {
 			.xpect_contains("1.0.0, 1.2.0, 2.0.0-beta.1, 2.0.0");
 	}
 
+	/// Bob changes his widgets and never touches their version, so a caret
+	/// requirement takes his fix and never the break released after it.
+	#[beet_core::test]
+	async fn a_requirement_never_takes_a_break() {
+		let (alice, bob) = (Account::alice(), Account::bob());
+		let directory = directory(&[&alice, &bob]);
+		let entry = r#"<Package name="widgets" version="0.2.3"><Export path="Card.bsx"/></Package>"#;
+		for (card, version) in [
+			(
+				r#"<StringField name="title"/><p>{$prop:title}</p>"#,
+				"0.2.3",
+			),
+			(
+				r#"<StringField name="title"/><b>{$prop:title}</b>"#,
+				"0.2.4",
+			),
+			(
+				r#"<StringField name="heading"/><b>{$prop:heading}</b>"#,
+				"0.3.0",
+			),
+		] {
+			bob.write(&[
+				("widgets/main.bsx", entry),
+				("widgets/Card.bsx", card),
+			])
+			.await
+			.publish("widgets/main.bsx", &directory, false)
+			.await
+			.unwrap()
+			.package
+			.version
+			.to_string()
+			.xpect_eq(version);
+		}
+		let compile = async |requirement: &str| {
+			alice
+				.write(&[(
+					"todos/main.bsx",
+					&todos(
+						&format!(
+							r#"<Dependency package="@bob.test/widgets@{requirement}"/>"#
+						),
+						r#"<Instance document="widgets/Card.bsx" props={title:"Hi"}/>"#,
+					),
+				)])
+				.await
+				.compiler(&directory)
+				.with_update(true)
+				.compile(&alice.source, &fwd_path!("todos/main.bsx"))
+				.await
+		};
+		compile("^0.2.3").await.unwrap();
+		alice
+			.package_record("todos")
+			.await
+			.body()
+			.get::<Dependencies>()
+			.unwrap()
+			.0[&PackageName::parse("widgets").unwrap()]
+			.resolved
+			.clone()
+			.unwrap()
+			.version
+			.to_string()
+			.xpect_eq("0.2.4");
+		// what it was kept from
+		compile("0.3")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("title");
+	}
+
 	#[beet_core::test]
 	async fn resolves_a_handle_through_its_home_record() {
 		let (alice, bob) = (Account::alice(), Account::bob());

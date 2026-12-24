@@ -2421,6 +2421,37 @@ pub(super) mod test {
 			.xpect_eq("feature:web");
 	}
 
+	/// A document's slots are on its record, each once, one inside a
+	/// `<template>` being that template's own.
+	#[beet_core::test]
+	async fn hoists_the_slots_of_a_document() {
+		let source = source(&[
+			("todos/main.bsx", MAIN),
+			(
+				"todos/widgets/Card.bsx",
+				r#"<StringField name="title"/><slot name="footer"/><slot/><slot/>
+<template><slot name="row"/></template>"#,
+			),
+			("todos/pages/About.bsx", "<p>about</p>"),
+			("todos/logo.png", "png"),
+		])
+		.await;
+		let report = compile(&source).await.unwrap();
+		scene(&source, &report, "widgets/Card.bsx")
+			.await
+			.body()
+			.get::<Slots>()
+			.unwrap()
+			.0
+			.xpect_eq(vec![SmolStr::new("default"), SmolStr::new("footer")]);
+		scene(&source, &report, "pages/About.bsx")
+			.await
+			.body()
+			.try_get::<Slots>()
+			.unwrap()
+			.xpect_none();
+	}
+
 	/// A reference is written package absolute with its extension in the
 	/// scene body, so a record only ever holds a full path.
 	#[beet_core::test]

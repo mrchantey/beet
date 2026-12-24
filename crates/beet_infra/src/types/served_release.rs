@@ -70,31 +70,6 @@ impl ServedRelease {
 		.xok()
 	}
 
-	/// The release `record` names in `store`.
-	///
-	/// ## Errors
-	/// Errors when the store holds no such record, or holds it with another
-	/// cid.
-	pub async fn find(
-		reach: &PackageStoreReach,
-		record: &StrongRef,
-	) -> Result<Self> {
-		let entry = reach
-			.repo()
-			.get_record(&ReleaseRecord::COLLECTION, record.uri.rkey())
-			.await?
-			.ok_or_else(|| bevyhow!("`{reach}` holds no {}", record.uri))?;
-		if entry.cid != record.cid {
-			bevybail!(
-				"`{reach}` holds {} as {}, not {}",
-				record.uri,
-				entry.cid,
-				record.cid
-			);
-		}
-		Self::of(reach.clone(), entry)
-	}
-
 	/// The release record `entry` in `reach`.
 	///
 	/// ## Errors

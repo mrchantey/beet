@@ -196,6 +196,7 @@ entity_record! {
 		Provenance,
 		Imports,
 		DocumentSchema,
+		Slots,
 		RequireCfg,
 		RuntimeNeed,
 		EntrySecrets,

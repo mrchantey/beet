@@ -21,9 +21,10 @@
 //! - what a package runs as: [`EntryRuntimes`], the runtime its entry runs
 //!   on per [`Platform`], and a page's [`BootPolicy`], hoisted as
 //!   [`RuntimeNeed`] from the types that declare [`NeedsRuntime`]
-//! - the scene meta the compiler writes, [`Imports`] and [`DocumentSchema`],
-//!   hoisted from a document's field components ([`U8Field`], [`GroupField`],
-//!   ..) (and [`RequireCfg`]'s union), and the instance
+//! - the scene meta the compiler writes, [`Imports`] and what an instance
+//!   may pass, [`DocumentSchema`], hoisted from a document's field components
+//!   ([`U8Field`], [`GroupField`], ..), and [`Slots`], from its
+//!   [`SlotTarget`]s (and [`RequireCfg`]'s union), and the instance
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`SourceCommit`], [`EntryDocument`],
 //!   [`Files`], [`Scenes`], [`LoadSets`], [`EntryRuntimes`] and
@@ -100,6 +101,8 @@ mod scene_meta;
 #[cfg(feature = "serde")]
 mod scenes;
 #[cfg(feature = "serde")]
+mod slots;
+#[cfg(feature = "serde")]
 mod type_schemas;
 #[cfg(feature = "serde")]
 mod upstream;
@@ -138,6 +141,8 @@ pub use runtime::*;
 pub use scene_meta::*;
 #[cfg(feature = "serde")]
 pub use scenes::*;
+#[cfg(feature = "serde")]
+pub use slots::*;
 #[cfg(feature = "serde")]
 pub use type_schemas::*;
 #[cfg(feature = "serde")]

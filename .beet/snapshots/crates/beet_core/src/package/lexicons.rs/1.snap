@@ -716,6 +716,12 @@
       ],
       "type": "object"
     },
+    "slots": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "sourceBranch": {
       "properties": {
         "cid": {
@@ -1178,6 +1184,10 @@
           },
           "org.beet.core#runtimeNeed": {
             "ref": "org.beet.core#runtimeNeed",
+            "type": "ref"
+          },
+          "org.beet.core#slots": {
+            "ref": "org.beet.core#slots",
             "type": "ref"
           }
         },
