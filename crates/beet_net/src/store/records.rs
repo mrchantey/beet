@@ -2198,8 +2198,8 @@ impl Records {
 		{
 			return Ok(Vec::new());
 		}
-		let row = AtprotoValue::try_from(Value::from_serde(upstream)?)?
-			.into_record(&collection)?
+		let row = upstream
+			.to_record_value()?
 			.into_wire()
 			.xmap(Row::from_value)?;
 		vec![TableWrite::Put {

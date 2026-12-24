@@ -147,7 +147,14 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 					// the web target: the page negotiates html, so the layout
 					// renders its document chrome rather than the terminal's
 					Navigator::in_world(router, home)
-						.with_accepts(vec![MediaType::Html]),
+						.with_accepts(vec![MediaType::Html])
+						// a hosted page's url carries its host's mount
+						.with_mount(
+							BootstrapConfig::get()
+								.mount
+								.as_deref()
+								.and_then(UrlMount::new),
+						),
 					ChildOf(server),
 				))
 				.id()

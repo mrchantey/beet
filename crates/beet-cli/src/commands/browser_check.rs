@@ -121,13 +121,14 @@ impl CheckRuntime {
 				.map(|blob| blob.cid.clone())
 		};
 		PageRuntime {
-			boot: BootPolicy::Immediate,
 			wasm: file(Platform::WASM),
 			js: file(Platform::JS),
 			entry: linked.package().entry().clone(),
 			name,
 		}
-		.loader(&launch, "")
+		.loader(&launch, "", None)?
+		.into_snippet(BootPolicy::Immediate)
+		.xok()
 	}
 }
 
