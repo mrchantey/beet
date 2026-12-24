@@ -1,0 +1,9 @@
+<!-- every place a script shows a value: two in one text, an attribute and a
+     class among others -->
+<main>
+	<h1>Garden</h1>
+	<p>planted {$record:count=0} of {$record:goal=10} beets</p>
+	<a href="/prose" title=$record:motto="beets" class="link">a titled link</a>
+	<button bx:event:click="target.with_field('count', count => count + 1)">Plant</button>
+	<button bx:event:click="target.set_field('motto', 'carrots')">Prefer carrots</button>
+</main>

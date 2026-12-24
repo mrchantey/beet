@@ -76,6 +76,9 @@ impl JsonTableStore {
 		JsonTableProvider::new(blobs)?.xmap(TableStore::new).xok()
 	}
 
+	/// The file of `blobs` holding the rows of no partition.
+	pub const FILE: &'static str = "@root.json";
+
 	/// The tables this declares in `blobs`.
 	pub fn tables(&self, blobs: &BlobStore) -> Result<TableStore> {
 		match &self.path {
@@ -674,7 +677,7 @@ mod test {
 		let mut paths = blobs.list().await.unwrap();
 		paths.sort();
 		paths.xpect_eq(vec![
-			fwd_path!("@root.json"),
+			FwdPath::from_canonical(JsonTableStore::FILE),
 			fwd_path!("did:plc:abc/child.json"),
 		]);
 		blobs

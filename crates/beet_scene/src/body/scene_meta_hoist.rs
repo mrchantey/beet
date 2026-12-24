@@ -114,7 +114,9 @@ impl<'a> SceneMetaHoist<'a> {
 		let mut applies = Vec::new();
 		let mut frontmatter =
 			Vec::<(TypeId, ReflectComponent, Box<dyn PartialReflect>)>::new();
-		let mut need = RuntimeNeed::NEVER;
+		// what each entity binds, and those holding what follows a binding
+		let mut bounds = Vec::<(&EntityKey, RuntimeNeed)>::new();
+		let mut followers = HashSet::<EntityKey>::default();
 		let mut derived = DerivedFolders::default();
 		for (key, entity_body) in &body.entities {
 			let mut bound = RuntimeNeed::NEVER;
@@ -184,13 +186,31 @@ impl<'a> SceneMetaHoist<'a> {
 				}
 				applies.push((key.clone(), entities[key], apply.clone()));
 			}
-			// a binding a component beside it follows shows as no text, so it
-			// is no thin runtime's
-			need = need.union(match follows {
-				true => bound.into_full(),
-				false => bound,
-			});
+			bounds.push((key, bound));
+			if follows {
+				followers.insert(key.clone());
+			}
 		}
+		// a binding a component follows, beside it or on the element it is an
+		// attribute of, shows as no text, so it is no thin runtime's
+		let need = bounds.into_iter().fold(
+			RuntimeNeed::NEVER,
+			|need, (key, bound)| {
+				let attribute_of = body.entities.get(key).and_then(|entity| {
+					entity
+						.key_of::<AttributeOf>()
+						.and_then(|name| entity.get(name).ok())
+						.and_then(EntityKey::of_reference)
+				});
+				let is_followed = followers.contains(key)
+					|| attribute_of
+						.is_some_and(|element| followers.contains(&element));
+				need.union(match is_followed {
+					true => bound.into_full(),
+					false => bound,
+				})
+			},
+		);
 
 		let meta = world.spawn_empty().id();
 		for (_, component, reflected) in frontmatter {

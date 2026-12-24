@@ -179,7 +179,7 @@ blocking = { workspace = true, optional = true }
 # brotli, the encoding a static host serves a wasm artifact under, so `build-wasm`
 # reports the size the wire carries. Pure rust; default-features off drops the
 # C FFI exports, `std` is the `Write`-based encoder.
-brotli = { version = "9", default-features = false, features = ["std"], optional = true }
+brotli = { workspace = true, optional = true }
 
 [dev-dependencies]
 beet_scene = { workspace = true, features = ["std", "bsx"] }

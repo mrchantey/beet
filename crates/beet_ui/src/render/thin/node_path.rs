@@ -88,11 +88,6 @@ impl PageNodes {
 	/// written as a node.
 	pub fn walked(&self) -> &[Entity] { &self.walked }
 
-	/// Whether a head is being written.
-	pub fn in_head(&self) -> bool {
-		self.open.iter().any(|element| element.tag == "head")
-	}
-
 	/// How much was written before the head's end tag, `None` where the page
 	/// has no head.
 	pub fn head_end(&self) -> Option<usize> { self.head_end }
@@ -438,7 +433,7 @@ mod test {
 	fn locates_nothing_a_parser_moves() {
 		// each pair is written inside the last
 		let last_of = |tags: &[&str]| {
-			let (nodes, entities) = body::<4>(|nodes, entities| {
+			let (nodes, entities) = body::<5>(|nodes, entities| {
 				for (tag, entity) in tags.iter().zip(entities) {
 					nodes.open(*entity, tag, false);
 				}

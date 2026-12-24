@@ -25,6 +25,23 @@ impl PaintReplica {
 		format!("{database}/{table}/{key}").into()
 	}
 
+	/// Whether a script holds `value` whole: it has one number, exact to 53
+	/// bits and finite, and no bytes.
+	pub fn is_portable(value: &Value) -> bool {
+		const MAX_SAFE: u64 = (1 << 53) - 1;
+		match value {
+			Value::Int(value) => value.unsigned_abs() <= MAX_SAFE,
+			Value::Uint(value) => *value <= MAX_SAFE,
+			Value::Float(value) => value.is_finite(),
+			Value::Bytes(_) => false,
+			Value::List(items) => items.iter().all(Self::is_portable),
+			Value::Map(map) => {
+				map.iter().all(|(_, value)| Self::is_portable(value))
+			}
+			_ => true,
+		}
+	}
+
 	/// The item holding the row at `place`.
 	pub fn item(place: &str) -> String { format!("{}{place}", Self::PREFIX) }
 
@@ -213,6 +230,9 @@ impl PaintClaims {
 	fn claims(&self, table: &str, key: &TableKey, row: &Row) -> Result<bool> {
 		let value =
 			AtprotoValue::from_wire(row.clone().into_json_form())?.decode();
+		if !PaintReplica::is_portable(&value) {
+			return Ok(false);
+		}
 		if table != PatchRecord::COLLECTION.as_str() {
 			// my home's record of a component's fields
 			return self
@@ -663,6 +683,8 @@ mod test {
 		for (target, op) in [
 			(THEME, PatchOp::Set(value!({ "scheme": "dark", "hue": 3 }))),
 			(THEME, PatchOp::Remove),
+			// a number a script would lose digits of
+			(COUNTER, PatchOp::Set(value!({ "count": (i64::MAX) }))),
 			// a record another page shows
 			(
 				"routes/other.md#0/org.beet.core#value",

@@ -1,0 +1,6 @@
+<!-- a page whose own script replaces the node a value is shown in -->
+<main>
+	<h1>Moved</h1>
+	<p id="moved">planted {$record:count=0} beets</p>
+	<script>document.querySelector("#moved").textContent = "a script was here"</script>
+</main>

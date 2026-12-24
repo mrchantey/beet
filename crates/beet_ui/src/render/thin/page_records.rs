@@ -339,7 +339,7 @@ impl PageRecords<'_, '_> {
 			records.in_memory(id)
 				&& records.layer(id).is_ok_and(|layer| layer == Layer::User)
 		});
-		if !is_tabs || !Self::is_portable(&default.0) {
+		if !is_tabs || !PaintReplica::is_portable(&default.0) {
 			return None;
 		}
 		PageSubject {
@@ -351,22 +351,6 @@ impl PageRecords<'_, '_> {
 			full: Vec::new(),
 		}
 		.xsome()
-	}
-
-	/// Whether a script holds `value` whole: it has one number, exact to 53
-	/// bits, and no bytes.
-	fn is_portable(value: &Value) -> bool {
-		const MAX_SAFE: u64 = (1 << 53) - 1;
-		match value {
-			Value::Int(value) => value.unsigned_abs() <= MAX_SAFE,
-			Value::Uint(value) => *value <= MAX_SAFE,
-			Value::Bytes(_) => false,
-			Value::List(items) => items.iter().all(Self::is_portable),
-			Value::Map(map) => {
-				map.iter().all(|(_, value)| Self::is_portable(value))
-			}
-			_ => true,
-		}
 	}
 
 	/// Something shows or answers `origin` that is a full runtime's to serve.

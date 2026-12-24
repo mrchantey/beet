@@ -3,6 +3,10 @@
 // replica had them wrong, and follows what other tabs write. Rust names what
 // it reads before it, as `ThinWebRuntime` says.
 
+// none where a full runtime took the page first
+const page = globalThis[GLOBAL]?.page;
+const { isFloat, isMap, fieldOf, byPoint, steps, lay } = page?.value ?? {};
+
 /** The user's rows by table, `undefined` where the store holds none. */
 const readTables = async ({ database, path }) => {
 	let db;
@@ -30,18 +34,19 @@ const readTables = async ({ database, path }) => {
 };
 
 /** Serve the page the head half left as `page`. */
-const serve = ({ page, boot }) => {
-	const { subjects, store, show, replicaOf, replicated, valueOf } = page;
+const serve = ({ boot }) => {
+	const { table: { contract, subjects, store }, show } = page;
+	// a page of another release, whose table this file does not know
+	if (contract !== CONTRACT) return boot?.();
 
 	/** Copy a row to the replica, or remove a copy of one that is gone. */
-	const correct = (subject, row) => {
-		const text = row && JSON.stringify(row);
-		if (text === (replicated(subject) ?? undefined)) return;
+	const correct = ({ key }, row) => {
+		const item = `${REPLICA}${store.database}/${PATCHES}/${key}`;
+		const text = row ? JSON.stringify(row) : null;
 		try {
-			localStorage.removeItem(replicaOf(subject));
-			if (text?.length <= REPLICA_BYTES) {
-				localStorage.setItem(replicaOf(subject), text);
-			}
+			if (localStorage.getItem(item) === text) return;
+			localStorage.removeItem(item);
+			if (text?.length <= REPLICA_BYTES) localStorage.setItem(item, text);
 		} catch {
 			// full or refused: the store is read again on the next page
 		}
@@ -80,5 +85,4 @@ const serve = ({ page, boot }) => {
 	return follow();
 };
 
-// gone where a full runtime took the page first
-if (globalThis[GLOBAL]?.page) await serve(globalThis[GLOBAL]);
+if (page) await serve(globalThis[GLOBAL]);

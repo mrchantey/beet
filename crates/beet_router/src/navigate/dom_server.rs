@@ -151,7 +151,7 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 						// a hosted page's url carries its host's mount
 						.with_mount(
 							BootstrapConfig::get()
-								.mount
+								.url_mount
 								.as_deref()
 								.and_then(UrlMount::new),
 						),

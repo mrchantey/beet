@@ -1225,9 +1225,9 @@ impl PackageCompiler {
 	/// [`runtime_priority`](Dependency::runtime_priority) first, a runtime
 	/// with no crates taken unverified. A thin web runtime is the package's own
 	/// alone: a dependency shipping one never makes its host's pages thin. A
-	/// platform whose every runtime is
-	/// known to fall short refuses the compile, naming what each leaves
-	/// unmet, since a page would otherwise boot a binary its entry refuses.
+	/// platform whose every runtime is known to fall short refuses the
+	/// compile, naming what each leaves unmet, since a page would otherwise
+	/// boot a binary its entry refuses.
 	fn entry_runtimes(
 		parsers: &DocParsers,
 		entry_source: &DocumentSource,
@@ -2150,6 +2150,10 @@ pub(super) mod test {
 			registry.register::<CallOnReady>();
 			// a store's list, which `SceneStorePlugin` registers
 			registry.register::<RecordRows>();
+			// the stores an entry keeps its users' records in, which
+			// `StorePlugin` registers
+			registry.register::<JsonTableStore>();
+			registry.register::<UserTableStore>();
 		}
 		world
 	}

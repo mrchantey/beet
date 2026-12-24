@@ -1,12 +1,13 @@
-// The service worker `<ServeRuntimes>` serves for a `<ServiceWorker>`, after the lines it
-// prepends: the import of the build's glue (`init`, `respond`), the launch
-// (`globalThis.beetBootstrap`), the build's wasm url (`WASM`), whether a page
-// visited is to serve offline (`OFFLINE`), and the keys this browser's own writes are marked under (`MARKS`, `MARK_DB`,
-// `MARK_STORE`): the replica's, where the launch reads one, and the user's
-// records', and `IndexedDbProtocol`'s `openIndexedDb`, the one way it opens a
-// database. Only navigations are answered here, every other
-// request reaching the network untouched, and every decision about a page is
-// the world's: this script reads one bit and routes.
+// The service worker `<ServeRuntimes>` serves for a `<ServiceWorker>`, after
+// the lines it prepends: the import of the build's glue (`init`, `respond`),
+// the launch (`globalThis.beetBootstrap`), the build's wasm url (`WASM`),
+// whether a page visited is to serve offline (`OFFLINE`), the keys this
+// browser's own writes are marked under (`MARKS`, `MARK_DB`, `MARK_STORE`): the
+// replica's, where the launch reads one, and the user's records', and
+// `IndexedDbProtocol`'s `openIndexedDb`, the one way it opens a database. Only
+// navigations are answered here, every other request reaching the network
+// untouched, and every decision about a page is the world's: this script reads
+// one bit and routes.
 
 let booted;
 /** Instantiate the build once per worker. */

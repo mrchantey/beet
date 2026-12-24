@@ -5,26 +5,16 @@
 //
 // It leaves the page to the body half as `page` on the pre-boot global.
 
-const { store, subjects, bindings } = JSON.parse(
+const table = JSON.parse(
 	document.querySelector(`script[type="${TABLE}"]`).textContent,
 );
-
-/** The `localStorage` item holding a copy of a subject's row. */
-const replicaOf = ({ key }) => `${REPLICA}${store.database}/${PATCHES}/${key}`;
-
-/** The text of that item, `null` where there is none to read. */
-const replicated = (subject) => {
-	try {
-		return localStorage.getItem(replicaOf(subject));
-	} catch {
-		return null;
-	}
-};
+const { store, subjects, bindings } = table;
 
 /** Each subject's value as the page shows it, by its index. */
 const values = subjects.map((subject) => {
 	try {
-		return valueOf(JSON.parse(replicated(subject)), subject);
+		const item = `${REPLICA}${store.database}/${PATCHES}/${subject.key}`;
+		return lay(subject.default, JSON.parse(localStorage.getItem(item)).set);
 	} catch {
 		return subject.default;
 	}
@@ -35,20 +25,17 @@ const values = subjects.map((subject) => {
  * `parts` are the bindings in it: the several texts of one node, or the one
  * value of an attribute.
  */
-const places = new Map();
-for (const { node: path, slot, ...part } of bindings) {
-	const { name, classes } = slot.attribute ?? {};
-	const key = `${path} ${name}`;
-	if (!places.has(key)) places.set(key, { path, name, classes, parts: [] });
-	places.get(key).parts.push({ ...part, offset: slot.text?.offset });
-}
+const places = Object.values(Object.groupBy(
+	bindings,
+	({ node, slot }) => `${node} ${slot.attribute?.name}`,
+)).map((parts) => ({ path: parts[0].node, ...parts[0].slot.attribute, parts }));
 
 /** The node at a path of the table, `undefined` where the page has none yet. */
 const nodeAt = (path) => {
 	const [root, ...steps] = path.split("/");
 	return steps.reduce(
 		(node, step) => node?.childNodes[step],
-		root === "html" ? document.documentElement : document[root],
+		document.querySelector(root),
 	);
 };
 
@@ -57,98 +44,80 @@ const isPast = (node) =>
 	document.readyState !== "loading" ||
 	(node && (node.nextSibling !== null || isPast(node.parentNode)));
 
-/** What stands around each value in a text, `undefined` where one is not there. */
-const aroundOf = (parts, text) => {
-	const around = [];
-	let end = 0;
-	for (const { offset, served } of parts) {
-		if (!text.startsWith(served, offset)) return;
-		around.push(text.slice(end, offset));
-		end = offset + served.length;
-	}
-	return [...around, text.slice(end)];
-};
-
 /**
  * Find a place in the page and check it holds what the table says was served
  * there: false where it does not, or does not yet.
  */
 const settle = (place) => {
-	if (place.node) return true;
-	const node = nodeAt(place.path);
-	if (place.name) {
-		const text = node?.getAttribute?.(place.name);
-		if (text === undefined || (text ?? "") !== place.parts[0].served) return false;
-	} else {
-		if (node?.nodeType !== Node.TEXT_NODE || !isPast(node)) return false;
-		place.around = aroundOf(place.parts, node.data);
-		if (!place.around) return false;
-	}
-	place.node = node;
-	return true;
+	if (place.node) return place.node.isConnected;
+	const { path, name, parts } = place;
+	const node = nodeAt(path);
+	if (!node?.[name ? "attributes" : "data"]) return false;
+	if (!name && !isPast(node)) return false;
+	place.served = name ? node.getAttribute(name) ?? "" : node.data;
+	const isServed = ({ slot, served }) =>
+		name
+			? place.served === served
+			: place.served.startsWith(served, slot.text.offset);
+	if (!parts.every(isServed)) return false;
+	place.now = place.served;
+	return place.node = node;
 };
 
-/** The words a value adds to a `class`, which only texts do. */
-const wordsOf = (value) =>
-	[value].flat()
-		.filter((word) => typeof word === "string")
-		.flatMap((word) => word.split(/\s+/));
-
-/** Show `held`, the values a settled place's parts have now, in its node. */
-const write = ({ node, name, classes, around }, held) => {
+/** What a place's node reads where its parts hold `held`. */
+const textOf = ({ name, classes, parts, served }, held) => {
 	if (!name) {
-		node.data = held.reduce(
-			(text, value, i) => text + shown(value) + around[i + 1],
-			around[0],
+		// from the last, so an offset still counts what was served
+		return parts.reduceRight(
+			(text, { slot, served }, i) =>
+				text.slice(0, slot.text.offset) + shown(held[i]) +
+				text.slice(slot.text.offset + served.length),
+			served,
 		);
-	} else if (name === "class") {
-		const all = new Set([...classes, ...wordsOf(held[0])].filter(Boolean).sort());
-		if (all.size) node.setAttribute(name, [...all].join(" "));
-		else node.removeAttribute(name);
-	} else {
-		// a null is an attribute with no value
-		node.setAttribute(name, held[0] === null ? "" : shown(held[0]));
 	}
+	// a null is an attribute with no value
+	if (name !== "class") return held[0] === null ? "" : shown(held[0]);
+	// only a text adds to a class, by its words
+	const texts = held.flat().filter((word) => typeof word === "string");
+	const words = [...classes, ...texts].join(" ").split(/\s+/).sort();
+	return [...new Set(words)].join(" ").trim();
 };
 
 /** Show every value that changed, and whether every place is found. */
-const project = () => {
-	const heldIn = ({ parts }, valueAt) =>
-		parts.map(({ subject, field }) => read(valueAt(subject), field) ?? null);
-	let isSettled = true;
-	for (const place of places.values()) {
-		if (!settle(place)) {
-			isSettled = false;
-			continue;
-		}
-		const held = heldIn(place, (index) => values[index]);
-		const text = JSON.stringify(held);
-		place.held ??= JSON.stringify(
-			heldIn(place, (index) => subjects[index].default),
+const project = () =>
+	places.map((place) => {
+		if (!settle(place)) return false;
+		const { node, name, now, parts } = place;
+		const text = textOf(
+			place,
+			parts.map(({ subject, field }) => read(values[subject], field) ?? null),
 		);
-		if (text === place.held) continue;
-		place.held = text;
-		write(place, held);
-	}
-	return isSettled;
-};
+		if (text === now) return true;
+		place.now = text;
+		if (!name) node.data = text;
+		else if (text || name !== "class") node.setAttribute(name, text);
+		else node.removeAttribute(name);
+		return true;
+	}).every(Boolean);
 
 // each node is shown as the parser moves past it, before the page paints it
 if (!project()) {
 	const observer = new MutationObserver(() => project() && observer.disconnect());
 	observer.observe(document, { childList: true, subtree: true });
-	addEventListener("DOMContentLoaded", () => observer.disconnect());
+	// a last text is all there once the parser stops, which changes no node
+	addEventListener("DOMContentLoaded", () => {
+		project();
+		observer.disconnect();
+	});
 }
 
 globalThis[GLOBAL].page = {
-	subjects,
-	store,
+	table,
 	/** Show the values the store holds, false where a place is not found. */
 	show(held) {
 		values.splice(0, values.length, ...held);
 		return project();
 	},
-	replicaOf,
-	replicated,
-	valueOf,
+	/** What the body half reads and writes values by. */
+	value: { isFloat, isMap, fieldOf, byPoint, steps, lay },
 };

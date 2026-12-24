@@ -493,6 +493,32 @@ mod browser_only {
 		host.close().await;
 	}
 
+	/// A browser whose user changed nothing the server's page leaves out asks
+	/// for no worker's runtime, however many pages it opens, their color scheme
+	/// among them.
+	#[beet_core::test(timeout_ms = 600_000)]
+	#[ignore = "smoketest: needs `just build-wasm-site` + chromedriver"]
+	async fn an_unmarked_browser_fetches_no_worker_runtime() {
+		let mut host = browser().await;
+		host.load("/docs/about").await;
+		host.worker_ready().await;
+		host.click("[data-color-scheme-toggle]").await.unwrap();
+		host.find("html.light-scheme").await;
+		for path in ["/docs", "/docs/glossary", "/docs/about"] {
+			host.load(path).await;
+			host.quiesce().await;
+		}
+		host.is_marked(RecordsMark::NAME).await.xpect_false();
+		host.origin_requests()
+			.into_iter()
+			.filter(|path| {
+				path.contains("/beet-sw/") && path.contains(".wasm")
+			})
+			.collect::<Vec<_>>()
+			.xpect_empty();
+		host.close().await;
+	}
+
 	/// The computed `display` of the header's nav-links cluster.
 	async fn nav_display(host: &BrowserHost) -> String {
 		host.evaluate(

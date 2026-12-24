@@ -1,6 +1,39 @@
 // A record's value as a thin runtime changes it, and the file it is stored in:
 // the writing half, pure, the first part of the body half after `value.js`.
 
+/** Thrown at what only a full runtime can do. */
+const ESCALATE = Symbol("escalate");
+
+/**
+ * Whether JavaScript holds a value as it was written: no integer past the 53
+ * bits of its number, no bytes, no float spelled another way than beet's own.
+ */
+const isHeld = (value) =>
+	isFloat(value)
+		? /^-?(0|[1-9]\d*)(\.\d*[1-9])?$/.test(value.value)
+		: typeof value === "object" && value
+		? !("$bytes" in value) && Object.values(value).every(isHeld)
+		: typeof value !== "number" || Number.isSafeInteger(value);
+
+/**
+ * What the row of a subject's patch sets, `undefined` where there is no row.
+ * A patch doing anything else, or holding what JavaScript would lose, did not
+ * read, which is never the same as there being none.
+ */
+const patchOf = (row, { target }) => {
+	if (!row) return;
+	if (row.target !== target || !("set" in row) || !isHeld(row.set)) {
+		throw ESCALATE;
+	}
+	return row.set;
+};
+
+/** A subject's value under the row of its patch. */
+const valueOf = (row, subject) => {
+	const set = patchOf(row, subject);
+	return set === undefined ? subject.default : lay(subject.default, set);
+};
+
 /** A value a script passed, in its wire form. */
 const fromScript = (value) => {
 	if (typeof value === "number" && !Number.isSafeInteger(value)) {
