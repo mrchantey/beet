@@ -67,7 +67,7 @@ async-openai = { version = "0.41", optional=true, default-features=false, featur
 serde.workspace = true
 futures-lite.workspace = true
 thiserror.workspace = true
-async-lock.workspace = true
+async-lock = { workspace = true, features = ["std"] }
 async-channel.workspace = true
 base64.workspace = true
 

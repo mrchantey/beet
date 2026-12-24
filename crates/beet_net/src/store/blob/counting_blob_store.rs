@@ -37,6 +37,8 @@ pub struct CountingBlobStore {
 	/// Whether each write yields once before it lands, as a write to a file
 	/// would, so concurrent writers interleave.
 	yield_writes: bool,
+	/// How long each write waits to answer once it has landed.
+	late_answers: Option<Duration>,
 }
 
 /// An operation of a [`BlobProvider`] a [`CountingBlobStore`] counts.
@@ -95,6 +97,7 @@ impl CountingBlobStore {
 			inner: Box::new(inner),
 			calls: default(),
 			yield_writes: false,
+			late_answers: None,
 		}
 	}
 
@@ -102,6 +105,13 @@ impl CountingBlobStore {
 	/// writers racing through one handle interleave.
 	pub fn with_yielding_writes(mut self) -> Self {
 		self.yield_writes = true;
+		self
+	}
+
+	/// Answer each write `delay` after it has landed, as a store across a
+	/// network would, so what a write announces is seen before its answer.
+	pub fn with_late_answers(mut self, delay: Duration) -> Self {
+		self.late_answers = Some(delay);
 		self
 	}
 
@@ -124,6 +134,7 @@ impl CountingBlobStore {
 			inner,
 			calls: self.calls.clone(),
 			yield_writes: self.yield_writes,
+			late_answers: self.late_answers,
 		}
 	}
 
@@ -132,20 +143,28 @@ impl CountingBlobStore {
 		self.calls[op as usize].fetch_add(1, Ordering::SeqCst);
 	}
 
-	/// Count a write of `op`, yielding first where writes yield.
+	/// Count a write of `op`, yielding first where writes yield and waiting
+	/// after where they answer late.
 	fn write<T: 'static + Send>(
 		&self,
 		op: BlobOp,
 		write: SendBoxedFuture<Result<T>>,
 	) -> SendBoxedFuture<Result<T>> {
 		self.call(op);
-		match self.yield_writes {
-			true => Box::pin(async move {
-				async_ext::yield_now().await;
-				write.await
-			}),
-			false => write,
+		let (yields, late) = (self.yield_writes, self.late_answers);
+		if !yields && late.is_none() {
+			return write;
 		}
+		Box::pin(async move {
+			if yields {
+				async_ext::yield_now().await;
+			}
+			let written = write.await;
+			if let Some(delay) = late {
+				time_ext::sleep(delay).await;
+			}
+			written
+		})
 	}
 }
 

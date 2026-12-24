@@ -30,6 +30,7 @@ std = [
 	"beet_core/std",
 	# a fetch host's requests answered one at a time (`FetchSlot`)
 	"dep:async-lock",
+	"async-lock?/std",
 	"beet_action/std",
 	"beet_action/reflect",
 	"beet_net/std",

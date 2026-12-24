@@ -206,7 +206,7 @@ async-io = "2"
 # offload a blocking/CPU-bound call off the async executor; beet runs bevy
 # single-threaded, so an inline blocking poll freezes the whole world
 blocking = "1.6"
-async-lock = "3"
+async-lock = { version = "3", default-features = false }
 async-process = "2"
 async-task = "4"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }

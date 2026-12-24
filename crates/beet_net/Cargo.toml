@@ -34,6 +34,7 @@ std = [
 	"bevy_reflect_documentation",
 	"dep:async-channel",
 	"dep:async-lock",
+	"async-lock?/std",
 	"dep:futures-lite",
 	"dep:send_wrapper",
 	# the `Uuid` type (table/analytics row keys); ids are *created* through
@@ -68,7 +69,7 @@ sockets = ["action", "dep:sha1", "dep:base64"]
 # Tables ride `json`: rows are canonical json, hashed through `dag_cbor`, keyed
 # by default by a TID `rand` mints. Their wire is signed, hence `http_signature`.
 # a record write's token is a `Uuid`, minted by `beet_core`'s no_std `uuid_ext`
-json = ["serde", "beet_core/json", "beet_action?/json", "dag_cbor", "beet_core/rand", "beet_core/uuid", "dep:uuid", "http_signature"]
+json = ["serde", "beet_core/json", "beet_action?/json", "dag_cbor", "beet_core/rand", "beet_core/uuid", "dep:uuid", "dep:async-lock", "http_signature"]
 # RFC 9421 HTTP message signatures, RFC 9651 structured fields and RFC 9530
 # body digests (`HttpSignature`, `HmacSha256`, `ContentDigest`), the checks
 # webhooks are signed for beside them (`HmacSha1`, `Ed25519`), and the
@@ -221,7 +222,7 @@ page = ["std", "json", "bevy/keyboard"]
 webdriver = ["page", "tungstenite", "ureq", "dep:async-process"]
 # the async page matchers (`page.find(..)`, `xpect_text` etc), for consumer
 # test builds: pulls the beet_core matcher/panic machinery
-testing = ["beet_core/testing", "dep:async-lock"]
+testing = ["beet_core/testing", "dep:async-lock", "async-lock?/std"]
 # `PublicKeyPin::of_spki`: a public key hashed and written as a pin, all no_std,
 # for a TLS stack beside rustls (the esp's) to check the pin with.
 key_pin = ["dep:sha2", "dep:base64"]

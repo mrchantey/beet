@@ -458,7 +458,7 @@ impl EmulatorPds {
 			return Ok(None);
 		};
 		let root = Cid::parse(root)?;
-		let format = MediaType::from_path(name.as_str());
+		let format = MediaType::from_extension(extension);
 		let mut records = Vec::new();
 		let mut seen = HashSet::<Cid>::from_iter([root.clone()]);
 		let mut level = vec![root];
