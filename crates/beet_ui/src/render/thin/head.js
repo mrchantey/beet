@@ -10,15 +10,25 @@ const table = JSON.parse(
 );
 const { store, subjects, bindings } = table;
 
-/** Each subject's value as the page shows it, by its index. */
-const values = subjects.map((subject) => {
+/** The row the replica holds of a place, `undefined` where it holds none. */
+const copyOf = (place) => {
 	try {
-		const item = `${REPLICA}${store.database}/${PATCHES}/${subject.key}`;
-		return lay(subject.default, JSON.parse(localStorage.getItem(item)).set);
+		return JSON.parse(localStorage.getItem(REPLICA + place));
 	} catch {
-		return subject.default;
+		// refused, or no row: the page as served until the store is read
 	}
-});
+};
+
+/**
+ * Each subject's value as the page shows it, by its index: what the user set
+ * of it here, over what they set everywhere where it is a component's.
+ */
+const values = subjects.map(({ default: base, home, key }) =>
+	lay(
+		home ? lay(base, copyOf(`${HOME}/${home}/self`) ?? {}) : base,
+		copyOf(`${store.database}/${PATCHES}/${key}`)?.set ?? {},
+	)
+);
 
 /**
  * Each text node and attribute a binding is shown in, by its path and name.
@@ -90,7 +100,10 @@ const project = () =>
 		const { node, name, now, parts } = place;
 		const text = textOf(
 			place,
-			parts.map(({ subject, field }) => read(values[subject], field) ?? null),
+			parts.map(({ subject, field, words }) => {
+				const value = read(values[subject], field) ?? null;
+				return words?.[shown(value)] ?? value;
+			}),
 		);
 		if (text === now) return true;
 		place.now = text;

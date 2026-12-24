@@ -54,8 +54,9 @@
 		insert: ["component", "value"],
 		remove: ["component"],
 		despawn: [],
-		get_field: ["path"],
-		set_field: ["path", "value"],
+		get_field: ["path", "component"],
+		set_field: ["path", "value", "component"],
+		unset_field: ["path", "component"],
 		create_record: ["collection", "value", "key"],
 		delete_record: [],
 		open_record: [],
@@ -83,19 +84,30 @@
 		// the host, on this backend or any other. What `func` returns is the new
 		// value; returning nothing keeps the argument, which is what lets a map
 		// or a list be edited in place.
-		with_field: async (entity, path, func) => {
-			const current = await world.get_field(entity, path);
+		with_field: async (entity, path, func, component) => {
+			const current = await world.get_field(entity, path, component);
 			const next = func(current);
 			const value = next === undefined ? current : next;
-			await world.set_field(entity, path, value);
+			await world.set_field(entity, path, value, component);
 			return value;
 		},
+		// what the user set of the nearest `component`, by the verbs a record's
+		// fields have: a field they set none of reads `undefined`, whatever the
+		// component itself holds
+		user: (entity, component) => ({
+			get_field: (path) => world.get_field(entity, path, component),
+			set_field: (path, value) =>
+				world.set_field(entity, path, value, component),
+			unset_field: (path) => world.unset_field(entity, path, component),
+			with_field: (path, func) =>
+				world.with_field(entity, path, func, component),
+		}),
 		// one entity's half of the API, with the entity already supplied: how a
 		// script holds onto one
 		entity: (entity) => {
 			const id = String(entity);
 			const handle = { id, toString: () => id };
-			for (const name of [...Object.keys(subject), "with_field"]) {
+			for (const name of [...Object.keys(subject), "with_field", "user"]) {
 				handle[name] = (...args) => world[name](id, ...args);
 			}
 			return handle;

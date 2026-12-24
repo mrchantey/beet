@@ -50,6 +50,27 @@
 //! lose an update, and the answer there is a narrower named operation, not a
 //! closure.
 //!
+//! `unset_field(path)` puts back what the record's default holds, so nothing
+//! is stored there.
+//!
+//! ## The user's own fields
+//!
+//! `target.user("Theme")` answers the same four verbs over what the user set
+//! of the nearest component of a type
+//! ([`EditUserField`](beet_core::prelude::EditUserField)), where `get` reads
+//! what the component holds, whoever set it: a page its author made dark
+//! answers `undefined` for `target.user("Theme").get_field("scheme")` until
+//! its user chooses. Reach is checked against the component itself, so a
+//! script granted `Record` alone recolors nothing.
+//!
+//! ```js
+//! const theme = target.user("Theme");
+//! await theme.set_field("scheme", "Dark");
+//! await theme.unset_field("scheme");
+//! ```
+//!
+//! ## Records
+//!
 //! A record's verbs are the field helpers' siblings:
 //! `target.create_record(collection, value, key)` creates a record of a
 //! collection the subject's package declares, under `key` where given and

@@ -295,6 +295,22 @@ impl<'w, 's> RecordQuery<'w, 's> {
 		self.with_slot(subject, field, false, |slot| *slot = value)
 	}
 
+	/// Put back what the record's default holds at `field`, nothing where it
+	/// holds nothing, so the record stores nothing there and an author's later
+	/// default shows. A record that is not there is left so.
+	///
+	/// ## Errors
+	/// Errors at an item of a list, which has no key to unset.
+	pub fn unset_field(&mut self, subject: Entity, field: &FieldRef) -> Result {
+		let (record_entity, field_path) = self.resolve(subject, field);
+		let base = self.defaults.get(record_entity).ok().cloned();
+		if self.value(record_entity, &field.record).is_err() {
+			return Ok(());
+		}
+		self.value_mut(record_entity, &field.record)?
+			.unset_field(&field_path, base.as_ref().map(|base| &base.0))
+	}
+
 	/// Run `func` over the slot `field` names, created from its
 	/// [`FieldRef::on_missing`] where missing, which `declares` that init the
 	/// record's default as well.

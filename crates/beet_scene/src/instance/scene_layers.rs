@@ -196,6 +196,60 @@ impl SceneLayers {
 		layers.epoch += 1;
 	}
 
+	/// How many times what the layers hold has moved, so what is derived from
+	/// them ([`set_of`](Self::set_of)) is derived again.
+	pub fn epoch(world: &World) -> u64 {
+		world.get_resource::<Self>().map_or(0, |layers| layers.epoch)
+	}
+
+	/// The fields the user set of the `component` on `holder`, those they set
+	/// everywhere with this site's laid over them ([`UserReach`]), null where
+	/// they set none, and until the layers its scene reads have been read. The
+	/// author's value is no part of it.
+	pub fn set_of(
+		world: &mut World,
+		holder: Entity,
+		component: &DefId,
+	) -> Value {
+		let Some(records) =
+			world.with_state::<RecordsQuery, _>(|query| query.of(holder))
+		else {
+			return Value::Null;
+		};
+		let site = UserFields::new(
+			world,
+			holder,
+			component.clone(),
+			UserReach::Site,
+		)
+		.ok();
+		let layers = world.get_resource_or_init::<Self>();
+		let Some(read) = layers.reads.get(&Self::key(&records)) else {
+			return Value::Null;
+		};
+		let mut fields = read
+			.home
+			.get(&component.collection())
+			.cloned()
+			.flatten()
+			.unwrap_or_default();
+		if let Some(site) = site
+			&& let Some(target) = site.target()
+			&& let Some(patches) = &read.patches
+		{
+			for layer in [Layer::User, Layer::Session] {
+				for held in patches.iter().filter(|held| {
+					held.layer() == layer && held.patch().target() == target
+				}) {
+					if let PatchOp::Set(value) = held.patch().op() {
+						fields.merge(value.clone());
+					}
+				}
+			}
+		}
+		fields
+	}
+
 	/// System: read every layer and each record shown again each time another
 	/// runtime of this origin writes its user's records ([`RecordsChannel`]),
 	/// so a tab shows what another tab wrote. Only a browser's runtimes share a

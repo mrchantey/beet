@@ -157,9 +157,11 @@ fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 		"res" => (BindingSource::Res, AddressRoot::Resources),
 		"entity" => (BindingSource::Entity, AddressRoot::Entities),
 		"param" => (BindingSource::Param, AddressRoot::Value),
+		"user" => (BindingSource::User, AddressRoot::Entities),
 		other => bevybail!(
 			"unknown reference scheme `${other}`, expected `entity`, `record`, \
-			 `prop`, `res`, `token` or `param`, ie `$entity:name` or `$record:count`"
+			 `prop`, `res`, `token`, `param` or `user`, ie `$entity:name` or \
+			 `$record:count`"
 		),
 	};
 	if !cursor.eat(":") {
@@ -209,6 +211,17 @@ fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 		bevybail!(
 			"`${scheme}:{written}` takes a step `>`, and a reference never \
 			 reaches into the scene an instance shows"
+		);
+	}
+	// the nearest component is meant, and what the user set is of a field
+	if source == BindingSource::User
+		&& (address.entity().is_some()
+			|| address.component().is_none()
+			|| address.field().is_empty())
+	{
+		bevybail!(
+			"`$user:{written}` names no field of a component, what the user set \
+			 of the nearest is `$user:Type.field`, ie `$user:Theme.scheme`"
 		);
 	}
 	// an optional `=literal` initializer, `$record` and `$param` only: a
@@ -643,6 +656,22 @@ mod test {
 		parsed.init.xpect_eq(Some(DataLiteral::Scalar(Value::Str(
 			"example.com".into(),
 		))));
+	}
+
+	/// What a user set is of one field of the nearest component.
+	#[crate::test]
+	fn user_binding() {
+		let parsed = binding("$user:Theme.scheme");
+		parsed.source.xpect_eq(BindingSource::User);
+		parsed.address.xpect_eq(
+			SceneAddress::of_component(AddressComponent::Named("Theme".into()))
+				.with_field(FieldPath::new(["scheme"])),
+		);
+		for refused in
+			["$user:Theme", "$user:0/Theme.scheme", "$user:Theme.scheme=1"]
+		{
+			parse_value(refused).xpect_err();
+		}
 	}
 
 	#[crate::test]

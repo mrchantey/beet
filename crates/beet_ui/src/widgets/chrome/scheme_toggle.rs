@@ -181,141 +181,63 @@ impl SchemeToggle {
 	}
 }
 
-/// Where a [`ColorSchemeToggle`]'s user's scheme is set: the session where
-/// the surface showing it keeps one, a terminal session's, else this
-/// site's patch of the theme it wears.
+/// Where a [`ColorSchemeToggle`]'s user's scheme is set, the
+/// [`UserPlace`] of the theme it wears.
 #[cfg(feature = "scene")]
-enum SchemeWrites {
-	/// The surface's session record of [`Theme`].
-	Session {
-		surface: AsyncEntity,
-		records: Records,
-	},
-	/// This site's patch of the theme at `scope`, set by `toggle`.
-	Site {
-		toggle: Entity,
-		scope: AsyncEntity,
-		fields: UserFields,
-	},
+struct SchemeWrites {
+	toggle: Entity,
+	place: UserPlace,
 }
 
 #[cfg(feature = "scene")]
 impl SchemeWrites {
+	/// The field of a [`Theme`] it sets.
+	const FIELD: &'static str = "scheme";
+
 	/// Where the scheme of `button`, a [`ColorSchemeToggle`], is set.
 	///
 	/// ## Errors
 	/// Errors where `button` wears no theme and its surface keeps no session.
 	async fn of(button: &AsyncEntity) -> Result<Self> {
-		let world = button.world();
-		let toggle = button.id();
-		let (surface, scope) = world
-			.with(move |world: &mut World| {
-				let surface = world.with_state::<SurfaceQuery, _>(|surfaces| {
-					surfaces.surface_of(toggle)
-				});
-				let scope = AncestorQuery::world_entity::<Theme>(world, toggle);
-				(surface, scope)
-			})
-			.await;
-		if let Some(surface) = surface.map(|surface| world.entity(surface))
-			&& let Ok(records) = UserTheme::records(&surface).await
-			&& records
-				.stores()
-				.iter()
-				.any(|(layer, _)| *layer == Layer::Session)
-		{
-			return Self::Session { surface, records }.xok();
-		}
-		let scope = scope.ok_or_else(|| {
-			bevyhow!("the scheme toggle {toggle} wears no theme to set")
-		})?;
-		let fields = world
-			.with(move |world: &mut World| {
-				UserFields::new(
-					world,
-					scope,
-					DefId::of::<Theme>(),
-					UserReach::Site,
-				)
-			})
-			.await?;
-		Self::Site {
-			toggle,
-			scope: world.entity(scope),
-			fields,
+		Self {
+			toggle: button.id(),
+			place: UserPlace::nearest(button, DefId::of::<Theme>()).await?,
 		}
 		.xok()
 	}
 
 	/// The scheme set there, `None` for auto.
 	async fn current(&self) -> Result<Option<ColorScheme>> {
-		let fields = match self {
-			Self::Session { records, .. } => records
-				.session(&UserTheme::collection())
-				.await?
-				.map(Value::into_map)
-				.transpose()?
-				.unwrap_or_default(),
-			Self::Site { scope, fields, .. } => {
-				let Some(records) = Records::of(scope).await? else {
-					return Ok(None);
-				};
-				fields.read(&records).await?
-			}
-		};
-		fields
-			.get("scheme")
+		self.place
+			.read()
+			.await?
+			.get(Self::FIELD)
 			.ok()
 			.and_then(|scheme| scheme.clone().into_serde::<ColorScheme>().ok())
 			.xok()
 	}
 
-	/// Set `scheme` there, `None` unsetting it, and read it into what the
-	/// surface wears, its session's [`UserTheme`] or the browser's
-	/// [`SchemePin`], released from the page's own pin so it shows.
+	/// Set `scheme` there, `None` unsetting it, and in a browser read it into
+	/// the [`SchemePin`], released from the page's own pin so it shows.
 	async fn write(&self, scheme: Option<ColorScheme>) -> Result {
-		let key = SmolStr::new_static("scheme");
-		match self {
-			Self::Session { surface, records } => {
-				let id = RecordId::named(UserTheme::collection(), Rkey::SELF);
-				let mut fields = records
-					.session(&UserTheme::collection())
-					.await?
-					.map(Value::into_map)
-					.transpose()?
-					.unwrap_or_default();
+		let path = FieldPath::new([Self::FIELD]);
+		self.place
+			.edit(|fields| {
 				match scheme {
 					Some(scheme) => {
-						fields.insert(key, Value::from_serde(scheme)?);
+						*fields.init_field(&path, &Value::Null)? =
+							Value::from_serde(scheme)?;
 					}
-					None => {
-						fields.remove(key.as_str());
-					}
+					None => fields.unset_field(&path, None)?,
 				}
-				match fields.is_empty() {
-					true => records.remove(&id).await?,
-					false => records.put(&id, Value::Map(fields)).await?,
-				}
-				UserTheme::read(surface).await
-			}
-			Self::Site {
-				toggle,
-				scope,
-				fields,
-			} => {
-				match scheme {
-					Some(scheme) => {
-						fields
-							.set(
-								scope,
-								Map::new([(key, Value::from_serde(scheme)?)]),
-							)
-							.await?
-					}
-					None => fields.unset(scope, [key]).await?,
-				}
-				SchemePin::release_page(scope, *toggle).await;
-				SchemePin::copy(scope).await
+				OK
+			})
+			.await?;
+		match &self.place {
+			UserPlace::Session { .. } => OK,
+			UserPlace::Site { holder, .. } => {
+				SchemePin::release_page(holder, self.toggle).await;
+				SchemePin::copy(holder).await
 			}
 		}
 	}

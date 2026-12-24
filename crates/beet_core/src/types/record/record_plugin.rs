@@ -49,6 +49,7 @@ impl Plugin for RecordPlugin {
 			.register_type::<WritePolicy>()
 			.register_type::<FieldRef>()
 			.register_type::<SourceFieldRef>()
+			.register_type::<UserFieldRef>()
 			.register_type::<ContentRef>()
 			.register_type::<ContentRefs>()
 			.register_type::<BindingTarget>()
