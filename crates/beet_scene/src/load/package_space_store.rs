@@ -49,10 +49,16 @@ impl PackageSpaceStore {
 	}
 
 	/// Observer: land each declaration that is the signed-in user's again, now
-	/// that they are another account or none, then show what is stored there.
+	/// that they are another account or none, and open their own of the tables
+	/// kept on this device ([`AccountTables`]), then show what is stored
+	/// there.
 	pub(crate) fn user_account_changed(
 		_ev: On<UserAccountChanged>,
 		stores: Query<Entity, With<PackageSpaceStore>>,
+		device: Query<
+			Entity,
+			(With<UserTableStore>, Without<PackageSpaceStore>),
+		>,
 		accounts: PdsQuery,
 		mut commands: Commands,
 	) {
@@ -62,6 +68,9 @@ impl PackageSpaceStore {
 					Self::try_land(&mut entity, SpaceVerbs::read_again)
 				},
 			);
+		}
+		for entity in &device {
+			commands.entity(entity).queue_silenced(AccountTables::open);
 		}
 		// a collection of their public repo is read through no store of the
 		// package's

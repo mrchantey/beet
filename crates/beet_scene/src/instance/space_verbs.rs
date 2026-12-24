@@ -338,4 +338,67 @@ mod test {
 		settle(&mut world).await;
 		titles(&mut world).xpect_eq(vec!["plant"]);
 	}
+
+	/// Two people of one device keep their records apart, what a visitor made
+	/// going with whoever signs in next, shown at once and once the page is
+	/// opened again.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn keeps_accounts_apart_on_one_device() {
+		let device = Device::default();
+		let boot = async |account: UserAccount| {
+			let mut world = unsettled_with(
+				&[("main.bsx", MAIN), ("seeds/todos.json", SEED)],
+				(UserTableStore, device.0.clone()),
+				move |world| {
+					world.global_mut().insert(account);
+				},
+			)
+			.await
+			.unwrap();
+			settle(&mut world).await;
+			world
+		};
+		let signed_in = |did: &str| UserAccount {
+			did: Did::parse(did).unwrap().xsome(),
+			..default()
+		};
+		let lover = signed_in("did:plc:xfhml5eyathkdgloyiresv4d");
+		let beetmania = signed_in("did:plc:7bxw2ljdoqcny4rio7oiqsru");
+		let become_user = async |world: &mut World, account: &UserAccount| {
+			world.global_mut().insert(account.clone());
+			world.trigger(UserAccountChanged);
+			settle(world).await;
+			titles(world)
+		};
+		let create = async |world: &mut World, title: &str| {
+			let title = title.to_string();
+			trigger(world, move |entity| CreateRecord {
+				entity,
+				collection: Nsid::parse("org.beet.beetmania.todo").unwrap(),
+				value: value!({ "title": title }),
+				key: None,
+			})
+			.await;
+		};
+
+		let mut world = boot(UserAccount::default()).await;
+		create(&mut world, "water").await;
+		become_user(&mut world, &lover)
+			.await
+			.xpect_eq(vec!["plant", "water"]);
+		create(&mut world, "weed").await;
+		become_user(&mut world, &UserAccount::default())
+			.await
+			.xpect_eq(vec!["plant"]);
+		become_user(&mut world, &beetmania)
+			.await
+			.xpect_eq(vec!["plant"]);
+		become_user(&mut world, &lover)
+			.await
+			.xpect_eq(vec!["plant", "water", "weed"]);
+
+		titles(&mut boot(lover).await).xpect_eq(vec!["plant", "water", "weed"]);
+		titles(&mut boot(beetmania).await).xpect_eq(vec!["plant"]);
+	}
 }

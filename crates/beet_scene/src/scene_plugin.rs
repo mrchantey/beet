@@ -164,7 +164,8 @@ impl Plugin for SceneStorePlugin {
 			);
 		#[cfg(feature = "json")]
 		app.register_type::<PackageSpaceStore>()
-			.add_observer(PackageSpaceStore::user_account_changed);
+			.add_observer(PackageSpaceStore::user_account_changed)
+			.add_observer(AccountTables::landed);
 	}
 }
 

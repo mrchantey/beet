@@ -16,6 +16,10 @@ use beet_core::prelude::*;
 /// <Router>..</Router>
 /// ```
 ///
+/// In a runtime that signs its user in ([`UserAccount`]) each account keeps
+/// its own partition of these tables, a visitor the tables themselves, and
+/// what a visitor made goes with them as they sign in.
+///
 /// A subtree whose records live and die with the session wraps itself in a
 /// [`SessionTableStore`] rather than overriding this one.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
