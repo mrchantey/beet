@@ -46,7 +46,8 @@ pub struct InterruptOnPost;
 ///
 /// - on a User actor, `<CreateActor name=".." kind="User" {UserInput}/>`,
 ///   that actor's: it passes once the last word
-///   ([`ThreadRecords::last_word`]) is theirs;
+///   ([`ThreadRecords::last_word`]) is theirs and no longer in progress, ie
+///   an utterance transcribed whole;
 /// - on an entity that is no actor, `<Sequence {UserInput}/>`, any
 ///   person's, one the scene never named included ([`EntryPosts`]): it
 ///   passes once a person's words are ones no agent has read
@@ -448,9 +449,9 @@ pub(crate) fn pass_person_turns(
 		turn.since = Some(records.revision());
 		let passed = is_owed
 			|| match actor {
-				Some(actor) => records
-					.last_word()
-					.is_some_and(|post| post.author() == &actor.0),
+				Some(actor) => records.last_word().is_some_and(|post| {
+					post.author() == &actor.0 && !post.in_progress()
+				}),
 				None => records.unread_word().is_some(),
 			};
 		if passed && let Some(signal) = turn.passed.take() {
@@ -1132,6 +1133,41 @@ mod test {
 				.to_vec(),
 		);
 		records(app.world()).unread_word().xpect_none();
+	}
+
+	/// A person's turn waits for words still in progress, ie speech being
+	/// transcribed, so an agent never answers half of what was said.
+	#[beet_core::test]
+	async fn a_turn_waits_for_words_in_progress() {
+		let gate = MockGate::default();
+		let (mut app, ..) =
+			run((Thread::default(), Sequence::new(), children![
+				person(None, true),
+				agent("agent-2", &gate, [MockTurn::Text("answered".into())])
+			]));
+		let window = thread_entity(&mut app);
+		let id = app.world().get::<Thread>(window).unwrap().id();
+		let mut spoken = AgentPost::new_text(
+			actor_id!("actor-1"),
+			id,
+			"hel",
+			PostStatus::InProgress,
+		);
+		let write = |app: &mut App, post: &Post| {
+			app.world_mut()
+				.get_mut::<ThreadRecords>(window)
+				.unwrap()
+				.upsert_post(post.clone());
+		};
+		write(&mut app, &spoken);
+		pump(&mut app);
+		said(app.world()).xpect_eq(vec!["hel (InProgress)".to_string()]);
+		spoken.set_text("hello");
+		spoken.set_status(PostStatus::Completed);
+		write(&mut app, &spoken);
+		pump_until(&mut app, "answered", |world| holds(world, "answered"));
+		said(app.world())
+			.xpect_eq(["hello", "answered"].map(String::from).to_vec());
 	}
 
 	/// A model call that failed is not made again until a person speaks.
