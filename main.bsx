@@ -115,8 +115,12 @@ stays, an inert tag in a lean build.
 	<Compile/>
 	<Pull/>
 	<MembersList/>
-	<MembersInvite/>
+	<MembersAdd/>
 	<MembersRemove/>
+	<RolesList/>
+	<RolesSet/>
+	<RolesRemove/>
+	<RolesGrant/>
 	<Branches/>
 	<MergeBranch/>
 	<Release/>

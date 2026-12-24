@@ -109,6 +109,9 @@ pub enum DiagnosticKind {
 	/// package record ([`CompileWarnings`](beet_core::prelude::CompileWarnings)):
 	/// a runtime declared but never built, dependency pins it could not write.
 	CompileWarning,
+	/// A collection granting a verb to a `role:` the package's account has
+	/// none of, so nobody holds it by that.
+	UnknownRole,
 	/// Two stored types naming one def id, so the binary cannot name either
 	/// in a scene body ([`DefIds`](beet_core::prelude::DefIds)). Always an
 	/// [`Error`](DiagnosticSeverity::Error), since no site can serve around it.
@@ -153,7 +156,8 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// to compile is an error, though its siblings serve. The patches a branch
 /// keeps are counted as a warning, since a fresh clone of the sources lacks
 /// them until they sync. What a compile could not do is a warning: the
-/// package serves, short of what the warning names.
+/// package serves, short of what the warning names. A grant to a role the
+/// package's account lacks is a warning, since the role may yet be made.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -187,6 +191,8 @@ pub struct RenderDiagnostics {
 	pub kept_patches: DiagnosticSeverity,
 	/// What the package's compile could not do. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub compile_warning: DiagnosticSeverity,
+	/// A grant to a role the package's account lacks. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub unknown_role: DiagnosticSeverity,
 }
 
 impl Default for RenderDiagnostics {
@@ -207,6 +213,7 @@ impl Default for RenderDiagnostics {
 			failed_document: DiagnosticSeverity::Error,
 			kept_patches: DiagnosticSeverity::Warn,
 			compile_warning: DiagnosticSeverity::Warn,
+			unknown_role: DiagnosticSeverity::Warn,
 		}
 	}
 }
@@ -230,6 +237,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::FailedDocument => self.failed_document,
 			DiagnosticKind::KeptPatches => self.kept_patches,
 			DiagnosticKind::CompileWarning => self.compile_warning,
+			DiagnosticKind::UnknownRole => self.unknown_role,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,
 		}
 	}

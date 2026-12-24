@@ -32,6 +32,9 @@
 //!   its [`cid`](AtprotoValue::cid) hashes
 //! - [`OpenUnion`], an object naming its own lexicon in `$type`, and
 //!   [`SelfLabels`], the protocol's own content warnings
+//! - the `group` module, an atmosphere group's records: [`MembershipRecord`],
+//!   [`RoleRecord`] and [`GroupPolicy`], and [`MemberAccess`], what they make
+//!   one account in one space
 //! - [`Provenance`], what a beet record or a derived file was computed from
 //!
 //! # Words
@@ -76,6 +79,8 @@ mod def_ids;
 mod did;
 mod entity_body_record;
 #[cfg(feature = "serde")]
+mod group;
+#[cfg(feature = "serde")]
 mod lexicon;
 mod lexicon_def;
 mod nsid;
@@ -98,6 +103,8 @@ pub use def_id::*;
 pub use def_ids::*;
 pub use did::*;
 pub use entity_body_record::*;
+#[cfg(feature = "serde")]
+pub use group::*;
 #[cfg(feature = "serde")]
 pub use lexicon::*;
 pub use lexicon_def::*;
