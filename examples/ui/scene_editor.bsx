@@ -4,7 +4,7 @@ A page and the scene editor beside it. Run it through the one binary:
     beet --entry=examples/ui/scene_editor.bsx                # the terminal, and the site
     beet --entry=examples/ui/scene_editor.bsx --server=http  # the site alone
 
-The same entry serves itself and boots in the tab: `<ServeBlobs>` publishes
+The same entry serves itself and boots in the tab: `{ServeBlobs}` publishes
 this folder at `/package`, the served page's `<Wasm/>`
 (`templates/EditorShell.bsx`) resolves the entry through it and boots its
 `DomServer`, adopting the served page node for node so the boot is invisible
@@ -56,7 +56,7 @@ reload, Back and a shared link reopen it.
 		<!-- the store the browser reads this entry through, and at `/runtime`
 		     the runtimes the package declares, its page's and its service
 		     worker's -->
-		<ServePackage/>
+		<Route path="package" {ServePackage}/>
 		<ServeRuntimes/>
 		<!-- the origin's service worker, the entry again with no DOM, answering
 		     a page load from this browser's store, so a page only the browser
@@ -64,7 +64,7 @@ reload, Back and a shared link reopen it.
 		     is `/runtime/beet-sw/browser/worker.js` -->
 		<ServiceWorker runtime="beet-sw" package="/package" entry="scene_editor.bsx"/>
 		<!-- the runtime's state, a route only the server answers -->
-		<Status/>
+		<Route path="status" {Status}/>
 		<Route path="/" {FixedPage}>
 			<Instance document="scene_editor/scene.bsx"/>
 			<nav>

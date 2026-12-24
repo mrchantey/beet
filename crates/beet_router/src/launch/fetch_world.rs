@@ -45,7 +45,7 @@ use std::collections::VecDeque;
 /// # use beet_router::prelude::*;
 /// # async_ext::block_on(async {
 /// let store = BlobStore::temp();
-/// store.insert(&fwd_path!("main.bsx"), "<Router><Status/></Router>").await?;
+/// store.insert(&fwd_path!("main.bsx"), r#"<Router><Route path="status" {Status}/></Router>"#).await?;
 /// let mut app = App::new();
 /// app.add_plugins((AsyncPlugin, RouterPlugin, FetchRuntimePlugin));
 /// let resolved = ResolvedEntry::source(store, fwd_path!("main.bsx"));
@@ -102,7 +102,7 @@ pub struct FetchWorld {
 /// turn.world().is_none().xpect_true();
 /// turn.get_or_build(async || {
 /// 	let store = BlobStore::temp();
-/// 	store.insert(&fwd_path!("main.bsx"), "<Router><Status/></Router>").await?;
+/// 	store.insert(&fwd_path!("main.bsx"), r#"<Router><Route path="status" {Status}/></Router>"#).await?;
 /// 	let mut app = App::new();
 /// 	app.add_plugins((AsyncPlugin, RouterPlugin, FetchRuntimePlugin));
 /// 	FetchWorld::build(app, ResolvedEntry::source(store, fwd_path!("main.bsx"))).await
@@ -504,9 +504,9 @@ mod test {
 	}
 
 	const ENTRY: &str = r#"<Router>
-	<Status/>
+	<Route path="status" {Status}/>
 	<ServerIslands/>
-	<ServePackage/>
+	<Route path="package" {ServePackage}/>
 	<Route path="/" {FixedPage}><p>home</p></Route>
 	<RoutesFolder src="pages"/>
 </Router>"#;

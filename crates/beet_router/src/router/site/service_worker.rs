@@ -66,7 +66,7 @@ pub struct ServiceWorker {
 	/// The browser runtime the worker boots, declared by the package.
 	pub runtime: RuntimeName,
 	/// The package store the worker reads, as a url: the mount a
-	/// `<ServeBlobs>` publishes (`/package`).
+	/// `{ServeBlobs}` publishes (`/package`).
 	pub package: Option<Url>,
 	/// The entry document within `package`, eg `main.bsx`.
 	pub entry: Option<SmolStr>,

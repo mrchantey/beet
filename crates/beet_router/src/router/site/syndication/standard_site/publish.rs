@@ -239,12 +239,10 @@ mod test {
 		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let router = world
 			.spawn((Router::with_defaults(), store, children![
-				ServeBlobs {
-					prefix: "media".into(),
-					cache: default(),
-					write: false,
-				}
-				.into_snippet_bundle(),
+				route::new(
+					"media",
+					ServeBlobs::default().into_snippet_bundle()
+				),
 				render_action::fixed_func_route("blog/full-stack-bevy", || {
 					(meta(), rsx! {
 						<p>"A "<strong>"post"</strong>"."</p>

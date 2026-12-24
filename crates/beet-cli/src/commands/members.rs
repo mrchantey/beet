@@ -9,11 +9,17 @@ use beet::prelude::*;
 /// ```sh
 /// beet members/list site
 /// ```
-#[action(route = "members/list/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn MembersList(cx: ActionContext<RequestParts>) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+pub async fn MembersList(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &package).await?;
 	match &space.group {
 		Some(_) => space
 			.members()?
@@ -56,10 +62,14 @@ pub async fn MembersList(cx: ActionContext<RequestParts>) -> Result<String> {
 /// beet members/add site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// beet members/add site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb --role=member --role=moderator
 /// ```
-#[action(route = "members/add/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersAdd(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The account let in.
 	#[param]
 	did: Did,
@@ -68,7 +78,7 @@ pub async fn MembersAdd(
 	role: Vec<RoleId>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &package).await?;
 	let roles = match role.is_empty() {
 		true => vec![RoleId::MEMBER],
 		false => role,
@@ -117,16 +127,20 @@ pub async fn MembersAdd(
 /// ```sh
 /// beet members/remove site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// ```
-#[action(route = "members/remove/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MembersRemove(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The account removed.
 	#[param]
 	did: Did,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &package).await?;
 	match &space.group {
 		Some(_) => {
 			space
@@ -149,11 +163,17 @@ pub async fn MembersRemove(
 /// ```sh
 /// beet roles/list site
 /// ```
-#[action(route = "roles/list/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn RolesList(cx: ActionContext<RequestParts>) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+pub async fn RolesList(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &package).await?;
 	let Some(policy) = &space.group else {
 		return "admin reads and writes\nmember reads and writes\n"
 			.to_string()
@@ -191,10 +211,14 @@ pub async fn RolesList(cx: ActionContext<RequestParts>) -> Result<String> {
 /// ```sh
 /// beet roles/set site --role=moderator --description="Keeps the chat kind"
 /// ```
-#[action(route = "roles/set/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesSet(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The role's id, ie `moderator`.
 	#[param]
 	role: RoleId,
@@ -210,7 +234,7 @@ pub async fn RolesSet(
 	assigns: Vec<SmolStr>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &package).await?;
 	space.assert_group("a role is made")?;
 	let members = space.members()?;
 	let mut record = members
@@ -234,16 +258,20 @@ pub async fn RolesSet(
 /// ```sh
 /// beet roles/remove site --role=moderator
 /// ```
-#[action(route = "roles/remove/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesRemove(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The role removed.
 	#[param]
 	role: RoleId,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &package).await?;
 	space.assert_group("a role is removed")?;
 	if [RoleId::ADMIN, RoleId::MEMBER].contains(&role) {
 		bevybail!("`{role}` is a role every group has");
@@ -284,10 +312,14 @@ pub async fn RolesRemove(
 /// ```sh
 /// beet roles/grant site --role=moderator --read --write
 /// ```
-#[action(route = "roles/grant/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn RolesGrant(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The role given it.
 	#[param]
 	role: RoleId,
@@ -299,7 +331,7 @@ pub async fn RolesGrant(
 	write: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = MemberSpace::of(&cx).await?;
+	let space = MemberSpace::of(&cx, &package).await?;
 	let mut policy = space.assert_group("a role is granted")?.clone();
 	space.assert_role(&role).await?;
 	let grant = policy
@@ -339,8 +371,11 @@ struct MemberSpace {
 impl MemberSpace {
 	/// ## Errors
 	/// Errors where the package has no space yet.
-	async fn of(cx: &ActionContext<RequestParts>) -> Result<Self> {
-		let package = package_space(cx).await?;
+	async fn of(
+		cx: &ActionContext<RequestParts>,
+		package: &FwdPath,
+	) -> Result<Self> {
+		let package = package_space(cx, package).await?;
 		let Some(policy) = package.space_policy().await? else {
 			bevybail!(
 				"{} has no space yet: compile the package first",
@@ -398,11 +433,17 @@ impl MemberSpace {
 /// ```sh
 /// beet branches site
 /// ```
-#[action(route = "branches/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn Branches(cx: ActionContext<RequestParts>) -> Result<String> {
-	let run = CompileRun::of_request(&cx, None, false).await?;
+pub async fn Branches(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let run = CompileRun::new(&cx, &package, None, false).await?;
 	let (sync, _) = run.compiler.sync(&run.root, &run.entry).await?;
 	run.compiler
 		.branches(sync.branch().package.as_str())
@@ -421,10 +462,14 @@ pub async fn Branches(cx: ActionContext<RequestParts>) -> Result<String> {
 /// ```sh
 /// beet merge site --author=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// ```
-#[action(route = "merge/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MergeBranch(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The member whose branch is merged.
 	#[param]
 	author: Did,
@@ -433,7 +478,7 @@ pub async fn MergeBranch(
 	branch: Option<BranchName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, branch, false).await?;
+	let run = CompileRun::new(&cx, &package, branch, false).await?;
 	let (sync, own) = run.compiler.sync(&run.root, &run.entry).await?;
 	let merged = sync.merge(&own, &own.member(author)?).await?;
 	format!("merged {} written\n", merged.written.len()).xok()
@@ -441,8 +486,11 @@ pub async fn MergeBranch(
 
 /// The package space of the package the request names, this account's own
 /// repo within it.
-async fn package_space(cx: &ActionContext<RequestParts>) -> Result<Pds> {
-	let run = CompileRun::of_request(cx, None, false).await?;
+async fn package_space(
+	cx: &ActionContext<RequestParts>,
+	package: &FwdPath,
+) -> Result<Pds> {
+	let run = CompileRun::new(cx, package, None, false).await?;
 	run.compiler.sync(&run.root, &run.entry).await?.1.xok()
 }
 

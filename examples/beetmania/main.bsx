@@ -23,12 +23,12 @@ space of its own rooted at `/`, so no http request can reach a sibling command:
 the publish verbs below are commands of this entry, never routes of the site.
 The router's middleware attaches as component spreads (request logging, the
 cache policy, `--help`, terminal link navigation, the layout), every route it
-serves is one it names (`<Status/>` at `/status`, `<ClientIoRoute/>` for
+serves is one it names (`{Status}` at `/status`, `<ClientIoRoute/>` for
 `--watch`), `<RoutesFolder/>` serves the pages in `routes/`, listed when the
 package compiles, and the blog is a subtree wearing `templates/ArticleLayout.bsx` inside
 the site `Layout`.
 
-`<ServePackage/>` publishes this folder read-only at `/package`, the
+`{ServePackage}` publishes this folder read-only at `/package`, the
 store the browser process reads this entry through (deployed, the public repo
 its function read the release from, which the tab boots by record), and `<ServeRuntimes>` serves
 the runtime its `<Package>` declares at `/runtime`: `runtime/beet-ui/browser/` holds
@@ -211,7 +211,7 @@ judge or delete.
 		<!-- the theme covers every page the router serves -->
 		<Router {(RequestLogger, CacheHeadersMiddleware, CacheHeaders, AllowedHostsPolicy, AllowedHosts{hosts:["beetmania.beet.org", "cdn.bsky.app"]}, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")), Theme{color:"#9c1f4a"})}>
 			<Instance document="templates/Styles.bsx"/>
-			<Status/>
+			<Route path="status" {Status}/>
 			<Entity bx:cfg="feature:client_io"><ClientIoRoute/></Entity>
 			<Sitemap/>
 			<ServerIslands/>
@@ -228,8 +228,8 @@ judge or delete.
 			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))} {FrontmatterBody{title: true, byline: true, video: true}}>
 				<RoutesFolder src="routes/blog"/>
 			</Route>
-			<ServePackage/>
-			<AssetsFolder src="assets" cache="1h"/>
+			<Route path="package" {ServePackage}/>
+			<Route path="assets" {AssetsFolder{src:"assets", cache:"1h"}}/>
 			<ServeRuntimes cache="1h"/>
 		</Router>
 	</Route>

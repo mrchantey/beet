@@ -31,7 +31,7 @@ command route.
 
 ## One declaration, two meanings
 
-`<DurableObjectStore bx:ref="tables" binding="TABLES" {PackageTableStore}/>` is declared once under the stage `<Stack>`, and the spread designates it this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Each runtime resolves it by where it runs. In the Worker every partition is a Durable Object, beet.org's own database the declaration's own partition, bound by the Worker's deploy with the migration that makes it SQLite. On the box, whose access is remote, it is the signed table client at the Worker's `<ServeTables/>`, the mount its stage names. A local launch keeps each partition as a SQLite file under `target/stores/TABLES`, its partition actions run one at a time as an object runs them. A bucket composes `<stack-name>--<stage>--<label>` through the one resolved `Stack`, whose name comes from this entry's `<RuntimeConfig/>`, so the deploy and the runtime cannot disagree.
+`<DurableObjectStore bx:ref="tables" binding="TABLES" {PackageTableStore}/>` is declared once under the stage `<Stack>`, and the spread designates it this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Each runtime resolves it by where it runs. In the Worker every partition is a Durable Object, beet.org's own database the declaration's own partition, bound by the Worker's deploy with the migration that makes it SQLite. On the box, whose access is remote, it is the signed table client at the Worker's `{ServeTables}`, the mount its stage names. A local launch keeps each partition as a SQLite file under `target/stores/TABLES`, its partition actions run one at a time as an object runs them. A bucket composes `<stack-name>--<stage>--<label>` through the one resolved `Stack`, whose name comes from this entry's `<RuntimeConfig/>`, so the deploy and the runtime cannot disagree.
 
 A resource belongs to the stack it is authored under and to no other. There is no
 adoption: a declaration outside every `<Stack>` still resolves its runtime name,
@@ -62,9 +62,9 @@ policy (`CacheHeadersMiddleware` + `CacheHeaders` mark html pages cacheable,
 which the Worker's Workers Cache honors, every other response leaving it
 `no-store`; the cache is partitioned by Worker version, so a deploy or sync
 starts cold with no purge).
-Every route the site serves is one it names: `<Status/>` answers the runtime's
+Every route the site serves is one it names: `{Status}` answers the runtime's
 state at `/status` (a page, or json for the health check),
-`<AnalyticsBeacon/>` takes the page views the analytics script posts,
+`{AnalyticsBeacon}` takes the page views the analytics script posts,
 `<ServeRecords/>` the package's own records as xrpc methods at `/xrpc`, each change checked
 against its collection's grants, ie the increment of the visit count the
 layout's recorder sends per page load, counted in the package tables apart
@@ -72,12 +72,12 @@ from analytics, and
 `<ClientIoRoute/>` is the channel `--watch` reloads a browser over, in a binary
 that has one. Two routes are kept to the package's own runtimes, each refusing
 a request the runtime key did not sign and recording no analytics:
-`<ServeTables prefix="_tables"/>` serves the package's tables, which the box
+`{ServeTables}` at `/_tables` serves the package's tables, which the box
 reads and writes through, and `<PurgeCache path="_cache/purge"/>` purges the
 Worker's cache, for a writer outside it whose change no release pins (a record
 in a PDS a page renders). `<RoutesFolder/>` serves the `routes/` pages, listed when the
-package compiles, and `<AssetsFolder
-src="assets" cache="1h"/>` mounts the assets the site and blog reference,
+package compiles, and `{AssetsFolder{src:"assets", cache:"1h"}}` at `/assets`
+mounts the assets the site and blog reference,
 browser-cacheable for an hour, beside `scripts`, the site's own tracked
 scripts, and `design`, the designs those scripts draw. A script reads a
 file of the package through one of these, never `/package`, which under a
@@ -122,7 +122,7 @@ page set with the embedded QuickJS engine (`web_ui` and `quickjs`), so a
 page's event scripts run in the one engine the build and the terminal run
 them in. `just build-wasm-site` builds it into `runtime/beet-site/browser/`,
 gitignored, and the deploy's `<WasmRuntime/>` before it publishes.
-`<ServePackage/>` publishes this folder at `/package`, the
+`{ServePackage}` publishes this folder at `/package`, the
 store the tab reads this entry through (never the secrets document), and on
 the deployed box, which runs from the release, the public repo it read, so
 the tab boots that same release by record and compiles nothing, and
@@ -295,7 +295,7 @@ it), plus `tofu` and `cargo-zigbuild`. A secrets document holding a deploy
 credential belongs to exactly one entry, so the site's credentials reach none
 of `examples/beetmania`'s resources nor the workspace's (the root `main.bsx`
 keeps its own in the workspace's root `secrets.toml`), and no deploy publishes the
-document: the assemble leaves it out and `<ServeBlobs/>` never serves it.
+document: the assemble leaves it out and `{ServeBlobs}` never serves it.
 The provider addresses (the region, the Cloudflare account and zone) are
 identifiers, not secrets, declared as spreads on the root `<Router>` below and
 resolved by ancestry. The social stack and the audit need only the Cloudflare
@@ -529,8 +529,8 @@ binary serves the records and the comments (`atproto`).
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer, SshHostKeyRef($entity:ssh_host_key))}>
 		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Instance document="templates/Styles.bsx"/>
-			<Status/>
-			<AnalyticsBeacon/>
+			<Route path="status" {Status}/>
+			<Route path="analytics" {AnalyticsBeacon}/>
 			<Entity bx:cfg="feature:client_io"><ClientIoRoute/></Entity>
 			<!-- the machine-readable faces of the site, each an ordinary static
 			     route scoped to where it sits: these are at the router root, so
@@ -565,7 +565,7 @@ binary serves the records and the comments (`atproto`).
 			<!-- kept to the package's own runtimes, see "The served site"
 			     above: the tables the box reads and writes through, and the
 			     purge of the Worker's cache -->
-			<ServeTables prefix="_tables" {StoreRef($entity:tables)}/>
+			<Route path="_tables" {ServeTables} {StoreRef($entity:tables)}/>
 			<PurgeCache path="_cache/purge"/>
 			<RoutesFolder src="routes" filter=GlobFilter{exclude:["blog/**", "presentations/**", "@pete/experience/**"]}/>
 			<!-- the blog is its own url subtree so it can wear its own chrome: the
@@ -608,17 +608,17 @@ binary serves the records and the comments (`atproto`).
 			<Route path="@pete/experience" {FrontmatterBody{title: true, video: true, image: true}}>
 				<RoutesFolder src="routes/@pete/experience"/>
 			</Route>
-			<AssetsFolder src="assets" cache="1h"/>
+			<Route path="assets" {AssetsFolder{src:"assets", cache:"1h"}}/>
 			<!-- the site's own scripts, tracked source unlike `assets`: the
 			     logo generator and the theme and logo editors -->
-			<AssetsFolder src="scripts" cache="1h"/>
+			<Route path="scripts" {AssetsFolder{src:"scripts", cache:"1h"}}/>
 			<!-- the designs those scripts draw, by path from a source launch
 			     and a release alike, since `/package` serves a release's
 			     repo by cid -->
-			<AssetsFolder src="design" cache="1h"/>
+			<Route path="design" {AssetsFolder{src:"design", cache:"1h"}}/>
 			<!-- the package store a live page's runtime reads this entry
 			     through, and the runtime itself, see "Live pages" above -->
-			<ServePackage/>
+			<Route path="package" {ServePackage}/>
 			<ServeRuntimes cache="1h"/>
 			<!-- the origin's service worker, this entry again with no DOM,
 			     registered by the layout's `<ServiceWorkerScript/>`: a user
@@ -633,18 +633,18 @@ binary serves the records and the comments (`atproto`).
 	     router's `AnalyticsConfig` writes to, so `beet --entry=site analytics
 	     summary` reads exactly what the served site wrote, locally or
 	     (`--service-access=remote`) deployed, with no binding of its own. -->
-	<AnalyticsReport/>
+	<Route path="analytics/summary" {AnalyticsReport}/>
 	<!-- a partition of this package's tables copied to or from another store,
 	     compared with one and exported whole, ie the analytics moved between
 	     backends and the deletion gate's evidence: each side a `--from`/`--to`
 	     store uri, the package's tables where absent -->
-	<CopyTables/>
-	<VerifyTables/>
-	<ExportTables/>
+	<Route path="tables/copy" {CopyTables}/>
+	<Route path="tables/verify" {VerifyTables}/>
+	<Route path="tables/export" {ExportTables}/>
 	<!-- the table conformance suite and an unsigned refusal through a
 	     deployed stage's mount (`--service-access=remote`), its key the
 	     stack's, for a build that links the suites -->
-	<TableConformance bx:cfg="feature:testing"/>
+	<Route path="tables/conformance" bx:cfg="feature:testing" {TableConformance}/>
 	<!-- the nightly job, by hand or by the Worker's cron trigger, which
 	     dispatches it into this url space, one no fetch reaches. It runs
 	     inside the package's tables, see "Analytics, and what outlives it"
@@ -675,7 +675,7 @@ binary serves the records and the comments (`atproto`).
 	<Route path="site">
 		<Stack>
 			<!-- the key the package's runtimes sign each other's requests with:
-			     the box's to the Worker's `<ServeTables/>`, an operator's to
+			     the box's to the Worker's `{ServeTables}`, an operator's to
 			     its `<PurgeCache/>`. Minted by the deploy's `<EnsureRuntimeKey/>`
 			     into the stack's secret store, read by the box and bound into
 			     the Worker. -->

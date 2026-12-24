@@ -221,7 +221,7 @@ beet_vector = { workspace = true, features = ["graph"] }
 sha2.workspace = true
 base64.workspace = true
 
-# `ureq` + `server`: the http store test reads a `<ServeBlobs>` mount over a
+# `ureq` + `server`: the http store test reads a `{ServeBlobs}` mount over a
 # real listener, which needs a client transport beside the mini server.
 # `sqlite`: the partition actions run in a `DurableObjectStore`'s native host.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

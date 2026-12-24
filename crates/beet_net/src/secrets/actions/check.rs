@@ -19,7 +19,7 @@ use core::fmt::Write;
 /// beet secrets/check
 /// beet secrets/check --document=mail-prod
 /// ```
-#[action(route = "check")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SecretsCheck(

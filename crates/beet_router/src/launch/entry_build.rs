@@ -1000,14 +1000,17 @@ mod test {
 
 	/// The shared core loads an entry from any store: an in-memory store here, so
 	/// it runs storage-agnostic (on wasm too), no filesystem involved. The entry's
-	/// `<Status/>` lands on the built router root.
+	/// `{Status}` lands on the built router root.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn builds_an_entry_from_an_in_memory_store() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let root = build_source(&mut world, "<Router><Status/></Router>")
-			.await
-			.unwrap();
+		let root = build_source(
+			&mut world,
+			r#"<Router><Route path="status" {Status}/></Router>"#,
+		)
+		.await
+		.unwrap();
 		// its store is bytes alone: an entry keeping rows declares a table store
 		world.entity(root).contains::<BlobStore>().xpect_true();
 		world.entity(root).contains::<TableStore>().xpect_false();
@@ -1085,8 +1088,8 @@ mod test {
 	#[beet_core::test]
 	async fn unmet_requirement_refuses_the_build() {
 		for source in [
-			r#"<Router><RequireCfg cfg="feature:nosuch"/><Status/></Router>"#,
-			r#"<RequireCfg cfg="feature:nosuch"/><Router><Status/></Router>"#,
+			r#"<Router><RequireCfg cfg="feature:nosuch"/><Route path="status" {Status}/></Router>"#,
+			r#"<RequireCfg cfg="feature:nosuch"/><Router><Route path="status" {Status}/></Router>"#,
 		] {
 			let mut world = (AsyncPlugin, RouterPlugin).into_world();
 			build_source(&mut world, source)
@@ -1119,7 +1122,7 @@ mod test {
 		let root = build_source(
 			&mut world,
 			r#"<RequireCfg cfg="feature:extra"/>
-			<Router><Status/></Router>
+			<Router><Route path="status" {Status}/></Router>
 			<Sequence/>
 			<RequireCfg cfg="version:0.0.1" bx:cfg="version:0.0.1"/>"#,
 		)
@@ -1424,7 +1427,7 @@ mod test {
 		let source = StoreUri::parse("memory://release-repo").unwrap();
 		let store = test_package::published(&source, "shop", &[(
 			"main.bsx",
-			r#"<Package name="shop" version="1.0.0"/><Router><ServePackage/></Router>"#,
+			r#"<Package name="shop" version="1.0.0"/><Router><Route path="package" {ServePackage}/></Router>"#,
 		)])
 		.await;
 		/// The status and body of `GET path` from the router under `root`.

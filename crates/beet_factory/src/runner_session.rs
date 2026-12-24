@@ -657,18 +657,19 @@ fn write_state(
 /// Start the plan `plan` in a runner of this machine's [`RunnerSessions`]:
 /// claim the first free runner in its order through the factory's
 /// `plan.sh`, provision the repositories its Next's phase names, and start
-/// its session with the prompt to execute it.
+/// its session with the prompt to execute it. Mounted as
+/// `<Route path="start" {StartPlan}/>`:
 ///
 /// ```sh
 /// beet start factory-chat
 /// beet start factory-chat --urgent    # r1 and r2 first
 /// ```
-#[action(route = "start/:plan")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn StartPlan(
 	/// The plan to start, an approved plan's folder name.
-	#[param]
+	#[param(path)]
 	plan: SmolStr,
 	/// Take the runners kept for urgent work first.
 	#[param]

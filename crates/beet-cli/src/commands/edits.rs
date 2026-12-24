@@ -14,17 +14,20 @@ use beet::prelude::*;
 /// ```sh
 /// beet edits/list examples/ui/scene_editor.bsx
 /// ```
-#[action(route = "edits/list/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn EditsList(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The branch whose patches are listed, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
-	let linked = PackageEdits::open(&cx, &entry, branch).await?;
+	let linked = PackageEdits::open(&cx, &package, branch).await?;
 	let reports = linked.patch_report().await?;
 	if reports.is_empty() {
 		return format!(
@@ -52,10 +55,14 @@ pub async fn EditsList(
 /// ```sh
 /// beet edits/set 'examples/beetmania/main.bsx#0/CliServer.0/Router.0/Route.2/Router.0/org.beet.ui#theme' --value='{"color":"#1f4a9c"}'
 /// ```
-#[action(route = "edits/set/*target")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn EditsSet(
+	/// The document, a path in the package store, then `#` and an address in
+	/// it, ie `main.bsx#0/Router.0/org.beet.ui#theme`.
+	#[param(path, rest)]
+	target: String,
 	/// The json set at the target, ie `{"hue":300}` or `"Hi"`.
 	#[param]
 	value: String,
@@ -69,7 +76,7 @@ pub async fn EditsSet(
 			"`--value` is json, a string quoted, ie `--value='\"Hi\"'`: {err}"
 		))
 	})?;
-	let edit = PackageEdit::of(&cx, branch).await?;
+	let edit = PackageEdit::of(&cx, &target, branch).await?;
 	let Some(scope) = edit.scope else {
 		return Err(HttpError::bad_request(format!(
 			"`{}` names no place or component: a target is `<document>#<address>`",
@@ -103,16 +110,20 @@ pub async fn EditsSet(
 /// ```sh
 /// beet edits/discard examples/ui/scene_editor/scene.bsx
 /// ```
-#[action(route = "edits/discard/*target")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn EditsDiscard(
+	/// The document, a path in the package store, then, for the one patch
+	/// there, `#` and an address in it, ie `main.bsx#0/Router.0/org.beet.ui#theme`.
+	#[param(path, rest)]
+	target: String,
 	/// The branch whose patches are discarded, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let edit = PackageEdit::of(&cx, branch).await?;
+	let edit = PackageEdit::of(&cx, &target, branch).await?;
 	let target = &edit.target;
 	let held = edit
 		.linked
@@ -178,16 +189,16 @@ struct PackageEdit {
 }
 
 impl PackageEdit {
-	/// The target the request names, its package the nearest above its
-	/// document, `branch` of it linked.
+	/// The edit of `target`, its package the nearest above its document,
+	/// `branch` of it linked.
 	async fn of(
 		cx: &ActionContext<RequestParts>,
+		target: &str,
 		branch: Option<BranchName>,
 	) -> Result<Self> {
-		let target = crate::commands::path_arg(&cx.input, "target", "target")?;
 		let (document, scope) = match target.split_once('#') {
 			Some((document, scope)) => (document, Some(SmolStr::new(scope))),
-			None => (target.as_str(), None),
+			None => (target, None),
 		};
 		let document = FwdPath::new(document)?;
 		let (source, parsers) = cx
@@ -248,7 +259,10 @@ mod test {
 		}
 		world.spawn((source.clone(), PackageStore));
 		let host = world
-			.spawn((Router, children![EditsList, EditsDiscard]))
+			.spawn((Router, children![
+				route::new("edits/list", EditsList),
+				route::new("edits/discard", EditsDiscard)
+			]))
 			.id();
 		run(&mut world, host, "edits/list card")
 			.await

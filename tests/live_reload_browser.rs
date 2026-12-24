@@ -72,7 +72,7 @@ fn runtime_bsx(port: u16) -> String {
 <InMemoryTableStore {{PackageTableStore}}/>
 <Collection name="org.beet.visits" owner="package" key="literal:self" read="anyone"><CounterField name="count" increment="anyone"/></Collection>
 <Router {{(Layout(Document("templates/Shell.bsx")), BootPolicy::Immediate)}}>
-	<ServePackage/>
+	<Route path="package" {{ServePackage}}/>
 	<ServeRuntimes/>
 	<ClientIoRoute/>
 	<ServerIslands/>

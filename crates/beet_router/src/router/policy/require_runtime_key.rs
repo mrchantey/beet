@@ -5,7 +5,7 @@ use beet_net::prelude::*;
 
 /// Middleware refusing every request the handled route's runtime key did
 /// not sign ([`RuntimeKeyring::verify`]): a mount a package keeps to its own
-/// runtimes, ie `<ServeTables/>`, which carries it. The key is the one
+/// runtimes, ie `{ServeTables}`, which carries it. The key is the one
 /// [`RuntimeKey::resolve`] finds for the route, the declaration its
 /// [`RuntimeKeyRef`] names or its package's one.
 ///
