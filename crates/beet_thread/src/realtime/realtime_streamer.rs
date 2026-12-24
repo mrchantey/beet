@@ -394,16 +394,18 @@ pub(crate) mod voice_test {
 		Outcome::PASS.xok()
 	}
 
-	/// Signal each [`HangUpOnBye`] whose thread holds a `bye`.
+	/// Signal each [`HangUpOnBye`] whose thread holds a `bye` said in full:
+	/// a transcript's words land before its completion does.
 	pub fn hear_bye(
 		mut listening: Populated<(Entity, &mut Listening)>,
 		query: ThreadRecordsQuery,
 	) {
 		for (entity, mut listening) in listening.iter_mut() {
 			let bye = query.records(entity).is_ok_and(|records| {
-				records
-					.content_posts()
-					.any(|view| view.post.to_string() == "bye")
+				records.content_posts().any(|view| {
+					view.post.status() == PostStatus::Completed
+						&& view.post.to_string() == "bye"
+				})
 			});
 			if bye && let Some(signal) = listening.0.take() {
 				signal.signal(());
