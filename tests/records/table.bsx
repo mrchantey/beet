@@ -1,0 +1,14 @@
+<!-- a table its user types in, one price a record of theirs, the rest the
+     page's own: a cell's formula shows while it is typed in, its answer
+     after -->
+<main {Record{id:"org.beet.beetmania.settings"}}>
+	<h1>Stall</h1>
+	<table {EditableCells}>
+		<thead><tr><th>Item</th><th>Price</th><th>Qty</th><th>Cost</th></tr></thead>
+		<tbody>
+			<tr><td contenteditable="false">Beets</td><td>{$record:price}</td><td>70</td><td data-formula="=Price * Qty"/></tr>
+			<tr><td contenteditable="false">Kale</td><td>5</td><td>80</td><td data-formula="=Price * Qty"/></tr>
+		</tbody>
+		<tfoot><tr><th contenteditable="false">Total</th><td contenteditable="false"/><td contenteditable="false"/><td data-formula="=sum(Cost)"/></tr></tfoot>
+	</table>
+</main>

@@ -130,6 +130,14 @@ impl FormulaTable {
 			.xmap(count);
 	}
 
+	/// The formula every body cell of `slot`'s column with none of its own
+	/// computes, and the `col` holding it.
+	pub fn column_formula(&self, slot: UVec2) -> Option<&(Entity, SmolStr)> {
+		self.body()
+			.contains(&slot.y)
+			.then(|| self.column_formulas.get(slot.x as usize)?.as_ref())?
+	}
+
 	/// The name a cell holding `value` gives its row, and what a key asks for:
 	/// text by what it reads as, so `1,200` and `1200` are one name however each
 	/// came to be there, and `007` is a code of its own.

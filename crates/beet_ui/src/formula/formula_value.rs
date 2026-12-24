@@ -70,6 +70,18 @@ impl FormulaValue {
 		}
 	}
 
+	/// The formula answering this value whatever it is beside, ie `=5` or
+	/// `="beets"`.
+	pub fn to_source(&self) -> SmolStr {
+		match self {
+			Self::Text(text) => {
+				format!("=\"{}\"", text.replace('"', "\"\""))
+			}
+			value => format!("={value}"),
+		}
+		.into()
+	}
+
 	/// This value as the text node of its cell holds it.
 	pub fn into_value(self) -> Value {
 		match self {
