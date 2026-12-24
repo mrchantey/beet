@@ -2,9 +2,10 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The nodes a watch has reported and the text each held, which says what
-/// changed between two looks at a page.
+/// changed between two looks at a page: how a provider that looks again answers
+/// [`PageProvider::watch`].
 #[derive(Debug, Default)]
-pub(crate) struct WatchedNodes(HashMap<NodeRef, String>);
+pub struct WatchedNodes(HashMap<NodeRef, String>);
 
 impl WatchedNodes {
 	/// What changed since the last look, now that these nodes match, in their

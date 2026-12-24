@@ -3,7 +3,6 @@ use beet_core::exports::async_channel;
 use beet_core::exports::futures_lite::future;
 use beet_core::exports::futures_lite::stream;
 use beet_core::prelude::*;
-use bevy::input::keyboard::Key;
 use js_sys::Array;
 use js_sys::Function;
 use js_sys::Object;
@@ -92,20 +91,6 @@ struct PageWindow {
 }
 
 impl PageWindow {
-	/// Flattens what a script answered into json text.
-	const PLAIN: &'static str = "function(answer){
-		return JSON.stringify(answer, (key, value) => {
-			if (value === undefined || typeof value === 'function' || typeof value?.nodeType === 'number')
-				return null;
-			switch (Object.prototype.toString.call(value)) {
-				case '[object Map]': return Object.fromEntries(value);
-				case '[object Set]': return [...value];
-				case '[object BigInt]': return value.toString();
-				default: return value;
-			}
-		});
-	}";
-
 	/// The window, gone with its frame.
 	fn window(&self) -> Result<Window> {
 		match &self.frame {
@@ -151,7 +136,7 @@ impl PageWindow {
 	/// What `answer` settles to, as plain data.
 	async fn settle(&self, answer: JsValue) -> Result<Value> {
 		// compiled first, since the page may leave while the answer is awaited
-		let plain = self.function(Self::PLAIN)?;
+		let plain = self.function(PageFunction::PLAIN.source())?;
 		let settled = JsFuture::from(Promise::resolve(&answer))
 			.await
 			.map_err(script_error)?;
@@ -307,24 +292,12 @@ impl PageWindow {
 
 	/// Send one step of input.
 	fn act(&self, action: InputAction) -> Result {
-		// the browser names a key as bevy does, but the ones that write
-		let key_name = |key: Key| match key {
-			Key::Character(text) => text.to_string(),
-			Key::Space => " ".to_string(),
-			key => format!("{key:?}"),
+		let (name, node, key) = action.into_synthetic();
+		let value = match node {
+			Some(node) => self.node(&node)?.into(),
+			None => key.map(JsValue::from).unwrap_or(JsValue::NULL),
 		};
-		let (name, value) = match action {
-			InputAction::MovePointer(node) => {
-				("movePointer", self.node(&node)?.into())
-			}
-			InputAction::PressPointer => ("pressPointer", JsValue::NULL),
-			InputAction::ReleasePointer => ("releasePointer", JsValue::NULL),
-			InputAction::PressKey(key) => ("pressKey", key_name(key).into()),
-			InputAction::ReleaseKey(key) => {
-				("releaseKey", key_name(key).into())
-			}
-		};
-		self.function(include_str!("synthetic_input.js"))?
+		self.function(InputAction::SYNTHETIC.source())?
 			.call3(&JsValue::UNDEFINED, &self.input, &name.into(), &value)
 			.map_err(script_error)?;
 		Ok(())

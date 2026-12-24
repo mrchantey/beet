@@ -331,7 +331,7 @@ snap *args:
 #   cargo +nightly test -p beet_core --test test_test --features custom_test_frameworks
 
 # Native test crate sets.
-_core-pkgs := "beet_core_shared beet_core_macros beet_async beet_av beet_core beet_infra beet_net beet_ui beet_scene beet_router beet_thread beet_action beet_vector beet_factory"
+_core-pkgs := "beet_core_shared beet_core_macros beet_async beet_av beet_core beet_infra beet_net beet_ui beet_scene beet_router beet_thread beet_action beet_vector beet_browser beet_factory"
 
 # Wasm test crate sets. beet_infra runs its config/definition tests under deno
 # like everywhere else: its work-dir test helper has a wasm arm, and only the two
@@ -556,6 +556,13 @@ test-acceptance *args:
 		[ -n "$names" ] || continue
 		cargo test $names --features "$features" {{ args }} || exit 1
 	done
+
+# A browser extension passing the page suite, in Chromium and in Firefox: builds
+# `crates/beet_browser/tests/page_suite` into `target/extension/page-suite`, then
+# has each browser install and run it. Needs the test-browser PATH deps and
+# `wasm-opt`.
+test-extension *args:
+	cargo test -p beet_browser --features webdriver --lib {{ args }} -- --include-ignored --test-threads=1
 
 # Headless-chrome verification of the browser bootstrap: builds the runtimes,
 # serves them at pages naming an entry through `<Wasm package entry>` and reads

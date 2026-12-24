@@ -27,6 +27,8 @@ impl core::fmt::Debug for Page {
 }
 
 impl Page {
+	/// What the handle asks of a page.
+	pub(super) const FUNCTIONS: [PageFunction; 2] = [Self::TITLE, Self::URL];
 	const TITLE: PageFunction =
 		PageFunction::new("beet/title", "function(){ return document.title; }");
 	const URL: PageFunction =

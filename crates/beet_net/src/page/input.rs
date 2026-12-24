@@ -25,6 +25,35 @@ pub enum InputAction {
 }
 
 impl InputAction {
+	/// Carries out one step by script, for a provider without
+	/// [`PageAbility::TrustedInput`]: called with the page's input state, an
+	/// object kept from one step to the next, then what
+	/// [`Self::into_synthetic`] answers, the node in place of the key.
+	pub const SYNTHETIC: PageFunction = PageFunction::new(
+		"beet/synthetic-input",
+		include_str!("synthetic_input.js"),
+	);
+
+	/// The name [`Self::SYNTHETIC`] knows this step by, then the node or the
+	/// key it is of.
+	pub fn into_synthetic(
+		self,
+	) -> (&'static str, Option<NodeRef>, Option<String>) {
+		// the browser names a key as bevy does, but the ones that write
+		let key_name = |key: Key| match key {
+			Key::Character(text) => text.to_string(),
+			Key::Space => " ".to_string(),
+			key => format!("{key:?}"),
+		};
+		match self {
+			Self::MovePointer(node) => ("movePointer", Some(node), None),
+			Self::PressPointer => ("pressPointer", None, None),
+			Self::ReleasePointer => ("releasePointer", None, None),
+			Self::PressKey(key) => ("pressKey", None, Some(key_name(key))),
+			Self::ReleaseKey(key) => ("releaseKey", None, Some(key_name(key))),
+		}
+	}
+
 	/// `key` pressed and released.
 	pub fn tap(key: Key) -> [Self; 2] {
 		[Self::PressKey(key.clone()), Self::ReleaseKey(key)]
@@ -42,6 +71,9 @@ impl InputAction {
 }
 
 impl WebElement {
+	/// What the input asks of a page.
+	pub(super) const INPUT_FUNCTIONS: [PageFunction; 2] =
+		[Self::SCROLL_INTO_VIEW, Self::FOCUS];
 	const SCROLL_INTO_VIEW: PageFunction = PageFunction::new(
 		"beet/scroll-into-view",
 		"function(){ this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'}); }",

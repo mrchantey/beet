@@ -46,7 +46,7 @@ pub enum BrowserError {
 
 impl BrowserError {
 	/// The answer of a provider lacking `ability`.
-	pub(crate) fn refuse<T: 'static + Send>(
+	pub fn refuse<T: 'static + Send>(
 		provider: &(impl PageProvider + ?Sized),
 		ability: PageAbility,
 	) -> SendBoxedFuture<Result<T>> {

@@ -48,6 +48,7 @@ Cross-platform primitives shared by every other crate.
 | [`beet_vector`](https://docs.rs/beet_vector)            | 🐉      | Primitives, eases, timelines and renderers for vector math |
 | [`beet_router`](https://docs.rs/beet_router)            | 🐉      | Transport agnostic routing     |
 | [`beet_infra`](https://docs.rs/beet_infra)              | 🐉      | Infrastructure as code, built on OpenTofu            |
+| [`beet_browser`](https://docs.rs/beet_browser)          | 🐣      | A package as a browser extension, working the pages its user shares |
 | [`beet_async`](https://docs.rs/beet_async)              | 🐉      | Vendored bevy_async bridge for wasm and exclusive world access |
 
 ### Agents & Behavior

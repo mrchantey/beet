@@ -10,7 +10,8 @@ use bevy::input::keyboard::Key;
 pub async fn run(browser: Browser, serve: impl Fn(&str) -> Url) {
 	let mut suite = PageSuite::new(browser, serve);
 	suite.reads_and_writes_elements().await;
-	suite.calls_and_evaluates().await;
+	suite.calls_functions().await;
+	suite.evaluates().await;
 	suite.locates().await;
 	suite.keeps_beets_realm_apart().await;
 	suite.clicks_and_navigates().await;
@@ -23,6 +24,27 @@ pub async fn run(browser: Browser, serve: impl Fn(&str) -> Url) {
 	suite.has_or_refuses_each_ability().await;
 	suite.keeps_tabs_as_children().await;
 }
+
+/// What the suite asks of a page, declared for a provider holding its functions.
+pub(super) const FUNCTIONS: [PageFunction; 17] = [
+	SuiteFunctions::PLAIN,
+	SuiteFunctions::NOTHING,
+	SuiteFunctions::LATER,
+	SuiteFunctions::ECHO,
+	SuiteFunctions::TAG,
+	SuiteFunctions::THROW,
+	SuiteFunctions::REJECT,
+	SuiteFunctions::APPEND,
+	SuiteFunctions::HIDE,
+	SuiteFunctions::ATTRIBUTE,
+	SuiteFunctions::GLOBAL,
+	SuiteFunctions::SET_GLOBAL,
+	SuiteFunctions::MARKED_BY,
+	SuiteFunctions::CARET_TO_START,
+	SuiteFunctions::CARET,
+	SuiteFunctions::EDIT_TEXT,
+	SuiteFunctions::VIEWPORT,
+];
 
 /// The browser under test on an entity, and where its pages come from.
 struct PageSuite<Serve> {
@@ -176,13 +198,63 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		self.close(tab).await;
 	}
 
-	async fn calls_and_evaluates(&mut self) {
+	async fn calls_functions(&mut self) {
 		let (tab, page) = self.open("<h1>Example Domain</h1>").await;
+		let call = |function| page.call(Realm::Page, function, default());
+		// objects are plain data
+		call(SuiteFunctions::PLAIN).await.unwrap().xpect_eq(value!({
+			"count": 1, "items": [1, 2], "nested": {"flag": true}, "gone": null
+		}));
+		call(SuiteFunctions::NOTHING)
+			.await
+			.unwrap()
+			.xpect_eq(Value::Null);
+		// a promise is awaited
+		call(SuiteFunctions::LATER)
+			.await
+			.unwrap()
+			.xpect_eq(value!("later"));
+		// an argument arrives as it was given
+		let args =
+			value!({"text": "a \"quote\"", "list": [1, 2.5, null, true]});
+		page.call(Realm::Page, SuiteFunctions::ECHO, vec![
+			args.clone(),
+			"two".into(),
+		])
+		.await
+		.unwrap()
+		.xpect_eq(Value::List(vec![args, "two".into()]));
+		page.find("h1")
+			.await
+			.call(Realm::Page, SuiteFunctions::TAG, vec!["!".into()])
+			.await
+			.unwrap()
+			.xpect_eq(value!("H1!"));
+		// what one throws is an error
+		call(SuiteFunctions::THROW)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("boom");
+		call(SuiteFunctions::REJECT)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("bang");
+		self.close(tab).await;
+	}
+
+	async fn evaluates(&mut self) {
+		let (tab, page) = self.open("<h1>Example Domain</h1>").await;
+		if !page.supports(PageAbility::Evaluate) {
+			Self::refuses(page.evaluate("1").await, PageAbility::Evaluate);
+			return self.close(tab).await;
+		}
 		page.evaluate("document.querySelector('h1')?.textContent")
 			.await
 			.unwrap()
 			.xpect_eq(value!("Example Domain"));
-		// objects are plain data, a script's last statement its answer
+		// a script's last statement is its answer
 		page.evaluate(
 			"globalThis.count = 1; ({count, items: [1, 2], nested: {flag: true}, gone: null})",
 		)
@@ -202,51 +274,12 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		.await
 		.unwrap()
 		.xpect_eq(value!("later"));
-		// an argument arrives as it was given
-		let args =
-			value!({"text": "a \"quote\"", "list": [1, 2.5, null, true]});
-		page.call(
-			Realm::Page,
-			PageFunction::new(
-				"suite/arguments",
-				"function(first, second){ return [count, first, second]; }",
-			),
-			vec![args.clone(), "two".into()],
-		)
-		.await
-		.unwrap()
-		.xpect_eq(Value::List(vec![1.into(), args, "two".into()]));
-		page.find("h1")
-			.await
-			.call(
-				Realm::Page,
-				PageFunction::new(
-					"suite/element",
-					"async function(suffix){ return this.tagName + suffix; }",
-				),
-				vec!["!".into()],
-			)
-			.await
-			.unwrap()
-			.xpect_eq(value!("H1!"));
 		// what a script throws is an error
 		page.evaluate("(() => { throw new Error('boom') })()")
 			.await
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("boom");
-		page.call(
-			Realm::Page,
-			PageFunction::new(
-				"suite/reject",
-				"function(){ return Promise.reject(new Error('bang')); }",
-			),
-			default(),
-		)
-		.await
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("bang");
 		self.close(tab).await;
 	}
 
@@ -296,10 +329,12 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 			.xpect_eq(0);
 
 		// a find waits for what is yet to come
-		page.evaluate(
-			"setTimeout(() => document.body.append(Object.assign(\
-			 document.createElement('em'), {textContent: 'late'})), 100); null",
-		)
+		page.call(Realm::Page, SuiteFunctions::APPEND, vec![
+			"body".into(),
+			"em".into(),
+			"late".into(),
+			100.into(),
+		])
 		.await
 		.unwrap();
 		page.find("em").await.xpect_text("late").await;
@@ -341,11 +376,11 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		}
 
 		// text hidden is no text rendered
-		page.evaluate(
-			"document.querySelector('span').style.display = 'none'; null",
-		)
-		.await
-		.unwrap();
+		page.find("span")
+			.await
+			.call(Realm::Page, SuiteFunctions::HIDE, default())
+			.await
+			.unwrap();
 		page.locate(Locator::text("nested text"))
 			.await
 			.unwrap()
@@ -374,18 +409,16 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 			)
 			.await;
 		// the page's own scripts are lied to
-		page.evaluate("document.querySelector('p').getAttribute('title')")
+		page.find("p")
+			.await
+			.call(Realm::Page, SuiteFunctions::ATTRIBUTE, vec!["title".into()])
 			.await
 			.unwrap()
 			.xpect_eq(value!("a lie"));
 		if !page.supports(PageAbility::IsolatedRealm) {
 			Self::refuses(
-				page.call(
-					Realm::Beet,
-					PageFunction::new("suite/refused", "function(){}"),
-					default(),
-				)
-				.await,
+				page.call(Realm::Beet, SuiteFunctions::NOTHING, default())
+					.await,
 				PageAbility::IsolatedRealm,
 			);
 			Self::refuses(
@@ -400,29 +433,29 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		price.xpect_text("ten dollars").await;
 		page.title().await.unwrap().xpect_eq("Suite");
 		// neither world holds the other's globals, over one document
-		page.provider()
-			.evaluate(
-				Realm::Beet,
-				"globalThis.beets = 'beet'; typeof globalThis.theirs".into(),
-			)
-			.await
-			.unwrap()
-			.xpect_eq(value!("undefined"));
-		page.evaluate("typeof globalThis.beets")
-			.await
-			.unwrap()
-			.xpect_eq(value!("undefined"));
-		page.call(
-			Realm::Beet,
-			PageFunction::new(
-				"suite/realm",
-				"function(){ document.body.dataset.by = beets; }",
-			),
-			default(),
-		)
+		page.call(Realm::Beet, SuiteFunctions::SET_GLOBAL, vec![
+			"beets".into(),
+			"beet".into(),
+		])
 		.await
 		.unwrap();
-		page.evaluate("document.body.dataset.by")
+		for (realm, name) in [(Realm::Beet, "theirs"), (Realm::Page, "beets")] {
+			page.call(realm, SuiteFunctions::GLOBAL, vec![name.into()])
+				.await
+				.unwrap()
+				.xpect_eq(Value::Null);
+		}
+		page.call(Realm::Beet, SuiteFunctions::GLOBAL, vec!["beets".into()])
+			.await
+			.unwrap()
+			.xpect_eq(value!("beet"));
+		// and each writes where the other reads
+		page.find("body")
+			.await
+			.set_attribute("data-by", "beet")
+			.await
+			.unwrap();
+		page.call(Realm::Page, SuiteFunctions::MARKED_BY, default())
 			.await
 			.unwrap()
 			.xpect_eq(value!("beet"));
@@ -523,19 +556,12 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		// the caret at the start, where the click would otherwise leave it in a
 		// wide field
 		input
-			.call(
-				Realm::Page,
-				PageFunction::new(
-					"suite/caret",
-					"function(){ this.setSelectionRange(0, 0); }",
-				),
-				default(),
-			)
+			.call(Realm::Page, SuiteFunctions::CARET_TO_START, default())
 			.await
 			.unwrap();
 		input.type_text(" Party").await.unwrap();
 		input.xpect_value("Garden Party").await;
-		page.evaluate("document.activeElement.selectionStart")
+		page.call(Realm::Page, SuiteFunctions::CARET, default())
 			.await
 			.unwrap()
 			.as_u64()
@@ -604,24 +630,29 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		// a locator that cannot be is refused before anything is watched
 		page.watch("li[").await.map(|_| ()).unwrap_err();
 
+		let append = |text: &str| {
+			let args =
+				vec!["#posts".into(), "li".into(), text.into(), Value::Null];
+			page.call(Realm::Page, SuiteFunctions::APPEND, args)
+		};
 		let mut changes = page.watch("#posts li").await.unwrap();
 		let first = Self::next(&mut changes).await;
 		Self::reads(&page, &first, "one").await;
-		page.evaluate(
-			"document.querySelector('p').textContent = 'still not a post';\
-			 document.querySelector('#posts').append(Object.assign(\
-			 document.createElement('li'), {textContent: 'two'}))",
-		)
-		.await
-		.unwrap();
+		page.find("p")
+			.await
+			.set_inner_text("still not a post")
+			.await
+			.unwrap();
+		append("two").await.unwrap();
 		let second = Self::next(&mut changes).await;
 		matches!(second, PageChange::Added(_)).xpect_true();
 		Self::reads(&page, &second, "two").await;
-		page.evaluate(
-			"document.querySelector('#posts li').firstChild.data = 'one, edited'",
-		)
-		.await
-		.unwrap();
+		page.element(first.node().clone())
+			.call(Realm::Page, SuiteFunctions::EDIT_TEXT, vec![
+				"one, edited".into(),
+			])
+			.await
+			.unwrap();
 		Self::next(&mut changes)
 			.await
 			.xpect_eq(PageChange::TextChanged(first.node().clone()));
@@ -630,11 +661,7 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		// the page's next document is watched too
 		let next = self.page_url("Next", r#"<ul id="posts"></ul>"#);
 		page.navigate(&next.to_string()).await.unwrap();
-		page.evaluate(
-			"document.querySelector('#posts').innerHTML = '<li>three</li>'",
-		)
-		.await
-		.unwrap();
+		append("three").await.unwrap();
 		let third = Self::next(&mut changes).await;
 		matches!(third, PageChange::Added(_)).xpect_true();
 		Self::reads(&page, &third, "three").await;
@@ -673,18 +700,10 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		let png = |shot: &bytes::Bytes| {
 			shot.starts_with(&[0x89, b'P', b'N', b'G']).xpect_true();
 		};
-		match page.supports(PageAbility::Evaluate) {
-			true => {
-				page.evaluate("1 + 1").await.unwrap().xpect_eq(value!(2));
-			}
-			false => {
-				Self::refuses(page.evaluate("1").await, PageAbility::Evaluate)
-			}
-		}
 		match page.supports(PageAbility::Viewport) {
 			true => {
 				page.set_viewport(640, 480).await.unwrap();
-				page.evaluate("[innerWidth, innerHeight]")
+				page.call(Realm::Page, SuiteFunctions::VIEWPORT, default())
 					.await
 					.unwrap()
 					.xpect_eq(value!([640, 480]));
@@ -811,4 +830,78 @@ impl<Serve: Fn(&str) -> Url> PageSuite<Serve> {
 		// its page has nothing left to answer with
 		page.title().await.unwrap_err();
 	}
+}
+
+/// The [`FUNCTIONS`] the suite asks of a page.
+struct SuiteFunctions;
+
+impl SuiteFunctions {
+	const PLAIN: PageFunction = PageFunction::new(
+		"suite/plain",
+		"function(){ return {count: 1, items: [1, 2], nested: {flag: true}, gone: null}; }",
+	);
+	const NOTHING: PageFunction =
+		PageFunction::new("suite/nothing", "function(){}");
+	const LATER: PageFunction = PageFunction::new(
+		"suite/later",
+		"function(){ return new Promise(done => setTimeout(() => done('later'), 5)); }",
+	);
+	const ECHO: PageFunction =
+		PageFunction::new("suite/echo", "function(...args){ return args; }");
+	const TAG: PageFunction = PageFunction::new(
+		"suite/tag",
+		"async function(suffix){ return this.tagName + suffix; }",
+	);
+	const THROW: PageFunction = PageFunction::new(
+		"suite/throw",
+		"function(){ throw new Error('boom'); }",
+	);
+	const REJECT: PageFunction = PageFunction::new(
+		"suite/reject",
+		"function(){ return Promise.reject(new Error('bang')); }",
+	);
+	const APPEND: PageFunction = PageFunction::new(
+		"suite/append",
+		"function(parent, tag, textContent, delay){
+			const add = () => document.querySelector(parent)
+				.append(Object.assign(document.createElement(tag), {textContent}));
+			if (delay) setTimeout(add, delay); else add();
+		}",
+	);
+	const HIDE: PageFunction = PageFunction::new(
+		"suite/hide",
+		"function(){ this.style.display = 'none'; }",
+	);
+	const ATTRIBUTE: PageFunction = PageFunction::new(
+		"suite/attribute",
+		"function(name){ return this.getAttribute(name); }",
+	);
+	const GLOBAL: PageFunction = PageFunction::new(
+		"suite/global",
+		"function(name){ return globalThis[name]; }",
+	);
+	const SET_GLOBAL: PageFunction = PageFunction::new(
+		"suite/set-global",
+		"function(name, value){ globalThis[name] = value; }",
+	);
+	const MARKED_BY: PageFunction = PageFunction::new(
+		"suite/marked-by",
+		"function(){ return document.body.dataset.by; }",
+	);
+	const CARET_TO_START: PageFunction = PageFunction::new(
+		"suite/caret-to-start",
+		"function(){ this.setSelectionRange(0, 0); }",
+	);
+	const CARET: PageFunction = PageFunction::new(
+		"suite/caret",
+		"function(){ return document.activeElement.selectionStart; }",
+	);
+	const EDIT_TEXT: PageFunction = PageFunction::new(
+		"suite/edit-text",
+		"function(text){ this.firstChild.data = text; }",
+	);
+	const VIEWPORT: PageFunction = PageFunction::new(
+		"suite/viewport",
+		"function(){ return [innerWidth, innerHeight]; }",
+	);
 }

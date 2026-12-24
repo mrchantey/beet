@@ -274,6 +274,21 @@ impl Session {
 		Ok(())
 	}
 
+	/// Install the unpacked browser extension in `folder` until the browser
+	/// closes, answering the id its pages are served under.
+	pub async fn install_extension(&self, folder: &AbsPath) -> Result<SmolStr> {
+		self.command(
+			"webExtension.install",
+			value!({
+				"extensionData": { "type": "path", "path": folder.as_str() }
+			}),
+		)
+		.await?["result"]["extension"]
+			.as_str()?
+			.xinto::<SmolStr>()
+			.xok()
+	}
+
 	/// Connect to the BiDi websocket and spawn its socket pump, holding
 	/// `profile`, the browser profile the session made for itself, until its
 	/// last clone drops.

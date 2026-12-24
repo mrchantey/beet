@@ -27,10 +27,17 @@ mod worker_entry;
 #[cfg(all(target_arch = "wasm32", feature = "web_sw"))]
 mod sw_entry;
 
+// a browser extension's background: the world kept running. See
+// [`extension_entry`].
+#[cfg(all(target_arch = "wasm32", feature = "web_extension"))]
+mod extension_entry;
+
 pub mod prelude {
 	pub use crate::cli_app::*;
 	#[cfg(not(target_arch = "wasm32"))]
 	pub use crate::commands::*;
+	#[cfg(all(target_arch = "wasm32", feature = "web_extension"))]
+	pub use crate::extension_entry::*;
 	#[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
 	pub use crate::render::*;
 	#[cfg(all(target_arch = "wasm32", feature = "web_sw"))]

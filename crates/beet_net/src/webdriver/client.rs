@@ -84,6 +84,9 @@ pub struct NewSessionOptions {
 	/// `--enable-unsafe-webgpu` (pair with `disable_gpu: false`) for a
 	/// WebGPU-granting headless chrome.
 	extra_args: Vec<String>,
+	/// The unpacked browser extensions installed as the session opens, each
+	/// the folder holding its `manifest.json`.
+	extensions: Vec<AbsPath>,
 	/// A profile directory to run the browser on, so cookies, storage and
 	/// logins outlive the session: chrome's `--user-data-dir`, firefox's
 	/// `-profile`. Created owner-only if missing, since a profile holds
@@ -101,6 +104,7 @@ impl Default for NewSessionOptions {
 			disable_gpu: true,
 			audio_output: false,
 			extra_args: Vec::new(),
+			extensions: Vec::new(),
 			user_data_dir: None,
 		}
 	}
@@ -196,6 +200,12 @@ impl Client {
 				if let Some(dir) = profile {
 					args.push(format!("--user-data-dir={dir}"));
 				}
+				if !opts.extensions.is_empty() {
+					// what `webExtension.install` is refused without
+					args.push(
+						"--enable-unsafe-extension-debugging".to_string(),
+					);
+				}
 				args.extend(opts.extra_args.iter().cloned());
 				always_match.insert(
 					"goog:chromeOptions",
@@ -242,8 +252,17 @@ impl Client {
 			res["value"]["capabilities"]["webSocketUrl"].as_str()?;
 
 		let driver_url = self.base_url();
-		Session::connect(&driver_url, session_id, socket_url, owned_profile)
-			.await
+		let session = Session::connect(
+			&driver_url,
+			session_id,
+			socket_url,
+			owned_profile,
+		)
+		.await?;
+		for extension in &opts.extensions {
+			session.install_extension(extension).await?;
+		}
+		session.xok()
 	}
 }
 

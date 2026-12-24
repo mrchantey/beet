@@ -1,0 +1,61 @@
+// A page's half of the extension, in the isolated world the page cannot see: the
+// nodes the extension has named and what it has pressed. The build writes in the
+// three functions it shares with every other provider.
+globalThis.beet ??= (() => {
+	const plain = BEET_PLAIN;
+	const findText = BEET_FIND_TEXT;
+	const synthetic = BEET_SYNTHETIC_INPUT;
+	// names this document alone, so a node of the last is never taken for one here
+	const key = [...crypto.getRandomValues(new Uint32Array(2))].map((part) => part.toString(36)).join("");
+	const nodes = new Map();
+	const ids = new WeakMap();
+	const pressed = {};
+	const nodeRef = (node) => {
+		let id = ids.get(node);
+		if (!id) {
+			id = `${key}-${nodes.size + 1}`;
+			ids.set(node, id);
+			nodes.set(id, new WeakRef(node));
+		}
+		return id;
+	};
+	const node = (id) => {
+		const held = nodes.get(id)?.deref();
+		if (!held) throw Object.assign(new Error("the node's document has gone"), { stale: true });
+		return held;
+	};
+	const locate = ({ css, text }, within, limit) => {
+		const root = within == null ? null : node(within);
+		const found = css == null
+			? findText(text, root, limit ?? Infinity)
+			: [...(root ?? document).querySelectorAll(css)];
+		return found.slice(0, limit ?? Infinity);
+	};
+	const call = async (func, self, args) => {
+		try {
+			const bound = self == null ? undefined : node(self);
+			return `{"ok":${plain(await func.apply(bound, args))}}`;
+		} catch (err) {
+			return JSON.stringify({ err: String(err), stale: !!err?.stale });
+		}
+	};
+	// a watch listens for as long as its port is open, closed as the page is left:
+	// a browser keeping the page to come back to would otherwise keep it open
+	(globalThis.browser ?? chrome).runtime.onConnect.addListener((port) => {
+		const observer = new MutationObserver(() => port.postMessage(null));
+		observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+		const leave = () => { observer.disconnect(); port.disconnect(); };
+		addEventListener("pagehide", leave, { once: true });
+		port.onDisconnect.addListener(() => {
+			removeEventListener("pagehide", leave);
+			observer.disconnect();
+		});
+	});
+	return {
+		key,
+		call,
+		locate: (...args) => locate(...args).map(nodeRef),
+		look: (locator) => locate(locator).map((found) => [nodeRef(found), found.textContent]),
+		input: (action, value) => synthetic(pressed, action, value),
+	};
+})();

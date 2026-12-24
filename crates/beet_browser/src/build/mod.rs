@@ -1,0 +1,11 @@
+//! The build of a package's extension: a folder a browser loads.
+
+mod extension_build;
+mod extension_scripts;
+mod manifest;
+#[cfg(all(test, feature = "webdriver"))]
+mod page_suite_test;
+
+pub use extension_build::*;
+pub use extension_scripts::*;
+pub use manifest::*;
