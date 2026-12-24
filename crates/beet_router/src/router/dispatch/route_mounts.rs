@@ -121,7 +121,14 @@ mod test {
 			.unwrap()
 			.value
 			.into_body();
-		PackageSurface::read(&repo, &body).await.unwrap().unwrap()
+		let files = FolderStore::new(repo.clone())
+			.files_of(&body)
+			.await
+			.unwrap();
+		PackageSurface::read(&repo, &body, &files)
+			.await
+			.unwrap()
+			.unwrap()
 	}
 
 	/// What a dependent sees change as the exported `Admin.bsx` and the

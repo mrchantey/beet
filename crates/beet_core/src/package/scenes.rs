@@ -1,6 +1,6 @@
-//! What a compiled scene carries and what its package record says of it:
-//! [`Imports`], the scene meta beside [`DocumentSchema`]; [`Scenes`] and
-//! [`LoadSets`], the package meta; the instance's [`LoadRoot`] and
+//! What a compiled scene carries and what its package says of it:
+//! [`Imports`], the scene meta beside [`DocumentSchema`]; the [`SceneRef`]
+//! and [`LoadSet`] its folder lists it with; the instance's [`LoadRoot`] and
 //! [`Preload`]; and [`ReflectLazyReferences`], a type whose references are
 //! lazy edges.
 use crate::prelude::*;
@@ -10,7 +10,7 @@ use bevy::reflect::CreateTypeData;
 /// `org.beet.core#imports`, on scene meta: every path this document references
 /// through a [`DocPath`] in any component, package absolute with its
 /// extension, and how it reaches each. Which of them are documents is the
-/// package's business ([`LoadSets`]), so the meta stays a function of the
+/// package's business ([`LoadSet`]), so the meta stays a function of the
 /// document alone. Written by the compiler, which finds every reference by its
 /// type.
 #[derive(
@@ -113,37 +113,51 @@ impl<T> CreateTypeData<T> for ReflectLazyReferences {
 	fn create_type_data(_input: ()) -> Self { Self }
 }
 
-/// `org.beet.core#scenes`, on a package record: every document of the
-/// package, sub packages excluded, keyed by its path in `Files`.
+/// A scene record by content alone: what names it in a [`FolderRecord`], the
+/// same bytes in whichever repo the folder is copied to.
 #[derive(
-	Debug,
-	Default,
-	Clone,
-	PartialEq,
-	Eq,
-	Component,
-	Reflect,
-	LexiconDef,
-	Serialize,
-	Deserialize,
+	Debug, Clone, PartialEq, Eq, Hash, Reflect, Serialize, Deserialize,
 )]
-#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct Scenes(pub BTreeMap<FwdPath, SceneRef>);
+#[reflect(Serialize, Deserialize)]
+pub struct SceneKey {
+	/// The cid of the scene's body, the scene record's rkey and what a load
+	/// set names it by.
+	pub body: Cid,
+	/// The scene record's cid, what a loader verifies a fetch against.
+	pub cid: Cid,
+}
 
-/// A document of a package record or a release: its content-keyed scene
-/// record, its metadata, and the heads of the Automerge document it was
+impl SceneKey {
+	/// The key of the scene record `record` names.
+	///
+	/// ## Errors
+	/// Errors when the record's rkey is no cid.
+	pub fn of(record: &StrongRef) -> Result<Self> {
+		Self {
+			body: Cid::parse(record.uri.rkey().as_str())?,
+			cid: record.cid.clone(),
+		}
+		.xok()
+	}
+
+	/// The rkey the scene record lives at.
+	pub fn rkey(&self) -> Rkey { Rkey::from(&self.body) }
+}
+
+/// A document of a compiled package: its content-keyed scene record, its
+/// metadata, and the heads of the Automerge document it was
 /// compiled from, empty when it was not one. Where the document stands in a
 /// branch is said here, never on the scene record, which is content shared
 /// by any number of branches and releases.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
 #[reflect(Serialize, Deserialize)]
 pub struct SceneRef {
-	/// The scene record as it was, what a loader verifies a fetch against.
-	pub record: StrongRef,
+	/// The scene record.
+	pub record: SceneKey,
 	/// The document's metadata, each frontmatter component of its scene record
 	/// (its title, dates, order) keyed by def id, copied here so anything listing
 	/// a package's documents, a router's pages or a file explorer, reads them
-	/// all with the package record and fetches no scene. Empty for a document
+	/// all with its folders and fetches no scene. Empty for a document
 	/// declaring none.
 	#[serde(default, skip_serializing_if = "Map::is_empty")]
 	#[reflect(@OnMissing::Zero)]
@@ -157,7 +171,7 @@ pub struct SceneRef {
 	/// release holds in the document's place. Absent where nothing patches
 	/// the document, and on a release, whose scenes are already resolved.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub patched: Option<StrongRef>,
+	pub patched: Option<SceneKey>,
 }
 
 /// `org.beet.scene#link`: one exact scene record, the member of a standard
@@ -182,16 +196,10 @@ pub struct SceneLink {
 }
 
 impl SceneLink {
-	/// The copy of `record`, a scene record wherever it was compiled, that a
-	/// publish puts in `did`'s public repo: the same rkey and the same cid,
-	/// since a scene record is the same bytes wherever it lives.
-	pub fn published(record: &StrongRef, did: Did) -> Self {
+	/// The scene `record` names as a publish holds it in `did`'s public repo.
+	pub fn published(record: &SceneKey, did: Did) -> Self {
 		Self {
-			uri: AtUri::new(
-				did,
-				SceneRecord::COLLECTION,
-				record.uri.rkey().clone(),
-			),
+			uri: AtUri::new(did, SceneRecord::COLLECTION, record.rkey()),
 			cid: record.cid.clone(),
 		}
 	}
@@ -210,15 +218,6 @@ impl SceneLink {
 }
 
 impl SceneRef {
-	/// The cid of the scene's body, the scene record's rkey and what a load
-	/// set names it by.
-	///
-	/// ## Errors
-	/// Errors when the record's rkey is no cid.
-	pub fn body_cid(&self) -> Result<Cid> {
-		Cid::parse(self.record.uri.rkey().as_str())
-	}
-
 	/// The document resolved, as a release holds it: its
 	/// [`patched`](Self::patched) scene in its place where its branch patches
 	/// it.
@@ -234,68 +233,10 @@ impl SceneRef {
 	}
 }
 
-impl LoadSets {
-	/// These load sets as [`SceneRef::resolved`] repoints the documents of
-	/// `scenes`: each scene a patched document resolves to joins every set naming the scene it
-	/// was compiled to, which stays only where an unpatched document still
-	/// shows it.
-	///
-	/// ## Errors
-	/// Errors when a record's rkey is no cid.
-	pub fn resolved(mut self, scenes: &Scenes) -> Result<Self> {
-		let mut patched = Vec::new();
-		let mut kept = Vec::new();
-		for scene in scenes.0.values() {
-			match &scene.patched {
-				Some(resolved) => patched.push((
-					scene.body_cid()?,
-					Cid::parse(resolved.uri.rkey().as_str())?,
-				)),
-				None => kept.push(scene.body_cid()?),
-			}
-		}
-		for set in self.0.values_mut() {
-			let mut next = Vec::with_capacity(set.scenes.len());
-			for cid in &set.scenes {
-				if !patched.iter().any(|(compiled, _)| compiled == cid)
-					|| kept.contains(cid)
-				{
-					next.push(cid.clone());
-				}
-				for (_, resolved) in
-					patched.iter().filter(|(compiled, _)| compiled == cid)
-				{
-					if !next.contains(resolved) {
-						next.push(resolved.clone());
-					}
-				}
-			}
-			set.scenes = next;
-		}
-		self.xok()
-	}
-}
-
-/// `org.beet.core#loadSets`, on a package record: per document, everything
-/// one round trip fetches when that document is a load root, its closure
-/// through eager and preload [`Imports`] stopping at a lazy one, whose target
-/// fetches its own set when the instance activates.
-#[derive(
-	Debug,
-	Default,
-	Clone,
-	PartialEq,
-	Eq,
-	Component,
-	Reflect,
-	LexiconDef,
-	Serialize,
-	Deserialize,
-)]
-#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct LoadSets(pub BTreeMap<FwdPath, LoadSet>);
-
-/// One document's load set.
+/// One document's load set: everything one round trip fetches when the
+/// document is a load root, its closure through eager and preload
+/// [`Imports`] stopping at a lazy one, whose target fetches its own set when
+/// the instance activates.
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
 )]

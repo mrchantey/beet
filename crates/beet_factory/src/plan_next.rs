@@ -25,7 +25,9 @@ pub fn PlanNexts(
 ) -> Result<impl Bundle> {
 	let cx = stack.current();
 	let linked = linked.get(cx.route())?;
-	let plans = PlanIndex::started(linked.package().scenes().0.keys());
+	let plans = PlanIndex::started(
+		linked.package().files().scenes().map(|(path, _)| path),
+	);
 	if plans.is_empty() {
 		return rsx! { <p>"No plan is started."</p> }.xok();
 	}

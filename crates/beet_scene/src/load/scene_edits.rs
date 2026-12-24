@@ -27,29 +27,26 @@ impl LinkedPackage {
 	/// reaching the document, the package meta, the document's frontmatter
 	/// and what the patches raise ([`CompileWarning`]), each instance they
 	/// leave failing among them, written whatever the check finds. The
-	/// record is written only if no other write moves it between its read
-	/// and this write. Answers the content id the document now shows
-	/// ([`LoadedPackage::scene`]).
+	/// record is written only as it was read: where another write moved it
+	/// since, everything is derived again from what that write left. Answers
+	/// the content id the document now shows ([`LoadedPackage::scene`]).
 	///
 	/// Every runtime reading the package hears the change as any store
 	/// change, and reloads the instances not already showing the edit.
 	///
 	/// ## Errors
 	/// Errors for a release, which is never patched in place, when `path` is
-	/// no document of the package, when the edit makes a change no patch
-	/// spells (ie an entity keyed as a release mints), and when another
-	/// write moves the package record between its read and this write
-	/// ([`RecordConflict`]).
+	/// no document of the package, and when the edit makes a change no patch
+	/// spells (ie an entity keyed as a release mints).
 	pub async fn write_patches(
 		&self,
 		parsers: &DocParsers,
 		path: &FwdPath,
 		edited: &SceneBody,
 	) -> Result<Cid> {
-		let mut record = BranchRecordEdit::read(self).await?;
+		let record = BranchRecordEdit::read(self).await?;
 		let compiled = record.scene(path)?;
-		let scenes = record.body.get::<Scenes>()?;
-		let body = self.scene_body(&scenes, path).await?;
+		let body = self.scene_body(&record.files, path).await?;
 		let pds = self.loader().pds();
 		let mut patches = BranchPatches::read(pds, &record.branch).await?;
 		let held = patches.of(path).to_vec();
@@ -99,7 +96,7 @@ impl LinkedPackage {
 		let mut spelled = HashSet::<Rkey>::default();
 		for patch in diff.patches {
 			let patch = PatchRecord::from(patch)
-				.with_made_against(compiled.record.clone())
+				.with_made_against(pds.scene_ref(&compiled.record))
 				.with_branch(record.branch.clone());
 			let rkey = patch.rkey();
 			spelled.insert(rkey.clone());
@@ -126,26 +123,28 @@ impl LinkedPackage {
 		}
 		let wrote = !writes.is_empty();
 		// applied, then kept in the patches read, so they are listed once
-		for chunk in writes.chunks(Pds::MAX_WRITES) {
+		for batch in RecordWrite::batches_by(writes, |(write, _)| write) {
 			let written = pds
 				.apply_writes(
-					chunk.iter().map(|(write, _)| write.clone()).collect(),
+					batch.iter().map(|(write, _)| write.clone()).collect(),
 				)
 				.await?;
-			for (version, (write, patch)) in written.into_iter().zip(chunk) {
+			for (version, (write, patch)) in written.into_iter().zip(batch) {
 				match (version, patch) {
-					(Some(version), Some(patch)) => patches
-						.insert(StoredPatch::new(version, patch.clone()))?,
+					(Some(version), Some(patch)) => {
+						patches.insert(StoredPatch::new(version, patch))?
+					}
 					_ => patches.remove(write.rkey()),
 				}
 			}
 		}
 
 		if wrote {
-			record.derive(self, parsers, &patches, path).await?;
-			record.write().await?;
+			record
+				.settle(self, parsers, &mut patches, &[path.clone()])
+				.await?;
 		}
-		let shown = patches.shown(path, &compiled.body_cid()?);
+		let shown = patches.shown(path, &compiled.record.body);
 		debug!(
 			"`{path}` written as {} patches, shown as {shown}, in {}",
 			patches.of(path).len(),
@@ -154,19 +153,17 @@ impl LinkedPackage {
 		shown.xok()
 	}
 
-	/// The scene body `scenes` names at `path`, the scene its source
+	/// The scene body `files` names at `path`, the scene its source
 	/// compiles to, fetched through the loader.
 	async fn scene_body(
 		&self,
-		scenes: &Scenes,
+		files: &FileIndex,
 		path: &FwdPath,
 	) -> Result<SceneBody> {
-		let cid = scenes
-			.0
-			.get(path)
-			.ok_or_else(|| bevyhow!("`{path}` is no document of the package"))?
-			.body_cid()?;
-		let (bytes, _) = self.loader().blob(&cid, path).await?;
+		let scene = files.scene(path).ok_or_else(|| {
+			bevyhow!("`{path}` is no document of the package")
+		})?;
+		let (bytes, _) = self.loader().blob(&scene.record.body, path).await?;
 		MediaType::Postcard
 			.deserialize::<SceneBody>(&bytes)
 			.map_err(|err| bevyhow!("`{path}`: {err}"))
@@ -184,15 +181,13 @@ impl LinkedPackage {
 	///
 	/// ## Errors
 	/// Errors for a release, when the target names no document of the
-	/// package, when the patch would be orphaned or shadowed, and when
-	/// another write moves the package record between its read and this
-	/// write ([`RecordConflict`]).
+	/// package, and when the patch would be orphaned or shadowed.
 	pub async fn put_patch(
 		&self,
 		parsers: &DocParsers,
 		patch: PatchRecord,
 	) -> Result<KeptPatch> {
-		let mut record = BranchRecordEdit::read(self).await?;
+		let record = BranchRecordEdit::read(self).await?;
 		let pds = self.loader().pds();
 		let mut patches = BranchPatches::read(pds, &record.branch).await?;
 		let document = BranchPatches::document_of(patch.target())?;
@@ -214,17 +209,16 @@ impl LinkedPackage {
 			(_, op) => op.clone(),
 		};
 		let patch = PatchRecord::new(patch.target().clone(), op)
-			.with_made_against(compiled.record.clone())
+			.with_made_against(pds.scene_ref(&compiled.record))
 			.with_branch(record.branch.clone());
 
 		// what it would make of its scene beside the branch's others
-		let scenes = record.body.get::<Scenes>()?;
 		let bodies = match ScenePatch::steps_entered(patch.target()) {
 			0 => BTreeMap::from([(
 				document.clone(),
-				self.scene_body(&scenes, &document).await?,
+				self.scene_body(&record.files, &document).await?,
 			)]),
-			_ => self.scene_bodies(&scenes).await?,
+			_ => self.scene_bodies(&record.files).await?,
 		};
 		let mut trial = patches.clone();
 		trial.insert(StoredPatch::new(
@@ -258,17 +252,13 @@ impl LinkedPackage {
 		if let Some(Some(version)) = written.into_iter().next() {
 			patches.insert(StoredPatch::new(version, patch))?;
 		}
-		record.derive(self, parsers, &patches, &document).await?;
-		let kept = record
-			.body
-			.try_get::<KeptPatches>()?
-			.unwrap_or_default()
+		record
+			.settle(self, parsers, &mut patches, &[document])
+			.await?
 			.0
 			.into_iter()
 			.find(|kept| kept.record.uri.rkey() == &rkey)
-			.ok_or_else(|| bevyhow!("the patch at `{rkey}` was not kept"))?;
-		record.write().await?;
-		kept.xok()
+			.ok_or_else(|| bevyhow!("the patch at `{rkey}` was not kept"))
 	}
 
 	/// The write putting `patch` at its key, an update where `exists`.
@@ -295,15 +285,13 @@ impl LinkedPackage {
 	/// does. Answers how many patches were discarded.
 	///
 	/// ## Errors
-	/// Errors for a release, when `target` names no patch, and when another
-	/// write moves the package record between its read and this write
-	/// ([`RecordConflict`]).
+	/// Errors for a release, and when `target` names no patch.
 	pub async fn discard_patches(
 		&self,
 		parsers: &DocParsers,
 		target: &str,
 	) -> Result<usize> {
-		let mut record = BranchRecordEdit::read(self).await?;
+		let record = BranchRecordEdit::read(self).await?;
 		let pds = self.loader().pds();
 		let patches = BranchPatches::read(pds, &record.branch).await?;
 		let (document, discarded) = match target.contains('#') {
@@ -326,22 +314,21 @@ impl LinkedPackage {
 		if discarded.is_empty() {
 			bevybail!("`{target}` holds no patch to discard");
 		}
-		let writes = discarded
-			.iter()
-			.map(|stored| RecordWrite::Delete {
+		for batch in RecordWrite::batches(discarded.iter().map(|stored| {
+			RecordWrite::Delete {
 				collection: PatchRecord::COLLECTION,
 				rkey: stored.record().uri.rkey().clone(),
-			})
-			.collect::<Vec<_>>();
-		for chunk in writes.chunks(Pds::MAX_WRITES) {
-			pds.apply_writes(chunk.to_vec()).await?;
+			}
+		})) {
+			pds.apply_writes(batch).await?;
 		}
 		let mut patches = patches;
 		for stored in &discarded {
 			patches.remove(stored.record().uri.rkey());
 		}
-		record.derive(self, parsers, &patches, &document).await?;
-		record.write().await?;
+		record
+			.settle(self, parsers, &mut patches, &[document.clone()])
+			.await?;
 		debug!(
 			"{} patches to `{document}` discarded in {}",
 			discarded.len(),
@@ -359,15 +346,14 @@ impl LinkedPackage {
 	/// many were adopted.
 	///
 	/// ## Errors
-	/// Errors for a release, when a patch targets no document of the
-	/// package, and when another write moves the package record between
-	/// its read and this write ([`RecordConflict`]).
+	/// Errors for a release, and when a patch targets no document of the
+	/// package.
 	pub async fn adopt_patches(
 		&self,
 		parsers: &DocParsers,
 		records: &Records,
 	) -> Result<usize> {
-		let mut record = BranchRecordEdit::read(self).await?;
+		let record = BranchRecordEdit::read(self).await?;
 		let pds = self.loader().pds();
 		let mut patches = BranchPatches::read(pds, &record.branch).await?;
 		let held = records.patches().await?;
@@ -377,7 +363,7 @@ impl LinkedPackage {
 			held.layer() == Layer::User
 				&& held.patch().target().def() == Some(&inline)
 		}) {
-			true => self.scene_bodies(&record.body.get::<Scenes>()?).await?,
+			true => self.scene_bodies(&record.files).await?,
 			false => default(),
 		};
 		let mut adopting = Vec::new();
@@ -421,7 +407,9 @@ impl LinkedPackage {
 			let patch = held
 				.patch()
 				.clone()
-				.with_made_against(record.scene(&document)?.record.clone())
+				.with_made_against(
+					pds.scene_ref(&record.scene(&document)?.record),
+				)
 				.with_branch(record.branch.clone());
 			let rkey = patch.rkey();
 			let exists = patches
@@ -433,22 +421,21 @@ impl LinkedPackage {
 				documents.push(document);
 			}
 		}
-		for chunk in writes.chunks(Pds::MAX_WRITES) {
+		for batch in RecordWrite::batches_by(writes, |(write, _)| write) {
 			let written = pds
 				.apply_writes(
-					chunk.iter().map(|(write, _)| write.clone()).collect(),
+					batch.iter().map(|(write, _)| write.clone()).collect(),
 				)
 				.await?;
-			for (version, (_, patch)) in written.into_iter().zip(chunk) {
+			for (version, (_, patch)) in written.into_iter().zip(batch) {
 				if let Some(version) = version {
-					patches.insert(StoredPatch::new(version, patch.clone()))?;
+					patches.insert(StoredPatch::new(version, patch))?;
 				}
 			}
 		}
-		for document in &documents {
-			record.derive(self, parsers, &patches, document).await?;
-		}
-		record.write().await?;
+		record
+			.settle(self, parsers, &mut patches, &documents)
+			.await?;
 		let below_session = records.clone().without_session();
 		for held in &adopting {
 			below_session.remove_patch(held.patch().target()).await?;
@@ -471,7 +458,6 @@ impl LinkedPackage {
 	/// does not read.
 	pub async fn patch_report(&self) -> Result<Vec<PatchReport>> {
 		let record = BranchRecordEdit::read(self).await?;
-		let scenes = record.body.try_get::<Scenes>()?.unwrap_or_default();
 		record
 			.body
 			.try_get::<KeptPatches>()?
@@ -482,10 +468,10 @@ impl LinkedPackage {
 				let patch = kept.read()?;
 				let document = BranchPatches::document_of(patch.target())?;
 				PatchReport {
-					resolved_against: scenes
-						.0
-						.get(&document)
-						.map(|scene| scene.record.clone()),
+					resolved_against: record
+						.files
+						.scene(&document)
+						.map(|scene| record.pds.scene_ref(&scene.record)),
 					document,
 					stored: StoredPatch::new(kept.record, patch),
 					status: kept.status,
@@ -495,20 +481,26 @@ impl LinkedPackage {
 			.collect()
 	}
 
-	/// The compiled body of every document of `scenes`, which a patch
+	/// The compiled body of every document of `files`, which a patch
 	/// entering an instance may reach.
 	///
 	/// ## Errors
 	/// Errors when a scene does not fetch.
 	pub(crate) async fn scene_bodies(
 		&self,
-		scenes: &Scenes,
+		files: &FileIndex,
 	) -> Result<BTreeMap<FwdPath, SceneBody>> {
-		let mut bodies = BTreeMap::new();
-		for path in scenes.0.keys() {
-			bodies.insert(path.clone(), self.scene_body(scenes, path).await?);
-		}
-		bodies.xok()
+		async_ext::try_join_all_bounded(
+			BlobStore::GET_ALL_CONCURRENCY,
+			files.scenes().map(async |(path, _)| {
+				(path.clone(), self.scene_body(files, path).await?)
+					.xok::<BevyError>()
+			}),
+		)
+		.await?
+		.into_iter()
+		.collect::<BTreeMap<_, _>>()
+		.xok()
 	}
 }
 
@@ -568,12 +560,16 @@ impl core::fmt::Display for PatchReport {
 /// place, then written only if nothing moved it since the read.
 struct BranchRecordEdit {
 	pds: Pds,
-	rkey: Rkey,
+	folders: FolderStore,
 	/// The branch the record is of, which its patches name.
 	branch: BranchName,
-	/// The cid read, the write's precondition.
-	read: Cid,
+	/// The version read, the write's precondition.
+	read: StrongRef,
 	body: EntityBodyRecord,
+	/// The tree as it was read.
+	tree: FolderTree,
+	/// Every file, a document's scene and load set moved as it is derived.
+	files: FileIndex,
 }
 
 impl BranchRecordEdit {
@@ -591,26 +587,65 @@ impl BranchRecordEdit {
 		};
 		let pds = linked.loader().pds().clone();
 		let rkey = package.variant().rkey(name);
-		let record = pds
-			.get::<PackageRecord>(&rkey)
+		let folders = linked.loader().folders().clone();
+		let found = folders
+			.read(&PackageRecord::COLLECTION, &rkey)
 			.await?
 			.ok_or_else(|| bevyhow!("`{}` is gone", package.record().uri))?;
 		Self {
 			pds,
-			rkey,
+			folders,
 			branch: branch.clone(),
-			read: record.cid.clone(),
-			body: record.value.into_body(),
+			read: found.record,
+			body: found.body,
+			files: found.tree.files.clone(),
+			tree: found.tree,
 		}
 		.xok()
 	}
 
-	/// The scene the record names at `path`, what its source compiles to.
+	/// How many times a rewrite another write beat is derived again: each
+	/// time, another write landed.
+	const MAX_ATTEMPTS: usize = 16;
+
+	/// Derive the record again over `patches`, already written, each of
+	/// `touched` a document they moved, and write it, answering the patches
+	/// it keeps. Where another write moved the record since it was read,
+	/// both the record and the patches are read again and it is derived from
+	/// those, so neither write is lost.
+	async fn settle(
+		mut self,
+		linked: &LinkedPackage,
+		parsers: &DocParsers,
+		patches: &mut BranchPatches,
+		touched: &[FwdPath],
+	) -> Result<KeptPatches> {
+		for attempt in 1.. {
+			for document in touched {
+				self.derive(linked, parsers, patches, document).await?;
+			}
+			let kept = self.body.try_get::<KeptPatches>()?.unwrap_or_default();
+			match self.write().await {
+				Ok(()) => return kept.xok(),
+				Err(err)
+					if RecordConflict::of(&err).is_some()
+						&& attempt < Self::MAX_ATTEMPTS =>
+				{
+					self = Self::read(linked).await?;
+					*patches =
+						BranchPatches::read(&self.pds, &self.branch).await?;
+				}
+				Err(err) => return Err(err),
+			}
+		}
+		unreachable!("the last attempt answers")
+	}
+
+	/// The scene the package names at `path`, what its source compiles to.
 	fn scene(&self, path: &FwdPath) -> Result<SceneRef> {
-		self.body
-			.get::<Scenes>()?
-			.0
-			.remove(path)
+		self.files
+			.scene(path)
+			.cloned()
 			.ok_or_else(|| bevyhow!("`{path}` is no document of the package"))
 	}
 
@@ -627,12 +662,11 @@ impl BranchRecordEdit {
 		patches: &BranchPatches,
 		touched: &FwdPath,
 	) -> Result {
-		let scenes = self.body.get::<Scenes>()?;
-		let mut set = self.scene_set().await?;
+		let mut set = self.scene_set(linked.loader()).await?;
 		let patched_paths = patches
 			.documents()
 			.map(|(path, _)| path.clone())
-			.filter(|path| scenes.0.contains_key(path))
+			.filter(|path| self.files.scene(path).is_some())
 			.collect::<Vec<_>>();
 		// the compiled scene of every patched document and every reader
 		let readers = set.patched_readers(&patched_paths);
@@ -641,12 +675,12 @@ impl BranchRecordEdit {
 			if !bodies.contains_key(path) {
 				bodies.insert(
 					path.clone(),
-					linked.scene_body(&scenes, path).await?,
+					linked.scene_body(&self.files, path).await?,
 				);
 			}
 		}
 		if patches.enters_instances() {
-			bodies.extend(linked.scene_bodies(&scenes).await?);
+			bodies.extend(linked.scene_bodies(&self.files).await?);
 		}
 		let compiled = patched_paths
 			.iter()
@@ -664,17 +698,20 @@ impl BranchRecordEdit {
 
 		// each patched scene resolved, written beside it
 		let mut resolved = patched.write(&self.pds).await?;
-		let mut scenes = scenes;
-		for (path, scene) in scenes.0.iter_mut() {
+		for (path, file) in self.files.0.iter_mut() {
+			let Some(scene) = &mut file.scene else {
+				continue;
+			};
 			scene.patched = resolved.remove(path);
+			if path == touched
+				&& let Some(record) = set.records.get(path)
+			{
+				scene.meta = SceneMetaHoist::frontmatter(
+					&parsers.types().read(),
+					record,
+				);
+			}
 		}
-		if let (Some(scene), Some(record)) =
-			(scenes.0.get_mut(touched), set.records.get(touched))
-		{
-			scene.meta =
-				SceneMetaHoist::frontmatter(&parsers.types().read(), record);
-		}
-		self.body.insert(&scenes)?;
 		self.relink_load_sets(&set, touched)?;
 		let derived =
 			self.derive_package_meta(parsers.types(), &mut set, linked);
@@ -729,29 +766,12 @@ impl BranchRecordEdit {
 	}
 
 	/// Every scene record the record names, with the package's files.
-	async fn scene_set(&self) -> Result<SceneSet> {
+	async fn scene_set(&self, loader: &PackageLoader) -> Result<SceneSet> {
 		// every record in parallel, a round trip as a load set's is
-		let reads = self
-			.body
-			.get::<Scenes>()?
-			.0
-			.into_iter()
-			.map(|(document, scene_ref)| {
-				let pds = self.pds.clone();
-				async move {
-					let record = pds
-						.get::<SceneRecord>(scene_ref.record.uri.rkey())
-						.await?
-						.ok_or_else(|| {
-							bevyhow!(
-								"`{}` holds no scene record",
-								scene_ref.record.uri
-							)
-						})?;
-					Ok::<_, BevyError>((document, record.value.into_body()))
-				}
-			})
-			.collect::<Vec<_>>();
+		let reads = self.files.scenes().map(async |(document, scene)| {
+			let record = loader.scene_record(&scene.record).await?;
+			(document.clone(), record.body().clone()).xok::<BevyError>()
+		});
 		let records = async_ext::try_join_all_bounded(
 			BlobStore::GET_ALL_CONCURRENCY,
 			reads,
@@ -759,9 +779,10 @@ impl BranchRecordEdit {
 		.await?
 		.into_iter()
 		.collect::<BTreeMap<_, _>>();
+		loader.retain_scenes(&self.files);
 		SceneSet {
 			records,
-			files: self.body.try_get::<Files>()?.unwrap_or_default(),
+			files: self.files.clone(),
 			dependency_sets: default(),
 			dependencies: default(),
 		}
@@ -772,37 +793,37 @@ impl BranchRecordEdit {
 	/// imports as its patches leave them, keeping what this package's scenes do not
 	/// name (a dependency's), which only a compile resolves.
 	fn relink_load_sets(&mut self, set: &SceneSet, path: &FwdPath) -> Result {
-		let scenes = self.body.get::<Scenes>()?;
-		let cid = scenes.0[path].body_cid()?;
-		let own = scenes
-			.0
-			.values()
-			.map(SceneRef::body_cid)
-			.collect::<Result<Vec<_>>>()?;
-		let mut load_sets =
-			self.body.try_get::<LoadSets>()?.unwrap_or_default();
-		let reaching = load_sets
+		let cid = self.scene(path)?.record.body;
+		let reaching = self
+			.files
 			.0
 			.iter()
-			.filter(|(_, load_set)| load_set.scenes.contains(&cid))
+			.filter(|(_, file)| {
+				file.load
+					.as_ref()
+					.is_some_and(|load_set| load_set.scenes.contains(&cid))
+			})
 			.map(|(root, _)| root.clone())
 			.collect::<Vec<_>>();
 		let relinked = set.load_sets(&reaching)?;
-		for (root, mut next) in relinked.0 {
-			if let Some(previous) = load_sets.0.get(&root) {
-				let foreign = previous
-					.scenes
-					.iter()
-					.filter(|scene| {
-						!own.contains(scene) && !next.scenes.contains(scene)
-					})
-					.cloned()
-					.collect::<Vec<_>>();
-				next.scenes.extend(foreign);
+		let own = self
+			.files
+			.scenes()
+			.map(|(_, scene)| scene.record.body.clone())
+			.collect::<HashSet<_>>();
+		for (root, mut next) in relinked {
+			let Some(file) = self.files.0.get_mut(&root) else {
+				continue;
+			};
+			if let Some(previous) = file.load.take() {
+				for scene in previous.scenes {
+					if !own.contains(&scene) && !next.scenes.contains(&scene) {
+						next.scenes.push(scene);
+					}
+				}
 			}
-			load_sets.0.insert(root, next);
+			file.load = Some(next);
 		}
-		self.body.insert(&load_sets)?;
 		Ok(())
 	}
 
@@ -817,8 +838,11 @@ impl BranchRecordEdit {
 		set: &mut SceneSet,
 		linked: &LinkedPackage,
 	) -> Result {
-		let documents =
-			self.body.get::<Scenes>()?.0.into_keys().collect::<Vec<_>>();
+		let documents = self
+			.files
+			.scenes()
+			.map(|(path, _)| path.clone())
+			.collect::<Vec<_>>();
 		let targets = set
 			.records
 			.values()
@@ -864,12 +888,21 @@ impl BranchRecordEdit {
 		Ok(())
 	}
 
-	/// Write the record, if nothing moved it since the read.
+	/// Write the record and the folders above each file it moved, if nothing
+	/// moved the record since the read.
 	async fn write(self) -> Result {
-		self.pds
-			.put_if(
-				&Rkeyed::new(self.rkey, PackageRecord::accept(self.body)?),
-				Precondition::Matches(self.read),
+		let edit = self
+			.folders
+			.edit(
+				self.tree.root.as_ref(),
+				self.tree.files.edits_to(&self.files),
+			)
+			.await?;
+		self.folders
+			.swap::<PackageRecord>(
+				self.body,
+				&edit,
+				Precondition::Matches(self.read.cid),
 			)
 			.await?;
 		Ok(())
@@ -1022,9 +1055,13 @@ mod test {
 			.await
 			.unwrap();
 		let tab = open(replica()).await;
-		tab.package().scenes().0[&card]
-			.body_cid()
+		tab.package()
+			.files()
+			.scene(&card)
 			.unwrap()
+			.record
+			.body
+			.clone()
 			.xpect_eq(published.clone());
 		let shown =
 			tab.package().scene(&DocPath::from(card.clone())).unwrap().1;
@@ -1197,10 +1234,7 @@ mod test {
 			let path = FwdPath::new(path).unwrap();
 			self.open()
 				.await
-				.scene_body(
-					&self.open().await.package().scenes().clone(),
-					&path,
-				)
+				.scene_body(self.open().await.package().files(), &path)
 				.await
 				.unwrap()
 		}
@@ -1382,9 +1416,16 @@ mod test {
 
 		let shown = todos.write("main.bsx", &edited).await;
 		shown.xpect_not_eq(
-			todos.open().await.package().scenes().0[&fwd_path!("main.bsx")]
-				.body_cid()
-				.unwrap(),
+			todos
+				.open()
+				.await
+				.package()
+				.files()
+				.scene(&fwd_path!("main.bsx"))
+				.unwrap()
+				.record
+				.body
+				.clone(),
 		);
 		todos
 			.open()
@@ -1478,10 +1519,16 @@ mod test {
 		let compiled = todos.compiled("main.bsx").await;
 		let text = text_key(&compiled, "one");
 		let space = todos.space();
-		let scene = todos.open().await.package().scenes().0
-			[&fwd_path!("main.bsx")]
-			.record
-			.clone();
+		let scene = todos.space().scene_ref(
+			&todos
+				.open()
+				.await
+				.package()
+				.files()
+				.scene(&fwd_path!("main.bsx"))
+				.unwrap()
+				.record,
+		);
 		let def = compiled.entities[&text]
 			.iter()
 			.find(|(_, value)| *value == &Value::str("one"))
@@ -1805,24 +1852,34 @@ mod test {
 			.unwrap()
 			.unwrap()
 			.value;
-		let scenes = release.body().get::<Scenes>().unwrap();
-		let scene = &scenes.0[&path];
+		let files = FolderStore::new(space.clone())
+			.files_of(release.body())
+			.await
+			.unwrap();
+		let scene = files.scene(&path).unwrap();
 		scene.patched.xpect_none();
 		// the released scene is the edit
 		SceneDiff::new(
-			&todos.open().await.scene_body(&scenes, &path).await.unwrap(),
+			&todos.open().await.scene_body(&files, &path).await.unwrap(),
 			&edited,
 		)
 		.is_empty()
 		.xpect_true();
 		// its provenance names the compiled scene, then each patch
-		let compiled = todos.open().await.package().scenes().0[&path].clone();
+		let compiled = todos
+			.open()
+			.await
+			.package()
+			.files()
+			.scene(&path)
+			.unwrap()
+			.clone();
 		compiled
 			.patched
 			.clone()
 			.xpect_eq(Some(scene.record.clone()));
 		let sources = space
-			.get::<SceneRecord>(scene.record.uri.rkey())
+			.get::<SceneRecord>(&scene.record.rkey())
 			.await
 			.unwrap()
 			.unwrap()
@@ -1832,9 +1889,9 @@ mod test {
 			.unwrap()
 			.sources;
 		sources.len().xpect_eq(3);
-		sources[0]
-			.clone()
-			.xpect_eq(ProvenanceSource::Record(compiled.record));
+		sources[0].clone().xpect_eq(ProvenanceSource::Record(
+			space.scene_ref(&compiled.record),
+		));
 		sources[1..]
 			.iter()
 			.all(|source| {

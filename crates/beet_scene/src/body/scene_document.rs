@@ -1620,10 +1620,12 @@ mod test {
 				.get::<LinkedPackage>(root)
 				.unwrap()
 				.package()
-				.scenes()
-				.0[&fwd_path!("Card.bsx")]
-				.body_cid()
-				.unwrap(),
+				.files()
+				.scene(&fwd_path!("Card.bsx"))
+				.unwrap()
+				.record
+				.body
+				.clone(),
 		);
 		let relinked = world.get::<LinkedPackage>(root).unwrap().clone();
 		relinked

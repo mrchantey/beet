@@ -3,6 +3,7 @@
 use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// What a package record or release holds that its sources alone determine,
 /// so two compiles of one commit, on any machine, compare equal: each file,
@@ -11,8 +12,9 @@ use beet_core::prelude::*;
 ///
 /// Set aside is what records when and where it compiled: the record's own
 /// [`Provenance`], its [`SourceBranch`] (a branch record carries its own
-/// `created`), the [`SourceCommit`] and the package's version, which a
-/// release picks. A scene compares as it is shown, resolved
+/// `created`), the [`SourceCommit`], the package's version, which a
+/// release picks, and the folders holding its files, compared as the files
+/// they hold. A scene compares as it is shown, resolved
 /// ([`SceneRef::resolved`]): its record's cid, its metadata and its heads,
 /// never its uri, so a branch and the release frozen from it compare equal,
 /// as does a release copied into the public repo to the space's, while a
@@ -23,19 +25,19 @@ use beet_core::prelude::*;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_scene::prelude::*;
-/// let package = |created: Timestamp| {
-/// 	EntityBodyRecord::new(PackageRecord::COLLECTION)
+/// let content = |created: Timestamp| {
+/// 	let body = EntityBodyRecord::new(PackageRecord::COLLECTION)
 /// 		.with(&Provenance {
 /// 			created,
 /// 			..default()
 /// 		})
 /// 		.unwrap()
 /// 		.with(&Package::implicit("todos"))
-/// 		.unwrap()
+/// 		.unwrap();
+/// 	PackageContent::of(&body, &FileIndex::default()).unwrap()
 /// };
-/// PackageContent::of(&package(Timestamp::now()))
-/// 	.unwrap()
-/// 	.differences(&PackageContent::of(&package(Timestamp::default())).unwrap())
+/// content(Timestamp::now())
+/// 	.differences(&content(Timestamp::default()))
 /// 	.xpect_empty();
 /// ```
 #[derive(Debug, Clone, PartialEq)]
@@ -63,13 +65,29 @@ struct SceneContent {
 }
 
 impl PackageContent {
-	/// The content of `body`, a package record's or a release's.
+	/// The content of `body`, a package record's or a release's in `repo`,
+	/// its tree read there.
+	///
+	/// ## Errors
+	/// Errors when a folder does not read, or a component as its type.
+	pub async fn read(repo: &Pds, body: &EntityBodyRecord) -> Result<Self> {
+		Self::of(body, &FolderStore::new(repo.clone()).files_of(body).await?)
+	}
+
+	/// The content of `body`, a package record's or a release's, whose tree
+	/// holds `files`.
 	///
 	/// ## Errors
 	/// Errors when a component fails to read as its type.
-	pub fn of(body: &EntityBodyRecord) -> Result<Self> {
+	pub fn of(body: &EntityBodyRecord, files: &FileIndex) -> Result<Self> {
 		let mut body = body.clone();
-		for def in [Provenance::DEF, SourceBranch::DEF, SourceCommit::DEF] {
+		for def in [
+			Provenance::DEF,
+			SourceBranch::DEF,
+			SourceCommit::DEF,
+			RootFolder::DEF,
+			DroppedFolders::DEF,
+		] {
 			body.remove(&def);
 		}
 		if let Some(package) = body.try_get::<Package>()? {
@@ -93,44 +111,33 @@ impl PackageContent {
 			}
 			body.insert(&dependencies)?;
 		}
-		let files = body
-			.try_get::<Files>()?
-			.unwrap_or_default()
-			.0
-			.into_iter()
-			.map(|(path, blob)| (path, blob.cid))
-			.collect();
-		let shown = body.try_get::<Scenes>()?.unwrap_or_default();
-		let scenes = shown
-			.0
-			.clone()
-			.into_iter()
+		// each document and load set as it shows them, as a release holds them
+		let files = files.clone().resolved();
+		let scenes = files
+			.scenes()
 			.map(|(path, scene)| {
-				let scene = scene.resolved();
-				(path, SceneContent {
-					record: scene.record.cid,
-					meta: scene.meta,
-					heads: scene.heads,
+				(path.clone(), SceneContent {
+					record: scene.record.cid.clone(),
+					meta: scene.meta.clone(),
+					heads: scene.heads.clone(),
 				})
 			})
 			.collect();
-		// each set as it names the shown scenes, as a release's does
-		let load_sets = body
-			.try_get::<LoadSets>()?
-			.unwrap_or_default()
-			.resolved(&shown)?
+		let load_sets = files
 			.0
-			.into_iter()
+			.iter()
+			.filter_map(|(path, file)| Some((path, file.load.as_ref()?)))
 			.map(|(path, set)| {
-				Value::from_serde(&set)?
+				Value::from_serde(set)?
 					.dag_cbor_cid()?
-					.xmap(|cid| (path, cid))
+					.xmap(|cid| (path.clone(), cid))
 					.xok()
 			})
 			.collect::<Result<_>>()?;
-		body.remove(&Files::DEF);
-		body.remove(&Scenes::DEF);
-		body.remove(&LoadSets::DEF);
+		let files = files
+			.blobs()
+			.map(|(path, blob)| (path.clone(), blob.cid.clone()))
+			.collect();
 		Self {
 			files,
 			scenes,

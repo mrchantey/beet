@@ -1,9 +1,11 @@
 //! Writing a compile into a package's space, each record only where its
 //! content moved, and the [`CompileReport`] of what was written.
 use super::*;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bytes::Bytes;
+use core::marker::PhantomData;
 
 /// What one [`PackageCompiler::compile`] wrote into the package's space.
 #[derive(Debug, Clone)]
@@ -18,7 +20,7 @@ pub struct CompileReport {
 	pub package_record: StrongRef,
 	/// The commit the sources were compiled from, where git answered.
 	pub source_commit: Option<SourceCommit>,
-	/// The records created or rewritten.
+	/// The records created or rewritten, folders among them.
 	pub written: Vec<StrongRef>,
 	/// The records already holding what this compile would write.
 	pub unchanged: Vec<StrongRef>,
@@ -64,12 +66,39 @@ impl core::fmt::Display for CompileReport {
 /// Writes into one package's space, keeping a tally for the report.
 pub(super) struct SpaceWriter {
 	space: Pds,
+	folders: FolderStore,
 	written: Vec<StrongRef>,
 	unchanged: Vec<StrongRef>,
 	uploaded: Vec<Cid>,
 }
 
+/// A branch or package record as a compile found it, which its own write of
+/// it is conditional on, `None` within where there was none.
+pub(super) struct PreviousRecord<T> {
+	found: Option<TreeRecord>,
+	files: FileIndex,
+	phantom: PhantomData<T>,
+}
+
+impl<T> PreviousRecord<T> {
+	/// Every file its tree held.
+	pub fn files(&self) -> &FileIndex { &self.files }
+
+	/// Its component `C`, `None` where it had none.
+	pub fn try_get<C: LexiconDef + DeserializeOwned>(
+		&self,
+	) -> Result<Option<C>> {
+		match &self.found {
+			Some(found) => found.body.try_get::<C>(),
+			None => Ok(None),
+		}
+	}
+}
+
 impl SpaceWriter {
+	/// How many blobs are uploaded at once.
+	const IN_FLIGHT: usize = 16;
+
 	/// The writer into `space`, created first if it does not exist where it
 	/// is the authority's own repo, since the authority's space must exist
 	/// before its first write; a member's repo is created by its first write.
@@ -84,6 +113,7 @@ impl SpaceWriter {
 			space.create_space().await?;
 		}
 		Self {
+			folders: FolderStore::new(space.clone()),
 			space,
 			written: default(),
 			unchanged: default(),
@@ -92,114 +122,201 @@ impl SpaceWriter {
 		.xok()
 	}
 
-	/// Upload `bytes`, which a record about to be written references.
-	pub async fn upload(
-		&mut self,
-		bytes: Bytes,
-		mime_type: MediaType,
-	) -> Result {
-		let blob = self.space.upload_blob(bytes, mime_type).await?;
-		self.uploaded.push(blob.cid);
-		Ok(())
-	}
-
-	/// The scene record of `document`, written with its body's blob where no
-	/// record holds that content yet. A scene is keyed by its content and
-	/// carries no time, so one another compile wrote between this one's read
-	/// and its write is this scene, and unchanged rather than a conflict.
-	pub async fn write_scene(
-		&mut self,
-		document: &CompiledDocument,
-	) -> Result<StrongRef> {
-		let blob = document.blob_ref();
-		let rkey = Rkey::parse(blob.cid.as_str())?;
-		if let Some(existing) = self.existing_scene(&rkey).await? {
-			return existing.xok();
-		}
-		self.upload(Bytes::from(document.blob.clone()), blob.mime_type)
-			.await?;
-		let value = AtprotoValue::from(
-			SceneRecord::accept(document.record.clone())?.into_body(),
-		);
-		match self
-			.space
-			.put_record_if(
-				&SceneRecord::COLLECTION,
-				Rkeyed::new(rkey.clone(), value),
-				Precondition::Absent,
-			)
-			.await
-		{
-			Ok(written) => {
-				self.written.push(written.clone());
-				written.xok()
-			}
-			Err(err) if RecordConflict::of(&err).is_some() => {
-				self.existing_scene(&rkey).await?.ok_or(err)
-			}
-			Err(err) => Err(err),
-		}
-	}
-
-	/// The scene record at `rkey`, tallied unchanged, `None` when there is
-	/// none.
-	async fn existing_scene(
-		&mut self,
+	/// The record at `rkey` as it stands, with its tree.
+	pub async fn previous<T: EntityCollection>(
+		&self,
 		rkey: &Rkey,
-	) -> Result<Option<StrongRef>> {
-		let Some(existing) = self
-			.space
-			.get_record(&SceneRecord::COLLECTION, rkey)
-			.await?
-		else {
-			return Ok(None);
-		};
-		self.unchanged.push(existing.strong_ref());
-		existing.strong_ref().xsome().xok()
+	) -> Result<PreviousRecord<T>> {
+		let mut found = self.folders.read(&T::COLLECTION, rkey).await?;
+		PreviousRecord {
+			files: found
+				.as_mut()
+				.map(|found| core::mem::take(&mut found.tree.files))
+				.unwrap_or_default(),
+			found,
+			phantom: PhantomData,
+		}
+		.xok()
 	}
 
-	/// Write `body` as a `T` at the rkey it derives, its [`Provenance`] the
-	/// one already there where a record is, so a body whose content did not
-	/// move is the same record, and left alone: the package record's
-	/// `created` is its first compile's.
+	/// Upload each of `blobs`, its bytes read as it is reached, which records
+	/// about to be written reference.
+	async fn upload<Fut>(
+		&mut self,
+		blobs: impl IntoIterator<Item = Fut>,
+	) -> Result
+	where
+		Fut: Future<Output = Result<(Bytes, MediaType)>>,
+	{
+		let space = &self.space;
+		let uploaded = async_ext::try_join_all_bounded(
+			Self::IN_FLIGHT,
+			blobs.into_iter().map(|blob| async move {
+				let (bytes, media_type) = blob.await?;
+				space.upload_blob(bytes, media_type).await
+			}),
+		)
+		.await?;
+		self.uploaded
+			.extend(uploaded.into_iter().map(|blob| blob.cid));
+		OK
+	}
+
+	/// Upload each file of `source` that `previous` does not hold at its
+	/// path.
+	pub async fn upload_files(
+		&mut self,
+		source: &PackageSource,
+		previous: &FileIndex,
+	) -> Result {
+		let moved = source
+			.files
+			.blobs()
+			.filter(|(path, blob)| previous.blob(path) != Some(*blob))
+			.map(|(path, blob)| (path.clone(), blob.clone()))
+			.collect::<Vec<_>>();
+		self.upload(moved.into_iter().map(|(path, blob)| async move {
+			let bytes = source.read_file(&path, &blob).await?;
+			(bytes, blob.mime_type).xok()
+		}))
+		.await
+	}
+
+	/// The scene record of each of `documents`, in order, written with its
+	/// body's blob where the space holds none of that content: `previous`,
+	/// the package as it stood, names most of those it does, and one it does
+	/// not name is found as it is written. A scene is keyed by its content
+	/// and carries no time, so one already there is this scene, whoever
+	/// wrote it.
+	pub async fn write_scenes(
+		&mut self,
+		documents: &[Arc<CompiledDocument>],
+		previous: &FileIndex,
+	) -> Result<Vec<SceneKey>> {
+		let known = previous
+			.scenes()
+			.map(|(_, scene)| (scene.record.body.clone(), &scene.record))
+			.collect::<HashMap<_, _>>();
+		let mut keys = HashMap::<Cid, SceneKey>::default();
+		let mut records = Vec::new();
+		let mut bodies = Vec::new();
+		for document in documents {
+			let blob = document.blob_ref();
+			if keys.contains_key(&blob.cid) {
+				continue;
+			}
+			if let Some(known) = known.get(&blob.cid) {
+				self.unchanged.push(self.space.scene_ref(known));
+				keys.insert(blob.cid, (*known).clone());
+				continue;
+			}
+			let value = AtprotoValue::from(
+				SceneRecord::accept(document.record.clone())?.into_body(),
+			);
+			keys.insert(blob.cid.clone(), SceneKey {
+				body: blob.cid.clone(),
+				cid: value.cid(),
+			});
+			records.push(Rkeyed::new(Rkey::from(&blob.cid), value));
+			bodies.push((Bytes::from(document.blob.clone()), blob.mime_type));
+		}
+		self.upload(bodies.into_iter().map(|body| async move { Ok(body) }))
+			.await?;
+		let found = self
+			.space
+			.create_records(&SceneRecord::COLLECTION, records.clone())
+			.await?
+			.into_iter()
+			.map(|record| record.rkey().clone())
+			.collect::<HashSet<_>>();
+		for record in records {
+			match found.contains(record.rkey()) {
+				false => self.written.push(StrongRef::new(
+					self.space.uri(&SceneRecord::COLLECTION, record.rkey()),
+					record.cid(),
+				)),
+				true => {
+					let existing = self
+						.space
+						.get_record(&SceneRecord::COLLECTION, record.rkey())
+						.await?
+						.ok_or_else(|| {
+							bevyhow!(
+								"the scene `{}` was there as it was written, \
+								 and is not now",
+								record.rkey()
+							)
+						})?
+						.strong_ref();
+					let body = Cid::parse(record.rkey().as_str())?;
+					keys.insert(body.clone(), SceneKey {
+						body,
+						cid: existing.cid.clone(),
+					});
+					self.unchanged.push(existing);
+				}
+			}
+		}
+		documents
+			.iter()
+			.map(|document| keys[&document.blob_ref().cid].clone())
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// Write `body` holding `files` as a `T` over `previous`, its
+	/// [`Provenance`] the one already there where a record is, so a body
+	/// whose content did not move is the same record, and left alone: the
+	/// package record's `created` is its first compile's. Only the folders
+	/// above a file that moved are written.
+	///
+	/// ## Errors
+	/// A [`RecordConflict`] where the record moved since `previous` was read.
 	pub async fn write<T: EntityCollection>(
 		&mut self,
+		previous: PreviousRecord<T>,
 		mut body: EntityBodyRecord,
+		files: &FileIndex,
 	) -> Result<StrongRef> {
-		let rkey = T::derive_rkey(&body)?;
-		let existing = self.space.get_record(&T::COLLECTION, &rkey).await?;
-		let created = match &existing {
-			Some(existing) => {
-				EntityBodyRecord::try_from(existing.value.clone())?
-					.try_get::<Provenance>()?
-					.map(|provenance| provenance.created)
-			}
-			None => None,
-		};
+		let created = previous
+			.try_get::<Provenance>()?
+			.map(|provenance| provenance.created);
 		body.insert(&Provenance {
 			created: created.unwrap_or_else(Timestamp::now),
 			..default()
 		})?;
-		let record = T::accept(body)?;
-		let value = AtprotoValue::from(record.body().clone());
-		let precondition = match existing {
-			Some(existing) if existing.cid == value.cid() => {
-				self.unchanged.push(existing.strong_ref());
-				return existing.strong_ref().xok();
+		let mut root = None;
+		if let Some(found) = &previous.found {
+			root = found.tree.root.clone();
+			for def in [RootFolder::DEF, DroppedFolders::DEF] {
+				if let Some(value) = found.body.get_value(&def) {
+					body.insert_value(def, value.clone());
+				}
 			}
-			Some(existing) => Precondition::Matches(existing.cid),
-			None => Precondition::Absent,
-		};
+		}
+		let edits = previous.files.edits_to(files);
+		if let Some(found) = &previous.found
+			&& edits.is_empty()
+			&& AtprotoValue::from(T::accept(body.clone())?.body().clone()).cid()
+				== found.record.cid
+		{
+			self.unchanged.push(found.record.clone());
+			return found.record.clone().xok();
+		}
+		let edit = self.folders.edit(root.as_ref(), edits).await?;
 		// conditional on what was read, so a concurrent compile is refused
 		// rather than overwritten
-		let written = self
-			.space
-			.put_record_if(
-				&T::COLLECTION,
-				Rkeyed::new(rkey, value),
-				precondition,
+		let precondition = match previous.found {
+			Some(found) => Precondition::Matches(found.record.cid),
+			None => Precondition::Absent,
+		};
+		let written = self.folders.swap::<T>(body, &edit, precondition).await?;
+		self.written.extend(edit.written.iter().map(|record| {
+			StrongRef::new(
+				self.space.uri(&FolderRecord::COLLECTION, record.rkey()),
+				record.cid(),
 			)
-			.await?;
+		}));
 		self.written.push(written.clone());
 		written.xok()
 	}

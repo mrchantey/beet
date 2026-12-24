@@ -110,6 +110,39 @@ pub struct PackageReloaded {
 	pub changed: Vec<FwdPath>,
 }
 
+/// On an entry's root whose package last failed to reload, so it serves what
+/// it last loaded: a page read meanwhile says so and why, as a document that
+/// does not compile says in its own page. Gone once a reload succeeds.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+pub struct ReloadFailure {
+	/// Why the package did not reload.
+	pub reason: SmolStr,
+}
+
+impl ReloadFailure {
+	/// Land how a reload of `root` ended: the failure on it, or none on the
+	/// root it left.
+	fn settle(world: &mut World, root: Entity, reloaded: &Result<Entity>) {
+		match reloaded {
+			Ok(root) => {
+				if let Ok(mut root) = world.get_entity_mut(*root) {
+					root.remove::<Self>();
+				}
+			}
+			Err(err) => {
+				let failure = Self {
+					reason: err.to_string().into(),
+				};
+				if let Ok(mut root) = world.get_entity_mut(root)
+					&& root.get::<Self>() != Some(&failure)
+				{
+					root.insert(failure);
+				}
+			}
+		}
+	}
+}
+
 /// Latched on a root whose package may have changed, a burst of changes
 /// folding into one reload.
 #[derive(Debug, Default, Component)]
@@ -187,14 +220,15 @@ fn reload_changed_packages(world: &mut World) {
 			let reloaded = reload_package(&world, root, changed.compile).await;
 			let retry = PackageChanged::moved_mid_compile(&reloaded);
 			world
-				.with(move |world: &mut World| {
+				.with(move |world: &mut World| -> Result {
 					PackageChanged::reloaded(world, root, retry);
+					if retry {
+						return Ok(());
+					}
+					ReloadFailure::settle(world, root, &reloaded);
+					reloaded.map(|_| ())
 				})
-				.await;
-			match retry {
-				true => Ok(()),
-				false => reloaded,
-			}
+				.await
 		});
 	}
 }
@@ -204,7 +238,7 @@ impl PackageChanged {
 	/// compiled, logging it: that write is a change like any other, so the
 	/// root latches again and compiles once the burst settles, where a
 	/// one-shot compile reports the refusal.
-	fn moved_mid_compile(reloaded: &Result) -> bool {
+	fn moved_mid_compile<T>(reloaded: &Result<T>) -> bool {
 		#[cfg(feature = "compile")]
 		if let Some(path) = SourceMoved::of(reloaded) {
 			debug!(
@@ -249,16 +283,16 @@ impl LinkedPackage {
 		root: Entity,
 		compile: bool,
 	) -> Result {
-		reload_package(world, root, compile).await
+		reload_package(world, root, compile).await.map(|_| ())
 	}
 }
 
-/// See [`LinkedPackage::reload`].
+/// See [`LinkedPackage::reload`], answering the entry's root after it.
 async fn reload_package(
 	world: &AsyncWorld,
 	root: Entity,
 	compile: bool,
-) -> Result {
+) -> Result<Entity> {
 	#[cfg(feature = "compile")]
 	if compile {
 		let source = world
@@ -281,7 +315,8 @@ async fn reload_package(
 				}
 				// the first compile failed: this one links and builds
 				None => {
-					return source.link().await?.build_entry(world, root).await;
+					source.link().await?.build_entry(world, root).await?;
+					return Ok(root);
 				}
 			}
 		}
@@ -294,10 +329,10 @@ async fn reload_package(
 		})
 		.await
 	else {
-		return Ok(());
+		return Ok(root);
 	};
 	let Some(relinked) = linked.reread().await? else {
-		return Ok(());
+		return Ok(root);
 	};
 	// each package of the graph by its key, what changed in it
 	let graph = relinked.graph();
@@ -310,7 +345,12 @@ async fn reload_package(
 				.find(|old| old.key() == new.key())
 			{
 				Some(old) => changed_paths(old.package(), new.package()),
-				None => new.package().scenes().0.keys().cloned().collect(),
+				None => new
+					.package()
+					.files()
+					.scenes()
+					.map(|(path, _)| path.clone())
+					.collect(),
 			};
 			(new.key(), paths)
 		})
@@ -423,7 +463,7 @@ async fn reload_package(
 		.collect::<Vec<_>>();
 
 	world
-		.with(move |world: &mut World| -> Result {
+		.with(move |world: &mut World| -> Result<Entity> {
 			// one batch, so what the relinked package and the reloaded
 			// activations wake, ie every page declaring its params again,
 			// settles once as it ends rather than once a page
@@ -447,7 +487,7 @@ async fn reload_package(
 			world
 				.entity_mut(root)
 				.trigger_target(PackageReloaded { changed: named });
-			Ok(())
+			Ok(root)
 		})
 		.await
 }
@@ -458,23 +498,21 @@ fn changed_paths(
 	old: &LoadedPackage,
 	new: &LoadedPackage,
 ) -> BTreeSet<FwdPath> {
-	let scene_cid = |package: &LoadedPackage, path: &FwdPath| {
-		package.scenes().0.get(path).map(|scene| {
-			let shown = scene
-				.body_cid()
-				.map(|body| package.patches().shown(path, &body))
-				.ok();
-			(scene.record.cid.clone(), shown)
+	let content = |package: &LoadedPackage, path: &FwdPath| {
+		package.files().get(path).map(|file| {
+			let shown = file.scene.as_ref().map(|scene| {
+				(
+					scene.record.cid.clone(),
+					package.patches().shown(path, &scene.record.body),
+				)
+			});
+			(file.blob.cid.clone(), shown)
 		})
 	};
-	let blob_cid = |package: &LoadedPackage, path: &FwdPath| {
-		package.files().0.get(path).map(|blob| blob.cid.clone())
-	};
-	let scenes = old.scenes().0.keys().chain(new.scenes().0.keys());
-	let files = old.files().0.keys().chain(new.files().0.keys());
-	scenes
-		.filter(|path| scene_cid(old, path) != scene_cid(new, path))
-		.chain(files.filter(|path| blob_cid(old, path) != blob_cid(new, path)))
+	old.files()
+		.paths()
+		.chain(new.files().paths())
+		.filter(|path| content(old, path) != content(new, path))
 		.cloned()
 		.collect()
 }
@@ -616,7 +654,7 @@ mod test {
 		}
 		.into());
 		PackageChanged::moved_mid_compile(&moved).xpect_true();
-		PackageChanged::moved_mid_compile(&Err(bevyhow!("no such file")))
+		PackageChanged::moved_mid_compile::<()>(&Err(bevyhow!("no such file")))
 			.xpect_false();
 		world.resource_mut::<PackageReloading>().0 += 1;
 		PackageChanged::reloaded(&mut world, root, true);
@@ -627,6 +665,28 @@ mod test {
 			.xpect_true();
 		settle(&mut world).await;
 		world.resource::<PackageReloading>().0.xpect_eq(0);
+	}
+
+	/// A package that fails to reload keeps serving what it last loaded, its
+	/// root saying why, until one succeeds, a change taken back included.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_failed_reload_says_why() {
+		let (mut world, source, root) =
+			load(&[("main.bsx", "<p>one</p>")], Launched).await;
+		RaisedErrors::record(&mut world);
+		edit(&mut world, &source, "main.bsx", "<p").await;
+		RaisedErrors::take().len().xpect_eq(1);
+		let failure = world.get::<ReloadFailure>(root).unwrap().clone();
+		failure.reason.as_str().xpect_contains("main.bsx");
+		outline(&world, root).xpect_eq("<p>one</p>");
+		edit(&mut world, &source, "main.bsx", "<p>one</p>").await;
+		world.query_once::<&ReloadFailure>().xpect_empty();
+		edit(&mut world, &source, "main.bsx", "<p").await;
+		RaisedErrors::take().len().xpect_eq(1);
+		edit(&mut world, &source, "main.bsx", "<b>two</b>").await;
+		world.query_once::<&ReloadFailure>().xpect_empty();
+		RaisedErrors::take().xpect_empty();
 	}
 
 	/// Run frames and tasks until no change is latched or reloading.
@@ -746,10 +806,12 @@ mod test {
 			.get::<LinkedPackage>(root)
 			.unwrap()
 			.package()
-			.scenes()
-			.0[&card]
-			.body_cid()
-			.unwrap();
+			.files()
+			.scene(&card)
+			.unwrap()
+			.record
+			.body
+			.clone();
 		warnings(&world, root).xpect_empty();
 
 		edit(&mut world, &source, "Card.bsx", "<i>three</i>").await;
@@ -759,10 +821,12 @@ mod test {
 			.get::<LinkedPackage>(root)
 			.unwrap()
 			.package()
-			.scenes()
-			.0[&card]
-			.body_cid()
-			.unwrap();
+			.files()
+			.scene(&card)
+			.unwrap()
+			.record
+			.body
+			.clone();
 		warnings(&world, root)
 			.join("\n")
 			.xpect_contains("the source changed under the patch at `Card.bsx#")
@@ -1000,7 +1064,16 @@ mod test {
 			.scene(&DocPath::from(card.clone()))
 			.unwrap()
 			.1
-			.xpect_eq(linked.package().scenes().0[&card].body_cid().unwrap());
+			.xpect_eq(
+				linked
+					.package()
+					.files()
+					.scene(&card)
+					.unwrap()
+					.record
+					.body
+					.clone(),
+			);
 	}
 
 	/// An instance whose document an editor is still writing sits a reload out,

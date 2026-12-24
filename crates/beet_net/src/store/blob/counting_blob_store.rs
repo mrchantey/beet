@@ -76,10 +76,12 @@ pub enum BlobOp {
 	Remove,
 	/// [`BlobProvider::remove_if`].
 	RemoveIf,
+	/// [`BlobProvider::get_folder_tree`].
+	GetFolderTree,
 }
 
 impl BlobOp {
-	const COUNT: usize = 17;
+	const COUNT: usize = 18;
 }
 
 impl Clone for CountingBlobStore {
@@ -300,6 +302,13 @@ impl BlobProvider for CountingBlobStore {
 	fn list_stats(&self) -> SendBoxedFuture<Result<Vec<(FwdPath, BlobStat)>>> {
 		self.call(BlobOp::ListStats);
 		self.inner.list_stats()
+	}
+	fn get_folder_tree(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Vec<(FwdPath, Bytes)>>>> {
+		self.call(BlobOp::GetFolderTree);
+		self.inner.get_folder_tree(path)
 	}
 	fn empty_links(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.inner.empty_links()
