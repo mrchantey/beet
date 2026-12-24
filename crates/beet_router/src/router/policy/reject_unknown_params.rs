@@ -35,10 +35,7 @@ impl ActionNode {
 	/// route ([`RouteTree::incomplete`]), so `secrets/get` answers that it
 	/// takes a `:name` rather than not found. A param refused whatever the
 	/// path, a positional spelled as a flag among them, is named instead.
-	pub(crate) fn missing_positional(
-		&self,
-		parts: &RequestParts,
-	) -> HttpError {
+	pub(crate) fn missing_positional(&self, parts: &RequestParts) -> HttpError {
 		let refusal = self
 			.params
 			.refusal(parts, ParamsValidation::Strict)

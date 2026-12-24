@@ -143,12 +143,17 @@ fn assert_served_shape(app: &mut App) {
 	views.xpect_eq(vec![thread]);
 }
 
-/// The reduced thread's `(actor count, seed-post count)`, its joins aside.
+/// The reduced thread's `(actor count, seed-post count)`, its joins aside, and
+/// the error an agent the scene boots posts where no key is there to answer it.
 fn record_counts(app: &mut App) -> (usize, usize) {
 	let mut threads = app.world_mut().query_filtered::<Entity, With<Thread>>();
 	let thread = threads.iter(app.world()).next().unwrap();
 	let records = app.world().get::<ThreadRecords>(thread).unwrap();
-	(records.actors().len(), records.content_posts().count())
+	let seeds = records
+		.content_posts()
+		.filter(|post| post.kind() != PostKind::Error)
+		.count();
+	(records.actors().len(), seeds)
 }
 
 /// Declare one temp table store on every thread mounting one, nearer than the
