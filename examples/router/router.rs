@@ -134,7 +134,7 @@ fn counter() -> impl Bundle {
 				<div>
 					<h1>"Cookie Counter"</h1>
 					<p>"Value: "{field_ref.clone()}</p>
-					{Increment::bundle(field_ref)}
+					{(field_ref, Increment)}
 				</div>
 			}
 		}),

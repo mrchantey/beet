@@ -11,7 +11,7 @@ use beet_core::prelude::*;
 /// ```sh
 /// beet vault/restore-identity --file=/media/stick/beet-identity-2026-09-17.age
 /// ```
-#[action(route = "restore-identity")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn VaultRestoreIdentity(

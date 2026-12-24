@@ -25,13 +25,13 @@ struct BinaryOp {
 }
 
 /// Add two numbers.
-#[action(pure, route = "add")]
+#[action(exchange, pure)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 fn CalcAdd(cx: ActionContext<BinaryOp>) -> String { format!("{}", cx.a + cx.b) }
 
 /// Subtract the second number from the first.
-#[action(pure, route = "subtract")]
+#[action(exchange, pure)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 fn CalcSubtract(cx: ActionContext<BinaryOp>) -> String {
@@ -39,7 +39,7 @@ fn CalcSubtract(cx: ActionContext<BinaryOp>) -> String {
 }
 
 /// Multiply two numbers.
-#[action(pure, route = "multiply")]
+#[action(exchange, pure)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 fn CalcMultiply(cx: ActionContext<BinaryOp>) -> String {
@@ -47,7 +47,7 @@ fn CalcMultiply(cx: ActionContext<BinaryOp>) -> String {
 }
 
 /// Divide the first number by the second.
-#[action(pure, route = "divide")]
+#[action(exchange, pure)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 fn CalcDivide(cx: ActionContext<BinaryOp>) -> String {
@@ -58,7 +58,12 @@ fn CalcDivide(cx: ActionContext<BinaryOp>) -> String {
 /// authored in the agent's own [`Router`], whose routes are its tools.
 #[template]
 pub fn CalculatorToolset() -> impl Bundle {
-	children![CalcAdd, CalcSubtract, CalcMultiply, CalcDivide]
+	children![
+		route::new("add", CalcAdd),
+		route::new("subtract", CalcSubtract),
+		route::new("multiply", CalcMultiply),
+		route::new("divide", CalcDivide)
+	]
 }
 
 /// Registers the calculator toolset, so a thread

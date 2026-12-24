@@ -15,13 +15,16 @@ use core::time::Duration;
 ///   --wait-selector='#chart-own-uploads table' --wait-duration=30s \
 ///   --output=youtube.png
 /// ```
-#[action(route = "screenshot/*url")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 // `CaptureScreenshot` not `Screenshot`: bevy's render stack registers its own
 // `Screenshot` component under the render features, and two short type paths
 // cannot share a tag
 pub async fn CaptureScreenshot(
+	/// The page, any url the browser opens, ie `http://localhost:8337/docs`.
+	#[param(path, rest)]
+	url: String,
 	/// Viewport width in px (default 1280).
 	#[param]
 	width: Option<u32>,
@@ -49,17 +52,6 @@ pub async fn CaptureScreenshot(
 	output: Option<SmolPath>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	// like `run-wasm`, the greedy capture keeps the url as intact trailing
-	// segments; rejoin and drop the command segment
-	let segments = cx.input.path();
-	if segments.len() < 2 {
-		return Err(HttpError::bad_request(
-			"usage: beet screenshot <url> [--output=path.png]",
-		)
-		.into());
-	}
-	let url = segments[1..].join("/");
-
 	let width = width.unwrap_or(1280);
 	let height = height.unwrap_or(800);
 	let output = output.unwrap_or_else(|| SmolPath::new("screenshot.png"));

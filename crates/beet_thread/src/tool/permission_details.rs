@@ -82,12 +82,16 @@ mod test {
 	use beet_router::prelude::*;
 	use beet_scene::prelude::*;
 
-	/// Stands in for a verb whose order is a path capture.
-	#[action(route = "refund/:order")]
+	/// Stands in for a verb whose order is a path param.
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
-	async fn Refund(cx: ActionContext<Request>) -> Result<MediaBytes> {
-		MediaBytes::new_text(cx.input.path_string()).xok()
+	async fn Refund(
+		/// The order refunded.
+		#[param(path)]
+		order: SmolStr,
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("/refund/{order}")).xok()
 	}
 
 	/// The order a refund's path names.
@@ -106,7 +110,7 @@ mod test {
 		let router = app
 			.world_mut()
 			.spawn((Router, children![(
-				Refund::default(),
+				route::new("refund", Refund::default()),
 				PermissionDetails::new(describe_order),
 			)]))
 			.flush();

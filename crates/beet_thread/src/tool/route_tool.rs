@@ -259,7 +259,7 @@ mod test {
 	use beet_scene::prelude::*;
 
 	/// Stands in for a verb taking params.
-	#[action(route = "eval/grade")]
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn Grade(
@@ -294,7 +294,7 @@ mod test {
 	}
 
 	/// Stands in for a verb writing a row of a table.
-	#[action(route = "eval/put")]
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn Put(
@@ -313,7 +313,7 @@ mod test {
 	}
 
 	/// Stands in for a verb taking a multi-word param.
-	#[action(route = "eval/tag")]
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn Tag(
@@ -327,17 +327,21 @@ mod test {
 		MediaBytes::new_text(format!("tagged {label} in {table_name}")).xok()
 	}
 
-	/// Stands in for a verb whose target is a path capture.
-	#[action(route = "eval/build/*rubric")]
+	/// Stands in for a verb whose target is a path param.
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
-	async fn Build(cx: ActionContext<Request>) -> Result<MediaBytes> {
-		MediaBytes::new_text(format!("built {}", cx.input.path_string())).xok()
+	async fn Build(
+		/// The rubric built, a path.
+		#[param(path, rest)]
+		rubric: FwdPath,
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("built {rubric}")).xok()
 	}
 
 	/// Stands in for an explicitly untyped verb, forwarding whatever it is
 	/// given.
-	#[action(route = "eval/forward")]
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn Forward(any: AnyParams) -> Result<MediaBytes> {
@@ -345,7 +349,7 @@ mod test {
 	}
 
 	/// Stands in for a verb the agent is given no tool for.
-	#[action(route = "eval/secret")]
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn Secret() -> Result<MediaBytes> {
@@ -362,12 +366,12 @@ mod test {
 		let router = app
 			.world_mut()
 			.spawn((Router, children![
-				Grade::default(),
-				Put::default(),
-				Tag::default(),
-				Build::default(),
-				Forward::default(),
-				Secret::default(),
+				route::new("eval/grade", Grade::default()),
+				route::new("eval/put", Put::default()),
+				route::new("eval/tag", Tag::default()),
+				route::new("eval/build", Build::default()),
+				route::new("eval/forward", Forward::default()),
+				route::new("eval/secret", Secret::default()),
 			]))
 			.flush();
 		let source = format!(
@@ -508,7 +512,7 @@ mod test {
 			.xpect_eq(r#"["rubric"]"#);
 		outputs(&mut app, thread, agent, 1)
 			.await
-			.xpect_eq(vec![r#""built /eval/build/acme/owner""#.to_string()]);
+			.xpect_eq(vec![r#""built acme/owner""#.to_string()]);
 	}
 
 	/// An explicitly untyped route takes any argument, each forwarded as the

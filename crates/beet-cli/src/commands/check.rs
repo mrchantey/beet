@@ -21,16 +21,17 @@ use beet::prelude::*;
 /// beet check examples/beetmania                           # exit 0 if clean, non-zero on an error
 /// beet check examples/beetmania --accept=application/json # the diagnostics as data
 /// ```
-#[action(route = "check/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Check(
+	/// The package: its entry document, or the folder holding one.
+	#[param(path, rest)]
+	package: SmolPath,
 	package_params: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<DataPage<Vec<Diagnostic>>> {
-	let root = package_params
-		.load(&cx.caller, &package_arg(&cx.input)?)
-		.await?;
+	let root = package_params.load(&cx.caller, &package).await?;
 	let report = CheckReport::check_routes(&cx.world(), root).await?;
 	report.log();
 	// an error-level diagnostic fails the command (non-zero exit); a clean
@@ -76,7 +77,9 @@ mod test {
 	/// response (so a test can assert the status that drives the exit code).
 	async fn run(req: Request) -> Response {
 		let mut world = crate::commands::render_world();
-		let host = world.spawn((Router, children![Check])).id();
+		let host = world
+			.spawn((Router, children![route::new("check", Check)]))
+			.id();
 		world
 			.entity_mut(host)
 			.call::<Request, Response>(
@@ -106,7 +109,9 @@ mod test {
 	/// `check` of `site` answering JSON: its status and its diagnostics.
 	async fn check_json(site: &TempDir) -> (StatusCode, Value) {
 		let mut world = crate::commands::render_world();
-		let host = world.spawn((Router, children![Check])).id();
+		let host = world
+			.spawn((Router, children![route::new("check", Check)]))
+			.id();
 		check_json_on(&mut world, host, site).await
 	}
 

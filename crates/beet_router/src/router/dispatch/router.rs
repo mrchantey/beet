@@ -58,10 +58,14 @@ pub fn find_router(
 /// declared children slot in, so a handler and any sub-content can be nested inside.
 ///
 /// The url and the behavior are separate concerns, both declared at the call site:
-/// the `path` prop is the route pattern, and the handler rides a component spread on
-/// the same entity. A greedy `*name?` segment captures every trailing path part, eg
-/// `<Route path="docs/*rest?" {handler}/>` matches any path beneath `docs/`. (A
-/// self-mounting handler that owns its prefix, like [`ServeBlobs`], needs no `<Route>`.)
+/// the `path` prop names the place, and the handler rides a component spread on
+/// the same entity. The handler's own path params follow the path, so
+/// `<Route path="assets" {ServeBlobs}/>` answers everything beneath `assets/`.
+///
+/// A `path` names a capture of its own only where no handler reads it, ie one
+/// its content does, `<Route path="review/:document" ..>` over a
+/// `<RequestPost text="review {document}"/>`, or an app shell's catch-all,
+/// `<Route path="*page?" {PrefabPage}>`, answering one page at any path.
 ///
 /// The Rust equivalent is the [`route::new`](crate::prelude::route) helper. It is a
 /// [`template`](macro@template) rather than a marker component, so it expands to a
@@ -69,7 +73,7 @@ pub fn find_router(
 /// the declared children) at build time, with no component left to re-fire on reload.
 #[template]
 pub fn Route(
-	/// The route path pattern, eg `docs/*rest?`; defaults to the root.
+	/// Where the route is mounted, ie `docs/intro`; defaults to the root.
 	#[prop]
 	path: String,
 ) -> impl Bundle {
@@ -92,16 +96,30 @@ impl Router {
 				let world = cx.world();
 				let mut request = cx.input;
 				let path = request.path().clone();
+				let nested = request
+					.params()
+					.nested_args()
+					.into_iter()
+					.map(SmolStr::from)
+					.collect();
 
 				// find the matching route in the tree, holding it in flight in
 				// the same access so a swap landing before the handler answers
 				// retires the route rather than despawning it mid-call
 				let FoundRoute {
 					node,
+					answered,
 					in_flight: _in_flight,
 					rejects_unknown_params,
 					misspells,
-				} = find_route(&world, caller.id(), path.clone()).await;
+				} = find_route(&world, caller.id(), path.clone(), nested).await;
+				// the tail after a `--` filled the route's greedy capture, so
+				// it is path from here on
+				if let Some(answered) = answered {
+					let parts = request.request_parts_mut();
+					parts.url_mut().set_path(answered);
+					parts.params_mut().remove(RequestParams::NESTED_ARGS);
+				}
 
 				// a draft page never reaches production, live-served as well as
 				// exported: it is answered exactly as an unknown url, so a 404
@@ -250,6 +268,9 @@ fn refuse_param(node: &ActionNode, err: &ParamError) -> Response {
 struct FoundRoute {
 	/// The matched route, `None` for no match.
 	node: Result<Option<ActionNode>>,
+	/// The path it answers at, where the tail after a `--` joined the
+	/// request's own ([`RouteTree::find_nested`]).
+	answered: Option<Vec<SmolStr>>,
 	/// The matched route held in flight.
 	in_flight: Option<InFlightGuard>,
 	/// Whether the router's url space carries a [`RejectUnknownParams`].
@@ -259,13 +280,15 @@ struct FoundRoute {
 	misspells: Option<String>,
 }
 
-/// The route matching `path` in the tree above `router`, with its
+/// The route matching `path` and the `nested` tail after a `--`
+/// ([`RouteTree::find_nested`]) in the tree above `router`, with its
 /// [`InFlightGuard`] taken in the same world access (`None` for no match or
 /// no tree), so the route is held from the moment it is resolved.
 async fn find_route(
 	world: &AsyncWorld,
 	router: Entity,
 	path: Vec<SmolStr>,
+	nested: Vec<SmolStr>,
 ) -> FoundRoute {
 	world
 		.with_state::<(
@@ -279,13 +302,15 @@ async fn find_route(
 					node: Err(bevyhow!(
 						"Route tree not found. Was the `ActionMeta` added? was the `RouterPlugin` added?"
 					)),
+					answered: None,
 					in_flight: None,
 					rejects_unknown_params,
 					misspells: None,
 				};
 			};
-			let node = tree.find(&path);
+			let (node, answered) = tree.find_nested(&path, &nested).unzip();
 			FoundRoute {
+				answered: answered.filter(|answered| *answered != path),
 				in_flight: node.and_then(|node| {
 					in_flight.get(node.entity).ok().map(RouteInFlight::begin)
 				}),
@@ -617,21 +642,22 @@ mod test {
 			.xpect_eq("id=42&id=99");
 	}
 
-	/// Stands in for a route reading its `:id` capture as a typed param.
+	/// Stands in for an action capturing a typed `:id`.
 	#[action]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
-	async fn UserId(#[param] id: u32) -> Result<String> { Ok(id.to_string()) }
+	async fn UserId(#[param(path)] id: u32) -> Result<String> {
+		Ok(id.to_string())
+	}
 
-	/// A declared param a capture assigns is read through its type, and the
-	/// request cannot also set it, nor give a capture its type refuses.
+	/// A path param is read through its type, and the request can neither set
+	/// it as a flag, nor give a segment its type refuses.
 	#[beet_core::test]
 	async fn a_captured_param_is_validated_and_refuses_a_collision() {
 		let mut world = router_world();
 		let router = world
 			.spawn((Router::with_defaults(), children![route::exchange(
-				"users/:id",
-				UserId
+				"users", UserId
 			)]))
 			.id();
 		let mut exchange = async |path: &str| {
@@ -648,7 +674,7 @@ mod test {
 			.text()
 			.await
 			.unwrap()
-			.xpect_contains("`id` is captured from the path");
+			.xpect_contains("`--id` is positional");
 		exchange("users/abc")
 			.await
 			.status()
@@ -713,7 +739,10 @@ mod test {
 	async fn help_flag_returns_route_list() {
 		router_world()
 			.spawn((Router::with_defaults(), children![
-				Increment::bundle(FieldRef::new("count")),
+				(
+					FieldRef::new("count"),
+					route::exchange("increment", Increment)
+				),
 				render_action::fixed_func_route(
 					"about",
 					|| rsx! { <p>"about"</p> }
@@ -730,7 +759,10 @@ mod test {
 	async fn dispatches_help_request() {
 		router_world()
 			.spawn((Router::with_defaults(), children![
-				Increment::bundle(FieldRef::new("count")),
+				(
+					FieldRef::new("count"),
+					route::exchange("increment", Increment)
+				),
 				render_action::fixed_func_route(
 					"about",
 					|| rsx! { <p>"about"</p> }
@@ -745,8 +777,9 @@ mod test {
 	#[beet_core::test]
 	async fn not_found() {
 		router_world()
-			.spawn((Router::with_defaults(), children![Increment::bundle(
-				FieldRef::new("count")
+			.spawn((Router::with_defaults(), children![(
+				FieldRef::new("count"),
+				route::exchange("increment", Increment)
 			),]))
 			.exchange(Request::from_cli_str("nonexistent"))
 			.await
@@ -893,7 +926,10 @@ mod test {
 					render_action::fixed_func_route("counter", || {
 						Element::new("p").with_inner_text("counter")
 					}),
-					children![Increment::bundle(FieldRef::new("count")),],
+					children![(
+						FieldRef::new("count"),
+						route::exchange("increment", Increment)
+					),],
 				),
 				render_action::fixed_func_route(
 					"about",
@@ -917,8 +953,9 @@ mod test {
 	#[beet_core::test]
 	async fn not_found_points_at_the_root_help() {
 		router_world()
-			.spawn((Router::with_defaults(), children![Increment::bundle(
-				FieldRef::new("count")
+			.spawn((Router::with_defaults(), children![(
+				FieldRef::new("count"),
+				route::exchange("increment", Increment)
 			),]))
 			.exchange(Request::from_cli_str("nonexistent"))
 			.await
@@ -941,7 +978,10 @@ mod test {
 					render_action::fixed_func_route("counter", || {
 						Element::new("p").with_inner_text("counter")
 					}),
-					children![Increment::bundle(FieldRef::new("count")),],
+					children![(
+						FieldRef::new("count"),
+						route::exchange("increment", Increment)
+					),],
 				),
 				render_action::fixed_func_route(
 					"about",

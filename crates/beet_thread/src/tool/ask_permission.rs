@@ -172,7 +172,7 @@ mod test {
 	use beet_scene::prelude::*;
 
 	/// Stands in for a verb that moves money.
-	#[action(route = "refund")]
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn Refund(
@@ -204,7 +204,7 @@ mod test {
 		let router = app
 			.world_mut()
 			.spawn((Router, children![(
-				Refund::default(),
+				route::new("refund", Refund::default()),
 				ask,
 				PermissionDetails::new(describe_order),
 			)]))

@@ -21,10 +21,13 @@ use beet::prelude::*;
 /// beet export-pdf site --width=1920 --height=1080 --unit=px --zoom=1.5 \
 ///   --search-params="color-scheme=light"
 /// ```
-#[action(route = "export-pdf/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn ExportPdf(
+	/// The package: its entry document, or the folder holding one.
+	#[param(path, rest)]
+	package: SmolPath,
 	/// Page width in `--unit`s (default A4 width).
 	#[param]
 	width: Option<f64>,
@@ -67,8 +70,7 @@ pub async fn ExportPdf(
 	package_params: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let package_path = package_arg(&cx.input)?;
-	let root = package_params.load(&cx.caller, &package_path).await?;
+	let root = package_params.load(&cx.caller, &package).await?;
 
 	// validate before exporting, like `check`: a broken package fails with a
 	// non-zero exit rather than shipping a broken PDF.
@@ -152,7 +154,7 @@ pub async fn ExportPdf(
 	let output = match output {
 		Some(output) => AbsPath::new(output)?,
 		None => {
-			let name = package_name(&package_path)?;
+			let name = package_name(&package)?;
 			AbsPath::new(match separate {
 				true => format!("{name}-pdf"),
 				false => format!("{name}.pdf"),

@@ -4,10 +4,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The greedy segment [`ServeTables`] captures the protocol path into.
-const TABLE_PATH_PARAM: &str = "table_path";
-
-/// Mounts the [`TableWire`] protocol under `prefix`, serving the
+/// Serves the [`TableWire`] protocol beneath the route it is mounted on, over the
 /// [`TableStore`] it reads ([`TableStore::nearest`]), its own or an
 /// ancestor's or the one an inherited [`StoreRef`] names, every row of every partition of it, to a [`TableWireClient`] in
 /// another process. Declaring none is an error naming how
@@ -36,7 +33,7 @@ const TABLE_PATH_PARAM: &str = "table_path";
 ///
 /// ```html
 /// <SqliteStore path="data.db">
-/// 	<ServeTables prefix="tables"/>
+/// 	<Route path="tables" {ServeTables}/>
 /// </SqliteStore>
 /// ```
 ///
@@ -44,38 +41,21 @@ const TABLE_PATH_PARAM: &str = "table_path";
 /// from the url space that serves it:
 ///
 /// ```html
-/// <ServeTables prefix="_tables" {StoreRef($entity:tables)}/>
+/// <Route path="_tables" {(ServeTables, StoreRef($entity:tables))}/>
 /// ```
-#[template]
-pub fn ServeTables(
-	/// The mount path the protocol is served under, eg `tables`.
-	#[prop]
-	prefix: String,
-) -> impl Bundle {
-	(
-		PathPartial::new(format!("{prefix}/*{TABLE_PATH_PARAM}?")),
-		ServeTablesHandler,
-		RequireRuntimeKey,
-		route::exchange_overload::<Request, Response, _, _>(),
-	)
-}
-
-/// The handler behind [`ServeTables`]: answers the captured protocol path
-/// from the [`TableStore`] it reads ([`TableStore::nearest`]).
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
-#[reflect(Component)]
-pub(crate) async fn ServeTablesHandler(
+#[reflect(Component, Default)]
+#[require(RequireRuntimeKey)]
+pub async fn ServeTables(
+	/// The protocol's path, ie a partition, a table and a key.
+	#[param(path)]
+	table_path: Option<Vec<SmolStr>>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let asker = "`<ServeTables/>`";
+	let asker = "`ServeTables`";
 	let store = TableStore::nearest(&cx.caller, asker).await?;
-	let path = cx
-		.input
-		.captures()
-		.get(TABLE_PATH_PARAM)
-		.map(<[SmolStr]>::to_vec)
-		.unwrap_or_default();
+	let path = table_path.unwrap_or_default();
 	TableWire::serve_path(store.provider(), &path, cx.input)
 		.await
 		.xok()
@@ -105,12 +85,10 @@ mod test {
 				.id()
 		});
 		let router = world
-			.spawn((ChildOf(root), Router, store, children![
-				ServeTables {
-					prefix: "tables".into()
-				}
-				.into_snippet_bundle()
-			]))
+			.spawn((ChildOf(root), Router, store, children![route::new(
+				"tables",
+				ServeTables
+			)]))
 			.flush();
 		let keyring = key.map(|key| {
 			world.entity(key).get::<RuntimeKeyring>().unwrap().clone()
@@ -398,10 +376,7 @@ mod test {
 				.spawn((PackageStore::root(BlobStore::temp()), children![
 					RuntimeKey::default().with_env(KEY_ENV),
 					(server, children![(Router, memory(), children![
-						ServeTables {
-							prefix: "tables".into()
-						}
-						.into_snippet_bundle()
+						route::new("tables", ServeTables)
 					])]),
 				]));
 		})
@@ -461,7 +436,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("`<ServeTables/>` needs a table store")
+			.xpect_contains("`ServeTables` needs a table store")
 			.xpect_contains("<SqliteStore");
 	}
 }

@@ -5,14 +5,19 @@ use beet_core::prelude::*;
 /// it, each param beside every extractor declaring it, so `--help`, the strict
 /// refusal and the `400` explanation all read the one pattern.
 ///
+/// A path param is one of them, held apart from the flags: it is a segment of
+/// the route's path, so no request spells it `--name`.
+///
 /// Collected per route by the router from the [`RouteParams`] on the route
 /// and its steps and the [`SubtreeParams`] on the route and every ancestor.
 /// Two extractors naming one key must declare the same param, see
 /// [`from_declarations`](Self::from_declarations).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ParamsPattern {
-	/// Each param once, sorted by key.
+	/// Each flag once, sorted by key.
 	items: Vec<PatternParam>,
+	/// Each path param once, in declaration order.
+	path_params: Vec<PatternParam>,
 	/// Every extractor, in the order the collector supplied them.
 	extractors: Vec<ParamsExtractor>,
 	/// Every extractor's declaration, which [`validate`](Self::validate)
@@ -106,12 +111,14 @@ impl ParamsPattern {
 		extractor: &ParamsExtractor,
 		field: &ParamField,
 	) -> Result {
-		let Some(item) = self
-			.items
-			.iter_mut()
-			.find(|item| item.meta.key() == field.key())
+		let list = match field.path() {
+			Some(_) => &mut self.path_params,
+			None => &mut self.items,
+		};
+		let Some(item) =
+			list.iter_mut().find(|item| item.meta.key() == field.key())
 		else {
-			self.items.push(PatternParam {
+			list.push(PatternParam {
 				meta: field.clone(),
 				extractors: vec![extractor.clone()],
 			});
@@ -119,8 +126,8 @@ impl ParamsPattern {
 		};
 		if !item.meta.same_declaration(field) {
 			bevybail!(
-				"conflicting declarations of `--{}`: `{}` takes {}, `{}` takes {}",
-				field.flag(),
+				"conflicting declarations of {}: `{}` takes {}, `{}` takes {}",
+				item.meta.spelling(),
 				item.extractors[0].name,
 				item.meta.kind(),
 				extractor.name,
@@ -133,10 +140,21 @@ impl ParamsPattern {
 		Ok(())
 	}
 
-	/// Each param once, sorted by key, beside its extractors.
+	/// Each flag once, sorted by key, beside its extractors.
 	pub fn items(&self) -> &[PatternParam] { &self.items }
 
-	/// Each declared param once, sorted by key.
+	/// Each path param once, in declaration order, beside its extractors.
+	pub fn path_params(&self) -> &[PatternParam] { &self.path_params }
+
+	/// The path param capturing the segment `name` names.
+	pub fn path_param(&self, name: &str) -> Option<&ParamField> {
+		self.path_params
+			.iter()
+			.map(|item| &item.meta)
+			.find(|field| field.matches(name))
+	}
+
+	/// Each declared flag once, sorted by key.
 	pub fn params(&self) -> impl Iterator<Item = &ParamField> {
 		self.items.iter().map(|item| &item.meta)
 	}
@@ -145,7 +163,7 @@ impl ParamsPattern {
 	/// [`AnyParams`].
 	pub fn takes_any(&self) -> bool { self.takes_any }
 
-	/// The params the route itself takes, its own extractors' and its steps'
+	/// The flags the route itself takes, its own extractors' and its steps'
 	/// ([`ParamsScope::Route`]), sorted by key.
 	pub fn own(&self) -> impl Iterator<Item = &ParamField> {
 		self.items
@@ -159,7 +177,7 @@ impl ParamsPattern {
 	}
 
 	/// Each subtree extractor ([`ParamsScope::Subtree`]) in collector order,
-	/// beside the params it takes, sorted by key.
+	/// beside the flags it takes, sorted by key.
 	pub fn inherited(
 		&self,
 	) -> impl Iterator<Item = (&ParamsExtractor, Vec<&ParamField>)> {
@@ -177,14 +195,14 @@ impl ParamsPattern {
 			})
 	}
 
-	/// The declared param the request `key` names at its root, ie `stem` for
+	/// The declared flag the request `key` names at its root, ie `stem` for
 	/// `stem.height`: by its name, flag spelling or short alias.
 	pub fn find(&self, key: &str) -> Option<&ParamField> {
 		let root = key.split('.').next().unwrap_or_default();
 		self.params().find(|field| field.matches(root))
 	}
 
-	/// Whether the request `key` names a declared param at its root, or
+	/// Whether the request `key` names a declared flag at its root, or
 	/// reaches a pinned value, which its declaration refuses by name rather
 	/// than as unknown.
 	pub fn declares(&self, key: &str) -> bool {
@@ -211,7 +229,8 @@ impl ParamsPattern {
 	}
 
 	/// The message refusing the params `parts` carry under `validation`,
-	/// `None` when the pattern takes them: a second request body, from
+	/// `None` when the pattern takes them: a second request body, a path
+	/// param spelled as a flag, which no url space takes, from
 	/// [`ParamsValidation::Strict`] the [`unknown`](Self::unknown) message,
 	/// then every problem a declaration's resolution finds, its captures
 	/// included and under [`ParamsValidation::Complete`] a required param
@@ -229,6 +248,9 @@ impl ParamsPattern {
 				Self::BODY
 			));
 		}
+		if let Some(positional) = self.positional(params) {
+			return Some(positional);
+		}
 		if validation != ParamsValidation::Readable
 			&& let Some(unknown) = self.unknown(params)
 		{
@@ -244,6 +266,25 @@ impl ParamsPattern {
 					.err()
 			})
 			.map(|err| self.explain(&err))
+			.collect::<Vec<_>>();
+		(!messages.is_empty()).then(|| messages.join("\n"))
+	}
+
+	/// The message naming every path param `params` spells as a flag, `None`
+	/// when it spells none.
+	fn positional(&self, params: &RequestParams) -> Option<String> {
+		let messages = params
+			.keys()
+			.into_iter()
+			.filter_map(|key| {
+				let field = self.path_param(key.split('.').next()?)?;
+				format!(
+					"`--{key}` is positional, the {} of the route's path\n{}",
+					field.spelling(),
+					field.summary()
+				)
+				.xsome()
+			})
 			.collect::<Vec<_>>();
 		(!messages.is_empty()).then(|| messages.join("\n"))
 	}
@@ -281,9 +322,14 @@ impl ParamsPattern {
 	pub fn explain(&self, err: &ParamError) -> String {
 		err.issues()
 			.iter()
-			.map(|issue| match self.find(issue.root()) {
-				Some(field) => format!("{issue}\n{}", field.summary()),
-				None => issue.to_string(),
+			.map(|issue| {
+				match self
+					.path_param(issue.root())
+					.or_else(|| self.find(issue.root()))
+				{
+					Some(field) => format!("{issue}\n{}", field.summary()),
+					None => issue.to_string(),
+				}
 			})
 			.collect::<Vec<_>>()
 			.join("\n")

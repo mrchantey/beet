@@ -184,7 +184,7 @@ mod test {
 		let memory = InMemoryBlobStore::new();
 		let source = BlobStore::new(memory.clone());
 		let main = format!(
-			r#"<CallOnReady {{HttpServer{{port:{port}, canonical:false}}}}><Router><ServePackage/><ClientIoRoute/><Instance document="./Card"/><Instance document="./Other"/></Router></CallOnReady>"#
+			r#"<CallOnReady {{HttpServer{{port:{port}, canonical:false}}}}><Router><Route path="package" {ServePackage}/><ClientIoRoute/><Instance document="./Card"/><Instance document="./Other"/></Router></CallOnReady>"#
 		);
 		for (path, text) in documents
 			.iter()

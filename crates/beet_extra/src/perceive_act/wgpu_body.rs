@@ -22,7 +22,7 @@ use beet_router::prelude::*;
 /// step that drives this fox and (v3) the real robot off the one command. Shares the `drive`
 /// route + [`DriveForDuration`] input with the mock [`LogDriveForDuration`](super::LogDriveForDuration); this
 /// is "the mock plus the actual effect".
-#[action(route = "drive")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn DriveFox(cx: ActionContext<DriveForDuration>) -> Result<()> {
@@ -75,7 +75,7 @@ pub fn WgpuBody(
 		ExchangeSocket::json(),
 		Router,
 		ClientRole(SmolStr::new("body")),
-		children![WhoAmI, DriveFox],
+		children![route::new("whoami", WhoAmI), route::new("drive", DriveFox)],
 	));
 	// the visible scene the fox drives in: a look-at camera over a ground plane.
 	rsx! {

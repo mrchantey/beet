@@ -94,7 +94,7 @@ async fn analytics_world(
 				render_action::fixed_func_route("about", || rsx! {
 					<p>"About"</p>
 				}),
-				AnalyticsBeacon,
+				route::new("analytics", AnalyticsBeacon),
 				route
 			],
 		))

@@ -862,6 +862,13 @@ name = "todo"
 path = "examples/todo/todo.rs"
 required-features = ["router", "json"]
 
+# the finished code of the guestbook tutorial, which quotes it: a runtime
+# compiling in an action its scene mounts
+[[example]]
+name = "guestbook"
+path = "examples/guestbook/guestbook.rs"
+required-features = ["router", "http_server", "fs", "json"]
+
 [[example]]
 name = "syntax_highlighting"
 path = "examples/ui/syntax_highlighting.rs"

@@ -12,12 +12,12 @@ use beet_core::prelude::*;
 /// beet secrets/get OPENAI_API_KEY
 /// beet secrets/get dkim-example-com --document=mail-prod
 /// ```
-#[action(route = "get/:name")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SecretsGet(
 	/// The record, ie `OPENAI_API_KEY`.
-	#[param]
+	#[param(path)]
 	name: String,
 	document: Params<DocumentParams>,
 	cx: ActionContext<Request>,

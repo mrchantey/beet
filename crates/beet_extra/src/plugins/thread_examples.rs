@@ -3,7 +3,7 @@
 //! The thread chat examples (`examples/thread/*.bsx`) run through the one binary
 //! via `beet --entry=examples/thread/chat.bsx`. This plugin adds the thread
 //! runtime plus its charcell chat UI, and registers the example-specific inline
-//! tool types so a scene's `<AgentChoiceAction/>` tag resolves from markup with
+//! tool types so a scene's `{AgentChoiceAction}` spread resolves from markup with
 //! no per-example `.rs`.
 
 use crate::beet::prelude::*;
@@ -17,14 +17,14 @@ pub struct ThreadExamplesPlugin;
 impl Plugin for ThreadExamplesPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(ThreadPlugin, ThreadUiPlugin)>()
-			// the tool_call example's inline tool, so `<AgentChoiceAction/>` resolves
+			// the tool_call example's inline tool, so `{AgentChoiceAction}` resolves
 			.register_type::<AgentChoiceAction>();
 	}
 }
 
 /// Make a choice for what to do, following the schema. The `tool_call` example's
 /// inline tool, referenced by tag in `examples/thread/tool_call.bsx`.
-#[action(pure, route = "make-choice")]
+#[action(exchange, pure)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 fn AgentChoiceAction(cx: ActionContext<ChoiceInput>) -> String {

@@ -1,0 +1,811 @@
+//! The path pattern of a route, composed from its two authors.
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// Composes the [`RoutePattern`] of a route from its two authors, each naming
+/// only what it owns.
+///
+/// ```mermaid
+/// flowchart TD
+/// 	A["ancestor Route paths, up to the url space root"] --> B["the entity's own Route path"]
+/// 	B --> C["the action's path params, in argument order"]
+/// 	C --> D["PathPattern"]
+/// ```
+///
+/// The scene names the route, `<Route path="secrets"><Route path="get" {SecretsGet}/></Route>`,
+/// and the action declares what it captures, `#[param(path)] name: SmolStr`, so
+/// the pattern is `secrets/get/:name`. A scene may capture too, for content that
+/// reads it by name (`<Route path="review/:document" {ThreadRoute{..}}/>`), and
+/// the two concatenate.
+///
+/// An entity is a route only by carrying a non-root [`PathPartial`]: path
+/// params alone never make one.
+#[derive(SystemParam)]
+pub struct RoutePatternQuery<'w, 's> {
+	ancestors: Query<'w, 's, &'static ChildOf>,
+	partials: Query<'w, 's, &'static PathPartial>,
+	declared: Query<'w, 's, &'static RouteParams>,
+}
+
+impl RoutePatternQuery<'_, '_> {
+	/// The pattern of the route at `route`, unchecked: its errors are raised by
+	/// [`RoutePattern::path`].
+	pub fn of(&self, route: Entity) -> RoutePattern {
+		let mut partials = Vec::new();
+		for (entity, partial) in
+			self.ancestors.iter_ancestors_inclusive(route).filter_map(
+				|entity| Some((entity, self.partials.get(entity).ok()?)),
+			) {
+			// a url space root ends the walk: nothing above it prepends
+			if partial.is_root {
+				break;
+			}
+			partials.push((entity, partial));
+		}
+		let scene = partials.into_iter().rev().flat_map(|(entity, partial)| {
+			let author = SegmentAuthor::Scene {
+				entity,
+				path: partial
+					.iter()
+					.map(PathPatternSegment::to_string_annotated)
+					.collect::<Vec<_>>()
+					.join("/")
+					.into(),
+			};
+			partial
+				.iter()
+				.map(move |segment| (segment.clone(), author.clone()))
+		});
+		let action = self
+			.declared
+			.get(route)
+			.into_iter()
+			.flat_map(|declared| declared.iter())
+			.flat_map(|declaration| {
+				declaration.path_params().filter_map(|field| {
+					let segment = PathPatternSegment::dynamic(
+						field.flag(),
+						field.path()?,
+					);
+					let author =
+						SegmentAuthor::Action(declaration.name().clone());
+					Some((segment, author))
+				})
+			});
+		RoutePattern {
+			route,
+			segments: scene.chain(action).collect(),
+		}
+	}
+}
+
+/// The segments of one route's path, each beside who authored it, so an error
+/// names both sides of a conflict.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoutePattern {
+	/// The route entity.
+	route: Entity,
+	/// Every segment in order.
+	segments: Vec<(PathPatternSegment, SegmentAuthor)>,
+}
+
+/// Who authored a segment of a [`RoutePattern`].
+#[derive(Debug, Clone, PartialEq)]
+enum SegmentAuthor {
+	/// The scene, by the `path` of the `<Route>` at `entity`.
+	Scene {
+		/// The entity carrying the [`PathPartial`].
+		entity: Entity,
+		/// The path it names, as authored.
+		path: SmolStr,
+	},
+	/// The route's action of this name, by a `#[param(path)]` argument.
+	Action(SmolStr),
+}
+
+impl core::fmt::Display for SegmentAuthor {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Scene { entity, path } => {
+				write!(f, "`<Route path=\"{path}\">` ({entity})")
+			}
+			Self::Action(name) => write!(f, "the action `{name}`"),
+		}
+	}
+}
+
+impl core::fmt::Display for RoutePattern {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		write!(f, "route {} at `/", self.route)?;
+		for (index, (segment, _)) in self.segments.iter().enumerate() {
+			if index > 0 {
+				f.write_str("/")?;
+			}
+			f.write_str(&segment.to_string_annotated())?;
+		}
+		f.write_str("`")
+	}
+}
+
+impl RoutePattern {
+	/// The checked path pattern.
+	///
+	/// ## Errors
+	///
+	/// Errors, naming the route, its full pattern and who authored each side,
+	/// where no path could tell two segments apart: a capture named twice, a
+	/// segment after a greedy capture, or a required capture after an optional
+	/// one.
+	pub fn path(&self) -> Result<PathPattern> {
+		for (index, (segment, author)) in self.segments.iter().enumerate() {
+			for (earlier, earlier_author) in &self.segments[..index] {
+				let (left, right) = (
+					earlier.to_string_annotated(),
+					segment.to_string_annotated(),
+				);
+				if earlier.is_greedy() {
+					bevybail!(
+						"{self}: `{left}` from {earlier_author} captures every remaining segment, so `{right}` from {author} can never match"
+					);
+				}
+				if segment.is_static() || earlier.is_static() {
+					continue;
+				}
+				if field_name_ext::same_key(earlier.name(), segment.name()) {
+					bevybail!(
+						"{self}: `{}` is captured twice, by `{left}` from {earlier_author} and `{right}` from {author}: a capture is declared once, by the scene or by the action",
+						segment.name()
+					);
+				}
+				if earlier.modifier().is_optional()
+					&& !segment.modifier().is_optional()
+				{
+					bevybail!(
+						"{self}: `{right}` from {author} is required after the optional `{left}` from {earlier_author}, so a path leaving `{left}` out is ambiguous"
+					);
+				}
+			}
+		}
+		self.segments
+			.iter()
+			.map(|(segment, _)| segment.clone())
+			.collect::<Vec<_>>()
+			.xmap(PathPattern::from_segments)
+	}
+
+	/// Refuse a param of `extractor` that contradicts what this route
+	/// captures.
+	///
+	/// ## Errors
+	///
+	/// Errors, naming the route, its full pattern and both sides, for:
+	/// - a flag named as a capture is, which the two would both supply
+	/// - a path param of middleware, whose routes each have a path of their own
+	/// - a path param of a step this route does not capture, or captures with a
+	///   different arity, since a step reads the route's capture and never
+	///   contributes a segment
+	pub(crate) fn assert_agrees(
+		&self,
+		entity: Entity,
+		scope: ParamsScope,
+		extractor: &ParamsDeclaration,
+	) -> Result {
+		for field in extractor.fields() {
+			let name = extractor.name();
+			let captured = self.segments.iter().find(|(segment, _)| {
+				!segment.is_static() && field.matches(segment.name())
+			});
+			let Some(modifier) = field.path() else {
+				if let Some((segment, author)) = captured {
+					bevybail!(
+						"{self}: `{}` from {author} captures `{}`, which `{name}` ({entity}) takes as a flag: name one of them otherwise, or take it as `#[param(path)]` in the route's action",
+						segment.to_string_annotated(),
+						field.key()
+					);
+				}
+				continue;
+			};
+			if scope == ParamsScope::Subtree {
+				bevybail!(
+					"{self}: `{name}` ({entity}) runs for every route beneath it, so it cannot capture {}: take it in the route's action",
+					field.spelling()
+				);
+			}
+			match captured {
+				Some((segment, _)) if segment.modifier() == modifier => {}
+				Some((segment, author)) => bevybail!(
+					"{self}: the step `{name}` ({entity}) reads {}, which {author} captures as `{}`: a step reads the route's capture as it is",
+					field.spelling(),
+					segment.to_string_annotated()
+				),
+				None => bevybail!(
+					"{self}: the step `{name}` ({entity}) reads {}, which the route does not capture: name it in the scene's `<Route path>`, or take it in the route's action",
+					field.spelling()
+				),
+			}
+		}
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_action::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	fn router_world() -> World { (AsyncPlugin, RouterPlugin).into_world() }
+
+	/// Answers the record it is named.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	async fn ReadName(
+		/// The record.
+		#[param(path)]
+		name: SmolStr,
+	) -> Result<String> {
+		format!("name={name}").xok()
+	}
+
+	/// Answers the record it is named, or none.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	async fn ReadMaybe(#[param(path)] name: Option<SmolStr>) -> Result<String> {
+		format!("name={name:?}").xok()
+	}
+
+	/// Answers each segment it captures.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	async fn ReadParts(#[param(path)] parts: Vec<SmolStr>) -> Result<String> {
+		format!("parts={}", parts.join("|")).xok()
+	}
+
+	/// Answers each segment it captures, or none.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	async fn ReadMaybeParts(
+		#[param(path)] parts: Option<Vec<SmolStr>>,
+	) -> Result<String> {
+		format!("parts={parts:?}").xok()
+	}
+
+	/// Answers the rest of the path as one value.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	async fn ReadRest(
+		/// The target, a path or a url.
+		#[param(path, rest)]
+		target: String,
+	) -> Result<String> {
+		format!("target={target}").xok()
+	}
+
+	/// Answers the rest of the path as one value, or none.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	async fn ReadMaybeRest(
+		#[param(path, rest)] target: Option<String>,
+	) -> Result<String> {
+		format!("target={target:?}").xok()
+	}
+
+	/// Two captures, in argument order.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	async fn ReadPost(
+		#[param(path)] author: SmolStr,
+		#[param(path)] post: u32,
+		#[param] full: bool,
+	) -> Result<String> {
+		format!("{author}/{post}/{full}").xok()
+	}
+
+	/// A step reading the capture of the route it runs for.
+	#[action]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	async fn NameStep(
+		#[param(path)] name: SmolStr,
+		_cx: ActionContext<Request>,
+	) -> Result<Outcome<Request, Response>> {
+		Fail(Response::ok_text(format!("step={name}"))).xok()
+	}
+
+	/// The annotated pattern of every route in the space of `router`.
+	fn patterns(world: &World, router: Entity) -> Vec<String> {
+		RouteTree::of(world, router)
+			.unwrap()
+			.flatten_nodes()
+			.iter()
+			.map(|node| node.path.annotated_path().to_string())
+			.collect()
+	}
+
+	/// The error a build of `bundle` under a router raises.
+	fn build_error(bundle: impl Bundle) -> String {
+		let mut world = router_world();
+		// the observer-driven rebuild raises too, so log rather than panic
+		world.insert_resource(bevy::ecs::error::FallbackErrorHandler(
+			bevy::ecs::error::warn,
+		));
+		let router = world.spawn((Router, bundle)).flush();
+		world
+			.run_system_cached_with::<_, Result, _, _>(
+				RouteTree::rebuild,
+				router,
+			)
+			.unwrap()
+			.unwrap_err()
+			.to_string()
+	}
+
+	async fn ask(world: &mut World, router: Entity, args: &str) -> String {
+		world
+			.entity_mut(router)
+			.exchange(Request::from_cli_str(args).with_accept(MediaType::Text))
+			.await
+			.unwrap_str()
+			.await
+	}
+
+	/// The scene's segments, then the action's, in argument order: under a
+	/// static name, a scene's own capture, the segments above, and never past
+	/// the root of the url space.
+	#[beet_core::test]
+	async fn composes_the_scene_then_the_action() {
+		let mut world = router_world();
+		let router = world
+			.spawn((PathPartial::new("outside"), children![(
+				Router,
+				children![
+					route::new("get", ReadName),
+					route::new("users/:user", ReadName),
+					(PathPartial::new("tools"), children![(
+						PathPartial::new("nested"),
+						children![route::new("post", ReadPost)]
+					)]),
+				]
+			)]))
+			.flush();
+		let router = world.entity(router).get::<Children>().unwrap()[0];
+		patterns(&world, router).xpect_eq(vec![
+			"get/:name",
+			"tools/nested/post/:author/:post",
+			"users/:user/:name",
+		]);
+		ask(&mut world, router, "users/ada/first")
+			.await
+			.xpect_eq("name=first");
+		ask(&mut world, router, "tools/nested/post/ada/7 --full")
+			.await
+			.xpect_eq("ada/7/true");
+	}
+
+	/// Each kind of path param, read end to end.
+	#[beet_core::test]
+	async fn every_arity_reads_through_a_router() {
+		let mut world = router_world();
+		let router = world
+			.spawn((Router, children![
+				route::new("one", ReadName),
+				route::new("maybe", ReadMaybe),
+				route::new("parts", ReadParts),
+				route::new("maybe-parts", ReadMaybeParts),
+				route::new("rest", ReadRest),
+				route::new("maybe-rest", ReadMaybeRest),
+			]))
+			.flush();
+		patterns(&world, router).xpect_eq(vec![
+			"maybe/:name?",
+			"maybe-parts/*parts?",
+			"maybe-rest/*target?",
+			"one/:name",
+			"parts/*parts",
+			"rest/*target",
+		]);
+		for (args, expected) in [
+			("one ada", "name=ada"),
+			("maybe", "name=None"),
+			("maybe ada", "name=Some(\"ada\")"),
+			("parts a b/c", "parts=a|b|c"),
+			("maybe-parts", "parts=None"),
+			("maybe-parts a b", "parts=Some([\"a\", \"b\"])"),
+			(
+				"rest examples/site/main.bsx",
+				"target=examples/site/main.bsx",
+			),
+			("rest http://host/docs", "target=http://host/docs"),
+			("rest /etc/beet/main.bsx", "target=/etc/beet/main.bsx"),
+			("maybe-rest", "target=None"),
+			(
+				"maybe-rest http://host/docs",
+				"target=Some(\"http://host/docs\")",
+			),
+		] {
+			ask(&mut world, router, args).await.xpect_eq(expected);
+		}
+		// a required capture is the route's to match, so its absence is no route
+		for args in ["one", "parts", "rest", "one a b"] {
+			world
+				.entity_mut(router)
+				.exchange(Request::from_cli_str(args))
+				.await
+				.status()
+				.xpect_eq(StatusCode::NOT_FOUND);
+		}
+	}
+
+	/// REGRESSION: what an action reads never depends on where it is mounted.
+	#[beet_core::test]
+	async fn reads_the_same_at_any_mount() {
+		let mut world = router_world();
+		let router = world
+			.spawn((Router, children![
+				route::new("x", ReadRest),
+				route::new("tools/nested/x", ReadRest),
+			]))
+			.flush();
+		for mount in ["x", "tools/nested/x"] {
+			ask(&mut world, router, &format!("{mount} http://host/docs"))
+				.await
+				.xpect_eq("target=http://host/docs");
+		}
+	}
+
+	/// The tail lands whichever of the path and the action comes first, and a
+	/// path moved after the build moves the route.
+	#[beet_core::test]
+	fn composes_in_any_order() {
+		let mut world = router_world();
+		let router = world.spawn(Router).flush();
+		// the action, then its path, then its place in the tree
+		let route = world.spawn(ReadName).flush();
+		world.entity_mut(route).insert(PathPartial::new("late"));
+		world.flush();
+		world.entity_mut(route).insert(ChildOf(router));
+		world.flush();
+		patterns_of(&mut world, router).xpect_eq(vec!["late/:name"]);
+		// the path, then the action
+		let route = world
+			.spawn((ChildOf(router), PathPartial::new("early")))
+			.flush();
+		world.entity_mut(route).insert(ReadPost);
+		world.flush();
+		patterns_of(&mut world, router)
+			.xpect_eq(vec!["early/:author/:post", "late/:name"]);
+		world.entity_mut(route).insert(PathPartial::new("moved"));
+		world.flush();
+		patterns_of(&mut world, router)
+			.xpect_eq(vec!["late/:name", "moved/:author/:post"]);
+		// no path is no route, params or not
+		world.entity_mut(route).remove::<PathPartial>();
+		world.flush();
+		patterns_of(&mut world, router).xpect_eq(vec!["late/:name"]);
+		world.entity(route).contains::<PathPattern>().xpect_false();
+	}
+
+	/// [`patterns`], once the deferred reparents settle as an app's update
+	/// settles them.
+	fn patterns_of(world: &mut World, router: Entity) -> Vec<String> {
+		world
+			.run_system_cached_with::<_, Result, _, _>(
+				RouteTree::rebuild,
+				router,
+			)
+			.unwrap()
+			.unwrap();
+		world.flush();
+		patterns(world, router)
+	}
+
+	/// A document's routes compose as it loads, and again as it reloads.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn composes_in_a_loaded_scene() {
+		let mut world = router_world();
+		world
+			.resource_mut::<AppTypeRegistry>()
+			.write()
+			.register::<ReadName>();
+		let mut load = |markup: &str| {
+			let body = BsxParser::body(&world, markup).unwrap();
+			let router = world.spawn_template(body).unwrap().id();
+			world.flush();
+			let found = patterns(&world, router);
+			world.entity_mut(router).despawn();
+			world.flush();
+			found
+		};
+		let markup = r#"<Router><Route path="a"><Route path="get" {ReadName}/></Route></Router>"#;
+		load(markup).xpect_eq(vec!["a/get/:name"]);
+		load(markup).xpect_eq(vec!["a/get/:name"]);
+		load(&markup.replace("\"get\"", "\"read/:kind\""))
+			.xpect_eq(vec!["a/read/:kind/:name"]);
+	}
+
+	/// a) a capture named twice, by the scene alone or by both sides.
+	#[beet_core::test]
+	fn a_capture_named_twice_is_refused() {
+		build_error(children![route::new("get/:name", ReadName)])
+			.xpect_contains("`/get/:name/:name`")
+			.xpect_contains("`name` is captured twice")
+			.xpect_contains("`<Route path=\"get/:name\">`")
+			.xpect_contains("ReadName");
+		build_error(children![(PathPartial::new(":id"), children![
+			route::new("get/:id", ReadName)
+		])])
+		.xpect_contains("`id` is captured twice")
+		.xpect_contains("`<Route path=\":id\">`")
+		.xpect_contains("`<Route path=\"get/:id\">`");
+	}
+
+	/// b) nothing follows a greedy capture.
+	#[beet_core::test]
+	fn a_segment_after_a_greedy_capture_is_refused() {
+		build_error(children![route::new("docs/*rest", ReadName)])
+			.xpect_contains("`/docs/*rest/:name`")
+			.xpect_contains("`*rest` from `<Route path=\"docs/*rest\">`")
+			.xpect_contains("`:name` from the action")
+			.xpect_contains("ReadName");
+	}
+
+	/// c) a required capture never follows an optional one.
+	#[beet_core::test]
+	fn a_required_capture_after_an_optional_one_is_refused() {
+		build_error(children![route::new("docs/:lang?", ReadName)])
+			.xpect_contains("`:name` from the action")
+			.xpect_contains(
+				"required after the optional `:lang?` from `<Route path=\"docs/:lang?\">`",
+			);
+	}
+
+	/// The flag a step, a middleware or the route itself takes.
+	#[derive(Reflect)]
+	#[allow(dead_code)]
+	struct NameFlag {
+		name: String,
+	}
+
+	/// d) a capture is never also a flag, whoever declares it.
+	#[beet_core::test]
+	fn a_capture_that_is_also_a_flag_is_refused() {
+		for error in [
+			// the route's own
+			build_error(children![(
+				route::new("get", ReadName),
+				RouteParams::new::<NameFlag>()
+			)]),
+			// a step's
+			build_error(children![(route::new("get", ReadName), children![
+				RouteParams::new::<NameFlag>()
+			])]),
+			// the middleware's above
+			build_error((SubtreeParams::new::<NameFlag>(), children![
+				route::new("get", ReadName)
+			])),
+			// a scene's capture
+			build_error(children![(
+				route::new("get/:name", ReadMaybeRest),
+				RouteParams::new::<NameFlag>()
+			)]),
+		] {
+			error
+				.xpect_contains("captures `name`")
+				.xpect_contains("`NameFlag`")
+				.xpect_contains("takes as a flag");
+		}
+	}
+
+	/// e) a step reads the route's capture, never adding one.
+	#[beet_core::test]
+	async fn a_step_reads_the_routes_capture() {
+		build_error(children![(
+			PathPartial::new("run"),
+			ExchangeSequence,
+			children![NameStep]
+		)])
+		.xpect_contains("NameStep")
+		.xpect_contains("`:name`")
+		.xpect_contains("the route does not capture");
+		build_error(children![(
+			PathPartial::new("run/*name"),
+			ExchangeSequence,
+			children![NameStep]
+		)])
+		.xpect_contains("NameStep")
+		.xpect_contains("captures as `*name`")
+		.xpect_contains("`<Route path=\"run/*name\">`");
+		let mut world = router_world();
+		let router = world
+			.spawn((Router, children![(
+				PathPartial::new("run/:name"),
+				ExchangeSequence,
+				children![NameStep]
+			)]))
+			.flush();
+		patterns(&world, router).xpect_eq(vec!["run/:name"]);
+		ask(&mut world, router, "run ada")
+			.await
+			.xpect_eq("step=ada");
+	}
+
+	/// Middleware runs for every route beneath it, so it captures none.
+	#[beet_core::test]
+	fn middleware_path_params_are_refused() {
+		build_error((
+			OnSpawn::new(|entity| {
+				ParamsScope::Subtree.push(
+					entity,
+					ParamsDeclaration::named(
+						"Audit",
+						[ParamField::of_type::<SmolStr>("name")
+							.unwrap()
+							.with_path(PathPatternModifier::Required)],
+						false,
+					),
+				)
+			}),
+			children![route::new("get", ReadName)],
+		))
+		.xpect_contains("`Audit`")
+		.xpect_contains("cannot capture");
+	}
+
+	/// An action no request can call.
+	#[action]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn Unadapted(cx: ActionContext<u32>) -> Result<u32> { cx.input.xok() }
+
+	/// A route whose action cannot answer a request is refused as it builds,
+	/// and one with an adapter of its own is not.
+	#[beet_core::test]
+	fn a_route_that_cannot_answer_is_refused() {
+		build_error(children![route::new("count", Unadapted)])
+			.xpect_contains("`/count`")
+			.xpect_contains("Unadapted")
+			.xpect_contains("u32 -> u32")
+			.xpect_contains("#[action(exchange)]");
+		let mut world = router_world();
+		let router = world
+			.spawn((Router, children![route::exchange("count", Unadapted)]))
+			.flush();
+		patterns(&world, router).xpect_eq(vec!["count"]);
+	}
+
+	/// A path param is positional, so its name as a flag is refused in a url
+	/// space of any strictness, whether or not the action takes any param.
+	#[beet_core::test]
+	async fn a_path_param_is_never_a_flag() {
+		for strict in [false, true] {
+			let mut world = router_world();
+			let router = world
+				.spawn((Router, children![route::new("get", ReadName)]))
+				.flush();
+			if strict {
+				world.entity_mut(router).insert(RejectUnknownParams);
+				world.flush();
+			}
+			let response = world
+				.entity_mut(router)
+				.exchange(Request::from_cli_str("get ada --name=grace"))
+				.await;
+			response.status().xpect_eq(StatusCode::BAD_REQUEST);
+			response
+				.text()
+				.await
+				.unwrap()
+				.xpect_contains("`--name` is positional")
+				.xpect_contains("`:name`")
+				.xpect_contains("The record.");
+			ask(&mut world, router, "get ada")
+				.await
+				.xpect_eq("name=ada");
+		}
+	}
+
+	/// An action called with no router in front reads its path param as a
+	/// param.
+	#[beet_core::test]
+	async fn a_direct_call_reads_a_path_param() {
+		router_world()
+			.spawn(ReadName)
+			.call::<Request, Response>(
+				Request::get("/")
+					.with_param("name", "ada")
+					.with_accept(MediaType::Text),
+			)
+			.await
+			.unwrap()
+			.unwrap_str()
+			.await
+			.xpect_eq("name=ada");
+	}
+
+	/// The tail after a `--` fills a greedy capture, the scene's or the
+	/// action's, each token whole.
+	#[beet_core::test]
+	async fn the_tail_fills_a_greedy_capture() {
+		let mut world = router_world();
+		let router = world
+			.spawn((Router, children![
+				route::new("say", ReadRest),
+				route::exchange(
+					"post/main/*text",
+					exchange_ext::handler(|cx| Response::ok_text(
+						cx.input.captures().joined("text").unwrap_or_default()
+					))
+				),
+				route::new("run", ReadTail),
+			]))
+			.flush();
+		let mut say = async |args: &[&str]| {
+			world
+				.entity_mut(router)
+				.exchange(
+					Request::from_cli_args(CliArgs::parse_tokens(
+						args.iter().map(|arg| SmolStr::from(*arg)),
+					))
+					.with_accept(MediaType::Text),
+				)
+				.await
+				.unwrap_str()
+				.await
+		};
+		say(&["say", "--", "--new is a flag"])
+			.await
+			.xpect_eq("target=--new is a flag");
+		say(&["post", "main", "--", "--new is a flag"])
+			.await
+			.xpect_eq("--new is a flag");
+		// a `/` in the tail is the text's own
+		say(&["say", "--", "--a/b c"])
+			.await
+			.xpect_eq("target=--a/b c");
+		// an action taking the tail keeps it
+		say(&["run", "--", "tofu", "--plan"])
+			.await
+			.xpect_eq("tofu --plan");
+	}
+
+	/// Takes the tail after a `--` itself.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component, Default)]
+	async fn ReadTail(#[param] nested_args: Vec<String>) -> Result<String> {
+		nested_args.join(" ").xok()
+	}
+
+	/// `--help` lists the captures in the pattern's order: the action's typed
+	/// and described, the scene's by name.
+	#[beet_core::test]
+	async fn help_lists_the_captures() {
+		let mut world = router_world();
+		let router = world
+			.spawn(((Router, HelpHandler::default()), children![route::new(
+				"in/:space/get",
+				ReadName
+			)]))
+			.flush();
+		world
+			.entity_mut(router)
+			.exchange(
+				Request::from_cli_str("in --help")
+					.with_accept(MediaType::Markdown),
+			)
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("/in/:space/get/:name")
+			.xpect_snapshot();
+	}
+}

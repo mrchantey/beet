@@ -87,17 +87,16 @@ pub(crate) async fn find_polling(
 	let start = Instant::now();
 	loop {
 		let expired = start.elapsed() >= timeout;
-		let located =
-			locate_nodes(
-				session,
-				context_id,
-				locator,
-				start_node,
-				Some(1),
-				timeout,
-			)
-				.await
-				.map(|nodes| nodes.into_iter().next());
+		let located = locate_nodes(
+			session,
+			context_id,
+			locator,
+			start_node,
+			Some(1),
+			timeout,
+		)
+		.await
+		.map(|nodes| nodes.into_iter().next());
 		match located {
 			Ok(Some(element)) => return Ok(element),
 			Ok(None) if expired => {
