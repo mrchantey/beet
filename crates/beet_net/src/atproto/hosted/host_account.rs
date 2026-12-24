@@ -612,7 +612,10 @@ impl PdsHost {
 		let account = self.account(did).await?;
 		let events = vec![RepoEvent::account(did, status)?];
 		match status {
-			AccountStatus::Deleted => account.delete_account(events).await?,
+			AccountStatus::Deleted => {
+				account.delete_account(events).await?;
+				self.forget_keys(did);
+			}
 			status => account.set_status(status, events).await?,
 		}
 		OK
@@ -756,6 +759,73 @@ impl PdsHost {
 			CopiedText::normal(text).as_bytes(),
 		))
 		.into()
+	}
+
+	/// The answer to `method` of `app.bsky.actor`, `None` for one this host
+	/// does not have: what the account keeps for its apps, which their own
+	/// services leave to its host.
+	pub(super) async fn preferences_call(
+		&self,
+		method: &str,
+		call: &PdsCall,
+	) -> Result<Option<Response>> {
+		if !["getPreferences", "putPreferences"].contains(&method) {
+			return Ok(None);
+		}
+		let caller = self.caller(call).await?;
+		let service = self.options().proxy.clone().unwrap_or_default();
+		caller.rpc(&format!("app.bsky.actor.{method}"), &service)?;
+		let table = self
+			.account(&caller.did)
+			.await?
+			.rows()
+			.table::<HostedPreferences>();
+		// an app password is told nothing of who the person is
+		let shown = |preference: &Value| {
+			caller.trusted("", |_| true).is_ok()
+				|| preference["$type"].as_str().ok()
+					!= Some("app.bsky.actor.defs#personalDetailsPref")
+		};
+		let held = async || -> Result<Vec<Value>> {
+			match table.get(HostedPreferences::KEY).await? {
+				Some(row) => {
+					row.preferences.into_wire().as_list()?.to_vec().xok()
+				}
+				None => Vec::new().xok(),
+			}
+		};
+		if method == "getPreferences" {
+			let preferences =
+				held().await?.into_iter().filter(shown).collect();
+			return PdsAnswer::json(
+				value!({ "preferences": (Value::List(preferences)) }),
+			)
+			.xmap(Some)
+			.xok();
+		}
+		let input = call.input()?;
+		let asked = input.list("preferences")?;
+		if asked.iter().any(|preference| {
+			preference["$type"].as_str().is_err() || !shown(preference)
+		}) {
+			return Err(PdsRefusal::invalid(
+				"each preference names its `$type`, one this sign in may \
+				 change",
+			)
+			.into());
+		}
+		let kept = held()
+			.await?
+			.into_iter()
+			.filter(|preference| !shown(preference))
+			.chain(asked.iter().cloned())
+			.collect();
+		table
+			.put(HostedPreferences {
+				preferences: AtprotoValue::from_wire(Value::List(kept))?,
+			})
+			.await?;
+		PdsAnswer::done().xmap(Some).xok()
 	}
 
 	/// Sign the operation that moves the account's did as its owner asks,

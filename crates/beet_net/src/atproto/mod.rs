@@ -146,6 +146,8 @@ mod live_test;
 #[cfg(feature = "atproto")]
 mod oauth;
 #[cfg(feature = "atproto")]
+mod pds_session;
+#[cfg(feature = "atproto")]
 mod service_auth;
 #[cfg(feature = "atproto")]
 mod xrpc_pds;
@@ -159,6 +161,8 @@ pub use identity::*;
 pub use lexicon_resolver::*;
 #[cfg(feature = "atproto")]
 pub use oauth::*;
+#[cfg(feature = "atproto")]
+pub use pds_session::*;
 #[cfg(feature = "atproto")]
 pub use service_auth::*;
 #[cfg(feature = "atproto")]

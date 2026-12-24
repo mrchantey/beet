@@ -47,6 +47,18 @@ impl PdsLimits {
 	};
 }
 
+/// What an uploaded file is to the account it is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewFile {
+	/// It is there already.
+	Held,
+	/// A record names it and it never came, which costs no upload: what an
+	/// account arriving from another host brings.
+	Owed,
+	/// It is new here.
+	Added,
+}
+
 /// What an account has used, each count of the window it was made in.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,7 +114,7 @@ impl PdsSpending {
 		)
 	}
 
-	/// Take in a file of `bytes`, `new` for one not held.
+	/// Take in a file of `bytes`.
 	///
 	/// ## Errors
 	/// Errors where it is more than `limits` has left.
@@ -110,7 +122,7 @@ impl PdsSpending {
 		&mut self,
 		limits: &PdsLimits,
 		bytes: u64,
-		new: bool,
+		new: NewFile,
 		now: Timestamp,
 	) -> Result {
 		if bytes > limits.file_bytes {
@@ -127,12 +139,12 @@ impl PdsSpending {
 		Self::spend(
 			&mut self.uploads,
 			Self::DAY,
-			1,
+			u64::from(new != NewFile::Owed),
 			limits.daily_uploads,
 			"uploads today",
 			now,
 		)?;
-		if new {
+		if new != NewFile::Held {
 			let total = self.bytes.saturating_add(bytes);
 			if total > limits.total_bytes {
 				return Err(PdsRefusal::new(
@@ -208,11 +220,11 @@ mod test {
 		spent
 			.write(&limits, 5, now + Duration::from_hours(1))
 			.unwrap();
-		spent.upload(&limits, 6, true, now).unwrap();
+		spent.upload(&limits, 6, NewFile::Added, now).unwrap();
 		// held already, it takes no more room
-		spent.upload(&limits, 6, false, now).unwrap();
-		spent.upload(&limits, 6, true, now).unwrap_err();
+		spent.upload(&limits, 6, NewFile::Held, now).unwrap();
+		spent.upload(&limits, 6, NewFile::Added, now).unwrap_err();
 		spent.release(6);
-		spent.upload(&limits, 6, true, now).unwrap();
+		spent.upload(&limits, 6, NewFile::Added, now).unwrap();
 	}
 }

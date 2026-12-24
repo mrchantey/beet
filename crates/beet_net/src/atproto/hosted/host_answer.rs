@@ -193,6 +193,9 @@ impl PdsHost {
 					"com.atproto.identity" => {
 						self.identity_call(method, call).await?
 					}
+					"app.bsky.actor" => {
+						self.preferences_call(method, call).await?
+					}
 					_ => None,
 				}
 			}

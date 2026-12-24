@@ -98,8 +98,8 @@ impl TestPds {
 	/// Host `did` too, whatever it is the hash of.
 	pub async fn add_account(&self, did: &Did) {
 		let label = Cid::raw(did.as_str().as_bytes()).to_string();
-		let handle =
-			format!("{}.{}", &label[label.len() - 12..], Self::DOMAIN);
+		let domain = &self.host.options().handle_domains[0];
+		let handle = format!("{}.{domain}", &label[label.len() - 12..]);
 		self.host.adopt_account(did, &handle).await.unwrap();
 		self.name_here(did).await;
 		self.host.activate(did).await.unwrap();

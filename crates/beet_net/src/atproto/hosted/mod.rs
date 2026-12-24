@@ -1,5 +1,6 @@
 //! Hosting an account: [`HostedPds`], a PDS's own copy of a repo and its
 //! spaces laid out over one partition of a [`TableStore`](crate::prelude::TableStore).
+mod account_move;
 mod account_rows;
 mod event_log;
 mod host_account;
@@ -40,6 +41,13 @@ mod space_rows;
 ))]
 pub(crate) mod test_pds;
 #[cfg(all(
+	test,
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+mod host_test;
+#[cfg(all(
 	any(test, feature = "testing"),
 	feature = "server",
 	feature = "ureq",
@@ -53,6 +61,7 @@ mod test_plc;
 	not(target_arch = "wasm32")
 ))]
 pub use test_plc::*;
+pub use account_move::*;
 pub use account_rows::*;
 pub use event_log::*;
 pub use host_oauth::*;

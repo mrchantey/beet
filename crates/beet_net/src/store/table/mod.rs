@@ -47,6 +47,7 @@ mod table_provider;
 // every change shipped to a bucket, and a partition restored from one
 #[cfg(feature = "sqlite")]
 mod rollup_folder;
+mod rollup_to;
 #[cfg(feature = "sqlite")]
 mod table_rollup;
 mod table_store;
@@ -88,6 +89,7 @@ pub(crate) use table_layer::*;
 pub use rollup_folder::RollupLost;
 #[cfg(feature = "sqlite")]
 pub(crate) use rollup_folder::*;
+pub use rollup_to::*;
 pub use table_provider::*;
 #[cfg(feature = "sqlite")]
 pub use table_rollup::*;

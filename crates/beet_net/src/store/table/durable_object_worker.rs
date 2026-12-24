@@ -10,13 +10,18 @@ use worker::SqlStorageValue;
 impl DurableObjectStore {
 	/// The client sending each request to the object of the partition its
 	/// path names, through the namespace `binding`.
-	pub(crate) fn object_client(binding: SmolStr) -> TableWireClient {
+	/// Each object keeps its partition in the bucket bound as `rollup`, where
+	/// one is named.
+	pub(crate) fn object_client(
+		binding: SmolStr,
+		rollup: Option<SmolStr>,
+	) -> TableWireClient {
 		TableWireClient::new(TableWireTransport::new(
 			format!("durable-object:{binding}"),
 			move |request| {
-				let binding = binding.clone();
+				let (binding, rollup) = (binding.clone(), rollup.clone());
 				Box::pin(SendWrapper::new(async move {
-					Self::fetch(&binding, request).await
+					Self::fetch(&binding, rollup, request).await
 				})) as SendBoxedFuture<Result<Response>>
 			},
 		))
@@ -25,14 +30,20 @@ impl DurableObjectStore {
 
 	/// Send `request` to the object of the partition its path names, the
 	/// partition's segments stripped, so the object answers as its own root.
-	async fn fetch(binding: &str, request: Request) -> Result<Response> {
+	async fn fetch(
+		binding: &str,
+		rollup: Option<SmolStr>,
+		request: Request,
+	) -> Result<Response> {
 		let (id, path) =
 			TableWire::split_partition(request.request_parts().path())?;
 		let name = id
 			.as_ref()
 			.map_or_else(|| Self::ROOT.to_string(), |id| id.to_string());
 		let mut request = request;
-		DurableObjectAddress::new(binding, id).write(&mut request);
+		DurableObjectAddress::new(binding, id)
+			.with_rollup(rollup)
+			.write(&mut request);
 		// every occurrence forwarded in order, each input untouched
 		let url = Url::new(
 			Scheme::Https,
@@ -312,12 +323,29 @@ mod class {
 	/// its write. Each request sets the ambient [`WorkerEnv`] from the env
 	/// the object was constructed with, so an action reaches the Worker's
 	/// other bindings.
-	#[worker::durable_object(fetch)]
+	///
+	/// Its alarm is the clock of its partition's [wakes](Wake) and of the
+	/// [`TableRollup`] shipping it to its bucket, set after each request to
+	/// whichever is sooner. An alarm that fails sets itself again, since the
+	/// runtime tries one six times and then no more.
+	#[worker::durable_object(alarm)]
 	pub struct BeetTableObject {
 		state: worker::State,
 		env: worker::Env,
-		/// Held for the whole of each request.
-		lock: async_lock::Mutex<()>,
+		/// Held for the whole of each request and alarm.
+		lock: async_lock::Mutex<Clock>,
+	}
+
+	/// What an object remembers between requests, all of it found again
+	/// where it is evicted.
+	#[derive(Default)]
+	struct Clock {
+		/// When its alarm is set for, once it has looked.
+		alarm: Option<Option<Timestamp>>,
+		/// The address in its storage, once it has looked.
+		address: Option<DurableObjectAddress>,
+		/// Its partition kept in its bucket.
+		rollup: Option<TableRollup>,
 	}
 
 	impl worker::DurableObject for BeetTableObject {
@@ -333,9 +361,9 @@ mod class {
 			&self,
 			req: worker::Request,
 		) -> worker::Result<worker::Response> {
-			let _turn = self.lock.lock().await;
+			let mut clock = self.lock.lock().await;
 			WorkerEnv::set(self.env.clone());
-			let response = match self.answer(req).await {
+			let response = match self.answer(&mut clock, req).await {
 				Ok(response) => response,
 				Err(err) => Response::status_text(
 					StatusCode::BAD_REQUEST,
@@ -346,22 +374,152 @@ mod class {
 				.await
 				.map_err(|err| worker::Error::RustError(err.to_string()))
 		}
+
+		async fn alarm(&self) -> worker::Result<worker::Response> {
+			let mut clock = self.lock.lock().await;
+			WorkerEnv::set(self.env.clone());
+			clock.alarm = Some(None);
+			if let Err(err) = self.tick(&mut clock).await {
+				error!("a Durable Object's alarm: {err}");
+				self.set_alarm(&mut clock, Timestamp::now() + Self::RETRY)
+					.await
+					.map_err(|err| worker::Error::RustError(err.to_string()))?;
+			}
+			worker::Response::empty()
+		}
 	}
 
 	impl BeetTableObject {
+		/// Where the object's address is kept, which an alarm is not told.
+		const ADDRESS: &'static str = "beet-address";
+		/// How long what lands waits to be shipped unasked: Cloudflare keeps
+		/// an object itself, so its rollup is for leaving, and is shipped at
+		/// once for whoever waits on it.
+		const SHIP: Duration = Duration::from_secs(60 * 60);
+		/// How long after a failed alarm it is tried again.
+		const RETRY: Duration = Duration::from_secs(60);
+
 		/// Answer `req` as the host of its partition.
-		async fn answer(&self, req: worker::Request) -> Result<Response> {
+		async fn answer(
+			&self,
+			clock: &mut Clock,
+			req: worker::Request,
+		) -> Result<Response> {
 			let mut request = WorkerEnv::to_request(req).await?;
 			let address = DurableObjectAddress::take(&mut request)?;
-			let scope = PartitionScope::new(
-				DurableObjectSql::new(self.state.storage()),
-				address.partition().clone(),
-			);
-			request.extensions.insert(address);
+			let tables = self.tables(clock, &address)?;
+			let scope = PartitionScope::over(tables, address.partition().clone());
+			request.extensions.insert(address.clone());
 			let path = request.request_parts().path().clone();
-			TableWire::host(scope, OBJECT_HANDLER.get(), &path, request)
-				.await
-				.xok()
+			let response =
+				TableWire::host(scope, OBJECT_HANDLER.get(), &path, request)
+					.await;
+			self.look_ahead(clock, &address).await?;
+			response.xok()
+		}
+
+		/// The partition's tables, kept in the bucket `address` names.
+		fn tables(
+			&self,
+			clock: &mut Clock,
+			address: &DurableObjectAddress,
+		) -> Result<alloc::sync::Arc<dyn TableProvider>> {
+			let own = DurableObjectSql::new(self.state.storage());
+			let Some(binding) = address.rollup() else {
+				return Ok(alloc::sync::Arc::new(own));
+			};
+			let rollup = match &clock.rollup {
+				Some(rollup) => rollup,
+				None => clock.rollup.insert(TableRollup::of_partition(
+					address.partition().clone(),
+					TableStore::new(own),
+					BlobStore::new(R2WorkersStore::new(binding.clone())),
+				)?),
+			};
+			alloc::sync::Arc::<dyn TableProvider>::from(
+				rollup.store().provider().box_clone_table(),
+			)
+			.xok()
+		}
+
+		/// Do what is due: the wakes whose time has come, and the rollup.
+		async fn tick(&self, clock: &mut Clock) -> Result {
+			let address = self
+				.state
+				.storage()
+				.get::<DurableObjectAddress>(Self::ADDRESS)
+				.await?
+				.ok_or_else(|| {
+					bevyhow!("an object woken before it was ever addressed")
+				})?;
+			let tables = self.tables(clock, &address)?;
+			if let Some(handler) = OBJECT_HANDLER.get() {
+				Wake::run_due(
+					tables.clone(),
+					address.partition().clone(),
+					handler,
+					Timestamp::now(),
+					|request| {
+						request.extensions.insert(address.clone());
+					},
+				)
+				.await?;
+			}
+			tables.kept().await?;
+			self.look_ahead(clock, &address).await
+		}
+
+		/// Set the alarm for whatever is due next.
+		async fn look_ahead(
+			&self,
+			clock: &mut Clock,
+			address: &DurableObjectAddress,
+		) -> Result {
+			let own = DurableObjectSql::new(self.state.storage());
+			let ship = match &clock.rollup {
+				Some(rollup) if rollup.is_waiting().await? => {
+					Some(Timestamp::now() + Self::SHIP)
+				}
+				_ => None,
+			};
+			let next = [Wake::next(&TableStore::new(own)).await?, ship]
+				.into_iter()
+				.flatten()
+				.min();
+			let Some(next) = next else { return OK };
+			if clock.address.as_ref() != Some(address) {
+				self.state
+					.storage()
+					.put(Self::ADDRESS, address.clone())
+					.await?;
+				clock.address = Some(address.clone());
+			}
+			self.set_alarm(clock, next).await
+		}
+
+		/// Be woken at `due`, unless something sooner wakes it.
+		async fn set_alarm(&self, clock: &mut Clock, due: Timestamp) -> Result {
+			let set = match clock.alarm {
+				Some(set) => set,
+				None => self
+					.state
+					.storage()
+					.get_alarm()
+					.await?
+					.map(Timestamp::from_millis),
+			};
+			if set.is_some_and(|set| set <= due) {
+				clock.alarm = Some(set);
+				return OK;
+			}
+			self.state
+				.storage()
+				.set_alarm(worker::ScheduledTime::new(js_sys::Date::new(
+					&JsValue::from_f64(due.millis() as f64),
+				)))
+				.await?;
+			clock.alarm = Some(Some(due));
+			OK
 		}
 	}
 }

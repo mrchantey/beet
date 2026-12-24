@@ -63,6 +63,10 @@ impl TableWire {
 	const TABLES: &'static str = "_tables";
 	/// The reserved segment of the store's lifecycle.
 	const STORE: &'static str = "_store";
+	/// The reserved segment waited on until a partition is kept.
+	const KEPT: &'static str = "_kept";
+	/// The reserved segment folding what keeps a partition.
+	const COMPACT: &'static str = "_compact";
 	/// The reserved segment of a partition action.
 	const ACTION: &'static str = "_action";
 
@@ -262,6 +266,14 @@ impl TableWire {
 				}
 				_ => Self::method_not_allowed(),
 			},
+			(HttpMethod::Post, [segment]) if segment == Self::KEPT => {
+				provider.kept().await?;
+				Response::from_status(StatusCode::NO_CONTENT).xok()
+			}
+			(HttpMethod::Post, [segment]) if segment == Self::COMPACT => {
+				provider.compact().await?;
+				Response::from_status(StatusCode::NO_CONTENT).xok()
+			}
 			(HttpMethod::Post, [segment]) if segment == Self::APPLY => {
 				let body = Self::body::<ApplyBody>(request).await?;
 				TableStore::from_box(provider.box_clone_table())
@@ -422,7 +434,7 @@ impl TableWire {
 
 	/// The response an error is: a table error as its status and json, an
 	/// http error its own status, anything else `500`.
-	fn error_response(err: BevyError) -> Response {
+	pub(crate) fn error_response(err: BevyError) -> Response {
 		if let Some(table) = TableError::of(&err) {
 			let status = match table {
 				TableError::Conflict { .. } => StatusCode::PRECONDITION_FAILED,
@@ -728,6 +740,18 @@ impl StoreBackend for TableWireClient {
 	}
 }
 
+impl TableWireClient {
+	/// Wait until the partition has done what `segment` asks of it.
+	fn told(&self, segment: &'static str) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			Self::checked(this.send(Request::post(this.url([segment]))).await?)
+				.await?;
+			OK
+		})
+	}
+}
+
 impl TableProvider for TableWireClient {
 	fn box_clone_table(&self) -> Box<dyn TableProvider> {
 		Box::new(self.clone())
@@ -743,6 +767,12 @@ impl TableProvider for TableWireClient {
 			capabilities: self.capabilities.clone(),
 			transport: self.transport.clone(),
 		}))
+	}
+
+	fn kept(&self) -> SendBoxedFuture<Result> { self.told(TableWire::KEPT) }
+
+	fn compact(&self) -> SendBoxedFuture<Result> {
+		self.told(TableWire::COMPACT)
 	}
 
 	/// The capabilities the server answered, none before they are fetched

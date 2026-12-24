@@ -286,6 +286,11 @@ impl PdsHost {
 		keys.xok()
 	}
 
+	/// Hold the keys of `did` no longer, its account deleted.
+	pub(super) fn forget_keys(&self, did: &Did) {
+		lock(&self.memory.keys).remove(did);
+	}
+
 	/// The listing of the account `did`, one of this host's.
 	pub async fn listing(&self, did: &Did) -> Result<HostedListing> {
 		self.rows()
@@ -497,13 +502,19 @@ impl PdsHost {
 			)
 			.into());
 		}
-		let writes = vec![
-			rows.table::<HostedHandle>().put_write(
+		// one come back takes the name it had here
+		let handles = rows.table::<HostedHandle>();
+		let name = match handles.get_with_cid(handle).await? {
+			Some((row, cid)) if row.did == *did => Precondition::Matches(cid),
+			_ => Precondition::Absent,
+		};
+		let mut writes = vec![
+			handles.put_write(
 				HostedHandle {
 					handle: handle.into(),
 					did: did.clone(),
 				},
-				Precondition::Absent,
+				name,
 			)?,
 			rows.table::<HostedArrival>().put_write(
 				HostedArrival {
@@ -523,12 +534,18 @@ impl PdsHost {
 					// what was told of it before it left is told still
 					numbered: held.as_ref().and_then(|(old, _)| old.numbered),
 				},
-				match held {
-					Some((_, cid)) => Precondition::Matches(cid),
+				match &held {
+					Some((_, cid)) => Precondition::Matches(cid.clone()),
 					None => Precondition::Absent,
 				},
 			)?,
 		];
+		if let Some(old) = held
+			.and_then(|(listing, _)| listing.handle)
+			.filter(|old| old != handle)
+		{
+			writes.push(handles.remove_write(old, Precondition::Any));
+		}
 		self.expects(did).await?;
 		match rows.apply(writes).await {
 			Err(err) if TableError::is_conflict(&err) => {
@@ -590,7 +607,8 @@ impl PdsHost {
 	pub async fn set_handle(&self, did: &Did, handle: &str) -> Result {
 		let handle = self.check_handle_of(did, handle).await?;
 		let rows = self.rows();
-		let changed = ConflictRetry::default()
+		self.expects(did).await?;
+		ConflictRetry::default()
 			.run(|| async {
 				let listings = rows.table::<HostedListing>();
 				let handles = rows.table::<HostedHandle>();
@@ -600,7 +618,7 @@ impl PdsHost {
 					return Err(Self::no_account(did));
 				};
 				if listing.handle.as_deref() == Some(handle.as_str()) {
-					return Ok(false);
+					return OK;
 				}
 				if handles.exists(handle.as_str()).await? {
 					return Err(Self::handle_taken(&handle));
@@ -618,8 +636,7 @@ impl PdsHost {
 				writes.push(
 					listings.put_write(listing, Precondition::Matches(cid))?,
 				);
-				rows.apply(writes).await?;
-				Ok(true)
+				rows.apply(writes).await
 			})
 			.await?;
 		if did.method() == DidMethod::Plc {
@@ -637,13 +654,12 @@ impl PdsHost {
 			})
 			.await?;
 		}
-		if changed {
-			self.account(did)
-				.await?
-				.owe(RepoEvent::identity(did, Some(&handle))?)
-				.await?;
-		}
-		OK
+		// told whether or not anything changed just now, since a call stopped
+		// partway is made again
+		self.account(did)
+			.await?
+			.owe(RepoEvent::identity(did, Some(&handle))?)
+			.await
 	}
 
 	/// Submit `did`'s next operation, `change` made to its last, signed by

@@ -996,6 +996,7 @@ impl PdsHost {
 		reader: Option<&Did>,
 	) -> Result<usize> {
 		let account = self.account(&space.authority).await?;
+		self.expects(&space.authority).await?;
 		let table = account.rows().table::<HostedCredential>();
 		let now = Timestamp::now();
 		let mut ended = Vec::new();

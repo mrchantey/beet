@@ -633,6 +633,10 @@ impl TableProvider for ScopedPartition {
 		Box::pin(async move { Err(refusal) })
 	}
 
+	fn kept(&self) -> SendBoxedFuture<Result> { self.inner.kept() }
+
+	fn compact(&self) -> SendBoxedFuture<Result> { self.inner.compact() }
+
 	fn get_row(
 		&self,
 		table: &TableSpec,

@@ -22,8 +22,8 @@ use serde::Serialize;
 /// segment within a second, or at once for a caller waiting on
 /// [`kept`](TableStore::kept), then removed. Segments merge as they gather,
 /// and a base, the whole partition as one SQLite file, stands for them after
-/// a day, or once they are half its size, which is when a removed row leaves
-/// the bucket ([`compact`](TableStore::compact) makes one now).
+/// a day, which is when a removed row leaves the bucket
+/// ([`compact`](TableStore::compact) makes one now).
 ///
 /// ## One owner
 /// A partition is written by one machine, which the bucket decides: opening a
@@ -106,21 +106,36 @@ impl TableRollup {
 		.xok()
 	}
 
-	/// Ship only for a caller asking ([`TableStore::kept`],
-	/// [`TableStore::compact`]), where whatever holds the partition has a
-	/// clock of its own, ie a Durable Object's alarm.
-	pub fn when_asked(self) -> Result<Self> {
-		Self {
-			own: KeptPartition::new(
-				None,
-				self.tables.clone(),
-				&self.bucket,
-				false,
-			)?,
-			unasked: false,
-			..self
-		}
-		.xok()
+	/// The one partition `id`, whose tables are `tables`, for whatever hosts it
+	/// alone and has a clock of its own, ie a Durable Object: shipped only for
+	/// a caller asking ([`TableStore::kept`], [`TableStore::compact`]).
+	pub fn of_partition(
+		id: Option<PartitionId>,
+		tables: TableStore,
+		bucket: BlobStore,
+	) -> Result<Self> {
+		let mut rollup = Self::new(tables, bucket)?;
+		rollup.unasked = false;
+		rollup.own = KeptPartition::new(
+			id,
+			rollup.tables.clone(),
+			&rollup.bucket,
+			false,
+		)?;
+		rollup.xok()
+	}
+
+	/// Whether the declaration's own partition has landed anything not yet in
+	/// the bucket.
+	pub async fn is_waiting(&self) -> Result<bool> {
+		self.own
+			.batches()
+			.scan(Scan::default().limit(1))
+			.await?
+			.rows
+			.is_empty()
+			.xmap(|empty| !empty)
+			.xok()
 	}
 
 	/// The declaration's own partition, and through it every other.
@@ -958,13 +973,13 @@ mod test {
 
 	/// The tables of the machine `name`, kept in `bucket`.
 	fn machine(name: &str, bucket: &BlobStore) -> TableRollup {
-		TableRollup::new(
-			TableStore::new(SqliteStore::memory(name)),
-			bucket.clone(),
-		)
-		.unwrap()
-		.when_asked()
-		.unwrap()
+		asked(TableStore::new(SqliteStore::memory(name)), bucket)
+	}
+
+	/// `tables` kept in `bucket` and shipped only when asked, so a test
+	/// decides when.
+	fn asked(tables: TableStore, bucket: &BlobStore) -> TableRollup {
+		TableRollup::of_partition(None, tables, bucket.clone()).unwrap()
 	}
 
 	async fn put(store: &TableStore, key: &str, value: i64) -> Result {
@@ -1161,7 +1176,7 @@ mod test {
 	async fn stopped_at_each_step() {
 		for step in 0..12 {
 			let bucket = BlobStore::temp();
-			let store = TableRollup::new(
+			let store = asked(
 				TableStore::new(
 					FaultyTableStore::new(SqliteStore::memory(format!(
 						"stopped-{step}"
@@ -1172,11 +1187,8 @@ mod test {
 						TableFault::Unavailable,
 					),
 				),
-				bucket.clone(),
+				&bucket,
 			)
-			.unwrap()
-			.when_asked()
-			.unwrap()
 			.store();
 			let mut kept = 0;
 			let mut landed = 0;

@@ -261,9 +261,35 @@ pub struct HostedBlobUse {
 	pub cid: Cid,
 }
 
+impl HostedBlobUse {
+	/// The index a file's uses are found by, whichever repo's.
+	pub const CID: &'static str = "cid";
+}
+
 impl TableStoreRow for HostedBlobUse {
 	fn table_name() -> SmolStr { "pds_blob_use".into() }
 	fn key(&self) -> TableKey { self.path.clone().into() }
+	fn indexes() -> Vec<TableIndex> {
+		vec![TableIndex::new(Self::CID, ["cid"])]
+	}
+}
+
+/// What an account keeps for the apps it uses, ie its feeds and muted words
+/// (`app.bsky.actor.putPreferences`): theirs to give meaning and no record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedPreferences {
+	/// The list as it was put.
+	pub preferences: AtprotoValue,
+}
+
+impl HostedPreferences {
+	/// The key of the one row.
+	pub const KEY: &'static str = "self";
+}
+
+impl TableStoreRow for HostedPreferences {
+	fn table_name() -> SmolStr { "pds_preferences".into() }
+	fn key(&self) -> TableKey { Self::KEY.into() }
 }
 
 /// A space the account created.

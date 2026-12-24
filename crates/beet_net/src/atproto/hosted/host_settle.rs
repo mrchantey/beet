@@ -15,8 +15,12 @@ impl PdsHost {
 	/// How often a relay is told there is something here to read.
 	const CRAWL_EVERY: Duration = Duration::from_mins(20);
 
-	/// How long one note of an account stands for its later writes.
+	/// How long after it was noted an account is looked at, whatever became
+	/// of the call that noted it.
 	const NOTED: Duration = Duration::from_mins(1);
+	/// How long one note stands for an account's later writes, each with the
+	/// rest of [`NOTED`](Self::NOTED) to land before it is looked at.
+	const STANDS: Duration = Duration::from_secs(30);
 	/// How long after its last write an account owing nothing is looked at
 	/// once more, for the files no record took up, and forgotten.
 	const FORGET: Duration =
@@ -29,7 +33,7 @@ impl PdsHost {
 		let now = Timestamp::now();
 		let stands = lock(&self.memory.noted)
 			.get(did)
-			.is_some_and(|noted| now < *noted + Self::NOTED);
+			.is_some_and(|noted| now < *noted + Self::STANDS);
 		if !stands {
 			self.rows()
 				.table()
@@ -60,7 +64,11 @@ impl PdsHost {
 	/// account whose time has come, among them any this host or the one
 	/// before it was stopped amid, and remove what has lapsed.
 	pub async fn tend(&self) -> Result {
-		let now = Timestamp::now();
+		self.tend_by(Timestamp::now()).await
+	}
+
+	/// [`tend`](Self::tend) every account due by `now`.
+	pub(super) async fn tend_by(&self, now: Timestamp) -> Result {
 		let table = self.rows().table::<HostedDue>();
 		let mut cursor = None;
 		let mut due = Vec::new();
@@ -112,6 +120,23 @@ impl PdsHost {
 		let table = self.rows().table::<HostedDue>();
 		// read first: a note made since is of a write this may miss
 		let noted = table.get_with_cid(did.as_str()).await?;
+		if !self
+			.rows()
+			.table::<HostedListing>()
+			.exists(did.as_str())
+			.await?
+		{
+			// noted by a call that was refused or stopped before it claimed
+			// anything, or has yet to
+			if let Some((row, cid)) = noted
+				&& row.due <= Timestamp::now()
+			{
+				table
+					.remove_if(did.as_str(), Precondition::Matches(cid))
+					.await?;
+			}
+			return Ok(false);
+		}
 		let settled = self.settle(did).await;
 		let Some((mut row, cid)) = noted else {
 			return settled.map(|settled| settled.told);
@@ -125,10 +150,15 @@ impl PdsHost {
 			}
 			Ok(Settled { next: None, .. }) if forget <= now => {
 				self.sweep(Some(did)).await?;
+				// what it removed leaves the bucket it is kept in too
+				self.partition(did)?.compact().await?;
 				table.remove_write(did.as_str(), Precondition::Matches(cid))
 			}
 			Ok(Settled { next, .. }) => {
-				row.due = next.unwrap_or(forget);
+				// a later write may stand by the same note
+				let look = row.noted + Self::NOTED;
+				let quiet = if now < look { look } else { forget };
+				row.due = next.map_or(quiet, |next| next.min(quiet));
 				table.put_write(row, Precondition::Matches(cid))?
 			}
 		};
@@ -160,6 +190,12 @@ impl PdsHost {
 					.collect(),
 			)
 			.await?;
+		}
+		if self.listing(did).await?.status == AccountStatus::Deleted
+			&& rows.table::<HostedKeys>().exists(HostedKeys::KEY).await?
+		{
+			self.account(did).await?.finish_deletion().await?;
+			self.forget_keys(did);
 		}
 		let next = [
 			self.settle_updates(&rows, false).await?,

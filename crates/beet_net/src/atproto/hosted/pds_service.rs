@@ -96,6 +96,7 @@ impl Default for PdsService {
 pub struct PdsHostCell {
 	host: Arc<async_lock::Mutex<Option<PdsHost>>>,
 	/// Whether the clock that tends it runs.
+	#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 	tended: Arc<core::sync::atomic::AtomicBool>,
 }
 
@@ -106,6 +107,7 @@ impl PdsHostCell {
 
 impl PdsService {
 	/// How often a host is tended.
+	#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 	const TEND: Duration = Duration::from_mins(1);
 
 	fn default_secret() -> SmolStr { "PDS_SECRET".into() }

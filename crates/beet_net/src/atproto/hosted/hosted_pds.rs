@@ -361,6 +361,12 @@ impl HostedPds {
 	/// left saying so and the events owed for it.
 	pub async fn delete_account(&self, events: Vec<RepoEvent>) -> Result {
 		self.set_status(AccountStatus::Deleted, events).await?;
+		self.finish_deletion().await
+	}
+
+	/// Remove whatever an account deleted still has, its host having stopped
+	/// amid [`delete_account`](Self::delete_account).
+	pub(super) async fn finish_deletion(&self) -> Result {
 		self.remove_all(&[HostedAccount::table_name(), OwedEvent::table_name()])
 			.await
 	}
@@ -369,11 +375,15 @@ impl HostedPds {
 	/// among them, so it can begin again.
 	pub async fn forget(&self) -> Result { self.remove_all(&[]).await }
 
+	/// Its keys go last, so one stopped amid this is opened and finished.
 	async fn remove_all(&self, kept: &[SmolStr]) -> Result {
-		for table in self.rows.tables().await? {
-			if kept.contains(&table) {
-				continue;
-			}
+		for path in self.files.list().await? {
+			self.files.remove(&path).await?;
+		}
+		let mut tables = self.rows.tables().await?;
+		tables.retain(|table| !kept.contains(table));
+		tables.sort_by_key(|table| *table == HostedKeys::table_name());
+		for table in tables {
 			let spec = TableSpec::new(table);
 			loop {
 				let page = self
@@ -394,9 +404,6 @@ impl HostedPds {
 					.collect();
 				self.rows.apply(writes).await?;
 			}
-		}
-		for path in self.files.list().await? {
-			self.files.remove(&path).await?;
 		}
 		OK
 	}
@@ -871,11 +878,17 @@ impl HostedPds {
 			.run(|| async {
 				let mut batch = self.open_writable().await?;
 				let held = table.get(blob.cid.as_str()).await?;
+				let new = match held {
+					Some(_) => NewFile::Held,
+					// an account arriving brings its every file at once
+					None if self.is_used(&blob.cid).await? => NewFile::Owed,
+					None => NewFile::Added,
+				};
 				let account = batch.account_mut()?;
 				account.spent.upload(
 					account.limits.as_ref().unwrap_or(&self.limits),
 					bytes.len() as u64,
-					held.is_none(),
+					new,
 					Timestamp::now(),
 				)?;
 				let path = match held {
@@ -954,13 +967,15 @@ impl HostedPds {
 
 	/// Whether any record of any repo references `cid`.
 	async fn is_used(&self, cid: &Cid) -> Result<bool> {
-		self.rows
+		let page = self
+			.rows
 			.table::<HostedBlobUse>()
-			.get_all()
-			.await?
-			.iter()
-			.any(|used| &used.cid == cid)
-			.xok()
+			.scan_index(
+				HostedBlobUse::CID,
+				IndexScan::default().eq([cid.as_str()]).limit(1),
+			)
+			.await?;
+		(!page.rows.is_empty()).xok()
 	}
 
 	pub(super) async fn value(

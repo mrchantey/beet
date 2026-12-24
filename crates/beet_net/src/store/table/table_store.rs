@@ -361,7 +361,11 @@ impl TableStore {
 			Ok(provider) => {
 				world.commands().entity(cx.entity).queue_silenced(
 					move |mut entity: EntityWorldMut| {
-						TableStore::new(provider).land(&mut entity)
+						RollupTo::resolve(&mut entity, move |entity, bucket| {
+							RollupTo::wrap(TableStore::new(provider), bucket)?
+								.land(entity);
+							OK
+						})
 					},
 				);
 			}

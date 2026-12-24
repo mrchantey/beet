@@ -302,6 +302,7 @@ impl Plugin for StorePlugin {
 		// partitions as Durable Objects (natively a partition host), so a
 		// scene declares `<DurableObjectStore binding="TABLES"/>`
 		#[cfg(feature = "json")]
+		app.register_type::<RollupTo>();
 		app.register_type::<DurableObjectStore>()
 			.register_type::<TableMount>()
 			// the package's own tables, its users' and the ones they sync

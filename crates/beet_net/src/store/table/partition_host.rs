@@ -59,6 +59,8 @@ pub struct PartitionHost {
 	/// The earliest of [`times`](Self::times), in milliseconds: read before
 	/// the database is, and lower than it until the first look.
 	next: Arc<AtomicI64>,
+	/// What keeps each partition in a bucket, over this host's own.
+	rollup: Option<TableRollup>,
 }
 
 /// When a partition is next due a [`Wake`], at the latest: the host's own
@@ -151,7 +153,23 @@ impl PartitionHost {
 			handler: default(),
 			times,
 			next: default(),
+			rollup: None,
 		}
+	}
+
+	/// This host with every partition kept in `bucket`
+	/// ([`TableRollup`]).
+	pub fn with_rollup(self, bucket: BlobStore) -> Result<Self> {
+		let own = Self {
+			rollup: None,
+			..self.clone()
+		};
+		let tables = TableStore::new(LayeredTables(own.partition(None)));
+		Self {
+			rollup: TableRollup::new(tables, bucket)?.xsome(),
+			..self
+		}
+		.xok()
 	}
 
 	/// Where this host finds the handler running its partition actions,
@@ -181,11 +199,13 @@ impl PartitionHost {
 				}
 			};
 		let _held = self.hold(&id).await;
-		let scope = PartitionScope::new(
-			LayeredTables(self.partition(id.clone())),
-			id,
-		);
-		TableWire::host(scope, self.handler.get(), &path, request).await
+		match self.tables(id.as_ref()) {
+			Ok(tables) => {
+				let scope = PartitionScope::over(tables, id);
+				TableWire::host(scope, self.handler.get(), &path, request).await
+			}
+			Err(err) => TableWire::error_response(err),
+		}
 	}
 
 	/// The partition `id` to one caller at a time.
@@ -201,6 +221,22 @@ impl PartitionHost {
 			.or_default()
 			.clone();
 		lock.lock_arc().await
+	}
+
+	/// The partition `id` as its actions and its wire see it.
+	fn tables(
+		&self,
+		id: Option<&PartitionId>,
+	) -> Result<Arc<dyn TableProvider>> {
+		let tables = match (&self.rollup, id) {
+			(None, _) => {
+				return Ok(Arc::new(LayeredTables(self.partition(id.cloned()))));
+			}
+			(Some(rollup), None) => rollup.store(),
+			(Some(rollup), Some(id)) => rollup.store().partition(id.as_str())?,
+		};
+		Arc::<dyn TableProvider>::from(tables.provider().box_clone_table())
+			.xok()
 	}
 
 	/// The partition `id`, whose wakes this host is told of.
@@ -294,7 +330,7 @@ impl PartitionHost {
 		let id = time.id()?;
 		let _held = self.hold(&id).await;
 		let next = Wake::run_due(
-			Arc::new(LayeredTables(self.partition(id.clone()))),
+			self.tables(id.as_ref())?,
 			id,
 			handler,
 			now,
