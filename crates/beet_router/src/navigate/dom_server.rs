@@ -137,6 +137,9 @@ async fn start_dom(entity: AsyncEntity) -> Result<Option<Entity>> {
 	// opening route resolves on the first load. The served page is already
 	// painted, so nothing shows a placeholder meanwhile.
 	TemplatePending::settle(entity.world()).await;
+	// it served the page until now, and an event made from here is queued
+	#[cfg(target_arch = "wasm32")]
+	PreBoot::settle().await?;
 	let server = entity.id();
 	entity
 		.world()

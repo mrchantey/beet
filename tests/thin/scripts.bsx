@@ -17,7 +17,9 @@
 		<button bx:event:click="target.set_field('last', 'inner')">Nest</button>
 	</div>
 	<button bx:event:click="{
-		await target.set_field('last', 'full');
-		await world.entities('Name');
-	}">Survey</button>
+		await target.with_field('count', count => count + 1);
+		await world.spawn({ 'com.example.garden#bed': 1 });
+		const beds = await world.entities('com.example.garden#bed');
+		await target.set_field('last', beds.length + ' bed');
+	}">Dig a bed</button>
 </main>

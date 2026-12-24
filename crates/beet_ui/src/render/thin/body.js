@@ -76,9 +76,13 @@ const serve = async ({ boot, queue }) => {
 		}
 	};
 
+	// the page is a full runtime's, which changes it from here
+	let isLeft = false;
+
 	/** Show what the store holds, and correct the replica by it. */
 	const refresh = async () => {
 		const rows = (await readTables(place))?.[PATCHES];
+		if (isLeft) return;
 		const held = subjects.map((subject) => {
 			const row = rows?.[subject.key];
 			try {
@@ -101,28 +105,31 @@ const serve = async ({ boot, queue }) => {
 	const channel = new BroadcastChannel(RECORDS);
 	channel.onmessage = follow;
 	// a page kept by the browser heard nothing while it was away
-	const revive = (event) => event.persisted && follow();
-	addEventListener("pageshow", revive);
+	addEventListener("pageshow", ({ persisted }) => persisted && follow());
 
 	/** Store what a run wrote, show it, and tell every runtime of the origin. */
 	const store = async ({ writes }) => {
-		const changes = subjects.flatMap((subject, index) => {
-			const own = writes.filter((write) => write.index === index);
-			return own.length
-				? [[subject, own.map(({ path, value }) => [path, value])]]
-				: [];
-		});
+		const changes = [...Map.groupBy(writes, ([index]) => index)]
+			.map(([index, own]) => [subjects[index], own.map(([, ...own]) => own)]);
 		if (!changes.length) return;
 		const now = new Date().toISOString();
 		await useFile(place, true, (file) => commit(file, upstream, now, changes));
-		await refresh();
 		channel.postMessage(WRITTEN);
+		await refresh();
+		// something here shows it that no script can
+		if (changes.some(([{ full = [] }, own]) =>
+			full.some((field) => own.some(([path]) => overlaps(field, path)))
+		)) boot?.();
 	};
 
 	// one event at a time, a click made meanwhile waiting its turn
 	let turn = Promise.resolve();
 	let isStopped = false;
-	// the next script's frame, made as one is done and none before the first
+	// what a run is storing, for a handoff to wait on
+	let stored;
+	// the script's frame, and the next one's, made as one is done and none
+	// before the first
+	let frame;
 	let ahead;
 
 	/** Answer `event` with `scripts`, all of their writes stored or none. */
@@ -132,26 +139,27 @@ const serve = async ({ boot, queue }) => {
 		try {
 			for (const script of scripts) {
 				const kept = run.writes.length;
-				const frame = ahead ?? openSandbox(sandbox);
+				frame = ahead ?? openSandbox(sandbox);
 				ahead = undefined;
 				await runScript(frame, script, (call) => run.answer(script, call))
 					.catch((err) => {
-						if (err === ESCALATE) throw err;
+						if (isStopped || err === ESCALATE) throw err;
 						// what it wrote goes with it, the others' kept
 						run.writes.length = kept;
 						console.error("beet:", err);
 					});
 				if (isStopped) return;
 			}
-			await store(run);
+			await (stored = store(run));
 			// held until now, so an event no script finished is the full runtime's
 			queue.splice(queue.indexOf(event), 1);
-			ahead ??= openSandbox(sandbox);
+			if (!isStopped) ahead = openSandbox(sandbox);
 		} catch (err) {
-			if (err !== ESCALATE) return console.error("beet:", err);
+			if (isStopped) return;
+			if (err !== ESCALATE || !boot) return console.error("beet:", err);
 			// the event is on the queue still, and so is each after it
 			page.stop();
-			boot?.();
+			boot();
 		}
 	};
 
@@ -159,20 +167,24 @@ const serve = async ({ boot, queue }) => {
 	const hear = (event) => {
 		const reached = scripts
 			.filter(({ node }) => nodeAt(node)?.contains(event.target))
-			// outwards from the element, a deeper one's path being the longer
-			.sort((left, right) => depthOf(right.node) - depthOf(left.node));
+			// outwards from the element, the path of each within the next's
+			.sort((left, right) => right.node.length - left.node.length);
 		if (reached.length) turn = turn.then(() => answer(event, reached));
 	};
-	const depthOf = (node) => node.split("/").length;
 
-	page.stop = () => {
+	// what is being stored is finished and any other run dropped, its event left
+	// on the queue, and nothing in the page changes after
+	page.stop = async () => {
 		isStopped = true;
-		ahead?.close();
-		channel.close();
-		removeEventListener("pageshow", revive);
 		document.removeEventListener("click", hear);
+		frame?.close();
+		ahead?.close();
+		await stored?.catch(() => {});
+		isLeft = true;
+		channel.close();
 	};
 	await follow();
+	if (isStopped) return;
 	document.addEventListener("click", hear);
 	for (const event of [...queue]) hear(event);
 };

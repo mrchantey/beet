@@ -50,7 +50,6 @@ globalThis[GLOBAL] = {
 		for (const name in listeners) {
 			removeEventListener(name, listeners[name], true);
 		}
-		this.page?.stop?.();
 		delete globalThis[GLOBAL];
 		return queue;
 	},
