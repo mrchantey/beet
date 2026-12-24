@@ -17,12 +17,12 @@ use core::cmp::Reverse;
 /// the first refused. A clash only a dependent's own names could make, ie a
 /// new export meeting a file of theirs through a prelude, is an addition, as
 /// a glob import's is to Cargo.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct SurfaceDiff(pub Vec<SurfaceChange>);
 
 /// One change of a [`SurfaceDiff`], as a person reads it, ie ``break:
 /// `widgets/Card.bsx` prop `title` removed``.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SurfaceChange {
 	/// What it means to a dependent.
 	pub level: ReleaseLevel,
@@ -219,6 +219,13 @@ impl<'a> SurfaceComparison<'a> {
 			|slot| {
 				(ReleaseLevel::Addition, format!("offers the slot `{slot}`"))
 			},
+		);
+		self.members(
+			subject,
+			before.routes.iter().map(SmolStr::as_str),
+			after.routes.iter().map(SmolStr::as_str),
+			|path| (ReleaseLevel::Break, format!("no longer mounts `/{path}`")),
+			|path| (ReleaseLevel::Addition, format!("mounts `/{path}`")),
 		);
 		self.params(subject, &before.inputs, &after.inputs);
 		self.members(

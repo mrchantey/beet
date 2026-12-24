@@ -157,7 +157,11 @@ fn emit(
 ) -> syn::Result<TokenStream> {
 	let vis = &item.vis;
 	let name = &item.sig.ident;
-	let fn_attrs = &item.attrs;
+	// a `reflect` attribute belongs to the derive, so it follows it
+	let (reflect_attrs, fn_attrs): (Vec<_>, Vec<_>) = item
+		.attrs
+		.iter()
+		.partition(|attr| attr.path().is_ident("reflect"));
 	let body = &item.block;
 
 	// `mut` is an action-only key: a template prop is cloned into the body.
@@ -277,6 +281,7 @@ fn emit(
 			#bevy::reflect::Reflect,
 		)]
 		#[reflect(Default)]
+		#(#reflect_attrs)*
 		#[allow(non_snake_case)]
 		#data_struct
 

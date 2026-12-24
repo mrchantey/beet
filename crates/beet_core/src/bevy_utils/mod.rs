@@ -83,6 +83,8 @@ mod despawn_after;
 mod entity_target_event;
 mod error_report;
 mod frame_request;
+#[cfg(feature = "std")]
+mod relayed_wakes;
 // the gap between updates where the host is the JS event loop
 #[cfg(all(feature = "bevy_async", feature = "std", target_arch = "wasm32"))]
 mod frame_gap;

@@ -23,8 +23,10 @@ use alloc::collections::BTreeMap;
 pub struct Package {
 	/// The package's name, its space's key and every record's rkey prefix.
 	pub name: PackageName,
-	/// The version a release freezes it at, [`Version::IMPLICIT`] where the
-	/// declaration names none.
+	/// The version of a release, and on a branch the least its next release
+	/// may take, [`Version::IMPLICIT`] where the declaration names none. A
+	/// release takes the version its changes require, or this one where it is
+	/// higher, so an author writes it only to go higher, ie to declare 1.0.
 	#[serde(default)]
 	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]

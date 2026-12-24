@@ -114,6 +114,9 @@ impl Plugin for RouterPlugin {
 			// the strict url space, refusing a param its route does not take
 			.register_type::<RejectUnknownParams>()
 			.register_type::<Router>()
+			// what a document mounts wherever it is instanced
+			.register_type::<RouteMounts>()
+			.register_type::<MountedRoutes>()
 			// a child-sequenced route is `<Route path=".." {ExchangeSequence}>` with
 			// the steps as direct children (the sequence reads its direct children).
 			.register_type::<ExchangeSequence>()

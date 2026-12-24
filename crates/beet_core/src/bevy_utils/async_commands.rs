@@ -47,6 +47,8 @@
 use super::Counted;
 #[cfg(feature = "std")]
 use super::frame_request::WakesFrame;
+#[cfg(feature = "std")]
+use super::relayed_wakes::RelayedWakes;
 use crate::prelude::*;
 pub use beet_async::AsyncWorld;
 use beet_async::BridgeError;
@@ -294,13 +296,16 @@ impl WorldExecutor {
 
 	/// Spawn onto this executor, or, off its thread or once its world has
 	/// dropped, onto that thread's own local executor as bevy's `spawn_local`
-	/// would.
+	/// would, its wakes relayed so it never holds that thread
+	/// ([`RelayedWakes`]).
 	fn spawn_local(&self, fut: SpawnLocalFut) {
 		match self.local() {
 			Some(executor) => executor
 				.spawn(WakesFrame::new(fut, self.frame.clone()))
 				.detach(),
-			None => bevy::tasks::IoTaskPool::get().spawn_local(fut).detach(),
+			None => bevy::tasks::IoTaskPool::get()
+				.spawn_local(RelayedWakes::new(fut))
+				.detach(),
 		}
 	}
 }

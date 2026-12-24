@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use bevy::reflect::TypeInfo;
+use bevy::reflect::TypeRegistry;
 
 /// `org.beet.core#typeSchemas`, on a package record: a digest of the schema
 /// of every type its compiled scenes hold, by def id, as the compiling binary
@@ -10,9 +11,9 @@ use bevy::reflect::TypeInfo;
 ///
 /// A binary built from other source may reflect a type differently, a field
 /// added, renamed or retyped, and then cannot read a scene written in it.
-/// Comparing a package's digests with the ones recorded for a running binary
-/// ([`read_by`](Self::read_by)) tells whether that binary reads the package
-/// before it is asked to.
+/// Comparing a package's digests with a binary's own types
+/// ([`misread_by`](Self::misread_by)) tells whether that binary reads the
+/// package before it is asked to.
 ///
 /// A digest covers what reading a value depends on, never what only
 /// describes it: docs, labels, a composite's short name and a field's write
@@ -23,10 +24,18 @@ use bevy::reflect::TypeInfo;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use bevy::reflect::Typed;
+/// let mut app = App::new();
+/// app.register_type::<Provenance>();
+/// let types = app.world().resource::<AppTypeRegistry>().read();
 /// let mut compiled = TypeSchemas::default();
-/// compiled.insert(DefId::of::<Name>(), Name::type_info()).unwrap();
-/// compiled.read_by(&compiled).unwrap();
-/// compiled.read_by(&TypeSchemas::default()).unwrap_err();
+/// compiled.insert(Provenance::DEF, Provenance::type_info()).unwrap();
+/// compiled.misread_by(&types, &default()).unwrap().xpect_empty();
+/// // compiled by a binary of other source
+/// compiled.0.insert(Provenance::DEF, "00".into());
+/// compiled
+/// 	.misread_by(&types, &default())
+/// 	.unwrap()
+/// 	.xpect_eq(vec![Provenance::DEF]);
 /// ```
 #[derive(
 	Debug,
@@ -67,35 +76,29 @@ impl TypeSchemas {
 			.xok()
 	}
 
-	/// Check that a binary whose types digest to `live` reads every type
-	/// these digests name as they were compiled.
+	/// Each type these digests name that a binary registering `types`, each
+	/// stored one under its id in `def_ids`, reflects differently, and so
+	/// cannot be trusted to read. A type it does not register is no
+	/// disagreement, since a feature may leave one out and a scene holds what
+	/// it does not know.
 	///
 	/// ## Errors
-	/// Errors naming each type `live` reflects differently, and each it holds
-	/// no digest of.
-	pub fn read_by(&self, live: &Self) -> Result {
-		let mut changed = Vec::new();
-		let mut unknown = Vec::new();
-		for (path, digest) in &self.0 {
-			match live.0.get(path) {
-				Some(live) if live == digest => {}
-				Some(_) => changed.push(format!("`{path}`")),
-				None => unknown.push(format!("`{path}`")),
+	/// Errors when the registry is malformed, two types naming one def id,
+	/// or a type's schema does not serialize.
+	pub fn misread_by(
+		&self,
+		types: &TypeRegistry,
+		def_ids: &DefIds,
+	) -> Result<Vec<DefId>> {
+		let mut misread = Vec::new();
+		for (def, digest) in &self.0 {
+			if let Some(registration) = def_ids.registration(types, def)?
+				&& Self::digest(registration.type_info())? != *digest
+			{
+				misread.push(def.clone());
 			}
 		}
-		let mut reasons = Vec::new();
-		if !changed.is_empty() {
-			reasons
-				.push(format!("reflects {} differently", changed.join(", ")));
-		}
-		if !unknown.is_empty() {
-			reasons
-				.push(format!("is not known to hold {}", unknown.join(", ")));
-		}
-		match reasons.is_empty() {
-			true => Ok(()),
-			false => bevybail!("{}", reasons.join(", and ")),
-		}
+		misread.xok()
 	}
 
 	/// Clear what only describes a schema, so its digest is what reading a
@@ -185,24 +188,5 @@ mod test {
 	fn a_new_field_moves_the_digest() {
 		(digest::<before::Runtime>() == digest::<after::Runtime>())
 			.xpect_false();
-	}
-
-	#[crate::test]
-	fn names_what_a_binary_reads_differently() {
-		let runtime = def_id!("org.beet.core#runtime");
-		let compiled = TypeSchemas(
-			[
-				(runtime.clone(), digest::<after::Runtime>()),
-				(def_id!("org.beet.ui#theme"), "00".into()),
-			]
-			.into(),
-		);
-		let live = TypeSchemas([(runtime, digest::<before::Runtime>())].into());
-		compiled
-			.read_by(&live)
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("reflects `org.beet.core#runtime` differently")
-			.xpect_contains("is not known to hold `org.beet.ui#theme`");
 	}
 }

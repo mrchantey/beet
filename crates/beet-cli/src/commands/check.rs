@@ -10,6 +10,10 @@ use beet::prelude::*;
 /// loses without a compiler, an unknown `<Tag/>`, a broken internal `href`, an
 /// unknown class, and gates CI on them.
 ///
+/// It names the version `beet release` would take now and each change to what
+/// a dependent relies on, warning where that is a break from the newest
+/// release this package's `.beet/pds/` holds, in its space or published.
+///
 /// The report is the answer, on stdout in the format the request accepts
 /// ([`DataPage`]): markdown piped, a terminal's ANSI, and with
 /// `--accept=application/json` the list of [`Diagnostic`]s, each `{ kind,
@@ -32,7 +36,8 @@ pub async fn Check(
 	cx: ActionContext<RequestParts>,
 ) -> Result<DataPage<Vec<Diagnostic>>> {
 	let root = package_params.load(&cx.caller, &package).await?;
-	let report = CheckReport::check_routes(&cx.world(), root).await?;
+	let mut report = CheckReport::check_routes(&cx.world(), root).await?;
+	report.check_release(&cx.world(), root).await;
 	report.log();
 	// an error-level diagnostic fails the command (non-zero exit); a clean
 	// run, or warnings only, succeeds
@@ -47,8 +52,8 @@ pub async fn Check(
 		.xok()
 }
 
-/// The report as a person reads it: a count, then each diagnostic on a line
-/// of its own.
+/// The report as a person reads it: a count, each diagnostic on a line of its
+/// own, then the release the package would be.
 fn summary(report: &CheckReport) -> impl Bundle {
 	let summary = format!(
 		"checked {} routes: {} error(s), {} warning(s)",
@@ -61,10 +66,35 @@ fn summary(report: &CheckReport) -> impl Bundle {
 		.iter()
 		.map(|diagnostic| rsx! { <li>{diagnostic.to_string()}</li> })
 		.collect::<Vec<_>>();
+	let release = report.release.as_ref().map(|release| match release {
+		Ok(next) => next_release(next).any_bundle(),
+		Err(why) => {
+			rsx! { <p>{format!("no version to release it at: {why}")}</p> }
+				.any_bundle()
+		}
+	});
 	rsx! {
 		<>
 			<p>{summary}</p>
 			<ul>{lines}</ul>
+			{release}
+		</>
+	}
+}
+
+/// The release a package would be, made now, then each change to what a
+/// dependent relies on.
+pub(crate) fn next_release(next: &NextRelease) -> impl Bundle + use<> {
+	let changes = next
+		.basis
+		.changes()
+		.iter()
+		.map(|change| rsx! { <li>{change.to_string()}</li> })
+		.collect::<Vec<_>>();
+	rsx! {
+		<>
+			<p>{format!("released now: {next}")}</p>
+			<ul>{changes}</ul>
 		</>
 	}
 }

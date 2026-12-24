@@ -818,7 +818,7 @@ pub(crate) mod test_package {
 			.await
 			.unwrap()
 			.unwrap();
-		let releaser = PackageReleaser::new(pds);
+		let releaser = PackageReleaser::new(default(), pds);
 		let release = releaser.release(&package.strong_ref()).await.unwrap();
 		releaser.publish(&release.record, true).await.unwrap();
 	}

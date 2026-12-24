@@ -1103,10 +1103,12 @@ pub(super) mod test {
 					.await?
 					.ok_or_else(|| bevyhow!("no package record"))?
 					.strong_ref();
-				let released =
-					PackageReleaser::new(PackageLoader::local_pds(&store))
-						.release(&record)
-						.await?;
+				let released = PackageReleaser::new(
+					default(),
+					PackageLoader::local_pds(&store),
+				)
+				.release(&record)
+				.await?;
 				LinkedPackage::open(
 					PackageLoader::new(space),
 					&name,

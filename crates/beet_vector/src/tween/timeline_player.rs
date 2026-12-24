@@ -155,8 +155,16 @@ impl TimelinePlayer {
 		};
 		recording.ready_runs.extend(runs.iter().copied());
 		for run in runs {
+			// started here, so the clock cannot move on before they begin
+			let started = match world.get_entity_mut(run) {
+				Ok(mut entity) => RunOnReady::start(&mut entity),
+				Err(err) => Err(err.into()),
+			};
 			world.run_async(move |world: AsyncWorld| async move {
-				let result = RunOnReady::call(&world.entity(run)).await;
+				let result = match started {
+					Ok(run) => run.wait().await,
+					Err(err) => Err(err),
+				};
 				world
 					.with(move |world: &mut World| {
 						let name = TimelineBaker::name(world, run);

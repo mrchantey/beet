@@ -16,7 +16,9 @@ use beet_net::prelude::*;
 /// - a version requirement, Cargo's grammar, resolves to the newest release
 ///   it matches, the public repo's first and then the package's space where
 ///   the resolver holds a credential for it; absent, to the release `latest`
-///   names, never `latest` itself, which moves;
+///   names, never `latest` itself, which moves. A release compiled by a
+///   binary reflecting one of its types differently ([`TypeSchemas`]) is
+///   passed over, so what is resolved is what this binary can read;
 /// - `#branch` resolves to that branch's package record in the space, which
 ///   always needs a credential.
 ///
@@ -40,11 +42,12 @@ use beet_net::prelude::*;
 /// 	)
 /// 	.await?;
 /// let pds = PackageLoader::local_pds(&source);
-/// let compiled = PackageCompiler::new(DocParsers::of(&ScenePlugin.into_world()), pds.clone())
+/// let parsers = DocParsers::of(&ScenePlugin.into_world());
+/// let compiled = PackageCompiler::new(parsers.clone(), pds.clone())
 /// 	.compile(&source, &fwd_path!("widgets/main.bsx"))
 /// 	.await?;
-/// PackageReleaser::new(pds.clone()).release(&compiled.package_record).await?;
-/// let pin = PackageResolver::new(pds, default())
+/// PackageReleaser::new(parsers.clone(), pds.clone()).release(&compiled.package_record).await?;
+/// let pin = PackageResolver::new(parsers, pds, default())
 /// 	.resolve(&PackageAddress::parse("widgets@1")?)
 /// 	.await?;
 /// pin.version.to_string().xpect_eq("1.2.0");
@@ -52,8 +55,10 @@ use beet_net::prelude::*;
 /// # })
 /// # .unwrap();
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PackageResolver {
+	/// What this binary reads, its types a release's are compared with.
+	parsers: DocParsers,
 	/// The resolving account's repo, any scope.
 	pds: Pds,
 	/// Where another account's repos are read.
@@ -62,9 +67,14 @@ pub struct PackageResolver {
 
 impl PackageResolver {
 	/// A resolver for the account `pds` is a repo of, reading other accounts
-	/// through `directory`.
-	pub fn new(pds: Pds, directory: PdsDirectory) -> Self {
-		Self { pds, directory }
+	/// through `directory`, passing over a release the types of `parsers`
+	/// cannot read.
+	pub fn new(parsers: DocParsers, pds: Pds, directory: PdsDirectory) -> Self {
+		Self {
+			parsers,
+			pds,
+			directory,
+		}
 	}
 
 	/// Where another account's repos are read.
@@ -86,7 +96,9 @@ impl PackageResolver {
 	/// ## Errors
 	/// Errors when its account or home record does not resolve, when a
 	/// branch is asked for without a credential for the package's space,
-	/// and when no release matches, naming those there are.
+	/// when no release matches, naming those there are, and when this binary
+	/// can read none that does, naming each and the types it reflects
+	/// differently.
 	pub async fn resolve(
 		&self,
 		address: &PackageAddress,
@@ -117,16 +129,30 @@ impl PackageResolver {
 		let requirement = parts.requirement;
 		let public = self.directory.public_of(&self.pds, &did)?;
 		let mut searched = Vec::new();
+		let mut misread = Vec::new();
 		for repo in [Some(public), self.space(&did, &name)?]
 			.into_iter()
 			.flatten()
 		{
-			match Self::matching(&repo, &name, requirement.as_ref()).await? {
-				Ok(variant) => {
-					return Self::pin(&repo, &did, &name, &variant).await;
-				}
-				Err(released) => searched.push(released),
+			let found =
+				self.matching(&repo, &name, requirement.as_ref()).await?;
+			if let Some(version) = found.version {
+				return Self::pin(
+					&repo,
+					&did,
+					&name,
+					&PackageVariant::Version(version),
+				)
+				.await;
 			}
+			searched.push(found.released);
+			misread.extend(found.misread);
+		}
+		if !misread.is_empty() {
+			bevybail!(
+				"`{address}` matches only what this binary cannot read: {}",
+				misread.join("; ")
+			);
 		}
 		let released = searched.concat();
 		bevybail!(
@@ -245,14 +271,15 @@ impl PackageResolver {
 		)
 	}
 
-	/// The release of `name` in `repo` that `requirement` matches, the
-	/// newest, or the one `latest` names where there is none; else every
-	/// version released there.
+	/// The newest release of `name` in `repo` that `requirement` matches, or
+	/// from the one `latest` names down where there is none, and that this
+	/// binary can read.
 	async fn matching(
+		&self,
 		repo: &Pds,
 		name: &PackageName,
 		requirement: Option<&VersionReq>,
-	) -> Result<Result<PackageVariant, Vec<Version>>> {
+	) -> Result<MatchedRelease> {
 		let prefix = format!("{name}:");
 		let mut released = repo
 			.list_records(&ReleaseRecord::COLLECTION)
@@ -265,31 +292,73 @@ impl PackageResolver {
 					.as_str()
 					.strip_prefix(prefix.as_str())
 					.and_then(|version| Version::parse(version).ok())
+					.map(|version| (version, entry))
 			})
 			.collect::<Vec<_>>();
-		released.sort();
-		let found = match requirement {
-			Some(requirement) => released
-				.iter()
-				.rev()
-				.find(|version| requirement.matches(version))
-				.cloned(),
-			// the version `latest` names, never `latest`, which moves
-			None => match repo
+		released.sort_by(|(a, _), (b, _)| a.cmp(b));
+		// the version `latest` names, never `latest`, which moves
+		let latest = match requirement {
+			Some(_) => None,
+			None => repo
 				.get::<ReleaseRecord>(&PackageVariant::Latest.rkey(name))
 				.await?
-			{
-				Some(latest) => {
-					latest.value.body().get::<Package>()?.version.xsome()
-				}
-				None => None,
-			},
+				.map(|latest| latest.value.body().get::<Package>())
+				.transpose()?
+				.map(|package| package.version),
 		};
-		match found {
-			Some(version) => Ok(PackageVariant::Version(version)),
-			None => Err(released),
+		let matches = |version: &Version| match (requirement, &latest) {
+			(Some(requirement), _) => requirement.matches(version),
+			(None, Some(latest)) => {
+				version == latest
+					|| (version < latest && !version.is_prerelease())
+			}
+			(None, None) => false,
+		};
+
+		let mut found = MatchedRelease::default();
+		for (version, entry) in released
+			.iter()
+			.rev()
+			.filter(|(version, _)| matches(version))
+		{
+			match self.misreads(entry)? {
+				Some(why) => {
+					found.misread.push(format!("`{name}@{version}` {why}"))
+				}
+				None => {
+					found.version = Some(version.clone());
+					break;
+				}
+			}
 		}
-		.xok()
+		found.released =
+			released.into_iter().map(|(version, _)| version).collect();
+		found.xok()
+	}
+
+	/// Why this binary cannot read the release `entry`, each type it
+	/// reflects differently named, `None` where it can.
+	fn misreads(&self, entry: &RecordEntry) -> Result<Option<String>> {
+		let schemas = match EntityBodyRecord::try_from(entry.value.clone())
+			.and_then(|body| body.try_get::<TypeSchemas>())
+		{
+			Ok(schemas) => schemas.unwrap_or_default(),
+			Err(err) => return format!("does not read: {err}").xsome().xok(),
+		};
+		let misread = schemas
+			.misread_by(&self.parsers.types().read(), self.parsers.def_ids())?;
+		(!misread.is_empty())
+			.then(|| {
+				format!(
+					"holds {}, reflected differently here",
+					misread
+						.iter()
+						.map(|def| format!("`{def}`"))
+						.collect::<Vec<_>>()
+						.join(", ")
+				)
+			})
+			.xok()
 	}
 
 	/// The record of `name` at `variant` in `repo`, read and verified, as a
@@ -309,6 +378,17 @@ impl PackageResolver {
 		}
 		.xok()
 	}
+}
+
+/// What one repo holds of a package for a requirement.
+#[derive(Default)]
+struct MatchedRelease {
+	/// The newest matching release this binary reads.
+	version: Option<Version>,
+	/// Each newer matching release it does not, and why.
+	misread: Vec<String>,
+	/// Every version released there.
+	released: Vec<Version>,
 }
 
 /// Fixture accounts, each with its own source directory and its own PDS
@@ -400,7 +480,7 @@ pub(crate) mod test {
 			directory: &PdsDirectory,
 		) -> Result<ReleaseReport> {
 			let compiled = self.compile(entry, directory).await?;
-			PackageReleaser::new(self.pds.clone())
+			PackageReleaser::new(default(), self.pds.clone())
 				.with_directory(directory.clone())
 				.release(&compiled.package_record)
 				.await
@@ -415,7 +495,7 @@ pub(crate) mod test {
 			as_home: bool,
 		) -> Result<ReleaseReport> {
 			let released = self.release(entry, directory).await?;
-			PackageReleaser::new(self.pds.clone())
+			PackageReleaser::new(default(), self.pds.clone())
 				.with_directory(directory.clone())
 				.publish(&released.record, as_home)
 				.await
@@ -505,7 +585,7 @@ pub(crate) mod test {
 		directory: &PdsDirectory,
 		address: &str,
 	) -> Result<ResolvedDependency> {
-		PackageResolver::new(account.pds.clone(), directory.clone())
+		PackageResolver::new(default(), account.pds.clone(), directory.clone())
 			.resolve(&PackageAddress::parse(address).unwrap())
 			.await
 	}
@@ -545,6 +625,84 @@ pub(crate) mod test {
 			.to_string()
 			.xpect_contains("matches no release")
 			.xpect_contains("1.0.0, 1.2.0, 2.0.0-beta.1, 2.0.0");
+	}
+
+	/// One type as two binaries reflect it.
+	mod narrow {
+		use beet_core::prelude::*;
+		#[derive(Debug, Default, Clone, Component, Reflect)]
+		#[reflect(Component, Default)]
+		pub struct Gauge {
+			pub level: u8,
+		}
+	}
+	mod wide {
+		use beet_core::prelude::*;
+		#[derive(Debug, Default, Clone, Component, Reflect)]
+		#[reflect(Component, Default)]
+		pub struct Gauge {
+			pub level: u8,
+			pub label: SmolStr,
+		}
+	}
+
+	/// The parsers of a binary registering `T`.
+	fn registering<T: bevy::reflect::GetTypeRegistration>() -> DocParsers {
+		let world = ScenePlugin.into_world();
+		world.resource::<AppTypeRegistry>().write().register::<T>();
+		DocParsers::of(&world)
+	}
+
+	/// Bob's binary gained a field on a type his widgets hold between two
+	/// releases, so Alice's, which has not, takes the one before it, and is
+	/// told which type and release it cannot read where she asks for no
+	/// other. A binary leaving the type out reads either.
+	#[beet_core::test]
+	async fn passes_over_a_release_it_cannot_read() {
+		let (alice, bob) = (Account::alice(), Account::bob());
+		let directory = directory(&[&alice, &bob]);
+		for (parsers, version) in [
+			(registering::<narrow::Gauge>(), "1.0.0"),
+			(registering::<wide::Gauge>(), "1.1.0"),
+		] {
+			let entry = format!(
+				r#"<Package name="widgets" version="{version}"/><Gauge level=3/>"#
+			);
+			bob.write(&[("widgets/main.bsx", &entry)]).await;
+			let compiler = PackageCompiler::new(parsers, bob.pds.clone());
+			let compiled = compiler
+				.compile(&bob.source, &fwd_path!("widgets/main.bsx"))
+				.await
+				.unwrap();
+			let releaser = compiler.releaser();
+			let released =
+				releaser.release(&compiled.package_record).await.unwrap();
+			releaser.publish(&released.record, false).await.unwrap();
+		}
+		let resolve = async |parsers: DocParsers, address: &str| {
+			PackageResolver::new(parsers, alice.pds.clone(), directory.clone())
+				.resolve(&PackageAddress::parse(address).unwrap())
+				.await
+				.map(|pin| pin.version.to_string())
+				.map_err(|err| err.to_string())
+		};
+		for (parsers, version) in [
+			(registering::<narrow::Gauge>(), "1.0.0"),
+			(registering::<wide::Gauge>(), "1.1.0"),
+			(default(), "1.1.0"),
+		] {
+			for address in ["@bob.test/widgets@1", "@bob.test/widgets"] {
+				resolve(parsers.clone(), address)
+					.await
+					.unwrap()
+					.xpect_eq(version);
+			}
+		}
+		resolve(registering::<narrow::Gauge>(), "@bob.test/widgets@1.1")
+			.await
+			.unwrap_err()
+			.xpect_contains("`widgets@1.1.0` holds `")
+			.xpect_contains("gauge`, reflected differently here");
 	}
 
 	/// Bob changes his widgets and never touches their version, so a caret
