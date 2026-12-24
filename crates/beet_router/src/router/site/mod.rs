@@ -62,6 +62,9 @@ mod syndication;
 // `<ServeRuntimes>`: the browser runtimes a page boots, at `/runtime`
 #[cfg(feature = "std")]
 mod serve_runtimes;
+// `<ServeScriptSandbox>`: the document a page runs its scripts in
+#[cfg(all(feature = "std", feature = "scripting"))]
+mod serve_script_sandbox;
 // `<ServiceWorker>` and `<ServiceWorkerScript>`: a page load answered
 // local first by a runtime in the origin's service worker
 #[cfg(feature = "std")]
@@ -110,6 +113,8 @@ pub use route_form::*;
 pub use script_derivation::*;
 #[cfg(feature = "std")]
 pub use serve_runtimes::*;
+#[cfg(all(feature = "std", feature = "scripting"))]
+pub use serve_script_sandbox::*;
 #[cfg(feature = "std")]
 pub use server_island::*;
 #[cfg(feature = "std")]

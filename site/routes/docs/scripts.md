@@ -30,7 +30,7 @@ Every script is an async function body. It receives its `input` and what it retu
 
 ## No authority of its own
 
-A script runs in QuickJS with nothing of the host to reach for. It has no filesystem, no network and no environment, and it never holds the world. It reaches the world only by asking, one call at a time, over a channel the host serves and can refuse:
+A script runs in QuickJS, or in a page whose runtime was built without it, in a worker the browser itself walls off. Either way there is nothing of the host to reach for. It has no filesystem, no network and no environment, and it never holds the world. It reaches the world only by asking, one call at a time, over a channel the host serves and can refuse:
 
 ```js
 const found = await world.entities('com.example.guestbook#visits');
@@ -38,7 +38,7 @@ const counter = found.length ? found[0] : await world.spawn({ 'com.example.guest
 await world.insert(counter, 'com.example.guestbook#visits', (await world.get(counter, 'com.example.guestbook#visits')) + 1);
 ```
 
-`ScriptConfig` names what a script may read and write, by component name or by pattern, and the bridge enforces it rather than the script. A refused call arrives as an error where the call was made, so the script can catch it and carry on, and `world:false` withholds the world entirely, leaving a script that is provably a pure transform of its input. This is what lets a script be untrusted and useful at the same time, and why a script you did not write gets a shorter list.
+`ScriptConfig` names what a script may read and write, by component name or by pattern, and the bridge enforces it rather than the script. A refused call arrives as an error where the call was made, so the script can catch it and carry on, and `world:false` withholds the world entirely, leaving a script that is provably a pure transform of its input. A script that never finishes is stopped at its time limit, ten seconds unless its config says otherwise. This is what lets a script be untrusted and useful at the same time, and why a script you did not write gets a shorter list.
 
 A drawing is the plainest pure transform. A drawing script is a classic script defining one global, each call taking `input = { props, ...resources }` and answering text or files by path, with no knobs or defaults of its own. `<ScriptPicture/>` shows the svg one draws of the props of the document it sits in, redrawn as they change, and `<ScriptDerivation/>` writes the files the same script draws into its output folder, a folder of the package, so the logo a page shows and the logo the site publishes come from one file, and a page names a drawn file (`<InlineSvg src="assets/logo/page/logo-light.svg"/>`) before the first derive writes it. A named resource is read from where the declaration sits, so `ThemeTones` are the tones of the theme its subtree wears:
 

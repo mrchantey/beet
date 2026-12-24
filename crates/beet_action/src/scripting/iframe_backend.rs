@@ -1,113 +1,120 @@
-//! The wasm fallback in a browser: one sandboxed iframe per evaluation.
+//! The wasm fallback in a browser: a worker inside one sandboxed iframe per
+//! evaluation, the realm [`ScriptSandbox`] describes.
 //!
 //! Compiled when the `quickjs` feature is off and the host is a [`Browser`]. Its
-//! reason to exist is binary size — an embedded engine costs a few hundred KB
+//! reason to exist is binary size: an embedded engine costs a few hundred KB
 //! that a minimal browser build would rather not carry.
 //!
 //! ## Isolation
 //!
-//! The runner is an `srcdoc` iframe with `sandbox="allow-scripts"` and
-//! deliberately *not* `allow-same-origin`, so the frame gets an opaque origin.
-//! A script therefore cannot reach `parent.document`, `localStorage`, cookies or
-//! any other same-origin state; the escape tests assert the first two.
+//! A script runs in the worker and nowhere else. It holds no cookie, storage or
+//! document of the page, makes no request, and cannot navigate, each held by a
+//! test here or beside the route serving the document. It holds the globals
+//! QuickJS does and no others.
+//!
+//! [`ScriptLimits::timeout`] is enforced. At the deadline the page stops
+//! listening and removes the frame, which ends the worker and any it made: at
+//! once in Firefox and WebKitGTK, and within about two seconds in Chromium,
+//! which lets a busy worker run on that long. The page stays responsive
+//! meanwhile, the worker having a thread of its own, and a call the script makes
+//! in that time is never served.
 //!
 //! ## Guarantees this backend does not provide
 //!
-//! Stated plainly because the rest of the matrix does provide them:
-//!
-//! 1. [`ScriptLimits::timeout`] is **not enforced**. A same-thread iframe
-//!    running a busy loop cannot be interrupted from the parent, and removing
-//!    the element does not stop script already executing in it. The awaiting
-//!    future gives up at the deadline and the frame is detached, but the loop
-//!    may keep burning until the browser's own slow-script handling intervenes.
-//!    Configuring a non-default timeout logs a warning saying so.
-//! 2. Web APIs remain reachable inside the sandbox. `fetch` in particular still
-//!    works (subject to CORS from an opaque origin), so a script here is not the
-//!    zero-authority transform the embedded engine and the deno backends give.
-//!    Neither [`ScriptLimits::memory`] nor [`ScriptLimits::stack`] is enforced
-//!    either; the frame shares the tab's heap.
-//!
-//! A build that needs those guarantees in a browser enables `quickjs`, which is
-//! why the embedded engine is the default rather than this.
+//! Neither [`ScriptLimits::memory`] nor [`ScriptLimits::stack`] is enforced: a
+//! browser offers no way to cap a worker's heap, and its stack is the engine's
+//! to size. A build that needs either in a browser enables `quickjs`.
 //!
 //! ## The source travels as data
 //!
-//! The frame's `srcdoc` is a fixed [`BOOTSTRAP`] with nothing interpolated into
-//! it: it announces itself and waits to be handed the source over the message
-//! channel a bridged run needs anyway. So no fragment of a script or its input
-//! is ever embedded in markup, and there is no HTML escaping rule for anything
-//! else in the assembly to observe.
+//! The frame's document and the worker's own source are both fixed, with nothing
+//! interpolated into either: each announces itself or waits, and is handed the
+//! source over the channel a bridged run needs anyway. So no fragment of a script
+//! or its input is ever embedded in markup or in another script.
 //!
 //! ## Serving the world
 //!
-//! A world-bridged script's calls arrive as ordinary frame messages, which
-//! deliver in post order, and each reply is posted back into the frame. The
-//! non-guarantees above bound them the same way: the frame cannot be stopped,
-//! so a script still running past the deadline goes on calling into a listener
-//! that has been removed, where its calls are dropped and its promises never
-//! settle. The run has already failed by then, with whatever it did to the
-//! world before that left in place.
+//! The worker posts a line, the frame relays it, and each reply travels back the
+//! same way, all in post order. The page hears only messages whose
+//! `event.source` is its own frame, which the browser sets and no script can
+//! forge. A run stopped at its deadline has failed by then, with whatever it did
+//! to the world before that left in place.
 //!
 //! [`Browser`]: beet_core::prelude::JsEnvironment::Browser
 
 use crate::prelude::*;
-use alloc::rc::Rc;
 use beet_core::prelude::*;
-use core::cell::RefCell;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
-use wasm_bindgen::closure::Closure;
 use web_sys::MessageEvent;
 
-/// The whole of the frame's document, fixed and interpolation-free.
-///
-/// It does two things and no more: announce that the frame is listening, and
-/// run the source the parent then hands it. Indirect `eval` puts that source in
-/// global scope, which is where every other transport runs it too; the assembly
-/// wraps itself in an async function, so it needs no module scope of its own.
-///
-/// The reply channel is *not* here: it is the runner's receive half
-/// ([`RECEIVE`]), spliced only for a world-bridged run, so a pure run's frame
-/// keeps exactly one listener.
-const BOOTSTRAP: &str = r#"<!doctype html><meta charset="utf-8"><script type="module">
-let started = false;
-addEventListener("message", (event) => {
-	if (started) return;
-	const data = event.data;
-	if (data && typeof data.source === "string") {
-		started = true;
-		(0, eval)(data.source);
-	}
-});
-parent.postMessage("beet:ready", "*");
-</script>"#;
-
-/// The frame's first message, asking for its source.
-///
-/// Not a protocol line (it decodes as none), so the parent recognizes it by
-/// value rather than by shape.
-const READY: &str = "beet:ready";
-
-/// This transport's `emit`: one protocol line per `postMessage`.
-const EMIT: &str = r#"const emit = (event) => parent.postMessage(JSON.stringify(event), "*");"#;
-
-/// This transport's receive half: a second frame listener, handing each
-/// [`WorldReply`] line to the shim.
-///
-/// A reply is a string and the source was an object, so this listener and the
-/// bootstrap's never see each other's messages.
-const RECEIVE: &str = r#"
-addEventListener("message", (event) => {
-	if (typeof event.data === "string") {
-		globalThis.__world_reply(JSON.parse(event.data));
-	}
-});
+/// This transport's `emit`: one protocol line per message, over the channel the
+/// worker's own source leaves for the program to take.
+const EMIT: &str = r#"
+const { post, listen } = globalThis.__sandbox;
+delete globalThis.__sandbox;
+const emit = (event) => post(JSON.stringify(event));
 "#;
 
-/// Evaluate `request` in a sandboxed iframe, forwarding each console line to
+/// This transport's receive half: each [`WorldReply`] line, handed to the shim.
+const RECEIVE: &str = r#"
+listen((line) => globalThis.__world_reply(JSON.parse(line)));
+"#;
+
+/// How long after its document loads a frame has to announce itself. Its script
+/// runs before the load event does, so this covers only a message overtaken by
+/// it.
+const ANNOUNCE_GRACE: Duration = Duration::from_secs(1);
+
+/// Evaluate `request` in a sandboxed worker, forwarding each console line to
 /// `sink`, serving each world call through `bridge`, and returning the script's
-/// completion value.
+/// completion value. The frame loads the document `sandbox` names, or the same
+/// one inline.
 pub(crate) async fn run_iframe<Sink>(
+	request: ScriptRequest,
+	sink: Sink,
+	bridge: Option<&WorldBridge>,
+	sandbox: Option<ScriptSandbox>,
+) -> Result<Option<Value>>
+where
+	Sink: FnMut(ConsoleStream, &str),
+{
+	let document = match sandbox {
+		Some(sandbox) => FrameDocument::Served(sandbox.src),
+		None => FrameDocument::Inline(ScriptSandbox::inline_document()?),
+	};
+	run_in(document, ScriptSandbox::WORKER, request, sink, bridge).await
+}
+
+/// What a frame loads.
+enum FrameDocument {
+	/// A document at this address.
+	Served(SmolStr),
+	/// A document's own markup.
+	Inline(String),
+}
+
+impl FrameDocument {
+	/// Why a frame loading this document may never have announced itself.
+	fn unanswered(&self) -> BevyError {
+		match self {
+			Self::Served(src) => bevyhow!(
+				"iframe: the script sandbox at `{src}` never started: is its \
+route served, and does the page's own policy let it be framed?"
+			),
+			Self::Inline(_) => bevyhow!(
+				"iframe: the inline script sandbox never started, as under a page \
+whose own policy forbids `eval` or inline script: declare \
+`<ServeScriptSandbox/>` at the router's root"
+			),
+		}
+	}
+}
+
+/// [`run_iframe`], over any document and worker source.
+async fn run_in<Sink>(
+	document: FrameDocument,
+	worker: &str,
 	request: ScriptRequest,
 	mut sink: Sink,
 	bridge: Option<&WorldBridge>,
@@ -116,48 +123,19 @@ where
 	Sink: FnMut(ConsoleStream, &str),
 {
 	let timeout = request.limits.timeout;
-	if timeout != ScriptLimits::default().timeout {
-		warn!(
-			"the iframe script backend cannot enforce a timeout: a busy \
-same-thread frame is not interruptible. Enable the `quickjs` feature for an \
-engine that can."
-		);
-	}
 	let source = request.to_js_source(EMIT, RECEIVE)?;
+	// a frame's messages are delivered by the event loop, so none arrives before
+	// this function first yields
+	let frame = FrameGuard::attach(&document)?;
+	let mut messages = frame.messages()?;
 
-	let (sender, receiver) = async_channel::unbounded::<String>();
-	// filled the moment the frame exists, below. Nothing can post to us in
-	// between: JS is single-threaded and this function does not yield until the
-	// drain, so the frame's own script cannot have run yet.
-	let expected = Rc::new(RefCell::new(None::<JsValue>));
-	let sender_expected = expected.clone();
-	let on_message =
-		Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-			// the sending window *is* the credential. `event.source` is set by the
-			// browser and cannot be forged, and it is readable across an opaque
-			// origin, so only the frame this eval created can speak for it.
-			let Some(source) = event.source() else { return };
-			if sender_expected.borrow().as_ref() != Some(source.as_ref()) {
-				return;
-			}
-			if let Some(line) = event.data().as_string() {
-				sender.try_send(line).ok();
-			}
-		});
-	// listen before the frame exists. Unlike a Worker's port, whose queue is
-	// flushed when `onmessage` is assigned, a `message` listener on `window`
-	// receives nothing posted before it was added, so attaching the frame first
-	// would race its ready announcement.
-	let _listener = ListenerGuard::attach(on_message)?;
-	let frame = FrameGuard::attach()?;
-	*expected.borrow_mut() = frame.content_window();
-
-	let drain = async {
-		while let Ok(line) = receiver.recv().await {
-			if line == READY {
-				frame.post_source(&source)?;
+	let run = async {
+		frame.announced(&mut messages, &document).await?;
+		frame.post_program(worker, &source)?;
+		while let Some(event) = messages.next_event().await {
+			let Some(line) = event.data().as_string() else {
 				continue;
-			}
+			};
 			match protocol::apply_event(&line, &mut sink) {
 				protocol::Received::Continue => {}
 				protocol::Received::Call(call) => {
@@ -175,109 +153,113 @@ engine that can."
 		}
 		bevybail!("iframe: frame closed without a result")
 	};
-	// both guards drop here, on every path: the listener comes off `window` and
-	// the frame comes out of the document.
-	async_ext::timeout(timeout, drain)
+	// the listener and the frame drop here, on every path, in that order: the
+	// page stops hearing the run, then ends it.
+	async_ext::timeout(timeout, run)
 		.await
 		.unwrap_or_else(|_| bevybail!("iframe: script timed out"))
 }
 
-/// Owns the parent-side `message` listener, removing it on drop so no path
-/// leaves a stale handler (or a leaked [`Closure`]) on `window`.
-struct ListenerGuard {
-	window: web_sys::Window,
-	callback: Closure<dyn FnMut(MessageEvent)>,
-}
-
-impl ListenerGuard {
-	/// Start listening for `message` events on this realm's window.
-	fn attach(callback: Closure<dyn FnMut(MessageEvent)>) -> Result<Self> {
-		let window = web_sys::window()
-			.ok_or_else(|| bevyhow!("iframe: no window in this realm"))?;
-		window
-			.add_event_listener_with_callback(
-				"message",
-				callback.as_ref().unchecked_ref(),
-			)
-			.map_err(|err| bevyhow!("iframe: listen: {err:?}"))?;
-		Self { window, callback }.xok()
-	}
-}
-
-impl Drop for ListenerGuard {
-	fn drop(&mut self) {
-		self.window
-			.remove_event_listener_with_callback(
-				"message",
-				self.callback.as_ref().unchecked_ref(),
-			)
-			.ok();
-	}
-}
-
-/// Owns an attached runner frame, removing it from the document on drop.
-///
-/// Removal reclaims the element, not the thread: see the module doc's second
-/// non-guarantee.
+/// Owns an attached runner frame, removing it from the document on drop, which
+/// ends every worker in it.
 struct FrameGuard {
 	frame: web_sys::HtmlIFrameElement,
 }
 
 impl FrameGuard {
-	/// The frame's own window, the value `event.source` carries for a message it
-	/// posted. Readable across the opaque origin, unlike the frame's document.
-	fn content_window(&self) -> Option<JsValue> {
-		self.frame.content_window().map(Into::into)
-	}
-
-	/// Attach a hidden, opaque-origin frame running the [`BOOTSTRAP`].
-	fn attach() -> Result<Self> {
-		let document =
-			web_sys::window()
-				.and_then(|window| window.document())
-				.ok_or_else(|| bevyhow!("iframe: no document in this realm"))?;
-		let frame = document
+	/// Attach a hidden, opaque-origin frame loading `document`.
+	fn attach(document: &FrameDocument) -> Result<Self> {
+		let page = web_sys::window()
+			.and_then(|window| window.document())
+			.ok_or_else(|| bevyhow!("iframe: no document in this realm"))?;
+		let frame = page
 			.create_element("iframe")
 			.map_err(|err| bevyhow!("iframe: create: {err:?}"))?
 			.dyn_into::<web_sys::HtmlIFrameElement>()
 			.map_err(|_| {
 				bevyhow!("iframe: created element is not an iframe")
 			})?;
-		// `allow-scripts` without `allow-same-origin` is the whole sandbox: the
-		// frame may run code, and its origin is opaque, so the parent document,
-		// storage and cookies are all unreachable from inside.
 		frame
-			.set_attribute("sandbox", "allow-scripts")
+			.set_attribute("sandbox", ScriptSandbox::SANDBOX)
 			.map_err(|err| bevyhow!("iframe: sandbox: {err:?}"))?;
 		frame
 			.set_attribute("style", "display:none")
 			.map_err(|err| bevyhow!("iframe: style: {err:?}"))?;
-		frame.set_srcdoc(BOOTSTRAP);
-		document
-			.body()
+		match document {
+			FrameDocument::Served(src) => frame.set_src(src),
+			FrameDocument::Inline(html) => frame.set_srcdoc(html),
+		}
+		page.body()
 			.ok_or_else(|| bevyhow!("iframe: document has no body"))?
 			.append_child(&frame)
 			.map_err(|err| bevyhow!("iframe: attach: {err:?}"))?;
 		Self { frame }.xok()
 	}
 
-	/// Hand the frame the source its bootstrap is waiting for.
-	fn post_source(&self, source: &str) -> Result<()> {
+	/// The frame's own window, readable across the opaque origin, unlike the
+	/// frame's document.
+	fn window(&self) -> Result<web_sys::Window> {
+		self.frame
+			.content_window()
+			.ok_or_else(|| bevyhow!("iframe: frame has no window"))
+	}
+
+	/// Every message this frame posts to the page, and no other's: the sending
+	/// window *is* the credential.
+	fn messages(&self) -> Result<HtmlEventListener<MessageEvent>> {
+		let window = web_sys::window()
+			.ok_or_else(|| bevyhow!("iframe: no window in this realm"))?;
+		let frame: JsValue = self.window()?.into();
+		HtmlEventListener::queue()
+			.listen_filtered("message", window, move |event: &MessageEvent| {
+				event
+					.source()
+					.is_some_and(|source| frame == JsValue::from(source))
+			})
+			.xok()
+	}
+
+	/// Wait for the frame's [`ScriptSandbox::READY`], failing once `document` has
+	/// loaded without it.
+	async fn announced(
+		&self,
+		messages: &mut HtmlEventListener<MessageEvent>,
+		document: &FrameDocument,
+	) -> Result {
+		let mut loaded = HtmlEventListener::<web_sys::Event>::new_with_target(
+			"load",
+			self.frame.clone(),
+		);
+		let ready = core::pin::pin!(async {
+			while let Some(event) = messages.next_event().await {
+				if event.data() == ScriptSandbox::READY {
+					return;
+				}
+			}
+		});
+		let silent = core::pin::pin!(async {
+			loaded.next_event().await;
+			time_ext::sleep(ANNOUNCE_GRACE).await;
+		});
+		match async_ext::select(ready, silent).await {
+			Either::Left(_) => Ok(()),
+			Either::Right(_) => Err(document.unanswered()),
+		}
+	}
+
+	/// Hand the frame the worker to make and the program to run in it.
+	fn post_program(&self, worker: &str, source: &str) -> Result<()> {
 		let message = js_sys::Object::new();
-		js_sys::Reflect::set(
-			&message,
-			&JsValue::from_str("source"),
-			&JsValue::from_str(source),
-		)
-		.map_err(|err| bevyhow!("iframe: build source message: {err:?}"))?;
+		for (key, value) in [("worker", worker), ("source", source)] {
+			js_sys::Reflect::set(&message, &key.into(), &value.into())
+				.map_err(|err| bevyhow!("iframe: build program: {err:?}"))?;
+		}
 		self.post(&message)
 	}
 
 	/// Post one message into the frame.
 	fn post(&self, message: &JsValue) -> Result<()> {
-		self.frame
-			.content_window()
-			.ok_or_else(|| bevyhow!("iframe: frame has no window"))?
+		self.window()?
 			.post_message(message, "*")
 			.map_err(|err| bevyhow!("iframe: post: {err:?}"))
 	}
@@ -371,14 +353,14 @@ mod test {
 		let entity = world.spawn(Name::new("ada")).id();
 		run_leaf_with(
 			&mut world,
-			r#"
+			r#"{
 			const [entry] = await world.entities("Name");
 			try {
 				await world.insert(entry, "Name", "bob");
 			} catch (err) {
 				await world.insert(entry, "com.example.game#refused", err.message);
 			}
-			"#,
+			}"#,
 			// everything but the name, so the catch block can still record what
 			// it was refused
 			ScriptConfig {
@@ -424,5 +406,216 @@ mod test {
 		] {
 			run_script::<(), ()>(source, ()).await.unwrap_err();
 		}
+	}
+
+	/// How long after its deadline a stopped run may take to settle.
+	const SETTLE: Duration = Duration::from_millis(500);
+
+	/// A config bounding a script to `millis`.
+	fn within(millis: u64) -> ScriptConfig {
+		ScriptConfig::default().with_limits(ScriptLimits {
+			timeout: Duration::from_millis(millis),
+			..default()
+		})
+	}
+
+	/// A worker over the same channel with every host global left in place: what
+	/// the walls hold back from a script that found a way to any of them.
+	const OPEN_WORKER: &str = r#"
+	const post = postMessage.bind(self);
+	addEventListener("message", ({ data }) => {
+		self.__sandbox = { post, listen: () => {} };
+		(0, eval)(data);
+	}, { once: true });
+	"#;
+
+	/// The script's answer under [`OPEN_WORKER`], `walled` by the policy or in
+	/// the same frame with none.
+	async fn run_open(walled: bool, source: &str) -> Value {
+		let document = match walled {
+			true => ScriptSandbox::inline_document().unwrap(),
+			false => ScriptSandbox::document(),
+		};
+		let origin = web_sys::window().unwrap().origin();
+		super::run_in(
+			super::FrameDocument::Inline(document),
+			OPEN_WORKER,
+			ScriptRequest {
+				source: Script::<(), ()>::async_body(source),
+				input: Value::Str(origin.into()),
+				limits: within(5_000).limits,
+				world: false,
+				console: true,
+			},
+			|_, _| {},
+			None,
+		)
+		.await
+		.unwrap()
+		.unwrap()
+	}
+
+	/// A runaway script fails at its deadline with the page live throughout, and
+	/// the next script runs.
+	#[beet_core::test(browser)]
+	async fn a_runaway_script_is_stopped_at_its_deadline() {
+		// ticks beside the script, on the page's own thread
+		let ticks = Store::<u32>::default();
+		let stopped = Store::<bool>::default();
+		let ticking = async {
+			while !stopped.get() {
+				time_ext::sleep_millis(20).await;
+				ticks.set(ticks.get() + 1);
+			}
+		};
+		let started = Instant::now();
+		let running = async {
+			let result = run_script_with::<(), ()>(
+				"{ while (true) {} }",
+				(),
+				within(500),
+			)
+			.await;
+			stopped.set(true);
+			result
+		};
+		let (result, _) = futures_lite::future::zip(running, ticking).await;
+		result.unwrap_err().to_string().xpect_contains("timed out");
+		started
+			.elapsed()
+			.xpect_greater_than(Duration::from_millis(490))
+			.xpect_less_than(Duration::from_millis(500) + SETTLE);
+		// 25 at most, and none at all where the script held the page's thread
+		ticks.get().xpect_greater_than(5);
+		run_script::<i64, i64>("input + 1", 41)
+			.await
+			.unwrap()
+			.xpect_eq(42);
+	}
+
+	/// A run stopped at its deadline is never served again, though its worker may
+	/// yet be calling.
+	#[beet_core::test(browser)]
+	async fn a_stopped_run_is_not_served() {
+		let mut world = test_world();
+		run_leaf_with(
+			&mut world,
+			r#"{ while (true) await world.spawn({ "Name": "ada" }); }"#,
+			within(500),
+		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("timed out");
+		let mut names = world.query::<&Name>();
+		let served = names.iter(&world).count();
+		served.xpect_greater_than(0);
+		time_ext::sleep(SETTLE).await;
+		world.update_local();
+		names.iter(&world).count().xpect_eq(served);
+	}
+
+	/// A request leaves the frame where the policy is down and none does where it
+	/// is up. Only `fetch` tells a script which happened, so every other path is
+	/// counted by a server, beside the route serving the document in
+	/// `beet_router`.
+	#[beet_core::test(browser)]
+	async fn cannot_reach_the_network() {
+		for keepalive in [false, true] {
+			let source = format!(
+				"fetch(input, {{ mode: 'no-cors', keepalive: {keepalive} }})\
+				 .then(() => true, () => false)"
+			);
+			run_open(false, &source).await.xpect_eq(value!(true));
+			run_open(true, &source).await.xpect_eq(value!(false));
+		}
+	}
+
+	/// A script has no address to leave by: assigning one does nothing, and the
+	/// script goes on to answer.
+	#[beet_core::test(browser)]
+	async fn cannot_navigate() {
+		run_open(
+			true,
+			"{ try { location.href = input } catch {} \
+			 try { location = input } catch {} \
+			 await new Promise((done) => setTimeout(done, 200)); \
+			 return location.protocol }",
+		)
+		.await
+		.xpect_eq(value!("blob:"));
+		run_script::<(), String>("typeof location", ())
+			.await
+			.unwrap()
+			.xpect_eq("undefined".to_string());
+	}
+
+	/// A nested worker's globals are whole again, so the policy holds there too,
+	/// and a script has no `Worker` to make one with.
+	#[beet_core::test(browser)]
+	async fn cannot_mint_a_realm() {
+		let nested = r#"new Promise((done) => {
+			const body = "fetch('" + input + "', { mode: 'no-cors' })" +
+				".then(() => postMessage(true), () => postMessage(false))";
+			new Worker(URL.createObjectURL(new Blob([body]))).onmessage =
+				({ data }) => done(data);
+		})"#;
+		run_open(false, nested).await.xpect_eq(value!(true));
+		run_open(true, nested).await.xpect_eq(value!(false));
+		run_script::<(), Vec<String>>(
+			"[typeof Worker, typeof SharedWorker, typeof Blob]",
+			(),
+		)
+		.await
+		.unwrap()
+		.xpect_eq(vec!["undefined".to_string(); 3]);
+	}
+
+	/// Its failure is the one the embedded engine gives.
+	#[beet_core::test(browser)]
+	async fn a_host_global_is_a_reference_error() {
+		host_globals_are_reference_errors().await;
+	}
+
+	/// A script holds no global QuickJS lacks, but the two constants Chromium
+	/// will not delete.
+	#[beet_core::test(browser)]
+	async fn holds_no_global_quickjs_lacks() {
+		let kept = kept_globals();
+		run_script_with::<(), Vec<String>>(
+			SCRIPT_GLOBALS,
+			(),
+			ScriptConfig::default().without_world(),
+		)
+		.await
+		.unwrap()
+		.into_iter()
+		.filter(|name| !kept.contains(name))
+		.collect::<Vec<_>>()
+		.xpect_eq(vec!["PERSISTENT".to_string(), "TEMPORARY".into()]);
+	}
+
+	/// A world naming a sandbox document runs its scripts in that one, and a
+	/// document that never announces itself fails the run at once, saying so.
+	#[beet_core::test(browser)]
+	async fn runs_in_the_document_the_world_names() {
+		let run = async |html: &str| {
+			let mut world = test_world();
+			let encoded = js_sys::encode_uri_component(html);
+			world
+				.spawn(ScriptSandbox::new(format!("data:text/html,{encoded}")));
+			run_leaf(&mut world, r#"await world.spawn({ "Name": "ada" })"#)
+				.await
+				.map(|_| world.query::<&Name>().iter(&world).count())
+		};
+		run(&ScriptSandbox::inline_document().unwrap())
+			.await
+			.unwrap()
+			.xpect_eq(1);
+		run("<p>not found")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("never started");
 	}
 }

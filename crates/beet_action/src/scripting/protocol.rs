@@ -135,7 +135,7 @@ impl JsonLine for ScriptEvent {}
 ///   literal, never spliced in as source. No fragment of a script or its input
 ///   is ever interpreted as code on its way in.
 /// - `emit(event)` — how one [`ScriptEvent`] leaves this realm, a
-///   `postMessage` for the iframe and the worker.
+///   `postMessage` for either worker.
 /// - the receive half — how a [`WorldReply`] line arrives from the host and
 ///   reaches `__world_reply`. Spliced only for a world-bridged run, and never
 ///   awaited: it starts a listener or a background loop and returns.

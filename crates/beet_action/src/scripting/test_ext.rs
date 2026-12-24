@@ -70,3 +70,46 @@ pub(crate) fn read_value(
 		.unwrap()
 		.unwrap()
 }
+
+/// A script answering the globals it holds, sorted, less those every backend
+/// installs for it.
+pub(crate) const SCRIPT_GLOBALS: &str = r#"{
+	const names = new Set();
+	for (
+		let scope = globalThis;
+		scope && scope !== Object.prototype;
+		scope = Object.getPrototypeOf(scope)
+	) {
+		for (const name of Object.getOwnPropertyNames(scope)) names.add(name);
+	}
+	return [...names]
+		.filter((name) => name !== "console" && name !== "input" && !name.startsWith("__"))
+		.sort();
+}"#;
+
+/// The globals [`ScriptSandbox::WORKER`] keeps, sorted, read from its source.
+pub(crate) fn kept_globals() -> Vec<String> {
+	let (_, rest) = ScriptSandbox::WORKER.split_once("new Set(").unwrap();
+	let mut names = rest
+		.split('"')
+		.nth(1)
+		.unwrap()
+		.split(' ')
+		.map(str::to_string)
+		.collect::<Vec<_>>();
+	names.sort();
+	names
+}
+
+/// Reaching for a host's global fails alike on every backend, an ordinary
+/// `ReferenceError` naming it, so a script never works on one and not another.
+pub(crate) async fn host_globals_are_reference_errors() {
+	for global in ["fetch", "setTimeout", "Worker", "location", "self"] {
+		run_script::<(), ()>(&format!("{global}('/')"), ())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("ReferenceError")
+			.xpect_contains(&format!("{global} is not defined"));
+	}
+}
