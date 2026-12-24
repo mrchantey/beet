@@ -85,6 +85,8 @@ mod home;
 mod kept_patches;
 #[cfg(feature = "serde")]
 mod lexicons;
+#[cfg(feature = "serde")]
+mod moved;
 mod names;
 #[cfg(feature = "serde")]
 #[allow(clippy::module_inception)]
@@ -129,6 +131,8 @@ pub use folder::*;
 pub use home::*;
 #[cfg(feature = "serde")]
 pub use kept_patches::*;
+#[cfg(feature = "serde")]
+pub use moved::*;
 pub use names::*;
 #[cfg(feature = "serde")]
 pub use package::*;

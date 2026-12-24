@@ -263,6 +263,68 @@ impl XrpcPds {
 		}
 	}
 
+	/// `err`, a refusal of the account's own naming the permission the call
+	/// needed: `value` of `param` on `collections` of this handle's repo.
+	/// Any other error is left as it is.
+	fn lacks(
+		&self,
+		err: BevyError,
+		param: &str,
+		value: &str,
+		collections: &[Nsid],
+	) -> BevyError {
+		let Some(refusal) = err.downcast_ref::<XrpcError>() else {
+			return err;
+		};
+		let names = |prefix: &str| {
+			collections
+				.iter()
+				.map(|collection| format!("{prefix}{collection}"))
+				.collect::<Vec<_>>()
+		};
+		let permission = match self.space() {
+			None => names("repo:")
+				.iter()
+				.map(|repo| format!("{repo}?{param}={value}"))
+				.collect::<Vec<_>>()
+				.join(" "),
+			Some(space)
+				if space.r#type == SpaceRef::INBOX
+					&& space.authority != self.did
+					&& refusal.is_forbidden() =>
+			{
+				return refusal
+					.clone()
+					.with_message(format!(
+						"{} has no inbox invitations reach: looking at their \
+						 own (`beet groups/invites`) makes one",
+						space.authority
+					))
+					.into();
+			}
+			// a member's own repo, which their roles' part in the space lets
+			// them write
+			Some(space)
+				if space.authority != self.did && refusal.is_forbidden() =>
+			{
+				return refusal
+					.clone()
+					.with_message(format!(
+						"no role {} holds there writes `{space}`: an admin \
+						 gives one that does (`beet roles/grant --write`)",
+						self.did
+					))
+					.into();
+			}
+			Some(space) => {
+				let mut params = names("collection=");
+				params.push(format!("{param}={value}"));
+				format!("space:{}?{}", space.r#type, params.join("&"))
+			}
+		};
+		refusal.clone().needing(&permission).into()
+	}
+
 	/// Call `method`, a 2xx answer or its [`XrpcError`]. An `authorized`
 	/// call that fails is retried while the credential recovers.
 	pub(crate) async fn call(
@@ -320,16 +382,16 @@ impl XrpcPds {
 		}
 	}
 
-	/// Send `request` to the service `aud` names through this PDS
-	/// (`atproto-proxy`), retrying while the credential recovers and
-	/// answering every other response as the service sent it.
-	async fn proxy_call(
+	/// Send `request` to this PDS, or through it (`atproto-proxy`) to the
+	/// service `aud` names, retrying while the credential recovers and
+	/// answering every other response as it was sent.
+	async fn send_call(
 		&self,
-		aud: &str,
+		aud: Option<&str>,
 		request: Request,
 	) -> Result<Response> {
 		let Some(lxm) = request.url().path().last().cloned() else {
-			bevybail!("a proxied call names its xrpc method");
+			bevybail!("a call names its xrpc method");
 		};
 		let query = request.parts().query_string();
 		let method = *request.method();
@@ -344,8 +406,10 @@ impl XrpcPds {
 		}
 		let mut recoveries = 0;
 		loop {
-			let mut request = Request::new(method, url.as_str())
-				.with_header_raw(Self::PROXY_HEADER, aud);
+			let mut request = Request::new(method, url.as_str());
+			if let Some(aud) = aud {
+				request = request.with_header_raw(Self::PROXY_HEADER, aud);
+			}
 			if let Some(content_type) = &content_type {
 				request = request
 					.with_header_raw("content-type", content_type)
@@ -892,7 +956,13 @@ impl XrpcPds {
 		}
 	}
 
-	async fn spaces(&self, r#type: Nsid) -> Result<Vec<SpaceRef>> {
+	/// The spaces of `type` the account wrote in, its own alone where
+	/// `authority` names it.
+	async fn spaces(
+		&self,
+		r#type: Nsid,
+		authority: Option<&Did>,
+	) -> Result<Vec<SpaceRef>> {
 		let call = Self {
 			scope: RepoScope::Public,
 			..self.clone()
@@ -903,10 +973,13 @@ impl XrpcPds {
 		loop {
 			let page = call
 				.call("com.atproto.space.listSpaces", true, |url| {
-					let request = Request::get(url)
-						.with_param("spaceDid", self.did.as_str())
+					let mut request = Request::get(url)
 						.with_param("spaceType", r#type.as_str())
 						.with_param("limit", Self::PAGE);
+					if let Some(authority) = authority {
+						request =
+							request.with_param("spaceDid", authority.as_str());
+					}
 					match &cursor {
 						Some(cursor) => request.with_param("cursor", cursor),
 						None => request,
@@ -1075,7 +1148,12 @@ impl PdsProvider for XrpcPds {
 		request: Request,
 	) -> SendBoxedFuture<Result<Response>> {
 		let this = self.clone();
-		Box::pin(async move { this.proxy_call(&aud, request).await })
+		Box::pin(async move { this.send_call(Some(&aud), request).await })
+	}
+
+	fn xrpc(&self, request: Request) -> SendBoxedFuture<Result<Response>> {
+		let this = self.clone();
+		Box::pin(async move { this.send_call(None, request).await })
 	}
 
 	fn scope(&self) -> &RepoScope { &self.scope }
@@ -1118,7 +1196,14 @@ impl PdsProvider for XrpcPds {
 		let this = self.clone();
 		Box::pin(async move {
 			this.own("write a record")?;
-			this.put(collection, record, precondition).await
+			let written = collection.clone();
+			let action = match &precondition {
+				Precondition::Matches(_) => "update",
+				_ => "create",
+			};
+			this.put(collection, record, precondition)
+				.await
+				.map_err(|err| this.lacks(err, "action", action, &[written]))
 		})
 	}
 
@@ -1130,7 +1215,10 @@ impl PdsProvider for XrpcPds {
 		let this = self.clone();
 		Box::pin(async move {
 			this.own("delete a record")?;
-			this.delete(collection, rkey).await
+			let deleted = collection.clone();
+			this.delete(collection, rkey)
+				.await
+				.map_err(|err| this.lacks(err, "action", "delete", &[deleted]))
 		})
 	}
 
@@ -1211,7 +1299,15 @@ impl PdsProvider for XrpcPds {
 		let this = self.clone();
 		Box::pin(async move {
 			this.own("apply writes")?;
-			this.apply(writes).await
+			let mut written = Vec::new();
+			for write in &writes {
+				if !written.contains(write.collection()) {
+					written.push(write.collection().clone());
+				}
+			}
+			this.apply(writes)
+				.await
+				.map_err(|err| this.lacks(err, "action", "create", &written))
 		})
 	}
 
@@ -1233,7 +1329,11 @@ impl PdsProvider for XrpcPds {
 		policy: SpacePolicy,
 	) -> SendBoxedFuture<Result<bool>> {
 		let this = self.clone();
-		Box::pin(async move { this.create(policy).await })
+		Box::pin(async move {
+			this.create(policy)
+				.await
+				.map_err(|err| this.lacks(err, "manage", "create", &[]))
+		})
 	}
 
 	fn update_space(&self, policy: SpacePolicy) -> SendBoxedFuture<Result> {
@@ -1243,7 +1343,8 @@ impl PdsProvider for XrpcPds {
 				"com.atproto.space.updateSpace",
 				value!({ "policy": (policy.value().clone().into_wire()) }),
 			)
-			.await?;
+			.await
+			.map_err(|err| this.lacks(err, "manage", "update", &[]))?;
 			OK
 		})
 	}
@@ -1252,7 +1353,8 @@ impl PdsProvider for XrpcPds {
 		let this = self.clone();
 		Box::pin(async move {
 			this.space_call("com.atproto.space.deleteSpace", value!({}))
-				.await?;
+				.await
+				.map_err(|err| this.lacks(err, "manage", "delete", &[]))?;
 			OK
 		})
 	}
@@ -1310,7 +1412,35 @@ impl PdsProvider for XrpcPds {
 		r#type: Nsid,
 	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
 		let this = self.clone();
-		Box::pin(async move { this.spaces(r#type).await })
+		Box::pin(async move { this.spaces(r#type, Some(&this.did)).await })
+	}
+
+	fn written_spaces(
+		&self,
+		r#type: Nsid,
+	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.spaces(r#type, None)
+				.await?
+				.into_iter()
+				.filter(|space| space.authority != this.did)
+				.collect::<Vec<_>>()
+				.xok()
+		})
+	}
+
+	fn remove_writer(&self, repo: Did) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.space_call(
+				"com.atproto.space.removeWriter",
+				value!({ "repo": (repo.as_str()) }),
+			)
+			.await
+			.map_err(|err| this.lacks(err, "manage", "update", &[]))?;
+			OK
+		})
 	}
 
 	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {
@@ -1423,6 +1553,40 @@ impl XrpcError {
 				 `beet atproto/login`)",
 				self.message
 			);
+		}
+		self
+	}
+
+	/// The errors a server names a call by when the account may not make it
+	/// whatever its session was granted: a group's member whose roles hold
+	/// no permission of it, or an account a space's policy lets in to less.
+	const FORBIDDEN: [&'static str; 2] = ["Forbidden", "NotAuthorized"];
+
+	/// Whether the account itself may not make the call, rather than its
+	/// session.
+	pub fn is_forbidden(&self) -> bool {
+		Self::FORBIDDEN.contains(&self.error.as_str())
+	}
+
+	/// This refusal, `message` said after the server's own.
+	fn with_message(mut self, message: impl core::fmt::Display) -> Self {
+		self.message = format!("{} ({message})", self.message);
+		self
+	}
+
+	/// This refusal naming the `permission` the call needed, and who gives
+	/// it: a sign in where the session lacks it, and where the account does,
+	/// whoever gives its roles.
+	fn needing(self, permission: &str) -> Self {
+		if Self::UNGRANTED.contains(&self.error.as_str()) {
+			return self.with_message(format!("it needs `{permission}`"));
+		}
+		if self.is_forbidden() {
+			return self.with_message(format!(
+				"it needs `{permission}`, which none of the roles this \
+				 session acts by holds: an admin gives it with \
+				 `beet roles/set`"
+			));
 		}
 		self
 	}

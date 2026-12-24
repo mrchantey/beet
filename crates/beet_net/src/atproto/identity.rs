@@ -10,7 +10,7 @@ use beet_core::prelude::*;
 /// PDS hosting the repo and the handle it claims. A world's resource is the
 /// one a service verifying an account's token resolves through, the public
 /// directory where it holds none.
-#[derive(Debug, Clone, PartialEq, Eq, Resource)]
+#[derive(Debug, Clone, PartialEq, Eq, Resource, Serialize, Deserialize)]
 pub struct DidResolver {
 	/// The PLC directory a `did:plc` resolves through.
 	pub plc_directory: SmolStr,

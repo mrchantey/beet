@@ -439,6 +439,27 @@ test-atproto-live *args:
 	cargo test -p beet_router --lib --features atproto,compile,vault,beet_net/fs,beet_net/rustls-tls {{ args }} -- --include-ignored --include '*publishes_to_a_live_repo*'
 	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*live_test*'
 
+# Being in a group against the reference implementation, Bluesky's
+# `group-host` and its reference PDS, fetched into `target/group_host`
+# (`tests/group_host/setup.sh`, about 900MB) and run on this machine with
+# throwaway accounts, never in a default suite: linux amd64, with `jq` and a
+# Chromium to sign people in with.
+test-group-host *args:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	dir="$PWD/target/group_host"
+	cargo test -p beet_net --lib --features atproto,fs,server,ureq,rustls-tls --no-run {{ args }}
+	tests/group_host/setup.sh "$dir"
+	rm -f "$dir/world.json"
+	cd "$dir/net"
+	coproc WORLD { PATH="$dir/image/usr/local/bin:$PATH" exec node world.mjs ../group-host ../image/app ../world.json; }
+	trap 'exec {WORLD[1]}>&-; wait "$WORLD_PID" || true' EXIT
+	until read -r line <&"${WORLD[0]}" && [[ $line == 'the world is up' ]]; do
+		kill -0 "$WORLD_PID" || { echo "the world never came up" >&2; exit 1; }
+	done
+	cd ../../..
+	cargo test -p beet_net --lib --features atproto,fs,server,ureq,rustls-tls {{ args }} -- --include-ignored --include '*group_host_test*'
+
 test-wasm-sqlite *args:
 	{{ _wasm-test }} -p beet_net --lib \
 		--features beet_net/std,beet_net/json,beet_net/sqlite {{ args }} -- {{ test-threads }}

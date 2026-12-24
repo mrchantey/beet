@@ -19,6 +19,12 @@ use beet_net::prelude::*;
 /// never resolves to a release that breaks it. Content the newest release
 /// already holds is that release, and writes nothing.
 ///
+/// A branch is a member's and a release its account's. On a group's package
+/// a member compiles into their own repo of its space, and releasing it
+/// first copies what they compiled, byte for byte, into the group's own repo
+/// there ([`with_member`](PackageReleaser::with_member)), so a release never
+/// rests on records its member may delete.
+///
 /// Both work through one scoped [`Pds`], the account's, reading a space or
 /// the public repo by the scope a record's uri names, and a dry run is the
 /// same run over [`Pds::dry`]. Both report each write as a converge does, so
@@ -64,6 +70,9 @@ pub struct PackageReleaser {
 	/// What this binary reads, a dependency resolved to a release it can.
 	parsers: DocParsers,
 	pds: Pds,
+	/// What a member's own repo is read through, the account's own when
+	/// `None`.
+	member: Option<Pds>,
 	/// Where a publish writes, the account's own public repo when `None`.
 	public: Option<Pds>,
 	/// Where another account's repos are read, a dependency's.
@@ -81,9 +90,17 @@ impl PackageReleaser {
 		Self {
 			parsers,
 			pds,
+			member: None,
 			public: None,
 			directory: default(),
 		}
+	}
+
+	/// Read what `member` compiled into their own repo of the account's
+	/// package spaces through their own handle.
+	pub fn with_member(mut self, member: Pds) -> Self {
+		self.member = Some(member);
+		self
 	}
 
 	/// Publish into `public` rather than the account's own public repo: a
@@ -130,7 +147,8 @@ impl PackageReleaser {
 	/// and its declarations, not when it compiled or its version) the newest
 	/// release already holds is that release, the space's where both repos
 	/// hold it. A version with no prerelease newer than the current `latest`
-	/// is then copied whole to `latest`.
+	/// is then copied whole to `latest`. A member's package record is taken
+	/// into the account's own repo first.
 	///
 	/// ## Errors
 	/// Errors when the package record moved past `package_record`, when a
@@ -144,6 +162,7 @@ impl PackageReleaser {
 		package_record: &'a StrongRef,
 	) -> LifetimeSendBoxedFuture<'a, Result<ReleaseReport>> {
 		Box::pin(async move {
+			let package_record = &self.adopt(package_record).await?;
 			let frozen = self.freeze(package_record).await?;
 			let newest =
 				self.newest(&frozen.space, &frozen.package.name).await?;
@@ -174,6 +193,7 @@ impl PackageReleaser {
 	) -> Result<NextRelease> {
 		let report = Self {
 			pds: self.pds.dry(),
+			member: self.member.as_ref().map(Pds::dry),
 			public: self.public.as_ref().map(Pds::dry),
 			..self.clone()
 		}
@@ -254,6 +274,96 @@ impl PackageReleaser {
 		Version::parse(version).map_err(|err| bevyhow!("{}: {err}", entry.uri))
 	}
 
+	/// The package record `package_record` in the account's own repo of the
+	/// package's space: itself where it is there already, and a member's
+	/// copied with every record and blob it names, in place of what the
+	/// account's repo held of that branch. The member's patches stay on
+	/// theirs, each document they change copied as they resolve it too.
+	///
+	/// ## Errors
+	/// Errors where the member's record moved past `package_record`, and
+	/// where this session may not write the package's space.
+	async fn adopt(&self, package_record: &StrongRef) -> Result<StrongRef> {
+		let RepoScope::Space { space, author } = package_record.uri.scope()
+		else {
+			return package_record.clone().xok();
+		};
+		if author == self.pds.did() {
+			return package_record.clone().xok();
+		}
+		let from = self
+			.member
+			.as_ref()
+			.unwrap_or(&self.pds)
+			.scoped(package_record.uri.scope().clone())?;
+		let own = self
+			.pds
+			.scoped(RepoScope::space(space.clone(), self.pds.did().clone()))?;
+		let entry =
+			Self::read_exact(&from, &PackageRecord::COLLECTION, package_record)
+				.await?;
+		let body = EntityBodyRecord::try_from(entry.value.clone())?;
+		own.create_package_space().await?;
+		let mut writes = ConvergeReport::default();
+		Self::copy_tree(&from, &own, &body, &mut writes).await?;
+		own.converge_copy(
+			&from,
+			&PackageRecord::COLLECTION,
+			entry.into_rkeyed(),
+			&mut writes,
+		)
+		.await
+	}
+
+	/// Copy every scene record and folder the package record or release
+	/// `body` names from `from` to `to`, each with the blobs it references,
+	/// written only where missing or behind.
+	async fn copy_tree(
+		from: &Pds,
+		to: &Pds,
+		body: &EntityBodyRecord,
+		writes: &mut ConvergeReport,
+	) -> Result {
+		let folders = FolderStore::new(from.clone());
+		let root = body.try_get::<RootFolder>()?.map(|root| root.0);
+		let files = folders.tree(root.as_ref()).await?.files;
+		let mut copied = HashSet::<Cid>::default();
+		for scene in files.scenes().flat_map(|(_, scene)| {
+			[Some(&scene.record), scene.patched.as_ref()]
+		}) {
+			let Some(scene) =
+				scene.filter(|scene| copied.insert(scene.body.clone()))
+			else {
+				continue;
+			};
+			let scene = Self::read_exact(
+				from,
+				&SceneRecord::COLLECTION,
+				&from.scene_ref(scene),
+			)
+			.await?;
+			to.converge_copy(
+				from,
+				&SceneRecord::COLLECTION,
+				scene.into_rkeyed(),
+				writes,
+			)
+			.await?;
+		}
+		if let Some(root) = &root {
+			for folder in folders.records_of(root).await? {
+				to.converge_copy(
+					from,
+					&FolderRecord::COLLECTION,
+					folder,
+					writes,
+				)
+				.await?;
+			}
+		}
+		OK
+	}
+
 	/// The release body of the package record `package_record` names, each
 	/// path dependency released first and pinned to its release.
 	async fn freeze(&self, package_record: &StrongRef) -> Result<Frozen> {
@@ -269,7 +379,7 @@ impl PackageReleaser {
 		// refused before anything is written, a path dependency's release
 		// included, and the space exists before its first write
 		self.assert_evolves(&body).await?;
-		space.create_space().await?;
+		space.create_package_space().await?;
 
 		// each document as its branch's patches resolve it, the patches
 		// staying on the branch, as does what its edits left behind
@@ -490,41 +600,7 @@ impl PackageReleaser {
 				dry_run: public.is_dry_run(),
 				..default()
 			};
-			let folders = FolderStore::new(space.clone());
-			let root = body.try_get::<RootFolder>()?.map(|root| root.0);
-			let files = folders.tree(root.as_ref()).await?.files;
-			let mut copied = HashSet::<Cid>::default();
-			for (_, scene) in files.scenes() {
-				if !copied.insert(scene.record.body.clone()) {
-					continue;
-				}
-				let scene = Self::read_exact(
-					&space,
-					&SceneRecord::COLLECTION,
-					&space.scene_ref(&scene.record),
-				)
-				.await?;
-				public
-					.converge_copy(
-						&space,
-						&SceneRecord::COLLECTION,
-						scene.into_rkeyed(),
-						&mut writes,
-					)
-					.await?;
-			}
-			if let Some(root) = &root {
-				for folder in folders.records_of(root).await? {
-					public
-						.converge_copy(
-							&space,
-							&FolderRecord::COLLECTION,
-							folder,
-							&mut writes,
-						)
-						.await?;
-				}
-			}
+			Self::copy_tree(&space, &public, &body, &mut writes).await?;
 			Self::converge_lexicons(&public, &body, &mut writes).await?;
 			let value = entry.value.clone();
 			// created and never put, as in the space

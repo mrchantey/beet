@@ -170,6 +170,11 @@ impl PackageCompiler {
 		self
 	}
 
+	/// The account whose packages it compiles.
+	fn authority(&self) -> &Did {
+		self.authority.as_ref().unwrap_or_else(|| self.pds.did())
+	}
+
 	/// The repo of the package `name` this compiler reads and writes: the
 	/// author's within the authority's space of it, each the handle's own
 	/// account unless set.
@@ -178,16 +183,12 @@ impl PackageCompiler {
 	/// Errors when `name` is no space key or the handle cannot reach the
 	/// repo.
 	pub fn space_of(&self, name: &str) -> Result<Pds> {
-		let authority = self
-			.authority
-			.clone()
-			.unwrap_or_else(|| self.pds.did().clone());
 		let author = self
 			.author
 			.clone()
 			.unwrap_or_else(|| self.pds.did().clone());
 		self.pds.scoped(RepoScope::space(
-			SpaceRef::package(authority, name)?,
+			SpaceRef::package(self.authority().clone(), name)?,
 			author,
 		))
 	}
@@ -1334,7 +1335,7 @@ impl PackageCompiler {
 		let names = package.exported_names()?;
 		DependencyPackage {
 			pin: ResolvedDependency {
-				did: self.pds.did().clone(),
+				did: self.authority().clone(),
 				version: report.package.version.clone(),
 				record: report.package_record.clone(),
 			},
@@ -1527,9 +1528,16 @@ impl PackageCompiler {
 		)
 	}
 
-	/// A releaser of what this compiles, reading other accounts as it does.
+	/// A releaser of what this compiles as its own account, reading other
+	/// accounts as it does.
 	pub fn releaser(&self) -> PackageReleaser {
-		PackageReleaser::new(self.parsers.clone(), self.pds.clone())
+		self.releaser_of(self.pds.clone())
+	}
+
+	/// A releaser of what this compiles as `account`, whose package it is:
+	/// a group's session, where this compiles as its member.
+	pub fn releaser_of(&self, account: Pds) -> PackageReleaser {
+		PackageReleaser::new(self.parsers.clone(), account)
 			.with_directory(self.directory.clone())
 	}
 

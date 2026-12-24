@@ -123,6 +123,10 @@ mod authorizations;
 #[cfg(feature = "json")]
 pub use authorizations::*;
 #[cfg(feature = "json")]
+mod space_move;
+#[cfg(feature = "json")]
+pub use space_move::*;
+#[cfg(feature = "json")]
 mod records;
 #[cfg(feature = "json")]
 pub use records::*;
