@@ -518,7 +518,7 @@
 //!   reaches a model. Whoever put it waits for its answer, a
 //!   [`Chosen`] log naming one option, which any window may post and whose
 //!   first stands ([`ThreadRecords::chosen`]). An agent puts one through
-//!   its [`<AskChoice/>`](crate::prelude::AskChoice) tool.
+//!   its [`{AskChoice}`](crate::prelude::AskChoice) tool.
 //! - **Permission.** A choice about a tool call, its subject the call, each
 //!   option a [`Consent`] ([`AskPermission`](crate::prelude::AskPermission)):
 //!   allowed the call runs, rejected its output says so, and a consent
@@ -606,8 +606,8 @@ mod post_file;
 pub use post_file::*;
 mod choice;
 pub use choice::*;
-mod post_log;
 mod model_text;
+mod post_log;
 pub(crate) use model_text::ModelText;
 mod post_ref;
 pub use post_ref::*;

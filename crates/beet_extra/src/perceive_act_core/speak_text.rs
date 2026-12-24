@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 /// answering once the line has been heard. It plays on the speaker named by
 /// `speaker`, else the synthesizer's own, else the default. Speech is best effort: a
 /// missing or failing synthesizer is logged, never failing the loop.
-#[action(route = "speak-text")]
+#[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn SpeakText(

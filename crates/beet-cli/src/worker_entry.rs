@@ -117,11 +117,9 @@ async fn dispatch_scheduled(cron: &str) -> Result {
 		let heartbeat = turn.heartbeat();
 		let world = turn.get_or_build(build_worker_world).await?;
 		let report = heartbeat
-			.during(
-				invoke.dispatch(async |request| {
-					world.exchange_command(request).await
-				}),
-			)
+			.during(invoke.dispatch(async |request| {
+				world.exchange_command(request).await
+			}))
 			.await?;
 		heartbeat.during(world.settle()).await;
 		info!("⏱ {report}");

@@ -68,16 +68,16 @@ pub fn DeployRoutes(
 			RunGroup::<Request, Response>::reversed(destroy),
 			DeployGate::Destroy.guard(Action::new_async(ExchangeGroup::run)),
 		),
-		Validate,
-		Plan,
-		Apply,
-		ShowState,
-		List,
-		Forget,
-		Taint,
-		RollState,
-		Rollback,
-		Rollforward
+		route::new("validate", Validate),
+		route::new("plan", Plan),
+		route::new("apply", Apply),
+		route::new("show", ShowState),
+		route::new("list", List),
+		route::new("forget", Forget),
+		route::new("taint", Taint),
+		route::new("roll-state", RollState),
+		route::new("rollback", Rollback),
+		route::new("rollforward", Rollforward)
 	]
 }
 
@@ -188,35 +188,35 @@ async fn serve_release(
 }
 
 /// Validate the stack configuration.
-#[action(route = "validate")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn Validate(cx: ActionContext) -> Result<String> {
 	terra::Project::resolve(&cx.caller).await?.validate().await
 }
 
 /// Show the execution plan.
-#[action(route = "plan")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn Plan(cx: ActionContext) -> Result<String> {
 	terra::Project::resolve(&cx.caller).await?.plan().await
 }
 
 /// Apply the execution plan.
-#[action(route = "apply")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn Apply(cx: ActionContext) -> Result<String> {
 	terra::Project::resolve(&cx.caller).await?.apply().await
 }
 
 /// Show the current state.
-#[action(route = "show")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn ShowState(cx: ActionContext) -> Result<String> {
 	terra::Project::resolve(&cx.caller).await?.show().await
 }
 
 /// List all resources in the state.
-#[action(route = "list")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn List(cx: ActionContext) -> Result<String> {
 	terra::Project::resolve(&cx.caller).await?.list().await
@@ -227,7 +227,7 @@ pub async fn List(cx: ActionContext) -> Result<String> {
 /// rm`). For a resource whose declaration moved out of the apply, whose next
 /// plan would otherwise DESTROY what the config no longer renders; `tofu
 /// import` is the way back.
-#[action(route = "forget")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn Forget(
 	/// The state addresses to forget, comma separated, spelled as `list`
@@ -255,7 +255,7 @@ pub async fn Forget(
 /// whose first boot failed, so its `user_data` runs again. Writes the state
 /// alone; the next deploy's gate plans the replacement and its apply makes
 /// it, once.
-#[action(route = "taint")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn Taint(
 	/// The state addresses to replace, comma separated, spelled as `list`
@@ -281,7 +281,7 @@ pub async fn Taint(
 /// `TF_STATE_PASSPHRASE`, run once per stack after the document holds the
 /// new value and `<variable>_OLD` the old. Also the one command that
 /// encrypts a stack whose state is still plaintext.
-#[action(route = "roll-state")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn RollState(
 	/// The environment variable holding the passphrase the state is encrypted
@@ -302,7 +302,7 @@ pub async fn RollState(
 /// then the stack re-applied so every compute boots it, and a box rolled
 /// onto it ([`LightsailRelease`]). Nothing is deleted, so a rollforward
 /// returns.
-#[action(route = "rollback")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn Rollback(
 	/// Number of versions to roll back, defaults to 1.
@@ -324,7 +324,7 @@ pub async fn Rollback(
 
 /// Roll the stage forward to the newest release its package store holds,
 /// as [`Rollback`] does to an older one.
-#[action(route = "rollforward")]
+#[action(exchange)]
 #[derive(Component)]
 pub async fn Rollforward(cx: ActionContext<Request>) -> Result<String> {
 	let target =

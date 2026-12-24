@@ -9,8 +9,9 @@ impl Router {
 	///   pipeline).
 	///
 	/// Every route is opted into where it is declared, the runtime's own as
-	/// much as a page: [`Status`] at `/status`, [`AnalyticsBeacon`] at
-	/// `/analytics`, `ClientIoRoute` at `/__client_io`.
+	/// much as a page, ie `route::new("status", Status)`, `route::new("analytics",
+	/// AnalyticsBeacon)`, or `ClientIoRoute`, which its clients reach at
+	/// `/__client_io`.
 	pub fn with_defaults() -> impl Bundle {
 		(
 			Router,

@@ -8,9 +8,8 @@
 //! - [`exchange`]: a path plus a *typed* handler, including the
 //!   [`ExchangeOverload`] adapting it to `Request -> Response` dispatch and the
 //!   declaration of the params that adapter's conversions read.
-//! - [`exchange_overload`]: that adapter alone, for a handler that mounts its
-//!   own path (the `#[action(route)]` macro's require site), and
-//!   [`declare_exchange`], the hook declaring what it reads.
+//! - [`exchange_overload`]: that adapter alone, which an `#[action(exchange)]`
+//!   requires, and [`declare_exchange`], the hook declaring what it reads.
 //! - [`fallback`]: the not-found sibling a router keeps last.
 
 use crate::prelude::*;
@@ -118,7 +117,7 @@ where
 
 /// The `on_add` hook declaring the params a route's exchange adapter reads
 /// ([`exchange_params`]) at route reach, nothing when neither conversion reads
-/// any. The `#[action(route)]` macro and a reflected adapter like
+/// any. An `#[action(exchange)]` and a reflected adapter like
 /// [`ExchangeScript`] run it beside the [`exchange_overload`] they require.
 pub fn declare_exchange<In, Out, M1, M2>(
 	mut world: DeferredWorld,

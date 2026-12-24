@@ -23,6 +23,8 @@ pub struct ParamIssue {
 	/// The occurrence at fault, when one is: its 1-based position in the
 	/// request and how it was written, a sensitive value as `***`.
 	occurrence: Option<(usize, SmolStr)>,
+	/// Whether the param is a segment of the route's path, not a flag.
+	is_path: bool,
 	/// What is wrong.
 	problem: ParamProblem,
 }
@@ -97,7 +99,17 @@ impl ParamIssue {
 		Self {
 			path: field_name_ext::flag_path(path.split('.')).into(),
 			occurrence: None,
+			is_path: false,
 			problem,
+		}
+	}
+
+	/// The issue `problem` with `field`, named as the flag or the path
+	/// segment it is.
+	pub fn of_field(field: &ParamField, problem: ParamProblem) -> Self {
+		Self {
+			is_path: field.path().is_some(),
+			..Self::new(&field.flag(), problem)
 		}
 	}
 
@@ -129,6 +141,11 @@ impl ParamIssue {
 
 	/// What is wrong.
 	pub fn problem(&self) -> &ParamProblem { &self.problem }
+
+	/// Whether a path param is absent, which a route's match supplies.
+	pub fn is_missing_path(&self) -> bool {
+		self.is_path && self.problem == ParamProblem::Missing
+	}
 }
 
 impl core::error::Error for ParamError {}
@@ -155,6 +172,12 @@ impl core::fmt::Display for ParamIssue {
 			None => String::new(),
 		};
 		match &self.problem {
+			ParamProblem::Missing if self.is_path => {
+				write!(f, "missing path param `{path}`")
+			}
+			ParamProblem::Invalid { reason } if self.is_path => {
+				write!(f, "invalid path param `{path}`{at}: {reason}")
+			}
 			ParamProblem::Missing => {
 				write!(f, "missing required param `--{path}`")
 			}

@@ -5,7 +5,7 @@ use beet_core::prelude::*;
 
 /// Sends requests over http signed with a [`RuntimeKeyring`]: how one of a
 /// package's runtimes reaches a mount the package keeps to itself, ie
-/// `<ServeTables/>` through [`TableWireTransport::http`], which takes one so
+/// `{ServeTables}` through [`TableWireTransport::http`], which takes one so
 /// a table client over http is signed by construction.
 ///
 /// Each attempt is signed afresh (its own `created` and `nonce`), so a

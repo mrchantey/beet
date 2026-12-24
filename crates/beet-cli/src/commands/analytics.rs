@@ -21,7 +21,7 @@ use beet::prelude::*;
 /// beet analytics summary --store=sqlite:target/stores/analytics.db
 /// beet analytics summary --store=dynamo://beet-site--prod--analytics
 /// ```
-#[action(route = "analytics/summary")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AnalyticsReport(
@@ -78,7 +78,12 @@ mod test {
 
 	/// Dispatch the report into `world` with `args`.
 	async fn exchange(world: &mut World, args: &str) -> Response {
-		let host = world.spawn((Router, children![AnalyticsReport])).id();
+		let host = world
+			.spawn((Router, children![route::new(
+				"analytics/summary",
+				AnalyticsReport
+			)]))
+			.id();
 		world
 			.entity_mut(host)
 			.call::<Request, Response>(
@@ -109,7 +114,10 @@ mod test {
 			PackageTableStore,
 		));
 		let host = world
-			.spawn((ChildOf(root), Router, children![AnalyticsReport]))
+			.spawn((ChildOf(root), Router, children![route::new(
+				"analytics/summary",
+				AnalyticsReport
+			)]))
 			.id();
 		world
 			.entity_mut(host)
