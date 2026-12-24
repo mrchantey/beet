@@ -26,11 +26,13 @@
 //! [`NodeWalker`]: crate::prelude::NodeWalker
 //! [`PreBoot`]: crate::prelude::PreBoot
 //! [`Value`]: beet_core::prelude::Value
+mod dom_cell;
 mod dom_input;
 mod dom_node;
 mod dom_renderer;
 mod dom_sync;
 mod live_value;
+use dom_cell::*;
 pub use dom_input::*;
 pub use dom_node::*;
 pub use dom_renderer::*;

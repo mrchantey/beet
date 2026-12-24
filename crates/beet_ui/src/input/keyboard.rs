@@ -1,5 +1,6 @@
 //! The keyboard half of the focus model: the terminal's keys written into
-//! controls, and typing into the focused entity.
+//! controls, and typing into the focused entity, or the draft of a focused
+//! table cell ([`CellEdit`]).
 //!
 //! Each key is a [`Control`] of its surface named for it ([`write_key_controls`]),
 //! so `Tab`, `Shift+Tab` and `Enter` mean what the cascade binds them to:
@@ -177,6 +178,8 @@ pub(crate) fn write_focus_input(
 		(Entity, &mut Value, Option<&Element>),
 		(With<Focus>, Without<NoTextEntry>),
 	>,
+	cells: Query<(Entity, &CellEdit), With<Focus>>,
+	mut drafts: Query<&mut Value, Without<Focus>>,
 	surfaces: SurfaceQuery,
 ) {
 	// collect editing keys grouped by their source surface (window).
@@ -204,15 +207,27 @@ pub(crate) fn write_focus_input(
 	// apply each surface's edits to its own focused element. A `<select>`'s
 	// value is a chosen option, never typed text: typing on one refines its
 	// dropdown instead (the charcell `SelectPlugin`).
+	let edits_of = |entity: Entity| {
+		edits_by_window
+			.iter()
+			.filter(|(window, _)| surfaces.matches(entity, **window))
+			.flat_map(|(_, edits)| edits.iter().cloned())
+			.collect::<Vec<_>>()
+	};
+	// a table cell's draft is its text node's value, not its own
+	for (cell, edit) in cells.iter() {
+		let edits = edits_of(cell);
+		if !edits.is_empty()
+			&& let Ok(draft) = drafts.get_mut(edit.text())
+		{
+			apply_text_edits(draft, edits);
+		}
+	}
 	for (entity, value, element) in focused.iter_mut() {
 		if element.is_some_and(|element| element.tag() == "select") {
 			continue;
 		}
-		let edits = edits_by_window
-			.iter()
-			.filter(|(window, _)| surfaces.matches(entity, **window))
-			.flat_map(|(_, edits)| edits.iter().cloned())
-			.collect::<Vec<_>>();
+		let edits = edits_of(entity);
 		if !edits.is_empty() {
 			apply_text_edits(value, edits);
 		}

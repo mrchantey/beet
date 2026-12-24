@@ -198,8 +198,15 @@ impl crate::style::AsCssRule for NoCss {
 ///
 /// So a claimed `<button>` runs its `bx:event:click` script and an `<a>`
 /// navigates, with no wiring of its own.
-pub(super) fn activate_on_edge(ev: On<IntentEdge>, mut commands: Commands) {
-	if !ev.is::<Activate>() {
+///
+/// An [`EditableCell`] is typed in rather than activated: the key ends its
+/// line, as [`CellEditPlugin`] has it.
+pub(super) fn activate_on_edge(
+	ev: On<IntentEdge>,
+	cells: Query<(), With<EditableCell>>,
+	mut commands: Commands,
+) {
+	if !ev.is::<Activate>() || cells.contains(ev.entity) {
 		return;
 	}
 	let mut target = commands.entity(ev.entity);

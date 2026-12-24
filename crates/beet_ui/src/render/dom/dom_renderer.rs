@@ -827,7 +827,9 @@ impl NodeVisitor for DomPainter<'_> {
 				let element = node.unchecked_into::<web_sys::Element>();
 				// the user's edit first, since an attribute patched, ie a
 				// range's `max`, may clamp it
-				if view.element.displays_value() {
+				if view.element.displays_value()
+					|| TableGrid::is_cell_tag(view.tag())
+				{
 					self.adopt_value(cx.entity, &element, &view);
 				}
 				self.adopt_attributes(cx.entity, &element, &view);

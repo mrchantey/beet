@@ -85,6 +85,21 @@ A formula with no answer shows a code, and the cell's tooltip says why, ie `Qty 
 | `#CYCLE!` | a formula that reads itself, by way of the cells it names |
 | `#ERROR!` | a formula that does not read, and where it stopped |
 
+## Typing into a table
+
+`<table {EditableCells}>` lets a person type into its cells, in a browser and in a terminal, and on anything around a table it reaches every table inside:
+
+```html
+<table {EditableCells}>
+	<tr><th>Item</th><th>Price</th><th contenteditable="false">Cost</th></tr>
+	<tr><td>Beets</td><td>2.50</td><td data-formula="Price * 4"></td></tr>
+</table>
+```
+
+A cell shows its formula while it is typed in and its answer after, and what is typed counts once the cell is left: text led by `=` becomes the cell's formula, any other its text. `Enter` goes down a row, `Tab` to the next cell and `Escape` puts back what was there. While a cell in error is typed in, the reason is written beneath the table.
+
+A cell its author marked `contenteditable="false"` is read only, as is every cell of a row marked so, and one holding anything but plain text, ie a link or a bold word. In a cell a `<col>` computes, typing overrides its column and emptying it returns to the column's formula. A cell bound to a record writes the record, a number staying a number: text typed over one is put back. Any other edit is the page's until it is loaded again.
+
 ## Workbooks
 
 A page with tables answers a request for a workbook, each table a sheet and each formula written by slot: `=Price * Qty` opens in a spreadsheet as `=B2*C2`. One with no spreadsheet spelling is written as its answer. A workbook reads back the same way, and a function beet does not have keeps the value the spreadsheet last gave it.

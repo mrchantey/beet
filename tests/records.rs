@@ -11,7 +11,8 @@
 //! and the package's swatch files listed beside the user's swatches, every
 //! row's verb, mark and unsaved edit, the open row's carried through a
 //! reload in the url, and the package's stickers in a `<Designer>`, a second
-//! design edited, saved and committed from one page. Every case but the checkout's runs on both surfaces:
+//! design edited, saved and committed from one page, and a table typed into,
+//! its formulas following. Every case but the checkout's runs on both surfaces:
 //! booted into an in-process terminal, where the device's store is the
 //! package store a reboot reads again, and served as the binary serves it to
 //! a real tab, whose runtime keeps the records in the browser's storage.
@@ -44,6 +45,7 @@ const SEEDED: &[&str] = &[
 	"Swatch.bsx",
 	"swatches/blue.json",
 	"swatches/green.json",
+	"table.bsx",
 	"stickers.bsx",
 	"Sticker.bsx",
 	"stickers/default.json",
@@ -559,6 +561,50 @@ async fn committed(host: &mut impl DeviceHost, path: &str, hue: u64) {
 	.unwrap();
 }
 
+/// A cell shows its formula while it is typed in and its answer after,
+/// Enter commits and goes on in the row below, Escape puts back what was
+/// there, and a price bound to a record is written when it is left, there
+/// across a reload.
+async fn a_table_is_typed_into(mut host: impl SurfaceHost) {
+	host.goto("/table").await;
+	// 3 * 70 + 5 * 80
+	host.wait_for("610").await;
+	host.click_text("210").await;
+	host.wait_for("=Price * Qty").await;
+	host.press(Key::End).await;
+	host.type_text(" + 1").await;
+	host.wait_for("=Price * Qty + 1").await;
+	// a draft is no answer yet
+	host.shows("610").await.xpect_true();
+	host.press(Key::Enter).await;
+	host.wait_for("211").await;
+	host.wait_for("611").await;
+	// the focus went on to the cost below
+	host.wait_for("=Price * Qty").await;
+	host.press(Key::End).await;
+	host.type_text(" + nope").await;
+	host.wait_for("=Price * Qty + nope").await;
+	host.press(Key::Escape).await;
+	host.wait_for_absence("nope").await;
+	host.press(Key::Enter).await;
+	host.wait_for("=sum(Cost)").await;
+	// the last row's Enter leaves the table
+	host.press(Key::Enter).await;
+	host.wait_for_absence("=").await;
+	host.wait_for("611").await;
+	host.click_text("3").await;
+	host.press(Key::End).await;
+	host.type_text("0").await;
+	host.press(Key::Enter).await;
+	// 30 * 70 + 1
+	host.wait_for("2101").await;
+	host.wait_for("2501").await;
+	host.reload().await;
+	// the record alone is kept
+	host.wait_for("2500").await;
+	host.close().await;
+}
+
 on_every_surface!(
 	a_sticker_is_designed_and_saved,
 	the_published_sticker_is_committed,
@@ -577,6 +623,7 @@ on_every_surface!(
 	the_inspector_recolors_the_page,
 	a_named_palette_is_kept_and_applied,
 	a_draft_is_saved_or_discarded,
+	a_table_is_typed_into,
 );
 
 /// A surface whose device store a case writes as another session on the

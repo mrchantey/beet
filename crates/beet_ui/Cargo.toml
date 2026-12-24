@@ -259,6 +259,8 @@ web-sys = { workspace = true, features = [
 	"NamedNodeMap",
 	"Node",
 	"NodeList",
+	"Range",
+	"Selection",
 	"SubmitEvent",
 	"SubmitEventInit",
 	"SvgElement",

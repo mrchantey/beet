@@ -1,5 +1,6 @@
 //! [`LiveValue`]: what a served control holds, read off the DOM and written
 //! into the world.
+use super::*;
 use beet_core::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -16,6 +17,8 @@ pub(super) enum LiveValue {
 	Checked(bool),
 	/// The text of an input, textarea or select.
 	Text(String),
+	/// What a table cell was typed before the world existed.
+	Cell(TypedCell),
 }
 
 impl LiveValue {
@@ -68,7 +71,7 @@ impl LiveValue {
 				.any(|option| option.selected() != option.default_selected())
 				.then(|| Self::Text(select.value()))
 		} else {
-			None
+			DomCell::typed_before_boot(target).map(Self::Cell)
 		}
 	}
 
@@ -109,10 +112,15 @@ impl LiveValue {
 	/// the world's number and is flagged nothing, exactly as a rejected
 	/// keystroke is on the terminal.
 	pub(super) fn write(self, world: &mut World, entity: Entity) {
+		let live = match self {
+			Self::Cell(typed) => return typed.write(world, entity),
+			live => live,
+		};
 		let Some(mut value) = world.get_mut::<Value>(entity) else {
 			return;
 		};
-		match self {
+		match live {
+			Self::Cell(_) => {}
 			Self::Checked(checked) => {
 				value.set_if_neq(Value::Bool(checked));
 			}

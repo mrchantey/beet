@@ -61,6 +61,11 @@ impl TableGrid<'_, '_> {
 	/// Whether `tag` is a table cell's, `td` or `th`.
 	pub fn is_cell_tag(tag: &str) -> bool { matches!(tag, "td" | "th") }
 
+	/// Whether `entity` is a table.
+	pub fn is_table(&self, entity: Entity) -> bool {
+		self.tag(entity) == Some("table")
+	}
+
 	/// Whether `tag` is a table's own structure: the table, a row or a cell.
 	pub fn is_table_tag(tag: &str) -> bool {
 		matches!(tag, "table" | "tr") || Self::is_cell_tag(tag)
