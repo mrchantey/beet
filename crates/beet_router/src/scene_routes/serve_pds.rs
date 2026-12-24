@@ -1,0 +1,310 @@
+//! [`ServePds`] and [`PdsVerbs`] beneath a router and over a real server, as
+//! a document declares them.
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use beet_net::sockets::Message;
+use beet_net::sockets::Socket;
+use bevy::tasks::futures_lite::StreamExt;
+
+/// A PDS served as an entry serves one: SQLite tables, a folder of files, and
+/// its operator's verbs, mounted for the test to call.
+struct Served {
+	url: String,
+	plc: TestPlc,
+	_dir: TempDir,
+}
+
+impl Served {
+	async fn new(change: impl 'static + Send + FnOnce(&mut PdsService)) -> Self {
+		let dir = TempDir::new_ws().unwrap();
+		let plc = TestPlc::spawn().await;
+		let mut service = PdsService {
+			handle_domains: vec!["pds.example".into()],
+			plc_directory: Url::parse(&plc.url).unwrap().xsome(),
+			..default()
+		};
+		change(&mut service);
+		let path = dir.path().clone();
+		let url = HttpServer::spawn_test_world(move |app, server| {
+			app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin));
+			let world = app.world_mut();
+			service.url =
+				Url::parse(&server.0.local_url()).unwrap().xsome();
+			service.tables = world
+				.spawn(SqliteStore::new(path.join("accounts.db")))
+				.id()
+				.xsome();
+			service.files = world
+				.spawn(FsStore::new(path.join("files")))
+				.id()
+				.xsome();
+			world.spawn((
+				SecretStore::new(MemorySecretStore::default()),
+				service,
+				children![(server, children![(Router, children![
+					ServePds.into_snippet_bundle(),
+					(route::new("pds", ()), children![
+						PdsVerbs.into_snippet_bundle()
+					]),
+				])])],
+			));
+		})
+		.await;
+		Self {
+			url,
+			plc,
+			_dir: dir,
+		}
+	}
+
+	/// The answer of one of the operator's verbs.
+	async fn verb(&self, verb: &str) -> String {
+		Request::post(format!("{}/pds/{verb}", self.url))
+			.send()
+			.await
+			.unwrap()
+			.into_result()
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap()
+	}
+
+	/// The account `did` signed in to by an app its operator lets in.
+	async fn sign_in(&self, did: &Did) -> Pds {
+		let (send, recv) = std::sync::mpsc::channel();
+		std::thread::spawn(move || {
+			let mut app = App::new();
+			app.add_plugins((MinimalPlugins, ServerPlugin));
+			send.send(app.world().resource::<AsyncWorld>().clone()).ok();
+			app.run();
+		});
+		let (url, account) = (self.url.clone(), did.clone());
+		let session = AtprotoSignIn::public(did.as_str())
+			.with_pds(self.url.as_str())
+			.with_presenter(move |page| {
+				let (url, account) = (url.clone(), account.clone());
+				Box::pin(async move {
+					// the page says how an operator lets the app in
+					let notice = Request::get(page)
+						.send()
+						.await?
+						.into_result()
+						.await?
+						.text()
+						.await?;
+					let request =
+						notice.split("--request=").nth(1).unwrap().trim();
+					let landing = Request::post(format!(
+						"{url}/pds/app/approve"
+					))
+					.with_param("account", account.as_str())
+					.with_param("request", request)
+					.send()
+					.await?
+					.into_result()
+					.await?
+					.text()
+					.await?;
+					Request::get(landing).send().await?.into_result().await?;
+					Ok(None)
+				})
+			})
+			.login(&recv.recv().unwrap())
+			.await
+			.unwrap();
+		let store = SecretStore::new(MemorySecretStore::default());
+		let secret = SecretRef::new_static("ATPROTO");
+		store
+			.overwrite(&secret, &session.to_secret().unwrap(), None, None)
+			.await
+			.unwrap();
+		Pds::new(
+			XrpcPds::new(did.clone())
+				.with_endpoint(&self.url)
+				.with_resolver(self.plc.resolver())
+				.with_auth(Some(AtprotoOAuth::new(
+					did.clone(),
+					StoredSecret::new(store, secret),
+				))),
+		)
+	}
+}
+
+/// An account begun by its operator is one any client of the protocol uses:
+/// its did resolves to this server, an app signs in to it, and the suite
+/// every PDS passes passes over the wire.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn conforms() {
+	let served = Served::new(|_| {}).await;
+	let did =
+		Did::parse(&served.verb("account/create/ada.pds.example").await)
+			.unwrap();
+	served
+		.plc
+		.resolver()
+		.resolve(&did)
+		.await
+		.unwrap()
+		.pds_endpoint()
+		.unwrap()
+		.to_string()
+		.trim_end_matches('/')
+		.xpect_eq(served.url.as_str());
+	pds_test::run(&served.sign_in(&did).await).await;
+}
+
+/// A relay hears an account begin and then each write, one that was away
+/// carrying on from the last number it saw.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn tells_a_relay() {
+	let served = Served::new(|_| {}).await;
+	let did =
+		Did::parse(&served.verb("account/create/ada.pds.example").await)
+			.unwrap();
+	let listen = async |cursor: u64| {
+		Socket::connect(format!(
+			"{}/xrpc/com.atproto.sync.subscribeRepos?cursor={cursor}",
+			served.url.replace("http://", "ws://")
+		))
+		.await
+		.unwrap()
+	};
+	/// The kind of the next event `relay` hears.
+	async fn hear(relay: &mut Socket) -> String {
+		loop {
+			if let Message::Binary(bytes) = relay.next().await.unwrap().unwrap()
+			{
+				let text = String::from_utf8_lossy(&bytes);
+				return ["#identity", "#account", "#commit", "#sync", "#info"]
+					.into_iter()
+					.find(|kind| text.contains(kind))
+					.unwrap_or("?")
+					.to_string();
+			}
+		}
+	}
+	let mut relay = listen(0).await;
+	hear(&mut relay).await.xpect_eq("#identity");
+	hear(&mut relay).await.xpect_eq("#account");
+	hear(&mut relay).await.xpect_eq("#sync");
+	let pds = served.sign_in(&did).await;
+	let write = async |key: &str| {
+		pds.put_record(
+			&nsid!("com.example.note"),
+			Rkeyed::new(
+				Rkey::parse(key).unwrap(),
+				value!({ "text": key }).try_into().unwrap(),
+			),
+		)
+		.await
+		.unwrap()
+	};
+	write("one").await;
+	hear(&mut relay).await.xpect_eq("#commit");
+	drop(relay);
+	write("two").await;
+	let mut relay = listen(4).await;
+	hear(&mut relay).await.xpect_eq("#commit");
+}
+
+/// What a PDS says of itself, at the addresses the network asks.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn says_who_it_is() {
+	let served = Served::new(|service| service.invite_only = true).await;
+	let did = served.verb("account/create/ada.pds.example").await;
+	let get = async |path: &str, host: Option<&str>| {
+		let mut request = Request::get(format!("{}/{path}", served.url));
+		if let Some(host) = host {
+			let headers = request.request_parts_mut().headers_mut();
+			headers.remove_raw("host");
+			headers.set_raw("host", host);
+		}
+		request.send().await.unwrap()
+	};
+	get(".well-known/did.json", None)
+		.await
+		.json::<Value>()
+		.await
+		.unwrap()["service"][0]["serviceEndpoint"]
+		.as_str()
+		.unwrap()
+		.xpect_eq(served.url.as_str());
+	get(".well-known/atproto-did", Some("ada.pds.example"))
+		.await
+		.text()
+		.await
+		.unwrap()
+		.xpect_eq(did);
+	get("xrpc/com.atproto.server.describeServer", None)
+		.await
+		.json::<Value>()
+		.await
+		.unwrap()["inviteCodeRequired"]
+		.as_bool()
+		.unwrap()
+		.xpect_true();
+	// a method no PDS has is refused as the protocol refuses one
+	let missing = get("xrpc/com.atproto.server.getNothing", None).await;
+	missing.status().xpect_eq(StatusCode::NOT_IMPLEMENTED);
+}
+
+/// Each verb of the operator does what it says, and what was done to an
+/// account is kept beside why.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn answers_its_operator() {
+	let served = Served::new(|_| {}).await;
+	let did = served.verb("account/create/ada.pds.example").await;
+	served
+		.verb("account/standing/ada.pds.example?to=takendown&reason=spam")
+		.await
+		.xpect_eq(format!("{did} is takendown"));
+	served
+		.verb("account/list")
+		.await
+		.xpect_contains("ada.pds.example  takendown");
+	served
+		.verb(&format!("account/standing/{did}?to=active"))
+		.await
+		.xpect_eq(format!("{did} is active"));
+	served
+		.verb("acts")
+		.await
+		.xpect_contains("takedown  spam")
+		.xpect_contains("restore  -");
+	let password = served
+		.verb("account/app-password/ada.pds.example?name=laptop")
+		.await;
+	let sign_in = async |password: &str| {
+		Request::post(format!(
+			"{}/xrpc/com.atproto.server.createSession",
+			served.url
+		))
+		.with_json_body(&value!({
+			"identifier": "ada.pds.example",
+			"password": password,
+		}))
+		.unwrap()
+		.send()
+		.await
+		.unwrap()
+		.status()
+	};
+	sign_in(&password).await.xpect_eq(StatusCode::OK);
+	served
+		.verb("account/remove-app-password/ada.pds.example?name=laptop")
+		.await;
+	sign_in(&password).await.xpect_eq(StatusCode::UNAUTHORIZED);
+	served
+		.verb("account/code/ada.pds.example?for=identity")
+		.await
+		.is_empty()
+		.xpect_false();
+	served
+		.verb("account/limits/ada.pds.example?file-bytes=10")
+		.await;
+	served.verb("invite?uses=2").await.is_empty().xpect_false();
+	served.verb("tend").await.xpect_eq("tended");
+}

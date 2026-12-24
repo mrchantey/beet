@@ -150,25 +150,8 @@ impl TableWire {
 			([segment, action @ ..], Some(handler))
 				if segment == Self::ACTION =>
 			{
-				let mut request = Self::action_request(request, action);
-				request.extensions.insert(scope.clone());
-				// the action's writes land once it answers with success
-				match handler.call(request).await {
-					Ok(response) if response.status().is_success() => {
-						match scope.commit().await {
-							Ok(()) => response,
-							Err(err) => Self::error_response(err),
-						}
-					}
-					Ok(response) => {
-						scope.discard();
-						response
-					}
-					Err(err) => {
-						scope.discard();
-						Self::error_response(err)
-					}
-				}
+				let request = Self::action_request(request, action);
+				Self::run_action(&scope, handler, request).await
 			}
 			([segment, ..], None) if segment == Self::ACTION => {
 				Self::no_handler(&format!("`{}`", provider.describe()))
@@ -179,13 +162,39 @@ impl TableWire {
 			{
 				Self::capabilities(provider)
 					.into_iter()
-					.chain([Capability::Actions])
+					.chain([Capability::Actions, Capability::Wakes])
 					.collect::<Vec<_>>()
 					.xref()
 					.xmap(Response::with_json)
 					.unwrap_or_else(Self::error_response)
 			}
 			_ => Self::answer(provider, path, request).await,
+		}
+	}
+
+	/// Run the action at `request`'s path in `scope`, its writes landing once
+	/// it answers with success and dropped otherwise.
+	pub(crate) async fn run_action(
+		scope: &PartitionScope,
+		handler: &PartitionHandler,
+		mut request: Request,
+	) -> Response {
+		request.extensions.insert(scope.clone());
+		match handler.call(request).await {
+			Ok(response) if response.status().is_success() => {
+				match scope.commit().await {
+					Ok(()) => response,
+					Err(err) => Self::error_response(err),
+				}
+			}
+			Ok(response) => {
+				scope.discard();
+				response
+			}
+			Err(err) => {
+				scope.discard();
+				Self::error_response(err)
+			}
 		}
 	}
 

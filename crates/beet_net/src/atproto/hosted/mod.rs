@@ -18,7 +18,11 @@ mod oauth_client_metadata;
 mod outbound;
 mod pds_call;
 mod pds_host;
+#[cfg(feature = "aws")]
+mod kms_signer;
 mod pds_limits;
+mod pds_service;
+mod pds_verbs;
 mod plc_operation;
 mod repo_car;
 mod repo_commit;
@@ -35,6 +39,20 @@ mod space_rows;
 	not(target_arch = "wasm32")
 ))]
 pub(crate) mod test_pds;
+#[cfg(all(
+	any(test, feature = "testing"),
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+mod test_plc;
+#[cfg(all(
+	any(test, feature = "testing"),
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+pub use test_plc::*;
 pub use account_rows::*;
 pub use event_log::*;
 pub use host_oauth::*;
@@ -44,7 +62,11 @@ pub use host_settle::*;
 pub use hosted_pds::*;
 pub use oauth_client_metadata::*;
 pub use pds_host::*;
+#[cfg(feature = "aws")]
+pub use kms_signer::*;
 pub use pds_limits::*;
+pub use pds_service::*;
+pub use pds_verbs::*;
 pub use plc_operation::*;
 pub use repo_car::*;
 pub use repo_commit::*;

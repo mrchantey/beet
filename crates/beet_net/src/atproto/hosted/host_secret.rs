@@ -75,13 +75,9 @@ impl HostSecret {
 	pub fn to_text(&self) -> String { Es256Key::encode(self.0.as_slice()) }
 
 	/// The secret `stored` holds, made and kept there where it holds none.
-	pub async fn ensure(
-		store: &SecretStore,
-		secret: &SecretRef,
-	) -> Result<Self> {
-		let (value, _) = store
+	pub async fn ensure(stored: &StoredSecret) -> Result<Self> {
+		let value = stored
 			.ensure(
-				secret,
 				Some("what a PDS seals its accounts' keys with"),
 				SecretRoll::manual(
 					"never: every account's key is sealed with it, and lost \
@@ -201,10 +197,12 @@ mod test {
 	/// The first process to start makes the secret, every other reads it.
 	#[beet_core::test]
 	async fn makes_one_once() {
-		let store = SecretStore::new(MemorySecretStore::default());
-		let secret = SecretRef::new_static("PDS_SECRET");
-		let made = HostSecret::ensure(&store, &secret).await.unwrap();
-		HostSecret::ensure(&store, &secret)
+		let stored = StoredSecret::new(
+			SecretStore::new(MemorySecretStore::default()),
+			SecretRef::new_static("PDS_SECRET"),
+		);
+		let made = HostSecret::ensure(&stored).await.unwrap();
+		HostSecret::ensure(&stored)
 			.await
 			.unwrap()
 			.to_text()

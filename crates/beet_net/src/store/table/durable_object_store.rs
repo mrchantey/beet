@@ -98,11 +98,12 @@ impl DurableObjectStore {
 	/// id, whose alphabet has no `@`.
 	pub const ROOT: &'static str = "@";
 	/// What every object supports: a SQLite file's tables, and hosting
-	/// partition actions.
-	pub(crate) const CAPABILITIES: [Capability; 3] = [
+	/// partition actions, now and at a time.
+	pub(crate) const CAPABILITIES: [Capability; 4] = [
 		Capability::AtomicApply,
 		Capability::Indexes,
 		Capability::Actions,
+		Capability::Wakes,
 	];
 
 	/// The store of the namespace `binding`.
@@ -156,7 +157,7 @@ impl DurableObjectStore {
 		access: ServiceAccess,
 		stage: &StageName,
 		object_world: bool,
-	) -> Option<(TableWireClient, Option<PartitionHandlerCell>)> {
+	) -> Option<(TableWireClient, HostParts)> {
 		if object_world {
 			return (
 				self.refusing(
@@ -165,20 +166,20 @@ impl DurableObjectStore {
 					 (`PartitionScope::of`, or the extractor) and never \
 					 through a stub, which would wait on it",
 				),
-				PartitionHandlerCell::default().xsome(),
+				(PartitionHandlerCell::default().xsome(), None),
 			)
 				.xsome();
 		}
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))] {
 				let _ = (access, stage);
-				(Self::object_client(self.binding.clone()), None).xsome()
+				(Self::object_client(self.binding.clone()), (None, None)).xsome()
 			} else {
 				match (access, self.mount_at(stage)) {
 					(ServiceAccess::Local, _) => self.local().xsome(),
 					(ServiceAccess::Remote, Some(_)) => None,
 					(ServiceAccess::Remote, None) => {
-						(self.refusing(&self.no_mount(stage)), None).xsome()
+						(self.refusing(&self.no_mount(stage)), (None, None)).xsome()
 					}
 				}
 			}
@@ -228,21 +229,26 @@ impl DurableObjectStore {
 		dead_code,
 		reason = "every build but a Worker's resolves through it"
 	)]
-	fn local(&self) -> (TableWireClient, Option<PartitionHandlerCell>) {
+	fn local(&self) -> (TableWireClient, HostParts) {
 		cfg_if! {
 			if #[cfg(feature = "sqlite")] {
 				let dir = match &self.dir {
 					Some(dir) => dir.clone(),
 					None => match ServiceAccess::local_store_dir(&self.binding) {
 						Ok(dir) => dir.into_abs(),
-						Err(err) => return (self.refusing(&err.to_string()), None),
+						Err(err) => {
+							return (self.refusing(&err.to_string()), (None, None));
+						}
 					},
 				};
 				let host = PartitionHost::new(dir);
 				(
 					TableWireClient::new(host.transport())
 						.with_capabilities(Self::CAPABILITIES.to_vec()),
-					host.handler_cell().clone().xsome(),
+					(
+						host.handler_cell().clone().xsome(),
+						host.clock().xsome(),
+					),
 				)
 			} else {
 				(
@@ -251,7 +257,7 @@ impl DurableObjectStore {
 						 `cloudflare`) or as SQLite files natively (the `sqlite` \
 						 feature), and this build has neither",
 					),
-					None,
+					(None, None),
 				)
 			}
 		}
@@ -305,9 +311,12 @@ impl DurableObjectStore {
 		entity: &mut EntityWorldMut,
 	) {
 		match self.resolve(access, &stage, object_world) {
-			Some((client, cell)) => {
+			Some((client, (cell, clock))) => {
 				if let Some(cell) = cell {
 					entity.insert(cell);
+				}
+				if let Some(clock) = clock {
+					entity.insert(clock);
 				}
 				TableStore::new(client).land(entity)
 			}
@@ -392,6 +401,11 @@ impl DurableObjectWorld {
 	}
 }
 
+/// What a store whose partitions are hosted by this process lands beside its
+/// client: where it finds what runs their actions, and the clock running
+/// their wakes.
+type HostParts = (Option<PartitionHandlerCell>, Option<PartitionClock>);
+
 /// The object a request to a [`DurableObjectStore`] reaches, which an object
 /// is never told otherwise: its namespace binding and its partition, `None`
 /// the declaration's own. The Worker's client sends it beside each request,
@@ -434,14 +448,13 @@ impl DurableObjectAddress {
 	)]
 	pub(crate) fn write(&self, request: &mut Request) {
 		let headers = request.request_parts_mut().headers_mut();
+		// setting a header adds a value beside any there, and an action's
+		// request carries its caller's own
+		headers.remove_raw(Self::BINDING);
+		headers.remove_raw(Self::PARTITION);
 		headers.set_raw(Self::BINDING, self.binding.as_str());
-		match &self.partition {
-			Some(partition) => {
-				headers.set_raw(Self::PARTITION, partition.to_string())
-			}
-			None => {
-				headers.remove_raw(Self::PARTITION);
-			}
+		if let Some(partition) = &self.partition {
+			headers.set_raw(Self::PARTITION, partition.to_string());
 		}
 	}
 
@@ -628,6 +641,28 @@ mod test {
 			.with_mount(url("any.example.org"))
 			.mount_at(&staging)
 			.xpect_eq(Some(&url("any.example.org")));
+	}
+
+	/// A caller's own request naming an object, passed on by an action's
+	/// route, reaches the object the Worker chose.
+	#[beet_core::test]
+	fn overrides_a_callers_address() {
+		let address = |binding: &str, partition: Option<&str>| {
+			DurableObjectAddress::new(
+				binding,
+				partition.map(|id| PartitionId::parse(id).unwrap()),
+			)
+		};
+		for chosen in [address("TABLES", Some("ada")), address("TABLES", None)]
+		{
+			let mut request = Request::post("/count");
+			address("OTHER", Some("bob")).write(&mut request);
+			chosen.write(&mut request);
+			DurableObjectAddress::take(&mut request)
+				.unwrap()
+				.xpect_eq(chosen);
+			request.headers().is_empty().xpect_true();
+		}
 	}
 
 	/// The address crosses to the object in two headers the object strips,

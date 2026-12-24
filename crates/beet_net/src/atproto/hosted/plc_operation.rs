@@ -149,7 +149,7 @@ impl PlcOperation {
 
 /// A rotation key a host changes its accounts' dids with, wherever it is
 /// kept: [`Es256Key`] in the host's memory, read from a [`SecretStore`], or
-/// a key service that signs and never gives the key up.
+/// a key service that signs and never gives the key up (`KmsSigner`).
 #[derive(Clone)]
 pub struct PlcSigner(Arc<dyn PlcSignerProvider>);
 
@@ -184,13 +184,9 @@ impl PlcSigner {
 	}
 
 	/// The key `secret` holds, made and kept there where it holds none.
-	pub async fn ensure(
-		store: &SecretStore,
-		secret: &SecretRef,
-	) -> Result<Self> {
-		let (value, _) = store
+	pub async fn ensure(stored: &StoredSecret) -> Result<Self> {
+		let value = stored
 			.ensure(
-				secret,
 				Some("the rotation key a PDS changes its accounts' dids with"),
 				SecretRoll::manual(
 					"never without first naming another in every account's \

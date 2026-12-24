@@ -43,6 +43,9 @@ impl EventLog {
 	/// How long a reader waits for its wake before it looks regardless: an
 	/// event may be numbered by another process.
 	const POLL: Duration = Duration::from_secs(1);
+	/// How often a reader told nothing is asked whether it is still there.
+	#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
+	const PING: Duration = Duration::from_secs(30);
 
 	/// The log of the host whose own partition is `rows`.
 	pub fn new(rows: TableStore) -> Self {
@@ -280,6 +283,68 @@ impl EventReader {
 				.collect::<Result<Vec<_>>>()?
 				.xmap(Some)
 				.xok();
+		}
+	}
+
+	/// Send everything to the reader at the other end of `socket`, each
+	/// message once it took the last, until either of them is done.
+	#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
+	pub async fn serve(mut self, socket: crate::sockets::Socket) -> Result {
+		use crate::sockets::Message;
+		use futures_lite::StreamExt;
+		/// What a turn of the loop came of.
+		enum Turn {
+			Messages(Option<Vec<Vec<u8>>>),
+			Heard,
+			Left,
+			Quiet,
+		}
+		let (mut send, mut recv) = socket.split();
+		loop {
+			let turn = futures_lite::future::or(
+				async { self.next().await?.xmap(Turn::Messages).xok() },
+				futures_lite::future::or(
+					// a reader says nothing but that it is still there
+					async {
+						match recv.next().await {
+							Some(Ok(Message::Close(_)) | Err(_)) | None => {
+								Turn::Left
+							}
+							Some(Ok(_)) => Turn::Heard,
+						}
+						.xok()
+					},
+					async {
+						time_ext::sleep(EventLog::PING).await;
+						Turn::Quiet.xok::<BevyError>()
+					},
+				),
+			)
+			.await?;
+			let sent = match turn {
+				Turn::Messages(Some(messages)) => {
+					let mut sent = OK;
+					for message in messages {
+						sent = send.send(Message::Binary(message.into())).await;
+						if sent.is_err() {
+							break;
+						}
+					}
+					sent
+				}
+				Turn::Quiet => send.send(Message::Ping(default())).await,
+				Turn::Heard => OK,
+				Turn::Messages(None) => {
+					send.close(None).await.ok();
+					return OK;
+				}
+				Turn::Left => return OK,
+			};
+			// one that hung up is no failure
+			if let Err(err) = sent {
+				debug!("a reader of the event log left: {err}");
+				return OK;
+			}
 		}
 	}
 

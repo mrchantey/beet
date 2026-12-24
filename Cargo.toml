@@ -450,6 +450,10 @@ vault = ["beet_core/vault", "beet_net?/vault", "beet_router?/vault", "beet_infra
 # and its probe (`beet_infra/atproto`). The data model and the `Pds` family
 # need none of it: they ride `dag_cbor`.
 atproto = ["net", "json", "dag_cbor", "beet_net?/atproto", "beet_router?/atproto", "beet_infra?/atproto"]
+# A PDS of this runtime's own: accounts, their repos, spaces and files served
+# to the network (`<PdsService/>`, `<ServePds/>`), for the binary that hosts
+# them.
+pds_host = ["atproto", "beet_net?/pds_host", "beet_router?/pds_host"]
 # QR rendering in the terminal, so `vault backup --qr` prints an identity's
 # backup for paper (`beet_net/qrcode`); the cli's png command adds `image`.
 qrcode = ["beet_net?/qrcode"]

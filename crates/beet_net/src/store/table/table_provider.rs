@@ -139,6 +139,12 @@ pub trait TableProvider: StoreBackend {
 	/// answers at once: what it holds is as kept as it will be.
 	fn kept(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
 
+	/// Fold whatever keeps this store elsewhere into as little as it can
+	/// ([`TableRollup`]), so a row removed here leaves it too: what a caller
+	/// asks of a partition gone quiet. A store kept nowhere else has nothing
+	/// to fold.
+	fn compact(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
+
 	/// Whether `event` is of a blob these tables are kept in, which a watcher
 	/// of the blob store around them does not take for content. None for a
 	/// backend keeping no blobs.
@@ -177,12 +183,25 @@ pub enum Capability {
 	/// [`TableProvider::call`], a partition action run where its partition
 	/// is hosted.
 	Actions,
+	/// A [`Wake`], a partition action run at a time by its partition's host.
+	Wakes,
 }
 
 impl Capability {
 	/// Every capability, for a backend listing what it supports.
-	pub const ALL: [Self; 4] =
-		[Self::AtomicApply, Self::Indexes, Self::Sql, Self::Actions];
+	pub const ALL: [Self; 5] = [
+		Self::AtomicApply,
+		Self::Indexes,
+		Self::Sql,
+		Self::Actions,
+		Self::Wakes,
+	];
+
+	/// Whether it is the host of a partition that has this, never the tables
+	/// alone.
+	pub fn is_hosted(&self) -> bool {
+		matches!(self, Self::Actions | Self::Wakes)
+	}
 }
 
 impl core::fmt::Display for Capability {
@@ -195,6 +214,11 @@ impl core::fmt::Display for Capability {
 				f,
 				"partition actions, which run only where a partition is \
 				 hosted: declare the tables a `<DurableObjectStore/>`"
+			),
+			Self::Wakes => write!(
+				f,
+				"wakes, which run only where a partition is hosted: declare \
+				 the tables a `<DurableObjectStore/>`"
 			),
 		}
 	}
@@ -584,6 +608,17 @@ pub enum TableWrite {
 }
 
 impl TableWrite {
+	/// This write, whatever the row there now is.
+	pub(crate) fn unconditional(mut self) -> Self {
+		match &mut self {
+			Self::Put { precondition, .. }
+			| Self::Remove { precondition, .. } => {
+				*precondition = Precondition::Any;
+			}
+		}
+		self
+	}
+
 	/// The table this write names.
 	pub fn table(&self) -> &TableSpec {
 		match self {

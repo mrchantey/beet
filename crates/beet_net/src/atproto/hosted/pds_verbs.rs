@@ -1,0 +1,266 @@
+//! What the operator of a PDS does to it, each a command and each recorded.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// `<PdsVerbs/>`: the commands of the operator of the [`PdsService`] above
+/// it, or the only one, authored beneath `<Route path="pds">` in the entry's
+/// own commands and never in a url space it serves.
+///
+/// ```bsx
+/// <Route path="pds"><PdsVerbs/></Route>
+/// ```
+///
+/// ```sh
+/// beet pds/account/create ada.pds.example
+/// beet pds/account/app-password ada.pds.example --name=laptop
+/// beet pds/account/takedown ada.pds.example --reason="a court order"
+/// ```
+///
+/// An account is named by its handle or its did. A code or password is told
+/// this once, its keyed hash alone being kept.
+#[template]
+pub fn PdsVerbs() -> impl Bundle {
+	children![
+		PdsAccounts,
+		PdsCreateAccount,
+		PdsAppPassword,
+		PdsRemoveAppPassword,
+		PdsCode,
+		PdsStanding,
+		PdsAccountLimits,
+		PdsActs,
+		PdsInvite,
+		PdsApproveApp,
+		PdsTend,
+	]
+}
+
+/// Every account and its standing.
+#[action(route = "account/list")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsAccounts(
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let mut lines = String::new();
+	for listing in host.rows().table::<HostedListing>().get_all().await? {
+		lines.push_str(&format!(
+			"{}  {}  {}\n",
+			listing.did,
+			listing.handle.as_deref().unwrap_or("-"),
+			listing.status
+		));
+	}
+	Response::ok_text(lines).xok()
+}
+
+/// Begin an account, its did issued by this host.
+#[action(route = "account/create/:handle")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsCreateAccount(
+	/// Its handle, beneath one of the host's domains.
+	#[param]
+	handle: SmolStr,
+	/// The person's own key, a `did:key`, ahead of the host's: with it they
+	/// can undo whatever the host does to their did.
+	#[param]
+	rotation_key: Option<SmolStr>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let did = host
+		.create_account(&handle, rotation_key.into_iter().collect())
+		.await?;
+	host.settle_owed().await?;
+	Response::ok_text(did.to_string()).xok()
+}
+
+/// Make a password for one older program signing in as an account.
+#[action(route = "account/app-password/:account")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsAppPassword(
+	/// The account, by handle or did.
+	#[param]
+	account: SmolStr,
+	/// What it is for, ie `laptop`.
+	#[param]
+	name: SmolStr,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let did = host.find(&account).await?;
+	let (password, _) = host.create_app_password(&did, &name).await?;
+	Response::ok_text(password).xok()
+}
+
+/// Remove an app password, ending each sign in made with it.
+#[action(route = "account/remove-app-password/:account")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsRemoveAppPassword(
+	/// The account, by handle or did.
+	#[param]
+	account: SmolStr,
+	/// What it was for.
+	#[param]
+	name: SmolStr,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let did = host.find(&account).await?;
+	host.remove_app_password(&did, &name).await?;
+	Response::ok_text(format!("removed `{name}` of {did}")).xok()
+}
+
+/// Make a code letting whoever is given it do one thing once, soon.
+#[action(route = "account/code/:account")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsCode(
+	/// The account, by handle or did.
+	#[param]
+	account: SmolStr,
+	/// What it lets them do.
+	#[param]
+	r#for: CodePurpose,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let did = host.find(&account).await?;
+	Response::ok_text(host.create_code(&did, r#for).await?).xok()
+}
+
+/// Give an account another standing, telling the network and recording it.
+#[action(route = "account/standing/:account")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsStanding(
+	/// The account, by handle or did.
+	#[param]
+	account: SmolStr,
+	/// The standing it is given.
+	#[param]
+	to: AccountStatus,
+	/// Why, in your own words, kept beside it.
+	#[param]
+	reason: Option<SmolStr>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let did = host.find(&account).await?;
+	host.set_standing(&did, to, reason.as_deref()).await?;
+	host.settle_owed().await?;
+	Response::ok_text(format!("{did} is {to}")).xok()
+}
+
+/// Hold one account to limits of its own, those of the host where none is
+/// given.
+#[action(route = "account/limits/:account")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsAccountLimits(
+	/// The account, by handle or did.
+	#[param]
+	account: SmolStr,
+	/// Points an hour, a record created costing three.
+	#[param]
+	hourly_points: Option<u64>,
+	/// Points a day.
+	#[param]
+	daily_points: Option<u64>,
+	/// Uploads a day.
+	#[param]
+	daily_uploads: Option<u64>,
+	/// The bytes of one file.
+	#[param]
+	file_bytes: Option<u64>,
+	/// The bytes of every file together.
+	#[param]
+	total_bytes: Option<u64>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let did = host.find(&account).await?;
+	let base = &host.options().limits;
+	let limits = PdsLimits {
+		hourly_points: hourly_points.unwrap_or(base.hourly_points),
+		daily_points: daily_points.unwrap_or(base.daily_points),
+		daily_uploads: daily_uploads.unwrap_or(base.daily_uploads),
+		file_bytes: file_bytes.unwrap_or(base.file_bytes),
+		total_bytes: total_bytes.unwrap_or(base.total_bytes),
+	};
+	let own = (&limits != base).then_some(limits);
+	host.set_limits(&did, own).await?;
+	Response::ok_text(format!("limits of {did} set")).xok()
+}
+
+/// What the host did to its accounts, and why.
+#[action(route = "acts")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsActs(
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let mut lines = String::new();
+	for act in host.rows().table::<HostedAct>().get_all().await? {
+		lines.push_str(&format!(
+			"{}  {}  {}  {}\n",
+			act.id.timestamp().format_iso8601(),
+			act.did,
+			act.act,
+			act.reason.as_deref().unwrap_or("-")
+		));
+	}
+	Response::ok_text(lines).xok()
+}
+
+/// Make an invitation to begin an account here.
+#[action(route = "invite")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsInvite(
+	/// How many accounts it lets begin, one unless given.
+	#[param]
+	uses: Option<u32>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	Response::ok_text(host.create_invite(uses.unwrap_or(1)).await?).xok()
+}
+
+/// Let an app in as an account, answering where to send the person's browser.
+#[action(route = "app/approve")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsApproveApp(
+	/// The account, by handle or did.
+	#[param]
+	account: SmolStr,
+	/// What the app asked, the `request_uri` its sign in page shows.
+	#[param]
+	request: SmolStr,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let did = host.find(&account).await?;
+	Response::ok_text(host.approve_app(&request, &did, "operator").await?)
+		.xok()
+}
+
+/// Hand on whatever the accounts still owe and remove what has lapsed, what
+/// a serving process does each minute and a schedule does for a Worker.
+#[action(route = "tend")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsTend(
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	host.tend().await?;
+	Response::ok_text("tended").xok()
+}
+

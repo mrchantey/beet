@@ -195,9 +195,9 @@ impl TableProvider for DurableObjectSql {
 			 the Worker routes each partition to its own object"
 		)
 	}
-	/// Its object's, but for hosting actions, which the object does.
+	/// Its object's, but for what the object does as its host.
 	fn supports(&self, capability: Capability) -> bool {
-		capability != Capability::Actions
+		!capability.is_hosted()
 			&& DurableObjectStore::CAPABILITIES.contains(&capability)
 	}
 	fn get_row(

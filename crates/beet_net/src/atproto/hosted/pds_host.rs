@@ -107,6 +107,8 @@ pub(super) struct HostMemory {
 	pub seen: Mutex<HashMap<SmolStr, Timestamp>>,
 	/// The accounts written to since they were last settled.
 	pub unsettled: Mutex<HashSet<Did>>,
+	/// When each account written to lately was noted as [`HostedDue`].
+	pub noted: Mutex<HashMap<Did, Timestamp>>,
 	/// When the relays were last told of this host.
 	pub crawled: Mutex<Option<Timestamp>>,
 	/// How many windows ahead of the clock its nonces are.
@@ -527,6 +529,7 @@ impl PdsHost {
 				},
 			)?,
 		];
+		self.expects(did).await?;
 		match rows.apply(writes).await {
 			Err(err) if TableError::is_conflict(&err) => {
 				return Err(Self::handle_taken(handle));
@@ -579,6 +582,7 @@ impl PdsHost {
 	/// Open the account `did` to the network, `false` for one already open.
 	pub async fn activate(&self, did: &Did) -> Result<bool> {
 		let handle = self.listing(did).await?.handle;
+		self.expects(did).await?;
 		self.account(did).await?.activate(handle.as_deref()).await
 	}
 

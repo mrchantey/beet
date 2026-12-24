@@ -1545,14 +1545,14 @@ mod test {
 	#[beet_core::test]
 	async fn conforms() {
 		let hosted = HostedPds::temp().await.unwrap();
-		crate::atproto::space::suite::run(&public(&hosted)).await;
+		pds_test::run(&public(&hosted)).await;
 	}
 
 	#[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
 	#[beet_core::test]
 	async fn conforms_over_sqlite() {
 		let hosted = over(SqliteStore::memory("hosted-conforms")).await;
-		crate::atproto::space::suite::run(&public(&hosted)).await;
+		pds_test::run(&public(&hosted)).await;
 	}
 
 	#[beet_core::test]

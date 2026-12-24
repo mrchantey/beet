@@ -208,7 +208,11 @@ where
 			drop(permit);
 			#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
 			if http_ext::is_websocket_response(&res) {
-				spawn_hyper_upgrade(entity, on_upgrade).await;
+				let adopter = res
+					.extensions
+					.get::<crate::sockets::SocketAdopter>()
+					.cloned();
+				spawn_hyper_upgrade(entity, on_upgrade, adopter).await;
 			}
 			let res = response_to_hyper(res).await;
 			res.xok::<Infallible>()
@@ -237,13 +241,12 @@ where
 
 /// Drive a hyper connection upgrade to a [`Socket`]: await the upgraded IO,
 /// adapt it to futures IO ([`HyperIo`]), wrap it (`Role::Server`, no
-/// re-handshake), spawn it as a [`Socket`] entity, and fire
-/// [`OnWebSocketUpgrade`] for the socket layer to adopt, mirroring the
-/// `mini_http_server` hand-off. Runs `_local` for the thread-bound reader.
+/// re-handshake), and hand it on ([`Socket::land_upgraded`]). Runs `_local` for the thread-bound reader.
 #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
 async fn spawn_hyper_upgrade(
 	entity: AsyncEntity,
 	on_upgrade: hyper::upgrade::OnUpgrade,
+	adopter: Option<crate::sockets::SocketAdopter>,
 ) {
 	// awaiting only spawns the detached task (which then awaits `on_upgrade` in
 	// the background); it does not block the `101` response.
@@ -254,17 +257,10 @@ async fn spawn_hyper_upgrade(
 			let upgraded = on_upgrade
 				.await
 				.map_err(|err| bevyhow!("hyper upgrade failed: {err}"))?;
-			let socket =
-				crate::sockets::socket_from_upgraded(HyperIo::new(upgraded))
-					.await;
-			world
-				.with(move |world: &mut World| {
-					let socket = world.spawn(socket).id();
-					world
-						.trigger(crate::sockets::OnWebSocketUpgrade { socket });
-				})
-				.await;
-			Ok(())
+			crate::sockets::socket_from_upgraded(HyperIo::new(upgraded))
+				.await
+				.land_upgraded(&world, adopter)
+				.await
 		})
 		.await;
 }

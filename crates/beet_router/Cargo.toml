@@ -87,6 +87,9 @@ standard_site_extra = ["dag_cbor", "json", "dep:imagesize"]
 # writes each document's `content` as a scene (`org.beet.scene#body`) by
 # default, so it carries the scene lexicon (`scene`).
 atproto = ["dag_cbor", "json", "scene", "beet_net/atproto"]
+# A PDS of this runtime's own (`<PdsService/>`, `<ServePds/>`), for the binary
+# hosting accounts.
+pds_host = ["atproto", "beet_net/pds_host"]
 # Deriving the site's images: an `<IconSet/>`'s files from its source image
 # (decode, resize and encode through `image`, `ico` for the multi-size favicon,
 # svg rasterisation through `beet_ui`'s raster) and a `<SocialCards/>` set (an

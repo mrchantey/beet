@@ -88,6 +88,32 @@ impl TableStoreRow for HostedEvent {
 	fn key(&self) -> TableKey { Self::key_of(self.seq) }
 }
 
+/// An account that may owe others something, noted before what it owes can
+/// land, so a host stopped at any step finds it again
+/// ([`PdsHost::tend`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+pub struct HostedDue {
+	/// The account.
+	pub did: Did,
+	/// When it was last noted, before a write of that moment.
+	pub noted: Timestamp,
+	/// When it is next looked at.
+	pub due: Timestamp,
+}
+
+impl HostedDue {
+	/// The index the ones due are found by.
+	pub const DUE: &'static str = "due";
+}
+
+impl TableStoreRow for HostedDue {
+	fn table_name() -> SmolStr { "pds_due".into() }
+	fn key(&self) -> TableKey { self.did.as_str().into() }
+	fn indexes() -> Vec<TableIndex> {
+		vec![TableIndex::new(Self::DUE, ["due"])]
+	}
+}
+
 /// Something the host did to an account, kept for whoever asks why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct HostedAct {

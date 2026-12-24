@@ -2,17 +2,19 @@
 use super::pds_call::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
+#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
+use crate::sockets::SocketAdopter;
 
 impl PdsHost {
 	/// The most bytes of a repo brought here at once, held in memory while it
 	/// is read.
 	const MAX_ARCHIVE: usize = 100_000_000;
+	/// The stream of everything this host tells the network.
+	const SUBSCRIBE_REPOS: &'static str = "com.atproto.sync.subscribeRepos";
 
 	/// The answer to `request`, whatever was asked. The server then calls
-	/// [`settle_owed`](Self::settle_owed), once the answer is on its way.
-	///
-	/// `com.atproto.sync.subscribeRepos` is a socket, so its server's own
-	/// ([`log`](Self::log)).
+	/// [`settle_owed`](Self::settle_owed), once the answer is on its way,
+	/// and [`tend`](Self::tend) each minute.
 	pub async fn answer(&self, request: Request) -> Response {
 		let method = *request.method();
 		let bound = request.headers.first_raw("dpop").is_some();
@@ -76,6 +78,9 @@ impl PdsHost {
 		};
 		let call = PdsCall::read(request, max).await?;
 		if let Some(method) = xrpc {
+			if method == Self::SUBSCRIBE_REPOS {
+				return self.subscribe(&call);
+			}
 			return self.xrpc(&method, &call).await;
 		}
 		let posts = call.parts.method() == &HttpMethod::Post;
@@ -89,6 +94,19 @@ impl PdsHost {
 			("/.well-known/atproto-did", false) => {
 				self.handle_did(&call).await
 			}
+			("/.well-known/did.json", false) => {
+				let did = self.did()?;
+				PdsAnswer::json(value!({
+					"@context": ["https://www.w3.org/ns/did/v1"],
+					"id": (did.as_str()),
+					"service": [{
+						"id": (format!("#{}", PlcOperation::PDS)),
+						"type": (PlcOperation::PDS_TYPE),
+						"serviceEndpoint": (self.url()),
+					}],
+				}))
+				.xok()
+			}
 			("/oauth/par", true) => self.push_request(&call).await,
 			(Self::AUTHORIZE_PATH, false) => self.authorize_notice(&call).await,
 			("/oauth/token", true) => self.token(&call).await,
@@ -100,6 +118,33 @@ impl PdsHost {
 			.with_status(StatusCode::NOT_FOUND)
 			.into()),
 		}
+	}
+
+	/// Tell the network everything from `cursor` on, over a socket.
+	#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
+	fn subscribe(&self, call: &PdsCall) -> Result<Response> {
+		let cursor =
+			call.parsed("cursor", |cursor| cursor.parse::<u64>()?.xok())?;
+		let upgrade = WebSocketUpgrade::new(call.parts.headers());
+		if !upgrade.is_valid() {
+			return Err(PdsRefusal::invalid(format!(
+				"`{}` is called as a websocket",
+				Self::SUBSCRIBE_REPOS
+			))
+			.with_status(StatusCode::UPGRADE_REQUIRED)
+			.into());
+		}
+		let log = self.log().clone();
+		let mut response = upgrade.into_response();
+		response.extensions.insert(SocketAdopter::new(move |socket| {
+			log.subscribe(cursor).serve(socket)
+		}));
+		response.xok()
+	}
+
+	#[cfg(not(all(feature = "tungstenite", not(target_arch = "wasm32"))))]
+	fn subscribe(&self, _call: &PdsCall) -> Result<Response> {
+		Err(Self::no_method(Self::SUBSCRIBE_REPOS))
 	}
 
 	/// The did of the handle the call was made to, a name beneath this

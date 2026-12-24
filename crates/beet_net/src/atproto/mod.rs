@@ -14,7 +14,7 @@
 //! ([`SpaceCommit`]) and logs its ops, and a repo of another member is read
 //! through a space credential, every commit and record MAC verified: the
 //! `sync` module's, whose [`SpaceSyncer`] keeps a verified copy of a space.
-//! Three providers, one conformance suite (`space::suite`) run over each:
+//! Three providers, one conformance suite ([`pds_test`]) run over each:
 //!
 //! - [`EmulatorPds`], a repo laid out in any [`BlobStore`] that performs a
 //!   PDS's duties on write, for tests and for a PDS that never leaves the
@@ -106,6 +106,8 @@ mod pds_directory;
 mod pds_query;
 mod pds_refusal;
 mod pds_store;
+#[cfg(any(test, feature = "testing"))]
+pub mod pds_test;
 mod repo_duties;
 mod space;
 mod sync;

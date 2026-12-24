@@ -198,10 +198,13 @@ impl CopiedText {
 }
 
 /// What a [`HostedCode`] is good for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+	Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum CodePurpose {
 	/// Signing in as the person.
+	#[default]
 	SignIn,
 	/// Signing one operation of the account's did.
 	Identity,

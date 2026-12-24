@@ -219,6 +219,8 @@ impl Plugin for StorePlugin {
 			.add_observer(on_insert_scope_of)
 			.add_observer(on_insert_store)
 			.add_observer(on_remove_store)
+			// the wakes of the partitions this process hosts, run while it serves
+			.add_observer(PartitionClock::start_while_listening)
 			// the two propagation observers marking matching BlobStore / Blob
 			// components Changed.
 			.add_observer(propagate_blob_store_changes)

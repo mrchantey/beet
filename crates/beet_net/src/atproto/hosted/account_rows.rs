@@ -72,6 +72,12 @@ impl AccountStatus {
 	}
 }
 
+impl core::fmt::Display for AccountStatus {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.write_str(self.reason().unwrap_or("active"))
+	}
+}
+
 /// The account, the one row every write of its partition replaces, so two
 /// writes read apart never land together whatever repo each is to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]

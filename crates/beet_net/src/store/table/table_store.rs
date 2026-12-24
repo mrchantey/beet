@@ -181,6 +181,10 @@ impl TableStore {
 	/// told otherwise waits for it.
 	pub async fn kept(&self) -> Result { self.provider.kept().await }
 
+	/// Fold whatever keeps this store elsewhere into as little as it can
+	/// ([`TableProvider::compact`]).
+	pub async fn compact(&self) -> Result { self.provider.compact().await }
+
 	/// Whether this backend supports `capability`.
 	pub fn supports(&self, capability: Capability) -> bool {
 		self.provider.supports(capability)

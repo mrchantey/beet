@@ -74,7 +74,6 @@ impl PdsHost {
 				)
 				.await?;
 				self.close(&did, AccountStatus::Deleted).await?;
-				self.owes(&did);
 				PdsAnswer::done()
 			}
 			"createAppPassword" => {
@@ -312,7 +311,6 @@ impl PdsHost {
 				self.create_account(handle, recovery).await?
 			}
 		};
-		self.owes(&did);
 		self.begin_session(&did, SignInMeans::Person).await
 	}
 
@@ -610,13 +608,13 @@ impl PdsHost {
 		did: &Did,
 		status: AccountStatus,
 	) -> Result {
+		self.expects(did).await?;
 		let account = self.account(did).await?;
 		let events = vec![RepoEvent::account(did, status)?];
 		match status {
 			AccountStatus::Deleted => account.delete_account(events).await?,
 			status => account.set_status(status, events).await?,
 		}
-		self.owes(did);
 		OK
 	}
 
@@ -884,7 +882,6 @@ impl PdsHost {
 			}
 			status => self.close(did, status).await?,
 		}
-		self.owes(did);
 		OK
 	}
 

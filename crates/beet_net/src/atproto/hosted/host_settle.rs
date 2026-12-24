@@ -15,24 +15,85 @@ impl PdsHost {
 	/// How often a relay is told there is something here to read.
 	const CRAWL_EVERY: Duration = Duration::from_mins(20);
 
-	/// Note that `did` may owe someone something, for
-	/// [`settle_owed`](Self::settle_owed).
-	pub(super) fn owes(&self, did: &Did) {
+	/// How long one note of an account stands for its later writes.
+	const NOTED: Duration = Duration::from_mins(1);
+	/// How long after its last write an account owing nothing is looked at
+	/// once more, for the files no record took up, and forgotten.
+	const FORGET: Duration =
+		HostedPds::UNREFERENCED.saturating_add(Duration::from_hours(1));
+
+	/// Note that `did` is about to owe someone something, before it does:
+	/// [`settle_owed`](Self::settle_owed) hands it on once the caller is
+	/// answered, and [`tend`](Self::tend) where this host stops first.
+	pub(super) async fn expects(&self, did: &Did) -> Result {
+		let now = Timestamp::now();
+		let stands = lock(&self.memory.noted)
+			.get(did)
+			.is_some_and(|noted| now < *noted + Self::NOTED);
+		if !stands {
+			self.rows()
+				.table()
+				.put(HostedDue {
+					did: did.clone(),
+					noted: now,
+					due: now + Self::NOTED,
+				})
+				.await?;
+			let mut noted = lock(&self.memory.noted);
+			if noted.len() >= HostMemory::MOST {
+				noted.clear();
+			}
+			noted.insert(did.clone(), now);
+		}
 		lock(&self.memory.unsettled).insert(did.clone());
+		OK
 	}
 
 	/// Settle each account written to since this was last called, what the
 	/// server does once it has answered.
 	pub async fn settle_owed(&self) -> Result {
 		let owing = core::mem::take(&mut *lock(&self.memory.unsettled));
+		self.settle_all(owing).await
+	}
+
+	/// What a host does each minute, whatever it is asked: settle every
+	/// account whose time has come, among them any this host or the one
+	/// before it was stopped amid, and remove what has lapsed.
+	pub async fn tend(&self) -> Result {
+		let now = Timestamp::now();
+		let table = self.rows().table::<HostedDue>();
+		let mut cursor = None;
+		let mut due = Vec::new();
+		loop {
+			let page = table
+				.scan_index(
+					HostedDue::DUE,
+					IndexScan::default()
+						.through([Value::from_serde(&now)?])
+						.with_cursor(cursor),
+				)
+				.await?;
+			due.extend(page.rows.into_iter().map(|row| row.did));
+			cursor = page.cursor;
+			if cursor.is_none() {
+				break;
+			}
+		}
+		let settled = self.settle_all(due).await;
+		self.sweep(None).await?;
+		settled
+	}
+
+	async fn settle_all(&self, dids: impl IntoIterator<Item = Did>) -> Result {
 		let mut told = false;
 		let mut first = OK;
-		for did in owing {
-			match self.settle(&did).await {
-				Ok(settled) => told |= settled.told,
-				// one that fails is tried again when it is next woken, and
+		for did in dids {
+			match self.settle_noted(&did).await {
+				Ok(settled) => told |= settled,
+				// one that fails is tried again when it is next due, and
 				// holds up no other
 				Err(err) => {
+					warn!("settling {did}: {err}");
 					if first.is_ok() {
 						first = Err(err);
 					}
@@ -43,6 +104,39 @@ impl PdsHost {
 			self.request_crawl().await;
 		}
 		first
+	}
+
+	/// Settle `did` and note when it is next looked at, answering whether
+	/// the network was told anything.
+	async fn settle_noted(&self, did: &Did) -> Result<bool> {
+		let table = self.rows().table::<HostedDue>();
+		// read first: a note made since is of a write this may miss
+		let noted = table.get_with_cid(did.as_str()).await?;
+		let settled = self.settle(did).await;
+		let Some((mut row, cid)) = noted else {
+			return settled.map(|settled| settled.told);
+		};
+		let now = Timestamp::now();
+		let forget = row.noted + Self::FORGET;
+		let write = match &settled {
+			Err(_) => {
+				row.due = now + Self::NOTED;
+				table.put_write(row, Precondition::Matches(cid))?
+			}
+			Ok(Settled { next: None, .. }) if forget <= now => {
+				self.sweep(Some(did)).await?;
+				table.remove_write(did.as_str(), Precondition::Matches(cid))
+			}
+			Ok(Settled { next, .. }) => {
+				row.due = next.unwrap_or(forget);
+				table.put_write(row, Precondition::Matches(cid))?
+			}
+		};
+		match self.rows().apply(vec![write]).await {
+			Err(err) if TableError::is_conflict(&err) => {}
+			other => other?,
+		}
+		settled.map(|settled| settled.told)
 	}
 
 	/// Hand on what the account `did` owes: its events numbered and told to
@@ -109,7 +203,7 @@ impl PdsHost {
 			rows.kept().await?;
 			let handed = match here {
 				true => {
-					self.owes(authority);
+					self.expects(authority).await?;
 					match self
 						.account(authority)
 						.await?

@@ -415,10 +415,10 @@ impl TableProvider for SqliteStore {
 		Ok(Box::new(self.partition_store(id)))
 	}
 
-	/// Everything but hosting actions: a file opened directly runs none,
-	/// its [`PartitionHost`] does.
+	/// Everything but what a host does: a file opened directly runs no
+	/// action, its [`PartitionHost`] does.
 	fn supports(&self, capability: Capability) -> bool {
-		capability != Capability::Actions
+		!capability.is_hosted()
 	}
 
 	fn get_row(

@@ -92,6 +92,59 @@ pub struct OnWebSocketUpgrade {
 	/// The freshly-spawned, fully-wired [`Socket`] entity.
 	pub socket: Entity,
 }
+
+/// A response's [`Extensions`](crate::prelude::Extensions) saying who takes
+/// the socket its upgrade makes, for a route that speaks to that connection
+/// alone: it is handed the [`Socket`] itself, never an entity announced by
+/// [`OnWebSocketUpgrade`], so each send waits for the last and a slow reader
+/// holds up nobody else and fills no queue.
+///
+/// Its future runs on the thread the socket was made on, and the connection
+/// ends with it.
+#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
+#[derive(Clone)]
+pub struct SocketAdopter(
+	Arc<dyn Send + Sync + Fn(Socket) -> SocketAdopterFuture>,
+);
+
+/// What a [`SocketAdopter`] runs, on one thread.
+#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
+type SocketAdopterFuture = Pin<Box<dyn Future<Output = Result>>>;
+
+#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
+impl SocketAdopter {
+	/// Hand the socket to `adopt`.
+	pub fn new<Fut>(adopt: impl 'static + Send + Sync + Fn(Socket) -> Fut) -> Self
+	where
+		Fut: 'static + Future<Output = Result>,
+	{
+		Self(Arc::new(move |socket| Box::pin(adopt(socket))))
+	}
+}
+
+impl Socket {
+	/// Hand a connection a server upgraded to its `adopter`, else to
+	/// whoever hears [`OnWebSocketUpgrade`].
+	#[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
+	pub(crate) async fn land_upgraded(
+		self,
+		world: &AsyncWorld,
+		adopter: Option<SocketAdopter>,
+	) -> Result {
+		match adopter {
+			Some(SocketAdopter(adopt)) => adopt(self).await,
+			None => {
+				world
+					.with(move |world: &mut World| {
+						let socket = world.spawn(self).id();
+						world.trigger(OnWebSocketUpgrade { socket });
+					})
+					.await;
+				OK
+			}
+		}
+	}
+}
 impl Socket {
 	fn effect(self, entity: &mut EntityWorldMut) {
 		let (mut send, mut recv) = self.split();

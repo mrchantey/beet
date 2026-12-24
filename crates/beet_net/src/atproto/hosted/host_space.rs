@@ -398,7 +398,7 @@ impl PdsHost {
 		let mut scan = HostedPds::beneath(&beneath).reverse();
 		if let Some(cursor) = call.param("cursor") {
 			HostedPds::split_path(cursor).map_err(|_| {
-				PdsRefusal::new("InvalidCursor", "the cursor is none of ours")
+				PdsRefusal::new("InvalidCursor", "the cursor is none this host gave")
 			})?;
 			scan = scan.before(format!("{repo}/{cursor}"));
 		}
@@ -438,7 +438,7 @@ impl PdsHost {
 		let skipped = call
 			.parsed("cursor", |cursor| cursor.parse::<usize>()?.xok())
 			.map_err(|_| {
-				PdsRefusal::new("InvalidCursor", "the cursor is none of ours")
+				PdsRefusal::new("InvalidCursor", "the cursor is none this host gave")
 			})?
 			.unwrap_or_default();
 		let RepoOps { ops, commit } =
@@ -559,7 +559,7 @@ impl PdsHost {
 			Err(_) => {
 				return Err(PdsRefusal::new(
 					"InvalidCursor",
-					"the cursor is none of ours",
+					"the cursor is none this host gave",
 				)
 				.into());
 			}
@@ -933,7 +933,7 @@ impl PdsHost {
 			}
 			other => other?,
 		};
-		self.owes(&authority);
+		self.expects(&authority).await?;
 		account
 			.record_writer(&space, WriterState {
 				repo,

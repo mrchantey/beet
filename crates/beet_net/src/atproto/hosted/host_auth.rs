@@ -112,7 +112,13 @@ impl PdsHost {
 				)
 				.into())
 			}
-			_ => caller.xok(),
+			_ => {
+				// what a call may change is noted before it does
+				if call.parts.method() == &HttpMethod::Post {
+					self.expects(&caller.did).await?;
+				}
+				caller.xok()
+			}
 		}
 	}
 
