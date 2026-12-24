@@ -48,20 +48,34 @@ cfg_if! {
 /// `Send` and `Sync` whatever the stream is, so a [`Body`] rides a component:
 /// natively a stream is only ever polled through `&mut`, and on wasm it never
 /// leaves its one thread.
-pub struct BodyStream(
-	#[cfg(target_arch = "wasm32")] SendWrapper<Pin<Box<dyn MaybeSendStream>>>,
+pub struct BodyStream {
+	#[cfg(target_arch = "wasm32")]
+	chunks: SendWrapper<Pin<Box<dyn MaybeSendStream>>>,
 	#[cfg(not(target_arch = "wasm32"))]
-	bevy::platform::cell::SyncCell<Pin<Box<dyn MaybeSendStream>>>,
-);
+	chunks: bevy::platform::cell::SyncCell<Pin<Box<dyn MaybeSendStream>>>,
+	/// What [`Body::into_bytes`] may hold of it, `None` for any length.
+	limit: Option<BufferLimit>,
+}
+
+/// How much of a streamed [`Body`] may be held in memory at once, see
+/// [`Body::with_buffer_limit`].
+#[derive(Debug, Clone, Copy)]
+struct BufferLimit {
+	/// The most bytes buffered.
+	max: usize,
+	/// The length the sender declared, so a body over the limit is refused
+	/// before any of it is read.
+	declared: Option<u64>,
+}
 
 impl BodyStream {
 	fn new(stream: impl MaybeSendStream) -> Self {
-		cfg_if! {
-			if #[cfg(target_arch = "wasm32")] {
-				Self(SendWrapper::new(Box::pin(stream)))
-			} else {
-				Self(bevy::platform::cell::SyncCell::new(Box::pin(stream)))
-			}
+		Self {
+			#[cfg(target_arch = "wasm32")]
+			chunks: SendWrapper::new(Box::pin(stream)),
+			#[cfg(not(target_arch = "wasm32"))]
+			chunks: bevy::platform::cell::SyncCell::new(Box::pin(stream)),
+			limit: None,
 		}
 	}
 }
@@ -75,9 +89,9 @@ impl Stream for BodyStream {
 	) -> core::task::Poll<Option<Self::Item>> {
 		cfg_if! {
 			if #[cfg(target_arch = "wasm32")] {
-				self.0.as_mut().poll_next(cx)
+				self.chunks.as_mut().poll_next(cx)
 			} else {
-				self.0.get().as_mut().poll_next(cx)
+				self.chunks.get().as_mut().poll_next(cx)
 			}
 		}
 	}
@@ -111,6 +125,41 @@ impl Body {
 	/// Creates a streaming body from the given stream.
 	pub fn stream(stream: impl 'static + MaybeSendStream) -> Self {
 		Body::Stream(BodyStream::new(stream))
+	}
+
+	/// Refuse to buffer more than `max` bytes of this body where it is
+	/// streamed: [`into_bytes`](Self::into_bytes), and all that reads
+	/// through it, answers a `413` past them, and at once where the
+	/// `declared` length already is. Reading it a chunk at a time
+	/// ([`next`](Self::next)) is not limited, so a route taking a large file
+	/// passes it on as it arrives. What a server hands its routes
+	/// ([`ServerLimits::max_body_bytes`]).
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// # async_ext::block_on(async {
+	/// let chunks = ["hello", " world"].map(|chunk| Ok(chunk.into()));
+	/// Body::stream(beet_core::exports::futures_lite::stream::iter(chunks))
+	///     .with_buffer_limit(8, None)
+	///     .into_bytes()
+	///     .await
+	///     .unwrap_err()
+	///     .downcast_ref::<HttpError>()
+	///     .unwrap()
+	///     .status_code
+	///     .xpect_eq(StatusCode::CONTENT_TOO_LARGE);
+	/// # });
+	/// ```
+	pub fn with_buffer_limit(
+		mut self,
+		max: usize,
+		declared: Option<u64>,
+	) -> Self {
+		if let Body::Stream(stream) = &mut self {
+			stream.limit = Some(BufferLimit { max, declared });
+		}
+		self
 	}
 
 	/// Converts this body into a [`TextStream`] of UTF-8 string chunks.
@@ -187,22 +236,37 @@ impl Body {
 	/// Consumes the body and returns the full content as bytes.
 	///
 	/// For streaming bodies, this collects all chunks into a single buffer.
-	pub async fn into_bytes(mut self) -> Result<Bytes> {
-		match self {
-			Body::Bytes(bytes) => Ok(bytes),
-			Body::Stream(_) => {
-				let mut buffer = bytes::BytesMut::new();
-				while let Some(chunk) = self.next().await? {
-					buffer.extend_from_slice(&chunk);
-				}
-				Ok(buffer.freeze())
-			}
+	///
+	/// ## Errors
+	///
+	/// Errors with a `413` [`HttpError`] past the body's
+	/// [`with_buffer_limit`](Self::with_buffer_limit), where it has one.
+	pub async fn into_bytes(self) -> Result<Bytes> {
+		let limit = match self {
+			Body::Bytes(bytes) => return Ok(bytes),
+			Body::Stream(ref stream) => stream.limit,
+		};
+		let Some(BufferLimit { max, declared }) = limit else {
+			return self.into_bytes_within(usize::MAX).await;
+		};
+		if declared.is_some_and(|declared| declared > max as u64) {
+			return Err(Self::too_large(max));
 		}
+		self.into_bytes_within(max).await
 	}
 
-	/// [`into_bytes`](Self::into_bytes), refusing a body longer than `max`
-	/// bytes as it arrives, so a public route never buffers more than it
-	/// reads.
+	/// The `413` of a body longer than the `max` bytes its reader takes.
+	fn too_large(max: usize) -> BevyError {
+		HttpError::new(
+			StatusCode::CONTENT_TOO_LARGE,
+			format!("the body is longer than {max} bytes"),
+		)
+		.into()
+	}
+
+	/// [`into_bytes`](Self::into_bytes) under a limit of the reader's own in
+	/// place of the body's, refusing a body longer than `max` bytes as it
+	/// arrives, so a public route never buffers more than it reads.
 	///
 	/// ## Errors
 	///
@@ -211,11 +275,7 @@ impl Body {
 		let mut buffer = bytes::BytesMut::new();
 		while let Some(chunk) = self.next().await? {
 			if buffer.len() + chunk.len() > max {
-				return Err(HttpError::new(
-					StatusCode::CONTENT_TOO_LARGE,
-					format!("the body is longer than {max} bytes"),
-				)
-				.into());
+				return Err(Self::too_large(max));
 			}
 			buffer.extend_from_slice(&chunk);
 		}

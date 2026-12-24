@@ -158,6 +158,48 @@ impl BlobSource {
 		))
 	}
 
+	/// The bytes of `range` alone as a streamed [`Body`], each part read as
+	/// the last one is taken. The whole file is checked as
+	/// [`into_body`](Self::into_body) checks it, but a part of one matches no
+	/// digest, so only its length is.
+	#[cfg(feature = "std")]
+	pub fn into_range_body(self, range: Range<u64>) -> Body {
+		if range == (0..self.size()) {
+			return self.into_body();
+		}
+		Body::stream(beet_core::exports::futures_lite::stream::unfold(
+			Some((self, range)),
+			|state| async move {
+				let (source, mut range) = state?;
+				if range.is_empty() {
+					return None;
+				}
+				let end = (range.start + source.part_size).min(range.end);
+				let part =
+					source
+						.store
+						.get_range(&source.path, range.start..end)
+						.await
+						.and_then(|part| {
+							match part.len() as u64 == end - range.start {
+								true => Ok(part),
+								false => Err(source
+									.ends_at(range.start + part.len() as u64)),
+							}
+						});
+				range.start = end;
+				// nothing follows an error
+				let rest = part.is_ok().then_some((source, range));
+				Some((part, rest))
+			},
+		))
+	}
+
+	/// The error of a source whose file ends early, at byte `end`.
+	fn ends_at(&self, end: u64) -> BevyError {
+		self.altered(format!("it ends at byte {end}, not {}", self.size()))
+	}
+
 	/// The error of a source whose file is no longer the one described.
 	fn altered(&self, what: impl core::fmt::Display) -> BevyError {
 		bevyhow!(
@@ -245,10 +287,7 @@ impl BlobParts {
 	fn pass(&mut self, part: &[u8], end: u64) -> Result {
 		let size = self.source.size();
 		if part.len() as u64 != end - self.offset {
-			return Err(self.source.altered(format!(
-				"it ends at byte {}, not {size}",
-				self.offset + part.len() as u64
-			)));
+			return Err(self.source.ends_at(self.offset + part.len() as u64));
 		}
 		if let Some(md5) = &mut self.md5 {
 			md5.update(part);

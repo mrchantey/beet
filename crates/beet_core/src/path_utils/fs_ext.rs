@@ -147,6 +147,83 @@ pub fn file_size(path: impl AsRef<Path>) -> FsResult<u64> {
 	}
 }
 
+/// What the filesystem says of a file's content without reading it: its size,
+/// when it last changed and which file it is. Equal marks are one content,
+/// but for a file changed twice within the clock's own step
+/// ([`is_settled`](Self::is_settled)).
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// let dir = TempDir::new().unwrap();
+/// let path = dir.path().join("song.wav");
+/// fs_ext::write(&path, "la").unwrap();
+/// let mark = fs_ext::FileMark::of(&path).unwrap();
+/// mark.size().xpect_eq(2);
+/// (fs_ext::FileMark::of(&path).unwrap() == mark).xpect_true();
+/// fs_ext::write(&path, "la la").unwrap();
+/// (fs_ext::FileMark::of(&path).unwrap() == mark).xpect_false();
+/// ```
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileMark {
+	size: u64,
+	modified: std::time::SystemTime,
+	/// When the inode last changed, which no write can set back, and the
+	/// device and inode, which a file renamed over this one does not share.
+	#[cfg(unix)]
+	inode: (i64, i64, u64, u64),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FileMark {
+	/// How long a file is at rest before its mark is its content's alone,
+	/// longer than the step of any filesystem's clock.
+	pub const SETTLED: core::time::Duration =
+		core::time::Duration::from_secs(2);
+
+	/// The mark of the file at `path`, followed where it is a link.
+	pub fn of(path: impl AsRef<Path>) -> FsResult<Self> {
+		let path = path.as_ref();
+		let meta = fs::metadata(path).map_err(|err| FsError::io(path, err))?;
+		Self {
+			size: meta.len(),
+			modified: meta.modified().map_err(|err| FsError::io(path, err))?,
+			#[cfg(unix)]
+			inode: {
+				use std::os::unix::fs::MetadataExt;
+				(meta.ctime(), meta.ctime_nsec(), meta.dev(), meta.ino())
+			},
+		}
+		.xok()
+	}
+
+	/// The file's size in bytes.
+	pub fn size(&self) -> u64 { self.size }
+
+	/// Whether the file last changed long enough ago that another change
+	/// would be another mark. A time in the future is never settled.
+	pub fn is_settled(&self) -> bool {
+		let now = std::time::SystemTime::now();
+		let at_rest = |since: std::time::SystemTime| {
+			now.duration_since(since)
+				.is_ok_and(|rest| rest > Self::SETTLED)
+		};
+		cfg_if! {
+			if #[cfg(unix)] {
+				// a write may set the modified time to any, never this one
+				let changed = std::time::UNIX_EPOCH
+					+ core::time::Duration::new(
+						self.inode.0.max(0) as u64,
+						self.inode.1 as u32,
+					);
+				at_rest(changed)
+			} else {
+				at_rest(self.modified)
+			}
+		}
+	}
+}
+
 /// Checks if a path exists on the filesystem.
 pub fn exists(path: impl AsRef<Path>) -> FsResult<bool> {
 	let path = path.as_ref();
@@ -181,8 +258,7 @@ pub fn is_dir(path: impl AsRef<Path>) -> bool {
 	let path = path.as_ref();
 	cfg_if! {
 		if #[cfg(target_arch = "wasm32")] {
-			// the runner has no stat, so a successful listing is the probe.
-			ReadDir::all(path).is_ok()
+			js_runtime::is_dir(&path.to_string_lossy())
 		} else {
 			fs::metadata(path).map(|meta| meta.is_dir()).unwrap_or(false)
 		}
@@ -1056,6 +1132,18 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_false();
+	}
+
+	/// A file is no directory, nor is a path naming nothing, on either target.
+	#[cfg(feature = "uuid")]
+	#[crate::test]
+	fn only_a_directory_is_one() {
+		let dir = TempDir::new_ws().unwrap();
+		let file = dir.join("blob");
+		fs_ext::write(&file, "bytes").unwrap();
+		fs_ext::is_dir(dir.path()).xpect_true();
+		fs_ext::is_dir(&file).xpect_false();
+		fs_ext::is_dir(dir.join("missing")).xpect_false();
 	}
 
 	/// A held lock is shared within its process and released with its last

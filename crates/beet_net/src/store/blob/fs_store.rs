@@ -95,7 +95,7 @@ impl FsStore {
 	/// takes the unfinished file with it.
 	#[cfg(not(target_arch = "wasm32"))]
 	async fn write_from(path: AbsPath, source: BlobSource) -> Result {
-		let mut parts = source.parts();
+		let parts = source.parts();
 		let file = match source.store().local_path(source.path()) {
 			// between two directories the filesystem copies, a reflink where
 			// it has them, and the permissions come along
@@ -109,31 +109,40 @@ impl FsStore {
 				})
 				.await?
 			}
-			None => {
-				// read before the file is made, so a missing source leaves
-				// nothing
-				let mut part = parts.next().await?;
-				let mut file = async_ext::unblock(move || {
-					fs_ext::ReplacingFile::create(&path)
-				})
-				.await?;
-				while let Some(bytes) = part {
-					file = async_ext::unblock(move || -> Result<_> {
-						file.append(bytes)?;
-						file.xok()
-					})
-					.await?;
-					part = parts.next().await?;
-				}
-				file
-			}
+			None => return Self::write_body(path, source.into_body()).await,
 		};
+		async_ext::unblock(move || file.commit()).await?.xok()
+	}
+
+	/// `body` written beside `path` as it arrives, then in its place once it
+	/// has ended, as [`write_from`](Self::write_from) is.
+	#[cfg(not(target_arch = "wasm32"))]
+	async fn write_body(path: AbsPath, mut body: Body) -> Result {
+		// read before the file is made, so a missing source leaves nothing
+		let mut chunk = body.next().await?;
+		let mut file =
+			async_ext::unblock(move || fs_ext::ReplacingFile::create(&path))
+				.await?;
+		while let Some(bytes) = chunk {
+			file = async_ext::unblock(move || -> Result<_> {
+				file.append(bytes)?;
+				file.xok()
+			})
+			.await?;
+			chunk = body.next().await?;
+		}
 		async_ext::unblock(move || file.commit()).await?.xok()
 	}
 
 	/// Whether the file at `path` is an object, not one on its way into place.
 	fn is_landed(path: &std::path::Path) -> bool {
 		!path.to_string_lossy().ends_with(fs_ext::REPLACING_SUFFIX)
+	}
+
+	/// Whether there is an object at `path`: a directory is a folder of them,
+	/// not one itself.
+	fn is_object(path: &AbsPath) -> Result<bool> {
+		(fs_ext::exists(path)? && !fs_ext::is_dir(path)).xok()
 	}
 
 	/// `err` reading the blob `key`: a miss is a 404 naming the blob, as every
@@ -170,7 +179,7 @@ impl FsStore {
 
 	/// The file at `path` with its digest, `None` when there is none.
 	fn read_versioned(path: &AbsPath) -> Result<Option<(Bytes, BlobVersion)>> {
-		if !fs_ext::exists(path)? {
+		if !Self::is_object(path)? {
 			return Ok(None);
 		}
 		let bytes = Bytes::from(fs_ext::read(path)?);
@@ -345,6 +354,26 @@ impl BlobProvider for FsStore {
 		}
 	}
 
+	/// Written beside whatever is at `path` as it arrives and renamed over
+	/// it, never held; the runner's fs on wasm takes it whole.
+	fn insert_body(
+		&self,
+		path: &FwdPath,
+		body: Body,
+	) -> SendBoxedFuture<Result> {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				let this = self.clone();
+				let path = path.clone();
+				Box::pin(async move {
+					this.insert(&path, body.into_bytes().await?).await
+				})
+			} else {
+				Box::pin(Self::write_body(self.resolve_path(path), body))
+			}
+		}
+	}
+
 	/// Only the range is read, but on wasm, whose runner reads a file whole.
 	fn get_range(
 		&self,
@@ -462,6 +491,20 @@ impl BlobProvider for FsStore {
 		})
 	}
 
+	/// The content's digest, which a large file at rest is read for once.
+	fn version(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobVersion>>> {
+		let stat = self.stat(path);
+		Box::pin(async move {
+			stat.await?
+				.and_then(|stat| stat.md5)
+				.map(BlobVersion::new)
+				.xok()
+		})
+	}
+
 	/// Checked and written under the directory's locks, this process's and
 	/// every other's ([`FsStore`]'s docs), the version the content's digest,
 	/// the file replaced whole so an unlocked reader never reads it torn.
@@ -500,24 +543,25 @@ impl BlobProvider for FsStore {
 	}
 
 	/// Digested in chunks on the blocking pool, so a stat of a multi-gigabyte
-	/// file never holds it.
+	/// file never holds it, and once for as long as the file is not changed.
 	fn stat(
 		&self,
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<BlobStat>>> {
 		let path = self.resolve_path(path);
 		Box::pin(async move {
-			if !fs_ext::exists_async(&path).await? {
+			if !Self::is_object(&path)? {
 				return Ok(None);
 			}
 			cfg_if! {
 				if #[cfg(all(feature = "fs", not(target_arch = "wasm32")))] {
 					async_ext::unblock(move || -> Result<BlobStat> {
+						let (size, md5) =
+							super::file_digests::FileDigests::global()
+								.digest(&path)?;
 						BlobStat {
-							size: fs_ext::file_size(&path)?,
-							md5: Some(
-								digest_ext::hex_file::<md5::Md5>(&path)?.into(),
-							),
+							size,
+							md5: Some(md5),
 						}
 						.xok()
 					})
@@ -535,7 +579,7 @@ impl BlobProvider for FsStore {
 	fn size(&self, path: &FwdPath) -> SendBoxedFuture<Result<Option<u64>>> {
 		let path = self.resolve_path(path);
 		Box::pin(async move {
-			if !fs_ext::exists_async(&path).await? {
+			if !Self::is_object(&path)? {
 				return Ok(None);
 			}
 			fs_ext::file_size(&path)?.xsome().xok()

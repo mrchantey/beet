@@ -101,8 +101,14 @@ fn serve_blobs(
 /// The handler behind [`ServeBlobs`]: answers the store protocol over the
 /// greedy [`STORE_PATH_PARAM`] capture from the nearest self-or-ancestor
 /// [`BlobStore`], a read by static-host rules (see [`serve_blob`]), answering
-/// a byte range where one is asked for ([`Response::with_range`]), and, where
-/// `write` is declared, a `PUT` or `DELETE` of a path or a folder.
+/// a byte range where one is asked for, and, where `write` is declared, a
+/// `PUT` or `DELETE` of a path or a folder.
+///
+/// A file passes through in parts, whatever its size, in and out. What its
+/// request must hold whole is within the server's
+/// [`max_body_bytes`](ServerLimits::max_body_bytes): the batch a folder is
+/// written from, and a file written on a condition, which is checked and
+/// written as one step.
 ///
 /// Resolves the store by composition rather than constructing one, so any adjacent
 /// store (filesystem, S3, in-memory) backs the route. A co-located [`FolderPath`] has
@@ -159,13 +165,8 @@ pub(crate) async fn ServeBlobsHandler(
 			if hidden(path.as_str()) {
 				return Err(HttpError::new(StatusCode::NOT_FOUND, "").into());
 			}
-			// the part a media element seeking into the file asks for
-			let range = cx
-				.input
-				.headers()
-				.get::<header::Range>()
-				.and_then(Result::ok);
-			read_blob(&store, &path).await?.with_range(range).xok()
+			read_blob(&store, &path, BlobRead::of(cx.input.request_parts()))
+				.await
 		}
 		HttpMethod::Put | HttpMethod::Delete if !write => Err(HttpError::new(
 			StatusCode::METHOD_NOT_ALLOWED,
@@ -183,22 +184,20 @@ pub(crate) async fn ServeBlobsHandler(
 	}
 }
 
-/// A read of `path`: by static-host rules, carrying the object's version as
-/// its `ETag` where the store keeps versions, which a conditional write
-/// names.
-async fn read_blob(store: &BlobStore, path: &FwdPath) -> Result<Response> {
-	if store.conditional_writes() && !path.as_str().is_empty() {
-		if let Some((bytes, version)) = store.get_versioned(path).await? {
-			return Response::ok()
-				.with_media(MediaBytes::new(
-					MediaType::from_path(path.as_str()),
-					bytes,
-				))
-				.with_header("etag", &format!("\"{}\"", version.as_str()))
-				.xok();
-		}
+/// A `read` of `path`: the object there from a store keeping versions, its
+/// own version on it whatever public url it has, else by static-host rules.
+async fn read_blob(
+	store: &BlobStore,
+	path: &FwdPath,
+	read: BlobRead,
+) -> Result<Response> {
+	if store.conditional_writes()
+		&& !path.as_str().is_empty()
+		&& let Some(response) = read.respond(store, path).await?
+	{
+		return response.xok();
 	}
-	serve_blob(store, path).await
+	serve_blob(store, path, read).await
 }
 
 /// A `PUT` or `DELETE` of `path`, or of the folder there when `folder`,
@@ -249,24 +248,17 @@ async fn write_blobs(
 		}
 		(HttpMethod::Put, false) => {
 			refuse_hidden(path)?;
-			let body = request.into_parts().1.into_bytes().await?;
-			match condition {
-				BlobCondition::Any => {
-					store.insert(path, body).await?;
-					Response::from_status(StatusCode::NO_CONTENT).xok()
-				}
-				condition => match store.insert_if(path, body, condition).await
-				{
-					Ok(version) => {
-						Response::from_status(StatusCode::NO_CONTENT)
-							.with_header(
-								"etag",
-								&format!("\"{}\"", version.as_str()),
-							)
-							.xok()
-					}
-					Err(err) => conflict_status(err),
-				},
+			let body = request.into_parts().1;
+			if condition == BlobCondition::Any {
+				store.insert_body(path, body).await?;
+				return Response::from_status(StatusCode::NO_CONTENT).xok();
+			}
+			let body = body.into_bytes().await?;
+			match store.insert_if(path, body, condition).await {
+				Ok(version) => Response::from_status(StatusCode::NO_CONTENT)
+					.with_header("etag", &format!("\"{}\"", version.as_str()))
+					.xok(),
+				Err(err) => conflict_status(err),
 			}
 		}
 		(_, true) => {
@@ -800,6 +792,79 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(Some(BlobStat::of(b"")));
+	}
+
+	/// A file longer than one part is never held: its `HEAD` reads none of
+	/// it, a range that range alone, the whole a part at a time under the
+	/// version a conditional write names, and a `PUT` lands in one write as it
+	/// arrives.
+	#[cfg(all(
+		feature = "json",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn a_large_file_streams() {
+		const PART: usize = Body::MAX_BUFFER_SIZE;
+		let dir = TempDir::new().unwrap();
+		let mounted = CountingBlobStore::new(FsStore::new(dir.path().clone()));
+		let url = serve_store(BlobStore::new(mounted.clone()), true);
+		let body = (0..(PART * 5 / 2 / 4) as u32)
+			.flat_map(u32::to_le_bytes)
+			.collect::<Vec<_>>()
+			.xmap(beet_net::exports::bytes::Bytes::from);
+		let len = body.len();
+		let file = format!("{url}/film.bin");
+		let reads = || {
+			[BlobOp::Get, BlobOp::GetVersioned, BlobOp::GetRange]
+				.map(|op| mounted.calls(op))
+		};
+		// 1. in, over what a server buffers where it holds a body
+		let http = BlobStore::new(HttpStore::new(url.clone()));
+		let path = fwd_path!("film.bin");
+		let from = BlobStore::temp();
+		from.insert(&path, body.clone()).await.unwrap();
+		http.insert_from(&path, BlobSource::open(&from, &path).await.unwrap())
+			.await
+			.unwrap();
+		mounted.calls(BlobOp::InsertBody).xpect_eq(1);
+		// 2. its headers alone
+		let head = Request::head(&file).send().await.unwrap();
+		head.status().xpect_eq(StatusCode::OK);
+		head.headers()
+			.first_raw("content-length")
+			.xpect_eq(Some(len.to_string().as_str()));
+		let version = BlobVersion::of(&body);
+		let etag = format!("\"{}\"", version.as_str());
+		head.headers()
+			.first_raw("etag")
+			.xpect_eq(Some(etag.as_str()));
+		reads().xpect_eq([0, 0, 0]);
+		// 3. a range, in one read of it
+		let range = Request::get(&file)
+			.with_header::<header::Range>(header::ByteRange::Bounded(10, 13))
+			.send()
+			.await
+			.unwrap();
+		range.status().xpect_eq(StatusCode::PARTIAL_CONTENT);
+		range.bytes().await.unwrap().xpect_eq(body.slice(10..14));
+		reads().xpect_eq([0, 0, 1]);
+		// 4. all of it, in three
+		let whole = Request::get(&file).send().await.unwrap();
+		whole
+			.headers()
+			.first_raw("etag")
+			.xpect_eq(Some(etag.as_str()));
+		whole.bytes().await.unwrap().xpect_eq(body.clone());
+		reads().xpect_eq([0, 0, 4]);
+		// 5. past its end
+		Request::get(&file)
+			.with_header::<header::Range>(header::ByteRange::From(len as u64))
+			.send()
+			.await
+			.unwrap()
+			.status()
+			.xpect_eq(StatusCode::RANGE_NOT_SATISFIABLE);
 	}
 
 	/// A mount declared `write` is the whole store protocol through an

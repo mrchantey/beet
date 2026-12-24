@@ -244,53 +244,92 @@ pub fn parse_response(raw: &[u8]) -> Result<Response> {
 	Ok(Response::new(parts, body_bytes.to_vec().into()))
 }
 
-/// Serialize a beet [`Response`] into raw HTTP/1.1 bytes.
-///
-/// Drains the response body (collecting any stream into a single buffer) and
-/// writes the status line, headers, a computed `content-length`, and a
-/// `connection: close`. Streaming/chunked transfer is left to backends that
-/// can drive it incrementally over their own socket type.
-pub async fn serialize_http_response(response: Response) -> Result<Vec<u8>> {
-	let (parts, mut body) = response.into_parts();
+/// How a response says where its body ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseFraming {
+	/// It is this many bytes long, its `content-length`.
+	Length(u64),
+	/// It is sent `transfer-encoding: chunked`.
+	Chunked,
+	/// It has no body and says nothing of one, ie a `HEAD` of a stream.
+	Unstated,
+}
 
-	// Collect the body
-	let mut body_bytes = Vec::new();
-	while let Some(chunk) = body.next().await? {
-		body_bytes.extend_from_slice(&chunk);
+impl ResponseFraming {
+	/// The framing of a response with `parts` and `body`: a body in memory is
+	/// as long as it is, and a streamed one as long as its `content-length`
+	/// says, else chunked. A `HEAD` is framed as its `GET` would be, by the
+	/// length its headers name where it has no body to count.
+	pub fn of(parts: &ResponseParts, body: &Body, is_head: bool) -> Self {
+		let declared = parts
+			.headers()
+			.first_raw("content-length")
+			.and_then(|length| length.trim().parse().ok());
+		match (body.as_bytes(), declared) {
+			(Some(bytes), Some(declared)) if is_head && bytes.is_empty() => {
+				Self::Length(declared)
+			}
+			(Some(bytes), _) => Self::Length(bytes.len() as u64),
+			(None, Some(declared)) => Self::Length(declared),
+			(None, None) if is_head => Self::Unstated,
+			(None, None) => Self::Chunked,
+		}
 	}
+}
 
-	let status_code = parts.status();
-
+/// The raw HTTP/1.1 head of a response with `parts`, up to and including its
+/// blank line, its body framed by `framing` whatever its headers say, the
+/// connection closing after it.
+pub fn serialize_response_head(
+	parts: &ResponseParts,
+	framing: ResponseFraming,
+) -> Vec<u8> {
+	let status = parts.status();
 	let mut head = String::new();
-
-	// Status line
 	write!(
 		head,
 		"HTTP/1.1 {} {}\r\n",
-		status_code.as_u16(),
-		status_code.message()
+		status.as_u16(),
+		status.message()
 	)
 	.ok();
-
-	// Headers from response parts
 	for (key, values) in parts.headers().iter_all() {
+		// the framing is written once, below
+		if key.eq_ignore_ascii_case("content-length")
+			|| key.eq_ignore_ascii_case("transfer-encoding")
+		{
+			continue;
+		}
 		for value in values {
-			write!(head, "{}: {}\r\n", key, value).ok();
+			write!(head, "{key}: {value}\r\n").ok();
 		}
 	}
+	match framing {
+		ResponseFraming::Length(length) => {
+			write!(head, "content-length: {length}\r\n").ok();
+		}
+		ResponseFraming::Chunked => {
+			head.push_str("transfer-encoding: chunked\r\n");
+		}
+		ResponseFraming::Unstated => {}
+	}
+	head.push_str("connection: close\r\n\r\n");
+	head.into_bytes()
+}
 
-	// Content-Length header
-	write!(head, "content-length: {}\r\n", body_bytes.len()).ok();
-
-	// Ensure Connection: close for simplicity
-	head.push_str("connection: close\r\n");
-
-	// End of headers
-	head.push_str("\r\n");
-
-	let mut output = head.into_bytes();
-	output.extend_from_slice(&body_bytes);
-
+/// Serialize a beet [`Response`] into raw HTTP/1.1 bytes.
+///
+/// Drains the response body (collecting any stream into a single buffer) and
+/// writes it after its [head](serialize_response_head). Streaming is left to
+/// backends that can drive it incrementally over their own socket type.
+pub async fn serialize_http_response(response: Response) -> Result<Vec<u8>> {
+	let (parts, body) = response.into_parts();
+	let body = body.into_bytes().await?;
+	let mut output = serialize_response_head(
+		&parts,
+		ResponseFraming::Length(body.len() as u64),
+	);
+	output.extend_from_slice(&body);
 	Ok(output)
 }
 

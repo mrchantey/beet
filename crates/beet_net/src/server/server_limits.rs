@@ -30,7 +30,8 @@ pub struct ServerLimits {
 	/// How many accepted requests this server dispatches at once. Beyond it a
 	/// connection waits for a permit, so a burst queues instead of being
 	/// answered all at once, and peak memory is this times the cost of the
-	/// dearest route.
+	/// dearest route. The permit is held until the route answers, so an answer
+	/// that streams is sent outside it, holding a part of its file at a time.
 	///
 	/// Waiting costs a connection its socket and its header buffer alone: the
 	/// permit is taken around the dispatch, not around the connection, so a
@@ -42,9 +43,15 @@ pub struct ServerLimits {
 	/// requests for `beet.org`'s dearest route peak at 814 MB over baseline and
 	/// take 17.3 s at 32, against 400 MB and 5.8 s at 16.
 	pub max_in_flight: usize,
-	/// The largest request body this server reads, in bytes. A `content-length`
-	/// above it is answered `413` and the connection closed, without reading or
-	/// allocating a byte of the body.
+	/// The most of a request's body a route may hold in memory, in bytes. One
+	/// asking for the whole of a longer body ([`Body::into_bytes`]) is
+	/// refused with a `413`, before any of it is read where its
+	/// `content-length` says so.
+	///
+	/// A body read as it arrives ([`Body::next`]) is not limited, as it costs
+	/// a chunk at a time however long it is, ie a file written to a store
+	/// ([`BlobProvider::insert_body`]). A route that stores what it is sent
+	/// decides who may send it.
 	pub max_body_bytes: usize,
 	/// How long a request waits for a permit before being answered `503`.
 	///
@@ -108,7 +115,7 @@ impl ServerGuard {
 		.xok()
 	}
 
-	/// The largest request body this server reads.
+	/// The most of a request's body a route may hold.
 	pub(crate) fn max_body_bytes(&self) -> usize { self.limits.max_body_bytes }
 
 	/// Wait for a dispatch permit, held until the returned guard drops, or

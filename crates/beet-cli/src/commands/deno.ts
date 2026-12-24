@@ -54,6 +54,11 @@ globalThis.read_dir = (path: string) => {
 globalThis.exists = (path: string) => {
 	return do_try(() => existsSync(path), false);
 };
+// Whether a path is a directory; false where it is absent, or a file, which
+// `read_dir` answers with no entries as it does an empty directory.
+globalThis.is_dir = (path: string) => {
+	return do_try(() => Deno.statSync(path).isDirectory, false, true);
+};
 // The size of a file in bytes from its metadata, ie `Deno.statSync(path).size`;
 // null where the path is absent or unreadable.
 globalThis.file_size = (path: string) => {
@@ -106,6 +111,7 @@ globalThis.env_all = () => {
 globalThis.test_cwd = globalThis.cwd;
 globalThis.test_exit = globalThis.exit;
 globalThis.test_exists = globalThis.exists;
+globalThis.test_is_dir = globalThis.is_dir;
 globalThis.test_file_size = globalThis.file_size;
 globalThis.test_catch_no_abort_inner = globalThis.catch_no_abort_inner;
 globalThis.test_read_file = globalThis.read_file;

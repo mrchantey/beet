@@ -176,23 +176,6 @@ pub fn tls_required_response() -> Vec<u8> {
 	.into_bytes()
 }
 
-/// A `413` for a request whose `content-length` exceeds the server's
-/// [`ServerLimits::max_body_bytes`](crate::prelude::ServerLimits::max_body_bytes), written before a byte of the body is read:
-/// the declared length is the one number a client picks, so it is refused
-/// rather than believed.
-pub fn payload_too_large_response(limit: usize) -> Vec<u8> {
-	let body =
-		format!("request body exceeds the server limit of {limit} bytes\n");
-	format!(
-		"HTTP/1.1 413 Content Too Large\r\n\
-		content-type: text/plain; charset=utf-8\r\n\
-		content-length: {}\r\n\
-		connection: close\r\n\r\n{body}",
-		body.len()
-	)
-	.into_bytes()
-}
-
 /// A `400` for a request whose body is not what its headers say, ie one
 /// declared chunked that is no chunked body.
 pub fn malformed_body_response(err: &BevyError) -> Vec<u8> {

@@ -989,6 +989,27 @@ impl BlobProvider for S3Store {
 
 	fn conditional_writes(&self) -> bool { true }
 
+	/// `HeadObject`, the version its `ETag`.
+	fn version(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobVersion>>> {
+		let this = self.clone();
+		let key = self.resolve_key(path);
+		Box::pin(async move {
+			match this
+				.send(AwsRequest::head("HeadObject", Self::key_path(&key)))
+				.await
+			{
+				Ok(head) => Self::version_of(&head, &key)?.xsome().xok(),
+				Err(err) if AwsError::is(&err, &["NoSuchKey", "NotFound"]) => {
+					None.xok()
+				}
+				Err(err) => Err(err),
+			}
+		})
+	}
+
 	/// `GetObject`, the version its `ETag`.
 	fn get_versioned(
 		&self,
