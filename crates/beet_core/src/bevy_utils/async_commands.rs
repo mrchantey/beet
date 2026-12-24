@@ -2440,6 +2440,25 @@ mod test {
 		dropped.load(Ordering::SeqCst).xpect_true();
 	}
 
+	/// A world call is answered whoever polls it: here the loop making the
+	/// updates, which the sync point cannot tick, as it cannot a browser's
+	/// event loop.
+	#[crate::test]
+	async fn answers_a_call_awaited_beside_its_updates() {
+		let mut app = test_app();
+		let spawner = app.world().resource::<AsyncSpawner>().clone();
+		let world = app.world().resource::<AsyncWorld>().clone();
+		AsyncRunner::poll_and_update(spawner, || app.update(), async move {
+			world.insert_resource(Count(1)).await;
+			world
+				.with_state::<ResMut<Count>, _>(|mut count| count.0 += 1)
+				.await;
+			world.resource::<Count>().await.0
+		})
+		.await
+		.xpect_eq(2);
+	}
+
 	/// Sibling tasks each driving a world of their own never poll one another.
 	/// A sync point ticking the thread's one shared executor polled the next
 	/// sibling from inside the current one's poll, nesting the stack once per

@@ -1,7 +1,9 @@
 use crate::bridge_request;
+use crate::bridge_work;
+use crate::bridge_work::BridgeWork;
+use crate::bridge_work::DriverWork;
 use crate::plugin::AsyncWorld;
 use crate::system_state::ErasedSystemStateCell;
-use crate::system_state::NoopSystemStateCell;
 use crate::system_state::SystemStateCell;
 use crate::wake_signal::WakeSignaler;
 use bevy::ecs::schedule::InternedSystemSet;
@@ -72,30 +74,47 @@ impl<P: SystemParam + 'static> AsyncSystemState<P> {
 	}
 
 	/// This function allows us to create a bridge between the async task we are in and the ecs
-	/// world we want access to, effectively running a system from an async task. The systems run
-	/// here are able to take in `&` and `&mut` variables from the surrounding context unlike
-	/// standard Bevy systems.
+	/// world we want access to, effectively running a system from an async task.
 	///
 	/// We bridge *at* the `_sync_point` `SyncPoint` with our `bridge_fn`.
-	pub async fn bridge<BridgeFn, Out, SyncPoint: 'static>(
+	pub fn bridge<BridgeFn, Out, SyncPoint: 'static>(
 		&self,
 		_sync_point: SyncPoint,
 		bridge_fn: BridgeFn,
-	) -> Result<Out, BridgeError>
+	) -> impl Future<Output = Result<Out, BridgeError>>
+	+ use<P, BridgeFn, Out, SyncPoint>
 	where
-		for<'w, 's> BridgeFn: FnOnce(P::Item<'w, 's>) -> Out,
+		for<'w, 's> BridgeFn: 'static + Send + FnOnce(P::Item<'w, 's>) -> Out,
+		Out: 'static + Send,
 	{
-		BridgeFuture::<P, _, _> {
-			_p: PhantomData,
-			system_set: bridge_request::async_world_sync_point::<SyncPoint>
-				.into_system_set()
-				.intern(),
-			bridge_fn: Some(bridge_fn),
-			wake_signal: None,
-			system_state: self.system_state.clone(),
-			world: self.world.clone(),
-		}
-		.await
+		let system_state = self.system_state.clone();
+		let mut bridge_fn = Some(bridge_fn);
+		BridgeFuture::new::<SyncPoint>(
+			self.world.clone(),
+			Some(self.system_state.clone()),
+			move |world| {
+				// We deliberately use `try_lock` rather than blocking. If
+				// another bridge request is currently using the same system
+				// state, we simply yield and try again once it has released it.
+				let mut system_state = system_state.try_lock::<P>(world)?;
+
+				if !system_state.meta().is_send() {
+					return Some(Err(BridgeError::SystemParamValidation(
+						bevy::ecs::system::SystemParamValidationError::invalid::<
+							bevy::ecs::prelude::NonSend<()>,
+						>(
+							"Cannot have your system be non-send / exclusive"
+						),
+					)));
+				}
+				match system_state.get_mut(world) {
+					Ok(param) => Some(Ok(bridge_fn.take()?(param))),
+					Err(err) => {
+						Some(Err(BridgeError::SystemParamValidation(err)))
+					}
+				}
+			},
+		)
 	}
 }
 
@@ -106,31 +125,20 @@ impl AsyncWorld {
 	/// Because [`scoped_static_storage::ScopedStatic::try_with`] hands the closure
 	/// a real `&mut World` (mutex-serialized to one future at a time), this lets us
 	/// run arbitrary exclusive world mutations and return their output directly,
-	/// without the `SystemState`/deferred-apply layer. The queued request carries a
-	/// [`NoopSystemStateCell`] so the existing driver wakes/serves it unchanged.
+	/// without the `SystemState`/deferred-apply layer.
 	pub fn exclusive<Func, Out, SyncPoint: 'static>(
 		&self,
 		_sync_point: SyncPoint,
 		func: Func,
-	) -> impl Future<Output = Result<Out, BridgeError>>
+	) -> impl Future<Output = Result<Out, BridgeError>> + use<Func, Out, SyncPoint>
 	where
-		for<'w> Func: FnOnce(&'w mut World) -> Out,
+		for<'w> Func: 'static + Send + FnOnce(&'w mut World) -> Out,
+		Out: 'static + Send,
 	{
-		ExclusiveBridgeFuture {
-			system_set: bridge_request::async_world_sync_point::<SyncPoint>
-				.into_system_set()
-				.intern(),
-			bridge_fn: Some(func),
-			wake_signal: None,
-			#[cfg(feature = "std")]
-			system_state: Arc::new(NoopSystemStateCell),
-			#[cfg(not(feature = "std"))]
-			system_state: Arc::from(bevy::platform::prelude::Box::new(
-				NoopSystemStateCell,
-			)
-				as bevy::platform::prelude::Box<dyn ErasedSystemStateCell>),
-			world: self.clone(),
-		}
+		let mut func = Some(func);
+		BridgeFuture::new::<SyncPoint>(self.clone(), None, move |world| {
+			Some(Ok(func.take()?(world)))
+		})
 	}
 }
 
@@ -149,34 +157,55 @@ pub enum BridgeError {
 }
 
 /// Future representing a single in-flight bridging request between our async task and our `World`.
-struct BridgeFuture<P: SystemParam + 'static, Func, Out> {
-	// `fn() -> (P, Out)` so the future's `Send` depends only on its real fields
-	// (`bridge_fn: Option<Func>`, the `Send + Sync` system state, etc.), not on
-	// the phantom `P`/`Out` markers.
-	_p: PhantomData<fn() -> (P, Out)>,
+struct BridgeFuture<Attempt, Out> {
 	/// Interned system-set key identifying which sync-point queue this future
 	/// should be sent to.
 	system_set: InternedSystemSet,
-	/// This is the pseudo-system that we try to run when we have access to `World`.
-	/// This is an option just so we can take it out when we run it so we can use `FnOnce`
-	/// instead of `FnMut`, so it's more flexible than true systems.
-	bridge_fn: Option<Func>,
+	/// What to run once there is a `World`, by this future or by the driver.
+	work: Arc<BridgeWork<Attempt, Result<Out, BridgeError>>>,
+	/// `work` as each queued request carries it.
+	driver_work: Arc<dyn DriverWork>,
 	/// Wake signal for the currently queued wake cycle, if any.
 	///
 	/// The future drops this at the end of `poll` which acts as acknowledgement that the wake
 	/// has been handled.
 	wake_signal: Option<WakeSignaler>,
-	system_state: Arc<dyn ErasedSystemStateCell>,
+	/// Holds what `work` deferred, `None` for exclusive access.
+	system_state: Option<Arc<dyn ErasedSystemStateCell>>,
 	/// Weak bridge pointer so the loss of the world becomes a clean runtime error.
 	world: AsyncWorld,
 }
 
-impl<P: SystemParam + 'static, Func, Out> Unpin for BridgeFuture<P, Func, Out> {}
-
-impl<P, Func, Out> Future for BridgeFuture<P, Func, Out>
+impl<Attempt, Out> BridgeFuture<Attempt, Out>
 where
-	P: SystemParam + 'static,
-	for<'w, 's> Func: FnOnce(P::Item<'w, 's>) -> Out,
+	Attempt:
+		'static + Send + FnMut(&mut World) -> Option<Result<Out, BridgeError>>,
+	Out: 'static + Send,
+{
+	fn new<SyncPoint: 'static>(
+		world: AsyncWorld,
+		system_state: Option<Arc<dyn ErasedSystemStateCell>>,
+		attempt: Attempt,
+	) -> Self {
+		let work = Arc::new(BridgeWork::new(attempt));
+		Self {
+			system_set: bridge_request::async_world_sync_point::<SyncPoint>
+				.into_system_set()
+				.intern(),
+			driver_work: bridge_work::erase(&work),
+			work,
+			wake_signal: None,
+			system_state,
+			world,
+		}
+	}
+}
+
+impl<Attempt, Out> Unpin for BridgeFuture<Attempt, Out> {}
+
+impl<Attempt, Out> Future for BridgeFuture<Attempt, Out>
+where
+	Attempt: FnMut(&mut World) -> Option<Result<Out, BridgeError>>,
 {
 	type Output = Result<Out, BridgeError>;
 
@@ -194,53 +223,21 @@ where
 		// attempted its run, you may release the waiting on the other side.
 		let _drop_at_end_of_scope = self.wake_signal.take();
 
+		// The driver could not reach this future, so ran its work for it.
+		if let Some(out) = self.work.take() {
+			return Poll::Ready(out);
+		}
+
 		// Try to gain a strong reference to the bridge. If this fails, the world is gone,
 		// so further access is impossible.
 		let Some(strong_world) = self.world.0.upgrade() else {
 			return Poll::Ready(Err(BridgeError::WorldDropped));
 		};
-		match strong_world.try_with(|world| {
-			let Self {
-				ref system_state,
-				ref mut bridge_fn,
-				..
-			} = *self;
-			// Attempt to acquire the typed `SystemState<P>`.
-			//
-			// We deliberately use `try_lock` rather than blocking. If
-			// another bridge request is currently using the same system
-			// state, we simply yield and re-poll once it has released it.
-			let Some(mut system_state) = system_state.try_lock::<P>(world)
-			else {
-				return Poll::Pending;
-			};
-
-			if !system_state.meta().is_send() {
-				return Poll::Ready(Err(BridgeError::SystemParamValidation(
-					bevy::ecs::system::SystemParamValidationError::invalid::<
-						bevy::ecs::prelude::NonSend<()>,
-					>("Cannot have your system be non-send / exclusive"),
-				)));
-			}
-
-			let param = match system_state.get_mut(world) {
-				Ok(param) => param,
-				Err(system_param_validation_error) => {
-					return Poll::Ready(Err(
-						BridgeError::SystemParamValidation(
-							system_param_validation_error,
-						),
-					));
-				}
-			};
-			// We finally have `P::Item<'w, 's>`, yay!, so consume the stored `FnOnce`, run it,
-			// and complete the future.
-			Poll::Ready(Ok(bridge_fn.take().unwrap()(param)))
-		}) {
-			Some(Poll::Ready(out)) => Poll::Ready(out),
+		match strong_world.try_with(|world| self.work.run(world)) {
+			Some(Some(out)) => Poll::Ready(out),
 			// the typed state is held by a sibling request: re-poll rather than
 			// wait on a driver wake that never comes for an unqueued future
-			Some(Poll::Pending) => {
+			Some(None) => {
 				cx.waker().wake_by_ref();
 				Poll::Pending
 			}
@@ -251,64 +248,7 @@ where
 			None => {
 				self.wake_signal = strong_world.park(
 					self.system_set,
-					self.system_state.clone(),
-					cx,
-				);
-				Poll::Pending
-			}
-		}
-	}
-}
-
-/// Exclusive counterpart to [`BridgeFuture`] (beet patch).
-///
-/// Runs `FnOnce(&mut World) -> Out` directly inside the published `world_scope`,
-/// bypassing `SystemState`. See [`AsyncWorld::exclusive`]. `Out` is inferred from
-/// `Func` in the [`Future`] impl, so it is not a struct parameter — this keeps the
-/// future `Send` whenever `Func` is, independent of `Out`.
-struct ExclusiveBridgeFuture<Func> {
-	system_set: InternedSystemSet,
-	bridge_fn: Option<Func>,
-	wake_signal: Option<WakeSignaler>,
-	system_state: Arc<dyn ErasedSystemStateCell>,
-	world: AsyncWorld,
-}
-
-impl<Func> Unpin for ExclusiveBridgeFuture<Func> {}
-
-impl<Func, Out> Future for ExclusiveBridgeFuture<Func>
-where
-	for<'w> Func: FnOnce(&'w mut World) -> Out,
-{
-	type Output = Result<Out, BridgeError>;
-
-	fn poll(
-		mut self: core::pin::Pin<&mut Self>,
-		cx: &mut core::task::Context<'_>,
-	) -> core::task::Poll<Self::Output> {
-		use core::task::Poll;
-
-		// Acknowledge any prior wake by dropping its signal at the end of poll.
-		let _drop_at_end_of_scope = self.wake_signal.take();
-
-		let Some(strong_world) = self.world.0.upgrade() else {
-			return Poll::Ready(Err(BridgeError::WorldDropped));
-		};
-		// `try_with` hands us a real `&mut World` while the driver has published it.
-		// On success we run the closure and complete; otherwise the closure is
-		// dropped, releasing the borrow on `self`.
-		match strong_world.try_with(|world| {
-			let Self {
-				ref mut bridge_fn, ..
-			} = *self;
-			bridge_fn.take().unwrap()(world)
-		}) {
-			Some(out) => Poll::Ready(Ok(out)),
-			// no world in reach: queue for the sync point, or re-poll while the
-			// world is published and its lock merely contended (see `park`)
-			None => {
-				self.wake_signal = strong_world.park(
-					self.system_set,
+					self.driver_work.clone(),
 					self.system_state.clone(),
 					cx,
 				);

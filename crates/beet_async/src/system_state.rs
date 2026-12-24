@@ -61,18 +61,6 @@ impl<P: SystemParam> ErasedSystemStateCell for SystemStateCell<P> {
 	}
 }
 
-/// Placeholder cell carried by exclusive bridge requests (beet patch).
-///
-/// Exclusive futures access the raw `&mut World` directly inside
-/// `ScopedStatic::try_with`, so there is no deferred `SystemState` to apply.
-/// They still need *a* cell so the existing driver can wake/serve them
-/// unchanged; this one's `apply` is a no-op.
-pub(crate) struct NoopSystemStateCell;
-
-impl ErasedSystemStateCell for NoopSystemStateCell {
-	fn apply(&self, _world: &mut World) {}
-}
-
 impl dyn ErasedSystemStateCell {
 	/// This function initializes the [`SystemStateCell`] if it hasn't already been initialized, and
 	/// then returns the [`MutexGuard`] of the `SystemState` if it isn't being used by another thread.

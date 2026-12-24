@@ -10,7 +10,7 @@
 //!   carry an *uninitialized* cell if its future re-queued without gaining access,
 //!   in which case applying it is a no-op)
 //! - Deferred ops are only applied after every future finishes polling and releases world access
-//! - The driver can't deadlock
+//! - The driver can't deadlock, waiting a bounded time for any future
 //! - All futures that want world access can eventually complete (assuming fair scheduling by the async runtime)
 //! - If the world is dropped, futures don't leak and eventually finish (in an error state)
 //!
@@ -37,13 +37,17 @@
 //!
 //!  -> Direct access: non-queued future polled during scope,
 //!  bypasses queue, acquires locks, completes (no signal)
-//!   4. Tick the driver thread's executors until all signal guards drop +
-//!   scope mutex released: a woken future may be polled by that thread alone,
-//!   and one tick reaches at most 100 tasks per executor
+//!   4. Tick the driver thread's executors until all signal guards drop, for a
+//!   bounded number of waits, + scope mutex released: a woken future may be
+//!   polled by that thread alone, and one tick reaches at most 100 tasks per
+//!   executor
 //!   5. Unpublish pointer, scope ends.
-//!   6. Apply any deferred ops from `SystemState` of polled futures
-//!   7. Loop (up to [`AsyncTickBudget`]) or return
-//!   8. Schedule resumes (normal systems run)
+//!   6. Run the work of any future that did not poll, waking it to collect the
+//!   answer: one on the JS event loop, or awaited by this very thread beside its
+//!   updates, is polled by nothing the driver can tick
+//!   7. Apply any deferred ops from `SystemState`
+//!   8. Loop (up to [`AsyncTickBudget`]) or return
+//!   9. Schedule resumes (normal systems run)
 //!
 //!
 //! Dual locking:
@@ -76,6 +80,7 @@ extern crate std;
 mod bridge_future;
 mod bridge_request;
 mod bridge_ticker;
+mod bridge_work;
 mod plugin;
 mod system_state;
 mod wake_signal;
@@ -505,6 +510,94 @@ mod tests {
 			done.send(COMPLETED.load(Ordering::Relaxed)).unwrap();
 		});
 		assert_eq!(finished.recv_timeout(Duration::from_secs(30)), Ok(true));
+	}
+
+	/// A future no executor of the driver's polls, here one polled only between
+	/// updates by the thread making them, has its work run by the driver, once,
+	/// with what it deferred applied. A browser's event loop is the same case.
+	#[test]
+	fn a_future_out_of_reach_is_answered() {
+		use core::task::Context;
+		use core::task::Poll;
+		use core::task::Waker;
+
+		struct MySyncPoint;
+		static RUNS: AtomicI32 = AtomicI32::new(0);
+
+		let mut app = App::new();
+		app.add_plugins((
+			AsyncPlugin::default(),
+			ScheduleRunnerPlugin::default(),
+			TaskPoolPlugin::default(),
+		));
+		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		let world = app.world().resource::<AsyncWorld>().clone();
+		let mut cx = Context::from_waker(Waker::noop());
+
+		let mut exclusive = core::pin::pin!(world.exclusive(
+			MySyncPoint,
+			|world: &mut World| {
+				RUNS.fetch_add(1, Ordering::Relaxed);
+				world.spawn_empty().id()
+			}
+		));
+		assert!(exclusive.as_mut().poll(&mut cx).is_pending());
+		app.update();
+		let Poll::Ready(Ok(entity)) = exclusive.as_mut().poll(&mut cx) else {
+			panic!("the driver left the request unanswered");
+		};
+		assert!(app.world().get_entity(entity).is_ok());
+		app.update();
+		assert_eq!(RUNS.load(Ordering::Relaxed), 1);
+
+		let state = world.system_state::<Commands>();
+		let mut bridged = core::pin::pin!(
+			state.bridge(MySyncPoint, |mut commands: Commands| {
+				commands.spawn_empty().id()
+			})
+		);
+		assert!(bridged.as_mut().poll(&mut cx).is_pending());
+		app.update();
+		let Poll::Ready(Ok(entity)) = bridged.as_mut().poll(&mut cx) else {
+			panic!("the driver left the request unanswered");
+		};
+		assert!(app.world().get_entity(entity).is_ok());
+	}
+
+	/// Work whose future was dropped is never run, and a panic in work the
+	/// driver ran is raised by its future rather than by the update.
+	#[test]
+	fn a_future_out_of_reach_keeps_its_faults() {
+		use core::task::Context;
+		use core::task::Waker;
+
+		struct MySyncPoint;
+		let mut app = App::new();
+		app.add_plugins((
+			AsyncPlugin::default(),
+			ScheduleRunnerPlugin::default(),
+			TaskPoolPlugin::default(),
+		));
+		app.add_systems(Update, async_world_sync_point::<MySyncPoint>);
+		let world = app.world().resource::<AsyncWorld>().clone();
+		let mut cx = Context::from_waker(Waker::noop());
+
+		let mut dropped = std::boxed::Box::pin(
+			world.exclusive(MySyncPoint, |_| unreachable!("dropped")),
+		);
+		assert!(dropped.as_mut().poll(&mut cx).is_pending());
+		drop(dropped);
+		app.update();
+
+		let mut panics = std::boxed::Box::pin(
+			world.exclusive(MySyncPoint, |_| panic!("the work's own")),
+		);
+		assert!(panics.as_mut().poll(&mut cx).is_pending());
+		app.update();
+		std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
+			panics.as_mut().poll(&mut cx).is_ready()
+		}))
+		.unwrap_err();
 	}
 
 	#[test]
