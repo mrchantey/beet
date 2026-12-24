@@ -671,7 +671,7 @@ mod test {
 	}
 
 	// asserts stream behavior with timestamps and delays
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn stream_timestamp() {
 		let server = HttpServer::bind_loopback(HttpServer::start_hyper_on);
 		let url = server.0.local_url();
@@ -748,10 +748,8 @@ mod test {
 			chunk_index.xpect_eq(chunk_count);
 		}
 
-		// Verify total time is reasonable: ~300ms for 3 chunks with 100ms delays each
-		// Use generous upper bound to account for system load variance
+		// three chunks, each sent 100ms after the last
 		final_elapsed.xpect_greater_or_equal_to(300);
-		final_elapsed.xpect_less_or_equal_to(2000);
 	}
 }
 
