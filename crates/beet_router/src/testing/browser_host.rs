@@ -7,6 +7,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::webdriver::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
+use beet_ui::prelude::PreBoot;
 use bevy::input::keyboard::Key;
 use core::ops::ControlFlow;
 use core::ops::Deref;
@@ -229,12 +230,20 @@ impl BrowserHost {
 				// directory, and the package follows it
 				let store = BlobStore::new(provider.clone());
 				app.world_mut().spawn(provider);
-				// the primary registration the binary spawns: it serves the
-				// page and boots the web runtime the page names
+				// the primary registration the binary spawns: no browser's, so
+				// what a tab alone declares is not built here, its graph
+				// saying what the web runtime the page names does build
 				app.world_mut().spawn(
 					crate_registration!()
+						.with_graph(&[
+							("web_ui", &["web"]),
+							("web_sw", &["web"]),
+							("web", &[]),
+							("quickjs", &[]),
+							("player", &[]),
+							("static_player", &[]),
+						])
 						.with_feature("tui")
-						.with_feature("web")
 						.with_skip_prefix(),
 				);
 				app.world_mut().run_async_local(async move |world| {
@@ -523,6 +532,20 @@ impl BrowserHost {
 		self.evaluate(
 			"[...document.scripts].some(script => script.type === 'module' && script.textContent.includes('module_or_path'))",
 		)
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+	}
+
+	/// Boot the runtime whose loader the page holds, as its first intent
+	/// would, answering whether it holds one.
+	pub async fn boot(&self) -> bool {
+		self.evaluate(&format!(
+			"(() => {{ const held = globalThis.{}; held?.boot?.(); \
+			 return !!held?.boot; }})()",
+			PreBoot::GLOBAL
+		))
 		.await
 		.unwrap()
 		.as_bool()

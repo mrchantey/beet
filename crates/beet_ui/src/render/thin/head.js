@@ -10,10 +10,28 @@ const table = JSON.parse(
 );
 const { store, subjects, bindings } = table;
 
+/**
+ * The partition of `database` its user's records are in, a signed-in
+ * account's own, empty for a visitor.
+ */
+const partitionOf = (database) => {
+	try {
+		return localStorage.getItem(PARTITION + database) ?? "";
+	} catch {
+		return "";
+	}
+};
+
+/** The item of the replica a patch is copied to. */
+const copyOf = (database, key) => {
+	const partition = partitionOf(database);
+	return `${REPLICA}${database}${partition && `@${partition}`}/${PATCHES}/${key}`;
+};
+
 /** Each subject's value as the page shows it, by its index. */
 const values = subjects.map((subject) => {
 	try {
-		const item = `${REPLICA}${store.database}/${PATCHES}/${subject.key}`;
+		const item = copyOf(store.database, subject.key);
 		return lay(subject.default, JSON.parse(localStorage.getItem(item)).set);
 	} catch {
 		return subject.default;
@@ -65,7 +83,7 @@ const settle = (place) => {
 };
 
 /** What a place's node reads where its parts hold `held`. */
-const textOf = ({ name, classes, parts, served }, held) => {
+const textOf = ({ name, classes = [], parts, served }, held) => {
 	if (!name) {
 		// from the last, so an offset still counts what was served
 		return parts.reduceRight(
@@ -119,6 +137,6 @@ globalThis[GLOBAL].page = {
 		return project();
 	},
 	nodeAt,
-	/** What the body half reads and writes values by. */
-	value: { isFloat, isMap, fieldOf, byPoint, steps, lay },
+	/** What the body half reads and writes values and rows by. */
+	value: { isFloat, isMap, fieldOf, byPoint, steps, read, lay, partitionOf, copyOf },
 };

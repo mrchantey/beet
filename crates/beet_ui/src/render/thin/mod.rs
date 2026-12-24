@@ -20,7 +20,7 @@ mod page_table;
 pub use page_table::*;
 mod thin_page;
 pub use thin_page::*;
-#[cfg(feature = "json")]
+#[cfg(all(feature = "json", feature = "action"))]
 mod thin_web_runtime;
-#[cfg(feature = "json")]
+#[cfg(all(feature = "json", feature = "action"))]
 pub use thin_web_runtime::*;

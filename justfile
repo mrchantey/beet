@@ -903,7 +903,7 @@ build-wasm-min: (build-runtimes "examples/wasm" "--name=beet-min")
 # page edits its own scene and its `bx:<event>` scripts run through the iframe
 # backend, with no JavaScript engine compiled in; see the `web_ui` comment in
 # crates/beet-cli/Cargo.toml.
-build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui")
+build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-thin")
 
 # The records acceptance fixture's runtime, `beet-ui` built into `tests/records`.
 build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")

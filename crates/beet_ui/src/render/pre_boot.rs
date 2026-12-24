@@ -2,6 +2,8 @@
 //! the world does with it once it has.
 use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsValue;
 
 /// The pieces of a served page that run before the world exists, and their
 /// counterparts once it does.
@@ -73,19 +75,54 @@ impl PreBoot {
 		)
 	}
 
+	/// Have the page's thin runtime leave it, resolving once it has: what it was
+	/// storing is stored, and any event it had not finished answering is on the
+	/// queue for the world. A page it has not started on is never its own.
+	///
+	/// Awaited before the page is adopted, which nothing else changes from here.
+	#[cfg(target_arch = "wasm32")]
+	pub async fn settle() -> Result {
+		use wasm_bindgen::JsCast;
+		let page = JsValue::from_str("page");
+		let Some(pre_boot) = Self::global() else {
+			return Ok(());
+		};
+		let left = js_sys::Reflect::get(&pre_boot, &page).map_jserr()?;
+		js_sys::Reflect::delete_property(&pre_boot, &page).map_jserr()?;
+		if !left.is_object() {
+			return Ok(());
+		}
+		let Ok(stop) = js_sys::Reflect::get(&left, &"stop".into())
+			.map_jserr()?
+			.dyn_into::<js_sys::Function>()
+		else {
+			return Ok(());
+		};
+		js_sys::Promise::from(stop.call0(&left).map_jserr()?)
+			.xmap(wasm_bindgen_futures::JsFuture::from)
+			.await
+			.map_jserr()?;
+		Ok(())
+	}
+
+	/// What the page's script left on [`GLOBAL`](Self::GLOBAL), `None` once
+	/// taken or on a page with none.
+	#[cfg(target_arch = "wasm32")]
+	fn global() -> Option<js_sys::Object> {
+		use wasm_bindgen::JsCast;
+		js_sys::Reflect::get(&js_sys::global(), &Self::GLOBAL.into())
+			.ok()?
+			.dyn_into()
+			.ok()
+	}
+
 	/// The events the page queued before the world existed, its capture
 	/// listeners removed and the global gone: the world's own listeners take
 	/// over from here, so nothing is delivered twice.
 	#[cfg(target_arch = "wasm32")]
 	pub fn take_queue() -> Vec<web_sys::Event> {
 		use wasm_bindgen::JsCast;
-		use wasm_bindgen::JsValue;
-		let global = js_sys::global();
-		let key = JsValue::from_str(Self::GLOBAL);
-		let Some(pre_boot) = js_sys::Reflect::get(&global, &key)
-			.ok()
-			.filter(|value| value.is_object())
-		else {
+		let Some(pre_boot) = Self::global() else {
 			return Vec::new();
 		};
 		let queue = js_sys::Reflect::get(&pre_boot, &"take".into())

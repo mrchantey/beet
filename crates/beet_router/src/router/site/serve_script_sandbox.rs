@@ -198,10 +198,8 @@ mod browser_test {
 					"walled",
 					exchange_ext::handler(|_| {
 						let document = open_document();
-						let mut response = Response::ok_body(
-							document.html(),
-							MediaType::Html,
-						);
+						let mut response =
+							Response::ok_body(document.html(), MediaType::Html);
 						response
 							.parts
 							.headers

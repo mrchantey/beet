@@ -20,6 +20,9 @@ const SEEDED: &[&str] = &[
 	"moved.bsx",
 	"prose.bsx",
 	"scripts.bsx",
+	"live.bsx",
+	"shows.bsx",
+	"alone.bsx",
 	"templates/Shell.bsx",
 	"runtime/beet-ui/browser/main.wasm",
 	"runtime/beet-ui/browser/main.js",
@@ -51,15 +54,18 @@ async fn returning() -> BrowserHost {
 
 /// Wait for the script expression `expr` to hold in the tab.
 async fn wait_until(host: &BrowserHost, expr: &str) {
-	BrowserHost::poll_work(async || {
+	let held = BrowserHost::poll_work(async || {
 		match host.evaluate(expr).await?.as_bool()? {
 			true => ControlFlow::Break(()),
 			false => ControlFlow::Continue(()),
 		}
 		.xok()
 	})
-	.await
-	.unwrap_or_else(|err| panic!("`{expr}` never held: {err}"));
+	.await;
+	if let Err(err) = held {
+		let shown = host.evaluate("document.body.innerText").await;
+		panic!("`{expr}` never held: {err}\nthe page: {shown:?}");
+	}
 }
 
 /// Whether the page asked for any wasm since the last take.
@@ -200,10 +206,11 @@ async fn a_changed_page_boots_a_full_runtime() {
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
 async fn without_scripts_the_defaults_show() {
-	let mut host = serve(NewSessionOptions::default().with_extra_args(vec![
-		"--blink-settings=scriptEnabled=false".into(),
-	]))
-	.await;
+	let mut host =
+		serve(NewSessionOptions::default().with_extra_args(vec![
+			"--blink-settings=scriptEnabled=false".into(),
+		]))
+		.await;
 	host.load("/").await;
 	host.wait_for("planted 0 of 10 beets").await;
 	host.close().await;
@@ -221,9 +228,22 @@ async fn fresh(path: &str) -> BrowserHost {
 async fn wait_says(host: &BrowserHost, text: &str) {
 	wait_until(
 		host,
-		&format!("document.querySelector('main').textContent.includes({text:?})"),
+		&format!(
+			"document.querySelector('main').textContent.includes({text:?})"
+		),
 	)
 	.await;
+}
+
+/// Whether the page says `text` now.
+async fn says(host: &BrowserHost, text: &str) -> bool {
+	host.evaluate(&format!(
+		"document.querySelector('main').textContent.includes({text:?})"
+	))
+	.await
+	.unwrap()
+	.as_bool()
+	.unwrap()
 }
 
 /// Click the button saying `label` in `document`, as many `times` as fit in one
@@ -306,11 +326,8 @@ async fn another_tab_follows_a_thin_write() {
 	let host = fresh("/").await;
 	let thin = beside(&host, "thin", "/").await;
 	let full = beside(&host, "full", "/full").await;
-	wait_until(
-		&host,
-		&format!("!{full}.defaultView.{}", PreBoot::GLOBAL),
-	)
-	.await;
+	wait_until(&host, &format!("!{full}.defaultView.{}", PreBoot::GLOBAL))
+		.await;
 	click(&host, "document", "Plant", 1).await;
 	for document in [thin, full] {
 		wait_until(
@@ -322,6 +339,60 @@ async fn another_tab_follows_a_thin_write() {
 		)
 		.await;
 	}
+	host.close().await;
+}
+
+/// An account signed in keeps its records apart from a visitor's of the same
+/// browser: a thin page shows and writes the ones a full runtime opened last,
+/// and follows another being opened.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_thin_page_keeps_accounts_apart() {
+	let mut host = fresh("/").await;
+	let planted = async |host: &BrowserHost, count: usize| {
+		wait_until(
+			host,
+			&format!(
+				"document.querySelector('main p').textContent \
+				 === 'planted {count} of 10 beets'"
+			),
+		)
+		.await;
+	};
+	// as a full runtime signing them in or out does
+	let open = async |host: &BrowserHost, account: Option<&str>| {
+		let item = format!("{}beet-test-thin", PaintReplica::PARTITION);
+		let edit = match account {
+			Some(did) => format!("setItem({item:?}, {did:?})"),
+			None => format!("removeItem({item:?})"),
+		};
+		host.evaluate(&format!(
+			"(() => {{ localStorage.{edit}; \
+			 new BroadcastChannel({:?}).postMessage({:?}); return true; }})()",
+			RecordsChannel::NAME,
+			RecordsChannel::WRITTEN,
+		))
+		.await
+		.unwrap();
+	};
+	let lover = "did:plc:xfhml5eyathkdgloyiresv4d";
+	click(&host, "document", "Plant", 1).await;
+	planted(&host, 1).await;
+	open(&host, Some(lover)).await;
+	planted(&host, 0).await;
+	click(&host, "document", "Plant", 3).await;
+	planted(&host, 3).await;
+	host.load("/").await;
+	planted(&host, 3).await;
+	open(&host, None).await;
+	planted(&host, 1).await;
+	// a full runtime with nobody signed in opens the visitor's
+	open(&host, Some(lover)).await;
+	host.load("/full").await;
+	host.painted("/full").await;
+	planted(&host, 1).await;
+	host.load("/").await;
+	planted(&host, 1).await;
 	host.close().await;
 }
 
@@ -394,6 +465,8 @@ async fn a_failed_script_costs_its_own_click() {
 	// none at all where the script held the page's thread
 	wait_until(&host, "window.ticks > 5").await;
 	host.quiesce().await;
+	host.claim_faults("script timed out").len().xpect_eq(1);
+	host.claim_faults("dropped").len().xpect_eq(1);
 	fetched_wasm(&mut host).xpect_false();
 	host.close().await;
 }
@@ -410,14 +483,115 @@ async fn a_click_reaches_outwards() {
 }
 
 /// A call only a full runtime answers boots one, which answers the click from
-/// its start.
+/// its start: what the script wrote before the call is written once and what it
+/// spawned is there once.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
 async fn a_call_beyond_it_boots_a_full_runtime() {
 	let mut host = fresh("/scripts").await;
 	fetched_wasm(&mut host).xpect_false();
-	click(&host, "document", "Survey", 1).await;
-	wait_says(&host, "last full").await;
+	click(&host, "document", "Dig a bed", 1).await;
+	// waiting behind the one the runtime boots for
+	click(&host, "document", "Plant", 1).await;
+	host.painted("/scripts").await;
 	fetched_wasm(&mut host).xpect_true();
+	wait_says(&host, "planted 2 beets, last 1 bed").await;
+	host.quiesce().await;
+	says(&host, "planted 2 beets, last 1 bed")
+		.await
+		.xpect_true();
+	host.close().await;
+}
+
+/// A write to a field something else on the page follows is stored, then boots
+/// the runtime which shows it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_write_no_script_shows_boots_a_full_runtime() {
+	let mut host = fresh("/shows").await;
+	fetched_wasm(&mut host).xpect_false();
+	says(&host, "The bed is planted").await.xpect_false();
+	click(&host, "document", "Plant", 1).await;
+	wait_says(&host, "planted 1 beets").await;
+	host.painted("/shows").await;
+	wait_says(&host, "The bed is planted").await;
+	says(&host, "planted 1 beets").await.xpect_true();
+	host.close().await;
+}
+
+/// A package shipping no full runtime counts all the same, and refuses a call
+/// beyond a script's page by name, storing nothing its script wrote.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_package_with_no_full_runtime_refuses_the_call() {
+	let store = ExampleStore::seeded("tests/thin", SEEDED).await;
+	let mut host = BrowserHost::serve(store, "alone.bsx", "").await;
+	host.load("/scripts").await;
+	host.quiesce().await;
+	host.evaluate(
+		"(console.error = (...said) => { document.title = said.join(' '); }, true)",
+	)
+	.await
+	.unwrap();
+	click(&host, "document", "Dig a bed", 1).await;
+	wait_until(
+		&host,
+		"document.title.includes('needs a full runtime, and this package ships \
+		 none for the browser')",
+	)
+	.await;
+	click(&host, "document", "Plant", 1).await;
+	wait_says(&host, "planted 1 beets, last none").await;
+	host.close().await;
+}
+
+/// A click made while a full runtime boots is answered once, by the script
+/// serving the page or by the world that adopts it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_click_made_while_booting_is_answered_once() {
+	let mut host = serve(default()).await;
+	host.load("/full").await;
+	// one at each look at the page, through its whole boot
+	let clicks = Store::<usize>::default();
+	host.painted_with("/full", async |page| {
+		page.evaluate(
+			"([...document.querySelectorAll('button')] \
+			 .find((button) => button.textContent === 'Plant').click(), true)",
+		)
+		.await
+		.unwrap();
+		clicks.set(clicks.get() + 1);
+	})
+	.await;
+	let clicks = clicks.get();
+	wait_says(&host, &format!("planted {clicks} of 10 beets")).await;
+	host.quiesce().await;
+	says(&host, &format!("planted {clicks} of 10 beets"))
+		.await
+		.xpect_true();
+	host.close().await;
+}
+
+/// A full runtime adopts a page a thin one ran and wrote on as it stands, an
+/// island the server filled beside it, once someone reaches for what boots it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_page_it_wrote_on_is_adopted_clean() {
+	let mut host = fresh("/live").await;
+	wait_says(&host, "It is beet season").await;
+	click(&host, "document", "Plant", 2).await;
+	wait_says(&host, "planted 2 beets").await;
+	fetched_wasm(&mut host).xpect_false();
+	// the intent without the gesture, so the editor is not what answers next
+	host.evaluate(&format!(
+		"document.querySelector('[{}]').dispatchEvent(new Event('toggle'))",
+		PreBoot::INTENT
+	))
+	.await
+	.unwrap();
+	host.painted_clean("/live").await;
+	click(&host, "document", "Plant", 1).await;
+	wait_says(&host, "planted 3 beets").await;
 	host.close().await;
 }

@@ -1,16 +1,12 @@
-//! The browser half of the no-code `examples/beetmania` example: a served page
-//! needing a live world boots the runtime the package declares on the same
-//! entry it was rendered by, the world adopts it as it stands, every other
-//! page holds its loader for an intent, and the counter counts again through the world
-//! running in the tab.
+//! The browser half of the no-code `examples/beetmania` example: the counter
+//! counts by the thin runtime its package ships, with no wasm asked for, and
+//! every page holds the loader of the full runtime for an intent, which boots
+//! on the same entry the page was rendered by and adopts it as it stands.
 //!
 //! The site is served exactly as `beet --entry=examples/beetmania` serves it
 //! (the entry resolved through its own fs package store, built through the plain
 //! one-shot path, its declared `<HttpServer>` booting), the harness reading the
-//! url off the listener the entry binds. The page's `<Wasm/>` boots the entry
-//! again in the browser under `--server=dom`; once its `DomHost` paints, a
-//! trusted click on `Ate one` reaches the button's entity, its `bx:click` script
-//! runs in the iframe backend, and the bound count repaints in place.
+//! url off the listener the entry binds.
 //!
 //! Needs the wasm runtime and a browser on PATH:
 //!
@@ -55,24 +51,30 @@ async fn routes() -> Vec<String> {
 	routes
 }
 
+/// The counter counts with no wasm asked for, the page's bindings and scripts
+/// being all a thin runtime shows and answers, and a full runtime booted on it
+/// after reads the count.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn the_counter_counts_in_the_browser() {
 	let mut host = serve_site().await;
 	host.load("/counter").await;
-	// the first paint is the served page
 	host.find_text("Beets eaten today: 0").await;
-	// the boot: the entry resolves through `/package`, its `DomServer` lands the
-	// navigator on this page and adopts it as it stands
-	host.painted_clean("/counter").await;
-	// the loop: a trusted click reaches the world, the script runs, the count
-	// repaints in place
 	host.click_text("Ate one").await;
 	host.find_text("Beets eaten today: 1").await;
 	host.click_text("Ate one").await;
 	host.find_text("Beets eaten today: 2").await;
 	host.click_text("Put one back").await;
 	host.find_text("Beets eaten today: 1").await;
+	host.quiesce().await;
+	host.requested()
+		.iter()
+		.any(|url| url.contains(".wasm"))
+		.xpect_false();
+	host.boot().await.xpect_true();
+	host.painted_clean("/counter").await;
+	host.click_text("Ate one").await;
+	host.find_text("Beets eaten today: 2").await;
 	host.close().await;
 }
 
@@ -96,6 +98,7 @@ async fn a_pinned_scheme_tints_the_browser() {
 	};
 	tinted(&host).await;
 	// the world opens at the page's own url, its query included
+	host.boot().await.xpect_true();
 	host.painted("/counter?color-scheme=dark").await;
 	tinted(&host).await;
 	host.close().await;
@@ -103,18 +106,18 @@ async fn a_pinned_scheme_tints_the_browser() {
 
 /// A click on the header's scheme toggle is its user changing their mind,
 /// so it gives up the page's `?color-scheme` pin: the scheme it sets shows
-/// at once, the address and the body lose the pin, and the next page wears
-/// the scheme set with no pin at all, before anything boots and with nothing
-/// asked of the service worker.
+/// as the world the click boots answers it, the address and the body lose the
+/// pin, and the next page wears the scheme set with no pin at all and with
+/// nothing asked of the service worker.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn the_toggle_gives_up_a_pinned_scheme() {
 	let mut host = serve_site().await;
 	host.load("/counter?color-scheme=dark").await;
-	host.painted("/counter?color-scheme=dark").await;
 	host.find("html.dark-scheme").await;
 	// auto, its user having set none, to light
 	host.click("[data-color-scheme-toggle]").await.unwrap();
+	host.painted("/counter?color-scheme=dark").await;
 	host.find("html.light-scheme").await;
 	host.find("body:not(.dark-scheme)").await;
 	host.evaluate("location.search")
@@ -132,32 +135,25 @@ async fn the_toggle_gives_up_a_pinned_scheme() {
 	host.close().await;
 }
 
-/// The conformance probe over the whole site: every route whose page needs a
-/// live world is adopted by the world that boots on it with nothing replaced
-/// or patched, every other holds its loader until its user reaches for the
-/// header's scheme toggle, both from the one layout,
-/// and the served chrome keeps working through the boot (the sidebar's menu
-/// button binds its own script to the served node, which adoption keeps).
+/// No route of the site boots anything on load, each holding its loader, from
+/// the one layout. The page a user may have written on is adopted with nothing
+/// replaced or patched, and the served chrome keeps working through the boot
+/// (the sidebar's menu button binds its own script to the served node, which
+/// adoption keeps).
 #[beet_core::test(timeout_ms = 600_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn every_route_adopts_untouched() {
 	let mut host = serve_site().await;
 	let routes = routes().await;
 	routes.len().xpect_greater_than(3);
-	let mut booted = Vec::new();
 	for route in &routes {
 		host.load(route).await;
-		if host.boots_on_load().await {
-			host.painted_clean(route).await;
-			booted.push(route.clone());
-		}
+		host.boots_on_load().await.xpect_false();
 	}
-	// the counter's stored document and scripts boot it, and the prose of
-	// the rest boots nothing on load
-	booted.xpect_eq(vec!["/counter".to_string()]);
 	// the served menu button's own script survives the boot: a click still
 	// flips the rail
 	host.load("/counter").await;
+	host.boot().await.xpect_true();
 	host.painted_clean("/counter").await;
 	let rail = host.find("#sidebar").await;
 	let hidden = rail.get_attribute("aria-hidden").await.unwrap();

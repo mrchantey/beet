@@ -251,6 +251,17 @@ impl SignInHost {
 		self.host.close().await;
 	}
 
+	/// The partition of the site's tables its pages show, a visitor's none.
+	async fn opened(&self) -> Value {
+		self.host
+			.evaluate(&format!(
+				"localStorage.getItem('{}sign-in')",
+				PaintReplica::PARTITION
+			))
+			.await
+			.unwrap()
+	}
+
 	/// The titles of the beats in the user's repo.
 	async fn beats(&self) -> Vec<String> {
 		Self::beats_of(self.pds.repo(&self.pds.did).await).await
@@ -288,6 +299,8 @@ async fn a_person_signs_in_writes_and_signs_out(driver: Driver) {
 	))]);
 	host.reload().await;
 	host.wait_for(&format!("Signed in as {HANDLE}")).await;
+	let did = host.pds.did.to_string();
+	host.opened().await.xpect_eq(Value::str(did));
 
 	host.click_text("Add kick").await;
 	host.wait_for("beat kick").await;
@@ -295,6 +308,7 @@ async fn a_person_signs_in_writes_and_signs_out(driver: Driver) {
 
 	host.click_text("Sign out").await;
 	host.wait_for_absence("Signed in as").await;
+	host.opened().await.xpect_eq(Value::Null);
 	host.shows("beat kick").await.xpect_false();
 	host.reload().await;
 	host.wait_for("Sign in").await;

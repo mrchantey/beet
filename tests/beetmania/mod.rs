@@ -20,6 +20,13 @@ use beet::prelude::*;
 /// absent, so its spread is skipped, exactly as a lean serve build would.
 pub async fn build_site(world: &mut World) -> Entity {
 	world.insert_resource(pkg_config!());
+	// beet's binary, whose graph says what the browser runtime the entry
+	// declares does build
+	world.spawn(
+		crate_registration!()
+			.with_graph(&[("web_ui", &["web"]), ("web", &[])])
+			.with_skip_prefix(),
+	);
 	let store = BlobStore::new(FsStore::new(
 		AbsPath::new_workspace_rel("examples/beetmania").unwrap(),
 	));

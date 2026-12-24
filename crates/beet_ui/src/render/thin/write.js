@@ -34,6 +34,16 @@ const valueOf = (row, subject) => {
 	return set === undefined ? subject.default : lay(subject.default, set);
 };
 
+/** A value with `change` made to each it holds. */
+const mapEach = (value, change) =>
+	Array.isArray(value)
+		? value.map(change)
+		: typeof value === "object" && value
+		? Object.fromEntries(
+			Object.entries(value).map(([key, value]) => [key, change(value)]),
+		)
+		: value;
+
 /** A value a script passed, in its wire form. */
 const fromScript = (value) => {
 	if (typeof value === "number" && !Number.isSafeInteger(value)) {
@@ -42,26 +52,12 @@ const fromScript = (value) => {
 		if (Number.isInteger(value) || !/^-?\d+\.\d+$/.test(text)) throw ESCALATE;
 		return { $type: FLOAT, value: text };
 	}
-	return Array.isArray(value)
-		? value.map(fromScript)
-		: typeof value === "object" && value
-		? Object.fromEntries(
-			Object.entries(value).map(([key, value]) => [key, fromScript(value)]),
-		)
-		: value ?? null;
+	return mapEach(value ?? null, fromScript);
 };
 
 /** A value as a script reads it, a float its number. */
 const toScript = (value) =>
-	isFloat(value)
-		? +value.value
-		: Array.isArray(value)
-		? value.map(toScript)
-		: isMap(value)
-		? Object.fromEntries(
-			Object.entries(value).map(([key, value]) => [key, toScript(value)]),
-		)
-		: value;
+	isFloat(value) ? +value.value : mapEach(value, toScript);
 
 /**
  * `value` with `to` at a path of keys, a missing or null parent made a map.
@@ -77,6 +73,14 @@ const assign = (value, path, to) => {
 	const all = steps(path);
 	if (!all.length) throw ESCALATE;
 	return set(value, all);
+};
+
+/** Whether a change at one path is a change at another, either within the other. */
+const overlaps = (left, right) => {
+	const [one, other] = [left, right].map((path) =>
+		["", ...steps(path), ""].join(".")
+	);
+	return one.startsWith(other) || other.startsWith(one);
 };
 
 /** Whether two values are one. */
@@ -156,7 +160,6 @@ const changeMember = (text, name, change, pad = "\n") => {
  * `undefined`: `undefined` where nothing is left of it.
  */
 const putRow = (file, table, key, row) => {
-	if (file !== undefined && !file.endsWith("}\n")) throw ESCALATE;
 	const text = changeMember(
 		file?.slice(0, -1),
 		table,
@@ -181,14 +184,13 @@ const putRow = (file, table, key, row) => {
 const commit = (file, upstream, now, changes) => {
 	const tables = file && JSON.parse(file);
 	const put = changes.reduce((text, [subject, writes]) => {
-		const patch = patchOf(tables?.[PATCHES]?.[subject.key], subject);
-		const base = subject.default;
+		const row = tables?.[PATCHES]?.[subject.key];
 		const value = writes.reduce(
 			(value, [path, to]) => assign(value, path, fromScript(to)),
-			patch === undefined ? base : lay(base, patch),
+			valueOf(row, subject),
 		);
-		const set = difference(value, base);
-		if (set === patch || (set && patch && isSame(set, patch))) return text;
+		const set = difference(value, subject.default);
+		if (isSame(set, patchOf(row, subject))) return text;
 		return putRow(
 			text,
 			PATCHES,

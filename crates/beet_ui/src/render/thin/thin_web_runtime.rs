@@ -49,13 +49,12 @@ impl ThinWebRuntime {
 					("GLOBAL", PreBoot::GLOBAL),
 					("RECORDS", RecordsChannel::NAME),
 					("WRITTEN", RecordsChannel::WRITTEN),
-					("REPLICA", PaintReplica::PREFIX),
 					("UPSTREAM", UpstreamRecord::COLLECTION.as_str()),
 					("BLOBS", IndexedDbProtocol::OBJECT_STORE),
 					("FILE", JsonTableStore::FILE),
+					("EXTENSION", JsonTableStore::EXTENSION),
 					("SANDBOX", ScriptSandbox::SANDBOX),
 					("READY", ScriptSandbox::READY),
-					("TARGET", "target"),
 				]),
 				ThinWebRuntime::value_names(),
 				format!(
@@ -83,6 +82,7 @@ impl ThinWebRuntime {
 					("GLOBAL", PreBoot::GLOBAL),
 					("TABLE", PageTable::SCRIPT_TYPE),
 					("REPLICA", PaintReplica::PREFIX),
+					("PARTITION", PaintReplica::PARTITION),
 				]),
 				ThinWebRuntime::value_names(),
 				js_ext::compact(include_str!("value.js")),
@@ -120,12 +120,8 @@ mod test {
 	/// The length of `text`, and compressed as a server sends it.
 	fn weigh(text: &str) -> (usize, usize) {
 		let mut sent = Vec::new();
-		brotli::BrotliCompress(
-			&mut text.as_bytes(),
-			&mut sent,
-			&default(),
-		)
-		.unwrap();
+		brotli::BrotliCompress(&mut text.as_bytes(), &mut sent, &default())
+			.unwrap();
 		(text.len(), sent.len())
 	}
 
@@ -162,7 +158,8 @@ mod test {
 		};
 		let mut expected = Vec::new();
 		for case in items.iter() {
-			let mut answer = value!({ "name": (case.get("name").unwrap().clone()) });
+			let mut answer =
+				value!({ "name": (case.get("name").unwrap().clone()) });
 			for (from, name) in
 				[("expect", "value"), ("escalates", "escalates")]
 			{
@@ -276,9 +273,7 @@ mod test {
 		conform(
 			include_str!("conformance/difference.json"),
 			"({ value, base }) => difference(value, base)",
-			|case| {
-				given(case, "value").diff(&given(case, "base")).map(wire)
-			},
+			|case| given(case, "value").diff(&given(case, "base")).map(wire),
 		)
 		.await;
 	}
@@ -318,8 +313,9 @@ mod test {
 			.unwrap()
 			.into_serde::<UpstreamRecord>()
 			.unwrap();
-		let records = Records::user(JsonTableStore::over(blobs.clone()).unwrap())
-			.with_upstream(upstream);
+		let records =
+			Records::user(JsonTableStore::over(blobs.clone()).unwrap())
+				.with_upstream(upstream);
 		let started = Timestamp::now();
 		for change in field("changes").as_list().unwrap() {
 			let [subject, writes] = change.as_list().unwrap().as_slice() else {
@@ -343,7 +339,8 @@ mod test {
 				if let Some(set) = stored.clone() {
 					value.merge(set);
 				}
-				let path = FieldPath::parse(path.as_str().unwrap()).into_inner();
+				let path =
+					FieldPath::parse(path.as_str().unwrap()).into_inner();
 				value.set_path(&path, to.clone()).unwrap();
 				match value.diff(&default) {
 					set if set == stored => {}
@@ -358,9 +355,13 @@ mod test {
 		let written = field("written").to_string();
 		text.lines()
 			.map(|line| {
-				let stamp = line.trim().strip_prefix("\"written\": \"")
+				let stamp = line
+					.trim()
+					.strip_prefix("\"written\": \"")
 					.and_then(|line| line.strip_suffix('"'));
-				match stamp.map(|stamp| (stamp, Timestamp::parse_rfc3339(stamp).unwrap())) {
+				match stamp.map(|stamp| {
+					(stamp, Timestamp::parse_rfc3339(stamp).unwrap())
+				}) {
 					Some((stamp, time)) if time >= started => {
 						line.replace(stamp, &written)
 					}

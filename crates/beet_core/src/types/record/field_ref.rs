@@ -42,7 +42,12 @@ pub struct FieldRef {
 }
 
 fn on_add(mut world: DeferredWorld, cx: HookContext) {
-	if !world.entity(cx.entity).contains::<Value>() {
+	// an attribute holds a null until something fills it
+	if world
+		.entity(cx.entity)
+		.get::<Value>()
+		.is_none_or(Value::is_null)
+	{
 		let this = world.entity(cx.entity).get::<FieldRef>().unwrap();
 		// only a literal default seeds synchronously; a computed policy is
 		// resolved by the commit path, which has an executor.

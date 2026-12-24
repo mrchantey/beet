@@ -346,7 +346,8 @@ impl Plugin for StorePlugin {
 		// a user's tables tell the origin's other runtimes what lands, and
 		// the next page what to paint
 		#[cfg(all(target_arch = "wasm32", feature = "std", feature = "json"))]
-		app.add_observer(paint_user_tables::<TableStore>)
+		app.init_resource::<PaintClaims>()
+			.add_observer(paint_user_tables::<TableStore>)
 			.add_observer(paint_user_tables::<UserTableStore>)
 			.add_observer(paint_user_tables::<HomeTableStore>);
 

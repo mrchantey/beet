@@ -1,0 +1,15 @@
+<!--
+A package shipping the thin runtime and no full one: its pages show and answer
+what a script can, and a call beyond that is refused.
+-->
+<Package name="thin-alone" version="0.1.0">
+	<Runtime name="beet-thin" platform="thin-web"/>
+</Package>
+<CallOnReady {(HttpServer, SweepDescendants)}>
+	<IndexedDbStore bx:cfg="feature:web" db_name="beet-test-thin" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<Router {Layout(Document("templates/Shell.bsx"))}>
+		<ServeRuntimes/>
+		<ServeScriptSandbox/>
+		<Route path="scripts" {ScenePage{document:"scripts.bsx"}}/>
+	</Router>
+</CallOnReady>

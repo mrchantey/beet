@@ -15,6 +15,11 @@ impl PaintReplica {
 	/// What every item's key starts with.
 	pub const PREFIX: &'static str = "beet:replica:";
 
+	/// What the key of the item naming the partition of a database its user's
+	/// records are in starts with, the database's name after it. There while
+	/// an account is signed in, a visitor's records being in none.
+	pub const PARTITION: &'static str = "beet:partition:";
+
 	/// The longest row copied, `localStorage` being read whole and before the
 	/// page paints. A longer one shows once the store itself is read.
 	pub const MAX_BYTES: usize = 4096;
@@ -50,6 +55,25 @@ impl PaintReplica {
 	#[cfg(all(target_arch = "wasm32", feature = "std"))]
 	fn storage() -> Option<web_sys::Storage> {
 		web_sys::window()?.local_storage().ok().flatten()
+	}
+
+	/// Name `partition` as where `database` keeps its user's records, telling
+	/// every page of the origin where it was another.
+	#[cfg(all(target_arch = "wasm32", feature = "std"))]
+	fn open(database: &str, partition: Option<&PartitionId>) {
+		let Some(storage) = Self::storage() else {
+			return;
+		};
+		let item = format!("{}{database}", Self::PARTITION);
+		let partition = partition.map(PartitionId::as_str);
+		if storage.get_item(&item).ok().flatten().as_deref() == partition {
+			return;
+		}
+		match partition {
+			Some(partition) => storage.set_item(&item, partition).ok(),
+			None => storage.remove_item(&item).ok(),
+		};
+		RecordsChannel::announce();
 	}
 
 	/// Keep `row` at `place`, or nothing for `None`. An item that cannot be
@@ -284,11 +308,14 @@ pub struct PaintedTableStore {
 	inner: TableStore,
 	/// What the page claims.
 	claims: Arc<PaintClaims>,
+	/// The partition of the declared tables these are, ie a signed-in
+	/// account's.
+	partition: Option<PartitionId>,
 }
 
 /// On an entity holding a [`PaintedTableStore`]: the
-/// [identity](TableStore::identity) of the store it is, so a store landing in
-/// its place is told from it.
+/// [identity](TableStore::identity) of the store landed there, so one landing
+/// in its place is told from it.
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
 #[derive(Debug, Clone, PartialEq, Eq, Component)]
 pub(crate) struct PaintedTables(usize);
@@ -306,16 +333,72 @@ impl PaintedTableStore {
 		Self {
 			inner,
 			claims: Arc::new(claims),
+			partition: None,
 		}
 	}
 
+	/// Whether `store`, designated a user's in `world`, is yet to be landed as
+	/// one of these, which lands it again. Never in a world holding no
+	/// [`PaintClaims`], which lands none.
+	pub fn is_due(world: &World, store: &TableStore) -> bool {
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+				// a worker writes none of them, and has no page's storage to
+				// tell what one copied
+				web_sys::window().is_some()
+					&& world.contains_resource::<PaintClaims>()
+					&& store.provider().painted().is_none()
+			} else {
+				let _ = (world, store);
+				false
+			}
+		}
+	}
+
+	/// Land the tables on `entity` as these, or where they are already, name
+	/// them as the ones the origin's pages show and bring their copies up to
+	/// date.
+	///
+	/// A database of the browser's is [reconciled](Self::reconcile) as it
+	/// lands. Any other has its rows judged as they are written, since it may
+	/// be far away, and an account's space lists no tables to go through.
+	#[cfg(all(target_arch = "wasm32", feature = "std"))]
+	fn land(mut entity: EntityWorldMut, claims: PaintClaims) {
+		let Some(store) = entity.get::<TableStore>().cloned() else {
+			return;
+		};
+		if Self::is_due(entity.world(), &store) {
+			entity.insert(TableStore::new(Self::new(store, claims)));
+			return;
+		}
+		let landed = PaintedTables(store.identity());
+		let Some(painted) = store.provider().painted() else {
+			return;
+		};
+		if entity.get::<PaintedTables>() == Some(&landed) {
+			return;
+		}
+		entity.insert(landed);
+		let Some(database) = painted.browser_database() else {
+			return;
+		};
+		if entity.contains::<UserTableStore>() {
+			PaintReplica::open(&database, painted.partition.as_ref());
+		}
+		entity
+			.run_async(async move |_| -> Result { painted.reconcile().await });
+	}
+
 	/// The name its rows' places start with: the browser's database keeping
-	/// them, or where they are kept otherwise.
+	/// them, `<database>@<partition>` in one, or where they are kept otherwise.
 	fn database(&self) -> SmolStr {
-		self.inner
-			.provider()
-			.browser_database()
-			.unwrap_or_else(|| self.inner.describe().into())
+		match (self.browser_database(), &self.partition) {
+			(Some(database), Some(partition)) => {
+				format!("{database}@{partition}").into()
+			}
+			(Some(database), None) => database,
+			(None, _) => self.inner.describe().into(),
+		}
 	}
 
 	/// Every row of these tables copied where it belongs as the page is
@@ -330,10 +413,8 @@ impl PaintedTableStore {
 		let mut copies = Vec::new();
 		let database = self.database();
 		for table in self.inner.tables().await? {
-			for row in self
-				.inner
-				.scan_all(table.as_str(), Scan::default())
-				.await?
+			for row in
+				self.inner.scan_all(table.as_str(), Scan::default()).await?
 			{
 				copies.push((
 					PaintReplica::place(&database, &table, row.key()),
@@ -432,51 +513,34 @@ impl PaintedTableStore {
 	}
 }
 
-/// Wrap the tables landing on an entity designated its user's or their home,
-/// whichever of the two lands last. Installed in a browser alone, where a page
-/// outlives its runtime and another tab may show what this one writes, and
-/// does nothing in a worker, which writes none of them and has no page's
-/// storage to tell what one copied.
-///
-/// A database of the browser's is [reconciled](PaintedTableStore::reconcile) as
-/// it lands. Any other has its rows judged as they are written, since it may be
-/// far away, and an account's space lists no tables to go through.
+/// Land the tables of an entity designated its user's or their home as a
+/// [`PaintedTableStore`], whichever of the two lands last. Installed in a
+/// browser alone, where a page outlives its runtime and another tab may show
+/// what this one writes.
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
 pub(crate) fn paint_user_tables<T: Component>(
 	ev: On<Insert<T>>,
 	mut commands: Commands,
 	stores: Query<
-		(&TableStore, Option<&PaintedTables>),
-		Or<(With<UserTableStore>, With<HomeTableStore>)>,
+		(),
+		(
+			With<TableStore>,
+			Or<(With<UserTableStore>, With<HomeTableStore>)>,
+		),
 	>,
-	claims: Option<Res<PaintClaims>>,
+	claims: Res<PaintClaims>,
 	registry: Res<AppTypeRegistry>,
 	def_ids: Res<DefIds>,
 ) -> Result {
-	if web_sys::window().is_none() {
+	if !stores.contains(ev.entity) {
 		return OK;
 	}
-	let Ok((store, painted)) = stores.get(ev.entity) else {
-		return OK;
-	};
-	if painted.is_some_and(|painted| painted.0 == store.identity()) {
-		return OK;
-	}
-	let claims = claims
-		.map(|claims| claims.clone())
-		.unwrap_or_default()
-		.with_registry(&registry.read(), &def_ids)?;
-	let is_local = store.provider().browser_database().is_some();
-	let painted = PaintedTableStore::new(store.clone(), claims);
-	let store = TableStore::new(painted.clone());
+	let claims = claims.clone().with_registry(&registry.read(), &def_ids)?;
 	commands
 		.entity(ev.entity)
-		.try_insert((PaintedTables(store.identity()), store));
-	if is_local {
-		commands.queue_async_local(async move |_: AsyncWorld| -> Result {
-			painted.reconcile().await
+		.queue_silenced(move |entity: EntityWorldMut| {
+			PaintedTableStore::land(entity, claims)
 		});
-	}
 	OK
 }
 
@@ -509,10 +573,20 @@ impl TableProvider for PaintedTableStore {
 		Box::new(self.clone())
 	}
 
-	/// A partition is no part of what a page shows, so it is copied nowhere.
 	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
-		self.inner.provider().partition(id)
+		Self {
+			inner: self.inner.partition(id)?,
+			claims: self.claims.clone(),
+			partition: Some(match &self.partition {
+				Some(parent) => parent.join(id),
+				None => id.clone(),
+			}),
+		}
+		.xmap(|painted| Box::new(painted) as Box<dyn TableProvider>)
+		.xok()
 	}
+
+	fn painted(&self) -> Option<PaintedTableStore> { Some(self.clone()) }
 
 	fn supports(&self, capability: Capability) -> bool {
 		self.inner.supports(capability)
@@ -672,6 +746,22 @@ mod test {
 			&key,
 			Some(&StoredRow::new(key.clone(), row).unwrap()),
 		)
+	}
+
+	/// A layer over tables that copy is one, a signed-in user's home told of
+	/// each write to sync it, or it would be landed as another over them.
+	#[beet_core::test]
+	fn a_layer_over_them_copies() {
+		let tables = TableStore::new(PaintedTableStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			claims(),
+		));
+		TableWrites::of(tables)
+			.0
+			.provider()
+			.painted()
+			.is_some()
+			.xpect_true();
 	}
 
 	/// A row is copied or marked and never both, by whether the page shows
@@ -901,5 +991,33 @@ mod browser_test {
 		}
 		page.store_remove().await.unwrap();
 		copies(name).await.xpect_eq(default());
+	}
+
+	/// A partition is copied under a name of its own, by what the tables it is
+	/// of are, so neither brings the other's copies up to date as its own.
+	#[beet_core::test(browser)]
+	async fn a_partition_is_copied_apart() {
+		let name = "beet-test-painted-partition";
+		let account = "did:plc:xfhml5eyathkdgloyiresv4d";
+		let row = patch(COUNTER, 1);
+		let visitor = TableStore::new(painted(name, &[COUNTER]));
+		let tables = visitor.partition(account).unwrap();
+		tables
+			.put(PATCHES.as_str(), row.clone(), Precondition::Any)
+			.await
+			.unwrap();
+		copies(name).await.xpect_eq(default());
+		let within = format!("{name}@{account}");
+		copies(&within).await.xpect_eq((keys(&[&row]), default()));
+		visitor
+			.provider()
+			.painted()
+			.unwrap()
+			.reconcile()
+			.await
+			.unwrap();
+		copies(&within).await.xpect_eq((keys(&[&row]), default()));
+		tables.store_remove().await.unwrap();
+		copies(&within).await.xpect_eq(default());
 	}
 }

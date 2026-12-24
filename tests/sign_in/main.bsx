@@ -19,7 +19,7 @@ server does.
 <Collection name="org.beet.profile" from="home" key="literal:self"/>
 <CallOnReady {(HttpServer, DomServer, SweepDescendants)}>
 	<RequireCfg cfg="feature:tui || feature:web"/>
-	<LocalStorageStore store_name="sign-in" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<IndexedDbStore db_name="sign-in" {(JsonTableStore{path:".records"}, UserTableStore)}/>
 	<Router {Layout(Document("templates/Shell.bsx"))}>
 		<Route path="package" {ServePackage}/>
 		<ServeRuntimes/>

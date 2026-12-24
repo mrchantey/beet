@@ -15,11 +15,8 @@ use beet_net::prelude::*;
 #[derive(SystemParam)]
 pub(super) struct PageRecords<'w, 's> {
 	origins: FieldOriginQuery<'w, 's>,
-	fields: Query<
-		'w,
-		's,
-		(&'static FieldRef, &'static Value, Has<SourceFieldRef>),
-	>,
+	fields:
+		Query<'w, 's, (&'static FieldRef, &'static Value, Has<SourceFieldRef>)>,
 	/// Each record kept by nothing but its place in the page.
 	records: Query<
 		'w,
@@ -228,14 +225,14 @@ impl PageRecords<'_, '_> {
 		builder: &TableBuilder,
 		entity: Entity,
 		value: &Value,
-	) -> Option<(NodePath, PageSlot, SmolStr)> {
+	) -> Option<(NodePath, BoundSlot, SmolStr)> {
 		if self.elements.get(entity).is_ok() {
 			return None;
 		}
 		let place = builder.nodes.place(entity)?;
 		(
 			place.path.clone()?,
-			PageSlot::Text {
+			BoundSlot::Text {
 				offset: place.offset as u32,
 			},
 			value.to_string().into(),
@@ -250,7 +247,7 @@ impl PageRecords<'_, '_> {
 		builder: &TableBuilder,
 		element: Entity,
 		bound: Entity,
-	) -> Option<(NodePath, PageSlot, SmolStr)> {
+	) -> Option<(NodePath, BoundSlot, SmolStr)> {
 		let view = self.elements.get(element).ok()?;
 		let attribute = view
 			.attributes
@@ -263,8 +260,7 @@ impl PageRecords<'_, '_> {
 			.attributes
 			.iter()
 			.filter(|attribute| attribute.key() == name)
-			.count()
-			> 1;
+			.count() > 1;
 		if is_state || is_repeated {
 			return None;
 		}
@@ -295,7 +291,7 @@ impl PageRecords<'_, '_> {
 		};
 		(
 			node,
-			PageSlot::Attribute {
+			BoundSlot::Attribute {
 				name: name.into(),
 				classes,
 			},
@@ -383,9 +379,11 @@ impl PageRecords<'_, '_> {
 			.nodes
 			.place(handler.host)
 			.and_then(|place| place.path.clone());
-		// a page whose router serves no sandbox has a full runtime run them
-		let is_sandboxed = builder.table.sandbox.is_some();
-		let (Some(node), true) = (node, config.world && is_sandboxed) else {
+		// a page whose router serves no sandbox, or whose tab keeps its user's
+		// records where no script reads, has a full runtime run them
+		let table = &builder.table;
+		let is_served = table.sandbox.is_some() && table.store.is_some();
+		let (Some(node), true) = (node, config.world && is_served) else {
 			builder.needs_full = true;
 			return;
 		};

@@ -86,6 +86,12 @@ impl<L: TableLayer> TableProvider for LayeredTables<L> {
 	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
 		Ok(Box::new(Self(self.0.partition(id)?)))
 	}
+	/// The tables beneath where they copy what is written, every write of
+	/// this layer passing them.
+	#[cfg(feature = "json")]
+	fn painted(&self) -> Option<PaintedTableStore> {
+		self.0.inner().provider().painted()
+	}
 	/// Whatever the tables beneath do, but for sql, whose writes would pass
 	/// the layer by.
 	fn supports(&self, capability: Capability) -> bool {

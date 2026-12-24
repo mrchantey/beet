@@ -130,7 +130,8 @@ pub fn Wasm(
 	let boot = page.boot(runtime.as_ref())?;
 	let loader = match &boot.runtime {
 		Some(runtime) => {
-			let package = package.map(|url| Url::coerce(mounted(&url.to_string())));
+			let package =
+				package.map(|url| Url::coerce(mounted(&url.to_string())));
 			let server = server.as_deref().map(ServerFilter::new);
 			let watch = store_changes.served();
 			let source_origin = page.commits_files();
@@ -160,7 +161,9 @@ pub fn Wasm(
 					..BootstrapConfig::get().served_launch()
 				},
 			};
-			runtime.loader(&launch, &route, page_mount.as_ref())?.xsome()
+			runtime
+				.loader(&launch, &route, page_mount.as_ref())?
+				.xsome()
 		}
 		None => None,
 	};
@@ -246,8 +249,12 @@ impl PageRuntime {
 		mount: Option<&UrlMount>,
 	) -> Result<PageLoader> {
 		let url = |file: &str, cid: &Option<Cid>| {
-			let url =
-				Self::file_url(&self.name, Platform::Browser, file, cid.as_ref());
+			let url = Self::file_url(
+				&self.name,
+				Platform::Browser,
+				file,
+				cid.as_ref(),
+			);
 			mount.map(|mount| mount.rebased(&url)).unwrap_or(url)
 		};
 		let src = url(Platform::WASM, &self.wasm);
@@ -374,7 +381,9 @@ impl PageRuntimeQuery<'_, '_> {
 		self.sandboxes
 			.iter()
 			.find(|(entity, _)| {
-				self.parents.iter_ancestors(*entity).any(|ancestor| ancestor == router)
+				self.parents
+					.iter_ancestors(*entity)
+					.any(|ancestor| ancestor == router)
 			})
 			.map(|(_, sandbox)| sandbox.src.clone())
 			.xok()
@@ -595,7 +604,10 @@ mod test {
 	) -> String {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let loader = runtime.loader(&launch, route, None).unwrap();
-		let root = world.spawn_template(loader.into_snippet(boot)).unwrap().id();
+		let root = world
+			.spawn_template(loader.into_snippet(boot))
+			.unwrap()
+			.id();
 		render(&mut world, root)
 	}
 
@@ -605,8 +617,7 @@ mod test {
 	// queue precedes it, and a page naming no launch carries no bootstrap.
 	#[beet_core::test]
 	fn emits_the_module_loader() {
-		let html =
-			loader(&runtime(), BootPolicy::Immediate, default(), "");
+		let html = loader(&runtime(), BootPolicy::Immediate, default(), "");
 		let module = Cid::raw(b"module");
 		html.as_str()
 			.xpect_contains("<script type=\"module\"")
@@ -623,7 +634,7 @@ mod test {
 			.xnot()
 			.xpect_contains(BootstrapConfig::SCRIPT_TYPE);
 		let pre_boot = html.find(PreBoot::GLOBAL).unwrap();
-		let loader = html.find("type=\"module\"").unwrap();
+		let loader = html.find("<script type=\"module\"").unwrap();
 		pre_boot.xpect_less_than(loader);
 	}
 
@@ -661,7 +672,7 @@ mod test {
 			"<script type=\"application/vnd.beet.bootstrap\">serve --entry=scene_editor.bsx --package=http:examples/ui --server=dom</script>",
 		);
 		let bootstrap = html.find(BootstrapConfig::SCRIPT_TYPE).unwrap();
-		let loader = html.find("type=\"module\"").unwrap();
+		let loader = html.find("<script type=\"module\"").unwrap();
 		bootstrap.xpect_less_than(loader);
 	}
 
@@ -751,10 +762,7 @@ mod page_test {
 		// the binary's own build, which a runtime's crates are read from
 		world.spawn(
 			CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
-				.with_graph(&[
-					("web", &[] as &[&str]),
-					("web_ui", &["web"]),
-				])
+				.with_graph(&[("web", &[] as &[&str]), ("web_ui", &["web"])])
 				.with_skip_prefix(),
 		);
 		let root = test_package::load(&mut world, &store).await;
@@ -891,7 +899,17 @@ mod page_test {
 
 	/// A table as a snapshot reads best.
 	fn shown(table: &PageTable) -> String {
-		json_ext::to_string_pretty(table).unwrap()
+		// the sandbox's address without the digest of what it holds
+		let sandbox = table
+			.sandbox
+			.as_ref()
+			.and_then(|src| src.split('?').next())
+			.map(SmolStr::from);
+		json_ext::to_string_pretty(&PageTable {
+			sandbox,
+			..table.clone()
+		})
+		.unwrap()
 	}
 
 	/// What a page with both runtimes says of `page`.
@@ -948,7 +966,9 @@ mod page_test {
 	async fn a_thin_runtime_alone() {
 		let page = served_page(THIN, "<p>{$record:count=0}</p>").await;
 		table(&page).unwrap().bindings.len().xpect_eq(1);
-		page.xpect_contains(PreBoot::GLOBAL).xnot().xpect_contains(HELD);
+		page.xpect_contains(PreBoot::GLOBAL)
+			.xnot()
+			.xpect_contains(HELD);
 		served_thin(&thin_main(THIN), "<input value=$record:name/>")
 			.await
 			.into_result()
@@ -984,8 +1004,7 @@ mod page_test {
 			Inert,
 		)
 		.await;
-		let released =
-			get(&mut world, root, "/page").await.unwrap_str().await;
+		let released = get(&mut world, root, "/page").await.unwrap_str().await;
 		let released = table(&released).unwrap();
 		PageTable {
 			upstream: released.upstream.clone(),

@@ -8,6 +8,7 @@
     "package": "@did:web:localhost/todos#main",
     "$type": "org.beet.upstream"
   },
+  "sandbox": "/_script-sandbox",
   "subjects": [
     {
       "target": "routes/page.bsx#0/org.beet.core#value",

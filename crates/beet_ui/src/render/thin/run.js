@@ -58,7 +58,8 @@ const runScript = (sandbox, { source, timeout, console: isHeard }, answer) => {
 			};
 			sandbox.post({
 				source,
-				input: { target: TARGET },
+				// the one entity a call may name, a word of the page's own
+				input: { target: "target" },
 				world: true,
 				console: isHeard,
 			});
@@ -72,9 +73,9 @@ const runScript = (sandbox, { source, timeout, console: isHeard }, answer) => {
 
 /**
  * The calls of one event's scripts over the page's subjects: read from the
- * store once, at the first of them, each write kept back and seen by the reads
- * after it. A call only a full runtime can answer ends the run, and is refused
- * where the page `isAlone`, with none to boot.
+ * store once, at the first of them, each write kept back as `[index, path,
+ * value]` and seen by the reads after it. A call only a full runtime can answer
+ * ends the run, and is refused where the page `isAlone`, with none to boot.
  */
 const openRun = (subjects, readTables, isAlone) => {
 	const writes = [];
@@ -86,16 +87,14 @@ const openRun = (subjects, readTables, isAlone) => {
 		});
 		const subject = subjects[index];
 		return writes.reduce(
-			(value, write) =>
-				write.index === index
-					? assign(value, write.path, fromScript(write.value))
-					: value,
+			(value, [other, path, to]) =>
+				other === index ? assign(value, path, fromScript(to)) : value,
 			valueOf((await tables)?.[PATCHES]?.[subject.key], subject),
 		);
 	};
 	const serve = async ({ record, scope }, { op, entity, path, value }) => {
 		const isRead = op === "get_field";
-		if (entity !== TARGET || !record || !(isRead || op === "set_field")) {
+		if (entity !== "target" || !record || !(isRead || op === "set_field")) {
 			throw ESCALATE;
 		}
 		const message = isRead ? record.read : record.write;
@@ -106,7 +105,7 @@ const openRun = (subjects, readTables, isAlone) => {
 		if (isRead) return { status: "ok", value: toScript(read(held, field)) };
 		// one no write can make ends the run here, not at its commit
 		assign(held, field, fromScript(value));
-		writes.push({ index, path: field, value });
+		writes.push([index, field, value]);
 		return { status: "ok" };
 	};
 	return {
