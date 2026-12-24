@@ -1,6 +1,5 @@
 //! The scheduled read of what comail thinks of our sending.
 use crate::prelude::*;
-use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -94,7 +93,7 @@ pub async fn ComailDeliverability(
 	#[field(default = true)]
 	report_paused: bool,
 	cx: ActionContext<Request>,
-) -> Result<Outcome<Request, Response>> {
+) -> Result<Response> {
 	let mail = MailStack::of(&cx.caller).await?;
 	let region = mail.stack.aws_region()?.clone();
 
@@ -141,7 +140,7 @@ pub async fn ComailDeliverability(
 			response["bounced_14d"].as_i64().ok().unwrap_or_default()
 		);
 	}
-	Pass(cx.input).xok()
+	Response::ok().xok()
 }
 
 /// One of the enrolment secrets, failing with the step that fills it.

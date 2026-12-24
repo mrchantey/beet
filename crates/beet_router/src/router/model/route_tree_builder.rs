@@ -138,9 +138,13 @@ impl RouteTreeBuilder<'_, '_> {
 
 	/// Whether `entity` is a route: an action whose entity itself carries a
 	/// [`PathPartial`] that is not a url space root's. A child of a route, ie
-	/// a sequence's step, carries none and is no route.
+	/// a sequence's step, carries none and is no route, nor is an overload
+	/// landed ahead of the action it adapts ([`ActionMeta::is_unset`]), whose
+	/// own landing rebuilds the tree.
 	pub(crate) fn is_route(&self, entity: Entity) -> bool {
-		self.actions.contains(entity)
+		self.actions
+			.get(entity)
+			.is_ok_and(|item| !item.1.is_unset())
 			&& self.paths.get(entity).is_ok_and(|path| !path.is_root)
 	}
 
@@ -164,6 +168,34 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+
+	/// A route joins the tree as its action lands, never on the adapter that
+	/// landed ahead of it: what derives from its pattern (an agent's tool)
+	/// reads the action's metadata whole.
+	#[beet_core::test]
+	fn an_adapter_alone_is_no_route() {
+		let mut world = RouterPlugin.into_world();
+		let router = world.spawn(Router).id();
+		let route = world
+			.spawn((
+				PathPartial::new("double"),
+				route::exchange_overload::<i64, i64, _, _>(),
+				ChildOf(router),
+			))
+			.flush();
+		world.entity(route).contains::<PathPattern>().xpect_false();
+		world.entity_mut(route).insert(Action::<i64, i64>::new_pure(
+			|cx: ActionContext<i64>| (*cx * 2).xok(),
+		));
+		world.flush();
+		world.entity(route).contains::<PathPattern>().xpect_true();
+		world
+			.get::<RouteTree>(router)
+			.unwrap()
+			.flatten()
+			.len()
+			.xpect_eq(1);
+	}
 
 	/// Two readers on one route naming one key with different types are a
 	/// contradiction, refused by the tree build rather than at dispatch.
