@@ -93,6 +93,9 @@ impl WorkbookParser {
 	/// The most cells a workbook's sheets pad to together.
 	pub const MAX_WORKBOOK_CELLS: u64 = 1_000_000;
 
+	/// The attribute holding a workbook's formula that beet does not compute.
+	pub(super) const EXCEL_FORMULA: &str = "data-excel-formula";
+
 	/// The relationship type of a worksheet.
 	const WORKSHEET: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
 	/// The relationship type of the shared strings.
@@ -183,10 +186,14 @@ impl WorkbookParser {
 			}
 			read.push((sheet, size));
 		}
+		let names = read
+			.iter()
+			.map(|(sheet, _)| sheet.name.clone())
+			.collect::<Vec<_>>();
 		let mut body = ReadBody::default();
 		for (sheet, size) in read {
 			body.push(
-				sheet.article(&shared, size),
+				sheet.article(&shared, &names, size),
 				&self.options,
 				&shared.theme,
 			)?;
@@ -564,7 +571,13 @@ impl SheetRead {
 
 	/// The article of this sheet: its table of `size` cells, a merged
 	/// range's covered cells absent.
-	fn article(&self, shared: &WorkbookRead, size: UVec2) -> ReadElement {
+	/// `names` are the workbook's sheets.
+	fn article(
+		&self,
+		shared: &WorkbookRead,
+		names: &[SmolStr],
+		size: UVec2,
+	) -> ReadElement {
 		let mut body = ReadElement::new("tbody");
 		for row in 0..size.y {
 			let mut tr = ReadElement::new("tr");
@@ -572,7 +585,7 @@ impl SheetRead {
 				if self.is_covered(slot) {
 					continue;
 				}
-				tr = tr.with_child(self.cell(shared, slot));
+				tr = tr.with_child(self.cell(shared, names, slot));
 			}
 			body = body.with_child(tr);
 		}
@@ -585,7 +598,12 @@ impl SheetRead {
 	}
 
 	/// The `td` at `slot`.
-	fn cell(&self, shared: &WorkbookRead, slot: UVec2) -> ReadElement {
+	fn cell(
+		&self,
+		shared: &WorkbookRead,
+		names: &[SmolStr],
+		slot: UVec2,
+	) -> ReadElement {
 		let read = self.cells.get(&slot);
 		let format = read
 			.map(|cell| cell.format)
@@ -603,7 +621,13 @@ impl SheetRead {
 			td = td.with_attribute("contenteditable", "false");
 		}
 		if let Some(formula) = read.and_then(|cell| cell.formula.as_ref()) {
-			td = td.with_attribute("data-formula", format!("={formula}"));
+			// one beet has no word for keeps its last value and computes
+			// again in the workbook it is written to
+			let key = match FormulaExpr::from_workbook(formula, names) {
+				Some(_) => html_ext::FORMULA_ATTRIBUTE,
+				None => WorkbookParser::EXCEL_FORMULA,
+			};
+			td = td.with_attribute(key, format!("={formula}"));
 		}
 		let text = read.and_then(|cell| cell.value.clone()).unwrap_or_default();
 		td = match self.link(slot) {

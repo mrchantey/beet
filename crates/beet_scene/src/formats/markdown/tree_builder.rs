@@ -228,6 +228,9 @@ struct MdTreeBuilder<'a> {
 	/// CommonMark does not read as html, already applied whole as markup
 	/// ([`opens_with_bsx_tag`]).
 	in_markup_paragraph: bool,
+	/// Whether the events are the inlines of a table cell holding a formula,
+	/// already taken whole as the cell opened.
+	in_formula: bool,
 	/// The number each open ordered list counts to next, innermost last.
 	list_numbers: Vec<u64>,
 }
@@ -400,6 +403,7 @@ impl<'a> MdTreeBuilder<'a> {
 			fence: None,
 			in_html_block: false,
 			in_markup_paragraph: false,
+			in_formula: false,
 			list_numbers: Vec::new(),
 		}
 	}
@@ -492,6 +496,17 @@ impl<'a> MdTreeBuilder<'a> {
 				self.in_markup_paragraph = false;
 			}
 			_ if self.in_markup_paragraph => {}
+			// a cell led by `=` is a formula, taken as written, since its `*`
+			// and `_` are arithmetic and names and never emphasis
+			Event::Start(Tag::TableCell) if html_ext::is_formula(source) => {
+				self.in_formula = true;
+				self.push_formula(source, range);
+			}
+			Event::End(TagEnd::TableCell) if self.in_formula => {
+				self.in_formula = false;
+				self.handle_end();
+			}
+			_ if self.in_formula => {}
 			Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref info)))
 				if let Some(fence) =
 					Fence::of(info, self.parsers, range.clone())? =>
@@ -598,6 +613,22 @@ impl<'a> MdTreeBuilder<'a> {
 			}
 		}
 		Ok(())
+	}
+
+	/// Opens the cell of the formula `source`, its text the formula until its
+	/// answer is worked out.
+	fn push_formula(&mut self, source: &'a str, range: Range<usize>) {
+		// a pipe ends a cell however it is quoted, so one within is escaped
+		let formula = source.trim().replace("\\|", "|");
+		let mut frame = StackFrame::with_attributes(
+			"td",
+			vec![str_attr(html_ext::FORMULA_ATTRIBUTE, &formula)],
+			range.clone(),
+		);
+		frame
+			.children
+			.push(BsxNode::Text(Spanned::new(formula, range)));
+		self.push(frame);
 	}
 
 	fn handle_start(
@@ -1393,6 +1424,40 @@ mod test {
 		let table = &node_children(wrapper)[0];
 		node_name(table).xpect_eq("table");
 		table
+	}
+
+	/// A cell led by `=` is a formula, kept as written, and an operator in a
+	/// cell is text as it always was.
+	#[beet_core::test]
+	fn formula_cells() {
+		let cells = |row: &str| {
+			let nodes = build(&format!("| A | B |\n|---|---|\n{row}\n"));
+			let table = table_in_wrapper(&nodes[0]);
+			node_children(&node_children(&node_children(table)[1])[0])
+				.iter()
+				.map(|cell| {
+					let children = node_children(cell);
+					children.len().xpect_eq(1);
+					(
+						attr_value(cell, html_ext::FORMULA_ATTRIBUTE)
+							.map(str::to_string),
+						match &children[0] {
+							BsxNode::Text(text) => text.value.clone(),
+							child => format!("<{}>", node_name(child)),
+						},
+					)
+				})
+				.collect::<Vec<_>>()
+		};
+		let formula =
+			|source: &str| (Some(source.to_string()), source.to_string());
+		let text = |text: &str| (None, text.to_string());
+		cells("| =a*b*c | = sum(_x_, `1`) |")
+			.xpect_eq(vec![formula("=a*b*c"), formula("= sum(_x_, `1`)")]);
+		cells(r#"| =a & "\|" & "<b>" | =(1) |"#)
+			.xpect_eq(vec![formula(r#"=a & "|" & "<b>""#), formula("=(1)")]);
+		cells("| == | => |").xpect_eq(vec![text("=="), text("=>")]);
+		cells(r"| \=a | a = b |").xpect_eq(vec![text("=a"), text("a = b")]);
 	}
 
 	#[beet_core::test]
