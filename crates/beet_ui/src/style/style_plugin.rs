@@ -58,14 +58,14 @@ impl Plugin for StylePlugin {
 			.extend_rules(default_element_rules());
 
 		// the cascade, with the fence passes ahead of it: a diagram is drawn
-		// before the highlighter could tokenize it (`DiagramSet`), and
+		// before the highlighter could tokenize it (`DrawSet`), and
 		// the spans and figures both get styled by the one pass. It runs only
 		// where a surface paints what it resolves, so never on the
 		// web, where the browser cascades the stylesheet the server baked
 		app.configure_sets(
 			PostParseTree,
 			(
-				DiagramSet.before(ResolveStylesSet),
+				DrawSet.before(ResolveStylesSet),
 				ResolveStylesSet.run_if(
 					any_with_component::<crate::prelude::SurfaceMetrics>,
 				),
@@ -73,13 +73,25 @@ impl Plugin for StylePlugin {
 		)
 		.add_systems(PostParseTree, resolve_styles.in_set(ResolveStylesSet));
 
+		// a patch's view, its hunks highlighted like any `diff` fence
+		#[cfg(feature = "scene")]
+		{
+			app.install(PatchParser)
+				.register_type::<Patch>()
+				.add_systems(PostParseTree, draw_patches.in_set(DrawSet));
+			app.world_mut()
+				.global_mut()
+				.get_or_init::<RuleSet>()
+				.extend_rules(patch_rules());
+		}
+
 		#[cfg(feature = "mermaid")]
 		{
 			app.install(MermaidParser::default())
 				.register_type::<MermaidDiagram>()
 				.add_systems(
 					PostParseTree,
-					materialize_diagrams.in_set(DiagramSet),
+					materialize_diagrams.in_set(DrawSet),
 				);
 			// the `:root` defaults, so the stylesheet states `--diagram-render:
 			// auto` for a script to read, the cascade always resolves a mode, and
@@ -104,7 +116,7 @@ impl Plugin for StylePlugin {
 			app.init_resource::<SyntaxHighlighting>().add_systems(
 				PostParseTree,
 				apply_syntax_highlighting
-					.after(DiagramSet)
+					.after(DrawSet)
 					.before(ResolveStylesSet),
 			);
 			// register the default theme so `.hl-<capture>` classes emitted by
@@ -134,12 +146,12 @@ impl Plugin for StylePlugin {
 	}
 }
 
-/// The [`PostParseTree`] set diagrams are drawn in, ahead of the syntax
-/// highlighter and [`ResolveStylesSet`]: what a diagram is drawn as is in place
-/// before the highlighter could tokenize it. Empty without the `mermaid`
-/// feature.
+/// The [`PostParseTree`] set a document's drawn forms are built in, a
+/// diagram's picture and a patch's view, ahead of the syntax highlighter and
+/// [`ResolveStylesSet`]: a diagram is drawn before the highlighter could
+/// tokenize its source, and a patch's hunks are in place for it to color.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct DiagramSet;
+pub struct DrawSet;
 
 /// The [`PostParseTree`] set that resolves [`VisualStyle`](crate::style::VisualStyle),
 /// [`LayoutStyle`](crate::style::LayoutStyle), and [`BoxStyle`](crate::style::BoxStyle)

@@ -34,6 +34,7 @@ pub(crate) struct CharcellNodeData<'a> {
 	kitty: Option<&'a KittyImage>,
 	aspect: Option<&'a IntrinsicAspect>,
 	focused: bool,
+	typing: bool,
 }
 
 /// Whether a control's value is nothing typed: a null, or an empty string.
@@ -94,6 +95,10 @@ impl CharcellNodeData<'_> {
 	/// [`Focused`](crate::prelude::ElementState) style state, so the caret paints
 	/// in the same frame focus moves, with no cascade round trip.
 	pub fn is_focused(&self) -> bool { self.focused }
+
+	/// Whether this is a table cell being typed in, whose caret follows its
+	/// text.
+	pub fn is_cell_typed_in(&self) -> bool { self.typing }
 
 	pub fn intrinsic_size(&self) -> UVec2 { self.intrinsic_size.0 }
 	pub fn layout_rect(&self) -> IRect { self.layout_rect.0 }
@@ -410,6 +415,7 @@ pub(crate) struct CharcellQuery<'w, 's> {
 	// itself: a build without a keyboard has nothing to focus.
 	#[cfg(feature = "keyboard")]
 	focused: Query<'w, 's, (), With<Focus>>,
+	cells: Query<'w, 's, (), With<CellEdit>>,
 }
 
 impl CharcellQuery<'_, '_> {
@@ -463,6 +469,7 @@ impl CharcellQuery<'_, '_> {
 			kitty,
 			aspect,
 			focused: self.is_focused(entity),
+			typing: self.cells.contains(entity),
 		})
 	}
 }

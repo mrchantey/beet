@@ -24,11 +24,17 @@ impl Plugin for FormulaPlugin {
 			RecordSync,
 			(calculate_formulas, write_answers)
 				.chain()
+				.in_set(FormulaSet)
 				.after(RecordSyncSet::Seed)
 				.before(RecordSyncSet::Write),
 		);
 	}
 }
+
+/// The systems of [`RecordSync`] that work formulas out and write what they
+/// answer.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub(super) struct FormulaSet;
 
 /// A table cell that computes: its own `data-formula`, else its column's.
 ///
@@ -112,6 +118,25 @@ impl Formulas {
 		Some(&self.tables[table].cells[cell].value)
 	}
 
+	/// Whether `cell` computes its column's formula where it has none of its
+	/// own.
+	pub(super) fn is_column_computed(&self, cell: Entity) -> bool {
+		self.cells.get(&cell).is_some_and(|(table, cell)| {
+			let table = &self.tables[*table];
+			let slot = table.cells[*cell].place.start;
+			table.column_formula(slot).is_some()
+		})
+	}
+
+	/// Has `cell` say its formula's answer again, its text written over since.
+	pub(super) fn rewrite(&mut self, cell: Entity) {
+		if let Some((table, cell)) = self.cells.get(&cell)
+			&& let Some(formula) = self.tables[*table].cells[*cell].formula
+		{
+			self.unwritten.push(formula);
+		}
+	}
+
 	/// The formula of `cell` as a workbook writes it, without the `=`: its own
 	/// text where that says the same there, else its names as slots, and
 	/// `None` where a workbook has no formula saying the same. `sheets` is the
@@ -180,12 +205,7 @@ impl Formulas {
 				// one of its own
 				let formula = match &cell.source {
 					Some(source) => Some((cell.place.entity, source.clone())),
-					None if table.body().contains(&slot.y) => table
-						.column_formulas
-						.get(slot.x as usize)
-						.cloned()
-						.flatten(),
-					None => None,
+					None => table.column_formula(slot).cloned(),
 				};
 				let Some((author, source)) = formula else {
 					continue;
@@ -538,6 +558,7 @@ struct FormulaReader<'w, 's> {
 	tree: RenderTreeQuery<'w, 's>,
 	values:
 		Query<'w, 's, &'static Value, (Without<Element>, Without<Attribute>)>,
+	edits: Query<'w, 's, &'static CellEdit>,
 }
 
 /// Where an entity is in its document.
@@ -700,6 +721,10 @@ impl FormulaReader<'_, '_> {
 	/// What a person reading `cell` takes it to hold: its one text or typed
 	/// value, a checkbox or a control alone in it, else its words.
 	fn value(&self, cell: Entity) -> FormulaResult {
+		// a draft is not yet what the cell holds
+		if let Ok(edit) = self.edits.get(cell) {
+			return FormulaValue::from_value(edit.committed());
+		}
 		let mut texts = Vec::new();
 		let mut controls = Vec::new();
 		for entity in self.tree.iter_descendants_inclusive_depth_first(cell) {
@@ -974,6 +999,8 @@ struct FormulaCells<'w, 's> {
 	>,
 	elements: ElementQueryMut<'w, 's>,
 	attributes: Query<'w, 's, &'static Attributes>,
+	/// The cells being typed in, whose text is no answer's to write.
+	edits: Query<'w, 's, (), With<CellEdit>>,
 	/// The attributes a formula wrote, and no author.
 	derived: Query<'w, 's, &'static Attribute, With<Derived>>,
 }
@@ -983,6 +1010,19 @@ impl FormulaCells<'_, '_> {
 	const ERROR_ATTRIBUTES: [&'static str; 2] = ["title", "aria-invalid"];
 
 	fn write(&mut self, cell: Entity, answer: &FormulaResult) {
+		if !self.edits.contains(cell) {
+			self.write_text(cell, answer);
+		}
+		match answer {
+			Ok(_) => self.clear_error(cell),
+			Err(error) => {
+				self.write_error(cell, "title", error.to_string());
+				self.write_error(cell, "aria-invalid", "true".into());
+			}
+		}
+	}
+
+	fn write_text(&mut self, cell: Entity, answer: &FormulaResult) {
 		let value = match answer {
 			Ok(value) => value.clone().into_value(),
 			Err(error) => Value::str(error.code().as_str()),
@@ -1014,13 +1054,6 @@ impl FormulaCells<'_, '_> {
 					self.commands.entity(cell).despawn_related::<Children>();
 				}
 				self.commands.entity(cell).with_child(value);
-			}
-		}
-		match answer {
-			Ok(_) => self.clear_error(cell),
-			Err(error) => {
-				self.write_error(cell, "title", error.to_string());
-				self.write_error(cell, "aria-invalid", "true".into());
 			}
 		}
 	}

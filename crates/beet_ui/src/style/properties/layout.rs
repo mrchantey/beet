@@ -191,6 +191,13 @@ css_property!(
 	"justify-self"
 );
 
+canonical_property!(
+	ScrollTargetGroupProp,
+	ScrollTargetGroup,
+	TokenInheritance::NotInherited,
+	"scroll-target-group"
+);
+
 /// The css of each property this module declares.
 pub(crate) fn token_map() -> CssTokenMap {
 	CssTokenMap::default()
@@ -221,6 +228,7 @@ pub(crate) fn token_map() -> CssTokenMap {
 		.insert(OverflowXProp)
 		.insert(OverflowYProp)
 		.insert(AspectRatioProp)
+		.insert(ScrollTargetGroupProp)
 		.insert(BreakAfterProp)
 		.insert(JustifySelfProp)
 }

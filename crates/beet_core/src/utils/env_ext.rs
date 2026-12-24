@@ -136,6 +136,31 @@ pub fn program() -> Option<SmolStr> {
 	}
 }
 
+/// The name of the machine this process runs on, its kernel's host name, ie
+/// `rainbow-cat`, [`None`] where the platform has none to read: wasm, a
+/// no_std target, or a host the call fails on.
+pub fn host_name() -> Option<SmolStr> {
+	cfg_if! {
+		if #[cfg(all(unix, not(target_arch = "wasm32"), feature = "std"))] {
+			let mut buffer = [0u8; 256];
+			// SAFETY: the buffer outlives the call and its length is passed
+			let code = unsafe {
+				libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len())
+			};
+			if code != 0 {
+				return None;
+			}
+			let end = buffer.iter().position(|byte| *byte == 0)?;
+			return core::str::from_utf8(&buffer[..end])
+				.ok()
+				.filter(|name| !name.is_empty())
+				.map(SmolStr::from);
+		} else {
+			return None;
+		}
+	}
+}
+
 /// Get the command line arguments, excluding the program name
 pub fn args() -> Vec<SmolStr> {
 	cfg_if! {
@@ -376,4 +401,15 @@ mod test {
 	// inside the workspace, so the ancestor walk reaches its `.env`.
 	#[crate::test]
 	fn loads_dotenv() { env_ext::load_dotenv().unwrap(); }
+
+	/// The kernel's own record of the name.
+	#[cfg(target_os = "linux")]
+	#[crate::test]
+	fn reads_the_host_name() {
+		env_ext::host_name().unwrap().as_str().xpect_eq(
+			std::fs::read_to_string("/proc/sys/kernel/hostname")
+				.unwrap()
+				.trim(),
+		);
+	}
 }

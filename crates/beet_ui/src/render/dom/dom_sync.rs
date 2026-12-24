@@ -155,7 +155,7 @@ fn sync_value(world: &mut World, entity: Entity) {
 			if let Some(text) = node.dyn_ref::<web_sys::Text>() {
 				let data = value.to_string();
 				if text.data() != data {
-					text.set_data(&data);
+					DomCell::write_text(text, &data);
 				}
 			}
 		}

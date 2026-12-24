@@ -3,7 +3,7 @@
 use super::*;
 use crate::prelude::MediaViewport;
 use crate::prelude::Medium;
-use crate::style::DiagramSet;
+use crate::style::DrawSet;
 use crate::style::ResolveStylesSet;
 use crate::style::StylePlugin;
 use beet_core::prelude::PostParseTree;
@@ -37,7 +37,7 @@ impl Plugin for SurfaceLayoutPlugin {
 			.configure_sets(
 				PostParseTree,
 				(
-					SyncSurfaceSet.before(DiagramSet).before(ResolveStylesSet),
+					SyncSurfaceSet.before(DrawSet).before(ResolveStylesSet),
 					DecorateSet
 						.after(ResolveStylesSet)
 						.run_if(any_with_component::<SurfaceMetrics>),

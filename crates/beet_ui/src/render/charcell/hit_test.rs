@@ -386,14 +386,16 @@ pub(crate) fn scroll_input(
 	}
 }
 
-/// Whether `entity` is a text control: an `<input>` other than a checkbox, or a
-/// `<textarea>`. These are the elements whose keyboard *is* text entry, so the
+/// Whether `entity` is a text control: an `<input>` other than a checkbox, a
+/// `<textarea>`, or a table cell a person may type in. These are the elements whose keyboard *is* text entry, so the
 /// horizontal arrows belong to their caret rather than to the page scroll.
 fn is_text_control(entity: Entity, elements: &ElementQuery) -> bool {
 	elements.get(entity).is_ok_and(|view| match view.tag() {
 		"input" => view.attribute_string("type") != "checkbox",
 		"textarea" => true,
-		_ => false,
+		tag => {
+			TableGrid::is_cell_tag(tag) && view.content_editable() == Some(true)
+		}
 	})
 }
 

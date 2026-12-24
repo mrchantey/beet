@@ -36,6 +36,10 @@ use wasm_bindgen::JsCast;
 ///   and IME, so no key ever reaches the world as text.
 /// - `focusin`/`focusout` insert and remove [`Focus`]: the world mirrors the
 ///   document's focus rather than driving it.
+/// - In a table cell being typed in ([`CellEdit`]) `input` mirrors the text the
+///   browser edits into its draft, Enter moves the document's focus down a
+///   row and Escape puts back what was there; its focus shows its source as
+///   it is dispatched, so the first key is typed into it.
 /// - Enter or Space on a focusable with no native activation (a tree row) is
 ///   the pointer pair, the twin of the terminal's Enter activation; its default
 ///   (Space scrolling the page) is prevented.
@@ -59,6 +63,7 @@ impl Plugin for DomInputPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(FocusPlugin, PointerStatePlugin)>()
 			.add_observer(listen_on_mount)
+			.add_observer(settle_left_cell)
 			// the frame's first thing, so a control's write reaches its document
 			// in this frame's sync pass rather than the next
 			.add_systems(First, drain_dom_input);
@@ -85,10 +90,16 @@ impl DomListeners {
 			.listen("pointerout", target.clone())
 			.listen("input", target.clone())
 			.listen("change", target.clone())
-			.listen("focusin", target.clone())
+			.listen_filtered("focusin", target.clone(), |ev| {
+				if let Some(cell) = DomCell::of_event(ev) {
+					cell.show_source();
+				}
+				true
+			})
 			.listen("focusout", target.clone())
 			.listen_filtered("keydown", target.clone(), |ev| {
-				activates_without_native(ev)
+				ends_a_line(ev)
+					|| activates_without_native(ev)
 					|| shortcut_pressed(ev)
 					|| chord_claimed(ev)
 			})
@@ -178,6 +189,25 @@ const NATIVE_ACTIVATION: &[&str] = &[
 	"textarea",
 ];
 
+/// Whether `element` takes a key as text, or activates by it, with no help of
+/// the world's.
+fn owns_its_keys(element: &web_sys::Element) -> bool {
+	NATIVE_ACTIVATION.contains(&element.tag_name().to_lowercase().as_str())
+		|| element
+			.dyn_ref::<web_sys::HtmlElement>()
+			.is_some_and(web_sys::HtmlElement::is_content_editable)
+}
+
+/// Whether a key event ends or resets the line typed in a table cell, the
+/// browser's own line break prevented.
+fn ends_a_line(ev: &web_sys::Event) -> bool {
+	let ends = DomCell::key_of(ev).is_some();
+	if ends {
+		ev.prevent_default();
+	}
+	ends
+}
+
 /// Whether a key event is the shortcut of an element of the page, the
 /// browser's own action for it prevented.
 #[cfg(feature = "style")]
@@ -200,7 +230,7 @@ fn shortcut_pressed(_ev: &web_sys::Event) -> bool { false }
 fn shortcut_claimant(ev: &web_sys::Event) -> Option<web_sys::Element> {
 	let key = ev.dyn_ref::<web_sys::KeyboardEvent>()?;
 	let target = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
-	if NATIVE_ACTIVATION.contains(&target.tag_name().to_lowercase().as_str()) {
+	if owns_its_keys(&target) {
 		return None;
 	}
 	let held = [
@@ -239,10 +269,7 @@ fn activates_without_native(ev: &web_sys::Event) -> bool {
 	let native = ev
 		.target()
 		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-		.is_none_or(|element| {
-			NATIVE_ACTIVATION
-				.contains(&element.tag_name().to_lowercase().as_str())
-		});
+		.is_none_or(|element| owns_its_keys(&element));
 	if native {
 		return false;
 	}
@@ -401,6 +428,11 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 				root.remove::<InWorldLink>();
 			}
 		}
+		"keydown" if let Some(key) = DomCell::key_of(ev) => {
+			if let Some(cell) = DomCell::of_event(ev) {
+				cell.press(world, target, key);
+			}
+		}
 		"keydown" => match chord_of(ev) {
 			Some((key, modifiers)) => {
 				world
@@ -448,9 +480,13 @@ fn activate(world: &mut World, root: Entity, target: Entity) {
 	}
 }
 
-/// An `input`/`change`: the control's live value into its entity's [`Value`].
+/// An `input`/`change`: the control's live value into its entity's [`Value`],
+/// or a table cell's into its draft.
 fn write_control_value(world: &mut World, target: Entity, ev: &web_sys::Event) {
-	if let Some(live) = ev.target().and_then(|target| LiveValue::read(&target))
+	if let Some(cell) = DomCell::of_event(ev) {
+		cell.mirror(world, target);
+	} else if let Some(live) =
+		ev.target().and_then(|target| LiveValue::read(&target))
 	{
 		live.write(world, target);
 	}

@@ -75,19 +75,25 @@ pub struct RoutesFolder {
 	/// Which of `src`'s folders also serve as one page of their pages,
 	/// matched against each folder's path relative to `src` (eg
 	/// `plans/*/reviews/*`), its pages read in the nav's order: a numbered
-	/// one by its number, then the rest by path. Empty by default, gathering
-	/// none.
+	/// one by its number, then the rest of its markup by path, then its other
+	/// pages, ie a patch, by path. Empty by default, gathering none.
 	pub gathered: GlobFilter,
 }
 
-/// The page file extensions a [`RoutesFolder`] serves, an Office file's among
-/// them where the formats are linked.
+/// The page file extensions a [`RoutesFolder`] serves: markup, a patch, and an
+/// Office file where the formats are linked.
 #[cfg(not(feature = "ooxml"))]
-const PAGE_EXTENSIONS: &[&str] = &["md", "mdx", "markdown", "html", "bsx"];
+const PAGE_EXTENSIONS: &[&str] =
+	&["md", "mdx", "markdown", "html", "bsx", "patch", "diff"];
 #[cfg(feature = "ooxml")]
 const PAGE_EXTENSIONS: &[&str] = &[
-	"md", "mdx", "markdown", "html", "bsx", "docx", "pptx", "xlsx",
+	"md", "mdx", "markdown", "html", "bsx", "patch", "diff", "docx", "pptx",
+	"xlsx",
 ];
+
+/// The extensions of a page written as markup, which a gathered folder reads
+/// before its other pages, as a letter's attachments follow it.
+const MARKUP_EXTENSIONS: &[&str] = &["md", "mdx", "markdown", "html", "bsx"];
 
 impl RoutesFolder {
 	/// Serve the pages under `src`, a folder of the package.
@@ -161,7 +167,7 @@ impl RoutesFolder {
 		let mut spawned = Vec::new();
 		let mut failed = Vec::new();
 		let mut gathered =
-			BTreeMap::<FwdPath, Vec<(Option<u32>, FwdPath)>>::new();
+			BTreeMap::<FwdPath, Vec<(Option<u32>, bool, FwdPath)>>::new();
 		for (document, within, scene) in
 			declaration.pages(package.scenes(), package.entry())
 		{
@@ -181,29 +187,31 @@ impl RoutesFolder {
 						let order = world
 							.get::<RouteMeta>(route)
 							.and_then(|meta| meta.order);
-						gathered
-							.entry(parent)
-							.or_default()
-							.push((order, document.clone()));
+						let attachment =
+							!document.extension().is_some_and(|ext| {
+								MARKUP_EXTENSIONS.contains(&ext)
+							});
+						gathered.entry(parent).or_default().push((
+							order,
+							attachment,
+							document.clone(),
+						));
 					}
 				}
 				Err(err) => failed.push(format!("`{document}`: {err}")),
 			}
 		}
 		for (within, mut documents) in gathered {
-			// a numbered page by its number, the rest after them by path
-			documents.sort_by(|(order_a, path_a), (order_b, path_b)| {
-				(order_a.is_none(), order_a, path_a).cmp(&(
-					order_b.is_none(),
-					order_b,
-					path_b,
-				))
+			// a numbered page by its number, the rest of the markup after
+			// them by path, then the attachments by path
+			documents.sort_by_key(|(order, attachment, path)| {
+				(order.is_none(), *order, *attachment, path.clone())
 			});
 			match Self::spawn_gathered(
 				world,
 				folder,
 				&within,
-				documents.into_iter().map(|(_, document)| document),
+				documents.into_iter().map(|(_, _, document)| document),
 				&spawned,
 			) {
 				Ok(route) => spawned.push(route),
@@ -627,6 +635,10 @@ mod test {
 			&[
 				("plans/folders/reviews/4-index/concept-diff.md", "the diff"),
 				(
+					"plans/folders/reviews/4-index/changes.patch",
+					"--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old line\n+the patch\n",
+				),
+				(
 					"plans/folders/reviews/4-index/10-reply.md",
 					"the second reply",
 				),
@@ -641,10 +653,105 @@ mod test {
 		(at("the stop") < at("the reply")).xpect_true();
 		(at("the reply") < at("the second reply")).xpect_true();
 		(at("the second reply") < at("the diff")).xpect_true();
+		// a patch, no markup, reads after every markup page
+		(at("the diff") < at("the patch")).xpect_true();
 		page.contains("the plan").xpect_false();
 		get(&mut world, root, "folders/reviews/4-index/2-reply")
 			.await
 			.xpect_contains("the reply");
+	}
+
+	/// A review is one page of its changes: its turns, its concept diff,
+	/// then its patch over two repositories beside the tree of their files,
+	/// a symbol of the concept diff opening its hunk.
+	#[beet_core::test]
+	async fn a_review_is_one_page_of_its_changes() {
+		let mut world = world();
+		// served away from the machine the patch was made on
+		world.insert_resource(LocalMachine(Some("elsewhere".into())));
+		let review = "plans/folders/reviews/1-review";
+		let patch = "\
+Repository: alpha
+Root: /runners/r1/repos/alpha
+Machine: fixture-machine
+
+diff --git a/alpha/src/lib.rs b/alpha/src/lib.rs
+--- a/alpha/src/lib.rs
++++ b/alpha/src/lib.rs
+@@ -10,3 +10,4 @@ mod a;
+ mod a;
++mod the_new_module;
+ mod c;
+ mod d;
+diff --git a/alpha/src/old.rs b/alpha/src/new.rs
+similarity index 100%
+rename from src/old.rs
+rename to src/new.rs
+Repository: beta
+Root: /runners/r1/repos/beta
+Machine: fixture-machine
+
+diff --git a/beta/README.md b/beta/README.md
+new file mode 100644
+--- /dev/null
++++ b/beta/README.md
+@@ -0,0 +1,2 @@
++# Beta
++the beta readme
+";
+		let files = [
+			(format!("{review}/1-stop.md"), "the stop".to_string()),
+			(format!("{review}/2-reply.md"), "the reply".into()),
+			(
+				format!("{review}/concept-diff.md"),
+				"the diff [`a`](zed://file/runners/r1/repos/alpha/src/lib.rs:11)"
+					.into(),
+			),
+			(format!("{review}/changes.patch"), patch.into()),
+		];
+		let files = files
+			.iter()
+			.map(|(path, text)| (path.as_str(), text.as_str()))
+			.collect::<Vec<_>>();
+		let root = site(
+			&mut world,
+			r#"<RoutesFolder src="plans" gathered="*/reviews/*"/>"#,
+			&files,
+		)
+		.await;
+		let page = world
+			.entity_mut(root)
+			.exchange(
+				Request::get("folders/reviews/1-review")
+					.with_accept(MediaType::Html),
+			)
+			.await
+			.unwrap_str()
+			.await;
+		let at = |text: &str| page.find(text).unwrap();
+		(at("the stop") < at("the reply")).xpect_true();
+		(at("the reply") < at("the diff")).xpect_true();
+		(at("the diff") < at("the_new_module")).xpect_true();
+		// both repositories, each file's section, the renamed one once
+		page.as_str()
+			.xpect_contains(">alpha<")
+			.xpect_contains(">beta<")
+			.xpect_contains(r#"id="alpha/src/lib.rs""#)
+			.xpect_contains(r#"id="beta/README.md""#)
+			.xpect_contains("from src/old.rs")
+			.xnot()
+			.xpect_contains(r#"id="alpha/src/old.rs""#);
+		page.matches(r#"id="alpha/src/new.rs""#).count().xpect_eq(1);
+		// the tree links each file's section, with its counts
+		for file in ["alpha/src/lib.rs", "alpha/src/new.rs", "beta/README.md"] {
+			page.as_str().xpect_contains(format!(r##"href="#{file}""##));
+		}
+		page.as_str().xpect_contains("+1").xpect_contains("+2");
+		// the symbol opens its hunk, and no editor link shows on this machine
+		page.as_str()
+			.xpect_contains(r##"href="#alpha/src/lib.rs:10""##)
+			.xnot()
+			.xpect_contains("zed://");
 	}
 
 	/// A page that fails to compile serves its refusal, each sibling

@@ -15,6 +15,7 @@
 //!
 //! - `bsx`: the BSX defaults and event scripts this crate's elements read.
 //! - `mermaid`: diagrams, read from a fence or a file and drawn per sink.
+//! - `patch`: a unified diff or git patch, drawn as a page of its changes.
 //! - [`ooxml`]: Word files, workbooks and slide decks, read and written.
 //! - `syntax_highlighting`: a code sample's tokens, as style.
 //!
@@ -32,6 +33,10 @@ pub mod ooxml;
 pub use mermaid::*;
 #[cfg(feature = "ooxml")]
 pub use ooxml::*;
+#[cfg(feature = "scene")]
+mod patch;
+#[cfg(feature = "scene")]
+pub use patch::*;
 mod parse_plugin;
 pub use parse_plugin::*;
 #[cfg(all(feature = "syntax_highlighting", not(target_arch = "wasm32")))]
