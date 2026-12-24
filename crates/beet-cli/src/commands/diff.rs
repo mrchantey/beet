@@ -227,8 +227,8 @@ impl PackageDiff {
 		bodies: bool,
 	) -> Result<Self> {
 		let mut differences = Vec::new();
-		for difference in PackageContent::of(&before.record)?
-			.differences(&PackageContent::of(&after.record)?)
+		for difference in PackageContent::of(&before.record, &before.files)?
+			.differences(&PackageContent::of(&after.record, &after.files)?)
 		{
 			let cid =
 				|cid: Option<Cid>| cid.map(|cid| SmolStr::new(cid.to_string()));
@@ -605,6 +605,8 @@ struct DiffSide {
 	label: String,
 	/// The package record or release.
 	record: EntityBodyRecord,
+	/// Every file its tree holds.
+	files: FileIndex,
 	/// The space holding its scenes and blobs.
 	space: Pds,
 	/// The package's name.
@@ -614,6 +616,26 @@ struct DiffSide {
 }
 
 impl DiffSide {
+	/// The side `record` in `space` is, its tree read.
+	async fn new(
+		label: String,
+		record: RecordEntry,
+		space: Pds,
+		name: PackageName,
+		variant: PackageVariant,
+	) -> Result<Self> {
+		let record = EntityBodyRecord::try_from(record.value)?;
+		Self {
+			label,
+			files: FolderStore::new(space.clone()).files_of(&record).await?,
+			record,
+			space,
+			name,
+			variant,
+		}
+		.xok()
+	}
+
 	/// The package at `path` of `source`, compiled afresh.
 	async fn compile(
 		cx: &ActionContext<RequestParts>,
@@ -626,14 +648,14 @@ impl DiffSide {
 			CompileRun::in_memory(cx, source, path, branch.clone()).await?;
 		let compiled = run.compile().await?;
 		let record = run.package_record(&compiled).await?;
-		Self {
-			label: label.into(),
-			record: EntityBodyRecord::try_from(record.value)?,
-			space: run.pds.package_space(compiled.package.name.as_str())?,
-			name: compiled.package.name,
-			variant: PackageVariant::Branch(compiled.branch),
-		}
-		.xok()
+		Self::new(
+			label.into(),
+			record,
+			run.pds.package_space(compiled.package.name.as_str())?,
+			compiled.package.name,
+			PackageVariant::Branch(compiled.branch),
+		)
+		.await
 	}
 
 	/// The package at `path` of the package store, compiled into its entry
@@ -647,14 +669,14 @@ impl DiffSide {
 		let run = CompileRun::new(cx, path, branch.clone(), false).await?;
 		let compiled = run.compile().await?;
 		let record = run.package_record(&compiled).await?;
-		Self {
-			label: "sources with the branch's patches".into(),
-			record: EntityBodyRecord::try_from(record.value)?,
-			space: run.pds.package_space(compiled.package.name.as_str())?,
-			name: compiled.package.name,
-			variant: PackageVariant::Branch(compiled.branch),
-		}
-		.xok()
+		Self::new(
+			"sources with the branch's patches".into(),
+			record,
+			run.pds.package_space(compiled.package.name.as_str())?,
+			compiled.package.name,
+			PackageVariant::Branch(compiled.branch),
+		)
+		.await
 	}
 
 	/// The release this side would be over `before`, `None` where that is no
@@ -668,8 +690,8 @@ impl DiffSide {
 		}
 		let basis = ReleaseBasis::between(
 			newest.clone(),
-			(&before.space, &before.record),
-			(&self.space, &self.record),
+			(&before.space, &before.record, &before.files),
+			(&self.space, &self.record, &self.files),
 		)
 		.await?;
 		let declared = self.record.get::<Package>()?.version;
@@ -734,22 +756,20 @@ impl DiffSide {
 		let (root, _) = PackageCompiler::package_root(&source, &entry);
 		let space = PackageLoader::local_pds(&root)
 			.package_space(package.name.as_str())?;
-		let record = CompileRun::release_of(&space, &package.name, name)
-			.await?
-			.value
-			.xmap(EntityBodyRecord::try_from)?;
-		let version = record
+		let record =
+			CompileRun::release_of(&space, &package.name, name).await?;
+		let version = EntityBodyRecord::try_from(record.value.clone())?
 			.try_get::<Package>()?
 			.ok_or_else(|| bevyhow!("release `{name}` names no package"))?
 			.version;
-		Self {
-			label: format!("release {name}"),
+		Self::new(
+			format!("release {name}"),
 			record,
 			space,
-			name: package.name,
-			variant: PackageVariant::Version(version),
-		}
-		.xok()
+			package.name,
+			PackageVariant::Version(version),
+		)
+		.await
 	}
 
 	/// The scene at `path` as this side shows it, resolved, and where the
@@ -760,35 +780,19 @@ impl DiffSide {
 		parsers: &DocParsers,
 		path: &FwdPath,
 	) -> Result<Option<(SceneBody, Option<DocumentSource>)>> {
-		let Some(scene) = self
-			.record
-			.try_get::<Scenes>()?
-			.unwrap_or_default()
-			.0
-			.remove(path)
-			.map(SceneRef::resolved)
-		else {
+		let Some(file) = self.files.get(path) else {
+			return Ok(None);
+		};
+		let Some(scene) = file.scene.clone().map(SceneRef::resolved) else {
 			return Ok(None);
 		};
 		let body = MediaType::Postcard
-			.deserialize::<SceneBody>(&self.blob(&scene.body_cid()?).await?)?;
-		let source = match self
-			.record
-			.try_get::<Files>()?
-			.unwrap_or_default()
-			.0
-			.remove(path)
-		{
-			Some(file) => {
-				let bytes = MediaBytes::new(
-					MediaType::from_path(path.as_str()),
-					self.blob(&file.cid).await?,
-				);
-				parsers.read(&bytes, Some(path)).ok()
-			}
-			None => None,
-		};
-		Some((body, source)).xok()
+			.deserialize::<SceneBody>(&self.blob(&scene.record.body).await?)?;
+		let source = MediaBytes::new(
+			MediaType::from_path(path.as_str()),
+			self.blob(&file.blob.cid).await?,
+		);
+		Some((body, parsers.read(&source, Some(path)).ok())).xok()
 	}
 
 	/// Every public page of this side painted as `render` asks, by route:

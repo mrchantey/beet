@@ -57,6 +57,35 @@ pub(crate) fn follow_package_reload(
 	});
 }
 
+/// Observer: a package that failed to reload, or that reloads again after it
+/// did, repaints each in-world [`Navigator`], its page then saying so or no
+/// longer ([`ReloadFailure`]). A browser asks again of itself, its server
+/// telling it the store changed.
+pub(crate) fn show_reload_failure(
+	_ev: On<Insert<ReloadFailure>>,
+	mut commands: Commands,
+) {
+	commands.queue(repaint_navigators);
+}
+
+/// Observer: see [`show_reload_failure`].
+pub(crate) fn clear_reload_failure(
+	_ev: On<Remove<ReloadFailure>>,
+	mut commands: Commands,
+) {
+	commands.queue(repaint_navigators);
+}
+
+/// Repaint every in-world [`Navigator`].
+fn repaint_navigators(world: &mut World) {
+	world.run_async_local(async move |world: AsyncWorld| {
+		for navigator in world.with(Navigator::all_in_world).await {
+			Navigator::reload(world.entity(navigator)).await?;
+		}
+		Ok(())
+	});
+}
+
 /// The page routes serving exactly the `changed` package paths, a
 /// [`ScenePage`]'s document or one of a [`FolderPage`]'s, `None` (every page)
 /// when any change backs no page directly or nothing specific changed.

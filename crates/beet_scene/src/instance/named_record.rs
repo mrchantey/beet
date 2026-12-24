@@ -113,8 +113,7 @@ impl PackageCollections {
 		let cid = linked
 			.package()
 			.files()
-			.0
-			.get(&path)
+			.blob(&path)
 			.ok_or_else(|| {
 				bevyhow!("the seed `{path}` is no file of its package")
 			})?

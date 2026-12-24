@@ -104,11 +104,16 @@ impl DerivedFiles {
 		if holding.is_empty() {
 			return None;
 		}
-		let listed = holding
+		let mut found = holding
 			.iter()
 			.filter_map(|listed_folder| listed_folder.listed.as_ref())
-			.flatten();
-		let resolved = match Files::completions_among(listed, path).as_slice() {
+			.flat_map(|listed| {
+				FileIndex::completions_among(listed.range(path.clone()..), path)
+			})
+			.collect::<Vec<_>>();
+		found.sort();
+		found.dedup();
+		let resolved = match found.as_slice() {
 			[found] => found.clone(),
 			[] => path.clone(),
 			many => {
@@ -239,25 +244,32 @@ mod test {
 		)
 	}
 
-	/// Compile `files`' `todos` package, answering its package record.
-	async fn compile(files: &[(&str, &str)]) -> Result<PackageRecord> {
+	/// Compile `files`' `todos` package, answering its package record and
+	/// its tree.
+	async fn compile(files: &[(&str, &str)]) -> Result<TreeRecord> {
 		let source = source(files).await;
 		compiler(&source)
 			.compile(&source, &fwd_path!("todos/main.bsx"))
 			.await?;
-		PackageLoader::local_pds(&source)
-			.package_space("todos")?
-			.get::<PackageRecord>(&Rkey::parse("todos:main")?)
+		compiled(&source, "todos").await
+	}
+
+	/// The package record `name` compiled into its space of `source`, and
+	/// its tree.
+	async fn compiled(source: &BlobStore, name: &str) -> Result<TreeRecord> {
+		FolderStore::new(PackageLoader::local_pds(source).package_space(name)?)
+			.read(
+				&PackageRecord::COLLECTION,
+				&Rkey::parse(&format!("{name}:main"))?,
+			)
 			.await?
-			.ok_or_else(|| bevyhow!("no package record"))?
-			.value
-			.xok()
+			.ok_or_else(|| bevyhow!("no package record"))
 	}
 
 	/// Each document's files not made yet, by path.
-	fn missing(record: &PackageRecord) -> Vec<(String, String)> {
+	fn missing(record: &TreeRecord) -> Vec<(String, String)> {
 		record
-			.body()
+			.body
 			.try_get::<MissingDerivedFiles>()
 			.unwrap()
 			.unwrap_or_default()
@@ -281,7 +293,7 @@ mod test {
 			"out/logo.svg".to_string(),
 		)]);
 		record
-			.body()
+			.body
 			.get::<DerivedFolders>()
 			.unwrap()
 			.0
@@ -319,13 +331,11 @@ mod test {
 	}
 
 	/// The files of `record`'s package under `out/`.
-	fn outputs(record: &PackageRecord) -> Vec<String> {
+	fn outputs(record: &TreeRecord) -> Vec<String> {
 		record
-			.body()
-			.get::<Files>()
-			.unwrap()
-			.0
-			.into_keys()
+			.tree
+			.files
+			.paths()
 			.map(|path| path.to_string())
 			.filter(|path| path.starts_with("out/"))
 			.collect()
@@ -360,14 +370,9 @@ mod test {
 			.compile(&store, &fwd_path!("main.bsx"))
 			.await
 			.unwrap();
-		PackageLoader::local_pds(&store)
-			.package_space("site")
-			.unwrap()
-			.get::<PackageRecord>(&Rkey::parse("site:main").unwrap())
+		compiled(&store, "site")
 			.await
 			.unwrap()
-			.unwrap()
-			.value
 			.xmap(|record| outputs(&record))
 			.xpect_eq(vec![
 				"out/logo.svg".to_string(),
@@ -466,13 +471,13 @@ mod test {
 		])
 		.await
 		.unwrap();
-		let script = record.body().get::<Files>().unwrap().0
-			[&fwd_path!("scripts/draw.js")]
-			.cid
-			.clone();
-		record.body().get::<LoadSets>().unwrap().0[&fwd_path!("main.bsx")]
+		let files = &record.tree.files;
+		let script = &files.blob(&fwd_path!("scripts/draw.js")).unwrap().cid;
+		files
+			.load_set(&fwd_path!("main.bsx"))
+			.unwrap()
 			.blobs
-			.contains(&script)
+			.contains(script)
 			.xpect_false();
 	}
 

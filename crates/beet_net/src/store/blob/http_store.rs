@@ -17,6 +17,7 @@ use bytes::Bytes;
 /// | `GET <path>` | the object, `ETag: "<version>"`; `404` for none |
 /// | `HEAD <path>` | the same headers, no body |
 /// | `GET <folder>?list` | the keys under `folder` as a json array, relative to it |
+/// | `GET <record>?tree` | the folder record at `record` and every one beneath it, a [`StoreBatch`] by file name |
 /// | `PUT <path>` | `204`, `ETag`, the body stored as is |
 /// | `PUT <folder>?folder` | `204`, a [`StoreBatch`] written beneath `folder` |
 /// | `DELETE <path>` | `204`; `404` for none |
@@ -59,6 +60,11 @@ impl HttpStore {
 	/// strict mount refuses under any other name. A folder write's flag
 	/// is [`StoreBatch::FOLDER_PARAM`].
 	pub const LIST_PARAM: &'static str = "list";
+
+	/// The query flag asking for a folder record of a repo laid out in the
+	/// store with every one beneath it, in one answer: the `tree` param
+	/// `ServeBlobs` declares.
+	pub const TREE_PARAM: &'static str = "tree";
 
 	/// A store mounted at `base`.
 	pub fn new(base: impl Into<Url>) -> Self {
@@ -270,6 +276,31 @@ impl BlobProvider for HttpStore {
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		let url = self.url(path);
 		Box::pin(async move { fetch(url).await?.bytes().await })
+	}
+
+	/// `None` too where what serves the store knows nothing of the flag, ie a
+	/// bucket, which answers the one record as its bytes.
+	fn get_folder_tree(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Vec<(FwdPath, Bytes)>>>> {
+		let url = self.url(path).with_flag(Self::TREE_PARAM);
+		Box::pin(async move {
+			let response = Request::get(url).send().await?;
+			if !response.status().is_ok()
+				|| response.headers().get::<header::ContentType>().is_none_or(
+					|media_type| !matches!(media_type, Ok(MediaType::Postcard)),
+				) {
+				return Ok(None);
+			}
+			StoreBatch::decode(
+				&MediaType::Postcard.to_string(),
+				&response.bytes().await?,
+			)?
+			.into_entries()
+			.xsome()
+			.xok()
+		})
 	}
 
 	/// A fetch whose status answers: a 404 is absence, any other failure is

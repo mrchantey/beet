@@ -162,18 +162,22 @@ pub async fn Verify(
 	let compiled = run.compile().await?;
 	let name = compiled.package.name.clone();
 	let fresh = run.package_record(&compiled).await?;
-	let released = CompileRun::release_of(
-		&PackageLoader::local_pds(&run.root).package_space(name.as_str())?,
-		&name,
-		&release,
+	let released_space =
+		PackageLoader::local_pds(&run.root).package_space(name.as_str())?;
+	let released =
+		CompileRun::release_of(&released_space, &name, &release).await?;
+	let differences = PackageContent::read(
+		&released_space,
+		&EntityBodyRecord::try_from(released.value.clone())?,
 	)
-	.await?;
-	let differences = PackageContent::of(&EntityBodyRecord::try_from(
-		released.value.clone(),
-	)?)?
-	.differences(&PackageContent::of(&EntityBodyRecord::try_from(
-		fresh.value,
-	)?)?);
+	.await?
+	.differences(
+		&PackageContent::read(
+			&run.pds.package_space(name.as_str())?,
+			&EntityBodyRecord::try_from(fresh.value)?,
+		)
+		.await?,
+	);
 
 	// the verdict, each difference, then what a checkout lacks
 	let mut lines = vec![match differences.is_empty() {

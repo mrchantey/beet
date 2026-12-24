@@ -1,5 +1,5 @@
-//! [`PdsStore`]: a package on a PDS as a store, its paths answered from a
-//! record's [`Files`] and its bytes fetched by cid.
+//! [`PdsStore`]: a package on a PDS as a store, its paths answered from the
+//! tree of folders a record names and its bytes fetched by cid.
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
@@ -9,7 +9,8 @@ use bytes::Bytes;
 /// A package on a PDS as a [`BlobStore`], over a scoped [`Pds`] and nothing
 /// else: the package store of a runtime booted from records alone.
 ///
-/// The path-keyed half walks a record's [`Files`]: in the package's space a
+/// The path-keyed half walks the folders beneath a record's [`RootFolder`],
+/// reading a path's ancestors alone: in the package's space a
 /// branch's working files ([`BranchRecord`]), in the public repo a published
 /// version's ([`ReleaseRecord`]), and a release frozen in the space reads the
 /// same way. The content-keyed half is the protocol's own: a path's bytes are
@@ -17,11 +18,14 @@ use bytes::Bytes;
 /// hashed against that cid before they are answered, a mismatch an error
 /// naming the path and both cids.
 ///
-/// The record is read once, on first use, and held: a runtime runs one
-/// version of its package, and [`refresh`](Self::refresh) reads it again. A
-/// branch is written by uploading the blob and rewriting the branch record's
-/// [`Files`] under a precondition on the cid it was read at, so two writers
-/// conflict rather than overwrite; a release is never written. Which
+/// The record is read once, on first use, and its root held: a runtime runs
+/// one version of its package, and [`refresh`](Self::refresh) reads it again.
+/// A branch is written by uploading the blob, writing the folders above the
+/// file and swapping the root its record names, under a precondition on the
+/// version read. A writer finding another moved it edits the tree it left
+/// instead, so two writing different files both land, and only one whose own
+/// file moved is refused, a [`BlobConflict`]; several files written together
+/// ([`BlobProvider::insert_many`]) are one swap. A release is never written. Which
 /// credential reaches the space is the [`Pds`]'s business, so over an
 /// anonymous [`XrpcPds`](crate::prelude::XrpcPds) a write is refused by the
 /// PDS itself.
@@ -40,8 +44,8 @@ use bytes::Bytes;
 /// let pds = Pds::temp();
 /// let name = PackageName::parse("todos").unwrap();
 /// let blob = pds.upload_blob(b"hi".to_vec(), MediaType::Text).await?;
-/// let mut files = Files::default();
-/// files.0.insert(fwd_path!("hello.txt"), blob);
+/// let files = FileIndex::from_iter([(fwd_path!("hello.txt"), blob)]);
+/// let root = FolderStore::new(pds.clone()).write_files(files).await?.unwrap();
 /// let release = EntityBodyRecord::new(ReleaseRecord::COLLECTION)
 /// 	.with(&Provenance::default())?
 /// 	.with(&Package::new(name.clone(), Version::parse("1.0.0")?))?
@@ -49,7 +53,7 @@ use bytes::Bytes;
 /// 		pds.uri(&BranchRecord::COLLECTION, &PackageVariant::Branch(BranchName::MAIN).rkey(&name)),
 /// 		Cid::new(Cid::DAG_CBOR, b"branch"),
 /// 	)))?
-/// 	.with(&files)?;
+/// 	.with(&root)?;
 /// pds.put(&ReleaseRecord::accept(release)?.rkeyed()).await?;
 /// let store = BlobStore::new(PdsStore::new(
 /// 	pds,
@@ -72,8 +76,10 @@ pub struct PdsStore {
 	variant: PackageVariant,
 	/// The folder this view is scoped to within the package.
 	subfolder: FwdPath,
-	/// The record's files once read, shared by every view of one store.
-	files: Arc<RwLock<Option<Files>>>,
+	folders: FolderStore,
+	/// The root the record names once read, `None` within for a package
+	/// holding no file, shared by every view of one store.
+	root: Arc<RwLock<Option<Option<Cid>>>>,
 	/// Where fetched blobs are kept, `None` to fetch every read.
 	cache: Option<BlobCache>,
 }
@@ -95,13 +101,21 @@ impl PdsStore {
 	/// The package `name` at its `variant` in the repo `pds` is scoped to.
 	pub fn new(pds: Pds, name: PackageName, variant: PackageVariant) -> Self {
 		Self {
+			folders: FolderStore::new(pds.clone()),
 			pds,
 			name,
 			variant,
 			subfolder: default(),
-			files: default(),
+			root: default(),
 			cache: None,
 		}
+	}
+
+	/// Read folders through `folders`, those of this store's repo another
+	/// reader of the package keeps.
+	pub fn with_folders(mut self, folders: FolderStore) -> Self {
+		self.folders = folders;
+		self
 	}
 
 	/// Keep every blob read in `cache`, so a path read twice, or a blob
@@ -166,21 +180,23 @@ impl PdsStore {
 
 	/// Read the record again, so a change since it was first read is seen.
 	pub async fn refresh(&self) -> Result {
-		*self.files.write().unwrap() = Some(self.read_files().await?);
+		let (_, root) = self.read_root().await?;
+		*self.root.write().unwrap() = Some(root);
 		Ok(())
 	}
 
-	/// The record's files as read, reading them on first use.
-	async fn files(&self) -> Result<Files> {
-		if let Some(files) = self.files.read().unwrap().clone() {
-			return files.xok();
+	/// The root as read, reading the record on first use.
+	async fn root(&self) -> Result<Option<Cid>> {
+		if let Some(root) = self.root.read().unwrap().clone() {
+			return root.xok();
 		}
-		let files = self.read_files().await?;
-		*self.files.write().unwrap() = Some(files.clone());
-		files.xok()
+		let (_, root) = self.read_root().await?;
+		*self.root.write().unwrap() = Some(root.clone());
+		root.xok()
 	}
 
-	async fn read_files(&self) -> Result<Files> {
+	/// The record as it stands and the root it names.
+	async fn read_root(&self) -> Result<(RecordEntry, Option<Cid>)> {
 		let rkey = self.variant.rkey(&self.name);
 		let entry = self
 			.pds
@@ -193,23 +209,58 @@ impl PdsStore {
 					self.collection()
 				)
 			})?;
-		EntityBodyRecord::try_from(Value::from(entry.value))?
-			.try_get::<Files>()?
-			.unwrap_or_default()
-			.xok()
+		let root = EntityBodyRecord::try_from(entry.value.clone())?
+			.try_get::<RootFolder>()?
+			.map(|root| root.0);
+		(entry, root).xok()
 	}
 
 	/// `path` within the package, this view's folder joined.
 	fn resolve(&self, path: &FwdPath) -> FwdPath { self.subfolder.join(path) }
 
+	/// What `read` answers of the tree held, asked again of the one the
+	/// record names now where an edit has since retired a folder it reads.
+	async fn read<T, Fut>(
+		&self,
+		read: impl Fn(FolderStore, Option<Cid>) -> Fut,
+	) -> Result<T>
+	where
+		Fut: Future<Output = Result<T>>,
+	{
+		let answer = read(self.folders.clone(), self.root().await?).await;
+		match answer {
+			Err(err) if err.downcast_ref::<FolderMissing>().is_some() => {
+				self.refresh().await?;
+				read(self.folders.clone(), self.root().await?).await
+			}
+			answer => answer,
+		}
+	}
+
 	/// The reference `path` names, `None` where the package holds none.
 	async fn blob_ref(&self, path: &FwdPath) -> Result<Option<BlobRef>> {
-		self.files()
-			.await?
-			.0
-			.get(&self.resolve(path))
-			.cloned()
-			.xok()
+		let path = self.resolve(path);
+		self.read(|folders, root| {
+			let path = path.clone();
+			async move { folders.file(root.as_ref(), &path).await }
+		})
+		.await?
+		.map(|file| file.blob)
+		.xok()
+	}
+
+	/// Every file beneath the folder at `path` of the package, by its path
+	/// within it.
+	async fn files_beneath(&self, path: &FwdPath) -> Result<Vec<FwdPath>> {
+		self.read(|folders, root| {
+			let path = path.clone();
+			async move { folders.files(root.as_ref(), &path).await }
+		})
+		.await?
+		.0
+		.into_keys()
+		.collect::<Vec<_>>()
+		.xok()
 	}
 
 	/// The error a path the package holds no file at reads as: a 404, as
@@ -222,9 +273,20 @@ impl PdsStore {
 		.into()
 	}
 
-	/// Rewrite the branch record's files through `edit`, refusing a release
-	/// and conflicting with a writer that moved it since it was read.
-	async fn edit_files(&self, edit: impl FnOnce(&mut Files)) -> Result {
+	/// How many times a write whose branch another moved edits the tree it
+	/// left: each time, another writer landed.
+	const MAX_ATTEMPTS: usize = 16;
+
+	/// Make each path of the branch hold the blob beside it, or none, in one
+	/// swap of its root, refusing a release.
+	///
+	/// ## Errors
+	/// A [`BlobConflict`] where another writer changed one of the paths since
+	/// this began.
+	async fn edit_files(
+		&self,
+		edits: Vec<(FwdPath, Option<BlobRef>)>,
+	) -> Result {
 		if self.variant.is_release() {
 			bevybail!(
 				"`{}` is a release, which is never written: write the \
@@ -232,23 +294,83 @@ impl PdsStore {
 				self.record_uri()
 			);
 		}
-		let rkey = self.variant.rkey(&self.name);
-		let entry =
-			self.pds.get::<BranchRecord>(&rkey).await?.ok_or_else(|| {
-				bevyhow!("{} holds no branch `{rkey}`", self.pds.describe())
-			})?;
-		let mut body = entry.value.into_body();
-		let mut files = body.try_get::<Files>()?.unwrap_or_default();
-		edit(&mut files);
-		body.insert(&files)?;
-		self.pds
-			.put_if(
-				&BranchRecord::accept(body)?.rkeyed(),
-				Precondition::Matches(entry.cid),
+		// what each path held as this began, what another's change is told by
+		let mut began = None;
+		for attempt in 1.. {
+			let (entry, root) = self.read_root().await?;
+			let edit =
+				match self.edit_tree(root.as_ref(), &edits, &mut began).await {
+					// another writer retired a folder of the root just read
+					Err(err)
+						if err.downcast_ref::<FolderMissing>().is_some()
+							&& attempt < Self::MAX_ATTEMPTS =>
+					{
+						continue;
+					}
+					edit => edit?,
+				};
+			if edit.root == root {
+				*self.root.write().unwrap() = Some(root);
+				return OK;
+			}
+			let swapped = self
+				.folders
+				.swap::<BranchRecord>(
+					EntityBodyRecord::try_from(entry.value)?,
+					&edit,
+					Precondition::Matches(entry.cid),
+				)
+				.await;
+			match swapped {
+				Ok(_) => {
+					*self.root.write().unwrap() = Some(edit.root);
+					return OK;
+				}
+				Err(err)
+					if RecordConflict::of(&err).is_some()
+						&& attempt < Self::MAX_ATTEMPTS => {}
+				Err(err) => return Err(err),
+			}
+		}
+		unreachable!("the last attempt answers")
+	}
+
+	/// The tree at `root` with `edits` made, where each path holds what it
+	/// `began` with, landed there by the first call.
+	async fn edit_tree(
+		&self,
+		root: Option<&Cid>,
+		edits: &[(FwdPath, Option<BlobRef>)],
+		began: &mut Option<Vec<Option<BlobRef>>>,
+	) -> Result<FolderEdit> {
+		let mut found = Vec::with_capacity(edits.len());
+		for (path, _) in edits {
+			found.push(
+				self.folders.file(root, path).await?.map(|file| file.blob),
+			);
+		}
+		let began = began.get_or_insert_with(|| found.clone());
+		for (((path, _), began), found) in
+			edits.iter().zip(began.iter()).zip(&found)
+		{
+			if began != found {
+				return Err(BlobConflict::error(path));
+			}
+		}
+		self.folders
+			.edit(
+				root,
+				edits.iter().map(|(path, blob)| {
+					(path.clone(), blob.clone().map(PackageFile::new))
+				}),
 			)
-			.await?;
-		*self.files.write().unwrap() = Some(files);
-		Ok(())
+			.await
+	}
+
+	/// Upload `body`, the blob a file at `path` references.
+	async fn upload(&self, path: &FwdPath, body: Bytes) -> Result<BlobRef> {
+		let media_type = path.media_type().unwrap_or(MediaType::Bytes);
+		self.pds.upload_blob(body, media_type).await
 	}
 }
 
@@ -314,30 +436,67 @@ impl BlobProvider for PdsStore {
 		let this = self.clone();
 		let path = self.resolve(path);
 		Box::pin(async move {
-			let media_type = path.media_type().unwrap_or(MediaType::Bytes);
-			let blob = this.pds.upload_blob(body, media_type).await?;
-			this.edit_files(|files| {
-				files.0.insert(path, blob);
-			})
-			.await
+			let blob = this.upload(&path, body).await?;
+			this.edit_files(vec![(path, Some(blob))]).await
+		})
+	}
+
+	/// Every blob uploaded, then one swap of the branch naming them all.
+	fn insert_many(
+		&self,
+		entries: Vec<(FwdPath, Bytes)>,
+	) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			let edits = async_ext::try_join_all_bounded(
+				16,
+				entries.into_iter().map(|(path, body)| {
+					let path = this.resolve(&path);
+					let this = &this;
+					async move {
+						let blob = this.upload(&path, body).await?;
+						(path, Some(blob)).xok::<BevyError>()
+					}
+				}),
+			)
+			.await?;
+			this.edit_files(edits).await
+		})
+	}
+
+	/// One swap of the branch naming none of the folder's files.
+	fn remove_folder(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		let path = self.resolve(path);
+		Box::pin(async move {
+			let edits = this
+				.files_beneath(&path)
+				.await?
+				.iter()
+				.map(|file| (path.join(file), None))
+				.collect();
+			this.edit_files(edits).await
 		})
 	}
 
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		let this = self.clone();
+		Box::pin(async move { this.files_beneath(&this.subfolder).await })
+	}
+
+	/// The one folder read, and its ancestors.
+	fn list_folder(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<BlobFolder>> {
+		let this = self.clone();
+		let path = self.resolve(path);
 		Box::pin(async move {
-			this.files()
-				.await?
-				.0
-				.into_keys()
-				.filter_map(|path| match this.subfolder.is_empty() {
-					true => Some(path),
-					false => path
-						.strip_prefix(&this.subfolder)
-						.filter(|path| !path.is_empty()),
-				})
-				.collect::<Vec<_>>()
-				.xok()
+			this.read(|folders, root| {
+				let path = path.clone();
+				async move { folders.list_folder(root.as_ref(), &path).await }
+			})
+			.await
 		})
 	}
 
@@ -385,12 +544,7 @@ impl BlobProvider for PdsStore {
 	fn remove(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		let path = self.resolve(path);
-		Box::pin(async move {
-			this.edit_files(|files| {
-				files.0.remove(&path);
-			})
-			.await
-		})
+		Box::pin(async move { this.edit_files(vec![(path, None)]).await })
 	}
 
 	/// None: a blob is reached through its PDS, never a public url of its
@@ -651,30 +805,40 @@ mod test {
 	async fn space(files: &[(&str, &str)]) -> Pds {
 		let space = Pds::temp().package_space("todos").unwrap();
 		space.create_space().await.unwrap();
-		let mut listing = Files::default();
+		let mut listing = Vec::new();
 		for (path, text) in files {
 			let blob = space
 				.upload_blob(text.as_bytes().to_vec(), MediaType::Text)
 				.await
 				.unwrap();
-			listing.0.insert(FwdPath::new(*path).unwrap(), blob);
+			listing.push((FwdPath::new(*path).unwrap(), blob));
 		}
+		branch(&space, FileIndex::from_iter(listing)).await;
+		space
+	}
+
+	/// Write the branch of `space` holding `files`.
+	async fn branch(space: &Pds, files: FileIndex) {
+		let root = FolderStore::new(space.clone())
+			.write_files(files)
+			.await
+			.unwrap()
+			.unwrap();
 		let body = EntityBodyRecord::new(BranchRecord::COLLECTION)
 			.with(&Provenance::default())
 			.unwrap()
 			.with(&Branch::new(name(), BranchName::MAIN))
 			.unwrap()
-			.with(&listing)
+			.with(&root)
 			.unwrap();
 		space
 			.put(&BranchRecord::accept(body).unwrap().rkeyed())
 			.await
 			.unwrap();
-		space
 	}
 
 	/// A branch reads, lists, scopes and writes through its record, and its
-	/// writes land in the branch record's files.
+	/// writes land in the tree the record names.
 	#[beet_core::test]
 	async fn reads_and_writes_a_branch() {
 		let space =
@@ -694,6 +858,14 @@ mod test {
 			.unwrap()
 			.xpect_eq(vec![fwd_path!("index.md")]);
 		store
+			.list_folder(&fwd_path!(""))
+			.await
+			.unwrap()
+			.xpect_eq(BlobFolder {
+				folders: vec!["routes".into()],
+				files: vec!["main.bsx".into()],
+			});
+		store
 			.exists(&fwd_path!("missing"))
 			.await
 			.unwrap()
@@ -711,6 +883,107 @@ mod test {
 			.xpect_eq(b"noted".to_vec());
 	}
 
+	/// The paths a fresh store of `space`'s branch lists.
+	async fn listed(space: &Pds) -> Vec<String> {
+		BlobStore::new(PdsStore::new(space.clone(), name(), BRANCH))
+			.list()
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|path| path.to_string())
+			.collect()
+	}
+
+	/// Two writers holding one version both land where they write different
+	/// files, the one whose swap another beat editing the tree it left.
+	#[cfg(feature = "std")]
+	#[beet_core::test]
+	async fn writers_of_different_files_both_land() {
+		let space = space(&[("main.bsx", "<a/>")]).await;
+		let (gated, gate) = space.gated(BranchRecord::COLLECTION);
+		let late = BlobStore::new(PdsStore::new(gated, name(), BRANCH));
+		let first =
+			BlobStore::new(PdsStore::new(space.clone(), name(), BRANCH));
+		let late =
+			async { late.insert(&fwd_path!("docs/late.md"), "late").await };
+		let first = async {
+			gate.arrived().await;
+			first.insert(&fwd_path!("docs/first.md"), "first").await?;
+			gate.open();
+			OK
+		};
+		let (late, first) =
+			beet_core::exports::futures_lite::future::zip(late, first).await;
+		late.unwrap();
+		first.unwrap();
+		listed(&space).await.xpect_eq(vec![
+			"docs/first.md".to_string(),
+			"docs/late.md".to_string(),
+			"main.bsx".to_string(),
+		]);
+	}
+
+	/// Two writers of one file conflict, and the first's stays.
+	#[cfg(feature = "std")]
+	#[beet_core::test]
+	async fn writers_of_one_file_conflict() {
+		let space = space(&[("main.bsx", "<a/>")]).await;
+		let (gated, gate) = space.gated(BranchRecord::COLLECTION);
+		let late = BlobStore::new(PdsStore::new(gated, name(), BRANCH));
+		let first =
+			BlobStore::new(PdsStore::new(space.clone(), name(), BRANCH));
+		let late =
+			async { late.insert(&fwd_path!("main.bsx"), "<late/>").await };
+		let first = async {
+			gate.arrived().await;
+			first.insert(&fwd_path!("main.bsx"), "<first/>").await?;
+			gate.open();
+			OK
+		};
+		let (late, first) =
+			beet_core::exports::futures_lite::future::zip(late, first).await;
+		first.unwrap();
+		late.unwrap_err()
+			.downcast_ref::<BlobConflict>()
+			.xpect_some();
+		BlobStore::new(PdsStore::new(space, name(), BRANCH))
+			.get(&fwd_path!("main.bsx"))
+			.await
+			.unwrap()
+			.to_vec()
+			.xpect_eq(b"<first/>".to_vec());
+	}
+
+	/// Several files written together land as one swap of the branch.
+	#[cfg(feature = "std")]
+	#[beet_core::test]
+	async fn files_written_together_are_one_swap() {
+		let space = space(&[("main.bsx", "<a/>")]).await;
+		let (gated, gate) = space.gated(BranchRecord::COLLECTION);
+		gate.open();
+		let revision =
+			async || space.latest_commit().await.unwrap().unwrap().rev;
+		let before = revision().await;
+		BlobStore::new(PdsStore::new(gated, name(), BRANCH))
+			.insert_many(vec![
+				(fwd_path!("a/one.md"), "1".into()),
+				(fwd_path!("b/two.md"), "2".into()),
+				(fwd_path!("three.md"), "3".into()),
+			])
+			.await
+			.unwrap();
+		space
+			.list_repo_ops(Some(before))
+			.await
+			.unwrap()
+			.ops
+			.into_iter()
+			.filter(|op| op.collection == BranchRecord::COLLECTION)
+			.count()
+			.xpect_eq(1);
+		listed(&space).await.len().xpect_eq(4);
+	}
+
 	/// Bytes altered under their cid are refused naming the path and both
 	/// cids.
 	#[beet_core::test]
@@ -726,19 +999,11 @@ mod test {
 			.upload_blob(b"<a/>".to_vec(), MediaType::Bsx)
 			.await
 			.unwrap();
-		let mut files = Files::default();
-		files.0.insert(fwd_path!("main.bsx"), blob.clone());
-		let body = EntityBodyRecord::new(BranchRecord::COLLECTION)
-			.with(&Provenance::default())
-			.unwrap()
-			.with(&Branch::new(name(), BranchName::MAIN))
-			.unwrap()
-			.with(&files)
-			.unwrap();
-		space
-			.put(&BranchRecord::accept(body).unwrap().rkeyed())
-			.await
-			.unwrap();
+		branch(
+			&space,
+			FileIndex::from_iter([(fwd_path!("main.bsx"), blob.clone())]),
+		)
+		.await;
 		// the one blob under the root, rewritten in place
 		let path = root
 			.list()

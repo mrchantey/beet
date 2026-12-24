@@ -258,7 +258,7 @@ pub struct PackageMetaContext<'a> {
 	#[deref]
 	pub world: &'a mut World,
 	/// Every file of the branch.
-	pub files: &'a Files,
+	pub files: &'a FileIndex,
 	/// This package's documents, in path order.
 	pub documents: &'a [FwdPath],
 	/// Every scene record in reach, by its document's path: this package's,

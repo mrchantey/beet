@@ -10,7 +10,7 @@ use bevy::ecs::system::SystemParam;
 /// and carried onto the root of a tree built apart from it (a page rendering
 /// for one request) by whatever builds it.
 ///
-/// Linking binds an instance to its scene by path through the record's [`Scenes`]:
+/// Linking binds an instance to its scene by path through the package's [`FileIndex`]:
 /// fetched once, parsed once, however many instances, each scene held as an
 /// [`InstancePrefab`] keyed by its path and cid in [`PrefabCache`], so a cid
 /// never invalidates. [`load`](Self::load) fetches one load set in one round
@@ -744,10 +744,9 @@ impl LinkedPackage {
 					linked.key(),
 					linked
 						.package
+						.files()
 						.scenes()
-						.0
-						.keys()
-						.cloned()
+						.map(|(path, _)| path.clone())
 						.collect::<Vec<_>>(),
 				)
 			})
@@ -831,13 +830,9 @@ impl LinkedPackage {
 	/// the usual case, with what each shows over it.
 	fn shown_of(&self, cid: &Cid) -> Vec<ShownScene> {
 		self.package
-			.scenes()
-			.0
+			.documents_of(cid)
 			.iter()
-			.filter(|(_, scene)| {
-				scene.record.uri.rkey().as_str() == cid.as_str()
-			})
-			.map(|(path, _)| {
+			.map(|path| {
 				let layer = self.package.patches().layer(path);
 				ShownScene {
 					path: path.clone(),

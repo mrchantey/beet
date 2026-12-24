@@ -149,7 +149,9 @@ impl FetchSlot {
 
 	/// Wait for a turn with the slot's world, polled every
 	/// [`INTERVAL`](Self::INTERVAL).
-	pub async fn lock(&self) -> FetchTurn<'_> { self.polled(Self::INTERVAL).await }
+	pub async fn lock(&self) -> FetchTurn<'_> {
+		self.polled(Self::INTERVAL).await
+	}
 
 	/// A turn with the slot's world polled every `interval` on the caller's
 	/// own timer, so a host whose runtime cancels as hung a request waiting
@@ -231,8 +233,9 @@ impl SlotState {
 
 	/// Pass over every waiter and the turn unheard for `stale`.
 	fn forget_stale(&mut self, now: Instant, stale: Duration) {
-		self.waiting
-			.retain(|waiter| now.saturating_duration_since(waiter.heard) < stale);
+		self.waiting.retain(|waiter| {
+			now.saturating_duration_since(waiter.heard) < stale
+		});
 		if self
 			.held
 			.is_some_and(|beat| now.saturating_duration_since(beat) >= stale)
@@ -766,13 +769,10 @@ mod test {
 				time_ext::sleep(FetchSlot::INTERVAL).await;
 			}
 		};
-		async_ext::timeout(
-			FetchSlot::STALE,
-			turn.heartbeat().during(work),
-		)
-		.await
-		.is_ok()
-		.xpect_true();
+		async_ext::timeout(FetchSlot::STALE, turn.heartbeat().during(work))
+			.await
+			.is_ok()
+			.xpect_true();
 		// a turn silent since it was granted would be forgotten here
 		let mut state = slot.state();
 		state.forget_stale(granted + FetchSlot::STALE, FetchSlot::STALE);

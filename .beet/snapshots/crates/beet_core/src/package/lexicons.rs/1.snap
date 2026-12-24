@@ -49,6 +49,10 @@
             "ref": "org.beet.core#derivedFolders",
             "type": "ref"
           },
+          "org.beet.core#droppedFolders": {
+            "ref": "org.beet.core#droppedFolders",
+            "type": "ref"
+          },
           "org.beet.core#entryDocument": {
             "ref": "org.beet.core#entryDocument",
             "type": "ref"
@@ -61,16 +65,16 @@
             "ref": "org.beet.core#exports",
             "type": "ref"
           },
-          "org.beet.core#files": {
-            "ref": "org.beet.core#files",
-            "type": "ref"
-          },
           "org.beet.core#package": {
             "ref": "org.beet.core#package",
             "type": "ref"
           },
           "org.beet.core#provenance": {
             "ref": "org.beet.core#provenance",
+            "type": "ref"
+          },
+          "org.beet.core#rootFolder": {
+            "ref": "org.beet.core#rootFolder",
             "type": "ref"
           }
         },
@@ -103,6 +107,38 @@
       "required": [
         "package",
         "name"
+      ],
+      "type": "object"
+    },
+    "childFile": {
+      "properties": {
+        "file": {
+          "ref": "org.beet.core#packageFile",
+          "type": "ref"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "file"
+      ],
+      "type": "object"
+    },
+    "childFolder": {
+      "properties": {
+        "folder": {
+          "format": "cid",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "folder"
       ],
       "type": "object"
     },
@@ -239,6 +275,24 @@
       ],
       "type": "object"
     },
+    "droppedFolders": {
+      "properties": {
+        "blobs": {
+          "items": {
+            "type": "blob"
+          },
+          "type": "array"
+        },
+        "folders": {
+          "items": {
+            "format": "cid",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "duration": {
       "properties": {
         "nanos": {
@@ -311,11 +365,6 @@
       },
       "type": "object"
     },
-    "files": {
-      "description": "A map of string keys to blobs.",
-      "properties": {},
-      "type": "object"
-    },
     "float": {
       "description": "A float, as the shortest decimal reading back to the same 64 bit float, `NaN`, `inf`, `-inf` and `-0` included.",
       "properties": {
@@ -325,6 +374,22 @@
       },
       "required": [
         "value"
+      ],
+      "type": "object"
+    },
+    "folderPart": {
+      "properties": {
+        "first": {
+          "type": "string"
+        },
+        "part": {
+          "format": "cid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "first",
+        "part"
       ],
       "type": "object"
     },
@@ -502,11 +567,6 @@
       ],
       "type": "object"
     },
-    "loadSets": {
-      "description": "A map of string keys to `org.beet.core#loadSet`.",
-      "properties": {},
-      "type": "object"
-    },
     "missingDerivedFiles": {
       "description": "A map of string keys to arrays of strings.",
       "properties": {},
@@ -530,6 +590,29 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "packageFile": {
+      "nullable": [
+        "scene",
+        "load"
+      ],
+      "properties": {
+        "blob": {
+          "type": "blob"
+        },
+        "load": {
+          "ref": "org.beet.core#loadSet",
+          "type": "ref"
+        },
+        "scene": {
+          "ref": "org.beet.core#sceneRef",
+          "type": "ref"
+        }
+      },
+      "required": [
+        "blob"
       ],
       "type": "object"
     },
@@ -590,6 +673,10 @@
         "record"
       ],
       "type": "object"
+    },
+    "rootFolder": {
+      "format": "cid",
+      "type": "string"
     },
     "runtime": {
       "properties": {
@@ -668,6 +755,23 @@
       ],
       "type": "object"
     },
+    "sceneKey": {
+      "properties": {
+        "body": {
+          "format": "cid",
+          "type": "string"
+        },
+        "cid": {
+          "format": "cid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "body",
+        "cid"
+      ],
+      "type": "object"
+    },
     "sceneRef": {
       "nullable": [
         "patched"
@@ -683,22 +787,17 @@
           "type": "unknown"
         },
         "patched": {
-          "ref": "com.atproto.repo.strongRef",
+          "ref": "org.beet.core#sceneKey",
           "type": "ref"
         },
         "record": {
-          "ref": "com.atproto.repo.strongRef",
+          "ref": "org.beet.core#sceneKey",
           "type": "ref"
         }
       },
       "required": [
         "record"
       ],
-      "type": "object"
-    },
-    "scenes": {
-      "description": "A map of string keys to `org.beet.core#sceneRef`.",
-      "properties": {},
       "type": "object"
     },
     "secrets": {
@@ -788,6 +887,43 @@
 {
   "defs": {
     "main": {
+      "description": "`org.beet.folder`: one folder of a package, or one part of a large one,\nrkey its own cid. Two branches or releases whose folder holds the same\nfiles name the same record, and a [`BlobRef`] here is what keeps a file's\nblob retained. Each list is in name order.",
+      "key": "any",
+      "record": {
+        "properties": {
+          "files": {
+            "items": {
+              "ref": "org.beet.core#childFile",
+              "type": "ref"
+            },
+            "type": "array"
+          },
+          "folders": {
+            "items": {
+              "ref": "org.beet.core#childFolder",
+              "type": "ref"
+            },
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "ref": "org.beet.core#folderPart",
+              "type": "ref"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.folder",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
       "key": "literal:self",
       "record": {
         "properties": {
@@ -838,6 +974,10 @@
             "ref": "org.beet.core#derivedFolders",
             "type": "ref"
           },
+          "org.beet.core#droppedFolders": {
+            "ref": "org.beet.core#droppedFolders",
+            "type": "ref"
+          },
           "org.beet.core#entryDocument": {
             "ref": "org.beet.core#entryDocument",
             "type": "ref"
@@ -858,16 +998,8 @@
             "ref": "org.beet.core#exports",
             "type": "ref"
           },
-          "org.beet.core#files": {
-            "ref": "org.beet.core#files",
-            "type": "ref"
-          },
           "org.beet.core#keptPatches": {
             "ref": "org.beet.core#keptPatches",
-            "type": "ref"
-          },
-          "org.beet.core#loadSets": {
-            "ref": "org.beet.core#loadSets",
             "type": "ref"
           },
           "org.beet.core#missingDerivedFiles": {
@@ -886,8 +1018,8 @@
             "ref": "org.beet.core#requireCfg",
             "type": "ref"
           },
-          "org.beet.core#scenes": {
-            "ref": "org.beet.core#scenes",
+          "org.beet.core#rootFolder": {
+            "ref": "org.beet.core#rootFolder",
             "type": "ref"
           },
           "org.beet.core#sourceBranch": {
@@ -1039,16 +1171,8 @@
             "ref": "org.beet.core#exports",
             "type": "ref"
           },
-          "org.beet.core#files": {
-            "ref": "org.beet.core#files",
-            "type": "ref"
-          },
           "org.beet.core#keptPatches": {
             "ref": "org.beet.core#keptPatches",
-            "type": "ref"
-          },
-          "org.beet.core#loadSets": {
-            "ref": "org.beet.core#loadSets",
             "type": "ref"
           },
           "org.beet.core#missingDerivedFiles": {
@@ -1067,8 +1191,8 @@
             "ref": "org.beet.core#requireCfg",
             "type": "ref"
           },
-          "org.beet.core#scenes": {
-            "ref": "org.beet.core#scenes",
+          "org.beet.core#rootFolder": {
+            "ref": "org.beet.core#rootFolder",
             "type": "ref"
           },
           "org.beet.core#sourceBranch": {
@@ -1210,6 +1334,7 @@
         "org.beet.package",
         "org.beet.release",
         "org.beet.scene",
+        "org.beet.folder",
         "org.beet.entity",
         "org.beet.patch",
         "org.beet.upstream",

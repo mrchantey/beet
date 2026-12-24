@@ -2,7 +2,7 @@
 //! read off the package record with no page fetched.
 //!
 //! The compiler copies every document's frontmatter components onto its entry
-//! in the package record's [`Scenes`] ([`SceneRef::meta`]), whether or not
+//! in the package's folders ([`SceneRef::meta`]), whether or not
 //! anything routes it, so anything listing a package's documents reads them
 //! with its title, dates and order in one read. A [`RoutesFolder`] is one such
 //! lister: as it lands it takes the documents under `src` passing its filter,
@@ -163,7 +163,7 @@ impl RoutesFolder {
 		let mut gathered =
 			BTreeMap::<FwdPath, Vec<(Option<u32>, FwdPath)>>::new();
 		for (document, within, scene) in
-			declaration.pages(package.scenes(), package.entry())
+			declaration.pages(package.files(), package.entry())
 		{
 			match Self::spawn_page(
 				world,
@@ -223,25 +223,21 @@ impl RoutesFolder {
 		}
 	}
 
-	/// Every page this folder serves of a package's documents, `scenes` by path,
-	/// in lexical path order, each with its path relative to
+	/// Every page this folder serves of the documents among a package's
+	/// `files`, in lexical path order, each with its path relative to
 	/// [`src`](Self::src): a page file under it passing the
 	/// [`filter`](Self::filter). The package's `entry` is its runtime's root,
 	/// never a page, so a folder over the package's own root leaves it out.
 	fn pages<'a>(
 		&'a self,
-		scenes: &'a Scenes,
+		files: &'a FileIndex,
 		entry: &'a FwdPath,
 	) -> impl Iterator<Item = (&'a FwdPath, FwdPath, &'a SceneRef)> {
-		scenes
-			.0
-			.iter()
-			.filter(move |(document, _)| *document != entry)
-			.filter_map(move |(document, scene)| {
-				let within = match self.src.is_empty() {
-					true => document.clone(),
-					false => document.strip_prefix(&self.src)?,
-				};
+		files
+			.beneath(&self.src)
+			.filter(move |(document, ..)| *document != entry)
+			.filter_map(move |(document, within, file)| {
+				let scene = file.scene.as_ref()?;
 				(Self::is_page(&within) && self.filter.passes(&within))
 					.then_some((document, within, scene))
 			})
@@ -833,7 +829,11 @@ mod test {
 		.await;
 		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
 		let title = |path: &str| {
-			linked.package().scenes().0[&FwdPath::new(path).unwrap()]
+			linked
+				.package()
+				.files()
+				.scene(&FwdPath::new(path).unwrap())
+				.unwrap()
 				.meta
 				.get(DocMeta::DEF.as_str())
 				.ok()

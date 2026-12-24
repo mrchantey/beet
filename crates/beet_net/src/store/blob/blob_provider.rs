@@ -401,6 +401,19 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>>;
 
+	/// The folder record at `path` of a repo laid out in this store with
+	/// every one beneath it, each by its file name, where whatever serves the
+	/// store sends them in one answer (an `HttpStore`'s mount): a reader
+	/// across a network asking for each folder would pay a round trip a
+	/// level. `None`, the default, where each is read by its path.
+	fn get_folder_tree(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Vec<(FwdPath, Bytes)>>>> {
+		let _ = path;
+		Box::pin(async { Ok(None) })
+	}
+
 	/// Write the object at `path` to the local file `file`, for an object
 	/// too large to hold as [`Bytes`]. The default gets it and writes it; a
 	/// filesystem backend copies it, and S3 fetches it a part at a time. A
@@ -759,6 +772,12 @@ impl BlobProvider for Box<dyn BlobProvider> {
 	}
 	fn list_stats(&self) -> SendBoxedFuture<Result<Vec<(FwdPath, BlobStat)>>> {
 		self.as_ref().list_stats()
+	}
+	fn get_folder_tree(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Vec<(FwdPath, Bytes)>>>> {
+		self.as_ref().get_folder_tree(path)
 	}
 	fn empty_links(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.as_ref().empty_links()

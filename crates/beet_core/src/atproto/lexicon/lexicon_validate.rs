@@ -229,7 +229,7 @@ impl LexiconSet {
 		}
 	}
 
-	/// Where a refusal is, ie `at org.beet.package / org.beet.core#scenes`.
+	/// Where a refusal is, ie `at org.beet.package / org.beet.core#rootFolder`.
 	fn location(path: &[SmolStr]) -> String {
 		format!("at {}", path.join(" / "))
 	}

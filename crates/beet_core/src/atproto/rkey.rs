@@ -157,6 +157,11 @@ macro_rules! rkey {
 	}};
 }
 
+impl From<&Cid> for Rkey {
+	/// The key of a record named by its content.
+	fn from(cid: &Cid) -> Self { Self(SmolStr::new(cid.as_str())) }
+}
+
 impl From<Tid> for Rkey {
 	fn from(tid: Tid) -> Self { Self(SmolStr::new(tid.to_string())) }
 }

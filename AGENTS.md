@@ -35,7 +35,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Derived files (`Derivation`, `<Derive/>`, `beet check`'s stale ones): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
 - Secrets (the age identity, `secrets.toml`, `SecretStore`): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`; a conflicted `secrets.toml`: `.agents/skills/secrets-merge`
 - Atproto (`Pds`, spaces and their sync, the converge, `<AtprotoAccount/>`'s OAuth, the live test account): `crates/beet_core/src/atproto/mod.rs` + `crates/beet_net/src/atproto/mod.rs`; standard.site: `crates/beet_router/src/router/site/syndication/standard_site/mod.rs`, publishing a document to it: `.agents/skills/publish-document`
-- The compiler (scene, branch and package records, `beet compile`): `crates/beet_scene/src/compile/mod.rs` + `crates/beet_core/src/package/mod.rs`
+- The compiler (scene, branch and package records, `beet compile`): `crates/beet_scene/src/compile/mod.rs` + `crates/beet_core/src/package/mod.rs`; a package's folders: `crates/beet_core/src/package/folder.rs`, read and written through `crates/beet_net/src/atproto/folder_store.rs`
 - Lexicons (a tree as one atproto lexicon, `UnknownLexicon`): `crates/beet_ui/src/lexicon/mod.rs`; beet's own, generated and published (`LexiconSet`, `@ValueSchema`): `crates/beet_core/src/atproto/lexicon/mod.rs`
 
 ## Workflow

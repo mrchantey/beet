@@ -658,6 +658,44 @@ impl BlobProvider for StoreReplica {
 		})
 	}
 
+	/// The upstream's own answer, since a record is named by its cid and so
+	/// is the same bytes in either half, kept in the cache record by record. A
+	/// root written here and not yet pushed is read a record at a time.
+	fn get_folder_tree(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Vec<(FwdPath, Bytes)>>>> {
+		let replica = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			if replica.local.exists(&path).await? {
+				return Ok(None);
+			}
+			replica
+				.read_upstream(
+					|store| store.get_folder_tree(&path),
+					async |cache, records: &Option<Vec<(FwdPath, Bytes)>>| {
+						let folder = path
+							.split_last()
+							.map(|(folder, _)| folder)
+							.unwrap_or_default();
+						cache
+							.insert_many(
+								records
+									.iter()
+									.flatten()
+									.map(|(name, bytes)| {
+										(folder.join(name), bytes.clone())
+									})
+									.collect::<Vec<_>>(),
+							)
+							.await
+					},
+				)
+				.await
+		})
+	}
+
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		let replica = self.clone();
 		let path = path.clone();

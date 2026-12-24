@@ -7,14 +7,15 @@
 //! or a release from the public repo, the same code for both, and verifies
 //! it; [`LinkedPackage`] lands it on the
 //! tree's root, and every [`Instance`] beneath binds to its scene by path
-//! through the record's [`Scenes`]. A load set is fetched in one round trip,
+//! through the package's [`FileIndex`]. A load set is fetched in one round trip,
 //! its requirement checked before any body is, through a [`BlobCache`] that
 //! never invalidates, since a cid names its content.
 //!
 //! ```mermaid
 //! flowchart TD
 //!     pds[a scoped Pds and a package name] --> read[the package record or release, verified]
-//!     read --> require[the entry's load set: its requirement checked]
+//!     read --> tree[its tree of folders, each checked against its cid]
+//!     tree --> require[the entry's load set: its requirement checked]
 //!     require --> fetch[every scene and blob not held, fetched in parallel through the cache]
 //!     fetch --> hold[each scene held as a prefab, by path and cid]
 //!     hold --> activate[the entry activated onto its root]

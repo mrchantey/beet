@@ -92,12 +92,11 @@ impl Plugin for TemplatePlugin {
 			.register_type::<KeptPatches>()
 			.register_type::<CompileWarning>()
 			.register_type::<Home>()
-			.register_type::<Files>()
+			.register_type::<RootFolder>()
+			.register_type::<DroppedFolders>()
 			.register_type::<Imports>()
 			.register_type::<DocumentSchema>()
 			.register_type::<Slots>()
-			.register_type::<Scenes>()
-			.register_type::<LoadSets>()
 			.register_type::<TypeSchemas>();
 	}
 }

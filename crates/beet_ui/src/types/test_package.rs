@@ -10,8 +10,8 @@ use beet_scene::prelude::*;
 pub(crate) struct TestPackage {
 	/// The package space holding its records.
 	space: Pds,
-	/// Each document's scene, by its path in the package.
-	pub scenes: Scenes,
+	/// Every file by its path in the package, a document's scene beside it.
+	pub files: FileIndex,
 }
 
 impl TestPackage {
@@ -31,23 +31,21 @@ impl TestPackage {
 			.await
 			.unwrap();
 		let space = pds.package_space("site").unwrap();
-		let scenes = space
-			.get::<PackageRecord>(report.package_record.uri.rkey())
+		let files = FolderStore::new(space.clone())
+			.read(&PackageRecord::COLLECTION, report.package_record.uri.rkey())
 			.await
 			.unwrap()
 			.unwrap()
-			.value
-			.body()
-			.get::<Scenes>()
-			.unwrap();
-		Self { space, scenes }
+			.tree
+			.files;
+		Self { space, files }
 	}
 
 	/// The scene record of the document at `path` in the package.
 	pub async fn scene(&self, path: &str) -> SceneRecord {
-		let scene_ref = &self.scenes.0[&FwdPath::new(path).unwrap()];
+		let scene = self.files.scene(&FwdPath::new(path).unwrap()).unwrap();
 		self.space
-			.get::<SceneRecord>(scene_ref.record.uri.rkey())
+			.get::<SceneRecord>(&scene.record.rkey())
 			.await
 			.unwrap()
 			.unwrap()

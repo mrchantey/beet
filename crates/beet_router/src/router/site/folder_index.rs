@@ -121,7 +121,7 @@ pub fn FolderIndex(
 	let cx = stack.current();
 	let linked = linked.get(cx.route())?;
 	let listing = FolderListing {
-		scenes: linked.package().scenes(),
+		files: linked.package().files(),
 		entry: linked.package().entry(),
 		registry: &types.read(),
 		is_prod: BootstrapConfig::get().is_prod(),
@@ -143,7 +143,7 @@ pub fn FolderIndex(
 	let mut missing = Vec::new();
 	let mut entries = Vec::new();
 	for document in &pin {
-		match listing.scenes.0.get(document) {
+		match listing.files.scene(document) {
 			Some(scene) => {
 				entries.extend(listing.mirror(document, scene)?.filter(
 					|entry| entry.route().is_browsable(listing.is_prod),
@@ -354,7 +354,7 @@ impl DocumentPages<'_, '_> {
 /// What a listing reads documents from: the package's documents, its entry,
 /// which is never one, and the registry reading their frontmatter.
 struct FolderListing<'a> {
-	scenes: &'a Scenes,
+	files: &'a FileIndex,
 	entry: &'a FwdPath,
 	registry: &'a TypeRegistry,
 	is_prod: bool,
@@ -381,9 +381,13 @@ impl FolderListing<'_> {
 	/// browsable.
 	fn folder(&self, folder: &FwdPath) -> Result<Vec<FrontmatterMirror>> {
 		let mut entries = Vec::new();
-		for (document, scene) in self.scenes.0.iter().filter(|(document, _)| {
-			FolderMeta::listing_folder(document).as_ref() == Some(folder)
-		}) {
+		for (document, _, file) in
+			self.files.beneath(folder).filter(|(document, ..)| {
+				FolderMeta::listing_folder(document).as_ref() == Some(folder)
+			}) {
+			let Some(scene) = &file.scene else {
+				continue;
+			};
 			entries.extend(self.mirror(document, scene)?.filter(|entry| {
 				entry.doc().is_some()
 					&& entry.route().is_browsable(self.is_prod)
@@ -394,8 +398,8 @@ impl FolderListing<'_> {
 
 	/// Whether any document of the package lies within `folder`.
 	fn holds_any(&self, folder: &FwdPath) -> bool {
-		self.scenes.0.keys().any(|document| {
-			document != self.entry && document.strip_prefix(folder).is_some()
+		self.files.beneath(folder).any(|(document, _, file)| {
+			document != self.entry && file.scene.is_some()
 		})
 	}
 

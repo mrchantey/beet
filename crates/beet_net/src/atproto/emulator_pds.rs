@@ -392,6 +392,62 @@ impl EmulatorPds {
 		repaired.xok()
 	}
 
+	/// The [`FolderRecord`] at `path` of `store`, a store any repo is laid
+	/// out in, with every folder record of the tree beneath it, each by its
+	/// file name: what a mount serving the store answers a reader in one
+	/// response, which would else ask for each. `None` where there is no
+	/// folder record at `path`.
+	pub async fn folder_tree(
+		store: &BlobStore,
+		path: &FwdPath,
+	) -> Result<Option<Vec<(FwdPath, Bytes)>>> {
+		let Some((folder, name)) = path.split_last() else {
+			return Ok(None);
+		};
+		if folder
+			.last_segment()
+			.is_none_or(|segment| segment != FolderRecord::COLLECTION.as_str())
+			|| !store.exists(path).await?
+		{
+			return Ok(None);
+		}
+		let Some((root, extension)) = name.as_str().rsplit_once('.') else {
+			return Ok(None);
+		};
+		let root = Cid::parse(root)?;
+		let format = MediaType::from_path(name.as_str());
+		let mut records = Vec::new();
+		let mut seen = HashSet::<Cid>::from_iter([root.clone()]);
+		let mut level = vec![root];
+		while !level.is_empty() {
+			let names = level
+				.drain(..)
+				.map(|cid| FwdPath::new(format!("{cid}.{extension}")))
+				.collect::<Result<Vec<_>>>()?;
+			let bodies = async_ext::try_join_all_bounded(
+				32,
+				names.iter().map(|name| {
+					let path = folder.join(name);
+					async move { store.get(&path).await }
+				}),
+			)
+			.await?;
+			for (name, body) in names.into_iter().zip(bodies) {
+				let record = format
+					.deserialize::<AtprotoValue>(&body)?
+					.into_serde::<FolderRecord>()?;
+				level.extend(
+					record
+						.children()
+						.filter(|cid| seen.insert((*cid).clone()))
+						.cloned(),
+				);
+				records.push((name, body));
+			}
+		}
+		records.xsome().xok()
+	}
+
 	/// The body stored at `path`, `None` when there is none.
 	async fn read(&self, path: &FwdPath) -> Result<Option<AtprotoValue>> {
 		if !self.store.exists(path).await? {
@@ -444,20 +500,21 @@ impl EmulatorPds {
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
 	) -> Result<StrongRef> {
-		let (written, change) =
+		let (written, change, dropped) =
 			self.write(collection, record, precondition).await?;
+		self.release(dropped).await?;
 		self.commit(vec![change]).await?;
 		written.xok()
 	}
 
-	/// Write one record, answering its version and the change the commit
-	/// folds in.
+	/// Write one record, answering its version, the change the commit folds
+	/// in and the blobs it no longer references.
 	async fn write(
 		&self,
 		collection: Nsid,
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
-	) -> Result<(StrongRef, Change)> {
+	) -> Result<(StrongRef, Change, HashSet<Cid>)> {
 		let record = record.try_map(|body| body.into_record(&collection))?;
 		let uri = self.uri(&collection, record.rkey());
 		self.check_writable().await?;
@@ -488,14 +545,13 @@ impl EmulatorPds {
 				}
 			}
 		}
-		self.release(dropped).await?;
 		let change = Change {
 			collection,
 			rkey: record.rkey().clone(),
 			prev,
 			cid: Some(record.cid()),
 		};
-		(StrongRef::new(uri, record.cid()), change).xok()
+		(StrongRef::new(uri, record.cid()), change, dropped).xok()
 	}
 
 	/// Refuse `record` at `uri` as a PDS does, answering the blobs it
@@ -519,14 +575,19 @@ impl EmulatorPds {
 		}
 		let referenced = Self::blob_cids(record);
 		let known = previous.map(Self::blob_cids).unwrap_or_default();
-		for blob in referenced.difference(&known) {
-			if !self.store.exists(&Self::blob_path(blob)).await? {
-				bevybail!(
-					"{uri} references blob {blob}, which was never uploaded \
-					 to this repo"
-				);
-			}
-		}
+		async_ext::try_join_all_bounded(
+			16,
+			referenced.difference(&known).map(|blob| async move {
+				match self.store.exists(&Self::blob_path(blob)).await? {
+					true => OK,
+					false => bevybail!(
+						"{uri} references blob {blob}, which was never \
+						 uploaded to this repo"
+					),
+				}
+			}),
+		)
+		.await?;
 		referenced.xok()
 	}
 
@@ -572,17 +633,21 @@ impl EmulatorPds {
 	}
 
 	async fn delete(&self, collection: Nsid, rkey: Rkey) -> Result {
-		let change = self.remove(collection, rkey).await?;
-		self.commit(change.into_iter().collect()).await
+		let Some((change, dropped)) = self.remove(collection, rkey).await?
+		else {
+			return OK;
+		};
+		self.release(dropped).await?;
+		self.commit(vec![change]).await
 	}
 
-	/// Delete one record, answering the change the commit folds in, `None`
-	/// when there was none.
+	/// Delete one record, answering the change the commit folds in and the
+	/// blobs it referenced, `None` when there was none.
 	async fn remove(
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
-	) -> Result<Option<Change>> {
+	) -> Result<Option<(Change, HashSet<Cid>)>> {
 		self.check_writable().await?;
 		let path = self.record_path(&collection, &rkey)?;
 		let Some(previous) = self.read(&path).await? else {
@@ -591,15 +656,13 @@ impl EmulatorPds {
 		let prev = previous.cid();
 		let dropped = self.dropped_blobs(Some(&previous), &HashSet::default());
 		self.store.remove(&path).await?;
-		self.release(dropped).await?;
-		Change {
+		let change = Change {
 			collection,
 			rkey,
 			prev: Some(prev),
 			cid: None,
-		}
-		.xsome()
-		.xok()
+		};
+		(change, dropped).xsome().xok()
 	}
 
 	async fn list(&self, collection: &Nsid) -> Result<Vec<RecordEntry>> {
@@ -681,22 +744,32 @@ impl EmulatorPds {
 		}
 		let mut results = Vec::with_capacity(writes.len());
 		let mut changes = Vec::with_capacity(writes.len());
+		let mut dropped = HashSet::default();
 		for write in writes {
 			results.push(match write {
 				RecordWrite::Create { collection, record }
 				| RecordWrite::Update { collection, record } => {
-					let (written, change) = self
+					let (written, change, blobs) = self
 						.write(collection, record, Precondition::Any)
 						.await?;
 					changes.push(change);
+					dropped.extend(blobs);
 					Some(written)
 				}
 				RecordWrite::Delete { collection, rkey } => {
-					changes.extend(self.remove(collection, rkey).await?);
+					if let Some((change, blobs)) =
+						self.remove(collection, rkey).await?
+					{
+						changes.push(change);
+						dropped.extend(blobs);
+					}
 					None
 				}
 			});
 		}
+		// looked for once the batch is written, since a later write of it
+		// may reference what an earlier one dropped
+		self.release(dropped).await?;
 		// one batch, one revision
 		self.commit(changes).await?;
 		results.xok()
@@ -1123,6 +1196,30 @@ impl PdsProvider for EmulatorPds {
 	fn scoped(&self, scope: RepoScope) -> Result<Box<dyn PdsProvider>> {
 		let scoped: Box<dyn PdsProvider> = Box::new(self.with_scope(scope));
 		scoped.xok()
+	}
+
+	/// The answer of a store read over a mount that walks the tree itself,
+	/// [`EmulatorPds::folder_tree`].
+	fn get_folder_tree(
+		&self,
+		root: Cid,
+	) -> SendBoxedFuture<Result<Option<Vec<AtprotoValue>>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			let path = this
+				.record_path(&FolderRecord::COLLECTION, &Rkey::from(&root))?;
+			let Some(records) = this.store.get_folder_tree(&path).await? else {
+				return Ok(None);
+			};
+			records
+				.into_iter()
+				.map(|(_, bytes)| {
+					this.storage_format.deserialize::<AtprotoValue>(&bytes)
+				})
+				.collect::<Result<Vec<_>>>()?
+				.xsome()
+				.xok()
+		})
 	}
 
 	fn get_record(
