@@ -40,6 +40,9 @@ impl SpaceRef {
 	/// The type every package's space shares, so one consent covers every
 	/// package of an account.
 	pub const PACKAGE: Nsid = nsid!("org.beet.space.package");
+	/// The type of the space an atmosphere group keeps its members and roles
+	/// in, one a group.
+	pub const MEMBERS: Nsid = nsid!("org.atgrp.members");
 
 	/// `authority`'s space of `type` keyed `key`.
 	pub fn new(authority: Did, r#type: Nsid, key: Rkey) -> Self {
@@ -69,6 +72,11 @@ impl SpaceRef {
 	/// Errors as [`keyed`](Self::keyed).
 	pub fn package(authority: Did, name: &str) -> Result<Self> {
 		Self::keyed(authority, Self::PACKAGE, name)
+	}
+
+	/// The space the group `authority` keeps its members and roles in.
+	pub fn members(authority: Did) -> Self {
+		Self::new(authority, Self::MEMBERS, Rkey::SELF)
 	}
 
 	/// Strict parse of `at:space/<authority>/<type>/<key>`. The alpha's

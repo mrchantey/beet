@@ -96,8 +96,8 @@ pub struct Records {
 	/// Who changes the package's records, the package's own process unless
 	/// its server serves a caller ([`with_caller`](Self::with_caller)).
 	caller: Caller,
-	/// Whether the caller is a member of the package's space.
-	member: bool,
+	/// What the caller is in the package's space.
+	standing: MemberStanding,
 }
 
 /// One of the five layers a runtime reads through, in the order they lay
@@ -314,7 +314,7 @@ impl Records {
 			collections: default(),
 			package_client: None,
 			caller: Caller::Package,
-			member: false,
+			standing: default(),
 		}
 	}
 
@@ -340,12 +340,16 @@ impl Records {
 		self
 	}
 
-	/// These records changing the package's for `caller`, a member of the
-	/// package's space or not: what its server does for each request,
+	/// These records changing the package's for `caller`, `standing` what it
+	/// is in the package's space: what its server does for each request,
 	/// checking each change against the collection's grants for them.
-	pub fn with_caller(mut self, caller: Caller, member: bool) -> Self {
+	pub fn with_caller(
+		mut self,
+		caller: Caller,
+		standing: MemberStanding,
+	) -> Self {
 		self.caller = caller;
-		self.member = member;
+		self.standing = standing;
 		self
 	}
 
@@ -1824,8 +1828,56 @@ impl Records {
 			.map(|seed| seed.records.clone())
 			.unwrap_or_default();
 		RecordWriter::new(store.clone(), decl.clone(), self.caller.clone())
-			.with_member(self.member)
+			.with_standing(self.standing.clone())
 			.with_seed(seed)
+			.xok()
+	}
+
+	/// Whether the user these records are shown to holds `verb` on the
+	/// record `key` of `collection`, or on one yet to be made where `None`,
+	/// a field's verb on `field` or on any where that names none: what a
+	/// page shows a control by ([`HeldVerb`]), never what decides the
+	/// change, which the package's server checks again.
+	///
+	/// A user holds every verb on a record of their own. On the package's a
+	/// visitor's runtime asks by what the server last answered, the record's
+	/// creator and its user's roles ([`RecordsClient::known`]), and the
+	/// package's own process, which knows no user, as anyone.
+	///
+	/// ## Errors
+	/// Errors where the collection is not declared here, or the package's
+	/// server answers no record.
+	pub async fn user_holds(
+		&self,
+		collection: &Nsid,
+		key: Option<&Rkey>,
+		verb: RecordVerb,
+		field: Option<&str>,
+	) -> Result<bool> {
+		let Some(declared) = self.collections.get(collection) else {
+			bevybail!("no declaration of `{collection}` is given here");
+		};
+		let Some(decl) =
+			declared.decl.as_ref().filter(|decl| decl.is_package_kept())
+		else {
+			return Ok(true);
+		};
+		let (user, known) = match &self.package_client {
+			Some(client) => (
+				client.caller(collection),
+				client.known(collection, key).await?,
+			),
+			None => (Caller::Anonymous, KnownRecord::default()),
+		};
+		decl.grants
+			.holds(verb, field, &GrantContext {
+				caller: &user,
+				author: known.author.as_ref(),
+				standing: &known
+					.member
+					.map(MemberStanding::from)
+					.unwrap_or_default(),
+			})
 			.xok()
 	}
 
@@ -2556,7 +2608,7 @@ impl RecordsQuery<'_, '_> {
 			collections: default(),
 			package_client,
 			caller: Caller::Package,
-			member: false,
+			standing: default(),
 		}
 		.xsome()
 	}

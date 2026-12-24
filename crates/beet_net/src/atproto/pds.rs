@@ -548,6 +548,139 @@ impl Pds {
 		self.provider.list_members().await
 	}
 
+	/// What `did` is in the space this handle is scoped within, as the
+	/// space's policy has it: its authority alone in a personal space, who
+	/// is listed in a memberspace, and in a group's the roles its
+	/// [`MembershipRecord`] holds and what they are granted there. The one
+	/// answer to who is a member, over every provider.
+	///
+	/// ## Errors
+	/// Errors where the space does not exist, and where this handle's
+	/// account may not read who is in it.
+	pub async fn member_access(&self, did: &Did) -> Result<MemberAccess> {
+		let policy = self.space_policy().await?.ok_or_else(|| {
+			bevyhow!(
+				"SpaceNotFound: {} has no space to be a member of",
+				self.describe()
+			)
+		})?;
+		self.member_access_under(&policy, did).await
+	}
+
+	/// [`member_access`](Self::member_access) by a `policy` of the space
+	/// already read.
+	pub(crate) async fn member_access_under(
+		&self,
+		policy: &SpacePolicy,
+		did: &Did,
+	) -> Result<MemberAccess> {
+		let space = self.space_of("answer who is in it")?.clone();
+		let of_authority = did == &space.authority;
+		let Some(group) = policy.group()? else {
+			return match policy.r#type()? == SpacePolicy::MEMBER {
+				_ if of_authority => MemberAccess::authority(did.clone()),
+				true => self
+					.list_members()
+					.await?
+					.into_iter()
+					.find(|member| &member.did == did)
+					.map_or_else(
+						|| MemberAccess::none(did.clone()),
+						|member| {
+							MemberAccess::listed(
+								member.did,
+								member.read,
+								member.write,
+							)
+						},
+					),
+				false => MemberAccess::none(did.clone()),
+			}
+			.xok();
+		};
+		let members = self.group_members(&space.authority)?;
+		if of_authority {
+			return MemberAccess {
+				roles: members.group_roles().await?,
+				..MemberAccess::authority(did.clone())
+			}
+			.xok();
+		}
+		// a did no record is keyed by has no membership
+		let roles = match MembershipRecord::rkey_of(did) {
+			Ok(rkey) => members
+				.get::<MembershipRecord>(&rkey)
+				.await?
+				.map(|membership| membership.value.roles)
+				.unwrap_or_default(),
+			Err(_) => Vec::new(),
+		};
+		MemberAccess::of_roles(did.clone(), roles, &group).xok()
+	}
+
+	/// The roles who is in the space this handle is scoped within may hold,
+	/// `None` where its authority has no such space: a group's own, and on a
+	/// person's account `admin`, the account itself, and `member`.
+	///
+	/// ## Errors
+	/// Errors where this handle's account may not read them.
+	pub async fn space_roles(&self) -> Result<Option<Vec<RoleId>>> {
+		let Some(policy) = self.space_policy().await? else {
+			return Ok(None);
+		};
+		match policy.group()? {
+			Some(_) => {
+				let space = self.space_of("list its roles")?;
+				self.group_members(&space.authority)?.group_roles().await?
+			}
+			None => vec![RoleId::ADMIN, RoleId::MEMBER],
+		}
+		.xsome()
+		.xok()
+	}
+
+	/// The id of each role of the group whose [`group_members`](Self::group_members)
+	/// this is.
+	async fn group_roles(&self) -> Result<Vec<RoleId>> {
+		self.list::<RoleRecord>()
+			.await?
+			.iter()
+			.map(|role| RoleId::parse(role.rkey().as_str()))
+			.collect()
+	}
+
+	/// The repo the group `group` keeps its members and roles in.
+	pub fn group_members(&self, group: &Did) -> Result<Self> {
+		self.scoped(RepoScope::space(
+			SpaceRef::members(group.clone()),
+			group.clone(),
+		))
+	}
+
+	/// The policy of the space this handle is scoped within, `None` where
+	/// its authority has no such space: asked of its host by its authority,
+	/// and by another reader read where the host publishes it.
+	///
+	/// ## Errors
+	/// Errors where the reader is let in to neither.
+	pub async fn space_policy(&self) -> Result<Option<SpacePolicy>> {
+		let space = self.space_of("read its policy")?;
+		if &space.authority == self.did() {
+			return self.get_space().await;
+		}
+		self.scoped(RepoScope::space(space.clone(), space.authority.clone()))?
+			.get::<SpacePolicyRecord>(&Rkey::SELF)
+			.await?
+			.map(|record| Some(record.value.policy))
+			.ok_or_else(|| {
+				bevyhow!(
+					"`{space}` publishes no policy, so who is in it is its \
+					 authority's alone to read, not {}'s",
+					self.did()
+				)
+			})
+	}
+
 	/// The writer set of the space this handle is scoped within, as its
 	/// host tracks it: each repo's latest revision and digest, and the space
 	/// revision that recorded it. The public repo refuses.

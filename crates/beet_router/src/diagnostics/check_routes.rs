@@ -129,7 +129,9 @@ impl CheckReport {
 	/// missing or stale one a diagnostic, on the files of an output folder
 	/// its package names before they are made, and on what its package's
 	/// compile warns of, ie a patch whose source changed under it, which a
-	/// narrowed pass skips since no page edit changes them, and on the binary's
+	/// narrowed pass skips since no page edit changes them, on each role a
+	/// collection grants a verb to that the package's account lacks, where
+	/// that account can be asked, and on the binary's
 	/// registry, two stored types naming one def id an error.
 	pub async fn check_routes(
 		world: &AsyncWorld,
@@ -147,6 +149,10 @@ impl CheckReport {
 				.with(move |world: &mut World| package_diagnostics(world, root))
 				.await?,
 		);
+		#[cfg(feature = "dag_cbor")]
+		report
+			.diagnostics
+			.extend(role_diagnostics(world, root).await?);
 		#[cfg(feature = "dag_cbor")]
 		report.diagnostics.extend(
 			world
@@ -402,6 +408,90 @@ async fn derived_file_diagnostics(
 		}
 	}
 	diagnostics.xok()
+}
+
+/// An [`UnknownRole`](DiagnosticKind::UnknownRole) diagnostic for each role
+/// the package linked at `root` grants a verb to and its account lacks. The
+/// account is asked, so a package given none, and one whose account is out
+/// of reach or lets this runtime read no roles, warns of nothing.
+#[cfg(feature = "dag_cbor")]
+async fn role_diagnostics(
+	world: &AsyncWorld,
+	root: Entity,
+) -> Result<Vec<Diagnostic>> {
+	let (severity, granted, space) = world
+		.with(move |world: &mut World| -> Result<_> {
+			let severity = world
+				.get_resource::<RenderDiagnostics>()
+				.cloned()
+				.unwrap_or_default()
+				.severity(DiagnosticKind::UnknownRole);
+			let Some(linked) = world.get::<LinkedPackage>(root) else {
+				return Ok((severity, Vec::new(), None));
+			};
+			let granted = linked
+				.package()
+				.body()
+				.try_get::<Collections>()?
+				.unwrap_or_default()
+				.0
+				.into_iter()
+				.filter(CollectionDecl::is_package_kept)
+				.flat_map(|decl| {
+					decl.grants
+						.roles()
+						.into_iter()
+						.map(move |role| (decl.name.clone(), role))
+				})
+				.collect::<Vec<_>>();
+			// the account is given above the package or, by relation, where
+			// it serves its records
+			let space =
+				world
+					.with_state::<(PackageSpaceQuery, Query<Entity, With<RecordsRoute>>), _>(
+						|(spaces, routes)| {
+							core::iter::once(root)
+								.chain(routes.iter())
+								.map(|entity| spaces.of_account(entity))
+								.find(|space| !matches!(space, Ok(None)))
+								.transpose()
+								.map(Option::flatten)
+						},
+					)?;
+			Ok((severity, granted, space))
+		})
+		.await?;
+	let (false, Some(space)) = (
+		granted.is_empty() || severity == DiagnosticSeverity::Off,
+		space,
+	) else {
+		return Ok(Vec::new());
+	};
+	let Ok(Some(roles)) = space.space_roles().await else {
+		return Ok(Vec::new());
+	};
+	let held = roles
+		.iter()
+		.map(|role| format!("`{role}`"))
+		.collect::<Vec<_>>()
+		.join(", ");
+	granted
+		.into_iter()
+		.filter(|(_, role)| !roles.contains(role))
+		.map(|(collection, role)| {
+			Diagnostic::new(
+				DiagnosticKind::UnknownRole,
+				severity,
+				format!(
+					"`{collection}` grants a verb to `role:{role}`, which {} \
+					 has no role of, so nobody holds it by that: its roles \
+					 are {held} (`beet roles/set`)",
+					space.did()
+				),
+			)
+		})
+		.collect::<Vec<_>>()
+		.xok()
 }
 
 /// A diagnostic for each warning the compile of the package linked at
@@ -791,6 +881,75 @@ mod test {
 		// both static scene routes were scanned.
 		report.checked.len().xpect_eq(2);
 		ephemerals(&mut world).xpect_eq(0);
+	}
+
+	/// A grant to a role the package's account has none of is a warning, a
+	/// package given no account and one whose account is out of reach none.
+	#[cfg(all(feature = "atproto", feature = "compile"))]
+	#[beet_core::test]
+	async fn warns_of_a_role_the_account_lacks() {
+		let mut world = check_world();
+		let router =
+			crate::launch::test_package::load_own_files(&mut world, &[(
+				"main.bsx",
+				r#"<Router>
+	<Collection name="org.beet.beetmania.message" owner="package" key="tid"
+		read="anyone" create="members" delete="author, role:moderator" set="author">
+		<StringField name="text"/>
+	</Collection>
+</Router>"#,
+			)])
+			.await;
+		let warned = async |world: &mut World| {
+			check(world, router)
+				.await
+				.diagnostics
+				.into_iter()
+				.filter(|diagnostic| {
+					diagnostic.kind == DiagnosticKind::UnknownRole
+				})
+				.map(|diagnostic| diagnostic.message)
+				.collect::<Vec<_>>()
+		};
+		warned(&mut world).await.xpect_empty();
+
+		let account = Pds::temp();
+		let name = world.with_state::<LinkedPackageQuery, _>(|linked| {
+			linked.get(router).unwrap().package().package().name.clone()
+		});
+		let space = account.package_space(name.as_str()).unwrap();
+		space.create_space().await.unwrap();
+		space
+			.update_space(SpacePolicy::of_group(&GroupPolicy::package()))
+			.await
+			.unwrap();
+		let members = account.group_members(account.did()).unwrap();
+		members.create_space().await.unwrap();
+		members
+			.put(&Rkeyed::new(RoleId::MEMBER.rkey(), RoleRecord::member()))
+			.await
+			.unwrap();
+		world.entity_mut(router).insert(account);
+		let messages = warned(&mut world).await;
+		messages.len().xpect_eq(1);
+		messages[0]
+			.as_str()
+			.xpect_contains("`role:moderator`")
+			.xpect_contains("its roles are `member`");
+		members
+			.put(&Rkeyed::new(
+				RoleId::parse("moderator").unwrap().rkey(),
+				RoleRecord::default(),
+			))
+			.await
+			.unwrap();
+		warned(&mut world).await.xpect_empty();
+
+		world.entity_mut(router).insert(Pds::new(
+			XrpcPds::new(Did::parse("did:web:unreachable.example").unwrap())
+				.with_endpoint("http://127.0.0.1:1"),
+		));
+		warned(&mut world).await.xpect_empty();
 	}
 
 	/// Two stored types naming one def id are a malformed registry, an error

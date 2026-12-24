@@ -235,23 +235,44 @@ impl EmulatorPds {
 		// a space this root hosts takes another author's writes from a
 		// writing member alone
 		if author != &space.authority
-			&& let Some(policy) = self.space_policy().await?
+			&& self.space_policy().await?.is_some()
+			&& !Pds::new(self.clone()).member_access(author).await?.write
 		{
-			let writes = policy.r#type()? == SpacePolicy::MEMBER
-				&& self
-					.members()
-					.await?
-					.iter()
-					.any(|member| &member.did == author && member.write);
-			if !writes {
-				bevybail!(
-					"NotAuthorized: `{author}` is no writing member of \
-					 `{space}`, so the space takes no write of theirs: its \
-					 authority lists members (`Pds::put_members`)"
-				);
-			}
+			bevybail!(
+				"NotAuthorized: `{author}` is no writing member of \
+				 `{space}`, so the space takes no write of theirs: its \
+				 authority lists members (`Pds::put_members`), or in a group \
+				 grants a role its writes"
+			);
 		}
 		OK
+	}
+
+	/// Refuse a hand's write to `collection` where it is the policy this
+	/// scope's space publishes, which its host alone writes.
+	async fn check_published(&self, collection: &Nsid) -> Result {
+		if collection == &SpacePolicyRecord::COLLECTION
+			&& self.hosts_authority().await?
+		{
+			bevybail!(
+				"NotAuthorized: `{collection}` is written by its host as the \
+				 space's policy changes (`Pds::update_space`), never by hand"
+			);
+		}
+		OK
+	}
+
+	/// Whether this scope is the authority's repo of a space this root
+	/// hosts, rather than a copy of another account's.
+	async fn hosts_authority(&self) -> Result<bool> {
+		match &self.scope {
+			RepoScope::Space { space, author }
+				if author == &space.authority =>
+			{
+				self.space_policy().await?.is_some().xok()
+			}
+			_ => Ok(false),
+		}
 	}
 
 	/// The member list of this scope's space, empty where none is kept.
@@ -500,6 +521,7 @@ impl EmulatorPds {
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
 	) -> Result<StrongRef> {
+		self.check_published(&collection).await?;
 		let (written, change, dropped) =
 			self.write(collection, record, precondition).await?;
 		self.release(dropped).await?;
@@ -633,6 +655,7 @@ impl EmulatorPds {
 	}
 
 	async fn delete(&self, collection: Nsid, rkey: Rkey) -> Result {
+		self.check_published(&collection).await?;
 		let Some((change, dropped)) = self.remove(collection, rkey).await?
 		else {
 			return OK;
@@ -727,6 +750,7 @@ impl EmulatorPds {
 	) -> Result<Vec<Option<StrongRef>>> {
 		self.check_writable().await?;
 		for write in &writes {
+			self.check_published(write.collection()).await?;
 			let uri = self.uri(write.collection(), write.rkey());
 			let previous = self.get(write.collection(), write.rkey()).await?;
 			let found = previous.as_ref().map(|entry| entry.cid.clone());
@@ -776,14 +800,24 @@ impl EmulatorPds {
 	}
 
 	/// Delete every record of this scope and every blob they held, at one
-	/// new revision.
+	/// new revision, but for the policy its host publishes there.
 	async fn clear(&self) -> Result {
 		self.scoped_space("clear records")?;
 		self.check_writable().await?;
+		let published = match self.hosts_authority().await? {
+			true => Some(
+				self.record_path(&SpacePolicyRecord::COLLECTION, &Rkey::SELF)?,
+			),
+			false => None,
+		};
 		let changes = self
 			.records()
 			.await?
 			.into_iter()
+			.filter(|record| {
+				published.is_none()
+					|| record.collection != SpacePolicyRecord::COLLECTION
+			})
 			.map(|record| Change {
 				collection: record.collection,
 				rkey: record.rkey,
@@ -791,7 +825,13 @@ impl EmulatorPds {
 				cid: None,
 			})
 			.collect();
-		for path in self.store.list().await? {
+		for path in self
+			.store
+			.list()
+			.await?
+			.into_iter()
+			.filter(|path| Some(path) != published.as_ref())
+		{
 			if path.strip_prefix(&Self::RECORDS).is_some()
 				|| path.strip_prefix(&Self::BLOBS).is_some()
 			{
@@ -1047,7 +1087,43 @@ impl EmulatorPds {
 		self.root
 			.insert(&path, self.storage_format.serialize(policy.value())?)
 			.await?;
+		self.publish_policy(&policy).await?;
 		Ok(true)
+	}
+
+	/// Make the authority's repo hold what `policy` publishes to the
+	/// space's readers: itself, or nothing.
+	async fn publish_policy(&self, policy: &SpacePolicy) -> Result {
+		let space = self.scoped_space("publish a policy")?.clone();
+		let authority = space.authority.clone();
+		let repo = self.with_scope(RepoScope::space(space, authority));
+		let written = match policy.is_published() {
+			true => {
+				let record = SpacePolicyRecord {
+					policy: policy.clone(),
+				};
+				let (_, change, dropped) = repo
+					.write(
+						SpacePolicyRecord::COLLECTION,
+						Rkeyed::new(
+							Rkey::SELF,
+							AtprotoValue::from_serde(&record)?,
+						),
+						Precondition::Any,
+					)
+					.await?;
+				Some((change, dropped))
+			}
+			false => {
+				repo.remove(SpacePolicyRecord::COLLECTION, Rkey::SELF)
+					.await?
+			}
+		};
+		let Some((change, dropped)) = written else {
+			return OK;
+		};
+		repo.release(dropped).await?;
+		repo.commit(vec![change]).await
 	}
 
 	async fn set_policy(&self, policy: SpacePolicy) -> Result {
@@ -1058,7 +1134,15 @@ impl EmulatorPds {
 		}
 		self.root
 			.insert(&path, self.storage_format.serialize(policy.value())?)
-			.await
+			.await?;
+		// a member list goes with the policy it was kept under
+		let members = self.members_path(space)?;
+		if policy.r#type()? != SpacePolicy::MEMBER
+			&& self.root.exists(&members).await?
+		{
+			self.root.remove(&members).await?;
+		}
+		self.publish_policy(&policy).await
 	}
 
 	/// Remove the space's policy and every repo within it; for another
