@@ -278,6 +278,8 @@ impl Plugin for RouterPlugin {
 				.add_observer(RoutesFolder::respawn_on_relink)
 				// a reloaded package's pages checked and repainted
 				.add_observer(follow_package_reload)
+				.add_observer(show_reload_failure)
+				.add_observer(clear_reload_failure)
 				// the scene editor's route, opened by navigating to its url
 				.register_type::<SceneEditorPage>()
 				.add_observer(navigate_to_scene_editor);

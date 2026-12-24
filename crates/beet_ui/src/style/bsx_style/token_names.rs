@@ -157,7 +157,10 @@ impl TokenNames {
 			("overflow-x", TokenResolver::of::<OverflowXProp>()),
 			("overflow-y", TokenResolver::of::<OverflowYProp>()),
 			("aspect-ratio", TokenResolver::of::<AspectRatioProp>()),
-			("scroll-target-group", TokenResolver::of::<ScrollTargetGroupProp>()),
+			(
+				"scroll-target-group",
+				TokenResolver::of::<ScrollTargetGroupProp>(),
+			),
 			("position", TokenResolver::of::<PositionProp>()),
 			("top", TokenResolver::of::<InsetTop>()),
 			("right", TokenResolver::of::<InsetRight>()),

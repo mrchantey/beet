@@ -2,8 +2,9 @@
 //! compiler hoists, and the components beet's records are made of.
 //!
 //! A package is a folder whose entry document declares [`Package`]; a
-//! *branch* is its files ([`Files`], keyed by path), and compiling one turns
-//! each document into a scene and writes a package record pointing at them.
+//! *branch* is its files, a tree of [`FolderRecord`]s, and compiling one
+//! turns each document into a scene and writes a package record naming a tree
+//! of its own, each document's scene beside its file.
 //! The records themselves (branch, package, release, scene, home) are here
 //! too, so a store reading a package off a PDS needs no toolchain; the
 //! compiler and the loader are `beet_scene`'s. This is what every plugin
@@ -27,8 +28,10 @@
 //!   [`SlotTarget`]s (and [`RequireCfg`]'s union), and the instance
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`SourceCommit`], [`EntryDocument`],
-//!   [`Files`], [`Scenes`], [`LoadSets`], [`EntryRuntimes`] and
-//!   [`TypeSchemas`], what a binary must reflect alike to read the scenes
+//!   [`RootFolder`], [`EntryRuntimes`] and [`TypeSchemas`], what a binary must reflect alike to read the scenes
+//! - the tree of a package's files, [`FolderRecord`], one folder or a part
+//!   of a large one, keyed by content, a [`Folder`] whole, and the
+//!   [`FileIndex`] a reader keeps of the tree by path
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`],
 //!   and [`PatchRecord`], one stored edit to a scene, a branch's copied
@@ -75,6 +78,8 @@ mod derived_folders;
 #[cfg(feature = "serde")]
 mod field_fold;
 #[cfg(feature = "serde")]
+mod folder;
+#[cfg(feature = "serde")]
 mod home;
 #[cfg(feature = "serde")]
 mod kept_patches;
@@ -118,6 +123,8 @@ pub use collection::*;
 pub use compile_warnings::*;
 #[cfg(feature = "serde")]
 pub use derived_folders::*;
+#[cfg(feature = "serde")]
+pub use folder::*;
 #[cfg(feature = "serde")]
 pub use home::*;
 #[cfg(feature = "serde")]

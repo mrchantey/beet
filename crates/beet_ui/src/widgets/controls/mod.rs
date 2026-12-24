@@ -1,8 +1,9 @@
 //! The hand-authored controls a form is built from: [`Button`], [`Checkbox`],
 //! the text/number/select fields, the [`Slider`] alone or beside its typed
 //! number as a [`SliderField`], the [`ColorField`], their [`Form`], the
-//! [`Error`] pair, [`Table`], a params-bound record's [`RecordChanges`], and
-//! the [`RecordName`] a list's next verb takes.
+//! [`Error`] pair, [`Table`], a params-bound record's [`RecordChanges`], the
+//! [`RecordName`] a list's next verb takes, and the [`NarrowList`] a reader
+//! narrows.
 //!
 //! These take authored props, not a schema, the generated counterparts living in
 //! [`schema_ui`](super::schema_ui), which dispatches to these same controls.
@@ -14,6 +15,7 @@ mod checkbox;
 pub(in crate::widgets) mod color_field;
 pub(in crate::widgets) mod error;
 mod form;
+mod narrow_list;
 mod record_changes;
 mod record_name;
 mod slider;
@@ -26,6 +28,7 @@ pub use checkbox::*;
 pub use color_field::*;
 pub use error::*;
 pub use form::*;
+pub use narrow_list::*;
 pub use record_changes::*;
 pub use record_name::*;
 pub use slider::*;

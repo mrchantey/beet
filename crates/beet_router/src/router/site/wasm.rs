@@ -328,8 +328,7 @@ impl PageRuntimeQuery<'_, '_> {
 			shipper
 				.package()
 				.files()
-				.0
-				.get(&path)
+				.blob(&path)
 				.map(|blob| blob.cid.clone())
 		};
 		PageRuntime {

@@ -64,6 +64,18 @@ impl Pds {
 	pub const MAX_WRITES: usize = 200;
 	/// The largest record a repo stores, its DAG-CBOR encoding in bytes.
 	pub const MAX_RECORD_SIZE: usize = 1024 * 1024;
+	/// The largest request a PDS takes a write in, its json in bytes: what
+	/// bounds a record's size before [`MAX_RECORD_SIZE`](Self::MAX_RECORD_SIZE)
+	/// does, json being the longer, and a batch's across all its writes.
+	pub const MAX_BODY_SIZE: usize = 1_000_000;
+	/// What a write takes of a request beside its record: the repo, the
+	/// collection, the key and the version swapped.
+	pub(crate) const WRITE_ENVELOPE: usize = 1024;
+
+	/// The bytes a write of `record` takes in a request.
+	pub(crate) fn body_size(record: &AtprotoValue) -> usize {
+		record.to_json_string().len() + Self::WRITE_ENVELOPE
+	}
 
 	/// The erased handle over `provider`.
 	pub fn new(provider: impl PdsProvider) -> Self {
@@ -170,6 +182,14 @@ impl Pds {
 		)
 	}
 
+	/// The scene record `key` names, in this repo.
+	pub fn scene_ref(&self, key: &SceneKey) -> StrongRef {
+		StrongRef::new(
+			self.uri(&SceneRecord::COLLECTION, &key.rkey()),
+			key.cid.clone(),
+		)
+	}
+
 	/// The record at `rkey`, `None` when there is none.
 	pub async fn get_record(
 		&self,
@@ -228,13 +248,30 @@ impl Pds {
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
 	) -> Result<StrongRef> {
+		let record = record.try_map(|body| body.into_record(collection))?;
+		let size = Self::body_size(&record);
+		if size > Self::MAX_BODY_SIZE {
+			bevybail!(
+				"writing {} takes a request of {size} bytes, over the {} a PDS \
+				 takes",
+				self.uri(collection, record.rkey()),
+				Self::MAX_BODY_SIZE
+			);
+		}
 		self.provider
-			.put_record(
-				collection.clone(),
-				record.try_map(|body| body.into_record(collection))?,
-				precondition,
-			)
+			.put_record(collection.clone(), record, precondition)
 			.await
+	}
+
+	/// Every folder record of the tree at `root`, where this repo's other end
+	/// sends them together in one answer, else `None`: they are read by cid.
+	/// None is checked here, a reader holding each against the cid naming
+	/// it ([`FolderStore`]).
+	pub(crate) async fn get_folder_tree(
+		&self,
+		root: &Cid,
+	) -> Result<Option<Vec<AtprotoValue>>> {
+		self.provider.get_folder_tree(root.clone()).await
 	}
 
 	/// Delete the record at `rkey`; one already gone is not an error.
@@ -300,8 +337,9 @@ impl Pds {
 
 	/// Apply `writes` in one step, all or none, answering each write's
 	/// version (`None` for a delete). A create over a record, an update of
-	/// none, or more than [`MAX_WRITES`](Self::MAX_WRITES) refuses the
-	/// whole batch.
+	/// none, or more than one request carries
+	/// ([`MAX_WRITES`](Self::MAX_WRITES), [`MAX_BODY_SIZE`](Self::MAX_BODY_SIZE))
+	/// refuses the whole batch: cut it with [`RecordWrite::batches`].
 	pub async fn apply_writes(
 		&self,
 		writes: Vec<RecordWrite>,
@@ -336,7 +374,66 @@ impl Pds {
 				delete => delete.xok(),
 			})
 			.collect::<Result<Vec<_>>>()?;
+		let size = writes.iter().map(RecordWrite::body_size).sum::<usize>();
+		if size > Self::MAX_BODY_SIZE {
+			bevybail!(
+				"a batch of {} writes to {} takes a request of {size} bytes, \
+				 over the {} a PDS takes",
+				writes.len(),
+				self.describe(),
+				Self::MAX_BODY_SIZE
+			);
+		}
 		self.provider.apply_writes(writes).await
+	}
+
+	/// Write each of `records`, all named by their content, that is not
+	/// already in `collection`, answering those that were.
+	///
+	/// Nearly always every one is new, so a batch is written before asking,
+	/// and only one refused writes each alone to learn which is there.
+	pub async fn create_records(
+		&self,
+		collection: &Nsid,
+		records: Vec<Rkeyed<AtprotoValue>>,
+	) -> Result<Vec<Rkeyed<AtprotoValue>>> {
+		/// How many records are written at once where each is written alone.
+		const IN_FLIGHT: usize = 32;
+		let mut found = Vec::new();
+		for batch in RecordWrite::batches(records.into_iter().map(|record| {
+			RecordWrite::Create {
+				collection: collection.clone(),
+				record,
+			}
+		})) {
+			if self.apply_writes(batch.clone()).await.is_ok() {
+				continue;
+			}
+			let written = async_ext::try_join_all_bounded(
+				IN_FLIGHT,
+				batch.into_iter().filter_map(RecordWrite::into_record).map(
+					|record| async move {
+						let put = self
+							.put_record_if(
+								collection,
+								record.clone(),
+								Precondition::Absent,
+							)
+							.await;
+						match put {
+							Ok(_) => Ok(None),
+							Err(err) if RecordConflict::of(&err).is_some() => {
+								Ok(Some(record))
+							}
+							Err(err) => Err(err),
+						}
+					},
+				),
+			)
+			.await?;
+			found.extend(written.into_iter().flatten());
+		}
+		found.xok()
 	}
 
 	/// Delete every record of this repo at a new revision: a space repo is
@@ -599,6 +696,16 @@ pub trait PdsProvider: 'static + Send + Sync {
 		collection: Nsid,
 		rkey: Rkey,
 	) -> SendBoxedFuture<Result<Option<RecordEntry>>>;
+
+	/// See `Pds::get_folder_tree`; a repo reading each record by name answers
+	/// `None`, the default.
+	fn get_folder_tree(
+		&self,
+		root: Cid,
+	) -> SendBoxedFuture<Result<Option<Vec<AtprotoValue>>>> {
+		let _ = root;
+		Box::pin(async { Ok(None) })
+	}
 
 	/// See [`Pds::put_record_if`]; `record` already carries its `$type`.
 	/// A failed `precondition` is a [`RecordConflict`].

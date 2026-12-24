@@ -13,7 +13,7 @@ impl LexiconSet {
 	/// `org.beet.beetmania.*`.
 	///
 	/// Each record collection of design item 86 with every component it
-	/// names, [`PatchRecord`]'s, [`UpstreamRecord`]'s and [`AuthorizationRecord`]'s,
+	/// names, [`FolderRecord`]'s, [`PatchRecord`]'s, [`UpstreamRecord`]'s and [`AuthorizationRecord`]'s,
 	/// the scene body a standard site document's `content` carries inline
 	/// and the [`SceneLink`] its `links` carries, the float every record
 	/// writes a float as, and the package space type,
@@ -50,6 +50,11 @@ impl LexiconSet {
 		set.insert_record::<EntityRecord>()?;
 		set.insert_record::<HomeRecord>()?;
 		set.insert_collection(
+			&FolderRecord::COLLECTION,
+			"any",
+			&ValueSchema::of::<FolderRecord>(),
+		)?;
+		set.insert_collection(
 			&PatchRecord::COLLECTION,
 			"any",
 			&PatchRecord::value_schema(),
@@ -75,6 +80,7 @@ impl LexiconSet {
 				PackageRecord::COLLECTION,
 				ReleaseRecord::COLLECTION,
 				SceneRecord::COLLECTION,
+				FolderRecord::COLLECTION,
 				EntityRecord::COLLECTION,
 				PatchRecord::COLLECTION,
 				UpstreamRecord::COLLECTION,

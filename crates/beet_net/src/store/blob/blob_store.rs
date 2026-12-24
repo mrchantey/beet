@@ -443,6 +443,12 @@ impl BlobProvider for BlobStore {
 	fn list_stats(&self) -> SendBoxedFuture<Result<Vec<(FwdPath, BlobStat)>>> {
 		self.provider.list_stats()
 	}
+	fn get_folder_tree(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<Vec<(FwdPath, Bytes)>>>> {
+		self.provider.get_folder_tree(path)
+	}
 	fn empty_links(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.provider.empty_links()
 	}

@@ -9,9 +9,11 @@ use core::sync::atomic::Ordering;
 use core::task::Poll;
 use core::task::Waker;
 
-/// The ticks a wait on the world drives before giving up, far past any stop
-/// or landing, so a broken one fails rather than hangs.
-const MAX_TICKS: usize = 10_000;
+/// How long a wait on the world lasts before giving up, within a test's own
+/// timeout so a broken one says what it waited for. A time and no count of
+/// ticks, since work on a worker thread waits its turn on a busy machine
+/// however fast this thread ticks.
+pub(crate) const MAX_WAIT: Duration = Duration::from_secs(4);
 
 /// Work held until the test opens it, so a stopped call is one that never
 /// lands with no timer for it to race: a test stops the work, then
@@ -59,7 +61,8 @@ impl Gate {
 
 	/// Resolves once exactly `count` are parked at the gate.
 	pub(crate) async fn await_parked(&self, count: usize) {
-		for _ in 0..MAX_TICKS {
+		let started = Instant::now();
+		while started.elapsed() < MAX_WAIT {
 			if self.0.parked.load(Ordering::SeqCst) == count {
 				return;
 			}
@@ -109,7 +112,8 @@ pub(crate) async fn drive_until(
 ) -> bool {
 	world
 		.run_async_then(move |world| async move {
-			for _ in 0..MAX_TICKS {
+			let started = Instant::now();
+			while started.elapsed() < MAX_WAIT {
 				if world.with(cond.clone()).await {
 					return true;
 				}

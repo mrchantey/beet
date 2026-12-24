@@ -114,9 +114,14 @@ pub struct PackageCompiler {
 struct CompiledDocuments(HashMap<FwdPath, Arc<PackageDocuments>>);
 
 /// One package's compiled documents, by path and source cid, each reused
-/// while its references resolve alike.
+/// while its references resolve alike and the package declares the types it
+/// did.
 #[derive(Default)]
-struct PackageDocuments(HashMap<(FwdPath, Cid), Arc<CompiledDocument>>);
+struct PackageDocuments {
+	/// The types the package declared, which every document was read against.
+	declared: BTreeMap<DefId, ValueSchema>,
+	documents: HashMap<(FwdPath, Cid), Arc<CompiledDocument>>,
+}
 
 impl PackageCompiler {
 	/// How many times [`compile_current`](Self::compile_current) compiles
@@ -409,6 +414,48 @@ impl PackageCompiler {
 			.xok()
 	}
 
+	/// Every type the entry `source` declares by its schema alone, each a
+	/// [`DynamicComponent`], so a document of the package writes it in its
+	/// frontmatter, `[Approach]` for `com.example.crm#approach`, with no rust
+	/// type behind it.
+	///
+	/// ## Errors
+	/// Errors placed at the declaration when its name is no def id with a
+	/// fragment, and when it would be written as another is: a type this
+	/// binary registers, or one the entry declares already.
+	fn declared_types(
+		parsers: &DocParsers,
+		source: &DocumentSource,
+	) -> Result<BTreeMap<DefId, ValueSchema>> {
+		let types = parsers.types().read();
+		let mut declared = BTreeMap::<DefId, ValueSchema>::new();
+		for (key, component) in SceneMetaHoist::components::<DynamicComponent>(
+			&types,
+			parsers.def_ids(),
+			source.body(),
+		)? {
+			let placed = |err: BevyError| match source.position(&key) {
+				Some(position) => bevyhow!("{position}: {err}"),
+				None => err,
+			};
+			let def = DynamicComponent::parse_name(&component.name)
+				.map_err(placed)?;
+			let name = def.type_name();
+			if reflect_ext::carried_registration_by_name(&types, &name)
+				.is_some() || declared
+				.keys()
+				.any(|other| other.type_name() == name)
+			{
+				return Err(placed(bevyhow!(
+					"`{def}` is written `{name}` in a document, which already \
+					 names another type: name it otherwise"
+				)));
+			}
+			declared.insert(def, component.schema);
+		}
+		declared.xok()
+	}
+
 	/// The package the entry `entry` of `directory` declares, else one named
 	/// by its folder.
 	fn declared_package(
@@ -485,10 +532,16 @@ impl PackageCompiler {
 			let entry_bytes = store.get_media(&entry_path).await?;
 			let (mut declarations, entry_source) =
 				CompiledDocument::declarations(
-					&self.parsers,
+					&self.parsers.clone().with_declared([]),
 					&entry_path,
 					&entry_bytes,
 				)?;
+			// every document from here on is read against the types it
+			// declares, never another package's
+			let parsers = self.parsers.clone().with_declared(
+				Self::declared_types(&self.parsers, &entry_source)?,
+			);
+			let parsers = &parsers;
 			let mut ignore =
 				declarations.try_get::<PackageIgnore>()?.unwrap_or_default();
 			// a declared secrets document never travels with its package,
@@ -525,7 +578,7 @@ impl PackageCompiler {
 			.await?;
 			let mut source = PackageSource::index(
 				store,
-				&self.parsers,
+				parsers,
 				&ignore,
 				runtimes.0.iter().flat_map(Runtime::files).collect(),
 				derived.files(),
@@ -552,9 +605,8 @@ impl PackageCompiler {
 				.collect::<Vec<_>>();
 			let entry_blob = source
 				.files
-				.0
-				.get(&entry_path)
-				.filter(|blob| self.parsers.reads(&blob.mime_type))
+				.blob(&entry_path)
+				.filter(|blob| parsers.reads(&blob.mime_type))
 				.ok_or_else(|| {
 					bevyhow!(
 						"the entry `{entry}` is no document of its package"
@@ -577,30 +629,28 @@ impl PackageCompiler {
 			let space = self.space_of(package.name.as_str())?;
 			let sync = SourceSync::new(&directory, &entry, branch.clone());
 			let synced = sync.synced().await?;
-			let existing_files = space
-				.get::<BranchRecord>(&branch.rkey())
-				.await?
-				.map(|record| record.value.body().try_get::<Files>())
-				.transpose()?
-				.flatten()
-				.unwrap_or_default();
+			let mut writer = SpaceWriter::open(space.clone()).await?;
+			let previous_branch =
+				writer.previous::<BranchRecord>(&branch.rkey()).await?;
+			let previous_package =
+				writer.previous::<PackageRecord>(&branch.rkey()).await?;
 			sync.hold(
 				&space,
 				&mut source,
 				declarations.try_get::<AutomergeFiles>()?.as_ref(),
-				&existing_files,
+				previous_branch.files(),
 				&synced,
 			)
 			.await?;
 
 			// what this package exports, every name over its own files
-			let types = self.parsers.types().clone();
+			let types = parsers.types().clone();
 			{
 				let registry = types.read();
 				let mut names = ExportedNames::default();
 				for (key, export) in SceneMetaHoist::components::<Export>(
 					&registry,
-					self.parsers.def_ids(),
+					parsers.def_ids(),
 					entry_source.body(),
 				)? {
 					export
@@ -617,16 +667,8 @@ impl PackageCompiler {
 			// compiled first into its own space
 			let mut dependencies =
 				declarations.try_get::<Dependencies>()?.unwrap_or_default();
-			let previous = self
-				.space_of(package.name.as_str())?
-				.get::<PackageRecord>(
-					&Branch::new(package.name.clone(), self.branch.clone())
-						.rkey(),
-				)
-				.await?
-				.map(|record| record.value.body().try_get::<Dependencies>())
-				.transpose()?
-				.flatten()
+			let previous = previous_package
+				.try_get::<Dependencies>()?
 				.unwrap_or_default();
 			// the committed pins are read before the space's
 			let committed = Self::read_pins(&source.store, &pins_path).await?;
@@ -643,7 +685,7 @@ impl PackageCompiler {
 			for (key, dependency) in dependencies.0.iter_mut() {
 				let placed = |err: BevyError| {
 					CompiledDocument::place_declaration::<Dependency>(
-						&self.parsers,
+						parsers,
 						&entry_source,
 						&entry,
 						|declared| declared.key().ok().as_ref() == Some(key),
@@ -728,7 +770,7 @@ impl PackageCompiler {
 			for import in &package.imports {
 				namespace.import(import).map_err(|err| {
 					CompiledDocument::place_declaration::<Import>(
-						&self.parsers,
+						parsers,
 						&entry_source,
 						&entry,
 						|declared| declared == import,
@@ -740,6 +782,7 @@ impl PackageCompiler {
 			// every document into a scene, then what needs them all
 			let documents = self
 				.compile_documents(
+					parsers,
 					&entry_path,
 					&entry,
 					&namespace,
@@ -808,11 +851,7 @@ impl PackageCompiler {
 					}
 				}
 				PatchedScenes::resolve(
-					&self.parsers,
-					&space,
-					&patches,
-					&compiled,
-					&bodies,
+					parsers, &space, &patches, &compiled, &bodies,
 				)?
 			};
 			if !patched.is_empty() {
@@ -832,18 +871,15 @@ impl PackageCompiler {
 					read.insert(path, body);
 				}
 				let mut raised = patched.warnings.clone();
-				raised.extend(scenes.patch_diagnostics(
-					&self.parsers,
-					&paths,
-					&read,
-				)?);
+				raised
+					.extend(scenes.patch_diagnostics(parsers, &paths, &read)?);
 				PatchedScenes::log(&raised);
 				warnings.extend(raised);
 			} else {
 				PatchedScenes::log(&patched.warnings);
 				warnings.extend(patched.warnings.clone());
 			}
-			let load_sets = scenes.load_sets(&document_paths)?;
+			let mut load_sets = scenes.load_sets(&document_paths)?;
 			let package_meta = {
 				let registry = types.read();
 				let mut world = World::new();
@@ -879,7 +915,7 @@ impl PackageCompiler {
 					continue;
 				};
 				let path = seed.resolve(&entry_path)?;
-				if let Some(blob) = source.files.0.get(&path) {
+				if let Some(blob) = source.files.blob(&path) {
 					let bytes = source.read_file(&path, blob).await?;
 					seeds.insert(path, bytes);
 				}
@@ -893,45 +929,54 @@ impl PackageCompiler {
 			.await?;
 
 			// the writes, each only where its content moved
-			let mut writer = SpaceWriter::open(space.clone()).await?;
-			for (path, blob) in &source.files.0 {
-				if existing_files.0.get(path) != Some(blob) {
-					let bytes = source.read_file(path, blob).await?;
-					writer.upload(bytes, blob.mime_type.clone()).await?;
-				}
-			}
+			writer
+				.upload_files(&source, previous_branch.files())
+				.await?;
 			let mut written = patched.write(&space).await?;
-			let mut scene_refs = Scenes::default();
-			for document in &documents {
-				let record = writer.write_scene(document).await?;
-				let registry = types.read();
-				scene_refs.0.insert(document.path.clone(), SceneRef {
-					record,
-					meta: patched
-						.frontmatter(&registry, &document.path)
-						.unwrap_or_else(|| document.metadata(&registry)),
-					heads: document.heads.clone(),
-					patched: written.remove(&document.path),
-				});
-			}
+			let records = writer
+				.write_scenes(&documents, previous_package.files())
+				.await?;
 			// what the package ships, its crates known, and what its entry
 			// runs on per platform
 			let runtimes = self.runtimes(runtimes);
 			let entry_runtimes = Self::entry_runtimes(
-				&self.parsers,
+				parsers,
 				&entry_source,
 				&entry,
 				&runtimes,
 				&resolved,
-				load_sets.0[&entry_path].requires.as_ref(),
+				load_sets[&entry_path].requires.as_ref(),
 			)?;
+
+			// every file of the package, each document with what it compiled
+			// to
+			let mut package_files = source.files.clone();
+			for (document, record) in documents.iter().zip(records) {
+				let registry = types.read();
+				let file = package_files
+					.0
+					.get_mut(&document.path)
+					.expect("a document is a file of its package");
+				file.scene = Some(SceneRef {
+					record,
+					meta: patched
+						.frontmatter(
+							&registry,
+							parsers.def_ids(),
+							&document.path,
+						)
+						.unwrap_or_else(|| document.metadata(parsers)),
+					heads: document.heads.clone(),
+					patched: written.remove(&document.path),
+				});
+				file.load = load_sets.remove(&document.path);
+			}
 
 			let entry_document = EntryDocument(entry_path.clone());
 			let mut branch_body =
 				EntityBodyRecord::new(BranchRecord::COLLECTION)
 					.with(&branch)?
-					.with(&entry_document)?
-					.with(&source.files)?;
+					.with(&entry_document)?;
 			Self::copy::<Package>(
 				&declarations,
 				&mut branch_body,
@@ -950,16 +995,15 @@ impl PackageCompiler {
 				None,
 			)?;
 			Self::copy::<Collections>(&declarations, &mut branch_body, None)?;
-			let branch_ref = writer.write::<BranchRecord>(branch_body).await?;
+			let branch_ref = writer
+				.write(previous_branch, branch_body, &source.files)
+				.await?;
 
 			let mut package_body = package_meta
 				.with(&branch)?
 				.with(&SourceBranch(branch_ref.clone()))?
 				.with(&package)?
-				.with(&entry_document)?
-				.with(&scene_refs)?
-				.with(&source.files)?
-				.with(&load_sets)?;
+				.with(&entry_document)?;
 			if !dependencies.0.is_empty() {
 				package_body.insert(&dependencies)?;
 			}
@@ -981,7 +1025,7 @@ impl PackageCompiler {
 			}
 			let type_schemas = Self::type_schemas(
 				&types.read(),
-				self.parsers.def_ids(),
+				parsers.def_ids(),
 				&documents,
 			)?;
 			if !type_schemas.0.is_empty() {
@@ -999,8 +1043,9 @@ impl PackageCompiler {
 			if let Some(commit) = &source_commit {
 				package_body.insert(commit)?;
 			}
-			let package_ref =
-				writer.write::<PackageRecord>(package_body).await?;
+			let package_ref = writer
+				.write(previous_package, package_body, &package_files)
+				.await?;
 			// what this directory now syncs as, kept where the source takes
 			// the write, a read only one compiling without it
 			let recorded =
@@ -1382,7 +1427,7 @@ impl PackageCompiler {
 					queue.push((path, key, file.clone()));
 				}
 				false => {
-					if let Some(blob) = dependency.package.files().0.get(file) {
+					if let Some(blob) = dependency.package.files().blob(file) {
 						scenes.dependency_sets.insert(path, LoadSet {
 							blobs: vec![blob.cid.clone()],
 							..default()
@@ -1406,11 +1451,15 @@ impl PackageCompiler {
 				continue;
 			}
 			let dependency = &resolved[&key];
-			let scene = &dependency.package.scenes().0[&file];
+			let scene = dependency
+				.package
+				.files()
+				.scene(&file)
+				.expect("only a document is queued");
 			let found = dependency
 				.loader
 				.pds()
-				.get_record(&SceneRecord::COLLECTION, scene.record.uri.rkey())
+				.get_record(&SceneRecord::COLLECTION, &scene.record.rkey())
 				.await?
 				.filter(|found| {
 					found.cid == scene.record.cid
@@ -1490,30 +1539,38 @@ impl PackageCompiler {
 	}
 
 	/// Compile every document of `source`, the package entered at `entry`,
-	/// reusing each this compiler compiled before from the same source whose
-	/// references `namespace` answers alike, and keeping only those compiled
-	/// this time.
+	/// against `parsers`, which read the types it declares, reusing each this
+	/// compiler compiled before from the same source whose references
+	/// `namespace` answers alike, and keeping only those compiled this time.
 	async fn compile_documents(
 		&self,
+		parsers: &DocParsers,
 		entry_path: &FwdPath,
 		entry: &FwdPath,
 		namespace: &Namespace,
 		source: &PackageSource,
 		warnings: &mut Vec<CompileWarning>,
 	) -> Result<Vec<Arc<CompiledDocument>>> {
-		let previous = self.compiled.lock().unwrap().0.get(entry).cloned();
+		let declared = parsers.def_ids().declared();
+		let previous = self
+			.compiled
+			.lock()
+			.unwrap()
+			.0
+			.get(entry)
+			.filter(|held| held.declared == *declared)
+			.cloned();
 		let mut documents = Vec::new();
 		let mut kept = HashMap::default();
-		for (path, blob) in &source.files.0 {
-			if !self.parsers.reads(&blob.mime_type)
-				|| source.runtimes.contains(path)
+		for (path, blob) in source.files.blobs() {
+			if !parsers.reads(&blob.mime_type) || source.runtimes.contains(path)
 			{
 				continue;
 			}
 			let id = (path.clone(), blob.cid.clone());
 			if let Some(document) = previous
 				.as_ref()
-				.and_then(|held| held.0.get(&id))
+				.and_then(|held| held.documents.get(&id))
 				.filter(|document| document.stands_in(namespace))
 			{
 				kept.insert(id, document.clone());
@@ -1524,12 +1581,7 @@ impl PackageCompiler {
 				blob.mime_type.clone(),
 				source.read_file(path, blob).await?,
 			);
-			match CompiledDocument::compile(
-				&self.parsers,
-				namespace,
-				path,
-				&bytes,
-			) {
+			match CompiledDocument::compile(parsers, namespace, path, &bytes) {
 				Ok(document) => {
 					let document = Arc::new(document);
 					kept.insert(id, document.clone());
@@ -1546,7 +1598,7 @@ impl PackageCompiler {
 					};
 					error!("{warning}");
 					documents.push(Arc::new(CompiledDocument::compile(
-						&self.parsers,
+						parsers,
 						namespace,
 						path,
 						&Self::failed_page(path, &err),
@@ -1555,11 +1607,13 @@ impl PackageCompiler {
 				}
 			}
 		}
-		self.compiled
-			.lock()
-			.unwrap()
-			.0
-			.insert(entry.clone(), Arc::new(PackageDocuments(kept)));
+		self.compiled.lock().unwrap().0.insert(
+			entry.clone(),
+			Arc::new(PackageDocuments {
+				declared: declared.clone(),
+				documents: kept,
+			}),
+		);
 		documents.xok()
 	}
 
@@ -1710,7 +1764,7 @@ pub struct MemberBranch {
 /// A package's content references, with file bytes read one at a time.
 pub(super) struct PackageSource {
 	store: BlobStore,
-	pub(super) files: Files,
+	pub(super) files: FileIndex,
 	/// The files the branch holds as Automerge, by path: the cid of the file
 	/// as the source holds it and the document holding it, which
 	/// [`files`](Self::files) names in its place.
@@ -1747,7 +1801,7 @@ impl PackageSource {
 		runtimes: Vec<FwdPath>,
 		derived: Vec<FwdPath>,
 	) -> Result<Self> {
-		let mut files = Files::default();
+		let mut files = BTreeMap::<FwdPath, BlobRef>::new();
 		let gitignore = Self::gitignore(&store, ignore)?;
 		let paths = GitIgnore::parse(&ignore.paths.join("\n"));
 		let ignores = |path: &FwdPath, is_folder: bool| {
@@ -1791,15 +1845,15 @@ impl PackageSource {
 			for path in included {
 				let media_type = path.media_type().unwrap_or(MediaType::Bytes);
 				let bytes = store.get(&path).await?;
-				files.0.insert(path, BlobRef::of(&bytes, media_type));
+				files.insert(path, BlobRef::of(&bytes, media_type));
 			}
 		}
 		let mut ignored = Vec::new();
 		for path in runtimes.iter().chain(&derived) {
-			if !files.0.contains_key(path) && store.exists(path).await? {
+			if !files.contains_key(path) && store.exists(path).await? {
 				ignored.push(path.clone());
 				let bytes = store.get(path).await?;
-				files.0.insert(
+				files.insert(
 					path.clone(),
 					BlobRef::of(
 						&bytes,
@@ -1811,7 +1865,7 @@ impl PackageSource {
 		ignored.sort();
 		Self {
 			store,
-			files,
+			files: files.into_iter().collect(),
 			held: default(),
 			runtimes: runtimes.into_iter().collect(),
 			ignored,
@@ -1822,9 +1876,10 @@ impl PackageSource {
 	/// Hold the file at `path`, whose cid in the source is `file`, as the
 	/// Automerge `document`, which its files then name.
 	pub(super) fn hold(&mut self, path: FwdPath, file: Cid, document: Bytes) {
-		self.files
-			.0
-			.insert(path.clone(), BlobRef::of(&document, MediaType::Automerge));
+		self.files.0.insert(
+			path.clone(),
+			PackageFile::new(BlobRef::of(&document, MediaType::Automerge)),
+		);
 		self.held.insert(path, (file, document));
 	}
 
@@ -2113,6 +2168,17 @@ pub(super) mod test {
 			.value
 	}
 
+	/// Every file of `package`, compiled into the `todos` space of `source`.
+	pub(in crate::compile) async fn files_of(
+		source: &BlobStore,
+		package: &PackageRecord,
+	) -> FileIndex {
+		FolderStore::new(space(source, "todos"))
+			.files_of(package.body())
+			.await
+			.unwrap()
+	}
+
 	pub(in crate::compile) async fn scene(
 		source: &BlobStore,
 		report: &CompileReport,
@@ -2121,10 +2187,10 @@ pub(super) mod test {
 		let package =
 			package_record(source, report.package_record.uri.rkey().as_str())
 				.await;
-		let scenes = package.body().get::<Scenes>().unwrap();
-		let scene_ref = &scenes.0[&FwdPath::new(path).unwrap()];
+		let files = files_of(source, &package).await;
+		let scene = files.scene(&FwdPath::new(path).unwrap()).unwrap();
 		space(source, "todos")
-			.get::<SceneRecord>(scene_ref.record.uri.rkey())
+			.get::<SceneRecord>(&scene.record.rkey())
 			.await
 			.unwrap()
 			.unwrap()
@@ -2198,7 +2264,7 @@ pub(super) mod test {
 		)
 		.await
 		.unwrap();
-		let blob = &index.files.0[&path];
+		let blob = index.files.blob(&path).unwrap();
 		index
 			.read_file(&path, blob)
 			.await
@@ -2234,8 +2300,9 @@ pub(super) mod test {
 	async fn compiles_twice_byte_identical() {
 		let source = todos().await;
 		let first = compile(&source).await.unwrap();
-		// three scenes, the branch record and the package record
-		first.written.len().xpect_eq(5);
+		// three scenes, and the branch and package records, each with three
+		// folders
+		first.written.len().xpect_eq(11);
 		// four files and three scene bodies
 		first.uploaded.len().xpect_eq(7);
 		first
@@ -2296,12 +2363,11 @@ pub(super) mod test {
 			.xpect_eq("0.1.0");
 		body.get::<Exports>().unwrap().0[&SmolStr::new(".")]
 			.xpect_eq(SmolStr::new("widgets/Card.bsx"));
-		body.get::<Files>().unwrap().0.len().xpect_eq(4);
-		body.get::<Scenes>()
-			.unwrap()
-			.0
-			.keys()
-			.map(|path| path.to_string())
+		let files = files_of(&source, &package).await;
+		files.0.len().xpect_eq(4);
+		files
+			.scenes()
+			.map(|(path, _)| path.to_string())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["main.bsx", "pages/About.bsx", "widgets/Card.bsx"]);
 		body.get::<SourceBranch>()
@@ -2320,14 +2386,15 @@ pub(super) mod test {
 		// requirement
 		let card = scene(&source, &report, "widgets/Card.bsx").await;
 		let main = scene(&source, &report, "main.bsx").await;
-		let load_sets = body.get::<LoadSets>().unwrap();
-		let set = &load_sets.0[&fwd_path!("main.bsx")];
+		let set = files.load_set(&fwd_path!("main.bsx")).unwrap();
 		set.scenes.xpect_eq(vec![
 			main.body().get::<BlobRef>().unwrap().cid,
 			card.body().get::<BlobRef>().unwrap().cid,
 		]);
 		set.requires.clone().xpect_eq(Some("feature:web".into()));
-		load_sets.0[&fwd_path!("pages/About.bsx")]
+		files
+			.load_set(&fwd_path!("pages/About.bsx"))
+			.unwrap()
 			.requires
 			.clone()
 			.xpect_none();
@@ -2349,16 +2416,18 @@ pub(super) mod test {
 			.await
 			.unwrap();
 		compile(&source).await.unwrap();
-		let scenes = package_record(&source, "todos:main")
-			.await
-			.body()
-			.get::<Scenes>()
-			.unwrap();
-		scenes.0[&fwd_path!("notes.automerge")]
+		let files =
+			files_of(&source, &package_record(&source, "todos:main").await)
+				.await;
+		files
+			.scene(&fwd_path!("notes.automerge"))
+			.unwrap()
 			.heads
 			.clone()
 			.xpect_eq(automerge_ext::heads(&bytes).unwrap());
-		scenes.0[&fwd_path!("main.bsx")]
+		files
+			.scene(&fwd_path!("main.bsx"))
+			.unwrap()
 			.heads
 			.is_empty()
 			.xpect_true();
@@ -2547,6 +2616,100 @@ pub(super) mod test {
 		(lowered() - start).xpect_eq(4);
 	}
 
+	/// A package declaring `Harvest`, its `yield` of `kind`, and a document of
+	/// one that weighs `harvest`.
+	async fn harvest(kind: &str, harvest: &str) -> BlobStore {
+		source(&[
+			(
+				"todos/main.bsx",
+				&format!(
+					r#"<main><DynamicComponent name="org.beetmania.farm#harvest" schema='{{"type":"object","properties":{{"yield":{{"type":"{kind}"}}}},"required":["yield"]}}'/></main>"#
+				),
+			),
+			(
+				"todos/a.md",
+				&format!("+++\n[Harvest]\nyield = {harvest}\n+++\n\nBeets."),
+			),
+		])
+		.await
+	}
+
+	/// The `Harvest` the package record holds of `a.md`, or why it holds none.
+	async fn harvested(source: &BlobStore) -> Result<Value, String> {
+		let package = package_record(source, "todos:main").await;
+		if let Some(warning) = package
+			.body()
+			.try_get::<CompileWarnings>()
+			.unwrap()
+			.and_then(|warnings| warnings.0.into_iter().next())
+		{
+			return Err(warning.to_string());
+		}
+		let files = files_of(source, &package).await;
+		files.scene(&fwd_path!("a.md")).unwrap().meta
+			["org.beetmania.farm#harvest"]
+			.clone()
+			.xok()
+	}
+
+	/// A type the entry declares by its schema alone is frontmatter like any,
+	/// on the package record under its def id, and one its schema refuses fails
+	/// its document.
+	#[beet_core::test]
+	async fn compiles_a_declared_type() {
+		let source = harvest("integer", "3").await;
+		compile(&source).await.unwrap();
+		harvested(&source)
+			.await
+			.xpect_eq(Ok(value!({ "yield": 3 })));
+		let source = harvest("integer", "\"plenty\"").await;
+		compile(&source).await.unwrap();
+		harvested(&source)
+			.await
+			.unwrap_err()
+			.xpect_contains("a.md")
+			.xpect_contains("Harvest");
+	}
+
+	/// The declaration is what a document was read against, so one changed
+	/// reads it again though its own source did not move.
+	#[beet_core::test]
+	async fn a_redeclared_type_reads_its_documents_again() {
+		let source = harvest("integer", "3").await;
+		let compiler = compiler(&source);
+		let entry = fwd_path!("todos/main.bsx");
+		compiler.compile(&source, &entry).await.unwrap();
+		harvested(&source).await.unwrap();
+		let redeclared = harvest("array", "3").await.get(&entry).await.unwrap();
+		source.insert(&entry, redeclared).await.unwrap();
+		compiler.compile(&source, &entry).await.unwrap();
+		harvested(&source).await.unwrap_err();
+	}
+
+	/// A name a document could not tell from another type's is refused at its
+	/// declaration.
+	#[beet_core::test]
+	async fn refuses_a_declared_type_another_is_named_as() {
+		for (name, reason) in [
+			("org.beetmania.farm#route", "already names another type"),
+			("org.beetmania.farm", "a def id with a fragment"),
+		] {
+			let source = source(&[(
+				"todos/main.bsx",
+				&format!(
+					r#"<main><DynamicComponent name="{name}" schema='{{"type":"object"}}'/></main>"#
+				),
+			)])
+			.await;
+			compile(&source)
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(reason)
+				.xpect_contains("main.bsx:1");
+		}
+	}
+
 	#[beet_core::test]
 	async fn one_changed_document_changes_one_scene() {
 		let source = todos().await;
@@ -2559,8 +2722,9 @@ pub(super) mod test {
 			.await
 			.unwrap();
 		let second = compile(&source).await.unwrap();
-		// the card's scene, the branch record and the package record
-		second.written.len().xpect_eq(3);
+		// the card's scene, and the branch and package records, each with the
+		// folder holding the card and the root above it
+		second.written.len().xpect_eq(7);
 		// the card's source and its new body
 		second.uploaded.len().xpect_eq(2);
 		second
@@ -2610,20 +2774,14 @@ pub(super) mod test {
 		compiler.is_stale(&branch).await.unwrap().xpect_false();
 		// a runtime with no compiler writes the branch: its files move on
 		let space = space(&source, "todos");
-		let record = space
-			.get::<BranchRecord>(&branch.rkey())
-			.await
-			.unwrap()
-			.unwrap()
-			.value;
-		let mut files = record.body().get::<Files>().unwrap();
-		files.0.remove(&fwd_path!("logo.png"));
-		let mut body = record.into_body();
-		body.insert(&files).unwrap();
-		space
-			.put(&BranchRecord::accept(body).unwrap().rkeyed())
-			.await
-			.unwrap();
+		BlobStore::new(PdsStore::new(
+			space,
+			branch.package.clone(),
+			PackageVariant::Branch(branch.name.clone()),
+		))
+		.remove(&fwd_path!("logo.png"))
+		.await
+		.unwrap();
 		compiler.is_stale(&branch).await.unwrap().xpect_true();
 		compile(&source).await.unwrap();
 		compiler.is_stale(&branch).await.unwrap().xpect_false();
@@ -2778,11 +2936,8 @@ pub(super) mod test {
 		])
 		.await;
 		let report = compile(&source).await.unwrap();
-		package_record(&source, "todos:main")
+		files_of(&source, &package_record(&source, "todos:main").await)
 			.await
-			.body()
-			.get::<Files>()
-			.unwrap()
 			.0
 			.into_keys()
 			.map(|path| path.to_string())
@@ -2805,11 +2960,8 @@ pub(super) mod test {
 		])
 		.await;
 		compile(&source).await.unwrap();
-		package_record(&source, "todos:main")
+		files_of(&source, &package_record(&source, "todos:main").await)
 			.await
-			.body()
-			.get::<Files>()
-			.unwrap()
 			.0
 			.into_keys()
 			.map(|path| path.to_string())
@@ -2852,17 +3004,16 @@ pub(super) mod test {
 			.compile(&store, &fwd_path!("main.bsx"))
 			.await
 			.unwrap();
-		let pds = PackageLoader::local_pds(&store);
-		pds.package_space("site")
-			.unwrap()
-			.get::<PackageRecord>(&Rkey::parse("site:main").unwrap())
+		FolderStore::new(space(&store, "site"))
+			.read(
+				&PackageRecord::COLLECTION,
+				&Rkey::parse("site:main").unwrap(),
+			)
 			.await
 			.unwrap()
 			.unwrap()
-			.value
-			.body()
-			.get::<Files>()
-			.unwrap()
+			.tree
+			.files
 			.0
 			.into_keys()
 			.map(|path| path.to_string())
@@ -2899,7 +3050,10 @@ pub(super) mod test {
 		resolved.version.to_string().xpect_eq("0.2.0");
 		resolved.record.xpect_eq(dependency.package_record.clone());
 		// the dependency's card is in the entry's set
-		package.body().get::<LoadSets>().unwrap().0[&fwd_path!("main.bsx")]
+		files_of(&source, &package)
+			.await
+			.load_set(&fwd_path!("main.bsx"))
+			.unwrap()
 			.scenes
 			.len()
 			.xpect_eq(2);
@@ -2934,12 +3088,10 @@ pub(super) mod test {
 			.name
 			.as_str()
 			.xpect_eq("widgets");
-		package_record(&store, "todos:main")
+		files_of(&store, &package_record(&store, "todos:main").await)
 			.await
-			.body()
-			.get::<LoadSets>()
+			.load_set(&fwd_path!("main.bsx"))
 			.unwrap()
-			.0[&fwd_path!("main.bsx")]
 			.scenes
 			.len()
 			.xpect_eq(2);
@@ -3160,7 +3312,7 @@ pub(super) mod test {
 	/// build stays out.
 	#[beet_core::test]
 	async fn lists_a_declared_build_as_a_file() {
-		let (_, package) = compile_registered(&[
+		let (source, package) = compile_registered(&[
 			(
 				"todos/main.bsx",
 				&format!(
@@ -3175,10 +3327,12 @@ pub(super) mod test {
 		])
 		.await
 		.unwrap();
-		let body = package.body();
-		let files = body.get::<Files>().unwrap();
-		files.0[&fwd_path!("runtime/web/browser/main.wasm")]
+		let files = files_of(&source, &package).await;
+		files
+			.blob(&fwd_path!("runtime/web/browser/main.wasm"))
+			.unwrap()
 			.cid
+			.clone()
 			.xpect_eq(Cid::raw(b"module"));
 		files
 			.0
@@ -3188,11 +3342,9 @@ pub(super) mod test {
 			.0
 			.contains_key(&fwd_path!("runtime/other/browser/main.wasm"))
 			.xpect_false();
-		body.get::<Scenes>()
-			.unwrap()
-			.0
-			.contains_key(&fwd_path!("runtime/web/browser/main.js"))
-			.xpect_false();
+		files
+			.scene(&fwd_path!("runtime/web/browser/main.js"))
+			.xpect_none();
 	}
 
 	/// A scene holding a binding to a document needs a runtime at once,
@@ -3219,32 +3371,20 @@ pub(super) mod test {
 		])
 		.await
 		.unwrap();
-		let sets = package.body().get::<LoadSets>().unwrap();
-		sets.0[&fwd_path!("main.bsx")]
-			.boot
-			.xpect_eq(BootPolicy::Immediate);
-		sets.0[&fwd_path!("Counter.bsx")]
-			.boot
-			.xpect_eq(BootPolicy::Immediate);
-		sets.0[&fwd_path!("Card.bsx")]
-			.boot
-			.xpect_eq(BootPolicy::Never);
-		sets.0[&fwd_path!("Static.bsx")]
-			.boot
-			.xpect_eq(BootPolicy::Never);
-		sets.0[&fwd_path!("Badge.bsx")]
-			.boot
-			.xpect_eq(BootPolicy::Never);
-		sets.0[&fwd_path!("Toggle.bsx")]
-			.boot
-			.xpect_eq(BootPolicy::Immediate);
-		sets.0[&fwd_path!("Rows.bsx")]
-			.boot
-			.xpect_eq(BootPolicy::Immediate);
-		let counter = &package.body().get::<Scenes>().unwrap().0
-			[&fwd_path!("Counter.bsx")];
+		let files = files_of(&source, &package).await;
+		let boots = |path: &str| {
+			files.load_set(&FwdPath::new(path).unwrap()).unwrap().boot
+		};
+		boots("main.bsx").xpect_eq(BootPolicy::Immediate);
+		boots("Counter.bsx").xpect_eq(BootPolicy::Immediate);
+		boots("Card.bsx").xpect_eq(BootPolicy::Never);
+		boots("Static.bsx").xpect_eq(BootPolicy::Never);
+		boots("Badge.bsx").xpect_eq(BootPolicy::Never);
+		boots("Toggle.bsx").xpect_eq(BootPolicy::Immediate);
+		boots("Rows.bsx").xpect_eq(BootPolicy::Immediate);
+		let counter = files.scene(&fwd_path!("Counter.bsx")).unwrap();
 		space(&source, "todos")
-			.get::<SceneRecord>(counter.record.uri.rkey())
+			.get::<SceneRecord>(&counter.record.rkey())
 			.await
 			.unwrap()
 			.unwrap()
@@ -3378,20 +3518,21 @@ pub(super) mod test {
 				.compile(source, &fwd_path!("todos/main.bsx"))
 				.await
 				.unwrap();
-		pds.package_space("todos")
-			.unwrap()
+		let space = pds.package_space("todos").unwrap();
+		let record = space
 			.get_record(
 				&PackageRecord::COLLECTION,
 				report.package_record.uri.rkey(),
 			)
 			.await
 			.unwrap()
-			.unwrap()
-			.value
-			.xmap(EntityBodyRecord::try_from)
-			.unwrap()
-			.xmap(|body| PackageContent::of(&body))
-			.unwrap()
+			.unwrap();
+		PackageContent::read(
+			&space,
+			&EntityBodyRecord::try_from(record.value).unwrap(),
+		)
+		.await
+		.unwrap()
 	}
 
 	/// One commit compiles to one content in any space, at any instant: a
@@ -3421,6 +3562,7 @@ pub(super) mod test {
 		let source = todos().await;
 		compile(&source).await.unwrap();
 		let before = package_record(&source, "todos:main").await;
+		let files_before = files_of(&source, &before).await;
 		source
 			.insert(
 				&fwd_path!("todos/widgets/Card.bsx"),
@@ -3434,9 +3576,12 @@ pub(super) mod test {
 			record.body().get::<Provenance>().unwrap().created
 		};
 		created(&after).xpect_eq(created(&before));
-		PackageContent::of(before.body())
+		let files_after = files_of(&source, &after).await;
+		PackageContent::of(before.body(), &files_before)
 			.unwrap()
-			.differences(&PackageContent::of(after.body()).unwrap())
+			.differences(
+				&PackageContent::of(after.body(), &files_after).unwrap(),
+			)
 			.into_iter()
 			.map(|difference| match difference {
 				ContentDifference::File { path, .. } => format!("file {path}"),

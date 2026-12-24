@@ -30,6 +30,9 @@
 //!   run is the real run against one ([`Pds::dry`]), so its later steps read
 //!   what its earlier ones would have written.
 //!
+//! A package's files are a tree of folder records, read, edited and retired
+//! through a [`FolderStore`].
+//!
 //! A record body crosses as an `AtprotoValue`, sealed in the data model, which
 //! is how a float reaches a repo that has none, and a record type is its body
 //! alone: the rkey it lives at travels beside it, in the uri a read answers
@@ -98,6 +101,7 @@ mod bsky;
 mod converge;
 mod dry_run_pds;
 mod emulator_pds;
+mod folder_store;
 // its gate's channels are `std`'s alone
 #[cfg(feature = "std")]
 mod gated_pds;
@@ -114,6 +118,7 @@ pub use bsky::*;
 pub use converge::*;
 pub use dry_run_pds::*;
 pub use emulator_pds::*;
+pub use folder_store::*;
 #[cfg(feature = "std")]
 pub use gated_pds::*;
 pub use pds::*;

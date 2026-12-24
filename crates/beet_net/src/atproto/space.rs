@@ -138,6 +138,58 @@ impl RecordWrite {
 		}
 	}
 
+	/// The record written, `None` for a delete.
+	pub fn into_record(self) -> Option<Rkeyed<AtprotoValue>> {
+		match self {
+			Self::Create { record, .. } | Self::Update { record, .. } => {
+				Some(record)
+			}
+			Self::Delete { .. } => None,
+		}
+	}
+
+	/// The bytes this write takes in a request, as json.
+	pub(crate) fn body_size(&self) -> usize {
+		match self {
+			Self::Create { record, .. } | Self::Update { record, .. } => {
+				Pds::body_size(record)
+			}
+			Self::Delete { .. } => Pds::WRITE_ENVELOPE,
+		}
+	}
+
+	/// `writes` in as few batches as a repo takes them in, in order: each
+	/// within [`Pds::MAX_WRITES`] and [`Pds::MAX_BODY_SIZE`].
+	pub fn batches(writes: impl IntoIterator<Item = Self>) -> Vec<Vec<Self>> {
+		Self::batches_by(writes, |write| write)
+	}
+
+	/// [`batches`](Self::batches) of anything holding a `write`.
+	pub fn batches_by<T>(
+		items: impl IntoIterator<Item = T>,
+		write: impl Fn(&T) -> &Self,
+	) -> Vec<Vec<T>> {
+		let mut batches = Vec::<Vec<T>>::new();
+		let mut size = 0;
+		for item in items {
+			let added = write(&item).body_size();
+			size += added;
+			match batches.last_mut() {
+				Some(batch)
+					if batch.len() < Pds::MAX_WRITES
+						&& size <= Pds::MAX_BODY_SIZE =>
+				{
+					batch.push(item)
+				}
+				_ => {
+					size = added;
+					batches.push(vec![item]);
+				}
+			}
+		}
+		batches
+	}
+
 	/// The condition the record at the rkey must meet, `found` the cid
 	/// there: absent for a create, present for an update.
 	pub(crate) fn check(&self, uri: &AtUri, found: Option<&Cid>) -> Result {

@@ -114,8 +114,7 @@ impl CheckRuntime {
 			linked
 				.package()
 				.files()
-				.0
-				.get(
+				.blob(
 					&Runtime::folder_of(&name, Platform::Browser)
 						.join(&FwdPath::from_canonical(file)),
 				)

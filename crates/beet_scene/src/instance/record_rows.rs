@@ -492,10 +492,9 @@ impl RecordRows {
 			.await??;
 		let paths = linked
 			.package()
+			.files()
 			.scenes()
-			.0
-			.keys()
-			.filter_map(|path| {
+			.filter_map(|(path, _)| {
 				let within = path.strip_prefix(folder)?;
 				match rows.deep
 					|| within.parent().is_none_or(|parent| parent.is_empty())

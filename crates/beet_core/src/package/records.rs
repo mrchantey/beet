@@ -1,6 +1,7 @@
 //! The record family: [`BranchRecord`], [`PackageRecord`], [`ReleaseRecord`],
 //! [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`], each an
-//! [`EntityBodyRecord`] whose identity components derive its rkey.
+//! [`EntityBodyRecord`] whose identity components derive its rkey. The
+//! folders they name are [`FolderRecord`]s.
 use crate::prelude::*;
 
 /// Declare a record type over an [`EntityBodyRecord`]: serialized as the body
@@ -80,14 +81,15 @@ entity_record! {
 	/// rkey `<package>:<branch>`, ie `todos:main`. Rewritten by every edit and
 	/// holding nothing compiled, so a runtime with no compiler can still
 	/// write it: the branch compiled is the [`PackageRecord`] at the same
-	/// rkey. Beside [`Files`] sit the entry document's declarations, so a
+	/// rkey. Beside its [`RootFolder`] sit the entry document's declarations, so a
 	/// resolver reads them without compiling.
 	BranchRecord,
 	collection: "org.beet.branch",
 	key: "any",
 	required: [Provenance, Branch],
 	optional: [
-		Files,
+		RootFolder,
+		DroppedFolders,
 		EntryDocument,
 		Package,
 		Exports,
@@ -114,14 +116,13 @@ entity_record! {
 		SourceCommit,
 		Package,
 		EntryDocument,
-		Scenes,
-		Files,
+		RootFolder,
+		DroppedFolders,
 		Exports,
 		Dependencies,
 		ExportRuntimes,
 		RequireCfg,
 		EntrySecrets,
-		LoadSets,
 		EntryRuntimes,
 		TypeSchemas,
 		DerivedFolders,
@@ -141,9 +142,9 @@ entity_record! {
 	/// alone and nothing is recompiled. Created in the package's space and
 	/// never put, so a version cannot be rewritten; the newest with no
 	/// prerelease is also copied whole to `<package>:latest`, the one mutable
-	/// rkey. Its cid commits to the whole version: [`Scenes`] names each scene
-	/// by strong ref and [`Files`] every blob. `beet_scene`'s releaser writes
-	/// it.
+	/// rkey. Its cid commits to the whole version: its [`RootFolder`] names
+	/// every folder beneath, and each folder its files' blobs and scenes, by
+	/// cid. `beet_scene`'s releaser writes it.
 	ReleaseRecord,
 	collection: "org.beet.release",
 	key: "any",
@@ -152,14 +153,12 @@ entity_record! {
 		SourceCommit,
 		Branch,
 		EntryDocument,
-		Scenes,
-		Files,
+		RootFolder,
 		Exports,
 		Dependencies,
 		ExportRuntimes,
 		RequireCfg,
 		EntrySecrets,
-		LoadSets,
 		EntryRuntimes,
 		TypeSchemas,
 		DerivedFolders,
@@ -184,7 +183,7 @@ entity_record! {
 	/// identity, so one commit compiles to the same record on every machine
 	/// and a release made from it is reproducible. An edit's names the scene
 	/// it was edited from. Where the document stands in
-	/// a branch is the package record's [`SceneRef`]. Beside the body's
+	/// a branch is the [`SceneRef`] its folder lists it with. Beside the body's
 	/// [`BlobRef`] sits the scene meta, what every
 	/// [`SceneMeta`] hoisted from this document alone, a plugin's under its
 	/// own lexicon and inert in a runtime without the plugin.

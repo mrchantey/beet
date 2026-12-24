@@ -25,7 +25,9 @@ pub fn OpenReviews(
 ) -> Result<impl Bundle> {
 	let cx = stack.current();
 	let linked = linked.get(cx.route())?;
-	let awaiting = ReviewTurn::awaiting(linked.package().scenes().0.keys());
+	let awaiting = ReviewTurn::awaiting(
+		linked.package().files().scenes().map(|(path, _)| path),
+	);
 	if awaiting.is_empty() {
 		return rsx! { <p>"No summary awaits a reply."</p> }.xok();
 	}

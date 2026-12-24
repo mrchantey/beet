@@ -26,8 +26,8 @@ pub struct ServedRelease {
 	package: Package,
 	/// The release record.
 	record: StrongRef,
-	/// Its files, the runtimes' builds among them.
-	files: Files,
+	/// The main file of each runtime it ships, those built.
+	builds: FileIndex,
 	/// The runtimes it ships.
 	runtimes: ExportRuntimes,
 	/// The one its entry runs on per platform.
@@ -64,7 +64,7 @@ impl ServedRelease {
 			)
 			.await?
 		{
-			Some(entry) => Self::of(reach.clone(), entry)?.xsome(),
+			Some(entry) => Self::of(reach.clone(), entry).await?.xsome(),
 			None => None,
 		}
 		.xok()
@@ -73,15 +73,28 @@ impl ServedRelease {
 	/// The release record `entry` in `reach`.
 	///
 	/// ## Errors
-	/// Errors when the record is no release.
-	pub fn of(reach: PackageStoreReach, entry: RecordEntry) -> Result<Self> {
+	/// Errors when the record is no release, or its folders do not read.
+	pub async fn of(
+		reach: PackageStoreReach,
+		entry: RecordEntry,
+	) -> Result<Self> {
 		let body = EntityBodyRecord::try_from(entry.value.clone())?;
+		let runtimes = body.try_get::<ExportRuntimes>()?.unwrap_or_default();
+		let root = body.try_get::<RootFolder>()?.map(|root| root.0);
+		let mains = runtimes
+			.0
+			.iter()
+			.filter_map(|runtime| runtime.files().into_iter().next())
+			.collect::<Vec<_>>();
+		let builds = FolderStore::new(reach.repo())
+			.files_at(root.as_ref(), mains)
+			.await?;
 		Self {
 			reach,
 			package: body.get::<Package>()?,
 			record: entry.strong_ref(),
-			files: body.try_get::<Files>()?.unwrap_or_default(),
-			runtimes: body.try_get::<ExportRuntimes>()?.unwrap_or_default(),
+			builds,
+			runtimes,
 			entry_runtimes: body
 				.try_get::<EntryRuntimes>()?
 				.unwrap_or_default(),
@@ -131,11 +144,16 @@ impl ServedRelease {
 	/// ## Errors
 	/// Errors when the store cannot be listed.
 	pub async fn releases(&self) -> Result<Vec<Self>> {
-		PackageReleaser::releases(&self.reach.repo(), &self.package.name)
-			.await?
-			.into_iter()
-			.map(|entry| Self::of(self.reach.clone(), entry))
-			.collect()
+		let entries =
+			PackageReleaser::releases(&self.reach.repo(), &self.package.name)
+				.await?;
+		async_ext::try_join_all_bounded(
+			BlobStore::GET_ALL_CONCURRENCY,
+			entries
+				.into_iter()
+				.map(|entry| Self::of(self.reach.clone(), entry)),
+		)
+		.await
 	}
 
 	/// Serve `release` from here on: `latest` rewritten as a whole copy of
@@ -143,13 +161,22 @@ impl ServedRelease {
 	/// untouched.
 	///
 	/// ## Errors
-	/// Errors when the store cannot be written.
+	/// Errors when the store cannot be written, and before `latest` moves
+	/// when the release holds no files.
 	pub async fn serve(release: &Self) -> Result<Self> {
 		let repo = release.reach.repo();
 		let entry = repo
 			.get_record(&ReleaseRecord::COLLECTION, release.record.uri.rkey())
 			.await?
 			.ok_or_else(|| bevyhow!("{} is gone", release.describe()))?;
+		if !EntityBodyRecord::try_from(entry.value.clone())?
+			.contains(&RootFolder::DEF)
+		{
+			bevybail!(
+				"{} names no root folder, so there is nothing to serve",
+				release.describe()
+			);
+		}
 		repo.converge_copy(
 			&repo,
 			&ReleaseRecord::COLLECTION,
@@ -248,7 +275,7 @@ impl ServedRelease {
 			declared.files().into_iter().next().ok_or_else(|| {
 				bevyhow!("a `{platform}` runtime has no files")
 			})?;
-		let blob = self.files.0.get(&main).cloned().ok_or_else(|| {
+		let blob = self.builds.blob(&main).cloned().ok_or_else(|| {
 			bevyhow!(
 				"{} names `{main}`, the build of its runtime `{name}`, but \
 				 holds no such file: build it before the push, \
@@ -452,6 +479,56 @@ mod test {
 			.clone()
 			.xpect_eq(first.cid);
 		served.releases().await.unwrap().len().xpect_eq(2);
+	}
+
+	/// A release holding no files is refused before `latest` moves: a stage
+	/// is never left serving what no compute can boot.
+	#[beet_core::test]
+	async fn refuses_to_serve_no_files() {
+		let store = StoreUri::parse("memory://served-no-files").unwrap();
+		let reach = PackageStoreReach::of_uri(store).unwrap();
+		let served = ServedRelease::publish_test(&reach, "1.0.0").await;
+		let repo = reach.repo();
+		let entry = repo
+			.get_record(&ReleaseRecord::COLLECTION, served.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap();
+		let mut body = EntityBodyRecord::try_from(entry.value).unwrap();
+		body.remove(&RootFolder::DEF).unwrap();
+		let mut package = body.get::<Package>().unwrap();
+		package.version = Version::parse("0.9.0").unwrap();
+		body.insert(&package).unwrap();
+		repo.put_record(
+			&ReleaseRecord::COLLECTION,
+			Rkeyed::new(
+				Rkey::parse("todos:0.9.0").unwrap(),
+				AtprotoValue::from(body),
+			),
+		)
+		.await
+		.unwrap();
+		let releases = ServedRelease::read(&reach)
+			.await
+			.unwrap()
+			.unwrap()
+			.releases()
+			.await
+			.unwrap();
+		ServedRelease::serve(&releases[0])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("todos@0.9.0")
+			.xpect_contains("names no root folder");
+		ServedRelease::read(&reach)
+			.await
+			.unwrap()
+			.unwrap()
+			.record()
+			.cid
+			.clone()
+			.xpect_eq(served.cid);
 	}
 
 	/// A release booted as its computes boot it, from the bootstrap a deploy

@@ -105,10 +105,10 @@ impl StandardSiteDocument {
 						linked.get(route)
 					})?;
 				let scene =
-					linked.package().scenes().0.get(&document).ok_or_else(
+					linked.package().files().scene(&document).ok_or_else(
 						|| {
 							bevyhow!(
-								"the package record holds no scene for \
+								"the package holds no scene for \
 								 `{document}`, which the page at route {route} \
 								 serves"
 							)
@@ -421,12 +421,11 @@ mod test {
 			.with_state::<LinkedPackageQuery, _>(|linked| linked.get(route))
 			.unwrap()
 			.package()
-			.scenes()
-			.0[&document]
+			.files()
+			.scene(&document)
+			.unwrap()
 			.record
 			.clone();
-		// compiled into the package's space, linked as its public copy
-		(record.uri.scope() == &RepoScope::Public).xpect_false();
 
 		let page = SyndicationPage {
 			path: fwd_path!("blog/full-stack-bevy"),
@@ -461,7 +460,7 @@ mod test {
 		));
 		link.uri.scope().xpect_eq(RepoScope::Public);
 		link.uri.collection().xpect_eq(SceneRecord::COLLECTION);
-		link.uri.rkey().xpect_eq(record.uri.rkey().clone());
+		link.uri.rkey().xpect_eq(record.rkey());
 		document
 			.content
 			.unwrap()

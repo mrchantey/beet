@@ -549,6 +549,8 @@ pub struct RunClockSet;
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	#[cfg(not(target_arch = "wasm32"))]
+	use bevy::tasks::IoTaskPool;
 
 	fn millis(millis: u64) -> Duration { Duration::from_millis(millis) }
 
@@ -666,8 +668,20 @@ mod test {
 
 	/// A sequence of waits on a bake's clock, answering the clock's time once
 	/// it ends and the most updates it held for one of its wakes to settle.
+	///
+	/// Its work runs on this thread, where an update is a turn for all of it:
+	/// a worker thread's turn is the machine's to give, so a busy one would
+	/// count updates that nothing had a chance to settle in.
 	async fn run_waits(waits: [u64; 2]) -> (Duration, u32) {
-		let mut world = (MinimalPlugins, ActionPlugin).into_world();
+		let mut app = App::new();
+		// wasm has no other thread
+		#[cfg(not(target_arch = "wasm32"))]
+		app.insert_resource(AsyncSpawner::new(
+			|fut| IoTaskPool::get().spawn_local(fut).detach(),
+			|fut| IoTaskPool::get().spawn_local(fut).detach(),
+		));
+		app.add_plugins((MinimalPlugins, ActionPlugin));
+		let mut world = core::mem::take(app.world_mut());
 		let sequence = world
 			.spawn((Sequence::new(), RunClock::bake(), children![
 				EndInDuration::pass(millis(waits[0])),

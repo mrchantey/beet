@@ -107,6 +107,10 @@ pub(crate) async fn ServeBlobsHandler(
 	/// `LIST_PARAM`.
 	#[param]
 	list: bool,
+	/// Answer the folder record at the path with every one beneath it as a
+	/// `StoreBatch`, rather than the file alone, its `TREE_PARAM`.
+	#[param]
+	tree: bool,
 	/// The request names a folder: a `PUT` writes the batch its body
 	/// holds beneath it, a `DELETE` removes everything there.
 	#[param]
@@ -140,6 +144,9 @@ pub(crate) async fn ServeBlobsHandler(
 			if hidden(path.as_str()) {
 				return Err(HttpError::new(StatusCode::NOT_FOUND, "").into());
 			}
+			if tree && let Some(response) = read_tree(&store, &path).await? {
+				return Ok(response);
+			}
 			read_blob(&store, &path, BlobRead::of(cx.input.request_parts()))
 				.await
 		}
@@ -157,6 +164,32 @@ pub(crate) async fn ServeBlobsHandler(
 		)
 		.into()),
 	}
+}
+
+/// Every folder record of the tree whose root is at `path`, `None` where the
+/// file there is no folder record, which then answers as any other.
+#[cfg(feature = "dag_cbor")]
+async fn read_tree(
+	store: &BlobStore,
+	path: &FwdPath,
+) -> Result<Option<Response>> {
+	let Some(records) = EmulatorPds::folder_tree(store, path).await? else {
+		return Ok(None);
+	};
+	let body = StoreBatch::new(records).encode(MediaType::Postcard)?;
+	Response::ok()
+		.with_media(MediaBytes::new(body.media_type(), body.body))
+		.xsome()
+		.xok()
+}
+
+/// A build with no repo has no folder record to answer.
+#[cfg(not(feature = "dag_cbor"))]
+async fn read_tree(
+	_store: &BlobStore,
+	_path: &FwdPath,
+) -> Result<Option<Response>> {
+	Ok(None)
 }
 
 /// A `read` of `path`: the object there from a store keeping versions, its
@@ -816,6 +849,60 @@ mod test {
 			.unwrap()
 			.status()
 			.xpect_eq(StatusCode::RANGE_NOT_SATISFIABLE);
+	}
+
+	/// A package's folders read through the mount arrive in one response,
+	/// each checked against its cid, a file that is no folder record
+	/// answering no tree.
+	#[cfg(all(
+		feature = "json",
+		feature = "http",
+		feature = "dag_cbor",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	async fn an_http_store_reads_a_tree_at_once() {
+		let store = BlobStore::temp();
+		let repo = |store: BlobStore| {
+			Pds::new(EmulatorPds::new(
+				Did::parse("did:web:localhost").unwrap(),
+				store,
+			))
+		};
+		let folders = FolderStore::new(repo(store.clone()));
+		let blob = repo(store.clone())
+			.upload_blob("text", MediaType::Text)
+			.await
+			.unwrap();
+		let edit = folders
+			.edit(
+				None,
+				(0..20).map(|index| {
+					(
+						FwdPath::new(format!("{index}/deep/note.txt")).unwrap(),
+						Some(PackageFile::new(blob.clone())),
+					)
+				}),
+			)
+			.await
+			.unwrap();
+		folders.write(&edit.written).await.unwrap();
+		store.insert(&fwd_path!("main.bsx"), "<p/>").await.unwrap();
+
+		let http =
+			CountingBlobStore::new(HttpStore::new(serve_store(store, false)));
+		let tree = FolderStore::new(repo(BlobStore::new(http.clone())))
+			.tree(edit.root.as_ref())
+			.await
+			.unwrap();
+		tree.files.paths().count().xpect_eq(20);
+		http.calls(BlobOp::GetFolderTree).xpect_eq(1);
+		http.calls(BlobOp::Get).xpect_eq(0);
+		BlobStore::new(http)
+			.get_folder_tree(&fwd_path!("main.bsx"))
+			.await
+			.unwrap()
+			.xpect_none();
 	}
 
 	/// A mount declared `write` is the whole store protocol through an

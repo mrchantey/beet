@@ -77,10 +77,14 @@ impl CompiledDocument {
 	}
 
 	/// The document's metadata, every frontmatter component of its record
-	/// keyed by def id, which its [`SceneRef`] carries so a lister of the
-	/// package's documents fetches no scene.
-	pub fn metadata(&self, registry: &TypeRegistry) -> Map {
-		SceneMetaHoist::frontmatter(registry, &self.record)
+	/// `parsers` read, keyed by def id, which its [`SceneRef`] carries so a
+	/// lister of the package's documents fetches no scene.
+	pub fn metadata(&self, parsers: &DocParsers) -> Map {
+		SceneMetaHoist::frontmatter(
+			&parsers.types().read(),
+			parsers.def_ids(),
+			&self.record,
+		)
 	}
 
 	/// Where the entity at `key` was written, its document's path where it
@@ -98,7 +102,7 @@ impl CompiledDocument {
 /// prefix documents name it by, and the names a prelude gives unprefixed.
 #[derive(Default)]
 pub(super) struct Namespace {
-	pub files: Files,
+	pub files: FileIndex,
 	/// This package's derivations' output folders, with what each has made.
 	pub derived: DerivedFiles,
 	/// Each dependency's names, by its prefix.
@@ -112,7 +116,7 @@ pub(super) struct DependencyNames {
 	/// The names it exports.
 	pub names: ExportedNames,
 	/// Its files, which tell a private name from a missing one.
-	pub files: Files,
+	pub files: FileIndex,
 	/// Its exports as declared, which reach a file it has not derived yet.
 	pub exports: Exports,
 	/// Its derivations' output folders.
@@ -140,7 +144,7 @@ impl Namespace {
 	/// The namespace of `files`, the output folders `derived` reads and
 	/// `dependencies` by their prefixes, with no prelude.
 	pub fn new(
-		files: Files,
+		files: FileIndex,
 		derived: DerivedFiles,
 		dependencies: BTreeMap<PackageName, DependencyNames>,
 	) -> Self {
@@ -252,7 +256,10 @@ impl Namespace {
 			};
 		}
 		let mut found = self.files.completions(&path);
-		for name in Files::completions_among(self.preludes.keys(), &path) {
+		let preludes = self.preludes.range(path.clone()..);
+		for name in
+			FileIndex::completions_among(preludes.map(|(name, _)| name), &path)
+		{
 			let from = FwdPath::new(self.preludes[&name].as_str())?;
 			found.push(from.join(&name));
 		}
@@ -750,14 +757,10 @@ mod test {
 			.write()
 			.register::<Player>();
 		let parsers = DocParsers::of(&world);
-		let files = Files(
-			[(
-				fwd_path!("splash.bsx"),
-				BlobRef::of(b"<Entity/>", MediaType::Bsx),
-			)]
-			.into_iter()
-			.collect(),
-		);
+		let files = FileIndex::from_iter([(
+			fwd_path!("splash.bsx"),
+			BlobRef::of(b"<Entity/>", MediaType::Bsx),
+		)]);
 		let namespace = Namespace::new(files, default(), default());
 		CompiledDocument::compile(
 			&parsers,

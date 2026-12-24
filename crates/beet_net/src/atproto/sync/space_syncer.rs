@@ -354,8 +354,8 @@ impl SpaceSyncer {
 			}
 		}
 		let count = writes.len();
-		for batch in writes.chunks(Pds::MAX_WRITES) {
-			copy.apply_writes(batch.to_vec()).await?;
+		for batch in RecordWrite::batches(writes) {
+			copy.apply_writes(batch).await?;
 		}
 		count.xok()
 	}

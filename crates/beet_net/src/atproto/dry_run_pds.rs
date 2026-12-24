@@ -235,6 +235,13 @@ impl PdsProvider for DryRunPds {
 		scoped.xok()
 	}
 
+	fn get_folder_tree(
+		&self,
+		root: Cid,
+	) -> SendBoxedFuture<Result<Option<Vec<AtprotoValue>>>> {
+		self.repo.provider().get_folder_tree(root)
+	}
+
 	fn get_record(
 		&self,
 		collection: Nsid,

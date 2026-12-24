@@ -707,4 +707,94 @@ mod test {
 		.to_string()
 		.xpect_contains("`com.example.game#health` does not accept this value");
 	}
+
+	/// Insert a runtime component through the bridge and read it back, the round
+	/// trip every script value takes.
+	fn round_trip(value: Value) -> Value {
+		let mut world = test_world();
+		DynamicComponents::register(
+			&mut world,
+			"com.example.game#loot",
+			ValueSchema::Any,
+		)
+		.unwrap();
+		let entity = world.spawn_empty().id();
+		WorldWrite::insert(
+			&mut world,
+			entity,
+			"com.example.game#loot",
+			value,
+			&ScriptConfig::default(),
+		)
+		.unwrap();
+		WorldRead::get(
+			&mut world,
+			entity,
+			"com.example.game#loot",
+			&ScriptConfig::default(),
+		)
+		.unwrap()
+		.unwrap()
+	}
+
+	/// A runtime component holds anything a document field can, not just a
+	/// number: the heap-allocating cases are the ones the layout's drop fn has
+	/// to get right.
+	#[beet_core::test]
+	fn round_trips_a_string() {
+		round_trip(Value::from("sword")).xpect_eq(Value::from("sword"));
+	}
+
+	#[beet_core::test]
+	fn round_trips_a_list() {
+		round_trip(value!(["sword", "shield"]))
+			.xpect_eq(value!(["sword", "shield"]));
+	}
+
+	#[beet_core::test]
+	fn round_trips_a_map() {
+		round_trip(value!({ "sword": 2u64 }))
+			.xpect_eq(value!({ "sword": 2u64 }));
+	}
+
+	/// The wire is [`Value`], so bytes reach a component's storage as bytes
+	/// rather than as the number list JSON would have made of them.
+	#[beet_core::test]
+	fn round_trips_bytes() {
+		round_trip(Value::Bytes(vec![1, 2, 3]))
+			.xpect_eq(Value::Bytes(vec![1, 2, 3]));
+	}
+
+	/// A type-less component has nothing for the reflect clone handler to work
+	/// from, so the descriptor carries its own: without it an entity clone would
+	/// silently drop the runtime vocabulary.
+	#[beet_core::test]
+	fn cloning_an_entity_clones_the_value() {
+		let mut world = test_world();
+		DynamicComponents::register(
+			&mut world,
+			"com.example.game#loot",
+			ValueSchema::Any,
+		)
+		.unwrap();
+		let source = world.spawn_empty().id();
+		WorldWrite::insert(
+			&mut world,
+			source,
+			"com.example.game#loot",
+			value!(["sword"]),
+			&ScriptConfig::default(),
+		)
+		.unwrap();
+		let target = world.entity_mut(source).clone_and_spawn();
+		WorldRead::get(
+			&mut world,
+			target,
+			"com.example.game#loot",
+			&ScriptConfig::default(),
+		)
+		.unwrap()
+		.unwrap()
+		.xpect_eq(value!(["sword"]));
+	}
 }

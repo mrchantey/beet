@@ -28,13 +28,15 @@
 //! author writes. The entry's frontmatter components land on the instance
 //! ([`FrontmatterMirror::insert_into`]), so the card reads them as a page
 //! reads its own, by type through the reserved `$entity:Instance/` place:
-//! `$entity:Instance/DocMeta.title`, `$entity:Instance/DateRange.start`. A
-//! document declaring no title is given one from its file, as the default
-//! entry heads it, and a component an entry lacks reads as nothing.
+//! `$entity:Instance/DocMeta.title`, `$entity:Instance/DateRange.start`, and
+//! `$entity:Instance/Approach.fit` of a type its package declares by a schema
+//! alone ([`DynamicComponent`]). A document declaring no title is given one
+//! from its file, as the default entry heads it, and a component an entry
+//! lacks reads as nothing.
 //!
 //! What the listing computes rather than the document declares lands beside
 //! them as a [`FolderEntry`]: `$entity:Instance/FolderEntry.href`, `.number`,
-//! `.thumbnail` and `.dates`.
+//! `.thumbnail`, `.dates`, `.sorted` and `.beside`.
 //!
 //! ```text
 //! <!-- templates/Card.bsx -->
@@ -69,6 +71,16 @@ use bevy::reflect::TypeRegistry;
 /// ([`SortOrder::default`]), whatever this listing's sort, so post `#1` stays
 /// post `#1` in a blog listed newest first.
 ///
+/// `filter` keeps the folders' documents whose fields match it, and `narrow`
+/// names the fields its reader narrows the whole list by as they read, beside
+/// the words they search it for ([`NarrowList`]). Both spell a field as `sort`
+/// does.
+///
+/// A thing kept as a folder of documents, ie what a farm publishes beside
+/// notes on visiting it, lists as one: `beside` names the documents beside a
+/// folder's index whose components join the index's own, so `sort`, `filter`,
+/// `narrow` and a card read a field of either.
+///
 /// A `folders` entry or `pin` naming no document of the package is a build
 /// error `beet check` reports, the rest of the listing rendering.
 ///
@@ -83,6 +95,12 @@ use bevy::reflect::TypeRegistry;
 ///     sort="created desc"
 ///     limit=4
 ///     item="templates/Card.bsx"/>
+/// <FolderIndex
+///     folders=["organizations"]
+///     filter="Approach.fit >= 2, !Approach.contacted"
+///     sort="Approach.fit + Approach.access desc"
+///     narrow=["Organization.sector", "Organization.region"]
+///     beside=["approach.md"]/>
 /// ```
 ///
 /// Builds inside a route render, reading [`RequestContext`] for the page it
@@ -101,6 +119,19 @@ pub fn FolderIndex(
 	/// [`SortOrder::default`] where unset.
 	#[prop(default)]
 	sort: SortOrder,
+	/// Which of the folders' documents are listed, ie
+	/// `created >= 2025, !draft`, all of them where unset.
+	#[prop(default)]
+	filter: EntryFilter,
+	/// The fields the reader narrows the list by, ie `Organization.sector`,
+	/// each a choice of the values listed. Where none are named, the list is
+	/// not narrowed.
+	#[prop(default)]
+	narrow: Vec<SmolStr>,
+	/// The documents read with each folder's index, each a path from it, ie
+	/// `notes.md`, a folder without one listing all the same.
+	#[prop(default)]
+	beside: Vec<FwdPath>,
 	/// At most this many entries, pins included.
 	#[prop(default)]
 	limit: Option<usize>,
@@ -121,9 +152,10 @@ pub fn FolderIndex(
 	let cx = stack.current();
 	let linked = linked.get(cx.route())?;
 	let listing = FolderListing {
-		scenes: linked.package().scenes(),
+		files: linked.package().files(),
 		entry: linked.package().entry(),
 		registry: &types.read(),
+		beside: &beside,
 		is_prod: BootstrapConfig::get().is_prod(),
 	};
 	let folders = match folders.is_empty() {
@@ -143,7 +175,7 @@ pub fn FolderIndex(
 	let mut missing = Vec::new();
 	let mut entries = Vec::new();
 	for document in &pin {
-		match listing.scenes.0.get(document) {
+		match listing.files.scene(document) {
 			Some(scene) => {
 				entries.extend(listing.mirror(document, scene)?.filter(
 					|entry| entry.route().is_browsable(listing.is_prod),
@@ -157,7 +189,12 @@ pub fn FolderIndex(
 		if !listing.holds_any(folder) {
 			missing.push(format!("lists the folder `{folder}`"));
 		}
-		listed.extend(listing.folder(folder)?);
+		listed.extend(
+			listing
+				.folder(folder)?
+				.into_iter()
+				.filter(|entry| filter.keeps(|field| entry.sort_keys(field))),
+		);
 	}
 	entries.extend(sort.sort(listed, |entry, field| entry.sort_key(field)));
 	if !allow_duplicates {
@@ -168,6 +205,9 @@ pub fn FolderIndex(
 		entries.truncate(limit);
 	}
 	let numbers = listing.numbers(&entries)?;
+	let narrowing = (!narrow.is_empty())
+		.then(|| Narrowing::new(&narrow, &entries))
+		.transpose()?;
 	let served = pages.pages(cx.router());
 	// a name with no document rides `TemplateError` on an empty entity of
 	// its own, so `beet check` reports it and the listing still renders
@@ -190,6 +230,14 @@ pub fn FolderIndex(
 						page.map(DocumentPage::url),
 						page.and_then(|page| thumbnails.get(&page.route))
 							.map(SmolStr::as_str),
+						sort.items().first().and_then(|item| {
+							item.key(|field| entry.sort_key(field))
+						}),
+						listing
+							.beside(entry.path())
+							.filter_map(|(document, _)| served.get(&document))
+							.map(DocumentPage::url)
+							.collect(),
 					);
 					let item = item.clone();
 					Snippet::from_bundle(OnSpawn::new(
@@ -215,8 +263,89 @@ pub fn FolderIndex(
 			})
 			.collect(),
 	};
-	let items = error.into_iter().chain(rendered).collect::<Vec<_>>();
-	rsx! { {items} }.xok()
+	match narrowing {
+		Some(narrowing) => {
+			let list = narrowing.render(rendered);
+			rsx! { {error}{list} }
+		}
+		None => rsx! { {error}{rendered} },
+	}
+	.xok()
+}
+
+/// How a [`FolderIndex`] is narrowed: the fields its reader chooses among and
+/// what each entry holds of them.
+struct Narrowing {
+	fields: Vec<NarrowField>,
+	/// Each entry's values by field name, in the order listed.
+	entries: Vec<Vec<(SmolStr, Vec<SmolStr>)>>,
+}
+
+impl Narrowing {
+	/// The narrowing of `entries` by `fields`, each named by its last key and
+	/// offering every value an entry holds, in the order they sort.
+	///
+	/// # Errors
+	/// Errors where a field names no key, and where two are named alike or
+	/// one as the search is.
+	fn new(fields: &[SmolStr], entries: &[FrontmatterMirror]) -> Result<Self> {
+		let mut narrowing = Self {
+			fields: default(),
+			entries: vec![default(); entries.len()],
+		};
+		for field in fields {
+			let path = FieldPath::parse(field);
+			let Some(FieldSegment::ObjectKey(name)) = path.last() else {
+				bevybail!("`<FolderIndex/>` narrows by `{field}`, no field");
+			};
+			if name == NarrowList::WORDS
+				|| narrowing.fields.iter().any(|other| other.name == *name)
+			{
+				bevybail!(
+					"`<FolderIndex/>` narrows by `{field}`, whose name \
+					 `{name}` another of its controls takes"
+				);
+			}
+			let mut options = Vec::<SortKey>::new();
+			for (entry, held) in entries.iter().zip(&mut narrowing.entries) {
+				let mut keys = entry.sort_keys(&path);
+				keys.retain(|key| !key.is_blank());
+				held.push((
+					name.clone(),
+					keys.iter().map(|key| key.to_string().into()).collect(),
+				));
+				options.extend(keys);
+			}
+			options.sort_by(|key_a, key_b| {
+				key_a
+					.compare(key_b)
+					.then_with(|| key_a.to_string().cmp(&key_b.to_string()))
+			});
+			options.dedup_by(|key_a, key_b| key_a.matches(key_b));
+			narrowing.fields.push(NarrowField {
+				name: name.clone(),
+				label: format!("Any {}", name.replace('_', " ")).into(),
+				options: options
+					.iter()
+					.map(|key| key.to_string().into())
+					.collect(),
+			});
+		}
+		narrowing.xok()
+	}
+
+	/// `rendered`, the entries in the order listed, in the list narrowing them.
+	fn render(self, rendered: Vec<Snippet>) -> impl Bundle {
+		let total = rendered.len();
+		let entries = rendered
+			.into_iter()
+			.zip(self.entries)
+			.map(|(entry, values)| {
+				rsx! { <div {NarrowList::entry(values)}>{entry}</div> }
+			})
+			.collect::<Vec<_>>();
+		rsx! { <NarrowList fields={self.fields} total={total}>{entries}</NarrowList> }
+	}
 }
 
 /// An index entry's heading link. A heading is the loudest line of its entry,
@@ -262,6 +391,12 @@ pub struct FolderEntry {
 	/// The document's [`DateRange`] spelled for a reader
 	/// ([`DateRange::format_long`]), ie `March 2016 to 2018`.
 	pub dates: Option<String>,
+	/// What the entry is sorted by first, ie the total of a listing sorted by
+	/// `Approach.fit + Approach.access desc`.
+	pub sorted: Option<String>,
+	/// The page of each document the listing reads with the entry, in the
+	/// order it names them.
+	pub beside: Vec<String>,
 }
 
 impl FolderEntry {
@@ -279,13 +414,15 @@ impl FolderEntry {
 			.find_map(Option::as_ref)
 	}
 
-	/// The entry for `entry`, its `number`, its `page` and that page's social
-	/// card `card`.
+	/// The entry for `entry`, its `number`, its `page`, that page's social card
+	/// `card`, the key it is `sorted` by and the pages `beside` it.
 	fn new(
 		entry: &FrontmatterMirror,
 		number: Option<usize>,
 		page: Option<String>,
 		card: Option<&str>,
+		sorted: Option<SortKey>,
+		beside: Vec<String>,
 	) -> Self {
 		let fallback = DocMeta::default();
 		let meta = entry.doc().unwrap_or(&fallback);
@@ -297,6 +434,8 @@ impl FolderEntry {
 				.map(|url| url.to_string())
 				.or_else(|| card.map(str::to_string)),
 			dates: entry.get::<DateRange>().map(DateRange::format_long),
+			sorted: sorted.map(|key| key.to_string()),
+			beside,
 		}
 	}
 }
@@ -352,17 +491,39 @@ impl DocumentPages<'_, '_> {
 }
 
 /// What a listing reads documents from: the package's documents, its entry,
-/// which is never one, and the registry reading their frontmatter.
+/// which is never one, the registry reading their frontmatter, and what is
+/// read with each folder's index.
 struct FolderListing<'a> {
-	scenes: &'a Scenes,
+	files: &'a FileIndex,
 	entry: &'a FwdPath,
 	registry: &'a TypeRegistry,
+	beside: &'a [FwdPath],
 	is_prod: bool,
 }
 
 impl FolderListing<'_> {
-	/// The frontmatter of `document`, `None` for the package's entry, which
-	/// is no listed document.
+	/// Each document read with `document`, the index of a folder, the folder
+	/// holding it, and its scene.
+	fn beside(
+		&self,
+		document: &FwdPath,
+	) -> impl Iterator<Item = (FwdPath, &SceneRef)> {
+		document
+			.parent()
+			.filter(|_| document.file_stem() == Some("index"))
+			.into_iter()
+			.flat_map(move |folder| {
+				self.beside.iter().filter_map(move |path| {
+					let document = folder.join(path);
+					let scene = self.files.scene(&document)?;
+					Some((document, scene))
+				})
+			})
+	}
+
+	/// The frontmatter of `document`, and of what is read with it but what
+	/// makes that a page of its own. `None` for the package's entry, which is
+	/// no listed document.
 	fn mirror(
 		&self,
 		document: &FwdPath,
@@ -371,7 +532,16 @@ impl FolderListing<'_> {
 		if document == self.entry {
 			return Ok(None);
 		}
-		FrontmatterMirror::new(document.clone(), &scene.meta, self.registry)?
+		let mut meta = scene.meta.clone();
+		for (_, scene) in self.beside(document) {
+			for (def, value) in scene.meta.iter().filter(|(def, _)| {
+				def.as_str() != DocMeta::DEF.as_str()
+					&& def.as_str() != RouteMeta::DEF.as_str()
+			}) {
+				meta.entry(def.clone()).or_insert_with(|| value.clone());
+			}
+		}
+		FrontmatterMirror::new(document.clone(), &meta, self.registry)?
 			.xsome()
 			.xok()
 	}
@@ -381,9 +551,13 @@ impl FolderListing<'_> {
 	/// browsable.
 	fn folder(&self, folder: &FwdPath) -> Result<Vec<FrontmatterMirror>> {
 		let mut entries = Vec::new();
-		for (document, scene) in self.scenes.0.iter().filter(|(document, _)| {
-			FolderMeta::listing_folder(document).as_ref() == Some(folder)
-		}) {
+		for (document, _, file) in
+			self.files.beneath(folder).filter(|(document, ..)| {
+				FolderMeta::listing_folder(document).as_ref() == Some(folder)
+			}) {
+			let Some(scene) = &file.scene else {
+				continue;
+			};
 			entries.extend(self.mirror(document, scene)?.filter(|entry| {
 				entry.doc().is_some()
 					&& entry.route().is_browsable(self.is_prod)
@@ -394,8 +568,8 @@ impl FolderListing<'_> {
 
 	/// Whether any document of the package lies within `folder`.
 	fn holds_any(&self, folder: &FwdPath) -> bool {
-		self.scenes.0.keys().any(|document| {
-			document != self.entry && document.strip_prefix(folder).is_some()
+		self.files.beneath(folder).any(|(document, _, file)| {
+			document != self.entry && file.scene.is_some()
 		})
 	}
 
@@ -777,6 +951,269 @@ mod test {
 			"#2 — Market Stall".into(),
 			"#4 — Undated".into(),
 		]);
+	}
+
+	/// An entry declaring `Farm`, a type of its own, beside the routes.
+	const FARMS: &str = r#"<Router>
+	<DynamicComponent name="org.beetmania.farm#farm" schema='{
+		"type": "object",
+		"properties": {
+			"region": {"type": "string"},
+			"crops": {"type": "array", "items": {"type": "string"}},
+			"yield": {"type": "integer"},
+			"flavor": {"type": "integer"}
+		}
+	}'/>
+	<RoutesFolder src="routes"/>
+</Router>"#;
+
+	/// The `<main>` of [`farms_page`].
+	async fn farms(index: &str, extra: &[(&str, &str)]) -> String {
+		main(&farms_page(index, extra).await).to_string()
+	}
+
+	/// The listing page placing `index` among three farms, each declaring the
+	/// entry's `Farm`, beside `extra`.
+	async fn farms_page(index: &str, extra: &[(&str, &str)]) -> String {
+		let mut files = owned(extra);
+		for (path, title, region, crops, harvest, flavor) in [
+			("east", "East Patch", "Coast", r#""beets""#, 3, 1),
+			("hill", "Hill Farm", "Valley", r#""beets", "kale""#, 2, 3),
+			("moss", "Moss Bed", "Coast", "", 1, 1),
+		] {
+			files.push((
+				format!("routes/farms/{path}.md"),
+				format!(
+					"+++\ntitle = \"{title}\"\n\n[Farm]\nregion = \"{region}\"\ncrops = [{crops}]\nyield = {harvest}\nflavor = {flavor}\n+++\n\nGrown by hand.\n"
+				),
+			));
+		}
+		files.push(listing_page(index));
+		let (mut world, root) = load_entry(FARMS, files).await;
+		get(&mut world, root, "listing").await
+	}
+
+	/// A type the package declares by a schema alone, no rust behind it, sorts
+	/// a listing by the sum of its fields, and a card reads the sum and a
+	/// field of the type.
+	#[beet_core::test]
+	async fn sorts_by_a_sum_of_a_declared_type() {
+		farms(
+			r#"<FolderIndex folders=["routes/farms"] sort="Farm.yield + Farm.flavor desc" item="templates/Farm.bsx"/>"#,
+			&[(
+				"templates/Farm.bsx",
+				r#"<li>{$entity:Instance/DocMeta.title}, {$entity:Instance/Farm.region}, {$entity:Instance/FolderEntry.sorted}</li>"#,
+			)],
+		)
+		.await
+		.split("<li>")
+		.skip(1)
+		.map(|item| item[..item.find("</li>").unwrap()].to_string())
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			"Hill Farm, Valley, 5".to_string(),
+			"East Patch, Coast, 4".into(),
+			"Moss Bed, Coast, 2".into(),
+		]);
+	}
+
+	/// A filter keeps the folder's documents whose fields match every item, a
+	/// pin listed whatever it holds.
+	#[beet_core::test]
+	async fn filters_by_a_field() {
+		for (props, expected) in [
+			(r#"filter="Farm.region = Coast""#, vec![
+				"East Patch",
+				"Moss Bed",
+			]),
+			(
+				r#"filter="Farm.crops = kale | beets, Farm.yield >= 3""#,
+				vec!["East Patch"],
+			),
+			(r#"filter="!Farm.crops""#, vec!["Moss Bed"]),
+			(
+				r#"filter="Farm.region = Coast" pin=["routes/farms/hill.md"]"#,
+				vec!["Hill Farm", "East Patch", "Moss Bed"],
+			),
+		] {
+			headings(
+				&farms(
+					&format!(
+						r#"<FolderIndex folders=["routes/farms"] {props}/>"#
+					),
+					&[],
+				)
+				.await,
+			)
+			.into_iter()
+			.map(|heading| heading.split_once(" — ").unwrap().1.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(expected);
+		}
+	}
+
+	/// A narrowed listing offers each field's values and marks each entry with
+	/// its own, so the reader narrows it with no request.
+	#[beet_core::test]
+	async fn narrows_by_a_field() {
+		let html = farms(
+			r#"<FolderIndex folders=["routes/farms"] narrow=["Farm.region", "Farm.crops"]/>"#,
+			&[],
+		)
+		.await;
+		html.split("<option")
+			.skip(1)
+			.map(|option| {
+				option[option.find('>').unwrap() + 1..option.find('<').unwrap()]
+					.to_string()
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"Any region",
+				"Coast",
+				"Valley",
+				"Any crops",
+				"beets",
+				"kale",
+			]);
+		html.as_str().xpect_contains("3 of 3");
+		html.matches("data-narrow=").count().xpect_eq(3);
+		headings(&html).len().xpect_eq(3);
+	}
+
+	/// Words and a choice narrow together in a real browser, the address
+	/// holding both, so a reload opens the listing as it was left.
+	///
+	/// ```sh
+	/// just test-narrow-browser
+	/// ```
+	#[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
+	#[beet_core::test(timeout_ms = 60_000)]
+	#[ignore = "smoketest: chromedriver"]
+	async fn narrows_and_keeps_the_address() {
+		use beet_net::prelude::webdriver::*;
+
+		// the titles showing, the count beside the controls, then the
+		// address's query
+		async fn state(page: &Page) -> String {
+			page.evaluate(
+				r#"[...document.querySelectorAll("[data-narrow]")]
+					.filter(entry => entry.offsetParent)
+					.map(entry => entry.querySelector("a").textContent.split(" — ").pop())
+					.concat(document.querySelector("output").textContent, location.search)
+					.join("|")"#,
+			)
+			.await
+			.unwrap()
+			.as_str()
+			.unwrap()
+			.to_string()
+		}
+		async fn choose(page: &Page, region: &str) {
+			page.evaluate(&format!(
+				r#"{{
+					const select = document.querySelector("select[name=region]");
+					select.value = "{region}";
+					select.dispatchEvent(new Event("input", {{ bubbles: true }}));
+				}}"#
+			))
+			.await
+			.unwrap();
+		}
+
+		let html = farms_page(
+			r#"<FolderIndex folders=["routes/farms"] narrow=["Farm.region"]/>"#,
+			&[],
+		)
+		.await;
+		let page = PageHarness::serve(
+			RouterPlugin,
+			(Router, children![route::exchange(
+				"listing",
+				exchange_ext::handler(move |_| {
+					Response::ok_body(html.clone(), MediaType::Html)
+				})
+			)]),
+		)
+		.await
+		.unwrap();
+		page.goto("/listing").await.unwrap();
+		state(&page)
+			.await
+			.xpect_eq("East Patch|Hill Farm|Moss Bed|3 of 3|");
+
+		choose(&page, "Coast").await;
+		state(&page)
+			.await
+			.xpect_eq("East Patch|Moss Bed|2 of 3|?region=Coast");
+
+		page.find("input[name=words]")
+			.await
+			.type_text("moss")
+			.await
+			.unwrap();
+		let narrowed = "Moss Bed|1 of 3|?words=moss&region=Coast";
+		state(&page).await.xpect_eq(narrowed);
+		page.goto("/listing?words=moss&region=Coast").await.unwrap();
+		state(&page).await.xpect_eq(narrowed);
+
+		choose(&page, "").await;
+		state(&page).await.xpect_eq("Moss Bed|1 of 3|?words=moss");
+	}
+
+	/// A folder's index lists with the components of the documents named beside
+	/// it, its own first, and its card links to each: one with none lists the
+	/// same.
+	#[beet_core::test]
+	async fn reads_the_documents_beside_an_index() {
+		farms(
+			r#"<FolderIndex folders=["routes/barns"] beside=["notes.md"] sort="Farm.yield desc" item="templates/Barn.bsx"/>"#,
+			&[
+				(
+					"routes/barns/red/index.md",
+					"+++\ntitle = \"Red Barn\"\n+++\n",
+				),
+				(
+					"routes/barns/red/notes.md",
+					"+++\ntitle = \"Notes\"\n\n[Farm]\nyield = 2\n\n[RouteMeta]\nvisibility = \"unlisted\"\n+++\n",
+				),
+				(
+					"routes/barns/blue/index.md",
+					"+++\ntitle = \"Blue Barn\"\n+++\n",
+				),
+				(
+					"templates/Barn.bsx",
+					r#"<li><a href=$entity:Instance/FolderEntry.beside.[0]>{$entity:Instance/DocMeta.title} {$entity:Instance/Farm.yield}</a></li>"#,
+				),
+			],
+		)
+		.await
+		.split("<li>")
+		.skip(1)
+		.map(|item| item[..item.find("</a>").unwrap()].to_string())
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			r#"<a href="/barns/red/notes">Red Barn 2"#.to_string(),
+			"<a href>Blue Barn null".into(),
+		]);
+	}
+
+	/// Two controls of one name would narrow alike, so the second is refused.
+	#[beet_core::test]
+	async fn refuses_two_controls_of_one_name() {
+		let (mut world, root) = load(vec![listing_page(
+			r#"<FolderIndex folders=["routes/blog"] narrow=["RouteMeta.order", "order"]/>"#,
+		)])
+		.await;
+		world
+			.entity_mut(root)
+			.exchange(Request::get("listing").with_accept(MediaType::Html))
+			.await
+			.into_result()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("another of its controls takes");
 	}
 
 	#[beet_core::test]

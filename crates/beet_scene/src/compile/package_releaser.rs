@@ -150,6 +150,7 @@ impl PackageReleaser {
 			let basis = ReleaseBasis::of(
 				&frozen.space,
 				&frozen.body,
+				&frozen.files,
 				newest.as_ref().map(|(repo, entry)| (repo, entry)),
 			)
 			.await?;
@@ -271,23 +272,20 @@ impl PackageReleaser {
 		space.create_space().await?;
 
 		// each document as its branch's patches resolve it, the patches
-		// staying on the branch
-		if let Some(scenes) = body.try_get::<Scenes>()?
-			&& scenes.0.values().any(|scene| scene.patched.is_some())
-		{
-			let load_sets = body
-				.try_get::<LoadSets>()?
-				.unwrap_or_default()
-				.resolved(&scenes)?;
-			body.insert(&load_sets)?;
-			body.insert(&Scenes(
-				scenes
-					.0
-					.into_iter()
-					.map(|(path, scene)| (path, scene.resolved()))
-					.collect(),
-			))?;
+		// staying on the branch, as does what its edits left behind
+		let folders = FolderStore::new(space.clone());
+		let compiled = folders
+			.tree(body.try_get::<RootFolder>()?.map(|root| root.0).as_ref())
+			.await?;
+		let files = compiled.files.clone().resolved();
+		let mut edit = folders
+			.edit(compiled.root.as_ref(), compiled.files.edits_to(&files))
+			.await?;
+		edit.dropped.clear();
+		if let Some(root) = &edit.root {
+			body.insert(&RootFolder(root.clone()))?;
 		}
+		body.remove(&DroppedFolders::DEF);
 
 		// path dependencies first, each pinned to its release, and every
 		// dependency a release
@@ -304,7 +302,10 @@ impl PackageReleaser {
 		}
 		Frozen {
 			space,
+			folders,
 			body,
+			files,
+			edit,
 			package,
 			dependencies,
 		}
@@ -321,19 +322,24 @@ impl PackageReleaser {
 		basis: ReleaseBasis,
 	) -> Result<ReleaseReport> {
 		let version = basis.version(&frozen.package.version);
-		let (rkey, value) = frozen.release_at(&version)?;
+		let release = frozen.release_at(&version)?;
+		let rkey = release.rkey().clone();
+		let value = AtprotoValue::from(release.body().clone());
 		if let Some(existing) = frozen
 			.space
 			.get_record(&ReleaseRecord::COLLECTION, &rkey)
 			.await?
 		{
 			let same = existing.cid == value.cid()
-				|| EntityBodyRecord::try_from(existing.value.clone())
-					.and_then(|body| PackageContent::of(&body))
-					.is_ok_and(|content| {
-						PackageContent::of(&frozen.body)
-							.is_ok_and(|frozen| frozen == content)
-					});
+				|| match EntityBodyRecord::try_from(existing.value.clone()) {
+					Ok(body) => PackageContent::read(&frozen.space, &body)
+						.await
+						.is_ok_and(|content| {
+							PackageContent::of(&frozen.body, &frozen.files)
+								.is_ok_and(|frozen| frozen == content)
+						}),
+					Err(_) => false,
+				};
 			if same {
 				let space = frozen.space.clone();
 				return Self::unchanged(frozen, basis, &space, existing).await;
@@ -349,6 +355,8 @@ impl PackageReleaser {
 		}
 		let Frozen {
 			space,
+			folders,
+			edit,
 			mut package,
 			dependencies,
 			..
@@ -358,10 +366,10 @@ impl PackageReleaser {
 			dry_run: space.is_dry_run(),
 			..default()
 		};
-		let record = space
-			.put_record_if(
-				&ReleaseRecord::COLLECTION,
-				Rkeyed::new(rkey, value.clone()),
+		let record = folders
+			.swap::<ReleaseRecord>(
+				release.into_body(),
+				&edit,
 				Precondition::Absent,
 			)
 			.await?;
@@ -415,8 +423,9 @@ impl PackageReleaser {
 	}
 
 	/// Copy the release `release` names, in its package's space, to the
-	/// account's public repo: every scene record its [`Scenes`] names, then
-	/// the release with every blob its [`Files`] and its scenes reference,
+	/// account's public repo: every scene record its files name, then every
+	/// [`FolderRecord`] of its tree, each with the blobs it references and
+	/// the bytes it has in the space, then the release naming the same root,
 	/// then `latest` where it is the newest with no prerelease. Each is
 	/// written only where the public copy is missing or behind, so a second
 	/// run is `unchanged` throughout. A release only the public repo holds,
@@ -481,17 +490,18 @@ impl PackageReleaser {
 				dry_run: public.is_dry_run(),
 				..default()
 			};
-			let mut copied = HashSet::<Rkey>::default();
-			for scene in
-				body.try_get::<Scenes>()?.unwrap_or_default().0.values()
-			{
-				if !copied.insert(scene.record.uri.rkey().clone()) {
+			let folders = FolderStore::new(space.clone());
+			let root = body.try_get::<RootFolder>()?.map(|root| root.0);
+			let files = folders.tree(root.as_ref()).await?.files;
+			let mut copied = HashSet::<Cid>::default();
+			for (_, scene) in files.scenes() {
+				if !copied.insert(scene.record.body.clone()) {
 					continue;
 				}
 				let scene = Self::read_exact(
 					&space,
 					&SceneRecord::COLLECTION,
-					&scene.record,
+					&space.scene_ref(&scene.record),
 				)
 				.await?;
 				public
@@ -502,6 +512,18 @@ impl PackageReleaser {
 						&mut writes,
 					)
 					.await?;
+			}
+			if let Some(root) = &root {
+				for folder in folders.records_of(root).await? {
+					public
+						.converge_copy(
+							&space,
+							&FolderRecord::COLLECTION,
+							folder,
+							&mut writes,
+						)
+						.await?;
+				}
 			}
 			Self::converge_lexicons(&public, &body, &mut writes).await?;
 			let value = entry.value.clone();
@@ -762,9 +784,7 @@ impl PackageReleaser {
 		};
 		let (_, compiled) = loader.dependency(key, &pinned(path)).await?;
 		let (_, released) = loader.dependency(key, &pinned(pin)).await?;
-		if compiled.scenes() != released.scenes()
-			|| compiled.files() != released.files()
-		{
+		if compiled.files() != released.files() {
 			bevybail!(
 				"the dependency `{key}` compiled from its path differs from \
 				 {}, the release its address resolves to and a release pins: \
@@ -876,8 +896,15 @@ impl PackageReleaser {
 struct Frozen {
 	/// The package's space, where the release is created.
 	space: Pds,
-	/// The package record's body, its dependencies pinned.
+	/// The folders of the space.
+	folders: FolderStore,
+	/// The package record's body, its dependencies pinned and its root the
+	/// release's.
 	body: EntityBodyRecord,
+	/// Every file as the release holds it.
+	files: FileIndex,
+	/// The folders the release takes that its package record does not name.
+	edit: FolderEdit,
 	/// The package as the record declares it.
 	package: Package,
 	/// Each path dependency's own release.
@@ -885,21 +912,14 @@ struct Frozen {
 }
 
 impl Frozen {
-	/// The release record this body becomes at `version`, with its rkey.
-	fn release_at(&self, version: &Version) -> Result<(Rkey, AtprotoValue)> {
+	/// The release record this body becomes at `version`.
+	fn release_at(&self, version: &Version) -> Result<ReleaseRecord> {
 		let mut body = self.body.clone();
 		body.insert(&Package {
 			version: version.clone(),
 			..self.package.clone()
 		})?;
-		let release = ReleaseRecord::accept(
-			body.with_collection(ReleaseRecord::COLLECTION),
-		)?;
-		(
-			release.rkey().clone(),
-			AtprotoValue::from(release.into_body()),
-		)
-			.xok()
+		ReleaseRecord::accept(body.with_collection(ReleaseRecord::COLLECTION))
 	}
 }
 
@@ -1340,14 +1360,21 @@ mod test {
 			.unwrap()
 			.unwrap()
 			.value
-			.body()
-			.get::<Scenes>()
+			.into_body()
+			.xmap(async |body| {
+				FolderStore::new(space.clone()).files_of(&body).await
+			})
+			.await
 			.unwrap()
-			.0[&fwd_path!("Card.bsx")]
+			.scene(&fwd_path!("Card.bsx"))
+			.unwrap()
 			.record
 			.clone();
 		space
-			.delete_record(&SceneRecord::COLLECTION, scene.uri.rkey())
+			.delete_record(
+				&SceneRecord::COLLECTION,
+				space.scene_ref(&scene).uri.rkey(),
+			)
 			.await
 			.unwrap();
 		with_card(&source, "0.2.3", TITLE_BODY).await;
@@ -1358,6 +1385,38 @@ mod test {
 			.xpect_contains("todos@0.3.0, a break from 0.2.3")
 			.xpect_contains("the release before it does not read")
 			.xpect_contains("the scene of `Card.bsx`");
+	}
+
+	/// A newest release naming no root folder shows nothing of its surface,
+	/// so it is a break rather than one that offered nothing.
+	#[beet_core::test]
+	async fn a_release_with_no_files_is_a_break() {
+		let source = source(&[]).await;
+		with_card(&source, "0.2.3", TITLE).await;
+		let first = release(&source).await.unwrap();
+		let space = space(&source, "todos");
+		let rkey = first.record.uri.rkey();
+		let mut body = space
+			.get::<ReleaseRecord>(rkey)
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.into_body();
+		body.remove(&RootFolder::DEF);
+		space
+			.put_record(
+				&ReleaseRecord::COLLECTION,
+				Rkeyed::new(rkey.clone(), body.into()),
+			)
+			.await
+			.unwrap();
+		release(&source)
+			.await
+			.unwrap()
+			.to_string()
+			.xpect_contains("todos@0.3.0, a break from 0.2.3")
+			.xpect_contains("it names no root folder");
 	}
 
 	/// `latest` follows the newest plain version: a prerelease leaves it
@@ -1447,8 +1506,8 @@ mod test {
 			.clone()
 			.xpect_eq(released.record.cid.clone());
 		published.record.uri.scope().xpect_eq(RepoScope::Public);
-		// two scenes, the release and latest
-		published.writes.created.len().xpect_eq(4);
+		// two scenes, their two folders, the release and latest
+		published.writes.created.len().xpect_eq(6);
 		let public = public(&source);
 		let release = public
 			.get::<ReleaseRecord>(released.record.uri.rkey())
@@ -1456,12 +1515,16 @@ mod test {
 			.unwrap()
 			.unwrap()
 			.value;
-		for blob in release.body().get::<Files>().unwrap().0.values() {
+		let files = FolderStore::new(public.clone())
+			.files_of(release.body())
+			.await
+			.unwrap();
+		for (_, blob) in files.blobs() {
 			public.get_blob(&blob.cid).await.unwrap().xpect_some();
 		}
-		for scene in release.body().get::<Scenes>().unwrap().0.values() {
+		for (_, scene) in files.scenes() {
 			let copy = public
-				.get_record(&SceneRecord::COLLECTION, scene.record.uri.rkey())
+				.get_record(&SceneRecord::COLLECTION, &scene.record.rkey())
 				.await
 				.unwrap()
 				.unwrap();
@@ -1480,7 +1543,7 @@ mod test {
 			.await
 			.unwrap();
 		again.is_noop().xpect_true();
-		again.writes.unchanged.len().xpect_eq(4);
+		again.writes.unchanged.len().xpect_eq(6);
 		snapshot(&source).await.xpect_eq(before);
 	}
 
@@ -1567,7 +1630,7 @@ mod test {
 		.await
 		.unwrap();
 		dry.to_string().xpect_contains("would create");
-		dry.writes.created.len().xpect_eq(5);
+		dry.writes.created.len().xpect_eq(7);
 		snapshot(&source).await.xpect_eq(before);
 	}
 

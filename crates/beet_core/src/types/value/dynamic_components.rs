@@ -24,7 +24,7 @@ use core::mem::ManuallyDrop;
 /// name and a load inserts it back once the name is minted: a value a body
 /// held before its declaration ran (the declaration is usually in the same
 /// scene) waits in the entity's [`Unregistered`] and moves in when the name
-/// is minted. `beet_action`'s `DynamicComponent` declares one from a scene.
+/// is minted. A [`DynamicComponent`] declares one from a scene.
 #[derive(Debug, Default, Resource)]
 pub struct DynamicComponents {
 	by_name: HashMap<SmolStr, Declaration>,
@@ -71,7 +71,7 @@ impl DynamicComponents {
 		name: &str,
 		schema: ValueSchema,
 	) -> Result<ComponentId> {
-		Self::check_name(name)?;
+		let def = DynamicComponent::parse_name(name)?;
 		if let Some(declaration) =
 			world.get_resource::<Self>().and_then(|this| {
 				this.by_name.get(name).map(|declaration| {
@@ -107,25 +107,17 @@ also be declared as {schema:?}: a runtime component's name is its identity"
 		};
 		let id = world.register_component_with_descriptor(descriptor);
 		let mut this = world.get_resource_or_init::<Self>();
-		this.by_name.insert(name.into(), Declaration { id, schema });
+		this.by_name.insert(name.into(), Declaration {
+			id,
+			schema: schema.clone(),
+		});
 		this.by_id.insert(id, name.into());
+		// a document parsed against this world may write the type from here on
+		if let Some(mut def_ids) = world.get_resource_mut::<DefIds>() {
+			def_ids.declare(def, schema);
+		}
 		Self::adopt_held(world, name, id);
 		id.xok()
-	}
-
-	/// Refuse a name that is no def id with a fragment.
-	fn check_name(name: &str) -> Result {
-		match DefId::parse(name) {
-			Ok(def) if !def.is_main() && !name.ends_with("#main") => Ok(()),
-			Ok(_) => bevybail!(
-				"a runtime component's name is a def id with a fragment, \
-				 ie `com.example.guestbook#visits`, not the bare `{name}`"
-			),
-			Err(err) => bevybail!(
-				"a runtime component's name is a def id with a fragment, \
-				 ie `com.example.guestbook#visits`: {err}"
-			),
-		}
 	}
 
 	/// Move every value a load held under `name` into the component just
@@ -182,6 +174,34 @@ also be declared as {schema:?}: a runtime component's name is its identity"
 				entity.insert_by_id(id, ptr);
 			})
 		};
+	}
+
+	/// Replace the runtime component `id` on `entity` with `value`, as the
+	/// schema it was declared with reads it.
+	///
+	/// # Errors
+	/// Errors when the schema refuses `value`, leaving what was there.
+	pub fn set_value(
+		world: &mut World,
+		entity: Entity,
+		id: ComponentId,
+		mut value: Value,
+	) -> Result {
+		if let Some(schema) = Self::schema_of(world, id) {
+			let types = world.get_resource::<AppTypeRegistry>().cloned();
+			let types = types.as_ref().map(|types| types.read());
+			let mut resolver = SchemaResolver::default();
+			if let Some(types) = &types {
+				resolver = resolver.with_types(types);
+			}
+			async_ext::try_block_on(schema.assert_valid_in(
+				resolver,
+				Self::name_of(world, id).map_or("", SmolStr::as_str),
+				&mut value,
+			))??;
+		}
+		Self::insert_value(&mut world.entity_mut(entity), id, value);
+		OK
 	}
 
 	/// Insert each value `held` names a minted runtime component, leaving

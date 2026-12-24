@@ -318,7 +318,7 @@ impl PatchedScenes {
 	pub async fn write(
 		&self,
 		space: &Pds,
-	) -> Result<BTreeMap<FwdPath, StrongRef>> {
+	) -> Result<BTreeMap<FwdPath, SceneKey>> {
 		let mut written = BTreeMap::new();
 		for (path, (blob, record)) in &self.resolved {
 			let rkey = Rkey::parse(record.get::<BlobRef>()?.cid.as_str())?;
@@ -353,7 +353,7 @@ impl PatchedScenes {
 					}
 				}
 			};
-			written.insert(path.clone(), scene);
+			written.insert(path.clone(), SceneKey::of(&scene)?);
 		}
 		written.xok()
 	}
@@ -375,11 +375,12 @@ impl PatchedScenes {
 	pub fn frontmatter(
 		&self,
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		path: &FwdPath,
 	) -> Option<Map> {
-		self.records
-			.get(path)
-			.map(|record| SceneMetaHoist::frontmatter(registry, record))
+		self.records.get(path).map(|record| {
+			SceneMetaHoist::frontmatter(registry, def_ids, record)
+		})
 	}
 
 	/// Log each warning, as a compile logs what it compiled anyway.

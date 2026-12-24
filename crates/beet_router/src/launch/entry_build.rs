@@ -1346,11 +1346,7 @@ mod test {
 			.with_state::<LinkedPackageQuery, _>(|linked| linked.get(root))
 			.unwrap()
 			.package()
-			.body()
-			.get::<Scenes>()
-			.unwrap()
-			.0
-			.contains_key(&fwd_path!("design/red.json"))
+			.is_document(&fwd_path!("design/red.json"))
 			.xpect_true();
 		for _ in 0..10 {
 			world.update_local();
