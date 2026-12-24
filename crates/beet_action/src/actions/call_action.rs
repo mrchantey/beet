@@ -324,6 +324,7 @@ pub impl EntityCommands<'_> {
 
 #[cfg(test)]
 mod test {
+	use crate::actions::test_ext;
 	use crate::actions::test_ext::Gate;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
@@ -391,9 +392,12 @@ mod test {
 	async fn a_caller_counts_idle_while_its_call_runs() {
 		for (leaf_idle, in_flight) in [(true, 0), (false, 1)] {
 			let mut world = AsyncPlugin::world();
+			let started = Store::<bool>::default();
+			let leaf_started = started.clone();
 			let leaf = world
 				.spawn(Action::<(), Outcome>::new_async(
 					move |_cx: ActionContext| async move {
+						leaf_started.set(true);
 						let parked = futures_lite::future::pending::<()>();
 						if leaf_idle {
 							AsyncSpawner::idle(parked).await;
@@ -416,15 +420,18 @@ mod test {
 				.entity(caller)
 				.call((), OutHandler::<Outcome>::default());
 			// a working leaf never settles, which would burn the settle cap,
-			// slow on wasm: step a few frames for the chain to park instead
-			for _ in 0..16 {
+			// slow on wasm: step until the chain has parked instead
+			let count =
+				|world: &World| world.resource::<AsyncSpawner>().in_flight();
+			let since = Instant::now();
+			while since.elapsed() < test_ext::MAX_WAIT
+				&& !(started.get() && count(&world) == in_flight)
+			{
 				world.update_local();
 				AsyncRunner::tick(&world).await;
 			}
-			world
-				.resource::<AsyncSpawner>()
-				.in_flight()
-				.xpect_eq(in_flight);
+			started.get().xpect_true();
+			count(&world).xpect_eq(in_flight);
 		}
 	}
 

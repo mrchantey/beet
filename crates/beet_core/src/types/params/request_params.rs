@@ -70,7 +70,10 @@ impl ParamEntry {
 
 	/// This occurrence as one encoded query pair, ie `stem.height=0.8`.
 	pub fn to_query_pair(&self) -> String {
-		self.query_pair(percent_ext::PARAM_KEY_SAFE, percent_ext::PARAM_VALUE_SAFE)
+		self.query_pair(
+			percent_ext::PARAM_KEY_SAFE,
+			percent_ext::PARAM_VALUE_SAFE,
+		)
 	}
 
 	/// [`to_query_pair`](Self::to_query_pair) leaving only these unescaped.

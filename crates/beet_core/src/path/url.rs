@@ -566,7 +566,10 @@ impl Url {
 				.path
 				.iter()
 				.map(|segment| {
-					percent_ext::encode(segment, self.safe(percent_ext::PATH_SAFE))
+					percent_ext::encode(
+						segment,
+						self.safe(percent_ext::PATH_SAFE),
+					)
 				})
 				.collect::<Vec<_>>()
 				.join("/"),
@@ -865,7 +868,10 @@ impl core::fmt::Display for Url {
 			write!(
 				formatter,
 				"#{}",
-				percent_ext::encode(fragment, self.safe(percent_ext::FRAGMENT_SAFE))
+				percent_ext::encode(
+					fragment,
+					self.safe(percent_ext::FRAGMENT_SAFE)
+				)
 			)?;
 		}
 		Ok(())
