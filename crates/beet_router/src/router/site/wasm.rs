@@ -134,7 +134,7 @@ pub fn Wasm(
 			let server = server.as_deref().map(ServerFilter::new);
 			let watch = store_changes.served();
 			let source_origin = page.commits_files();
-			let mount =
+			let url_mount =
 				page_mount.as_ref().map(|mount| mount.as_str().into());
 			let launch = match (page.repo(), &package) {
 				// served from records: the tab boots the same release by
@@ -143,7 +143,7 @@ pub fn Wasm(
 					server,
 					watch,
 					source_origin,
-					mount,
+					url_mount,
 					..repo.launch_at(url, BootstrapConfig::get())?
 				},
 				_ => BootstrapConfig {
@@ -156,7 +156,7 @@ pub fn Wasm(
 					server,
 					watch,
 					source_origin,
-					mount,
+					url_mount,
 					..BootstrapConfig::get().served_launch()
 				},
 			};
@@ -166,8 +166,9 @@ pub fn Wasm(
 	};
 	cfg_if! {
 		if #[cfg(feature = "json")] {
-			if boot.is_thin {
+			if let Some(src) = &boot.thin {
 				return Snippet::from_bundle(ThinPage {
+					src: mounted(src),
 					need: boot.need,
 					placed: boot.placed,
 					loader,
@@ -197,9 +198,10 @@ pub struct PageBoot {
 	/// The full runtime it boots, `None` where it needs none, or where a thin
 	/// one may serve all of it and its package ships no other.
 	pub runtime: Option<PageRuntime>,
-	/// Whether its package ships a thin runtime
-	/// ([`Platform::ThinWebRuntime`]) and it needs one.
-	pub is_thin: bool,
+	/// The address of its package's thin runtime
+	/// ([`Platform::ThinWebRuntime`]), `None` where it ships none or the page
+	/// needs none.
+	pub thin: Option<SmolStr>,
 }
 
 /// A page's full runtime: the entry's browser runtime with the cids its record
@@ -218,6 +220,22 @@ pub struct PageRuntime {
 }
 
 impl PageRuntime {
+	/// Where the `file` of the runtime `name` for `platform` is served, naming
+	/// the build whose cid is given, so a browser keeps each for good.
+	fn file_url(
+		name: &RuntimeName,
+		platform: Platform,
+		file: &str,
+		cid: Option<&Cid>,
+	) -> SmolStr {
+		let path = format!("/{}/{file}", Runtime::folder_of(name, platform));
+		match cid {
+			Some(cid) => format!("{path}?build={cid}"),
+			None => path,
+		}
+		.into()
+	}
+
 	/// The scripts booting this runtime with `launch`, `route` leading its
 	/// argv, each of its files named below `mount`: the bootstrap
 	/// where the page names a launch, and the module.
@@ -227,16 +245,10 @@ impl PageRuntime {
 		route: &str,
 		mount: Option<&UrlMount>,
 	) -> Result<PageLoader> {
-		let folder = Runtime::folder_of(&self.name, Platform::Browser);
 		let url = |file: &str, cid: &Option<Cid>| {
-			let path = format!("/{folder}/{file}");
-			let path = mount
-				.map(|mount| mount.rebased(&path))
-				.unwrap_or_else(|| path.into());
-			match cid {
-				Some(cid) => format!("{path}?build={cid}"),
-				None => path.to_string(),
-			}
+			let url =
+				Self::file_url(&self.name, Platform::Browser, file, cid.as_ref());
+			mount.map(|mount| mount.rebased(&url)).unwrap_or(url)
 		};
 		let src = url(Platform::WASM, &self.wasm);
 		let js = url(Platform::JS, &self.js);
@@ -407,10 +419,28 @@ impl PageRuntimeQuery<'_, '_> {
 			}
 			(Err(_), None) => (self.needed(&linked, cx.route())?, false),
 		};
-		let is_thin = cfg!(feature = "json")
-			&& !need.thin.is_never()
-			&& linked.entry_runtime(Platform::ThinWebRuntime)?.is_some();
-		let need = match (is_thin, placed) {
+		let file = |shipper: &LinkedPackage,
+		            name: &RuntimeName,
+		            platform: Platform,
+		            file: &'static str| {
+			let path = Runtime::folder_of(name, platform)
+				.join(&FwdPath::from_canonical(file));
+			shipper
+				.package()
+				.files()
+				.blob(&path)
+				.map(|blob| blob.cid.clone())
+		};
+		let thin = match cfg!(feature = "json") && !need.thin.is_never() {
+			true => linked.entry_runtime(Platform::ThinWebRuntime)?,
+			false => None,
+		}
+		.map(|(shipper, runtime)| {
+			let (name, platform) = (&runtime.name, runtime.platform);
+			let js = file(&shipper, name, platform, Platform::JS);
+			PageRuntime::file_url(name, platform, Platform::JS, js.as_ref())
+		});
+		let need = match (thin.is_some(), placed) {
 			(true, _) => need,
 			// the policy placed, not the eagerer of it and what is held
 			(false, true) => RuntimeNeed::full(need.full),
@@ -421,7 +451,7 @@ impl PageRuntimeQuery<'_, '_> {
 				need,
 				placed,
 				runtime: None,
-				is_thin,
+				thin,
 			}
 			.xok();
 		}
@@ -432,14 +462,7 @@ impl PageRuntimeQuery<'_, '_> {
 		let runtime = match shipped {
 			Some((shipper, runtime)) => {
 				let file = |name: &'static str| {
-					let path =
-						Runtime::folder_of(&runtime.name, Platform::Browser)
-							.join(&FwdPath::from_canonical(name));
-					shipper
-						.package()
-						.files()
-						.blob(&path)
-						.map(|blob| blob.cid.clone())
+					file(&shipper, &runtime.name, Platform::Browser, name)
 				};
 				PageRuntime {
 					wasm: file(Platform::WASM),
@@ -464,7 +487,7 @@ impl PageRuntimeQuery<'_, '_> {
 			need,
 			placed,
 			runtime,
-			is_thin,
+			thin,
 		}
 		.xok()
 	}
@@ -535,6 +558,10 @@ impl StoreChangesServed<'_, '_> {
 	}
 }
 
+/// The loader as the pre-boot script holds it.
+#[cfg(test)]
+const HELD: &str = "LOADER=\"const mod = await import(";
+
 #[cfg(test)]
 mod test {
 	use super::*;
@@ -592,7 +619,7 @@ mod test {
 				module.integrity().unwrap()
 			))
 			.xpect_contains("await mod.start?.();")
-			.xpect_contains("globalThis.beetPreBoot=")
+			.xpect_contains(PreBoot::GLOBAL)
 			.xnot()
 			.xpect_contains(BootstrapConfig::SCRIPT_TYPE);
 		let pre_boot = html.find(PreBoot::GLOBAL).unwrap();
@@ -609,8 +636,8 @@ mod test {
 			..default()
 		};
 		loader(&runtime(), BootPolicy::Intent, launch, "")
-			.xpect_contains("[data-beet-boot]")
-			.xpect_contains("m.textContent=\"const mod = await import(")
+			.xpect_contains("INTENT=\"data-beet-boot\"")
+			.xpect_contains(HELD)
 			.xpect_contains("--server=dom")
 			.xnot()
 			.xpect_contains("<script type=\"module\"");
@@ -687,6 +714,8 @@ mod test {
 
 #[cfg(all(test, feature = "compile"))]
 mod page_test {
+	use super::HELD;
+	use crate::launch::entry_build;
 	use crate::launch::entry_build::test_package;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
@@ -706,7 +735,11 @@ mod page_test {
 
 	/// The page at `path` of the entry `main` over `files`, as a browser is
 	/// served it.
-	async fn served(main: &str, files: &[(&str, &str)], path: &str) -> String {
+	async fn served(
+		main: &str,
+		files: &[(&str, &str)],
+		path: &str,
+	) -> Response {
 		let store = test_package::store(
 			&[("main.bsx", main)]
 				.into_iter()
@@ -715,7 +748,21 @@ mod page_test {
 		)
 		.await;
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		// the binary's own build, which a runtime's crates are read from
+		world.spawn(
+			CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
+				.with_graph(&[
+					("web", &[] as &[&str]),
+					("web_ui", &["web"]),
+				])
+				.with_skip_prefix(),
+		);
 		let root = test_package::load(&mut world, &store).await;
+		get(&mut world, root, path).await
+	}
+
+	/// The page at `path` of the entry loaded at `root`.
+	async fn get(world: &mut World, root: Entity, path: &str) -> Response {
 		let router = world
 			.run_system_cached_with::<_, Result<Entity>, _, _>(
 				find_router,
@@ -725,7 +772,7 @@ mod page_test {
 			.unwrap();
 		world
 			.entity_mut(router)
-			.exchange_str(Request::get(path).with_accept(MediaType::Html))
+			.exchange(Request::get(path).with_accept(MediaType::Html))
 			.await
 	}
 
@@ -748,10 +795,12 @@ mod page_test {
 			path,
 		)
 		.await
+		.unwrap_str()
+		.await
 	}
 
 	/// The loader of a page booting at once, its module in the page.
-	const LOADER: &str = "<script type=\"module\"";
+	const LOADER: &str = "<script type=\"module\">";
 
 	/// A page boots as soon as the eagerest of its own document and its layout
 	/// needs, whichever runtime each could be served by: one runtime shipped
@@ -800,23 +849,34 @@ mod page_test {
 	/// The page whose document is `page`, served by an entry shipping
 	/// `runtimes`.
 	async fn served_page(runtimes: &str, page: &str) -> String {
-		served(
-			&thin_main(runtimes),
-			&[
-				(
-					"Page.bsx",
-					"<html><head><Wasm/><title>Todos</title></head><body><slot/></body></html>",
-				),
-				("Name.bsx", "<b>{$prop:name=\"\"}</b>"),
-				(
-					"Shown.bsx",
-					"<Show when=$prop:name><template><i>named</i></template></Show>",
-				),
-				("routes/page.bsx", page),
-			],
-			"/page",
-		)
-		.await
+		served_thin(&thin_main(runtimes), page)
+			.await
+			.unwrap_str()
+			.await
+	}
+
+	/// The page whose document is `page`, served by the entry `main`.
+	async fn served_thin(main: &str, page: &str) -> Response {
+		served(main, &thin_files(page), "/page").await
+	}
+
+	/// The files beside an entry whose page is `page`.
+	fn thin_files(page: &str) -> [(&'static str, &str); 4] {
+		[
+			(
+				"Page.bsx",
+				"<html><head><Wasm/><title>Todos</title></head><body><slot/></body></html>",
+			),
+			(
+				"Name.bsx",
+				"<StringField name=\"name\"/><b>{$prop:name}</b>",
+			),
+			(
+				"Shown.bsx",
+				"<StringField name=\"name\"/><Show when=$prop:name><template><i>named</i></template></Show>",
+			),
+			("routes/page.bsx", page),
+		]
 	}
 
 	/// The table a page carries.
@@ -857,7 +917,7 @@ mod page_test {
 			// its place is moved
 			.xpect_contains("<title>Todos</title><script>")
 			.xpect_contains("</script></head>")
-			.xpect_contains("m.textContent=\"const mod = await import(")
+			.xpect_contains(HELD)
 			.xnot()
 			.xpect_contains(LOADER);
 		shown(&table(&page).unwrap()).xpect_snapshot();
@@ -888,10 +948,50 @@ mod page_test {
 	async fn a_thin_runtime_alone() {
 		let page = served_page(THIN, "<p>{$record:count=0}</p>").await;
 		table(&page).unwrap().bindings.len().xpect_eq(1);
-		page.xnot().xpect_contains(PreBoot::GLOBAL);
-		served_page(THIN, "<input value=$record:name/>")
+		page.xpect_contains(PreBoot::GLOBAL).xnot().xpect_contains(HELD);
+		served_thin(&thin_main(THIN), "<input value=$record:name/>")
 			.await
-			.xpect_contains("ships none");
+			.into_result()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the package `todos` serves none");
+	}
+
+	/// A release says all the table does: a build reading its records alone,
+	/// compiling nothing, carries what the source served, but for the release
+	/// it is followed by.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_release_carries_the_same_table() {
+		let page = r#"<p bx:scope="counter">{$record:count=0}</p><button bx:event:click="target.set_field('count', 1)">one</button>"#;
+		let main = thin_main(THIN);
+		let source = StoreUri::parse("memory://thin-release").unwrap();
+		let mut files = vec![("main.bsx", main.as_str())];
+		files.extend(thin_files(page));
+		// held: a named memory store lives while a handle to it does
+		let _source = test_package::published(&source, "todos", &files).await;
+		let uri = StoreUri::parse(
+			"at://did:web:localhost/todos?pds=memory://thin-release/.beet/pds",
+		)
+		.unwrap();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_resolved(
+			&mut world,
+			entry_build::resolve_entry(Some(&uri), None, None)
+				.await
+				.unwrap(),
+			Inert,
+		)
+		.await;
+		let released =
+			get(&mut world, root, "/page").await.unwrap_str().await;
+		let released = table(&released).unwrap();
+		PageTable {
+			upstream: released.upstream.clone(),
+			..table(&served_page(THIN, page).await).unwrap()
+		}
+		.xpect_eq(released);
 	}
 
 	/// Each way a field shows: an attribute, a class beside the element's
@@ -900,7 +1000,7 @@ mod page_test {
 	async fn finds_each_place_a_field_shows() {
 		thin_table(
 			r#"<Entity {Record{value:{user:{name:"Ada"}, tone:"warm", count:1.5}}}>
-	<a class=$record:tone {Classes(["btn"])} title=$record:user.name>{$record:user.name} ate {$record:count}</a>
+	<a class=$record:tone bx:token:display=Flex title=$record:user.name>{$record:user.name} ate {$record:count}</a>
 	<Instance document="Name.bsx" props={name:$record:user.name}/>
 </Entity>"#,
 		)
@@ -941,7 +1041,12 @@ mod page_test {
 			// a named record is a row of its own, no patch
 			r#"<Entity {Record{id:"org.beet.beetmania.visits"}}><p>{$record:count=0}</p></Entity>"#,
 		] {
-			let page = served_page(&format!("{FULL}{THIN}"), page).await;
+			let main = format!(
+				r#"{}
+<Collection name="org.beet.beetmania.visits"><U32Field name="count"/></Collection>"#,
+				thin_main(&format!("{FULL}{THIN}"))
+			);
+			let page = served_thin(&main, page).await.unwrap_str().await;
 			page.as_str().xpect_contains(LOADER);
 			table(&page).xpect_none();
 		}

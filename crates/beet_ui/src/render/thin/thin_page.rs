@@ -9,7 +9,7 @@ use beet_core::prelude::*;
 ///
 /// Renders as the last children of the head, so no other node of it moves, or
 /// the last of a page with none: the scripts booting a full runtime, as soon
-/// as the page turns out to need one, then the table.
+/// as the page turns out to need one, then the table and what serves it.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component)]
 pub struct ThinPage {
 	/// What the documents of the page need. A full runtime's part is raised by
@@ -18,6 +18,9 @@ pub struct ThinPage {
 	pub need: RuntimeNeed,
 	/// Whether the page's author placed the policy a full runtime boots by.
 	pub placed: bool,
+	/// The address of the thin runtime's own file
+	/// ([`ThinWebRuntime::body`](super::ThinWebRuntime::body)).
+	pub src: SmolStr,
 	/// The scripts booting a full runtime, `None` where the package ships none
 	/// for the browser.
 	pub loader: Option<PageLoader>,
@@ -74,23 +77,18 @@ impl ThinPage {
 		world: &mut World,
 		nodes: &super::PageNodes,
 		inline_classes: &HashMap<Entity, ClassName>,
-	) -> Result<Vec<PageScriptElement>> {
+	) -> Result<Vec<String>> {
 		use super::PageTable;
+		use super::ThinWebRuntime;
+		use crate::prelude::*;
 		let (table, needs_full) =
 			PageTable::of_page(world, &self, nodes, inline_classes)?;
 		let boot = match needs_full && !self.placed {
 			true => self.need.boot(),
 			false => self.need.full,
 		};
-		let table = (!table.is_empty())
-			.then(|| {
-				PageScriptElement {
-					r#type: Some(PageTable::SCRIPT_TYPE),
-					text: table.to_script()?,
-				}
-				.xok::<BevyError>()
-			})
-			.transpose()?;
+		let table =
+			(!table.is_empty()).then(|| table.to_script()).transpose()?;
 		let loader = match (self.loader, boot, &table) {
 			// nothing to boot for
 			(_, BootPolicy::Never, None) => None,
@@ -102,11 +100,29 @@ impl ThinPage {
 				 `<Runtime platform=\"browser\"/>` under its `<Package>`"
 			),
 		};
+		let script =
+			|r#type, text| PageScriptElement { r#type, text }.to_html();
+		// a page only a thin runtime serves holds its events for it all the same
+		let queue = match (&loader, &table) {
+			(None, Some(_)) => Some(script(None, PreBoot::script(boot, None))),
+			_ => None,
+		};
 		loader
 			.map(|loader| loader.scripts(boot))
 			.unwrap_or_default()
-			.into_iter()
-			.chain(table)
+			.iter()
+			.map(PageScriptElement::to_html)
+			.chain(queue)
+			.chain(table.into_iter().flat_map(|table| {
+				[
+					script(Some(PageTable::SCRIPT_TYPE), table),
+					script(None, ThinWebRuntime::head().into()),
+					format!(
+						"<script type=\"module\" src=\"{}\"></script>",
+						html_ext::escape_attribute(&self.src)
+					),
+				]
+			}))
 			.collect::<Vec<_>>()
 			.xok()
 	}
@@ -147,11 +163,9 @@ impl PageLoader {
 	/// which the queue holds until someone asks for it unless `boot` is at
 	/// once.
 	pub fn scripts(self, boot: BootPolicy) -> Vec<PageScriptElement> {
-		use crate::prelude::PreBoot;
-		let (pre_boot, module) = match boot {
-			BootPolicy::Immediate => (PreBoot::script(None), Some(self.module)),
-			_ => (PreBoot::script(Some(&self.module)), None),
-		};
+		use crate::prelude::*;
+		let pre_boot = PreBoot::script(boot, Some(&self.module));
+		let module = (boot == BootPolicy::Immediate).then_some(self.module);
 		[
 			Some((None, pre_boot)),
 			self.bootstrap

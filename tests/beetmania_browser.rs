@@ -104,7 +104,8 @@ async fn a_pinned_scheme_tints_the_browser() {
 /// A click on the header's scheme toggle is its user changing their mind,
 /// so it gives up the page's `?color-scheme` pin: the scheme it sets shows
 /// at once, the address and the body lose the pin, and the next page wears
-/// the scheme set with no pin at all.
+/// the scheme set with no pin at all, before anything boots and with nothing
+/// asked of the service worker.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn the_toggle_gives_up_a_pinned_scheme() {
@@ -124,6 +125,7 @@ async fn the_toggle_gives_up_a_pinned_scheme() {
 		.to_string()
 		.xnot()
 		.xpect_contains("color-scheme");
+	host.is_marked(RecordsMark::NAME).await.xpect_false();
 	host.load("/counter").await;
 	host.find("html.light-scheme").await;
 	host.find(r#"[data-color-scheme-toggle="light"]"#).await;

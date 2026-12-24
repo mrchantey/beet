@@ -1779,6 +1779,7 @@ dependencies = [
  "bevy",
  "bitflags 2.13.1",
  "blocking",
+ "brotli",
  "bytes",
  "extend",
  "flate2",

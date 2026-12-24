@@ -183,9 +183,7 @@ impl HtmlRenderer {
 				};
 				let scripts = page
 					.scripts(world, &nodes, &self.inline_classes)?
-					.iter()
-					.map(PageScriptElement::to_html)
-					.collect::<String>();
+					.concat();
 				let end = nodes.head_end().unwrap_or(self.buffer.len());
 				self.buffer.insert_str(end, &scripts);
 			} else {

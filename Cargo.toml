@@ -267,6 +267,7 @@ toml = { version = "1", default-features = false }
 postcard = { version = "1", features = ["alloc"] }
 # no_std by default (alloc only); std consumers re-enable `base64/std`.
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+brotli = { version = "9", default-features = false, features = ["std"] }
 # no_std by default, since `beet_core` computes every content id with it.
 sha2 = { version = "0.11", default-features = false }
 # the keyed digest AWS Signature Version 4 derives its signing key with
@@ -1016,6 +1017,14 @@ name = "records"
 path = "tests/records.rs"
 harness = false
 required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
+
+# The thin web runtime over `tests/thin`: a tab shows its user's records, and
+# follows another's, with no wasm asked for.
+[[test]]
+name = "thin"
+path = "tests/thin.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "quickjs", "scene", "testing", "webdriver", "compile"]
 
 # A site's user signed in to their own account from its pages, in Chromium and
 # Firefox against a PDS of beet's own, the site a host that runs nothing.

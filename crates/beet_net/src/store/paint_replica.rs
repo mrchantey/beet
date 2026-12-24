@@ -25,6 +25,23 @@ impl PaintReplica {
 		format!("{database}/{table}/{key}").into()
 	}
 
+	/// Whether a script holds `value` whole: it has one number, exact to 53
+	/// bits and finite, and no bytes.
+	pub fn is_portable(value: &Value) -> bool {
+		const MAX_SAFE: u64 = (1 << 53) - 1;
+		match value {
+			Value::Int(value) => value.unsigned_abs() <= MAX_SAFE,
+			Value::Uint(value) => *value <= MAX_SAFE,
+			Value::Float(value) => value.is_finite(),
+			Value::Bytes(_) => false,
+			Value::List(items) => items.iter().all(Self::is_portable),
+			Value::Map(map) => {
+				map.iter().all(|(_, value)| Self::is_portable(value))
+			}
+			_ => true,
+		}
+	}
+
 	/// The item holding the row at `place`.
 	pub fn item(place: &str) -> String { format!("{}{place}", Self::PREFIX) }
 
@@ -114,9 +131,8 @@ impl RecordsMark {
 	pub async fn read() -> Result<BTreeSet<SmolStr>> {
 		match IndexedDbStore::read(StoreReplica::MARK_DB, Self::NAME).await? {
 			Some(body) => json_ext::from_slice(&body),
-			None => default(),
+			None => BTreeSet::default().xok(),
 		}
-		.xok()
 	}
 }
 
@@ -214,6 +230,9 @@ impl PaintClaims {
 	fn claims(&self, table: &str, key: &TableKey, row: &Row) -> Result<bool> {
 		let value =
 			AtprotoValue::from_wire(row.clone().into_json_form())?.decode();
+		if !PaintReplica::is_portable(&value) {
+			return Ok(false);
+		}
 		if table != PatchRecord::COLLECTION.as_str() {
 			// my home's record of a component's fields
 			return self
@@ -275,8 +294,15 @@ pub struct PaintedTableStore {
 pub(crate) struct PaintedTables(usize);
 
 impl PaintedTableStore {
-	/// `inner`, copied by `claims`.
+	/// `inner`, copied by `claims`, or by none where it is no
+	/// [database of the browser](StoreBackend::browser_database), ie a space:
+	/// no page reads one of those with no runtime, so its every row is
+	/// marked for a runtime to show.
 	pub fn new(inner: TableStore, claims: PaintClaims) -> Self {
+		let claims = match inner.provider().browser_database() {
+			Some(_) => claims,
+			None => default(),
+		};
 		Self {
 			inner,
 			claims: Arc::new(claims),
@@ -316,7 +342,7 @@ impl PaintedTableStore {
 			}
 		}
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		{
+		send_wrapper::SendWrapper::new(async {
 			let prefix = format!("{database}/");
 			let held = PaintReplica::places(&prefix)
 				.into_iter()
@@ -349,8 +375,9 @@ impl PaintedTableStore {
 					}
 				}
 			})
-			.await?;
-		}
+			.await
+		})
+		.await?;
 		#[cfg(not(all(target_arch = "wasm32", feature = "std")))]
 		let _ = copies;
 		OK
@@ -407,7 +434,13 @@ impl PaintedTableStore {
 
 /// Wrap the tables landing on an entity designated its user's or their home,
 /// whichever of the two lands last. Installed in a browser alone, where a page
-/// outlives its runtime and another tab may show what this one writes.
+/// outlives its runtime and another tab may show what this one writes, and
+/// does nothing in a worker, which writes none of them and has no page's
+/// storage to tell what one copied.
+///
+/// A database of the browser's is [reconciled](PaintedTableStore::reconcile) as
+/// it lands. Any other has its rows judged as they are written, since it may be
+/// far away, and an account's space lists no tables to go through.
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
 pub(crate) fn paint_user_tables<T: Component>(
 	ev: On<Insert<T>>,
@@ -420,6 +453,9 @@ pub(crate) fn paint_user_tables<T: Component>(
 	registry: Res<AppTypeRegistry>,
 	def_ids: Res<DefIds>,
 ) -> Result {
+	if web_sys::window().is_none() {
+		return OK;
+	}
 	let Ok((store, painted)) = stores.get(ev.entity) else {
 		return OK;
 	};
@@ -430,14 +466,17 @@ pub(crate) fn paint_user_tables<T: Component>(
 		.map(|claims| claims.clone())
 		.unwrap_or_default()
 		.with_registry(&registry.read(), &def_ids)?;
+	let is_local = store.provider().browser_database().is_some();
 	let painted = PaintedTableStore::new(store.clone(), claims);
 	let store = TableStore::new(painted.clone());
 	commands
 		.entity(ev.entity)
 		.try_insert((PaintedTables(store.identity()), store));
-	commands.queue_async_local(async move |_: AsyncWorld| -> Result {
-		painted.reconcile().await
-	});
+	if is_local {
+		commands.queue_async_local(async move |_: AsyncWorld| -> Result {
+			painted.reconcile().await
+		});
+	}
 	OK
 }
 
@@ -658,6 +697,8 @@ mod test {
 		for (target, op) in [
 			(THEME, PatchOp::Set(value!({ "scheme": "dark", "hue": 3 }))),
 			(THEME, PatchOp::Remove),
+			// a number a script would lose digits of
+			(COUNTER, PatchOp::Set(value!({ "count": (i64::MAX) }))),
 			// a record another page shows
 			(
 				"routes/other.md#0/org.beet.core#value",
@@ -711,6 +752,31 @@ mod test {
 			),
 		)
 		.xpect_eq(RowCopy::default());
+	}
+
+	/// A store no page reads with no runtime copies nothing and marks it all,
+	/// a row its page claims included.
+	///
+	/// REGRESSION: a space's claimed row was copied where nothing reads it and
+	/// left unmarked, so its user came back to a page without it.
+	#[beet_core::test]
+	fn marks_all_of_a_store_no_page_reads() {
+		let home = Row::from_value(value!({
+			"$type": "org.beet.beetmania.theme",
+			"scheme": "dark"
+		}))
+		.unwrap();
+		let home = StoredRow::new(Rkey::SELF, home).unwrap();
+		PaintedTableStore::new(
+			TableStore::new(InMemoryTableStore::new()),
+			claims(),
+		)
+		.claims
+		.copy_of("org.beet.beetmania.theme", home.key(), Some(&home))
+		.xpect_eq(RowCopy {
+			replica: None,
+			is_marked: true,
+		});
 	}
 }
 

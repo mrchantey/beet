@@ -183,7 +183,8 @@ mod test {
 			world
 				.spawn((
 					ChildOf(parent),
-					FieldRef::new(field).with_record(RecordPath::Props),
+					FieldRef::new(FieldPath::parse(field))
+						.with_record(RecordPath::Props),
 				))
 				.id()
 		};

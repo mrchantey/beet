@@ -472,6 +472,27 @@ impl BrowserHost {
 		self.page.set_url(url);
 	}
 
+	/// Whether the browser holds `mark` where the service worker looks for
+	/// one, ie a [`RecordsMark`], what this browser's user wrote being the
+	/// worker's to serve.
+	pub async fn is_marked(&self, mark: &str) -> bool {
+		self.evaluate(&format!(
+			"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
+			open.onupgradeneeded = () => open.transaction.abort(); open.onerror = () => done(false); \
+			open.onsuccess = () => {{ const db = open.result; try {{ \
+			const get = db.transaction({store:?}).objectStore({store:?}).get({mark:?}); \
+			get.onsuccess = () => {{ db.close(); done(get.result != null); }}; \
+			get.onerror = () => {{ db.close(); done(false); }}; \
+			}} catch {{ db.close(); done(false); }} }}; }})",
+			db = StoreReplica::MARK_DB,
+			store = StoreReplica::MARK_STORE,
+		))
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap_or_default()
+	}
+
 	/// Wait until the origin's service worker controls the tab, so the next
 	/// navigation is the worker's.
 	pub async fn worker_ready(&mut self) {

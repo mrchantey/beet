@@ -991,6 +991,15 @@ pub(crate) mod test_package {
 	) -> Entity {
 		let resolved =
 			ResolvedEntry::source(store.clone(), fwd_path!("main.bsx"));
+		load_resolved(world, resolved, root).await
+	}
+
+	/// `resolved` loaded and settled, `root` landing on its root.
+	pub async fn load_resolved(
+		world: &mut World,
+		resolved: ResolvedEntry,
+		root: impl 'static + Send + Bundle,
+	) -> Entity {
 		let root = world
 			.run_async_local_then(async move |world| {
 				load_entry(

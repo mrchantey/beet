@@ -10,7 +10,9 @@ use bevy::ecs::reflect::AppTypeRegistry;
 pub(super) struct UserStoreHoist<'a> {
 	/// The entry's body, every branch whole.
 	pub body: &'a SceneBody,
-	/// The entry's browser runtime, `None` where it has none.
+	/// The entry's browser runtime, `None` where it has none, so no build
+	/// answers a condition and none is there to disagree: the store a browser
+	/// alone holds is the tab's.
 	pub runtime: Option<&'a Runtime>,
 }
 
@@ -35,6 +37,8 @@ impl UserStoreHoist<'_> {
 			self.body.entities.iter().filter(|(key, entity)| {
 				entity.key_of::<UserTableStore>().is_some()
 					&& !held.contains(*key)
+					&& (self.runtime.is_some()
+						|| Self::store_of(entity).is_some())
 			}) {
 			match self.is_built(key)? {
 				Some(true) => declared.push((key, entity)),
@@ -54,9 +58,7 @@ impl UserStoreHoist<'_> {
 		.find_map(|(holder, tables)| (&holder == *key).then_some(tables)) else {
 			return Ok(None);
 		};
-		let Some(store) = entity.iter().find_map(|(name, value)| {
-			(EntityBody::type_label(name) == Self::STORE).then_some(value)
-		}) else {
+		let Some(store) = Self::store_of(entity) else {
 			return Ok(None);
 		};
 		let field = |name: &str| {
@@ -76,14 +78,19 @@ impl UserStoreHoist<'_> {
 		EntryUserStore { database, path }.xsome().xok()
 	}
 
+	/// The browser store `entity` declares.
+	fn store_of(entity: &EntityBody) -> Option<&Value> {
+		entity.iter().find_map(|(name, value)| {
+			(EntityBody::type_label(name) == Self::STORE).then_some(value)
+		})
+	}
+
 	/// Whether a tab builds the entity at `key`, every condition on it and
 	/// above it holding for the runtime, `None` where one cannot be answered
 	/// before the tab runs.
 	fn is_built(&self, key: &EntityKey) -> Result<Option<bool>> {
-		let registrations = self
-			.runtime
-			.map(Runtime::registrations)
-			.unwrap_or_default();
+		let registrations =
+			self.runtime.map(Runtime::registrations).unwrap_or_default();
 		let parents = SceneMetaHoist::parents(self.body);
 		let mut unanswered = false;
 		let mut next = Some(key);
@@ -94,6 +101,9 @@ impl UserStoreHoist<'_> {
 				continue;
 			};
 			let condition = BuildCondition::parse(&cfg.cfg)?;
+			if self.runtime.is_none() && condition.is_of_build() {
+				continue;
+			}
 			if registrations.is_empty() || !condition.is_of_build() {
 				unanswered = true;
 				continue;
@@ -118,8 +128,21 @@ mod test {
 	/// The store hoisted from a `todos` entry declaring `stores` and a browser
 	/// runtime built with `web`.
 	async fn hoisted(stores: &str) -> Option<EntryUserStore> {
+		hoisted_for(
+			r#"<Runtime name="web" platform="browser" features=["web_ui"]/>"#,
+			stores,
+		)
+		.await
+	}
+
+	/// The store hoisted from a `todos` entry declaring `runtime` and
+	/// `stores`.
+	async fn hoisted_for(
+		runtime: &str,
+		stores: &str,
+	) -> Option<EntryUserStore> {
 		let entry = format!(
-			r#"<Package name="todos" version="0.1.0"><Runtime name="web" platform="browser" features=["web_ui"]/></Package>
+			r#"<Package name="todos" version="0.1.0">{runtime}</Package>
 {stores}"#
 		);
 		compile_registered(&[("todos/main.bsx", &entry)])
@@ -165,6 +188,26 @@ mod test {
 		hoisted(r#"<Entity bx:cfg="feature:tui"><IndexedDbStore db_name="todos" {(JsonTableStore, UserTableStore)}/></Entity>"#)
 			.await
 			.xpect_none();
+	}
+
+	/// With no browser runtime to answer a condition on the build, the store a
+	/// browser alone holds is the tab's, whichever others are declared.
+	#[beet_core::test]
+	async fn answers_for_a_thin_runtime_alone() {
+		let thin = r#"<Runtime name="thin" platform="thin-web"/>"#;
+		hoisted_for(
+			thin,
+			r#"<IndexedDbStore bx:cfg="feature:web" db_name="todos" {(JsonTableStore, UserTableStore)}/>
+<FsStore bx:cfg="!feature:web" path="users" {(JsonTableStore, UserTableStore)}/>"#,
+		)
+		.await
+		.xpect_eq(store("todos", ""));
+		hoisted_for(
+			thin,
+			r#"<IndexedDbStore bx:cfg="env:HOME" db_name="todos" {(JsonTableStore, UserTableStore)}/>"#,
+		)
+		.await
+		.xpect_none();
 	}
 
 	/// What only the tab can answer, or a full runtime alone reads, is not

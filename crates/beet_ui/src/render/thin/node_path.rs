@@ -88,11 +88,6 @@ impl PageNodes {
 	/// written as a node.
 	pub fn walked(&self) -> &[Entity] { &self.walked }
 
-	/// Whether a head is being written.
-	pub fn in_head(&self) -> bool {
-		self.open.iter().any(|element| element.tag == "head")
-	}
-
 	/// How much was written before the head's end tag, `None` where the page
 	/// has no head.
 	pub fn head_end(&self) -> Option<usize> { self.head_end }
@@ -117,8 +112,7 @@ impl PageNodes {
 		self.locate(entity, path.clone(), 0);
 		if !is_void {
 			self.open.push(OpenElement {
-				path: path
-					.filter(|_| !Self::OPAQUE.contains(&tag.as_str())),
+				path: path.filter(|_| !Self::OPAQUE.contains(&tag.as_str())),
 				tag,
 				children: 0,
 				text: None,
@@ -251,7 +245,9 @@ impl PageNodes {
 			// anything else in a table is moved before it
 			"table" => {
 				return match tag {
-					"caption" | "colgroup" | "thead" | "tbody" | "tfoot" => None,
+					"caption" | "colgroup" | "thead" | "tbody" | "tfoot" => {
+						None
+					}
 					"tr" | "col" => Some(last),
 					_ if inert => None,
 					_ => holder(last),
@@ -299,12 +295,7 @@ impl PageNodes {
 		.or_else(|| {
 			Self::ENDS_PARAGRAPH
 				.contains(&tag)
-				.then(|| {
-					nearest(
-						&["p"],
-						&[Self::SCOPE, &["button"]].concat(),
-					)
-				})
+				.then(|| nearest(&["p"], &[Self::SCOPE, &["button"]].concat()))
 				.flatten()
 				.and_then(holder)
 		})
@@ -438,7 +429,7 @@ mod test {
 	fn locates_nothing_a_parser_moves() {
 		// each pair is written inside the last
 		let last_of = |tags: &[&str]| {
-			let (nodes, entities) = body::<4>(|nodes, entities| {
+			let (nodes, entities) = body::<5>(|nodes, entities| {
 				for (tag, entity) in tags.iter().zip(entities) {
 					nodes.open(*entity, tag, false);
 				}

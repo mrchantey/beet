@@ -1,0 +1,48 @@
+{
+  "contract": 1,
+  "store": {
+    "database": "todos",
+    "path": ".records"
+  },
+  "upstream": {
+    "package": "@did:web:localhost/todos#main",
+    "$type": "org.beet.upstream"
+  },
+  "subjects": [
+    {
+      "target": "routes/page.bsx#0/org.beet.core#value",
+      "key": "rrv24f2udyxq22k3amax24vba2",
+      "default": {
+        "counter": {
+          "count": 0
+        }
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "node": "body/0/0/0",
+      "slot": {
+        "text": {
+          "offset": 19
+        }
+      },
+      "subject": 0,
+      "field": "counter.count",
+      "served": "0"
+    }
+  ],
+  "scripts": [
+    {
+      "node": "body/0/1",
+      "event": "click",
+      "source": "(async () => {\n{\nconst target = world.entity(input.target);\nreturn (target.with_field('count', count => count + 1)\n);\n}\n})()",
+      "timeout": 10000,
+      "console": true,
+      "record": {
+        "subject": 0
+      },
+      "scope": "counter"
+    }
+  ]
+}

@@ -107,7 +107,7 @@ pub struct BootstrapConfig {
 	/// `/@beetmania.beet.org` for a package a host serves by its handle, so
 	/// the tab a page of it boots routes its own urls and roots its links
 	/// there, as its server did.
-	pub mount: Option<SmolStr>,
+	pub url_mount: Option<SmolStr>,
 	/// Which declared servers boot.
 	pub server: Option<ServerFilter>,
 	/// The opening route a freshly-opened tui/ssh surface navigates to.
@@ -151,7 +151,7 @@ impl Default for BootstrapConfig {
 			replica: None,
 			watch: false,
 			source_origin: false,
-			mount: None,
+			url_mount: None,
 			server: None,
 			path: None,
 			host: None,
@@ -535,7 +535,7 @@ impl BootstrapConfig {
 		push("package", shown(self.package.as_ref()));
 		push("package_cid", shown(self.package_cid.as_ref()));
 		push("replica", shown(self.replica.as_ref()));
-		push("mount", shown(self.mount.as_ref()));
+		push("url_mount", shown(self.url_mount.as_ref()));
 		push("server", shown(self.server.as_ref()));
 		push("path", shown(self.path.as_ref()));
 		push("host", shown(self.host.as_ref()));
@@ -594,7 +594,7 @@ impl BootstrapConfig {
 	/// selection, the opening path) is visible on argv, ambient service config
 	/// (the bind address, the ports, the stage) rides env.
 	///
-	/// The dev-harness fields (`entry`, `watch`, `source_origin`, `mount`, `tls_dir`,
+	/// The dev-harness fields (`entry`, `watch`, `source_origin`, `url_mount`, `tls_dir`,
 	/// `headless`, `screenshot*`) belong to neither deploy channel and
 	/// are dropped: a deploy has no use for them, and a deployed process probes
 	/// its package store for the entry rather than being told.
@@ -767,7 +767,7 @@ mod test {
 			replica: Some(StoreUri::parse("fs:/tmp/replica").unwrap()),
 			watch: true,
 			source_origin: true,
-			mount: Some("/@beetmania.beet.org".into()),
+			url_mount: Some("/@beetmania.beet.org".into()),
 			server: Some(ServerFilter::new("http,ssh")),
 			path: Some("/docs".into()),
 			host: Some("0.0.0.0".parse().unwrap()),

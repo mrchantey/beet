@@ -1,0 +1,21 @@
+<!--
+The thin runtime's acceptance fixture: pages whose every value a script can
+show, so a tab boots no wasm for them, beside the same documents under a full
+runtime, which writes what the thin pages show. The user's records are kept in
+the browser's own storage, as a site declares them.
+-->
+<Package name="thin" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser" features=["web_ui"]/>
+	<Runtime name="beet-thin" platform="thin-web"/>
+</Package>
+<CallOnReady {(HttpServer, DomServer, SweepDescendants)}>
+	<IndexedDbStore bx:cfg="feature:web" db_name="beet-test-thin" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<Router {Layout(Document("templates/Shell.bsx"))}>
+		<Route path="package" {ServePackage}/>
+		<ServeRuntimes/>
+		<Route path="/" {ScenePage{document:"garden.bsx"}}/>
+		<Route path="moved" {ScenePage{document:"moved.bsx"}}/>
+		<Route path="prose" {ScenePage{document:"prose.bsx"}}/>
+		<Route path="full" {(ScenePage{document:"garden.bsx"}, BootPolicy::Immediate)}/>
+	</Router>
+</CallOnReady>
