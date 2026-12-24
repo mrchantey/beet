@@ -391,7 +391,7 @@ impl PdsHost {
 			.into());
 		}
 		caller.space(space, SpaceAct::ReadSelf)?;
-		SpaceReader::Owner(caller).xok()
+		SpaceReader::Owner.xok()
 	}
 
 	fn presents_credential(call: &PdsCall) -> bool {

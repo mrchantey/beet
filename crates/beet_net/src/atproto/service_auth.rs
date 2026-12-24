@@ -183,37 +183,38 @@ impl ServiceAuth {
 
 #[cfg(all(
 	test,
+	feature = "pds_host",
 	feature = "server",
 	feature = "ureq",
 	not(target_arch = "wasm32")
 ))]
 mod test {
-	use crate::atproto::mock_pds::MockPds;
+	use crate::atproto::hosted::test_pds::TestPds;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
 	const AUD: &str = "did:web:beetmania.beet.org#beet_records";
 
-	fn did() -> Did { Did::parse("did:plc:mockmockmockmockmockmock").unwrap() }
+	fn did() -> Did { Did::parse("did:plc:hosthosthosthosthosthost").unwrap() }
 
 	fn lxm() -> Nsid { nsid!("org.beet.records.getRecord") }
 
 	async fn verify(
-		mock: &MockPds,
+		host: &TestPds,
 		token: &str,
 		aud: &str,
 		now: Timestamp,
 	) -> Result<ServiceAuth> {
-		ServiceAuth::verify(token, aud, &lxm(), &mock.resolver(), now).await
+		ServiceAuth::verify(token, aud, &lxm(), &host.resolver(), now).await
 	}
 
 	/// A token the account's PDS signs admits the account, verified against
 	/// its did document's key.
 	#[beet_core::test]
 	async fn admits_its_account() {
-		let mock = MockPds::spawn(did()).await;
-		let token = mock.service_auth(&did(), AUD, &lxm());
-		verify(&mock, &token, AUD, Timestamp::now())
+		let host = TestPds::spawn(did()).await;
+		let token = host.service_auth(&did(), AUD, &lxm()).await;
+		verify(&host, &token, AUD, Timestamp::now())
 			.await
 			.unwrap()
 			.iss
@@ -224,14 +225,14 @@ mod test {
 	/// issued and one signed by any key but the account's are each refused.
 	#[beet_core::test]
 	async fn refuses_every_other_token() {
-		let mock = MockPds::spawn(did()).await;
+		let host = TestPds::spawn(did()).await;
 		let refusal = async |token: &str, aud: &str, now: Timestamp| {
-			verify(&mock, token, aud, now)
+			verify(&host, token, aud, now)
 				.await
 				.unwrap_err()
 				.to_string()
 		};
-		let token = mock.service_auth(&did(), AUD, &lxm());
+		let token = host.service_auth(&did(), AUD, &lxm()).await;
 		refusal(
 			&token,
 			"did:web:elsewhere.example#beet_records",
@@ -240,14 +241,16 @@ mod test {
 		.await
 		.xpect_contains("addressed to");
 		ServiceAuth::verify(
-			&mock.service_auth(
-				&did(),
-				AUD,
-				&nsid!("org.beet.records.listRecords"),
-			),
+			&host
+				.service_auth(
+					&did(),
+					AUD,
+					&nsid!("org.beet.records.listRecords"),
+				)
+				.await,
 			AUD,
 			&lxm(),
-			&mock.resolver(),
+			&host.resolver(),
 			Timestamp::now(),
 		)
 		.await

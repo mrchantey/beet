@@ -28,6 +28,13 @@ mod scope_grants;
 mod sign_ins;
 mod space_policies;
 mod space_rows;
+#[cfg(all(
+	test,
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+pub(crate) mod test_pds;
 pub use account_rows::*;
 pub use event_log::*;
 pub use host_oauth::*;

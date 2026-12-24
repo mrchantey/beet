@@ -60,12 +60,45 @@ pub struct PdsHostOptions {
 	pub proxy: Option<SmolStr>,
 }
 
+impl PdsHostOptions {
+	/// A host at `url`, its rows and files in `rows` and `files`, sealing
+	/// with `secret` and changing dids with `signer`, giving handles beneath
+	/// its own name to anyone who asks.
+	pub fn new(
+		url: &str,
+		rows: TableStore,
+		files: BlobStore,
+		secret: HostSecret,
+		signer: PlcSigner,
+	) -> Self {
+		let domain = Url::parse(url)
+			.ok()
+			.and_then(|url| url.authority().map(str::to_string))
+			.and_then(|name| name.split(':').next().map(SmolStr::new));
+		Self {
+			url: url.into(),
+			handle_domains: domain.into_iter().collect(),
+			rows,
+			files,
+			secret,
+			signer,
+			resolver: default(),
+			handles: default(),
+			policies: default(),
+			limits: default(),
+			invite_only: false,
+			relays: Vec::new(),
+			proxy: None,
+		}
+	}
+}
+
 /// What a host holds in memory: caches, and what it refuses to see twice
 /// within minutes. Nothing here is missed after a restart.
 #[derive(Default)]
 pub(super) struct HostMemory {
 	/// Each account's keys, opened.
-	keys: Mutex<HashMap<Did, Arc<AccountKeys>>>,
+	pub keys: Mutex<HashMap<Did, Arc<AccountKeys>>>,
 	/// Documents of dids hosted elsewhere, and when each was read.
 	documents: Mutex<HashMap<Did, (DidDocument, Timestamp)>>,
 	/// What each app says of itself, and when it was read.
@@ -129,7 +162,7 @@ impl HostedKeys {
 	/// The key of the one row.
 	pub const KEY: &'static str = "self";
 
-	fn seal(secret: &HostSecret, did: &Did, keys: &AccountKeys) -> Result<Self> {
+	pub(super) fn seal(secret: &HostSecret, did: &Did, keys: &AccountKeys) -> Result<Self> {
 		let seal = |key: &[u8]| -> Result<Value> {
 			Value::Bytes(secret.seal(
 				HostSecretUse::AccountKey,

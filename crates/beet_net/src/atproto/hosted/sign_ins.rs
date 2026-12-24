@@ -101,10 +101,17 @@ impl HostedSignIn {
 		secret: &HostSecret,
 		now: Timestamp,
 	) -> (String, String) {
+		// a client tells a refreshed token from the last by its text, so two
+		// made within a second must differ
+		let round = Es256Key::encode(
+			&secret.mac(HostSecretUse::SessionToken, self.refresh.as_bytes())
+				[..9],
+		);
 		let sign = |refresh, exp: Timestamp| {
 			SessionToken {
 				did: did.clone(),
 				sign_in: self.id.clone(),
+				round: round.as_str().into(),
 				refresh,
 				exp: SpaceToken::secs(exp),
 			}
@@ -220,6 +227,8 @@ pub struct SessionToken {
 	pub did: Did,
 	/// The sign in.
 	pub sign_in: SmolStr,
+	/// The refresh it was issued by, telling it from the one before.
+	pub round: SmolStr,
 	/// The refresh token's own id, `None` for an access token.
 	pub refresh: Option<SmolStr>,
 	/// When it lapses, in seconds since the epoch.
@@ -240,6 +249,7 @@ impl SessionToken {
 		let mut claims = value!({
 			"sub": (self.did.as_str()),
 			"sid": (self.sign_in.as_str()),
+			"rnd": (self.round.as_str()),
 			"iat": (SpaceToken::secs(now)),
 			"exp": (self.exp),
 		});
@@ -279,6 +289,7 @@ impl SessionToken {
 		let token = Self {
 			did: Did::parse(claims["sub"].as_str().ok()?).ok()?,
 			sign_in: text(&claims["sid"])?,
+			round: text(&claims["rnd"])?,
 			refresh: text(&claims["jti"]),
 			exp: claims["exp"].as_u64().ok()?,
 		};
@@ -311,6 +322,7 @@ mod test {
 			let token = SessionToken {
 				did: Did::parse("did:web:ada.example").unwrap(),
 				sign_in: "s1".into(),
+				round: "r0".into(),
 				refresh,
 				exp: 200,
 			};

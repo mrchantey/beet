@@ -129,7 +129,7 @@ pub use sync::*;
 #[cfg(feature = "atproto")]
 mod account_key;
 #[cfg(feature = "pds_host")]
-mod hosted;
+pub(crate) mod hosted;
 #[cfg(feature = "atproto")]
 mod identity;
 #[cfg(feature = "atproto")]
@@ -141,14 +141,6 @@ mod lexicon_resolver;
 	not(target_arch = "wasm32")
 ))]
 mod live_test;
-#[cfg(all(
-	test,
-	feature = "atproto",
-	feature = "server",
-	feature = "ureq",
-	not(target_arch = "wasm32")
-))]
-pub(crate) mod mock_pds;
 #[cfg(feature = "atproto")]
 mod oauth;
 #[cfg(feature = "atproto")]

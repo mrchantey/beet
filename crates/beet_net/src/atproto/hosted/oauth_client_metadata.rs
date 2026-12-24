@@ -64,7 +64,7 @@ impl OAuthClientMetadata {
 	}
 
 	/// The app `document` describes at `client_id`, its key set `keys`.
-	fn parse(
+	pub(super) fn parse(
 		client_id: &str,
 		document: &Value,
 		keys: Option<Value>,

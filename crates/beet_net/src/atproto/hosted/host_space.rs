@@ -202,7 +202,16 @@ impl PdsHost {
 			.space_repo(&caller.did, &space)
 			.await?
 			.write(&asked.writes, None)
-			.await?;
+			.await
+			.map_err(|err| match RecordConflict::of(&err) {
+				// a space's name for it, where the public repo's is a swap's
+				Some(RecordConflict {
+					expected: Precondition::Absent,
+					..
+				}) => PdsRefusal::new("RecordAlreadyExists", err.to_string())
+					.into(),
+				_ => err,
+			})?;
 		self.tell_neighbors(&caller.did).await?;
 		AskedWrites::answer(method, &written).xok()
 	}
