@@ -114,9 +114,8 @@ impl RecordsMark {
 	pub async fn read() -> Result<BTreeSet<SmolStr>> {
 		match IndexedDbStore::read(StoreReplica::MARK_DB, Self::NAME).await? {
 			Some(body) => json_ext::from_slice(&body),
-			None => default(),
+			None => BTreeSet::default().xok(),
 		}
-		.xok()
 	}
 }
 
@@ -316,7 +315,7 @@ impl PaintedTableStore {
 			}
 		}
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		{
+		send_wrapper::SendWrapper::new(async {
 			let prefix = format!("{database}/");
 			let held = PaintReplica::places(&prefix)
 				.into_iter()
@@ -349,8 +348,9 @@ impl PaintedTableStore {
 					}
 				}
 			})
-			.await?;
-		}
+			.await
+		})
+		.await?;
 		#[cfg(not(all(target_arch = "wasm32", feature = "std")))]
 		let _ = copies;
 		OK
@@ -407,7 +407,9 @@ impl PaintedTableStore {
 
 /// Wrap the tables landing on an entity designated its user's or their home,
 /// whichever of the two lands last. Installed in a browser alone, where a page
-/// outlives its runtime and another tab may show what this one writes.
+/// outlives its runtime and another tab may show what this one writes, and
+/// does nothing in a worker, which writes none of them and has no page's
+/// storage to tell what one copied.
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
 pub(crate) fn paint_user_tables<T: Component>(
 	ev: On<Insert<T>>,
@@ -420,6 +422,9 @@ pub(crate) fn paint_user_tables<T: Component>(
 	registry: Res<AppTypeRegistry>,
 	def_ids: Res<DefIds>,
 ) -> Result {
+	if web_sys::window().is_none() {
+		return OK;
+	}
 	let Ok((store, painted)) = stores.get(ev.entity) else {
 		return OK;
 	};

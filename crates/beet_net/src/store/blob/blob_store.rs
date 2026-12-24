@@ -306,6 +306,10 @@ impl StoreBackend for BlobStore {
 
 	fn region(&self) -> Option<String> { self.provider.region() }
 
+	fn browser_database(&self) -> Option<SmolStr> {
+		self.provider.browser_database()
+	}
+
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		self.provider.store_exists()
 	}
