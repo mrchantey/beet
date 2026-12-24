@@ -6,8 +6,16 @@
 # wasm runner for cargo run and cargo test: this tree's own `beet-cli`, never an
 # installed `beet`, which drifts from the module it hosts (a runner predating
 # the `BEET_WORKSPACE_ROOT` rename handed every module an empty workspace root).
-# The same build `just beet` runs, so the two share one set of artifacts.
-runner = 'cargo run -p beet-cli -- run-wasm'
+# The same build `just beet` runs, so the two share one set of artifacts: what
+# cargo says of the package under test is unset, since `ring` builds again
+# wherever it changes, and everything above it.
+runner = [
+	'env', '-u', 'CARGO_MANIFEST_DIR', '-u', 'CARGO_MANIFEST_LINKS',
+	'-u', 'CARGO_PKG_NAME', '-u', 'CARGO_PKG_VERSION_MAJOR',
+	'-u', 'CARGO_PKG_VERSION_MINOR', '-u', 'CARGO_PKG_VERSION_PATCH',
+	'-u', 'CARGO_PKG_VERSION_PRE',
+	'cargo', 'run', '-p', 'beet-cli', '--', 'run-wasm',
+]
 # Bump the wasm stack from LLD's 1MB default. A feature-heavy bevy `App` future
 # built at `opt-level=0` (the test profile) overflows 1MB and traps with a
 # "memory access out of bounds" on the first poll.
