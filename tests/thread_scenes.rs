@@ -20,11 +20,12 @@ struct ChoiceInput {
 	catchphrase: String,
 }
 
-/// Parse + spawn + reduce a scene, returning the reduced `App`.
+/// Parse, spawn and reduce a scene held inert, returning the reduced `App`:
+/// its agents name real providers, which the scene's own start would call.
 async fn reduce(source: &str) -> App { reduce_in(source, None).await }
 
-/// As [`reduce`], the scene spawned beneath the package `package`, compiled
-/// and linked so its documents bind, if given.
+/// As [`reduce`], or, given the package `package`, live beneath it, compiled
+/// and linked so its documents bind: such a scene's agents are mocks.
 async fn reduce_in(source: &str, package: Option<BlobStore>) -> App {
 	let mut app = App::new();
 	app.add_plugins(MinimalPlugins)
@@ -39,7 +40,11 @@ async fn reduce_in(source: &str, package: Option<BlobStore>) -> App {
 		.register_type::<AgentChoiceAction>();
 	app.world_mut().spawn(cli_registration());
 	AsyncRunner::settle_async_tasks(app.world_mut()).await;
-	let scene = BsxParser::spawn(app.world_mut(), source).unwrap();
+	let scene = match &package {
+		Some(_) => BsxParser::spawn(app.world_mut(), source),
+		None => BsxParser::spawn_checked(app.world_mut(), source),
+	}
+	.unwrap();
 	if let Some(package) = package {
 		// compiled and linked, so a document it names binds to its scene
 		let linked = {
