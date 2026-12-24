@@ -36,9 +36,12 @@ pub struct FieldScope {
 	pub record: RecordPath,
 }
 
-/// A stored record is read and written by a live world.
+/// A stored record is read and written by a runtime, a thin one where what is
+/// scoped is one's to serve.
 #[cfg(feature = "serde")]
-impl NeedsRuntime for FieldScope {}
+impl NeedsRuntime for FieldScope {
+	fn need(&self) -> RuntimeNeed { RuntimeNeed::thin(BootPolicy::Immediate) }
+}
 
 impl FieldScope {
 	/// A scope at `path` of the nearest record.

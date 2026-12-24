@@ -66,7 +66,7 @@
 //! resolving, none naming itself through required fields alone), every
 //! `$prop` read is declared, and no document instantiates itself. Each load
 //! set carries its members' requirements ([`LoadSet::requires`]) and the
-//! eagerest runtime they need in a tab ([`LoadSet::boot`], hoisted from each
+//! eagerest runtime they need in a tab ([`LoadSet::need`], hoisted from each
 //! scene's [`RuntimeNeed`]).
 //!
 //! The runtimes a package ships ([`ExportRuntimes`]) are written with their
@@ -78,7 +78,9 @@
 //! dependency's in declaration order, a
 //! [`runtime_priority`](Dependency::runtime_priority) dependency first; a
 //! platform whose every runtime is known to fall short refuses the compile,
-//! and one the compile cannot expand is taken unverified. A patched scene
+//! and one the compile cannot expand is taken unverified. The store a tab
+//! keeps its user's records in ([`EntryUserStore`]) is read off the entry for
+//! that runtime. A patched scene
 //! is checked too, an instance its patches leave failing a warning rather
 //! than a refusal, since the patches are the user's version. What the
 //! compile could not do without refusing (a runtime declared and never
@@ -145,6 +147,7 @@ use beet_net::prelude::*;
 mod collection_check;
 mod derived_files;
 mod document;
+mod entry_user_store;
 mod git_ignore;
 mod package_compiler;
 mod package_content;

@@ -4,32 +4,6 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 
-/// Compose an authored event script into a [`Script`] body: the host's own
-/// bindings, then the authored body through [`Script::statements`].
-///
-/// `target` is the event-target entity, bound as an ordinary lexical `const`:
-/// `world.entity(id)` is the JS face of an [`AsyncEntity`], so
-/// `target.get_field`/`set_field`/`with_field` resolve through the same
-/// ancestor-document walk and [`FieldScope`] prefix a display binding reads
-/// through, which is what stops a handler ever naming a document.
-///
-/// The prelude makes the composed source a block, so the authored body has to
-/// carry its own `return` only where its *own* shape is a block. An expression
-/// body needs neither `return` nor `await`, which is why the counter is one
-/// line: `bx:event:click="target.with_field('count', count => count + 1)"` becomes
-/// `return (..)` inside an async function, whose promise the run adopts, so the
-/// write is awaited and its errors reported rather than left floating.
-///
-/// A script is a script: this is the same [`Script::statements`] rule an
-/// `ExchangeScript` route or a `<RunScript>` leaf gets, applied through the one
-/// implementation so the two cannot drift.
-fn event_script_body(script: &str) -> String {
-	format!(
-		"{{\nconst target = world.entity(input.target);\n{}\n}}",
-		Script::<Value, Value>::statements(script)
-	)
-}
-
 /// Runs the `click` handlers of the entity a [`PointerDown`] reaches, once
 /// per entity it propagates through, so a click on a button's label runs the
 /// button's handler, none in an [`Inert`] subtree.
@@ -58,9 +32,9 @@ pub(super) fn run_click_scripts(
 	for handler in children.get(host).into_iter().flatten().filter(|child| {
 		events
 			.get(**child)
-			.is_ok_and(|on_event| on_event.event == "click")
+			.is_ok_and(|on_event| on_event.event == OnEvent::CLICK)
 	}) {
-		let script = Script::<Value, Value>::new(event_script_body(
+		let script = Script::<Value, Value>::new(ScriptBody::event(
 			&text.script_source(*handler),
 		));
 		let config = config.clone();

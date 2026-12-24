@@ -196,6 +196,21 @@ impl BuildCondition {
 		Ok(condition)
 	}
 
+	/// Whether every atom is a fact of a build, a `feature:` or a `version:`,
+	/// so the condition is answered by a runtime's registrations alone,
+	/// wherever the runtime is.
+	pub fn is_of_build(&self) -> bool {
+		match self {
+			Self::Atom { namespace, .. } => {
+				matches!(namespace.as_str(), "feature" | "version")
+			}
+			Self::Not(inner) => inner.is_of_build(),
+			Self::All(members) | Self::Any(members) => {
+				members.iter().all(Self::is_of_build)
+			}
+		}
+	}
+
 	/// Evaluate against this build's facts, resolving each atom's namespace
 	/// through `conditions`. Short-circuits, so a false `&&` member stops the
 	/// walk; use [`explain`](Self::explain) when the reason matters.

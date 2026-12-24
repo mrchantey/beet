@@ -253,9 +253,9 @@ pub struct LoadSet {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub requires: Option<SmolStr>,
 	/// The eagerest [`RuntimeNeed`] of the members: whether a page rooted
-	/// here needs a runtime in the tab, and how soon.
-	#[serde(default, skip_serializing_if = "BootPolicy::is_never")]
+	/// here needs a runtime in the tab, which one and how soon.
+	#[serde(default, skip_serializing_if = "RuntimeNeed::is_never")]
 	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]
-	pub boot: BootPolicy,
+	pub need: RuntimeNeed,
 }

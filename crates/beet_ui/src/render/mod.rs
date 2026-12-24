@@ -120,6 +120,9 @@ pub use dom::*;
 // back by the browser world once it has adopted it.
 mod pre_boot;
 pub use pre_boot::*;
+// the script serving a page that needs no world
+mod thin;
+pub use thin::*;
 // an element whose children the browser fills in, which the DOM sink
 // adopts whole
 mod foreign_children;

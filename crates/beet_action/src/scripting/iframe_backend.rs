@@ -441,7 +441,7 @@ mod test {
 			super::FrameDocument::Inline(document),
 			OPEN_WORKER,
 			ScriptRequest {
-				source: Script::<(), ()>::async_body(source),
+				source: ScriptBody::wrap(source),
 				input: Value::Str(origin.into()),
 				limits: within(5_000).limits,
 				world: false,

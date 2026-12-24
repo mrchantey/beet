@@ -26,6 +26,7 @@ use beet_core_macros::ToTokens;
 	Component,
 )]
 #[reflect(Default, Component)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "tokens", derive(ToTokens))]
 #[component(immutable)]
@@ -33,6 +34,14 @@ use beet_core_macros::ToTokens;
 // (`Clone + Default`) and backs `#[reflect(Default)]`; the blanket `Template`
 // impl needs only `Clone`. The default is always overwritten.
 pub struct Element(SmolStr);
+
+/// A control edits the value bound to it, where any other element shows one as
+/// text and needs nothing itself.
+#[cfg(feature = "serde")]
+impl NeedsRuntime for Element {
+	fn need(&self) -> RuntimeNeed { RuntimeNeed::NEVER }
+	fn follows(&self) -> bool { self.displays_value() }
+}
 
 impl Element {
 	/// Tags whose text content is whitespace-significant, so their children are

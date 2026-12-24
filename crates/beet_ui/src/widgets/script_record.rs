@@ -34,7 +34,7 @@ use bevy::ecs::world::DeferredWorld;
 /// [`DrawingScript::answer`]: beet_action::prelude::DrawingScript::answer
 /// [`ScriptPicture`]: super::script_picture::ScriptPicture
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component)]
+#[reflect(Component, NeedsRuntime)]
 #[require(Record, RecordProducer, Loading, ScriptCall)]
 #[component(on_add = ScriptRecord::on_add)]
 pub struct ScriptRecord {
@@ -63,6 +63,14 @@ impl TypeInstaller for ScriptRecord {
 					.in_set(RecordSyncSet::Apply),
 			);
 	}
+}
+
+/// It calls again as its input changes, and its answer is a record of the
+/// page's own making, so a page needs a full runtime only where something
+/// feeds it.
+impl NeedsRuntime for ScriptRecord {
+	fn need(&self) -> RuntimeNeed { RuntimeNeed::NEVER }
+	fn follows(&self) -> bool { true }
 }
 
 impl ScriptCaller for ScriptRecord {

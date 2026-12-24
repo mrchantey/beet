@@ -84,6 +84,8 @@ pub(crate) fn widget_plugin(app: &mut App) {
 			super::SchemeToggle::label
 				.run_if(any_with_component::<super::SchemeToggle>),
 		);
+	// a view follows the record it reads
+	app.register_type_data::<DynamicView, ReflectNeedsRuntime>();
 	// the account control shows who its user is as its page opens
 	app.register_type_data::<UserAccountControl, ReflectNeedsRuntime>()
 		.add_systems(

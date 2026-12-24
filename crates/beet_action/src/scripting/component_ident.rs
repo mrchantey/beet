@@ -143,7 +143,7 @@ def id; a runtime component must be declared first, ie \
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "scripting"))]
 mod test {
 	use crate::prelude::*;
 	use crate::scripting::dynamic::test_ext::*;

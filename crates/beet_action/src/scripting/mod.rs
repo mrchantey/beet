@@ -1,3 +1,15 @@
+// What a script is granted, what it is evaluated as and the document a page
+// runs it in: plain data and text, so a runtime with no script engine still
+// renders a page whose tab runs one.
+mod component_ident;
+mod script_body;
+mod script_config;
+mod script_sandbox;
+pub use component_ident::*;
+pub use script_body::*;
+pub use script_config::*;
+pub use script_sandbox::*;
+
 // The `Script`/`ScriptAction` types marshal their `Input`/`Output` through
 // serde, and JSON is the wire currency of every backend, so the `scripting`
 // feature pulls both (`serde` + `json`) and one gate serves them.
@@ -8,19 +20,11 @@ mod script;
 #[cfg(feature = "scripting")]
 mod script_action;
 #[cfg(feature = "scripting")]
-mod script_config;
-#[cfg(feature = "scripting")]
-mod script_sandbox;
-#[cfg(feature = "scripting")]
 pub use drawing_script::*;
 #[cfg(feature = "scripting")]
 pub use script::*;
 #[cfg(feature = "scripting")]
 pub use script_action::*;
-#[cfg(feature = "scripting")]
-pub use script_config::*;
-#[cfg(feature = "scripting")]
-pub use script_sandbox::*;
 
 // The behavior-tree front-end: the `OutcomeScript` marker every `RunScript`
 // requires, which is all it takes to make a script a leaf.

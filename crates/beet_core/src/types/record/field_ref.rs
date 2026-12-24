@@ -54,15 +54,16 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 	}
 }
 
-/// A binding to a record needs a live world to follow it, one to the
-/// props reads a value fixed per instance and needs none, and the mirror of a
-/// instance's props leaves the need to its source ([`SourceFieldRef`]).
+/// A binding to a record needs a runtime to follow it, a thin one enough where
+/// it shows as text or an attribute. One to the props reads a value fixed per
+/// instance and needs none, and the mirror of an instance's props leaves the
+/// need to its source ([`SourceFieldRef`]).
 #[cfg(feature = "serde")]
 impl NeedsRuntime for FieldRef {
-	fn boot(&self) -> BootPolicy {
+	fn need(&self) -> RuntimeNeed {
 		match self.record {
-			RecordPath::Props | RecordPath::PropsOf(_) => BootPolicy::Never,
-			_ => BootPolicy::Immediate,
+			RecordPath::Props | RecordPath::PropsOf(_) => RuntimeNeed::NEVER,
+			_ => RuntimeNeed::thin(BootPolicy::Immediate),
 		}
 	}
 }

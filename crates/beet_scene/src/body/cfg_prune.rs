@@ -4,7 +4,7 @@ use alloc::borrow::Cow;
 use beet_core::prelude::*;
 
 /// A body to prune to one binary.
-pub(super) struct CfgPrune<'a> {
+pub(crate) struct CfgPrune<'a> {
 	body: &'a SceneBody,
 }
 
@@ -99,7 +99,7 @@ impl<'a> CfgPrune<'a> {
 
 	/// The condition an entity's components carry, by def id or the name a
 	/// document lowered with no registry wrote.
-	fn cfg(components: &EntityBody) -> Option<Cfg> {
+	pub fn cfg(components: &EntityBody) -> Option<Cfg> {
 		let value = components.get(components.key_of::<Cfg>()?).ok()?;
 		Cfg {
 			cfg: Self::str_field(value, "cfg").unwrap_or_default(),

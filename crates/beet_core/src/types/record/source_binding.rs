@@ -329,14 +329,15 @@ pub struct SourceFieldRef {
 	pub subject: BindingTarget,
 }
 
-/// A prop bound to a record follows it in a live world, one bound to the
-/// props of the record writing it is fixed per instance.
+/// A prop bound to a record follows it in a runtime, a thin one where what
+/// reads the prop is one's to serve, and one bound to the props of the record
+/// writing it is fixed per instance.
 #[cfg(feature = "serde")]
 impl NeedsRuntime for SourceFieldRef {
-	fn boot(&self) -> BootPolicy {
+	fn need(&self) -> RuntimeNeed {
 		match self.record {
-			RecordPath::Props | RecordPath::PropsOf(_) => BootPolicy::Never,
-			_ => BootPolicy::Immediate,
+			RecordPath::Props | RecordPath::PropsOf(_) => RuntimeNeed::NEVER,
+			_ => RuntimeNeed::thin(BootPolicy::Immediate),
 		}
 	}
 }

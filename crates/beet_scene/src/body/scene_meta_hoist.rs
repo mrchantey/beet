@@ -114,9 +114,11 @@ impl<'a> SceneMetaHoist<'a> {
 		let mut applies = Vec::new();
 		let mut frontmatter =
 			Vec::<(TypeId, ReflectComponent, Box<dyn PartialReflect>)>::new();
-		let mut need = BootPolicy::Never;
+		let mut need = RuntimeNeed::NEVER;
 		let mut derived = DerivedFolders::default();
 		for (key, entity_body) in &body.entities {
+			let mut bound = RuntimeNeed::NEVER;
+			let mut follows = false;
 			for (name, value) in entity_body.iter() {
 				let Some(registration) =
 					def_ids.resolve_key(&registry, name)?
@@ -128,7 +130,8 @@ impl<'a> SceneMetaHoist<'a> {
 					let reflected = keys
 						.deserialize(registration, &registry, value)
 						.map_err(|err| SceneMetaError::new(key.clone(), err))?;
-					need = need.max(needs.boot(reflected.as_ref()));
+					bound = bound.union(needs.need(reflected.as_ref()));
+					follows |= needs.follows(reflected.as_ref());
 				}
 				if let Some(declares) =
 					registration.data::<ReflectDerivedOutput>()
@@ -181,6 +184,12 @@ impl<'a> SceneMetaHoist<'a> {
 				}
 				applies.push((key.clone(), entities[key], apply.clone()));
 			}
+			// a binding a component beside it follows shows as no text, so it
+			// is no thin runtime's
+			need = need.union(match follows {
+				true => bound.into_full(),
+				false => bound,
+			});
 		}
 
 		let meta = world.spawn_empty().id();
@@ -234,7 +243,7 @@ impl<'a> SceneMetaHoist<'a> {
 				})?;
 		}
 		if !need.is_never() {
-			world.entity_mut(meta).insert(RuntimeNeed(need));
+			world.entity_mut(meta).insert(need);
 		}
 		if !derived.0.is_empty() {
 			world.entity_mut(meta).insert(derived);
