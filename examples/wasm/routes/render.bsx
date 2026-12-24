@@ -13,16 +13,11 @@ one the page supplies) and surfaces onto it. GPU-less the render stack stays
 live but surfaceless — assets, cameras, scene systems — which the console output
 below proves.
 
-Structurally identical to `/` (a full `<HtmlDocument>`, `<RenderConsole>` before
+Structurally identical to `/` (a `<PageShell>`, `<RenderConsole>` before
 `<Wasm>` so the console wrap installs first), differing only in which artifact and
 which entry it names.
 -->
-<HtmlDocument>
-	<Entity slot="head">
-		<Stylesheet/>
-		<ColorSchemeScript/>
-		<ClientIoScript/>
-	</Entity>
+<PageShell flow=ShellFlow::Document>
 	<h1>Rendering in the browser</h1>
 	<p>
 		A wgpu scene booting in your browser: the same render stack a native window
@@ -42,4 +37,4 @@ which entry it names.
 	<canvas id="beet-canvas"></canvas>
 	<RenderConsole/>
 	<Wasm runtime="beet-render" package="/examples/spatial" entry="scene_3d.bsx"/>
-</HtmlDocument>
+</PageShell>

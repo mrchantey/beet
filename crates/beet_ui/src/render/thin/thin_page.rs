@@ -90,6 +90,7 @@ impl ThinPage {
 		let table = (!table.is_empty())
 			.then(|| table.to_script())
 			.transpose()?;
+		let is_thin = table.is_some() && !needs_full;
 		let loader = match (self.loader, boot, &table) {
 			// nothing to boot for
 			(_, BootPolicy::Never, None) => None,
@@ -105,12 +106,12 @@ impl ThinPage {
 		// a page only a thin runtime serves holds its events for it all the same
 		let queue = match (&loader, &table) {
 			(None, Some(_)) => {
-				Some(script(None, PreBoot::script(boot, None)))
+				Some(script(None, PreBoot::script(boot, None, is_thin)))
 			}
 			_ => None,
 		};
 		loader
-			.map(|loader| loader.scripts(boot))
+			.map(|loader| loader.scripts(boot, is_thin))
 			.unwrap_or_default()
 			.iter()
 			.map(PageScriptElement::to_html)
@@ -148,7 +149,7 @@ impl PageLoader {
 	pub fn into_snippet(self, boot: BootPolicy) -> Snippet {
 		use crate::prelude::*;
 		let scripts = self
-			.scripts(boot)
+			.scripts(boot, false)
 			.into_iter()
 			.map(|script| match script.r#type {
 				Some(r#type) => {
@@ -163,10 +164,14 @@ impl PageLoader {
 	/// The scripts of a page booting by `boot`, in order: the pre-boot queue
 	/// ([`PreBoot`](crate::prelude::PreBoot)), the launch, then the loader,
 	/// which the queue holds until someone asks for it unless `boot` is at
-	/// once.
-	pub fn scripts(self, boot: BootPolicy) -> Vec<PageScriptElement> {
+	/// once. `is_thin` is as [`PreBoot::script`] takes it.
+	pub fn scripts(
+		self,
+		boot: BootPolicy,
+		is_thin: bool,
+	) -> Vec<PageScriptElement> {
 		use crate::prelude::*;
-		let pre_boot = PreBoot::script(boot, Some(&self.module));
+		let pre_boot = PreBoot::script(boot, Some(&self.module), is_thin);
 		let module = (boot == BootPolicy::Immediate).then_some(self.module);
 		[
 			Some((None, pre_boot)),

@@ -38,8 +38,7 @@ provides and a deploy builds before publishing (`<WasmRuntime/>`), and
 world, the counter's bindings and event scripts, run in the sandbox
 `<ServeScriptSandbox/>` serves. A page asking for more boots this same entry in
 the tab through the layout's `<Wasm route="serve"/>`, dispatching `serve` with
-the page's own url as the opening route, here when its user reaches for the
-header's scheme toggle (see `templates/Layout.bsx`).
+the page's own url as the opening route (see `templates/Layout.bsx`).
 
 ## The assets
 

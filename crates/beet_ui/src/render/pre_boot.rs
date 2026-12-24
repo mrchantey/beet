@@ -38,6 +38,10 @@ impl PreBoot {
 	/// The attribute marking an element whose click or toggle is the intent
 	/// to boot: reaching for edit mode loads the wasm.
 	pub const INTENT: &'static str = "data-beet-boot";
+	/// The value of [`INTENT`](Self::INTENT) on an element a script answers, ie
+	/// a [`ColorSchemeToggle`](crate::prelude::ColorSchemeToggle): the intent to
+	/// boot only on a page no thin runtime serves whole.
+	pub const SCRIPTED: &'static str = "script";
 	/// The property a table cell focused before the world existed keeps its
 	/// served text under, its formula shown in its place.
 	pub const SERVED: &'static str = "beetServed";
@@ -45,8 +49,14 @@ impl PreBoot {
 	/// The inline script of a page booting by `boot`: the queue, the cells
 	/// where a full runtime serves any, and `loader`, the body of the module
 	/// that boots it, `None` where the page has none. A page booting at once
-	/// carries the module itself.
-	pub fn script(boot: BootPolicy, loader: Option<&str>) -> String {
+	/// carries the module itself. `is_thin` is whether a thin runtime answers
+	/// every script of the page, so an element one answers
+	/// ([`SCRIPTED`](Self::SCRIPTED)) boots nothing.
+	pub fn script(
+		boot: BootPolicy,
+		loader: Option<&str>,
+		is_thin: bool,
+	) -> String {
 		static QUEUE: LazyLock<String> =
 			LazyLock::new(|| js_ext::compact(include_str!("pre_boot.js")));
 		static CELLS: LazyLock<String> = LazyLock::new(|| {
@@ -66,10 +76,13 @@ impl PreBoot {
 			BootPolicy::Never => "const cells={};",
 			_ => CELLS.as_str(),
 		};
+		let intent = match is_thin {
+			true => format!("[{}='']", Self::INTENT),
+			false => format!("[{}]", Self::INTENT),
+		};
 		format!(
 			"(()=>{{const INTENT={intent:?},GLOBAL={global:?},LOADER={loader};\n\
 			 {cells}\n{queue}}})()",
-			intent = Self::INTENT,
 			global = Self::GLOBAL,
 			queue = *QUEUE,
 		)
@@ -154,10 +167,10 @@ mod test {
 				"LOADER=\"await \\\"\\u003c/script>\\\";\";",
 			),
 		] {
-			PreBoot::script(boot, loader)
+			PreBoot::script(boot, loader, false)
 				.as_str()
 				.xpect_contains("GLOBAL=\"beetPreBoot\"")
-				.xpect_contains("INTENT=\"data-beet-boot\"")
+				.xpect_contains("INTENT=\"[data-beet-boot]\"")
 				.xpect_contains(literal);
 		}
 	}

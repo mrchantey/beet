@@ -12,8 +12,8 @@ package ships, a script with no world to boot. A page asking for more boots the
 runtime the package declares on this same entry (`main.bsx` read through the
 `/package` store the entry publishes), which dispatches its `serve` command
 under `--server=dom` at the page's own url, so the page's world runs in the
-tab. Every page holds that loader until its user reaches for the header's
-scheme toggle, the one control here only a world answers.
+tab. No page here asks at once: the header's scheme toggle is a script's to
+answer too.
 -->
 <PageShell flow=ShellFlow::Document>
 	<Wasm package="/package" server="dom" route="serve" slot="head"/>

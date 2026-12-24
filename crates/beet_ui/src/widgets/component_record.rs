@@ -104,15 +104,6 @@ impl InReach {
 		.into_map()?
 		.xok()
 	}
-
-	/// Copy the scheme a write to a [`Theme`] sets to the browser's
-	/// [`SchemePin`], as every writer of the theme does.
-	async fn pinned(&self, subject: &AsyncEntity) -> Result {
-		match self.type_id == TypeId::of::<Theme>() {
-			true => SchemePin::copy(subject).await,
-			false => OK,
-		}
-	}
 }
 
 /// The collection the list `subject` acts on stores, with the list and the
@@ -162,8 +153,7 @@ fn apply(ev: On<ApplyRecord>, mut commands: Commands) {
 			)
 			.await?
 			.replace(fields)
-			.await?;
-			reach.pinned(&world.entity(reach.target)).await
+			.await
 		});
 		OK
 	});
@@ -171,7 +161,7 @@ fn apply(ev: On<ApplyRecord>, mut commands: Commands) {
 
 /// The fields of a listed `record` its user set: each whose value is not
 /// its collection's `default`, as a record listed whole holds no trace of
-/// a field left unset, ie a theme's `scheme`, which pins the browser's.
+/// a field left unset, ie a theme's `scheme`, which follows the OS.
 fn set_fields(record: Value, default: &Value) -> Result<Map> {
 	let mut fields = record.into_map()?;
 	if let Value::Map(default) = default {

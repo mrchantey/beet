@@ -503,6 +503,17 @@ impl Selector {
 			value,
 		}
 	}
+	/// An element holding the attribute `key` at any value but `value`.
+	pub fn other_attribute(
+		key: impl Into<SmolStr>,
+		value: impl Into<Value>,
+	) -> Self {
+		let key = key.into();
+		Self::AllOf(vec![
+			Self::attribute(key.clone(), None),
+			Self::not(Self::attribute(key, Some(value.into()))),
+		])
+	}
 	pub fn not(inner: Selector) -> Self { Self::Not(Arc::new(inner)) }
 
 	/// A descendant combinator, ie css `ancestor descendant`.

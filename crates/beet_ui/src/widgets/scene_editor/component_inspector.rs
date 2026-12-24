@@ -432,6 +432,12 @@ impl Inspection {
 		reach: UserReach,
 		edited: Map,
 	) -> Result {
+		if reach == UserReach::Site {
+			for key in edited.keys() {
+				let field = FieldPath::new([key.clone()]);
+				UserPlace::release(world, entity, &aimed.def, &field).await;
+			}
+		}
 		Self::place(world, entity, aimed, reach)
 			.await?
 			.edit(|fields| {
@@ -440,8 +446,7 @@ impl Inspection {
 				}
 				OK
 			})
-			.await?;
-		Self::pinned(&world.entity(aimed.target), aimed).await
+			.await
 	}
 
 	/// Where the fields set at `reach` of the component `aimed` names are kept.
@@ -458,15 +463,6 @@ impl Inspection {
 			reach,
 		)
 		.await
-	}
-
-	/// Copy the scheme a write to a [`Theme`] sets to the browser's
-	/// [`SchemePin`], as every writer of the theme does.
-	async fn pinned(subject: &AsyncEntity, aimed: &Aimed) -> Result {
-		match aimed.type_id == core::any::TypeId::of::<Theme>() {
-			true => SchemePin::copy(subject).await,
-			false => OK,
-		}
 	}
 
 	/// Leave `err` in the form's note, or clear it.
@@ -534,8 +530,7 @@ fn reset_fields(
 						})
 						.await
 				}
-			}?;
-			Inspection::pinned(&world.entity(aimed.target), &aimed).await
+			}
 		}
 		.await;
 		Inspection::noted(&world, entity, reset.err()).await;

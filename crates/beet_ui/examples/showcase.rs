@@ -1,9 +1,9 @@
 //! Showcase gallery — a runnable page exercising the Material Design 3 rule
 //! set and the ported `beet_ui` widgets. The whole page (document layout,
 //! stylesheet, and gallery body) is a single template: no hand-assembled HTML
-//! string. The built stylesheet is itself a widget ([`Stylesheet`]), the color
-//! scheme seeds via [`ColorSchemeScript`], and the body is rendered once and
-//! served over HTTP for live inspection (and also written to disk).
+//! string. The built stylesheet is itself a widget ([`Stylesheet`]), following
+//! the system's color scheme, and the body is rendered once and served over HTTP
+//! for live inspection (and also written to disk).
 //!
 //! Run with:
 //! ```not_rust
@@ -93,8 +93,8 @@ fn serve_showcase(world: &mut World) -> Result {
 }
 
 /// The full page as one scene: an `<html>` layout whose `<head>` carries the
-/// preflight reset, the built [`Stylesheet`], and the [`ColorSchemeScript`],
-/// with the [`gallery`] in the `<body>`.
+/// preflight reset and the built [`Stylesheet`], with the [`gallery`] in the
+/// `<body>`.
 fn showcase_page() -> impl Bundle {
 	rsx! {
 		<html lang="en">
@@ -104,7 +104,6 @@ fn showcase_page() -> impl Bundle {
 				<title>"Beet UI Showcase"</title>
 				<Preflight/>
 				<Stylesheet/>
-				<ColorSchemeScript/>
 			</head>
 			<body>
 				{gallery()}

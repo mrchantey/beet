@@ -34,7 +34,15 @@ pub(super) struct PageRecords<'w, 's> {
 		),
 	>,
 	any_record: Query<'w, 's, (), With<Record>>,
-	user_fields: Query<'w, 's, (&'static UserFieldRef, &'static Value)>,
+	user_fields: Query<
+		'w,
+		's,
+		(
+			&'static UserFieldRef,
+			&'static Value,
+			Option<&'static UserFieldPin>,
+		),
+	>,
 	layers: RecordsQuery<'w, 's>,
 	elements: ElementQuery<'w, 's>,
 	classes: Query<'w, 's, &'static Classes>,
@@ -179,7 +187,12 @@ impl PageRecords<'_, '_> {
 		bound: Entity,
 		element: Option<Entity>,
 	) {
-		if let Ok((field, value)) = self.user_fields.get(bound) {
+		if let Ok((field, value, pin)) = self.user_fields.get(bound) {
+			// the address's until the user sets it, which gives the pin up
+			// and so is a full runtime's
+			if pin.is_some() {
+				return;
+			}
 			return self.push_user_binding(builder, bound, element, field, value);
 		}
 		let Ok((field, value, is_passed)) = self.fields.get(bound) else {
@@ -562,12 +575,19 @@ impl TableBuilder<'_> {
 			else {
 				continue;
 			};
+			let pinned = world
+				.query_filtered::<&UserFieldRef, With<UserFieldPin>>()
+				.iter(world)
+				.filter(|binding| binding.component == *component)
+				.map(|binding| binding.field.to_string())
+				.collect::<HashSet<_>>();
 			let fields = registry
 				.read()
 				.get_type_data::<ReflectPaintFields>(type_id)
 				.map(ReflectPaintFields::painted)
 				.unwrap_or_default()
 				.iter()
+				.filter(|field| !pinned.contains(**field))
 				.map(|field| SmolStr::new_static(field))
 				.collect::<Vec<_>>();
 			for handler in handlers {

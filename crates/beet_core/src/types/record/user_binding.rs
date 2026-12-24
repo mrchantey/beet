@@ -56,14 +56,40 @@ impl UserFieldRef {
 	}
 
 	/// What this binding's [`Value`] holds where the user set `fields` of the
-	/// component.
-	pub fn read(&self, fields: &Value) -> Value {
-		fields
-			.field_ref(&self.field)
-			.cloned()
-			.unwrap_or_default()
-			.xmap(|value| self.shown.of(value))
+	/// component, `pin` standing for them where the page has one.
+	pub fn read(&self, fields: &Value, pin: Option<&UserFieldPin>) -> Value {
+		match pin {
+			Some(pin) => pin.value.clone(),
+			None => fields.field_ref(&self.field).cloned().unwrap_or_default(),
+		}
+		.xmap(|value| self.shown.of(value))
 	}
+
+	/// The attribute `name` bound to this, rendered as for a user who set
+	/// nothing until it is read.
+	pub fn into_attribute(
+		self,
+		name: impl Into<SmolStr>,
+		pin: Option<UserFieldPin>,
+	) -> impl Bundle {
+		Attribute::bundle_with(
+			name,
+			self.read(&Value::Null, pin.as_ref()),
+			(self, OnSpawn::insert_option(pin)),
+		)
+	}
+}
+
+/// What the page's address holds a field at, ie the scheme of
+/// `?color-scheme=dark`: the co-located [`UserFieldRef`] shows it in place of
+/// what the user set, until they set the field and so give it up.
+#[derive(Debug, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component)]
+pub struct UserFieldPin {
+	/// The param of the address, which leaves it as the pin is given up.
+	pub param: SmolStr,
+	/// The field's value.
+	pub value: Value,
 }
 
 /// What a value is shown as in place of itself, by its text, ie the class

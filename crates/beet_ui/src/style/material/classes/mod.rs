@@ -226,6 +226,10 @@ pub fn all_rules() -> Vec<Rule> {
 		terminal_only_hidden(),
 		terminal_only_shown(),
 		icon(),
+		// the one icon of a scheme toggle its user's scheme shows
+		scheme_icon("auto"),
+		scheme_icon(ColorScheme::Light.keyword()),
+		scheme_icon(ColorScheme::Dark.keyword()),
 		// reduced motion — gated behind `@media (prefers-reduced-motion)`
 		reduced_motion(),
 		// interaction — shared hover affordance for buttons and links, plus the

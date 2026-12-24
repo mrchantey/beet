@@ -6,13 +6,14 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Wraps an entire page, including `<head>` and `<body>`.
+/// Wraps an entire page, including `<head>` and `<body>`, in the scheme its user
+/// set ([`ColorScheme::user_class`]).
 ///
 /// Slots: `head` (extra `<head>` content), default (page `<body>`).
 #[template]
 pub fn HtmlDocument() -> impl Bundle {
 	rsx! {
-		<html lang="en">
+		<html lang="en" {ColorScheme::user_class().into_attribute("class", None)}>
 			<Head>
 				<slot name="head"/>
 			</Head>

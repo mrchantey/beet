@@ -23,7 +23,6 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::controls::button::Button,
 		IconButton,
 		Link,
-		ColorSchemeScript,
 		// `Error` is qualified for the same reason as `Button`: the name is common
 		// enough that a prelude glob may also define one.
 		super::controls::error::Error,
@@ -76,14 +75,9 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// a params-bound record's changes follow its record wherever it renders, so a
 	// server's first paint shows the url's
 	app.install_types::<RecordChangesPlugin>();
-	// the scheme toggle shows the scheme set, and reaching for it boots a
-	// served page's runtime
-	app.register_type_data::<ColorSchemeToggle, ReflectNeedsRuntime>()
-		.add_systems(
-			Update,
-			super::SchemeToggle::label
-				.run_if(any_with_component::<super::SchemeToggle>),
-		);
+	// the scheme toggle is built from its type, so the type says what a page
+	// holding one needs
+	app.register_type_data::<ColorSchemeToggle, ReflectNeedsRuntime>();
 	// a view follows the record it reads
 	app.register_type_data::<DynamicView, ReflectNeedsRuntime>();
 	// the account control shows who its user is as its page opens

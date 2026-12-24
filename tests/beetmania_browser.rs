@@ -86,15 +86,17 @@ async fn the_counter_counts_in_the_browser() {
 async fn a_pinned_scheme_tints_the_browser() {
 	let mut host = serve_site().await;
 	host.load("/counter?color-scheme=dark").await;
+	// the light tint, then the dark
 	let tinted = async |host: &BrowserHost| {
-		host.find(r#"meta[name="theme-color"][data-scheme="dark"]"#)
-			.await
-			.xpect_attr("media", "all")
-			.await;
-		host.find(r#"meta[name="theme-color"][data-scheme="light"]"#)
-			.await
-			.xpect_attr("media", "not all")
-			.await;
+		host.evaluate(
+			"[...document.querySelectorAll('meta[name=\"theme-color\"]')]\
+			 .map((meta) => meta.media).join(', ')",
+		)
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.xpect_eq("not all, all");
 	};
 	tinted(&host).await;
 	// the world opens at the page's own url, its query included
@@ -106,9 +108,9 @@ async fn a_pinned_scheme_tints_the_browser() {
 
 /// A click on the header's scheme toggle is its user changing their mind,
 /// so it gives up the page's `?color-scheme` pin: the scheme it sets shows
-/// at once, the address and the body lose the pin, and the next page wears
-/// the scheme set with no pin at all, before anything boots and with nothing
-/// asked of the service worker.
+/// at once, the address loses the pin, and the next page wears the scheme set
+/// with no pin at all, before anything boots and with nothing asked of the
+/// service worker.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn the_toggle_gives_up_a_pinned_scheme() {
@@ -118,7 +120,7 @@ async fn the_toggle_gives_up_a_pinned_scheme() {
 	// auto, its user having set none, to light
 	host.click("[data-color-scheme-toggle]").await.unwrap();
 	host.find("html.light-scheme").await;
-	host.find("body:not(.dark-scheme)").await;
+	host.find("html:not(.dark-scheme)").await;
 	host.evaluate("location.search")
 		.await
 		.unwrap()
@@ -131,6 +133,69 @@ async fn the_toggle_gives_up_a_pinned_scheme() {
 	host.load("/counter").await;
 	host.find("html.light-scheme").await;
 	host.find(r#"[data-color-scheme-toggle="light"]"#).await;
+	host.close().await;
+}
+
+/// The scheme toggle of a page of prose is a script's to answer: a click
+/// shows the scheme after the one set and asks for no wasm and no worker's
+/// page, the browser's chrome with it, the next page arrives in it before it
+/// paints, and another tab follows.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn the_toggle_boots_nothing() {
+	const TOGGLE: &str = "[data-color-scheme-toggle]";
+	let mut host = serve_site().await;
+	host.load("/").await;
+	host.find("html:not(.light-scheme, .dark-scheme)").await;
+	host.evaluate(
+		"(() => { const frame = document.createElement('iframe'); \
+		 frame.src = '/counter'; document.body.append(frame); return true; })()",
+	)
+	.await
+	.unwrap();
+	for (scheme, tints) in [("light", "all, not all"), ("dark", "not all, all")]
+	{
+		host.click(TOGGLE).await.unwrap();
+		host.find(&format!("html.{scheme}-scheme")).await;
+		host.find(&format!(r#"[title="Color scheme: {scheme}"]"#))
+			.await;
+		host.evaluate(
+			"[...document.querySelectorAll('meta[name=\"theme-color\"]')]\
+			 .map((meta) => meta.media).join(', ')",
+		)
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.xpect_eq(tints);
+		BrowserHost::poll_work(async || {
+			let shown = host
+				.evaluate(&format!(
+					"!!document.querySelector('iframe').contentDocument\
+					 ?.querySelector('html.{scheme}-scheme')"
+				))
+				.await?;
+			Ok(match shown == Value::Bool(true) {
+				true => core::ops::ControlFlow::Break(()),
+				false => core::ops::ControlFlow::Continue(()),
+			})
+		})
+		.await
+		.unwrap();
+	}
+	host.quiesce().await;
+	// the class is the head's to set, before a body is parsed
+	host.load("/counter").await;
+	host.find("html.dark-scheme").await;
+	host.click(TOGGLE).await.unwrap();
+	host.find("html:not(.light-scheme, .dark-scheme)").await;
+	host.quiesce().await;
+	host.origin_requests()
+		.into_iter()
+		.filter(|path| path.contains(".wasm"))
+		.collect::<Vec<_>>()
+		.xpect_empty();
+	host.is_marked(RecordsMark::NAME).await.xpect_false();
 	host.close().await;
 }
 

@@ -1,6 +1,7 @@
 // What a served page does before any wasm arrives, `PreBoot::script`: it holds
 // each event for the runtime that will answer it, and asks for the page's full
-// runtime. Rust names, before it, what it reads: `INTENT`, `GLOBAL`, `LOADER`,
+// runtime. Rust names, before it, what it reads: `INTENT`, the
+// selector of what a reach for boots it, `GLOBAL`, `LOADER`,
 // the module that boots the page's full runtime, empty where the page is
 // booting it already and `null` where it has none, and `cells`, the listeners
 // of `pre_boot_cells.js` where the page may hold a cell.
@@ -23,7 +24,7 @@ const boot = (event) => {
 
 /** Boot where `event` is at an element that is the intent to. */
 const wake = (event) => {
-	if (LOADER && event.target?.closest?.(`[${INTENT}]`)) boot();
+	if (LOADER && event.target?.closest?.(INTENT)) boot();
 };
 
 const listeners = {
