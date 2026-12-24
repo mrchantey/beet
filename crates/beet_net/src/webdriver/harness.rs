@@ -43,9 +43,11 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::app::Plugins;
 
-/// How long [`PageHarness::serve_app`] waits for the served `App`'s listener,
-/// generous for a debug-build entry that scans its routes before binding.
-const LISTENER_DEADLINE: Duration = Duration::from_secs(30);
+/// How long [`PageHarness::serve_app`] waits for the listener of a served
+/// `App` that is still running: an entry compiles its whole package before it
+/// binds, ten seconds of an unoptimized build's computing for a large one, so
+/// generous for a loaded host.
+const LISTENER_DEADLINE: Duration = Duration::from_secs(120);
 
 /// One served beet `App` plus one driven browser: serve a bundle, visit it,
 /// assert on the live page. See the [module docs](self).
@@ -164,7 +166,7 @@ impl PageHarness {
 				app.run()
 			}
 		});
-		let url = Self::await_listening(&listening)
+		let url = Self::await_listening(&listening, &thread)
 			.await?
 			.local_url()
 			.ok_or_else(|| {
@@ -184,19 +186,32 @@ impl PageHarness {
 	/// Wait for the served `App` to record its first [`Listening`]: a pre-bound
 	/// listener answers at once, a tree booting its own server on its `Ready` a
 	/// little later (its whole entry build first).
+	///
+	/// ## Errors
+	/// Errors at once when the `App` on `thread` ended with nothing bound, and
+	/// past [`LISTENER_DEADLINE`].
 	async fn await_listening(
 		listening: &Store<Option<StreamAddr>>,
+		thread: &std::thread::JoinHandle<AppExit>,
 	) -> Result<Listening> {
-		poll_ext::poll_result_async_with(
+		poll_ext::poll_async_with(
 			async || {
-				listening.get().map(Listening).ok_or_else(|| {
-					bevyhow!("the served `App` has not bound yet")
-				})
+				// before the listener is read, so one bound as the `App` ended
+				// is still answered
+				let ended = thread.is_finished();
+				match listening.get() {
+					Some(addr) => ControlFlow::Break(Listening(addr)).xok(),
+					None if ended => {
+						bevybail!("the served `App` ended before it bound")
+					}
+					None => ControlFlow::Continue(()).xok(),
+				}
 			},
 			LISTENER_DEADLINE,
 			poll_ext::DEFAULT_INTERVAL,
 		)
 		.await
+		.map_err(|err| bevyhow!("the served `App` did not bind: {err}"))
 	}
 
 	/// [`Self::serve`] then [`Self::goto`] `path`: the one-line entry for tests
@@ -306,6 +321,25 @@ mod test {
 		page.kill().await.unwrap();
 		// the served `App` is down: a fresh request is refused
 		Request::get(&url).send().await.xpect_err();
+	}
+
+	/// An `App` that ends with nothing bound fails its caller at once, rather
+	/// than once the wait for its listener runs out.
+	#[beet_core::test]
+	async fn an_app_ending_unbound_fails_its_caller() {
+		PageHarness::serve_app(|app| {
+			app.add_systems(
+				bevy::app::Startup,
+				|mut writer: MessageWriter<AppExit>| {
+					writer.write(AppExit::Success);
+				},
+			);
+		})
+		.await
+		.map(drop)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("ended before it bound");
 	}
 
 	/// Session options reach the harness browser: chrome's fake media flags
