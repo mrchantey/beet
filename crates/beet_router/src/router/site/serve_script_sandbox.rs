@@ -17,7 +17,8 @@ const PATH: &str = "_script-sandbox";
 /// document inline, which such a policy stops from starting. With it a page
 /// needs only to let its own origin be framed (`frame-src 'self'`).
 ///
-/// The address names the document's own hash, so it is cached for good.
+/// The address names a hash of the document and its policy, so the response is
+/// cached for good.
 ///
 /// ```bsx
 /// <Router>
@@ -28,8 +29,9 @@ const PATH: &str = "_script-sandbox";
 pub fn ServeScriptSandbox() -> Result<impl Bundle> {
 	let document = ScriptSandbox::document();
 	let policy = ScriptSandbox::policy()?;
-	let src =
-		format!("/{PATH}?v={}", digest_ext::stable_id(document.as_bytes()));
+	// the policy is cached with the document, so a change to either moves it
+	let version = digest_ext::stable_id(format!("{policy}{document}").as_bytes());
+	let src = format!("/{PATH}?v={version}");
 	(
 		route::exchange(
 			PATH,
