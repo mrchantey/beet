@@ -23,10 +23,10 @@ entry>` at eg `package="/examples/action" entry="malenia.bsx"`. This folder is
 the package: its `<Package>` declares the three runtimes, each built under
 `runtime/` and served at `/runtime` by `<ServeRuntimes>`, while the examples tree
 a browser reads as its package store is a plain store of the workspace's own, a
-`<ServeBlobs>` over an `<FsStore>`, and `--watch` live-reloads on any edit here.
+`{ServeBlobs}` over an `<FsStore>`, and `--watch` live-reloads on any edit here.
 
 `<RoutesFolder>` serves `routes/` (the pages), `<ServeRuntimes>` the runtimes at
-/runtime, and `<ServeBlobs>` the examples tree at /examples.
+/runtime, and `{ServeBlobs}` the examples tree at /examples.
 The server owns the boot (`CallOnReady` calls it with the process request the
 moment the entry loads) and the router is its dispatch child.
 -->
@@ -52,6 +52,6 @@ moment the entry loads) and the router is its dispatch child.
 	     names, read over http, which sits outside this package, so is a store of
 	     the workspace's own. -->
 	<ServeRuntimes/>
-	<ServeBlobs prefix="examples" {FsStore{path: "examples"}}/>
+	<Route path="examples" {ServeBlobs} {FsStore{path: "examples"}}/>
 </Router>
 </HttpServer>

@@ -12,7 +12,7 @@ use beet_net::prelude::*;
 /// fixtures under [`TakePhoto::FIXTURES`] in the nearest blob store play as a scripted
 /// camera, one photo each time, so successive photos see successive scenes. The
 /// camera is held open on the action's entity ([`HeldCamera`]) between photos.
-#[action(route = "take-photo")]
+#[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn TakePhoto(

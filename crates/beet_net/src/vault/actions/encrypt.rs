@@ -17,7 +17,7 @@ use beet_core::prelude::*;
 /// beet vault/encrypt --vault=infra/cert.pem.age --file=cert.pem --group=default
 /// cat id_ed25519 | beet vault/encrypt --vault=~/keys/id_ed25519.age --recipients=age1..
 /// ```
-#[action(route = "encrypt")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn VaultEncrypt(

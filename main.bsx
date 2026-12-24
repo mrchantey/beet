@@ -5,7 +5,7 @@ into the `beet` binary.
 The wasm test runner depends on it: `.cargo/config.toml` sets
 `runner = 'beet run-wasm'`, so `cargo test --target wasm32-...` invokes
 `beet run-wasm <module>`, which discovers this entry and dispatches the
-`<RunWasm/>` route. The rest are convenience: build, check, pdf,
+`{RunWasm}` route. The rest are convenience: build, check, pdf,
 s3 sync.
 
 It is a one-shot `<CliServer always=true {CallOnReady}>` root with the `Router`
@@ -106,40 +106,40 @@ stays, an inert tag in a lean build.
 	     inside it) nor the suites' fixtures. Every crate and every directory with
 	     an entry of its own is another package and never listed anyway. -->
 	<PackageIgnore paths=["examples/", "tests/"]/>
-	<RunWasm/>
-	<BuildWasm/>
-	<BuildRuntimes/>
-	<Check/>
-	<RenderPackage/>
-	<Schema/>
-	<Compile/>
-	<Pull/>
-	<MembersList/>
-	<MembersInvite/>
-	<MembersRemove/>
-	<Branches/>
-	<MergeBranch/>
-	<Release/>
-	<Publish/>
-	<Verify/>
-	<Diff/>
-	<EditsList/>
-	<EditsSet/>
-	<EditsDiscard/>
-	<PermissionsList/>
-	<PermissionsRevoke/>
-	<AnalyticsReport/>
-	<ExportPdf/>
-	<ExportVideo/>
-	<CaptureScreenshot/>
-	<SyncStores/>
-	<VerifyStores/>
-	<CopyTables/>
-	<VerifyTables/>
-	<ExportTables/>
+	<Route path="run-wasm" {RunWasm}/>
+	<Route path="build-wasm" {BuildWasm}/>
+	<Route path="build-runtimes" {BuildRuntimes}/>
+	<Route path="check" {Check}/>
+	<Route path="render" {RenderPackage}/>
+	<Route path="schema" {Schema}/>
+	<Route path="compile" {Compile}/>
+	<Route path="pull" {Pull}/>
+	<Route path="members/list" {MembersList}/>
+	<Route path="members/invite" {MembersInvite}/>
+	<Route path="members/remove" {MembersRemove}/>
+	<Route path="branches" {Branches}/>
+	<Route path="merge" {MergeBranch}/>
+	<Route path="release" {Release}/>
+	<Route path="publish" {Publish}/>
+	<Route path="verify" {Verify}/>
+	<Route path="diff" {Diff}/>
+	<Route path="edits/list" {EditsList}/>
+	<Route path="edits/set" {EditsSet}/>
+	<Route path="edits/discard" {EditsDiscard}/>
+	<Route path="permissions/list" {PermissionsList}/>
+	<Route path="permissions/revoke" {PermissionsRevoke}/>
+	<Route path="analytics/summary" {AnalyticsReport}/>
+	<Route path="export-pdf" {ExportPdf}/>
+	<Route path="export-video" {ExportVideo}/>
+	<Route path="screenshot" {CaptureScreenshot}/>
+	<Route path="store-sync" {SyncStores}/>
+	<Route path="store-verify" {VerifyStores}/>
+	<Route path="tables/copy" {CopyTables}/>
+	<Route path="tables/verify" {VerifyTables}/>
+	<Route path="tables/export" {ExportTables}/>
 	<!-- check g through a Worker's signed mount, ie a local `wrangler dev`'s
 	     beside the site's compile lock, for a build that links the suites -->
-	<TableConformance bx:cfg="feature:testing"/>
+	<Route path="tables/conformance" bx:cfg="feature:testing" {TableConformance}/>
 	<!-- the workspace's credentials, loaded into the process environment by
 	     the launch before this entry activates; unconditional so its package
 	     record carries it (a lean build keeps it as an inert tag) -->
@@ -151,8 +151,8 @@ stays, an inert tag in a lean build.
 	     the read-only `beet-agent`, or under a live admin session, and says
 	     which on stderr every time. `beet admin` buys that session with one
 	     code from a phone, the one thing an automated process cannot supply -->
-	<AwsExec bx:cfg="feature:vault && feature:aws"/>
-	<AdminElevate bx:cfg="feature:vault && feature:aws"/>
+	<Route path="aws" bx:cfg="feature:vault && feature:aws" {AwsExec}/>
+	<Route path="admin" bx:cfg="feature:vault && feature:aws" {AdminElevate}/>
 	<!-- the aws identity this entry deploys as: one iam user, `beet-deploy`,
 	     sealed in this entry's document, and one managed policy per app the
 	     entry declares, here the `beet` app of the stack below. A deploy checks
@@ -171,7 +171,7 @@ stays, an inert tag in a lean build.
 	<Route path="sso" bx:cfg="feature:infra && feature:extra"><SsoRoutes/></Route>
 	<!-- `close-account --elevated`: the package's most final act, stated where
 	     the account is -->
-	<CloseDeployAccounts bx:cfg="feature:infra && feature:extra"/>
+	<Route path="close-account" bx:cfg="feature:infra && feature:extra" {CloseDeployAccounts}/>
 	<Route path="shared" bx:cfg="feature:infra && feature:extra">
 		<!-- the region is an address declared on the stack, never read from
 		     the environment: a region that could fall back would plan a full

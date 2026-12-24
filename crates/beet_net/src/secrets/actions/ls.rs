@@ -16,7 +16,7 @@ use core::fmt::Write;
 /// beet secrets/ls --document=mail-prod    # a declared label
 /// beet secrets/ls --document=~/personal.toml
 /// ```
-#[action(route = "ls")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SecretsLs(

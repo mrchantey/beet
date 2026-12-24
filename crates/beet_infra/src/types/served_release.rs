@@ -620,7 +620,7 @@ mod test {
 		ServedRelease::publish_test_entry(
 			&reach,
 			r#"<Package name="todos" version="1.0.0"><Runtime name="server" platform="linux-x64"/></Package>
-<Router><AssetsFolder src="design"/><ServePackage/></Router>"#,
+<Router><Route path="design" {AssetsFolder{src:"design"}}/><Route path="package" {ServePackage}/></Router>"#,
 			&[("design/logo/default.json", r#"{"zoom":1.5}"#)],
 		)
 		.await;

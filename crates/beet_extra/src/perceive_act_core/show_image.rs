@@ -10,7 +10,7 @@ use beet_core::prelude::*;
 ///
 /// Records the chosen [`DisplayedImage`] (a url) on the caller; read it elsewhere with
 /// `Single<&DisplayedImage>`.
-#[action(route = "show-image")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn ShowImage(cx: ActionContext<ShowImageInput>) -> Result<()> {

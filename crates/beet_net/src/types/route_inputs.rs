@@ -50,6 +50,9 @@ pub struct RouteCapture {
 	pub optional: bool,
 	/// Whether it takes the rest of the path.
 	pub greedy: bool,
+	/// What the action's path param of its name says it is, `None` for one
+	/// the scene alone names.
+	pub description: Option<SmolStr>,
 }
 
 /// How [`RouteInputs::request`] writes each argument as a param.
@@ -93,6 +96,10 @@ impl RouteInputs {
 					name: segment.name().into(),
 					optional: segment.modifier().is_optional(),
 					greedy: segment.is_greedy(),
+					description: params
+						.path_param(segment.name())
+						.and_then(ParamField::description)
+						.map(SmolStr::from),
 				})
 				.collect(),
 			pinned,
@@ -319,8 +326,12 @@ impl RouteCapture {
 			.optional(),
 			false => NamedFieldSchema::new(self.name.clone(), string),
 		};
-		field.description =
-			Some(format!("The `{}`, {what}.", self.name).into());
+		field.description = match &self.description {
+			Some(description) => format!("{description} ({what})"),
+			None => format!("The `{}`, {what}.", self.name),
+		}
+		.xmap(SmolStr::from)
+		.xsome();
 		field
 	}
 }

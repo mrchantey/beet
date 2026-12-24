@@ -20,7 +20,7 @@ use beet_ui::prelude::*;
 /// <Route path="edit" {SceneEditorPage}><SceneEditor/></Route>
 /// ```
 /// opened as `/edit?document=routes/guide.md&entity=0/ul.0/li.1`.
-#[action(route)]
+#[action(exchange)]
 #[derive(Debug, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::entity_hook(FixedPage::insert_page_root))]

@@ -5,8 +5,8 @@ use beet_core::prelude::*;
 
 /// Adds the agent-thread runtime + chat UI and the capability-binding glue, and
 /// registers the perceive-act tools and their state, so a `examples/perceive_act/*.bsx`
-/// scene runs and its `<TakePhoto/>`, `<RespondMultiModal/>`, `<SpeakText/>`,
-/// `<LogDriveForDuration/>` and `<ShowImage/>` tags resolve from markup, and the camera
+/// scene runs and its `{TakePhoto}`, `{RespondMultiModal}`, `{SpeakText}`,
+/// `{LogDriveForDuration}` and `{ShowImage}` spreads resolve from markup, and the camera
 /// turn rotates scenes via `{SceneRotation}` on the router.
 pub struct PerceiveActPlugin;
 
@@ -95,7 +95,7 @@ mod test {
 		app.world_mut().entity_mut(root).despawn();
 	}
 
-	/// Each tool's `route` + reflected input + doc description must resolve to a
+	/// Each tool's route, reflected input and doc description resolve to a
 	/// `ToolDefinition` the agent can offer the model. Network-free: it never streams.
 	#[beet_core::test]
 	fn tools_resolve_to_definitions() {
@@ -103,10 +103,10 @@ mod test {
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
 		app.world_mut().spawn(children![
-			RespondMultiModal::default(),
-			SpeakText::default(),
-			LogDriveForDuration,
-			ShowImage
+			route::new("respond-multi-modal", RespondMultiModal::default()),
+			route::new("speak-text", SpeakText::default()),
+			route::new("drive", LogDriveForDuration),
+			route::new("show-image", ShowImage)
 		]);
 		app.world_mut().flush();
 		app.world_mut()

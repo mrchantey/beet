@@ -53,6 +53,33 @@ const LOGO: &str = "/docs/design/logo";
 /// The logo designer's picture on the background it is published on.
 const LOGO_PICTURE: &str = "Background";
 
+/// The guestbook tutorial quotes its example, so what a reader pastes is what
+/// the workspace builds.
+#[beet_core::test]
+fn the_guestbook_tutorial_quotes_its_example() {
+	let tutorial =
+		include_str!("../site/routes/docs/tutorials/guestbook-plugins.md");
+	let quotes = |fence: &str, example: &str| {
+		let blocks = tutorial
+			.split(fence)
+			.skip(1)
+			.map(|rest| rest.split("```").next().unwrap())
+			.collect::<Vec<_>>();
+		blocks.is_empty().xpect_false();
+		for block in blocks {
+			example.xpect_contains(block);
+		}
+	};
+	quotes(
+		"```rust\n",
+		include_str!("../examples/guestbook/guestbook.rs"),
+	);
+	quotes(
+		"```jsx\n<CallOnReady",
+		include_str!("../examples/guestbook/main.bsx"),
+	);
+}
+
 /// The site booted into a terminal tall enough that no case scrolls.
 async fn terminal() -> TuiHost {
 	TuiHost::boot(
@@ -1134,7 +1161,8 @@ mod deploy {
 				.1
 		};
 		guarded(&|element| element.tag == "DurableObjectStore").xpect_false();
-		guarded(&|element| element.tag == "ServeTables").xpect_false();
+		guarded(&|element| attr(element, "path").as_deref() == Some("_tables"))
+			.xpect_false();
 		for name in [
 			"tables",
 			"package",
