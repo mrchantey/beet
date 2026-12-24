@@ -478,6 +478,19 @@ impl RouteTree {
 		Some(current)
 	}
 
+	/// The route `path` stops short of: a path the tree holds that no route
+	/// answers, one a further required capture would reach, ie `secrets/get`
+	/// for `secrets/get/:name`.
+	pub fn incomplete(&self, path: &[impl AsRef<str>]) -> Option<&ActionNode> {
+		let mut tree = self.find_subtree(path)?;
+		while tree.node.is_none() {
+			tree = tree.children.iter().find(|child| {
+				child.path.last().is_some_and(|last| !last.is_static())
+			})?;
+		}
+		tree.node.as_ref()
+	}
+
 	/// The route `path` most plausibly misspells, for a "did you mean" hint:
 	/// the first segment no tree node matches, swapped for its
 	/// [`str_ext::closest`] static sibling. `None` when nothing is that close,

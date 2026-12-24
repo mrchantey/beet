@@ -52,6 +52,7 @@ A package belongs to an account and runs the same everywhere. Identity and sync 
 - [How-to guides](/docs/how-to) take one task from start to finish, ie building a tool from a document.
 - [Scenes](/docs/scenes), [Scripts](/docs/scripts) and [Plugins](/docs/plugins) explain the three layers, and the scenes page carries the draft standard beet implements.
 - [Timelines](/docs/timelines) explains how beet keeps what happens over time, and [How to animate a picture](/docs/animate-a-picture) makes one, from a drawing to a page and a video.
+- [Formulas](/docs/formulas) lists what a table's cells can compute.
 - [Secrets](/docs/secrets) goes from nothing to a checked secrets document: one age identity per person, and no `.env`.
 - [Package versions](/docs/versions) says which version a release takes and what a dependent can rely on.
 - [Glossary](/docs/glossary) contains a list of terms from the perspective of beet.

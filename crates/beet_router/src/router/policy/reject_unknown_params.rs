@@ -1,5 +1,6 @@
 //! The router's half of a strict url space ([`RejectUnknownParams`]): refusing
-//! a param the matched route does not take, and a path misspelling a route.
+//! a param the matched route does not take, a path stopping short of a route's
+//! positionals and a path misspelling a route.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -28,6 +29,26 @@ impl ActionNode {
 			.into()),
 			None => Ok(()),
 		}
+	}
+
+	/// The `400` for a path in a strict url space that stops short of this
+	/// route ([`RouteTree::incomplete`]), so `secrets/get` answers that it
+	/// takes a `:name` rather than not found. A param refused whatever the
+	/// path, a positional spelled as a flag among them, is named instead.
+	pub(crate) fn missing_positional(&self, parts: &RequestParts) -> HttpError {
+		let refusal = self
+			.params
+			.refusal(parts, ParamsValidation::Strict)
+			.unwrap_or_else(|| {
+				let positionals = self
+					.params
+					.path_params()
+					.iter()
+					.map(|param| format!("\n{}", param.meta.summary()))
+					.collect::<String>();
+				format!("the route is `{}`{positionals}", self.path)
+			});
+		HttpError::bad_request(format!("{refusal}\n{}\n", self.help_hint()))
 	}
 }
 
@@ -167,6 +188,46 @@ mod test {
 			.xpect_contains("unknown route `depoy`, did you mean `deploy`?")
 			.xpect_contains("`--help`");
 		send(&mut world, root, "nonesuch")
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	/// Stands in for a command taking a positional.
+	#[action(exchange)]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn Fetch(
+		/// The record to fetch.
+		#[param(path)]
+		name: String,
+	) -> Result<String> {
+		Ok(name)
+	}
+
+	/// A command missing its positional says what it takes, and where the
+	/// positional was spelled as a flag says that, rather than answering that
+	/// the command is not found. A folder of commands still is.
+	#[beet_core::test]
+	async fn names_a_missing_positional() {
+		let mut world = router_world();
+		let root = world
+			.spawn((CliServer::default(), children![(Router, children![(
+				PathPartial::new("records"),
+				children![route::new("get", Fetch)]
+			)])]))
+			.flush();
+		for (args, expected) in [
+			("records/get", "the route is `records/get/:name`"),
+			("records/get", "The record to fetch."),
+			("records/get", "`records/get --help`"),
+			("records/get --name=ada", "`--name` is positional"),
+		] {
+			let response = send(&mut world, root, args).await;
+			response.status().xpect_eq(StatusCode::BAD_REQUEST);
+			response.text().await.unwrap().xpect_contains(expected);
+		}
+		send(&mut world, root, "records")
 			.await
 			.status()
 			.xpect_eq(StatusCode::NOT_FOUND);

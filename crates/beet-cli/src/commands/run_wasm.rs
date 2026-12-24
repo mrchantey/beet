@@ -236,7 +236,7 @@ async fn run_deno(
 	let mut deno_args = vec![
 		"--allow-read".to_string(),
 		// `FsStore` is cross-platform and writes through the runner's fs globals
-		// (`Deno.writeFileSync`/`ensureDirSync`), so its `insert`/`store_create`
+		// (`Deno.writeFileSync`/`Deno.mkdirSync`), so its `insert`/`store_create`
 		// need write access under the runner.
 		"--allow-write".to_string(),
 		"--allow-net".to_string(),
