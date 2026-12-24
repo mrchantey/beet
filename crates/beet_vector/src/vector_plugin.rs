@@ -20,7 +20,7 @@ use crate::prelude::*;
 /// ([`OggOpusRenderer`]). With `player` it shows each running action's cues
 /// as [`Subtitles`] and plays a [`StaticPlayer`] and an [`InstancePlayer`]
 /// live on a runtime's surface ([`BakedPlayer`]). With `graph` it draws each
-/// [`NetworkView`].
+/// [`NetworkView`], [`StockFlowView`], [`CausalLoopView`] and [`InfluenceView`].
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -58,9 +58,14 @@ impl Plugin for VectorPlugin {
 			PathShape,
 			TextShape,
 		)>();
-		// networks of a document's own entities
+		// figures of a document's own entities
 		#[cfg(feature = "graph")]
-		app.install_types::<NetworkView>();
+		app.install_types::<(
+			NetworkView,
+			StockFlowView,
+			CausalLoopView,
+			InfluenceView,
+		)>();
 		// tweens, played live on their clock
 		#[cfg(feature = "action")]
 		{

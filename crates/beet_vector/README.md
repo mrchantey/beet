@@ -53,6 +53,16 @@ beet render <package> --document=dot.bsx --accept=image/png --interval=200ms > s
 - **Every choice is an address**: `NetworkState` is a prop, `RequestProps` reads it from the page's query, and each thing drawn links to another. The links are written by `RequestPropsBinding`, which any document can link to itself with.
 - **`ComponentField`** (`beet_core`) reads a component's field by name, ie `Tie.since`, for any view over components it is told of.
 
+### Stocks, loops and influence
+
+Three more figures read a document's entities the same way, each a picture beside the same said as text. [How to draw stocks, flows and loops](https://beet.org/docs/how-to/system-diagrams) builds one of each.
+
+| tag | draws | never |
+| --- | --- | --- |
+| `<StockFlowView/>` | stocks, the flows between them and across the boundary, and what each should close at over a period (`Balance`) | reads an unknown as zero, puts a difference down to a flow, or converts a unit |
+| `<CausalLoopView/>` | what moves what, which way and how late, and each loop that makes (`LinkLoop`), competing explanations side by side | names a loop a sign of which is unknown |
+| `<InfluenceView/>` | who can approve, fund, block or shape one decision | takes a perceived power, or one whose basis nobody says, for a formal one |
+
 ## Actions
 
 Each acts on the entity its `ActionOf` names and passes when it is over, so all compose with `Sequence`, `Parallel`, `Race` and `Repeat`.
@@ -125,7 +135,7 @@ With none the crate is `no_std` and holds the svg values and `BakedTimeline`, on
 | feature | adds | umbrella |
 | --- | --- | --- |
 | `ui` | shapes, paints | `vector` |
-| `graph` | `NetworkView` | `vector_graph` |
+| `graph` | `NetworkView`, `StockFlowView`, `CausalLoopView`, `InfluenceView` | `vector_graph` |
 | `action` | tweens, the live player, the baker | with `action` |
 | `raster` | frames, sheets, `image/png` | `vector_raster` |
 | `animated_svg` | `image/svg+xml` | `vector_animated_svg` |

@@ -1,6 +1,5 @@
 //! [`NetworkState`], what a network's user chose to see.
 use crate::prelude::*;
-use beet_net::prelude::*;
 
 /// What a [`NetworkView`]'s user chose to see, each thing named by its key:
 /// a node's name as a slug (`ada-lee`), a link's ends and kind
@@ -74,57 +73,9 @@ impl NetworkState {
 	}
 }
 
-/// Where a [`NetworkView`]'s links lead: the page it is on, asked for again
-/// with another [`NetworkState`].
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct NetworkAddress {
-	/// What the page's address is written from.
-	binding: RequestPropsBinding,
-	/// The props the page was built with, an object.
-	props: Map,
-	/// Which of them is the view's state.
-	prop: SmolStr,
-}
-
-impl NetworkAddress {
-	/// The page `view` is on, its state the `prop` of its document, `None`
-	/// where no address sets it, so a link would change nothing.
-	pub fn of(world: &World, view: Entity, prop: &SmolStr) -> Option<Self> {
-		let page = world.entity(Self::page(world, view)?);
-		let binding = page.get::<RequestPropsBinding>()?;
-		let Some(Props(Value::Map(props))) = page.get::<Props>() else {
-			return None;
-		};
-		binding.reads(prop).then(|| Self {
-			binding: binding.clone().with_absent(prop, Self::value(&default())),
-			props: props.clone(),
-			prop: prop.clone(),
-		})
-	}
-
-	/// The nearest instance `view` is within that a request built.
-	pub fn page(world: &World, view: Entity) -> Option<Entity> {
-		AncestorQuery::world_lineage(world, view)
-			.into_iter()
-			.find(|entity| {
-				world.entity(*entity).contains::<RequestPropsBinding>()
-			})
-	}
-
-	/// The link opening `state`, relative to the page and scrolled to the
-	/// view.
-	pub fn href(&self, state: &NetworkState) -> String {
-		let mut props = self.props.clone();
-		props.0.insert(self.prop.clone(), Self::value(state));
-		let params = self
-			.binding
-			.params(&Value::Map(props))
-			.expect("both props are objects");
-		format!("?{}#{}", params.to_query(), Self::id(&self.prop))
-	}
-
-	/// `state` as the prop holds it.
-	fn value(state: &NetworkState) -> Value {
+impl From<&NetworkState> for Value {
+	/// The state as its prop holds it.
+	fn from(state: &NetworkState) -> Self {
 		let open = state.open.iter().map(|open| Value::Str(open.clone()));
 		value!({
 			"select": state.select.clone(),
@@ -133,7 +84,4 @@ impl NetworkAddress {
 			"without": state.without.clone(),
 		})
 	}
-
-	/// The id a view whose state is `prop` is scrolled to by.
-	pub fn id(prop: &str) -> String { format!("network-{prop}") }
 }

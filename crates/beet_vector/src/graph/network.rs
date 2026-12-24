@@ -1,4 +1,5 @@
 //! [`Network`], a [`NetworkView`]'s nodes and links as read from the world.
+use super::relation_reader::*;
 use crate::prelude::*;
 use bevy::ecs::component::ComponentId;
 use bevy::ecs::world::EntityRef;
@@ -26,6 +27,8 @@ pub(super) struct NetworkNode {
 	pub group: Option<SmolStr>,
 	/// Each of [`NetworkView::detail`] it holds.
 	pub detail: Vec<NetworkDetail>,
+	/// Which of [`NetworkView::nodes`] makes it one, the first it holds.
+	pub component: usize,
 }
 
 /// An entity holding one of [`NetworkView::links`], between two nodes.
@@ -43,6 +46,8 @@ pub(super) struct NetworkLink {
 	pub certainty: Option<SmolStr>,
 	/// Each of [`NetworkView::detail`] it holds.
 	pub detail: Vec<NetworkDetail>,
+	/// What it says of each further field asked of it.
+	pub said: Vec<Option<SmolStr>>,
 }
 
 /// One field shown of whatever is selected, its name and its text.
@@ -52,14 +57,6 @@ pub(super) struct NetworkDetail {
 	pub name: SmolStr,
 	/// Its value.
 	pub text: SmolStr,
-}
-
-/// A relationship drawn as a link.
-struct Relation {
-	id: ComponentId,
-	reflect: ReflectRelationship,
-	/// Its name in words, a link's kind where no field says it.
-	words: SmolStr,
 }
 
 /// What [`Network::read`] reads with, resolved once for all its entities.
@@ -73,8 +70,9 @@ struct NetworkReader {
 	kind: Option<ComponentReader>,
 	certainty: Option<ComponentReader>,
 	detail: Vec<(SmolStr, ComponentReader)>,
-	/// The trees read: the view's own and each its lookups pass through.
-	reach: Vec<Entity>,
+	/// The further fields read of a link.
+	said: Vec<Option<ComponentReader>>,
+	reach: Reach,
 }
 
 impl Network {
@@ -82,7 +80,7 @@ impl Network {
 	pub const UNKNOWN: SmolStr = SmolStr::new_static("unknown");
 
 	/// Reads what `view`, on `entity`, names, answering it and every
-	/// component it read.
+	/// component it read, each link with what it says of the fields `said`.
 	///
 	/// # Errors
 	/// Errors where the view names a type nothing registers, or a
@@ -91,14 +89,15 @@ impl Network {
 		world: &mut World,
 		entity: Entity,
 		view: &NetworkView,
+		said: &[&Option<ComponentField>],
 	) -> Result<(Self, Vec<ComponentId>)> {
-		let reader = NetworkReader::new(world, entity, view)?;
+		let reader = NetworkReader::new(world, entity, view, said)?;
 		let watched = reader.watched();
 		let held = reader
 			.nodes
 			.iter()
 			.chain(reader.links.iter().map(|link| &link.id))
-			.map(|id| Self::holding(world, *id))
+			.map(|id| Reach::holding(world, *id))
 			.collect::<Vec<_>>();
 		let (nodes, links) = held.split_at(reader.nodes.len());
 		let world = &*world;
@@ -106,10 +105,14 @@ impl Network {
 		// nodes, each once however many of the components it holds
 		let mut index = HashMap::<Entity, usize>::default();
 		let mut found = Vec::new();
-		for node in nodes.iter().flatten() {
-			if reader.reaches(world, *node) && !index.contains_key(node) {
-				index.insert(*node, 0);
-				found.push((*node, reader.node(world, world.entity(*node))));
+		for (component, nodes) in nodes.iter().enumerate() {
+			for node in nodes {
+				if reader.reach.holds(world, *node) && !index.contains_key(node)
+				{
+					index.insert(*node, 0);
+					let held = world.entity(*node);
+					found.push((*node, reader.node(world, held, component)));
+				}
 			}
 		}
 		found.sort_by(|(_, a), (_, b)| {
@@ -133,17 +136,17 @@ impl Network {
 					None => Some(*holder),
 				};
 				let source =
-					source.and_then(|end| Self::node_of(world, end, &index));
+					source.and_then(|end| Reach::part_of(world, end, &index));
 				let target = relation
 					.reflect
 					.target(link)
-					.and_then(|end| Self::node_of(world, end, &index));
+					.and_then(|end| Reach::part_of(world, end, &index));
 				match (source, target) {
 					(Some(source), Some(target)) => found.push(
 						reader.link(world, link, relation, source, target),
 					),
 					// a link wholly elsewhere is no part of this picture
-					(None, None) if !reader.reaches(world, *holder) => {}
+					(None, None) if !reader.reach.holds(world, *holder) => {}
 					_ => loose += 1,
 				}
 			}
@@ -158,13 +161,14 @@ impl Network {
 			.into();
 		}
 		found.sort_by(|a, b| {
-			(a.source, a.target, &a.kind, &a.certainty, &a.detail).cmp(&(
-				b.source,
-				b.target,
-				&b.kind,
-				&b.certainty,
-				&b.detail,
-			))
+			let told = |link: &NetworkLink| {
+				(link.source, link.target, link.kind.clone())
+			};
+			told(a)
+				.cmp(&told(b))
+				.then_with(|| a.certainty.cmp(&b.certainty))
+				.then_with(|| a.detail.cmp(&b.detail))
+				.then_with(|| a.said.cmp(&b.said))
 		});
 		Self::part_keys(found.iter_mut().map(|link| &mut link.key), '~');
 		let network = Self {
@@ -213,31 +217,6 @@ impl Network {
 			*key = free;
 		}
 	}
-
-	/// Every entity of `world` holding `id`.
-	fn holding(world: &mut World, id: ComponentId) -> Vec<Entity> {
-		QueryBuilder::<Entity>::new(world)
-			.with_id(id)
-			.build()
-			.iter(world)
-			.collect()
-	}
-
-	/// The node `end` is, or is a part of.
-	fn node_of(
-		world: &World,
-		end: Entity,
-		index: &HashMap<Entity, usize>,
-	) -> Option<usize> {
-		let mut current = Some(end);
-		while let Some(entity) = current {
-			if let Some(node) = index.get(&entity) {
-				return Some(*node);
-			}
-			current = world.get::<ChildOf>(entity).map(ChildOf::parent);
-		}
-		None
-	}
 }
 
 impl NetworkReader {
@@ -246,6 +225,7 @@ impl NetworkReader {
 		world: &mut World,
 		entity: Entity,
 		view: &NetworkView,
+		said: &[&Option<ComponentField>],
 	) -> Result<Self> {
 		let mut reader = |field: &Option<ComponentField>| {
 			field.as_ref().map(|field| field.reader(world)).transpose()
@@ -259,6 +239,10 @@ impl NetworkReader {
 		let group = reader(&view.group)?;
 		let kind = reader(&view.kind)?;
 		let certainty = reader(&view.certainty)?;
+		let said = said
+			.iter()
+			.map(|field| reader(field))
+			.collect::<Result<Vec<_>>>()?;
 		let mut nodes = Vec::new();
 		for name in &view.nodes {
 			nodes.push(ComponentField::parse(name)?.reader(world)?.id());
@@ -285,7 +269,8 @@ impl NetworkReader {
 			kind,
 			certainty,
 			detail,
-			reach: AncestorQuery::world_lineage(world, entity),
+			said,
+			reach: Reach::of(world, entity),
 		}
 		.xok()
 	}
@@ -310,37 +295,33 @@ impl NetworkReader {
 				.map(ComponentReader::id),
 			)
 			.chain(self.detail.iter().map(|(_, reader)| reader.id()))
+			.chain(self.said.iter().flatten().map(ComponentReader::id))
 			.collect::<HashSet<_>>()
 			.into_iter()
 			.collect()
 	}
 
-	/// Whether `entity` is in one of the trees read: beneath an entity the
-	/// view's own lookups pass through, never beneath another page's.
-	fn reaches(&self, world: &World, entity: Entity) -> bool {
-		let mut current = Some(entity);
-		while let Some(entity) = current {
-			if self.reach.contains(&entity) {
-				return true;
-			}
-			current = world.get::<ChildOf>(entity).map(ChildOf::parent);
-		}
-		false
-	}
-
 	/// The node `entity` is.
-	fn node(&self, world: &World, entity: EntityRef) -> NetworkNode {
-		let label = Self::text(world, &self.label, entity)
+	fn node(
+		&self,
+		world: &World,
+		entity: EntityRef,
+		component: usize,
+	) -> NetworkNode {
+		let label = self
+			.label
+			.text(world, entity)
 			.unwrap_or_else(|| "unnamed".into());
-		let key = Self::text(world, &self.key, entity);
+		let key = self.key.text(world, entity);
 		NetworkNode {
 			key: match Network::slug(key.as_ref().unwrap_or(&label)) {
 				key if key.is_empty() => "node".into(),
 				key => key,
 			},
 			label,
-			group: Self::text(world, &self.group, entity),
+			group: self.group.text(world, entity),
 			detail: self.detail(world, entity),
+			component,
 		}
 	}
 
@@ -357,15 +338,23 @@ impl NetworkReader {
 			key: default(),
 			source,
 			target,
-			kind: Self::text(world, &self.kind, entity)
+			kind: self
+				.kind
+				.text(world, entity)
 				.map(|kind| field_name_ext::words(&kind))
 				.unwrap_or_else(|| relation.words.clone()),
 			certainty: self.certainty.as_ref().map(|_| {
-				Self::text(world, &self.certainty, entity)
+				self.certainty
+					.text(world, entity)
 					.map(|certainty| field_name_ext::words(&certainty))
 					.unwrap_or(Network::UNKNOWN)
 			}),
 			detail: self.detail(world, entity),
+			said: self
+				.said
+				.iter()
+				.map(|reader| reader.text(world, entity))
+				.collect(),
 		}
 	}
 
@@ -381,44 +370,5 @@ impl NetworkReader {
 				})
 			})
 			.collect()
-	}
-
-	/// What `reader` reads of `entity` as text, `None` for nothing written.
-	fn text(
-		world: &World,
-		reader: &Option<ComponentReader>,
-		entity: EntityRef,
-	) -> Option<SmolStr> {
-		let text = reader.as_ref()?.read(world, entity)?.to_string();
-		let text = text.trim();
-		(!text.is_empty()).then(|| text.into())
-	}
-}
-
-impl Relation {
-	/// The relationship `name` names.
-	fn new(world: &mut World, name: &str) -> Result<Self> {
-		let types = world.resource::<AppTypeRegistry>().clone();
-		let registry = types.read();
-		let registration = ReflectName::new(name)
-			.carried_registration(&registry)
-			.ok_or_else(|| {
-				bevyhow!("`{name}` names a relationship nothing registers")
-			})?;
-		let (Some(component), Some(reflect)) = (
-			registration.data::<ReflectComponent>(),
-			registration.data::<ReflectRelationship>(),
-		) else {
-			bevybail!(
-				"`{name}` is no relationship, or its type does not reflect as \
-				 one: `#[reflect(Component, Relationship)]`"
-			);
-		};
-		Self {
-			id: component.register_component(world),
-			reflect: reflect.clone(),
-			words: field_name_ext::words(&ReflectName::new(name).short()),
-		}
-		.xok()
 	}
 }

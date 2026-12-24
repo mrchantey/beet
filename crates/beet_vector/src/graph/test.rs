@@ -386,19 +386,25 @@ fn reads_as_a_list_in_a_terminal() {
 	let mut world = with_types((CharcellPlugin, VectorPlugin).into_world());
 	let page = three(&mut world);
 	draw(&mut world, page, view());
-	CharcellRenderer
+	let text = CharcellRenderer
 		.render(&mut RenderContext::new(
 			&mut world,
 			page,
 			&RequestParts::get("/").with_accept(MediaType::Charcell),
 		))
 		.unwrap()
-		.to_string()
+		.to_string();
+	text.as_str()
 		.xpect_contains("Who knows whom 3 nodes and 3 links.")
 		.xpect_contains("lent to Bo, said by one")
 		.xpect_contains("Cy, no links")
 		.xnot()
 		.xpect_contains("network");
+	// none of the picture's words are read as prose above it
+	text.lines()
+		.filter(|line| line.trim() == "lent to")
+		.count()
+		.xpect_eq(0);
 }
 
 /// A network is a picture by itself, its lines, tones and words written into
@@ -435,8 +441,8 @@ fn links_to_each_view_of_itself() {
 		..view()
 	})
 	.xref()
-	.xpect_contains(r#"id="network-view""#)
-	.xpect_contains(r##"href="?lang=en&amp;view.select=ada#network-view""##)
+	.xpect_contains(r#"id="figure-view""#)
+	.xpect_contains(r##"href="?lang=en&amp;view.select=ada#figure-view""##)
 	.xpect_contains("<strong>Ada lent to Bo, said by one</strong>")
 	.xpect_contains(r#"<a href="https://example.com/minutes">"#)
 	// the picture is no second stop for a keyboard or a reader
@@ -472,7 +478,7 @@ fn follows_what_it_reads() {
 	// a page given its address after it was drawn
 	ask(&mut world, page, "");
 	html(&mut world, page)
-		.xpect_contains(r##"href="?view.select=ada#network-view""##);
+		.xpect_contains(r##"href="?view.select=ada#figure-view""##);
 }
 
 /// A document declares a network and takes its view as a prop, the whole

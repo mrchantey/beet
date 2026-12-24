@@ -1,9 +1,10 @@
 //! [`NetworkDraw`], a network's picture, detail and list as entities beneath
 //! its view.
+use super::figure_style::*;
+use super::figure_tag::*;
 use super::network::*;
 use super::network_picture::*;
-use super::network_state::NetworkAddress;
-use super::network_style::*;
+use super::view_address::ViewAddress;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 
@@ -20,149 +21,19 @@ pub(super) struct NetworkDraw<'a> {
 	/// What falls apart with a node gone.
 	what_if: Option<WhatIf>,
 	/// Where a link leads, `None` where nothing reads an address.
-	address: Option<NetworkAddress>,
+	address: Option<ViewAddress>,
 	/// Every kind, in the order they take their colors and arrowheads.
 	kinds: Vec<SmolStr>,
 	/// Every certainty but unknown, the surest first.
 	certainties: Vec<SmolStr>,
 }
 
-/// An element being built, and the world it is in.
-struct Tag<'w> {
-	world: &'w mut World,
-	entity: Entity,
-}
-
-impl Tag<'_> {
-	/// A child holding `bundle`, itself answered for more to go in.
-	fn child(&mut self, bundle: impl Bundle) -> Tag<'_> {
-		let entity = self.world.spawn((bundle, ChildOf(self.entity))).id();
-		Tag {
-			world: self.world,
-			entity,
-		}
-	}
-
-	/// A child element of `tag`.
-	fn tag(&mut self, tag: &'static str) -> Tag<'_> {
-		self.child(Element::new(tag))
-	}
-
-	/// Text in it.
-	fn text(&mut self, text: impl Into<SmolStr>) -> &mut Self {
-		self.child(Value::str(text));
-		self
-	}
-
-	/// The attribute `key`.
-	fn attribute(&mut self, key: &'static str, value: impl Into<Value>) {
-		self.world.spawn((
-			AttributeOf::new(self.entity),
-			Attribute::new(key),
-			value.into(),
-		));
-	}
-
-	/// The classes `classes`.
-	fn classes(self, classes: impl IntoIterator<Item = ClassName>) -> Self {
-		let classes = Classes::new(classes);
-		self.world.entity_mut(self.entity).insert(classes);
-		self
-	}
-}
-
-/// How a box is drawn: the lines of words in it and its size.
-struct MarkBox {
-	lines: Vec<String>,
-	note: Option<String>,
-	size: Vec2,
-	/// Its size without the note.
-	bare: Vec2,
-}
-
-impl MarkBox {
-	/// How many characters a line of a name holds.
-	const LINE: usize = 20;
-	/// How far apart lines are.
-	const LEADING: f32 = 15.;
-
-	/// A box holding `label`, over two lines at most, and a smaller `note`.
-	fn new(label: &str, note: Option<String>) -> Self {
-		let mut lines = vec![String::new()];
-		for word in label.split_whitespace() {
-			let line = lines.last_mut().expect("begins with one");
-			let length = line.chars().count() + word.chars().count();
-			match !line.is_empty() && length >= Self::LINE {
-				true => lines.push(word.into()),
-				false => {
-					if !line.is_empty() {
-						line.push(' ');
-					}
-					line.push_str(word);
-				}
-			}
-		}
-		if lines.len() > 2 {
-			lines.truncate(2);
-			lines[1].push('…');
-		}
-		for line in &mut lines {
-			if line.chars().count() > Self::LINE + 4 {
-				*line =
-					line.chars().take(Self::LINE + 2).chain(['…']).collect();
-			}
-		}
-		let bare = Vec2::new(
-			lines
-				.iter()
-				.map(|line| Self::width(line, 13.))
-				.fold(28., f32::max)
-				+ 20.,
-			lines.len() as f32 * Self::LEADING + 14.,
-		);
-		Self {
-			size: note.as_ref().map_or(bare, |note| {
-				Vec2::new(
-					bare.x.max(Self::width(note, 11.) + 20.),
-					bare.y + Self::LEADING,
-				)
-			}),
-			bare,
-			lines,
-			note,
-		}
-	}
-
-	/// About how wide `text` is at `size`, with no font to measure it by: a
-	/// little over the common faces, so a word never leaves its box.
-	fn width(text: &str, size: f32) -> f32 {
-		text.chars()
-			.map(|char| match char {
-				'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | ' ' | '.' | ','
-				| '\'' | '(' | ')' | '-' | ':' | '|' => 0.36,
-				'm' | 'w' | 'M' | 'W' | '@' | '%' | '…' => 0.92,
-				char if char.is_uppercase() => 0.7,
-				char if char.is_ascii()
-					|| char.is_alphabetic() && char < '\u{1100}' =>
-				{
-					0.58
-				}
-				_ => 1.,
-			})
-			.sum::<f32>()
-			* size
-	}
-}
-
 impl<'a> NetworkDraw<'a> {
 	/// The most lines a word is written on, past which they would cover one
 	/// another, each still named in the list and told by its arrowhead.
 	const MAX_WORDS: usize = 60;
-	/// The room around the picture.
-	const MARGIN: f32 = 12.;
 
-	/// Draws `network` beneath `entity`, the `view` it was read by,
-	/// answering what it spawned.
+	/// Draws `network` beneath `entity`, the `view` it was read by.
 	///
 	/// # Errors
 	/// Errors where a line is no path, ie a place that is no number.
@@ -171,7 +42,7 @@ impl<'a> NetworkDraw<'a> {
 		entity: Entity,
 		view: &'a NetworkView,
 		network: &'a Network,
-	) -> Result<Vec<Entity>> {
+	) -> Result {
 		let picture = NetworkPicture::new(network, view);
 		let kinds = network
 			.links
@@ -199,21 +70,18 @@ impl<'a> NetworkDraw<'a> {
 		let draw = Self {
 			selection: picture.select(network, &view.view.select),
 			what_if: WhatIf::new(network, &view.view.without),
-			address: NetworkAddress::of(world, entity, &view.prop),
+			address: ViewAddress::of(
+				world,
+				entity,
+				&view.prop,
+				&NetworkState::default(),
+			),
 			kinds: kinds.into_iter().collect(),
 			certainties,
 			view,
 			network,
 			picture,
 		};
-		if draw.address.is_some() {
-			ElementWorldMut::new(world.entity_mut(entity)).set_attribute_with(
-				"id",
-				NetworkAddress::id(&view.prop),
-				Derived,
-			);
-		}
-		let before = children_of(world, entity);
 		let mut figure = Tag { world, entity };
 		draw.caption(&mut figure);
 		if !draw.network.nodes.is_empty() {
@@ -221,15 +89,7 @@ impl<'a> NetworkDraw<'a> {
 			draw.detail(&mut figure);
 			draw.list(&mut figure);
 		}
-		world.flush();
-		let parts = children_of(world, entity)
-			.into_iter()
-			.filter(|child| !before.contains(child))
-			.collect::<Vec<_>>();
-		for part in &parts {
-			world.entity_mut(*part).insert(Derived);
-		}
-		parts.xok()
+		Ok(())
 	}
 
 	/// The title, how much is shown and what is not.
@@ -405,7 +265,7 @@ impl<'a> NetworkDraw<'a> {
 			.zip(&boxes)
 			.map(|(place, held)| Rect::from_center_size(*place, held.size))
 			.collect::<Vec<_>>();
-		let routes = self.routes(&places);
+		let routes = LinkRoute::fan(graph.links(), &places);
 
 		// each word on the middle of its line, one from a node to itself
 		// beside it, where it would cover the whole of it
@@ -438,17 +298,10 @@ impl<'a> NetworkDraw<'a> {
 			.fold(bounds.width(), f32::max);
 		let height = bounds.height()
 			+ legend.last().map_or(0., |entry| entry.place.y + 28.);
-		let size = Vec2::new(width, height) + Vec2::splat(Self::MARGIN * 2.);
-		let size = size.ceil();
-		let mut svg = figure.child(ShapeView {
-			size,
-			min: Some((bounds.min - Vec2::splat(Self::MARGIN)).floor()),
-		});
-		// what it shows is in the list, which a reader and a keyboard walk
-		svg.attribute("aria-hidden", "true");
-		svg.attribute("width", size.x.to_string());
-		svg.attribute("height", size.y.to_string());
-		let mut svg = svg.classes([network_classes::PICTURE]);
+		let mut svg = figure.picture(Rect::from_corners(
+			bounds.min,
+			bounds.min + Vec2::new(width, height),
+		));
 
 		for (area, group) in layout.clusters.iter().zip(&open) {
 			self.cluster(&mut svg, *area, &self.picture.groups[*group]);
@@ -463,19 +316,10 @@ impl<'a> NetworkDraw<'a> {
 		}
 		if self.picture.ties.len() <= Self::MAX_WORDS {
 			for (tie, area) in self.picture.ties.iter().zip(&words) {
-				let mut word = svg.child((
-					TextShape {
-						text: self.tie_word(tie),
-					},
-					Transform::from_translation(
-						(area.center() + Vec2::new(0., 4.)).extend(0.),
-					),
-				));
-				word.attribute("paint-order", "stroke");
-				word.classes(
-					[network_classes::WORD]
-						.into_iter()
-						.chain(self.tie_state(tie)),
+				svg.word(
+					self.tie_word(tie),
+					area.center(),
+					self.tie_state(tie),
 				);
 			}
 		}
@@ -526,52 +370,11 @@ impl<'a> NetworkDraw<'a> {
 		})
 	}
 
-	/// The line each tie is drawn along: those between one pair bowed apart,
-	/// and those from a node to itself around its corner.
-	fn routes(&self, places: &[Rect]) -> Vec<LinkRoute> {
-		let pair = |tie: &Tie| {
-			(tie.source.min(tie.target), tie.source.max(tie.target))
-		};
-		let mut held = BTreeMap::<(usize, usize), usize>::new();
-		for tie in &self.picture.ties {
-			*held.entry(pair(tie)).or_default() += 1;
-		}
-		let mut drawn = BTreeMap::<(usize, usize), usize>::new();
-		self.picture
-			.ties
-			.iter()
-			.map(|tie| {
-				let pair = pair(tie);
-				let turn = drawn.entry(pair).or_default();
-				let index = *turn;
-				*turn += 1;
-				if tie.source == tie.target {
-					return LinkRoute::around(places[tie.source], index);
-				}
-				let middle = (held[&pair] - 1) as f32 / 2.;
-				let bend = (index as f32 - middle) * LinkRoute::SPREAD;
-				// a link back bends the other way about the same line
-				let side = if tie.source < tie.target { 1. } else { -1. };
-				LinkRoute::between(
-					places[tie.source],
-					places[tie.target],
-					bend * side,
-				)
-			})
-			.collect()
-	}
-
 	/// The area of an open group, its name leading to it closed.
 	fn cluster(&self, svg: &mut Tag, area: Rect, group: &NodeGroup) {
-		svg.child((
-			RectShape {
-				half_size: area.half_size(),
-				round: 10.,
-			},
-			Transform::from_translation(area.center().extend(0.)),
-		))
-		.classes([network_classes::CLUSTER]);
-		let mut anchor = self.anchor(svg, &self.view.view.toggling(&group.key));
+		svg.rect(area.center(), area.size(), 10., [network_classes::CLUSTER]);
+		let mut anchor =
+			svg.anchor(self.href(&self.view.view.toggling(&group.key)));
 		anchor
 			.child((
 				TextShape {
@@ -611,7 +414,8 @@ impl<'a> NetworkDraw<'a> {
 			.into_iter()
 			.chain(gone.then_some(network_classes::GONE))
 			.collect::<Vec<_>>();
-		let mut anchor = self.anchor(svg, &self.view.view.selecting(&tie.key));
+		let mut anchor =
+			svg.anchor(self.href(&self.view.view.selecting(&tie.key)));
 		anchor.tag("title").text(self.tie_words(tie));
 		self.line(&mut anchor, route, kind, certainty, state)
 	}
@@ -638,7 +442,6 @@ impl<'a> NetworkDraw<'a> {
 			)));
 		}
 		let mut line = classes.clone();
-		line.push(network_classes::LINK);
 		if let Some(certainty) = certainty {
 			line.push(dash_class(
 				self.certainties.iter().position(|held| held == certainty),
@@ -648,21 +451,8 @@ impl<'a> NetworkDraw<'a> {
 				Network::slug(certainty)
 			)));
 		}
-		parent
-			.child(PathShape {
-				data: route.path()?,
-			})
-			.classes(line);
-		classes.push(network_classes::ARROW);
-		if shape.is_open() {
-			classes.push(network_classes::ARROW_OPEN);
-		}
-		parent
-			.child(PathShape {
-				data: route.arrow(shape)?,
-			})
-			.classes(classes);
-		Ok(())
+		parent.line(route, line)?;
+		parent.arrow(route, shape, classes)
 	}
 
 	/// A box and the words in it.
@@ -703,7 +493,7 @@ impl<'a> NetworkDraw<'a> {
 		{
 			classes.push(network_classes::GONE);
 		}
-		let mut anchor = self.anchor(svg, &state);
+		let mut anchor = svg.anchor(self.href(&state));
 		anchor.tag("title").text(name);
 		let center = area.center();
 		// a group is drawn as a stack
@@ -712,42 +502,15 @@ impl<'a> NetworkDraw<'a> {
 			.into_iter()
 			.chain([Vec2::ZERO]);
 		for offset in behind {
-			anchor
-				.child((
-					RectShape {
-						half_size: area.half_size(),
-						round: 8.,
-					},
-					Transform::from_translation((center + offset).extend(0.)),
-				))
-				.classes(classes.iter().cloned().chain([class.clone()]));
+			anchor.rect(
+				center + offset,
+				area.size(),
+				8.,
+				classes.iter().cloned().chain([class.clone()]),
+			);
 		}
-		let rows = held.lines.len() + held.note.is_some() as usize;
-		let first = center.y - (rows - 1) as f32 * MarkBox::LEADING / 2. + 4.5;
 		let state = self.mark_state(mark);
-		for (row, (line, is_note)) in held
-			.lines
-			.iter()
-			.map(|line| (line, false))
-			.chain(held.note.iter().map(|note| (note, true)))
-			.enumerate()
-		{
-			anchor
-				.child((
-					TextShape { text: line.into() },
-					Transform::from_xyz(
-						center.x,
-						first + row as f32 * MarkBox::LEADING,
-						0.,
-					),
-				))
-				.classes(
-					[network_classes::TEXT]
-						.into_iter()
-						.chain(is_note.then_some(network_classes::NOTE))
-						.chain(state.iter().cloned()),
-				);
-		}
+		anchor.lines(held, center, state);
 	}
 
 	/// The marks selected: a node's own or the group holding it, and both
@@ -938,7 +701,7 @@ impl<'a> NetworkDraw<'a> {
 				{
 					heading.text(format!(" {}: {group}", field.words()));
 				}
-				Self::fields(&mut section, &node.detail);
+				section.fields(&node.detail);
 				let mut actions = section.tag("p");
 				match self.picture.around == Some(*index) {
 					true => self.action(
@@ -973,7 +736,7 @@ impl<'a> NetworkDraw<'a> {
 					.tag("p")
 					.tag("strong")
 					.text(self.link_words(link, None));
-				Self::fields(&mut section, &link.detail);
+				section.fields(&link.detail);
 			}
 			Selection::Tie(index) => {
 				let tie = &self.picture.ties[*index];
@@ -1003,38 +766,10 @@ impl<'a> NetworkDraw<'a> {
 		}
 	}
 
-	/// Each field held, its name and its value, an address as a link to it.
-	fn fields(section: &mut Tag, detail: &[NetworkDetail]) {
-		if detail.is_empty() {
-			return;
-		}
-		let mut list = section.tag("dl");
-		for field in detail {
-			list.tag("dt").text(field.name.clone());
-			let mut value = list.tag("dd");
-			let is_address = ["https://", "http://"]
-				.iter()
-				.any(|scheme| field.text.starts_with(scheme));
-			match is_address {
-				true => {
-					let mut anchor = value.tag("a");
-					anchor.attribute("href", field.text.clone());
-					anchor.text(field.text.clone());
-				}
-				false => {
-					value.text(field.text.clone());
-				}
-			}
-		}
-	}
-
 	/// What the picture shows as words: each node drawn with its links, and
 	/// each group with its count and its links to others.
 	fn list(&self, figure: &mut Tag) {
-		let mut details =
-			figure.tag("details").classes([network_classes::LIST]);
-		details.attribute("open", "");
-		details.tag("summary").text("The same as a list");
+		let mut details = figure.said();
 		let mut list = details.tag("ul");
 		let state = &self.view.view;
 		for (index, mark) in self.picture.marks.iter().enumerate() {
@@ -1161,19 +896,14 @@ impl<'a> NetworkDraw<'a> {
 		}
 	}
 
+	/// The link to `state`, `None` where nothing reads an address.
+	fn href(&self, state: &NetworkState) -> Option<String> {
+		self.address.as_ref().map(|address| address.href(state))
+	}
+
 	/// `words` as a link to `state`, or alone where nothing reads an address.
 	fn link(&self, parent: &mut Tag, state: &NetworkState, words: &str) {
-		match &self.address {
-			Some(address) => {
-				let href = address.href(state);
-				let mut anchor = parent.tag("a");
-				anchor.attribute("href", href);
-				anchor.text(words);
-			}
-			None => {
-				parent.text(words);
-			}
-		}
+		parent.link(self.href(state), words);
 	}
 
 	/// A link to `state` that `words` tells to follow, nothing where nothing
@@ -1182,21 +912,6 @@ impl<'a> NetworkDraw<'a> {
 		if self.address.is_some() {
 			parent.text(" ");
 			self.link(parent, state, words);
-		}
-	}
-
-	/// What a part of the picture is drawn in: a link to `state`, outside
-	/// the keyboard's walk since the list holds the same, or a plain group.
-	fn anchor<'t>(&self, svg: &'t mut Tag, state: &NetworkState) -> Tag<'t> {
-		match &self.address {
-			Some(address) => {
-				let href = address.href(state);
-				let mut anchor = svg.tag("a");
-				anchor.attribute("href", href);
-				anchor.attribute("tabindex", "-1");
-				anchor
-			}
-			None => svg.tag("g"),
 		}
 	}
 }
@@ -1208,20 +923,4 @@ struct LegendEntry {
 	/// Where its line begins, from the legend's corner.
 	place: Vec2,
 	width: f32,
-}
-
-/// `number` of `what`, ie `1 link` and `2 links`.
-fn count(number: usize, what: &str) -> String {
-	match number {
-		1 => format!("1 {what}"),
-		_ => format!("{number} {what}s"),
-	}
-}
-
-/// The children of `entity`.
-fn children_of(world: &World, entity: Entity) -> Vec<Entity> {
-	world
-		.get::<Children>(entity)
-		.map(|children| children.iter().collect())
-		.unwrap_or_default()
 }

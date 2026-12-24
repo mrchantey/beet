@@ -13,11 +13,11 @@ It holds eight things:
 
 - **Primitives**: the paths, transforms and lengths svg writes as text, each able to become another of its kind, and what lies between two attribute values.
 - **Shapes**: geometry styled and placed by [beet_ui](/docs/crates/beet_ui)'s style system, written as svg.
-- **Networks**: a document's entities and the relationships between them drawn as shapes, laid out the same every time, beside a list that says the same.
+- **Networks**: a document's entities and the relationships between them drawn as shapes, laid out the same every time, beside a list that says the same, and the diagrams of a system: stocks and the flows between them with what each should close at, causal loops, and who can move a decision.
 - **Tweens**: actions changing a value on their clock, the actions inserting an instance of a document and removing an entity, the live player writing them each frame, and the baker running a document's actions at once into its timeline.
 - **Frames**: one instant of a timeline drawn to pixels, or a sheet of several, which is how `beet render --accept=image/png` draws a picture.
 - **Audio**: a clip played as an action, its fades changes of its gain, and the cues beside whatever they caption, mixed live on a declared speaker and mixed down from a baked timeline by one mixer, which is how `beet render --accept=audio/wav` writes a document's sound, `--accept=audio/ogg` the same sound compressed and `--accept=text/vtt` its subtitles.
 - **Player**: a document's picture and sound played together, as its derived files on a page with no runtime (`<StaticPlayer/>`) and sampled from its baked timeline where the page has one, or an instance played beside the controls editing it (`<InstancePlayer/>`).
 - **Video**: a document's timeline exported as an mp4 with its sound and subtitles, each frame drawn as a png frame is and encoded by `ffmpeg`, which is how `beet export-video` writes one.
 
-[How to animate a picture](/docs/animate-a-picture) makes one from start to finish, [How to draw a network](/docs/how-to/network) draws how things relate, [Timelines](/docs/timelines) explains the model beneath it, and the reference is the [crate README](https://docs.rs/beet_vector).
+[How to animate a picture](/docs/animate-a-picture) makes one from start to finish, [How to draw a network](/docs/how-to/network) draws how things relate, [How to draw stocks, flows and loops](/docs/how-to/system-diagrams) what a system does, [Timelines](/docs/timelines) explains the model beneath it, and the reference is the [crate README](https://docs.rs/beet_vector).
