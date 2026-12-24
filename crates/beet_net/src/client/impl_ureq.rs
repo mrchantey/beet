@@ -723,7 +723,7 @@ mod test {
 
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 			app.world_mut().spawn((server, on_spawn, children![
 				exchange_ext::handler(|_| {
 					Response::ok().with_body(vec![b'x'; BODY_LEN])
@@ -761,7 +761,7 @@ mod test {
 		let url = server.local_url();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, on_spawn, children![exchange_ext::handler(
 					|cx| {
 						let peer = cx
@@ -804,7 +804,7 @@ mod test {
 		let url = server.local_url();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, on_spawn, children![
 					exchange_ext::handler_async(move |request| async move {
 						let header = |name: &str| {
@@ -977,7 +977,7 @@ mod test {
 		let url = server.local_url();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, on_spawn, children![exchange_ext::handler(
 					|cx| {
 						let request = cx.take();
@@ -1017,7 +1017,7 @@ mod test {
 		let url = server.local_url();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, on_spawn, children![exchange_ext::handler(
 					|cx| match cx.take().url().path_string().as_str() {
 						"/landed" => Response::ok_text("landed"),

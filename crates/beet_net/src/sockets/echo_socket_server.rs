@@ -27,7 +27,10 @@ impl EchoSocketServer {
 
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, SocketServerPlugin::default()));
+			app.add_plugins((
+				WakeRunnerPlugin::minimal(),
+				SocketServerPlugin::default(),
+			));
 			app.world_mut()
 				.spawn(server)
 				.observe_any(echo_message)

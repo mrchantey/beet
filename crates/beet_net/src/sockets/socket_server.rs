@@ -371,7 +371,10 @@ mod real_listener_tests {
 
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, SocketServerPlugin::default()))
+				.add_plugins((
+					WakeRunnerPlugin::minimal(),
+					SocketServerPlugin::default(),
+				))
 				.spawn(server)
 				.run();
 		});
@@ -389,7 +392,10 @@ mod real_listener_tests {
 
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, SocketServerPlugin::default()))
+				.add_plugins((
+					WakeRunnerPlugin::minimal(),
+					SocketServerPlugin::default(),
+				))
 				.spawn(server)
 				.run();
 		});
@@ -419,7 +425,10 @@ mod real_listener_tests {
 
 		let _handle = std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, SocketServerPlugin::default()));
+			app.add_plugins((
+				WakeRunnerPlugin::minimal(),
+				SocketServerPlugin::default(),
+			));
 
 			// spawn server with echo observer
 			app.world_mut().spawn(server).observe_any(

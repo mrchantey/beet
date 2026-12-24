@@ -53,6 +53,22 @@ beet render <package> --document=dot.bsx --accept=image/png --interval=200ms > s
 - **Every choice is an address**: `NetworkState` is a prop, `RequestProps` reads it from the page's query, and each thing drawn links to another. The links are written by `RequestPropsBinding`, which any document can link to itself with.
 - **`ComponentField`** (`beet_core`) reads a component's field by name, ie `Tie.since`, for any view over components it is told of.
 
+## Charts
+
+`<Chart title unit>` around a table draws its figures, a line over periods and bars across categories, as svg on a page and as characters in a terminal.
+
+| tag | fields | is |
+| --- | --- | --- |
+| `<Chart>` | `title`, `unit`, `kind`, `table`, `split`, `min`, `max` | a `<figure>` around the table or the entities it draws |
+| `<ChartGroup>` | `name` | series drawn in a panel of their own |
+| `<ChartSeries>` | `name`, `kind` | a series written as entities, in place of a table's column |
+| `<ChartPoint>` | `period`, `value` | one of its figures |
+| `{ChartDetail}` | `basis`, `source`, `link` | what a cell's or a point's figure rests on |
+
+- **A mark is an entity**, a `ChartMark` on its shape and a `ChartMarkOf` the cell or point it shows, styled by `.chart-mark` in both forms.
+- **A missing figure breaks the line** and is never a zero, whether its cell is blank or no row names its period.
+- The rules it keeps are the `chart` module's docs, and [Charts](https://beet.org/docs/design/charts) shows each.
+
 ## Actions
 
 Each acts on the entity its `ActionOf` names and passes when it is over, so all compose with `Sequence`, `Parallel`, `Race` and `Repeat`.
@@ -126,6 +142,7 @@ With none the crate is `no_std` and holds the svg values and `BakedTimeline`, on
 | --- | --- | --- |
 | `ui` | shapes, paints | `vector` |
 | `graph` | `NetworkView` | `vector_graph` |
+| `chart` | `Chart` | `vector_chart` |
 | `action` | tweens, the live player, the baker | with `action` |
 | `raster` | frames, sheets, `image/png` | `vector_raster` |
 | `animated_svg` | `image/svg+xml` | `vector_animated_svg` |

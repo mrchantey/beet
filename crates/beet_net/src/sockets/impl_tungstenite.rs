@@ -601,7 +601,7 @@ mod tests {
 			std::thread::spawn(move || {
 				App::new()
 					.add_plugins((
-						MinimalPlugins,
+						WakeRunnerPlugin::minimal(),
 						SocketServerPlugin::default(),
 					))
 					.spawn((server, Tls::default()))
@@ -652,7 +652,7 @@ mod tests {
 			std::thread::spawn(move || {
 				App::new()
 					.add_plugins((
-						MinimalPlugins,
+						WakeRunnerPlugin::minimal(),
 						SocketServerPlugin::default(),
 					))
 					.spawn((server, Tls::default()))

@@ -310,6 +310,8 @@ beet = { workspace = true, features = [
 	"template",
 	# typed shapes and timelines, so a page draws with `<ShapeView>`
 	"vector",
+	# and charts its figures with `<Chart>`
+	"vector_chart",
 	# plaintext `MediaType::Text` serialization, so a scripted route's `String`
 	# output streams raw (`result: 7`) instead of JSON-quoted under the cli accept.
 	"serde_plain",

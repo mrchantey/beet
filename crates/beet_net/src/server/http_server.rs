@@ -736,7 +736,7 @@ pub(crate) mod test {
 			// the sender is dropped, so the server runs until the process ends
 			let (_signal, shutdown) = OnceValue::<()>::oneshot();
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((
 					HttpServer::default().with_unix_socket(path),
 					OnSpawn::new_async(move |entity| {
@@ -783,7 +783,7 @@ pub(crate) mod test {
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 			// the server owns the boot, its dispatch host is the child
 			app.world_mut()
 				.spawn((server, children![exchange_ext::handler(
@@ -877,7 +877,7 @@ pub(crate) mod test {
 		let addr = server.socket_addr();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((
 					server,
 					on_spawn,
@@ -991,7 +991,7 @@ pub(crate) mod test {
 		let (signal, shutdown) = OnceValue::<()>::oneshot();
 		let _handle = std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 			app.world_mut().spawn((
 				HttpServer {
 					port: Some(port),

@@ -94,7 +94,7 @@ pub(crate) fn threaded_world() -> beet_core::prelude::AsyncWorld {
 	let (send, recv) = std::sync::mpsc::channel();
 	std::thread::spawn(move || {
 		let mut app = App::new();
-		app.add_plugins((MinimalPlugins, ServerPlugin));
+		app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 		send.send(app.world().resource::<AsyncWorld>().clone()).ok();
 		app.run();
 	});

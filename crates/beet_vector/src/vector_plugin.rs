@@ -61,6 +61,9 @@ impl Plugin for VectorPlugin {
 		// networks of a document's own entities
 		#[cfg(feature = "graph")]
 		app.install_types::<NetworkView>();
+		// a series of numbers drawn as shapes, and as cells in a terminal
+		#[cfg(feature = "chart")]
+		app.install_types::<Chart>();
 		// tweens, played live on their clock
 		#[cfg(feature = "action")]
 		{

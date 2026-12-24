@@ -68,6 +68,17 @@ impl WakeRunnerPlugin {
 		}
 	}
 
+	/// Bevy's [`MinimalPlugins`] under this runner, updating at most every
+	/// millisecond, where bevy's own updates without rest, a core taken for as
+	/// long as it runs. For a test's server on a thread of its own, which runs
+	/// until the process ends.
+	pub fn minimal() -> bevy::app::PluginGroupBuilder {
+		MinimalPlugins
+			.build()
+			.disable::<bevy::app::ScheduleRunnerPlugin>()
+			.add(Self::new(Duration::from_millis(1)))
+	}
+
 	/// Gives every schedule bevy's single-threaded executor.
 	fn run_single_threaded(app: &mut App) {
 		for (_, schedule) in

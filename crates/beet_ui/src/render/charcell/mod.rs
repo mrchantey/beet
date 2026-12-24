@@ -10,6 +10,7 @@ use super::layout::*;
 use super::surface::*;
 mod backend;
 mod buffer;
+mod cell_drawing;
 mod charcell_view;
 #[cfg(feature = "tui")]
 mod clipboard;
@@ -49,6 +50,7 @@ mod title;
 
 pub use backend::*;
 pub use buffer::*;
+pub use cell_drawing::*;
 pub use charcell_view::*;
 #[cfg(feature = "tui")]
 pub use clipboard::*;

@@ -461,7 +461,7 @@ mod secure_test {
 		let port = server.0.port.unwrap();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, Tls::default(), children![
 					exchange_ext::handler(|_| {
 						Response::ok().with_body("secure hello")
@@ -603,7 +603,7 @@ mod test {
 		let port = server.port.unwrap();
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 			app.world_mut()
 				.spawn((server, on_spawn, limits, children![handler]));
 			app.run();
@@ -945,7 +945,7 @@ mod test {
 
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 			// a route that upgrades any request to a websocket
 			app.world_mut()
 				.spawn((server, children![exchange_ext::handler(|cx| {

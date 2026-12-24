@@ -538,7 +538,8 @@ impl<'a> MdTreeBuilder<'a> {
 					}
 				} else if let Some(fence) = &mut self.fence {
 					fence.push(&text, &range);
-				} else if self.fragment.markup.is_bsx() {
+				} else if self.fragment.markup.is_bsx() && !self.in_code_block()
+				{
 					self.push_text_with_expressions(self.slice(&range))?;
 				} else {
 					self.push_leaf(text_node(source, range));
@@ -1045,6 +1046,13 @@ impl<'a> MdTreeBuilder<'a> {
 	/// source range.
 	fn find_inner_text(&self, source: &'a str, content: &str) -> &'a str {
 		self.find_substring(source, content).unwrap_or(source)
+	}
+
+	/// Whether the text here is a code block's, its braces its own.
+	fn in_code_block(&self) -> bool {
+		self.stack
+			.last()
+			.is_some_and(|frame| frame.name == "code" && !frame.embedded)
 	}
 
 	/// Split a text slice on `{expr}` boundaries, pushing interleaved
@@ -1690,6 +1698,24 @@ mod test {
 		let children = node_children(&nodes[0]);
 		children.len().xpect_eq(1);
 		bound(&children[0]).xpect_eq("greeting");
+	}
+
+	/// Code shown is no expression, whatever braces it holds.
+	#[beet_core::test]
+	fn no_expressions_in_code() {
+		for source in [
+			"```jsx\n<td {Detail{basis: 1}}>{$nope}</td>\n```",
+			"\t<td {Detail{basis: 1}}>{$nope}</td>\n",
+		] {
+			let nodes = build_mdx(source);
+			let code = &node_children(&nodes[0])[0];
+			node_children(code)
+				.iter()
+				.map(node_name)
+				.collect::<String>()
+				.trim()
+				.xpect_eq("<td {Detail{basis: 1}}>{$nope}</td>");
+		}
 	}
 
 	#[beet_core::test]

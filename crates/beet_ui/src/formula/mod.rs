@@ -69,6 +69,7 @@
 //! and a rendered one its answer.
 mod a1_reference;
 mod cell_edit;
+mod cell_values;
 mod editable_cells;
 mod formula_expr;
 mod formula_function;
@@ -80,6 +81,7 @@ mod linked_formula;
 mod workbook_formula;
 pub use a1_reference::*;
 pub use cell_edit::*;
+pub use cell_values::*;
 pub use editable_cells::*;
 pub use formula_expr::*;
 pub use formula_function::*;

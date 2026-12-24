@@ -162,7 +162,7 @@ mod test {
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 			// the server owns the boot, its dispatch host is the child
 			app.world_mut()
 				.spawn((server, children![exchange_ext::handler(|_| {

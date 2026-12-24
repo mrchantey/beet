@@ -555,7 +555,7 @@ mod test {
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, children![exchange_ext::handler(move |req| {
 					Response::ok().with_body(req.take().body)
 				})]))
@@ -583,7 +583,7 @@ mod test {
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, children![exchange_ext::handler(|_| {
 					Response::ok()
 				})]))
@@ -647,7 +647,7 @@ mod test {
 		let url = server.0.local_url();
 		let _handle = std::thread::spawn(|| {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, children![exchange_ext::mirror()]))
 				.run();
 		});
@@ -670,86 +670,45 @@ mod test {
 			.xpect_eq("foobarbazz");
 	}
 
-	// asserts stream behavior with timestamps and delays
-	#[beet_core::test(timeout_ms = 30_000)]
-	async fn stream_timestamp() {
+	/// A body is passed on as it arrives, never gathered first: each chunk is
+	/// sent only once the one before it has been echoed.
+	#[beet_core::test]
+	async fn echoes_a_chunk_before_the_next_is_sent() {
+		use std::io::Read;
+		use std::io::Write;
 		let server = HttpServer::bind_loopback(HttpServer::start_hyper_on);
-		let url = server.0.local_url();
+		let port = server.0.port.unwrap();
 		let _handle = std::thread::spawn(|| {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
-				.spawn((server, children![exchange_ext::handler(move |req| {
-					// Server adds 100ms delay per chunk
-					let delayed_stream = futures_lite::stream::unfold(
-						req.take().body,
-						|mut body| async move {
-							match body.next().await {
-								Ok(Some(chunk)) => {
-									time_ext::sleep(Duration::from_millis(100))
-										.await;
-									Some((Ok(chunk), body))
-								}
-								Ok(None) => None,
-								Err(e) => Some((Err(e), body)),
-							}
-						},
-					);
-					Response::ok().with_body(Body::stream(delayed_stream))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
+				.spawn((server, children![exchange_ext::handler(|request| {
+					Response::ok().with_body(request.take().body)
 				})]))
 				.run();
 		});
-		time_ext::sleep_millis(100).await;
-
-		let start_time = Instant::now();
-
-		// Create timestamped stream that starts after request is sent
-		let timestamped_stream =
-			futures_lite::stream::unfold(0usize, move |count| async move {
-				if count >= 3 {
-					return None;
-				}
-
-				// Wait 100ms between chunks (including initial delay)
-				time_ext::sleep(Duration::from_millis(100)).await;
-
-				let elapsed = start_time.elapsed().as_millis() as u64;
-				let timestamp_data = format!("{}:{}\n", count, elapsed);
-
-				Some((Ok(Bytes::from(timestamp_data)), count + 1))
-			});
-
-		let mut response_stream = Request::post(url)
-			.with_body_stream(timestamped_stream)
-			.send()
-			.await
-			.unwrap()
-			.into_result()
-			.await
-			.unwrap()
-			.body;
-
-		// Collect all response data
-		let mut all_data = Vec::new();
-		while let Some(chunk) = response_stream.next().await.unwrap() {
-			all_data.extend_from_slice(&chunk);
+		let mut stream =
+			std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+		stream
+			.write_all(
+				b"POST / HTTP/1.1\r\nhost: localhost\r\n\
+				transfer-encoding: chunked\r\nconnection: close\r\n\r\n",
+			)
+			.unwrap();
+		let mut reply = Vec::new();
+		for word in ["first", "second", "third"] {
+			write!(stream, "{:x}\r\n{word}\r\n", word.len()).unwrap();
+			while !String::from_utf8_lossy(&reply).contains(word) {
+				let mut buffer = [0; 1024];
+				let count = stream.read(&mut buffer).unwrap();
+				count.xpect_greater_than(0);
+				reply.extend_from_slice(&buffer[..count]);
+			}
 		}
-		let response_str = String::from_utf8(all_data).unwrap();
-		let final_elapsed = start_time.elapsed().as_millis() as u64;
-
-		// Parse each line (chunk)
-		let lines: Vec<&str> = response_str.trim().split('\n').collect();
-		lines.len().xpect_eq(3);
-
-		for (chunk_count, line) in lines.iter().enumerate() {
-			// Parse the timestamp from the chunk
-			let parts: Vec<&str> = line.split(':').collect();
-			let chunk_index: usize = parts[0].parse().unwrap();
-
-			chunk_index.xpect_eq(chunk_count);
-		}
-
-		// three chunks, each sent 100ms after the last
-		final_elapsed.xpect_greater_or_equal_to(300);
+		stream.write_all(b"0\r\n\r\n").unwrap();
+		stream.read_to_end(&mut reply).unwrap();
+		String::from_utf8(reply)
+			.unwrap()
+			.xpect_starts_with("HTTP/1.1 200");
 	}
 }
 
@@ -776,7 +735,7 @@ mod upgrade_test {
 
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 			app.world_mut()
 				.spawn((server, children![exchange_ext::handler(|cx| {
 					WebSocketUpgrade::from_request(&cx).into()

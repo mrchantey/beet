@@ -374,7 +374,7 @@ fn origin_bounds(primitive: impl Bounded2d) -> Option<Aabb2d> {
 
 #[cfg(test)]
 mod test {
-	use super::super::test_ext::*;
+	use super::super::shape_test_ext::*;
 	use crate::prelude::*;
 	use beet_ui::prelude::DeclaredToken;
 	use beet_ui::style::Fill;

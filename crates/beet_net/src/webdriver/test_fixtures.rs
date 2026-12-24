@@ -46,7 +46,7 @@ pub(crate) fn serve_pages() -> impl Fn(&str) -> Url {
 		let pages = pages.clone();
 		move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, on_spawn, children![exchange_ext::handler(
 					move |cx| {
 						cx.input
