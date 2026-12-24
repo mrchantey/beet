@@ -19,4 +19,9 @@ use crate::prelude::*;
 pub trait AtprotoRecord: Serialize + DeserializeOwned + PartialEq {
 	/// The collection every record of this type lives in.
 	const COLLECTION: Nsid;
+
+	/// The record as a repo holds it, its `$type` its collection.
+	fn to_record_value(&self) -> Result<AtprotoValue> {
+		AtprotoValue::from_serde(self)?.into_record(&Self::COLLECTION)
+	}
 }

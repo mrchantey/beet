@@ -1,5 +1,6 @@
 mod document_completion;
 mod document_schema;
+mod field_origin;
 mod field_query;
 mod field_ref;
 mod field_scope;
@@ -30,6 +31,7 @@ mod source_binding;
 mod unsaved_record;
 pub use document_completion::*;
 pub use document_schema::*;
+pub use field_origin::*;
 pub use field_query::*;
 pub use field_ref::*;
 pub use field_scope::*;

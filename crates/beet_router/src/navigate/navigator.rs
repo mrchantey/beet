@@ -87,6 +87,8 @@ pub struct Navigator {
 	/// throws its page away, as a browser abandons a page you click past.
 	newest_load: LoadId,
 	home_url: Url,
+	/// The path its in-world router's url space is served below.
+	mount: Option<UrlMount>,
 	/// Visited URLs, oldest first.
 	history: VecDeque<Url>,
 	/// Index into `history` for the currently displayed page.
@@ -215,6 +217,7 @@ impl Default for Navigator {
 		Self {
 			user_agent: SmolStr::new_static("Mozilla/5.0 Beet/0.1"),
 			home_url: home.clone(),
+			mount: None,
 			accepts: vec![
 				// prefer markdown — beet skips scripts/styles so less content
 				// means faster rendering
@@ -274,6 +277,14 @@ impl Navigator {
 	/// surface negotiates html where the terminal's default asks for text.
 	pub fn with_accepts(mut self, accepts: Vec<MediaType>) -> Self {
 		self.accepts = accepts;
+		self
+	}
+
+	/// The path the in-world router's url space is served below, which every
+	/// url this navigator visits and shows carries and its router never sees,
+	/// ie `/@beetmania.beet.org`.
+	pub fn with_mount(mut self, mount: Option<UrlMount>) -> Self {
+		self.mount = mount;
 		self
 	}
 
@@ -585,12 +596,22 @@ impl Navigator {
 			.world()
 			.with(move |world: &mut World| PageHost::of(world, navigator))
 			.await;
-		let arrived_by = entity.get(|nav: &Navigator| nav.arrived_by).await?;
+		let (arrived_by, mount) = entity
+			.get(|nav: &Navigator| (nav.arrived_by, nav.mount.clone()))
+			.await?;
 		for _ in 0..=REDIRECT_LIMIT {
 			let mut request = Request::get(&url)
 				.with_header::<header::UserAgent>(user_agent.clone())
 				.with_header::<header::Accept>(accepts.clone());
 			request.request_parts_mut().set_arrived_by(arrived_by);
+			if let Some(mount) = &mount
+				&& !mount.enter(request.request_parts_mut())
+			{
+				bevybail!(
+					"{url} is outside the url space served below `{}`",
+					mount.as_str()
+				);
+			}
 			if let Some(host) = host {
 				LiveSurface::insert(&mut request, host);
 			}
@@ -602,6 +623,12 @@ impl Navigator {
 					Built::Stale => return Ok(None),
 					Built::Redirect(location) => location,
 				};
+			// the router redirects within its own url space
+			let location = mount
+				.as_ref()
+				.and_then(|mount| mount.rebase(&location.to_string()))
+				.map(Url::from)
+				.unwrap_or(location);
 			let next = url.join(location);
 			// the router serves its own url space alone
 			if next.authority() != url.authority() {
