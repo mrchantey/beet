@@ -28,7 +28,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Scene editing (tree, inspector, entity and component pickers): `crates/beet_ui/src/widgets/scene_editor/mod.rs`
 - Rendering (web + charcell): the `beet-rendering` skill
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
-- Vector pictures (`SvgValue`, typed shapes, tweens): `crates/beet_vector/README.md`, making one: `.agents/skills/animate-picture`; networks (`NetworkView`): its "Networks"; `Timeline`, its edits and sampler: `crates/beet_scene/src/timeline/mod.rs`; `Paint` and inline declarations: `crates/beet_ui/src/style/mod.rs`; eases and curves: `crates/beet_core/src/curve/mod.rs`
+- Vector pictures (`SvgValue`, typed shapes, tweens): `crates/beet_vector/README.md`, making one: `.agents/skills/animate-picture`; networks, stocks and loops (`NetworkView`): its "Networks"; `Timeline`, its edits and sampler: `crates/beet_scene/src/timeline/mod.rs`; `Paint` and inline declarations: `crates/beet_ui/src/style/mod.rs`; eases and curves: `crates/beet_core/src/curve/mod.rs`
 - Formulas in a table's cells (`data-formula`, `=Price * Qty` in markdown): `crates/beet_ui/src/formula/mod.rs`
 - Charts (`<Chart>` over a table or entities, its svg and its cells): `crates/beet_vector/src/chart/mod.rs`; any picture drawn in character cells (`CellPicture`, `CellCanvas`): `crates/beet_ui/src/render/charcell/cell_drawing.rs`
 - Tables (`TableStore`, rows, partitions, record and package tables, the wire): `crates/beet_net/README.md`, "Tables"

@@ -1,12 +1,9 @@
 //! [`NetworkView`], a document's entities and the relationships between them
 //! drawn as a network.
+use super::figure::Figure;
 use super::network::*;
 use super::network_draw::*;
-use super::network_state::NetworkAddress;
-use super::network_style::network_rules;
 use crate::prelude::*;
-use beet_net::prelude::*;
-use bevy::ecs::change_detection::Tick;
 use bevy::ecs::component::ComponentId;
 
 /// A network of the entities holding [`nodes`](Self::nodes) and the
@@ -114,190 +111,28 @@ impl Default for NetworkView {
 	}
 }
 
-/// What a [`NetworkView`] last drew, and what it read to.
-#[derive(Debug, Clone, Component)]
-pub(super) struct NetworkDrawn {
-	/// When it was drawn.
-	tick: Tick,
-	/// Every component read.
-	watched: Vec<ComponentId>,
-	/// How many entities held each.
-	held: Vec<usize>,
-	/// The view and all it is a part of, nearest first, which decide what is
-	/// in reach: a page is often drawn before it is given its place.
-	lineage: Vec<Entity>,
-	/// Everything drawn, children of the view.
-	parts: Vec<Entity>,
-}
-
 impl TypeInstaller for NetworkView {
 	/// Draws each view behind the bindings writing it, so a one-shot render
 	/// holds it, as its tree is finished and each frame.
 	fn install(app: &mut App) {
-		app.install_types::<StylePlugin>()
-			.register_type::<Self>()
-			.register_type::<NetworkState>()
-			.register_type::<ComponentField>()
-			.register_type::<Option<ComponentField>>()
-			.register_type::<Vec<ComponentField>>()
-			.add_systems(
-				RecordSync,
-				Self::draw_changed
-					.after(RecordSyncSet::Apply)
-					.in_set(NetworkDrawSet),
-			)
-			.add_systems(
-				PostParseTree,
-				Self::draw_changed
-					.before(ShapeSyncSet)
-					.in_set(NetworkDrawSet),
-			)
-			.add_systems(
-				PostUpdate,
-				Self::draw_changed
-					.before(ShapeSyncSet)
-					.in_set(NetworkDrawSet),
-			);
-		VectorPlugin::register_text(
-			"a component or its field, ie `Person.name`",
-			ComponentField::parse,
-		);
-		app.world_mut()
-			.global_mut()
-			.get_mut::<RuleSet>()
-			.expect("installed by the `StylePlugin`")
-			.extend_rules(network_rules());
+		app.register_type::<NetworkState>();
+		Self::install_figure(app);
 	}
 }
 
-/// The set each [`NetworkView`] is drawn in, before the shapes it draws are
-/// written.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct NetworkDrawSet;
+impl Figure for NetworkView {
+	fn prop(&self) -> &SmolStr { &self.prop }
 
-impl NetworkView {
-	/// System: draws each view that changed, or that read anything which
-	/// has since.
-	fn draw_changed(
+	fn draw(
+		&self,
 		world: &mut World,
-		views: &mut QueryState<(Entity, Ref<Self>, Option<&NetworkDrawn>)>,
-	) {
-		let stale = views
-			.iter(world)
-			.map(|(entity, view, drawn)| {
-				let changed = drawn.is_none_or(|drawn| {
-					view.last_changed()
-						.is_newer_than(drawn.tick, world.read_change_tick())
-				});
-				(entity, changed)
-			})
-			.collect::<Vec<_>>();
-		for (entity, changed) in stale {
-			if (changed || NetworkDrawn::is_stale(world, entity))
-				&& let Err(err) = Self::draw(world, entity)
-			{
-				world.handle_command_error::<Self>(err);
+		entity: Entity,
+	) -> (Vec<ComponentId>, Result) {
+		match Network::read(world, entity, self, &[]) {
+			Ok((network, watched)) => {
+				(watched, NetworkDraw::draw(world, entity, self, &network))
 			}
+			Err(err) => (Vec::new(), Err(err)),
 		}
-	}
-
-	/// Draws the view `entity` is in place of what it drew before.
-	fn draw(world: &mut World, entity: Entity) -> Result {
-		let Some(view) = world.get::<Self>(entity).cloned() else {
-			return Ok(());
-		};
-		if let Some(drawn) = world.entity_mut(entity).take::<NetworkDrawn>() {
-			for part in drawn.parts {
-				if let Ok(part) = world.get_entity_mut(part) {
-					part.despawn();
-				}
-			}
-		}
-		// held from the start, so a view that fails is not tried again until
-		// something changes
-		let tick = world.increment_change_tick();
-		let read = Network::read(world, entity, &view);
-		let watched = match &read {
-			Ok((_, watched)) => watched.clone(),
-			Err(_) => Vec::new(),
-		};
-		let held = NetworkDrawn::count(world, &watched);
-		let drawn = NetworkDrawn {
-			tick,
-			watched,
-			held,
-			lineage: AncestorQuery::world_lineage(world, entity),
-			parts: Vec::new(),
-		};
-		world.entity_mut(entity).insert(drawn);
-		let parts = NetworkDraw::draw(world, entity, &view, &read?.0)?;
-		if let Some(mut drawn) = world.get_mut::<NetworkDrawn>(entity) {
-			drawn.parts = parts;
-		}
-		Ok(())
-	}
-}
-
-impl NetworkDrawn {
-	/// Whether anything the view `entity` is read has changed, come or gone.
-	fn is_stale(world: &mut World, entity: Entity) -> bool {
-		let Some(drawn) = world.get::<Self>(entity) else {
-			return true;
-		};
-		if AncestorQuery::world_lineage(world, entity) != drawn.lineage {
-			return true;
-		}
-		// where its links lead
-		let bound = NetworkAddress::page(world, entity)
-			.and_then(|page| {
-				world.entity(page).get_ref::<RequestPropsBinding>()
-			})
-			.is_some_and(|binding| {
-				binding
-					.last_changed()
-					.is_newer_than(drawn.tick, world.read_change_tick())
-			});
-		if bound {
-			return true;
-		}
-		let Self {
-			tick,
-			watched,
-			held,
-			..
-		} = drawn.clone();
-		if Self::count(world, &watched) != held {
-			return true;
-		}
-		let now = world.change_tick();
-		let parent = world.register_component::<ChildOf>();
-		watched.into_iter().any(|id| {
-			QueryBuilder::<EntityRef>::new(world)
-				.with_id(id)
-				.build()
-				.iter(world)
-				.any(|entity| {
-					// one moved to another parent is part of another node
-					[id, parent]
-						.into_iter()
-						.filter_map(|id| entity.get_change_ticks_by_id(id))
-						.any(|ticks| ticks.is_changed(tick, now))
-				})
-		})
-	}
-
-	/// How many entities hold each of `watched`.
-	fn count(world: &World, watched: &[ComponentId]) -> Vec<usize> {
-		watched
-			.iter()
-			.map(|id| {
-				world
-					.archetypes()
-					.iter()
-					.filter(|archetype| archetype.contains(*id))
-					.map(|archetype| archetype.len() as usize)
-					.sum()
-			})
-			.collect()
 	}
 }

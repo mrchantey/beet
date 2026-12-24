@@ -1,4 +1,4 @@
-//! The classes a [`NetworkView`] draws with and the rules that style them.
+//! The classes a figure draws with and the rules that style them.
 use crate::prelude::*;
 use beet_ui::style::DashArray;
 use beet_ui::style::DecorationLine;
@@ -14,8 +14,9 @@ use beet_ui::style::TextAlign;
 use beet_ui::style::material::colors;
 use beet_ui::style::properties;
 
-/// The classes of what a [`NetworkView`] draws, for a document's own rules.
-/// A link also carries `kind-<kind>` and `certainty-<certainty>`, each a
+/// The classes of what a [`NetworkView`], a [`StockFlowView`], a
+/// [`CausalLoopView`] and an [`InfluenceView`] draw, for a document's own
+/// rules. A network's link also carries `kind-<kind>` and `certainty-<certainty>`, each a
 /// slug of its word.
 pub mod network_classes {
 	use beet_core::prelude::ClassName;
@@ -57,6 +58,33 @@ pub mod network_classes {
 	pub const DETAIL: ClassName = ClassName::new_static("network-detail");
 	/// The list saying what the picture shows.
 	pub const LIST: ClassName = ClassName::new_static("network-list");
+	/// The outside of a pipe something flows along.
+	pub const PIPE: ClassName = ClassName::new_static("network-pipe");
+	/// The inside of it.
+	pub const PIPE_INSIDE: ClassName =
+		ClassName::new_static("network-pipe-inside");
+	/// A flow's valve.
+	pub const VALVE: ClassName = ClassName::new_static("network-valve");
+	/// The cloud a flow across the boundary comes from or goes to.
+	pub const CLOUD: ClassName = ClassName::new_static("network-cloud");
+	/// A stock whose reported close is not what its flows come to.
+	pub const UNEXPLAINED: ClassName =
+		ClassName::new_static("network-unexplained");
+	/// A stock whose close nobody can work out.
+	pub const INCOMPLETE: ClassName =
+		ClassName::new_static("network-incomplete");
+	/// The two strokes across a link that acts late.
+	pub const DELAY: ClassName = ClassName::new_static("network-delay");
+	/// The mark saying which way a link moves what it leads to.
+	pub const SIGN: ClassName = ClassName::new_static("network-sign");
+	/// The name of a loop, ie `R1`.
+	pub const LOOP: ClassName = ClassName::new_static("network-loop");
+	/// Where pictures sit side by side.
+	pub const PANELS: ClassName = ClassName::new_static("network-panels");
+	/// Someone holding a power.
+	pub const POWER: ClassName = ClassName::new_static("network-power");
+	/// The heading of a column.
+	pub const HEADING: ClassName = ClassName::new_static("network-heading");
 }
 
 /// The colors kinds take in turn, each beside an arrowhead's shape and a
@@ -89,7 +117,7 @@ pub(super) fn dash_class(certainty: Option<usize>) -> ClassName {
 }
 
 /// The rules styling a [`NetworkView`]'s figure, picture and list.
-pub(super) fn network_rules() -> Vec<Rule> {
+pub(super) fn figure_rules() -> Vec<Rule> {
 	use network_classes::*;
 	let paint = |color: Token| Paint::Token(color);
 	let rule =
@@ -112,10 +140,9 @@ pub(super) fn network_rules() -> Vec<Rule> {
 			.with_value(properties::MaxWidth, Length::Percent(100.))
 			.with_value(properties::OverflowXProp, Overflow::Auto),
 		// its own width, scrolled where the page is narrower, so its words
-		// are never shrunk past reading
-		rule(PICTURE)
-			.with_canonical(Display::Block)
-			.with_value(properties::MaxWidth, Length::Percent(1000.)),
+		// are never shrunk past reading; no `display` here, which would show
+		// its words as prose in a terminal, where an `<svg>` is hidden
+		rule(PICTURE).with_value(properties::MaxWidth, Length::Percent(1000.)),
 		rule(NODE)
 			.with_value(
 				properties::FillProp,
@@ -200,6 +227,55 @@ pub(super) fn network_rules() -> Vec<Rule> {
 			]))
 			.with_value(properties::FillProp, Paint::None)
 			.with_value(properties::StrokeWidthProp, 1.75_f32),
+		rule(PIPE)
+			.with_value(properties::StrokeProp, paint(colors::Primary.into()))
+			.with_value(properties::StrokeWidthProp, 7_f32),
+		rule(PIPE_INSIDE)
+			.with_value(
+				properties::StrokeProp,
+				paint(colors::PrimaryContainer.into()),
+			)
+			.with_value(properties::StrokeWidthProp, 3.5_f32),
+		rule(VALVE)
+			.with_value(properties::FillProp, paint(colors::Primary.into()))
+			.with_value(properties::StrokeProp, paint(colors::Surface.into()))
+			.with_value(properties::StrokeWidthProp, 1_f32),
+		rule(CLOUD)
+			.with_value(
+				properties::FillProp,
+				paint(colors::SurfaceContainer.into()),
+			)
+			.with_value(properties::StrokeProp, paint(colors::Outline.into()))
+			.with_value(properties::StrokeWidthProp, 1.25_f32),
+		rule(UNEXPLAINED)
+			.with_value(
+				properties::FillProp,
+				paint(colors::ErrorContainer.into()),
+			)
+			.with_value(properties::StrokeProp, paint(colors::Error.into()))
+			.with_value(properties::StrokeWidthProp, 2_f32),
+		rule(INCOMPLETE).with_value(
+			properties::StrokeDashProp,
+			DashArray(UNKNOWN_DASH.iter().map(|dash| dash * 0.6).collect()),
+		),
+		rule(DELAY)
+			.with_value(properties::FillProp, Paint::None)
+			.with_value(properties::StrokeWidthProp, 2_f32),
+		rule(SIGN)
+			.with_canonical(FontWeight::Bold)
+			.with_value(properties::FontSize, Length::Px(16.)),
+		rule(LOOP)
+			.with_canonical(FontWeight::Bold)
+			.with_value(properties::FontSize, Length::Px(15.)),
+		rule(PANELS)
+			.with_value(properties::DisplayProp, Display::Flex)
+			.with_value(properties::FlexWrapProp, style::FlexWrap::Wrap)
+			.with_value(properties::ColumnGapProp, Length::Rem(2.))
+			.with_value(properties::RowGapProp, Length::Rem(1.)),
+		rule(POWER).with_value(properties::StrokeWidthProp, 2_f32),
+		rule(HEADING)
+			.with_canonical(FontWeight::Bold)
+			.with_value(properties::FontSize, Length::Px(13.)),
 		rule(FADED).with_value(properties::OpacityProp, 0.3_f32),
 		rule(GONE)
 			.with_value(properties::OpacityProp, 0.45_f32)

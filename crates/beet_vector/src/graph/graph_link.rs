@@ -1,6 +1,7 @@
 //! [`LinkRoute`], the line a link is drawn along, and [`ArrowShape`], what
 //! ends it.
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 
 /// The line a link is drawn along, from the edge of one box to the edge of
 /// another, a cubic curve with room left at its end for an arrowhead.
@@ -62,26 +63,30 @@ impl LinkRoute {
 		let point = |share: f32| {
 			from.lerp(toward, share).lerp(toward.lerp(to, share), share)
 		};
-		// how far along it leaves `area`, seeking from inside it
-		let edge = |area: Rect, inside: f32, outside: f32| {
+		// how far along it leaves what `holds` answers for, seeking from
+		// inside it
+		let edge = |inside: f32, outside: f32, holds: &dyn Fn(Vec2) -> bool| {
 			let (mut inside, mut outside) = (inside, outside);
 			for _ in 0..16 {
 				let middle = (inside + outside) / 2.;
-				match area.contains(point(middle)) {
+				match holds(point(middle)) {
 					true => inside = middle,
 					false => outside = middle,
 				}
 			}
 			outside
 		};
-		let leaves = edge(source.inflate(Self::CLEAR), 0., 0.5);
-		let arrives = edge(target.inflate(Self::CLEAR), 1., 0.5);
-		let ends = edge(
-			target.inflate(Self::CLEAR + ArrowShape::LENGTH),
-			1.,
-			leaves.max(0.5),
-		)
-		.max(leaves);
+		let within = |area: Rect| {
+			let area = area.inflate(Self::CLEAR);
+			move |point| area.contains(point)
+		};
+		let leaves = edge(0., 0.5, &within(source));
+		let arrives = edge(1., 0.5, &within(target));
+		let tip = point(arrives);
+		// an arrowhead short of its tip, however slanted it arrives
+		let ends = edge(arrives, leaves, &|point| {
+			point.distance(tip) < ArrowShape::LENGTH
+		});
 		let (start, end) = (point(leaves), point(ends));
 		let bend = from
 			.lerp(toward, leaves)
@@ -90,7 +95,7 @@ impl LinkRoute {
 			start,
 			controls: [start.lerp(bend, 2. / 3.), end.lerp(bend, 2. / 3.)],
 			end,
-			tip: point(arrives),
+			tip,
 		}
 	}
 
@@ -113,10 +118,83 @@ impl LinkRoute {
 		}
 	}
 
-	/// The middle of the line, where its word is written.
-	pub fn middle(&self) -> Vec2 {
+	/// The line for each of `links` between `places`, those between one pair
+	/// bowed apart and those from a place to itself around its corner.
+	pub fn fan(links: &[(usize, usize)], places: &[Rect]) -> Vec<Self> {
+		let pair = |(source, target): (usize, usize)| {
+			(source.min(target), source.max(target))
+		};
+		let mut held = BTreeMap::<(usize, usize), usize>::new();
+		for link in links {
+			*held.entry(pair(*link)).or_default() += 1;
+		}
+		let mut drawn = BTreeMap::<(usize, usize), usize>::new();
+		links
+			.iter()
+			.map(|(source, target)| {
+				let pair = pair((*source, *target));
+				let turn = drawn.entry(pair).or_default();
+				let index = *turn;
+				*turn += 1;
+				if source == target {
+					return Self::around(places[*source], index);
+				}
+				let middle = (held[&pair] - 1) as f32 / 2.;
+				let bend = (index as f32 - middle) * Self::SPREAD;
+				// a link back bends the other way about the same line
+				let side = if source < target { 1. } else { -1. };
+				Self::between(places[*source], places[*target], bend * side)
+			})
+			.collect()
+	}
+
+	/// The line for each of `links` between `places`, each bowed to its own
+	/// right, so links that lead round to where they began draw a ring, two
+	/// facing each other its two sides.
+	pub fn ring(links: &[(usize, usize)], places: &[Rect]) -> Vec<Self> {
+		let mut drawn = BTreeMap::<(usize, usize), usize>::new();
+		links
+			.iter()
+			.map(|(source, target)| {
+				let turn = drawn.entry((*source, *target)).or_default();
+				let index = *turn;
+				*turn += 1;
+				match source == target {
+					true => Self::around(places[*source], index),
+					false => Self::between(
+						places[*source],
+						places[*target],
+						Self::SPREAD * (0.6 + index as f32),
+					),
+				}
+			})
+			.collect()
+	}
+
+	/// The middle of the line.
+	pub fn middle(&self) -> Vec2 { self.point(0.5) }
+
+	/// The point `share` of the way along the line, from 0 to 1.
+	pub fn point(&self, share: f32) -> Vec2 {
 		let [first, second] = self.controls;
-		(self.start + (first + second) * 3. + self.end) / 8.
+		let rest = 1. - share;
+		self.start * (rest * rest * rest)
+			+ first * (3. * rest * rest * share)
+			+ second * (3. * rest * share * share)
+			+ self.end * (share * share * share)
+	}
+
+	/// The way the line runs at its middle.
+	pub fn ahead(&self) -> Vec2 {
+		let [first, second] = self.controls;
+		(self.end + second - first - self.start).normalize_or(Vec2::X)
+	}
+
+	/// The place `back` from the tip and `aside` to the right of the line as
+	/// it arrives, the side a [`ring`](Self::ring) bows to.
+	pub fn by_tip(&self, back: f32, aside: f32) -> Vec2 {
+		let ahead = (self.tip - self.end).normalize_or(self.ahead());
+		self.tip - ahead * back + ahead.perp() * aside
 	}
 
 	/// The line as path data.
