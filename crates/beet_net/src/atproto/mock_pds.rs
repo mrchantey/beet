@@ -24,8 +24,10 @@
 //!   once a public record references it;
 //! - a legacy session (an app password's bearer token) refused by every
 //!   space call, as the PDS refuses it;
-//! - the space host: delegation tokens, `authorizeSpaceSync` under the
-//!   personalspace and memberspace policies (`publicRead` issuing to anyone),
+//! - every space call held to the scope its session was granted
+//!   ([`SpaceScope`]);
+//! - the space host: delegation tokens, `authorizeSpaceSync` under each
+//!   space's policy ([`Pds::member_access`], `publicRead` issuing to anyone),
 //!   its notification registration confirmed first, credentials expired or
 //!   revoked by `jti`, `listWriters`, and every commit and record a
 //!   credential reads answered with its MAC;
@@ -82,10 +84,10 @@ struct MockState {
 	nonce: u32,
 	pushed: HashMap<SmolStr, Pushed>,
 	codes: HashMap<SmolStr, Pushed>,
-	/// Live access tokens, by token: the account and the DPoP key bound.
-	access: HashMap<SmolStr, (Did, SmolStr)>,
-	/// Live refresh tokens, by token: the account and the DPoP key bound.
-	refresh: HashMap<SmolStr, (Did, SmolStr)>,
+	/// Live access tokens.
+	access: HashMap<SmolStr, Grant>,
+	/// Live refresh tokens.
+	refresh: HashMap<SmolStr, Grant>,
 	issued: u32,
 	/// The confidential client's published key, by client id.
 	clients: HashMap<SmolStr, Value>,
@@ -106,8 +108,6 @@ struct HostState {
 	credentials: HashMap<SmolStr, Issued>,
 	/// Credentials revoked early, by `jti`.
 	revoked: HashSet<SmolStr>,
-	/// A memberspace's members: whether each reads and writes.
-	members: HashMap<SpaceRef, HashMap<Did, (bool, bool)>>,
 	/// Each space's writer set, by repo.
 	writers: HashMap<SpaceRef, HashMap<Did, WriterState>>,
 	/// Each space's latest revision.
@@ -145,6 +145,16 @@ pub(crate) struct Seen {
 	/// Nonce refusals answering a call that carried a body, which a real
 	/// PDS may refuse unread, closing the connection mid-body.
 	pub refused_bodies: u32,
+}
+
+/// What a token was issued for.
+#[derive(Clone)]
+struct Grant {
+	account: Did,
+	/// The DPoP key it is bound to.
+	jkt: SmolStr,
+	/// The scope its login asked for.
+	scope: SmolStr,
 }
 
 #[derive(Clone)]
@@ -268,14 +278,21 @@ impl MockPds {
 		read: bool,
 		write: bool,
 	) {
-		self.state
-			.lock()
-			.unwrap()
-			.host
-			.members
-			.entry(space.clone())
-			.or_default()
-			.insert(member.clone(), (read, write));
+		let authority = Pds::new(
+			self.state.lock().unwrap().accounts[&space.authority]
+				.repo
+				.clone(),
+		);
+		async_ext::block_on(
+			authority.space(space.clone()).unwrap().put_members(vec![
+				SpaceMember {
+					did: member.clone(),
+					read,
+					write,
+				},
+			]),
+		)
+		.unwrap();
 	}
 
 	/// Publish a confidential client's key set at `client_id`.
@@ -472,6 +489,148 @@ impl Call {
 	}
 }
 
+/// One `space:` permission of a session's scope (proposal 0016, "OAuth
+/// scopes"), as a PDS checks a call against it.
+struct SpaceScope<'a> {
+	space_type: &'a str,
+	params: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> SpaceScope<'a> {
+	/// Refuse `call`, of the space `space` where it names one, unless a
+	/// permission of `scope`, which `holder` granted, covers all it does.
+	fn check(
+		scope: &'a str,
+		holder: &Did,
+		space: Option<&SpaceRef>,
+		call: &Call,
+	) -> core::result::Result<(), Response> {
+		let method = call.xrpc.rsplit('.').next().unwrap_or_default();
+		let text = |name: &str| call.text(name).unwrap_or_default();
+		// a call naming no space names one of the holder's by its parts
+		let target = match space {
+			Some(space) => (
+				space.authority.to_string(),
+				space.r#type.to_string(),
+				space.key.to_string(),
+			),
+			None => (
+				holder.to_string(),
+				text("spaceType").to_string(),
+				text("skey").to_string(),
+			),
+		};
+		let collection = text("collection").to_string();
+		// each thing done: the parameter granting it, its value and the
+		// collection it is done to
+		let needs = match method {
+			"getDelegationToken" => vec![("action", "read", None)],
+			"putRecord" => vec![
+				("action", "create", Some(collection.clone())),
+				("action", "update", Some(collection)),
+			],
+			"createRecord" => vec![("action", "create", Some(collection))],
+			"deleteRecord" => vec![("action", "delete", Some(collection))],
+			"clearRecords" => vec![("action", "delete", Some("*".into()))],
+			"applyWrites" => call.body["writes"]
+				.as_list()
+				.into_iter()
+				.flatten()
+				.map(|write| {
+					let kind = write["$type"].as_str().unwrap_or_default();
+					let action = ["create", "update", "delete"]
+						.into_iter()
+						.find(|action| kind.ends_with(action))
+						.unwrap_or_default();
+					let collection =
+						write["collection"].as_str().unwrap_or_default();
+					("action", action, Some(collection.to_string()))
+				})
+				.collect(),
+			"createSpace" => vec![("manage", "create", None)],
+			"deleteSpace" => vec![("manage", "delete", None)],
+			"updateSpace" | "putMembers" | "removeMembers" => {
+				vec![("manage", "update", None)]
+			}
+			_ => vec![("action", "read_self", None)],
+		};
+		let grants = scope
+			.split(' ')
+			.filter_map(|scope| scope.strip_prefix("space:"))
+			.map(Self::read)
+			.filter(|grant| grant.covers(holder, &target))
+			.collect::<Vec<_>>();
+		for (param, value, collection) in needs {
+			let granted = grants.iter().any(|grant| {
+				grant.grants(param, value)
+					&& collection.as_ref().is_none_or(|collection| {
+						// no declaration is resolved here, so a grant names
+						// its collections
+						grant
+							.values("collection")
+							.any(|held| held == "*" || held == collection)
+					})
+			});
+			if !granted {
+				return Err(refuse(
+					StatusCode::FORBIDDEN,
+					"ScopeMissing",
+					&format!(
+						"the session's scope grants no `{param}={value}` of \
+						 `{}` under `{}`",
+						target.1, target.0
+					),
+				));
+			}
+		}
+		Ok(())
+	}
+
+	fn read(text: &'a str) -> Self {
+		let (space_type, params) = text.split_once('?').unwrap_or((text, ""));
+		Self {
+			space_type,
+			params: params
+				.split('&')
+				.filter_map(|param| param.split_once('='))
+				.collect(),
+		}
+	}
+
+	fn values(&self, name: &str) -> impl Iterator<Item = &'a str> {
+		self.params
+			.iter()
+			.filter(move |(param, _)| *param == name)
+			.map(|(_, value)| *value)
+	}
+
+	/// Whether it selects the space of `authority`, `type` and `skey`.
+	fn covers(
+		&self,
+		holder: &Did,
+		(authority, space_type, skey): &(String, String, String),
+	) -> bool {
+		(self.space_type == "*" || self.space_type == space_type)
+			&& match self.values("authority").next().unwrap_or("self") {
+				"*" => true,
+				"self" => authority == holder.as_str(),
+				named => named == authority,
+			} && match self.values("skey").next().unwrap_or("*") {
+			"*" => true,
+			named => named == skey,
+		}
+	}
+
+	/// Whether it names `value` for `param`, every action where it names
+	/// none and no management.
+	fn grants(&self, param: &str, value: &str) -> bool {
+		(param == "action" && self.values(param).next().is_none())
+			|| self.values(param).any(|held| {
+				held == value || (held == "read" && value == "read_self")
+			})
+	}
+}
+
 impl MockState {
 	fn nonce(&self) -> String { format!("nonce-{}", self.nonce) }
 
@@ -562,7 +721,7 @@ impl MockState {
 				let did = match Self::authenticate(
 					&state, &headers, &method, &full_url, false,
 				) {
-					Ok(did) => did,
+					Ok((did, _)) => did,
 					Err(refused) => return refused,
 				};
 				let mime = headers
@@ -588,7 +747,7 @@ impl MockState {
 				let did = match Self::authenticate(
 					&state, &headers, &method, &full_url, false,
 				) {
-					Ok(did) => did,
+					Ok((did, _)) => did,
 					Err(refused) => return refused,
 				};
 				let (Some(aud), Some(lxm)) = (
@@ -616,7 +775,7 @@ impl MockState {
 				let did = match Self::authenticate(
 					&state, &headers, &method, &full_url, false,
 				) {
-					Ok(did) => did,
+					Ok((did, _)) => did,
 					Err(refused) => return refused,
 				};
 				Self::proxy(
@@ -799,12 +958,14 @@ impl MockState {
 		method: &str,
 		url: &str,
 		space_call: bool,
-	) -> core::result::Result<Did, Response> {
+	) -> core::result::Result<(Did, SmolStr), Response> {
 		let authorization =
 			headers.first_raw("authorization").unwrap_or_default();
 		if let Some(token) = authorization.strip_prefix("Bearer ") {
 			return match (token == LEGACY_TOKEN, space_call) {
-				(true, false) => Ok(state.lock().unwrap().primary.clone()),
+				(true, false) => {
+					Ok((state.lock().unwrap().primary.clone(), default()))
+				}
 				(true, true) => Err(unauthorized(
 					"InvalidToken",
 					"Bad token scope: an app password session cannot reach a space",
@@ -840,7 +1001,9 @@ impl MockState {
 				}
 			})?;
 		match state.lock().unwrap().access.get(token) {
-			Some((did, bound)) if *bound == jkt => Ok(did.clone()),
+			Some(grant) if grant.jkt == jkt => {
+				Ok((grant.account.clone(), grant.scope.clone()))
+			}
 			Some(_) => {
 				Err(unauthorized("invalid_token", "bound to another key"))
 			}
@@ -1065,9 +1228,9 @@ impl MockState {
 			"refresh_token" => {
 				// single use: redeeming spends it
 				match state.refresh.remove(field("refresh_token").as_str()) {
-					Some((account, bound)) if bound == jkt => {
+					Some(grant) if grant.jkt == jkt => {
 						state.seen.refreshes += 1;
-						(account, AtprotoOAuth::SCOPE.into())
+						(grant.account, grant.scope)
 					}
 					_ => {
 						return bad_request(
@@ -1082,12 +1245,13 @@ impl MockState {
 		state.issued += 1;
 		let access = SmolStr::new(format!("access-{}", state.issued));
 		let refresh = SmolStr::new(format!("refresh-{}", state.issued));
-		state
-			.access
-			.insert(access.clone(), (account.clone(), jkt.clone()));
-		state
-			.refresh
-			.insert(refresh.clone(), (account.clone(), jkt));
+		let grant = Grant {
+			account: account.clone(),
+			jkt,
+			scope: scope.clone(),
+		};
+		state.access.insert(access.clone(), grant.clone());
+		state.refresh.insert(refresh.clone(), grant);
 		let nonce = state.nonce();
 		json(value!({
 			"access_token": (access.as_str()),
@@ -1184,7 +1348,18 @@ impl MockState {
 				url,
 				space_call,
 			) {
-				Ok(did) => Caller::Session(did),
+				Ok((did, scope)) => {
+					if space_call
+						&& let Err(refused) = SpaceScope::check(
+							&scope,
+							&did,
+							space.as_ref(),
+							&call,
+						) {
+						return refused;
+					}
+					Caller::Session(did)
+				}
 				Err(refused) => return refused,
 			},
 		};
@@ -1694,39 +1869,15 @@ impl MockState {
 						"only the authority removes members",
 					)
 				} else {
-					for member in call.body["members"].as_list()? {
-						let member_did = Did::parse(member.as_str()?)?;
-						if let Some(members) =
-							state.lock().unwrap().host.members.get_mut(space)
-						{
-							members.remove(&member_did);
-						}
-					}
+					pds.remove_members(
+						call.body["members"].clone().into_serde()?,
+					)
+					.await?;
 					json(value!({}))
 				}
 			}
 			"com.atproto.memberspace.listMembers" => {
-				let Some(space) = &space else {
-					bevybail!("a member listing names its space");
-				};
-				let mut members = state
-					.lock()
-					.unwrap()
-					.host
-					.members
-					.get(space)
-					.map(|members| {
-						members
-							.iter()
-							.map(|(member, (read, write))| SpaceMember {
-								did: member.clone(),
-								read: *read,
-								write: *write,
-							})
-							.collect::<Vec<_>>()
-					})
-					.unwrap_or_default();
-				members.sort();
+				let members = pds.list_members().await?;
 				json(value!({ "members": (Value::from_serde(&members)?) }))
 			}
 			"com.atproto.memberspace.putMembers" => {
@@ -1739,23 +1890,8 @@ impl MockState {
 						"only the authority lists members",
 					)
 				} else {
-					for member in call.body["members"].as_list()? {
-						let member_did = Did::parse(member["did"].as_str()?)?;
-						state
-							.lock()
-							.unwrap()
-							.host
-							.members
-							.entry(space.clone())
-							.or_default()
-							.insert(
-								member_did,
-								(
-									member["read"].as_bool()?,
-									member["write"].as_bool()?,
-								),
-							);
-					}
+					pds.put_members(call.body["members"].clone().into_serde()?)
+						.await?;
 					json(value!({}))
 				}
 			}
@@ -1851,9 +1987,8 @@ impl MockState {
 		json(answer).xok()
 	}
 
-	/// Refuse a write by `writer` into `space` its policy does not allow:
-	/// a personalspace takes its authority's writes alone, a memberspace a
-	/// member's who writes. A space hosted elsewhere is not checked.
+	/// Refuse a write by `writer` into `space` its policy does not allow
+	/// ([`Pds::member_access`]). A space hosted elsewhere is not checked.
 	async fn check_member_write(
 		state: &Arc<Mutex<Self>>,
 		space: &SpaceRef,
@@ -1865,20 +2000,9 @@ impl MockState {
 		let Ok(authority) = Self::root(state, &space.authority) else {
 			return Ok(None);
 		};
-		let policy = authority.space(space.clone())?.get_space().await?;
-		let member = state
-			.lock()
-			.unwrap()
-			.host
-			.members
-			.get(space)
-			.and_then(|members| members.get(writer).copied());
-		let allowed = match policy {
-			Some(policy) if policy.r#type()? == SpacePolicy::MEMBER => {
-				member.is_some_and(|(_, write)| write)
-			}
-			_ => false,
-		};
+		let hosted = authority.space(space.clone())?;
+		let allowed = hosted.get_space().await?.is_some()
+			&& hosted.member_access(writer).await?.write;
 		match allowed {
 			true => Ok(None),
 			false => Ok(Some(refuse(
@@ -1956,7 +2080,6 @@ impl MockState {
 		let host = &mut state.host;
 		host.writers.remove(space);
 		host.space_revs.remove(space);
-		host.members.remove(space);
 		if let Some(registered) = host.registrations.remove(space) {
 			host.outbox.push((
 				registered.registration.endpoint.to_string(),
@@ -1994,8 +2117,8 @@ impl MockState {
 				"the mock hosts no such authority",
 			));
 		};
-		let Some(policy) = authority.space(space.clone())?.get_space().await?
-		else {
+		let hosted = authority.space(space.clone())?;
+		let Some(policy) = hosted.get_space().await? else {
 			return Ok(bad_request("SpaceNotFound", "no such space"));
 		};
 		// the reader a delegation names, verified and spent
@@ -2032,28 +2155,11 @@ impl MockState {
 			}
 			Err(_) => None,
 		};
-		let member = |did: &Did| {
-			state
-				.lock()
-				.unwrap()
-				.host
-				.members
-				.get(&space)
-				.and_then(|members| members.get(did).copied())
-				.is_some_and(|(read, _)| read)
-		};
-		let allowed = match policy.r#type()? {
-			r#type if r#type == SpacePolicy::PERSONAL => {
-				reader.as_ref() == Some(&space.authority)
-			}
-			r#type if r#type == SpacePolicy::MEMBER => {
-				policy.public_read()
-					|| reader.as_ref().is_some_and(|reader| {
-						reader == &space.authority || member(reader)
-					})
-			}
-			_ => false,
-		};
+		let allowed = policy.public_read()
+			|| match &reader {
+				Some(reader) => hosted.member_access(reader).await?.read,
+				None => false,
+			};
 		if !allowed {
 			return Ok(bad_request(
 				match reader {
@@ -2274,6 +2380,72 @@ mod test {
 				async move { request.with_auth_bearer(LEGACY_TOKEN).xok() },
 			)
 		}
+	}
+
+	/// A member writes a branch of a group's package with the scope a login
+	/// asks for, and a session granted its own packages alone is refused,
+	/// told to sign in again.
+	#[beet_core::test]
+	async fn a_member_writes_a_group_package() {
+		let ada = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+		let mock = MockPds::spawn(did()).await;
+		mock.add_account(&ada);
+		let (group, _) = mock.pds(&mock.login().await);
+		let package = group.package_space("todos").unwrap();
+		package.create_space().await.unwrap();
+		let mut policy = GroupPolicy::package();
+		policy.set_grant(
+			RoleGrant::new(RoleId::MEMBER)
+				.with_read(true)
+				.with_write(true),
+		);
+		package
+			.update_space(SpacePolicy::of_group(&policy))
+			.await
+			.unwrap();
+		let members = group.group_members(&did()).unwrap();
+		members.create_space().await.unwrap();
+		members
+			.put(&Rkeyed::new(
+				MembershipRecord::rkey_of(&ada).unwrap(),
+				MembershipRecord::new([RoleId::MEMBER]),
+			))
+			.await
+			.unwrap();
+		let space = package.scope().space_ref().unwrap().clone();
+
+		let (member, _) = mock.pds(&mock.login_as(&ada).await);
+		let branches = member.space(space.clone()).unwrap();
+		branches
+			.put_record(&collection(), note("main"))
+			.await
+			.unwrap();
+		branches
+			.list_records(&collection())
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(1);
+
+		let own_packages = AtprotoSignIn::public(ada.as_str())
+			.with_pds(mock.url.as_str())
+			.with_scope(
+				"atproto repo:* blob:*/* \
+				 space:org.beet.space.package?skey=*&collection=*&manage=create",
+			)
+			.with_presenter(|url| Box::pin(MockPds::approve(url)))
+			.login(&crate::oauth::threaded_world())
+			.await
+			.unwrap();
+		mock.pds(&own_packages)
+			.0
+			.space(space)
+			.unwrap()
+			.put_record(&collection(), note("main"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("sign in again with `beet atproto/login`");
 	}
 
 	#[beet_core::test]

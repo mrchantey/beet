@@ -33,8 +33,12 @@ use beet_scene::prelude::*;
 /// package's homepage (`<RuntimeConfig homepage>`), whose did document it
 /// serves at [`DID_DOCUMENT`](Self::DID_DOCUMENT) so a PDS finds it; a
 /// package declaring no homepage names no service and admits no account.
-/// Membership of the package's space is read only for a collection
-/// granting members a verb.
+/// What the caller is in the package's space ([`MemberAccess`]) is read
+/// only for a collection granting members or a role a verb, and answered
+/// beside the record, so a page shows a control only to who holds its verb
+/// ([`Records::user_holds`]). A group's is kept beside the package's tables
+/// ([`SpaceMembers`]), and where it cannot be read a change granted to
+/// members or a role is refused saying why, every other going on.
 ///
 /// Only a collection the package owns is served, a user's own records
 /// never leaving the user's devices this way, beside the package's own
@@ -140,7 +144,7 @@ impl ServeRecords {
 
 	/// The host of the package's homepage, its records service's did
 	/// `did:web:<host>`, `None` where it declares none.
-	async fn host(route: &AsyncEntity) -> Result<Option<SmolStr>> {
+	pub(crate) async fn host(route: &AsyncEntity) -> Result<Option<SmolStr>> {
 		route
 			.world()
 			.with(|world: &mut World| {
@@ -360,18 +364,19 @@ impl ServeRecords {
 		let decl = package
 			.collections
 			.get(&collection)
-			.filter(|decl| decl.owner == Owner::Package && decl.from.is_none())
+			.filter(|decl| decl.is_package_kept())
 			.ok_or_else(|| {
 				HttpError::new(
 					StatusCode::NOT_FOUND,
 					format!("the package serves no collection `{collection}`"),
 				)
 			})?;
-		let member = match decl.grants.names_members() {
-			true => Self::member(route, &caller).await?,
-			false => false,
+		let standing = match decl.grants.needs_standing() {
+			true => CallerStanding::resolve(route, &caller).await?,
+			false => MemberStanding::None,
 		};
-		let records = package.records.with_caller(caller, member);
+		let member = standing.access().cloned();
+		let records = package.records.with_caller(caller, standing);
 		let answer = match (method, key) {
 			(method, Some(key)) if method == RecordsClient::GET_RECORD => {
 				records
@@ -380,16 +385,26 @@ impl ServeRecords {
 					.read(&key)
 					.await
 					.and_then(|record| {
-						Response::with_json(&RecordReply { record })
+						Response::with_json(&RecordReply { record, member })
 					})
 			}
 			(method, _) if method == RecordsClient::LIST_RECORDS => {
 				Self::page(&records, &collection, cursor.as_ref())
 					.await
-					.and_then(|page| Response::with_json(&page))
+					.and_then(|page| {
+						Response::with_json(&RecordsPage { member, ..page })
+					})
 			}
 			(method, Some(key)) if method == RecordsClient::CHANGE_RECORD => {
-				Self::change(route, &records, &collection, &key, request).await
+				Self::change(
+					route,
+					&records,
+					&collection,
+					&key,
+					member,
+					request,
+				)
+				.await
 			}
 			(method, _) => {
 				return Err(HttpError::new(
@@ -451,10 +466,14 @@ impl ServeRecords {
 			.await?;
 		if !designates {
 			return match key.filter(|_| *method == RecordsClient::GET_RECORD) {
-				Some(_) => Response::with_json(&RecordReply { record: None }),
+				Some(_) => Response::with_json(&RecordReply {
+					record: None,
+					member: None,
+				}),
 				None => Response::with_json(&RecordsPage {
 					cursor: None,
 					records: Vec::new(),
+					member: None,
 				}),
 			};
 		}
@@ -474,7 +493,10 @@ impl ServeRecords {
 				.map(record)
 				.transpose()
 				.and_then(|record| {
-					Response::with_json(&RecordReply { record })
+					Response::with_json(&RecordReply {
+						record,
+						member: None,
+					})
 				}),
 			None => {
 				let cursor = request.params().get("cursor").map(SmolStr::from);
@@ -498,6 +520,7 @@ impl ServeRecords {
 						.then(|| after.last().map(|record| record.key.clone()))
 						.flatten(),
 					records: after,
+					member: None,
 				})
 			}
 		}
@@ -522,17 +545,19 @@ impl ServeRecords {
 				.then(|| after.last().map(|record| record.key.clone()))
 				.flatten(),
 			records: after,
+			member: None,
 		}
 		.xok()
 	}
 
 	/// Make the change `request` sends to `key` of `collection`, answering
-	/// the record made or the island it names.
+	/// the record made beside what its caller is, or the island it names.
 	async fn change(
 		route: &AsyncEntity,
 		records: &Records,
 		collection: &Nsid,
 		key: &Rkey,
+		member: Option<MemberAccess>,
 		request: Request,
 	) -> Result<Response> {
 		let (parts, body) = request.into_parts();
@@ -568,7 +593,10 @@ impl ServeRecords {
 				});
 				ServerIsland::respond(route, path, island, page).await
 			}
-			_ => Response::with_json(&RecordReply { record: made }),
+			_ => Response::with_json(&RecordReply {
+				record: made,
+				member,
+			}),
 		}
 	}
 
@@ -671,32 +699,6 @@ impl ServeRecords {
 		.unwrap_or_else(|_| Response::from_status(StatusCode::UNAUTHORIZED))
 		.with_status(StatusCode::UNAUTHORIZED)
 	}
-
-	/// Whether `caller` is a member of the space of `route`'s package: its
-	/// owner, or an account its space lists.
-	async fn member(route: &AsyncEntity, caller: &Caller) -> Result<bool> {
-		let Some(did) = caller.did().cloned() else {
-			return Ok(false);
-		};
-		let pds = route
-			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
-				linked
-					.get(entity)
-					.map(|linked| linked.loader().pds().clone())
-			})
-			.await??;
-		if pds.did() == &did {
-			return Ok(true);
-		}
-		if pds.scope().space_ref().is_none() {
-			return Ok(false);
-		}
-		pds.list_members()
-			.await?
-			.iter()
-			.any(|member| member.did == did)
-			.xok()
-	}
 }
 
 #[cfg(all(test, feature = "compile"))]
@@ -725,6 +727,18 @@ mod test {
 	<ServeRecords/>
 </Router>"#;
 
+	/// A group's chat: its members post, a post removed by its author or a
+	/// moderator, each counting its visits whoever loads it.
+	const GROUP: &str = r#"<Router>
+	<Collection name="org.beet.beetmania.message" owner="package" key="tid"
+		read="anyone" create="members" delete="author, role:moderator" set="author">
+		<StringField name="text"/>
+		<CounterField name="visits" increment="anyone"/>
+	</Collection>
+	<InMemoryTableStore {PackageTableStore}/>
+	<ServeRecords/>
+</Router>"#;
+
 	const TODO: &str = "org.beet.beetmania.todo";
 	const MESSAGE: &str = "org.beet.beetmania.message";
 	const KEY: &str = "3lf2a7kq3xc2a";
@@ -739,6 +753,50 @@ mod test {
 			linked.get(router).unwrap().loader().pds().did().clone()
 		});
 		(world, router, Caller::Account(owner))
+	}
+
+	/// The router of a package whose account is a group, its members holding
+	/// the roles given.
+	async fn group(members: &[(&Caller, RoleId)]) -> (World, Entity) {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router =
+			test_package::load_own_files(&mut world, &[("main.bsx", GROUP)])
+				.await;
+		let (account, name) =
+			world.with_state::<LinkedPackageQuery, _>(|linked| {
+				let linked = linked.get(router).unwrap();
+				(
+					linked.loader().pds().clone(),
+					linked.package().package().name.clone(),
+				)
+			});
+		let space = account.package_space(name.as_str()).unwrap();
+		space.create_space().await.unwrap();
+		space
+			.update_space(SpacePolicy::of_group(&GroupPolicy::package()))
+			.await
+			.unwrap();
+		let list = account.group_members(account.did()).unwrap();
+		list.create_space().await.unwrap();
+		for (caller, role) in members {
+			list.put(&Rkeyed::new(
+				MembershipRecord::rkey_of(caller.did().unwrap()).unwrap(),
+				MembershipRecord::new(vec![RoleId::MEMBER, role.clone()]),
+			))
+			.await
+			.unwrap();
+		}
+		(world, router)
+	}
+
+	/// The member of a group with no role of its own.
+	fn member() -> Caller {
+		Caller::Account(Did::parse("did:web:beetmaker.beet.org").unwrap())
+	}
+
+	/// The member of a group moderating its chat.
+	fn moderator() -> Caller {
+		Caller::Account(Did::parse("did:web:beetkeeper.beet.org").unwrap())
 	}
 
 	fn stranger() -> Caller {
@@ -895,6 +953,107 @@ mod test {
 		read.author.xpect_eq(stranger().did().cloned());
 	}
 
+	/// A group's moderator removes another's message and a member may not,
+	/// refused by the role's name, each answered what it is there.
+	#[beet_core::test]
+	async fn a_group_grants_by_role() {
+		let (mut world, router) = group(&[
+			(&member(), RoleId::MEMBER),
+			(&moderator(), RoleId::parse("moderator").unwrap()),
+		])
+		.await;
+		// who is in no way of the group may not post
+		refusal(
+			send(
+				&mut world,
+				router,
+				by(&stranger(), change(MESSAGE, create("text", "hi"))),
+			)
+			.await,
+		)
+		.await
+		.kind
+		.xpect_eq(GrantRefusalKind::NotHeld {
+			holders: vec![Grantee::Members],
+		});
+		let posted = send(
+			&mut world,
+			router,
+			by(&moderator(), change(MESSAGE, create("text", "hi"))),
+		)
+		.await
+		.json::<RecordReply>()
+		.await
+		.unwrap()
+		.member
+		.unwrap();
+		posted
+			.holds(&RoleId::parse("moderator").unwrap())
+			.xpect_true();
+		posted.read.xpect_true();
+		refusal(
+			send(
+				&mut world,
+				router,
+				by(&member(), change(MESSAGE, vec![RecordOp::Delete])),
+			)
+			.await,
+		)
+		.await
+		.to_string()
+		.xpect_contains("the role `moderator`");
+		send(
+			&mut world,
+			router,
+			by(&moderator(), change(MESSAGE, vec![RecordOp::Delete])),
+		)
+		.await
+		.status()
+		.xpect_eq(StatusCode::OK);
+	}
+
+	/// Where the group's host is out of reach a change granted to its
+	/// members is refused saying why, and a visit still counts.
+	#[cfg(feature = "atproto")]
+	#[beet_core::test]
+	async fn a_group_out_of_reach_refuses_its_members_alone() {
+		let (mut world, router) = group(&[(&member(), RoleId::MEMBER)]).await;
+		// the account the server is signed in as answers nothing
+		world.entity_mut(router).insert(Pds::new(
+			XrpcPds::new(Did::parse("did:web:unreachable.example").unwrap())
+				.with_endpoint("http://127.0.0.1:1"),
+		));
+		let refused = send(
+			&mut world,
+			router,
+			by(&member(), change(MESSAGE, create("text", "hi"))),
+		)
+		.await;
+		refused.status().xpect_eq(StatusCode::FORBIDDEN);
+		let refused = refusal(refused).await;
+		let GrantRefusalKind::Unread { holders, why } = &refused.kind else {
+			panic!("the group was read: {refused}");
+		};
+		holders.clone().xpect_eq(vec![Grantee::Members]);
+		why.is_empty().xpect_false();
+		record(
+			send(
+				&mut world,
+				router,
+				by(
+					&member(),
+					change(MESSAGE, vec![RecordOp::increment("visits")]),
+				),
+			)
+			.await,
+		)
+		.await
+		.unwrap()
+		.value["visits"]
+			.clone()
+			.xpect_eq(value!(1));
+	}
+
 	/// A collection of the user's is never served, nor an undeclared one,
 	/// nor a method of another's name or verb.
 	#[beet_core::test]
@@ -1048,7 +1207,7 @@ mod test {
 					Records::user(TableStore::new(InMemoryTableStore::new()))
 						.with_collections(&collections)
 						.with_package_client(client)
-						.with_caller(stranger(), false);
+						.with_caller(stranger(), default());
 				let id =
 					RecordId::named(Nsid::parse(MESSAGE)?, Rkey::parse(KEY)?);
 				records.put(&id, value!({ "text": "hi" })).await?;

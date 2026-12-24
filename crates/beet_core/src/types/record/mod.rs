@@ -4,6 +4,8 @@ mod field_query;
 mod field_ref;
 mod field_scope;
 #[cfg(feature = "serde")]
+mod held_verb;
+#[cfg(feature = "serde")]
 mod param_binding;
 mod reactive_children;
 mod record;
@@ -31,6 +33,8 @@ pub use document_schema::*;
 pub use field_query::*;
 pub use field_ref::*;
 pub use field_scope::*;
+#[cfg(feature = "serde")]
+pub use held_verb::*;
 #[cfg(feature = "serde")]
 pub use param_binding::*;
 pub use reactive_children::*;

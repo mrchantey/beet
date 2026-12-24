@@ -141,6 +141,12 @@ impl Plugin for SceneStorePlugin {
 				)
 					.in_set(RecordSyncSet::Read),
 			)
+			// and a control is hidden in the pass its record is bound
+			.add_systems(
+				RecordSync,
+				crate::instance::HeldVerbs::ask_changed
+					.in_set(RecordSyncSet::Write),
+			)
 			.add_systems(
 				Update,
 				(

@@ -1,0 +1,209 @@
+{
+	"source": "https://tangled.org/atmospheregroups.org/spec",
+	"commit": "6bb0f3a",
+	"lexicons": [
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.members",
+			"defs": {
+				"main": {
+					"type": "space",
+					"description": "Membership and administrative information for the group. Usually readable only by members.",
+					"key": "literal:self",
+					"title": "Group members",
+					"collections": [
+						"org.atgrp.space",
+						"org.atgrp.role",
+						"org.atgrp.membership",
+						"org.atgrp.confirmation",
+						"org.atgrp.rule",
+						"org.atgrp.labeler",
+						"com.atproto.label.record",
+						"com.atproto.space.policy"
+					]
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.membership",
+			"defs": {
+				"main": {
+					"type": "record",
+					"description": "A member's roles in the group, keyed by the member's DID. Written by the group in the members space, and paired with the member's confirmation.",
+					"key": "any",
+					"record": {
+						"type": "object",
+						"required": [
+							"roles",
+							"createdAt"
+						],
+						"properties": {
+							"roles": {
+								"type": "array",
+								"maxLength": 100,
+								"items": {
+									"type": "string",
+									"format": "record-key",
+									"description": "Role definition record key."
+								}
+							},
+							"createdAt": {
+								"type": "string",
+								"format": "datetime"
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.policy",
+			"defs": {
+				"main": {
+					"type": "object",
+					"description": "Space policy for group spaces: each role's access and permissions in the space, whether it is public, and whether it is listed in the space index. The host always publishes it in the space as a com.atproto.space.policy record.",
+					"required": [
+						"grants"
+					],
+					"properties": {
+						"publicRead": {
+							"type": "boolean",
+							"default": false,
+							"description": "If true, anyone may read the space."
+						},
+						"unlisted": {
+							"type": "boolean",
+							"default": false,
+							"description": "If true, the host leaves the space out of the group's space index. Ignored for the meta and members spaces."
+						},
+						"grants": {
+							"type": "array",
+							"maxLength": 100,
+							"description": "At most one entry per role.",
+							"items": {
+								"type": "ref",
+								"ref": "#grant"
+							}
+						}
+					}
+				},
+				"grant": {
+					"type": "object",
+					"description": "A role's grants in one space. read and write apply to members acting as themselves; permissions apply to acting as the group.",
+					"required": [
+						"role"
+					],
+					"properties": {
+						"role": {
+							"type": "string",
+							"format": "record-key",
+							"description": "A role record's key."
+						},
+						"read": {
+							"type": "boolean",
+							"default": false,
+							"description": "If true, members with this role may read the space."
+						},
+						"write": {
+							"type": "boolean",
+							"default": false,
+							"description": "If true, members with this role are in the space's writer set, so their own records sync to readers."
+						},
+						"permissions": {
+							"type": "array",
+							"maxLength": 100,
+							"description": "Permissions for acting as the group in this space, one per item.",
+							"items": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 2000
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.role",
+			"defs": {
+				"main": {
+					"type": "record",
+					"description": "A group role and its group-wide grants, keyed by role ID. Role IDs follow label value syntax ([a-z-]+) and are at least 3 characters. Written by the group in the members space. Grants within a space live in that space's policy.",
+					"key": "any",
+					"record": {
+						"type": "object",
+						"properties": {
+							"displayName": {
+								"type": "string",
+								"maxGraphemes": 64,
+								"maxLength": 640,
+								"description": "Defaults to the role ID."
+							},
+							"description": {
+								"type": "string",
+								"maxGraphemes": 2000,
+								"maxLength": 20000
+							},
+							"default": {
+								"type": "boolean",
+								"default": false,
+								"description": "If true, granted to members admitted through requestJoin."
+							},
+							"permissions": {
+								"type": "array",
+								"maxLength": 100,
+								"description": "Group-wide permissions, one per item. For permissions not tied to one space, such as manage=create, rpc: permissions, and space:* grants.",
+								"items": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 2000
+								}
+							},
+							"canAssign": {
+								"type": "array",
+								"maxLength": 100,
+								"description": "Keys of roles this role may assign, or * for every role.",
+								"items": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 512
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"lexicon": 1,
+			"id": "org.atgrp.space",
+			"defs": {
+				"main": {
+					"type": "record",
+					"description": "An entry in the group's space index, in the members space. The group host maintains these records as spaces are created, deleted, or unlisted, and rejects direct writes.",
+					"key": "tid",
+					"record": {
+						"type": "object",
+						"required": [
+							"space",
+							"createdAt"
+						],
+						"properties": {
+							"space": {
+								"type": "string",
+								"format": "space-ref"
+							},
+							"createdAt": {
+								"type": "string",
+								"format": "datetime"
+							}
+						}
+					}
+				}
+			}
+		}
+	]
+}
