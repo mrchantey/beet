@@ -323,7 +323,8 @@ impl CompileRun {
 	}
 
 	/// The package whose entry `path` names in `source`, compiled afresh
-	/// into a space in memory, so nothing of the package's own is reused.
+	/// into a space in memory, so nothing of the package's own is reused, and
+	/// each file is read from `source` rather than held ([`Pds::dry`]).
 	pub(crate) async fn in_memory(
 		cx: &ActionContext<RequestParts>,
 		source: BlobStore,
@@ -336,6 +337,7 @@ impl CompileRun {
 				BlobStore::temp(),
 			)
 			.xmap(Pds::new)
+			.dry()
 			.xok()
 		})
 		.await

@@ -249,6 +249,24 @@ impl PdsStore {
 		.xok()
 	}
 
+	/// The bytes of `blob`, a file of the package, from the cache or as its PDS
+	/// sends them.
+	async fn open(&self, blob: &BlobRef) -> Result<BlobContent> {
+		match &self.cache {
+			Some(cache) => cache
+				.open(&self.pds, &blob.cid)
+				.await
+				.map(BlobContent::File),
+			None => self.pds.open_blob(&blob.cid).await?.ok_or_else(|| {
+				BlobMissing {
+					repo: self.pds.describe(),
+					cid: blob.cid.clone(),
+				}
+				.into()
+			}),
+		}
+	}
+
 	/// Every file beneath the folder at `path` of the package, by its path
 	/// within it.
 	async fn files_beneath(&self, path: &FwdPath) -> Result<Vec<FwdPath>> {
@@ -563,21 +581,7 @@ impl BlobProvider for PdsStore {
 				.blob_ref(&path)
 				.await?
 				.ok_or_else(|| this.not_found(&path))?;
-			let content = match &this.cache {
-				Some(cache) => cache
-					.open(&this.pds, &blob.cid)
-					.await
-					.map(BlobContent::File),
-				None => this.pds.open_blob(&blob.cid).await.and_then(|found| {
-					found.ok_or_else(|| {
-						BlobMissing {
-							repo: this.pds.describe(),
-							cid: blob.cid.clone(),
-						}
-						.into()
-					})
-				}),
-			};
+			let content = this.open(&blob).await;
 			async move { content?.into_range(range).await }
 				.await
 				.map_err(|err: BevyError| bevyhow!("`{path}`: {err}"))
@@ -588,6 +592,22 @@ impl BlobProvider for PdsStore {
 		let this = self.clone();
 		let path = path.clone();
 		Box::pin(async move { this.blob_ref(&path).await?.is_some().xok() })
+	}
+
+	/// Digested as the blob arrives, a record naming no MD5.
+	fn stat(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobStat>>> {
+		let this = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			let Some(blob) = this.blob_ref(&path).await? else {
+				return Ok(None);
+			};
+			let body = this.open(&blob).await?.into_body();
+			BlobStat::of_body(body).await?.xsome().xok()
+		})
 	}
 
 	fn size(&self, path: &FwdPath) -> SendBoxedFuture<Result<Option<u64>>> {

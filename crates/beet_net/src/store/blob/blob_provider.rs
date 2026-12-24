@@ -28,6 +28,27 @@ impl BlobStat {
 		}
 	}
 
+	/// The stat of what `body` holds, digested as it arrives and never held.
+	///
+	/// ## Errors
+	/// Errors when the body does.
+	pub(crate) async fn of_body(mut body: Body) -> Result<Self> {
+		use md5::Digest;
+		let mut hasher = md5::Md5::new();
+		let mut size = 0;
+		while let Some(chunk) = body.next().await? {
+			hasher.update(&chunk);
+			size += chunk.len() as u64;
+		}
+		Self {
+			size,
+			md5: digest_ext::to_hex(hasher.finalize().as_slice())
+				.xmap(SmolStr::new)
+				.xsome(),
+		}
+		.xok()
+	}
+
 	/// Whether an object with this stat is the same content as `other`: equal
 	/// sizes and equal digests. A side that cannot answer a digest never
 	/// matches, so a mirror copies rather than guesses.
@@ -308,6 +329,39 @@ pub trait BlobProvider: StoreBackend {
 		path: &FwdPath,
 		source: BlobSource,
 	) -> SendBoxedFuture<Result>;
+
+	/// Move the file `source` describes to `path`, another place than its own:
+	/// seen at `path` whole or not at all, then gone from where it was.
+	///
+	/// The default copies it, checked as [`insert_from`](Self::insert_from)
+	/// checks it, then removes it from its store. A directory renames a file
+	/// already on its filesystem, whatever its size, its bytes not read.
+	///
+	/// # Example
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// # async_ext::block_on(async {
+	/// let film = fwd_path!("film.mp4");
+	/// let staged = BlobStore::temp();
+	/// staged.insert(&film, "a long film").await?;
+	/// let store = BlobStore::temp();
+	/// store.move_from(&film, BlobSource::open(&staged, &film).await?).await?;
+	/// store.exists(&film).await?.xpect_true();
+	/// staged.exists(&film).await?.xpect_false();
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
+	/// ```
+	fn move_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		let this = self.box_clone();
+		let path = path.clone();
+		Box::pin(async move { source.move_into(&*this, &path).await })
+	}
 
 	/// Insert `body` at `path` as it arrives, for one read once and of any
 	/// length, ie an upload: seen at `path` only once it has ended, so one that
@@ -781,6 +835,13 @@ impl BlobProvider for Box<dyn BlobProvider> {
 		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
 		self.as_ref().insert_from(path, source)
+	}
+	fn move_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		self.as_ref().move_from(path, source)
 	}
 	fn insert_body(
 		&self,

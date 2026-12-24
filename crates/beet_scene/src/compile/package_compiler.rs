@@ -1770,7 +1770,9 @@ pub struct MemberBranch {
 	pub record: StrongRef,
 }
 
-/// A package's content references, with file bytes read one at a time.
+/// A package's content references, each file's bytes staying in its store: a
+/// document is read whole as it compiles, any other file is only hashed and
+/// copied.
 pub(super) struct PackageSource {
 	store: BlobStore,
 	pub(super) files: FileIndex,
@@ -1786,7 +1788,8 @@ pub(super) struct PackageSource {
 }
 
 impl PackageSource {
-	/// Indexes the package's files without retaining their bytes. Walks one
+	/// Indexes the package's files, each named by reading it through once and
+	/// never held. Walks one
 	/// folder at a time so nothing outside the package is read:
 	///
 	/// - never a hidden path (a dot file or folder, `.git`, `.beet`'s
@@ -1852,23 +1855,16 @@ impl PackageSource {
 				}
 			}
 			for path in included {
-				let media_type = path.media_type().unwrap_or(MediaType::Bytes);
-				let bytes = store.get(&path).await?;
-				files.insert(path, BlobRef::of(&bytes, media_type));
+				let blob = Self::blob_ref(&store, &path).await?;
+				files.insert(path, blob);
 			}
 		}
 		let mut ignored = Vec::new();
 		for path in runtimes.iter().chain(&derived) {
 			if !files.contains_key(path) && store.exists(path).await? {
 				ignored.push(path.clone());
-				let bytes = store.get(path).await?;
-				files.insert(
-					path.clone(),
-					BlobRef::of(
-						&bytes,
-						path.media_type().unwrap_or(MediaType::Bytes),
-					),
-				);
+				let blob = Self::blob_ref(&store, path).await?;
+				files.insert(path.clone(), blob);
 			}
 		}
 		ignored.sort();
@@ -1880,6 +1876,18 @@ impl PackageSource {
 			ignored,
 		}
 		.xok()
+	}
+
+	/// The reference the file at `path` in `store` hashes to, refusing with
+	/// [`SourceMoved`] one written while it was read.
+	async fn blob_ref(store: &BlobStore, path: &FwdPath) -> Result<BlobRef> {
+		let named = BlobSource::open_sized(store, path).await?.blob_ref().await;
+		match named {
+			Err(err) if BlobAltered::of(&err).is_some() => {
+				Err(SourceMoved { path: path.clone() }.into())
+			}
+			named => named,
+		}
 	}
 
 	/// Hold the file at `path`, whose cid in the source is `file`, as the
@@ -1963,6 +1971,44 @@ impl PackageSource {
 		};
 		Self::check_bytes(path, blob, &bytes)?;
 		bytes.xok()
+	}
+
+	/// Upload the file at `path`, indexed as `blob`, into `space`, read from
+	/// the source as it is sent, or the document holding it.
+	///
+	/// ## Errors
+	/// Errors with [`SourceMoved`] where the file is no longer the one
+	/// indexed.
+	pub(super) async fn upload(
+		&self,
+		space: &Pds,
+		path: &FwdPath,
+		blob: &BlobRef,
+	) -> Result<BlobRef> {
+		if let Some((_, document)) = self.held.get(path) {
+			return space
+				.upload_file(path, document.clone(), blob.mime_type.clone())
+				.await;
+		}
+		let file =
+			BlobSource::new(self.store.clone(), path.clone(), BlobStat {
+				size: blob.size,
+				md5: None,
+			})
+			.with_cid(blob.cid.clone());
+		let err = match space.upload_blob_from(file, blob).await {
+			Ok(uploaded) => return Ok(uploaded),
+			Err(err) => err,
+		};
+		// however the transfer failed, a file written beneath it is why
+		let moved = match self.store.cid(path).await {
+			Ok(cid) => cid.as_ref() != Some(&blob.cid),
+			Err(err) => BlobAltered::of(&err).is_some(),
+		};
+		match moved {
+			true => Err(SourceMoved { path: path.clone() }.into()),
+			false => Err(err),
+		}
 	}
 
 	fn check_bytes(path: &FwdPath, blob: &BlobRef, bytes: &[u8]) -> Result {
@@ -2288,6 +2334,51 @@ pub(super) mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`asset.bin` changed while compiling");
+		// nor is it uploaded under the name it was indexed by
+		let space = Pds::temp();
+		let refused = index.upload(&space, &path, blob).await;
+		SourceMoved::of(&refused).unwrap().xpect_eq(path.clone());
+		space.list_blobs().await.unwrap().xpect_empty();
+		// a refusal of the repo's own is still its own
+		store.insert(&path, "first").await.unwrap();
+		let small = EmulatorPds::new(space.did().clone(), BlobStore::temp())
+			.with_blob_limit(1)
+			.xmap(Pds::new);
+		let refused = index.upload(&small, &path, blob).await;
+		refused.is_err().xpect_true();
+		SourceMoved::of(&refused).xpect_none();
+	}
+
+	/// A file that is no document is read by range as it is named and sent,
+	/// never whole.
+	#[beet_core::test]
+	async fn an_opaque_file_is_never_read_whole() {
+		let counting = CountingBlobStore::new(InMemoryBlobStore::new());
+		let source = BlobStore::new(counting.clone());
+		let entry = fwd_path!("todos/main.bsx");
+		source
+			.insert(&entry, r#"<Package name="todos" version="0.1.0"/>"#)
+			.await
+			.unwrap();
+		let device = BlobStore::temp();
+		let whole_reads = async || {
+			let before = counting.calls(BlobOp::Get);
+			compiler(&device).compile(&source, &entry).await.unwrap();
+			counting.calls(BlobOp::Get) - before
+		};
+		// the first compile has no last sync to read
+		whole_reads().await;
+		let without = whole_reads().await;
+		for index in 0..3 {
+			source
+				.insert(
+					&FwdPath::new(format!("todos/film{index}.bin")).unwrap(),
+					vec![index as u8; 2 * Body::MAX_BUFFER_SIZE],
+				)
+				.await
+				.unwrap();
+		}
+		whole_reads().await.xpect_eq(without);
 	}
 
 	/// A folder of entries, each compiled as a package of them all, so one
