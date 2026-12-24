@@ -13,6 +13,7 @@ impl Plugin for AtprotoPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<AtprotoAccount>()
 			.register_type::<AccountRef>()
+			.register_type::<UserAccount>()
 			.register_type::<Did>();
 		#[cfg(feature = "atproto")]
 		app.install_types::<(AtprotoRoutes, AtprotoClientRoutes, SpaceSyncRoutes)>()

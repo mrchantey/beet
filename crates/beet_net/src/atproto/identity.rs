@@ -29,6 +29,10 @@ impl DidResolver {
 	pub const PLC_DIRECTORY: &'static str = "https://plc.directory";
 
 	/// The document `did` resolves to.
+	///
+	/// ## Errors
+	/// Errors where it does not answer, with a [`ProviderLack`] where its host
+	/// answers no page, ie a `did:web`'s own.
 	pub async fn resolve(&self, did: &Did) -> Result<DidDocument> {
 		let url = match did.method() {
 			DidMethod::Plc => format!("{}/{did}", self.plc_directory),
@@ -37,8 +41,7 @@ impl DidResolver {
 				did.identifier().replace("%3A", ":")
 			),
 		};
-		let document = Request::get(url)
-			.send()
+		let document = ProviderLack::send(Request::get(url))
 			.await?
 			.into_result()
 			.await
@@ -162,6 +165,22 @@ impl DidDocument {
 			.xmap(DidKey::from_multibase)
 	}
 
+	/// Refuse a `handle` that resolves to this account though the account
+	/// claims another, or none: either alone may be anybody's word, so a name
+	/// is an account's only where both agree.
+	pub fn check_handle(&self, handle: &str) -> Result {
+		match self.handle() {
+			Some(claimed) if claimed.eq_ignore_ascii_case(handle) => OK,
+			claimed => bevybail!(
+				"@{handle} points at {}, which goes by {}",
+				self.id,
+				claimed
+					.map(|claimed| format!("@{claimed}"))
+					.unwrap_or_else(|| "no handle".into())
+			),
+		}
+	}
+
 	/// The handle this account claims, ie `beetlover.beet.org`.
 	pub fn handle(&self) -> Option<&str> {
 		self.also_known_as
@@ -179,9 +198,18 @@ impl DidDocument {
 pub enum HandleResolver {
 	/// The walk every resolver makes, with no service between: the
 	/// `_atproto.<handle>` TXT record over DNS-over-HTTPS at `doh`, else the
-	/// handle's `https://<handle>/.well-known/atproto-did`. Works wherever an
-	/// http request does, a browser included.
+	/// handle's `https://<handle>/.well-known/atproto-did`.
 	Direct {
+		/// A DNS-over-HTTPS endpoint answering `application/dns-json`.
+		doh: SmolStr,
+	},
+	/// The walk a browser can make, every host it asks found from the handle
+	/// itself: [`Direct`](Self::Direct)'s two, then, since a page reads the
+	/// `/.well-known` of no host that does not allow it, the provider that
+	/// lent the handle, whose `resolveHandle` answers any page. A provider
+	/// lends the names beneath its own, so it is at the handle or at its
+	/// parent, `pds.example` for `alice.pds.example`.
+	Browser {
 		/// A DNS-over-HTTPS endpoint answering `application/dns-json`.
 		doh: SmolStr,
 	},
@@ -193,11 +221,19 @@ pub enum HandleResolver {
 	},
 }
 
+/// The [`Browser`](HandleResolver::Browser) walk in one, else the
+/// [`Direct`](HandleResolver::Direct).
 impl Default for HandleResolver {
 	fn default() -> Self {
-		Self::Direct {
-			doh: SmolStr::new_static(DohResolver::CLOUDFLARE),
+		let doh = SmolStr::new_static(DohResolver::CLOUDFLARE);
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+				if js_runtime::environment().is_browser() {
+					return Self::Browser { doh };
+				}
+			}
 		}
+		Self::Direct { doh }
 	}
 }
 
@@ -212,10 +248,73 @@ impl HandleResolver {
 	pub async fn resolve(&self, handle: &str) -> Result<Did> {
 		let handle = handle.trim_start_matches('@').to_ascii_lowercase();
 		match self {
-			Self::Service { host } => Request::get(format!(
-				"{host}/xrpc/com.atproto.identity.resolveHandle"
-			))
-			.with_param("handle", &handle)
+			Self::Service { host } => Self::ask(host, &handle).await,
+			Self::Browser { doh } => Self::walk(doh, &handle).await,
+			Self::Direct { doh } => match Self::record(doh, &handle).await? {
+				Some(did) => did.xok(),
+				None => Self::well_known(&handle).await,
+			},
+		}
+	}
+
+	/// See [`HandleResolver::Browser`].
+	///
+	/// ## Errors
+	/// Errors naming each place asked and what it answered, and the way in
+	/// that needs none of them.
+	async fn walk(doh: &SmolStr, handle: &str) -> Result<Did> {
+		let mut refusals = Vec::new();
+		match Self::record(doh, handle).await {
+			Ok(Some(did)) => return Ok(did),
+			Ok(None) => {
+				refusals.push(format!("`_atproto.{handle}` holds no record"));
+			}
+			Err(err) => refusals.push(err.to_string()),
+		}
+		match Self::well_known(handle).await {
+			Ok(did) => return Ok(did),
+			Err(err) => refusals.push(err.to_string()),
+		}
+		for host in Self::lenders(handle) {
+			match Self::ask(&format!("https://{host}"), handle).await {
+				Ok(did) => return Ok(did),
+				Err(err) => refusals.push(err.to_string()),
+			}
+		}
+		bevybail!(
+			"@{handle} was not found from this page: its host may not let a \
+			 page read `/.well-known/atproto-did`, which an \
+			 `_atproto.{handle}` TXT record needs no leave for. The account's \
+			 did signs in without its handle. Asked: {}",
+			refusals.join("; ")
+		)
+	}
+
+	/// The hosts a provider that lent `handle` may be at: the handle's own,
+	/// which a provider's wildcard answers, and the name it is beneath, never
+	/// a top level domain.
+	fn lenders(handle: &str) -> Vec<&str> {
+		core::iter::once(handle)
+			.chain(
+				handle
+					.split_once('.')
+					.map(|(_, parent)| parent)
+					.filter(|parent| parent.contains('.')),
+			)
+			.collect()
+	}
+
+	/// The did the handle's TXT record names, `None` where it has none.
+	async fn record(doh: &SmolStr, handle: &str) -> Result<Option<Did>> {
+		DohResolver::new(doh.clone())
+			.did_record(&format!("_atproto.{handle}"))
+			.await
+	}
+
+	/// The did the service at `host` resolves the handle to.
+	async fn ask(host: &str, handle: &str) -> Result<Did> {
+		Request::get(format!("{host}/xrpc/com.atproto.identity.resolveHandle"))
+			.with_param("handle", handle)
 			.send()
 			.await?
 			.into_result()
@@ -226,15 +325,7 @@ impl HandleResolver {
 			.json::<ResolveHandleResponse>()
 			.await?
 			.did
-			.xok(),
-			Self::Direct { doh } => match DohResolver::new(doh.clone())
-				.did_record(&format!("_atproto.{handle}"))
-				.await?
-			{
-				Some(did) => did.xok(),
-				None => Self::well_known(&handle).await,
-			},
-		}
+			.xok()
 	}
 
 	/// The did the handle's own host serves.
@@ -350,6 +441,16 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
+	/// A lent handle is asked of the handle's own host and the name it is
+	/// beneath, never of a whole top level domain.
+	#[beet_core::test]
+	fn finds_a_lender_from_a_handle() {
+		HandleResolver::lenders("alice.pds.example")
+			.xpect_eq(vec!["alice.pds.example", "pds.example"]);
+		HandleResolver::lenders("alice.example")
+			.xpect_eq(vec!["alice.example"]);
+	}
+
 	/// Pete's did document as the PLC directory answered it.
 	#[beet_core::test]
 	fn reads_a_did_document() {
@@ -362,5 +463,11 @@ mod test {
 			.unwrap()
 			.xpect_eq("https://cordyceps.us-west.host.bsky.network");
 		document.handle().xpect_eq(Some("beetlover.beet.org"));
+		document.check_handle("Beetlover.beet.org").unwrap();
+		document
+			.check_handle("another.beet.org")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("goes by @beetlover.beet.org");
 	}
 }

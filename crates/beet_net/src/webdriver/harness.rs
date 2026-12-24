@@ -115,6 +115,15 @@ impl PageHarness {
 		setup: impl 'static + Send + FnOnce(&mut App),
 		opts: NewSessionOptions,
 	) -> Result<Self> {
+		Self::serve_app_in(default(), setup, opts).await
+	}
+
+	/// [`Self::serve_app_with_opts`] in the browser `driver` drives.
+	pub async fn serve_app_in(
+		driver: Driver,
+		setup: impl 'static + Send + FnOnce(&mut App),
+		opts: NewSessionOptions,
+	) -> Result<Self> {
 		let exit = Store::new(false);
 		let listening = Store::<Option<StreamAddr>>::default();
 		let thread = std::thread::spawn({
@@ -161,8 +170,8 @@ impl PageHarness {
 			.ok_or_else(|| {
 				bevyhow!("the served `App` listens on a unix socket, not a url")
 			})?;
-		let browser =
-			DrivenPage::new_with_opts(Client::unique()?, opts).await?;
+		let client = Client::unique()?.with_driver(driver);
+		let browser = DrivenPage::new_with_opts(client, opts).await?;
 		Self {
 			browser,
 			url,
@@ -210,6 +219,10 @@ impl PageHarness {
 
 	/// The served `App`'s base url, eg `http://127.0.0.1:41234`.
 	pub fn url(&self) -> &str { &self.url }
+
+	/// Point the harness at `url`, another server of the same pages, which
+	/// [`goto`](Self::goto) then visits.
+	pub fn set_url(&mut self, url: impl Into<String>) { self.url = url.into(); }
 
 	/// The absolute url of `path` on the served `App`.
 	pub fn route_url(&self, path: &str) -> String {

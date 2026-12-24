@@ -6,7 +6,10 @@ use sha2::Sha256;
 /// A PKCE pair (RFC 7636, method `S256`): the verifier this client keeps and
 /// the challenge the authorization url carries, so only the client that
 /// started a login can redeem its code. [`Debug`] prints the challenge alone.
+///
+/// Kept across a redirect a sign in leaves the page for, so it serializes.
 #[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Pkce {
 	verifier: SmolStr,
 	challenge: SmolStr,
@@ -86,6 +89,7 @@ impl PkceUse {
 /// The value an authorization redirect must hand back unchanged, binding the
 /// answer to the request that asked for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct OAuthState(SmolStr);
 
 impl OAuthState {

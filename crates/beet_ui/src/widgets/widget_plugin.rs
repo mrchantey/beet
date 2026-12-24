@@ -7,6 +7,7 @@ use super::debug::*;
 use super::icon::Icon;
 use super::schema_ui::*;
 use super::toast::ToastPlugin;
+use super::user_account_control::*;
 use crate::prelude::RuleSet;
 use beet_core::prelude::*;
 
@@ -57,6 +58,7 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	.install_types::<(
 		RepositoryLink,
 		ColorSchemeToggle,
+		UserAccountControl,
 		Icon,
 		Slider,
 		SliderField,
@@ -81,6 +83,13 @@ pub(crate) fn widget_plugin(app: &mut App) {
 			Update,
 			super::SchemeToggle::label
 				.run_if(any_with_component::<super::SchemeToggle>),
+		);
+	// the account control shows who its user is as its page opens
+	app.register_type_data::<UserAccountControl, ReflectNeedsRuntime>()
+		.add_systems(
+			Update,
+			super::UserAccountView::show
+				.run_if(any_with_component::<super::UserAccountView>),
 		);
 	// a baked `<Stylesheet/>` follows rules registered after it baked; gated on
 	// a sheet existing, as a sheet only bakes where the style resources are

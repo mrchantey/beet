@@ -27,6 +27,13 @@ pub enum OAuthSessionError {
 		/// Where the session is kept.
 		secret: String,
 	},
+	/// The session was signed out, or in again, by another holder of its
+	/// secret, whose store says what stands now.
+	#[error("{secret} no longer holds this session, sign in again")]
+	Replaced {
+		/// Where the session is kept.
+		secret: String,
+	},
 	/// The session was granted to another client.
 	#[error(
 		"{secret} holds a session of the client `{held}`, not `{client_id}`: \

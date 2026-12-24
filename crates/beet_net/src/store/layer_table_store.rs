@@ -92,8 +92,8 @@ impl HomeTableStore {
 /// nothing.
 ///
 /// Declared by the runtime above whatever package it opens, as
-/// [`HomeTableStore`] is, ie a `PdsStore` over the signed-in account's
-/// repo.
+/// [`HomeTableStore`] is; undeclared, it is the repo of the account the user
+/// is signed in as ([`AccountPublicTables`]).
 ///
 /// ```html
 /// <InMemoryTableStore {PublicTableStore}/>
@@ -101,6 +101,44 @@ impl HomeTableStore {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct PublicTableStore;
+
+/// The public repo of the account a runtime's user is signed in as, on the
+/// global entity beside its [`UserAccount`]: what a
+/// `<Collection from="public">` reads and writes where nothing designates a
+/// [`PublicTableStore`]. Lent by the sign in, never authored.
+#[derive(Debug, Clone, Component)]
+pub struct AccountPublicTables {
+	/// The repo's tables.
+	pub tables: TableStore,
+	/// What the user granted as they signed in, `None` for a session no
+	/// package asked for.
+	pub granted: Option<PublicGrant>,
+}
+
+/// What a user granted one package of their public repo, at their own server
+/// as they signed in on its pages: an authorization needing no second one in
+/// their home. Another package in the same page, ie a dependency's, has none
+/// of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicGrant {
+	/// The package that asked.
+	pub package: PackageAddress,
+	/// What it was granted.
+	pub permissions: Vec<Permission>,
+}
+
+impl PublicGrant {
+	/// Whether this grants `package` each of `permissions`.
+	pub fn covers(
+		&self,
+		package: Option<&PackageAddress>,
+		permissions: &[Permission],
+	) -> bool {
+		package.is_some_and(|package| {
+			package.unpinned() == self.package.unpinned()
+		}) && Permission::cover(&self.permissions, permissions)
+	}
+}
 
 /// Resolves the tables a designation `M` found by ancestry marks for an
 /// entity: the nearest designation at or above it, through a

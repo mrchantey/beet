@@ -45,6 +45,12 @@ impl Plugin for RouterPlugin {
 		// a package's own records served to its visitors (`<ServeRecords/>`)
 		#[cfg(all(feature = "std", feature = "json", feature = "scene"))]
 		app.install_types::<ServeRecords>();
+		// a site's user signed in to their own account from its pages
+		// (`<AtprotoSignInRoutes/>`)
+		#[cfg(feature = "atproto")]
+		app.install_types::<(AtprotoPlugin, AtprotoSignInRoutes)>()
+			.add_observer(AtprotoSignInRoutes::sign_in)
+			.add_observer(AtprotoSignInRoutes::sign_out);
 		// the signed purge of a Worker's cache (`<PurgeCache path=".."/>`)
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.install_types::<PurgeCache>()

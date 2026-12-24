@@ -314,16 +314,26 @@ impl IndexedDbStore {
 		db_name: &str,
 		key: &str,
 	) -> Result<Option<Bytes>> {
+		Self::read_js(db_name, key)
+			.await?
+			.map(|value| Bytes::from(Uint8Array::new(&value).to_vec()))
+			.xok()
+	}
+
+	/// The value at `key` in `db_name` as the database holds it, ie a key of
+	/// the browser's own, `None` where there is none.
+	pub(crate) async fn read_js(
+		db_name: &str,
+		key: &str,
+	) -> Result<Option<JsValue>> {
 		let req = Self::object_store(db_name, IdbTransactionMode::Readonly)
 			.await?
 			.get(&JsValue::from_str(key))
 			.map_jserr()?;
 		let value = Self::settle(db_name, &req).await?;
-		match value.is_undefined() || value.is_null() {
-			true => None,
-			false => Some(Bytes::from(Uint8Array::new(&value).to_vec())),
-		}
-		.xok()
+		(!value.is_undefined() && !value.is_null())
+			.then_some(value)
+			.xok()
 	}
 
 	/// Whether `db_name` holds an object at `key`, read without its bytes.
@@ -339,22 +349,44 @@ impl IndexedDbStore {
 			.xok()
 	}
 
+	/// Every key of `db_name`, in order.
+	pub(crate) async fn keys(db_name: &str) -> Result<Vec<String>> {
+		let req = Self::object_store(db_name, IdbTransactionMode::Readonly)
+			.await?
+			.get_all_keys()
+			.map_jserr()?;
+		Self::settle(db_name, &req)
+			.await?
+			.unchecked_into::<js_sys::Array>()
+			.iter()
+			.filter_map(|key| key.as_string())
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
 	/// Write `body` at `key` in `db_name`, or delete it for `None`.
 	pub(crate) async fn write(
 		db_name: &str,
 		key: &str,
 		body: Option<&[u8]>,
 	) -> Result {
+		let body = body.map(|body| Uint8Array::from(body).into());
+		Self::write_js(db_name, key, body.as_ref()).await
+	}
+
+	/// Write `value` at `key` in `db_name` as the database clones it, or
+	/// delete it for `None`.
+	pub(crate) async fn write_js(
+		db_name: &str,
+		key: &str,
+		value: Option<&JsValue>,
+	) -> Result {
 		let store =
 			Self::object_store(db_name, IdbTransactionMode::Readwrite).await?;
-		let req = match body {
-			Some(body) => {
-				let arr = Uint8Array::new_with_length(body.len() as u32);
-				arr.copy_from(body);
-				store
-					.put_with_key(&arr, &JsValue::from_str(key))
-					.map_jserr()?
-			}
+		let req = match value {
+			Some(value) => store
+				.put_with_key(value, &JsValue::from_str(key))
+				.map_jserr()?,
 			None => store.delete(&JsValue::from_str(key)).map_jserr()?,
 		};
 		Self::settle(db_name, &req).await?;
@@ -464,15 +496,9 @@ impl BlobProvider for IndexedDbStore {
 		let subfolder_prefix =
 			self.subfolder.as_ref().map(|s| format!("{}/", s));
 		Box::pin(SendWrapper::new(async move {
-			let req =
-				Self::object_store(&db_name, IdbTransactionMode::Readonly)
-					.await?
-					.get_all_keys()
-					.map_jserr()?;
-			let keys: js_sys::Array =
-				Self::settle(&db_name, &req).await?.unchecked_into();
-			(0..keys.length())
-				.filter_map(|i| keys.get(i).as_string())
+			Self::keys(&db_name)
+				.await?
+				.into_iter()
 				.filter_map(|key| match &subfolder_prefix {
 					Some(p) => key
 						.strip_prefix(p.as_str())

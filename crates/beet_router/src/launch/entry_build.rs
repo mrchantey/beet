@@ -1,5 +1,5 @@
 //! The cross-platform entry resolution and load core: every binary that runs
-//! a beet entry goes through here, as do the `check`/`serve`/`export-static`
+//! a beet entry goes through here, as do the `check`/`serve`
 //! commands and the wasm Worker entry. A runtime runs from records alone.
 //!
 //! A launch splits into resolution ([`resolve_entry`]: the package store and
@@ -35,8 +35,8 @@ use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
 /// Entry-document file names discovery looks for, in priority order. The native
-/// binary walks the cwd and its ancestors for the first match; the `check`/`serve`/
-/// `export-static` commands search a single given site dir for it. Shared so both
+/// binary walks the cwd and its ancestors for the first match; the `check`/`serve`
+/// commands search a single given site dir for it. Shared so both
 /// agree on what an entry document is named.
 pub const ENTRY_NAMES: &[&str] = &["main.bsx", "main.json"];
 
@@ -337,7 +337,7 @@ pub async fn probe_entry_names(
 /// pinned to `dir` (the resolved entry directory, see [`StoreUri::rooted_at`])
 /// and defaulting to a filesystem store there, replicated into the `--replica`
 /// store (likewise pinned). Shared by the binary's entry resolution
-/// (the launch config's `--package`) and the `check`/`serve`/`export-static`
+/// (the launch config's `--package`) and the `check`/`serve`
 /// commands (each command's own `--entry-package` param) so every entry load is
 /// store-driven rather than filesystem-bound.
 pub fn resolve_package_store(
@@ -595,7 +595,7 @@ pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
 /// ([`PackageFiles`]) and the linked package, answering the root.
 ///
 /// The entry runs itself: its own `CallOnReady` verbs act on their `Ready`, so
-/// a render-only command (`check`, `export-static`, the Worker) passes
+/// a render-only command (`check`, the Worker) passes
 /// [`Inert`] in `extra` to build the tree to render, not run. A driver
 /// passes [`PackageStore`] in `extra` to claim the store as the process's
 /// canonical one, and a `--watch` launch a [`WatchDir`]. The root carries no

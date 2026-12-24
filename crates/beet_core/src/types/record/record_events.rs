@@ -4,7 +4,8 @@
 //! [`RenameRecord`], [`SaveRecordAs`], [`RevertRecord`],
 //! [`CommitRecord`], [`ApplyRecord`] and [`CaptureRecord`], a draft's,
 //! [`SaveDraft`] and [`DiscardDraft`], a params-bound record's, [`ShareUrl`],
-//! and the user's space's, [`ResetSpace`] and [`SyncSpace`]:
+//! the user's space's, [`ResetSpace`] and [`SyncSpace`], and the user's
+//! account's, [`SignIn`] and [`SignOut`]:
 //! triggered by whatever asks (a script's `target.create_record(..)`, a
 //! test, a widget) and answered by the runtime that keeps the package's
 //! records, which reads each changed record again.
@@ -243,6 +244,60 @@ pub struct SyncSpace {
 
 impl SyncSpace {
 	/// A sync of `entity`'s package, and the receiver awaiting its outcome.
+	pub fn new(entity: Entity) -> (Self, OnceValueRx<Result>) {
+		let (reply, receiver) = EventReply::new();
+		(Self { entity, reply }, receiver)
+	}
+}
+
+/// Sign the runtime's user in to their own account, an atproto handle or did,
+/// for what the package `entity` is under asks of it. Where the user consents
+/// at their server the page is left for it, and returns signed in to the
+/// page it was left from, so an outcome is mostly a refusal: a handle that
+/// resolves to nothing, or a runtime which is no one person's and keeps no
+/// account, ie a server's.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct SignIn {
+	/// Any entity under the package.
+	pub entity: Entity,
+	/// The account, ie `beetlover.beet.org`.
+	pub account: SmolStr,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result>,
+}
+
+impl SignIn {
+	/// A sign in to `account` for `entity`'s package, and the receiver
+	/// awaiting its outcome.
+	pub fn new(
+		entity: Entity,
+		account: impl Into<SmolStr>,
+	) -> (Self, OnceValueRx<Result>) {
+		let (reply, receiver) = EventReply::new();
+		let account = account.into();
+		(
+			Self {
+				entity,
+				account,
+				reply,
+			},
+			receiver,
+		)
+	}
+}
+
+/// Sign the runtime's user out of their account, on this device in every
+/// page of its origin.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct SignOut {
+	/// Any entity of the page asking.
+	pub entity: Entity,
+	/// Where the outcome goes.
+	pub reply: EventReply<Result>,
+}
+
+impl SignOut {
+	/// A sign out asked from `entity`, and the receiver awaiting its outcome.
 	pub fn new(entity: Entity) -> (Self, OnceValueRx<Result>) {
 		let (reply, receiver) = EventReply::new();
 		(Self { entity, reply }, receiver)

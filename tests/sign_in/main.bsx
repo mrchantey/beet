@@ -1,0 +1,25 @@
+<!--
+The sign in acceptance fixture: a site of one page whose user signs in to their
+own atproto account from it, writes a beat to their public repo and signs out.
+The site keeps nothing of theirs and runs nothing for them, so a host of plain
+files serves it as well as its own server does.
+-->
+<Package name="sign-in" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser" features=["web_ui", "atproto"]/>
+</Package>
+<!-- the user's own, in their public repo, its lexicon its publisher's -->
+<Collection
+	name="org.beet.beetmania.beat"
+	from="public"
+	permissions=["repo:org.beet.beetmania.beat?action=create"]
+/>
+<CallOnReady {(HttpServer, DomServer, SweepDescendants)}>
+	<RequireCfg cfg="feature:tui || feature:web"/>
+	<LocalStorageStore store_name="sign-in" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<Router {Layout(Document("templates/Shell.bsx"))}>
+		<ServePackage/>
+		<ServeRuntimes/>
+		<Entity bx:cfg="feature:atproto"><AtprotoSignInRoutes/></Entity>
+		<Route path="/" {ScenePage{document:"beats.bsx"}}/>
+	</Router>
+</CallOnReady>

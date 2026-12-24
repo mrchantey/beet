@@ -39,8 +39,12 @@ crate::cfg_if! {
 		pub use self::time_ext::*;
 		mod web_clipboard;
 		pub use self::web_clipboard::*;
+		mod web_channel;
+		pub use self::web_channel::*;
 		mod web_lock;
 		pub use self::web_lock::*;
+		mod web_signing_key;
+		pub use self::web_signing_key::*;
 		mod result;
 		pub use result::*;
 		mod closure;

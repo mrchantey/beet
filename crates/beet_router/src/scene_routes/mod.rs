@@ -20,6 +20,11 @@
 //! exception: its route entity *is* the render root, so one live tree serves
 //! every request.
 
+// a site's user signed in to their own account from its pages
+#[cfg(feature = "atproto")]
+mod atproto_sign_in;
+#[cfg(feature = "atproto")]
+pub use atproto_sign_in::*;
 mod page_root;
 pub use page_root::*;
 // a built page held alive between its build and its renders

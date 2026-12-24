@@ -212,6 +212,23 @@ pub enum WorldOp {
 		#[serde(with = "entity_id")]
 		entity: Entity,
 	},
+	/// `await world.sign_in(entity, account)`, replying with no value: the
+	/// runtime's user signed in to their own account for `entity`'s package,
+	/// the page left for their server, a refusal rejecting the call.
+	SignIn {
+		/// Any entity under the package, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+		/// The account's handle or did.
+		account: SmolStr,
+	},
+	/// `await world.sign_out(entity)`, replying with no value: the runtime's
+	/// user signed out of their account, a refusal rejecting the call.
+	SignOut {
+		/// Any entity of the page asking, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
 	/// `await world.export_record(entity)`, replying with
 	/// `{ row, failure }`: the record `entity` is bound to as its layer
 	/// stores it, and why it failed, each `null` where there is none.
@@ -493,6 +510,20 @@ impl WorldOp {
 				.with(move |world| {
 					WorldWrite::sync_space(world, entity, &config)
 				})
+				.await?
+				.wait()
+				.await
+				.map(|_| None),
+			Self::SignIn { entity, account } => world
+				.with(move |world| {
+					WorldWrite::sign_in(world, entity, account, &config)
+				})
+				.await?
+				.wait()
+				.await
+				.map(|_| None),
+			Self::SignOut { entity } => world
+				.with(move |world| WorldWrite::sign_out(world, entity, &config))
 				.await?
 				.wait()
 				.await

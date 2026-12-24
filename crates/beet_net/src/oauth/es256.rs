@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use base64::Engine;
 use beet_core::prelude::*;
 use p256::ecdsa::Signature;
@@ -105,12 +106,28 @@ impl Es256Key {
 		let point = self.0.verifying_key().to_sec1_point(false);
 		let coordinate =
 			|bytes: Option<&[u8]>| Self::encode(bytes.unwrap_or_default());
-		value!({
-			"kty": "EC",
-			"crv": "P-256",
-			"x": (coordinate(point.x().map(|bytes| bytes.as_slice()))),
-			"y": (coordinate(point.y().map(|bytes| bytes.as_slice()))),
-		})
+		Self::jwk_of(
+			&coordinate(point.x().map(|bytes| bytes.as_slice())),
+			&coordinate(point.y().map(|bytes| bytes.as_slice())),
+		)
+	}
+
+	/// The JWK of the P-256 public key at the base64url coordinates `x` and
+	/// `y`.
+	pub(crate) fn jwk_of(x: &str, y: &str) -> Value {
+		value!({ "kty": "EC", "crv": "P-256", "x": x, "y": y })
+	}
+
+	/// The 64 byte signature `signature` with the low S atproto requires,
+	/// ie of one a signer that does not normalize made.
+	#[cfg(all(target_arch = "wasm32", feature = "std"))]
+	pub(crate) fn low_s(signature: &[u8; 64]) -> Result<[u8; 64]> {
+		Signature::from_slice(signature)
+			.map_err(|_| bevyhow!("an ES256 signature is 64 bytes"))?
+			.normalize_s()
+			.to_bytes()
+			.xmap(<[u8; 64]>::from)
+			.xok()
 	}
 
 	/// The public key's JWK thumbprint (RFC 7638): the base64url SHA-256 of
@@ -132,14 +149,24 @@ impl Es256Key {
 	/// The compact JWS of `claims` under `header`, its `alg` set to
 	/// [`ALG`](Self::ALG).
 	pub fn sign_jwt(&self, header: &Value, claims: &Value) -> Result<String> {
+		let input = Self::signing_input(header, claims)?;
+		format!("{input}.{}", Self::encode(&self.sign(input.as_bytes()))).xok()
+	}
+
+	/// What a compact JWS of `claims` under `header` signs, its `alg` set to
+	/// [`ALG`](Self::ALG).
+	pub(crate) fn signing_input(
+		header: &Value,
+		claims: &Value,
+	) -> Result<String> {
 		let mut header = header.clone();
 		header.insert("alg", Self::ALG)?;
-		let input = format!(
+		format!(
 			"{}.{}",
 			Self::encode(header.to_json_string().as_bytes()),
 			Self::encode(claims.to_json_string().as_bytes())
-		);
-		format!("{input}.{}", Self::encode(&self.sign(input.as_bytes()))).xok()
+		)
+		.xok()
 	}
 
 	/// Verify the compact JWS `token` against the P-256 JWK `jwk`,
@@ -198,7 +225,7 @@ impl DpopProof<'_> {
 	pub const TYP: &'static str = "dpop+jwt";
 
 	/// Sign the proof with `key` at `now`.
-	pub fn sign(&self, key: &Es256Key, now: Timestamp) -> Result<String> {
+	pub async fn sign(&self, key: &DpopKey, now: Timestamp) -> Result<String> {
 		let htu = self
 			.url
 			.split(['?', '#'])
@@ -224,6 +251,7 @@ impl DpopProof<'_> {
 			&value!({ "typ": (Self::TYP), "jwk": (key.public_jwk()) }),
 			&claims,
 		)
+		.await
 	}
 }
 
@@ -273,8 +301,8 @@ mod test {
 	/// A proof carries its method, its url without the query, the nonce and
 	/// the token hash, under its own key.
 	#[beet_core::test]
-	fn signs_a_proof() {
-		let key = Es256Key::generate().unwrap();
+	async fn signs_a_proof() {
+		let key = DpopKey::generate().await.unwrap();
 		let proof = DpopProof {
 			method: "POST",
 			url: "https://pds.example/xrpc/com.atproto.repo.putRecord?x=1",
@@ -282,6 +310,7 @@ mod test {
 			access_token: Some("token"),
 		}
 		.sign(&key, Timestamp::from_secs(1000))
+		.await
 		.unwrap();
 		let (header, claims) =
 			Es256Key::verify_jwt(&key.public_jwk(), &proof).unwrap();

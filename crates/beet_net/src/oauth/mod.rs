@@ -18,7 +18,8 @@
 //! - [`ScopeSet`]: scopes by a server's own names.
 //! - `Es256Key` and `DpopProof` (the `dpop` feature): a P-256 key signing
 //!   `ES256` JSON Web Tokens, and the per-request proof of possession (RFC
-//!   9449) a DPoP-bound token is presented with.
+//!   9449) a DPoP-bound token is presented with, signed by a `DpopKey`: one
+//!   carried in the session, or one the browser holds and never shows.
 //!
 //! ## A whole client
 //!
@@ -41,6 +42,8 @@ mod authorization_code;
 mod browser;
 mod device_grant;
 #[cfg(feature = "dpop")]
+mod dpop_key;
+#[cfg(feature = "dpop")]
 mod es256;
 #[cfg(feature = "json")]
 mod flow;
@@ -61,6 +64,8 @@ mod traded_session;
 pub use authorization_code::*;
 pub use browser::*;
 pub use device_grant::*;
+#[cfg(feature = "dpop")]
+pub use dpop_key::*;
 #[cfg(feature = "dpop")]
 pub use es256::*;
 #[cfg(feature = "json")]

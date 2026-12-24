@@ -9,12 +9,17 @@
 //! answers:
 //!
 //! - the authorization server: protected resource and server metadata, PAR,
-//!   the authorization redirect (answered as its url, for a test's browser
-//!   to follow), the token endpoint for codes and single use refresh tokens,
-//!   PKCE, DPoP proofs and nonces, a confidential client's assertion, the
-//!   account a login hints at;
+//!   the authorization page (a browser's with the two answers a person has,
+//!   any other caller's the approved redirect's url), the token endpoint for
+//!   codes and single use refresh tokens, revocation, PKCE, DPoP proofs and
+//!   nonces, a hosted public client's metadata, a confidential client's
+//!   assertion, the account a login hints at;
+//! - the scopes a session was granted, a write to a public repo refused
+//!   without its collection's;
+//! - every call of a page of another origin, as a PDS allows it;
 //! - a did directory (`/<did>`) answering each account's document, its
-//!   `#atproto` signing key and `#atproto_kem` key beside the mock's url;
+//!   handle, its `#atproto` signing key and `#atproto_kem` key beside the
+//!   mock's url, and each handle's did (`resolveHandle`);
 //! - the account calls of `com.atproto.repo.*`, `com.atproto.sync.getBlob`
 //!   and `listBlobs` and `com.atproto.space.*`, with their declared errors;
 //! - a space's lifecycle and its writes (no swap, `createRecord` refusing an
@@ -42,14 +47,13 @@ use std::sync::Mutex;
 /// A running mock: its url, its first account and the controls a test
 /// turns.
 #[derive(Clone)]
-pub(crate) struct MockPds {
+pub struct MockPds {
+	/// Where it listens.
 	pub url: String,
+	/// The first account it hosts.
 	pub did: Did,
 	state: Arc<Mutex<MockState>>,
 }
-
-/// The bearer token a legacy app password session presents.
-pub(crate) const LEGACY_TOKEN: &str = "app-password-session";
 
 /// One account the mock hosts.
 #[derive(Clone)]
@@ -61,6 +65,29 @@ struct MockAccount {
 	signing: Es256Key,
 	/// The `#atproto_kem` key's private half, held by its repo host.
 	kem: p256::SecretKey,
+	/// The handle it goes by.
+	handle: Option<SmolStr>,
+}
+
+/// What a live token is good for.
+#[derive(Clone)]
+struct Grant {
+	account: Did,
+	/// The thumbprint of the DPoP key it is bound to.
+	jkt: SmolStr,
+	scope: SmolStr,
+}
+
+impl Grant {
+	/// Whether it may write `collection` in the account's public repo.
+	fn writes(&self, collection: &str) -> bool {
+		self.scope.split(' ').any(|scope| {
+			scope.strip_prefix("repo:").is_some_and(|scope| {
+				let named = scope.split('?').next().unwrap_or(scope);
+				named == "*" || named == collection
+			})
+		})
+	}
 }
 
 impl MockAccount {
@@ -70,25 +97,33 @@ impl MockAccount {
 			pool: default(),
 			signing: Es256Key::generate().unwrap(),
 			kem: SpaceKem::generate().unwrap(),
+			handle: None,
 		}
 	}
 }
 
 struct MockState {
 	url: String,
+	/// The authorization server's url, the PDS's own unless it is
+	/// [apart](MockPds::spawn_apart).
+	issuer: String,
+	/// The paths answered to no other origin's page.
+	same_origin: HashSet<String>,
 	accounts: HashMap<Did, MockAccount>,
 	/// The account a legacy bearer session is.
 	primary: Did,
 	nonce: u32,
 	pushed: HashMap<SmolStr, Pushed>,
 	codes: HashMap<SmolStr, Pushed>,
-	/// Live access tokens, by token: the account and the DPoP key bound.
-	access: HashMap<SmolStr, (Did, SmolStr)>,
-	/// Live refresh tokens, by token: the account and the DPoP key bound.
-	refresh: HashMap<SmolStr, (Did, SmolStr)>,
+	/// Live access tokens, by token.
+	access: HashMap<SmolStr, Grant>,
+	/// Live refresh tokens, by token.
+	refresh: HashMap<SmolStr, Grant>,
 	issued: u32,
 	/// The confidential client's published key, by client id.
 	clients: HashMap<SmolStr, Value>,
+	/// The metadata a hosted public client publishes, by client id.
+	public_clients: HashMap<SmolStr, Value>,
 	/// The endpoint of each service a call is proxied to, by its did and
 	/// `#fragment`, as a PDS reads it from the service's did document.
 	services: HashMap<SmolStr, String>,
@@ -132,10 +167,17 @@ struct Registered {
 
 /// What a test reads back.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct Seen {
+pub struct Seen {
+	/// Proofs refused for want of the current nonce.
 	pub nonce_refusals: u32,
+	/// Refresh tokens redeemed.
 	pub refreshes: u32,
+	/// Sessions their client ended.
+	pub revocations: u32,
+	/// Client assertions that verified.
 	pub assertions: u32,
+	/// The scope each authorization asked for, in order.
+	pub scopes: Vec<SmolStr>,
 	/// Credentials issued.
 	pub credentials: u32,
 	/// Registrations confirmed with their syncer.
@@ -157,18 +199,82 @@ struct Pushed {
 	jkt: SmolStr,
 	/// The account the login hinted at.
 	account: Did,
+	/// Whether the answer is asked for in the redirect's fragment.
+	fragment: bool,
+}
+
+impl Pushed {
+	/// The redirect answering `answer`.
+	fn redirect(&self, issuer: &str, answer: (&str, &str)) -> String {
+		let answer = serde_urlencoded::to_string([
+			answer,
+			("state", self.state.as_str()),
+			("iss", issuer),
+		])
+		.unwrap();
+		let sign = match self.fragment {
+			true => '#',
+			false => '?',
+		};
+		format!("{}{sign}{answer}", self.redirect_uri)
+	}
 }
 
 impl MockPds {
+	/// The bearer token a legacy app password session presents.
+	pub const LEGACY_TOKEN: &'static str = "app-password-session";
 	/// The secret a test's session is kept in.
 	pub const SESSION: SecretRef = SecretRef::new_static("ATPROTO");
 
-	/// A mock hosting `did`, listening.
+	/// A mock hosting `did`, listening, its own authorization server.
 	pub async fn spawn(did: Did) -> Self {
+		let mock = Self::listen(did).await;
+		mock.state.lock().unwrap().issuer = mock.url.clone();
+		mock
+	}
+
+	/// A mock hosting `did` whose authorization server is at another
+	/// address, as a provider of many PDSs has one for them all: neither
+	/// answers for the other, and each keeps nonces of its own.
+	pub async fn spawn_apart(did: Did) -> Self {
+		let mock = Self::listen(did).await;
+		let issuer = Self::serve(mock.state.clone(), true).await;
+		mock.state.lock().unwrap().issuer = issuer;
+		mock
+	}
+
+	/// The url of the authorization server.
+	pub fn issuer(&self) -> String { self.state.lock().unwrap().issuer.clone() }
+
+	/// Answer `path` to no page of another origin, as a provider that never
+	/// thought of one.
+	pub fn refuse_cross_origin(&self, path: &str) {
+		self.state
+			.lock()
+			.unwrap()
+			.same_origin
+			.insert(path.to_string());
+	}
+
+	/// The address a server of `state` answers at, `is_issuer` one that is the
+	/// authorization server alone.
+	async fn serve(state: Arc<Mutex<MockState>>, is_issuer: bool) -> String {
+		HttpServer::spawn_test(exchange_ext::handler_async(
+			move |request: Request| {
+				let state = state.clone();
+				async move { MockState::answer(state, is_issuer, request).await }
+			},
+		))
+		.await
+	}
+
+	async fn listen(did: Did) -> Self {
 		let mut accounts = HashMap::default();
 		accounts.insert(did.clone(), MockAccount::new(did.clone()));
 		let state = Arc::new(Mutex::new(MockState {
 			url: String::new(),
+			issuer: String::new(),
+			same_origin: default(),
 			accounts,
 			primary: did.clone(),
 			nonce: 1,
@@ -178,18 +284,12 @@ impl MockPds {
 			refresh: default(),
 			issued: 0,
 			clients: default(),
+			public_clients: default(),
 			services: default(),
 			host: default(),
 			seen: default(),
 		}));
-		let handler_state = state.clone();
-		let url = HttpServer::spawn_test(exchange_ext::handler_async(
-			move |request: Request| {
-				let state = handler_state.clone();
-				async move { MockState::answer(state, request).await }
-			},
-		))
-		.await;
+		let url = Self::serve(state.clone(), false).await;
 		state.lock().unwrap().url = url.clone();
 		Self { url, did, state }
 	}
@@ -201,6 +301,27 @@ impl MockPds {
 			.unwrap()
 			.accounts
 			.insert(did.clone(), MockAccount::new(did.clone()));
+	}
+
+	/// Have `did` go by `handle`, which resolves to it and which its
+	/// document claims.
+	pub fn set_handle(&self, did: &Did, handle: &str) {
+		if let Some(account) = self.state.lock().unwrap().accounts.get_mut(did)
+		{
+			account.handle = Some(handle.into());
+		}
+	}
+
+	/// The resolver of the mock's accounts' handles.
+	pub fn handles(&self) -> HandleResolver {
+		HandleResolver::Service {
+			host: self.url.as_str().into(),
+		}
+	}
+
+	/// `did`'s repo as the mock keeps it, read around every session.
+	pub fn repo(&self, did: &Did) -> Pds {
+		Pds::new(self.state.lock().unwrap().accounts[did].repo.clone())
 	}
 
 	/// Proxy a call naming `aud` (`atproto-proxy`, a did and `#fragment`)
@@ -287,6 +408,26 @@ impl MockPds {
 			.insert(client_id.into(), jwk);
 	}
 
+	/// Publish a hosted public client's `metadata`, as its site serves it at
+	/// the client id it names.
+	pub fn publish_client(&self, metadata: Value) {
+		let client_id =
+			SmolStr::new(metadata["client_id"].as_str().unwrap_or_default());
+		self.state
+			.lock()
+			.unwrap()
+			.public_clients
+			.insert(client_id, metadata);
+	}
+
+	/// Lapse every refresh token, as a server does once a session is as old
+	/// as it allows.
+	pub fn expire_sessions(&self) {
+		let mut state = self.state.lock().unwrap();
+		state.access.clear();
+		state.refresh.clear();
+	}
+
 	/// What the mock saw.
 	pub fn seen(&self) -> Seen { self.state.lock().unwrap().seen.clone() }
 
@@ -337,12 +478,14 @@ impl MockPds {
 	}
 
 	/// The session a public login of the first account signs in.
+	#[cfg(test)]
 	pub async fn login(&self) -> AtprotoSession {
 		self.login_as(&self.did).await
 	}
 
 	/// The session a public login of `did` through the mock signs in, its
 	/// loopback receiver in a world of its own.
+	#[cfg(test)]
 	pub async fn login_as(&self, did: &Did) -> AtprotoSession {
 		AtprotoSignIn::public(did.as_str())
 			.with_pds(self.url.as_str())
@@ -473,10 +616,20 @@ impl Call {
 }
 
 impl MockState {
-	fn nonce(&self) -> String { format!("nonce-{}", self.nonce) }
+	/// The nonce of the server a proof is for, `url` the request's.
+	fn nonce(&self, url: &str) -> String {
+		match self.is_apart() && url.starts_with(&self.issuer) {
+			true => format!("issuer-nonce-{}", self.nonce),
+			false => format!("nonce-{}", self.nonce),
+		}
+	}
+
+	/// Whether the authorization server is at another address.
+	fn is_apart(&self) -> bool { self.issuer != self.url }
 
 	/// The query parameters any call reads.
-	const PARAMS: [&'static str; 20] = [
+	const PARAMS: [&'static str; 21] = [
+		"handle",
 		"space",
 		"repo",
 		"did",
@@ -499,10 +652,31 @@ impl MockState {
 		"lxm",
 	];
 
-	async fn answer(state: Arc<Mutex<Self>>, request: Request) -> Response {
+	async fn answer(
+		state: Arc<Mutex<Self>>,
+		is_issuer: bool,
+		request: Request,
+	) -> Response {
+		let same_origin = state
+			.lock()
+			.unwrap()
+			.same_origin
+			.contains(&request.url().path_string());
+		if same_origin {
+			return Self::respond(state, is_issuer, request).await;
+		}
+		// a page of another origin asks first, naming the headers it sends
+		if let Some(headers) =
+			request.headers.first_raw("access-control-request-headers")
+		{
+			return Response::from_status(StatusCode::NO_CONTENT)
+				.with_header("access-control-allow-origin", "*")
+				.with_header("access-control-allow-methods", "GET, POST")
+				.with_header("access-control-allow-headers", headers);
+		}
 		let carried =
 			!matches!(&request.body, Body::Bytes(bytes) if bytes.is_empty());
-		let response = Self::respond(state.clone(), request).await;
+		let response = Self::respond(state.clone(), is_issuer, request).await;
 		if carried
 			&& response.status() == StatusCode::UNAUTHORIZED
 			&& response.headers().first_raw(DpopNonce::HEADER).is_some()
@@ -510,16 +684,36 @@ impl MockState {
 			state.lock().unwrap().seen.refused_bodies += 1;
 		}
 		response
+			.with_header("access-control-allow-origin", "*")
+			.with_header(
+				"access-control-expose-headers",
+				"dpop-nonce, www-authenticate, content-type",
+			)
 	}
 
-	async fn respond(state: Arc<Mutex<Self>>, request: Request) -> Response {
+	async fn respond(
+		state: Arc<Mutex<Self>>,
+		is_issuer: bool,
+		request: Request,
+	) -> Response {
 		let path = request.url().path_string();
 		let query_string = request.parts().query_string();
 		let http_method = *request.method();
 		let headers = request.headers.clone();
 		let method = request.method().into_http().as_str().to_string();
-		let url = state.lock().unwrap().url.clone();
-		let full_url = format!("{url}{path}");
+		let (url, issuer, is_apart) = {
+			let state = state.lock().unwrap();
+			(state.url.clone(), state.issuer.clone(), state.is_apart())
+		};
+		let is_authorization = path.starts_with("/oauth/")
+			|| path == "/.well-known/oauth-authorization-server";
+		if is_apart && is_issuer != is_authorization {
+			return Response::from_status(StatusCode::NOT_FOUND);
+		}
+		let full_url = match is_authorization {
+			true => format!("{issuer}{path}"),
+			false => format!("{url}{path}"),
+		};
 		let query = Self::PARAMS
 			.into_iter()
 			.filter_map(|name| {
@@ -542,19 +736,33 @@ impl MockState {
 				.unwrap_or_default();
 		match path.as_str() {
 			"/.well-known/oauth-protected-resource" => {
-				json(value!({ "authorization_servers": [(url.as_str())] }))
+				json(value!({ "authorization_servers": [(issuer.as_str())] }))
 			}
 			"/.well-known/oauth-authorization-server" => json(value!({
-				"issuer": (url.as_str()),
-				"authorization_endpoint": (format!("{url}/oauth/authorize")),
-				"token_endpoint": (format!("{url}/oauth/token")),
-				"pushed_authorization_request_endpoint": (format!("{url}/oauth/par")),
+				"issuer": (issuer.as_str()),
+				"authorization_endpoint": (format!("{issuer}/oauth/authorize")),
+				"token_endpoint": (format!("{issuer}/oauth/token")),
+				"revocation_endpoint": (format!("{issuer}/oauth/revoke")),
+				"response_modes_supported": ["query", "fragment", "form_post"],
+				"pushed_authorization_request_endpoint": (format!("{issuer}/oauth/par")),
 				"require_pushed_authorization_requests": true,
 				"dpop_signing_alg_values_supported": ["ES256"],
 			})),
 			"/oauth/par" => Self::par(&state, &headers, &full_url, &form),
-			"/oauth/authorize" => Self::authorize(&state, &query),
+			"/oauth/authorize" => Self::authorize(&state, &headers, &query),
 			"/oauth/token" => Self::token(&state, &headers, &full_url, &form),
+			"/oauth/revoke" => Self::revoke(&state, &headers, &full_url, &form),
+			"/xrpc/com.atproto.identity.resolveHandle" => {
+				let state = state.lock().unwrap();
+				match state.accounts.iter().find(|(_, account)| {
+					account.handle.as_ref() == query.get("handle")
+				}) {
+					Some((did, account)) if account.handle.is_some() => {
+						json(value!({ "did": (did.as_str()) }))
+					}
+					_ => bad_request("HandleNotFound", "no such handle"),
+				}
+			}
 			path if path.starts_with("/did:") => {
 				Self::did_document(&state, &path[1..])
 			}
@@ -703,7 +911,11 @@ impl MockState {
 		};
 		json(value!({
 			"id": (did.as_str()),
-			"alsoKnownAs": [],
+			"alsoKnownAs": (account
+				.handle
+				.iter()
+				.map(|handle| Value::from(format!("at://{handle}")))
+				.collect::<Vec<_>>()),
 			"verificationMethod": [
 				{
 					"id": (format!("{did}#atproto")),
@@ -735,7 +947,7 @@ impl MockState {
 		url: &str,
 		access_token: Option<&str>,
 	) -> core::result::Result<SmolStr, Response> {
-		let nonce = state.lock().unwrap().nonce();
+		let nonce = state.lock().unwrap().nonce(url);
 		let use_nonce = |state: &Arc<Mutex<Self>>| {
 			state.lock().unwrap().seen.nonce_refusals += 1;
 			refuse(
@@ -803,7 +1015,7 @@ impl MockState {
 		let authorization =
 			headers.first_raw("authorization").unwrap_or_default();
 		if let Some(token) = authorization.strip_prefix("Bearer ") {
-			return match (token == LEGACY_TOKEN, space_call) {
+			return match (token == MockPds::LEGACY_TOKEN, space_call) {
 				(true, false) => Ok(state.lock().unwrap().primary.clone()),
 				(true, true) => Err(unauthorized(
 					"InvalidToken",
@@ -825,7 +1037,7 @@ impl MockState {
 					&& refused.headers().first_raw(DpopNonce::HEADER).is_some()
 				{
 					true => {
-						let nonce = state.lock().unwrap().nonce();
+						let nonce = state.lock().unwrap().nonce(url);
 						unauthorized(
 							DpopNonce::USE_NONCE,
 							"a fresh nonce is required",
@@ -840,7 +1052,7 @@ impl MockState {
 				}
 			})?;
 		match state.lock().unwrap().access.get(token) {
-			Some((did, bound)) if *bound == jkt => Ok(did.clone()),
+			Some(grant) if grant.jkt == jkt => Ok(grant.account.clone()),
 			Some(_) => {
 				Err(unauthorized("invalid_token", "bound to another key"))
 			}
@@ -910,7 +1122,8 @@ impl MockState {
 		}
 	}
 
-	/// Check the client: a localhost public client, or a confidential one
+	/// Check the client: a localhost public client, a hosted one whose
+	/// metadata is published and says it has no key, or a confidential one
 	/// whose assertion verifies against its published key.
 	fn client(
 		state: &Arc<Mutex<Self>>,
@@ -919,6 +1132,17 @@ impl MockState {
 		let client_id = form.get("client_id").cloned().unwrap_or_default();
 		if client_id.starts_with(OAuthPublic::ORIGIN) {
 			return Ok(client_id.into());
+		}
+		if let Some(metadata) =
+			state.lock().unwrap().public_clients.get(client_id.as_str())
+		{
+			return match metadata["token_endpoint_auth_method"].as_str() {
+				Ok("none") => Ok(client_id.into()),
+				_ => Err(bad_request(
+					"invalid_client",
+					"a public client's metadata names no authentication",
+				)),
+			};
 		}
 		let jwk = state
 			.lock()
@@ -930,7 +1154,7 @@ impl MockState {
 		else {
 			return Err(bad_request("invalid_client", "unknown client"));
 		};
-		let url = state.lock().unwrap().url.clone();
+		let url = state.lock().unwrap().issuer.clone();
 		match Es256Key::verify_jwt(&jwk, assertion) {
 			Ok((_, claims))
 				if claims["iss"].as_str().ok() == Some(client_id.as_str())
@@ -971,10 +1195,39 @@ impl MockState {
 			);
 		}
 		let mut state = state.lock().unwrap();
-		let account = match Did::parse(&field("login_hint")) {
-			Ok(did) if state.accounts.contains_key(&did) => did,
-			_ => state.primary.clone(),
-		};
+		// a hosted client asks for no more than its metadata says it may, and
+		// is answered nowhere else
+		if let Some(metadata) = state.public_clients.get(&client_id) {
+			let listed = |name: &str| {
+				metadata[name].as_str().unwrap_or_default().to_string()
+			};
+			if field("scope").split(' ').any(|scope| {
+				!listed("scope").split(' ').any(|listed| listed == scope)
+			}) {
+				return bad_request(
+					"invalid_scope",
+					"the client's metadata names no such scope",
+				);
+			}
+			if metadata["redirect_uris"][0].as_str().ok()
+				!= Some(field("redirect_uri").as_str())
+			{
+				return bad_request(
+					"invalid_request",
+					"the client's metadata names another redirect",
+				);
+			}
+		}
+		let hint = field("login_hint");
+		let account = state
+			.accounts
+			.iter()
+			.find(|(did, account)| {
+				did.as_str() == hint || account.handle.as_ref() == Some(&hint)
+			})
+			.map(|(did, _)| did.clone())
+			.unwrap_or_else(|| state.primary.clone());
+		state.seen.scopes.push(field("scope"));
 		state.issued += 1;
 		let request_uri = SmolStr::new(format!(
 			"urn:ietf:params:oauth:request_uri:{}",
@@ -988,17 +1241,21 @@ impl MockState {
 			scope: field("scope"),
 			jkt,
 			account,
+			fragment: field("response_mode") == "fragment",
 		});
-		let nonce = state.nonce();
+		let nonce = state.nonce(url);
 		json(
 			value!({ "request_uri": (request_uri.as_str()), "expires_in": 60 }),
 		)
 		.with_header(DpopNonce::HEADER, &nonce)
 	}
 
-	/// The person approves: answered as the redirect url itself.
+	/// The person's consent: a browser is answered a page with a link for
+	/// each answer they have, any other caller the approval's redirect as
+	/// its url.
 	fn authorize(
 		state: &Arc<Mutex<Self>>,
+		headers: &HeaderMap,
 		query: &HashMap<&str, SmolStr>,
 	) -> Response {
 		let mut state = state.lock().unwrap();
@@ -1013,18 +1270,45 @@ impl MockState {
 		}
 		state.issued += 1;
 		let code = SmolStr::new(format!("code-{}", state.issued));
-		let redirect = format!(
-			"{}?{}",
-			pushed.redirect_uri,
-			serde_urlencoded::to_string([
-				("code", code.as_str()),
-				("state", pushed.state.as_str()),
-				("iss", state.url.as_str()),
-			])
-			.unwrap()
-		);
+		let approved = pushed.redirect(&state.issuer, ("code", &code));
+		let denied = pushed.redirect(&state.issuer, ("error", "access_denied"));
+		let account = pushed.account.clone();
 		state.codes.insert(code, pushed);
-		Response::ok_text(redirect)
+		let is_browser = headers
+			.first_raw("accept")
+			.is_some_and(|accept| accept.contains("text/html"));
+		if !is_browser {
+			return Response::ok_text(approved);
+		}
+		let attribute = |url: String| url.replace('&', "&amp;");
+		Response::ok_text(format!(
+			"<!DOCTYPE html><html><body><p>Sign in as {account}</p>\
+			 <a href=\"{}\">Approve</a> <a href=\"{}\">Deny</a></body></html>",
+			attribute(approved),
+			attribute(denied),
+		))
+		.with_content_type(MediaType::Html)
+	}
+
+	/// End the session a client's token is of.
+	fn revoke(
+		state: &Arc<Mutex<Self>>,
+		headers: &HeaderMap,
+		url: &str,
+		form: &HashMap<String, String>,
+	) -> Response {
+		if let Err(refused) = Self::proof(state, headers, "POST", url, None)
+			.and_then(|_| Self::client(state, form))
+		{
+			return refused;
+		}
+		let token = form.get("token").cloned().unwrap_or_default();
+		let mut state = state.lock().unwrap();
+		if let Some(grant) = state.refresh.remove(token.as_str()) {
+			state.access.retain(|_, held| held.jkt != grant.jkt);
+			state.seen.revocations += 1;
+		}
+		json(value!({}))
 	}
 
 	fn token(
@@ -1065,9 +1349,9 @@ impl MockState {
 			"refresh_token" => {
 				// single use: redeeming spends it
 				match state.refresh.remove(field("refresh_token").as_str()) {
-					Some((account, bound)) if bound == jkt => {
+					Some(grant) if grant.jkt == jkt => {
 						state.seen.refreshes += 1;
-						(account, AtprotoOAuth::SCOPE.into())
+						(grant.account, grant.scope)
 					}
 					_ => {
 						return bad_request(
@@ -1082,13 +1366,14 @@ impl MockState {
 		state.issued += 1;
 		let access = SmolStr::new(format!("access-{}", state.issued));
 		let refresh = SmolStr::new(format!("refresh-{}", state.issued));
-		state
-			.access
-			.insert(access.clone(), (account.clone(), jkt.clone()));
-		state
-			.refresh
-			.insert(refresh.clone(), (account.clone(), jkt));
-		let nonce = state.nonce();
+		let grant = Grant {
+			account: account.clone(),
+			jkt,
+			scope: scope.clone(),
+		};
+		state.access.insert(access.clone(), grant.clone());
+		state.refresh.insert(refresh.clone(), grant);
+		let nonce = state.nonce(url);
 		json(value!({
 			"access_token": (access.as_str()),
 			"token_type": "DPoP",
@@ -1188,9 +1473,53 @@ impl MockState {
 				Err(refused) => return refused,
 			},
 		};
+		if let Err(refused) = Self::granted(state, &call) {
+			return refused;
+		}
 		match Self::dispatch(state, &caller, space, &call).await {
 			Ok(response) => response,
 			Err(err) => emulator_error(err),
+		}
+	}
+
+	/// Refuse a write to the public repo its session was granted no scope
+	/// for, a legacy session holding every one.
+	fn granted(
+		state: &Arc<Mutex<Self>>,
+		call: &Call,
+	) -> core::result::Result<(), Response> {
+		let written = match call.xrpc.as_str() {
+			"com.atproto.repo.createRecord"
+			| "com.atproto.repo.putRecord"
+			| "com.atproto.repo.deleteRecord" => {
+				call.text("collection").into_iter().collect::<Vec<_>>()
+			}
+			"com.atproto.repo.applyWrites" => call.body["writes"]
+				.as_list()
+				.into_iter()
+				.flatten()
+				.filter_map(|write| write["collection"].as_str().ok())
+				.map(SmolStr::new)
+				.collect(),
+			_ => default(),
+		};
+		let grant = call
+			.headers
+			.first_raw("authorization")
+			.and_then(|header| header.strip_prefix("DPoP "))
+			.and_then(|token| state.lock().unwrap().access.get(token).cloned());
+		let refused = grant.and_then(|grant| {
+			written
+				.into_iter()
+				.find(|collection| !grant.writes(collection))
+		});
+		match refused {
+			Some(collection) => Err(refuse(
+				StatusCode::FORBIDDEN,
+				"ScopeMissingError",
+				&format!("the session was granted no `repo:{collection}`"),
+			)),
+			None => Ok(()),
 		}
 	}
 
@@ -2270,9 +2599,9 @@ mod test {
 			&self,
 			request: Request,
 		) -> SendBoxedFuture<Result<Request>> {
-			Box::pin(
-				async move { request.with_auth_bearer(LEGACY_TOKEN).xok() },
-			)
+			Box::pin(async move {
+				request.with_auth_bearer(MockPds::LEGACY_TOKEN).xok()
+			})
 		}
 	}
 

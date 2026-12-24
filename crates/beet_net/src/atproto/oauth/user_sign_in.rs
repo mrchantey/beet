@@ -1,0 +1,762 @@
+//! [`UserSignIn`]: the sign in of a runtime's own user, across the pages it
+//! leaves for.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// How a runtime signs its user in and keeps them so: a browser's, which
+/// talks to the user's PDS itself with no server of a site's between.
+///
+/// - **Begin.** [`begin`](Self::begin) keeps a [`PendingSignIn`] and answers
+///   the address of the user's own server, which the page leaves for.
+/// - **Finish.** The server redirects to
+///   [`OAuthPublic::CALLBACK_PATH`], where [`finish`](Self::finish) trades
+///   the answer for a session and answers the page the sign in began on.
+/// - **Restore.** Every later page reads the session kept here
+///   ([`restore`](Self::restore)) and lands it on the global entity: the
+///   [`UserAccount`], its [`Pds`] and its public repo's tables.
+/// - **One session per origin.** Every tab shares one store, so a refresh
+///   token, good once, is redeemed by one of them ([`AtprotoOAuth`]), and a
+///   sign in or out in one is told to the rest.
+///
+/// The session is a public client's, so it lasts two weeks at most and a
+/// lapsed one signs the user out with a [`failure`](UserAccount::failure)
+/// saying to sign in again.
+///
+/// A resource where a runtime keeps its user's account, which only a
+/// browser's does ([`open`](Self::open)).
+#[derive(Debug, Clone, Resource, SetWith)]
+pub struct UserSignIn {
+	/// Where the session and each sign in under way are kept.
+	#[set_with(skip)]
+	store: SecretStore,
+	/// The origin the runtime's pages are served from.
+	#[set_with(skip)]
+	origin: SmolStr,
+	/// Resolves the handle a user types.
+	handles: HandleResolver,
+	/// Resolves the account it names.
+	resolver: DidResolver,
+	/// Reads the time.
+	clock: fn() -> Timestamp,
+}
+
+/// A [`PendingSignIn`] as it is kept while its page is away.
+#[derive(Serialize, Deserialize)]
+struct KeptSignIn {
+	pending: PendingSignIn,
+	/// The package it is asked for.
+	package: PackageAddress,
+	/// The page it began on, within the origin.
+	return_to: SmolStr,
+}
+
+impl KeptSignIn {
+	/// The sign in `kept` holds, `None` for one another release kept in a
+	/// form this one does not read, which nothing can finish.
+	fn parse(kept: &SecretValue) -> Option<Self> {
+		json_ext::from_str(kept.expose())
+			.inspect_err(|_| warn!("a sign in under way does not read"))
+			.ok()
+	}
+}
+
+impl UserSignIn {
+	/// The channel a change of the kept session is told on.
+	pub const CHANNEL: &'static str = "beet:user-account";
+	/// The user's session.
+	const SESSION: SecretRef = SecretRef::new_static("session");
+	/// Why the last sign in failed or the session ended.
+	const FAILURE: SecretRef = SecretRef::new_static("failure");
+	/// What a sign in under way is kept by, before its state's digest.
+	const PENDING: &'static str = "pending-";
+	/// How long a sign in may be under way, a server forgetting a pushed
+	/// request sooner.
+	const PENDING_LIFETIME: Duration = Duration::from_secs(60 * 60);
+	/// What a user is told of a session that lapsed.
+	const LAPSED: &'static str = "your sign in has ended, sign in again";
+
+	/// Sign in from the pages of `origin`, keeping what is kept in `store`.
+	pub fn new(store: SecretStore, origin: impl Into<SmolStr>) -> Self {
+		Self {
+			store,
+			origin: origin.into(),
+			handles: default(),
+			resolver: default(),
+			clock: Timestamp::now,
+		}
+	}
+
+	/// The sign in of this device's user: a browser's, kept in its IndexedDB
+	/// ([`BrowserSecretStore`](crate::prelude::BrowserSecretStore)), `None`
+	/// in any other runtime.
+	///
+	/// ## Errors
+	/// Errors where the browser runs a page of no origin.
+	pub fn device() -> Result<Option<Self>> {
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+				if !js_runtime::environment().is_browser() {
+					return Ok(None);
+				}
+				let origin = js_runtime::origin()
+					.ok_or_else(|| bevyhow!("this page has no origin"))?;
+				let store = SecretStore::new(BrowserSecretStore::default())
+					.for_scope(&SecretScope::new(["user-account"]))?;
+				Self::new(store, origin).xsome().xok()
+			} else {
+				Ok(None)
+			}
+		}
+	}
+
+	/// Open the account of this device's user as a runtime starts, before it
+	/// loads its package: the last session restored and followed from then on,
+	/// answering whether to go on loading. The page a sign in returns to
+	/// answers `false`, having finished it and left for the page it began on.
+	///
+	/// What fails is told to the user ([`UserAccount::failure`]), a visitor
+	/// from then on, rather than keeping their page from them.
+	pub async fn open(world: &AsyncWorld) -> bool {
+		match Self::open_device(world).await {
+			Ok(stay) => stay,
+			Err(err) => {
+				warn!("the user's account did not open: {err}");
+				let failure = SmolStr::new(err.to_string()).xsome();
+				world
+					.with(move |world: &mut World| {
+						world.global_mut().insert(UserAccount {
+							failure,
+							..default()
+						});
+					})
+					.await;
+				true
+			}
+		}
+	}
+
+	async fn open_device(world: &AsyncWorld) -> Result<bool> {
+		let Some(sign_in) = Self::device()? else {
+			return Ok(true);
+		};
+		#[cfg(all(target_arch = "wasm32", feature = "std"))]
+		if js_runtime::environment() == js_runtime::JsEnvironment::Browser
+			&& Url::from(document_ext::location_path()).path_string()
+				== OAuthPublic::CALLBACK_PATH
+		{
+			let next = sign_in.finish(&document_ext::location_href()?).await?;
+			document_ext::replace_location(&next)?;
+			return Ok(false);
+		}
+		sign_in.restore(world).await?;
+		world
+			.with(move |world: &mut World| {
+				sign_in.clone().follow(world);
+				world.insert_resource(sign_in);
+			})
+			.await;
+		Ok(true)
+	}
+
+	/// Restore the session each time a tab, this one among them, changes it.
+	fn follow(self, world: &mut World) {
+		#[cfg(all(target_arch = "wasm32", feature = "std"))]
+		world.commands().queue_async_local(
+			async move |world: AsyncWorld| -> Result {
+				let Some(mut changes) = WebChannel::listen(Self::CHANNEL)?
+				else {
+					return OK;
+				};
+				// parked on the next change, so a settle reads it idle
+				while AsyncSpawner::idle(changes.next()).await.is_some() {
+					if let Err(err) = self.restore(&world).await {
+						warn!("the user's account was not followed: {err}");
+					}
+				}
+				OK
+			},
+		);
+		#[cfg(not(all(target_arch = "wasm32", feature = "std")))]
+		let _ = world;
+	}
+
+	/// Begin signing `account`, a handle or a did, in for `scope`, asked by
+	/// `package`, from the page `return_to`, a path within the origin,
+	/// answering where the user consents.
+	///
+	/// ## Errors
+	/// Errors where the account does not resolve, its server refuses, or no
+	/// server redirects to the origin ([`OAuthPublic::of_origin`]).
+	pub async fn begin(
+		&self,
+		account: &str,
+		scope: &str,
+		package: PackageAddress,
+		return_to: impl Into<SmolStr>,
+	) -> Result<String> {
+		self.sweep().await?;
+		let (client, redirect) = OAuthPublic::of_origin(&self.origin, scope)?;
+		let pending = AtprotoSignIn::public(account)
+			.with_scope(scope)
+			.with_handles(self.handles.clone())
+			.with_resolver(self.resolver.clone())
+			.with_clock(self.clock)
+			.with_fragment()
+			.begin(AtprotoClient::OauthPublic(client), redirect)
+			.await?;
+		let url = pending.url();
+		let secret = Self::pending(pending.state().as_str());
+		let kept = KeptSignIn {
+			pending,
+			package,
+			return_to: return_to.into(),
+		};
+		self.store
+			.overwrite(&secret, &json_ext::to_string(&kept)?, None, None)
+			.await?;
+		self.store.delete(&[Self::FAILURE]).await?;
+		url.xok()
+	}
+
+	/// Finish the sign in `landed`, the callback's whole address, answers,
+	/// answering the address of the page it began on. One that fails is told there too, as
+	/// the [`UserAccount::failure`], since that is the page the user knows.
+	///
+	/// ## Errors
+	/// Errors where the store cannot be read or written.
+	pub async fn finish(&self, landed: &str) -> Result<SmolStr> {
+		let kept = match AuthorizationAnswer::of_redirect(landed).state {
+			Some(state) => {
+				let secret = Self::pending(&state);
+				let kept = self.store.get(&secret).await?;
+				// an answer is good once
+				self.store.delete(&[secret]).await?;
+				kept
+			}
+			None => None,
+		};
+		let Some(KeptSignIn {
+			pending,
+			package,
+			return_to,
+		}) = kept.and_then(|kept| KeptSignIn::parse(&kept))
+		else {
+			self.fail("that sign in is no longer under way, start again")
+				.await?;
+			return self.page("/").xok();
+		};
+		let key = pending.clone();
+		match pending.finish(landed, (self.clock)()).await {
+			Ok(session) => {
+				let last = {
+					// a refresh under way would write the last over it
+					let _lock = self.store.lock(&Self::SESSION).await?;
+					let last = self.session().await?;
+					self.store
+						.overwrite(
+							&Self::SESSION,
+							&session.with_package(package).to_secret()?,
+							Some("the user's atproto session"),
+							None,
+						)
+						.await?;
+					last
+				};
+				self.store.delete(&[Self::FAILURE]).await?;
+				Self::announce();
+				if let Some(last) = last {
+					self.end(last).await;
+				}
+			}
+			Err(err) => {
+				key.abandon().await?;
+				self.fail(&err.to_string()).await?;
+			}
+		}
+		self.page(&return_to).xok()
+	}
+
+	/// The address of the page at `path` of the origin, whatever `path`
+	/// spells: a location of `//elsewhere.example` alone is another host's.
+	fn page(&self, path: &str) -> SmolStr {
+		format!(
+			"{}/{}",
+			self.origin.trim_end_matches('/'),
+			path.strip_prefix('/').unwrap_or(path)
+		)
+		.into()
+	}
+
+	/// Sign the user out: the session gone from this device at once, whatever
+	/// its server answers, every tab told, then ended at the server.
+	pub async fn sign_out(&self) -> Result {
+		let session = {
+			// a refresh under way would write the session back
+			let _lock = self.store.lock(&Self::SESSION).await?;
+			let session = self.session().await?;
+			self.store.delete(&[Self::SESSION, Self::FAILURE]).await?;
+			session
+		};
+		Self::announce();
+		if let Some(session) = session {
+			self.end(session).await;
+		}
+		OK
+	}
+
+	/// Land the user's kept session on the global entity of `world`, or
+	/// what is left of the last where there is none.
+	pub async fn restore(&self, world: &AsyncWorld) -> Result {
+		let failure = self
+			.store
+			.get(&Self::FAILURE)
+			.await?
+			.map(|failure| SmolStr::new(failure.expose()));
+		let session = self.session().await?;
+		let signed_in = session
+			.as_ref()
+			.map(|session| session.tokens().signed_in_at());
+		let scope = session
+			.as_ref()
+			.map(|session| session.scope.clone())
+			.unwrap_or_default();
+		let package =
+			session.as_ref().and_then(|session| session.package.clone());
+		let account = UserAccount {
+			did: session.as_ref().map(|session| session.did.clone()),
+			handle: session.and_then(|session| session.handle),
+			failure,
+		};
+		let landed = LandedSession(signed_in);
+		// the rest of the scope is no record's
+		let granted = package.map(|package| PublicGrant {
+			package,
+			permissions: scope
+				.split_whitespace()
+				.filter_map(|permission| Permission::parse(permission).ok())
+				.collect(),
+		});
+		let pds = account
+			.did
+			.clone()
+			.map(|did| {
+				let secret =
+					StoredSecret::new(self.store.clone(), Self::SESSION);
+				let auth = UserAuth {
+					oauth: AtprotoOAuth::new(did.clone(), secret)
+						.with_clock(self.clock),
+					sign_in: self.clone(),
+				};
+				let pds = Pds::new(
+					XrpcPds::new(did)
+						.with_resolver(self.resolver.clone())
+						.with_granted(scope)
+						.with_auth(Some(auth)),
+				);
+				let public = TableStore::new(PdsTableStore::new(pds.public()?));
+				Ok::<_, BevyError>((pds, AccountPublicTables {
+					tables: public,
+					granted,
+				}))
+			})
+			.transpose()?;
+		world
+			.with(move |world: &mut World| {
+				let mut global = world.global_mut();
+				let same = global.get::<LandedSession>() == Some(&landed)
+					&& global
+						.get::<UserAccount>()
+						.is_some_and(|held| held.did == account.did);
+				global.insert(account);
+				if same {
+					return;
+				}
+				global.remove::<(Pds, AccountPublicTables)>();
+				global.insert(landed);
+				if let Some(pds) = pds {
+					global.insert(pds);
+				}
+				if let Some(origin) = world.get_resource::<OriginRecords>() {
+					origin.forget_accounts();
+				}
+				world.trigger(UserAccountChanged);
+			})
+			.await;
+		OK
+	}
+
+	/// Tell the user why, here and in every tab until the next sign in.
+	async fn fail(&self, why: &str) -> Result {
+		self.store
+			.overwrite(&Self::FAILURE, why, None, None)
+			.await?;
+		Self::announce();
+		OK
+	}
+
+	/// The session kept, one that no longer reads being none.
+	async fn session(&self) -> Result<Option<AtprotoSession>> {
+		let Some(value) = self.store.get(&Self::SESSION).await? else {
+			return Ok(None);
+		};
+		AtprotoSession::parse(&self.store.describe(), value.expose())
+			.inspect_err(|err| warn!("{err}"))
+			.ok()
+			.xok()
+	}
+
+	/// End `session` at its server, which lapses on its own where the server
+	/// cannot be told.
+	async fn end(&self, session: AtprotoSession) {
+		if let Err(err) = session.end((self.clock)()).await {
+			warn!(
+				"the session of {} is gone from here, though its server was \
+				 not told: {err}",
+				session.did
+			);
+		}
+	}
+
+	/// Let go of each sign in begun and never finished.
+	async fn sweep(&self) -> Result {
+		let now = (self.clock)();
+		for entry in self.store.list().await? {
+			if !entry.secret.label().starts_with(Self::PENDING) {
+				continue;
+			}
+			let Some(kept) = self.store.get(&entry.secret).await? else {
+				continue;
+			};
+			match KeptSignIn::parse(&kept) {
+				Some(kept)
+					if kept.pending.begun() + Self::PENDING_LIFETIME >= now =>
+				{
+					continue;
+				}
+				Some(kept) => kept.pending.abandon().await?,
+				None => {}
+			}
+			self.store.delete(&[entry.secret]).await?;
+		}
+		OK
+	}
+
+	/// Tell every tab the kept session changed.
+	fn announce() {
+		#[cfg(all(target_arch = "wasm32", feature = "std"))]
+		WebChannel::announce(Self::CHANNEL);
+	}
+
+	/// What the sign in of `state` is kept as.
+	fn pending(state: &str) -> SecretRef {
+		SecretRef::new(format!(
+			"{}{:x}",
+			Self::PENDING,
+			digest_ext::stable_u64(state.as_bytes())
+		))
+	}
+}
+
+/// On the global entity beside its [`UserAccount`]: when the session its
+/// [`Pds`] was landed for was signed in, so one told of twice lands once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
+struct LandedSession(Option<Timestamp>);
+
+/// The user's session on every call, a session their server ended signing
+/// them out rather than refusing each call to come.
+#[derive(Debug, Clone)]
+struct UserAuth {
+	oauth: AtprotoOAuth,
+	sign_in: UserSignIn,
+}
+
+impl UserAuth {
+	/// `outcome`, the user signed out where it says their server ended their
+	/// session. One another tab [replaced](OAuthSessionError::Replaced) was
+	/// told by that tab.
+	async fn told<T>(&self, outcome: Result<T>) -> Result<T> {
+		if let Err(err) = &outcome
+			&& OAuthSessionError::is_signed_out(err)
+		{
+			self.sign_in.fail(UserSignIn::LAPSED).await?;
+		}
+		outcome
+	}
+}
+
+impl RequestAuth for UserAuth {
+	fn authorize(&self, request: Request) -> SendBoxedFuture<Result<Request>> {
+		let this = self.clone();
+		Box::pin(
+			async move { this.told(this.oauth.authorize(request).await).await },
+		)
+	}
+
+	fn recover(&self, failure: &AuthFailure) -> SendBoxedFuture<Result<bool>> {
+		let this = self.clone();
+		let recovered = self.oauth.recover(failure);
+		Box::pin(async move { this.told(recovered.await).await })
+	}
+}
+
+#[cfg(all(
+	test,
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	const SITE: &str = "https://beetmania.beet.org";
+	const SCOPE: &str = "atproto repo:org.beet.beetmania.like";
+	const HANDLE: &str = "beetlover.example";
+
+	const TODOS: &str = "https://beetmania.beet.org/todos";
+
+	fn package() -> PackageAddress {
+		PackageAddress::parse("@did:plc:beet/todos").unwrap()
+	}
+
+	fn did() -> Did { Did::parse(EmulatorPds::TEST_DID).unwrap() }
+
+	/// A page of a hosted site, its user's PDS the mock.
+	async fn page() -> (MockPds, UserSignIn, AsyncWorld) {
+		page_of(MockPds::spawn(did()).await)
+	}
+
+	fn page_of(mock: MockPds) -> (MockPds, UserSignIn, AsyncWorld) {
+		mock.set_handle(&mock.did, HANDLE);
+		mock.publish_client(OAuthPublic::metadata(SITE, "Beetmania", SCOPE));
+		let store = SecretStore::new(MemorySecretStore::default());
+		let sign_in = open(&mock, store);
+		(mock, sign_in, crate::oauth::threaded_world())
+	}
+
+	/// The sign in of a page opened over what `store` keeps.
+	fn open(mock: &MockPds, store: SecretStore) -> UserSignIn {
+		UserSignIn::new(store, SITE)
+			.with_handles(mock.handles())
+			.with_resolver(mock.resolver())
+	}
+
+	/// Sign in from `/todos`, answering where the callback goes on to.
+	async fn sign_in(sign_in: &UserSignIn) -> SmolStr {
+		let url = sign_in
+			.begin(" @Beetlover.example ", SCOPE, package(), "/todos")
+			.await
+			.unwrap();
+		let landed = MockPds::approve(url).await.unwrap().unwrap();
+		landed.as_str().xpect_starts_with(&format!(
+			"{SITE}{}#",
+			OAuthPublic::CALLBACK_PATH
+		));
+		sign_in.finish(&landed).await.unwrap()
+	}
+
+	async fn account(world: &AsyncWorld) -> (UserAccount, Option<Pds>) {
+		world
+			.with(|world: &mut World| {
+				let global = world.global_mut();
+				(
+					global.get::<UserAccount>().cloned().unwrap_or_default(),
+					global.get::<Pds>().cloned(),
+				)
+			})
+			.await
+	}
+
+	fn like() -> (Nsid, Rkeyed<AtprotoValue>) {
+		let collection = nsid!("org.beet.beetmania.like");
+		let record = AtprotoValue::from_wire(
+			value!({ "$type": "org.beet.beetmania.like" }),
+		)
+		.unwrap();
+		(
+			collection,
+			Rkeyed::new(Rkey::parse("beetroot").unwrap(), record),
+		)
+	}
+
+	/// A user signs in across two page loads, writes to their own repo in a
+	/// third, their token renewed as it lapses, and signs out of both ends,
+	/// their PDS and its authorization server at different addresses.
+	#[beet_core::test]
+	async fn signs_in_across_pages() {
+		let (mock, first, world) = page_of(MockPds::spawn_apart(did()).await);
+		mock.issuer().xpect_not_eq(mock.url.clone());
+		first.restore(&world).await.unwrap();
+		let (visitor, pds) = account(&world).await;
+		visitor.did.xpect_none();
+		pds.xpect_none();
+
+		sign_in(&first).await.as_str().xpect_eq(TODOS);
+		mock.seen().scopes.xpect_eq(vec![SmolStr::from(SCOPE)]);
+
+		// another page, over what the last kept
+		let later = open(&mock, first.store.clone());
+		later.restore(&world).await.unwrap();
+		let (user, pds) = account(&world).await;
+		user.did.xpect_eq(Some(mock.did.clone()));
+		user.handle.as_deref().xpect_eq(Some(HANDLE));
+		let pds = pds.unwrap();
+		mock.expire_tokens();
+		let (collection, record) = like();
+		pds.put_record(&collection, record).await.unwrap();
+		mock.seen().refreshes.xpect_eq(1);
+		mock.repo(&mock.did)
+			.get_record(&collection, &Rkey::parse("beetroot").unwrap())
+			.await
+			.unwrap()
+			.xpect_some();
+
+		later.sign_out().await.unwrap();
+		later.restore(&world).await.unwrap();
+		let (visitor, pds) = account(&world).await;
+		visitor.did.xpect_none();
+		visitor.failure.xpect_none();
+		pds.xpect_none();
+		mock.seen().revocations.xpect_eq(1);
+	}
+
+	/// What a user is not let do, or chose not to, is told on the page they
+	/// began on.
+	#[beet_core::test]
+	async fn tells_a_failed_sign_in() {
+		let (_mock, page, world) = page().await;
+		let url = page
+			.begin(HANDLE, SCOPE, package(), "/todos")
+			.await
+			.unwrap();
+		let landed = MockPds::approve(url).await.unwrap().unwrap();
+		let (callback, _) = landed.split_once('#').unwrap();
+		let state = AuthorizationAnswer::of_redirect(&landed).state.unwrap();
+		let denied = format!("{callback}#error=access_denied&state={state}");
+		page.finish(&denied).await.unwrap().as_str().xpect_eq(TODOS);
+		page.restore(&world).await.unwrap();
+		let (visitor, _) = account(&world).await;
+		visitor.did.xpect_none();
+		visitor
+			.failure
+			.unwrap()
+			.as_str()
+			.xpect_contains("access_denied");
+		// the state was spent by its answer
+		page.finish(&landed)
+			.await
+			.unwrap()
+			.as_str()
+			.xpect_eq("https://beetmania.beet.org/");
+
+		// a scope the site's metadata does not list
+		page.begin(HANDLE, "atproto repo:*", package(), "/")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("invalid_scope");
+	}
+
+	/// A handle is an account's only where the account claims it too.
+	#[beet_core::test]
+	async fn refuses_a_handle_its_account_does_not_claim() {
+		let (mock, page, _world) = page().await;
+		let elsewhere = MockPds::spawn(mock.did.clone()).await;
+		elsewhere.set_handle(&mock.did, "impostor.example");
+		page.with_handles(elsewhere.handles())
+			.begin("impostor.example", SCOPE, package(), "/")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("goes by @beetlover.example");
+	}
+
+	/// A session its server ended signs the user out, said once and never
+	/// tried again.
+	#[beet_core::test]
+	async fn a_lapsed_session_signs_out() {
+		let (mock, page, world) = page().await;
+		sign_in(&page).await;
+		page.restore(&world).await.unwrap();
+		let pds = account(&world).await.1.unwrap();
+		mock.expire_sessions();
+		let (collection, record) = like();
+		pds.put_record(&collection, record).await.unwrap_err();
+		page.restore(&world).await.unwrap();
+		let (visitor, pds) = account(&world).await;
+		visitor.did.xpect_none();
+		visitor
+			.failure
+			.as_deref()
+			.xpect_eq(Some(UserSignIn::LAPSED));
+		pds.xpect_none();
+	}
+
+	/// Another tab's sign out, or its sign in as another account, stands: a
+	/// page still holding the last session refreshes nothing over it, and
+	/// tells nobody their sign in lapsed.
+	#[beet_core::test]
+	async fn another_tabs_change_stands() {
+		let (mock, page, world) = page().await;
+		sign_in(&page).await;
+		page.restore(&world).await.unwrap();
+		let pds = account(&world).await.1.unwrap();
+		let session = page.session().await.unwrap().unwrap();
+		session.package.clone().xpect_eq(Some(package()));
+		let (collection, record) = like();
+		pds.put_record(&collection, record.clone()).await.unwrap();
+
+		let mut other = session;
+		other.did = Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap();
+		let kept = other.to_secret().unwrap();
+		page.store
+			.overwrite(&UserSignIn::SESSION, &kept, None, None)
+			.await
+			.unwrap();
+		mock.expire_tokens();
+		pds.put_record(&collection, record.clone())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no longer holds this session");
+		page.session()
+			.await
+			.unwrap()
+			.unwrap()
+			.did
+			.xpect_eq(other.did);
+
+		page.sign_out().await.unwrap();
+		pds.put_record(&collection, record).await.unwrap_err();
+		page.session().await.unwrap().xpect_none();
+		page.store
+			.get(&UserSignIn::FAILURE)
+			.await
+			.unwrap()
+			.xpect_none();
+		mock.seen().refreshes.xpect_eq(0);
+	}
+
+	/// A sign in returns to its own origin whatever its page's path spells,
+	/// and one kept in a form no longer read holds up none after it.
+	#[beet_core::test]
+	async fn returns_to_its_own_origin() {
+		let (_mock, page, _world) = page().await;
+		let unread = UserSignIn::pending("unread");
+		page.store
+			.overwrite(&unread, "{}", None, None)
+			.await
+			.unwrap();
+		let url = page
+			.begin(HANDLE, SCOPE, package(), "//elsewhere.example/")
+			.await
+			.unwrap();
+		page.store.get(&unread).await.unwrap().xpect_none();
+		let landed = MockPds::approve(url).await.unwrap().unwrap();
+		page.finish(&landed)
+			.await
+			.unwrap()
+			.as_str()
+			.xpect_eq("https://beetmania.beet.org//elsewhere.example/");
+	}
+}

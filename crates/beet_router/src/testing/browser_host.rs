@@ -2,6 +2,7 @@
 //! tab with trusted input.
 use super::*;
 use crate::prelude::*;
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::webdriver::*;
 use beet_net::prelude::*;
@@ -87,7 +88,17 @@ impl BrowserHost {
 		command: &str,
 		opts: NewSessionOptions,
 	) -> Self {
-		Self::serve_app(store, entry, command, opts, |_| {}).await
+		Self::serve_app(store, entry, command, default(), opts, |_| {}).await
+	}
+
+	/// [`serve`](Self::serve) in the browser `driver` drives.
+	pub async fn serve_in(
+		driver: Driver,
+		store: impl BlobProvider + Component + Clone,
+		entry: &str,
+		command: &str,
+	) -> Self {
+		Self::serve_app(store, entry, command, driver, default(), |_| {}).await
 	}
 
 	/// [`serve`](Self::serve) with `plugins` beside the router, the ones the
@@ -100,9 +111,16 @@ impl BrowserHost {
 		command: &str,
 		plugins: impl 'static + Send + bevy::app::Plugins<M>,
 	) -> Self {
-		Self::serve_app(store, entry, command, default(), move |app| {
-			app.add_plugins(plugins);
-		})
+		Self::serve_app(
+			store,
+			entry,
+			command,
+			default(),
+			default(),
+			move |app| {
+				app.add_plugins(plugins);
+			},
+		)
 		.await
 	}
 
@@ -112,6 +130,7 @@ impl BrowserHost {
 		store: impl BlobProvider + Component + Clone,
 		entry: &str,
 		command: &str,
+		driver: Driver,
 		opts: NewSessionOptions,
 		setup: impl 'static + Send + FnOnce(&mut App),
 	) -> Self {
@@ -122,6 +141,7 @@ impl BrowserHost {
 			entry,
 			command,
 			origin,
+			driver,
 			opts,
 			setup,
 		)
@@ -187,6 +207,7 @@ impl BrowserHost {
 		entry: &str,
 		command: &str,
 		origin: Store<Vec<String>>,
+		driver: Driver,
 		opts: NewSessionOptions,
 		setup: impl 'static + Send + FnOnce(&mut App),
 	) -> PageHarness {
@@ -194,7 +215,8 @@ impl BrowserHost {
 		let request = Request::from_cli_str(
 			format!("{command} --server=http --port=0").trim(),
 		);
-		PageHarness::serve_app_with_opts(
+		PageHarness::serve_app_in(
+			driver,
 			move |app| {
 				app.add_plugins(RouterPlugin).add_observer(
 					move |ev: On<EndExchange>| {
@@ -390,6 +412,65 @@ impl BrowserHost {
 	/// Take the origin away, the tab left open, as a visitor losing the
 	/// network: every later request fails at the network.
 	pub fn stop_server(&mut self) { self.page.stop_server().unwrap(); }
+
+	/// Swap the origin for a host that runs nothing: each of `paths`, and
+	/// everything asked of the origin so far, query included, is kept as it
+	/// answers a read of it now, then its server is stopped and the answers
+	/// served in its place, at another address, the same bytes whoever asks
+	/// and nothing but a read answered. So a case shows its pages need
+	/// nothing of their site's server but its files, a listing of them
+	/// ([`HttpStore::LIST_PARAM`]) among the answers kept.
+	pub async fn serve_recorded(&mut self, paths: &[&str]) {
+		let mut files: HashMap<_, _> = default();
+		let origin = self.route_url("");
+		let asked = self
+			.requested()
+			.into_iter()
+			.filter(|url| url.starts_with(&origin))
+			.map(|url| Url::from(url.as_str()).path_and_query())
+			.chain(self.origin_requests())
+			.collect::<Vec<_>>();
+		for path in paths
+			.iter()
+			.map(ToString::to_string)
+			.chain(asked)
+			.collect::<HashSet<_>>()
+		{
+			let response = Request::get(self.route_url(&path))
+				.with_header_raw("accept", "text/html, */*")
+				.send()
+				.await
+				.unwrap();
+			if !response.status().is_ok() {
+				continue;
+			}
+			let media = response.headers.get::<header::ContentType>();
+			let media = media.and_then(Result::ok).unwrap_or(MediaType::Bytes);
+			let bytes = response.body.into_bytes().await.unwrap();
+			files.insert(
+				Url::from(path.as_str()).path_and_query(),
+				(media, bytes),
+			);
+		}
+		self.stop_server();
+		let url = HttpServer::spawn_test(exchange_ext::handler(
+			move |cx: ActionContext<Request>| {
+				let request = cx.input;
+				let is_read = matches!(
+					request.method(),
+					HttpMethod::Get | HttpMethod::Head
+				);
+				match files.get(&request.url().path_and_query()) {
+					Some((media, bytes)) if is_read => {
+						Response::ok_body(bytes.clone(), media.clone())
+					}
+					_ => Response::from_status(StatusCode::NOT_FOUND),
+				}
+			},
+		))
+		.await;
+		self.page.set_url(url);
+	}
 
 	/// Wait until the origin's service worker controls the tab, so the next
 	/// navigation is the worker's.

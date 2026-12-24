@@ -607,13 +607,6 @@ mod test {
 			.await
 	}
 
-	/// A PDS as a backend ([`TableProvider`]'s "A PDS as a backend") runs the
-	/// record-only cases once the scene compiler's `PdsStore` implements the
-	/// trait over `EmulatorPds`; until then this names them and runs nothing.
-	#[beet_core::test]
-	#[ignore = "runs once `PdsStore` implements `TableProvider` (the scene compiler plan)"]
-	async fn pds_store() {}
-
 	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn fs_store() {

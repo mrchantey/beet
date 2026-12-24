@@ -241,7 +241,7 @@ pub enum TableStoreProvider {
 	/// A blob uri, its rows json files.
 	Json(JsonTableProvider),
 	/// A package uri, its rows the records of the repo it names.
-	Pds(PdsStore),
+	Pds(PdsTableStore),
 }
 
 #[cfg(feature = "json")]
@@ -264,7 +264,7 @@ impl TableStoreProvider {
 			#[cfg(feature = "sqlite")]
 			StoreUri::Sqlite { .. } => Self::Sqlite(SqliteStore::from_uri(uri)?),
 			StoreUri::Atproto(package) => {
-				Self::Pds(PdsStore::from_uri(package)?)
+				Self::Pds(PdsTableStore::from_uri(package)?)
 			}
 			uri => BlobStoreProvider::from_uri(uri)?
 				.into_blob_store()

@@ -112,9 +112,10 @@ impl Pds {
 	/// The repo of the account this handle is scoped to.
 	pub fn scope(&self) -> &RepoScope { self.provider.scope() }
 
-	/// Whether this is an account's PDS, which proxies a call to a
-	/// service as the account ([`proxy`](Self::proxy)).
-	pub fn proxies(&self) -> bool { self.provider.proxies() }
+	/// Whether this is an account's PDS, which proxies a call to the
+	/// service `aud` as the account ([`proxy`](Self::proxy)), its session
+	/// granted that.
+	pub fn proxies(&self, aud: &str) -> bool { self.provider.proxies(aud) }
 
 	/// Send `request`, an xrpc call, to the service `aud` names (its did
 	/// and `#fragment`) through this account's PDS, which forwards it with a
@@ -671,7 +672,7 @@ pub trait PdsProvider: 'static + Send + Sync {
 	fn scope(&self) -> &RepoScope;
 
 	/// See [`Pds::proxies`].
-	fn proxies(&self) -> bool { false }
+	fn proxies(&self, _aud: &str) -> bool { false }
 
 	/// See [`Pds::proxy`]; only an account's PDS proxies a call.
 	fn proxy(
