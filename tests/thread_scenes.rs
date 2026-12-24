@@ -151,7 +151,7 @@ fn record_counts(app: &mut App) -> (usize, usize) {
 	let records = app.world().get::<ThreadRecords>(thread).unwrap();
 	let seeds = records
 		.content_posts()
-		.filter(|post| post.kind() != PostKind::Error)
+		.filter(|post| post.kind() != &PostKind::Error)
 		.count();
 	(records.actors().len(), seeds)
 }
