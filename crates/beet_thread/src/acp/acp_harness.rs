@@ -305,6 +305,13 @@ impl PostStreamer for AcpHarness {
 	}
 }
 
+/// The process of an adapter, which kills it as it drops.
+#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+type HarnessProcess = ChildHandle;
+/// A runtime with no processes holds none.
+#[cfg(not(all(feature = "fs", not(target_arch = "wasm32"))))]
+type HarnessProcess = ();
+
 /// The agent's link to its harness, on the agent's entity: the connection,
 /// the session it holds, and the session's updates not yet recorded.
 #[derive(Clone, Component)]
@@ -314,7 +321,7 @@ pub struct AcpHarnessLink {
 	updates: async_channel::Receiver<SessionNotification>,
 	/// The adapter's process, `None` for a transport, killed once the last
 	/// link drops.
-	process: Option<Arc<Mutex<ChildHandle>>>,
+	_process: Option<Arc<HarnessProcess>>,
 	/// Held by every clone of the link, so its reader ends once the last
 	/// drops, ie the link removed from the agent.
 	_alive: async_channel::Sender<()>,
@@ -353,7 +360,7 @@ impl AcpHarnessLink {
 			connection: AcpConnection::new(outgoing),
 			session: default(),
 			updates,
-			process: process.map(|process| Arc::new(Mutex::new(process))),
+			_process: process.map(Arc::new),
 			_alive: alive,
 		};
 		let connection = link.connection.clone();
@@ -374,7 +381,7 @@ impl AcpHarnessLink {
 		caller: &AsyncEntity,
 		lines: async_channel::Sender<String>,
 		outgoing: async_channel::Receiver<String>,
-	) -> Result<ChildHandle> {
+	) -> Result<HarnessProcess> {
 		use futures_lite::AsyncBufReadExt;
 		use futures_lite::AsyncWriteExt;
 		use futures_lite::StreamExt;
@@ -421,7 +428,7 @@ impl AcpHarnessLink {
 		_caller: &AsyncEntity,
 		_lines: async_channel::Sender<String>,
 		_outgoing: async_channel::Receiver<String>,
-	) -> Result<ChildHandle> {
+	) -> Result<HarnessProcess> {
 		bevybail!(
 			"the harness `{}` cannot start here, so it is given a transport",
 			harness.command
@@ -525,18 +532,6 @@ impl AcpHarnessLink {
 			)),
 		))
 		.map_err(|err| super::acp_agent::internal(err.into()))
-	}
-}
-
-impl Drop for AcpHarnessLink {
-	fn drop(&mut self) {
-		// the last link to a process kills it
-		if let Some(process) = self.process.take()
-			&& let Ok(process) = Arc::try_unwrap(process)
-			&& let Ok(mut process) = process.into_inner()
-		{
-			process.kill().ok();
-		}
 	}
 }
 
