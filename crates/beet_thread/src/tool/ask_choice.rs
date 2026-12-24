@@ -1,4 +1,4 @@
-//! `<AskChoice/>`: an agent putting a choice to the actors of its thread.
+//! `{AskChoice}`: an agent putting a choice to the actors of its thread.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -8,14 +8,14 @@ use beet_core::prelude::*;
 ///
 /// ```bsx
 /// <CreateActor name="Coach" kind="Agent" {ModelStreamer{provider:OpenAi}}>
-/// 	<Router><AskChoice/></Router>
+/// 	<Router><Route path="ask-choice" {AskChoice}/></Router>
 /// </CreateActor>
 /// ```
 ///
 /// Each option is its own label, so the answer is the label chosen. Any
 /// window answers, and a surface draws the options to click, ie an editor
 /// over ACP (the `acp` module docs, "Choices").
-#[action(route = "ask-choice")]
+#[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn AskChoice(cx: ActionContext<AskChoiceProps>) -> Result<String> {

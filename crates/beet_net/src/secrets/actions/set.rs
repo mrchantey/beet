@@ -23,12 +23,12 @@ use beet_core::prelude::*;
 /// echo -n "$TOKEN" | beet secrets/set CF_API_TOKEN --group=agents
 /// beet secrets/set dkim-example-com --document=mail-prod --value=..
 /// ```
-#[action(route = "set/:name")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SecretsSet(
 	/// The record, ie `OPENAI_API_KEY`.
-	#[param]
+	#[param(path)]
 	name: String,
 	document: Params<DocumentParams>,
 	/// The value. Absent and without `--from-env` or `--generate`, it is

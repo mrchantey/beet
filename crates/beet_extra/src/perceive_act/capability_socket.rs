@@ -198,8 +198,10 @@ mod test {
 			.spawn((CapabilityServer, server, ChildOf(agent)))
 			.id();
 		// track the `show-image` route entity so the test can await its binding.
-		let agent_image =
-			app.world_mut().spawn((ShowImage, ChildOf(agent))).id();
+		let agent_image = app
+			.world_mut()
+			.spawn((route::new("show-image", ShowImage), ChildOf(agent)))
+			.id();
 		app.world_mut().flush();
 		// boot the agent's socket server through the fan-out (parks on its keep-alive).
 		app.world_mut().entity_mut(socket_server).run_async_local(
@@ -221,9 +223,13 @@ mod test {
 				ClientRole(SmolStr::new("head")),
 			))
 			.id();
-		app.world_mut().spawn((WhoAmI, ChildOf(head)));
+		app.world_mut()
+			.spawn((route::new("whoami", WhoAmI), ChildOf(head)));
 		// track the head's `show-image` route entity to assert the forwarded call.
-		let head_image = app.world_mut().spawn((ShowImage, ChildOf(head))).id();
+		let head_image = app
+			.world_mut()
+			.spawn((route::new("show-image", ShowImage), ChildOf(head)))
+			.id();
 		app.world_mut().flush();
 
 		// drive until the agent's `show-image` route is bound to the connection.

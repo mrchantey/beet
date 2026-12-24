@@ -47,10 +47,14 @@ use beet::prelude::*;
 /// beet diff examples/beetmania --before=0.1.0 --view
 /// beet diff examples/beetmania --before=0.1.0 --png --out=/tmp/beetmania-diff
 /// ```
-#[action(route = "diff/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Diff(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The package as it was: a release by version or record cid, or the
 	/// store uri of another copy of its sources, ie `fs:../main`; required
 	/// unless `--resolved`.
@@ -85,13 +89,12 @@ pub async fn Diff(
 	out: Option<SmolPath>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<DataPage<PackageDiff>> {
-	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 	let source = cx.world().with(PackageStore::get).await?;
 	let current =
-		DiffSide::compile(&cx, source, &entry, &branch, "sources").await?;
+		DiffSide::compile(&cx, source, &package, &branch, "sources").await?;
 	let (before, after) = match (resolved, before, after) {
 		(true, None, None) => {
-			let patched = DiffSide::patched(&cx, &entry, &branch).await?;
+			let patched = DiffSide::patched(&cx, &package, &branch).await?;
 			(current, patched)
 		}
 		(true, ..) => {
@@ -110,11 +113,11 @@ pub async fn Diff(
 		}
 		(false, Some(before), after) => {
 			let before =
-				DiffSide::resolve(&cx, &current, &entry, &branch, &before)
+				DiffSide::resolve(&cx, &current, &package, &branch, &before)
 					.await?;
 			let after = match after {
 				Some(after) => {
-					DiffSide::resolve(&cx, &current, &entry, &branch, &after)
+					DiffSide::resolve(&cx, &current, &package, &branch, &after)
 						.await?
 				}
 				None => current,
@@ -145,7 +148,7 @@ pub async fn Diff(
 			Some(out) => AbsPath::new(out)?,
 			None => AbsPath::new(format!(
 				"{}-diff",
-				crate::commands::package_name(entry.as_str())?
+				crate::commands::package_name(package.as_smol_path())?
 			))?,
 		};
 		diff.images =

@@ -23,16 +23,15 @@ impl Plugin for RouterPlugin {
 	fn build(&self, app: &mut App) {
 		// stores, secrets, themes and rules resolve by ancestry
 		app.install_types::<CorePlugin>();
-		// the table wire protocol over a mounted route (`<ServeTables
-		// prefix="tables"/>`), the table twin of `ServeBlobs`, gated as its
+		// the table wire protocol over a route (`<Route path="tables"
+		// {ServeTables}/>`), the table twin of `ServeBlobs`, gated as its
 		// std-only `scene_routes` module is
 		// a route run inside its package's tables (`PartitionAction`), and
 		// the handler its host runs it with
 		#[cfg(feature = "std")]
 		app.install_types::<PartitionActionMiddleware>();
 		#[cfg(all(feature = "std", feature = "json"))]
-		app.install_types::<ServeTables>()
-			.register_type::<ServeTablesHandler>()
+		app.register_type::<ServeTables>()
 			.register_type::<RequireRuntimeKey>()
 			// a partition moved between table stores and proved moved
 			.register_type::<CopyTables>()
@@ -63,21 +62,19 @@ impl Plugin for RouterPlugin {
 			// routerless runtime can author one too.
 			BootstrapPlugin,
 		)>()
-		.add_observer(insert_action_path)
-		.add_observer(insert_path_pattern_for_late_path_partial)
-		// the eight triggers that dirty a `RouteTree`: a url space root
-		// appearing (a root `PathPartial`, so a routeless router still owns
-		// a tree), a route joining or leaving the tree (`PathPattern`
-		// insert/remove), a route being hidden or unhidden (`RouteHidden`
+		// the eight triggers that dirty a `RouteTree`: a path landing or
+		// leaving (a `PathPartial` insert/remove, a root one included, so a
+		// routeless router still owns a tree), an action landing on a path
+		// (`ActionMeta` insert), a route being hidden or unhidden (`RouteHidden`
 		// insert/remove), a reader declaring its params (a `RouteParams` or
 		// `SubtreeParams` insert, which can land after its route joined
 		// the tree, ie a `children!` step spawned behind the route), and a
 		// template build settling its slots (`SpawnTemplate`, which
 		// reparents routes without touching any of those). Each just wakes
 		// `rebuild_dirty_route_trees`, which resolves what actually changed.
-		.add_observer(queue_route_tree_rebuild_on_root)
-		.add_observer(queue_route_tree_rebuild_on_insert::<PathPattern>)
-		.add_observer(queue_route_tree_rebuild_on_remove::<PathPattern>)
+		.add_observer(queue_route_tree_rebuild_on_insert::<PathPartial>)
+		.add_observer(queue_route_tree_rebuild_on_remove::<PathPartial>)
+		.add_observer(queue_route_tree_rebuild_on_action)
 		.add_observer(queue_route_tree_rebuild_on_insert::<RouteHidden>)
 		.add_observer(queue_route_tree_rebuild_on_remove::<RouteHidden>)
 		.add_observer(queue_route_tree_rebuild_on_insert::<RouteParams>)
@@ -297,10 +294,7 @@ impl Plugin for RouterPlugin {
 			// entry activates; each resolves in every build, so a binary that
 			// never reads secrets (a cloud box's) builds the tag inert
 			app.register_type::<RequireCfg>().register_type::<Secrets>();
-			// the no-code static-asset mount: `ServeBlobs` owns its mount prefix and
-			// inserts its own greedy capture + handler, serving from the nearest
-			// self-or-ancestor store, eg `<AssetsFolder src="assets"/>`.
-			// Cross-platform, so the wasm Worker resolves a served site's asset routes.
+			// the template naming a route's path, `<Route path=".." {Handler}/>`
 			app.install_types::<(
 				Route,
 				// the renamed-page redirect (`<Redirect path="post-1"
@@ -324,17 +318,19 @@ impl Plugin for RouterPlugin {
 			// a document's fields opted in as the inputs of the route
 			// rendering it (`<Instance {RequestProps}/>` in that template)
 			.install_types::<RequestPropsPlugin>()
-			// and the package a page's tab boots, at `/package`
+			// static files from the nearest self-or-ancestor store
+			// (`<Route path="assets" {ServeBlobs}/>`), and the package a
+			// page's tab boots (`<Route path="package" {ServePackage}/>`)
 			.install_types::<(ServeBlobs, ServePackage)>()
 			.register_type::<ServeBlobsHandler>()
 			// each account's home package at `/@<handle>`, a route of the
 			// host's (`<ServeHandles/>`)
 			.register_type::<ServeHandles>()
 			// any document in the store a request names, rendered as it
-			// accepts (`<DocumentView/>`, `view docs/plan.docx`)
+			// accepts (`{DocumentView}`, `view docs/plan.docx`)
 			.register_type::<DocumentView>()
-			// the markup-declared folder mount (`<AssetsFolder src=.. prefix=..>`):
-			// `ServeBlobs` scoped to a subfolder of the inherited store.
+			// `ServeBlobs` scoped to a subfolder of the inherited store
+			// (`<Route path="assets" {AssetsFolder{src:"assets"}}/>`)
 			.install_types::<(
 				AssetsFolder,
 				// the browser runtimes a page boots, at `/runtime`
@@ -450,73 +446,31 @@ impl Plugin for RouterPlugin {
 	}
 }
 
-/// Observer that listens for new actions and inserts their [`PathPattern`].
-/// Any [`PathPartial`] will be collected so long as it is spawned at the same
-/// time as the action, even if it comes after it in the tuple. This is because,
-/// unlike OnAdd component hooks, observers run after the entire tree is spawned.
+/// Observer that wakes [`rebuild_dirty_route_trees`] when an action lands on an
+/// entity already carrying its [`PathPartial`], which makes it a route: the
+/// two land in either order, and a [`PathPartial`] wakes the rebuild itself.
 ///
-/// Only actions whose entity directly carries a [`PathPartial`] become routes.
-/// Descendants of a route entity (eg sequence steps) are skipped.
-fn insert_action_path(
+/// Only an action whose entity directly carries a [`PathPartial`] is a route.
+/// A descendant of a route entity (ie a sequence's step) wakes nothing.
+fn queue_route_tree_rebuild_on_action(
 	ev: On<Insert<ActionMeta>>,
-	ancestors: Query<&ChildOf>,
-	paths: Query<&PathPartial>,
-	mut commands: Commands,
-) -> Result {
-	// only entities that have their own PathPartial become routes; children of a
-	// route (eg sequence steps) have no PathPartial themselves, and a url space
-	// root (a `Router`) bounds its subtree rather than being a route itself.
-	if !paths.get(ev.entity).is_ok_and(|path| !path.is_root) {
-		return Ok(());
-	}
-	commands
-		.entity(ev.entity)
-		.insert(PathPattern::collect(ev.entity, &ancestors, &paths)?);
-	Ok(())
-}
-
-/// Observer that catches the scene-load case where [`PathPartial`] is
-/// inserted *after* [`ActionMeta`], so [`insert_action_path`] would have
-/// short-circuited. Re-runs the path collection here.
-fn insert_path_pattern_for_late_path_partial(
-	ev: On<Insert<PathPartial>>,
-	ancestors: Query<&ChildOf>,
-	paths: Query<&PathPartial>,
-	actions: Query<(), (With<ActionMeta>, Without<PathPattern>)>,
-	mut commands: Commands,
-) -> Result {
-	// ActionMeta must already be present, PathPattern not yet computed, and a url
-	// space root is not itself a route (see `insert_action_path`).
-	if !actions.contains(ev.entity)
-		|| paths.get(ev.entity).is_ok_and(|path| path.is_root)
-	{
-		return Ok(());
-	}
-	commands
-		.entity(ev.entity)
-		.insert(PathPattern::collect(ev.entity, &ancestors, &paths)?);
-	Ok(())
-}
-
-/// Observer that wakes [`rebuild_dirty_route_trees`] when a url space root
-/// appears, a [`PathPartial::root`] (every `Router`). The root is not itself a
-/// route, so no [`PathPattern`] insert ever fires for it; without this wake a
-/// router with no routes would never get a tree, and every request into it,
-/// `--help` included, would fail dispatch rather than answer not-found.
-fn queue_route_tree_rebuild_on_root(
-	ev: On<Insert<PathPartial>>,
-	paths: Query<&PathPartial>,
+	paths: Query<(), With<PathPartial>>,
+	mut wakes: ResMut<DeferredRouteTreeWakes>,
 	mut commands: Commands,
 ) {
-	if paths.get(ev.entity).is_ok_and(|path| path.is_root) {
-		queue_route_tree_rebuild(&mut commands, ev.entity);
+	if paths.contains(ev.entity) {
+		wakes.queue(&mut commands, RebuildWake::of(ev.entity));
 	}
 }
 
 /// Observer that wakes [`rebuild_dirty_route_trees`] whenever `T` is inserted
-/// on any entity: a route joining the tree ([`PathPattern`]), a route being
-/// hidden ([`RouteHidden`]) or a reader declaring its params ([`RouteParams`],
+/// on any entity: a path landing ([`PathPartial`]), a route being hidden
+/// ([`RouteHidden`]) or a reader declaring its params ([`RouteParams`],
 /// [`SubtreeParams`]).
+///
+/// A path wakes whether or not it is a route's: a `Router` is a url space root,
+/// which owns a tree before any route joins it, and a path above routes is a
+/// prefix of each of theirs.
 ///
 /// The wake is deferred (queued rather than run inline), so by the time it
 /// runs the insert has settled — in particular so a route added via a bundle's
@@ -524,14 +478,15 @@ fn queue_route_tree_rebuild_on_root(
 /// guaranteed yet at the point this observer itself fires.
 fn queue_route_tree_rebuild_on_insert<T: Component>(
 	ev: On<Insert<T>>,
+	mut wakes: ResMut<DeferredRouteTreeWakes>,
 	mut commands: Commands,
 ) {
-	queue_route_tree_rebuild(&mut commands, ev.entity);
+	wakes.queue(&mut commands, RebuildWake::of(ev.entity));
 }
 
 /// Observer that wakes [`rebuild_dirty_route_trees`] whenever `T` is removed
-/// from any entity, including via despawn: a route leaving the tree
-/// ([`PathPattern`]) or a hidden route being unhidden ([`RouteHidden`]).
+/// from any entity, including via despawn: a path leaving the tree
+/// ([`PathPartial`]) or a hidden route being unhidden ([`RouteHidden`]).
 ///
 /// `On<Remove<T>>` fires *before* the component actually leaves the entity, so
 /// resolving the dirty namespace here (rather than in the woken system, which
@@ -547,6 +502,7 @@ fn queue_route_tree_rebuild_on_remove<T: Component>(
 	parents: Query<&ChildOf>,
 	partials: Query<&PathPartial>,
 	alive: Query<Entity>,
+	mut wakes: ResMut<DeferredRouteTreeWakes>,
 	mut commands: Commands,
 ) {
 	let whole = parents
@@ -554,7 +510,7 @@ fn queue_route_tree_rebuild_on_remove<T: Component>(
 		.all(|ancestor| alive.contains(ancestor));
 	let namespace = whole
 		.then(|| PathPattern::namespace_root(ev.entity, &parents, &partials));
-	queue_route_tree_wake(&mut commands, RebuildWake {
+	wakes.queue(&mut commands, RebuildWake {
 		entity: ev.entity,
 		namespace,
 	});
@@ -564,8 +520,8 @@ fn queue_route_tree_rebuild_on_remove<T: Component>(
 /// changed and, for a removal, the url space it sat in.
 #[derive(Debug, Clone, Copy)]
 struct RebuildWake {
-	/// The entity whose [`PathPattern`], [`RouteHidden`], [`RouteParams`] or
-	/// [`SubtreeParams`] changed.
+	/// The entity whose [`PathPartial`], action, [`RouteHidden`],
+	/// [`RouteParams`] or [`SubtreeParams`] changed.
 	entity: Entity,
 	/// The namespace root the entity sat in when its removal was observed,
 	/// read while its ancestry was whole. `None` for an insert, and for a
@@ -574,41 +530,49 @@ struct RebuildWake {
 	namespace: Option<Entity>,
 }
 
-/// The wakes an open [`WorldBatch`] deferred, rebuilt together as it ends
+impl RebuildWake {
+	/// The wake of `entity`, alive to answer its own url space.
+	///
+	/// The triggering entity is passed *in* rather than left to be rediscovered
+	/// by change detection: several routes commonly join one router in a single
+	/// command flush, and every wake in that flush shares one change tick, so
+	/// only the first run would see a [`Changed`] filter answer true. Every later
+	/// route, in particular the last one added, would then be dropped from the
+	/// tree with nothing left to wake it again.
+	fn of(entity: Entity) -> Self {
+		Self {
+			entity,
+			namespace: None,
+		}
+	}
+}
+
+/// The wakes waiting on a rebuild: until the commands of the change that woke
+/// them settle, or while a [`WorldBatch`] is open until it ends
 /// ([`rebuild_route_trees_on_batch_end`]).
 #[derive(Debug, Default, Resource)]
 struct DeferredRouteTreeWakes(Vec<RebuildWake>);
 
-/// Queue a wake of [`rebuild_dirty_route_trees`] for `entity`, deferred past
-/// whatever structural change triggered it.
-///
-/// The triggering entity is passed *in* rather than left to be rediscovered by
-/// change detection: several routes commonly join one router in a single
-/// command flush, and every wake in that flush shares one change tick, so only
-/// the first run would see a [`Changed`] filter answer true. Every later
-/// route, in particular the last one added, would then be dropped from the
-/// tree with nothing left to wake it again.
-fn queue_route_tree_rebuild(commands: &mut Commands, entity: Entity) {
-	queue_route_tree_wake(commands, RebuildWake {
-		entity,
-		namespace: None,
-	});
-}
-
-/// Queue `wake`, which rebuilds at once outside a [`WorldBatch`] and waits for
-/// the batch to end inside one.
-///
-/// Bevy applies each command's own commands before the next, so a wake queued
-/// per route still runs once per route: a router of n routes built together
-/// rebuilt its whole tree n times. A build is a batch, so its routes rebuild
-/// their url space once.
-fn queue_route_tree_wake(commands: &mut Commands, wake: RebuildWake) {
-	commands.queue(move |world: &mut World| {
-		world.resource_mut::<DeferredRouteTreeWakes>().0.push(wake);
-		if !WorldBatch::is_open(world) {
-			rebuild_deferred_route_trees(world);
-		}
-	});
+impl DeferredRouteTreeWakes {
+	/// Queue `wake`, which rebuilds past whatever structural change triggered
+	/// it, or as the [`WorldBatch`] ends inside one.
+	///
+	/// The wake is held here at once and only the rebuild queued, so the
+	/// several wakes of one route's bundle, ie its path and its action, are
+	/// answered by the first rebuild and the rest find nothing waiting.
+	///
+	/// Bevy applies each command's own commands before the next, so a rebuild
+	/// still runs once per route: a router of n routes built together would
+	/// rebuild its whole tree n times. A build is a batch, so its routes rebuild
+	/// their url space once.
+	fn queue(&mut self, commands: &mut Commands, wake: RebuildWake) {
+		self.0.push(wake);
+		commands.queue(|world: &mut World| {
+			if !WorldBatch::is_open(world) {
+				rebuild_deferred_route_trees(world);
+			}
+		});
+	}
 }
 
 /// Observer rebuilding the trees an ended [`WorldBatch`] deferred.
@@ -638,7 +602,7 @@ fn rebuild_deferred_route_trees(world: &mut World) {
 /// funnels into, run once per dirty namespace root rather than once per
 /// changed entity.
 ///
-/// Each wake names an entity whose [`PathPattern`], [`RouteHidden`],
+/// Each wake names an entity whose [`PathPartial`], action, [`RouteHidden`],
 /// [`RouteParams`] or [`SubtreeParams`] changed, handed over by the waking
 /// observer, and a batch hands over every wake it deferred.
 /// An insert or a live removal leaves the entity and its ancestry intact, so
@@ -657,7 +621,7 @@ fn rebuild_deferred_route_trees(world: &mut World) {
 /// run after the first sees it empty.
 fn rebuild_dirty_route_trees(
 	wakes: In<Vec<RebuildWake>>,
-	changed: Query<Entity, Or<(Changed<PathPattern>, Changed<RouteHidden>)>>,
+	changed: Query<Entity, Or<(Changed<PathPartial>, Changed<RouteHidden>)>>,
 	all_entities: Query<Entity>,
 	mut builder: RouteTreeBuilder,
 ) -> Result {
@@ -709,8 +673,8 @@ fn rebuild_dirty_route_trees(
 /// Observer that rebuilds the [`RouteTree`] of a built template's url space,
 /// because SLOT RESOLUTION reparents content after its routes were registered.
 ///
-/// The `PathPattern` insert wake resolves a route's namespace from its
-/// ancestry at the moment the pattern lands, and slot content is built under
+/// The `PathPartial` insert wake resolves a route's namespace from its
+/// ancestry at the moment the path lands, and slot content is built under
 /// the template ELEMENT and spliced into its [`SlotTarget`] afterwards. A host
 /// template that owns its own `Router` (a `Router` child of the bundle rather
 /// than an ancestor in the entry) therefore sees its slotted routes register
@@ -727,12 +691,16 @@ fn rebuild_dirty_route_trees(
 /// [`rebuild_route_trees_on_load`].
 ///
 /// [`SlotTarget`]: beet_core::prelude::SlotTarget
-fn rebuild_route_tree_on_build(ev: On<SpawnTemplate>, mut commands: Commands) {
-	queue_route_tree_rebuild(&mut commands, ev.entity);
+fn rebuild_route_tree_on_build(
+	ev: On<SpawnTemplate>,
+	mut wakes: ResMut<DeferredRouteTreeWakes>,
+	mut commands: Commands,
+) {
+	wakes.queue(&mut commands, RebuildWake::of(ev.entity));
 }
 
 /// Observer that rebuilds [`RouteTree`] roots after a [`LoadTemplateSerde`],
-/// where reflect-driven [`ChildOf`] inserts settle later than [`PathPattern`]
+/// where reflect-driven [`ChildOf`] inserts settle later than [`PathPartial`]
 /// and leave per-leaf trees on the wrong ancestors — invisible to
 /// [`rebuild_dirty_route_trees`], which watches component changes, not
 /// reparenting.
@@ -818,7 +786,7 @@ mod test {
 		ParseContext::new(
 			&mut root,
 			&MediaBytes::new_bsx(
-				r#"<ServeTables prefix="_tables"/><PurgeCache path="_cache/purge"/>"#,
+				r#"<Route path="_tables" {ServeTables}/><PurgeCache path="_cache/purge"/>"#,
 			),
 		)
 		.parse()
@@ -875,7 +843,7 @@ mod test {
 				"main.bsx",
 				r#"<Router>
 					<Route path="guide" {ScenePage{document:"guide.md"}}/>
-					<DocumentView/>
+					<Route path="view" {DocumentView}/>
 				</Router>"#,
 			),
 		])

@@ -83,10 +83,11 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_router::prelude::*;
 	use beet_scene::prelude::*;
 
 	/// Stands in for a verb reporting on a subject.
-	#[action(route = "notes")]
+	#[action(exchange)]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn Notes(
@@ -131,7 +132,7 @@ mod test {
 			JsonTableStore::over(store.clone()).unwrap(),
 		));
 		app.world_mut()
-			.spawn((Notes::default(), ChildOf(router)))
+			.spawn((route::new("notes", Notes::default()), ChildOf(router)))
 			.flush();
 		(app, router, store)
 	}

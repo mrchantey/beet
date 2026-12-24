@@ -1,5 +1,5 @@
-//! Resolving and loading the package a command names, shared by the
-//! [`Check`] and [`ExportPdf`] commands.
+//! Loading the package a command names, shared by the commands rendering
+//! one, ie [`Check`] and [`ExportPdf`].
 //!
 //! A package is named by its folder, holding an entry document
 //! ([`entry_build::ENTRY_NAMES`], eg `main.bsx`), or by the entry file
@@ -25,7 +25,7 @@ pub(crate) struct PackageParams {
 }
 
 impl PackageParams {
-	/// Load the package at `package_path` onto the caller's world through its
+	/// Load the package at `package` onto the caller's world through its
 	/// [`BlobStore`], returning its root entity. Resolution is the binary's own
 	/// [`entry_build::resolve_entry_path`] (`--package-store` picks the
 	/// backend), and the load is the binary's own [`entry_build::load_entry`],
@@ -44,7 +44,7 @@ impl PackageParams {
 	pub async fn load(
 		&self,
 		caller: &AsyncEntity,
-		package_path: &str,
+		package: &SmolPath,
 	) -> Result<Entity> {
 		let resolved = match &self.package_store {
 			Some(StoreUri::Atproto(_)) => {
@@ -59,7 +59,7 @@ impl PackageParams {
 				entry_build::resolve_entry_path(
 					store.as_ref(),
 					None,
-					package_path,
+					package.as_str(),
 				)
 				.await?
 			}
@@ -206,8 +206,8 @@ const ONE_SHOT_SETTLE_DEADLINE: Duration = Duration::from_secs(60);
 /// The package's name as a command's default output names it: its
 /// directory's last segment, or its entry file's directory's, ie `site` for
 /// `site/main.bsx`.
-pub(crate) fn package_name(package_path: &str) -> Result<String> {
-	let path = AbsPath::new(package_path)?;
+pub(crate) fn package_name(package: &SmolPath) -> Result<String> {
+	let path = AbsPath::new(package.as_str())?;
 	let dir = match path.extension() {
 		Some(_) => path.parent().ok_or_else(|| {
 			bevyhow!("package `{path}` has no parent directory")
@@ -218,29 +218,6 @@ pub(crate) fn package_name(package_path: &str) -> Result<String> {
 		.ok_or_else(|| bevyhow!("package `{dir}` has no name"))?
 		.to_string()
 		.xok()
-}
-
-/// The `*package` path argument, joined back into a path. Errors with usage
-/// if empty.
-pub(crate) fn package_arg(parts: &RequestParts) -> Result<String> {
-	path_arg(parts, "package", "package-folder")
-}
-
-/// The `*name` path argument, joined back into a path. Errors with usage,
-/// naming it `usage`, if empty.
-pub(crate) fn path_arg(
-	parts: &RequestParts,
-	name: &str,
-	usage: &str,
-) -> Result<String> {
-	let path = parts.captures().joined(name).unwrap_or_default();
-	if path.is_empty() {
-		return Err(HttpError::bad_request(format!(
-			"usage: beet <command> <{usage}>"
-		))
-		.into());
-	}
-	path.xok()
 }
 
 /// Wait for the process [`CanonicalPort`] to register, ie the freshly booted
@@ -389,7 +366,7 @@ mod test {
 	/// through the resolved store yields, beside its package declaration, a
 	/// command dispatcher whose `serve` route carries a markup-declared
 	/// `<HttpServer>` over the site's router, plus the routes it names,
-	/// `<Status/>` among them, its pages cacheable at the edge.
+	/// `{Status}` among them, its pages cacheable at the edge.
 	///
 	/// The one case building the example: a build compiles its folder and
 	/// retires the blobs its own record no longer names, which a concurrent
@@ -409,7 +386,7 @@ mod test {
 			.xpect_true();
 		let serve = world.entity(router).get::<ChildOf>().unwrap().parent();
 		world.entity(serve).contains::<HttpServer>().xpect_true();
-		// and `<Status/>` serves in the site's own url space
+		// and `{Status}` serves in the site's own url space
 		RouteTree::of(&world, root)
 			.unwrap()
 			.find(&["status"])

@@ -20,15 +20,15 @@ use beet_core::prelude::*;
 #[template]
 pub fn SecretsRoutes() -> impl Bundle {
 	Children::spawn((
-		Spawn(SecretsCheck),
-		Spawn(SecretsLs),
-		Spawn(SecretsGet),
-		Spawn(SecretsSet),
-		Spawn(SecretsRm),
-		Spawn(SecretsRekey),
+		Spawn((PathPartial::new("check"), SecretsCheck)),
+		Spawn((PathPartial::new("ls"), SecretsLs)),
+		Spawn((PathPartial::new("get"), SecretsGet)),
+		Spawn((PathPartial::new("set"), SecretsSet)),
+		Spawn((PathPartial::new("rm"), SecretsRm)),
+		Spawn((PathPartial::new("rekey"), SecretsRekey)),
 		SpawnWith(|spawner: &mut ChildSpawner| {
 			#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
-			spawner.spawn(SecretsExec);
+			spawner.spawn((PathPartial::new("exec"), SecretsExec));
 			// nothing native to mount in this build
 			let _ = spawner;
 		}),
@@ -59,9 +59,8 @@ mod test {
 			})
 			.collect::<Vec<_>>();
 		paths.sort();
-		// a `:name` segment displays bare
-		let mut expected =
-			vec!["check", "get/name", "ls", "rekey", "rm/name", "set/name"];
+		// each verb's captures are its action's, joined as the tree builds
+		let mut expected = vec!["check", "get", "ls", "rekey", "rm", "set"];
 		#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 		expected.push("exec");
 		expected.sort();

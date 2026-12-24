@@ -4,9 +4,13 @@ use beet_net::prelude::*;
 
 /// Settings for the [`BuildWasmAction`] on this entity (its defaults when
 /// absent), surfaced in `--help`. Request params apply over these
-/// field-by-field, so a markup preset like `<BuildWasm cargo_package="beet-cli"
-/// features="web" out="app.wasm"/>` still yields to an explicit `--features`
-/// per call.
+/// field-by-field, so a preset still yields to an explicit `--features` per
+/// call. Two presets are two named routes:
+///
+/// ```bsx
+/// <Route path="build-wasm" {BuildWasm}/>
+/// <Route path="build-app" {BuildWasm{cargo_package:"beet-cli", features:"web", out:"app.wasm"}}/>
+/// ```
 ///
 /// A hand-written pair rather than a `#[field]` action: these are a PATCH BASE
 /// the request writes over through reflect, not values bound once per call, so
@@ -59,7 +63,7 @@ pub struct BuildWasm {
 ///
 /// Runs [`BuildWasm::build`], answering with the artifact size raw and
 /// brotli-compressed, the latter what a static host sends.
-#[action(route = "build-wasm")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 #[component(on_add = RouteParams::declare::<Self, BuildWasm>)]
@@ -243,6 +247,7 @@ fn brotli_size(bytes: &[u8]) -> Result<usize> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use beet_router::prelude::*;
 
 	#[beet_core::test]
 	fn brotli_size_shrinks_redundant_bytes() {
@@ -251,23 +256,26 @@ mod tests {
 		brotli_size(&[]).unwrap().xpect_less_than(8);
 	}
 
-	/// REGRESSION: required components yield to explicit ones and nothing
-	/// asserts a provider on [`PathPartial`], so an explicit spread overrides
-	/// the macro default and two presets can mount distinct routes, ie
-	/// `<BuildWasm {PathPartial::new("build-wasm-min")}/>`.
+	/// Two presets mount as two named routes, each keeping its own settings.
 	#[beet_core::test]
-	fn explicit_path_partial_overrides() {
-		let mut world = World::new();
-		world
-			.spawn(BuildWasm::default())
-			.get::<PathPartial>()
-			.unwrap()
-			.xpect_eq(PathPartial::new("build-wasm"));
-		world
-			.spawn((BuildWasm::default(), PathPartial::new("build-wasm-min")))
-			.get::<PathPartial>()
-			.unwrap()
-			.xpect_eq(PathPartial::new("build-wasm-min"));
+	fn two_presets_mount_at_two_paths() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = world
+			.spawn((Router, children![
+				route::new("build-wasm", BuildWasm::default()),
+				route::new(
+					"build-app",
+					BuildWasm::default().with_out("app.wasm")
+				),
+			]))
+			.flush();
+		let tree = RouteTree::of(&world, root).unwrap();
+		let out = |path: &str| {
+			let route = tree.find(&[path]).unwrap().entity;
+			world.get::<BuildWasm>(route).unwrap().out().clone()
+		};
+		out("build-wasm").xpect_none();
+		out("build-app").xpect_eq(Some("app.wasm".to_string()));
 	}
 
 	/// The author hook declares [`BuildWasm`] on its route, under names no
@@ -277,9 +285,7 @@ mod tests {
 		let mut world = World::new();
 		let entity = world.spawn(BuildWasm::default()).flush();
 		let pattern = world
-			.with_state::<beet_router::prelude::ParamsQuery, _>(|query| {
-				query.of(entity)
-			})
+			.with_state::<ParamsQuery, _>(|query| query.of(entity))
 			.unwrap();
 		pattern.declares("features").xpect_true();
 		pattern.declares("out").xpect_true();

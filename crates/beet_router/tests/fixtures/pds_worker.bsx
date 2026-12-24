@@ -18,10 +18,10 @@ a directory of dids, and runs the tests of `beet_router`'s `pds_worker`.
 	<RuntimeKey/>
 	<R2WorkersStore bx:ref="files" binding="FILES"/>
 	<R2WorkersStore bx:ref="archive" binding="ARCHIVE" {R2Binding("ARCHIVE")}>
-		<ServeBlobs prefix="archive" write/>
+		<Route path="archive" {ServeBlobs{write:true}}/>
 	</R2WorkersStore>
 	<DurableObjectStore bx:ref="accounts" binding="TABLES" {RollupTo($entity:archive)}>
-		<ServeTables prefix="tables"/>
+		<Route path="tables" {ServeTables}/>
 	</DurableObjectStore>
 	<PdsService
 		url="http://127.0.0.1:8787"

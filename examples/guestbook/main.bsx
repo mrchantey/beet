@@ -1,0 +1,19 @@
+<!--
+The guestbook of the tutorials, its `sign` route the action `guestbook.rs`
+compiles in, which writes the book to `guestbook.json` beside this file.
+
+    cd examples/guestbook
+    cargo run --example guestbook --features=router,http_server,fs,json -- --server=cli list
+-->
+<CallOnReady {(CliServer, HttpServer{port:8080})}>
+<Router>
+	<Route path="sign" {SignGuestbook}/>
+	<FieldRoute path="list" field="entries" verb="Read" list/>
+	<Route path="/" {FixedPage}>
+		<h1>Guestbook</h1>
+		<ul bx:for="entries" bx:key="name">
+			<li>{$record:name} says {$record:message}</li>
+		</ul>
+	</Route>
+</Router>
+</CallOnReady>

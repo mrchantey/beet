@@ -94,14 +94,14 @@ mod test {
 				.add_plugins((WakeRunnerPlugin::minimal(), RouterPlugin))
 				.spawn((server, on_spawn, store, children![(
 					Router::default(),
-					children![
+					children![route::new(
+						"files",
 						ServeBlobs {
-							prefix: "files".into(),
-							cache: default(),
 							write: true,
+							..default()
 						}
 						.into_snippet_bundle()
-					]
+					)]
 				)]))
 				.run();
 		});

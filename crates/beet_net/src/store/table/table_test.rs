@@ -139,7 +139,7 @@ pub fn wrangler_dev_url(path: &str) -> String {
 	format!("http://127.0.0.1:8787/{path}")
 }
 
-/// A client of the `<ServeTables/>` a Worker under `wrangler dev` mounts at
+/// A client of the `{ServeTables}` a Worker under `wrangler dev` mounts at
 /// `path` on `127.0.0.1:8787`, signing with this launch's runtime key record,
 /// which the Worker is started with from the same shell (`--var
 /// BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY`), so both hold one ring.
@@ -173,7 +173,7 @@ pub async fn wrangler_dev(path: &str) -> TableWireClient {
 }
 
 /// A local server answering `serve` behind a fresh memory keyring's
-/// verify, as `<ServeTables/>` stands behind `RequireRuntimeKey`: its url and
+/// verify, as `{ServeTables}` stands behind `RequireRuntimeKey`: its url and
 /// the keyring a client signs with.
 #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub async fn signed_mount<Fut>(

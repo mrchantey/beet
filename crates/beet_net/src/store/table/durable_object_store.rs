@@ -28,7 +28,7 @@ use serde::Serialize;
 ///   Its [`PartitionHandlerCell`] lands beside the table store, for the
 ///   router crate to fill with a handler running the package's actions;
 /// - natively, with remote service access, the same client over http to
-///   the [`mount`](Self::mounts) of the launch's stage, the `<ServeTables/>`
+///   the [`mount`](Self::mounts) of the launch's stage, the `{ServeTables}`
 ///   its Worker serves it under, each request signed with the package's
 ///   [`RuntimeKey`] once it resolves, and without one a client refusing
 ///   every request naming the field;
@@ -83,7 +83,7 @@ pub struct DurableObjectStore {
 	rolls_up: bool,
 }
 
-/// The url of the `<ServeTables/>` a Worker serves a [`DurableObjectStore`]
+/// The url of the `{ServeTables}` a Worker serves a [`DurableObjectStore`]
 /// under, ie `https://beet.org/_tables`, at the one [`stage`](Self::stage)
 /// whose Worker answers there, every stage when absent, as a
 /// `<DnsRecord>` is published: so each stage's native runtimes reach their
@@ -134,11 +134,11 @@ impl DurableObjectStore {
 		self
 	}
 
-	/// Reach the deployed objects through the `<ServeTables/>` at `url`
+	/// Reach the deployed objects through the `{ServeTables}` at `url`
 	/// under remote access, at every stage.
 	pub fn with_mount(self, url: Url) -> Self { self.with_mount_at(url, None) }
 
-	/// Reach the deployed objects through the `<ServeTables/>` at `url`
+	/// Reach the deployed objects through the `{ServeTables}` at `url`
 	/// under remote access, at `stage` alone where given.
 	pub fn with_mount_at(mut self, url: Url, stage: Option<StageName>) -> Self {
 		self.mounts.push(TableMount { url, stage });
@@ -249,7 +249,7 @@ impl DurableObjectStore {
 	fn no_mount(&self, stage: &StageName) -> String {
 		format!(
 			"`DurableObjectStore` `{}` is reached under remote access through \
-			 its Worker's `<ServeTables/>`, and declares no `mounts` entry for \
+			 its Worker's `ServeTables`, and declares no `mounts` entry for \
 			 the stage `{stage}`: add that mount's url, ie \
 			 `mounts=[{{url:\"https://beet.org/_tables\", stage:\"{stage}\"}}]`",
 			self.binding

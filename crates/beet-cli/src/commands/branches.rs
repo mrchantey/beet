@@ -9,15 +9,20 @@ use beet::prelude::*;
 /// ```sh
 /// beet branches site
 /// ```
-#[action(route = "branches/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Branches(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// Whose package it is.
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, &account, None, false).await?;
+	let run =
+		CompileRun::of_account(&cx, &package, &account, None, false).await?;
 	let (sync, _) = run.compiler.sync(&run.root, &run.entry).await?;
 	run.compiler
 		.branches(sync.branch().package.as_str())
@@ -36,10 +41,14 @@ pub async fn Branches(
 /// ```sh
 /// beet merge site --author=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
 /// ```
-#[action(route = "merge/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn MergeBranch(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The member whose branch is merged.
 	#[param]
 	author: Did,
@@ -50,7 +59,8 @@ pub async fn MergeBranch(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, &account, branch, false).await?;
+	let run =
+		CompileRun::of_account(&cx, &package, &account, branch, false).await?;
 	let (sync, own) = run.compiler.sync(&run.root, &run.entry).await?;
 	let merged = sync.merge(&own, &own.member(author)?).await?;
 	format!("merged {} written\n", merged.written.len()).xok()

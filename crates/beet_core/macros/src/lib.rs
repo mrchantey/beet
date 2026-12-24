@@ -327,6 +327,10 @@ pub fn beet_main(
 /// - `#[field]` parameters become struct fields, read live off the caller
 ///   entity at call time, or for middleware off the nearest entity at or
 ///   above it.
+/// - `#[param(path)]` parameters are segments of the route's path, following
+///   the path the scene names (`<Route path="get" {Get}/>`) in argument order:
+///   the type alone decides the segment, a `Vec` taking one or more, an `Option`
+///   none too, and `#[param(path, rest)]` the remaining segments as one value.
 /// - `#[param]` parameters (a doc comment and an optional `short = 'x'`) and
 ///   `Params<T>` parameters are request params, parsed off the request before
 ///   the body runs and declared by the same signature, so `--help` lists them
@@ -334,16 +338,21 @@ pub fn beet_main(
 ///   action taking params returns `Result`, a bad param being the caller's
 ///   `400`, and its input is a request, `RequestParts` when it names none.
 ///
+/// `#[action(exchange)]` adapts an action that is not `Request -> Response` to
+/// the requests a route answers.
+///
 /// The full grammar is in `beet_action`'s README.
 ///
 /// ```rust ignore
-/// #[action(route = "serve")]
+/// #[action(exchange)]
 /// #[derive(Default, Clone, Component, Reflect)]
 /// async fn Serve(
+///     /// The package to serve.
+///     #[param(path, rest)] package: String,
 ///     /// The port to listen on.
 ///     #[param] port: u16,
 /// ) -> Result<String> {
-///     Ok(port.to_string())
+///     Ok(format!("{package} on {port}"))
 /// }
 /// ```
 #[proc_macro_attribute]

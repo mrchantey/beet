@@ -29,10 +29,10 @@ use beet_core::prelude::*;
 #[template]
 pub fn AtprotoRoutes() -> impl Bundle {
 	Children::spawn((
-		Spawn(AtprotoClientKey),
+		Spawn((PathPartial::new("client-key"), AtprotoClientKey)),
 		SpawnWith(|spawner: &mut ChildSpawner| {
 			#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
-			spawner.spawn(AtprotoLogin);
+			spawner.spawn((PathPartial::new("login"), AtprotoLogin));
 			// nothing native to mount in this build
 			let _ = spawner;
 		}),
@@ -49,17 +49,23 @@ pub fn AtprotoRoutes() -> impl Bundle {
 /// ```
 #[template]
 pub fn AtprotoClientRoutes() -> impl Bundle {
-	children![AtprotoClientMetadata, AtprotoCallback]
+	children![
+		(
+			PathPartial::new("oauth/client-metadata.json"),
+			AtprotoClientMetadata
+		),
+		(PathPartial::new("oauth/callback"), AtprotoCallback)
+	]
 }
 
 /// Sign a declared account in, see [`AtprotoRoutes`].
 #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
-#[action(route = "login/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AtprotoLogin(
 	/// The declared account, by handle or did, ie `beetmania.beet.org`.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
@@ -107,12 +113,12 @@ pub async fn AtprotoLogin(
 /// committed and deployed with the site. A key already kept is left alone,
 /// since rotating it ends every session it signed; its public half is
 /// rewritten, so a lost file is restored by running this again.
-#[action(route = "client-key/:account")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AtprotoClientKey(
 	/// The declared account, by handle or did, ie `beetmania.beet.org`.
-	#[param]
+	#[param(path)]
 	account: SmolStr,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
@@ -186,7 +192,7 @@ pub async fn AtprotoClientKey(
 /// `/oauth/client-metadata.json`, built from the declared account naming
 /// this site as its `client` and the public key set `client-key` wrote to
 /// the package store, so the site holds no secret.
-#[action(route = "oauth/client-metadata.json")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AtprotoClientMetadata(
@@ -220,7 +226,7 @@ pub async fn AtprotoClientMetadata(
 
 /// The page a confidential client's consent redirects to: it asks the
 /// person to paste the address back into the terminal that signed in.
-#[action(route = "oauth/callback")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn AtprotoCallback(_cx: ActionContext<Request>) -> Result<Response> {

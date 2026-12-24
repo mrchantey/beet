@@ -312,17 +312,23 @@ impl PdsService {
 #[template]
 pub fn ServePds() -> impl Bundle {
 	children![
-		PdsXrpcRoute,
-		PdsOAuthRoute,
-		PdsProtectedResource,
-		PdsAuthorizationServer,
-		PdsHandleDid,
-		PdsDidDocument,
+		(PathPartial::new("xrpc/*method"), PdsXrpcRoute),
+		(PathPartial::new("oauth/*step"), PdsOAuthRoute),
+		(
+			PathPartial::new(".well-known/oauth-protected-resource"),
+			PdsProtectedResource
+		),
+		(
+			PathPartial::new(".well-known/oauth-authorization-server"),
+			PdsAuthorizationServer
+		),
+		(PathPartial::new(".well-known/atproto-did"), PdsHandleDid),
+		(PathPartial::new(".well-known/did.json"), PdsDidDocument),
 	]
 }
 
 /// Every method of the protocol.
-#[action(route = "xrpc/*method")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsXrpcRoute(cx: ActionContext<Request>) -> Result<Response> {
@@ -330,7 +336,7 @@ pub async fn PdsXrpcRoute(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Where an app signs a person in.
-#[action(route = "oauth/*step")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsOAuthRoute(cx: ActionContext<Request>) -> Result<Response> {
@@ -338,7 +344,7 @@ pub async fn PdsOAuthRoute(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// Which server signs people in for this one.
-#[action(route = ".well-known/oauth-protected-resource")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsProtectedResource(
@@ -348,7 +354,7 @@ pub async fn PdsProtectedResource(
 }
 
 /// How this server signs people in.
-#[action(route = ".well-known/oauth-authorization-server")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsAuthorizationServer(
@@ -358,7 +364,7 @@ pub async fn PdsAuthorizationServer(
 }
 
 /// Whose the handle asked for is.
-#[action(route = ".well-known/atproto-did")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsHandleDid(cx: ActionContext<Request>) -> Result<Response> {
@@ -366,7 +372,7 @@ pub async fn PdsHandleDid(cx: ActionContext<Request>) -> Result<Response> {
 }
 
 /// The host's own document, which its did is read from.
-#[action(route = ".well-known/did.json")]
+#[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn PdsDidDocument(cx: ActionContext<Request>) -> Result<Response> {

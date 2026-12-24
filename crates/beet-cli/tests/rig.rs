@@ -173,8 +173,11 @@ impl PerceiveActRig {
 			.xmap(|agent| {
 				Self::rewrite(
 					&agent,
-					"<SpeakText/>",
-					&format!(r#"<SpeakText speaker="{}"/>"#, AudioRig::SPEAKER),
+					r#"<Route path="speak-text" {SpeakText}/>"#,
+					&format!(
+						r#"<Route path="speak-text" {{SpeakText{{speaker:"{}"}}}}/>"#,
+						AudioRig::SPEAKER
+					),
 				)
 			});
 		fs_ext::write(dir.join("agent.bsx"), agent).unwrap();

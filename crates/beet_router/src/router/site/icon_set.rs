@@ -93,7 +93,7 @@ use beet_ui::prelude::*;
 /// ([`DerivationOutputs`]), so `<Derive/>` regenerates a stale or incomplete
 /// set and `beet check` reports a missing one. [`RouteHead`] links the set
 /// from the declaration, each file at the url its store path serves at (`/`
-/// joined to the path, as `<AssetsFolder src="assets"/>` serves `assets/`).
+/// joined to the path, as an `{AssetsFolder{src:"assets"}}` at `assets` serves `assets/`).
 ///
 /// Each source is a file of the package, often itself derived (a logo a
 /// `ScriptDerivation` draws), which compiles before its first derive since

@@ -24,10 +24,14 @@ use beet::prelude::*;
 /// ```sh
 /// beet compile site --account=garden.example.com --member=ada.example.com
 /// ```
-#[action(route = "compile/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Compile(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The branch compiled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -38,7 +42,8 @@ pub async fn Compile(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, &account, branch, false).await?;
+	let run =
+		CompileRun::of_account(&cx, &package, &account, branch, false).await?;
 	run.ready()
 		.await?
 		.clone()
@@ -61,10 +66,14 @@ pub async fn Compile(
 /// beet pull site
 /// beet pull examples/beetmania --branch=dev
 /// ```
-#[action(route = "pull/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Pull(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The branch pulled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -72,7 +81,8 @@ pub async fn Pull(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, &account, branch, false).await?;
+	let run =
+		CompileRun::of_account(&cx, &package, &account, branch, false).await?;
 	let (sync, space) = run.compiler.sync(&run.root, &run.entry).await?;
 	let pulled = sync.pull(&space).await?;
 	format!(
@@ -99,10 +109,14 @@ pub async fn Pull(
 /// A group's package is released as the group, taking the member's branch
 /// into the group's own repo first, by a session whose member's roles let
 /// them (`beet roles/grant --permission`).
-#[action(route = "release/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Release(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The branch released, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -110,7 +124,8 @@ pub async fn Release(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, &account, branch, false).await?;
+	let run =
+		CompileRun::of_account(&cx, &package, &account, branch, false).await?;
 	let compiled = run.compile().await?;
 	let released = run.releaser().release(&compiled.package_record).await?;
 	format!("{compiled}\n{released}").xok()
@@ -125,10 +140,14 @@ pub async fn Release(
 /// ```sh
 /// beet publish site --as-home --dry-run
 /// ```
-#[action(route = "publish/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Publish(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The branch published, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
@@ -143,7 +162,8 @@ pub async fn Publish(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, &account, branch, dry_run).await?;
+	let run = CompileRun::of_account(&cx, &package, &account, branch, dry_run)
+		.await?;
 	let compiled = run.compile().await?;
 	let releaser = run.releaser();
 	let released = releaser.release(&compiled.package_record).await?;
@@ -161,10 +181,14 @@ pub async fn Publish(
 /// beet prune site --keep=5
 /// beet prune site --keep=5 --yes
 /// ```
-#[action(route = "prune/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Prune(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// How many of the newest releases stay.
 	#[param]
 	keep: usize,
@@ -175,7 +199,8 @@ pub async fn Prune(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let run = CompileRun::of_request(&cx, &account, None, !yes).await?;
+	let run =
+		CompileRun::of_account(&cx, &package, &account, None, !yes).await?;
 	let package = run.compiler.package(&run.root, &run.entry).await?;
 	let report = run.releaser().prune(&package.name, keep).await?;
 	match yes {
@@ -202,10 +227,14 @@ pub async fn Prune(
 /// beet verify site --release=0.1.4
 /// beet verify examples/beetmania --release=bafyrei..
 /// ```
-#[action(route = "verify/*package")]
+#[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Verify(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
 	/// The release compared, its version or its record's cid.
 	#[param]
 	release: String,
@@ -216,10 +245,9 @@ pub async fn Verify(
 	account: Params<AccountParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 	let source = cx.world().with(PackageStore::get).await?;
 	let account = PackageAccount::of(&cx, &account).await?;
-	let run = CompileRun::in_memory(&cx, source, &entry, branch).await?;
+	let run = CompileRun::in_memory(&cx, source, &package, branch).await?;
 	let compiled = run.compile().await?;
 	let name = compiled.package.name.clone();
 	let fresh = run.package_record(&compiled).await?;
@@ -308,22 +336,22 @@ pub(crate) struct CompileRun {
 }
 
 impl CompileRun {
-	/// The package the request's `package` names, an entry or the
-	/// folder holding one, in the spaces of the account `account` names.
+	/// The package `path` names in the package store, its entry or the folder
+	/// holding one, in the spaces of the account `account` names.
 	///
 	/// ## Errors
 	/// Errors as [`new`](Self::new) and [`PackageAccount::of`] do.
-	pub(crate) async fn of_request(
+	pub(crate) async fn of_account(
 		cx: &ActionContext<RequestParts>,
+		path: &FwdPath,
 		account: &AccountParams,
 		branch: Option<BranchName>,
 		dry_run: bool,
 	) -> Result<Self> {
-		let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 		let Some(PackageAccount { account, member }) =
 			PackageAccount::of(cx, account).await?
 		else {
-			return Self::new(cx, &entry, branch, dry_run).await;
+			return Self::new(cx, path, branch, dry_run).await;
 		};
 		let dry = |pds: Pds| match dry_run {
 			true => pds.dry(),
@@ -331,9 +359,9 @@ impl CompileRun {
 		};
 		let account = dry(account);
 		let Some(member) = member.map(dry) else {
-			return Self::with_pds(cx, &entry, branch, |_| account.xok()).await;
+			return Self::with_pds(cx, path, branch, |_| account.xok()).await;
 		};
-		let run = Self::with_pds(cx, &entry, branch, |_| member.xok()).await?;
+		let run = Self::with_pds(cx, path, branch, |_| member.xok()).await?;
 		Self {
 			compiler: run.compiler.with_authority(account.did().clone()),
 			pds: account,
@@ -342,7 +370,8 @@ impl CompileRun {
 		.xok()
 	}
 
-	/// The package whose entry `path` names in the package store.
+	/// The package `path` names in the package store, its entry or the folder
+	/// holding one.
 	///
 	/// ## Errors
 	/// Errors when no entry is found, or another process writes the
@@ -542,33 +571,36 @@ pub(crate) mod test {
 		world.spawn((BlobStore::new(FsStore::new(dir.clone())), PackageStore));
 		let host = world
 			.spawn((Router, children![
-				Compile,
-				Pull,
-				crate::commands::MembersList,
-				crate::commands::MembersAdd,
-				crate::commands::MembersRemove,
-				crate::commands::MembersInvite,
-				crate::commands::MembersRequests,
-				crate::commands::MembersDeny,
-				crate::commands::GroupsList,
-				crate::commands::GroupsInvites,
-				crate::commands::GroupsJoin,
-				crate::commands::GroupsLeave,
-				crate::commands::RolesList,
-				crate::commands::RolesSet,
-				crate::commands::RolesRemove,
-				crate::commands::RolesGrant,
-				crate::commands::Branches,
-				crate::commands::MergeBranch,
-				Release,
-				Publish,
-				crate::commands::MovePackage,
-				Verify,
-				crate::commands::Diff,
-				crate::commands::Check,
-				crate::commands::EditsList,
-				crate::commands::EditsSet,
-				crate::commands::EditsDiscard
+				route::new("compile", Compile),
+				route::new("pull", Pull),
+				route::new("members/list", crate::commands::MembersList),
+				route::new("members/add", crate::commands::MembersAdd),
+				route::new("members/remove", crate::commands::MembersRemove),
+				route::new("members/invite", crate::commands::MembersInvite),
+				route::new(
+					"members/requests",
+					crate::commands::MembersRequests
+				),
+				route::new("members/deny", crate::commands::MembersDeny),
+				route::new("groups/list", crate::commands::GroupsList),
+				route::new("groups/invites", crate::commands::GroupsInvites),
+				route::new("groups/join", crate::commands::GroupsJoin),
+				route::new("groups/leave", crate::commands::GroupsLeave),
+				route::new("roles/list", crate::commands::RolesList),
+				route::new("roles/set", crate::commands::RolesSet),
+				route::new("roles/remove", crate::commands::RolesRemove),
+				route::new("roles/grant", crate::commands::RolesGrant),
+				route::new("branches", crate::commands::Branches),
+				route::new("merge", crate::commands::MergeBranch),
+				route::new("release", Release),
+				route::new("publish", Publish),
+				route::new("move", crate::commands::MovePackage),
+				route::new("verify", Verify),
+				route::new("diff", crate::commands::Diff),
+				route::new("check", crate::commands::Check),
+				route::new("edits/list", crate::commands::EditsList),
+				route::new("edits/set", crate::commands::EditsSet),
+				route::new("edits/discard", crate::commands::EditsDiscard)
 			]))
 			.id();
 		(world, host)

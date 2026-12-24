@@ -15,9 +15,9 @@ use beet_ui::prelude::*;
 /// serves only what its entry names. Reads the [`RuntimeConfig`] resource.
 ///
 /// ```bsx
-/// <Status/>
+/// <Route path="status" {Status}/>
 /// ```
-#[action(route = "status")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(CacheHeaders = CacheHeaders::no_store())]
@@ -103,10 +103,11 @@ impl StatusReportParams<'_, '_> {
 			description,
 			version,
 			..
-		} =
-			self.config.as_deref().cloned().ok_or_else(|| {
-				bevyhow!("`<Status/>` reads a `RuntimeConfig`")
-			})?;
+		} = self
+			.config
+			.as_deref()
+			.cloned()
+			.ok_or_else(|| bevyhow!("`Status` reads a `RuntimeConfig`"))?;
 		#[cfg(feature = "tui")]
 		let active_sessions = self.sessions.iter().count();
 		#[cfg(not(feature = "tui"))]
@@ -152,7 +153,7 @@ mod test {
 	#[beet_core::test]
 	async fn answers_a_page() {
 		world()
-			.spawn((Router, children![Status]))
+			.spawn((Router, children![route::new("status", Status)]))
 			.exchange(Request::get("status").with_accept(MediaType::Html))
 			.await
 			.unwrap_str()
@@ -167,7 +168,7 @@ mod test {
 	#[beet_core::test]
 	async fn answers_json() {
 		world()
-			.spawn((Router, children![Status]))
+			.spawn((Router, children![route::new("status", Status)]))
 			.exchange(Request::get("status").with_accept(MediaType::Json))
 			.await
 			.unwrap_str()
@@ -188,7 +189,7 @@ mod test {
 			world.spawn(ChannelTerminal::new(TerminalConfig::default()).0);
 		}
 		world
-			.spawn((Router, children![Status]))
+			.spawn((Router, children![route::new("status", Status)]))
 			.exchange(Request::get("status").with_accept(MediaType::Json))
 			.await
 			.unwrap_str()
