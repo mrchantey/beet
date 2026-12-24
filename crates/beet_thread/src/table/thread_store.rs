@@ -1827,10 +1827,14 @@ pub(crate) mod thread_store_test {
 
 		faulty.set_fault(TableOp::Apply, Some(TableFault::Unavailable));
 		say(&mut app, "one");
-		for _ in 0..10 {
+		// written on a worker thread, whose turn a busy machine may hold back
+		let started = Instant::now();
+		let mut raised = RaisedErrors::take();
+		while raised.is_empty() && started.elapsed() < Duration::from_secs(4) {
 			app.update();
+			raised = RaisedErrors::take();
 		}
-		RaisedErrors::take().is_empty().xpect_false();
+		raised.is_empty().xpect_false();
 		flush(&mut app, window)
 			.await
 			.unwrap_err()
