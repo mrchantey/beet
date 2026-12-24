@@ -1,48 +1,50 @@
-//! Serving a [`TableStore`] over the table wire protocol.
+//! Serving a [`TableStore`] over the table wire protocol, [`ServeTables`].
+//!
+//! ```html
+//! <SqliteStore path="data.db">
+//! 	<Route path="tables" {ServeTables}/>
+//! </SqliteStore>
+//! ```
+//!
+//! The store served is the one the route reads ([`TableStore::nearest`]), its
+//! own, an ancestor's or the one an inherited [`StoreRef`] names, so a store
+//! declared elsewhere, ie under the stack that deploys it, is named from the
+//! url space that serves it:
+//!
+//! ```html
+//! <Route path="_tables" {(ServeTables, StoreRef($entity:tables))}/>
+//! ```
+//!
+//! Declaring none is an error naming how ([`TableStore::missing`]): a blob
+//! store is not one.
+//!
+//! Beside [`ServeBlobs`] rather than merged with it: that route serves bytes
+//! as a static host does (an `index.html` for a directory, a redirect to a
+//! public url), this one serves rows exactly, every write guarded by its
+//! precondition.
+//!
+//! Signed, with no way to mount it unsigned: it carries
+//! [`RequireRuntimeKey`], so it refuses any request but one of the package's
+//! own runtimes', ie a [`TableWireClient`] over http, naming the fix. A visitor
+//! never reaches it; their writes go through the package's routes.
+//!
+//! A partition action (`_action`, [`TableStore::call`]) is forwarded to its
+//! store's `call` behind the same signature, so a runtime holding the key
+//! reaches the actions of a deployed Worker's objects from outside, and a
+//! store that hosts nothing refuses it `501`.
+//!
+//! Everything is served exactly as stored: a row is never filtered for who
+//! asks, so a thread's partitions answer with what its people edited away or
+//! deleted, which only a thread's own readers leave out (`beet_thread`'s
+//! `ShownPosts`).
 
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Serves the [`TableWire`] protocol beneath the route it is mounted on, over the
-/// [`TableStore`] it reads ([`TableStore::nearest`]), its own or an
-/// ancestor's or the one an inherited [`StoreRef`] names, every row of every partition of it, to a [`TableWireClient`] in
-/// another process. Declaring none is an error naming how
-/// ([`TableStore::missing`]): a blob store is not one.
-///
-/// Beside [`ServeBlobs`] rather than merged with it: that route serves bytes
-/// as a static host does (an `index.html` for a directory, a redirect to a
-/// public url), this one serves rows exactly, every write guarded by its
-/// precondition.
-///
-/// Signed, with no way to mount it unsigned: it carries
-/// [`RequireRuntimeKey`], so it answers only a request one of the package's
-/// own runtimes signed with its runtime key, ie a [`TableWireClient`] over
-/// http, and refuses any other naming the fix. A visitor never reaches it;
-/// their writes go through the package's routes.
-///
-/// A partition action (`_action`, [`TableStore::call`]) is forwarded to its
-/// store's `call` behind the same signature, so a runtime holding the key
-/// reaches the actions of a deployed Worker's objects from outside, and a
-/// store that hosts nothing refuses it `501`.
-///
-/// It serves everything, exactly as stored: a row is never filtered for who
-/// asks, so a thread's partitions answer with what its people edited away or
-/// deleted, which only a thread's own readers leave out (`beet_thread`'s
-/// `ShownPosts`).
-///
-/// ```html
-/// <SqliteStore path="data.db">
-/// 	<Route path="tables" {ServeTables}/>
-/// </SqliteStore>
-/// ```
-///
-/// A store declared elsewhere, ie under the stack that deploys it, is named
-/// from the url space that serves it:
-///
-/// ```html
-/// <Route path="_tables" {(ServeTables, StoreRef($entity:tables))}/>
-/// ```
+/// Serves the nearest table store's every row over the table wire protocol
+/// ([`TableWire`]), to another of the package's own runtimes: a request must be
+/// signed with its runtime key.
 #[action]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
