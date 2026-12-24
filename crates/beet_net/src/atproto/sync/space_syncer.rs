@@ -35,6 +35,8 @@ pub struct SpaceSyncer {
 	space: SpaceRef,
 	remote: Pds,
 	copy: Pds,
+	/// Its registration with the space's host.
+	watch: SpaceWatch,
 	state: Arc<RwLock<SyncState>>,
 	/// One sync at a time, so a notice arriving mid sync waits its turn.
 	running: Arc<async_lock::Mutex<()>>,
@@ -46,7 +48,6 @@ struct SyncState {
 	space_rev: Option<Tid>,
 	/// The revision each writer's copy was last verified at.
 	revs: HashMap<Did, Tid>,
-	registration: Option<SyncRegistration>,
 }
 
 impl core::fmt::Debug for SpaceSyncer {
@@ -95,6 +96,7 @@ impl SpaceSyncer {
 	/// Keep copies of `space`, read through `remote`, in `copy`.
 	pub fn new(space: SpaceRef, remote: Pds, copy: Pds) -> Self {
 		Self {
+			watch: SpaceWatch::new(space.clone(), remote.clone()),
 			space,
 			remote,
 			copy,
@@ -430,67 +432,19 @@ impl SpaceSyncer {
 	/// The copy's root scoped to the space, for its writer listing.
 	fn copy_space(&self) -> Result<Pds> { self.copy_of(&self.space.authority) }
 
-	/// Ask the space's host to notify `endpoint` of every write, under the
-	/// space's token, kept stable in `secrets` (minted on first use).
+	/// Ask the space's host to notify `endpoint` of every write
+	/// ([`SpaceWatch::register`]).
 	pub async fn register(
 		&self,
 		endpoint: &str,
 		secrets: &SecretStore,
 	) -> Result<SyncRegistration> {
-		let secret = self.token_secret();
-		let token = match secrets.get(&secret).await? {
-			Some(token) => SmolStr::new(token.expose()),
-			None => {
-				let token = SyncRegistration::mint_token()?;
-				secrets
-					.create(
-						&secret,
-						&token,
-						Some("a space syncer's notification token"),
-						SecretRoll::Remint,
-					)
-					.await?;
-				token
-			}
-		};
-		let registration = SyncRegistration::new(endpoint, token);
-		// set first: the host confirms before it answers
-		self.state().registration = Some(registration.clone());
-		self.remote_space()?
-			.register_sync(registration.clone())
-			.await?;
-		registration.xok()
-	}
-
-	/// The secret the space's notification token is kept in, named by a
-	/// digest of the space so every space has its own.
-	pub fn token_secret(&self) -> SecretRef {
-		use sha2::Digest;
-		let digest = sha2::Sha256::digest(self.space.to_string().as_bytes());
-		SecretRef::new(format!(
-			"SPACE_SYNC_TOKEN_{}",
-			super::lthash::hex(&digest[..8]).to_ascii_uppercase()
-		))
-	}
-
-	/// Whether `token` is this space's registered token.
-	fn check_token(&self, token: &str) -> Result {
-		match self.state().registration.as_ref() {
-			Some(registration) if registration.token == token => OK,
-			_ => bevybail!("the notification token is not `{}`'s", self.space),
-		}
-	}
-
-	/// Answer the host's `confirmRegistration`: the challenge echoed when
-	/// the token is this space's.
-	pub fn confirm(&self, token: &str, challenge: &str) -> Result<SmolStr> {
-		self.check_token(token)?;
-		SmolStr::new(challenge).xok()
+		self.watch.register(endpoint, secrets).await
 	}
 
 	/// Act on one `notifySpaceUpdate` from the space's host.
 	pub async fn notice(&self, token: &str, notice: SpaceNotice) -> Result {
-		self.check_token(token)?;
+		self.watch.check_token(token)?;
 		match notice {
 			SpaceNotice::RepoWrite {
 				writer,
@@ -523,14 +477,7 @@ impl SpaceSyncer {
 			}
 			SpaceNotice::SpaceDeleted => self.drop_copies().await?,
 			SpaceNotice::RegistrationExpired { .. } => {
-				let Some(registration) = self.state().registration.clone()
-				else {
-					bevybail!(
-						"`{}` holds no registration to renew",
-						self.space
-					);
-				};
-				self.remote_space()?.register_sync(registration).await?;
+				self.watch.renew().await?;
 				// writes since it lapsed were never told
 				self.sync_all().await?;
 			}
@@ -557,10 +504,10 @@ impl SpaceSyncer {
 	/// Drop every copy of the space, which its authority deleted.
 	pub async fn drop_copies(&self) -> Result {
 		self.copy_space()?.delete_space().await?;
+		self.watch.forget();
 		let mut state = self.state();
 		state.revs.clear();
 		state.space_rev = None;
-		state.registration = None;
 		OK
 	}
 
@@ -580,7 +527,7 @@ impl SpaceSyncer {
 		let token = body["token"].as_str()?;
 		match method {
 			Self::CONFIRM_REGISTRATION => {
-				value!({ "challenge": (syncer.confirm(token, body["challenge"].as_str()?)?.as_str()) })
+				value!({ "challenge": (syncer.watch.confirm(token, body["challenge"].as_str()?)?.as_str()) })
 			}
 			Self::NOTIFY_SPACE_UPDATE => {
 				syncer

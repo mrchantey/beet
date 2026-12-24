@@ -20,7 +20,10 @@ use beet_core::prelude::*;
 /// [`RecordNameField`] where that holds a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, NeedsRuntime)]
-#[component(on_add = hook_ext::observe(RecordAction::on_activate))]
+#[component(
+	on_add = hook_ext::observe(RecordAction::on_activate),
+	on_insert = RecordAction::show_held
+)]
 pub enum RecordAction {
 	/// [`OpenRecord`]: open the listed row in every editor bound to its list.
 	Open,
@@ -38,7 +41,8 @@ pub enum RecordAction {
 	Revert,
 	/// [`CommitRecord`]: write the row into the package as its author's.
 	Commit,
-	/// [`DeleteRecord`]: delete the user's record, undone from its toast.
+	/// [`DeleteRecord`]: delete the record, undone from its toast, shown
+	/// where it is the package's only to who may ([`HeldVerb`]).
 	Delete,
 	/// [`ApplyRecord`]: apply the row to the component its collection
 	/// stores, ie a named palette to the page's theme.
@@ -52,6 +56,19 @@ pub enum RecordAction {
 impl NeedsRuntime for RecordAction {}
 
 impl RecordAction {
+	/// Hook: a delete is shown only to who holds it.
+	fn show_held(mut world: DeferredWorld, cx: HookContext) {
+		#[cfg(feature = "serde")]
+		if let Some(Self::Delete) = world.get::<Self>(cx.entity) {
+			world
+				.commands()
+				.entity(cx.entity)
+				.insert_if_new(HeldVerb::new(RecordVerb::Delete));
+		}
+		#[cfg(not(feature = "serde"))]
+		let _ = (&mut world, cx);
+	}
+
 	/// Observer: an activated control triggers its verb from itself.
 	fn on_activate(
 		ev: On<PointerUp>,

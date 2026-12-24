@@ -4,9 +4,11 @@ use beet_core::prelude::*;
 
 /// `<SpaceSyncRoutes/>`: `com.atproto.space.confirmRegistration` and
 /// `com.atproto.space.notifySpaceUpdate`, mounted at a server's root so a
-/// space's host reaches them under the endpoint a [`SpaceSyncer`]
-/// registered. Each answers the syncer in the world keeping the space its
-/// body names, refusing a token that is not that space's.
+/// space's host reaches them under the endpoint a [`SpaceSyncer`] or a
+/// [`SpaceWatch`] registered. Each answers the one in the world registered
+/// for the space its body names, refusing a token that is not that space's.
+/// A server whose package grants a group's members or roles anything watches
+/// the group by them, so a role given or taken holds at the next call.
 ///
 /// ```bsx
 /// <Entity bx:cfg="feature:atproto"><SpaceSyncRoutes/></Entity>
@@ -36,19 +38,29 @@ pub async fn SpaceNotifySpaceUpdate(
 	answer(cx.world(), cx.take(), SpaceSyncer::NOTIFY_SPACE_UPDATE).await
 }
 
-/// Answer `method` through the syncers `world` holds.
+/// Answer `method` through the watches and syncers `world` holds.
 async fn answer(
 	world: AsyncWorld,
 	request: Request,
 	method: &str,
 ) -> Result<Response> {
-	let syncers: Vec<SpaceSyncer> = world
-		.with_state::<Query<&SpaceSyncer>, _>(|syncers| {
-			syncers.iter().cloned().collect::<Vec<_>>()
-		})
+	let (watches, syncers) = world
+		.with_state::<(Query<&SpaceWatch>, Query<&SpaceSyncer>), _>(
+			|(watches, syncers)| {
+				(
+					watches.iter().cloned().collect::<Vec<_>>(),
+					syncers.iter().cloned().collect::<Vec<_>>(),
+				)
+			},
+		)
 		.await;
 	let body = request.deserialize::<Value>().await?;
-	match SpaceSyncer::answer(&syncers, method, &body).await {
+	let answered = match SpaceWatch::answer(&watches, method, &body).await {
+		Ok(Some(answer)) => Ok(answer),
+		Ok(None) => SpaceSyncer::answer(&syncers, method, &body).await,
+		Err(err) => Err(err),
+	};
+	match answered {
 		Ok(answer) => Response::ok_text(answer.to_json_string())
 			.with_content_type(MediaType::Json)
 			.xok(),

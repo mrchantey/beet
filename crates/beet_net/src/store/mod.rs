@@ -153,6 +153,8 @@ mod analytics;
 mod document_store;
 #[cfg(feature = "json")]
 mod seed_file;
+#[cfg(feature = "json")]
+mod space_members;
 // a file computed from declared sources, regenerated when stale: the store
 // side of `Provenance`, its producer an action.
 #[cfg(feature = "std")]
@@ -178,6 +180,8 @@ pub use derivation::*;
 pub(crate) use document_store::*;
 #[cfg(feature = "json")]
 pub use seed_file::*;
+#[cfg(feature = "json")]
+pub use space_members::*;
 #[cfg(feature = "std")]
 pub use store_provider::*;
 pub use store_ref::*;

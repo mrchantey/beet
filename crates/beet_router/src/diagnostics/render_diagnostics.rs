@@ -113,6 +113,9 @@ pub enum DiagnosticKind {
 	/// requiring that one by caret is left behind, which an author may not
 	/// have meant.
 	BreakingRelease,
+	/// A collection granting a verb to a `role:` the package's account has
+	/// none of, so nobody holds it by that.
+	UnknownRole,
 	/// Two stored types naming one def id, so the binary cannot name either
 	/// in a scene body ([`DefIds`](beet_core::prelude::DefIds)). Always an
 	/// [`Error`](DiagnosticSeverity::Error), since no site can serve around it.
@@ -159,7 +162,8 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// them until they sync. What a compile could not do is a warning: the
 /// package serves, short of what the warning names. A release that would
 /// break from the one before it is a warning, since it is the author's to
-/// make.
+/// make, and so is a grant to a role the package's account lacks, since the
+/// role may yet be made.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -195,6 +199,8 @@ pub struct RenderDiagnostics {
 	pub compile_warning: DiagnosticSeverity,
 	/// A next release breaking from the newest. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub breaking_release: DiagnosticSeverity,
+	/// A grant to a role the package's account lacks. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub unknown_role: DiagnosticSeverity,
 }
 
 impl Default for RenderDiagnostics {
@@ -216,6 +222,7 @@ impl Default for RenderDiagnostics {
 			kept_patches: DiagnosticSeverity::Warn,
 			compile_warning: DiagnosticSeverity::Warn,
 			breaking_release: DiagnosticSeverity::Warn,
+			unknown_role: DiagnosticSeverity::Warn,
 		}
 	}
 }
@@ -240,6 +247,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::KeptPatches => self.kept_patches,
 			DiagnosticKind::CompileWarning => self.compile_warning,
 			DiagnosticKind::BreakingRelease => self.breaking_release,
+			DiagnosticKind::UnknownRole => self.unknown_role,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,
 		}
 	}
