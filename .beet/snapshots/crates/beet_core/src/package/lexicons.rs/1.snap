@@ -951,6 +951,33 @@
 {
   "defs": {
     "main": {
+      "description": "Where a package the account no longer has went, keyed by the name it had.",
+      "key": "any",
+      "record": {
+        "properties": {
+          "createdAt": {
+            "format": "datetime",
+            "type": "string"
+          },
+          "package": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "package",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.moved",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
       "key": "any",
       "record": {
         "properties": {
@@ -1338,7 +1365,8 @@
         "org.beet.entity",
         "org.beet.patch",
         "org.beet.upstream",
-        "org.beet.authorization"
+        "org.beet.authorization",
+        "org.beet.moved"
       ],
       "key": "any",
       "title": "Beet package",

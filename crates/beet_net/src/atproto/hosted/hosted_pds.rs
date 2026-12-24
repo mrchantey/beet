@@ -1661,6 +1661,26 @@ impl PdsProvider for HostedPds {
 		})
 	}
 
+	fn written_spaces(
+		&self,
+		r#type: Nsid,
+	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.spaces()
+				.await?
+				.into_iter()
+				.filter(|(_, (_, repo))| repo.is_some())
+				.map(|(path, _)| Ok(HostedSpace::split_path(&path)?.0))
+				.filter(|space| {
+					space.as_ref().is_ok_and(|space| {
+						space.r#type == r#type && space.authority != this.did
+					})
+				})
+				.collect()
+		})
+	}
+
 	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {
 		let this = self.clone();
 		Box::pin(async move { this.space_commit().await })
@@ -1729,6 +1749,14 @@ impl PdsProvider for HostedPds {
 	fn remove_members(&self, members: Vec<Did>) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move { this.write_members(Vec::new(), members).await })
+	}
+
+	fn remove_writer(&self, repo: Did) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			HostedPds::remove_writer(&this, &repo).await?;
+			OK
+		})
 	}
 
 	fn list_members(&self) -> SendBoxedFuture<Result<Vec<SpaceMember>>> {

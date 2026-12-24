@@ -123,6 +123,7 @@ mod repo_duties;
 mod space;
 mod sync;
 mod user_account;
+mod user_group;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
 pub use blob_cache::*;
@@ -145,8 +146,19 @@ pub(crate) use repo_duties::*;
 pub use space::*;
 pub use sync::*;
 pub use user_account::*;
+pub use user_group::*;
 #[cfg(feature = "atproto")]
 mod account_key;
+#[cfg(all(
+	test,
+	feature = "atproto",
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+mod group_host_test;
+#[cfg(feature = "atproto")]
+mod groups;
 #[cfg(feature = "pds_host")]
 pub(crate) mod hosted;
 #[cfg(feature = "atproto")]
@@ -169,9 +181,13 @@ mod pds_session;
 #[cfg(feature = "atproto")]
 mod service_auth;
 #[cfg(feature = "atproto")]
+mod user_groups;
+#[cfg(feature = "atproto")]
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
+#[cfg(feature = "atproto")]
+pub use groups::*;
 #[cfg(feature = "pds_host")]
 pub use hosted::*;
 #[cfg(feature = "atproto")]
@@ -186,5 +202,7 @@ pub(crate) use outbound::*;
 pub use pds_session::*;
 #[cfg(feature = "atproto")]
 pub use service_auth::*;
+#[cfg(feature = "atproto")]
+pub use user_groups::*;
 #[cfg(feature = "atproto")]
 pub use xrpc_pds::*;

@@ -19,7 +19,8 @@ use beet_core::prelude::*;
 /// redirects to its site, whose address the operator pastes.
 #[derive(Clone)]
 pub struct AtprotoSignIn {
-	account: SmolStr,
+	/// Whose sign in it is.
+	subject: SignInSubject,
 	/// The client `login` signs in as, where not a public one.
 	#[cfg_attr(
 		not(all(feature = "server", not(target_arch = "wasm32"))),
@@ -33,6 +34,15 @@ pub struct AtprotoSignIn {
 	fragment: bool,
 	present: LoginPresenter,
 	clock: fn() -> Timestamp,
+}
+
+/// Whose sign in an [`AtprotoSignIn`] is.
+#[derive(Debug, Clone)]
+enum SignInSubject {
+	/// An account that is, by its handle or did.
+	Account(SmolStr),
+	/// One made as it is signed in to, at the PDS or group host of this url.
+	New(SmolStr),
 }
 
 /// How a login shows the person the authorization url, answering the
@@ -49,7 +59,7 @@ impl AtprotoSignIn {
 	/// [`OAuthPublic`] client.
 	pub fn public(account: impl Into<SmolStr>) -> Self {
 		Self {
-			account: account.into(),
+			subject: SignInSubject::Account(account.into()),
 			confidential: None,
 			scope: AtprotoOAuth::SCOPE.into(),
 			resolver: default(),
@@ -58,6 +68,16 @@ impl AtprotoSignIn {
 			fragment: false,
 			present: Arc::new(|url| Box::pin(Self::open(url, false))),
 			clock: Timestamp::now,
+		}
+	}
+
+	/// A sign in to an account it makes on the way (`prompt=create`), at the
+	/// PDS or the group host at `host`, whose pages ask what it is called: a
+	/// group's founder signs in as the group they made.
+	pub fn create(host: impl Into<SmolStr>) -> Self {
+		Self {
+			subject: SignInSubject::New(host.into()),
+			..Self::public("")
 		}
 	}
 
@@ -138,10 +158,14 @@ impl AtprotoSignIn {
 		.xok()
 	}
 
-	/// The account's did, the handle it was named by and its PDS.
-	async fn identity(&self) -> Result<(Did, Option<SmolStr>, SmolStr)> {
+	/// The did of the existing `account`, the handle it was named by and its
+	/// PDS.
+	async fn identity(
+		&self,
+		account: &str,
+	) -> Result<(Did, Option<SmolStr>, SmolStr)> {
 		// a handle as people write it, ie pasted from a profile
-		let account = self.account.trim().trim_start_matches('@');
+		let account = account.trim().trim_start_matches('@');
 		let (did, handle) = match account.starts_with("did:") {
 			true => (Did::parse(account)?, None),
 			false => {
@@ -166,13 +190,30 @@ impl AtprotoSignIn {
 	/// `redirect_uri`: the account resolved, a fresh key made and the request
 	/// pushed to its server, leaving the person to consent at the answer's
 	/// [`url`](PendingSignIn::url).
+	///
+	/// ## Errors
+	/// Errors where the account does not resolve or its server refuses, and
+	/// for a new one where the host makes none this way.
 	pub async fn begin(
 		&self,
 		client: AtprotoClient,
 		redirect_uri: impl Into<SmolStr>,
 	) -> Result<PendingSignIn> {
-		let (did, handle, pds) = self.identity().await?;
+		let (did, handle, pds) = match &self.subject {
+			SignInSubject::Account(account) => {
+				let (did, handle, pds) = self.identity(account).await?;
+				(Some(did), handle, pds)
+			}
+			SignInSubject::New(host) => (None, None, host.clone()),
+		};
 		let server = AuthorizationServer::discover(&pds).await?;
+		if did.is_none() && !server.creates_accounts() {
+			bevybail!(
+				"{pds} makes no account as it signs one in (its \
+				 `prompt_values_supported` has no `create`): make it on the \
+				 host's own page, then sign in to it by its handle"
+			);
+		}
 		let dpop_key = DpopKey::generate().await?;
 		let pkce = Pkce::new()?;
 		let state = OAuthState::new()?;
@@ -185,11 +226,14 @@ impl AtprotoSignIn {
 			("state", state.as_str().to_string()),
 			("redirect_uri", redirect_uri.to_string()),
 			("scope", self.scope.to_string()),
-			(
+		];
+		params.push(match &did {
+			Some(did) => (
 				"login_hint",
 				handle.clone().unwrap_or_else(|| did.as_str().into()).into(),
 			),
-		];
+			None => ("prompt", AuthorizationServer::CREATE.to_string()),
+		});
 		if self.fragment && server.answers_in_fragment() {
 			params.push((
 				"response_mode",
@@ -201,6 +245,7 @@ impl AtprotoSignIn {
 			server.push(&params, &dpop_key, &default(), now).await?;
 		PendingSignIn {
 			did,
+			resolver: self.resolver.clone(),
 			handle,
 			server,
 			client,
@@ -256,7 +301,11 @@ impl AtprotoSignIn {
 /// so it is kept in a [`SecretStore`] and never printed.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingSignIn {
-	did: Did,
+	/// The account asked for, `None` for one the consent makes.
+	did: Option<Did>,
+	/// Resolves an account the consent made.
+	#[serde(default)]
+	resolver: DidResolver,
 	handle: Option<SmolStr>,
 	server: AuthorizationServer,
 	client: AtprotoClient,
@@ -337,10 +386,36 @@ impl PendingSignIn {
 				now,
 			)
 			.await?;
-		answer.check(&self.did)?;
+		let handle = match &self.did {
+			Some(did) => {
+				answer.check(did)?;
+				self.handle.clone()
+			}
+			None => {
+				answer.check(&answer.sub)?;
+				self.made(&answer.sub).await?
+			}
+		};
 		AtprotoSession::new(self.client, self.server, &dpop_key, answer, now)
-			.with_handle(self.handle)
+			.with_handle(handle)
 			.xok()
+	}
+
+	/// The handle of `did`, the account the server says it made: a server
+	/// answers for the accounts it hosts alone, so the did's own document
+	/// must lead back to it.
+	async fn made(&self, did: &Did) -> Result<Option<SmolStr>> {
+		let document = self.resolver.resolve(did).await?;
+		let issuer = AuthorizationServer::discover(&document.pds_endpoint()?)
+			.await?
+			.issuer;
+		if issuer != self.server.issuer {
+			bevybail!(
+				"{} signed in {did}, which signs in at {issuer}",
+				self.server.issuer
+			);
+		}
+		document.handle().map(SmolStr::new).xok()
 	}
 
 	/// Let go of a sign in never finished, and the key made for it.
