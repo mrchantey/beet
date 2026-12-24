@@ -10,7 +10,8 @@ use beet_net::prelude::RequestParts;
 /// every table not nested in another a sheet, in document order, named by
 /// its enclosing `article data-worksheet`, else its `caption`, else
 /// `Sheet<n>`. A cell's text is typed as a person typing it would, a
-/// `data-formula` writes as a formula, a locked cell protects its sheet,
+/// formula writes as one where a workbook has one saying the same and as its
+/// value elsewhere, a locked cell protects its sheet,
 /// and each distinct look the cascade resolves for a cell in the `Screen`
 /// medium writes as one cell format. A document holding no table is
 /// refused. See the [module docs](super) for what a write can say.
@@ -36,6 +37,8 @@ struct CellWrite {
 	text: String,
 	/// Its formula without the `=`.
 	formula: Option<String>,
+	/// The answer of a formula beet computed.
+	answer: Option<FormulaResult>,
 	/// Whether a person may not type into it.
 	locked: bool,
 	/// The `href` of the first link in it.
@@ -157,7 +160,8 @@ impl WorkbookRenderer {
 		.open("sheets", &[])
 		.raw(listed.as_str())
 		.close("sheets")
-		// nothing here computes, so the workbook recalculates on open
+		// a formula beet does not compute holds its last value, so the workbook
+		// recalculates on open
 		.empty("calcPr", &[("calcId", "191029"), ("fullCalcOnLoad", "1")])
 		.close("workbook");
 		package.insert(workbook, Self::WORKBOOK_TYPE, xml.into_bytes());
@@ -225,6 +229,7 @@ impl WorkbookRenderer {
 			bevybail!("the document holds no table, so it writes no workbook");
 		}
 		let mut sheets = Vec::<SheetWrite>::new();
+		let mut names = HashMap::<Entity, SmolStr>::default();
 		for (index, table) in tables.into_iter().enumerate() {
 			let sheet =
 				world
@@ -263,7 +268,9 @@ impl WorkbookRenderer {
 										let formula = view
 											.as_ref()
 											.and_then(|view| {
-												view.attribute("data-formula")
+												view.attribute(
+													WorkbookParser::EXCEL_FORMULA,
+												)
 											})
 											.map(|formula| {
 												let formula =
@@ -301,6 +308,7 @@ impl WorkbookRenderer {
 												.trim_end_matches('\n')
 												.to_string(),
 											formula,
+											answer: None,
 											locked: grid.is_locked(cell),
 											href,
 										}
@@ -319,12 +327,35 @@ impl WorkbookRenderer {
 				index,
 				sheets.iter().map(|sheet| sheet.name.as_str()),
 			);
+			names.insert(table, name.as_str().into());
 			sheets.push(SheetWrite {
 				name,
 				hidden,
 				cells,
 			});
 		}
+		// a formula names tables by the sheets they write as, so all are named
+		// first
+		world.with_state::<(RenderTreeQuery, Query<&Formulas>), _>(
+			|(tree, formulas)| {
+				let Some(formulas) = tree
+					.iter_ancestors_inclusive(root)
+					.last()
+					.and_then(|root| formulas.get(root).ok())
+				else {
+					return;
+				};
+				for cell in sheets.iter_mut().flat_map(|sheet| &mut sheet.cells)
+				{
+					let entity = cell.place.entity;
+					if let Some(answer) = formulas.answer_of(entity) {
+						cell.formula =
+							formulas.workbook_formula(entity, &names);
+						cell.answer = Some(answer.clone());
+					}
+				}
+			},
+		);
 		sheets.xok()
 	}
 
@@ -414,7 +445,17 @@ impl WorkbookRenderer {
 			if format != "0" {
 				attributes.push(("s", format.as_str()));
 			}
-			let typed = Self::typed(&cell.text);
+			// an answer is typed as it is, with a workbook's words for it
+			let number;
+			let typed = match &cell.answer {
+				Some(Ok(FormulaValue::Bool(value))) => Typed::Boolean(*value),
+				Some(Ok(FormulaValue::Number(value))) => {
+					number = value.to_string();
+					Typed::Number(&number)
+				}
+				Some(Ok(_)) => Typed::Text(&cell.text),
+				_ => Self::typed(&cell.text),
+			};
 			match (&cell.formula, &typed) {
 				(None, Typed::Text("")) => {
 					xml.empty("c", &attributes);
@@ -879,6 +920,177 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("holds no table");
+	}
+
+	/// A formula writes as a workbook's where one says the same, by its slots,
+	/// and as its answer elsewhere.
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	fn writes_formulas_by_slot() {
+		let source = "\
+| Item  | Currency | Price | Qty | Answer |
+|-------|----------|------:|----:|--------|
+";
+		let rates = "
+<table><caption>The Rates</caption>
+<tr><th>Currency</th><th>Rate</th></tr>
+<tr><td>AUD</td><td>1</td></tr>
+<tr><td>EUR</td><td>1.5</td></tr>
+</table>
+";
+		let formulas = [
+			// a name is its cell, and a column its body
+			("=Price * Qty", "C2*D2", "8"),
+			("=sum(Price)", "SUM(C2:C33)", "4"),
+			("=(Price + 1) * -(Qty ^ 2)", "(C4+1)*-(D4^2)", "0"),
+			("=Price - (Qty - 1)", "C5-(D5-1)", "1"),
+			("=Price & \" of \" & [item]", "C6&\" of \"&A6", " of "),
+			// arithmetic over rows
+			("=sum(Price * Qty)", "SUMPRODUCT(C2:C33*D2:D33)", "8"),
+			(
+				"=sum(Price / sum(Price))",
+				"SUMPRODUCT(C2:C33/SUM(C2:C33))",
+				"1",
+			),
+			// a key written out is its slot, one worked out is matched
+			("=[The Rates]!Rate[\"eur\"]", "'The Rates'!B3", "1.5"),
+			(
+				"=iferror([The Rates]!Rate[Currency], 0)",
+				"IFERROR(INDEX('The Rates'!B2:B3,MATCH(B10,'The Rates'!A2:A3,0)),0)",
+				"0",
+			),
+			("=concat(Item, Qty == 0)", "_xlfn.CONCAT(A11,D11=0)", "true"),
+			// a workbook's own spelling is left alone
+			("=SUM($C$2:C3)*2", "SUM($C$2:C3)*2", "8"),
+			// above the first row there is nothing
+			("=above(above(Price)) + 1", "C11+1", "1"),
+		];
+		// a workbook has no word for these, so they write as their answers
+		let answers = [("=sum(if(Item = \"Beets\", Price))", "4")];
+		let (mut world, root) = parse_in(
+			(TemplatePlugin, RecordPlugin, OoxmlPlugin).into_world(),
+			&MediaBytes::new(
+				MediaType::Markdown,
+				formulas
+					.iter()
+					.map(|(formula, ..)| *formula)
+					.chain(answers.iter().map(|(formula, _)| *formula))
+					.chain((0..19).map(|_| ""))
+					.enumerate()
+					.fold(source.to_string(), |table, (index, formula)| {
+						let row = match index {
+							0 => "Beets | AUD | 4 | 2",
+							_ => " | | | ",
+						};
+						format!("{table}| {row} | {formula} |\n")
+					})
+					.xmap(|table| table + rates)
+					.into_bytes(),
+			),
+		)
+		.unwrap();
+		let written = write(&mut world, root, default()).unwrap();
+		let sheet = part(&written, "xl/worksheets/sheet1.xml");
+		let cell = |row: usize| {
+			let start = sheet.find(&format!("<c r=\"E{row}\"")).unwrap();
+			sheet[start..]
+				.split_inclusive("</c>")
+				.next()
+				.unwrap()
+				.replace("&amp;", "&")
+				.replace("&quot;", "\"")
+		};
+		for (index, (_, formula, answer)) in formulas.iter().enumerate() {
+			cell(index + 2)
+				.xpect_contains(&format!("<f>{formula}</f>"))
+				.xpect_contains(answer);
+		}
+		for (index, (_, answer)) in answers.iter().enumerate() {
+			cell(index + 2 + formulas.len())
+				.xpect_contains(&format!("<v>{answer}</v>"))
+				.xnot()
+				.xpect_contains("<f>");
+		}
+		// another spreadsheet, given no answer, works out the same ones
+		#[cfg(not(target_arch = "wasm32"))]
+		if has_soffice() {
+			let mut package = OpcPackage::read(written.bytes()).unwrap();
+			let unanswered = sheet
+				.split("</f>")
+				.enumerate()
+				.map(|(index, part)| match index {
+					0 => part,
+					_ => part.split_once("</v>").unwrap().1,
+				})
+				.collect::<Vec<_>>()
+				.join("</f>");
+			package.insert(
+				"xl/worksheets/sheet1.xml",
+				WorkbookRenderer::WORKSHEET_TYPE,
+				unanswered,
+			);
+			let csv = soffice_convert(
+				&MediaBytes::new(MediaType::Xlsx, package.to_bytes().unwrap()),
+				"formulas.xlsx",
+				"csv",
+			);
+			for (line, (formula, _, answer)) in
+				csv.lines().skip(1).zip(&formulas)
+			{
+				let found = line.rsplit(',').next().unwrap().to_lowercase();
+				// LibreOffice joins a boolean as its number
+				let answer = match *answer {
+					"true" => "1",
+					answer => answer,
+				};
+				(*formula, found.as_str()).xpect_eq((*formula, answer));
+			}
+		}
+	}
+
+	/// A formula beet has no word for keeps its last value and is written
+	/// back as it was read, beside one that computes.
+	#[beet_core::test]
+	fn round_trips_both_kinds_of_formula() {
+		let bytes = WorkbookFixture::default()
+			.with_sheet(
+				"My Data",
+				"<sheetData><row r=\"1\"><c r=\"A1\"><v>2</v></c>\
+				 <c r=\"B1\"><f>VLOOKUP(A1,Other!A:B,2)</f><v>7</v></c>\
+				 <c r=\"C1\"><f>B1*2</f><v>1</v></c>\
+				 <c r=\"D1\"><f>'My Data'!A1+Gone!A1</f><v>3</v></c>\
+				 <c r=\"E1\"><f>-A1^2</f><v>4</v></c>\
+				 <c r=\"F1\" t=\"b\"><f>A1&gt;1</f><v>1</v></c></row></sheetData>",
+			)
+			.with_sheet(
+				"Other",
+				"<sheetData><row r=\"1\"><c r=\"A1\"><f>SUM('My Data'!A1:C1)</f><v>0</v></c></row></sheetData>",
+			)
+			.bytes();
+		let (mut world, root) = parse(&bytes).unwrap();
+		RecordSync::settle(&mut world);
+		let first = html(&mut world, root);
+		first
+			.as_str()
+			.xpect_contains(
+				"<td data-excel-formula=\"=VLOOKUP(A1,Other!A:B,2)\">7</td>",
+			)
+			.xpect_contains("<td data-formula=\"=B1*2\">14</td>")
+			.xpect_contains(
+				"data-excel-formula=\"=&apos;My Data&apos;!A1+Gone!A1\">3</td>",
+			)
+			.xpect_contains("<td data-excel-formula=\"=-A1^2\">4</td>")
+			.xpect_contains(">true</td>")
+			.xpect_contains(">23</td>");
+		let written = write(&mut world, root, default()).unwrap();
+		part(&written, "xl/worksheets/sheet1.xml")
+			.xpect_contains(
+				"<c r=\"B1\"><f>VLOOKUP(A1,Other!A:B,2)</f><v>7</v></c>",
+			)
+			.xpect_contains("<c r=\"F1\" t=\"b\"><f>A1&gt;1</f><v>1</v></c>");
+		let (mut again, again_root) = parse(&written).unwrap();
+		RecordSync::settle(&mut again);
+		html(&mut again, again_root).xpect_eq(first);
 	}
 
 	/// Sheet names are made valid and unique.

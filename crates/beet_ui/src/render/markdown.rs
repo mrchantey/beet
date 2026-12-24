@@ -204,14 +204,20 @@ struct TableCapture {
 
 impl TableCapture {
 	/// A cell's rendered text as one GFM cell: its lines joined by `<br>`,
-	/// its pipes escaped.
+	/// its pipes escaped, and an `=` leading words that would read back as a
+	/// formula.
 	fn cell_text(text: &str) -> String {
-		text.lines()
+		let text = text
+			.lines()
 			.map(str::trim)
 			.filter(|line| !line.is_empty())
 			.collect::<Vec<_>>()
 			.join("<br>")
-			.replace('|', "\\|")
+			.replace('|', "\\|");
+		match html_ext::is_formula(&text) {
+			true => format!("\\{text}"),
+			false => text,
+		}
 	}
 
 	/// The table as GFM, its first row the header, every row padded to the

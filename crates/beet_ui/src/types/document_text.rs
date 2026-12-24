@@ -122,16 +122,19 @@ impl DocumentText<'_, '_> {
 			// an element's own value is binding state, never its words
 			Some(_) => {}
 			None => {
-				if let Some(Value::Str(text)) = value {
-					// a label bringing its own space follows its box once
-					let after_box =
-						out.ends_with("[x] ") || out.ends_with("[ ] ");
-					match after_box {
-						true => {
-							out.push_str(text.strip_prefix(' ').unwrap_or(text))
-						}
-						false => out.push_str(text),
+				// a number a binding or a formula wrote is words as much
+				let text = match value {
+					Some(Value::Str(text)) => text.clone(),
+					Some(Value::Null) | None => default(),
+					Some(value) => value.to_string().into(),
+				};
+				// a label bringing its own space follows its box once
+				let after_box = out.ends_with("[x] ") || out.ends_with("[ ] ");
+				match after_box {
+					true => {
+						out.push_str(text.strip_prefix(' ').unwrap_or(&text))
 					}
+					false => out.push_str(&text),
 				}
 			}
 		}

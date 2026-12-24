@@ -1660,15 +1660,13 @@ mod test {
 		)
 		.await;
 		let done = start(&mut app, root, true);
-		pump_until(&mut app, "progressed", |world| {
+		// either may land first
+		pump_until(&mut app, "progressed while speaking", |world| {
 			heard(world).contains(
 				&"item: <progress author=\"Researcher\">found it</progress>"
 					.to_string(),
-			)
+			) && said(world).contains(&"agent: on it".to_string())
 		});
-		said(app.world_mut())
-			.contains(&"agent: on it".to_string())
-			.xpect_true();
 		outputs(app.world_mut()).xpect_empty();
 		declared(app.world_mut())
 			.contains(&"delegate".to_string())

@@ -122,14 +122,20 @@ impl<'a> ElementView<'a> {
 
 	/// The columns a table cell spans, as its `colspan` says: 1 when absent,
 	/// zero or unparseable, and at most 1000, as HTML's table model reads it.
-	pub fn colspan(&self) -> u32 { self.span("colspan", 1000) }
+	pub fn colspan(&self) -> u32 { self.positive("colspan", 1000) }
 
 	/// The rows a table cell spans, as its `rowspan` says: 1 when absent,
 	/// zero or unparseable, and at most 65534, as HTML's table model reads
 	/// it.
-	pub fn rowspan(&self) -> u32 { self.span("rowspan", 65534) }
+	pub fn rowspan(&self) -> u32 { self.positive("rowspan", 65534) }
 
-	fn span(&self, key: &str, most: u32) -> u32 {
+	/// The columns a `col` or `colgroup` is, as its `span` says: 1 when
+	/// absent, zero or unparseable, and at most 1000, as HTML's table model
+	/// reads it.
+	pub fn columns(&self) -> u32 { self.positive("span", 1000) }
+
+	/// The attribute `key` as a count of at least 1 and at most `most`.
+	fn positive(&self, key: &str, most: u32) -> u32 {
 		self.attribute_string(key)
 			.trim()
 			.parse::<u32>()
