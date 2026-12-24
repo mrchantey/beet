@@ -310,10 +310,10 @@ mod test {
 		let mut app = dom_app();
 		app.add_plugins((FormulaPlugin, CellEditPlugin));
 		let host = build(&mut app, rsx! {
-			<table {EditableCells}>
+			<table {EditableCells}><tbody>
 				<tr><td>"3"</td><td data-formula="A1 * 2"/></tr>
 				<tr><td>"5"</td><td data-formula="A2 * 2"/></tr>
-			</table>
+			</tbody></table>
 		});
 		app.update();
 		(app, host)

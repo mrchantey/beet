@@ -9,6 +9,10 @@ use beet_core::prelude::*;
 /// author locked with `contenteditable="false"`, on it or above it. Never a
 /// `contenteditable` of the table's own, which a browser gives one focus and
 /// one caret for all of its cells.
+///
+/// Write the table's `<tbody>`: a browser parses one in where it is missing,
+/// and rows it moved are painted anew as the page boots, what was typed before
+/// that lost with them.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Default)]
 pub struct EditableCells;
