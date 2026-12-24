@@ -91,7 +91,8 @@
 //! | a worksheet hidden by `state` | the article's `hidden` | |
 //! | a worksheet's cells | the article's one `table`, its rows `tr`s of `td`s in a `tbody`, dense from `A1` to the last used cell | see [Padding](#padding) |
 //! | a cell's value | its text: a string resolved from the shared strings, a number as written, a boolean `TRUE` or `FALSE`, an error as its code, ie `#DIV/0!` | |
-//! | a formula `f` | `data-formula="=SUM(A1:A3)"` on the cell, its text the value last computed | a shared formula's dependents read with its references offset, an array formula on its first cell only |
+//! | a formula `f` saying here what it says there: slots, operators and functions beet has, and sheets the workbook holds | `data-formula="=SUM(A1:A3)"` on the cell, its text the answer, see [Formulas](#formulas) | a shared formula's dependents read with its references offset, an array formula on its first cell only |
+//! | any other formula `f` | `data-excel-formula="=VLOOKUP(A1,B:C,2)"` on the cell, its text the value last computed | written back as read |
 //! | a merged range | `colspan` and `rowspan` on its first cell, the cells it covers absent | |
 //! | a locked cell on a protected sheet | `contenteditable="false"` on the cell | a write protects a sheet holding any locked cell, and unlocks every other cell of it |
 //! | a cell's bold, italic, underline or strike, font color, solid fill, horizontal alignment other than left, and font size, each where its cell format differs from the workbook's default format | a direct look on the cell | the default format is the root's look on a write, so a read never carries it as a direct look; a write reads the resolved style and writes each distinct look as one cell format |
@@ -103,8 +104,8 @@
 //! workbook names a slot by its A1 reference (`A1Reference`), so `B3` is the
 //! grid's `UVec2::new(1, 2)`, the second column of the third row. HTML has
 //! no word for a worksheet's name nor for a formula, so a worksheet is a
-//! `data-worksheet` and a formula a `data-formula`, the latter until beet's
-//! scripting gives formulas a home.
+//! `data-worksheet` and a formula a `data-formula`, which computes in any
+//! table (the `formula` module).
 //!
 //! **Lost on a read**: number and date formats (a value reads as stored, so
 //! a date reads as its serial number), rich text runs within a cell, column
@@ -118,11 +119,24 @@
 //! its place among the sheets written, made valid (at most 31 characters,
 //! none of `[]:*?/\`) and unique. A cell's text is typed as a person typing
 //! it would: a number when the text is that number's canonical decimal form,
-//! so `007` stays a string, `TRUE` or `FALSE` a boolean, and a
-//! `data-formula` a formula whose cached value is typed the same way, an
-//! error code as an error. A nested table writes as its text, a `thead` as
-//! plain rows, and the workbook is marked to recalculate on open, since
-//! nothing here computes.
+//! so `007` stays a string, `TRUE` or `FALSE` a boolean, an error code an
+//! error, and a formula's cached value is typed as its answer is. A nested
+//! table writes as its text, a `thead` as plain rows, and the workbook is
+//! marked to recalculate on open, for the formulas beet does not compute.
+//!
+//! ## Formulas
+//!
+//! A formula writes as it is spelled where a workbook reads the same, else by
+//! the slots its names are found at:
+//!
+//! | Formula | Workbook |
+//! |---|---|
+//! | `Price * Qty` | `C2*D2` |
+//! | `sum(Price)` | `SUM(C2:C9)`, the body's rows |
+//! | `sum(Price * Qty)`, a sum of arithmetic row by row | `SUMPRODUCT(C2:C9*D2:D9)` |
+//! | `Rates!Rate["EUR"]` | `'Rates'!B3` |
+//! | `Rates!Rate[Currency]` | `INDEX('Rates'!B2:B9,MATCH(B2,'Rates'!A2:A9,0))` |
+//! | any other aggregate worked out row by row, ie `sum(if(..))` | its answer alone |
 //!
 //! ## Padding
 //!
@@ -350,7 +364,6 @@
 //! [`html_ext::escape_xml_attribute`]: beet_core::prelude::html_ext::escape_xml_attribute
 //! [`Element`]: beet_core::prelude::Element
 //! [`Value`]: beet_core::prelude::Value
-mod a1_reference;
 mod deck_parser;
 mod deck_renderer;
 mod doc_meta_properties;
@@ -369,7 +382,6 @@ mod word_renderer;
 mod workbook_parser;
 mod workbook_renderer;
 mod xml_part;
-pub use a1_reference::*;
 pub use deck_parser::*;
 pub use deck_renderer::*;
 pub use namespace::*;

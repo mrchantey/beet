@@ -10,6 +10,7 @@ extern crate std;
 
 mod document;
 mod formats;
+mod formula;
 mod input;
 mod lexicon;
 mod render;
@@ -34,6 +35,7 @@ pub mod prelude {
 	pub use crate::css_variable;
 	pub use crate::document::*;
 	pub use crate::formats::*;
+	pub use crate::formula::*;
 	pub use crate::inline_class;
 	pub use crate::input::*;
 	pub use crate::lexicon::*;

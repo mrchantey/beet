@@ -1678,6 +1678,7 @@ dependencies = [
  "image",
  "js-sys",
  "libc",
+ "libm",
  "material-colors",
  "mermaid-rs-renderer",
  "mermaid-text",

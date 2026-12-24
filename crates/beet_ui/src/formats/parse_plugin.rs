@@ -46,6 +46,8 @@ impl Plugin for ParsePlugin {
 		// adding it to the per-frame main loop (which would repaint the whole world
 		// every tick).
 		app.init_schedule(PostParseTree);
+		// a table's formulas compute wherever its document is read
+		app.install_types::<FormulaPlugin>();
 		// the base formats, a document's unsectioned metadata its `DocMeta`
 		#[cfg(feature = "scene")]
 		app.install_types::<ScenePlugin>()

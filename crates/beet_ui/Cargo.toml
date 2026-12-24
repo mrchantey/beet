@@ -161,6 +161,9 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"], 
 # deflate for `zip`, the pure rust `miniz_oxide` rather than a zlib link
 flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 libc = { workspace = true, optional = true }
+# a formula's roots and powers, whose answers a server and a tab must agree on
+# whichever float math the rest of the build uses
+libm.workspace = true
 vte = { version = "0.15.0", optional = true }
 base64 = { workspace = true, optional = true }
 # terminal raster decoding: a non-PNG `<img>` (eg a `.jpg`) is decoded and

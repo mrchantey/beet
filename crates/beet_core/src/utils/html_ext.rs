@@ -73,6 +73,33 @@ pub fn element_names(names: &[&'static str]) -> Vec<SmolStr> {
 /// sideways on a narrow screen.
 pub const TABLE_SCROLL_CLASS: &str = "table-scroll";
 
+/// The attribute holding a table cell's formula, or on a `col` its column's.
+pub const FORMULA_ATTRIBUTE: &str = "data-formula";
+
+/// Whether a table cell written as `source` is a formula, an `=` then the
+/// start of an expression, so `=`, `==` and `=>` stay the operators they are.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// html_ext::is_formula("=Price * Qty").xpect_true();
+/// html_ext::is_formula("= sum(Cost)").xpect_true();
+/// html_ext::is_formula("==").xpect_false();
+/// html_ext::is_formula("a = b").xpect_false();
+/// ```
+pub fn is_formula(source: &str) -> bool {
+	source
+		.trim_start()
+		.strip_prefix('=')
+		.and_then(|expr| expr.trim_start().chars().next())
+		.is_some_and(|start| {
+			start.is_alphanumeric()
+				|| matches!(
+					start,
+					'_' | '$' | '(' | '[' | '"' | '\'' | '.' | '+' | '-'
+				)
+		})
+}
+
 /// Entity pairs as `(html_entity, character)`.
 const HTML_ENTITY_PAIRS: &[(&str, &str)] = &[
 	// Structural / required escapes

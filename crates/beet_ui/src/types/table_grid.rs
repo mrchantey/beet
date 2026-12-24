@@ -46,6 +46,17 @@ impl GridCell {
 	}
 }
 
+/// How many of a table's rows, as its grid counts them, are its header and its
+/// footer, every row between being its body.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TableSections {
+	/// The rows of the `thead`s it opens with, else one where its first row
+	/// holds only `th`s and others follow.
+	pub header: u32,
+	/// The rows of its `tfoot`s.
+	pub footer: u32,
+}
+
 impl TableGrid<'_, '_> {
 	/// Whether `tag` is a table cell's, `td` or `th`.
 	pub fn is_cell_tag(tag: &str) -> bool { matches!(tag, "td" | "th") }
@@ -68,6 +79,59 @@ impl TableGrid<'_, '_> {
 		}
 		rows.extend(footers);
 		rows
+	}
+
+	/// How `table`'s rows part into its header, its body and its footer.
+	pub fn sections(&self, table: Entity) -> TableSections {
+		let mut sections = TableSections::default();
+		let mut body = 0;
+		for child in self.element_children(table) {
+			let count = || self.row_group(child).len() as u32;
+			match self.tag(child) {
+				Some("thead") if body == 0 => sections.header += count(),
+				Some("thead" | "tbody") => body += count(),
+				Some("tfoot") => sections.footer += count(),
+				Some("tr") => body += 1,
+				_ => {}
+			}
+		}
+		if sections.header == 0 && body > 1 {
+			let first = self.rows(table)[0];
+			let mut cells = self
+				.element_children(first)
+				.filter(|cell| self.tag(*cell).is_some_and(Self::is_cell_tag))
+				.peekable();
+			let is_header = cells.peek().is_some()
+				&& cells.all(|cell| self.tag(cell) == Some("th"));
+			sections.header = is_header as u32;
+		}
+		sections
+	}
+
+	/// What says anything of each of `table`'s columns, its `col`, else the
+	/// `colgroup` holding none, through the last column one does.
+	pub fn columns(&self, table: Entity) -> Vec<Entity> {
+		let mut columns = Vec::new();
+		for group in self.element_children(table) {
+			let mut cols = match self.tag(group) {
+				Some("colgroup") => self
+					.element_children(group)
+					.filter(|child| self.tag(*child) == Some("col"))
+					.collect::<Vec<_>>(),
+				// one written with no group, which HTML gives one of its own
+				Some("col") => Vec::new(),
+				_ => continue,
+			};
+			if cols.is_empty() {
+				cols.push(group);
+			}
+			for col in cols {
+				let count =
+					self.views.get(col).map(|view| view.columns()).unwrap_or(1);
+				columns.extend((0..count).map(|_| col));
+			}
+		}
+		columns
 	}
 
 	/// Every cell of `table`, row major.
@@ -311,6 +375,44 @@ mod test {
 			"0,2 bare".into(),
 			"0,3 total".into(),
 		]);
+	}
+
+	/// A header is the `thead`s a table opens with, else a first row of `th`s
+	/// others follow, and a `col` is each of the columns it spans.
+	#[beet_core::test]
+	fn parts_a_table_into_sections() {
+		let sections = |scene: Snippet| {
+			let (mut world, table) = table(scene);
+			world.with_state::<TableGrid, _>(|grid| {
+				let sections = grid.sections(table);
+				(sections.header, sections.footer, grid.columns(table).len())
+			})
+		};
+		sections(rsx! {
+			<table>
+				<colgroup><col span="2"/><col/></colgroup>
+				<colgroup span="2"/>
+				<col/>
+				<tfoot><tr><td>"total"</td></tr></tfoot>
+				<thead><tr><td>"head"</td></tr></thead>
+				<tbody><tr><td>"body"</td></tr></tbody>
+			</table>
+		})
+		.xpect_eq((1, 1, 6));
+		sections(rsx! {
+			<table><tr><th>"a"</th></tr><tr><td>"b"</td></tr></table>
+		})
+		.xpect_eq((1, 0, 0));
+		// a row of its own names nothing, nor does a row header
+		sections(rsx! { <table><tr><th>"a"</th></tr></table> })
+			.xpect_eq((0, 0, 0));
+		sections(rsx! {
+			<table>
+				<tr><th>"a"</th><td>"1"</td></tr>
+				<tr><th>"b"</th><td>"2"</td></tr>
+			</table>
+		})
+		.xpect_eq((0, 0, 0));
 	}
 
 	/// A ragged row's missing slot holds no cell, and the grid is as wide as

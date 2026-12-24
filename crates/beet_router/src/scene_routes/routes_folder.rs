@@ -483,6 +483,34 @@ mod test {
 			.xpect_eq(fwd_path!("about"));
 	}
 
+	/// A page's formulas are answered as it is served, to every reader.
+	#[beet_core::test]
+	async fn serves_a_table_that_computes() {
+		let mut world = world();
+		let root = site(&mut world, r#"<RoutesFolder src="routes"/>"#, &[(
+			"routes/index.md",
+			"| Item | Price | Qty | Cost |\n|---|---|---|---|\n\
+				 | Beets | 2.50 | 4 | =Price * Qty |\n\
+				 | Vinegar | 3.00 | 1 | =Price * Qty |\n\
+				 | Total | | | =sum(Cost) |\n",
+		)])
+		.await;
+		get(&mut world, root, "")
+			.await
+			.xpect_contains("| 10 ")
+			.xpect_contains("| 13 ")
+			.xnot()
+			.xpect_contains("=");
+		world
+			.entity_mut(root)
+			.exchange(Request::get("").with_accept(MediaType::Html))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains(r#"data-formula="=sum(Cost)""#)
+			.xpect_contains(">13</td>");
+	}
+
 	/// Every page under the folder serves its activated scene at the url its path
 	/// implies, an index collapsing to its folder.
 	#[beet_core::test]
