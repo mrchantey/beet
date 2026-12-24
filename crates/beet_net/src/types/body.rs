@@ -27,32 +27,59 @@ use send_wrapper::SendWrapper;
 
 cfg_if! {
 	if #[cfg(target_arch = "wasm32")] {
-		/// Trait for streams implementing Send on non-wasm platforms.
+		/// A stream of body chunks, `Send` on non-wasm platforms.
 		pub trait MaybeSendStream: Stream<Item = Result<Bytes>> + 'static {}
 		impl<T> MaybeSendStream for T where T: Stream<Item = Result<Bytes>> + 'static {}
 	} else {
-		/// Trait for streams implementing Send on non-wasm platforms.
+		/// A stream of body chunks, `Send` on non-wasm platforms.
 		pub trait MaybeSendStream:
-			Stream<Item = Result<Bytes>> + Send + Sync + 'static
+			Stream<Item = Result<Bytes>> + Send + 'static
 		{
 		}
 		impl<T> MaybeSendStream for T where
-			T: Stream<Item = Result<Bytes>> + Send + Sync + 'static
+			T: Stream<Item = Result<Bytes>> + Send + 'static
 		{
 		}
 	}
 }
 
-cfg_if! {
-	if #[cfg(target_arch = "wasm32")] {
-		/// Streaming body inner type. On wasm, wrapped in [`SendWrapper`] since
-		/// streams may not be `Send + Sync`. On native, streams satisfy
-		/// `Send + Sync` directly via [`MaybeSendStream`].
-		type BodyStream = SendWrapper<Pin<Box<dyn MaybeSendStream>>>;
-	} else {
-		/// Streaming body inner type. On native platforms, streams are already
-		/// `Send + Sync` via [`MaybeSendStream`].
-		type BodyStream = Pin<Box<dyn MaybeSendStream>>;
+/// The chunks of a streamed [`Body`].
+///
+/// `Send` and `Sync` whatever the stream is, so a [`Body`] rides a component:
+/// natively a stream is only ever polled through `&mut`, and on wasm it never
+/// leaves its one thread.
+pub struct BodyStream(
+	#[cfg(target_arch = "wasm32")] SendWrapper<Pin<Box<dyn MaybeSendStream>>>,
+	#[cfg(not(target_arch = "wasm32"))]
+	bevy::platform::cell::SyncCell<Pin<Box<dyn MaybeSendStream>>>,
+);
+
+impl BodyStream {
+	fn new(stream: impl MaybeSendStream) -> Self {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				Self(SendWrapper::new(Box::pin(stream)))
+			} else {
+				Self(bevy::platform::cell::SyncCell::new(Box::pin(stream)))
+			}
+		}
+	}
+}
+
+impl Stream for BodyStream {
+	type Item = Result<Bytes>;
+
+	fn poll_next(
+		mut self: Pin<&mut Self>,
+		cx: &mut core::task::Context<'_>,
+	) -> core::task::Poll<Option<Self::Item>> {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				self.0.as_mut().poll_next(cx)
+			} else {
+				self.0.get().as_mut().poll_next(cx)
+			}
+		}
 	}
 }
 
@@ -83,13 +110,7 @@ impl Body {
 
 	/// Creates a streaming body from the given stream.
 	pub fn stream(stream: impl 'static + MaybeSendStream) -> Self {
-		cfg_if! {
-			if #[cfg(target_arch = "wasm32")] {
-				Body::Stream(SendWrapper::new(Box::pin(stream)))
-			} else {
-				Body::Stream(Box::pin(stream))
-			}
-		}
+		Body::Stream(BodyStream::new(stream))
 	}
 
 	/// Converts this body into a [`TextStream`] of UTF-8 string chunks.

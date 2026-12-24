@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 use js_sys::Uint8Array;
 use send_wrapper::SendWrapper;
 use std::cell::Cell;
@@ -361,6 +362,12 @@ impl IndexedDbStore {
 	}
 }
 
+impl IndexedDbStore {
+	/// A file is taken whole up to 128 MiB, what a tab on a phone can hold
+	/// twice, once here and once as the browser copies it.
+	const FILES: WholeFiles = WholeFiles::up_to(128 * 1024 * 1024);
+}
+
 impl StoreBackend for IndexedDbStore {
 	fn id(&self) -> &'static str { "indexeddb" }
 
@@ -425,6 +432,23 @@ impl BlobProvider for IndexedDbStore {
 		Box::pin(SendWrapper::new(async move {
 			Self::write(&db_name, &key, Some(&body)).await
 		}))
+	}
+
+	/// One value, which IndexedDB writes and reads whole.
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		Self::FILES.insert_from(self, path, source)
+	}
+
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		Self::FILES.get_range(self, path, range)
 	}
 
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {

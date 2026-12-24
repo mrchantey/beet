@@ -30,6 +30,8 @@ pub struct BlobRef {
 impl BlobRef {
 	/// The `$type` a blob reference is written with.
 	pub const TYPE: &'static str = "blob";
+	/// How many leading bytes [`stored_type`](Self::stored_type) reads.
+	pub const SNIFFED: usize = 4;
 
 	/// The wire form a [`BlobRef`] field is described by, registered under
 	/// its NSID by every [`SchemaRegistry`]: a lexicon names it `blob`.
@@ -66,19 +68,18 @@ impl BlobRef {
 	/// blob without an upload. Its type is the one a PDS stores
 	/// ([`stored_type`](Self::stored_type)), which a record referencing the
 	/// blob must name.
+	///
+	/// A file too large to hold is named by [`BlobHasher`], as it passes.
 	pub fn of(bytes: &[u8], mime_type: MediaType) -> Self {
-		Self {
-			cid: Cid::raw(bytes),
-			mime_type: Self::stored_type(bytes, mime_type),
-			size: bytes.len() as u64,
-		}
+		BlobHasher::default().with(bytes).blob_ref(mime_type)
 	}
 
 	/// The type a PDS stores `bytes` under when uploaded as `declared`: the
 	/// name its sniffer gives the content where that differs from beet's
 	/// (an icon) or no extension carries it (an executable), else
 	/// `declared`. A PDS refuses a record whose blob names another type
-	/// (`InvalidMimeType`).
+	/// (`InvalidMimeType`). The first [`SNIFFED`](Self::SNIFFED) bytes decide
+	/// it.
 	pub fn stored_type(bytes: &[u8], declared: MediaType) -> MediaType {
 		let sniffed = match bytes {
 			[0x7F, b'E', b'L', b'F', ..] => "application/x-elf",

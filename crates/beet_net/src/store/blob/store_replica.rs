@@ -4,6 +4,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 
 /// A device's editable replica of an upstream store: reads are local first,
 /// falling through to the upstream for a path the device has not edited,
@@ -679,6 +680,47 @@ impl BlobProvider for StoreReplica {
 		})
 	}
 
+	/// Edited as [`insert`](Self::insert) is, the file landing in the local
+	/// half as that store takes one.
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		let replica = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			replica.record(&path, ReplicaEditKind::Written).await?;
+			replica.local.insert_from(&path, source).await
+		})
+	}
+
+	/// Read where [`get`](Self::get) reads it. A part is never kept in the
+	/// cache, which holds whole objects, so an unreachable upstream answers a
+	/// range only of what was once read whole.
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		let replica = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			if replica.local.exists(&path).await? {
+				return replica.local.get_range(&path, range).await;
+			}
+			if replica.is_removed(&path).await? {
+				return Err(BlobStore::not_found(&path));
+			}
+			replica
+				.read_upstream(
+					|store| store.get_range(&path, range.clone()),
+					async |_, _| OK,
+				)
+				.await
+		})
+	}
+
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
 		let replica = self.clone();
 		let path = path.clone();
@@ -807,6 +849,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use bytes::Bytes;
+	use core::ops::Range;
 
 	/// A replica of a seeded upstream, `shared.txt` and `upstream.txt`, with
 	/// `shared.txt` edited and `local.txt` written through the replica.
@@ -1064,6 +1107,20 @@ mod test {
 		fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 			self.0.get(path)
 		}
+		fn insert_from(
+			&self,
+			_path: &FwdPath,
+			_source: BlobSource,
+		) -> SendBoxedFuture<Result> {
+			self.refuse()
+		}
+		fn get_range(
+			&self,
+			path: &FwdPath,
+			range: Range<u64>,
+		) -> SendBoxedFuture<Result<Bytes>> {
+			self.0.get_range(path, range)
+		}
 		fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
 			self.0.exists(path)
 		}
@@ -1234,6 +1291,20 @@ mod test {
 		}
 		fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> { self.fail() }
 		fn get(&self, _path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
+			self.fail()
+		}
+		fn insert_from(
+			&self,
+			_path: &FwdPath,
+			_source: BlobSource,
+		) -> SendBoxedFuture<Result> {
+			self.fail()
+		}
+		fn get_range(
+			&self,
+			_path: &FwdPath,
+			_range: Range<u64>,
+		) -> SendBoxedFuture<Result<Bytes>> {
 			self.fail()
 		}
 		fn exists(&self, _path: &FwdPath) -> SendBoxedFuture<Result<bool>> {

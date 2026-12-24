@@ -4,6 +4,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 
 /// A store served over http by a `<ServeBlobs>` mount, the client half of
 /// beet's one store protocol: a site's package store as its
@@ -15,12 +16,17 @@ use bytes::Bytes;
 /// | request | answer |
 /// | --- | --- |
 /// | `GET <path>` | the object, `ETag: "<version>"`; `404` for none |
+/// | `GET <path>`, `Range: bytes=0-9` | `206`, those bytes, `Content-Range` naming the object's size |
 /// | `HEAD <path>` | the same headers, no body |
 /// | `GET <folder>?list` | the keys under `folder` as a json array, relative to it |
 /// | `PUT <path>` | `204`, `ETag`, the body stored as is |
 /// | `PUT <folder>?folder` | `204`, a [`StoreBatch`] written beneath `folder` |
 /// | `DELETE <path>` | `204`; `404` for none |
 /// | `DELETE <folder>?folder` | `204`, everything beneath `folder` removed |
+///
+/// A file moves a part at a time both ways: read by range, and written as one
+/// `PUT` whose body streams, its `Content-Length` known, so a mount never
+/// takes a transfer cut short for a whole file.
 ///
 /// A conditional write rides its headers, `If-Match: "<version>"` or
 /// `If-None-Match: *`, a failed one answering `412`, the
@@ -59,6 +65,11 @@ impl HttpStore {
 	/// strict mount refuses under any other name. A folder write's flag
 	/// is [`StoreBatch::FOLDER_PARAM`].
 	pub const LIST_PARAM: &'static str = "list";
+
+	/// A browser takes a file whole, up to 64 MiB: two of three refuse a
+	/// streamed request body, and the third sends one only over HTTP/2.
+	#[cfg(target_arch = "wasm32")]
+	const FILES: WholeFiles = WholeFiles::up_to(64 * 1024 * 1024);
 
 	/// A store mounted at `base`.
 	pub fn new(base: impl Into<Url>) -> Self {
@@ -103,6 +114,60 @@ impl HttpStore {
 			None => self.base.clone(),
 		};
 		push_segments(root, path)
+	}
+}
+
+/// What a mount says of an object without sending it.
+struct ObjectHead {
+	size: u64,
+	/// The digest its etag is, where it is one.
+	md5: Option<SmolStr>,
+}
+
+impl ObjectHead {
+	/// The object at `url`, `None` for none: its first byte alone, whose
+	/// `Content-Range` names the whole's size. A server that ignores the
+	/// range sends the object, digested as it passes.
+	async fn fetch(url: Url) -> Result<Option<Self>> {
+		let response = Request::get(url)
+			.with_header_raw("range", "bytes=0-0")
+			.send()
+			.await?;
+		match response.status() {
+			StatusCode::NOT_FOUND => return Ok(None),
+			// no byte of an empty object is satisfiable
+			StatusCode::RANGE_NOT_SATISFIABLE => {
+				let BlobStat { size, md5 } = BlobStat::of(&[]);
+				return Some(Self { size, md5 }).xok();
+			}
+			_ => {}
+		}
+		let mut response = response.into_result().await?;
+		let headers = response.headers();
+		let total = headers
+			.first_raw("content-range")
+			.and_then(|range| range.rsplit('/').next())
+			.and_then(|total| total.parse::<u64>().ok());
+		if let Some(size) = total {
+			let md5 = headers
+				.first_raw("etag")
+				.map(parse_etag)
+				.and_then(|version| version.md5());
+			return Some(Self { size, md5 }).xok();
+		}
+		use md5::Digest;
+		let mut hasher = md5::Md5::new();
+		let mut size = 0;
+		while let Some(chunk) = response.body.next().await? {
+			hasher.update(&chunk);
+			size += chunk.len() as u64;
+		}
+		let md5 = digest_ext::to_hex(hasher.finalize().as_slice());
+		Some(Self {
+			size,
+			md5: Some(md5.into()),
+		})
+		.xok()
 	}
 }
 
@@ -270,6 +335,102 @@ impl BlobProvider for HttpStore {
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
 		let url = self.url(path);
 		Box::pin(async move { fetch(url).await?.bytes().await })
+	}
+
+	/// One `PUT` whose body streams from the source under its known length.
+	/// A source that fails or changed sends less than that, which no server
+	/// takes for the file.
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				Self::FILES.insert_from(self, path, source)
+			} else {
+				let request = Request::put(self.url(path))
+					.with_header::<header::ContentLength>(source.size())
+					.with_content_type(MediaType::from_path(path.as_str()))
+					.with_body(source.into_body());
+				Box::pin(async move {
+					send(request).await?;
+					Ok(())
+				})
+			}
+		}
+	}
+
+	/// A `Range` request. A server that ignores it sends the whole object,
+	/// of which only the range is kept.
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		if range.is_empty() {
+			return Box::pin(async { Bytes::new().xok() });
+		}
+		let request = Request::get(self.url(path)).with_header_raw(
+			"range",
+			&format!("bytes={}-{}", range.start, range.end - 1),
+		);
+		Box::pin(async move {
+			let response = request.send().await?;
+			match response.status() {
+				// it starts past the object's end
+				StatusCode::RANGE_NOT_SATISFIABLE => Bytes::new().xok(),
+				StatusCode::PARTIAL_CONTENT => response.bytes().await,
+				_ => {
+					let mut response = response.into_result().await?;
+					let mut kept = bytes::BytesMut::new();
+					let mut offset = 0;
+					while offset < range.end
+						&& let Some(chunk) = response.body.next().await?
+					{
+						let len = chunk.len() as u64;
+						kept.extend_from_slice(&WholeFiles::cut(
+							&chunk,
+							range.start.saturating_sub(offset)
+								..range.end - offset,
+						));
+						offset += len;
+					}
+					kept.freeze().xok()
+				}
+			}
+		})
+	}
+
+	/// From the headers of its first byte: the size, and the digest a mount
+	/// over a store keeping one names as its `ETag`. One naming none is read
+	/// through, a part at a time.
+	fn stat(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobStat>>> {
+		let store = BlobStore::new(self.clone());
+		let url = self.url(path);
+		let path = path.clone();
+		Box::pin(async move {
+			let Some(ObjectHead { size, md5 }) = ObjectHead::fetch(url).await?
+			else {
+				return Ok(None);
+			};
+			let stat = BlobStat { size, md5 };
+			let md5 = BlobSource::new(store, path, stat).md5().await?.xsome();
+			Some(BlobStat { size, md5 }).xok()
+		})
+	}
+
+	fn size(&self, path: &FwdPath) -> SendBoxedFuture<Result<Option<u64>>> {
+		let url = self.url(path);
+		Box::pin(async move {
+			ObjectHead::fetch(url)
+				.await?
+				.map(|object| object.size)
+				.xok()
+		})
 	}
 
 	/// A fetch whose status answers: a 404 is absence, any other failure is

@@ -1,6 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
+use core::ops::Range;
 
 /// Filesystem-backed store for local storage.
 ///
@@ -83,12 +84,72 @@ impl FsStore {
 		self.effective_root().join(route)
 	}
 
-	/// `from` copied to `to` on the blocking pool.
-	fn copy_file(from: AbsPath, to: AbsPath) -> SendBoxedFuture<Result> {
-		Box::pin(async move {
-			async_ext::unblock(move || fs_ext::copy(&from, &to)).await?;
-			().xok()
-		})
+	/// The runner's fs has neither an append nor a rename, so there a file is
+	/// taken whole, up to 256 MiB.
+	#[cfg(target_arch = "wasm32")]
+	const FILES: WholeFiles = WholeFiles::up_to(256 * 1024 * 1024);
+
+	/// `source` landing at `path` beside whatever is there, then in its place
+	/// once it is whole and checked. Every step is a blocking call of its own
+	/// handing the file on, so a transfer dropped between or during them
+	/// takes the unfinished file with it.
+	#[cfg(not(target_arch = "wasm32"))]
+	async fn write_from(path: AbsPath, source: BlobSource) -> Result {
+		let mut parts = source.parts();
+		let file = match source.store().local_path(source.path()) {
+			// between two directories the filesystem copies, a reflink where
+			// it has them, and the permissions come along
+			Some(from) => {
+				let key = source.path().clone();
+				async_ext::unblock(move || -> Result<_> {
+					let file = fs_ext::ReplacingFile::copy_of(&from, &path)
+						.map_err(|err| Self::missing(&key, err))?;
+					parts.check_file(file.temp_path())?;
+					file.xok()
+				})
+				.await?
+			}
+			None => {
+				// read before the file is made, so a missing source leaves
+				// nothing
+				let mut part = parts.next().await?;
+				let mut file = async_ext::unblock(move || {
+					fs_ext::ReplacingFile::create(&path)
+				})
+				.await?;
+				while let Some(bytes) = part {
+					file = async_ext::unblock(move || -> Result<_> {
+						file.append(bytes)?;
+						file.xok()
+					})
+					.await?;
+					part = parts.next().await?;
+				}
+				file
+			}
+		};
+		async_ext::unblock(move || file.commit()).await?.xok()
+	}
+
+	/// Whether the file at `path` is an object, not one on its way into place.
+	fn is_landed(path: &std::path::Path) -> bool {
+		!path.to_string_lossy().ends_with(fs_ext::REPLACING_SUFFIX)
+	}
+
+	/// `err` reading the blob `key`: a miss is a 404 naming the blob, as every
+	/// backend's is, so a caller answering with it says what was missing; any
+	/// other failure is itself.
+	fn missing(key: &FwdPath, err: FsError) -> BevyError {
+		match err {
+			FsError::FileNotFound { .. } | FsError::DirNotFound { .. } => {
+				HttpError::new(
+					StatusCode::NOT_FOUND,
+					format!("blob `{key}` not found"),
+				)
+				.into()
+			}
+			err => err.into(),
+		}
 	}
 }
 
@@ -268,23 +329,40 @@ impl BlobProvider for FsStore {
 		})
 	}
 
-	/// A copy on the blocking pool, so a multi-gigabyte object never passes
-	/// through memory (and is a reflink where the filesystem has them).
-	fn insert_file(
+	/// Written a part at a time beside whatever is at `path` and renamed over
+	/// it, or copied by the filesystem where the source is a directory too.
+	fn insert_from(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
+		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
-		Self::copy_file(file.clone(), self.resolve_path(path))
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				Self::FILES.insert_from(self, path, source)
+			} else {
+				Box::pin(Self::write_from(self.resolve_path(path), source))
+			}
+		}
 	}
 
-	/// The reverse of [`insert_file`](Self::insert_file), the same copy.
-	fn get_file(
+	/// Only the range is read, but on wasm, whose runner reads a file whole.
+	fn get_range(
 		&self,
 		path: &FwdPath,
-		file: &AbsPath,
-	) -> SendBoxedFuture<Result> {
-		Self::copy_file(self.resolve_path(path), file.clone())
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		let key = path.clone();
+		let path = self.resolve_path(path);
+		let len = range.end.saturating_sub(range.start) as usize;
+		Box::pin(async move {
+			async_ext::unblock(move || {
+				fs_ext::read_range(&path, range.start, len)
+			})
+			.await
+			.map_err(|err| Self::missing(&key, err))?
+			.xmap(Bytes::from)
+			.xok()
+		})
 	}
 
 	fn local_path(&self, path: &FwdPath) -> Option<AbsPath> {
@@ -309,10 +387,7 @@ impl BlobProvider for FsStore {
 			read.read_async(&root)
 				.await?
 				.into_iter()
-				// a conditional write's file on its way into place
-				.filter(|path| {
-					!path.to_string_lossy().ends_with(fs_ext::REPLACING_SUFFIX)
-				})
+				.filter(|path| Self::is_landed(path))
 				.map(|path| {
 					AbsPath::new_unchecked(path.to_string_lossy())
 						.xmap(|path| FsStore::key_of(&root, &path))
@@ -344,6 +419,7 @@ impl BlobProvider for FsStore {
 				files: ReadDir::files_async(&dir)
 					.await?
 					.into_iter()
+					.filter(|path| Self::is_landed(path))
 					.filter_map(name_of)
 					.collect(),
 			}
@@ -356,22 +432,9 @@ impl BlobProvider for FsStore {
 		let key = path.clone();
 		let path = self.resolve_path(path);
 		Box::pin(async move {
-			// a miss is a 404 naming the blob, as every backend's is, so a
-			// caller answering with it says what was missing; any other failure
-			// is itself
 			fs_ext::read_async(&path)
 				.await
-				.map_err(|err| -> BevyError {
-					match err {
-						FsError::FileNotFound { .. }
-						| FsError::DirNotFound { .. } => HttpError::new(
-							StatusCode::NOT_FOUND,
-							format!("blob `{key}` not found"),
-						)
-						.into(),
-						err => err.into(),
-					}
-				})?
+				.map_err(|err| Self::missing(&key, err))?
 				.xmap(Bytes::from)
 				.xok()
 		})
@@ -576,6 +639,99 @@ mod test {
 			}
 		};
 		futures_lite::future::zip(writer, reader).await;
+	}
+
+	/// A file from a store that is no directory lands a part at a time, and one
+	/// that fails or is dropped part way leaves the file that was there, with
+	/// nothing beside it for any listing to show.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn an_unfinished_file_is_never_seen() {
+		let dir = TempDir::new_ws().unwrap();
+		let store = BlobStore::new(FsStore::new(dir.path().clone()));
+		let path = fwd_path!("film.bin");
+		store.insert(&path, "first").await.unwrap();
+		let left_as_it_was = async || {
+			store.get(&path).await.unwrap().xpect_eq("first");
+			// read past the store, which hides a file on its way into place
+			ReadDir::files(dir.path()).unwrap().len().xpect_eq(1);
+		};
+		let source = BlobSource::of_bytes(vec![7; 1000].into())
+			.await
+			.unwrap()
+			.with_part_size(10);
+		// 1. the content is not what the source says
+		store
+			.insert_from(&path, source.clone().with_cid(Cid::raw(b"other")))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("changed while it was read");
+		left_as_it_was().await;
+		// 2. dropped once it has begun
+		futures_lite::future::or(
+			async {
+				store.insert_from(&path, source.clone()).await.unwrap();
+				panic!("the transfer finished before it was dropped");
+			},
+			async {
+				while ReadDir::files(dir.path()).unwrap().len() == 1 {
+					futures_lite::future::yield_now().await;
+				}
+				store
+					.list_folder(&FwdPath::default())
+					.await
+					.unwrap()
+					.files
+					.xpect_eq(vec![SmolStr::new("film.bin")]);
+			},
+		)
+		.await;
+		// the step it was dropped in may still be handing its file back
+		async_ext::timeout(Duration::from_secs(10), async {
+			while ReadDir::files(dir.path()).unwrap().len() > 1 {
+				time_ext::sleep_millis(1).await;
+			}
+		})
+		.await
+		.unwrap();
+		left_as_it_was().await;
+		// 3. and one left to finish lands whole
+		store.insert_from(&path, source).await.unwrap();
+		store.get(&path).await.unwrap().xpect_eq(vec![7; 1000]);
+	}
+
+	/// Between two directories the filesystem copies, permissions included,
+	/// under the same check.
+	#[cfg(unix)]
+	#[beet_core::test]
+	async fn a_copy_between_directories_is_checked() {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = TempDir::new_ws().unwrap();
+		let store =
+			|name: &str| BlobStore::new(FsStore::new(dir.path().join(name)));
+		let (from, to) = (store("from"), store("to"));
+		let path = fwd_path!("bin/tool");
+		from.insert(&path, "a program").await.unwrap();
+		let file = from.local_path(&path).unwrap();
+		std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755))
+			.unwrap();
+		let source = BlobSource::open(&from, &path).await.unwrap();
+		to.insert_from(&path, source.clone()).await.unwrap();
+		let copied = to.local_path(&path).unwrap();
+		(std::fs::metadata(&copied).unwrap().permissions().mode() & 0o777)
+			.xpect_eq(0o755);
+		// altered under the same size, then under another
+		for altered in ["b program", "a longer program"] {
+			from.insert(&path, altered).await.unwrap();
+			to.insert_from(&path, source.clone())
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("changed while it was read");
+			to.get(&path).await.unwrap().xpect_eq("a program");
+		}
+		to.list().await.unwrap().xpect_eq(vec![path]);
 	}
 
 	/// A subfolder never written to lists empty, as a missing prefix in an object

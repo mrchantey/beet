@@ -43,8 +43,11 @@ fn into_request(req: Request) -> Result<web_sys::Request> {
 			init.set_body(&js_sys::Uint8Array::from(bytes.as_ref()));
 		}
 		Body::Stream(_) => {
-			let stream = create_readable_stream_from_body(body)?;
-			init.set_body(&stream);
+			init.set_body(ReadableStreamSource::readable(body)?.as_ref());
+			// what a browser requires of a request whose body streams, the
+			// response read only once the body is sent
+			js_sys::Reflect::set(&init, &"duplex".into(), &"half".into())
+				.map_jserr()?;
 		}
 		Body::Bytes(_) => {
 			// Empty bytes, no body to set
@@ -62,55 +65,6 @@ fn into_request(req: Request) -> Result<web_sys::Request> {
 		}
 	}
 	Ok(request)
-}
-
-fn create_readable_stream_from_body(
-	body: Body,
-) -> Result<web_sys::ReadableStream> {
-	use std::cell::RefCell;
-	use std::rc::Rc;
-	use wasm_bindgen::prelude::*;
-	use wasm_bindgen_futures::spawn_local;
-
-	let body_rc = Rc::new(RefCell::new(body));
-
-	let start = {
-		let body_rc = body_rc.clone();
-		Closure::wrap(Box::new(
-			move |controller: web_sys::ReadableStreamDefaultController| {
-				let body_rc = body_rc.clone();
-				spawn_local(async move {
-					let mut body_ref = body_rc.borrow_mut();
-					while let Ok(Some(chunk)) = body_ref.next().await {
-						let uint8_array =
-							js_sys::Uint8Array::from(chunk.as_ref());
-						if controller.enqueue_with_chunk(&uint8_array).is_err()
-						{
-							break;
-						}
-					}
-					let _ = controller.close();
-				});
-			},
-		)
-			as Box<dyn FnMut(web_sys::ReadableStreamDefaultController)>)
-	};
-
-	let underlying_source = js_sys::Object::new();
-	js_sys::Reflect::set(
-		&underlying_source,
-		&JsValue::from_str("start"),
-		start.as_ref().unchecked_ref(),
-	)
-	.map_jserr()?;
-
-	start.forget(); // Prevent the closure from being dropped
-
-	let stream =
-		web_sys::ReadableStream::new_with_underlying_source(&underlying_source)
-			.map_jserr()?;
-
-	Ok(stream)
 }
 
 async fn into_response(res: web_sys::Response) -> Result<Response> {
@@ -147,7 +101,10 @@ async fn into_response(res: web_sys::Response) -> Result<Response> {
 			.and_then(|res| res.ok())
 			.map_or(false, |val| val <= Body::MAX_BUFFER_SIZE as u64);
 
-	let body: Body = if is_bytes {
+	let body: Body = if res.body().is_none() {
+		// a `HEAD` or a `204`, whatever length its headers name
+		Body::default()
+	} else if is_bytes {
 		// body is bytes
 		let js_array_buffer = wasm_bindgen_futures::JsFuture::from(
 			res.array_buffer().map_jserr()?,
@@ -160,37 +117,47 @@ async fn into_response(res: web_sys::Response) -> Result<Response> {
 		Body::Bytes(Bytes::from(bytes_vec))
 	} else {
 		// body is stream
-		use bytes::Bytes;
 		use futures_lite::stream;
-		use js_sys::Uint8Array;
-		use wasm_bindgen::prelude::*;
-		use wasm_bindgen_futures::JsFuture;
 		use web_sys::ReadableStreamDefaultReader;
 		let body = res.body().ok_or_else(|| bevyhow!("No body"))?;
 
 		let reader: ReadableStreamDefaultReader =
 			body.get_reader().dyn_into().unwrap();
 
-		let byte_stream = stream::unfold(reader, |reader| async move {
-			let chunk = JsFuture::from(reader.read()).await.ok()?;
-			let done = js_sys::Reflect::get(&chunk, &JsValue::from_str("done"))
-				.ok()?
-				.as_bool()?;
-			if done {
-				return None;
+		// a failed read is the body's error, never its end: a response cut
+		// short is not a whole one
+		let byte_stream = stream::unfold(Some(reader), |reader| async move {
+			let reader = reader?;
+			match read_chunk(&reader).await {
+				Ok(Some(chunk)) => Some((Ok(chunk), Some(reader))),
+				Ok(None) => None,
+				Err(err) => Some((Err(err), None)),
 			}
-
-			let value =
-				js_sys::Reflect::get(&chunk, &JsValue::from_str("value"))
-					.ok()?;
-			let bytes = Uint8Array::new(&value).to_vec();
-			Some((Ok(Bytes::from(bytes)), reader))
 		});
 
 		Body::stream(byte_stream)
 	};
 
 	Ok(Response::from_parts(parts, Bytes::new()).with_body(body))
+}
+
+/// The next chunk `reader` answers, `None` at the end of its stream.
+async fn read_chunk(
+	reader: &web_sys::ReadableStreamDefaultReader,
+) -> Result<Option<Bytes>> {
+	let read = wasm_bindgen_futures::JsFuture::from(reader.read())
+		.await
+		.map_jserr()?;
+	let field =
+		|name: &str| js_sys::Reflect::get(&read, &name.into()).map_jserr();
+	if field("done")?.is_truthy() {
+		return Ok(None);
+	}
+	js_sys::Uint8Array::new(&field("value")?)
+		.to_vec()
+		.xmap(Bytes::from)
+		.xsome()
+		.xok()
 }
 
 impl Request {
@@ -267,4 +234,58 @@ fn header_pairs(headers: &web_sys::Headers) -> Result<Vec<(String, String)>> {
 		})
 		.collect::<Vec<_>>()
 		.xok()
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A streamed body reaches the browser whole, and its error fails the
+	/// request's body rather than ending it.
+	#[beet_core::test]
+	async fn streams_a_request_body() {
+		let read = async |chunks: Vec<Result<Bytes>>| {
+			let request = Request::put("https://example.com/file")
+				.with_body(Body::stream(futures_lite::stream::iter(chunks)))
+				.xmap(into_request)
+				.unwrap();
+			Request::from_web_sys(&request).await
+		};
+		read(vec![Ok("one ".into()), Ok("two".into())])
+			.await
+			.unwrap()
+			.body
+			.into_string()
+			.await
+			.unwrap()
+			.xpect_eq("one two");
+		read(vec![Ok("one ".into()), Err(bevyhow!("the disk is gone"))])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the disk is gone");
+	}
+
+	/// A response cut short is an error, never a shorter whole.
+	#[beet_core::test]
+	async fn a_response_cut_short_is_an_error() {
+		let body =
+			ReadableStreamSource::readable(futures_lite::stream::iter([
+				Ok(Bytes::from("one ")),
+				Err(bevyhow!("the connection is gone")),
+			]))
+			.unwrap();
+		let response =
+			web_sys::Response::new_with_opt_readable_stream(Some(&body))
+				.unwrap();
+		into_response(response)
+			.await
+			.unwrap()
+			.body
+			.into_bytes()
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the connection is gone");
+	}
 }

@@ -27,6 +27,8 @@ crate::cfg_if! {
 		pub mod js_runtime;
 		mod mutation_listener;
 		pub use self::mutation_listener::*;
+		mod readable_stream;
+		pub use self::readable_stream::*;
 		mod recv_stream;
 		pub(crate) use recv_stream::RecvStream;
 		mod resize_listener;

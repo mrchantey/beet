@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::platform::sync::RwLock;
 use bytes::Bytes;
+use core::ops::Range;
 
 /// A package on a PDS as a [`BlobStore`], over a scoped [`Pds`] and nothing
 /// else: the package store of a runtime booted from records alone.
@@ -91,6 +92,9 @@ impl core::fmt::Debug for PdsStore {
 impl PdsStore {
 	/// The provider id.
 	pub const ID: &'static str = "pds";
+	/// A file is taken whole up to 100 MiB, as much as this end holds: a PDS
+	/// states a limit of its own, usually lower, and refuses over it.
+	const FILES: WholeFiles = WholeFiles::up_to(100 * 1024 * 1024);
 
 	/// The package `name` at its `variant` in the repo `pds` is scoped to.
 	pub fn new(pds: Pds, name: PackageName, variant: PackageVariant) -> Self {
@@ -366,6 +370,23 @@ impl BlobProvider for PdsStore {
 			}
 			.map_err(|err| bevyhow!("`{path}`: {err}"))
 		})
+	}
+
+	/// One `uploadBlob` of the whole file, then the branch record's reference.
+	fn insert_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		Self::FILES.insert_from(self, path, source)
+	}
+
+	fn get_range(
+		&self,
+		path: &FwdPath,
+		range: Range<u64>,
+	) -> SendBoxedFuture<Result<Bytes>> {
+		Self::FILES.get_range(self, path, range)
 	}
 
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {

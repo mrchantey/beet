@@ -52,15 +52,28 @@ fn split_header_body(buf: &[u8]) -> Option<(&[u8], &[u8])> {
 
 /// Extract the `Content-Length` value from raw header bytes (0 if absent).
 pub fn parse_content_length(header_bytes: &[u8]) -> usize {
-	let header_str = String::from_utf8_lossy(header_bytes);
-	for line in header_str.lines() {
-		if let Some((key, value)) = line.split_once(':') {
-			if key.trim().eq_ignore_ascii_case("content-length") {
-				return value.trim().parse::<usize>().unwrap_or(0);
-			}
-		}
-	}
-	0
+	raw_header(header_bytes, "content-length")
+		.and_then(|value| value.parse().ok())
+		.unwrap_or(0)
+}
+
+/// Whether raw header bytes declare a chunked body, which a [`ChunkedDecoder`]
+/// reads and which has no `Content-Length`.
+pub fn is_chunked(header_bytes: &[u8]) -> bool {
+	raw_header(header_bytes, "transfer-encoding").is_some_and(|value| {
+		value
+			.split(',')
+			.any(|coding| coding.trim().eq_ignore_ascii_case("chunked"))
+	})
+}
+
+/// The first value `name` has in raw header bytes, trimmed.
+fn raw_header(header_bytes: &[u8], name: &str) -> Option<String> {
+	String::from_utf8_lossy(header_bytes)
+		.lines()
+		.filter_map(|line| line.split_once(':'))
+		.find(|(key, _)| key.trim().eq_ignore_ascii_case(name))
+		.map(|(_, value)| value.trim().to_string())
 }
 
 /// Parse raw HTTP/1.1 request bytes into a beet [`Request`].

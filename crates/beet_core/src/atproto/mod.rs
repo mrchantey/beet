@@ -67,6 +67,7 @@ mod at_uri;
 #[cfg(feature = "serde")]
 mod atproto_record;
 mod atproto_value;
+mod blob_hasher;
 mod blob_ref;
 mod cid;
 #[cfg(feature = "dag_cbor")]
@@ -92,6 +93,7 @@ pub use at_uri::*;
 #[cfg(feature = "serde")]
 pub use atproto_record::*;
 pub use atproto_value::*;
+pub use blob_hasher::*;
 pub use blob_ref::*;
 pub use cid::*;
 pub use def_id::*;
