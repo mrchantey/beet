@@ -130,7 +130,7 @@ mod browser_test {
 	fn open_document() -> SandboxDocument {
 		let open =
 			SandboxDocument::worker().replace("!KEEP.has(name)", "false");
-		open.as_str().xnot().xpect_eq(SandboxDocument::worker());
+		(open == SandboxDocument::worker()).xpect_false();
 		SandboxDocument::new(&open)
 	}
 

@@ -8,6 +8,8 @@
 const page = globalThis[GLOBAL]?.page;
 const { isFloat, isMap, fieldOf, byPoint, steps, lay } = page?.value ?? {};
 
+const report = (err) => console.error("beet:", err);
+
 /**
  * What `use` makes of the text of the file the user's rows are in, `undefined`
  * where there is none. In a write that is the file's new text, kept or removed
@@ -66,9 +68,8 @@ const serve = async ({ boot, queue }) => {
 	/** Copy a row to the replica, or remove a copy of one that is gone. */
 	const correct = ({ key }, row) => {
 		const item = `${REPLICA}${place.database}/${PATCHES}/${key}`;
-		const text = row ? JSON.stringify(row) : null;
+		const text = row && JSON.stringify(row);
 		try {
-			if (localStorage.getItem(item) === text) return;
 			localStorage.removeItem(item);
 			if (text?.length <= REPLICA_BYTES) localStorage.setItem(item, text);
 		} catch {
@@ -100,7 +101,7 @@ const serve = async ({ boot, queue }) => {
 
 	/** Show the user's records again, ie once another tab wrote one. */
 	const follow = () =>
-		refresh().catch((err) => console.warn("beet: the user's records:", err));
+		refresh().catch(report);
 
 	const channel = new BroadcastChannel(RECORDS);
 	channel.onmessage = follow;
@@ -146,7 +147,7 @@ const serve = async ({ boot, queue }) => {
 						if (isStopped || err === ESCALATE) throw err;
 						// what it wrote goes with it, the others' kept
 						run.writes.length = kept;
-						console.error("beet:", err);
+						report(err);
 					});
 				if (isStopped) return;
 			}
@@ -156,7 +157,7 @@ const serve = async ({ boot, queue }) => {
 			if (!isStopped) ahead = openSandbox(sandbox);
 		} catch (err) {
 			if (isStopped) return;
-			if (err !== ESCALATE || !boot) return console.error("beet:", err);
+			if (err !== ESCALATE || !boot) return report(err);
 			// the event is on the queue still, and so is each after it
 			page.stop();
 			boot();

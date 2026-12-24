@@ -58,7 +58,8 @@ const runScript = (sandbox, { source, timeout, console: isHeard }, answer) => {
 			};
 			sandbox.post({
 				source,
-				input: { target: TARGET },
+				// the one entity a call may name, a word of the page's own
+				input: { target: "target" },
 				world: true,
 				console: isHeard,
 			});
@@ -93,7 +94,7 @@ const openRun = (subjects, readTables, isAlone) => {
 	};
 	const serve = async ({ record, scope }, { op, entity, path, value }) => {
 		const isRead = op === "get_field";
-		if (entity !== TARGET || !record || !(isRead || op === "set_field")) {
+		if (entity !== "target" || !record || !(isRead || op === "set_field")) {
 			throw ESCALATE;
 		}
 		const message = isRead ? record.read : record.write;

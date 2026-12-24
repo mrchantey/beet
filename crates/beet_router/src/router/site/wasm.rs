@@ -891,7 +891,17 @@ mod page_test {
 
 	/// A table as a snapshot reads best.
 	fn shown(table: &PageTable) -> String {
-		json_ext::to_string_pretty(table).unwrap()
+		// the sandbox's address without the digest of what it holds
+		let sandbox = table
+			.sandbox
+			.as_ref()
+			.and_then(|src| src.split('?').next())
+			.map(SmolStr::from);
+		json_ext::to_string_pretty(&PageTable {
+			sandbox,
+			..table.clone()
+		})
+		.unwrap()
 	}
 
 	/// What a page with both runtimes says of `page`.

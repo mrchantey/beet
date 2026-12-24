@@ -1,6 +1,7 @@
 //! [`ThinWebRuntime`]: the script serving a page that needs no world.
 use super::PageTable;
 use crate::prelude::*;
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bevy::platform::sync::LazyLock;
@@ -54,7 +55,6 @@ impl ThinWebRuntime {
 					("FILE", JsonTableStore::FILE),
 					("SANDBOX", ScriptSandbox::SANDBOX),
 					("READY", ScriptSandbox::READY),
-					("TARGET", "target"),
 				]),
 				ThinWebRuntime::value_names(),
 				format!(
