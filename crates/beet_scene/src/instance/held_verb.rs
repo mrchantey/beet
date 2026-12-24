@@ -3,17 +3,25 @@ use super::named_record::PackageCollections;
 use super::record_rows::RecordRows;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::UserAccountChanged;
+use bevy::ecs::change_detection::Tick;
 
 /// Hides and shows each [`HeldVerb`] control as its record is bound or
-/// changes ([`Records::user_holds`](beet_net::prelude::Records::user_holds)).
+/// changes and as its user signs in or out
+/// ([`Records::user_holds`](beet_net::prelude::Records::user_holds)).
 pub(crate) struct HeldVerbs;
 
-/// The record entity a [`HeldVerb`] was last asked of, asked again once its
-/// control is bound to another, never cloned, so a control cloned from a
-/// prefab asks for its own.
+/// What a [`HeldVerb`] was last asked, asked again once its control is bound
+/// to another record or its user is another, never cloned, so a control
+/// cloned from a prefab asks for its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
 #[component(clone_behavior = Ignore)]
-pub(crate) struct AskedOf(Entity);
+pub(crate) struct AskedOf {
+	/// The entity of the record it was asked of.
+	record: Entity,
+	/// When, so an answer to an ask since replaced is dropped.
+	asked: Tick,
+}
 
 /// Marks a control a [`HeldVerb`] hid, so one its author hid stays so.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
@@ -31,13 +39,25 @@ impl HeldVerbs {
 	) {
 		for (control, asked) in controls.iter() {
 			let bound = records.entity(control, &RecordPath::Ancestor);
-			let is_bound = asked == Some(&AskedOf(bound));
+			let is_bound = asked.is_some_and(|asked| asked.record == bound);
 			if is_bound && !changed.contains(bound) {
 				continue;
 			}
 			commands.queue(move |world: &mut World| -> Result {
-				Self::ask(world, control, AskedOf(bound), !is_bound)
+				Self::ask(world, control, bound, !is_bound)
 			});
+		}
+	}
+
+	/// Observer: ask of every control again, now that its user is another
+	/// account or none.
+	pub(crate) fn user_account_changed(
+		_ev: On<UserAccountChanged>,
+		controls: Query<Entity, With<AskedOf>>,
+		mut commands: Commands,
+	) {
+		for control in controls.iter() {
+			commands.entity(control).try_remove::<AskedOf>();
 		}
 	}
 
@@ -46,7 +66,7 @@ impl HeldVerbs {
 	fn ask(
 		world: &mut World,
 		control: Entity,
-		asked: AskedOf,
+		record: Entity,
 		is_new: bool,
 	) -> Result {
 		let Some(held) = world
@@ -55,6 +75,10 @@ impl HeldVerbs {
 			.and_then(|control| control.get::<HeldVerb>().cloned())
 		else {
 			return OK;
+		};
+		let asked = AskedOf {
+			record,
+			asked: world.increment_change_tick(),
 		};
 		world.entity_mut(control).insert(asked);
 		let subject = match held.verb {
@@ -103,7 +127,9 @@ impl HeldVerbs {
 				control
 					.world()
 					.with(move |world: &mut World| {
-						Self::show(world, entity, shown)
+						if world.get::<AskedOf>(entity) == Some(&asked) {
+							Self::show(world, entity, shown);
+						}
 					})
 					.await;
 				OK
@@ -162,10 +188,10 @@ mod test {
 	fn ada() -> Did { Did::parse("did:web:ada.example").unwrap() }
 	fn bob() -> Did { Did::parse("did:web:bob.example").unwrap() }
 
-	/// The page as a visitor's runtime shows it, its package's server
-	/// answering one message of ada's and that its user is `member`.
-	async fn visit(member: Option<MemberAccess>) -> World {
-		let client = RecordsClient::new("records:test", move |request| {
+	/// The package's records, its server answering one message of ada's and
+	/// that its user is `member`.
+	fn origin(member: Option<MemberAccess>) -> OriginRecords {
+		OriginRecords::new(RecordsClient::new("records:test", move |request| {
 			let message = StoredRecord {
 				key: Rkey::parse("3lf2a7kq3xc2a").unwrap(),
 				value: value!({ "text": "hi" }),
@@ -186,11 +212,16 @@ mod test {
 				}),
 			};
 			Box::pin(async move { answer })
-		});
+		}))
+	}
+
+	/// The page `entry` is as a visitor's runtime shows it, its user
+	/// `member`.
+	async fn visit(entry: &str, member: Option<MemberAccess>) -> World {
 		let mut world =
-			unsettled_with(&[("main.bsx", ENTRY)], (), move |world| {
+			unsettled_with(&[("main.bsx", entry)], (), move |world| {
 				world.spawn(RecordsRoute);
-				world.insert_resource(OriginRecords::new(client));
+				world.insert_resource(origin(member));
 			})
 			.await
 			.unwrap();
@@ -209,7 +240,6 @@ mod test {
 	/// The verb of each control shown.
 	fn shown(world: &mut World) -> Vec<RecordVerb> {
 		let controls = world.query_once::<(Entity, &HeldVerb)>();
-		controls.len().xpect_eq(2);
 		let controls = controls
 			.into_iter()
 			.map(|(control, held)| (control, held.verb))
@@ -247,7 +277,36 @@ mod test {
 				RecordVerb::Set,
 			]),
 		] {
-			shown(&mut visit(member).await).xpect_eq(verbs);
+			shown(&mut visit(ENTRY, member).await).xpect_eq(verbs);
+		}
+	}
+
+	/// Signing in shows at once what the account holds, a list's own control
+	/// among its rows', and signing out hides it again.
+	#[beet_core::test]
+	async fn follows_the_signed_in_user() {
+		let entry = ENTRY
+			.replace("create=\"signed-in\"", "create=\"role:moderator\"")
+			.replace("</template>\n\t</ul>", "</template>\n\t\t<li><button {HeldVerb{verb:RecordVerb::Create}}>New</button></li>\n\t</ul>");
+		let mut world = visit(&entry, None).await;
+		shown(&mut world).xpect_eq(vec![]);
+		let moderator = MemberAccess {
+			roles: vec![RoleId::parse("moderator").unwrap()],
+			..MemberAccess::none(bob())
+		};
+		for (member, verbs) in [
+			(Some(moderator), vec![
+				RecordVerb::Create,
+				RecordVerb::Delete,
+			]),
+			(None, vec![]),
+		] {
+			world.insert_resource(origin(member));
+			world.trigger(UserAccountChanged);
+			settle(&mut world).await;
+			let mut shown = shown(&mut world);
+			shown.sort();
+			shown.xpect_eq(verbs);
 		}
 	}
 }
