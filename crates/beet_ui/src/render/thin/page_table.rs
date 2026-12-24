@@ -1,6 +1,7 @@
 //! [`PageTable`]: what a page tells the script serving it with no world.
 use super::NodePath;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// `org.beet.ui#pageTable`: the records a page shows, where it shows each and
 /// the scripts it runs, rendered into the page as data for a
@@ -153,6 +154,32 @@ impl PageTable {
 
 	/// The table an element's text holds.
 	pub fn from_script(text: &str) -> Result<Self> { json_ext::from_str(text) }
+
+	/// The table of the page this runtime is on, `None` where it has none.
+	#[cfg(target_arch = "wasm32")]
+	pub fn of_document() -> Result<Option<Self>> {
+		let selector = format!("script[type=\"{}\"]", Self::SCRIPT_TYPE);
+		web_sys::window()
+			.and_then(|window| window.document())
+			.map(|document| document.query_selector(&selector).map_jserr())
+			.transpose()?
+			.flatten()
+			.and_then(|script| script.text_content())
+			.map(|text| Self::from_script(&text))
+			.transpose()
+	}
+
+	/// The user's records this page shows with no world: each inline one
+	/// nothing but its bindings follows.
+	pub fn claims(&self) -> PaintClaims {
+		self.bindings
+			.iter()
+			.filter_map(|binding| self.subjects.get(binding.subject as usize))
+			.filter(|subject| subject.full.is_empty())
+			.fold(PaintClaims::default(), |claims, subject| {
+				claims.with_record(subject.target.clone())
+			})
+	}
 }
 
 #[cfg(test)]

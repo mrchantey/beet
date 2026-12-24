@@ -64,7 +64,7 @@ impl HomeSync {
 			match Self::sync(&sync, &upstream).await {
 				Ok(report) => {
 					if report.is_pulled() {
-						RecordsChannel::announce().await;
+						RecordsChannel::announce();
 						entity.world().with(SpaceVerbs::read_again).await;
 					}
 					if let Some(offer) = offer.take() {
@@ -183,7 +183,7 @@ impl HomeOffer {
 			if is_taken
 				&& AccountTables::bring(&offer.visitor, &offer.account).await?
 			{
-				RecordsChannel::announce().await;
+				RecordsChannel::announce();
 				entity.world().with(SpaceVerbs::read_again).await;
 			}
 			offer.answered().await

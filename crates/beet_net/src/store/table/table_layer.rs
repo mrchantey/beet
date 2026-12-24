@@ -66,6 +66,9 @@ impl<L: TableLayer> LayeredTables<L> {
 impl<L: TableLayer> StoreBackend for LayeredTables<L> {
 	fn id(&self) -> &'static str { self.0.inner().provider().id() }
 	fn describe(&self) -> String { self.0.inner().describe() }
+	fn browser_database(&self) -> Option<SmolStr> {
+		self.0.inner().provider().browser_database()
+	}
 	fn region(&self) -> Option<String> { self.0.inner().provider().region() }
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		self.0.inner().provider().store_exists()

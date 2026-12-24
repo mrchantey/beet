@@ -230,6 +230,10 @@ impl StoreBackend for JsonTableProvider {
 
 	fn region(&self) -> Option<String> { self.blobs.region() }
 
+	fn browser_database(&self) -> Option<SmolStr> {
+		self.blobs.browser_database()
+	}
+
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		self.blobs.store_exists()
 	}

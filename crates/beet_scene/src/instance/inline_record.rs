@@ -4,6 +4,7 @@ use super::scene_target::PlaceState;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use bevy::ecs::change_detection::Tick;
 
 /// An inline [`Record`] its scene authored ([`AuthoredRecord`]) is named by
 /// its place ([`SceneTarget::place`], [`RecordId::Inline`]) as it lands, and
@@ -230,6 +231,91 @@ impl LayeredRecord {
 					},
 				);
 			}
+		}
+	}
+
+	/// Read every record shown again from its layers, for a write another
+	/// runtime of this browser made. What one shows changes only where what is
+	/// stored did, so a runtime hearing its own write moves nothing, and an
+	/// edit of its own, yet to land or landed as this read, stays: it is the
+	/// newer, and is what the others read next.
+	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+	pub(crate) fn follow(world: &mut World) {
+		let shown = world
+			.query_once::<(Entity, &Record, &RecordDefault, Ref<Self>)>()
+			.into_iter()
+			.filter(|(_, _, _, layered)| layered.loaded)
+			.filter_map(|(entity, record, default, layered)| {
+				let id = record.id.clone()?;
+				(!layered.in_draft(&id)).then(|| {
+					(
+						entity,
+						id,
+						default.0.clone(),
+						layered.records.clone(),
+						layered.last_changed(),
+					)
+				})
+			})
+			.collect::<Vec<_>>();
+		for (entity, id, default, records, since) in shown {
+			world.entity_mut(entity).run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let stored = records.stored(&id).await?;
+					let shown =
+						records.complete(&id, default, stored.clone()).await?;
+					entity
+						.with_world(move |world, entity| {
+							Self::show_stored(
+								world, entity, &id, since, stored, shown,
+							)
+						})
+						.await
+				},
+			);
+		}
+	}
+
+	/// Show `shown`, the record `id` over its default now its layers hold
+	/// `stored`, unless an edit made here has yet to be stored, or was sent
+	/// after `since`, when they were read: hearing that write reads them again.
+	fn show_stored(
+		world: &mut World,
+		entity: Entity,
+		id: &RecordId,
+		since: Tick,
+		stored: Option<Value>,
+		shown: Value,
+	) {
+		let (Some(record), Some(default), Some(layered)) = (
+			world.get::<Record>(entity),
+			world.get::<RecordDefault>(entity),
+			world
+				.get_entity(entity)
+				.ok()
+				.and_then(|entity| entity.get_ref::<Self>()),
+		) else {
+			return;
+		};
+		let is_edited = layered.last_changed() != since
+			|| layered.written(record, &default.0) != layered.stored
+			|| world
+				.resource::<RecordWrites>()
+				.latest(id, &layered.records)
+				.is_some();
+		if is_edited || !layered.loaded || record.value == shown {
+			return;
+		}
+		let stored = match id.is_inline() {
+			true => stored,
+			false => Self::over(stored, shown.clone()).xsome(),
+		};
+		let mut entity = world.entity_mut(entity);
+		if let Some(mut layered) = entity.get_mut::<Self>() {
+			layered.stored = stored;
+		}
+		if let Some(mut record) = entity.get_mut::<Record>() {
+			record.value = shown;
 		}
 	}
 
@@ -1175,6 +1261,42 @@ pub(super) mod test {
 		stored_value(&device, ROOT)
 			.await
 			.xpect_eq(Some(value!({ "count": 5 })));
+	}
+
+	/// A write another runtime made is shown as it is heard of, and one read
+	/// before an edit made here was stored never takes the edit back.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_late_read_keeps_a_stored_edit() {
+		let device = Device::default();
+		let documents = [("main.bsx", COUNTER)];
+		let mut world = boot(&documents, &device).await;
+		let mut other = boot(&documents, &device).await;
+		set_count(&mut other, ROOT, 3).await;
+		LayeredRecord::follow(&mut world);
+		settle(&mut world).await;
+		counts(&mut world).xpect_eq(vec![(ROOT.into(), 3)]);
+
+		let root = layered(&mut world, ROOT);
+		let id = world.get::<Record>(root).unwrap().id.clone().unwrap();
+		let since = world
+			.entity(root)
+			.get_ref::<LayeredRecord>()
+			.unwrap()
+			.last_changed();
+		set_count(&mut world, ROOT, 4).await;
+		LayeredRecord::show_stored(
+			&mut world,
+			root,
+			&id,
+			since,
+			Some(value!({ "count": 3 })),
+			value!({ "count": 3 }),
+		);
+		settle(&mut world).await;
+		counts(&mut world).xpect_eq(vec![(ROOT.into(), 4)]);
+		stored_value(&device, ROOT)
+			.await
+			.xpect_eq(Some(value!({ "count": 4 })));
 	}
 
 	/// Every binding's `=init` is the record's default, one landing after the

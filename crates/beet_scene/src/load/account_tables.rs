@@ -106,7 +106,7 @@ impl AccountTables {
 				));
 				entity.run_async(async move |entity: AsyncEntity| -> Result {
 					if Self::bring(&visitor, &account).await? {
-						RecordsChannel::announce().await;
+						RecordsChannel::announce();
 						entity.world().with(SpaceVerbs::read_again).await;
 					}
 					OK

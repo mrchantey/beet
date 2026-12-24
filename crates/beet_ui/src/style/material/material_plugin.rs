@@ -28,7 +28,7 @@ use beet_core::prelude::*;
 /// charcell cascade and every reader of the tones recolor from the same keys,
 /// under that subtree alone.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, PaintFields)]
 #[require(RuleSet)]
 pub struct Theme {
 	/// The seed color every unset palette key derives from.
@@ -52,6 +52,11 @@ pub struct Theme {
 	pub error: Option<Color>,
 	/// The default color scheme of non-web targets under this scope.
 	pub scheme: ColorScheme,
+}
+
+impl PaintFields for Theme {
+	/// The scheme is a class of the page, laid in its head before it paints.
+	const PAINTED: &'static [&'static str] = &["scheme"];
 }
 
 /// The global palette, the one a runtime renders until a package declares its

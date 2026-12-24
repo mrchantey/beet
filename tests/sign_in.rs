@@ -535,13 +535,19 @@ async fn a_home_follows_its_person(driver: Driver) {
 	phone.wait_for("Hello Ada").await;
 	phone.wait_for("Shipping to Melbourne").await;
 	phone.shows("Not now").await.xpect_false();
-	phone
-		.evaluate(&format!("localStorage.getItem('{}')", SchemePin::KEY))
-		.await
-		.unwrap()
-		.as_str()
-		.unwrap()
-		.xpect_eq("dark");
+	// each record of a home is shown as it lands, the theme's after the
+	// profile's
+	poll_ext::poll_async(async || {
+		let scheme = phone
+			.evaluate(&format!("localStorage.getItem('{}')", SchemePin::KEY))
+			.await?;
+		Ok(match scheme.as_str() {
+			Ok("dark") => ControlFlow::Break(()),
+			_ => ControlFlow::Continue(()),
+		})
+	})
+	.await
+	.unwrap();
 
 	// revoked from another device, the next page asks again
 	authorizations

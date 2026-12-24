@@ -204,9 +204,9 @@ impl SceneLayers {
 		world.trigger(LayersRefreshed);
 	}
 
-	/// System: read every layer again each time another runtime of this
-	/// origin writes its user's records ([`RecordsChannel`]), so a tab
-	/// shows what another tab wrote. Only a browser's runtimes share a
+	/// System: read every layer and each record shown again each time another
+	/// runtime of this origin writes its user's records ([`RecordsChannel`]),
+	/// so a tab shows what another tab wrote. Only a browser's runtimes share a
 	/// user's records, so elsewhere, a Worker included, it listens for
 	/// nothing.
 	pub(crate) fn follow_other_runtimes(mut commands: Commands) {
@@ -217,7 +217,12 @@ impl SceneLayers {
 			};
 			// parked on another runtime's write, so a settle reads it idle
 			while AsyncSpawner::idle(written.next()).await.is_some() {
-				world.with(Self::refresh).await;
+				world
+					.with(|world: &mut World| {
+						Self::refresh(world);
+						LayeredRecord::follow(world);
+					})
+					.await;
 			}
 			OK
 		});

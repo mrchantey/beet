@@ -160,6 +160,8 @@ fn service_worker() -> ServiceWorker {
 		runtime: RuntimeName::parse(CheckRuntime::SW.name).unwrap(),
 		package: Some(Url::coerce("/examples/ui")),
 		entry: Some("scene_editor.bsx".into()),
+		// checked as a visitor who wrote nothing
+		offline: true,
 	}
 }
 

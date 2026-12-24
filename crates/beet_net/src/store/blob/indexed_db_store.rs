@@ -409,6 +409,8 @@ impl StoreBackend for IndexedDbStore {
 
 	fn describe(&self) -> String { self.root_key().to_string() }
 
+	fn browser_database(&self) -> Option<SmolStr> { Some(self.db_name.clone()) }
+
 	fn region(&self) -> Option<String> { None }
 
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {

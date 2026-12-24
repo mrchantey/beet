@@ -710,7 +710,7 @@ impl UserSignIn {
 	/// Tell every tab the kept session changed.
 	fn announce() {
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		WebChannel::announce(Self::CHANNEL);
+		WebChannel::announce(Self::CHANNEL, WebChannel::WRITTEN);
 	}
 
 	/// What the sign in of `state` is kept as.
