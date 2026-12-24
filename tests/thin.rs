@@ -527,7 +527,13 @@ async fn a_page_it_wrote_on_is_adopted_clean() {
 	click(&host, "document", "Plant", 2).await;
 	wait_says(&host, "planted 2 beets").await;
 	fetched_wasm(&mut host).xpect_false();
-	click(&host, "document", "Point and edit", 1).await;
+	// the intent without the gesture, so the editor is not what answers next
+	host.evaluate(&format!(
+		"document.querySelector('[{}]').dispatchEvent(new Event('toggle'))",
+		PreBoot::INTENT
+	))
+	.await
+	.unwrap();
 	host.painted_clean("/live").await;
 	click(&host, "document", "Plant", 1).await;
 	wait_says(&host, "planted 3 beets").await;
