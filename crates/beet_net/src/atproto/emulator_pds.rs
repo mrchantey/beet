@@ -1220,6 +1220,58 @@ impl EmulatorPds {
 		spaces.xok()
 	}
 
+	/// Every space of `type` of another account this one has written in, in
+	/// uri order.
+	async fn written(&self, r#type: Nsid) -> Result<Vec<SpaceRef>> {
+		let mut spaces = Vec::new();
+		for authority in self.root.list_folder(&Self::SPACES).await?.folders {
+			if authority == Self::SELF_FOLDER.as_str() {
+				continue;
+			}
+			let authority = Did::parse(&authority)?;
+			let keys = self
+				.root
+				.list_folder(
+					&Self::SPACES
+						.join_segment(&PathSegment::of(&authority))
+						.join_segment(&PathSegment::of(&r#type)),
+				)
+				.await?
+				.folders;
+			for key in keys {
+				let space =
+					SpaceRef::keyed(authority.clone(), r#type.clone(), &key)?;
+				let repo = self.with_scope(RepoScope::space(
+					space.clone(),
+					self.did.clone(),
+				));
+				if repo.latest().await?.is_some() {
+					spaces.push(space);
+				}
+			}
+		}
+		spaces.sort();
+		spaces.xok()
+	}
+
+	/// Remove the copy this root holds of `repo` in this scope's space.
+	async fn drop_writer(&self, repo: &Did) -> Result {
+		let space = self.scoped_space("drop a writer")?;
+		if space.authority != self.did || repo == &self.did {
+			bevybail!(
+				"NotAuthorized: only the authority of `{space}` drops a \
+				 writer, and never itself"
+			);
+		}
+		let folder = self.root.with_subfolder(
+			self.space_folder(space).join_segment(&self.folder_of(repo)),
+		);
+		for path in folder.list().await? {
+			folder.remove(&path).await?;
+		}
+		OK
+	}
+
 	/// The body stored at `path` beneath the root rather than this scope.
 	async fn read_root(&self, path: &FwdPath) -> Result<Option<AtprotoValue>> {
 		if !self.root.exists(path).await? {
@@ -1495,6 +1547,19 @@ impl PdsProvider for EmulatorPds {
 	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
 		let this = self.clone();
 		Box::pin(async move { this.spaces(r#type).await })
+	}
+
+	fn written_spaces(
+		&self,
+		r#type: Nsid,
+	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
+		let this = self.clone();
+		Box::pin(async move { this.written(r#type).await })
+	}
+
+	fn remove_writer(&self, repo: Did) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move { this.drop_writer(&repo).await })
 	}
 
 	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {

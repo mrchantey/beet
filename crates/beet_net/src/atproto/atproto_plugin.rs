@@ -5,7 +5,8 @@ use beet_core::prelude::*;
 /// `atproto` feature the attach that lands each account's [`Pds`], the
 /// [`AppView`] a subtree reads Bluesky through, the OAuth verbs and
 /// routes (`<AtprotoRoutes/>`, `<AtprotoClientRoutes/>`), and a space
-/// syncer's routes (`<SpaceSyncRoutes/>`).
+/// syncer's routes (`<SpaceSyncRoutes/>`), and what a page asks about its
+/// user's groups ([`UserGroupsPlugin`]).
 #[derive(Default)]
 pub struct AtprotoPlugin;
 
@@ -16,8 +17,13 @@ impl Plugin for AtprotoPlugin {
 			.register_type::<UserAccount>()
 			.register_type::<Did>();
 		#[cfg(feature = "atproto")]
-		app.install_types::<(AtprotoRoutes, AtprotoClientRoutes, SpaceSyncRoutes)>()
-			.register_type::<AppView>()
-			.add_observer(super::atproto_account::attach_account);
+		app.install_types::<(
+			AtprotoRoutes,
+			AtprotoClientRoutes,
+			SpaceSyncRoutes,
+			UserGroupsPlugin,
+		)>()
+		.register_type::<AppView>()
+		.add_observer(super::atproto_account::attach_account);
 	}
 }
