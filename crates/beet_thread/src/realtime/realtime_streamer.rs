@@ -1148,18 +1148,14 @@ mod test {
 		let reopened =
 			heard.iter().position(|heard| heard == "closed").unwrap();
 		heard[reopened + 1].as_str().xpect_starts_with("connected");
-		let items = heard[reopened + 1..]
+		heard[reopened + 1..]
 			.iter()
 			.filter(|heard| heard.starts_with("item"))
 			.cloned()
-			.collect::<Vec<_>>();
-		items
-			.iter()
-			.any(|item| item.contains("FIXED-SUMMARY"))
-			.xpect_true();
-		items
-			.iter()
-			.any(|item| item.contains("LONG-POST"))
-			.xpect_false();
+			.collect::<Vec<_>>()
+			.join("\n")
+			.xpect_contains("FIXED-SUMMARY")
+			.xnot()
+			.xpect_contains("LONG-POST");
 	}
 }
