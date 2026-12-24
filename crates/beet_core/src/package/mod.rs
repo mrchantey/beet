@@ -78,6 +78,7 @@ mod compile_warnings;
 mod derived_folders;
 #[cfg(feature = "serde")]
 mod entry_user_store;
+mod paint_fields;
 #[cfg(feature = "serde")]
 mod field_fold;
 #[cfg(feature = "serde")]
@@ -128,6 +129,7 @@ pub use compile_warnings::*;
 pub use derived_folders::*;
 #[cfg(feature = "serde")]
 pub use entry_user_store::*;
+pub use paint_fields::*;
 #[cfg(feature = "serde")]
 pub use folder::*;
 #[cfg(feature = "serde")]

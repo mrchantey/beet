@@ -41,8 +41,10 @@ use beet_net::prelude::*;
 /// script among them) and every request but a read reach the network untouched. A browser holding no writes of
 /// its own, in its replica or its user's records, is answered by the network
 /// through the navigation preload, so a first visitor never waits on a cold
-/// worker, and the worker renders the same page behind it so a page visited
-/// serves offline. A returning editor's navigation, or that of a user who
+/// worker nor fetches its runtime. Where the package asks for
+/// [`offline`](Self::offline) the worker renders the same page behind that
+/// answer, so a page visited serves with the network off, each visitor's
+/// browser fetching the runtime to do so. A returning editor's navigation, or that of a user who
 /// set a theme, waits for the worker's world instead, which renders the
 /// page in what they set (design item 315), and never reaches the origin. The tab stays the one writer and announces each
 /// write, and the worker reads its package record again on every navigation
@@ -70,6 +72,11 @@ pub struct ServiceWorker {
 	pub package: Option<Url>,
 	/// The entry document within `package`, eg `main.bsx`.
 	pub entry: Option<SmolStr>,
+	/// Whether a page anyone visited is to serve offline, at the cost of the
+	/// runtime's download for each visitor. A browser holding writes of its own
+	/// is answered by the worker either way.
+	#[reflect(default)]
+	pub offline: bool,
 }
 
 impl ServiceWorker {
@@ -122,7 +129,7 @@ impl ServiceWorker {
 	/// The keys this browser's writes of its own are marked under in
 	/// [`StoreReplica::MARK_DB`], each also the `BroadcastChannel` a write is
 	/// announced on: its replica's, where the worker reads one, and its user's
-	/// records' ([`RecordsChannel`]), so a user who set a theme is answered
+	/// records' ([`RecordsMark`]), so a user who set a theme is answered
 	/// in it as an editor is in their edits.
 	fn marks(&self) -> Result<Vec<SmolStr>> {
 		self.package
@@ -131,7 +138,7 @@ impl ServiceWorker {
 			.transpose()?
 			.map(|package| SmolStr::from(package.replica_mark()))
 			.into_iter()
-			.chain([SmolStr::new(RecordsChannel::NAME)])
+			.chain([SmolStr::new(RecordsMark::NAME)])
 			.collect::<Vec<_>>()
 			.xok()
 	}
@@ -173,12 +180,14 @@ impl ServiceWorker {
 			"import init, {{ respond }} from {glue:?};\n\
 			 globalThis.{global} = {launch:?};\n\
 			 const WASM = {wasm:?};\n\
+			 const OFFLINE = {offline};\n\
 			 const MARKS = [{marks}];\n\
 			 const MARK_DB = {mark_db:?};\n\
 			 const MARK_STORE = {mark_store:?};\n\
 			 {indexed_db}\n\
 			 {body}",
 			global = BootstrapConfig::GLOBAL,
+			offline = self.offline,
 			mark_db = StoreReplica::MARK_DB,
 			mark_store = StoreReplica::MARK_STORE,
 			indexed_db = IndexedDbProtocol::script(),
@@ -280,8 +289,9 @@ mod test {
 				"globalThis.beetBootstrap = \"--entry=main.bsx --package=http:package\"",
 			)
 			.xpect_contains(
-				"const MARKS = [\"beet:replica:http:package\",\"beet:records\"]",
+				"const MARKS = [\"beet:replica:http:package\",\"beet-replica:beet:records\"]",
 			)
+			.xpect_contains("const OFFLINE = false")
 			.xpect_contains("const MARK_DB = \"beet-replica\"")
 			.xpect_contains("self.addEventListener(\"fetch\"");
 		let wasm = world
@@ -305,6 +315,7 @@ mod test {
 			runtime: RuntimeName::parse("beet-sw").unwrap(),
 			package: None,
 			entry: Some("main.bsx".into()),
+			offline: false,
 		}
 		.script(
 			&BootstrapConfig {
@@ -340,6 +351,7 @@ mod test {
 			runtime: RuntimeName::parse("beet-sw").unwrap(),
 			package: Some(Url::coerce("/package")),
 			entry: Some("main.bsx".into()),
+			offline: false,
 		}
 		.script(
 			&BootstrapConfig {

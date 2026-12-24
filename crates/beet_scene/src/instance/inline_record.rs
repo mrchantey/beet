@@ -233,6 +233,77 @@ impl LayeredRecord {
 		}
 	}
 
+	/// Read every record shown again from its layers, for a write another
+	/// runtime of this browser made. What one shows changes only where what is
+	/// stored did, so a runtime hearing its own write moves nothing, and an
+	/// edit of its own yet to land stays: it is the newer, and is what the
+	/// others read next.
+	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+	pub(crate) fn follow(world: &mut World) {
+		let shown = world
+			.query_once::<(Entity, &Record, &RecordDefault, &Self)>()
+			.into_iter()
+			.filter(|(_, _, _, layered)| layered.loaded)
+			.filter_map(|(entity, record, default, layered)| {
+				let id = record.id.clone()?;
+				(!layered.in_draft(&id)).then(|| {
+					(entity, id, default.0.clone(), layered.records.clone())
+				})
+			})
+			.collect::<Vec<_>>();
+		for (entity, id, default, records) in shown {
+			world.entity_mut(entity).run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let stored = records.stored(&id).await?;
+					let shown =
+						records.complete(&id, default, stored.clone()).await?;
+					entity
+						.with_world(move |world, entity| {
+							Self::show_stored(world, entity, &id, stored, shown)
+						})
+						.await
+				},
+			);
+		}
+	}
+
+	/// Show `shown`, the record `id` over its default now its layers hold
+	/// `stored`, unless an edit made here has yet to be stored.
+	fn show_stored(
+		world: &mut World,
+		entity: Entity,
+		id: &RecordId,
+		stored: Option<Value>,
+		shown: Value,
+	) {
+		let (Some(record), Some(default), Some(layered)) = (
+			world.get::<Record>(entity),
+			world.get::<RecordDefault>(entity),
+			world.get::<Self>(entity),
+		) else {
+			return;
+		};
+		let is_edited = layered.written(record, &default.0) != layered.stored
+			|| world
+				.resource::<RecordWrites>()
+				.latest(id, &layered.records)
+				.is_some();
+		if is_edited || !layered.loaded || record.value == shown {
+			return;
+		}
+		let stored = match id.is_inline() {
+			true => stored,
+			false => Self::over(stored, shown.clone()).xsome(),
+		};
+		let mut entity = world.entity_mut(entity);
+		if let Some(mut layered) = entity.get_mut::<Self>() {
+			layered.stored = stored;
+		}
+		if let Some(mut record) = entity.get_mut::<Record>() {
+			record.value = shown;
+		}
+	}
+
 	/// Lay `read` over the default, and over both what the user set since
 	/// the record was built, clearing any failure it was marked with.
 	pub(super) fn load(

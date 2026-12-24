@@ -1465,9 +1465,7 @@ impl Records {
 		let id = RecordId::named(collection.clone(), Rkey::SELF);
 		self.home_store()?
 			.apply(vec![Self::table_write(LayerWrite::Put(id, value))?])
-			.await?;
-		RecordsChannel::announce().await;
-		OK
+			.await
 	}
 
 	/// Remove my home's record of `collection`, every component of its
@@ -1479,9 +1477,7 @@ impl Records {
 		let id = RecordId::named(collection.clone(), Rkey::SELF);
 		self.home_store()?
 			.apply(vec![Self::table_write(LayerWrite::Remove(id))?])
-			.await?;
-		RecordsChannel::announce().await;
-		OK
+			.await
 	}
 
 	/// My home's tables, refused where none is read.
@@ -1694,7 +1690,11 @@ impl Records {
 			table_writes.extend(self.space_writes(store).await?);
 		}
 		store.apply(table_writes).await?;
-		RecordsChannel::announce().await;
+		// the user's own tables tell their writes themselves, and a session's
+		// are no other runtime's
+		if layer == Layer::Package {
+			RecordsChannel::announce();
+		}
 		OK
 	}
 
@@ -1820,7 +1820,7 @@ impl Records {
 				.await?,
 		);
 		store.apply(table_writes).await?;
-		RecordsChannel::announce().await;
+		RecordsChannel::announce();
 		OK
 	}
 
@@ -1951,7 +1951,7 @@ impl Records {
 				writer.apply_with(key, ops, token, also).await?
 			}
 		};
-		RecordsChannel::announce().await;
+		RecordsChannel::announce();
 		made.xok()
 	}
 
@@ -2020,9 +2020,7 @@ impl Records {
 				}
 			}
 		}
-		store.apply(writes).await?;
-		RecordsChannel::announce().await;
-		OK
+		store.apply(writes).await
 	}
 
 	/// Sync my space on this device with the tables its package designates

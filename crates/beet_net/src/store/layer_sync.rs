@@ -98,7 +98,10 @@ impl LayerSync {
 		self
 	}
 
-	/// Sync every record of `tables` both ways.
+	/// Sync every record of `tables` both ways. What a table brings here lands
+	/// as one write, before what it sends upstream. A record written here
+	/// meanwhile is never written over, its table read again and synced as it
+	/// now is.
 	///
 	/// ## Errors
 	/// Errors when a store cannot be read or written, a patch record does
@@ -107,51 +110,86 @@ impl LayerSync {
 	pub async fn sync(&self, tables: &[SmolStr]) -> Result<LayerSyncReport> {
 		let mut report = LayerSyncReport::default();
 		for table in tables {
-			let local = Self::rows(&self.local, table, Scan::default()).await?;
-			let upstream =
-				Self::rows(&self.upstream, table, Scan::default()).await?;
-			let base = self.bases(table).await?;
-			let keys = local
-				.keys()
-				.chain(upstream.keys())
-				.chain(base.keys())
-				.cloned()
-				.collect::<BTreeSet<_>>();
-			for key in keys {
-				let (local, upstream, base) =
-					(local.get(&key), upstream.get(&key), base.get(&key));
-				let synced = match Self::cids(local) == Self::cids(upstream) {
-					true => local.cloned(),
-					false if Self::cids(local) == Self::cids(base) => {
-						self.write_local(table, &key, upstream).await?;
-						report.pulled.push((table.clone(), key.clone()));
-						upstream.cloned()
-					}
-					false if Self::cids(upstream) == Self::cids(base) => {
-						self.write_upstream(table, &key, local, upstream)
-							.await?;
-						report.pushed.push((table.clone(), key.clone()));
-						local.cloned()
-					}
-					false => {
-						let merged =
-							self.merge(table, &key, base, local, upstream)?;
-						self.write_local(table, &key, merged.as_ref()).await?;
-						self.write_upstream(
-							table,
-							&key,
-							merged.as_ref(),
-							upstream,
-						)
-						.await?;
-						report.merged.push((table.clone(), key.clone()));
-						merged
-					}
-				};
-				self.write_base(table, &key, synced.as_ref(), base).await?;
-			}
+			while !self.sync_table(table, &mut report).await? {}
 		}
 		report.xok()
+	}
+
+	/// Sync `table`, adding what moved to `report`: `false`, with nothing
+	/// written either side, where a record of it was written here since it was
+	/// read.
+	async fn sync_table(
+		&self,
+		table: &SmolStr,
+		report: &mut LayerSyncReport,
+	) -> Result<bool> {
+		let local = Self::rows(&self.local, table, Scan::default()).await?;
+		let upstream =
+			Self::rows(&self.upstream, table, Scan::default()).await?;
+		let base = self.bases(table).await?;
+		let keys = local
+			.keys()
+			.chain(upstream.keys())
+			.chain(base.keys())
+			.cloned()
+			.collect::<BTreeSet<_>>();
+		let mut moved = LayerSyncReport::default();
+		// what lands here, what is sent, and what is kept as synced once it is
+		let mut writes = Vec::new();
+		let mut sent = Vec::new();
+		let mut sent_bases = Vec::new();
+		for key in keys {
+			let (local, upstream, base) =
+				(local.get(&key), upstream.get(&key), base.get(&key));
+			let record = (table.clone(), key.clone());
+			if Self::cids(local) == Self::cids(upstream) {
+				writes.extend(Self::base_write(table, &key, local, base)?);
+			} else if Self::cids(local) == Self::cids(base) {
+				writes.push(Self::write(table, &key, upstream, local));
+				writes.extend(Self::base_write(table, &key, upstream, base)?);
+				moved.pulled.push(record);
+			} else if Self::cids(upstream) == Self::cids(base) {
+				sent.push(Self::write(table, &key, local, upstream));
+				sent_bases.extend(Self::base_write(table, &key, local, base)?);
+				moved.pushed.push(record);
+			} else {
+				let merged = self.merge(table, &key, base, local, upstream)?;
+				let merged = merged.as_ref();
+				writes.push(Self::write(table, &key, merged, local));
+				sent.push(Self::write(table, &key, merged, upstream));
+				sent_bases.extend(Self::base_write(table, &key, merged, base)?);
+				moved.merged.push(record);
+			}
+		}
+		if !writes.is_empty()
+			&& let Err(err) = self.local.apply(writes).await
+		{
+			return match TableError::is_conflict(&err) {
+				true => Ok(false),
+				false => Err(err),
+			};
+		}
+		for write in sent {
+			match write {
+				TableWrite::Put {
+					table,
+					row,
+					precondition,
+				} => self.upstream.put(table, row, precondition).await?,
+				TableWrite::Remove {
+					table,
+					key,
+					precondition,
+				} => self.upstream.remove(table, key, precondition).await?,
+			}
+		}
+		if !sent_bases.is_empty() {
+			self.local.apply(sent_bases).await?;
+		}
+		report.pulled.extend(moved.pulled);
+		report.pushed.extend(moved.pushed);
+		report.merged.extend(moved.merged);
+		Ok(true)
 	}
 
 	/// The rows of `table` in `store` within `scan`, by key.
@@ -291,76 +329,57 @@ impl LayerSync {
 			.xmap(|row| StoredRow::new(local.key().clone(), row))
 	}
 
-	/// Write `row` here at `key`, removing what is there where it is `None`.
-	async fn write_local(
-		&self,
-		table: &str,
-		key: &TableKey,
-		row: Option<&StoredRow>,
-	) -> Result {
-		match row {
-			Some(row) => {
-				self.local.put(table, row.clone(), Precondition::Any).await
-			}
-			None => {
-				self.local
-					.remove(table, key.clone(), Precondition::Any)
-					.await
-			}
-		}
-	}
-
-	/// Write `row` upstream at `key` over `read`, the row this sync read
-	/// there, refused where upstream moved since.
-	async fn write_upstream(
-		&self,
+	/// The write of `row` at `key` over `read`, the row this sync read there,
+	/// removing it where `row` is `None`: refused where it moved since.
+	fn write(
 		table: &str,
 		key: &TableKey,
 		row: Option<&StoredRow>,
 		read: Option<&StoredRow>,
-	) -> Result {
+	) -> TableWrite {
+		let table = table.into();
 		let precondition = match read {
 			Some(read) => Precondition::Matches(read.cid().clone()),
 			None => Precondition::Absent,
 		};
 		match row {
-			Some(row) => {
-				self.upstream.put(table, row.clone(), precondition).await
-			}
-			None => {
-				self.upstream.remove(table, key.clone(), precondition).await
-			}
+			Some(row) => TableWrite::Put {
+				table,
+				row: row.clone(),
+				precondition,
+			},
+			None => TableWrite::Remove {
+				table,
+				key: key.clone(),
+				precondition,
+			},
 		}
 	}
 
-	/// Keep `synced` as the record at `key` last synced, over `base`.
-	async fn write_base(
-		&self,
+	/// The write keeping `synced` as the record at `key` last synced, over
+	/// `base`, none where it is what is kept.
+	fn base_write(
 		table: &str,
 		key: &TableKey,
 		synced: Option<&StoredRow>,
 		base: Option<&StoredRow>,
-	) -> Result {
+	) -> Result<Option<TableWrite>> {
 		if Self::cids(synced) == Self::cids(base) {
-			return OK;
+			return Ok(None);
 		}
-		let base_key = TableKey::from(format!("{table}/{key}").as_str());
-		match synced {
-			Some(row) => {
-				self.local
-					.put(
-						Self::BASE,
-						StoredRow::new(base_key, row.row().clone())?,
-						Precondition::Any,
-					)
-					.await
-			}
-			None => {
-				self.local
-					.remove(Self::BASE, base_key, Precondition::Any)
-					.await
-			}
-		}
+		let key = TableKey::from(format!("{table}/{key}").as_str());
+		let keyed = |row: Option<&StoredRow>| {
+			row.map(|row| StoredRow::new(key.clone(), row.row().clone()))
+				.transpose()
+		};
+		Self::write(
+			Self::BASE,
+			&key,
+			keyed(synced)?.as_ref(),
+			keyed(base)?.as_ref(),
+		)
+		.xsome()
+		.xok()
 	}
 }
 
@@ -419,6 +438,37 @@ mod test {
 			PatchOp::Set(value) => value.clone(),
 			other => panic!("{other:?}"),
 		}
+	}
+
+	/// A record written here while the sync reads upstream is read again and
+	/// synced as it now is, never written over.
+	#[beet_core::test]
+	async fn keeps_a_write_made_meanwhile() {
+		let laptop = store();
+		let phone = store();
+		set(&phone, value!({ "hue": 2 }), 1).await;
+		let upstream = FaultyTableStore::new(InMemoryTableStore::default());
+		LayerSync::new(phone, TableStore::new(upstream.clone()))
+			.sync(&tables())
+			.await
+			.unwrap();
+
+		let held = upstream.hold();
+		let sync =
+			LayerSync::new(laptop.clone(), TableStore::new(upstream.clone()));
+		let tables = tables();
+		let (synced, _) =
+			futures_lite::future::zip(sync.sync(&tables), async {
+				// the sync has read this device, and waits for upstream
+				time_ext::sleep(Duration::from_millis(20)).await;
+				set(&laptop, value!({ "contrast": 1 }), 2).await;
+				drop(held);
+			})
+			.await;
+		synced.unwrap().merged.len().xpect_eq(1);
+		theme(&laptop)
+			.await
+			.xpect_eq(value!({ "hue": 2, "contrast": 1 }));
 	}
 
 	#[beet_core::test]

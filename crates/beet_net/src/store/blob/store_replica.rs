@@ -320,17 +320,10 @@ impl StoreReplica {
 						"replica `{mark}` could not mirror its edited state: {err}"
 					);
 				}
-				if let Ok(channel) = web_sys::BroadcastChannel::new(&mark) {
-					channel
-						.post_message(&wasm_bindgen::JsValue::from_str(
-							match edited {
-								true => "written",
-								false => "reset",
-							},
-						))
-						.ok();
-					channel.close();
-				}
+				WebChannel::announce(&mark, match edited {
+					true => WebChannel::WRITTEN,
+					false => WebChannel::RESET,
+				});
 			})
 			.await;
 		}
