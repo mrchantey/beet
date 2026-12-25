@@ -45,6 +45,11 @@ use core::ops::Range;
 /// Compiles wherever `json` does, so the protocol is one declaration; a
 /// request needs a transport (wasm's fetch api, or `ureq`/`reqwest`
 /// natively) and errors naming that without one.
+///
+/// ## Large files
+/// Held a part at a time, but for a write from a browser, which sends no
+/// streamed body: one is taken there up to 64 MiB, and a longer one refused
+/// by name.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[component(on_insert = BlobStore::on_insert::<Self>)]

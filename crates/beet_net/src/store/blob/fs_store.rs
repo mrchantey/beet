@@ -19,6 +19,11 @@ use core::ops::Range;
 ///
 /// ## Default
 /// The default store is relative to the workspace root.
+///
+/// ## Large files
+/// Held a part at a time. In wasm the runner's file system has no append, so
+/// there a file is written whole, up to 256 MiB, and a longer one refused by
+/// name.
 #[derive(Debug, Clone, Component, Reflect, Get)]
 #[reflect(Component, Default)]
 #[component(on_insert = BlobStore::on_insert::<Self>)]

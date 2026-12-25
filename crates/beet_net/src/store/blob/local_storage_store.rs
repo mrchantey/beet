@@ -8,6 +8,10 @@ use js_sys::wasm_bindgen::JsCast;
 /// A store provider backed by browser localStorage.
 ///
 /// Uses `store:<store_name>:<path>` as the localStorage key prefix.
+///
+/// ## Large files
+/// A file is one string under its key, so it is held whole to write or read any
+/// of it: one is taken up to 3 MiB, and a longer one refused by name.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[component(on_insert = BlobStore::on_insert::<Self>)]

@@ -48,6 +48,10 @@ static REGISTRY: LazyLock<Mutex<HashMap<SmolStr, Weak<InMemoryInner>>>> =
 /// reactive: `insert` / `remove` emit a [`BlobEvent`] on the subscribed bus, and
 /// every handle on one name (including [`with_subfolder`](BlobProvider::with_subfolder))
 /// shares one backing `Arc`, so the bus subscription is shared.
+///
+/// ## Large files
+/// Every file is held whole, being memory: one is taken up to 256 MiB, and a
+/// longer one refused by name.
 #[derive(Debug, Clone, Get, Component, Reflect)]
 // `inner` is rebuilt from the registry by name, see the manual `FromReflect`.
 #[reflect(Component, from_reflect = false, FromReflect)]

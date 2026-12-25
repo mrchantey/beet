@@ -1667,7 +1667,7 @@ mod test {
 		let counted = fetches.clone();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, RouterPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), RouterPlugin))
 				.spawn((server, on_spawn, children![(Router, children![
 					route::exchange(
 						"poster.png",

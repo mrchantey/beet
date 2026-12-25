@@ -107,7 +107,11 @@ mod test {
 		let expected = Value::from(message.0.clone()).to_json_string();
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin));
+			app.add_plugins((
+				WakeRunnerPlugin::minimal(),
+				ServerPlugin,
+				RouterPlugin,
+			));
 			app.world_mut()
 				.spawn((on_spawn, children![(Router, children![
 					ClientIoRoute

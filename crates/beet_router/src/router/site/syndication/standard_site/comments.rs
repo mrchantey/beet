@@ -290,14 +290,7 @@ mod test {
 			let origin = server.local_url();
 			std::thread::spawn(move || {
 				App::new()
-					.add_plugins((
-						MinimalPlugins.set(
-							bevy::app::ScheduleRunnerPlugin::run_loop(
-								Duration::from_millis(1),
-							),
-						),
-						RouterPlugin,
-					))
+					.add_plugins((WakeRunnerPlugin::minimal(), RouterPlugin))
 					.spawn((server, on_spawn, store, children![(
 						Router::default(),
 						children![route::new(
