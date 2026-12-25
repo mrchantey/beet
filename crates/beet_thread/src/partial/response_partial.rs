@@ -10,6 +10,9 @@ pub struct ResponsePartial {
 	/// whether the response was stored, enabling usage of
 	/// `previous_response_id` in the next request.
 	pub response_stored: bool,
+	/// The model that wrote it, where the provider names one other than the
+	/// model asked, ie the one a refused request was retried on.
+	pub model_slug: Option<SmolStr>,
 	pub status: ResponseStatus,
 	pub token_usage: Option<TokenUsage>,
 	/// list of posts in this partial

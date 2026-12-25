@@ -236,6 +236,7 @@ pub fn response_to_partial(response: ResponseBody) -> Result<ResponsePartial> {
 			.collect(),
 		response_id: response.id,
 		response_stored: response.store.unwrap_or(false),
+		model_slug: None,
 		status: match response.status {
 			InProgress => ResponseStatus::InProgress,
 			Completed => ResponseStatus::Completed,

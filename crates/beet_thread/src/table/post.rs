@@ -425,6 +425,13 @@ impl Post {
 		self
 	}
 
+	/// This tool output of a call that failed
+	/// ([`FunctionCallOutputView::failed`]).
+	pub fn with_failed(mut self) -> Self {
+		self.body.insert("failed", true);
+		self
+	}
+
 	/// The string field `name` of the body.
 	pub fn field(&self, name: &str) -> Option<&str> {
 		self.body.get(name).ok()?.as_str().ok()

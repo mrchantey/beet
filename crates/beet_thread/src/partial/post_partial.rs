@@ -201,6 +201,11 @@ pub enum PartialContent {
 	},
 	/// - [`OutputItem::Reasoning`] - content
 	ReasoningContent(String),
+	/// Reasoning its provider reads again, with what it needs to.
+	Reasoning {
+		text: String,
+		replay: ReasoningReplay,
+	},
 	/// - [`OutputItem::Reasoning`] - summary
 	/// - [`StreamingEvent::ReasoningSummaryTextDone`](crate::o11s::StreamingEvent::ReasoningSummaryTextDone)
 	ReasoningSummary(String),

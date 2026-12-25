@@ -2,6 +2,7 @@ use crate::prelude::*;
 #[cfg(feature = "action")]
 use beet_action::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use futures_lite::Stream;
 
 use std::pin::Pin;
@@ -20,19 +21,54 @@ pub struct ModelDef {
 	/// The endpoint requests post to.
 	pub url: SmolStr,
 	/// The key a request authenticates with, a name resolved when the request
-	/// is made ([`ModelDef::bearer`]), so a scene naming a model loads with no
-	/// key; `None` sends no auth.
+	/// is made ([`ModelDef::authorize`]), so a scene naming a model loads with
+	/// no key; `None` sends no auth.
 	pub auth: Option<SecretRef>,
+	/// How a request carries that key.
+	#[serde(default)]
+	pub auth_scheme: AuthScheme,
+}
+
+/// How a request carries its model's key ([`ModelDef::authorize`]).
+#[derive(
+	Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, Reflect,
+)]
+#[reflect(Default, Serialize, Deserialize)]
+pub enum AuthScheme {
+	/// `Authorization: Bearer {key}`.
+	#[default]
+	Bearer,
+	/// The key alone in the header of this name, ie `x-api-key`.
+	Header(SmolStr),
 }
 
 impl ModelDef {
-	/// The bearer token for a request the agent at `caller` makes: [`auth`]
+	/// `request` carrying the key of the agent at `caller`, by the model's
+	/// [`AuthScheme`].
+	pub async fn authorize(
+		&self,
+		caller: &AsyncEntity,
+		request: Request,
+	) -> Result<Request> {
+		let Some(key) = self.key(caller).await? else {
+			return request.xok();
+		};
+		match &self.auth_scheme {
+			AuthScheme::Bearer => request.with_auth_bearer(key.expose()),
+			AuthScheme::Header(name) => {
+				request.with_header_raw(name, key.expose())
+			}
+		}
+		.xok()
+	}
+
+	/// The key of a request the agent at `caller` makes: [`auth`]
 	/// read by name from the caller ([`StoredSecret::nearest`]), so a
 	/// `<SecretBlock/>` declaring it answers as its launch reads it. A
 	/// missing key is an error, which the turn renders as its error post.
 	///
 	/// [`auth`]: Self::auth
-	pub async fn bearer(
+	pub async fn key(
 		&self,
 		caller: &AsyncEntity,
 	) -> Result<Option<SecretValue>> {
@@ -180,8 +216,10 @@ impl PostStream {
 			.clone();
 		MetaBuilder {
 			provider_slug: self.provider_slug.clone(),
-			model_slug: self.model_slug.clone(),
-			response_id: response.response_id.clone().into(),
+			model_slug: response
+				.model_slug
+				.unwrap_or_else(|| self.model_slug.clone()),
+			response_id: response.response_id.into(),
 			response_stored: response.response_stored,
 			read: self.read,
 		}
@@ -269,6 +307,7 @@ mod test {
 			model_slug: "test-model".into(),
 			url: "http://127.0.0.1".into(),
 			auth: Some(SecretRef::new(auth)),
+			auth_scheme: default(),
 		}
 	}
 
@@ -276,7 +315,7 @@ mod test {
 	/// made, and a missing one names itself and where to set it, the error
 	/// post a turn renders.
 	#[beet_core::test]
-	async fn bearer_reads_the_nearest_store() {
+	async fn key_reads_the_nearest_store() {
 		let store = SecretStore::new(MemorySecretStore::default());
 		store
 			.create(
@@ -294,14 +333,14 @@ mod test {
 			.run_async_local_then(move |world| async move {
 				let agent = world.entity(agent);
 				model("TEST_MODEL_KEY")
-					.bearer(&agent)
+					.key(&agent)
 					.await
 					.unwrap()
 					.unwrap()
 					.expose()
 					.xpect_eq("token");
 				model("TEST_MODEL_MISSING")
-					.bearer(&agent)
+					.key(&agent)
 					.await
 					.unwrap_err()
 					.to_string()

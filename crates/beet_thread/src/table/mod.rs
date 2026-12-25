@@ -625,6 +625,8 @@ pub use thread_records::*;
 pub use window::*;
 mod response_meta;
 pub use response_meta::*;
+mod reasoning_replay;
+pub use reasoning_replay::ReasoningReplay;
 mod compaction;
 pub use compaction::Compaction;
 mod shown_posts;

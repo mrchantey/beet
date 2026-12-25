@@ -381,6 +381,7 @@ pub fn response_to_partial(
 	ResponsePartial {
 		response_id: response.id,
 		response_stored: false,
+		model_slug: None,
 		status,
 		token_usage,
 		posts,
@@ -507,6 +508,7 @@ pub fn stream_chunk_to_partial(
 	ResponsePartial {
 		response_id: chunk.id,
 		response_stored: false,
+		model_slug: None,
 		status,
 		token_usage,
 		posts,
