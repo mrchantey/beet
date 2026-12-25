@@ -112,14 +112,14 @@
 //! | kind | body | a model reads | a view shows |
 //! | --- | --- | --- | --- |
 //! | `text` | `text` | its text, in its author's role; interrupted, its whole text then a note saying so, empty, the note alone | its text, empty and interrupted `(interrupted)` |
-//! | `url` | `url`, `media_type`, `file_stem`? | an image as an image by url; on open responses any other as a file by url, on completions a video as `[Video: <url>]` and any other as its url in text | its url |
-//! | `media` | `blob`, `file_stem`? | its bytes (Bytes, below): an image as an image; on open responses any other as a file, on completions a text file as its text and any other as a line naming it | its media type and size |
+//! | `url` | `url`, `media_type`, `file_stem`? | an image as an image by url; on open responses any other as a file by url, on completions a video as `[Video: <url>]` and any other as its url in text, on messages a pdf as a document and any other as its url in text | its url |
+//! | `media` | `blob`, `file_stem`? | its bytes (Bytes, below): an image as an image; on open responses any other as a file, on completions a text file as its text and any other as a line naming it, on messages a pdf as a document, a text file as its text and any other as a line naming it | its media type and size |
 //! | `refusal` | `text` | its text, in its author's role | its text |
 //! | `error` | `text` | its text, in its author's role | its text, as an error |
-//! | `reasoning` | `text` | nothing, whoever wrote it | its text |
-//! | `reasoning_summary` | `text` | nothing, whoever wrote it | its text |
+//! | `reasoning` | `text`, `replay`? | on messages the model that wrote it, unless what it had read has changed since, as its provider wrote it (Reasoning, below); anyone else nothing | its text, empty no row |
+//! | `reasoning_summary` | `text` | nothing, whoever wrote it | its text, empty no row |
 //! | `tool_call` | `name`, `call_id`, `arguments` | the reading agent's own as a call; another's with its output as one message in the author's role | its arguments |
-//! | `tool_output` | `call_id`, `text`, `files`?, each `blob` and `file_stem`?; `subject` its call | for the reading agent's own call, its output at once after the call, its files as content parts on open responses and on completions as the output's text then one user message holding them all; for another's, part of the call's message | its text, then each file's line |
+//! | `tool_output` | `call_id`, `text`, `failed`?, `files`?, each `blob` and `file_stem`?; `subject` its call | for the reading agent's own call, its output at once after the call, its files as content parts on open responses and on completions as the output's text then one user message holding them all, on messages within one user message holding the outputs of every call the turn made, a failed or interrupted one marked an error; for another's, part of the call's message | its text, then each file's line |
 //! | `session_opened` | `spawned_by`? | a join's note (Sessions) | `── Coach joined ──` |
 //! | `edited` | `was`, the original body; `subject` the post | a note where the change was made, `<system>Ann edited a post from 2026-11-20T09:10Z.</system>`, the time the post's own | no row: the post shows its new body and that it was edited |
 //! | `deleted` | none; `subject` the post | a note as an edit's | no row: the post shows that it was deleted, with no body |
@@ -145,6 +145,24 @@
 //! sent as a call, since the reader did not make it. A note is a user message
 //! whoever it is about. A blob a provider cannot carry is one line naming it
 //! ([`PostFile::line`]), ie `[file: report.pdf, application/pdf, 12 KB]`.
+//!
+//! On messages, which has no developer role and takes a system message only
+//! at its start and, on the models that allow one, after a user message, the
+//! system and developer posts before anyone has spoken are the request's own
+//! `system`, a later one is a system message where the model and its place
+//! allow it and a note otherwise.
+//!
+//! # Reasoning
+//!
+//! What a model thought before it answered is a `reasoning` post, its `text`
+//! the words the provider tells of it, none where it tells none. A provider
+//! whose models read their own thinking again gives it with a block only it
+//! can read, the post's `replay` ([`ReasoningReplay`]), opaque to everything
+//! else. A request sends it back only to the model it was asked of, and only
+//! behind exactly what that model had read when it thought it: the
+//! instructions, the tools and every message before it, compared by digest.
+//! An edit, a deletion, a compaction or a change of tools therefore leaves
+//! out the thinking after it, and never the words said or the calls made.
 //!
 //! # Bytes
 //!

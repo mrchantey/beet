@@ -488,7 +488,8 @@ impl ThreadRowsDraw<'_, '_> {
 	/// last looked: a changed post's row has its [`Record`] written from
 	/// the post as shown, a new post gets a row in [`PostId`] order, and
 	/// nothing else is touched; an `edited` or `deleted` log gets none, the
-	/// post it names showing the change. A row the view's composer may
+	/// post it names showing the change, nor does reasoning its provider
+	/// kept the words of. A row the view's composer may
 	/// change carries its controls while it may. A view bound to another
 	/// window draws it afresh.
 	fn draw(&mut self, view: Entity) {
@@ -542,7 +543,9 @@ impl ThreadRowsDraw<'_, '_> {
 			let Some(post) = records.authored(id) else {
 				continue;
 			};
-			if matches!(post.kind(), PostKind::Edited | PostKind::Deleted) {
+			if matches!(post.kind(), PostKind::Edited | PostKind::Deleted)
+				|| post.is_untold()
+			{
 				continue;
 			}
 			let shown = records.shown(id..=id);
@@ -1088,6 +1091,48 @@ mod test {
 			"── Agent is catching up, reconnecting ──".to_string(),
 			"── User turned voice off ──".to_string(),
 		]);
+	}
+
+	/// Reasoning with no words told gets no row until it has some.
+	#[beet_core::test]
+	fn untold_reasoning_has_no_row() {
+		let mut app = App::new();
+		app.add_plugins(MinimalPlugins).install_types::<(
+			RecordPlugin,
+			ThreadPlugin,
+			ThreadUiPlugin,
+		)>();
+		let thread = app
+			.world_mut()
+			.spawn((Thread::default(), ThreadRecords::default()))
+			.id();
+		let view = app.world_mut().spawn(ThreadView::new(thread)).id();
+		app.update();
+		let thread_id = app.world().get::<Thread>(thread).unwrap().id();
+		let agent = app
+			.world_mut()
+			.get_mut::<ThreadRecords>(thread)
+			.unwrap()
+			.insert_actor(Actor::agent());
+		let mut reasoning = Post::new(
+			agent,
+			thread_id,
+			PostKind::Reasoning,
+			PostStatus::InProgress,
+			default(),
+		);
+		let upsert = |app: &mut App, reasoning: &Post| {
+			app.world_mut()
+				.get_mut::<ThreadRecords>(thread)
+				.unwrap()
+				.upsert_post(reasoning.clone());
+			app.update();
+			app.update();
+			row_count(app, view)
+		};
+		upsert(&mut app, &reasoning).xpect_eq(0);
+		reasoning.set_text("a thought");
+		upsert(&mut app, &reasoning).xpect_eq(1);
 	}
 
 	/// The live tail: posts appended *after* the first rows are drawn reach

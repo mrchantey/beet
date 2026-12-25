@@ -400,6 +400,13 @@ impl Post {
 			&& self.text().is_none_or(str::is_empty)
 	}
 
+	/// Whether the post is reasoning with no words of it told, ie kept for its
+	/// provider alone ([`ReasoningReplay`]), so a view has nothing to show.
+	pub fn is_untold(&self) -> bool {
+		matches!(self.kind, PostKind::Reasoning | PostKind::ReasoningSummary)
+			&& self.text().is_none_or(str::is_empty)
+	}
+
 	/// Whether the post is still streaming.
 	pub fn in_progress(&self) -> bool { self.status == PostStatus::InProgress }
 
