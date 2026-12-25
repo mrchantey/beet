@@ -71,6 +71,10 @@ impl SiteReplies {
 	/// look for it with `count`, how many replies saying `text` the thread shows
 	/// now. Answers what is kept.
 	///
+	/// `press` presses once whatever comes of it, as [`WebElement::click`] does:
+	/// one that failed may still have sent the reply, so it is looked for and
+	/// never pressed again.
+	///
 	/// All an adapter does before the press, ie typing it, comes before this, so
 	/// a page that has changed fails with nothing sent and nothing kept.
 	pub async fn press<Press, Count>(

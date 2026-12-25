@@ -131,7 +131,7 @@ impl UserAccountControl {
 	pub const CLASS: ClassName = ClassName::new_static("user-account");
 	/// What a user ought to know of where their account keeps things, said
 	/// where they sign in: a space is private by permission alone.
-	const PRIVACY: &'static str = "What you save to your account is private but not encrypted: the server \
+	pub const PRIVACY: &'static str = "What you save to your account is private but not encrypted: the server \
 		 hosting your account can read it.";
 	/// The name of the field taking the handle.
 	const FIELD: &'static str = "account";
@@ -347,14 +347,7 @@ impl UserAccountView {
 			.entity(view)
 			.remove::<UserAccountRefusal>()
 			.trigger(|_| event)
-			.queue(move |_: EntityWorldMut| {
-				if let Some(reply) = reply.claim() {
-					reply.signal(Err(bevyhow!(
-						"this runtime signs nobody in: its build has no \
-						 `atproto`"
-					)));
-				}
-			});
+			.queue(move |_: EntityWorldMut| SignIn::refuse_unanswered(&reply));
 	}
 
 	/// System: show each part by who the user is, a runtime with no

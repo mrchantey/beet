@@ -96,20 +96,7 @@ impl Guestbook {
 		.await?;
 		while let Some(change) = AsyncSpawner::idle(changes.next()).await {
 			change?;
-			let messages = Self::messages(&page).await?;
-			SharedSites::with_tables(
-				&book.browser,
-				&book.site,
-				async move |tables| {
-					let kept = tables.table::<GuestbookMessage>();
-					for message in messages {
-						kept.put(message).await?;
-					}
-					Ok(())
-				},
-			)
-			.await?;
-			SharedSites::announce();
+			book.keep().await?;
 		}
 		Ok(())
 	}
@@ -163,6 +150,51 @@ impl OpenBook {
 		.xok()
 	}
 
+	/// Keep the messages it shows now.
+	async fn keep(&self) -> Result {
+		let messages = Guestbook::messages(&self.page).await?;
+		SharedSites::with_tables(
+			&self.browser,
+			&self.site,
+			async move |tables| {
+				let kept = tables.table::<GuestbookMessage>();
+				for message in messages {
+					kept.put(message).await?;
+				}
+				Ok(())
+			},
+		)
+		.await?;
+		ExtensionPanel::show_again();
+		Ok(())
+	}
+
+	/// Sign it with `text`, and keep what it shows of that.
+	async fn reply(&self, text: String) -> Result {
+		self.page
+			.find(Guestbook::REPLY)
+			.await
+			.type_text(&text)
+			.await?;
+		let sign = self.page.try_find(Guestbook::SIGN).await?;
+		SharedSites::with_tables(
+			&self.browser,
+			&self.site,
+			async move |tables| {
+				SiteReplies::new(tables)
+					.press(
+						self.url.to_string(),
+						text.clone(),
+						sign.click(),
+						|| Guestbook::count(self.page.clone(), text.clone()),
+					)
+					.await
+			},
+		)
+		.await?;
+		self.keep().await
+	}
+
 	/// The first open, in the world `asker` is of.
 	async fn first(asker: &AsyncEntity) -> Result<Self> {
 		let tab = asker
@@ -199,10 +231,10 @@ pub fn GuestbookPanel(
 	/// The path of the scene's [`StartDebugger`].
 	#[prop(required)]
 	start_debugger: FwdPath,
-	/// The path of the scene's [`StartSignIn`], where its user signs in.
+	/// The path of the scene's [`SignUserIn`], where its user signs in.
 	#[prop]
 	sign_in: FwdPath,
-	/// The path of the scene's [`EndSignIn`], where its user signs in.
+	/// The path of the scene's [`SignUserOut`], where its user signs in.
 	#[prop]
 	sign_out: FwdPath,
 ) -> impl Bundle {
@@ -282,7 +314,8 @@ impl GuestbookPanel {
 	}
 }
 
-/// Signs the open guestbook through its page.
+/// Signs the open guestbook through a page of its own, in a tab behind the
+/// user's, who may be writing in theirs.
 ///
 /// ```bsx
 /// <Route path="reply" {GuestbookReply}/>
@@ -298,21 +331,36 @@ pub async fn GuestbookReply(
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
 	let book = OpenBook::first(&cx.caller).await?;
-	let page = book.page.clone();
-	page.find(Guestbook::REPLY).await.type_text(&text).await?;
-	SharedSites::with_tables(&book.browser, &book.site, async move |tables| {
-		let press = {
-			let page = page.clone();
-			async move { page.click(Guestbook::SIGN).await }
-		};
-		SiteReplies::new(tables)
-			.press(book.url.to_string(), text.clone(), press, || {
-				Guestbook::count(page.clone(), text.clone())
-			})
-			.await
-	})
-	.await?;
+	let tab = Browser::open_tab(&book.browser, book.url, false).await?;
+	let id = tab.get_cloned::<Tab>().await?.id;
+	let signed = OpenBook::of(tab).await?.reply(text).await;
+	let browser = book.browser.get_cloned::<Browser>().await?;
+	browser.close(&id).await?;
+	signed?;
 	Response::see_other("/").xok()
+}
+
+/// Takes the open guestbook's site back and asks its page, held from before,
+/// where it is and to go there again, answering what each said: a test's own.
+#[action(exchange)]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(HttpMethod = HttpMethod::Post)]
+pub async fn GuestbookAfterTakingBack(
+	cx: ActionContext<RequestParts>,
+) -> Result<Response> {
+	let book = OpenBook::first(&cx.caller).await?;
+	TakeBackSite::take_back(&book.site).await?;
+	let said = |answer: Result| match answer {
+		Ok(()) => "answered".to_string(),
+		Err(err) => err.to_string(),
+	};
+	Response::ok_text(format!(
+		"asked: {}\ntaken there: {}",
+		said(book.page.current_url().await.map(|_| ())),
+		said(book.page.navigate(&book.url.to_string()).await),
+	))
+	.xok()
 }
 
 /// Tries to send what is kept of the open guestbook to another host, as no

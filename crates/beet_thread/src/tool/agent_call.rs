@@ -2,6 +2,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_router::prelude::*;
 
 /// The tool call a request serves and the agent making it, among the
 /// request's [`extensions`](Request::extensions) so middleware and a route
@@ -32,6 +33,7 @@ impl AgentCall {
 
 	/// `request` serving this call.
 	pub fn stamp(self, mut request: Request) -> Request {
+		request.extensions.insert(MadeByAgent);
 		request.extensions.insert(self);
 		request
 	}
