@@ -75,7 +75,7 @@ serde.workspace = true
 futures-lite.workspace = true
 thiserror.workspace = true
 async-lock = { workspace = true, features = ["std"] }
-async-channel.workspace = true
+async-channel = { workspace = true, features = ["std"] }
 base64.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

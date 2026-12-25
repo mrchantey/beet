@@ -201,7 +201,7 @@ pretty_env_logger = "0.5"
 futures-core = { version = "0.3", default-features = false, features = ["alloc"] }
 futures-lite = { version = "2", default-features = false, features = ["alloc"] }
 pin-project = "1"
-async-channel = "2"
+async-channel = { version = "2", default-features = false }
 async-executor = "1"
 async-fs = "2"
 async-io = "2"
