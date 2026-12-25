@@ -4,6 +4,8 @@ use crate::prelude::*;
 use bevy::app::AppExit;
 #[cfg(feature = "std")]
 use bevy::ecs::schedule::common_conditions;
+#[cfg(feature = "std")]
+use bevy::ecs::system::NonSendMarker;
 
 /// Ordering for work that must finish before process exit.
 #[cfg(feature = "std")]
@@ -29,8 +31,9 @@ impl Plugin for AppExitPlugin {
 	}
 }
 
+/// On its world's own thread, so an exit from a test is known for that test's.
 #[cfg(feature = "std")]
-fn cross_exit(mut app_ext: MessageReader<AppExit>) {
+fn cross_exit(_: NonSendMarker, mut app_ext: MessageReader<AppExit>) {
 	if let Some(exit) = app_ext.read().next() {
 		process_ext::exit(exit.exit_code());
 	}
