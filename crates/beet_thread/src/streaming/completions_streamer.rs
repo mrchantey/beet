@@ -228,14 +228,7 @@ impl PostStreamer for CompletionsStreamer {
 
 			let request = Request::post(self.model.url.as_str())
 				.with_json_body(&req_body)?;
-			let response = self
-				.model
-				.authorize(&caller, request)
-				.await?
-				.send()
-				.await?
-				.into_result()
-				.await?;
+			let response = self.model.send(&caller, request).await?;
 
 			let typed_stream: ResPartialStream = if self.stream {
 				let raw_stream = response.event_source_raw().await?;
@@ -349,11 +342,15 @@ where
 	}
 }
 
-/// Tracks accumulated tool call state across streaming chunks.
+/// What a streamed response has written so far, across its chunks.
 /// Each tool call arrives incrementally: the first chunk carries `id`
 /// and `name`, subsequent chunks append to `arguments`.
 #[derive(Debug, Clone, Default)]
 pub struct StreamAccumulator {
+	/// The text so far.
+	pub text: String,
+	/// The refusal so far.
+	pub refusal: String,
 	/// In-flight tool calls keyed by chunk index.
 	pub tool_calls: Vec<AccumulatedToolCall>,
 }
@@ -369,13 +366,15 @@ pub struct AccumulatedToolCall {
 	pub name: String,
 	/// Arguments accumulated across deltas.
 	pub arguments: String,
+	/// Whether its post has been made.
+	pub is_open: bool,
 }
 
 impl StreamAccumulator {
 	pub fn new() -> Self { Self::default() }
 
 	/// Resets state for a new response stream.
-	pub fn reset(&mut self) { self.tool_calls.clear(); }
+	pub fn reset(&mut self) { *self = default(); }
 
 	pub fn get_or_insert(&mut self, index: u32) -> &mut AccumulatedToolCall {
 		if let Some(pos) =
@@ -389,5 +388,145 @@ impl StreamAccumulator {
 			});
 			self.tool_calls.last_mut().unwrap()
 		}
+	}
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod test {
+	use super::*;
+	use crate::streaming::request_test;
+
+	/// The posts an agent makes of the streamed `chunks`, each a choice's
+	/// `delta` and `finish_reason`.
+	async fn answered(
+		chunks: impl IntoIterator<Item = (Value, Value)>,
+	) -> Vec<(PostKind, String, PostStatus)> {
+		let mut events = chunks
+			.into_iter()
+			.map(|(delta, finish_reason)| {
+				let chunk = value!({
+					"id": "chatcmpl-1", "object": "chat.completion.chunk",
+					"created": 1, "model": "model",
+					"choices": [{
+						"index": 0, "delta": delta,
+						"finish_reason": finish_reason
+					}]
+				});
+				format!("data: {}\n\n", chunk.to_json_string())
+			})
+			.collect::<String>();
+		events.push_str("data: [DONE]\n\n");
+		let url = HttpServer::spawn_test(exchange_ext::handler_async(
+			move |_: Request| {
+				let events = events.clone();
+				async move {
+					Response::ok_text(events)
+						.with_content_type(MediaType::EventStream)
+				}
+			},
+		))
+		.await;
+		let streamer = CompletionsStreamer::new(ModelDef {
+			url: url.into(),
+			..request_test::model()
+		});
+		Post::run_oneshot(children![
+			(Actor::user(), children![Post::spawn("hi")]),
+			(Actor::agent(), streamer),
+		])
+		.await
+		.unwrap()
+		.into_iter()
+		.map(|post| {
+			(
+				post.kind().clone(),
+				post.text().unwrap_or_default().to_string(),
+				post.status(),
+			)
+		})
+		.collect()
+	}
+
+	/// The delta of a call's fragment, named by the first.
+	fn call(id: &str, arguments: &str) -> Value {
+		match id.is_empty() {
+			true => value!({"tool_calls": [
+				{"index": 0, "function": {"arguments": arguments}}
+			]}),
+			false => value!({"tool_calls": [{
+				"index": 0, "id": id, "type": "function",
+				"function": {"name": "add", "arguments": arguments}
+			}]}),
+		}
+	}
+
+	#[beet_core::test]
+	async fn completes_a_finished_answer() {
+		answered([
+			(value!({"role": "assistant", "content": "Hel"}), Value::Null),
+			(value!({"content": "lo"}), Value::Null),
+			(value!({}), value!("stop")),
+		])
+		.await
+		.xpect_eq(vec![(
+			PostKind::Text,
+			"Hello".into(),
+			PostStatus::Completed,
+		)]);
+	}
+
+	#[beet_core::test]
+	async fn completes_a_refusal_as_a_refusal() {
+		answered([
+			(value!({"refusal": "I "}), Value::Null),
+			(value!({"refusal": "won't"}), Value::Null),
+			(value!({}), value!("stop")),
+		])
+		.await
+		.xpect_eq(vec![(
+			PostKind::Refusal,
+			"I won't".into(),
+			PostStatus::Completed,
+		)]);
+	}
+
+	/// A call whose arguments arrive in fragments is whole once the response
+	/// stops for it, and answered.
+	#[beet_core::test]
+	async fn gathers_a_call() {
+		let posts = answered([
+			(call("call_1", ""), Value::Null),
+			(call("", r#"{"a":"#), Value::Null),
+			(call("", "1}"), Value::Null),
+			(value!({}), value!("tool_calls")),
+		])
+		.await;
+		posts[0].clone().xpect_eq((
+			PostKind::ToolCall,
+			r#"{"a":1}"#.into(),
+			PostStatus::Completed,
+		));
+		posts[1].0.xpect_eq(PostKind::ToolOutput);
+	}
+
+	/// A response cut by its token limit leaves its text and its calls
+	/// interrupted, whatever of their arguments arrived.
+	#[beet_core::test]
+	async fn never_runs_a_cut_call() {
+		answered([
+			(value!({"content": "Adding."}), Value::Null),
+			(call("call_1", ""), Value::Null),
+			(value!({}), value!("length")),
+		])
+		.await
+		.into_iter()
+		.map(|(kind, _, status)| (kind, status))
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			(PostKind::Text, PostStatus::Interrupted),
+			(PostKind::ToolCall, PostStatus::Interrupted),
+			(PostKind::ToolOutput, PostStatus::Interrupted),
+		]);
 	}
 }

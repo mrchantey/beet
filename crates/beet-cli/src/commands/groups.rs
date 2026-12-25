@@ -91,6 +91,104 @@ pub async fn GroupsCreate(
 	make_group(&cx.world(), AtprotoSignIn::create(host), store, secret).await
 }
 
+/// Moves a group to another host, by its did or handle: everything it holds,
+/// then its did, so it is whole at exactly one of them throughout
+/// ([`PersonGroups::move_group`]). An admin of it signs in for the move
+/// alone, a session kept nowhere. Run it again to finish one that stopped.
+///
+/// ```sh
+/// beet groups/move/garden.example.com --host=https://groups.example.org --account=ada.example.com
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn GroupsMove(
+	/// The group, by its did or handle.
+	#[param(path)]
+	group: SmolStr,
+	/// The host it moves to, its https address.
+	#[param]
+	host: SmolStr,
+	/// The admin moving it, by handle or did.
+	#[param]
+	account: SmolStr,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let group = group_did(&cx, group).await?;
+	move_group(&cx.world(), AtprotoSignIn::public(account), &group, &host).await
+}
+
+/// Move `group` to `host` as the person `sign_in` signs in, saying what
+/// stayed behind.
+async fn move_group(
+	world: &AsyncWorld,
+	sign_in: AtprotoSignIn,
+	group: &Did,
+	host: &str,
+) -> Result<String> {
+	let resolver = person_resolver(world).await;
+	let session = sign_in
+		.with_scope(GroupMoveMethod::SCOPE)
+		.with_resolver(resolver.clone())
+		.login(world)
+		.await?;
+	let reference = SecretRef::new_static("SESSION");
+	let store = SecretStore::new(MemorySecretStore::default());
+	store
+		.overwrite(&reference, &session.to_secret()?, None, None)
+		.await?;
+	let person =
+		session_account(session.did, resolver.clone(), store, reference);
+	let moved = PersonGroups::new(person)
+		.with_resolver(resolver)
+		.move_group(group, host)
+		.await?;
+
+	let mut said = format!(
+		"moved {group} to {}: its members sign in again\n",
+		moved.host
+	);
+	match &moved.left {
+		Some(left) if left.is_empty() => {}
+		Some(left) => {
+			said.push_str("left behind, an invitation to be made again:\n");
+			for space in left {
+				said.push_str(&format!("{space}\n"));
+			}
+		}
+		None => said.push_str(
+			"neither host said whether its unanswered invitations came along\n",
+		),
+	}
+	said.xok()
+}
+
+/// Where a person's own documents are resolved, the network unless this
+/// world says otherwise.
+async fn person_resolver(world: &AsyncWorld) -> DidResolver {
+	world
+		.with(|world: &mut World| world.get_resource::<DidResolver>().cloned())
+		.await
+		.unwrap_or_default()
+}
+
+/// The account `did`, its session the one `store` keeps as `reference`.
+fn session_account(
+	did: Did,
+	resolver: DidResolver,
+	store: SecretStore,
+	reference: SecretRef,
+) -> Pds {
+	Pds::new(
+		XrpcPds::new(did.clone())
+			.with_resolver(resolver)
+			.with_auth(Some(AtprotoOAuth::new(
+				did,
+				StoredSecret::new(store, reference),
+			))),
+	)
+}
+
 /// Sign in to the group `sign_in` makes, keep its session in `store` and let
 /// in only who it invites, answering the tag declaring it.
 async fn make_group(
@@ -99,10 +197,7 @@ async fn make_group(
 	store: SecretStore,
 	secret: Option<SmolStr>,
 ) -> Result<String> {
-	let resolver = world
-		.with(|world: &mut World| world.get_resource::<DidResolver>().cloned())
-		.await
-		.unwrap_or_default();
+	let resolver = person_resolver(world).await;
 	let session = sign_in.with_resolver(resolver.clone()).login(world).await?;
 	let did = session.did.clone();
 	let handle = session
@@ -131,13 +226,7 @@ async fn make_group(
 			Some(SecretRoll::manual("beet atproto/login")),
 		)
 		.await?;
-	let group =
-		Pds::new(XrpcPds::new(did.clone()).with_resolver(resolver).with_auth(
-			Some(AtprotoOAuth::new(
-				did.clone(),
-				StoredSecret::new(store, reference),
-			)),
-		));
+	let group = session_account(did.clone(), resolver, store, reference);
 	let declaration = format!(
 		"<AtprotoAccount handle=\"{handle}\" did=\"{did}\" \
 		 secret=\"{secret}\" session_store=\"User\"/>"
@@ -325,6 +414,7 @@ pub async fn GroupsLeave(
 #[cfg(all(test, feature = "pds_host"))]
 mod test {
 	use super::make_group;
+	use super::move_group;
 	use crate::commands::compile::test::*;
 	use beet::prelude::*;
 
@@ -637,5 +727,42 @@ mod test {
 			.value
 			.join_policy
 			.xpect_eq(JoinPolicy::Invite);
+	}
+
+	/// A group moves to another host by its admin's sign in for that alone,
+	/// and the answer says where it is.
+	#[beet::test]
+	async fn moves_a_group() {
+		let old = TestPds::spawn(did(ADA)).await;
+		old.add_group(&did(GARDEN), &did(ADA)).await.unwrap();
+		let new = TestPds::spawn_with(did(BOB), old.plc.clone(), |options| {
+			options.handle_domains = vec!["clubs.example".into()];
+		})
+		.await;
+		for host in [&old, &new] {
+			for named in [&old, &new] {
+				host.add_service(
+					&named.host.group_service().unwrap(),
+					&named.url,
+				);
+			}
+		}
+		let mut world = crate::commands::render_world();
+		world.insert_resource(old.resolver());
+		let sign_in = AtprotoSignIn::public(did(ADA).as_str())
+			.with_pds(old.url.as_str())
+			.with_presenter(|url| Box::pin(TestPds::approve(url)));
+		let url = new.url.clone();
+		world
+			.run_async_local_then(async move |world| {
+				move_group(&world, sign_in, &did(GARDEN), &url).await
+			})
+			.await
+			.unwrap()
+			.xpect_eq(format!(
+				"moved {} to {}: its members sign in again\n",
+				did(GARDEN),
+				new.url
+			));
 	}
 }

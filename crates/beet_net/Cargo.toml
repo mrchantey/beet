@@ -33,6 +33,7 @@ std = [
 	# doc comment is its `--help` description
 	"bevy_reflect_documentation",
 	"dep:async-channel",
+	"async-channel?/std",
 	"dep:async-lock",
 	"async-lock?/std",
 	"dep:futures-lite",
@@ -69,7 +70,7 @@ sockets = ["action", "dep:sha1", "dep:base64"]
 # Tables ride `json`: rows are canonical json, hashed through `dag_cbor`, keyed
 # by default by a TID `rand` mints. Their wire is signed, hence `http_signature`.
 # a record write's token is a `Uuid`, minted by `beet_core`'s no_std `uuid_ext`
-json = ["serde", "beet_core/json", "beet_action?/json", "dag_cbor", "beet_core/rand", "beet_core/uuid", "dep:uuid", "dep:async-lock", "http_signature"]
+json = ["serde", "beet_core/json", "beet_action?/json", "dag_cbor", "beet_core/rand", "beet_core/uuid", "dep:uuid", "dep:async-channel", "dep:async-lock", "http_signature"]
 # RFC 9421 HTTP message signatures, RFC 9651 structured fields and RFC 9530
 # body digests (`HttpSignature`, `HmacSha256`, `ContentDigest`), the checks
 # webhooks are signed for beside them (`HmacSha1`, `Ed25519`), and the
@@ -327,7 +328,7 @@ send_wrapper = { workspace = true, optional = true }
 bytes.workspace = true
 # async (no_std core stream trait)
 futures-core.workspace = true
-# async (std-only)
+# async, `async-channel` and `async-lock` no_std but for their `std`
 futures-lite = { workspace = true, optional = true }
 async-channel = { workspace = true, optional = true }
 async-lock = { workspace = true, optional = true }

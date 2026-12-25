@@ -3,9 +3,11 @@ use crate::o11s::ReasoningEffort;
 use crate::prelude::*;
 use crate::streaming::messages_mapper;
 use crate::streaming::messages_mapper::MessagesPrompt;
-use crate::streaming::messages_mapper::PromptPrefix;
+use crate::streaming::messages_mapper::PrefixDigest;
 use crate::streaming::messages_reader::MessagesReader;
 use crate::streaming::messages_reader::MessagesSseStream;
+use anthropic::Client;
+use anthropic::types::beta::AnthropicBeta;
 use anthropic::types::beta::messages::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
@@ -51,20 +53,13 @@ impl IntoAction<Self> for MessagesStreamer {
 /// A request and what reading its answer needs.
 pub(crate) struct MessagesRequest {
 	pub body: Value,
-	pub prefix: PromptPrefix,
+	pub prefix_digest: PrefixDigest,
 	pub agent: ActorId,
 	pub thread: ThreadId,
 	pub read: Option<PostId>,
 }
 
 impl MessagesStreamer {
-	/// The version of the api a request is written to.
-	const VERSION: &str = "2026-10-21";
-	/// The beta retrying a refused request on another model.
-	const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
-	/// The beta dropping thinking that no longer fits, rather than refusing
-	/// the request.
-	const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 	/// The most a streamed response may write.
 	const MAX_TOKENS_STREAMED: i64 = 64_000;
 	/// The most a whole response may write, few enough that its connection is
@@ -117,7 +112,7 @@ impl MessagesStreamer {
 						query.thread_and_records(entity)?;
 					let agent = query.actor_id(entity)?;
 
-					// 1. the thread as turns
+					// 1. the thread as messages
 					let tools = query
 						.tools(entity)?
 						.into_iter()
@@ -140,13 +135,13 @@ impl MessagesStreamer {
 						prompt.push(post, response)?;
 					}
 					let prompt = prompt.render()?;
-					let prefix = prompt.prefix.clone();
+					let prefix_digest = prompt.prefix_digest.clone();
 
 					// 2. the request around them
 					let choice = query.tool_choice(entity);
 					MessagesRequest {
 						body: this.body(prompt, choice)?,
-						prefix,
+						prefix_digest,
 						agent,
 						thread: thread.id(),
 						read: records.read_through(),
@@ -164,7 +159,7 @@ impl MessagesStreamer {
 		prompt: messages_mapper::RenderedPrompt,
 		choice: Option<&ToolChoice>,
 	) -> Result<Value> {
-		let model = ClaudeModel(&self.model.model_slug);
+		let model = ClaudeModel::new(&self.model.model_slug);
 		let mut body = MessageCreateParams::new(
 			self.model.model_slug.to_string(),
 			prompt.messages,
@@ -181,15 +176,14 @@ impl MessagesStreamer {
 			body = body.tools(prompt.tools);
 			if let Some(choice) = choice {
 				body = body.tool_choice(
-					messages_mapper::tool_choice_to_messages(choice, model),
+					messages_mapper::tool_choice_to_messages(choice, &model),
 				);
 			}
 		}
-		if let Some(effort) = self.effort {
-			body = body.output_config(
-				BetaOutputConfig::new()
-					.effort(messages_mapper::reasoning_effort(effort)),
-			);
+		if let Some(effort) =
+			self.effort.and_then(|effort| model.effort(effort))
+		{
+			body = body.output_config(BetaOutputConfig::new().effort(effort));
 		}
 		if model.thinks_adaptively() {
 			let mut thinking = BetaThinkingConfigAdaptive::new()
@@ -213,16 +207,42 @@ impl MessagesStreamer {
 		body.xok()
 	}
 
-	/// The betas the request asks for.
-	fn betas(&self) -> Vec<&'static str> {
-		let model = ClaudeModel(&self.model.model_slug);
-		[
-			(model.falls_back(), Self::FALLBACK_BETA),
-			(model.binds_thinking(), Self::BINDING_BETA),
+	/// The request sending `body`, under the version of the api and the betas
+	/// it is written to.
+	fn request(&self, body: &Value) -> Result<Request> {
+		let model = ClaudeModel::new(&self.model.model_slug);
+		let betas = [
+			// retries a refused request on another model
+			(
+				model.falls_back(),
+				AnthropicBeta::ServerSideFallback2026_07_01,
+			),
+			// drops thinking that no longer fits, not refusing the request
+			(
+				model.binds_thinking(),
+				AnthropicBeta::ThinkingBindingControls2026_08_01,
+			),
 		]
 		.into_iter()
-		.filter_map(|(is_asked, beta)| is_asked.then_some(beta))
-		.collect()
+		.filter_map(|(is_asked, beta)| is_asked.then(|| beta.to_string()))
+		.collect::<Vec<_>>();
+		let mut request = Request::post(self.model.url.as_str())
+			.with_json_body(body)?
+			.with_header_raw("anthropic-version", Client::API_VERSION);
+		if !betas.is_empty() {
+			request =
+				request.with_header_raw("anthropic-beta", &betas.join(","));
+		}
+		// the api answers no page that has not said it knows its key is
+		// readable there, see [`AnthropicProvider`]
+		#[cfg(target_arch = "wasm32")]
+		{
+			request = request.with_header_raw(
+				"anthropic-dangerous-direct-browser-access",
+				"true",
+			);
+		}
+		request.xok()
 	}
 }
 
@@ -237,44 +257,21 @@ impl PostStreamer for MessagesStreamer {
 		Box::pin(async move {
 			let MessagesRequest {
 				body,
-				prefix,
+				prefix_digest,
 				agent,
 				thread,
 				read,
 			} = self.build_request(caller.clone()).await?;
 
-			let mut request = Request::post(self.model.url.as_str())
-				.with_json_body(&body)?
-				.with_header_raw("anthropic-version", Self::VERSION);
-			let betas = self.betas();
-			if !betas.is_empty() {
-				request =
-					request.with_header_raw("anthropic-beta", &betas.join(","));
-			}
-			// the api answers no page that has not said it knows its key is
-			// readable there, see [`AnthropicProvider`]
-			#[cfg(target_arch = "wasm32")]
-			{
-				request = request.with_header_raw(
-					"anthropic-dangerous-direct-browser-access",
-					"true",
-				);
-			}
-			let response = self
-				.model
-				.authorize(&caller, request)
-				.await?
-				.send()
-				.await?
-				.into_result()
-				.await?;
+			let request = self.request(&body)?;
+			let response = self.model.send(&caller, request).await?;
 
-			let reader = MessagesReader::new(&self.model, prefix);
+			let reader = MessagesReader::new(&self.model, prefix_digest);
 			let typed_stream: ResPartialStream = if self.stream {
 				let raw_stream = response.event_source_raw().await?;
 				Box::pin(MessagesSseStream::new(raw_stream, reader))
 			} else {
-				let message = response.json::<Value>().await?;
+				let message = response.json::<BetaMessage>().await?;
 				trace!("Received full messages response: {message:#?}");
 				Box::pin(futures_lite::stream::once(
 					reader.read_whole(&message),
@@ -337,7 +334,7 @@ mod test {
 						futures_lite::stream::iter(sse(&events)),
 						MessagesReader::new(
 							&self.streamer.model,
-							request.prefix,
+							request.prefix_digest,
 						),
 					)),
 				)
@@ -360,7 +357,7 @@ mod test {
 			.collect()
 	}
 
-	/// The model page's own sizes.
+	/// Claude Sonnet 5.6, which takes everything the api offers.
 	fn sonnet() -> MessagesStreamer { AnthropicProvider::claude_sonnet_5_6() }
 
 	/// A window of Ann and Claude, whose tools are `add` and a `boom` that
@@ -956,6 +953,29 @@ data: {"type": "message_stop"}
 		status.xpect_eq(PostStatus::Interrupted);
 	}
 
+	/// A text the answer went on from is finished, whatever cut the thinking
+	/// after it.
+	#[beet_core::test]
+	async fn keeps_a_text_before_cut_thinking() {
+		let mut chat = Chat::new(sonnet(), [answer(
+			"msg_1",
+			[text("One."), thinking("And", "EqQB")],
+			ended("max_tokens"),
+		)])
+		.await;
+		chat.say(ANN, "count");
+		chat.turn().await;
+		chat.claude_posts()
+			.into_iter()
+			.filter(|(kind, ..)| kind == &PostKind::Text)
+			.map(|(_, text, status)| (text, status))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				("One.".to_string(), PostStatus::Completed),
+				(String::new(), PostStatus::Interrupted),
+			]);
+	}
+
 	/// Thinking the api would not show is sent back as it came.
 	#[beet_core::test]
 	async fn returns_redacted_thinking() {
@@ -998,6 +1018,7 @@ data: {"type": "message_stop"}
 		messages(&chat.request(sonnet()).await)[2]
 			.to_json_string()
 			.xpect_contains("are not JSON")
+			.xpect_contains(r#"They were: {\"a\": 1"#)
 			.xpect_contains(r#""is_error":true"#);
 	}
 
@@ -1029,8 +1050,8 @@ data: {"type": "message_stop"}
 	}
 
 	/// Where another model takes a refused answer over, what each wrote names
-	/// it, and the handover goes back in its place without the first model's
-	/// thinking or calls.
+	/// it, and the change goes back in its place without the first model's
+	/// thinking or calls, none of which are run.
 	#[beet_core::test]
 	async fn records_which_model_answered() {
 		let mut chat = Chat::new(sonnet(), [answer(
@@ -1050,8 +1071,9 @@ data: {"type": "message_stop"}
 				),
 				thinking("Go on.", "EqQC"),
 				text(" with bounds checks."),
+				call("toolu_2", "add", r#"{"a": 2}"#),
 			],
-			ended("end_turn"),
+			ended("tool_use"),
 		)])
 		.await;
 		chat.say(ANN, "how?");
@@ -1067,6 +1089,26 @@ data: {"type": "message_stop"}
 		};
 		model("Start").xpect_eq("claude-sonnet-5-6");
 		model(" with bounds checks.").xpect_eq("claude-sonnet-5");
+		let change = records
+			.posts()
+			.iter()
+			.find_map(|post| post.log::<ModelChanged>())
+			.unwrap();
+		(change.from.as_str(), change.to.as_str())
+			.xpect_eq(("claude-sonnet-5-6", "claude-sonnet-5"));
+		chat.claude_posts()
+			.into_iter()
+			.filter(|(kind, ..)| {
+				matches!(kind, PostKind::ToolCall | PostKind::ToolOutput)
+			})
+			.map(|(kind, _, status)| (kind, status))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				(PostKind::ToolCall, PostStatus::Interrupted),
+				(PostKind::ToolCall, PostStatus::Completed),
+				(PostKind::ToolOutput, PostStatus::Interrupted),
+				(PostKind::ToolOutput, PostStatus::Completed),
+			]);
 		chat.say(ANN, "thanks");
 		let messages = messages(&chat.request(sonnet()).await);
 		messages.len().xpect_eq(3);
@@ -1083,8 +1125,14 @@ data: {"type": "message_stop"}
 					"trigger": {"type": "refusal", "category": "cyber"}
 				},
 				{"type": "thinking", "thinking": "Go on.", "signature": "EqQC"},
-				{"type": "text", "text": " with bounds checks."}
+				{"type": "text", "text": " with bounds checks."},
+				{"type": "tool_use", "id": "toolu_2", "name": "add", "input": {"a": 2}}
 			]));
+		messages[2]
+			.to_json_string()
+			.xpect_contains("toolu_2")
+			.xnot()
+			.xpect_contains("toolu_1");
 	}
 
 	/// An error partway through, or a stream that stops before its answer
@@ -1214,6 +1262,99 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 			"type": "image",
 			"source": {"type": "url", "url": "https://example.com/cat.png"}
 		}));
+	}
+
+	/// A tool's files go within its result, an empty text as the line naming
+	/// it: the api refuses an empty text block.
+	#[beet_core::test]
+	async fn sends_a_tools_files_within_its_result() {
+		let mut chat = Chat::new(sonnet(), []).await;
+		let thread = chat.thread();
+		chat.say(ANN, "look");
+		let look = chat.push(AgentPost::new_function_call(
+			CLAUDE,
+			thread,
+			"look",
+			"toolu_1",
+			"{}",
+			PostStatus::Completed,
+		));
+		let file = |media_type: MediaType, bytes: &str, stem: &str| {
+			(
+				MediaBytes::new(media_type, bytes.as_bytes().to_vec()),
+				Some(stem.to_string()),
+			)
+		};
+		chat.push(AgentPost::new_function_call_output_files(
+			CLAUDE,
+			thread,
+			look,
+			"toolu_1",
+			"",
+			vec![
+				file(MediaType::Png, "cat", "cat"),
+				file(MediaType::Markdown, "", "empty"),
+				file(MediaType::Png, &"x".repeat(8_000_000), "vast"),
+			],
+			PostStatus::Completed,
+		));
+		let request = chat.request(sonnet()).await;
+		let messages = messages(&request);
+		let result = messages
+			.last()
+			.unwrap()
+			.field("content")
+			.unwrap()
+			.as_list()
+			.unwrap()[0]
+			.clone();
+		let content = result.field("content").unwrap().as_list().unwrap();
+		content.len().xpect_eq(2);
+		content[0]
+			.to_json_string()
+			.xpect_contains("cat.png")
+			.xpect_contains("empty.md")
+			.xpect_contains("vast.png");
+		content[1].clone().xpect_eq(value!({
+			"type": "image",
+			"source": {"type": "base64", "data": "Y2F0", "media_type": "image/png"}
+		}));
+	}
+
+	/// Each model is sent what its own pages say it takes.
+	#[beet_core::test]
+	async fn sends_each_model_what_it_takes() {
+		let mut chat = Chat::new(sonnet(), []).await;
+		chat.say(ANN, "hi");
+		for (model, thinks, effort) in [
+			("claude-opus-4-7", true, Some("xhigh")),
+			("claude-sonnet-4-6", true, Some("high")),
+			("claude-haiku-4-5", false, None),
+			("claude-to-come", false, Some("xhigh")),
+		] {
+			let mut streamer =
+				sonnet().with_reasoning_effort(ReasoningEffort::Xhigh);
+			streamer.model.model_slug = model.into();
+			let request = chat.request(streamer).await;
+			request.get("thinking").is_some().xpect_eq(thinks);
+			request
+				.get("output_config")
+				.map(|config| config.field("effort").unwrap().clone())
+				.xpect_eq(effort.map(Value::from));
+			request.get("fallbacks").is_none().xpect_true();
+		}
+	}
+
+	/// A page says it knows its key is readable, which the api asks of it.
+	#[cfg(target_arch = "wasm32")]
+	#[beet_core::test]
+	fn a_page_says_its_key_is_readable() {
+		sonnet()
+			.request(&Value::Null)
+			.unwrap()
+			.headers
+			.first_raw("anthropic-dangerous-direct-browser-access")
+			.xpect_eq(Some("true"));
 	}
 
 	/// The request as it is sent, its answer read whole and streamed, and an
@@ -1355,7 +1496,7 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 	#[beet_core::test]
 	fn reads_a_whole_response() {
 		let partial = MessagesReader::new(&sonnet().model, default())
-			.read_whole(&Value::parse_json(WHOLE).unwrap())
+			.read_whole(&json_ext::from_str(WHOLE).unwrap())
 			.unwrap();
 		partial
 			.model_slug
@@ -1376,6 +1517,27 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 					.into(),
 				logprobs: Vec::new(),
 			});
+	}
+
+	/// A streamed count left out or null stays as the response began with it.
+	#[beet_core::test]
+	fn keeps_a_streamed_cached_count() {
+		let mut reader = MessagesReader::new(&sonnet().model, default());
+		let mut usage = None;
+		for event in [
+			r#"{"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant", "content": [], "model": "claude-sonnet-5-6", "stop_reason": null, "stop_sequence": null, "usage": {"input_tokens": 12, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 100, "output_tokens": 1}}}"#,
+			r#"{"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"input_tokens": 12, "cache_read_input_tokens": null, "output_tokens": 15}}"#,
+			r#"{"type": "message_stop"}"#,
+		] {
+			usage = reader.read(event).unwrap().unwrap().token_usage;
+		}
+		usage.xpect_eq(Some(TokenUsage {
+			input_tokens: 412,
+			output_tokens: 15,
+			total_tokens: 427,
+			cached_input_tokens: Some(300),
+			reasoning_tokens: None,
+		}));
 	}
 
 	/// The streaming page's own thinking example, the usage it elides filled
@@ -1402,8 +1564,10 @@ data: {"type": "error", "error": {"type": "overloaded_error", "message": "Overlo
 			);
 		}
 		reader.is_done().xpect_true();
-		let PartialContent::Reasoning { text, replay } =
-			posts.pop().unwrap().content
+		let PartialContent::ReasoningContent {
+			text,
+			replay: Some(replay),
+		} = posts.pop().unwrap().content
 		else {
 			panic!("the thinking was not kept");
 		};

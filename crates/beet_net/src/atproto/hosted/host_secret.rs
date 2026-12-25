@@ -33,6 +33,10 @@ pub enum HostSecretUse {
 	Email,
 	/// Naming who something was tried on.
 	Tries,
+	/// Sealing what a browser holds of someone another host keeps.
+	Visitor,
+	/// Hashing the token a group moving away is pulled with.
+	ExportToken,
 }
 
 impl HostSecretUse {
@@ -44,6 +48,8 @@ impl HostSecretUse {
 			Self::DpopNonce => b"beet pds dpop nonce",
 			Self::Email => b"beet pds email",
 			Self::Tries => b"beet pds tries",
+			Self::Visitor => b"beet pds visitor",
+			Self::ExportToken => b"beet pds export token",
 		}
 	}
 }

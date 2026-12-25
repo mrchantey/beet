@@ -3,8 +3,8 @@
 //! [`MessagesReader`](super::messages_reader::MessagesReader).
 //!
 //! The api takes alternating user and assistant messages rather than a list
-//! of posts, so a [`MessagesPrompt`] gathers the posts of a thread into turns
-//! and then renders them:
+//! of posts, so a [`MessagesPrompt`] gathers the posts of a thread into
+//! [`PromptMessage`]s and then renders them:
 //!
 //! - **System.** The system and developer posts before anyone speaks are the
 //!   request's `system`. A later one is a system message where the model reads
@@ -13,12 +13,11 @@
 //!   message opening with them, a failed one marked `is_error`. A call left
 //!   without an output is answered as cut short, since the api refuses it
 //!   otherwise.
-//! - **Turns.** No request opens or ends on an assistant message: where an
+//! - **Alternation.** No request opens or ends on an assistant message: where an
 //!   agent speaks first or twice in a row, [`CONTINUE`] stands before it.
 //! - **Thinking.** A `reasoning` post is sent back to the model it was asked
-//!   of alone, and only behind the exact prefix it was written after
-//!   ([`PromptPrefix`]).
-use crate::o11s::ReasoningEffort;
+//!   of alone, and only behind exactly what it was written after
+//!   ([`PrefixDigest`]).
 use crate::prelude::*;
 use anthropic::types::beta::messages::*;
 use beet_core::prelude::*;
@@ -30,39 +29,38 @@ pub const CONTINUE: &str = "<system>Nothing has been posted since.</system>";
 // Prompt
 // ═══════════════════════════════════════════════════════════════════════
 
-/// The posts of a thread as the turns of a Messages request, read by one
-/// agent.
+/// The posts of a thread as the messages of a request, read by one agent.
 pub(crate) struct MessagesPrompt<'a> {
 	agent: &'a ActorId,
 	model: &'a ModelDef,
 	blobs: &'a RequestBlobs,
 	system: Vec<String>,
 	tools: Vec<BetaToolUnion>,
-	turns: Vec<Turn>,
+	messages: Vec<PromptMessage>,
 	/// The id each call is sent under, by its post.
 	calls: HashMap<PostId, String>,
 	/// Each call's output, by the id the call is sent under.
 	outputs: HashMap<String, BetaToolResultBlockParam>,
-	/// The response the last assistant turn is part of.
+	/// The response the last assistant message holds.
 	response: Option<SmolStr>,
 	/// Whether anyone has spoken, which ends the request's `system`.
 	is_opened: bool,
 }
 
-/// One or more messages of a role, gathered from the posts in a row that
-/// have it.
-enum Turn {
+/// One message of the request before it is rendered, gathered from posts in a
+/// row of one role, an assistant's holding one response alone.
+enum PromptMessage {
 	User(Vec<BetaContentBlockParam>),
-	/// Instructions given partway through.
+	/// Instructions given partway through the thread.
 	System(Vec<String>),
 	Assistant(Vec<Said>),
 }
 
-/// One block of an assistant turn.
+/// One block of an assistant message.
 enum Said {
 	Text(String),
 	Call(BetaToolUseBlockParam),
-	Replay(ReasoningReplay),
+	Replay(PostReplay),
 }
 
 /// A request's parts, rendered from a [`MessagesPrompt`].
@@ -70,8 +68,8 @@ pub(crate) struct RenderedPrompt {
 	pub system: Vec<BetaTextBlockParam>,
 	pub tools: Vec<BetaToolUnion>,
 	pub messages: Vec<BetaMessageParam>,
-	/// The prefix the answer is written behind.
-	pub prefix: PromptPrefix,
+	/// The digest of all of it, which the answer is written behind.
+	pub prefix_digest: PrefixDigest,
 }
 
 impl<'a> MessagesPrompt<'a> {
@@ -86,7 +84,7 @@ impl<'a> MessagesPrompt<'a> {
 			blobs,
 			system: default(),
 			tools: default(),
-			turns: default(),
+			messages: default(),
 			calls: default(),
 			outputs: default(),
 			response: None,
@@ -94,9 +92,14 @@ impl<'a> MessagesPrompt<'a> {
 		}
 	}
 
-	/// Open the request's `system` with `instructions`.
+	/// Open the request's `system` with `instructions`, if any: the api
+	/// refuses an empty text block.
 	pub fn with_instructions(mut self, instructions: Option<&str>) -> Self {
-		self.system.extend(instructions.map(str::to_string));
+		self.system.extend(
+			instructions
+				.filter(|text| !text.trim().is_empty())
+				.map(str::to_string),
+		);
 		self
 	}
 
@@ -139,6 +142,10 @@ impl<'a> MessagesPrompt<'a> {
 			post.actor.kind(),
 			ActorKind::System | ActorKind::Developer
 		);
+		if let Some(replay) = post.post.replay() {
+			self.say(Said::Replay(replay), response);
+			return Ok(());
+		}
 		let agent_post = post.post.as_agent_post().ok_or_else(|| {
 			bevyhow!("log post {} is no model input", post.post.id())
 		})?;
@@ -168,16 +175,9 @@ impl<'a> MessagesPrompt<'a> {
 					Some(FileBlock::Text(text)) => {
 						self.push_text(&post, &text, response)
 					}
-					Some(block) => {
-						self.push_file(&post, &line, block.into_content())
-					}
+					Some(block) => self.push_file(&post, &line, block.into()),
 					None => self.push_text(&post, &line, response),
 				}
-			}
-			AgentPost::ReasoningContent(_)
-				if let Some(replay) = post.post.replay() =>
-			{
-				self.say(Said::Replay(replay), response);
 			}
 			AgentPost::Text(view)
 			| AgentPost::Refusal(view)
@@ -212,9 +212,13 @@ impl<'a> MessagesPrompt<'a> {
 				self.system.push(text.to_string())
 			}
 			ActorKind::System | ActorKind::Developer => {
-				match self.turns.last_mut() {
-					Some(Turn::System(texts)) => texts.push(text.to_string()),
-					_ => self.turns.push(Turn::System(vec![text.to_string()])),
+				match self.messages.last_mut() {
+					Some(PromptMessage::System(texts)) => {
+						texts.push(text.to_string())
+					}
+					_ => self
+						.messages
+						.push(PromptMessage::System(vec![text.to_string()])),
 				}
 			}
 			_ if post.actor_id() == self.agent => {
@@ -272,7 +276,7 @@ impl<'a> MessagesPrompt<'a> {
 			block = block.is_error(true);
 		} else {
 			for file in self.carried(post) {
-				block = block.add_block(file.into_output());
+				block = block.add_block(file);
 			}
 		}
 		self.outputs.insert(call, block);
@@ -306,27 +310,29 @@ impl<'a> MessagesPrompt<'a> {
 
 	fn hear_files(&mut self, post: &Post) {
 		for file in self.carried(post) {
-			self.hear(file.into_content());
+			self.hear(file.into());
 		}
 	}
 
 	fn hear(&mut self, block: BetaContentBlockParam) {
-		match self.turns.last_mut() {
-			Some(Turn::User(blocks)) => blocks.push(block),
-			_ => self.turns.push(Turn::User(vec![block])),
+		match self.messages.last_mut() {
+			Some(PromptMessage::User(blocks)) => blocks.push(block),
+			_ => self.messages.push(PromptMessage::User(vec![block])),
 		}
 	}
 
-	/// Append a block of the agent's own, a turn of its own for each
+	/// Append a block of the agent's own, a message of its own for each
 	/// response: the request a response answered ended before it.
 	fn say(&mut self, said: Said, response: Option<&str>) {
 		let is_new = response.is_some() && self.response.as_deref() != response;
 		if let Some(response) = response {
 			self.response = Some(response.into());
 		}
-		match self.turns.last_mut() {
-			Some(Turn::Assistant(items)) if !is_new => items.push(said),
-			_ => self.turns.push(Turn::Assistant(vec![said])),
+		match self.messages.last_mut() {
+			Some(PromptMessage::Assistant(items)) if !is_new => {
+				items.push(said)
+			}
+			_ => self.messages.push(PromptMessage::Assistant(vec![said])),
 		}
 	}
 }
@@ -348,30 +354,30 @@ impl MessagesPrompt<'_> {
 			.into_iter()
 			.map(BetaTextBlockParam::new)
 			.collect::<Vec<_>>();
-		let mut prefix = PromptPrefix::default();
-		prefix.push(&system)?;
-		prefix.push(&self.tools)?;
+		let mut prefix_digest = PrefixDigest::default();
+		prefix_digest.push(&system)?;
+		prefix_digest.push(&self.tools)?;
 		let mut messages = Vec::new();
-		let mut turns = self.turns.into_iter().peekable();
-		while let Some(turn) = turns.next() {
-			let message = match turn {
-				Turn::User(mut content) => {
-					// a system turn settled into a note stands beside another
-					while let Some(Turn::User(more)) =
-						turns.next_if(|turn| matches!(turn, Turn::User(_)))
+		let mut gathered = self.messages.into_iter().peekable();
+		while let Some(message) = gathered.next() {
+			let message = match message {
+				PromptMessage::User(mut content) => {
+					// a system message settled into a note stands beside another
+					while let Some(PromptMessage::User(more)) = gathered
+						.next_if(|next| matches!(next, PromptMessage::User(_)))
 					{
 						content.extend(more);
 					}
-					prefix.push_message("user", &content)?;
+					prefix_digest.push_message("user", &content)?;
 					BetaMessageParam::User(BetaUserMessageParam::new(content))
 				}
-				Turn::System(texts) => {
+				PromptMessage::System(texts) => {
 					let content = texts
 						.into_iter()
 						.map(BetaTextBlockParam::new)
 						.collect::<Vec<_>>();
-					prefix.push("system")?;
-					prefix.push(&content)?;
+					prefix_digest.push("system")?;
+					prefix_digest.push(&content)?;
 					BetaMessageParam::System(BetaSystemMessageParam::new(
 						content
 							.into_iter()
@@ -379,8 +385,8 @@ impl MessagesPrompt<'_> {
 							.collect::<Vec<_>>(),
 					))
 				}
-				Turn::Assistant(said) => {
-					prefix.push(ASSISTANT)?;
+				PromptMessage::Assistant(said) => {
+					prefix_digest.push(ASSISTANT)?;
 					let mut content = Vec::new();
 					for said in said {
 						let block = match said {
@@ -391,14 +397,15 @@ impl MessagesPrompt<'_> {
 							Said::Replay(replay) => {
 								let block = param_of(&replay.block)?;
 								if is_thinking(&block)
-									&& replay.prefix != prefix.digest()
+									&& replay.prefix_digest
+										!= prefix_digest.as_str()
 								{
 									continue;
 								}
 								block
 							}
 						};
-						prefix.push(&block)?;
+						prefix_digest.push(&block)?;
 						content.push(block);
 					}
 					BetaMessageParam::Assistant(BetaAssistantMessageParam::new(
@@ -412,23 +419,23 @@ impl MessagesPrompt<'_> {
 			system,
 			tools: self.tools,
 			messages,
-			prefix,
+			prefix_digest,
 		}
 		.xok()
 	}
 
-	/// Leave out of each response what its model is not sent back: another
-	/// model's reasoning, all but the text before a refusal another model
+	/// Leave out of each response what its model is not sent back: what
+	/// another model was asked for, all but the text before a refusal another model
 	/// took over from, and reasoning nothing follows.
 	fn settle_responses(&mut self) {
-		for turn in &mut self.turns {
-			let Turn::Assistant(said) = turn else {
+		for message in &mut self.messages {
+			let PromptMessage::Assistant(said) = message else {
 				continue;
 			};
 			said.retain(|said| match said {
 				Said::Replay(replay) => {
 					replay.provider_slug == self.model.provider_slug
-						&& replay.model_slug == self.model.model_slug
+						&& replay.requested_model_slug == self.model.model_slug
 				}
 				_ => true,
 			});
@@ -446,14 +453,15 @@ impl MessagesPrompt<'_> {
 	}
 
 	/// Put the outputs of each response's calls right after it, one it lacks
-	/// answered as cut short, and gather the neighbors a turn left empty
+	/// answered as cut short, and gather the neighbors a message left empty
 	/// stood between.
 	fn settle_outputs(&mut self) {
-		let mut settled = Vec::<Turn>::with_capacity(self.turns.len());
-		for turn in std::mem::take(&mut self.turns) {
-			let outputs = match &turn {
-				Turn::Assistant(said) if said.is_empty() => continue,
-				Turn::Assistant(said) => said
+		let mut settled =
+			Vec::<PromptMessage>::with_capacity(self.messages.len());
+		for message in std::mem::take(&mut self.messages) {
+			let outputs = match &message {
+				PromptMessage::Assistant(said) if said.is_empty() => continue,
+				PromptMessage::Assistant(said) => said
 					.iter()
 					.filter_map(|said| match said {
 						Said::Call(call) => Some(call),
@@ -468,36 +476,42 @@ impl MessagesPrompt<'_> {
 					.collect::<Vec<_>>(),
 				_ => Vec::new(),
 			};
-			match (settled.last_mut(), turn) {
-				(Some(Turn::User(blocks)), Turn::User(more)) => {
-					blocks.extend(more)
-				}
-				(Some(Turn::System(texts)), Turn::System(more)) => {
-					texts.extend(more)
-				}
-				(_, turn) => settled.push(turn),
+			match (settled.last_mut(), message) {
+				(
+					Some(PromptMessage::User(blocks)),
+					PromptMessage::User(more),
+				) => blocks.extend(more),
+				(
+					Some(PromptMessage::System(texts)),
+					PromptMessage::System(more),
+				) => texts.extend(more),
+				(_, message) => settled.push(message),
 			}
 			if !outputs.is_empty() {
-				settled.push(Turn::User(outputs));
+				settled.push(PromptMessage::User(outputs));
 			}
 		}
-		self.turns = settled;
+		self.messages = settled;
 	}
 
-	/// Turn each system turn the api would refuse where it stands into a
+	/// Turn each system message the api would refuse where it stands into a
 	/// note: it takes one only after a user message and before an answer.
 	fn settle_system(&mut self) {
-		let reads = ClaudeModel(&self.model.model_slug).reads_system_messages();
-		for index in 0..self.turns.len() {
-			let stands =
-				reads
-					&& index > 0 && matches!(self.turns[index - 1], Turn::User(_))
-					&& matches!(
-						self.turns.get(index + 1),
-						None | Some(Turn::Assistant(_))
-					);
-			if !stands && let Turn::System(texts) = &self.turns[index] {
-				self.turns[index] = Turn::User(
+		let reads =
+			ClaudeModel::new(&self.model.model_slug).reads_system_messages();
+		for index in 0..self.messages.len() {
+			let stands = reads
+				&& index > 0 && matches!(
+				self.messages[index - 1],
+				PromptMessage::User(_)
+			) && matches!(
+				self.messages.get(index + 1),
+				None | Some(PromptMessage::Assistant(_))
+			);
+			if !stands
+				&& let PromptMessage::System(texts) = &self.messages[index]
+			{
+				self.messages[index] = PromptMessage::User(
 					texts
 						.iter()
 						.map(|text| {
@@ -514,21 +528,22 @@ impl MessagesPrompt<'_> {
 	/// Say [`CONTINUE`] before each answer nothing was said before, the one
 	/// this request asks for included.
 	fn settle_ends(&mut self) {
-		let mut settled = Vec::with_capacity(self.turns.len() + 1);
+		let mut settled = Vec::with_capacity(self.messages.len() + 1);
 		let mut is_heard = false;
-		let filler = || Turn::User(vec![BetaContentBlockParam::text(CONTINUE)]);
-		for turn in std::mem::take(&mut self.turns) {
-			let is_answer = matches!(turn, Turn::Assistant(_));
+		let filler =
+			|| PromptMessage::User(vec![BetaContentBlockParam::text(CONTINUE)]);
+		for message in std::mem::take(&mut self.messages) {
+			let is_answer = matches!(message, PromptMessage::Assistant(_));
 			if is_answer && !is_heard {
 				settled.push(filler());
 			}
 			is_heard = !is_answer;
-			settled.push(turn);
+			settled.push(message);
 		}
 		if !is_heard {
 			settled.push(filler());
 		}
-		self.turns = settled;
+		self.messages = settled;
 	}
 }
 
@@ -540,19 +555,19 @@ impl Said {
 	}
 }
 
-/// The role a prefix opens an answer with.
+/// The role an answer opens with.
 const ASSISTANT: &str = "assistant";
 
 /// A digest of everything a request holds up to a point, as the api compares
 /// it: the `system`, the tools and every message, a response's own blocks
-/// before the point included. Two prefixes of one digest are the same
-/// conversation, so thinking written behind one still stands behind the
+/// before the point included. Two requests of one digest hold the same
+/// conversation up to it, so thinking written behind one still stands behind the
 /// other.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct PromptPrefix(SmolStr);
+pub(crate) struct PrefixDigest(SmolStr);
 
-impl PromptPrefix {
-	pub fn digest(&self) -> &str { &self.0 }
+impl PrefixDigest {
+	pub fn as_str(&self) -> &str { &self.0 }
 
 	/// Extend it with `part`.
 	fn push<T: ?Sized + Serialize>(&mut self, part: &T) -> Result {
@@ -575,14 +590,14 @@ impl PromptPrefix {
 	}
 
 	/// The digest the block after `answered` is written behind, in the answer
-	/// to a request of this prefix.
+	/// to the request of this one.
 	pub fn answered(
 		&self,
 		answered: &[BetaContentBlockParam],
 	) -> Result<SmolStr> {
-		let mut prefix = self.clone();
-		prefix.push_message(ASSISTANT, answered)?;
-		prefix.0.xok()
+		let mut prefix_digest = self.clone();
+		prefix_digest.push_message(ASSISTANT, answered)?;
+		prefix_digest.0.xok()
 	}
 }
 
@@ -593,52 +608,59 @@ impl PromptPrefix {
 /// A carried file as the api takes it: an image or a PDF as itself, a text
 /// file as its text.
 enum FileBlock {
-	Image(BetaImageBlockParamSource),
-	Pdf(BetaBase64PdfSource, String),
+	Image(BetaImageBlockParam),
+	Pdf(BetaRequestDocumentBlock),
 	Text(String),
 }
 
 impl FileBlock {
+	/// The most an image may weigh once encoded, more refusing every request
+	/// that holds it.
+	const MAX_IMAGE_BYTES: usize = 10_000_000;
+
 	/// The block carrying `file`, `None` for one not carried or that the api
-	/// takes no bytes of, which reads as its line.
+	/// takes no bytes of, ie an empty text, which reads as its line.
 	fn of(file: &RequestFile) -> Option<Self> {
 		let (file, bytes) = file.carried()?;
 		let media_type = file.media_type();
-		let encode =
-			|| base64::Engine::encode(&base64::prelude::BASE64_STANDARD, bytes);
 		if let Some(image) = image_type(&media_type) {
-			Self::Image(BetaImageBlockParamSource::base64(encode(), image))
-				.xsome()
+			// base64 writes four bytes for every three
+			(bytes.len().div_ceil(3) * 4 <= Self::MAX_IMAGE_BYTES).then(|| {
+				Self::Image(BetaImageBlockParam::from_bytes(bytes, image))
+			})
 		} else if media_type == MediaType::Pdf {
-			Self::Pdf(BetaBase64PdfSource::new(encode()), file.filename())
-				.xsome()
+			Self::Pdf(
+				BetaRequestDocumentBlock::from_pdf_bytes(bytes)
+					.title(file.filename()),
+			)
+			.xsome()
 		} else if media_type.is_text() {
-			let text = std::str::from_utf8(bytes).ok()?;
-			Self::Text(ModelText::said(text)).xsome()
+			std::str::from_utf8(bytes)
+				.ok()
+				.filter(|text| !text.trim().is_empty())
+				.map(|text| Self::Text(ModelText::said(text)))
 		} else {
 			None
 		}
 	}
+}
 
-	fn into_content(self) -> BetaContentBlockParam {
-		match self {
-			Self::Image(source) => BetaContentBlockParam::image(source),
-			Self::Pdf(source, title) => {
-				BetaRequestDocumentBlock::new(source).title(title).into()
-			}
-			Self::Text(text) => BetaContentBlockParam::text(text),
+impl From<FileBlock> for BetaContentBlockParam {
+	fn from(file: FileBlock) -> Self {
+		match file {
+			FileBlock::Image(block) => block.into(),
+			FileBlock::Pdf(block) => block.into(),
+			FileBlock::Text(text) => Self::text(text),
 		}
 	}
+}
 
-	fn into_output(self) -> BetaToolResultBlockParamContentItem {
-		match self {
-			Self::Image(source) => {
-				BetaToolResultBlockParamContentItem::image(source)
-			}
-			Self::Pdf(source, title) => {
-				BetaRequestDocumentBlock::new(source).title(title).into()
-			}
-			Self::Text(text) => BetaToolResultBlockParamContentItem::text(text),
+impl From<FileBlock> for BetaToolResultBlockParamContentItem {
+	fn from(file: FileBlock) -> Self {
+		match file {
+			FileBlock::Image(block) => block.into(),
+			FileBlock::Pdf(block) => block.into(),
+			FileBlock::Text(text) => Self::text(text),
 		}
 	}
 }
@@ -648,10 +670,12 @@ impl FileBlock {
 fn url_block(view: &UrlView) -> Option<BetaContentBlockParam> {
 	let media_type = view.media_type();
 	if image_type(&media_type).is_some() {
-		BetaContentBlockParam::image(BetaImageBlockParamSource::url(view.url()))
+		BetaImageBlockParam::from_url(view.url())
+			.xinto::<BetaContentBlockParam>()
 			.xsome()
 	} else if media_type == MediaType::Pdf {
-		BetaContentBlockParam::document(BetaUrlPdfSource::new(view.url()))
+		BetaRequestDocumentBlock::from_pdf_url(view.url())
+			.xinto::<BetaContentBlockParam>()
 			.xsome()
 	} else {
 		None
@@ -674,13 +698,12 @@ fn image_type(
 	.xsome()
 }
 
-/// The output of a call that was never run.
+/// The output of a call that has none.
 fn cut_short(call: &BetaToolUseBlockParam) -> BetaToolResultBlockParam {
 	BetaToolResultBlockParam::new(call.id.clone())
-		.add_block(BetaToolResultBlockParamContentItem::text(format!(
-			"Function call interrupted '{}': it was cut short before it ran",
-			call.name
-		)))
+		.add_block(BetaToolResultBlockParamContentItem::text(
+			FunctionCallView::interrupted_output(&call.name),
+		))
 		.is_error(true)
 }
 
@@ -704,12 +727,12 @@ pub(crate) fn param_of(block: &Value) -> Result<BetaContentBlockParam> {
 	block.clone().into_serde()
 }
 
-/// The `type` of a block or event.
+/// The `type` of a block.
 pub(crate) fn kind_of(value: &Value) -> Option<&str> {
 	value.get("type")?.as_str().ok()
 }
 
-/// Whether `block` is bound to the prefix it was written behind.
+/// Whether `block` is bound to what it was written behind.
 pub(crate) fn is_thinking(block: &BetaContentBlockParam) -> bool {
 	matches!(
 		block,
@@ -758,12 +781,12 @@ pub fn tool_to_messages_tool(
 /// allowed tools allows them all.
 pub(crate) fn tool_choice_to_messages(
 	choice: &ToolChoice,
-	model: ClaudeModel,
+	model: &ClaudeModel,
 ) -> BetaToolChoice {
 	match choice {
 		ToolChoice::None => BetaToolChoiceNone::new().into(),
 		ToolChoice::RequiredAny | ToolChoice::RequiredList(_)
-			if !model.takes_forced_tools() =>
+			if model.refuses_forced_tools() =>
 		{
 			BetaToolChoiceAuto::new().into()
 		}
@@ -777,16 +800,5 @@ pub(crate) fn tool_choice_to_messages(
 		ToolChoice::Auto | ToolChoice::AutoList(_) => {
 			BetaToolChoiceAuto::new().into()
 		}
-	}
-}
-
-/// Maps a [`ReasoningEffort`] to the api's. Its models cannot all stop
-/// thinking, so [`ReasoningEffort::None`] is the lowest they take.
-pub fn reasoning_effort(effort: ReasoningEffort) -> BetaEffortLevel {
-	match effort {
-		ReasoningEffort::None | ReasoningEffort::Low => BetaEffortLevel::Low,
-		ReasoningEffort::Medium => BetaEffortLevel::Medium,
-		ReasoningEffort::High => BetaEffortLevel::High,
-		ReasoningEffort::Xhigh => BetaEffortLevel::XHigh,
 	}
 }

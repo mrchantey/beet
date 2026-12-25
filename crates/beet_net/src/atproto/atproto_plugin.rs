@@ -32,7 +32,8 @@ impl Plugin for AtprotoPlugin {
 		#[cfg(feature = "pds_host")]
 		app.install_types::<(ServePds, PdsVerbs, AccountVerbs)>()
 			.register_type::<PersonAccount>()
-			.register_type::<PdsService>();
+			.register_type::<PdsService>()
+			.register_type::<GroupHost>();
 		#[cfg(all(
 			feature = "pds_host",
 			feature = "server",

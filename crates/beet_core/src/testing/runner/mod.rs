@@ -11,6 +11,10 @@ pub use test_desc::*;
 mod runner_args;
 mod runner_stalls;
 pub(crate) use runner_stalls::*;
+#[cfg(feature = "testing")]
+mod suite_guard;
+#[cfg(feature = "testing")]
+pub(crate) use suite_guard::*;
 mod suite_outcome;
 mod test_outcome;
 mod test_plugin;

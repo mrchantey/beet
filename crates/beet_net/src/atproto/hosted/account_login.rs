@@ -7,7 +7,8 @@ use beet_core::prelude::*;
 
 /// The ways an account here may be signed in to, each a provider an account's
 /// [`HostedLogin`] names: a password ([`PasswordLogin`]), or the sign in of
-/// another account ([`AccountsLogin`]) for one no single person is behind. An
+/// another account ([`AccountsLogin`], [`GroupLogin`]) for one no single person
+/// is behind. An
 /// account with none is signed in to by a code of its host's operator.
 #[derive(Clone)]
 pub struct AccountLogins(Vec<Arc<dyn AccountLoginProvider>>);
@@ -105,7 +106,9 @@ impl core::fmt::Debug for AccountLogins {
 }
 
 impl Default for AccountLogins {
-	fn default() -> Self { Self(vec![Arc::new(AccountsLogin)]) }
+	fn default() -> Self {
+		Self(vec![Arc::new(AccountsLogin), Arc::new(GroupLogin)])
+	}
 }
 
 impl AccountLogins {

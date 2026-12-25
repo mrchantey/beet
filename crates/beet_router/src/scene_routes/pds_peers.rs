@@ -45,7 +45,7 @@ fn resolver() -> DidResolver {
 /// the relay by its administrator, from whom alone it takes a host on its own
 /// machine.
 async fn served() -> ServedPds {
-	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service| {
+	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service, _| {
 		let url = service.url.take().unwrap().to_string();
 		service.url = Url::parse(&url.replace("127.0.0.1", "localhost"))
 			.unwrap()

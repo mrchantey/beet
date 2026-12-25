@@ -84,9 +84,11 @@ pub use store_backend::*;
 mod own_package_query;
 mod package_files;
 mod package_store;
+mod source_directory;
 pub use own_package_query::*;
 pub use package_files::*;
 pub use package_store::*;
+pub use source_directory::*;
 
 // a compiled package read as text, by path, for an agent and a review: its
 // records json, its scene bodies postcard.

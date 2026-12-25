@@ -175,6 +175,26 @@ impl BlobStore {
 		.xok()
 	}
 
+	/// The package at `path` relative to the one at `folder` of this source
+	/// directory, as the directory holding it and its folder there: one beside
+	/// `folder`'s shares this directory, and one in another checkout is a
+	/// source directory of its own ([`reroot_at`](Self::reroot_at)).
+	///
+	/// ## Errors
+	/// Errors as [`reroot_at`](Self::reroot_at) does.
+	pub fn package_at(
+		&self,
+		folder: &FwdPath,
+		path: &SmolPath,
+	) -> Result<(BlobStore, FwdPath)> {
+		let joined = folder.as_smol_path().join(path.as_str());
+		match joined.first_segment() == Some("..") {
+			false => (self.clone(), FwdPath::new(joined.as_str())?),
+			true => (self.reroot_at(joined.as_str())?, FwdPath::default()),
+		}
+		.xok()
+	}
+
 	/// Whether `other` resolves the same scope: same backing store and subfolder. The
 	/// [`FolderPath`] change-detection uses it to skip a no-op re-scope, so a cascade of
 	/// ancestor [`BlobStore`] inserts settles instead of re-firing forever.

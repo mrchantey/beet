@@ -68,7 +68,12 @@ impl AuthorizationAnswer {
 	/// The code, once the state checks and the server refused nothing.
 	pub fn into_code(self, state: &OAuthState) -> Result<AuthorizationCode> {
 		if let Some(error) = self.error {
-			bevybail!("the sign in was refused: {error}");
+			match self.params.get("error_description") {
+				Some(why) => {
+					bevybail!("the sign in was refused: {error}, {why}")
+				}
+				None => bevybail!("the sign in was refused: {error}"),
+			}
 		}
 		state.check(self.state.as_deref())?;
 		AuthorizationCode {
@@ -109,13 +114,13 @@ mod test {
 		.unwrap_err();
 		AuthorizationCode::from_redirect(
 			&format!(
-				"https://beet.example/oauth/callback?error=access_denied&state={}",
+				"https://beet.example/oauth/callback?error=access_denied&error_description=not+today&state={}",
 				state.as_str()
 			),
 			&state,
 		)
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("access_denied");
+		.xpect_contains("access_denied, not today");
 	}
 }

@@ -103,6 +103,7 @@ impl Plugin for SceneStorePlugin {
 			.install_types::<PackageWatchPlugin>()
 			.init_resource::<PrefabCache>()
 			.add_observer(crate::instance::activate_on_insert)
+			.add_observer(crate::instance::scope_slotted)
 			.add_observer(crate::load::load_located_scenes)
 			.init_resource::<RecordOrphans>()
 			.init_resource::<RecordWrites>()

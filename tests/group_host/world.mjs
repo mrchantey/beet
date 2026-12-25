@@ -6,7 +6,8 @@
 //
 // Writes where everything is as JSON once it is up, and serves `approver`: a
 // POST of `{ url, name }` opens an authorization page in a browser as that
-// person and approves it, the one part of a sign in that is a person's.
+// person and approves it, the one part of a sign in that is a person's. A POST
+// of lexicons to `lexicons` publishes each where the PDS looks for it.
 // Everything stops as stdin closes.
 
 import { writeFileSync, readFileSync, readdirSync, accessSync } from 'node:fs';
@@ -18,7 +19,7 @@ const [checkout, web, out] = process.argv.slice(2).map((path) => resolve(path));
 process.env.GROUP_HOST_DEV_ENV ??= resolve('node_modules/@atproto/dev-env');
 const { start, tlsFront, resolving } = await import(join(checkout, 'harness/world.mjs'));
 
-const world = await start({ accounts: ['alice', 'bob'], front: tlsFront, web });
+const world = await start({ accounts: ['alice', 'bob', 'carol', 'erin'], front: tlsFront, web });
 const { net } = world;
 
 const xrpc = async (method, body, token) => {
@@ -35,39 +36,38 @@ const xrpc = async (method, body, token) => {
 };
 
 // The PDS grants what a sign in asks for only by lexicons it can read, all of
-// them from one account here. The harness publishes the groups' spaces, all its
-// own apps ask by, and beet asks by the groups' permission sets and by the
-// space its packages are kept in.
-{
-  const lexicons = join(checkout, 'lexicons/org/atgrp');
-  const session = await xrpc('com.atproto.server.createSession', {
-    identifier: 'lexicons.test',
-    password: 'password'
-  });
-  const sets = readdirSync(lexicons)
-    .filter((file) => file.endsWith('.json'))
-    .map((file) => JSON.parse(readFileSync(join(lexicons, file), 'utf8')))
-    .filter((doc) => doc.defs?.main?.type === 'permission-set');
-  const packages = {
-    lexicon: 1,
-    id: 'org.beet.space.package',
-    defs: {
-      main: { type: 'space', key: 'any', title: 'Beet package', collections: ['org.beet.release'] }
-    }
-  };
-  for (const doc of [...sets, packages]) {
+// them from one account here.
+const publisher = await xrpc('com.atproto.server.createSession', {
+  identifier: 'lexicons.test',
+  password: 'password'
+});
+const publish = async (docs) => {
+  for (const doc of docs) {
     await xrpc(
-      'com.atproto.repo.createRecord',
+      'com.atproto.repo.putRecord',
       {
-        repo: session.did,
+        repo: publisher.did,
         collection: 'com.atproto.lexicon.schema',
         rkey: doc.id,
         validate: false,
-        record: { $type: 'com.atproto.lexicon.schema', ...doc }
+        record: { ...doc, $type: 'com.atproto.lexicon.schema' }
       },
-      session.accessJwt
+      publisher.accessJwt
     );
   }
+};
+
+// The harness publishes the groups' spaces, all its own apps ask by, and beet
+// asks by the groups' permission sets too. Beet's own it posts to `lexicons`,
+// as it generates them.
+{
+  const lexicons = join(checkout, 'lexicons/org/atgrp');
+  await publish(
+    readdirSync(lexicons)
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => JSON.parse(readFileSync(join(lexicons, file), 'utf8')))
+      .filter((doc) => doc.defs?.main?.type === 'permission-set')
+  );
 }
 
 /// The first Chromium on this machine.
@@ -137,19 +137,21 @@ const approve = async (url, name) => {
   }
 };
 
-const approver = createServer(async (req, res) => {
+const helper = createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) body += chunk;
   try {
-    const { url, name } = JSON.parse(body);
-    await approve(url, name);
+    const asked = JSON.parse(body);
+    if (req.url === '/lexicons') await publish(asked);
+    else await approve(asked.url, asked.name);
     res.writeHead(200).end();
   } catch (err) {
     console.error(err);
     res.writeHead(500).end(String(err));
   }
 });
-await new Promise((done) => approver.listen(0, '127.0.0.1', done));
+await new Promise((done) => helper.listen(0, '127.0.0.1', done));
+const helperUrl = `http://127.0.0.1:${helper.address().port}`;
 
 const did = (name) => net.accounts.find((it) => it.handle === `${name}.test`).did;
 writeFileSync(
@@ -158,16 +160,19 @@ writeFileSync(
     plc: net.plc,
     pds: net.pds,
     host: world.host,
-    approver: `http://127.0.0.1:${approver.address().port}`,
+    approver: `${helperUrl}/approve`,
+    lexicons: `${helperUrl}/lexicons`,
     alice: did('alice'),
     bob: did('bob'),
+    carol: did('carol'),
+    erin: did('erin'),
     riders: world.riders
   })
 );
 console.log('the world is up');
 
 const stop = async () => {
-  approver.close();
+  helper.close();
   await browser.close();
   world.stop();
   process.exit(0);

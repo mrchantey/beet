@@ -38,6 +38,9 @@ pub struct HostedPds {
 	files: BlobStore,
 	/// The `#atproto` key commits are signed with.
 	pub(super) key: Arc<Es256Key>,
+	/// The member acting as the group the account is, `None` for the account
+	/// itself.
+	pub(super) approver: Option<Did>,
 	policies: SpacePolicies,
 	/// What an account not given limits of its own may use.
 	limits: PdsLimits,
@@ -88,6 +91,7 @@ impl HostedPds {
 			scope: RepoScope::Public,
 			rows,
 			key: Arc::new(key),
+			approver: None,
 			policies: default(),
 			limits: PdsLimits::NONE,
 			private: default(),
@@ -124,6 +128,13 @@ impl HostedPds {
 	/// Keep `private` out of its public repo.
 	pub fn with_private(mut self, private: PrivateCollections) -> Self {
 		self.private = private;
+		self
+	}
+
+	/// Hold each write to what `approver`, a member of the group the account
+	/// is, may do as it, `None` being the account itself.
+	pub fn with_approver(mut self, approver: Option<Did>) -> Self {
+		self.approver = approver;
 		self
 	}
 
@@ -492,7 +503,7 @@ impl HostedPds {
 
 	/// [`open_writable`](Self::open_writable), refusing an account closed as
 	/// well: one moved away would lose what its old host still took.
-	async fn open_active(&self) -> Result<HostedBatch<'_>> {
+	pub(super) async fn open_active(&self) -> Result<HostedBatch<'_>> {
 		let mut batch = self.open_writable().await?;
 		match batch.account_mut()?.status.is_active() {
 			true => batch.xok(),
@@ -512,7 +523,6 @@ impl HostedPds {
 		writes: &[(RecordWrite, Option<Precondition>)],
 		swap: Option<&Cid>,
 	) -> Result<HostedWrite> {
-		let repo = HostedRepo::path_of(&self.scope);
 		ConflictRetry::default()
 			.run(|| async {
 				let mut batch = self.open_active().await?;
@@ -601,14 +611,17 @@ impl HostedPds {
 					});
 				}
 				batch.spend(points)?;
-				batch.records(&repo, &deltas)?;
 				let commit = match &self.scope {
-					RepoScope::Public => batch
-						.commit_public(&deltas, Announce::Changes)
-						.await?
-						.xsome(),
+					RepoScope::Public => {
+						batch.records(HostedRepo::PUBLIC, &deltas)?;
+						batch
+							.commit_public(&deltas, Announce::Changes)
+							.await?
+							.xsome()
+					}
 					RepoScope::Space { .. } => {
-						batch.commit_space(&repo, &deltas).await?;
+						batch.settle_group_records(self, &deltas).await?;
+						batch.change_space(self, deltas);
 						None
 					}
 				};
@@ -751,8 +764,8 @@ impl HostedPds {
 					})
 					.collect::<Vec<_>>();
 				self.check_policy(&deltas).await?;
-				batch.records(&repo, &deltas)?;
-				batch.commit_space(&repo, &deltas).await?;
+				batch.settle_group_records(self, &deltas).await?;
+				batch.change_space(self, deltas);
 				batch.land().await
 			})
 			.await
@@ -771,13 +784,15 @@ impl HostedPds {
 					return Ok(false);
 				}
 				batch.spend(3)?;
+				self.check_group_space(space, None, Some(&policy)).await?;
 				batch
-					.put_space(HostedSpace {
+					.put_space(&authority, HostedSpace {
 						// one made again carries on from the one deleted
 						rev: held.and_then(|held| held.rev),
 						..HostedSpace::new(space.clone(), policy.clone())
 					})
 					.await?;
+				batch.settle_group_space(self, space, Some(&policy)).await?;
 				batch.land().await?;
 				Ok(true)
 			})
@@ -796,6 +811,12 @@ impl HostedPds {
 				let Some(held) = self.space_row(space).await? else {
 					return Err(RepoDuties::space_not_found(space));
 				};
+				self.check_group_space(
+					space,
+					Some(&held.policy),
+					Some(&policy),
+				)
+				.await?;
 				if !lists_members {
 					for member in self.members(space).await? {
 						batch.weigh(Some(&member), None)?;
@@ -807,11 +828,12 @@ impl HostedPds {
 					}
 				}
 				batch
-					.put_space(HostedSpace {
+					.put_space(&authority, HostedSpace {
 						policy: policy.clone(),
 						..held
 					})
 					.await?;
+				batch.settle_group_space(self, space, Some(&policy)).await?;
 				batch.land().await
 			})
 			.await
@@ -826,10 +848,15 @@ impl HostedPds {
 			.run(|| async {
 				let mut batch = self.open_writable().await?;
 				match self.space_row(space).await? {
-					Some(held) => batch.put(HostedSpace {
-						deleted: true,
-						..held
-					})?,
+					Some(held) => {
+						self.check_group_space(space, Some(&held.policy), None)
+							.await?;
+						batch.settle_group_space(self, space, None).await?;
+						batch.put(HostedSpace {
+							deleted: true,
+							..held
+						})?;
+					}
 					None if space.authority == self.did => {
 						return Err(RepoDuties::space_not_found(space));
 					}
@@ -928,6 +955,7 @@ impl HostedPds {
 		if !self.rights_under(&row, Some(author)).await?.write {
 			return Err(RepoDuties::not_a_writer(space, author));
 		}
+		self.check_group_records(deltas).await?;
 		self.policies
 			.of(&row.policy)?
 			.check_write(SpaceWrite {
@@ -1121,9 +1149,18 @@ impl HostedPds {
 			.table::<HostedBlobUse>()
 			.scan_first(Self::beneath(&format!("{repo}/{cid}")), 1)
 			.await?;
-		if used.is_empty() {
-			return Ok(None);
+		match used.is_empty() {
+			true => Ok(None),
+			false => self.held_file(cid).await,
 		}
+	}
+
+	/// The file at `cid` and what it was uploaded as, whichever repo of the
+	/// account's references it.
+	pub(super) async fn held_file(
+		&self,
+		cid: &Cid,
+	) -> Result<Option<(HostedBlob, BlobSource)>> {
 		let Some(blob) =
 			self.rows.table::<HostedBlob>().get(cid.as_str()).await?
 		else {

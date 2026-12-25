@@ -1,11 +1,65 @@
 //! [`ServePds`] and [`PdsVerbs`] beneath a router and over a real server, as
 //! a document declares them.
+use crate::prelude::*;
 use crate::testing::ServedPds;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_net::sockets::Message;
 use beet_net::sockets::Socket;
+use beet_scene::prelude::*;
 use bevy::tasks::futures_lite::StreamExt;
+
+/// A group its operator founds is signed in to as one of its members, whose
+/// roles hold what is done as it.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn hosts_a_group() {
+	let served = ServedPds::spawn().await;
+	let ada = Did::parse(&served.verb("account/create/ada.pds.example").await)
+		.unwrap();
+	let group = Did::parse(
+		&served
+			.verb("group/create/garden.pds.example?founder=ada.pds.example&name=Garden%20club")
+			.await,
+	)
+	.unwrap();
+	let garden = served.sign_in_as(&group, Some(&ada)).await.unwrap();
+	GroupRoster::new(garden.clone())
+		.list()
+		.await
+		.unwrap()
+		.into_iter()
+		.map(|member| member.did)
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![ada.clone()]);
+	garden
+		.package_space("todos")
+		.unwrap()
+		.create_package_space()
+		.await
+		.unwrap()
+		.xpect_true();
+	PersonGroups::new(served.sign_in(&ada).await)
+		.with_resolver(served.plc.resolver())
+		.read(&group)
+		.await
+		.unwrap()
+		.name
+		.as_str()
+		.xpect_eq("Garden club");
+	// nobody acts as a group but one of its members, named
+	served
+		.sign_in_as(&group, None)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("--member");
+	served
+		.sign_in_as(&ada, Some(&ada))
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("has no member");
+}
 
 /// An account begun by its operator is one any client of the protocol uses:
 /// its did resolves to this server, an app signs in to it, and the suite
@@ -87,7 +141,7 @@ async fn tells_a_relay() {
 /// What a PDS says of itself, at the addresses the network asks.
 #[beet_core::test(timeout_ms = 60_000)]
 async fn says_who_it_is() {
-	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service| {
+	let served = ServedPds::spawn_with(TestPlc::spawn().await, |service, _| {
 		service.invite_only = true
 	})
 	.await;
@@ -184,4 +238,37 @@ async fn answers_its_operator() {
 		.await;
 	served.verb("invite?uses=2").await.is_empty().xpect_false();
 	served.verb("tend").await.xpect_eq("tended");
+}
+
+/// The groups a server hosts, and of whom, are declared beside it.
+#[beet_core::test]
+fn declares_a_group_host() {
+	let mut world = (ScenePlugin, RouterPlugin).into_world();
+	let declared = |world: &mut World, spread: &str| {
+		let markup =
+			format!(r#"<PdsService url="https://pds.example" {spread}/>"#);
+		let body = BsxParser::body(world, &markup).unwrap();
+		world
+			.spawn_template(body)
+			.unwrap()
+			.get::<GroupHost>()
+			.cloned()
+	};
+	let ada = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+	declared(&mut world, "").xpect_none();
+	declared(&mut world, "{GroupHost}")
+		.unwrap()
+		.is_founder(&ada)
+		.xpect_false();
+	declared(&mut world, "{GroupHost{open:true}}")
+		.unwrap()
+		.is_founder(&ada)
+		.xpect_true();
+	declared(
+		&mut world,
+		r#"{GroupHost{founders:["did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"]}}"#,
+	)
+	.unwrap()
+	.is_founder(&ada)
+	.xpect_true();
 }

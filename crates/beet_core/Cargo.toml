@@ -84,6 +84,7 @@ std = [
 	"async-lock?/std",
 	"dep:pathdiff",
 	"dep:async-channel",
+	"async-channel?/std",
 	"dep:async-executor",
 	"dep:async-io",
 	"dep:async-task",

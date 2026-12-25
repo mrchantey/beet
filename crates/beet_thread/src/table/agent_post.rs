@@ -65,8 +65,9 @@ impl<'a> AgentPost<'a> {
 		}
 	}
 
-	/// Whether a model reads this post: every kind but reasoning, which stays
-	/// in the records and the view whoever wrote it, and nothing deleted.
+	/// Whether any model reads this post: every kind but reasoning, which only
+	/// the model it was asked of has back ([`PostReplay`]), and nothing
+	/// deleted.
 	pub fn is_model_input(&self) -> bool {
 		!matches!(
 			self,
@@ -346,6 +347,12 @@ impl<'a> FunctionCallView<'a> {
 	/// The arguments as a JSON string.
 	pub fn arguments(&self) -> &'a str {
 		self.post.field("arguments").unwrap_or_default()
+	}
+	/// The output of the call `name` where its turn was cut short.
+	pub(crate) fn interrupted_output(name: &str) -> String {
+		format!(
+			"Function call interrupted '{name}': the turn was cut short before it answered"
+		)
 	}
 	pub fn post(&self) -> &'a Post { self.post }
 	pub fn into_owned(self) -> OwnedFunctionCall {

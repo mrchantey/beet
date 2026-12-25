@@ -199,14 +199,7 @@ impl PostStreamer for O11sStreamer {
 			// 5. build and send request
 			let request = Request::post(self.model.url.as_str())
 				.with_json_body::<o11s::RequestBody>(&req_body)?;
-			let response = self
-				.model
-				.authorize(&caller, request)
-				.await?
-				.send()
-				.await?
-				.into_result()
-				.await?;
+			let response = self.model.send(&caller, request).await?;
 
 			// 6. unify streaming and non-streaming into a single typed stream
 			let typed_stream: ResPartialStream = if self.stream {

@@ -113,6 +113,7 @@ impl PartitionActionMiddleware {
 	}
 }
 
+#[cfg(all(feature = "json", feature = "scene"))]
 impl PartitionActionMiddleware {
 	/// The xrpc method at the path of `segments`, `xrpc/<nsid>`, which is what
 	/// an account's proof of who it is names.
@@ -128,15 +129,13 @@ impl PartitionActionMiddleware {
 
 	/// The xrpc method a route at `path` answers, `None` where it answers
 	/// none.
+	#[cfg(feature = "atproto")]
 	pub(crate) fn method_of(path: &PathPattern) -> Option<Nsid> {
 		path.is_static()
 			.then(|| Self::method(path.iter().map(PathPatternSegment::as_str)))
 			.flatten()
 	}
-}
 
-#[cfg(feature = "scene")]
-impl PartitionActionMiddleware {
 	/// Send `request` to the partition the account it proves has of the tables
 	/// `parent`'s package keeps its users' records in, any proof left behind.
 	async fn call_as_account(
@@ -202,13 +201,14 @@ impl PartitionActionMiddleware {
 	}
 }
 
-#[cfg(not(feature = "scene"))]
+#[cfg(not(all(feature = "json", feature = "scene")))]
 impl PartitionActionMiddleware {
 	/// The refusal of a build linking no package to find an account's records
-	/// by.
+	/// by, or proving no account.
 	const NO_PACKAGE: &'static str = "an action run as the account calling it \
 	                                  needs the `scene` feature, which links \
-	                                  the package keeping its records";
+	                                  the package keeping its records, and \
+	                                  `json`, which proves the account";
 
 	async fn call_as_account(
 		_parent: &AsyncEntity,

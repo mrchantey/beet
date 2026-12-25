@@ -14,7 +14,8 @@ use bevy::time::TimePlugin;
 #[cfg(feature = "testing")]
 fn tests_app(tests: Vec<TestDescAndFn>) -> App {
 	let mut app = App::new();
-	app.add_plugins((SuitePlugins, AppExitPlugin, TestPlugin))
+	let guard = SuiteGuardPlugin { total: tests.len() };
+	app.add_plugins((SuitePlugins, AppExitPlugin, TestPlugin, guard))
 		.spawn((TestRunnerConfig::from_env(), tests_bundle(tests)));
 	app
 }
@@ -72,7 +73,8 @@ pub async fn test_start() -> i32 {
 	unsafe {
 		__wasm_call_ctors();
 	}
-	tests_app(inventory_tests()).run_async().await.exit_code()
+	let exit = tests_app(inventory_tests()).run_async().await;
+	SuiteGuard::exit_code(exit.exit_code())
 }
 
 /// Runs an explicit set of beet tests, cloning static descriptors.
@@ -91,7 +93,8 @@ pub fn test_runner(tests: &[&TestDescAndFn]) {
 #[cfg(feature = "custom_test_frameworks")]
 pub fn libtest_runner(tests: &[&test::TestDescAndFn]) {
 	let mut app = App::new();
-	app.add_plugins((SuitePlugins, AppExitPlugin, TestPlugin))
+	let guard = SuiteGuardPlugin { total: tests.len() };
+	app.add_plugins((SuitePlugins, AppExitPlugin, TestPlugin, guard))
 		.spawn((TestRunnerConfig::from_env(), tests_bundle_borrowed(tests)));
 	app.run();
 }

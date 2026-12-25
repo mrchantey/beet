@@ -178,11 +178,18 @@ pub struct PartitionTestDirectory {
 }
 
 impl PartitionTestDirectory {
-	fn on_add(mut world: DeferredWorld, cx: HookContext) {
-		let plc_directory = world.get::<Self>(cx.entity).unwrap().url.clone();
-		world
-			.commands()
-			.insert_resource(DidResolver { plc_directory });
+	/// A build that signs nobody in resolves no dids.
+	#[cfg_attr(not(feature = "atproto"), allow(unused_variables))]
+	fn on_add(world: DeferredWorld, cx: HookContext) {
+		#[cfg(feature = "atproto")]
+		{
+			let mut world = world;
+			let plc_directory =
+				world.get::<Self>(cx.entity).unwrap().url.clone();
+			world
+				.commands()
+				.insert_resource(DidResolver { plc_directory });
+		}
 	}
 }
 

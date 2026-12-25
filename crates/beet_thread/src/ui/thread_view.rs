@@ -917,7 +917,7 @@ pub(crate) fn follow_thread_scroll(
 const FOLLOW_FRAMES: u8 = 4;
 
 /// The text a row shows: a log post as a divider line, a join, a voice
-/// flip and a reconnect naming their actor, a choice its question and
+/// flip and a reconnect naming their actor, a change of model naming both, a choice its question and
 /// options, which it leaves out where they are `offered` as buttons, an
 /// answer the option chosen, a compaction how far it covers,
 /// never its text, and any other kind by its name, and any other post as its
@@ -944,6 +944,14 @@ fn row_text(view: &AuthoredPost, offered: bool) -> String {
 				"── {} is catching up, reconnecting ──",
 				view.actor.name()
 			);
+		}
+		PostKind::ModelChanged => {
+			if let Some(change) = view.post.log::<ModelChanged>() {
+				return format!(
+					"── {} declined, {} answers instead ──",
+					change.from, change.to
+				);
+			}
 		}
 		PostKind::Choice => {
 			if let Some(choice) = view.post.log::<Choice>() {
@@ -1061,6 +1069,14 @@ mod test {
 		records.upsert_post(
 			Post::new_log(ActorId::USER, thread, &VoiceClosed {}).unwrap(),
 		);
+		records.upsert_post(
+			Post::new_log(ActorId::AGENT, thread, &ModelChanged {
+				from: "large".into(),
+				to: "small".into(),
+				replay: None,
+			})
+			.unwrap(),
+		);
 		let rows = |field: &str| {
 			records
 				.authored_posts()
@@ -1076,7 +1092,7 @@ mod test {
 				.collect::<Vec<_>>()
 		};
 		rows("kind").xpect_eq(
-			["user", "log", "log", "log", "log", "log"]
+			["user", "log", "log", "log", "log", "log", "log"]
 				.map(String::from)
 				.to_vec(),
 		);
@@ -1090,6 +1106,7 @@ mod test {
 			"── User turned voice on ──".to_string(),
 			"── Agent is catching up, reconnecting ──".to_string(),
 			"── User turned voice off ──".to_string(),
+			"── large declined, small answers instead ──".to_string(),
 		]);
 	}
 

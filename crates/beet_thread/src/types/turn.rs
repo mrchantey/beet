@@ -351,9 +351,7 @@ impl ThreadRecords {
 				thread,
 				call,
 				call_id,
-				format!(
-					"Function call interrupted '{name}': the turn was cut short before it answered"
-				),
+				FunctionCallView::interrupted_output(&name),
 				PostStatus::Interrupted,
 			));
 		}

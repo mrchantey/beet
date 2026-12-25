@@ -2,6 +2,7 @@
 use super::account_page::AccountPage;
 use super::authorize_page::AuthorizePage;
 use super::create_page::CreatePage;
+use super::group_page::GroupPage;
 use super::reset_page::ResetPage;
 use crate::prelude::*;
 use beet_action::prelude::*;
@@ -14,8 +15,11 @@ use beet_ui::prelude::*;
 pub(super) enum PdsPageKind {
 	Authorize,
 	Create,
+	Group,
 	Reset,
 	Account,
+	/// None of its own: where a person's own host sends them back to.
+	Returned,
 }
 
 /// Whoever is at one of the pages, and what they sent.
@@ -28,6 +32,15 @@ pub(super) struct PdsVisitor {
 	pub visit: Option<HostedVisit>,
 	/// Each `set-cookie` they are answered with.
 	pub cookies: Vec<String>,
+}
+
+/// Someone at one of the pages, who has shown who they are.
+pub(super) struct PdsPerson {
+	pub did: Did,
+	/// What they are called, by themself or by this host.
+	pub name: SmolStr,
+	/// When they showed it.
+	pub proven: Timestamp,
 }
 
 /// What came of a form.
@@ -76,7 +89,10 @@ impl PdsNotice {
 impl PdsVisitor {
 	pub const ACCOUNT: &'static str = "/account";
 	pub const CREATE: &'static str = "/account/create";
+	pub const GROUP: &'static str = "/account/create-group";
 	pub const RESET: &'static str = "/account/reset";
+	/// What a form does that sends a person to their own host.
+	pub const ELSEWHERE: &'static str = "elsewhere";
 
 	/// The page `page`, or what comes of the form it sent.
 	pub async fn answer(
@@ -86,6 +102,9 @@ impl PdsVisitor {
 		let route = cx.caller.clone();
 		let host = PdsService::host(&route).await?;
 		let request = cx.take();
+		if page == PdsPageKind::Returned {
+			return Self::returned(&route, host, request).await;
+		}
 		let posts = request.method() == &HttpMethod::Post;
 		let (parts, form) = match posts {
 			true => match host.own_form(request).await {
@@ -104,6 +123,12 @@ impl PdsVisitor {
 		};
 		let mut status = StatusCode::OK;
 		let notice = match posts {
+			false if visitor.field("refused").is_some() => PdsNotice {
+				failed: true,
+				..PdsNotice::new(
+					"Your own host did not say who you are, so try again.",
+				)
+			},
 			false => PdsNotice::default(),
 			true => match visitor.act(page).await {
 				Ok(PdsOutcome::Go(url)) => {
@@ -133,6 +158,36 @@ impl PdsVisitor {
 		}
 	}
 
+	/// Send whoever comes back from their own host on to where they were.
+	async fn returned(
+		route: &AsyncEntity,
+		host: PdsHost,
+		request: Request,
+	) -> Result<Response> {
+		let (parts, _) = request.into_parts();
+		let (back, is_signed_in, cookies) =
+			match host.return_elsewhere(&parts).await {
+				Ok(returned) => returned,
+				Err(err) => return Self::refusal(err),
+			};
+		let back = Url::parse(back)?;
+		let back = match is_signed_in {
+			true => back,
+			false => back.with_param("refused", "1"),
+		};
+		let response = Response::from_status(StatusCode::SEE_OTHER)
+			.with_header("location", &back.to_string());
+		Self {
+			visit: None,
+			host,
+			parts,
+			form: default(),
+			cookies,
+		}
+		.finish(route, response)
+		.await
+	}
+
 	/// A page that is no more than what went wrong.
 	fn refusal(err: BevyError) -> Result<Response> {
 		match PdsRefusal::of(&err) {
@@ -159,8 +214,12 @@ impl PdsVisitor {
 		match page {
 			PdsPageKind::Authorize => AuthorizePage::act(self).await,
 			PdsPageKind::Create => CreatePage::act(self).await,
+			PdsPageKind::Group => GroupPage::act(self).await,
 			PdsPageKind::Reset => ResetPage::act(self).await,
 			PdsPageKind::Account => AccountPage::act(self).await,
+			PdsPageKind::Returned => {
+				Err(PdsRefusal::invalid("no form is sent here").into())
+			}
 		}
 	}
 
@@ -180,12 +239,16 @@ impl PdsVisitor {
 				let page = CreatePage::render(self, notice).await?;
 				self.show(route, "Create an account", page, status).await
 			}
+			PdsPageKind::Group => {
+				let page = GroupPage::render(self, notice).await?;
+				self.show(route, "Make a group", page, status).await
+			}
 			PdsPageKind::Reset => {
 				let page = ResetPage::render(self, notice)?;
 				self.show(route, "Choose a new password", page, status)
 					.await
 			}
-			PdsPageKind::Account => {
+			PdsPageKind::Account | PdsPageKind::Returned => {
 				let page = AccountPage::render(self, notice).await?;
 				self.show(route, "Your account", page, status).await
 			}
@@ -269,15 +332,75 @@ impl PdsVisitor {
 	/// The request an app sent them here with, still waiting.
 	pub fn request_uri(&self) -> Option<&str> { self.field("request_uri") }
 
-	/// The page at `path`, for the same app.
+	/// The page at `path`, for the same app and the same group.
 	pub fn link(&self, path: &str) -> Result<String> {
-		let url = Url::parse(path)?;
+		[
+			("request_uri", self.request_uri()),
+			("group", self.field("group")),
+		]
+		.into_iter()
+		.filter_map(|(name, value)| (name, value?).xsome())
+		.fold(Url::parse(path)?, |url, (name, value)| {
+			url.with_param(name, value)
+		})
+		.to_string()
+		.xok()
+	}
+
+	/// The page at `path`, for the same app, to act there as `group`.
+	pub fn link_as(&self, path: &str, group: &Did) -> Result<String> {
+		let url = Url::parse(path)?.with_param("group", group.as_str());
 		match self.request_uri() {
 			Some(uri) => url.with_param("request_uri", uri),
 			None => url,
 		}
 		.to_string()
 		.xok()
+	}
+
+	/// The handle a form asks for a new account, `what` it is in words.
+	pub fn new_handle(&self, what: &str) -> Result<SmolStr> {
+		let label = self.need("handle", what)?.trim_start_matches('@');
+		let domain = self
+			.field("domain")
+			.unwrap_or(&self.host.options().handle_domains[0]);
+		match label.contains('.') {
+			true => SmolStr::from(label),
+			false => format!("{label}.{domain}").into(),
+		}
+		.xok()
+	}
+
+	/// Whoever is here, each way they have shown it, the latest first: signed
+	/// in to an account of this host, or shown by their own.
+	pub async fn people(&self) -> Result<Vec<PdsPerson>> {
+		let mut people = Vec::new();
+		if let Some(visit) = &self.visit {
+			people.push(PdsPerson {
+				did: visit.did.clone(),
+				name: self.handle(&visit.did).await?,
+				proven: visit.sign_in.created,
+			});
+		}
+		if let Some(elsewhere) = self.host.elsewhere(&self.parts) {
+			people.push(PdsPerson {
+				did: elsewhere.did,
+				name: elsewhere.name,
+				proven: elsewhere.proven,
+			});
+		}
+		people.sort_by(|first, second| second.proven.cmp(&first.proven));
+		people.xok()
+	}
+
+	/// Send whoever the form's `person` is to their own host, then back to
+	/// the page at `path`.
+	pub async fn go_elsewhere(&mut self, path: &str) -> Result<PdsOutcome> {
+		let back = self.link(path)?;
+		let name = self.need("person", "your handle")?;
+		let (url, cookie) = self.host.send_elsewhere(name, back).await?;
+		self.cookies.push(cookie);
+		PdsOutcome::Go(url).xok()
 	}
 
 	/// Where they go once signed in: on to the app, else their account.

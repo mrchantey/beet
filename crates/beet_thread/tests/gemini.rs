@@ -39,6 +39,13 @@ async fn tool_calling() {
 
 #[ignore = "requires Gemini API key"]
 #[beet_core::test(timeout_ms = 15_000)]
+async fn reads_a_tools_answer() {
+	post_streamer::reads_a_tools_answer(completions_streamer_non_streaming())
+		.await;
+}
+
+#[ignore = "requires Gemini API key"]
+#[beet_core::test(timeout_ms = 15_000)]
 async fn image_input() {
 	post_streamer::image_input(completions_streamer_non_streaming()).await;
 }

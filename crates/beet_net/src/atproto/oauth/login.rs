@@ -32,6 +32,9 @@ pub struct AtprotoSignIn {
 	handles: HandleResolver,
 	pds: Option<SmolStr>,
 	fragment: bool,
+	/// Which addresses it may be sent to, `None` for any a person's own
+	/// device may.
+	outbound: Option<Outbound>,
 	present: LoginPresenter,
 	clock: fn() -> Timestamp,
 }
@@ -66,6 +69,7 @@ impl AtprotoSignIn {
 			handles: default(),
 			pds: None,
 			fragment: false,
+			outbound: None,
 			present: Arc::new(|url| Box::pin(Self::open(url, false))),
 			clock: Timestamp::now,
 		}
@@ -169,6 +173,14 @@ impl AtprotoSignIn {
 		self
 	}
 
+	/// Be sent only where `outbound` allows, for a server signing in whoever
+	/// asks.
+	#[cfg(feature = "pds_host")]
+	pub(crate) fn with_outbound(mut self, outbound: Outbound) -> Self {
+		self.outbound = Some(outbound);
+		self
+	}
+
 	/// Resolve dids through `resolver`.
 	pub fn with_resolver(mut self, resolver: DidResolver) -> Self {
 		self.resolver = resolver;
@@ -258,7 +270,9 @@ impl AtprotoSignIn {
 		let (did, handle, server) = match &self.subject {
 			SignInSubject::Account(account) => {
 				let (did, handle, pds) = self.identity(account).await?;
-				let server = AuthorizationServer::discover(&pds).await?;
+				let server =
+					AuthorizationServer::discover_by(&pds, self.outbound)
+						.await?;
 				(Some(did), handle, server)
 			}
 			SignInSubject::New(host) => {

@@ -6,10 +6,11 @@ use beet_core::prelude::*;
 /// Runs an external process as a behavior-tree step, streaming its stdout/stderr
 /// live to the terminal and failing (propagating an error) on a non-zero exit.
 ///
-/// A BSX-authorable leaf: `exe` is required, `args`/`cwd`/`env` are optional, so
-/// a bare `<Command exe=".."/>` is enough to make the entity runnable. A relative
-/// `cwd` resolves against the entity's nearest [`BlobStore`], which must be a
-/// local one, so a document's commands run where its package is.
+/// A BSX-authorable leaf: `exe` is required, `args`/`cwd`/`env`/`hosts_env` are
+/// optional, so a bare `<Command exe=".."/>` is enough to make the entity
+/// runnable. A relative `cwd` resolves against the entity's nearest
+/// [`BlobStore`], or its [`SourceDirectory`] in a dependency's document, which
+/// must be a local one, so a document's commands run where its package is.
 ///
 /// Output streams live because the child inherits the parent's stdio (see
 /// [`ChildProcess::spawn`]), which suits multi-minute builds where you want to
@@ -44,6 +45,11 @@ pub async fn Command(
 	/// `env=["KEY=val"]`. These are added to (not replacing) the inherited env.
 	#[field]
 	env: Vec<SmolStr>,
+	/// A variable to set to the hosts the entity this acts on ([`ActionOf`])
+	/// reaches, its [`AllowedHosts::host_list`], ie a gateway's settings
+	/// written from what it encloses. Empty sets none.
+	#[field]
+	hosts_env: SmolStr,
 	cx: ActionContext,
 ) -> Result<Outcome> {
 	if exe.is_empty() {
@@ -63,6 +69,11 @@ pub async fn Command(
 		));
 	}
 
+	if !hosts_env.is_empty() {
+		let hosts = Command::reached_hosts(&cx.caller).await?;
+		proc = proc.with_envs([(hosts_env.to_string(), hosts.host_list())]);
+	}
+
 	if !cwd.is_empty() {
 		proc = proc.with_cwd(Command::resolve_cwd(&cx.caller, &cwd).await?);
 	}
@@ -78,17 +89,37 @@ pub async fn Command(
 }
 
 impl Command {
+	/// The hosts the entity `caller` acts on reaches, refused where it
+	/// reaches none, so a gateway is never written an empty list.
+	async fn reached_hosts(caller: &AsyncEntity) -> Result<AllowedHosts> {
+		caller
+			.with_state::<(ActionOfQuery, AllowedHostsQuery), _>(
+				|entity, (actions, hosts)| {
+					let target = actions.entity(entity);
+					hosts.reached_by(target).ok_or_else(|| {
+						bevyhow!(
+							"`hosts_env` needs the entity {target} acts on to reach a host, and it declares none"
+						)
+					})
+				},
+			)
+			.await?
+	}
+
 	/// `cwd` as an absolute path: as-is when absolute, else against the
-	/// caller's nearest [`BlobStore`], which must be local.
+	/// directory of the document that wrote it ([`SourceDirectoryQuery`]),
+	/// which must be local.
 	async fn resolve_cwd(caller: &AsyncEntity, cwd: &str) -> Result<AbsPath> {
 		let cwd = SmolPath::new(cwd);
 		if cwd.is_absolute() {
 			return AbsPath::new_unchecked(cwd.as_str()).xok();
 		}
 		let store = caller
-			.get_in_ancestors_cloned::<BlobStore>()
-			.await
-			.map_err(|_| {
+			.with_state::<SourceDirectoryQuery, _>(|entity, directories| {
+				directories.get(entity)
+			})
+			.await?
+			.ok_or_else(|| {
 				bevyhow!(
 					"relative cwd `{cwd}` needs an ancestor store to resolve against"
 				)
@@ -109,6 +140,12 @@ impl Command {
 			exe: exe.into(),
 			..default()
 		}
+	}
+
+	/// Set `var` to the hosts the entity this acts on reaches.
+	pub fn with_hosts_env(mut self, var: impl Into<SmolStr>) -> Self {
+		self.hosts_env = var.into();
+		self
 	}
 
 	/// Set the arguments passed to the executable.
@@ -188,6 +225,50 @@ mod tests {
 			.await
 			.unwrap()
 			.xpect_eq(Outcome::PASS);
+	}
+
+	/// A gateway's write reads what the unit it encloses reaches: the
+	/// unit's own declaration with every one beneath it.
+	#[beet_core::test]
+	async fn hosts_env_reads_the_reach_of_what_it_acts_on() {
+		let mut world = AsyncPlugin::world();
+		let frame = world
+			.spawn(AllowedHosts::new([HostPattern::new("example.org")]))
+			.id();
+		world.spawn((
+			ChildOf(frame),
+			AllowedHosts::new([HostPattern::new("*.example.com")]),
+		));
+		world
+			.spawn((
+				ActionOf(frame),
+				Command::new("sh")
+					.with_args([
+						"-c",
+						r#"test "$ALLOWED_HOSTS" = "example.org,*.example.com""#,
+					])
+					.with_hosts_env("ALLOWED_HOSTS"),
+			))
+			.call::<(), Outcome>(())
+			.await
+			.unwrap()
+			.xpect_eq(Outcome::PASS);
+	}
+
+	#[beet_core::test]
+	async fn hosts_env_refuses_a_unit_reaching_none() {
+		let mut world = AsyncPlugin::world();
+		let frame = world.spawn_empty().id();
+		world
+			.spawn((
+				ActionOf(frame),
+				Command::new("true").with_hosts_env("ALLOWED_HOSTS"),
+			))
+			.call::<(), Outcome>(())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("declares none");
 	}
 
 	#[beet_core::test]

@@ -37,7 +37,7 @@ impl PdsHost {
 	}
 
 	/// The text of `cookie` in `parts`.
-	fn read_cookie<'a>(
+	pub(super) fn read_cookie<'a>(
 		&self,
 		parts: &'a RequestParts,
 		cookie: &str,
@@ -109,7 +109,12 @@ impl PdsHost {
 	}
 
 	/// A `set-cookie` holding `text` as `cookie` for `age`.
-	fn set_cookie(&self, cookie: &str, text: &str, age: Duration) -> String {
+	pub(super) fn set_cookie(
+		&self,
+		cookie: &str,
+		text: &str,
+		age: Duration,
+	) -> String {
 		let secure = match self.url().starts_with("https://") {
 			true => "; Secure",
 			false => "",
@@ -195,6 +200,10 @@ impl PdsHost {
 	/// password never is. Where it names a login by another account, being
 	/// signed in as that one, `visit`, is what proves it. `parts` are of the
 	/// request the browser made.
+	///
+	/// ## Errors
+	/// Errors for a group, whose people sign in as themselves and act as it
+	/// where an app asks ([`act_as_group`](Self::act_as_group)).
 	pub async fn sign_in_visitor(
 		&self,
 		parts: &RequestParts,
@@ -202,6 +211,18 @@ impl PdsHost {
 		password: &str,
 		visit: Option<&HostedVisit>,
 	) -> Result<(HostedVisit, Vec<String>)> {
+		if let Ok(did) = self.find(name).await
+			&& self.is_group(&did).await?
+		{
+			return Err(PdsRefusal::forbidden(
+				"NotAuthorized",
+				format!(
+					"`{name}` is a group, which nobody signs in to: sign in \
+					 as yourself, and act as it from an app"
+				),
+			)
+			.into());
+		}
 		let proven = if password.is_empty()
 			&& let Some(visit) = visit
 		{

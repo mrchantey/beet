@@ -23,6 +23,7 @@ pub fn PdsVerbs() -> impl Bundle {
 	children![
 		(PathPartial::new("account/list"), PdsAccounts),
 		(PathPartial::new("account/create"), PdsCreateAccount),
+		(PathPartial::new("group/create"), PdsCreateGroup),
 		(PathPartial::new("account/app-password"), PdsAppPassword),
 		(
 			PathPartial::new("account/remove-app-password"),
@@ -73,6 +74,34 @@ pub async fn PdsCreateAccount(
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host
 		.create_account(&handle, rotation_key.into_iter().collect())
+		.await?;
+	host.settle_owed().await?;
+	Response::ok_text(did.to_string()).xok()
+}
+
+/// Found an atmosphere group, its did issued by this host, which hosts them
+/// ([`GroupHost`]). It has no password: its members sign in to it as
+/// themselves.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsCreateGroup(
+	/// Its handle, beneath one of the host's domains.
+	#[param(path)]
+	handle: SmolStr,
+	/// Its first admin, a handle or a did on any host.
+	#[param]
+	founder: SmolStr,
+	/// Its name, as people read it, its handle unless given.
+	#[param]
+	name: Option<SmolStr>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let founder = host.find_anywhere(&founder).await?;
+	let name = name.unwrap_or_else(|| handle.clone());
+	let did = host
+		.create_group(&handle, NewGroup { founder, name })
 		.await?;
 	host.settle_owed().await?;
 	Response::ok_text(did.to_string()).xok()
@@ -238,6 +267,7 @@ pub async fn PdsInvite(
 }
 
 /// Let an app in as an account, answering where to send the person's browser.
+/// One of a group acts within the roles of the member named.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -248,13 +278,27 @@ pub async fn PdsApproveApp(
 	/// What the app asked, the `request_uri` it sends the browser with.
 	#[param]
 	request: SmolStr,
+	/// The member acting, where the account is a group, by handle or did.
+	#[param]
+	member: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host.find(&account).await?;
+	let is_group = Pds::new(host.account(&did).await?).is_group().await?;
+	let approver = match (member, is_group) {
+		(Some(member), true) => host.find_anywhere(&member).await?.into(),
+		(None, false) => "operator".into(),
+		(None, true) => bevybail!(
+			"{account} is a group: name the member acting as it with `--member`"
+		),
+		(Some(_), false) => {
+			bevybail!("{account} is a person's account, which has no member")
+		}
+	};
 	Response::ok_text(
 		host.approve_app(&request, &ProvenSignIn {
-			approver: "operator".into(),
+			approver,
 			..ProvenSignIn::operator(did)
 		})
 		.await?,
