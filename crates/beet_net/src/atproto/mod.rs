@@ -123,6 +123,7 @@ pub mod pds_test;
 mod repo_duties;
 mod space;
 mod sync;
+mod takedown;
 mod user_account;
 mod user_group;
 pub use atproto_account::*;
@@ -159,6 +160,8 @@ mod account_key;
 ))]
 mod group_host_test;
 #[cfg(feature = "atproto")]
+mod group_moderation;
+#[cfg(feature = "atproto")]
 mod group_move;
 #[cfg(feature = "atproto")]
 mod groups;
@@ -191,6 +194,8 @@ mod user_groups;
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
+#[cfg(feature = "atproto")]
+pub use group_moderation::*;
 #[cfg(feature = "atproto")]
 pub use group_move::*;
 #[cfg(feature = "atproto")]

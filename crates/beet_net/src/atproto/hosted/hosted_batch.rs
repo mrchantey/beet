@@ -449,6 +449,26 @@ impl<'a> HostedBatch<'a> {
 		if held.is_some_and(|held| held.rev >= writer.repo_rev) {
 			return Ok(false);
 		}
+		// who is taken down is kept, to be let back as they then are
+		if self.pds.is_held_out(space, &writer.repo).await? {
+			let space_rev = self.space(space).await?.rev;
+			self.put(HostedWriter::new(space, &WriterState {
+				space_rev,
+				..writer
+			}))?;
+			return Ok(true);
+		}
+		self.tell_writer(space, writer).await?;
+		Ok(true)
+	}
+
+	/// Have `writer`'s repo as it is told to `space`'s syncers, at a new
+	/// revision.
+	async fn tell_writer(
+		&mut self,
+		space: &SpaceRef,
+		writer: WriterState,
+	) -> Result {
 		let row = self.space(space).await?;
 		let prev_space_rev = row.rev;
 		let space_rev = row.next_rev();
@@ -461,8 +481,43 @@ impl<'a> HostedBatch<'a> {
 			writer,
 			prev_space_rev,
 		})
-		.await?;
-		Ok(true)
+		.await
+	}
+
+	/// Tell `space`'s syncers that `repo`, where it is in the writer set, is
+	/// held out of it from now, or back in it as it is now.
+	pub async fn tell_held_out(
+		&mut self,
+		space: &SpaceRef,
+		repo: &Did,
+		is_held_out: bool,
+	) -> Result {
+		let Some(held) = self
+			.pds
+			.rows
+			.table::<HostedWriter>()
+			.get(HostedWriter::path_of(space, repo).as_str())
+			.await?
+		else {
+			return OK;
+		};
+		match is_held_out {
+			true => self.tell_removed(space, repo).await,
+			false => self.tell_writer(space, held.state()?).await,
+		}
+	}
+
+	/// Tell `space`'s syncers at a new revision that `repo` is not in it.
+	async fn tell_removed(&mut self, space: &SpaceRef, repo: &Did) -> Result {
+		let row = self.space(space).await?;
+		let prev_space_rev = row.rev;
+		let space_rev = row.next_rev();
+		self.notify(space, space_rev, SpaceNotice::RepoRemoved {
+			repo: repo.clone(),
+			space_rev,
+			prev_space_rev,
+		})
+		.await
 	}
 
 	/// Take `repo` out of `space`'s writer set at a new revision, telling
@@ -483,16 +538,8 @@ impl<'a> HostedBatch<'a> {
 		{
 			return Ok(false);
 		}
-		let row = self.space(space).await?;
-		let prev_space_rev = row.rev;
-		let space_rev = row.next_rev();
 		self.remove::<HostedWriter>(path);
-		self.notify(space, space_rev, SpaceNotice::RepoRemoved {
-			repo: repo.clone(),
-			space_rev,
-			prev_space_rev,
-		})
-		.await?;
+		self.tell_removed(space, repo).await?;
 		Ok(true)
 	}
 

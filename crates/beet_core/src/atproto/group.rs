@@ -398,22 +398,26 @@ impl From<MemberAccess> for MemberStanding {
 mod test {
 	use crate::prelude::*;
 
-	/// The specification's lexicons, as published at the commit they name.
+	/// The specification's lexicons, as published at the commit they name,
+	/// and atproto's for labels, which they refer to.
 	fn lexicons() -> LexiconSet {
-		let fixture =
-			Value::parse_json(include_str!("fixtures/atgrp_lexicons.json"))
-				.unwrap();
 		let mut set = LexiconSet::default();
-		// a method and a permission set are no record's schema
-		for doc in fixture["lexicons"].as_list().unwrap() {
-			let kind = &doc["defs"]["main"]["type"];
-			if ["query", "procedure", "permission-set"]
-				.iter()
-				.any(|other| kind.as_str().is_ok_and(|kind| kind == *other))
-			{
-				continue;
+		for fixture in [
+			include_str!("fixtures/atgrp_lexicons.json"),
+			include_str!("fixtures/label_lexicons.json"),
+		] {
+			let fixture = Value::parse_json(fixture).unwrap();
+			// a method and a permission set are no record's schema
+			for doc in fixture["lexicons"].as_list().unwrap() {
+				let kind = &doc["defs"]["main"]["type"];
+				if ["query", "procedure", "permission-set"]
+					.iter()
+					.any(|other| kind.as_str().is_ok_and(|kind| kind == *other))
+				{
+					continue;
+				}
+				set.insert_doc(doc.clone().into_serde().unwrap()).unwrap();
 			}
-			set.insert_doc(doc.clone().into_serde().unwrap()).unwrap();
 		}
 		set
 	}
@@ -463,6 +467,34 @@ mod test {
 			InviteRecord::new()
 				.with_expires_at(Timestamp::now())
 				.with_message("Come and dig"),
+		);
+		let post = AtUri::parse(
+			"at:space/did:web:ada.example/org.beet.space.package/todos/did:web:ada.example/org.beet.test.todo/a",
+		)
+		.unwrap();
+		let off_topic = LabelValue::parse("off-topic").unwrap();
+		check(
+			&LabelRecord::COLLECTION,
+			LabelRecord::new(LabelSubject::Record(post), off_topic.clone())
+				.with_exp(Timestamp::now()),
+		);
+		check(&LabelerRecord::COLLECTION, LabelerRecord {
+			policies: LabelerPolicies {
+				label_values: vec![LabelValue::TAKEDOWN, off_topic.clone()],
+				label_value_definitions: vec![LabelDefinition::new(
+					off_topic,
+					"en",
+					"Off topic",
+					"Not about the garden",
+				)],
+			},
+			reason_types: Some(ReportReason::ALL.to_vec()),
+			..default()
+		});
+		check(
+			&RuleRecord::COLLECTION,
+			RuleRecord::new("Be kind", "To each other and the worms")
+				.with_order(1),
 		);
 		// the schemas are checking: a membership of no roles field is refused
 		lexicons()

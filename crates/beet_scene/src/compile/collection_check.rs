@@ -49,12 +49,13 @@ impl PackageCompiler {
 	}
 
 	/// Fill each collection of the entry's `declarations` taking its fields
-	/// from a document with that document's [`DocumentSchema`], answering
-	/// every collection the entry declares.
+	/// from a document with that document's [`DocumentSchema`], and each
+	/// labeling another with who reads that ([`Collections::fill_labels`]),
+	/// answering every collection the entry declares.
 	///
 	/// ## Errors
 	/// Errors when the document is no document of the package or declares
-	/// no field.
+	/// no field, and where a collection labels none the package keeps.
 	pub(super) fn fill_collection_fields(
 		documents: &[Arc<CompiledDocument>],
 		entry: &FwdPath,
@@ -133,6 +134,7 @@ impl PackageCompiler {
 			}
 			decl.fields = Some(fields);
 		}
+		collections.fill_labels()?;
 		declarations.insert(&collections)?;
 		collections.xok()
 	}
