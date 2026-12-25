@@ -182,17 +182,10 @@ fn is_internal_link(ev: &web_sys::Event) -> bool {
 		&& !same_page
 }
 
-/// Tags whose activation the browser owns: Enter or Space on one clicks,
-/// toggles, opens or types natively, so the world synthesizes nothing.
-const NATIVE_ACTIVATION: &[&str] = &[
-	"a", "button", "details", "input", "option", "select", "summary",
-	"textarea",
-];
-
 /// Whether `element` takes a key as text, or activates by it, with no help of
 /// the world's.
 fn owns_its_keys(element: &web_sys::Element) -> bool {
-	NATIVE_ACTIVATION.contains(&element.tag_name().to_lowercase().as_str())
+	element.matches(KeyShortcuts::OWNS_KEYS).unwrap_or_default()
 		|| element
 			.dyn_ref::<web_sys::HtmlElement>()
 			.is_some_and(web_sys::HtmlElement::is_content_editable)

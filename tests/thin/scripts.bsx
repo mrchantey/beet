@@ -3,7 +3,7 @@
      handler is outside of, and one only a full runtime answers -->
 <main>
 	<p>planted {$record:count=0} beets, last <b>{$record:last="none"}</b></p>
-	<button bx:event:click="target.with_field('count', count => count + 1)">Plant</button>
+	<button bx:token:activate=$token:PrimaryInput bx:event:click="target.with_field('count', count => count + 1)">Plant</button>
 	<button {ScriptConfig{write:{exclude:["*"]}}} bx:event:click="{
 		try { await target.set_field('last', 'refused'); }
 		catch (err) { console.log(err.message); }

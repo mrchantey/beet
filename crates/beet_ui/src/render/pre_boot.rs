@@ -1,5 +1,6 @@
 //! [`PreBoot`]: what a served page runs before its wasm arrives, and what
 //! the world does with it once it has.
+use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
 #[cfg(target_arch = "wasm32")]
@@ -22,6 +23,8 @@ use wasm_bindgen::JsValue;
 /// - a table cell a person may type in ([`EditableCell`](crate::prelude::EditableCell)) shows its formula
 ///   as it takes the focus, keeping what was served under
 ///   [`SERVED`](Self::SERVED), so adoption reads that too;
+/// - a key an element claims clicks it ([`KeyShortcuts`]), whatever answers
+///   the click;
 /// - it decides when the wasm loads, the page's [`BootPolicy`]: at once, or
 ///   on the first click or toggle of an element marked
 ///   [`INTENT`](Self::INTENT), or focus of a cell a person may type in.
@@ -51,11 +54,13 @@ impl PreBoot {
 	/// that boots it, `None` where the page has none. A page booting at once
 	/// carries the module itself. `is_thin` is whether a thin runtime answers
 	/// every script of the page, so an element one answers
-	/// ([`SCRIPTED`](Self::SCRIPTED)) boots nothing.
+	/// ([`SCRIPTED`](Self::SCRIPTED)) boots nothing, and `shortcuts` whether
+	/// an element of the page claims a key.
 	pub fn script(
 		boot: BootPolicy,
 		loader: Option<&str>,
 		is_thin: bool,
+		shortcuts: bool,
 	) -> String {
 		static QUEUE: LazyLock<String> =
 			LazyLock::new(|| js_ext::compact(include_str!("pre_boot.js")));
@@ -67,14 +72,26 @@ impl PreBoot {
 				js_ext::compact(include_str!("pre_boot_cells.js"))
 			)
 		});
+		static KEYS: LazyLock<String> = LazyLock::new(|| {
+			format!(
+				"const SHORTCUTS={:?},OWNS_KEYS={:?};\n{}\n",
+				KeyShortcuts::ATTRIBUTE,
+				KeyShortcuts::OWNS_KEYS,
+				js_ext::compact(include_str!("pre_boot_keys.js"))
+			)
+		});
 		let loader = match (boot, loader) {
 			(BootPolicy::Immediate, _) => "\"\"".into(),
 			(_, Some(module)) => js_ext::literal(module),
 			(_, None) => "null".into(),
 		};
 		let cells = match boot {
-			BootPolicy::Never => "const cells={};",
+			BootPolicy::Never => "const extras={};",
 			_ => CELLS.as_str(),
+		};
+		let keys = match shortcuts {
+			true => KEYS.as_str(),
+			false => "",
 		};
 		let intent = match is_thin {
 			true => format!("[{}='']", Self::INTENT),
@@ -82,7 +99,7 @@ impl PreBoot {
 		};
 		format!(
 			"(()=>{{const INTENT={intent:?},GLOBAL={global:?},LOADER={loader};\n\
-			 {cells}\n{queue}}})()",
+			 {cells}\n{keys}{queue}}})()",
 			global = Self::GLOBAL,
 			queue = *QUEUE,
 		)
@@ -167,7 +184,7 @@ mod test {
 				"LOADER=\"await \\\"\\u003c/script>\\\";\";",
 			),
 		] {
-			PreBoot::script(boot, loader, false)
+			PreBoot::script(boot, loader, false, false)
 				.as_str()
 				.xpect_contains("GLOBAL=\"beetPreBoot\"")
 				.xpect_contains("INTENT=\"[data-beet-boot]\"")

@@ -29,14 +29,20 @@ pub struct InlineTokens {
 	pub declarations: Declarations,
 }
 
-/// A style shows with no runtime at all, where an [`Intent`] is answered by a
-/// full one: a thin runtime matches no key.
+/// A style shows with no runtime at all. An [`Activate`] is a click made by a
+/// key, which a page makes itself ([`PreBoot`]), and any other [`Intent`] a full
+/// runtime's.
 impl NeedsRuntime for InlineTokens {
 	fn need(&self) -> RuntimeNeed {
-		match self.declares_intent() {
-			true => RuntimeNeed::full(BootPolicy::Immediate),
-			false => RuntimeNeed::NEVER,
-		}
+		let activate: Token = Activate.into();
+		self.declarations
+			.iter()
+			.filter(|(_, value)| value.schema() == activate.schema())
+			.map(|(key, _)| match key == activate.key() {
+				true => RuntimeNeed::thin(BootPolicy::Immediate),
+				false => RuntimeNeed::full(BootPolicy::Immediate),
+			})
+			.fold(RuntimeNeed::NEVER, RuntimeNeed::union)
 	}
 }
 
@@ -88,15 +94,6 @@ impl InlineTokens {
 	/// The value declared for `token`, if any.
 	pub fn get(&self, token: &Token) -> Option<&TokenValue> {
 		self.declarations.get(token.key())
-	}
-
-	/// Whether any of these is an [`Intent`], an input the element claims,
-	/// ie `bx:token:activate=$token:PrimaryInput`.
-	pub fn declares_intent(&self) -> bool {
-		let binding: Token = Activate.into();
-		self.declarations
-			.values()
-			.any(|value| value.schema() == binding.schema())
 	}
 
 	/// Whether nothing is declared.
@@ -188,6 +185,11 @@ mod test {
 			.xpect_eq(RuntimeNeed::NEVER);
 		InlineTokens::default()
 			.with(Activate, PrimaryInput)
+			.unwrap()
+			.need()
+			.xpect_eq(RuntimeNeed::thin(BootPolicy::Immediate));
+		InlineTokens::default()
+			.with(FocusNext, PrimaryInput)
 			.unwrap()
 			.need()
 			.xpect_eq(RuntimeNeed::full(BootPolicy::Immediate));
