@@ -117,6 +117,9 @@ impl DocParser for BsxParser {
 		BsxParseConfig::MEDIA_TYPES.to_vec()
 	}
 
+	/// An entity for each tag, each attribute and each text.
+	const MEMORY_PER_BYTE: u64 = 96;
+
 	fn parse(
 		&mut self,
 		bytes: &MediaBytes,

@@ -48,6 +48,23 @@ pub trait DocParser: 'static + Send + Sync + Clone + Installer {
 		params.assert_empty()
 	}
 
+	/// How many bytes of memory a byte of this format takes to compile, at
+	/// the most a compile holds at once: measured on a document dense with
+	/// structure, one of plain prose costing about a quarter. A parser that
+	/// states none is taken to build an entity every few bytes, as markdown
+	/// does.
+	const MEMORY_PER_BYTE: u64 = 144;
+
+	/// How many bytes of memory compiling `bytes` takes at the most, asked
+	/// before they are parsed so a document this process has no room for is
+	/// refused rather than running it out: [`MEMORY_PER_BYTE`] of its length,
+	/// a format that unpacks reading the size it unpacks to.
+	///
+	/// [`MEMORY_PER_BYTE`]: Self::MEMORY_PER_BYTE
+	fn memory(&self, bytes: &MediaBytes) -> Result<u64, ParseError> {
+		(bytes.len() as u64 * Self::MEMORY_PER_BYTE).xok()
+	}
+
 	/// Bytes of one of those media types to a scene body and where it was
 	/// written, touching no world.
 	/// `parsers` is the registry this was chosen from, what a format that
@@ -318,6 +335,31 @@ impl DocParsers {
 		parsers
 	}
 
+	/// How much a parse takes before the platform is asked whether it fits: a
+	/// page read on a request asks nothing.
+	const ALWAYS_FITS: u64 = 32 * 1024 * 1024;
+
+	/// Refuse `bytes` where compiling them takes `needed` bytes of memory and
+	/// this process has fewer left, `free`. Where the platform does not say
+	/// how many it has, nothing is refused.
+	///
+	/// ## Errors
+	/// A [`DocumentTooLarge`] where it is refused.
+	fn assert_fits(
+		bytes: &MediaBytes,
+		needed: u64,
+		free: Option<u64>,
+	) -> Result<(), DocumentTooLarge> {
+		match free.filter(|free| *free < needed) {
+			Some(free) => Err(DocumentTooLarge {
+				size: bytes.len() as u64,
+				needed,
+				free,
+			}),
+			None => Ok(()),
+		}
+	}
+
 	/// The parser reading `media_type`, the last registered winning, falling
 	/// back to the plain text parser for any other text type.
 	fn choose(
@@ -346,6 +388,42 @@ impl DocParsers {
 }
 
 /// The object-safe face of a [`DocParser`], which a registry can hold.
+/// The refusal of a document this process has no memory to compile, raised
+/// before it is parsed. It says nothing of the document but its size, which a
+/// larger machine reads.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+	"a document of {:.1} MiB takes up to {:.0} MiB of memory to compile, and \
+	 this process has {:.0} MiB left: split it into smaller ones, or compile \
+	 it where there is more",
+	DocumentTooLarge::mib(*.size), DocumentTooLarge::mib(*.needed),
+	DocumentTooLarge::mib(*.free)
+)]
+pub struct DocumentTooLarge {
+	/// How many bytes the document is.
+	pub size: u64,
+	/// How many bytes of memory compiling it takes at the most.
+	pub needed: u64,
+	/// How many this process had left.
+	pub free: u64,
+}
+
+impl DocumentTooLarge {
+	/// The refusal `err` is, the document's path put before it or not.
+	pub fn of(err: &BevyError) -> Option<&Self> {
+		err.downcast_ref::<Self>().or_else(|| {
+			match err.downcast_ref::<ParseError>()? {
+				ParseError::At { error, .. } | ParseError::Other(error) => {
+					error.downcast_ref()
+				}
+				ParseError::UnsupportedType { .. } => None,
+			}
+		})
+	}
+
+	fn mib(bytes: u64) -> f64 { bytes as f64 / (1024. * 1024.) }
+}
+
 trait ErasedDocParser: 'static + Send + Sync {
 	fn as_any(&self) -> &dyn Any;
 	fn media_types(&self) -> Vec<MediaType>;
@@ -377,6 +455,34 @@ impl<T: DocParser> ErasedDocParser for T {
 		if let Some(params) = params {
 			parser.configure(params)?;
 		}
+		let needed = DocParser::memory(&parser, bytes)?;
+		if needed > DocParsers::ALWAYS_FITS {
+			DocParsers::assert_fits(bytes, needed, memory_ext::free())
+				.map_err(BevyError::from)?;
+		}
 		DocParser::parse(&mut parser, bytes, parsers)
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	#[beet_core::test]
+	fn refuses_what_does_not_fit() {
+		const MIB: u64 = 1024 * 1024;
+		let bytes = MediaBytes::new_text("a".repeat(2 * MIB as usize));
+		let fits = |free| DocParsers::assert_fits(&bytes, 288 * MIB, free);
+		fits(Some(288 * MIB)).xpect_ok();
+		// a platform that does not say refuses nothing
+		fits(None).xpect_ok();
+		fits(Some(100 * MIB))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"a document of 2.0 MiB takes up to 288 MiB of memory to compile, \
+			 and this process has 100 MiB left",
+			);
 	}
 }
