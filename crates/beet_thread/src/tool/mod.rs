@@ -14,6 +14,10 @@ pub use ask_choice::*;
 mod ask_permission;
 #[cfg(feature = "action")]
 pub use ask_permission::*;
+#[cfg(feature = "page")]
+mod browser_toolset;
+#[cfg(feature = "page")]
+pub use browser_toolset::*;
 #[cfg(feature = "action")]
 mod permission_details;
 #[cfg(feature = "action")]
