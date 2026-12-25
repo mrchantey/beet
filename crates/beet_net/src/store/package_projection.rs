@@ -208,8 +208,10 @@ impl PackageProjection {
 			{
 				continue;
 			}
-			let path = Self::RECORDS
-				.join(&FwdPath::new(format!("{collection}/{rkey}.json"))?);
+			let path = Self::RECORDS.join(&FwdPath::new(format!(
+				"{collection}/{}.json",
+				EmulatorPds::name_of(rkey)
+			))?);
 			records.insert(path, record.uri);
 		}
 		records.xok()

@@ -34,6 +34,14 @@ async fn shares_reads_replies_and_takes_back() {
 		})
 		.await
 		.unwrap();
+	// Windows, where most users unpack one, holds no such name
+	for path in ReadDir::files_recursive(&*out).unwrap() {
+		path.strip_prefix(&*out)
+			.unwrap()
+			.to_string_lossy()
+			.contains([':', '<', '>', '"', '|', '?', '*'])
+			.xpect_false();
+	}
 	for driver in [Driver::Chromedriver, Driver::Geckodriver] {
 		ClientProcess::check_installed(driver).await.unwrap();
 		drive(driver, &out).await;
