@@ -673,6 +673,15 @@ impl Watched {
 		host: &PdsHost,
 		parts: &RequestParts,
 	) -> Result<Response> {
+		// a browser asking by no navigation shows nobody the page, ie firefox
+		// trying an address before it opens a window, refused as the reference
+		// does
+		let header = |name: &str| parts.headers().first_raw(name);
+		let is_browser = header("user-agent")
+			.is_some_and(|agent| agent.starts_with("Mozilla/"));
+		if is_browser && header("sec-fetch-mode") != Some("navigate") {
+			return Response::from_status(StatusCode::BAD_REQUEST).xok();
+		}
 		let uri = parts.get_param("request_uri").unwrap();
 		// one naming no account asks for a new one
 		let did = match host.app_request(uri).await?.hint {
@@ -701,10 +710,6 @@ impl Watched {
 			}
 			None => {}
 		}
-		let is_browser = parts
-			.headers()
-			.first_raw("accept")
-			.is_some_and(|accept| accept.contains("text/html"));
 		if !is_browser {
 			return Response::ok_text(approve().await?).xok();
 		}

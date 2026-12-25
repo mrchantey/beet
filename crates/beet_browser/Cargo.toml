@@ -20,11 +20,13 @@ default = []
 build = ["dep:beet_infra", "beet_infra/deploy", "beet_scene/compile"]
 # Chromium's debugger, for the runtime of an extension that is given it.
 debugger = ["dep:async-lock", "dep:base64"]
+# A user signing in to their own atproto account (`<ExtensionSignIn/>`).
+atproto = ["beet_net/atproto", "beet_router/atproto"]
 # `<PageSuite/>`, the providers' conformance suite run inside an extension.
 testing = ["beet_core/testing", "beet_net/testing"]
 # Builds the suite's extension and runs it in each browser
 # (`just test-extension`).
-webdriver = ["build", "testing", "beet_net/webdriver", "beet_net/server"]
+webdriver = ["build", "testing", "atproto", "beet_net/webdriver", "beet_net/server", "beet_net/pds_host"]
 
 [dependencies]
 beet_action = { workspace = true, features = ["std"] }

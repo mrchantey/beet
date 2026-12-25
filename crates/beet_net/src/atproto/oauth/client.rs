@@ -45,7 +45,7 @@ impl AtprotoClient {
 	fn metadata(
 		site: &str,
 		metadata_path: &str,
-		callback_path: &str,
+		redirects: impl IntoIterator<Item = String>,
 		name: &str,
 		scope: &str,
 		authentication: impl IntoIterator<Item = (&'static str, Value)>,
@@ -58,7 +58,7 @@ impl AtprotoClient {
 			"application_type": "web",
 			"grant_types": ["authorization_code", "refresh_token"],
 			"response_types": ["code"],
-			"redirect_uris": [(format!("{site}{callback_path}"))],
+			"redirect_uris": Value::new_list(redirects),
 			"scope": scope,
 			"dpop_bound_access_tokens": true,
 		});
@@ -171,11 +171,33 @@ impl OAuthPublic {
 		)
 	}
 
+	/// The hosted client of the https site at `origin`, whose metadata lists
+	/// wherever else its person is sent back to.
+	pub fn of_site(origin: &str) -> Result<Self> {
+		let origin = origin.trim_end_matches('/');
+		if !origin.starts_with("https://") {
+			bevybail!(
+				"an atproto client is known by its site's `https` address, \
+				 not `{origin}`"
+			);
+		}
+		Self {
+			client_id: format!("{origin}{}", Self::METADATA_PATH).into(),
+		}
+		.xok()
+	}
+
 	/// The metadata document `site` serves at the client's id, for a client
-	/// named `name` asking for at most `scope`.
-	pub fn metadata(site: &str, name: &str, scope: &str) -> Value {
+	/// named `name` asking for at most `scope`, its person sent back to the
+	/// site's own callback or any of `redirects`, ie an extension's.
+	pub fn metadata(
+		site: &str,
+		name: &str,
+		scope: &str,
+		redirects: &[SmolStr],
+	) -> Value {
 		let pages = (Self::METADATA_PATH, Self::CALLBACK_PATH);
-		Self::metadata_of_pages(site, pages, name, scope)
+		Self::metadata_of_pages(site, pages, name, scope, redirects)
 	}
 
 	/// [`metadata`](Self::metadata) of a client at `pages`, see
@@ -185,8 +207,12 @@ impl OAuthPublic {
 		pages: (&str, &str),
 		name: &str,
 		scope: &str,
+		redirects: &[SmolStr],
 	) -> Value {
-		AtprotoClient::metadata(site, pages.0, pages.1, name, scope, [(
+		let own = format!("{}{}", site.trim_end_matches('/'), pages.1);
+		let redirects = core::iter::once(own)
+			.chain(redirects.iter().map(ToString::to_string));
+		AtprotoClient::metadata(site, pages.0, redirects, name, scope, [(
 			"token_endpoint_auth_method",
 			"none".into(),
 		)])
@@ -286,7 +312,11 @@ impl OAuthConfidential {
 		AtprotoClient::metadata(
 			site,
 			Self::METADATA_PATH,
-			Self::CALLBACK_PATH,
+			[format!(
+				"{}{}",
+				site.trim_end_matches('/'),
+				Self::CALLBACK_PATH
+			)],
 			name,
 			scope,
 			[
@@ -345,8 +375,12 @@ mod test {
 	fn picks_the_client_of_an_origin() {
 		let (client, redirect) =
 			OAuthPublic::of_origin("https://beet.example", "atproto").unwrap();
-		let metadata =
-			OAuthPublic::metadata("https://beet.example/", "Beet", "atproto");
+		let metadata = OAuthPublic::metadata(
+			"https://beet.example/",
+			"Beet",
+			"atproto",
+			&[],
+		);
 		let field = |value: &Value| value.as_str().unwrap().to_string();
 		field(&metadata["client_id"]).xpect_eq(client.client_id());
 		field(&metadata["redirect_uris"][0]).xpect_eq(redirect);

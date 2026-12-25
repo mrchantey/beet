@@ -65,6 +65,8 @@ mod impl_web_sys;
 #[cfg(feature = "std")]
 mod key_auth;
 #[cfg(feature = "std")]
+mod outbound_hosts;
+#[cfg(feature = "std")]
 mod request_auth;
 mod send;
 #[cfg(all(feature = "std", feature = "json"))]
@@ -75,6 +77,8 @@ pub use aws::*;
 pub use event_source::*;
 #[cfg(feature = "std")]
 pub use key_auth::*;
+#[cfg(feature = "std")]
+pub use outbound_hosts::*;
 #[cfg(feature = "std")]
 pub use request_auth::*;
 pub use send::*;
