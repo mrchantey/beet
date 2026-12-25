@@ -90,7 +90,6 @@ impl BlobContent {
 
 	/// `body`, each chunk handed over once the next has arrived, and the last
 	/// once the whole is checked.
-	#[cfg(feature = "std")]
 	fn check_stream(body: Body, repo: SmolStr, cid: Cid) -> Body {
 		struct Unchecked {
 			body: Body,
@@ -133,10 +132,6 @@ impl BlobContent {
 		))
 	}
 
-	/// The stream as it is: a build with no clients meets none.
-	#[cfg(not(feature = "std"))]
-	fn check_stream(body: Body, _repo: SmolStr, _cid: Cid) -> Body { body }
-
 	/// The whole blob in memory.
 	pub async fn into_bytes(self) -> Result<Bytes> {
 		match self {
@@ -157,7 +152,6 @@ impl BlobContent {
 	}
 
 	/// The blob a chunk at a time.
-	#[cfg(feature = "std")]
 	pub fn into_body(self) -> Body {
 		match self {
 			Self::File(source) => source.into_body(),

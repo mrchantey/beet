@@ -194,7 +194,6 @@ impl BlobSource {
 	/// The file as a streamed [`Body`], each part read as the last one is
 	/// taken. A file that is no longer the one described ends the stream with
 	/// an error before its last part.
-	#[cfg(feature = "std")]
 	pub fn into_body(self) -> Body {
 		Body::stream(beet_core::exports::futures_lite::stream::unfold(
 			Some(self.parts()),
@@ -214,7 +213,6 @@ impl BlobSource {
 	/// the last one is taken. The whole file is checked as
 	/// [`into_body`](Self::into_body) checks it, but a part of one matches no
 	/// digest, so only its length is.
-	#[cfg(feature = "std")]
 	pub fn into_range_body(self, range: Range<u64>) -> Body {
 		if range == (0..self.size()) {
 			return self.into_body();

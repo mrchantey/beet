@@ -32,7 +32,7 @@ impl BlobStat {
 	///
 	/// ## Errors
 	/// Errors when the body does.
-	pub(crate) async fn of_body(mut body: Body) -> Result<Self> {
+	pub async fn of_body(mut body: Body) -> Result<Self> {
 		use md5::Digest;
 		let mut hasher = md5::Md5::new();
 		let mut size = 0;
