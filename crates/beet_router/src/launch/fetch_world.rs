@@ -370,11 +370,38 @@ impl FetchWorld {
 	///
 	/// ## Errors
 	/// Errors when the entry does not load or declares no [`Router`].
-	pub async fn build(mut app: App, resolved: ResolvedEntry) -> Result<Self> {
-		// `init` runs plugin `finish`/`cleanup`, so deferred setup lands
-		// before the build; the runner never runs.
+	pub async fn build(app: App, resolved: ResolvedEntry) -> Result<Self> {
+		Self::load(Self::world_of(app), resolved).await
+	}
+
+	/// [`build`](Self::build) for a host that is one person's alone, ie a browser
+	/// extension's background, what the device keeps of them opened first
+	/// ([`open_user`](entry_build::open_user)).
+	///
+	/// ## Errors
+	/// Errors as [`build`](Self::build) does, and where that does not open.
+	pub async fn build_for_user(
+		app: App,
+		resolved: ResolvedEntry,
+	) -> Result<Self> {
+		let mut world = Self::world_of(app);
+		world
+			.run_async_local_then(async |world| {
+				entry_build::open_user(&world).await
+			})
+			.await?;
+		Self::load(world, resolved).await
+	}
+
+	/// The world of `app`, taken from it: `init` runs plugin
+	/// `finish`/`cleanup`, so deferred setup lands before the build, and the
+	/// runner never runs.
+	fn world_of(mut app: App) -> World {
 		app.init();
-		let mut world = core::mem::take(app.world_mut());
+		core::mem::take(app.world_mut())
+	}
+
+	async fn load(mut world: World, resolved: ResolvedEntry) -> Result<Self> {
 		let root = entry_build::load_entry_owned(&mut world, resolved).await?;
 		let host = world.run_system_cached_with::<_, Result<Entity>, _, _>(
 			find_router,

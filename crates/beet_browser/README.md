@@ -9,7 +9,7 @@ An extension is a package like any other. Its entry declares the browser runtime
 	<Runtime name="garden-extension" platform="browser" features=["web_extension"]/>
 </Package>
 <BrowserExtension title="Garden" gecko_id="garden@example.org" sites=["https://www.example.org/*"]/>
-<IndexedDbStore db_name="garden" {(JsonTableStore, UserTableStore)}/>
+<IndexedDbStore db_name="garden" {(JsonTableStore, SiteTableStore)}/>
 <ExtensionBrowser/>
 <Router {Layout(Template("PageShell"))}>
 	<Route path="" {PrefabPage}><template><SiteList/></template></Route>
@@ -39,7 +39,7 @@ An extension is installed holding no site. The entry names the ones its user may
 
 - **The browser holds which are shared.** `SharedSites` reads them as the world starts and at each change, so one missed while the extension was stopped is not needed.
 - **A `Page` is of one site.** A tab that leaves for another is closed to it, even where that one is shared too, and one taken back is closed at once.
-- **What is read of a site is kept apart** (`SharedSites::with_tables`), in the package's `UserTableStore`, and removed whole as the site is taken back.
+- **What is read of a site is kept apart** (`SharedSites::with_tables`), in the package's `SiteTableStore`, and removed whole as the site is taken back. They are the browser's, whoever signs in.
 
 A browser stops an extension's background after half a minute with nothing to do, and starts it again as a site is shared or taken back, a shared page loads or changes, or the panel is shown. So nothing lives in the world alone: a site's adapter reads the page again as it starts.
 
@@ -47,9 +47,25 @@ A browser stops an extension's background after half a minute with nothing to do
 
 The button opens it, a side panel in Chromium and a sidebar in Firefox, both `panel.html` showing the pages of the entry's `Router`. Its links and forms go to the running world, a form's fields as the params of the route it names. `SharedSites::announce` has it show itself again, and what its user was typing is kept.
 
+## Signing in
+
+`<ExtensionSignIn/>` lets the extension's user sign in to the atproto account they already have, on a runtime of the `atproto` feature. `<ExtensionAccount/>` in the panel, beside a `<StartSignIn/>` and an `<EndSignIn/>` in the router, says who they are and signs them in and out.
+
+```mermaid
+flowchart TD
+	panel["a handle typed in the panel"] --> background["the background finds the account's server"]
+	background -->|identity.launchWebAuthFlow| window["a window showing that server"]
+	window -->|"the extension's own address"| kept["the session, kept in this browser"]
+	kept --> user["UserAccount and its Pds, at each start"]
+```
+
+- **The extension is the site's client.** It signs in as the client of the package's `<RuntimeConfig homepage>`, whose metadata lists the extension's address: `<AtprotoSignInRoutes extensions=["https://<id>.chromiumapp.org/"]/>` in the site's entry. No server of the site's stands between, and the account's own is asked for no more than the package's collections name.
+- **What sites hold is not the account's.** A message read on a shared site stays in the `SiteTableStore`, whoever signs in, and is never written to an account.
+- **The declaration says which servers it may reach**, `providers` by name or `any_provider`. A browser holds an extension to the hosts it was built with, and a person's server is wherever they chose. With `any_provider` the policy lets every `https` host be reached, and the runtime alone holds what is read to the hosts declared.
+
 ## What leaves
 
-The runtime reads the whole of a shared page and sends none of it but what a route declares with `Sends`: what kind of thing, a conversation or a page, and to which hosts. Two checks come from the one declaration. `Sends::send` refuses the rest, and the build writes the hosts into the policy the browser itself enforces, so an extension whose entry declares none can reach nothing.
+The runtime reads the whole of a shared page and sends none of it but what a route declares with `Sends`: what kind of thing, a conversation or a page, and to which hosts. Two checks come from the one declaration. `Sends::send` refuses the rest, and the build writes the hosts into the policy the browser itself enforces, so an extension whose entry declares none can reach nothing, but for the servers its user signs in through.
 
 ## A reply
 
@@ -81,4 +97,4 @@ Chromium gives an extension its debugger only as it is installed, and warns ever
 
 ## Testing
 
-`just test-extension` builds four extensions and installs them with `beet_net`'s WebDriver client. One holds a `<PageSuite/>` and runs `page_test`, the suite every provider passes, in both browsers. Another is the same given the debugger, in Chromium. The others are a `Guestbook`'s, the example of an adapter: the test shares its site from the panel, reads it, replies, waits for the browser to stop the background, wakes it and takes the site back, then with the debugger ends a background that holds a tab. A driver cannot press a browser's own prompt, so each is told its answer beforehand.
+`just test-extension` builds five extensions and installs them with `beet_net`'s WebDriver client. One holds a `<PageSuite/>` and runs `page_test`, the suite every provider passes, in both browsers. Another is the same given the debugger, in Chromium. The others are a `Guestbook`'s, the example of an adapter: the test shares its site from the panel, reads it, replies, waits for the browser to stop the background, wakes it and takes the site back, then with the debugger ends a background that holds a tab. The last signs its user in to an account on a `TestPds`, and restarts the browser. A driver cannot press a browser's own prompt, so each is told its answer beforehand.

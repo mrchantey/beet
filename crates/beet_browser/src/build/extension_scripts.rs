@@ -58,11 +58,20 @@ impl ExtensionScripts {
 	pub fn panel_html() -> &'static str { Self::PANEL_HTML }
 
 	/// `background.js`, starting the runtime at `runtime`, its path less its
-	/// extension, on the package `package` names.
-	pub fn background(runtime: &FwdPath, package: &StoreUri) -> String {
+	/// extension, on the package `package` names, held to sending to `hosts`.
+	pub fn background(
+		runtime: &FwdPath,
+		package: &StoreUri,
+		hosts: &[HostPattern],
+	) -> String {
 		Self::BACKGROUND
 			.replace("BEET_RUNTIME", runtime.as_str())
 			.replace("BEET_PACKAGE", &package.to_string())
+			.replace(
+				"BEET_HOSTS",
+				&Value::new_list(hosts.iter().map(|host| host.to_string()))
+					.to_json_string(),
+			)
 	}
 }
 

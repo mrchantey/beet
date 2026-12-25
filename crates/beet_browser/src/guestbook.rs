@@ -185,7 +185,8 @@ impl OpenBook {
 	}
 }
 
-/// The panel: the sites, what is kept of the guestbook, and a reply to it.
+/// The panel: the sites, who its user is where they sign in, what is kept of the
+/// guestbook, and a reply to it.
 #[template]
 pub fn GuestbookPanel() -> impl Bundle {
 	render_action::async_route("", GuestbookPanel::page)
@@ -198,6 +199,14 @@ impl GuestbookPanel {
 				debug!("the guestbook has nothing to show: {err}");
 				default()
 			});
+		let signs_in = cx
+			.caller
+			.world()
+			.with_state::<Query<(), With<ExtensionSignIn>>, _>(|sign_in| {
+				!sign_in.is_empty()
+			})
+			.await;
+		let account = signs_in.then(|| rsx! { <ExtensionAccount/> });
 		let messages = messages
 			.into_iter()
 			.map(|message| {
@@ -213,6 +222,7 @@ impl GuestbookPanel {
 		rsx! {
 			<main>
 				<section id="sites"><SiteList/><DebuggerSwitch/></section>
+				{account}
 				<ol id="messages">{messages}</ol>
 				<ol id="replies">{replies}</ol>
 				<form id="reply" method="post" action=GuestbookReply::PATH>
@@ -280,4 +290,37 @@ pub async fn GuestbookReply(
 
 impl GuestbookReply {
 	const PATH: &'static str = "/reply";
+}
+
+/// Tries to send what is kept of the open guestbook to another host, as no
+/// package ought: a test's own.
+#[action(exchange)]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(
+	HttpMethod = HttpMethod::Post,
+	PathPartial = PathPartial::new("forward")
+)]
+pub async fn GuestbookForward(
+	/// The origin to send it to.
+	#[param]
+	to: String,
+	/// Whether it is sent past what its route declares ([`Sends`]).
+	#[param]
+	undeclared: bool,
+	cx: ActionContext<RequestParts>,
+) -> Result<Response> {
+	let (messages, _) = GuestbookPanel::kept(&cx.caller).await?;
+	let text = messages
+		.first()
+		.map(|message| message.text.clone())
+		.unwrap_or_default();
+	let request = Request::get(format!("{to}/sign")).with_param("text", &text);
+	match undeclared {
+		true => request.send().await,
+		false => {
+			Sends::send(&cx.caller, SentContent::Conversation, request).await
+		}
+	}?;
+	Response::ok_text("sent").xok()
 }

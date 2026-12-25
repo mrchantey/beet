@@ -30,7 +30,7 @@ impl ProviderLack {
 	///
 	/// ## Errors
 	/// Errors where `provider` is no address.
-	pub(super) fn address(provider: &str) -> Result<SmolStr> {
+	pub fn address(provider: &str) -> Result<SmolStr> {
 		let provider = provider.trim().trim_end_matches('/');
 		let url = match provider.contains("://") {
 			true => Url::parse(provider)?,
