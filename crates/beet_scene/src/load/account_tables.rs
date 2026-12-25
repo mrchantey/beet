@@ -99,11 +99,18 @@ impl AccountTables {
 	/// one the account holds another version of left where it is.
 	async fn bring(visitor: &TableStore, account: &TableStore) -> Result<bool> {
 		let mut is_moved = false;
+		// what a visitor last synced says nothing of an account's sync, and
+		// kept would read the rows moved as rows removed
+		#[cfg(feature = "json")]
+		let kept = RuntimeSync::tables();
+		#[cfg(not(feature = "json"))]
+		let kept: [SmolStr; 0] = [];
 		for table in visitor.tables().await? {
+			if kept.contains(&table) {
+				continue;
+			}
 			for row in visitor.scan_all(table.as_str(), default()).await? {
 				let (key, cid) = (row.key().clone(), row.cid().clone());
-				// what a visitor last synced says nothing of an account's sync,
-				// and kept would read the rows moved as rows removed
 				if table != LayerSync::BASE {
 					match account
 						.put(table.as_str(), row, Precondition::Absent)
@@ -120,6 +127,9 @@ impl AccountTables {
 						}
 						Err(err) => return Err(err),
 					}
+					#[cfg(feature = "json")]
+					RuntimeSync::hand_over(&visitor, &account, &table, &key)
+						.await?;
 				}
 				// another tab signed in at once may have taken it already
 				match visitor

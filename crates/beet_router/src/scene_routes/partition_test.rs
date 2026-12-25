@@ -179,8 +179,7 @@ pub struct PartitionTestDirectory {
 
 impl PartitionTestDirectory {
 	fn on_add(mut world: DeferredWorld, cx: HookContext) {
-		let plc_directory =
-			world.get::<Self>(cx.entity).unwrap().url.clone();
+		let plc_directory = world.get::<Self>(cx.entity).unwrap().url.clone();
 		world
 			.commands()
 			.insert_resource(DidResolver { plc_directory });

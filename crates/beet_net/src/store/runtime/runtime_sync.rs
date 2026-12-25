@@ -178,8 +178,30 @@ impl RuntimeSync {
 		}
 	}
 
+	/// Tell `to` what `from`, another copy on this device, had yet to send of
+	/// the record at `key` of `table`, which `to` was just given: a visitor's
+	/// records go to whoever signs in, and so to their runtime.
+	///
+	/// ## Errors
+	/// Errors where either copy cannot be written.
+	pub async fn hand_over(
+		from: &TableStore,
+		to: &TableStore,
+		table: &str,
+		key: &TableKey,
+	) -> Result {
+		let place = Self::place(table, key);
+		let (from, to) =
+			(from.table::<RuntimeEdit>(), to.table::<RuntimeEdit>());
+		if let Some(edit) = from.get(place.clone()).await? {
+			to.put(edit).await?;
+			from.remove(place).await?;
+		}
+		OK
+	}
+
 	/// The tables of the device's copy a sync keeps for itself.
-	pub(crate) fn tables() -> [SmolStr; 3] {
+	pub fn tables() -> [SmolStr; 3] {
 		[
 			Self::BASE.into(),
 			RuntimeEdit::table_name(),
