@@ -233,5 +233,12 @@ path = "tests/beetmania.rs"
 harness = false
 required-features = ["markdown"]
 
+# a process of its own, since it counts what the whole of one allocates
+[[test]]
+name = "memory"
+path = "tests/memory.rs"
+harness = false
+required-features = ["compile"]
+
 [lib]
 harness = false

@@ -17,6 +17,10 @@ use rusqlite::params;
 /// Its lifecycle is the `blobs` table's, so removing it leaves the rows of a
 /// database it shares, while removing the [`SqliteStore`] deletes the file and
 /// both with it.
+///
+/// ## Large files
+/// A file is one value of a row, so it is held whole to be written, up to
+/// 256 MiB, and a longer one refused by name. It is read a part at a time.
 #[derive(Debug, Clone, Component, Get, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = BlobStore::on_insert::<Self>)]

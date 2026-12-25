@@ -26,6 +26,10 @@ use core::ops::Range;
 /// # })
 /// # .unwrap();
 /// ```
+///
+/// ## Large files
+/// The explorer api takes a file whole, up to 100 MiB, and a longer one is
+/// refused by name.
 #[derive(Debug, Clone)]
 pub struct R2LocalStore {
 	/// The dev server, ie `http://localhost:8787`.
