@@ -375,6 +375,11 @@ pub struct EntryLink {
 }
 
 impl EntryLink {
+	/// How many compiles a load tries where an edit overtakes each, so a file
+	/// that never stops changing is reported rather than waited on for ever.
+	#[cfg(feature = "compile")]
+	const COMPILES: usize = 5;
+
 	/// Decide how `resolved` links, reading a compiled form a read-only
 	/// source store holds.
 	///
@@ -483,7 +488,8 @@ impl EntryLink {
 		}
 	}
 
-	/// The linked package, compiling first where it was not read compiled.
+	/// The linked package, compiling first where it was not read compiled, and
+	/// again where a source was edited beneath the compile.
 	///
 	/// ## Errors
 	/// Errors when the package does not compile, or its record does not read.
@@ -492,7 +498,19 @@ impl EntryLink {
 			Some(linked) => linked.xok(),
 			#[cfg(feature = "compile")]
 			None => match self.compile {
-				Some(compile) => compile.link().await,
+				Some(compile) => {
+					for _ in 1..Self::COMPILES {
+						let linked = compile.link().await;
+						let Some(path) = SourceMoved::of(&linked) else {
+							return linked;
+						};
+						debug!(
+							"`{path}` was edited as its package loaded, \
+							 compiling again"
+						);
+					}
+					compile.link().await
+				}
 				None => bevybail!("no compiled form and no compile to link"),
 			},
 			#[cfg(not(feature = "compile"))]
@@ -1724,6 +1742,12 @@ mod test {
 				for _ in 0..5 {
 					AsyncRunner::settle_async_tasks(&mut world).await;
 					world.update_local();
+				}
+				if !loaded.get() {
+					panic!(
+						"replicated {replicated}, edited {calls} calls into the \
+						 load, the load failed"
+					);
 				}
 				let shown = world
 					.query_once::<&Value>()
