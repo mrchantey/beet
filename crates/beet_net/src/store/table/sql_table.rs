@@ -345,41 +345,25 @@ impl SqlTable {
 		}
 	}
 
-	/// Every write or none: each precondition is checked first, against the
-	/// rows as the earlier writes of the batch leave them, and only once all
-	/// hold are the writes made, in one transaction. A failed precondition
-	/// or SQL statement leaves every row unchanged on every engine.
+	/// Every write or none, in one transaction: each precondition is checked
+	/// against the rows as the earlier writes of the batch leave them, no
+	/// other connection writing meanwhile. A failed precondition or SQL
+	/// statement leaves every row unchanged on every engine.
 	pub fn apply(sql: &dyn SqlEngine, writes: &[TableWrite]) -> Result {
 		let tables = writes
 			.iter()
 			.map(|write| Self::new(write.table()))
 			.collect::<Result<Vec<_>>>()?;
-		let mut after = HashMap::<(SmolStr, TableKey), Option<Cid>>::default();
-		for (table, write) in tables.iter().zip(writes) {
-			let slot = (table.name.clone(), write.key().clone());
-			let current = match after.get(&slot) {
-				Some(current) => current.clone(),
-				None => table.current_cid(sql, write.key())?,
-			};
-			TableError::check(
-				write.precondition(),
-				&table.name,
-				write.key(),
-				current.as_ref(),
-			)?;
-			let next = match write {
-				TableWrite::Put { row, .. } => {
-					for (index, ..) in &table.indexes {
-						index.values(row.row())?;
-					}
-					Some(row.cid().clone())
-				}
-				TableWrite::Remove { .. } => None,
-			};
-			after.insert(slot, next);
-		}
 		sql.transaction(&mut |sql| {
 			for (table, write) in tables.iter().zip(writes) {
+				if !matches!(write.precondition(), Precondition::Any) {
+					TableError::check(
+						write.precondition(),
+						&table.name,
+						write.key(),
+						table.current_cid(sql, write.key())?.as_ref(),
+					)?;
+				}
 				match write {
 					TableWrite::Put { row, .. } => {
 						table.put(sql, row, &Precondition::Any)?

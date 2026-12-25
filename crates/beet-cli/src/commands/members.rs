@@ -1,9 +1,10 @@
 use crate::commands::CompileRun;
 use beet::prelude::*;
 
-/// Lists the members of a package's space, each with what they may do
-/// ([`Pds::list_members`]): a package keeps the one owner, its authority,
-/// until a member is invited.
+/// Lists the members of a package's space: on a person's account each it
+/// shares the package with and what they may do ([`Pds::list_members`]), on
+/// a group's each member of the group and the roles they hold
+/// ([`MembershipRecord`]).
 ///
 /// ```sh
 /// beet members/list site
@@ -18,65 +19,110 @@ pub async fn MembersList(
 	package: FwdPath,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = package_space(&cx, &package).await?;
-	let members = match space.get_space().await? {
-		Some(policy) if policy.r#type()? == SpacePolicy::MEMBER => {
-			space.list_members().await?
-		}
-		_ => Vec::new(),
-	};
-	members
-		.iter()
-		.map(|member| {
-			let access = match (member.read, member.write) {
-				(_, true) => "writes",
-				(true, false) => "reads",
-				(false, false) => "listed",
-			};
-			format!("{} {access}\n", member.did)
-		})
-		.collect::<String>()
-		.xok()
+	let space = MemberSpace::of(&cx, &package).await?;
+	match &space.group {
+		Some(_) => space
+			.members()?
+			.list::<MembershipRecord>()
+			.await?
+			.iter()
+			.map(|membership| {
+				format!(
+					"{} {}\n",
+					membership.rkey(),
+					list_roles(&membership.value.roles)
+				)
+			})
+			.collect::<String>(),
+		None => space
+			.shared()
+			.await?
+			.iter()
+			.map(|member| {
+				let access = match (member.read, member.write) {
+					(_, true) => "writes",
+					(true, false) => "reads",
+					(false, false) => "listed",
+				};
+				format!("{} {access}\n", member.did)
+			})
+			.collect::<String>(),
+	}
+	.xok()
 }
 
-/// Lets an account write its own branches of a package
-/// ([`Pds::put_members`]), migrating the package's space to a memberspace
-/// first: each member's branches are their repo's within the space, so two
+/// Lets an account into a package's space at once. On a group's package it
+/// is made a member of the group holding exactly the roles given, `member`
+/// where none are, so adding a member again changes their roles. On a
+/// person's own the package is shared with it: the space becomes a
+/// memberspace, each member's branches their own repo's within it, so two
 /// members' `main` are two branches, merged by `beet merge`.
 ///
 /// ```sh
-/// beet members/invite site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
+/// beet members/add site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
+/// beet members/add site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb --role=member --role=moderator
 /// ```
 #[action(exchange)]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn MembersInvite(
+pub async fn MembersAdd(
 	/// The package, a path in the package store: its entry document, or the
 	/// folder holding one.
 	#[param(path, rest)]
 	package: FwdPath,
-	/// The account invited.
+	/// The account let in.
 	#[param]
 	did: Did,
+	/// A role it holds, repeated for several, `member` when absent.
+	#[param]
+	role: Vec<RoleId>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let space = package_space(&cx, &package).await?;
-	match space.get_space().await? {
-		Some(policy) if policy.r#type()? == SpacePolicy::MEMBER => {}
-		Some(_) => space.update_space(SpacePolicy::member(false)).await?,
-		None => bevybail!(
-			"{} has no space yet: compile the package first",
-			space.describe()
-		),
+	let space = MemberSpace::of(&cx, &package).await?;
+	let roles = match role.is_empty() {
+		true => vec![RoleId::MEMBER],
+		false => role,
+	};
+	if space.group.is_none() {
+		if let Some(role) = roles.iter().find(|role| **role != RoleId::MEMBER) {
+			bevybail!(
+				"`{role}` takes a group: {} is a person's account, which \
+				 shares a package with its members and gives them no other \
+				 role",
+				space.package.did()
+			);
+		}
+		if !space.is_shared {
+			space
+				.package
+				.update_space(SpacePolicy::member(false))
+				.await?;
+		}
+		space
+			.package
+			.put_members(vec![SpaceMember::writer(did.clone())])
+			.await?;
+		return format!("added {did}\n").xok();
 	}
-	space
-		.put_members(vec![SpaceMember::writer(did.clone())])
-		.await?;
-	format!("invited {did}\n").xok()
+	for role in &roles {
+		space.assert_role(role).await?;
+	}
+	let members = space.members()?;
+	let rkey = MembershipRecord::rkey_of(&did)?;
+	let membership = match members.get::<MembershipRecord>(&rkey).await? {
+		Some(held) => MembershipRecord {
+			roles: roles.clone(),
+			..held.value
+		},
+		None => MembershipRecord::new(roles.clone()),
+	};
+	members.put(&Rkeyed::new(rkey, membership)).await?;
+	format!("added {did} as {}\n", list_roles(&roles)).xok()
 }
 
-/// Stops taking an account's writes into a package's space
-/// ([`Pds::remove_members`]); their branches stay where they are.
+/// Takes an account out of a package's space ([`Pds::remove_members`]), or
+/// on a group's package out of the group, wherever its roles reached; its
+/// branches stay where they are.
 ///
 /// ```sh
 /// beet members/remove site --did=did:plc:bbbbbbbbbbbbbbbbbbbbbbbb
@@ -94,11 +140,291 @@ pub async fn MembersRemove(
 	did: Did,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	package_space(&cx, &package)
-		.await?
-		.remove_members(vec![did.clone()])
-		.await?;
+	let space = MemberSpace::of(&cx, &package).await?;
+	match &space.group {
+		Some(_) => {
+			space
+				.members()?
+				.delete_record(
+					&MembershipRecord::COLLECTION,
+					&MembershipRecord::rkey_of(&did)?,
+				)
+				.await?
+		}
+		None => space.package.remove_members(vec![did.clone()]).await?,
+	}
 	format!("removed {did}\n").xok()
+}
+
+/// Lists the roles a package's members may hold and what each may do in its
+/// space: a group's own ([`RoleRecord`]), and on a person's account `admin`,
+/// the account itself, and `member`.
+///
+/// ```sh
+/// beet roles/list site
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn RolesList(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &package).await?;
+	let Some(policy) = &space.group else {
+		return "admin reads and writes\nmember reads and writes\n"
+			.to_string()
+			.xok();
+	};
+	space
+		.members()?
+		.list::<RoleRecord>()
+		.await?
+		.iter()
+		.map(|role| {
+			let access = RoleId::parse(role.rkey().as_str())
+				.map(|id| policy.access(&[id]))
+				.map(|access| match access {
+					(true, true) => "reads and writes",
+					(true, false) => "reads",
+					(false, true) => "writes",
+					(false, false) => "holds no part of the space",
+				})?;
+			let description = role
+				.value
+				.description
+				.as_ref()
+				.map(|description| format!(": {description}"))
+				.unwrap_or_default();
+			format!("{} {access}{description}\n", role.rkey()).xok()
+		})
+		.collect::<Result<String>>()
+}
+
+/// Makes a role of the group whose package is named, or changes the one of
+/// that id, what is not given left as it is. What it may do in a package's
+/// space is `roles/grant`'s, and in a collection its `role:` grants.
+///
+/// ```sh
+/// beet roles/set site --role=moderator --description="Keeps the chat kind"
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn RolesSet(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	/// The role's id, ie `moderator`.
+	#[param]
+	role: RoleId,
+	/// The name a person reads.
+	#[param]
+	name: Option<SmolStr>,
+	/// What the role is for.
+	#[param]
+	description: Option<SmolStr>,
+	/// A role its holders may give and take, repeated for several, `*` for
+	/// every one.
+	#[param]
+	assigns: Vec<SmolStr>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &package).await?;
+	space.assert_group("a role is made")?;
+	let members = space.members()?;
+	let mut record = members
+		.get::<RoleRecord>(&role.rkey())
+		.await?
+		.map(|held| held.value)
+		.unwrap_or_default();
+	record.display_name = name.or(record.display_name);
+	record.description = description.or(record.description);
+	if !assigns.is_empty() {
+		record.can_assign = assigns;
+	}
+	members.put(&Rkeyed::new(role.rkey(), record)).await?;
+	format!("set {role}\n").xok()
+}
+
+/// Removes a role of the group whose package is named, taking it from each
+/// member holding it and from the package's space, so one made later under
+/// its id is held by nobody. `admin` and `member` stay.
+///
+/// ```sh
+/// beet roles/remove site --role=moderator
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn RolesRemove(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	/// The role removed.
+	#[param]
+	role: RoleId,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &package).await?;
+	space.assert_group("a role is removed")?;
+	if [RoleId::ADMIN, RoleId::MEMBER].contains(&role) {
+		bevybail!("`{role}` is a role every group has");
+	}
+	space.assert_role(&role).await?;
+	let members = space.members()?;
+	// from its holders first, so none is left holding a role that is gone
+	let mut taken = 0;
+	for held in members.list::<MembershipRecord>().await? {
+		if !held.value.roles.contains(&role) {
+			continue;
+		}
+		let rkey = held.rkey().clone();
+		let mut membership = held.value;
+		membership.roles.retain(|held| *held != role);
+		members.put(&Rkeyed::new(rkey, membership)).await?;
+		taken += 1;
+	}
+	if let Some(mut policy) = space.group.clone()
+		&& policy.grant(&role).is_some()
+	{
+		policy.grants.retain(|grant| grant.role != role);
+		space
+			.package
+			.update_space(SpacePolicy::of_group(&policy))
+			.await?;
+	}
+	members
+		.delete_record(&RoleRecord::COLLECTION, &role.rkey())
+		.await?;
+	format!("removed {role}, held by {taken}\n").xok()
+}
+
+/// Gives a role of a group its part in one package's space: whether its
+/// holders read it, so run the package as its members, and whether they
+/// write their own branches of it, neither where neither is given.
+///
+/// ```sh
+/// beet roles/grant site --role=moderator --read --write
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn RolesGrant(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	/// The role given it.
+	#[param]
+	role: RoleId,
+	/// Read every branch of the package.
+	#[param]
+	read: bool,
+	/// Write branches of the package.
+	#[param]
+	write: bool,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let space = MemberSpace::of(&cx, &package).await?;
+	let mut policy = space.assert_group("a role is granted")?.clone();
+	space.assert_role(&role).await?;
+	let grant = policy
+		.grant(&role)
+		.cloned()
+		.unwrap_or_else(|| RoleGrant::new(role.clone()));
+	policy.set_grant(grant.with_read(read).with_write(write));
+	space
+		.package
+		.update_space(SpacePolicy::of_group(&policy))
+		.await?;
+	format!("granted {role} read={read} write={write}\n").xok()
+}
+
+/// `roles` as a list a person reads.
+fn list_roles(roles: &[RoleId]) -> String {
+	match roles.is_empty() {
+		true => "no role".into(),
+		false => roles
+			.iter()
+			.map(RoleId::as_str)
+			.collect::<Vec<_>>()
+			.join(", "),
+	}
+}
+
+/// The space of the package a members or roles verb names.
+struct MemberSpace {
+	/// This account's own repo within it.
+	package: Pds,
+	/// Its policy where its account is a group, `None` for a person's.
+	group: Option<GroupPolicy>,
+	/// Whether a person's account shares it, so it keeps a list of members.
+	is_shared: bool,
+}
+
+impl MemberSpace {
+	/// ## Errors
+	/// Errors where the package has no space yet.
+	async fn of(
+		cx: &ActionContext<RequestParts>,
+		package: &FwdPath,
+	) -> Result<Self> {
+		let package = package_space(cx, package).await?;
+		let Some(policy) = package.space_policy().await? else {
+			bevybail!(
+				"{} has no space yet: compile the package first",
+				package.describe()
+			);
+		};
+		Self {
+			group: policy.group()?,
+			is_shared: policy.r#type()? == SpacePolicy::MEMBER,
+			package,
+		}
+		.xok()
+	}
+
+	/// The repo the group keeps its members and roles in.
+	fn members(&self) -> Result<Pds> {
+		self.package.group_members(self.package.did())
+	}
+
+	/// Who a person's account shares the package with.
+	async fn shared(&self) -> Result<Vec<SpaceMember>> {
+		match self.is_shared {
+			true => self.package.list_members().await,
+			false => Vec::new().xok(),
+		}
+	}
+
+	/// Refuse a verb a person's account has no part in.
+	fn assert_group(&self, done: &str) -> Result<&GroupPolicy> {
+		self.group.as_ref().ok_or_else(|| {
+			bevyhow!(
+				"{done} in a group, and {} is a person's account, its roles \
+				 `admin` and `member`",
+				self.package.did()
+			)
+		})
+	}
+
+	/// Refuse a role the group has none of, listing those it has.
+	async fn assert_role(&self, role: &RoleId) -> Result {
+		let roles = self.package.space_roles().await?.unwrap_or_default();
+		match roles.contains(role) {
+			true => OK,
+			false => bevybail!(
+				"the group has no role `{role}`, only {} (`beet roles/set`)",
+				list_roles(&roles)
+			),
+		}
+	}
 }
 
 /// Lists a package's branches across every member of its space
@@ -158,7 +484,8 @@ pub async fn MergeBranch(
 	format!("merged {} written\n", merged.written.len()).xok()
 }
 
-/// The package space of `package`, this account's own repo within it.
+/// The package space of the package the request names, this account's own
+/// repo within it.
 async fn package_space(
 	cx: &ActionContext<RequestParts>,
 	package: &FwdPath,
@@ -172,26 +499,129 @@ mod test {
 	use crate::commands::compile::test::*;
 	use beet::prelude::*;
 
-	/// An invite migrates the space and lists the member, a removal unlists
-	/// them, and the branch listing names the owner's `main`.
+	/// A person's account shares a package with who it adds and stops with
+	/// who it removes, gives no role but `member`, and the branch listing
+	/// names the owner's `main`.
 	#[beet::test]
-	async fn invites_and_removes_a_member() {
+	async fn adds_and_removes_a_member() {
 		let (mut world, host, _site) = site_world();
 		run(&mut world, host, "compile .").await;
 		run(&mut world, host, "members/list .").await.xpect_eq("");
-		let did = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb";
-		run(&mut world, host, &format!("members/invite . --did={did}"))
+		run(&mut world, host, &format!("members/add . --did={BOB}"))
 			.await
-			.xpect_contains("invited");
+			.xpect_contains("added");
 		run(&mut world, host, "members/list .")
 			.await
-			.xpect_eq(format!("{did} writes\n"));
-		run(&mut world, host, &format!("members/remove . --did={did}"))
+			.xpect_eq(format!("{BOB} writes\n"));
+		for (args, refused) in [
+			(
+				format!("members/add . --did={BOB} --role=moderator"),
+				"`moderator` takes a group",
+			),
+			("roles/set . --role=moderator".into(), "in a group"),
+			("roles/remove . --role=moderator".into(), "in a group"),
+			("roles/grant . --role=member --read".into(), "in a group"),
+		] {
+			refusal(&mut world, host, &args)
+				.await
+				.xpect_contains(refused);
+		}
+		run(&mut world, host, "roles/list .")
+			.await
+			.xpect_eq("admin reads and writes\nmember reads and writes\n");
+		run(&mut world, host, &format!("members/remove . --did={BOB}"))
 			.await
 			.xpect_contains("removed");
 		run(&mut world, host, "members/list .").await.xpect_eq("");
 		run(&mut world, host, "branches .")
 			.await
 			.xpect_contains(" main");
+	}
+
+	const BOB: &str = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb";
+
+	/// What `args` was refused with.
+	async fn refusal(world: &mut World, host: Entity, args: &str) -> String {
+		let response = call(world, host, args).await;
+		response.status().is_success().xpect_false();
+		response.text().await.unwrap()
+	}
+
+	/// A group's package gives its members the group's own roles, each made,
+	/// granted its part of the space, held and removed from whoever holds
+	/// it.
+	#[beet::test]
+	async fn a_group_gives_its_roles() {
+		let (mut world, host, site) = site_world();
+		run(&mut world, host, "compile .").await;
+		// the account made a group
+		let account = PackageLoader::local_pds(&BlobStore::new(FsStore::new(
+			site.path().clone(),
+		)));
+		let name = account.packages().await.unwrap()[0].clone();
+		let space = account.package_space(name.as_str()).unwrap();
+		space
+			.update_space(SpacePolicy::of_group(&GroupPolicy::package()))
+			.await
+			.unwrap();
+		let members = account.group_members(account.did()).unwrap();
+		members.create_space().await.unwrap();
+		for (role, record) in [
+			(RoleId::ADMIN, RoleRecord::admin()),
+			(RoleId::MEMBER, RoleRecord::member()),
+		] {
+			members
+				.put(&Rkeyed::new(role.rkey(), record))
+				.await
+				.unwrap();
+		}
+
+		let adding =
+			format!("members/add . --did={BOB} --role=member --role=moderator");
+		refusal(&mut world, host, &adding)
+			.await
+			.xpect_contains("no role `moderator`")
+			.xpect_contains("admin, member");
+		for misspelled in ["ab", "Mod"] {
+			refusal(
+				&mut world,
+				host,
+				&format!("roles/set . --role={misspelled}"),
+			)
+			.await
+			.xpect_contains(format!("`{misspelled}` is no role"));
+		}
+		run(
+			&mut world,
+			host,
+			"roles/set . --role=moderator --description=kind",
+		)
+		.await
+		.xpect_eq("set moderator\n");
+		run(&mut world, host, &adding).await;
+		run(&mut world, host, "members/list .")
+			.await
+			.xpect_eq(format!("{BOB} member, moderator\n"));
+		run(
+			&mut world,
+			host,
+			"roles/grant . --role=moderator --read --write",
+		)
+		.await;
+		run(&mut world, host, "roles/list .").await.xpect_eq(
+			"admin reads and writes\nmember reads\nmoderator reads and writes: kind\n",
+		);
+		let did = Did::parse(BOB).unwrap();
+		space.member_access(&did).await.unwrap().write.xpect_true();
+
+		run(&mut world, host, "roles/remove . --role=moderator")
+			.await
+			.xpect_eq("removed moderator, held by 1\n");
+		run(&mut world, host, "members/list .")
+			.await
+			.xpect_eq(format!("{BOB} member\n"));
+		space.member_access(&did).await.unwrap().write.xpect_false();
+		run(&mut world, host, &format!("members/remove . --did={BOB}")).await;
+		space.member_access(&did).await.unwrap().read.xpect_false();
 	}
 }

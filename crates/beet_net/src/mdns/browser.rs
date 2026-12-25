@@ -552,7 +552,11 @@ mod test {
 		let target = responder_addr;
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, AsyncPlugin, MdnsBrowserPlugin));
+			app.add_plugins((
+				WakeRunnerPlugin::minimal(),
+				AsyncPlugin,
+				MdnsBrowserPlugin,
+			));
 			app.world_mut().spawn(MdnsBrowser::http());
 
 			let bind =

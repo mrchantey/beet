@@ -20,6 +20,11 @@
 //! exception: its route entity *is* the render root, so one live tree serves
 //! every request.
 
+// a site's user signed in to their own account from its pages
+#[cfg(feature = "atproto")]
+mod atproto_sign_in;
+#[cfg(feature = "atproto")]
+pub use atproto_sign_in::*;
 mod page_root;
 pub use page_root::*;
 // a built page held alive between its build and its renders
@@ -28,6 +33,10 @@ pub use live_page::*;
 // a forwarded url space's pages rooted under where it is served
 mod url_mount;
 pub use url_mount::*;
+#[cfg(feature = "json")]
+mod caller_standing;
+#[cfg(feature = "json")]
+pub(crate) use caller_standing::*;
 // each server island on a page resolved as its preparation's caller asks
 mod island_step;
 pub use island_step::IslandFallbacks;
@@ -110,3 +119,12 @@ pub use serve_records::*;
 mod table_verbs;
 #[cfg(feature = "json")]
 pub use table_verbs::*;
+// a PDS declared in a document, served over a real server
+#[cfg(all(test, feature = "pds_host", not(target_arch = "wasm32")))]
+mod serve_pds;
+// and among servers beet did not write
+#[cfg(all(test, feature = "pds_host", not(target_arch = "wasm32")))]
+mod pds_peers;
+// and served from a Worker
+#[cfg(all(test, feature = "pds_host", not(target_arch = "wasm32")))]
+mod pds_worker;

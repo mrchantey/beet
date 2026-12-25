@@ -100,14 +100,26 @@ pub trait TableProvider: StoreBackend {
 	}
 
 	/// Retire the rows at `keys` in `table` once a copy is safe elsewhere (an
-	/// archive): gone from every read from now on. The default removes them;
-	/// a backend that expires rows itself (Dynamo's `ttl`) marks them instead,
-	/// so the removal costs nothing.
+	/// archive): gone from every read from now on. The default removes them,
+	/// all at once where the backend lands a batch whole
+	/// ([`Capability::AtomicApply`]); one that expires rows itself (Dynamo's
+	/// `ttl`) marks them instead, so the removal costs nothing.
 	fn expire_rows(
 		&self,
 		table: &TableSpec,
 		keys: Vec<TableKey>,
 	) -> SendBoxedFuture<Result> {
+		if self.supports(Capability::AtomicApply) {
+			return self.apply(
+				keys.into_iter()
+					.map(|key| TableWrite::Remove {
+						table: table.clone(),
+						key,
+						precondition: Precondition::Any,
+					})
+					.collect(),
+			);
+		}
 		let this = self.box_clone_table();
 		let table = table.clone();
 		Box::pin(async move {
@@ -133,6 +145,22 @@ pub trait TableProvider: StoreBackend {
 		let refusal = TableError::unsupported(self, Capability::Actions);
 		Box::pin(async move { Err(refusal.into()) })
 	}
+
+	/// Wait until every write landed so far outlives this store's machine,
+	/// ie its rollup holds it. A store kept nowhere else
+	/// answers at once: what it holds is as kept as it will be.
+	fn kept(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
+
+	/// Fold whatever keeps this store elsewhere into as little as it can
+	/// ([`TableRollup`]), so a row removed here leaves it too: what a caller
+	/// asks of a partition gone quiet. A store kept nowhere else has nothing
+	/// to fold.
+	fn compact(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
+
+	/// Take this partition for this machine whichever has it, what is held
+	/// here replaced by what keeps it elsewhere ([`TableRollup`]): how one
+	/// moved away comes back. A store kept nowhere else has nothing to take.
+	fn take(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
 
 	/// Whether `event` is of a blob these tables are kept in, which a watcher
 	/// of the blob store around them does not take for content. None for a
@@ -172,12 +200,25 @@ pub enum Capability {
 	/// [`TableProvider::call`], a partition action run where its partition
 	/// is hosted.
 	Actions,
+	/// A [`Wake`], a partition action run at a time by its partition's host.
+	Wakes,
 }
 
 impl Capability {
 	/// Every capability, for a backend listing what it supports.
-	pub const ALL: [Self; 4] =
-		[Self::AtomicApply, Self::Indexes, Self::Sql, Self::Actions];
+	pub const ALL: [Self; 5] = [
+		Self::AtomicApply,
+		Self::Indexes,
+		Self::Sql,
+		Self::Actions,
+		Self::Wakes,
+	];
+
+	/// Whether it is the host of a partition that has this, never the tables
+	/// alone.
+	pub fn is_hosted(&self) -> bool {
+		matches!(self, Self::Actions | Self::Wakes)
+	}
 }
 
 impl core::fmt::Display for Capability {
@@ -190,6 +231,11 @@ impl core::fmt::Display for Capability {
 				f,
 				"partition actions, which run only where a partition is \
 				 hosted: declare the tables a `<DurableObjectStore/>`"
+			),
+			Self::Wakes => write!(
+				f,
+				"wakes, which run only where a partition is hosted: declare \
+				 the tables a `<DurableObjectStore/>`"
 			),
 		}
 	}
@@ -579,6 +625,18 @@ pub enum TableWrite {
 }
 
 impl TableWrite {
+	/// This write, whatever the row there now is.
+	#[cfg(feature = "sqlite")]
+	pub(crate) fn unconditional(mut self) -> Self {
+		match &mut self {
+			Self::Put { precondition, .. }
+			| Self::Remove { precondition, .. } => {
+				*precondition = Precondition::Any;
+			}
+		}
+		self
+	}
+
 	/// The table this write names.
 	pub fn table(&self) -> &TableSpec {
 		match self {

@@ -1320,7 +1320,7 @@ mod test {
 		let action = mock.action();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, on_spawn, children![action]))
 				.run();
 		});

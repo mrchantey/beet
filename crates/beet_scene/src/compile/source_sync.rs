@@ -24,6 +24,11 @@ use bytes::Bytes;
 ///   replaces this directory's whole, refused over one changed since the
 ///   last sync, and the next push lands it.
 ///
+/// A pull and a merge write all of their files or none: each is fetched into
+/// [`FOLDER`](Self::FOLDER) and checked there, holding none in memory but the
+/// documents it projects, and only once every one has arrived are they moved
+/// into place.
+///
 /// What each path last synced as, its file's cid and the heads of the
 /// document holding it ([`SyncedFiles`]), is kept in the source directory's
 /// `.beet/sync/` beside its compiled form, never in the package.
@@ -81,6 +86,43 @@ impl DirtySource {
 	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
 }
 
+/// What a pull or a merge brings to one path.
+#[cfg_attr(
+	not(feature = "automerge"),
+	allow(dead_code, reason = "a build without it projects no document")
+)]
+enum IncomingFile {
+	/// The repo's blob as it is, read only as it is written.
+	Blob(Cid),
+	/// A document the repo holds as Automerge, in its file's own format.
+	Projection {
+		cid: Cid,
+		bytes: Bytes,
+		/// The heads of the document it was projected from.
+		heads: Vec<ChangeHash>,
+	},
+}
+
+impl IncomingFile {
+	/// The cid of the file as the directory will hold it.
+	fn cid(&self) -> &Cid {
+		match self {
+			Self::Blob(cid) | Self::Projection { cid, .. } => cid,
+		}
+	}
+
+	/// What the path syncs as once the file is in place.
+	fn synced(&self) -> SyncedFile {
+		SyncedFile {
+			file: self.cid().clone(),
+			heads: match self {
+				Self::Blob(_) => Vec::new(),
+				Self::Projection { heads, .. } => heads.clone(),
+			},
+		}
+	}
+}
+
 impl SourceSync {
 	/// Where the source directory keeps what last synced, one file per
 	/// package and branch beneath.
@@ -97,9 +139,13 @@ impl SourceSync {
 	}
 
 	/// The file keeping what last synced.
-	fn state_path(&self) -> Result<FwdPath> {
+	fn state_path(&self) -> Result<FwdPath> { self.kept("json") }
+
+	/// Where this sync keeps its `kind` in the source directory: its state, or
+	/// the folder of a merge's documents or a pull's files.
+	fn kept(&self, kind: &str) -> Result<FwdPath> {
 		FwdPath::new(format!(
-			"{}/{}/{}.json",
+			"{}/{}/{}.{kind}",
 			Self::FOLDER,
 			self.branch.package,
 			self.branch.name
@@ -148,11 +194,15 @@ impl SourceSync {
 		})?;
 		let synced = self.synced().await?;
 
-		// every projection first, so a refusal writes nothing
-		let mut projections = BTreeMap::new();
+		let mut incoming = BTreeMap::new();
 		for (path, blob) in files.blobs() {
-			let bytes = Self::blob(space, path, blob).await?;
-			projections.insert(path.clone(), Self::project(path, blob, bytes)?);
+			let file = match Self::is_held(path, blob) {
+				true => {
+					Self::project(path, &Self::blob(space, path, blob).await?)?
+				}
+				false => IncomingFile::Blob(blob.cid.clone()),
+			};
+			incoming.insert(path.clone(), file);
 		}
 		let removed = synced
 			.0
@@ -160,24 +210,12 @@ impl SourceSync {
 			.filter(|path| !files.0.contains_key(*path))
 			.cloned()
 			.collect::<Vec<_>>();
-		self.refuse_dirty(&synced, &projections, &removed).await?;
-
-		// then the writes, and what synced
-		let mut pull = SourcePull::default();
-		let mut next = SyncedFiles::default();
-		for (path, (bytes, heads)) in projections {
-			let file = Cid::raw(&bytes);
-			if self.write(&path, bytes).await? {
-				pull.written.push(path.clone());
-			}
-			next.0.insert(path, SyncedFile { file, heads });
-		}
-		for path in removed {
-			if self.package.exists(&path).await? {
-				self.package.remove(&path).await?;
-				pull.removed.push(path);
-			}
-		}
+		let next = incoming
+			.iter()
+			.map(|(path, file)| (path.clone(), file.synced()))
+			.collect::<BTreeMap<_, _>>()
+			.xmap(SyncedFiles);
+		let pull = self.land(space, &synced, incoming, removed).await?;
 		self.record(&next).await?;
 		pull.xok()
 	}
@@ -201,56 +239,126 @@ impl SourceSync {
 		let own_files = self.branch_files(own).await?.unwrap_or_default();
 		let synced = self.synced().await?;
 
-		// every merged document and replaced file first
 		let mut documents = BTreeMap::new();
-		let mut projections = BTreeMap::new();
+		let mut incoming = BTreeMap::new();
 		for (path, blob) in their_files.blobs() {
 			if own_files.blob(path) == Some(blob) {
 				continue;
 			}
-			let bytes = Self::blob(theirs, path, blob).await?;
-			let projection = match Self::is_held(path, blob) {
+			let file = match Self::is_held(path, blob) {
 				true => {
+					let document = Self::blob(theirs, path, blob).await?;
 					let document = match own_files
 						.blob(path)
 						.filter(|own_blob| Self::is_held(path, own_blob))
 					{
 						Some(own_blob) => Self::merge_documents(
 							&Self::blob(own, path, own_blob).await?,
-							&bytes,
+							&document,
 						)?,
-						None => bytes,
+						None => document,
 					};
-					let projection = Self::project(
-						path,
-						&BlobRef::of(&document, MediaType::Automerge),
-						document.clone(),
-					)?;
+					let projection = Self::project(path, &document)?;
 					documents.insert(path.clone(), document);
 					projection
 				}
-				false => (bytes, Vec::new()),
+				false => IncomingFile::Blob(blob.cid.clone()),
 			};
-			projections.insert(path.clone(), projection);
+			incoming.insert(path.clone(), file);
 		}
-		self.refuse_dirty(&synced, &projections, &[]).await?;
 
-		// then the writes, a merged document stashed for the push and synced
-		// at its heads, a replaced file left changed since its last sync
-		let mut merge = SourcePull::default();
+		// a merged document is stashed for the push and synced at its heads,
+		// a replaced file left changed since its last sync
 		let mut next = synced.clone();
-		for (path, (bytes, heads)) in projections {
-			let file = Cid::raw(&bytes);
-			if self.write(&path, bytes).await? {
-				merge.written.push(path.clone());
-			}
-			if let Some(document) = documents.remove(&path) {
-				self.merged().insert(&path, document).await?;
-				next.0.insert(path, SyncedFile { file, heads });
-			}
+		next.0.extend(
+			incoming
+				.iter()
+				.filter(|(path, _)| documents.contains_key(*path))
+				.map(|(path, file)| (path.clone(), file.synced())),
+		);
+		let merge = self.land(theirs, &synced, incoming, Vec::new()).await?;
+		for (path, document) in documents {
+			self.merged().insert(&path, document).await?;
 		}
 		self.record(&next).await?;
 		merge.xok()
+	}
+
+	/// Write each of `incoming`, a blob read from `repo`, and remove each of
+	/// `removed`, all of them or none: every file written is whole in
+	/// [`FOLDER`](Self::FOLDER) before the first is moved into place, so one
+	/// interrupted while it fetches leaves the directory as it was, and the
+	/// next clears what it left.
+	///
+	/// ## Errors
+	/// Errors with [`DirtySource`] where a file changed since its last sync
+	/// would be overwritten or removed.
+	async fn land(
+		&self,
+		repo: &Pds,
+		synced: &SyncedFiles,
+		mut incoming: BTreeMap<FwdPath, IncomingFile>,
+		removed: Vec<FwdPath>,
+	) -> Result<SourcePull> {
+		// 1. refused before anything is fetched, and only what differs is
+		let changed = self.refuse_dirty(synced, &incoming, &removed).await?;
+		incoming.retain(|path, _| changed.contains(path));
+
+		// 2. every file fetched, then moved
+		let folder = self.kept("incoming")?;
+		self.directory.remove_folder(&folder).await?;
+		let staging = self.directory.with_subfolder(folder.clone());
+		let landed = self
+			.land_through(&staging, repo, synced, incoming, removed)
+			.await;
+
+		// 3. nothing left behind, however it went
+		let cleared = self.directory.remove_folder(&folder).await;
+		let landed = landed?;
+		cleared?;
+		landed.xok()
+	}
+
+	/// [`land`](Self::land) through the empty store `staging`, `incoming` only
+	/// what differs from the directory.
+	async fn land_through(
+		&self,
+		staging: &BlobStore,
+		repo: &Pds,
+		synced: &SyncedFiles,
+		incoming: BTreeMap<FwdPath, IncomingFile>,
+		removed: Vec<FwdPath>,
+	) -> Result<SourcePull> {
+		for (path, file) in &incoming {
+			match file {
+				IncomingFile::Blob(cid) => {
+					if !repo.fetch_blob(cid, staging, path).await? {
+						return Err(Self::missing_blob(path, cid));
+					}
+				}
+				IncomingFile::Projection { bytes, .. } => {
+					staging.insert(path, bytes.clone()).await?;
+				}
+			}
+		}
+		// a file edited while the others were fetched is the author's too
+		self.refuse_dirty(synced, &incoming, &removed).await?;
+
+		let mut landed = SourcePull::default();
+		for (path, file) in incoming {
+			let staged = BlobSource::open_sized(staging, &path)
+				.await?
+				.with_cid(file.cid().clone());
+			self.package.move_from(&path, staged).await?;
+			landed.written.push(path);
+		}
+		for path in removed {
+			if self.package.exists(&path).await? {
+				self.package.remove(&path).await?;
+				landed.removed.push(path);
+			}
+		}
+		landed.xok()
 	}
 
 	/// The files of this sync's branch in `repo`, `None` where it has none.
@@ -262,11 +370,15 @@ impl SourceSync {
 			.xok()
 	}
 
-	/// The bytes of `blob`, the file at `path`, read from `repo`.
+	/// The bytes of `blob`, the document at `path`, read whole from `repo`.
 	async fn blob(repo: &Pds, path: &FwdPath, blob: &BlobRef) -> Result<Bytes> {
-		repo.get_blob(&blob.cid).await?.ok_or_else(|| {
-			bevyhow!("the branch names `{path}`'s blob `{}`, missing", blob.cid)
-		})
+		repo.get_blob(&blob.cid)
+			.await?
+			.ok_or_else(|| Self::missing_blob(path, &blob.cid))
+	}
+
+	fn missing_blob(path: &FwdPath, cid: &Cid) -> BevyError {
+		bevyhow!("the branch names `{path}`'s blob `{cid}`, missing")
 	}
 
 	/// Whether `blob` holds the file at `path` as an Automerge document of
@@ -276,44 +388,33 @@ impl SourceSync {
 			&& path.media_type() != Some(MediaType::Automerge)
 	}
 
-	/// Write `bytes` at `path` where the directory holds other bytes or
-	/// none, answering whether it wrote.
-	async fn write(&self, path: &FwdPath, bytes: Bytes) -> Result<bool> {
-		if self.package.exists(path).await?
-			&& self.package.get(path).await? == bytes
-		{
-			return Ok(false);
-		}
-		self.package.insert(path, bytes).await?;
-		Ok(true)
-	}
-
-	/// Refuse where writing `projections` or removing `removed` would lose a
-	/// change since `synced`: a file written or removed since it last
-	/// synced, unless it already holds what would be written, is the
-	/// author's.
+	/// The paths of `incoming` the directory holds another file at, or none,
+	/// refusing where writing one of them or removing one of `removed` would
+	/// lose a change since `synced`: a file written or removed since it last
+	/// synced, unless it already is what it would become, is the author's.
 	async fn refuse_dirty(
 		&self,
 		synced: &SyncedFiles,
-		projections: &BTreeMap<FwdPath, (Bytes, Vec<ChangeHash>)>,
+		incoming: &BTreeMap<FwdPath, IncomingFile>,
 		removed: &[FwdPath],
-	) -> Result {
+	) -> Result<BTreeSet<FwdPath>> {
 		let mut dirty = Vec::new();
-		for path in projections.keys().chain(removed) {
-			let held = match self.package.exists(path).await? {
-				true => Some(Cid::raw(&self.package.get(path).await?)),
-				false => None,
-			};
-			let last = synced.0.get(path).map(|file| &file.file);
-			let same = projections
-				.get(path)
-				.is_some_and(|(bytes, _)| held == Some(Cid::raw(bytes)));
-			if held.as_ref() != last && !same {
-				dirty.push(path.clone());
+		let mut changed = BTreeSet::new();
+		for path in incoming.keys().chain(removed) {
+			let held = self.package.cid(path).await?;
+			if held.as_ref() == incoming.get(path).map(IncomingFile::cid) {
+				continue;
 			}
+			match held.as_ref() == synced.0.get(path).map(|file| &file.file) {
+				true => changed.insert(path.clone()),
+				false => {
+					dirty.push(path.clone());
+					false
+				}
+			};
 		}
 		match dirty.is_empty() {
-			true => OK,
+			true => changed.xok(),
 			false => Err(DirtySource { paths: dirty }.into()),
 		}
 	}
@@ -322,13 +423,8 @@ impl SourceSync {
 	/// push merges it into the branch.
 	fn merged(&self) -> BlobStore {
 		self.directory.with_subfolder(
-			FwdPath::new(format!(
-				"{}/{}/{}.merged",
-				Self::FOLDER,
-				self.branch.package,
-				self.branch.name
-			))
-			.expect("a package and branch name are path segments"),
+			self.kept("merged")
+				.expect("a package and branch name are path segments"),
 		)
 	}
 
@@ -353,27 +449,25 @@ impl SourceSync {
 		}
 	}
 
-	/// The bytes `blob` holds as its file at `path`, with the heads of the
-	/// document holding it: a document held as Automerge serialized in the
-	/// file's own format, any other blob as it is.
-	fn project(
-		path: &FwdPath,
-		blob: &BlobRef,
-		bytes: Bytes,
-	) -> Result<(Bytes, Vec<ChangeHash>)> {
-		let format = path.media_type().unwrap_or(MediaType::Bytes);
-		if blob.mime_type != MediaType::Automerge
-			|| format == MediaType::Automerge
-		{
-			return (bytes, Vec::new()).xok();
-		}
+	/// The Automerge `document` holding the file at `path`, serialized in the
+	/// file's own format.
+	fn project(path: &FwdPath, document: &[u8]) -> Result<IncomingFile> {
 		cfg_if! {
 			if #[cfg(feature = "automerge")] {
-				let value = automerge_ext::read(&bytes, None)?;
-				let file = format
-					.serialize_with_options(&value, SerializeOptions { pretty: true })?;
-				(Bytes::from(file), automerge_ext::heads(&bytes)?).xok()
+				let value = automerge_ext::read(document, None)?;
+				let bytes = path
+					.media_type()
+					.unwrap_or(MediaType::Bytes)
+					.serialize_with_options(&value, SerializeOptions { pretty: true })?
+					.xmap(Bytes::from);
+				IncomingFile::Projection {
+					cid: Cid::raw(&bytes),
+					heads: automerge_ext::heads(document)?,
+					bytes,
+				}
+				.xok()
 			} else {
+				let _ = document;
 				bevybail!(
 					"the branch holds `{path}` as Automerge, which this build \
 					 does not read: enable `automerge`"
@@ -894,5 +988,99 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("only a structured file");
+	}
+
+	/// The files `device` holds, bar what the sync keeps, and its `incoming`.
+	async fn working_tree(
+		device: &BlobStore,
+	) -> (Vec<(FwdPath, Vec<u8>)>, Vec<FwdPath>) {
+		let files = snapshot(&device.with_subfolder(fwd_path!("todos"))).await;
+		let incoming = device
+			.list()
+			.await
+			.unwrap()
+			.into_iter()
+			.filter(|path| path.as_str().contains(".incoming/"))
+			.collect();
+		(files, incoming)
+	}
+
+	#[beet_core::test]
+	async fn a_pull_lands_whole_or_not_at_all() {
+		let laptop = source(&[
+			("todos/main.bsx", MAIN),
+			("todos/a.bin", "a one"),
+			("todos/b.bin", "b one"),
+			("todos/theme.json", r#"{"hue":1}"#),
+		])
+		.await;
+		compile(&laptop).await.unwrap();
+		let phone = BlobStore::temp();
+		let sync = SourceSync::new(&phone, &entry(), branch());
+		sync.pull(&space(&laptop, "todos")).await.unwrap();
+		let before = working_tree(&phone).await;
+		before.1.is_empty().xpect_true();
+
+		// the laptop moves on, and one blob of three does not arrive
+		write(&laptop, "todos/a.bin", "a two").await;
+		write(&laptop, "todos/b.bin", "b two").await;
+		write(&laptop, "todos/theme.json", r#"{"hue":2}"#).await;
+		compile(&laptop).await.unwrap();
+		let lost = laptop
+			.list()
+			.await
+			.unwrap()
+			.into_iter()
+			.find(|path| {
+				path.as_str()
+					.ends_with(&format!("blobs/{}", Cid::raw(b"b two")))
+			})
+			.unwrap();
+		laptop.remove(&lost).await.unwrap();
+		sync.pull(&space(&laptop, "todos"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`b.bin`");
+		working_tree(&phone).await.xpect_eq(before);
+
+		// the next clears what a killed one left, and writes all three
+		laptop.insert(&lost, "b two").await.unwrap();
+		write(&phone, ".beet/sync/todos/main.incoming/c.bin", "half").await;
+		sync.pull(&space(&laptop, "todos"))
+			.await
+			.unwrap()
+			.written
+			.xpect_eq(vec![
+				fwd_path!("a.bin"),
+				fwd_path!("b.bin"),
+				fwd_path!("theme.json"),
+			]);
+		file_value(&phone, "todos/theme.json")
+			.await
+			.xpect_eq(value!({ "hue": 2u64 }));
+		let (files, incoming) = working_tree(&phone).await;
+		files[0].1.xpect_eq(b"a two".to_vec());
+		files[1].1.xpect_eq(b"b two".to_vec());
+		incoming.is_empty().xpect_true();
+	}
+
+	#[beet_core::test]
+	async fn a_file_removed_on_both_sides_pulls() {
+		let laptop =
+			source(&[("todos/main.bsx", MAIN), ("todos/notes.md", "# notes")])
+				.await;
+		compile(&laptop).await.unwrap();
+		let phone = BlobStore::temp();
+		let sync = SourceSync::new(&phone, &entry(), branch());
+		sync.pull(&space(&laptop, "todos")).await.unwrap();
+		let notes = fwd_path!("todos/notes.md");
+		laptop.remove(&notes).await.unwrap();
+		compile(&laptop).await.unwrap();
+		phone.remove(&notes).await.unwrap();
+		sync.pull(&space(&laptop, "todos"))
+			.await
+			.unwrap()
+			.xpect_eq(SourcePull::default());
 	}
 }

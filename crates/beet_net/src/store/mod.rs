@@ -153,6 +153,8 @@ mod analytics;
 mod document_store;
 #[cfg(feature = "json")]
 mod seed_file;
+#[cfg(feature = "json")]
+mod space_members;
 // a file computed from declared sources, regenerated when stale: the store
 // side of `Provenance`, its producer an action.
 #[cfg(feature = "std")]
@@ -178,6 +180,8 @@ pub use derivation::*;
 pub(crate) use document_store::*;
 #[cfg(feature = "json")]
 pub use seed_file::*;
+#[cfg(feature = "json")]
+pub use space_members::*;
 #[cfg(feature = "std")]
 pub use store_provider::*;
 pub use store_ref::*;
@@ -185,6 +189,10 @@ pub use store_ref::*;
 pub use table::*;
 // the Worker runtime's ambient env and request conversions, shared by the R2
 // blob store and the Durable Object table store, and its secret bindings
+#[cfg(all(target_arch = "wasm32", feature = "std", feature = "json"))]
+mod browser_secret_store;
+#[cfg(all(target_arch = "wasm32", feature = "std", feature = "json"))]
+pub use browser_secret_store::*;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 mod worker_env;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
@@ -223,6 +231,10 @@ impl Plugin for StorePlugin {
 			// components Changed.
 			.add_observer(propagate_blob_store_changes)
 			.add_observer(propagate_blob_changes);
+
+		// the wakes of the partitions this process hosts, run while it serves
+		#[cfg(all(feature = "action", feature = "json"))]
+		app.add_observer(PartitionClock::start_while_listening);
 
 		// the consumer -> declared-store relationship, so markup binds a
 		// consumer to a declaration (`{StoreRef($entity:index)}`), the fs store,
@@ -301,6 +313,7 @@ impl Plugin for StorePlugin {
 		// scene declares `<DurableObjectStore binding="TABLES"/>`
 		#[cfg(feature = "json")]
 		app.register_type::<DurableObjectStore>()
+			.register_type::<RollupTo>()
 			.register_type::<TableMount>()
 			// the package's own tables, its users' and the ones they sync
 			// with, each designated on its declaration, and a session's and

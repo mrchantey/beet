@@ -29,12 +29,11 @@ use core::ops::Range;
 /// ([`BlobProvider::insert_many`]) are one swap. A release is never written. Which
 /// credential reaches the space is the [`Pds`]'s business, so over an
 /// anonymous [`XrpcPds`](crate::prelude::XrpcPds) a write is refused by the
-/// PDS itself.
+/// PDS itself. A file of any length is uploaded a part at a time, up to what
+/// the server takes ([`Pds::check_blob_limit`]), and a range is read from the
+/// cache, or without one from the blob as it arrives.
 ///
-/// The table half ([`TableProvider`]) is the repo's collections: a table is a
-/// collection, named by its NSID, a key an rkey, so a declaration keeping rows
-/// on a PDS keeps records. The converge and the blob upload stay inherent on
-/// the [`Pds`], as SQL is on the sqlite store.
+/// A repo's records as tables are another store's, `PdsTableStore`.
 ///
 /// Selected by a package uri through [`BlobStoreProvider::from_uri`]:
 ///
@@ -98,9 +97,6 @@ impl core::fmt::Debug for PdsStore {
 impl PdsStore {
 	/// The provider id.
 	pub const ID: &'static str = "pds";
-	/// A file is taken whole up to 100 MiB, as much as this end holds: a PDS
-	/// states a limit of its own, usually lower, and refuses over it.
-	const FILES: WholeFiles = WholeFiles::up_to(100 * 1024 * 1024);
 
 	/// The package `name` at its `variant` in the repo `pds` is scoped to.
 	pub fn new(pds: Pds, name: PackageName, variant: PackageVariant) -> Self {
@@ -131,6 +127,8 @@ impl PdsStore {
 
 	/// The store a package uri names: its PDS (the did's own over xrpc, or
 	/// one emulated in the store `?pds=` names), scoped to the repo it names.
+	/// A space of the did's own PDS is read as the account this machine is
+	/// signed in to ([`XrpcPds::signed_in`]).
 	///
 	/// ## Errors
 	/// Errors on a uri naming no emulated PDS in a build with no network
@@ -142,6 +140,10 @@ impl PdsStore {
 				uri.did.clone(),
 				BlobStoreProvider::from_uri(store)?.into_blob_store(),
 			)),
+			// a space answers its account alone, where the public repo asks
+			// for no session
+			#[cfg(feature = "atproto")]
+			None if uri.space.is_some() => Pds::new(XrpcPds::signed_in(uri.did.clone())),
 			#[cfg(feature = "atproto")]
 			None => Pds::new(XrpcPds::new(uri.did.clone())),
 			#[cfg(not(feature = "atproto"))]
@@ -251,6 +253,24 @@ impl PdsStore {
 		.await?
 		.map(|file| file.blob)
 		.xok()
+	}
+
+	/// The bytes of `blob`, a file of the package, from the cache or as its PDS
+	/// sends them.
+	async fn open(&self, blob: &BlobRef) -> Result<BlobContent> {
+		match &self.cache {
+			Some(cache) => cache
+				.open(&self.pds, &blob.cid)
+				.await
+				.map(BlobContent::File),
+			None => self.pds.open_blob(&blob.cid).await?.ok_or_else(|| {
+				BlobMissing {
+					repo: self.pds.describe(),
+					cid: blob.cid.clone(),
+				}
+				.into()
+			}),
+		}
 	}
 
 	/// Every file beneath the folder at `path` of the package, by its path
@@ -374,7 +394,7 @@ impl PdsStore {
 	/// Upload `body`, the blob a file at `path` references.
 	async fn upload(&self, path: &FwdPath, body: Bytes) -> Result<BlobRef> {
 		let media_type = path.media_type().unwrap_or(MediaType::Bytes);
-		self.pds.upload_blob(body, media_type).await
+		self.pds.upload_file(path, body, media_type).await
 	}
 }
 
@@ -519,11 +539,11 @@ impl BlobProvider for PdsStore {
 					.map(|cached| cached.bytes),
 				None => this.pds.get_blob(&blob.cid).await.and_then(|bytes| {
 					bytes.ok_or_else(|| {
-						bevyhow!(
-							"{} holds no blob {}",
-							this.pds.describe(),
-							blob.cid
-						)
+						BlobMissing {
+							repo: this.pds.describe(),
+							cid: blob.cid.clone(),
+						}
+						.into()
 					})
 				}),
 			}
@@ -531,27 +551,69 @@ impl BlobProvider for PdsStore {
 		})
 	}
 
-	/// One `uploadBlob` of the whole file, then the branch record's reference.
+	/// The file read once to name its blob and once more to upload it, then
+	/// the branch record's reference.
 	fn insert_from(
 		&self,
 		path: &FwdPath,
 		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
-		Self::FILES.insert_from(self, path, source)
+		let this = self.clone();
+		let path = self.resolve(path);
+		Box::pin(async move {
+			let declared = path.media_type().unwrap_or(MediaType::Bytes);
+			let blob = source.hash().await?.blob_ref(declared);
+			this.pds
+				.check_blob_limit(&[(path.as_str().into(), blob.clone())])
+				.await?;
+			let blob = this.pds.upload_blob_from(source, &blob).await?;
+			this.edit_files(vec![(path, Some(blob))]).await
+		})
 	}
 
+	/// Read from the cache, the whole blob kept there first. Without one a
+	/// blob in a store is read there, and one arriving from a server is read
+	/// up to the range's end, its bytes unchecked, a part of a blob hashing
+	/// to nothing.
 	fn get_range(
 		&self,
 		path: &FwdPath,
 		range: Range<u64>,
 	) -> SendBoxedFuture<Result<Bytes>> {
-		Self::FILES.get_range(self, path, range)
+		let this = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			let blob = this
+				.blob_ref(&path)
+				.await?
+				.ok_or_else(|| this.not_found(&path))?;
+			let content = this.open(&blob).await;
+			async move { content?.into_range(range).await }
+				.await
+				.map_err(|err: BevyError| bevyhow!("`{path}`: {err}"))
+		})
 	}
 
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
 		let this = self.clone();
 		let path = path.clone();
 		Box::pin(async move { this.blob_ref(&path).await?.is_some().xok() })
+	}
+
+	/// Digested as the blob arrives, a record naming no MD5.
+	fn stat(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobStat>>> {
+		let this = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			let Some(blob) = this.blob_ref(&path).await? else {
+				return Ok(None);
+			};
+			let body = this.open(&blob).await?.into_body();
+			BlobStat::of_body(body).await?.xsome().xok()
+		})
 	}
 
 	fn size(&self, path: &FwdPath) -> SendBoxedFuture<Result<Option<u64>>> {
@@ -575,241 +637,6 @@ impl BlobProvider for PdsStore {
 		_path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<String>>> {
 		Box::pin(async { Ok(None) })
-	}
-}
-
-#[cfg(feature = "json")]
-mod tables {
-	use super::*;
-
-	impl PdsStore {
-		/// The collection `table` names, refused where it is no NSID.
-		fn table_collection(table: &TableSpec) -> Result<Nsid> {
-			table.collection().ok_or_else(|| {
-				bevyhow!(
-					"a PDS keeps records, so a table on one is a collection \
-					 named by its NSID, not `{}`",
-					table.name
-				)
-			})
-		}
-
-		/// The row a record reads as.
-		fn row_of(entry: RecordEntry) -> Result<StoredRow> {
-			StoredRow::from_parts(
-				TableKey::from(entry.uri.rkey().as_str()),
-				entry.cid,
-				Row::from_value(Value::from(entry.value))?,
-			)
-			.xok()
-		}
-	}
-
-	impl TableProvider for PdsStore {
-		fn box_clone_table(&self) -> Box<dyn TableProvider> {
-			Box::new(self.clone())
-		}
-
-		/// Refused: another repo of the same account is another scope of
-		/// its [`Pds`], never a partition of this one.
-		fn partition(
-			&self,
-			id: &PartitionId,
-		) -> Result<Box<dyn TableProvider>> {
-			bevybail!(
-				"`{}` has no partition `{id}`: a repo of the same account is \
-				 another scope of its `Pds` (`Pds::scoped`)",
-				self.describe()
-			)
-		}
-
-		/// A batch alone, the repo's `applyWrites`.
-		fn supports(&self, capability: Capability) -> bool {
-			capability == Capability::AtomicApply
-		}
-
-		/// Every precondition checked, then the batch applied as one
-		/// `applyWrites`, which takes no precondition of its own per record:
-		/// correct for one writer, racing a second.
-		fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
-			let pds = self.pds.clone();
-			Box::pin(async move {
-				let mut batch = Vec::with_capacity(writes.len());
-				for write in writes {
-					let collection = Self::table_collection(write.table())?;
-					let rkey = Rkey::parse(write.key().as_str())?;
-					let found = pds
-						.get_record(&collection, &rkey)
-						.await?
-						.map(|entry| entry.cid);
-					let (precondition, table) = match &write {
-						TableWrite::Put {
-							precondition,
-							table,
-							..
-						}
-						| TableWrite::Remove {
-							precondition,
-							table,
-							..
-						} => (precondition, table),
-					};
-					TableError::check(
-						precondition,
-						&table.name,
-						write.key(),
-						found.as_ref(),
-					)?;
-					match (write, found) {
-						(TableWrite::Put { row, .. }, found) => {
-							let record = Rkeyed::new(
-								rkey,
-								AtprotoValue::try_from(
-									row.into_row().into_value(),
-								)?,
-							);
-							batch.push(match found {
-								Some(_) => {
-									RecordWrite::Update { collection, record }
-								}
-								None => {
-									RecordWrite::Create { collection, record }
-								}
-							});
-						}
-						(TableWrite::Remove { .. }, Some(_)) => {
-							batch
-								.push(RecordWrite::Delete { collection, rkey });
-						}
-						// already gone
-						(TableWrite::Remove { .. }, None) => {}
-					}
-				}
-				if !batch.is_empty() {
-					pds.apply_writes(batch).await?;
-				}
-				Ok(())
-			})
-		}
-
-		fn get_row(
-			&self,
-			table: &TableSpec,
-			key: &TableKey,
-		) -> SendBoxedFuture<Result<Option<StoredRow>>> {
-			let pds = self.pds.clone();
-			let table = table.clone();
-			let key = key.clone();
-			Box::pin(async move {
-				let collection = Self::table_collection(&table)?;
-				pds.get_record(&collection, &Rkey::parse(key.as_str())?)
-					.await?
-					.map(Self::row_of)
-					.transpose()
-			})
-		}
-
-		fn put_row(
-			&self,
-			table: &TableSpec,
-			row: StoredRow,
-			precondition: Precondition,
-		) -> SendBoxedFuture<Result> {
-			let pds = self.pds.clone();
-			let table = table.clone();
-			Box::pin(async move {
-				let collection = Self::table_collection(&table)?;
-				let rkey = Rkey::parse(row.key().as_str())?;
-				let value =
-					AtprotoValue::try_from(row.into_row().into_value())?;
-				pds.put_record_if(
-					&collection,
-					Rkeyed::new(rkey, value),
-					precondition,
-				)
-				.await?;
-				Ok(())
-			})
-		}
-
-		fn remove_row(
-			&self,
-			table: &TableSpec,
-			key: &TableKey,
-			precondition: Precondition,
-		) -> SendBoxedFuture<Result> {
-			let pds = self.pds.clone();
-			let table = table.clone();
-			let key = key.clone();
-			Box::pin(async move {
-				let collection = Self::table_collection(&table)?;
-				let rkey = Rkey::parse(key.as_str())?;
-				// checked then deleted, since a delete takes no precondition
-				// here: correct for one writer, racing a second
-				let found = pds
-					.get_record(&collection, &rkey)
-					.await?
-					.map(|entry| entry.cid);
-				TableError::check(
-					&precondition,
-					&table.name,
-					&key,
-					found.as_ref(),
-				)?;
-				pds.delete_record(&collection, &rkey).await
-			})
-		}
-
-		/// Refused: a repo's tables are its collections, which the [`Pds`]
-		/// seam lists none of.
-		fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
-			let refusal = bevyhow!(
-				"{} cannot list its collections: name the tables, ie \
-				 `TableCopy::with_tables`",
-				self.describe()
-			);
-			Box::pin(async move { Err(refusal) })
-		}
-
-		fn scan_rows(
-			&self,
-			table: &TableSpec,
-			scan: Scan,
-		) -> SendBoxedFuture<Result<ScanPage>> {
-			let pds = self.pds.clone();
-			let table = table.clone();
-			Box::pin(async move {
-				let collection = Self::table_collection(&table)?;
-				let scan = scan.after_key_cursor();
-				// a listing is in rkey order, its bounds applied here
-				let mut rows = pds
-					.list_records(&collection)
-					.await?
-					.into_iter()
-					.map(Self::row_of)
-					.collect::<Result<Vec<_>>>()?
-					.into_iter()
-					.filter(|row| scan.contains(row.key()))
-					.collect::<Vec<_>>();
-				if scan.reverse {
-					rows.reverse();
-				}
-				let more = scan.limit.is_some_and(|limit| rows.len() > limit);
-				if let Some(limit) = scan.limit {
-					rows.truncate(limit);
-				}
-				ScanPage {
-					cursor: match more {
-						true => rows
-							.last()
-							.map(|row| ScanCursor::new(row.key().as_str())),
-						false => None,
-					},
-					rows,
-				}
-				.xok()
-			})
-		}
 	}
 }
 
@@ -1005,6 +832,40 @@ mod test {
 		listed(&space).await.len().xpect_eq(4);
 	}
 
+	/// A file is written from another store and read by range, with a cache
+	/// and without, the cache holding it whole.
+	#[beet_core::test]
+	async fn takes_a_file_from_a_store_and_reads_ranges() {
+		let space = space(&[("main.bsx", "<a/>")]).await;
+		let from = BlobStore::temp();
+		let path = fwd_path!("film.mp4");
+		from.insert(&path, "a long film").await.unwrap();
+		let store = PdsStore::new(space, name(), BRANCH);
+		let source = BlobSource::open(&from, &path)
+			.await
+			.unwrap()
+			.with_part_size(3);
+		BlobStore::new(store.clone())
+			.insert_from(&path, source)
+			.await
+			.unwrap();
+		let cache = BlobCache::new(BlobStore::temp());
+		for store in [store.clone(), store.with_cache(cache.clone())] {
+			let store = BlobStore::new(store);
+			for (range, expected) in
+				[(2..6, "long"), (7..99, "film"), (11..12, ""), (0..0, "")]
+			{
+				store
+					.get_range(&path, range)
+					.await
+					.unwrap()
+					.xpect_eq(expected);
+			}
+			store.get(&path).await.unwrap().xpect_eq("a long film");
+		}
+		cache.store().list().await.unwrap().len().xpect_eq(1);
+	}
+
 	/// Bytes altered under their cid are refused naming the path and both
 	/// cids.
 	#[beet_core::test]
@@ -1062,61 +923,5 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("holds releases alone");
-	}
-
-	/// Rows are records: a table is a collection, written under a
-	/// precondition and scanned in rkey order.
-	#[cfg(feature = "json")]
-	#[beet_core::test]
-	async fn rows_are_records() {
-		let store = PdsStore::new(Pds::temp(), name(), BRANCH);
-		let table = TableSpec::new("com.example.note");
-		for key in ["b", "a", "c"] {
-			let row = Row::from_value(
-				value!({"$type": "com.example.note", "text": key}),
-			)
-			.unwrap();
-			store
-				.put_row(
-					&table,
-					StoredRow::new(key, row).unwrap(),
-					Precondition::Absent,
-				)
-				.await
-				.unwrap();
-		}
-		let page = store
-			.scan_rows(&table, Scan::default().limit(2))
-			.await
-			.unwrap();
-		page.rows
-			.iter()
-			.map(|row| row.key().as_str().to_string())
-			.collect::<Vec<_>>()
-			.xpect_eq(vec!["a".to_string(), "b".to_string()]);
-		page.cursor.xpect_some();
-		let found = store
-			.get_row(&table, &TableKey::from("a"))
-			.await
-			.unwrap()
-			.unwrap();
-		store
-			.remove_row(&table, &TableKey::from("a"), Precondition::Absent)
-			.await
-			.unwrap_err();
-		store
-			.remove_row(
-				&table,
-				&TableKey::from("a"),
-				Precondition::Matches(found.cid().clone()),
-			)
-			.await
-			.unwrap();
-		store
-			.get_row(&TableSpec::new("not-an-nsid"), &TableKey::from("a"))
-			.await
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("named by its NSID");
 	}
 }

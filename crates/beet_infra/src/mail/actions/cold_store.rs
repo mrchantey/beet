@@ -284,7 +284,7 @@ mod tests {
 			.as_str()
 			.xpect_starts_with("https://acct.r2.cloudflarestorage.com/cold/?")
 			.xpect_contains("list-type=2")
-			.xpect_contains("prefix=sqlite/")
+			.xpect_contains("prefix=sqlite%2F")
 			.xnot()
 			.xpect_contains("continuation-token");
 		urls[1]

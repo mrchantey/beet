@@ -1,0 +1,643 @@
+//! [`AccountMove`]: an account carried from one host to another.
+use crate::prelude::*;
+use beet_core::prelude::*;
+use bytes::Bytes;
+
+/// An account's move from the host it is at to another, whoever wrote
+/// either: the protocol's own calls in its own order, spaces and their files
+/// among them, which the tools from before spaces leave behind.
+///
+/// Each step may be done again, and nothing the network sees changes before
+/// [`switch`](Self::switch): one given up on until then leaves the account
+/// where it was. Both sessions are the person's own, never an app's.
+///
+/// ```no_run
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// # async fn run(old: XrpcPds) -> Result {
+/// let moving = AccountMove::begin(&old, "https://pds.example", &MoveArrival {
+/// 	handle: "ada.pds.example".into(),
+/// 	..default()
+/// })
+/// .await?;
+/// moving.carry().await?;
+/// // the old host sends the person a code, or its operator gives them one
+/// moving.request_code().await?;
+/// moving.switch("the-code").await?;
+/// # OK
+/// # }
+/// ```
+pub struct AccountMove {
+	from: XrpcPds,
+	to: XrpcPds,
+}
+
+/// What a host asks of an account arriving.
+#[derive(Debug, Clone, Default)]
+pub struct MoveArrival {
+	/// The handle it takes there: one beneath the host's domains, or a name
+	/// of the person's own that already resolves to them.
+	pub handle: SmolStr,
+	/// Where the host writes to the person, for one that asks.
+	pub email: Option<SmolStr>,
+	/// What they sign in there with, for one that keeps passwords.
+	pub password: Option<SmolStr>,
+	/// Their invitation, for one that asks.
+	pub invite_code: Option<SmolStr>,
+}
+
+/// What a host holds of an account, as a move counts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveCounts {
+	/// The records of the public repo.
+	pub records: u64,
+	/// The root of the public repo's tree, the same for the same records.
+	pub tree: Cid,
+	/// The files of the public repo and of every space, each repo's own.
+	pub files: Vec<(Option<SpaceRef>, Vec<Cid>)>,
+	/// Every space the account keeps a repo in, with what its records digest
+	/// to.
+	pub spaces: Vec<(SpaceRef, [u8; 32])>,
+}
+
+impl AccountMove {
+	const PAGE: &'static str = "100";
+
+	/// Between two sessions of one account, `to` one it arrived with before.
+	pub fn over(from: XrpcPds, to: XrpcPds) -> Self { Self { from, to } }
+
+	/// Bring the account `from` signs in to the host at `url`, which takes
+	/// it in on the word of the host it is leaving, closed to everyone else
+	/// until it is [switched](Self::switch).
+	pub async fn begin(
+		from: &XrpcPds,
+		url: &str,
+		arrival: &MoveArrival,
+	) -> Result<Self> {
+		let did = PdsProvider::did(from).clone();
+		let url = url.trim_end_matches('/');
+		let anyone = XrpcPds::new(did.clone()).with_endpoint(url);
+		let host = anyone
+			.call("com.atproto.server.describeServer", false, |url| {
+				Request::get(url).xok()
+			})
+			.await?
+			.json::<Value>()
+			.await?;
+		let token = from
+			.call("com.atproto.server.getServiceAuth", true, |url| {
+				Request::get(url)
+					.with_param("aud", host["did"].as_str()?)
+					.with_param("lxm", "com.atproto.server.createAccount")
+					.xok()
+			})
+			.await?
+			.json::<Value>()
+			.await?;
+		let mut body = value!({
+			"did": (did.as_str()),
+			"handle": (arrival.handle.as_str()),
+		});
+		for (name, value) in [
+			("email", &arrival.email),
+			("password", &arrival.password),
+			("inviteCode", &arrival.invite_code),
+		] {
+			if let Some(value) = value {
+				body.insert(name, value.as_str())?;
+			}
+		}
+		let session = anyone
+			.call("com.atproto.server.createAccount", false, |url| {
+				Request::post(url)
+					.with_auth_bearer(token["token"].as_str()?)
+					.with_json_body(&body)
+			})
+			.await?
+			.json::<PdsSession>()
+			.await?;
+		Self {
+			from: from.clone(),
+			to: session.open(url).with_resolver(from.resolver().clone()),
+		}
+		.xok()
+	}
+
+	/// The account at the host it arrives at.
+	pub fn arriving(&self) -> &XrpcPds { &self.to }
+
+	/// Copy everything the old host holds that the new one does not: the
+	/// public repo, each space created there, each repo in a space, every
+	/// file they name and what its apps keep.
+	pub async fn carry(&self) -> Result<MoveCounts> {
+		let did = PdsProvider::did(&self.from).clone();
+		let repo = Self::read(&self.from, "com.atproto.sync.getRepo", &[(
+			"did",
+			did.as_str(),
+		)])
+		.await?;
+		self.write(
+			"com.atproto.repo.importRepo",
+			repo,
+			MediaType::from_content_type(RepoCar::MEDIA_TYPE),
+		)
+		.await?;
+		for space in Self::spaces(&self.from).await? {
+			let name = space.to_string();
+			if space.authority == did {
+				let meta = Self::read(
+					&self.from,
+					"com.atproto.space.exportSpaceMeta",
+					&[("space", name.as_str())],
+				)
+				.await?;
+				self.write(
+					"com.atproto.space.importSpaceMeta",
+					meta,
+					MediaType::Star,
+				)
+				.await?;
+			}
+			match Self::read(&self.from, "com.atproto.space.getRepo", &[
+				("space", name.as_str()),
+				("repo", did.as_str()),
+			])
+			.await
+			{
+				Ok(archive) => {
+					self.write(
+						"com.atproto.space.importRepo",
+						archive,
+						MediaType::Star,
+					)
+					.await?
+				}
+				// one created and never written to
+				Err(err) if XrpcError::is(&err, "RepoNotFound") => {}
+				Err(err) => return Err(err),
+			}
+		}
+		self.clear_stale(&did).await?;
+		self.carry_files(&did).await?;
+		self.carry_preferences().await?;
+		self.check().await
+	}
+
+	/// Remove from a host the account was at before whatever it removed
+	/// since: a space of its own, and its repo in another's.
+	async fn clear_stale(&self, did: &Did) -> Result {
+		let kept = Self::spaces(&self.from).await?;
+		for space in Self::spaces(&self.to).await? {
+			if kept.contains(&space) {
+				continue;
+			}
+			let method = match space.authority == *did {
+				true => "com.atproto.space.deleteSpace",
+				false => "com.atproto.space.clearRecords",
+			};
+			self.to
+				.call(method, true, |url| {
+					Request::post(url).with_json_body(&value!({
+						"space": (space.to_string()),
+						"repo": (did.as_str()),
+					}))
+				})
+				.await?;
+		}
+		OK
+	}
+
+	/// Copy each file a record names, listing every space's own, since a
+	/// host asked what it is missing says nothing of a space's.
+	async fn carry_files(&self, did: &Did) -> Result {
+		let mut seen = HashSet::<Cid>::default();
+		for (space, files) in Self::files(&self.from).await? {
+			let held = Self::files_of(&self.to, space.as_ref())
+				.await?
+				.into_iter()
+				.collect::<HashSet<_>>();
+			// what a host lists it may only have been told of, so each is
+			// asked for where it lists the file already
+			for cid in files {
+				if !seen.insert(cid.clone())
+					|| held.contains(&cid)
+						&& self.holds(space.as_ref(), did, &cid).await?
+				{
+					continue;
+				}
+				let response =
+					Self::file(&self.from, space.as_ref(), did, &cid).await?;
+				let media = response
+					.headers()
+					.first_raw("content-type")
+					.map(MediaType::from_content_type)
+					.unwrap_or_default();
+				let bytes = response.bytes().await?;
+				self.write("com.atproto.repo.uploadBlob", bytes, media)
+					.await?;
+			}
+		}
+		OK
+	}
+
+	/// Copy what the account's apps keep with its host, where both hosts
+	/// keep it.
+	async fn carry_preferences(&self) -> Result {
+		let kept = match self
+			.from
+			.call("app.bsky.actor.getPreferences", true, |url| {
+				Request::get(url).xok()
+			})
+			.await
+		{
+			Ok(response) => response.json::<Value>().await?,
+			Err(err) if err.is::<XrpcError>() => return OK,
+			Err(err) => return Err(err),
+		};
+		if kept["preferences"].as_list().is_ok_and(Vec::is_empty) {
+			return OK;
+		}
+		self.to
+			.call("app.bsky.actor.putPreferences", true, |url| {
+				Request::post(url).with_json_body(&kept)
+			})
+			.await?;
+		OK
+	}
+
+	/// Compare what both hosts hold, answering it.
+	///
+	/// ## Errors
+	/// Errors naming the first thing the new host does not hold as the old
+	/// one does.
+	pub async fn check(&self) -> Result<MoveCounts> {
+		let old = Self::counts(&self.from).await?;
+		let new = Self::counts(&self.to).await?;
+		if old.tree != new.tree {
+			bevybail!(
+				"the public repo differs: {} records at {} and {} at {}",
+				old.records,
+				self.from.describe(),
+				new.records,
+				self.to.describe()
+			);
+		}
+		for (space, digest) in &old.spaces {
+			if !new.spaces.contains(&(space.clone(), *digest)) {
+				bevybail!("the account's repo in `{space}` differs");
+			}
+		}
+		let did = PdsProvider::did(&self.from);
+		for (space, files) in &old.files {
+			for cid in files {
+				if !self.holds(space.as_ref(), did, cid).await? {
+					bevybail!(
+						"the file {cid} of {} is missing",
+						space.as_ref().map_or_else(
+							|| "the public repo".to_string(),
+							|space| format!("`{space}`")
+						)
+					);
+				}
+			}
+		}
+		new.xok()
+	}
+
+	/// Ask the old host for the code its [`switch`](Self::switch) needs,
+	/// answering whether it sends one itself: one sending no mail says how
+	/// its operator gives it.
+	pub async fn request_code(&self) -> Result {
+		self.from
+			.call(
+				"com.atproto.identity.requestPlcOperationSignature",
+				true,
+				|url| Request::post(url).xok(),
+			)
+			.await?;
+		OK
+	}
+
+	/// Name the new host in the account's did, signed by the old one for the
+	/// `code` it gave the person, and open the account there. A rotation key
+	/// of the person's own stays, ahead of the new host's.
+	///
+	/// The old host is closed first, so nothing it takes meanwhile is left
+	/// behind, and the two are never open at once. One interrupted is done
+	/// again: with the did changed only the opening remains, and no code is
+	/// asked.
+	///
+	/// ## Errors
+	/// Errors, the did unchanged and the old host open again, where the new
+	/// host is missing anything written since it was [carried](Self::carry).
+	pub async fn switch(&self, code: &str) -> Result {
+		if !self.has_switched().await? {
+			Self::close(&self.from).await?;
+			if let Err(err) = self.rename(code).await
+				// one that failed only in answering has changed it
+				&& !self.has_switched().await?
+			{
+				Self::activate(&self.from).await?;
+				return Err(err);
+			}
+		}
+		self.open().await?;
+		// done already but for one stopped amid
+		Self::close(&self.from).await
+	}
+
+	/// Whether the account's did names the new host.
+	async fn has_switched(&self) -> Result<bool> {
+		let did = PdsProvider::did(&self.from);
+		let held = self.from.resolver().resolve(did).await?.pds_endpoint()?;
+		(held == self.to.endpoint().await?.trim_end_matches('/')).xok()
+	}
+
+	/// Name the new host in the account's did.
+	async fn rename(&self, code: &str) -> Result {
+		self.check().await?;
+		let mut asked = self.credentials().await?;
+		asked.insert("token", code)?;
+		let mut keys = self.own_keys().await?;
+		keys.extend(
+			asked["rotationKeys"].clone().into_serde::<Vec<SmolStr>>()?,
+		);
+		asked.insert("rotationKeys", Value::from_serde(&keys)?)?;
+		let signed = self
+			.from
+			.call("com.atproto.identity.signPlcOperation", true, |url| {
+				Request::post(url).with_json_body(&asked)
+			})
+			.await?
+			.json::<Value>()
+			.await?;
+		self.to
+			.call("com.atproto.identity.submitPlcOperation", true, |url| {
+				Request::post(url).with_json_body(&signed)
+			})
+			.await?;
+		OK
+	}
+
+	/// Close the account at `host`, which keeps all it has.
+	async fn close(host: &XrpcPds) -> Result {
+		host.call("com.atproto.server.deactivateAccount", true, |url| {
+			Request::post(url).with_json_body(&value!({}))
+		})
+		.await?;
+		OK
+	}
+
+	/// The rotation keys of the account's did that are not the old host's,
+	/// so the person's.
+	async fn own_keys(&self) -> Result<Vec<SmolStr>> {
+		let did = PdsProvider::did(&self.from);
+		let hosts = Self::recommended(&self.from).await?["rotationKeys"]
+			.clone()
+			.into_serde::<Vec<SmolStr>>()?;
+		PlcDirectory::new(&self.from.resolver().plc_directory)
+			.latest(did)
+			.await?
+			.ok_or_else(|| {
+				bevyhow!("the directory of dids knows nothing of {did}")
+			})?
+			.rotation_keys
+			.into_iter()
+			.map(|key| SmolStr::from(key.to_string()))
+			.filter(|key| !hosts.contains(key))
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// What the new host asks the account's did to say, ie for a person
+	/// signing it with a key of their own.
+	pub async fn credentials(&self) -> Result<Value> {
+		Self::recommended(&self.to).await
+	}
+
+	async fn recommended(host: &XrpcPds) -> Result<Value> {
+		host.call(
+			"com.atproto.identity.getRecommendedDidCredentials",
+			true,
+			|url| Request::get(url).xok(),
+		)
+		.await?
+		.json::<Value>()
+		.await
+	}
+
+	/// Open the account at the new host, its did naming it.
+	pub async fn open(&self) -> Result { Self::activate(&self.to).await }
+
+	async fn activate(host: &XrpcPds) -> Result {
+		host.call("com.atproto.server.activateAccount", true, |url| {
+			// it takes no input, and Bluesky's server refuses one given
+			Request::post(url).xok()
+		})
+		.await?;
+		OK
+	}
+
+	/// What `host` holds of the account.
+	async fn counts(host: &XrpcPds) -> Result<MoveCounts> {
+		let did = PdsProvider::did(host).clone();
+		let repo = Self::read(host, "com.atproto.sync.getRepo", &[(
+			"did",
+			did.as_str(),
+		)])
+		.await?
+		.xmap(|archive| RepoCar::read(&archive))?;
+		let mut spaces = Vec::new();
+		for space in Self::spaces(host).await? {
+			let name = space.to_string();
+			match host
+				.call("com.atproto.space.getLatestCommit", true, |url| {
+					Request::get(url)
+						.with_param("space", &name)
+						.with_param("repo", did.as_str())
+						.xok()
+				})
+				.await
+			{
+				Ok(response) => {
+					let commit = SpaceCommit::from_value(
+						&response.json::<Value>().await?["commit"],
+					)?;
+					spaces.push((space, commit.data));
+				}
+				Err(err) if XrpcError::is(&err, "RepoNotFound") => {}
+				Err(err) => return Err(err),
+			}
+		}
+		MoveCounts {
+			records: repo.records.len() as u64,
+			tree: repo.commit.data,
+			files: Self::files(host).await?,
+			spaces,
+		}
+		.xok()
+	}
+
+	/// Every space the account created or keeps a repo in.
+	async fn spaces(host: &XrpcPds) -> Result<Vec<SpaceRef>> {
+		Self::pages(host, "com.atproto.space.listSpaces", &[], "spaces")
+			.await?
+			.iter()
+			.map(|view| SpaceRef::parse(view["space"].as_str()?))
+			.collect()
+	}
+
+	/// The files of the public repo and of each space.
+	async fn files(
+		host: &XrpcPds,
+	) -> Result<Vec<(Option<SpaceRef>, Vec<Cid>)>> {
+		let mut files = vec![(None, Self::files_of(host, None).await?)];
+		for space in Self::spaces(host).await? {
+			let cids = Self::files_of(host, Some(&space)).await?;
+			files.push((Some(space), cids));
+		}
+		files.retain(|(_, cids)| !cids.is_empty());
+		files.xok()
+	}
+
+	async fn files_of(
+		host: &XrpcPds,
+		space: Option<&SpaceRef>,
+	) -> Result<Vec<Cid>> {
+		let did = PdsProvider::did(host).to_string();
+		let listed = match space {
+			None => {
+				Self::pages(
+					host,
+					"com.atproto.sync.listBlobs",
+					&[("did", &did)],
+					"cids",
+				)
+				.await
+			}
+			Some(space) => {
+				Self::pages(
+					host,
+					"com.atproto.space.listBlobs",
+					&[("space", &space.to_string()), ("repo", &did)],
+					"cids",
+				)
+				.await
+			}
+		};
+		match listed {
+			Ok(cids) => {
+				cids.iter().map(|cid| Cid::parse(cid.as_str()?)).collect()
+			}
+			Err(err) if XrpcError::is(&err, "RepoNotFound") => Vec::new().xok(),
+			Err(err) => Err(err),
+		}
+	}
+
+	/// Whether the new host serves the file `cid` to its owner.
+	async fn holds(
+		&self,
+		space: Option<&SpaceRef>,
+		did: &Did,
+		cid: &Cid,
+	) -> Result<bool> {
+		match Self::file(&self.to, space, did, cid).await {
+			Ok(response) => (Cid::raw(&response.bytes().await?) == *cid).xok(),
+			Err(err) if err.is::<XrpcError>() => Ok(false),
+			Err(err) => Err(err),
+		}
+	}
+
+	async fn file(
+		host: &XrpcPds,
+		space: Option<&SpaceRef>,
+		did: &Did,
+		cid: &Cid,
+	) -> Result<Response> {
+		let (method, params) = match space {
+			None => ("com.atproto.sync.getBlob", vec![
+				("did", did.to_string()),
+				("cid", cid.to_string()),
+			]),
+			Some(space) => ("com.atproto.space.getBlob", vec![
+				("space", space.to_string()),
+				("repo", did.to_string()),
+				("cid", cid.to_string()),
+			]),
+		};
+		host.call(method, true, |url| {
+			params
+				.iter()
+				.fold(Request::get(url), |request, (key, value)| {
+					request.with_param(*key, value)
+				})
+				.xok()
+		})
+		.await
+	}
+
+	/// The bytes `method` answers the account itself.
+	async fn read(
+		host: &XrpcPds,
+		method: &str,
+		params: &[(&str, &str)],
+	) -> Result<Bytes> {
+		host.call(method, true, |url| {
+			params
+				.iter()
+				.fold(Request::get(url), |request, (key, value)| {
+					request.with_param(*key, *value)
+				})
+				.xok()
+		})
+		.await?
+		.bytes()
+		.await
+	}
+
+	/// Every item of the listing `method`, `name` the list in each page.
+	async fn pages(
+		host: &XrpcPds,
+		method: &str,
+		params: &[(&str, &str)],
+		name: &str,
+	) -> Result<Vec<Value>> {
+		let mut items = Vec::new();
+		let mut cursor = None::<String>;
+		loop {
+			let mut params = params.to_vec();
+			params.push(("limit", Self::PAGE));
+			if let Some(cursor) = &cursor {
+				params.push(("cursor", cursor));
+			}
+			let page = Self::read(host, method, &params)
+				.await?
+				.xmap(|page| Value::parse_json(core::str::from_utf8(&page)?))?;
+			let listed = page[name].as_list()?.to_vec();
+			let done = listed.is_empty();
+			items.extend(listed);
+			cursor = page["cursor"].as_str().ok().map(str::to_string);
+			if done || cursor.is_none() {
+				return items.xok();
+			}
+		}
+	}
+
+	/// Give the new host `body`.
+	async fn write(
+		&self,
+		method: &str,
+		body: Bytes,
+		media: MediaType,
+	) -> Result {
+		self.to
+			.call(method, true, |url| {
+				Request::post(url)
+					.with_body(body.clone())
+					.with_content_type(media.clone())
+					.xok()
+			})
+			.await?;
+		OK
+	}
+}

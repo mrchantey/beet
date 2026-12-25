@@ -60,6 +60,9 @@ pub struct Request {
 	/// Which certificates the client accepts from the peer,
 	/// [`PeerTrust::PublicRoots`] by default. Ignored by a server.
 	pub trust: PeerTrust,
+	/// The most of an answer the client takes, all of it by default. Ignored
+	/// by a server.
+	pub bounds: Option<AnswerBounds>,
 	/// What the handlers it threads through carry to the next, never sent.
 	#[reflect(ignore)]
 	pub extensions: Extensions,
@@ -119,6 +122,18 @@ impl Redirects {
 
 	/// Whether a `3xx` is answered to the caller rather than followed.
 	pub fn is_none(&self) -> bool { *self == Self::None }
+}
+
+/// The most of an answer a client takes, for a request to someone it does not
+/// trust: past either the request fails, no more read and nothing left
+/// waiting. An answer within them arrives whole, never as a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
+#[reflect(Debug, PartialEq, Hash)]
+pub struct AnswerBounds {
+	/// The bytes of its body.
+	pub max_bytes: usize,
+	/// The time from sending to the last byte.
+	pub timeout: Duration,
 }
 
 fn on_add(mut world: DeferredWorld, cx: HookContext) {
@@ -191,6 +206,7 @@ impl Request {
 			body: default(),
 			redirects: default(),
 			trust: default(),
+			bounds: None,
 			extensions: default(),
 		}
 	}
@@ -202,8 +218,18 @@ impl Request {
 			body,
 			redirects: default(),
 			trust: default(),
+			bounds: None,
 			extensions: default(),
 		}
+	}
+
+	/// Sets the most of an answer the client takes.
+	pub fn with_bounds(
+		mut self,
+		bounds: impl Into<Option<AnswerBounds>>,
+	) -> Self {
+		self.bounds = bounds.into();
+		self
 	}
 
 	/// Sets whether the client follows a `3xx` itself.
@@ -491,6 +517,7 @@ impl Request {
 			body,
 			redirects: default(),
 			trust: default(),
+			bounds: None,
 			extensions: default(),
 		})
 	}
@@ -518,6 +545,7 @@ impl Request {
 			body: default(),
 			redirects: default(),
 			trust: default(),
+			bounds: None,
 			extensions: default(),
 		};
 		match body {

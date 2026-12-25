@@ -7,7 +7,7 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AtprotoClient {
-	/// A person at a terminal.
+	/// A person at a terminal or in a browser.
 	OauthPublic(OAuthPublic),
 	/// An unattended deploy.
 	OauthConfidential(OAuthConfidential),
@@ -39,13 +39,51 @@ impl AtprotoClient {
 		}
 		params.xok()
 	}
+
+	/// The metadata document a client of `site` is described by, its
+	/// `authentication` how it proves itself at the token endpoint.
+	fn metadata(
+		site: &str,
+		metadata_path: &str,
+		callback_path: &str,
+		name: &str,
+		scope: &str,
+		authentication: impl IntoIterator<Item = (&'static str, Value)>,
+	) -> Value {
+		let site = site.trim_end_matches('/');
+		let mut document = value!({
+			"client_id": (format!("{site}{metadata_path}")),
+			"client_name": name,
+			"client_uri": site,
+			"application_type": "web",
+			"grant_types": ["authorization_code", "refresh_token"],
+			"response_types": ["code"],
+			"redirect_uris": [(format!("{site}{callback_path}"))],
+			"scope": scope,
+			"dpop_bound_access_tokens": true,
+		});
+		if let Value::Map(fields) = &mut document {
+			fields.0.extend(
+				authentication
+					.into_iter()
+					.map(|(key, value)| (SmolStr::new_static(key), value)),
+			);
+		}
+		document
+	}
 }
 
-/// A public client under the spec's development exception: a client id of
-/// `http://localhost` declaring its loopback redirect and its scope in the
-/// query, so no metadata need be hosted. The authorization server treats it
-/// as a native public client, its session and each refresh token lasting at
-/// most two weeks, so a person signs in again fortnightly.
+/// A public client, which holds no secret: a session it is granted, and each
+/// refresh token of it, lasts at most two weeks, so a person signs in again
+/// fortnightly. Its id is one of two:
+///
+/// - **localhost**, the spec's development exception: `http://localhost`
+///   declaring its loopback redirect and its scope in the query, so no
+///   metadata need be hosted, which a terminal and a page served from this
+///   machine sign in through.
+/// - **hosted**, the address of the metadata document a site serves
+///   ([`metadata`](Self::metadata)), one static file, which a page of that
+///   site signs in through with no server of its own behind it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OAuthPublic {
 	client_id: SmolStr,
@@ -54,18 +92,30 @@ pub struct OAuthPublic {
 impl OAuthPublic {
 	/// The origin every localhost client id has, exactly, with no port.
 	pub const ORIGIN: &'static str = "http://localhost";
-	/// The loopback redirect the client id declares; the port the receiver
-	/// listens on is not matched.
+	/// The loopback redirect a terminal's client id declares; the port the
+	/// receiver listens on is not matched.
 	pub const REDIRECT: &'static str = "http://127.0.0.1/oauth/callback";
+	/// The origin a page served from this machine is redirected back to,
+	/// the port aside, since a server redirects to no `localhost`.
+	pub const LOOPBACK: &'static str = "http://127.0.0.1";
+	/// Where a site serves a hosted client's metadata, its path.
+	pub const METADATA_PATH: &'static str =
+		"/oauth/public-client-metadata.json";
+	/// The page of a site its consent redirects to, its path.
+	pub const CALLBACK_PATH: &'static str = "/oauth/public-callback";
 
-	/// The client asking for `scope`, redirected to the loopback receiver.
-	pub fn new(scope: &str) -> Self {
+	/// The localhost client asking for `scope`, redirected to a terminal's
+	/// loopback receiver.
+	pub fn new(scope: &str) -> Self { Self::localhost(Self::REDIRECT, scope) }
+
+	/// The localhost client asking for `scope`, redirected to `redirect`.
+	fn localhost(redirect: &str, scope: &str) -> Self {
 		Self {
 			client_id: format!(
 				"{}?{}",
 				Self::ORIGIN,
 				serde_urlencoded::to_string([
-					("redirect_uri", Self::REDIRECT),
+					("redirect_uri", redirect),
 					("scope", scope),
 				])
 				.unwrap_or_default()
@@ -74,7 +124,55 @@ impl OAuthPublic {
 		}
 	}
 
-	/// The client id, the virtual metadata document's address.
+	/// The client a page at `origin` signs in through asking for `scope`,
+	/// and the redirect that brings the person back to it: the hosted one of
+	/// an https site, the localhost one of a page served from this machine.
+	///
+	/// ## Errors
+	/// Errors where a server would redirect to no page of `origin`: one
+	/// neither secure nor this machine's, and `http://localhost`, whose own
+	/// storage a redirect to `http://127.0.0.1` would not find.
+	pub fn of_origin(origin: &str, scope: &str) -> Result<(Self, SmolStr)> {
+		let origin = origin.trim_end_matches('/');
+		let redirect = format!("{origin}{}", Self::CALLBACK_PATH).into();
+		let port = origin.strip_prefix(Self::LOOPBACK);
+		if origin.starts_with("https://") {
+			let client_id = format!("{origin}{}", Self::METADATA_PATH).into();
+			return (Self { client_id }, redirect).xok();
+		}
+		if port.is_some_and(|port| port.is_empty() || port.starts_with(':')) {
+			let declared = format!("{}{}", Self::LOOPBACK, Self::CALLBACK_PATH);
+			return (Self::localhost(&declared, scope), redirect).xok();
+		}
+		if origin.starts_with(Self::ORIGIN) {
+			bevybail!(
+				"an atproto sign in returns to no page of `{origin}`: open \
+				 this one at `{}` instead",
+				origin.replacen(Self::ORIGIN, Self::LOOPBACK, 1)
+			);
+		}
+		bevybail!(
+			"an atproto sign in returns to no page of `{origin}`, which is \
+			 neither `https` nor `{}`",
+			Self::LOOPBACK
+		)
+	}
+
+	/// The metadata document `site` serves at the client's id, for a client
+	/// named `name` asking for at most `scope`.
+	pub fn metadata(site: &str, name: &str, scope: &str) -> Value {
+		AtprotoClient::metadata(
+			site,
+			Self::METADATA_PATH,
+			Self::CALLBACK_PATH,
+			name,
+			scope,
+			[("token_endpoint_auth_method", "none".into())],
+		)
+	}
+
+	/// The client id, the metadata document's address, a virtual one for a
+	/// localhost client.
 	pub fn client_id(&self) -> &str { &self.client_id }
 }
 
@@ -164,21 +262,18 @@ impl OAuthConfidential {
 	/// named `name` asking for `scope`, naming the public key set `keys`
 	/// ([`public_keys`](Self::public_keys)).
 	pub fn metadata(site: &str, name: &str, scope: &str, keys: Value) -> Value {
-		let site = site.trim_end_matches('/');
-		value!({
-			"client_id": (Self::client_id_of(site)),
-			"client_name": name,
-			"client_uri": site,
-			"application_type": "web",
-			"grant_types": ["authorization_code", "refresh_token"],
-			"response_types": ["code"],
-			"redirect_uris": [(format!("{site}{}", Self::CALLBACK_PATH))],
-			"scope": scope,
-			"token_endpoint_auth_method": "private_key_jwt",
-			"token_endpoint_auth_signing_alg": (Es256Key::ALG),
-			"dpop_bound_access_tokens": true,
-			"jwks": keys,
-		})
+		AtprotoClient::metadata(
+			site,
+			Self::METADATA_PATH,
+			Self::CALLBACK_PATH,
+			name,
+			scope,
+			[
+				("token_endpoint_auth_method", "private_key_jwt".into()),
+				("token_endpoint_auth_signing_alg", Es256Key::ALG.into()),
+				("jwks", keys),
+			],
+		)
 	}
 
 	fn client_id_of(site: &str) -> String {
@@ -223,6 +318,37 @@ mod test {
 			.xpect_ends_with("&scope=atproto+repo%3A*");
 	}
 
+	/// A page signs in through the client its own origin can be redirected
+	/// to, and one no server redirects to is refused saying where to go.
+	#[beet_core::test]
+	fn picks_the_client_of_an_origin() {
+		let (client, redirect) =
+			OAuthPublic::of_origin("https://beet.example", "atproto").unwrap();
+		let metadata =
+			OAuthPublic::metadata("https://beet.example/", "Beet", "atproto");
+		let field = |value: &Value| value.as_str().unwrap().to_string();
+		field(&metadata["client_id"]).xpect_eq(client.client_id());
+		field(&metadata["redirect_uris"][0]).xpect_eq(redirect);
+		field(&metadata["token_endpoint_auth_method"]).xpect_eq("none");
+
+		let (client, redirect) =
+			OAuthPublic::of_origin("http://127.0.0.1:8337", "atproto").unwrap();
+		client.client_id().xpect_eq(
+			"http://localhost?redirect_uri=http%3A%2F%2F127.0.0.1%2Foauth%2Fpublic-callback&scope=atproto",
+		);
+		redirect
+			.as_str()
+			.xpect_eq("http://127.0.0.1:8337/oauth/public-callback");
+
+		OAuthPublic::of_origin("http://localhost:8337", "atproto")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`http://127.0.0.1:8337`");
+		OAuthPublic::of_origin("http://127.0.0.1.example", "atproto")
+			.unwrap_err();
+		OAuthPublic::of_origin("http://beet.example", "atproto").unwrap_err();
+	}
+
 	/// The metadata names the public key the assertion verifies against.
 	#[beet_core::test]
 	fn asserts_with_the_published_key() {
@@ -246,6 +372,8 @@ mod test {
 			authorization_endpoint: default(),
 			token_endpoint: default(),
 			pushed_authorization_request_endpoint: default(),
+			revocation_endpoint: None,
+			response_modes_supported: default(),
 		};
 		let (header, claims) = Es256Key::verify_jwt(
 			&jwk,

@@ -53,6 +53,9 @@ impl SecretStoreProvider for WorkerSecretStore {
 
 	fn id(&self) -> &'static str { Self::ID }
 
+	/// A binding is its value alone.
+	fn keeps_meta(&self) -> bool { false }
+
 	fn scope(&self) -> &SecretScope {
 		static ROOT: SecretScope = SecretScope::ROOT;
 		&ROOT

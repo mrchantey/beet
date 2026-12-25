@@ -25,7 +25,7 @@ fn setup(mut commands: Commands) {
 }
 ```
 
-Beyond dispatch it provides rendering route content into [`beet_ui`] scene trees, a package's pages served by `<RoutesFolder>`, static site export, and an `embedded` route core for `no_std` targets.
+Beyond dispatch it provides rendering route content into [`beet_ui`] scene trees, a package's pages served by `<RoutesFolder>`, and an `embedded` route core for `no_std` targets.
 
 The scene editor serves on a route of its own, `<Route path="edit" {SceneEditorPage}><SceneEditor/></Route>`, its target the url's `document` and `entity` params, so opening it is navigating there and a reload, Back or a shared link reopens it.
 

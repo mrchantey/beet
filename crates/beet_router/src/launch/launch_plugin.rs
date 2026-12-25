@@ -157,6 +157,12 @@ async fn launch(
 			})
 			.await;
 	}
+	// a browser's user is signed in before the package reads anything of
+	// theirs, and the page a sign in returns to loads no package at all
+	#[cfg(feature = "atproto")]
+	if !UserSignIn::open(world).await {
+		return OK;
+	}
 	entry_build::load_launch(
 		world,
 		&resolved,

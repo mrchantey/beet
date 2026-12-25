@@ -112,9 +112,10 @@ impl Pds {
 	/// The repo of the account this handle is scoped to.
 	pub fn scope(&self) -> &RepoScope { self.provider.scope() }
 
-	/// Whether this is an account's PDS, which proxies a call to a
-	/// service as the account ([`proxy`](Self::proxy)).
-	pub fn proxies(&self) -> bool { self.provider.proxies() }
+	/// Whether this is an account's PDS, which proxies a call to the
+	/// service `aud` as the account ([`proxy`](Self::proxy)), its session
+	/// granted that.
+	pub fn proxies(&self, aud: &str) -> bool { self.provider.proxies(aud) }
 
 	/// Send `request`, an xrpc call, to the service `aud` names (its did
 	/// and `#fragment`) through this account's PDS, which forwards it with a
@@ -300,24 +301,155 @@ impl Pds {
 		bytes: impl Into<Bytes>,
 		mime_type: MediaType,
 	) -> Result<BlobRef> {
-		self.provider.upload_blob(bytes.into(), mime_type).await
+		let bytes = bytes.into();
+		let blob = BlobRef::of(&bytes, mime_type);
+		let name = Self::blob_name(&blob);
+		self.upload(&name, BlobOrigin::Bytes(bytes), &blob).await
+	}
+
+	/// [`upload_blob`](Self::upload_blob) of the content of the file at
+	/// `path`, which an error then names.
+	pub async fn upload_file(
+		&self,
+		path: &FwdPath,
+		bytes: impl Into<Bytes>,
+		mime_type: MediaType,
+	) -> Result<BlobRef> {
+		let bytes = bytes.into();
+		let blob = BlobRef::of(&bytes, mime_type);
+		self.upload(path.as_str(), BlobOrigin::Bytes(bytes), &blob)
+			.await
+	}
+
+	/// What an error calls a blob no file is known for.
+	fn blob_name(blob: &BlobRef) -> String { format!("blob {}", blob.cid) }
+
+	/// Upload the file `source` names as `blob`, the reference it hashes to
+	/// ([`BlobSource::blob_ref`]), a part at a time: a file of any length
+	/// costs a few parts.
+	///
+	/// ## Errors
+	/// Errors when the file is no longer the one `blob` names, and before any
+	/// of it is sent when it is larger than the server takes
+	/// ([`check_blob_limit`](Self::check_blob_limit)).
+	pub async fn upload_blob_from(
+		&self,
+		source: BlobSource,
+		blob: &BlobRef,
+	) -> Result<BlobRef> {
+		let name = source.path().to_string();
+		self.upload(&name, BlobOrigin::File(source), blob).await
+	}
+
+	/// Copy `blob` from the repo `from`, a part at a time and checked as it
+	/// passes, unless this repo already holds it.
+	///
+	/// ## Errors
+	/// Errors with a [`BlobMissing`] when `from` holds no such blob, and as
+	/// [`upload_blob_from`](Self::upload_blob_from) does.
+	pub async fn copy_blob(&self, from: &Pds, blob: &BlobRef) -> Result {
+		if !self.has_blob(blob).await? {
+			let name = Self::blob_name(blob);
+			self.upload(&name, BlobOrigin::Repo(from.clone()), blob)
+				.await?;
+		}
+		OK
+	}
+
+	/// Upload `blob` from `origin`, `name` what an error calls it.
+	async fn upload(
+		&self,
+		name: &str,
+		origin: BlobOrigin,
+		blob: &BlobRef,
+	) -> Result<BlobRef> {
+		self.check_blob_limit(&[(name.into(), blob.clone())])
+			.await?;
+		self.provider.upload_blob(origin, blob.clone()).await
+	}
+
+	/// Refuse `blobs`, each beside the name an error calls it, where the
+	/// server takes none so large: asked of a whole package before any of it
+	/// is sent, so a file too large leaves nothing half published. One the
+	/// repo already holds passes, and so does every blob where the server
+	/// states no limit, whose own refusal is then the answer.
+	///
+	/// ## Errors
+	/// Errors naming each blob over the limit, its size, the server and the
+	/// limit.
+	pub async fn check_blob_limit(
+		&self,
+		blobs: &[(SmolStr, BlobRef)],
+	) -> Result {
+		let Some(limit) = self.provider.blob_limit().await? else {
+			return OK;
+		};
+		let mut over = Vec::new();
+		for (name, blob) in blobs {
+			if blob.size > limit && !self.has_blob(blob).await? {
+				over.push(format!("`{name}` is {} bytes", blob.size));
+			}
+		}
+		if !over.is_empty() {
+			bevybail!(
+				"{} takes a blob of up to {limit} bytes, and {}",
+				self.describe(),
+				over.join(", ")
+			);
+		}
+		OK
+	}
+
+	/// Whether this repo holds `blob`, asked without reading it. A blob under
+	/// its cid of another length is not held, being a damaged one.
+	pub async fn has_blob(&self, blob: &BlobRef) -> Result<bool> {
+		self.provider.has_blob(blob.clone()).await
+	}
+
+	/// The blob `cid` opened to be read, `None` when this repo holds none:
+	/// checked as it passes, so reading it to its end is an error where it is
+	/// not the content `cid` names.
+	pub async fn open_blob(&self, cid: &Cid) -> Result<Option<BlobContent>> {
+		self.provider
+			.open_blob(cid.clone())
+			.await?
+			.map(|content| content.checked(&self.describe(), cid))
+			.transpose()
+	}
+
+	/// Write the blob `cid` at `path` in `store`, answering whether this repo
+	/// holds it: a part at a time, and shown there only once it is whole and
+	/// checked.
+	pub async fn fetch_blob(
+		&self,
+		cid: &Cid,
+		store: &BlobStore,
+		path: &FwdPath,
+	) -> Result<bool> {
+		match self.open_blob(cid).await? {
+			Some(content) => {
+				content.write(store, path).await?;
+				Ok(true)
+			}
+			None => Ok(false),
+		}
 	}
 
 	/// The bytes of the blob `cid`, `None` when this repo holds none, verified
 	/// against `cid` before they are answered: bytes hashing to another cid
-	/// are an error naming both.
+	/// are an error naming both. The whole blob is held:
+	/// [`fetch_blob`](Self::fetch_blob) writes one of any length to a store.
 	pub async fn get_blob(&self, cid: &Cid) -> Result<Option<Bytes>> {
-		let Some(bytes) = self.provider.get_blob(cid.clone()).await? else {
+		let Some(content) = self.provider.open_blob(cid.clone()).await? else {
 			return Ok(None);
 		};
-		let found = Cid::new(cid.codec(), &bytes);
-		if &found != cid {
-			bevybail!(
-				"{} answered blob {cid} with bytes hashing to {found}",
-				self.describe()
-			);
-		}
-		Ok(Some(bytes))
+		// checked whole, as it is held whole
+		BlobContent::Body(content.into_bytes().await?.into())
+			.checked(&self.describe(), cid)?
+			.into_bytes()
+			.await?
+			.xsome()
+			.xok()
 	}
 
 	/// The cid of every blob this repo holds, in cid order.
@@ -548,6 +680,139 @@ impl Pds {
 		self.provider.list_members().await
 	}
 
+	/// What `did` is in the space this handle is scoped within, as the
+	/// space's policy has it: its authority alone in a personal space, who
+	/// is listed in a memberspace, and in a group's the roles its
+	/// [`MembershipRecord`] holds and what they are granted there. The one
+	/// answer to who is a member, over every provider.
+	///
+	/// ## Errors
+	/// Errors where the space does not exist, and where this handle's
+	/// account may not read who is in it.
+	pub async fn member_access(&self, did: &Did) -> Result<MemberAccess> {
+		let policy = self.space_policy().await?.ok_or_else(|| {
+			bevyhow!(
+				"SpaceNotFound: {} has no space to be a member of",
+				self.describe()
+			)
+		})?;
+		self.member_access_under(&policy, did).await
+	}
+
+	/// [`member_access`](Self::member_access) by a `policy` of the space
+	/// already read.
+	pub(crate) async fn member_access_under(
+		&self,
+		policy: &SpacePolicy,
+		did: &Did,
+	) -> Result<MemberAccess> {
+		let space = self.space_of("answer who is in it")?.clone();
+		let of_authority = did == &space.authority;
+		let Some(group) = policy.group()? else {
+			return match policy.r#type()? == SpacePolicy::MEMBER {
+				_ if of_authority => MemberAccess::authority(did.clone()),
+				true => self
+					.list_members()
+					.await?
+					.into_iter()
+					.find(|member| &member.did == did)
+					.map_or_else(
+						|| MemberAccess::none(did.clone()),
+						|member| {
+							MemberAccess::listed(
+								member.did,
+								member.read,
+								member.write,
+							)
+						},
+					),
+				false => MemberAccess::none(did.clone()),
+			}
+			.xok();
+		};
+		let members = self.group_members(&space.authority)?;
+		if of_authority {
+			return MemberAccess {
+				roles: members.group_roles().await?,
+				..MemberAccess::authority(did.clone())
+			}
+			.xok();
+		}
+		// a did no record is keyed by has no membership
+		let roles = match MembershipRecord::rkey_of(did) {
+			Ok(rkey) => members
+				.get::<MembershipRecord>(&rkey)
+				.await?
+				.map(|membership| membership.value.roles)
+				.unwrap_or_default(),
+			Err(_) => Vec::new(),
+		};
+		MemberAccess::of_roles(did.clone(), roles, &group).xok()
+	}
+
+	/// The roles who is in the space this handle is scoped within may hold,
+	/// `None` where its authority has no such space: a group's own, and on a
+	/// person's account `admin`, the account itself, and `member`.
+	///
+	/// ## Errors
+	/// Errors where this handle's account may not read them.
+	pub async fn space_roles(&self) -> Result<Option<Vec<RoleId>>> {
+		let Some(policy) = self.space_policy().await? else {
+			return Ok(None);
+		};
+		match policy.group()? {
+			Some(_) => {
+				let space = self.space_of("list its roles")?;
+				self.group_members(&space.authority)?.group_roles().await?
+			}
+			None => vec![RoleId::ADMIN, RoleId::MEMBER],
+		}
+		.xsome()
+		.xok()
+	}
+
+	/// The id of each role of the group whose [`group_members`](Self::group_members)
+	/// this is.
+	async fn group_roles(&self) -> Result<Vec<RoleId>> {
+		self.list::<RoleRecord>()
+			.await?
+			.iter()
+			.map(|role| RoleId::parse(role.rkey().as_str()))
+			.collect()
+	}
+
+	/// The repo the group `group` keeps its members and roles in.
+	pub fn group_members(&self, group: &Did) -> Result<Self> {
+		self.scoped(RepoScope::space(
+			SpaceRef::members(group.clone()),
+			group.clone(),
+		))
+	}
+
+	/// The policy of the space this handle is scoped within, `None` where
+	/// its authority has no such space: asked of its host by its authority,
+	/// and by another reader read where the host publishes it.
+	///
+	/// ## Errors
+	/// Errors where the reader is let in to neither.
+	pub async fn space_policy(&self) -> Result<Option<SpacePolicy>> {
+		let space = self.space_of("read its policy")?;
+		if &space.authority == self.did() {
+			return self.get_space().await;
+		}
+		self.scoped(RepoScope::space(space.clone(), space.authority.clone()))?
+			.get::<SpacePolicyRecord>(&Rkey::SELF)
+			.await?
+			.map(|record| Some(record.value.policy))
+			.ok_or_else(|| {
+				bevyhow!(
+					"`{space}` publishes no policy, so who is in it is its \
+					 authority's alone to read, not {}'s",
+					self.did()
+				)
+			})
+	}
+
 	/// The writer set of the space this handle is scoped within, as its
 	/// host tracks it: each repo's latest revision and digest, and the space
 	/// revision that recorded it. The public repo refuses.
@@ -671,7 +936,7 @@ pub trait PdsProvider: 'static + Send + Sync {
 	fn scope(&self) -> &RepoScope;
 
 	/// See [`Pds::proxies`].
-	fn proxies(&self) -> bool { false }
+	fn proxies(&self, _aud: &str) -> bool { false }
 
 	/// See [`Pds::proxy`]; only an account's PDS proxies a call.
 	fn proxy(
@@ -729,15 +994,28 @@ pub trait PdsProvider: 'static + Send + Sync {
 		collection: Nsid,
 	) -> SendBoxedFuture<Result<Vec<RecordEntry>>>;
 
-	/// See [`Pds::upload_blob`].
+	/// Upload the blob `origin` names, `blob` the reference it should come to
+	/// ([`Pds::upload_blob_from`]): read a part at a time, opened again for
+	/// each attempt, and never kept where it hashes to another cid.
 	fn upload_blob(
 		&self,
-		bytes: Bytes,
-		mime_type: MediaType,
+		origin: BlobOrigin,
+		blob: BlobRef,
 	) -> SendBoxedFuture<Result<BlobRef>>;
 
-	/// See [`Pds::get_blob`], which verifies what this answers.
-	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>>;
+	/// The blob `cid` opened to be read, `None` where the repo holds none.
+	/// Unchecked: [`Pds::open_blob`] and [`Pds::get_blob`] verify it.
+	fn open_blob(
+		&self,
+		cid: Cid,
+	) -> SendBoxedFuture<Result<Option<BlobContent>>>;
+
+	/// See [`Pds::has_blob`].
+	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>>;
+
+	/// The largest blob the repo's server takes, in bytes, `None` where it
+	/// states none, see [`Pds::check_blob_limit`].
+	fn blob_limit(&self) -> SendBoxedFuture<Result<Option<u64>>>;
 
 	/// See [`Pds::list_blobs`].
 	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>>;
@@ -873,6 +1151,25 @@ impl RecordConflict {
 	}
 
 	/// The conflict `err` carries, if it is one.
+	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
+}
+
+/// A record naming a blob its repo does not hold: never uploaded, or retired
+/// since by another writer dropping its last reference, so the writer uploads
+/// it again. Recover it from a [`BevyError`] with [`RecordBlobMissing::of`].
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error(
+	"{uri} references blob {blob}, which this repo does not hold: it was never uploaded, or was retired since"
+)]
+pub struct RecordBlobMissing {
+	/// The record written.
+	pub uri: AtUri,
+	/// The blob it names.
+	pub blob: Cid,
+}
+
+impl RecordBlobMissing {
+	/// The missing blob `err` carries, if it is one.
 	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
 }
 

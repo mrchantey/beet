@@ -62,7 +62,8 @@ use bevy::ecs::system::SystemParam;
 /// requesting more is refused until the user authorizes that too: a read
 /// refused is [`RecordFailureKind::Unauthorized`], a write the
 /// [`PermissionRefusal`]. A public repo is read by anyone, with no
-/// permission.
+/// permission, and written where the user granted it at their own server as
+/// they signed in ([`with_public_granted`](Self::with_public_granted)).
 ///
 /// ```html
 /// <LocalStorageStore store_name="user" {(JsonTableStore, UserTableStore)}/>
@@ -79,7 +80,10 @@ pub struct Records {
 	/// The user's home on this device.
 	home: Option<TableStore>,
 	/// The user's public repo, where a collection `from="public"` lives.
-	public: Option<TableStore>,
+	public: Option<LayerStore>,
+	/// What the user granted of their public repo as they signed in
+	/// ([`AccountPublicTables::granted`]).
+	public_granted: Option<PublicGrant>,
 	/// The package asking, by account and name, which the user's
 	/// authorizations are keyed by.
 	package_address: Option<PackageAddress>,
@@ -96,8 +100,8 @@ pub struct Records {
 	/// Who changes the package's records, the package's own process unless
 	/// its server serves a caller ([`with_caller`](Self::with_caller)).
 	caller: Caller,
-	/// Whether the caller is a member of the package's space.
-	member: bool,
+	/// What the caller is in the package's space.
+	standing: MemberStanding,
 }
 
 /// One of the five layers a runtime reads through, in the order they lay
@@ -308,13 +312,14 @@ impl Records {
 			session: None,
 			home: None,
 			public: None,
+			public_granted: None,
 			package_address: None,
 			upstream: None,
 			sync: Err(Self::NO_SYNC.into()),
 			collections: default(),
 			package_client: None,
 			caller: Caller::Package,
-			member: false,
+			standing: default(),
 		}
 	}
 
@@ -340,12 +345,16 @@ impl Records {
 		self
 	}
 
-	/// These records changing the package's for `caller`, a member of the
-	/// package's space or not: what its server does for each request,
+	/// These records changing the package's for `caller`, `standing` what it
+	/// is in the package's space: what its server does for each request,
 	/// checking each change against the collection's grants for them.
-	pub fn with_caller(mut self, caller: Caller, member: bool) -> Self {
+	pub fn with_caller(
+		mut self,
+		caller: Caller,
+		standing: MemberStanding,
+	) -> Self {
 		self.caller = caller;
-		self.member = member;
+		self.standing = standing;
 		self
 	}
 
@@ -392,7 +401,14 @@ impl Records {
 
 	/// These records reading the user's public repo from `store`.
 	pub fn with_public(mut self, store: TableStore) -> Self {
-		self.public = Some(store);
+		self.public = Some(LayerStore::Store(store));
+		self
+	}
+
+	/// These records with `granted` of the user's public repo, authorized
+	/// where the user signed in rather than in their home.
+	pub fn with_public_granted(mut self, granted: PublicGrant) -> Self {
+		self.public_granted = Some(granted);
 		self
 	}
 
@@ -1066,6 +1082,9 @@ impl Records {
 		collection: &Nsid,
 	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
 		let all = RecordId::named(collection.clone(), Rkey::SELF);
+		if self.is_signed_out(collection) {
+			return Vec::new().xok();
+		}
 		if let Some((_, requested)) = self.requested(&all) {
 			let store = self
 				.requested_store(&all, requested, PermissionAction::Read)
@@ -1287,15 +1306,30 @@ impl Records {
 		}
 	}
 
+	/// Whether `collection` lives in the public repo of a user nobody is
+	/// signed in as here, ie a page as its server renders it, so it holds
+	/// nothing to read and takes no write.
+	pub fn is_signed_out(&self, collection: &Nsid) -> bool {
+		self.public.is_none()
+			&& self
+				.requested(&RecordId::named(collection.clone(), Rkey::SELF))
+				.is_some_and(|(_, requested)| {
+					requested.from == CollectionSource::Public
+				})
+	}
+
 	/// What the user's home or public repo holds for `id`, refused where the
 	/// package may not read it: the row as written where `raw`, else its
-	/// value.
+	/// value. Nothing where nobody [is signed in](Self::is_signed_out).
 	async fn stored_requested(
 		&self,
 		id: &RecordId,
 		requested: &Requested,
 		raw: bool,
 	) -> Result<Option<Value>, RecordFailure> {
+		if self.is_signed_out(&Self::table_key(id).0) {
+			return Ok(None);
+		}
 		let store = self
 			.requested_store(id, requested, PermissionAction::Read)
 			.await?;
@@ -1347,12 +1381,14 @@ impl Records {
 					"nothing designates a `HomeTableStore` for the user's home"
 				)
 			}),
-			CollectionSource::Public => self.public.as_ref().ok_or_else(|| {
-				bevyhow!(
-					"nothing designates a `PublicTableStore` for the user's \
-					 public repo"
-				)
-			}),
+			CollectionSource::Public => match &self.public {
+				Some(LayerStore::Store(store)) => store.xok(),
+				Some(LayerStore::Refused(reason)) => bevybail!("{reason}"),
+				Some(LayerStore::Memory) | None => bevybail!(
+					"nobody is signed in, and nothing designates a \
+					 `PublicTableStore`, so there is no public repo to write"
+				),
+			},
 		}
 	}
 
@@ -1380,6 +1416,15 @@ impl Records {
 		};
 		if refusal.unrequested() {
 			return Ok(Some(refusal));
+		}
+		if requested.from == CollectionSource::Public
+			&& self.public_granted.as_ref().is_some_and(|granted| {
+				granted.covers(
+					self.package_address.as_ref(),
+					&requested.permissions,
+				)
+			}) {
+			return Ok(None);
 		}
 		let authorized =
 			self.authorization().await?.is_some_and(|authorization| {
@@ -1824,8 +1869,56 @@ impl Records {
 			.map(|seed| seed.records.clone())
 			.unwrap_or_default();
 		RecordWriter::new(store.clone(), decl.clone(), self.caller.clone())
-			.with_member(self.member)
+			.with_standing(self.standing.clone())
 			.with_seed(seed)
+			.xok()
+	}
+
+	/// Whether the user these records are shown to holds `verb` on the
+	/// record `key` of `collection`, or on one yet to be made where `None`,
+	/// a field's verb on `field` or on any where that names none: what a
+	/// page shows a control by ([`HeldVerb`]), never what decides the
+	/// change, which the package's server checks again.
+	///
+	/// A user holds every verb on a record of their own. On the package's a
+	/// visitor's runtime asks by what the server last answered, the record's
+	/// creator and its user's roles ([`RecordsClient::known`]), and the
+	/// package's own process, which knows no user, as anyone.
+	///
+	/// ## Errors
+	/// Errors where the collection is not declared here, or the package's
+	/// server answers no record.
+	pub async fn user_holds(
+		&self,
+		collection: &Nsid,
+		key: Option<&Rkey>,
+		verb: RecordVerb,
+		field: Option<&str>,
+	) -> Result<bool> {
+		let Some(declared) = self.collections.get(collection) else {
+			bevybail!("no declaration of `{collection}` is given here");
+		};
+		let Some(decl) =
+			declared.decl.as_ref().filter(|decl| decl.is_package_kept())
+		else {
+			return Ok(true);
+		};
+		let (user, known) = match &self.package_client {
+			Some(client) => (
+				client.caller(collection),
+				client.known(collection, key).await?,
+			),
+			None => (Caller::Anonymous, KnownRecord::default()),
+		};
+		decl.grants
+			.holds(verb, field, &GrantContext {
+				caller: &user,
+				author: known.author.as_ref(),
+				standing: &known
+					.member
+					.map(MemberStanding::from)
+					.unwrap_or_default(),
+			})
 			.xok()
 	}
 
@@ -2392,7 +2485,8 @@ enum PackageChange {
 /// tables ([`PackageTableStoreQuery`]) and its users'
 /// ([`UserTableStoreQuery`], else the [`SessionUserTables`] of the session
 /// it was built for), the session, home and public repo nearest it
-/// ([`NearestTablesQuery`]), and the package its space follows
+/// ([`NearestTablesQuery`]), the last else the signed-in user's
+/// ([`AccountPublicTables`]), and the package its space follows
 /// ([`UpstreamRecord`] on its linked package's root), which is the package
 /// asking for the user's home's grants.
 #[derive(SystemParam)]
@@ -2405,6 +2499,9 @@ pub struct RecordsQuery<'w, 's> {
 	session_user: AncestorQuery<'w, 's, &'static SessionUserTables>,
 	home: NearestTablesQuery<'w, 's, HomeTableStore>,
 	public: NearestTablesQuery<'w, 's, PublicTableStore>,
+	/// The public repo of the account the user is signed in as, theirs where
+	/// nothing designates another.
+	account_public: AncestorQuery<'w, 's, &'static AccountPublicTables>,
 	upstream: AncestorQuery<'w, 's, &'static UpstreamRecord>,
 	sync: SyncTableStoreQuery<'w, 's>,
 	/// Whether a subject's runtime holds its package's runtime keys, else
@@ -2475,12 +2572,24 @@ impl RecordsQuery<'_, '_> {
 			.get(subject)
 			.ok()
 			.map(|tables| tables.0.clone());
-		let (user, package, session, home, public) = (
+		// a designation that failed is refused, never the account's instead
+		let (public, public_granted) = match self.public.designated(subject) {
+			Some(public) => {
+				(layer(Some(public), LayerStore::Memory).xsome(), None)
+			}
+			None => match self.account_public.get(subject) {
+				Ok(account) => (
+					LayerStore::Store(account.tables.clone()).xsome(),
+					account.granted.clone(),
+				),
+				Err(_) => (None, None),
+			},
+		};
+		let (user, package, session, home) = (
 			self.user.designated(subject),
 			self.package.designated(subject),
 			self.session.designated(subject).and_then(Result::ok),
 			self.home.designated(subject).and_then(Result::ok),
-			self.public.designated(subject).and_then(Result::ok),
 		);
 		if user.is_none()
 			&& session_user.is_none()
@@ -2544,6 +2653,7 @@ impl RecordsQuery<'_, '_> {
 			session,
 			home,
 			public,
+			public_granted,
 			package_address: upstream
 				.as_ref()
 				.map(|upstream| upstream.package.unpinned()),
@@ -2556,7 +2666,7 @@ impl RecordsQuery<'_, '_> {
 			collections: default(),
 			package_client,
 			caller: Caller::Package,
-			member: false,
+			standing: default(),
 		}
 		.xsome()
 	}
@@ -2845,18 +2955,14 @@ mod test {
 	}
 
 	/// A user's layer kept in their own repo in a package's space, as a
-	/// launch keeps it ([`PdsStore`]'s table half): a patch row, a seed
+	/// launch keeps it ([`PdsTableStore`]): a patch row, a seed
 	/// copied with its mark and a named record are each a record there.
 	#[cfg(feature = "dag_cbor")]
 	#[beet_core::test]
 	async fn keeps_a_layer_in_a_repo() {
 		let space = Pds::temp().package_space("todos").unwrap();
 		space.create_space().await.unwrap();
-		let store = TableStore::new(PdsStore::new(
-			space.clone(),
-			PackageName::parse("todos").unwrap(),
-			PackageVariant::Branch(BranchName::MAIN),
-		));
+		let store = TableStore::new(PdsTableStore::new(space.clone()));
 		let records = seeded(&store, "plant");
 		records
 			.put(&counter(), value!({ "count": 3 }))
@@ -3819,6 +3925,73 @@ mod test {
 			.xpect_true();
 		err.to_string()
 			.xpect_contains("requests only to read and update it");
+	}
+
+	/// What a user granted of their public repo as they signed in needs no
+	/// second authorization in their home, one that no longer covers what
+	/// the entry requests refused as ever.
+	#[beet_core::test]
+	async fn writes_a_public_repo_by_its_grant() {
+		let ada = Ada::new().await;
+		let granted_to = |package, action| PublicGrant {
+			package,
+			permissions: vec![permission(
+				&bluesky_profile(),
+				CollectionSource::Public,
+				&[action],
+			)],
+		};
+		let granted = |action| granted_to(shop(), action);
+		let shop = ada
+			.shop(&[PermissionAction::Read])
+			.with_public_granted(granted(PermissionAction::Update));
+		shop.put(&bluesky_profile(), value!({ "displayName": "Ada L" }))
+			.await
+			.unwrap();
+		// neither another action's grant nor another package's covers it
+		let florist = PackageAddress::parse("@did:plc:beet/florist").unwrap();
+		for granted in [
+			granted(PermissionAction::Create),
+			granted_to(florist, PermissionAction::Update),
+		] {
+			let err = shop
+				.clone()
+				.with_public_granted(granted)
+				.put(&bluesky_profile(), value!({ "displayName": "Ada" }))
+				.await
+				.unwrap_err();
+			PermissionRefusal::of(&err)
+				.unwrap()
+				.action
+				.xpect_eq(PermissionAction::Update);
+		}
+	}
+
+	/// With nobody signed in a public repo holds nothing, and a write to it
+	/// is refused by why.
+	#[beet_core::test]
+	async fn a_visitor_has_no_public_repo() {
+		let ada = Ada::new().await;
+		let mut shop = ada.shop(&[PermissionAction::Read]);
+		let profiles = Records::table_key(&bluesky_profile()).0;
+		shop.is_signed_out(&profiles).xpect_false();
+		shop.public = None;
+		shop.is_signed_out(&profiles).xpect_true();
+		shop.stored(&bluesky_profile()).await.unwrap().xpect_none();
+		shop.list(&profiles).await.unwrap().xpect_empty();
+		shop.with_public_granted(PublicGrant {
+			package: super::test::shop(),
+			permissions: vec![permission(
+				&bluesky_profile(),
+				CollectionSource::Public,
+				&[PermissionAction::Update],
+			)],
+		})
+		.put(&bluesky_profile(), value!({ "displayName": "Ada" }))
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("nobody is signed in");
 	}
 
 	/// A release requesting one more action is refused until that is

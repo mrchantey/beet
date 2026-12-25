@@ -67,7 +67,12 @@ impl ConflictRetry {
 		&self,
 		mut attempt: impl FnMut() -> Fut,
 	) -> Result<O> {
+		#[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
 		let mut backoff = self.backoff.stream();
+		// a browser's timer never leaves its one thread, so a provider's
+		// `Send` future may hold it
+		#[cfg(target_arch = "wasm32")]
+		let mut backoff = send_wrapper::SendWrapper::new(backoff);
 		let mut last = None;
 		while backoff.next().await.is_some() {
 			match attempt().await {

@@ -1,6 +1,7 @@
 //! Writing a compile into a package's space, each record only where its
 //! content moved, and the [`CompileReport`] of what was written.
 use super::*;
+use crate::prelude::PatchedScenes;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -96,7 +97,9 @@ impl<T> PreviousRecord<T> {
 }
 
 impl SpaceWriter {
-	/// How many blobs are uploaded at once.
+	/// How many blobs are uploaded at once, a file larger than
+	/// [`Body::MAX_BUFFER_SIZE`] on its own, so what an upload holds follows
+	/// neither the size of the files nor their number.
 	const IN_FLIGHT: usize = 16;
 
 	/// The writer into `space`, created first if it does not exist where it
@@ -139,27 +142,57 @@ impl SpaceWriter {
 		.xok()
 	}
 
-	/// Upload each of `blobs`, its bytes read as it is reached, which records
+	/// Run each of `uploads`, up to `limit` at once, of blobs that records
 	/// about to be written reference.
 	async fn upload<Fut>(
 		&mut self,
-		blobs: impl IntoIterator<Item = Fut>,
+		limit: usize,
+		uploads: impl IntoIterator<Item = Fut>,
 	) -> Result
 	where
-		Fut: Future<Output = Result<(Bytes, MediaType)>>,
+		Fut: Future<Output = Result<BlobRef>>,
 	{
-		let space = &self.space;
-		let uploaded = async_ext::try_join_all_bounded(
-			Self::IN_FLIGHT,
-			blobs.into_iter().map(|blob| async move {
-				let (bytes, media_type) = blob.await?;
-				space.upload_blob(bytes, media_type).await
-			}),
-		)
-		.await?;
+		let uploaded = async_ext::try_join_all_bounded(limit, uploads).await?;
 		self.uploaded
 			.extend(uploaded.into_iter().map(|blob| blob.cid));
 		OK
+	}
+
+	/// Refuse a compile holding a file or a scene larger than the server
+	/// takes, before any of it is sent: each file of `source` that `previous`
+	/// does not hold at its path, and each scene.
+	///
+	/// ## Errors
+	/// Errors naming every one over the limit
+	/// ([`Pds::check_blob_limit`]).
+	pub async fn check_sizes(
+		&self,
+		source: &PackageSource,
+		previous: &FileIndex,
+		documents: &[Arc<CompiledDocument>],
+		patched: &PatchedScenes,
+	) -> Result {
+		let scenes = documents
+			.iter()
+			.map(|document| (document.path.as_str(), document.blob_ref()))
+			.chain(patched.blobs()?)
+			.map(|(path, blob)| (format!("scene of {path}").into(), blob));
+		let blobs = Self::moved(source, previous)
+			.map(|(path, blob)| (path.as_str().into(), blob.clone()))
+			.chain(scenes)
+			.collect::<Vec<_>>();
+		self.space.check_blob_limit(&blobs).await
+	}
+
+	/// Each file of `source` that `previous` does not hold at its path.
+	fn moved<'a>(
+		source: &'a PackageSource,
+		previous: &'a FileIndex,
+	) -> impl 'a + Iterator<Item = (&'a FwdPath, &'a BlobRef)> {
+		source
+			.files
+			.blobs()
+			.filter(|(path, blob)| previous.blob(path) != Some(*blob))
 	}
 
 	/// Upload each file of `source` that `previous` does not hold at its
@@ -169,17 +202,21 @@ impl SpaceWriter {
 		source: &PackageSource,
 		previous: &FileIndex,
 	) -> Result {
-		let moved = source
-			.files
-			.blobs()
-			.filter(|(path, blob)| previous.blob(path) != Some(*blob))
-			.map(|(path, blob)| (path.clone(), blob.clone()))
-			.collect::<Vec<_>>();
-		self.upload(moved.into_iter().map(|(path, blob)| async move {
-			let bytes = source.read_file(&path, &blob).await?;
-			(bytes, blob.mime_type).xok()
-		}))
-		.await
+		let space = self.space.clone();
+		let (small, large) = Self::moved(source, previous)
+			.partition::<Vec<_>, _>(|(_, blob)| {
+				blob.size <= Body::MAX_BUFFER_SIZE as u64
+			});
+		for (limit, files) in [(Self::IN_FLIGHT, small), (1, large)] {
+			self.upload(
+				limit,
+				files
+					.into_iter()
+					.map(|(path, blob)| source.upload(&space, path, blob)),
+			)
+			.await?;
+		}
+		OK
 	}
 
 	/// The scene record of each of `documents`, in order, written with its
@@ -220,8 +257,14 @@ impl SpaceWriter {
 			records.push(Rkeyed::new(Rkey::from(&blob.cid), value));
 			bodies.push((Bytes::from(document.blob.clone()), blob.mime_type));
 		}
-		self.upload(bodies.into_iter().map(|body| async move { Ok(body) }))
-			.await?;
+		let space = self.space.clone();
+		self.upload(
+			Self::IN_FLIGHT,
+			bodies
+				.into_iter()
+				.map(|(body, media_type)| space.upload_blob(body, media_type)),
+		)
+		.await?;
 		let found = self
 			.space
 			.create_records(&SceneRecord::COLLECTION, records.clone())

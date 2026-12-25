@@ -2,7 +2,6 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
-use bytes::Bytes;
 
 /// A [`PdsProvider`] over a real PDS, scoped as every [`Pds`] is: the
 /// account's public repo through `com.atproto.repo.*`, or its own repo within
@@ -37,16 +36,29 @@ use bytes::Bytes;
 /// whichever repo uploaded them ([`Pds::shares_blobs_with`]): a space record
 /// makes an upload permanent and a public record referencing the same cid
 /// makes it public, so a publish copies no bytes.
+///
+/// ## Blobs
+///
+/// An upload is read from its origin as it is sent and a fetch handed over as
+/// it arrives, so neither is held, but in a browser, which sends a body whole
+/// (up to 100 MiB). A credential refused is recovered and the upload sent
+/// again from its start. The server's own limit is its `blobUploadLimit`
+/// ([`Pds::check_blob_limit`]).
 #[derive(Clone)]
 pub struct XrpcPds {
 	did: Did,
 	scope: RepoScope,
 	endpoint: Arc<RwLock<Option<SmolStr>>>,
+	/// What the server says of its largest blob, once asked.
+	blob_limit: Arc<RwLock<Option<Option<u64>>>>,
 	resolver: DidResolver,
 	auth: Option<Arc<dyn RequestAuth>>,
 	/// The reader of another member's repo, when the scope's author is not
 	/// this account.
 	foreign: Option<SpaceRepoReader>,
+	/// The scope its session was granted, `None` where it was granted
+	/// whatever is asked of it.
+	granted: Option<SmolStr>,
 	/// Each space's credential, shared by every scope of this handle.
 	spaces: Arc<RwLock<HashMap<SpaceRef, SpaceAccess>>>,
 }
@@ -81,9 +93,11 @@ impl XrpcPds {
 			did,
 			scope: RepoScope::Public,
 			endpoint: default(),
+			blob_limit: default(),
 			resolver: default(),
 			auth: None,
 			foreign: None,
+			granted: None,
 			spaces: default(),
 		}
 	}
@@ -97,6 +111,9 @@ impl XrpcPds {
 			Some(SmolStr::new(endpoint.as_ref().trim_end_matches('/')));
 		self
 	}
+
+	/// What resolves its dids.
+	pub fn resolver(&self) -> &DidResolver { &self.resolver }
 
 	/// Resolve dids through `resolver` rather than the public directory.
 	pub fn with_resolver(mut self, resolver: DidResolver) -> Self {
@@ -159,9 +176,51 @@ impl XrpcPds {
 		}
 	}
 
+	/// The repo of `did`, as this machine is signed in to it: with the
+	/// session its per-user store (`UserSecretStore`) keeps for `did`,
+	/// whatever secret holds it, else anonymous.
+	pub fn signed_in(did: Did) -> Self {
+		cfg_if! {
+			if #[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))] {
+				Self::signed_in_from(did, UserSecretStore::default())
+			} else {
+				Self::new(did)
+			}
+		}
+	}
+
+	/// [`signed_in`](Self::signed_in) by a session `store` keeps.
+	#[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))]
+	pub(crate) fn signed_in_from(did: Did, store: UserSecretStore) -> Self {
+		let held = store
+			.find(|value| {
+				json_ext::from_str::<AtprotoSession>(value)
+					.is_ok_and(|session| session.did == did)
+			})
+			.unwrap_or_else(|err| {
+				warn!("reading {did} anonymously: {err}");
+				None
+			});
+		let auth = held.map(|secret| {
+			AtprotoOAuth::new(
+				did.clone(),
+				StoredSecret::new(SecretStore::new(store), secret),
+			)
+		});
+		Self::new(did).with_auth(auth)
+	}
+
 	/// Write with `auth`; `None` keeps the repo read only.
 	pub fn with_auth(mut self, auth: Option<impl RequestAuth>) -> Self {
 		self.auth = auth.map(|auth| Arc::new(auth) as Arc<dyn RequestAuth>);
+		self
+	}
+
+	/// The scope the session it authenticates as was granted, so a call it
+	/// may not send through the PDS is known before one is refused
+	/// ([`Pds::proxies`]).
+	pub fn with_granted(mut self, scope: impl Into<SmolStr>) -> Self {
+		self.granted = Some(scope.into());
 		self
 	}
 
@@ -215,6 +274,7 @@ impl XrpcPds {
 				let reader = Self {
 					scope: RepoScope::Public,
 					foreign: None,
+					granted: None,
 					..self.clone()
 				};
 				let access =
@@ -248,10 +308,27 @@ impl XrpcPds {
 		authorized: bool,
 		build: impl Fn(String) -> Result<Request>,
 	) -> Result<Response> {
+		self.call_with(method, authorized, |url| {
+			core::future::ready(build(url))
+		})
+		.await
+	}
+
+	/// [`call`](Self::call) with a request that takes work to build, ie one
+	/// opening the file it sends, built again for each attempt.
+	async fn call_with<Fut>(
+		&self,
+		method: &str,
+		authorized: bool,
+		build: impl Fn(String) -> Fut,
+	) -> Result<Response>
+	where
+		Fut: Future<Output = Result<Request>>,
+	{
 		let url = format!("{}/xrpc/{method}", self.endpoint().await?);
 		let mut recoveries = 0;
 		loop {
-			let mut request = build(url.clone())?;
+			let mut request = build(url.clone()).await?;
 			if authorized {
 				request = self.auth()?.authorize(request).await?;
 			}
@@ -460,7 +537,8 @@ impl XrpcPds {
 				Some("RecordAlreadyExists"),
 			),
 			(Some(_), Precondition::Matches(_)) => {
-				// no swap in a space: read, compare, then put
+				// the lexicon has no swap in a space, so a host may not check
+				// the one sent: read and compare first
 				let found = self
 					.get(collection.clone(), record.rkey().clone())
 					.await?
@@ -470,7 +548,10 @@ impl XrpcPds {
 					&self.uri(&collection, record.rkey()),
 					found.as_ref(),
 				)?;
-				("com.atproto.space.putRecord", None)
+				if let Precondition::Matches(cid) = &precondition {
+					body.insert("swapRecord", cid.as_str())?;
+				}
+				("com.atproto.space.putRecord", Some("InvalidSwap"))
 			}
 		};
 		match self.procedure(method, body).await {
@@ -588,8 +669,9 @@ impl XrpcPds {
 		}
 	}
 
-	/// The blob `cid`, `None` for the protocol's `BlobNotFound`.
-	async fn blob(&self, cid: Cid) -> Result<Option<Bytes>> {
+	/// The blob `cid` as it arrives, `None` for the protocol's
+	/// `BlobNotFound`.
+	async fn blob(&self, cid: &Cid) -> Result<Option<Response>> {
 		let response = match self.space() {
 			Some(_) => {
 				self.query("com.atproto.space.getBlob", &[(
@@ -607,7 +689,7 @@ impl XrpcPds {
 			}
 		};
 		match response {
-			Ok(response) => response.bytes().await?.xmap(Some),
+			Ok(response) => Some(response),
 			Err(err) if XrpcError::is(&err, "BlobNotFound") => None,
 			Err(err) => return Err(err),
 		}
@@ -632,22 +714,110 @@ impl XrpcPds {
 		cids.xok()
 	}
 
+	/// The blob `cid` of whichever repo the scope is, as it arrives.
+	async fn fetch(&self, cid: &Cid) -> Result<Option<Response>> {
+		match &self.foreign {
+			Some(foreign) => foreign.open_blob(cid).await,
+			None => self.blob(cid).await,
+		}
+	}
+
+	/// Send `blob` from `origin`, opened again for each attempt.
 	async fn upload(
 		&self,
-		bytes: Bytes,
-		mime_type: MediaType,
+		origin: BlobOrigin,
+		blob: BlobRef,
 	) -> Result<BlobRef> {
-		self.call("com.atproto.repo.uploadBlob", true, |url| {
-			Request::post(url)
-				.with_body(bytes.clone())
-				.with_content_type(mime_type.clone())
-				.xok()
-		})
-		.await?
-		.json::<UploadBlobResponse>()
-		.await?
-		.blob
-		.xok()
+		// a server may refuse a credential by closing the connection on a
+		// body still arriving, its reason lost, so a long one follows a
+		// bodiless call the credential is recovered by; where that fails the
+		// upload says why
+		if blob.size > Body::MAX_BUFFER_SIZE as u64 {
+			self.call("com.atproto.server.getSession", true, |url| {
+				Request::get(url).xok()
+			})
+			.await
+			.ok();
+		}
+		let sent = self
+			.call_with("com.atproto.repo.uploadBlob", true, |url| {
+				let origin = origin.clone();
+				let blob = blob.clone();
+				async move {
+					let body =
+						Self::upload_body(origin.open(&blob.cid).await?, &blob)
+							.await?;
+					let request = match &body {
+						Body::Bytes(_) => Request::post(url),
+						// the protocol asks for a length
+						Body::Stream(_) => {
+							Request::post(url)
+								.with_header::<header::ContentLength>(blob.size)
+						}
+					};
+					request
+						.with_body(body)
+						.with_content_type(blob.mime_type)
+						.xok()
+				}
+			})
+			.await?
+			.json::<UploadBlobResponse>()
+			.await?
+			.blob;
+		if sent.cid != blob.cid {
+			bevybail!(
+				"{} stored blob {} as {}: it was altered on the way",
+				self.describe(),
+				blob.cid,
+				sent.cid
+			);
+		}
+		sent.xok()
+	}
+
+	/// `content` as the body of an upload, streamed where the client sends
+	/// one, a browser's being held whole.
+	async fn upload_body(content: BlobContent, blob: &BlobRef) -> Result<Body> {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				const FILES: WholeFiles = WholeFiles::up_to(100 * 1024 * 1024);
+				FILES.check("a browser upload", blob.cid.as_str(), blob.size)?;
+				Body::Bytes(content.into_bytes().await?).xok()
+			} else {
+				let _ = blob;
+				content.into_body().xok()
+			}
+		}
+	}
+
+	/// The `blobUploadLimit` the server describes itself with, asked once. A
+	/// server that answers no description states none.
+	async fn describe_blob_limit(&self) -> Result<Option<u64>> {
+		let held = *self
+			.blob_limit
+			.read()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner);
+		if let Some(limit) = held {
+			return limit.xok();
+		}
+		let described = self
+			.call("com.atproto.server.describeServer", false, |url| {
+				Request::get(url).xok()
+			})
+			.await;
+		let limit = match described {
+			Ok(response) => {
+				response.json::<DescribeServer>().await?.blob_upload_limit
+			}
+			Err(err) if err.downcast_ref::<XrpcError>().is_some() => None,
+			Err(err) => return Err(err),
+		};
+		*self
+			.blob_limit
+			.write()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner) = Some(limit);
+		limit.xok()
 	}
 
 	async fn apply(
@@ -931,7 +1101,14 @@ impl PdsProvider for XrpcPds {
 
 	/// Only a signed-in account's own repo proxies, never a read-only one
 	/// or another member's.
-	fn proxies(&self) -> bool { self.auth.is_some() && self.foreign.is_none() }
+	fn proxies(&self, aud: &str) -> bool {
+		self.auth.is_some()
+			&& self.foreign.is_none()
+			&& self
+				.granted
+				.as_deref()
+				.is_none_or(|granted| AtprotoOAuth::grants_rpc(granted, aud))
+	}
 
 	fn proxy(
 		&self,
@@ -1013,24 +1190,39 @@ impl PdsProvider for XrpcPds {
 
 	fn upload_blob(
 		&self,
-		bytes: Bytes,
-		mime_type: MediaType,
+		origin: BlobOrigin,
+		blob: BlobRef,
 	) -> SendBoxedFuture<Result<BlobRef>> {
 		let this = self.clone();
 		Box::pin(async move {
 			this.own("upload a blob")?;
-			this.upload(bytes, mime_type).await
+			this.upload(origin, blob).await
 		})
 	}
 
-	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
+	fn open_blob(
+		&self,
+		cid: Cid,
+	) -> SendBoxedFuture<Result<Option<BlobContent>>> {
 		let this = self.clone();
 		Box::pin(async move {
-			match &this.foreign {
-				Some(foreign) => foreign.get_blob(&cid).await,
-				None => this.blob(cid).await,
-			}
+			this.fetch(&cid)
+				.await?
+				.map(|response| BlobContent::Body(response.body))
+				.xok()
 		})
+	}
+
+	/// The blob asked for and its answer's body left unread, the protocol
+	/// having no lighter way to ask for one.
+	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>> {
+		let this = self.clone();
+		Box::pin(async move { this.fetch(&blob.cid).await?.is_some().xok() })
+	}
+
+	fn blob_limit(&self) -> SendBoxedFuture<Result<Option<u64>>> {
+		let this = self.clone();
+		Box::pin(async move { this.describe_blob_limit().await })
 	}
 
 	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>> {
@@ -1126,7 +1318,7 @@ impl PdsProvider for XrpcPds {
 		Box::pin(async move {
 			this.space_call(
 				"com.atproto.memberspace.removeMembers",
-				value!({ "members": (Value::from_serde(&members)?) }),
+				value!({ "dids": (Value::from_serde(&members)?) }),
 			)
 			.await?;
 			OK
@@ -1254,6 +1446,26 @@ impl XrpcError {
 				.unwrap_or_default(),
 			message: body.and_then(|body| body.message).unwrap_or(text),
 		}
+		.with_sign_in()
+	}
+
+	/// The errors a server names a call by when its session was never
+	/// granted it: the reference PDS, a group's host, and OAuth's own.
+	const UNGRANTED: [&'static str; 3] =
+		["ScopeMissing", "ScopeMissingError", "insufficient_scope"];
+
+	/// Say what grants a call the session was not signed in for: a session
+	/// holds what its login asked for, so one kept from before a runtime
+	/// asked for more signs in once more.
+	fn with_sign_in(mut self) -> Self {
+		if Self::UNGRANTED.contains(&self.error.as_str()) {
+			self.message = format!(
+				"{} (this session was not granted it: sign in again with \
+				 `beet atproto/login`)",
+				self.message
+			);
+		}
+		self
 	}
 
 	/// Whether `err` is an xrpc refusal named `name`.
@@ -1325,6 +1537,13 @@ struct ListBlobsPage {
 	#[serde(default)]
 	cursor: Option<SmolStr>,
 	cids: Vec<Cid>,
+}
+
+/// `describeServer`'s answer, its blob limit alone read.
+#[derive(Deserialize)]
+struct DescribeServer {
+	#[serde(default, rename = "blobUploadLimit")]
+	blob_upload_limit: Option<u64>,
 }
 
 #[derive(Deserialize)]

@@ -456,6 +456,7 @@ fn resolve_content_height(
 				.size(box_model.width, box_model.height, content_width)
 				.y
 		}
+		_ if let Some(drawing) = node.cell_drawing() => drawing.rows,
 		_ if let Some(image) = node.kitty_image() => {
 			image
 				.cell_size_constrained(

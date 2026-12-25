@@ -73,6 +73,11 @@ impl BoundedRuntime {
 		})));
 		let context = Context::full(&runtime)
 			.map_err(|err| bevyhow!("quickjs: {err}"))?;
+		// the engine's wasm build has no `Atomics`, so no backend holds one: a
+		// script runs on one thread and shares no memory to use it on
+		context
+			.with(|cx| cx.globals().remove("Atomics"))
+			.map_err(|err| bevyhow!("quickjs: {err}"))?;
 		Self {
 			_runtime: runtime,
 			context,
@@ -629,6 +634,12 @@ mod test {
 		.await
 		.unwrap()
 		.xpect_eq(vec!["undefined".to_string(); 4]);
+	}
+
+	/// Its failure is the one a browser's sandbox gives.
+	#[beet_core::test]
+	async fn a_host_global_is_a_reference_error() {
+		crate::scripting::test_ext::host_globals_are_reference_errors().await;
 	}
 
 	/// A runaway loop is cut off at the wall-clock deadline by the interrupt

@@ -122,6 +122,7 @@ pub(crate) fn establishes_inline_flow(
 		any = true;
 		if (child.is_control() && !child.is_marker_input())
 			|| child.intrinsic_aspect().is_some()
+			|| child.cell_drawing().is_some()
 			|| !child.is_inline_level()
 		{
 			return false;

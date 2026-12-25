@@ -134,7 +134,7 @@ impl ShapePlacement {
 
 #[cfg(test)]
 mod test {
-	use super::super::test_ext::*;
+	use super::super::shape_test_ext::*;
 	use crate::prelude::*;
 	use beet_ui::style;
 	use beet_ui::style::properties::*;

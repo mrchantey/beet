@@ -141,6 +141,11 @@ impl PluginGroup for BeetPlugins {
 		{
 			builder = builder.add(beet_vector::prelude::VectorPlugin);
 		}
+		// a browser extension's declarations, its page functions and its build
+		#[cfg(feature = "extension")]
+		{
+			builder = builder.add(beet_browser::prelude::ExtensionPlugin);
+		}
 		// the infra deploy block/action type registrations, so a deploy entry
 		// resolves every compiled deploy type by tag independent of the example
 		// templates (`extra`).

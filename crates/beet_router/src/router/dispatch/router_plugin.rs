@@ -44,6 +44,12 @@ impl Plugin for RouterPlugin {
 		// a package's own records served to its visitors (`<ServeRecords/>`)
 		#[cfg(all(feature = "std", feature = "json", feature = "scene"))]
 		app.install_types::<ServeRecords>();
+		// a site's user signed in to their own account from its pages
+		// (`<AtprotoSignInRoutes/>`)
+		#[cfg(feature = "atproto")]
+		app.install_types::<(AtprotoPlugin, AtprotoSignInRoutes)>()
+			.add_observer(AtprotoSignInRoutes::sign_in)
+			.add_observer(AtprotoSignInRoutes::sign_out);
 		// the signed purge of a Worker's cache (`<PurgeCache path=".."/>`)
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.install_types::<PurgeCache>()
@@ -383,7 +389,10 @@ impl Plugin for RouterPlugin {
 			));
 			// files a script derives from resources, ie the logo svgs
 			#[cfg(feature = "scripting")]
-			app.register_type::<ScriptDerivation>();
+			app.register_type::<ScriptDerivation>()
+				// the document a page runs scripts in, and where it is served
+				.register_type::<ScriptSandbox>()
+				.install_types::<ServeScriptSandbox>();
 			// a document's picture written as an animated svg
 			#[cfg(feature = "vector")]
 			app.register_type::<AnimatedSvgDerivation>();

@@ -1,6 +1,8 @@
 //! The individual `beet` CLI commands, each implemented as an action.
 
 mod analytics;
+#[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
+mod build_extension;
 mod build_runtimes;
 mod check;
 pub(crate) mod compile;
@@ -38,6 +40,8 @@ mod wasm_boot_check;
 mod wasm_render_check;
 
 pub use analytics::*;
+#[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
+pub use build_extension::*;
 pub use build_runtimes::*;
 pub use check::*;
 pub use compile::*;
@@ -74,12 +78,17 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<Compile>()
 			.register_type::<Pull>()
 			.register_type::<MembersList>()
-			.register_type::<MembersInvite>()
+			.register_type::<MembersAdd>()
 			.register_type::<MembersRemove>()
+			.register_type::<RolesList>()
+			.register_type::<RolesSet>()
+			.register_type::<RolesRemove>()
+			.register_type::<RolesGrant>()
 			.register_type::<Branches>()
 			.register_type::<MergeBranch>()
 			.register_type::<Release>()
 			.register_type::<Publish>()
+			.register_type::<Prune>()
 			.register_type::<Verify>()
 			.register_type::<Diff>()
 			.register_type::<EditsList>()
@@ -93,6 +102,8 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<ExportPdf>()
 			.register_type::<SyncStores>()
 			.register_type::<CaptureScreenshot>();
+		#[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
+		app.register_type::<BuildExtension>();
 		#[cfg(feature = "qrcode")]
 		app.register_type::<QrCode>();
 		#[cfg(all(feature = "vector", not(target_arch = "wasm32")))]

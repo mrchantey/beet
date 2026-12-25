@@ -439,7 +439,12 @@ pub(crate) fn attach_svgs(
 	elements: ElementQuery,
 	svgs: Query<
 		(Entity, &Element, Option<&SvgRaster>),
-		(Without<KittyImageLoading>, Without<KittyImageUnavailable>),
+		(
+			Without<KittyImageLoading>,
+			Without<KittyImageUnavailable>,
+			// a picture drawn in cells is no raster
+			Without<CellDrawing>,
+		),
 	>,
 	parents: Query<&ChildOf>,
 	markup: SvgRasterMarkup,

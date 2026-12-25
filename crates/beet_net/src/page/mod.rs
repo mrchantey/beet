@@ -81,6 +81,6 @@ pub use page::*;
 pub use page_function::*;
 pub use page_provider::*;
 pub use screenshot::*;
-pub(crate) use watched_nodes::*;
+pub use watched_nodes::*;
 #[cfg(target_arch = "wasm32")]
 pub use window_page::*;

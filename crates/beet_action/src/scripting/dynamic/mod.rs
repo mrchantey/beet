@@ -94,7 +94,10 @@
 //! device holds for it ([`ResetSpace`](beet_core::prelude::ResetSpace)), and
 //! `await target.sync_space()` syncs it with the tables the package designates
 //! ([`SyncSpace`](beet_core::prelude::SyncSpace)), each refusal rejecting the
-//! call for the page to show where it asked.
+//! call for the page to show where it asked. `await target.sign_in(account)`
+//! signs the user in to their own atproto account and
+//! `await target.sign_out()` out of it ([`SignIn`](beet_core::prelude::SignIn),
+//! [`SignOut`](beet_core::prelude::SignOut)), a refusal rejecting the same way.
 //!
 //! ## Vocabulary
 //!

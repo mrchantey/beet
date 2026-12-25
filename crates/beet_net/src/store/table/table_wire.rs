@@ -26,6 +26,9 @@ use serde::Serialize;
 /// | `GET /<table>?from=&after=&through=&before=&limit=&reverse&cursor=` | a [`ScanPage`] |
 /// | `POST /_scan_index` `{table, index, scan}` | a [`ScanPage`] |
 /// | `POST /_apply` `{writes}` | `204`, every write or none |
+/// | `POST /_kept` | `204` once everything landed before it is kept wherever the partition is ([`TableProvider::kept`]) |
+/// | `POST /_compact` | `204`, whatever keeps the partition folded ([`TableProvider::compact`]) |
+/// | `POST /_take` | `204`, the partition the server's own again ([`TableProvider::take`]) |
 /// | `POST /_action/<path>` | the partition action's own answer |
 /// | `GET /_capabilities` | the [`Capability`]s supported |
 /// | `GET /_tables` | the tables holding a row, by name |
@@ -63,6 +66,12 @@ impl TableWire {
 	const TABLES: &'static str = "_tables";
 	/// The reserved segment of the store's lifecycle.
 	const STORE: &'static str = "_store";
+	/// The reserved segment waited on until a partition is kept.
+	const KEPT: &'static str = "_kept";
+	/// The reserved segment folding what keeps a partition.
+	const COMPACT: &'static str = "_compact";
+	/// The reserved segment taking a partition for the server.
+	const TAKE: &'static str = "_take";
 	/// The reserved segment of a partition action.
 	const ACTION: &'static str = "_action";
 
@@ -150,25 +159,8 @@ impl TableWire {
 			([segment, action @ ..], Some(handler))
 				if segment == Self::ACTION =>
 			{
-				let mut request = Self::action_request(request, action);
-				request.extensions.insert(scope.clone());
-				// the action's writes land once it answers with success
-				match handler.call(request).await {
-					Ok(response) if response.status().is_success() => {
-						match scope.commit().await {
-							Ok(()) => response,
-							Err(err) => Self::error_response(err),
-						}
-					}
-					Ok(response) => {
-						scope.discard();
-						response
-					}
-					Err(err) => {
-						scope.discard();
-						Self::error_response(err)
-					}
-				}
+				let request = Self::action_request(request, action);
+				Self::run_action(&scope, handler, request).await
 			}
 			([segment, ..], None) if segment == Self::ACTION => {
 				Self::no_handler(&format!("`{}`", provider.describe()))
@@ -179,13 +171,39 @@ impl TableWire {
 			{
 				Self::capabilities(provider)
 					.into_iter()
-					.chain([Capability::Actions])
+					.chain([Capability::Actions, Capability::Wakes])
 					.collect::<Vec<_>>()
 					.xref()
 					.xmap(Response::with_json)
 					.unwrap_or_else(Self::error_response)
 			}
 			_ => Self::answer(provider, path, request).await,
+		}
+	}
+
+	/// Run the action at `request`'s path in `scope`, its writes landing once
+	/// it answers with success and dropped otherwise.
+	pub(crate) async fn run_action(
+		scope: &PartitionScope,
+		handler: &PartitionHandler,
+		mut request: Request,
+	) -> Response {
+		request.extensions.insert(scope.clone());
+		match handler.call(request).await {
+			Ok(response) if response.status().is_success() => {
+				match scope.commit().await {
+					Ok(()) => response,
+					Err(err) => Self::error_response(err),
+				}
+			}
+			Ok(response) => {
+				scope.discard();
+				response
+			}
+			Err(err) => {
+				scope.discard();
+				Self::error_response(err)
+			}
 		}
 	}
 
@@ -253,6 +271,18 @@ impl TableWire {
 				}
 				_ => Self::method_not_allowed(),
 			},
+			(HttpMethod::Post, [segment]) if segment == Self::KEPT => {
+				provider.kept().await?;
+				Response::from_status(StatusCode::NO_CONTENT).xok()
+			}
+			(HttpMethod::Post, [segment]) if segment == Self::COMPACT => {
+				provider.compact().await?;
+				Response::from_status(StatusCode::NO_CONTENT).xok()
+			}
+			(HttpMethod::Post, [segment]) if segment == Self::TAKE => {
+				provider.take().await?;
+				Response::from_status(StatusCode::NO_CONTENT).xok()
+			}
 			(HttpMethod::Post, [segment]) if segment == Self::APPLY => {
 				let body = Self::body::<ApplyBody>(request).await?;
 				TableStore::from_box(provider.box_clone_table())
@@ -413,7 +443,7 @@ impl TableWire {
 
 	/// The response an error is: a table error as its status and json, an
 	/// http error its own status, anything else `500`.
-	fn error_response(err: BevyError) -> Response {
+	pub(crate) fn error_response(err: BevyError) -> Response {
 		if let Some(table) = TableError::of(&err) {
 			let status = match table {
 				TableError::Conflict { .. } => StatusCode::PRECONDITION_FAILED,
@@ -719,6 +749,18 @@ impl StoreBackend for TableWireClient {
 	}
 }
 
+impl TableWireClient {
+	/// Wait until the partition has done what `segment` asks of it.
+	fn told(&self, segment: &'static str) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			Self::checked(this.send(Request::post(this.url([segment]))).await?)
+				.await?;
+			OK
+		})
+	}
+}
+
 impl TableProvider for TableWireClient {
 	fn box_clone_table(&self) -> Box<dyn TableProvider> {
 		Box::new(self.clone())
@@ -735,6 +777,14 @@ impl TableProvider for TableWireClient {
 			transport: self.transport.clone(),
 		}))
 	}
+
+	fn kept(&self) -> SendBoxedFuture<Result> { self.told(TableWire::KEPT) }
+
+	fn compact(&self) -> SendBoxedFuture<Result> {
+		self.told(TableWire::COMPACT)
+	}
+
+	fn take(&self) -> SendBoxedFuture<Result> { self.told(TableWire::TAKE) }
 
 	/// The capabilities the server answered, none before they are fetched
 	/// ([`TableWireClient::connect`]).

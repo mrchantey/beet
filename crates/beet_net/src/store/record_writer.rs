@@ -54,8 +54,8 @@ pub struct RecordWriter {
 	decl: CollectionDecl,
 	/// Who asks.
 	caller: Caller,
-	/// Whether the caller is a member of the package's space.
-	member: bool,
+	/// What the caller is in the package's space.
+	standing: MemberStanding,
 	/// The records a layer holding none of the collection reads through,
 	/// a record's first change made from its seed's.
 	seed: Vec<(Rkey, Value)>,
@@ -112,6 +112,11 @@ pub struct RecordReply {
 	/// The record.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub record: Option<StoredRecord>,
+	/// What the caller is in the package's space, where the collection
+	/// grants a member or a role a verb: what a page shows it by
+	/// ([`Records::user_holds`]), never what the package's server decides by.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub member: Option<MemberAccess>,
 }
 
 /// A record as its single writer holds it: its key, its value and who
@@ -183,7 +188,7 @@ impl RecordWriter {
 			store,
 			decl,
 			caller,
-			member: false,
+			standing: default(),
 			seed: default(),
 			retry: default(),
 		}
@@ -197,9 +202,9 @@ impl RecordWriter {
 		self
 	}
 
-	/// These verbs with the caller a member of the package's space, or not.
-	pub fn with_member(mut self, member: bool) -> Self {
-		self.member = member;
+	/// These verbs with `standing` what the caller is in the package's space.
+	pub fn with_standing(mut self, standing: MemberStanding) -> Self {
+		self.standing = standing;
 		self
 	}
 
@@ -248,7 +253,7 @@ impl RecordWriter {
 		GrantContext {
 			caller: &self.caller,
 			author,
-			member: self.member,
+			standing: &self.standing,
 		}
 	}
 
@@ -806,9 +811,11 @@ mod test {
 			&[("title", "members")],
 		);
 		let store = store();
-		let writer = |caller: Caller, member: bool| {
+		let writer = |caller: Caller, read: bool| {
+			let standing =
+				MemberAccess::listed(caller.did().unwrap().clone(), read, read);
 			RecordWriter::new(store.clone(), todos.clone(), caller)
-				.with_member(member)
+				.with_standing(standing.into())
 		};
 		// a stranger creates none
 		refusal(
@@ -914,23 +921,42 @@ mod test {
 			.unwrap();
 	}
 
+	/// A moderator deletes another's message, and a member who is none is
+	/// refused by the role's name.
 	#[beet_core::test]
-	async fn an_unknown_role_holds_nothing() {
-		let notes = decl(
-			"org.beet.beetmania.note",
-			["anyone", "role:moderator", "nobody"],
-			&[("text", "nobody")],
+	async fn a_moderator_deletes_what_a_member_may_not() {
+		let messages = decl(
+			"org.beet.beetmania.message",
+			["anyone", "signed-in", "author, role:moderator"],
+			&[("text", "author")],
 		);
+		let store = store();
+		let writer = |caller: Caller, role: RoleId| {
+			let standing = MemberAccess {
+				roles: vec![role],
+				..MemberAccess::none(caller.did().unwrap().clone())
+			};
+			RecordWriter::new(store.clone(), messages.clone(), caller)
+				.with_standing(standing.into())
+		};
+		writer(ada(), RoleId::MEMBER)
+			.apply(&key(), vec![create("text", "hi")], None)
+			.await
+			.unwrap();
 		refusal(
-			RecordWriter::new(store(), notes, ada())
-				.with_member(true)
-				.apply(&key(), vec![create("text", "hi")], None)
+			writer(bob(), RoleId::MEMBER)
+				.apply(&key(), vec![RecordOp::Delete], None)
 				.await,
 		)
 		.to_string()
 		.xpect_contains(
-			"the role `moderator`, which no one holds until roles exist",
+			"the record's author or whoever holds the role `moderator`",
 		);
+		writer(bob(), RoleId::parse("moderator").unwrap())
+			.apply(&key(), vec![RecordOp::Delete], None)
+			.await
+			.unwrap()
+			.xpect_none();
 	}
 
 	#[beet_core::test]

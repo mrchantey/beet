@@ -455,7 +455,7 @@ mod tests {
 
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, SshServerPlugin))
+			app.add_plugins((WakeRunnerPlugin::minimal(), SshServerPlugin))
 				.add_systems(
 					Update,
 					move |peers: Query<(), With<SshPeerInfo>>| {
@@ -473,7 +473,10 @@ mod tests {
 		// a client that connects and sits there: no pty, no shell, no data
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, AsyncPlugin::default()));
+			app.add_plugins((
+				WakeRunnerPlugin::minimal(),
+				AsyncPlugin::default(),
+			));
 			app.world_mut().spawn(SshSession::insert_anon(&addr));
 			app.run();
 		});
@@ -523,7 +526,7 @@ mod tests {
 
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, SshServerPlugin))
+			app.add_plugins((WakeRunnerPlugin::minimal(), SshServerPlugin))
 				.add_observer(move |ev: On<SshRecv>| match **ev {
 					SshEvent::Connect => log.push("connect"),
 					SshEvent::Close(_) => log.push("close"),
@@ -556,7 +559,7 @@ mod tests {
 		let addr = server.0.local_address();
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, SshServerPlugin))
+			app.add_plugins((WakeRunnerPlugin::minimal(), SshServerPlugin))
 				.add_observer(move |ev: On<SshRecv>, mut commands: Commands| {
 					for answer in reply(&ev) {
 						commands
@@ -746,7 +749,7 @@ mod tests {
 
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, SshServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), SshServerPlugin));
 			app.world_mut().spawn((server, on_spawn));
 			app.run();
 		});

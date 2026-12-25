@@ -265,6 +265,7 @@ where
 					},
 					sink,
 					bridge.as_ref(),
+					&world,
 				)
 				.await
 			} else {
@@ -384,20 +385,28 @@ async fn host_backend<Sink>(
 	request: ScriptRequest,
 	sink: Sink,
 	bridge: Option<&WorldBridge>,
+	world: &AsyncWorld,
 ) -> Result<Option<Value>>
 where
 	Sink: FnMut(ConsoleStream, &str),
 {
 	match js_runtime::environment() {
 		js_runtime::JsEnvironment::Browser => {
-			crate::scripting::run_iframe(request, sink, bridge).await
+			// one per world, whichever router serves it: every one is the same
+			// document
+			let sandbox = world
+				.with_state::<Query<&ScriptSandbox>, _>(|sandboxes| {
+					sandboxes.iter().next().cloned()
+				})
+				.await;
+			crate::scripting::run_iframe(request, sink, bridge, sandbox).await
 		}
 		#[cfg(test)]
 		js_runtime::JsEnvironment::Deno => {
 			crate::scripting::run_deno_worker(request, sink, bridge).await
 		}
 		_ => {
-			let _ = (request, sink, bridge);
+			let _ = (request, sink, bridge, world);
 			no_backend()
 		}
 	}
@@ -416,7 +425,7 @@ fn no_backend<T>() -> Result<T> {
 		"`Script` has no backend on this host. Enable the `quickjs` feature: the \
 embedded engine compiles into every target, a Cloudflare Worker included, with \
 no ambient authority and enforced limits. Without it only a browser runs \
-scripts, in a sandboxed iframe."
+scripts, in a sandboxed worker."
 	)
 }
 

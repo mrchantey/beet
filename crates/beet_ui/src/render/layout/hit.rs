@@ -3,6 +3,7 @@
 //! and clip the paint applied, and refined to the inline text under it by
 //! the spans the layout recorded ([`InlineRects`]).
 use super::*;
+use crate::prelude::CellDrawing;
 use beet_core::prelude::*;
 use bevy::math::IRect;
 use bevy::math::IVec2;
@@ -14,6 +15,7 @@ pub struct SurfaceHit<'w, 's> {
 	tree: CharcellTree<'w, 's>,
 	surfaces: SurfaceContexts<'w, 's>,
 	inline: Query<'w, 's, &'static InlineRects>,
+	drawings: Query<'w, 's, &'static CellDrawing>,
 }
 
 impl SurfaceHit<'_, '_> {
@@ -26,9 +28,13 @@ impl SurfaceHit<'_, '_> {
 
 	/// The entity under `point`: the [box](Self::box_at) covering it, or
 	/// where that box flows inline text, the text's own entity under the
-	/// point, so a press on a link's words lands on the link.
+	/// point, so a press on a link's words lands on the link, and where it is
+	/// a picture drawn in cells, the part drawn there.
 	pub fn entity_at(&self, root: Entity, point: IVec2) -> Option<Entity> {
 		let (owner, offset) = self.resolve(root, point)?;
+		if let Some(part) = self.part_at(root, owner, point - offset) {
+			return Some(part);
+		}
 		self.inline
 			.get(owner)
 			.ok()
@@ -39,6 +45,21 @@ impl SurfaceHit<'_, '_> {
 				})
 			})
 			.or(Some(owner))
+	}
+
+	/// The part of the [`CellDrawing`] `owner` is drawn at `point`, where it
+	/// is one.
+	fn part_at(
+		&self,
+		root: Entity,
+		owner: Entity,
+		point: IVec2,
+	) -> Option<Entity> {
+		let drawing = self.drawings.get(owner).ok()?;
+		let node = self.charcell.unresolved_node(owner).ok()?;
+		let content = BoxModel::from_node(&node, self.surfaces.get(root)?)
+			.content_rect(node.layout_rect());
+		drawing.entity_at(point - content.min)
 	}
 
 	/// The box [`Self::box_at`] finds, beside the scroll translation it

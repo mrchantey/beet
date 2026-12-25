@@ -2,6 +2,7 @@
 //! params, shared by [`RequestProps`] and [`RecordParams`].
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::reflect::TypeInfo;
 
 /// Which fields of a root schema an adapter reads as params: every field
 /// narrowed by `only` and `except`, the pinned paths left out, and the whole
@@ -127,7 +128,9 @@ impl PropsProjection<'_> {
 	}
 
 	/// `schema` with each reference followed through `resolver`, but one
-	/// naming a Rust type, which a param reads by that type's parser.
+	/// naming a Rust type, which a param reads by that type's parser. A
+	/// struct no parser reads has no spelling but its fields', so it is
+	/// followed too, each field a param of its own (`?view.select=ada`).
 	pub fn prepared(
 		resolver: SchemaResolver,
 		schema: &ValueSchema,
@@ -138,12 +141,16 @@ impl PropsProjection<'_> {
 		match schema {
 			_ if depth > Self::MAX_DEPTH => schema.clone(),
 			ValueSchema::Ref(_)
-				if resolver
+				if let Some(info) = resolver
 					.types()
-					.and_then(|types| schema.named_type(types))
-					.is_some() =>
+					.and_then(|types| schema.named_type(types)) =>
 			{
-				schema.clone()
+				match LiteralParser::get(info.type_id()) {
+					None if matches!(info, TypeInfo::Struct(_)) => {
+						prepared(&ValueSchema::from_type_info(info))
+					}
+					_ => schema.clone(),
+				}
 			}
 			ValueSchema::Ref(schema_ref) => match resolver.follow(schema_ref) {
 				Some(target) => prepared(target),

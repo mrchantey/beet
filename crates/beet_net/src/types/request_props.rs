@@ -102,6 +102,106 @@ pub struct PropsRequest {
 	pub body: Option<MediaBytes>,
 }
 
+/// What a [`RequestProps`]'s request was read by and laid over, set beside the
+/// [`Props`] its instance was built with: what an address of the same page
+/// with other props is written from, so a document links to itself changed.
+/// A clone is built for its own request, so it is never cloned.
+///
+/// ```
+/// # use beet_net::prelude::*;
+/// # use beet_core::prelude::*;
+/// let schema = ValueSchema::Struct(StructSchema {
+/// 	fields: vec![NamedFieldSchema::new(
+/// 		"mode",
+/// 		ValueSchema::String(default()),
+/// 	)],
+/// 	..default()
+/// });
+/// let mut props = RequestProps::default();
+/// props.set_request(Some(PropsRequest {
+/// 	params: RequestParams::parse_query("lang=en&mode=dark"),
+/// 	..default()
+/// }));
+/// let binding = props
+/// 	.binding(default(), &schema, value!({ "mode": "auto" }))
+/// 	.unwrap()
+/// 	.unwrap();
+/// let query = |props: Value| binding.params(&props).unwrap().to_query();
+/// query(value!({ "mode": "light" })).xpect_eq("lang=en&mode=light");
+/// // what the page holds with no param is left out
+/// query(value!({ "mode": "auto" })).xpect_eq("lang=en");
+/// // as is what its document reads a field it leaves out as
+/// binding
+/// 	.with_absent("size", value!(4))
+/// 	.params(&value!({ "mode": "auto", "size": 4 }))
+/// 	.unwrap()
+/// 	.to_query()
+/// 	.xpect_eq("lang=en");
+/// ```
+#[derive(Debug, Clone, PartialEq, Component)]
+#[component(clone_behavior = Ignore)]
+pub struct RequestPropsBinding {
+	/// The adapter read by.
+	adapter: RequestProps,
+	/// What it reads.
+	contract: ParamContract,
+	/// The props with no request laid over them.
+	base: Value,
+	/// The request's params.
+	params: RequestParams,
+}
+
+impl RequestPropsBinding {
+	/// Whether an address sets the top level `field` of the props, nothing
+	/// pinned within it.
+	pub fn reads(&self, field: &str) -> bool {
+		let RequestProps {
+			only, except, pin, ..
+		} = &self.adapter;
+		(only.is_empty() || only.iter().any(|only| only == field))
+			&& !except.iter().any(|except| except == field)
+			&& !pin.iter().any(|pin| pin.split('.').next() == Some(field))
+	}
+
+	/// This with whatever the page leaves out of its top level `field` held
+	/// as `reads`, what its document reads one left out as, so an address
+	/// says only what differs from it.
+	pub fn with_absent(mut self, field: &str, reads: Value) -> Self {
+		fn fill(held: &mut Value, reads: Value) {
+			match (held, reads) {
+				(held @ Value::Null, reads) => *held = reads,
+				(Value::Map(held), Value::Map(reads)) => {
+					for (key, reads) in reads.0 {
+						fill(held.0.entry(key).or_insert(Value::Null), reads);
+					}
+				}
+				_ => {}
+			}
+		}
+		if let Value::Map(base) = &mut self.base {
+			fill(base.0.entry(field.into()).or_insert(Value::Null), reads);
+		}
+		self
+	}
+
+	/// The params of the page's request with those this reads replaced, so
+	/// the page is built with `props`, every other param kept in place.
+	///
+	/// ## Errors
+	///
+	/// Errors where the adapter reads an object and `props` is none.
+	pub fn params(&self, props: &Value) -> Result<RequestParams> {
+		let projection = self.adapter.projection();
+		let changes = self.contract.encode_from(
+			&projection.base(props.clone())?,
+			&projection.base(self.base.clone())?,
+		);
+		self.params
+			.replacing(|entry| self.contract.declares(&entry.key), changes)
+			.xok()
+	}
+}
+
 impl PropsRequest {
 	/// What `parts` and `body` carry.
 	pub fn new(parts: &RequestParts, body: Option<MediaBytes>) -> Self {
@@ -180,6 +280,36 @@ impl RequestProps {
 	) -> Result<DocumentInputs> {
 		self.projection()
 			.inputs(&PropsProjection::prepared(resolver, schema, 0), inline)
+	}
+
+	/// What an address of the page the instance is built for is written from,
+	/// `base` its complete props with no request laid over them, `None`
+	/// where it is built for no request.
+	///
+	/// ## Errors
+	///
+	/// Errors where the adapter does not fit the document, see
+	/// [`inputs`](Self::inputs).
+	pub fn binding(
+		&self,
+		resolver: SchemaResolver,
+		schema: &ValueSchema,
+		base: Value,
+	) -> Result<Option<RequestPropsBinding>> {
+		let Some(request) = &self.request else {
+			return None.xok();
+		};
+		RequestPropsBinding {
+			contract: self.contract(resolver, schema, Some(&base))?,
+			params: request.params.clone(),
+			adapter: Self {
+				request: None,
+				..self.clone()
+			},
+			base,
+		}
+		.xsome()
+		.xok()
 	}
 
 	/// The fields this reads, see [`PropsProjection`].

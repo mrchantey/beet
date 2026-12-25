@@ -288,7 +288,8 @@ impl ScriptCall {
 				&& UserTonesQuery::changed(world, entity, last_run, this_run)
 	}
 
-	/// Call again for each `C` an input of which changed since the last run.
+	/// Call again for each `C` an input of which changed since the last run,
+	/// and for each still waiting on its first props.
 	pub(super) fn recall<C: ScriptCaller>(
 		world: &mut World,
 		mut last_run: Local<Tick>,
@@ -296,11 +297,14 @@ impl ScriptCall {
 		let this_run = world.change_tick();
 		let last = core::mem::replace(&mut *last_run, this_run);
 		let callers = world
-			.query_filtered::<Entity, (With<C>, With<Self>)>()
+			.query_filtered::<(Entity, &Self), With<C>>()
 			.iter(world)
+			.map(|(entity, calls)| (entity, calls.latest.is_none()))
 			.collect::<Vec<_>>();
-		for entity in callers {
-			if Self::input_changed::<C>(world, entity, last, this_run) {
+		for (entity, is_waiting) in callers {
+			if is_waiting
+				|| Self::input_changed::<C>(world, entity, last, this_run)
+			{
 				Self::request::<C>(world, entity);
 			}
 		}

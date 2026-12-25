@@ -1,5 +1,5 @@
 //! The cross-platform entry resolution and load core: every binary that runs
-//! a beet entry goes through here, as do the `check`/`serve`/`export-static`
+//! a beet entry goes through here, as do the `check`/`serve`
 //! commands and the wasm Worker entry. A runtime runs from records alone.
 //!
 //! A launch splits into resolution ([`resolve_entry`]: the package store and
@@ -35,8 +35,8 @@ use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
 /// Entry-document file names discovery looks for, in priority order. The native
-/// binary walks the cwd and its ancestors for the first match; the `check`/`serve`/
-/// `export-static` commands search a single given site dir for it. Shared so both
+/// binary walks the cwd and its ancestors for the first match; the `check`/`serve`
+/// commands search a single given site dir for it. Shared so both
 /// agree on what an entry document is named.
 pub const ENTRY_NAMES: &[&str] = &["main.bsx", "main.json"];
 
@@ -337,7 +337,7 @@ pub async fn probe_entry_names(
 /// pinned to `dir` (the resolved entry directory, see [`StoreUri::rooted_at`])
 /// and defaulting to a filesystem store there, replicated into the `--replica`
 /// store (likewise pinned). Shared by the binary's entry resolution
-/// (the launch config's `--package`) and the `check`/`serve`/`export-static`
+/// (the launch config's `--package`) and the `check`/`serve`
 /// commands (each command's own `--entry-package` param) so every entry load is
 /// store-driven rather than filesystem-bound.
 pub fn resolve_package_store(
@@ -595,7 +595,7 @@ pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
 /// ([`PackageFiles`]) and the linked package, answering the root.
 ///
 /// The entry runs itself: its own `CallOnReady` verbs act on their `Ready`, so
-/// a render-only command (`check`, `export-static`, the Worker) passes
+/// a render-only command (`check`, the Worker) passes
 /// [`Inert`] in `extra` to build the tree to render, not run. A driver
 /// passes [`PackageStore`] in `extra` to claim the store as the process's
 /// canonical one, and a `--watch` launch a [`WatchDir`]. The root carries no
@@ -604,7 +604,8 @@ pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
 /// The root follows its package: a change to its sources compiles it again
 /// where it compiles here ([`SourceCompile`], landed before the first
 /// compile), and a change to its record reloads every instance of what changed
-/// (`beet_scene`'s `PackageWatchPlugin`), the entry among them. A build that
+/// (`beet_scene`'s `PackageWatchPlugin`), the entry among them. A change made
+/// while it loads is followed once it has ([`PackageLoading`]). A build that
 /// fails leaves the root behind carrying `extra` and the store, so a fix
 /// builds it.
 ///
@@ -624,16 +625,59 @@ pub async fn load_entry(
 		.clone()
 		.map(|uri| PackageRepo::new(uri, resolved.pin.clone()))
 		.transpose()?;
-	let link = EntryLink::of(world, resolved, cache).await?;
-	#[cfg(feature = "compile")]
-	let extra = (extra, OnSpawn::insert_option(link.compile.clone()));
+	// before the store is first read, so no change to it is missed
 	let root = world
 		.with(move |world: &mut World| {
 			world
-				.spawn((extra, package_store, OnSpawn::insert_option(repo)))
+				.spawn((
+					extra,
+					package_store,
+					PackageLoading,
+					OnSpawn::insert_option(repo),
+				))
 				.id()
 		})
 		.await;
+	let loaded = load_onto(world, resolved, cache, root).await;
+	world
+		.with(move |world: &mut World| {
+			if let Ok(mut root) = world.get_entity_mut(root) {
+				root.remove::<PackageLoading>();
+			}
+		})
+		.await;
+	loaded?;
+	root.xok()
+}
+
+/// Link the package of `resolved` and build its entry onto `root`, see
+/// [`load_entry`]. A package that cannot be opened leaves no root behind.
+async fn load_onto(
+	world: &AsyncWorld,
+	resolved: &ResolvedEntry,
+	cache: BlobCache,
+	root: Entity,
+) -> Result {
+	let link = match EntryLink::of(world, resolved, cache).await {
+		Ok(link) => link,
+		Err(err) => {
+			world
+				.with(move |world: &mut World| world.despawn(root))
+				.await;
+			return Err(err);
+		}
+	};
+	#[cfg(feature = "compile")]
+	{
+		let compile = link.compile.clone();
+		world
+			.with(move |world: &mut World| {
+				world
+					.entity_mut(root)
+					.insert(OnSpawn::insert_option(compile));
+			})
+			.await;
+	}
 	let linked = link.link().await?;
 	let entry = linked.package().entry().clone();
 	load_secrets(&linked, &resolved.package_store).await;
@@ -647,8 +691,7 @@ pub async fn load_entry(
 	linked
 		.build_entry(world, root)
 		.await
-		.map_err(|err| bevyhow!("failed to load entry `{entry}`: {err}"))?;
-	root.xok()
+		.map_err(|err| bevyhow!("failed to load entry `{entry}`: {err}"))
 }
 
 /// What a launch loads, the whole of what `beet` runs after resolving its
@@ -1596,6 +1639,113 @@ mod test {
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		TemplatePending::settle_owned(&mut world).await;
 		tone(&mut world).await.xpect_not_eq(before);
+	}
+
+	/// An edit made at any moment of a load is what the entry shows once it
+	/// settles, its package compiled here or read compiled through a replica of
+	/// the server that compiled it, as a browser tab's is.
+	///
+	/// REGRESSION: a page edited while a tab was still reading its package kept
+	/// its first paint for good, the change reaching no root.
+	#[cfg(all(feature = "compile", feature = "markdown"))]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn an_edit_during_a_load_is_followed() {
+		const FIRST: &[(&str, &str)] = &[("main.bsx", "<p>first</p>")];
+		/// Every object of `store` with its bytes.
+		async fn objects(store: &BlobStore) -> HashMap<FwdPath, Vec<u8>> {
+			let mut objects = HashMap::default();
+			for path in store.list().await.unwrap() {
+				let bytes = store.get(&path).await.unwrap();
+				objects.insert(path, bytes.to_vec());
+			}
+			objects
+		}
+		for replicated in [false, true] {
+			// the edit lands with the load held at each of its calls in turn
+			for calls in 0.. {
+				// 1. the sources, compiled by their server where it serves them
+				let memory = InMemoryBlobStore::new();
+				let source = BlobStore::new(memory.clone());
+				for (path, text) in FIRST {
+					source
+						.insert(&FwdPath::new(*path).unwrap(), *text)
+						.await
+						.unwrap();
+				}
+				let mut server = (AsyncPlugin, RouterPlugin).into_world();
+				if replicated {
+					test_package::recompile(&mut server, &source).await;
+				}
+				// 2. a load of them, held
+				let counting = CountingBlobStore::new(memory);
+				let served = BlobStore::new(counting.clone());
+				let store = match replicated {
+					true => BlobStore::new(StoreReplica::new(
+						BlobStore::temp(),
+						served.clone(),
+					)),
+					false => served.clone(),
+				};
+				let resolved =
+					ResolvedEntry::source(store, fwd_path!("main.bsx"));
+				let mut world = (AsyncPlugin, RouterPlugin).into_world();
+				let loaded = Store::<bool>::default();
+				let done = loaded.clone();
+				let held = counting.hold_from(calls);
+				world.run_async_local(async move |world| -> Result {
+					let cache = BlobCache::new(BlobStore::temp());
+					load_entry(&world, &resolved, cache, Inert).await?;
+					done.set(true);
+					Ok(())
+				});
+				for _ in 0..20 {
+					world.update_local();
+					AsyncRunner::tick(&world).await;
+				}
+				let load_was_over = loaded.get();
+				// 3. the edit, announced once its server has compiled it
+				let before = objects(&source).await;
+				source
+					.insert(&fwd_path!("main.bsx"), "<p>second</p>")
+					.await
+					.unwrap();
+				if replicated {
+					test_package::recompile(&mut server, &source).await;
+				}
+				for (path, bytes) in objects(&source).await {
+					if before.get(&path) != Some(&bytes) {
+						world.trigger(BlobEvent::new(
+							served.clone(),
+							path,
+							BlobEventKind::Changed,
+						));
+					}
+				}
+				world.update_local();
+				// 4. the load goes on, and what it built follows the edit
+				drop(held);
+				for _ in 0..5 {
+					AsyncRunner::settle_async_tasks(&mut world).await;
+					world.update_local();
+				}
+				let shown = world
+					.query_once::<&Value>()
+					.into_iter()
+					.filter_map(|value| value.as_str().ok().map(str::to_string))
+					.collect::<Vec<_>>();
+				if shown != ["second"] {
+					panic!(
+						"replicated {replicated}, edited {calls} calls into the \
+						 load, shows {shown:?}"
+					);
+				}
+				// the last case edits a load already over
+				if load_was_over {
+					(calls > 1).xpect_true();
+					break;
+				}
+			}
+		}
 	}
 
 	/// A watched launch is loud from its first load: a tag its entry left

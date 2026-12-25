@@ -81,6 +81,12 @@ pub struct EmulatorPds {
 	/// The format a record body is stored in, [`MediaType::DagCbor`] by
 	/// default.
 	storage_format: MediaType,
+	/// The largest blob the repo says it takes ([`Pds::check_blob_limit`]),
+	/// as a server states its own: none by default, what the store beneath
+	/// takes being its own to refuse.
+	#[get(skip)]
+	#[set_with(unwrap_option)]
+	blob_limit: Option<u64>,
 	/// This process's hold on the root as its one writer, see
 	/// [`locked`](Self::locked).
 	#[cfg(feature = "std")]
@@ -119,6 +125,7 @@ impl EmulatorPds {
 			scope: RepoScope::Public,
 			store,
 			storage_format: MediaType::DagCbor,
+			blob_limit: None,
 			#[cfg(feature = "std")]
 			writer: None,
 		}
@@ -227,31 +234,41 @@ impl EmulatorPds {
 			&& author == &self.did
 			&& !self.root.exists(&self.policy_path(space)?).await?
 		{
-			bevybail!(
-				"SpaceNotFound: `{space}` does not exist, so its authority \
-				 cannot write there: create it first (`Pds::create_space`)"
-			);
+			return Err(RepoDuties::space_not_created(space));
 		}
 		// a space this root hosts takes another author's writes from a
 		// writing member alone
 		if author != &space.authority
-			&& let Some(policy) = self.space_policy().await?
+			&& self.space_policy().await?.is_some()
+			&& !Pds::new(self.clone()).member_access(author).await?.write
 		{
-			let writes = policy.r#type()? == SpacePolicy::MEMBER
-				&& self
-					.members()
-					.await?
-					.iter()
-					.any(|member| &member.did == author && member.write);
-			if !writes {
-				bevybail!(
-					"NotAuthorized: `{author}` is no writing member of \
-					 `{space}`, so the space takes no write of theirs: its \
-					 authority lists members (`Pds::put_members`)"
-				);
-			}
+			return Err(RepoDuties::not_a_writer(space, author));
 		}
 		OK
+	}
+
+	/// Refuse a hand's write to `collection` where it is the policy this
+	/// scope's space publishes, which its host alone writes.
+	async fn check_published(&self, collection: &Nsid) -> Result {
+		if collection == &SpacePolicyRecord::COLLECTION
+			&& self.hosts_authority().await?
+		{
+			return Err(RepoDuties::written_by_host());
+		}
+		OK
+	}
+
+	/// Whether this scope is the authority's repo of a space this root
+	/// hosts, rather than a copy of another account's.
+	async fn hosts_authority(&self) -> Result<bool> {
+		match &self.scope {
+			RepoScope::Space { space, author }
+				if author == &space.authority =>
+			{
+				self.space_policy().await?.is_some().xok()
+			}
+			_ => Ok(false),
+		}
 	}
 
 	/// The member list of this scope's space, empty where none is kept.
@@ -272,11 +289,8 @@ impl EmulatorPds {
 		let space = self.scoped_space("list members")?;
 		match self.space_policy().await? {
 			Some(policy) if policy.r#type()? == SpacePolicy::MEMBER => {}
-			Some(_) => bevybail!(
-				"PolicyMismatch: `{space}` is no memberspace, so it lists no \
-				 members: migrate it first (`SpacePolicy::member`)"
-			),
-			None => bevybail!("SpaceNotFound: `{space}` does not exist"),
+			Some(_) => return Err(RepoDuties::not_a_memberspace(space)),
+			None => return Err(RepoDuties::space_not_found(space)),
 		}
 		let mut members = members;
 		members.sort();
@@ -365,8 +379,15 @@ impl EmulatorPds {
 			let Some(found) = held.get(&key) else {
 				continue;
 			};
-			let bytes = source.get(&path).await?;
-			if Cid::new(cid.codec(), &bytes) != cid {
+			let Some(size) = source.size(&path).await? else {
+				continue;
+			};
+			let copy =
+				BlobSource::new(source.clone(), path.clone(), BlobStat {
+					size,
+					md5: None,
+				});
+			if copy.hash().await?.cid() != cid {
 				warn!(
 					"blob {path} in {} does not hash to its cid, so it repairs \
 					 nothing",
@@ -374,11 +395,19 @@ impl EmulatorPds {
 				);
 				continue;
 			}
-			// a listing with no digest, ie a multipart object, is read
-			let whole = match found.md5 {
-				Some(_) => found.matches(&BlobStat::of(&bytes)),
-				None => repo.get(&key).await? == bytes,
-			};
+			let whole = found.size == size
+				&& match &found.md5 {
+					Some(md5) => *md5 == copy.md5().await?,
+					// a listing with no digest, ie a multipart object, is read
+					None => {
+						let held = BlobSource::new(
+							repo.clone(),
+							key.clone(),
+							found.clone(),
+						);
+						held.hash().await?.cid() == cid
+					}
+				};
 			if whole {
 				continue;
 			}
@@ -386,7 +415,7 @@ impl EmulatorPds {
 				"blob {cid} in {} does not hash to its cid, rewriting it",
 				repo.describe()
 			);
-			repo.insert(&key, bytes).await?;
+			repo.insert_from(&key, copy.with_cid(cid.clone())).await?;
 			repaired.push(cid);
 		}
 		repaired.xok()
@@ -415,7 +444,7 @@ impl EmulatorPds {
 			return Ok(None);
 		};
 		let root = Cid::parse(root)?;
-		let format = MediaType::from_path(name.as_str());
+		let format = MediaType::from_extension(extension);
 		let mut records = Vec::new();
 		let mut seen = HashSet::<Cid>::from_iter([root.clone()]);
 		let mut level = vec![root];
@@ -500,6 +529,7 @@ impl EmulatorPds {
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
 	) -> Result<StrongRef> {
+		self.check_published(&collection).await?;
 		let (written, change, dropped) =
 			self.write(collection, record, precondition).await?;
 		self.release(dropped).await?;
@@ -514,7 +544,7 @@ impl EmulatorPds {
 		collection: Nsid,
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
-	) -> Result<(StrongRef, Change, HashSet<Cid>)> {
+	) -> Result<(StrongRef, RepoChange, HashSet<Cid>)> {
 		let record = record.try_map(|body| body.into_record(&collection))?;
 		let uri = self.uri(&collection, record.rkey());
 		self.check_writable().await?;
@@ -545,7 +575,7 @@ impl EmulatorPds {
 				}
 			}
 		}
-		let change = Change {
+		let change = RepoChange {
 			collection,
 			rkey: record.rkey().clone(),
 			prev,
@@ -566,29 +596,18 @@ impl EmulatorPds {
 		record: &AtprotoValue,
 		previous: Option<&AtprotoValue>,
 	) -> Result<HashSet<Cid>> {
-		let size = MediaType::DagCbor.serialize(record)?.len();
-		if size > Pds::MAX_RECORD_SIZE {
-			bevybail!(
-				"{uri} encodes to {size} bytes, over the {} a repo stores",
-				Pds::MAX_RECORD_SIZE
-			);
-		}
-		let referenced = Self::blob_cids(record);
-		let known = previous.map(Self::blob_cids).unwrap_or_default();
+		let missing = RepoDuties::check_record(uri, record, previous)?;
 		async_ext::try_join_all_bounded(
 			16,
-			referenced.difference(&known).map(|blob| async move {
+			missing.iter().map(|blob| async move {
 				match self.store.exists(&Self::blob_path(blob)).await? {
 					true => OK,
-					false => bevybail!(
-						"{uri} references blob {blob}, which was never \
-						 uploaded to this repo"
-					),
+					false => Err(RepoDuties::missing_blob(uri, blob)),
 				}
 			}),
 		)
 		.await?;
-		referenced.xok()
+		RepoDuties::blob_cids(record).xok()
 	}
 
 	/// Check `precondition` against the record at `path`, answering the
@@ -633,6 +652,7 @@ impl EmulatorPds {
 	}
 
 	async fn delete(&self, collection: Nsid, rkey: Rkey) -> Result {
+		self.check_published(&collection).await?;
 		let Some((change, dropped)) = self.remove(collection, rkey).await?
 		else {
 			return OK;
@@ -647,7 +667,7 @@ impl EmulatorPds {
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
-	) -> Result<Option<(Change, HashSet<Cid>)>> {
+	) -> Result<Option<(RepoChange, HashSet<Cid>)>> {
 		self.check_writable().await?;
 		let path = self.record_path(&collection, &rkey)?;
 		let Some(previous) = self.read(&path).await? else {
@@ -656,7 +676,7 @@ impl EmulatorPds {
 		let prev = previous.cid();
 		let dropped = self.dropped_blobs(Some(&previous), &HashSet::default());
 		self.store.remove(&path).await?;
-		let change = Change {
+		let change = RepoChange {
 			collection,
 			rkey,
 			prev: Some(prev),
@@ -689,21 +709,36 @@ impl EmulatorPds {
 
 	async fn upload(
 		&self,
-		bytes: Bytes,
-		mime_type: MediaType,
+		origin: BlobOrigin,
+		blob: BlobRef,
 	) -> Result<BlobRef> {
-		let blob = BlobRef::of(&bytes, mime_type);
 		let path = Self::blob_path(&blob.cid);
+		let source = match origin.open(&blob.cid).await? {
+			BlobContent::File(source) => source,
+			BlobContent::Body(Body::Bytes(bytes)) => {
+				BlobSource::of_bytes(bytes).await?
+			}
+			// read once, so nothing here can be compared with it first
+			BlobContent::Body(body) => {
+				self.store.insert_body(&path, body).await?;
+				return blob.xok();
+			}
+		};
 		// a blob already here is checked rather than trusted, so a push
 		// repairs one a failed write or a hand left altered, which every boot
 		// of a release naming it would otherwise refuse
 		let held = match self.store.stat(&path).await? {
 			None => None,
-			Some(stat) if stat.md5.is_some() => {
-				Some(stat.matches(&BlobStat::of(&bytes)))
-			}
-			// a backend with no digest for it is read
-			Some(_) => Some(self.store.get(&path).await? == bytes),
+			Some(stat) if stat.size != blob.size => Some(false),
+			Some(stat) => match stat.md5.clone() {
+				Some(md5) => Some(md5 == source.md5().await?),
+				// a backend with no digest for it is read
+				None => {
+					let held =
+						BlobSource::new(self.store.clone(), path.clone(), stat);
+					Some(held.hash().await?.cid() == blob.cid)
+				}
+			},
 		};
 		match held {
 			Some(true) => {}
@@ -713,9 +748,9 @@ impl EmulatorPds {
 					blob.cid,
 					self.store.describe()
 				);
-				self.store.insert(&path, bytes).await?;
+				self.store.insert_from(&path, source).await?;
 			}
-			None => self.store.insert(&path, bytes).await?,
+			None => self.store.insert_from(&path, source).await?,
 		}
 		blob.xok()
 	}
@@ -727,6 +762,7 @@ impl EmulatorPds {
 	) -> Result<Vec<Option<StrongRef>>> {
 		self.check_writable().await?;
 		for write in &writes {
+			self.check_published(write.collection()).await?;
 			let uri = self.uri(write.collection(), write.rkey());
 			let previous = self.get(write.collection(), write.rkey()).await?;
 			let found = previous.as_ref().map(|entry| entry.cid.clone());
@@ -776,22 +812,38 @@ impl EmulatorPds {
 	}
 
 	/// Delete every record of this scope and every blob they held, at one
-	/// new revision.
+	/// new revision, but for the policy its host publishes there.
 	async fn clear(&self) -> Result {
 		self.scoped_space("clear records")?;
 		self.check_writable().await?;
+		let published = match self.hosts_authority().await? {
+			true => Some(
+				self.record_path(&SpacePolicyRecord::COLLECTION, &Rkey::SELF)?,
+			),
+			false => None,
+		};
 		let changes = self
 			.records()
 			.await?
 			.into_iter()
-			.map(|record| Change {
+			.filter(|record| {
+				published.is_none()
+					|| record.collection != SpacePolicyRecord::COLLECTION
+			})
+			.map(|record| RepoChange {
 				collection: record.collection,
 				rkey: record.rkey,
 				prev: Some(record.cid),
 				cid: None,
 			})
 			.collect();
-		for path in self.store.list().await? {
+		for path in self
+			.store
+			.list()
+			.await?
+			.into_iter()
+			.filter(|path| Some(path) != published.as_ref())
+		{
 			if path.strip_prefix(&Self::RECORDS).is_some()
 				|| path.strip_prefix(&Self::BLOBS).is_some()
 			{
@@ -855,35 +907,15 @@ impl EmulatorPds {
 	/// Fold `changes` into this space repo's commit at one new revision and
 	/// log them; the public repo keeps no commit, and a batch that changed
 	/// nothing moves nothing.
-	async fn commit(&self, changes: Vec<Change>) -> Result {
+	async fn commit(&self, changes: Vec<RepoChange>) -> Result {
 		if self.scope.space_ref().is_none() {
 			return OK;
 		}
-		let changes = changes
-			.into_iter()
-			.filter(|change| change.prev != change.cid)
-			.collect::<Vec<_>>();
-		if changes.is_empty() {
+		let Some((rev, hash, ops)) =
+			RepoDuties::fold(self.commit_state().await?, changes)
+		else {
 			return OK;
-		}
-		let (rev, mut hash) = match self.commit_state().await? {
-			Some((rev, hash)) => (Tid::after(rev), hash),
-			None => (Tid::now(), LtHash::default()),
 		};
-		let ops = changes
-			.into_iter()
-			.map(|change| RepoOp {
-				rev,
-				collection: change.collection,
-				rkey: change.rkey,
-				cid: change.cid,
-				prev: change.prev,
-				value: None,
-			})
-			.collect::<Vec<_>>();
-		for op in &ops {
-			op.apply_to(&mut hash);
-		}
 		self.store
 			.insert(
 				&self.log_path(rev)?,
@@ -966,22 +998,7 @@ impl EmulatorPds {
 			return Ok(None);
 		};
 		let records = self.records().await?;
-		let mut hash = LtHash::default();
-		for record in &records {
-			hash.add(&LtHash::element(
-				&record.collection,
-				&record.rkey,
-				&record.cid,
-			));
-		}
-		if hash.digest() != commit.data {
-			bevybail!(
-				"{}'s records do not digest to its commit at {}: the repo was \
-				 edited beneath its host",
-				self.describe(),
-				commit.rev
-			);
-		}
+		RepoDuties::check_archive(self.describe(), &commit, &records)?;
 		(commit, records).xsome().xok()
 	}
 
@@ -1047,18 +1064,62 @@ impl EmulatorPds {
 		self.root
 			.insert(&path, self.storage_format.serialize(policy.value())?)
 			.await?;
+		self.publish_policy(&policy).await?;
 		Ok(true)
+	}
+
+	/// Make the authority's repo hold what `policy` publishes to the
+	/// space's readers: itself, or nothing.
+	async fn publish_policy(&self, policy: &SpacePolicy) -> Result {
+		let space = self.scoped_space("publish a policy")?.clone();
+		let authority = space.authority.clone();
+		let repo = self.with_scope(RepoScope::space(space, authority));
+		let written = match policy.is_published() {
+			true => {
+				let record = SpacePolicyRecord {
+					policy: policy.clone(),
+				};
+				let (_, change, dropped) = repo
+					.write(
+						SpacePolicyRecord::COLLECTION,
+						Rkeyed::new(
+							Rkey::SELF,
+							AtprotoValue::from_serde(&record)?,
+						),
+						Precondition::Any,
+					)
+					.await?;
+				Some((change, dropped))
+			}
+			false => {
+				repo.remove(SpacePolicyRecord::COLLECTION, Rkey::SELF)
+					.await?
+			}
+		};
+		let Some((change, dropped)) = written else {
+			return OK;
+		};
+		repo.release(dropped).await?;
+		repo.commit(vec![change]).await
 	}
 
 	async fn set_policy(&self, policy: SpacePolicy) -> Result {
 		let space = self.scoped_space("update a space")?;
 		let path = self.policy_path(space)?;
 		if !self.root.exists(&path).await? {
-			bevybail!("SpaceNotFound: `{space}` does not exist");
+			return Err(RepoDuties::space_not_found(space));
 		}
 		self.root
 			.insert(&path, self.storage_format.serialize(policy.value())?)
-			.await
+			.await?;
+		// a member list goes with the policy it was kept under
+		let members = self.members_path(space)?;
+		if policy.r#type()? != SpacePolicy::MEMBER
+			&& self.root.exists(&members).await?
+		{
+			self.root.remove(&members).await?;
+		}
+		self.publish_policy(&policy).await
 	}
 
 	/// Remove the space's policy and every repo within it; for another
@@ -1068,7 +1129,7 @@ impl EmulatorPds {
 		if space.authority == self.did
 			&& !self.root.exists(&self.policy_path(space)?).await?
 		{
-			bevybail!("SpaceNotFound: `{space}` does not exist");
+			return Err(RepoDuties::space_not_found(space));
 		}
 		let folder = self.root.with_subfolder(self.space_folder(space));
 		for path in folder.list().await? {
@@ -1119,7 +1180,7 @@ impl EmulatorPds {
 		kept: &HashSet<Cid>,
 	) -> HashSet<Cid> {
 		previous
-			.map(Self::blob_cids)
+			.map(RepoDuties::blob_cids)
 			.unwrap_or_default()
 			.into_iter()
 			.filter(|cid| !kept.contains(cid))
@@ -1142,7 +1203,7 @@ impl EmulatorPds {
 			.filter(|path| path.strip_prefix(&Self::RECORDS).is_some());
 		for path in records {
 			if let Some(record) = self.read(&path).await? {
-				for cid in Self::blob_cids(&record) {
+				for cid in RepoDuties::blob_cids(&record) {
 					candidates.remove(&cid);
 				}
 			}
@@ -1161,19 +1222,6 @@ impl EmulatorPds {
 		}
 		released.xok()
 	}
-
-	/// The cid of every blob `value` references.
-	fn blob_cids(value: &AtprotoValue) -> HashSet<Cid> {
-		value.blob_refs().into_iter().map(|blob| blob.cid).collect()
-	}
-}
-
-/// A change one write made at a path, what a commit folds in.
-struct Change {
-	collection: Nsid,
-	rkey: Rkey,
-	prev: Option<Cid>,
-	cid: Option<Cid>,
 }
 
 impl PdsProvider for EmulatorPds {
@@ -1262,22 +1310,40 @@ impl PdsProvider for EmulatorPds {
 
 	fn upload_blob(
 		&self,
-		bytes: Bytes,
-		mime_type: MediaType,
+		origin: BlobOrigin,
+		blob: BlobRef,
 	) -> SendBoxedFuture<Result<BlobRef>> {
 		let this = self.clone();
-		Box::pin(async move { this.upload(bytes, mime_type).await })
+		Box::pin(async move { this.upload(origin, blob).await })
 	}
 
-	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
+	/// The blob's own file, its size alone asked, its cid being what checks it.
+	fn open_blob(
+		&self,
+		cid: Cid,
+	) -> SendBoxedFuture<Result<Option<BlobContent>>> {
 		let store = self.store.clone();
 		Box::pin(async move {
 			let path = Self::blob_path(&cid);
-			match store.exists(&path).await? {
-				true => store.get(&path).await?.xmap(Some).xok(),
-				false => Ok(None),
-			}
+			store
+				.size(&path)
+				.await?
+				.map(|size| {
+					let stat = BlobStat { size, md5: None };
+					BlobContent::File(BlobSource::new(store, path, stat))
+				})
+				.xok()
 		})
+	}
+
+	fn has_blob(&self, blob: BlobRef) -> SendBoxedFuture<Result<bool>> {
+		let size = self.store.size(&Self::blob_path(&blob.cid));
+		Box::pin(async move { (size.await? == Some(blob.size)).xok() })
+	}
+
+	fn blob_limit(&self) -> SendBoxedFuture<Result<Option<u64>>> {
+		let limit = self.blob_limit;
+		Box::pin(async move { limit.xok() })
 	}
 
 	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>> {

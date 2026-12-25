@@ -462,9 +462,12 @@ impl AwsClient {
 
 	/// The unsigned request `request` describes.
 	fn build(&self, request: &AwsRequest) -> Result<Request> {
+		// strict, since AWS signs every reserved character escaped and S3 reads
+		// a bare `+` in a key as a space
+		let url = Url::coerce(self.url(request)).with_strict_escapes();
 		// a redirect is AWS naming another region or host, which the client
 		// reads itself: S3's `301` carries `x-amz-bucket-region`, no `Location`
-		let mut built = Request::new(request.method, self.url(request))
+		let mut built = Request::new(request.method, url)
 			.with_redirects(Redirects::None)
 			.with_body(request.body.clone());
 		for (name, value) in &request.headers {
@@ -775,6 +778,28 @@ mod test {
 			.xpect_eq(
 				"https://acct.r2.cloudflarestorage.com/bucket/dir/a%20b%2Bc.txt?versioning",
 			);
+	}
+
+	/// A key's reserved characters are still escaped in the request that is
+	/// signed and sent.
+	///
+	/// REGRESSION: the url was parsed into a [`Url`], which writes a path's `+`
+	/// bare, so S3 read a space where the signature had `%2B` and answered
+	/// `SignatureDoesNotMatch`.
+	#[beet_core::test]
+	async fn sends_reserved_characters_escaped() {
+		let (handler, asked) = scripted(vec![Response::ok()]);
+		client(AwsService::S3, handler)
+			.send(
+				AwsRequest::get("GetObject", "/dir/U+1F7D5 (1).ttf")
+					.with_bucket("bucket"),
+			)
+			.await
+			.unwrap();
+		asked.lock().unwrap()[0]
+			.0
+			.as_str()
+			.xpect_ends_with("/dir/U%2B1F7D5%20%281%29.ttf");
 	}
 
 	/// A throttle and a server fault are retried, the third answer counts.

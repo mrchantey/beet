@@ -52,7 +52,7 @@ impl EchoHttpServer {
 		let url = Url::coerce(&server.0.local_url());
 		std::thread::spawn(|| {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, children![exchange_ext::handler(echo_request)]))
 				.run();
 		});

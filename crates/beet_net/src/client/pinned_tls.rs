@@ -203,7 +203,7 @@ mod pinned_test {
 		let port = server.0.port.unwrap();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, Tls::default(), children![
 					exchange_ext::handler(|_| {
 						Response::ok().with_body("secure hello")

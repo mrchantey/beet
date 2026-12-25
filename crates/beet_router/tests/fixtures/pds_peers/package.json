@@ -1,0 +1,10 @@
+{
+	"name": "pds-peers",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@atproto/crypto": "0.5.9",
+		"@atproto/pds": "0.7.3",
+		"@did-plc/server": "0.0.1"
+	}
+}

@@ -1,12 +1,53 @@
 //! The compile's check of the [`Collections`] a package declares.
 use super::*;
+use crate::load::SceneSet;
 use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bytes::Bytes;
 
 impl PackageCompiler {
+	/// Declare on the entry's `declarations` each typed row table a document
+	/// it reaches keeps, through instances and routes however deep. A
+	/// dependency's documents are its own package's, and a document the entry
+	/// never reaches adds nothing.
+	///
+	/// ## Errors
+	/// Errors when a table is declared as two shapes.
+	pub(super) fn gather_typed_tables(
+		scenes: &SceneSet,
+		entry: &FwdPath,
+		declarations: &mut EntityBodyRecord,
+	) -> Result {
+		let held = declarations.try_get::<Collections>()?.unwrap_or_default();
+		let mut collections = held.clone();
+		let mut seen = BTreeSet::from([entry.clone()]);
+		let mut queue = vec![entry.clone()];
+		while let Some(path) = queue.pop() {
+			if scenes.dependency_sets.contains_key(&path) {
+				continue;
+			}
+			if path != *entry
+				&& let Some(declared) = scenes.meta::<Collections>(&path)?
+			{
+				for decl in declared.0.into_iter().filter(|decl| decl.typed) {
+					collections.declare(decl)?;
+				}
+			}
+			for (target, _) in scenes.imports(&path)?.0 {
+				if seen.insert(target.clone()) {
+					queue.push(target);
+				}
+			}
+		}
+		if collections != held {
+			declarations.insert(&collections)?;
+		}
+		OK
+	}
+
 	/// Fill each collection of the entry's `declarations` taking its fields
 	/// from a document with that document's [`DocumentSchema`], answering
 	/// every collection the entry declares.

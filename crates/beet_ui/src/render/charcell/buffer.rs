@@ -365,7 +365,7 @@ fn write_osc8(out: &mut String, url: Option<&str>) {
 }
 
 /// A single terminal cell with text and styling.
-#[derive(Debug, Clone, SetWith)]
+#[derive(Debug, Clone, PartialEq, SetWith)]
 pub struct Cell {
 	/// Symbol to display. `None` represents a blank/placeholder cell
 	/// (eg. trailing cell of a wide unicode character), rendered as a space.

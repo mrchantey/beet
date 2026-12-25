@@ -18,6 +18,8 @@ use beet_core::prelude::*;
 ///   a stack's parameter. A store that refuses (a session set by
 ///   hand in the process environment) keeps the session in this process
 ///   alone, warning once: its login is spent when the process ends.
+/// - **Over is signed out.** A refresh the server refuses as over is an
+///   [`OAuthSessionError::SignedOut`], the session removed from its store.
 /// - **Nonces.** The PDS's DPoP nonce is kept apart from the authorization
 ///   server's ([`DpopNonce`]); a `use_dpop_nonce` refusal carries a fresh
 ///   one and the call is retried with it. A PDS may refuse a call unread,
@@ -53,19 +55,56 @@ impl AtprotoOAuth {
 	/// The scope every session must be granted.
 	pub const ATPROTO: &'static str = "atproto";
 	/// The scope a beet login asks for: the public repo's collections and
-	/// blobs, for what is published; every package space with its
-	/// lifecycle, its collections listed so the grant resolves no space type
-	/// declaration; and each of the records' methods ([`RecordsClient`]) at
-	/// any package's records service, so a visitor signed in calls any
-	/// package it opens through its PDS.
+	/// blobs, for what is published; every package space of the account's
+	/// with its lifecycle, its collections listed so the grant resolves no
+	/// space type declaration, and of another account that let it in, to
+	/// read and to write its own repo there; the members and roles of its
+	/// own group to found and to write, and of any it is in to read; and
+	/// each of the records' methods ([`RecordsClient`]) at any package's
+	/// records service, so a visitor signed in calls any package it opens
+	/// through its PDS.
 	pub const SCOPE: &'static str = "atproto repo:* blob:*/* \
 		space:org.beet.space.package?skey=*&collection=*&manage=create&manage=update&manage=delete \
+		space:org.beet.space.package?authority=*&collection=* \
+		space:org.atgrp.members?collection=*&manage=create&manage=update \
+		space:org.atgrp.members?authority=*&action=read \
 		rpc:org.beet.records.getRecord?aud=* \
 		rpc:org.beet.records.listRecords?aud=* \
 		rpc:org.beet.records.changeRecord?aud=*";
 	/// The error a resource server refuses a lapsed token with.
 	const EXPIRED: [&'static str; 3] =
 		["ExpiredToken", "InvalidToken", "invalid_token"];
+
+	/// The scope to keep records in the space of the package `name`, created
+	/// where the account has none.
+	pub fn package_scope(name: &PackageName) -> String {
+		format!(
+			"space:{}?skey={name}&collection=*&manage=create",
+			SpaceRef::PACKAGE
+		)
+	}
+
+	/// The scope to call `method` at the service `aud`, a did and
+	/// `#fragment`, through the account's PDS.
+	pub fn rpc_scope(method: &Nsid, aud: &str) -> SmolStr {
+		format!("rpc:{method}?aud={}", Self::scope_param(aud)).into()
+	}
+
+	/// Whether `scope` grants a call of the service `aud`.
+	pub(crate) fn grants_rpc(scope: &str, aud: &str) -> bool {
+		let aud = Self::scope_param(aud);
+		scope
+			.split(' ')
+			.filter_map(|scope| scope.strip_prefix("rpc:"))
+			.flat_map(|rpc| rpc.split(['?', '&']))
+			.filter_map(|param| param.strip_prefix("aud="))
+			.any(|granted| granted == "*" || granted == aud)
+	}
+
+	/// `value` as a scope's parameter spells it, a url's query.
+	fn scope_param(value: &str) -> String {
+		value.replace('%', "%25").replace('#', "%23")
+	}
 
 	/// The credential of `did`, its session the value of `secret`.
 	pub fn new(did: Did, secret: StoredSecret) -> Self {
@@ -91,7 +130,7 @@ impl AtprotoOAuth {
 	/// use, refreshed when inside its refresh window or when `refused`.
 	async fn fresh_session(&self, refused: bool) -> Result<AtprotoSession> {
 		let now = (self.clock)();
-		let nonce = self.server_nonce.clone();
+		let this = self.clone();
 		self.slot
 			.fresh(
 				refused,
@@ -103,11 +142,45 @@ impl AtprotoOAuth {
 							Some("atproto OAuth session, rolled on refresh"),
 							Some(SecretRoll::manual("beet atproto/login")),
 						);
-						(session.refresh(&nonce, now).await?, meta).xok()
+						(this.redeem(session, now).await?, meta).xok()
 					})
 				},
 			)
 			.await
+	}
+
+	/// Refresh `session`, letting go of it for good where its server says it
+	/// is over, so no later launch tries it again.
+	async fn redeem(
+		&self,
+		session: AtprotoSession,
+		now: Timestamp,
+	) -> Result<AtprotoSession> {
+		let over = match session.refresh(&self.server_nonce, now).await {
+			Err(err) if TokenRefusal::is_over(&err) => err,
+			result => return result,
+		};
+		let secret = self.slot.secret();
+		warn!("{} was refused a refresh: {over}", secret.describe());
+		// a store that refused this session's writes may hold a later one's
+		let is_kept = secret.get().await.ok().flatten().is_some_and(|kept| {
+			self.read_session(Some(kept)).is_ok_and(|kept| {
+				kept.tokens().signed_in_at() == session.tokens().signed_in_at()
+			})
+		});
+		if is_kept
+			&& let Err(err) = secret
+				.store()
+				.delete(core::slice::from_ref(secret.secret()))
+				.await
+		{
+			debug!("the ended session stays in its store: {err}");
+		}
+		session.forget_key().await?;
+		Err(OAuthSessionError::SignedOut {
+			secret: secret.describe(),
+		}
+		.into())
 	}
 
 	/// The session `value` holds, refused when it is for another account.
@@ -157,7 +230,8 @@ impl AtprotoOAuth {
 			nonce: None,
 			access_token: Some(&token),
 		}
-		.sign(&session.dpop_key()?, (self.clock)())?;
+		.sign(&session.dpop_key().await?, (self.clock)())
+		.await?;
 		if let Ok(response) = Request::get(probe.as_str())
 			.with_header_raw("Authorization", &format!("DPoP {token}"))
 			.with_header_raw("DPoP", &proof)
@@ -189,7 +263,8 @@ impl RequestAuth for AtprotoOAuth {
 				nonce: this.resource_nonce.get().as_deref(),
 				access_token: Some(&token),
 			}
-			.sign(&session.dpop_key()?, (this.clock)())?;
+			.sign(&session.dpop_key().await?, (this.clock)())
+			.await?;
 			request
 				.with_header_raw("Authorization", &format!("DPoP {token}"))
 				.with_header_raw("DPoP", &proof)
@@ -238,5 +313,22 @@ mod test {
 				.any(|scope| scope == format!("rpc:{method}?aud=*"))
 				.xpect_true();
 		}
+	}
+
+	/// A grant is for the one service it names.
+	#[beet_core::test]
+	fn grants_one_service() {
+		let service = RecordsClient::service("beetmania.beet.org");
+		let other = RecordsClient::service("other.example");
+		let scope = format!(
+			"atproto {}",
+			AtprotoOAuth::rpc_scope(&RecordsClient::GET_RECORD, &service)
+		);
+		scope.as_str().xpect_eq(
+			"atproto rpc:org.beet.records.getRecord?aud=did:web:beetmania.beet.org%23beet_records",
+		);
+		AtprotoOAuth::grants_rpc(&scope, &service).xpect_true();
+		AtprotoOAuth::grants_rpc(&scope, &other).xpect_false();
+		AtprotoOAuth::grants_rpc(AtprotoOAuth::SCOPE, &other).xpect_true();
 	}
 }

@@ -17,7 +17,7 @@ None of these are reasons to leave something unfixed, they are exactly the findi
 - "not a supported configuration" or "outside the recipe"
 - "only a warning"
 - "flaky, passed on rerun": a flake is a race, find it and fix it
-- "the toolchain or tool is missing": install it, through the machine's provisioning (`/home/pete/me/arch-config`'s `justfile`) so a fresh install gets it too
+- "the toolchain or tool is missing": install it, through the machine's provisioning (arch-config's `justfile`) so a fresh install gets it too
 
 The only things a report may leave standing are those that live outside every repo here and cannot be fixed from them: a third-party crate's future-incompat notice, host environment noise (a broken `~/.XCompose`), a step needing a password or physical hardware the session does not have. Each is named in the report with why it cannot be fixed here and the exact command or action that unblocks it.
 
@@ -35,7 +35,7 @@ run this skill to completion: `.agents/skills/test-examples/SKILL.md`
 
 ## 4. verify the downstream packages
 
-Every package in the `downstream-sync` skill's list (`.agents/skills/downstream-sync/SKILL.md`) builds on beet by path, so an upstream change can still break a downstream. Read each downstream's `AGENTS.md` header and manifest first, preserve its declared upstream checkout, and run its own test recipe (its `justfile` `test`, plus `build-wasm` where it has one). Each resolves beet as `../beet`, the checkout beside it, so in a runner it builds against the runner's beet clone. Never repoint a dependency or deploy `workspace_dir` merely to make this verification exercise another checkout. Fix failures upstream in the checkout the downstream owns when beet is at fault (a prelude name collision, an API narrowed below what a downstream consumes), and in the downstream when it has drifted from a deliberate beet change. A downstream's own uncommitted work is left in place and built on, never reverted.
+Every downstream beside this checkout (`grep -lE 'path *= *"\.\./beet"' ../*/Cargo.toml`) builds on beet by path, so an upstream change can still break a downstream. Read each downstream's `AGENTS.md` header and manifest first, preserve its declared upstream checkout, and run its own test recipe (its `justfile` `test`, plus `build-wasm` where it has one). Each resolves beet as `../beet`, the checkout beside it, so in a runner it builds against the runner's beet clone. Never repoint a dependency or deploy `workspace_dir` merely to make this verification exercise another checkout. Fix failures upstream in the checkout the downstream owns when beet is at fault (a prelude name collision, an API narrowed below what a downstream consumes), and in the downstream when it has drifted from a deliberate beet change. A downstream's own uncommitted work is left in place and built on, never reverted.
 
 Report the resolved upstream path and commit for each downstream, including whether that checkout has uncommitted changes, and distinguish it from the checkout tested in steps 1 to 3. A passing downstream suite against another checkout does not validate this checkout's changes: when those changes have not reached the declared upstream, report the operator tree sync and downstream rerun as an explicit verification prerequisite, not a failure to fix by rewriting paths or an already-passed check.
 

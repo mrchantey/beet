@@ -34,20 +34,26 @@ pub async fn update_until(
 /// count, sleeping briefly between frames. Use when the awaited condition
 /// depends on real time passing (eg a reconnect backoff or an external
 /// process), where `update_until`'s frame cap would burn out in milliseconds.
+///
+/// A frame held up past 100 ms counts as that long: whatever else shares the
+/// thread, ie the other tests of a suite, takes none of the time to wait.
 #[cfg(feature = "std")]
 pub async fn update_until_timeout(
 	app: &mut App,
 	mut cond: impl FnMut(&mut World) -> bool,
 	timeout: Duration,
 ) -> bool {
-	let started = Instant::now();
-	while started.elapsed() < timeout {
+	const MAX_FRAME: Duration = Duration::from_millis(100);
+	let mut waited = Duration::ZERO;
+	while waited < timeout {
+		let frame = Instant::now();
 		if cond(app.world_mut()) {
 			return true;
 		}
 		app.update();
 		AsyncRunner::tick(app.world()).await;
 		time_ext::sleep_millis(10).await;
+		waited += frame.elapsed().min(MAX_FRAME);
 	}
 	cond(app.world_mut())
 }
@@ -63,5 +69,32 @@ pub async fn update_frames(app: &mut App, frames: usize) {
 	for _ in 0..frames {
 		app.update();
 		AsyncRunner::tick(app.world()).await;
+	}
+}
+
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
+mod test {
+	use super::*;
+
+	/// REGRESSION: a suite's other tests holding the thread past the timeout
+	/// ended the wait after one frame.
+	#[crate::test]
+	async fn a_held_thread_is_not_waited_for() {
+		const TIMEOUT: Duration = Duration::from_millis(500);
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin));
+		let mut frames = 0;
+		let wait = update_until_timeout(
+			&mut app,
+			|_| {
+				frames += 1;
+				frames > 3
+			},
+			TIMEOUT,
+		);
+		// polled as the wait first sleeps
+		let hold = async { std::thread::sleep(TIMEOUT + TIMEOUT / 5) };
+		futures_lite::future::zip(wait, hold).await.0.xpect_true();
 	}
 }

@@ -22,6 +22,29 @@ pub(super) async fn send_wasm(request: Request) -> Result<Response> {
 	into_response(res).await
 }
 
+impl Request {
+	/// Whether the host of `url` answers a page at all, though it tells it
+	/// nothing: what is left to ask of a request that failed, a browser
+	/// giving no reason, since one the host refuses other origins is sent
+	/// and answered all the same.
+	pub(crate) fn answers_a_page(
+		url: &str,
+	) -> impl Send + Future<Output = bool> {
+		let init = web_sys::RequestInit::new();
+		init.set_mode(web_sys::RequestMode::NoCors);
+		let request = web_sys::Request::new_with_str_and_init(url, &init);
+		// wasm is single threaded, so the js future never leaves its thread
+		send_wrapper::SendWrapper::new(async move {
+			let Ok(request) = request else {
+				return false;
+			};
+			wasm_bindgen_futures::JsFuture::from(global_fetch(&request))
+				.await
+				.is_ok()
+		})
+	}
+}
+
 fn into_request(req: Request) -> Result<web_sys::Request> {
 	if let PeerTrust::PinnedKey(pin) = &req.trust {
 		bevybail!(
@@ -58,8 +81,15 @@ fn into_request(req: Request) -> Result<web_sys::Request> {
 	let request =
 		web_sys::Request::new_with_str_and_init(&url, &init).map_jserr()?;
 
+	// a range is http's: asked for one of an extension's own file, Chromium
+	// answers the part as though it were the whole, a `200` naming no range
+	let has_ranges = request.url().starts_with("http");
+
 	// Set headers from our multimap
 	for (name, values) in parts.headers().iter_all() {
+		if name.eq_ignore_ascii_case("range") && !has_ranges {
+			continue;
+		}
 		for value in values {
 			request.headers().set(name, value).map_jserr()?;
 		}
@@ -115,12 +145,10 @@ async fn into_response(res: web_sys::Response) -> Result<Response> {
 		let mut bytes_vec = vec![0; array_buffer.length() as usize];
 		array_buffer.copy_to(&mut bytes_vec);
 		Body::Bytes(Bytes::from(bytes_vec))
-	} else {
+	} else if let Some(body) = res.body() {
 		// body is stream
 		use futures_lite::stream;
 		use web_sys::ReadableStreamDefaultReader;
-		let body = res.body().ok_or_else(|| bevyhow!("No body"))?;
-
 		let reader: ReadableStreamDefaultReader =
 			body.get_reader().dyn_into().unwrap();
 
@@ -136,6 +164,9 @@ async fn into_response(res: web_sys::Response) -> Result<Response> {
 		});
 
 		Body::stream(byte_stream)
+	} else {
+		// a `HEAD`, a `204`, and whatever else a browser gives no body
+		Body::default()
 	};
 
 	Ok(Response::from_parts(parts, Bytes::new()).with_body(body))
@@ -329,5 +360,38 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("the connection is gone");
+	}
+
+	/// Only http answers a part of a file as one, so elsewhere the whole is
+	/// asked for.
+	#[beet_core::test]
+	fn asks_only_http_for_a_range() {
+		let range = |url: &str| {
+			Request::get(url)
+				.with_header_raw("range", "bytes=0-0")
+				.xmap(into_request)
+				.unwrap()
+				.headers()
+				.get("range")
+				.unwrap()
+		};
+		range("https://example.com/file").xpect_eq(Some("bytes=0-0".into()));
+		range("chrome-extension://example/file").xpect_none();
+	}
+
+	/// Firefox gives a `HEAD` of an extension's own file no body at all, where
+	/// others give an empty one.
+	#[beet_core::test]
+	async fn reads_a_response_with_no_body() {
+		web_sys::Response::new()
+			.unwrap()
+			.xmap(into_response)
+			.await
+			.unwrap()
+			.bytes()
+			.await
+			.unwrap()
+			.is_empty()
+			.xpect_true();
 	}
 }

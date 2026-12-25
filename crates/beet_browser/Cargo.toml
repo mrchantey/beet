@@ -1,0 +1,44 @@
+[package]
+name = "beet_browser"
+version = { workspace = true }
+edition = { workspace = true }
+description = "Beet as a browser extension: a person's own browser, worked from inside"
+documentation = "https://docs.rs/beet_browser"
+homepage = { workspace = true }
+repository = { workspace = true }
+license = { workspace = true }
+keywords = { workspace = true }
+categories = { workspace = true }
+
+[lib]
+harness = false
+
+[features]
+default = []
+# The build of a package's extension, a folder a browser loads: native, since it
+# runs cargo.
+build = ["dep:beet_infra", "beet_infra/deploy", "beet_scene/compile"]
+# `<PageSuite/>`, the providers' conformance suite run inside an extension.
+testing = ["beet_core/testing", "beet_net/testing"]
+# Builds the suite's extension and runs it in each browser
+# (`just test-extension`).
+webdriver = ["build", "testing", "beet_net/webdriver", "beet_net/server"]
+
+[dependencies]
+beet_core = { workspace = true, features = ["std", "json"] }
+beet_net = { workspace = true, features = ["std", "json", "page"] }
+beet_scene = { workspace = true, features = ["std", "json"] }
+bevy = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+beet_infra = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+send_wrapper = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = ["Url", "console"] }
+
+[dev-dependencies]
+beet_core = { workspace = true, features = ["testing"] }

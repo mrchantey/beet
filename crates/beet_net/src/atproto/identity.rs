@@ -29,22 +29,31 @@ impl DidResolver {
 	pub const PLC_DIRECTORY: &'static str = "https://plc.directory";
 
 	/// The document `did` resolves to.
+	///
+	/// ## Errors
+	/// Errors where it does not answer, with a [`ProviderLack`] where its host
+	/// answers no page, ie a `did:web`'s own.
 	pub async fn resolve(&self, did: &Did) -> Result<DidDocument> {
 		let url = match did.method() {
 			DidMethod::Plc => format!("{}/{did}", self.plc_directory),
-			DidMethod::Web => format!(
-				"https://{}/.well-known/did.json",
-				did.identifier().replace("%3A", ":")
-			),
+			DidMethod::Web => {
+				let url = format!(
+					"https://{}/.well-known/did.json",
+					did.identifier().replace("%3A", ":")
+				);
+				// whoever named the did chose where this asks
+				Outbound::of(&self.plc_directory).check(&Url::parse(&url)?)?;
+				url
+			}
 		};
-		let document = Request::get(url)
-			.send()
-			.await?
-			.into_result()
+		let request = Request::get(url.as_str()).with_bounds(Outbound::NAMED);
+		let response = ProviderLack::send(Outbound::bounded(request)).await?;
+		let document = Outbound::answered(&url, response)
 			.await
 			.map_err(|err| bevyhow!("resolving {did}: {err}"))?
-			.json::<DidDocument>()
-			.await?;
+			.xmap(|answer| {
+				MediaType::Json.deserialize::<DidDocument>(&answer)
+			})?;
 		if document.id != *did {
 			bevybail!(
 				"resolving {did} answered the document of {}",
@@ -77,14 +86,49 @@ pub struct DidDocument {
 pub struct VerificationMethod {
 	/// The key's id, `<did>#atproto` or `<did>#atproto_kem`.
 	pub id: SmolStr,
-	/// The key type, `Multikey`.
+	/// The key type, `Multikey` but in a document from before it, whose type
+	/// names the curve.
 	#[serde(rename = "type")]
 	pub r#type: SmolStr,
 	/// The did controlling the key, the document's own.
 	pub controller: SmolStr,
-	/// The public key, a multibase multikey.
+	/// The public key, a multibase multikey, else the bare point where the
+	/// type names the curve.
 	#[serde(rename = "publicKeyMultibase")]
 	pub public_key_multibase: SmolStr,
+}
+
+impl VerificationMethod {
+	/// The key, whichever way the document spells it.
+	///
+	/// ## Errors
+	/// Errors where it is no key of a curve atproto signs with.
+	pub fn key(&self) -> Result<AccountKey> {
+		let multibase = self.public_key_multibase.as_str();
+		let point = || {
+			multibase
+				.strip_prefix('z')
+				.ok_or_else(|| bevyhow!("a key is base58btc, prefixed `z`"))
+				.and_then(DidKey::base58_decode)
+		};
+		match self.r#type.as_str() {
+			"EcdsaSecp256k1VerificationKey2019" => {
+				k256::PublicKey::from_sec1_bytes(&point()?)
+					.map(AccountKey::K256)
+					.map_err(|_| {
+						bevyhow!("`{multibase}` is not a point on secp256k1")
+					})
+			}
+			"EcdsaSecp256r1VerificationKey2019" => {
+				p256::PublicKey::from_sec1_bytes(&point()?)
+					.map(AccountKey::P256)
+					.map_err(|_| {
+						bevyhow!("`{multibase}` is not a point on P-256")
+					})
+			}
+			_ => AccountKey::from_multibase(multibase),
+		}
+	}
 }
 
 /// One service a did document names.
@@ -134,9 +178,7 @@ impl DidDocument {
 					self.id
 				)
 			})?
-			.public_key_multibase
-			.as_str()
-			.xmap(AccountKey::from_multibase)
+			.key()
 	}
 
 	/// The account's `#atproto_kem` key: the P-256 key a space's syncer
@@ -157,9 +199,30 @@ impl DidDocument {
 					self.id
 				)
 			})?
-			.public_key_multibase
-			.as_str()
-			.xmap(DidKey::from_multibase)
+			.key()?
+			.xmap(|key| match key {
+				AccountKey::P256(key) => DidKey::new(key).xok(),
+				AccountKey::K256(_) => bevybail!(
+					"the `#atproto_kem` key of {} is no P-256 key",
+					self.id
+				),
+			})
+	}
+
+	/// Refuse a `handle` that resolves to this account though the account
+	/// claims another, or none: either alone may be anybody's word, so a name
+	/// is an account's only where both agree.
+	pub fn check_handle(&self, handle: &str) -> Result {
+		match self.handle() {
+			Some(claimed) if claimed.eq_ignore_ascii_case(handle) => OK,
+			claimed => bevybail!(
+				"@{handle} points at {}, which goes by {}",
+				self.id,
+				claimed
+					.map(|claimed| format!("@{claimed}"))
+					.unwrap_or_else(|| "no handle".into())
+			),
+		}
 	}
 
 	/// The handle this account claims, ie `beetlover.beet.org`.
@@ -179,9 +242,18 @@ impl DidDocument {
 pub enum HandleResolver {
 	/// The walk every resolver makes, with no service between: the
 	/// `_atproto.<handle>` TXT record over DNS-over-HTTPS at `doh`, else the
-	/// handle's `https://<handle>/.well-known/atproto-did`. Works wherever an
-	/// http request does, a browser included.
+	/// handle's `https://<handle>/.well-known/atproto-did`.
 	Direct {
+		/// A DNS-over-HTTPS endpoint answering `application/dns-json`.
+		doh: SmolStr,
+	},
+	/// The walk a browser can make, every host it asks found from the handle
+	/// itself: [`Direct`](Self::Direct)'s two, then, since a page reads the
+	/// `/.well-known` of no host that does not allow it, the provider that
+	/// lent the handle, whose `resolveHandle` answers any page. A provider
+	/// lends the names beneath its own, so it is at the handle or at its
+	/// parent, `pds.example` for `alice.pds.example`.
+	Browser {
 		/// A DNS-over-HTTPS endpoint answering `application/dns-json`.
 		doh: SmolStr,
 	},
@@ -193,11 +265,19 @@ pub enum HandleResolver {
 	},
 }
 
+/// The [`Browser`](HandleResolver::Browser) walk in one, else the
+/// [`Direct`](HandleResolver::Direct).
 impl Default for HandleResolver {
 	fn default() -> Self {
-		Self::Direct {
-			doh: SmolStr::new_static(DohResolver::CLOUDFLARE),
+		let doh = SmolStr::new_static(DohResolver::CLOUDFLARE);
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+				if js_runtime::environment().is_browser() {
+					return Self::Browser { doh };
+				}
+			}
 		}
+		Self::Direct { doh }
 	}
 }
 
@@ -210,12 +290,75 @@ impl HandleResolver {
 	/// The did `handle` resolves to; a handle nothing points at is an error
 	/// rather than an empty answer.
 	pub async fn resolve(&self, handle: &str) -> Result<Did> {
-		let handle = handle.trim_start_matches('@').to_ascii_lowercase();
+		let handle = Self::normal(handle)?;
 		match self {
-			Self::Service { host } => Request::get(format!(
-				"{host}/xrpc/com.atproto.identity.resolveHandle"
-			))
-			.with_param("handle", &handle)
+			Self::Service { host } => Self::ask(host, &handle).await,
+			Self::Browser { doh } => Self::walk(doh, &handle).await,
+			Self::Direct { doh } => match Self::record(doh, &handle).await? {
+				Some(did) => did.xok(),
+				None => Self::well_known(&handle, Outbound::of(doh)).await,
+			},
+		}
+	}
+
+	/// See [`HandleResolver::Browser`].
+	///
+	/// ## Errors
+	/// Errors naming each place asked and what it answered, and the way in
+	/// that needs none of them.
+	async fn walk(doh: &SmolStr, handle: &str) -> Result<Did> {
+		let mut refusals = Vec::new();
+		match Self::record(doh, handle).await {
+			Ok(Some(did)) => return Ok(did),
+			Ok(None) => {
+				refusals.push(format!("`_atproto.{handle}` holds no record"));
+			}
+			Err(err) => refusals.push(err.to_string()),
+		}
+		match Self::well_known(handle, Outbound::of(doh)).await {
+			Ok(did) => return Ok(did),
+			Err(err) => refusals.push(err.to_string()),
+		}
+		for host in Self::lenders(handle) {
+			match Self::ask(&format!("https://{host}"), handle).await {
+				Ok(did) => return Ok(did),
+				Err(err) => refusals.push(err.to_string()),
+			}
+		}
+		bevybail!(
+			"@{handle} was not found from this page: its host may not let a \
+			 page read `/.well-known/atproto-did`, which an \
+			 `_atproto.{handle}` TXT record needs no leave for. The account's \
+			 did signs in without its handle. Asked: {}",
+			refusals.join("; ")
+		)
+	}
+
+	/// The hosts a provider that lent `handle` may be at: the handle's own,
+	/// which a provider's wildcard answers, and the name it is beneath, never
+	/// a top level domain.
+	fn lenders(handle: &str) -> Vec<&str> {
+		core::iter::once(handle)
+			.chain(
+				handle
+					.split_once('.')
+					.map(|(_, parent)| parent)
+					.filter(|parent| parent.contains('.')),
+			)
+			.collect()
+	}
+
+	/// The did the handle's TXT record names, `None` where it has none.
+	async fn record(doh: &SmolStr, handle: &str) -> Result<Option<Did>> {
+		DohResolver::new(doh.clone())
+			.did_record(&format!("_atproto.{handle}"))
+			.await
+	}
+
+	/// The did the service at `host` resolves the handle to.
+	async fn ask(host: &str, handle: &str) -> Result<Did> {
+		Request::get(format!("{host}/xrpc/com.atproto.identity.resolveHandle"))
+			.with_param("handle", handle)
 			.send()
 			.await?
 			.into_result()
@@ -226,34 +369,50 @@ impl HandleResolver {
 			.json::<ResolveHandleResponse>()
 			.await?
 			.did
-			.xok(),
-			Self::Direct { doh } => match DohResolver::new(doh.clone())
-				.did_record(&format!("_atproto.{handle}"))
-				.await?
-			{
-				Some(did) => did.xok(),
-				None => Self::well_known(&handle).await,
-			},
+			.xok()
+	}
+
+	/// `handle` as every resolver spells it, lowercase and with no `@`.
+	///
+	/// ## Errors
+	/// Errors where it is no handle, ie an address.
+	pub fn normal(handle: &str) -> Result<SmolStr> {
+		let handle = handle.trim_start_matches('@').to_ascii_lowercase();
+		let labels = handle.split('.').collect::<Vec<_>>();
+		let valid = handle.len() <= 253
+			&& labels.len() > 1
+			&& labels.iter().all(|label| {
+				(1..=63).contains(&label.len())
+					&& !label.starts_with('-')
+					&& !label.ends_with('-')
+					&& label.bytes().all(|byte| {
+						byte.is_ascii_alphanumeric() || byte == b'-'
+					})
+			}) && labels.last().is_some_and(|label| {
+			label.starts_with(|char: char| char.is_ascii_alphabetic())
+		});
+		match valid {
+			true => SmolStr::from(handle).xok(),
+			false => Err(PdsRefusal::new(
+				"InvalidHandle",
+				format!("`{handle}` is no handle"),
+			)
+			.into()),
 		}
 	}
 
 	/// The did the handle's own host serves.
-	async fn well_known(handle: &str) -> Result<Did> {
-		let body =
-			Request::get(format!("https://{handle}/.well-known/atproto-did"))
-				.send()
-				.await?
-				.into_result()
-				.await
-				.map_err(|err| {
-					bevyhow!(
-						"@{handle} does not resolve: no `_atproto.{handle}` TXT \
-				 record and no `/.well-known/atproto-did`: {err}"
-					)
-				})?
-				.text()
-				.await?;
-		Did::parse(body.trim()).map_err(|err| {
+	async fn well_known(handle: &str, outbound: Outbound) -> Result<Did> {
+		let body = outbound
+			.follow(&format!("https://{handle}/.well-known/atproto-did"))
+			.await
+			.map_err(|err| {
+				bevyhow!(
+					"@{handle} does not resolve: no `_atproto.{handle}` TXT \
+					 record and no `/.well-known/atproto-did`: {err}"
+				)
+			})?;
+		Did::parse(String::from_utf8_lossy(&body).trim()).map_err(|err| {
 			bevyhow!(
 				"@{handle} does not resolve: no `_atproto.{handle}` TXT \
 				 record, and `/.well-known/atproto-did` answers no did: {err}"
@@ -305,6 +464,7 @@ impl DohResolver {
 			.with_param("name", name)
 			.with_param("type", "TXT")
 			.with_header_raw("accept", "application/dns-json")
+			.xmap(Outbound::bounded)
 			.send()
 			.await?
 			.into_result()
@@ -350,6 +510,16 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
+	/// A lent handle is asked of the handle's own host and the name it is
+	/// beneath, never of a whole top level domain.
+	#[beet_core::test]
+	fn finds_a_lender_from_a_handle() {
+		HandleResolver::lenders("alice.pds.example")
+			.xpect_eq(vec!["alice.pds.example", "pds.example"]);
+		HandleResolver::lenders("alice.example")
+			.xpect_eq(vec!["alice.example"]);
+	}
+
 	/// Pete's did document as the PLC directory answered it.
 	#[beet_core::test]
 	fn reads_a_did_document() {
@@ -362,5 +532,61 @@ mod test {
 			.unwrap()
 			.xpect_eq("https://cordyceps.us-west.host.bsky.network");
 		document.handle().xpect_eq(Some("beetlover.beet.org"));
+		document.check_handle("Beetlover.beet.org").unwrap();
+		document
+			.check_handle("another.beet.org")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("goes by @beetlover.beet.org");
+	}
+
+	/// A document from before multikeys names its keys' curves in their types
+	/// and holds the bare points, the same keys either way.
+	#[beet_core::test]
+	fn reads_keys_from_before_multikeys() {
+		let method = |id: &str, r#type: &str, key: &str| VerificationMethod {
+			id: id.into(),
+			r#type: r#type.into(),
+			controller: default(),
+			public_key_multibase: key.into(),
+		};
+		let old = "EcdsaSecp256r1VerificationKey2019";
+		let document = DidDocument {
+			id: Did::parse("did:plc:alp5fupg2ayndmljo3xrfxav").unwrap(),
+			also_known_as: Vec::new(),
+			verification_method: vec![
+				method(
+					"#atproto",
+					old,
+					"zRSmwTYgYZfchTtdD5488hasBMzsp1aur5qzumyHrJi5oLgKUacDZQYMVtHWPtGNTgPU7BnDpdDLSjBm2zGF66yVs",
+				),
+				method(
+					"#atproto_kem",
+					old,
+					"zS3kyTS3ugeJF28UNnwqJrNFG7CfhPniQwi9ha8x9GTWdT8kChaNviFbEoCZKQWGT29RJmRNrktMdE6XUdA2boCqG",
+				),
+			],
+			service: Vec::new(),
+		};
+		document.signing_key().unwrap().xpect_eq(
+			AccountKey::parse(
+				"did:key:zDnaedoMaZubAhSHvcMWwKrCQ4XAimw58eAFWrp9v2GJm5Sao",
+			)
+			.unwrap(),
+		);
+		document.kem_key().unwrap().xpect_eq(
+			DidKey::parse(
+				"did:key:zDnaey4SHiUhS7FA3BqSx7dZ71yfPnaJPuSDWMkfgqagUNV1q",
+			)
+			.unwrap(),
+		);
+		let k256 = "zRPGg5mtVANez96SLkcvKatw1fSwM6XmeMejN9E1pXqUoYxoqefiF6BSjRVaCchY54Dq2yWaKzBsy6KFiYoSvkBNQ";
+		method("#atproto", "EcdsaSecp256k1VerificationKey2019", k256)
+			.key()
+			.unwrap()
+			.alg()
+			.xpect_eq("ES256K");
+		// the other curve holds no such point
+		method("#atproto", old, k256).key().unwrap_err();
 	}
 }

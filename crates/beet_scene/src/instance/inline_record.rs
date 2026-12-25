@@ -174,7 +174,7 @@ impl LayeredRecord {
 			loaded: false,
 			stored: None,
 		});
-		Loading::hold(&mut entity_mut);
+		Loading::hold::<LayeredRecord>(&mut entity_mut);
 		world.entity_mut(entity).run_async_local(
 			async move |entity: AsyncEntity| -> Result {
 				let read = async {
@@ -194,7 +194,7 @@ impl LayeredRecord {
 							Err(failure) => Self::fail(world, entity, failure),
 						}
 						if let Ok(mut entity) = world.get_entity_mut(entity) {
-							Loading::release(&mut entity);
+							Loading::release::<LayeredRecord>(&mut entity);
 						}
 					})
 					.await

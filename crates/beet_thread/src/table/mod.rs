@@ -373,8 +373,8 @@
 //!   action runs, and that is the whole of turn taking; a thread with no
 //!   behavior takes posts from whoever is present. A person's turn
 //!   ([`UserInput`](crate::prelude::UserInput)) is a wait on the records: on
-//!   an actor it passes once the last word is theirs, and on an entity that
-//!   is no actor once any person's words are unread.
+//!   an actor it passes once the last word is theirs and complete, and on an
+//!   entity that is no actor once any person's words are unread.
 //! - **Open turn.** An agent's turn from its model call to its last tool's
 //!   answer, waiting on a permission included
 //!   ([`ThreadWindows::turn_open`]).

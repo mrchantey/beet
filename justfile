@@ -331,7 +331,7 @@ snap *args:
 #   cargo +nightly test -p beet_core --test test_test --features custom_test_frameworks
 
 # Native test crate sets.
-_core-pkgs := "beet_core_shared beet_core_macros beet_async beet_av beet_core beet_infra beet_net beet_ui beet_scene beet_router beet_thread beet_action beet_vector beet_factory"
+_core-pkgs := "beet_core_shared beet_core_macros beet_async beet_av beet_core beet_infra beet_net beet_ui beet_scene beet_router beet_thread beet_action beet_vector beet_browser beet_factory"
 
 # Wasm test crate sets. beet_infra runs its config/definition tests under deno
 # like everywhere else: its work-dir test helper has a wasm arm, and only the two
@@ -429,6 +429,10 @@ _test-pkgs-wasm pkgs *args:
 # section". `sqlite-wasm-rs` 0.6 drops `strtod` from the shim, which fixes it;
 # `rusqlite`'s master already widened its range to allow 0.6, so this recipe
 # folds back into the one above on its next release.
+test-wasm-sqlite *args:
+	{{ _wasm-test }} -p beet_net --lib \
+		--features beet_net/std,beet_net/json,beet_net/sqlite {{ args }} -- {{ test-threads }}
+
 # The atproto suites that talk to the network: unauthenticated reads of real
 # accounts, and writes to the test org `beet_net`'s `atproto` module docs set
 # up, skipped with a note naming its secret when it is absent:
@@ -439,9 +443,64 @@ test-atproto-live *args:
 	cargo test -p beet_router --lib --features atproto,compile,vault,beet_net/fs,beet_net/rustls-tls {{ args }} -- --include-ignored --include '*publishes_to_a_live_repo*'
 	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*live_test*'
 
-test-wasm-sqlite *args:
-	{{ _wasm-test }} -p beet_net --lib \
-		--features beet_net/std,beet_net/json,beet_net/sqlite {{ args }} -- {{ test-threads }}
+# A PDS beet serves among servers beet did not write, Bluesky's PDS and relay and
+# the reference directory of dids, all on this machine: the relay reads it, an
+# account moves to Bluesky's server and back, and the suite beet's own passes
+# runs on theirs. Needs node and go.
+test-pds-peers *args:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	fixture=$PWD/crates/beet_router/tests/fixtures/pds_peers
+	dir=$PWD/target/pds-peers; data=$dir/data
+	rm -rf "$data"; mkdir -p "$data/relay" "$data/pds"
+	cp "$fixture"/* "$dir/"
+	(cd "$dir" && npm install --no-audit --no-fund)
+	# the relay as released, but for the guard keeping it off this machine's own
+	# addresses, where every server here is
+	indigo=$(cd / && go mod download -json github.com/bluesky-social/indigo@15c6a3782407eab263ca1f42b88a89ab829b18f3 | sed -n 's/.*"Dir": "\(.*\)",/\1/p')
+	rm -rf "$dir/indigo"; cp -r "$indigo" "$dir/indigo"; chmod -R u+w "$dir/indigo"
+	sed -i '/Control: *PublicOnlyControl,/d' "$dir/indigo/util/ssrf/ssrf.go"
+	(cd "$dir/indigo" && go build -o "$dir/relay-bin" ./cmd/relay)
+	trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+	node "$dir/servers.mjs" "$data/pds" > "$dir/servers.log" 2>&1 &
+	just _await-url http://localhost:2584
+	"$dir/relay-bin" --plc-host http://localhost:2582 --admin-password admin serve \
+		--db-url "sqlite://$data/relay/relay.sqlite" --persist-dir "$data/relay/persist" \
+		--allow-insecure-hosts --bind 127.0.0.1:2470 --metrics-listen 127.0.0.1:2471 \
+		> "$dir/relay.log" 2>&1 &
+	just _await-url http://localhost:2470
+	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored pds_peers
+
+# A PDS beet serves from a Worker, each account a Durable Object under
+# `wrangler dev`: the same suite, and a partition leaving its object for a SQLite
+# file and coming back by its rollup alone. Needs node, wrangler and
+# worker-build.
+test-pds-worker *args:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	fixtures=$PWD/crates/beet_router/tests/fixtures
+	dir=$PWD/target/pds-worker
+	rm -rf "$dir"; mkdir -p "$dir/data/pds"
+	cp "$fixtures"/pds_peers/* "$dir/"
+	(cd "$dir" && npm install --no-audit --no-fund)
+	worker-build --profile worker-release --no-opt crates/beet-cli -- --no-default-features --features cloudflare,sqlite,pds_host,beet/compile
+	export BEET_RUNTIME_KEY=$(openssl rand -hex 16 | tr 01 gh) WRANGLER_SEND_METRICS=false
+	config=(--config "$fixtures/pds_worker.jsonc" --persist-to "$dir/state")
+	wrangler r2 object put package/main.bsx --file "$fixtures/pds_worker.bsx" --local "${config[@]}"
+	trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+	node "$dir/servers.mjs" "$dir/data/pds" > "$dir/servers.log" 2>&1 &
+	just _await-url http://localhost:2584
+	wrangler dev --local --port 8787 "${config[@]}" \
+		--var "BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY" \
+		--var "PDS_SECRET:$(openssl rand -hex 32)" \
+		--var "PDS_ROTATION_KEY:$(openssl rand -hex 32)" \
+		> "$dir/worker.log" 2>&1 &
+	just _await-url http://127.0.0.1:8787
+	cargo test -p beet_router $(just _core-features beet_router) --lib {{ args }} -- --include-ignored pds_worker
+
+# Wait until something answers at `url`, whatever it says.
+_await-url url:
+	@for _ in $(seq 120); do curl -s -o /dev/null {{ url }} && exit 0; sleep 0.5; done; echo "nothing answers at {{ url }}" >&2; exit 1
 
 test-core *args:
 	just _test-pkgs "{{ _core-pkgs }}" {{ args }}
@@ -509,6 +568,7 @@ check-embedded:
 	# a scene's tags register the widget templates
 	check cargo check -p beet_ui $bare_metal --features template,scene
 	check cargo check -p beet_ui $bare_metal --features scripting,keyboard
+	check cargo check -p beet_vector $bare_metal --features chart
 	check cargo check -p beet_vector $bare_metal --features pixel
 	check cargo check -p beet_net $bare_metal --features sockets
 	check cargo check -p beet_net $bare_metal --features proxy
@@ -555,6 +615,13 @@ test-acceptance *args:
 		[ -n "$names" ] || continue
 		cargo test $names --features "$features" {{ args }} || exit 1
 	done
+
+# A browser extension passing the page suite, in Chromium and in Firefox: builds
+# `crates/beet_browser/tests/page_suite` into `target/extension/page-suite`, then
+# has each browser install and run it. Needs the test-browser PATH deps and
+# `wasm-opt`.
+test-extension *args:
+	cargo test -p beet_browser --features webdriver --lib {{ args }} -- --include-ignored --test-threads=1
 
 # Headless-chrome verification of the browser bootstrap: builds the runtimes,
 # serves them at pages naming an entry through `<Wasm package entry>` and reads
@@ -631,6 +698,7 @@ test-browser *args:
 	just _test-island-browser {{ args }}
 	just build-wasm-records
 	just _test-records-browser {{ args }}
+	just test-sign-in-browser {{ args }}
 	just build-wasm-site
 	just _test-site-browser {{ args }}
 
@@ -713,7 +781,7 @@ _test-live-reload-browser *args:
 # every case compiles the one `site/` directory, and a compile retires the
 # blobs its own record no longer names.
 test-site *args:
-	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster" {{ args }} -- --test-threads=1
+	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster vector_chart" {{ args }} -- --test-threads=1
 
 # beet.org on both surfaces: build the site's runtime, then every shared case
 # in a terminal and in a tab booting it, beside the tab's own: the counter's
@@ -727,7 +795,7 @@ test-site-browser *args:
 
 _test-site-browser *args:
 	just beet-site site/assets
-	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster" {{ args }} -- --include-ignored --test-threads=1
+	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo sqlite vector_static_player vector_raster vector_chart" {{ args }} -- --include-ignored --test-threads=1
 
 # The todo list's six cases in an in-process terminal.
 test-dynamic-view *args:
@@ -755,6 +823,15 @@ test-records-browser *args:
 
 _test-records-browser *args:
 	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
+
+# A site's user signed in from its pages: build the fixture's runtime, then each
+# case in Chromium and in Firefox (`firefox` and `geckodriver` on the PATH).
+test-sign-in-browser *args:
+	just build-runtimes tests/sign_in
+	just _test-sign-in-browser {{ args }}
+
+_test-sign-in-browser *args:
+	cargo test --test sign_in --features "{{ _surface-features }} quickjs pds_host" {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the browser
 # fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate

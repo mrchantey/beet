@@ -14,9 +14,30 @@ use bevy::time::TimePlugin;
 #[cfg(feature = "testing")]
 fn tests_app(tests: Vec<TestDescAndFn>) -> App {
 	let mut app = App::new();
-	app.add_plugins((MinimalPlugins, AppExitPlugin, TestPlugin))
+	app.add_plugins((SuitePlugins, AppExitPlugin, TestPlugin))
 		.spawn((TestRunnerConfig::from_env(), tests_bundle(tests)));
 	app
+}
+
+/// [`MinimalPlugins`] with the task pools a sixteen core machine gives itself,
+/// however few this one has.
+///
+/// The pools are the process's, shared by every test in flight and every
+/// server one leaves running. By default a four core machine has one IO
+/// thread, and whichever test computes on it stops every other test's sockets.
+#[cfg(any(feature = "testing", feature = "custom_test_frameworks"))]
+struct SuitePlugins;
+
+#[cfg(any(feature = "testing", feature = "custom_test_frameworks"))]
+impl PluginGroup for SuitePlugins {
+	fn build(self) -> bevy::app::PluginGroupBuilder {
+		MinimalPlugins.set(TaskPoolPlugin {
+			task_pool_options: bevy::app::TaskPoolOptions {
+				min_total_threads: 16,
+				..default()
+			},
+		})
+	}
 }
 
 // On wasm the linker only calls `__wasm_call_ctors` from exported functions
@@ -70,7 +91,7 @@ pub fn test_runner(tests: &[&TestDescAndFn]) {
 #[cfg(feature = "custom_test_frameworks")]
 pub fn libtest_runner(tests: &[&test::TestDescAndFn]) {
 	let mut app = App::new();
-	app.add_plugins((MinimalPlugins, AppExitPlugin, TestPlugin))
+	app.add_plugins((SuitePlugins, AppExitPlugin, TestPlugin))
 		.spawn((TestRunnerConfig::from_env(), tests_bundle_borrowed(tests)));
 	app.run();
 }

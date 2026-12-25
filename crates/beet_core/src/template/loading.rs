@@ -1,6 +1,7 @@
 //! [`Loading`]: the mark on an entity whose content is still arriving, the
 //! one signal a surface and a settle wait on.
 use crate::prelude::*;
+use core::any::TypeId;
 
 /// Marks an entity whose content is still arriving: a scene blob, a
 /// document blob, a document naming a located schema, a record its url or
@@ -59,22 +60,36 @@ impl Loading {
 		}
 	}
 
-	/// Hold `entity` [`Loading`] until [`release`](Self::release), past its
-	/// own reader's clear, once however often asked.
-	pub fn hold(entity: &mut EntityWorldMut) {
-		if entity.contains::<LoadingHold>() {
+	/// Hold `entity` [`Loading`] for `Holder` until its
+	/// [`release`](Self::release), past its own reader's clear, once however
+	/// often `Holder` asks.
+	pub fn hold<Holder: 'static>(entity: &mut EntityWorldMut) {
+		let holder = TypeId::of::<Holder>();
+		if let Some(mut hold) = entity.get_mut::<LoadingHold>() {
+			hold.holders.insert(holder);
 			return;
 		}
 		let marked = !entity.contains::<Loading>();
 		if marked {
 			entity.insert(Loading::Pending);
 		}
-		entity.insert(LoadingHold { marked });
+		entity.insert(LoadingHold {
+			marked,
+			holders: HashSet::from_iter([holder]),
+		});
 	}
 
-	/// End the [`hold`](Self::hold) on `entity`, the mark removed where no
-	/// reader of its own is left in flight or waiting.
-	pub fn release(entity: &mut EntityWorldMut) {
+	/// End the [`hold`](Self::hold) of `Holder` on `entity`, the mark removed
+	/// where no other holds it and no reader of its own is left in flight or
+	/// waiting.
+	pub fn release<Holder: 'static>(entity: &mut EntityWorldMut) {
+		let Some(mut hold) = entity.get_mut::<LoadingHold>() else {
+			return;
+		};
+		hold.holders.remove(&TypeId::of::<Holder>());
+		if !hold.holders.is_empty() {
+			return;
+		}
 		let Some(hold) = entity.take::<LoadingHold>() else {
 			return;
 		};
@@ -84,20 +99,38 @@ impl Loading {
 	}
 }
 
-/// Holds an entity [`Loading`] for a second reader of it, ie a record
+/// Holds an entity [`Loading`] for the other readers of it, ie a record
 /// reading its layers over the document a seed reader just landed, so the
 /// first reader's clear leaves it [`Pending`](Loading::Pending) until the
-/// hold's [`release`](Loading::release). One holder at a time.
-#[derive(Debug, Clone, Copy, Component)]
+/// last hold's [`release`](Loading::release).
+#[derive(Debug, Clone, Component)]
 pub struct LoadingHold {
 	/// Whether the mark is the hold's own to remove: it set it, or the
 	/// entity's own reader cleared it while held.
 	marked: bool,
+	/// The type of each reader holding it.
+	holders: HashSet<TypeId>,
 }
 
 #[cfg(test)]
 mod test {
 	use super::*;
+
+	struct First;
+	struct Second;
+
+	/// Each holder's release leaves the mark to the others.
+	#[crate::test]
+	fn a_hold_outlasts_anothers_release() {
+		let mut world = World::new();
+		let mut held = world.spawn_empty();
+		Loading::hold::<First>(&mut held);
+		Loading::hold::<Second>(&mut held);
+		Loading::release::<First>(&mut held);
+		held.contains::<Loading>().xpect_true();
+		Loading::release::<Second>(&mut held);
+		held.contains::<Loading>().xpect_false();
+	}
 
 	/// A hold keeps the mark past its reader's clear, its release removing
 	/// it, and leaves a reader still waiting alone.
@@ -105,22 +138,22 @@ mod test {
 	fn a_hold_outlasts_its_readers_clear() {
 		let mut world = World::new();
 		let mut read = world.spawn(Loading::InFlight);
-		Loading::hold(&mut read);
+		Loading::hold::<First>(&mut read);
 		Loading::clear_on(&mut read);
 		read.get::<Loading>().xpect_eq(Some(&Loading::Pending));
-		Loading::release(&mut read);
+		Loading::release::<First>(&mut read);
 		read.contains::<Loading>().xpect_false();
 
 		let mut held = world.spawn_empty();
-		Loading::hold(&mut held);
-		Loading::hold(&mut held);
+		Loading::hold::<First>(&mut held);
+		Loading::hold::<First>(&mut held);
 		held.get::<Loading>().xpect_eq(Some(&Loading::Pending));
-		Loading::release(&mut held);
+		Loading::release::<First>(&mut held);
 		held.contains::<Loading>().xpect_false();
 
 		let mut waiting = world.spawn(Loading::Pending);
-		Loading::hold(&mut waiting);
-		Loading::release(&mut waiting);
+		Loading::hold::<First>(&mut waiting);
+		Loading::release::<First>(&mut waiting);
 		waiting.get::<Loading>().xpect_eq(Some(&Loading::Pending));
 	}
 }

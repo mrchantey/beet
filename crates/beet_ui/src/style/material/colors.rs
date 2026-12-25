@@ -60,6 +60,15 @@ pub(crate) fn token_map() -> CssTokenMap {
     .insert(Background)
     .insert(OnBackground)
 
+    .insert(Category1)
+    .insert(Category2)
+    .insert(Category3)
+    .insert(Category4)
+    .insert(Category5)
+    .insert(Category6)
+    .insert(Category7)
+    .insert(Category8)
+
     .insert(Shadow)
     .insert(Scrim)
     .insert(HoverSurface)
@@ -143,6 +152,22 @@ css_variable!(InverseOnSurface, Color);
 
 css_variable!(Background, Color);
 css_variable!(OnBackground, Color);
+
+// ── Category ──────────────────────────────────────────────────────────────────
+
+// The colors telling kinds of thing apart, a chart's series or a graph's
+// nodes, given in this order and never repeated: each is apart from the one
+// before it to a person with any common color blindness, on a light surface
+// and a dark one. Not every one stands 3:1 from the surface, so what wears one
+// is also named or shaped.
+css_variable!(Category1, Color);
+css_variable!(Category2, Color);
+css_variable!(Category3, Color);
+css_variable!(Category4, Color);
+css_variable!(Category5, Color);
+css_variable!(Category6, Color);
+css_variable!(Category7, Color);
+css_variable!(Category8, Color);
 
 // ── Misc ──────────────────────────────────────────────────────────────────────
 

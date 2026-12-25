@@ -112,6 +112,10 @@ pub(crate) fn measure_node(
 		Display::Table => {
 			measure_table(node, query, content_available, surface)
 		}
+		// a picture drawn in cells fills its column, as tall as it was drawn
+		_ if let Some(drawing) = node.cell_drawing() => {
+			UVec2::new(content_available.x, drawing.rows)
+		}
 		// a kitty-graphics raster occupies its scaled cell rect, an explicit
 		// `width`/`height` constraining it (a missing axis follows the
 		// aspect); the marker alt text presents only when no raster attached.

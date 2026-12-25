@@ -20,6 +20,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::tasks::futures_lite::StreamExt;
 use bytes::Bytes;
+use core::ops::Range;
 use core::pin::Pin;
 use futures_core::Stream;
 #[cfg(target_arch = "wasm32")]
@@ -280,6 +281,26 @@ impl Body {
 			buffer.extend_from_slice(&chunk);
 		}
 		buffer.freeze().xok()
+	}
+
+	/// The bytes of `range` alone, less where the body ends first: the rest is
+	/// let go as it arrives, and nothing past the range is read.
+	pub async fn into_range(mut self, range: Range<u64>) -> Result<Bytes> {
+		if let Body::Bytes(bytes) = &self {
+			return WholeFiles::cut(bytes, range).xok();
+		}
+		let mut kept = bytes::BytesMut::new();
+		let mut offset = 0;
+		while offset < range.end
+			&& let Some(chunk) = self.next().await?
+		{
+			kept.extend_from_slice(&WholeFiles::cut(
+				&chunk,
+				range.start.saturating_sub(offset)..range.end - offset,
+			));
+			offset += chunk.len() as u64;
+		}
+		kept.freeze().xok()
 	}
 
 	/// Consumes the body and returns the content as a UTF-8 string.

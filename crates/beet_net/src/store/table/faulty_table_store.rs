@@ -40,6 +40,9 @@ pub struct FaultyTableStore {
 	/// What a read or a batch passes through, see
 	/// [`hold`](FaultyTableStore::hold).
 	gate: Arc<async_lock::RwLock<()>>,
+	/// The writes left before the machine stops, see
+	/// [`stop_after`](FaultyTableStore::stop_after).
+	writes_left: Arc<AtomicUsize>,
 }
 
 /// An operation of a [`TableProvider`] a [`FaultyTableStore`] can fail.
@@ -99,7 +102,21 @@ impl FaultyTableStore {
 			calls: default(),
 			spared: default(),
 			gate: default(),
+			writes_left: Arc::new(AtomicUsize::new(usize::MAX)),
 		}
+	}
+
+	/// Land `writes` more puts, removals and batches, then fail every
+	/// operation, reads among them, as a machine stopped there would: for a
+	/// test stopping a caller at each step it takes.
+	pub fn stop_after(self, writes: usize) -> Self {
+		self.writes_left.store(writes, Ordering::SeqCst);
+		self
+	}
+
+	/// Whether [`stop_after`](Self::stop_after)'s writes are spent.
+	pub fn is_stopped(&self) -> bool {
+		self.writes_left.load(Ordering::SeqCst) == 0
 	}
 
 	/// Fail `op` with `fault` from now on.
@@ -129,8 +146,8 @@ impl FaultyTableStore {
 		self.spared[op as usize].store(0, Ordering::SeqCst);
 	}
 
-	/// Keep every [`TableOp::Get`] and [`TableOp::Apply`] waiting until the
-	/// guard drops, in every clone: for a test acting while a read or a write
+	/// Keep every [`TableOp::Get`], [`TableOp::Scan`] of a table's rows and
+	/// [`TableOp::Apply`] waiting until the guard drops, in every clone: for a test acting while a read or a write
 	/// is in flight.
 	///
 	/// # Panics
@@ -147,6 +164,14 @@ impl FaultyTableStore {
 	/// Count a call of `op`, answering its failure, if it has one, as a
 	/// conflict at `key` of `table` or the backend unreachable.
 	fn call(&self, op: TableOp, table: &str, key: &str) -> Option<BevyError> {
+		if self.is_stopped() {
+			return bevyhow!("faulty tables: the machine stopped").xsome();
+		}
+		if matches!(op, TableOp::Put | TableOp::Remove | TableOp::Apply)
+			&& self.writes_left.load(Ordering::SeqCst) != usize::MAX
+		{
+			self.writes_left.fetch_sub(1, Ordering::SeqCst);
+		}
 		let called = self.calls[op as usize].fetch_add(1, Ordering::SeqCst);
 		if called < self.spared[op as usize].load(Ordering::SeqCst) {
 			return None;
@@ -200,11 +225,17 @@ impl TableProvider for FaultyTableStore {
 			calls: self.calls.clone(),
 			spared: self.spared.clone(),
 			gate: self.gate.clone(),
+			writes_left: self.writes_left.clone(),
 		}))
 	}
 	fn supports(&self, capability: Capability) -> bool {
 		self.inner.supports(capability)
 	}
+	fn kept(&self) -> SendBoxedFuture<Result> { self.inner.provider().kept() }
+	fn compact(&self) -> SendBoxedFuture<Result> {
+		self.inner.provider().compact()
+	}
+	fn take(&self) -> SendBoxedFuture<Result> { self.inner.provider().take() }
 	fn get_row(
 		&self,
 		table: &TableSpec,
@@ -258,7 +289,13 @@ impl TableProvider for FaultyTableStore {
 	) -> SendBoxedFuture<Result<ScanPage>> {
 		match self.call(TableOp::Scan, &table.name, "") {
 			Some(err) => fail(err),
-			None => self.inner.provider().scan_rows(table, scan),
+			None => {
+				let (this, table) = (self.clone(), table.clone());
+				Box::pin(async move {
+					this.gate.read().await;
+					this.inner.provider().scan_rows(&table, scan).await
+				})
+			}
 		}
 	}
 	fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {

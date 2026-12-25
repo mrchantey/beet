@@ -108,7 +108,8 @@ pub enum SessionStore {
 	Nearest,
 	/// This machine's per-user store (`UserSecretStore`), outside every
 	/// checkout, so each machine signs in once and no worktree holds a
-	/// spent copy; the nearest store in a build without one, ie a browser.
+	/// spent copy, or this browser's (`BrowserSecretStore`); the nearest
+	/// store in a build with neither, ie a Worker's.
 	User,
 }
 
@@ -172,6 +173,11 @@ impl AtprotoAccountQuery<'_, '_> {
 				cfg_if! {
 					if #[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))] {
 						SecretStore::new(crate::prelude::UserSecretStore::default())
+					} else if #[cfg(all(feature = "json", feature = "std", target_arch = "wasm32"))] {
+						match js_runtime::environment().is_browser() {
+							true => SecretStore::new(crate::prelude::BrowserSecretStore::default()),
+							false => self.store(entity),
+						}
 					} else {
 						self.store(entity)
 					}

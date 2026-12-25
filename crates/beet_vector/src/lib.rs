@@ -9,8 +9,12 @@ beet_core::test_main!();
 mod animated_svg;
 #[cfg(feature = "audio")]
 mod audio;
+#[cfg(feature = "chart")]
+mod chart;
 #[cfg(feature = "raster")]
 mod frame;
+#[cfg(feature = "graph")]
+mod graph;
 #[cfg(feature = "static_player")]
 mod player;
 #[cfg(feature = "ui")]
@@ -29,8 +33,12 @@ pub mod prelude {
 	pub use crate::animated_svg::*;
 	#[cfg(feature = "audio")]
 	pub use crate::audio::*;
+	#[cfg(feature = "chart")]
+	pub use crate::chart::*;
 	#[cfg(feature = "raster")]
 	pub use crate::frame::*;
+	#[cfg(feature = "graph")]
+	pub use crate::graph::*;
 	#[cfg(feature = "static_player")]
 	pub use crate::player::*;
 	#[cfg(feature = "ui")]

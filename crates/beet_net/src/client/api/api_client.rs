@@ -420,7 +420,8 @@ impl ApiClient {
 			request.body.try_clone()?,
 		)
 		.with_redirects(request.redirects)
-		.with_trust(request.trust.clone());
+		.with_trust(request.trust.clone())
+		.with_bounds(request.bounds);
 		again.extensions = request.extensions.clone();
 		again.xsome()
 	}

@@ -22,6 +22,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 
@@ -113,6 +114,9 @@ pub enum DiagnosticKind {
 	/// requiring that one by caret is left behind, which an author may not
 	/// have meant.
 	BreakingRelease,
+	/// A collection granting a verb to a `role:` the package's account has
+	/// none of, so nobody holds it by that.
+	UnknownRole,
 	/// Two stored types naming one def id, so the binary cannot name either
 	/// in a scene body ([`DefIds`](beet_core::prelude::DefIds)). Always an
 	/// [`Error`](DiagnosticSeverity::Error), since no site can serve around it.
@@ -159,7 +163,8 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// them until they sync. What a compile could not do is a warning: the
 /// package serves, short of what the warning names. A release that would
 /// break from the one before it is a warning, since it is the author's to
-/// make.
+/// make, and so is a grant to a role the package's account lacks, since the
+/// role may yet be made.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -195,6 +200,8 @@ pub struct RenderDiagnostics {
 	pub compile_warning: DiagnosticSeverity,
 	/// A next release breaking from the newest. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub breaking_release: DiagnosticSeverity,
+	/// A grant to a role the package's account lacks. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub unknown_role: DiagnosticSeverity,
 }
 
 impl Default for RenderDiagnostics {
@@ -216,6 +223,7 @@ impl Default for RenderDiagnostics {
 			kept_patches: DiagnosticSeverity::Warn,
 			compile_warning: DiagnosticSeverity::Warn,
 			breaking_release: DiagnosticSeverity::Warn,
+			unknown_role: DiagnosticSeverity::Warn,
 		}
 	}
 }
@@ -240,6 +248,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::KeptPatches => self.kept_patches,
 			DiagnosticKind::CompileWarning => self.compile_warning,
 			DiagnosticKind::BreakingRelease => self.breaking_release,
+			DiagnosticKind::UnknownRole => self.unknown_role,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,
 		}
 	}
@@ -377,6 +386,7 @@ pub(super) struct DiagnosticsQuery<'w, 's> {
 	unregistered: UnregisteredQuery<'w, 's>,
 	children: Query<'w, 's, &'static Children>,
 	sources: SourceQuery<'w, 's>,
+	packages: LinkedPackageQuery<'w, 's>,
 }
 
 impl DiagnosticsQuery<'_, '_> {
@@ -415,34 +425,66 @@ impl DiagnosticsQuery<'_, '_> {
 	/// Fold every [`TemplateError`] and [`Unregistered`] in `root`'s subtree
 	/// into an [`Unregistered`](DiagnosticKind::Unregistered) error: the
 	/// surfacing path for a build that bailed, and for one whose tag or spread
-	/// resolved to nothing and was held instead.
+	/// resolved to nothing and was held instead. One that bailed on a derived
+	/// file not made yet is a
+	/// [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile) instead, as
+	/// it is to a compile.
 	fn collect_build_errors(
 		&self,
 		root: Entity,
 		config: &RenderDiagnostics,
 		out: &mut Vec<Diagnostic>,
 	) {
-		let severity = config.severity(DiagnosticKind::Unregistered);
-		if severity == DiagnosticSeverity::Off {
-			return;
-		}
 		let mut stack = vec![root];
 		while let Some(entity) = stack.pop() {
 			if let Ok(error) = self.errors.get(entity) {
-				out.push(
-					Diagnostic::new(
+				let (kind, message) = match self.underived(entity, error) {
+					Some(path) => (
+						DiagnosticKind::MissingDerivedFile,
+						format!(
+							"names `{path}`, a derived file not made yet: \
+							 `<Derive/>` makes it"
+						),
+					),
+					None => (
 						DiagnosticKind::Unregistered,
-						severity,
 						format!("template build error: {}", error.error),
-					)
-					.with_position(self.sources.position(entity)),
+					),
+				};
+				out.push(
+					Diagnostic::new(kind, config.severity(kind), message)
+						.with_position(self.sources.position(entity)),
 				);
 			}
 			if let Ok(children) = self.children.get(entity) {
 				stack.extend(children.iter());
 			}
 		}
-		out.extend(self.unregistered(root, severity));
+		let severity = config.severity(DiagnosticKind::Unregistered);
+		if severity != DiagnosticSeverity::Off {
+			out.extend(self.unregistered(root, severity));
+		}
+		out.retain(|diagnostic| diagnostic.severity != DiagnosticSeverity::Off);
+	}
+
+	/// The file `error` found missing at `entity`, where a derivation of the
+	/// package writes into the folder holding it.
+	fn underived(
+		&self,
+		entity: Entity,
+		error: &TemplateError,
+	) -> Option<FwdPath> {
+		let missing = CloneError::find::<MissingDocument>(&error.error)?;
+		self.packages
+			.get(entity)
+			.ok()?
+			.package()
+			.body()
+			.try_get::<DerivedFolders>()
+			.ok()??
+			.holding(&missing.path)
+			.next()?;
+		missing.path.clone().xmap(Some)
 	}
 
 	/// One diagnostic per component held [`Unregistered`] under `root`.

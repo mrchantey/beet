@@ -24,7 +24,7 @@ impl Locator {
 	/// Finds the nodes of [`Self::Text`], the same in every provider since
 	/// browsers differ in having their own: called with the text, the root to
 	/// search below or null for the document's body, and how many to answer.
-	pub(crate) const FIND_TEXT: PageFunction = PageFunction::new("beet/find-text", "function(text, root, limit){
+	pub const FIND_TEXT: PageFunction = PageFunction::new("beet/find-text", "function(text, root, limit){
 		const read = (node) => node.innerText ?? node.textContent;
 		const shows = (node) => {
 			const range = document.createRange();

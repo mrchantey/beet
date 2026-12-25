@@ -13,6 +13,9 @@ use beet_core::prelude::*;
 pub struct AtprotoSession {
 	/// The account signed in.
 	pub did: Did,
+	/// The name it was signed in by, `None` for a sign in by did.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub handle: Option<SmolStr>,
 	/// The client the session was issued to.
 	#[serde(flatten)]
 	pub client: AtprotoClient,
@@ -20,8 +23,12 @@ pub struct AtprotoSession {
 	pub server: AuthorizationServer,
 	/// The scope granted.
 	pub scope: SmolStr,
-	/// The session's DPoP key, its secret.
-	dpop_key: SmolStr,
+	/// The package whose pages the user signed in on, which alone the scope
+	/// was granted to, `None` for a login no package asked for.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub package: Option<PackageAddress>,
+	/// The key every token is bound to.
+	dpop_key: KeptDpopKey,
 	tokens: OAuthTokens,
 }
 
@@ -41,16 +48,18 @@ impl AtprotoSession {
 	pub fn new(
 		client: AtprotoClient,
 		server: AuthorizationServer,
-		dpop_key: &Es256Key,
+		dpop_key: &DpopKey,
 		answer: TokenResponse,
 		now: Timestamp,
 	) -> Self {
 		Self {
 			did: answer.sub.clone(),
+			handle: None,
 			client,
 			server,
 			scope: answer.scope.clone(),
-			dpop_key: dpop_key.secret(),
+			package: None,
+			dpop_key: dpop_key.kept(),
 			tokens: OAuthTokens::signed_in(
 				answer.access_token.clone(),
 				answer.refresh_token.clone(),
@@ -60,13 +69,25 @@ impl AtprotoSession {
 		}
 	}
 
+	/// This session of an account signed in by `handle`.
+	pub fn with_handle(mut self, handle: Option<SmolStr>) -> Self {
+		self.handle = handle;
+		self
+	}
+
+	/// This session of a user signed in on the pages of `package`.
+	pub fn with_package(mut self, package: PackageAddress) -> Self {
+		self.package = Some(package);
+		self
+	}
+
 	/// Read the session a secret holds, naming the secret when it is not
 	/// one.
 	pub fn parse(secret: &str, text: &str) -> Result<Self> {
 		json_ext::from_str::<Self>(text).map_err(|err| {
 			bevyhow!(
 				"`{secret}` does not hold an atproto OAuth session ({err}): \
-				 sign in with `beet atproto/login` and seal what it prints"
+				 sign in again"
 			)
 		})
 	}
@@ -78,8 +99,44 @@ impl AtprotoSession {
 	pub fn tokens(&self) -> &OAuthTokens { &self.tokens }
 
 	/// The DPoP key every token is bound to.
-	pub fn dpop_key(&self) -> Result<Es256Key> {
-		Es256Key::from_secret(&self.dpop_key)
+	///
+	/// ## Errors
+	/// Errors where a browser held it and this is not that browser.
+	pub async fn dpop_key(&self) -> Result<DpopKey> {
+		self.dpop_key.open().await
+	}
+
+	/// Let go of a key this browser holds for the session.
+	pub(super) async fn forget_key(&self) -> Result {
+		self.dpop_key.forget().await
+	}
+
+	/// End the session: its refresh token revoked at the server that issued
+	/// it, and a key this browser holds for it let go of whatever the server
+	/// says.
+	///
+	/// ## Errors
+	/// Errors where the server could not be told, the session then living on
+	/// there until it lapses.
+	pub async fn end(&self, now: Timestamp) -> Result {
+		let revoked = async {
+			match self.tokens.refresh_token() {
+				Some(token) => {
+					self.server
+						.revoke(
+							&self.client,
+							token,
+							&self.dpop_key().await?,
+							now,
+						)
+						.await
+				}
+				None => OK,
+			}
+		}
+		.await;
+		self.forget_key().await?;
+		revoked
 	}
 
 	/// Redeem the refresh token at `now`, answering the session with the
@@ -93,7 +150,7 @@ impl AtprotoSession {
 		let Some(refresh_token) = self.tokens.refresh_token() else {
 			bevybail!(
 				"the session of {} has lapsed and holds no refresh token: \
-				 sign in again with `beet atproto/login`",
+				 sign in again",
 				self.did
 			);
 		};
@@ -106,11 +163,8 @@ impl AtprotoSession {
 			.server
 			.send_form::<TokenResponse>(
 				&self.server.token_endpoint,
-				&params
-					.iter()
-					.map(|(key, value)| (*key, value.as_str()))
-					.collect::<Vec<_>>(),
-				&self.dpop_key()?,
+				&params,
+				&self.dpop_key().await?,
 				nonce,
 				now,
 			)

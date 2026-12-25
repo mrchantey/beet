@@ -15,7 +15,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::platform::sync::Arc;
-use bevy::platform::sync::Mutex;
+use bytes::Bytes;
 
 /// The [`SeedDocument`] at `path` in the nearest ancestor [`BlobStore`], read
 /// onto this entity as its [`Record`] and [`DocumentSchema`].
@@ -96,21 +96,30 @@ impl NeedsRuntime for SeedFile {}
 
 /// The [`BlobStat`] of the bytes a seed's entity last wrote, shared between
 /// its write task and its reads.
+///
+/// Held for the whole of each, since a store announces a write before it
+/// answers it: a read never sees bytes whose writing is not yet noted here.
 #[derive(Debug, Default, Clone)]
-struct LastWritten(Arc<Mutex<Option<BlobStat>>>);
+struct LastWritten(Arc<async_lock::Mutex<Option<BlobStat>>>);
 
 impl LastWritten {
-	/// Whether `bytes` are the bytes this entity last wrote.
-	fn matches(&self, bytes: &[u8]) -> bool {
-		self.0
-			.lock()
-			.unwrap()
+	/// The bytes of `blob`, or `None` where this entity last wrote them.
+	async fn read(&self, blob: &Blob) -> Result<Option<Bytes>> {
+		let written = self.0.lock().await;
+		let bytes = blob.get().await?;
+		written
 			.as_ref()
-			.is_some_and(|written| written.matches(&BlobStat::of(bytes)))
+			.is_none_or(|written| !written.matches(&BlobStat::of(&bytes)))
+			.then_some(bytes)
+			.xok()
 	}
 
-	fn set(&self, bytes: &[u8]) {
-		*self.0.lock().unwrap() = Some(BlobStat::of(bytes));
+	/// Write `bytes` to `blob` as this entity's own.
+	async fn write(&self, blob: &Blob, bytes: Bytes) -> Result {
+		let mut written = self.0.lock().await;
+		blob.insert(bytes.clone()).await?;
+		*written = Some(BlobStat::of(&bytes));
+		OK
 	}
 }
 
@@ -305,10 +314,9 @@ async fn read_seed_file(
 	blob: &Blob,
 	last_written: &LastWritten,
 ) -> Result {
-	let bytes = blob.get().await?;
-	if last_written.matches(&bytes) {
+	let Some(bytes) = last_written.read(blob).await? else {
 		return OK;
-	}
+	};
 	// what it names resolves from its path in its package
 	let path = entity
 		.with_state::<PackageFilesQuery, _>({
@@ -498,9 +506,7 @@ async fn write_seed_file(
 	let (_, bytes) = document
 		.to_bytes(super::document_media_type(blob.path()))?
 		.take();
-	blob.insert(bytes.clone()).await?;
-	last_written.set(&bytes);
-	OK
+	last_written.write(blob, bytes).await
 }
 
 #[cfg(test)]
@@ -562,9 +568,13 @@ mod test {
 	/// An `App` under a store: the schema document and the seed, spawned
 	/// as the entry authors them.
 	async fn todo_app() -> (App, Entity, Entity) {
+		todo_app_over(todo_store().await).await
+	}
+
+	/// [`todo_app`] over `store`.
+	async fn todo_app_over(store: impl Bundle) -> (App, Entity, Entity) {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
-		let store = todo_store().await;
 		let schema = app
 			.world_mut()
 			.spawn(SeedFile::new(fwd_path!("schema.json")))
@@ -814,6 +824,28 @@ mod test {
 		count_loads(&mut app);
 		app.world_mut().get_mut::<Record>(schema).unwrap().value =
 			Value::from_serde(&todo_schema()).unwrap();
+		app.world_mut()
+			.get_mut::<Record>(schema)
+			.unwrap()
+			.set_changed();
+		app.update_async().await;
+		app.world().resource::<Loads>().0.xpect_eq(0);
+	}
+
+	/// The same where the store announces a write well before it answers it,
+	/// so the read it raises starts while the write is still under way.
+	#[beet_core::test]
+	async fn a_write_back_still_landing_is_not_read() {
+		let inner = todo_store().await;
+		let (mut app, schema, _) = todo_app_over(BlobStore::new(
+			CountingBlobStore::new(inner.clone())
+				.with_late_answers(Duration::from_millis(50)),
+		))
+		.await;
+		// the store wrapped is what announces, so it is watched beside it
+		app.world_mut().spawn(inner);
+		app.update_async().await;
+		count_loads(&mut app);
 		app.world_mut()
 			.get_mut::<Record>(schema)
 			.unwrap()

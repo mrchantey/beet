@@ -21,10 +21,6 @@ pub struct Client {
 	/// Port the driver process listens on. Concurrent drivers (eg parallel
 	/// tests) each need their own.
 	driver_port: u16,
-	/// Port to serve bidi websockets on.
-	/// this is for geckodriver only, chromedriver uses
-	/// the same `driver_port`.
-	websocket_port: u16,
 	/// Log verbosity for the driver process.
 	log_level: LogLevel,
 }
@@ -49,7 +45,6 @@ impl Default for Client {
 	fn default() -> Self {
 		Self {
 			driver_port: DEFAULT_WEBDRIVER_PORT,
-			websocket_port: DEFAULT_WEBDRIVER_SESSION_PORT,
 			host: SmolStr::new_static("http://127.0.0.1"),
 			driver: default(),
 			log_level: LogLevel::Warn,
@@ -84,6 +79,9 @@ pub struct NewSessionOptions {
 	/// `--enable-unsafe-webgpu` (pair with `disable_gpu: false`) for a
 	/// WebGPU-granting headless chrome.
 	extra_args: Vec<String>,
+	/// The unpacked browser extensions installed as the session opens, each
+	/// the folder holding its `manifest.json`.
+	extensions: Vec<AbsPath>,
 	/// A profile directory to run the browser on, so cookies, storage and
 	/// logins outlive the session: chrome's `--user-data-dir`, firefox's
 	/// `-profile`. Created owner-only if missing, since a profile holds
@@ -101,19 +99,20 @@ impl Default for NewSessionOptions {
 			disable_gpu: true,
 			audio_output: false,
 			extra_args: Vec::new(),
+			extensions: Vec::new(),
 			user_data_dir: None,
 		}
 	}
 }
 
 impl Client {
-	/// A client on OS-assigned free driver/websocket ports, so concurrently
-	/// running tests, harnesses and test binaries never fight over one driver
-	/// process. See [`HttpServer::free_port`] for the (rare) race.
+	/// A client on an OS-assigned free driver port, so concurrently running
+	/// tests, harnesses and test binaries never fight over one driver process.
+	/// See [`HttpServer::free_port`] for the race, here only as long as a
+	/// driver takes to start.
 	pub fn unique() -> Result<Self> {
 		Self::default()
 			.with_driver_port(HttpServer::free_port()?)
-			.with_websocket_port(HttpServer::free_port()?)
 			.xok()
 	}
 
@@ -196,6 +195,12 @@ impl Client {
 				if let Some(dir) = profile {
 					args.push(format!("--user-data-dir={dir}"));
 				}
+				if !opts.extensions.is_empty() {
+					// what `webExtension.install` is refused without
+					args.push(
+						"--enable-unsafe-extension-debugging".to_string(),
+					);
+				}
 				args.extend(opts.extra_args.iter().cloned());
 				always_match.insert(
 					"goog:chromeOptions",
@@ -242,8 +247,17 @@ impl Client {
 			res["value"]["capabilities"]["webSocketUrl"].as_str()?;
 
 		let driver_url = self.base_url();
-		Session::connect(&driver_url, session_id, socket_url, owned_profile)
-			.await
+		let session = Session::connect(
+			&driver_url,
+			session_id,
+			socket_url,
+			owned_profile,
+		)
+		.await?;
+		for extension in &opts.extensions {
+			session.install_extension(extension).await?;
+		}
+		session.xok()
 	}
 }
 
@@ -358,9 +372,24 @@ impl ClientProcess {
 		)
 	}
 
+	/// Start `driver` by `command`, one that is not installed named with how
+	/// to install it.
+	fn spawn(driver: Driver, mut command: Command) -> Result<Child> {
+		match command.spawn() {
+			Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+				bevybail!(
+					"{driver:?} is not on the PATH\n{}",
+					Self::install_instructions(driver)
+				)
+			}
+			result => result?.xok(),
+		}
+	}
+
 	/// start the chromedriver and return the child process
 	fn spawn_chromedriver(opts: &Client) -> Result<Child> {
-		Command::new("chromedriver")
+		let mut command = Command::new("chromedriver");
+		command
 			.arg(format!("--port={}", opts.driver_port))
 			.arg(format!("--log-level={}", match opts.log_level {
 				LogLevel::Info => "INFO",
@@ -371,15 +400,18 @@ impl ClientProcess {
 			}))
 			// the driver's banner and log are a log, never the answer
 			.stdout(std::io::stderr())
-			.kill_on_drop(true)
-			.spawn()?
-			.xok()
+			.kill_on_drop(true);
+		Self::spawn(Driver::Chromedriver, command)
 	}
 	/// start geckodriver and return the child process
 	fn spawn_geckodriver(opts: &Client) -> Result<Child> {
-		Command::new("geckodriver")
+		let mut command = Command::new("geckodriver");
+		command
 			.arg(format!("--port={}", opts.driver_port))
-			.arg(format!("--websocket-port={}", opts.websocket_port))
+			// Firefox binds a port of its own for bidi, which the session it
+			// opens names: one picked here would be free for any server to
+			// take until the browser is up
+			.arg("--websocket-port=0")
 			.arg(format!("--log={}", match opts.log_level {
 				LogLevel::Info => "info",
 				LogLevel::Debug => "debug",
@@ -389,9 +421,8 @@ impl ClientProcess {
 			}))
 			// the driver's banner and log are a log, never the answer
 			.stdout(std::io::stderr())
-			.kill_on_drop(true)
-			.spawn()?
-			.xok()
+			.kill_on_drop(true);
+		Self::spawn(Driver::Geckodriver, command)
 	}
 
 	/// Kills the WebDriver process.
@@ -405,6 +436,18 @@ impl ClientProcess {
 mod test {
 	use super::*;
 	use crate::webdriver::test_fixtures;
+
+	#[beet_core::test]
+	fn a_missing_driver_names_its_install() {
+		ClientProcess::spawn(
+			Driver::Geckodriver,
+			Command::new("no-such-geckodriver"),
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("Geckodriver is not on the PATH")
+		.xpect_contains("pacman -S firefox geckodriver");
+	}
 
 	#[beet_core::test(timeout_ms = 30_000)]
 	#[ignore = "smoketest"]

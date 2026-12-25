@@ -24,6 +24,19 @@ impl core::fmt::Debug for BlobStore {
 }
 
 impl BlobStore {
+	/// Whether `event` changed a path of this store that is not hidden, ie
+	/// what an author wrote rather than what a compile wrote into `.beet/`.
+	pub fn shows_change(&self, event: &BlobEvent) -> bool {
+		self.did_change(event)
+			&& event
+				.root_relative_path()
+				.as_str()
+				.strip_prefix(self.subfolder().as_str())
+				.is_some_and(|path| {
+					!path.split('/').any(|segment| segment.starts_with('.'))
+				})
+	}
+
 	/// How many reads a whole-store fan-out keeps in flight at once.
 	///
 	/// The single ceiling for every `get_all`-shaped read, blob or table. A
@@ -168,6 +181,25 @@ impl BlobStore {
 	pub fn same_scope(&self, other: &BlobStore) -> bool {
 		self.root_key() == other.root_key()
 			&& self.subfolder() == other.subfolder()
+	}
+
+	/// The content id of the file at `path`, read through once and never
+	/// held, `None` where there is none.
+	pub async fn cid(&self, path: &FwdPath) -> Result<Option<Cid>> {
+		match self.size(path).await? {
+			Some(size) => {
+				BlobSource::new(self.clone(), path.clone(), BlobStat {
+					size,
+					md5: None,
+				})
+				.hash()
+				.await?
+				.cid()
+				.xsome()
+				.xok()
+			}
+			None => None.xok(),
+		}
 	}
 
 	/// Get an object, its [`MediaType`] inferred from its path extension, or
@@ -379,6 +411,13 @@ impl BlobProvider for BlobStore {
 		source: BlobSource,
 	) -> SendBoxedFuture<Result> {
 		self.provider.insert_from(path, source)
+	}
+	fn move_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		self.provider.move_from(path, source)
 	}
 	fn insert_body(
 		&self,
@@ -759,8 +798,21 @@ pub mod store_test {
 			.insert_from(&path, source.with_cid(Cid::raw(b"other")))
 			.await
 			.xpect_err();
-		store.get(&path).await.unwrap().xpect_eq(file);
+		store.get(&path).await.unwrap().xpect_eq(file.clone());
 		store.list().await.unwrap().xpect_eq(vec![path.clone()]);
-		store.remove(&path).await.unwrap();
+		store
+			.cid(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Some(Cid::raw(&file)));
+		// one moved within the store is gone from where it was
+		let moved = fwd_path!("folder/moved");
+		store
+			.move_from(&moved, BlobSource::open(&store, &path).await.unwrap())
+			.await
+			.unwrap();
+		store.get(&moved).await.unwrap().xpect_eq(file);
+		store.cid(&path).await.unwrap().xpect_none();
+		store.remove(&moved).await.unwrap();
 	}
 }

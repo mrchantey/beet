@@ -107,8 +107,6 @@ pub mod prelude {
 	pub const DEFAULT_SSH_PORT: u16 = 8339;
 	/// Default port for the webdriver (chromedriver, geckodriver, etc.).
 	pub const DEFAULT_WEBDRIVER_PORT: u16 = 8340;
-	/// Default port for WebSocket connections in webdriver sessions: `8341`.
-	pub const DEFAULT_WEBDRIVER_SESSION_PORT: u16 = 8341;
 	/// Default port for a forward proxy: `8342`.
 	pub const DEFAULT_PROXY_PORT: u16 = 8342;
 

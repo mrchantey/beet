@@ -416,12 +416,21 @@ impl Resolve<'_> {
 	}
 
 	/// Remove the component `def` from `entity`, shadowing every earlier
-	/// set of it.
+	/// set of it. An attribute is what its [`Attribute`] names, so removing
+	/// that removes the attribute's entity.
 	fn remove_component(
 		&mut self,
 		entity: Option<&EntityKey>,
 		def: &DefId,
 	) -> PatchStatus {
+		if let Some(entity) = entity
+			&& *def == DefId::of::<Attribute>()
+			&& self.body.entities.get(entity).is_some_and(|components| {
+				components.contains(def.as_str())
+					&& components.contains_typed::<AttributeOf>()
+			}) {
+			return self.remove_entity(entity);
+		}
 		let Some(components) = self.components(entity) else {
 			return PatchStatus::Orphaned(Orphan::Entity(
 				entity.cloned().expect("resources are always present"),

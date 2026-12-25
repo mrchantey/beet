@@ -55,9 +55,11 @@ pub struct DefIds {
 	index: Arc<RwLock<DefIdIndex>>,
 }
 
-/// The index as last built, and the registry size it was built over.
+/// The index as last built, and the registry it was built over.
 #[derive(Default, Clone)]
 struct DefIdIndex {
+	/// How many types were registered.
+	types: usize,
 	/// Every registered type and every type data registered, counted.
 	registered: usize,
 	by_type: HashMap<TypeId, DefId>,
@@ -168,7 +170,7 @@ impl DefIds {
 		registry: &TypeRegistry,
 		type_id: TypeId,
 	) -> Result<DefId> {
-		self.read(registry, |index| index.by_type.get(&type_id).cloned())?
+		self.lookup(registry, |index| index.by_type.get(&type_id).cloned())?
 			.ok_or_else(|| {
 				let name = registry
 					.get(type_id)
@@ -188,7 +190,7 @@ impl DefIds {
 		registry: &TypeRegistry,
 		type_id: TypeId,
 	) -> Result<Option<DefId>> {
-		self.read(registry, |index| index.by_type.get(&type_id).cloned())
+		self.lookup(registry, |index| index.by_type.get(&type_id).cloned())
 	}
 
 	/// The registration of the type `def` names, `None` when no stored type
@@ -201,7 +203,7 @@ impl DefIds {
 		registry: &'a TypeRegistry,
 		def: &DefId,
 	) -> Result<Option<&'a TypeRegistration>> {
-		self.read(registry, |index| index.by_def.get(def).copied())?
+		self.lookup(registry, |index| index.by_def.get(def).copied())?
 			.and_then(|type_id| registry.get(type_id))
 			.xok()
 	}
@@ -288,6 +290,30 @@ impl DefIds {
 		defs.xok()
 	}
 
+	/// What `func` finds in the index, built over `registry` first if a type
+	/// was registered since.
+	///
+	/// A type gaining the data that makes it stored only adds an answer, so
+	/// what is found stands, and only finding nothing asks whether any did
+	/// ([`read`](Self::read)). That walks the whole registry, where a compile
+	/// looks up each component of every document.
+	fn lookup<O>(
+		&self,
+		registry: &TypeRegistry,
+		func: impl Fn(&DefIdIndex) -> Option<O>,
+	) -> Result<Option<O>> {
+		{
+			let index =
+				self.index.read().unwrap_or_else(|err| err.into_inner());
+			if index.types == Self::types(registry)
+				&& let Some(found) = func(&index)
+			{
+				return Some(found).xok();
+			}
+		}
+		self.read(registry, func)
+	}
+
 	/// Read the index, built over `registry` first if it has grown since.
 	fn read<O>(
 		&self,
@@ -316,6 +342,7 @@ impl DefIds {
 		registered: usize,
 	) -> Result<DefIdIndex> {
 		let mut index = DefIdIndex {
+			types: Self::types(registry),
 			registered,
 			..default()
 		};
@@ -348,6 +375,9 @@ impl DefIds {
 		}
 		index.xok()
 	}
+
+	/// How many types `registry` holds, read off its map rather than counted.
+	fn types(registry: &TypeRegistry) -> usize { registry.iter().size_hint().0 }
 
 	/// How much `registry` holds, every type and every type data, so a type
 	/// gaining the data that makes it stored grows it.
@@ -502,6 +532,27 @@ mod test {
 		def_of(&world)
 			.as_str()
 			.xpect_eq("com.example.plugin#groupSteerer");
+	}
+
+	/// A type registered after the index was read is found, and one named as
+	/// another refused, though what is asked for was there before.
+	#[crate::test]
+	fn a_later_type_is_read() {
+		let mut registry = registry(|registry| {
+			registry.register::<GroupSteerer>();
+		});
+		let def_ids = DefIds::default();
+		let of = |registry: &TypeRegistry| {
+			def_ids.of(registry, TypeId::of::<GroupSteerer>())
+		};
+		of(&registry).unwrap();
+		registry.register::<Align<GroupSteerer>>();
+		def_ids
+			.of(&registry, TypeId::of::<Align<GroupSteerer>>())
+			.unwrap();
+		of(&registry).unwrap();
+		registry.register::<elsewhere::GroupSteerer>();
+		of(&registry).unwrap_err();
 	}
 
 	#[crate::test]

@@ -681,14 +681,21 @@ mod test {
 			}
 		}
 
-		/// Stop the subtree with `command`, release its gate to the works
-		/// `expected` to land, then check those alone did.
+		/// Stop the subtree with `command` once all three works are parked,
+		/// release its gate to those `expected` to land, then check those
+		/// alone did.
 		async fn stop(
 			self,
 			world: &mut World,
 			command: impl EntityCommand<Out = Result>,
 			expected: Landed,
 		) {
+			let gate = self.gate.clone();
+			world
+				.run_async_then(move |_| async move {
+					gate.await_parked(3).await;
+				})
+				.await;
 			command.apply(world.entity_mut(self.parent)).unwrap();
 			self.gate.release(world, expected.count()).await;
 			Landed {

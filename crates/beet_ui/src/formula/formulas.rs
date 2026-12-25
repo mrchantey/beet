@@ -556,9 +556,7 @@ struct FormulaReader<'w, 's> {
 	text: DocumentText<'w, 's>,
 	elements: ElementQuery<'w, 's>,
 	tree: RenderTreeQuery<'w, 's>,
-	values:
-		Query<'w, 's, &'static Value, (Without<Element>, Without<Attribute>)>,
-	edits: Query<'w, 's, &'static CellEdit>,
+	values: CellValues<'w, 's>,
 }
 
 /// Where an entity is in its document.
@@ -648,7 +646,7 @@ impl FormulaReader<'_, '_> {
 			.cells(entity)
 			.into_iter()
 			.map(|place| FormulaCell {
-				value: self.value(place.entity),
+				value: self.values.value(place.entity),
 				source: self.source(place.entity),
 				place,
 				formula: None,
@@ -674,13 +672,7 @@ impl FormulaReader<'_, '_> {
 					table.cell_at(UVec2::new(column as u32, row))
 				{
 					let cell = table.cells[cell].place.entity;
-					*header = self
-						.text
-						.own_text(cell)
-						.split_whitespace()
-						.collect::<Vec<_>>()
-						.join(" ")
-						.into();
+					*header = self.values.words(cell);
 				}
 			}
 		}
@@ -716,40 +708,6 @@ impl FormulaReader<'_, '_> {
 			})
 			.or_else(|| attribute(table, "id"));
 		(name, is_worksheet)
-	}
-
-	/// What a person reading `cell` takes it to hold: its one text or typed
-	/// value, a checkbox or a control alone in it, else its words.
-	fn value(&self, cell: Entity) -> FormulaResult {
-		// a draft is not yet what the cell holds
-		if let Ok(edit) = self.edits.get(cell) {
-			return FormulaValue::from_value(edit.committed());
-		}
-		let mut texts = Vec::new();
-		let mut controls = Vec::new();
-		for entity in self.tree.iter_descendants_inclusive_depth_first(cell) {
-			if let Ok(value) = self.values.get(entity) {
-				if !matches!(value, Value::Str(text) if text.trim().is_empty())
-				{
-					texts.push(value);
-				}
-			} else if let Ok(element) = self.elements.get(entity)
-				&& Element::VALUE_ELEMENTS.contains(&element.tag())
-			{
-				controls.push(element);
-			}
-		}
-		match (texts.as_slice(), controls.as_slice()) {
-			([value], []) => FormulaValue::from_value(value),
-			([], [control]) => match (control.checkbox(), control.value) {
-				(Some(checked), _) => FormulaValue::Bool(checked).xok(),
-				(None, Some(value)) => FormulaValue::from_value(value),
-				(None, None) => {
-					FormulaValue::read(&control.attribute_string("value"))
-				}
-			},
-			_ => FormulaValue::read(&self.text.own_text(cell)),
-		}
 	}
 }
 
@@ -898,7 +856,7 @@ fn calculate_formulas(
 				formulas.unwritten.push(formula);
 				continue;
 			}
-			let value = reader.value(cell);
+			let value = reader.values.value(cell);
 			if read.value != value {
 				read.value = value;
 				let slot = read.place.start;

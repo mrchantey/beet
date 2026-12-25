@@ -25,6 +25,8 @@ pub struct OnceValueRx<T>(Arc<Mutex<OnceState<T>>>);
 struct OnceState<T> {
 	value: Option<T>,
 	waker: Option<Waker>,
+	/// The sender is gone, so no value comes that is not here already.
+	closed: bool,
 }
 
 impl<T> OnceValue<T> {
@@ -34,6 +36,7 @@ impl<T> OnceValue<T> {
 		let state = Arc::new(Mutex::new(OnceState {
 			value: None,
 			waker: None,
+			closed: false,
 		}));
 		(OnceValue(state.clone()), OnceValueRx(state))
 	}
@@ -53,8 +56,40 @@ impl<T> OnceValue<T> {
 	}
 }
 
+impl<T> Drop for OnceValue<T> {
+	fn drop(&mut self) {
+		// a poisoned lock's receiver panics on its own
+		let Ok(mut state) = self.0.lock() else {
+			return;
+		};
+		state.closed = true;
+		let waker = state.waker.take();
+		drop(state);
+		if let Some(waker) = waker {
+			waker.wake();
+		}
+	}
+}
+
 impl<T> OnceValueRx<T> {
-	/// Resolves once [`OnceValue::signal`] has published a value.
+	/// Resolves with the published value, or `None` once the sender is
+	/// dropped without one, ie by a panic in the task holding it.
+	pub fn answer(self) -> impl Future<Output = Option<T>> {
+		core::future::poll_fn(move |cx| {
+			let mut state = self.0.lock().unwrap();
+			match state.value.take() {
+				Some(value) => Poll::Ready(Some(value)),
+				None if state.closed => Poll::Ready(None),
+				None => {
+					state.waker = Some(cx.waker().clone());
+					Poll::Pending
+				}
+			}
+		})
+	}
+
+	/// Resolves once [`OnceValue::signal`] has published a value, never where
+	/// the sender is dropped without one ([`answer`](Self::answer)).
 	pub fn wait(self) -> impl Future<Output = T> {
 		core::future::poll_fn(move |cx| {
 			let mut state = self.0.lock().unwrap();

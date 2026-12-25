@@ -67,8 +67,11 @@ globalThis.file_size = (path: string) => {
 globalThis.create_dir_all = (path: string) => {
 	return do_try(() => Deno.mkdirSync(path, { recursive: true }));
 };
+// Write a file, returning an error string on failure.
 globalThis.write_file = (path: string, content: Uint8Array) => {
-	return do_try(() => Deno.writeFileSync(path, content));
+	return do_try_err(() => {
+		Deno.writeFileSync(path, content);
+	});
 };
 
 // Recursively remove a file or directory, returning an error string on failure

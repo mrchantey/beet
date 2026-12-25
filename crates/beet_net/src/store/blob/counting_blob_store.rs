@@ -37,6 +37,27 @@ pub struct CountingBlobStore {
 	/// Whether each write yields once before it lands, as a write to a file
 	/// would, so concurrent writers interleave.
 	yield_writes: bool,
+	/// How long each write waits to answer once it has landed.
+	late_answers: Option<Duration>,
+	/// Where calls are held, see [`hold_from`](Self::hold_from).
+	hold: Arc<CallHold>,
+}
+
+/// The calls a [`CountingBlobStore`] holds.
+struct CallHold {
+	/// How many calls are served before the rest wait.
+	after: AtomicUsize,
+	/// What a held call waits on.
+	gate: Arc<async_lock::RwLock<()>>,
+}
+
+impl Default for CallHold {
+	fn default() -> Self {
+		Self {
+			after: AtomicUsize::new(usize::MAX),
+			gate: default(),
+		}
+	}
 }
 
 /// An operation of a [`BlobProvider`] a [`CountingBlobStore`] counts.
@@ -95,6 +116,8 @@ impl CountingBlobStore {
 			inner: Box::new(inner),
 			calls: default(),
 			yield_writes: false,
+			late_answers: None,
+			hold: default(),
 		}
 	}
 
@@ -102,6 +125,13 @@ impl CountingBlobStore {
 	/// writers racing through one handle interleave.
 	pub fn with_yielding_writes(mut self) -> Self {
 		self.yield_writes = true;
+		self
+	}
+
+	/// Answer each write `delay` after it has landed, as a store across a
+	/// network would, so what a write announces is seen before its answer.
+	pub fn with_late_answers(mut self, delay: Duration) -> Self {
+		self.late_answers = Some(delay);
 		self
 	}
 
@@ -124,28 +154,67 @@ impl CountingBlobStore {
 			inner,
 			calls: self.calls.clone(),
 			yield_writes: self.yield_writes,
+			late_answers: self.late_answers,
+			hold: self.hold.clone(),
 		}
 	}
 
-	/// Count a call of `op`.
-	fn call(&self, op: BlobOp) {
-		self.calls[op as usize].fetch_add(1, Ordering::SeqCst);
+	/// Serve `calls` more operations and hold every one after until the guard
+	/// drops, so a test acts at an exact point of what a path does.
+	///
+	/// # Panics
+	/// Panics where calls are already held.
+	pub fn hold_from(
+		&self,
+		calls: usize,
+	) -> async_lock::RwLockWriteGuardArc<()> {
+		let guard = self.hold.gate.try_write_arc().expect("already held");
+		self.hold
+			.after
+			.store(self.total_calls() + calls, Ordering::SeqCst);
+		guard
 	}
 
-	/// Count a write of `op`, yielding first where writes yield.
+	/// Count a call of `op`, answered by `serve` once nothing holds it.
+	fn call<T: 'static + Send>(
+		&self,
+		op: BlobOp,
+		serve: SendBoxedFuture<Result<T>>,
+	) -> SendBoxedFuture<Result<T>> {
+		let earlier = self.total_calls();
+		self.calls[op as usize].fetch_add(1, Ordering::SeqCst);
+		if earlier < self.hold.after.load(Ordering::SeqCst) {
+			return serve;
+		}
+		let gate = self.hold.gate.clone();
+		Box::pin(async move {
+			drop(gate.read_arc().await);
+			serve.await
+		})
+	}
+
+	/// Count a write of `op`, yielding first where writes yield and waiting
+	/// after where they answer late.
 	fn write<T: 'static + Send>(
 		&self,
 		op: BlobOp,
 		write: SendBoxedFuture<Result<T>>,
 	) -> SendBoxedFuture<Result<T>> {
-		self.call(op);
-		match self.yield_writes {
-			true => Box::pin(async move {
-				async_ext::yield_now().await;
-				write.await
-			}),
-			false => write,
+		let write = self.call(op, write);
+		let (yields, late) = (self.yield_writes, self.late_answers);
+		if !yields && late.is_none() {
+			return write;
 		}
+		Box::pin(async move {
+			if yields {
+				async_ext::yield_now().await;
+			}
+			let written = write.await;
+			if let Some(delay) = late {
+				time_ext::sleep(delay).await;
+			}
+			written
+		})
 	}
 }
 
@@ -202,8 +271,7 @@ impl BlobProvider for CountingBlobStore {
 		self.inner.matches_object(event, path)
 	}
 	fn store_is_empty(&self) -> SendBoxedFuture<Result<bool>> {
-		self.call(BlobOp::IsEmpty);
-		self.inner.store_is_empty()
+		self.call(BlobOp::IsEmpty, self.inner.store_is_empty())
 	}
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		self.write(BlobOp::Insert, self.inner.insert(path, body))
@@ -223,34 +291,29 @@ impl BlobProvider for CountingBlobStore {
 		self.write(BlobOp::InsertBody, self.inner.insert_body(path, body))
 	}
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
-		self.call(BlobOp::List);
-		self.inner.list()
+		self.call(BlobOp::List, self.inner.list())
 	}
 	fn list_folder(
 		&self,
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<BlobFolder>> {
-		self.call(BlobOp::ListFolder);
-		self.inner.list_folder(path)
+		self.call(BlobOp::ListFolder, self.inner.list_folder(path))
 	}
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
-		self.call(BlobOp::Get);
-		self.inner.get(path)
+		self.call(BlobOp::Get, self.inner.get(path))
 	}
 	fn get_range(
 		&self,
 		path: &FwdPath,
 		range: Range<u64>,
 	) -> SendBoxedFuture<Result<Bytes>> {
-		self.call(BlobOp::GetRange);
-		self.inner.get_range(path, range)
+		self.call(BlobOp::GetRange, self.inner.get_range(path, range))
 	}
 	fn local_path(&self, path: &FwdPath) -> Option<AbsPath> {
 		self.inner.local_path(path)
 	}
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
-		self.call(BlobOp::Exists);
-		self.inner.exists(path)
+		self.call(BlobOp::Exists, self.inner.exists(path))
 	}
 	fn remove(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
 		self.write(BlobOp::Remove, self.inner.remove(path))
@@ -260,8 +323,7 @@ impl BlobProvider for CountingBlobStore {
 		&self,
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<(Bytes, BlobVersion)>>> {
-		self.call(BlobOp::GetVersioned);
-		self.inner.get_versioned(path)
+		self.call(BlobOp::GetVersioned, self.inner.get_versioned(path))
 	}
 	fn insert_if(
 		&self,
@@ -285,30 +347,25 @@ impl BlobProvider for CountingBlobStore {
 		&self,
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<BlobVersion>>> {
-		self.call(BlobOp::Version);
-		self.inner.version(path)
+		self.call(BlobOp::Version, self.inner.version(path))
 	}
 	fn stat(
 		&self,
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<BlobStat>>> {
-		self.call(BlobOp::Stat);
-		self.inner.stat(path)
+		self.call(BlobOp::Stat, self.inner.stat(path))
 	}
 	fn size(&self, path: &FwdPath) -> SendBoxedFuture<Result<Option<u64>>> {
-		self.call(BlobOp::Size);
-		self.inner.size(path)
+		self.call(BlobOp::Size, self.inner.size(path))
 	}
 	fn list_stats(&self) -> SendBoxedFuture<Result<Vec<(FwdPath, BlobStat)>>> {
-		self.call(BlobOp::ListStats);
-		self.inner.list_stats()
+		self.call(BlobOp::ListStats, self.inner.list_stats())
 	}
 	fn get_folder_tree(
 		&self,
 		path: &FwdPath,
 	) -> SendBoxedFuture<Result<Option<Vec<(FwdPath, Bytes)>>>> {
-		self.call(BlobOp::GetFolderTree);
-		self.inner.get_folder_tree(path)
+		self.call(BlobOp::GetFolderTree, self.inner.get_folder_tree(path))
 	}
 	fn empty_links(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
 		self.inner.empty_links()

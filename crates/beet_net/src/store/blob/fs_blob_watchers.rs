@@ -361,11 +361,8 @@ mod native {
 			let mut app = App::new();
 			app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
 			// a clean base dir with a `sub/` subdirectory the watcher covers
-			let base = AbsPath::new(
-				std::env::temp_dir().join("beet_net_watch_subdir"),
-			)
-			.unwrap();
-			fs_ext::remove(&base).ok();
+			let temp = TempDir::new().unwrap();
+			let base = temp.path().clone();
 			fs_ext::create_dir_all(base.join("sub")).unwrap();
 			// the base store keys events; the watcher covers only its `sub/` subfolder
 			let store = BlobStore::new(FsStore::new(base.clone()));

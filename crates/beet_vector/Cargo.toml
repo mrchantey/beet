@@ -21,6 +21,9 @@ std = ["beet_core/std", "beet_scene/std", "beet_ui?/std", "beet_action?/std", "b
 # Typed shapes, styled and placed by `beet_ui`'s style system, and paints
 # between two attribute values.
 ui = ["dep:beet_ui", "beet_ui/style"]
+# Charts: a series of numbers from a table or entities, drawn as shapes on a
+# page and in character cells in a terminal.
+chart = ["ui"]
 # Tweens, the live player and the baker: actions changing values over time,
 # played on their clock or baked into a timeline keyed by its document.
 action = ["std", "dep:beet_action"]
@@ -30,6 +33,9 @@ animated_svg = ["std", "ui", "dep:beet_net"]
 # Timeline frames and their sheets, a picture at an instant of its timeline
 # drawn to pixels by `beet_ui`'s raster, and the `image/png` renderer.
 raster = ["std", "ui", "dep:beet_net", "beet_ui/raster"]
+# Networks: `<NetworkView/>`, a document's entities and the relationships
+# between them drawn as typed shapes beside a list that says the same.
+graph = ["std", "ui", "dep:beet_net"]
 # Shapes drawn by `beet_ui`'s pixel surface, a panel's own paint.
 pixel = ["ui", "beet_ui/pixel"]
 # Sound and words over time: `PlayAudio` and its live playback on a declared

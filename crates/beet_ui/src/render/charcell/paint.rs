@@ -105,6 +105,14 @@ fn paint_node(
 			Cell::new(" ", node.visual_style().clone(), node.entity),
 			clip,
 		);
+	} else if let Some(drawing) = node.cell_drawing() {
+		for (position, cell) in &drawing.cells {
+			buffer.set_composite_clipped(
+				content_rect.min + position.as_ivec2(),
+				cell.clone(),
+				clip,
+			);
+		}
 	} else if establishes_inline_flow(node, query) {
 		paint_inline_flow(node, query, content_rect, &mut *buffer, clip);
 	} else {

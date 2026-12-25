@@ -163,7 +163,13 @@ impl SceneDiff {
 				.filter(|key| !after.entities.contains_key(*key))
 				.map(|key| SceneChange::Removed {
 					entity: key.clone(),
-					parent: old.parent(key),
+					// an attribute goes with the element it is of
+					parent: old.parent(key).or_else(|| {
+						before.entities[key]
+							.get(DefId::of::<AttributeOf>().as_str())
+							.ok()
+							.and_then(EntityKey::of_reference)
+					}),
 				}),
 		);
 		Self { changes, anchors }
@@ -339,10 +345,16 @@ impl SceneDiff {
 			{
 				return Ok(None);
 			}
-			SceneChange::Removed { entity, .. } => ScenePatch::parse(
-				&format!("{scene}#{entity}"),
-				PatchOp::Remove,
-			)?,
+			SceneChange::Removed { entity, .. } => {
+				let target = format!("{scene}#{entity}");
+				let address = SceneAddress::parse(&target, AddressRoot::Scene)?;
+				// an attribute is removed by the component naming it
+				let target = match address.attribute() {
+					Some(_) => format!("{target}/{}", DefId::of::<Attribute>()),
+					None => target,
+				};
+				ScenePatch::parse(&target, PatchOp::Remove)?
+			}
 			SceneChange::Inserted {
 				entity,
 				parent,
@@ -886,6 +898,38 @@ mod test {
 			.as_str()
 			.xpect_contains("the name a source wrote");
 		reasons[2].as_str().xpect_contains("the key a device mints");
+	}
+
+	/// An element removed takes its attribute, no patch of its own spelling
+	/// it, and an attribute removed alone is a patch that resolves.
+	///
+	/// REGRESSION: either removal diffed the attribute as `@class` on its
+	/// element, which a patch is refused for naming.
+	#[beet_core::test]
+	fn removes_an_attribute_with_or_without_its_element() {
+		let mut before = page().body(value!({}));
+		let class = before
+			.insert_attribute(
+				&EntityKey::parse("0/p.0").unwrap(),
+				"class",
+				EntityBody::default()
+					.with_typed(&Attribute::new("class"))
+					.unwrap()
+					.with_typed(&Value::str("lead"))
+					.unwrap(),
+			)
+			.unwrap();
+		let mut alone = before.clone();
+		alone.entities.shift_remove(&class);
+		same(&resolve(&before, &SceneDiff::new(&before, &alone)), &alone);
+
+		let mut both = alone.clone();
+		both.entities
+			.shift_remove(&EntityKey::parse("0/p.0").unwrap());
+		let diff = SceneDiff::new(&before, &both);
+		let patches = diff.patches("main.bsx");
+		patches.unspellable.xpect_empty();
+		patches.patches.len().xpect_eq(1);
 	}
 
 	/// A deterministic stream of choices.

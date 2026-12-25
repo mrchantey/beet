@@ -52,6 +52,10 @@ impl BlobSource {
 	/// of an upload.
 	pub const PART_SIZE: u64 = 8 * 1024 * 1024;
 
+	/// How many bytes of a local file are read at a time to digest it, where
+	/// no part is sent anywhere.
+	const LOCAL_CHUNK: u64 = 1024 * 1024;
+
 	/// The file at `path` in `store`, as `stat` describes it.
 	pub fn new(store: BlobStore, path: FwdPath, stat: BlobStat) -> Self {
 		Self {
@@ -73,6 +77,21 @@ impl BlobSource {
 			.await?
 			.ok_or_else(|| BlobStore::not_found(path))?;
 		Self::new(store.clone(), path.clone(), stat).xok()
+	}
+
+	/// The file at `path` in `store`, described by its size alone: for one
+	/// whose content id is known or about to be computed, where a store's own
+	/// digest may cost a whole read more.
+	///
+	/// ## Errors
+	/// Errors with a `404` [`HttpError`] when there is none.
+	pub async fn open_sized(store: &BlobStore, path: &FwdPath) -> Result<Self> {
+		let size = store
+			.size(path)
+			.await?
+			.ok_or_else(|| BlobStore::not_found(path))?;
+		Self::new(store.clone(), path.clone(), BlobStat { size, md5: None })
+			.xok()
 	}
 
 	/// `bytes` already in memory as a source, each part a slice of them.
@@ -113,6 +132,39 @@ impl BlobSource {
 		digest_ext::to_hex(hasher.finalize().as_slice())
 			.xmap(SmolStr::new)
 			.xok()
+	}
+
+	/// The file read through once and named: its cid, its size and what its
+	/// type is told by, unlike [`md5`](Self::md5) always of the bytes read.
+	pub async fn hash(&self) -> Result<BlobHasher> {
+		let mut hasher = BlobHasher::default();
+		let chunk = match self.store.local_path(&self.path) {
+			Some(_) => self.part_size.min(Self::LOCAL_CHUNK),
+			None => self.part_size,
+		};
+		let mut parts = self.clone().with_part_size(chunk).parts();
+		while let Some(part) = parts.next().await? {
+			hasher.update(&part);
+		}
+		hasher.xok()
+	}
+
+	/// [`BlobProvider::move_from`] for a `store` that cannot rename this file:
+	/// copied to `path` there, then removed from its own store.
+	pub(crate) async fn move_into(
+		self,
+		store: &dyn BlobProvider,
+		path: &FwdPath,
+	) -> Result {
+		store.insert_from(path, self.clone()).await?;
+		self.store.remove(&self.path).await
+	}
+
+	/// The reference `uploadBlob` would answer for the file, its type told by
+	/// its name, else its first bytes ([`BlobRef::of`]).
+	pub async fn blob_ref(&self) -> Result<BlobRef> {
+		let declared = self.path.media_type().unwrap_or(MediaType::Bytes);
+		self.hash().await?.blob_ref(declared).xok()
 	}
 
 	/// The file from its start, a part at a time, checked as it passes.
@@ -202,12 +254,30 @@ impl BlobSource {
 
 	/// The error of a source whose file is no longer the one described.
 	fn altered(&self, what: impl core::fmt::Display) -> BevyError {
-		bevyhow!(
-			"`{}` in `{}` changed while it was read: {what}",
-			self.path,
-			self.store.describe()
-		)
+		BlobAltered {
+			path: self.path.clone(),
+			store: self.store.describe(),
+			reason: what.to_string(),
+		}
+		.into()
 	}
+}
+
+/// A file is no longer the one its [`BlobSource`] describes.
+#[derive(Debug, thiserror::Error)]
+#[error("`{path}` in `{store}` changed while it was read: {reason}")]
+pub struct BlobAltered {
+	/// The file's path in its store.
+	pub path: FwdPath,
+	/// The store, as it describes itself.
+	pub store: String,
+	/// How the file differs from what was described.
+	pub reason: String,
+}
+
+impl BlobAltered {
+	/// The altered file `err` is about, when it is about one.
+	pub fn of(err: &BevyError) -> Option<&Self> { err.downcast_ref::<Self>() }
 }
 
 /// The parts of a [`BlobSource`] in order, see [`BlobSource::parts`].
@@ -255,7 +325,6 @@ impl BlobParts {
 		mut self,
 		copy: impl AsRef<std::path::Path>,
 	) -> Result {
-		const CHUNK: u64 = 1024 * 1024;
 		let copy = copy.as_ref();
 		let size = fs_ext::file_size(copy)?;
 		// a digest nobody knows leaves the size alone to compare
@@ -271,7 +340,7 @@ impl BlobParts {
 			};
 		}
 		while !self.ended {
-			let end = (self.offset + CHUNK).min(size);
+			let end = (self.offset + BlobSource::LOCAL_CHUNK).min(size);
 			let chunk = fs_ext::read_range(
 				copy,
 				self.offset,
@@ -356,17 +425,22 @@ impl WholeFiles {
 		let store = store.box_clone();
 		let path = path.clone();
 		Box::pin(async move {
-			let size = source.size();
-			if size > self.max {
-				bevybail!(
-					"`{}` takes a file whole, up to {} bytes, and `{path}` is \
-					 {size}",
-					store.describe(),
-					self.max
-				);
-			}
+			self.check(&store.describe(), path.as_str(), source.size())?;
 			store.insert(&path, source.into_bytes().await?).await
 		})
+	}
+
+	/// Refuse the file `name` of `size` bytes where it is over the limit of
+	/// `taker`, the store or client holding it whole.
+	pub(crate) fn check(self, taker: &str, name: &str, size: u64) -> Result {
+		if size > self.max {
+			bevybail!(
+				"`{taker}` takes a file whole, up to {} bytes, and `{name}` is \
+				 {size}",
+				self.max
+			);
+		}
+		Ok(())
 	}
 
 	/// [`BlobProvider::get_range`] for `store`: the file read whole and cut.

@@ -148,7 +148,7 @@ impl ObjectHead {
 			}
 			_ => {}
 		}
-		let mut response = response.into_result().await?;
+		let response = response.into_result().await?;
 		let headers = response.headers();
 		let total = headers
 			.first_raw("content-range")
@@ -161,19 +161,8 @@ impl ObjectHead {
 				.and_then(|version| version.md5());
 			return Some(Self { size, md5 }).xok();
 		}
-		use md5::Digest;
-		let mut hasher = md5::Md5::new();
-		let mut size = 0;
-		while let Some(chunk) = response.body.next().await? {
-			hasher.update(&chunk);
-			size += chunk.len() as u64;
-		}
-		let md5 = digest_ext::to_hex(hasher.finalize().as_slice());
-		Some(Self {
-			size,
-			md5: Some(md5.into()),
-		})
-		.xok()
+		let BlobStat { size, md5 } = BlobStat::of_body(response.body).await?;
+		Some(Self { size, md5 }).xok()
 	}
 }
 
@@ -387,23 +376,7 @@ impl BlobProvider for HttpStore {
 				// it starts past the object's end
 				StatusCode::RANGE_NOT_SATISFIABLE => Bytes::new().xok(),
 				StatusCode::PARTIAL_CONTENT => response.bytes().await,
-				_ => {
-					let mut response = response.into_result().await?;
-					let mut kept = bytes::BytesMut::new();
-					let mut offset = 0;
-					while offset < range.end
-						&& let Some(chunk) = response.body.next().await?
-					{
-						let len = chunk.len() as u64;
-						kept.extend_from_slice(&WholeFiles::cut(
-							&chunk,
-							range.start.saturating_sub(offset)
-								..range.end - offset,
-						));
-						offset += len;
-					}
-					kept.freeze().xok()
-				}
+				_ => response.into_result().await?.body.into_range(range).await,
 			}
 		})
 	}

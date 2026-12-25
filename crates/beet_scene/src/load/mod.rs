@@ -24,16 +24,22 @@
 //! ```
 //!
 //! [`BlobCache`]: beet_net::prelude::BlobCache
+#[cfg(feature = "json")]
+mod account_tables;
 mod linked_package;
 mod package_loader;
+mod package_space;
 #[cfg(feature = "json")]
 mod package_space_store;
 mod package_watch;
 mod patched_scenes;
 mod scene_edits;
 mod scene_set;
+#[cfg(feature = "json")]
+pub(crate) use account_tables::*;
 pub use linked_package::*;
 pub use package_loader::*;
+pub use package_space::*;
 #[cfg(feature = "json")]
 pub use package_space_store::*;
 pub use package_watch::*;

@@ -1,4 +1,5 @@
-//! [`AtprotoSignIn`]: the sign in that makes an [`AtprotoSession`].
+//! [`AtprotoSignIn`]: the sign in that makes an [`AtprotoSession`], and
+//! [`PendingSignIn`], one waiting on its person's consent.
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
@@ -9,17 +10,27 @@ use beet_core::prelude::*;
 /// consent in a browser, then the code redeemed and the answer checked
 /// against the account asked for and the server that answered.
 ///
-/// A [`public`](Self::public) login listens on a [`LoopbackRedirect`]; a
-/// [`confidential`](Self::confidential) one redirects to its site, and the
-/// operator pastes the address the browser landed on.
+/// It is two halves, since the consent happens elsewhere:
+/// [`begin`](Self::begin) answers a [`PendingSignIn`], which
+/// [`finish`](PendingSignIn::finish)es with the address the consent landed
+/// on, in another process where need be, ie the page a browser returns to.
+/// At a terminal `login` runs both: a [`public`](Self::public) one listens on
+/// a loopback redirect, and a [`confidential`](Self::confidential) one
+/// redirects to its site, whose address the operator pastes.
 #[derive(Clone)]
 pub struct AtprotoSignIn {
 	account: SmolStr,
+	/// The client `login` signs in as, where not a public one.
+	#[cfg_attr(
+		not(all(feature = "server", not(target_arch = "wasm32"))),
+		expect(dead_code, reason = "only a terminal's `login` reads it")
+	)]
 	confidential: Option<OAuthConfidential>,
 	scope: SmolStr,
 	resolver: DidResolver,
 	handles: HandleResolver,
 	pds: Option<SmolStr>,
+	fragment: bool,
 	present: LoginPresenter,
 	clock: fn() -> Timestamp,
 }
@@ -44,6 +55,7 @@ impl AtprotoSignIn {
 			resolver: default(),
 			handles: default(),
 			pds: None,
+			fragment: false,
 			present: Arc::new(|url| Box::pin(Self::open(url, false))),
 			clock: Timestamp::now,
 		}
@@ -71,6 +83,13 @@ impl AtprotoSignIn {
 	/// Pin the account's PDS rather than resolving it, a test's stand-in.
 	pub fn with_pds(mut self, pds: impl Into<SmolStr>) -> Self {
 		self.pds = Some(pds.into());
+		self
+	}
+
+	/// Ask for the answer in the redirect's fragment, which a browser sends
+	/// to no host, where the server offers it.
+	pub fn with_fragment(mut self) -> Self {
+		self.fragment = true;
 		self
 	}
 
@@ -119,105 +138,211 @@ impl AtprotoSignIn {
 		.xok()
 	}
 
-	/// The account's did and PDS.
-	async fn identity(&self) -> Result<(Did, SmolStr)> {
-		let did = match self.account.starts_with("did:") {
-			true => Did::parse(&self.account)?,
-			false => self.handles.resolve(&self.account).await?,
+	/// The account's did, the handle it was named by and its PDS.
+	async fn identity(&self) -> Result<(Did, Option<SmolStr>, SmolStr)> {
+		// a handle as people write it, ie pasted from a profile
+		let account = self.account.trim().trim_start_matches('@');
+		let (did, handle) = match account.starts_with("did:") {
+			true => (Did::parse(account)?, None),
+			false => {
+				let handle = SmolStr::new(account.to_ascii_lowercase());
+				(self.handles.resolve(&handle).await?, Some(handle))
+			}
 		};
 		let pds = match &self.pds {
 			Some(pds) => pds.clone(),
-			None => self.resolver.resolve(&did).await?.pds_endpoint()?,
-		};
-		(did, pds).xok()
-	}
-
-	/// Sign in, the loopback receiver spawned in `world`.
-	pub async fn login(&self, world: &AsyncWorld) -> Result<AtprotoSession> {
-		let (did, pds) = self.identity().await?;
-		let server = AuthorizationServer::discover(&pds).await?;
-		let dpop_key = Es256Key::generate()?;
-		let nonce = DpopNonce::default();
-		let pkce = Pkce::new()?;
-		let state = OAuthState::new()?;
-		let (client, redirect_uri, receiver) = match &self.confidential {
-			Some(client) => (
-				AtprotoClient::OauthConfidential(client.clone()),
-				client.redirect_uri(),
-				None,
-			),
 			None => {
-				let receiver = LoopbackRedirect::open(world).await?;
-				(
-					AtprotoClient::OauthPublic(OAuthPublic::new(&self.scope)),
-					receiver.redirect_uri(),
-					Some(receiver),
-				)
+				let document = self.resolver.resolve(&did).await?;
+				if let Some(handle) = &handle {
+					document.check_handle(handle)?;
+				}
+				document.pds_endpoint()?
 			}
 		};
+		(did, handle, pds).xok()
+	}
+
+	/// Begin the sign in as `client`, whose consent redirects to
+	/// `redirect_uri`: the account resolved, a fresh key made and the request
+	/// pushed to its server, leaving the person to consent at the answer's
+	/// [`url`](PendingSignIn::url).
+	pub async fn begin(
+		&self,
+		client: AtprotoClient,
+		redirect_uri: impl Into<SmolStr>,
+	) -> Result<PendingSignIn> {
+		let (did, handle, pds) = self.identity().await?;
+		let server = AuthorizationServer::discover(&pds).await?;
+		let dpop_key = DpopKey::generate().await?;
+		let pkce = Pkce::new()?;
+		let state = OAuthState::new()?;
+		let redirect_uri = redirect_uri.into();
 		let now = (self.clock)();
 		let mut params = vec![
 			("response_type", "code".to_string()),
 			("code_challenge", pkce.challenge().to_string()),
 			("code_challenge_method", Pkce::METHOD.to_string()),
 			("state", state.as_str().to_string()),
-			("redirect_uri", redirect_uri.clone()),
+			("redirect_uri", redirect_uri.to_string()),
 			("scope", self.scope.to_string()),
-			("login_hint", self.account.to_string()),
+			(
+				"login_hint",
+				handle.clone().unwrap_or_else(|| did.as_str().into()).into(),
+			),
 		];
+		if self.fragment && server.answers_in_fragment() {
+			params.push((
+				"response_mode",
+				AuthorizationServer::FRAGMENT.to_string(),
+			));
+		}
 		params.extend(client.authentication(&server, now)?);
-		let request_uri = server
-			.push(&Self::borrowed(&params), &dpop_key, &nonce, now)
-			.await?;
-		let landed = (self.present)(
-			server.authorize_url(&client.client_id(), &request_uri),
-		)
-		.await?;
-		let code = match (receiver, landed) {
-			(Some(receiver), _) => receiver.wait(&state).await?,
+		let request_uri =
+			server.push(&params, &dpop_key, &default(), now).await?;
+		PendingSignIn {
+			did,
+			handle,
+			server,
+			client,
+			redirect_uri,
+			request_uri,
+			pkce,
+			state,
+			dpop_key: dpop_key.kept(),
+			begun: now,
+		}
+		.xok()
+	}
+
+	/// Sign in, the loopback receiver spawned in `world`.
+	#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+	pub async fn login(&self, world: &AsyncWorld) -> Result<AtprotoSession> {
+		let (pending, receiver) = match &self.confidential {
+			Some(client) => {
+				let redirect_uri = client.redirect_uri();
+				let client = AtprotoClient::OauthConfidential(client.clone());
+				(self.begin(client, redirect_uri).await?, None)
+			}
+			None => {
+				let receiver = LoopbackRedirect::open(world).await?;
+				let client =
+					AtprotoClient::OauthPublic(OAuthPublic::new(&self.scope));
+				let pending =
+					self.begin(client, receiver.redirect_uri()).await?;
+				(pending, Some(receiver))
+			}
+		};
+		let landed = (self.present)(pending.url()).await?;
+		match (receiver, landed) {
+			(Some(receiver), _) => {
+				let code = receiver.wait(pending.state()).await?;
+				pending.redeem(code, (self.clock)()).await
+			}
 			(None, Some(landed)) => {
-				AuthorizationCode::from_redirect(&landed, &state)?
+				pending.finish(&landed, (self.clock)()).await
 			}
 			(None, None) => {
 				bevybail!(
 					"the sign in answered no redirect to read the code from"
 				)
 			}
-		};
-		if code.issuer.as_deref() != Some(server.issuer.as_str()) {
+		}
+	}
+}
+
+/// A sign in waiting on the person's consent, everything its answer is
+/// redeemed with: the state it must hand back, the code verifier and the key
+/// its session is bound to. As secret as a session where it carries its key,
+/// so it is kept in a [`SecretStore`] and never printed.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PendingSignIn {
+	did: Did,
+	handle: Option<SmolStr>,
+	server: AuthorizationServer,
+	client: AtprotoClient,
+	redirect_uri: SmolStr,
+	request_uri: SmolStr,
+	pkce: Pkce,
+	state: OAuthState,
+	dpop_key: KeptDpopKey,
+	begun: Timestamp,
+}
+
+impl core::fmt::Debug for PendingSignIn {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_struct("PendingSignIn")
+			.field("did", &self.did)
+			.field("begun", &self.begun)
+			.finish_non_exhaustive()
+	}
+}
+
+impl PendingSignIn {
+	/// Where the person consents.
+	pub fn url(&self) -> String {
+		self.server
+			.authorize_url(&self.client.client_id(), &self.request_uri)
+	}
+
+	/// The value its answer hands back.
+	pub fn state(&self) -> &OAuthState { &self.state }
+
+	/// When it began.
+	pub fn begun(&self) -> Timestamp { self.begun }
+
+	/// The session `landed`, the address the consent redirected to, is good
+	/// for at `now`.
+	///
+	/// ## Errors
+	/// Errors where the person or the server refused, where the answer is
+	/// another sign in's or another server's, and where the session is not
+	/// the account's asked for.
+	pub async fn finish(
+		self,
+		landed: &str,
+		now: Timestamp,
+	) -> Result<AtprotoSession> {
+		let code = AuthorizationCode::from_redirect(landed, &self.state)?;
+		self.redeem(code, now).await
+	}
+
+	/// The session `code` is good for at `now`.
+	pub(super) async fn redeem(
+		self,
+		code: AuthorizationCode,
+		now: Timestamp,
+	) -> Result<AtprotoSession> {
+		if code.issuer.as_deref() != Some(self.server.issuer.as_str()) {
 			bevybail!(
 				"the redirect was issued by {}, not the {} asked",
 				code.issuer.as_deref().unwrap_or("no server"),
-				server.issuer
+				self.server.issuer
 			);
 		}
-		let now = (self.clock)();
 		let mut params = vec![
 			("grant_type", "authorization_code".to_string()),
 			("code", code.code.to_string()),
-			("redirect_uri", redirect_uri),
-			("code_verifier", pkce.verifier().to_string()),
+			("redirect_uri", self.redirect_uri.to_string()),
+			("code_verifier", self.pkce.verifier().to_string()),
 		];
-		params.extend(client.authentication(&server, now)?);
-		let answer = server
+		params.extend(self.client.authentication(&self.server, now)?);
+		let dpop_key = self.dpop_key.open().await?;
+		let answer = self
+			.server
 			.send_form::<TokenResponse>(
-				&server.token_endpoint,
-				&Self::borrowed(&params),
+				&self.server.token_endpoint,
+				&params,
 				&dpop_key,
-				&nonce,
+				&default(),
 				now,
 			)
 			.await?;
-		answer.check(&did)?;
-		AtprotoSession::new(client, server, &dpop_key, answer, now).xok()
+		answer.check(&self.did)?;
+		AtprotoSession::new(self.client, self.server, &dpop_key, answer, now)
+			.with_handle(self.handle)
+			.xok()
 	}
 
-	fn borrowed<'a>(
-		params: &'a [(&'a str, String)],
-	) -> Vec<(&'a str, &'a str)> {
-		params
-			.iter()
-			.map(|(key, value)| (*key, value.as_str()))
-			.collect()
-	}
+	/// Let go of a sign in never finished, and the key made for it.
+	pub async fn abandon(&self) -> Result { self.dpop_key.forget().await }
 }

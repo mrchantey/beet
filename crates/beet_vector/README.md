@@ -38,6 +38,47 @@ beet render <package> --document=dot.bsx --accept=image/png --interval=200ms > s
 - **Placed** by its `Transform`, by the insets and `align-self` and `justify-self` against its view (`ShapePlacement`), or both.
 - **Raw svg** mixes with shapes either way, its attributes tweened as `@fill`.
 
+## Networks
+
+`<NetworkView/>` draws the entities holding a component and the relationships between them, laid out the same for the same network every time (`GraphLayout`), beside a list that says the same for a terminal, a keyboard and a screen reader. [How to draw a network](https://beet.org/docs/how-to/network) builds one, and the type's docs list every field.
+
+```jsx
+<SchemaField name="view" schema="org.beet.vector#networkState"/>
+<NetworkView title="Who knows whom" view=$prop:view nodes=["Person"] links=["Knows"]
+	group=["Home.street"] kind="Tie.kind" certainty="Tie.status" certain=["seen", "said"]/>
+```
+
+- **A link** is any entity holding one of `links`, so a relationship on a node and one on a child of it, with room for a period and a source, read alike.
+- **Past `limit` nodes** those sharing a `group` are drawn as one with their count.
+- **Every choice is an address**: `NetworkState` is a prop, `RequestProps` reads it from the page's query, and each thing drawn links to another. The links are written by `RequestPropsBinding`, which any document can link to itself with.
+- **`ComponentField`** (`beet_core`) reads a component's field by name, ie `Tie.since`, for any view over components it is told of.
+
+### Stocks, loops and influence
+
+Three more figures read a document's entities the same way, each a picture beside the same said as text. [How to draw stocks, flows and loops](https://beet.org/docs/how-to/system-diagrams) builds one of each.
+
+| tag | draws | never |
+| --- | --- | --- |
+| `<StockFlowView/>` | stocks, the flows between them and across the boundary, and what each should close at over a period (`Balance`) | reads an unknown as zero, puts a difference down to a flow, or converts a unit |
+| `<CausalLoopView/>` | what moves what, which way and how late, and each loop that makes (`LinkLoop`), competing explanations side by side | names a loop a sign of which is unknown |
+| `<InfluenceView/>` | who can approve, fund, block or shape one decision | takes a perceived power, or one whose basis nobody says, for a formal one |
+
+## Charts
+
+`<Chart title unit>` around a table draws its figures, a line over periods and bars across categories, as svg on a page and as characters in a terminal.
+
+| tag | fields | is |
+| --- | --- | --- |
+| `<Chart>` | `title`, `unit`, `kind`, `table`, `split`, `min`, `max` | a `<figure>` around the table or the entities it draws |
+| `<ChartGroup>` | `name` | series drawn in a panel of their own |
+| `<ChartSeries>` | `name`, `kind` | a series written as entities, in place of a table's column |
+| `<ChartPoint>` | `period`, `value` | one of its figures |
+| `{ChartDetail}` | `basis`, `source`, `link` | what a cell's or a point's figure rests on |
+
+- **A mark is an entity**, a `ChartMark` on its shape and a `ChartMarkOf` the cell or point it shows, styled by `.chart-mark` in both forms.
+- **A missing figure breaks the line** and is never a zero, whether its cell is blank or no row names its period.
+- The rules it keeps are the `chart` module's docs, and [Charts](https://beet.org/docs/design/charts) shows each.
+
 ## Actions
 
 Each acts on the entity its `ActionOf` names and passes when it is over, so all compose with `Sequence`, `Parallel`, `Race` and `Repeat`.
@@ -110,6 +151,8 @@ With none the crate is `no_std` and holds the svg values and `BakedTimeline`, on
 | feature | adds | umbrella |
 | --- | --- | --- |
 | `ui` | shapes, paints | `vector` |
+| `graph` | `NetworkView`, `StockFlowView`, `CausalLoopView`, `InfluenceView` | `vector_graph` |
+| `chart` | `Chart` | `vector_chart` |
 | `action` | tweens, the live player, the baker | with `action` |
 | `raster` | frames, sheets, `image/png` | `vector_raster` |
 | `animated_svg` | `image/svg+xml` | `vector_animated_svg` |

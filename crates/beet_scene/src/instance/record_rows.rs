@@ -565,6 +565,10 @@ impl RecordRows {
 		resolved: &mut PackageCollections,
 		collection: &Nsid,
 	) -> Result<Option<ListedRecords>> {
+		// a visitor's public repo holds nothing, its fields no one's to fetch
+		if resolved.records.is_signed_out(collection) {
+			return Some(Ok(default())).xok();
+		}
 		let all = RecordId::named(collection.clone(), Rkey::SELF);
 		let fields = resolved.fields(entity, &all, collection).await?;
 		match resolved.records.list(collection).await {
@@ -1140,7 +1144,7 @@ impl RecordRows {
 
 	/// The named record `subject` is bound to, as a binding beneath it
 	/// reaches it, `verb` naming what refused another.
-	fn named_of(
+	pub(super) fn named_of(
 		world: &mut World,
 		subject: Entity,
 		verb: &str,

@@ -81,6 +81,7 @@ std = [
 	"beet_async?/std",
 	"dep:send_wrapper",
 	"dep:async-lock",
+	"async-lock?/std",
 	"dep:pathdiff",
 	"dep:async-channel",
 	"dep:async-executor",
@@ -457,6 +458,13 @@ web-sys = {workspace = true, features = [
 	"ReadableStreamDefaultReader",
 	# Style
 	"MediaQueryList",
+	# Channels
+	"BroadcastChannel",
+	"MessageEvent",
+	# Crypto
+	"Crypto",
+	"CryptoKey",
+	"SubtleCrypto",
 	# Events
 	"MouseEvent",
 	"KeyboardEvent",

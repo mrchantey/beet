@@ -51,8 +51,9 @@ testing = ["beet/testing"]
 # `beet render --accept=image/png`, a page's or document's picture drawn to a
 # png at an instant of its timeline, or a sheet of them, its animated svg, and
 # its sound and cues as `audio/wav`, `audio/ogg` and `text/vtt`, and
-# `beet export-video`, its timeline as an mp4 encoded by `ffmpeg`.
-vector = ["beet/vector_raster", "beet/vector_animated_svg", "beet/vector_audio", "beet/vector_video"]
+# `beet export-video`, its timeline as an mp4 encoded by `ffmpeg`, and
+# `<NetworkView/>`, a document's entities drawn as a network.
+vector = ["beet/vector_raster", "beet/vector_animated_svg", "beet/vector_graph", "beet/vector_audio", "beet/vector_video"]
 # `beet export-pdf` page concatenation: pulls `lopdf` to merge the per-route
 # prints into one document. Optional so a build that only emits separate
 # per-route PDFs (or skips the command) never links `lopdf`.
@@ -95,7 +96,7 @@ voice_rig = ["voice", "beet/voice_rig"]
 # tags from the same build rather than needing a feature of its own.
 # `beet/site_images` derives an `<IconSet/>`'s files and a `<SocialCards/>`
 # set, which the deploy's and the `assets` verb's `<Derive/>` regenerate.
-infra = ["beet/cloudflare_block", "beet/lambda_block", "beet/scheduled_job_block", "beet/lightsail_block", "beet/fargate_block", "aws", "beet/mail", "beet/site_images"]
+infra = ["beet/cloudflare_block", "beet/lambda_block", "beet/scheduled_job_block", "beet/lightsail_block", "beet/fargate_block", "aws", "beet/mail", "beet/site_images", "beet/extension_build"]
 # Where a process runs: the `host`, `sandbox` and `container` environments, so
 # one `beet` binary runs `examples/infra/environments.bsx`. Run with:
 # `cargo run -p beet-cli --features environments -- --entry=examples/infra/environments.bsx sandbox provision`.
@@ -107,6 +108,11 @@ environments = ["beet/env_sandbox"]
 # entry's `social` stack resolves its tags. In the default set. Run with:
 # `cargo run -p beet-cli -- --entry=site social deploy --stage=prod`.
 atproto = ["beet/atproto"]
+# Hosting accounts, a PDS of its own (`<PdsService/>`, `<ServePds/>`), its
+# rows in SQLite files, on the server that streams a body, since an account
+# arrives as one of any size. Never in the default set: a binary that hosts no
+# one carries none of it.
+pds_host = ["beet/pds_host", "beet/hyper", "sqlite"]
 # The optional standard site content formats, Leaflet today, for a publication
 # naming `content="pub.leaflet.content"`. The site needs none of them, so it
 # never joins a deployed binary's features.
@@ -217,6 +223,13 @@ web_min = ["web", "beet/compile"]
 # it carries no compiler. Exports `respond`, which its script calls. Build with:
 # `just build-wasm-sw`.
 web_sw = ["web"]
+# A browser extension's background: the `web` base linking a package its build
+# compiled, so no compiler, and the providers over the browser's extension apis.
+# Exports `run_extension`, which its script calls. Built by a package's
+# `beet build-extension`.
+web_extension = ["web", "beet/extension"]
+# The same holding `<PageSuite/>`, what `just test-extension` installs.
+web_extension_test = ["web_extension", "beet/testing"]
 # `beet-ui.wasm`, the editor middle: the browser binary plus the scripting seam
 # (`beet/scripting`: the engine-agnostic `Script` and the `bx:event:<event>` runner),
 # so the scene editor runs in the tab and a page's event scripts run there. The
@@ -309,6 +322,8 @@ beet = { workspace = true, features = [
 	"template",
 	# typed shapes and timelines, so a page draws with `<ShapeView>`
 	"vector",
+	# and charts its figures with `<Chart>`
+	"vector_chart",
 	# plaintext `MediaType::Text` serialization, so a scripted route's `String`
 	# output streams raw (`result: 7`) instead of JSON-quoted under the cli accept.
 	"serde_plain",

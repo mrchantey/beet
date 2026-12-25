@@ -354,6 +354,39 @@ impl BlobProvider for FsStore {
 		}
 	}
 
+	/// Renamed, its bytes unread, where the source is a directory on the same
+	/// filesystem, else copied then removed.
+	fn move_from(
+		&self,
+		path: &FwdPath,
+		source: BlobSource,
+	) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			let Some(from) = source.store().local_path(source.path()) else {
+				return source.move_into(&this, &path).await;
+			};
+			let to = this.resolve_path(&path);
+			let moved = async_ext::unblock(move || {
+				if let Some(parent) = to.parent() {
+					fs_ext::create_dir_all(parent)?;
+				}
+				fs_ext::rename(from, to)
+			})
+			.await;
+			match moved {
+				Err(FsError::Io { err, .. })
+					if err.kind() == std::io::ErrorKind::CrossesDevices =>
+				{
+					source.move_into(&this, &path).await
+				}
+				Err(err) => Err(Self::missing(source.path(), err)),
+				Ok(()) => Ok(()),
+			}
+		})
+	}
+
 	/// Written beside whatever is at `path` as it arrives and renamed over
 	/// it, never held; the runner's fs on wasm takes it whole.
 	fn insert_body(
@@ -632,6 +665,7 @@ impl BlobProvider for FsStore {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use bytes::Bytes;
 
 	// cross-platform: `FsStore` reads/writes through `fs_ext`, which routes to the
 	// deno runner's fs globals on wasm, so the same suite runs under both. On wasm
@@ -712,21 +746,17 @@ mod test {
 			.to_string()
 			.xpect_contains("changed while it was read");
 		left_as_it_was().await;
-		// 2. dropped once it has begun, never polled while the folder is listed
-		// so it cannot finish meanwhile
-		let mut transfer = Box::pin(store.insert_from(&path, source.clone()));
-		futures_lite::future::or(
-			async {
-				(&mut transfer).await.unwrap();
-				panic!("the transfer finished before it was dropped");
-			},
-			async {
-				while ReadDir::files(dir.path()).unwrap().len() == 1 {
-					futures_lite::future::yield_now().await;
-				}
-			},
-		)
-		.await;
+		// 2. dropped once it has begun, its next part never sent
+		let (part, parts) = async_channel::unbounded();
+		part.try_send(Ok(Bytes::from_static(b"part"))).unwrap();
+		let mut transfer =
+			Box::pin(store.insert_body(&path, Body::stream(parts)));
+		while ReadDir::files(dir.path()).unwrap().len() == 1 {
+			futures_lite::future::poll_once(&mut transfer)
+				.await
+				.xpect_none();
+			futures_lite::future::yield_now().await;
+		}
 		store
 			.list_folder(&FwdPath::default())
 			.await
@@ -958,5 +988,31 @@ mod test {
 				drop(lock);
 			}
 		}
+	}
+
+	/// A file on the same filesystem is renamed, so its size costs nothing.
+	#[cfg(unix)]
+	#[beet_core::test]
+	async fn moves_by_renaming() {
+		use std::os::unix::fs::MetadataExt;
+		let (from, to) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+		let staged = BlobStore::new(FsStore::new(from.path().clone()));
+		let store = BlobStore::new(FsStore::new(to.path().clone()));
+		let path = fwd_path!("films/film.bin");
+		staged.insert(&path, "a long film").await.unwrap();
+		store.insert(&path, "an old one").await.unwrap();
+		let inode = |store: &BlobStore| {
+			std::fs::metadata(store.local_path(&path).unwrap())
+				.unwrap()
+				.ino()
+		};
+		let expected = inode(&staged);
+		store
+			.move_from(&path, BlobSource::open(&staged, &path).await.unwrap())
+			.await
+			.unwrap();
+		inode(&store).xpect_eq(expected);
+		store.get(&path).await.unwrap().xpect_eq("a long film");
+		staged.exists(&path).await.unwrap().xpect_false();
 	}
 }

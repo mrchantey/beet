@@ -33,6 +33,7 @@ pub(crate) struct CharcellNodeData<'a> {
 	transition: Option<&'a VisualTransition>,
 	kitty: Option<&'a KittyImage>,
 	aspect: Option<&'a IntrinsicAspect>,
+	drawing: Option<&'a CellDrawing>,
 	focused: bool,
 	typing: bool,
 }
@@ -153,6 +154,9 @@ impl CharcellNodeData<'_> {
 
 	/// The aspect this replaced box keeps, ie an `<svg>` its surface draws.
 	pub fn intrinsic_aspect(&self) -> Option<&IntrinsicAspect> { self.aspect }
+
+	/// The picture this replaced box is painted as, in character cells.
+	pub fn cell_drawing(&self) -> Option<&CellDrawing> { self.drawing }
 
 	/// Whether this node is a raster with no explicit `width`: a replaced box
 	/// layout contains within its column and its scroll port, so it is never
@@ -309,13 +313,19 @@ pub(crate) struct CharcellTree<'w, 's> {
 	// transparent grouping wrappers spliced out of the flow (see
 	// [`WrapperQuery`]).
 	wrappers: WrapperQuery<'w, 's>,
+	// boxes painted as a picture, whose children are what it was drawn from.
+	pictures: Query<'w, 's, (), Or<(With<KittyImage>, With<CellDrawing>)>>,
 }
 
 impl CharcellTree<'_, '_> {
 	/// Resolved children of `entity`: holders replaced by their referents and
 	/// tag-less grouping wrappers spliced out so their children are hoisted.
+	/// A box painted as a picture has none, ie an `<svg>`'s shapes and text.
 	fn children(&self, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
 		let mut out = Vec::new();
+		if self.pictures.contains(entity) {
+			return out.into_iter();
+		}
 		for child in self.tree.children(entity) {
 			self.push_flow_entity(child, &mut out);
 		}
@@ -405,8 +415,12 @@ pub(crate) struct CharcellQuery<'w, 's> {
 			Option<&'static PositionStyle>,
 			Option<&'static ScrollbarStyle>,
 			Option<&'static VisualTransition>,
-			Option<&'static KittyImage>,
-			Option<&'static IntrinsicAspect>,
+			// what a replaced box is drawn from
+			(
+				Option<&'static KittyImage>,
+				Option<&'static IntrinsicAspect>,
+				Option<&'static CellDrawing>,
+			),
 		),
 	>,
 	// the flow `child_nodes` reads, shared with every phase's traversal.
@@ -416,9 +430,18 @@ pub(crate) struct CharcellQuery<'w, 's> {
 	#[cfg(feature = "keyboard")]
 	focused: Query<'w, 's, (), With<Focus>>,
 	cells: Query<'w, 's, (), With<CellEdit>>,
+	elements: ElementQuery<'w, 's>,
 }
 
 impl CharcellQuery<'_, '_> {
+	/// The columns the table cell `entity` spans, one at least.
+	pub fn colspan(&self, entity: Entity) -> u32 {
+		self.elements
+			.get(entity)
+			.map(|element| element.colspan().max(1))
+			.unwrap_or(1)
+	}
+
 	/// Whether `entity` holds keyboard focus. Always false without the `keyboard`
 	/// feature, which has no focus model to read.
 	#[cfg(feature = "keyboard")]
@@ -448,8 +471,7 @@ impl CharcellQuery<'_, '_> {
 			position,
 			scrollbar,
 			transition,
-			kitty,
-			aspect,
+			(kitty, aspect, drawing),
 		) = self.nodes.get(entity)?;
 		Ok(CharcellNodeData {
 			intrinsic_size,
@@ -468,6 +490,7 @@ impl CharcellQuery<'_, '_> {
 			transition,
 			kitty,
 			aspect,
+			drawing,
 			focused: self.is_focused(entity),
 			typing: self.cells.contains(entity),
 		})

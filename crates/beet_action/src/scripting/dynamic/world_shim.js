@@ -114,6 +114,9 @@
 		reset_space: (entity) =>
 			call({ op: "reset_space", entity: id(entity) }),
 		sync_space: (entity) => call({ op: "sync_space", entity: id(entity) }),
+		sign_in: (entity, account) =>
+			call({ op: "sign_in", entity: id(entity), account }),
+		sign_out: (entity) => call({ op: "sign_out", entity: id(entity) }),
 		entity: (entity) => handle(entity),
 	};
 
@@ -147,5 +150,7 @@
 		discard_draft: () => globalThis.world.discard_draft(entity),
 		reset_space: () => globalThis.world.reset_space(entity),
 		sync_space: () => globalThis.world.sync_space(entity),
+		sign_in: (account) => globalThis.world.sign_in(entity, account),
+		sign_out: () => globalThis.world.sign_out(entity),
 	});
 })();

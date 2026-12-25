@@ -19,8 +19,7 @@ impl AuthorizationCode {
 	/// The code the redirect `url` carries, ie one the operator pasted from
 	/// the browser's address bar, its state checked against `state`.
 	pub fn from_redirect(url: &str, state: &OAuthState) -> Result<Self> {
-		AuthorizationAnswer::read(Url::from(url.trim()).params())
-			.into_code(state)
+		AuthorizationAnswer::of_redirect(url).into_code(state)
 	}
 }
 
@@ -36,6 +35,18 @@ pub(crate) struct AuthorizationAnswer {
 }
 
 impl AuthorizationAnswer {
+	/// The answer the redirect `url` carries, in its fragment where the
+	/// server answered there (`response_mode=fragment`), else its query.
+	pub fn of_redirect(url: &str) -> Self {
+		let url = url.trim();
+		url.split_once('#')
+			.map(|(_, fragment)| {
+				Self::read(Url::from(format!("/?{fragment}")).params())
+			})
+			.filter(|answer| answer.state.is_some())
+			.unwrap_or_else(|| Self::read(Url::from(url).params()))
+	}
+
 	/// The answer a redirect's query carries.
 	pub fn read(params: &RequestParams) -> Self {
 		let mut params = params
@@ -88,6 +99,9 @@ mod test {
 		code.issuer.as_deref().xpect_eq(Some("https://pds.example"));
 		code.params
 			.xpect_eq([("realmId".into(), "42".into())].into_iter().collect());
+		AuthorizationCode::from_redirect(&url.replacen('?', "#", 1), &state)
+			.unwrap()
+			.xpect_eq(code);
 		AuthorizationCode::from_redirect(
 			"https://beet.example/oauth/callback?code=abc&state=forged",
 			&state,

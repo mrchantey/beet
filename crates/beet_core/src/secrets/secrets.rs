@@ -283,15 +283,6 @@ fn list(names: &[SmolStr]) -> String {
 mod test {
 	use crate::prelude::*;
 
-	/// A temp dir of its own per test.
-	#[cfg(not(target_arch = "wasm32"))]
-	fn temp_dir(name: &str) -> std::path::PathBuf {
-		let dir = std::env::temp_dir()
-			.join(format!("beet-secrets-{name}-{}", Timestamp::now().millis()));
-		fs_ext::create_dir_all(&dir).unwrap();
-		dir
-	}
-
 	#[crate::test]
 	fn defaults_and_media_type() {
 		let secrets = Secrets::default();
@@ -332,9 +323,10 @@ mod test {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[crate::test]
 	fn loads_env_vars_by_convention() {
-		let dir = temp_dir("load");
+		let temp = TempDir::new().unwrap();
+		let dir: &std::path::Path = temp.as_ref();
 		// no document: nothing to do
-		Secrets::load_env_vars_from(&dir).unwrap().xpect_eq(0);
+		Secrets::load_env_vars_from(dir).unwrap().xpect_eq(0);
 		let identity = AgeIdentity::generate();
 		let mut identities = AgeIdentityFile::default();
 		identities.push(identity.clone());
@@ -377,7 +369,7 @@ mod test {
 			env_ext::set_var("XDG_CONFIG_HOME", &no_config).unwrap();
 			env_ext::set_var("HOME", &no_config).unwrap();
 		}
-		let err = Secrets::load_env_vars_from(&dir).unwrap_err().to_string();
+		let err = Secrets::load_env_vars_from(dir).unwrap_err().to_string();
 		err.as_str()
 			.xpect_contains("secrets.toml")
 			.xpect_contains("no age identity")
@@ -391,7 +383,7 @@ mod test {
 			)
 			.unwrap();
 		}
-		Secrets::load_env_vars_from(&dir)
+		Secrets::load_env_vars_from(dir)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("opens no group")
@@ -402,17 +394,17 @@ mod test {
 			env_ext::set_var(AgeIdentityFile::ENV_VAR, &identity.to_string())
 				.unwrap();
 		}
-		Secrets::load_env_vars_from(&dir).unwrap().xpect_eq(1);
+		Secrets::load_env_vars_from(dir).unwrap().xpect_eq(1);
 		env_ext::var("BEET_TEST_CONVENTION_VAR")
 			.unwrap()
 			.xpect_eq("loaded");
 		env_ext::var("BEET_TEST_CONVENTION_NOTE").unwrap_err();
 		// existing wins: a second load sets nothing
-		Secrets::load_env_vars_from(&dir).unwrap().xpect_eq(0);
+		Secrets::load_env_vars_from(dir).unwrap().xpect_eq(0);
 
 		// two documents is an error naming both
 		fs_ext::write(dir.join("secrets.json"), b"{}").unwrap();
-		Secrets::load_env_vars_from(&dir)
+		Secrets::load_env_vars_from(dir)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("secrets.json")
@@ -438,6 +430,5 @@ mod test {
 			.unwrap();
 			env_ext::remove_var("BEET_TEST_CONVENTION_VAR").unwrap();
 		}
-		fs_ext::remove(&dir).unwrap();
 	}
 }

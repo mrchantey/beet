@@ -588,7 +588,9 @@ impl<'w> DomPainter<'w> {
 
 	/// An adopted element's attributes: only what the world states is
 	/// touched, each set when the served element disagrees, and the merged
-	/// `class` compared whole. Its attribute entities bind to it either way.
+	/// `class` compared whole, but for a served `hidden` the world does not
+	/// state, taken off since its presence alone hides the element. Its
+	/// attribute entities bind to it either way.
 	fn adopt_attributes(
 		&mut self,
 		entity: Entity,
@@ -605,6 +607,12 @@ impl<'w> DomPainter<'w> {
 				self.patched(view.tag(), attr.key(), served.as_deref(), &text);
 				element.set_attribute(attr.key(), &text).ok();
 			}
+		}
+		if view.attribute("hidden").is_none()
+			&& let Some(served) = element.get_attribute("hidden")
+		{
+			self.patched(view.tag(), "hidden", Some(&served), "shown");
+			element.remove_attribute("hidden").ok();
 		}
 		self.bind_attributes(element, view);
 		let class = self.class_of(entity, view);
@@ -1000,6 +1008,21 @@ mod test {
 		let first = element(app.world_mut(), "li");
 		node_of(app.world(), first)
 			.xpect_eq(kept.dyn_into::<web_sys::Node>().unwrap());
+	}
+
+	/// An element served hidden and shown by the time its page boots, ie who
+	/// the user is signed in as, is shown.
+	///
+	/// REGRESSION: adoption set what the world stated and left the rest, so
+	/// a served `hidden` outlived the world taking it off.
+	#[beet_core::test(browser)]
+	fn shows_what_was_served_hidden() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! { <p>"beetlover"</p> });
+		let target = container();
+		target.set_inner_html("<p hidden=\"\">beetlover</p>");
+		adopt(&mut app, host, &target).patched.xpect_eq(1);
+		target.inner_html().as_str().xpect_eq("<p>beetlover</p>");
 	}
 
 	/// A mismatch inside an `<svg>` is replaced as one in html is.

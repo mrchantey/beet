@@ -13,6 +13,8 @@ default = []
 # what makes a flagless `cargo run` fail with cargo's own guidance. `launch` is
 # the entry loader (`router` + `scene`), the rest its `--help` render.
 cli = [
+	# a source entry compiles into its package record before it loads
+	"beet/compile",
 	"beet/scene",
 	"beet/serde_plain",
 	"beet/markdown",

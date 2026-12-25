@@ -125,6 +125,7 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(PermissionRequest::authorize)
 			.add_observer(crate::instance::SpaceVerbs::reset)
 			.add_observer(crate::instance::SpaceVerbs::sync)
+			.add_observer(crate::instance::HeldVerbs::user_account_changed)
 			.register_type::<beet_net::prelude::RecordParams>()
 			.register_type::<beet_net::prelude::RecordParamsSites>()
 			.add_observer(
@@ -136,18 +137,22 @@ impl Plugin for SceneStorePlugin {
 			.add_systems(
 				RecordSync,
 				(
+					// and a scene's layers for the same reason
+					SceneLayers::lay,
 					LayeredRecord::place_added,
 					crate::instance::NamedRecords::place_added,
 				)
 					.in_set(RecordSyncSet::Read),
 			)
+			// and a control is hidden in the pass its record is bound
+			.add_systems(
+				RecordSync,
+				crate::instance::HeldVerbs::ask_changed
+					.in_set(RecordSyncSet::Write),
+			)
 			.add_systems(
 				Update,
-				(
-					RecordRows::list_added,
-					RecordRows::list_on_refresh,
-					SceneLayers::lay,
-				),
+				(RecordRows::list_added, RecordRows::list_on_refresh),
 			)
 			.add_systems(
 				PostUpdate,
@@ -158,7 +163,9 @@ impl Plugin for SceneStorePlugin {
 				),
 			);
 		#[cfg(feature = "json")]
-		app.register_type::<crate::load::PackageSpaceStore>();
+		app.register_type::<PackageSpaceStore>()
+			.add_observer(PackageSpaceStore::user_account_changed)
+			.add_observer(AccountTables::landed);
 	}
 }
 

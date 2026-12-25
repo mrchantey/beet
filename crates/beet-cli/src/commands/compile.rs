@@ -143,6 +143,42 @@ pub async fn Publish(
 	format!("{compiled}\n{released}{published}").xok()
 }
 
+/// Deletes a package's releases older than its newest `--keep`, and the
+/// scene records nothing names any more, so the blobs only they held are
+/// freed ([`PackageReleaser::prune`]). `latest` always stays, and a version
+/// deleted is gone for whoever pinned it, so it lists what would go and
+/// deletes nothing until told `--yes`:
+///
+/// ```sh
+/// beet prune site --keep=5
+/// beet prune site --keep=5 --yes
+/// ```
+#[action(exchange)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn Prune(
+	/// The package, a path in the package store: its entry document, or the
+	/// folder holding one.
+	#[param(path, rest)]
+	package: FwdPath,
+	/// How many of the newest releases stay.
+	#[param]
+	keep: usize,
+	/// Delete what is listed.
+	#[param]
+	yes: bool,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	let run = CompileRun::new(&cx, &package, None, !yes).await?;
+	let package = run.compiler.package(&run.root, &run.entry).await?;
+	let report = run.releaser().prune(&package.name, keep).await?;
+	match yes {
+		true => report.to_string(),
+		false => format!("{report}run again with --yes to delete\n"),
+	}
+	.xok()
+}
+
 /// Compiles a package's branch afresh, into a space in memory, and compares
 /// it with a release of it in the package's space ([`PackageContent`]): each
 /// file and scene whose cid differs, and each component, names what the
@@ -332,7 +368,8 @@ impl CompileRun {
 	}
 
 	/// The package whose entry `path` names in `source`, compiled afresh
-	/// into a space in memory, so nothing of the package's own is reused.
+	/// into a space in memory, so nothing of the package's own is reused, and
+	/// each file is read from `source` rather than held ([`Pds::dry`]).
 	pub(crate) async fn in_memory(
 		cx: &ActionContext<RequestParts>,
 		source: BlobStore,
@@ -345,6 +382,7 @@ impl CompileRun {
 				BlobStore::temp(),
 			)
 			.xmap(Pds::new)
+			.dry()
 			.xok()
 		})
 		.await
@@ -423,8 +461,12 @@ pub(crate) mod test {
 				route::new("compile", Compile),
 				route::new("pull", Pull),
 				route::new("members/list", crate::commands::MembersList),
-				route::new("members/invite", crate::commands::MembersInvite),
+				route::new("members/add", crate::commands::MembersAdd),
 				route::new("members/remove", crate::commands::MembersRemove),
+				route::new("roles/list", crate::commands::RolesList),
+				route::new("roles/set", crate::commands::RolesSet),
+				route::new("roles/remove", crate::commands::RolesRemove),
+				route::new("roles/grant", crate::commands::RolesGrant),
 				route::new("branches", crate::commands::Branches),
 				route::new("merge", crate::commands::MergeBranch),
 				route::new("release", Release),

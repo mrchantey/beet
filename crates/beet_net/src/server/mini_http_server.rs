@@ -12,7 +12,6 @@ use super::incoming_body::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use http_ext::ResponseFraming;
-use std::io::Write;
 
 impl HttpServer {
 	/// Start a mini HTTP server on the entity's [`HttpServer::listen_addr`], a
@@ -389,9 +388,7 @@ async fn write_response(
 
 /// Complete a WebSocket upgrade on a raw connection: write the `101` handshake
 /// bytes, wrap the stream as a [`Socket`] (`Role::Server`, no re-handshake), and
-/// trigger [`OnWebSocketUpgrade`] so the socket layer (eg `client_io`) can adopt
-/// it. The `client_io` broadcast/registry layer is unchanged: it sees a normal
-/// `Socket` entity.
+/// hand it on ([`Socket::land_upgraded`]).
 ///
 /// The whole hand-off runs `_local` on the world-owning thread, where the
 /// `Socket`'s thread-bound `SendWrapper` reader is created and polled, mirroring
@@ -409,10 +406,15 @@ where
 		+ futures_lite::AsyncRead
 		+ futures_lite::AsyncWrite,
 {
+	use std::io::Write;
 	// write the handshake by hand: a `101` keeps the connection open, so it must
 	// not get the `content-length`/`connection: close` `serialize_http_response`
 	// appends for a normal body.
 	let parts = response.into_parts().0;
+	let adopter = parts
+		.extensions
+		.get::<crate::sockets::SocketAdopter>()
+		.cloned();
 	let mut handshake = Vec::new();
 	write!(
 		handshake,
@@ -432,17 +434,10 @@ where
 			let mut stream = stream;
 			stream.write_all(&handshake).await?;
 			stream.flush().await?;
-			// wrap the now-upgraded stream, spawn it as a `Socket`, and announce it
-			let socket = crate::sockets::socket_from_upgraded(stream).await;
-			entity
-				.world()
-				.with(move |world: &mut World| {
-					let socket = world.spawn(socket).id();
-					world
-						.trigger(crate::sockets::OnWebSocketUpgrade { socket });
-				})
-				.await;
-			Ok(())
+			crate::sockets::socket_from_upgraded(stream)
+				.await
+				.land_upgraded(entity.world(), adopter)
+				.await
 		})
 		.await?;
 	Ok(())
@@ -461,7 +456,7 @@ mod secure_test {
 		let port = server.0.port.unwrap();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, ServerPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin))
 				.spawn((server, Tls::default(), children![
 					exchange_ext::handler(|_| {
 						Response::ok().with_body("secure hello")
@@ -603,7 +598,7 @@ mod test {
 		let port = server.port.unwrap();
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 			app.world_mut()
 				.spawn((server, on_spawn, limits, children![handler]));
 			app.run();
@@ -945,7 +940,7 @@ mod test {
 
 		std::thread::spawn(move || {
 			let mut app = App::new();
-			app.add_plugins((MinimalPlugins, ServerPlugin));
+			app.add_plugins((WakeRunnerPlugin::minimal(), ServerPlugin));
 			// a route that upgrades any request to a websocket
 			app.world_mut()
 				.spawn((server, children![exchange_ext::handler(|cx| {

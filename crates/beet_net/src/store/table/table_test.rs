@@ -242,7 +242,7 @@ pub async fn run_rows(store: &TableStore) {
 }
 
 /// Runs the cases a record-only backend (a PDS) answers: record tables,
-/// their preconditions, scans and partitions, everything keyed by rkey.
+/// their preconditions and scans, everything keyed by rkey.
 pub async fn run_records(store: TableStore) {
 	records(&store).await;
 	let notes = store.table::<Rkeyed<Note>>();
@@ -275,8 +275,6 @@ pub async fn run_records(store: TableStore) {
 		.map(|note| note.rkey().to_string())
 		.collect::<Vec<_>>()
 		.xpect_eq(vec!["d", "c", "b", "a"]);
-	let other = store.partition("other").unwrap().table::<Rkeyed<Note>>();
-	other.get("a").await.unwrap().xpect_none();
 	for key in ["a", "b", "c", "d"] {
 		notes.remove(key).await.unwrap();
 	}

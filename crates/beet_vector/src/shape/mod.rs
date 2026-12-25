@@ -33,4 +33,4 @@ pub use placement::*;
 pub use shapes::*;
 pub use svg_shape::*;
 #[cfg(test)]
-mod test_ext;
+pub(crate) mod shape_test_ext;

@@ -101,6 +101,20 @@ impl StoredSecret {
 		}
 	}
 
+	/// The value, `generate` creating it where the store holds none, see
+	/// [`SecretStore::ensure`].
+	pub async fn ensure(
+		&self,
+		note: Option<&str>,
+		roll: SecretRoll,
+		generate: impl AsyncFnOnce() -> Result<SecretValue>,
+	) -> Result<SecretValue> {
+		self.store
+			.ensure(&self.secret, note, roll, generate)
+			.await
+			.map(|(value, _)| value)
+	}
+
 	/// The secret a declaration landed on `target`, the entity a consumer's
 	/// relation names. A declaration's runtime half lands through the command
 	/// queue, so this backs off before failing, and the failure names the

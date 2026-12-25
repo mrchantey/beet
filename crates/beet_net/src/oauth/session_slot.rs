@@ -16,7 +16,9 @@ pub(crate) trait StoredSession: 'static + Clone + Send + Sync {
 /// once, shared by every clone. A refresh holds the store's
 /// [`lock`](SecretStore::lock), reads the secret again and takes what another
 /// holder already refreshed, else redeems, and writes the new session whole
-/// before anyone uses it.
+/// before anyone uses it. A secret that no longer holds the session is
+/// another holder's sign out or in, which a refresh never undoes
+/// ([`OAuthSessionError::Replaced`]).
 ///
 /// A store that refuses the write keeps the session in this process alone,
 /// warning once.
@@ -89,23 +91,29 @@ impl<S: StoredSession> SessionSlot<S> {
 
 		let _lock = self.secret.store().lock(self.secret.secret()).await?;
 		// what another holder left, unless this process alone has the latest
-		let stored = match self.unkept.load(Ordering::Relaxed) {
-			true => None,
-			false => self.secret.get().await?.map(|text| read(Some(text))),
-		};
-		let latest = match stored {
-			Some(Ok(stored))
-				if stored.tokens().access_token()
-					!= held.tokens().access_token() =>
-			{
-				if stored.tokens().is_fresh(now) {
-					slot.session = Some(stored.clone());
-					return stored.xok();
-				}
+		let latest = match self.unkept.load(Ordering::Relaxed) {
+			true => held.clone(),
+			false => {
+				let stored = self.secret.get().await?;
+				let Some(Ok(stored)) = stored.map(|text| read(Some(text)))
+				else {
+					// writing the held one back would undo a sign out, or
+					// sign another account out
+					slot.session = None;
+					return Err(OAuthSessionError::Replaced {
+						secret: self.secret.describe(),
+					}
+					.into());
+				};
 				stored
 			}
-			_ => held,
 		};
+		if latest.tokens().access_token() != held.tokens().access_token()
+			&& latest.tokens().is_fresh(now)
+		{
+			slot.session = Some(latest.clone());
+			return latest.xok();
+		}
 		let (refreshed, meta) = match redeem(latest).await {
 			Ok(refreshed) => refreshed,
 			Err(err) => {

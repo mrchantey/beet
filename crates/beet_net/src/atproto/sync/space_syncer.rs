@@ -35,6 +35,8 @@ pub struct SpaceSyncer {
 	space: SpaceRef,
 	remote: Pds,
 	copy: Pds,
+	/// Its registration with the space's host.
+	watch: SpaceWatch,
 	state: Arc<RwLock<SyncState>>,
 	/// One sync at a time, so a notice arriving mid sync waits its turn.
 	running: Arc<async_lock::Mutex<()>>,
@@ -46,7 +48,6 @@ struct SyncState {
 	space_rev: Option<Tid>,
 	/// The revision each writer's copy was last verified at.
 	revs: HashMap<Did, Tid>,
-	registration: Option<SyncRegistration>,
 }
 
 impl core::fmt::Debug for SpaceSyncer {
@@ -95,6 +96,7 @@ impl SpaceSyncer {
 	/// Keep copies of `space`, read through `remote`, in `copy`.
 	pub fn new(space: SpaceRef, remote: Pds, copy: Pds) -> Self {
 		Self {
+			watch: SpaceWatch::new(space.clone(), remote.clone()),
 			space,
 			remote,
 			copy,
@@ -368,17 +370,16 @@ impl SpaceSyncer {
 		value: &AtprotoValue,
 	) -> Result {
 		for blob in value.blob_refs() {
-			if copy.get_blob(&blob.cid).await?.is_some() {
-				continue;
+			if let Err(err) = copy.copy_blob(remote, &blob).await {
+				match err.downcast_ref::<BlobMissing>() {
+					Some(_) => bevybail!(
+						"{} references blob {} it does not serve",
+						remote.describe(),
+						blob.cid
+					),
+					None => return Err(err),
+				}
 			}
-			let Some(bytes) = remote.get_blob(&blob.cid).await? else {
-				bevybail!(
-					"{} references blob {} it does not serve",
-					remote.describe(),
-					blob.cid
-				);
-			};
-			copy.upload_blob(bytes, blob.mime_type.clone()).await?;
 		}
 		OK
 	}
@@ -431,67 +432,19 @@ impl SpaceSyncer {
 	/// The copy's root scoped to the space, for its writer listing.
 	fn copy_space(&self) -> Result<Pds> { self.copy_of(&self.space.authority) }
 
-	/// Ask the space's host to notify `endpoint` of every write, under the
-	/// space's token, kept stable in `secrets` (minted on first use).
+	/// Ask the space's host to notify `endpoint` of every write
+	/// ([`SpaceWatch::register`]).
 	pub async fn register(
 		&self,
 		endpoint: &str,
 		secrets: &SecretStore,
 	) -> Result<SyncRegistration> {
-		let secret = self.token_secret();
-		let token = match secrets.get(&secret).await? {
-			Some(token) => SmolStr::new(token.expose()),
-			None => {
-				let token = SyncRegistration::mint_token()?;
-				secrets
-					.create(
-						&secret,
-						&token,
-						Some("a space syncer's notification token"),
-						SecretRoll::Remint,
-					)
-					.await?;
-				token
-			}
-		};
-		let registration = SyncRegistration::new(endpoint, token);
-		// set first: the host confirms before it answers
-		self.state().registration = Some(registration.clone());
-		self.remote_space()?
-			.register_sync(registration.clone())
-			.await?;
-		registration.xok()
-	}
-
-	/// The secret the space's notification token is kept in, named by a
-	/// digest of the space so every space has its own.
-	pub fn token_secret(&self) -> SecretRef {
-		use sha2::Digest;
-		let digest = sha2::Sha256::digest(self.space.to_string().as_bytes());
-		SecretRef::new(format!(
-			"SPACE_SYNC_TOKEN_{}",
-			super::lthash::hex(&digest[..8]).to_ascii_uppercase()
-		))
-	}
-
-	/// Whether `token` is this space's registered token.
-	fn check_token(&self, token: &str) -> Result {
-		match self.state().registration.as_ref() {
-			Some(registration) if registration.token == token => OK,
-			_ => bevybail!("the notification token is not `{}`'s", self.space),
-		}
-	}
-
-	/// Answer the host's `confirmRegistration`: the challenge echoed when
-	/// the token is this space's.
-	pub fn confirm(&self, token: &str, challenge: &str) -> Result<SmolStr> {
-		self.check_token(token)?;
-		SmolStr::new(challenge).xok()
+		self.watch.register(endpoint, secrets).await
 	}
 
 	/// Act on one `notifySpaceUpdate` from the space's host.
 	pub async fn notice(&self, token: &str, notice: SpaceNotice) -> Result {
-		self.check_token(token)?;
+		self.watch.check_token(token)?;
 		match notice {
 			SpaceNotice::RepoWrite {
 				writer,
@@ -524,14 +477,7 @@ impl SpaceSyncer {
 			}
 			SpaceNotice::SpaceDeleted => self.drop_copies().await?,
 			SpaceNotice::RegistrationExpired { .. } => {
-				let Some(registration) = self.state().registration.clone()
-				else {
-					bevybail!(
-						"`{}` holds no registration to renew",
-						self.space
-					);
-				};
-				self.remote_space()?.register_sync(registration).await?;
+				self.watch.renew().await?;
 				// writes since it lapsed were never told
 				self.sync_all().await?;
 			}
@@ -558,10 +504,10 @@ impl SpaceSyncer {
 	/// Drop every copy of the space, which its authority deleted.
 	pub async fn drop_copies(&self) -> Result {
 		self.copy_space()?.delete_space().await?;
+		self.watch.forget();
 		let mut state = self.state();
 		state.revs.clear();
 		state.space_rev = None;
-		state.registration = None;
 		OK
 	}
 
@@ -581,7 +527,7 @@ impl SpaceSyncer {
 		let token = body["token"].as_str()?;
 		match method {
 			Self::CONFIRM_REGISTRATION => {
-				value!({ "challenge": (syncer.confirm(token, body["challenge"].as_str()?)?.as_str()) })
+				value!({ "challenge": (syncer.watch.confirm(token, body["challenge"].as_str()?)?.as_str()) })
 			}
 			Self::NOTIFY_SPACE_UPDATE => {
 				syncer
@@ -597,16 +543,19 @@ impl SpaceSyncer {
 
 #[cfg(all(
 	test,
+	feature = "pds_host",
 	feature = "server",
 	feature = "ureq",
 	not(target_arch = "wasm32")
 ))]
 mod test {
 	use super::*;
-	use crate::atproto::mock_pds::MockPds;
+	use alloc::sync::Arc;
+	use core::sync::atomic::AtomicU32;
+	use core::sync::atomic::Ordering;
 
 	fn authority() -> Did {
-		Did::parse("did:plc:mockmockmockmockmockmock").unwrap()
+		Did::parse("did:plc:hosthosthosthosthosthost").unwrap()
 	}
 	fn member() -> Did {
 		Did::parse("did:plc:membermembermembermember").unwrap()
@@ -624,9 +573,9 @@ mod test {
 	}
 
 	/// The authority's memberspace `todos`, one record from each of the
-	/// authority and its member, each signed in through the mock.
+	/// authority and its member, each signed in to its host.
 	struct Collaborators {
-		mock: MockPds,
+		host: TestPds,
 		space: SpaceRef,
 		authority: Pds,
 		member: Pds,
@@ -634,16 +583,16 @@ mod test {
 
 	impl Collaborators {
 		async fn new(policy: SpacePolicy) -> Self {
-			let mock = MockPds::spawn(authority()).await;
-			mock.add_account(&member());
-			mock.add_account(&stranger());
-			let (authority_pds, _) = mock.pds(&mock.login().await);
-			let (member_pds, _) = mock.pds(&mock.login_as(&member()).await);
+			let host = TestPds::spawn(authority()).await;
+			host.add_account(&member()).await;
+			host.add_account(&stranger()).await;
+			let (authority_pds, _) = host.pds(&host.login().await);
+			let (member_pds, _) = host.pds(&host.login_as(&member()).await);
 			let own = authority_pds.package_space("todos").unwrap();
 			own.create_space().await.unwrap();
 			own.update_space(policy).await.unwrap();
 			let space = own.scope().space_ref().unwrap().clone();
-			mock.add_member(&space, &member(), true, true);
+			host.add_member(&space, &member(), true, true).await;
 			own.put_record(&collection(), note("todos:main", 1))
 				.await
 				.unwrap();
@@ -654,7 +603,7 @@ mod test {
 				.await
 				.unwrap();
 			Self {
-				mock,
+				host,
 				space,
 				authority: authority_pds,
 				member: member_pds,
@@ -711,9 +660,7 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("its author's to write");
-		// every credentialed read that answers a MAC asked for one
-		team.mock.seen().unmacd.xpect_eq(0);
-		team.mock.seen().credentials.xpect_eq(1);
+		team.host.seen().credentials.xpect_eq(1);
 	}
 
 	/// A lapsed credential is replaced and the read sent once more.
@@ -722,9 +669,9 @@ mod test {
 		let team = Collaborators::new(SpacePolicy::member(false)).await;
 		let repo = team.members_repo();
 		repo.latest_commit().await.unwrap().xpect_some();
-		team.mock.expire_credentials();
+		team.host.expire_credentials().await;
 		repo.latest_commit().await.unwrap().xpect_some();
-		team.mock.seen().credentials.xpect_eq(2);
+		team.host.seen().credentials.xpect_eq(2);
 	}
 
 	/// A credential revoked by its `jti` is refused, replaced and the read
@@ -734,9 +681,14 @@ mod test {
 		let team = Collaborators::new(SpacePolicy::member(false)).await;
 		let repo = team.members_repo();
 		repo.latest_commit().await.unwrap().xpect_some();
-		team.mock.revoke_all();
+		team.host
+			.host
+			.end_credentials(&team.space, None)
+			.await
+			.unwrap()
+			.xpect_eq(1);
 		repo.latest_commit().await.unwrap().xpect_some();
-		team.mock.seen().credentials.xpect_eq(2);
+		team.host.seen().credentials.xpect_eq(2);
 	}
 
 	/// A credential inside its refresh window is replaced before it lapses,
@@ -744,7 +696,7 @@ mod test {
 	#[beet_core::test]
 	async fn reauthorizes_before_expiry() {
 		let team = Collaborators::new(SpacePolicy::member(false)).await;
-		let reader = team.mock.xrpc(&team.mock.login().await);
+		let reader = team.host.xrpc(&team.host.login().await);
 		// a clock nine and a half minutes ahead of the host's: every
 		// credential lapses inside the window
 		let access = reader
@@ -755,7 +707,7 @@ mod test {
 		let first = access.credential_id().await.unwrap();
 		repo.latest_commit().await.unwrap().xpect_some();
 		(access.credential_id().await.unwrap() != first).xpect_true();
-		team.mock.seen().credentials.xpect_eq(2);
+		team.host.seen().credentials.xpect_eq(2);
 	}
 
 	/// A rotated KEM key fails the MAC once: the author's did document is
@@ -765,7 +717,7 @@ mod test {
 		let team = Collaborators::new(SpacePolicy::member(false)).await;
 		let repo = team.members_repo();
 		repo.latest_commit().await.unwrap().xpect_some();
-		team.mock.rotate_kem(&member());
+		team.host.rotate_kem(&member()).await;
 		repo.get_record(&collection(), &Rkey::parse("todos:feature").unwrap())
 			.await
 			.unwrap()
@@ -778,7 +730,7 @@ mod test {
 	async fn admits_by_policy() {
 		let team = Collaborators::new(SpacePolicy::member(false)).await;
 		let (stranger, _) =
-			team.mock.pds(&team.mock.login_as(&stranger()).await);
+			team.host.pds(&team.host.login_as(&stranger()).await);
 		stranger
 			.scoped(RepoScope::space(team.space.clone(), authority()))
 			.unwrap()
@@ -795,7 +747,7 @@ mod test {
 			.unwrap();
 		let anonymous = Pds::new(
 			XrpcPds::new(stranger.did().clone())
-				.with_resolver(team.mock.resolver()),
+				.with_resolver(team.host.resolver()),
 		);
 		anonymous
 			.scoped(RepoScope::space(team.space.clone(), authority()))
@@ -816,7 +768,7 @@ mod test {
 			.unwrap()
 			.xpect_some();
 		let (member_reader, _) =
-			team.mock.pds(&team.mock.login_as(&member()).await);
+			team.host.pds(&team.host.login_as(&member()).await);
 		member_reader
 			.scoped(RepoScope::space(team.space.clone(), authority()))
 			.unwrap()
@@ -878,18 +830,23 @@ mod test {
 	}
 
 	/// The syncer's endpoint: what `<SpaceSyncRoutes/>` serves, over the
-	/// syncers given.
-	async fn endpoint(syncer: &SpaceSyncer) -> String {
+	/// syncers given, and how often it was asked to confirm a registration.
+	async fn endpoint(syncer: &SpaceSyncer) -> (String, Arc<AtomicU32>) {
 		let syncers = vec![syncer.clone()];
-		HttpServer::spawn_test(exchange_ext::handler_async(
+		let confirmed = Arc::new(AtomicU32::new(0));
+		let counted = confirmed.clone();
+		let url = HttpServer::spawn_test(exchange_ext::handler_async(
 			move |request: Request| {
-				let syncers = syncers.clone();
+				let (syncers, counted) = (syncers.clone(), counted.clone());
 				async move {
 					let method = request
 						.url()
 						.path_string()
 						.trim_start_matches("/xrpc/")
 						.to_string();
+					if method == SpaceSyncer::CONFIRM_REGISTRATION {
+						counted.fetch_add(1, Ordering::Relaxed);
+					}
 					let body = request
 						.deserialize::<Value>()
 						.await
@@ -907,7 +864,8 @@ mod test {
 				}
 			},
 		))
-		.await
+		.await;
+		(url, confirmed)
 	}
 
 	/// A registered syncer follows the space by notice: a write, a missed
@@ -923,9 +881,9 @@ mod test {
 		);
 		syncer.sync_all().await.unwrap();
 		let secrets = SecretStore::new(MemorySecretStore::default());
-		let url = endpoint(&syncer).await;
+		let (url, confirmed) = endpoint(&syncer).await;
 		let registration = syncer.register(&url, &secrets).await.unwrap();
-		team.mock.seen().confirmations.xpect_eq(1);
+		confirmed.load(Ordering::Relaxed).xpect_eq(1);
 		// the token is the space's, stable across registrations
 		syncer
 			.register(&url, &secrets)
@@ -944,25 +902,26 @@ mod test {
 		};
 		// a write, told
 		team.member_writes("todos:a", 1).await;
-		team.mock.deliver().await.unwrap().xpect_eq(1);
+		team.host.deliver().await.unwrap().xpect_eq(1);
 		has("todos:a").await.xpect_true();
 		// a notice lost: the next reveals the gap, and the writer listing
 		// catches the copy up
 		team.member_writes("todos:b", 2).await;
-		team.mock.drop_notices().xpect_eq(1);
+		team.host.drop_notices().await.xpect_eq(1);
 		team.member_writes("todos:c", 3).await;
-		team.mock.deliver().await.unwrap().xpect_eq(1);
+		team.host.deliver().await.unwrap().xpect_eq(1);
 		has("todos:b").await.xpect_true();
 		has("todos:c").await.xpect_true();
 		// the registration lapses with its credential: one notice says so,
 		// the syncer authorizes again and catches up
-		team.mock.expire_credentials();
+		team.host.expire_credentials().await;
 		team.member_writes("todos:d", 4).await;
-		team.mock.deliver().await.unwrap().xpect_eq(1);
-		team.mock.seen().confirmations.xpect_eq(3);
+		team.host.deliver().await.unwrap().xpect_eq(1);
+		// an endpoint that confirmed its token once is not asked again
+		confirmed.load(Ordering::Relaxed).xpect_eq(1);
 		has("todos:d").await.xpect_true();
 		team.member_writes("todos:e", 5).await;
-		team.mock.deliver().await.unwrap().xpect_eq(1);
+		team.host.deliver().await.unwrap().xpect_eq(1);
 		has("todos:e").await.xpect_true();
 		// a notice under another token is refused
 		SpaceSyncer::answer(
@@ -983,7 +942,7 @@ mod test {
 			.delete_space()
 			.await
 			.unwrap();
-		team.mock.deliver().await.unwrap().xpect_eq(1);
+		team.host.deliver().await.unwrap().xpect_eq(1);
 		has("todos:a").await.xpect_false();
 		syncer
 			.copy_of(&authority())

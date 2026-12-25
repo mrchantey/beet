@@ -198,6 +198,20 @@ impl WebElement {
 
 /// What the handle asks of a page.
 impl WebElement {
+	pub(super) const FUNCTIONS: [PageFunction; 12] = [
+		Self::GET_ATTRIBUTE,
+		Self::SET_ATTRIBUTE,
+		Self::REMOVE_ATTRIBUTE,
+		Self::GET_PROPERTY,
+		Self::SET_PROPERTY,
+		Self::INNER_HTML,
+		Self::SET_INNER_HTML,
+		Self::INNER_TEXT,
+		Self::SET_INNER_TEXT,
+		Self::TEXT_CONTENT,
+		Self::BOUNDING_RECT,
+		Self::PAGE_RECT,
+	];
 	const GET_ATTRIBUTE: PageFunction = PageFunction::new(
 		"beet/get-attribute",
 		"function(name){ return this.getAttribute(name); }",

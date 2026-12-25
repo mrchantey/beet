@@ -83,6 +83,18 @@ impl DrivenPage {
 		self.bidi.responses().await
 	}
 
+	/// Run `function`, a function declaration's source, in every document
+	/// the browser opens from here on, before any script of its own.
+	pub async fn add_preload_script(&self, function: &str) -> Result {
+		self.session()
+			.command(
+				"script.addPreloadScript",
+				value!({ "functionDeclaration": function }),
+			)
+			.await?;
+		OK
+	}
+
 	/// Close the browser, then kill the driver process.
 	pub async fn kill(self) -> Result { self.driver.kill().await }
 }

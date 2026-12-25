@@ -150,6 +150,18 @@ impl Permission {
 			&& parts.actions.contains(&action)
 	}
 
+	/// Whether everything each of `requested` allows, one of `held` allows.
+	pub fn cover(held: &[Self], requested: &[Self]) -> bool {
+		requested.iter().all(|permission| {
+			let (collection, source) =
+				(permission.collection(), permission.source());
+			permission.actions().into_iter().all(|action| {
+				held.iter()
+					.any(|held| held.allows(&collection, source, action))
+			})
+		})
+	}
+
 	/// The permission read apart, which [`parse`](Self::parse) checked.
 	fn parts(&self) -> PermissionParts {
 		PermissionParts::read(self.as_str())

@@ -155,10 +155,7 @@ impl BuildWasm {
 		let out_js = out_dir.join(format!("{stem}.js"));
 
 		// 1. cargo build
-		ChildProcess::new("cargo")
-			.with_args(cargo.cargo_args())
-			.run_async()
-			.await?;
+		cargo.run().await?;
 
 		// 2. wasm-bindgen → <out_dir>/<stem>_bg.wasm + <out_dir>/<stem>.js
 		fs_ext::create_dir_all(&out_dir)?;

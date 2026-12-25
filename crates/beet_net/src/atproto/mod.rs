@@ -14,7 +14,7 @@
 //! ([`SpaceCommit`]) and logs its ops, and a repo of another member is read
 //! through a space credential, every commit and record MAC verified: the
 //! `sync` module's, whose [`SpaceSyncer`] keeps a verified copy of a space.
-//! Three providers, one conformance suite (`space::suite`) run over each:
+//! Three providers, one conformance suite ([`pds_test`]) run over each:
 //!
 //! - [`EmulatorPds`], a repo laid out in any [`BlobStore`] that performs a
 //!   PDS's duties on write, for tests and for a PDS that never leaves the
@@ -42,6 +42,10 @@
 //! reads and writes (`FeedPost`, `RichText`, the AppView's views) are the
 //! `bsky` module's, plain data like the rest; reading them from a Bluesky
 //! AppView (`AppView`) is behind `atproto`.
+//!
+//! A browser's own user signs in from its pages (`UserSignIn`), the
+//! [`UserAccount`] on the global entity saying who they are and its [`Pds`]
+//! beside it reaching everything that declares no account of its own.
 //!
 //! Another account's repos are read through a [`PdsDirectory`], offline over
 //! the accounts it is given or over the network behind `atproto`. Behind
@@ -106,11 +110,19 @@ mod folder_store;
 #[cfg(feature = "std")]
 mod gated_pds;
 mod pds;
+mod pds_blob;
 mod pds_directory;
 mod pds_query;
+mod pds_refusal;
 mod pds_store;
+#[cfg(feature = "json")]
+mod pds_table_store;
+#[cfg(any(test, feature = "testing"))]
+pub mod pds_test;
+mod repo_duties;
 mod space;
 mod sync;
+mod user_account;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
 pub use blob_cache::*;
@@ -122,13 +134,21 @@ pub use folder_store::*;
 #[cfg(feature = "std")]
 pub use gated_pds::*;
 pub use pds::*;
+pub use pds_blob::*;
 pub use pds_directory::*;
 pub use pds_query::*;
+pub use pds_refusal::*;
 pub use pds_store::*;
+#[cfg(feature = "json")]
+pub use pds_table_store::*;
+pub(crate) use repo_duties::*;
 pub use space::*;
 pub use sync::*;
+pub use user_account::*;
 #[cfg(feature = "atproto")]
 mod account_key;
+#[cfg(feature = "pds_host")]
+pub(crate) mod hosted;
 #[cfg(feature = "atproto")]
 mod identity;
 #[cfg(feature = "atproto")]
@@ -140,28 +160,30 @@ mod lexicon_resolver;
 	not(target_arch = "wasm32")
 ))]
 mod live_test;
-#[cfg(all(
-	test,
-	feature = "atproto",
-	feature = "server",
-	feature = "ureq",
-	not(target_arch = "wasm32")
-))]
-pub(crate) mod mock_pds;
 #[cfg(feature = "atproto")]
 mod oauth;
+#[cfg(feature = "atproto")]
+mod outbound;
+#[cfg(feature = "atproto")]
+mod pds_session;
 #[cfg(feature = "atproto")]
 mod service_auth;
 #[cfg(feature = "atproto")]
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use account_key::*;
+#[cfg(feature = "pds_host")]
+pub use hosted::*;
 #[cfg(feature = "atproto")]
 pub use identity::*;
 #[cfg(feature = "atproto")]
 pub use lexicon_resolver::*;
 #[cfg(feature = "atproto")]
 pub use oauth::*;
+#[cfg(feature = "atproto")]
+pub(crate) use outbound::*;
+#[cfg(feature = "atproto")]
+pub use pds_session::*;
 #[cfg(feature = "atproto")]
 pub use service_auth::*;
 #[cfg(feature = "atproto")]

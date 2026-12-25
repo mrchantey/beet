@@ -241,7 +241,7 @@ impl NamedRecords {
 					return;
 				};
 				// held from the pass it lands, before its read begins
-				Loading::hold(&mut entity);
+				Loading::hold::<LayeredRecord>(&mut entity);
 				entity.run_async_local(
 					async move |entity: AsyncEntity| -> Result {
 						Self::place(&entity, id).await
@@ -254,11 +254,13 @@ impl NamedRecords {
 	/// Resolve the record `id` on `entity` and land it, or mark it failed,
 	/// its surface held until it does ([`Loading::hold`]).
 	pub(super) async fn place(entity: &AsyncEntity, id: RecordId) -> Result {
-		entity.with(|mut entity| Loading::hold(&mut entity)).await?;
+		entity
+			.with(|mut entity| Loading::hold::<LayeredRecord>(&mut entity))
+			.await?;
 		let placed = Self::read_and_land(entity, id).await;
 		// the entity may be gone, with nothing left to release
 		entity
-			.with(|mut entity| Loading::release(&mut entity))
+			.with(|mut entity| Loading::release::<LayeredRecord>(&mut entity))
 			.await
 			.ok();
 		placed

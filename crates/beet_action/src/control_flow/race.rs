@@ -80,9 +80,7 @@ mod tests {
 		let race = world
 			.spawn((Race::new(), children![
 				gate.action(slow.clone()),
-				Action::<(), Outcome>::new_pure(|_: ActionContext| {
-					Outcome::FAIL.xok()
-				}),
+				gate.once_parked(1, Outcome::FAIL),
 			]))
 			.id();
 		world
