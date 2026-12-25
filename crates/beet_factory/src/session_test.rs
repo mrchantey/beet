@@ -16,7 +16,7 @@ pub fn factory() -> (TempDir, PathBuf, PathBuf) {
 	fs_ext::create_dir_all(&review).unwrap();
 	fs_ext::write(
 		factory.join("plans/started/chat/index.md"),
-		"# Chat\n\n## Next\n\nPhase: 1 (build, beet)\n",
+		"+++\n[Goal]\nphase = \"1\"\nrepositories = [\"beet\"]\n+++\n\n# Chat\n",
 	)
 	.unwrap();
 	fs_ext::write(review.join("1-summary.md"), "the summary").unwrap();

@@ -10,14 +10,29 @@ use beet_net::webdriver::*;
 #[beet_core::test(timeout_ms = 3_600_000)]
 #[ignore = "builds a browser runtime"]
 async fn passes_in_each_browser() {
-	let out =
-		AbsPath::new_workspace_rel("target/extension/page-suite").unwrap();
+	passes("page-suite", [Driver::Chromedriver, Driver::Geckodriver]).await;
+}
+
+/// The one given the debugger passes it with all that the debugger adds, in
+/// the one browser that has it.
+#[beet_core::test(timeout_ms = 3_600_000)]
+#[ignore = "builds a browser runtime"]
+async fn passes_with_the_debugger() {
+	passes("page-suite-full", [Driver::Chromedriver]).await;
+}
+
+/// Build the suite's extension on `runtime` and run it in each of `drivers`.
+async fn passes(runtime: &str, drivers: impl IntoIterator<Item = Driver>) {
+	let out = AbsPath::new_workspace_rel(format!("target/extension/{runtime}"))
+		.unwrap();
 	(AsyncPlugin, InfraPlugin, ExtensionPlugin)
 		.into_world()
 		.run_async_local_then({
 			let out = out.clone();
+			let runtime = RuntimeName::parse(runtime).unwrap();
 			async move |world| {
 				ExtensionBuild::default()
+					.with_runtime(runtime)
 					.build(
 						&world,
 						&AbsPath::new_workspace_rel(
@@ -31,7 +46,7 @@ async fn passes_in_each_browser() {
 		.await
 		.unwrap()
 		.xprint();
-	for driver in [Driver::Chromedriver, Driver::Geckodriver] {
+	for driver in drivers {
 		ClientProcess::check_installed(driver).await.unwrap();
 		let (origin, verdict) = serve();
 		// held until its verdict, closed as it drops

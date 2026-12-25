@@ -75,7 +75,7 @@ fn element(
 
 /// A text node written at `span`, its entities unescaped.
 fn text_node(text: &str, span: impl Into<SourceSpan>) -> BsxNode {
-	BsxNode::Text(Spanned::new(html_ext::unescape_text(text), span))
+	BsxNode::Text(Spanned::new(html_ext::decode_references(text), span))
 }
 
 /// Whether `source` opens with a tag holding a value only BSX spells, an

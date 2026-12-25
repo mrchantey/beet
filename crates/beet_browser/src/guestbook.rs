@@ -212,7 +212,7 @@ impl GuestbookPanel {
 			.collect::<Vec<_>>();
 		rsx! {
 			<main>
-				<section id="sites"><SiteList/></section>
+				<section id="sites"><SiteList/><DebuggerSwitch/></section>
 				<ol id="messages">{messages}</ol>
 				<ol id="replies">{replies}</ol>
 				<form id="reply" method="post" action=GuestbookReply::PATH>

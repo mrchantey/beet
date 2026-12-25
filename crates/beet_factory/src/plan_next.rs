@@ -88,6 +88,15 @@ pub enum PlanState {
 }
 
 impl PlanState {
+	/// Every state, in the order a goal passes through them.
+	pub const ALL: [Self; 5] = [
+		Self::Proposed,
+		Self::Approved,
+		Self::Started,
+		Self::Blocked,
+		Self::Completed,
+	];
+
 	/// The state the folder named `folder` holds, `None` for any other
 	/// folder.
 	pub fn parse(folder: &str) -> Option<Self> {
@@ -116,9 +125,6 @@ impl PlanState {
 impl PlanIndex {
 	/// The heading of the section holding the plan's live state.
 	pub const NEXT: &'static str = "Next";
-
-	/// The line naming the plan's parent goal, ie `Parent: software-factory`.
-	pub const PARENT: &'static str = "Parent:";
 
 	/// The plan `document` is the index of, `None` for any other document.
 	pub fn parse(document: &FwdPath) -> Option<Self> {
@@ -172,16 +178,6 @@ impl PlanIndex {
 			true => self.name().to_string(),
 			false => format!("{leading} {}", self.name()),
 		}
-	}
-
-	/// The parent goal `text`, a plan's index, names on its `Parent:` line
-	/// above its first section, `None` where it names none.
-	pub fn parent(text: &str) -> Option<&str> {
-		text.lines()
-			.take_while(|line| !line.starts_with("## "))
-			.find_map(|line| line.strip_prefix(Self::PARENT))
-			.map(|name| name.trim().trim_matches('`'))
-			.filter(|name| !name.is_empty())
 	}
 
 	/// The body of `text`'s Next section ([`Self::section`]).
@@ -312,17 +308,6 @@ mod test {
 			.map(PlanIndex::name)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["folders", "tools"]);
-	}
-
-	#[beet_core::test]
-	fn reads_the_parent() {
-		PlanIndex::parent("# Chat\n\nParent: software-factory\n\nwhy\n")
-			.xpect_eq(Some("software-factory"));
-		PlanIndex::parent("# Chat\n\nParent: `software-factory`\n")
-			.xpect_eq(Some("software-factory"));
-		// a line in a later section is prose, never the plan's parent
-		PlanIndex::parent("# Chat\n\n## Next\n\nParent: other\n").xpect_none();
-		PlanIndex::parent("# Chat\n").xpect_none();
 	}
 
 	#[beet_core::test]

@@ -649,31 +649,75 @@ fn into_response(
 		}
 	}
 
+	// `Body::read_to_vec` caps at 10MB; bypass via the unlimited reader.
+	let reader = UnpackedBody::new(res.into_body().into_reader());
 	let body = if should_stream {
-		create_streaming_body(res.into_body())
+		create_streaming_body(reader)
 	} else {
-		// `Body::read_to_vec` caps at 10MB; bypass via the unlimited reader.
+		// one more than may be, so a longer one is seen to be
+		let held = max.unwrap_or(Body::MAX_BUFFER_SIZE) as u64 + 1;
 		let mut bytes_vec = Vec::new();
-		let reader = res.into_body().into_reader();
+		let mut start = reader.take(held);
+		start.read_to_end(&mut bytes_vec)?;
 		match max {
-			// one more than may be, so a longer one is seen to be
-			Some(max) => {
-				reader.take(max as u64 + 1).read_to_end(&mut bytes_vec)?
-			}
-			None => {
-				let mut reader = reader;
-				reader.read_to_end(&mut bytes_vec)?
-			}
-		};
-		Body::Bytes(Bytes::from(bytes_vec))
+			// a reply compressed never says how long it is
+			None if bytes_vec.len() as u64 == held => create_streaming_body(
+				std::io::Cursor::new(bytes_vec).chain(start.into_inner()),
+			),
+			_ => Body::Bytes(Bytes::from(bytes_vec)),
+		}
 	};
 
 	Ok(Response::from_parts(parts, Bytes::new()).with_body(body))
 }
 
-/// Creates a streaming body from a ureq body reader.
+/// A reply's bytes, which `ureq` has decompressed.
+///
+/// One that says it is compressed and holds nothing, ie of a `HEAD`, a `304` or
+/// a length of zero, is no archive cut short, but empty.
+struct UnpackedBody<R> {
+	reader: R,
+	/// Whether anything has been read.
+	has_begun: bool,
+}
+
+impl<R> UnpackedBody<R> {
+	fn new(reader: R) -> Self {
+		Self {
+			reader,
+			has_begun: false,
+		}
+	}
+
+	/// Whether `err` is of compressed bytes that ended too soon. A connection
+	/// lost is told as itself.
+	fn is_cut_short(err: &std::io::Error) -> bool {
+		err.get_ref()
+			.and_then(|err| err.downcast_ref::<ureq::Error>())
+			.is_some_and(|err| match err {
+				ureq::Error::Decompress(_, err) => {
+					err.kind() == std::io::ErrorKind::UnexpectedEof
+				}
+				_ => false,
+			})
+	}
+}
+
+impl<R: Read> Read for UnpackedBody<R> {
+	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+		match self.reader.read(buf) {
+			Err(err) if !self.has_begun && Self::is_cut_short(&err) => Ok(0),
+			answer => {
+				self.has_begun = true;
+				answer
+			}
+		}
+	}
+}
+
+/// Creates a streaming body from a blocking reader, ie a ureq body's.
 /// Spawns blocking reads on a thread pool and sends chunks through a channel.
-fn create_streaming_body(ureq_body: ureq::Body) -> Body {
+fn create_streaming_body(mut reader: impl 'static + Send + Read) -> Body {
 	use futures_lite::stream;
 
 	// a few chunks ahead of the reader and no more
@@ -681,7 +725,6 @@ fn create_streaming_body(ureq_body: ureq::Body) -> Body {
 
 	// Spawn the blocking reader on a thread pool
 	blocking::unblock(move || {
-		let mut reader = ureq_body.into_reader();
 		let mut buf = vec![0u8; 64 * 1024];
 
 		loop {
@@ -943,6 +986,90 @@ mod test {
 				arrived.xpect_eq("65536 none 65536");
 			}
 		}
+	}
+
+	/// A reply is asked for compressed and read as what it holds, one that
+	/// decompresses to more than is held at once being streamed, as is said of
+	/// any other.
+	#[beet_core::test]
+	async fn reads_a_compressed_reply() {
+		use std::io::Read;
+		use std::io::Write;
+		let long = vec![b'x'; Body::MAX_BUFFER_SIZE + 7];
+		let mut packed = flate2::write::GzEncoder::new(
+			Vec::new(),
+			flate2::Compression::fast(),
+		);
+		packed.write_all(&long).unwrap();
+		let packed = packed.finish().unwrap();
+		// `{"items":[]}`
+		let short = vec![
+			31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 171, 86, 202, 44, 73, 205, 45,
+			86, 178, 138, 142, 173, 5, 0, 29, 31, 67, 234, 12, 0, 0, 0,
+		];
+		let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+		let url = format!("http://{}/", listener.local_addr().unwrap());
+		let server = std::thread::spawn(move || {
+			let cut = short[..20].to_vec();
+			// after one cut short and one of nothing, the last is asked for by
+			// `HEAD`, which has the headers alone
+			[
+				(short.clone(), true),
+				(packed, true),
+				(cut, true),
+				(Vec::new(), true),
+				(short, false),
+			]
+			.map(|(body, has_body)| {
+				let (mut stream, _) = listener.accept().unwrap();
+				let mut head = Vec::new();
+				let mut byte = [0u8];
+				while !head.ends_with(b"\r\n\r\n") {
+					stream.read_exact(&mut byte).unwrap();
+					head.push(byte[0]);
+				}
+				let len = body.len();
+				write!(
+					stream,
+					"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\
+						 Content-Length: {len}\r\nConnection: close\r\n\r\n"
+				)
+				.unwrap();
+				if has_body {
+					stream.write_all(&body).unwrap();
+				}
+				String::from_utf8(head).unwrap().to_ascii_lowercase()
+			})
+		});
+		let reply = Request::get(&url).send().await.unwrap();
+		// neither is true of what is read
+		reply.headers.first_raw("content-encoding").xpect_none();
+		reply.headers.first_raw("content-length").xpect_none();
+		reply.text().await.unwrap().xpect_eq(r#"{"items":[]}"#);
+		let reply = Request::get(&url).send().await.unwrap();
+		matches!(reply.body, Body::Stream(_)).xpect_true();
+		reply
+			.body
+			.into_bytes()
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(long.len());
+		// what was cut short is no shorter answer
+		Request::get(&url).send().await.xpect_err();
+		for request in [Request::get(&url), Request::head(&url)] {
+			request
+				.send()
+				.await
+				.unwrap()
+				.text()
+				.await
+				.unwrap()
+				.xpect_eq("");
+		}
+		server.join().unwrap()[0]
+			.as_str()
+			.xpect_contains("\r\naccept-encoding: gzip\r\n");
 	}
 
 	/// Header names reach the wire title cased, `Host` and `Content-Length`

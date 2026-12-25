@@ -638,9 +638,9 @@ test-acceptance *args:
 		cargo test $names --features "$features" {{ args }} || exit 1
 	done
 
-# A browser extension passing the page suite, in Chromium and in Firefox: builds
-# `crates/beet_browser/tests/page_suite` into `target/extension/page-suite`, then
-# has each browser install and run it. Needs the test-browser PATH deps and
+# Browser extensions driven in Chromium and in Firefox, those given the debugger in
+# Chromium alone: builds `crates/beet_browser/tests/page_suite` and `guestbook` into
+# `target/extension/<runtime>`, then has each browser install and run them. Needs the test-browser PATH deps and
 # `wasm-opt`.
 test-extension *args:
 	cargo test -p beet_browser --features webdriver --lib {{ args }} -- --include-ignored --test-threads=1

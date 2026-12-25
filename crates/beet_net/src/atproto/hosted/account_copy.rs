@@ -549,7 +549,8 @@ impl AccountCopy {
 	///
 	/// The did names the new host only once everything is there. A host that
 	/// never had the account takes it on the word of a key the did names for
-	/// that one call, and one that did by the password they have there. Where
+	/// that one call, and one that did by the password they have there, closed
+	/// first where it never learned they had left. Where
 	/// that one was written to since the copy was taken it keeps what it has,
 	/// which is the later.
 	///
@@ -583,16 +584,24 @@ impl AccountCopy {
 		}
 		let host = AccountMove::describe_host(&did, url).await?;
 		if AccountMove::is_known(&did, url).await? {
-			let arrived = AccountMove::returning(&did, url, arrival)
-				.await?
-				.ok_or_else(|| {
-					bevyhow!(
-						"{did} is at {url} already: sign in there, or give \
-						 the password it has there"
-					)
-				})?
-				.with_resolver(resolver.clone());
 			let is_named = before.is_at(url);
+			let arrived =
+				match AccountMove::known_session(&did, url, arrival).await? {
+					Some((arrived, false)) => arrived,
+					// left for another while it was out of reach, so it never
+					// learned that it closed
+					Some((arrived, true)) if !is_named => {
+						AccountMove::close(&arrived).await?;
+						arrived
+					}
+					Some(_) => {
+						bevybail!("{did} is at {url} already: sign in there")
+					}
+					None => bevybail!(
+						"{url} has {did} already: give the password it has there"
+					),
+				}
+				.with_resolver(resolver.clone());
 			let is_later = !is_named && self.is_outrun(&arrived, &held).await?;
 			if !is_named {
 				if !is_later {

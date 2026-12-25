@@ -737,7 +737,6 @@ async fn restores_to_a_later_host() {
 	moving.carry().await.unwrap();
 	moving.switch(&person.code().await).await.unwrap();
 	let moved = second.plc.latest(&did);
-	drop(second);
 	let restored = copy
 		.restore(
 			&first.host.options().resolver,
@@ -751,14 +750,29 @@ async fn restores_to_a_later_host() {
 	let named = first.plc.latest(&did);
 	named.is_at(&first.url).xpect_true();
 	named.xpect_not_eq(moved);
-	Pds::new(restored.account)
-		.package_space("todos")
-		.unwrap()
-		.list_records(&notes())
+	let written = async |account: XrpcPds| {
+		Pds::new(account)
+			.package_space("todos")
+			.unwrap()
+			.list_records(&notes())
+			.await
+			.unwrap()
+			.len()
+	};
+	written(restored.account).await.xpect_eq(1);
+	// the other, out of reach until now, still has it open
+	let restored = copy
+		.restore(
+			&first.host.options().resolver,
+			&own,
+			&second.url,
+			&arrival("ada.other.example"),
+		)
 		.await
-		.unwrap()
-		.len()
-		.xpect_eq(1);
+		.unwrap();
+	restored.is_later.xpect_true();
+	first.plc.latest(&did).is_at(&second.url).xpect_true();
+	written(restored.account).await.xpect_eq(1);
 }
 
 /// With a key of their own first in the list, a person takes back what their

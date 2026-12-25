@@ -177,6 +177,19 @@ impl AccountMove {
 		url: &str,
 		arrival: &MoveArrival,
 	) -> Result<Option<XrpcPds>> {
+		Self::known_session(did, url, arrival)
+			.await?
+			.and_then(|(session, is_open)| (!is_open).then_some(session))
+			.xok()
+	}
+
+	/// The account `did` has at `url` and whether it is open there, `None`
+	/// where `arrival` holds no password to sign in with.
+	pub(super) async fn known_session(
+		did: &Did,
+		url: &str,
+		arrival: &MoveArrival,
+	) -> Result<Option<(XrpcPds, bool)>> {
 		let Some(password) = &arrival.password else {
 			return Ok(None);
 		};
@@ -188,9 +201,9 @@ impl AccountMove {
 			.await?
 			.json::<Value>()
 			.await?;
-		(status["activated"].as_bool().ok() == Some(false))
-			.then_some(session)
-			.xok()
+		// one that does not say is taken as open, and left alone
+		let is_open = status["activated"].as_bool().ok() != Some(false);
+		(session, is_open).xsome().xok()
 	}
 
 	/// The account at the host it arrives at.
@@ -543,7 +556,7 @@ impl AccountMove {
 	}
 
 	/// Close the account at `host`, which keeps all it has.
-	async fn close(host: &XrpcPds) -> Result {
+	pub(super) async fn close(host: &XrpcPds) -> Result {
 		host.call("com.atproto.server.deactivateAccount", true, |url| {
 			Request::post(url).with_json_body(&value!({}))
 		})

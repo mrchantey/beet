@@ -249,6 +249,8 @@ strum = { version = "0.28", default-features = false, features = ["derive"] }
 extend = "1"
 
 #💡 io
+# deflate, the pure rust `miniz_oxide` rather than a zlib link
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 libc = "0.2"
 bytes = { version = "1", default-features = false }
 smol_str = { version = "0.2", default-features = false }
@@ -594,6 +596,8 @@ webdriver = ["page", "beet_net?/webdriver", "beet_router?/webdriver"]
 # A package as a browser extension (beet_browser): its declarations on every
 # target, in the browser its page and browser providers.
 extension = ["page", "router", "scene", "dep:beet_browser"]
+# Chromium's debugger beside them, for an extension given it.
+extension_debugger = ["extension", "beet_browser?/debugger"]
 # The build of one, `beet build-extension`. Native.
 extension_build = ["extension", "deploy", "beet_browser?/build"]
 ureq = ["net", "beet_net?/ureq"]

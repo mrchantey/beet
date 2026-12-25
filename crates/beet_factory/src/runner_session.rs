@@ -728,8 +728,8 @@ pub(crate) fn sync_factory(
 
 /// Start the plan `plan` in a runner of this machine's [`RunnerSessions`]:
 /// claim the first free runner in its order through the factory's
-/// `plan.sh`, provision the repositories its Next's phase names, and start
-/// its session with the prompt to execute it. Mounted as
+/// `plan.sh`, provision the repositories its goal names, and start its
+/// session with the prompt to execute it. Mounted as
 /// `<Route path="start" {StartPlan}/>`:
 ///
 /// ```sh
@@ -772,7 +772,7 @@ pub async fn StartPlan(
 			.collect::<Vec<_>>(),
 		false => sessions.order.clone(),
 	};
-	// the claim is plan.sh's, so Next stays the one record of assignment
+	// the claim is plan.sh's, so the goal stays the one record of assignment
 	let runner_path = ChildProcess::new(
 		scripts.join("plan.sh").to_string_lossy().to_string(),
 	)
@@ -790,12 +790,20 @@ pub async fn StartPlan(
 		.map(|name| name.to_string_lossy().to_string())
 		.ok_or_else(|| bevyhow!("`plan.sh start` named no runner"))?
 		.into();
-	let repos = phase_repos(
-		&factory
+	let index = fs_ext::read_to_string(
+		factory
 			.join("plans/started")
 			.join(plan.as_str())
 			.join("index.md"),
 	)?;
+	let goal = world
+		.with(move |world: &mut World| {
+			GoalReader::from_world(world).read(&index)
+		})
+		.await?;
+	if goal.phase.is_none() {
+		bevybail!("the goal {plan} names no phase to start");
+	}
 	ChildProcess::new(
 		factory
 			.join(".agents/skills/runner-provision/provision.sh")
@@ -803,7 +811,8 @@ pub async fn StartPlan(
 			.to_string(),
 	)
 	.with_args(
-		std::iter::once(runner_path.to_string_lossy().to_string()).chain(repos),
+		std::iter::once(runner_path.to_string_lossy().to_string())
+			.chain(goal.repositories.iter().map(ToString::to_string)),
 	)
 	.run_async()
 	.await?;
@@ -846,51 +855,10 @@ pub async fn StartPlan(
 	format!("started {plan} in {runner}").xok()
 }
 
-/// The repositories the phase a plan's Next names lists after its verb, ie
-/// `beet` for `Phase: 3 (build, beet)`, the factory never among them.
-fn phase_repos(index: &Path) -> Result<Vec<String>> {
-	let text = fs_ext::read_to_string(index)?;
-	let line = text
-		.lines()
-		.find(|line| line.starts_with("Phase:"))
-		.ok_or_else(|| {
-			bevyhow!("{} names no phase in its Next", index.display())
-		})?;
-	let inside = line
-		.split_once('(')
-		.and_then(|(_, rest)| rest.split_once(')'))
-		.map(|(inside, _)| inside)
-		.unwrap_or_default();
-	inside
-		.split(',')
-		.skip(1)
-		.map(|repo| repo.trim().to_string())
-		.filter(|repo| !repo.is_empty() && repo != "factory")
-		.collect::<Vec<_>>()
-		.xok()
-}
-
 #[cfg(test)]
 mod test {
 	use super::*;
 	use crate::session_test::*;
-
-	/// A Next's phase names its repositories after its verb.
-	#[beet_core::test]
-	fn reads_the_phase_repos() {
-		let temp = TempDir::new().unwrap();
-		let index = temp.join("index.md");
-		fs_ext::write(
-			&index,
-			"# A\n\n## Next\n\nPhase: 3 (build, beet, beet_linux), the work\n",
-		)
-		.unwrap();
-		phase_repos(index.as_ref())
-			.unwrap()
-			.xpect_eq(vec!["beet".to_string(), "beet_linux".to_string()]);
-		fs_ext::write(&index, "# A\n\n## Next\n\nPhase: 2 (settle)\n").unwrap();
-		phase_repos(index.as_ref()).unwrap().xpect_empty();
-	}
 
 	/// A retry waits a minute, doubling to an hour.
 	#[beet_core::test]

@@ -140,20 +140,14 @@ impl ListedSession {
 	}
 
 	/// The session of the started plan at `folder`, as its machine last
-	/// synced it: its Next's runner, and the state beside it
+	/// synced it: its [`Goal`]'s runner, and the state beside it
 	/// ([`SESSION_FILE`]) where that is this assignment's. `None` where no
-	/// runner has the plan.
-	fn synced(folder: &Path) -> Option<Self> {
+	/// runner has the plan, or its goal does not read.
+	fn synced(folder: &Path, goals: &GoalReader) -> Option<Self> {
 		let index = fs_ext::read_to_string(folder.join("index.md")).ok()?;
-		let assigned = PlanIndex::next_section(&index)?
-			.lines()
-			.find_map(|line| {
-				["Runner:", "Running in:"]
-					.iter()
-					.find_map(|key| line.strip_prefix(key))
-			})?
-			.trim();
-		let (runner, machine) = assigned.split_once(" on ")?;
+		let goal = goals.read(&index).ok()?;
+		let (runner, machine) = (goal.runner?, goal.machine?);
+		let assigned = format!("{runner} on {machine}");
 		let state = fs_ext::read_to_string(folder.join(SESSION_FILE))
 			.ok()
 			.and_then(|text| {
@@ -163,9 +157,9 @@ impl ListedSession {
 			});
 		Self {
 			plan: folder.file_name()?.to_string_lossy().into(),
-			runner: runner.into(),
+			runner,
 			state,
-			machine: Some(machine.into()),
+			machine: Some(machine),
 		}
 		.xsome()
 	}
@@ -177,6 +171,7 @@ impl ListedSession {
 pub struct SessionListing<'w, 's> {
 	services: Query<'w, 's, &'static RunnerSessions>,
 	sessions: Query<'w, 's, (&'static RunnerSession, &'static SessionState)>,
+	goals: Local<'s, GoalReader>,
 }
 
 impl SessionListing<'_, '_> {
@@ -204,7 +199,7 @@ impl SessionListing<'_, '_> {
 		let mut synced = ReadDir::dirs(factory.join("plans/started"))
 			.unwrap_or_default()
 			.iter()
-			.filter_map(|folder| ListedSession::synced(folder))
+			.filter_map(|folder| ListedSession::synced(folder, &self.goals))
 			.filter(|session| {
 				!listed.iter().any(|held| held.plan == session.plan)
 			})
@@ -337,8 +332,9 @@ mod test {
 	/// its index.
 	fn plan(factory: &Path, name: &str, runner: &str, files: &[(&str, &str)]) {
 		let folder = factory.join("plans/started").join(name);
+		let (runner, machine) = runner.split_once(" on ").unwrap();
 		let index = format!(
-			"# A\n\n## Next\n\nPhase: 1 (build, beet)\nRunner: {runner}\n"
+			"+++\n[Goal]\nphase = \"1\"\nrunner = \"{runner}\"\nmachine = \"{machine}\"\n+++\n\n# A\n"
 		);
 		for (path, text) in
 			files.iter().copied().chain([("index.md", index.as_str())])

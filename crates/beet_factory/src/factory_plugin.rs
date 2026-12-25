@@ -34,40 +34,70 @@ pub const SESSION_DECISIONS: ClassName =
 /// One option of a decision, its button beside what it means.
 pub const DECISION_OPTION: ClassName = ClassName::new_static("decision-option");
 
+/// The board of every goal ([`GoalBoard`]).
+pub const GOAL_BOARD: ClassName = ClassName::new_static("goal-board");
+
+/// One state's column of the [`GoalBoard`].
+pub const GOAL_COLUMN: ClassName = ClassName::new_static("goal-column");
+
 impl Plugin for FactoryPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(
 			OpenReviews,
 			PlanNexts,
 			PlanGoals,
+			GoalBoard,
 			Runners,
 			SessionWindow,
 		)>()
-			.register_type::<RunnerSessions>()
-			.register_type::<RunnerSession>()
-			.register_type::<SessionState>()
-			.register_type::<StartPlan>()
-			.register_type::<SessionList>()
-			.register_type::<SessionDecisions>()
-			.add_systems(
-				Update,
+		.register_type::<Goal>()
+		.register_type::<RunnerSessions>()
+		.register_type::<RunnerSession>()
+		.register_type::<SessionState>()
+		.register_type::<StartPlan>()
+		.register_type::<SessionList>()
+		.register_type::<SessionDecisions>()
+		.add_systems(
+			Update,
+			(
+				crate::runner_session::tend_sessions
+					.run_if(Self::every(RunnerSessions::TEND)),
 				(
-					crate::runner_session::tend_sessions
-						.run_if(Self::every(RunnerSessions::TEND)),
-					(
-						crate::session_list::refresh_session_lists,
-						crate::decision::refresh_decisions,
-					)
-						.after(crate::runner_session::tend_sessions)
-						.run_if(Self::every(RunnerSessions::TEND)),
-					crate::runner_session::refresh_factories
-						.run_if(Self::every(Duration::from_secs(120))),
-				),
-			);
+					crate::session_list::refresh_session_lists,
+					crate::decision::refresh_decisions,
+				)
+					.after(crate::runner_session::tend_sessions)
+					.run_if(Self::every(RunnerSessions::TEND)),
+				crate::runner_session::refresh_factories
+					.run_if(Self::every(Duration::from_secs(120))),
+			),
+		);
 		app.world_mut()
 			.global_mut()
 			.get_or_init::<RuleSet>()
 			.extend_rules([
+				// the columns side by side, scrolled across where they
+				// outgrow the page
+				Rule::new()
+					.with_selector(Selector::class(GOAL_BOARD))
+					.with_value(
+						style::properties::DisplayProp,
+						style::Display::Flex,
+					)
+					.with_value(
+						style::properties::ColumnGapProp,
+						style::Length::Rem(1.),
+					)
+					.with_value(
+						style::properties::OverflowXProp,
+						style::Overflow::Auto,
+					),
+				Rule::new()
+					.with_selector(Selector::class(GOAL_COLUMN))
+					.with_value(
+						style::properties::MinWidth,
+						style::Length::Rem(14.),
+					),
 				Rule::new()
 					.with_selector(Selector::descendant(
 						Selector::class(PLAN_NEXT),
@@ -190,14 +220,15 @@ mod test {
 			"<html><body><PlanGoals/><main><slot/></main></body></html>",
 		),
 		("index.bsx", "<h1>Inbox</h1><OpenReviews/><PlanNexts/>"),
+		("board.bsx", "<GoalBoard/>"),
 		(
 			"plans/running/factory/index.md",
-			"# Factory\n\n## Next\n\nPhase: 3\n",
+			"+++\n[Goal]\nmerged = [\"2\"]\n+++\n\n# Factory\n\n## Next\n\nPhase: 3\n",
 		),
 		("plans/running/factory/reviews/3-old/1-stop.md", "the stop"),
 		(
 			"plans/started/chat/index.md",
-			"# Chat\n\nParent: factory\n\n## Next\n\nPhase: 2\n",
+			"+++\n[Goal]\nparent = \"factory\"\nphase = \"2\"\nverb = \"build\"\nrunner = \"r6\"\nmachine = \"cat\"\nwaits = [\"factory 2\"]\n+++\n\n# Chat\n\n## Next\n\nPhase: 2\n",
 		),
 		(
 			"plans/started/chat/reviews/2-words/1-summary.md",
@@ -205,7 +236,7 @@ mod test {
 		),
 		(
 			"plans/approved/review/index.md",
-			"# Review\n\nParent: factory\n\n## Next\n\nPhase: 1\n",
+			"+++\n[Goal]\nparent = \"factory\"\nwaits = [\"factory 9\"]\n+++\n\n# Review\n\n## Next\n\nPhase: 1\n",
 		),
 	];
 
@@ -286,5 +317,61 @@ mod test {
 			.xpect_contains("Parent goal")
 			.xpect_contains(r#"href="/plans/running/factory""#);
 		get("/").await.xnot().xpect_contains("Parent goal");
+	}
+
+	/// The board holds every goal under its state, a child beneath a parent
+	/// sharing its state and naming one that does not.
+	#[beet_core::test]
+	async fn the_board_lists_every_goal() {
+		let page = serve(FACTORY).await("/board").await;
+		page.as_str()
+			.xpect_contains("started (2)")
+			.xpect_contains("approved (1)")
+			.xpect_contains("completed (0)")
+			.xpect_contains("phase 2 (build)")
+			.xpect_contains("r6 on cat")
+			.xpect_contains("waits on factory 9")
+			// the one goal whose waits are met is in hand
+			.xnot()
+			.xpect_contains("ready");
+		// the approved child alone names its parent, the started one beneath it
+		page.matches("part of factory").count().xpect_eq(1);
+	}
+
+	/// A parent the factory does not hold is named with no link, and goals
+	/// each the other's parent are both on the board.
+	#[beet_core::test]
+	async fn shows_a_goal_whose_parent_is_astray() {
+		let mut files = FACTORY.to_vec();
+		files.extend([
+			(
+				"plans/started/kiosk/index.md",
+				"+++\n[Goal]\nparent = \"elsewhere\"\n+++\n\n# Kiosk\n",
+			),
+			(
+				"plans/started/left/index.md",
+				"+++\n[Goal]\nparent = \"right\"\n+++\n\n# Left\n",
+			),
+			(
+				"plans/started/right/index.md",
+				"+++\n[Goal]\nparent = \"left\"\n+++\n\n# Right\n",
+			),
+			(
+				"plans/approved/voice/index.md",
+				"+++\n[Goal]\nwaits = []\n+++\n\n# Voice\n",
+			),
+			("plans/approved/unsaid/index.md", "# Unsaid\n"),
+		]);
+		let mut get = serve(&files).await;
+		get("/plans/started/kiosk")
+			.await
+			.xpect_contains("Parent goal")
+			.xpect_contains("<span>elsewhere</span>");
+		get("/board")
+			.await
+			.xpect_contains("part of left")
+			.xpect_contains("part of right")
+			.xpect_contains("ready")
+			.xpect_contains("waits not said");
 	}
 }
