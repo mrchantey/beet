@@ -563,8 +563,6 @@ impl LayerSync {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use crate::prelude::*;
-	use beet_core::prelude::*;
 
 	fn tables() -> Vec<SmolStr> {
 		vec![PatchRecord::COLLECTION.as_str().into()]

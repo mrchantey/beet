@@ -2,7 +2,8 @@
 //! a PDS of beet's own: a person signs in from a page, is still signed in after a
 //! reload, writes a record to their own repo and signs out, the site a host that
 //! runs nothing throughout, and two tabs of theirs refresh a lapsed session once
-//! between them. Their provider is one no page has heard of, found from their
+//! between them. What they allow on one device is allowed on another, a
+//! theme set there worn there, and a second person of one browser sees none of it. Their provider is one no page has heard of, found from their
 //! handle alone, and one that lacks what a page needs is named with it.
 //!
 //! ```sh
@@ -23,6 +24,7 @@ const ENTRY: &str = "main.bsx";
 const SEEDED: &[&str] = &[
 	ENTRY,
 	"beats.bsx",
+	"checkout.bsx",
 	"templates/Shell.bsx",
 	"runtime/beet-ui/browser/main.wasm",
 	"runtime/beet-ui/browser/main.js",
@@ -34,10 +36,15 @@ const HANDLE: &str = "beetlover.pds.example";
 /// The collection the page writes, another account's.
 const BEAT: &str = "org.beet.beetmania.beat";
 
+/// The user's profile in their public repo, and the one in their home, each
+/// another account's collection.
+const PUBLIC_PROFILE: &str = "app.bsky.actor.profile";
+const HOME_PROFILE: &str = "org.beet.profile";
+
 /// The site open in a tab, and the PDS its user's account is on.
 struct SignInHost {
 	host: BrowserHost,
-	pds: TestPds,
+	pds: Arc<TestPds>,
 }
 
 impl core::ops::Deref for SignInHost {
@@ -52,22 +59,30 @@ impl core::ops::DerefMut for SignInHost {
 impl SignInHost {
 	/// The site served by a host that runs nothing to a tab of the browser `driver`
 	/// drives, its user's provider `pds`.
-	async fn open(driver: Driver, pds: TestPds) -> Self {
+	async fn open(driver: Driver, pds: impl Into<Arc<TestPds>>) -> Self {
+		let pds = pds.into();
 		let did = pds.did.clone();
 		pds.set_handle(&did, HANDLE).await;
-		let beat = Nsid::parse(BEAT).unwrap();
-		pds.repo(&did)
-			.await
-			.put(&Rkeyed::new(
-				Rkey::parse(BEAT).unwrap(),
-				Self::lexicon(&beat),
+		let repo = pds.repo(&did).await;
+		let collections = [
+			(BEAT, "tid", "title"),
+			(PUBLIC_PROFILE, "literal:self", "displayName"),
+			(HOME_PROFILE, "literal:self", "city"),
+		];
+		for (collection, key, field) in collections {
+			repo.put(&Rkeyed::new(
+				Rkey::parse(collection).unwrap(),
+				Self::lexicon(&Nsid::parse(collection).unwrap(), key, field),
 			))
 			.await
 			.unwrap();
+		}
+		let collections = collections
+			.map(|(collection, ..)| Nsid::parse(collection).unwrap());
 
 		let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
 		let mut host = BrowserHost::serve_in(driver, store, ENTRY, "").await;
-		host.add_preload_script(&Self::stand_in(&pds, &beat))
+		host.add_preload_script(&Self::stand_in(&pds, &collections))
 			.await
 			.unwrap();
 		// a first visit asks for every file the site is
@@ -84,15 +99,15 @@ impl SignInHost {
 		Self { host, pds }
 	}
 
-	/// The lexicon of a beat, a title.
-	fn lexicon(collection: &Nsid) -> LexiconDoc {
+	/// The lexicon of `collection`, a text `field`.
+	fn lexicon(collection: &Nsid, key: &str, field: &str) -> LexiconDoc {
 		let mut set = LexiconSet::default();
 		set.insert_collection(
 			collection,
-			"tid",
+			key,
 			&ValueSchema::Struct(StructSchema {
 				fields: vec![NamedFieldSchema::new(
-					"title",
+					field,
 					ValueSchema::String(default()),
 				)],
 				..default()
@@ -103,14 +118,18 @@ impl SignInHost {
 	}
 
 	/// A script standing in for the network past this machine: the resolver
-	/// of names' TXT records, holding only the lexicon's, the PLC directory
+	/// of names' TXT records, holding only the lexicons', the PLC directory
 	/// and the user's provider. No other host
 	/// answers, so a sign in needs none.
-	fn stand_in(pds: &TestPds, collection: &Nsid) -> String {
+	fn stand_in(pds: &TestPds, collections: &[Nsid]) -> String {
+		let lexicons = collections
+			.iter()
+			.map(|collection| collection.lexicon_record())
+			.collect::<Vec<_>>();
 		format!(
 			"() => {{
 				const real = globalThis.fetch;
-				const answer = (name) => name === '{lexicon}'
+				const answer = (name) => {lexicons:?}.includes(name)
 					? [{{ name, type: 16, TTL: 60, data: '\"did={did}\"' }}] : [];
 				globalThis.fetch = (input, init) => {{
 					const url = new URL(input.url ?? input, location.href);
@@ -129,7 +148,6 @@ impl SignInHost {
 					return real(input, init);
 				}};
 			}}",
-			lexicon = collection.lexicon_record(),
 			did = pds.did,
 			doh = DohResolver::CLOUDFLARE,
 			plc = DidResolver::PLC_DIRECTORY,
@@ -139,20 +157,43 @@ impl SignInHost {
 	}
 
 	/// Type the user's handle and submit it.
-	async fn submit(&mut self) {
+	async fn submit(&mut self, handle: &str) {
 		self.click_control("you.example.com").await;
-		self.type_text(HANDLE).await;
+		self.type_text(handle).await;
 		self.press(Key::Enter).await;
 	}
 
 	/// Submit the user's handle, leave for their server and answer it, back
 	/// on the page.
 	async fn sign_in(&mut self, answer: &str) {
-		self.submit().await;
+		self.submit(HANDLE).await;
 		let consent = format!("Sign in as {}", self.pds.did);
 		self.wait_for(&consent).await;
 		self.click_link(answer).await;
 		self.wait_for("Beats").await;
+	}
+
+	/// Sign the account of `handle` in at the checkout.
+	async fn check_out_as(&mut self, handle: &str) {
+		self.goto("/checkout").await;
+		self.wait_for("Checkout").await;
+		self.submit(handle).await;
+		self.wait_for("Sign in as").await;
+		self.click_link("Approve").await;
+		self.wait_for(&format!("Signed in as {handle}")).await;
+	}
+
+	/// `did`'s home as their own server keeps it.
+	async fn home(&self, did: &Did) -> TableStore {
+		let home = TableStore::new(PdsTableStore::new(
+			self.pds
+				.repo(did)
+				.await
+				.space(SpaceRef::home(did.clone()))
+				.unwrap(),
+		));
+		home.store_create().await.unwrap();
+		home
 	}
 
 	/// Close the browser, the site itself having failed nothing it was asked
@@ -208,7 +249,8 @@ async fn a_person_signs_in_writes_and_signs_out(driver: Driver) {
 	host.sign_in("Approve").await;
 	host.wait_for(&format!("Signed in as {HANDLE}")).await;
 	host.pds.seen().scopes.xpect_eq(vec![SmolStr::new(format!(
-		"atproto repo:{BEAT}?action=create"
+		"atproto repo:{BEAT}?action=create {}",
+		AtprotoOAuth::HOME
 	))]);
 	host.reload().await;
 	host.wait_for(&format!("Signed in as {HANDLE}")).await;
@@ -242,7 +284,7 @@ async fn a_provider_lacking_something_is_named(driver: Driver) {
 	let mut host =
 		SignInHost::open(driver, TestPds::spawn_apart(did()).await).await;
 	host.pds.refuse_cross_origin("/oauth/par");
-	host.submit().await;
+	host.submit(HANDLE).await;
 	let issuer = host.pds.issuer().replace("http://", "");
 	host.wait_for(&format!("{issuer} cannot sign you in here"))
 		.await;
@@ -296,6 +338,91 @@ async fn two_tabs_refresh_once(driver: Driver) {
 	host.close(&[]).await;
 }
 
+/// A person's profiles are read from their account, the one in their home once
+/// they allow it, which another device of theirs never asks again, wearing the
+/// theme they set besides. Revoked on one, it is asked for on the other, and a
+/// second person of one browser finds nothing of the first's.
+async fn a_home_follows_its_person(driver: Driver) {
+	let pds = Arc::new(TestPds::spawn(did()).await);
+	let mut laptop = SignInHost::open(driver, pds.clone()).await;
+	let ada = pds.did.clone();
+	let home = laptop.home(&ada).await;
+	let write = async |store: TableStore, collection: &str, value: Value| {
+		Records::user(TableStore::new(InMemoryTableStore::new()))
+			.with_home(store)
+			.put_home(&Nsid::parse(collection).unwrap(), value)
+			.await
+			.unwrap();
+	};
+	let public = TableStore::new(PdsTableStore::new(
+		pds.repo(&ada).await.public().unwrap(),
+	));
+	write(public, PUBLIC_PROFILE, value!({ "displayName": "Ada" })).await;
+	write(home.clone(), HOME_PROFILE, value!({ "city": "Melbourne" })).await;
+	write(
+		home.clone(),
+		"org.beet.ui.theme",
+		value!({ "scheme": "Dark" }),
+	)
+	.await;
+
+	laptop.check_out_as(HANDLE).await;
+	laptop.wait_for("Hello Ada").await;
+	laptop.wait_for("Not now").await;
+	laptop.shows("Melbourne").await.xpect_false();
+	laptop.click_text("Allow").await;
+	laptop.wait_for("Shipping to Melbourne").await;
+	let authorizations = Authorizations::new(home.clone());
+	let allowed = poll_ext::poll_async(async || {
+		Ok(match authorizations.list().await?.pop() {
+			Some(allowed) => ControlFlow::Break(allowed),
+			None => ControlFlow::Continue(()),
+		})
+	})
+	.await
+	.unwrap();
+
+	let mut phone = SignInHost::open(driver, pds.clone()).await;
+	phone.check_out_as(HANDLE).await;
+	phone.wait_for("Hello Ada").await;
+	phone.wait_for("Shipping to Melbourne").await;
+	phone.shows("Not now").await.xpect_false();
+	phone
+		.evaluate(&format!("localStorage.getItem('{}')", SchemePin::KEY))
+		.await
+		.unwrap()
+		.as_str()
+		.xpect_eq(Some("dark"));
+
+	// revoked from another device, the next page asks again
+	authorizations
+		.revoke(&allowed.package, None)
+		.await
+		.unwrap()
+		.xpect_true();
+	laptop.reload().await;
+	laptop.wait_for("Not now").await;
+	laptop.shows("Melbourne").await.xpect_false();
+
+	// the same browser, signed out and then another's
+	laptop.click_text("Sign out").await;
+	laptop.wait_for_absence("Signed in as").await;
+	laptop.shows("Melbourne").await.xpect_false();
+	laptop.wait_for("Hello stranger").await;
+	let grace = Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap();
+	let handle = format!("grace.{PROVIDER}");
+	pds.add_account(&grace).await;
+	pds.set_handle(&grace, &handle).await;
+	laptop.check_out_as(&handle).await;
+	laptop.wait_for("Not now").await;
+	laptop.click_text("Allow").await;
+	laptop.wait_for_absence("Not now").await;
+	laptop.shows("Shipping to your address").await.xpect_true();
+	authorizations.list().await.unwrap().xpect_empty();
+	laptop.close(&[]).await;
+	phone.close(&[]).await;
+}
+
 /// The rendered text of `tab`.
 async fn text(tab: &Page) -> String {
 	tab.evaluate("document.body ? document.body.innerText : ''")
@@ -345,6 +472,12 @@ macro_rules! browser_cases {
 			#[ignore = "drives a browser booting the built runtime"]
 			async fn two_tabs_refresh_once() {
 				super::two_tabs_refresh_once($driver).await;
+			}
+
+			#[beet_core::test(timeout_ms = 300_000)]
+			#[ignore = "drives a browser booting the built runtime"]
+			async fn a_home_follows_its_person() {
+				super::a_home_follows_its_person($driver).await;
 			}
 		}
 	};
