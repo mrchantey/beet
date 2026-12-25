@@ -228,6 +228,14 @@ impl PdsHost {
 		.xok()
 	}
 
+	/// The account `name` is, a did or a handle, on any host.
+	pub(super) async fn find_anywhere(&self, name: &str) -> Result<Did> {
+		match name.starts_with("did:") {
+			true => Did::parse(name),
+			false => self.resolve_handle(name.trim_start_matches('@')).await,
+		}
+	}
+
 	/// The did `handle` names: one of this host's as it holds it, any other
 	/// asked for.
 	pub(super) async fn resolve_handle(&self, handle: &str) -> Result<Did> {

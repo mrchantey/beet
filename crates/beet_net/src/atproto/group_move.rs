@@ -508,6 +508,7 @@ mod test {
 			.await
 			.unwrap()
 			.recommended_creds;
+		// written to, and then the directory's word lost as it is moved
 		let garden = old.repo(&group()).await;
 		garden
 			.put_record(
@@ -543,6 +544,7 @@ mod test {
 			.xpect_contains("NotYet");
 
 		// the whole of it again takes the late one along
+		old.plc.lose_answer();
 		groups.move_group(&group(), &new.url).await.unwrap();
 		holds(&new).await.xpect_eq(holds(&old).await);
 		new.repo(&group())

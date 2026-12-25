@@ -695,7 +695,8 @@ impl PdsHost {
 	///
 	/// It is closed and every sign in ended first, so nothing is written here
 	/// that the other host never hears of, and opened again where the did
-	/// does not change.
+	/// does not change. Where nobody can say whether it did, the group stays
+	/// closed until it is moved again.
 	async fn complete_group(
 		&self,
 		person: &Did,
@@ -761,12 +762,15 @@ impl PdsHost {
 		for sign_in in sign_ins.list().await? {
 			sign_ins.remove(sign_in).await?;
 		}
-		let moved = self.point_group(&group, &last, next).await;
-		if let Err(err) = moved {
+		let refused = match Self::check_held(&group).await {
+			Ok(()) => self.point_did(&did, &last, next).await?,
+			Err(err) => Some(err),
+		};
+		if let Some(refused) = refused {
 			if open {
 				group.set_status(AccountStatus::Active, Vec::new()).await?;
 			}
-			return Err(err);
+			return Err(refused);
 		}
 
 		// from here on it is the other host's
@@ -782,14 +786,8 @@ impl PdsHost {
 		value!({ "movedTo": (endpoint.as_str()) }).xok()
 	}
 
-	/// Submit `next` as the operation of a closed `group` after `last`,
-	/// where the group holds what it did when it was pulled.
-	async fn point_group(
-		&self,
-		group: &HostedPds,
-		last: &PlcOperation,
-		next: PlcOperation,
-	) -> Result {
+	/// Refuse a closed `group` holding other than what it was pulled with.
+	async fn check_held(group: &HostedPds) -> Result {
 		let Some(export) = group
 			.rows()
 			.table::<HostedExport>()
@@ -803,24 +801,45 @@ impl PdsHost {
 			)
 			.into());
 		};
-		if export.held != Self::holding(group).await? {
-			return Err(PdsRefusal::new(
+		match export.held == Self::holding(group).await? {
+			true => OK,
+			false => Err(PdsRefusal::new(
 				GroupMoveMethod::CHANGED,
 				"the group was written to as it moved: take it in again",
 			)
-			.into());
+			.into()),
 		}
+	}
+
+	/// Submit `next` as the operation of `did` after `last`, answering why
+	/// where the directory turned it down.
+	///
+	/// ## Errors
+	/// Errors where the directory cannot say which it holds.
+	async fn point_did(
+		&self,
+		did: &Did,
+		last: &PlcOperation,
+		next: PlcOperation,
+	) -> Result<Option<BevyError>> {
 		let next = next.after(last)?.sign(&self.options().signer).await?;
-		self.directory()
-			.submit(Pds::new(group.clone()).did(), &next)
-			.await
-			.map_err(|err| {
-				PdsRefusal::new(
-					"InvalidOperation",
-					format!("the directory refused the move: {err}"),
-				)
-				.into()
-			})
+		let Err(err) = self.directory().submit(did, &next).await else {
+			return Ok(None);
+		};
+		// taken, and the answer lost
+		let held = self.directory().latest(did).await?;
+		if let Some(held) = held
+			&& held.cid()? == next.cid()?
+		{
+			return Ok(None);
+		}
+		PdsRefusal::new(
+			"InvalidOperation",
+			format!("the directory refused the move: {err}"),
+		)
+		.xmap(BevyError::from)
+		.xsome()
+		.xok()
 	}
 
 	/// Open a group taken in here, its did naming this host.

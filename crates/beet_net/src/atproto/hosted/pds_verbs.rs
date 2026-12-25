@@ -98,10 +98,7 @@ pub async fn PdsCreateGroup(
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let host = PdsService::host(&cx.caller).await?;
-	let founder = match founder.starts_with("did:") {
-		true => Did::parse(&founder)?,
-		false => host.resolve_handle(&founder).await?,
-	};
+	let founder = host.find_anywhere(&founder).await?;
 	let name = name.unwrap_or_else(|| handle.clone());
 	let did = host
 		.create_group(&handle, NewGroup { founder, name })
@@ -269,6 +266,7 @@ pub async fn PdsInvite(
 }
 
 /// Let an app in as an account, answering where to send the person's browser.
+/// One of a group acts within the roles of the member named.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
@@ -279,11 +277,25 @@ pub async fn PdsApproveApp(
 	/// What the app asked, the `request_uri` its sign in page shows.
 	#[param]
 	request: SmolStr,
+	/// The member acting, where the account is a group, by handle or did.
+	#[param]
+	member: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host.find(&account).await?;
-	Response::ok_text(host.approve_app(&request, &did, "operator").await?).xok()
+	let is_group = Pds::new(host.account(&did).await?).is_group().await?;
+	let approver = match (member, is_group) {
+		(Some(member), true) => host.find_anywhere(&member).await?.to_string(),
+		(None, false) => "operator".to_string(),
+		(None, true) => bevybail!(
+			"{account} is a group: name the member acting as it with `--member`"
+		),
+		(Some(_), false) => {
+			bevybail!("{account} is a person's account, which has no member")
+		}
+	};
+	Response::ok_text(host.approve_app(&request, &did, &approver).await?).xok()
 }
 
 /// Hand on whatever the accounts still owe and remove what has lapsed, what

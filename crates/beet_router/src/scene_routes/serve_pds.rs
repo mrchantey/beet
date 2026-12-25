@@ -1,11 +1,13 @@
 //! [`ServePds`] and [`PdsVerbs`] beneath a router and over a real server, as
 //! a document declares them.
 use crate::prelude::*;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_net::sockets::Message;
 use beet_net::sockets::Socket;
 use bevy::tasks::futures_lite::StreamExt;
+use std::sync::Mutex;
 
 /// A PDS served as an entry serves one: SQLite tables, a folder of files, and
 /// its operator's verbs, mounted for the test to call.
@@ -49,6 +51,7 @@ impl Served {
 			world.spawn((
 				SecretStore::new(MemorySecretStore::default()),
 				service,
+				GroupHost::default(),
 				children![(server, children![(Router, children![
 					ServePds.into_snippet_bundle(),
 					(route::new("pds", ()), children![
@@ -82,6 +85,12 @@ impl Served {
 
 	/// The account `did` signed in to by an app its operator lets in.
 	async fn sign_in(&self, did: &Did) -> Pds {
+		self.sign_in_by(did, None).await.unwrap()
+	}
+
+	/// [`sign_in`](Self::sign_in), `member` the one acting where `did` is a
+	/// group.
+	async fn sign_in_by(&self, did: &Did, member: Option<&Did>) -> Result<Pds> {
 		let (send, recv) = std::sync::mpsc::channel();
 		std::thread::spawn(move || {
 			let mut app = App::new();
@@ -89,11 +98,17 @@ impl Served {
 			send.send(app.world().resource::<AsyncWorld>().clone()).ok();
 			app.run();
 		});
-		let (url, account) = (self.url.clone(), did.clone());
+		let mut approve =
+			Request::post(format!("{}/pds/app/approve", self.url))
+				.with_param("account", did.as_str());
+		if let Some(member) = member {
+			approve = approve.with_param("member", member.as_str());
+		}
+		let approve = Arc::new(Mutex::new(Some(approve)));
 		let session = AtprotoSignIn::public(did.as_str())
 			.with_pds(self.url.as_str())
 			.with_presenter(move |page| {
-				let (url, account) = (url.clone(), account.clone());
+				let approve = approve.clone();
 				Box::pin(async move {
 					// the page says how an operator lets the app in
 					let notice = Request::get(page)
@@ -103,25 +118,26 @@ impl Served {
 						.await?
 						.text()
 						.await?;
-					let request =
-						notice.split("&request=").nth(1).unwrap().trim();
-					let landing =
-						Request::post(format!("{url}/pds/app/approve"))
-							.with_param("account", account.as_str())
-							.with_param("request", request)
-							.send()
-							.await?
-							.into_result()
-							.await?
-							.text()
-							.await?;
+					let request = notice
+						.split("&request=")
+						.nth(1)
+						.and_then(|said| said.split_whitespace().next())
+						.unwrap();
+					let approve = approve.lock().unwrap().take().unwrap();
+					let landing = approve
+						.with_param("request", request)
+						.send()
+						.await?
+						.into_result()
+						.await?
+						.text()
+						.await?;
 					Request::get(landing).send().await?.into_result().await?;
 					Ok(None)
 				})
 			})
 			.login(&recv.recv().unwrap())
-			.await
-			.unwrap();
+			.await?;
 		let store = SecretStore::new(MemorySecretStore::default());
 		let secret = SecretRef::new_static("ATPROTO");
 		store
@@ -137,7 +153,60 @@ impl Served {
 					StoredSecret::new(store, secret),
 				))),
 		)
+		.xok()
 	}
+}
+
+/// A group its operator founds is signed in to as one of its members, whose
+/// roles hold what is done as it.
+#[beet_core::test(timeout_ms = 60_000)]
+async fn hosts_a_group() {
+	let served = Served::new(|_| {}).await;
+	let ada = Did::parse(&served.verb("account/create/ada.pds.example").await)
+		.unwrap();
+	let group = Did::parse(
+		&served
+			.verb("group/create/garden.pds.example?founder=ada.pds.example&name=Garden%20club")
+			.await,
+	)
+	.unwrap();
+	let garden = served.sign_in_by(&group, Some(&ada)).await.unwrap();
+	GroupRoster::new(garden.clone())
+		.list()
+		.await
+		.unwrap()
+		.into_iter()
+		.map(|member| member.did)
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![ada.clone()]);
+	garden
+		.package_space("todos")
+		.unwrap()
+		.create_package_space()
+		.await
+		.unwrap()
+		.xpect_true();
+	PersonGroups::new(served.sign_in(&ada).await)
+		.with_resolver(served.plc.resolver())
+		.read(&group)
+		.await
+		.unwrap()
+		.name
+		.as_str()
+		.xpect_eq("Garden club");
+	// nobody acts as a group but one of its members, named
+	served
+		.sign_in_by(&group, None)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("--member");
+	served
+		.sign_in_by(&ada, Some(&ada))
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("has no member");
 }
 
 /// An account begun by its operator is one any client of the protocol uses:

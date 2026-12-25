@@ -102,6 +102,30 @@ Check that your account is found: `https://pds.example.com/xrpc/com.atproto.serv
 - The server itself takes 256 requests at once, set on its `<Route path="serve">`, and holds each account to its limits. How often one address may call is for the proxy in front of it to hold.
 - An update is the new binary and a restart: a write under way when the server stops is finished when it starts.
 
+## Host groups
+
+A group is an account several people share, each acting as it within the roles they hold, by the [atmosphere groups](https://atmospheregroups.org/spec/) specification. The server hosts them once its declaration says so:
+
+```html
+<PdsService url="https://pds.example.com" .. {GroupHost}/>
+```
+
+Found one by naming its first admin, whose own account may be here or on any other server:
+
+```sh
+pds "group/create/garden.pds.example.com?founder=ada.example.com&name=Garden%20club"
+```
+
+It lets in whoever it invites until an admin changes that. A group has no password. An app signing in to it shows the same page as any account, and you let it in as the member who asked, once you know it was them: `pds "app/approve?account=garden.pds.example.com&member=ada.example.com&request=.."`. What that sign in may do is what Ada's roles allow at each request, so it narrows as they do and ends when Ada leaves.
+
+An admin brings a group from another host, or takes one away, with their own sign in:
+
+```sh
+beet groups/move/garden.example.com --host=https://pds.example.com --account=ada.example.com
+```
+
+This server takes in the groups of whoever you name, `{GroupHost{founders:["did:plc:.."]}}`, or of anyone with `{GroupHost{open:true}}`. Everything the group holds moves, its people sign in to it again, and an invitation nobody has taken up comes along where both hosts are beet's. A move that stops partway is finished by running it again.
+
 ## Move an account in or out
 
 The protocol's own account migration works both ways, so a tool written for any PDS moves an account here and away. The one thing such a tool may leave behind is the files of a person's private spaces, which it is told nothing of: beet's own `AccountMove` asks for each space's list and carries them. The code a move asks for comes from you, since the server sends no mail: `pds "account/code/ada.pds.example.com?for=identity"`.

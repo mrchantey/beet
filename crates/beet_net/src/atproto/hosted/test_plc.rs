@@ -2,6 +2,8 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::Ordering;
 use std::sync::Mutex;
 
 /// A did directory on a local port, over memory, checking what it is sent as
@@ -11,6 +13,7 @@ pub struct TestPlc {
 	/// Its address.
 	pub url: String,
 	operations: Arc<Mutex<HashMap<Did, Vec<PlcOperation>>>>,
+	loses: Arc<AtomicBool>,
 }
 
 impl TestPlc {
@@ -19,12 +22,20 @@ impl TestPlc {
 		let operations =
 			Arc::new(Mutex::new(HashMap::<Did, Vec<PlcOperation>>::default()));
 		let held = operations.clone();
+		let loses = Arc::new(AtomicBool::default());
+		let losing = loses.clone();
 		let url = HttpServer::spawn_test(exchange_ext::handler_async(
 			move |request: Request| {
-				let held = held.clone();
+				let (held, losing) = (held.clone(), losing.clone());
 				async move {
-					Self::answer(&held, request)
-						.await
+					let is_write = request.method() == &HttpMethod::Post;
+					let answer = Self::answer(&held, request).await;
+					if is_write && losing.swap(false, Ordering::SeqCst) {
+						return Response::from_status(
+							StatusCode::GATEWAY_TIMEOUT,
+						);
+					}
+					answer
 						.unwrap_or_else(|err| {
 							Response::from_status(StatusCode::BAD_REQUEST)
 								.with_body(err.to_string())
@@ -35,8 +46,15 @@ impl TestPlc {
 			},
 		))
 		.await;
-		Self { url, operations }
+		Self {
+			url,
+			operations,
+			loses,
+		}
 	}
+
+	/// Take the next operation, and lose the answer to it.
+	pub fn lose_answer(&self) { self.loses.store(true, Ordering::SeqCst); }
 
 	/// Take `operation` as `did`'s latest, whether or not it follows.
 	pub fn seed(&self, did: &Did, operation: PlcOperation) {

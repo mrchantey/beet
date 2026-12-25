@@ -34,8 +34,8 @@
 //!   and what others name, a did's document or an app's, is read within
 //!   bounds, never from a private address.
 //! - An atmosphere group is an account whose members act as it, each within
-//!   their roles, which every write keeps ([`GroupHost`] founds them and lets
-//!   people join).
+//!   their roles, which every write keeps ([`GroupHost`] founds them, lets
+//!   people join and moves them between hosts).
 //! - A space's rules are a [`SpacePolicyProvider`] chosen by the policy's `$type`,
 //!   checked inside the write.
 //!
