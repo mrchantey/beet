@@ -91,14 +91,26 @@ impl PdsHost {
 			("/.well-known/atproto-did", false) => self.handle_did(&call).await,
 			("/.well-known/did.json", false) => {
 				let did = self.did()?;
+				let mut services =
+					vec![(PlcOperation::PDS, PlcOperation::PDS_TYPE)];
+				if self.options().groups.is_some() {
+					services
+						.push((Self::GROUP_SERVICE, Self::GROUP_SERVICE_TYPE));
+				}
+				let services = services
+					.into_iter()
+					.map(|(fragment, r#type)| {
+						value!({
+							"id": (format!("#{fragment}")),
+							"type": r#type,
+							"serviceEndpoint": (self.url()),
+						})
+					})
+					.collect();
 				PdsAnswer::json(value!({
 					"@context": ["https://www.w3.org/ns/did/v1"],
 					"id": (did.as_str()),
-					"service": [{
-						"id": (format!("#{}", PlcOperation::PDS)),
-						"type": (PlcOperation::PDS_TYPE),
-						"serviceEndpoint": (self.url()),
-					}],
+					"service": (Value::List(services)),
 				}))
 				.xok()
 			}
@@ -195,6 +207,7 @@ impl PdsHost {
 					"app.bsky.actor" => {
 						self.preferences_call(method, call).await?
 					}
+					"org.atgrp" => self.group_call(&nsid, call).await?,
 					_ => None,
 				}
 			}

@@ -143,6 +143,9 @@ pub struct HostedArrival {
 	/// The first operation of a did this host issues, `None` for an account
 	/// arriving with one.
 	pub genesis: Option<PlcOperation>,
+	/// The group it is to be, `None` for a person's.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub group: Option<NewGroup>,
 }
 
 impl TableStoreRow for HostedArrival {

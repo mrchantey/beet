@@ -98,6 +98,7 @@ impl TestPds {
 		);
 		options.handle_domains = vec![Self::DOMAIN.into()];
 		options.resolver = plc.resolver();
+		options.groups = Some(default());
 		change(&mut options);
 		let host = PdsHost::new(options).unwrap();
 		cell.set(host.clone()).unwrap();
@@ -566,14 +567,7 @@ impl Watched {
 			)),
 			false => body.clone().into(),
 		};
-		let asked = parts.method().clone();
-		let response = match self.groups.answer(host, &parts, &body).await {
-			Some(response) => response,
-			None => host.answer(Request::from_parts(parts, passed)).await,
-		};
-		if asked == HttpMethod::Post {
-			self.groups.settle(host).await.unwrap();
-		}
+		let response = host.answer(Request::from_parts(parts, passed)).await;
 		let (mut head, answer) = response.into_parts();
 		let answer = answer.into_bytes().await.unwrap();
 		let mut answer = self.altered(path.ends_with(".getBlob"), answer);

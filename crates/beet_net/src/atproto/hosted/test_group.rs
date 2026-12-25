@@ -1,88 +1,34 @@
-//! The [`TestPds`] as an atmosphere group's host: the methods a person joins
-//! by, a group's sessions held to the roles of the member who approved each,
-//! and what a member loses the moment their roles do.
-use super::host_repo::*;
-use super::pds_call::*;
+//! The [`TestPds`] as an atmosphere group's host: groups founded with no
+//! sign in, and who answers when one is asked to approve.
 use super::pds_host::*;
 use super::test_pds::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bytes::Bytes;
 use std::sync::Mutex;
 
-/// The groups a [`TestPds`] hosts, each an account of its [`PdsHost`]'s, and
-/// what their own specification asks of a host beside one's: asked of every
-/// request before the host answers it.
+/// Who stands in for the people behind each group a [`TestPds`] hosts.
 #[derive(Default)]
 pub(super) struct TestGroups {
-	hosted: Mutex<HashMap<Did, TestGroup>>,
+	/// Which member approves the next sign in as each.
+	approvers: Mutex<HashMap<Did, Did>>,
 	/// The group the next sign in for a new account makes, `None` where the
 	/// server makes none.
 	makes: Mutex<Option<Did>>,
 }
 
-/// What the host keeps of a group beside its records.
-struct TestGroup {
-	/// Who waits to be let in, private to the group.
-	requests: Vec<JoinRequest>,
-	/// Which member approves the next sign in as the group.
-	approver: Did,
-}
-
 impl TestPds {
-	/// The service a person's calls to join and leave are proxied to: the
-	/// host's own did and the specification's fragment.
-	fn group_service(host: &PdsHost) -> Result<SmolStr> {
-		format!("{}#atgrp", host.did()?).xmap(SmolStr::from).xok()
-	}
-
-	/// Host the group `did`, founded by `founder`: its meta and members
-	/// spaces, its `admin` and `member` roles and `founder` holding both. It
-	/// lets in whoever it invites.
+	/// Host the group `did`, founded by `founder`, who approves each sign in
+	/// as it. It lets in whoever it invites.
 	pub async fn add_group(&self, did: &Did, founder: &Did) -> Result {
 		self.add_account(did).await;
-		self.add_service(&Self::group_service(&self.host)?, &self.url);
-		let group = self.repo(did).await;
-		let policy = |member: RoleGrant| {
-			SpacePolicy::of_group(&GroupPolicy {
-				grants: vec![
-					RoleGrant::new(RoleId::ADMIN)
-						.with_read(true)
-						.with_write(true),
-					member,
-				],
-				..default()
-			})
-		};
-		let member = RoleGrant::new(RoleId::MEMBER).with_read(true);
-		let meta = group.space(SpaceRef::meta(did.clone()))?;
-		meta.create_space_under(policy(member.clone())).await?;
-		meta.put(&Rkeyed::new(
-			Rkey::SELF,
-			GroupAboutRecord::new("Garden club"),
-		))
-		.await?;
-		let members = group.group_members(did)?;
-		members
-			.create_space_under(policy(member.with_write(true)))
-			.await?;
-		for (role, record) in [
-			(RoleId::ADMIN, RoleRecord::admin()),
-			(RoleId::MEMBER, RoleRecord::member()),
-		] {
-			members.put(&Rkeyed::new(role.rkey(), record)).await?;
+		self.add_service(&self.host.group_service()?, &self.url);
+		NewGroup {
+			founder: founder.clone(),
+			name: "Garden club".into(),
 		}
-		members
-			.put(&Rkeyed::new(
-				MembershipRecord::rkey_of(founder)?,
-				MembershipRecord::new([RoleId::ADMIN, RoleId::MEMBER]),
-			))
-			.await?;
-		self.set_join_policy(did, JoinPolicy::Invite).await?;
-		lock(&self.groups().hosted).insert(did.clone(), TestGroup {
-			requests: Vec::new(),
-			approver: founder.clone(),
-		});
+		.found(self.host.account(did).await?)
+		.await?;
+		self.approve_as(did, founder);
 		OK
 	}
 
@@ -102,9 +48,7 @@ impl TestPds {
 
 	/// Have `member` approve each sign in as `group` from here on.
 	pub fn approve_as(&self, group: &Did, member: &Did) {
-		if let Some(group) = lock(&self.groups().hosted).get_mut(group) {
-			group.approver = member.clone();
-		}
+		lock(&self.groups().approvers).insert(group.clone(), member.clone());
 	}
 
 	/// Make the group `did`, founded by `founder`, at the next sign in that
@@ -120,9 +64,10 @@ impl TestGroups {
 	/// Who approves a sign in as `account`: the account itself, or the member
 	/// of a group.
 	pub fn approver(&self, account: &Did) -> Did {
-		lock(&self.hosted)
+		lock(&self.approvers)
 			.get(account)
-			.map_or_else(|| account.clone(), |group| group.approver.clone())
+			.unwrap_or(account)
+			.clone()
 	}
 
 	/// The group a sign in for a new account makes, `None` where the server
@@ -132,491 +77,6 @@ impl TestGroups {
 	/// Say `did` is made, so no other sign in makes it.
 	pub fn made(&self, did: &Did) {
 		lock(&self.makes).take_if(|makes| makes == did);
-	}
-
-	/// The answer to a request the specification answers in place of a PDS,
-	/// one of its own methods or one the caller's roles do not allow, `None`
-	/// where it is the host's to answer.
-	pub async fn answer(
-		&self,
-		host: &PdsHost,
-		parts: &RequestParts,
-		body: &Bytes,
-	) -> Option<Response> {
-		let path = parts.path_string();
-		let method = path.strip_prefix("/xrpc/")?;
-		// a host passes a proxied call on itself
-		if parts.method() == &HttpMethod::Options
-			|| parts.headers().first_raw(XrpcPds::PROXY_HEADER).is_some()
-			|| lock(&self.hosted).is_empty()
-		{
-			return None;
-		}
-		let answered = async {
-			let call = PdsCall::read(
-				Request::from_parts(parts.clone(), body.clone().into()),
-				usize::MAX,
-			)
-			.await?;
-			match method.starts_with("org.atgrp.") {
-				true => self
-					.group_call(host, &Nsid::parse(method)?, &call)
-					.await?
-					.xsome(),
-				false => {
-					Self::check_roles(host, method, &call).await?;
-					None
-				}
-			}
-			.xok()
-		}
-		.await;
-		match answered {
-			Ok(response) => response,
-			Err(err) => PdsAnswer::refusal(err).xsome(),
-		}
-		.map(|response| response.with_header(DpopNonce::HEADER, &host.nonce()))
-	}
-
-	/// The group `call` is signed in as and the member who approved it,
-	/// `None` for a person's.
-	async fn session(
-		host: &PdsHost,
-		call: &PdsCall,
-	) -> Result<Option<(Did, Did)>> {
-		let Some(token) = call
-			.header("authorization")
-			.and_then(|header| header.split_once(' '))
-			.and_then(|(_, token)| {
-				SessionToken::read(token, &host.options().secret)
-			})
-		else {
-			return Ok(None);
-		};
-		host.account(&token.did)
-			.await?
-			.rows()
-			.table::<HostedSignIn>()
-			.get(token.sign_in.as_str())
-			.await?
-			.filter(|sign_in| sign_in.approver != token.did.as_str())
-			.map(|sign_in| (token.did, Did::parse(&sign_in.approver)))
-			.map(|(group, member)| member.map(|member| (group, member)))
-			.transpose()
-	}
-
-	/// `group`'s own repo of its members space.
-	async fn members(host: &PdsHost, group: &Did) -> Result<Pds> {
-		Pds::new(host.account(group).await?).group_members(group)
-	}
-
-	/// What `member`'s roles let them do acting as `group`, in `space` where
-	/// a call names one.
-	async fn permissions(
-		host: &PdsHost,
-		group: &Did,
-		member: &Did,
-		space: Option<&SpaceRef>,
-	) -> Result<ScopeGrants> {
-		let members = Self::members(host, group).await?;
-		let roles = members
-			.get::<MembershipRecord>(&MembershipRecord::rkey_of(member)?)
-			.await?
-			.map(|membership| membership.value.roles)
-			.unwrap_or_default();
-		let mut held = vec![SmolStr::from(AtprotoOAuth::ATPROTO)];
-		for role in &roles {
-			if let Some(role) = members.get::<RoleRecord>(&role.rkey()).await? {
-				held.extend(role.value.permissions);
-			}
-		}
-		if let Some(space) = space.filter(|space| &space.authority == group)
-			&& let Some(policy) =
-				members.space(space.clone())?.get_space().await?
-			&& let Some(policy) = policy.group()?
-		{
-			held.extend(
-				policy
-					.grants
-					.into_iter()
-					.filter(|grant| roles.contains(&grant.role))
-					.flat_map(|grant| grant.permissions),
-			);
-		}
-		ScopeGrants::parse(&held.join(" "), group)
-	}
-
-	/// Refuse a call by a session signed in as a group unless the roles of
-	/// the member who approved it still allow it.
-	async fn check_roles(
-		host: &PdsHost,
-		method: &str,
-		call: &PdsCall,
-	) -> Result {
-		let Some((group, member)) = Self::session(host, call).await? else {
-			return OK;
-		};
-		let Some((namespace, verb)) = method.rsplit_once('.') else {
-			return OK;
-		};
-		let forbidden = |error: &str| -> Result {
-			Err(PdsRefusal::forbidden(
-				error,
-				"your roles in the group don't allow this",
-			)
-			.into())
-		};
-		let input = match call.parts.method() == &HttpMethod::Post
-			&& !verb.starts_with("import")
-			&& verb != "uploadBlob"
-		{
-			true => call.input()?,
-			false => PdsInput(value!({})),
-		};
-		let writes = match verb {
-			"createRecord" | "putRecord" | "deleteRecord" | "applyWrites" => {
-				AskedWrites::read(verb, &input)?.writes
-			}
-			_ => Vec::new(),
-		};
-		match namespace {
-			"com.atproto.repo" => {
-				let held =
-					Self::permissions(host, &group, &member, None).await?;
-				match writes.iter().all(|(write, _)| {
-					held.repo(AskedWrites::action(write), write.collection())
-				}) {
-					true => OK,
-					false => forbidden("Forbidden"),
-				}
-			}
-			"com.atproto.space" | "com.atproto.memberspace" => {
-				let space = match (verb, input.text("space")) {
-					("createSpace", _) => SpaceRef::keyed(
-						group.clone(),
-						input.need("spaceType", Nsid::parse)?,
-						input.required("skey")?,
-					)?
-					.xsome(),
-					(_, Some(space)) => Some(SpaceRef::parse(space)?),
-					_ => call.parsed("space", SpaceRef::parse)?,
-				};
-				let Some(space) = space else {
-					return OK;
-				};
-				let held =
-					Self::permissions(host, &group, &member, Some(&space))
-						.await?;
-				let manages = match verb {
-					"createSpace" => Some("create"),
-					"deleteSpace" => Some("delete"),
-					"updateSpace" | "putMembers" | "removeMembers"
-					| "removeWriter" => Some("update"),
-					_ => None,
-				};
-				if let Some(act) = manages {
-					return match held.space(&space, &SpaceAct::Manage(act)) {
-						true => OK,
-						false => forbidden("NotAuthorized"),
-					};
-				}
-				let allowed = match verb {
-					"clearRecords" => {
-						held.space(&space, &SpaceAct::Write("delete", "*"))
-					}
-					_ if !writes.is_empty() => {
-						writes.iter().all(|(write, _)| {
-							held.space(
-								&space,
-								&SpaceAct::Write(
-									AskedWrites::action(write),
-									write.collection().as_str(),
-								),
-							)
-						})
-					}
-					// a member reads as the group what they read themselves,
-					// and holds permissions for the rest
-					_ => {
-						space.authority != group || {
-							let hosted = Self::members(host, &group)
-								.await?
-								.space(space.clone())?;
-							hosted.get_space().await?.is_none()
-								|| hosted.member_access(&member).await?.read
-								|| held.space(&space, &SpaceAct::Read)
-						}
-					}
-				};
-				match allowed {
-					true => OK,
-					false => forbidden("Forbidden"),
-				}
-			}
-			_ => OK,
-		}
-	}
-
-	/// Answer one of the specification's own methods: by the group's own
-	/// session, or by a person's own PDS in their name.
-	async fn group_call(
-		&self,
-		host: &PdsHost,
-		method: &Nsid,
-		call: &PdsCall,
-	) -> Result<Response> {
-		let input = call.input()?;
-		let service = TestPds::group_service(host)?;
-		if method == &GroupMethod::LIST_JOIN_REQUESTS
-			|| method == &GroupMethod::DENY_JOIN_REQUEST
-		{
-			let caller = host.caller(call).await?;
-			caller.rpc(method.as_str(), &service)?;
-			let Some((group, member)) = Self::session(host, call).await? else {
-				return Err(PdsRefusal::forbidden(
-					"NotAuthorized",
-					"only a group's session asks who waits to join it",
-				)
-				.into());
-			};
-			let held = Self::permissions(host, &group, &member, None).await?;
-			if !held.rpc(method.as_str(), &service) {
-				return Err(PdsRefusal::forbidden(
-					"Forbidden",
-					"your roles in the group don't allow this",
-				)
-				.into());
-			}
-			return self.answer_requests(&group, method, &input);
-		}
-		let (person, _) = host
-			.service_caller(call, method.clone(), |aud| aud == service)
-			.await?;
-		self.person_call(host, &person, method, &input).await
-	}
-
-	/// Who waits to join `group`, or one of them turned down.
-	fn answer_requests(
-		&self,
-		group: &Did,
-		method: &Nsid,
-		input: &PdsInput,
-	) -> Result<Response> {
-		let mut hosted = lock(&self.hosted);
-		let requests =
-			&mut hosted.get_mut(group).ok_or_else(Self::not_found)?.requests;
-		if method == &GroupMethod::LIST_JOIN_REQUESTS {
-			return PdsAnswer::json(value!({
-				"requests": (Value::from_serde(&requests)?),
-			}))
-			.xok();
-		}
-		let denied = input.need("member", Did::parse)?;
-		let waiting = requests.len();
-		requests.retain(|request| request.member != denied);
-		match requests.len() < waiting {
-			true => PdsAnswer::done().xok(),
-			false => Err(PdsRefusal::new(
-				"JoinRequestNotFound",
-				"they asked for nothing",
-			)
-			.into()),
-		}
-	}
-
-	fn not_found() -> BevyError {
-		PdsRefusal::new("GroupNotFound", "no such group").into()
-	}
-
-	/// What `person` asks of a group for themself.
-	async fn person_call(
-		&self,
-		host: &PdsHost,
-		person: &Did,
-		method: &Nsid,
-		input: &PdsInput,
-	) -> Result<Response> {
-		let group = input.need("group", Did::parse)?;
-		if !lock(&self.hosted).contains_key(&group) {
-			return Err(Self::not_found());
-		}
-		if method == &GroupMethod::REQUEST_JOIN {
-			return self.request_join(host, &group, person, input).await;
-		}
-		if method == &GroupMethod::CANCEL_JOIN_REQUEST {
-			if let Some(group) = lock(&self.hosted).get_mut(&group) {
-				group.requests.retain(|request| &request.member != person);
-			}
-			return PdsAnswer::done().xok();
-		}
-		if method != &GroupMethod::LEAVE_GROUP {
-			return Err(PdsRefusal::new(
-				"MethodNotImplemented",
-				method.to_string(),
-			)
-			.into());
-		}
-		let members = Self::members(host, &group).await?;
-		let admins = members
-			.list::<MembershipRecord>()
-			.await?
-			.into_iter()
-			.filter(|held| held.value.roles.contains(&RoleId::ADMIN))
-			.map(|held| held.rkey().clone())
-			.collect::<Vec<_>>();
-		let rkey = MembershipRecord::rkey_of(person)?;
-		if admins == [rkey.clone()] {
-			return Err(PdsRefusal::new(
-				"LastConfigurer",
-				"the group's only admin cannot leave it",
-			)
-			.into());
-		}
-		members
-			.delete_record(&MembershipRecord::COLLECTION, &rkey)
-			.await?;
-		PdsAnswer::done().xok()
-	}
-
-	/// Let `person` in by an open policy or an invitation waiting in their
-	/// inbox, or keep them waiting where the policy asks for approval.
-	async fn request_join(
-		&self,
-		host: &PdsHost,
-		group: &Did,
-		person: &Did,
-		input: &PdsInput,
-	) -> Result<Response> {
-		let members = Self::members(host, group).await?;
-		let rkey = MembershipRecord::rkey_of(person)?;
-		let admitted = |membership: StrongRef| -> Result<Response> {
-			PdsAnswer::json(Value::from_serde(&JoinAnswer::Admitted {
-				membership,
-			})?)
-			.xok()
-		};
-		if let Some(held) = members.get::<MembershipRecord>(&rkey).await? {
-			return admitted(held.strong_ref());
-		}
-		let inbox = members.space(SpaceRef::inbox(person.clone()))?;
-		let named = input.text("invite");
-		let invite = inbox
-			.list::<InviteRecord>()
-			.await?
-			.into_iter()
-			.filter(|invite| !invite.value.is_expired(Timestamp::now()))
-			.find(|invite| {
-				named.is_none_or(|named| named == invite.uri.to_string())
-			});
-		if named.is_some() && invite.is_none() {
-			return Err(PdsRefusal::new(
-				"InvalidInvite",
-				"the invitation is gone or has expired",
-			)
-			.into());
-		}
-		let policy = members
-			.space(SpaceRef::meta(group.clone()))?
-			.get::<GroupConfigRecord>(&Rkey::SELF)
-			.await?
-			.map(|config| config.value.join_policy);
-		if let Some(invite) = &invite {
-			inbox
-				.delete_record(&InviteRecord::COLLECTION, invite.rkey())
-				.await?;
-		}
-		if invite.is_some() || policy == Some(JoinPolicy::Open) {
-			return members
-				.put(&Rkeyed::new(
-					rkey,
-					MembershipRecord::new([RoleId::MEMBER]),
-				))
-				.await?
-				.xmap(admitted);
-		}
-		if policy != Some(JoinPolicy::Approval) {
-			return Err(PdsRefusal::new(
-				"JoinClosed",
-				"the group lets in only who it invites",
-			)
-			.into());
-		}
-		let mut hosted = lock(&self.hosted);
-		let requests =
-			&mut hosted.get_mut(group).ok_or_else(Self::not_found)?.requests;
-		let waiting = requests
-			.iter()
-			.find(|request| &request.member == person)
-			.cloned();
-		let request = waiting.unwrap_or_else(|| {
-			let request = JoinRequest {
-				member: person.clone(),
-				created_at: Timestamp::now(),
-				message: input.text("message").map(SmolStr::new),
-			};
-			requests.push(request.clone());
-			request
-		});
-		PdsAnswer::json(Value::from_serde(&JoinAnswer::Pending { request })?)
-			.xok()
-	}
-
-	/// Bring what the host holds of each group in line with its records, as
-	/// one of them may have just changed: a request answered is gone, the
-	/// sessions a former member approved end, and an account that lost a
-	/// space's read loses its credentials there, and with its write its
-	/// place among the writers.
-	pub async fn settle(&self, host: &PdsHost) -> Result {
-		let groups = lock(&self.hosted).keys().cloned().collect::<Vec<_>>();
-		for group in groups {
-			let account = host.account(&group).await?;
-			let current = Self::members(host, &group)
-				.await?
-				.list::<MembershipRecord>()
-				.await?
-				.into_iter()
-				.map(|held| Did::parse(held.rkey().as_str()))
-				.collect::<Result<HashSet<_>>>()?;
-			if let Some(group) = lock(&self.hosted).get_mut(&group) {
-				group
-					.requests
-					.retain(|request| !current.contains(&request.member));
-			}
-			let sign_ins = account.rows().table::<HostedSignIn>();
-			for sign_in in sign_ins.get_all().await? {
-				let approver = Did::parse(&sign_in.approver)?;
-				if approver != group && !current.contains(&approver) {
-					sign_ins.remove(sign_in.key()).await?;
-				}
-			}
-			let credentials = account.rows().table::<HostedCredential>();
-			for mut credential in credentials.get_all().await? {
-				if !credential.revoked
-					&& account.space_row(&credential.space).await?.is_some()
-					&& !account
-						.rights(&credential.space, credential.reader.as_ref())
-						.await?
-						.read
-				{
-					credential.revoked = true;
-					credentials.put(credential).await?;
-				}
-			}
-			for (created, _) in account.spaces().await?.into_values() {
-				let Some(HostedSpace { space, .. }) = created else {
-					continue;
-				};
-				let repo = account
-					.with_scope(RepoScope::space(space.clone(), group.clone()));
-				for writer in repo.writers().await? {
-					if !account.rights(&space, Some(&writer.repo)).await?.write
-					{
-						repo.remove_writer(&writer.repo).await?;
-					}
-				}
-			}
-		}
-		OK
 	}
 }
 
@@ -876,6 +336,64 @@ mod test {
 				"space:org.atgrp.members?collection=org.atgrp.role&action=create",
 			)
 			.xpect_contains("beet atproto/login");
+	}
+
+	/// A host founds a group with its founder in it, open to the network and
+	/// inviting nobody yet, and one stopped partway is finished.
+	#[beet_core::test]
+	async fn a_host_founds_a_group() {
+		let host = TestPds::spawn(ada()).await;
+		let garden = NewGroup {
+			founder: ada(),
+			name: "Garden club".into(),
+		};
+		let did = host
+			.host
+			.create_group("garden.pds.example", garden.clone())
+			.await
+			.unwrap();
+		let account = host.host.account(&did).await.unwrap();
+		account
+			.account()
+			.await
+			.unwrap()
+			.unwrap()
+			.status
+			.xpect_eq(AccountStatus::Active);
+		let pds = Pds::new(account.clone());
+		pds.is_group().await.unwrap().xpect_true();
+		let roster = GroupRoster::new(pds.clone()).list().await.unwrap();
+		roster.len().xpect_eq(1);
+		roster[0].did.clone().xpect_eq(ada());
+		pds.space(SpaceRef::meta(did.clone()))
+			.unwrap()
+			.get::<GroupConfigRecord>(&Rkey::SELF)
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.join_policy
+			.xpect_eq(JoinPolicy::Invite);
+		// founding it again changes nothing
+		garden.found(account).await.unwrap();
+
+		// the account made, then the host stopped before any of its spaces
+		let half = Did::parse("did:plc:halfhalfhalfhalfhalfhalf").unwrap();
+		host.add_account(&half).await;
+		let account = host.host.account(&half).await.unwrap();
+		Pds::new(account.clone())
+			.group_members(&half)
+			.unwrap()
+			.create_space_under(SpacePolicy::of_group(&GroupPolicy::package()))
+			.await
+			.unwrap();
+		garden.found(account.clone()).await.unwrap();
+		GroupRoster::new(Pds::new(account))
+			.list()
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(1);
 	}
 
 	/// A sign in for a new account signs its founder in as the group made,

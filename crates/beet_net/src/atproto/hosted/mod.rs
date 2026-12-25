@@ -33,6 +33,9 @@
 //! - Whoever calls is known before a file or an archive of theirs is read,
 //!   and what others name, a did's document or an app's, is read within
 //!   bounds, never from a private address.
+//! - An atmosphere group is an account whose members act as it, each within
+//!   their roles, which every write keeps ([`GroupHost`] founds them and lets
+//!   people join).
 //! - A space's rules are a [`SpacePolicyProvider`] chosen by the policy's `$type`,
 //!   checked inside the write.
 //!
@@ -45,6 +48,7 @@ mod event_log;
 mod host_account;
 mod host_answer;
 mod host_auth;
+mod host_group;
 mod host_oauth;
 mod host_repo;
 mod host_rows;
@@ -104,6 +108,7 @@ mod test_plc;
 pub use account_move::*;
 pub use account_rows::*;
 pub use event_log::*;
+pub use host_group::*;
 pub use host_oauth::*;
 pub use host_rows::*;
 pub use host_secret::*;

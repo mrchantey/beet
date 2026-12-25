@@ -521,6 +521,200 @@ impl HostedPds {
 		self.rights(space, reader).await?.read.xok()
 	}
 
+	/// The most people who wait to join one group at once, so a stranger with
+	/// many accounts never fills its room.
+	const MAX_WAITING: usize = 1000;
+
+	/// Let `person` into the group the account is, by an open policy or by
+	/// an invitation of the group's waiting in their inbox, `invite` where
+	/// they name one, or keep them waiting where it asks for approval.
+	/// Someone in already, or waiting, is told so again.
+	pub(super) async fn request_join(
+		&self,
+		person: &Did,
+		invite: Option<&AtUri>,
+		message: Option<&str>,
+	) -> Result<JoinAnswer> {
+		if message.is_some_and(|message| {
+			message.len() > 20_000 || message.chars().count() > 2_000
+		}) {
+			return Err(PdsRefusal::invalid(
+				"what is said to the group is at most 2000 characters",
+			)
+			.into());
+		}
+		let refuse = |name: &str, message: &str| -> BevyError {
+			PdsRefusal::new(name, message).into()
+		};
+		ConflictRetry::default()
+			.run(|| async {
+				let mut batch = self.open_active().await?;
+				let Some(book) = GroupBook::of_member(self, person).await?
+				else {
+					return Err(refuse("GroupNotFound", "no such group"));
+				};
+				let members = GroupBook::members_repo(self);
+				let rkey = MembershipRecord::rkey_of(person)?;
+				let collection = MembershipRecord::COLLECTION;
+				let admitted = |value: &AtprotoValue| JoinAnswer::Admitted {
+					membership: StrongRef::new(
+						members.uri(&collection, &rkey),
+						value.cid(),
+					),
+				};
+				if let Some(value) = members.value(&collection, &rkey).await? {
+					return admitted(&value).xok();
+				}
+				let inbox = self.with_scope(RepoScope::space(
+					SpaceRef::inbox(person.clone()),
+					self.did.clone(),
+				));
+				let mut invites = Vec::new();
+				let mut is_invited = false;
+				for row in self.collection::<InviteRecord>(&inbox).await? {
+					let uri = inbox.uri(&row.collection, &row.rkey);
+					is_invited |= invite.is_none_or(|invite| invite == &uri)
+						&& row
+							.value
+							.clone()
+							.into_serde::<InviteRecord>()
+							.is_ok_and(|record| {
+								!record.is_expired(Timestamp::now())
+							});
+					invites.push(RecordDelta {
+						collection: row.collection,
+						rkey: row.rkey,
+						previous: Some(row.value),
+						value: None,
+					});
+				}
+				if invite.is_some() && !is_invited {
+					return Err(refuse(
+						"InvalidInvite",
+						"the invitation is gone or has expired",
+					));
+				}
+				let policy = self
+					.with_scope(RepoScope::space(
+						SpaceRef::meta(self.did.clone()),
+						self.did.clone(),
+					))
+					.value(&GroupConfigRecord::COLLECTION, &Rkey::SELF)
+					.await?
+					.and_then(|value| {
+						value.into_serde::<GroupConfigRecord>().ok()
+					})
+					.map(|config| config.join_policy);
+				if !is_invited && policy != Some(JoinPolicy::Open) {
+					if policy != Some(JoinPolicy::Approval) {
+						return Err(refuse(
+							"JoinClosed",
+							"the group lets in only who it invites",
+						));
+					}
+					let table = self.rows.table::<HostedJoinRequest>();
+					if let Some(waiting) = table.get(person.as_str()).await? {
+						return JoinAnswer::Pending {
+							request: waiting.request,
+						}
+						.xok();
+					}
+					if table.get_all().await?.len() >= Self::MAX_WAITING {
+						return Err(refuse(
+							"RateLimitExceeded",
+							"too many wait to join it already: ask again later",
+						));
+					}
+					let request = JoinRequest {
+						member: person.clone(),
+						created_at: Timestamp::now(),
+						message: message.map(SmolStr::new),
+					};
+					batch.put(HostedJoinRequest {
+						request: request.clone(),
+					})?;
+					batch.land().await?;
+					return JoinAnswer::Pending { request }.xok();
+				}
+				let value = AtprotoValue::from_serde(&MembershipRecord::new(
+					book.default_roles(),
+				))?
+				.into_record(&collection)?;
+				let answer = admitted(&value);
+				let delta = [RecordDelta {
+					collection: collection.clone(),
+					rkey: rkey.clone(),
+					previous: None,
+					value: Some(value),
+				}];
+				batch.settle_group_records(&members, &delta).await?;
+				batch.change_space(&members, delta);
+				// each lets them in once
+				batch.change_space(&inbox, invites);
+				batch.land().await?;
+				answer.xok()
+			})
+			.await
+	}
+
+	/// Who waits to join the group the account is, `limit` of them after
+	/// `cursor`, and where the next begin.
+	pub(super) async fn join_requests(
+		&self,
+		limit: usize,
+		cursor: Option<&str>,
+	) -> Result<(Vec<JoinRequest>, Option<SmolStr>)> {
+		let mut waiting =
+			self.rows.table::<HostedJoinRequest>().get_all().await?;
+		waiting.sort_by_key(|row| row.key());
+		let mut requests = waiting
+			.into_iter()
+			.map(|row| row.request)
+			.filter(|request| {
+				cursor.is_none_or(|cursor| request.member.as_str() > cursor)
+			})
+			.collect::<Vec<_>>();
+		let more = requests.len() > limit;
+		requests.truncate(limit);
+		let next = requests
+			.last()
+			.filter(|_| more)
+			.map(|request| SmolStr::new(request.member.as_str()));
+		(requests, next).xok()
+	}
+
+	/// Drop what `person` asked of the group the account is, they or it
+	/// having thought better of it.
+	pub(super) async fn end_join_request(&self, person: &Did) -> Result {
+		let table = self.rows.table::<HostedJoinRequest>();
+		if table.get(person.as_str()).await?.is_none() {
+			return Err(PdsRefusal::new(
+				"JoinRequestNotFound",
+				format!("{person} is not waiting to join"),
+			)
+			.into());
+		}
+		table.remove(person.as_str()).await
+	}
+
+	/// Take `person` out of the group the account is, as they ask.
+	pub(super) async fn leave_group(&self, person: &Did) -> Result {
+		let members = GroupBook::members_repo(self);
+		let rkey = MembershipRecord::rkey_of(person)?;
+		let collection = MembershipRecord::COLLECTION;
+		if members.value(&collection, &rkey).await?.is_none() {
+			return Err(PdsRefusal::new(
+				"NotAMember",
+				format!("{person} is not in the group"),
+			)
+			.into());
+		}
+		members
+			.write(&[(RecordWrite::Delete { collection, rkey }, None)], None)
+			.await?;
+		OK
+	}
+
 	/// Whether any of `deltas` says who may do what in a group, or which
 	/// spaces it has.
 	fn changes_book(&self, deltas: &[RecordDelta]) -> bool {

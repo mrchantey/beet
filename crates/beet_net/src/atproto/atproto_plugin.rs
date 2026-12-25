@@ -28,7 +28,8 @@ impl Plugin for AtprotoPlugin {
 		.add_observer(super::atproto_account::attach_account);
 		#[cfg(feature = "pds_host")]
 		app.install_types::<(ServePds, PdsVerbs)>()
-			.register_type::<PdsService>();
+			.register_type::<PdsService>()
+			.register_type::<GroupHost>();
 		#[cfg(all(
 			feature = "pds_host",
 			feature = "server",

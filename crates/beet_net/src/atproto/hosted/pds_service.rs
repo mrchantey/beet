@@ -181,15 +181,20 @@ impl PdsService {
 			.tables
 			.ok_or_else(|| missing("tables", "SqliteStore"))?;
 		let files = self.files.ok_or_else(|| missing("files", "FsStore"))?;
-		let (homepage, secret, rotation_key) = declared
-			.with_state::<(Option<Res<RuntimeConfig>>, SecretQuery), _>({
+		let (homepage, secret, rotation_key, groups) = declared
+			.with_state::<(
+				Option<Res<RuntimeConfig>>,
+				SecretQuery,
+				Query<&GroupHost>,
+			), _>({
 				let (secret, rotation_key) =
 					(self.secret.clone(), self.rotation_key.clone());
-				move |entity, (config, secrets)| {
+				move |entity, (config, secrets, groups)| {
 					(
 						config.and_then(|config| config.homepage.clone()),
 						secrets.nearest(entity, &secret),
 						secrets.nearest(entity, &rotation_key),
+						groups.get(entity).ok().cloned(),
 					)
 				}
 			})
@@ -223,6 +228,7 @@ impl PdsService {
 		options.proxy = self.proxy;
 		options.limits = self.limits;
 		options.private = PrivateCollections(self.private);
+		options.groups = groups;
 		PdsHost::new(options)
 	}
 

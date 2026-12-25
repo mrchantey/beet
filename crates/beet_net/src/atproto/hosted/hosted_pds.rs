@@ -489,7 +489,7 @@ impl HostedPds {
 
 	/// [`open_writable`](Self::open_writable), refusing an account closed as
 	/// well: one moved away would lose what its old host still took.
-	async fn open_active(&self) -> Result<HostedBatch<'_>> {
+	pub(super) async fn open_active(&self) -> Result<HostedBatch<'_>> {
 		let mut batch = self.open_writable().await?;
 		match batch.account_mut()?.status.is_active() {
 			true => batch.xok(),

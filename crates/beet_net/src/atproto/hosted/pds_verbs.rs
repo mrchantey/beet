@@ -23,6 +23,7 @@ pub fn PdsVerbs() -> impl Bundle {
 	children![
 		(PathPartial::new("account/list"), PdsAccounts),
 		(PathPartial::new("account/create"), PdsCreateAccount),
+		(PathPartial::new("group/create"), PdsCreateGroup),
 		(PathPartial::new("account/app-password"), PdsAppPassword),
 		(
 			PathPartial::new("account/remove-app-password"),
@@ -73,6 +74,37 @@ pub async fn PdsCreateAccount(
 	let host = PdsService::host(&cx.caller).await?;
 	let did = host
 		.create_account(&handle, rotation_key.into_iter().collect())
+		.await?;
+	host.settle_owed().await?;
+	Response::ok_text(did.to_string()).xok()
+}
+
+/// Found an atmosphere group, its did issued by this host, which hosts them
+/// ([`GroupHost`]). It has no password: its members sign in to it as
+/// themselves.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn PdsCreateGroup(
+	/// Its handle, beneath one of the host's domains.
+	#[param(path)]
+	handle: SmolStr,
+	/// Its first admin, a handle or a did on any host.
+	#[param]
+	founder: SmolStr,
+	/// Its name, as people read it, its handle unless given.
+	#[param]
+	name: Option<SmolStr>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	let host = PdsService::host(&cx.caller).await?;
+	let founder = match founder.starts_with("did:") {
+		true => Did::parse(&founder)?,
+		false => host.resolve_handle(&founder).await?,
+	};
+	let name = name.unwrap_or_else(|| handle.clone());
+	let did = host
+		.create_group(&handle, NewGroup { founder, name })
 		.await?;
 	host.settle_owed().await?;
 	Response::ok_text(did.to_string()).xok()

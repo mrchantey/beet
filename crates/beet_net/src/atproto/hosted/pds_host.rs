@@ -60,6 +60,8 @@ pub struct PdsHostOptions {
 	pub proxy: Option<SmolStr>,
 	/// The collections it keeps out of every public repo.
 	pub private: PrivateCollections,
+	/// How it hosts atmosphere groups, `None` where it does not.
+	pub groups: Option<GroupHost>,
 }
 
 impl PdsHostOptions {
@@ -92,6 +94,7 @@ impl PdsHostOptions {
 			relays: Vec::new(),
 			proxy: None,
 			private: default(),
+			groups: None,
 		}
 	}
 }
@@ -445,6 +448,17 @@ impl PdsHost {
 		handle: &str,
 		rotation_keys: Vec<SmolStr>,
 	) -> Result<Did> {
+		self.issue_account(handle, rotation_keys, None).await
+	}
+
+	/// [`create_account`](Self::create_account), the account made `group`
+	/// where it is one.
+	pub(super) async fn issue_account(
+		&self,
+		handle: &str,
+		rotation_keys: Vec<SmolStr>,
+		group: Option<NewGroup>,
+	) -> Result<Did> {
 		let handle = self.check_handle(handle)?;
 		for key in &rotation_keys {
 			AccountKey::parse(key)?;
@@ -466,7 +480,8 @@ impl PdsHost {
 		.sign(signer)
 		.await?;
 		let did = genesis.genesis_did()?;
-		self.begin(&did, &handle, &keys, Some(genesis)).await?;
+		self.begin(&did, &handle, &keys, Some(genesis), group)
+			.await?;
 		did.xok()
 	}
 
@@ -479,7 +494,7 @@ impl PdsHost {
 	/// nor one resolving to `did`.
 	pub async fn adopt_account(&self, did: &Did, handle: &str) -> Result {
 		let handle = self.check_handle_of(did, handle).await?;
-		self.begin(did, &handle, &AccountKeys::generate()?, None)
+		self.begin(did, &handle, &AccountKeys::generate()?, None, None)
 			.await
 	}
 
@@ -491,6 +506,7 @@ impl PdsHost {
 		handle: &str,
 		keys: &AccountKeys,
 		genesis: Option<PlcOperation>,
+		group: Option<NewGroup>,
 	) -> Result {
 		let rows = self.rows();
 		let listings = rows.table::<HostedListing>();
@@ -523,6 +539,7 @@ impl PdsHost {
 					did: did.clone(),
 					keys: HostedKeys::seal(&self.options.secret, did, keys)?,
 					genesis,
+					group,
 				},
 				Precondition::Any,
 			)?,
@@ -593,6 +610,9 @@ impl PdsHost {
 				directory.submit(did, genesis).await?;
 			}
 			self.activate(did).await?;
+		}
+		if let Some(group) = &arrival.group {
+			group.found(self.account(did).await?).await?;
 		}
 		account.rows().kept().await?;
 		table.remove(did.as_str()).await
