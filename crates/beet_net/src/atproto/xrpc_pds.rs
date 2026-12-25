@@ -363,6 +363,23 @@ impl XrpcPds {
 		refusal.clone().needing(&permission).into()
 	}
 
+	/// [`lacks`](Self::lacks) of an upload of `blob`: a member of a group
+	/// uploads what their roles let them write a record of.
+	fn lacks_upload(&self, err: BevyError, blob: &BlobRef) -> BevyError {
+		match err.downcast_ref::<XrpcError>() {
+			Some(refusal)
+				if refusal.is_forbidden() && self.space().is_some() =>
+			{
+				self.lacks(err, "action", "create", &[])
+			}
+			Some(refusal) => refusal
+				.clone()
+				.needing(&format!("blob:{}", blob.mime_type))
+				.into(),
+			None => err,
+		}
+	}
+
 	/// Call `method`, a 2xx answer or its [`XrpcError`]. An `authorized`
 	/// call that fails is retried while the credential recovers.
 	pub(crate) async fn call(
@@ -826,7 +843,8 @@ impl XrpcPds {
 						.xok()
 				}
 			})
-			.await?
+			.await
+			.map_err(|err| self.lacks_upload(err, &blob))?
 			.json::<UploadBlobResponse>()
 			.await?
 			.blob;
@@ -1610,8 +1628,24 @@ impl XrpcError {
 		Self::FORBIDDEN.contains(&self.error.as_str())
 	}
 
+	/// The errors a space's host refuses a reader it does not let in with.
+	/// The protocol lets it answer as if there were no such space, so nobody
+	/// learns of one they are kept out of, and the reference hosts do.
+	const UNREADABLE: [&'static str; 3] =
+		["SpaceNotFound", "AccountNotAuthorized", "NotAuthorized"];
+
+	/// Whether `err` refuses the account a space it may not read, or that is
+	/// not there, which a host need not tell apart.
+	pub fn is_unreadable(err: &BevyError) -> bool {
+		err.downcast_ref::<Self>()
+			.is_some_and(|err| Self::UNREADABLE.contains(&err.error.as_str()))
+	}
+
 	/// This refusal, `message` said after the server's own.
-	fn with_message(mut self, message: impl core::fmt::Display) -> Self {
+	pub(super) fn with_message(
+		mut self,
+		message: impl core::fmt::Display,
+	) -> Self {
 		self.message = format!("{} ({message})", self.message);
 		self
 	}

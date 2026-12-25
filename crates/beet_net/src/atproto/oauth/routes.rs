@@ -13,6 +13,7 @@ use beet_core::prelude::*;
 ///
 /// ```sh
 /// beet atproto/login beetmania.beet.org      # sign in, keep the session
+/// beet atproto/login beetmania.beet.org --public-repo # only what publishing takes
 /// beet atproto/client-key beetmania.beet.org # mint a confidential client's key
 /// ```
 ///
@@ -67,6 +68,11 @@ pub async fn AtprotoLogin(
 	/// The declared account, by handle or did, ie `beetmania.beet.org`.
 	#[param(path)]
 	account: SmolStr,
+	/// Ask for the public repo alone, all that publishing takes, ie to
+	/// publish the lexicon of a space type the whole sign in is refused for
+	/// until it is.
+	#[param]
+	public_repo: bool,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	let declared = DeclaredAccount::of(&cx.caller, &account).await?;
@@ -79,7 +85,11 @@ pub async fn AtprotoLogin(
 	let login = match declared.client().await? {
 		Some(client) => AtprotoSignIn::confidential(account.clone(), client),
 		None => AtprotoSignIn::public(account.clone()),
-	};
+	}
+	.with_scope(match public_repo {
+		true => AtprotoOAuth::PUBLIC_REPO,
+		false => AtprotoOAuth::SCOPE,
+	});
 	let session = login.login(cx.caller.world()).await?.to_secret()?;
 	match declared
 		.session_store

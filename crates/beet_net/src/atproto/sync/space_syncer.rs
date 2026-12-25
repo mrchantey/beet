@@ -738,7 +738,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("AccountNotAuthorized");
+			.xpect_contains("SpaceNotFound");
 		team.authority
 			.package_space("todos")
 			.unwrap()
@@ -776,7 +776,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("AccountNotAuthorized");
+			.xpect_contains("SpaceNotFound");
 	}
 
 	/// A syncer copies every writer, catches up by ops, heals a diverged

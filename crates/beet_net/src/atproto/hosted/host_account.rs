@@ -281,20 +281,7 @@ impl PdsHost {
 			}
 			"getRecommendedDidCredentials" => {
 				let caller = self.caller(call).await?;
-				let handle = self.listing(&caller.did).await?.handle;
-				let keys = self.keys(&caller.did).await?;
-				PdsAnswer::json(value!({
-					"rotationKeys": [(self.options().signer.did_key().as_str())],
-					"alsoKnownAs": (Value::List(
-						handle
-							.into_iter()
-							.map(|handle| Value::from(format!("at://{handle}")))
-							.collect()
-					)),
-					"verificationMethods":
-						(Value::from_serde(&keys.verification_methods())?),
-					"services": (Value::from_serde(&self.services())?),
-				}))
+				PdsAnswer::json(self.recommended(&caller.did).await?)
 			}
 			"requestPlcOperationSignature" => {
 				let caller = self.caller(call).await?;
@@ -308,6 +295,33 @@ impl PdsHost {
 		}
 		.xmap(Some)
 		.xok()
+	}
+
+	/// What the did document of `did` names for the account to live here.
+	pub(super) async fn recommended(&self, did: &Did) -> Result<Value> {
+		let handles = self
+			.listing(did)
+			.await?
+			.handle
+			.into_iter()
+			.map(|handle| Value::from(format!("at://{handle}")))
+			.collect();
+		let keys = self.keys(did).await?.verification_methods();
+		value!({
+			"rotationKeys": [(self.options().signer.did_key().as_str())],
+			"alsoKnownAs": (Value::List(handles)),
+			"verificationMethods": (Value::from_serde(&keys)?),
+			"services": (Value::from_serde(&self.services())?),
+		})
+		.xok()
+	}
+
+	/// The account `name` is, a did or a handle, on any host.
+	pub(super) async fn find_anywhere(&self, name: &str) -> Result<Did> {
+		match name.starts_with("did:") {
+			true => Did::parse(name),
+			false => self.resolve_handle(name.trim_start_matches('@')).await,
+		}
 	}
 
 	/// The did `handle` names: one of this host's as it holds it, any other
@@ -387,6 +401,7 @@ impl PdsHost {
 				address: None,
 				pending: email.clone(),
 			},
+			group: None,
 		};
 		let did = self
 			.by_invitation(
@@ -671,11 +686,7 @@ impl PdsHost {
 			)
 			.into());
 		}
-		let header = self.service_auth(&caller.did, aud, lxm, exp).await?;
-		let token = header
-			.trim_start_matches(ServiceAuth::SCHEME)
-			.trim_start()
-			.to_string();
+		let token = self.service_token(&caller.did, aud, lxm, exp).await?;
 		PdsAnswer::json(value!({ "token": token })).xok()
 	}
 
@@ -796,6 +807,9 @@ impl PdsHost {
 	/// Make a password for one older program that signs in as `did`, telling
 	/// it this once. Only a `privileged` one reaches the person's private
 	/// messages.
+	///
+	/// ## Errors
+	/// Errors for a group, which nobody signs in to as itself.
 	pub async fn create_app_password(
 		&self,
 		did: &Did,
@@ -804,6 +818,14 @@ impl PdsHost {
 		by: &SignInProof,
 	) -> Result<(String, HostedAppPassword)> {
 		let account = self.account(did).await?;
+		if Pds::new(account.clone()).is_group().await? {
+			// whoever held it would act within nobody's roles
+			return Err(PdsRefusal::forbidden(
+				"Forbidden",
+				"a group has no password: its members sign in as themselves",
+			)
+			.into());
+		}
 		let table = account.rows().table::<HostedAppPassword>();
 		if table.get_all().await?.iter().any(|held| held.name == name) {
 			return Err(PdsRefusal::invalid(format!(

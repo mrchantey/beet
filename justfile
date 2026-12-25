@@ -517,7 +517,7 @@ test-group-host *args:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	dir="$PWD/target/group_host"
-	cargo test -p beet_net --lib --features atproto,fs,server,ureq,rustls-tls --no-run {{ args }}
+	cargo test -p beet_net --lib --features atproto,fs,pds_host,server,ureq,rustls-tls --no-run {{ args }}
 	tests/group_host/setup.sh "$dir"
 	rm -f "$dir/world.json"
 	cd "$dir/net"
@@ -527,7 +527,7 @@ test-group-host *args:
 		kill -0 "$WORLD_PID" || { echo "the world never came up" >&2; exit 1; }
 	done
 	cd ../../..
-	cargo test -p beet_net --lib --features atproto,fs,server,ureq,rustls-tls {{ args }} -- --include-ignored --include '*group_host_test*'
+	cargo test -p beet_net --lib --features atproto,fs,pds_host,server,ureq,rustls-tls {{ args }} -- --include-ignored --include '*group_host_test*'
 
 test-core *args:
 	just _test-pkgs "{{ _core-pkgs }}" {{ args }}

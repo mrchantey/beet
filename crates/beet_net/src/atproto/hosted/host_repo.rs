@@ -306,9 +306,7 @@ impl PdsHost {
 			.header("content-type")
 			.map(MediaType::from_content_type)
 			.unwrap_or_default();
-		caller.granted("one granted files of this type", |grants| {
-			grants.blob(&media)
-		})?;
+		caller.blob(&media)?;
 		let account = self.account(&caller.did).await?;
 		let max = account.limits_now().await?.file_bytes;
 		let blob = call
