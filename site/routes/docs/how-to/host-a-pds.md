@@ -145,7 +145,7 @@ beet groups/move/garden.example.com --host=https://pds.example.com --account=ada
 
 Whoever you name, `{GroupHost{founders:["did:plc:.."]}}`, may bring a group here or found one at `/account/create-group`, and with `{GroupHost{open:true}}` anyone may. Everything the group holds moves, its people sign in to it again, and an invitation nobody has taken up comes along where both hosts are beet's. A move that stops partway is finished by running it again.
 
-What a member reports waits in a queue the server keeps for the group's moderators, private to it, and no record of the group's: a page shows it to them with `<ModerationQueue/>`, see [Scenes](/docs/scenes). It stays behind where a group moves to another host.
+What a member reports waits in a queue the server keeps for the group's moderators, private to it, and no record of the group's: a page shows it to them with `<ModerationQueue/>`, see [Scenes](/docs/scenes). A group moving to another host of beet's takes it along, and leaves it behind where it moves to any other.
 
 ## Move an account in or out
 

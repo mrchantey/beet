@@ -2,7 +2,8 @@
 //! may be, the queue of what was reported, and what is held out of its spaces.
 //!
 //! The queue is the host's own, private and no record: a group that moves
-//! takes its labels, rules and members along and begins a new queue.
+//! between two of beet's hosts takes it along ([`KeptModeration`]), and
+//! begins another at any other host, whose move has no place for one.
 use super::hosted_batch::*;
 use super::hosted_group::*;
 use crate::prelude::*;
@@ -98,6 +99,14 @@ impl EventPage<'_> {
 			.map(|event| event.event_id.clone());
 		(events, next).xok()
 	}
+}
+
+/// Everything in a group's queue and everything that happened to it, which
+/// moves with the group.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(super) struct KeptModeration {
+	pub subjects: Vec<SubjectView>,
+	pub events: Vec<ModEventView>,
 }
 
 /// Something that happens to a subject as a batch lands.
@@ -572,6 +581,47 @@ impl HostedPds {
 			);
 		}
 		page.of(events)
+	}
+
+	/// The whole queue of the group the account is, as it moves.
+	pub(super) async fn moderation_kept(&self) -> Result<KeptModeration> {
+		let subjects = self.rows.table::<HostedModSubject>().get_all().await?;
+		let events = self.rows.table::<HostedModEvent>().get_all().await?;
+		KeptModeration {
+			subjects: subjects.into_iter().map(|row| row.view).collect(),
+			events: events.into_iter().map(|row| row.view).collect(),
+		}
+		.xok()
+	}
+
+	/// Keep `kept` as the queue of the group the account is, which arrives
+	/// with it, in place of what its records arriving made of one: what is of
+	/// no space of the group's is left.
+	pub(super) async fn import_moderation(
+		&self,
+		kept: KeptModeration,
+	) -> Result {
+		let is_its =
+			|subject: &LabelSubject| subject.labeled_in(&self.did).is_some();
+		let subjects = self.rows.table::<HostedModSubject>();
+		for row in subjects.get_all().await? {
+			subjects.remove(row.key()).await?;
+		}
+		for view in kept.subjects {
+			if is_its(&view.subject) {
+				subjects.put(HostedModSubject { view }).await?;
+			}
+		}
+		let events = self.rows.table::<HostedModEvent>();
+		for row in events.get_all().await? {
+			events.remove(row.key()).await?;
+		}
+		for view in kept.events {
+			if is_its(&view.subject) {
+				events.put(HostedModEvent { view }).await?;
+			}
+		}
+		OK
 	}
 
 	/// Refuse a `subject` in no space of the group the account is.
