@@ -1,6 +1,6 @@
 // Starts the runtime the extension carries, handing it the functions it may ask
-// of a page, and hands it what the panel asks. The build names the runtime and
-// the package it runs.
+// of a page, and hands it what the panel asks. The build names the runtime,
+// the package it runs and the hosts it is held to.
 globalThis.browser ??= chrome;
 import init, { respond_extension, run_extension } from "./BEET_RUNTIME.js";
 import functions from "./functions.js";
@@ -31,7 +31,7 @@ if (browser.debugger) {
 		lost(),
 	]);
 }
-started.then(() => kept).then(() => run_extension("BEET_PACKAGE"));
+started.then(() => kept).then(() => run_extension("BEET_PACKAGE", BEET_HOSTS));
 
 // A browser starts a stopped background only for an event listened to as it
 // loads. These wake it and no more: the world reads what changed for itself.

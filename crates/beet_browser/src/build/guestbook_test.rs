@@ -91,10 +91,9 @@ async fn reply(panel: &Page, text: &str) {
 pub(super) async fn build(dir: &str, runtime: &str) -> AbsPath {
 	let out = AbsPath::new_workspace_rel(format!("target/extension/{runtime}"))
 		.unwrap();
-	let dir = AbsPath::new_workspace_rel(format!(
-		"crates/beet_browser/tests/{dir}"
-	))
-	.unwrap();
+	let dir =
+		AbsPath::new_workspace_rel(format!("crates/beet_browser/tests/{dir}"))
+			.unwrap();
 	(AsyncPlugin, InfraPlugin, ExtensionPlugin)
 		.into_world()
 		.run_async_local_then({
@@ -103,11 +102,7 @@ pub(super) async fn build(dir: &str, runtime: &str) -> AbsPath {
 			async move |world| {
 				ExtensionBuild::default()
 					.with_runtime(runtime)
-					.build(
-						&world,
-						&dir,
-						&out,
-					)
+					.build(&world, &dir, &out)
 					.await
 			}
 		})
@@ -350,7 +345,8 @@ pub(super) async fn stored(panel: &Page, text: &str) -> bool {
 					try {{
 						for (const store of db.objectStoreNames) {{
 							const values = await result(db.transaction(store).objectStore(store).getAll());
-							if (values.some((value) => new TextDecoder().decode(value).includes({}))) return true;
+							const said = (value) => value instanceof ArrayBuffer || ArrayBuffer.isView(value) ? new TextDecoder().decode(value) : JSON.stringify(value) ?? '';
+							if (values.some((value) => said(value).includes({}))) return true;
 						}}
 					}} finally {{ db.close(); }}
 				}}

@@ -116,6 +116,7 @@ impl ExtensionBuild {
 				ExtensionScripts::background(
 					&main,
 					&Self::package_uri(&package)?,
+					&ExtensionManifest::hosts(&sends, sign_in.as_ref()),
 				),
 			),
 			("page.js", ExtensionScripts::page()),

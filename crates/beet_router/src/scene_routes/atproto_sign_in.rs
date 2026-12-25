@@ -108,7 +108,7 @@ impl AtprotoSignInRoutes {
 			async move |entity, sign_in| {
 				let (scope, package) = Self::asked(&entity).await?;
 				if sign_in.window().is_some() {
-					let account = AtprotoSignIn::public(&account);
+					let account = AtprotoSignIn::public(account);
 					return Self::by_window(
 						&entity, &sign_in, account, &scope, package,
 					)

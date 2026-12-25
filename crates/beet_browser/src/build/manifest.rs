@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// The `manifest.json` of an extension, one for both browsers: each reads the
 /// fields the other ignores.
@@ -21,8 +22,8 @@ impl ExtensionManifest {
 	/// whose routes send what `sends` declare and whose user signs in as
 	/// `sign_in` declares.
 	///
-	/// Its policy lets the extension reach itself and the hosts those name, and
-	/// nothing else: no scene widens what the browser was told here.
+	/// Its policy lets the extension reach itself and the hosts those name, or
+	/// any over https where its users sign in at any provider.
 	pub fn new(
 		package: &Package,
 		extension: &BrowserExtension,
@@ -104,32 +105,44 @@ impl ExtensionManifest {
 		Value::new_list(sites.iter().map(|site| site.to_string()))
 	}
 
-	/// The hosts the extension may ask anything of, as its policy names them.
-	fn connected(
+	/// The hosts declared as the extension is built, which its runtime is held to
+	/// ([`OutboundHosts`]) whatever the browser lets through.
+	pub fn hosts(
 		sends: &[Sends],
 		sign_in: Option<&ExtensionSignIn>,
-	) -> String {
-		let mut sources = vec!["'self'".to_string()];
-		if let Some(sign_in) = sign_in {
-			match sign_in.any_provider {
-				true => sources.push("https:".into()),
-				false => sources.extend(
-					ExtensionSignIn::DIRECTORIES
-						.map(|host| format!("https://{host}")),
-				),
+	) -> Vec<HostPattern> {
+		let mut hosts = Vec::new();
+		let providers = sign_in.into_iter().flat_map(|sign_in| {
+			ExtensionSignIn::DIRECTORIES
+				.map(HostPattern::new)
+				.into_iter()
+				.chain(sign_in.providers.iter().cloned())
+		});
+		for host in
+			providers.chain(sends.iter().flat_map(Sends::hosts).cloned())
+		{
+			if !hosts.contains(&host) {
+				hosts.push(host);
 			}
 		}
-		let providers = sign_in.into_iter().flat_map(|sign_in| &sign_in.providers);
-		for host in sends.iter().flat_map(Sends::hosts).chain(providers) {
-			let source = match Url::is_loopback_host(host.as_str()) {
-				true => format!("http://{host}:*"),
-				false => format!("https://{host}"),
-			};
-			if !sources.contains(&source) {
-				sources.push(source);
-			}
-		}
-		sources.join(" ")
+		hosts
+	}
+
+	/// The hosts the extension may ask anything of, as its policy names them.
+	fn connected(sends: &[Sends], sign_in: Option<&ExtensionSignIn>) -> String {
+		let any = sign_in.is_some_and(|sign_in| sign_in.any_provider);
+		let hosts = Self::hosts(sends, sign_in);
+		core::iter::once("'self'".to_string())
+			.chain(any.then(|| "https:".to_string()))
+			.chain(hosts.iter().filter_map(|host| {
+				match Url::is_loopback_host(host.as_str()) {
+					// no certificate is given for this machine
+					true => Some(format!("http://{host}:*")),
+					false => (!any).then(|| format!("https://{host}")),
+				}
+			}))
+			.collect::<Vec<_>>()
+			.join(" ")
 	}
 
 	/// What Firefox tells its user is sent, in its own words.
@@ -160,7 +173,6 @@ impl ExtensionManifest {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use beet_net::prelude::*;
 
 	fn runtime(features: &[&str]) -> Runtime {
 		Runtime {

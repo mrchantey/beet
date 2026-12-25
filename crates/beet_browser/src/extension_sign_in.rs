@@ -154,8 +154,10 @@ impl StartSignIn {
 				.world()
 				.with(move |world: &mut World| {
 					let mut global = world.global_mut();
-					let account =
-						global.get::<UserAccount>().cloned().unwrap_or_default();
+					let account = global
+						.get::<UserAccount>()
+						.cloned()
+						.unwrap_or_default();
 					global.insert(UserAccount {
 						failure: SmolStr::new(err.to_string()).xsome(),
 						..account

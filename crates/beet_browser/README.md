@@ -61,7 +61,7 @@ flowchart TD
 
 - **The extension is the site's client.** It signs in as the client of the package's `<RuntimeConfig homepage>`, whose metadata lists the extension's address: `<AtprotoSignInRoutes extensions=["https://<id>.chromiumapp.org/"]/>` in the site's entry. No server of the site's stands between, and the account's own is asked for no more than the package's collections name.
 - **What sites hold is not the account's.** A message read on a shared site stays in the `SiteTableStore`, whoever signs in, and is never written to an account.
-- **The declaration says which servers it may reach**, `providers` by name or `any_provider`. A browser holds an extension to the hosts it was built with, and a person's server is wherever they chose. With `any_provider` the policy lets every `https` host be reached, and `Sends::send` alone holds what is read to the hosts declared.
+- **The declaration says which servers it may reach**, `providers` by name or `any_provider`. A browser holds an extension to the hosts it was built with, and a person's server is wherever they chose. With `any_provider` the policy lets every `https` host be reached, and the runtime alone holds what is read to the hosts declared.
 
 ## What leaves
 

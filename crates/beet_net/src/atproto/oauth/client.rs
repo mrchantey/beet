@@ -182,11 +182,8 @@ impl OAuthPublic {
 		scope: &str,
 		redirects: &[SmolStr],
 	) -> Value {
-		let own = format!(
-			"{}{}",
-			site.trim_end_matches('/'),
-			Self::CALLBACK_PATH
-		);
+		let own =
+			format!("{}{}", site.trim_end_matches('/'), Self::CALLBACK_PATH);
 		let redirects = core::iter::once(own)
 			.chain(redirects.iter().map(ToString::to_string));
 		AtprotoClient::metadata(
@@ -356,8 +353,12 @@ mod test {
 	fn picks_the_client_of_an_origin() {
 		let (client, redirect) =
 			OAuthPublic::of_origin("https://beet.example", "atproto").unwrap();
-		let metadata =
-			OAuthPublic::metadata("https://beet.example/", "Beet", "atproto", &[]);
+		let metadata = OAuthPublic::metadata(
+			"https://beet.example/",
+			"Beet",
+			"atproto",
+			&[],
+		);
 		let field = |value: &Value| value.as_str().unwrap().to_string();
 		field(&metadata["client_id"]).xpect_eq(client.client_id());
 		field(&metadata["redirect_uris"][0]).xpect_eq(redirect);

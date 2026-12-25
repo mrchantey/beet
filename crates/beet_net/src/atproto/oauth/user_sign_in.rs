@@ -473,6 +473,10 @@ impl UserSignIn {
 			.await?
 			.map(|failure| SmolStr::new(failure.expose()));
 		let session = self.session().await?;
+		if let Some(session) = &session {
+			OutboundHosts::account(&session.did);
+			session.server.found();
+		}
 		let signed_in = session
 			.as_ref()
 			.map(|session| session.tokens().signed_in_at());
@@ -851,9 +855,7 @@ mod test {
 	#[beet_core::test]
 	async fn signs_in_by_a_window() {
 		let (host, page, world) = page().await;
-		let by = |window: SignInWindow| {
-			page.clone().with_window(Some(window))
-		};
+		let by = |window: SignInWindow| page.clone().with_window(Some(window));
 		let signs_in = async |sign_in: &UserSignIn, site: &str| {
 			sign_in
 				.by_window(

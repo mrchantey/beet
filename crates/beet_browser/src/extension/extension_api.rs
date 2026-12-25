@@ -66,7 +66,9 @@ extern "C" {
 	fn redirect_url() -> String;
 	#[cfg(feature = "atproto")]
 	#[wasm_bindgen(js_namespace = ["browser", "identity"], js_name = launchWebAuthFlow, catch)]
-	async fn launch_web_auth_flow(options: &JsValue) -> Result<JsValue, JsValue>;
+	async fn launch_web_auth_flow(
+		options: &JsValue,
+	) -> Result<JsValue, JsValue>;
 
 	#[cfg(feature = "debugger")]
 	#[wasm_bindgen(thread_local_v2, js_namespace = ["browser", "debugger"], js_name = onDetach)]
@@ -280,8 +282,9 @@ impl ExtensionApi {
 			.then(|| {
 				beet_net::prelude::SignInWindow::new(redirect_url(), |url| {
 					Box::pin(send_wrapper::SendWrapper::new(async move {
-						let options =
-							to_js(&value!({ "url": url, "interactive": true }))?;
+						let options = to_js(
+							&value!({ "url": url, "interactive": true }),
+						)?;
 						answer(launch_web_auth_flow(&options).await)?
 							.as_string()
 							.ok_or_else(|| {

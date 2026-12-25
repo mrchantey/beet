@@ -49,6 +49,7 @@ impl Plugin for ExtensionPlugin {
 		app.register_type::<PageSuite>()
 			.register_type::<Guestbook>()
 			.register_type::<GuestbookReply>()
+			.register_type::<GuestbookForward>()
 			.install_types::<GuestbookPanel>()
 			.install(Guestbook::MESSAGES)
 			.add_observer(Guestbook::follow);

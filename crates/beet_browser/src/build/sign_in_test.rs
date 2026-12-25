@@ -2,10 +2,10 @@
 //! signed in by its window, still so once the browser restarts, and what a shared
 //! site holds kept out of their account throughout.
 use super::guestbook_test::*;
-use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_net::webdriver::*;
+use std::sync::Mutex;
 
 /// The user's provider, which lends the names beneath its own.
 const PROVIDER: &str = "pds.example";
@@ -24,16 +24,25 @@ async fn signs_in_and_stays_so() {
 		let did = Did::parse(EmulatorPds::TEST_DID).unwrap();
 		let pds = TestPds::spawn_apart(did.clone()).await;
 		pds.set_handle(&did, HANDLE).await;
-		fs_ext::write(&background, format!("{}{script}", stand_in(&pds)))
-			.unwrap();
-		drive(driver, &out, &pds).await;
+		let (origin, signed) = serve();
+		fs_ext::write(
+			&background,
+			format!("{}{script}", stand_in(&pds, &origin)),
+		)
+		.unwrap();
+		drive(driver, &out, &pds, &origin, &signed).await;
 	}
 }
 
-async fn drive(driver: Driver, out: &AbsPath, pds: &TestPds) {
-	let (origin, _) = serve();
+async fn drive(
+	driver: Driver,
+	out: &AbsPath,
+	pds: &TestPds,
+	origin: &str,
+	signed: &Mutex<Vec<String>>,
+) {
 	let garden = Installed::new(driver, out).await;
-	garden.open(format!("{origin}/")).await;
+	let book = garden.open(format!("{origin}/")).await;
 	let panel = garden.panel().await;
 	let redirect = panel
 		.evaluate("(globalThis.browser ?? chrome).identity.getRedirectURL()")
@@ -54,17 +63,16 @@ async fn drive(driver: Driver, out: &AbsPath, pds: &TestPds) {
 	until(&panel, "Welcome").await;
 
 	// turned down, and told so
-	let account = account_page(&garden).await;
-	submit(&account).await;
-	consent(&garden, "Deny").await;
-	shows(&account, "access_denied").await;
+	submit(&panel).await;
+	consent(&garden, &panel, "Deny").await;
+	shows(&panel, "access_denied").await;
 
 	// longer in the window than an idle background is let live
-	submit(&account).await;
+	submit(&panel).await;
 	time_ext::sleep(Duration::from_secs(8)).await;
-	consent(&garden, "Approve").await;
-	shows(&account, "Signed in as").await;
-	shows(&account, HANDLE).await;
+	consent(&garden, &panel, "Approve").await;
+	shows(&panel, "Signed in as").await;
+	shows(&panel, HANDLE).await;
 
 	// it asked for nothing of theirs, and what was read is where it was
 	pds.seen()
@@ -72,7 +80,9 @@ async fn drive(driver: Driver, out: &AbsPath, pds: &TestPds) {
 		.iter()
 		.all(|scope| scope == AtprotoOAuth::ATPROTO)
 		.xpect_true();
-	until(&garden.panel().await, "Welcome").await;
+	until(&panel, "Welcome").await;
+
+	sends_only_what_is_declared(&panel, &book, origin, signed).await;
 
 	// what a visitor had read goes as its site is taken back signed in
 	stored(&panel, "Welcome").await.xpect_true();
@@ -89,88 +99,182 @@ async fn drive(driver: Driver, out: &AbsPath, pds: &TestPds) {
 
 	// the background's next start knows them, and so does the browser's
 	asleep(&panel, driver).await;
-	shows(&account_page(&garden).await, HANDLE).await;
+	shows(&garden.panel().await, HANDLE).await;
 	let garden = garden.restart(driver, out).await;
-	let account = account_page(&garden).await;
-	shows(&account, HANDLE).await;
-	TableStore::new(PdsTableStore::new(
-		pds.repo(&pds.did).await.public().unwrap(),
-	))
-	.tables()
-	.await
-	.unwrap()
-	.xpect_empty();
+	let panel = garden.panel().await;
+	shows(&panel, HANDLE).await;
+	// nothing was written to their account, public or not
+	pds.host
+		.rows()
+		.partition(pds.did.as_str())
+		.unwrap()
+		.table::<HostedRecord>()
+		.get_all()
+		.await
+		.unwrap()
+		.len()
+		.xpect_eq(0);
 
-	account.click_text("Sign out").await.unwrap();
-	shows(&account, "Sign in").await;
+	panel.click_text("Sign out").await.unwrap();
+	shows(&panel, "Sign in").await;
 	pds.seen().revocations.xpect_eq(1);
 	garden.driven.kill().await.unwrap();
 }
 
-/// The panel at who the user is.
-async fn account_page(garden: &Installed) -> Page {
-	let page = garden.panel().await;
-	page.evaluate(
-		"(() => {
-			const link = document.createElement('a');
-			link.href = '/account';
-			document.body.append(link);
-			link.click();
-		})()",
-	)
+/// With the browser letting any https host through, the runtime alone holds what
+/// was read to the hosts declared, whoever asks.
+async fn sends_only_what_is_declared(
+	panel: &Page,
+	book: &Page,
+	origin: &str,
+	signed: &Mutex<Vec<String>>,
+) {
+	let forward = async |route: &str, to: &str, undeclared: bool| {
+		panel
+			.evaluate(&format!(
+				"(globalThis.browser ?? chrome).runtime.sendMessage({{
+					method: 'POST',
+					path: '{route}?to=' + encodeURIComponent('{to}') + '&undeclared={undeclared}',
+				}}).then(({{ html }}) => html)"
+			))
+			.await
+			.unwrap()
+			.as_str()
+			.unwrap()
+			.to_string()
+	};
+	// by the route's own check, or by the runtime's as anything leaves it
+	let refused = async |route: &str, to: &str, undeclared: bool, by: &str| {
+		forward(route, to, undeclared).await.xpect_contains(by);
+	};
+	let (route, runtime) = ("is not declared", "this runtime sends nothing to");
+	let elsewhere = "https://elsewhere.example";
+	// a route sending past its own check, one held to it, and a scene declaring
+	// a host the build never saw
+	refused("/forward", elsewhere, true, runtime).await;
+	refused("/forward", elsewhere, false, route).await;
+	refused("/elsewhere/forward", elsewhere, false, runtime).await;
+	refused("/elsewhere/forward", elsewhere, true, runtime).await;
+	// in the clear, even to a host declared
+	refused("/forward", "http://model.example", true, runtime).await;
+	refused("/forward", "http://model.example", false, route).await;
+
+	// the site's own script, asking the extension to
+	let id = panel
+		.evaluate("(globalThis.browser ?? chrome).runtime.id")
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string();
+	let extension = panel
+		.evaluate("location.origin")
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string();
+	book.evaluate(&format!(
+		"(async () => {{
+			const path = '/forward?undeclared=true&to=' + encodeURIComponent('{elsewhere}');
+			const message = {{ method: 'POST', path }};
+			const api = globalThis.browser ?? globalThis.chrome;
+			const asked = await Promise.allSettled([
+				(async () => api.runtime.sendMessage('{id}', message))(),
+				(async () => api.runtime.sendMessage(message))(),
+				fetch('{extension}' + path, {{ method: 'POST' }}),
+			]);
+			postMessage(message, '*');
+			return asked.map(({{ status, value }}) => value === undefined ? 'rejected' : status);
+		}})()"
+	))
+	.await
+	.unwrap()
+	.xpect_eq(value!(["rejected", "rejected", "rejected"]));
+
+	// http is refused by the browser itself, which holds the panel's pages too
+	panel
+		.evaluate(&format!(
+			"fetch('{}/sign?text=Clear').then(() => 'sent', () => 'refused')",
+			origin.replace("127.0.0.1", "localhost")
+		))
+		.await
+		.unwrap()
+		.xpect_eq(Value::from("refused"));
+	signed.lock().unwrap().clone().xpect_empty();
+
+	// and what is declared arrives, so each of these would have
+	forward("/forward", "https://model.example", false).await;
+	poll_ext::poll_async(async || {
+		match signed.lock().unwrap().as_slice() {
+			[text] if text == "Welcome" => ControlFlow::Break(()),
+			_ => ControlFlow::Continue(()),
+		}
+		.xok()
+	})
 	.await
 	.unwrap();
-	page.find("form[action^='/account'], [role='alert']").await;
-	page
 }
 
 /// Type the user's handle and submit it.
-async fn submit(account: &Page) {
-	account
+async fn submit(panel: &Page) {
+	panel
 		.find("input[name='account']")
 		.await
 		.type_text(HANDLE)
 		.await
 		.unwrap();
-	account.click_text("Sign in").await.unwrap();
+	panel.click_text("Sign in").await.unwrap();
 }
 
 /// Answer the user's own server in the window the browser shows it in.
-async fn consent(garden: &Installed, answer: &str) {
+async fn consent(garden: &Installed, panel: &Page, answer: &str) {
 	let session = garden.driven.session();
-	let window = poll_ext::poll_async(async || {
+	let start = Instant::now();
+	let window = loop {
 		let tree = session
 			.command("browsingContext.getTree", value!({}))
-			.await?;
-		for window in tree["contexts"].as_list()? {
-			let page = Page::new(BidiPage::new(
-				session.clone(),
-				window["context"].as_str()?,
-			));
-			if window["url"].as_str()?.contains("/oauth/authorize") {
-				return ControlFlow::Break(page).xok();
-			}
+			.await
+			.unwrap();
+		let found = tree["result"]["contexts"]
+			.as_list()
+			.unwrap()
+			.iter()
+			.find(|window| {
+				window["url"].as_str().unwrap().contains("/oauth/authorize")
+			})
+			.map(|window| window["context"].as_str().unwrap().to_string());
+		if let Some(found) = found {
+			break Page::new(BidiPage::new(session.clone(), found));
 		}
-		ControlFlow::Continue(()).xok()
-	})
-	.await
-	.unwrap();
+		if start.elapsed() > Duration::from_secs(30) {
+			panic!(
+				"no window asked for consent: {tree:?}, and the panel says {}",
+				text(panel).await
+			);
+		}
+		time_ext::sleep_millis(100).await;
+	};
 	window.find_text(answer).await;
 	// the window closes as it is answered, which a driver may call a failure
 	window.click_text(answer).await.ok();
+}
+
+/// What `page` shows.
+async fn text(page: &Page) -> String {
+	page.evaluate("document.body.innerText")
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string()
 }
 
 /// Wait until `page` shows `needle`.
 async fn shows(page: &Page, needle: &str) {
 	let start = Instant::now();
 	loop {
-		let text = page
-			.evaluate("document.body.innerText")
-			.await
-			.unwrap()
-			.as_str()
-			.unwrap()
-			.to_string();
+		let text = text(page).await;
 		if text.contains(needle) {
 			return;
 		}
@@ -182,13 +286,16 @@ async fn shows(page: &Page, needle: &str) {
 }
 
 /// What stands in for the network past this machine in the background: the PLC
-/// directory and the user's provider. No other host answers.
-fn stand_in(pds: &TestPds) -> String {
+/// directory, the user's provider, and the site at `origin` for the hosts what
+/// was read is sent to. No other host answers.
+fn stand_in(pds: &TestPds, origin: &str) -> String {
 	format!(
 		"const real = globalThis.fetch;
 globalThis.fetch = (input, init) => {{
 	const url = input.url ?? String(input);
-	for (const [service, local] of [['https://{PROVIDER}', '{pds}'], ['{plc}', '{directory}']]) {{
+	for (const [service, local] of [['https://{PROVIDER}', '{pds}'], ['{plc}', '{directory}'],
+		['https://model.example', '{origin}'], ['https://elsewhere.example', '{origin}'],
+		['http://model.example', '{origin}']]) {{
 		if (url.startsWith(service)) return real(local + url.slice(service.length), init);
 	}}
 	if (/^https:/.test(url)) return Promise.reject(new TypeError('Failed to fetch'));
