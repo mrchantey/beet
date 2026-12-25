@@ -647,7 +647,7 @@ mod test {
 			..default()
 		};
 		loader(&runtime(), BootPolicy::Intent, launch, "")
-			.xpect_contains("INTENT=\"data-beet-boot\"")
+			.xpect_contains("INTENT=\"[data-beet-boot]\"")
 			.xpect_contains(HELD)
 			.xpect_contains("--server=dom")
 			.xnot()

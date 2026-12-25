@@ -109,6 +109,9 @@ mod script_record;
 #[cfg(test)]
 pub(crate) mod test_ext;
 mod toast;
+// a user's own fields of a component, over `beet_scene`'s layers
+#[cfg(feature = "scene")]
+mod user_place;
 mod widget_plugin;
 
 pub use browser::*;
@@ -149,6 +152,8 @@ pub use script_picture::*;
 pub use script_record::*;
 pub use toast::*;
 pub use user_account_control::*;
+#[cfg(feature = "scene")]
+pub use user_place::*;
 pub use widget_plugin::ChromePlugin;
 pub use widget_plugin::ControlsPlugin;
 #[cfg(feature = "scene")]

@@ -14,29 +14,33 @@ const { store, subjects, bindings } = table;
  * The partition of `database` its user's records are in, a signed-in
  * account's own, empty for a visitor.
  */
-const partitionOf = (database) => {
-	try {
-		return localStorage.getItem(PARTITION + database) ?? "";
-	} catch {
-		return "";
-	}
-};
+const partitionOf = (database) => localStorage.getItem(PARTITION + database) ?? "";
 
-/** The item of the replica a patch is copied to. */
-const copyOf = (database, key) => {
+/** The item of the replica the row at `key` of `table` is copied to. */
+const itemOf = (database, table, key) => {
 	const partition = partitionOf(database);
-	return `${REPLICA}${database}${partition && `@${partition}`}/${PATCHES}/${key}`;
+	return `${REPLICA}${database}${partition && `@${partition}`}/${table}/${key}`;
 };
 
-/** Each subject's value as the page shows it, by its index. */
-const values = subjects.map((subject) => {
+/** The row the replica holds of a place, `undefined` where it holds none. */
+const copyOf = (...place) => {
 	try {
-		const item = copyOf(store.database, subject.key);
-		return lay(subject.default, JSON.parse(localStorage.getItem(item)).set);
+		return JSON.parse(localStorage.getItem(itemOf(...place)));
 	} catch {
-		return subject.default;
+		// refused, or no row: the page as served until the store is read
 	}
-});
+};
+
+/**
+ * Each subject's value as the page shows it, by its index: what the user set
+ * of it here, over what they set everywhere, which only a component's has.
+ */
+const values = subjects.map(({ default: base, home, key }) =>
+	lay(
+		lay(base, copyOf(HOME, home, "self") ?? {}),
+		copyOf(store.database, PATCHES, key)?.set ?? {},
+	)
+);
 
 /**
  * Each text node and attribute a binding is shown in, by its path and name.
@@ -70,15 +74,14 @@ const settle = (place) => {
 	if (place.node) return place.node.isConnected;
 	const { path, name, parts } = place;
 	const node = nodeAt(path);
-	if (!node?.[name ? "attributes" : "data"]) return false;
-	if (!name && !isPast(node)) return false;
-	place.served = name ? node.getAttribute(name) ?? "" : node.data;
-	const isServed = ({ slot, served }) =>
-		name
-			? place.served === served
-			: place.served.startsWith(served, slot.text.offset);
-	if (!parts.every(isServed)) return false;
-	place.now = place.served;
+	if (!node?.[name ? "attributes" : "data"] || !(name || isPast(node))) return false;
+	const now = name ? node.getAttribute(name) ?? "" : node.data;
+	if (
+		!parts.every(({ slot, served }) =>
+			name ? now === served : now.startsWith(served, slot.text.offset)
+		)
+	) return false;
+	place.now = place.served = now;
 	return place.node = node;
 };
 
@@ -94,11 +97,10 @@ const textOf = ({ name, classes = [], parts, served }, held) => {
 		);
 	}
 	// a null is an attribute with no value
-	if (name !== "class") return held[0] === null ? "" : shown(held[0]);
+	if (name !== "class") return shown(held[0] ?? "");
 	// only a text adds to a class, by its words
-	const texts = held.flat().filter((word) => typeof word === "string");
-	const words = [...classes, ...texts].join(" ").split(/\s+/).sort();
-	return [...new Set(words)].join(" ").trim();
+	const words = [...classes, ...held.flat().filter((word) => typeof word === "string")];
+	return [...new Set(words.join(" ").split(/\s+/).sort())].join(" ").trim();
 };
 
 /** Show every value that changed, and whether every place is found. */
@@ -108,7 +110,10 @@ const project = () =>
 		const { node, name, now, parts } = place;
 		const text = textOf(
 			place,
-			parts.map(({ subject, field }) => read(values[subject], field) ?? null),
+			parts.map(({ subject, field, words }) => {
+				const value = read(values[subject], field) ?? null;
+				return words?.[shown(value)] ?? value;
+			}),
 		);
 		if (text === now) return true;
 		place.now = text;
@@ -133,10 +138,10 @@ globalThis[GLOBAL].page = {
 	table,
 	/** Show the values the store holds, false where a place is not found. */
 	show(held) {
-		values.splice(0, values.length, ...held);
+		Object.assign(values, held);
 		return project();
 	},
 	nodeAt,
 	/** What the body half reads and writes values and rows by. */
-	value: { isFloat, isMap, fieldOf, byPoint, steps, read, lay, partitionOf, copyOf },
+	value: { isFloat, isMap, fieldOf, byPoint, steps, read, lay, partitionOf, itemOf },
 };

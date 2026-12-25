@@ -152,6 +152,16 @@ A record that does not exist reads its default, and a record its layer cannot an
 
 A package designating no `UserTableStore` for a surface, ie an anonymous terminal's, keeps what its user saves in the session that surface keeps, so a terminal session saves, reopens and deletes its user's records until it ends, as it keeps their theme. `<RecordChanges/>` copies a record's changes to the clipboard of whoever the surface is shown to, a terminal's client over ssh too, and pasting them loads it again, so the user keeps a record past the session as text.
 
+A component holds one value, whoever set it. What the user alone set of the nearest one reads as `$user:Theme.scheme`, nothing where they set none, so a control shows their choice rather than its effect. A script writes it through `target.user('Theme')`, whose `unset_field` puts back what stood there before they chose:
+
+```html
+<main {Theme{scheme:"dark"}}>
+	<p>You chose {$user:Theme.scheme}</p>
+	<button bx:event:click="target.user('Theme').set_field('scheme', 'Light')">Light</button>
+	<button bx:event:click="target.user('Theme').unset_field('scheme')">As the page has it</button>
+</main>
+```
+
 A subtree spreading `{Draft}` edits a draft: every record a write beneath it reaches is written to the session, read beneath it over what is stored, so the subtree sees its edits while every element beside it shows the saved value, and each element bound to a drafted record carries the class `record-unsaved`, a terminal leading it with `[unsaved]`. `target.save_draft()` writes the draft into each record's own layer, one write per layer, and `target.discard_draft()` drops it with nothing written, each emptying the draft so every element beneath it reads what is stored again. A reset in a draft is an edit like any other, setting the working value to its fields' defaults until it is saved, while a reset outside one removes the record, so it reads its defaults and nothing stores them. A draft's tables are its own, so it sits on an element declaring none.
 
 ```html

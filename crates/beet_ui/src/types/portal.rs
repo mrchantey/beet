@@ -77,6 +77,7 @@ impl PortalRefs {
 pub struct RenderTreeQuery<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
 	parents: Query<'w, 's, &'static ChildOf>,
+	attributes: Query<'w, 's, &'static AttributeOf>,
 	portals: Query<'w, 's, &'static Portal>,
 	holders: Query<'w, 's, &'static PortalRefs>,
 	/// Kept to Bevy's default filters, which leave out a held or disabled
@@ -176,7 +177,8 @@ impl RenderTreeQuery<'_, '_> {
 	}
 
 	/// The parent `entity` renders under: the first holder transcluding it,
-	/// else its [`ChildOf`] parent. Transclusion wins, mirroring
+	/// else its [`ChildOf`] parent, or the element it is an attribute of.
+	/// Transclusion wins, mirroring
 	/// [`children`](Self::children) downward, so a walk up from transcluded
 	/// content crosses into its holder rather than dead-ending at the content
 	/// root.
@@ -185,7 +187,12 @@ impl RenderTreeQuery<'_, '_> {
 			.get(entity)
 			.ok()
 			.and_then(|portal_refs| portal_refs.holders().first().copied())
-			.or_else(|| self.parents.get(entity).ok().map(ChildOf::parent))
+			.or_else(|| {
+				ElementTraverseQuery::element_parent(
+					self.parents.get(entity).ok(),
+					self.attributes.get(entity).ok(),
+				)
+			})
 	}
 
 	/// `entity` and its visual ancestors, innermost first, each hop through
@@ -305,5 +312,19 @@ mod test {
 				tree.iter_ancestors_inclusive(first).collect::<Vec<_>>()
 			})
 			.xpect_eq(vec![first, content, holder, root]);
+	}
+
+	#[beet_core::test]
+	fn an_attribute_renders_under_its_element() {
+		let mut world = World::new();
+		let root = world.spawn(Element::new("main")).id();
+		let attribute = world
+			.spawn((Attribute::new("class"), AttributeOf::new(root)))
+			.id();
+		world
+			.with_state::<RenderTreeQuery, _>(|tree| {
+				tree.iter_ancestors_inclusive(attribute).collect::<Vec<_>>()
+			})
+			.xpect_eq(vec![attribute, root]);
 	}
 }

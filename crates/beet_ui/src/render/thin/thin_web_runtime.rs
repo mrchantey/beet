@@ -53,6 +53,7 @@ impl ThinWebRuntime {
 					("BLOBS", IndexedDbProtocol::OBJECT_STORE),
 					("FILE", JsonTableStore::FILE),
 					("EXTENSION", JsonTableStore::EXTENSION),
+					("HOME", HomeTableStore::DEVICE_DB),
 					("SANDBOX", ScriptSandbox::SANDBOX),
 					("READY", ScriptSandbox::READY),
 				]),
@@ -83,6 +84,7 @@ impl ThinWebRuntime {
 					("TABLE", PageTable::SCRIPT_TYPE),
 					("REPLICA", PaintReplica::PREFIX),
 					("PARTITION", PaintReplica::PARTITION),
+					("HOME", HomeTableStore::DEVICE_DB),
 				]),
 				ThinWebRuntime::value_names(),
 				js_ext::compact(include_str!("value.js")),
@@ -137,7 +139,7 @@ mod test {
 			 await mod.start?.();",
 			module.integrity().unwrap()
 		);
-		let pre_boot = PreBoot::script(BootPolicy::Never, Some(&loader));
+		let pre_boot = PreBoot::script(BootPolicy::Never, Some(&loader), true);
 		let (raw, sent) =
 			weigh(&format!("{pre_boot}{}", ThinWebRuntime::head()));
 		raw.xpect_less_than(6073);
@@ -321,32 +323,26 @@ mod test {
 			let [subject, writes] = change.as_list().unwrap().as_slice() else {
 				panic!("a change is a subject and its writes");
 			};
-			let id = RecordId::parse(
-				subject.get("target").unwrap().as_str().unwrap(),
-			)
-			.unwrap();
+			let target = subject.get("target").unwrap().to_string();
 			let default = AtprotoValue::from_wire(
 				subject.get("default").unwrap().clone(),
 			)
 			.unwrap()
 			.decode();
-			for write in writes.as_list().unwrap() {
-				let [path, to] = write.as_list().unwrap().as_slice() else {
-					panic!("a write is a path and a value");
-				};
-				let stored = records.stored(&id).await.unwrap();
-				let mut value = default.clone();
-				if let Some(set) = stored.clone() {
-					value.merge(set);
-				}
-				let path =
-					FieldPath::parse(path.as_str().unwrap()).into_inner();
-				value.set_path(&path, to.clone()).unwrap();
-				match value.diff(&default) {
-					set if set == stored => {}
-					Some(set) => records.put(&id, set).await.unwrap(),
-					None => records.remove(&id).await.unwrap(),
-				}
+			let writes = writes
+				.as_list()
+				.unwrap()
+				.iter()
+				.map(|write| {
+					let write = write.as_list().unwrap();
+					let path = FieldPath::parse(write[0].as_str().unwrap());
+					(path.into_inner(), write.get(1).cloned())
+				})
+				.collect::<Vec<_>>();
+			match RecordId::parse(&target) {
+				Ok(id) => write_record(&records, &id, &default, writes).await,
+				// what a user sets of a component, as `UserFields` does
+				Err(_) => write_component(&records, &target, writes).await,
 			}
 		}
 		let bytes = blobs.get(&file).await.ok()?;
@@ -372,5 +368,65 @@ mod test {
 			.collect::<String>()
 			.xinto::<Value>()
 			.xsome()
+	}
+	/// Make `writes` to a record as its entity does, one with no value unset.
+	async fn write_record(
+		records: &Records,
+		id: &RecordId,
+		default: &Value,
+		writes: Vec<(Vec<FieldSegment>, Option<Value>)>,
+	) {
+		for (path, to) in writes {
+			let stored = records.stored(id).await.unwrap();
+			let mut value = default.clone();
+			if let Some(set) = stored.clone() {
+				value.merge(set);
+			}
+			match to {
+				Some(to) => value.set_path(&path, to).unwrap(),
+				None => value.unset_field(&path, Some(default)).unwrap(),
+			}
+			match value.diff(default) {
+				set if set == stored => {}
+				Some(set) => records.put(id, set).await.unwrap(),
+				None => records.remove(id).await.unwrap(),
+			}
+		}
+	}
+
+	/// Make `writes` to the fields a user sets of the component `target`
+	/// addresses.
+	async fn write_component(
+		records: &Records,
+		target: &str,
+		writes: Vec<(Vec<FieldSegment>, Option<Value>)>,
+	) {
+		let target = SceneAddress::parse(target, AddressRoot::Scene).unwrap();
+		for (path, to) in writes {
+			let FieldSegment::ObjectKey(key) = &path[0] else {
+				panic!("a component's field is a key");
+			};
+			let mut set = match records.patch_at(&target).await.unwrap() {
+				Some(patch) => match patch.op() {
+					PatchOp::Set(Value::Map(set)) => set.clone(),
+					_ => panic!("the patch sets fields"),
+				},
+				None => Map::default(),
+			};
+			match to {
+				Some(to) => set.insert(key.clone(), to),
+				None => set.remove(key.as_str()),
+			};
+			match set.is_empty() {
+				true => records.remove_patch(&target).await.unwrap(),
+				false => PatchRecord::new(
+					target.clone(),
+					PatchOp::Set(Value::Map(set)),
+				)
+				.xmap(|patch| records.put_patch(patch))
+				.await
+				.unwrap(),
+			}
+		}
 	}
 }

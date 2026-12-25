@@ -6,7 +6,7 @@
 
 // none where a full runtime took the page first
 const page = globalThis[GLOBAL]?.page;
-const { isFloat, isMap, fieldOf, byPoint, steps, read, lay, partitionOf, copyOf } = page?.value ?? {};
+const { isFloat, isMap, fieldOf, byPoint, steps, read, lay, partitionOf, itemOf } = page?.value ?? {};
 
 const report = (err) => console.error("beet:", String(err));
 
@@ -68,8 +68,7 @@ const serve = async ({ boot, queue }) => {
 	if (contract !== CONTRACT) return boot?.();
 
 	/** Copy a row to the replica, or remove a copy of one that is gone. */
-	const correct = ({ key }, row) => {
-		const item = copyOf(place.database, key);
+	const correct = (item, row) => {
 		const text = row && JSON.stringify(row);
 		try {
 			localStorage.removeItem(item);
@@ -85,16 +84,22 @@ const serve = async ({ boot, queue }) => {
 	/** Show what the store holds, and correct the replica by it. */
 	const refresh = async () => {
 		const rows = (await readTables(place))?.[PATCHES];
+		const homes = subjects.some(({ home }) => home) &&
+			await readTables({ database: HOME });
 		if (isLeft) return;
 		const held = subjects.map((subject) => {
-			const row = rows?.[subject.key];
+			const { key, home, default: base } = subject;
+			const row = rows?.[key];
+			const everywhere = homes?.[home]?.self;
+			if (home) correct(itemOf(HOME, home, "self"), everywhere);
+			const under = lay(base, everywhere ?? {});
 			try {
-				const value = valueOf(row, subject);
-				correct(subject, row);
+				const value = lay(under, valueOf(row, subject));
+				correct(itemOf(place.database, PATCHES, key), row);
 				return value;
 			} catch {
 				// a row that did not read shows nothing of itself
-				return subject.default;
+				return under;
 			}
 		});
 		// a node that is not as it was served is a full runtime's

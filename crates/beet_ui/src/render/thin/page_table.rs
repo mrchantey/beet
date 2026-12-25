@@ -47,7 +47,7 @@ pub struct PageTable {
 }
 
 /// A record of the user's the page shows or writes, laid over its default as
-/// it was served.
+/// it was served, or what they set of a component, laid over nothing.
 #[derive(Debug, Default, Clone, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(Default)]
 pub struct PageSubject {
@@ -58,6 +58,10 @@ pub struct PageSubject {
 	/// The value its scene declares, which its patch is what differs from.
 	#[serde(rename = "default")]
 	pub declared: Value,
+	/// For a component, the collection of the record setting it everywhere, in
+	/// the user's home and under what is set here.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub home: Option<SmolStr>,
 	/// The fields something other than a binding here shows, so a change to
 	/// one is a full runtime's to finish.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -76,6 +80,9 @@ pub struct PageBinding {
 	pub subject: u32,
 	/// The field shown.
 	pub field: SmolStr,
+	/// What a value is shown as in place of itself, by its text ([`ShownAs`]).
+	#[serde(default, skip_serializing_if = "ShownAs::is_empty")]
+	pub words: ShownAs,
 	/// The text as served: the field's own for a text node, the whole value
 	/// for an attribute.
 	pub served: SmolStr,
@@ -126,14 +133,24 @@ pub struct PageScript {
 	/// The path of that record its fields are named from.
 	#[serde(default, skip_serializing_if = "SmolStr::is_empty")]
 	pub scope: SmolStr,
+	/// What of the user's own fields it may do, by the component's short name:
+	/// each component in reach a binding of the page shows, another a full
+	/// runtime's.
+	#[serde(default, skip_serializing_if = "HashMap::is_empty")]
+	pub user: HashMap<SmolStr, PageReach>,
 }
 
-/// What a script may do with a record.
+/// What a script may do with a record, or with what its user set of a
+/// component.
 #[derive(Debug, Default, Clone, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(Default)]
 pub struct PageReach {
 	/// The index of the record in [`PageTable::subjects`].
 	pub subject: u32,
+	/// Of a component, the fields the page shows everything of
+	/// ([`PaintFields`]): a write to another is a full runtime's.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub fields: Vec<SmolStr>,
 	/// What a read is refused with, absent where it is allowed.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub read: Option<SmolStr>,
@@ -180,7 +197,8 @@ impl PageTable {
 	}
 
 	/// The user's records a page shows with no world, `table` its table as
-	/// data: each inline one nothing but its bindings follows.
+	/// data: each inline one nothing but its bindings follows. What is set of
+	/// a component is claimed by its type ([`PaintFields`]).
 	///
 	/// Not read as a [`PageTable`], since a tab asks nothing else of one and
 	/// would carry the reader of every type in it.
@@ -201,7 +219,10 @@ impl PageTable {
 			|claims, binding| {
 				let subject = binding["subject"].as_u64()? as usize;
 				match subjects.get(subject) {
-					Some(subject) if subject.get("full").is_none() => {
+					Some(subject)
+						if subject.get("full").is_none()
+							&& subject.get("home").is_none() =>
+					{
 						claims.with_record(subject["target"].as_str()?)
 					}
 					_ => claims,

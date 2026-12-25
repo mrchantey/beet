@@ -75,6 +75,12 @@
 //! is one rule rather than a script, and the web serializes it as an
 //! `@scope (.dark-scheme) to (.light-scheme)` block.
 //!
+//! A web page whose root wears neither class follows the system, live and
+//! with no script: the sheet holds every rule of a scheme, one it gates and
+//! one of its class alone, a second time under
+//! `@media (prefers-color-scheme: ..)` for a root of no class
+//! ([`CssRule::preferred`](crate::prelude::CssRule::preferred)).
+//!
 //! # An element's own declarations
 //!
 //! An [`InlineTokens`](crate::prelude::InlineTokens) holds an element's own

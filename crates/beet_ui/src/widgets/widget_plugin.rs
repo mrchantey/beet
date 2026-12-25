@@ -43,6 +43,17 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		super::RequestPromptPlugin<beet_scene::prelude::MoveRequest>,
 		super::RequestPromptPlugin<beet_scene::prelude::HomeOffer>,
 	)>();
+	// what the user set of a component, bound by `$user:` and reached by a script
+	#[cfg(feature = "scene")]
+	app.add_observer(super::UserPlace::answer).add_systems(
+		RecordSync,
+		super::UserPlace::sync
+			.run_if(any_with_component::<UserFieldRef>)
+			.in_set(RecordSyncSet::Seed),
+	);
+	// what a page carries for a thin runtime, described by its def id
+	#[cfg(feature = "thin")]
+	app.register_type::<crate::prelude::PageTable>();
 	#[cfg(feature = "chrome")]
 	app.install(CargoFeature::<ChromePlugin>::new("chrome"));
 	#[cfg(feature = "controls")]

@@ -88,23 +88,26 @@ const openRun = (subjects, readTables, isAlone) => {
 		const subject = subjects[index];
 		return writes.reduce(
 			(value, [other, path, to]) =>
-				other === index ? assign(value, path, fromScript(to)) : value,
+				other === index ? change(value, subject, path, to) : value,
 			valueOf((await tables)?.[PATCHES]?.[subject.key], subject),
 		);
 	};
-	const serve = async ({ record, scope }, { op, entity, path, value }) => {
-		const isRead = op === "get_field";
-		if (entity !== "target" || !record || !(isRead || op === "set_field")) {
-			throw ESCALATE;
-		}
-		const message = isRead ? record.read : record.write;
+	const serve = async (script, { op, entity, component, path, value }) => {
+		const [, verb] = /^(get|set|unset)_field$/.exec(op) ?? [];
+		const reach = component ? script.user?.[component] : script.record;
+		if (entity !== "target" || !reach || !verb) throw ESCALATE;
+		const isRead = verb === "get";
+		const message = isRead ? reach.read : reach.write;
 		if (message) return { status: "err", message };
-		const index = record.subject;
-		const field = `${scope ?? ""}.${path}`;
+		// a component does more with its fields than a page shows of them
+		if (component && !isRead && !reach.fields?.includes(path)) throw ESCALATE;
+		const index = reach.subject;
+		// a component's fields are under no scope of the page
+		const field = component ? path : `${script.scope ?? ""}.${path}`;
 		const held = await valueAt(index);
 		if (isRead) return { status: "ok", value: toScript(read(held, field)) };
 		// one no write can make ends the run here, not at its commit
-		assign(held, field, fromScript(value));
+		change(held, subjects[index], field, value);
 		writes.push([index, field, value]);
 		return { status: "ok" };
 	};

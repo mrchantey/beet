@@ -16,6 +16,11 @@ pub struct CssRule {
 	/// Optional scheme gate carried over from the source [`Rule`]; when set,
 	/// serialization wraps this rule in `@scope (.scheme) to (.other) { … }`.
 	scheme: Option<ColorScheme>,
+	/// Whether it is the copy of a scheme's rule ([`in_scheme`](Self::in_scheme))
+	/// for a page naming no scheme, which wears the one the system prefers:
+	/// serialization wraps it in `@media (prefers-color-scheme: ..)`, and a
+	/// `:root` of neither scheme's class stands for the class.
+	is_preferred: bool,
 	/// The source [`Rule`]'s cascade origin: a user agent rule serializes in
 	/// `@layer user-agent`, a direct one's declarations `!important`.
 	origin: RuleOrigin,
@@ -37,6 +42,26 @@ impl CssRule {
 			.with_scheme(*rule.scheme())
 			.with_origin(*rule.origin())
 			.xok()
+	}
+
+	/// The scheme it is of, the one gating it or whose class alone it selects.
+	pub fn in_scheme(&self) -> Option<ColorScheme> {
+		self.scheme.or_else(|| self.selector.as_scheme())
+	}
+
+	/// The copy of a scheme's rule for a page naming no scheme, `None` of one
+	/// in no scheme.
+	pub fn preferred(&self) -> Option<Self> {
+		self.in_scheme()?;
+		Self {
+			selector: self.selector.clone(),
+			declarations: self.declarations.clone(),
+			media: self.media,
+			scheme: self.scheme,
+			is_preferred: true,
+			origin: self.origin,
+		}
+		.xsome()
 	}
 
 	/// Consumes this rule, returning its declarations map.
