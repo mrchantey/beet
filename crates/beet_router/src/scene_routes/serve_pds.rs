@@ -6,6 +6,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_net::sockets::Message;
 use beet_net::sockets::Socket;
+use beet_scene::prelude::*;
 use bevy::tasks::futures_lite::StreamExt;
 use std::sync::Mutex;
 
@@ -383,4 +384,37 @@ async fn answers_its_operator() {
 		.await;
 	served.verb("invite?uses=2").await.is_empty().xpect_false();
 	served.verb("tend").await.xpect_eq("tended");
+}
+
+/// The groups a server hosts, and of whom, are declared beside it.
+#[beet_core::test]
+fn declares_a_group_host() {
+	let mut world = (ScenePlugin, RouterPlugin).into_world();
+	let declared = |world: &mut World, spread: &str| {
+		let markup =
+			format!(r#"<PdsService url="https://pds.example" {spread}/>"#);
+		let body = BsxParser::body(world, &markup).unwrap();
+		world
+			.spawn_template(body)
+			.unwrap()
+			.get::<GroupHost>()
+			.cloned()
+	};
+	let ada = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+	declared(&mut world, "").xpect_none();
+	declared(&mut world, "{GroupHost}")
+		.unwrap()
+		.is_founder(&ada)
+		.xpect_false();
+	declared(&mut world, "{GroupHost{open:true}}")
+		.unwrap()
+		.is_founder(&ada)
+		.xpect_true();
+	declared(
+		&mut world,
+		r#"{GroupHost{founders:["did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"]}}"#,
+	)
+	.unwrap()
+	.is_founder(&ada)
+	.xpect_true();
 }
