@@ -190,6 +190,11 @@ impl TableStore {
 	/// [`kept`](Self::kept) are lost.
 	pub async fn take(&self) -> Result { self.provider.take().await }
 
+	/// See [`TableProvider::write_log`].
+	pub fn write_log(&self) -> Option<Box<dyn TableWriteLog>> {
+		self.provider.write_log()
+	}
+
 	/// Whether this backend supports `capability`.
 	pub fn supports(&self, capability: Capability) -> bool {
 		self.provider.supports(capability)

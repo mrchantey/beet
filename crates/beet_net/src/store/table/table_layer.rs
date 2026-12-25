@@ -149,6 +149,9 @@ impl<L: TableLayer> TableProvider for LayeredTables<L> {
 	fn kept(&self) -> SendBoxedFuture<Result> { self.0.kept() }
 	fn compact(&self) -> SendBoxedFuture<Result> { self.0.compact() }
 	fn take(&self) -> SendBoxedFuture<Result> { self.0.take() }
+	fn write_log(&self) -> Option<Box<dyn TableWriteLog>> {
+		self.0.inner().write_log()
+	}
 	fn holds_blob(&self, event: &BlobEvent) -> bool {
 		self.0.inner().holds_blob(event)
 	}

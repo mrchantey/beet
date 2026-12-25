@@ -6,6 +6,9 @@ use core::sync::atomic::AtomicBool;
 use core::sync::atomic::AtomicU8;
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering;
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 
 /// Tables failing the operations they are told to and serving the rest from
 /// the provider they wrap, counting every call: for a test proving a caller
@@ -47,6 +50,9 @@ pub struct FaultyTableStore {
 	/// Whether a read lets others go first, see
 	/// [`yielding`](FaultyTableStore::yielding).
 	yields: Arc<AtomicBool>,
+	/// What comes between the checks and the landing of each coming write,
+	/// see [`race`](FaultyTableStore::race).
+	races: Arc<Mutex<VecDeque<SendBoxedFuture<()>>>>,
 }
 
 /// An operation of a [`TableProvider`] a [`FaultyTableStore`] can fail.
@@ -100,15 +106,98 @@ impl TableFault {
 impl FaultyTableStore {
 	/// The tables of `inner`, failing nothing yet.
 	pub fn new(inner: impl TableProvider) -> Self {
+		Self::over(TableStore::new(inner))
+	}
+
+	/// The tables of a store a test already holds, failing nothing yet.
+	pub fn over(inner: TableStore) -> Self {
 		Self {
-			inner: TableStore::new(inner),
+			inner,
 			faults: default(),
 			calls: default(),
 			spared: default(),
 			gate: default(),
 			writes_left: Arc::new(AtomicUsize::new(usize::MAX)),
 			yields: default(),
+			races: default(),
 		}
+	}
+
+	/// Run `race` between the next write's preconditions being checked and
+	/// its landing, which then lands whatever `race` left there, a removal of
+	/// what is gone alone refused: a space at a host that ignores
+	/// `swapRecord`, for a test of two devices racing there. Each call is of
+	/// one write more.
+	pub fn race(&self, race: impl 'static + Send + Future<Output = ()>) {
+		self.races
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.push_back(Box::pin(race));
+	}
+
+	/// Whether a [`race`](Self::race) waits on the next write.
+	fn is_racing(&self) -> bool {
+		!self
+			.races
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.is_empty()
+	}
+
+	/// `write` landed by itself, a race between.
+	fn landing(&self, write: TableWrite) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move { this.land(vec![write]).await })
+	}
+
+	/// Land `writes` on the tables beneath, a race between if one waits.
+	async fn land(&self, writes: Vec<TableWrite>) -> Result {
+		let race = self
+			.races
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.pop_front();
+		let Some(race) = race else {
+			return self.inner.apply(writes).await;
+		};
+		let found = async |write: &TableWrite| {
+			self.inner
+				.provider()
+				.get_row(write.table(), write.key())
+				.await?
+				.map(|row| row.cid().clone())
+				.xok::<BevyError>()
+		};
+		for write in &writes {
+			TableError::check(
+				write.precondition(),
+				&write.table().name,
+				write.key(),
+				found(write).await?.as_ref(),
+			)?;
+		}
+		race.await;
+		let mut landing = Vec::new();
+		for mut write in writes {
+			let now = found(&write).await?;
+			match &mut write {
+				// a create is one step anywhere
+				TableWrite::Put {
+					precondition: Precondition::Absent,
+					..
+				} => {}
+				TableWrite::Put { precondition, .. } => {
+					*precondition = Precondition::Any
+				}
+				TableWrite::Remove { precondition, .. } => {
+					if let Some(now) = now {
+						*precondition = Precondition::Matches(now);
+					}
+				}
+			}
+			landing.push(write);
+		}
+		self.inner.apply(landing).await
 	}
 
 	/// Let whatever else runs take a step before each read is served: for a
@@ -246,6 +335,7 @@ impl TableProvider for FaultyTableStore {
 			gate: self.gate.clone(),
 			writes_left: self.writes_left.clone(),
 			yields: self.yields.clone(),
+			races: self.races.clone(),
 		}))
 	}
 	fn supports(&self, capability: Capability) -> bool {
@@ -256,6 +346,9 @@ impl TableProvider for FaultyTableStore {
 		self.inner.provider().compact()
 	}
 	fn take(&self) -> SendBoxedFuture<Result> { self.inner.provider().take() }
+	fn write_log(&self) -> Option<Box<dyn TableWriteLog>> {
+		self.inner.write_log()
+	}
 	fn get_row(
 		&self,
 		table: &TableSpec,
@@ -281,7 +374,17 @@ impl TableProvider for FaultyTableStore {
 	) -> SendBoxedFuture<Result> {
 		match self.call(TableOp::Put, &table.name, row.key()) {
 			Some(err) => fail(err),
-			None => self.inner.provider().put_row(table, row, precondition),
+			None if !self.is_racing() => {
+				self.inner.provider().put_row(table, row, precondition)
+			}
+			None => {
+				let write = TableWrite::Put {
+					table: table.clone(),
+					row,
+					precondition,
+				};
+				self.landing(write)
+			}
 		}
 	}
 	fn remove_row(
@@ -292,7 +395,17 @@ impl TableProvider for FaultyTableStore {
 	) -> SendBoxedFuture<Result> {
 		match self.call(TableOp::Remove, &table.name, key) {
 			Some(err) => fail(err),
-			None => self.inner.provider().remove_row(table, key, precondition),
+			None if !self.is_racing() => {
+				self.inner.provider().remove_row(table, key, precondition)
+			}
+			None => {
+				let write = TableWrite::Remove {
+					table: table.clone(),
+					key: key.clone(),
+					precondition,
+				};
+				self.landing(write)
+			}
 		}
 	}
 	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
@@ -329,7 +442,7 @@ impl TableProvider for FaultyTableStore {
 				let this = self.clone();
 				Box::pin(async move {
 					this.gate.read().await;
-					this.inner.provider().apply(writes).await
+					this.land(writes).await
 				})
 			}
 		}

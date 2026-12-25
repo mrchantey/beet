@@ -98,6 +98,7 @@ impl AccountTables {
 	/// Move the rows of `visitor` to `account`, answering whether any was,
 	/// one the account holds another version of left where it is.
 	async fn bring(visitor: &TableStore, account: &TableStore) -> Result<bool> {
+		let synced = LayerSync::tables();
 		let mut is_moved = false;
 		// what a visitor last synced says nothing of an account's sync, and
 		// kept would read the rows moved as rows removed
@@ -111,7 +112,7 @@ impl AccountTables {
 			}
 			for row in visitor.scan_all(table.as_str(), default()).await? {
 				let (key, cid) = (row.key().clone(), row.cid().clone());
-				if table != LayerSync::BASE {
+				if !synced.contains(&table) {
 					match account
 						.put(table.as_str(), row, Precondition::Absent)
 						.await

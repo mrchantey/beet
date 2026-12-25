@@ -170,6 +170,25 @@ impl DryRunPds {
 			.insert((self.repo.scope().clone(), collection, rkey), entry);
 	}
 
+	/// Refuse where `precondition` does not hold of what the run has written
+	/// over the repo.
+	async fn check(
+		&self,
+		collection: &Nsid,
+		rkey: &Rkey,
+		precondition: &Precondition,
+	) -> Result {
+		if *precondition == Precondition::Any {
+			return OK;
+		}
+		let found = self.get(collection.clone(), rkey.clone()).await?;
+		RecordConflict::check(
+			precondition,
+			&self.repo.uri(collection, rkey),
+			found.map(|entry| entry.cid).as_ref(),
+		)
+	}
+
 	async fn get(
 		&self,
 		collection: Nsid,
@@ -270,14 +289,7 @@ impl PdsProvider for DryRunPds {
 			this.check_writable().await?;
 			let rkey = record.rkey().clone();
 			let uri = this.repo.uri(&collection, &rkey);
-			// checked against what the run has written over the repo
-			if precondition != Precondition::Any {
-				let found = this
-					.get(collection.clone(), rkey.clone())
-					.await?
-					.map(|entry| entry.cid);
-				RecordConflict::check(&precondition, &uri, found.as_ref())?;
-			}
+			this.check(&collection, &rkey, &precondition).await?;
 			let entry = RecordEntry {
 				uri,
 				cid: record.cid(),
@@ -293,10 +305,12 @@ impl PdsProvider for DryRunPds {
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
+		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move {
 			this.check_writable().await?;
+			this.check(&collection, &rkey, &precondition).await?;
 			this.write(collection, rkey, None);
 			OK
 		})

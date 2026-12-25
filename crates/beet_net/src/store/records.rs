@@ -2088,7 +2088,7 @@ impl Records {
 	pub async fn reset(&self) -> Result {
 		let store = self.space_store()?;
 		let mut tables = self.space_tables();
-		tables.push(LayerSync::BASE.into());
+		tables.extend(LayerSync::tables());
 		tables.extend(
 			self.runtime_collections()
 				.0
@@ -2140,16 +2140,9 @@ impl Records {
 			},
 		)?;
 		self.collections
-			.iter()
-			.filter_map(|(collection, declared)| {
-				declared.decl.as_ref().map(|decl| (collection, decl))
-			})
-			.fold(sync, |sync, (collection, decl)| {
-				sync.with_counters(
-					collection.as_str(),
-					decl.grants.counters().cloned(),
-				)
-			})
+			.values()
+			.filter_map(|declared| declared.decl.clone())
+			.fold(sync, LayerSync::with_collection)
 			.sync(&self.space_tables())
 			.await
 	}

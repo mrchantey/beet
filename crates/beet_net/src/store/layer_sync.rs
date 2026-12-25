@@ -1,5 +1,7 @@
 //! [`LayerSync`]: a layer's records on this device synced with an upstream
 //! copy of them.
+use super::layer_races::LayerRaces;
+use super::layer_races::ReplacedMark;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use core::ops::Bound;
@@ -11,19 +13,24 @@ use core::ops::Bound;
 ///
 /// - a record only one side changed since takes that side's, a removal
 ///   being a change like any other;
-/// - one both changed merges: a patch record field by field
+/// - one both changed merges field by field: a patch record
 ///   ([`PatchRecord::merge`]), the later write only where both changed one
-///   field, and every other record is replaced whole by this device's, since
-///   atproto replaces a record whole and nothing finer is kept of it, but
-///   for each counter ([`with_counters`](Self::with_counters)), which sums
-///   both sides' moves since the base, so two devices' offline increments
-///   both count;
+///   field, and one of a declared collection
+///   ([`with_collection`](Self::with_collection)), this device's where both
+///   changed one field and each counter moved by both, so two devices'
+///   offline increments both count ([`RecordOp::merge`]). Any other is
+///   replaced whole by this device's;
 /// - one side removed and the other changed keeps the change, since a
 ///   removal leaves no time to say which came later.
 ///
 /// Each upstream write is conditional on the row the sync read, so a sync
-/// racing another device's is refused ([`RecordConflict`]) rather than lose
-/// a write, and the next sync merges it.
+/// racing another device's is refused ([`TableError::Conflict`]) rather than
+/// lose a write, and the next sync merges it. A space at a host that ignores
+/// `swapRecord` cannot refuse one arriving between the read and the write
+/// ([`XrpcPds`]), so there the race is repaired: the sync reads the space's
+/// log ([`TableProvider::write_log`]) after it writes, leaves a mark for each
+/// version it replaced without reading, and a device still holding that
+/// version merges it back at its next sync.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -46,8 +53,8 @@ pub struct LayerSync {
 	local: TableStore,
 	/// The copy it syncs with.
 	upstream: TableStore,
-	/// Each table's counter fields, by path.
-	counters: BTreeMap<SmolStr, Vec<SmolStr>>,
+	/// The collections whose records merge by their fields, by table.
+	collections: BTreeMap<SmolStr, CollectionDecl>,
 	/// Records of the tables synced that are no part of the layer, by table
 	/// and key.
 	left: BTreeSet<(SmolStr, TableKey)>,
@@ -83,7 +90,7 @@ impl LayerSync {
 		Self {
 			local,
 			upstream,
-			counters: default(),
+			collections: default(),
 			left: default(),
 		}
 	}
@@ -98,33 +105,53 @@ impl LayerSync {
 		self
 	}
 
-	/// This sync summing the counter `fields` of each record of `table`
-	/// both sides changed, rather than keeping this device's.
-	pub fn with_counters(
-		mut self,
-		table: impl Into<SmolStr>,
-		fields: impl IntoIterator<Item = SmolStr>,
-	) -> Self {
-		self.counters
-			.entry(table.into())
-			.or_default()
-			.extend(fields);
+	/// This sync merging the records of `decl` by its fields, its counters
+	/// moved by both sides, rather than keeping this device's whole.
+	pub fn with_collection(mut self, decl: CollectionDecl) -> Self {
+		self.collections.insert(decl.name.as_str().into(), decl);
 		self
+	}
+
+	/// The tables of the local store a sync keeps for itself, no part of what
+	/// it syncs.
+	pub fn tables() -> Vec<SmolStr> {
+		LayerRaces::tables()
+			.into_iter()
+			.chain([Self::BASE.into()])
+			.collect()
 	}
 
 	/// Sync every record of `tables` both ways.
 	///
 	/// ## Errors
-	/// Errors when a store cannot be read or written, a patch record does
-	/// not read, or upstream moved since this sync read it
-	/// ([`RecordConflict`]).
+	/// Errors when a store cannot be read or written, a record does not read,
+	/// or upstream moved since this sync read it ([`TableError::Conflict`]).
 	pub async fn sync(&self, tables: &[SmolStr]) -> Result<LayerSyncReport> {
 		let mut report = LayerSyncReport::default();
+		let races = LayerRaces::new(&self.local, &self.upstream);
+		let mut marks = Vec::new();
+		if let Some(races) = &races {
+			// what a sync that stopped short wrote
+			races.settle(self).await?;
+			marks = races.marks().await?;
+		}
+		let races = races.as_ref();
 		for table in tables {
 			let local = Self::rows(&self.local, table, Scan::default()).await?;
-			let upstream =
+			let mut upstream =
 				Self::rows(&self.upstream, table, Scan::default()).await?;
 			let base = self.bases(table).await?;
+			let mut repaired = BTreeSet::new();
+			if let Some(races) = races {
+				let marks = marks
+					.extract_if(.., |(_, mark)| {
+						mark.collection.as_str() == table.as_str()
+					})
+					.collect();
+				repaired = self
+					.repair(races, table, marks, &local, &base, &mut upstream)
+					.await?;
+			}
 			let keys = local
 				.keys()
 				.chain(upstream.keys())
@@ -132,43 +159,121 @@ impl LayerSync {
 				.cloned()
 				.collect::<BTreeSet<_>>();
 			for key in keys {
-				if self.left.contains(&(table.clone(), key.clone())) {
+				if self.is_left(table, &key) {
 					continue;
 				}
 				let (local, upstream, base) =
 					(local.get(&key), upstream.get(&key), base.get(&key));
-				let synced = match Self::cids(local) == Self::cids(upstream) {
-					true => local.cloned(),
+				let (synced, moved) = match Self::cids(local)
+					== Self::cids(upstream)
+				{
+					true => (local.cloned(), None),
 					false if Self::cids(local) == Self::cids(base) => {
 						self.write_local(table, &key, upstream).await?;
-						report.pulled.push((table.clone(), key.clone()));
-						upstream.cloned()
+						(upstream.cloned(), Some(&mut report.pulled))
 					}
 					false if Self::cids(upstream) == Self::cids(base) => {
-						self.write_upstream(table, &key, local, upstream)
-							.await?;
-						report.pushed.push((table.clone(), key.clone()));
-						local.cloned()
+						self.write_upstream(
+							races, table, &key, local, upstream,
+						)
+						.await?;
+						(local.cloned(), Some(&mut report.pushed))
 					}
 					false => {
-						let merged =
-							self.merge(table, &key, base, local, upstream)?;
+						let merged = self.merge(
+							table, &key, base, local, upstream, true,
+						)?;
 						self.write_local(table, &key, merged.as_ref()).await?;
 						self.write_upstream(
+							races,
 							table,
 							&key,
 							merged.as_ref(),
 							upstream,
 						)
 						.await?;
-						report.merged.push((table.clone(), key.clone()));
-						merged
+						(merged, Some(&mut report.merged))
 					}
 				};
-				self.write_base(table, &key, synced.as_ref(), base).await?;
+				match repaired.contains(&key) {
+					true => report.merged.push((table.clone(), key.clone())),
+					false => {
+						if let Some(moved) = moved {
+							moved.push((table.clone(), key.clone()));
+						}
+					}
+				}
+				self.write_base(races, table, &key, synced.as_ref(), base)
+					.await?;
 			}
 		}
+		if let Some(races) = races {
+			races.settle(self).await?;
+			races.release().await?;
+		}
 		report.xok()
+	}
+
+	/// Whether the record at `key` of `table` is left as each side has it.
+	fn is_left(&self, table: &SmolStr, key: &TableKey) -> bool {
+		self.left.contains(&(table.clone(), key.clone()))
+	}
+
+	/// Merge each version `marks` names that this device still holds back
+	/// into `upstream`, the records of `table` there, answering the records
+	/// written.
+	async fn repair(
+		&self,
+		races: &LayerRaces,
+		table: &SmolStr,
+		marks: Vec<(Cid, ReplacedMark)>,
+		local: &BTreeMap<TableKey, StoredRow>,
+		base: &BTreeMap<TableKey, StoredRow>,
+		upstream: &mut BTreeMap<TableKey, StoredRow>,
+	) -> Result<BTreeSet<TableKey>> {
+		let mut repaired = BTreeSet::new();
+		// a write's own mark says what it was made from, so the older marks
+		// of its record are answered over it and never before it
+		let mut waiting = BTreeSet::new();
+		for named in marks {
+			let mark = &named.1;
+			let key = &mark.record;
+			if waiting.contains(key) || self.is_left(table, key) {
+				continue;
+			}
+			let held = [base.get(key), local.get(key)]
+				.into_iter()
+				.flatten()
+				.find(|row| row.cid() == &mark.cid)
+				.cloned();
+			let held = match held {
+				Some(held) => Some(held),
+				None => races.replaced(mark).await?,
+			};
+			let Some(held) = held else {
+				if !LayerRaces::is_passed_over(mark) {
+					waiting.insert(key.clone());
+				}
+				continue;
+			};
+			let there = upstream.get(key);
+			let Some(merged) = self.merge(
+				table,
+				key,
+				mark.base()?.as_ref(),
+				Some(&held),
+				there,
+				false,
+			)?
+			else {
+				continue;
+			};
+			if races.answer(&named, &merged, there).await? {
+				upstream.insert(key.clone(), merged);
+				repaired.insert(key.clone());
+			}
+		}
+		repaired.xok()
 	}
 
 	/// The rows of `table` in `store` within `scan`, by key.
@@ -211,10 +316,11 @@ impl LayerSync {
 	/// The cid of `row`, `None` where it is absent.
 	fn cids(row: Option<&StoredRow>) -> Option<&Cid> { row.map(StoredRow::cid) }
 
-	/// `local` and `upstream`, both changed since `base`, merged: a patch
-	/// record field by field, any other record this device's whole but for
-	/// its counters, each summing both sides' moves, a change kept over a
-	/// removal.
+	/// `local` and `upstream`, both changed since `base`, merged field by
+	/// field: a patch record by [`PatchRecord::merge`], one of a collection
+	/// this sync was given by [`RecordOp::merge`], the local value of a field
+	/// both set where `is_local_later`. Any other is the later's whole, and a
+	/// change is kept over a removal.
 	fn merge(
 		&self,
 		table: &str,
@@ -222,90 +328,53 @@ impl LayerSync {
 		base: Option<&StoredRow>,
 		local: Option<&StoredRow>,
 		upstream: Option<&StoredRow>,
+		is_local_later: bool,
 	) -> Result<Option<StoredRow>> {
 		let (Some(local), Some(upstream)) = (local, upstream) else {
 			return local.or(upstream).cloned().xok();
 		};
-		if table != PatchRecord::COLLECTION.as_str() {
-			return Self::sum_counters(
-				table,
-				self.counters.get(table).map_or(&[][..], Vec::as_slice),
-				base,
-				local,
-				upstream,
-			)
-			.map(Some);
-		}
 		let rkey = Rkey::parse(key.as_str())?;
-		let patch = |row: &StoredRow| {
-			AtprotoValue::from_wire(row.row().clone().into_json_form())?
-				.decode()
-				.xmap(|value| PatchRecord::read(&rkey, value))
+		let value = |row: &StoredRow| {
+			StoredRecord::from_row(
+				rkey.clone(),
+				row.row().clone().into_json_form(),
+			)
+			.map(|record| record.value)
 		};
-		let merged = PatchRecord::merge(
-			base.map(patch).transpose()?.as_ref(),
-			&patch(local)?,
-			&patch(upstream)?,
-		);
-		AtprotoValue::try_from(Value::from_serde(&merged)?)?
-			.into_record(&PatchRecord::COLLECTION)?
-			.into_wire()
-			.xmap(Row::from_value)?
-			.xmap(|row| StoredRow::new(key.clone(), row))?
-			.xsome()
-			.xok()
-	}
-
-	/// `local` with each counter of `fields` moved by both sides since
-	/// `base`, `local + upstream - base`, a counter absent from a row
-	/// reading zero.
-	fn sum_counters(
-		table: &str,
-		fields: &[SmolStr],
-		base: Option<&StoredRow>,
-		local: &StoredRow,
-		upstream: &StoredRow,
-	) -> Result<StoredRow> {
-		if fields.is_empty() {
-			return local.clone().xok();
-		}
-		let decode = |row: &StoredRow| -> Result<Value> {
-			AtprotoValue::from_wire(row.row().clone().into_json_form())?
-				.decode()
-				.xok()
-		};
-		let count = |value: &Value, path: &FieldPath| -> Result<i64> {
-			match value.get_path(path.as_slice()) {
-				None | Some(Value::Null) => 0.xok(),
-				Some(count) => count.as_i64(),
+		let value = if table == PatchRecord::COLLECTION.as_str() {
+			let patch =
+				|row: &StoredRow| PatchRecord::read(&rkey, value(row)?);
+			PatchRecord::merge(
+				base.map(patch).transpose()?.as_ref(),
+				&patch(local)?,
+				&patch(upstream)?,
+			)
+			.xmap(|patch| Value::from_serde(&patch))?
+		} else if let Some(decl) = self.collections.get(table) {
+			RecordOp::merge(
+				decl,
+				base.map(value).transpose()?.as_ref(),
+				&value(local)?,
+				&value(upstream)?,
+				is_local_later,
+			)?
+		} else {
+			return match is_local_later {
+				true => local,
+				false => upstream,
 			}
+			.clone()
+			.xsome()
+			.xok();
 		};
-		let base = base.map(decode).transpose()?.unwrap_or(Value::Null);
-		let upstream = decode(upstream)?;
-		let mut merged = decode(local)?;
-		for field in fields {
-			let path = FieldPath::parse(field);
-			let (moved_here, moved_there, synced) = (
-				count(&merged, &path)?,
-				count(&upstream, &path)?,
-				count(&base, &path)?,
-			);
-			let sum = moved_here
-				.checked_add(moved_there)
-				.and_then(|sum| sum.checked_sub(synced))
-				.ok_or_else(|| {
-					bevyhow!("the counter `{field}` of `{table}` overflows")
-				})?;
-			merged.set_path(path.as_slice(), sum)?;
+		StoredRecord {
+			key: rkey.clone(),
+			value,
+			author: None,
 		}
-		if let Value::Map(map) = &mut merged {
-			map.remove("$type");
-		}
-		AtprotoValue::try_from(merged)?
-			.into_record(&Nsid::parse(table)?)?
-			.into_wire()
-			.xmap(Row::from_value)?
-			.xmap(|row| StoredRow::new(local.key().clone(), row))
+		.into_row(&Nsid::parse(table)?)?
+		.xsome()
+		.xok()
 	}
 
 	/// Write `row` here at `key`, removing what is there where it is `None`.
@@ -331,11 +400,15 @@ impl LayerSync {
 	/// there, refused where upstream moved since.
 	async fn write_upstream(
 		&self,
+		races: Option<&LayerRaces>,
 		table: &str,
 		key: &TableKey,
 		row: Option<&StoredRow>,
 		read: Option<&StoredRow>,
 	) -> Result {
+		if let Some(races) = races {
+			races.note(table, key, row, read, true).await?;
+		}
 		let precondition = match read {
 			Some(read) => Precondition::Matches(read.cid().clone()),
 			None => Precondition::Absent,
@@ -350,9 +423,30 @@ impl LayerSync {
 		}
 	}
 
-	/// Keep `synced` as the record at `key` last synced, over `base`.
+	/// Keep `wrote`, which this device wrote upstream at `key`, as the record
+	/// last synced, where a sync stopped before it did.
+	pub(super) async fn landed(
+		&self,
+		races: &LayerRaces,
+		table: &str,
+		key: &TableKey,
+		wrote: Option<&StoredRow>,
+	) -> Result {
+		let base = self
+			.local
+			.get(Self::BASE, format!("{table}/{key}"))
+			.await?
+			.map(|row| StoredRow::new(key.clone(), row.into_row()))
+			.transpose()?;
+		self.write_base(Some(races), table, key, wrote, base.as_ref())
+			.await
+	}
+
+	/// Keep `synced` as the record at `key` last synced, over `base`, which is
+	/// held a while where a race may have replaced it.
 	async fn write_base(
 		&self,
+		races: Option<&LayerRaces>,
 		table: &str,
 		key: &TableKey,
 		synced: Option<&StoredRow>,
@@ -360,6 +454,9 @@ impl LayerSync {
 	) -> Result {
 		if Self::cids(synced) == Self::cids(base) {
 			return OK;
+		}
+		if let (Some(races), Some(base)) = (races, base) {
+			races.hold(table, base).await?;
 		}
 		let base_key = TableKey::from(format!("{table}/{key}").as_str());
 		match synced {
@@ -384,7 +481,10 @@ impl LayerSync {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use alloc::sync::Arc;
 	use beet_core::prelude::*;
+	use core::sync::atomic::AtomicBool;
+	use core::sync::atomic::Ordering;
 
 	fn tables() -> Vec<SmolStr> {
 		vec![PatchRecord::COLLECTION.as_str().into()]
@@ -549,6 +649,33 @@ mod test {
 	/// The beetmania likes table, a counter `count` beside a `note`.
 	const LIKES: &str = "org.beet.beetmania.likes";
 
+	fn likes_decl() -> CollectionDecl {
+		let field = |name: &str, schema: ValueSchema| {
+			NamedFieldSchema::new(name, schema).with_on_missing(OnMissing::Zero)
+		};
+		let mut decl = CollectionDecl::table(
+			Nsid::parse(LIKES).unwrap(),
+			RecordKeyKind::Literal(Rkey::SELF),
+			ValueSchema::Struct(StructSchema {
+				fields: vec![
+					field("count", ValueSchema::I64(default())),
+					field("note", ValueSchema::String(default())),
+					field("title", ValueSchema::String(default())),
+				],
+				..default()
+			}),
+		);
+		decl.owner = Owner::User;
+		decl.grants
+			.fields
+			.insert("count".into(), FieldGrants {
+				set: None,
+				increment: Some(vec![Grantee::Nobody]),
+				decrement: Some(vec![Grantee::Nobody]),
+			});
+		decl
+	}
+
 	/// Write `value` as the likes record on `device`.
 	async fn like(device: &TableStore, value: Value) {
 		let row = AtprotoValue::try_from(value)
@@ -589,7 +716,7 @@ mod test {
 		let (laptop, phone) = (store(), store());
 		let sync = |device: &TableStore| {
 			LayerSync::new(device.clone(), upstream.clone())
-				.with_counters(LIKES, ["count".into()])
+				.with_collection(likes_decl())
 		};
 		let tables = vec![SmolStr::from(LIKES)];
 		like(&laptop, value!({ "count": 0, "note": "" })).await;
@@ -624,5 +751,221 @@ mod test {
 				.await
 				.xpect_eq(value!({ "count": 5, "note": "phone" }));
 		}
+	}
+
+	/// Two devices syncing with one space, whose host lets a race through.
+	struct Racing {
+		upstream: FaultyTableStore,
+		laptop: TableStore,
+		phone: TableStore,
+	}
+
+	impl Racing {
+		/// Both having synced a record nobody liked.
+		async fn new() -> Self {
+			let did = Did::parse("did:plc:xfhml5eyathkdgloyiresv4d").unwrap();
+			let space = EmulatorPds::new(did.clone(), BlobStore::temp())
+				.xmap(Pds::new)
+				.space(SpaceRef::package(did, "beetmania").unwrap())
+				.unwrap();
+			space.create_space().await.unwrap();
+			let this = Self {
+				upstream: FaultyTableStore::new(PdsTableStore::new(space)),
+				laptop: store(),
+				phone: store(),
+			};
+			let start = value!({ "count": 0, "note": "", "title": "" });
+			like(&this.laptop, start).await;
+			this.sync(&this.laptop).await;
+			this.sync(&this.phone).await;
+			this
+		}
+
+		async fn sync(&self, device: &TableStore) -> LayerSyncReport {
+			Self::sync_with(device.clone(), self.upstream.clone()).await
+		}
+
+		async fn sync_with(
+			device: TableStore,
+			upstream: FaultyTableStore,
+		) -> LayerSyncReport {
+			LayerSync::new(device, TableStore::new(upstream))
+				.with_collection(likes_decl())
+				.sync(&[LIKES.into()])
+				.await
+				.unwrap()
+		}
+
+		/// Sync `late`, every sync of `first` landing between its next write
+		/// being checked and landing.
+		async fn race(&self, late: &TableStore, first: &TableStore) {
+			let (first, upstream) = (first.clone(), self.upstream.clone());
+			self.upstream.race(async move {
+				Self::sync_with(first, upstream).await;
+			});
+			self.sync(late).await;
+		}
+
+		/// The marks and the devices' own rows left, once both have synced to
+		/// the same record.
+		async fn settled(&self) -> Value {
+			let laptop = likes(&self.laptop).await;
+			likes(&self.phone).await.xpect_eq(laptop.clone());
+			likes(&TableStore::new(self.upstream.clone()))
+				.await
+				.xpect_eq(laptop.clone());
+			TableStore::new(self.upstream.clone())
+				.scan_all("org.beet.core.replaced", default())
+				.await
+				.unwrap()
+				.xpect_empty();
+			for device in [&self.laptop, &self.phone] {
+				device
+					.scan_all("sync-written", default())
+					.await
+					.unwrap()
+					.xpect_empty();
+				self.sync(device).await.is_empty().xpect_true();
+			}
+			laptop
+		}
+	}
+
+	/// The phone's write replaces one of the laptop's it never read, which
+	/// the laptop, still holding it, merges back.
+	#[beet_core::test]
+	async fn a_version_replaced_unread_is_merged_back() {
+		let racing = Racing::new().await;
+		let Racing { laptop, phone, .. } = &racing;
+		like(laptop, value!({ "count": 2, "note": "", "title": "beets" }))
+			.await;
+		like(phone, value!({ "count": 3, "note": "phone", "title": "" })).await;
+		racing.race(phone, laptop).await;
+		// the laptop's is gone until it syncs
+		likes(phone).await.xpect_eq(
+			value!({ "count": 3, "note": "phone", "title": "" }),
+		);
+		racing.sync(laptop).await.merged.len().xpect_eq(1);
+		racing.sync(phone).await.pulled.len().xpect_eq(1);
+		racing.settled().await.xpect_eq(
+			value!({ "count": 5, "note": "phone", "title": "beets" }),
+		);
+	}
+
+	/// The laptop took the phone's version before the mark came, and changed
+	/// it since, so merges back what it replaced here.
+	#[beet_core::test]
+	async fn a_version_replaced_here_is_merged_back() {
+		let racing = Racing::new().await;
+		let Racing {
+			laptop,
+			phone,
+			upstream,
+		} = &racing;
+		like(laptop, value!({ "count": 2, "note": "", "title": "beets" }))
+			.await;
+		like(phone, value!({ "count": 3, "note": "phone", "title": "" })).await;
+		// the phone stops as its write lands, before it reads the log
+		let (first, there) = (laptop.clone(), upstream.clone());
+		upstream.race(async move {
+			Racing::sync_with(first, there).await;
+		});
+		let stopping = FaultyTableStore::over(phone.clone()).stop_after(1);
+		LayerSync::new(
+			TableStore::new(stopping),
+			TableStore::new(upstream.clone()),
+		)
+		.with_collection(likes_decl())
+		.sync(&[LIKES.into()])
+		.await
+		.unwrap_err();
+		racing.sync(laptop).await.pulled.len().xpect_eq(1);
+		like(
+			laptop,
+			value!({ "count": 4, "note": "phone", "title": "", "more": 1 }),
+		)
+		.await;
+		racing.sync(laptop).await;
+		racing.sync(phone).await;
+		racing.sync(laptop).await;
+		racing.sync(phone).await;
+		racing.settled().await.xpect_eq(value!({
+			"count": 6, "more": 1, "note": "phone", "title": "beets"
+		}));
+	}
+
+	/// Each device replaces a version of the other's, and neither change is
+	/// lost whichever syncs first after.
+	#[beet_core::test]
+	async fn devices_replacing_each_other_both_keep_their_changes() {
+		for first in [0, 1] {
+			let racing = Racing::new().await;
+			let Racing {
+				laptop,
+				phone,
+				upstream,
+			} = &racing;
+			like(laptop, value!({ "count": 2, "note": "", "title": "beets" }))
+				.await;
+			let of_phone = value!({ "count": 3, "note": "phone", "title": "" });
+			like(phone, of_phone.clone()).await;
+			let wait = async |is_come: Arc<AtomicBool>| {
+				while !is_come.load(Ordering::SeqCst) {
+					futures_lite::future::yield_now().await;
+				}
+			};
+			let (is_written, is_checked) =
+				(Arc::new(AtomicBool::default()), Arc::new(AtomicBool::default()));
+			// the laptop writes and the phone's write waits, checked, until the
+			// laptop's next is checked too
+			upstream.race({
+				let (laptop, upstream) = (laptop.clone(), upstream.clone());
+				let (is_written, is_checked) =
+					(is_written.clone(), is_checked.clone());
+				async move {
+					Racing::sync_with(laptop, upstream).await;
+					is_written.store(true, Ordering::SeqCst);
+					wait(is_checked).await;
+				}
+			});
+			let changes_again = async {
+				wait(is_written).await;
+				let next = value!({ "count": 3, "note": "", "title": "beets!" });
+				like(laptop, next).await;
+				let there = TableStore::new(upstream.clone());
+				upstream.race(async move {
+					is_checked.store(true, Ordering::SeqCst);
+					while likes(&there).await != of_phone {
+						futures_lite::future::yield_now().await;
+					}
+				});
+				racing.sync(laptop).await;
+			};
+			futures_lite::future::zip(racing.sync(phone), changes_again).await;
+			let devices = [laptop, phone];
+			for turn in 0..5 {
+				racing.sync(devices[(first + turn) % 2]).await;
+			}
+			racing.settled().await.xpect_eq(value!({
+				"count": 6, "note": "phone", "title": "beets!"
+			}));
+		}
+	}
+
+	/// A removal that replaced a change unread gives way to it.
+	#[beet_core::test]
+	async fn a_change_removed_unread_is_put_back() {
+		let racing = Racing::new().await;
+		let Racing { laptop, phone, .. } = &racing;
+		let changed = value!({ "count": 2, "note": "", "title": "beets" });
+		like(laptop, changed.clone()).await;
+		phone
+			.remove(LIKES, Rkey::SELF, Precondition::Any)
+			.await
+			.unwrap();
+		racing.race(phone, laptop).await;
+		racing.sync(laptop).await;
+		racing.sync(phone).await;
+		racing.settled().await.xpect_eq(changed);
 	}
 }

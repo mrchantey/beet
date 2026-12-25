@@ -51,6 +51,66 @@ impl PdsTableStore {
 	}
 }
 
+impl PdsTableStore {
+	/// `err`, met writing `key` of `table`, as the table's own conflict where
+	/// it is a record's, which a retry answers.
+	fn conflict(err: BevyError, table: SmolStr, key: TableKey) -> BevyError {
+		match RecordConflict::of(&err) {
+			Some(conflict) => TableError::Conflict {
+				table,
+				key,
+				expected: conflict.expected.clone(),
+				found: conflict.found.clone(),
+			}
+			.into(),
+			None => err,
+		}
+	}
+}
+
+impl TableWriteLog for PdsTableStore {
+	fn place(&self) -> SendBoxedFuture<Result<SmolStr>> {
+		let pds = self.pds.clone();
+		Box::pin(async move {
+			pds.latest_commit()
+				.await?
+				.map(|commit| SmolStr::from(commit.rev.to_string()))
+				.unwrap_or_default()
+				.xok()
+		})
+	}
+
+	fn since(
+		&self,
+		place: SmolStr,
+	) -> SendBoxedFuture<Result<Vec<LoggedTableWrite>>> {
+		let pds = self.pds.clone();
+		Box::pin(async move {
+			let since = match place.is_empty() {
+				// a repo never written keeps no log to ask for
+				true if pds.latest_commit().await?.is_none() => {
+					return Ok(Vec::new());
+				}
+				true => None,
+				false => Some(Tid::parse(&place)?),
+			};
+			pds.list_repo_ops(since)
+				.await?
+				.ops
+				.into_iter()
+				.map(|op| LoggedTableWrite {
+					place: op.rev.to_string().into(),
+					table: op.collection.as_str().into(),
+					key: op.rkey.as_str().into(),
+					cid: op.cid,
+					replaced: op.prev,
+				})
+				.collect::<Vec<_>>()
+				.xok()
+		})
+	}
+}
+
 impl StoreBackend for PdsTableStore {
 	fn id(&self) -> &'static str { Self::ID }
 
@@ -155,10 +215,31 @@ impl TableProvider for PdsTableStore {
 					(TableWrite::Remove { .. }, None) => {}
 				}
 			}
-			if !batch.is_empty() {
-				pds.apply_writes(batch).await?;
+			let Some(first) = batch.first() else {
+				return OK;
+			};
+			let (table, key) = (
+				SmolStr::from(first.collection().as_str()),
+				TableKey::from(first.rkey().as_str()),
+			);
+			match pds.apply_writes(batch).await {
+				// another writer came between, the repo not saying at which
+				Err(err)
+					if RecordConflict::of(&err).is_some()
+						|| ["RecordNotFound", "RecordAlreadyExists"]
+							.iter()
+							.any(|name| XrpcError::is(&err, name)) =>
+				{
+					Err(TableError::Conflict {
+						table,
+						key,
+						expected: Precondition::Any,
+						found: None,
+					}
+					.into())
+				}
+				applied => applied.map(|_| ()),
 			}
-			Ok(())
 		})
 	}
 
@@ -200,20 +281,9 @@ impl TableProvider for PdsTableStore {
 					precondition,
 				)
 				.await;
-			let Err(err) = written else {
-				return OK;
-			};
-			// the table's own conflict, which a retry answers
-			match RecordConflict::of(&err) {
-				Some(conflict) => Err(TableError::Conflict {
-					table: table.name,
-					key,
-					expected: conflict.expected.clone(),
-					found: conflict.found.clone(),
-				}
-				.into()),
-				None => Err(err),
-			}
+			written
+				.map(|_| ())
+				.map_err(|err| Self::conflict(err, table.name, key))
 		})
 	}
 
@@ -229,20 +299,21 @@ impl TableProvider for PdsTableStore {
 		Box::pin(async move {
 			let collection = Self::table_collection(&table)?;
 			let rkey = Rkey::parse(key.as_str())?;
-			// checked then deleted, since a delete takes no precondition
-			// here: correct for one writer, racing a second
-			let found = pds
-				.get_record(&collection, &rkey)
-				.await?
-				.map(|entry| entry.cid);
-			TableError::check(
-				&precondition,
-				&table.name,
-				&key,
-				found.as_ref(),
-			)?;
-			pds.delete_record(&collection, &rkey).await
+			pds.delete_record_if(&collection, &rkey, precondition)
+				.await
+				.map_err(|err| Self::conflict(err, table.name, key))
 		})
+	}
+
+	/// A space's own log, since a host may write to one without checking the
+	/// precondition it was sent ([`XrpcPds`]). The public repo's is checked
+	/// everywhere.
+	fn write_log(&self) -> Option<Box<dyn TableWriteLog>> {
+		self.pds
+			.scope()
+			.space_ref()
+			.is_some()
+			.then(|| Box::new(self.clone()) as Box<dyn TableWriteLog>)
 	}
 
 	/// Refused: a repo's tables are its collections, which the [`Pds`]
