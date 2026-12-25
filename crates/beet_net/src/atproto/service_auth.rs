@@ -19,7 +19,8 @@ pub struct ServiceAuth {
 	/// The account calling.
 	pub iss: Did,
 	/// The service called, its did and `#fragment`, ie
-	/// `did:web:beetmania.beet.org#beet_records`.
+	/// `did:web:beetmania.beet.org#beet_records`, whichever way the token
+	/// named it ([`verify`](Self::verify)).
 	pub aud: SmolStr,
 	/// The method called.
 	pub lxm: Nsid,
@@ -82,6 +83,10 @@ impl ServiceAuth {
 	/// `now`, its signature verified against its issuer's `#atproto` key,
 	/// which `resolver` reads from the issuer's did document.
 	///
+	/// A token addressed to the bare did of `aud` is taken too: Bluesky's PDS
+	/// signs a proxied call's so whatever fragment the call named, and the
+	/// method, which it always names, is this service's alone.
+	///
 	/// ## Errors
 	/// Errors where the token is malformed, lapsed, addressed to another
 	/// service or method, issued by a service rather than an account, or
@@ -128,7 +133,8 @@ impl ServiceAuth {
 				bevyhow!("a service auth token names its `{name}`")
 			})
 		};
-		if claim("aud")? != aud {
+		let did = aud.split_once('#').map_or(aud, |(did, _)| did);
+		if ![aud, did].contains(&claim("aud")?) {
 			bevybail!(
 				"the service auth token is addressed to `{}`, not this \
 				 service `{aud}`",
@@ -144,7 +150,7 @@ impl ServiceAuth {
 		let exp = claims_value["exp"]
 			.as_u64()
 			.map_err(|_| bevyhow!("a service auth token names its `exp`"))?;
-		if SpaceToken::secs(now) >= exp + Self::CLOCK_SKEW {
+		if SpaceToken::secs(now) >= exp.saturating_add(Self::CLOCK_SKEW) {
 			bevybail!("the service auth token has expired");
 		}
 		let iss = claim("iss")?;
@@ -208,16 +214,19 @@ mod test {
 	}
 
 	/// A token the account's PDS signs admits the account, verified against
-	/// its did document's key.
+	/// its did document's key, whether it names the service or, as Bluesky's
+	/// PDS does, its did alone.
 	#[beet_core::test]
 	async fn admits_its_account() {
 		let host = TestPds::spawn(did()).await;
-		let token = host.service_auth(&did(), AUD, &lxm()).await;
-		verify(&host, &token, AUD, Timestamp::now())
-			.await
-			.unwrap()
-			.iss
-			.xpect_eq(did());
+		for aud in [AUD, "did:web:beetmania.beet.org"] {
+			let token = host.service_auth(&did(), aud, &lxm()).await;
+			verify(&host, &token, AUD, Timestamp::now())
+				.await
+				.unwrap()
+				.iss
+				.xpect_eq(did());
+		}
 	}
 
 	/// A token for another service or method, a lapsed one, one a service
@@ -232,13 +241,14 @@ mod test {
 				.to_string()
 		};
 		let token = host.service_auth(&did(), AUD, &lxm()).await;
-		refusal(
-			&token,
+		for elsewhere in [
 			"did:web:elsewhere.example#beet_records",
-			Timestamp::now(),
-		)
-		.await
-		.xpect_contains("addressed to");
+			"did:web:beetmania.beet.org#other",
+		] {
+			refusal(&token, elsewhere, Timestamp::now())
+				.await
+				.xpect_contains("addressed to");
+		}
 		ServiceAuth::verify(
 			&host
 				.service_auth(

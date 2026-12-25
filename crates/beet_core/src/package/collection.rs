@@ -34,6 +34,11 @@ use alloc::collections::BTreeMap;
 ///   it takes no field children. The package reads or writes it only as the
 ///   user's [`AuthorizationRecord`] allows, the user prompted at first use,
 ///   a public record read by anyone.
+/// - `kept`, `space` by default or `runtime`, is where each user's records of
+///   it have their one true copy ([`RecordsKept`]): their space on their PDS,
+///   where another program reads them, or their package's runtime, for rows
+///   that only make sense together or arrive faster than a PDS takes them. The
+///   same page works over either.
 /// - `permissions`, on a `from` collection alone, the [`Permission`]s it
 ///   requests of the user, atproto permission strings naming the
 ///   collection: a home collection requests `read` where it names none.
@@ -80,6 +85,9 @@ pub struct Collection {
 	pub owner: Owner,
 	/// Where a collection another package or app defined lives.
 	pub from: Option<CollectionSource>,
+	/// Where each user's records of it have their one true copy.
+	#[reflect(default)]
+	pub kept: RecordsKept,
 	/// The record key kind, `any` where unwritten.
 	pub key: Option<SmolStr>,
 	/// A file of the package holding the first records.
@@ -190,6 +198,23 @@ impl Collection {
 				"the collection `{name}` is another's, and seeds nothing"
 			)));
 		}
+		if declared.kept == RecordsKept::Runtime {
+			let whose = match (&declared.from, declared.owner) {
+				(Some(from), _) => {
+					Some(format!("kept in {}", from.described()))
+				}
+				(None, Owner::Package) => {
+					Some("kept in the package's own tables".to_string())
+				}
+				(None, Owner::User) => None,
+			};
+			if let Some(whose) = whose {
+				return Err(error(format!(
+					"the collection `{name}` is {whose}, so it takes no \
+					 `kept`, which says where each user's own records are"
+				)));
+			}
+		}
 		let permissions = Self::permissions(&declared, &name).map_err(error)?;
 		let mut grants = Grants::declared(cx, &declared)?;
 		if declared.owner == Owner::User && !grants.is_empty() {
@@ -209,6 +234,7 @@ impl Collection {
 			name,
 			owner: declared.owner,
 			from: declared.from,
+			kept: declared.kept,
 			permissions,
 			key,
 			grants: grants.closed(),
@@ -445,6 +471,17 @@ impl Collections {
 		OK
 	}
 
+	/// The collections whose records, each user's own, the package's runtime
+	/// keeps ([`CollectionDecl::is_runtime_kept`]).
+	pub fn runtime_kept(&self) -> Self {
+		self.0
+			.iter()
+			.filter(|decl| decl.is_runtime_kept())
+			.cloned()
+			.collect::<Vec<_>>()
+			.xmap(Self)
+	}
+
 	/// Add `decl`, a typed declaration equal to one held already adding
 	/// nothing, so every component keeping one typed row table hoists it
 	/// alike.
@@ -506,6 +543,10 @@ pub struct CollectionDecl {
 	/// Where a collection another package or app defined lives.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub from: Option<CollectionSource>,
+	/// Where each user's records of it have their one true copy.
+	#[serde(default, skip_serializing_if = "RecordsKept::is_space")]
+	#[reflect(@OnMissing::Zero)]
+	pub kept: RecordsKept,
 	/// The permissions a `from` collection requests of its user, what their
 	/// [`AuthorizationRecord`] must allow before the package reads or writes
 	/// it: empty for the package's own, and for a public collection it only
@@ -552,6 +593,14 @@ impl CollectionDecl {
 		self.owner == Owner::Package && self.from.is_none()
 	}
 
+	/// Whether each user's records of it are kept by the package's runtime
+	/// rather than in their space ([`RecordsKept::Runtime`]).
+	pub fn is_runtime_kept(&self) -> bool {
+		self.kept == RecordsKept::Runtime
+			&& self.owner == Owner::User
+			&& self.from.is_none()
+	}
+
 	/// The collection a typed row table is, its rows the package's own: every
 	/// verb held by the package's own process alone until
 	/// [`with_grant`](Self::with_grant) extends one, and each top level field
@@ -587,6 +636,7 @@ impl CollectionDecl {
 			name,
 			owner: Owner::Package,
 			from: None,
+			kept: RecordsKept::Space,
 			permissions: Vec::new(),
 			key,
 			grants: Grants {
@@ -694,6 +744,46 @@ impl CollectionDecl {
 			),
 		}
 	}
+}
+
+/// Where the one true copy of each user's records of a collection is, every
+/// other copy one that can be thrown away ([`Collection`]'s `kept`).
+///
+/// A record another program would want belongs in the space. Rows that make
+/// sense only together, or that arrive faster than about a thousand an hour,
+/// belong in the runtime, whose tables change several at once and take as many
+/// writes as they are sent.
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	Hash,
+	Reflect,
+	Serialize,
+	Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+#[reflect(
+	Default,
+	Serialize,
+	Deserialize,
+	@ValueSchema::unit_enum("RecordsKept", ["space", "runtime"])
+)]
+pub enum RecordsKept {
+	/// The user's space for the package on their PDS.
+	#[default]
+	Space,
+	/// The user's own partition of the tables the package's runtime
+	/// designates for them.
+	Runtime,
+}
+
+impl RecordsKept {
+	/// Whether it is the default, which a record leaves unwritten.
+	pub fn is_space(&self) -> bool { *self == Self::Space }
 }
 
 /// Where a collection another package or app defined lives.

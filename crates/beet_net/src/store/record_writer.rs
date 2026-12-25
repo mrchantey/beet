@@ -133,6 +133,7 @@ pub struct StoredRecord {
 	/// The record key.
 	pub key: Rkey,
 	/// The record, its `$type` dropped.
+	#[serde(with = "atproto_value_serde")]
 	pub value: Value,
 	/// The account that created it, `None` where the package did or none
 	/// signed in.
@@ -251,6 +252,7 @@ impl RecordWriter {
 			name: nsid!("org.beet.example.visits"),
 			owner: Owner::Package,
 			from: None,
+			kept: default(),
 			permissions: default(),
 			key: RecordKeyKind::Literal(Rkey::SELF),
 			grants,
@@ -458,17 +460,20 @@ impl RecordWriter {
 		ops: Vec<RecordOp>,
 		token: Option<Uuid>,
 	) -> Result<Option<StoredRecord>> {
-		self.apply_with(key, ops, token, Vec::new()).await
+		self.apply_with(key, ops, token, || async { Vec::new().xok() })
+			.await
 	}
 
-	/// [`apply`](Self::apply), landing `also` in the same apply, ie the seed
-	/// a collection's first write copies.
-	pub(crate) async fn apply_with(
+	/// [`apply`](Self::apply), landing what `also` answers in the same apply,
+	/// asked on every attempt, ie the seed a collection's first write copies.
+	pub(crate) async fn apply_with<
+		Fut: Future<Output = Result<Vec<TableWrite>>>,
+	>(
 		&self,
 		key: &Rkey,
 		ops: Vec<RecordOp>,
 		token: Option<Uuid>,
-		also: Vec<TableWrite>,
+		also: impl Fn() -> Fut,
 	) -> Result<Option<StoredRecord>> {
 		self.decl.check_key(key)?;
 		let today = Date::today();
@@ -496,7 +501,7 @@ impl RecordWriter {
 				if let Some(made) = &made {
 					self.validate(made).await?;
 				}
-				let mut writes = also.clone();
+				let mut writes = also().await?;
 				writes.push(match made.clone() {
 					Some(made) => TableWrite::Put {
 						table: self.collection().as_str().into(),
@@ -541,7 +546,7 @@ impl RecordWriter {
 
 	/// The record `ops` make of `held`, each checked against the grants,
 	/// `None` once deleted.
-	fn make(
+	pub(super) fn make(
 		&self,
 		key: &Rkey,
 		ops: &[RecordOp],
@@ -656,7 +661,7 @@ impl RecordWriter {
 	}
 
 	/// Refuse a record the collection's fields refuse.
-	async fn validate(&self, record: &StoredRecord) -> Result {
+	pub(super) async fn validate(&self, record: &StoredRecord) -> Result {
 		let Some(fields) = &self.decl.fields else {
 			return OK;
 		};
@@ -786,6 +791,7 @@ mod test {
 			name: Nsid::parse(name).unwrap(),
 			owner: Owner::Package,
 			from: None,
+			kept: default(),
 			permissions: default(),
 			key: RecordKeyKind::Tid,
 			grants,

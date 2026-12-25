@@ -125,6 +125,12 @@ impl Pds {
 	/// granted that.
 	pub fn proxies(&self, aud: &str) -> bool { self.provider.proxies(aud) }
 
+	/// [`proxies`](Self::proxies) for a call of `method` alone, which its
+	/// session may not have been granted.
+	pub fn proxies_call(&self, aud: &str, method: &str) -> bool {
+		self.provider.proxies_call(aud, method)
+	}
+
 	/// Send `request`, an xrpc call, to the service `aud` names (its did
 	/// and `#fragment`) through this account's PDS, which forwards it with a
 	/// service auth token it signs for the account ([`ServiceAuth`]),
@@ -335,8 +341,21 @@ impl Pds {
 		collection: &Nsid,
 		rkey: &Rkey,
 	) -> Result {
+		self.delete_record_if(collection, rkey, Precondition::Any)
+			.await
+	}
+
+	/// [`delete_record`](Self::delete_record) when `precondition` holds of
+	/// the record at `rkey`, as [`put_record_if`](Self::put_record_if)
+	/// writes one.
+	pub async fn delete_record_if(
+		&self,
+		collection: &Nsid,
+		rkey: &Rkey,
+		precondition: Precondition,
+	) -> Result {
 		self.provider
-			.delete_record(collection.clone(), rkey.clone())
+			.delete_record(collection.clone(), rkey.clone(), precondition)
 			.await?;
 		self.forget_labels([collection]);
 		OK
@@ -1065,6 +1084,11 @@ pub trait PdsProvider: 'static + Send + Sync {
 	/// See [`Pds::proxies`].
 	fn proxies(&self, _aud: &str) -> bool { false }
 
+	/// See [`Pds::proxies_call`].
+	fn proxies_call(&self, aud: &str, _method: &str) -> bool {
+		self.proxies(aud)
+	}
+
 	/// See [`Pds::proxy`]; only an account's PDS proxies a call.
 	fn proxy(
 		&self,
@@ -1118,11 +1142,13 @@ pub trait PdsProvider: 'static + Send + Sync {
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result<StrongRef>>;
 
-	/// See [`Pds::delete_record`].
+	/// See [`Pds::delete_record_if`]. A failed `precondition` is a
+	/// [`RecordConflict`].
 	fn delete_record(
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
+		precondition: Precondition,
 	) -> SendBoxedFuture<Result>;
 
 	/// See [`Pds::list_records`].

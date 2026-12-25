@@ -168,6 +168,13 @@
           "ref": "org.beet.core#grants",
           "type": "ref"
         },
+        "kept": {
+          "knownValues": [
+            "space",
+            "runtime"
+          ],
+          "type": "string"
+        },
         "key": {
           "type": "string"
         },

@@ -177,6 +177,7 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(
 				AccountTables::landed::<beet_net::prelude::HomeTableStore>,
 			)
+			.add_observer(RuntimeFollower::landed)
 			.add_observer(MoveRequest::carry)
 			.add_observer(PackageMoves::space_landed)
 			.add_observer(PackageMoves::user_account_changed);

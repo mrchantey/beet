@@ -36,10 +36,9 @@ impl AccountPage {
 			"app-password" => {
 				let (password, _) = host
 					.create_app_password(
-						&did,
+						&visit.proven(),
 						visitor.need("name", "what it is for")?,
 						visitor.field("privileged").is_some(),
-						&SignInProof::SignIn(visit.sign_in.id.clone()),
 					)
 					.await?;
 				PdsNotice::new(

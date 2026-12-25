@@ -132,6 +132,10 @@ impl PdsProvider for GatedPds {
 
 	fn proxies(&self, aud: &str) -> bool { self.repo.proxies(aud) }
 
+	fn proxies_call(&self, aud: &str, method: &str) -> bool {
+		self.repo.proxies_call(aud, method)
+	}
+
 	fn proxy(
 		&self,
 		aud: SmolStr,
@@ -189,8 +193,10 @@ impl PdsProvider for GatedPds {
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
+		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
-		self.provider().delete_record(collection, rkey)
+		self.provider()
+			.delete_record(collection, rkey, precondition)
 	}
 
 	fn list_records(

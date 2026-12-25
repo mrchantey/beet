@@ -56,6 +56,7 @@ impl Outbound {
 	}
 
 	/// Send `request` for the bytes it answers.
+	#[cfg(feature = "pds_host")]
 	pub async fn bytes(&self, request: Request) -> Result<Bytes> {
 		let url = request.url().to_string();
 		Self::answered(&url, self.send(request).await?).await
@@ -129,6 +130,15 @@ impl Outbound {
 		{
 			true => OK,
 			false => Err(refusal().into()),
+		}
+	}
+
+	/// The scheme `authority` is asked by: `http` for this machine's own where
+	/// that is let through, as atproto's development servers are, else `https`.
+	pub fn scheme(&self, authority: &str) -> &'static str {
+		match self.local && Self::is_loopback(authority) {
+			true => "http",
+			false => "https",
 		}
 	}
 

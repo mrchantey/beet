@@ -37,6 +37,8 @@ mod package_space;
 mod package_space_store;
 mod package_watch;
 mod patched_scenes;
+#[cfg(feature = "json")]
+mod runtime_follower;
 mod scene_edits;
 mod scene_set;
 mod user_request;
@@ -53,6 +55,8 @@ pub use package_space::*;
 pub use package_space_store::*;
 pub use package_watch::*;
 pub(crate) use patched_scenes::*;
+#[cfg(feature = "json")]
+pub(crate) use runtime_follower::*;
 pub use scene_edits::*;
 pub(crate) use scene_set::*;
 pub use user_request::*;

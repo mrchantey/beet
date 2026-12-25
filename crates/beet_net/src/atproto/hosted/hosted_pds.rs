@@ -1545,13 +1545,14 @@ impl PdsProvider for HostedPds {
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
+		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move {
 			this.write(
 				&[(
 					RecordWrite::Delete { collection, rkey },
-					Some(Precondition::Any),
+					Some(precondition),
 				)],
 				None,
 			)

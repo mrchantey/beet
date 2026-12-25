@@ -1,5 +1,7 @@
 //! [`PaintReplica`]: the user's rows a page shows before any runtime boots,
 //! and [`PaintedTableStore`], which keeps it as they are written.
+use super::layer_races::ReplacedMark;
+use super::layer_races::WriteReceipt;
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
@@ -253,6 +255,9 @@ impl PaintClaims {
 			]
 			.iter()
 			.any(|collection| collection.as_str() == table)
+			|| [ReplacedMark::table_name(), WriteReceipt::table_name()]
+				.iter()
+				.any(|name| name == table)
 	}
 
 	/// Whether the page shows everything `row` sets.

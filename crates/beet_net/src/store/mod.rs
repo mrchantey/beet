@@ -136,6 +136,11 @@ pub use records::*;
 mod record_writer;
 #[cfg(feature = "json")]
 pub use record_writer::*;
+// an account's own records as its package's runtime keeps them
+#[cfg(feature = "json")]
+mod runtime;
+#[cfg(feature = "json")]
+pub use runtime::*;
 #[cfg(feature = "json")]
 mod records_client;
 #[cfg(feature = "json")]
@@ -146,6 +151,10 @@ pub use records_channel::*;
 mod paint_replica;
 #[cfg(feature = "json")]
 pub use paint_replica::*;
+#[cfg(feature = "json")]
+mod begun_record;
+#[cfg(feature = "json")]
+mod layer_races;
 #[cfg(feature = "json")]
 mod layer_sync;
 #[cfg(feature = "json")]
@@ -333,6 +342,7 @@ impl Plugin for StorePlugin {
 			.register_type::<PackageTableStore>()
 			.register_type::<UserTableStore>()
 			.register_type::<SyncTableStore>()
+			.register_type::<RuntimeTableStore>()
 			.register_type::<RecordsRoute>()
 			.register_type::<SessionTableStore>()
 			.register_type::<HomeTableStore>()

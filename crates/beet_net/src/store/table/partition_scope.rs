@@ -99,6 +99,35 @@ impl PartitionScope {
 		)
 	}
 
+	/// This scope over the records its partition's account keeps with the
+	/// package's runtime ([`RuntimeRecords`]), each of `collections`
+	/// `kept="runtime"` and nothing else, every write of one told to the
+	/// account's devices, a [`direct`](Self::direct) one too. Its writes are
+	/// held in the same transaction, so the host committing this scope lands
+	/// them so.
+	#[cfg(feature = "json")]
+	pub fn with_account_records(self, collections: &Collections) -> Self {
+		let records = RuntimeRecords::new(
+			TableStore::from_box(self.inner.box_clone_table()),
+			collections,
+		);
+		let inner: Arc<dyn TableProvider> =
+			records.store().provider().box_clone_table().into();
+		self.transaction
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.through = Some(inner.clone());
+		Self::scoped(
+			inner,
+			self.id,
+			self.transaction,
+			Some(Arc::new(ScopeGrants {
+				caller: Caller::Package,
+				collections: records.collections().clone(),
+			})),
+		)
+	}
+
 	/// The scope over `inner`'s partition `id`, holding its writes in
 	/// `transaction` and checking them against `grants` where given.
 	fn scoped(
@@ -168,14 +197,18 @@ impl PartitionScope {
 	/// ## Errors
 	/// Errors as the partition's apply does, nothing landed.
 	pub async fn commit(&self) -> Result {
-		let writes = self
-			.transaction
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
-			.take();
+		let (writes, through) = {
+			let mut transaction = self
+				.transaction
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner);
+			(transaction.take(), transaction.through.take())
+		};
 		match writes.is_empty() {
 			true => OK,
-			false => self.inner.apply(writes).await,
+			false => {
+				through.as_ref().unwrap_or(&self.inner).apply(writes).await
+			}
 		}
 	}
 
@@ -282,12 +315,31 @@ impl PartitionHandlerCell {
 /// writes one transaction. An action type requires it, so no author names
 /// it, ie the analytics rollup ([`AnalyticsRollupJob`]).
 ///
+/// Which partition is the action's own to say: the package's
+/// ([`Package`](Self::Package)), or that of the account calling it
+/// ([`Account`](Self::Account)), an action type requiring it
+/// `PartitionAction::Account`.
+///
 /// At or beneath it the package tables refuse, since the store whose host
 /// is running the action would wait on it ([`PackageTableStoreQuery`],
 /// [`TableStore::nearest`]).
-#[derive(Debug, Default, Clone, Copy, Component, Reflect)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
-pub struct PartitionAction;
+pub enum PartitionAction {
+	/// In the partition its package designates, or whichever of it a caller
+	/// in the package's own process names.
+	#[default]
+	Package,
+	/// In the partition the account calling it has of the package's
+	/// [`RuntimeTableStore`], over the records it keeps there
+	/// ([`PartitionScope::with_account_records`]), whose account
+	/// [`RuntimeTableStore::account_of`] reads off the scope's id. Its route
+	/// is an xrpc method's, `xrpc/<nsid>`, since that is what an account's
+	/// proof of who it is names; anyone proving none is refused. A proof holds
+	/// for a minute, so whoever sees one may send it again in that time: such
+	/// an action is one safe to repeat.
+	Account,
+}
 
 impl PartitionAction {
 	/// The refusal of `asker`, an action run inside its package's tables,
@@ -304,9 +356,12 @@ impl PartitionAction {
 
 /// The writes a [`PartitionScope`] holds for its action, by table and key,
 /// `None` a removal.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Transaction {
 	tables: BTreeMap<SmolStr, HeldTable>,
+	/// What the writes land through, the partition's own provider unless a
+	/// scope of it says otherwise.
+	through: Option<Arc<dyn TableProvider>>,
 }
 
 /// One table's held writes.

@@ -130,14 +130,16 @@ impl WakeRunnerPlugin {
 		waker: &FrameWaker,
 		due: Instant,
 	) -> Option<Wake> {
-		let gap = spawner.run(futures_lite::future::or(
+		// boxed, else each executor below keeps its own copy of it on the
+		// stack every task runs on
+		let gap = Box::pin(spawner.run(futures_lite::future::or(
 			async {
 				time_ext::sleep(due.saturating_duration_since(Instant::now()))
 					.await;
 				None
 			},
 			async { Some(waker.woken().await) },
-		));
+		)));
 		IoTaskPool::get().with_local_executor(|io| {
 			AsyncComputeTaskPool::get().with_local_executor(|async_compute| {
 				ComputeTaskPool::get().with_local_executor(|compute| {

@@ -66,18 +66,9 @@ impl Authorizations {
 		&self,
 		package: &PackageAddress,
 	) -> Result<Option<AuthorizationRecord>> {
-		let package = package.unpinned();
-		let Some(row) = self
-			.0
-			.get(
-				AuthorizationRecord::COLLECTION.as_str(),
-				AuthorizationRecord::rkey_of(&package),
-			)
-			.await?
-		else {
-			return Ok(None);
-		};
-		Self::read(row.into_row())?.xsome().xok()
+		self.read_over(&package.unpinned())
+			.await
+			.map(|(authorization, _)| authorization)
 	}
 
 	/// Every authorization, in key order.
@@ -118,13 +109,18 @@ impl Authorizations {
 		permissions: &[Permission],
 	) -> Result<AuthorizationRecord> {
 		let package = package.unpinned();
-		let mut authorization = match self.get(&package).await? {
-			Some(authorization) => authorization,
-			None => AuthorizationRecord::new(package)?,
-		};
-		authorization.authorize(permissions);
-		self.put(&authorization).await?;
-		authorization.xok()
+		ConflictRetry::default()
+			.run(|| async {
+				let (held, over) = self.read_over(&package).await?;
+				let mut authorization = match held {
+					Some(authorization) => authorization,
+					None => AuthorizationRecord::new(package.clone())?,
+				};
+				authorization.authorize(permissions);
+				self.put(&authorization, over).await?;
+				authorization.xok()
+			})
+			.await
 	}
 
 	/// Revoke `package`'s permissions for `collection`, or every one where
@@ -138,33 +134,63 @@ impl Authorizations {
 		package: &PackageAddress,
 		collection: Option<&Nsid>,
 	) -> Result<bool> {
-		let Some(mut authorization) = self.get(package).await? else {
-			return Ok(false);
-		};
-		let revoked = match collection {
-			Some(collection) => authorization.revoke(collection),
-			None => {
-				authorization.permissions.clear();
-				true
-			}
-		};
-		match authorization.permissions.is_empty() {
-			true => {
-				self.0
-					.apply(vec![TableWrite::Remove {
-						table: AuthorizationRecord::COLLECTION.as_str().into(),
-						key: authorization.rkey().into(),
-						precondition: Precondition::Any,
-					}])
-					.await?
-			}
-			false => self.put(&authorization).await?,
-		}
-		revoked.xok()
+		let package = package.unpinned();
+		ConflictRetry::default()
+			.run(|| async {
+				let (held, over) = self.read_over(&package).await?;
+				let Some(mut authorization) = held else {
+					return Ok(false);
+				};
+				let revoked = match collection {
+					Some(collection) => authorization.revoke(collection),
+					None => {
+						authorization.permissions.clear();
+						true
+					}
+				};
+				match authorization.permissions.is_empty() {
+					true => {
+						self.0
+							.apply(vec![TableWrite::Remove {
+								table: AuthorizationRecord::COLLECTION
+									.as_str()
+									.into(),
+								key: authorization.rkey().into(),
+								precondition: over,
+							}])
+							.await?
+					}
+					false => self.put(&authorization, over).await?,
+				}
+				revoked.xok()
+			})
+			.await
 	}
 
-	/// Write `authorization` at its key.
-	async fn put(&self, authorization: &AuthorizationRecord) -> Result {
+	/// The authorization of `package`, and what a write made from it lands
+	/// over, since another device's may arrive meanwhile.
+	async fn read_over(
+		&self,
+		package: &PackageAddress,
+	) -> Result<(Option<AuthorizationRecord>, Precondition)> {
+		let row = self
+			.0
+			.get(
+				AuthorizationRecord::COLLECTION.as_str(),
+				AuthorizationRecord::rkey_of(package),
+			)
+			.await?;
+		let over = Precondition::over(row.as_ref().map(StoredRow::cid));
+		let held = row.map(|row| Self::read(row.into_row())).transpose()?;
+		(held, over).xok()
+	}
+
+	/// Write `authorization` at its key, over what `precondition` holds of.
+	async fn put(
+		&self,
+		authorization: &AuthorizationRecord,
+		precondition: Precondition,
+	) -> Result {
 		let row = AtprotoValue::try_from(Value::from_serde(authorization)?)?
 			.into_record(&AuthorizationRecord::COLLECTION)?
 			.into_wire()
@@ -173,7 +199,7 @@ impl Authorizations {
 			.apply(vec![TableWrite::Put {
 				table: AuthorizationRecord::COLLECTION.as_str().into(),
 				row: StoredRow::new(authorization.rkey(), row)?,
-				precondition: Precondition::Any,
+				precondition,
 			}])
 			.await
 	}
@@ -185,5 +211,46 @@ impl Authorizations {
 			map.remove("$type");
 		}
 		value.into_serde()
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A revocation arriving from another device as a package is authorized
+	/// for more stays one.
+	#[beet_core::test]
+	async fn a_revocation_arriving_meanwhile_stays() {
+		let home = FaultyTableStore::new(InMemoryTableStore::new()).yielding();
+		let authorizations = Authorizations::new(TableStore::new(home));
+		let shop = PackageAddress::parse("@did:plc:beet/shop").unwrap();
+		let (profile, diary) =
+			(nsid!("org.beet.profile"), nsid!("org.beet.diary"));
+		let read = |collection: &Nsid| {
+			Permission::new(collection, CollectionSource::Home, &[
+				PermissionAction::Read,
+			])
+			.unwrap()
+		};
+		authorizations
+			.authorize(&shop, &[read(&profile)])
+			.await
+			.unwrap();
+		let (authorized, revoked) = futures_lite::future::zip(
+			authorizations.authorize(&shop, &[read(&diary)]),
+			authorizations.revoke(&shop, Some(&profile)),
+		)
+		.await;
+		authorized.unwrap();
+		revoked.unwrap().xpect_true();
+		authorizations
+			.get(&shop)
+			.await
+			.unwrap()
+			.unwrap()
+			.permissions
+			.xpect_eq(vec![read(&diary)]);
 	}
 }

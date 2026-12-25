@@ -1,6 +1,8 @@
 //! A PDS beet serves from a Worker, each account a Durable Object, under a
 //! local `wrangler dev`. `just test-pds-worker` builds and starts it
 //! (`tests/fixtures/pds_worker.bsx`) and runs these.
+use super::pds_peers;
+use super::runtime_records_test;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -15,6 +17,8 @@ fn note(key: &str) -> Rkeyed<AtprotoValue> {
 
 /// The Worker.
 const WORKER: &str = "http://127.0.0.1:8787";
+/// The Worker of a package's runtime (`tests/fixtures/runtime_worker.bsx`).
+const RUNTIME: &str = "http://127.0.0.1:8788";
 
 /// An account begun at the Worker, and its person signed in there.
 async fn worker_account(handle: &str) -> XrpcPds {
@@ -106,4 +110,19 @@ async fn a_partition_leaves_its_object_and_returns() {
 		.await
 		.unwrap();
 	native.kept().await.unwrap_err();
+}
+
+/// A package's runtime in a Worker keeps its users' records as a native one
+/// does, an object for each account, one of Bluesky's PDS and one of
+/// beet's in its own Worker.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the Worker `just test-pds-worker` starts"]
+async fn a_runtime_keeps_records_in_objects() {
+	runtime_records_test::suite(
+		RUNTIME,
+		&RecordsClient::service("localhost:8788"),
+		&Pds::new(pds_peers::peer_account("object-keeper").await),
+		&Pds::new(worker_account("keeper").await),
+	)
+	.await;
 }

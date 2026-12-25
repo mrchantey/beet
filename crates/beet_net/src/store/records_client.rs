@@ -14,7 +14,7 @@ use bevy::platform::sync::Mutex;
 /// makes ([`RecordOp`]) for the package's server to check against the
 /// collection's grants and apply.
 ///
-/// The protocol is three xrpc methods at the origin's `/xrpc`, so a
+/// The protocol is four xrpc methods at the origin's `/xrpc`, so a
 /// signed-in visitor's account calls them through its own PDS
 /// ([`through`](Self::through)), which proxies each to the package's
 /// records service, its did `did:web:<host>` and its `#fragment`
@@ -24,6 +24,7 @@ use bevy::platform::sync::Mutex;
 /// |---|---|
 /// | `GET` [`GET_RECORD`](Self::GET_RECORD)`?collection=..&rkey=..` | a [`RecordReply`], its record absent where none is held |
 /// | `GET` [`LIST_RECORDS`](Self::LIST_RECORDS)`?collection=..&cursor=..` | a page, `{ records, cursor }`, of the records after the cursor |
+/// | `POST` [`SYNC_RECORDS`](Self::SYNC_RECORDS), a [`RuntimeSyncRequest`] | a [`RuntimeSyncReply`], the caller's own records where the runtime keeps them |
 /// | `POST` [`CHANGE_RECORD`](Self::CHANGE_RECORD)`?collection=..&rkey=..`, a [`RecordChange`] | a [`RecordReply`] of the record made, absent once deleted, or the island it names |
 ///
 /// A refused read or change answers `403`, an xrpc error `GrantRefused`
@@ -194,7 +195,9 @@ impl OriginRecords {
 	/// The store and client `account` reaches these records through, its
 	/// calls sent through its PDS to the origin's records service, held
 	/// once per account; the anonymous ones where the account's PDS
-	/// proxies it no call or the origin names no service.
+	/// proxies it no call or the origin names no service. A package sharing
+	/// no records asks its user for no reading of them, so what it shows
+	/// everyone is read as anyone does.
 	#[cfg(feature = "atproto")]
 	pub fn account(&self, account: &Pds) -> (TableStore, RecordsClient) {
 		let Some(service) = self
@@ -211,7 +214,13 @@ impl OriginRecords {
 			.or_insert_with(|| {
 				let client =
 					RecordsClient::through(account.clone(), service.clone());
-				(TableStore::new(client.clone()), client)
+				let reads = RecordsClient::LIST_RECORDS;
+				let store = match account.proxies_call(service, reads.as_str())
+				{
+					true => TableStore::new(client.clone()),
+					false => self.store.clone(),
+				};
+				(store, client)
 			})
 			.clone()
 	}
@@ -255,6 +264,10 @@ impl RecordsClient {
 	/// The method changing one record by the verbs a [`RecordChange`]
 	/// sends.
 	pub const CHANGE_RECORD: Nsid = nsid!("org.beet.records.changeRecord");
+	/// The method bringing a device's copy of its account's records and the
+	/// runtime's together ([`RuntimeRecords::sync`]), for collections
+	/// `kept="runtime"`.
+	pub const SYNC_RECORDS: Nsid = nsid!("org.beet.records.syncRecords");
 	/// The method writing a file of the package as its author's commit
 	/// ([`FileCommit`]), answered by its source launch alone.
 	pub const COMMIT_FILE: Nsid = nsid!("org.beet.records.commitFile");
@@ -461,6 +474,9 @@ impl RecordsClient {
 		reply.record.xok()
 	}
 
+	/// The account this client's calls go through, `None` for anyone's.
+	pub fn account(&self) -> Option<&Did> { self.account.as_ref() }
+
 	/// Who the package's server knows this client's calls of `collection`
 	/// by: the account it answered, else the one the calls go through.
 	pub fn caller(&self, collection: &Nsid) -> Caller {
@@ -607,6 +623,43 @@ impl RecordsClient {
 			.await?;
 		self.learn(collection, reply.member, [(key, reply.record.as_ref())]);
 		reply.record.xok()
+	}
+
+	/// Tell the account's runtime what this device changed, answering what
+	/// changed there since it last asked ([`RuntimeRecords::sync`]).
+	///
+	/// ## Errors
+	/// Errors where the client is no account's, and where the runtime cannot
+	/// be reached or refuses the call.
+	pub async fn sync_records(
+		&self,
+		request: &RuntimeSyncRequest,
+	) -> Result<RuntimeSyncReply> {
+		self.exchange(
+			Request::post(self.url(&Self::SYNC_RECORDS))
+				.with_body(MediaType::Json.serialize(request)?)
+				.with_content_type(MediaType::Json)
+				.with_accept(MediaType::Json),
+		)
+		.await?
+		.json::<RuntimeSyncReply>()
+		.await
+	}
+
+	/// Call `method`, one of the package's own xrpc methods beside the
+	/// records', ie an account's action (`PartitionAction::Account`), with
+	/// `body` as json.
+	///
+	/// ## Errors
+	/// Errors where the package cannot be reached or refuses the call.
+	pub async fn call(&self, method: &Nsid, body: &Value) -> Result<Response> {
+		self.exchange(
+			Request::post(self.url(method))
+				.with_body(MediaType::Json.serialize(body)?)
+				.with_content_type(MediaType::Json)
+				.with_accept(MediaType::Json),
+		)
+		.await
 	}
 
 	/// Write `commit`'s document as a file of the package, its author's
@@ -835,5 +888,33 @@ mod test {
 			.unwrap()
 			.author
 			.xpect_eq(Some(did()));
+	}
+
+	/// What a package shows everyone is read as anyone does where its user
+	/// was asked for no reading of its records, their own calls still theirs.
+	///
+	/// REGRESSION: a page of a package keeping its users' records with its
+	/// runtime, and sharing none, read its package's patches as its user, which
+	/// their PDS refused to send.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn reads_as_anyone_what_it_may_not_as_itself() {
+		let host = TestPds::spawn(did()).await;
+		let session = host.login().await;
+		let service = RecordsClient::service("beetmania.beet.org");
+		let origin = OriginRecords::new(
+			RecordsClient::http("http://localhost:1/xrpc").unwrap(),
+		)
+		.with_service(service.clone());
+		for (method, reads) in [
+			(RecordsClient::SYNC_RECORDS, false),
+			(RecordsClient::LIST_RECORDS, true),
+		] {
+			let scope = AtprotoOAuth::rpc_scope(&method, &service);
+			let account = Pds::new(host.xrpc(&session).with_granted(scope));
+			let (store, client) = origin.account(&account);
+			client.account().xpect_eq(Some(&did()));
+			store.same(origin.store()).xpect_eq(!reads);
+			origin.forget_accounts();
+		}
 	}
 }

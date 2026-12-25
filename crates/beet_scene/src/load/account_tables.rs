@@ -77,8 +77,9 @@ impl AccountTables {
 					.map(|tables| tables.0.clone()),
 			)
 		});
-		let account =
-			did.map(|did| visitor.partition(Self::partition_id(&did)));
+		let account = did.map(|did| {
+			PartitionId::of_account(&did).and_then(|id| visitor.partition(id))
+		});
 		match account {
 			Some(Ok(local)) if entity.contains::<HomeTableStore>() => {
 				let (account, writes) = TableWrites::of(local.clone());
@@ -128,27 +129,55 @@ impl AccountTables {
 		}
 	}
 
-	/// The partition `did`'s records are kept in, the one character of a did
-	/// no partition's name has spelled by one no did has.
-	fn partition_id(did: &Did) -> String { did.as_str().replace('%', "~") }
-
 	/// Move the rows of `visitor` to `account`, answering whether any was,
 	/// one the account holds another version of left where it is.
 	pub(crate) async fn bring(
 		visitor: &TableStore,
 		account: &TableStore,
 	) -> Result<bool> {
+		let synced = LayerSync::tables();
 		let mut is_moved = false;
-		for table in visitor.tables().await? {
+		// what a visitor last synced says nothing of an account's sync, and
+		// kept would read the rows moved as rows removed
+		#[cfg(feature = "json")]
+		let kept = RuntimeSync::tables();
+		#[cfg(not(feature = "json"))]
+		let kept: [SmolStr; 0] = [];
+		// a seed's mark says its every record is there, so it moves after them
+		let mut tables = visitor.tables().await?;
+		tables.sort_by_key(|table| {
+			table.as_str() == SeededMark::COLLECTION.as_str()
+		});
+		for table in tables {
+			if kept.contains(&table) {
+				continue;
+			}
 			for row in visitor.scan_all(table.as_str(), default()).await? {
 				let (key, cid) = (row.key().clone(), row.cid().clone());
-				// what a visitor last synced says nothing of an account's sync,
-				// and kept would read the rows moved as rows removed
-				if table != LayerSync::BASE {
-					match account
-						.put(table.as_str(), row, Precondition::Absent)
-						.await
+				let mut gone = vec![TableWrite::Remove {
+					table: table.clone().into(),
+					key: key.clone(),
+					precondition: Precondition::Matches(cid.clone()),
+				}];
+				if !synced.contains(&table) {
+					let mut brought = vec![TableWrite::Put {
+						table: table.clone().into(),
+						row: row.clone(),
+						precondition: Precondition::Absent,
+					}];
+					// with what its runtime has yet to hear of it, so a sync
+					// begun meanwhile never takes it for one it had
+					#[cfg(feature = "json")]
 					{
+						brought.extend(
+							RuntimeSync::handed_over(
+								visitor, account, &table, &row,
+							)
+							.await?,
+						);
+						gone.extend(RuntimeSync::forgotten(&table, &key));
+					}
+					match account.apply(brought).await {
 						Ok(_) => is_moved = true,
 						Err(err) if TableError::is_conflict(&err) => {
 							let held = account
@@ -162,10 +191,7 @@ impl AccountTables {
 					}
 				}
 				// another tab signed in at once may have taken it already
-				match visitor
-					.remove(table.as_str(), key, Precondition::Matches(cid))
-					.await
-				{
+				match visitor.apply(gone).await {
 					Err(err) if !TableError::is_conflict(&err) => {
 						return Err(err);
 					}
@@ -234,6 +260,128 @@ mod test {
 			.xpect_false();
 	}
 
+	/// What a visitor made of a collection its runtime keeps is their
+	/// account's to tell the runtime of, and the visitor's no longer.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn brings_what_a_runtime_has_yet_to_hear() {
+		let visitor = store();
+		let account = visitor
+			.partition("did:plc:xfhml5eyathkdgloyiresv4d")
+			.unwrap();
+		let note = Nsid::parse("org.beet.beetmania.note").unwrap();
+		let mut decl = CollectionDecl::table(
+			note.clone(),
+			RecordKeyKind::Any,
+			ValueSchema::Any,
+		);
+		decl.owner = Owner::User;
+		decl.kept = RecordsKept::Runtime;
+		Records::user(visitor.clone())
+			.with_collections(&Collections(vec![decl]))
+			.put(
+				&RecordId::named(note.clone(), Rkey::SELF),
+				value!({ "title": "plant" }),
+			)
+			.await
+			.unwrap();
+		AccountTables::bring(&visitor, &account)
+			.await
+			.unwrap()
+			.xpect_true();
+		for (store, count) in [(&visitor, 0), (&account, 1)] {
+			for table in [note.as_str(), "runtime-edits"] {
+				store
+					.scan_all(table, default())
+					.await
+					.unwrap()
+					.len()
+					.xpect_eq(count);
+			}
+		}
+	}
+
+	/// What a visitor made before the package's runtime kept its collection
+	/// reaches the runtime of an account that asked after it already.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	async fn brings_what_no_change_was_marked_of() {
+		let visitor = store();
+		let account = visitor
+			.partition("did:plc:xfhml5eyathkdgloyiresv4d")
+			.unwrap();
+		let note = Nsid::parse("org.beet.beetmania.note").unwrap();
+		let mut decl = CollectionDecl::table(
+			note.clone(),
+			RecordKeyKind::Any,
+			ValueSchema::Any,
+		);
+		decl.owner = Owner::User;
+		let id = RecordId::named(note, Rkey::SELF);
+		Records::user(visitor.clone())
+			.with_collections(&Collections(vec![decl.clone()]))
+			.put(&id, value!({ "title": "plant" }))
+			.await
+			.unwrap();
+
+		decl.kept = RecordsKept::Runtime;
+		let collections = Collections(vec![decl]);
+		let runtime = RuntimeRecords::new(store(), &collections);
+		let client = RecordsClient::new("runtime:test", move |request| {
+			let runtime = runtime.clone();
+			Box::pin(async move {
+				let bytes = request.into_parts().1.into_bytes().await?;
+				runtime
+					.sync(MediaType::Json.deserialize(&bytes)?)
+					.await?
+					.xmap(|reply| Response::with_json(&reply))
+			})
+		});
+		let records = Records::user(account.clone())
+			.with_collections(&collections)
+			.with_runtime(client);
+		records.sync_runtime().await.unwrap();
+		AccountTables::bring(&visitor, &account)
+			.await
+			.unwrap()
+			.xpect_true();
+		records
+			.sync_runtime()
+			.await
+			.unwrap()
+			.pushed
+			.len()
+			.xpect_eq(1);
+	}
+
+	/// A seed's mark is brought after the records it says are there, wherever
+	/// the bringing stops.
+	#[beet_core::test]
+	async fn brings_a_seeds_mark_last() {
+		const NOTE: &str = "social.beetmania.note";
+		let marks = SeededMark::COLLECTION;
+		for writes in 0..3 {
+			let (visitor, account) = (store(), store());
+			for (table, key) in
+				[(NOTE, "water"), (NOTE, "plant"), (marks.as_str(), NOTE)]
+			{
+				let record = value!({ "$type": table, "title": key });
+				let row = StoredRow::new(key, Row::from_value(record).unwrap())
+					.unwrap();
+				put(&visitor, table, row).await;
+			}
+			let stopping = TableStore::new(
+				FaultyTableStore::over(account.clone()).stop_after(writes),
+			);
+			AccountTables::bring(&visitor, &stopping).await.unwrap_err();
+			account
+				.scan_all(marks.as_str(), default())
+				.await
+				.unwrap()
+				.xpect_empty();
+		}
+	}
+
 	/// Every did names a partition, a port's escape included.
 	#[beet_core::test]
 	fn names_a_partition_of_any_did() {
@@ -242,9 +390,9 @@ mod test {
 			"did:web:127.0.0.1%3A8337",
 		] {
 			store()
-				.partition(AccountTables::partition_id(
-					&Did::parse(did).unwrap(),
-				))
+				.partition(
+					PartitionId::of_account(&Did::parse(did).unwrap()).unwrap(),
+				)
 				.unwrap();
 		}
 	}

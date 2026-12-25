@@ -2,6 +2,7 @@
 //! relay and the reference directory of dids, each on its fixed local port.
 //! `just test-pds-peers` builds and starts them (`tests/fixtures/pds_peers`)
 //! and runs these.
+use super::runtime_records_test;
 use crate::testing::ServedPds;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -81,7 +82,7 @@ async fn sign_in(served: &ServedPds, did: &Did) -> XrpcPds {
 }
 
 /// An account begun at Bluesky's PDS.
-async fn peer_account(name: &str) -> XrpcPds {
+pub(super) async fn peer_account(name: &str) -> XrpcPds {
 	Request::post(format!("{PEER}/xrpc/com.atproto.server.createAccount"))
 		.with_json_body(&value!({
 			"handle": (format!("{name}.peer.test")),
@@ -328,4 +329,169 @@ async fn moves_to_blueskys_and_back() {
 		.put_record(&notes(), note("home", value!({ "n": 2 })))
 		.await
 		.unwrap();
+}
+
+/// A runtime keeps the records of accounts whose PDS is Bluesky's as it does
+/// those of beet's, each reaching it through their own.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn their_accounts_keep_records_with_a_runtime() {
+	let (dir, store) = (TempDir::new_ws().unwrap(), BlobStore::temp());
+	let runtime = runtime_records_test::ServedRuntime::spawn(
+		runtime_records_test::document("notes"),
+		&store,
+		&dir,
+		resolver(),
+	)
+	.await;
+	runtime_records_test::suite(
+		&runtime.url,
+		&runtime.service,
+		&Pds::new(peer_account("keeper").await),
+		&Pds::new(peer_account("other-keeper").await),
+	)
+	.await;
+}
+
+/// Two devices changing one record of an account's space at once at
+/// Bluesky's PDS, which lets one's write replace the other's unread, both keep
+/// every change.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "needs the servers `just test-pds-peers` starts"]
+async fn devices_racing_in_a_space_keep_every_change() {
+	const ROUNDS: i64 = 12;
+	let field = |name: &str, schema: ValueSchema| {
+		NamedFieldSchema::new(name, schema).with_on_missing(OnMissing::Zero)
+	};
+	let mut decl = CollectionDecl::table(
+		notes(),
+		RecordKeyKind::Any,
+		ValueSchema::Struct(StructSchema {
+			fields: vec![
+				field("visits", ValueSchema::I64(default())),
+				field("laptop", ValueSchema::I64(default())),
+				field("phone", ValueSchema::I64(default())),
+			],
+			..default()
+		}),
+	);
+	decl.owner = Owner::User;
+	decl.grants.fields.insert("visits".into(), FieldGrants {
+		set: None,
+		increment: Some(vec![Grantee::Nobody]),
+		decrement: Some(vec![Grantee::Nobody]),
+	});
+	let space = Pds::new(peer_account("racer").await)
+		.package_space("todos")
+		.unwrap();
+	space.create_space().await.unwrap();
+	let upstream = FaultyTableStore::new(PdsTableStore::new(space.clone()));
+	let key = Rkey::parse("home").unwrap();
+	let read = async |store: &TableStore| match store
+		.get(notes().as_str(), key.as_str())
+		.await
+		.unwrap()
+	{
+		Some(row) => {
+			StoredRecord::from_row(key.clone(), row.into_row().into_json_form())
+				.unwrap()
+				.value
+		}
+		None => value!({ "visits": 0, "laptop": 0, "phone": 0 }),
+	};
+	let change = async |device: &TableStore, name: Option<&str>| {
+		let mut value = read(device).await;
+		let count = value["visits"].as_i64().unwrap();
+		value.insert("visits", count + 1).unwrap();
+		if let Some(name) = name {
+			let count = value[name].as_i64().unwrap();
+			value.insert(name, count + 1).unwrap();
+		}
+		let row = StoredRecord {
+			key: key.clone(),
+			value,
+			author: None,
+			labels: Vec::new(),
+		}
+		.into_row(&notes())
+		.unwrap();
+		device
+			.put(notes().as_str(), row, Precondition::Any)
+			.await
+			.unwrap();
+	};
+	let sync = |device: &TableStore| {
+		let sync =
+			LayerSync::new(device.clone(), TableStore::new(upstream.clone()))
+				.with_collection(decl.clone());
+		async move { sync.sync(&[notes().as_str().into()]).await.unwrap() }
+	};
+	let device = || TableStore::new(InMemoryTableStore::new());
+	let (laptop, phone) = (device(), device());
+	for round in 0..ROUNDS {
+		// and a third of the time to the very same content
+		let is_named = round % 3 != 2;
+		change(&laptop, is_named.then_some("laptop")).await;
+		change(&phone, is_named.then_some("phone")).await;
+		match round % 2 {
+			// however their requests fall
+			0 => {
+				async_ext::join_all([sync(&laptop), sync(&phone)]).await;
+			}
+			// one's write replacing the other's, every time
+			_ => {
+				let laptop = sync(&laptop);
+				upstream.race(async move {
+					laptop.await;
+				});
+				sync(&phone).await;
+			}
+		}
+	}
+	let mut quiet = 0;
+	while quiet < 2 {
+		quiet = 0;
+		for device in [&laptop, &phone] {
+			quiet += i32::from(sync(device).await.is_empty());
+		}
+	}
+	let every = value!({
+		"visits": (2 * ROUNDS),
+		"laptop": (ROUNDS * 2 / 3),
+		"phone": (ROUNDS * 2 / 3)
+	});
+	for store in [&laptop, &phone, &TableStore::new(upstream.clone())] {
+		read(store).await.xpect_eq(every.clone());
+	}
+	// a mark is removed once, a second device answering it refused whole, and
+	// a record another removed is not written back unread
+	let gone = Rkey::parse("gone").unwrap();
+	let replaced = Nsid::parse("org.beet.core.replaced").unwrap();
+	for write in [
+		RecordWrite::Delete {
+			collection: replaced.clone(),
+			rkey: gone.clone(),
+		},
+		RecordWrite::Update {
+			collection: replaced.clone(),
+			record: Rkeyed::new(
+				gone,
+				AtprotoValue::try_from(value!({ "place": "gone" }))
+					.unwrap()
+					.into_record(&replaced)
+					.unwrap(),
+			),
+		},
+	] {
+		space.apply_writes(vec![write]).await.unwrap_err();
+	}
+	// it was raced: a version was replaced unread, and marked
+	space
+		.list_repo_ops(None)
+		.await
+		.unwrap()
+		.ops
+		.iter()
+		.any(|op| op.collection.as_str() == "org.beet.core.replaced")
+		.xpect_true();
 }

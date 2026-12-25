@@ -988,6 +988,11 @@ pub(crate) mod test_package {
 		releaser.publish(&release.record, true).await.unwrap();
 	}
 
+	/// [`load`] `store` as the runtime's own package.
+	pub async fn load_own(world: &mut World, store: &BlobStore) -> Entity {
+		load_as(world, store, (Inert, PackageStore)).await
+	}
+
 	/// [`load`] a store of `files` as the runtime's own package, the one
 	/// reaching its package tables.
 	pub async fn load_own_files(

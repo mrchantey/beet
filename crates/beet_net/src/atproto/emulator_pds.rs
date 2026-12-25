@@ -680,8 +680,21 @@ impl EmulatorPds {
 		.xok()
 	}
 
-	async fn delete(&self, collection: Nsid, rkey: Rkey) -> Result {
+	async fn delete(
+		&self,
+		collection: Nsid,
+		rkey: Rkey,
+		precondition: Precondition,
+	) -> Result {
 		self.check_published(&collection).await?;
+		if precondition != Precondition::Any {
+			let found = self.get(&collection, &rkey).await?;
+			RecordConflict::check(
+				&precondition,
+				&self.uri(&collection, &rkey),
+				found.map(|entry| entry.cid).as_ref(),
+			)?;
+		}
 		let Some((change, dropped)) = self.remove(collection, rkey).await?
 		else {
 			return OK;
@@ -1373,9 +1386,12 @@ impl PdsProvider for EmulatorPds {
 		&self,
 		collection: Nsid,
 		rkey: Rkey,
+		precondition: Precondition,
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		Box::pin(async move { this.delete(collection, rkey).await })
+		Box::pin(
+			async move { this.delete(collection, rkey, precondition).await },
+		)
 	}
 
 	fn list_records(

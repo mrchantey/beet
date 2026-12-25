@@ -58,8 +58,21 @@ pub(super) struct RecordReads(u64);
 
 impl RecordReads {
 	/// Begin a read of the record on `entity`, overtaking any in flight, its
-	/// surface held until it lands ([`Loading::hold`]).
+	/// surface held until it lands ([`Loading::hold`]). What the record shows
+	/// is set aside, so it shows its default until then, while an edit not yet
+	/// stored, made before it was ever read or since its last read began, is
+	/// laid over what is read.
 	pub(super) fn begin(entity: &mut EntityWorldMut) -> Self {
+		if let Some(mut layered) = entity.get_mut::<LayeredRecord>()
+			&& core::mem::take(&mut layered.loaded)
+		{
+			let default =
+				entity.get::<RecordDefault>().cloned().unwrap_or_default().0;
+			if let Some(mut record) = entity.get_mut::<Record>() {
+				// no edit, so nothing writes it
+				record.bypass_change_detection().value = default;
+			}
+		}
 		let read = Self(entity.get::<Self>().map_or(0, |reads| reads.0 + 1));
 		entity.insert(read);
 		Loading::hold::<LayeredRecord>(entity);
@@ -172,40 +185,27 @@ impl LayeredRecord {
 	/// Name the inline record on `entity` by its place, and read what is
 	/// stored over its default where its user's records are stored.
 	pub(super) fn place(world: &mut World, entity: Entity) {
-		let Some(id) = Self::inline_id(world, entity) else {
-			return;
-		};
-		let RecordId::Inline { scene, .. } = &id else {
-			return;
-		};
-		let scene = scene.clone();
-		// naming it is no edit, so nothing bound to it syncs again
-		match world.get_mut::<Record>(entity) {
-			Some(mut record) => {
-				record.bypass_change_detection().id = Some(id.clone())
+		let Some((id, records)) = Self::placement(world, entity) else {
+			// a read this ends the wait for has nowhere to land either
+			if let Ok(mut entity) = world.get_entity_mut(entity) {
+				Loading::release::<LayeredRecord>(&mut entity);
 			}
-			None => return,
-		}
-		let Some(records) =
-			world.with_state::<RecordsQuery, _>(|query| query.of(entity))
-		else {
 			return;
 		};
-		if records.in_memory(&id) {
-			return;
+		if let RecordId::Inline { scene, .. } = &id {
+			world
+				.resource_mut::<RecordOrphans>()
+				.recheck(scene.clone(), &records);
 		}
-		world
-			.resource_mut::<RecordOrphans>()
-			.recheck(scene, &records);
 		// its surface's first paint waits for the read, past a seed file's
 		// own clear, so a server never paints the default under an edit
 		let mut entity_mut = world.entity_mut(entity);
+		let reading = RecordReads::begin(&mut entity_mut);
 		entity_mut.insert(Self {
 			records: records.clone(),
 			loaded: false,
 			stored: None,
 		});
-		let reading = RecordReads::begin(&mut entity_mut);
 		entity_mut.run_async_local(
 			async move |entity: AsyncEntity| -> Result {
 				let read = async {
@@ -237,10 +237,26 @@ impl LayeredRecord {
 		);
 	}
 
-	/// Read the record on `entity` again from its layers, inline or named.
-	/// What it shows is set aside first, so it shows what they hold, unless
-	/// its read failed: an edit made meanwhile was never sent, and is laid
-	/// over what is read.
+	/// The id the inline record on `entity` is named by, now that it is, and
+	/// the records storing it, `None` where it has no place or nothing stores
+	/// it.
+	fn placement(
+		world: &mut World,
+		entity: Entity,
+	) -> Option<(RecordId, Records)> {
+		let id = Self::inline_id(world, entity)?;
+		// naming it is no edit, so nothing bound to it syncs again
+		world
+			.get_mut::<Record>(entity)?
+			.bypass_change_detection()
+			.id = Some(id.clone());
+		let records =
+			world.with_state::<RecordsQuery, _>(|query| query.of(entity))?;
+		(!records.in_memory(&id)).then_some((id, records))
+	}
+
+	/// Read the record on `entity` again from its layers, inline or named, so
+	/// it shows what they hold ([`RecordReads::begin`]).
 	pub(super) fn read_again(world: &mut World, entity: Entity) {
 		let Some(id) = world
 			.get::<Record>(entity)
@@ -248,30 +264,7 @@ impl LayeredRecord {
 		else {
 			return;
 		};
-		if !world.entity(entity).contains::<RecordFailure>() {
-			Self::set_aside(world, entity);
-		}
-		Self::read(world, entity, id);
-	}
-
-	/// Show the record on `entity` at its default until it is read again. No
-	/// edit, so nothing stores it, nor anything shown meanwhile: it is not
-	/// loaded until the read lands, which lays an edit made since over what it
-	/// read and stores that.
-	pub(super) fn set_aside(world: &mut World, entity: Entity) {
-		let Some(default) = world.get::<RecordDefault>(entity).cloned() else {
-			return;
-		};
-		if let Some(mut record) = world.get_mut::<Record>(entity) {
-			record.bypass_change_detection().value = default.0;
-		}
-		if let Some(mut layered) = world.get_mut::<Self>(entity) {
-			layered.loaded = false;
-		}
-	}
-
-	/// Read the record `id` on `entity` from its layers.
-	pub(super) fn read(world: &mut World, entity: Entity, id: RecordId) {
+		RecordReads::begin(&mut world.entity_mut(entity));
 		match id {
 			RecordId::Inline { .. } => Self::place(world, entity),
 			RecordId::Named { .. } => {
@@ -382,10 +375,12 @@ impl LayeredRecord {
 			return;
 		};
 		// a write still on its way is newer than what the store answered
-		let read = world
-			.resource::<RecordWrites>()
-			.latest(id, &layered.records)
-			.unwrap_or(read);
+		let records = layered.records.clone();
+		let mut writes = world.resource_mut::<RecordWrites>();
+		let read = writes.latest(id, &records).unwrap_or(read);
+		// and one that failed is no part of it, so what is written next
+		// changes what was read now
+		writes.forget_failed(id, &records);
 		let default = world
 			.get::<RecordDefault>(entity)
 			.cloned()
@@ -396,25 +391,31 @@ impl LayeredRecord {
 		let Some(mut record) = entity.get_mut::<Record>() else {
 			return;
 		};
-		let set = record.value.diff(&default);
-		let mut value = default;
+		let shown = record.value.clone();
+		let set = shown.diff(&default);
+		let mut unset = default.clone();
 		for over in read.iter().cloned() {
-			value.merge(over);
+			unset.merge(over);
 		}
-		// what is stored before the edits made meanwhile, which a draft holds
-		// whole
-		let unset = value.clone();
-		if let Some(set) = set {
-			value.merge(set);
-		}
+		// what is stored before the edits made meanwhile, which a draft and a
+		// named record hold whole
+		let value = match set {
+			Some(set) => records
+				.rebased(id, &default, &shown, &unset)
+				.unwrap_or_else(|| {
+					let mut value = unset.clone();
+					value.merge(set);
+					value
+				}),
+			None => unset.clone(),
+		};
 		record.value = value;
 		if let Some(mut layered) = entity.get_mut::<Self>() {
 			layered.loaded = true;
-			// a named record stores itself whole, so reading one is no write
-			// and an edit made meanwhile is
 			layered.stored = match id.is_inline() {
 				true if layered.in_draft(id) => unset.xsome(),
 				true => read,
+				// reading one is no write of it
 				false => Self::over(layered.stored.take(), unset).xsome(),
 			};
 		}
@@ -486,14 +487,14 @@ impl LayeredRecord {
 			if !layered.loaded || set == layered.stored {
 				continue;
 			}
-			layered.stored = set.clone();
+			let read = core::mem::replace(&mut layered.stored, set.clone());
 			let records = layered.records.clone();
 			let (entity, drafted) = (entity, layered.in_draft(&id));
 			commands.queue(move |world: &mut World| {
 				if drafted {
 					Self::mark_unsaved(world, entity, true);
 				}
-				RecordWrites::send(world, id, records, set)
+				RecordWrites::send(world, id, records, read, set)
 			});
 		}
 	}
@@ -504,13 +505,21 @@ impl LayeredRecord {
 /// none of them an entity's, so an edit outlives the page it was made on and
 /// a page built again meanwhile reads it ([`LayeredRecord`]).
 #[derive(Debug, Default, Resource)]
-pub struct RecordWrites(Vec<RecordWriting>);
+pub struct RecordWrites {
+	/// Those on their way.
+	writing: Vec<RecordWriting>,
+	/// Those whose last write failed, each what its page last knew to be
+	/// stored, so the next write of it sends what the last did not.
+	failed: Vec<(RecordId, Records, Option<Value>)>,
+}
 
 /// One record being stored.
 #[derive(Debug)]
 struct RecordWriting {
 	id: RecordId,
 	records: Records,
+	/// What its page last knew to be stored, which `set` changes.
+	read: Option<Value>,
 	/// What the record sets over its default, `None` to remove it.
 	set: Option<Value>,
 	/// Whether `set` has yet to be sent.
@@ -523,7 +532,7 @@ impl RecordWrites {
 		id: &RecordId,
 		records: &Records,
 	) -> Option<&mut RecordWriting> {
-		self.0
+		self.writing
 			.iter_mut()
 			.find(|write| write.id == *id && write.records.same_user(records))
 	}
@@ -535,40 +544,50 @@ impl RecordWrites {
 		id: &RecordId,
 		records: &Records,
 	) -> Option<Option<Value>> {
-		self.0
+		self.writing
 			.iter()
 			.find(|write| write.id == *id && write.records.same_user(records))
 			.map(|write| write.set.clone())
 	}
 
-	/// Store `set` as the record `id`, behind any write of it in flight.
+	/// Store `set` as the record `id`, last known to be stored as `read`,
+	/// behind any write of it in flight.
 	fn send(
 		world: &mut World,
 		id: RecordId,
 		records: Records,
+		read: Option<Value>,
 		set: Option<Value>,
 	) {
 		let mut writes = world.resource_mut::<Self>();
+		let read = writes.forget_failed(&id, &records).unwrap_or(read);
 		if let Some(write) = writes.find(&id, &records) {
+			if !write.waiting {
+				write.read = read;
+			}
 			write.set = set;
 			write.waiting = true;
 			return;
 		}
-		writes.0.push(RecordWriting {
+		writes.writing.push(RecordWriting {
 			id: id.clone(),
 			records: records.clone(),
+			read,
 			set,
 			waiting: true,
 		});
 		world.run_async_local(async move |world: AsyncWorld| {
-			while let Some(set) = Self::next(&world, &id, &records).await {
-				let stored = match set {
-					Some(set) => records.put(&id, set).await,
-					None => records.remove(&id).await,
-				};
+			while let Some((read, set)) =
+				Self::next(&world, &id, &records).await
+			{
+				let stored = records.change_from(&id, read.as_ref(), set).await;
 				if let Err(err) = stored {
+					let (id, records) = (id.clone(), records.clone());
 					world
 						.with(move |world: &mut World| {
+							world
+								.resource_mut::<Self>()
+								.keep_failed(id, records, read);
 							world.handle_command_error::<Self>(err)
 						})
 						.await;
@@ -577,22 +596,51 @@ impl RecordWrites {
 		});
 	}
 
+	/// Note that the record `id`, last known to be stored as `read`, is so
+	/// still.
+	fn keep_failed(
+		&mut self,
+		id: RecordId,
+		records: Records,
+		read: Option<Value>,
+	) {
+		match self.find(&id, &records) {
+			Some(write) if write.waiting => write.read = read,
+			_ => self.failed.push((id, records, read)),
+		}
+	}
+
+	/// Forget that the last write of `id` failed, answering what it is still
+	/// known to be stored as where it did.
+	fn forget_failed(
+		&mut self,
+		id: &RecordId,
+		records: &Records,
+	) -> Option<Option<Value>> {
+		self.failed
+			.extract_if(.., |(failed, by, _)| {
+				failed == id && by.same_user(records)
+			})
+			.last()
+			.map(|(.., read)| read)
+	}
+
 	/// Take the write of `id` waiting to be sent, forgetting the record once
 	/// none is.
 	async fn next(
 		world: &AsyncWorld,
 		id: &RecordId,
 		records: &Records,
-	) -> Option<Option<Value>> {
+	) -> Option<(Option<Value>, Option<Value>)> {
 		let (id, records) = (id.clone(), records.clone());
 		world
 			.with(move |world: &mut World| {
 				let mut writes = world.resource_mut::<Self>();
 				let write = writes.find(&id, &records)?;
 				if core::mem::take(&mut write.waiting) {
-					return Some(write.set.clone());
+					return Some((write.read.clone(), write.set.clone()));
 				}
-				writes.0.retain(|write| {
+				writes.writing.retain(|write| {
 					write.id != id || !write.records.same_user(&records)
 				});
 				None
@@ -1461,6 +1509,31 @@ pub(super) mod test {
 		stored_value(&device, ROOT)
 			.await
 			.xpect_eq(Some(value!({ "count": 9, "other": 4 })));
+	}
+
+	/// A record whose store goes as it is read again is waited for no longer.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_store_gone_mid_read_is_not_waited_for() {
+		let slow = FaultyTableStore::new(Device::default().0);
+		let mut world = try_boot(
+			&[("main.bsx", COUNTER)],
+			(UserTableStore, TableStore::new(slow.clone())),
+		)
+		.await
+		.unwrap();
+		let root = layered(&mut world, ROOT);
+		let held = slow.hold();
+		LayeredRecord::read_again(&mut world, root);
+		world.get::<Loading>(root).xpect_some();
+		let user = world
+			.query_filtered::<Entity, With<UserTableStore>>()
+			.single(&world)
+			.unwrap();
+		world.entity_mut(user).remove::<UserTableStore>();
+		LayeredRecord::read_again(&mut world, root);
+		drop(held);
+		settle(&mut world).await;
+		world.get::<Loading>(root).xpect_none();
 	}
 
 	/// An edit outlives the page it was made on, as a click then a

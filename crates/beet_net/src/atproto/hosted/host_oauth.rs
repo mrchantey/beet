@@ -587,7 +587,7 @@ impl PdsHost {
 				thumbprint,
 				client_key: app.key.clone(),
 			},
-			row.proven.approver.clone(),
+			&row.proven,
 			now,
 		)?;
 		// spent before the sign in is made, so only one redeemer makes one

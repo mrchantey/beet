@@ -359,4 +359,34 @@ mod test {
 			.unwrap()
 			.xpect_eq(42);
 	}
+
+	/// A wake queues its task and never polls it, so what wakes a call may
+	/// hold a lock the call takes, even once the call's world is gone. Here
+	/// rather than in `beet_core`, whose suite runs the multithreaded pool
+	/// alone.
+	#[beet_core::test]
+	async fn a_wake_never_polls() {
+		use bevy::platform::sync::Arc;
+		use bevy::platform::sync::Mutex;
+		use core::task::Poll;
+		use core::task::Waker;
+
+		let world = AsyncPlugin::world();
+		let spawner = world.resource::<AsyncSpawner>().clone();
+		drop(world);
+		let polls = Arc::new(Mutex::new(Vec::<Waker>::new()));
+		let polled = polls.clone();
+		spawner
+			.spawn_local(core::future::poll_fn(move |cx| {
+				polled.lock().unwrap().push(cx.waker().clone());
+				Poll::<()>::Pending
+			}))
+			.detach();
+		while polls.lock().unwrap().is_empty() {
+			async_ext::yield_now().await;
+		}
+		let waker = polls.lock().unwrap()[0].clone();
+		waker.wake();
+		polls.lock().unwrap().len().xpect_eq(1);
+	}
 }

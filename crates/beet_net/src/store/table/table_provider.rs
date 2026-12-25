@@ -32,9 +32,11 @@ use serde::Serialize;
 /// `XrpcPds` writes a record; [`remove_row`](Self::remove_row) is
 /// `deleteRecord` with `swapRecord`; [`scan_rows`](Self::scan_rows) is
 /// `listRecords` with its cursor and `reverse`, end bounds applied client
-/// side. [`apply`](Self::apply) is `applyWrites` guarded by `swapCommit`
-/// after reading the records its preconditions name, stricter than per-row
-/// and still correct. A PDS has no secondary indexes and refuses them.
+/// side. [`apply`](Self::apply) reads the records its preconditions name and
+/// is one `applyWrites`, which has no precondition of its own. So another of
+/// the account's writers may come between, there and in a space at a host
+/// ignoring `swapRecord`, which [`write_log`](Self::write_log) tells of. A PDS
+/// has no secondary indexes and refuses them.
 pub trait TableProvider: StoreBackend {
 	/// Returns a boxed clone of this provider for type erasure.
 	fn box_clone_table(&self) -> Box<dyn TableProvider>;
@@ -167,6 +169,16 @@ pub trait TableProvider: StoreBackend {
 	/// moved away comes back. A store kept nowhere else has nothing to take.
 	fn take(&self) -> SendBoxedFuture<Result> { Box::pin(async { OK }) }
 
+	/// The log of what was written here, for a store one of whose
+	/// preconditions another writer may slip past, so what a write replaced
+	/// is learned after it ([`LayerSync`]). `None` for one that checks each as
+	/// it writes, as most do.
+	fn write_log(&self) -> Option<Box<dyn TableWriteLog>> { None }
+
+	/// Whether each table is a collection of records named by its [`Nsid`], so
+	/// one kept beside them for a device's own sake has no place here.
+	fn is_records_only(&self) -> bool { false }
+
 	/// Whether `event` is of a blob these tables are kept in, which a watcher
 	/// of the blob store around them does not take for content. None for a
 	/// backend keeping no blobs.
@@ -188,6 +200,36 @@ pub trait TableProvider: StoreBackend {
 		let refusal = TableError::unsupported(self, Capability::Indexes);
 		Box::pin(async move { Err(refusal.into()) })
 	}
+}
+
+/// What was written to a store, each write naming the version it replaced
+/// ([`TableProvider::write_log`]).
+pub trait TableWriteLog: 'static + Send + Sync {
+	/// The place the log has come to, empty where nothing was ever written.
+	fn place(&self) -> SendBoxedFuture<Result<SmolStr>>;
+
+	/// Every write after `place`, the oldest first. A store may have dropped
+	/// the oldest of them.
+	fn since(
+		&self,
+		place: SmolStr,
+	) -> SendBoxedFuture<Result<Vec<LoggedTableWrite>>>;
+}
+
+/// One write of a [`TableWriteLog`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoggedTableWrite {
+	/// Its place in the log, each after the last as text, one batch sharing
+	/// one.
+	pub place: SmolStr,
+	/// The table written.
+	pub table: SmolStr,
+	/// The key written.
+	pub key: TableKey,
+	/// The version it left, `None` for a removal.
+	pub cid: Option<Cid>,
+	/// The version it replaced, `None` where there was none.
+	pub replaced: Option<Cid>,
 }
 
 /// An optional capability a table backend may lack, asked of it with
@@ -418,6 +460,23 @@ impl PartitionId {
 		Self(text.into()).xok()
 	}
 
+	/// The partition named for the account `did`, the one character of a did
+	/// no partition's name has spelled by one no did has.
+	///
+	/// ## Errors
+	/// Errors where the did is longer than a name may be.
+	pub fn of_account(did: &Did) -> Result<Self> {
+		Self::parse(&did.as_str().replace('%', "~"))
+	}
+
+	/// The account `segment` of this partition's name names
+	/// ([`of_account`](Self::of_account)).
+	pub(crate) fn account_segment(&self, segment: &str) -> Result<Did> {
+		Did::parse(&segment.replace('~', "%")).map_err(|err| {
+			bevyhow!("the partition `{self}` names no account: {err}")
+		})
+	}
+
 	/// This partition's child `id`.
 	pub fn join(&self, id: &PartitionId) -> Self {
 		Self(format!("{}/{}", self.0, id.0).into())
@@ -630,15 +689,11 @@ pub enum TableWrite {
 }
 
 impl TableWrite {
-	/// This write, whatever the row there now is.
-	#[cfg(feature = "sqlite")]
-	pub(crate) fn unconditional(mut self) -> Self {
-		match &mut self {
-			Self::Put { precondition, .. }
-			| Self::Remove { precondition, .. } => {
-				*precondition = Precondition::Any;
-			}
-		}
+	/// This write, landing only over what `over` holds of.
+	pub(crate) fn over(mut self, over: Precondition) -> Self {
+		let (Self::Put { precondition, .. }
+		| Self::Remove { precondition, .. }) = &mut self;
+		*precondition = over;
 		self
 	}
 

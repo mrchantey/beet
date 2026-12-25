@@ -14,7 +14,8 @@ pub(crate) struct SpaceVerbs;
 enum SpaceOp {
 	/// [`Records::reset`].
 	Reset,
-	/// [`Records::sync`].
+	/// [`Records::sync`], and [`Records::sync_runtime`] where the package's
+	/// runtime keeps any of the user's records.
 	Sync,
 }
 
@@ -50,20 +51,37 @@ impl SpaceVerbs {
 				)));
 			};
 			entity.run_async_local(async move |entity: AsyncEntity| {
-				let outcome = async {
+				let outcome: Result = async {
 					let records =
 						PackageCollections::of(&entity).await?.records;
+					let mut refused = Vec::new();
 					match op {
 						SpaceOp::Reset => records.reset().await?,
 						SpaceOp::Sync => {
-							let report = records.sync().await?;
-							debug!("synced the user's space: {report:?}");
+							let has_runtime = records.has_runtime_records();
+							if records.is_space_synced() || !has_runtime {
+								let report = records.sync().await?;
+								debug!("synced the user's space: {report:?}");
+								refused = report.refused;
+							}
+							if has_runtime {
+								let report = records.sync_runtime().await?;
+								debug!("synced with the runtime: {report:?}");
+							}
 						}
 					}
-					entity.world().with(Self::read_again).await;
-					OK
+					match refused.first() {
+						Some((table, key, reason)) => bevybail!(
+							"{} records were not synced, `{table}/{key}` \
+							 among them: {reason}",
+							refused.len()
+						),
+						None => OK,
+					}
 				}
 				.await;
+				// one that failed may have moved some of it
+				entity.world().with(Self::read_again).await;
 				reply.signal(outcome);
 			});
 		});
@@ -71,9 +89,10 @@ impl SpaceVerbs {
 
 	/// Read every layer, list and record shown again from what is stored,
 	/// for a change made around them: each list's rows cloned afresh, each
-	/// bound record read over its default, no edit of it kept, since what
-	/// is stored now holds every edit made before.
+	/// bound record read over its default ([`LayeredRecord::read_again`]).
 	pub(crate) fn read_again(world: &mut World) {
+		// an edit made since the last run is no part of what is stored yet
+		world.run_system_cached(LayeredRecord::store_changed).ok();
 		SceneLayers::refresh(world);
 		let rows = world
 			.query_filtered::<Entity, With<RecordRow>>()
@@ -94,19 +113,13 @@ impl SpaceVerbs {
 		let bound = world
 			.query::<(Entity, &Record, Has<LayeredRecord>)>()
 			.iter(world)
-			.filter_map(|(entity, record, is_layered)| {
-				let id = record.id.clone()?;
-				(is_layered || matches!(id, RecordId::Named { .. }))
-					.then_some((entity, id, is_layered))
+			.filter(|(_, record, is_layered)| {
+				*is_layered || matches!(record.id, Some(RecordId::Named { .. }))
 			})
+			.map(|(entity, ..)| entity)
 			.collect::<Vec<_>>();
-		for (entity, id, is_layered) in bound {
-			// what one never loaded holds was never sent, and is laid over
-			// what is read
-			if is_layered {
-				LayeredRecord::set_aside(world, entity);
-			}
-			LayeredRecord::read(world, entity, id);
+		for entity in bound {
+			LayeredRecord::read_again(world, entity);
 		}
 	}
 }
@@ -235,6 +248,185 @@ mod test {
 		run(&mut second, ResetSpace::new).await.unwrap();
 		titles(&mut second).xpect_eq(vec!["plant"]);
 		count(&mut second).xpect_eq(0);
+	}
+
+	/// While a sync has what is shown read again, a page stores nothing of
+	/// it, its defaults least of all, and keeps an edit made as it began.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_read_again_stores_no_default() {
+		let main = r#"<main>
+	<Collection name="org.beet.beetmania.look" key="literal:self">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<p {Record{id:"org.beet.beetmania.look"}}>{$record:title}</p>
+</main>"#;
+		let id = RecordId::named(
+			Nsid::parse("org.beet.beetmania.look").unwrap(),
+			Rkey::SELF,
+		);
+		let device = FaultyTableStore::new(InMemoryTableStore::new());
+		let records = Records::user(TableStore::new(device.clone()))
+			.with_collection(
+				Nsid::parse("org.beet.beetmania.look").unwrap(),
+				Owner::User,
+			);
+		let stored = value!({ "title": "beans", "done": true });
+		records.put(&id, stored).await.unwrap();
+		let mut world = try_boot(
+			&[("main.bsx", main)],
+			(UserTableStore, TableStore::new(device.clone())),
+		)
+		.await
+		.unwrap();
+		let entity =
+			world.query_filtered_once::<Entity, With<LayeredRecord>>()[0];
+		let expected = value!({ "title": "plant", "done": true });
+		world
+			.get_mut::<Record>(entity)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("title")], "plant")
+			.unwrap();
+		let held = device.hold();
+		SpaceVerbs::read_again(&mut world);
+		for _ in 0..4 {
+			world.update_local();
+		}
+		drop(held);
+		settle(&mut world).await;
+		world
+			.get::<Record>(entity)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(expected.clone());
+		records.stored(&id).await.unwrap().xpect_eq(Some(expected));
+	}
+
+	/// A page showing one look, counting its likes.
+	const LOOK: &str = r#"<main>
+	<Collection name="org.beet.beetmania.look" key="literal:self">
+		<StringField name="title"/>
+		<CounterField name="likes"/>
+	</Collection>
+	<p {Record{id:"org.beet.beetmania.look"}}>{$record:title}</p>
+</main>"#;
+
+	/// The look on `device`, stored as `value`, shown by a page.
+	async fn boot_look(
+		device: &FaultyTableStore,
+		value: Value,
+	) -> (Records, RecordId, World, Entity) {
+		let look = Nsid::parse("org.beet.beetmania.look").unwrap();
+		let id = RecordId::named(look.clone(), Rkey::SELF);
+		let records = Records::user(TableStore::new(device.clone()))
+			.with_collection(look, Owner::User);
+		records.put(&id, value).await.unwrap();
+		let mut world = try_boot(
+			&[("main.bsx", LOOK)],
+			(UserTableStore, TableStore::new(device.clone())),
+		)
+		.await
+		.unwrap();
+		let entity =
+			world.query_filtered_once::<Entity, With<LayeredRecord>>()[0];
+		(records, id, world, entity)
+	}
+
+	/// One more like and a title, as a user makes them.
+	fn like(world: &mut World, entity: Entity, title: &str) {
+		let value = &mut world.get_mut::<Record>(entity).unwrap().value;
+		let likes = value["likes"].as_i64().unwrap();
+		value
+			.set_path(&[FieldSegment::key("likes")], likes + 1)
+			.unwrap();
+		value
+			.set_path(&[FieldSegment::key("title")], title)
+			.unwrap();
+	}
+
+	/// An edit made while its record is read again is stored, a like of it
+	/// one more than what is there.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_edit_made_as_its_record_is_read_is_stored() {
+		let device = FaultyTableStore::new(InMemoryTableStore::new());
+		let (records, id, mut world, entity) =
+			boot_look(&device, value!({ "title": "beans", "likes": 5 })).await;
+		let held = device.hold();
+		SpaceVerbs::read_again(&mut world);
+		world.update_local();
+		like(&mut world, entity, "plant");
+		world.update_local();
+		drop(held);
+		settle(&mut world).await;
+		let expected = value!({ "title": "plant", "likes": 6 });
+		world
+			.get::<Record>(entity)
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(expected.clone());
+		records.stored(&id).await.unwrap().xpect_eq(Some(expected));
+	}
+
+	/// A record read again while it is being read is laid over its default
+	/// once, with the edit made as the first read ran, whichever read lands
+	/// first.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_record_read_twice_at_once_counts_once() {
+		let device = FaultyTableStore::new(InMemoryTableStore::new());
+		let (records, id, mut world, entity) =
+			boot_look(&device, value!({ "title": "beans", "likes": 5 })).await;
+		for (is_edited, likes) in [(false, 5), (true, 6)] {
+			let held = device.hold();
+			SpaceVerbs::read_again(&mut world);
+			world.update_local();
+			if is_edited {
+				like(&mut world, entity, "beans");
+				world.update_local();
+			}
+			SpaceVerbs::read_again(&mut world);
+			world.update_local();
+			drop(held);
+			settle(&mut world).await;
+			let expected = value!({ "title": "beans", "likes": likes });
+			world
+				.get::<Record>(entity)
+				.unwrap()
+				.value
+				.clone()
+				.xpect_eq(expected.clone());
+			records.stored(&id).await.unwrap().xpect_eq(Some(expected));
+		}
+	}
+
+	/// A write that failed before a sync says nothing of what is written
+	/// after it, so a like another device made in between counts once.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_write_that_failed_counts_no_others_likes() {
+		let device = FaultyTableStore::new(InMemoryTableStore::new());
+		let (records, id, mut world, entity) =
+			boot_look(&device, value!({ "title": "beans", "likes": 0 })).await;
+		device.set_fault(TableOp::Apply, Some(TableFault::Unavailable));
+		like(&mut world, entity, "beans");
+		settle(&mut world).await;
+		RaisedErrors::take().len().xpect_eq(1);
+		device.set_fault(TableOp::Apply, None);
+		// another device's, as a sync lays them here
+		records
+			.put(&id, value!({ "title": "beans", "likes": 3 }))
+			.await
+			.unwrap();
+		SpaceVerbs::read_again(&mut world);
+		settle(&mut world).await;
+		like(&mut world, entity, "beans");
+		settle(&mut world).await;
+		records
+			.stored(&id)
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "title": "beans", "likes": 4 })));
 	}
 
 	/// A sync refused, the package's space syncing with nothing, answers its

@@ -301,8 +301,48 @@ pub struct ProvenSignIn {
 	pub did: Did,
 	/// Who they are: the account itself, or the one they are signed in as.
 	pub approver: SmolStr,
+	/// Every other account whose sign in this one rests on
+	/// ([`HostedSignIn::rests_on`]).
+	pub rests_on: BTreeSet<Did>,
 	/// What showed it.
 	pub proof: SignInProof,
+}
+
+impl ProvenSignIn {
+	/// `approver` let in to `did`, as `proof` showed.
+	pub fn new(did: Did, approver: Did, proof: SignInProof) -> Self {
+		Self {
+			approver: approver.as_str().into(),
+			rests_on: Some(approver)
+				.into_iter()
+				.filter(|approver| *approver != did)
+				.collect(),
+			did,
+			proof,
+		}
+	}
+
+	/// Whoever `did` is, on the word of whoever runs the host.
+	pub fn operator(did: Did) -> Self {
+		Self::new(did.clone(), did, SignInProof::Operator)
+	}
+}
+
+/// The accounts of this host that a sign in to one of them let someone in to
+/// ([`AccountsLogin`]), themselves or by way of another, kept before the sign
+/// in there is, so what it let in elsewhere is found as its own sign ins end.
+/// One that has ended since is named still.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+struct HostedApprovals {
+	/// The account that approves.
+	approver: Did,
+	/// Those it let someone in to.
+	accounts: BTreeSet<Did>,
+}
+
+impl TableStoreRow for HostedApprovals {
+	fn table_name() -> SmolStr { "pds_approvals".into() }
+	fn key(&self) -> TableKey { self.approver.as_str().into() }
 }
 
 /// What let a sign in be made. It has to stand still at the moment the sign
@@ -412,6 +452,9 @@ impl PdsHost {
 		sign_in: &HostedSignIn,
 		proof: &SignInProof,
 	) -> Result {
+		for approver in &sign_in.rests_on {
+			self.note_approval(approver, did).await?;
+		}
 		let account = self.account(did).await?;
 		let rows = account.rows();
 		ConflictRetry::default()
@@ -422,6 +465,30 @@ impl PdsHost {
 						.put_write(sign_in.clone(), Precondition::Absent)?,
 				);
 				rows.apply(writes).await
+			})
+			.await
+	}
+
+	/// Note that a sign in to `did` rests on one to `approver`.
+	async fn note_approval(&self, approver: &Did, did: &Did) -> Result {
+		let table = self.rows().table::<HostedApprovals>();
+		ConflictRetry::default()
+			.run(|| async {
+				let held = table.get_with_cid(approver.as_str()).await?;
+				let (mut row, precondition) = match held {
+					Some((row, cid)) => (row, Precondition::Matches(cid)),
+					None => (
+						HostedApprovals {
+							approver: approver.clone(),
+							accounts: default(),
+						},
+						Precondition::Absent,
+					),
+				};
+				if row.accounts.insert(did.clone()) {
+					table.put_if(row, precondition).await?;
+				}
+				OK
 			})
 			.await
 	}
@@ -528,10 +595,12 @@ impl PdsHost {
 			}
 		}
 		approval
-			.map(|approval| ProvenSignIn {
-				did: did.clone(),
-				approver: approval.approver.as_str().into(),
-				proof: SignInProof::Login(round),
+			.map(|approval| {
+				ProvenSignIn::new(
+					did.clone(),
+					approval.approver,
+					SignInProof::Login(round),
+				)
 			})
 			.xok()
 	}
@@ -580,11 +649,13 @@ impl PdsHost {
 		let rows = account.rows();
 		// in this order, each is kept only while the one before it stands
 		rows.table().put(login).await?;
-		self.end_sign_ins(did, kept).await?;
+		self.end_own_sign_ins(did, kept).await?;
 		let passwords = rows.table::<HostedAppPassword>();
 		for row in passwords.get_all().await? {
 			self.remove_app_password(did, &row.name).await?;
 		}
+		// last, being the one part that rests on other accounts' tables
+		self.end_approved(did).await?;
 		self.forget_tries(TryLimit::SIGN_IN, did.as_str()).await?;
 		match self.email(did).await?.address {
 			Some(address) => {
@@ -649,15 +720,34 @@ impl PdsHost {
 	}
 
 	/// End every sign in to `did` but `kept`, among them any that one of
-	/// them lets in as this is done.
+	/// them lets in as this is done, and every one to another account that
+	/// `did` [approved](Self::end_approved).
 	pub async fn end_sign_ins(&self, did: &Did, kept: Option<&str>) -> Result {
+		self.end_own_sign_ins(did, kept).await?;
+		self.end_approved(did).await
+	}
+
+	/// End every sign in to `did` but `kept`.
+	async fn end_own_sign_ins(&self, did: &Did, kept: Option<&str>) -> Result {
+		self.end_sign_ins_where(did, |sign_in| {
+			Some(sign_in.id.as_str()) != kept
+		})
+		.await
+	}
+
+	/// End every sign in to `did` that `is_ending`.
+	async fn end_sign_ins_where(
+		&self,
+		did: &Did,
+		is_ending: impl Fn(&HostedSignIn) -> bool,
+	) -> Result {
 		let account = self.account(did).await?;
 		let sign_ins = account.rows().table::<HostedSignIn>();
 		loop {
 			// each is kept only while what let it in stands, so with none
 			// left there can be no more
 			let mut ending = sign_ins.get_all().await?;
-			ending.retain(|sign_in| Some(sign_in.id.as_str()) != kept);
+			ending.retain(&is_ending);
 			if ending.is_empty() {
 				return OK;
 			}
@@ -665,6 +755,48 @@ impl PdsHost {
 				sign_ins.remove(sign_in.id.as_str()).await?;
 			}
 		}
+	}
+
+	/// End every sign in to another account of this host that rests on one to
+	/// `approver`, and each app password made by one: whoever was in as
+	/// `approver` may have made any of them. One account whose tables fail
+	/// keeps none of the others from it.
+	///
+	/// ## Errors
+	/// Errors where any account's sign ins may stand still.
+	pub(super) async fn end_approved(&self, approver: &Did) -> Result {
+		let row = self
+			.rows()
+			.table::<HostedApprovals>()
+			.get(approver.as_str())
+			.await?;
+		let mut ended = OK;
+		for did in row.into_iter().flat_map(|row| row.accounts) {
+			match self.end_resting_on(&did, approver).await {
+				// deleted since, and its sign ins with it
+				Err(err) if PdsRefusal::of(&err).is_some() => {}
+				Err(err) => ended = Err(err),
+				Ok(()) => {}
+			}
+		}
+		ended
+	}
+
+	/// End every sign in to `did` that rests on one to `approver`, and each
+	/// app password made by one.
+	async fn end_resting_on(&self, did: &Did, approver: &Did) -> Result {
+		self.end_sign_ins_where(did, |sign_in| {
+			sign_in.rests_on.contains(approver)
+		})
+		.await?;
+		let account = self.account(did).await?;
+		let passwords = account.rows().table::<HostedAppPassword>();
+		for password in passwords.get_all().await? {
+			if password.rests_on.contains(approver) {
+				self.remove_app_password(did, &password.name).await?;
+			}
+		}
+		OK
 	}
 
 	/// Count one more try of `limit` on `who`, before what is tried is.

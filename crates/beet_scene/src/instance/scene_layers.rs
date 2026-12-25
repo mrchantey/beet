@@ -150,34 +150,37 @@ impl SceneLayers {
 		Self::read_again(subject.world(), records).await
 	}
 
-	/// Write `value` as my home's record of `collection`, laid over every
-	/// component of its type ([`Records::put_home`]), then read it again.
+	/// Lay what `change` makes of the patch at `target` in the layer
+	/// `subject`'s writes land in ([`Records::change_patch`]), then read that
+	/// layer again.
 	///
 	/// ## Errors
 	/// Errors when nothing keeps `subject`'s records, and as the write
 	/// does.
-	pub async fn put_home(
+	pub async fn change_patch(
 		subject: &AsyncEntity,
-		collection: &Nsid,
-		value: Value,
+		target: &SceneAddress,
+		change: impl Fn(Option<PatchRecord>) -> Option<PatchRecord>,
 	) -> Result {
 		let records = Self::records(subject).await?;
-		records.put_home(collection, value).await?;
-		Self::read_home_again(subject.world(), collection.clone()).await;
-		OK
+		records.change_patch(target, change).await?;
+		Self::read_again(subject.world(), records).await
 	}
 
-	/// Remove my home's record of `collection`, then read it again.
+	/// Write what `change` makes of my home's record of `collection`, laid
+	/// over every component of its type ([`Records::change_home`]), then read
+	/// it again.
 	///
 	/// ## Errors
 	/// Errors when nothing keeps `subject`'s records, and as the write
 	/// does.
-	pub async fn remove_home(
+	pub async fn change_home(
 		subject: &AsyncEntity,
 		collection: &Nsid,
+		change: impl Fn(Option<Value>) -> Option<Value>,
 	) -> Result {
 		let records = Self::records(subject).await?;
-		records.remove_home(collection).await?;
+		records.change_home(collection, change).await?;
 		Self::read_home_again(subject.world(), collection.clone()).await;
 		OK
 	}
@@ -506,8 +509,14 @@ impl SceneLayers {
 	) -> Option<(Arc<Vec<LayerPatch>>, HashMap<Nsid, Value>)> {
 		let key = Self::key(records);
 		Self::ask_home(world, records, Self::home_collections(body, records));
+		// asking is no change of what is read, so nothing following the layers
+		// reads again for it
 		let mut layers = world.resource_mut::<Self>();
-		let read = layers.reads.entry(key.clone()).or_default();
+		let read = layers
+			.bypass_change_detection()
+			.reads
+			.entry(key.clone())
+			.or_default();
 		let ask_patches = read.patches.is_none() && !read.reading;
 		if ask_patches {
 			read.reading = true;
@@ -542,7 +551,12 @@ impl SceneLayers {
 	fn ask_home(world: &mut World, records: &Records, wanted: Vec<Nsid>) {
 		let key = Self::key(records);
 		let mut layers = world.get_resource_or_init::<Self>();
-		let read = layers.reads.entry(key.clone()).or_default();
+		// no change of what is read, as in `read_for`
+		let read = layers
+			.bypass_change_detection()
+			.reads
+			.entry(key.clone())
+			.or_default();
 		let ask = wanted
 			.into_iter()
 			.filter(|collection| {
@@ -1143,7 +1157,8 @@ pub(super) mod test {
 	/// laid.
 	///
 	/// REGRESSION: a page's settle ended with its layers still being read,
-	/// so it rendered what its package shows.
+	/// so it rendered what its package shows. One still reading them told
+	/// every list to read again each frame.
 	#[beet_core::test]
 	async fn a_settle_waits_for_the_layers() {
 		let device = InMemoryTableStore::new();
@@ -1182,6 +1197,13 @@ pub(super) mod test {
 			.unwrap();
 		world.update_local();
 		world.entity(root).contains::<Loading>().xpect_true();
+		// waiting for them moves nothing a list follows
+		let moved = world.resource_ref::<SceneLayers>().last_changed();
+		world.update_local();
+		world
+			.resource_ref::<SceneLayers>()
+			.last_changed()
+			.xpect_eq(moved);
 		drop(held);
 		world
 			.run_async_local_then(async move |world| {

@@ -119,5 +119,5 @@ A `<Runtime>` that writes no features holds what its package's documents name an
 `size_budget_kib` holds a runtime to a size, a browser's by what the wire carries, and `build-runtimes` refuses a build over it:
 
 ```html
-<Runtime name="counter" platform="browser" size_budget_kib=3750/>
+<Runtime name="counter" platform="browser" size_budget_kib=4096/>
 ```
