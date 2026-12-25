@@ -85,7 +85,6 @@ pub struct ChromePlugin;
 impl Plugin for ChromePlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(
-			ColorSchemeScript,
 			Footer,
 			Head,
 			Header,
@@ -106,14 +105,9 @@ impl Plugin for ChromePlugin {
 			ColorSchemeToggle,
 			Stylesheet,
 		)>();
-		// the scheme toggle shows the scheme set, and reaching for it boots a
-		// served page's runtime
-		app.register_type_data::<ColorSchemeToggle, ReflectNeedsRuntime>()
-			.add_systems(
-				Update,
-				super::SchemeToggle::label
-					.run_if(any_with_component::<super::SchemeToggle>),
-			);
+		// the scheme toggle is built from its type, so the type says what a page
+		// holding one needs
+		app.register_type_data::<ColorSchemeToggle, ReflectNeedsRuntime>();
 		// a baked `<Stylesheet/>` follows rules registered after it baked; gated on
 		// a sheet existing, as a sheet only bakes where the style resources are
 		// (a world without them, ie a bare markdown parse, has no `StyleQuery`).
@@ -137,9 +131,7 @@ impl Plugin for ChromePlugin {
 		// the theme a user set on another device or in another tab, worn as it
 		// arrives
 		#[cfg(feature = "scene")]
-		app.add_observer(super::SchemeToggle::follow)
-			.add_observer(super::SchemePin::follow)
-			.add_observer(crate::style::material::UserTheme::follow);
+		app.add_observer(crate::style::material::UserTheme::follow);
 		// register the `RenderConsole` rules into the global entity's rule set at build time, so
 		// `<Stylesheet>` emits them without coupling a generic widget to the material
 		// `classes` module (the line classes are set by `render_console.js`).

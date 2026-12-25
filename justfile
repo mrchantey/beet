@@ -767,7 +767,7 @@ test-beetmania-browser *args:
 
 _test-beetmania-browser *args:
 	just beetmania assets
-	cargo test --test beetmania_browser --features "router style markdown fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test beetmania_browser --features "router style markdown syntax_highlighting fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # The acceptance suites' feature set: both surfaces, a terminal and a tab.
 _surface-features := "router style json fs http_server tui tui_server scene compile testing webdriver"
@@ -814,8 +814,8 @@ test-site *args:
 
 # beet.org on both surfaces: build the site's runtime, then every shared case
 # in a terminal and in a tab booting it, beside the tab's own: the counter's
-# first paint adopted untouched, and every page swept for its loader, only the
-# counter shipping one. Borrows and derives the site's assets first (its
+# scripts run with no wasm, and every page swept for its loader, only the ones
+# booting a full runtime shipping one that runs. Borrows and derives the site's assets first (its
 # pages link them, and a missing one fails the run). Needs chromedriver + a
 # chromium on PATH, and `site/assets` hydrated (`just site-shared pull`).
 test-site-browser *args:
@@ -926,8 +926,9 @@ build-wasm-counter: (build-runtimes "tests/counter")
 # JavaScript engine, so the site's scripts run in the one engine its build
 # and its terminal run them in (see the `quickjs` comment in
 # crates/beet-cli/Cargo.toml), and `beet-sw`, its service worker answering a
-# returning user's pages. A deploy builds both with `<WasmRuntime/>`.
-build-wasm-site: (build-runtimes "site" "--name=beet-site") (build-runtimes "site" "--name=beet-sw")
+# returning user's pages, beside `beet-thin`, the script serving the pages that
+# only set values. A deploy builds each with `<WasmRuntime/>`.
+build-wasm-site: (build-runtimes "site" "--name=beet-site") (build-runtimes "site" "--name=beet-sw") (build-runtimes "site" "--name=beet-thin")
 
 # The service worker (`beet-sw`): the browser binary answering its origin's
 # navigations from the fork its tabs write, linking and rendering and never

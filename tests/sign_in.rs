@@ -553,12 +553,15 @@ async fn a_home_follows_its_person(driver: Driver) {
 	// each record of a home is shown as it lands, the theme's after the
 	// profile's
 	poll_ext::poll_async(async || {
-		let scheme = phone
-			.evaluate(&format!("localStorage.getItem('{}')", SchemePin::KEY))
+		let is_worn = phone
+			.evaluate(&format!(
+				"document.querySelector('.{}') !== null",
+				ColorScheme::DARK_CLASS.as_selector()
+			))
 			.await?;
-		Ok(match scheme.as_str() {
-			Ok("dark") => ControlFlow::Break(()),
-			_ => ControlFlow::Continue(()),
+		Ok(match is_worn.as_bool()? {
+			true => ControlFlow::Break(()),
+			false => ControlFlow::Continue(()),
 		})
 	})
 	.await

@@ -37,6 +37,17 @@ pub fn hidden() -> Rule {
 		.with_value(style::properties::DisplayProp, Display::None)
 }
 
+/// Hides each icon of a [`ColorSchemeToggle`] naming the scheme `keyword` but
+/// that scheme's.
+pub fn scheme_icon(keyword: &'static str) -> Rule {
+	Rule::new()
+		.with_selector(Selector::descendant(
+			Selector::attribute("data-color-scheme-toggle", Some(keyword.into())),
+			Selector::other_attribute("data-color-scheme-icon", keyword),
+		))
+		.with_value(style::properties::DisplayProp, Display::None)
+}
+
 /// Hides an element when printing (`@media print { display: none }`).
 ///
 /// Emitted by `Sidebar`/`Header`/`Footer` so chrome drops out of print output.

@@ -46,9 +46,9 @@
 //! `prefers-color-scheme` rule, but a browser rasterises its favicon once and
 //! holds it, so `<IconSet dark="assets/logo/logo-dark.svg"/>` names the drawing
 //! for a dark system too: written beside the set as `favicon-dark.svg` and
-//! linked as the svg link's `data-dark-href`, which the color scheme script
-//! (`ColorSchemeScript`) swaps in while the system is dark, a new url the
-//! browser fetches and draws afresh.
+//! linked beside it, each link's `media` naming the system's scheme it is for, so
+//! the browser swaps them as the system does, a new url it fetches and draws
+//! afresh.
 //!
 //! # Maskable
 //!
@@ -169,8 +169,8 @@ pub struct IconLink {
 	pub sizes: SmolStr,
 	/// The url the file serves at.
 	pub href: SmolStr,
-	/// The url of its twin for a dark system, the `dark` favicon.
-	pub dark_href: Option<SmolStr>,
+	/// The scheme of the system it is drawn for, `None` for any.
+	pub scheme: Option<ColorScheme>,
 }
 
 impl IconSet {
@@ -303,7 +303,7 @@ impl IconSet {
 			mime,
 			sizes: sizes.into(),
 			href: Self::href(&path),
-			dark_href: None,
+			scheme: None,
 		};
 		let mut links = vec![link(
 			"icon",
@@ -312,20 +312,25 @@ impl IconSet {
 			self.path(&Self::FAVICON_ICO)?,
 		)];
 		if self.favicon_source().is_some() {
-			links.push(IconLink {
-				dark_href: match self.dark_favicon_source() {
-					Some(_) => {
-						Some(Self::href(&self.path(&Self::FAVICON_DARK_SVG)?))
-					}
-					None => None,
-				},
-				..link(
-					"icon",
-					"image/svg+xml",
-					"any".into(),
-					self.path(&Self::FAVICON_SVG)?,
-				)
-			});
+			let svg = |scheme, path: &FwdPath| -> Result<IconLink> {
+				IconLink {
+					scheme,
+					..link(
+						"icon",
+						"image/svg+xml",
+						"any".into(),
+						self.path(path)?,
+					)
+				}
+				.xok()
+			};
+			match self.dark_favicon_source() {
+				Some(_) => links.extend([
+					svg(Some(ColorScheme::Light), &Self::FAVICON_SVG)?,
+					svg(Some(ColorScheme::Dark), &Self::FAVICON_DARK_SVG)?,
+				]),
+				None => links.push(svg(None, &Self::FAVICON_SVG)?),
+			}
 		}
 		links.push(link(
 			"apple-touch-icon",
@@ -1059,10 +1064,8 @@ mod test {
 		let links = icon_set.links().unwrap();
 		(links[0].mime, links[0].sizes.as_str())
 			.xpect_eq(("image/x-icon", "32x32"));
-		links[1]
-			.dark_href
-			.clone()
-			.xpect_eq(Some("/branding/favicon-dark.svg".into()));
+		(links[2].href.as_str(), links[2].scheme)
+			.xpect_eq(("/branding/favicon-dark.svg", Some(ColorScheme::Dark)));
 		// a changed dark drawing regenerates the set
 		store
 			.insert(&FwdPath::new(DARK).unwrap(), svg("#111"))

@@ -89,13 +89,14 @@ pub fn RouteHead(
 		.get(cx.route())
 		.is_ok_and(ScenePage::is_folder_index);
 	let (social_image, social_image_alt) = cards.preview(cx.route())?.unzip();
+	let pinned_scheme = ColorSchemeParams::of(cx.parts());
 	let records = standard_site
 		.links(cx.current_path())
 		.into_iter()
 		.map(|(rel, href)| rsx! { <link rel={rel} href={href}/> })
 		.collect::<Vec<_>>();
 	rsx! {
-		<Head omit_title=true meta=meta url=url omit_canonical=omit_canonical noindex=noindex listing=listing social_image=social_image social_image_alt=social_image_alt>
+		<Head omit_title=true pinned_scheme=pinned_scheme meta=meta url=url omit_canonical=omit_canonical noindex=noindex listing=listing social_image=social_image social_image_alt=social_image_alt>
 			<title>{title}</title>
 			{icons}
 			{records}
@@ -110,14 +111,16 @@ fn icon_links(icon_set: &IconSet) -> Result<impl Bundle> {
 		.links()?
 		.into_iter()
 		.map(|link| {
-			let dark = link.dark_href.map(|href| href.to_string());
+			let media = link.scheme.map(|scheme| {
+				format!("(prefers-color-scheme: {})", scheme.keyword())
+			});
 			rsx! {
 				<link
 					rel={link.rel}
 					type={link.mime}
 					sizes={link.sizes.to_string()}
 					href={link.href.to_string()}
-					{Attribute::bundle_option("data-dark-href", dark)}
+					{Attribute::bundle_option("media", media)}
 				/>
 			}
 		})
