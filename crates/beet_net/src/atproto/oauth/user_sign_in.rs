@@ -802,4 +802,91 @@ mod test {
 			.as_str()
 			.xpect_eq("https://beetmania.beet.org//elsewhere.example/");
 	}
+
+	/// A session granted the home lands it, a repo in a space of the
+	/// account's own server that two devices sync their copies with, a float
+	/// and a permission among them, and a session granted less lands none.
+	#[beet_core::test]
+	async fn lands_the_home_its_scope_grants() {
+		let scope = format!("{SCOPE} {}", AtprotoOAuth::HOME);
+		let (host, page, world) = page().await;
+		host.publish_client(OAuthPublic::metadata(SITE, "Beetmania", &scope));
+		let home = async |sign_in: &UserSignIn, scope: &str| {
+			let url = sign_in
+				.begin(HANDLE, scope, package(), "/todos")
+				.await
+				.unwrap();
+			let landed = TestPds::approve(url).await.unwrap().unwrap();
+			sign_in.finish(&landed).await.unwrap();
+			sign_in.restore(&world).await.unwrap();
+			world
+				.with(|world: &mut World| {
+					world.global_mut().get::<AccountHomeTables>().cloned()
+				})
+				.await
+		};
+		home(&page, SCOPE).await.is_none().xpect_true();
+		let upstream = home(&page, &scope).await.unwrap().0;
+		upstream.store_create().await.unwrap();
+
+		let theme = nsid!("org.beet.ui.theme");
+		let shop = PackageAddress::parse("@did:plc:beet/shop").unwrap();
+		let permission = Permission::new(
+			&nsid!("org.beet.profile"),
+			CollectionSource::Home,
+			&[PermissionAction::Read],
+		)
+		.unwrap();
+		let device = || TableStore::new(InMemoryTableStore::new());
+		let records =
+			|home: &TableStore| Records::user(device()).with_home(home.clone());
+		let (laptop, phone) = (device(), device());
+		let sync = async |home: &TableStore| {
+			LayerSync::new(home.clone(), upstream.clone())
+				.sync_all()
+				.await
+				.unwrap()
+		};
+		records(&laptop)
+			.put_home(&theme, value!({ "scheme": "Dark", "contrast": 0.5 }))
+			.await
+			.unwrap();
+		Authorizations::new(laptop.clone())
+			.authorize(&shop, &[permission])
+			.await
+			.unwrap();
+		sync(&laptop).await.pushed.len().xpect_eq(2);
+		// what synced reads as synced, a float's record too
+		sync(&laptop).await.xpect_eq(LayerSyncReport::default());
+		sync(&phone).await.pulled.len().xpect_eq(2);
+		sync(&phone).await.xpect_eq(LayerSyncReport::default());
+
+		// each changes a field offline
+		for (home, value) in [
+			(&laptop, value!({ "scheme": "Dark", "contrast": 1.0 })),
+			(&phone, value!({ "scheme": "Light", "contrast": 0.5 })),
+		] {
+			records(home).put_home(&theme, value).await.unwrap();
+		}
+		Authorizations::new(phone.clone())
+			.revoke(&shop, None)
+			.await
+			.unwrap();
+		sync(&laptop).await;
+		sync(&phone).await.merged.len().xpect_eq(1);
+		sync(&laptop).await;
+		for home in [&laptop, &phone] {
+			records(home)
+				.home(&theme)
+				.await
+				.unwrap()
+				.unwrap()
+				.xpect_eq(value!({ "scheme": "Light", "contrast": 1.0 }));
+			Authorizations::new(home.clone())
+				.get(&shop)
+				.await
+				.unwrap()
+				.xpect_none();
+		}
+	}
 }

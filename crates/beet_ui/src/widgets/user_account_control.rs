@@ -13,7 +13,8 @@ use beet_net::prelude::*;
 ///
 /// A visitor is shown a form taking their atproto handle, which leaves for
 /// their own server ([`SignIn`]), and a signed-in user who they are and the
-/// button that signs them out ([`SignOut`]). A refusal is shown beside either,
+/// button that signs them out ([`SignOut`]). The form says who can read what
+/// an account keeps, since signing in is where it starts. A refusal is shown beside either,
 /// ie a handle naming nobody, a sign in the user turned down or a session
 /// that ended ([`UserAccount::failure`]).
 ///
@@ -37,6 +38,7 @@ pub fn UserAccountControl() -> impl Bundle {
 				/>
 				<Button variant=ButtonVariant::Text>"Sign in"</Button>
 			</Form>
+			<p {UserAccountPart::Visitor}>{UserAccountControl::PRIVACY}</p>
 			<span {(UserAccountPart::User, Attribute::bundle("hidden", ""))}>
 				"Signed in as "<strong {UserAccountPart::Name}>""</strong>" "
 				<Button
@@ -57,6 +59,10 @@ pub fn UserAccountControl() -> impl Bundle {
 impl UserAccountControl {
 	/// The class the control carries.
 	pub const CLASS: ClassName = ClassName::new_static("user-account");
+	/// What a user ought to know of where their account keeps things, said
+	/// where they sign in: a space is private by permission alone.
+	const PRIVACY: &'static str = "What you save to your account is private but not encrypted: the server \
+		 hosting your account can read it.";
 	/// The name of the field taking the handle.
 	const FIELD: &'static str = "account";
 }
