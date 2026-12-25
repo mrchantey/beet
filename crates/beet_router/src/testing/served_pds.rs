@@ -24,13 +24,14 @@ impl ServedPds {
 
 	/// One with a directory of its own.
 	pub async fn spawn() -> Self {
-		Self::spawn_with(TestPlc::spawn().await, |_| {}).await
+		Self::spawn_with(TestPlc::spawn().await, |_, _| {}).await
 	}
 
-	/// One whose accounts `plc` lists, its service changed by `change`.
+	/// One whose accounts `plc` lists, its service and how it hosts groups
+	/// changed by `change`.
 	pub async fn spawn_with(
 		plc: TestPlc,
-		change: impl 'static + Send + FnOnce(&mut PdsService),
+		change: impl 'static + Send + FnOnce(&mut PdsService, &mut GroupHost),
 	) -> Self {
 		let dir = TempDir::new_ws().unwrap();
 		let mut service = PdsService {
@@ -58,10 +59,12 @@ impl ServedPds {
 			service.files =
 				world.spawn(FsStore::new(path.join("files"))).id().xsome();
 			service.mail = world.spawn(sender).id().xsome();
-			change(&mut service);
+			let mut groups = GroupHost::default();
+			change(&mut service, &mut groups);
 			world.spawn((
 				SecretStore::new(MemorySecretStore::default()),
 				service,
+				groups,
 				children![(server, children![(
 					Router,
 					Layout::of::<PageShell>(),
@@ -101,9 +104,21 @@ impl ServedPds {
 
 	/// The account `did` signed in to by an app its operator lets in.
 	pub async fn sign_in(&self, did: &Did) -> Pds {
-		let (url, account) = (self.url.clone(), did.clone());
-		self.sign_in_by(did, move |page| {
-			let (url, account) = (url.clone(), account.clone());
+		self.sign_in_as(did, None).await.unwrap()
+	}
+
+	/// [`sign_in`](Self::sign_in), `member` the one acting where `did` is a
+	/// group.
+	pub async fn sign_in_as(
+		&self,
+		did: &Did,
+		member: Option<&Did>,
+	) -> Result<Pds> {
+		let (url, account, member) =
+			(self.url.clone(), did.clone(), member.cloned());
+		self.try_sign_in_by(did, move |page| {
+			let (url, account, member) =
+				(url.clone(), account.clone(), member.clone());
 			Box::pin(async move {
 				// the page of a host with none says how an operator lets the
 				// app in, by the request it holds
@@ -111,15 +126,21 @@ impl ServedPds {
 					.get_param("request_uri")
 					.unwrap()
 					.to_string();
-				Request::post(format!("{url}/pds/app/approve"))
+				let approve = Request::post(format!("{url}/pds/app/approve"))
 					.with_param("account", account.as_str())
-					.with_param("request", &request)
-					.send()
-					.await?
-					.into_result()
-					.await?
-					.text()
-					.await
+					.with_param("request", &request);
+				match &member {
+					Some(member) => {
+						approve.with_param("member", member.as_str())
+					}
+					None => approve,
+				}
+				.send()
+				.await?
+				.into_result()
+				.await?
+				.text()
+				.await
 			})
 		})
 		.await
@@ -162,6 +183,17 @@ impl ServedPds {
 		+ Sync
 		+ Fn(String) -> BoxedFuture<'static, Result<String>>,
 	) -> Pds {
+		self.try_sign_in_by(did, visit).await.unwrap()
+	}
+
+	async fn try_sign_in_by(
+		&self,
+		did: &Did,
+		visit: impl 'static
+		+ Send
+		+ Sync
+		+ Fn(String) -> BoxedFuture<'static, Result<String>>,
+	) -> Result<Pds> {
 		let (send, recv) = std::sync::mpsc::channel();
 		std::thread::spawn(move || {
 			let mut app = App::new();
@@ -181,8 +213,7 @@ impl ServedPds {
 				})
 			})
 			.login(&recv.recv().unwrap())
-			.await
-			.unwrap();
+			.await?;
 		let store = SecretStore::new(MemorySecretStore::default());
 		let secret = SecretRef::new_static("ATPROTO");
 		store
@@ -198,5 +229,6 @@ impl ServedPds {
 					StoredSecret::new(store, secret),
 				))),
 		)
+		.xok()
 	}
 }

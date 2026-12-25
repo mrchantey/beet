@@ -127,6 +127,7 @@ stays, an inert tag in a lean build.
 	<Route path="groups/invites" {GroupsInvites}/>
 	<Route path="groups/join" {GroupsJoin}/>
 	<Route path="groups/leave" {GroupsLeave}/>
+	<Route path="groups/move" {GroupsMove}/>
 	<Route path="roles/list" {RolesList}/>
 	<Route path="roles/set" {RolesSet}/>
 	<Route path="roles/remove" {RolesRemove}/>

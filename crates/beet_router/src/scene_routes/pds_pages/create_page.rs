@@ -36,20 +36,11 @@ impl CreatePage {
 					)),
 					false => None,
 				};
-				let label = visitor
-					.need("handle", "the name you want")?
-					.trim_start_matches('@');
-				let domain = visitor
-					.field("domain")
-					.unwrap_or(&visitor.host.options().handle_domains[0]);
-				let handle = match label.contains('.') {
-					true => label.to_string(),
-					false => format!("{label}.{domain}"),
-				};
+				let handle = visitor.new_handle("the name you want")?;
 				let did = visitor
 					.host
 					.sign_up(&SignUp {
-						handle: handle.into(),
+						handle,
 						email,
 						password: Some(visitor.password("password").into()),
 						invite: visitor.field("invite").map(str::to_string),
@@ -85,7 +76,6 @@ impl CreatePage {
 				("Send me a code", ButtonVariant::Filled),
 			),
 			true => {
-				let domains = &options.handle_domains;
 				let mut fields = Vec::new();
 				if mails {
 					hidden.push(("email", visitor.field("email")));
@@ -103,19 +93,13 @@ impl CreatePage {
 					);
 				}
 				fields.push(
-					PdsField::new("Handle", "handle")
-						.with_value(visitor.field("handle"))
-						.with_autocomplete("username")
-						.with_help(format!(
-							"The name people know you by, 3 to 30 letters, \
-							 digits or dashes. It ends in {}, and you may \
-							 change it, even to a domain of your own.",
-							domains
-								.iter()
-								.map(|domain| format!(".{domain}"))
-								.collect::<Vec<_>>()
-								.join(" or ")
-						)),
+					PdsField::new_handle(
+						visitor,
+						"The name people know you by, 3 to 30 letters, digits \
+						 or dashes. You may change it, even to a domain of \
+						 your own.",
+					)
+					.with_autocomplete("username"),
 				);
 				fields.push(PdsField::new_password());
 				form(
@@ -128,6 +112,7 @@ impl CreatePage {
 			}
 		};
 		let sign_in = visitor.onward()?;
+		let group = group_link(visitor)?;
 		let message = notice(&message);
 		rsx! {
 			<main {Classes::new([PDS_MAIN])}><div {Classes::new([PDS_PAGE])}>
@@ -142,6 +127,7 @@ impl CreatePage {
 				{message}
 				{form}
 				<p><a href=sign_in>"I have an account"</a></p>
+				{group}
 			</div></main>
 		}
 		.xok()

@@ -363,6 +363,23 @@ impl XrpcPds {
 		refusal.clone().needing(&permission).into()
 	}
 
+	/// [`lacks`](Self::lacks) of an upload of `blob`: a member of a group
+	/// uploads what their roles let them write a record of.
+	fn lacks_upload(&self, err: BevyError, blob: &BlobRef) -> BevyError {
+		match err.downcast_ref::<XrpcError>() {
+			Some(refusal)
+				if refusal.is_forbidden() && self.space().is_some() =>
+			{
+				self.lacks(err, "action", "create", &[])
+			}
+			Some(refusal) => refusal
+				.clone()
+				.needing(&format!("blob:{}", blob.mime_type))
+				.into(),
+			None => err,
+		}
+	}
+
 	/// Call `method`, a 2xx answer or its [`XrpcError`]. An `authorized`
 	/// call that fails is retried while the credential recovers.
 	pub(crate) async fn call(
@@ -826,7 +843,8 @@ impl XrpcPds {
 						.xok()
 				}
 			})
-			.await?
+			.await
+			.map_err(|err| self.lacks_upload(err, &blob))?
 			.json::<UploadBlobResponse>()
 			.await?
 			.blob;
