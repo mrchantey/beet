@@ -18,6 +18,8 @@ default = []
 # The build of a package's extension, a folder a browser loads: native, since it
 # runs cargo.
 build = ["dep:beet_infra", "beet_infra/deploy", "beet_scene/compile"]
+# Chromium's debugger, for the runtime of an extension that is given it.
+debugger = ["dep:async-lock", "dep:base64"]
 # `<PageSuite/>`, the providers' conformance suite run inside an extension.
 testing = ["beet_core/testing", "beet_net/testing"]
 # Builds the suite's extension and runs it in each browser
@@ -32,12 +34,15 @@ beet_router = { workspace = true, features = ["std", "json"] }
 beet_scene = { workspace = true, features = ["std", "json"] }
 beet_ui = { workspace = true, features = ["net", "rsx", "template", "style", "action"] }
 bevy = { workspace = true }
+bytes = { workspace = true }
 serde = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 beet_infra = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+async-lock = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 js-sys = { workspace = true }
 send_wrapper = { workspace = true }
 wasm-bindgen = { workspace = true }

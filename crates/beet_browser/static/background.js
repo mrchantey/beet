@@ -9,7 +9,21 @@ globalThis.beetFunctions = functions;
 const extension = browser.runtime.getURL("");
 // a worker refuses a module that awaits as it loads
 const started = init({ module_or_path: browser.runtime.getURL("BEET_RUNTIME.wasm") });
-started.then(() => run_extension("BEET_PACKAGE"));
+
+// Chromium's debugger, in an extension given it. Cancel on the browser's bar stops
+// it until its user starts it again, so that is heard here as the background loads
+// and kept past it
+let kept;
+if (browser.debugger) {
+	const stop = (stopped) => {
+		globalThis.beetDebugger.stopped = stopped;
+		return browser.storage.local.set({ stopped });
+	};
+	globalThis.beetDebugger = { stopped: false, stop };
+	browser.debugger.onDetach.addListener((from, reason) => { if (reason === "canceled_by_user") stop(true); });
+	kept = browser.storage.local.get("stopped").then(({ stopped }) => { globalThis.beetDebugger.stopped ||= !!stopped; });
+}
+started.then(() => kept).then(() => run_extension("BEET_PACKAGE"));
 
 // A browser starts a stopped background only for an event listened to as it
 // loads. These wake it and no more: the world reads what changed for itself.

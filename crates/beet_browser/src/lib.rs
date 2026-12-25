@@ -6,6 +6,7 @@ beet_core::test_main!();
 mod browser_extension;
 #[cfg(all(feature = "build", not(target_arch = "wasm32")))]
 mod build;
+mod debugger_switch;
 #[cfg(target_arch = "wasm32")]
 mod extension;
 mod extension_browser;
@@ -25,6 +26,7 @@ pub mod prelude {
 	pub use crate::browser_extension::*;
 	#[cfg(all(feature = "build", not(target_arch = "wasm32")))]
 	pub use crate::build::*;
+	pub use crate::debugger_switch::*;
 	#[cfg(target_arch = "wasm32")]
 	pub use crate::extension::*;
 	pub use crate::extension_browser::*;

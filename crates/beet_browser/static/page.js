@@ -71,6 +71,9 @@ globalThis.beet ??= (() => {
 	return {
 		key,
 		call,
+		name: nodeRef,
+		// the nodes the debugger tells of, by the name each telling goes under
+		awaited: new Map(),
 		locate: (...args) => locate(...args).map(nodeRef),
 		look: (locator) => locate(locator).map((found) => [nodeRef(found), found.textContent]),
 		input: (action, value) => synthetic(pressed, action, value),

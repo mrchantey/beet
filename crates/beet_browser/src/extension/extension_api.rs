@@ -61,6 +61,30 @@ extern "C" {
 	#[wasm_bindgen(js_namespace = ["browser", "scripting"], js_name = executeScript, catch)]
 	async fn execute_script(options: &JsValue) -> Result<JsValue, JsValue>;
 
+	#[cfg(feature = "debugger")]
+	#[wasm_bindgen(thread_local_v2, js_namespace = ["browser", "debugger"], js_name = onDetach)]
+	static DEBUGGER_DETACHED: ApiEvent;
+	#[cfg(feature = "debugger")]
+	#[wasm_bindgen(js_namespace = ["browser", "debugger"], js_name = attach, catch)]
+	async fn debugger_attach(
+		target: &JsValue,
+		version: &str,
+	) -> Result<JsValue, JsValue>;
+	#[cfg(feature = "debugger")]
+	#[wasm_bindgen(js_namespace = ["browser", "debugger"], js_name = detach, catch)]
+	async fn debugger_detach(target: &JsValue) -> Result<JsValue, JsValue>;
+	#[cfg(feature = "debugger")]
+	#[wasm_bindgen(js_namespace = ["browser", "debugger"], js_name = sendCommand, catch)]
+	async fn debugger_send(
+		target: &JsValue,
+		method: &str,
+		params: &JsValue,
+	) -> Result<JsValue, JsValue>;
+	/// Stops the debugger or starts it again, as `background.js` keeps it.
+	#[cfg(feature = "debugger")]
+	#[wasm_bindgen(js_namespace = ["beetDebugger"], js_name = stop, catch)]
+	async fn debugger_stop(stopped: bool) -> Result<JsValue, JsValue>;
+
 	/// One end of a channel to a page's script.
 	type Port;
 	#[wasm_bindgen(method, getter, js_name = onMessage)]
@@ -237,6 +261,78 @@ impl ExtensionApi {
 	}
 }
 
+/// Chromium's debugger, where the extension was given it.
+#[cfg(feature = "debugger")]
+impl ExtensionApi {
+	/// The version of the debugger's protocol asked for.
+	const PROTOCOL: &'static str = "1.3";
+
+	/// Whether the browser gives this extension its debugger and its user has
+	/// not stopped it, `None` where it gives none.
+	pub fn debugger() -> Option<bool> {
+		let held =
+			Reflect::get(&js_sys::global(), &"beetDebugger".into()).ok()?;
+		Reflect::get(&held, &"stopped".into())
+			.ok()?
+			.as_bool()
+			.map(|stopped| !stopped)
+	}
+
+	/// Whether the debugger may be used now.
+	pub fn debugger_allowed() -> bool { Self::debugger().unwrap_or(false) }
+
+	/// Stop the debugger, or have it used again.
+	pub async fn stop_debugger(stopped: bool) -> Result {
+		answer(debugger_stop(stopped).await)?;
+		Ok(())
+	}
+
+	/// Attach the debugger to `tab`.
+	pub async fn attach_debugger(tab: i32) -> Result {
+		answer(debugger_attach(&target(tab)?, Self::PROTOCOL).await)?;
+		Ok(())
+	}
+
+	/// Detach the debugger from `tab`.
+	pub async fn detach_debugger(tab: i32) -> Result {
+		answer(debugger_detach(&target(tab)?).await)?;
+		Ok(())
+	}
+
+	/// Send the debugger on `tab` one command, which its one caller,
+	/// [`Debugger::send`](super::Debugger::send), holds to a list.
+	pub async fn debug(tab: i32, method: &str, params: Value) -> Result<Value> {
+		let answer = answer(
+			debugger_send(&target(tab)?, method, &to_js(&params)?).await,
+		)?;
+		JSON::stringify(&answer)
+			.map_jserr()?
+			.as_string()
+			.unwrap_or_else(|| "null".into())
+			.xmap(|answer| Value::parse_json(&answer))
+	}
+
+	/// Call `func` with each tab the debugger is taken off, by its user, the
+	/// browser or the tab closing.
+	pub fn on_debugger_detached(func: impl 'static + Fn(i32)) -> ApiListener {
+		ApiListener::with_detail(
+			DEBUGGER_DETACHED.with(Clone::clone),
+			move |from| {
+				if let Some(tab) = Reflect::get(&from, &"tabId".into())
+					.ok()
+					.and_then(|tab| tab.as_f64())
+				{
+					func(tab as i32);
+				}
+			},
+		)
+	}
+}
+
+/// The debugger's target that is `tab`.
+#[cfg(feature = "debugger")]
+fn target(tab: i32) -> Result<JsValue> { to_js(&value!({ "tabId": tab })) }
+
 /// A tab as its browser tells of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ApiTab {
@@ -270,12 +366,17 @@ impl ApiTab {
 /// A listener on one of the browser's events, taken off on drop.
 pub(crate) struct ApiListener {
 	event: ApiEvent,
-	closure: Closure<dyn Fn()>,
+	closure: Closure<dyn Fn(JsValue)>,
 }
 
 impl ApiListener {
 	fn new(event: ApiEvent, func: impl 'static + Fn()) -> Self {
-		let closure = Closure::wrap(Box::new(func) as Box<dyn Fn()>);
+		Self::with_detail(event, move |_| func())
+	}
+
+	/// As [`new`](Self::new), `func` told the first thing the event says.
+	fn with_detail(event: ApiEvent, func: impl 'static + Fn(JsValue)) -> Self {
+		let closure = Closure::wrap(Box::new(func) as Box<dyn Fn(JsValue)>);
 		event.add_listener(closure.as_ref().unchecked_ref());
 		Self { event, closure }
 	}
