@@ -83,6 +83,17 @@ globalThis.remove = (path: string) => {
 	});
 };
 
+// Move a file or directory, returning its error on failure as the system's code
+// then its message, ie `EXDEV Error: ..`, so `fs_ext::rename` types it as native does.
+globalThis.rename = (from: string, to: string) => {
+	try {
+		Deno.renameSync(from, to);
+		return null;
+	} catch (err) {
+		return `${(err as { code?: string }).code ?? "UNKNOWN"} ${err}`;
+	}
+};
+
 globalThis.env_args = () => {
 	return do_try(() => Deno.args, []);
 };
@@ -122,6 +133,7 @@ globalThis.test_read_dir = globalThis.read_dir;
 globalThis.test_create_dir_all = globalThis.create_dir_all;
 globalThis.test_write_file = globalThis.write_file;
 globalThis.test_remove = globalThis.remove;
+globalThis.test_rename = globalThis.rename;
 globalThis.test_env_args = globalThis.env_args;
 globalThis.test_env_var = globalThis.env_var;
 globalThis.test_set_env = globalThis.set_env;
