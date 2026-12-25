@@ -91,7 +91,7 @@ mod test {
 		let url = server.local_url();
 		std::thread::spawn(move || {
 			App::new()
-				.add_plugins((MinimalPlugins, RouterPlugin))
+				.add_plugins((WakeRunnerPlugin::minimal(), RouterPlugin))
 				.spawn((server, on_spawn, store, children![(
 					Router::default(),
 					children![
