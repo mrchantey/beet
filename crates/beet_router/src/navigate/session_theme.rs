@@ -116,6 +116,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_scene::prelude::*;
 	use beet_ui::prelude::*;
 
 	fn red() -> Color { Color::srgb_u8(0xff, 0, 0) }
@@ -205,5 +206,37 @@ mod test {
 			.unwrap();
 		theme.primary.xpect_eq(Some(red()));
 		theme.secondary.xpect_eq(Some(blue));
+	}
+
+	/// A session already open wears its home's theme as it changes, ie as
+	/// another device's reaches this one.
+	#[beet_core::test]
+	async fn an_open_session_follows_its_home() {
+		let mut world = RouterPlugin::world();
+		let home = TableStore::new(InMemoryTableStore::new());
+		let surface = world
+			.spawn((home.clone(), HomeTableStore, children![
+				SessionTheme::layer()
+			]))
+			.get::<Children>()
+			.unwrap()[0];
+		world
+			.run_async_local_then(async move |world| {
+				SessionTheme::open(&world.entity(surface), default()).await
+			})
+			.await
+			.unwrap();
+		Records::user(TableStore::new(InMemoryTableStore::new()))
+			.with_home(home)
+			.put_home(&UserTheme::collection(), value!({ "scheme": "Dark" }))
+			.await
+			.unwrap();
+		SceneLayers::refresh(&mut world);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world
+			.get::<UserTheme>(surface)
+			.unwrap()
+			.scheme()
+			.xpect_eq(Some(ColorScheme::Dark));
 	}
 }
