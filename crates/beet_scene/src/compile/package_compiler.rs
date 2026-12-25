@@ -173,6 +173,11 @@ impl PackageCompiler {
 		self
 	}
 
+	/// The account whose packages it compiles.
+	fn authority(&self) -> &Did {
+		self.authority.as_ref().unwrap_or_else(|| self.pds.did())
+	}
+
 	/// The repo of the package `name` this compiler reads and writes: the
 	/// author's within the authority's space of it, each the handle's own
 	/// account unless set.
@@ -181,16 +186,12 @@ impl PackageCompiler {
 	/// Errors when `name` is no space key or the handle cannot reach the
 	/// repo.
 	pub fn space_of(&self, name: &str) -> Result<Pds> {
-		let authority = self
-			.authority
-			.clone()
-			.unwrap_or_else(|| self.pds.did().clone());
 		let author = self
 			.author
 			.clone()
 			.unwrap_or_else(|| self.pds.did().clone());
 		self.pds.scoped(RepoScope::space(
-			SpaceRef::package(authority, name)?,
+			SpaceRef::package(self.authority().clone(), name)?,
 			author,
 		))
 	}
@@ -1367,7 +1368,7 @@ impl PackageCompiler {
 		let names = package.exported_names()?;
 		DependencyPackage {
 			pin: ResolvedDependency {
-				did: self.pds.did().clone(),
+				did: self.authority().clone(),
 				version: report.package.version.clone(),
 				record: report.package_record.clone(),
 			},
@@ -1560,9 +1561,16 @@ impl PackageCompiler {
 		)
 	}
 
-	/// A releaser of what this compiles, reading other accounts as it does.
+	/// A releaser of what this compiles as its own account, reading other
+	/// accounts as it does.
 	pub fn releaser(&self) -> PackageReleaser {
-		PackageReleaser::new(self.parsers.clone(), self.pds.clone())
+		self.releaser_of(self.pds.clone())
+	}
+
+	/// A releaser of what this compiles as `account`, whose package it is:
+	/// a group's session, where this compiles as its member.
+	pub fn releaser_of(&self, account: Pds) -> PackageReleaser {
+		PackageReleaser::new(self.parsers.clone(), account)
 			.with_directory(self.directory.clone())
 	}
 
@@ -1631,6 +1639,11 @@ impl PackageCompiler {
 				}
 				// the entry declares the package, so nothing serves without it
 				Err(err) if path == entry_path => return Err(err),
+				// a machine too small for a document says nothing of the
+				// package, so no record holds its refusal
+				Err(err) if DocumentTooLarge::of(&err).is_some() => {
+					return Err(err);
+				}
 				// a failed document is never cached, so the next compile
 				// raises it again until it is fixed
 				Err(err) => {
@@ -3715,6 +3728,53 @@ pub(super) mod test {
 				_ => None,
 			})
 			.unwrap_or_else(|| panic!("`{path}` compiled"))
+	}
+
+	/// Reads no document this machine has the memory for.
+	#[cfg(target_os = "linux")]
+	#[derive(Clone)]
+	struct VastParser;
+
+	#[cfg(target_os = "linux")]
+	impl DocParser for VastParser {
+		const MEMORY_PER_BYTE: u64 = u64::MAX / 1024;
+
+		fn media_types(&self) -> Vec<MediaType> { vec![MediaType::Text] }
+
+		fn parse(
+			&mut self,
+			_bytes: &MediaBytes,
+			_parsers: &DocParsers,
+		) -> Result<ParsedDocument, ParseError> {
+			unreachable!("refused before it is parsed")
+		}
+	}
+
+	#[cfg(target_os = "linux")]
+	impl Installer for VastParser {
+		fn install(self, app: &mut App) { DocParsers::register_on(app, self); }
+	}
+
+	/// A document this machine has no memory for fails the compile by name and
+	/// writes nothing: a page standing in would say, in the package's records,
+	/// what is true of the machine alone.
+	#[cfg(target_os = "linux")]
+	#[beet_core::test]
+	async fn a_document_too_large_for_the_machine_fails_the_compile() {
+		let source = todos().await;
+		source
+			.insert(&fwd_path!("todos/tale.txt"), "a tale".to_string())
+			.await
+			.unwrap();
+		let mut parsers = DocParsers::of(&world());
+		parsers.register(VastParser);
+		let pds = PackageLoader::local_pds(&source);
+		let err = PackageCompiler::new(parsers, pds)
+			.compile(&source, &fwd_path!("todos/main.bsx"))
+			.await
+			.unwrap_err();
+		DocumentTooLarge::of(&err).xpect_some();
+		err.to_string().xpect_starts_with("tale.txt: a document of");
 	}
 
 	/// A document that fails to compile is a warning naming why, its page

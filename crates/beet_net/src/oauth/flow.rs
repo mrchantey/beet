@@ -513,6 +513,9 @@ impl OAuthFlow {
 				let secret = Self::client_secret(secret).await?;
 				secrets.push(secret.as_str().into());
 				request = Self::basic(request, &client_id, &secret)?;
+				if self.client.dialect.names_basic {
+					params.push((id_name, client_id));
+				}
 				secrets.extend(
 					request
 						.headers()
@@ -1183,6 +1186,30 @@ mod test {
 			.unwrap();
 		auth.sign_out().await.unwrap().xpect_true();
 		server.form(2)["token"].as_str().xpect_eq("access-2");
+	}
+
+	/// A client under HTTP Basic says its id in the body only where its server
+	/// wants it there too.
+	#[beet_core::test]
+	async fn names_a_basic_client() {
+		for names_basic in [false, true] {
+			let server = Server::new([ROLLED]);
+			server
+				.flow(OAuthClient {
+					client_auth: ClientAuth::Basic(stored("CLIENT", "shh")),
+					dialect: OAuthDialect {
+						names_basic,
+						..default()
+					},
+					..client()
+				})
+				.refresh(&session("access-1", "refresh-1", 0))
+				.await
+				.unwrap();
+			let form = server.form(0);
+			form.contains_key("client_id").xpect_eq(names_basic);
+			form.contains_key("client_secret").xpect_false();
+		}
 	}
 
 	/// A server ends a grant in words of its own, and a public client's by its

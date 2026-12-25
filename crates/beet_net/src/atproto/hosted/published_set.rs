@@ -1,4 +1,4 @@
-//! [`PermissionSet`]: what an app asks for by one name.
+//! [`PublishedSet`]: the permissions an app asks for by one name.
 use super::pds_host::*;
 use super::scope_grants::ScopeText;
 use crate::prelude::*;
@@ -9,7 +9,7 @@ use beet_core::prelude::*;
 /// asked for and written out in full, so what a person let in is never
 /// changed by its publisher later.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PermissionSet {
+pub struct PublishedSet {
 	/// Its name, which its publisher's domain vouches for.
 	pub name: SmolStr,
 	/// What its publisher calls it.
@@ -20,7 +20,19 @@ pub struct PermissionSet {
 	pub scopes: Vec<String>,
 }
 
-impl PermissionSet {
+/// One the atmosphere groups specification fixes, so read from nowhere.
+impl From<PermissionSet> for PublishedSet {
+	fn from(set: PermissionSet) -> Self {
+		Self {
+			name: set.nsid().as_str().into(),
+			title: Some(set.title().into()),
+			detail: Some(set.detail().into()),
+			scopes: set.permissions().iter().map(ToString::to_string).collect(),
+		}
+	}
+}
+
+impl PublishedSet {
 	/// How a scope names one.
 	pub const PREFIX: &'static str = "include";
 	/// How long one read is held.
@@ -128,12 +140,12 @@ impl PdsHost {
 	pub(super) async fn expand_scope(
 		&self,
 		scope: &str,
-	) -> Result<(String, Vec<PermissionSet>)> {
+	) -> Result<(String, Vec<PublishedSet>)> {
 		let mut scopes = Vec::new();
 		let mut sets = Vec::new();
 		for asked in scope.split(' ').filter(|asked| !asked.is_empty()) {
 			let prefix = asked.split([':', '?']).next().unwrap_or_default();
-			if prefix != PermissionSet::PREFIX {
+			if prefix != PublishedSet::PREFIX {
 				scopes.push(asked.to_string());
 				continue;
 			}
@@ -143,14 +155,16 @@ impl PdsHost {
 					Self::MOST_SETS
 				);
 			}
-			let (name, aud) = PermissionSet::named(asked)?;
-			let document = self.permission_document(&name).await?;
-			let set = PermissionSet::read(
-				&name,
-				aud.as_deref(),
-				&document,
-				&self.did()?,
-			)?;
+			let (name, aud) = PublishedSet::named(asked)?;
+			let set = match PermissionSet::named(&name) {
+				Some(known) => known.into(),
+				None => PublishedSet::read(
+					&name,
+					aud.as_deref(),
+					&self.permission_document(&name).await?,
+					&self.did()?,
+				)?,
+			};
 			scopes.extend(set.scopes.clone());
 			sets.push(set);
 		}
@@ -166,7 +180,7 @@ impl PdsHost {
 		let now = Timestamp::now();
 		if let Some((document, read)) =
 			lock(&self.memory.sets).get(name.as_str())
-			&& now < *read + PermissionSet::AGE
+			&& now < *read + PublishedSet::AGE
 		{
 			return document.clone().xok();
 		}
@@ -212,8 +226,8 @@ mod test {
 	#[beet_core::test]
 	fn speaks_for_its_family() {
 		let read = |asked: &str| {
-			let (name, aud) = PermissionSet::named(asked).unwrap();
-			PermissionSet::read(
+			let (name, aud) = PublishedSet::named(asked).unwrap();
+			PublishedSet::read(
 				&name,
 				aud.as_deref(),
 				&value!({

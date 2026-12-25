@@ -16,7 +16,7 @@ Every agent reads this file, so it keeps only what every session needs and stays
 
 Situational cheatsheets, read before touching the subsystem:
 
-- A web page being worked, in a test or by an adapter (`Page`, `Browser`, their providers): `crates/beet_net/src/page/mod.rs`
+- A web page being worked, in a test or by an adapter, from outside or in (`Page`, `Browser`, a `PageFunction` by name, their providers): `crates/beet_net/src/page/mod.rs`; a package as a browser extension (`<BrowserExtension/>`, sharing, its panel, `beet build-extension`): `crates/beet_browser/README.md`
 - Actions: one-per-entity, overloads, providers, `#[field]`, facets: `crates/beet_action/README.md`
 - Servers and the lifecycle verbs, stores and the package store, swappable backends (the erased-provider pattern): `crates/beet_net/README.md`
 - Cloud resources: stacks, grants, buckets, jobs, a box's ssh authority, provider addresses: `crates/beet_infra/README.md` + `.agents/skills/infra-deploy`
@@ -26,7 +26,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Request params, `--help`, strict and lenient url spaces: `crates/beet_router/README.md`, "Params"
 - Styling: `crates/beet_ui/src/style/mod.rs`
 - Scene editing (tree, inspector, entity and component pickers): `crates/beet_ui/src/widgets/scene_editor/mod.rs`
-- Rendering (web + charcell): the `beet-rendering` skill
+- Rendering (web + charcell): `.agents/skills/beet-rendering`
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
 - Vector pictures (`SvgValue`, typed shapes, tweens): `crates/beet_vector/README.md`, making one: `.agents/skills/animate-picture`; networks, stocks and loops (`NetworkView`): its "Networks"; `Timeline`, its edits and sampler: `crates/beet_scene/src/timeline/mod.rs`; `Paint` and inline declarations: `crates/beet_ui/src/style/mod.rs`; eases and curves: `crates/beet_core/src/curve/mod.rs`
 - Formulas in a table's cells (`data-formula`, `=Price * Qty` in markdown): `crates/beet_ui/src/formula/mod.rs`
@@ -35,7 +35,6 @@ Situational cheatsheets, read before touching the subsystem:
 - Records (`Record`, `RecordId`, the `Records` seam and its layers, a read's `RecordFailure`, a `Draft` until saved, a `RecordParams` binding a record to its page's query; `<Collection>`, its fields, grants and seed): `crates/beet_core/src/types/record/record.rs` + `crates/beet_net/src/store/records.rs` + `crates/beet_core/src/package/collection.rs`; a list of records and files, one row each, and the verbs a row answers (`RecordRows`, `RowMark`, `OpenRecord`, `RenameRecord`, `SaveRecordAs`, `RevertRecord`): `crates/beet_scene/src/instance/record_rows.rs` + `crates/beet_core/src/types/record/record_events.rs`; a package record's single writer (`RecordWriter`, `<ServeRecords/>`, `RecordsClient`): `crates/beet_net/src/store/record_writer.rs`
 - Derived files (`Derivation`, `<Derive/>`, `beet check`'s stale ones): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
 - Secrets (the age identity, `secrets.toml`, `SecretStore`): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`; a conflicted `secrets.toml`: `.agents/skills/secrets-merge`
-- A web page being worked (`Page`, `Browser`, a `PageFunction` by name) from outside or in: `crates/beet_net/src/page/mod.rs`; a package as a browser extension (`<BrowserExtension/>`, `beet build-extension`): `crates/beet_browser/README.md`
 - Atproto (`Pds`, spaces and their sync, the converge, `<AtprotoAccount/>`'s OAuth, a browser's user signing in with `UserSignIn`, the live test account): `crates/beet_core/src/atproto/mod.rs` + `crates/beet_net/src/atproto/mod.rs`, the site's half `crates/beet_router/src/scene_routes/atproto_sign_in.rs`; hosting accounts (`<PdsService/>`, `<ServePds/>`, `<PdsPages/>`, a person's own `<AccountVerbs/>`): `crates/beet_net/src/atproto/hosted/mod.rs`; passwords and mail (`PasswordVerifier`, `MailSender`): `crates/beet_net/src/password_verifier.rs` + `crates/beet_net/src/mail/mod.rs`; standard.site: `crates/beet_router/src/router/site/syndication/standard_site/mod.rs`, publishing a document to it: `.agents/skills/publish-document`
 - The compiler (scene, branch and package records, `beet compile`): `crates/beet_scene/src/compile/mod.rs` + `crates/beet_core/src/package/mod.rs`; a package's folders: `crates/beet_core/src/package/folder.rs`, read and written through `crates/beet_net/src/atproto/folder_store.rs`
 - Lexicons (a tree as one atproto lexicon, `UnknownLexicon`): `crates/beet_ui/src/lexicon/mod.rs`; beet's own, generated and published (`LexiconSet`, `@ValueSchema`): `crates/beet_core/src/atproto/lexicon/mod.rs`
@@ -70,7 +69,8 @@ Situational cheatsheets, read before touching the subsystem:
 - Continue `long().method().chains()` rather than storing temporaries; the `xtend.rs` blanket traits assist: `.xmap()` is `.map()` for any type, `bar(bazz).xmap(foo)` not `foo(bar(bazz))`, `.xok(foo)` not `Ok(foo)`.
 - Getters/setters: `#[derive(Get,Set,SetWith)]`, never by hand, adjusting the macros for a new use case. A validated string newtype over `SmolStr` derives `StringPrimitive`, its `parse` the one way in, never a `Default` its `parse` refuses.
 - Utility modules have the `_ext` suffix, are reexported as `pub mod`, and callers keep the qualifier: `async_ext::do_async_thing().await`.
-- Free items: a top-level `pub fn`/`pub const`/`pub static` lives only in a `*_ext` module, a sanctioned namespace module, a `#[template]` constructor or generated code, everything else an associated item or not pub; visibility is private until needed: the `beet-audit-free-fns` skill.
+- Free items: a top-level `pub fn`/`pub const`/`pub static` lives only in a `*_ext` module, a sanctioned namespace module, a `#[template]` constructor or generated code, everything else an associated item or not pub; visibility is private until needed: `.agents/skills/beet-audit-free-fns`.
+- A downstream, a repository whose Cargo manifest depends on beet, follows this file and these skills. It takes the `beet` facade, never an individual crate (`#[action]` and `#[template]` expand to `beet::` paths), bevy as `beet::exports::bevy`, and tests with `#[beet::test]` and `#[cfg(test)] beet::test_main!()`. Upstream only what beet's existing model already wants, saying which concept it extends, never for a downstream's need alone.
 - git: never create branches or make commits unless explicitly told to, whatever the checkout state; keep things as unstaged changes.
 - never pass through bundles unnecessarily: `fn default_router(bundle: impl Bundle) -> impl Bundle` is pointless and obscures the signature
 - Unless explicitly told to, never create extension methods on `App`, `World`, `EntityRef`, `Commands` or their async/mut counterparts: a registration is an installer, the type or value deciding what it registers, `app.install_types::<Route>()`, `app.install(LeafletRenderer)` (`crates/beet_core/src/bevy_utils/install.rs`).

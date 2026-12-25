@@ -44,7 +44,8 @@ use std::path::PathBuf;
 ///
 /// A runner holds a session while its `cache/factory/held` names the plan,
 /// written by [`StartPlan`], so the service takes up every session it held
-/// when its run starts again ([`CallOnStart`]), never a one-shot command of
+/// when its run starts again ([`CallOnStart`], a server above it spreading
+/// that start by `SweepDescendants`), never a one-shot command of
 /// the same entry, each continuing the newest thread its runner and
 /// plan stored, and never one a plan started elsewhere, ie in an editor: a
 /// plan moves to the service by being started from it.
@@ -120,6 +121,19 @@ pub enum SessionState {
 }
 
 impl SessionState {
+	/// The state `word` names, ie `waiting`.
+	pub fn parse(word: &str) -> Option<Self> {
+		[
+			Self::Running,
+			Self::Asking,
+			Self::Waiting,
+			Self::Stopped,
+			Self::Died,
+		]
+		.into_iter()
+		.find(|state| state.as_str() == word)
+	}
+
 	/// The state's word, ie `waiting`.
 	pub fn as_str(&self) -> &'static str {
 		match self {
@@ -140,6 +154,10 @@ const HARNESS: ActorId = actor_id!("harness");
 const LEFT: &str = "the harness left before ending its turn";
 
 impl RunnerSessions {
+	/// How often each session's state is read, and its reviews and the other
+	/// machines' sessions with it. They are files, whose change wakes nobody.
+	pub const TEND: Duration = Duration::from_millis(500);
+
 	/// The folder holding the runners.
 	pub fn root(&self) -> PathBuf {
 		match self.root.is_empty() {
@@ -156,6 +174,21 @@ impl RunnerSessions {
 		}
 	}
 
+	/// The factory of the runtime's one service.
+	///
+	/// ## Errors
+	///
+	/// Errors when `sessions` declares none.
+	pub(crate) fn factory_of(sessions: &Query<&Self>) -> Result<PathBuf> {
+		sessions
+			.iter()
+			.next()
+			.ok_or_else(|| {
+				bevyhow!("no `RunnerSessions` holds this machine's sessions")
+			})?
+			.factory()
+	}
+
 	/// Where the runner `runner` names the plan its session holds.
 	fn held_file(&self, runner: &str) -> PathBuf {
 		self.root().join(runner).join("cache/factory/held")
@@ -165,6 +198,15 @@ impl RunnerSessions {
 	/// whose thread is entered and run in a task of its own.
 	fn take_up() -> Action<(), Outcome> {
 		Action::new_async(async |cx: ActionContext| -> Result<Outcome> {
+			// a server at rest updates once a heartbeat, and each of these
+			// wakes it, so what is tended keeps its pace
+			cx.caller
+				.run_async(async |_| -> () {
+					loop {
+						time_ext::sleep(Self::TEND).await;
+					}
+				})
+				.await?;
 			let held = cx
 				.caller
 				.with_world(|world, entity| -> Result<Vec<Entity>> {
@@ -176,7 +218,7 @@ impl RunnerSessions {
 					for runner in sessions.urgent.iter().chain(&sessions.order)
 					{
 						let Ok(plan) =
-							std::fs::read_to_string(sessions.held_file(runner))
+							fs_ext::read_to_string(sessions.held_file(runner))
 						else {
 							continue;
 						};
@@ -272,12 +314,14 @@ impl RunnerSession {
 			.await
 	}
 
-	/// The session's thread window, the first [`Thread`] beneath it.
+	/// The session's thread window, the first [`Thread`] beneath it, once its
+	/// actors have joined.
 	pub fn window(world: &World, session: Entity) -> Option<Entity> {
-		world
-			.get::<Children>(session)?
-			.iter()
-			.find(|child| world.get::<ThreadRecords>(*child).is_some())
+		world.get::<Children>(session)?.iter().find(|child| {
+			// its records are held before its actors join, and a prompt
+			// posted between would be read before their joins
+			world.get::<PresentActors>(*child).is_some()
+		})
 	}
 
 	/// The harness's behavior entity, the one carrying its [`AcpHarness`].
@@ -353,64 +397,88 @@ impl RunnerSession {
 /// is a summary or question with its draft open, so its reply is the
 /// operator's.
 fn awaits_reply(factory: &Path, plan: &str) -> bool {
-	newest_turns(factory, plan)
-		.is_some_and(|(turn, draft)| draft && !turn.ends_with("-reply.md"))
+	newest_turn(factory, plan)
+		.is_some_and(|turn| turn.kind.awaits_reply() && turn.draft)
 }
 
-/// The plan's newest review turn's file name, and whether a draft follows
-/// it.
-fn newest_turns(factory: &Path, plan: &str) -> Option<(String, bool)> {
+/// A turn of a plan's review, as its files stand.
+pub(crate) struct TurnFile {
+	/// The turn's file.
+	pub path: PathBuf,
+	/// Its place in its review, from `1`.
+	pub number: u32,
+	/// Who wrote it, and why.
+	pub kind: TurnKind,
+	/// Whether a reply to it is being written, its draft beside it.
+	pub draft: bool,
+}
+
+impl TurnFile {
+	/// The review's folder.
+	pub fn folder(&self) -> &Path { self.path.parent().unwrap_or(&self.path) }
+}
+
+/// The last turn of the plan's newest review, the one a turn was written in
+/// last.
+pub(crate) fn newest_turn(factory: &Path, plan: &str) -> Option<TurnFile> {
 	let reviews = factory.join("plans/started").join(plan).join("reviews");
-	let mut turns = std::fs::read_dir(&reviews)
+	std::fs::read_dir(reviews)
 		.ok()?
-		.filter_map(|entry| entry.ok().map(|entry| entry.path()))
-		.filter(|path| path.is_dir())
-		.flat_map(|folder| {
-			std::fs::read_dir(&folder)
-				.into_iter()
-				.flatten()
-				.filter_map(|entry| entry.ok().map(|entry| entry.path()))
-				.collect::<Vec<_>>()
+		.filter_map(|entry| {
+			let folder = entry.ok()?.path();
+			let mut newest = None::<TurnFile>;
+			let mut written = None;
+			let mut drafts = Vec::new();
+			for entry in std::fs::read_dir(&folder).ok()?.flatten() {
+				let path = entry.path();
+				let Some((number, word)) = path
+					.file_name()
+					.and_then(|name| name.to_str())
+					.and_then(|name| name.strip_suffix(".md"))
+					.and_then(|name| name.split_once('-'))
+					.and_then(|(number, word)| {
+						(number.parse::<u32>().ok()?, word.to_string()).xsome()
+					})
+				else {
+					continue;
+				};
+				if word == "draft" {
+					drafts.push(number);
+					continue;
+				}
+				let Some(kind) = TurnKind::parse(&word) else {
+					continue;
+				};
+				written = written.max(entry.metadata().ok()?.modified().ok());
+				if newest.as_ref().is_none_or(|held| held.number < number) {
+					newest = Some(TurnFile {
+						path,
+						number,
+						kind,
+						draft: false,
+					});
+				}
+			}
+			let mut newest = newest?;
+			newest.draft = drafts.contains(&(newest.number + 1));
+			(written, folder, newest).xsome()
 		})
-		.filter_map(|path| {
-			let modified = path.metadata().ok()?.modified().ok()?;
-			let name = path.file_name()?.to_string_lossy().to_string();
-			let number = name.split('-').next()?.parse::<u32>().ok()?;
-			(modified, number, name, path).xsome()
-		})
-		.collect::<Vec<_>>();
-	turns.sort();
-	let (_, _, name, path) = turns.pop()?;
-	let draft = name.ends_with("-draft.md");
-	let turn = match draft {
-		true => turns
-			.iter()
-			.rev()
-			.find(|(_, _, _, other)| other.parent() == path.parent())
-			.map(|(_, _, name, _)| name.clone())?,
-		false => name,
-	};
-	(turn, draft).xsome()
+		// reviews written at one time, ie by a sync, are in folder order
+		.max_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)))
+		.map(|(_, _, turn)| turn)
 }
 
 /// The newest submitted reply of `plan`, as its path under the factory,
 /// none while its newest turn is not one.
 fn newest_reply(factory: &Path, plan: &str) -> Option<String> {
-	let reviews = format!("plans/started/{plan}/reviews");
-	let (turn, draft) = newest_turns(factory, plan)?;
-	if draft || !turn.ends_with("-reply.md") {
-		return None;
-	}
-	std::fs::read_dir(factory.join(&reviews))
-		.ok()?
-		.filter_map(|entry| entry.ok().map(|entry| entry.path()))
-		.find(|folder| folder.join(&turn).exists())
-		.and_then(|folder| {
-			folder
-				.file_name()
-				.map(|name| name.to_string_lossy().to_string())
+	newest_turn(factory, plan)
+		.filter(|turn| turn.kind == TurnKind::Reply)
+		.and_then(|turn| {
+			turn.path
+				.strip_prefix(factory)
+				.ok()
+				.map(|path| path.to_string_lossy().to_string())
 		})
-		.map(|folder| format!("{reviews}/{folder}/{turn}"))
 }
 
 /// Keep each session's [`SessionState`] and act on its changes: a reply
@@ -608,48 +676,52 @@ fn write_state(
 	session: RunnerSession,
 	state: SessionState,
 ) {
-	let machine = ChildProcess::new("uname")
-		.with_args(["-n"])
-		.run_stdout()
-		.map(|name| name.trim().to_string())
-		.unwrap_or_default();
+	let machine = env_ext::host_name().unwrap_or_default();
 	let relative = format!("plans/started/{}/{SESSION_FILE}", session.plan);
 	let text = format!(
 		"State: {}, {} on {machine}\n",
 		state.as_str(),
 		session.runner
 	);
+	// not `fs_ext::write`, which would create the folder of a plan since moved
 	if let Err(err) = std::fs::write(factory.join(&relative), text) {
 		warn!("the state of {} was not written: {err}", session.plan);
 		return;
 	}
+	let message = format!(
+		"{} session {} {}",
+		session.runner,
+		session.plan,
+		state.as_str()
+	);
+	let path = factory.join(relative);
+	sync_factory(world, factory, message, path);
+}
+
+/// Sync `path` of `factory` to every machine as `message`, in a task. A
+/// factory with no sync, ie a test's, keeps its files to itself.
+pub(crate) fn sync_factory(
+	world: &mut World,
+	factory: PathBuf,
+	message: String,
+	path: PathBuf,
+) {
 	let sync = factory.join(".agents/scripts/factory-sync.sh");
-	// a factory with no sync, ie a test's, keeps its state to itself
 	if !sync.exists() {
 		return;
 	}
 	world.run_async(async move |_| -> Result {
-		ChildProcess::new(
-			factory
-				.join(".agents/scripts/factory-sync.sh")
-				.to_string_lossy()
-				.to_string(),
-		)
-		.with_args([
-			"-C".to_string(),
-			factory.to_string_lossy().to_string(),
-			"-m".to_string(),
-			format!(
-				"{} session {} {}",
-				session.runner,
-				session.plan,
-				state.as_str()
-			),
-			"--".to_string(),
-			relative,
-		])
-		.run_async()
-		.await?;
+		ChildProcess::new(sync.to_string_lossy().to_string())
+			.with_args([
+				"-C".to_string(),
+				factory.to_string_lossy().to_string(),
+				"-m".to_string(),
+				message,
+				"--".to_string(),
+				path.to_string_lossy().to_string(),
+			])
+			.run_async()
+			.await?;
 		Ok(())
 	});
 }
@@ -735,10 +807,7 @@ pub async fn StartPlan(
 	.run_async()
 	.await?;
 	let held = sessions.held_file(&runner);
-	if let Some(folder) = held.parent() {
-		std::fs::create_dir_all(folder)?;
-	}
-	std::fs::write(&held, format!("{plan}\n"))?;
+	fs_ext::write(&held, format!("{plan}\n"))?;
 	let session = RunnerSession {
 		runner: runner.clone(),
 		plan: plan.clone(),
@@ -779,7 +848,7 @@ pub async fn StartPlan(
 /// The repositories the phase a plan's Next names lists after its verb, ie
 /// `beet` for `Phase: 3 (build, beet)`, the factory never among them.
 fn phase_repos(index: &Path) -> Result<Vec<String>> {
-	let text = std::fs::read_to_string(index)?;
+	let text = fs_ext::read_to_string(index)?;
 	let line = text
 		.lines()
 		.find(|line| line.starts_with("Phase:"))
@@ -803,14 +872,14 @@ fn phase_repos(index: &Path) -> Result<Vec<String>> {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use beet_core::exports::async_channel;
+	use crate::session_test::*;
 
 	/// A Next's phase names its repositories after its verb.
 	#[beet_core::test]
 	fn reads_the_phase_repos() {
 		let temp = TempDir::new().unwrap();
 		let index = temp.join("index.md");
-		std::fs::write(
+		fs_ext::write(
 			&index,
 			"# A\n\n## Next\n\nPhase: 3 (build, beet, beet_linux), the work\n",
 		)
@@ -818,8 +887,7 @@ mod test {
 		phase_repos(index.as_ref())
 			.unwrap()
 			.xpect_eq(vec!["beet".to_string(), "beet_linux".to_string()]);
-		std::fs::write(&index, "# A\n\n## Next\n\nPhase: 2 (settle)\n")
-			.unwrap();
+		fs_ext::write(&index, "# A\n\n## Next\n\nPhase: 2 (settle)\n").unwrap();
 		phase_repos(index.as_ref()).unwrap().xpect_empty();
 	}
 
@@ -829,111 +897,6 @@ mod test {
 		SessionRetry::wait(0).xpect_eq(Duration::from_secs(60));
 		SessionRetry::wait(1).xpect_eq(Duration::from_secs(120));
 		SessionRetry::wait(20).xpect_eq(SessionRetry::LONGEST);
-	}
-
-	/// A factory whose plan `chat` is held by the runner `r3`, its review's
-	/// summary written and its draft open, kept until the folder drops.
-	fn factory() -> (TempDir, PathBuf, PathBuf) {
-		let temp = TempDir::new().unwrap();
-		let factory = temp.join("factory");
-		let review = factory.join("plans/started/chat/reviews/1-words");
-		std::fs::create_dir_all(&review).unwrap();
-		std::fs::write(
-			factory.join("plans/started/chat/index.md"),
-			"# Chat\n\n## Next\n\nPhase: 1 (build, beet)\n",
-		)
-		.unwrap();
-		std::fs::write(review.join("1-summary.md"), "the summary").unwrap();
-		std::fs::write(review.join("2-draft.md"), "").unwrap();
-		let runners = temp.join("runners");
-		std::fs::create_dir_all(runners.join("r3/cache/factory")).unwrap();
-		std::fs::write(runners.join("r3/cache/factory/held"), "chat\n")
-			.unwrap();
-		(temp, factory.into(), runners.into())
-	}
-
-	/// A harness answering each prompt `done: <its last block>`, the
-	/// operator's post following the thread's notes, over the lines it is
-	/// given.
-	fn fake_harness(world: &mut World) -> AcpHarness {
-		fake_harness_failing(world, 0)
-	}
-
-	/// [`fake_harness`], answering its first `failures` prompts with an
-	/// error, as a usage limit does.
-	fn fake_harness_failing(world: &mut World, failures: usize) -> AcpHarness {
-		let (to_harness, lines) = async_channel::unbounded::<String>();
-		let (outgoing, from_harness) = async_channel::unbounded::<String>();
-		world.run_async(async move |_| -> Result {
-			let raw = outgoing.clone();
-			let mut failures = failures;
-			let connection = AcpConnection::new(outgoing);
-			while let Ok(line) = lines.recv().await {
-				let AcpMessage::Request { id, method, params } =
-					AcpMessage::parse(&line)?
-				else {
-					continue;
-				};
-				let answer = match method.as_str() {
-					"initialize" => value!({ "protocolVersion": 1 }),
-					"session/new" => value!({ "sessionId": "held" }),
-					"session/prompt" if failures > 0 => {
-						failures -= 1;
-						raw.try_send(
-							value!({
-								"jsonrpc": "2.0",
-								"id": Value::from_serde(&id)?,
-								"error": { "code": -32603, "message": "usage limit reached" }
-							})
-							.to_json_string(),
-						)?;
-						continue;
-					}
-					"session/prompt" => {
-						let text = params
-							.get("prompt")
-							.and_then(|prompt| prompt.as_list().ok())
-							.and_then(|prompt| prompt.last())
-							.and_then(|block| block.get("text"))
-							.and_then(|text| text.as_str().ok())
-							.unwrap_or_default()
-							.to_string();
-						connection.notify(
-							"session/update",
-							&value!({
-								"sessionId": "held",
-								"update": {
-									"sessionUpdate": "agent_message_chunk",
-									"content": { "type": "text", "text": format!("done: {text}") }
-								}
-							}),
-						)?;
-						value!({ "stopReason": "end_turn" })
-					}
-					_ => Value::Null,
-				};
-				connection.respond(id, Ok(answer))?;
-			}
-			Ok(())
-		});
-		AcpHarness::new("fake")
-			.with_transport(move || (from_harness.clone(), to_harness.clone()))
-	}
-
-	/// Update `app` until `done` holds, failing as `what` after ten seconds.
-	fn pump_until(
-		app: &mut App,
-		what: &str,
-		done: impl Fn(&mut World) -> bool,
-	) {
-		for _ in 0..1000 {
-			app.update();
-			if done(app.world_mut()) {
-				return;
-			}
-			std::thread::sleep(Duration::from_millis(10));
-		}
-		panic!("never {what}");
 	}
 
 	/// The session entity and its state.
@@ -965,6 +928,42 @@ mod test {
 			.is_some_and(|records| {
 				records.posts().iter().any(|post| post.text() == Some(text))
 			})
+	}
+
+	/// A server at rest updates as often as its sessions are tended, rather
+	/// than once a heartbeat, here longer than a test may take.
+	#[beet_core::test]
+	fn tends_a_server_at_rest() {
+		let mut app = App::new();
+		app.add_plugins(
+			MinimalPlugins
+				.build()
+				.disable::<bevy::app::ScheduleRunnerPlugin>()
+				.add(WakeRunnerPlugin {
+					rest: Duration::from_secs(600),
+					..WakeRunnerPlugin::new(Duration::from_millis(1))
+				}),
+		)
+		.install_types::<(beet_thread::prelude::ThreadPlugin, FactoryPlugin)>()
+		.add_systems(
+			Update,
+			|time: Res<Time<Real>>, mut exit: MessageWriter<AppExit>| {
+				if time.elapsed() > RunnerSessions::TEND * 4 {
+					exit.write(AppExit::Success);
+				}
+			},
+		);
+		let root = app
+			.world_mut()
+			.spawn((
+				SweepDescendants::<StartRunning<Request>>::default(),
+				children![RunnerSessions::default()],
+			))
+			.id();
+		app.world_mut()
+			.entity_mut(root)
+			.trigger(|entity| StartRunning::new(entity, Request::default()));
+		app.run().xpect_eq(AppExit::Success);
 	}
 
 	/// A held runner's session is taken up as the service starts, its
@@ -1035,11 +1034,11 @@ mod test {
 			.filter(|post| post.text() == Some("done: /plan-execute chat"))
 			.count()
 			.xpect_eq(1);
-		std::fs::read_to_string(factory.join("plans/started/chat/session.md"))
+		fs_ext::read_to_string(factory.join("plans/started/chat/session.md"))
 			.unwrap()
 			.xpect_contains("State: waiting, r3 on");
 		let review = factory.join("plans/started/chat/reviews/1-words");
-		std::fs::rename(review.join("2-draft.md"), review.join("2-reply.md"))
+		fs_ext::rename(review.join("2-draft.md"), review.join("2-reply.md"))
 			.unwrap();
 		let prompt = "The reply `plans/started/chat/reviews/1-words/2-reply.md` is submitted: read it and continue.";
 		pump_until(&mut app, "delivered the reply", |world| {

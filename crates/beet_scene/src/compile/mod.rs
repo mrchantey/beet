@@ -118,7 +118,10 @@
 //!
 //! A document is read whole to be parsed, and any other file never is: it is
 //! hashed as it is indexed, then copied under that cid from the source to the
-//! space, or from the space to the source, a part at a time.
+//! space, or from the space to the source, a part at a time. A document takes
+//! many times its size to compile, what its parser says
+//! ([`DocParser::memory`]), so one this process has no memory for fails the
+//! compile by name before it is parsed ([`DocumentTooLarge`]).
 //!
 //! ```mermaid
 //! flowchart TD

@@ -5,7 +5,6 @@ use crate::prelude::PatchedScenes;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use bytes::Bytes;
 use core::marker::PhantomData;
 
 /// What one [`PackageCompiler::compile`] wrote into the package's space.
@@ -113,7 +112,7 @@ impl SpaceWriter {
 			&& author == &space_ref.authority
 			&& author == space.did()
 		{
-			space.create_space().await?;
+			space.create_package_space().await?;
 		}
 		Self {
 			folders: FolderStore::new(space.clone()),
@@ -255,7 +254,7 @@ impl SpaceWriter {
 				cid: value.cid(),
 			});
 			records.push(Rkeyed::new(Rkey::from(&blob.cid), value));
-			bodies.push((Bytes::from(document.blob.clone()), blob.mime_type));
+			bodies.push((document.blob.clone(), blob.mime_type));
 		}
 		let space = self.space.clone();
 		self.upload(

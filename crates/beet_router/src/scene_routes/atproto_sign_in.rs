@@ -31,9 +31,14 @@ use beet_ui::prelude::*;
 /// The page's user then signs in with a [`SignIn`], ie a
 /// `<UserAccountControl/>` or a script's `target.sign_in(account)`, or begins
 /// an account at a provider with a [`CreateAccount`].
+///
+/// `groups` asks for the user's own part in atmosphere groups too, what a
+/// `<GroupMembership/>` or another of the group controls acts by.
 #[template]
-pub fn AtprotoSignInRoutes() -> impl Bundle {
-	children![
+pub fn AtprotoSignInRoutes(#[prop] groups: bool) -> impl Bundle {
+	(
+		OnSpawn::insert_option(groups.then_some(SignInGroups)),
+		children![
 		(
 			route::exchange(
 				OAuthPublic::METADATA_PATH,
@@ -54,8 +59,13 @@ pub fn AtprotoSignInRoutes() -> impl Bundle {
 			},
 			children![rsx! { <p>"Signing you in…"</p> }],
 		),
-	]
+	],
+	)
 }
+
+/// The site's pages act in its user's groups, so signing in asks for it.
+#[derive(Debug, Clone, Copy, Component)]
+struct SignInGroups;
 
 impl AtprotoSignInRoutes {
 	/// The client metadata of the site `route` is served by.
@@ -218,8 +228,10 @@ impl AtprotoSignInRoutes {
 /// - each [`Permission`] a `<Collection from="public">` declares, its writes
 ///   to the user's public repo. A home collection's are the user's to
 ///   authorize on the device, where their home is;
-/// - the package's own space in their account, where a [`PackageSpaceStore`]
-///   keeps their records there;
+/// - their own part in groups ([`AtprotoOAuth::PARTICIPATE`]), where the
+///   site's `<AtprotoSignInRoutes groups=true/>` says its pages act in them;
+/// - their own space for the package in their account, where a
+///   [`PackageSpaceStore`] keeps their records there;
 /// - each method of the package's records service ([`RecordsClient`]), where
 ///   the package serves collections of its own at its homepage, so a change
 ///   there is made as the user.
@@ -229,6 +241,8 @@ pub struct SignInScope<'w, 's> {
 	accounts: PdsQuery<'w, 's>,
 	spaces: Query<'w, 's, Entity, With<PackageSpaceStore>>,
 	records: Query<'w, 's, (), With<RecordsRoute>>,
+	moves: Query<'w, 's, &'static PackageMoves>,
+	groups: Query<'w, 's, (), With<SignInGroups>>,
 	config: Option<Res<'w, RuntimeConfig>>,
 }
 
@@ -260,10 +274,20 @@ impl SignInScope<'_, '_> {
 				.flat_map(|decl| &decl.permissions)
 				.map(ToString::to_string),
 		);
+		if !self.groups.is_empty() {
+			scopes.push(AtprotoOAuth::PARTICIPATE.to_string());
+		}
 		if self.spaces.iter().any(|store| self.accounts.is_user(store)) {
-			scopes.push(AtprotoOAuth::package_scope(
-				&linked.package().package().name,
-			));
+			// where they kept it before the package moved, for it to go too
+			let moved = self
+				.moves
+				.iter()
+				.flat_map(|moves| moves.0.iter().cloned())
+				.map(UpstreamRecord::new);
+			for upstream in moved.chain([linked.upstream()?]) {
+				scopes
+					.push(AtprotoOAuth::package_scope(&upstream.space_key()?));
+			}
 		}
 		let serves_records = !self.records.is_empty()
 			&& collections
@@ -289,5 +313,146 @@ impl SignInScope<'_, '_> {
 			);
 		}
 		scopes.join(" ").xok()
+	}
+}
+
+#[cfg(all(
+	test,
+	feature = "compile",
+	feature = "pds_host",
+	not(target_arch = "wasm32")
+))]
+mod test {
+	use crate::launch::test_package;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+	use beet_ui::prelude::*;
+
+	/// A site whose page is about a group, as a package.
+	async fn site(world: &mut World, group: &Did, routes: &str) -> Entity {
+		let entry = format!(
+			r#"<Package name="garden" version="0.1.0"/>
+<Router>{routes}</Router>
+<main>
+	<GroupMembership group="{group}"/>
+	<GroupMembers group="{group}"/>
+	<GroupInvitations/>
+</main>"#
+		);
+		let store = test_package::store(&[("main.bsx", &entry)]).await;
+		test_package::load(world, &store).await
+	}
+
+	/// A page's user joins the group that invited them through the group's
+	/// own host, sees who is in it and leaves, on the page and in the
+	/// terminal alike.
+	#[beet_core::test]
+	async fn a_pages_user_joins_and_leaves_a_group() {
+		let did = |did: &str| Did::parse(did).unwrap();
+		let garden = did("did:plc:gardengardengardengarden");
+		let ada = did("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb");
+		let bob = did("did:plc:cccccccccccccccccccccccc");
+		let host = TestPds::spawn(bob.clone()).await;
+		host.add_account(&ada).await;
+		host.set_handle(&bob, "bob.pds.example").await;
+		host.add_group(&garden, &ada).await.unwrap();
+		let roster =
+			GroupRoster::new(host.pds(&host.login_as(&garden).await).0);
+		let account = host.pds(&host.login_as(&bob).await).0;
+		PersonGroups::new(account.clone())
+			.with_resolver(host.resolver())
+			.inbox()
+			.await
+			.unwrap();
+		roster
+			.invite(&bob, InviteRecord::new().with_message("come and dig"))
+			.await
+			.unwrap();
+
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		world.insert_resource(host.resolver());
+		let root = site(&mut world, &garden, "").await;
+		// wide enough that no line wraps
+		let request = Request::get("/").with_param("cols", "200");
+		let request = request.parts().clone();
+		let shown = |world: &mut World| {
+			[
+				HtmlRenderer::new()
+					.render(&mut RenderContext::new(
+						world,
+						root,
+						&RequestParts::default(),
+					))
+					.unwrap()
+					.to_string(),
+				CharcellRenderer
+					.render(&mut RenderContext::new(world, root, &request))
+					.unwrap()
+					.to_string(),
+			]
+		};
+		let press = async |world: &mut World, words: &str| {
+			let button = world
+				.query_once::<(&Value, &ChildOf)>()
+				.into_iter()
+				.find(|(value, _)| **value == Value::str(words))
+				.unwrap()
+				.1
+				.parent();
+			world.entity_mut(button).trigger(PointerUp::new(button));
+			AsyncRunner::settle_async_tasks(world).await;
+		};
+
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		for text in shown(&mut world) {
+			text.xpect_contains("Sign in to join");
+		}
+		world.global_mut().insert((account, UserAccount {
+			did: Some(bob.clone()),
+			..default()
+		}));
+		world.trigger(UserAccountChanged);
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		for text in shown(&mut world) {
+			text.xpect_contains("invites you")
+				.xpect_contains("come and dig");
+		}
+		press(&mut world, "Join").await;
+		for text in shown(&mut world) {
+			text.xpect_contains("You are in Garden club: member")
+				.xpect_contains("bob.pds.example")
+				.xpect_contains("No invitations");
+		}
+		press(&mut world, "Leave Garden club").await;
+		for text in shown(&mut world) {
+			text.xnot().xpect_contains("You are in");
+		}
+		roster
+			.list()
+			.await
+			.unwrap()
+			.iter()
+			.any(|member| member.did == bob)
+			.xpect_false();
+	}
+
+	/// A site asks for its user's part in groups only where it says its
+	/// pages act in them.
+	#[beet_core::test]
+	async fn asks_for_groups_where_declared() {
+		let group = Did::parse("did:plc:gardengardengardengarden").unwrap();
+		for (routes, asks) in [
+			("<AtprotoSignInRoutes/>", false),
+			("<AtprotoSignInRoutes groups=true/>", true),
+		] {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let root = site(&mut world, &group, routes).await;
+			world
+				.with_state::<SignInScope, _>(|scope| scope.get(root))
+				.unwrap()
+				.contains(AtprotoOAuth::PARTICIPATE)
+				.xpect_eq(asks);
+		}
 	}
 }

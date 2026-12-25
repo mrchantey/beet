@@ -20,7 +20,7 @@ pub struct AppRequest {
 	pub scope: String,
 	/// The sets it asked for by name.
 	#[serde(default)]
-	pub sets: Vec<PermissionSet>,
+	pub sets: Vec<PublishedSet>,
 	/// How it asks for the person to be met.
 	#[serde(default)]
 	pub prompt: Option<AppPrompt>,

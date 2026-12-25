@@ -25,9 +25,10 @@ bevy = { workspace = true }
 beet_action = { workspace = true }
 # a session's thread store and the command starting one
 beet_net = { workspace = true }
-# a session's thread, its harness speaking ACP
-beet_thread = { workspace = true, features = ["fs", "acp"] }
+# a session's thread, its harness speaking ACP, and the window onto it
+beet_thread = { workspace = true, features = ["fs", "acp", "ui"] }
 
 [dev-dependencies]
 beet_core = { workspace = true, features = ["testing"] }
-beet_router = { workspace = true, features = ["scene", "compile", "markdown"] }
+# `tui`: a session's window on a surface
+beet_router = { workspace = true, features = ["scene", "compile", "markdown", "tui"] }

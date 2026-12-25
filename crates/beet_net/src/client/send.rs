@@ -118,19 +118,13 @@ pub(super) fn check_https_features(_req: &Request) -> Result {
 /// build its future is `Send`, so [`Request::send`] is too and a provider whose
 /// contract hands back a `Send` future (a store, a PDS) awaits it directly: a
 /// transport's future is `Send` only where [`MaybeSendBoxedFuture`] is, and
-/// the browser's fetch never is, so elsewhere it is wrapped as [`Body`] wraps
-/// its stream, a [`SendWrapper`] that is sound because the future is only ever
-/// polled on the one thread that made it.
-///
-/// [`SendWrapper`]: send_wrapper::SendWrapper
+/// the browser's fetch never is ([`async_ext::assume_send`]).
 #[allow(unused)]
 async fn send_http(request: Request) -> Result<Response> {
 	let send = Request::try_install_default_http_client()?;
 	cfg_if! {
-		if #[cfg(all(feature = "bevy_multithreaded", not(target_arch = "wasm32")))] {
-			send(request).await
-		} else if #[cfg(feature = "std")] {
-			send_wrapper::SendWrapper::new(send(request)).await
+		if #[cfg(feature = "std")] {
+			async_ext::assume_send(send(request)).await
 		} else {
 			send(request).await
 		}

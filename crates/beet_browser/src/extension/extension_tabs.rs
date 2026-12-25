@@ -23,7 +23,7 @@ impl ExtensionTabs {
 	/// The match pattern of the site `url` is on, whatever its port, which no
 	/// pattern tells apart. Read by the browser's own parser, so what is asked
 	/// of is where it goes.
-	fn site(url: &str) -> Option<String> {
+	pub(super) fn site(url: &str) -> Option<String> {
 		let url = web_sys::Url::new(url).ok()?;
 		let scheme = url.protocol();
 		matches!(scheme.as_str(), "http:" | "https:")
@@ -57,7 +57,9 @@ impl BrowserProvider for ExtensionTabs {
 		Box::pin(SendWrapper::new(async move {
 			Self::require_shared(&url).await?;
 			let tab = ExtensionApi::create(&url.to_string(), focus).await?;
-			ExtensionPage::new(tab).loaded(None).await?;
+			ExtensionPage::new(tab, &url.to_string())?
+				.loaded(None)
+				.await?;
 			TabId::new(tab.to_string()).xok()
 		}))
 	}
@@ -124,8 +126,17 @@ impl TabWatch {
 					.push_back(TabChange::Closed(TabId::new(id.to_string())));
 				continue;
 			};
-			if tab.url.is_some() {
-				self.open.insert(id, last);
+			if let Some(url) = &tab.url {
+				match ExtensionTabs::site(url) == ExtensionTabs::site(&last.url)
+				{
+					true => {
+						self.open.insert(id, last);
+					}
+					// a page is of one site, so the next is another's
+					false => self.pending.push_back(TabChange::Closed(
+						TabId::new(id.to_string()),
+					)),
+				}
 				continue;
 			}
 			// out of sight: its site taken back, or the tab gone from it
@@ -140,15 +151,15 @@ impl TabWatch {
 			});
 		}
 		for tab in tabs {
-			self.tell(tab);
+			self.tell(tab)?;
 		}
 		Ok(())
 	}
 
 	/// Tell of `tab` where it opened or moved.
-	fn tell(&mut self, tab: ApiTab) {
+	fn tell(&mut self, tab: ApiTab) -> Result {
 		let Some(url) = tab.url else {
-			return;
+			return Ok(());
 		};
 		let told = Tab {
 			id: TabId::new(tab.id.to_string()),
@@ -158,7 +169,7 @@ impl TabWatch {
 		let change = match self.open.get(&tab.id) {
 			None => TabChange::Opened {
 				tab: told,
-				page: Page::new(ExtensionPage::new(tab.id)),
+				page: Page::new(ExtensionPage::new(tab.id, &url)?),
 			},
 			// moved, or loaded since and so titled
 			Some(last) if tab.loaded && (last.url != url || !last.loaded) => {
@@ -170,7 +181,7 @@ impl TabWatch {
 					url: last_url,
 					loaded: last.loaded && tab.loaded,
 				});
-				return;
+				return Ok(());
 			}
 		};
 		self.open.insert(tab.id, OpenTab {
@@ -178,6 +189,7 @@ impl TabWatch {
 			loaded: tab.loaded,
 		});
 		self.pending.push_back(change);
+		Ok(())
 	}
 
 	fn into_changes(self) -> TabChanges {

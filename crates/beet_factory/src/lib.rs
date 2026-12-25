@@ -3,20 +3,26 @@
 
 beet_core::test_main!();
 
+mod decision;
 mod factory_plugin;
 mod plan_goals;
 mod plan_next;
 mod review;
 mod runner;
 mod runner_session;
+mod session_list;
+#[cfg(test)]
+mod session_test;
 
 /// The beet_factory prelude.
 pub mod prelude {
+	pub use crate::decision::*;
 	pub use crate::factory_plugin::*;
 	pub use crate::plan_goals::*;
 	pub use crate::plan_next::*;
 	pub use crate::review::*;
 	pub use crate::runner::*;
 	pub use crate::runner_session::*;
+	pub use crate::session_list::*;
 	pub(crate) use beet_core::prelude::*;
 }

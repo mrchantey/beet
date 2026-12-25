@@ -59,3 +59,15 @@ pub async fn respond(
 pub async fn run_extension(package: String) {
 	ExtensionEntry::run(&package).await
 }
+
+/// What a browser extension's running world answers its panel
+/// ([`ExtensionEntry::respond`]).
+#[cfg(all(target_arch = "wasm32", feature = "web_extension"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn respond_extension(
+	request: web_sys::Request,
+) -> Result<web_sys::Response, wasm_bindgen::JsError> {
+	ExtensionEntry::respond(request)
+		.await
+		.map_err(|err| wasm_bindgen::JsError::new(&err.to_string()))
+}

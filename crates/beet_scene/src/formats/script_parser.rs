@@ -10,6 +10,9 @@ pub struct ScriptParser;
 impl DocParser for ScriptParser {
 	fn media_types(&self) -> Vec<MediaType> { vec![MediaType::Javascript] }
 
+	/// Held as one value, copied into its scene and its blob.
+	const MEMORY_PER_BYTE: u64 = 5;
+
 	fn parse(
 		&mut self,
 		bytes: &MediaBytes,

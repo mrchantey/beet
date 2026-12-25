@@ -215,6 +215,32 @@ pub(crate) fn delete_on_click(
 	Ok(())
 }
 
+/// An offered option's button: answer the row's choice with it as the
+/// view's composer's actor, unless another window answered first.
+pub(crate) fn choose_on_click(
+	ev: On<PointerUp>,
+	composers: ViewComposer,
+	options: Query<&OfferedOption>,
+	mut threads: Query<(&Thread, &mut ThreadRecords)>,
+) -> Result {
+	let button = ev.event_target();
+	let Some((choice, window, form)) = composers.control(button) else {
+		return Ok(());
+	};
+	let OfferedOption(option) = options.get(button)?.clone();
+	let (thread, mut records) = threads.get_mut(window)?;
+	if records.chosen(choice).is_some() {
+		return Ok(());
+	}
+	let actor = records.author(composers.forms.get(form)?.0.actor.as_ref())?;
+	records.upsert_post(Chosen { option }.into_post(
+		actor,
+		thread.id(),
+		choice,
+	)?);
+	Ok(())
+}
+
 /// Post the submitted message of a [`CreatePostForm`] to its thread, or,
 /// while it is editing a post ([`EditingPost`]), edit that post.
 pub(super) fn post_on_submit(

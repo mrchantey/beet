@@ -230,7 +230,7 @@ impl UserSignIn {
 		package: PackageAddress,
 		return_to: impl Into<SmolStr>,
 	) -> Result<String> {
-		let sign_in = AtprotoSignIn::beginning(provider)?;
+		let sign_in = AtprotoSignIn::create(ProviderLack::address(provider)?);
 		self.leave(sign_in, scope, package, return_to.into()).await
 	}
 
@@ -294,7 +294,7 @@ impl UserSignIn {
 		};
 		let key = pending.clone();
 		match pending
-			.finish(landed, (self.clock)(), &self.resolver)
+			.finish(landed, (self.clock)())
 			.await
 		{
 			Ok(session) => {

@@ -221,7 +221,7 @@ async fn run_data_loop(
 }
 
 /// Minimal client handler — accepts all server keys (demo only).
-struct BeetClientHandler;
+pub(crate) struct BeetClientHandler;
 
 impl russh::client::Handler for BeetClientHandler {
 	type Error = russh::Error;

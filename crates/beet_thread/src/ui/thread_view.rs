@@ -54,12 +54,18 @@ use std::collections::BTreeMap;
 /// post on top, the follow pinned to the top and older posts read in near the
 /// bottom, `<ThreadView newest_first=true {ThreadRef($entity:feed)}/>`.
 ///
+/// A message is drawn as the markdown it is ([`Prose`]), and a tool call and
+/// its output each fold to a line naming the tool, opened by a click.
+///
 /// Log posts render as dividers, a join naming its actor. The view reads
 /// what is shown ([`ThreadRecords::shown`]): an edited post shows its new
 /// body and that it was edited, a deleted one that it was, with no body, and
 /// neither log is a row of its own. A view whose page also holds a composer
 /// of its window ([`CreatePostForm`]) is bound to it: the composer's actor's
-/// own posts carry `edit` and `delete`, which the composer acts on.
+/// own posts carry `edit` and `delete`, which the composer acts on, and an
+/// unanswered [`Choice`] carries a button an option, the click answering it
+/// as that actor ([`Chosen`]). With no composer, ie on a page rendered once,
+/// a choice lists its options and is answered from another window.
 #[derive(Debug, Default, Clone, Copy, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(ThreadRows)]
@@ -96,7 +102,7 @@ pub struct ThreadRows {
 	read: Revision,
 	/// The row entity of each loaded post.
 	rows: BTreeMap<PostId, Entity>,
-	/// The `edit` and `delete` controls of each row that carries them.
+	/// The controls of each row that carries them ([`RowControls`]).
 	controls: BTreeMap<PostId, Entity>,
 }
 
@@ -176,15 +182,22 @@ impl Default for ThreadScroll {
 	}
 }
 
-/// The document of the row showing `view`, a post as shown:
+/// The document of the row showing `view`, a post of `records` as shown:
 /// `{author, label, kind, status, text}`, `label` the author line, which
-/// says when the post was `edited`, and `kind` the row's display role
-/// ([`row_kind`]).
-fn row_document(view: &AuthoredPost, edited: bool) -> Record {
+/// says when the post was edited, or a tool row's fold line, and `kind` the
+/// row's display role ([`row_kind`]). `offered` where the row offers a
+/// choice's options as buttons, so its text leaves them out.
+fn row_document(
+	records: &ThreadRecords,
+	view: &AuthoredPost,
+	offered: bool,
+) -> Record {
 	let status = view.post.status().as_str();
-	let label = match edited && !view.post.is_deleted() {
-		true => format!("{} (edited)", view.actor.name()),
-		false => view.actor.name().to_string(),
+	let edited = records.was_edited(view.post.id()) && !view.post.is_deleted();
+	let label = match (RowShape::of(view.post), edited) {
+		(RowShape::Fold, _) => fold_label(records, view.post),
+		(_, true) => format!("{} (edited)", view.actor.name()),
+		(_, false) => view.actor.name().to_string(),
 	};
 	Record::inline(Value::Map(
 		[
@@ -192,41 +205,98 @@ fn row_document(view: &AuthoredPost, edited: bool) -> Record {
 			("label".into(), Value::new(label)),
 			("kind".into(), Value::new(row_kind(view))),
 			("status".into(), Value::new(status)),
-			("text".into(), Value::new(row_text(view))),
+			("text".into(), Value::new(row_text(view, offered))),
 		]
 		.into_iter()
 		.collect(),
 	))
 }
 
-/// Build one post row from its document: a role-accented block holding the
-/// author label and the post body, each bound through a [`FieldRef`] to the
-/// row's own document, so streamed text re-syncs in place. Styling is keyed
+/// How a row is laid out, its post's kind's, which a post never changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowShape {
+	/// A log, as a divider.
+	Divider,
+	/// A message, as markdown ([`Prose`]).
+	Prose,
+	/// A tool call or its output, folded to its label.
+	Fold,
+	/// Anything else, its text as written.
+	Plain,
+}
+
+impl RowShape {
+	fn of(post: &Post) -> Self {
+		match post.kind() {
+			kind if kind.is_log() => Self::Divider,
+			PostKind::Text => Self::Prose,
+			PostKind::ToolCall | PostKind::ToolOutput => Self::Fold,
+			_ => Self::Plain,
+		}
+	}
+}
+
+/// The line a tool row folds to: a call its tool's name, an output its
+/// call's, where the records hold it.
+fn fold_label(records: &ThreadRecords, post: &Post) -> String {
+	let name = |post: &Post| match post.as_agent_post() {
+		Some(AgentPost::FunctionCall(call)) => Some(call.name().to_string()),
+		_ => None,
+	};
+	match post.kind() {
+		PostKind::ToolOutput => post
+			.subject()
+			.and_then(|call| records.post(call))
+			.and_then(name)
+			.map(|name| format!("{name} output"))
+			.unwrap_or_else(|| "tool output".into()),
+		_ => name(post).unwrap_or_else(|| "tool call".into()),
+	}
+}
+
+/// Build one post row of `shape` from its document: a role-accented block
+/// holding the author label and the post body, each bound through a
+/// [`FieldRef`] to the row's own document, so streamed text re-syncs in
+/// place, a [`Prose`] body drawn again as its text changes. Styling is keyed
 /// on the row's `kind` (`system`/`user`/`agent`/`error`), which a post never
 /// changes, so each speaker reads distinctly.
-fn post_row(record: &Record) -> OnSpawn {
-	let field = |name: &str| {
-		record
-			.value
-			.get(name)
-			.and_then(|value| value.as_str().ok())
-			.unwrap_or_default()
-			.to_string()
-	};
+fn post_row(record: &Record, shape: RowShape) -> OnSpawn {
+	let field = |name: &str| record_field(record, name).to_string();
 	let (label, kind, text) = (field("label"), field("kind"), field("text"));
 	// each seeded with its value at build time so a new row paints on the
 	// first frame, bound so a change re-syncs in place
-	if kind == LOG_ROW {
-		return OnSpawn::insert(rsx! {
+	match shape {
+		RowShape::Divider => OnSpawn::insert(rsx! {
 			<div {divider_style()}>{(Value::new(text), FieldRef::new("text"))}</div>
-		});
+		}),
+		RowShape::Prose => OnSpawn::insert(rsx! {
+			<div {message_block(&kind)}>
+				<div {author_label(&kind)}>{(Value::new(label), FieldRef::new("label"))}</div>
+				<div {(prose_text(), Prose::new(text))}/>
+			</div>
+		}),
+		RowShape::Fold => OnSpawn::insert(rsx! {
+			<details {message_block(&kind)}>
+				<summary {fold_style()}>{(Value::new(label), FieldRef::new("label"))}</summary>
+				<div {body_text()}>{(Value::new(text), FieldRef::new("text"))}</div>
+			</details>
+		}),
+		RowShape::Plain => OnSpawn::insert(rsx! {
+			<div {message_block(&kind)}>
+				<div {author_label(&kind)}>{(Value::new(label), FieldRef::new("label"))}</div>
+				<div {body_text()}>{(Value::new(text), FieldRef::new("text"))}</div>
+			</div>
+		}),
 	}
-	OnSpawn::insert(rsx! {
-		<div {message_block(&kind)}>
-			<div {author_label(&kind)}>{(Value::new(label), FieldRef::new("label"))}</div>
-			<div {body_text()}>{(Value::new(text), FieldRef::new("text"))}</div>
-		</div>
-	})
+}
+
+/// The text of `record`'s field `name`, empty where it holds none.
+fn record_field<'a>(record: &'a Record, name: &str) -> &'a str {
+	record
+		.value
+		.get(name)
+		.and_then(|value| value.as_str().ok())
+		.unwrap_or_default()
 }
 
 /// A log post: a dim, centered rule, ie an actor joining.
@@ -319,6 +389,28 @@ fn author_label(kind: &str) -> OnSpawn {
 			),
 		],
 	}
+}
+
+/// A tool row's line: dim, since what was said matters more than how.
+fn fold_style() -> OnSpawn {
+	inline_class![Declaration::token(
+		style::properties::ForegroundColor,
+		colors::Outline
+	)]
+}
+
+/// A message drawn as markdown: long words wrap, its blocks its own.
+fn prose_text() -> OnSpawn {
+	inline_class![
+		(
+			style::properties::WordBreakProp,
+			style::WordBreak::BreakWord
+		),
+		Declaration::token(
+			style::properties::ForegroundColor,
+			colors::OnSurface
+		),
+	]
 }
 
 /// The message body: wraps long lines and preserves authored newlines.
@@ -434,10 +526,19 @@ impl ThreadRowsDraw<'_, '_> {
 			.and_then(|form| records.author(form.actor.as_ref()).ok());
 		let mut spawned = Vec::new();
 		let mut controlled = Vec::new();
-		for (id, _) in records
+		// an answer changes the row of the choice it answers
+		let changed = records
 			.changed_since(since)
 			.filter(|(_, change)| change.post_after(since))
-		{
+			.flat_map(|(id, _)| {
+				let choice = records
+					.post(id)
+					.filter(|post| post.kind() == &PostKind::Chosen)
+					.and_then(Post::subject);
+				[Some(id), choice].into_iter().flatten()
+			})
+			.collect::<std::collections::BTreeSet<_>>();
+		for id in changed {
 			let Some(post) = records.authored(id) else {
 				continue;
 			};
@@ -446,19 +547,38 @@ impl ThreadRowsDraw<'_, '_> {
 			}
 			let shown = records.shown(id..=id);
 			let shown = AuthoredPost::new(&shown[0], post.actor);
-			let document = row_document(&shown, records.was_edited(id));
-			let controls = editor
-				.as_ref()
-				.filter(|editor| post.check_change(editor, thread.id()).is_ok())
-				.map(|_| post.kind() == &PostKind::Text);
+			let controls = editor.as_ref().and_then(|editor| {
+				match post.post.log::<Choice>() {
+					Some(choice) => records
+						.chosen(id)
+						.is_none()
+						.then_some(RowControls::Choose(choice.options)),
+					None => post
+						.check_change(editor, thread.id())
+						.is_ok()
+						.then_some(RowControls::Change {
+							edit: post.kind() == &PostKind::Text,
+						}),
+				}
+			});
+			let offered = matches!(controls, Some(RowControls::Choose(_)));
+			let document = row_document(records, &shown, offered);
 			controlled.push((id, controls));
-			match rows.rows.get(&id) {
+			match rows.rows.get(&id).copied() {
 				Some(row) => {
-					if let Ok(mut existing) = documents.get_mut(*row) {
-						existing.set_if_neq(document);
+					let Ok(mut existing) = documents.get_mut(row) else {
+						continue;
+					};
+					if existing.set_if_neq(document.clone())
+						&& RowShape::of(post.post) == RowShape::Prose
+					{
+						commands.queue(move |world: &mut World| {
+							let text = record_field(&document, "text");
+							Prose::set_beneath(world, row, text);
+						});
 					}
 				}
-				None => spawned.push((id, document)),
+				None => spawned.push((id, document, RowShape::of(post.post))),
 			}
 		}
 		// a row landing above one already drawn shifts what a scrolled
@@ -470,7 +590,7 @@ impl ThreadRowsDraw<'_, '_> {
 			}
 			true => rows.rows.keys().next().is_some_and(|first| id > *first),
 		};
-		if spawned.iter().any(|(id, _)| lands_above(*id))
+		if spawned.iter().any(|(id, ..)| lands_above(*id))
 			&& let Some(thread_scroll) = thread_scroll.as_mut()
 		{
 			thread_scroll.keep_place = FOLLOW_FRAMES;
@@ -478,10 +598,10 @@ impl ThreadRowsDraw<'_, '_> {
 		// each row's successor is placed first: the newer row oldest first,
 		// the older row newest first
 		match newest_first {
-			false => spawned.sort_by_key(|(id, _)| core::cmp::Reverse(*id)),
-			true => spawned.sort_by_key(|(id, _)| *id),
+			false => spawned.sort_by_key(|(id, ..)| core::cmp::Reverse(*id)),
+			true => spawned.sort_by_key(|(id, ..)| *id),
 		}
-		for (id, document) in spawned {
+		for (id, document, shape) in spawned {
 			let next = match newest_first {
 				false => rows
 					.rows
@@ -494,7 +614,7 @@ impl ThreadRowsDraw<'_, '_> {
 			}
 			.map(|(_, row)| *row);
 			let row = commands
-				.spawn((ThreadRow(id), post_row(&document), document))
+				.spawn((ThreadRow(id), post_row(&document, shape), document))
 				.id();
 			rows.rows.insert(id, row);
 			commands.queue(move |world: &mut World| {
@@ -505,7 +625,7 @@ impl ThreadRowsDraw<'_, '_> {
 		// once the row's own content is in place
 		for (id, controls) in controlled {
 			match (controls, rows.controls.get(&id).copied()) {
-				(Some(edit), None) => {
+				(Some(controls), None) => {
 					let Some(row) = rows.row(id) else {
 						continue;
 					};
@@ -515,7 +635,7 @@ impl ThreadRowsDraw<'_, '_> {
 						if world.get_entity(row).is_ok()
 							&& let Ok(mut entity) = world.get_entity_mut(entity)
 						{
-							entity.insert((ChildOf(row), row_controls(edit)));
+							entity.insert((ChildOf(row), controls.into_row()));
 						}
 					});
 				}
@@ -529,24 +649,58 @@ impl ThreadRowsDraw<'_, '_> {
 	}
 }
 
-/// The `edit` and `delete` controls of a row, `edit` for a text post alone,
-/// since the composer takes text.
-fn row_controls(edit: bool) -> impl Bundle {
-	let delete = rsx! {
-		<button type="button" {(control_style(), OnSpawn::observe(delete_on_click))}>"delete"</button>
-	};
-	match edit {
-		true => OnSpawn::insert(rsx! {
-			<div {controls_style()}>
-				<button type="button" {(control_style(), OnSpawn::observe(edit_on_click))}>"edit"</button>
-				{delete}
-			</div>
-		}),
-		false => OnSpawn::insert(rsx! {
-			<div {controls_style()}>{delete}</div>
-		}),
+/// What a row's composer may do to its post.
+#[derive(Debug, Clone)]
+enum RowControls {
+	/// `delete` it, and `edit` it, a text post alone, since the composer
+	/// takes text.
+	Change {
+		/// Whether it is a text post.
+		edit: bool,
+	},
+	/// Answer the choice it puts, a button an option.
+	Choose(Vec<ChoiceOption>),
+}
+
+impl RowControls {
+	/// The controls as a row of buttons.
+	fn into_row(self) -> OnSpawn {
+		let delete = || {
+			rsx! {
+				<button type="button" {(control_style(), OnSpawn::observe(delete_on_click))}>"delete"</button>
+			}
+		};
+		match self {
+			Self::Change { edit: true } => OnSpawn::insert(rsx! {
+				<div {controls_style()}>
+					<button type="button" {(control_style(), OnSpawn::observe(edit_on_click))}>"edit"</button>
+					{delete()}
+				</div>
+			}),
+			Self::Change { edit: false } => OnSpawn::insert(rsx! {
+				<div {controls_style()}>{delete()}</div>
+			}),
+			Self::Choose(options) => {
+				let options = options
+					.into_iter()
+					.map(|option| {
+						let label = option.label;
+						rsx! {
+							<button type="button" {(OfferedOption(option.id), OnSpawn::observe(choose_on_click))}>{label}</button>
+						}
+					})
+					.collect::<Vec<_>>();
+				OnSpawn::insert(rsx! {
+					<div {controls_style()}>{options}</div>
+				})
+			}
+		}
 	}
 }
+
+/// The option of a [`Choice`] a button answers with, by its id.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+pub struct OfferedOption(pub SmolStr);
 
 /// A row's controls: a gapped row of small buttons.
 fn controls_style() -> OnSpawn {
@@ -557,6 +711,7 @@ fn controls_style() -> OnSpawn {
 			style::Direction::Horizontal
 		),
 		(style::properties::ColumnGapProp, style::Length::Rem(1.)),
+		(style::properties::FlexWrapProp, style::FlexWrap::Wrap),
 	]
 }
 
@@ -760,10 +915,11 @@ const FOLLOW_FRAMES: u8 = 4;
 
 /// The text a row shows: a log post as a divider line, a join, a voice
 /// flip and a reconnect naming their actor, a choice its question and
-/// options, an answer the option chosen, a compaction how far it covers,
+/// options, which it leaves out where they are `offered` as buttons, an
+/// answer the option chosen, a compaction how far it covers,
 /// never its text, and any other kind by its name, and any other post as its
 /// body.
-fn row_text(view: &AuthoredPost) -> String {
+fn row_text(view: &AuthoredPost, offered: bool) -> String {
 	if view.post.is_deleted() {
 		return "(deleted)".to_string();
 	}
@@ -798,8 +954,12 @@ fn row_text(view: &AuthoredPost) -> String {
 					.details
 					.map(|details| format!("\n{details}"))
 					.unwrap_or_default();
+				let options = match offered {
+					true => String::new(),
+					false => format!(" [{options}]"),
+				};
 				return format!(
-					"── {} asks: {} [{options}] ──{details}",
+					"── {} asks: {}{options} ──{details}",
 					view.actor.name(),
 					choice.question
 				);
@@ -902,7 +1062,7 @@ mod test {
 			records
 				.authored_posts()
 				.map(|view| {
-					super::row_document(&view, false)
+					super::row_document(&records, &view, false)
 						.value
 						.get(field)
 						.unwrap()

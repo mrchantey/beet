@@ -7,7 +7,8 @@ use beet_core::prelude::*;
 /// An app asks for them by the protocol's own spelling, ie
 /// `atproto repo:com.example.note?action=create blob:image/*`, and one this
 /// host does not understand is refused as it is asked for, so an app never
-/// believes it holds what it does not. `transition:generic`, from before
+/// believes it holds what it does not. A permission set it does
+/// ([`PermissionSet`]) is each permission it holds. `transition:generic`, from before
 /// these, is the public repo and every service, and never a space.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScopeGrants(Vec<ScopeGrant>);
@@ -156,7 +157,7 @@ impl ScopeGrants {
 	pub fn parse(scope: &str, did: &Did) -> Result<Self> {
 		let mut atproto = false;
 		let mut grants = Vec::new();
-		for text in scope.split(' ').filter(|text| !text.is_empty()) {
+		for text in PermissionSet::expand(scope).split_whitespace() {
 			match text {
 				AtprotoOAuth::ATPROTO => atproto = true,
 				"transition:generic" => grants.push(ScopeGrant::Generic),
@@ -607,6 +608,27 @@ mod test {
 		grants
 			.space(&space("did:web:bob.example"), &SpaceAct::Read)
 			.xpect_false();
+	}
+
+	/// A set is each permission it holds, and one this host has no word for
+	/// is refused.
+	#[beet_core::test]
+	fn a_permission_set() {
+		let members =
+			SpaceRef::members(Did::parse("did:web:club.example").unwrap());
+		let confirm = SpaceAct::Write("create", "org.atgrp.confirmation");
+		let grants = grants(PermissionSet::Participate.scope());
+		grants.space(&members, &confirm).xpect_true();
+		grants
+			.space(&members, &SpaceAct::Manage("update"))
+			.xpect_false();
+		grants
+			.rpc("org.atgrp.leaveGroup", "did:web:club.example#atgrp")
+			.xpect_true();
+		ScopeGrants::parse("atproto include:com.example.authAll", &did())
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("com.example.authAll");
 	}
 
 	/// What came before these scopes reaches no space.

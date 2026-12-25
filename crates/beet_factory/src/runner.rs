@@ -137,7 +137,7 @@ impl Runner {
 	}
 
 	/// The number ending a runner's name, so `r10` sorts after `r2`.
-	fn number(path: &Path) -> (u64, String) {
+	pub(crate) fn number(path: &Path) -> (u64, String) {
 		let name = Self::file_name(path);
 		let digits = name.trim_start_matches(|ch: char| !ch.is_ascii_digit());
 		(digits.parse().unwrap_or(u64::MAX), name)

@@ -39,6 +39,10 @@ pub struct MarkdownParseConfig {
 	pub options: pulldown_cmark::Options,
 	/// Whether to parse frontmatter metadata blocks.
 	pub parse_frontmatter: bool,
+	/// Whether the document is prose alone, holding no markup, no embedded
+	/// document and nothing a reader's page fetches or runs
+	/// ([`MarkdownParser::prose`]).
+	pub prose: bool,
 }
 
 impl Default for MarkdownParseConfig {
@@ -46,6 +50,7 @@ impl Default for MarkdownParseConfig {
 		Self {
 			options: Self::default_cmark_options(),
 			parse_frontmatter: true,
+			prose: false,
 		}
 	}
 }
@@ -94,6 +99,42 @@ impl MarkdownParser {
 		}
 	}
 
+	/// Read what somebody wrote in a conversation, ie an agent's reply, where
+	/// nothing it says is the page's own:
+	///
+	/// - markup is the text it is, so `Vec<String>` reads as written and a
+	///   `<script>` runs nothing
+	/// - every fence is code, a leading `---` a rule, `$` a dollar and a cell led
+	///   by `=` its text
+	/// - an image is a link to it, so reading fetches nothing
+	/// - a link that would run a script is its text alone
+	/// - a line break is kept as written
+	///
+	/// ```rust
+	/// # use beet_core::prelude::*;
+	/// # use beet_scene::prelude::*;
+	/// let document = MarkdownParser::prose()
+	/// 	.parse(&MediaBytes::new_markdown("a **bold** <b>tag</b>"), &DocParsers::default())
+	/// 	.unwrap();
+	/// let keys = document.body.entities.keys().map(|key| key.to_string()).collect::<Vec<_>>();
+	/// keys.iter().any(|key| key.contains("strong")).xpect_true();
+	/// keys.iter().any(|key| key.contains("b.0")).xpect_false();
+	/// ```
+	pub fn prose() -> Self {
+		Self {
+			config: MarkdownParseConfig {
+				options: MarkdownParseConfig::default_cmark_options()
+					- Options::ENABLE_HEADING_ATTRIBUTES
+					- Options::ENABLE_MATH
+					- Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
+					- Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS,
+				parse_frontmatter: false,
+				prose: true,
+			},
+			..default()
+		}
+	}
+
 	/// The markup nodes of `text` and its frontmatter, for a tool that stops
 	/// before the body. A fence that renders is the document it holds, see the
 	/// `markdown` module docs.
@@ -109,6 +150,9 @@ impl MarkdownParser {
 
 impl DocParser for MarkdownParser {
 	fn media_types(&self) -> Vec<MediaType> { vec![self.media_type.clone()] }
+
+	/// An entity for each block, each run of marked text and each link.
+	const MEMORY_PER_BYTE: u64 = 144;
 
 	fn parse(
 		&mut self,
@@ -500,5 +544,63 @@ mod test {
 				"```application/vnd.beet.bsx render\n<a>{$nope:x}</a>\n```",
 			))
 			.xpect_err();
+	}
+
+	/// Prose holds nothing of the page's own: markup, a script link, an
+	/// image, a fence and a rule are each what a reader sees written.
+	#[beet_core::test]
+	fn prose_embeds_nothing() {
+		let nodes = |text: &str| {
+			let (nodes, frontmatter) = MarkdownParser::prose()
+				.nodes(text, &ScenePlugin::parsers())
+				.unwrap();
+			frontmatter.xpect_none();
+			format!("{nodes:?}")
+		};
+		// markup is text, wherever it stands
+		for text in [
+			"a Vec<String> <b onclick=\"x()\">b</b>",
+			"<script>run()</script>",
+			"<div {Card}>unclosed",
+			"<div>\nunclosed\n",
+		] {
+			let nodes = nodes(text);
+			for tag in ["b", "script", "div", "String"] {
+				nodes
+					.as_str()
+					.xnot()
+					.xpect_contains(&format!("tag: \"{tag}\""));
+			}
+		}
+		nodes("a Vec<String>").xpect_contains("<String>");
+		// a link that runs a script, however it is spelled, goes nowhere
+		for link in [
+			"[x](javascript:run)",
+			"[x](JavaScript:run)",
+			"[x](<java\tscript:run>)",
+			"[x](javascript&#58;run)",
+			"![x](data:text/html,run)",
+			"<javascript:run>",
+		] {
+			nodes(link).xnot().xpect_contains("href");
+		}
+		nodes("[x](https://example.com)")
+			.xpect_contains("href")
+			.xpect_contains("https://example.com");
+		nodes("![alt](https://example.com/a.png)")
+			.xpect_contains("tag: \"a\"")
+			.xpect_contains("alt")
+			.xnot()
+			.xpect_contains("tag: \"img\"");
+		nodes("```html render=scene\n<p>hi</p>\n```")
+			.xpect_contains("tag: \"code\"")
+			.xnot()
+			.xpect_contains("Embedded");
+		nodes("| a |\n|---|\n| =sum(b) |")
+			.xpect_contains("=sum(b)")
+			.xnot()
+			.xpect_contains(html_ext::FORMULA_ATTRIBUTE);
+		nodes("---\ntitle: a\n---").xpect_contains("title: a");
+		nodes("one\ntwo").xpect_contains("tag: \"br\"");
 	}
 }

@@ -89,9 +89,9 @@ mod pds_host;
 mod pds_limits;
 mod pds_service;
 mod pds_verbs;
-mod permission_set;
 mod plc_operation;
 mod private_collections;
+mod published_set;
 mod repo_car;
 mod repo_commit;
 mod repo_event;
@@ -100,6 +100,13 @@ mod scope_grants;
 mod sign_ins;
 mod space_policies;
 mod space_rows;
+#[cfg(all(
+	any(test, feature = "testing"),
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+mod test_group;
 #[cfg(all(
 	any(test, feature = "testing"),
 	feature = "server",
@@ -135,7 +142,7 @@ pub use pds_host::*;
 pub use pds_limits::*;
 pub use pds_service::*;
 pub use pds_verbs::*;
-pub use permission_set::*;
+pub use published_set::*;
 pub use plc_operation::*;
 pub use private_collections::*;
 pub use repo_car::*;

@@ -1717,6 +1717,13 @@ impl Installer for WordParser {
 impl DocParser for WordParser {
 	fn media_types(&self) -> Vec<MediaType> { vec![MediaType::Docx] }
 
+	/// An entity for each run and its style, for a byte of unpacked xml.
+	const MEMORY_PER_BYTE: u64 = 72;
+
+	fn memory(&self, bytes: &MediaBytes) -> Result<u64, ParseError> {
+		OpcPackage::memory(bytes, Self::MEMORY_PER_BYTE)?.xok()
+	}
+
 	fn parse(
 		&mut self,
 		bytes: &MediaBytes,

@@ -572,6 +572,16 @@ mod tests {
 			.xpect_contains("2. second");
 	}
 
+	/// A list opens at its `start`, written as a number or as markup's text.
+	#[beet_core::test]
+	fn ordered_list_starts_where_it_says() {
+		render(rsx! { <ol start="2"><li>"second"</li><li>"third"</li></ol> })
+			.xpect_contains("2. second")
+			.xpect_contains("3. third");
+		render(rsx! { <ol start=4><li>"fourth"</li></ol> })
+			.xpect_contains("4. fourth");
+	}
+
 	/// The per-paragraph quote bar is gone: a quoted paragraph carries no `▌`
 	/// prefix (the callout's thick left border is drawn by the box model instead).
 	#[beet_core::test]

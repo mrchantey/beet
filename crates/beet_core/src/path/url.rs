@@ -1069,7 +1069,13 @@ impl Scheme {
 				| Self::Https
 				| Self::File | Self::Ws
 				| Self::Wss | Self::Chrome
-		)
+		) || self.is_extension()
+	}
+
+	/// Whether this is a browser extension's own pages, ie `chrome-extension`
+	/// or `moz-extension`, each naming the extension as its host.
+	pub fn is_extension(&self) -> bool {
+		matches!(self, Self::Other(scheme) if scheme.ends_with("-extension"))
 	}
 
 	/// Whether this scheme's payload is opaque, ie carried verbatim as one path
@@ -1116,6 +1122,20 @@ mod test {
 		Scheme::from_str("").xpect_eq(Scheme::None);
 		Scheme::from_str("custom")
 			.xpect_eq(Scheme::Other("custom".to_string()));
+	}
+
+	/// An extension's page names the extension as its host, not in its path.
+	#[crate::test]
+	fn parses_an_extension_page() {
+		for page in [
+			"chrome-extension://abcdef/sites/take-back?site=a",
+			"moz-extension://0-1-2/sites/take-back?site=a",
+		] {
+			let url = Url::coerce(page);
+			url.path().join("/").xpect_eq("sites/take-back");
+			url.host().is_some().xpect_true();
+			url.to_string().xpect_eq(page);
+		}
 	}
 
 	#[crate::test]

@@ -1256,6 +1256,7 @@ dependencies = [
 name = "beet-cli"
 version = "0.0.9"
 dependencies = [
+ "async-lock",
  "beet",
  "beet_av",
  "beet_core",
@@ -1323,13 +1324,17 @@ dependencies = [
 name = "beet_browser"
 version = "0.0.9"
 dependencies = [
+ "beet_action",
  "beet_core",
  "beet_infra",
  "beet_net",
+ "beet_router",
  "beet_scene",
+ "beet_ui",
  "bevy",
  "js-sys",
  "send_wrapper",
+ "serde",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

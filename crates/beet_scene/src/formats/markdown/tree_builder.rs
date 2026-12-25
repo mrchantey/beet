@@ -42,6 +42,7 @@ impl MarkdownTree {
 	) -> Result<Self> {
 		let mut builder =
 			MdTreeBuilder::new(text, parser.fragment.clone(), parsers);
+		builder.prose = parser.config.prose;
 		for (event, range) in
 			pulldown_cmark::Parser::new_ext(text, parser.config.options)
 				.into_offset_iter()
@@ -104,6 +105,20 @@ fn opens_with_bsx_tag(source: &str) -> bool {
 		after_equals = quote.is_none() && ch == '=';
 	}
 	false
+}
+
+/// Whether following `url` would run what it holds in the page following it,
+/// its scheme read as a browser reads it: in any case, control characters and
+/// whitespace dropped.
+fn runs_script(url: &str) -> bool {
+	let url = url
+		.chars()
+		.filter(|ch| !ch.is_ascii_control() && !ch.is_whitespace())
+		.collect::<String>()
+		.to_ascii_lowercase();
+	["javascript:", "vbscript:", "data:"]
+		.iter()
+		.any(|scheme| url.starts_with(scheme))
 }
 
 /// Whether `tag` names an HTML void element. A capitalized component tag (the
@@ -217,6 +232,8 @@ struct MdTreeBuilder<'a> {
 	in_metadata: bool,
 	/// How embedded markup is read.
 	fragment: BsxFragmentConfig,
+	/// Whether the document is prose alone ([`MarkdownParser::prose`]).
+	prose: bool,
 	/// The formats a fence may be a document of.
 	parsers: &'a DocParsers,
 	/// The fence being read as a document, if one is.
@@ -399,6 +416,7 @@ impl<'a> MdTreeBuilder<'a> {
 			frontmatter_content: None,
 			in_metadata: false,
 			fragment,
+			prose: false,
 			parsers,
 			fence: None,
 			in_html_block: false,
@@ -483,6 +501,9 @@ impl<'a> MdTreeBuilder<'a> {
 		range: Range<usize>,
 	) -> Result {
 		let source = self.slice(&range);
+		let Some(event) = self.handle_prose(event, source, &range) else {
+			return Ok(());
+		};
 
 		match event {
 			// a paragraph opening with a tag holding a value only BSX spells
@@ -497,8 +518,11 @@ impl<'a> MdTreeBuilder<'a> {
 			}
 			_ if self.in_markup_paragraph => {}
 			// a cell led by `=` is a formula, taken as written, since its `*`
-			// and `_` are arithmetic and names and never emphasis
-			Event::Start(Tag::TableCell) if html_ext::is_formula(source) => {
+			// and `_` are arithmetic and names and never emphasis, where it is
+			// the document's own to compute
+			Event::Start(Tag::TableCell)
+				if !self.prose && html_ext::is_formula(source) =>
+			{
 				self.in_formula = true;
 				self.push_formula(source, range);
 			}
@@ -630,6 +654,50 @@ impl<'a> MdTreeBuilder<'a> {
 			.children
 			.push(BsxNode::Text(Spanned::new(formula, range)));
 		self.push(frame);
+	}
+
+	/// Take `event` where the document is prose and reads it otherwise than a
+	/// page does ([`MarkdownParser::prose`]), answering any other event back.
+	fn handle_prose(
+		&mut self,
+		event: Event<'a>,
+		source: &'a str,
+		range: &Range<usize>,
+	) -> Option<Event<'a>> {
+		if !self.prose {
+			return Some(event);
+		}
+		match event {
+			// never the markup or the document it may hold
+			Event::Start(
+				tag @ (Tag::Paragraph
+				| Tag::CodeBlock(CodeBlockKind::Fenced(_))),
+			) => self.handle_start(tag, source, range.clone()),
+			// kept in its own lines, closed as any element is
+			Event::Start(Tag::HtmlBlock) => {
+				self.push(StackFrame::new("pre", range.clone()))
+			}
+			Event::End(TagEnd::HtmlBlock) => self.handle_end(),
+			Event::Html(_) | Event::InlineHtml(_) => self.push_leaf(
+				BsxNode::Text(Spanned::new(source.to_string(), range.clone())),
+			),
+			Event::SoftBreak => self.push_void("br", vec![], range.clone()),
+			Event::Start(
+				Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. },
+			) => {
+				let attributes = match runs_script(&dest_url) {
+					true => vec![],
+					false => vec![str_attr("href", &dest_url)],
+				};
+				self.push(StackFrame::with_attributes(
+					"a",
+					attributes,
+					range.clone(),
+				));
+			}
+			event => return Some(event),
+		}
+		None
 	}
 
 	fn handle_start(
