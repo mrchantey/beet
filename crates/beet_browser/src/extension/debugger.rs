@@ -30,6 +30,16 @@ struct HeldTab {
 	modifiers: i64,
 }
 
+impl HeldTab {
+	fn new(page: &ExtensionPage) -> Self {
+		Self {
+			site: page.site().clone(),
+			pointer: default(),
+			modifiers: 0,
+		}
+	}
+}
+
 thread_local! {
 	static HELD: RefCell<HashMap<i32, HeldTab>> = RefCell::default();
 	/// Lets go of a tab as it leaves its site, once any has been held.
@@ -143,13 +153,7 @@ impl Debugger {
 		}
 		Self::listen();
 		ExtensionApi::attach_debugger(tab).await?;
-		HELD.with_borrow_mut(|held| {
-			held.insert(tab, HeldTab {
-				site: page.site().clone(),
-				pointer: default(),
-				modifiers: 0,
-			})
-		});
+		HELD.with_borrow_mut(|held| held.insert(tab, HeldTab::new(page)));
 		// gone meanwhile, before anything was listening for it
 		if let Err(err) = page.require_here().await {
 			Self::let_go(tab).await;
@@ -259,7 +263,7 @@ impl Debugger {
 	) -> T {
 		HELD.with_borrow_mut(|held| match held.get_mut(&page.tab()) {
 			Some(held) => func(held),
-			None => func(&mut default()),
+			None => func(&mut HeldTab::new(page)),
 		})
 	}
 

@@ -51,7 +51,7 @@ async fn sends_a_reply_cut_short_once() {
 		// the thread as it is now, which wakes the next
 		page.navigate(&book.url()).await.unwrap();
 		until(&panel, "Cut short").await;
-		panel.find_text("Sent").await;
+		settled(&panel, "Sent").await;
 		page.navigate(&book.url()).await.unwrap();
 		asleep(&panel, driver).await;
 		page.navigate(&book.url()).await.unwrap();
@@ -338,7 +338,9 @@ impl Installed {
 		answer["result"]["type"].xpect_eq(value!("success"));
 	}
 
+	/// This extension's own, a browser having others.
 	async fn kill_worker(&self) {
+		let origin = self.panel.trim_end_matches("panel.html");
 		let send = async |method: &str, params: Value| {
 			self.driven
 				.session()
@@ -355,7 +357,10 @@ impl Installed {
 			.as_list()
 			.unwrap()
 			.iter()
-			.find(|target| target["type"] == Value::from("service_worker"))
+			.find(|target| {
+				target["type"] == Value::from("service_worker")
+					&& target["url"].as_str().unwrap().starts_with(origin)
+			})
 			.unwrap()["targetId"]
 			.clone();
 		send("Target.closeTarget", value!({ "targetId": worker })).await;
@@ -446,6 +451,27 @@ async fn drive(driver: Driver, extension: &AbsPath) {
 	.unwrap();
 	stored(&panel, "Not shared").await.xpect_false();
 	guestbook.driven.kill().await.unwrap();
+}
+
+/// Wait for the panel to show the one reply it holds as `state`.
+async fn settled(panel: &Page, state: &str) {
+	let start = Instant::now();
+	loop {
+		let shown = panel
+			.evaluate(
+				"[...document.querySelectorAll('#replies span')].map((state) \
+				 => state.textContent).join()",
+			)
+			.await
+			.unwrap();
+		if shown == Value::from(state) {
+			return;
+		}
+		if start.elapsed() > Duration::from_secs(30) {
+			panic!("the panel shows its reply as {shown:?} and never {state}");
+		}
+		time_ext::sleep_millis(100).await;
+	}
 }
 
 /// What the panel shows of the book.

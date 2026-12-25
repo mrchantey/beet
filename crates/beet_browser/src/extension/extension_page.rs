@@ -254,6 +254,9 @@ impl ExtensionPage {
 	}
 
 	async fn go(&self, url: &Url) -> Result {
+		if self.is_taken_back().await {
+			return Err(BrowserError::TakenBack.into());
+		}
 		ExtensionTabs::require_shared(url).await?;
 		let url = url.to_string();
 		if ExtensionTabs::site(&url).as_ref() != Some(&self.site) {

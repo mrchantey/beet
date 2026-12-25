@@ -91,7 +91,7 @@ impl ExtensionAccount {
 			.or(account.did.map(|did| did.as_str().into()));
 		let visitor = name.is_none().then(|| {
 			rsx! {
-				<form method="post" action={sign_in}>
+				<form method="post" action=sign_in>
 					<input
 						name="account"
 						placeholder="you.example.com"
@@ -106,7 +106,7 @@ impl ExtensionAccount {
 		let user = name.map(|name| {
 			let name = name.to_string();
 			rsx! {
-				<form method="post" action={sign_out}>
+				<form method="post" action=sign_out>
 					<span>"Signed in as "<strong>{name}</strong></span>
 					<button {Classes::new([classes::BTN, classes::BTN_OUTLINED])}>"Sign out"</button>
 				</form>

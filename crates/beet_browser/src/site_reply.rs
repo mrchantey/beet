@@ -107,7 +107,8 @@ impl SiteReplies {
 	}
 
 	/// Look, with `count` as in [`press`](Self::press), for each reply cut short
-	/// before what came of it was kept.
+	/// before what came of it was kept. What another looking meanwhile has seen of
+	/// one stands, ie a second page of the same thread showing it later.
 	pub async fn recover<Count>(
 		&self,
 		count: impl Fn(SiteReply) -> Count,
@@ -118,7 +119,14 @@ impl SiteReplies {
 		for mut reply in self.all().await? {
 			if reply.state == ReplyState::Pressed {
 				reply.state = self.look(&reply, || count(reply.clone())).await;
-				self.tables.table::<SiteReply>().put(reply).await?;
+				let table = self.tables.table::<SiteReply>();
+				let kept = table.get(reply.key()).await?;
+				if reply.state == ReplyState::Sent
+					|| kept
+						.is_some_and(|kept| kept.state == ReplyState::Pressed)
+				{
+					table.put(reply).await?;
+				}
 			}
 		}
 		Ok(())
