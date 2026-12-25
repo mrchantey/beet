@@ -1,7 +1,9 @@
 //! The web's half of the input tokens: the keys an element's
 //! [`Activate`] claim means, projected as its `aria-keyshortcuts`, so a page
 //! says what its keys do and the browser's listener has one place to read it.
+#[cfg(feature = "style")]
 use crate::prelude::*;
+#[cfg(feature = "style")]
 use beet_core::prelude::*;
 
 /// A keyboard's own bindings and the keys its claims read as in a browser.
@@ -13,6 +15,15 @@ impl KeyShortcuts {
 	/// `aria-keyshortcuts="Shift+Enter"`.
 	pub const ATTRIBUTE: &'static str = "aria-keyshortcuts";
 
+	/// The elements whose keys are the browser's, as a selector: Enter or
+	/// Space on one clicks, toggles, opens or types natively, so no shortcut is
+	/// answered there.
+	pub const OWNS_KEYS: &'static str =
+		"a,button,details,input,option,select,summary,textarea";
+}
+
+#[cfg(feature = "style")]
+impl KeyShortcuts {
 	/// What a keyboard binds the aliases of a document's actions to:
 	/// [`PrimaryInput`] to `Enter` and [`SecondaryInput`] to `Shift+Enter`.
 	pub fn bindings() -> Rule {
@@ -159,7 +170,7 @@ impl KeyShortcuts {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "style"))]
 mod test {
 	use super::*;
 	use beet_net::prelude::*;

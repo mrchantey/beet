@@ -36,8 +36,8 @@ pub struct HtmlRenderer {
 	/// The class each element carrying an [`InlineTokens`] wears, which the
 	/// page's sheet declares its declarations under.
 	inline_classes: HashMap<Entity, ClassName>,
-	/// The keys each element's claim means, its `aria-keyshortcuts`.
-	#[cfg(feature = "style")]
+	/// The keys each element's claim means, its `aria-keyshortcuts`, none with
+	/// no style system.
 	key_shortcuts: HashMap<Entity, String>,
 	/// Where each node was written, kept only for a page a thin runtime may
 	/// serve ([`ThinPage`]).
@@ -83,7 +83,6 @@ impl HtmlRenderer {
 			),
 			in_raw_text_element: false,
 			inline_classes: default(),
-			#[cfg(feature = "style")]
 			key_shortcuts: default(),
 			select_value: None,
 			nodes: None,
@@ -181,8 +180,12 @@ impl HtmlRenderer {
 		};
 		cfg_if! {
 			if #[cfg(feature = "thin")] {
-				let scripts =
-					page.scripts(world, &nodes, &self.inline_classes)?;
+				let shortcuts = nodes
+					.walked()
+					.iter()
+					.any(|entity| self.key_shortcuts.contains_key(entity));
+				let scripts = page
+					.scripts(world, &nodes, &self.inline_classes, shortcuts)?;
 			} else {
 				let scripts = page.scripts()?;
 			}

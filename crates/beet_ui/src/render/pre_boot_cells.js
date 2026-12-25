@@ -20,7 +20,7 @@ const sourceOf = (cell) => {
 		: `=${source}`;
 };
 
-const cells = {
+const extras = {
 	focusin(event) {
 		const cell = cellOf(event);
 		if (cell) boot();

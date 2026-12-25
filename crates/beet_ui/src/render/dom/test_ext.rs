@@ -77,7 +77,8 @@ pub(super) fn adopt(
 /// Run the page's pre-boot script, as a served head does before the wasm
 /// arrives.
 pub(super) fn install_pre_boot() {
-	js_sys::eval(&PreBoot::script(BootPolicy::Immediate, None, false)).unwrap();
+	js_sys::eval(&PreBoot::script(BootPolicy::Immediate, None, false, false))
+		.unwrap();
 }
 
 /// The html the string sink writes for `root`.

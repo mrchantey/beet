@@ -3,8 +3,9 @@
 // runtime. Rust names, before it, what it reads: `INTENT`, the
 // selector of what a reach for boots it, `GLOBAL`, `LOADER`,
 // the module that boots the page's full runtime, empty where the page is
-// booting it already and `null` where it has none, and `cells`, the listeners
-// of `pre_boot_cells.js` where the page may hold a cell.
+// booting it already and `null` where it has none, and `extras`, the listeners
+// of `pre_boot_cells.js` where the page may hold a cell and of
+// `pre_boot_keys.js` where an element of it claims a key.
 
 /** The events held for a runtime, in the order they were made. */
 const queue = [];
@@ -39,7 +40,7 @@ const listeners = {
 		event.preventDefault();
 		queue.push(event);
 	},
-	...cells,
+	...extras,
 };
 for (const name in listeners) addEventListener(name, listeners[name], true);
 

@@ -18,9 +18,7 @@ mod intent;
 pub use intent::*;
 mod key_chord;
 pub use key_chord::*;
-#[cfg(feature = "style")]
 mod key_shortcuts;
-#[cfg(feature = "style")]
 pub use key_shortcuts::*;
 #[cfg(feature = "keyboard")]
 mod keyboard;

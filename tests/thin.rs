@@ -291,6 +291,36 @@ async fn counts_with_no_wasm() {
 	host.close().await;
 }
 
+/// A key an element claims clicks it, wherever it is pressed but where the
+/// browser takes it, with no wasm asked for.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-thin` + chromedriver"]
+async fn a_claimed_key_clicks_with_no_wasm() {
+	let mut host = fresh("/scripts").await;
+	let press = async |target: &str, held: &str| {
+		host.evaluate(&format!(
+			"{target}.dispatchEvent(new KeyboardEvent('keydown', \
+			 {{ key: 'Enter', bubbles: true, cancelable: true, {held} }}))"
+		))
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+	};
+	// answered, so what the browser would do is prevented
+	press("document.body", "").await.xpect_false();
+	wait_says(&host, "planted 1 beets").await;
+	press("document.body", "shiftKey: true").await.xpect_true();
+	press("document.querySelector('button')", "")
+		.await
+		.xpect_true();
+	press("document.body", "").await.xpect_false();
+	wait_says(&host, "planted 2 beets").await;
+	host.quiesce().await;
+	fetched_wasm(&mut host).xpect_false();
+	host.close().await;
+}
+
 /// A click made before the page's own script has arrived is answered once it
 /// has.
 #[beet_core::test(timeout_ms = 300_000)]

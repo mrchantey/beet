@@ -1154,7 +1154,9 @@ impl Records {
 			return self.completed(collection, rows).await;
 		}
 		let mut rows = match self.store_of(self.resolved_owner(&all)?) {
-			LayerStore::Memory if self.session.is_some() => Vec::new(),
+			// nothing keeps the user's here, a server's page ie, so none is
+			// known, as a read of one answers
+			LayerStore::Memory => Vec::new(),
 			_ => {
 				let store = self.store(&all)?;
 				let mut rows = self.scan(store, collection).await?;
@@ -2764,6 +2766,7 @@ impl RecordsQuery<'_, '_> {
 
 #[cfg(test)]
 mod test {
+	use super::LayerStore;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
@@ -3388,6 +3391,23 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_none();
+	}
+
+	/// Where nothing keeps the user's records, ie the server rendering a page
+	/// whose browser does, a collection of theirs lists none as a read of one
+	/// answers none, and is no failure.
+	#[beet_core::test]
+	async fn a_collection_nothing_keeps_lists_none() {
+		let mut records =
+			Records::user(tables()).with_collection(todos(), Owner::User);
+		records.user = LayerStore::Memory;
+		let kept = todo("3lf2a7kq3xc2a");
+		records.stored(&kept).await.unwrap().xpect_none();
+		records.list(&todos()).await.unwrap().xpect_empty();
+		records
+			.put(&kept, value!({ "title": "lost" }))
+			.await
+			.unwrap_err();
 	}
 
 	/// A session lists what it holds, inline and named, and only that: a

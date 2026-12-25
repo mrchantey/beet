@@ -139,7 +139,8 @@ mod test {
 			 await mod.start?.();",
 			module.integrity().unwrap()
 		);
-		let pre_boot = PreBoot::script(BootPolicy::Never, Some(&loader), true);
+		let pre_boot =
+			PreBoot::script(BootPolicy::Never, Some(&loader), true, false);
 		let (raw, sent) =
 			weigh(&format!("{pre_boot}{}", ThinWebRuntime::head()));
 		raw.xpect_less_than(6073);
