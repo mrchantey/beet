@@ -243,6 +243,10 @@ impl PostPartialMap {
 			PartialContent::ReasoningSummary(text) => {
 				AgentPost::new_reasoning_summary(author, thread, text, status)
 			}
+			PartialContent::Reasoning { text, replay } => {
+				AgentPost::new_reasoning(author, thread, text, status)
+					.with_replay(&replay)?
+			}
 			PartialContent::Delta(delta) => {
 				// During streaming, a delta may arrive before the post
 				// is created (eg OutputTextDelta before OutputItemAdded
@@ -371,6 +375,10 @@ impl PostPartialMap {
 			}
 			PartialContent::ReasoningSummary(text) => {
 				post.set_text(text);
+			}
+			PartialContent::Reasoning { text, replay } => {
+				post.set_text(text);
+				post.set_replay(&replay)?;
 			}
 
 			// ── Deltas append to the appropriate post type ──────────

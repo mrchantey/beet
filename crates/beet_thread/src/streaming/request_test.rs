@@ -30,6 +30,7 @@ pub(crate) fn model() -> ModelDef {
 		model_slug: "model".into(),
 		url: "http://localhost".into(),
 		auth: None,
+		auth_scheme: default(),
 	}
 }
 
@@ -99,4 +100,19 @@ pub(crate) async fn requests(app: &mut App, agent: Entity) -> [Value; 2] {
 		Value::from_serde(&responses).unwrap(),
 		Value::from_serde(&completions).unwrap(),
 	]
+}
+
+/// The messages request `streamer` builds for the agent at `agent`.
+pub(crate) async fn messages_request(
+	app: &mut App,
+	agent: Entity,
+	streamer: MessagesStreamer,
+) -> Value {
+	app.world_mut()
+		.run_async_local_then(async move |world: AsyncWorld| {
+			streamer.build_request(world.entity(agent)).await
+		})
+		.await
+		.unwrap()
+		.body
 }

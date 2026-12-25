@@ -51,6 +51,7 @@ impl OllamaProvider {
 			model_slug: model_slug.into(),
 			url: Self::RESPONSES_URL.into(),
 			auth: None,
+			auth_scheme: default(),
 		})
 	}
 
@@ -60,6 +61,7 @@ impl OllamaProvider {
 			model_slug: model_slug.into(),
 			url: Self::COMPLETIONS_URL.into(),
 			auth: None,
+			auth_scheme: default(),
 		})
 	}
 }

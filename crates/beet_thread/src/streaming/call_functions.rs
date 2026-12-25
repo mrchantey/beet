@@ -47,6 +47,8 @@ pub(crate) async fn call_functions(
 /// included ([`realtime`](crate::realtime), "Tools").
 pub(crate) enum ToolAnswer {
 	Text(String),
+	/// Why the call failed, ie its tool's error, as the model reads it.
+	Failed(String),
 	Files {
 		text: String,
 		files: Vec<(MediaBytes, Option<String>)>,
@@ -81,6 +83,14 @@ impl ToolAnswer {
 		router: Option<Entity>,
 		call: &OwnedFunctionCall,
 	) -> Self {
+		// a provider streaming arguments unchecked may cut them short, and a
+		// tool of optional fields would read what is left as a whole call
+		if let Err(err) = call.check_arguments() {
+			return Self::Failed(format!(
+				"Function call failed '{}', its arguments are not JSON: {err}",
+				call.name()
+			));
+		}
 		match router {
 			Some(router) => {
 				let request = Request::get(
@@ -90,7 +100,7 @@ impl ToolAnswer {
 				.with_header::<header::ContentType>(MediaType::Json);
 				Self::exchange(agent, router, request, call).await
 			}
-			None => Self::Text(format!(
+			None => Self::Failed(format!(
 				"Function call refused '{}': this agent has no tools",
 				call.name()
 			)),
@@ -113,6 +123,9 @@ impl ToolAnswer {
 				output,
 				PostStatus::Completed,
 			),
+			Self::Failed(error) => Self::Text(error)
+				.into_post(actor, thread, call)
+				.with_failed(),
 			Self::Files { text, files } => {
 				AgentPost::new_function_call_output_files(
 					actor,
@@ -184,7 +197,7 @@ impl ToolAnswer {
 					None => answer,
 				}
 			}
-			Err(err) => Self::Text(format!(
+			Err(err) => Self::Failed(format!(
 				"Function call failed '{}': {err}",
 				call.name()
 			)),
@@ -196,7 +209,7 @@ impl ToolAnswer {
 		let res = match res.into_result().await {
 			Ok(res) => res,
 			Err(err) => {
-				return ToolAnswer::Text(format!(
+				return ToolAnswer::Failed(format!(
 					"Function call returned error '{}': {err}",
 					call.name()
 				));
@@ -206,7 +219,7 @@ impl ToolAnswer {
 			Ok(Ok(multipart)) => return ToolAnswer::multipart(multipart, call),
 			Ok(Err(res)) => res,
 			Err(err) => {
-				return ToolAnswer::Text(format!(
+				return ToolAnswer::Failed(format!(
 					"Failed to read the multipart answer of '{}': {err}",
 					call.name()
 				));
@@ -235,7 +248,7 @@ impl ToolAnswer {
 							call.file_stem(),
 						)],
 					},
-					Err(err) => ToolAnswer::Text(format!(
+					Err(err) => ToolAnswer::Failed(format!(
 						"Failed to read response body: {err}"
 					)),
 				}

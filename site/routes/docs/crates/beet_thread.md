@@ -28,4 +28,4 @@ let replies = Post::run_oneshot(children![
 # }
 ```
 
-Providers include OpenAI, Gemini and Ollama, plus a mock provider for tests, and replies can be streamed or collected in one go.
+Providers include OpenAI, Claude, Gemini and Ollama, plus a mock provider for tests, and replies can be streamed or collected in one go.

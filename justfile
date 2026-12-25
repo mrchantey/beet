@@ -443,6 +443,11 @@ test-atproto-live *args:
 	cargo test -p beet_router --lib --features atproto,compile,vault,beet_net/fs,beet_net/rustls-tls {{ args }} -- --include-ignored --include '*publishes_to_a_live_repo*'
 	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*live_test*'
 
+# Claude's own cases against Anthropic's api: small paid calls, the key the
+# `ANTHROPIC_API_KEY` record of `secrets.toml`.
+test-anthropic-live *args:
+	cargo test -p beet_thread $(just _core-features beet_thread) --test main {{ args }} -- --include-ignored --include '*anthropic*'
+
 # A PDS beet serves among servers beet did not write, Bluesky's PDS and relay and
 # the reference directory of dids, all on this machine: the relay reads it, an
 # account moves to Bluesky's server and back, and the suite beet's own passes

@@ -223,16 +223,19 @@ impl PostStreamer for CompletionsStreamer {
 		caller: AsyncEntity,
 	) -> BoxedFuture<'_, Result<PostStream>> {
 		Box::pin(async move {
-			let bearer = self.model.bearer(&caller).await?;
 			let (req_body, agent, thread, read) =
-				self.build_request(caller).await?;
+				self.build_request(caller.clone()).await?;
 
-			let mut request = Request::post(self.model.url.as_str())
+			let request = Request::post(self.model.url.as_str())
 				.with_json_body(&req_body)?;
-			if let Some(token) = bearer {
-				request = request.with_auth_bearer(token.expose());
-			}
-			let response = request.send().await?.into_result().await?;
+			let response = self
+				.model
+				.authorize(&caller, request)
+				.await?
+				.send()
+				.await?
+				.into_result()
+				.await?;
 
 			let typed_stream: ResPartialStream = if self.stream {
 				let raw_stream = response.event_source_raw().await?;

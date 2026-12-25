@@ -1,3 +1,4 @@
+mod anthropic;
 mod gemini;
 mod kokoro;
 mod mock_provider;
@@ -5,6 +6,8 @@ mod model_streamer;
 mod ollama;
 mod open_router;
 mod openai;
+pub use anthropic::AnthropicProvider;
+pub(crate) use anthropic::ClaudeModel;
 pub use gemini::*;
 pub use kokoro::*;
 pub use mock_provider::*;

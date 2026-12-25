@@ -88,7 +88,10 @@ pub use traded_session::*;
 /// A world whose async tasks run on a thread of its own, the shape a verb's
 /// caller world takes, for a test of a login that spawns its receiver there.
 #[cfg(all(
-	any(test, feature = "testing"),
+	any(
+		test,
+		all(feature = "testing", feature = "pds_host", feature = "ureq")
+	),
 	feature = "server",
 	not(target_arch = "wasm32")
 ))]
