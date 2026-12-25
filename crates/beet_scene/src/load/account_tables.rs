@@ -4,16 +4,20 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// On a [`UserTableStore`] while an account is signed in ([`UserAccount`]):
-/// the entity's [`TableStore`] is that account's own partition of the tables
-/// declared there, so two people of one device read, write and sync nothing
-/// of each other's.
+/// On a [`UserTableStore`] or a [`HomeTableStore`] while an account is signed
+/// in ([`UserAccount`]): the entity's [`TableStore`] is that account's own
+/// partition of the tables declared there, so two people of one device read,
+/// write and sync nothing of each other's.
 ///
 /// - **A visitor's** are the declared tables themselves, shown again once
 ///   the account signs out.
-/// - **What a visitor made** goes with them as they sign in, moved to the
-///   account's tables, so signing in to keep some work keeps it. A row the
-///   account already holds otherwise stays the visitor's.
+/// - **What a visitor made** of a package's goes with them as they sign in,
+///   moved to the account's tables, so signing in to keep some work keeps it.
+///   A row the account already holds otherwise stays the visitor's. What
+///   nobody's home holds applies everywhere, so it is offered instead
+///   ([`HomeOffer`]), and never taken unasked.
+/// - **An account's home** is synced with the one the account keeps
+///   ([`HomeSync`]).
 /// - **Tables that keep no partitions** are an account's already, ie a
 ///   [`PackageSpaceStore`]'s, and are left as they are.
 ///
@@ -28,15 +32,13 @@ pub(crate) struct AccountTables {
 }
 
 impl AccountTables {
-	/// Observer: keep tables designated the users' for whoever is signed in
+	/// Observer: keep tables designated by a `Designation`, a
+	/// [`UserTableStore`] or a [`HomeTableStore`], for whoever is signed in
 	/// as they land, ie once a page's package loads or its store is declared
 	/// anew.
-	pub(crate) fn landed(
-		ev: On<Insert<(TableStore, UserTableStore)>>,
-		stores: Query<
-			(&TableStore, Option<&AccountTables>),
-			With<UserTableStore>,
-		>,
+	pub(crate) fn landed<Designation: Component>(
+		ev: On<Insert<(TableStore, Designation)>>,
+		stores: Query<(&TableStore, Option<&AccountTables>), With<Designation>>,
 		mut commands: Commands,
 	) {
 		if stores.get(ev.entity).is_ok_and(|(store, tables)| {
@@ -56,18 +58,45 @@ impl AccountTables {
 			Some(tables) if store.same(&tables.account) => tables.visitor,
 			_ => store.clone(),
 		};
-		let account = entity
-			.world_scope(|world| {
-				world
-					.global_mut()
+		// the last account's sync and offer end with it
+		entity.remove::<(HomeSync, HomeOffer)>();
+		let (did, is_signed_in, upstream) = entity.world_scope(|world| {
+			let global = world.global_mut();
+			(
+				global
 					.get::<UserAccount>()
-					.and_then(|account| account.did.clone())
-			})
-			.map(|did| {
-				PartitionId::of_account(&did)
-					.and_then(|id| visitor.partition(id))
-			});
+					.and_then(|account| account.did.clone()),
+				global.contains::<Pds>(),
+				global
+					.get::<AccountHomeTables>()
+					.map(|tables| tables.0.clone()),
+			)
+		});
+		let account = did.map(|did| {
+			PartitionId::of_account(&did).and_then(|id| visitor.partition(id))
+		});
 		match account {
+			Some(Ok(local)) if entity.contains::<HomeTableStore>() => {
+				let (account, writes) = TableWrites::of(local.clone());
+				entity.insert((
+					Self {
+						visitor: visitor.clone(),
+						account: account.clone(),
+					},
+					account.clone(),
+				));
+				// a runtime that only recognizes its user, ie a service
+				// worker, syncs nothing and asks nothing
+				if is_signed_in {
+					HomeSync::start(
+						&mut entity,
+						HomeOffer::new(visitor, account),
+						local,
+						writes,
+						upstream,
+					);
+				}
+			}
 			Some(Ok(account)) => {
 				entity.insert((
 					Self {
@@ -97,7 +126,10 @@ impl AccountTables {
 
 	/// Move the rows of `visitor` to `account`, answering whether any was,
 	/// one the account holds another version of left where it is.
-	async fn bring(visitor: &TableStore, account: &TableStore) -> Result<bool> {
+	pub(crate) async fn bring(
+		visitor: &TableStore,
+		account: &TableStore,
+	) -> Result<bool> {
 		let synced = LayerSync::tables();
 		let mut is_moved = false;
 		// what a visitor last synced says nothing of an account's sync, and

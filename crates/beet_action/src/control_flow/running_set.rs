@@ -36,8 +36,9 @@ where
 {
 	/// Every facet declared on this entity, in the order they were added.
 	facets: Vec<RunningSetFacet<In>>,
-	/// One sender per facet the current run started, drained when it stops.
-	stop_signals: Vec<OnceValue<()>>,
+	/// The label and stop sender of each facet the current run started,
+	/// drained when it stops.
+	stop_signals: Vec<(SmolStr, OnceValue<()>)>,
 	/// The parked output, named only by the action this set installs.
 	_marker: PhantomData<fn() -> Out>,
 }
@@ -89,6 +90,11 @@ where
 	In: 'static + Send + Sync,
 	Out: 'static + Send + Sync,
 {
+	/// The label of each facet the current run started, none between runs.
+	pub fn running(&self) -> impl Iterator<Item = &SmolStr> {
+		self.stop_signals.iter().map(|(label, _)| label)
+	}
+
 	/// Append a facet, get-or-inserting the set on `entity`.
 	///
 	/// The one way a long-running facet joins an entity's run: called from the
@@ -270,7 +276,10 @@ where
 				.filter(|facet| (facet.select)(&input))
 				.map(|facet| {
 					let (sender, receiver) = OnceValue::oneshot();
-					(sender, (facet.func.clone(), receiver))
+					(
+						(facet.label.clone(), sender),
+						(facet.func.clone(), receiver),
+					)
 				})
 				.unzip();
 			if selected.is_empty() {
@@ -307,7 +316,7 @@ where
 		})
 		.await
 		.unwrap_or_default();
-	for signal in signals {
+	for (_, signal) in signals {
 		signal.signal(());
 	}
 }
@@ -347,7 +356,7 @@ fn stop_running<In, Out>(
 	let Ok(mut set) = sets.get_mut(ev.event().event_target()) else {
 		return;
 	};
-	for signal in core::mem::take(&mut set.stop_signals) {
+	for (_, signal) in core::mem::take(&mut set.stop_signals) {
 		signal.signal(());
 	}
 }

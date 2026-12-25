@@ -462,14 +462,28 @@ async fn devices_racing_in_a_space_keep_every_change() {
 	for store in [&laptop, &phone, &TableStore::new(upstream.clone())] {
 		read(store).await.xpect_eq(every.clone());
 	}
-	// a mark is removed once: a second device answering it is refused whole
-	space
-		.apply_writes(vec![RecordWrite::Delete {
-			collection: Nsid::parse("org.beet.core.replaced").unwrap(),
-			rkey: Rkey::parse("nothing").unwrap(),
-		}])
-		.await
-		.unwrap_err();
+	// a mark is removed once, a second device answering it refused whole, and
+	// a record another removed is not written back unread
+	let gone = Rkey::parse("gone").unwrap();
+	let replaced = Nsid::parse("org.beet.core.replaced").unwrap();
+	for write in [
+		RecordWrite::Delete {
+			collection: replaced.clone(),
+			rkey: gone.clone(),
+		},
+		RecordWrite::Update {
+			collection: replaced.clone(),
+			record: Rkeyed::new(
+				gone,
+				AtprotoValue::try_from(value!({ "place": "gone" }))
+					.unwrap()
+					.into_record(&replaced)
+					.unwrap(),
+			),
+		},
+	] {
+		space.apply_writes(vec![write]).await.unwrap_err();
+	}
 	// it was raced: a version was replaced unread, and marked
 	space
 		.list_repo_ops(None)

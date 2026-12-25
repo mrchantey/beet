@@ -45,6 +45,13 @@ pub struct SceneLayers {
 	raised: HashSet<(Layer, TableKey, Cid)>,
 }
 
+/// Every layer a runtime shows is read again ([`SceneLayers::refresh`]), a
+/// write having reached it from around it: another tab's, another device's,
+/// or another account signed in. Whatever keeps its own reading of a user's
+/// record, ie the theme a surface wears, reads it again too.
+#[derive(Debug, Clone, Copy, Event)]
+pub struct LayersRefreshed;
+
 /// The stores a [`Records`] reads above the release, by layer and
 /// identity.
 type LayersKey = Vec<(Layer, usize)>;
@@ -189,11 +196,12 @@ impl SceneLayers {
 	}
 
 	/// Read every layer again, for a write made around this cache, ie one
-	/// arriving from another device.
+	/// arriving from another device, and say so ([`LayersRefreshed`]).
 	pub fn refresh(world: &mut World) {
 		let mut layers = world.get_resource_or_init::<Self>();
 		layers.reads.clear();
 		layers.epoch += 1;
+		world.trigger(LayersRefreshed);
 	}
 
 	/// System: read every layer again each time another runtime of this

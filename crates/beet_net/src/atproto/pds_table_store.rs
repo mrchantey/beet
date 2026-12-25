@@ -52,6 +52,19 @@ impl PdsTableStore {
 }
 
 impl PdsTableStore {
+	/// Whether `err` is a batch refused since another writer came between its
+	/// check and its write.
+	fn is_overtaken(err: &BevyError) -> bool {
+		#[cfg(feature = "atproto")]
+		if ["RecordNotFound", "RecordAlreadyExists"]
+			.iter()
+			.any(|name| XrpcError::is(err, name))
+		{
+			return true;
+		}
+		RecordConflict::of(err).is_some()
+	}
+
 	/// `err`, met writing `key` of `table`, as the table's own conflict where
 	/// it is a record's, which a retry answers.
 	fn conflict(err: BevyError, table: SmolStr, key: TableKey) -> BevyError {
@@ -224,12 +237,7 @@ impl TableProvider for PdsTableStore {
 			);
 			match pds.apply_writes(batch).await {
 				// another writer came between, the repo not saying at which
-				Err(err)
-					if RecordConflict::of(&err).is_some()
-						|| ["RecordNotFound", "RecordAlreadyExists"]
-							.iter()
-							.any(|name| XrpcError::is(&err, name)) =>
-				{
+				Err(err) if Self::is_overtaken(&err) => {
 					Err(TableError::Conflict {
 						table,
 						key,
@@ -318,15 +326,29 @@ impl TableProvider for PdsTableStore {
 			.then(|| Box::new(self.clone()) as Box<dyn TableWriteLog>)
 	}
 
-	/// Refused: a repo's tables are its collections, which the [`Pds`]
-	/// seam lists none of.
+	/// The collections a repo within a space holds a record of, which its
+	/// listing names. Refused for a public repo, whose listing answers one
+	/// collection at a time.
 	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
-		let refusal = bevyhow!(
-			"{} cannot list its collections: name the tables, ie \
-			 `TableCopy::with_tables`",
-			self.describe()
-		);
-		Box::pin(async move { Err(refusal) })
+		if self.pds.scope().space_ref().is_none() {
+			let refusal = bevyhow!(
+				"{} cannot list its collections: name the tables, ie \
+				 `TableCopy::with_tables`",
+				self.describe()
+			);
+			return Box::pin(async move { Err(refusal) });
+		}
+		let pds = self.pds.clone();
+		Box::pin(async move {
+			pds.list_refs()
+				.await?
+				.into_iter()
+				.map(|found| SmolStr::from(found.uri.collection().as_str()))
+				.collect::<BTreeSet<_>>()
+				.into_iter()
+				.collect::<Vec<_>>()
+				.xok()
+		})
 	}
 
 	fn scan_rows(

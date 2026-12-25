@@ -51,6 +51,7 @@ mod rollup_to;
 #[cfg(feature = "sqlite")]
 mod table_rollup;
 mod table_store;
+mod table_writes;
 // a partition action run at a time
 mod wake;
 // the one retry policy of a read-modify-write, and the typed key-value view
@@ -96,4 +97,5 @@ pub use table_rollup::*;
 pub use table_store::*;
 pub use table_verify::*;
 pub use table_wire::*;
+pub use table_writes::*;
 pub use wake::*;

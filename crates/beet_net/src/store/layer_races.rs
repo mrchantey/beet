@@ -59,6 +59,12 @@ impl LayerRaces {
 		]
 	}
 
+	/// The tables of the upstream store this keeps, no part of what a sync
+	/// brings here.
+	pub fn upstream_tables() -> [SmolStr; 2] {
+		[ReplacedMark::table_name(), WriteReceipt::table_name()]
+	}
+
 	/// Note the write about to be made upstream of `row` at `key`, over
 	/// `read`, this device's own record already it where `is_held`, answering
 	/// the receipt to land with it where there is a log to find it in.
@@ -115,6 +121,14 @@ impl LayerRaces {
 				Precondition::Any,
 			)
 		})
+	}
+
+	/// Forget the write of `key` noted, which upstream refused.
+	pub async fn refused(&self, table: &str, key: &TableKey) -> Result {
+		self.local
+			.table::<UpstreamWrite>()
+			.remove(UpstreamWrite::place_of(table, key))
+			.await
 	}
 
 	/// The name this device's receipts go by, made up as it first writes.
@@ -271,38 +285,44 @@ impl LayerRaces {
 		OK
 	}
 
-	/// Write `merged` in place of `there`, the record at `key` upstream, and
-	/// remove the mark that was `mark`, all or neither. Where the blobs the
-	/// record names are gone with the version replaced, the mark alone.
+	/// Whether another device answered the mark that was `mark`.
+	pub async fn is_answered(
+		&self,
+		(cid, mark): &(Cid, ReplacedMark),
+	) -> Result<bool> {
+		self.upstream
+			.get(ReplacedMark::table_name().as_str(), mark.key())
+			.await?
+			.is_none_or(|row| row.cid() != cid)
+			.xok()
+	}
+
+	/// Write `merged` in place of `there`, the record `mark` names upstream,
+	/// and remove the mark that was `mark`, all or neither, answering whether
+	/// the record was written. Where the blobs it names are gone with the
+	/// version replaced, the mark alone.
 	pub async fn answer(
 		&self,
 		(cid, mark): &(Cid, ReplacedMark),
-		merged: &StoredRow,
+		merged: Option<&StoredRow>,
 		there: Option<&StoredRow>,
 	) -> Result<bool> {
 		let marks = self.upstream.table::<ReplacedMark>();
 		let answered =
 			marks.remove_write(mark.key(), Precondition::Matches(cid.clone()));
-		if there.map(StoredRow::cid) == Some(merged.cid()) {
+		if there.map(StoredRow::cid) == merged.map(StoredRow::cid) {
 			self.upstream.apply(vec![answered]).await?;
 			return Ok(false);
 		}
-		let table = mark.collection.as_str();
-		let receipt = self
-			.note(table, merged.key(), Some(merged), there, false)
-			.await?;
-		let put = TableWrite::Put {
-			table: table.into(),
-			row: merged.clone(),
-			precondition: Precondition::over(there.map(StoredRow::cid)),
-		};
-		let writes = [put, answered.clone()].into_iter().chain(receipt);
+		let (table, key) = (mark.collection.as_str(), &mark.record);
+		let receipt = self.note(table, key, merged, there, false).await?;
+		let write = LayerSync::write(table, key, merged, there);
+		let writes = [write, answered.clone()].into_iter().chain(receipt);
 		match self.upstream.apply(writes.collect()).await {
 			Err(err) if RecordBlobMissing::of(&err).is_some() => {
 				warn!(
-					"a change to {table}/{} two devices raced to make is \
-					 lost with the files it named: {err}",
-					merged.key()
+					"a change to {table}/{key} two devices raced to make is \
+					 lost with the files it named: {err}"
 				);
 				self.upstream.apply(vec![answered]).await?;
 				Ok(false)

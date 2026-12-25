@@ -2240,12 +2240,7 @@ impl Records {
 	/// it syncs with, and as the sync does.
 	pub async fn sync(&self) -> Result<LayerSyncReport> {
 		let upstream = self.sync.as_ref().map_err(|err| bevyhow!("{err}"))?;
-		// another tab of this browser shares the space it would sync
-		#[cfg(target_arch = "wasm32")]
-		let _held = match WebLock::is_supported() {
-			true => Some(WebLock::acquire("beet-space-sync").await?),
-			false => None,
-		};
+
 		let sync = self.runtime_collections().0.iter().try_fold(
 			LayerSync::new(self.space_store()?.clone(), upstream.clone()),
 			|sync, decl| {

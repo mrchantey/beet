@@ -56,15 +56,6 @@ impl MoveRequest {
 		}
 	}
 
-	/// The request as the user reads it.
-	pub fn summary(&self) -> String {
-		format!(
-			"{} moved to {}. Take what you saved for it, and what you \
-			 allowed it, along?",
-			self.from, self.to
-		)
-	}
-
 	/// Observer: carry what the request on the entity a [`CarrySpace`] names
 	/// asks for, then read everything shown again from where it is now.
 	pub(crate) fn carry(
@@ -89,6 +80,24 @@ impl MoveRequest {
 	}
 }
 
+impl UserRequest for MoveRequest {
+	const CLASS: &'static str = "move-prompt";
+	const AGREE: &'static str = "Take it along";
+	const DECLINE: &'static str = "Not now";
+	fn summary(&self) -> String {
+		format!(
+			"{} moved to {}. Take what you saved for it, and what you \
+			 allowed it, along?",
+			self.from, self.to
+		)
+	}
+	fn agree(entity: &mut EntityCommands) {
+		entity.trigger(|entity| CarrySpace { entity });
+	}
+	/// Writes nothing, so the next visit asks again.
+	fn decline(entity: &mut EntityCommands) { entity.try_remove::<Self>(); }
+}
+
 /// What the user of a runtime keeps for the package an entity is under.
 #[derive(SystemParam)]
 struct KeptQuery<'w, 's> {
@@ -110,8 +119,9 @@ struct Kept {
 
 impl KeptQuery<'_, '_> {
 	/// What `root`'s user keeps, `None` where the runtime is no one user's
-	/// own, which designates no home, and until every space the package keeps
-	/// has its tables, whose landing asks again
+	/// own, which designates no home, until the launch has linked its
+	/// package, which asks as it does, and until every space the package
+	/// keeps has its tables, whose landing asks again
 	/// ([`PackageMoves::space_landed`]).
 	fn get(&self, root: Entity) -> Result<Option<Kept>> {
 		let Some(home) = self.homes.designated(root).transpose()? else {
@@ -120,7 +130,9 @@ impl KeptQuery<'_, '_> {
 		if self.spaces.iter().any(|(_, has_landed)| !has_landed) {
 			return Ok(None);
 		}
-		let (linked, moves) = self.linked.get(root)?;
+		let Ok((linked, moves)) = self.linked.get(root) else {
+			return Ok(None);
+		};
 		// a space of theirs is kept only where the package keeps one, a
 		// session holding no permission for it otherwise
 		let account = self
@@ -251,5 +263,37 @@ impl PackageMoves {
 				async |root: AsyncEntity| Self::offer(&root).await,
 			);
 		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A user who signs in or out while the launch is still linking its
+	/// package is asked nothing yet, and it is no error.
+	#[beet_core::test]
+	async fn asks_nothing_before_it_is_linked() {
+		let mut world = (
+			AsyncPlugin,
+			TemplatePlugin,
+			ScenePlugin,
+			RecordPlugin,
+			SceneStorePlugin,
+		)
+			.into_world();
+		world.global_mut().insert((
+			TableStore::new(InMemoryTableStore::new()),
+			HomeTableStore,
+		));
+		let moved = PackageAddress::parse("@did:plc:beet/shop").unwrap();
+		let root = world.spawn(PackageMoves(vec![moved])).id();
+		world
+			.run_async_then(async move |world| {
+				PackageMoves::offer(&world.entity(root)).await
+			})
+			.await
+			.unwrap();
+		world.entity(root).contains::<MoveRequest>().xpect_false();
 	}
 }
